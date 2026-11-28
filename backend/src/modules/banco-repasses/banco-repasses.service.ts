@@ -9,7 +9,7 @@ import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { AuthUser } from '../../auth/auth-user';
 import { normalizarTexto, resumoComSal, type Fonte } from './mascara';
 import { ArquivoRecusado, lerOfx, type ExtratoOfx } from './ofx';
-import { CHAVES_DE_TIPO, FONTES, SITUACOES, TIPOS, diasComLancamento, fraseDaRecusa, fraseSemLancamento, maiorBuraco, prepararLinhas, situacaoDoTipo, type LancamentoPreparado, type Situacao } from './banco-repasses.regras';
+import { CHAVES_DE_TIPO, FONTES, SITUACOES, TIPOS, buracoComVendaEm, buracos, diasComLancamento, fraseDaRecusa, fraseSemLancamento, prepararLinhas, situacaoDoTipo, type LancamentoPreparado, type Situacao } from './banco-repasses.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -87,11 +87,11 @@ export class BancoRepassesService {
     }
   }
 
-  /** Em quantos dias do trecho a loja vendeu: é o que separa "o banco cortou o arquivo" de "a loja estava fechada". */
-  private async diasComVenda(tenantId: string, unidadeId: string, de: string, ate: string): Promise<number> {
+  /** Os dias (no fuso da loja) em que a loja vendeu no período: é o que separa "o banco cortou o arquivo" de "a loja estava fechada". */
+  private async diasComVenda(tenantId: string, unidadeId: string, de: string, ate: string): Promise<string[]> {
     const r = rows(
       await this.db.execute(sql`
-        select count(distinct (fechada_em at time zone ${FUSO_SQL})::date)::int as n
+        select distinct (fechada_em at time zone ${FUSO_SQL})::date::text as dia
           from comanda
          where tenant_id = ${tenantId}
            and (unidade_id = ${unidadeId} or unidade_id is null)
@@ -99,14 +99,20 @@ export class BancoRepassesService {
            and fechada_em >= ${instanteDe(`${de} 00:00:00`)}
            and fechada_em < ${instanteDe(`${somarDias(ate, 1)} 00:00:00`)}`),
     );
-    return Number(r[0]?.n ?? 0);
+    return r.map((x: any) => String(x.dia));
   }
 
-  /** O maior trecho sem lançamento, se a loja vendeu nele. A mesma conta no passo 2 e no passo 3 (V74). */
+  /**
+   * O maior trecho sem lançamento EM QUE a loja vendeu — todos os trechos de 5 dias ou mais, não só o maior (FIN-R1-09), com uma
+   * leitura só dos dias de venda do período. A mesma conta no passo 2 e no passo 3 (V74).
+   */
   private async buracoComVenda(tenantId: string, unidadeId: string, extrato: ExtratoOfx): Promise<{ de: string; ate: string } | null> {
-    const b = maiorBuraco(diasComLancamento(extrato), extrato.periodoDe, extrato.periodoAte);
-    if (!b) return null;
-    return (await this.diasComVenda(tenantId, unidadeId, b.de, b.ate)) > 0 ? { de: b.de, ate: b.ate } : null;
+    const trechos = buracos(diasComLancamento(extrato), extrato.periodoDe, extrato.periodoAte);
+    if (!trechos.length) return null;
+    const de = trechos.reduce((m, b) => (b.de < m ? b.de : m), trechos[0].de);
+    const ate = trechos.reduce((m, b) => (b.ate > m ? b.ate : m), trechos[0].ate);
+    const b = buracoComVendaEm(trechos, await this.diasComVenda(tenantId, unidadeId, de, ate));
+    return b ? { de: b.de, ate: b.ate } : null;
   }
 
   // ── passo 2: conferir (não grava nada) ───────────────────────────────────────────────────────────────────────────

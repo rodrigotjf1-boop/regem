@@ -1,4 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -50,6 +51,8 @@ export type AuditEntry = {
 
 @Injectable()
 export class AuditoriaService {
+  private readonly logger = new Logger('Auditoria');
+
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   // Registro imutável, ENCADEADO (append-only + hash-chain). Nunca deve derrubar a
@@ -58,38 +61,49 @@ export class AuditoriaService {
   // detectáveis por `verificarCadeia`.
   async registrar(e: AuditEntry) {
     try {
-      await this.db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${e.tenantId}), 0)`);
-        const prevRes: any = await tx.execute(sql`
-          select seq, hash from audit_log
-          where tenant_id = ${e.tenantId} and seq is not null
-          order by seq desc limit 1`);
-        const prev = (prevRes.rows ?? prevRes)[0];
-        const seq = (Number(prev?.seq) || 0) + 1;
-        const prevHash: string = prev?.hash ?? '';
-        const hash = createHash('sha256')
-          .update(prevHash + '|' + canonico({ ...e, seq }))
-          .digest('hex');
-        await tx.insert(auditLog).values({
-          tenantId: e.tenantId,
-          unidadeId: e.unidadeId ?? undefined,
-          actorId: e.atorId ?? undefined,
-          actorPerfil: e.atorPerfil ?? undefined,
-          actorTipo: e.atorTipo ?? undefined, // default 'usuario' no schema (F9.0)
-          tipo: e.tipo,
-          acao: e.acao,
-          detalhe: e.detalhe ?? undefined,
-          entidadeTipo: e.entidadeTipo ?? undefined,
-          entidadeId: e.entidadeId ?? undefined,
-          origem: e.origem ?? 'web',
-          seq,
-          prevHash,
-          hash,
-        });
-      });
-    } catch {
-      /* auditoria não pode quebrar a operação */
+      // O impasse da trava da cadeia (duas auditorias da mesma empresa) derruba a transação inteira — repetir é seguro.
+      await repetirNoImpasse(() => this.gravarNaCadeia(e));
+    } catch (err) {
+      // FIN-R1-13 (auditoria do Financeiro, 28/11/2026): a falha era engolida calada — a baixa, a sangria ou o fechamento
+      // respondia "feito" e a trilha ficava sem a linha, sem rastro. A operação segue (a auditoria não a derruba), mas a falha
+      // fica no log com o que identifica a ação — nunca o `detalhe`, que pode ter valores (V11).
+      this.logger.error(
+        `auditoria NÃO gravada: tenant ${e.tenantId}, ${e.tipo}/${e.acao}` +
+          `${e.entidadeTipo ? `, ${e.entidadeTipo} ${e.entidadeId ?? ''}` : ''} — ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
+  }
+
+  private async gravarNaCadeia(e: AuditEntry) {
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${e.tenantId}), 0)`);
+      const prevRes: any = await tx.execute(sql`
+        select seq, hash from audit_log
+        where tenant_id = ${e.tenantId} and seq is not null
+        order by seq desc limit 1`);
+      const prev = (prevRes.rows ?? prevRes)[0];
+      const seq = (Number(prev?.seq) || 0) + 1;
+      const prevHash: string = prev?.hash ?? '';
+      const hash = createHash('sha256')
+        .update(prevHash + '|' + canonico({ ...e, seq }))
+        .digest('hex');
+      await tx.insert(auditLog).values({
+        tenantId: e.tenantId,
+        unidadeId: e.unidadeId ?? undefined,
+        actorId: e.atorId ?? undefined,
+        actorPerfil: e.atorPerfil ?? undefined,
+        actorTipo: e.atorTipo ?? undefined, // default 'usuario' no schema (F9.0)
+        tipo: e.tipo,
+        acao: e.acao,
+        detalhe: e.detalhe ?? undefined,
+        entidadeTipo: e.entidadeTipo ?? undefined,
+        entidadeId: e.entidadeId ?? undefined,
+        origem: e.origem ?? 'web',
+        seq,
+        prevHash,
+        hash,
+      });
+    });
   }
 
   // Verifica a cadeia de um tenant: recomputa cada hash e confere o encadeamento e a

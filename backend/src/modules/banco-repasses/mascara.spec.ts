@@ -1,5 +1,5 @@
 import { descricaoCrua, ehLinhaDeSaldo, mascararDescricao, origemDaDescricao, resumoComSal, textoDaRegra } from './mascara';
-import { fitidVale, maiorBuraco, prepararLinhas, situacaoDoTipo } from './banco-repasses.regras';
+import { buracoComVendaEm, buracos, fitidVale, maiorBuraco, prepararLinhas, situacaoDoTipo } from './banco-repasses.regras';
 import type { LinhaOfx } from './ofx';
 
 // A MÁSCARA (V8-3) e as regras puras do extrato. Exemplos no formato real dos bancos, com nomes e documentos inventados.
@@ -251,5 +251,17 @@ describe('o período sem lançamento', () => {
     expect(maiorBuraco(['2026-11-01', '2026-11-05'], '2026-11-01', '2026-11-05')).toBeNull();
     expect(maiorBuraco([], '2026-11-01', '2026-11-30')).toBeNull();
     expect(maiorBuraco(['2026-10-29', '2026-11-05'], null, null)).toEqual({ de: '2026-10-30', ate: '2026-11-04', dias: 6 });
+  });
+
+  it('FIN-R1-09: todos os trechos, do maior para o menor; o que tem venda é o primeiro com algum dia de venda dentro', () => {
+    const t = buracos(['2026-11-01', '2026-11-09', '2026-11-15', '2026-11-16'], '2026-11-01', '2026-11-16');
+    expect(t).toEqual([
+      { de: '2026-11-02', ate: '2026-11-08', dias: 7 },
+      { de: '2026-11-10', ate: '2026-11-14', dias: 5 },
+    ]);
+    expect(buracoComVendaEm(t, ['2026-11-12'])).toEqual({ de: '2026-11-10', ate: '2026-11-14', dias: 5 });
+    expect(buracoComVendaEm(t, ['2026-11-03', '2026-11-12'])).toEqual({ de: '2026-11-02', ate: '2026-11-08', dias: 7 });
+    expect(buracoComVendaEm(t, ['2026-11-09', '2026-11-15'])).toBeNull(); // venda só nos dias com lançamento
+    expect(buracoComVendaEm([], ['2026-11-12'])).toBeNull();
   });
 });
