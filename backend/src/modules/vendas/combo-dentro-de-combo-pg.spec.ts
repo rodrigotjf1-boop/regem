@@ -55,7 +55,11 @@ descrever('combo dentro de combo baixa e esgota pelos produtos de dentro (Postgr
     return [...(await (svc as any).computeEsgotados(t, produtos))];
   };
 
+  const ttlAntes = process.env.CARDAPIO_ESTOQUE_TTL_MS;
   afterAll(async () => {
+    // O processo do jest é dividido entre arquivos: devolve o cache como estava.
+    if (ttlAntes === undefined) delete process.env.CARDAPIO_ESTOQUE_TTL_MS;
+    else process.env.CARDAPIO_ESTOQUE_TTL_MS = ttlAntes;
     if (empresas.length) {
       for (const t of ['produto_combo_item', 'produto', 'movimento_estoque', 'item_estoque', 'categoria_produto'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
