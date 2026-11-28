@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { CardapioService } from './cardapio.service';
+import { DeliveryService } from '../delivery/delivery.service';
 import { decidirPrazoPixDoProvedor } from './prazo-pix-provedor';
 import { ESPERA_SEM_RESPOSTA_MS } from './prazo-pix-rede';
 
@@ -52,6 +53,8 @@ descrever('prazo do Pix do Mercado Pago e do PagBank (Postgres)', () => {
 
   // ===== os provedores de mentira: a situação de cada pagamento e o que foi chamado =====
   const situacao = new Map<string, 'pago' | 'pendente' | 'fora'>();
+  /** O que acontece NO MEIO da consulta de um pagamento (o aviso do provedor que chega junto) — roda uma vez. */
+  const aoConsultar = new Map<string, () => Promise<void>>();
   const chamadas: { provedor: 'mp' | 'pagbank'; metodo: string; id: string }[] = [];
   let demoraMs = 0;
   const resp = (status: number, corpo: any) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
@@ -68,6 +71,11 @@ descrever('prazo do Pix do Mercado Pago e do PagBank (Postgres)', () => {
       const id = (mp ?? pb)![1];
       chamadas.push({ provedor: mp ? 'mp' : 'pagbank', metodo, id });
       if (demoraMs) await new Promise((r) => setTimeout(r, demoraMs));
+      const noMeio = metodo === 'GET' ? aoConsultar.get(id) : undefined;
+      if (noMeio) {
+        aoConsultar.delete(id);
+        await noMeio();
+      }
       const s = situacao.get(id);
       if (s === 'fora') throw new TypeError('fetch failed');
       if (!s) return resp(404, { message: 'not found' });
@@ -113,6 +121,30 @@ descrever('prazo do Pix do Mercado Pago e do PagBank (Postgres)', () => {
   }
   const ler = async (id: string) => (await q(`select status, pago, status_pagamento from pedido_externo where id = $1`, [id]))[0];
   const chamadasDe = (pagamento: string | null) => chamadas.filter((c) => c.id === pagamento).map((c) => `${c.provedor} ${c.metodo}`);
+
+  // FIN-R1-12 (auditoria do Financeiro, 28/11/2026): a consulta do prazo viu "pendente", o aviso do Mercado Pago aprovou o
+  // pedido logo depois, e o cancelamento do prazo gravava "cancelado" por cima — o pedido pago no prazo ia para a fila de
+  // estorno. Aqui com o cancelamento DE VERDADE do Delivery (só nos pedidos desta spec — a rotina passa por todas as empresas).
+  it('FIN-R1-12: o Pix aprovado entre a consulta do prazo e o cancelamento — o pedido NÃO é cancelado', async () => {
+    const real = new DeliveryService(db, u, u, u, u, u, { flashPedidos: () => undefined } as any);
+    const comDeliveryReal = new CardapioService(
+      db,
+      u,
+      {
+        aceitar: async () => undefined,
+        cancelarSistema: (t: string, id: string, motivo: string, opcoes?: any) =>
+          empresas.includes(t) ? (real as any).cancelarSistema(t, id, motivo, opcoes) : Promise.resolve({ ok: false }),
+      } as any,
+      u, u, u, u, u,
+    );
+    const t = await loja();
+    const p = await aguardando(t, 'mercadopago', 'pendente', 12);
+    aoConsultar.set(p.pagamento!, async () => {
+      await q(`update pedido_externo set pago = true, status_pagamento = 'aprovado' where id = $1`, [p.id]);
+    });
+    await comDeliveryReal.expirarPixNaoPagos();
+    expect(await ler(p.id)).toMatchObject({ status: 'novo', pago: true, status_pagamento: 'aprovado' });
+  });
 
   it('Mercado Pago PAGO e o aviso nunca chegou: o prazo APROVA — o pedido entra, e a cobrança não é cancelada', async () => {
     const t = await loja();
