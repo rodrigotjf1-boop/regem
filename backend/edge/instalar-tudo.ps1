@@ -145,7 +145,7 @@ function Diga($m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $m
 function Ler-EnvLocal($arquivo) {
   $vals = @{}
   if (-not $arquivo -or -not (Test-Path $arquivo)) { return $vals }
-  foreach ($l in (Get-Content $arquivo -ErrorAction SilentlyContinue)) {
+  foreach ($l in (Get-Content $arquivo -Encoding UTF8 -ErrorAction SilentlyContinue)) {   # UTF-8 (EDGE-R1-10)
     if ($l -match '^\s*#') { continue }
     if ($l -notmatch '^\s*([A-Za-z0-9_]+)\s*=\s*(.*)$') { continue }
     $k = $Matches[1]; $v = $Matches[2].Trim()
@@ -1167,7 +1167,7 @@ if (-not $OtpWebhookUrl -and $envHerdado.OTP_WEBHOOK_URL) {
   $OtpWebhookUrl = $envHerdado.OTP_WEBHOOK_URL
   Diga "Reinstalacao: reusando OTP_WEBHOOK_URL da instalacao anterior."
 }
-@"
+$textoDoEnv = @"
 # Gerado automaticamente pelo instalador do Regem Edge - nao editar a mao sem necessidade.
 DATABASE_URL=$dbLocal
 EDGE_DATABASE_URL=$dbLocal
@@ -1188,7 +1188,11 @@ SYNC_TOKEN=$SyncToken
 OTP_WEBHOOK_URL=$OtpWebhookUrl
 SYNC_INTERVAL_MS=60000
 EDGE_CLIENTES=0
-"@ | Set-Content -Path $envLocal -Encoding ascii
+"@
+# EDGE-R1-10 (auditoria do edge, 28/11/2026): gravado em ASCII, o caminho com acento (o certificado numa pasta "Usuario"
+# com acento) virava "?" e o app nao achava o certificado. UTF-8 SEM BOM (o BOM viraria parte da 1a chave) - o mesmo que o
+# atualizacao-comum.ps1 (Grava-AppVersion) e o proteger-env.ps1 usam, e o que o Node le.
+[System.IO.File]::WriteAllText($envLocal, $textoDoEnv, (New-Object System.Text.UTF8Encoding($false)))
 Diga ".env.local escrito."
 
 # Fase 2 (padrão): cifra os segredos em repouso com DPAPI (blob não abre em outra

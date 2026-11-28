@@ -12,6 +12,10 @@ import http from 'http';
 import { readFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { criarLogComLimite } from './log-com-limite.mjs';
+
+// A falha do proxy vai ao log local (o .err.log do serviço), com limite de frequência (EDGE-R1-08).
+const registrarFalha = criarLogComLimite();
 
 const edgeDir = dirname(fileURLToPath(import.meta.url)); // .../backend/edge
 const raiz = join(edgeDir, '..'); // .../backend
@@ -107,6 +111,7 @@ const encaminha = (req, res) => {
     }
     return;
   }
+  const inicio = Date.now();
   const up = http.request(
     { host: '127.0.0.1', port: INNER, method: req.method, path: req.url, headers: req.headers },
     (upRes) => {
@@ -114,7 +119,12 @@ const encaminha = (req, res) => {
       upRes.pipe(res);
     },
   );
-  up.on('error', () => {
+  up.on('error', (e) => {
+    // EDGE-R1-08: a causa vai ao log (o código, a etapa e quanto durou) — antes o 502 saía calado. Só o caminho, sem a consulta.
+    registrarFalha(
+      `proxy ${e?.code ?? 'erro'}`,
+      `${res.headersSent ? 'no meio da resposta' : 'antes da resposta'} de ${req.method} ${url} (${Date.now() - inicio} ms; Next interno em 127.0.0.1:${INNER}): ${e?.message ?? e}`,
+    );
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('App iniciando, tente de novo em instantes.');
   });
@@ -144,7 +154,10 @@ server.on('upgrade', (req, socket, head) => {
     upSocket.pipe(socket);
     socket.pipe(upSocket);
   });
-  up.on('error', () => socket.destroy());
+  up.on('error', (e) => {
+    registrarFalha(`tempo real ${e?.code ?? 'erro'}`, `upgrade de ${(req.url || '').split('?')[0]} (Next interno em 127.0.0.1:${INNER}): ${e?.message ?? e}`);
+    socket.destroy();
+  });
   up.end();
 });
 

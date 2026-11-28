@@ -12,7 +12,10 @@ Add-Type -AssemblyName System.Security
 $SENSIVEIS = @('DATABASE_URL', 'EDGE_DATABASE_URL', 'JWT_SECRET', 'SYNC_TOKEN', 'ESTACAO_SEGREDO')
 
 if (-not (Test-Path $EnvFile)) { throw ".env nao encontrado: $EnvFile" }
-$linhas = Get-Content -Path $EnvFile
+# EDGE-R1-10 (auditoria do edge, 28/11/2026): lido e gravado em UTF-8 (sem BOM). Antes o Get-Content do PowerShell 5.1 lia
+# na pagina de codigo do Windows e o Set-Content -Encoding ascii gravava "?" no lugar do acento - o caminho do certificado
+# numa pasta com acento deixava de existir.
+$linhas = [System.IO.File]::ReadAllLines($EnvFile)
 $saida = New-Object System.Collections.Generic.List[string]
 $cifrados = 0
 
@@ -35,5 +38,5 @@ foreach ($linha in $linhas) {
   }
 }
 
-Set-Content -Path $EnvFile -Value $saida -Encoding ascii
+[System.IO.File]::WriteAllLines($EnvFile, $saida, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Segredos cifrados: $cifrados (DPAPI LocalMachine). Chaves: $($SENSIVEIS -join ', ')"
