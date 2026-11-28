@@ -375,6 +375,30 @@ descrever('Robô no Direct do Instagram (Postgres + Meta e n8n de mentira)', () 
     expect(aMeta).toHaveLength(0);
   });
 
+  // ERR-691 (28/11/2026, um cliente do Instagram pediu uma pessoa e o robô disse "não consegui chamar a equipe"): o fluxo
+  // "porta única" do n8n manda a ficha da conversa no CABEÇALHO `x-regem-conversa`, não no corpo.
+  it('"chamar atendente" com a ficha do Direct no CABEÇALHO (o fluxo porta única): abre o caso; a de outro cliente, 401', async () => {
+    await svc.processar(aviso({ mid: 'h9', texto: 'Posso pagar metade no Pix e metade no VR?' }));
+    const tok = `tok-direct-${T.slice(0, 8)}`;
+    await expect(
+      cardapio.abrirAtendimento(tok, { tipo: 'humano', telefone: `ig:${CLIENTE}`, mensagem: 'Motivo: x' }, SENHA, fichaDoDirect(T, '11112222333344')),
+    ).rejects.toThrow('Direct');
+    await expect(
+      cardapio.abrirAtendimento(tok, { tipo: 'humano', telefone: `ig:${CLIENTE}`, mensagem: 'Motivo: x' }, SENHA, fichaDoDirect(T2)),
+    ).rejects.toThrow('Direct');
+    expect(await q(`select id from atendimento_chamado where tenant_id = $1`, [T])).toHaveLength(0);
+    const r: any = await cardapio.abrirAtendimento(
+      tok,
+      { tipo: 'outro', telefone: `ig:${CLIENTE}`, mensagem: 'Motivo: pagamento dividido\nQuer: metade no Pix e metade no VR\nJá fiz: disse as formas' },
+      SENHA,
+      fichaDoDirect(),
+    );
+    expect(r).toMatchObject({ ok: true, posicao: 1 });
+    const [c] = await casos();
+    expect(c).toMatchObject({ status: 'aberto', tipo: 'instagram', canal: 'instagram' });
+    expect(c.detalhe.instagram).toMatchObject({ igsid: CLIENTE, abertoPeloRobo: true });
+  });
+
   it('"chamar atendente" sem a ficha do Direct, com a do telefone ou de outro cliente: 401 — nunca cai no caminho do telefone', async () => {
     const tok = `tok-direct-${T.slice(0, 8)}`;
     await expect(cardapio.abrirAtendimento(tok, { tipo: 'humano', telefone: `ig:${CLIENTE}` }, SENHA)).rejects.toThrow('Direct');
