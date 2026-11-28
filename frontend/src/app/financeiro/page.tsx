@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
+import { lerValorDigitado } from '@/lib/valor-digitado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -329,11 +330,17 @@ export default function FinanceiroPage() {
             fields={campos}
             submitLabel={editId ? 'Salvar alterações' : 'Cadastrar conta'}
             onSubmit={async (v) => {
+              // FIN-R1-03: "1.200,50" virava R$ 0,00 com `Number(texto.replace(',', '.')) || 0`. O leitor comum entende o
+              // valor em reais; o que não é valor recusa com aviso, nunca vira zero.
+              const valor = lerValorDigitado(v.valor);
+              if (valor === null || !Number.isFinite(valor) || valor <= 0) {
+                throw new Error('Confira o valor: digite em reais, como 1.200,50.');
+              }
               const body = {
                 tipo: v.tipo,
                 descricao: v.descricao,
                 categoria: v.categoria || undefined,
-                valor: Number(String(v.valor).replace(',', '.')) || 0,
+                valor,
                 vencimento: v.vencimento || undefined,
                 recorrencia: v.recorrencia || 'nenhuma',
                 fornecedorId: v.fornecedorId || undefined,
@@ -403,7 +410,11 @@ export default function FinanceiroPage() {
                 className="font-mono text-sm font-bold"
                 style={{ color: t.tipo === 'pagar' ? 'hsl(var(--warn))' : 'hsl(var(--ok))' }}
               >
-                {brl(Number(t.valor))}
+                {brl(t.status === 'aberto' && t.saldo != null ? Number(t.saldo) : Number(t.valor))}
+                {/* Baixa parcial: o que falta e o valor cheio da conta (FIN-R1-02). */}
+                {t.status === 'aberto' && t.saldo != null && Number(t.saldo) !== Number(t.valor) && (
+                  <span className="block text-xs font-normal text-muted-foreground">falta de {brl(Number(t.valor))}</span>
+                )}
               </p>
               {t.status === 'aberto' ? (
                 <div className="flex items-center gap-1">

@@ -23,6 +23,7 @@ import { FinanceiroService } from './financeiro.service';
 import { CreateTituloDto } from './dto/create-titulo.dto';
 import { PagarTituloDto } from './dto/pagar-titulo.dto';
 import { exigirBooleano } from '../../common/exigir';
+import { hojeISO } from '../../common/data';
 
 // Financeiro. Contas a pagar/receber, resumo, fluxo e DRE exigem a permissão
 // "financeiro" do perfil; o caixa/turno e as formas de pagamento são operacionais
@@ -65,9 +66,9 @@ export class FinanceiroController {
     @Query('inicio') inicio?: string,
     @Query('fim') fim?: string,
   ) {
-    const hoje = new Date();
-    const ini = inicio || new Date(hoje.getFullYear(), hoje.getMonth(), 1).toISOString().slice(0, 10);
-    return this.service.dreCaixa(user.tenantId, ini, fim || hoje.toISOString().slice(0, 10), atual);
+    // O mês e o "hoje" padrão pelo dia da LOJA (FIN-R1-10): o relógio do servidor em UTC virava o dia depois das 21h.
+    const hoje = hojeISO();
+    return this.service.dreCaixa(user.tenantId, inicio || `${hoje.slice(0, 8)}01`, fim || hoje, atual);
   }
 
   @Post('titulos')
