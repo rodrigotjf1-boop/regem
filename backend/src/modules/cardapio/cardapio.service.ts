@@ -30,7 +30,9 @@ import {
   diasPermitidos,
   emSaoPaulo,
   inicioDoPreparo,
-  horarioDoTexto,
+  escolherPeloAtendimento,
+  leiturasDoHorario,
+  lojaAtendeNoHorario,
   rotuloDaJanela,
   instanteDeSaoPaulo,
   janelasDoDia,
@@ -2164,40 +2166,60 @@ export class CardapioService {
   }
 
   /**
-   * O horário que o cliente disse ao ATENDENTE (D4c): entendido (`horarioDoTexto`) e conferido pelas MESMAS regras das
+   * O horário que o cliente disse ao ATENDENTE (D4c): entendido (`leiturasDoHorario`) e conferido pelas MESMAS regras das
    * janelas (ligado, dia, janela oferecida e não esgotada) para o tipo do pedido. O pedido confere tudo de novo ao chegar.
+   * "8 horas" sem "da manhã" nem "da noite" vale pelo HORÁRIO DE ATENDIMENTO da loja (regra do dono, 28/11/2026): a loja que
+   * só atende à noite agenda às 20:00 (`entendido` diz o que o cliente disse e o que ficou); atendendo nos dois, o atendente
+   * pergunta (motivo `duvida`, com as duas opções). Na recusa, `valor` = a leitura escolhida (a que a mensagem cita).
    */
   async horarioParaORobo(token: string, texto: unknown, tipo: unknown) {
     const cfg = await this.resolver(token);
     const ajustes = ajustesDoAgendado(cfg);
     if (!ajustes.ativo || cfg.ramo === 'servicos') return { ok: false as const, motivo: 'desligado', mensagem: 'A loja não aceita pedido agendado.', sugestoes: [] as string[] };
-    const lido = horarioDoTexto(texto);
+    const lido = leiturasDoHorario(texto);
     if (!lido) return { ok: false as const, motivo: 'formato', mensagem: 'Não entendi o horário: peça o dia e a hora (ex.: hoje 19:30).', sugestoes: [] as string[] };
     if ('tirar' in lido) return { ok: true as const, tirar: true as const };
     const tipoAg = tipo === 'retirada' || tipo === 'local' ? String(tipo) : 'entrega';
-    const dia = lido.valor.slice(0, 10);
+    // As leituras são do MESMO dia ("8 horas" → 08:00 e 20:00): uma leitura da ocupação serve às duas.
+    const dia = lido.leituras[0].slice(0, 10);
     const [ocupacao, pausa] = await Promise.all([
       this.ocupacaoDasJanelas(cfg.tenantId, null, dia),
       pausaVigenteDoCanal(this.db, cfg.tenantId, cfg.unidadeId ?? null, 'cardapio').catch(() => null),
     ]);
     const preparoMin = preparoDoTipo(cfg, tipoAg);
-    const conf = conferirHorario({
-      ajustes,
-      valor: lido.valor,
-      horarios: this.horariosDoTipo(cfg, tipoAg),
-      especiais: this.especiaisDoTipo(cfg, tipoAg),
-      agora: new Date(),
-      preparoMin,
-      ocupacao,
-      pausaAte: pausa?.ate ? new Date(pausa.ate) : null,
+    const horarios = this.horariosDoTipo(cfg, tipoAg);
+    const especiais = this.especiaisDoTipo(cfg, tipoAg);
+    const agora = new Date();
+    const conferir = (valor: string) =>
+      conferirHorario({ ajustes, valor, horarios, especiais, agora, preparoMin, ocupacao, pausaAte: pausa?.ate ? new Date(pausa.ate) : null });
+    const esc = escolherPeloAtendimento({
+      leituras: lido.leituras,
+      preferePrimeira: lido.preferePrimeira,
+      serve: (v) => conferir(v).ok,
+      atende: (v) => lojaAtendeNoHorario(horarios, v, especiais),
+      agora,
     });
-    if (!conf.ok) return { ok: false as const, motivo: conf.motivo, mensagem: conf.mensagem, sugestoes: conf.sugestoes.map((j) => rotuloDaJanela(j.valor)) };
+    if ('duvida' in esc) {
+      const [manha, noite] = esc.duvida;
+      const h = (v: string) => v.slice(11, 16);
+      return {
+        ok: false as const,
+        motivo: 'duvida',
+        mensagem: `A loja atende às ${h(manha)} e às ${h(noite)}: pergunte ao cliente se é ${h(manha)} da manhã ou ${h(noite)}.`,
+        sugestoes: [`${rotuloDaJanela(manha, agora)} da manhã`, rotuloDaJanela(noite, agora)],
+      };
+    }
+    const conf = conferir(esc.valor);
+    if (!conf.ok)
+      return { ok: false as const, motivo: conf.motivo, mensagem: conf.mensagem, sugestoes: conf.sugestoes.map((j) => rotuloDaJanela(j.valor, agora)), valor: esc.valor };
     return {
       ok: true as const,
       valor: conf.janela.valor,
       quando: quandoDoAgendado(conf.instante),
       comeca: emSaoPaulo(inicioDoPreparo(conf.instante, preparoMin)).hora,
       pixObrigatorio: await this.temPixOnlineNoCardapio(cfg),
+      // A outra leitura (o cliente disse "8 horas", a loja atende às 20:00): o atendente diz o horário entendido.
+      ...(esc.deOutroJeito ? { entendido: { disse: lido.leituras[0].slice(11, 16), ficou: conf.janela.hora } } : {}),
     };
   }
 

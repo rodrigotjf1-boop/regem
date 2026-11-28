@@ -1,7 +1,10 @@
 import {
   ajustesDoAgendado,
   conferirHorario,
+  escolherPeloAtendimento,
   horarioDoTexto,
+  leiturasDoHorario,
+  lojaAtendeNoHorario,
   rotuloDaJanela,
   diasPermitidos,
   emSaoPaulo,
@@ -169,6 +172,95 @@ describe('pedido agendado pelo atendente (D4c): o horário que o cliente disse',
     expect(rotuloDaJanela('2026-11-18T19:30', agora)).toBe('Hoje 19:30');
     expect(rotuloDaJanela('2026-11-19T12:00', agora)).toBe('Amanhã 12:00');
     expect(rotuloDaJanela('2026-11-22T12:00', agora)).toBe('22/11 12:00');
+  });
+
+  it('lê também "8 da noite", "às 8", "8 e meia" e "meio-dia" (antes "8 da noite" não se entendia)', () => {
+    expect(horarioDoTexto('8 da noite', agora)).toEqual({ valor: '2026-11-18T20:00' });
+    expect(horarioDoTexto('hoje à noite às 8', agora)).toEqual({ valor: '2026-11-18T20:00' });
+    expect(horarioDoTexto('amanhã 3 da tarde', agora)).toEqual({ valor: '2026-11-19T15:00' });
+    expect(horarioDoTexto('às 8', agora)).toEqual({ valor: '2026-11-18T08:00' }); // a hora COMO FOI DITA
+    expect(horarioDoTexto('8 e meia', agora)).toEqual({ valor: '2026-11-18T08:30' });
+    expect(horarioDoTexto('8h e meia', agora)).toEqual({ valor: '2026-11-18T08:30' });
+    expect(horarioDoTexto('às 8:15', agora)).toEqual({ valor: '2026-11-18T08:15' });
+    expect(horarioDoTexto('meio-dia', agora)).toEqual({ valor: '2026-11-18T12:00' });
+    expect(horarioDoTexto('amanhã meio dia e meia', agora)).toEqual({ valor: '2026-11-19T12:30' });
+  });
+});
+
+describe('pedido agendado: "8 horas" pelo horário de atendimento da loja (regra do dono, 28/11/2026)', () => {
+  // Quarta 18/11, 16:10. A loja dos HORARIOS atende das 18:00 às 23:00 na quarta.
+  const agora = sp('2026-11-18T16:10');
+  const conferir = (horarios: any, valor: string, ocupacao?: Map<string, number>) =>
+    conferirHorario({ ajustes: LIGADO, valor, horarios, agora, preparoMin: 40, ocupacao });
+  const escolher = (texto: string, horarios: any = HORARIOS, ocupacao?: Map<string, number>) => {
+    const l = leiturasDoHorario(texto, agora);
+    if (!l || 'tirar' in l) throw new Error(`não leu: ${texto}`);
+    return escolherPeloAtendimento({
+      leituras: l.leituras,
+      preferePrimeira: l.preferePrimeira,
+      serve: (v) => conferir(horarios, v, ocupacao).ok,
+      atende: (v) => lojaAtendeNoHorario(horarios, v),
+      agora,
+    });
+  };
+
+  it('as leituras: hora de 1 a 11 sem "da manhã"/"da noite" tem duas; com o período, 0h ou 12h+, uma', () => {
+    expect(leiturasDoHorario('8 horas', agora)).toEqual({ leituras: ['2026-11-18T08:00', '2026-11-18T20:00'], preferePrimeira: false });
+    expect(leiturasDoHorario('hoje às 8', agora)).toEqual({ leituras: ['2026-11-18T08:00', '2026-11-18T20:00'], preferePrimeira: false });
+    expect(leiturasDoHorario('amanhã 7h30', agora)).toEqual({ leituras: ['2026-11-19T07:30', '2026-11-19T19:30'], preferePrimeira: false });
+    // "08:00" com o zero: as duas leituras, mas a escrita vale primeiro (é como as opções "Hoje 08:00" voltam).
+    expect(leiturasDoHorario('Hoje 08:00', agora)).toEqual({ leituras: ['2026-11-18T08:00', '2026-11-18T20:00'], preferePrimeira: true });
+    expect(leiturasDoHorario('8 da manhã', agora)).toEqual({ leituras: ['2026-11-18T08:00'], preferePrimeira: true });
+    expect(leiturasDoHorario('8 da noite', agora)).toEqual({ leituras: ['2026-11-18T20:00'], preferePrimeira: true });
+    expect(leiturasDoHorario('20 horas', agora)).toEqual({ leituras: ['2026-11-18T20:00'], preferePrimeira: true });
+    expect(leiturasDoHorario('meio-dia', agora)).toEqual({ leituras: ['2026-11-18T12:00'], preferePrimeira: true });
+    expect(leiturasDoHorario('o quanto antes', agora)).toEqual({ tirar: true });
+    expect(leiturasDoHorario('à noite', agora)).toBeNull();
+  });
+
+  it('a loja que só atende à noite: "8 horas" é 20:00 (o caso do dono), "8 e meia" é 20:30, sem perguntar', () => {
+    expect(escolher('agendar para as 8 horas')).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: true });
+    expect(escolher('hoje 8 e meia')).toEqual({ valor: '2026-11-18T20:30', deOutroJeito: true });
+    // A opção que o próprio atendente ofereceu ("Hoje 08:00" não sai numa loja da noite; mas o "08:00" que a IA escreveu
+    // por conta própria também vira 20:00 — a loja não atende às 8 da manhã).
+    expect(escolher('Hoje 08:00')).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: true });
+    // "20 horas" e "8 da noite" já são 20:00.
+    expect(escolher('20 horas')).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: false });
+    expect(escolher('8 da noite')).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: false });
+  });
+
+  it('o cliente disse "8 da manhã" numa loja da noite: fica 08:00 (é dela a recusa, com os horários livres mais perto)', () => {
+    const e = escolher('8 da manhã');
+    expect(e).toEqual({ valor: '2026-11-18T08:00', deOutroJeito: false });
+    expect(conferir(HORARIOS, '2026-11-18T08:00').ok).toBe(false);
+  });
+
+  it('a loja que atende de manhã e à noite: "8 horas" com as duas livres pergunta; "08:00" com o zero fica 08:00', () => {
+    const diaTodo = [{ dia: 4, ativo: true, abre: '07:00', fecha: '23:00' }]; // quinta 19/11
+    expect(escolher('amanhã 8 horas', diaTodo)).toEqual({ duvida: ['2026-11-19T08:00', '2026-11-19T20:00'] });
+    expect(escolher('Amanhã 08:00', diaTodo)).toEqual({ valor: '2026-11-19T08:00', deOutroJeito: false });
+    expect(escolher('amanhã 8 da noite', diaTodo)).toEqual({ valor: '2026-11-19T20:00', deOutroJeito: false });
+  });
+
+  it('as 8 da manhã de HOJE já passaram (16:10): "8 horas" é 20:00, sem perguntar', () => {
+    const diaTodo = [{ dia: 3, ativo: true, abre: '07:00', fecha: '23:00' }]; // quarta 18/11
+    expect(escolher('8 horas', diaTodo)).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: true });
+  });
+
+  it('a janela das 20:00 encheu: fica 20:00 (é dela a recusa "já encheu", com as livres mais perto), nunca 08:00', () => {
+    const cheia = new Map([['2026-11-18T20:00', 4]]);
+    expect(escolher('8 horas', HORARIOS, cheia)).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: true });
+    const c = conferir(HORARIOS, '2026-11-18T20:00', cheia);
+    expect(c.ok === false && c.motivo).toBe('esgotada');
+  });
+
+  it('lojaAtendeNoHorario: dentro e fora do atendimento; sem horário cadastrado, o dia inteiro', () => {
+    expect(lojaAtendeNoHorario(HORARIOS, '2026-11-18T20:00')).toBe(true);
+    expect(lojaAtendeNoHorario(HORARIOS, '2026-11-18T08:00')).toBe(false);
+    expect(lojaAtendeNoHorario(HORARIOS, '2026-11-18T23:00')).toBe(false); // fecha às 23:00
+    expect(lojaAtendeNoHorario(HORARIOS, '2026-11-20T01:00')).toBe(true); // quinta vira a meia-noite até 02:00
+    expect(lojaAtendeNoHorario([], '2026-11-18T08:00')).toBe(true);
+    expect(lojaAtendeNoHorario(HORARIOS, 'lixo')).toBe(false);
   });
 });
 
