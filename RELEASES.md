@@ -18,6 +18,10 @@
   cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta
   na aba Validades sai do lote da linha. **Vai no `.zip`** (o servidor da loja baixa o estoque da venda e serve as telas); não
   pede `.exe`.
+- **Auditoria do Estoque, rodada 1 — a pausa por estoque acompanha a reposição (28/11; sem migration; ERR-675).** Compra
+  recebida, contagem, perda, movimento manual, planilha e produção passam a avisar o recálculo da pausa; o recálculo lê o saldo
+  sem o cache de 30 s e loga a falha com nova tentativa. **Vai no `.zip`** — na loja com servidor é ELE quem calcula a pausa
+  da loja dele; até o `.zip`, a reposição por esses caminhos só despausa no próximo movimento da venda. Não pede `.exe`.
 - **A trava do pedido enquanto o cliente altera — T1, o servidor (28/11; mig 517 `pedido_trava`, que SINCRONIZA nos dois
   sentidos — aplicar na nuvem antes do merge).** Pede `.zip` (o servidor da loja recusa o "Pronto", o "Despachar" e o "Pronto"
   do KDS com a trava que desce, e o "Liberar o pedido" daqui sobe) **e `.exe`** (o `sync-daemon.mjs` ganhou a tabela no

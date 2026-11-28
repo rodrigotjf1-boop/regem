@@ -588,6 +588,8 @@ export class ContagemService {
       detalhe: { ...resumo, aplicarAjuste: !!dto.aplicarAjuste },
     });
 
+    // O ajuste mexeu no saldo → o cardápio recalcula a pausa por estoque (EST-R1-02).
+    if (resumo.ajustados) this.events.emit('estoque.baixado', { tenantId });
     const nSusp = resumo.suspeitos.length;
     // Avisa dashboard/KDS que a contagem foi concluída. Item que se moveu durante a
     // contagem sobe a prioridade: é um ajuste que pode estar errado e alguém precisa ver.
