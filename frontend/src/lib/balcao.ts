@@ -131,3 +131,23 @@ export function categoriasDoBalcao(
     : (topo.find((c) => comProduto.has(c.id))?.id ?? (semCategoria ? SEM_CATEGORIA : (topo[0]?.id ?? '')));
   return { atual, semCategoria, topoDe };
 }
+
+// ── TEF (a maquininha) na venda do balcão — auditoria do Financeiro, rodada 1 (28/11/2026) ──
+
+/** A forma que vai à maquininha: o TIPO da forma escolhida (FIN-R1-05 — o "Cartão de débito" saía como crédito). */
+export function formaDaMaquininha(tipo?: string | null): 'credito' | 'debito' | 'pix' {
+  return tipo === 'debito' || tipo === 'pix' ? tipo : 'credito';
+}
+
+/** A cobrança já aprovada na maquininha para a venda em curso: o id, o valor em centavos e a forma escolhida. */
+export type AprovacaoDaMaquininha = { id: string; centavos: number; formaId: string };
+
+/**
+ * A nova tentativa de finalizar a mesma venda (FIN-R1-04): com uma aprovação que já existe, NÃO se cobra de novo — ela serve
+ * quando o valor e a forma são os mesmos ("reusar"); com valor ou forma mudados, a venda para até a pessoa resolver
+ * ("diferente": voltar ao valor aprovado ou cancelar na maquininha). Sem aprovação, cobra.
+ */
+export function usoDaAprovacao(a: AprovacaoDaMaquininha | null, centavosDaVenda: number, formaId: string): 'cobrar' | 'reusar' | 'diferente' {
+  if (!a) return 'cobrar';
+  return a.centavos === centavosDaVenda && a.formaId === formaId ? 'reusar' : 'diferente';
+}

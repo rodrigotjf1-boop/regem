@@ -7,7 +7,7 @@ import { api, getToken } from '@/lib/api';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDoItem, notasSugeridas, valorDigitado } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDoItem, formaDaMaquininha, notasSugeridas, usoDaAprovacao, valorDigitado, type AprovacaoDaMaquininha } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { Shell } from '@/components/app-shell/shell';
@@ -88,6 +88,8 @@ export default function PdvPage() {
     setCaixa(cx?.id ? cx : null);
   }, []);
   const chaveRef = useRef<string | null>(null); // chave idempotente da venda atual
+  // A cobrança JÁ APROVADA na maquininha para esta venda (FIN-R1-04): a nova tentativa depois de uma falha usa ela, nunca cobra de novo.
+  const tefAprovadoRef = useRef<AprovacaoDaMaquininha | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -248,7 +250,7 @@ export default function PdvPage() {
   async function cobrarTef(): Promise<any | null> {
     const pag: any = await api.tefCriar({
       valor: total,
-      forma: formaSel?.tipo === 'pix' ? 'pix' : 'credito',
+      forma: formaDaMaquininha(formaSel?.tipo), // FIN-R1-05: o débito ia como crédito
     });
     setTefStatus('aguardando');
     for (let i = 0; i < 120; i++) {
@@ -279,6 +281,22 @@ export default function PdvPage() {
     setEncomendaData('');
     setPreviewEnc(null);
     chaveRef.current = null;
+    tefAprovadoRef.current = null;
+  }
+
+  // O vínculo do pagamento da maquininha com a venda (FIN-R1-06): antes a falha era descartada e a tela dizia "Venda registrada"
+  // com a cobrança solta. Três tentativas; se não ligar, a venda fica (já foi gravada) e a pessoa é avisada para conferir.
+  async function vincularTef(tefPagId: string, comandaId: string): Promise<boolean> {
+    for (let i = 0; i < 3; i++) {
+      try {
+        await api.tefVincular(tefPagId, comandaId);
+        return true;
+      } catch (e) {
+        if (i === 2) console.error(`TEF ${tefPagId}: o vínculo com a venda ${comandaId} falhou`, e);
+        else await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+      }
+    }
+    return false;
   }
 
   // Sempre via `pagamentos` (uma forma ou várias) — o servidor já recebia a lista.
@@ -300,11 +318,13 @@ export default function PdvPage() {
       // Atacado: agenda o excedente que passar do estoque como encomenda.
       encomendaDataEntrega: encomendaAtiva && encomendaData ? encomendaData : undefined,
     });
-    if (tefPagId && r?.comandaId) await api.tefVincular(tefPagId, r.comandaId).catch(() => {});
+    const tefSolto = !!(tefPagId && r?.comandaId) && !(await vincularTef(tefPagId!, r.comandaId));
     setComprovante({ ...r, mesaInformada, viagem, trocoInformado: ehDinheiro && pagamentos.length === 1 && troco > 0 ? troco : 0 });
     setDividindo(false);
     limparPedido();
-    if (r?.encomendas?.length)
+    if (tefSolto)
+      toast.error('Venda registrada, mas o pagamento da maquininha não ficou ligado a ela. Avise o gerente para conferir o TEF desta venda.', 12000);
+    else if (r?.encomendas?.length)
       toast.success(`Venda registrada. ${r.encomendas.length} encomenda(s) agendada(s).`);
     else toast.success(r?.idempotente ? 'Venda já registrada.' : 'Venda registrada.');
   }
@@ -323,9 +343,25 @@ export default function PdvPage() {
       // TEF (só pagamento único por cartão/pix): cobra na maquininha antes.
       const tipoTef = formaSel?.tipo;
       if (!pagamentos && tefAtivo && (tipoTef === 'credito' || tipoTef === 'debito' || tipoTef === 'pix')) {
-        const pago = await cobrarTef();
-        if (!pago) return; // negado/cancelado → não finaliza a venda
-        await enviarVenda([{ forma: formaSel.nome, valor: Number(total.toFixed(2)), formaPagamentoId: formaSel.id }], pago.id);
+        // FIN-R1-04: a nova tentativa depois de uma falha ao gravar a venda NÃO cobra de novo — usa a aprovação que já existe
+        // (a mesma chave da venda: o servidor não grava duas vezes); com o carrinho ou a forma mudados, para e pede para resolver.
+        const centavosDaVenda = centavos(total);
+        const uso = usoDaAprovacao(tefAprovadoRef.current, centavosDaVenda, formaSel.id);
+        if (uso === 'diferente') {
+          toast.error(
+            `Já há um pagamento APROVADO na maquininha para esta venda (${brl((tefAprovadoRef.current?.centavos ?? 0) / 100)}). Volte ao mesmo valor e forma para concluir, ou cancele esse pagamento na maquininha.`,
+            12000,
+          );
+          return;
+        }
+        let tefId = tefAprovadoRef.current?.id;
+        if (uso === 'cobrar') {
+          const pago = await cobrarTef();
+          if (!pago) return; // negado/cancelado → não finaliza a venda
+          tefId = pago.id;
+          tefAprovadoRef.current = { id: pago.id, centavos: centavosDaVenda, formaId: formaSel.id };
+        }
+        await enviarVenda([{ forma: formaSel.nome, valor: Number(total.toFixed(2)), formaPagamentoId: formaSel.id }], tefId);
       } else {
         await enviarVenda(pagamentos ?? [{ forma: formaSel.nome, valor: Number(total.toFixed(2)), formaPagamentoId: formaSel.id }]);
       }
