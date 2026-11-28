@@ -479,6 +479,8 @@ export class VendasService {
     complementos: any[],
     consumo: Map<string, number>,
     venda: VendaDaFicha = SO_INGREDIENTES, // balcão, pedido externo ou só os ingredientes
+    // Combos já abertos nesta venda: o combo dentro de combo que aponta de volta para um deles (ciclo) para aqui.
+    combosEmCurso: ReadonlySet<string> = new Set(),
   ) {
     const remover = new Set<string>(
       complementos
@@ -487,8 +489,11 @@ export class VendasService {
     );
     if (p.controlaEstoque) {
       if (p.tipo === 'combo') {
+        const abertos = new Set(combosEmCurso).add(p.id);
         const comps = await tx
           .select({
+            id: produto.id,
+            tipo: produto.tipo,
             fichaId: produto.fichaId,
             itemId: produto.itemId,
             itemFator: produto.itemFator,
@@ -499,11 +504,30 @@ export class VendasService {
           .innerJoin(produto, eq(produto.id, produtoComboItem.componenteProdutoId))
           .where(
             and(
+              eq(produtoComboItem.tenantId, tenantId),
               eq(produtoComboItem.comboProdutoId, p.id),
               isNull(produtoComboItem.deletedAt), // componente retirado do combo (mig 242)
             ),
           );
         for (const c of comps) {
+          // Combo DENTRO de combo (EST-R1-01, 28/11/2026): o de dentro não tem ficha nem item — baixa os produtos DELE, pela
+          // mesma regra (o custo já resolvia assim, `custo-do-combo.ts`). Antes, as latas do combo de dentro não saíam do
+          // estoque. Ciclo (A dentro de B dentro de A) para no combo já aberto.
+          if (c.tipo === 'combo') {
+            if (!abertos.has(c.id))
+              await this.acumularProduto(
+                tx,
+                tenantId,
+                { id: c.id, tipo: 'combo', controlaEstoque: c.controla },
+                1,
+                quantidade * fatorFicha * (Number(c.q) || 1),
+                [],
+                consumo,
+                venda,
+                abertos,
+              );
+            continue;
+          }
           if (c.fichaId && c.controla)
             await this.acumularFicha(
               tx,

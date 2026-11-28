@@ -155,7 +155,9 @@ export function DesperdicioForm({
   aoSalvar,
 }: {
   itens: any[];
-  inicial?: { descricao?: string; itemId?: string; quantidade?: string; motivo?: string };
+  // `loteId`: a perda aberta na linha de um lote (aba Validades) sai DESTE lote (EST-R1-03, 28/11/2026). Antes a tela não o
+  // mandava e o servidor tirava do lote que vence primeiro: a perda do lote B baixava o A, e o B seguia na lista.
+  inicial?: { descricao?: string; itemId?: string; quantidade?: string; motivo?: string; loteId?: string };
   aoFechar: () => void;
   aoSalvar: () => void;
 }) {
@@ -185,6 +187,8 @@ export function DesperdicioForm({
       await api.post('/desperdicios', {
         descricao: descricao.trim(),
         itemId: itemId || undefined,
+        // O lote só vale para o insumo dele: trocado o insumo na gaveta, a perda volta a sair pelo vencimento (FEFO).
+        loteId: inicial?.loteId && itemId === inicial.itemId ? inicial.loteId : undefined,
         quantidade: quantidade ? Number(quantidade) : undefined,
         motivo: motivo || undefined,
         fotoRef: fotoRef || undefined,

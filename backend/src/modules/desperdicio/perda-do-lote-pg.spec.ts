@@ -1,0 +1,83 @@
+import { randomUUID } from 'node:crypto';
+import { ValidationPipe } from '@nestjs/common';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { hojeISO, somarDias } from '../../common/data';
+import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
+import { DesperdicioService } from './desperdicio.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A PERDA DE UM LOTE SAI DESSE LOTE (EST-R1-03 da auditoria do Estoque, 28/11/2026) — contra Postgres (TEST_PG_URL). A aba
+// Validades abre "Registrar perda" na linha de um lote, mas a tela não mandava o lote: o servidor tirava do que vence primeiro
+// (FEFO) — 3 kg perdidos do lote B saíam do A, e o B seguia na lista com 3 kg. A tela agora manda `loteId`; aqui o corpo passa
+// pelo MESMO pipe da API (V100: campo sem decorador seria descartado calado) e a baixa sai do B. Sem lote, segue o FEFO.
+
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('perda-do-lote-pg.spec: sem TEST_PG_URL — PULADO');
+jest.setTimeout(60_000);
+
+descrever('a perda aberta na linha do lote sai do lote (Postgres real)', () => {
+  const pool = new Pool({ connectionString: URL_PG });
+  const db = drizzle(pool, { schema }) as any;
+  const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
+  const T = randomUUID();
+  const perdas = new DesperdicioService(db);
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+  const pelaApi = (corpo: any) => pipe.transform(corpo, { type: 'body', metatype: CreateDesperdicioDto, data: '' }) as Promise<CreateDesperdicioDto>;
+  let loja: string;
+
+  const novoLote = async (item: string, qtd: number, diasParaVencer: number) =>
+    (
+      await q(`insert into lote (tenant_id, item_id, unidade_id, validade, quantidade, entrada) values ($1, $2, $3, $4, $5, $6) returning id`, [
+        T, item, loja, somarDias(hojeISO(), diasParaVencer), qtd, hojeISO(),
+      ])
+    )[0].id as string;
+  const saldoDoLote = async (lote: string) =>
+    Number(
+      (
+        await q(
+          `select l.quantidade - coalesce((select sum(ml.quantidade) from movimento_lote ml where ml.lote_id = l.id), 0) as s from lote l where l.id = $1`,
+          [lote],
+        )
+      )[0].s,
+    );
+  async function bananaComDoisLotes() {
+    const [{ id: item }] = await q(`insert into item_estoque (tenant_id, unidade_id, nome, unidade_medida) values ($1, $2, $3, 'kg') returning id`, [
+      T, loja, `Banana ${randomUUID().slice(0, 6)}`,
+    ]);
+    await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, data) values ($1, $2, $3, 'entrada', 8, 'teste', $4)`, [
+      T, loja, item, hojeISO(),
+    ]);
+    const a = await novoLote(item, 5, -3); // venceu primeiro
+    const b = await novoLote(item, 3, -1);
+    return { item, a, b };
+  }
+
+  beforeAll(async () => {
+    await q(`insert into empresa (id, nome) values ($1, 'teste perda do lote')`, [T]);
+    [{ id: loja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja') returning id`, [T]);
+  });
+  afterAll(async () => {
+    for (const t of ['movimento_lote', 'lote', 'desperdicio', 'movimento_estoque', 'item_estoque', 'unidade'])
+      await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
+    await q(`delete from empresa where id = $1`, [T]).catch(() => undefined);
+    await pool.end();
+  });
+
+  it('o corpo da tela com o lote B: 3 kg saem do B (A = 5, B = 0)', async () => {
+    const { item, a, b } = await bananaComDoisLotes();
+    const dto = await pelaApi({ descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b });
+    expect(dto.loteId).toBe(b); // o pipe da API não descarta o lote
+    await perdas.create(T, dto, loja);
+    expect([await saldoDoLote(a), await saldoDoLote(b)]).toEqual([5, 0]);
+  });
+
+  it('sem lote (a perda lançada pela aba Desperdício): segue o vencimento, A primeiro (A = 2, B = 3)', async () => {
+    const { item, a, b } = await bananaComDoisLotes();
+    await perdas.create(T, await pelaApi({ descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade' }), loja);
+    expect([await saldoDoLote(a), await saldoDoLote(b)]).toEqual([2, 3]);
+  });
+});

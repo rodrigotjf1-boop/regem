@@ -115,7 +115,7 @@ export function ValidadesSecao({
       {perda && (
         <DesperdicioForm
           itens={itens}
-          inicial={{ descricao: `${perda.itemNome} vencido`, itemId: perda.itemId, quantidade: String(perda.quantidade), motivo: 'Validade' }}
+          inicial={{ descricao: `${perda.itemNome} vencido`, itemId: perda.itemId, quantidade: String(perda.quantidade), motivo: 'Validade', loteId: perda.id }}
           aoFechar={() => setPerda(null)}
           aoSalvar={async () => {
             setPerda(null);
