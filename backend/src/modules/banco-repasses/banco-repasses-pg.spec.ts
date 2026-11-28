@@ -362,6 +362,23 @@ descrever('Banco e repasses (Postgres)', () => {
     expect(imp).toEqual({ d: '2026-11-09', a: '2026-11-15' });
   });
 
+  // FIN-R1-09 (auditoria do Financeiro, 28/11/2026): só o MAIOR trecho sem lançamento era conferido — 7 dias com a loja fechada
+  // escondiam 5 dias com venda noutro trecho, e o arquivo cortado pelo banco passava sem aviso.
+  it('FIN-R1-09: dois trechos sem lançamento — o maior sem venda, o menor com venda: avisa o menor', async () => {
+    const { t, lojas } = await novaEmpresa();
+    const arq = sgml(
+      [
+        { d: '20261101', v: '10,00', f: 'E1', m: 'PIX RECEBIDO' },
+        { d: '20261109', v: '11,00', f: 'E2', m: 'PIX RECEBIDO' }, // 02 a 08: 7 dias, loja fechada
+        { d: '20261115', v: '12,00', f: 'E3', m: 'PIX RECEBIDO' }, // 10 a 14: 5 dias, com venda no dia 12
+        { d: '20261116', v: '13,00', f: 'E4', m: 'PIX RECEBIDO' },
+      ],
+      { ate: '20261116' },
+    );
+    await admin.query(`insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', 50, '2026-11-12T15:00:00Z')`, [t, lojas[0]]);
+    expect(await svc.conferir(t, null, arq)).toMatchObject({ caso: 'buraco', buraco: { de: '2026-11-10', ate: '2026-11-14' } });
+  });
+
   it('venda de outra loja não conta para o buraco desta', async () => {
     const { t, lojas, user } = await novaEmpresa(2);
     await admin.query(`insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', 50, '2026-11-12T15:00:00Z')`, [t, lojas[1]]);

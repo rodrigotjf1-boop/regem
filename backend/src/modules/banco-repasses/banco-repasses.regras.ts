@@ -127,19 +127,36 @@ const diaEmMs = (d: string) => Date.parse(`${d}T12:00:00Z`);
 const msEmDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const UM_DIA = 86_400_000;
 
-/** O maior trecho de dias sem nenhum lançamento dentro do período do arquivo (com as pontas), ou `null` se for curto. */
-export function maiorBuraco(datas: string[], de: string | null, ate: string | null, minimo = DIAS_PARA_BURACO): { de: string; ate: string; dias: number } | null {
-  if (!datas.length) return null;
+export type Buraco = { de: string; ate: string; dias: number };
+
+/**
+ * TODOS os trechos de `minimo` dias ou mais sem nenhum lançamento dentro do período do arquivo (com as pontas), do maior para o
+ * menor (no empate, o mais antigo primeiro). FIN-R1-09 (auditoria do Financeiro, 28/11/2026): só o MAIOR era conferido — 7 dias
+ * com a loja fechada escondiam 5 dias com venda noutro trecho, e o arquivo cortado pelo banco passava sem aviso.
+ */
+export function buracos(datas: string[], de: string | null, ate: string | null, minimo = DIAS_PARA_BURACO): Buraco[] {
+  if (!datas.length) return [];
   const unicas = [...new Set(datas)].sort();
   const inicio = de && de < unicas[0] ? de : unicas[0];
   const fim = ate && ate > unicas[unicas.length - 1] ? ate : unicas[unicas.length - 1];
-  let melhor: { de: string; ate: string; dias: number } | null = null;
+  const achados: Buraco[] = [];
   const pontos = [diaEmMs(inicio) - UM_DIA, ...unicas.map(diaEmMs), diaEmMs(fim) + UM_DIA];
   for (let i = 1; i < pontos.length; i++) {
     const dias = Math.round((pontos[i] - pontos[i - 1]) / UM_DIA) - 1;
-    if (dias >= minimo && (!melhor || dias > melhor.dias)) melhor = { de: msEmDia(pontos[i - 1] + UM_DIA), ate: msEmDia(pontos[i] - UM_DIA), dias };
+    if (dias >= minimo) achados.push({ de: msEmDia(pontos[i - 1] + UM_DIA), ate: msEmDia(pontos[i] - UM_DIA), dias });
   }
-  return melhor;
+  return achados.sort((a, b) => b.dias - a.dias || a.de.localeCompare(b.de));
+}
+
+/** O maior trecho de dias sem nenhum lançamento dentro do período do arquivo (com as pontas), ou `null` se for curto. */
+export function maiorBuraco(datas: string[], de: string | null, ate: string | null, minimo = DIAS_PARA_BURACO): Buraco | null {
+  return buracos(datas, de, ate, minimo)[0] ?? null;
+}
+
+/** O maior trecho em que a loja vendeu (algum dia de `diasComVenda`, `YYYY-MM-DD` no fuso da loja), ou `null`. */
+export function buracoComVendaEm(trechos: Buraco[], diasComVenda: Iterable<string>): Buraco | null {
+  const vendeu = [...diasComVenda];
+  return trechos.find((b) => vendeu.some((d) => d >= b.de && d <= b.ate)) ?? null;
 }
 
 // ── as frases da recusa ────────────────────────────────────────────────────────────────────────────────────────────
