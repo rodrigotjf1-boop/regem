@@ -248,6 +248,21 @@ try {
     assert.equal(ad.etapaObrigatoria(MOLHOS), false);
   });
 
+  caso('TEF: a forma da maquininha é a escolhida (FIN-R1-05: o débito saía como crédito)', () => {
+    assert.equal(b.formaDaMaquininha('debito'), 'debito');
+    assert.equal(b.formaDaMaquininha('pix'), 'pix');
+    assert.equal(b.formaDaMaquininha('credito'), 'credito');
+    assert.equal(b.formaDaMaquininha(undefined), 'credito');
+  });
+
+  caso('TEF: a nova tentativa da mesma venda não cobra de novo (FIN-R1-04)', () => {
+    const aprovada = { id: 'tef-1', centavos: 4590, formaId: 'f-debito' };
+    assert.equal(b.usoDaAprovacao(null, 4590, 'f-debito'), 'cobrar');
+    assert.equal(b.usoDaAprovacao(aprovada, 4590, 'f-debito'), 'reusar');
+    assert.equal(b.usoDaAprovacao(aprovada, 5090, 'f-debito'), 'diferente'); // mexeu no carrinho depois de aprovar
+    assert.equal(b.usoDaAprovacao(aprovada, 4590, 'f-credito'), 'diferente'); // trocou a forma
+  });
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
