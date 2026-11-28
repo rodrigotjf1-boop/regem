@@ -207,6 +207,25 @@ describe('planilha de produtos — leitura e classificação', () => {
       ], COM_COMERCIAL);
       expect(situacoes(p)).toEqual({ 'Hambúrguer pequeno de teste': ['igual', 'c1', 'comercial'] });
     });
+
+    // EST-R1-06 (auditoria do Estoque, 28/11/2026): a confirmação barra o repetido pelo nome E pelo nome comercial
+    // (`produtos-planilha.service` `confirmar`); a prévia só olhava o nome — prometia importar a 2ª linha, e ela sumia.
+    it('a 2ª linha com o MESMO nome comercial (ou cujo nome é o comercial de uma anterior) é "repetido", como na gravação', () => {
+      const p = previaDe([
+        ['Produto', 'Nome comercial', 'Unidade'],
+        ['Farinha de teste', 'Saco marca Z', 'saco'],
+        ['Mistura de teste', 'Saco marca Z', 'saco'],
+        ['Saco marca Z', '', 'saco'],
+        ['Fubá de teste', 'Saco marca W', 'saco'],
+      ], []);
+      expect(situacoes(p)).toEqual({
+        'Farinha de teste': ['novo', null, null],
+        'Mistura de teste': ['repetido', null, null],
+        'Saco marca Z': ['repetido', null, null],
+        'Fubá de teste': ['novo', null, null],
+      });
+      expect(p.resumo).toMatchObject({ novos: 2, repetidos: 2 });
+    });
   });
 });
 

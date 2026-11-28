@@ -206,12 +206,13 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
 
 // Dados de estoque que o cardapio precisa para calcular "esgotado". Cacheados por
 // loja (ver mapasEstoque) porque a soma do saldo varre todo o historico.
+// Componente do combo: ficha OU item de revenda OU outro combo (`comboId`, EST-R1-01). Guardar só `fichaId` (como era)
+// perdia o componente industrializado — a bebida do combo nunca esgotava.
+type ComponenteDoCombo = { fichaId: string | null; itemId: string | null; comboId: string | null };
 type MapasEstoque = {
   saldo: Map<string, number>;
   ingMap: Map<string, any[]>;
-  // Componentes do combo: ficha OU item de revenda. Guardar só `fichaId` (como era)
-  // perdia o componente industrializado — a bebida do combo nunca esgotava.
-  comboMap: Map<string, { fichaId: string | null; itemId: string | null }[]>;
+  comboMap: Map<string, ComponenteDoCombo[]>;
 };
 
 /** O benefício do pedido (prêmio, cashback) já foi usado por outro pedido: desfaz a transação do consumo (CAR-B-05). */
@@ -1587,8 +1588,8 @@ export class CardapioService {
       // consome (`acumularProduto`). Componente retirado do combo (soft-delete da
       // mig 242) fica de fora — senão o combo esgotaria por um item que não sai mais.
       this.db.execute(sql`
-        select pci.combo_produto_id as "comboId", p.ficha_id as "fichaId",
-               p.item_id as "itemId", p.controla_estoque as "controla"
+        select pci.combo_produto_id as "comboId", p.id as "componenteId", p.tipo,
+               p.ficha_id as "fichaId", p.item_id as "itemId", p.controla_estoque as "controla"
         from produto_combo_item pci
         join produto p on p.id = pci.componente_produto_id
         where p.tenant_id = ${tenantId} and pci.deleted_at is null
@@ -1605,14 +1606,15 @@ export class CardapioService {
       ingMap.set(r.fichaId, arr);
     }
 
-    const comboMap = new Map<string, { fichaId: string | null; itemId: string | null }[]>();
+    const comboMap = new Map<string, ComponenteDoCombo[]>();
     for (const r of comboRows.rows ?? comboRows) {
       // Componente que não controla estoque não é consumido pela venda — então
       // também não pode esgotar o combo.
       if (r.controla === false) continue;
-      if (!r.fichaId && !r.itemId) continue;
+      const combo = r.tipo === 'combo'; // combo dentro de combo: esgota pelos produtos dele (EST-R1-01)
+      if (!combo && !r.fichaId && !r.itemId) continue;
       const arr = comboMap.get(r.comboId) ?? [];
-      arr.push({ fichaId: r.fichaId ?? null, itemId: r.itemId ?? null });
+      arr.push({ fichaId: r.fichaId ?? null, itemId: r.itemId ?? null, comboId: combo ? String(r.componenteId) : null });
       comboMap.set(r.comboId, arr);
     }
 
@@ -1661,12 +1663,16 @@ export class CardapioService {
     // mig 148 — a lata de refrigerante). A venda baixava o item, mas o esgotamento
     // não olhava para ele: o saldo ia a zero e o produto seguia vendendo para sempre,
     // empurrando o estoque para negativo. Mesma coisa dentro do combo.
+    // Combo dentro de combo (EST-R1-01): o de dentro entra pelos produtos dele, como na venda; ciclo para no combo já aberto.
+    const itensDoCombo = (comboId: string, abertos: Set<string>): string[] => {
+      if (abertos.has(comboId)) return [];
+      const proximos = new Set(abertos).add(comboId);
+      return (comboMap.get(comboId) ?? []).flatMap((c) =>
+        c.comboId ? itensDoCombo(c.comboId, proximos) : c.fichaId ? itensDaFicha(c.fichaId, new Set()) : c.itemId ? [c.itemId] : [],
+      );
+    };
     const itensDoProduto = (p: any): string[] => {
-      if (p.tipo === 'combo') {
-        return (comboMap.get(p.id) ?? []).flatMap((c) =>
-          c.fichaId ? itensDaFicha(c.fichaId, new Set()) : c.itemId ? [c.itemId] : [],
-        );
-      }
+      if (p.tipo === 'combo') return itensDoCombo(p.id, new Set());
       if (p.fichaId) return itensDaFicha(p.fichaId, new Set());
       if (p.itemId) return [p.itemId]; // revenda: baixa direta do item vinculado
       return [];

@@ -13,7 +13,15 @@ import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { arredondarEstoque, arredondarInformado, CASAS_INFORMADO, chaveUnidade, fatorParaEstoque, type Conversao } from '../../common/conversao-unidade';
 import { conferirConversoes, unidadeOuPadrao } from '../estoque/unidades';
-import { custoDaLinhaDaFicha, custoTotalFicha, fichaAlcancavel, fichaComCustoCompleto, type FichaCusto } from '../../common/regras-negocio';
+import {
+  custoDaLinhaDaFicha,
+  custoTotalFicha,
+  fichaAlcancavel,
+  fichaComCustoCompleto,
+  PROFUNDIDADE_MAXIMA_DA_FICHA,
+  profundidadeDaCadeia,
+  type FichaCusto,
+} from '../../common/regras-negocio';
 import { carregarEstruturaDasFichas, carregarFichas, custoPorUnidadeDaFicha, dependenciasDasFichas, mesmaEmbalagemDaEmpresa, rendeEm, type Rendimento } from './fichas-carga';
 import { CreateFichaDto } from './dto/create-ficha.dto';
 import { CreateIngredienteDto } from './dto/create-ingrediente.dto';
@@ -162,6 +170,7 @@ export class FichasService {
             throw new BadRequestException('Sub-ficha inválida para este tenant.');
           }
         }
+        await this.validarProfundidade(tenantId, null, subs);
       }
       linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
     }
@@ -417,11 +426,11 @@ export class FichasService {
     // sub-fichas, produto feito na loja, conversão de cada linha) — a recusa não deixa a ficha pela metade.
     let linhas: CreateIngredienteDto[] | null = null;
     if (dto.ingredientes) {
-      for (const s of dto.ingredientes
-        .map((i) => i.subFichaId)
-        .filter((x): x is string => !!x)) {
+      const subsNovas = dto.ingredientes.map((i) => i.subFichaId).filter((x): x is string => !!x);
+      for (const s of subsNovas) {
         await this.validarSubFicha(tenantId, id, s);
       }
+      await this.validarProfundidade(tenantId, id, subsNovas);
       await this.validarProdutosFeitos(
         tenantId,
         id,
@@ -563,6 +572,22 @@ export class FichasService {
     }
   }
 
+  // A cadeia de sub-receitas que passa por esta ficha não pode passar de 3 fichas com as sub-receitas `subsNovas` no lugar das
+  // de hoje (EST-R1-05; `profundidadeDaCadeia`). `fichaId` null = ficha nova (ninguém a usa ainda).
+  private async validarProfundidade(tenantId: string, fichaId: string | null, subsNovas: string[]) {
+    if (!subsNovas.length) return;
+    const { fichas, ings } = await carregarEstruturaDasFichas(this.db, tenantId);
+    const vivas = new Set(fichas.map((f) => f.id));
+    const subsDeCada: Record<string, string[]> = {};
+    for (const i of ings) if (i.subFichaId && vivas.has(i.subFichaId)) (subsDeCada[i.fichaId] ??= []).push(i.subFichaId);
+    const n = profundidadeDaCadeia(fichaId ?? '__ficha_nova__', subsNovas, subsDeCada);
+    if (n > PROFUNDIDADE_MAXIMA_DA_FICHA) {
+      throw new BadRequestException(
+        `Fichas dentro de fichas vão até ${PROFUNDIDADE_MAXIMA_DA_FICHA} níveis (a ficha, a sub-receita e a sub-receita dela). Com esta ligação a cadeia ficaria com ${n}.`,
+      );
+    }
+  }
+
   // Garante que a sub-ficha existe no tenant e que a ligação não cria ciclo.
   private async validarSubFicha(
     tenantId: string,
@@ -594,8 +619,15 @@ export class FichasService {
   ) {
     await this.getOne(tenantId, fichaId);
     this.conferirCanais([dto]);
-    if (dto.subFichaId) await this.validarSubFicha(tenantId, fichaId, dto.subFichaId);
-    else if (dto.itemId) await this.validarProdutosFeitos(tenantId, fichaId, [dto.itemId]);
+    if (dto.subFichaId) {
+      await this.validarSubFicha(tenantId, fichaId, dto.subFichaId);
+      const atuais = await this.db
+        .select({ sub: fichaIngrediente.subFichaId })
+        .from(fichaIngrediente)
+        .where(and(eq(fichaIngrediente.tenantId, tenantId), eq(fichaIngrediente.fichaId, fichaId), isNull(fichaIngrediente.deletedAt)));
+      const subs = atuais.map((x: any) => x.sub).filter((x: any): x is string => !!x);
+      await this.validarProfundidade(tenantId, fichaId, [...subs, dto.subFichaId]);
+    } else if (dto.itemId) await this.validarProdutosFeitos(tenantId, fichaId, [dto.itemId]);
     const [linha] = await this.linhasParaGravar(tenantId, [dto]);
     await this.db.insert(fichaIngrediente).values({
       tenantId,
