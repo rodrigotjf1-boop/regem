@@ -777,6 +777,25 @@ descrever('Messenger do Facebook (Postgres + Facebook e n8n de mentira)', () => 
 
   // ───── o robô: "chamar atendente", as consultas e as rotas que recusam fb: ─────
 
+  // ERR-691 (28/11/2026): o fluxo "porta única" do n8n manda a ficha da conversa no CABEÇALHO `x-regem-conversa`.
+  it('"chamar atendente" com a ficha do Messenger no CABEÇALHO (o fluxo porta única): abre o caso; a de outro cliente, 401', async () => {
+    await ligarConta({ robo: true });
+    await svc.processar(aviso({ mid: 'm_h9', texto: 'Posso pagar metade no Pix?' }));
+    await expect(
+      cardapio.abrirAtendimento(tok(), { tipo: 'humano', telefone: `fb:${PSID}`, mensagem: 'Motivo: x' }, SENHA, assinarConversaDoMessenger(T, '99998888777766')),
+    ).rejects.toThrow('Messenger');
+    expect(await casos()).toHaveLength(0);
+    const r: any = await cardapio.abrirAtendimento(
+      tok(),
+      { tipo: 'humano', telefone: `fb:${PSID}`, mensagem: 'Motivo: pagamento\nQuer: metade no Pix\nJá fiz: disse as formas' },
+      SENHA,
+      assinarConversaDoMessenger(T, PSID),
+    );
+    expect(r).toMatchObject({ ok: true, posicao: 1 });
+    const [c] = await casos();
+    expect(c).toMatchObject({ status: 'aberto', tipo: 'messenger', canal: 'messenger' });
+  });
+
   it('"chamar atendente": o caso do Messenger com o resumo e a posição, e UM "já chamei" (V83, pelo serviço de verdade)', async () => {
     await ligarConta({ robo: true });
     await svc.processar(aviso({ mid: 'm_h1', texto: 'Quero fazer uma encomenda para 15 pessoas' }));

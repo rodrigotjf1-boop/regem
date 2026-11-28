@@ -502,15 +502,20 @@ export class CardapioService {
     if (ehChaveDeTeste(dto?.telefone)) return this.simularAtendimentoNoTeste(cfg, dto);
     // O robô no Direct do Instagram (mig 378): o "telefone" é `ig:<igsid>` — o caso é o do Direct, só com a ficha do Direct
     // desta empresa e deste cliente. NUNCA cai no caminho do telefone: tirando o `ig:`, sobram dígitos (V79).
+    // A ficha do Direct (e a do Messenger) vem no CORPO (`conversa`, os fluxos do Direct) ou no CABEÇALHO `x-regem-conversa`
+    // (o fluxo "porta única" 2.x, que atende todos os canais e manda a ficha só no cabeçalho — sem ela, o caso do cliente do
+    // Instagram voltava 401 e o robô dizia "não consegui chamar a equipe", ERR-691). A ficha é a mesma, assinada; a
+    // conferência é a mesma (empresa e cliente).
+    const comFicha = { ...dto, conversa: dto?.conversa ?? (typeof ficha === 'string' ? ficha : undefined) };
     if (ehChaveDoDirect(dto?.telefone)) {
       if (!this.instagram || !idDaChave(dto?.telefone)) throw new UnauthorizedException('Conversa do Direct inválida.');
-      return this.instagram.abrirPeloRobo(cfg.tenantId, dto);
+      return this.instagram.abrirPeloRobo(cfg.tenantId, comFicha);
     }
     // O robô no Messenger do Facebook (mig 386): o "telefone" é `fb:<psid>` — o caso é o do Messenger, só com a ficha do
     // Messenger desta empresa e deste cliente. NUNCA cai no caminho do telefone: tirando o `fb:`, sobram dígitos (V79).
     if (ehChaveDoMessenger(dto?.telefone)) {
       if (!this.messenger || !idDaChaveDoMessenger(dto?.telefone)) throw new UnauthorizedException('Conversa do Messenger inválida.');
-      return this.messenger.abrirPeloRobo(cfg.tenantId, dto);
+      return this.messenger.abrirPeloRobo(cfg.tenantId, comFicha);
     }
     // O atendente virtual no CHAT DO iFOOD E DA 99 (F5, mig 383): o "telefone" é `chat:<id da fala>` — o caso é o de chat
     // DESSA conversa (a da empresa do token), pelo mesmo caminho dos casos do chat. NUNCA cai no caminho do telefone.
