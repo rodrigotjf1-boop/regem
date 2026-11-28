@@ -3396,7 +3396,8 @@ conferidos no código. O princípio: o que foi autorizado antes e roda depois co
 - **B-07:** o "loja única" em cache guarda qual é a loja; a loja fixa diferente dela vence, e criar ou apagar loja limpa o cache.
 - **B-09:** a tarefa autorizada só chama a API se o método, o caminho e os campos gravados forem os da tarefa aberta; a escrita
   só vai ao próprio servidor, em `/api/v1/`.
-- **Fica:** A-06 (pedir a senha ao gerar o código — muda a tela, decisão do dono).
+- Com isto, os 13 achados do bloco A e os do bloco B estão fechados (o A-06, a senha ao gerar o código, saiu no #1412 com a
+  mig 516).
 
 ### Dias especiais H2b — o feriado pelo Mister (27/11/2026; SEM migration; só na nuvem)
 
