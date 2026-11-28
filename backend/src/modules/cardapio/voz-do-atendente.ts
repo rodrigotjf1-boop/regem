@@ -21,11 +21,18 @@ export const FALA_MAX_DO_ATENDENTE = 1500;
 /** O prazo TOTAL da fala (V106): o Graph tem 18 s (Gemini e, se cair, a voz de reserva); o fluxo espera 22 s. */
 export const PRAZO_DA_VOZ_DO_ATENDENTE_MS = 20_000;
 
-/** O texto da fala, limpo: sem as marcas do WhatsApp nem emoji; vazio = nada a falar. */
+/**
+ * O texto da fala, limpo: sem as marcas do WhatsApp nem emoji; vazio = nada a falar. E escrito como se FALA (o dono,
+ * 28/11/2026: a voz disse "o pedido tem 1 vezes número zero sete" — "podendo ser mais humano e dizer 'tem um número 7'"):
+ * a quantidade "1x Número 07" vira "1 Número 7" (a voz lia o "x" como "vezes") e o zero na frente de um número some
+ * ("Número 07" → "Número 7"), menos em hora ("07:30", "7h"), data ("07/12") e valor ("0,50").
+ */
 export function textoDaFala(texto: unknown): string {
   return String(texto ?? '')
     .replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, '')
     .replace(/[*_~`]/g, '')
+    .replace(/(^|[^\p{L}\d])(\d{1,3}) ?[xX×](?=\s+[\p{L}\d])/gu, '$1$2')
+    .replace(/(^|[^\d:,./])0(\d)(?!\d|[:/hH]|[.,]\d)/g, '$1$2')
     .replace(/[ \t]+/g, ' ')
     .replace(/ +([,.;:!?])/g, '$1')
     .replace(/ *\n */g, '\n')
