@@ -689,7 +689,19 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return this.semMudar(
         ctx,
         menu,
-        recusa('horario', conf.mensagem, conf.sugestoes?.length ? { sugestoes: conf.sugestoes, comoResponder: 'ofereça as duas mais perto como opções e, escolhida, mexer_no_pedido com acao = agendar e observacao = o dia e a hora' } : {}),
+        recusa(
+          'horario',
+          conf.mensagem,
+          conf.sugestoes?.length
+            ? {
+                sugestoes: conf.sugestoes,
+                comoResponder:
+                  conf.motivo === 'duvida'
+                    ? 'pergunte se é de manhã ou à noite com as duas opções e, escolhida, mexer_no_pedido com acao = agendar e observacao = a opção como veio'
+                    : 'ofereça as duas mais perto como opções e, escolhida, mexer_no_pedido com acao = agendar e observacao = o dia e a hora',
+              }
+            : {},
+        ),
       );
     if (conf.tirar) {
       const r = await this.mudar(ctx, (c) => {
@@ -705,6 +717,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       menu,
       r,
       `agendado para ${conf.quando.texto} (chega entre ${conf.quando.hora} e ${conf.quando.ate}); a cozinha começa às ${conf.comeca}` +
+        // "8 horas" numa loja que atende à noite (regra do dono, 28/11/2026): o atendente diz o horário ENTENDIDO.
+        (conf.entendido
+          ? `. O cliente disse ${conf.entendido.disse}; pelo horário de atendimento da loja, ficou ${conf.entendido.ficou} — diga ao cliente o horário entendido (ex.: "vou agendar para as ${conf.entendido.ficou}, no nosso horário de atendimento")`
+          : '') +
         (conf.pixObrigatorio ? '. O pedido agendado é pago no Pix, na hora: o Regem manda o código depois de registrar' : ''),
     );
   }
@@ -760,8 +776,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (e.ok === false) return e;
     const lido = horarioDoTexto(dto?.observacao);
     if (!lido || 'tirar' in lido) return recusa('horario', 'Pergunte o novo dia e a hora (ex.: hoje 20:00, amanhã 12:30).');
+    // "8 horas" vale pelo horário de atendimento da loja (regra do dono, 28/11/2026): a mesma escolha do agendar; com a loja
+    // atendendo nos dois horários, pergunta-se. A conferência de verdade (janela, limite, preparo) é a do mudarHorarioDoAgendado.
+    const esc: any = await this.cardapio.horarioParaORobo(ctx.token, dto?.observacao, e.p.tipo).catch(() => null);
+    if (esc && !esc.ok && esc.motivo === 'duvida')
+      return recusa('horario', esc.mensagem, {
+        sugestoes: esc.sugestoes,
+        comoResponder: `pergunte se é de manhã ou à noite com as duas opções e, escolhida, mexer_no_pedido com acao = pedido_horario, linha = ${e.numero} e observacao = a opção como veio`,
+      });
+    const valor: string = typeof esc?.valor === 'string' ? esc.valor : lido.valor;
     try {
-      const r: any = await this.cardapio.mudarHorarioDoAgendado(ctx.cfg, e.p.id, lido.valor, { origem: 'robo' });
+      const r: any = await this.cardapio.mudarHorarioDoAgendado(ctx.cfg, e.p.id, valor, { origem: 'robo' });
       if (!r.mudou) return { ok: true, numero: e.numero, mudou: false, agendadoPara: quandoDoAgendado(new Date(e.p.agendamento)).texto };
       return {
         ok: true,
