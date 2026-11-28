@@ -22,6 +22,22 @@ describe('a voz do atendente pelo DMS Graph', () => {
       expect(textoDaFala('a'.repeat(2000)).length).toBe(1500);
     });
 
+    // O dono (28/11/2026): a voz disse "o pedido tem 1 vezes número zero sete" — "podendo ser mais humano".
+    it('a fala como se fala: "1x Número 07" vira "1 Número 7"; hora, data e valor ficam como estão', () => {
+      expect(textoDaFala('O pedido tem 1x Número 07 e 1x Coca Zero, agendado para hoje às 20h.')).toBe(
+        'O pedido tem 1 Número 7 e 1 Coca Zero, agendado para hoje às 20h.',
+      );
+      expect(textoDaFala('2x X-Bacon, 3 x Coca e 10× Pastel')).toBe('2 X-Bacon, 3 Coca e 10 Pastel');
+      expect(textoDaFala('Seu pedido é o nº 07.')).toBe('Seu pedido é o nº 7.');
+      expect(textoDaFala('Número 07')).toBe('Número 7');
+      // Fica como está: hora, data, valor, número de verdade e palavra com x.
+      expect(textoDaFala('Chega às 07:30, ou às 08h, no dia 07/12, por R$ 0,50.')).toBe('Chega às 07:30, ou às 08h, no dia 07/12, por R$ 0,50.');
+      expect(textoDaFala('O pedido 2007 e o 100 estão prontos.')).toBe('O pedido 2007 e o 100 estão prontos.');
+      expect(textoDaFala('X-Bacon, 1 Coca 2l e o xis')).toBe('X-Bacon, 1 Coca 2l e o xis');
+      expect(textoDaFala('Ligue 0800 ou 9x')).toBe('Ligue 0800 ou 9x');
+      expect(textoDaFala('Fica 17,07 ou 1.07, e o lanche 07, ok?')).toBe('Fica 17,07 ou 1.07, e o lanche 7, ok?');
+    });
+
     it('o estilo é o do Mister, SEMPRE com as pausas: irritado ou preocupado → calma; apressado → direta; neutro → neutro', () => {
       expect(estiloDaVozDoAtendente('irritado', 'Poxa, sinto muito pela demora.', 'cadê meu lanche')).toEqual({ tom: 'calmo', risada: false, pausas: true });
       expect(estiloDaVozDoAtendente('preocupado', 'Fica tranquilo, já confiro.', '')).toEqual({ tom: 'calmo', risada: false, pausas: true });

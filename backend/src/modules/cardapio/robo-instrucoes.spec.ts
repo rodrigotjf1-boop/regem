@@ -26,6 +26,17 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f43 (28/11/2026) — o dono no celular: a voz disse "o pedido tem 1 vezes número 07"; "podendo ser mais humano".
+  it('.f43: os itens na conversa como se fala, sem "1x" nem o zero na frente — nos dois fluxos do WhatsApp, não no Direct', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-11-28.f43').toBe(true);
+    for (const t of [texto, instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto]) {
+      expect(t).toContain('Os itens na conversa vão como se fala: "Tem um Número 7 e uma Coca Zero"');
+      expect(t).toContain('nunca "1x", que a voz lê "um vezes"');
+      expect(t).toContain('O "1x" fica só no resumo que o sistema manda.');
+    }
+    expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).not.toContain('Os itens na conversa vão como se fala');
+  });
+
   // .f41 (27/11/2026) — pedido do dono: "um atendimento com carisma, e jogo de cintura nos momentos de reclamação".
   describe('CARISMA E JOGO DE CINTURA (.f41)', () => {
     const f1 = texto;
