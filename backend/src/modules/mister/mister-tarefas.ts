@@ -194,6 +194,27 @@ export function pedidoDaTarefa(entrada: unknown, loja: LojaDaTarefa, origem: unk
   return { f, t, metodo, caminho, corpo: r.corpo, resumo };
 }
 
+/**
+ * Rodada 7, MIS-B-09 (ERR-661): na execução, a chamada gravada (método, caminho e corpo) tem de ser a da tarefa aberta da rota
+ * gravada — o método da rota, o caminho da rota com cada `{param}` trocado por um UUID inteiro e nada mais (nem `?`, nem `..`),
+ * e só campos da tarefa no corpo. Uma proposta incoerente não emite bilhete nem chama a API.
+ */
+export function chamadaDaTarefaConfere(rota: unknown, metodo: unknown, caminho: unknown, corpo: unknown): boolean {
+  const t = tarefaAberta(rota);
+  if (!t || typeof metodo !== 'string' || typeof caminho !== 'string') return false;
+  const [m, base] = t.rota.split(' ');
+  if (metodo !== m || !base) return false;
+  const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+  const molde = base
+    .split(/(\{[^}]+\})/)
+    .map((parte) => (/^\{[^}]+\}$/.test(parte) ? uuid : parte.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('');
+  if (!new RegExp(`^${molde}$`).test(caminho)) return false;
+  if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) return false;
+  const nomes = new Set(t.campos.map((c) => c.nome));
+  return Object.keys(corpo).every((k) => nomes.has(k));
+}
+
 /** A data AAAA-MM-DD que existe no calendário (o dia 31/02 não passa: o `Date` o levaria a março). */
 function dataDoCalendario(s: string): boolean {
   if (!DATA.test(s)) return false;

@@ -3387,6 +3387,18 @@ conferidos no código. O princípio: o que foi autorizado antes e roda depois co
 - **Para depois:** o guarda do sincronismo aceitar o servidor sem loja (instalação antiga de loja única) e o "Resolvido"
   reconferir papel e loja de agora.
 
+**Rodada 7 — as sobras dos blocos A e B (28/11/2026; ERR-662, V130 ampliada; SEM migration):**
+- **A-11:** a instância do Mister na Evolution passa a ser assinada por um segredo SÓ dele (`MISTER_EVOLUTION_SEGREDO`), que o
+  n8n e as lojas não têm; com a assinatura das lojas, o aviso na instância do Mister é descartado (nem o Mister trata, nem vai
+  ao caminho das lojas). Sem o segredo, o modo QR do Mister não liga. Em 28/11 o Mister estava na API oficial, sem instância na
+  Evolution: nada no ar muda.
+- **B-06:** o guarda dos módulos usa a loja que a pessoa usa (a fixa, ou a escolhida pelo presidente no seletor).
+- **B-07:** o "loja única" em cache guarda qual é a loja; a loja fixa diferente dela vence, e criar ou apagar loja limpa o cache.
+- **B-09:** a tarefa autorizada só chama a API se o método, o caminho e os campos gravados forem os da tarefa aberta; a escrita
+  só vai ao próprio servidor, em `/api/v1/`.
+- Com isto, os 13 achados do bloco A e os do bloco B estão fechados (o A-06, a senha ao gerar o código, saiu no #1412 com a
+  mig 516).
+
 ### Dias especiais H2b — o feriado pelo Mister (27/11/2026; SEM migration; só na nuvem)
 
 Fase H2b do protótipo `mockups/regem-dias-especiais.html` (aba "No Mister"; decisões 4 e 8).

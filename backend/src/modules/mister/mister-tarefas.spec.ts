@@ -1,6 +1,6 @@
 import { TAREFAS_ABERTAS } from './mapa/tarefas-abertas';
 import { funcaoDoMapa } from './mapa/busca-no-mapa';
-import { RESUMO_NO_MAXIMO, TEXTOS_DAS_TAREFAS, apresentacaoDaTarefa, camposParaAIa, pedidoDaTarefa, procurarTarefas, tarefasNoMister } from './mister-tarefas';
+import { RESUMO_NO_MAXIMO, TEXTOS_DAS_TAREFAS, apresentacaoDaTarefa, camposParaAIa, chamadaDaTarefaConfere, pedidoDaTarefa, procurarTarefas, tarefasNoMister } from './mister-tarefas';
 import { procurarTelas } from './mister-telas.service';
 import { idDaTarefa } from './mister-tarefas.service';
 
@@ -435,5 +435,22 @@ describe('Rodada 7, bloco C (ERR-650) · o mapa e as tarefas', () => {
     expect(pedidoDaTarefa({ rota: 'POST /api/v1/fichas/embalagem', campos: { mesmaEmbalagem: ['true'] } }, LOJA)).toHaveProperty('erro', expect.stringContaining('true ou false'));
     // A lista de ids só com textos.
     expect(pedidoDaTarefa({ rota: 'POST /api/v1/contagem/listas', campos: { nome: 'X', itemIds: [[ID], ID2] } }, LOJA)).toHaveProperty('erro', expect.stringContaining('ids'));
+  });
+
+  it('ERR-661 · MIS-B-09: a chamada gravada só vale se é a da tarefa aberta (método, caminho com UUID, campos dela)', () => {
+    const ROTA = 'POST /api/v1/manutencao/{id}/status';
+    const id = '3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b91';
+    expect(chamadaDaTarefaConfere(ROTA, 'POST', `/api/v1/manutencao/${id}/status`, { status: 'concluido' })).toBe(true);
+    // Toda tarefa que o mapa abre confere com a própria chamada que o `pedidoDaTarefa` monta.
+    for (const t of TAREFAS_ABERTAS) {
+      const [m, base] = t.rota.split(' ');
+      expect([t.rota, chamadaDaTarefaConfere(t.rota, m, base.replace(/\{[^}]+\}/g, id), {})]).toEqual([t.rota, true]);
+    }
+    expect(chamadaDaTarefaConfere(ROTA, 'DELETE', `/api/v1/manutencao/${id}/status`, {})).toBe(false);
+    expect(chamadaDaTarefaConfere(ROTA, 'POST', '/api/v1/colaboradores', {})).toBe(false);
+    expect(chamadaDaTarefaConfere(ROTA, 'POST', `/api/v1/manutencao/${id}/status?x=1`, {})).toBe(false);
+    expect(chamadaDaTarefaConfere(ROTA, 'POST', `/api/v1/manutencao/../colaboradores/status`, {})).toBe(false);
+    expect(chamadaDaTarefaConfere(ROTA, 'POST', `/api/v1/manutencao/${id}/status`, { status: 'concluido', senha: 'x' })).toBe(false);
+    expect(chamadaDaTarefaConfere('POST /api/v1/nao-existe', 'POST', '/api/v1/nao-existe', {})).toBe(false);
   });
 });

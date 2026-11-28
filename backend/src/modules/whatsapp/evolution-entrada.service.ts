@@ -126,7 +126,7 @@ export class EvolutionEntradaService {
   }
 
   /** Um aviso da Evolution (já com a assinatura da instância conferida). Nunca lança. */
-  async processar(corpo: any, instancia: string): Promise<void> {
+  async processar(corpo: any, instancia: string, o: { doMister?: boolean } = {}): Promise<void> {
     try {
       // A chave da conversa de TESTE do atendente (mig 382) só nasce no Regem (a rota do teste): uma "instância" `teste:`
       // vinda de fora nunca entra — nem chega ao robô.
@@ -152,12 +152,12 @@ export class EvolutionEntradaService {
       const evento = String(corpo?.event ?? '').toLowerCase().replace(/_/g, '.');
       // Q2 (mig 437): a conexão da instância do Mister muda a situação no console; a das lojas segue sem tratamento aqui.
       if (evento === 'connection.update') {
-        if (this.misterQr) await this.misterQr.conexaoDoEvolution(instancia, corpo?.data);
+        if (this.misterQr) await this.misterQr.conexaoDoEvolution(instancia, corpo?.data, !!o.doMister);
         return;
       }
       if (evento !== 'messages.upsert') return;
       const lista = Array.isArray(corpo?.data) ? corpo.data : [corpo?.data];
-      for (const data of lista) if (data?.key) await this.mensagem(data, instancia);
+      for (const data of lista) if (data?.key) await this.mensagem(data, instancia, !!o.doMister);
     } catch (e: any) {
       this.logger.warn(`aviso da Evolution (${instancia}) não processado: ${e?.message ?? e}`);
     }
@@ -189,7 +189,7 @@ export class EvolutionEntradaService {
     }
   }
 
-  private async mensagem(data: any, instancia: string): Promise<void> {
+  private async mensagem(data: any, instancia: string, doMister = false): Promise<void> {
     const key = data.key;
     const id = String(key?.id ?? '');
     const de = telefoneDaConversa(key);
@@ -198,7 +198,7 @@ export class EvolutionEntradaService {
 
     // Q1 (mig 436): a instância do Mister (com o Evolution em uso) é tratada pelo Mister e NUNCA segue para o caminho das
     // lojas — como o número do Mister na API oficial (`receberDaMeta`).
-    if (this.mister && (await this.mister.receberDoEvolution(instancia, { telefone: de, texto: lerMensagemEvolution(data).texto, wamid: id, deMim: !!key.fromMe }))) return;
+    if (this.mister && (await this.mister.receberDoEvolution(instancia, { telefone: de, texto: lerMensagemEvolution(data).texto, wamid: id, deMim: !!key.fromMe }, doMister))) return;
 
     const [cfg] = await this.db.select().from(cardapioConfig).where(eq(cardapioConfig.evolutionInstancia, instancia));
     if (!cfg) {

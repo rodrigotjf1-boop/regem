@@ -322,8 +322,14 @@ export class MisterEntradaService {
    * última autorização aberta da pessoa (o Evolution não tem botão), a não ser que a pergunta "de qual empresa?" esteja
    * de pé — aí o número é a empresa, como sempre.
    */
-  async receberDoEvolution(instancia: string, m: { telefone: string; texto: string; wamid: string | null; deMim: boolean }): Promise<boolean> {
+  async receberDoEvolution(instancia: string, m: { telefone: string; texto: string; wamid: string | null; deMim: boolean }, doMister = false): Promise<boolean> {
     if (!(await this.numero.daInstancia(instancia))) return false;
+    // Rodada 7, MIS-A-11 (ERR-661): na instância do Mister, só o aviso com a assinatura DELE (segredo só do Mister). Com a das
+    // lojas, é de quem tem a senha do robô: some aqui — nem o Mister trata, nem segue para o caminho das lojas.
+    if (!doMister) {
+      this.logger.warn('aviso na instância do Mister sem a assinatura do Mister: descartado.');
+      return true;
+    }
     if (m.deMim) return true;
     await this.numero.anotarEntradaPeloEvolution().catch((e) => this.logger.warn(`anotar a entrada falhou: ${e?.message ?? e}`));
     const tel = soDigitos(m.telefone);

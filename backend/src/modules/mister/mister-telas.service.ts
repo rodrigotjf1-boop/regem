@@ -243,6 +243,15 @@ export class MisterTelasService {
   ): Promise<{ status: number; mensagem: string; dados: unknown } | null> {
     const base = this.base();
     if (!base) return null;
+    // Rodada 7, MIS-B-09 (ERR-661): a escrita só vai ao próprio servidor, numa rota da API (nada de outro host, `..` ou `?`).
+    if (!/^\/api\/v1\/[A-Za-z0-9/_-]+$/.test(String(caminho ?? '')) || caminho.includes('//')) return null;
+    let alvo: URL;
+    try {
+      alvo = new URL(`${base}${caminho}`);
+    } catch {
+      return null;
+    }
+    if (alvo.origin !== new URL(base).origin) return null;
     const texto = JSON.stringify(corpo ?? {});
     let bilhete: string;
     try {
@@ -251,7 +260,7 @@ export class MisterTelasService {
       return null;
     }
     try {
-      const r = await fetch(`${base}${caminho}`, {
+      const r = await fetch(alvo, {
         method: metodo,
         redirect: 'manual',
         signal: AbortSignal.timeout(PRAZO_DA_LEITURA_MS),

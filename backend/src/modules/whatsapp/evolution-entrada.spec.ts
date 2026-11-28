@@ -4,7 +4,8 @@ import { EvolutionEntradaService, lerMensagemEvolution, telefoneDaConversa } fro
 import { esquecerEnvios, lembrarEnvio } from './evolution-envios';
 import { enderecoDoRobo, entregarAoRobo } from './entregar-ao-robo';
 import { esquecerAndamentos } from './resposta-em-andamento';
-import { assinaturaDaInstancia, assinaturaDaInstanciaOk, assinarParaORobo } from '../../common/segredo-robo';
+import { assinaturaDaInstancia, assinaturaDaInstanciaOk, assinarParaORobo, assinaturaDoMister, assinaturaDoMisterOk } from '../../common/segredo-robo';
+import { EvolutionEntradaController } from './evolution-entrada.controller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -261,6 +262,32 @@ describe('assinaturas', () => {
     delete process.env.BOT_RESOLVER_SECRET;
     expect(assinaturaDaInstancia('loja-a')).toBe('');
     expect(assinaturaDaInstanciaOk('loja-a', '')).toBe(false);
+  });
+
+  it('ERR-661 · MIS-A-11: o Mister tem assinatura de um segredo só dele; a das lojas não diz "é do Mister"', () => {
+    const antesMister = process.env.MISTER_EVOLUTION_SEGREDO;
+    try {
+      process.env.BOT_RESOLVER_SECRET = SENHA;
+      delete process.env.MISTER_EVOLUTION_SEGREDO;
+      expect(assinaturaDoMister('regem-mister-1')).toBe('');
+      expect(assinaturaDoMisterOk('regem-mister-1', '')).toBe(false);
+      process.env.MISTER_EVOLUTION_SEGREDO = 'so-do-mister';
+      const doMister = assinaturaDoMister('regem-mister-1');
+      expect(doMister).toHaveLength(64);
+      expect(doMister).not.toBe(assinaturaDaInstancia('regem-mister-1'));
+      expect(assinaturaDoMisterOk('regem-mister-1', doMister)).toBe(true);
+      expect(assinaturaDoMisterOk('regem-mister-1', assinaturaDaInstancia('regem-mister-1'))).toBe(false);
+      // O controlador: com a do Mister, o aviso segue marcado; com a das lojas, segue SEM a marca; sem nenhuma, 401.
+      const chamadas: any[] = [];
+      const ctrl = new EvolutionEntradaController({ processar: async (...a: any[]) => void chamadas.push(a) } as any);
+      ctrl.webhook({ instance: 'regem-mister-1' }, doMister);
+      ctrl.webhook({ instance: 'regem-mister-1' }, assinaturaDaInstancia('regem-mister-1'));
+      expect(() => ctrl.webhook({ instance: 'regem-mister-1' }, 'qualquer')).toThrow('Assinatura inválida.');
+      expect(chamadas.map((c) => c[2])).toEqual([{ doMister: true }, { doMister: false }]);
+    } finally {
+      if (antesMister === undefined) delete process.env.MISTER_EVOLUTION_SEGREDO;
+      else process.env.MISTER_EVOLUTION_SEGREDO = antesMister;
+    }
   });
 
   it('endereço do robô: o fluxo novo para as duas vias; a oficial cai no antigo enquanto não houver o novo', async () => {

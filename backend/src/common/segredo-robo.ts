@@ -30,12 +30,30 @@ export function assinaturaDaInstancia(instancia: string): string {
   return createHmac('sha256', s).update(`evolution:${instancia}`).digest('hex');
 }
 
-export function assinaturaDaInstanciaOk(instancia: string, recebida: unknown): boolean {
-  const esperada = assinaturaDaInstancia(instancia);
+function mesmaAssinatura(esperada: string, recebida: unknown): boolean {
   if (!esperada) return false;
   const a = Buffer.from(String(Array.isArray(recebida) ? recebida[0] : (recebida ?? '')));
   const b = Buffer.from(esperada);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function assinaturaDaInstanciaOk(instancia: string, recebida: unknown): boolean {
+  return mesmaAssinatura(assinaturaDaInstancia(instancia), recebida);
+}
+
+/**
+ * Rodada 7, MIS-A-11 (ERR-661): a assinatura da instância do MISTER vem de um segredo SÓ dele (`MISTER_EVOLUTION_SEGREDO`), que
+ * o n8n e as lojas não têm — a senha do robô (`BOT_RESOLVER_SECRET`) já circula no n8n e em URLs antigas, e quem a tem não
+ * pode falar como uma pessoa ligada ao Mister. Vazia sem o segredo: sem ele, o Mister não liga pela conexão por QR Code.
+ */
+export function assinaturaDoMister(instancia: string): string {
+  const s = process.env.MISTER_EVOLUTION_SEGREDO ?? '';
+  if (!s || !instancia) return '';
+  return createHmac('sha256', s).update(`mister-evolution:${instancia}`).digest('hex');
+}
+
+export function assinaturaDoMisterOk(instancia: string, recebida: unknown): boolean {
+  return mesmaAssinatura(assinaturaDoMister(instancia), recebida);
 }
 
 /** Cabeçalho com que o Regem assina a mensagem que entrega ao robô (n8n): `sha256=<hmac do corpo>`. */

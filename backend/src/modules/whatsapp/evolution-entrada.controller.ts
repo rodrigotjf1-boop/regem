@@ -1,7 +1,7 @@
 import { Body, Controller, Headers, HttpCode, Post, UnauthorizedException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { CloudOnly } from '../../common/cloud-only.decorator';
-import { CABECALHO_ASSINATURA_EVOLUTION, assinaturaDaInstanciaOk } from '../../common/segredo-robo';
+import { CABECALHO_ASSINATURA_EVOLUTION, assinaturaDaInstanciaOk, assinaturaDoMisterOk } from '../../common/segredo-robo';
 import { EvolutionEntradaService } from './evolution-entrada.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -19,8 +19,11 @@ export class EvolutionEntradaController {
   @Throttle({ default: { ttl: 60000, limit: 600 } })
   webhook(@Body() corpo: any, @Headers(CABECALHO_ASSINATURA_EVOLUTION) assinatura?: string) {
     const instancia = String(corpo?.instance ?? '').trim();
-    if (!instancia || !assinaturaDaInstanciaOk(instancia, assinatura)) throw new UnauthorizedException('Assinatura inválida.');
-    void this.service.processar(corpo, instancia);
+    // Rodada 7, MIS-A-11 (ERR-661): a assinatura do Mister (segredo só dele) diz que o aviso é da instância do Mister; a das
+    // lojas nunca vale para ela.
+    const doMister = !!instancia && assinaturaDoMisterOk(instancia, assinatura);
+    if (!instancia || (!doMister && !assinaturaDaInstanciaOk(instancia, assinatura))) throw new UnauthorizedException('Assinatura inválida.');
+    void this.service.processar(corpo, instancia, { doMister });
     return { ok: true };
   }
 }
