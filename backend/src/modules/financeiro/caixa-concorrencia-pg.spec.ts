@@ -273,6 +273,39 @@ descrever('o caixa não muda enquanto fecha (Postgres)', () => {
     expect((await q(`select status from caixa_sessao where id = $1`, [b.id]))[0].status).toBe('aberta');
   });
 
+  // FIN-R1-07 (auditoria do Financeiro, 28/11/2026): a mesma regra do PDV-C-03 para o suprimento e a sangria — a confirmação
+  // que chega depois de o turno A fechar e o B abrir no mesmo terminal lançava no B (V112).
+  it('FIN-R1-07: o suprimento e a sangria confirmados depois que o turno A fechou não caem no turno B do mesmo terminal', async () => {
+    const terminal = await novoTerminal('Caixa FIN-R1-07');
+    const a = await abrir(terminal, 0);
+    await financeiro.fecharSessao(T, operador, 'execucao', { valoresInformados: { dinheiro: 0 }, terminalId: terminal, sessaoId: a.id } as any);
+    const b = await abrir(terminal, 0);
+    for (const tipo of ['suprimento', 'sangria'] as const)
+      await expect(
+        financeiro.movimentarCaixa(T, operador, 'execucao', { tipo, valor: 50, terminalId: terminal, sessaoId: a.id } as any),
+      ).rejects.toMatchObject({ response: expect.objectContaining({ code: 'CAIXA_JA_FECHADO' }) });
+    expect(await lancamentosDa(b.id)).toEqual([]);
+    // O do turno que a tela mostrou entra.
+    await financeiro.movimentarCaixa(T, operador, 'execucao', { tipo: 'suprimento', valor: 50, terminalId: terminal, sessaoId: b.id } as any);
+    expect(await lancamentosDa(b.id)).toEqual([{ tipo: 'entrada', valor: '50', categoria: 'suprimento' }]);
+  });
+
+  // FIN-R1-08: a tela contava só dinheiro, cartão e Pix — a venda em vale-refeição entrava no esperado e o contado dela era 0.
+  it('FIN-R1-08: o turno aberto traz as formas a contar (as ativas do cadastro, pela chave do fechamento); com o vale contado, bate', async () => {
+    const terminal = await novoTerminal('Caixa FIN-R1-08');
+    await financeiro.listarFormasPagamento(T); // semeia o cadastro padrão (com Vale refeição, Vale alimentação e Transferência)
+    const s = await abrir(terminal, 0);
+    const atual: any = await financeiro.caixaAtual(T, 'pdv', terminal);
+    const chaves: string[] = atual.formasParaContar.map((f: any) => f.chave);
+    expect(chaves.slice(0, 3)).toEqual(['dinheiro', 'cartao', 'pix']);
+    expect(chaves).toContain('vr');
+    expect(new Set(chaves).size).toBe(chaves.length); // crédito e débito são um campo só ("cartao")
+    expect(JSON.stringify(atual.formasParaContar)).not.toMatch(/esperado|valor/i); // só nomes: a contagem segue cega
+    await lancar(s.id, 'Vale refeição', 42);
+    const r: any = await financeiro.fecharSessao(T, operador, 'execucao', { valoresInformados: { vr: 42 }, terminalId: terminal, sessaoId: s.id } as any);
+    expect(r.diferencaPorForma.vr).toBe(0);
+  });
+
   it('PDV-C-02: o dinheiro da entrega que chega enquanto o caixa do delivery fecha não entra no caixa fechado', async () => {
     const s: any = await financeiro.abrirSessao(T, operador, { origem: 'delivery' });
     const [{ id: venda }] = await q(`insert into comanda (tenant_id, unidade_id, status, total, forma, fechada_em) values ($1, $2, 'fechada', 40, 'dinheiro', now()) returning id`, [T, lojaA]);

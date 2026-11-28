@@ -3,7 +3,9 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, eq, isNull } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -28,6 +30,8 @@ export class ProducaoService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
+    // O aviso "o saldo mudou" para a pausa por estoque (EST-R1-02). Opcional: os testes montam sem ele.
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /**
@@ -248,6 +252,9 @@ export class ProducaoService {
         entidadeId: dto.fichaId,
         detalhe: { refId, quantidade: qtd, custoTotal: res.custoTotal },
       });
+      // Baixou os insumos e entrou o produzido → o cardápio recalcula a pausa por estoque (EST-R1-02). Dentro da transação
+      // da ordem de produção o recálculo roda um pouco depois (`CardapioService.onEstoqueBaixado`), depois do commit dela.
+      this.events?.emit('estoque.baixado', { tenantId });
       return res;
     } catch (e: any) {
       if (e?.code === '23505') {
