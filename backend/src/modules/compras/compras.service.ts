@@ -671,6 +671,9 @@ export class ComprasService {
       detalhe: { nome: lista.nome, itens: lista.itens, itensComFalta: lista.comFalta, contasAPagar: lista.contas },
     });
 
+    // Reposição pela compra → o cardápio despausa sozinho o que voltou a ter insumo (EST-R1-02: só o recebimento avulso
+    // avisava; a compra recebida por Estoque › Pedidos deixava o produto "esgotado" até outro movimento qualquer).
+    this.events.emit('estoque.baixado', { tenantId });
     // Com a LOJA da lista (ERR-494): a compra entra no estoque de uma loja; sem ela o aviso ia a todas as lojas da rede.
     if (lista.enviarKds)
       this.events.emit('kds.alerta.sistema', {

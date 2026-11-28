@@ -442,9 +442,47 @@ export class CardapioService {
   }
 
   // Gatilho: qualquer baixa/entrada de estoque dispara a sincronização.
+  //
+  // EST-R1-07 e EST-R1-02 (auditoria do Estoque, 28/11/2026): antes o recálculo rodava na hora, lia o saldo do CACHE de 30 s
+  // (`mapasEstoque`) — a reposição recém-gravada não aparecia e a pausa ficava até o próximo movimento — e a falha era
+  // engolida (`.catch(() => undefined)`): sem log, sem nova tentativa. Agora: um recálculo por empresa, um pouco DEPOIS do
+  // aviso (junta a rajada de baixas de uma noite de pico e dá tempo de a transação de quem avisou terminar), com o cache da
+  // empresa limpo; a falha vai ao log e tenta de novo (até 3 vezes, espaçadas).
   @OnEvent('estoque.baixado')
-  async onEstoqueBaixado(payload: { tenantId: string }) {
-    if (payload?.tenantId) await this.sincronizarEsgotados(payload.tenantId).catch(() => undefined);
+  onEstoqueBaixado(payload: { tenantId: string }) {
+    if (payload?.tenantId) this.agendarRecalculoDaPausa(payload.tenantId);
+  }
+
+  /** Recálculos da pausa por estoque já marcados, por empresa (o aviso que chega antes da hora entra no que já está marcado). */
+  private readonly recalculoMarcado = new Map<string, ReturnType<typeof setTimeout>>();
+  static readonly ESPERA_DO_RECALCULO_MS = 1500;
+
+  private agendarRecalculoDaPausa(tenantId: string, esperaMs = CardapioService.ESPERA_DO_RECALCULO_MS, tentativa = 1) {
+    if (this.recalculoMarcado.has(tenantId)) return;
+    const vez = setTimeout(() => {
+      this.recalculoMarcado.delete(tenantId);
+      void this.recalcularPausa(tenantId, tentativa);
+    }, esperaMs);
+    vez.unref?.();
+    this.recalculoMarcado.set(tenantId, vez);
+  }
+
+  /** Roda o recálculo; nunca rejeita (V3): a falha vai ao log e marca a próxima tentativa. */
+  async recalcularPausa(tenantId: string, tentativa = 1): Promise<boolean> {
+    try {
+      this.invalidarEstoque(tenantId); // o saldo de AGORA, não o do cache
+      await this.sincronizarEsgotados(tenantId);
+      return true;
+    } catch (e: any) {
+      const motivo = String(e?.message ?? e).slice(0, 200);
+      if (tentativa < 3) {
+        this.logger.warn(`pausa por estoque não recalculada (empresa ${tenantId}, tentativa ${tentativa}): ${motivo} — tenta de novo`);
+        this.agendarRecalculoDaPausa(tenantId, 30_000 * tentativa, tentativa + 1);
+      } else {
+        this.logger.error(`pausa por estoque não recalculada depois de ${tentativa} tentativas (empresa ${tenantId}): ${motivo}`);
+      }
+      return false;
+    }
   }
 
   // Robô (n8n, com a senha dele): abre um chamado de atendimento (handoff) para a loja. O chamado aberto cala o
