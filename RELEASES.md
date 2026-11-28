@@ -13,6 +13,11 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Estoque, rodada 1 — combo dentro de combo, ficha até 3 níveis, prévia da planilha e perda no lote (28/11;
+  sem migration; ERR-668 a ERR-671).** A venda e o "esgotado" do combo seguem os produtos do combo de dentro; a ficha recusa
+  cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta
+  na aba Validades sai do lote da linha. **Vai no `.zip`** (o servidor da loja baixa o estoque da venda e serve as telas); não
+  pede `.exe`.
 - **A trava do pedido enquanto o cliente altera — T1, o servidor (28/11; mig 517 `pedido_trava`, que SINCRONIZA nos dois
   sentidos — aplicar na nuvem antes do merge).** Pede `.zip` (o servidor da loja recusa o "Pronto", o "Despachar" e o "Pronto"
   do KDS com a trava que desce, e o "Liberar o pedido" daqui sobe) **e `.exe`** (o `sync-daemon.mjs` ganhou a tabela no
