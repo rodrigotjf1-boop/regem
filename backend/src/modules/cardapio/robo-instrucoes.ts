@@ -157,7 +157,10 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // ao sistema COMO O CLIENTE DISSE ("hoje às 8", "8 e meia", "8 da noite"), sem o atendente converter; o Regem lê "8 horas"
 // pelo horário de atendimento da loja (só à noite = 20:00; nos dois = pergunta "de manhã ou à noite?") e devolve o horário
 // entendido, que o atendente diz ao cliente.
-export const VERSAO_INSTRUCOES = '2026-11-28.f42';
+// .f43 (28/11, o dono no celular — a voz disse "o pedido tem 1 vezes número 07", "podendo ser mais humano e dizer 'tem um
+// número 7'"): na conversa, os itens vão como se fala ("um Número 7 e uma Coca Zero"), sem "1x" e sem o zero na frente do
+// número do lanche; o "1x" fica só no resumo que o sistema manda. A fala ainda limpa o que escapar (`textoDaFala`).
+export const VERSAO_INSTRUCOES = '2026-11-28.f43';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -434,6 +437,7 @@ function comoEscreverNoWhatsapp(): string {
     '',
     '  Quer pedir pelo cardápio? 👇',
     '- Conversa (confirmar, perguntar, agradecer): texto corrido e curto, sem lista, com um emoji no fim quando combinar. A pergunta fica por último, antes da linha OPCOES.',
+    '- Os itens na conversa vão como se fala: "Tem um Número 7 e uma Coca Zero", "dois X-Bacon" — nunca "1x", que a voz lê "um vezes", e sem o zero na frente do número do lanche ("Número 07" é "Número 7"). O "1x" fica só no resumo que o sistema manda.',
     '- Reclamação, atraso, cancelamento, alergia ou cobrança: texto simples, sem negrito e sem emoji.',
     '- A resposta a um ÁUDIO do cliente vira voz: sem negrito, sem lista e sem emoji.',
     '- REAGIR: quando o cliente só agradece, elogia, se despede ou manda uma figurinha e não há nada a responder, reaja à mensagem dele em vez de escrever mais — uma linha sozinha REACAO: ❤️ (ou 👍, 😊, 🙏, 😄, 🎉) e, se quiser, uma frase curta antes. Só quando ele ESCREVEU (nunca a um áudio), nunca em reclamação e nunca duas vezes seguidas. A linha REACAO não aparece para o cliente e vem antes da linha OPCOES.',
