@@ -1100,4 +1100,72 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // Nada mais agendado deste número.
     expect(await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: outro })).toMatchObject({ ok: false, motivo: 'sem_agendado' });
   });
+
+  // Regra do dono (28/11/2026, teste no celular): "agendar para as 8 horas" numa loja que atende à noite é 20:00 — o
+  // atendente tinha entendido 8 da manhã. O Regem escolhe a leitura pelo horário de atendimento (no agendar E no mudar o
+  // horário do registrado) e diz ao atendente o horário entendido.
+  it('"8 horas" vale pelo horário de atendimento: a loja da noite agenda às 20:00 e muda "9 horas" para 21:00', async () => {
+    const l = await loja();
+    const amanha = (emSaoPaulo(new Date()).semana + 1) % 7;
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45, agendado_dias = 1,
+         agendado_limite_janela = 4 where tenant_id = $1`,
+      [l.t, JSON.stringify([{ dia: amanha, ativo: true, abre: '18:00', fecha: '23:59' }])],
+    );
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 4 });
+    // "8 horas": a loja não atende às 08:00 → 20:00, e o atendente recebe o que o cliente disse e o que ficou.
+    let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 8 horas' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.agendadoPara).toBe('amanhã, 20:00');
+    expect(JSON.stringify(r)).toContain('O cliente disse 08:00; pelo horário de atendimento da loja, ficou 20:00');
+    // "8 da manhã" dito com todas as letras: não vira 20:00 — a recusa da loja fechada, com os livres mais perto.
+    r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã 8 da manhã' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario' });
+    expect(r.sugestoes?.length).toBeGreaterThan(0);
+    expect(r.pedido.agendadoPara).toBe('amanhã, 20:00'); // ficou como estava
+
+    r = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r.ok).toBe(true);
+    await robo.definirNome(c, { nome: 'Bia' });
+    r = await robo.definirPagamento(c, { forma: 'Pix — pague agora, pelo código que mandamos' });
+    expect(r.pedido).toMatchObject({ podeRegistrar: true, resumoEnviado: true });
+    expect(await l.responder('Pode registrar')).toBe(true);
+    const espiao = jest
+      .spyOn(cardapio, 'pagarPedidoPublico')
+      .mockResolvedValueOnce({ ok: true, statusPagamento: 'aguardando', pix: { qrCode: '00020126PIX-8H', qrCodeBase64: null, ticketUrl: null } } as any);
+    const reg: any = await robo.registrar(c, {});
+    espiao.mockRestore();
+    expect(reg).toMatchObject({ ok: true });
+    const [ped] = await q(`select * from pedido_externo where tenant_id = $1`, [l.t]);
+    expect(emSaoPaulo(new Date(ped.agendamento)).hora).toBe('20:00');
+
+    // Mudar o horário do registrado: "9 horas" também é 21:00.
+    r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: 'amanhã 9 horas' });
+    expect(r).toMatchObject({ ok: true, agendadoPara: 'amanhã, 21:00' });
+    const [mudou] = await q(`select agendamento from pedido_externo where id = $1`, [ped.id]);
+    expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe('21:00');
+  });
+
+  it('"8 horas" com a loja atendendo de manhã e à noite: o atendente pergunta, com as duas opções, e a escolhida marca', async () => {
+    const l = await loja();
+    const amanha = (emSaoPaulo(new Date()).semana + 1) % 7;
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45, agendado_dias = 1,
+         agendado_limite_janela = 4 where tenant_id = $1`,
+      [l.t, JSON.stringify([{ dia: amanha, ativo: true, abre: '07:00', fecha: '23:59' }])],
+    );
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 2 });
+    let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã 8 horas' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario', sugestoes: ['Amanhã 08:00 da manhã', 'Amanhã 20:00'] });
+    expect(r.comoResponder).toContain('de manhã ou à noite');
+    expect(r.pedido.agendadoPara ?? null).toBeNull(); // nada marcado
+    // O toque em cada opção marca sem perguntar de novo.
+    r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 08:00 da manhã' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.agendadoPara).toBe('amanhã, 08:00');
+    r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 20:00' });
+    expect(r.pedido.agendadoPara).toBe('amanhã, 20:00');
+  });
 });

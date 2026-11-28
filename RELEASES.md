@@ -22,6 +22,8 @@
 - **A trava do pedido — T2, as telas (28/11; sem migration).** A faixa "Cliente alterando" e o "Aguarde o cliente" no KDS e
   no despacho, o rodapé "Pausado", o ⏸ e o "Liberar o pedido" no painel do Delivery. Vai no mesmo `.zip` 1.30.17 da T1 (o
   servidor da loja serve o app). Não pede `.exe` além do da T1.
+- _("8 horas" do agendado pelo horário de atendimento da loja e as instruções .f42 do atendente (28/11; sem migration; ERR-664):
+  o atendente roda na NUVEM — vale com o deploy. Vai no próximo `.zip` só para o código da loja ficar igual; não pede `.exe`.)_
 - **Custo manual, pausa por estoque e custo do combo (27/11; #1393 e #1394; mig 514 — JÁ aplicada na nuvem, só nuvem; ERR-635,
   ERR-636, V122).** Desligar "Controla estoque" tira a pausa por estoque na hora, em todas as lojas; o "Override manual" vazio
   limpa o custo; as importações (Anota Aí, Cardápio Web) não gravam mais 0 no custo; o custo do combo é a soma dos produtos do

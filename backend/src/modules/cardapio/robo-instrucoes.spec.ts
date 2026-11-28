@@ -235,6 +235,18 @@ describe('instruções do robô', () => {
       // O Direct não monta pedido agendado (só o WhatsApp).
       expect(instrucoesDoDirect({ loja: 'Mister Burguer', pedidoAgendado: true } as any).texto).not.toContain('PEDIDO AGENDADO');
     });
+
+    // .f42 (28/11/2026, teste do dono): "agendar para as 8 horas" — o atendente entendeu 8 da manhã numa loja da noite.
+    it('.f42: o horário vai como o cliente disse (sem converter) e o atendente diz o horário entendido pelo sistema', () => {
+      expect(VERSAO_INSTRUCOES >= '2026-11-28.f42').toBe(true);
+      const f2 = instrucoesDoRobo({ loja: 'Mister Burguer', pedidoAgendado: true }, '2').texto;
+      expect(f2).toContain('observacao = o dia e a hora COMO O CLIENTE DISSE');
+      expect(f2).toContain('sem converter a hora');
+      expect(f2).toContain('o sistema entende "8 horas" pelo horário de atendimento da loja');
+      expect(f2).toContain('devolve o horário entendido — diga esse ao cliente');
+      expect(f2).toContain('Se o sistema perguntar se é de manhã ou à noite');
+      expect(f2).not.toContain('observacao = o dia e a hora ("hoje 19:30", "amanhã 12:00")');
+    });
   });
 
   describe('print de ajuda, só com o ajuste da loja ligado (.f29, D3)', () => {

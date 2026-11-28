@@ -153,7 +153,11 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // religião nem polêmica), o humor leve com as proibições (nunca em reclamação, atraso, erro, alergia, pagamento ou
 // cancelamento; nada nos perfis profissional e objetivo), o elogio e a reclamação com palavras próprias. Curta de propósito:
 // cada letra vai em toda chamada, e no pico o atendente responde muitas conversas ao mesmo tempo.
-export const VERSAO_INSTRUCOES = '2026-11-27.f41';
+// .f42 (28/11, teste do dono no celular — "agendar para as 8 horas… ela entendeu as 8 da manhã"): o horário do agendado vai
+// ao sistema COMO O CLIENTE DISSE ("hoje às 8", "8 e meia", "8 da noite"), sem o atendente converter; o Regem lê "8 horas"
+// pelo horário de atendimento da loja (só à noite = 20:00; nos dois = pergunta "de manhã ou à noite?") e devolve o horário
+// entendido, que o atendente diz ao cliente.
+export const VERSAO_INSTRUCOES = '2026-11-28.f42';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -251,7 +255,7 @@ const secaoDoAgendado = (dados: DadosDasInstrucoes, fluxo2: boolean): string[] =
     linhas(
       'PEDIDO AGENDADO (a loja aceita pedido para mais tarde)',
       '- Loja fechada agora e consultar_loja traz pedidoAgendado: diga quando abrimos e ofereça montar o pedido agora, agendado para um horário em que estaremos abertos. Não ofereça agendar quando pedidoAgendado vier vazio.',
-      '- O cliente quer o pedido para um horário ("para as 20h", "amanhã no almoço"), ou a loja está fechada agora e o sistema pergunta o horário (proximo.campo = horario, com os horários livres em proximo.opcoes): mande mexer_no_pedido com acao = agendar e observacao = o dia e a hora ("hoje 19:30", "amanhã 12:00"). Os horários são de 15 em 15 minutos. "No almoço" ou "à noite" não é horário: pergunte a hora.',
+      '- O cliente quer o pedido para um horário ("para as 20h", "amanhã no almoço"), ou a loja está fechada agora e o sistema pergunta o horário (proximo.campo = horario, com os horários livres em proximo.opcoes): mande mexer_no_pedido com acao = agendar e observacao = o dia e a hora COMO O CLIENTE DISSE ("hoje às 8", "amanhã 8 e meia", "8 da noite") ou a opção que ele tocou, sem converter a hora: o sistema entende "8 horas" pelo horário de atendimento da loja (a loja que só atende à noite = 20:00) e devolve o horário entendido — diga esse ao cliente ("Vou agendar para as 20h, no nosso horário de atendimento"). Se o sistema perguntar se é de manhã ou à noite (a loja atende nos dois), pergunte com as duas opções. Os horários são de 15 em 15 minutos. "No almoço" ou "à noite" sozinho não é horário: pergunte a hora.',
       '- Se voltar ok = false, explique a mensagem com as suas palavras e ofereça as sugestoes que vierem (os horários livres mais perto) na linha OPCOES. Nunca prometa um horário que o sistema não confirmou: o confirmado vem no pedido (agendadoPara) e no resumo.',
       '- Desistiu de agendar ("o quanto antes"): acao = agendar com observacao = "o quanto antes" — só serve com a loja aberta agora.',
       '- Pagamento do agendado: se o sistema oferecer só o Pix, é porque o agendado desta loja se paga na hora. Ao registrar, o SISTEMA MANDA SOZINHO o código Pix copia e cola (pixEnviado = true): diga só que o pedido fica garantido quando o Pix entrar, em até 10 minutos. Se vier pixCopiaECola em vez disso, mande o código numa mensagem só com ele.',
