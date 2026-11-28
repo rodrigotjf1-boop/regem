@@ -19,32 +19,48 @@ import { DRIZZLE, DrizzleDB } from '../db/drizzle.module';
  */
 @Injectable()
 export class UnidadeUnicaInterceptor implements NestInterceptor {
-  private static cache = new Map<string, { unica: boolean; em: number }>();
+  private static cache = new Map<string, { unica: boolean; id: string | null; em: number }>();
   private static readonly TTL = 60_000; // 1 min: uma unidade nova vale rápido
+
+  /**
+   * Rodada 7, MIS-B-07 (ERR-661): criar, apagar ou restaurar uma loja muda a conta — o cache deste processo cai na hora (os
+   * outros processos seguem o TTL, e a loja fixa diferente da "única" vence no `UnidadeAtual`).
+   */
+  static esquecer(tenantId: string): void {
+    UnidadeUnicaInterceptor.cache.delete(tenantId);
+  }
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<any>> {
     const req = context.switchToHttp().getRequest();
     const tenantId = req?.user?.tenantId;
-    if (tenantId) req.unidadeUnica = await this.unica(tenantId);
+    if (tenantId) {
+      const r = await this.unica(tenantId);
+      req.unidadeUnica = r.unica;
+      req.unidadeUnicaId = r.id;
+    }
     return next.handle();
   }
 
-  private async unica(tenantId: string): Promise<boolean> {
+  private async unica(tenantId: string): Promise<{ unica: boolean; id: string | null }> {
     const hit = UnidadeUnicaInterceptor.cache.get(tenantId);
-    if (hit && Date.now() - hit.em < UnidadeUnicaInterceptor.TTL) return hit.unica;
+    if (hit && Date.now() - hit.em < UnidadeUnicaInterceptor.TTL) return hit;
     let unica = false;
+    let id: string | null = null;
     try {
       const r: any = await this.db.execute(sql`
-        select count(*) as n from unidade
+        select count(*) as n, min(id::text) as id from unidade
         where tenant_id = ${tenantId} and deleted_at is null
       `);
-      unica = Number((r?.rows ?? r)?.[0]?.n ?? 0) <= 1;
+      const l = (r?.rows ?? r)?.[0];
+      unica = Number(l?.n ?? 0) <= 1;
+      id = unica ? (l?.id ?? null) : null;
     } catch {
       unica = false; // na dúvida, mantém o filtro (fail-closed)
     }
-    UnidadeUnicaInterceptor.cache.set(tenantId, { unica, em: Date.now() });
-    return unica;
+    const fora = { unica, id, em: Date.now() };
+    UnidadeUnicaInterceptor.cache.set(tenantId, fora);
+    return fora;
   }
 }

@@ -9,6 +9,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { unidade } from '../../db/schema';
 import { CreateUnidadeDto } from './dto/create-unidade.dto';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { UnidadeUnicaInterceptor } from '../../auth/unidade-unica.interceptor';
 
 // Ator da operação (para auditoria) — vem do @CurrentUser do controller.
 type Ator = { colaboradorId?: string; categoria?: string };
@@ -26,6 +27,8 @@ export class UnidadeService {
       .insert(unidade)
       .values({ tenantId, nome: dto.nome, tipo: dto.tipo ?? 'filial', endereco: dto.endereco })
       .returning();
+    // Rodada 7, MIS-B-07 (ERR-661): a segunda loja liga o filtro por loja na hora (o cache de "loja única" cai).
+    UnidadeUnicaInterceptor.esquecer(tenantId);
     // Auditoria: unidade criada.
     await this.auditoria.registrar({
       tenantId,
@@ -94,6 +97,7 @@ export class UnidadeService {
       .where(and(eq(unidade.id, id), eq(unidade.tenantId, tenantId)))
       .returning();
     if (!row) throw new NotFoundException('Unidade não encontrada.');
+    UnidadeUnicaInterceptor.esquecer(tenantId);
     // Auditoria: unidade removida.
     await this.auditoria.registrar({
       tenantId,

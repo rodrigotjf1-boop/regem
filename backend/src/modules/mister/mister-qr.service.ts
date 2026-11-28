@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
-import { CABECALHO_ASSINATURA_EVOLUTION, assinaturaDaInstancia } from '../../common/segredo-robo';
+import { CABECALHO_ASSINATURA_EVOLUTION, assinaturaDoMister } from '../../common/segredo-robo';
 import { Autor, FalhaDoEnvioDoMister, MisterNumeroService, NumeroDoMister } from './mister-numero.service';
 import { VERSAO_DO_ACEITE, nomeDaInstancia, numeroDoDono, situacaoPelaConexao, textoDoNumeroNovo } from './mister-qr';
 
@@ -33,12 +33,13 @@ export class MisterQrService {
   /** O endereço de entrada da instância: a porta assinada do Regem (a mesma das lojas), nunca o n8n. */
   private webhook(instancia: string) {
     const base = (process.env.PUBLIC_API_BASE || 'https://api.dmsregem.com/api/v1').replace(/\/+$/, '');
-    return { url: `${base}/publico/whatsapp/evolution/webhook`, headers: { [CABECALHO_ASSINATURA_EVOLUTION]: assinaturaDaInstancia(instancia) } };
+    // Rodada 7, MIS-A-11 (ERR-661): o cabeçalho do Mister vem do segredo SÓ dele, nunca da senha do robô das lojas.
+    return { url: `${base}/publico/whatsapp/evolution/webhook`, headers: { [CABECALHO_ASSINATURA_EVOLUTION]: assinaturaDoMister(instancia) } };
   }
 
-  /** O Evolution e a assinatura configurados (o console mostra; sem eles, nada de QR). */
+  /** O Evolution e o segredo do Mister configurados (o console mostra; sem eles, nada de QR). */
   pronto(): boolean {
-    return this.numero.evolutionPronto(assinaturaDaInstancia('conferencia'));
+    return this.numero.evolutionPronto(assinaturaDoMister('conferencia'));
   }
 
   private async marcar(situacao: string, motivo: string | null): Promise<void> {
@@ -110,9 +111,11 @@ export class MisterQrService {
   }
 
   /** O aviso de conexão do Evolution (`CONNECTION_UPDATE`) da instância do Mister. Devolve se era dela. */
-  async conexaoDoEvolution(instancia: string, dados: any): Promise<boolean> {
+  async conexaoDoEvolution(instancia: string, dados: any, doMister = false): Promise<boolean> {
     const n = await this.numero.ler();
     if (!n.instancia || n.instancia !== instancia) return false;
+    // Rodada 7, MIS-A-11 (ERR-661): a situação da conexão do Mister só muda com a assinatura dele.
+    if (!doMister) return true;
     const s = situacaoPelaConexao(dados?.state, dados?.statusReason);
     if (!s) return true;
     if (s.situacao === 'conectado') await this.conectou(instancia, numeroDoDono(dados?.wuid));

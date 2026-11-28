@@ -133,6 +133,10 @@
   no assistente da instalação, no "Ciente" e no KDS, o fornecedor da empresa no título) (28/11): SEM migration. O Mister é só da
   nuvem, mas a tela dos avisos do servidor da loja, o "Ciente" do KDS, o título a pagar e o ponto rodam no servidor da loja: entra
   no PRÓXIMO `.zip` (não pede `.exe`).)_
+- _(ERR-662 — rodada 7, sobras dos blocos A e B: o segredo próprio do webhook do Mister na Evolution, o guarda dos módulos pela
+  loja escolhida, o cache da loja única que cai ao criar loja, a tarefa do Mister conferida contra a rota) (28/11): SEM migration.
+  O guarda dos módulos, o `@UnidadeAtual()` e o cadastro de lojas rodam no servidor da loja: entra no PRÓXIMO `.zip` (não pede
+  `.exe`).)_
 - **Mister C7 — aprender pela tarefa feita (26/11; mig 508, só na nuvem).** O `sync-daemon.mjs` ganhou `mister_aprendizado` na
   lista das tabelas só da nuvem (SO_NUVEM). Na loja não muda nada: a tabela não existe no banco dela e nada a escreve. Vai no
   próximo `.exe` por ter tocado o `sync-daemon` (sem pressa; o daemon antigo não lê a tabela).

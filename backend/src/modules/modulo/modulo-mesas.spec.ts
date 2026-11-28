@@ -90,11 +90,11 @@ descrever('módulo Mesas e comandas: liga/desliga por loja, plano não limita, b
     vendas.vendaBalcao(e.t, e.ator, 'presidente', { itens: [{ produtoId: e.produto, quantidade: 1 }], forma: 'dinheiro', unidadeId, mesa } as any, null) as Promise<any>;
   const comandas = (t: string) => q(`select mesa, senha, unidade_id from comanda where tenant_id = $1 order by created_at`, [t]);
   // A guarda como o Nest a chama: o método do controlador e o usuário da requisição.
-  const passa = (metodo: keyof VendasController, user: any) =>
+  const passa = (metodo: keyof VendasController, user: any, headers: Record<string, string> = {}) =>
     guarda.canActivate({
       getHandler: () => (VendasController.prototype as any)[metodo],
       getClass: () => VendasController,
-      switchToHttp: () => ({ getRequest: () => ({ user }) }),
+      switchToHttp: () => ({ getRequest: () => ({ user, headers }) }),
     } as any);
 
   it('nasce ligado e aparece na lista de módulos que o presidente liga e desliga', async () => {
@@ -174,5 +174,17 @@ descrever('módulo Mesas e comandas: liga/desliga por loja, plano não limita, b
     // religou: volta na mesma hora
     await modulos.setar(e.presidente(null), { modulo: 'mesas', ativo: true, unidadeId: e.b });
     await expect(passa('listarMesas', e.presidente(e.b))).resolves.toBe(true);
+  });
+
+  it('ERR-661 · MIS-B-06: o presidente sem loja fixa, com a loja desligada escolhida no seletor, não passa pelo ajuste da rede', async () => {
+    const e = await empresa();
+    await modulos.setar(e.presidente(null), { modulo: 'mesas', ativo: false, unidadeId: e.b });
+    await expect(passa('listarMesas', e.presidente(null), { 'x-unidade-id': e.b })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(passa('listarMesas', e.presidente(null), { 'x-unidade-id': e.a })).resolves.toBe(true);
+    // Na rede toda ("todas"), vale o ajuste da rede.
+    await expect(passa('listarMesas', e.presidente(null), { 'x-unidade-id': 'todas' })).resolves.toBe(true);
+    // O gerente preso à loja A não escapa pelo cabeçalho: vale a loja dele.
+    const gerenteDaB = { tenantId: e.t, colaboradorId: e.ator, categoria: 'gerente', unidadeId: e.b } as any;
+    await expect(passa('listarMesas', gerenteDaB, { 'x-unidade-id': e.a })).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

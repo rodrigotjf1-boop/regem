@@ -98,7 +98,7 @@ import { CASOS_DA_AVALIACAO, CasoDaAvaliacao, versaoDasInstrucoes } from './mist
 import { PRECOS_LIDOS_EM } from '../ia/ia.regras';
 import { FalhaDoEnvioDoMister, MisterNumeroService } from './mister-numero.service';
 import { MisterQrService } from './mister-qr.service';
-import { assinaturaDaInstancia } from '../../common/segredo-robo';
+import { assinaturaDaInstancia, assinaturaDoMister } from '../../common/segredo-robo';
 import { MisterVinculoService, TEXTOS_DA_SENHA } from './mister-vinculo.service';
 import * as regras from './mister.regras';
 import { TEXTOS, idDoBotaoDaEmpresa } from './mister.regras';
@@ -7241,15 +7241,19 @@ export function testesDoMisterComPostgres(): void {
         expect(await vinculo.meu(usuario('ana'))).toMatchObject({ disponivel: true, numeroDoMister: NUMERO_DO_QR });
 
         // ── A entrada: só a instância do Mister; o eco do próprio número não vira pergunta; a loja segue o caminho dela.
-        expect(await entrada.receberDoEvolution('instancia-de-uma-loja', { telefone: tel, texto: 'oi', wamid: `${MARCA}-1`, deMim: false })).toBe(false);
-        expect(await entrada.receberDoEvolution(INSTANCIA, { telefone: tel, texto: 'eco', wamid: `${MARCA}-2`, deMim: true })).toBe(true);
+        expect(await entrada.receberDoEvolution('instancia-de-uma-loja', { telefone: tel, texto: 'oi', wamid: `${MARCA}-1`, deMim: false }, true)).toBe(false);
+        expect(await entrada.receberDoEvolution(INSTANCIA, { telefone: tel, texto: 'eco', wamid: `${MARCA}-2`, deMim: true }, true)).toBe(true);
         expect(await q(`select 1 from mister_mensagem where wamid = $1`, [`evo:${MARCA}-2`])).toHaveLength(0);
         // Pela porta do Evolution (a mesma das lojas): o aviso da instância do Mister é dele, com o id num espaço próprio.
         // (De um telefone que não está ligado: a resposta fixa, sem pôr pergunta na fila dos outros testes.)
         const portaDoEvolution = new EvolutionEntradaService(db, {} as any, undefined, undefined, entrada);
         const desconhecido = telefone();
-        await portaDoEvolution.processar({ event: 'MESSAGES_UPSERT', data: { key: { id: `${MARCA}-3`, remoteJid: `${desconhecido}@s.whatsapp.net`, fromMe: false }, message: { conversation: 'oi, Mister' } } }, INSTANCIA);
+        await portaDoEvolution.processar({ event: 'MESSAGES_UPSERT', data: { key: { id: `${MARCA}-3`, remoteJid: `${desconhecido}@s.whatsapp.net`, fromMe: false }, message: { conversation: 'oi, Mister' } } }, INSTANCIA, { doMister: true });
         expect((await q(`select desfecho from mister_mensagem where wamid = $1`, [`evo:${MARCA}-3`]))[0]?.desfecho).toBe('fixa');
+        // ERR-661 · MIS-A-11: com a assinatura das LOJAS (a senha do robô), o aviso na instância do Mister some — nem o Mister trata,
+        // nem vai ao caminho das lojas.
+        await portaDoEvolution.processar({ event: 'MESSAGES_UPSERT', data: { key: { id: `${MARCA}-3b`, remoteJid: `${desconhecido}@s.whatsapp.net`, fromMe: false }, message: { conversation: 'oi, Mister' } } }, INSTANCIA);
+        expect(await q(`select 1 from mister_mensagem where wamid = $1`, [`evo:${MARCA}-3b`])).toHaveLength(0);
 
         // ── "2" com uma autorização de botão aberta: recusa ESSA autorização, e a resposta sai pelo Evolution.
         const [prop] = await q(
@@ -7258,7 +7262,10 @@ export function testesDoMisterComPostgres(): void {
           [A, randomUUID()],
         );
         numero.pedidos.length = 0;
-        expect(await entrada.receberDoEvolution(INSTANCIA, { telefone: tel, texto: ' 2 ', wamid: `${MARCA}-4`, deMim: false })).toBe(true);
+        // ERR-661 · MIS-A-11: o "2" sem a assinatura do Mister não decide nada.
+        expect(await entrada.receberDoEvolution(INSTANCIA, { telefone: tel, texto: ' 2 ', wamid: `${MARCA}-4a`, deMim: false })).toBe(true);
+        expect((await q(`select situacao from mister_proposta where id = $1`, [prop.id]))[0].situacao).toBe('proposta');
+        expect(await entrada.receberDoEvolution(INSTANCIA, { telefone: tel, texto: ' 2 ', wamid: `${MARCA}-4`, deMim: false }, true)).toBe(true);
         expect((await q(`select situacao from mister_proposta where id = $1`, [prop.id]))[0].situacao).toBe('recusada');
         expect((await q(`select desfecho from mister_mensagem where wamid = $1`, [`evo:${MARCA}-4`]))[0].desfecho).toBe('respondeu_proposta');
         expect(pedidosAoEvolution(numero).map((p) => p.corpo.text)).toEqual([TEXTOS_DA_PROPOSTA.recusada]);
@@ -7275,7 +7282,7 @@ export function testesDoMisterComPostgres(): void {
            values ($1, null, $2, 'fazer_no_regem', $3::jsonb, 'botao', now() + interval '10 minutes') returning id::text as id`,
           [A, randomUUID(), JSON.stringify({ colaboradorId: pessoa.carlos })],
         );
-        expect(await entrada.receberDoEvolution(INSTANCIA, { telefone: tel, texto: '2', wamid: `${MARCA}-5`, deMim: false })).toBe(true);
+        expect(await entrada.receberDoEvolution(INSTANCIA, { telefone: tel, texto: '2', wamid: `${MARCA}-5`, deMim: false }, true)).toBe(true);
         expect((await q(`select situacao from mister_proposta where id = $1`, [doCarlos.id]))[0].situacao).toBe('proposta');
         expect((await q(`select situacao from mister_proposta where id = $1`, [daAna.id]))[0].situacao).toBe('recusada');
 
@@ -7307,11 +7314,15 @@ export function testesDoMisterComPostgres(): void {
     // ──────────────────────── a conexão por QR Code no console e o número novo (Q2 e Q3, mig 437) ────────────────────────
 
     it('Q2/Q3: o aceite antes do QR, a instância só do Mister com a porta assinada, a forma que vira o QR ao conectar, caiu × bloqueado × QR vencido, outro número, a troca, o desconectar e o número novo anunciado uma vez', async () => {
-      const antes = { url: process.env.EVOLUTION_API_URL, chave: process.env.EVOLUTION_API_KEY, segredo: process.env.BOT_RESOLVER_SECRET, base: process.env.PUBLIC_API_BASE };
+      const antes = { url: process.env.EVOLUTION_API_URL, chave: process.env.EVOLUTION_API_KEY, segredo: process.env.BOT_RESOLVER_SECRET, base: process.env.PUBLIC_API_BASE, doMister: process.env.MISTER_EVOLUTION_SEGREDO };
       process.env.EVOLUTION_API_URL = 'https://evolution.teste';
       process.env.EVOLUTION_API_KEY = 'chave-do-evolution-de-teste';
       process.env.BOT_RESOLVER_SECRET = 'segredo-do-robo-de-teste';
       process.env.PUBLIC_API_BASE = 'https://api.teste/api/v1/';
+      // ERR-661 · MIS-A-11: sem o segredo só do Mister, nada de QR.
+      delete process.env.MISTER_EVOLUTION_SEGREDO;
+      expect(new MisterQrService(db, new NumeroDeMentira(db)).pronto()).toBe(false);
+      process.env.MISTER_EVOLUTION_SEGREDO = 'segredo-so-do-mister-de-teste';
       class NumeroQueAnota extends NumeroDeMentira {
         protected esperar() {
           return Promise.resolve();
@@ -7331,7 +7342,7 @@ export function testesDoMisterComPostgres(): void {
       const aoEvolution = (trecho: string) => doEvolution.pedidos.filter((p) => p.url.startsWith('https://evolution.teste/') && p.url.includes(trecho));
       const qr = new MisterQrService(db, doEvolution);
       const portaDoEvolution = new EvolutionEntradaService(db, {} as any, undefined, undefined, entrada, qr);
-      const conexao = (inst: string, data: any) => portaDoEvolution.processar({ event: 'CONNECTION_UPDATE', instance: inst, data }, inst);
+      const conexao = (inst: string, data: any, doMister = true) => portaDoEvolution.processar({ event: 'CONNECTION_UPDATE', instance: inst, data }, inst, { doMister });
       const telAna = telefone();
       const telCarlos = telefone();
       const telPausado = telefone();
@@ -7367,9 +7378,11 @@ export function testesDoMisterComPostgres(): void {
         expect(gancho.corpo.webhook).toMatchObject({
           enabled: true,
           url: 'https://api.teste/api/v1/publico/whatsapp/evolution/webhook',
-          headers: { 'x-regem-evolution': assinaturaDaInstancia(inst) },
+          headers: { 'x-regem-evolution': assinaturaDoMister(inst) },
           events: ['MESSAGES_UPSERT', 'CONNECTION_UPDATE'],
         });
+        // ERR-661 · MIS-A-11: o cabeçalho do Mister NÃO é o que a senha do robô das lojas dá.
+        expect(assinaturaDoMister(inst)).not.toBe(assinaturaDaInstancia(inst));
         expect(aoEvolution('/instance/create')[0].corpo).toMatchObject({ instanceName: inst, qrcode: true, integration: 'WHATSAPP-BAILEYS' });
         // Com o QR na tela, a oficial segue falando.
         await doEvolution.enviar(telAna, { texto: 'pela oficial' });
@@ -7382,6 +7395,9 @@ export function testesDoMisterComPostgres(): void {
 
         // ── O QR que venceu sem ninguém ler: volta a "não conectado" (não "caiu"); o aviso de OUTRA instância não mexe.
         await conexao('instancia-de-uma-loja', { state: 'open', wuid: '5521900000000@s.whatsapp.net' });
+        // ERR-661 · MIS-A-11: o aviso de conexão da instância do Mister com a assinatura das lojas não muda a situação.
+        await conexao(inst, { state: 'close', statusReason: 401 }, false);
+        expect((await doEvolution.ler()).instanciaSituacao).toBe('conectando');
         await conexao(inst, { state: 'close', statusReason: 408 });
         expect((await doEvolution.ler()).instanciaSituacao).toBe('sem');
         await qr.gerarQr({}, { nome: 'Rodrigo' });
@@ -7485,7 +7501,7 @@ export function testesDoMisterComPostgres(): void {
                   numero_anunciado = null, ligado = true where id = 1`,
         );
         await numeroConectado(true);
-        for (const [k, v] of [['EVOLUTION_API_URL', antes.url], ['EVOLUTION_API_KEY', antes.chave], ['BOT_RESOLVER_SECRET', antes.segredo], ['PUBLIC_API_BASE', antes.base]] as const) {
+        for (const [k, v] of [['EVOLUTION_API_URL', antes.url], ['EVOLUTION_API_KEY', antes.chave], ['BOT_RESOLVER_SECRET', antes.segredo], ['PUBLIC_API_BASE', antes.base], ['MISTER_EVOLUTION_SEGREDO', antes.doMister]] as const) {
           if (v === undefined) delete process.env[k];
           else process.env[k] = v;
         }
@@ -15476,6 +15492,21 @@ export function testesDoMisterComPostgres(): void {
           expect(escritas).toEqual([{ quem: pessoa.ana, metodo: 'POST', caminho: '/api/v1/manutencao', corpo: { titulo: 'Coifa da cozinha pingando', prioridade: 'alta' }, loja: expect.anything() }]);
           await esperarMensagens(2);
           expect(numero.enviadas.map((m) => m.texto)).toContain('Autorizado. Fazendo agora…');
+          // ERR-661 · MIS-B-09: a proposta gravada com uma chamada que não é a da tarefa (outro caminho, campo a mais) não faz nada
+          // — nem bilhete, nem chamada.
+          for (const [i, troca] of [
+            [`jsonb_set(parametros, '{caminho}', '"/api/v1/colaboradores"')`],
+            [`jsonb_set(parametros, '{metodo}', '"DELETE"')`],
+            [`jsonb_set(parametros, '{corpo,senha}', '"x"')`],
+          ].entries()) {
+            const r3 = await ferramentas.executar(e, 'fazer_no_regem', { ...en, campos: { titulo: `Exaustor com barulho ${i}` } });
+            const id3 = idDaProposta(r3);
+            await q(`update mister_proposta set parametros = ${troca} where id = $1`, [id3]);
+            escritas.length = 0;
+            await propostasDasAcoes.responder(`prop:${id3}:sim`, quem(tel, 'ana', 'presidente'));
+            expect(await esperarFim(id3)).toMatchObject({ situacao: 'nao_deu', resultado: expect.stringContaining('não confere com o que foi pedido') });
+            expect(escritas).toEqual([]);
+          }
           // A tela recusa: "não deu", com a frase da API, e nada é dado como feito.
           resposta = { status: 400, mensagem: 'Descreva o que está com defeito.', dados: null };
           const r2 = await ferramentas.executar(e, 'fazer_no_regem', { ...en, campos: { titulo: 'Freezer sem gelar' } });

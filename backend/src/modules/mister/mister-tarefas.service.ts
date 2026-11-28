@@ -13,7 +13,7 @@ import { MisterNumeroService } from './mister-numero.service';
 import { botoesDaProposta } from './mister-procedimentos';
 import { MisterPropostasService, type PropostaPendente } from './mister-propostas.service';
 import { horaNoFuso } from '../../common/data';
-import { PRAZO_DA_TAREFA_MIN, PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS, pedidoDaTarefa, sigaDaTarefa, tarefasNoMister } from './mister-tarefas';
+import { PRAZO_DA_TAREFA_MIN, PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS, chamadaDaTarefaConfere, pedidoDaTarefa, sigaDaTarefa, tarefasNoMister } from './mister-tarefas';
 import { MisterTelasService } from './mister-telas.service';
 import { PEDIDO_MAX, textoAprendido } from './mister-aprendizado';
 
@@ -119,12 +119,18 @@ export class MisterTarefasService implements OnModuleInit {
     if (marca === 'pin' && p.nivel !== 'pin') return { feita: false, texto: 'essa tarefa agora pede o PIN. Nada foi feito; peça de novo para receber o link.' };
     const e = await this.ferramentas.escopoDaTela(p.tenantId, quem);
     if (!e) return { feita: false, texto: 'o seu acesso ao Mister mudou. Nada foi feito.' };
-    const metodo = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(par.metodo) ? (par.metodo as 'POST' | 'PUT' | 'PATCH' | 'DELETE') : 'POST';
-    const r = await this.telas.escrever(e, metodo, String(par.caminho ?? ''), (par.corpo ?? {}) as Record<string, unknown>, par.loja ?? null);
     const auditar = (acao: string, detalhe: Record<string, unknown>) =>
       this.auditoria
         ?.registrar({ tenantId: p.tenantId, atorId: quem, atorPerfil: e.nivel, tipo: 'mister', acao, entidadeTipo: 'mister_proposta', entidadeId: p.id, detalhe: { rota: par.rota, ...detalhe }, origem: 'whatsapp' } as any)
         .catch(() => undefined);
+    // Rodada 7, MIS-B-09 (ERR-661): a chamada gravada tem de ser a da tarefa aberta (o método, o caminho e os campos dela) —
+    // senão, nem bilhete nem chamada.
+    if (!chamadaDaTarefaConfere(par.rota, par.metodo, par.caminho, par.corpo ?? {})) {
+      await auditar('mister_tarefa_nao_deu', { motivo: 'chamada_diferente_da_tarefa' });
+      return { feita: false, texto: 'essa tarefa não confere com o que foi pedido. Nada foi feito; peça de novo.' };
+    }
+    const metodo = par.metodo as 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    const r = await this.telas.escrever(e, metodo, String(par.caminho), (par.corpo ?? {}) as Record<string, unknown>, par.loja ?? null);
     if (!r) {
       await auditar('mister_tarefa_nao_deu', { motivo: 'sem_resposta' });
       return { feita: false, texto: 'o Regem não respondeu agora. Confira na tela se foi feito antes de pedir de novo.' };
