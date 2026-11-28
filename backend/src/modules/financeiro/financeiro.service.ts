@@ -37,12 +37,21 @@ import { instanteDe } from '../../common/fuso-sql';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { CreateTituloDto } from './dto/create-titulo.dto';
 import { PagarTituloDto } from './dto/pagar-titulo.dto';
-import { hojeISO } from '../../common/data';
+import { hojeISO, somarDias } from '../../common/data';
 import { idadeDoTurno, TURNO_LIMITE_HORAS } from '../../common/turno';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { agendadosParaDepois, baixarPendenciasAntigas, escopoDoTurno, EVENTO_CANCELADOS_NA_BAIXA, pendenciasDoTurno, TODOS_OS_AGENDADOS } from '../delivery/pendencias-turno';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * O saldo em aberto do título `t` (valor − baixas líquidas), para as leituras: lista, resumo e projeção mostram o que ainda
+ * falta pagar ou receber, não o valor cheio (baixa parcial — docs/logica-negocio.md §2.1; FIN-R1-02).
+ */
+const SALDO_DO_TITULO = sql`(t.valor - coalesce((
+  select sum(case when l.tipo = (case when t.tipo = 'pagar' then 'saida' else 'entrada' end) then l.valor else -l.valor end)
+    from lancamento_caixa l
+   where l.tenant_id = t.tenant_id and l.titulo_id = t.id), 0))`;
 
 /** Tamanho mínimo do motivo para o gestor fechar o turno do delivery com entrega pendente. */
 const JUSTIFICATIVA_MINIMA = 10;
@@ -80,6 +89,7 @@ export class FinanceiroService {
   async listar(tenantId: string, tipo?: string, status?: string, atual: string | null = null) {
     const res: any = await this.db.execute(sql`
       select t.id, t.tipo, t.descricao, t.categoria, t.valor, t.vencimento,
+             case when t.status = 'aberto' then ${SALDO_DO_TITULO} end as saldo,
              t.recorrencia, t.status, t.origem, t.foto_ref as "fotoRef",
              t.fornecedor_id as "fornecedorId",
              t.created_at as "createdAt", f.nome as "fornecedorNome"
@@ -221,7 +231,9 @@ export class FinanceiroService {
     return { ok: true };
   }
 
-  // Baixa: gera lançamento de caixa e fecha o título. Recorrente → cria o próximo.
+  // Baixa: gera o lançamento de caixa. Baixa PARCIAL é permitida (docs/logica-negocio.md §2.1: saldo = valor − Σ baixas): a
+  // conta só passa a "pago" quando a baixa quita o saldo — e só então a recorrente cria a próxima. FIN-R1-02 da auditoria de
+  // 28/11/2026: antes, uma baixa de R$ 40 numa conta de R$ 100 fechava a conta e os R$ 60 sumiam das contas abertas.
   async pagar(
     tenantId: string,
     atorId: string,
@@ -231,31 +243,28 @@ export class FinanceiroService {
     atual: string | null = null,
   ) {
     return this.db.transaction(async (tx) => {
-      // Uma vez só (M3a parte 4: o "Já paguei" do Mister e a tela chamam este mesmo método): a troca condicional
-      // "aberto" → "pago" vem ANTES do lançamento. Dois pedidos ao mesmo tempo: o segundo espera a trava da linha, relê
-      // a situação e não acha mais "aberto" — nada lança (antes, os dois liam "aberto" e lançavam a saída duas vezes).
+      // Uma vez só (M3a parte 4: o "Já paguei" do Mister e a tela chamam este mesmo método): a linha do título é travada
+      // ANTES de ler a situação e o saldo. Dois pedidos ao mesmo tempo: o segundo espera a trava e relê — a conta quitada
+      // não está mais "aberto" (nada lança) e a baixa parcial seguinte enxerga o saldo que a primeira deixou.
       const [t] = await tx
-        .update(tituloFinanceiro)
-        .set({ status: 'pago' })
-        .where(
-          and(
-            eq(tituloFinanceiro.id, id),
-            eq(tituloFinanceiro.tenantId, tenantId),
-            condUnidade(tituloFinanceiro.unidadeId, atual),
-            eq(tituloFinanceiro.status, 'aberto'),
-          ),
-        )
-        .returning();
-      if (!t) {
-        const [existe] = await tx
-          .select({ id: tituloFinanceiro.id })
-          .from(tituloFinanceiro)
-          .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)));
-        if (!existe) throw new NotFoundException('Título não encontrado');
-        throw new BadRequestException('Título não está aberto');
-      }
+        .select()
+        .from(tituloFinanceiro)
+        .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
+        .for('update');
+      if (!t) throw new NotFoundException('Título não encontrado');
+      if (t.status !== 'aberto') throw new BadRequestException('Título não está aberto');
 
-      const valor = dto.valor != null ? dto.valor : Number(t.valor);
+      // Em centavos (V113): o saldo é o valor menos as baixas que já existem (as estornadas se anulam com o inverso).
+      const saldo = Math.round(Number(t.valor) * 100) - (await this.centavosBaixados(tx, tenantId, t.id, t.tipo));
+      if (saldo <= 0) {
+        throw new BadRequestException('Esta conta não tem saldo em aberto: as baixas já somam o valor dela. Confira o valor da conta.');
+      }
+      const centavos = dto.valor != null ? Math.round(dto.valor * 100) : saldo;
+      if (!(centavos > 0)) throw new BadRequestException('O valor da baixa precisa ser maior que zero.');
+      // A baixa de valor igual ou maior que o saldo quita (a mais = juros ou multa pagos junto); a menor deixa a conta aberta.
+      const quita = centavos >= saldo;
+      const saldoRestante = quita ? 0 : (saldo - centavos) / 100;
+      const valor = centavos / 100;
       await tx.insert(lancamentoCaixa).values({
         tenantId,
         unidadeId: t.unidadeId,
@@ -269,9 +278,16 @@ export class FinanceiroService {
         criadoPorId: atorId,
       });
 
-      // Recorrência: gera o próximo título em aberto. O id nasce deste título e do vencimento: pagar, estornar e pagar de
-      // novo acha a próxima que já existe, em vez de criar outra (ERR-566).
-      const prox = proximaData(t.vencimento, t.recorrencia);
+      // Só a baixa que quita fecha a conta e gera a próxima recorrente. O id da próxima nasce deste título e do vencimento:
+      // pagar, estornar e pagar de novo acha a próxima que já existe, em vez de criar outra (ERR-566).
+      let prox: string | null = null;
+      if (quita) {
+        await tx
+          .update(tituloFinanceiro)
+          .set({ status: 'pago' })
+          .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId)));
+        prox = proximaData(t.vencimento, t.recorrencia);
+      }
       if (prox) {
         await tx
           .insert(tituloFinanceiro)
@@ -300,13 +316,25 @@ export class FinanceiroService {
         acao: 'pagou_titulo',
         entidadeTipo: 'titulo_financeiro',
         entidadeId: t.id,
-        detalhe: { valor, forma: dto.forma ?? null, recorrenteProx: prox },
+        detalhe: { valor, forma: dto.forma ?? null, parcial: !quita, saldoRestante, recorrenteProx: prox },
       });
-      return { ok: true, proximoVencimento: prox };
+      return { ok: true, quitado: quita, saldoRestante, proximoVencimento: prox };
     });
   }
 
-  // Estorno = lançamento inverso + reabre o título (nunca apaga).
+  // Quanto já foi baixado do título, em centavos: as baixas menos os estornos delas (o inverso tem o tipo contrário).
+  private async centavosBaixados(tx: any, tenantId: string, tituloId: string, tipoTitulo: string): Promise<number> {
+    const tipoBaixa = tipoTitulo === 'pagar' ? 'saida' : 'entrada';
+    const r: any = await tx.execute(sql`
+      select coalesce(sum(case when tipo = ${tipoBaixa} then valor else -valor end), 0)::text as v
+        from lancamento_caixa
+       where tenant_id = ${tenantId} and titulo_id = ${tituloId}`);
+    return Math.round(Number((r.rows ?? r)[0]?.v ?? 0) * 100);
+  }
+
+  // Estorno = lançamento inverso da ÚLTIMA baixa ainda não estornada + a conta volta a aberta (nunca apaga). Com a baixa
+  // parcial, a conta em aberto também pode ter baixa a estornar. O inverso leva a forma da baixa (FIN-R1-14, 28/11/2026:
+  // antes saía sem forma, e o estorno de um Pix não aparecia como Pix).
   async estornar(
     tenantId: string,
     atorId: string,
@@ -315,47 +343,45 @@ export class FinanceiroService {
     atual: string | null = null,
   ) {
     return this.db.transaction(async (tx) => {
-      // Uma vez só: a troca condicional "pago" → "aberto" vem ANTES do lançamento inverso. O segundo pedido ao mesmo
-      // tempo não acha mais "pago" e nada lança (antes, os dois achavam o mesmo pagamento e o estornavam duas vezes).
-      const [reaberto] = await tx
-        .update(tituloFinanceiro)
-        .set({ status: 'aberto' })
-        .where(
-          and(
-            eq(tituloFinanceiro.id, id),
-            eq(tituloFinanceiro.tenantId, tenantId),
-            condUnidade(tituloFinanceiro.unidadeId, atual),
-            eq(tituloFinanceiro.status, 'pago'),
-          ),
-        )
-        .returning({ id: tituloFinanceiro.id });
-      if (!reaberto) throw new BadRequestException('Esta conta não está paga: não há o que estornar.');
-      const [lanc] = await tx
+      // Uma vez só: a linha do título é travada ANTES de achar a baixa. O segundo pedido ao mesmo tempo espera, e a baixa
+      // que ele acharia já tem o inverso gravado — nada lança (antes, os dois estornavam o mesmo pagamento).
+      const [t] = await tx
         .select()
-        .from(lancamentoCaixa)
-        .where(
-          and(
-            eq(lancamentoCaixa.tituloId, id),
-            eq(lancamentoCaixa.tenantId, tenantId),
-            condUnidade(lancamentoCaixa.unidadeId, atual),
-            isNull(lancamentoCaixa.estornoDe),
-          ),
-        )
-        .orderBy(desc(lancamentoCaixa.createdAt));
-      if (!lanc) throw new NotFoundException('Pagamento não encontrado');
+        .from(tituloFinanceiro)
+        .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
+        .for('update');
+      if (!t) throw new NotFoundException('Título não encontrado');
+      if (t.status !== 'pago' && t.status !== 'aberto') throw new BadRequestException('Esta conta está cancelada: não há o que estornar.');
+      const tipoBaixa = t.tipo === 'pagar' ? 'saida' : 'entrada';
+      const r: any = await tx.execute(sql`
+        select l.id, l.unidade_id as "unidadeId", l.valor::text as valor, l.categoria, l.forma, l.descricao
+          from lancamento_caixa l
+         where l.tenant_id = ${tenantId} and l.titulo_id = ${t.id} and l.tipo = ${tipoBaixa} and l.estorno_de is null
+           and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id)
+         order by l.created_at desc, l.id desc
+         limit 1`);
+      const lanc = (r.rows ?? r)[0];
+      if (!lanc) throw new BadRequestException('Esta conta não tem pagamento para estornar.');
 
       await tx.insert(lancamentoCaixa).values({
         tenantId,
         unidadeId: lanc.unidadeId,
-        tituloId: id,
-        tipo: lanc.tipo === 'saida' ? 'entrada' : 'saida',
+        tituloId: t.id,
+        tipo: tipoBaixa === 'saida' ? 'entrada' : 'saida',
         valor: lanc.valor,
         data: hojeISO(),
         categoria: lanc.categoria,
+        forma: lanc.forma,
         descricao: `Estorno · ${lanc.descricao ?? ''}`,
         estornoDe: lanc.id,
         criadoPorId: atorId,
       });
+      if (t.status === 'pago') {
+        await tx
+          .update(tituloFinanceiro)
+          .set({ status: 'aberto' })
+          .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId)));
+      }
 
       await this.auditoria.registrar({
         tenantId,
@@ -365,7 +391,7 @@ export class FinanceiroService {
         acao: 'estornou_titulo',
         entidadeTipo: 'titulo_financeiro',
         entidadeId: id,
-        detalhe: { valor: Number(lanc.valor) },
+        detalhe: { valor: Number(lanc.valor), forma: lanc.forma ?? null },
       });
       return { ok: true };
     });
@@ -375,9 +401,9 @@ export class FinanceiroService {
   async resumo(tenantId: string, atual: string | null = null) {
     const r: any = await this.db.execute(sql`
       select
-        coalesce(sum(case when tipo='pagar' and status='aberto' then valor else 0 end),0) as "aPagar",
-        coalesce(sum(case when tipo='receber' and status='aberto' then valor else 0 end),0) as "aReceber"
-      from titulo_financeiro where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
+        coalesce(sum(case when t.tipo='pagar' then ${SALDO_DO_TITULO} else 0 end),0) as "aPagar",
+        coalesce(sum(case when t.tipo='receber' then ${SALDO_DO_TITULO} else 0 end),0) as "aReceber"
+      from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
     `);
     const c: any = await this.db.execute(sql`
       select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as "saldoCaixa"
@@ -401,40 +427,41 @@ export class FinanceiroService {
     `);
     const saldoAtual = Number((c.rows ?? c)[0].saldo);
 
+    // O horizonte conta pelo dia da LOJA (FIN-R1-10, 28/11/2026): antes, `Date.now() + dias` virado em texto UTC punha um
+    // dia a mais depois das 21h no Brasil.
     const hoje = hojeISO();
-    const limite = new Date(Date.now() + dias * 86400000)
-      .toISOString()
-      .slice(0, 10);
+    const limite = somarDias(hoje, dias);
     const t: any = await this.db.execute(sql`
-      select vencimento::text as data, tipo, coalesce(sum(valor),0) as valor
-      from titulo_financeiro
-      where tenant_id=${tenantId} and status='aberto' and vencimento is not null
-        and vencimento <= ${limite} ${sqlUnidade('unidade_id', atual)}
-      group by vencimento, tipo
-      order by vencimento asc
+      select t.vencimento::text as data, t.tipo, coalesce(sum(${SALDO_DO_TITULO}),0)::text as valor
+      from titulo_financeiro t
+      where t.tenant_id=${tenantId} and t.status='aberto' and t.vencimento is not null
+        and t.vencimento <= ${limite} ${sqlUnidade('t.unidade_id', atual)}
+      group by t.vencimento, t.tipo
+      order by t.vencimento asc
     `);
     const linhas = t.rows ?? t;
 
-    // Agrega por data (vencidos → hoje).
+    // Agrega por data (vencidos → hoje), em CENTAVOS (FIN-R1-11: somado em reais, R$ 0,30 − 0,10 − 0,20 dava −0,00000…1 e a
+    // tela pintava de "negativo" um saldo de R$ 0,00).
     const mapa = new Map<string, { aPagar: number; aReceber: number }>();
     for (const l of linhas) {
       const data = l.data < hoje ? hoje : l.data;
       const cur = mapa.get(data) ?? { aPagar: 0, aReceber: 0 };
-      if (l.tipo === 'pagar') cur.aPagar += Number(l.valor);
-      else cur.aReceber += Number(l.valor);
+      if (l.tipo === 'pagar') cur.aPagar += paraCentavos(l.valor);
+      else cur.aReceber += paraCentavos(l.valor);
       mapa.set(data, cur);
     }
 
-    let saldo = saldoAtual;
+    let saldo = paraCentavos(saldoAtual);
     const datas = [...mapa.keys()].sort();
     const projecao = datas.map((data) => {
       const m = mapa.get(data)!;
       saldo += m.aReceber - m.aPagar;
       return {
         data,
-        aPagar: m.aPagar,
-        aReceber: m.aReceber,
-        saldoProjetado: Number(saldo.toFixed(2)),
+        aPagar: paraReais(m.aPagar),
+        aReceber: paraReais(m.aReceber),
+        saldoProjetado: paraReais(saldo),
         atraso: data === hoje && datas.includes(hoje),
         negativo: saldo < 0,
       };
@@ -443,9 +470,9 @@ export class FinanceiroService {
     return {
       saldoAtual,
       horizonteDias: dias,
-      totalAPagar: projecao.reduce((s, p) => s + p.aPagar, 0),
-      totalAReceber: projecao.reduce((s, p) => s + p.aReceber, 0),
-      saldoFinal: Number(saldo.toFixed(2)),
+      totalAPagar: paraReais([...mapa.values()].reduce((s, m) => s + m.aPagar, 0)),
+      totalAReceber: paraReais([...mapa.values()].reduce((s, m) => s + m.aReceber, 0)),
+      saldoFinal: paraReais(saldo),
       projecao,
     };
   }

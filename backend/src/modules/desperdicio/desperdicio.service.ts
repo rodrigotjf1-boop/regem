@@ -3,7 +3,9 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, eq, gte, isNull, lte, desc, getTableColumns, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { consumirLotes } from '../../common/lotes';
@@ -18,7 +20,11 @@ import { normalizarMotivo } from './motivos';
 
 @Injectable()
 export class DesperdicioService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    // O aviso "o saldo mudou" para a pausa por estoque (EST-R1-02). Opcional: os testes montam sem ele.
+    @Optional() private readonly events?: EventEmitter2,
+  ) {}
 
   // `txExterna`: quem já está numa transação (a perda de etiqueta trava a linha e
   // muda o status no mesmo commit) passa a dela. Sem isto o desperdício commitaria
@@ -146,7 +152,10 @@ export class DesperdicioService {
       await consumirLotes(tx, tenantId, dto.itemId!, Number(dto.quantidade), mov.id, dto.loteId ?? null);
       return row;
     };
-    return txExterna ? corpo(txExterna) : this.db.transaction(corpo);
+    const gravado = await (txExterna ? corpo(txExterna) : this.db.transaction(corpo));
+    // A perda baixou o estoque → o cardápio recalcula a pausa (EST-R1-02); na transação da etiqueta, roda depois do commit dela.
+    this.events?.emit('estoque.baixado', { tenantId });
+    return gravado;
   }
 
   // Escopo RBAC: supervisor vê só o próprio setor; demais perfis veem tudo do tenant.

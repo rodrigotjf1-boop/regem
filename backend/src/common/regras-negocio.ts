@@ -239,6 +239,33 @@ export function fichaAlcancavel(
   return false;
 }
 
+/**
+ * Fichas aninhadas: no máximo 3 fichas na cadeia (docs/logica-negocio.md §1 — "explosão recursiva com limite de profundidade
+ * 3"). EST-R1-05 (auditoria do Estoque, 28/11/2026): a gravação só barrava o ciclo e a venda explodia até onde a cadeia fosse.
+ * A regra vale NA GRAVAÇÃO (ligar sub-receita); a venda segue explodindo o que já existe, para não sumir com a baixa e o CMV de
+ * uma ficha gravada antes (na nuvem, em 28/11, a mais funda tinha 2).
+ */
+export const PROFUNDIDADE_MAXIMA_DA_FICHA = 3;
+
+/**
+ * Quantas fichas teria a cadeia mais longa que passa por `fichaId` se as sub-receitas dela fossem `subsNovas` (no lugar das de
+ * hoje). `subsDeCada` = as ligações de sub-receita de hoje (ficha → sub-fichas). Ciclo não entra na conta (é recusado antes).
+ */
+export function profundidadeDaCadeia(fichaId: string, subsNovas: string[], subsDeCada: Record<string, string[]>): number {
+  const filhos: Record<string, string[]> = { ...subsDeCada, [fichaId]: subsNovas };
+  const pais: Record<string, string[]> = {};
+  for (const [pai, fs] of Object.entries(filhos)) for (const f of fs) (pais[f] ??= []).push(pai);
+  const medir = (f: string, ligacoes: Record<string, string[]>, vistos: Set<string>): number => {
+    if (vistos.has(f)) return 0;
+    const proximos = new Set(vistos).add(f);
+    let maior = 0;
+    for (const x of ligacoes[f] ?? []) maior = Math.max(maior, medir(x, ligacoes, proximos));
+    return 1 + maior;
+  };
+  // A ficha conta uma vez: as de cima dela + ela + as de baixo dela.
+  return medir(fichaId, pais, new Set()) + medir(fichaId, filhos, new Set()) - 1;
+}
+
 // ── Preferências de UI (shell) ───────────────────────────────────────────────
 export type UiPrefs = {
   sidebar?: 'expanded' | 'collapsed';

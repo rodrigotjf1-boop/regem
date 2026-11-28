@@ -2899,7 +2899,17 @@ export class DeliveryService {
   // pedido retido do totem que expirou (ambos em 'novo', sem venda) e a ENCOMENDA que o cliente
   // cancela depois de aceita — essa já tem venda e card na cozinha, que são desfeitos aqui.
   // Estorna o cashback e os pontos (o cupom se perde). Idempotente.
-  async cancelarSistema(tenantId: string, id: string, motivo: string) {
+  async cancelarSistema(
+    tenantId: string,
+    id: string,
+    motivo: string,
+    /**
+     * `soComPagamentoAguardando`: o cancelamento do PRAZO do Pix (FIN-R1-12 da auditoria de 28/11/2026). Só cancela se o
+     * pagamento AINDA espera, conferido na própria gravação: o aviso do provedor que aprova entre a consulta do prazo e o
+     * cancelamento vence — antes, o pedido pago no prazo era cancelado e o dinheiro ia para a fila de estorno.
+     */
+    opcoes: { soComPagamentoAguardando?: boolean } = {},
+  ) {
     const [ped] = await this.db
       .select({ status: pedidoExterno.status })
       .from(pedidoExterno)
@@ -2909,7 +2919,15 @@ export class DeliveryService {
       .update(pedidoExterno)
       .set({ status: 'cancelado', canceladoEm: new Date(), motivoCancelamento: motivo, updatedAt: new Date() })
       // um só cancela: concluído ou cancelado por outro caminho no meio do caminho não é desfeito
-      .where(and(eq(pedidoExterno.id, id), notInArray(pedidoExterno.status, ['cancelado', 'concluido'])))
+      .where(
+        and(
+          eq(pedidoExterno.id, id),
+          notInArray(pedidoExterno.status, ['cancelado', 'concluido']),
+          ...(opcoes.soComPagamentoAguardando
+            ? [eq(pedidoExterno.statusPagamento, 'aguardando'), eq(pedidoExterno.pago, false)]
+            : []),
+        ),
+      )
       .returning();
     if (!row) return { ok: false };
     await this.desfazerVendaDoCancelado(tenantId, row, motivo);

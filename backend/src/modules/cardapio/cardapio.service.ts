@@ -128,6 +128,7 @@ import { lerCredencialRede } from '../../common/credencial-rede';
 import { ehServidorLocal } from '../../common/modo';
 import { decidirPrazoPixRede, type DecisaoDoPrazo } from './prazo-pix-rede';
 import { decidirPrazoPixDoProvedor } from './prazo-pix-provedor';
+import { parcelasDoCheckout, valorDoSinal } from './parcelas-do-checkout';
 import { GatewayError } from '../../common/gateway-erro';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Cron } from '@nestjs/schedule';
@@ -206,12 +207,13 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
 
 // Dados de estoque que o cardapio precisa para calcular "esgotado". Cacheados por
 // loja (ver mapasEstoque) porque a soma do saldo varre todo o historico.
+// Componente do combo: ficha OU item de revenda OU outro combo (`comboId`, EST-R1-01). Guardar só `fichaId` (como era)
+// perdia o componente industrializado — a bebida do combo nunca esgotava.
+type ComponenteDoCombo = { fichaId: string | null; itemId: string | null; comboId: string | null };
 type MapasEstoque = {
   saldo: Map<string, number>;
   ingMap: Map<string, any[]>;
-  // Componentes do combo: ficha OU item de revenda. Guardar só `fichaId` (como era)
-  // perdia o componente industrializado — a bebida do combo nunca esgotava.
-  comboMap: Map<string, { fichaId: string | null; itemId: string | null }[]>;
+  comboMap: Map<string, ComponenteDoCombo[]>;
 };
 
 /** O benefício do pedido (prêmio, cashback) já foi usado por outro pedido: desfaz a transação do consumo (CAR-B-05). */
@@ -441,9 +443,47 @@ export class CardapioService {
   }
 
   // Gatilho: qualquer baixa/entrada de estoque dispara a sincronização.
+  //
+  // EST-R1-07 e EST-R1-02 (auditoria do Estoque, 28/11/2026): antes o recálculo rodava na hora, lia o saldo do CACHE de 30 s
+  // (`mapasEstoque`) — a reposição recém-gravada não aparecia e a pausa ficava até o próximo movimento — e a falha era
+  // engolida (`.catch(() => undefined)`): sem log, sem nova tentativa. Agora: um recálculo por empresa, um pouco DEPOIS do
+  // aviso (junta a rajada de baixas de uma noite de pico e dá tempo de a transação de quem avisou terminar), com o cache da
+  // empresa limpo; a falha vai ao log e tenta de novo (até 3 vezes, espaçadas).
   @OnEvent('estoque.baixado')
-  async onEstoqueBaixado(payload: { tenantId: string }) {
-    if (payload?.tenantId) await this.sincronizarEsgotados(payload.tenantId).catch(() => undefined);
+  onEstoqueBaixado(payload: { tenantId: string }) {
+    if (payload?.tenantId) this.agendarRecalculoDaPausa(payload.tenantId);
+  }
+
+  /** Recálculos da pausa por estoque já marcados, por empresa (o aviso que chega antes da hora entra no que já está marcado). */
+  private readonly recalculoMarcado = new Map<string, ReturnType<typeof setTimeout>>();
+  static readonly ESPERA_DO_RECALCULO_MS = 1500;
+
+  private agendarRecalculoDaPausa(tenantId: string, esperaMs = CardapioService.ESPERA_DO_RECALCULO_MS, tentativa = 1) {
+    if (this.recalculoMarcado.has(tenantId)) return;
+    const vez = setTimeout(() => {
+      this.recalculoMarcado.delete(tenantId);
+      void this.recalcularPausa(tenantId, tentativa);
+    }, esperaMs);
+    vez.unref?.();
+    this.recalculoMarcado.set(tenantId, vez);
+  }
+
+  /** Roda o recálculo; nunca rejeita (V3): a falha vai ao log e marca a próxima tentativa. */
+  async recalcularPausa(tenantId: string, tentativa = 1): Promise<boolean> {
+    try {
+      this.invalidarEstoque(tenantId); // o saldo de AGORA, não o do cache
+      await this.sincronizarEsgotados(tenantId);
+      return true;
+    } catch (e: any) {
+      const motivo = String(e?.message ?? e).slice(0, 200);
+      if (tentativa < 3) {
+        this.logger.warn(`pausa por estoque não recalculada (empresa ${tenantId}, tentativa ${tentativa}): ${motivo} — tenta de novo`);
+        this.agendarRecalculoDaPausa(tenantId, 30_000 * tentativa, tentativa + 1);
+      } else {
+        this.logger.error(`pausa por estoque não recalculada depois de ${tentativa} tentativas (empresa ${tenantId}): ${motivo}`);
+      }
+      return false;
+    }
   }
 
   // Robô (n8n, com a senha dele): abre um chamado de atendimento (handoff) para a loja. O chamado aberto cala o
@@ -1587,8 +1627,8 @@ export class CardapioService {
       // consome (`acumularProduto`). Componente retirado do combo (soft-delete da
       // mig 242) fica de fora — senão o combo esgotaria por um item que não sai mais.
       this.db.execute(sql`
-        select pci.combo_produto_id as "comboId", p.ficha_id as "fichaId",
-               p.item_id as "itemId", p.controla_estoque as "controla"
+        select pci.combo_produto_id as "comboId", p.id as "componenteId", p.tipo,
+               p.ficha_id as "fichaId", p.item_id as "itemId", p.controla_estoque as "controla"
         from produto_combo_item pci
         join produto p on p.id = pci.componente_produto_id
         where p.tenant_id = ${tenantId} and pci.deleted_at is null
@@ -1605,14 +1645,15 @@ export class CardapioService {
       ingMap.set(r.fichaId, arr);
     }
 
-    const comboMap = new Map<string, { fichaId: string | null; itemId: string | null }[]>();
+    const comboMap = new Map<string, ComponenteDoCombo[]>();
     for (const r of comboRows.rows ?? comboRows) {
       // Componente que não controla estoque não é consumido pela venda — então
       // também não pode esgotar o combo.
       if (r.controla === false) continue;
-      if (!r.fichaId && !r.itemId) continue;
+      const combo = r.tipo === 'combo'; // combo dentro de combo: esgota pelos produtos dele (EST-R1-01)
+      if (!combo && !r.fichaId && !r.itemId) continue;
       const arr = comboMap.get(r.comboId) ?? [];
-      arr.push({ fichaId: r.fichaId ?? null, itemId: r.itemId ?? null });
+      arr.push({ fichaId: r.fichaId ?? null, itemId: r.itemId ?? null, comboId: combo ? String(r.componenteId) : null });
       comboMap.set(r.comboId, arr);
     }
 
@@ -1661,12 +1702,16 @@ export class CardapioService {
     // mig 148 — a lata de refrigerante). A venda baixava o item, mas o esgotamento
     // não olhava para ele: o saldo ia a zero e o produto seguia vendendo para sempre,
     // empurrando o estoque para negativo. Mesma coisa dentro do combo.
+    // Combo dentro de combo (EST-R1-01): o de dentro entra pelos produtos dele, como na venda; ciclo para no combo já aberto.
+    const itensDoCombo = (comboId: string, abertos: Set<string>): string[] => {
+      if (abertos.has(comboId)) return [];
+      const proximos = new Set(abertos).add(comboId);
+      return (comboMap.get(comboId) ?? []).flatMap((c) =>
+        c.comboId ? itensDoCombo(c.comboId, proximos) : c.fichaId ? itensDaFicha(c.fichaId, new Set()) : c.itemId ? [c.itemId] : [],
+      );
+    };
     const itensDoProduto = (p: any): string[] => {
-      if (p.tipo === 'combo') {
-        return (comboMap.get(p.id) ?? []).flatMap((c) =>
-          c.fichaId ? itensDaFicha(c.fichaId, new Set()) : c.itemId ? [c.itemId] : [],
-        );
-      }
+      if (p.tipo === 'combo') return itensDoCombo(p.id, new Set());
       if (p.fichaId) return itensDaFicha(p.fichaId, new Set());
       if (p.itemId) return [p.itemId]; // revenda: baixa direta do item vinculado
       return [];
@@ -3913,9 +3958,10 @@ export class CardapioService {
       } catch {
         /* segue e cancela o pedido de qualquer forma */
       }
+      // Só cancela o que AINDA espera o pagamento, conferido na gravação (FIN-R1-12): o aviso que aprova no meio vence.
       await this.delivery
-        .cancelarSistema(v.tenantId, v.id, 'Pagamento PIX não recebido no prazo (10 min)')
-        .catch(() => {});
+        .cancelarSistema(v.tenantId, v.id, 'Pagamento PIX não recebido no prazo (10 min)', { soComPagamentoAguardando: true })
+        .catch((e: any) => this.logger.warn(`prazo do Pix: o cancelamento do pedido ${v.id} falhou: ${e instanceof Error ? e.message : e}`));
     }
   }
 
@@ -5053,6 +5099,8 @@ export class CardapioService {
     const comPremio = (premio as any).desconto > 0 && !!(premio as any).resgateId;
     const comCashback = cb.desconto > 0 && !!d.telefoneDoSaldo;
     const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback;
+    // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` logo abaixo.
+    const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
     let ped = await this.delivery.ingest(
       cfg.tenantId,
       cfg.unidadeId,
@@ -5069,7 +5117,9 @@ export class CardapioService {
         // Detalhe por origem — lido de volta por `adaptarGenerico`.
         valorBruto: total,
         descontos: descontosCanal,
-        pagamentos: [{ rotulo: forma, valor: grande, prepago: online, troco: dto.trocoPara ?? null }],
+        // Encomenda com sinal: o sinal é a parcela pré-paga e o resto é pago na porta (FIN-R1-01 — antes, o total inteiro ia
+        // como pré-pago e a entrega não cobrava os outros 70%).
+        pagamentos: parcelasDoCheckout({ forma, total: grande, online, troco: dto.trocoPara ?? null, sinal: sinalDoCheckout }),
         // Taxa de entrega do cardápio próprio é sempre da loja (ela definiu o valor).
         taxaEntregaDono: tipo === 'entrega' && taxa > 0 ? 'loja' : undefined,
         valorPagoCliente: grande,
@@ -5220,7 +5270,7 @@ export class CardapioService {
     // pedido já nasce 'aguardando' (via `online`); a cobrança do sinal é o pagar.
     if (exigeSinal && ped?.id && sinalRule) {
       const pct = Number(sinalRule.sinalPct) || 0;
-      const sinalValor = Math.round(grande * (pct / 100) * 100) / 100;
+      const sinalValor = sinalDoCheckout ?? valorDoSinal(grande, pct);
       const cancelavelAte =
         sinalRule.cancelHoras != null
           ? new Date(new Date(dto.agendamento as string).getTime() - sinalRule.cancelHoras * 3600_000)

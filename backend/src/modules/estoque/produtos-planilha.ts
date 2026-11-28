@@ -241,14 +241,18 @@ export function montarPrevia(
     const comercialDaLinha = limparNome(cel(idx.comercial));
     let situacao: Situacao = 'novo';
     let existente: LinhaProduto['existente'] = null;
-    const igual = porChave.get(chave) ?? (comercialDaLinha ? porChave.get(chaveNome(comercialDaLinha)) : undefined);
+    const chaveComercial = comercialDaLinha ? chaveNome(comercialDaLinha) : '';
+    const igual = porChave.get(chave) ?? (chaveComercial ? porChave.get(chaveComercial) : undefined);
     if (igual) { situacao = 'igual'; existente = existenteDe(igual); }
-    else if (vistos.has(chave)) situacao = 'repetido';
+    // Repetido no arquivo pela MESMA régua da gravação (`confirmar` barra o nome e o nome comercial já vistos — EST-R1-06):
+    // antes a prévia só olhava o nome e prometia importar a 2ª linha com o mesmo comercial, que a gravação pulava.
+    else if (vistos.has(chave) || (chaveComercial && vistos.has(chaveComercial))) situacao = 'repetido';
     else {
       const parecido = maisParecido(nome, apelidos.map((a) => ({ ...a, nome: a.texto })));
       if (parecido) { situacao = 'parecido'; existente = existenteDe(parecido); }
     }
     vistos.add(chave);
+    if (chaveComercial) vistos.add(chaveComercial);
     contUnidade.set(unidadeArquivo, (contUnidade.get(unidadeArquivo) ?? 0) + 1);
     if (categoria && !categoriasExistentes.has(chaveNome(categoria)) && !novasCategorias.has(chaveNome(categoria)))
       novasCategorias.set(chaveNome(categoria), categoria);

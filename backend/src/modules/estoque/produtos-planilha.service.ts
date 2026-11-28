@@ -197,6 +197,8 @@ export class ProdutosPlanilhaService {
         },
         origem: 'web',
       });
+    // Saldo inicial lançado → o cardápio recalcula a pausa por estoque (EST-R1-02).
+    if (resultado.comSaldo > 0) this.estoque.events?.emit('estoque.baixado', { tenantId });
     return resultado;
   }
 
