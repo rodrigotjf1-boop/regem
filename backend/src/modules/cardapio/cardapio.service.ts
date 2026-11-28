@@ -128,6 +128,7 @@ import { lerCredencialRede } from '../../common/credencial-rede';
 import { ehServidorLocal } from '../../common/modo';
 import { decidirPrazoPixRede, type DecisaoDoPrazo } from './prazo-pix-rede';
 import { decidirPrazoPixDoProvedor } from './prazo-pix-provedor';
+import { parcelasDoCheckout, valorDoSinal } from './parcelas-do-checkout';
 import { GatewayError } from '../../common/gateway-erro';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Cron } from '@nestjs/schedule';
@@ -3919,9 +3920,10 @@ export class CardapioService {
       } catch {
         /* segue e cancela o pedido de qualquer forma */
       }
+      // Só cancela o que AINDA espera o pagamento, conferido na gravação (FIN-R1-12): o aviso que aprova no meio vence.
       await this.delivery
-        .cancelarSistema(v.tenantId, v.id, 'Pagamento PIX não recebido no prazo (10 min)')
-        .catch(() => {});
+        .cancelarSistema(v.tenantId, v.id, 'Pagamento PIX não recebido no prazo (10 min)', { soComPagamentoAguardando: true })
+        .catch((e: any) => this.logger.warn(`prazo do Pix: o cancelamento do pedido ${v.id} falhou: ${e instanceof Error ? e.message : e}`));
     }
   }
 
@@ -5059,6 +5061,8 @@ export class CardapioService {
     const comPremio = (premio as any).desconto > 0 && !!(premio as any).resgateId;
     const comCashback = cb.desconto > 0 && !!d.telefoneDoSaldo;
     const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback;
+    // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` logo abaixo.
+    const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
     let ped = await this.delivery.ingest(
       cfg.tenantId,
       cfg.unidadeId,
@@ -5075,7 +5079,9 @@ export class CardapioService {
         // Detalhe por origem — lido de volta por `adaptarGenerico`.
         valorBruto: total,
         descontos: descontosCanal,
-        pagamentos: [{ rotulo: forma, valor: grande, prepago: online, troco: dto.trocoPara ?? null }],
+        // Encomenda com sinal: o sinal é a parcela pré-paga e o resto é pago na porta (FIN-R1-01 — antes, o total inteiro ia
+        // como pré-pago e a entrega não cobrava os outros 70%).
+        pagamentos: parcelasDoCheckout({ forma, total: grande, online, troco: dto.trocoPara ?? null, sinal: sinalDoCheckout }),
         // Taxa de entrega do cardápio próprio é sempre da loja (ela definiu o valor).
         taxaEntregaDono: tipo === 'entrega' && taxa > 0 ? 'loja' : undefined,
         valorPagoCliente: grande,
@@ -5226,7 +5232,7 @@ export class CardapioService {
     // pedido já nasce 'aguardando' (via `online`); a cobrança do sinal é o pagar.
     if (exigeSinal && ped?.id && sinalRule) {
       const pct = Number(sinalRule.sinalPct) || 0;
-      const sinalValor = Math.round(grande * (pct / 100) * 100) / 100;
+      const sinalValor = sinalDoCheckout ?? valorDoSinal(grande, pct);
       const cancelavelAte =
         sinalRule.cancelHoras != null
           ? new Date(new Date(dto.agendamento as string).getTime() - sinalRule.cancelHoras * 3600_000)
