@@ -13,6 +13,14 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 1 (28/11; #1425, #1428 a #1431; sem migration; ERR-665 a 667, 672 a 674, 676 a 680).**
+  Contas a pagar com baixa parcial pelo saldo, estorno com a forma, valor digitado lido certo e projeção no dia da loja;
+  suprimento e sangria só no turno da tela; a contagem do fechamento com as formas ativas do cadastro (vale-refeição etc.);
+  Turnos pela diferença de todas as formas; a encomenda com sinal cobra o resto na porta; o prazo do Pix não cancela o pedido
+  pago no meio; todas as lacunas do extrato com venda; a auditoria que falha vai ao log; o TEF do balcão com a forma escolhida,
+  sem cobrar de novo e com o vínculo conferido. **Vai no `.zip`** — o servidor da loja roda o caixa, o PDV e as contas e serve
+  as telas; até lá, o fechamento no servidor da loja segue com as três formas de sempre. O prazo do Pix, o checkout do cardápio
+  e o Banco e repasses são da nuvem (valem com o deploy). Não pede `.exe`.
 - **Auditoria do Estoque, rodada 1 — combo dentro de combo, ficha até 3 níveis, prévia da planilha e perda no lote (28/11;
   sem migration; ERR-668 a ERR-671).** A venda e o "esgotado" do combo seguem os produtos do combo de dentro; a ficha recusa
   cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta
