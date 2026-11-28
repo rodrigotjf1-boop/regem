@@ -21,6 +21,13 @@ const brl = (n: number) =>
 
 // Painel de caixa/turno: abrir · sangria · suprimento · fechar (cego).
 // O turno pertence ao operador que abriu (o backend trava sangria/fecho).
+/** As formas da contagem quando o servidor (versão antiga, no servidor da loja) não manda `formasParaContar`. */
+const FORMAS_PARA_CONTAR = [
+  { chave: 'dinheiro', rotulo: 'Dinheiro na gaveta' },
+  { chave: 'cartao', rotulo: 'Cartão (terminal)' },
+  { chave: 'pix', rotulo: 'Pix' },
+];
+
 // `origem` separa a gaveta do PDV ('pdv') da gaveta do delivery ('delivery').
 export function CaixaPanel({
   caixa,
@@ -129,6 +136,8 @@ export function CaixaPanel({
         descricao: movDesc.trim() || undefined,
         origem,
         ...(comSenha ? { senhaAutorizacao: movSenha } : {}),
+        // O turno que esta tela mostrou: o movimento não cai noutro turno do mesmo terminal (FIN-R1-07, V112).
+        ...(caixa?.id ? { sessaoId: caixa.id } : {}),
       });
       toast.success(mov === 'sangria' ? 'Sangria registrada.' : 'Suprimento registrado.');
       avisarComprovante(r, mov === 'sangria' ? 'O comprovante da sangria' : 'O comprovante do suprimento');
@@ -141,6 +150,11 @@ export function CaixaPanel({
       // O perfil passou a pedir a senha depois do login: mostra o campo em vez de só recusar.
       if (mov === 'sangria' && /senha de autoriza/i.test(msg)) setPedeSenha(true);
       toast.error(msg);
+      // O turno da tela fechou (e outro pode ter aberto): sai do movimento e atualiza, sem lançar em outro turno.
+      if ((e as any)?.code === 'CAIXA_JA_FECHADO') {
+        setMov(null);
+        onChange();
+      }
     } finally {
       setBusy(false);
     }
@@ -350,11 +364,13 @@ export function CaixaPanel({
                 <h3 className="font-display font-semibold">Fechar turno {String(caixa.turnoNumero ?? '').padStart(2, '0')}</h3>
                 <p className="mb-3 mt-0.5 text-xs text-muted-foreground">Conte cada forma e informe o valor. Você não vê o esperado — o sistema mostra a comparação depois de confirmar.</p>
                 <div className="space-y-3">
-                  {([['dinheiro', 'Dinheiro na gaveta'], ['cartao', 'Cartão (terminal)'], ['pix', 'Pix']] as const).map(([k, label], i) => (
+                  {/* As formas que o servidor manda contar: as três de sempre e as ativas do cadastro (vale-refeição, formas da
+                      loja) — FIN-R1-08: sem o campo, a forma contava zero no fechamento. Só os nomes, nunca o esperado. */}
+                  {((caixa?.formasParaContar as { chave: string; rotulo: string }[] | undefined) ?? FORMAS_PARA_CONTAR).map(({ chave: k, rotulo: label }, i) => (
                     <div key={k} className="space-y-1">
-                      <Label htmlFor={`caixa-fechar-${k}`} className="text-xs">{label}</Label>
+                      <Label htmlFor={`caixa-fechar-${i}-${k.replace(/\s+/g, '-')}`} className="text-xs">{label}</Label>
                       <Input
-                        id={`caixa-fechar-${k}`}
+                        id={`caixa-fechar-${i}-${k.replace(/\s+/g, '-')}`}
                         type="number"
                         inputMode="decimal"
                         value={informados[k] ?? ''}

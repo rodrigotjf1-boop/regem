@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Download, Eye, Scale } from 'lucide-react';
 import { api, getCategoria, getToken } from '@/lib/api';
 import { baixarCsv } from '@/lib/csv';
+import { contadoDoTurno, diferencaDoTurno, esperadoDoTurno, situacaoDoTurno, temDiferencaNaForma } from '@/lib/diferenca-do-turno';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -28,7 +29,10 @@ const LIMITE = 300;
 const ID_TITULO = 'turnos-titulo';
 const numero = (r: any) => String(r.turnoNumero ?? '—').padStart(2, '0');
 const origemDe = (r: any) => (r.origem === 'delivery' ? 'Delivery' : 'PDV');
-const dif = (r: any) => Number(r.diferenca || 0);
+// FIN-R1-15: diferença, esperado e contado de TODAS as formas (a coluna antiga guarda só o dinheiro da gaveta).
+const dif = (r: any) => diferencaDoTurno(r) / 100;
+const esperado = (r: any) => esperadoDoTurno(r) / 100;
+const contado = (r: any) => contadoDoTurno(r) / 100;
 const quando = (iso: unknown) =>
   iso ? new Date(String(iso)).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 const comSinal = (v: number) => `${v > 0 ? '+' : '−'}${brl(Math.abs(v))}`;
@@ -40,13 +44,14 @@ const diferencasPorForma = (m: unknown): [string, number][] =>
     .sort(([a], [b]) => a.localeCompare(b, 'pt-BR'));
 
 const SITUACOES: Situacao<any>[] = [
-  { rotulo: 'Bateu', filtro: (r) => Math.abs(dif(r)) < 0.005 },
-  { rotulo: 'Faltou dinheiro', filtro: (r) => dif(r) <= -0.005, tom: 'critico' },
-  { rotulo: 'Sobrou dinheiro', filtro: (r) => dif(r) >= 0.005, tom: 'aviso' },
+  { rotulo: 'Bateu', filtro: (r) => situacaoDoTurno(r) === 'bateu' },
+  { rotulo: 'Faltou dinheiro', filtro: (r) => situacaoDoTurno(r) === 'faltou', tom: 'critico' },
+  { rotulo: 'Sobrou dinheiro', filtro: (r) => situacaoDoTurno(r) === 'sobrou', tom: 'aviso' },
 ];
 
-function SeloDiferenca({ valor }: { valor: number }) {
-  if (Math.abs(valor) < 0.005) return <Selo tom="ok">bateu</Selo>;
+function SeloDiferenca({ valor, entreFormas = false }: { valor: number; entreFormas?: boolean }) {
+  // Total zero com formas trocadas (dinheiro +5, Pix −5) não é "bateu": o detalhe por forma aparece ao lado.
+  if (Math.abs(valor) < 0.005) return entreFormas ? <Selo tom="aviso">diferença entre formas</Selo> : <Selo tom="ok">bateu</Selo>;
   return <Selo tom={valor < 0 ? 'critico' : 'aviso'}><span className="font-mono">{comSinal(valor)}</span></Selo>;
 }
 
@@ -129,7 +134,7 @@ export default function TurnosPage() {
   const exportar = () =>
     baixarCsv('turnos', linhas.map((r) => ({
       turno: numero(r), origem: origemDe(r), operador: r.operador ?? '', 'fechado em': quando(r.fechadaEm),
-      abertura: Number(r.valorAbertura || 0), esperado: Number(r.valorEsperado || 0), contado: Number(r.valorInformado || 0), diferenca: dif(r), observacao: r.obs ?? '',
+      abertura: Number(r.valorAbertura || 0), esperado: esperado(r), contado: contado(r), diferenca: dif(r), observacao: r.obs ?? '',
     })));
 
   return (
@@ -169,15 +174,15 @@ export default function TurnosPage() {
                 colunas={[
                   { titulo: 'Turno', celula: (r) => <NomeComApoio nome={`Turno ${numero(r)}`} apoio={`fechado em ${quando(r.fechadaEm)}`}><Selo>{origemDe(r)}</Selo></NomeComApoio> },
                   { titulo: 'Operador', celula: (r) => r.operador ?? '—' },
-                  { titulo: 'Esperado', celula: (r) => <span className="whitespace-nowrap font-mono">{brl(r.valorEsperado)}</span> },
-                  { titulo: 'Contado', celula: (r) => <span className="whitespace-nowrap font-mono">{brl(r.valorInformado)}</span> },
+                  { titulo: 'Esperado', celula: (r) => <span className="whitespace-nowrap font-mono">{brl(esperado(r))}</span> },
+                  { titulo: 'Contado', celula: (r) => <span className="whitespace-nowrap font-mono">{brl(contado(r))}</span> },
                   {
                     titulo: 'Diferença',
                     celula: (r) => {
                       const formas = diferencasPorForma(r.diferencaPorForma);
                       return (
                         <>
-                          <SeloDiferenca valor={dif(r)} />
+                          <SeloDiferenca valor={dif(r)} entreFormas={temDiferencaNaForma(r)} />
                           {formas.length > 0 && <span className={`mt-0.5 block text-xs ${texto2}`}>{formas.map(([f, v]) => `${f} ${comSinal(v)}`).join(' · ')}</span>}
                         </>
                       );
@@ -220,9 +225,9 @@ export default function TurnosPage() {
             </p>
             <Indicadores itens={[
               { rotulo: 'Abertura', valor: brl(vendo.valorAbertura) },
-              { rotulo: 'Esperado', valor: brl(vendo.valorEsperado) },
-              { rotulo: 'Contado', valor: brl(vendo.valorInformado) },
-              { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} /> },
+              { rotulo: 'Esperado', valor: brl(esperado(vendo)) },
+              { rotulo: 'Contado', valor: brl(contado(vendo)) },
+              { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} entreFormas={temDiferencaNaForma(vendo)} /> },
             ]} />
             <div className="space-y-1.5">
               <p className={`text-xs font-bold ${texto2}`}>Diferença por forma de pagamento</p>
