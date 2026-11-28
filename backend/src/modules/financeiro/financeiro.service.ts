@@ -613,7 +613,40 @@ export class FinanceiroService {
     }
     // Há quanto tempo o turno está aberto, pelo relógio do servidor: passou de 24 h, a tela pede o fechamento (pedido do
     // dono, 12/11/2026 — `common/turno.ts`).
-    return { ...s, operadorNome, ...idadeDoTurno(s.abertaEm), limiteHoras: TURNO_LIMITE_HORAS };
+    return {
+      ...s,
+      operadorNome,
+      ...idadeDoTurno(s.abertaEm),
+      limiteHoras: TURNO_LIMITE_HORAS,
+      formasParaContar: await this.formasParaContar(tenantId),
+    };
+  }
+
+  /**
+   * As formas que a contagem cega do fechamento pede (FIN-R1-08 da auditoria de 28/11/2026): as três de sempre e cada forma
+   * ATIVA do cadastro, pela MESMA chave de conferência do fechamento (`formaDoCaixa`) — só o nome, nunca o valor esperado.
+   * Antes a tela pedia só dinheiro, cartão e Pix: a venda em vale-refeição entrava no esperado e o contado dela era zero.
+   * "Pago online" fica de fora (não se conta na loja). Leitura pura: não semeia o cadastro (o `listarFormasPagamento` semeia).
+   */
+  async formasParaContar(tenantId: string): Promise<{ chave: string; rotulo: string }[]> {
+    const saida = [
+      { chave: 'dinheiro', rotulo: 'Dinheiro na gaveta' },
+      { chave: 'cartao', rotulo: 'Cartão (terminal)' },
+      { chave: 'pix', rotulo: 'Pix' },
+    ];
+    const vistas = new Set(saida.map((f) => f.chave));
+    const ativas = await this.db
+      .select({ nome: formaPagamento.nome })
+      .from(formaPagamento)
+      .where(and(eq(formaPagamento.tenantId, tenantId), eq(formaPagamento.ativo, true)))
+      .orderBy(formaPagamento.ordem, formaPagamento.nome);
+    for (const f of ativas) {
+      const chave = formaDoCaixa(f.nome);
+      if (chave === 'online' || vistas.has(chave)) continue;
+      vistas.add(chave);
+      saida.push({ chave, rotulo: chave === 'vr' ? 'Vale-refeição' : String(f.nome).trim() });
+    }
+    return saida;
   }
 
   // Config do caixa (presidente/C&O): atendente pode sangrar/suprir sem autorização?
@@ -757,6 +790,8 @@ export class FinanceiroService {
       origem?: string;
       terminalId?: string | null;
       senhaAutorizacao?: string | null; // a de quem libera, quando o perfil pede (sangria)
+      /** O turno que a tela mostrou (V112): a sangria/o suprimento só entra NESTE turno. */
+      sessaoId?: string | null;
     },
   ) {
     // SANGRIA DO PERFIL QUE PEDE SENHA (decisão do dono, 23/10/2026): só com a senha de quem libera (presidente, gerente
@@ -778,6 +813,10 @@ export class FinanceiroService {
       dto.origem === 'delivery' ? 'delivery' : 'pdv',
       dto.terminalId,
     );
+    // O movimento é do turno que a tela mostrou (FIN-R1-07 da auditoria de 28/11/2026, a mesma regra do fechamento — V112):
+    // a confirmação que chega depois de o turno A fechar e o B abrir no mesmo terminal caía no B. Agora ela é recusada.
+    if (dto.sessaoId && (!s || s.id !== dto.sessaoId))
+      throw new ConflictException({ message: 'Este turno já foi fechado. Atualize a tela para ver o turno aberto agora.', code: 'CAIXA_JA_FECHADO', codigo: 'CAIXA_JA_FECHADO' });
     if (!s) throw new BadRequestException('Nenhum caixa aberto.');
     this.exigeDonoDoTurno(s, atorId, atorPerfil);
     // O lançamento entra com o caixa TRAVADO e ainda aberto (C-01 da revisão de 24/11/2026): antes, o caixa era lido

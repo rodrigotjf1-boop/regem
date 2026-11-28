@@ -53,6 +53,34 @@ try {
     assert.deepEqual(S.idadeDoTurno(new Date(agora - 24 * 3_600_000), agora), { horasAberto: 24, passouDoLimite: true });
   });
 
+  // FIN-R1-15: a situação e os totais do turno fechado somam TODAS as formas (a coluna antiga guarda só o dinheiro).
+  const D = await carregar(join(aqui, '..', 'src', 'lib', 'diferenca-do-turno.ts'), 'diferenca-do-turno.mjs');
+  caso('turno com a gaveta certa e R$ 5 faltando no cartão: faltou, não "bateu"', () => {
+    const r = { diferenca: '0', valorEsperado: '150', valorInformado: '150', esperadoPorForma: { dinheiro: 150, cartao: 80 }, diferencaPorForma: { dinheiro: 0, cartao: -5 } };
+    assert.equal(D.situacaoDoTurno(r), 'faltou');
+    assert.equal(D.diferencaDoTurno(r), -500);
+    assert.equal(D.esperadoDoTurno(r), 23000);
+    assert.equal(D.contadoDoTurno(r), 22500);
+  });
+  caso('diferenças que se compensam (dinheiro +5, Pix −5) não viram "bateu"', () => {
+    const r = { diferenca: '5', esperadoPorForma: { dinheiro: 100, pix: 50 }, diferencaPorForma: { dinheiro: 5, pix: -5 } };
+    assert.equal(D.diferencaDoTurno(r), 0);
+    assert.equal(D.situacaoDoTurno(r), 'entre-formas');
+  });
+  caso('tudo certo em todas as formas: bateu; centavos somados sem resto de ponto flutuante', () => {
+    assert.equal(D.situacaoDoTurno({ diferencaPorForma: { dinheiro: 0.1, pix: 0.2, cartao: -0.3 } }), 'entre-formas');
+    assert.equal(D.diferencaDoTurno({ diferencaPorForma: { dinheiro: 0.1, pix: 0.2, cartao: -0.3 } }), 0);
+    assert.equal(D.situacaoDoTurno({ diferencaPorForma: { dinheiro: 0, pix: 0 } }), 'bateu');
+  });
+  caso('o turno antigo, sem o detalhe por forma, usa as colunas antigas (o dinheiro)', () => {
+    const r = { diferenca: '-12.50', valorEsperado: '300', valorInformado: '287.50', esperadoPorForma: null, diferencaPorForma: null };
+    assert.equal(D.situacaoDoTurno(r), 'faltou');
+    assert.equal(D.diferencaDoTurno(r), -1250);
+    assert.equal(D.esperadoDoTurno(r), 30000);
+    assert.equal(D.contadoDoTurno(r), 28750);
+    assert.equal(D.situacaoDoTurno({ diferenca: '0', diferencaPorForma: {} }), 'bateu');
+  });
+
   console.log(`\ncheck:turno — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
