@@ -13,6 +13,9 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria da Impressão, rodada 1 — o total zerado pelo desconto do canal (28/11; sem migration; ERR-692).** A via do
+  delivery e o comprovante do cancelamento imprimem R$ 0,00 quando o canal banca o desconto inteiro (antes, o subtotal ao lado
+  de "PAGO - NADA A COBRAR"). **Vai no `.zip`** — a 1ª via do pedido de canal sai no servidor da loja. Não pede `.exe`.
 - **Auditoria do Financeiro, rodada 1 (28/11; #1425, #1428 a #1431; sem migration; ERR-665 a 667, 672 a 674, 676 a 680).**
   Contas a pagar com baixa parcial pelo saldo, estorno com a forma, valor digitado lido certo e projeção no dia da loja;
   suprimento e sangria só no turno da tela; a contagem do fechamento com as formas ativas do cadastro (vale-refeição etc.);

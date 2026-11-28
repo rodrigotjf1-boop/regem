@@ -25,6 +25,17 @@ export interface ItemDaVia {
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
+/**
+ * O valor que o pedido INFORMA (o que o cliente paga, `valor_pago_cliente` ou `total`): o zero vale como zero. IMP-R1-01 da
+ * auditoria da Impressão (28/11/2026): com `Number(x) || conta`, o pedido de R$ 20 com R$ 20 de desconto bancado pelo canal
+ * (total 0) saía "TOTAL: R$ 20,00" ao lado de "PAGO - NADA A COBRAR". Só a AUSÊNCIA do valor cai na conta da própria via.
+ */
+export function valorInformado(v: unknown): number | null {
+  if (v == null || (typeof v === 'string' && v.trim() === '')) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** A data do pedido (no fuso da loja); sem ela, ou inválida, a hora de agora. */
 function quando(v: unknown): string {
   const d = v instanceof Date ? v : v ? new Date(String(v)) : null;
@@ -68,7 +79,7 @@ export function dadosDaViaDoDelivery(
     taxaEntrega: taxa > 0 ? taxa : undefined,
     desconto: desconto > 0 ? desconto : undefined,
     // O que o cliente paga — a mesma base da cobrança do entregador; sem ela, a conta da própria via.
-    totalGeral: Number(p.valorPagoCliente ?? p.total) || r2(subtotal + taxa - desconto),
+    totalGeral: valorInformado(p.valorPagoCliente ?? p.total) ?? r2(subtotal + taxa - desconto),
     cobrarCliente: cobranca.aReceber,
     pagamento: extra.forma || p.formaPagamento || undefined,
     // Troco só quando há o que levar (dinheiro na entrega, nota maior que o valor a receber).
