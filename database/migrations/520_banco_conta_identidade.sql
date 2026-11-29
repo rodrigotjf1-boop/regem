@@ -1,5 +1,5 @@
 -- @cloud-only
--- 524 — A CONTA DO BANCO PELA IDENTIDADE (auditoria do Financeiro, rodada 2, 29/11/2026 — decisão "Mesma instituição e mesmo
+-- 520 — A CONTA DO BANCO PELA IDENTIDADE (auditoria do Financeiro, rodada 2, 29/11/2026 — decisão "Mesma instituição e mesmo
 -- final de conta", seguida pela recomendada: distinguir a conta por um identificador opaco estável e mostrar só o final).
 -- Duas contas diferentes do mesmo banco com os mesmos 4 últimos dígitos eram a MESMA conta para o Regem: o extrato da outra
 -- entrava na loja e somava (R$ 35 de duas contas fictícias no teste da auditoria).

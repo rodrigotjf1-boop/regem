@@ -30,7 +30,7 @@ if (!URL_PG) console.warn('banco-repasses-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(120_000);
 
 const MIG = join(__dirname, '../../../../database/migrations/499_banco_e_repasses.sql');
-const MIG_IDENTIDADE = join(__dirname, '../../../../database/migrations/524_banco_conta_identidade.sql');
+const MIG_IDENTIDADE = join(__dirname, '../../../../database/migrations/520_banco_conta_identidade.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
 const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
@@ -108,7 +108,7 @@ descrever('Banco e repasses (Postgres)', () => {
       try {
         await c.query('begin');
         await c.query(comTravaDaEmpresa(readFileSync(MIG, 'utf8')));
-        // A identidade da conta (mig 524): o mesmo banco e o mesmo final não bastam para ser a mesma conta.
+        // A identidade da conta (mig 520): o mesmo banco e o mesmo final não bastam para ser a mesma conta.
         await c.query(readFileSync(MIG_IDENTIDADE, 'utf8'));
         await c.query('commit');
       } catch (e) {
@@ -308,7 +308,7 @@ descrever('Banco e repasses (Postgres)', () => {
   it('a conta de antes (sem identidade) ganha a dela no próximo extrato que casa; depois, a outra de mesmo final é recusada', async () => {
     const { t, user } = await novaEmpresa();
     expect(await svc.importar(user, null, sgml([{ d: '20261105', v: '20,00', f: 'ANT-1', m: 'PIX RECEBIDO' }]))).toMatchObject({ novos: 1 });
-    await q(`update banco_conta set identidade = null where tenant_id = $1`, [t]); // o cadastro de antes da mig 524
+    await q(`update banco_conta set identidade = null where tenant_id = $1`, [t]); // o cadastro de antes da mig 520
     const outra = sgml([{ d: '20261106', v: '15,00', f: 'ANT-2', m: 'PIX RECEBIDO' }], { conta: '17654' });
     // Sem identidade gravada, a conferência ainda não distingue (só o banco e o final) — a da loja grava a identidade:
     expect(await svc.importar(user, null, sgml([{ d: '20261107', v: '9,00', f: 'ANT-3', m: 'PIX RECEBIDO' }]))).toMatchObject({ novos: 1 });
