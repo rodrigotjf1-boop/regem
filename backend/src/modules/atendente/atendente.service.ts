@@ -7,7 +7,7 @@ import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { Vagas } from '../mister/mister-laco';
 import { MAX_BYTES_DA_MIDIA, MIMES_DO_AUDIO, OQueOuviu, PREFIXO_DA_CHAVE_DO_AUDIO, AUDIO_MAX_SEGUNDOS, duracaoDoOggOpus, oQueOGraphOuviu, tipoDoAudio } from '../mister/mister-midia.regras';
 import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
-import { tirarOQueChegou } from '../whatsapp/resposta-em-andamento';
+import { semResposta, tirarOQueChegou } from '../whatsapp/resposta-em-andamento';
 import {
   INSTRUCOES_DE_RESERVA,
   RECURSO_DO_ATENDENTE,
@@ -138,6 +138,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const reg = await this.respostas.comecar(msg);
     if (reg === 'repetida') {
       this.logger.log(`entrega repetida da mesma mensagem (empresa ${String(msg.tenantId).slice(0, 8)}): já tem resposta`);
+      // A vez que a entrega abriu na "resposta em andamento" se fecha agora (nenhum `responder` vai fechá-la): a mensagem seguinte
+      // do cliente não espera os 90 s do prazo, e a que já esperava vai ao robô sozinha.
+      semResposta(msg.tenantId, msg.de);
       return null;
     }
     const trilha = await this.responder(msg, { antes });

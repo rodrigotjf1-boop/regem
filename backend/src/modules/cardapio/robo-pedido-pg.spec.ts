@@ -21,6 +21,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { agoraEmSaoPaulo } from '../../common/horario-da-data';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { emSaoPaulo } from '../../common/pedido-agendado';
+import { pedidoDaFerramenta } from '../atendente/atendente-ferramentas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -340,6 +341,27 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // O WhatsApp sem o nono dígito é o MESMO cliente (ERR-134).
     const sem9: any = await robo.ver(await l.ctx('552187654321'));
     expect(sem9.cliente).toEqual({ conhecido: true, nome: 'Ana Maria' });
+  });
+
+  // A NOITE SIMULADA DO ATENDENTE (29/11/2026): a ferramenta do atendente manda TODOS os campos, com "" no que não muda (como o
+  // n8n) — o corpo daqui é o que `pedidoDaFerramenta` monta. A referência dita sozinha (o passo que o Regem conduz: "definir_entrega
+  // com referencia = o que o cliente disse") voltava "Falta a rua e o número": o "" da rua passava por cima da rua de antes.
+  it('a referência dita sozinha pela ferramenta do atendente (os outros campos vazios) mantém o endereço', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    const conversa = { instancia: l.instancia, phoneNumberId: '', de: CELULAR, nome: '', cardapioToken: l.token, ficha: '' };
+    const corpo = (entrada: any) => (pedidoDaFerramenta('definir_entrega', entrada, conversa) as any).corpo;
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+    await robo.mexerNosItens(c, { acao: 'fechar' });
+    let r: any = await robo.definirEntrega(c, corpo({ tipo: 'entrega', endereco: 0, rua: 'Rua A', numero: '10', bairro: 'centro', referencia: '', localizacao: '' }));
+    expect(r.pedido.falta.map((f: any) => f.campo)).toContain('referencia');
+    r = await robo.definirEntrega(c, corpo({ tipo: '', endereco: 0, rua: '', numero: '', bairro: '', referencia: 'casa 2, portão azul', localizacao: '' }));
+    expect(r.ok).not.toBe(false);
+    expect(r.pedido.entrega).toMatchObject({ tipo: 'entrega', endereco: 'Rua A, 10 · Centro · ref: casa 2, portão azul' });
+    expect(r.pedido.falta.map((f: any) => f.campo)).not.toContain('referencia');
+    // Endereço novo continua pedindo rua E número: só o número (rua vazia) não vale.
+    r = await robo.definirEntrega(c, corpo({ tipo: 'entrega', endereco: 0, rua: '', numero: '20', bairro: '', referencia: '', localizacao: '' }));
+    expect(r).toMatchObject({ ok: false, motivo: 'endereco' });
   });
 
   it('registrar sem o cliente ter recebido o resumo desta versão: o Regem manda agora e espera a confirmação', async () => {
