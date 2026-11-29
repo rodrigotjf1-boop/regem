@@ -99,7 +99,16 @@ export class FarolAlertasService {
         await this.chamar(cfg, `/v1/envios/${encodeURIComponent(String(envio?.id ?? ''))}/resultado`, resultado);
       } catch (e: any) {
         // O Farol manda o envio de novo em 2 min, com o mesmo id: o aviso não se repete na tela (o id é o do envio).
-        this.logger.warn(`resultado do alerta ${String(envio?.id ?? '?').slice(0, 8)} não chegou ao Farol (ele reenvia): ${e?.message ?? e}`);
+        // KDS-R1-26: a espera do contrato vale também aqui (antes só a recusa da BUSCA esperava). A credencial recusada
+        // não se resolve sozinha: para o lote (o Farol reenvia o resto) e espera 5 min; outra falha espera 30 s.
+        const credencial = e?.status === 401 || e?.status === 403;
+        this.esperarAte = Math.max(this.esperarAte, Date.now() + (credencial ? ESPERA_CREDENCIAL_MS : ESPERA_FALHA_MS));
+        this.logger.warn(
+          credencial
+            ? `o Farol recusou a credencial ao receber o resultado (status ${e.status}) — para o lote e tenta de novo em 5 min`
+            : `resultado do alerta ${String(envio?.id ?? '?').slice(0, 8)} não chegou ao Farol (ele reenvia; espera 30 s): ${e?.message ?? e}`,
+        );
+        if (credencial) break;
       }
     }
     return { levados: envios.length, entregues, recusados };
@@ -131,7 +140,8 @@ export class FarolAlertasService {
         ref: a.ref,
         naLoja: true,
       },
-      { soNovo: true },
+      // O Farol reenvia o que voltou "não entregue": só vai às telas o que ficou guardado (KDS-R1-31).
+      { soNovo: true, soGravado: true },
     );
     if (r.situacao === 'sem_gravar') return { entregue: false, erro: 'o Regem não conseguiu guardar o aviso agora' };
     return { entregue: true };

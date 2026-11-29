@@ -130,10 +130,10 @@ descrever('KDS físico pelo token do aparelho (Postgres)', () => {
   it('a fila do aparelho diz ao cabeçalho o nome do cadastro e o IP com que ele chegou (o que o servidor vê)', async () => {
     const kds = await entra(tk('cozinha'));
     const r: any = await ctrl.fila(kds, 'todos', { ip: '::ffff:192.168.1.24' });
-    expect(r.aparelho).toEqual({ nome: 'KDS cozinha', ip: '192.168.1.24' });
+    expect(r.aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: '192.168.1.24' }); // o id: qual KDS é (KDS-R1-11)
     // sem `req.ip` (proxy sem o cabeçalho), o endereço da conexão; nada que não seja IP vira texto na tela
     expect((await ctrl.fila(kds, 'todos', { socket: { remoteAddress: '192.168.1.30' } }) as any).aparelho.ip).toBe('192.168.1.30');
-    expect((await ctrl.fila(kds, 'todos', { ip: '<b>x</b>' }) as any).aparelho).toEqual({ nome: 'KDS cozinha', ip: null });
+    expect((await ctrl.fila(kds, 'todos', { ip: '<b>x</b>' }) as any).aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: null });
     // a fila de sempre continua ao lado (campo aditivo)
     expect(Array.isArray(r.pedidos)).toBe(true);
     expect(r.cores).toBeDefined();

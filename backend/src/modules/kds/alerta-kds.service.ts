@@ -48,7 +48,17 @@ export type EntradaDoAviso = {
   ref?: string | null;
   /** O aviso da NUVEM que o servidor da loja também mostra quando a linha desce (o Farol, o "Testar" feito na nuvem). */
   naLoja?: boolean;
+  /**
+   * O aviso com id pela chave (o agendado do minuto — KDS-R1-27): se a linha já existe, não vai às telas de novo (o
+   * agendador reiniciado no mesmo minuto não repete).
+   */
+  soNovo?: boolean;
 };
+
+/** Servidor da loja: onde fica o "já mostrei" dos avisos da nuvem (KDS-R2-10) — a `sync_state` local, que não sincroniza. */
+const CHAVE_MOSTRADOS = 'kds_avisos_da_nuvem_mostrados';
+/** Quanto o "já mostrei" é lembrado: bem mais que a janela de 3 min em que o aviso que desce ainda vai às telas. */
+const LEMBRA_MOSTRADO_MS = 10 * 60_000;
 
 /**
  * OS AVISOS DO KDS GUARDADOS (auditoria do KDS de 11/11/2026, onda 3 — mig 412). Todo aviso que vai ao rodapé das telas
@@ -63,8 +73,13 @@ export type EntradaDoAviso = {
 @Injectable()
 export class AlertaKdsService {
   private readonly logger = new Logger('AlertaKds');
-  /** Servidor da loja: os avisos da nuvem já mostrados aqui (id → quando), para não repetir a cada volta. */
+  /**
+   * Servidor da loja: os avisos da nuvem já mostrados aqui (id → quando), para não repetir a cada volta. Guardado também
+   * na `sync_state` local (KDS-R2-10): reiniciar o serviço dentro da janela não manda de novo, com som, o que já foi.
+   */
   private mostradosDaNuvem = new Map<string, number>();
+  private leuMostrados = false;
+  private avisouGravarMostrados = false;
   private conferindo = false;
 
   constructor(
@@ -88,17 +103,22 @@ export class AlertaKdsService {
   @OnEvent('kds.alerta.sistema')
   async aoAvisoDoSistema(p: EntradaDoAviso) {
     try {
-      await this.guardarEMostrar(p);
+      await this.guardarEMostrar(p, { soNovo: p?.soNovo === true });
     } catch (e: any) {
       this.logger.error(`aviso do KDS não foi às telas: ${e?.message ?? e}`);
     }
   }
 
   /**
-   * Guarda e mostra. `soNovo` (o Farol, que reenvia o mesmo envio): se a linha já existia, não mostra de novo e devolve
-   * 'repetido'. Nunca rejeita por causa do banco: sem gravar, mostra mesmo assim.
+   * Guarda e mostra. `soNovo` (o Farol, que reenvia o mesmo envio; o agendado do minuto): se a linha já existia, não
+   * mostra de novo e devolve 'repetido'. Nunca rejeita por causa do banco: sem gravar, mostra mesmo assim — MENOS com
+   * `soGravado` (o Farol, KDS-R1-31): quem reenvia mostra só o que ficou guardado, senão a 2ª entrega (a que guarda) ia
+   * às telas outra vez. O efeito acontece quando a gravação diz "novo" (V79).
    */
-  async guardarEMostrar(p: EntradaDoAviso, o: { soNovo?: boolean } = {}): Promise<{ aviso: AvisoDaTela; situacao: 'novo' | 'repetido' | 'sem_gravar' }> {
+  async guardarEMostrar(
+    p: EntradaDoAviso,
+    o: { soNovo?: boolean; soGravado?: boolean } = {},
+  ): Promise<{ aviso: AvisoDaTela; situacao: 'novo' | 'repetido' | 'sem_gravar' }> {
     if (!p?.tenantId || !UUID_RE.test(String(p.tenantId))) throw new BadRequestException('Aviso sem empresa.');
     const lado = AlertaKdsService.lado();
     const tipo = ehTipoDeAviso(p.tipo) ? p.tipo : 'loja';
@@ -130,6 +150,7 @@ export class AlertaKdsService {
     }
     const aviso = avisoDaLinha({ ...linha, criadoEm });
     if (situacao === 'repetido' && o.soNovo) return { aviso, situacao };
+    if (situacao === 'sem_gravar' && o.soGravado) return { aviso, situacao };
     this.mostrar(linha.tenantId, linha.unidadeId, aviso);
     return { aviso, situacao };
   }
@@ -167,12 +188,22 @@ export class AlertaKdsService {
     return { ok: true, id, cienteEm: new Date(ja.ciente_em).toISOString(), por: ja.ciente_por_nome ?? null, jaEstava: true };
   }
 
-  /** O urgente que ainda espera o "Ciente" (a tela recarregada recupera): os do lado desta tela, das últimas 12 h. */
-  async pendentes(tenantId: string, unidadeId: string | null): Promise<AvisoDaTela[]> {
+  /**
+   * O urgente que ainda espera o "Ciente" (a tela recarregada recupera): os do lado desta tela, das últimas 12 h.
+   * KDS-R2-07: o filtro de QUAL KDS (`kdsId`: o aviso sem lista de KDS ou com este na lista) e dos TIPOS que a tela recebe
+   * (`tipos`) vem ANTES do limite — antes a tela descartava depois, e 50 avisos da Fritadeira escondiam o da Chapa.
+   * Sem `kdsId`/`tipos` (tela antiga, que não manda), vale o que valia.
+   */
+  async pendentes(tenantId: string, unidadeId: string | null, o: { kdsId?: unknown; tipos?: unknown } = {}): Promise<AvisoDaTela[]> {
+    const kds = typeof o.kdsId === 'string' && UUID_RE.test(o.kdsId) ? o.kdsId : null;
+    const tipos = Array.isArray(o.tipos) ? [...new Set(o.tipos.filter((t) => ehTipoDeAviso(t)))] : null;
+    if (tipos && !tipos.length) return []; // a tela não recebe nenhum tipo guardado
     const r: any = await this.db.execute(sql`
       select a.* from alerta_kds a
        where a.tenant_id = ${tenantId}::uuid
          ${unidadeId ? sql`and (a.unidade_id = ${unidadeId}::uuid or a.unidade_id is null)` : sql``}
+         ${kds ? sql`and (a.kds_ids is null or cardinality(a.kds_ids) = 0 or ${kds}::uuid = any(a.kds_ids))` : sql``}
+         ${tipos ? sql`and a.tipo in (${sql.join(tipos.map((t) => sql`${t}`), sql`, `)})` : sql``}
          and a.fica and a.ciente_em is null
          and a.criado_em > now() - make_interval(hours => ${HORAS_DO_PENDENTE})
          and ${this.doLado()}
@@ -211,26 +242,68 @@ export class AlertaKdsService {
     if (!ehServidorLocal() || this.conferindo) return;
     this.conferindo = true;
     try {
+      if (!this.leuMostrados) await this.lerMostrados();
+      const agora = Date.now();
+      for (const [id, em] of this.mostradosDaNuvem) if (agora - em > LEMBRA_MOSTRADO_MS) this.mostradosDaNuvem.delete(id);
+      // KDS-R1-12: os já mostrados ficam FORA da consulta (antes a volta lia os 50 mais antigos e pulava os mostrados —
+      // com 51 na janela, o 51º nunca vinha). Os ids são uuid conferidos: vão como um literal de array, num parâmetro só.
+      const ja = [...this.mostradosDaNuvem.keys()].filter((id) => UUID_RE.test(id));
       const r: any = await this.db.execute(sql`
         select a.* from alerta_kds a
          where a.lado = 'nuvem' and a.entregar_na_loja
            and a.criado_em > now() - make_interval(mins => ${MINUTOS_PARA_MOSTRAR_NA_LOJA})
            and a.ciente_em is null
-         order by a.criado_em
+           ${ja.length ? sql`and a.id <> all(${`{${ja.join(',')}}`}::uuid[])` : sql``}
+         order by a.criado_em, a.id
          limit 50`);
-      const agora = Date.now();
+      let mostrou = false;
       for (const x of r.rows ?? r) {
         const id = String(x.id);
         if (this.mostradosDaNuvem.has(id)) continue;
         this.mostradosDaNuvem.set(id, agora);
         this.mostrar(String(x.tenant_id), x.unidade_id ?? null, avisoDaLinha(x));
+        mostrou = true;
       }
-      for (const [id, em] of this.mostradosDaNuvem) if (agora - em > 10 * 60_000) this.mostradosDaNuvem.delete(id);
+      if (mostrou) await this.gravarMostrados();
     } catch (e: any) {
       // Sem a tabela (o `.zip` ainda sem a mig 412) ou o banco fora: tenta na volta seguinte.
       this.logger.warn(`avisos que desceram da nuvem: a conferência falhou (tenta de novo) — ${e?.message ?? e}`);
     } finally {
       this.conferindo = false;
+    }
+  }
+
+  /**
+   * O "já mostrei" que sobreviveu ao reinício (KDS-R2-10). Na `sync_state` LOCAL (chave/valor, criada pelo sync-daemon; não
+   * sincroniza): sem a tabela ou ilegível, começa vazio — o pior caso é o que valia antes (mostrar de novo uma vez).
+   */
+  private async lerMostrados() {
+    this.leuMostrados = true;
+    try {
+      const r: any = await this.db.execute(sql`select valor from sync_state where chave = ${CHAVE_MOSTRADOS}`);
+      const valor = (r.rows ?? r)[0]?.valor;
+      const lidos = valor ? JSON.parse(String(valor)) : {};
+      const agora = Date.now();
+      for (const [id, em] of Object.entries(lidos ?? {})) {
+        const quando = Number(em);
+        if (UUID_RE.test(id) && Number.isFinite(quando) && agora - quando <= LEMBRA_MOSTRADO_MS) this.mostradosDaNuvem.set(id, quando);
+      }
+    } catch {
+      /* sem a tabela (o sync-daemon ainda não a criou) ou valor ilegível: começa vazio */
+    }
+  }
+
+  private async gravarMostrados() {
+    try {
+      const valor = JSON.stringify(Object.fromEntries(this.mostradosDaNuvem));
+      await this.db.execute(sql`
+        insert into sync_state (chave, valor) values (${CHAVE_MOSTRADOS}, ${valor})
+        on conflict (chave) do update set valor = excluded.valor`);
+    } catch (e: any) {
+      if (!this.avisouGravarMostrados) {
+        this.avisouGravarMostrados = true;
+        this.logger.warn(`avisos que desceram da nuvem: o "já mostrei" não ficou guardado (um reinício pode mostrar de novo) — ${e?.message ?? e}`);
+      }
     }
   }
 
