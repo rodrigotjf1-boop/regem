@@ -1,3 +1,6 @@
+import { sql, type SQL } from 'drizzle-orm';
+import { pedidoExterno } from '../../db/schema';
+
 // Regra ÚNICA de "este pedido pode virar produção agora?" no EDGE.
 //
 // Existe porque o processador do edge materializava TODO pedido `novo` a cada 15s —
@@ -19,6 +22,27 @@ export type PedidoParaMaterializar = {
   statusPagamento?: string | null;
   sinalStatus?: string | null;
 };
+
+/**
+ * A MESMA regra de `deveMaterializar` para o TOTEM "a pagar", escrita para a LEITURA dos processadores (V84; INT-R1-09 da
+ * auditoria de Integrações, 28/11/2026). O servidor da loja e o resgate da nuvem pegavam os 50 `novo` mais antigos e só depois
+ * pulavam o totem que espera pagamento: com 50 totens a pagar na frente (dinheiro de loja que "produz só depois de pagar", ou
+ * o retido de cartão/PIX), o iFood pago atrás deles nunca era aceito. Aqui o totem que não pode ir à cozinha fica FORA da
+ * consulta: canal totem, não pago, e (forma não dinheiro — o retido — ou a empresa produz só depois do pagamento). A
+ * configuração é a de `DeliveryService.totemAposPagamento` (linha da empresa em `delivery_config`; sem linha = depois de pagar).
+ * Quem mudar uma das duas muda a outra — `deve-materializar.spec.ts` confere caso a caso.
+ */
+export function sqlForaOTotemAPagar(): SQL {
+  return sql`not (
+    lower(coalesce(${pedidoExterno.canal}, '')) = 'totem'
+    and ${pedidoExterno.pago} is not true
+    and (
+      lower(btrim(coalesce(${pedidoExterno.formaPagamento}, 'dinheiro'))) <> 'dinheiro'
+      or coalesce((select dc.totem_producao_apos_pagamento from delivery_config dc
+                    where dc.tenant_id = ${pedidoExterno.tenantId} and dc.unidade_id is null limit 1), true)
+    )
+  )`;
+}
 
 export function deveMaterializar(
   pedido: PedidoParaMaterializar,
