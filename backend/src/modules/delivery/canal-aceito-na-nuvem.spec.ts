@@ -280,5 +280,59 @@ descrever('pedido de canal aceito pela nuvem com o servidor da loja ligado (ERR-
     tentados.length = 0;
     await (proc as any).imprimirAceitosFora(); // os 20 que falharam esperam; o 21º entra
     expect(tentados).toEqual([ids[20]]);
+
+    // IMP-R1-21 (parcial na rodada 2): o ZERO vias sem erro (sem impressora ainda, dentro dos 20 min) também sai da frente —
+    // antes ficava na frente a cada ciclo, e 20 assim seguravam o 21º.
+    const zeros = new Set(ids.slice(0, 20));
+    const deliveryZero = {
+      imprimirPedidoAceitoFora: async (_t: string, p: any) => {
+        tentados.push(p.id);
+        return { enfileirados: zeros.has(p.id) ? 0 : 2 };
+      },
+    } as any;
+    const proc2 = new EdgePedidosProcessor(db, deliveryZero);
+    tentados.length = 0;
+    await (proc2 as any).imprimirAceitosFora();
+    expect(tentados).toEqual(ids.slice(0, 20));
+    tentados.length = 0;
+    await (proc2 as any).imprimirAceitosFora();
+    expect(tentados).toEqual([ids[20]]);
+  });
+
+  // IMP-R2-02 (auditoria da Impressão, rodada 2, 29/11/2026): a via do caixa entrava, a da produção falhava (só ia ao log) e o
+  // pedido era marcado como impresso — a cozinha nunca recebia. Agora a falha volta, o pedido não é marcado e a próxima volta
+  // faz SÓ o que falta (a via do caixa não repete).
+  it('IMP-R2-02: a produção que falhou é refeita na volta seguinte, sem repetir a via do caixa', async () => {
+    delete process.env.EDGE_MODE;
+    const l = await loja();
+    const p = await pedidoNovo(l.t, l.u);
+    expect(await delivery.materializarSeNovoExterno(l.t, 'ifood', p.ext)).toBe('aceito');
+    const comanda = (await pedido(p.id)).comanda_id as string;
+    await q('delete from impressao_job where comanda_id = $1', [comanda]);
+    await q(`update pedido_externo set confirmado_em = now() - interval '1 minute' where id = $1`, [p.id]);
+    process.env.EDGE_MODE = 'true';
+    process.env.EDGE_UNIDADE_ID = l.u;
+    const prod: any = (delivery as any).producao;
+    const original = prod.materializarProducaoLocal;
+    let falhas = 1;
+    prod.materializarProducaoLocal = async (...a: any[]) => {
+      if (falhas-- > 0) throw new Error('o banco caiu no meio');
+      return original.apply(prod, a);
+    };
+    try {
+      const proc = new EdgePedidosProcessor(db, delivery);
+      await proc.processar();
+      const vias = async () => (await q('select via from impressao_job where comanda_id = $1 order by via', [comanda])).map((x: any) => x.via);
+      expect(await vias()).toEqual(['cliente']);
+      expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(0);
+      (proc as any).aceitoFalhouAte.clear(); // passou a espera da nova tentativa
+      await proc.processar();
+      expect(await vias()).toEqual(['cliente', 'producao']);
+      expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(1);
+      await proc.processar(); // de novo: nada repete
+      expect(await vias()).toEqual(['cliente', 'producao']);
+    } finally {
+      prod.materializarProducaoLocal = original;
+    }
   });
 });

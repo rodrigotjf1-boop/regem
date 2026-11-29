@@ -300,6 +300,38 @@ descrever('o estoque não anda duas vezes (Postgres)', () => {
     expect(r).toMatchObject({ acao: 'aberto', reimpresso: true, impressa: false });
   });
 
+  // IMP-R2-01 (auditoria da Impressão, rodada 2, 29/11/2026): só a filial A tem o "Nome do estabelecimento"; a etiqueta da
+  // filial B caía na config da PRIMEIRA filial e saía com a marca da A. Agora: a da própria loja, a da rede, o nome da empresa.
+  it('IMP-R2-01: a etiqueta da filial B não sai com o nome da filial A', async () => {
+    const [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Filial B') returning id`, [T]);
+    await q(`insert into cardapio_config (tenant_id, unidade_id, token, nome_publico) values ($1, $2, $3, 'Marca FILIAL A')`, [T, loja, `tok-${randomUUID()}`]);
+    const item = await novoInsumo('Molho R201', 'kg', { diasAberto: 2 });
+    const [{ id: et }] = await q(
+      `insert into etiqueta_validade (tenant_id, unidade_id, item_id, descricao, tipo, status, validade, codigo)
+       values ($1, $2, $3, 'Pote', 'novo', 'fechado', $4, '900000000201') returning id`,
+      [T, lojaB, item, somarDias(hojeISO(), 30)],
+    );
+    const svc: any = etiquetas;
+    const antes = svc.enfileirarImpressao;
+    const lojas: string[] = [];
+    svc.enfileirarImpressao = async (...args: any[]) => {
+      lojas.push(args[4]?.loja);
+      return true;
+    };
+    try {
+      await etiquetas.abrir(T, null, et);
+      // A substituta da filial B: sem config da B nem da rede, o nome da EMPRESA — nunca o da A.
+      expect(lojas).toEqual(['teste estoque revisao']);
+      // A da filial A continua com a marca dela.
+      const etA = await etiquetaFechada(item, null, '900000000202');
+      await etiquetas.abrir(T, null, etA);
+      expect(lojas[1]).toBe('Marca FILIAL A');
+    } finally {
+      svc.enfileirarImpressao = antes;
+      await q(`delete from cardapio_config where tenant_id = $1`, [T]);
+    }
+  });
+
   it('EST-F-02: a perda da etiqueta do lote B baixa o lote B, mesmo com o lote A vencendo antes', async () => {
     const item = await novoInsumo('Presunto F02');
     await entrada(item, 20);

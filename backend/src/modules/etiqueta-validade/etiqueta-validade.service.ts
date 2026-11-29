@@ -324,18 +324,7 @@ export class EtiquetaValidadeService {
     const qtd = Math.max(1, Math.min(50, Number(dto.quantidade) || 1));
 
     const template = await this.getTemplate(tenantId);
-    const [emp] = await this.db.select({ nome: empresa.nome }).from(empresa).where(eq(empresa.id, tenantId));
-    // Nome que sai na etiqueta = "Nome do estabelecimento" (Configurações → Loja =
-    // cardapio_config.nomePublico); prefere a unidade atual, cai no nome da empresa.
-    const cfgsLoja = await this.db
-      .select({ unidadeId: cardapioConfig.unidadeId, nomePublico: cardapioConfig.nomePublico })
-      .from(cardapioConfig)
-      .where(eq(cardapioConfig.tenantId, tenantId));
-    const cfgLoja =
-      cfgsLoja.find((c) => c.unidadeId === atual) ??
-      cfgsLoja.find((c) => c.unidadeId == null) ??
-      cfgsLoja[0];
-    const nomeLoja = cfgLoja?.nomePublico?.trim() || emp?.nome || 'Regem';
+    const nomeLoja = await this.nomeDaLojaNaEtiqueta(tenantId, atual);
     const extras = await this.extrasDaEtiqueta(tenantId, {
       atorId, loteId: loteIdOk, fabricacao, criadaEm: new Date(),
     });
@@ -623,17 +612,28 @@ export class EtiquetaValidadeService {
     return { ...e, diasRestantes, vencida: diasRestantes < 0, substituta };
   }
 
+  /**
+   * O nome que sai na etiqueta = "Nome do estabelecimento" (Configurações → Loja = `cardapio_config.nomePublico`): o da
+   * PRÓPRIA loja, depois o da rede (a config sem loja), depois o nome da empresa. Nunca o de outra filial — antes, sem a
+   * config da loja nem a da rede, caía na primeira de qualquer filial e a etiqueta da filial B saía com a marca da A
+   * (IMP-R2-01 da auditoria da Impressão, rodada 2, 29/11/2026). Uma regra só para a etiqueta nova e para a substituta.
+   */
+  private async nomeDaLojaNaEtiqueta(tenantId: string, unidadeId: string | null): Promise<string> {
+    const [emp] = await this.db.select({ nome: empresa.nome }).from(empresa).where(eq(empresa.id, tenantId));
+    const cfgs = await this.db
+      .select({ unidadeId: cardapioConfig.unidadeId, nomePublico: cardapioConfig.nomePublico })
+      .from(cardapioConfig)
+      .where(eq(cardapioConfig.tenantId, tenantId));
+    const daLoja = unidadeId ? cfgs.find((c) => c.unidadeId === unidadeId) : undefined;
+    const daRede = cfgs.find((c) => c.unidadeId == null);
+    return daLoja?.nomePublico?.trim() || daRede?.nomePublico?.trim() || emp?.nome?.trim() || 'Regem';
+  }
+
   // Reimprime uma nova via física de uma etiqueta existente (dados atuais dela).
   /** A via nova da etiqueta; `true` = entrou na fila (ou foi ao servidor da loja), `false` = não há impressora cadastrada. */
   private async reimprimirEtiqueta(e: any, db: any = this.db): Promise<boolean> {
     const template = await this.getTemplate(e.tenantId);
-    const [emp] = await this.db.select({ nome: empresa.nome }).from(empresa).where(eq(empresa.id, e.tenantId));
-    const cfgs = await this.db
-      .select({ unidadeId: cardapioConfig.unidadeId, nomePublico: cardapioConfig.nomePublico })
-      .from(cardapioConfig)
-      .where(eq(cardapioConfig.tenantId, e.tenantId));
-    const cfg = cfgs.find((c) => c.unidadeId === e.unidadeId) ?? cfgs.find((c) => c.unidadeId == null) ?? cfgs[0];
-    const nomeLoja = cfg?.nomePublico?.trim() || emp?.nome || 'Regem';
+    const nomeLoja = await this.nomeDaLojaNaEtiqueta(e.tenantId, e.unidadeId ?? null);
     const extras = await this.extrasDaEtiqueta(e.tenantId, {
       atorId: e.criadoPorId ?? null,
       loteId: e.loteId ?? null,
