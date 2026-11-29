@@ -61,6 +61,13 @@ describe('estado da impressora de rede (DLE EOT)', () => {
     expect(r.pronta.incerta).toBeUndefined(); // a que confirmou não é incerta
   });
 
+  // IMP-R1-09, rodada 2 (29/11/2026): a impressora recebeu o cupom e ficou MUDA com a conexão de pé — o envio terminava
+  // "saiu, pronta" com a leitura de antes. Agora também é entrega incerta.
+  it('IMP-R1-09: recebeu o cupom e parou de responder com a conexão aberta: entrega incerta, não "pronta"', () => {
+    expect(r.silenciaDepoisDeReceber).toMatchObject({ saiu: true, informa: true, incerta: true, estado: 'sem_resposta' });
+    expect(r.silenciaDepoisDeReceber.detalhe).toMatch(/confira/);
+  });
+
   it('desligada (não aceita conexão): rejeita — a fila trata como "não recebeu"', () => {
     expect(r.desligada.rejeitou).toBeTruthy();
   });
