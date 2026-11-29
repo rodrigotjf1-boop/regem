@@ -137,7 +137,8 @@ if (!existsSync(daemon)) {
 
 // ── 4b) atualização segura: chave pública, scripts novos, dependências, nada da distribuição ──
 secao('4b) Atualização segura (assinatura, troca do conjunto, ferramentas fora)');
-for (const rel of ['edge/update-pub.pem', 'edge/verify-update.mjs', 'edge/atualizar.ps1', 'edge/atualizacao-comum.ps1', 'edge/reverter.ps1', 'edge/saude-local.mjs']) {
+// servicos-do-windows.ps1: o instalar-servicos e o instalar-tudo o carregam sem condição (a política dos serviços, EDGE-R2-18).
+for (const rel of ['edge/update-pub.pem', 'edge/verify-update.mjs', 'edge/atualizar.ps1', 'edge/atualizacao-comum.ps1', 'edge/reverter.ps1', 'edge/saude-local.mjs', 'edge/servicos-do-windows.ps1']) {
   if (existsSync(join(DIST, rel))) ok(`${rel} presente`);
   else erro(`${rel} AUSENTE — sem ele a loja não confere a assinatura / não troca o conjunto com segurança.`);
 }

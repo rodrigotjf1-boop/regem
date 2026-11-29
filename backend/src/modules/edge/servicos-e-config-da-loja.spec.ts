@@ -74,6 +74,8 @@ describe('os serviços e a configuração do servidor da loja — no PowerShell 
       `$Nssm = '${join(pasta, 'nssm.cmd')}'`,
       `$nodeExe = '${process.execPath}'`,
       'function Write-Host($m) { }',
+      // a política dos serviços mora no arquivo comum (EDGE-R2-18): o Svc a chama
+      `. '${join(EDGE, 'servicos-do-windows.ps1')}'`,
       `Svc 'RegemTeste' 'dist\\main.js' '${raiz}'`,
     ]);
     const chamadas = readFileSync(grava, 'utf8').trim().split('\n').map((l) => JSON.parse(l));

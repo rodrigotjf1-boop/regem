@@ -36,21 +36,38 @@ if ($Nssm -eq "nssm" -and -not (Get-Command nssm -ErrorAction SilentlyContinue))
 # espaco nenhum, e a pasta (que pode ter espaco) vai sozinha no AppDirectory, como um argumento so.
 $script:ServicosNode = @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb')
 
-# EDGE-R1-05: os servicos que NAO ficaram rodando depois da partida (espera ate $tentativas x $esperaS segundos cada),
-# com o estado e o codigo que a partida do NSSM devolveu. Lista vazia = todos rodando.
+# A configuracao dos servicos (log, rotacao, reinicio, dependencias) e a MESMA do instalador e da atualizacao (EDGE-R2-18).
+. (Join-Path $PSScriptRoot 'servicos-do-windows.ps1')
+
+# EDGE-R1-05: os servicos que NAO ficaram rodando depois da partida (ate $tentativas voltas de $esperaS segundos), com o
+# estado e o codigo que a partida do NSSM devolveu. Lista vazia = todos rodando.
+# EDGE-R2-09 (auditoria do edge, rodada 2, 29/11/2026): antes conferia UM servico de cada vez - o que passava ficava
+# aprovado e nao era olhado de novo; a API que caia enquanto o Web terminava a partida saia como "Pronto". Agora cada volta
+# le os QUATRO, e o "todos rodando" so vale depois de uma segunda leitura do GRUPO inteiro, logo antes de responder.
 function Servicos-QueNaoSubiram($nomes, $codigos, [int]$tentativas, [int]$esperaS) {
+  $estados = @{}
+  $lerGrupo = {
+    foreach ($s in $nomes) {
+      $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
+      $estados[$s] = if ($svc) { [string]$svc.Status } else { 'nao registrado' }
+    }
+    return @($nomes | Where-Object { $estados[$_] -ne 'Running' })
+  }
+  for ($i = 0; $i -lt $tentativas; $i++) {
+    $parados = @(& $lerGrupo)
+    if ($parados.Count -eq 0) {
+      # Todos rodando nesta volta: confere o grupo de novo (um que caiu durante a partida dos outros aparece aqui).
+      Start-Sleep -Seconds $esperaS
+      $parados = @(& $lerGrupo)
+      if ($parados.Count -eq 0) { return @() }
+    }
+    if ($i -lt $tentativas - 1) { Start-Sleep -Seconds $esperaS }
+  }
   $falhas = @()
   foreach ($s in $nomes) {
-    $estado = 'nao registrado'
-    for ($i = 0; $i -lt $tentativas; $i++) {
-      $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
-      $estado = if ($svc) { [string]$svc.Status } else { 'nao registrado' }
-      if ($estado -eq 'Running') { break }
-      if ($i -lt $tentativas - 1) { Start-Sleep -Seconds $esperaS }
-    }
-    if ($estado -ne 'Running') {
+    if ($estados[$s] -ne 'Running') {
       $rc = if ($codigos -and $codigos.ContainsKey($s)) { " - partida rc=$($codigos[$s])" } else { '' }
-      $falhas += "$s ($estado$rc)"
+      $falhas += "$s ($($estados[$s])$rc)"
     }
   }
   return $falhas
@@ -71,21 +88,10 @@ function Svc($nome, $appArgs, $cwd) {
   # Por ora fica no DEFAULT do NSSM (LocalSystem), que funciona; a conta de baixo
   # privilegio entra na rodada testada junto com LE-5/LE-2/LE-3. Ver docs/seguranca-remediacao.
   & $Nssm set $nome Start SERVICE_AUTO_START | Out-Null
-  # Recuperacao (E1): em QUALQUER saida do processo, reinicia; AppThrottle + AppRestartDelay
-  # evitam CRASH-LOOP apertado (ex.: excecao no boot). Os daemons agora saem(1) em
-  # uncaughtException, entao o NSSM precisa reiniciar de forma controlada (5s de janela de
-  # "start rapido demais" + 3s de espera antes de subir de novo).
-  & $Nssm set $nome AppExit Default Restart | Out-Null
-  & $Nssm set $nome AppThrottle 5000 | Out-Null
-  & $Nssm set $nome AppRestartDelay 3000 | Out-Null
-  & $Nssm set $nome AppStdout "$cwd\logs\$nome.log" | Out-Null
-  & $Nssm set $nome AppStderr "$cwd\logs\$nome.err.log" | Out-Null
-  & $Nssm set $nome AppRotateFiles 1 | Out-Null
-  # AppRotateOnline 1: rotaciona ENQUANTO o serviço roda (senão o NSSM só rotaciona no
-  # restart -> o log do Postgres, dias no ar, crescia sem parar, ex.: 111 MB). Com isto,
-  # cada .log/.err.log é cortado ao passar de 10 MB mesmo com o serviço em execução.
-  & $Nssm set $nome AppRotateOnline 1 | Out-Null
-  & $Nssm set $nome AppRotateBytes 10485760 | Out-Null
+  # Recuperacao (E1: reinicio controlado, 5 s de janela + 3 s de espera) e logs com rotacao ONLINE (corta a 10 MB com o
+  # servico rodando - senao o log crescia sem parar, ex.: 111 MB): a mesma politica que a atualizacao aplica nas lojas
+  # antigas (servicos-do-windows.ps1, EDGE-R2-18).
+  Ajustar-ServicoNode $Nssm $nome $cwd
   # NOTA: aqui havia um bloco que desligaria o log de checkpoint do Postgres. Ele estava
   # DENTRO desta funcao, que so e chamada para Api/Sync/Impressao/Web — o RegemEdgePg e
   # registrado no instalar-tudo.ps1. Era codigo morto: nunca rodou em loja nenhuma, e o
@@ -122,11 +128,7 @@ try {
 # falham a 1ª query (o retry/timeout salva, mas é sujo). Best-effort e GUARDADO: só amarra
 # se o RegemEdgePg já existe (a instalação completa o registra antes deste script — l.702
 # do instalar-tudo; uma execução avulsa sem PG não trava a partida dos serviços node).
-if (Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue) {
-  foreach ($s in @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao')) {
-    & $Nssm set $s DependOnService RegemEdgePg | Out-Null
-  }
-  & $Nssm set RegemEdgeWeb DependOnService RegemEdgeApi | Out-Null
+if (Ajustar-Dependencias $Nssm) {
   Write-Host "-> Dependências: Api/Sync/Impressao → RegemEdgePg; Web → RegemEdgeApi"
 }
 
