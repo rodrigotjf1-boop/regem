@@ -19,7 +19,8 @@ describe('iFood — a busca de pedidos anota a saúde do canal', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  const resposta = (status: number, corpo: unknown = []) => ({ status, ok: status >= 200 && status < 300, json: async () => corpo, text: async () => '' });
+  // O corpo como a resposta de verdade devolve (o polling lê o texto e confere a lista — INT-R1-28).
+  const resposta = (status: number, corpo: unknown = []) => ({ status, ok: status >= 200 && status < 300, json: async () => corpo, text: async () => JSON.stringify(corpo) });
 
   it('204 e 200 limpam; a resposta de erro marca com o código (e segue devolvendo lista vazia ao poller)', async () => {
     req.mockResolvedValueOnce(resposta(204));
