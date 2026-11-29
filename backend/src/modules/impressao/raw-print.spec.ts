@@ -164,18 +164,20 @@ describe('quem chama o raw-print.ps1 lê o código 3 como "saiu, confira a via" 
   });
   it('servidor da loja: a via incerta conta como saída e anota "sem resposta" com o aviso (não limpa o aviso no fim)', () => {
     const s = ler('impressao-daemon.mjs');
-    expect(s).toMatch(/const r = resultadoDoRawPrint\(code, err\);\s*r\.saiu \? resolve\(r\) : reject\(new Error\(r\.erro\)\);/);
+    // IMP-R2-09: a leitura do código 3 é UMA, no envio com prazo do escpos.mjs, e os três programas a usam.
+    expect(ler('escpos.mjs')).toMatch(/const r = resultadoDoRawPrint\(code, err\);\s*r\.saiu \? resolve\(r\) : reject\(new Error\(r\.erro\)\);/);
+    expect(s).toMatch(/enviarRawWindows\(\{ ps1: RAW_PS1, dispositivo, buffer \}\)/);
     expect(s).toMatch(/const w = await enviarWindows\(job\.dispositivo, buffer\);\s*if \(w\?\.incerta\) \{[\s\S]*?incerta = true;\s*await anotarEstado\(job\.equipamento_id, 'sem_resposta', w\.detalhe\);/);
   });
   it('estação: a via incerta conta como saída e anota "sem resposta" em vez de "pronta" (fila e teste do ícone)', () => {
     const s = ler('estacao-impressao.mjs');
-    expect(s).toMatch(/const r = resultadoDoRawPrint\(code, err\); r\.saiu \? resolve\(r\) : reject\(new Error\(r\.erro\)\);/);
+    expect(s).toMatch(/enviarRawWindows\(\{ ps1: RAW_PS1, dispositivo, buffer \}\)/);
     expect(s).toMatch(/if \(local\) anotar\(job\.equipamentoId, incerta \? 'sem_resposta' : 'pronta', incerta\);/);
     expect(s).toMatch(/anotar\(equipamentoId, w\?\.incerta \? 'sem_resposta' : 'pronta', w\?\.incerta \? w\.detalhe : null\)/);
   });
   it('agente: a via incerta conta como saída, com o aviso no log — e continua só com escpos.mjs e raw-print.ps1 ao lado', () => {
     const s = ler('print-agent.mjs');
-    expect(s).toMatch(/const r = resultadoDoRawPrint\(code, err\);[\s\S]*?if \(r\.incerta\) console\.error/);
+    expect(s).toMatch(/const r = await enviarRawWindows\([\s\S]*?if \(r\.incerta\) console\.error/);
     const locais = [...s.matchAll(/^import .* from '\.\/([^']+)';/gm)].map((m) => m[1]);
     expect(locais).toEqual(['escpos.mjs']); // o agente é copiado à mão com estes arquivos (instalar-agente-impressao.ps1)
   });
