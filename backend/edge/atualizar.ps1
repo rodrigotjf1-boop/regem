@@ -241,13 +241,18 @@ try {
 
   # Scripts do edge: sobrepoe arquivo a arquivo (este script roda de dentro da pasta) e tira as
   # ferramentas da distribuicao que versoes antigas deixaram aqui (ERR-053).
+  # EDGE-R1-04 (auditoria do edge, 28/11/2026): a entrada do diario vem ANTES da primeira copia - antes vinha depois do laco,
+  # e a copia que falhava no meio (o 1o script ja sobreposto) ficava fora da volta automatica. Os arquivos NOVOS (que nao
+  # existiam aqui) vao junto, para a volta os tirar.
+  $novosNoEdge = @(Get-ChildItem -LiteralPath (Join-Path $novo 'edge') -File -ErrorAction SilentlyContinue |
+    Where-Object { -not (Test-Path -LiteralPath (Join-Path $edgeAtual $_.Name)) } | ForEach-Object { $_.Name })
+  $diario.Add(@{ item = 'edge'; acao = 'sobreposto'; novos = $novosNoEdge })
   Get-ChildItem -LiteralPath (Join-Path $novo 'edge') -File -ErrorAction SilentlyContinue | ForEach-Object {
     Copy-Item $_.FullName (Join-Path $edgeAtual $_.Name) -Force
   }
   foreach ($f in $script:FerramentasDistribuicao) {
     Remove-Item -LiteralPath (Join-Path $edgeAtual $f) -Force -ErrorAction SilentlyContinue
   }
-  $diario.Add(@{ item = 'edge'; acao = 'sobreposto' })
 
   Grava-AppVersion $envFile $script:versaoNova
   $diario.Add(@{ item = 'APP_VERSION'; acao = 'gravado' })
@@ -267,7 +272,8 @@ try {
   if (-not $status) {
     Diga "Registrando servico faltante: RegemEdgeImpressao"
     & $script:nssmExe install RegemEdgeImpressao $script:nodeExe | Out-Null
-    & $script:nssmExe set RegemEdgeImpressao AppParameters (Join-Path $Raiz 'edge\impressao-daemon.mjs') | Out-Null
+    # Relativo ao AppDirectory (a raiz): pasta com espaco nao parte o caminho (EDGE-R1-06).
+    & $script:nssmExe set RegemEdgeImpressao AppParameters 'edge\impressao-daemon.mjs' | Out-Null
     & $script:nssmExe set RegemEdgeImpressao AppDirectory $Raiz | Out-Null
     & $script:nssmExe set RegemEdgeImpressao Start SERVICE_AUTO_START | Out-Null
     & $script:nssmExe set RegemEdgeImpressao AppStdout (Join-Path $Raiz 'logs\RegemEdgeImpressao.log') | Out-Null
@@ -357,6 +363,9 @@ catch {
           'sobreposto' {
             Get-ChildItem -LiteralPath (Join-Path $bakDir 'edge') -File | ForEach-Object {
               Copy-Item $_.FullName (Join-Path $edgeAtual $_.Name) -Force
+            }
+            foreach ($n in @($d.novos)) {
+              if ($n) { Remove-Item -LiteralPath (Join-Path $edgeAtual $n) -Force -ErrorAction SilentlyContinue }
             }
           }
           'gravado' { Grava-AppVersion $envFile $versaoAtual }

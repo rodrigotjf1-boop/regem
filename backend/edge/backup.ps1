@@ -57,6 +57,20 @@ function Gravar-Resultado($ok, $erro, $arquivo, $bytes) {
   } catch { Reg "(aviso) nao consegui gravar $marcador : $($_.Exception.Message)" }
 }
 
+# EDGE-R1-07 (auditoria do edge, 28/11/2026): o pg_dump do PATH vinha ANTES do embutido - com um PostgreSQL de outra versao
+# instalado no PC (no PATH), o backup diario usava o dele e falhava ("server version mismatch") todo dia. Agora o embutido
+# (o MESMO do banco da loja) vem primeiro; o do PATH so sem o embutido, e o log diz qual foi.
+function Escolher-PgDump($baseDaInstalacao) {
+  $embed = Join-Path $baseDaInstalacao 'pgsql\bin\pg_dump.exe'
+  if (Test-Path $embed) { return $embed }
+  $doSistema = Get-Command pg_dump -ErrorAction SilentlyContinue
+  if ($doSistema) {
+    Reg "(aviso) sem o pg_dump embutido em $embed - usando o do sistema: $($doSistema.Source)"
+    return $doSistema.Source
+  }
+  throw "pg_dump nao encontrado (nem embutido em $embed nem no PATH)."
+}
+
 function DecDpapi($v) {
   if ($v -notlike 'enc:*') { return $v }
   $b = [Convert]::FromBase64String($v.Substring(4))
@@ -68,7 +82,7 @@ try {
   $envF = Join-Path $Raiz ".env.local"
   if (-not (Test-Path $envF)) { throw ".env.local nao encontrado: $envF" }
   $cfg = @{}
-  foreach ($l in Get-Content $envF) { if ($l -match '^\s*([A-Z0-9_]+)\s*=\s*(.*)$') { $cfg[$Matches[1]] = $Matches[2].Trim() } }
+  foreach ($l in Get-Content $envF -Encoding UTF8) { if ($l -match '^\s*([A-Z0-9_]+)\s*=\s*(.*)$') { $cfg[$Matches[1]] = $Matches[2].Trim() } }
   $dburl = DecDpapi $cfg.EDGE_DATABASE_URL
   if (-not $dburl) { throw "EDGE_DATABASE_URL ausente no .env.local." }
 
@@ -80,13 +94,9 @@ try {
     throw ("espaco livre insuficiente em {0} ({1} MB livres, minimo {2} MB) - backup NAO feito" -f $unidade, $livreMb, $MinimoLivreMb)
   }
 
-  $pgdump = (Get-Command pg_dump -ErrorAction SilentlyContinue)
-  if (-not $pgdump) {
-    $embed = Join-Path $base 'pgsql\bin\pg_dump.exe'
-    if (Test-Path $embed) { $pgdump = [pscustomobject]@{ Source = $embed } } else { throw "pg_dump nao encontrado (nem no PATH nem embutido)." }
-  }
-  Reg "iniciando pg_dump (livre em ${unidade} ${livreMb} MB)"
-  & $pgdump.Source --format=custom --file $tmp $dburl
+  $pgdumpExe = Escolher-PgDump $base
+  Reg "iniciando pg_dump $pgdumpExe (livre em ${unidade} ${livreMb} MB)"
+  & $pgdumpExe --format=custom --file $tmp $dburl
   if ($LASTEXITCODE -ne 0) { throw "pg_dump falhou (rc=$LASTEXITCODE)." }
 
   $tamanho = (New-Object IO.FileInfo($tmp)).Length

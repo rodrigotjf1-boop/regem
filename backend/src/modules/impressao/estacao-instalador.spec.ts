@@ -55,8 +55,9 @@ describe('instalador da estação de impressão (PR 4b)', () => {
     // Reinstalar fecha o ícone antes de copiar; desinstalar também.
     expect(iss).toMatch(/taskkill\.exe'\), '\/IM RegemServidor\.exe \/F'/);
     expect(iss).toMatch(/\[UninstallRun\][\s\S]*\/IM RegemServidor\.exe \/F/);
-    // O sistema cria a chave na pasta em que roda (o serviço RegemEdgeApi roda em $Raiz = {app}\backend).
-    expect(ler('instalar-servicos.ps1')).toMatch(/Svc "RegemEdgeApi" "\$Raiz\\dist\\main\.js" \$Raiz/);
+    // O sistema cria a chave na pasta em que roda (o serviço RegemEdgeApi roda em $Raiz = {app}\backend — o AppDirectory; o
+    // script vai relativo a ela desde a EDGE-R1-06).
+    expect(ler('instalar-servicos.ps1')).toMatch(/Svc "RegemEdgeApi" 'dist\\main\.js' \$Raiz/);
     // A conferência antes do corte reprova pacote sem os dois ícones.
     expect(ler('preflight-release.mjs')).toMatch(/'edge\/bandeja\/RegemEstacao\.exe', 'edge\/bandeja\/RegemServidor\.exe'/);
     // O fonte do ícone do servidor é ASCII (o csc lê na página de código do Windows): os acentos vão como ç.

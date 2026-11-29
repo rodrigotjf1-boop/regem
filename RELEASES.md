@@ -24,6 +24,17 @@
   sem cobrar de novo e com o vínculo conferido. **Vai no `.zip`** — o servidor da loja roda o caixa, o PDV e as contas e serve
   as telas; até lá, o fechamento no servidor da loja segue com as três formas de sempre. O prazo do Pix, o checkout do cardápio
   e o Banco e repasses são da nuvem (valem com o deploy). Não pede `.exe`.
+- **Auditoria dos serviços do edge, rodada 1 (28/11; sem migration; ERR-682, ERR-683, ERR-685 a ERR-690).** (1) A reinstalação
+  limpa não apaga o banco com linha fora da nuvem: o `sync-daemon --descarregar` sai 2 com linha que espera o pai, que esgotou o
+  reenvio (agora marcada, não some) ou que a nuvem recusou num processo anterior (a recusa fica na `sync_fila`); tenta de novo
+  as recusadas antes de decidir; a batida manda `saude.filaPresa` e `saude.discoUnidade` (o disco medido é o da instalação). (2)
+  `reverter.ps1 -ComBanco` com o `pg_restore` falhando termina em erro (não "restaurada"); a troca de versão registra a volta dos
+  scripts do edge ANTES de copiar. (3) Os serviços com o script relativo à raiz (pasta com espaço) e o "Pronto" só com os 4
+  rodando. (4) Backup diário com o `pg_dump` embutido primeiro. (5) O proxy do app registra a causa do 502. (6) O `.env.local` em
+  UTF-8 sem BOM (caminho com acento). **Pede `.exe`** (o instalador, o `sync-daemon.mjs` do `-Limpar`, o `instalar-servicos.ps1`
+  e o `proteger-env.ps1` só valem numa instalação nova) e vai no `.zip` (daemon, `edge-web.mjs` + `log-com-limite.mjs`,
+  `disco-da-instalacao.mjs`, `backup.ps1`, `reverter.ps1`). O `atualizar.ps1` novo só vale na atualização SEGUINTE à que o
+  entrega (V52). Os serviços JÁ instalados seguem com o caminho absoluto (funciona fora de pasta com espaço) até o `.exe`.
 - **Auditoria do Estoque, rodada 1 — combo dentro de combo, ficha até 3 níveis, prévia da planilha e perda no lote (28/11;
   sem migration; ERR-668 a ERR-671).** A venda e o "esgotado" do combo seguem os produtos do combo de dentro; a ficha recusa
   cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta

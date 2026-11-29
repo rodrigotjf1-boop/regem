@@ -25,6 +25,18 @@ function Prog($estagio, $pct, $fase = 'instalando', $erro = $null, $acao = $null
   Grava-Status @{ fase = $fase; estagio = $estagio; pct = $pct; versao = $script:alvo; erro = $erro; acaoFinal = $acao }
 }
 
+# EDGE-R1-03 (auditoria do edge, 28/11/2026): o pg_restore que terminava com erro (rc diferente de 0) so ia para o log, e a
+# reversao terminava "Versao anterior restaurada" se a API antiga respondesse a saude - o banco podia ter ficado pela metade.
+# Agora o retorno decide: '' = restaurou; texto = o motivo da falha (vai para o status da tela).
+function Restaurar-Banco($pgrestoreExe, $url, $dump) {
+  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  & $pgrestoreExe --clean --if-exists --no-owner --dbname $url $dump 2>&1 | Out-Null
+  $rc = $LASTEXITCODE; $ErrorActionPreference = $ea
+  Diga "pg_restore terminou (rc=$rc)."
+  if ($rc -ne 0) { return "o pg_restore terminou com erro (rc=$rc)" }
+  return ''
+}
+
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
 if (-not $trava) { Diga "Uma atualizacao ou reversao ja esta rodando - saindo sem mexer em nada."; exit 1 }
 
@@ -106,6 +118,7 @@ try {
   # A tela avisa se o gestor tentar instalar de novo a versao que ele acabou de reverter.
   [System.IO.File]::WriteAllText((Join-Path $script:logDir 'update-revertida.txt'), $versaoAtual, $script:Utf8SemBom)
 
+  $falhaDoBanco = ''
   if ($ComBanco) {
     $pgrestore = Get-Command pg_restore -ErrorAction SilentlyContinue
     $dumpEnc = Join-Path $bak.FullName 'db.dump.enc'
@@ -114,12 +127,12 @@ try {
       $dump = $dumpTxt
       if (Test-Path $dumpEnc) { $dump = Join-Path $env:TEMP ("regem-restore-{0}.dump" -f (Get-Random)); Decifrar-Arquivo $dumpEnc $dump }
       Diga "Restaurando o banco do backup (--clean)..."
-      $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-      & $pgrestore.Source --clean --if-exists --no-owner --dbname $cfg.EDGE_DATABASE_URL $dump 2>&1 | Out-Null
-      $rcR = $LASTEXITCODE; $ErrorActionPreference = $ea
+      $falhaDoBanco = Restaurar-Banco $pgrestore.Source $cfg.EDGE_DATABASE_URL $dump
       if ($dump -ne $dumpTxt) { Remove-Item -LiteralPath $dump -Force -ErrorAction SilentlyContinue }
-      Diga "pg_restore terminou (rc=$rcR)."
-    } else { Diga "(aviso) -ComBanco pedido, mas nao ha dump/pg_restore. Banco mantido." }
+    } else {
+      Diga "(aviso) -ComBanco pedido, mas nao ha dump/pg_restore. Banco mantido."
+      $falhaDoBanco = 'nao ha copia do banco (dump) ou pg_restore nesta maquina'
+    }
   } else {
     Diga "Banco mantido (rollback so do codigo). Para voltar o banco: reverter.ps1 -ComBanco"
   }
@@ -131,7 +144,11 @@ try {
   Get-ChildItem -LiteralPath $bak.FullName -Force | ForEach-Object { try { Mover $_.FullName (Join-Path $desfeito ('backup-' + $_.Name)) } catch {} }
   Apagar-Pasta $bak.FullName
   Podar $Raiz 'revertido-*' 1
-  if ($motivo) {
+  if ($falhaDoBanco) {
+    # O programa voltou, o banco NAO: nunca "restaurada". A copia do banco ficou junto da versao afastada (revertido-*).
+    Diga "(aviso) programa anterior de volta, mas o BANCO NAO foi restaurado: $falhaDoBanco. A copia do banco ficou em $desfeito"
+    Prog "erro" 100 'erro' "banco nao restaurado: $falhaDoBanco" "O programa anterior voltou, mas o banco NAO foi restaurado. A copia do banco ficou guardada no servidor; fale com o suporte antes de usar o sistema."
+  } elseif ($motivo) {
     Diga "(aviso) versao anterior de volta, mas a saude reprovou: $motivo"
     Prog "erro" 100 'erro' $motivo "A versao anterior foi restaurada, mas o servidor nao respondeu como esperado. Reinicie o computador; se persistir, fale com o suporte."
   } else {
