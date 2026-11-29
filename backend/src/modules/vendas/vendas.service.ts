@@ -100,6 +100,7 @@ import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
+import { vincularTefNaVenda } from '../tef/vincular-na-venda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1115,6 +1116,10 @@ export class VendasService {
         })
         .returning();
 
+      // As aprovações da maquininha ligadas AQUI, na transação da venda (FIN-R4-01): a que já é de outra venda recusa esta
+      // inteira (409) — o pedido guardado durante a espera não registra uma segunda venda com o mesmo cartão.
+      const tefVinculados = await vincularTefNaVenda(tx, tenantId, dto.tefPagamentoIds, cmd.id);
+
       // As linhas da conta: o total sai da regra única (`common/total-da-venda.ts`, FIN-R2-07) — a mesma da tela e do troco.
       const linhasDaConta: { precoUnitario: number; quantidade: number }[] = [];
       const itensProducao: ItemProducao[] = [];
@@ -1329,6 +1334,7 @@ export class VendasService {
 
       return {
         comandaId: cmd.id,
+        tefVinculados,
         senha,
         senhaPrefixo: dto.mesa ? null : PREFIXO_BALCAO,
         subtotal: conta.subtotalCentavos / 100,

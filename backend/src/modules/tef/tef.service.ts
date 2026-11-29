@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { comanda, tefConfig, pagamentoTef } from '../../db/schema';
+import { comanda, equipamento, tefConfig, pagamentoTef } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
 
@@ -42,6 +42,7 @@ export class TefService {
       unidadeId?: string | null;
       chave?: string | null;
     },
+    terminalId?: string | null,
   ) {
     if (!(Number(dto.valor) > 0))
       throw new BadRequestException('Valor inválido.');
@@ -54,13 +55,16 @@ export class TefService {
       const ja = await this.get(tenantId, id);
       if (ja) return this.mesmaCobranca(ja, valor, forma);
     }
-    const cfg = await this.configRaw(tenantId, dto.unidadeId ?? null);
+    // A FILIAL DA COBRANÇA SAI DO TERMINAL DO PDV (FIN-R4-03, auditoria do Financeiro, rodada 4), como a venda já faz: antes a
+    // cobrança nascia sem loja e a maquininha de OUTRA filial a pegava primeiro (o cliente da filial A pagava no pinpad da B).
+    const unidadeId = await this.lojaDaCobranca(tenantId, terminalId ?? null, dto.unidadeId ?? null);
+    const cfg = await this.configRaw(tenantId, unidadeId);
     const criada = await this.db
       .insert(pagamentoTef)
       .values({
         ...(id ? { id } : {}),
         tenantId,
-        unidadeId: dto.unidadeId ?? null,
+        unidadeId,
         comandaId: dto.comandaId ?? null,
         valor,
         forma,
@@ -76,6 +80,20 @@ export class TefService {
     const outra = id ? await this.get(tenantId, id) : null;
     if (!outra) throw new ConflictException('Esta cobrança já existe em outro lugar. Receba de novo.');
     return this.mesmaCobranca(outra, valor, forma);
+  }
+
+  /**
+   * A loja da cobrança (FIN-R4-03): a do terminal de PDV pareado (o mesmo de `vendas.service`, `vendaBalcao` — tipo 'pdv', ativo,
+   * desta empresa); sem terminal, a informada; terminal que não é desta empresa ou está desligado recusa a cobrança.
+   */
+  private async lojaDaCobranca(tenantId: string, terminalId: string | null, informada: string | null): Promise<string | null> {
+    if (!terminalId) return informada;
+    const [t] = await this.db
+      .select({ unidadeId: equipamento.unidadeId })
+      .from(equipamento)
+      .where(and(eq(equipamento.id, terminalId), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'pdv'), eq(equipamento.ativo, true)));
+    if (!t) throw new BadRequestException('Terminal de PDV inválido ou inativo.');
+    return t.unidadeId ?? informada;
   }
 
   /** A cobrança que já existe com esta chave vale para a repetição só com o mesmo valor e a mesma forma (FIN-R3-01). */
@@ -124,12 +142,27 @@ export class TefService {
       .from(comanda)
       .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
     if (!c) throw new NotFoundException('Comanda não encontrada.');
+    // A aprovação já ligada a OUTRA venda não muda de dono (FIN-R4-01, auditoria do Financeiro, rodada 4): o pedido guardado
+    // (F8) durante a espera da maquininha virava uma segunda venda com a MESMA aprovação, e o vínculo da segunda apagava o da
+    // primeira — R$ 91,80 em duas comandas com um cartão de R$ 45,90. Ligar de novo à mesma venda segue valendo (repetição).
     const [p] = await this.db
       .update(pagamentoTef)
       .set({ comandaId })
-      .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId)))
+      .where(
+        and(
+          eq(pagamentoTef.id, id),
+          eq(pagamentoTef.tenantId, tenantId),
+          sql`(${pagamentoTef.comandaId} is null or ${pagamentoTef.comandaId} = ${comandaId})`,
+        ),
+      )
       .returning({ id: pagamentoTef.id });
-    if (!p) throw new NotFoundException('Pagamento não encontrado');
+    if (!p) {
+      if (!(await this.get(tenantId, id))) throw new NotFoundException('Pagamento não encontrado');
+      throw new ConflictException({
+        message: 'Este pagamento da maquininha já está ligado a outra venda. Confira no painel TEF antes de receber de novo.',
+        code: 'TEF_JA_VINCULADO',
+      });
+    }
     return { ok: true };
   }
 
@@ -194,11 +227,27 @@ export class TefService {
     return row;
   }
 
+  /**
+   * Que cobranças a maquininha deste agente pode receber (FIN-R4-03, auditoria do Financeiro, rodada 4). Antes valia "da loja do
+   * agente OU sem loja" — e a cobrança do balcão nascia sem loja: o agente da filial B, consultando antes, levava a cobrança da A.
+   *  • empresa com UMA loja: como antes (a do agente e as sem loja; o agente sem loja recebe todas);
+   *  • empresa com várias lojas: só as da loja do agente. A cobrança antiga sem loja não vai a nenhuma maquininha — fica para
+   *    conferência no painel TEF (na produção, `pagamento_tef` não tinha nenhuma linha quando a regra entrou); o agente sem loja
+   *    não recebe nada (não há como saber de qual pinpad é).
+   */
+  private async filtroDaLojaDoAgente(tenantId: string, unidadeId: string | null) {
+    const r: any = await this.db.execute(sql`select count(*)::int as n from unidade where tenant_id = ${tenantId} and deleted_at is null`);
+    const lojas = Number((r.rows ?? r)[0]?.n ?? 0);
+    if (lojas <= 1) return unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``;
+    return unidadeId ? sql`and unidade_id = ${unidadeId}` : sql`and false`;
+  }
+
   // ===== Agente do edge (token servidor_local) =====
   // As cobranças que o agente vai mandar à maquininha, JÁ RESERVADAS para ele (FIN-R2-27): a leitura muda a situação para
   // `processando` na mesma instrução, pulando as que outra leitura está pegando (`skip locked`). Antes era uma leitura
   // solta: dois ciclos do agente (ou dois agentes) liam a mesma pendente e o cliente era cobrado duas vezes na maquininha.
-  // Só as da loja do agente (ou sem loja — V4). O agente antigo segue funcionando: ele lê esta lista e manda o resultado.
+  // Só as da loja do agente (`filtroDaLojaDoAgente`, FIN-R4-03). O agente antigo segue funcionando: ele lê esta lista e manda
+  // o resultado.
   //
   // O LOTE (FIN-R3-02, auditoria do Financeiro, rodada 3): se a resposta desta leitura se perdia, as cobranças ficavam
   // "processando" sem agente nenhum — o PDV esperava uma maquininha que nunca foi chamada. O agente novo grava um lote no
@@ -206,7 +255,7 @@ export class TefService {
   // confirma o recebimento (`confirmarRecebimento`) antes do pinpad; a reserva de lote que ninguém confirmou em 2 minutos
   // (o agente perdeu a resposta e o disco) volta para a fila.
   async reservarPendentes(tenantId: string, unidadeId: string | null, limite = 20, lote?: string | null) {
-    const daLoja = unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``;
+    const daLoja = await this.filtroDaLojaDoAgente(tenantId, unidadeId);
     const comLote = loteDoAgente(lote);
     if (comLote) {
       await this.db.execute(sql`
