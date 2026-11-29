@@ -5,6 +5,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -109,10 +110,18 @@ export class TefController {
   }
 
   // ----- Agente TEF do edge (token servidor_local) -----
+  // `lote` (FIN-R3-02): o agente novo grava o lote antes de pedir — a repetição devolve as mesmas. O antigo não manda.
   @Get('pendentes')
   @UseGuards(SyncTokenGuard)
-  pendentes(@SyncCtx() ctx: SyncCtxData) {
-    return this.service.reservarPendentes(ctx.tenantId, ctx.unidadeId ?? null);
+  pendentes(@SyncCtx() ctx: SyncCtxData, @Query('lote') lote?: string) {
+    return this.service.reservarPendentes(ctx.tenantId, ctx.unidadeId ?? null, 20, lote ?? null);
+  }
+
+  // O agente confirma que recebeu o lote ANTES de mandar ao pinpad (FIN-R3-02): só as confirmadas vão à maquininha.
+  @Post('lote/:lote/recebido')
+  @UseGuards(SyncTokenGuard)
+  recebido(@SyncCtx() ctx: SyncCtxData, @Param('lote') lote: string, @Body() dto: any) {
+    return this.service.confirmarRecebimento(ctx.tenantId, lote, dto?.ids);
   }
 
   @Post(':id/resultado')

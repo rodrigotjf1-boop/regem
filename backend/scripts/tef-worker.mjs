@@ -19,6 +19,9 @@
 //    mesmo NSU, até a API confirmar — também depois de reiniciar o agente.
 //  • FIN-R2-26, rodada 3 — 401/403 na entrega não descartam o comprovante (repete), e a recusa definitiva (400, 404, 409…)
 //    guarda o comprovante nos `conflitos` do arquivo para a conciliação, em vez de jogá-lo fora.
+//  • FIN-R3-02, rodada 3 — o lote da reserva fica no disco antes de pedir (a repetição recebe as mesmas), o recebimento é
+//    confirmado antes do pinpad e a cobrança marcada "em cobrança" não vai duas vezes à maquininha se o agente cair no meio.
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,11 +40,14 @@ export class ErroDaApi extends Error {
  * O arquivo da versão anterior (só o mapa dos resultados) é lido como os resultados.
  */
 export function resultadosEmArquivo(arquivo) {
-  let estado = { v: 2, resultados: {}, conflitos: {} };
+  // `lote` e `emCobranca` (FIN-R3-02): o lote pedido à API (gravado ANTES do pedido) e as cobranças mandadas ao pinpad que
+  // ainda não têm resultado — o agente que cai no meio não manda a mesma cobrança de novo à maquininha.
+  let estado = { v: 2, resultados: {}, conflitos: {}, lote: null, emCobranca: {} };
   try {
     if (existsSync(arquivo)) {
       const lido = JSON.parse(readFileSync(arquivo, 'utf8')) || {};
-      if (lido.v === 2) estado = { ...estado, ...lido, resultados: lido.resultados || {}, conflitos: lido.conflitos || {} };
+      if (lido.v === 2)
+        estado = { ...estado, ...lido, resultados: lido.resultados || {}, conflitos: lido.conflitos || {}, emCobranca: lido.emCobranca || {} };
       else estado.resultados = lido;
     }
   } catch {
@@ -62,6 +68,7 @@ export function resultadosEmArquivo(arquivo) {
     tem: (id) => Object.prototype.hasOwnProperty.call(mapa, id),
     guardar: (id, r) => {
       mapa[id] = r;
+      delete estado.emCobranca[id];
       gravar();
     },
     tirar: (id) => {
@@ -73,10 +80,27 @@ export function resultadosEmArquivo(arquivo) {
     conflito: (id, r, motivo) => {
       estado.conflitos[id] = { ...r, motivo, em: new Date().toISOString() };
       delete mapa[id];
+      delete estado.emCobranca[id];
       gravar();
     },
     emConflito: (id) => Object.prototype.hasOwnProperty.call(estado.conflitos, id),
     conflitos: () => Object.entries(estado.conflitos).map(([id, r]) => ({ id, r })),
+    lote: () => estado.lote ?? null,
+    novoLote: (lote) => {
+      estado.lote = lote;
+      gravar();
+      return lote;
+    },
+    fecharLote: () => {
+      if (estado.lote == null) return;
+      estado.lote = null;
+      gravar();
+    },
+    marcarEmCobranca: (id) => {
+      estado.emCobranca[id] = new Date().toISOString();
+      gravar();
+    },
+    emCobranca: (id) => Object.prototype.hasOwnProperty.call(estado.emCobranca, id),
   };
 }
 
@@ -84,7 +108,7 @@ export function resultadosEmArquivo(arquivo) {
  * O agente: `api(caminho, {method, body})` chama a API (lança `ErroDaApi` no HTTP de erro e qualquer erro na rede),
  * `cobrar(pag)` fala com o pinpad, `resultados` guarda o que ainda não chegou à API.
  */
-export function criarAgenteTef({ api, cobrar, resultados, log = console }) {
+export function criarAgenteTef({ api, cobrar, resultados, log = console, gerarLote = randomUUID }) {
   let emCurso = false;
 
   async function entregar(id, r) {
@@ -117,16 +141,44 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console }) {
     try {
       // Primeiro o que a maquininha já respondeu e a API ainda não confirmou.
       for (const { id, r } of resultados.lista()) await entregar(id, r);
+      // O LOTE (FIN-R3-02): gravado no disco ANTES de pedir — se a resposta se perde, o próximo ciclo pede o MESMO lote e a
+      // API devolve as cobranças que já reservou para ele (antes elas ficavam "processando" sem agente nenhum).
+      let lote = typeof resultados.lote === 'function' ? resultados.lote() : null;
+      if (!lote && typeof resultados.novoLote === 'function') lote = resultados.novoLote(gerarLote());
       let pend = [];
       try {
-        pend = (await api('/tef/pendentes')) ?? [];
+        pend = (await api(`/tef/pendentes${lote ? `?lote=${encodeURIComponent(lote)}` : ''}`)) ?? [];
       } catch (e) {
         log.error('poll falhou:', e?.message ?? e);
         return;
       }
+      // Confirma o recebimento ANTES do pinpad: só vai à maquininha o que a API confirmou para este lote (a reserva que
+      // venceu voltou para a fila e pode estar com outro agente). API sem a confirmação (versão anterior, 404): como antes.
+      let confirmadas = null;
+      const novas = pend.filter((p) => !resultados.tem(p.id) && !resultados.emConflito?.(p.id));
+      if (lote && novas.length) {
+        try {
+          const r = await api(`/tef/lote/${encodeURIComponent(lote)}/recebido`, { method: 'POST', body: { ids: novas.map((p) => p.id) } });
+          confirmadas = new Set(r?.confirmadas ?? []);
+        } catch (e) {
+          if (e?.status !== 404) {
+            log.error(`TEF: a confirmação do lote não chegou à API (${e?.message ?? e}) — repete no próximo ciclo, com o mesmo lote`);
+            return;
+          }
+        }
+      }
       for (const pag of pend) {
         if (resultados.tem(pag.id)) continue; // já cobrado: só falta entregar
         if (resultados.emConflito?.(pag.id)) continue; // já cobrado e em conciliação: nunca vai de novo à maquininha
+        if (confirmadas && !confirmadas.has(pag.id)) continue; // a reserva venceu: não é mais deste agente
+        if (resultados.emCobranca?.(pag.id)) {
+          // O agente parou NO MEIO desta cobrança (caiu com o pinpad esperando o cartão): o cliente pode ter pagado. Não vai
+          // de novo à maquininha — fica guardada para conciliar, e a cobrança segue "processando" até o gestor conferir.
+          resultados.conflito?.(pag.id, { status: 'desconhecido' }, 'o agente parou no meio da cobrança — confira na maquininha');
+          log.error(`TEF ${pag.id}: o agente parou no meio desta cobrança — NÃO foi de novo à maquininha; confira na maquininha e no painel TEF`);
+          continue;
+        }
+        resultados.marcarEmCobranca?.(pag.id); // antes do pinpad: se o agente cair agora, a cobrança não vai duas vezes
         log.log(`processando ${pag.forma} ${pag.valor} (job ${String(pag.id).slice(0, 8)})…`);
         let r;
         try {
@@ -138,6 +190,9 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console }) {
         const como = await entregar(pag.id, r);
         log.log(`  → ${r.status}${r.nsu ? ` NSU ${r.nsu}` : ''}${como === 'entregue' ? '' : ` (${como})`}`);
       }
+      // Tudo o que este lote trouxe ficou resolvido aqui (guardado, entregue, em conciliação ou de outro agente): o próximo
+      // pedido usa um lote novo. Lote que não trouxe nada continua o mesmo.
+      if (lote && pend.length) resultados.fecharLote?.();
     } finally {
       emCurso = false;
     }

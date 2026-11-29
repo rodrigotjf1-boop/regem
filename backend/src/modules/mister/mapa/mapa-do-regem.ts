@@ -1224,6 +1224,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/tarefas-instancias/instanciar', marca: 'botao', frase: 'tarefa instancia: instanciar' },
   { rota: 'POST /api/v1/tarefas-instancias/politica-foto', marca: 'tela', frase: 'tarefa instancia: definir politica foto' },
   { rota: 'POST /api/v1/tef/{id}/resultado', marca: 'interna', frase: 'tef: resultado' },
+  { rota: 'POST /api/v1/tef/lote/{lote}/recebido', marca: 'interna', frase: 'tef: confirmar o lote recebido' },
   { rota: 'POST /api/v1/tef/pagamentos', marca: 'interna', frase: 'tef: criar' },
   { rota: 'POST /api/v1/tef/pagamentos/{id}/cancelar', marca: 'interna', frase: 'tef: cancelar' },
   { rota: 'POST /api/v1/tef/pagamentos/{id}/simular', marca: 'interna', frase: 'tef: simular' },

@@ -14,6 +14,8 @@ import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
 
 /** A chave que o PDV gera para cada cobrança (venda + parte + tentativa), antes da primeira requisição (FIN-R3-01). */
 const chaveDaCobranca = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,120}$/.test(chave);
+/** O lote que o agente TEF grava no disco antes de pedir as pendentes (FIN-R3-02). */
+const loteDoAgente = (lote: unknown): lote is string => typeof lote === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(lote);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
@@ -197,20 +199,67 @@ export class TefService {
   // `processando` na mesma instrução, pulando as que outra leitura está pegando (`skip locked`). Antes era uma leitura
   // solta: dois ciclos do agente (ou dois agentes) liam a mesma pendente e o cliente era cobrado duas vezes na maquininha.
   // Só as da loja do agente (ou sem loja — V4). O agente antigo segue funcionando: ele lê esta lista e manda o resultado.
-  async reservarPendentes(tenantId: string, unidadeId: string | null, limite = 20) {
-    return this.db
+  //
+  // O LOTE (FIN-R3-02, auditoria do Financeiro, rodada 3): se a resposta desta leitura se perdia, as cobranças ficavam
+  // "processando" sem agente nenhum — o PDV esperava uma maquininha que nunca foi chamada. O agente novo grava um lote no
+  // disco ANTES de pedir e o manda: a repetição com o mesmo lote devolve as que já foram reservadas para ele; o agente
+  // confirma o recebimento (`confirmarRecebimento`) antes do pinpad; a reserva de lote que ninguém confirmou em 2 minutos
+  // (o agente perdeu a resposta e o disco) volta para a fila.
+  async reservarPendentes(tenantId: string, unidadeId: string | null, limite = 20, lote?: string | null) {
+    const daLoja = unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``;
+    const comLote = loteDoAgente(lote);
+    if (comLote) {
+      await this.db.execute(sql`
+        update pagamento_tef set status = 'pendente', reserva_lote = null, reservado_em = null
+         where tenant_id = ${tenantId} and status = 'processando' ${daLoja}
+           and reserva_lote is not null and reserva_lote <> ${lote}
+           and reserva_confirmada_em is null and reservado_em < now() - interval '2 minutes'`);
+    }
+    // As que este lote já tinha (a repetição depois da resposta perdida) — lidas ANTES de reservar as novas.
+    const jaDoLote: any[] = comLote
+      ? await this.db
+          .select()
+          .from(pagamentoTef)
+          .where(and(eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'processando'), eq(pagamentoTef.reservaLote, lote!)))
+      : [];
+    const novas: any[] = await this.db
       .update(pagamentoTef)
-      .set({ status: 'processando' })
+      .set(comLote ? { status: 'processando', reservaLote: lote!, reservadoEm: new Date() } : { status: 'processando' })
       .where(
         sql`${pagamentoTef.id} in (
           select id from pagamento_tef
            where tenant_id = ${tenantId} and status = 'pendente'
-             ${unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``}
+             ${daLoja}
            order by criado_em
            limit ${limite}
            for update skip locked)`,
       )
       .returning();
+    const vistas = new Set(novas.map((p) => p.id));
+    return [...jaDoLote.filter((p) => !vistas.has(p.id)), ...novas];
+  }
+
+  /**
+   * O agente recebeu o lote (FIN-R3-02): marca a confirmação das cobranças DESTE lote que ainda estão reservadas para ele e
+   * devolve quais ficaram confirmadas — só essas vão ao pinpad (a que venceu voltou para a fila e pode estar com outro).
+   */
+  async confirmarRecebimento(tenantId: string, lote: string, ids: unknown) {
+    if (!loteDoAgente(lote)) throw new BadRequestException('Lote inválido.');
+    const lista = (Array.isArray(ids) ? ids : []).filter((i) => typeof i === 'string' && /^[0-9a-f-]{36}$/i.test(i)).slice(0, 100);
+    if (!lista.length) return { confirmadas: [] as string[] };
+    const r: any[] = await this.db
+      .update(pagamentoTef)
+      .set({ reservaConfirmadaEm: sql`coalesce(${pagamentoTef.reservaConfirmadaEm}, now())` })
+      .where(
+        and(
+          eq(pagamentoTef.tenantId, tenantId),
+          eq(pagamentoTef.reservaLote, lote),
+          eq(pagamentoTef.status, 'processando'),
+          inArray(pagamentoTef.id, lista),
+        ),
+      )
+      .returning({ id: pagamentoTef.id });
+    return { confirmadas: r.map((x) => x.id) };
   }
 
   // Resultado da maquininha reportado pelo agente do edge.
