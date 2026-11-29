@@ -17,7 +17,7 @@ import {
 import { DialogoRevogar } from '@/components/integracoes/dialogo-revogar';
 import { GavetaDoAcesso } from '@/components/integracoes/gaveta-do-acesso';
 import { SeloApp } from '@/components/integracoes/selo-app';
-import { TEXTO_APP, type Acesso, type Aplicativo, autorizadoPor, comoMudar, comoSaiu, haQuanto, resumoDoAcesso } from '@/components/integracoes/textos';
+import { TEXTO_APP, type Acesso, type Aplicativo, autorizadoPor, comoMudar, comoSaiu, fraseAoRevogar, haQuanto, resumoDoAcesso } from '@/components/integracoes/textos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -35,7 +35,10 @@ type Pedido = { app: Aplicativo; acesso: Acesso | null };
 
 const lojaDe = (l: Linha) => l.acesso.lojaNome ?? 'Todas as lojas';
 const SITUACOES: Situacao<Linha>[] = [
-  { rotulo: 'Ativos', filtro: (l) => l.acesso.ativo },
+  // "Ativos" = os acessos que LEEM agora; o de parceiro parado há 90 dias está ativo no cadastro, mas não lê nada até a loja
+  // autorizar de novo — fica em "Suspensos" (decisão do dono, recomendada, auditoria de Integrações R1, 29/11/2026).
+  { rotulo: 'Ativos', filtro: (l) => l.acesso.ativo && !l.acesso.suspenso },
+  { rotulo: 'Suspensos', filtro: (l) => l.acesso.ativo && !!l.acesso.suspenso, tom: 'aviso' },
   { rotulo: 'Ainda não acessaram', filtro: (l) => l.acesso.ativo && !l.acesso.ultimoUsoEm, tom: 'aviso' },
   { rotulo: 'Revogados', filtro: (l) => !l.acesso.ativo },
 ];
@@ -240,7 +243,7 @@ export default function AplicativosConectadosPage() {
         <DialogoRevogar
           app={pedido.app.rotulo}
           leitura={TEXTO_APP[pedido.app.cliente]?.leitura ?? 'os dados'}
-          frase={TEXTO_APP[pedido.app.cliente]?.aoRevogar}
+          frase={fraseAoRevogar(pedido.app, pedido.acesso)}
           loja={pedido.acesso?.lojaNome ?? null}
           revogando={revogando}
           aoManter={() => setPedido(null)}
