@@ -16,6 +16,7 @@ import { avisarComprovante } from '@/lib/comprovante';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
 import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv/clientes-esperando';
 import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
+import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-aguarda';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -132,13 +133,19 @@ export default function RetiradaPage() {
     return () => clearInterval(t);
   }, [reload]);
 
-  // Quem já chegou sobe para o topo da coluna (o que esperou mais primeiro); o resto fica na ordem de sempre.
+  // Quem já chegou sobe para o topo da coluna (o que esperou mais primeiro); o resto fica na ordem de sempre, e o pedido
+  // AGENDADO que ainda não começou vai para o fim, do que começa antes para o que começa depois (mig 455, G4).
   const porGrupo = useMemo(() => {
     const m: Record<string, any[]> = { regem: [], integrado: [], marketplace: [], totem: [] };
-    const ordem = [...pedidos.filter(esperandoCliente).sort((a, b) => Date.parse(a.chegada.chegouEm) - Date.parse(b.chegada.chegouEm)), ...pedidos.filter((p) => !esperandoCliente(p))];
+    const aguarda = (p: any) => !esperandoCliente(p) && aguardaAgendado(p, agora);
+    const ordem = [
+      ...pedidos.filter(esperandoCliente).sort((a, b) => Date.parse(a.chegada.chegouEm) - Date.parse(b.chegada.chegouEm)),
+      ...pedidos.filter((p) => !esperandoCliente(p) && !aguarda(p)),
+      ...pedidos.filter(aguarda).sort((a, b) => Date.parse(a.agendadoComeca) - Date.parse(b.agendadoComeca)),
+    ];
     for (const p of ordem) (m[p.grupoCanal] ?? m.regem).push(p);
     return m;
-  }, [pedidos]);
+  }, [pedidos, agora]);
 
   // "Clientes esperando": de quem esperou mais para quem chegou agora.
   const esperando = useMemo(
@@ -404,9 +411,17 @@ function PedidoCard({
     String(p.formaPagamento ?? 'dinheiro').trim().toLowerCase() !== 'dinheiro';
   // Totem no modo "após pagamento": o pedido novo em DINHEIRO é cobrado antes de ir pra cozinha.
   const totemReceberPrimeiro = p.grupoCanal === 'totem' && totemAposPagamento && !p.pago && !pagandoNoTotem;
+  // O Pix do agendado (ou o sinal da encomenda) ainda não entrou: o pedido vai para a cozinha sozinho quando entrar — o
+  // servidor recusa o "Aceitar". O agendado já pago que ainda não começou: "Agendado · começa HH:MM", neutro (G4).
+  const esperaPix = !pagandoNoTotem && esperaPagamentoOnline(p);
+  const aguarda = aguardaAgendado(p, agora);
   // Nesse caso o 'novo' NÃO está em produção — está aguardando o pagamento no balcão.
   const stMostra = pagandoNoTotem
     ? { txt: 'Pagando no totem', cls: 'bg-warn/10 text-warn' }
+    : esperaPix
+      ? { txt: 'Aguardando o Pix', cls: 'bg-warn/10 text-warn' }
+    : aguarda
+      ? { txt: 'Agendado', cls: 'bg-secondary text-foreground' }
     : totemReceberPrimeiro && p.status === 'novo'
       ? { txt: 'Aguardando pagamento', cls: 'bg-warn/10 text-warn' }
       // Totem em dinheiro PRONTO e ainda não pago (a loja produz antes de cobrar — 16/11/2026): cobre antes de entregar.
@@ -437,7 +452,7 @@ function PedidoCard({
             <span className="font-mono text-sm font-bold">#{p.numero ?? p.displayId ?? '—'}</span>
             <ChipCanal canal={p.canal} />
             <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium">
-              {p.retiradaTipo === 'encomenda' ? '📅 Encomenda' : '🏪 Retirada'}
+              {p.retiradaTipo === 'agendado' ? '🗓 Agendado' : p.retiradaTipo === 'encomenda' ? '📅 Encomenda' : '🏪 Retirada'}
             </span>
             {/* 99Food: o cliente mostra este código na retirada — confira antes de entregar. */}
             {p.codigoRetirada && (
@@ -470,6 +485,10 @@ function PedidoCard({
           <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${stMostra.cls}`}>
             {stMostra.txt}
           </span>
+          {/* O agendado que ainda aguarda: a hora em que a cozinha começa, embaixo (a coluna estreita não aperta o nome). */}
+          {aguarda && !esperaPix && (
+            <span className="text-[11px] text-muted-foreground">começa {horaDe(p.agendadoComeca)}</span>
+          )}
           {esperaMin != null && esperaMin >= 1 && (
             <span
               className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${esperaAlerta ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`}
@@ -521,6 +540,8 @@ function PedidoCard({
           {p.status === 'novo' ? (
             pagandoNoTotem ? (
               <span className="self-center text-[11px] text-muted-foreground">Aguardando a aprovação no totem</span>
+            ) : esperaPix ? (
+              <span className="self-center text-[11px] text-muted-foreground">Vai para a cozinha quando o Pix entrar</span>
             ) : totemReceberPrimeiro ? (
               <Button size="sm" onClick={onReceber} disabled={busy}>Receber pagamento</Button>
             ) : (
@@ -529,8 +550,9 @@ function PedidoCard({
           ) : (
             <>
               {/* Totem: cliente está no balcão (e sem telefone) — "Avisar pronto" (WhatsApp)
-                  não faz sentido, então some no card do totem. */}
-              {p.grupoCanal !== 'totem' && (
+                  não faz sentido, então some no card do totem. O agendado que ainda não começou também não: o aviso
+                  chamaria o cliente antes da hora marcada. */}
+              {p.grupoCanal !== 'totem' && !aguarda && (
                 <Button size="sm" variant="outline" onClick={onAvisar} disabled={busy}>
                   Avisar pronto
                 </Button>

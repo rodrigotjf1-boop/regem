@@ -2,6 +2,7 @@ import {
   ajustesDoAgendado,
   conferirHorario,
   escolherPeloAtendimento,
+  horaPorExtenso,
   horarioDoTexto,
   leiturasDoHorario,
   lojaAtendeNoHorario,
@@ -261,6 +262,70 @@ describe('pedido agendado: "8 horas" pelo horário de atendimento da loja (regra
     expect(lojaAtendeNoHorario(HORARIOS, '2026-11-20T01:00')).toBe(true); // quinta vira a meia-noite até 02:00
     expect(lojaAtendeNoHorario([], '2026-11-18T08:00')).toBe(true);
     expect(lojaAtendeNoHorario(HORARIOS, 'lixo')).toBe(false);
+  });
+});
+
+describe('pedido agendado: a hora por extenso (teste do dono, 29/11/2026 — "retirar às onze e meia")', () => {
+  // Quarta 18/11, 21:11 — a loja do dono: das 19:00 à 00:30.
+  const agora = sp('2026-11-18T21:11');
+  const NOITE = [
+    { dia: 3, ativo: true, abre: '19:00', fecha: '00:30' },
+    { dia: 4, ativo: true, abre: '19:00', fecha: '00:30' },
+  ];
+  const escolher = (texto: string) => {
+    const l = leiturasDoHorario(texto, agora);
+    if (!l || 'tirar' in l) throw new Error(`não leu: ${texto}`);
+    return escolherPeloAtendimento({
+      leituras: l.leituras,
+      preferePrimeira: l.preferePrimeira,
+      serve: (v) => conferirHorario({ ajustes: LIGADO, valor: v, horarios: NOITE, agora, preparoMin: 20 }).ok,
+      atende: (v) => lojaAtendeNoHorario(NOITE, v),
+      agora,
+    });
+  };
+
+  it('as palavras viram números antes da leitura de sempre', () => {
+    expect(horaPorExtenso('onze e meia')).toBe('11:30');
+    expect(horaPorExtenso('para retirar as onze e meia')).toBe('para retirar as 11:30');
+    expect(horaPorExtenso('amanha as oito')).toBe('amanha as 8');
+    expect(horaPorExtenso('oito horas')).toBe('8 horas');
+    expect(horaPorExtenso('oito da noite')).toBe('8 da noite');
+    expect(horaPorExtenso('quinze para as oito')).toBe('7:45');
+    expect(horaPorExtenso('quinze pras oito')).toBe('7:45');
+    expect(horaPorExtenso('vinte e uma e quinze')).toBe('21:15');
+    expect(horaPorExtenso('vinte e duas horas')).toBe('22 horas');
+    expect(horaPorExtenso('onze e vinte e cinco')).toBe('11:25');
+    expect(horaPorExtenso('amanha onze')).toBe('amanha 11h');
+    // O que já vem em número não muda.
+    expect(horaPorExtenso('hoje 19:30')).toBe('hoje 19:30');
+    expect(horaPorExtenso('8 e meia')).toBe('8:30');
+  });
+
+  it('as leituras: a hora por extenso sem período tem as duas, como "8 horas"', () => {
+    expect(leiturasDoHorario('onze e meia', agora)).toEqual({ leituras: ['2026-11-18T11:30', '2026-11-18T23:30'], preferePrimeira: false });
+    expect(leiturasDoHorario('para retirar às onze e meia', agora)).toEqual({
+      leituras: ['2026-11-18T11:30', '2026-11-18T23:30'],
+      preferePrimeira: false,
+    });
+    expect(leiturasDoHorario('amanhã às oito', agora)).toEqual({ leituras: ['2026-11-19T08:00', '2026-11-19T20:00'], preferePrimeira: false });
+    expect(leiturasDoHorario('quinze para as oito da noite', agora)).toEqual({ leituras: ['2026-11-18T19:45'], preferePrimeira: true });
+    expect(leiturasDoHorario('Onze e meia da noite', agora)).toEqual({ leituras: ['2026-11-18T23:30'], preferePrimeira: true });
+  });
+
+  it('a madrugada dita à noite é a que vem: meia-noite, meia-noite e meia, 1 da madrugada', () => {
+    expect(leiturasDoHorario('meia-noite', agora)).toEqual({ leituras: ['2026-11-19T00:00'], preferePrimeira: true });
+    expect(leiturasDoHorario('meia noite e meia', agora)).toEqual({ leituras: ['2026-11-19T00:30'], preferePrimeira: true });
+    expect(leiturasDoHorario('1 da madrugada', agora)).toEqual({ leituras: ['2026-11-19T01:00'], preferePrimeira: true });
+    // Sem o período, a madrugada não muda de dia (às 10:00, "às 2" pode ser 14:00 de hoje).
+    expect(leiturasDoHorario('às 2', agora)).toEqual({ leituras: ['2026-11-18T02:00', '2026-11-18T14:00'], preferePrimeira: false });
+    // Meio-dia segue de hoje.
+    expect(leiturasDoHorario('meio-dia e meia', agora)).toEqual({ leituras: ['2026-11-18T12:30'], preferePrimeira: true });
+  });
+
+  it('o caso do dono: "onze e meia" às 21:11 numa loja da noite é 23:30 de hoje, sem perguntar', () => {
+    expect(escolher('para retirar às onze e meia')).toEqual({ valor: '2026-11-18T23:30', deOutroJeito: true });
+    expect(escolher('11h30')).toEqual({ valor: '2026-11-18T23:30', deOutroJeito: true });
+    expect(escolher('amanhã às oito')).toEqual({ valor: '2026-11-19T20:00', deOutroJeito: true });
   });
 });
 
