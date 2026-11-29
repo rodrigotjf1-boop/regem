@@ -130,11 +130,23 @@ function doEnvelope(e: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-/** O resultado de uma escrita que deu certo (o `structuredContent` da porta). */
+/**
+ * O resultado de uma escrita que deu certo (o `structuredContent` da porta). O contrato do Orzuni (`docs/porta-mcp.md`,
+ * "Saída das escritas") traz SEMPRE a `situacao` (aplicado · sem_mudanca · nao_encontrado · parcial · recusado). Sem ela
+ * — transporte ok mas resposta vazia, ou uma situação que o contrato não lista — nada foi confirmado no iFood: fica para
+ * tentar de novo com a MESMA chave (a porta responde o que fez da primeira vez), nunca "aplicado" (INT-R1-18).
+ */
 export function desfechoDoResultado(dados: unknown): Desfecho {
   const e = dados && typeof dados === 'object' && !Array.isArray(dados) ? (dados as Record<string, unknown>) : {};
   const s = String(e.situacao ?? '');
-  return { resultado: SITUACOES.has(s) ? s : 'aplicado', repetir: false, resposta: doEnvelope(e), erro: null };
+  if (!SITUACOES.has(s))
+    return {
+      resultado: 'sem_confirmacao',
+      repetir: true,
+      resposta: doEnvelope(e),
+      erro: s ? `o Orzuni respondeu uma situação que o contrato não tem (${s.slice(0, 40)})` : 'o Orzuni respondeu sem a situação da escrita',
+    };
+  return { resultado: s, repetir: false, resposta: doEnvelope(e), erro: null };
 }
 
 /**

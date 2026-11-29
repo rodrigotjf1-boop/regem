@@ -90,15 +90,21 @@ export function linhaDoGogem(): LinhaIntegracao {
   };
 }
 
-/** O resultado do "Publicar" no GoGeM, para a linha. */
-export function linhaDoGogemPublicado(r: { ok: true; alterados?: number } | { erro: string }): LinhaIntegracao {
+/**
+ * O resultado do "Publicar" no GoGeM, para a linha. Só é "publicado" com a contagem que o GoGeM devolve (inteiro, zero ou
+ * mais); a resposta sem ela (204, corpo que não é JSON, contagem negativa ou quebrada) não confirma nada — a linha diz
+ * isso e para onde olhar, nunca "atualiza o totem agora" (INT-R1-20).
+ */
+export function linhaDoGogemPublicado(r: { ok: true; alterados?: number; semConfirmacao?: boolean } | { erro: string }): LinhaIntegracao {
   if ('erro' in r) return { ...linhaDoGogem(), tom: 'problema', frase: r.erro };
-  const frase =
-    r.alterados == null
-      ? 'Publicado: o GoGeM recebeu o pedido e atualiza o totem agora.'
-      : r.alterados === 0
-        ? 'Publicado: o totem já estava em dia.'
-        : `Publicado: ${plural(r.alterados, 'produto atualizado', 'produtos atualizados')} no totem.`;
+  const n = r.alterados;
+  if (r.semConfirmacao || n == null || !Number.isInteger(n) || n < 0)
+    return {
+      ...linhaDoGogem(),
+      tom: 'atencao',
+      frase: 'O GoGeM recebeu o pedido, mas não confirmou a atualização. O totem busca o cardápio sozinho a cada poucos minutos: confira nele daqui a pouco.',
+    };
+  const frase = n === 0 ? 'Publicado: o totem já estava em dia.' : `Publicado: ${plural(n, 'produto atualizado', 'produtos atualizados')} no totem.`;
   return { ...linhaDoGogem(), tom: 'ok', frase };
 }
 
@@ -168,6 +174,9 @@ export const podePublicar = (linhas: LinhaIntegracao[], leitores: LeitorDaPorta[
 /** O resumo do "Publicar" para o aviso da tela (uma frase). */
 export function resumoDoPublicar(linhas: LinhaIntegracao[]): string {
   const falhas = linhas.filter((l) => l.tom === 'problema' && l.modo === 'ao_publicar');
-  if (falhas.length) return `Publicado, menos em: ${falhas.map((l) => l.rotulo).join(', ')}.`;
-  return 'Publicado nas integrações.';
+  // O que respondeu sem confirmar (INT-R1-20) não entra no "publicado".
+  const semConfirmar = linhas.filter((l) => l.tom === 'atencao' && l.modo === 'ao_publicar');
+  const fora = semConfirmar.length ? ` Sem confirmação de: ${semConfirmar.map((l) => l.rotulo).join(', ')}.` : '';
+  if (falhas.length) return `Publicado, menos em: ${falhas.map((l) => l.rotulo).join(', ')}.${fora}`;
+  return semConfirmar.length ? `Pedido enviado.${fora}` : 'Publicado nas integrações.';
 }
