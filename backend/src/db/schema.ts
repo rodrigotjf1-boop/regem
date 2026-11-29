@@ -3295,7 +3295,7 @@ export const pagamentoTef = pgTable('pagamento_tef', {
   valor: numeric('valor').notNull().default('0'),
   forma: text('forma').notNull().default('credito'), // credito | debito | pix
   parcelas: integer('parcelas').notNull().default(1),
-  status: text('status').notNull().default('pendente'), // pendente | aprovado | negado | cancelado
+  status: text('status').notNull().default('pendente'), // pendente | processando (o agente reservou, FIN-R2-27) | aprovado | negado | cancelado
   nsu: text('nsu'),
   autorizacao: text('autorizacao'),
   bandeira: text('bandeira'),

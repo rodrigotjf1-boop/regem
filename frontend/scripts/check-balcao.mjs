@@ -256,11 +256,43 @@ try {
   });
 
   caso('TEF: a nova tentativa da mesma venda não cobra de novo (FIN-R1-04)', () => {
-    const aprovada = { id: 'tef-1', centavos: 4590, formaId: 'f-debito' };
-    assert.equal(b.usoDaAprovacao(null, 4590, 'f-debito'), 'cobrar');
-    assert.equal(b.usoDaAprovacao(aprovada, 4590, 'f-debito'), 'reusar');
-    assert.equal(b.usoDaAprovacao(aprovada, 5090, 'f-debito'), 'diferente'); // mexeu no carrinho depois de aprovar
-    assert.equal(b.usoDaAprovacao(aprovada, 4590, 'f-credito'), 'diferente'); // trocou a forma
+    const aprovada = { id: 'tef-1', parte: 0, centavos: 4590, formaId: 'f-debito', situacao: 'aprovado' };
+    const debito = (centavos = 4590) => [{ formaId: 'f-debito', centavos, eletronica: true }];
+    assert.deepEqual(b.planoDaMaquininha([], debito()), { tipo: 'seguir', usar: [null] }); // cobra
+    assert.deepEqual(b.planoDaMaquininha([aprovada], debito()), { tipo: 'seguir', usar: [aprovada] }); // reusa, não cobra de novo
+    assert.equal(b.planoDaMaquininha([aprovada], debito(5090)).tipo, 'bloquear'); // mexeu no carrinho depois de aprovar
+    assert.equal(b.planoDaMaquininha([aprovada], [{ formaId: 'f-credito', centavos: 4590, eletronica: true }]).tipo, 'bloquear'); // trocou a forma
+  });
+
+  caso('FIN-R2-10: com o débito APROVADO, trocar para dinheiro ou dividir a conta para a venda (antes, o débito ficava sem venda)', () => {
+    const aprovada = { id: 't1', parte: 0, centavos: 4590, formaId: 'f-debito', situacao: 'aprovado' };
+    const r = b.planoDaMaquininha([aprovada], [{ formaId: 'f-dinheiro', centavos: 4590, eletronica: false }]);
+    assert.equal(r.tipo, 'bloquear');
+    assert.match(r.motivo, /APROVADO na maquininha/);
+    const dividida = [{ formaId: 'f-debito', centavos: 2590, eletronica: true }, { formaId: 'f-dinheiro', centavos: 2000, eletronica: false }];
+    assert.equal(b.planoDaMaquininha([aprovada], dividida).tipo, 'bloquear');
+  });
+
+  caso('FIN-R2-25: um pagamento sem resposta conferida (a espera acabou sem rede) para a venda até conferir', () => {
+    const incerta = { id: 't2', parte: 0, centavos: 4590, formaId: 'f-debito', situacao: 'desconhecida' };
+    const r = b.planoDaMaquininha([incerta], [{ formaId: 'f-debito', centavos: 4590, eletronica: true }]);
+    assert.equal(r.tipo, 'bloquear');
+    assert.match(r.motivo, /sem resposta conferida/);
+  });
+
+  caso('TEF na venda dividida (decisão do dono): cada parte eletrônica tem a sua cobrança; a aprovada é reusada na MESMA parte', () => {
+    const partes = [
+      { formaId: 'f-credito', centavos: 3000, eletronica: true },
+      { formaId: 'f-debito', centavos: 1590, eletronica: true },
+      { formaId: 'f-dinheiro', centavos: 1000, eletronica: false },
+    ];
+    assert.deepEqual(b.planoDaMaquininha([], partes), { tipo: 'seguir', usar: [null, null, null] });
+    const segunda = { id: 't3', parte: 1, centavos: 1590, formaId: 'f-debito', situacao: 'aprovado' };
+    assert.deepEqual(b.planoDaMaquininha([segunda], partes), { tipo: 'seguir', usar: [null, segunda, null] });
+    // A mesma aprovação numa posição que mudou (outra parte com outro valor) para a venda.
+    assert.equal(b.planoDaMaquininha([{ ...segunda, parte: 0 }], partes).tipo, 'bloquear');
+    assert.equal(b.vaiAMaquininha('debito') && b.vaiAMaquininha('pix') && b.vaiAMaquininha('credito'), true);
+    assert.equal(b.vaiAMaquininha('dinheiro') || b.vaiAMaquininha('vale') || b.vaiAMaquininha(undefined), false);
   });
 
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);

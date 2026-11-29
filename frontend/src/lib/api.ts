@@ -1917,8 +1917,9 @@ export const api = {
     req('/tef/pagamentos', { method: 'POST', body: JSON.stringify(body) }),
   tefGet: (id: string) => req(`/tef/pagamentos/${id}`),
   tefListar: () => req('/tef/pagamentos'),
-  tefCancelar: (id: string) =>
-    req(`/tef/pagamentos/${id}/cancelar`, { method: 'POST', body: '{}' }),
+  // `soPendente`: o PDV que desistiu da espera cancela SÓ a cobrança que a maquininha não pegou (FIN-R2-25).
+  tefCancelar: (id: string, body: { soPendente?: boolean } = {}) =>
+    req(`/tef/pagamentos/${id}/cancelar`, { method: 'POST', body: JSON.stringify(body) }),
   tefVincular: (id: string, comandaId: string) =>
     req(`/tef/pagamentos/${id}/vincular`, {
       method: 'POST',
