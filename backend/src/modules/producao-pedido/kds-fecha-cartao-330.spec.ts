@@ -102,10 +102,12 @@ descrever('migration 330 e a fila do KDS (Postgres)', () => {
       for (const v of [antigo, saiu]) {
         const x = await card(v.card);
         expect(x.status).toBe('entregue');
-        expect(x.obs).toContain(MARCA);
         expect(x.entregue_em).not.toBeNull();
         expect([x.iniciado_em, x.pronto_em]).toEqual([null, null]); // não entra na média de preparo
       }
+      // O pedido que já ENTROU concluído fecha o cartão na hora (mig 521, KDS-R1-04): a parte única da 330 só pega o antigo.
+      expect((await card(antigo.card)).obs).toContain(MARCA);
+      expect((await card(saiu.card)).obs ?? '').not.toContain(MARCA);
       expect((await card(aberto.card)).status).toBe('recebido');
       expect((await card(encomenda.card)).status).toBe('recebido');
       expect((await card(cancelado.card)).status).toBe('cancelado');
@@ -113,7 +115,7 @@ descrever('migration 330 e a fila do KDS (Postgres)', () => {
 
       // Auditoria: uma linha da empresa, na corrente dela, com quantos cartões fechou.
       const aud = await q(`select seq, actor_tipo, detalhe from audit_log where tenant_id = $1 and acao = 'fechou_cartoes_kds'`, [l.t]);
-      expect(aud).toEqual([{ seq: 1, actor_tipo: 'distribuicao', detalhe: expect.objectContaining({ cards: '2', migration: '330' }) }]);
+      expect(aud).toEqual([{ seq: 1, actor_tipo: 'distribuicao', detalhe: expect.objectContaining({ cards: '1', migration: '330' }) }]);
       expect(await auditoria.verificarCadeia(l.t)).toEqual({ ok: true, total: 1, quebras: [] });
 
       // Gatilho: despachado fecha; pronto não; totem não.
