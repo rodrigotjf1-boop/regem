@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { useRouter } from 'next/navigation';
 import { Ban, KeyRound, Plus, Printer, RotateCcw, Settings2, Tv } from 'lucide-react';
 import { api, getCategoria, getToken, getUnidadeAtual } from '@/lib/api';
@@ -92,16 +93,20 @@ export default function EquipamentosPage() {
   }, []);
   // A falha da leitura NÃO apaga o estado (IMP-R1-25): fica a última leitura boa, com o aviso e a hora dela; sem nenhuma, as
   // impressoras saem "estado não lido" — antes o mapa virava vazio e a impressora sem papel passava a verde.
+  // SÓ A LEITURA MAIS NOVA VALE (IMP-R2-16, auditoria de Impressão, 29/11/2026; V64): o teste de impressão dispara uma leitura
+  // com a de antes ainda em voo — a de antes voltava por último com "pronta" e o selo da impressora SEM PAPEL voltava a verde.
+  const lerEstadoUm = useRef(soAMaisNova()).current;
   const lerEstado = useCallback(() => {
-    api
-      .impressorasEstado()
-      .then((r: any) => {
+    void lerEstadoUm(
+      () => api.impressorasEstado(),
+      (r: any) => {
         setEstado(Object.fromEntries(((r as any[]) ?? []).map((x) => [x.id, x])));
         setEstadoLidoEm(new Date());
         setErroEstado(false);
-      })
-      .catch(() => setErroEstado(true));
-  }, []);
+      },
+      () => setErroEstado(true),
+    );
+  }, [lerEstadoUm]);
   const reload = useCallback(async () => {
     setErroLista('');
     try {

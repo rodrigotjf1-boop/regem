@@ -431,4 +431,7 @@ empurra.
   id)`): o reenvio do Farol (resultado perdido, 2 min) não aparece duas vezes. A loja com servidor recebe pela
   sincronização e o servidor da loja mostra o aviso quando a linha desce.
 - **O resultado:** `POST /v1/envios/:id/resultado` logo depois de guardar — `{ "entregue": true }` só com a linha guardada.
-  Credencial recusada (401/403): o Regem espera 5 min antes de tentar de novo; outra falha, 30 s.
+  O envio que o Regem não conseguiu guardar volta `{ "entregue": false }` e **não aparece na tela**: aparece uma vez, na
+  entrega (o reenvio) que guardar (auditoria do KDS, KDS-R1-31 — antes ia à tela das duas vezes).
+  Credencial recusada (401/403) — na busca **ou ao devolver o resultado** —: o Regem espera 5 min antes de tentar de novo
+  (e não manda os resultados que faltavam do lote: o Farol reenvia); outra falha, 30 s (KDS-R1-26).

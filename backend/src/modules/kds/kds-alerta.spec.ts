@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { KdsAlertaService, passaDoLimite } from './kds-alerta.service';
+import { AlertaKdsService } from './alerta-kds.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -30,6 +31,7 @@ describe('passaDoLimite (regra pura)', () => {
 
 descrever('Alertas do KDS — motor por loja (Postgres)', () => {
   let pool: Pool;
+  let db: any;
   let svc: KdsAlertaService;
   const emitidos: any[] = [];
   const T = randomUUID();
@@ -47,7 +49,7 @@ descrever('Alertas do KDS — motor por loja (Postgres)', () => {
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: URL_PG });
-    const db = drizzle(pool, { schema });
+    db = drizzle(pool, { schema });
     svc = new KdsAlertaService(db as any, { emit: (_n: string, d: any) => (emitidos.push(d), true) } as any, { registrar: async () => undefined } as any);
     await q(`insert into empresa (id, nome) values ($1,'alertas kds'), ($2,'outra empresa')`, [T, OUTRA]);
     await q(`insert into unidade (id, tenant_id, nome) values ($1,$5,'Loja A'), ($2,$5,'Loja B'), ($3,$5,'Loja C'), ($4,$6,'Loja de outra empresa')`, [A, B, C, LOJA_OUTRA, T, OUTRA]);
@@ -61,7 +63,7 @@ descrever('Alertas do KDS — motor por loja (Postgres)', () => {
 
   afterAll(async () => {
     if (!pool) return;
-    for (const t of ['kds_alerta_config', 'pedido_externo', 'unidade'])
+    for (const t of ['kds_alerta_config', 'alerta_kds', 'pedido_externo', 'unidade'])
       await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[T, OUTRA]]).catch(() => undefined);
     await q(`delete from empresa where id = any($1::uuid[])`, [[T, OUTRA]]).catch(() => undefined);
     await pool.end();
@@ -96,6 +98,73 @@ descrever('Alertas do KDS — motor por loja (Postgres)', () => {
     // B tem 1 de balcão nas últimas 12 h (os 5 parados há 2 dias não contam): não dispara. C está vazia: "parada".
     expect(doTeste().map((e) => [e.unidadeId, e.titulo])).toEqual([[C, 'Loja parada (0)']]);
     await q(`update kds_alerta_config set ativo = false where tenant_id = $1`, [T]);
+  });
+
+  // KDS-R1-16 (rodadas 1 e 2 da auditoria do KDS): a contagem que falhava virava o mapa vazio, e a loja do alerta caía
+  // em "zero pedidos" — "Conferir bancada (0)" com a leitura quebrada. Erro de leitura não é zero (V37).
+  it('KDS-R1-16: a contagem que falha não vira zero — o "menos de N" não dispara com a leitura quebrada', async () => {
+    await svc.criar(T, null, { titulo: 'Conferir bancada', unidadeId: C, tipo: 'condicional', condicao: { fonte: 'pedidos_total', operador: '<', limiar: 1 } });
+    const espiao = jest.spyOn(svc, 'contarPedidos').mockRejectedValueOnce(new Error('conexão caiu'));
+    try {
+      await (svc as any).umaVolta();
+      expect(doTeste()).toEqual([]);
+    } finally {
+      espiao.mockRestore();
+    }
+    await (svc as any).umaVolta(); // com a leitura de volta, a loja vazia dispara
+    expect(doTeste().map((e) => e.titulo)).toEqual(['Conferir bancada (0)']);
+    await q(`update kds_alerta_config set ativo = false where tenant_id = $1`, [T]);
+  });
+
+  // KDS-R1-17 (decisão do dono, a recomendada: a hora local de cada filial). O agendador usava a hora de São Paulo: o
+  // alerta das 00:30 de Manaus tocava 01:30 de lá. Agora vale o fuso cadastrado na loja; o da rede, o de cada filial.
+  it('KDS-R1-17: o agendado toca na hora da LOJA (Manaus); o da rede, na hora de cada filial', async () => {
+    const T3 = randomUUID();
+    const [MAO, SP2] = [randomUUID(), randomUUID()];
+    await q(`insert into empresa (id, nome) values ($1,'rede em dois fusos')`, [T3]);
+    await q(`insert into unidade (id, tenant_id, nome, timezone) values ($1,$3,'Manaus','America/Manaus'), ($2,$3,'São Paulo','America/Sao_Paulo')`, [MAO, SP2, T3]);
+    // 28/11/2026 04:30 UTC = 00:30 em Manaus e 01:30 em São Paulo
+    (svc as any).agora = () => new Date('2026-11-28T04:30:00Z');
+    try {
+      await svc.criar(T3, null, { titulo: 'Manaus 00:30', unidadeId: MAO, tipo: 'agendado', horarios: ['00:30'] });
+      await svc.criar(T3, null, { titulo: 'SP 01:30', unidadeId: SP2, tipo: 'agendado', horarios: ['01:30'] });
+      await svc.criar(T3, null, { titulo: 'Rede 00:30', tipo: 'agendado', horarios: ['00:30'] });
+      await (svc as any).umaVolta();
+      const deT3 = emitidos.filter((e) => e.tenantId === T3).map((e) => [e.unidadeId ?? null, e.titulo]);
+      expect(deT3).toEqual(expect.arrayContaining([[MAO, 'Manaus 00:30'], [SP2, 'SP 01:30'], [MAO, 'Rede 00:30']]));
+      expect(deT3).toHaveLength(3); // a rede às 00:30 só em Manaus (em São Paulo eram 01:30)
+    } finally {
+      delete (svc as any).agora;
+      await q(`delete from kds_alerta_config where tenant_id = $1`, [T3]);
+      await q(`delete from unidade where tenant_id = $1`, [T3]);
+      await q(`delete from empresa where id = $1`, [T3]);
+    }
+  });
+
+  // KDS-R1-27: o "já toquei neste minuto" morava só na memória — o agendador reiniciado no mesmo minuto (deploy, reinício
+  // do servidor da loja) mandava o aviso de novo. O aviso do minuto tem id pela chave (regra, loja, dia, minuto, lado) e
+  // a repetição não vai às telas (V42).
+  it('KDS-R1-27: reiniciar o agendador no mesmo minuto não repete o aviso nas telas', async () => {
+    const mostrados: any[] = [];
+    const alertas = new AlertaKdsService(db, { emit: (n: string, d: any) => n === 'kds.alerta.mostrar' && mostrados.push(d) } as any);
+    const pendentes: Promise<any>[] = [];
+    const ligado = { emit: (n: string, d: any) => (n === 'kds.alerta.sistema' && pendentes.push(alertas.aoAvisoDoSistema(d)), true) } as any;
+    const auditoria = { registrar: async () => undefined } as any;
+    const antes = new KdsAlertaService(db, ligado, auditoria);
+    const depois = new KdsAlertaService(db, ligado, auditoria);
+    const c = await antes.criar(T, null, { titulo: 'Abrir o salão', unidadeId: A, tipo: 'agendado', horarios: ['11:00'] });
+    try {
+      (antes as any).tickAgendado(c, '11:00', 2, '2026-11-10');
+      await Promise.all(pendentes);
+      (depois as any).tickAgendado(c, '11:00', 2, '2026-11-10'); // reiniciou no mesmo minuto
+      await Promise.all(pendentes);
+      expect(mostrados.filter((m) => m.titulo === 'Abrir o salão')).toHaveLength(1);
+      (depois as any).tickAgendado({ ...c, horarios: ['11:01'] }, '11:01', 2, '2026-11-10'); // o minuto seguinte toca
+      await Promise.all(pendentes);
+      expect(mostrados.filter((m) => m.titulo === 'Abrir o salão')).toHaveLength(2);
+    } finally {
+      await q(`update kds_alerta_config set ativo = false where id = $1`, [c.id]);
+    }
   });
 
   it('o agendado de uma loja vai para a sala dela; o da empresa, para a empresa', async () => {

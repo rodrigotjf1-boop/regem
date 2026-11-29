@@ -2651,63 +2651,72 @@ export class ProdutoService {
           returning id`);
         liberadas = ((res?.rows ?? res) as any[]).map((x) => String(x.id));
       }
+      // Substitui variações/combo quando enviados (edição completa) — DENTRO da transação, depois do `update` do produto, que
+      // TRAVA a linha dele (EST-R2-05): antes a troca rodava fora, em gravações soltas. Duas edições do combo ao mesmo tempo
+      // misturavam as composições (as duas retiradas e depois as duas inclusões: 2 latas + 4 unidades, que ninguém salvou) e a
+      // venda que lia no meio via o combo VAZIO e não baixava nada. Agora a segunda edição espera a primeira terminar e parte
+      // do resultado dela; a venda vê a composição de antes ou a de depois, inteira.
+      // SOFT-delete (mig 242): as duas tabelas sincronizam para o servidor local por delta
+      // de linha. Delete físico some da nuvem e NÃO some do edge — a variação/componente
+      // antigo continuaria lá e a baixa da ficha sairia errada.
+      if (dto.variacoes) await this.trocarVariacoes(tx, tenantId, id, dto.variacoes);
+      if (dto.combo) await this.trocarComponentes(tx, tenantId, id, dto.combo);
       return { row: r, pausasLiberadas: liberadas };
     });
     // Flash-sync: edição local reflete no cardápio ONLINE em segundos (edge → nuvem).
     void this.flash.flashProdutos([id]);
     if (pausasLiberadas.length) void this.flash.flashPausas?.(pausasLiberadas);
-
-    // Substitui variações/combo quando enviados (edição completa).
-    // SOFT-delete (mig 242): as duas tabelas sincronizam para o servidor local por delta
-    // de linha. Delete físico some da nuvem e NÃO some do edge — a variação/componente
-    // antigo continuaria lá e a baixa da ficha sairia errada.
-    if (dto.variacoes) {
-      await this.db
-        .update(produtoVariacao)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            eq(produtoVariacao.produtoId, id),
-            eq(produtoVariacao.tenantId, tenantId),
-            isNull(produtoVariacao.deletedAt),
-          ),
-        );
-      if (dto.variacoes.length)
-        await this.db.insert(produtoVariacao).values(
-          dto.variacoes.map((v) => ({
-            tenantId,
-            produtoId: id,
-            nome: v.nome,
-            codigo: v.codigo,
-            precoVenda: String(v.precoVenda),
-            fatorFicha: v.fatorFicha != null ? String(v.fatorFicha) : '1',
-            atributos: v.atributos ?? {},
-          })),
-        );
-    }
-    if (dto.combo) {
-      await this.db
-        .update(produtoComboItem)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            eq(produtoComboItem.comboProdutoId, id),
-            eq(produtoComboItem.tenantId, tenantId),
-            isNull(produtoComboItem.deletedAt),
-          ),
-        );
-      if (dto.combo.length)
-        await this.db.insert(produtoComboItem).values(
-          dto.combo.map((c) => ({
-            tenantId,
-            comboProdutoId: id,
-            componenteProdutoId: c.componenteProdutoId,
-            quantidade: c.quantidade != null ? String(c.quantidade) : '1',
-          })),
-        );
-    }
     if (dto.sugestoes !== undefined) await this.setSugestoes(tenantId, id, dto.sugestoes);
     return row;
+  }
+
+  /** Troca as variações do produto (soft-delete das de hoje + as novas), na transação de quem chama. */
+  private async trocarVariacoes(tx: any, tenantId: string, id: string, variacoes: NonNullable<Partial<CreateProdutoDto>['variacoes']>) {
+    await tx
+      .update(produtoVariacao)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(produtoVariacao.produtoId, id),
+          eq(produtoVariacao.tenantId, tenantId),
+          isNull(produtoVariacao.deletedAt),
+        ),
+      );
+    if (variacoes.length)
+      await tx.insert(produtoVariacao).values(
+        variacoes.map((v) => ({
+          tenantId,
+          produtoId: id,
+          nome: v.nome,
+          codigo: v.codigo,
+          precoVenda: String(v.precoVenda),
+          fatorFicha: v.fatorFicha != null ? String(v.fatorFicha) : '1',
+          atributos: v.atributos ?? {},
+        })),
+      );
+  }
+
+  /** Troca os produtos do combo (soft-delete dos de hoje + os novos), na transação de quem chama (EST-R2-05). */
+  private async trocarComponentes(tx: any, tenantId: string, id: string, combo: NonNullable<Partial<CreateProdutoDto>['combo']>) {
+    await tx
+      .update(produtoComboItem)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(produtoComboItem.comboProdutoId, id),
+          eq(produtoComboItem.tenantId, tenantId),
+          isNull(produtoComboItem.deletedAt),
+        ),
+      );
+    if (combo.length)
+      await tx.insert(produtoComboItem).values(
+        combo.map((c) => ({
+          tenantId,
+          comboProdutoId: id,
+          componenteProdutoId: c.componenteProdutoId,
+          quantidade: c.quantidade != null ? String(c.quantidade) : '1',
+        })),
+      );
   }
 
   async remover(tenantId: string, id: string) {

@@ -2564,8 +2564,10 @@ export class VendasService {
   // (índice único em lancarSaidas). Recalcula o consumo a partir dos itens.
   // `comEmbalagem = false`: o pedido foi cancelado como PERDA ainda na cozinha — o insumo da
   // receita se perdeu, mas a embalagem e os outros custos só de delivery nem chegaram a ser usados.
-  async baixarEstoqueExterno(tenantId: string, comandaId: string, comEmbalagem = true) {
-    await this.db.transaction(async (tx) => {
+  // `txDeQuemChama` (EST-R2-06): o reflexo da conclusão do canal grava o status E a baixa na MESMA transação — a baixa que
+  // falha desfaz o "concluído" e o canal repete o aviso, em vez de o pedido ficar concluído sem a saída do estoque.
+  async baixarEstoqueExterno(tenantId: string, comandaId: string, comEmbalagem = true, txDeQuemChama?: any) {
+    const baixar = async (tx: any) => {
       const itens = await tx
         .select()
         .from(comandaItem)
@@ -2582,7 +2584,9 @@ export class VendasService {
         for (const [insumo, q] of doItem) consumo.set(insumo, (consumo.get(insumo) ?? 0) + q);
       }
       await this.lancarSaidas(tx, tenantId, consumo, comandaId);
-    });
+    };
+    if (txDeQuemChama) return baixar(txDeQuemChama);
+    await this.db.transaction(baixar);
   }
 
   /**
