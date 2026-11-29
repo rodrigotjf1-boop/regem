@@ -65,12 +65,6 @@ const chaveDaIntencao = (chave: unknown): chave is string => typeof chave === 's
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * A versão da forma de pagamento (FIN-R3-11): o `updated_at` (carimbado pelo gatilho da mig 272 a cada mudança) em
- * microssegundos, como texto — a data em JS perde os microssegundos e a comparação falharia.
- */
-const VERSAO_DA_FORMA = sql<string>`((extract(epoch from forma_pagamento.updated_at) * 1000000)::bigint)::text`;
-
-/**
  * A taxa extra da forma de pagamento, em reais com 2 casas (`null` = não informada). FIN-R2-29 da auditoria de 29/11/2026:
  * a tela mandava o TEXTO digitado e aqui virava `String(Number(texto) || 0)` — "2,50" e "3,75" gravavam 0, "1.200"
  * gravava 1,2. Agora a tela lê com `lerValorDigitado` e manda o NÚMERO; aqui só passa número, ou o texto de número com
@@ -86,6 +80,12 @@ export function taxaExtraDoCadastro(v: unknown): string | null {
     throw new BadRequestException('Taxa extra inválida: informe o valor em reais, como 2,50.');
   return (Math.round(n * 100) / 100).toFixed(2);
 }
+
+/**
+ * A versão da forma de pagamento (FIN-R3-11): o `updated_at` (carimbado pelo gatilho da mig 272 a cada mudança) em
+ * microssegundos, como texto — a data em JS perde os microssegundos e a comparação falharia.
+ */
+const VERSAO_DA_FORMA = sql<string>`((extract(epoch from forma_pagamento.updated_at) * 1000000)::bigint)::text`;
 
 @Injectable()
 export class FinanceiroService {
