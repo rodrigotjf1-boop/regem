@@ -4,6 +4,8 @@
 // - EST-R2-23: as unidades que pedem escolha são só as das linhas que VÃO entrar — a unidade antiga de um produto que
 //   já existe não trava o "Conferir";
 // - EST-R2-18: sem impressora, a geração de etiquetas não diz "enviada à impressão" (`src/lib/etiqueta-gerada.ts`);
+// - EST-R2-12/13: depois de salvar a contagem, o produto que ficou sem ajuste é dito pelo nome, e a leitura por marca
+//   leva o intervalo da 1ª à última marca (`src/lib/contagem-leitura.ts`);
 // - EST-R2-15 (V64): a Inteligência de estoque só pinta a leitura mais nova — a do período anterior, chegando por último,
 //   não volta o CMV;
 // - EST-R2-21: "Criar" fornecedor na ficha do produto trava enquanto cria e manda a chave da intenção.
@@ -42,6 +44,7 @@ const adiada = () => {
 try {
   const I = await carregar(join(src, 'lib', 'importar-planilha.ts'), 'importar.mjs');
   const E = await carregar(join(src, 'lib', 'etiqueta-gerada.ts'), 'etiqueta.mjs');
+  const C = await carregar(join(src, 'lib', 'contagem-leitura.ts'), 'contagem.mjs');
   const L = await carregar(join(src, 'lib', 'leitura-mais-nova.ts'), 'leitura.mjs');
 
   // A prévia do caso do relatório: Açúcar (comercial "Pacote 5 kg") → "Pacote 5 kg" repetida → Xarope novo.
@@ -81,6 +84,31 @@ try {
     assert.match(E.avisoDaGeracao({ criadas: 2, vias: 2, semImpressora: false }).texto, /enviada/);
     assert.match(E.avisoDaGeracao({ criadas: 3, vias: 0, repetida: true }).texto, /já tinham sido geradas/);
     assert.equal(E.avisoDaGeracao({ criadas: 3, vias: 1, semImpressora: false }).tipo, 'atencao');
+  });
+
+  await caso('EST-R2-13: a leitura por marca vai da 1ª à última marca informada; sem marcas, só a hora do último toque', async () => {
+    const r = C.intervaloDaLeitura(
+      ['A', 'B', 'C'],
+      { A: '5', B: '5', C: '' },
+      { A: '2026-11-29T10:00:00.000Z', B: '2026-11-29T10:20:00.000Z', C: '2026-11-29T10:30:00.000Z' },
+      '2026-11-29T10:30:00.000Z',
+    );
+    assert.deepEqual(r, { contadoDesde: '2026-11-29T10:00:00.000Z', contadoEm: '2026-11-29T10:20:00.000Z' });
+    assert.deepEqual(C.intervaloDaLeitura([], undefined, undefined, '2026-11-29T10:30:00.000Z'), { contadoEm: '2026-11-29T10:30:00.000Z' });
+  });
+
+  await caso('EST-R2-12/13: o produto que ficou sem ajuste é dito pelo nome, com o porquê', async () => {
+    const nomes = { q: 'Queijo', p: 'Pacote' };
+    const a = C.avisoDaContagem(
+      { recontar: [{ itemId: 'q', motivo: 'leitura_mais_nova' }, { itemId: 'p', motivo: 'movimento_entre_marcas' }], itensComMovimento: 0 },
+      true,
+      (id) => nomes[id],
+    );
+    assert.equal(a.tipo, 'atencao');
+    assert.match(a.texto, /2 produtos ficaram sem ajuste/);
+    assert.match(a.texto, /Queijo \(outra contagem mais nova/);
+    assert.match(a.texto, /Pacote \(houve venda ou produção entre as marcas\)/);
+    assert.deepEqual(C.avisoDaContagem({ recontar: [], itensComMovimento: 0 }, true, () => ''), { tipo: 'sucesso', texto: 'Contagem salva e estoque ajustado.' });
   });
 
   await caso('EST-R2-15: a resposta de outubro chegando DEPOIS da de novembro não volta o CMV (resposta invertida e erro velho)', async () => {
