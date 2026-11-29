@@ -10,6 +10,7 @@ import {
 } from './food99-pedido-cliente';
 import { lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
 import { situacaoDa99, situacaoVelha, type SituacaoNoCanal } from './situacao-99';
+import { selecaoDaExportacao99 } from './food99-catalogo.regras';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
@@ -1546,17 +1547,36 @@ export class Food99Service {
   // codigo do produto (ou id) → o pedido de volta casa pelo mesmo código. Preços em
   // CENTAVOS: o preço na 99 do produto (mig 401) quando o direito `precos_na_99` está ligado e ele
   // está preenchido; senão, o preço de venda (como sempre foi). Sem complementos por ora (modifier_groups: []).
-  async exportarCatalogo(tenantId: string): Promise<{ categorias: number; produtos: number }> {
+  async exportarCatalogo(tenantId: string): Promise<{
+    categorias: number;
+    produtos: number;
+    // O que ficou de fora (INT-R1-16/17) e quantos dos de fora a 99 pôs indisponíveis (null = a chamada falhou).
+    deFora: { semCodigo: number; foraDa99: number; indisponiveis: number };
+    pausadosNa99: number | null;
+  }> {
     const ig = await this.integracaoDoTenant(tenantId);
     if (!ig) throw new BadRequestException('Conecte o 99Food primeiro (salve as credenciais).');
     const tk = await this.authToken(ig);
     if (!tk) throw new BadRequestException('Sem auth_token do 99Food.');
-    const { categorias, produtos } = await this.delivery.lerCatalogoParaExport(tenantId, '99food');
+    const { categorias, produtos } = await this.delivery.lerCatalogoParaExport(tenantId, '99food', {
+      comPausados: true,
+      unidadeId: ig.unidadeId,
+    });
     const com99 = await precosNa99Ligado(this.db, tenantId);
     const precoDe = (p: any) => (com99 && p.preco_99 != null ? p.preco_99 : p.preco_venda);
-    const prods = produtos.filter((p: any) => p.categoria_id && categorias.some((c: any) => c.id === p.categoria_id));
-    if (!prods.length) throw new BadRequestException('Nenhum produto (com categoria) disponível no cardápio pra exportar.');
-    const codItem = (p: any) => String(p.codigo || p.id);
+    const comCategoria = produtos.filter((p: any) => p.categoria_id && categorias.some((c: any) => c.id === p.categoria_id));
+    // A mesma régua do envio item a item (INT-R1-16/17): só com código PDV, só o "Está na 99" (com o direito) e só o
+    // disponível; o resto que tem código fica indisponível lá.
+    const sel = selecaoDaExportacao99(comCategoria, { comDireito: com99 });
+    const deFora = { semCodigo: sel.semCodigo, foraDa99: sel.foraDa99, indisponiveis: sel.indisponiveis };
+    const prods: any[] = sel.enviar;
+    if (!prods.length)
+      throw new BadRequestException(
+        sel.semCodigo
+          ? `Nenhum produto disponível para exportar: ${sel.semCodigo} sem código PDV (a 99 liga pelo código — cadastre-o no produto).`
+          : 'Nenhum produto (com categoria) disponível no cardápio pra exportar.',
+      );
+    const codItem = (p: any) => String(p.codigo).trim();
     const cats = categorias.filter((c: any) => prods.some((p: any) => p.categoria_id === c.id));
     const menus = [{ app_menu_id: 'regem-menu', menu_name: 'Cardápio', app_category_ids: cats.map((c: any) => `cat-${c.id}`) }];
     const categories = cats.map((c: any) => ({
@@ -1582,8 +1602,20 @@ export class Food99Service {
       this.logger.warn(`exportarCatalogo errno=${j?.errno}: ${JSON.stringify(j).slice(0, 200)}`);
       throw new BadRequestException(`99Food recusou o upload (errno ${j?.errno}: ${String(j?.errmsg ?? '').slice(0, 120)})`);
     }
-    this.logger.log(`exportarCatalogo tenant=${tenantId}: ${categories.length} cat, ${items.length} itens`);
-    return { categorias: categories.length, produtos: items.length };
+    // O que não foi e a 99 já tenha fica indisponível lá (doc 1969) — como no envio item a item, nunca apagado. Falha
+    // aqui não desfaz o upload: vai ao log e a resposta diz que não deu (`pausadosNa99: null`).
+    let pausadosNa99: number | null = 0;
+    if (sel.pausarLa.length) {
+      const r = await this.situacaoDosItens(ig, sel.pausarLa, 2).catch(() => null);
+      if (!r || r.errno !== 0) {
+        pausadosNa99 = null;
+        this.logger.warn(`exportarCatalogo tenant=${tenantId}: pausar ${sel.pausarLa.length} fora do envio falhou (errno ${r?.errno ?? -1})`);
+      } else pausadosNa99 = r.sucesso.length;
+    }
+    this.logger.log(
+      `exportarCatalogo tenant=${tenantId}: ${categories.length} cat, ${items.length} itens; de fora: ${JSON.stringify(deFora)}`,
+    );
+    return { categorias: categories.length, produtos: items.length, deFora, pausadosNa99 };
   }
 
   async desconectar(tenantId: string): Promise<{ ok: boolean }> {
