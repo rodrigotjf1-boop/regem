@@ -79,6 +79,7 @@ import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { TIPOS_DE_AVISO, avisosDoKds, lerAvisosDoKds } from '../../common/avisos-do-kds';
 import { chaveDaRota, chaveDoVaiDaLoja, conferirRota, diferencasDaRota, rotaDaLoja } from '../../common/rota-kds';
 import { comVaiDaLoja, conferirProximoKds, kdsQueChegamA, lerEstacoes, proximoEfetivo, recebeDeOutroKds, type TelaDaCorrente } from '../../common/fluxo-kds';
+import { correnteDosKds as correnteDosKdsComum, lerVaiDaLoja } from '../../common/vai-da-loja';
 import { ACOES_KDS, type AtorKds } from './kds-auditoria';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -3650,24 +3651,8 @@ export class ProducaoPedidoService {
   // As telas de KDS da empresa como a corrente precisa (regras em `common/fluxo-kds`). Com `loja`, o KDS da rede segue o
   // "vai para" daquela loja (`vaiDaLoja`, KDS-R2-02).
   private async correnteDosKds(tenantId: string, loja: string | null = null, db: any = this.db): Promise<Map<string, TelaDaCorrente>> {
-    const r: any = await db.execute(sql`
-      select id, proximo_kds_id, ativo, revogado_em, escopo, unidade_id
-        from equipamento
-       where tenant_id = ${tenantId} and tipo = 'kds'`);
-    const vai = loja ? await this.vaiDaLoja(tenantId, loja, db) : {};
-    return new Map<string, TelaDaCorrente>(
-      ((r.rows ?? r) as any[]).map((t) => {
-        const id = String(t.id);
-        const tela: TelaDaCorrente = {
-          proximoKdsId: t.proximo_kds_id ?? null,
-          ativo: t.ativo === true,
-          revogado: !!t.revogado_em,
-          escopo: t.escopo ?? null,
-          unidadeId: t.unidade_id ?? null,
-        };
-        return [id, comVaiDaLoja(id, tela, vai)];
-      }),
-    );
+    // A mesma montagem da revogação do KDS (`common/vai-da-loja`).
+    return correnteDosKdsComum(db, tenantId, loja);
   }
 
   /**
@@ -3676,19 +3661,7 @@ export class ProducaoPedidoService {
    * nunca uma linha da loja criada só para isso). Vazio = a loja segue o cadastro do KDS. Leitura que nunca derruba quem chama.
    */
   private async vaiDaLoja(tenantId: string, loja: string, db: any = this.db): Promise<Record<string, string | null>> {
-    try {
-      const r: any = await db.execute(sql`
-        select to_jsonb(k) -> 'rota' -> ${chaveDoVaiDaLoja(loja)}::text as vai from kds_cor_config k
-         where k.tenant_id = ${tenantId} and k.unidade_id is null`);
-      const vai = (r.rows ?? r)[0]?.vai;
-      if (!vai || typeof vai !== 'object' || Array.isArray(vai)) return {};
-      const limpo: Record<string, string | null> = {};
-      for (const [k, v] of Object.entries(vai)) if (UUID_RE.test(k)) limpo[k] = typeof v === 'string' && UUID_RE.test(v) ? v : null;
-      return limpo;
-    } catch (e: any) {
-      new Logger('KDS').warn(`vai para da loja não lido (vale o cadastro): ${e?.message ?? e}`);
-      return {};
-    }
+    return lerVaiDaLoja(db, tenantId, loja);
   }
 
   // O KDS que tocou é a tela de ENTREGA (só senhas)? Decide pelo cadastro — nunca pelo que a tela manda.
