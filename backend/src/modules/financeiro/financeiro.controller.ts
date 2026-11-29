@@ -42,8 +42,14 @@ export class FinanceiroController {
     @UnidadeAtual() atual: string | null,
     @Query('tipo') tipo?: string,
     @Query('status') status?: string,
+    // Página (FIN-R3-13): quantas e depois de qual posição. Sem eles, as 300 primeiras de antes.
+    @Query('limite') limite?: string,
+    @Query('apos') apos?: string,
   ) {
-    return this.service.listar(user.tenantId, tipo || undefined, status || undefined, atual);
+    return this.service.listar(user.tenantId, tipo || undefined, status || undefined, atual, {
+      limite: limite ? Number(limite) : undefined,
+      apos: apos || null,
+    });
   }
 
   @Get('resumo')
