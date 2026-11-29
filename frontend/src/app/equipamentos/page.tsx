@@ -22,7 +22,7 @@ import { NovoPcComImpressora } from '@/components/equipamentos/novo-pc-impressor
 import { EquipamentosPorPc } from '@/components/equipamentos/por-pc';
 import { FaixaDaPonteNosPcs } from '@/components/equipamentos/faixa-da-ponte-pcs';
 import { TelaSenhasGaveta } from '@/components/senhas/tela-senhas-gaveta';
-import { agruparPorPc, conexaoDe, ehGogem, ligacaoDe, podeReativar, seloDe, situacaoDe, tipoDe } from '@/components/equipamentos/equipamento';
+import { agruparPorPc, conexaoDe, ehGogem, ESTADO_NAO_LIDO, ligacaoDe, podeReativar, seloDe, situacaoDe, tipoDe } from '@/components/equipamentos/equipamento';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -45,6 +45,8 @@ export default function EquipamentosPage() {
   const [setores, setSetores] = useState<any[]>([]);
   // Estado de cada impressora (última impressão / sem responder); `null` = não deu para ler.
   const [estado, setEstado] = useState<Record<string, any> | null>(null);
+  const [erroEstado, setErroEstado] = useState(false);
+  const [estadoLidoEm, setEstadoLidoEm] = useState<Date | null>(null);
   const [avisosRota, setAvisosRota] = useState<any[]>([]);
   const [peloServidorLocal, setPeloServidorLocal] = useState(false);
   const [fila, setFila] = useState<any[] | null>(null);
@@ -88,8 +90,17 @@ export default function EquipamentosPage() {
       setErroFila(motivo(e, 'Não foi possível carregar a fila de impressão.'));
     }
   }, []);
+  // A falha da leitura NÃO apaga o estado (IMP-R1-25): fica a última leitura boa, com o aviso e a hora dela; sem nenhuma, as
+  // impressoras saem "estado não lido" — antes o mapa virava vazio e a impressora sem papel passava a verde.
   const lerEstado = useCallback(() => {
-    api.impressorasEstado().then((r: any) => setEstado(Object.fromEntries(((r as any[]) ?? []).map((x) => [x.id, x])))).catch(() => setEstado(null));
+    api
+      .impressorasEstado()
+      .then((r: any) => {
+        setEstado(Object.fromEntries(((r as any[]) ?? []).map((x) => [x.id, x])));
+        setEstadoLidoEm(new Date());
+        setErroEstado(false);
+      })
+      .catch(() => setErroEstado(true));
   }, []);
   const reload = useCallback(async () => {
     setErroLista('');
@@ -152,7 +163,7 @@ export default function EquipamentosPage() {
       </Shell>
     );
 
-  const est = estado ?? {};
+  const est = estado ?? (erroEstado ? { [ESTADO_NAO_LIDO]: true } : {});
   // Na nuvem, o endereço do servidor da loja vem da saúde da batida (`servidor.rede` na linha dele).
   const servidorDaLista = lista.find((e) => e.tipo === 'servidor_local' && e.ativo && !ehGogem(e) && e.servidor?.rede)?.servidor?.rede ?? null;
   const unidadeDe = (e: any) => (e.unidadeId ? unidades.find((u) => u.id === e.unidadeId)?.nome ?? 'Unidade fora da lista' : 'Sem unidade');
@@ -271,6 +282,14 @@ export default function EquipamentosPage() {
             </p>
 
             <Situacoes base={base} opcoes={SITUACOES} valor={sit} aoMudar={setSit} todas={{ rotulo: 'Em uso', filtro: emUso }} />
+            {erroEstado && (
+              <p role="alert" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                Não foi possível atualizar o estado das impressoras
+                {estadoLidoEm
+                  ? ` — mostrando a leitura das ${estadoLidoEm.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`
+                  : ' — a situação delas está como "estado não lido".'}
+              </p>
+            )}
             <Filtros>
               <FiltroBusca id="equipamentos-busca" valor={busca} aoMudar={setBusca} placeholder="Nome do equipamento" />
               <FiltroSelect id="equipamentos-tipo" rotulo="Tipo" todos="Todos os tipos" opcoes={distintos(lista, tipoDe)} valor={filtroTipo} aoMudar={setFiltroTipo} />
