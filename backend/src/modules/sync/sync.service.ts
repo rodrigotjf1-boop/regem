@@ -27,6 +27,7 @@ import {
   TABELAS_EXCLUIVEIS_PELA_LOJA,
   TABELAS_CADASTRO_DA_LOJA,
 } from './sync-config';
+import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { LoteSyncDto } from './dto/push.dto';
 import { assinarSync } from './sync-sig';
 import type { SyncCtxData } from './sync-token.guard';
@@ -34,6 +35,41 @@ import type { SyncCtxData } from './sync-token.guard';
 /** As situações com desfecho da ordem de produção — as `ENCERRADAS` do `OrdemProducaoService` (o ordem-encerrada.spec
  *  confere que são as mesmas, e as mesmas do `ESTADOS_TERMINAIS` do sync-daemon). */
 export const ORDEM_ENCERRADAS = ['concluida_total', 'concluida_parcial', 'nao_concluida', 'cancelada'];
+
+// O CUSTO MÉDIO É DA NUVEM (EST-R2-01, auditoria do Estoque, 29/11/2026). As duas tabelas onde ele mora: o cadastro (empresa de
+// uma loja) e a linha por loja (mig 257). A cópia que sobe da loja não troca o custo daqui (`valorDoPush`); a loja recebe o daqui
+// no pull (`edge/custo-da-nuvem.mjs`).
+export const COLUNA_CUSTO_DA_NUVEM = new Set(['item_estoque', 'item_estoque_unidade']);
+// As entradas que ponderam o custo onde nascem (compra, nota avulsa, produção — `ponderarCustoDaEntrada`). A devolução, o estorno
+// e o ajuste não ponderam lá; aqui também não.
+const ENTRADAS_QUE_PONDERAM = new Set(['compra_item', 'recebimento_item', 'producao']);
+
+/**
+ * As entradas NOVAS que subiram da loja ponderam o custo médio daqui (EST-R2-01): cada uma uma vez só (o reenvio do mesmo
+ * movimento não entra de novo — só chega aqui o que o `insert` acabou de gravar), na ordem em que aconteceram, pela MESMA conta
+ * do lugar onde nasceram (`ponderarCustoDaEntrada`, com o insumo travado). O cadastro que nasceu neste envio fica fora: ele veio
+ * com o custo da loja, que já inclui essas entradas.
+ */
+export async function ponderarEntradasQueSubiram(
+  tx: any,
+  tenantId: string,
+  movimentos: { id: string; item_id: string; tipo: string; quantidade: unknown; custo_unitario: unknown; ref_tipo: string | null; created_at: unknown }[],
+  itensNovos: Set<string> = new Set(),
+): Promise<number> {
+  const aPonderar = movimentos
+    .filter(
+      (m) =>
+        m.tipo === 'entrada' &&
+        m.custo_unitario != null &&
+        ENTRADAS_QUE_PONDERAM.has(String(m.ref_tipo ?? '')) &&
+        Number(m.quantidade) > 0 &&
+        !itensNovos.has(String(m.item_id)),
+    )
+    .sort((a, b) => new Date(String(a.created_at)).getTime() - new Date(String(b.created_at)).getTime() || String(a.id).localeCompare(String(b.id)));
+  for (const m of aPonderar)
+    await ponderarCustoDaEntrada(tx, tenantId, String(m.id), String(m.item_id), Number(m.quantidade), Number(m.custo_unitario));
+  return aPonderar.length;
+}
 
 @Injectable()
 export class SyncService {
@@ -701,6 +737,7 @@ export class SyncService {
     // Cada lote em sublotes com as MESMAS colunas (ERR-126): as colunas do INSERT saem da 1ª linha e, numa linha sem uma
     // delas, o valor sumia do SQL (`values ($1, , $2)`) — o lote inteiro caía com erro de sintaxe e voltava a cada ciclo.
     // Pôr NULL na falta apagaria, no `do update`, o valor que já existe aqui. O lote normal (`select *`) fica inteiro.
+    const itensNovosDoEnvio = new Set<string>(); // EST-R2-01: o cadastro de estoque que nasceu aqui neste envio
     for (const lote of lotes.flatMap(dividirPorColunas)) {
       const modo = modoPush(lote.tabela);
       if (!modo) {
@@ -832,6 +869,12 @@ export class SyncService {
         const aceiteDaLojaVence = aceiteDaLoja ? sql` or (${aceiteDaLoja})` : sql``;
         const valorDoPush = (c: string) => {
           const daLoja = sql`excluded.${sql.identifier(c)}`;
+          // O CUSTO MÉDIO É DA NUVEM (EST-R2-01, auditoria do Estoque, 29/11/2026): ele é DERIVADO das entradas, e cada lado só
+          // conhecia as suas — a loja recebia 10 a R$ 20 (R$ 15) e a nuvem 10 a R$ 40 (R$ 25) sem internet entre as duas, e o
+          // sync escolhia UM dos valores pela data (R$ 15 nas duas cópias), quando os três movimentos dão R$ 23,33. Agora a cópia
+          // da loja não sobrescreve o custo daqui; a nuvem pondera cada entrada que sobe (`ponderarEntradasQueSubiram`) e a
+          // loja recebe o custo da nuvem no pull (`edge/custo-da-nuvem.mjs`).
+          if (COLUNA_CUSTO_DA_NUVEM.has(lote.tabela) && c === 'custo_medio') return sql`${sql.identifier(lote.tabela)}.custo_medio`;
           if (!aceiteDaLoja) return daLoja;
           const daqui = sql`pedido_externo.${sql.identifier(c)}`;
           const maisVelho = sql`${aceiteDaLoja} and pedido_externo.${sql.identifier(lwwCol)} >= excluded.${sql.identifier(lwwCol)}`;
@@ -910,9 +953,26 @@ export class SyncService {
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
                 and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}`
             : sql`on conflict (id) do nothing`;
+        // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
+        // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo
+        // da loja é o do cadastro (a mesma base de quando a loja ponderou a primeira entrada).
+        const valorDaColuna = (linha: any, c: string) =>
+          lote.tabela === 'item_estoque_unidade' && c === 'custo_medio' ? null : coagir(linha[c]);
         const linhaVals = (linha: any) =>
-          sql`(${sql.join([tenantId, ...cols.map((c) => coagir(linha[c]))].map((v) => sql`${v}`), sql`, `)})`;
+          sql`(${sql.join([tenantId, ...cols.map((c) => valorDaColuna(linha, c))].map((v) => sql`${v}`), sql`, `)})`;
         const colsSql = sql.join(nomes.map((n) => sql.identifier(n)), sql`, `);
+        // O que ENTROU agora (não o que já estava): o cadastro novo vindo da loja e o movimento novo — para ponderar só a
+        // entrada que a nuvem ainda não conhecia (o reenvio do mesmo movimento não pondera de novo).
+        const devolve =
+          lote.tabela === 'item_estoque'
+            ? sql` returning id, (xmax = 0) as novo`
+            : lote.tabela === 'movimento_estoque'
+              ? sql` returning id, item_id, tipo, quantidade, custo_unitario, ref_tipo, created_at`
+              : sql``;
+        const entrou: any[] = [];
+        const anotar = (r: any) => {
+          for (const x of r?.rows ?? []) entrou.push(x);
+        };
 
         // SET-BASED: 1 INSERT multi-linha por lote (1 ida ao banco no lugar de N). Com o
         // banco em Oregon (~200ms/ida), row-a-row × 200 linhas estourava o timeout de 100s
@@ -930,9 +990,10 @@ export class SyncService {
           try {
             const r: any = await tx.transaction((sp) =>
               sp.execute(
-                sql`insert into ${sql.identifier(lote.tabela)} (${colsSql}) values ${sql.join(linhas.map(linhaVals), sql`, `)} ${conflito}`,
+                sql`insert into ${sql.identifier(lote.tabela)} (${colsSql}) values ${sql.join(linhas.map(linhaVals), sql`, `)} ${conflito}${devolve}`,
               ),
             );
+            anotar(r);
             aplicadas += r?.rowCount ?? 0;
             ignoradas += linhas.length - (r?.rowCount ?? 0);
           } catch {
@@ -944,9 +1005,10 @@ export class SyncService {
               try {
                 const r: any = await tx.transaction((sp) =>
                   sp.execute(
-                    sql`insert into ${sql.identifier(lote.tabela)} (${colsSql}) values ${linhaVals(linha)} ${conflito}`,
+                    sql`insert into ${sql.identifier(lote.tabela)} (${colsSql}) values ${linhaVals(linha)} ${conflito}${devolve}`,
                   ),
                 );
+                anotar(r);
                 if ((r?.rowCount ?? 0) > 0) aplicadas++;
                 else ignoradas++;
               } catch (e: any) {
@@ -967,6 +1029,11 @@ export class SyncService {
           // transação marcada — então não gera outro registro de exclusão (sem eco). Só em
           // tabela sincronizada com estado e só dentro da empresa do token.
           if (lote.tabela === 'sync_exclusao') await this.aplicarExclusoes(tx, tenantId, linhas);
+          // EST-R2-01: o cadastro que NASCEU aqui pelo push traz o custo da loja já com as entradas dela; as entradas do mesmo
+          // envio não ponderam de novo. As outras entradas novas que subiram ponderam o custo daqui, na MESMA transação.
+          if (lote.tabela === 'item_estoque') for (const x of entrou) if (x.novo) itensNovosDoEnvio.add(String(x.id));
+          if (lote.tabela === 'movimento_estoque' && entrou.length)
+            await ponderarEntradasQueSubiram(tx, tenantId, entrou, itensNovosDoEnvio);
         });
       }
       // Soma: a mesma tabela pode vir em mais de um sublote (ou em dois lotes).
