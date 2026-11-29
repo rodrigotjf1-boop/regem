@@ -150,7 +150,7 @@ export class IntegracaoApiController {
   @ApiQuery({
     name: 'confirmados_desde',
     required: false,
-    description: 'Instante ISO 8601 com fuso — só na primeira página da carga inicial; depois segue dentro do cursor.',
+    description: 'Instante ISO 8601 com fuso, até microssegundos (mais de 6 casas arredonda para cima); data ou hora que não existe → 400 — só na primeira página da carga inicial; depois segue dentro do cursor.',
   })
   @ApiOkResponse({ type: PaginaVendasIntegracao })
   pedidos(
@@ -349,7 +349,7 @@ export class IntegracaoApiController {
   @ApiQuery({
     name: 'desde',
     required: false,
-    description: 'Instante ISO 8601 com fuso (usado_em) — só na primeira página da carga inicial; depois segue no cursor.',
+    description: 'Instante ISO 8601 com fuso (usado_em), até microssegundos (mais de 6 casas arredonda para cima); data ou hora que não existe → 400 — só na primeira página da carga inicial; depois segue no cursor.',
   })
   @ApiOkResponse({ type: PaginaUsosCupomIntegracao })
   usosDeCupom(
