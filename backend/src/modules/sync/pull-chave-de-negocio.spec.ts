@@ -35,7 +35,9 @@ describe('o pull e a chave de negócio (edge/pull-chave-de-negocio.mjs)', () => 
     const daemon = readFileSync(join(EDGE, 'sync-daemon.mjs'), 'utf8');
     expect(daemon.match(/else if \(await entrarPelaChave\(tabela, row, e\)\) aplicadas\+\+;/g)).toHaveLength(2);
     expect(daemon).toMatch(/\{ marca: 'reparo_item_fornecedor_chave_v1', tabelas: \['item_fornecedor'\] \}/);
-    expect(daemon).toMatch(/values \('descartado', \$1, \$2, \$3, \$4\) on conflict \(tipo, tabela, registro_id\) do nothing/);
+    // Em lote e sem o teto de 5.000 (EDGE-R2-05): `gravarNaFila(cli, 'descartado', …, 'on conflict … do nothing')`.
+    expect(daemon).toMatch(/gravarNaFila\(cli, 'descartado', [\s\S]{0,200}'on conflict \(tipo, tabela, registro_id\) do nothing'\)/);
+    expect(daemon).not.toMatch(/descartar\.slice\(0, 5000\)/);
     expect(daemon).toMatch(/reportarTelemetria\('sync', 'pull_linha_descartada'/);
     expect(daemon).not.toMatch(/descartados\+\+/);
   });
