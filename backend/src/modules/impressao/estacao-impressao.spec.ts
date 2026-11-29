@@ -395,6 +395,22 @@ descrever('estação de impressão (Postgres)', () => {
       expect(await fila.decidirRetidos(T, S1, { acao: 'descartar', ids: [a, b] })).toEqual({ feitos: 0 });
     });
 
+    it('IMP-R1-22: a limpeza diária não apaga o retido que espera a decisão da estação (até 30 dias); o resto segue a regra', async () => {
+      const dia = 24 * 60;
+      const retido3d = await antigo(IMP_S1, 3 * dia); // loja fechada no fim de semana: espera a decisão
+      const retido31d = await antigo(IMP_S1, 31 * dia); // a estação sumiu de vez: sai
+      const liberado3d = await antigo(IMP_S1, 3 * dia);
+      await q(`update impressao_job set liberado_em = now() where id = $1`, [liberado3d]); // liberado e não saiu: órfão
+      const doServidor3d = await antigo(IMP_SERVIDOR, 3 * dia); // sem estação: órfão de 2 dias, como sempre
+      const novo = await antigo(IMP_S1, 30);
+      await fila.expurgarFilaImpressao();
+      const vivos = (await q(`select id from impressao_job where id = any($1::uuid[])`, [[retido3d, retido31d, liberado3d, doServidor3d, novo]])).rows.map(
+        (x: any) => x.id,
+      );
+      expect(vivos.sort()).toEqual([retido3d, novo].sort());
+      expect((await fila.retidosDaEstacao(T, S1)).map((x: any) => x.id)).toContain(retido3d);
+    });
+
     it('uma estação não decide a fila de outra; ação desconhecida é recusada', async () => {
       const daS1 = await antigo(IMP_S1, 30);
       expect(await fila.decidirRetidos(T, S2, { acao: 'descartar', ids: [daS1] })).toEqual({ feitos: 0 });
