@@ -13,6 +13,7 @@ import { AppModule } from './app.module';
 import { carregarEnvSeguro } from './secure-env';
 import { verificarIntegridade } from './integridade';
 import { TelemetriaLogger } from './common/telemetria-logger';
+import { rotinasDesligadas } from './common/rotinas';
 import { TelemetriaExceptionFilter } from './common/telemetria-exception.filter';
 import { ROTAS_FORA_DO_PREFIXO } from './modules/integracao-api/ligacao.regras';
 import { setDefaultResultOrder } from 'node:dns';
@@ -161,5 +162,7 @@ async function bootstrap() {
   }
 
   await app.listen(process.env.PORT ?? 3000);
+  // A troca da VPS (`common/rotinas.ts`): quem está com as rotinas desligadas tem de aparecer no log de cara.
+  if (rotinasDesligadas()) logProcesso.warn('ROTINAS DESLIGADAS (ROTINAS_DESLIGADAS): nenhuma rotina automática roda neste processo — só as rotas.');
 }
 bootstrap();
