@@ -459,6 +459,8 @@ export default function FinanceiroPage() {
                 // "Não repete" (achado 2 da FIN3-B): a próxima da série que estava livre saiu junto; a que já tinha baixa ficou.
                 if (r?.proximaMantida?.aviso) toast.info(r.proximaMantida.aviso);
                 else if (r?.proximaCancelada) toast.success('A conta não repete mais — a próxima da série, que ainda não tinha baixa, saiu junto.');
+                // Religou a recorrência (FIN-R4-05): a próxima que o "Não repete" tinha tirado voltou.
+                else if (r?.proximaReaberta) toast.success(`A conta voltou a repetir — a próxima (vence ${r.proximaReaberta.vencimento}) voltou para a lista.`);
               } else {
                 try {
                   await api.criarTitulo({ ...body, chave: chaveDoCadastro.current });

@@ -35,6 +35,20 @@ export function situacaoDoTipo(tipo: string | null, fonte: Fonte): Situacao {
   return tipo === 'nao_e_da_loja' ? 'nao_e_da_loja' : situacaoPelaFonte(fonte);
 }
 
+/**
+ * O arquivo é da conta guardada? (FIN-R3-09, rodada 4) A identidade é `base` ou `base:agência` (`ofx.ts`): a base (banco + número)
+ * tem de ser a mesma; a agência só reprova quando os DOIS lados a declaram e ela difere. A conta guardada sem a agência e o
+ * arquivo com ela → `fixar` = a identidade nova (a conta passa a ter a agência do primeiro extrato que a traz).
+ */
+export function contaConfere(guardada: string | null | undefined, doArquivo: string): { confere: boolean; fixar?: string } {
+  if (!guardada) return { confere: true };
+  const [base, agencia] = guardada.split(':');
+  const [baseDoArquivo, agenciaDoArquivo] = doArquivo.split(':');
+  if (base !== baseDoArquivo) return { confere: false };
+  if (agencia && agenciaDoArquivo && agencia !== agenciaDoArquivo) return { confere: false };
+  return { confere: true, ...(!agencia && agenciaDoArquivo ? { fixar: doArquivo } : {}) };
+}
+
 // ── a chave do lançamento ──────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -339,7 +353,10 @@ export function fraseDaRecusa(motivo: MotivoDaRecusa): string {
     case 'moeda':
       return 'Ele é de uma conta em outra moeda, e o Regem lê o extrato em real.';
     case 'retificacao':
-      return 'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não lê correções. Baixe de novo o extrato do período no banco: o arquivo novo já vem corrigido.';
+      // FIN-R3-08 (rodada 4): a frase de antes mandava baixar o extrato corrigido — importado, ele deixava o lançamento antigo E o
+      // corrigido (R$ 180 em vez de R$ 80): o antigo já gravado não sai sozinho, e a tela não exclui lançamento ("Não é da loja"
+      // não tira da soma). Enquanto o Regem não aplica a correção, a frase manda conferir o antigo e pedir a exclusão ANTES.
+      return 'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não aplica correções. Não importe o extrato corrigido por cima: antes, confira em Financeiro › Banco e repasses o lançamento antigo que o banco corrigiu e peça ao suporte do Regem para excluí-lo — senão o antigo e o corrigido somam.';
     default:
       return 'Ele não está em OFX, o formato que o Regem lê.';
   }
