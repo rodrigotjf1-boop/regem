@@ -1,4 +1,4 @@
-import { ArquivoRecusado, LIMITE_DE_BYTES, LIMITE_DE_LINHAS, centavosDe, diaDe, lerOfx } from './ofx';
+import { ArquivoRecusado, LIMITE_DE_BYTES, LIMITE_DE_LINHAS, centavosDe, diaDe, instanteDoOfx, lerOfx } from './ofx';
 
 // O leitor de OFX (R1 da versão 8 do Mister): os dois formatos, os charsets, o dia que não escorrega, o valor sem ponto
 // flutuante e o arquivo que não é extrato. Dados inventados.
@@ -117,7 +117,7 @@ describe('leitor de OFX', () => {
     const ler = (conta: string, banco = '0341', linha = linhaSgml('20261105', '1,00', 'F1', 'X')) => lerOfx(Buffer.from(SGML(linha, '1252', conta, banco)));
     const sal = 'sal-de-teste';
     const a = ler('9876543-2').identidade(sal);
-    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(a).toMatch(/^[0-9a-f]{64}(:[0-9a-f]{64})?$/);
     expect(ler('9876543-2', '0341', linhaSgml('20261106', '2,00', 'F2', 'Y')).identidade(sal)).toBe(a); // outro período, a mesma
     expect(ler('1115432').identidade(sal)).not.toBe(a); // outra conta, o mesmo final 5432
     expect(ler('9876543-2', '0237').identidade(sal)).not.toBe(a); // outro banco
@@ -235,10 +235,10 @@ describe('leitor de OFX', () => {
   // Rodada 3 da auditoria do Financeiro (29/11/2026): o arquivo com MAIS DE UMA resposta (`<STMTTRNRS>`) — o banco que manda dois
   // meses, duas moedas ou duas instituições no mesmo OFX — e a retificação do banco.
   describe('arquivo com várias respostas e retificação', () => {
-    type Resposta = { banco?: string; conta?: string; moeda?: string; de: string; ate: string; saldo: string; asof: string; linhas: string };
+    type Resposta = { banco?: string; conta?: string; moeda?: string; de: string; ate: string; saldo: string; asof: string; linhas: string; agencia?: string };
     const resposta = (o: Resposta) => `<STMTTRNRS><TRNUID>1<STATUS><CODE>0<SEVERITY>INFO</STATUS><STMTRS><CURDEF>${o.moeda ?? 'BRL'}
-<BANKACCTFROM><BANKID>${o.banco ?? '0341'}<BRANCHID>1234<ACCTID>${o.conta ?? '12345-6'}<ACCTTYPE>CHECKING</BANKACCTFROM>
-<BANKTRANLIST><DTSTART>${o.de}<DTEND>${o.ate}
+<BANKACCTFROM><BANKID>${o.banco ?? '0341'}${o.agencia === "" ? "" : `<BRANCHID>${o.agencia ?? "1234"}`}<ACCTID>${o.conta ?? '12345-6'}<ACCTTYPE>CHECKING</BANKACCTFROM>
+<BANKTRANLIST>${o.de ? `<DTSTART>${o.de}` : ""}${o.ate ? `<DTEND>${o.ate}` : ""}
 ${o.linhas}
 </BANKTRANLIST><LEDGERBAL><BALAMT>${o.saldo}<DTASOF>${o.asof}</LEDGERBAL></STMTRS></STMTTRNRS>`;
     const arquivo = (...r: string[]) =>
@@ -263,6 +263,39 @@ ${o.linhas}
         expect(e).toMatchObject({ periodoDe: '2026-10-01', periodoAte: '2026-11-30', saldoCentavos: 25000, saldoEm: '2026-11-30' });
         expect(e.linhas.map((l) => l.fitid).sort()).toEqual(['NOV1', 'OUT1']);
       }
+    });
+
+    // ── rodada 4 (29/11/2026) ──
+    it('FIN-R4-07: o saldo é o do INSTANTE mais recente (data, hora e fuso do DTASOF), em qualquer ordem do arquivo', () => {
+      const manha = { ...novembro, saldo: '120,00', asof: '20261130080000[-3:BRT]' };
+      const tarde = { ...novembro, saldo: '200,00', asof: '20261130180000[-3:BRT]', linhas: linhaSgml('20261116', '1,00', 'NOV2', 'PIX') };
+      for (const ordem of [[tarde, manha], [manha, tarde]]) expect(lerOfx(arquivo(...ordem.map(resposta)))).toMatchObject({ saldoCentavos: 20000, saldoEm: '2026-11-30' });
+      // o fuso conta: 22h de Brasília (01h UTC do dia seguinte) vem DEPOIS de 23h de Londres (23h UTC)
+      const brasilia = { ...novembro, saldo: '300,00', asof: '20261130220000[-3:BRT]' };
+      const londres = { ...novembro, saldo: '400,00', asof: '20261130230000[0:GMT]', linhas: linhaSgml('20261116', '1,00', 'NOV3', 'PIX') };
+      for (const ordem of [[brasilia, londres], [londres, brasilia]]) expect(lerOfx(arquivo(...ordem.map(resposta))).saldoCentavos).toBe(30000);
+      expect(instanteDoOfx('20261130180000.000[-3:BRT]')).toBe(Date.UTC(2026, 10, 30, 21, 0, 0));
+      expect(instanteDoOfx('20261130')).toBe(Date.UTC(2026, 10, 30));
+      expect(instanteDoOfx('ilegivel')).toBeNull();
+    });
+
+    it('FIN-R3-09 (rodada 4): a mesma instituição e o mesmo número com agências DIFERENTES — recusado; a mesma agência, ou uma sem agência, lê', () => {
+      expect(motivo(arquivo(resposta({ ...outubro, agencia: '1234' }), resposta({ ...novembro, agencia: '5678' })))).toBe('varias_contas');
+      expect(motivo(arquivo(resposta({ ...outubro, agencia: '1234' }), resposta({ ...novembro, agencia: '01234' })))).toBe('leu');
+      expect(motivo(arquivo(resposta({ ...outubro, agencia: '1234' }), resposta({ ...novembro, agencia: '' })))).toBe('leu');
+      // a identidade leva a agência (e a de antes, sem ela, continua disponível para a conta já cadastrada)
+      const com = lerOfx(arquivo(resposta({ ...outubro, agencia: '1234' })));
+      const outra = lerOfx(arquivo(resposta({ ...outubro, agencia: '5678' })));
+      const sem = lerOfx(arquivo(resposta({ ...outubro, agencia: '' })));
+      expect(com.identidade('s')).not.toBe(outra.identidade('s'));
+      expect(com.identidade('s').split(':')[0]).toBe(outra.identidade('s').split(':')[0]);
+      expect(sem.identidade('s')).toBe(com.identidade('s').split(':')[0]);
+    });
+
+    it('FIN-R3-14 (rodada 4): a resposta sem início e fim se completa pelos lançamentos DELA antes de juntar o arquivo', () => {
+      const dezembroSemLimites: Resposta = { de: '', ate: '', saldo: '300,00', asof: '20261231', linhas: linhaSgml('20261215', '20,00', 'DEZ1', 'PIX DEZEMBRO') };
+      for (const ordem of [[novembro, dezembroSemLimites], [dezembroSemLimites, novembro]])
+        expect(lerOfx(arquivo(...ordem.map(resposta)))).toMatchObject({ periodoDe: '2026-11-01', periodoAte: '2026-12-15' });
     });
 
     it('FIN-R3-08: retificação do banco (CORRECTFITID / CORRECTACTION) — recusado antes de gravar, em vez de somar o original e o substituto', () => {
