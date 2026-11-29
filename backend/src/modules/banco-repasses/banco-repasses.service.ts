@@ -4,7 +4,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { hojeISO, somarDias } from '../../common/data';
-import { FUSO_SQL, instanteDe } from '../../common/fuso-sql';
+import { FUSO_SQL } from '../../common/fuso-sql';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { AuthUser } from '../../auth/auth-user';
 import { normalizarTexto, resumoComSal, type Fonte } from './mascara';
@@ -19,6 +19,7 @@ import {
   chavesDaFolga,
   chavesParaProcurar,
   conciliarChaves,
+  contaConfere,
   diasComLancamento,
   fraseDaRecusa,
   fraseSemLancamento,
@@ -107,15 +108,22 @@ export class BancoRepassesService {
 
   /** Os dias (no fuso da loja) em que a loja vendeu no período: é o que separa "o banco cortou o arquivo" de "a loja estava fechada". */
   private async diasComVenda(tenantId: string, unidadeId: string, de: string, ate: string): Promise<string[]> {
+    // No FUSO DA LOJA (`unidade.timezone`; FIN-R1-09, rodada 4): os limites da janela e o dia da venda. Antes era o da operação
+    // (Brasília): a venda das 23h30 de Manaus caía no dia seguinte e o trecho sem lançamento passava como "loja fechada". Fuso
+    // que o banco não conhece cai no da operação.
     const r = rows(
       await this.db.execute(sql`
-        select distinct (fechada_em at time zone ${FUSO_SQL})::date::text as dia
-          from comanda
-         where tenant_id = ${tenantId}
-           and (unidade_id = ${unidadeId} or unidade_id is null)
-           and status = 'fechada'
-           and fechada_em >= ${instanteDe(`${de} 00:00:00`)}
-           and fechada_em < ${instanteDe(`${somarDias(ate, 1)} 00:00:00`)}`),
+        with z as (
+          select coalesce((select u.timezone from unidade u join pg_timezone_names n on n.name = u.timezone
+                            where u.id = ${unidadeId} and u.tenant_id = ${tenantId}), ${FUSO_SQL}) as fuso
+        )
+        select distinct (c.fechada_em at time zone z.fuso)::date::text as dia
+          from comanda c, z
+         where c.tenant_id = ${tenantId}
+           and (c.unidade_id = ${unidadeId} or c.unidade_id is null)
+           and c.status = 'fechada'
+           and c.fechada_em >= (${`${de} 00:00:00`}::timestamp at time zone z.fuso)
+           and c.fechada_em < (${`${somarDias(ate, 1)} 00:00:00`}::timestamp at time zone z.fuso)`),
     );
     return r.map((x: any) => String(x.dia));
   }
@@ -150,7 +158,8 @@ export class BancoRepassesService {
       return { caso: 'outra_conta' as CasoDoArquivo, conta: contaDoArquivo, contaDaLoja };
     }
     // O mesmo banco e o mesmo final, mas OUTRA conta (a identidade não bate — decisão do dono, rodada 2 do Financeiro).
-    if (conta?.identidade && salGravado && conta.identidade !== extrato.identidade(salGravado)) {
+    // Com a agência declarada (FIN-R3-09, rodada 4) — e a conta de antes, cadastrada sem ela, continua reconhecida.
+    if (conta?.identidade && salGravado && !contaConfere(conta.identidade as string, extrato.identidade(salGravado)).confere) {
       return { caso: 'outra_conta' as CasoDoArquivo, conta: contaDoArquivo, contaDaLoja, mesmoFinal: true };
     }
     const sal = salGravado ?? randomBytes(32).toString('hex');
@@ -283,7 +292,16 @@ export class BancoRepassesService {
             )[0];
             idDaConta = (gravou?.identidade as string | undefined) ?? (rows(await tx.execute(sql`select identidade from banco_conta where id = ${conta.id}`))[0]?.identidade as string);
           }
-          if (idDaConta !== idDoArquivo) {
+          // Com a agência (FIN-R3-09, rodada 4): a conta de antes, sem a agência, é fixada na do primeiro extrato que a traz — daí em
+          // diante, a mesma instituição e o mesmo número com OUTRA agência é outra conta. A que nunca manda agência segue igual.
+          const confere = contaConfere(idDaConta, idDoArquivo);
+          if (confere.fixar) {
+            const fixou = rows(
+              await tx.execute(sql`update banco_conta set identidade = ${confere.fixar} where id = ${conta.id} and identidade = ${idDaConta} returning identidade`),
+            )[0];
+            idDaConta = (fixou?.identidade as string | undefined) ?? (rows(await tx.execute(sql`select identidade from banco_conta where id = ${conta.id}`))[0]?.identidade as string);
+          }
+          if (!contaConfere(idDaConta, idDoArquivo).confere) {
             throw new ConflictException(`Esse arquivo é de outra conta do mesmo banco, que também termina em ${extrato.finalDaConta}. Nada foi gravado.`);
           }
 
@@ -364,14 +382,27 @@ export class BancoRepassesService {
 
   // ── a lista ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
+  /**
+   * A lista do Banco e repasses lê o período, as contagens, os totais, as linhas e as contas NUM ESTADO SÓ do banco (FIN-R4-08,
+   * auditoria do Financeiro, rodada 4): uma transação de leitura REPEATABLE READ — todas as leituras veem o mesmo instantâneo.
+   * Antes eram leituras soltas: a importação confirmada entre o resumo e as linhas mostrava "1 lançamento, R$ 10" ao lado de
+   * linhas que somavam R$ 30.
+   */
   async listar(tenantId: string, atual: string | null, f: Filtros) {
+    return this.db.transaction((tx: any) => this.listarNoInstante(tx, tenantId, atual, f), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+  }
+
+  private async listarNoInstante(ex: any, tenantId: string, atual: string | null, f: Filtros) {
     let de = f.de ? (dataValida(f.de) ? f.de : this.recusar('de')) : null;
     let ate = f.ate ? (dataValida(f.ate) ? f.ate : this.recusar('ate')) : null;
     if (de && ate && de > ate) throw new BadRequestException('A data inicial vem depois da final.');
     // `periodo=ultimo`: o mês do último extrato, que é o que a tela abre mostrando.
     if (f.periodo === 'ultimo' && !de && !ate) {
       const m = rows(
-        await this.db.execute(sql`
+        await ex.execute(sql`
           select coalesce(
                    (select max(i.periodo_ate) from banco_importacao i where i.tenant_id = ${tenantId} ${atual ? sql`and i.unidade_id = ${atual}` : sql``}),
                    (select max(l.data) from banco_lancamento l where l.tenant_id = ${tenantId} ${atual ? sql`and l.unidade_id = ${atual}` : sql``})
@@ -405,7 +436,7 @@ export class BancoRepassesService {
     const noBanco = sql`l.situacao <> 'esperado'`;
     const naSituacao = situacao ? sql`l.situacao = ${situacao}` : sql`true`;
     const [resumo, linhas, geral, contas, fontes] = await Promise.all([
-      this.db.execute(sql`
+      ex.execute(sql`
         select count(*)::int as base,
                count(*) filter (where ${naSituacao})::int as filtrados,
                count(*) filter (where l.situacao = 'casado')::int as casado,
@@ -418,14 +449,14 @@ export class BancoRepassesService {
                coalesce(sum(l.valor_centavos) filter (where ${naSituacao} and l.situacao = 'esperado'), 0)::bigint as valor_esperado
           from banco_lancamento l
          where ${base}`),
-      this.db.execute(sql`
+      ex.execute(sql`
         select l.id, l.data::text as data, l.valor_centavos, l.descricao, l.fonte, l.situacao, l.tipo
           from banco_lancamento l
          where ${comSituacao}
          order by l.data desc, l.criado_em desc, l.id
          limit ${limite} offset ${deslocamento}`),
-      this.db.execute(sql`select count(*)::int as n from banco_lancamento l where ${escopo}`),
-      this.db.execute(sql`
+      ex.execute(sql`select count(*)::int as n from banco_lancamento l where ${escopo}`),
+      ex.execute(sql`
         select c.banco, c.final, c.unidade_id,
                coalesce((select max(i.periodo_ate) from banco_importacao i where i.conta_id = c.id),
                         (select max(x.data) from banco_lancamento x where x.conta_id = c.id))::text as lido_ate,
@@ -433,7 +464,7 @@ export class BancoRepassesService {
           from banco_conta c
          where c.tenant_id = ${tenantId} ${atual ? sql`and c.unidade_id = ${atual}` : sql``}
          order by c.criado_em`),
-      this.db.execute(sql`select distinct l.fonte from banco_lancamento l where ${escopo}`),
+      ex.execute(sql`select distinct l.fonte from banco_lancamento l where ${escopo}`),
     ]);
 
     const s = rows(resumo)[0] ?? {};

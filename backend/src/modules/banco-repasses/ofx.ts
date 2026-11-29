@@ -62,6 +62,11 @@ export interface ExtratoOfx {
    * o número INTEIRO da conta. Duas contas do mesmo banco com o mesmo final são diferentes por ela. É uma função: o número
    * continua sem sair do leitor (nem no JSON do extrato).
    */
+  /**
+   * Com a AGÊNCIA declarada (FIN-R3-09, rodada 4), a identidade é `base:agência` — a base é a de sempre (banco + número) e a
+   * agência entra como um 2º resumo. Sem `<BRANCHID>`, só a base. A conferência (`contaConfere`) compara a base e, quando os
+   * DOIS lados declaram a agência, ela também.
+   */
   identidade: (sal: string) => string;
   periodoDe: string | null;
   periodoAte: string | null;
@@ -147,6 +152,34 @@ export function diaDe(bruto: string): string | null {
   const noMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
   if (dia > noMes) return null;
   return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+}
+
+/**
+ * O INSTANTE (ms desde 1970, UTC) de um campo de data-hora do OFX: `AAAAMMDD[HHMMSS[.xxx]][[±H[.MM]][:NOME]]` (FIN-R4-07). O
+ * deslocamento entre colchetes é o do próprio arquivo (`[-3:BRT]`); sem ele, a norma do OFX manda ler em GMT. Só para COMPARAR
+ * instantes — o dia que vai à tela continua o de `diaDe`. Ilegível = `null`.
+ */
+export function instanteDoOfx(bruto: string): number | null {
+  const t = (bruto ?? '').trim();
+  const dia = diaDe(t);
+  if (!dia) return null;
+  const hora = t.slice(8, 14);
+  const h = soDigitos(hora) && hora.length === 6 ? hora : soDigitos(hora.slice(0, 4)) && hora.length >= 4 ? `${hora.slice(0, 4)}00` : '000000';
+  const [hh, mm, ss] = [Number(h.slice(0, 2)), Number(h.slice(2, 4)), Number(h.slice(4, 6))];
+  if (hh > 23 || mm > 59 || ss > 60) return null;
+  let deslocamentoMin = 0;
+  const abre = t.indexOf('[');
+  if (abre >= 0) {
+    const fecha = t.indexOf(']', abre);
+    const dentro = t.slice(abre + 1, fecha > abre ? fecha : undefined).split(':')[0].trim();
+    if (dentro) {
+      const n = Number(dentro);
+      if (!Number.isFinite(n) || Math.abs(n) > 14) return null;
+      deslocamentoMin = Math.round(n * 60);
+    }
+  }
+  const [a, m, d] = dia.split('-').map(Number);
+  return Date.UTC(a, m - 1, d, hh, mm, ss) - deslocamentoMin * 60_000;
 }
 
 // ── os bytes em texto ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -255,11 +288,31 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
   let temCartao = false;
   let temConta = false;
   // O arquivo pode trazer mais de uma resposta da mesma conta (dois meses): o período vai do início mais antigo ao fim mais recente
-  // e o saldo é o da data mais recente (FIN-R3-14 — antes valia o da 1ª resposta, e "Último extrato" abria o mês anterior).
+  // e o saldo é o do INSTANTE mais recente (FIN-R3-14 — antes valia o da 1ª resposta, e "Último extrato" abria o mês anterior).
+  // O período de CADA resposta se completa pelas datas dos lançamentos DELA antes de juntar o arquivo (FIN-R3-14, rodada 4: a
+  // resposta de dezembro sem DTSTART/DTEND, junto da de novembro, ficava fora do período).
   let periodoDe: string | null = null;
   let periodoAte: string | null = null;
-  const saldos: { centavos: number | null; em: string | null }[] = [];
-  let saldoAtual: { centavos: number | null; em: string | null } | null = null;
+  type Resposta = { de: string | null; ate: string | null; dias: string[] };
+  let resposta: Resposta = { de: null, ate: null, dias: [] };
+  const fecharResposta = () => {
+    const r = resposta;
+    resposta = { de: null, ate: null, dias: [] };
+    const dias = [...r.dias].sort();
+    const de = r.de ?? dias[0] ?? null;
+    const ate = r.ate ?? dias[dias.length - 1] ?? null;
+    if (de && (periodoDe === null || de < periodoDe)) periodoDe = de;
+    if (ate && (periodoAte === null || ate > periodoAte)) periodoAte = ate;
+  };
+  // Cada saldo com o próprio instante (`DTASOF` com hora e fuso — FIN-R4-07, rodada 4: duas posições no mesmo dia, a das 18h
+  // primeiro no arquivo, e valia a das 08h).
+  type Saldo = { centavos: number | null; em: string | null; instante: number | null };
+  const saldos: Saldo[] = [];
+  let saldoAtual: Saldo | null = null;
+  // As contas do arquivo com a agência declarada (FIN-R3-09, rodada 4: a mesma instituição e o mesmo número com agências
+  // diferentes eram uma conta só). Sem agência num dos lados, vale o banco + número.
+  const contasDoArquivo: { banco: string; agencia: string; digitos: string }[] = [];
+  let agencia = '';
   const linhas: LinhaOfx[] = [];
   let recusadas = 0;
   let atual: Campos | null = null;
@@ -275,9 +328,13 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     const id = (contaAtual.ACCTID ?? '').trim();
     if (id) {
       const bancoDaConta = (contaAtual.BANKID ?? '').trim().replace(/^0+(?=\d)/, '');
-      contas.add(`${bancoDaConta}|${[...id].filter(ehDigito).join('') || id}`);
+      const digitos = [...id].filter(ehDigito).join('') || id;
+      const agenciaDaConta = [...(contaAtual.BRANCHID ?? '')].filter(ehDigito).join('').replace(/^0+(?=\d)/, '');
+      contas.add(`${bancoDaConta}|${digitos}`);
+      contasDoArquivo.push({ banco: bancoDaConta, agencia: agenciaDaConta, digitos });
       contaBruta = id;
       banco = bancoDaConta;
+      if (agenciaDaConta) agencia = agenciaDaConta;
     }
     contaAtual = null;
   };
@@ -301,6 +358,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
       return;
     }
     if (linhas.length >= LIMITE_DE_LINHAS) throw new ArquivoRecusado('muitas_linhas');
+    resposta.dias.push(data);
     linhas.push({
       tipo: (campos.TRNTYPE ?? '').trim().toUpperCase().slice(0, 16),
       data,
@@ -345,6 +403,10 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
 
     if (fecha) {
       if (nome === 'STMTTRN') fecharLinha();
+      else if (nome === 'STMTRS') {
+        fecharLinha(); // o SGML que não fechou a última linha da resposta
+        fecharResposta();
+      }
       else if (nome === 'BANKACCTFROM' || nome === 'CCACCTFROM') fecharConta();
       else if (nome === 'LEDGERBAL') fecharSaldo();
       const p = pilhaDeBlocos.lastIndexOf(nome);
@@ -372,7 +434,11 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     }
     if (nome === 'LEDGERBAL') {
       fecharSaldo(); // o SGML que não fechou o saldo anterior
-      saldoAtual = { centavos: null, em: null };
+      saldoAtual = { centavos: null, em: null, instante: null };
+    }
+    if (nome === 'STMTRS') {
+      fecharLinha();
+      fecharResposta(); // a resposta anterior que o SGML não fechou
     }
     if (nome === 'LEDGERBAL' || nome === 'BANKTRANLIST' || nome === 'AVAILBAL' || nome === 'STMTRS' || nome === 'OFX') {
       pilhaDeBlocos.push(nome);
@@ -401,43 +467,54 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
       if (limpo.trim() && limpo.trim().toUpperCase() !== MOEDA_DO_EXTRATO) moedaDiferente = true;
     } else if (saldoAtual && pilhaDeBlocos.includes('LEDGERBAL')) {
       if (nome === 'BALAMT' && saldoAtual.centavos === null) saldoAtual.centavos = centavosDe(limpo);
-      if (nome === 'DTASOF' && saldoAtual.em === null) saldoAtual.em = diaDe(limpo);
+      if (nome === 'DTASOF' && saldoAtual.em === null) {
+        saldoAtual.em = diaDe(limpo);
+        saldoAtual.instante = instanteDoOfx(limpo);
+      }
     } else if (pilhaDeBlocos.includes('BANKTRANLIST')) {
       const dia = nome === 'DTSTART' || nome === 'DTEND' ? diaDe(limpo) : null;
-      if (dia && nome === 'DTSTART' && (periodoDe === null || dia < periodoDe)) periodoDe = dia;
-      if (dia && nome === 'DTEND' && (periodoAte === null || dia > periodoAte)) periodoAte = dia;
+      if (dia && nome === 'DTSTART' && resposta.de === null) resposta.de = dia;
+      if (dia && nome === 'DTEND' && resposta.ate === null) resposta.ate = dia;
     }
   }
   fecharLinha();
   fecharConta();
   fecharSaldo();
+  fecharResposta();
 
   if (temCartao && !temConta) throw new ArquivoRecusado('cartao');
   if (contas.size > 1) throw new ArquivoRecusado('varias_contas');
+  // A mesma instituição e o mesmo número, mas agências DECLARADAS diferentes: são duas contas (FIN-R3-09, rodada 4).
+  const agencias = new Set(contasDoArquivo.map((c) => c.agencia).filter(Boolean));
+  if (agencias.size > 1) throw new ArquivoRecusado('varias_contas');
   if (moedaDiferente || linhaEmOutraMoeda) throw new ArquivoRecusado('moeda');
   if (temRetificacao) throw new ArquivoRecusado('retificacao');
-  // O saldo da data mais recente; sem data, vale o último do arquivo (o de uma resposta só segue o de sempre).
+  // O saldo do INSTANTE mais recente (data, hora e fuso do DTASOF); empate ou sem instante: vale o último do arquivo.
   let saldoCentavos: number | null = null;
   let saldoEm: string | null = null;
+  let saldoInstante = -Infinity;
   for (const s of saldos) {
     if (s.centavos === null) continue;
-    if (saldoCentavos === null || (s.em ?? '') >= (saldoEm ?? '')) {
+    const instante = s.instante ?? -Infinity;
+    if (saldoCentavos === null || instante >= saldoInstante) {
       saldoCentavos = s.centavos;
       saldoEm = s.em;
+      saldoInstante = instante;
     }
   }
   const digitosDaConta = [...contaBruta].filter(ehDigito).join('');
   if (!digitosDaConta) throw new ArquivoRecusado('sem_conta');
   if (linhas.length === 0 && recusadas === 0 && saldoCentavos === null) throw new ArquivoRecusado('nao_ofx');
 
-  // Banco que não informa o período: vale o primeiro e o último dia com lançamento.
-  const dias = linhas.map((l) => l.data).sort();
+  // Banco que não informa o período: vale o primeiro e o último dia com lançamento (resolvido por resposta, acima).
+  const resumo = (sal: string, texto: string) => createHmac('sha256', sal).update(texto).digest('hex');
   return {
     banco,
     finalDaConta: digitosDaConta.slice(-4),
-    identidade: (sal: string) => createHmac('sha256', sal).update(`conta|${banco}|${digitosDaConta}`).digest('hex'),
-    periodoDe: periodoDe ?? dias[0] ?? null,
-    periodoAte: periodoAte ?? dias[dias.length - 1] ?? null,
+    identidade: (sal: string) =>
+      agencia ? `${resumo(sal, `conta|${banco}|${digitosDaConta}`)}:${resumo(sal, `agencia|${banco}|${agencia}`)}` : resumo(sal, `conta|${banco}|${digitosDaConta}`),
+    periodoDe,
+    periodoAte,
     saldoCentavos,
     saldoEm,
     linhas,
