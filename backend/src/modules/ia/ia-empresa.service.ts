@@ -80,6 +80,11 @@ export interface PedidoDeIa {
    * por tentativa, e o cliente tem `maxRetries: 1` — sem o sinal abaixo, "15 s" chegava a ~30 s.
    */
   prazoMs?: number;
+  /**
+   * O atendente virtual (A1 do `docs/plano-atendente-no-regem.md`): com o esforço, a chamada vai com o raciocínio adaptativo e
+   * `output_config.effort` (o que o nó do Claude no n8n mandava: adaptativo + baixo). Sem ele, a chamada fica como sempre foi.
+   */
+  esforco?: 'low' | 'medium' | 'high';
 }
 
 /** As opções do pedido ao SDK: o prazo de cada tentativa E o sinal que encerra tudo (tentativas e espera) no prazo. */
@@ -233,6 +238,7 @@ export class IaEmpresaService {
         max_tokens: p.maxTokens,
         ...(p.system?.length ? { system: p.system } : {}),
         ...(p.tools?.length ? { tools: p.tools } : {}),
+        ...(p.esforco ? { thinking: { type: 'adaptive' }, output_config: { effort: p.esforco } } : {}),
         messages: p.messages,
       },
       opcoesComPrazoTotal(p.prazoMs ?? PRAZO_PADRAO_MS),

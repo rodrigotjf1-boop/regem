@@ -1,0 +1,450 @@
+import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
+import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// O ATENDENTE VIRTUAL DENTRO DO REGEM (A1 do `docs/plano-atendente-no-regem.md`, pedido do dono de 29/11/2026: "vamos fazer
+// a troca e embutir no Regem"). As regras sem banco: quem atende no Regem, a conversa que vai à IA e o que sai dela.
+// Cada função daqui é a TRADUÇÃO de um nó do fluxo 2.9.2 do n8n (o que estava no ar em 29/11) — os testes comparam com
+// ele. Mudar o jeito do atendente continua sendo `robo-instrucoes.ts`; aqui é só o motor.
+
+/** O recurso no medidor de IA da empresa ("IA e uso"): o gasto do atendente aparece separado do Mister. */
+export const RECURSO_DO_ATENDENTE = 'atendente';
+
+/**
+ * A versão do fluxo que as instruções atendem (`fluxoComFerramentas26`): o motor tem as ferramentas do fluxo 2.9.2 do n8n
+ * (taxa por endereço e promoções), então pede o MESMO texto que o n8n pede hoje (`versaoDoFluxo=2.9`).
+ */
+export const VERSAO_DO_FLUXO = '2.9';
+
+/** O modelo e o esforço do 2.9.2 (Claude Haiku 5.5, raciocínio adaptativo, esforço baixo). */
+export const MODELO_PADRAO = 'claude-haiku-5-5';
+export type Esforco = 'low' | 'medium' | 'high';
+
+export const TETOS = {
+  /** Voltas ao modelo numa resposta (o `maxIterations` do agente do n8n). */
+  voltas: 10,
+  /** Ferramentas numa resposta; o que passa disso volta ao modelo como "limite" e ele responde com o que tem. */
+  ferramentas: 16,
+  /** Consultas que rodam juntas quando o modelo pede várias na mesma volta (só as que não mudam nada). */
+  consultasJuntas: 3,
+  /** O prazo TOTAL da resposta (a "resposta em andamento" do Regem espera 90 s antes de soltar o que segurou). */
+  prazoMs: 75_000,
+  /** O prazo de uma chamada ao modelo (dentro do que sobrou do total). */
+  prazoDaChamadaMs: 30_000,
+  /** Menos que isto não chama o modelo: a resposta não chegaria. */
+  prazoMinimoDaChamadaMs: 4_000,
+  /** O teto de saída de cada chamada (o do nó do Claude no 2.9.2). */
+  maxTokens: 8192,
+  /** A memória: as últimas N vezes da conversa (o n8n guardava 20 mensagens = 10 vezes) nas últimas H horas (TTL do Redis). */
+  memoriaVezes: 10,
+  memoriaHoras: 6,
+  /** O texto das conversas sai do banco depois disto (LGPD); a linha some junto. */
+  retencaoDias: 30,
+  /** Respostas sendo preparadas ao mesmo tempo neste processo (as outras esperam a vez). */
+  simultaneas: 30,
+  /** A transcrição do áudio (o DMS Graph). */
+  prazoDoAudioMs: 25_000,
+} as const;
+
+/** O modelo: o do ajuste da distribuição (`ATENDENTE_MODELO`) se ele tem preço na tabela; senão o do 2.9.2. */
+export function modeloDoAtendente(env: NodeJS.ProcessEnv = process.env): string {
+  const pedido = String(env.ATENDENTE_MODELO ?? '').trim();
+  return pedido && PRECOS_POR_MILHAO[pedido] ? pedido : MODELO_PADRAO;
+}
+
+/** O esforço (`ATENDENTE_ESFORCO`): low (o do 2.9.2), medium ou high. Qualquer outro valor = low. */
+export function esforcoDoAtendente(env: NodeJS.ProcessEnv = process.env): Esforco {
+  const v = String(env.ATENDENTE_ESFORCO ?? '').trim().toLowerCase();
+  return v === 'medium' || v === 'high' ? v : 'low';
+}
+
+/** Quantas respostas ao mesmo tempo (`ATENDENTE_SIMULTANEOS`, 1 a 200). */
+export function simultaneasDoAtendente(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.ATENDENTE_SIMULTANEOS);
+  return Number.isInteger(n) && n >= 1 && n <= 200 ? n : TETOS.simultaneas;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Quem o atendente do Regem atende (`ATENDENTE_NO_REGEM`, AT-1): vazia = ninguém (fica tudo no n8n, como hoje); `1` ou
+ * `todas` = todas as empresas; uma lista de uuids (vírgula, espaço ou ponto e vírgula) = só elas. Valor que não é uuid
+ * é ignorado — nunca liga "todas" por engano.
+ */
+export function empresasDoAtendente(env: NodeJS.ProcessEnv = process.env): 'todas' | Set<string> {
+  const bruto = String(env.ATENDENTE_NO_REGEM ?? '').trim();
+  if (bruto === '1' || bruto.toLowerCase() === 'todas') return 'todas';
+  return new Set(
+    bruto
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => UUID.test(s)),
+  );
+}
+
+/**
+ * Esta mensagem é atendida pelo motor do Regem? Só o WhatsApp de TELEFONE (API oficial e Evolution, AT-2) de uma empresa
+ * ligada. O Direct, o Messenger, o chat do iFood e da 99, os comentários e o "Testar atendente" seguem no n8n (A6).
+ */
+export function atendeNoRegem(msg: any, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (msg?.provedor !== 'cloud' && msg?.provedor !== 'evolution') return false;
+  const tenantId = String(msg?.tenantId ?? '').toLowerCase();
+  if (!UUID.test(tenantId)) return false;
+  if (!/^\+?\d{8,15}$/.test(String(msg?.de ?? '').trim())) return false;
+  const instancia = msg?.instancia;
+  if (ehChaveDeTeste(instancia) || ehChaveDoChat(instancia) || ehChaveDoComentario(instancia) || ehChaveDoDirect(instancia) || ehChaveDoMessenger(instancia)) {
+    return false;
+  }
+  const ligadas = empresasDoAtendente(env);
+  return ligadas === 'todas' || ligadas.has(tenantId);
+}
+
+// ───────────────────────────── a pergunta ─────────────────────────────
+
+/** O nó "Pergunta (texto)": o texto do cliente, ou o aviso do que veio sem texto. */
+export function perguntaDoTexto(msg: any): string {
+  const texto = String(msg?.texto ?? '');
+  return texto || `[o cliente mandou ${String(msg?.tipo ?? 'mensagem')} sem texto]`;
+}
+
+export const AUDIO_SEM_ENTENDER = '[o cliente mandou um áudio que não deu para entender]';
+const TONS = ['animado', 'brincando', 'neutro', 'apressado', 'irritado', 'preocupado'] as const;
+
+/** O nó "Pergunta (áudio)": a transcrição (ou o aviso de que não deu para entender) e o tom de quem falou. */
+export function perguntaDoAudio(ouvido: { transcricao?: unknown; tom?: unknown; inaudivel?: unknown } | null): { pergunta: string; tom: string } {
+  const transcricao = String(ouvido?.transcricao ?? '').trim();
+  const tom = String(ouvido?.tom ?? '').trim().toLowerCase();
+  return {
+    pergunta: !ouvido || ouvido.inaudivel === true || !transcricao ? AUDIO_SEM_ENTENDER : transcricao,
+    tom: (TONS as readonly string[]).includes(tom) ? tom : 'neutro',
+  };
+}
+
+// ───────────────────────────── o contexto do cliente ─────────────────────────────
+
+/**
+ * O nó "Resumo do cliente" (fluxo 2.3): lido do Regem pela MESMA consulta do ver_pedido (só leitura), no começo de cada
+ * mensagem — o atendente cumprimenta pelo nome, oferece o de sempre e responde "cadê meu pedido" sem uma volta a mais.
+ */
+export function resumoDoCliente(c: any): string {
+  if (!c || typeof c !== 'object') return '';
+  const linhas: string[] = [];
+  const nome = String(c.cliente?.nome || '').trim().split(/\s+/)[0] || '';
+  if (c.cliente && c.cliente.conhecido) linhas.push(`- Cliente conhecido${nome ? `: ${nome}` : ''}.`);
+  else if (c.cliente) linhas.push('- Cliente novo (ainda sem cadastro na loja).');
+  if (c.pedidoFeito && c.pedidoFeito.numero) {
+    linhas.push(`- Pedido em andamento: nº ${c.pedidoFeito.numero} — ${c.pedidoFeito.situacao || 'veja a situação em pedidos_do_cliente'}.`);
+  }
+  if (c.emCurso) linhas.push('- Há um pedido sendo montado nesta conversa: continue por ver_pedido, sem mandar o link.');
+  const ult = c.ultimoPedido;
+  if (ult && Array.isArray(ult.itens) && ult.itens.length) {
+    linhas.push(`- Último pedido${ult.quando ? ` (${ult.quando})` : ''}: ${ult.itens.slice(0, 6).join(', ')}.`);
+  }
+  return linhas.length
+    ? [
+        'CONTEXTO DESTE CLIENTE (do sistema, lido agora; use para personalizar a conversa — preço, taxa e situação continuam vindo das ferramentas):',
+        ...linhas,
+      ].join('\n')
+    : '';
+}
+
+/** "sábado, 29/11/2026 às 03:40" no horário de Brasília (o `toFormat("cccc, dd/LL/yyyy 'às' HH:mm")` do n8n). */
+export function agoraEmBrasilia(agora: Date = new Date()): string {
+  const partes = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(agora);
+  const p = (t: string) => partes.find((x) => x.type === t)?.value ?? '';
+  return `${p('weekday')}, ${p('day')}/${p('month')}/${p('year')} às ${p('hour')}:${p('minute')}`;
+}
+
+/**
+ * O fim da "mensagem do sistema" do agente do n8n: quem é o cliente, como ele falou, a hora e o resumo. Fica DEPOIS da
+ * marca de cache (muda a cada minuto e a cada cliente) — as instruções, que vêm antes, são as mesmas para todos.
+ */
+export function sistemaDaConversa(d: { nome?: unknown; veioDeAudio: boolean; agora?: Date; resumo?: string }): string {
+  return [
+    `O cliente se chama ${String(d.nome ?? '').trim() || '(sem nome)'}.`,
+    d.veioDeAudio ? 'Nesta mensagem o cliente falou por ÁUDIO: escreva como quem fala.' : 'Nesta mensagem o cliente escreveu.',
+    `Agora: ${agoraEmBrasilia(d.agora)} (horário de Brasília). Use só para cumprimentar certo (bom dia, boa tarde, boa noite) e entender "hoje", "amanhã" e "mais tarde"; se a loja está aberta continua sendo o consultar_loja.`,
+    d.resumo ?? '',
+  ].join('\n');
+}
+
+/** O texto das instruções quando a leitura falha (o mesmo "senão" do nó do agente no n8n). */
+export const INSTRUCOES_DE_RESERVA =
+  'Você atende os clientes da loja no WhatsApp. Responda curto, simpático e objetivo. Use as ferramentas e nunca invente preço, horário ou taxa. Quem quer pedir, mande o link do cardápio. Se não souber resolver, chame o atendente.';
+
+// ───────────────────────────── a memória ─────────────────────────────
+
+/** Uma vez da conversa guardada (`atendente_turno`). */
+export interface VezDaConversa {
+  pergunta: string;
+  resposta: string;
+  /** Os nomes das ferramentas usadas naquela vez, na ordem (sem o que elas trouxeram). */
+  consultas: string[];
+  /** HH:MM em Brasília. */
+  hora: string;
+}
+
+/** As ferramentas que só leem (as outras mudam o pedido ou chamam a equipe). Vale para rodar junto e para a memória. */
+export const SO_LEEM = new Set(['consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'ver_pedido', 'promocoes_da_loja', 'link_personalizado']);
+
+/**
+ * A pergunta antiga como volta ao modelo: com a hora e o que foi consultado e feito naquela vez (ERR-663 — sem isso o
+ * modelo via respostas "sem consulta" no histórico e passava a responder sem consultar). A nota vai na fala do CLIENTE,
+ * entre colchetes, nunca na resposta (o modelo imitaria a nota ao escrever).
+ */
+export function perguntaDaMemoria(v: VezDaConversa): string {
+  const consultas = [...new Set(v.consultas.filter((n) => SO_LEEM.has(n)))];
+  const acoes = [...new Set(v.consultas.filter((n) => !SO_LEEM.has(n)))];
+  const como = consultas.length ? `consultas feitas naquela hora: ${consultas.join(', ')}` : 'sem consulta';
+  const feitas = acoes.length ? ` · ações feitas naquela hora: ${acoes.join(', ')}` : '';
+  return `[mensagem das ${v.hora} · ${como}${feitas}]\n${v.pergunta}`;
+}
+
+/** A memória em mensagens, da mais velha para a mais nova, sempre em pares (cliente, atendente). */
+export function mensagensDaMemoria(vezes: VezDaConversa[]): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const fora: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const v of vezes) {
+    if (!String(v.pergunta ?? '').trim() || !String(v.resposta ?? '').trim()) continue;
+    fora.push({ role: 'user', content: perguntaDaMemoria(v) }, { role: 'assistant', content: v.resposta });
+  }
+  return fora;
+}
+
+/**
+ * A chave da memória: a empresa, o telefone e — quando o contexto traz — a memória do pedido (`chaveDaMemoria`, o pedido
+ * novo começa a conversa limpa). A mesma composição do `sessionKey` do n8n.
+ */
+export function chaveDaMemoria(msg: any, contexto: any): string {
+  const extra = String(contexto?.chaveDaMemoria ?? '').trim();
+  return `${String(msg?.tenantId ?? '')}:${String(msg?.de ?? '')}${extra ? `:${extra}` : ''}`;
+}
+
+// ───────────────────────────── a conferência (trava do 2.9.2) ─────────────────────────────
+
+export type MotivoDeTentarDeNovo = 'vazia' | 'sem_ferramenta' | 'opcoes_sem_ferramenta';
+
+/**
+ * O nó "Confere a resposta" (2.9.2). Tenta de novo, UMA vez, quando a resposta veio VAZIA, quando há pedido sendo montado
+ * e a resposta não usou ferramenta (ERR-663), ou quando oferece OPÇÕES sem ter consultado nada. A segunda tentativa nunca
+ * tenta de novo.
+ */
+export function conferirResposta(r: { texto: string; usouFerramenta: boolean; emCurso: boolean; tentativa: number }): {
+  vazia: boolean;
+  tentarDeNovo: boolean;
+  motivo: MotivoDeTentarDeNovo | null;
+} {
+  const texto = String(r.texto ?? '').trim();
+  const vazia = !texto;
+  const ofereceOpcoes = /(^|\n)[ \t]*OPCOES[ \t]*:/i.test(texto);
+  let motivo: MotivoDeTentarDeNovo | null = null;
+  if (vazia) motivo = 'vazia';
+  else if (!r.usouFerramenta && r.emCurso) motivo = 'sem_ferramenta';
+  else if (!r.usouFerramenta && ofereceOpcoes) motivo = 'opcoes_sem_ferramenta';
+  return { vazia, tentarDeNovo: !!motivo && r.tentativa < 1, motivo };
+}
+
+const NUNCA_SEM_ACESSO = 'As ferramentas estão disponíveis agora: nunca diga que não tem acesso ao sistema.';
+
+/** O nó "Pergunta de novo" (2.9.2): o aviso que vai junto da MESMA pergunta na segunda tentativa. */
+export function avisoParaTentarDeNovo(motivo: MotivoDeTentarDeNovo | null, usouFerramenta: boolean): string {
+  if (motivo === 'sem_ferramenta') {
+    return (
+      '\n\n[aviso do sistema: há um pedido sendo montado nesta conversa e a sua resposta anterior não consultou o sistema — nada do que ela dizia foi gravado. Comece por ver_pedido, use a ferramenta de proximo.comoResponder com o que o cliente disse e responda pela pergunta e pelas opções do proximo que voltar. Formas de pagamento, horários, resumo e registro vêm SEMPRE do sistema, pelas ferramentas. ' +
+      NUNCA_SEM_ACESSO +
+      ']'
+    );
+  }
+  if (motivo === 'opcoes_sem_ferramenta') {
+    return (
+      '\n\n[aviso do sistema: a sua resposta anterior ofereceu opções ao cliente sem consultar o sistema — nada foi gravado e as opções podiam estar erradas. Consulte antes de responder: o pedido (ver_pedido, e mexer_no_pedido para pôr o que o cliente pediu ou marcar o horário), a loja aberta e os horários (consultar_loja), o cardápio (buscar_no_cardapio). Só ofereça opções que vieram do sistema. Nunca diga "anotado" sem ter gravado. ' +
+      NUNCA_SEM_ACESSO +
+      ']'
+    );
+  }
+  if (usouFerramenta) {
+    return '\n\n[aviso do sistema: a sua resposta anterior a esta mensagem falhou no meio, depois de usar as ferramentas. NÃO repita nenhuma ação (não ponha item de novo, não registre de novo): chame ver_pedido e responda ao cliente com o que ficou e o próximo passo.]';
+  }
+  return '';
+}
+
+// ───────────────────────────── a resposta (nó "Prepara a resposta", 2.5+) ─────────────────────────────
+
+export interface RespostaPreparada {
+  instancia?: string;
+  phoneNumberId?: string;
+  para: string;
+  texto: string;
+  opcoes: Array<{ titulo: string }>;
+  opcoesComo: string;
+  falar: boolean;
+  falado: string;
+  encurtada: boolean;
+  tomDaVoz: 'acolhedora' | 'animada' | 'calma' | 'direta';
+  tomDoCliente: string;
+  perguntaDoCliente: string;
+  textoJuntoDaVoz: string;
+  responderA?: string;
+  jid?: string;
+}
+
+const OPC = /^\s*OP[CÇ][OÕ]ES\s*:/i;
+const REA = /^\s*REA[CÇ](?:[AÃ]O|[OÕ]ES)\s*:/i;
+const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}]/gu;
+const TEMA_RUIM =
+  /\breclam\w*|\bcancel\w*|\batras(?:o|os|ou|aram|ando|a|am|ad[oa]s?)\b|\bdemor\w*|\berr(?:o|os|ou|aram|ad[oa]s?)\b|\bfalh(?:a|as|ou|aram)\b|\bproblemas?\b|\bestorn\w*|\bdevol(?:u|v)\w*|\bfalt(?:ou|aram|ando|a)\b|\bfrio\b|\bestragad\w*|\bdesculp\w*|\binsatisf\w*|\bpessim\w*|\bhorrivel\b/;
+const PEDIU_ESCRITO =
+  /n[aã]o (entendi|compreendi|consegui (ouvir|escutar|entender))|n[aã]o (d[aá]|consigo|tem como) (pra |para )?(ouvir|escutar)|(manda|mande|escreve|escreva|envia|envie)[^.?!]{0,25}(escrito|texto|mensagem)|por escrito|prefiro (texto|escrito|ler)|sem [aá]udio/i;
+const PEDIU_PESSOA = /atendente|humano|pessoa|algu[eé]m d[ae] (loja|equipe)|gerente|dono|reclama|absurdo|p[eé]ssimo|horr[ií]vel|vergonha|nunca mais/i;
+
+/** A mensagem do cliente a que esta resposta responde: com as seguidas juntadas, a última delas. */
+export function responderADe(msg: any): string | undefined {
+  const ids = Array.isArray(msg?.mensagemIds) ? msg.mensagemIds.filter(Boolean) : [];
+  return String((ids.length ? ids[ids.length - 1] : msg?.mensagemId) || '') || undefined;
+}
+
+/**
+ * O nó "Prepara a resposta" (2.5): separa as opções e a reação do texto; responde em ÁUDIO só quando o cliente mandou áudio
+ * (ou o porteiro da pausa pediu a fala); a fala frase a frase, sem link nem emoji, cortada em 600 letras no fim de uma
+ * frase; o estilo da voz escolhido pelo CÓDIGO (tom de quem falou + assunto), nunca pela IA.
+ */
+export function prepararResposta(e: {
+  bruto: string;
+  msg: any;
+  pergunta: string;
+  tomDoCliente: string;
+  responderEmAudio?: boolean;
+  opcoesComo?: string;
+}): RespostaPreparada {
+  const msg = e.msg ?? {};
+  const bruto = String(e.bruto ?? '').trim();
+  let opcoes: Array<{ titulo: string }> = [];
+  const corpo: string[] = [];
+  const reacoes: string[] = [];
+  for (const linha of bruto.split('\n')) {
+    if (OPC.test(linha)) {
+      const achadas = linha
+        .replace(OPC, '')
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 10)
+        .map((titulo) => ({ titulo }));
+      if (achadas.length) opcoes = achadas;
+    } else if (REA.test(linha)) reacoes.push(linha.trim());
+    else corpo.push(linha);
+  }
+  const semControle = corpo.join('\n').trim();
+  const pergunta = String(e.pergunta ?? '');
+  const tomDoCliente = String(e.tomDoCliente ?? '').toLowerCase();
+
+  const pediuEscrito = PEDIU_ESCRITO.test(pergunta);
+  const pediuPessoa = PEDIU_PESSOA.test(pergunta);
+  if (!pediuPessoa) opcoes = opcoes.filter((o) => !/atendente|humano|pessoa|algu[eé]m da/i.test(o.titulo));
+
+  const reacao = reacoes[0] || '';
+  const texto = semControle ? (reacao ? `${semControle}\n${reacao}` : semControle) : reacao || 'Posso ajudar em mais alguma coisa?';
+
+  const falar = e.responderEmAudio !== false && (msg.tipo === 'audio' || msg.responderFalado === true) && !!semControle;
+  const url = (semControle.match(/https?:\/\/\S+/) || [''])[0].replace(/[).,!?;:*_]+$/, '');
+
+  const frases: string[] = [];
+  for (const linha of semControle.split('\n')) {
+    let l = linha
+      .replace(/https?:\/\/\S+/g, 'o link que te mandei aqui')
+      .replace(EMOJI, '')
+      .replace(/[*_~•[\]{}<>|#]/g, '')
+      .replace(/^\s*(?:[-–—]|\d{1,2}[.)])\s+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!l) continue;
+    if (!/[.!?…:;,]$/.test(l)) l += '.';
+    frases.push(l);
+  }
+  let falado = frases.join(' ').replace(/\s+/g, ' ').trim();
+  let encurtada = false;
+  if (falado.length > 600) {
+    encurtada = true;
+    const corte = falado.slice(0, 600);
+    const fim = Math.max(corte.lastIndexOf('. '), corte.lastIndexOf('! '), corte.lastIndexOf('? '), corte.lastIndexOf('… '));
+    falado = fim > 0 ? corte.slice(0, fim + 1) : `${corte.replace(/\s+\S*$/, '').replace(/[,;:]$/, '')}.`;
+  }
+  if (falado && !/[.!?…]$/.test(falado)) falado = `${falado.replace(/[,;:]$/, '')}.`;
+
+  const normal = (s: string) =>
+    String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '');
+  const assunto = `${normal(semControle)}\n${normal(pergunta)}`;
+  let tomDaVoz: RespostaPreparada['tomDaVoz'] = 'acolhedora';
+  if (tomDoCliente === 'irritado' || tomDoCliente === 'preocupado' || TEMA_RUIM.test(assunto)) tomDaVoz = 'calma';
+  else if (tomDoCliente === 'animado' || tomDoCliente === 'brincando') tomDaVoz = 'animada';
+  else if (tomDoCliente === 'apressado') tomDaVoz = 'direta';
+
+  let textoJuntoDaVoz = '';
+  if (falar) {
+    if (pediuEscrito || encurtada) textoJuntoDaVoz = semControle;
+    else if (url) textoJuntoDaVoz = `Nosso cardápio 👇 ${url}`;
+    else if (opcoes.length) textoJuntoDaVoz = 'Escolha uma opção 👇';
+    if (reacao) textoJuntoDaVoz = textoJuntoDaVoz ? `${textoJuntoDaVoz}\n${reacao}` : reacao;
+  }
+  return {
+    instancia: msg.instancia || undefined,
+    phoneNumberId: msg.phoneNumberId || undefined,
+    para: String(msg.de ?? ''),
+    texto,
+    opcoes,
+    opcoesComo: e.opcoesComo || 'numerado',
+    falar,
+    falado,
+    encurtada,
+    tomDaVoz,
+    tomDoCliente,
+    perguntaDoCliente: pergunta,
+    textoJuntoDaVoz,
+    responderA: responderADe(msg),
+    jid: msg.jid || undefined,
+  };
+}
+
+/** O nó "Mensagem de falha" (2.3): o cliente não fica sem resposta quando a IA falha. */
+export function mensagemDeFalha(chamado: any, msg: any): { instancia?: string; phoneNumberId?: string; para: string; texto: string; responderA?: string; jid?: string } {
+  let texto: string;
+  if (chamado?.foraDoHorario && chamado?.paraOCliente) texto = String(chamado.paraOCliente);
+  else if (chamado?.ok === true || chamado?.id) texto = 'Desculpa, tive um problema aqui para te responder agora 🙏 Já chamei alguém da equipe, que continua com você por aqui.';
+  else texto = 'Desculpa, tive um problema aqui para te responder agora 🙏 Pode mandar sua mensagem de novo, por favor?';
+  return {
+    instancia: msg?.instancia || undefined,
+    phoneNumberId: msg?.phoneNumberId || undefined,
+    para: String(msg?.de ?? ''),
+    texto,
+    responderA: responderADe(msg),
+    jid: msg?.jid || undefined,
+  };
+}
+
+/** O corpo do chamado do caminho de falha (o nó "Falha: chama a equipe"). */
+export function chamadoDaFalha(msg: any): Record<string, unknown> {
+  return {
+    tipo: 'outro',
+    mensagem: `Motivo: o atendente virtual teve uma falha e não conseguiu responder\nQuer: ${String(msg?.texto || '(mensagem sem texto)').slice(0, 300)}\nJá fiz: nada, o atendente não respondeu`,
+    urgente: false,
+    telefone: msg?.de,
+    cliente: msg?.nome || '',
+  };
+}
+
+/** HH:MM em Brasília (a hora que a memória mostra ao modelo). */
+export function horaEmBrasilia(d: Date): string {
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+}

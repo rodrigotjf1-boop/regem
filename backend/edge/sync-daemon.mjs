@@ -2868,6 +2868,9 @@ const SO_NUVEM = new Set([
   'mister_mensagem',
   // As perguntas ao Mister (mig 418, @cloud-only): a fila e a trilha do agente de IA. Quem responde é a nuvem.
   'mister_pergunta',
+  // O atendente virtual no Regem (mig 519, @cloud-only): a memória da conversa e a trilha de cada resposta. Quem responde
+  // ao cliente é a nuvem — a loja não tem esta tabela.
+  'atendente_turno',
   // Os avisos do Mister (mig 419, @cloud-only): para onde vai cada tipo e os episódios com a trilha. Quem avisa é a nuvem.
   'mister_aviso_regra',
   'mister_aviso',
