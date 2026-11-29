@@ -29,8 +29,8 @@ const RECUSA = { message: 'Token de sync inválido.', error: 'Unauthorized', sta
 
 type Pedido = { url: string; lotes: any[] | null };
 
-/** Nuvem falsa: `responder(n)` decide o status da n-ésima requisição (1, 2, ...). */
-async function nuvemFalsa(responder: (n: number) => { status: number; corpo: any }) {
+/** Nuvem falsa: `responder(n)` decide o status da n-ésima requisição (1, 2, ...); `cabecalhos` troca, p.ex., o `Date`. */
+async function nuvemFalsa(responder: (n: number) => { status: number; corpo: any; cabecalhos?: Record<string, string> }) {
   const pedidos: Pedido[] = [];
   const srv: Server = createServer((req, res) => {
     let b = '';
@@ -44,7 +44,7 @@ async function nuvemFalsa(responder: (n: number) => { status: number; corpo: any
       }
       pedidos.push({ url: req.url ?? '', lotes });
       const r = responder(pedidos.length);
-      res.writeHead(r.status, { 'content-type': 'application/json; charset=utf-8' });
+      res.writeHead(r.status, { 'content-type': 'application/json; charset=utf-8', ...(r.cabecalhos ?? {}) });
       res.end(JSON.stringify(r.corpo));
     });
   });
@@ -167,7 +167,12 @@ descrever('--descarregar com a credencial recusada (ERR-123)', () => {
   it('relógio fora: o envio suspenso NÃO sai 0 ("tudo enviado") — sai 1 sem requisição nenhuma', async () => {
     await q(`insert into sync_state (chave, valor) values ('relogio_desvio_s', '7200')
              on conflict (chave) do update set valor = excluded.valor`);
-    const nuvem = await nuvemFalsa(() => ({ status: 201, corpo: {} }));
+    // EDGE-R2-11: a descarga mede o relógio de novo antes de travar — aqui a nuvem confirma: este PC está 2 h adiantado.
+    const nuvem = await nuvemFalsa(() => ({
+      status: 201,
+      corpo: {},
+      cabecalhos: { date: new Date(Date.now() - 7200_000).toUTCString() },
+    }));
     try {
       const r = await descarregar(nuvem.url);
       expect(r.codigo).toBe(1);
@@ -1218,4 +1223,313 @@ descrever('a reinstalação não apaga o banco com linha fora da nuvem (EDGE-R1-
       nuvem.srv.close();
     }
   });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// RODADA 2 DA AUDITORIA DO EDGE (29/11/2026) — a descarga que o instalador faz antes de APAGAR o banco da loja (0 = pode
+// apagar). EDGE-R1-02 (reteste): a falha AO GRAVAR a recusa era engolida e o cursor andava — o processo seguinte saía 0.
+// EDGE-R2-01: a tabela que espera a reconciliação de colunas não sobe nada, e a linha local dela ficava depois do cursor —
+// saía 0. EDGE-R2-03: o reenvio dos que esperavam o pai ia num corpo só (até 1.000 linhas; mil pedidos passam dos 10 MiB da
+// API). EDGE-R2-11: o desvio de relógio guardado (o do último ciclo) travava a descarga com o relógio já corrigido.
+// EDGE-R2-12: mil recusadas de uma tabela em espera escondiam a recusada de outra tabela. Mesmo arquivo: mexe no `sync_state`.
+descrever('a descarga não libera apagar o banco com linha fora da nuvem — rodada 2 (EDGE-R1-02, EDGE-R2-01, 03, 11, 12)', () => {
+  const pool = new Pool({ connectionString: URL_PG });
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const FUTURO = '2999-01-01T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff';
+  let estadoAntes: { chave: string; valor: string }[] = [];
+  let tabelaExistia = false;
+  let empresa: string | null = null;
+  let linhaId = '';
+  const idsDoTeste: string[] = [];
+
+  beforeAll(async () => {
+    tabelaExistia = !!(await q(`select to_regclass('public.sync_state') t`))[0].t;
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    estadoAntes = await q(`select chave, valor from sync_state`);
+    empresa = (await q(`insert into empresa (nome) values ('Teste descarga rodada 2') returning id`))[0].id;
+  });
+
+  // Cada caso: uma categoria NOVA logo depois do cursor, as outras tabelas com o cursor no fim (nada delas sobe), sem fila de
+  // reconciliação e sem desvio de relógio guardado.
+  beforeEach(async () => {
+    await q(`delete from sync_state where chave like 'push\\_%' or chave in ('sync_falhando_desde', 'relogio_desvio_s', 'reconciliacao')`);
+    const tabelas = (await q(`select distinct table_name from information_schema.columns
+                               where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, FUTURO]);
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+    const [linha] = await q(
+      `insert into categoria_produto (tenant_id, nome, updated_at) values ($1, 'Sobremesas', now()) returning id, updated_at::text as ts`,
+      [empresa],
+    );
+    linhaId = linha.id;
+    idsDoTeste.push(linha.id);
+    const cursor = `${new Date(new Date(linha.ts).getTime() - 1000).toISOString()}|00000000-0000-0000-0000-000000000000`;
+    await q(`update sync_state set valor = $1 where chave = 'push_categoria_produto'`, [cursor]);
+  });
+
+  afterEach(async () => {
+    await q(`delete from sync_fila where registro_id = any($1::uuid[]) or conteudo->>'teste' = 'edge-r2'`, [idsDoTeste]);
+  });
+
+  afterAll(async () => {
+    try {
+      await q(`drop trigger if exists zz_teste_falha_recusa on sync_fila`);
+      await q(`drop function if exists zz_teste_falha_recusa()`);
+      await q(`drop sequence if exists zz_teste_falha_recusa_seq`);
+      if (empresa) {
+        await q(`delete from categoria_produto where tenant_id = $1`, [empresa]);
+        await q(`delete from fornecedor where tenant_id = $1`, [empresa]);
+        await q(`delete from empresa where id = $1`, [empresa]);
+      }
+      if (tabelaExistia) {
+        await q(`delete from sync_state`);
+        for (const l of estadoAntes) await q(`insert into sync_state (chave, valor) values ($1, $2)`, [l.chave, l.valor]);
+      } else {
+        await q(`drop table if exists sync_state`);
+      }
+    } finally {
+      await pool.end();
+    }
+  });
+
+  const estado = async (chave: string) =>
+    ((await q(`select valor from sync_state where chave = $1`, [chave]))[0]?.valor as string | undefined) ?? null;
+  const comALinha = (lotes: any[]) => lotes.some((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => x.id === linhaId));
+  const fila = (tipo: string) => q(`select tipo, tentativas from sync_fila where registro_id = $1 and tipo = $2`, [linhaId, tipo]);
+  const emEspera = (tabela: string) =>
+    q(`insert into sync_state (chave, valor) values ('reconciliacao', $1) on conflict (chave) do update set valor = excluded.valor`, [
+      JSON.stringify({ [tabela]: { cols: ['updated_at'], desde: new Date().toISOString(), rebobinado: true, pullOk: false } }),
+    ]);
+
+  it('EDGE-R1-02 (reteste): a falha ao GRAVAR a recusa não anda o cursor — o processo seguinte ainda trava', async () => {
+    // A 1ª gravação da recusa DESTA linha falha (sequência: não volta no rollback); as seguintes passam.
+    await q(`create sequence if not exists zz_teste_falha_recusa_seq`);
+    await q(`select setval('zz_teste_falha_recusa_seq', 1, false)`);
+    await q(`create or replace function zz_teste_falha_recusa() returns trigger language plpgsql as $f$
+             begin
+               if new.tipo = 'recusada' and new.registro_id = '${linhaId}'::uuid and nextval('zz_teste_falha_recusa_seq') = 1 then
+                 raise exception 'falha simulada ao gravar a recusa';
+               end if;
+               return new;
+             end $f$`);
+    await q(`drop trigger if exists zz_teste_falha_recusa on sync_fila`);
+    await q(`create trigger zz_teste_falha_recusa before insert on sync_fila for each row execute function zz_teste_falha_recusa()`);
+    const nuvem = await nuvemDoEnvio((_n, lotes) =>
+      comALinha(lotes)
+        ? { status: 422, corpo: { statusCode: 422, message: 'nome inválido' } }
+        : { status: 201, corpo: { resultado: {} } },
+    );
+    try {
+      const r1 = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r1.codigo).not.toBe(0);
+      expect(await fila('recusada')).toEqual([]); // a gravação falhou…
+      // …e o processo seguinte (o instalador roda outro) a envia de novo e grava a recusa: antes o cursor já tinha passado da
+      // linha, a fila estava vazia e ele saía 0 — o banco era apagado com a linha que a nuvem nunca aceitou.
+      const r2 = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r2.codigo).toBe(2);
+      expect(r2.saida).toMatch(/recusada\(s\) pela nuvem/);
+      expect(await fila('recusada')).toEqual([{ tipo: 'recusada', tentativas: 1 }]);
+    } finally {
+      nuvem.srv.close();
+      await q(`drop trigger if exists zz_teste_falha_recusa on sync_fila`);
+    }
+  });
+
+  it('EDGE-R2-01: a tabela que espera a reconciliação, com linha local depois do cursor, trava o apagamento (sai 2)', async () => {
+    await emEspera('categoria_produto');
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r.codigo).toBe(2); // antes: 0 — a linha nunca subiu e o instalador apagava o banco
+      // N ≥ 1: no CI o banco é dividido entre as specs — as categorias de outras também ficam depois do cursor.
+      expect(r.saida).toMatch(/categoria_produto: [1-9]\d* linha\(s\) — a tabela espera a reconcilia/);
+      expect(nuvem.envios.some(comALinha)).toBe(false); // a tabela em espera não sobe nada
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-03: o reenvio dos que esperavam o pai vai em blocos do tamanho do envio, não num corpo só', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++)
+      ids.push((await q(`insert into categoria_produto (tenant_id, nome, updated_at) values ($1, $2, now()) returning id`, [empresa, `Reenvio ${i}`]))[0].id);
+    idsDoTeste.push(...ids);
+    await q(`update sync_state set valor = $1 where chave = 'push_categoria_produto'`, [FUTURO]); // já subiram: só o reenvio as leva
+    for (const id of ids)
+      await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas) values ('reenvio', 'categoria_produto', $1, '{}', 0)`, [id]);
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_LINHAS: '1' });
+      const doReenvio = nuvem.envios.flat().filter((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => ids.includes(x.id)));
+      expect(doReenvio.map((l: any) => l.linhas.length)).toEqual([1, 1, 1]); // antes: [3] — um corpo só, com tudo
+      expect(await q(`select 1 from sync_fila where tipo = 'reenvio' and registro_id = any($1::uuid[])`, [ids])).toEqual([]);
+      expect(r.saida).not.toMatch(/esperam o pai/);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-02: a descarga (sem limite de tempo) não para no teto de páginas — leva tudo e confere o que ficou', async () => {
+    const ids = [linhaId];
+    for (let i = 0; i < 2; i++)
+      ids.push((await q(`insert into categoria_produto (tenant_id, nome, updated_at) values ($1, $2, now()) returning id`, [empresa, `Página ${i}`]))[0].id);
+    idsDoTeste.push(...ids);
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      // Uma linha por página e o teto (do envio com limite de tempo) em 2 páginas: a descarga não tem teto.
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_LINHAS: '1', SYNC_PUSH_MAX_PAGINAS: '2' });
+      const subiram = new Set(nuvem.envios.flat().filter((l: any) => l.tabela === 'categoria_produto').flatMap((l: any) => l.linhas.map((x: any) => x.id)));
+      expect(ids.every((id) => subiram.has(id))).toBe(true);
+      expect(r.saida).not.toMatch(/descarregar FALHOU/);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-11: o desvio guardado de um relógio já corrigido não trava a descarga — mede de novo com a nuvem', async () => {
+    await q(`insert into sync_state (chave, valor) values ('relogio_desvio_s', '1200') on conflict (chave) do update set valor = excluded.valor`);
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r.saida).not.toMatch(/envio suspenso pelo rel/); // antes: saía 1 sem contato nenhum com a nuvem
+      expect(nuvem.envios.some(comALinha)).toBe(true); // a linha subiu
+      expect(Math.abs(Number(await estado('relogio_desvio_s')))).toBeLessThan(60); // medido de novo
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-12: mil recusadas de uma tabela em espera não escondem a recusada de outra tabela', async () => {
+    await emEspera('categoria_produto');
+    await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas, atualizado_em)
+             select 'recusada', 'categoria_produto', gen_random_uuid(), '{"teste":"edge-r2"}', 1, now() - interval '1 minute'
+               from generate_series(1, 1000)`);
+    const [forn] = await q(`insert into fornecedor (tenant_id, nome) values ($1, 'Fornecedor teste R2-12') returning id`, [empresa]);
+    idsDoTeste.push(forn.id);
+    await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas, atualizado_em)
+             values ('recusada', 'fornecedor', $1, '{}', 1, now() - interval '1 minute')`, [forn.id]);
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      const subiu = nuvem.envios.flat().some((l: any) => l.tabela === 'fornecedor' && l.linhas?.some((x: any) => x.id === forn.id));
+      expect(subiu).toBe(true); // antes: nunca tentada — as mil da tabela em espera ocupavam a página
+      expect(await q(`select 1 from sync_fila where tipo = 'recusada' and registro_id = $1`, [forn.id])).toEqual([]);
+      expect(r.codigo).toBe(2); // as mil da tabela em espera continuam travando
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// RODADA 2 DA AUDITORIA DO EDGE — o RECEBIMENTO (um ciclo do daemon real). EDGE-R2-04: a exclusão que um filho local bloqueia
+// (23503) abortava a transação do recebimento — a exclusão seguinte e o cursor davam 25P02 e a página voltava inteira, todo
+// ciclo. EDGE-R2-05: a fila das linhas que esperam o pai guardava só 5.000 e o cursor andava. Mesmo arquivo: mexe no `sync_state`.
+descrever('o recebimento não para na exclusão bloqueada nem perde a fila — rodada 2 (EDGE-R2-04 e EDGE-R2-05)', () => {
+  const pool = new Pool({ connectionString: URL_PG });
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  let estadoAntes: { chave: string; valor: string }[] = [];
+  let tabelaExistia = false;
+  let filaAntes: any[] = [];
+  let empresa: string | null = null;
+
+  beforeAll(async () => {
+    tabelaExistia = !!(await q(`select to_regclass('public.sync_state') t`))[0].t;
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    estadoAntes = await q(`select chave, valor from sync_state`);
+    filaAntes = await q(`select tipo, tabela, registro_id, conteudo, tentativas from sync_fila where tipo in ('orfao', 'exclusao')`);
+    empresa = (await q(`insert into empresa (nome) values ('Teste recebimento rodada 2') returning id`))[0].id;
+  });
+
+  // Sem reconciliação para semear (a marca da 1.29 já feita) e o envio com o cursor no fim: o ciclo só recebe.
+  beforeEach(async () => {
+    await q(`delete from sync_state where chave in ('reconciliacao', 'pull_cursores')`);
+    await q(`insert into sync_state (chave, valor) values ('reconciliacao_pos_1_29_v1', 'feito') on conflict (chave) do update set valor = excluded.valor`);
+    await q(`delete from sync_fila where tipo in ('orfao', 'exclusao')`);
+  });
+
+  afterAll(async () => {
+    try {
+      if (empresa) {
+        await q(`delete from producao_pedido_item where tenant_id = $1`, [empresa]);
+        await q(`delete from produto where tenant_id = $1`, [empresa]);
+        await q(`delete from categoria_produto where tenant_id = $1`, [empresa]);
+        await q(`delete from sync_exclusao where tenant_id = $1`, [empresa]);
+        await q(`delete from empresa where id = $1`, [empresa]);
+      }
+      await q(`delete from sync_fila where tipo in ('orfao', 'exclusao')`);
+      for (const o of filaAntes) {
+        await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas) values ($1,$2,$3,$4,$5)`, [
+          o.tipo, o.tabela, o.registro_id, o.conteudo, o.tentativas,
+        ]);
+      }
+      if (tabelaExistia) {
+        await q(`delete from sync_state`);
+        for (const l of estadoAntes) await q(`insert into sync_state (chave, valor) values ($1, $2)`, [l.chave, l.valor]);
+      } else {
+        await q(`drop table if exists sync_state`);
+      }
+    } finally {
+      await pool.end();
+    }
+  });
+
+  const estado = async (chave: string) =>
+    ((await q(`select valor from sync_state where chave = $1`, [chave]))[0]?.valor as string | undefined) ?? null;
+
+  it('EDGE-R2-04: a exclusão bloqueada por um filho vai para a fila; a independente é aplicada e o cursor anda', async () => {
+    const [p1] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, 'Com produto') returning id`, [empresa]);
+    const [p2] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, 'Sem produto') returning id`, [empresa]);
+    await q(`insert into produto (tenant_id, nome, categoria_id) values ($1, 'Produto preso', $2)`, [empresa, p1.id]);
+    const agora = Date.now();
+    const exclusao = (id: string, i: number) => ({
+      id: randomUUID(), tenant_id: empresa, tabela: 'categoria_produto', registro_id: id, created_at: new Date(agora + i).toISOString(),
+    });
+    const e1 = exclusao(p1.id, 0);
+    const e2 = exclusao(p2.id, 1);
+    const cursor = `${e2.created_at}|${e2.id}`;
+    const nuvem = await nuvemDoCiclo({ tabelas: { sync_exclusao: [e1, e2] }, cursores: { sync_exclusao: cursor } });
+    try {
+      await umCiclo(nuvem.url);
+      // A independente saiu; a que o produto segura ficou e espera na fila.
+      expect((await q(`select id from categoria_produto where id = any($1::uuid[])`, [[p1.id, p2.id]])).map((x: any) => x.id)).toEqual([p1.id]);
+      expect(await q(`select tentativas from sync_fila where tipo = 'exclusao' and registro_id = $1`, [p1.id])).toEqual([{ tentativas: 1 }]);
+      // O cursor andou junto (antes: 25P02 na gravação dele — a página voltava inteira, todo ciclo).
+      expect(JSON.parse((await estado('pull_cursores')) ?? '{}').sync_exclusao).toBe(cursor);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-05: 5.001 linhas esperando o pai ficam TODAS na fila (eram só as 5.000 primeiras)', async () => {
+    // 5.000 que já esperavam de ciclos anteriores (na fila) + 1 nova que chega agora, todas sem o pedido (pai).
+    await q(
+      `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
+       select 'orfao', 'producao_pedido_item', x.id,
+              jsonb_build_object('id', x.id, 'tenant_id', $1::uuid, 'pedido_id', gen_random_uuid(), 'descricao', 'Item antigo',
+                                 'quantidade', '1', 'status', 'ok', 'updated_at', now()),
+              1
+         from (select gen_random_uuid() as id from generate_series(1, 5000)) x`,
+      [empresa],
+    );
+    const nova = {
+      id: randomUUID(), tenant_id: empresa, pedido_id: randomUUID(), descricao: 'Item novo', quantidade: '1', status: 'ok',
+      updated_at: new Date().toISOString(),
+    };
+    const nuvem = await nuvemDoCiclo({
+      tabelas: { producao_pedido_item: [nova] },
+      cursores: { producao_pedido_item: `${nova.updated_at}|${nova.id}` },
+    });
+    try {
+      await umCiclo(nuvem.url);
+      const n = (await q(`select count(*)::int as n from sync_fila where tipo = 'orfao' and tabela = 'producao_pedido_item'
+                           and conteudo->>'tenant_id' = $1`, [empresa]))[0].n;
+      expect(n).toBe(5001); // antes: 5.000 — a 5.001ª sumia e o cursor andava
+      expect(await q(`select 1 from sync_fila where tipo = 'orfao' and registro_id = $1`, [nova.id])).toHaveLength(1);
+    } finally {
+      nuvem.srv.close();
+    }
+  }, 150_000);
 });
