@@ -112,6 +112,9 @@ saldo_projetado(dia D) = saldo_atual
 ```
 
 - Série diária de 30/60/90 dias; títulos recorrentes projetam as próximas ocorrências dentro da janela.
+- Recorrência: a próxima conta nasce quando a atual é quitada, ligada à anterior (`origem = 'recorrencia'`, `origem_id`; id
+  pelo título anterior, nunca pela data). Mensal cai no **dia original da série** (31/01 → 28/02 → 31/03); a data posta por
+  uma pessoa vira o dia novo. Reagendar a conta que já tem a próxima em aberto (sem baixa, na data da série) leva a próxima junto.
 - `saldo_atual` = Σ `lancamento_caixa` (ledger, nunca campo).
 - Destacar o **primeiro dia negativo** ("caixa fura em 14/08") — é o alerta de ouro.
 

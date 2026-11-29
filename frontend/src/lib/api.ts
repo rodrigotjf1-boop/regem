@@ -2546,10 +2546,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(resp ?? {}),
     }),
-  financeiroTitulos: (tipo?: string, status?: string) => {
+  // Em páginas (FIN-R3-13): `limite` contas depois da `posicao` da última (`apos`).
+  financeiroTitulos: (tipo?: string, status?: string, pagina?: { limite?: number; apos?: string | null }) => {
     const p = new URLSearchParams();
     if (tipo) p.set('tipo', tipo);
     if (status) p.set('status', status);
+    if (pagina?.limite) p.set('limite', String(pagina.limite));
+    if (pagina?.apos) p.set('apos', pagina.apos);
     const q = p.toString();
     return req(`/financeiro/titulos${q ? `?${q}` : ''}`);
   },

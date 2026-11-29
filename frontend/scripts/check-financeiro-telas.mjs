@@ -79,6 +79,20 @@ try {
     assert.equal(L.vazioDe('ok', 0, 'Nenhuma forma cadastrada.'), 'Nenhuma forma cadastrada.');
   });
 
+  await caso('Rodada 3 — contas: aba de agora, páginas, chave do cadastro e a baixa já registrada', () => {
+    const tela = readFileSync(join(src, 'app', 'financeiro', 'page.tsx'), 'utf8');
+    // FIN-R2-31: depois de pagar, estornar, excluir ou salvar, recarrega a aba que está na tela AGORA, não a do clique.
+    assert.doesNotMatch(tela, /await carregar\(filtro\)/, 'a recarga depois da ação usa a aba do clique (FIN-R2-31)');
+    assert.match(tela, /filtroAtual\.current = filtro/);
+    // FIN-R3-13: a lista vem em páginas e o "Carregar mais" continua depois da posição da última.
+    assert.match(tela, /apos: ultima\.posicao/, 'sem "Carregar mais" pela posição (FIN-R3-13)');
+    assert.match(tela, /Carregar mais/);
+    // FIN-R3-06: a conta nova vai com a chave do formulário, trocada a cada cadastro feito.
+    assert.match(tela, /chave: chaveDoCadastro\.current/, 'o cadastro sem a chave do formulário (FIN-R3-06)');
+    // FIN-R2-05: a baixa já registrada com outro valor/forma fecha o diálogo e relê (o próximo pagamento é outra chave).
+    assert.match(tela, /BAIXA_JA_REGISTRADA/);
+  });
+
   await caso('FIN-R2-35: 01:30 UTC de 29/11 é 22:30 de 28/11 na loja — data e hora, e só a hora no TEF', () => {
     const instante = '2026-11-29T01:30:00Z';
     assert.equal(H.dataHoraNaLoja(instante), '28/11, 22:30');
