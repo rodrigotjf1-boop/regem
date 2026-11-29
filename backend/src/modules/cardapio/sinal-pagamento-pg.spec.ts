@@ -102,18 +102,23 @@ descrever('o Pix do sinal da encomenda (Postgres)', () => {
   const gravado = async (id: string) =>
     (await q(`select pago, status, status_pagamento, sinal_status from pedido_externo where id = $1`, [id]))[0];
 
-  it('FIN-R2-17: encomenda cancelada com o estorno do sinal falhando — o aviso repetido do mesmo Pix não vira "pedido pago"', async () => {
-    const { t } = await loja();
-    const p = await encomenda(t, { total: 100, sinal: 30, status: 'cancelado' });
-    estornoFalha = true;
-    await cardapio.webhookMercadoPago(p.pagamento);
-    expect(await gravado(p.id)).toMatchObject({ pago: false, sinal_status: 'reembolso_pendente', status_pagamento: 'sinal_pago' });
-    // O provedor segue confirmando a cobrança original e avisa de novo.
-    await cardapio.webhookMercadoPago(p.pagamento);
-    await cardapio.webhookMercadoPago(p.pagamento);
-    expect(await gravado(p.id)).toMatchObject({ pago: false, sinal_status: 'reembolso_pendente', status_pagamento: 'sinal_pago' });
-    // Uma devolução só foi pedida (a reserva do estorno segue valendo).
-    expect(estornos.filter((x) => x === p.pagamento)).toHaveLength(1);
+  // FIN-R2-17 (o aviso repetido do sinal de encomenda cancelada não vira "pedido pago") mudou para `estorno-pix-pg.spec.ts`
+  // (FIN-R3-03, rodada 3): o sinal que chega depois do cancelamento agora entra na fila `pedido_estorno` (só da nuvem, mig 372),
+  // e a spec que já aplica a 372 é aquela (ERR-451).
+
+  it('FIN-R2-18 (rodada 3): o provedor ainda diz "pendente", mas o aviso dele JÁ gravou o sinal — a consulta responde o gravado, não "aguardando"', async () => {
+    const { t, token } = await loja();
+    const p = await encomenda(t, { total: 100, sinal: 30 });
+    aprovados.delete(p.pagamento);
+    // No meio da consulta, o aviso do provedor chega (por outra réplica) e grava o sinal; a consulta desta volta segue "pendente".
+    aoConsultar.set(p.pagamento, async () => {
+      aprovados.add(p.pagamento);
+      await cardapio.webhookMercadoPago(p.pagamento);
+      aprovados.delete(p.pagamento);
+    });
+    const r = await cardapio.verificarPagamentoPublico(token, p.id);
+    expect(r).toEqual({ pago: false, sinalPago: true, statusPagamento: 'sinal_pago', status: 'novo' });
+    expect(await gravado(p.id)).toMatchObject({ pago: false, status_pagamento: 'sinal_pago', sinal_status: 'pago' });
   });
 
   it('FIN-R2-18: o aviso confirma o sinal NO MEIO da consulta "Já paguei" — a resposta é o que ficou gravado (sinal pago, pedido não pago)', async () => {

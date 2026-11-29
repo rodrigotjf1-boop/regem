@@ -233,6 +233,19 @@ export async function reembolsarPagamentoRede(c: CredencialRede, tid: string, va
   throw new Error(falha(r, 'devolução'));
 }
 
+/**
+ * O DESFECHO de uma devolução que a Rede respondeu com 360 ("Pedido de estorno realizado com sucesso" = em processamento —
+ * FIN-R3-04, rodada 3 do Financeiro, 29/11/2026: virava "feito"). Pela doc oficial (Consulta de cancelamento por refundId,
+ * `GET /v2/transactions/{tid}/refunds/{refundId}`): `status` Done (efetivada), Denied (negada) ou Processing. Outro valor, ou a
+ * resposta sem `status`, segue em processamento — só Done fecha. Lança em falha da consulta (quem chama tenta na próxima).
+ */
+export async function consultarDevolucaoRede(c: CredencialRede, tid: string, refundId: string): Promise<'done' | 'denied' | 'processing'> {
+  const r = await chamar(c, `${urlTransacoes()}/${encodeURIComponent(tid)}/refunds/${encodeURIComponent(refundId)}`, { method: 'GET' }, FIN_TIMEOUT_CONSULTA_MS);
+  if (r.status !== 200) throw new Error(falha(r, 'consulta da devolução'));
+  const s = String(r.j?.status ?? '').trim();
+  return s === 'Done' ? 'done' : s === 'Denied' ? 'denied' : 'processing';
+}
+
 /** "Testar conexão": faz o login com o PV e a chave (sem cobrar nada). */
 export async function validarCredencialRede(c: CredencialRede): Promise<{ ok: true; conta: string }> {
   await obterToken(c, true);
