@@ -89,6 +89,26 @@ descrever('edge_comando com destino (Postgres real)', () => {
     expect(destinos.sort()).toEqual([SRV_A, SRV_A, SRV_B].sort());
   });
 
+  it('IMP-R1-06: os comandos da impressora que ainda não desceu ficam de fora — 20 deles antes não escondem o 21º (V84)', async () => {
+    const FALTA = randomUUID();
+    const OUTRA = randomUUID();
+    for (let i = 0; i < 20; i++) {
+      await enfileirarComandoEdge(db, T, 'imprimir', { unidadeId: A, dados: { equipamentoId: FALTA, conteudo: `etiqueta ${i}` } });
+    }
+    await enfileirarComandoEdge(db, T, 'imprimir', { unidadeId: A, dados: { equipamentoId: OUTRA, conteudo: 'ordem' } });
+    await enfileirarComandoEdge(db, T, 'testar_impressora', { unidadeId: A });
+    // Sem a lista (servidor antigo): os 10 mais antigos — todos da impressora que falta.
+    expect((await comandosDoServidor(db, T, SRV_A)).every((c: any) => c.dados?.equipamentoId === FALTA)).toBe(true);
+    // Com a lista: os dela ficam de fora e os outros chegam; id torto na lista não vira filtro nem erro.
+    const r = await (comandosDoServidor as any)(db, T, SRV_A, [FALTA, 'nao-e-id', "x') or ('1'='1"]);
+    expect(r.map((c: any) => c.comando).sort()).toEqual(['imprimir', 'testar_impressora']);
+    expect(r.find((c: any) => c.comando === 'imprimir').dados.equipamentoId).toBe(OUTRA);
+    // Só o "imprimir" é filtrado: outro comando com o mesmo equipamentoId nos dados continua chegando.
+    await q(`delete from edge_comando`);
+    await enfileirarComandoEdge(db, T, 'reiniciar_impressao', { unidadeId: A, dados: { equipamentoId: FALTA } });
+    expect(await (comandosDoServidor as any)(db, T, SRV_A, [FALTA])).toHaveLength(1);
+  });
+
   it('linha antiga (sem destino) continua valendo para qualquer servidor', async () => {
     await q(`insert into edge_comando (tenant_id, comando) values ($1,'reprocessar')`, [T]);
     expect(await comandosDoServidor(db, T, SRV_A)).toHaveLength(1);

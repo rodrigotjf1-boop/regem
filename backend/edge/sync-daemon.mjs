@@ -47,8 +47,9 @@ import { lerStatusDoBackup } from './marcador-backup.mjs';
 import { criarReconciliacao } from './sync-reconciliacao.mjs';
 import {
   SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_DANFE_INSERIR, SQL_JOB_DO_COMANDO,
-  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES,
+  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE,
 } from './impressao-fila.mjs';
+import { idDoJobDoComando, respostaDoComandoImprimir, impressorasQueEsperam } from './comando-imprimir.mjs';
 import { SQL_ALTERACAO_PEDIDA, paramsDaAlteracaoPedida } from './alteracao-pedida.mjs';
 import { reiniciarServicoDeImpressao } from './comando-reiniciar-impressao.mjs';
 import {
@@ -1991,6 +1992,9 @@ async function heartbeat(pullN, pushN, erro, comSaude) {
       // + desde quando o sync falha sem parar: a nuvem só conta como vivo quem sincroniza.
       corpo.saude = { ...(saude ?? {}), syncFalhandoDesde: falhandoDesde ? falhandoDesde.toISOString() : null };
       if (discoLivreMb != null) corpo.discoLivreMb = discoLivreMb;
+      // As impressoras que ainda não desceram para cá (IMP-R1-06): a nuvem deixa os comandos delas de fora da carona.
+      const esperando = await impressorasEsperandoAgora().catch(() => []);
+      if (esperando.length) corpo.impressorasEsperando = esperando;
     }
     const res = await fetchT(`${CLOUD}/edge/heartbeat`, {
       method: 'POST',
@@ -2184,13 +2188,29 @@ async function imprimirDanfeLocal(dados) {
 // Comando 'imprimir' (nuvem→edge, mig 269): etiqueta de validade, ordem de produção ou via de
 // etapa do KDS criada pelo app da NUVEM para esta loja. Antes ia para a fila da nuvem, que
 // ninguém lê aqui — reproduzido: a etiqueta ficava 'pendente' para sempre.
-async function imprimirDaNuvem(d) {
-  if (!d?.equipamentoId || !d?.conteudo) return 'sem impressora ou sem conteúdo';
+// O id do trabalho vem do comando (IMP-R1-05) e a impressora que ainda não desceu deixa o comando sem confirmar até 20 min
+// (IMP-R1-06) — `comando-imprimir.mjs`. Devolve { ok, resultado } ou { esperar: true }. Enquanto espera, a impressora vai à
+// nuvem (`impressorasEsperandoAgora`, na batida e na busca dos comandos) e os comandos dela ficam de fora da vez dos outros.
+const impressoraFaltandoDesde = new Map();
+async function impressorasEsperandoAgora() {
+  if (!impressoraFaltandoDesde.size) return [];
+  return impressorasQueEsperam({
+    vistoSemImpressora: impressoraFaltandoDesde,
+    agora: Date.now(),
+    existe: async (id) => (await pool.query(SQL_IMPRESSORA_EXISTE, [id])).rowCount > 0,
+  });
+}
+async function imprimirDaNuvem(d, comandoId) {
+  if (!d?.equipamentoId || !d?.conteudo) return { ok: true, resultado: 'sem impressora ou sem conteúdo' };
   const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
   const r = await pool.query(SQL_JOB_DO_COMANDO, [
     d.equipamentoId, minha, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo),
+    idDoJobDoComando(comandoId, d.equipamentoId),
   ]);
-  return r.rowCount ? 'enfileirado' : 'já estava na fila (ou impressora inexistente neste servidor)';
+  const impressoraExiste = r.rowCount ? true : (await pool.query(SQL_IMPRESSORA_EXISTE, [d.equipamentoId])).rowCount > 0;
+  return respostaDoComandoImprimir({
+    gravou: r.rowCount > 0, impressoraExiste, equipamentoId: d.equipamentoId, agora: Date.now(), vistoSemImpressora: impressoraFaltandoDesde,
+  });
 }
 
 // Comando 'alterar_pedido' (nuvem→loja, mig 362): a alteração do pedido pedida na tela da nuvem ou pelo robô. Grava a
@@ -2241,7 +2261,9 @@ async function verificarComandos(jaRecebidos) {
   try {
     let cmds = jaRecebidos;
     if (!cmds) {
-      const res = await fetchT(`${CLOUD}/edge/comandos`, { headers: { 'x-sync-token': TOKEN } });
+      const esperando = await impressorasEsperandoAgora().catch(() => []); // IMP-R1-06: fora da vez dos outros
+      const q = esperando.length ? `?esperando=${esperando.map(encodeURIComponent).join(',')}` : '';
+      const res = await fetchT(`${CLOUD}/edge/comandos${q}`, { headers: { 'x-sync-token': TOKEN } });
       if (!res.ok) return;
       cmds = await res.json();
     }
@@ -2258,7 +2280,14 @@ async function verificarComandos(jaRecebidos) {
         } else if (c.comando === 'imprimir_danfe') {
           resultado = await imprimirDanfeLocal(c.dados);
         } else if (c.comando === 'imprimir') {
-          resultado = await imprimirDaNuvem(c.dados);
+          const r = await imprimirDaNuvem(c.dados, c.id);
+          if (r.esperar) {
+            // A impressora ainda não desceu para este servidor (IMP-R1-06): sem confirmar — o comando volta no próximo ciclo.
+            console.log(`comando imprimir ${String(c.id).slice(0, 8)} espera a impressora ${String(c.dados?.equipamentoId).slice(0, 8)} chegar a este servidor`);
+            continue;
+          }
+          ok = r.ok;
+          resultado = r.resultado;
         } else if (c.comando === 'alterar_pedido') {
           resultado = await gravarAlteracaoPedida(c.dados);
         } else if (c.comando === 'reiniciar_impressao') {

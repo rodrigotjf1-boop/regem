@@ -1008,7 +1008,8 @@ export class LicencaService {
     const extra: any = {};
     if (dto?.comSaude) {
       try {
-        extra.comandos = await this.edge.comandosPendentes(tenantId, equipamentoId ?? null);
+        // `impressorasEsperando`: as impressoras que ainda não desceram para o servidor (IMP-R1-06) — os comandos delas ficam de fora.
+        extra.comandos = await this.edge.comandosPendentes(tenantId, equipamentoId ?? null, dto?.impressorasEsperando);
       } catch { /* best-effort: o daemon cai no endpoint */ }
       try {
         // Com a empresa: a loja entra no piloto/percentual do release (distribuição escalonada).

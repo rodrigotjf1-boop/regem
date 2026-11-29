@@ -224,18 +224,20 @@ export const SQL_DANFE_INSERIR = `
   select e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e where e.id = $1::uuid`;
 
 // Job mandado pela nuvem (comando 'imprimir'): a nuvem já escolheu a impressora (mesmo id nos dois
-// bancos) e montou o texto. Não repete se o MESMO texto já entrou para a mesma impressora há pouco
-// — o comando pode ser executado de novo se o servidor cair entre gravar e confirmar.
-//  $1 = impressora; $2 = loja; $3 = pedido; $4 = comanda; $5 = via; $6 = texto.
+// bancos) e montou o texto. O id do job vem do COMANDO e da impressora ($7, `idDoJobDoComando`): o mesmo
+// comando executado de novo (o servidor caiu entre gravar e confirmar) não repete, e dois comandos de
+// texto igual são dois trabalhos (IMP-R1-05 — antes a conferência era pelo texto, em 10 min).
+// Sem a impressora neste banco não grava nada (0 linhas): quem chama confere `SQL_IMPRESSORA_EXISTE`.
+//  $1 = impressora; $2 = loja; $3 = pedido; $4 = comanda; $5 = via; $6 = texto; $7 = id do job.
 export const SQL_JOB_DO_COMANDO = `
-  insert into impressao_job (tenant_id, unidade_id, equipamento_id, pedido_id, comanda_id, via, conteudo)
-  select e.tenant_id, $2::uuid, e.id, $3::uuid, $4::uuid, $5, $6
+  insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, pedido_id, comanda_id, via, conteudo)
+  select $7::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, $4::uuid, $5, $6
     from equipamento e
    where e.id = $1::uuid
-     and not exists (select 1 from impressao_job j
-                      where j.equipamento_id = e.id and j.conteudo = $6
-                        and j.criado_em > now() - interval '10 minutes')
+  on conflict (id) do nothing
   returning id`;
+//  $1 = impressora.
+export const SQL_IMPRESSORA_EXISTE = `select 1 from equipamento where id = $1::uuid`;
 
 // Fila parada por impressora (para a saúde enviada à nuvem): quantos tickets esperam e desde
 // quando. Mostra o que o estado da impressora não mostra — ex.: disjuntor aberto há 20 min, ou a
