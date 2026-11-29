@@ -745,6 +745,12 @@ if ($Modo -eq 'cliente') {
     $saidaEst = & (Join-Path $PSScriptRoot 'instalar-estacao-impressao.ps1') -Raiz $Raiz -ServidorHost $ServidorHost -CodigoArq $EstacaoArq -Versao $verEst
     $fimEst = (@($saidaEst) | Select-Object -Last 1)
     Diga ("Regem neste PC (estacao): {0}" -f $fimEst)
+    # IMP-R1-19: o servico instalado que nao subiu vem numa linha propria (antes do resultado do pareamento).
+    $paradoEst = @($saidaEst) | Where-Object { "$_" -like 'SERVICO-PARADO*' } | Select-Object -First 1
+    if ($paradoEst) {
+      Avisar-Dono ("O Regem neste PC (estacao) foi instalado, mas " + ("$paradoEst" -replace '^SERVICO-PARADO:\s*', '') +
+        ". Reinicie o computador; se continuar, mande esta mensagem ao suporte do Regem.")
+    }
     # Sem codigo e sem pareamento anterior = PC sem impressora: nada a avisar.
     if ("$fimEst" -like 'SEM-PAREAMENTO*' -and $temCodigo) {
       $avisoEst = "A estacao de impressao foi instalada, mas ainda NAO esta pareada (" + ("$fimEst" -replace '^SEM-PAREAMENTO:\s*', '') + "). " +

@@ -500,8 +500,10 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // ===== Comandos remotos (Fase 4) — o edge busca e confirma =====
   // O daemon do edge chama isto (x-sync-token) e executa o comando localmente.
   // Só os comandos DESTE servidor (mig 269) + os antigos sem destino.
-  async comandosPendentes(tenantId: string, equipamentoId?: string | null) {
-    return comandosDoServidor(this.db, tenantId, equipamentoId);
+  // `impressorasEsperando`: as impressoras que ainda não desceram para o servidor — os comandos "imprimir" delas ficam de fora
+  // para não ocupar a vez dos outros (IMP-R1-06).
+  async comandosPendentes(tenantId: string, equipamentoId?: string | null, impressorasEsperando?: unknown) {
+    return comandosDoServidor(this.db, tenantId, equipamentoId, impressorasEsperando);
   }
   async ackComando(tenantId: string, id: string, ok: boolean, resultado?: string) {
     await this.db.execute(sql`
