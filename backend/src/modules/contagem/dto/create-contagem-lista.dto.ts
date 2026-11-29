@@ -86,6 +86,13 @@ export class SalvarContagemItemDto {
   @IsDateString()
   contadoEm?: string;
 
+  // Produto contado marca a marca (EST-R2-13, auditoria do Estoque, 29/11/2026): a hora da PRIMEIRA marca informada.
+  // A leitura do produto vai de `contadoDesde` a `contadoEm`; venda ou produção no meio (a baixa não diz a marca) →
+  // o servidor não ajusta esse produto e pede a recontagem.
+  @IsOptional()
+  @IsDateString()
+  contadoDesde?: string;
+
   // Produto com duas ou mais marcas: quanto há de cada uma. A soma tem de bater com `contado` —
   // é ela que ajusta o estoque, que continua um só por produto.
   @IsOptional()

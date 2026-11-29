@@ -23,6 +23,9 @@ import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { hojeISO } from '../../common/data';
 import { acharMarca } from '../estoque/produto-nome';
 
+/** Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12 e EST-R2-13). */
+export type MotivoDaRecontagem = 'leitura_mais_nova' | 'movimento_entre_marcas';
+
 @Injectable()
 export class ContagemService {
   constructor(
@@ -136,13 +139,19 @@ export class ContagemService {
       : [];
     const ultima = new Map<string, any>();
     for (const e of execs) if (!ultima.has(e.listaId)) ultima.set(e.listaId, e);
+    // EST-R2-20 (auditoria do Estoque, 29/11/2026): "para hoje" é a lista do dia AINDA NÃO concluída hoje. Antes era só a
+    // recorrência — a diária contada de manhã seguia "para hoje" e nunca entrava em "Em dia". O dia é o da operação
+    // (`hojeISO`, o mesmo que a execução grava em `data`).
+    const hoje = hojeISO();
+    const concluidaHoje = new Set(execs.filter((e) => String(e.data) === hoje && e.status === 'concluida').map((e) => e.listaId));
     return listas.map((l) => ({
       ...l,
       itens: (itensDe.get(l.id) ?? []).length,
       itemIds: itensDe.get(l.id) ?? [],
       delegadoNome: l.delegadoId ? (nomeDe.get(l.delegadoId) ?? null) : null,
       ultimaContagem: ultima.get(l.id)?.data ?? null,
-      pendenteHoje: this.dueHoje(l),
+      previstaHoje: this.dueHoje(l),
+      pendenteHoje: this.dueHoje(l) && !concluidaHoje.has(l.id),
     }));
   }
 
@@ -520,10 +529,15 @@ export class ContagemService {
       // está gravando agora termina antes, e a leitura abaixo já vê o ajuste dela (`travarInsumos`).
       if (dto.aplicarAjuste) await travarInsumos(tx, tenantId, [...instantes.keys()]);
       const saldoNo = await this.saldosNoInstante(tenantId, instantes, lojaExec, tx);
+      // Leituras que ficam no histórico mas NÃO ajustam — decididas sob a trava dos insumos (auditoria do Estoque, rodada 2).
+      const recontarDe = dto.aplicarAjuste
+        ? await this.leiturasQuePedemRecontagem(tx, tenantId, execId, abertura, lojaExec, instantes, dto.itens, porMarcaDe)
+        : new Map<string, MotivoDaRecontagem>();
 
       let ajustados = 0;
       let contados = 0;
       const suspeitos: { itemId: string; movimento: number; diff: number; base: number }[] = [];
+      const recontar: { itemId: string; motivo: MotivoDaRecontagem }[] = [];
       for (const it of dto.itens) {
         const linha = linhaDe.get(it.itemId);
         if (!linha) continue;
@@ -535,6 +549,12 @@ export class ContagemService {
             and(eq(contagemItem.execucaoId, execId), eq(contagemItem.itemId, it.itemId)),
           );
         contados++;
+        const motivo = recontarDe.get(it.itemId);
+        // Venda/produção entre as marcas: nenhuma base serve, nem a diferença zero prova a leitura (EST-R2-13).
+        if (motivo === 'movimento_entre_marcas') {
+          recontar.push({ itemId: it.itemId, motivo });
+          continue;
+        }
         if (dto.aplicarAjuste) {
           // Base = saldo no instante da contagem DAQUELE item. Caindo de volta no
           // snapshot da abertura só se o item não tiver movimento nenhum no período
@@ -542,6 +562,12 @@ export class ContagemService {
           const base = saldoNo.get(it.itemId) ?? (Number(linha.saldoSistema) || 0);
           const diff = Number(it.contado) - base;
           if (Math.abs(diff) > 1e-9) {
+            // Leitura mais nova já aplicada e esta discorda dela (EST-R2-12): fica no histórico, sem ajuste. Concordando
+            // (diferença zero) não há o que lançar nem o que reconferir.
+            if (motivo === 'leitura_mais_nova') {
+              recontar.push({ itemId: it.itemId, motivo });
+              continue;
+            }
             const [movAj] = await tx
               .insert(movimentoEstoque)
               .values({
@@ -572,7 +598,7 @@ export class ContagemService {
         .update(contagemExecucao)
         .set({ status: 'concluida', concluidaEm: new Date() })
         .where(and(eq(contagemExecucao.id, execId), eq(contagemExecucao.tenantId, tenantId)));
-      return { contados, ajustados, listaId: exec.listaId, suspeitos };
+      return { contados, ajustados, listaId: exec.listaId, suspeitos, recontar };
     });
 
     // Ajuste de saldo SEM rastro era o pior da contagem: o `atorId` chegava aqui e era
@@ -591,19 +617,19 @@ export class ContagemService {
     // O ajuste mexeu no saldo → o cardápio recalcula a pausa por estoque (EST-R1-02).
     if (resumo.ajustados) this.events.emit('estoque.baixado', { tenantId });
     const nSusp = resumo.suspeitos.length;
+    const nRec = resumo.recontar.length;
     // Avisa dashboard/KDS que a contagem foi concluída. Item que se moveu durante a
     // contagem sobe a prioridade: é um ajuste que pode estar errado e alguém precisa ver.
     // Com a LOJA da lista (ERR-494): a contagem é de uma loja, e o aviso sem ela ia às telas de gestão de todas.
     this.events.emit('kds.alerta.sistema', {
       tenantId,
       unidadeId: await this.lojaDaLista(tenantId, resumo.listaId),
-      titulo: nSusp ? 'Contagem concluída — confira' : 'Contagem concluída',
-      detalhe: nSusp
-        ? `${nSusp} item(ns) tiveram movimento durante a contagem; o ajuste desses pode estar errado.`
-        : dto.aplicarAjuste
-          ? 'Estoque ajustado pela contagem.'
-          : 'Contagem registrada.',
-      prioridade: nSusp ? 'media' : 'baixa',
+      titulo: nSusp || nRec ? 'Contagem concluída — confira' : 'Contagem concluída',
+      detalhe: [
+        nRec ? `${nRec} item(ns) ficaram sem ajuste e pedem nova contagem.` : '',
+        nSusp ? `${nSusp} item(ns) tiveram movimento durante a contagem; o ajuste desses pode estar errado.` : '',
+      ].filter(Boolean).join(' ') || (dto.aplicarAjuste ? 'Estoque ajustado pela contagem.' : 'Contagem registrada.'),
+      prioridade: nSusp || nRec ? 'media' : 'baixa',
       tipo: 'gestao', // aviso de gestão: as telas de preparo não recebem por padrão (mig 408)
     });
     return {
@@ -614,7 +640,76 @@ export class ContagemService {
       // enquanto a informação ainda está fresca.
       itensComMovimento: nSusp,
       suspeitos: resumo.suspeitos,
+      // Contados e guardados no histórico, mas SEM ajuste: a tela pede a recontagem (EST-R2-12/13).
+      recontar: resumo.recontar,
     };
+  }
+
+  // As leituras desta contagem que NÃO podem ajustar o estoque (auditoria do Estoque, rodada 2, 29/11/2026). Roda dentro
+  // da transação, DEPOIS de `travarInsumos`: a outra contagem do mesmo insumo que gravava junto já terminou e é vista aqui.
+  //
+  // (EST-R2-12) Leitura mais nova já aplicada: outra contagem concluída leu o MESMO insumo DEPOIS desta (e salvou antes).
+  // A base desta (saldo no instante + ajustes posteriores, EST-E-01) só zera a diferença quando as duas leituras batem;
+  // quando não batem, a atrasada desfazia a mais nova — 10 → 7 pela leitura de 10h15, depois 7 → 9 pela de 10h salva às
+  // 10h30, com uma perda física no meio. A mais nova vale; esta fica no histórico e o produto pede nova conferência.
+  // A busca parte das execuções concluídas DEPOIS da abertura desta (uma leitura mais nova só pode estar nelas) e chega
+  // aos itens pelo índice de `execucao_id` — nada de varrer `contagem_item` da empresa inteira.
+  //
+  // (EST-R2-13) Produto contado marca a marca com venda ou produção ENTRE a primeira e a última marca: a baixa não diz a
+  // marca, então nenhuma hora única serve de base para a soma (A contada antes da venda, B depois). Pede a recontagem
+  // do produto — antes a tela mandava a hora da última marca e a venda de A voltava ao saldo.
+  private async leiturasQuePedemRecontagem(
+    tx: any,
+    tenantId: string,
+    execId: string,
+    abertura: Date,
+    lojaExec: string | null,
+    instantes: Map<string, Date>,
+    itens: SalvarContagemDto['itens'],
+    porMarcaDe: Map<string, Record<string, number> | null>,
+  ): Promise<Map<string, MotivoDaRecontagem>> {
+    const motivos = new Map<string, MotivoDaRecontagem>();
+    if (!instantes.size) return motivos;
+    const pares = [...instantes.entries()].map(([itemId, t]) => sql`(${itemId}::uuid, ${t.toISOString()}::timestamptz)`);
+    const maisNova: any = await tx.execute(sql`
+      with alvo(item_id, ate) as (values ${sql.join(pares, sql`, `)})
+      select distinct a.item_id as "itemId"
+        from contagem_execucao e
+        join contagem_lista l on l.id = e.lista_id and l.tenant_id = ${tenantId}
+        join contagem_item ci on ci.execucao_id = e.id and ci.tenant_id = ${tenantId}
+        join alvo a on a.item_id = ci.item_id and ci.contado_em > a.ate
+       where e.tenant_id = ${tenantId} and e.status = 'concluida' and e.id <> ${execId}
+         and e.concluida_em > ${abertura.toISOString()}::timestamptz
+         and ci.contado is not null
+         ${lojaExec ? sql`and (l.unidade_id = ${lojaExec} or l.unidade_id is null)` : sql``}
+    `);
+    for (const r of maisNova.rows ?? maisNova) motivos.set(r.itemId, 'leitura_mais_nova');
+
+    // O intervalo de cada produto contado por marca: da 1ª marca (limitada à abertura) até a hora da leitura.
+    const intervalos: any[] = [];
+    for (const it of itens) {
+      const ate = instantes.get(it.itemId);
+      if (!ate || motivos.has(it.itemId) || !porMarcaDe.get(it.itemId) || !it.contadoDesde) continue;
+      const bruto = new Date(it.contadoDesde);
+      if (Number.isNaN(bruto.getTime())) continue;
+      const desde = bruto < abertura ? abertura : bruto;
+      if (desde < ate) intervalos.push(sql`(${it.itemId}::uuid, ${desde.toISOString()}::timestamptz, ${ate.toISOString()}::timestamptz)`);
+    }
+    if (intervalos.length) {
+      const entre: any = await tx.execute(sql`
+        with alvo(item_id, desde, ate) as (values ${sql.join(intervalos, sql`, `)})
+        select distinct a.item_id as "itemId"
+          from alvo a
+          join movimento_estoque m
+            on m.tenant_id = ${tenantId} and m.item_id = a.item_id
+           and m.created_at > a.desde and m.created_at <= a.ate
+           -- o ajuste de outra contagem não é venda nem produção (a mesma regra do "movimento durante a contagem")
+           and coalesce(m.motivo, '') <> 'contagem'
+           ${lojaExec ? sql`and m.unidade_id = ${lojaExec}` : sql``}
+      `);
+      for (const r of entre.rows ?? entre) motivos.set(r.itemId, 'movimento_entre_marcas');
+    }
+    return motivos;
   }
 
   // Alerta por horário: toda hora cheia, avisa as listas que vencem agora.
