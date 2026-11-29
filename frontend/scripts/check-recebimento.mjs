@@ -1,0 +1,65 @@
+// Confere o recebimento avulso da aba Recebimento (auditoria do Estoque, rodada 2, 29/11/2026):
+// - EST-R2-19: a confirmação sem nada recebido NÃO diz "estoque atualizado" — a frase sai das `entradas` que a API devolve;
+// - decisão do dono "Nota avulsa repetida": o mesmo número de nota (digitado à mão) do mesmo fornecedor aparece como
+//   coincidência no diálogo de confirmar — não bloqueia, porque duas notas diferentes podem ter o mesmo número.
+// Uso: npm run check:recebimento
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+const aqui = dirname(fileURLToPath(import.meta.url));
+const src = join(aqui, '..', 'src');
+const tmp = mkdtempSync(join(tmpdir(), 'check-recebimento-'));
+const js = ts.transpileModule(readFileSync(join(src, 'lib', 'recebimento-avulso.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+writeFileSync(join(tmp, 'recebimento-avulso.mjs'), js);
+const { mensagemDaConfirmacao, chaveDoNumero, notaParecida } = await import(pathToFileURL(join(tmp, 'recebimento-avulso.mjs')).href);
+
+let n = 0;
+const caso = (nome, fn) => {
+  fn();
+  n++;
+  console.log(`ok - ${nome}`);
+};
+try {
+  caso('zero entradas: conferido, o estoque não mudou (nunca "estoque atualizado")', () => {
+    const f = mensagemDaConfirmacao(0);
+    assert.match(f, /nenhuma unidade chegou/);
+    assert.doesNotMatch(f, /estoque atualizado/);
+  });
+  caso('com entradas: diz quantas', () => {
+    assert.match(mensagemDaConfirmacao(1), /1 entrada no estoque/);
+    assert.match(mensagemDaConfirmacao(3), /3 entradas no estoque/);
+  });
+  caso('resposta sem o número (servidor antigo): não promete o estoque', () => {
+    assert.equal(mensagemDaConfirmacao(undefined), 'Recebimento confirmado.');
+  });
+  caso('o número da nota compara pelos dígitos, sem zeros à frente nem pontuação', () => {
+    assert.equal(chaveDoNumero('000.123'), '123');
+    assert.equal(chaveDoNumero('NF 123'), '123');
+    assert.equal(chaveDoNumero(''), '');
+    assert.equal(chaveDoNumero('Sem número'), 'semnúmero');
+  });
+  const a = { id: 'a', notaRef: '123', fornecedorNome: 'Atacadão', data: '2026-11-28', status: 'conferido' };
+  caso('mesma nota do mesmo fornecedor: aparece a coincidência', () => {
+    assert.equal(notaParecida({ id: 'b', notaRef: '000123', fornecedorNome: 'Atacadão' }, [a])?.id, 'a');
+  });
+  caso('mesmo número de OUTRO fornecedor, a própria nota ou nota sem número: nada', () => {
+    assert.equal(notaParecida({ id: 'b', notaRef: '123', fornecedorNome: 'Assaí' }, [a]), null);
+    assert.equal(notaParecida(a, [a]), null);
+    assert.equal(notaParecida({ id: 'b', notaRef: '', fornecedorNome: 'Atacadão' }, [{ ...a, notaRef: '' }]), null);
+  });
+  caso('a aba Recebimento usa a frase e o aviso daqui (nada de "estoque atualizado" fixo)', () => {
+    const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
+    assert.doesNotMatch(tela, /Recebimento confirmado — estoque atualizado/);
+    assert.match(tela, /mensagemDaConfirmacao\(/);
+    assert.match(tela, /notaParecida\(/);
+  });
+  console.log(`check:recebimento — ${n} casos ok`);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}
