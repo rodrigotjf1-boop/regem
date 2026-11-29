@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
 import { comMemoDaResposta } from '../../common/memo-da-resposta';
 import { ehServidorLocal } from '../../common/modo';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
@@ -6,12 +7,14 @@ import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { Vagas } from '../mister/mister-laco';
 import { MAX_BYTES_DA_MIDIA, MIMES_DO_AUDIO, OQueOuviu, PREFIXO_DA_CHAVE_DO_AUDIO, AUDIO_MAX_SEGUNDOS, duracaoDoOggOpus, oQueOGraphOuviu, tipoDoAudio } from '../mister/mister-midia.regras';
 import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
+import { tirarOQueChegou } from '../whatsapp/resposta-em-andamento';
 import {
   INSTRUCOES_DE_RESERVA,
   RECURSO_DO_ATENDENTE,
   TETOS,
   VERSAO_DO_FLUXO,
   atendeNoRegem,
+  canalDaMensagem,
   avisoParaTentarDeNovo,
   chamadoDaFalha,
   chaveDaMemoria,
@@ -30,6 +33,7 @@ import {
 import { ConversaDaFerramenta } from './atendente-ferramentas';
 import { AtendenteFerramentasService } from './atendente-ferramentas.service';
 import { FimDoLaco, TrilhaDoLaco, responderNoLaco } from './atendente-laco';
+import { AtendenteRespostasService, TENTATIVAS_DA_RESPOSTA, conversaDoRegistro } from './atendente-respostas.service';
 import { AtendenteMemoriaService } from './atendente-memoria.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -57,7 +61,24 @@ export interface TrilhaDaResposta {
   falha: string | null;
   audio: boolean;
   falou: boolean;
+  /** A3: quantas mensagens o cliente mandou enquanto a resposta era preparada (entraram nela, sem refazer a rodada). */
+  chegaramNoMeio: number;
+  /** A3: a resposta retomada depois de um reinício. */
+  retomada: boolean;
 }
+
+/** A3: a resposta que morreu num reinício (o texto dela vai antes) e a retomada (vai com o aviso de não refazer nada). */
+export interface OpcoesDaResposta {
+  antes?: string[];
+  retomada?: boolean;
+}
+
+/** O aviso da retomada: o mesmo do 2.4 para a resposta que falhou depois de usar ferramentas — não repetir nenhuma ação. */
+export const AVISO_DA_RETOMADA = avisoParaTentarDeNovo('vazia', true);
+
+/** Os ids das mensagens que a resposta cobre (as juntadas, ou a única). */
+const idsDaMensagem = (msg: any): string[] =>
+  Array.isArray(msg?.mensagemIds) && msg.mensagemIds.length ? msg.mensagemIds.map(String) : msg?.mensagemId ? [String(msg.mensagemId)] : [];
 
 const somar = (a: TrilhaDoLaco, b: TrilhaDoLaco): TrilhaDoLaco => ({
   modelo: b.modelo,
@@ -87,10 +108,13 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
   private readonly logger = new Logger('Atendente');
   private readonly vagas = new Vagas(simultaneasDoAtendente());
 
+  private retomando = false;
+
   constructor(
     private readonly ia: IaEmpresaService,
     private readonly ferramentas: AtendenteFerramentasService,
     private readonly memoria: AtendenteMemoriaService,
+    private readonly respostas: AtendenteRespostasService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -98,9 +122,69 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     definirMotorDoAtendente({
       aceita: (msg) => this.ferramentas.estaPronto && atendeNoRegem(msg),
       atender: (msg) => {
-        void this.vagas.com(() => this.responder(msg)).catch((e: any) => this.logger.error(`a resposta do atendente falhou: ${e?.message ?? e}`));
+        void this.vagas.com(() => this.atenderComRegistro(msg)).catch((e: any) => this.logger.error(`a resposta do atendente falhou: ${e?.message ?? e}`));
       },
     });
+  }
+
+  /**
+   * A3: a resposta registrada (mig 522). A que morreu nesta conversa num reinício vai junto (o texto dela antes do novo); a
+   * entrega repetida da mesma mensagem não vira outra resposta; no fim, só quem tem a pega fecha a linha.
+   */
+  async atenderComRegistro(msg: any): Promise<TrilhaDaResposta | null> {
+    const antes = await this.respostas.juntarAsQueMorreram(String(msg.tenantId), conversaDoRegistro(msg));
+    const reg = await this.respostas.comecar(msg);
+    if (reg === 'repetida') {
+      this.logger.log(`entrega repetida da mesma mensagem (empresa ${String(msg.tenantId).slice(0, 8)}): já tem resposta`);
+      return null;
+    }
+    const trilha = await this.responder(msg, { antes });
+    if (reg) await this.respostas.terminar(reg, trilha.falha ? 'falhou' : 'respondida');
+    return trilha;
+  }
+
+  /**
+   * A3: a rotina que RETOMA a resposta que parou (a API reiniciou no meio — deploy, queda). A cada 30 s, só na nuvem: a que
+   * parou há mais de 3 min é retomada UMA vez, com o aviso de não repetir nenhuma ação (o que já foi feito fica; o atendente
+   * confere pelo ver_pedido); na tentativa seguinte, o caminho de falha (chama a equipe e avisa o cliente). Uma volta por vez.
+   */
+  @Interval(30_000)
+  async retomarAsParadas(): Promise<number> {
+    if (ehServidorLocal() || this.retomando || !this.ferramentas.estaPronto) return 0;
+    this.retomando = true;
+    try {
+      const paradas = await this.respostas.pegarAsParadas();
+      for (const p of paradas) {
+        const desistir = p.tentativas > TENTATIVAS_DA_RESPOSTA;
+        this.logger.warn(`resposta parada (empresa ${String(p.msg?.tenantId ?? '').slice(0, 8)}, tentativa ${p.tentativas}): ${desistir ? 'chama a equipe' : 'retomada'}`);
+        await this.vagas.com(async () => {
+          if (desistir) {
+            await this.caminhoDeFalha(p.msg);
+            await this.respostas.terminar(p, 'falhou');
+            return;
+          }
+          const trilha = await this.responder(p.msg, { antes: p.antes, retomada: true });
+          await this.respostas.terminar(p, trilha.falha ? 'falhou' : 'respondida');
+        });
+      }
+      return paradas.length;
+    } catch (e: any) {
+      this.logger.warn(`a retomada das respostas paradas falhou: ${e?.message ?? e}`);
+      return 0;
+    } finally {
+      this.retomando = false;
+    }
+  }
+
+  /** O caminho de falha (os nós "Falha: chama a equipe" e "Mensagem de falha"): UMA chamada ao `responder`. Nunca lança. */
+  private async caminhoDeFalha(msg: any): Promise<void> {
+    try {
+      const c = this.conversa(msg);
+      const chamado = await this.ferramentas.chamarAEquipe(c, chamadoDaFalha(msg)).catch((e: any) => (this.logger.warn(`o chamado do caminho de falha não abriu: ${e?.message ?? e}`), null));
+      await this.ferramentas.responder(mensagemDeFalha(chamado, msg) as any);
+    } catch (e: any) {
+      this.logger.error(`o caminho de falha não saiu: ${e?.message ?? e}`);
+    }
   }
 
   onModuleDestroy(): void {
@@ -156,18 +240,17 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
    * a memória da resposta (A4, `common/memo-da-resposta.ts`): o cardápio é montado uma vez para as instruções, o contexto e
    * todas as ferramentas desta resposta.
    */
-  responder(msg: any): Promise<TrilhaDaResposta> {
-    return comMemoDaResposta(() => this.responderComMemo(msg));
+  responder(msg: any, opcoes: OpcoesDaResposta = {}): Promise<TrilhaDaResposta> {
+    return comMemoDaResposta(() => this.responderComMemo(msg, opcoes));
   }
 
-  private async responderComMemo(msg: any): Promise<TrilhaDaResposta> {
+  private async responderComMemo(msg: any, opcoes: OpcoesDaResposta): Promise<TrilhaDaResposta> {
     const inicio = Date.now();
     const fimDoPrazo = inicio + TETOS.prazoMs;
     const c = this.conversa(msg);
     const tenantId = String(msg.tenantId);
     const veioDeAudio = msg?.tipo === 'audio';
     const modelo = modeloDoAtendente();
-    const esforco = esforcoDoAtendente();
     const medir = async <T>(p: Promise<T>): Promise<[T, number]> => {
       const t = Date.now();
       const v = await p;
@@ -180,13 +263,19 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       medir(this.ferramentas.contexto(c).catch(() => null)),
       veioDeAudio ? medir(this.ouvir(msg)) : Promise.resolve(null),
     ]);
-    const { pergunta, tom } = veioDeAudio ? perguntaDoAudio(audio ? audio[0] : null) : { pergunta: perguntaDoTexto(msg), tom: '' };
+    const lida = veioDeAudio ? perguntaDoAudio(audio ? audio[0] : null) : { pergunta: perguntaDoTexto(msg), tom: '' };
+    const tom = lida.tom;
+    // A3: o texto da resposta que morreu num reinício vai antes (o cliente não repete); na retomada, o aviso de não refazer nada.
+    const pergunta = [...(opcoes.antes ?? []), lida.pergunta].join('\n');
+    const perguntaParaAIa = opcoes.retomada ? pergunta + AVISO_DA_RETOMADA : pergunta;
 
     // 2. A memória da conversa.
     const conversa = chaveDaMemoria(msg, contexto);
     const memoria = mensagensDaMemoria(await this.memoria.ler(tenantId, conversa));
 
-    // 3. O laço, com a trava do 2.9.2.
+    // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
+    const emCurso = !!contexto?.emCurso;
+    const esforco = esforcoDoAtendente(process.env, emCurso);
     const daConversa = sistemaDaConversa({ nome: msg?.nome, veioDeAudio, resumo: resumoDoCliente(contexto) });
     const portas = {
       pedir: (p: any) => this.ia.pedir(tenantId, p),
@@ -195,21 +284,27 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       esforco,
       recurso: RECURSO_DO_ATENDENTE,
       fimDoPrazo,
+      // A3: o que o cliente escreveu no meio entra nesta mesma resposta (só o WhatsApp tem "resposta em andamento").
+      ...(canalDaMensagem(msg) === 'whatsapp' ? { chegou: () => tirarOQueChegou(msg.tenantId, msg.de) } : {}),
     };
-    const emCurso = !!contexto?.emCurso;
     const textoDe = (r: FimDoLaco) => (r.motivo === null ? r.texto : '');
-    let r: FimDoLaco = await responderNoLaco(portas, instrucoes || INSTRUCOES_DE_RESERVA, daConversa, memoria, pergunta);
+    let r: FimDoLaco = await responderNoLaco(portas, instrucoes || INSTRUCOES_DE_RESERVA, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;
     let consultas = [...r.consultas];
+    const chegaram = { textos: [...r.chegaram.textos], ids: [...r.chegaram.ids] };
     let trava: string | null = null;
     let falha: string | null = r.motivo === 'falha_da_ia' || r.motivo === 'nao_fechou' || r.motivo === 'sem_prazo' ? r.motivo : null;
     if (!falha) {
       const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta, emCurso, tentativa: 0 });
       if (conf.tentarDeNovo) {
         trava = conf.motivo;
-        const r2 = await responderNoLaco(portas, instrucoes || INSTRUCOES_DE_RESERVA, daConversa, memoria, pergunta + avisoParaTentarDeNovo(conf.motivo, r.usouFerramenta));
+        // A 2ª tentativa leva também o que chegou no meio da 1ª (já tirado da fila: senão, se perderia).
+        const perguntaDaSegunda = [perguntaParaAIa, ...chegaram.textos].join('\n') + avisoParaTentarDeNovo(conf.motivo, r.usouFerramenta);
+        const r2 = await responderNoLaco(portas, instrucoes || INSTRUCOES_DE_RESERVA, daConversa, memoria, perguntaDaSegunda);
         trilhaDoLaco = somar(trilhaDoLaco, r2.trilha);
         consultas = [...consultas, ...r2.consultas];
+        chegaram.textos.push(...r2.chegaram.textos);
+        chegaram.ids.push(...r2.chegaram.ids);
         r = r2;
         if (r2.motivo === 'falha_da_ia' || r2.motivo === 'nao_fechou' || r2.motivo === 'sem_prazo') falha = r2.motivo;
         // A segunda nunca tenta de novo: vazia → o caminho de falha; sem ferramenta → a resposta segue.
@@ -219,16 +314,17 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       }
     }
 
-    // 4. A resposta (UMA chamada ao `responder`).
+    // 4. A resposta (UMA chamada ao `responder`). Com o que chegou no meio, a resposta cita a ÚLTIMA mensagem do cliente.
+    const msgDaResposta = chegaram.ids.length ? { ...msg, mensagemIds: [...idsDaMensagem(msg), ...chegaram.ids] } : msg;
+    const perguntaDaVez = [pergunta, ...chegaram.textos].join('\n');
     let msVoz: number | null = null;
     let falou = false;
     const t4 = Date.now();
     try {
       if (falha) {
-        const chamado = await this.ferramentas.chamarAEquipe(c, chamadoDaFalha(msg)).catch((e: any) => (this.logger.warn(`o chamado do caminho de falha não abriu: ${e?.message ?? e}`), null));
-        await this.ferramentas.responder(mensagemDeFalha(chamado, msg) as any);
+        await this.caminhoDeFalha(msgDaResposta);
       } else {
-        const prep = prepararResposta({ bruto: textoDe(r), msg, pergunta, tomDoCliente: tom });
+        const prep = prepararResposta({ bruto: textoDe(r), msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
         let audioBase64: string | null = null;
         if (prep.falar) {
           const tv = Date.now();
@@ -269,13 +365,16 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       falha,
       audio: veioDeAudio,
       falou,
+      chegaramNoMeio: chegaram.textos.length,
+      retomada: !!opcoes.retomada,
     };
-    if (!falha) await this.memoria.guardar(tenantId, conversa, { pergunta, resposta: textoDe(r), consultas }, trilha);
+    if (!falha) await this.memoria.guardar(tenantId, conversa, { pergunta: perguntaDaVez, resposta: textoDe(r), consultas }, trilha);
     this.logger.log(
       `resposta em ${(trilha.ms / 1000).toFixed(1)} s (empresa ${tenantId.slice(0, 8)}; instruções ${msInstrucoes} ms, contexto ${msContexto} ms` +
         `${trilha.msAudio != null ? `, áudio ${trilha.msAudio} ms` : ''}; IA ${trilha.chamadas}× [${trilha.msDaIa.join(', ')}] ms, cache lido ${trilha.tokensCacheLeitura}/${trilha.tokensEntrada + trilha.tokensCacheEscrita + trilha.tokensCacheLeitura} tokens` +
         `; ferramentas ${trilha.ferramentas.map((f) => `${f.nome}${f.ok ? '' : '!'} ${f.ms}`).join(', ') || 'nenhuma'}` +
-        `${msVoz != null ? `; voz ${msVoz} ms` : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''})`,
+        `${msVoz != null ? `; voz ${msVoz} ms` : ''}${chegaram.textos.length ? `; chegaram no meio ${chegaram.textos.length}` : ''}` +
+        `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''})`,
     );
     return trilha;
   }

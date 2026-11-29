@@ -49,6 +49,10 @@ descrever('PIX pela Rede no cardápio online (Postgres)', () => {
   const pixs = new Map<string, PixFalso>();
   const tidsQueFalham = new Set<string>();
   const devolucoes: { tid: string; amount: number }[] = [];
+  // FIN-R3-04: o código da resposta da devolução (359 feita, 360 em processamento) e o status da consulta por refundId.
+  let respostaDaDevolucao = '359';
+  let ultimoRefundId = '';
+  const situacaoDaDevolucao = new Map<string, string>();
   let seq = 4001261105;
   const resp = (status: number, corpo: any) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
   const consulta = (p: PixFalso) =>
@@ -62,9 +66,9 @@ descrever('PIX pela Rede no cardápio online (Postgres)', () => {
       const u = new URL(String(url));
       const metodo = init?.method ?? 'GET';
       if (u.pathname.endsWith('/oauth2/token')) return resp(200, { access_token: 'tk', expires_in: 1439 });
-      const m = u.pathname.match(/\/v2\/transactions(?:\/(\d+))?(\/refunds)?$/);
+      const m = u.pathname.match(/\/v2\/transactions(?:\/(\d+))?(\/refunds(?:\/([^/]+))?)?$/);
       if (!m) throw new Error(`fetch inesperado: ${url}`);
-      const [, tid, refunds] = m;
+      const [, tid, refunds, refundId] = m;
       if (tid && tidsQueFalham.has(tid)) throw new TypeError('fetch failed');
       if (metodo === 'POST' && !tid) {
         const b = JSON.parse(init.body);
@@ -79,9 +83,22 @@ descrever('PIX pela Rede no cardápio online (Postgres)', () => {
       }
       const p = pixs.get(String(tid));
       if (!p) return resp(404, { returnCode: '78', returnMessage: 'Transaction not found.' });
+      if (refunds && refundId) {
+        // Consulta de cancelamento por refundId (o exemplo da doc: refundId, tid, amount, status, statusHistory).
+        if (metodo !== 'GET') throw new Error(`método inesperado na consulta da devolução: ${metodo}`);
+        const s = situacaoDaDevolucao.get(refundId);
+        if (s === undefined) return resp(404, { returnCode: '362', returnMessage: 'RefundId not found' });
+        return resp(200, { refundId, tid: p.tid, amount: 2500, ...(s ? { status: s, statusHistory: [{ status: s }] } : {}) });
+      }
       if (refunds) {
         devolucoes.push({ tid: p.tid, amount: JSON.parse(init.body).amount });
-        return resp(200, { refundId: randomUUID(), tid: p.tid, returnCode: '359', returnMessage: 'Refund successful.' });
+        ultimoRefundId = randomUUID();
+        return resp(200, {
+          refundId: ultimoRefundId,
+          tid: p.tid,
+          returnCode: respostaDaDevolucao,
+          returnMessage: respostaDaDevolucao === '360' ? 'Refund request has been successful' : 'Refund successful.',
+        });
       }
       return resp(200, consulta(p));
     }) as any;
@@ -91,6 +108,8 @@ descrever('PIX pela Rede no cardápio online (Postgres)', () => {
     tidsQueFalham.clear();
     cancelados.length = 0;
     devolucoes.length = 0;
+    respostaDaDevolucao = '359';
+    situacaoDaDevolucao.clear();
     CardapioService.LOTE_PIX_REDE = loteAntes;
   });
   afterAll(async () => {
@@ -281,26 +300,28 @@ descrever('PIX pela Rede no cardápio online (Postgres)', () => {
 
   // ── Revisão do cardápio e delivery de 25/11/2026 (lote C2) ───────────────────────────────────────────────────────────────
 
-  it('CAR-B-04: o sinal aprovado DEPOIS do cancelamento volta ao cliente uma vez, e o aviso "Encomenda confirmada" não sai', async () => {
+  // CAR-B-04 (o sinal aprovado DEPOIS do cancelamento volta uma vez, sem o aviso "Encomenda confirmada") mudou para
+  // `estorno-pix-pg.spec.ts` (FIN-R3-03, rodada 3 do Financeiro): a devolução agora entra na fila `pedido_estorno` (só da nuvem,
+  // mig 372) na mesma transação da confirmação, e a spec que aplica a 372 é aquela (ERR-451).
+
+  // FIN-R3-04 (rodada 3 do Financeiro, 29/11/2026): a Rede responde 360 ("Pedido de estorno realizado com sucesso" = em
+  // processamento) e o estorno virava "feito". Pela doc oficial: 359 = feita; 360 = em processamento; o desfecho sai da consulta
+  // por refundId (Done / Denied / Processing).
+  it('FIN-R3-04: devolução com 360 volta "processando" com o refundId; a consulta pelo refundId diz o desfecho', async () => {
     const { t } = await loja();
     await integracaoRede(t, cifrar('chave-real'));
     const tid = pixGerado(randomUUID(), 'Approved', new Date());
-    const id = await pedido(t, { sinal_status: 'pendente', sinal_valor: 10, gateway_provider: 'rede', gateway_payment_id: tid, pago: false });
-    await q(`update pedido_externo set status = 'cancelado' where id = $1`, [id]); // o cliente cancelou com o Pix em trânsito
-    let avisos = 0;
-    const avisoAntes = (cardapio as any).avisarSinalPago;
-    (cardapio as any).avisarSinalPago = async () => {
-      avisos++;
-    };
-    try {
-      await (cardapio as any).aprovarPagamento(t, id);
-      await (cardapio as any).aprovarPagamento(t, id); // o webhook repetido não devolve de novo
-    } finally {
-      (cardapio as any).avisarSinalPago = avisoAntes;
+    respostaDaDevolucao = '360';
+    const r = await cardapio.reembolsarPagamentoTotal(t, 'rede', tid);
+    expect(r).toMatchObject({ id: ultimoRefundId, situacao: 'processando' });
+    expect(devolucoes).toEqual([{ tid, amount: 2500 }]);
+    for (const [status, esperado] of [['Done', 'feito'], ['Denied', 'negado'], ['Processing', 'processando'], ['', 'processando']] as const) {
+      situacaoDaDevolucao.set(r.id, status);
+      expect(await cardapio.conferirEstorno(t, 'rede', tid, r.id)).toBe(esperado);
     }
-    expect(devolucoes).toEqual([{ tid, amount: 1000 }]);
-    expect(await ler(id)).toMatchObject({ status: 'cancelado', sinal_status: 'reembolsado' });
-    expect(avisos).toBe(0);
+    // 359: a devolução saiu de vez.
+    respostaDaDevolucao = '359';
+    expect(await cardapio.reembolsarPagamentoTotal(t, 'rede', pixGerado(randomUUID(), 'Approved', new Date()))).toMatchObject({ situacao: 'feito' });
   });
 
   it('CAR-B-04: dois pedidos de devolução juntos do mesmo sinal devolvem UMA vez', async () => {

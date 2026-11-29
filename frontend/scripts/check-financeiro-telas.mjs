@@ -79,6 +79,20 @@ try {
     assert.equal(L.vazioDe('ok', 0, 'Nenhuma forma cadastrada.'), 'Nenhuma forma cadastrada.');
   });
 
+  await caso('Rodada 3 — contas: aba de agora, páginas, chave do cadastro e a baixa já registrada', () => {
+    const tela = readFileSync(join(src, 'app', 'financeiro', 'page.tsx'), 'utf8');
+    // FIN-R2-31: depois de pagar, estornar, excluir ou salvar, recarrega a aba que está na tela AGORA, não a do clique.
+    assert.doesNotMatch(tela, /await carregar\(filtro\)/, 'a recarga depois da ação usa a aba do clique (FIN-R2-31)');
+    assert.match(tela, /filtroAtual\.current = filtro/);
+    // FIN-R3-13: a lista vem em páginas e o "Carregar mais" continua depois da posição da última.
+    assert.match(tela, /apos: ultima\.posicao/, 'sem "Carregar mais" pela posição (FIN-R3-13)');
+    assert.match(tela, /Carregar mais/);
+    // FIN-R3-06: a conta nova vai com a chave do formulário, trocada a cada cadastro feito.
+    assert.match(tela, /chave: chaveDoCadastro\.current/, 'o cadastro sem a chave do formulário (FIN-R3-06)');
+    // FIN-R2-05: a baixa já registrada com outro valor/forma fecha o diálogo e relê (o próximo pagamento é outra chave).
+    assert.match(tela, /BAIXA_JA_REGISTRADA/);
+  });
+
   await caso('FIN-R2-35: 01:30 UTC de 29/11 é 22:30 de 28/11 na loja — data e hora, e só a hora no TEF', () => {
     const instante = '2026-11-29T01:30:00Z';
     assert.equal(H.dataHoraNaLoja(instante), '28/11, 22:30');
@@ -120,6 +134,51 @@ try {
     assert.equal(V.lerValorDigitado(''), null);
     const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
     assert.match(tela, /lerValorDigitado\(dto\.taxaExtra\)/, 'a tela manda o texto cru da taxa');
+  });
+
+  const F = await carregar(join(src, 'lib', 'forma-pagamento.ts'), 'forma.mjs');
+
+  await caso('FIN-R3-11: editar a forma manda só o que mudou — a observação não leva de volta a taxa antiga', () => {
+    const lida = { id: 'f1', nome: 'Vale', tipo: 'vr', cardapio: false, tiposPedido: ['delivery', 'balcao'], taxaExtra: '2.50', obs: null, bandeiras: [] };
+    assert.deepEqual(F.mudancasDaForma(lida, { ...lida, obs: 'só no balcão', taxaExtra: 2.5 }), { obs: 'só no balcão' });
+    assert.deepEqual(F.mudancasDaForma(lida, { ...lida, taxaExtra: 3 }), { taxaExtra: 3 });
+    assert.deepEqual(F.mudancasDaForma(lida, { ...lida, tiposPedido: ['balcao', 'delivery'], obs: '' }), {});
+    assert.deepEqual(F.mudancasDaForma(lida, { ...lida, taxaExtra: null }), { taxaExtra: null });
+    // Forma nova: vai tudo.
+    assert.deepEqual(Object.keys(F.mudancasDaForma({}, { nome: 'Ame', tipo: 'outro', taxaExtra: null })).sort(), ['nome', 'taxaExtra', 'tipo']);
+    const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
+    assert.match(tela, /mudancasDaForma\(/, 'a tela manda a forma inteira (FIN-R3-11)');
+    assert.match(tela, /versao: edit\?\.versao/, 'a edição sem a versão lida (FIN-R3-11)');
+  });
+
+  await caso('FIN-R3-15 e FIN-R3-16: um envio por vez, com chave; o ativar mostra o que o servidor gravou', () => {
+    for (const arq of [join(src, 'app', 'formas-pagamento', 'page.tsx'), join(src, 'components', 'financeiro', 'formas-pagamento-card.tsx')]) {
+      const texto = readFileSync(arq, 'utf8');
+      assert.match(texto, /emCurso\.current\.has\(f\.id\)/, `${arq}: o ativar sem trava enquanto vai (FIN-R3-16)`);
+      assert.match(texto, /r\?\.ativo/, `${arq}: a tela não usa o estado devolvido pelo servidor (FIN-R3-16)`);
+      assert.doesNotMatch(texto, /ativo: !x\.ativo/, `${arq}: a tela inverte sozinha a cada clique (FIN-R3-16)`);
+      assert.match(texto, /chave: (dto\.chave|chaveDoAdicionar\.current)/, `${arq}: a forma nova sem a chave (FIN-R3-15)`);
+    }
+    const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
+    assert.match(tela, /if \(salvando\) return;/, 'o "Salvar" manda de novo enquanto o primeiro vai (FIN-R3-15)');
+  });
+
+  await caso('FIN-R3-17: a leitura automática que saiu antes do "ligar" não desfaz o TEF ligado', async () => {
+    const fila = L.soAMaisNova();
+    let cfg = { ativo: false };
+    const leitura = adiada();
+    const ligar = adiada();
+    const r1 = fila(() => leitura.p, (c) => (cfg = c));
+    const r2 = fila(() => ligar.p, (c) => (cfg = c));
+    ligar.ok({ ativo: true });
+    await r2;
+    leitura.ok({ ativo: false }); // a leitura velha chega depois
+    await r1;
+    assert.deepEqual(cfg, { ativo: true });
+    const tela = readFileSync(join(src, 'app', 'tef', 'page.tsx'), 'utf8');
+    assert.match(tela, /filaDaConfig\(\s*\(\) => api\.tefConfig\(\)/, 'a leitura da configuração fora da fila (FIN-R3-17)');
+    assert.match(tela, /filaDaConfig\(\s*\(\) => api\.setTefConfig\(/, 'o ligar/desligar fora da fila (FIN-R3-17)');
+    assert.match(tela, /if \(gravando\.current\) return;/, 'a leitura sai enquanto o ligar grava (FIN-R3-17)');
   });
 
   console.log(`check:financeiro-telas — ${n} casos ok`);

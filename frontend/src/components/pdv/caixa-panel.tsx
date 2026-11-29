@@ -8,7 +8,7 @@ import { toast } from '@/lib/toast';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante } from '@/lib/comprovante';
 import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
-import { intencaoValeParaOTurno, novaIntencao, type IntencaoDoCaixa } from '@/lib/intencao-do-caixa';
+import { intencaoValeParaOTurno, novaIntencao, rascunhoServeParaOTurno, type IntencaoDoCaixa } from '@/lib/intencao-do-caixa';
 import { uuid } from '@/lib/uuid';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -84,8 +84,29 @@ export function CaixaPanel({
   // caixa a cada 15 s, e a confirmação mandava o turno que estivesse na tela NAQUELE momento (o B, se o A fechou no meio).
   const movIntencao = useRef<IntencaoDoCaixa | null>(null);
   const fecharIntencao = useRef<IntencaoDoCaixa | null>(null);
+  // O turno em que o rascunho dos campos foi digitado (FIN-R2-01, rodada 3): de outro turno, sai inteiro.
+  const turnoDoRascunho = useRef<string | null>(caixa?.id ?? null);
+  // A mesma chave voltou com OUTRO valor (FIN-R2-02, rodada 3): o servidor devolve o que ficou gravado e a tela pede a decisão.
+  const [divergente, setDivergente] = useState<null | { original: { valor: number; descricao?: string | null } | null; valor: number }>(null);
+  function descartarRascunho() {
+    setMovValor('');
+    setMovDesc('');
+    setMovSenha('');
+    setInformados({ dinheiro: '', cartao: '', pix: '' });
+    setObs('');
+    setJustificativa('');
+    setMantidos(new Set());
+    setAgendadosOk(false);
+    setDivergente(null);
+  }
+  function rascunhoDoTurnoDaTela() {
+    if (!rascunhoServeParaOTurno(turnoDoRascunho.current, caixa?.id)) descartarRascunho();
+    turnoDoRascunho.current = caixa?.id ?? null;
+  }
   function abrirMov(tipo: 'sangria' | 'suprimento') {
+    rascunhoDoTurnoDaTela();
     movIntencao.current = novaIntencao(caixa?.id, uuid);
+    setDivergente(null);
     setMov(tipo);
   }
   // O turno mudou (ou fechou) com um diálogo aberto: ele fecha, sem levar os valores do turno anterior para o novo.
@@ -101,11 +122,14 @@ export function CaixaPanel({
       fecharIntencao.current = null;
       toast.error('O turno mudou enquanto você contava. Confira o turno aberto agora antes de fechar.');
     }
+    // E o que foi digitado para o turno anterior sai inteiro (FIN-R2-01, rodada 3): reaberto, o diálogo começa vazio.
+    rascunhoDoTurnoDaTela();
     // Só quando o turno da tela muda: abrir e fechar o diálogo não dispara o aviso.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caixa?.id]);
 
   async function abrirFechamento() {
+    rascunhoDoTurnoDaTela();
     fecharIntencao.current = novaIntencao(caixa?.id, uuid);
     setPend(null);
     setJustificativa('');
@@ -162,6 +186,7 @@ export function CaixaPanel({
       setMov(null);
       return toast.error('O turno mudou enquanto você preenchia. Confira o turno aberto agora e faça de novo.');
     }
+    setDivergente(null);
     setBusy(true);
     try {
       const r: any = await api.movimentarCaixa({
@@ -188,6 +213,11 @@ export function CaixaPanel({
       setMovSenha('');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Erro ao movimentar o caixa';
+      // A mesma janela já lançou OUTRO valor (FIN-R2-02, rodada 3): mostra o que ficou gravado e pede a decisão explícita.
+      if ((e as any)?.code === 'CAIXA_MOVIMENTO_DIVERGENTE') {
+        setDivergente({ original: ((e as any)?.details as any)?.original ?? null, valor });
+        return;
+      }
       // O perfil passou a pedir a senha depois do login: mostra o campo em vez de só recusar.
       if (mov === 'sangria' && /senha de autoriza/i.test(msg)) setPedeSenha(true);
       toast.error(msg);
@@ -199,6 +229,23 @@ export function CaixaPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  // As duas saídas do movimento divergente (FIN-R2-02, rodada 3): ficar com o que já foi gravado, ou lançar OUTRO movimento
+  // (outra chave — uma operação nova, de propósito), nunca a correção calada do primeiro.
+  function manterRegistrado() {
+    movIntencao.current = null;
+    setMov(null);
+    descartarRascunho();
+    onChange();
+  }
+  function lancarOutro() {
+    if (!intencaoValeParaOTurno(movIntencao.current, caixa?.id)) {
+      setMov(null);
+      return toast.error('O turno mudou enquanto você preenchia. Confira o turno aberto agora e faça de novo.');
+    }
+    movIntencao.current = novaIntencao(caixa?.id, uuid);
+    void confirmarMov();
   }
 
   async function confirmarFechar() {
@@ -351,7 +398,7 @@ export function CaixaPanel({
             <div className="space-y-3">
               <div className="space-y-1">
                 <Label htmlFor="caixa-mov-valor" className="text-xs">Valor</Label>
-                <Input id="caixa-mov-valor" type="number" inputMode="decimal" value={movValor} onChange={(e) => setMovValor(e.target.value)} placeholder="0,00" autoFocus />
+                <Input id="caixa-mov-valor" type="number" inputMode="decimal" value={movValor} onChange={(e) => { setMovValor(e.target.value); setDivergente(null); }} placeholder="0,00" autoFocus />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="caixa-mov-descricao" className="text-xs">{mov === 'sangria' ? 'Motivo (opcional)' : 'Descrição (opcional)'}</Label>
@@ -364,10 +411,29 @@ export function CaixaPanel({
                 </div>
               )}
             </div>
-            <div className="mt-4 flex gap-2">
-              <Button type="button" variant="ghost" className="flex-1" onClick={() => setMov(null)}>Cancelar</Button>
-              <Button type="button" className="flex-1" onClick={confirmarMov} disabled={busy}>{busy ? '…' : 'Confirmar'}</Button>
-            </div>
+            {divergente ? (
+              <div role="alert" className="mt-4 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+                <p className="font-semibold">
+                  {mov === 'sangria' ? 'Esta sangria já foi registrada' : 'Este suprimento já foi registrado'}
+                  {divergente.original ? ` com ${brl(divergente.original.valor)}` : ''}.
+                </p>
+                <p className="mt-1 text-xs">
+                  Você confirmou agora {brl(divergente.valor)}, e nada novo foi lançado. Fique com o que já está no caixa ou lance{' '}
+                  {mov === 'sangria' ? 'outra sangria separada' : 'outro suprimento separado'}.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" className="flex-1" onClick={manterRegistrado}>Manter o registrado</Button>
+                  <Button type="button" size="sm" className="flex-1" onClick={lancarOutro} disabled={busy}>
+                    {busy ? '…' : `${mov === 'sangria' ? 'Lançar outra' : 'Lançar outro'} de ${brl(divergente.valor)}`}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 flex gap-2">
+                <Button type="button" variant="ghost" className="flex-1" onClick={() => setMov(null)}>Cancelar</Button>
+                <Button type="button" className="flex-1" onClick={confirmarMov} disabled={busy}>{busy ? '…' : 'Confirmar'}</Button>
+              </div>
+            )}
           </Card>
         </div>
       )}

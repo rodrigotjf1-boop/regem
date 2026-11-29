@@ -287,6 +287,57 @@ descrever('Banco e repasses (Postgres)', () => {
     expect(await linhas(t)).toHaveLength(2);
   });
 
+  // FIN-R2-34 (rodada 3 do Financeiro, 29/11/2026): o grupo de FITID repetido maior que a folga. A conta já tem 23 (ou 45) linhas
+  // do mesmo FITID, dia e valor; o arquivo traz só a linha NOVA. A procura parava na posição 21 e a nova ganhava a 22 — que já
+  // existia: a prévia dizia "1 novo" e a gravação, "repetida". Agora a procura anda de página em página até o fim do grupo.
+  it.each([[23], [45]])('FIN-R2-34: com %i linhas do mesmo FITID na conta, a nova entra — a prévia e a gravação dizem o mesmo', async (n) => {
+    const { t, user } = await novaEmpresa();
+    // A descrição de cada linha difere em LETRAS (o resumo da regra ignora os algarismos): AA, AB, … — 23 e 45 conteúdos distintos.
+    const letras = (i: number) => `${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`;
+    const doGrupo = (i: number) => ({ d: '20261108', v: '8,00', f: 'DOC-GRANDE', m: `CRED STONE LOTE ${letras(i)}` });
+    expect(await svc.importar(user, null, sgml(Array.from({ length: n }, (_x, i) => doGrupo(i))))).toMatchObject({ novos: n });
+    const soANova = sgml([doGrupo(n)]);
+    expect(await svc.conferir(t, null, soANova)).toMatchObject({ novos: 1 });
+    expect(await svc.importar(user, null, soANova)).toMatchObject({ novos: 1, repetidos: 0 });
+    expect(await linhas(t)).toHaveLength(n + 1);
+    // e o mesmo arquivo de novo não cria nada; o grupo inteiro de novo também não
+    expect(await svc.conferir(t, null, soANova)).toMatchObject({ novos: 0 });
+    expect(await svc.importar(user, null, soANova)).toMatchObject({ novos: 0 });
+    expect(await svc.importar(user, null, sgml(Array.from({ length: n + 1 }, (_x, i) => doGrupo(i))))).toMatchObject({ novos: 0 });
+    expect(await linhas(t)).toHaveLength(n + 1);
+  });
+
+  // FIN-R3-08 (rodada 3): o arquivo com a retificação do banco (um lançamento que SUBSTITUI outro) somava o original e o
+  // substituto. Enquanto o Regem não aplica a correção, o arquivo é recusado na prévia e na gravação, sem gravar nada.
+  it('FIN-R3-08: retificação do banco — não abre, não grava e diz o que fazer', async () => {
+    const { t, user } = await novaEmpresa();
+    const comCorrecao = Buffer.from(
+      sgml([{ d: '20261105', v: '10,00', f: 'R1', m: 'PIX RECEBIDO' }, { d: '20261105', v: '12,00', f: 'R2', m: 'PIX RECEBIDO' }])
+        .toString('latin1')
+        .replace('<FITID>R2', '<FITID>R2<CORRECTFITID>R1<CORRECTACTION>REPLACE'),
+      'latin1',
+    );
+    const frase = 'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não lê correções. Baixe de novo o extrato do período no banco: o arquivo novo já vem corrigido.';
+    expect(await svc.conferir(t, null, comCorrecao)).toEqual({ caso: 'nao_abre', motivo: frase });
+    await expect(svc.importar(user, null, comCorrecao)).rejects.toThrow(`Não consegui abrir esse arquivo. ${frase} Nada foi gravado.`);
+    expect(await linhas(t)).toHaveLength(0);
+  });
+
+  // FIN-R3-14 (rodada 3): o arquivo com dois meses da mesma conta. "Último extrato" abria o mês ANTERIOR (o período e o saldo eram
+  // os da 1ª resposta do arquivo).
+  it('FIN-R3-14: arquivo com outubro e novembro da mesma conta — a tela abre em novembro e o saldo gravado é o de novembro', async () => {
+    const { t, user } = await novaEmpresa();
+    const out = sgml([{ d: '20261015', v: '10,00', f: 'O1', m: 'PIX OUTUBRO' }], { de: '20261001', ate: '20261031', saldo: '100,00' }).toString('latin1');
+    const nov = sgml([{ d: '20261115', v: '20,00', f: 'N1', m: 'PIX NOVEMBRO' }], { de: '20261101', ate: '20261130', saldo: '250,00' }).toString('latin1');
+    const resp = (s: string) => s.slice(s.indexOf('<STMTTRNRS>'), s.indexOf('</STMTTRNRS>') + '</STMTTRNRS>'.length);
+    const doisMeses = Buffer.from(out.replace(resp(out), `${resp(out)}\n${resp(nov)}`), 'latin1');
+    expect(await svc.conferir(t, null, doisMeses)).toMatchObject({ periodo: { de: '2026-10-01', ate: '2026-11-30' }, saldoFinal: 25000, novos: 2 });
+    expect(await svc.importar(user, null, doisMeses)).toMatchObject({ novos: 2 });
+    expect(((await svc.listar(t, null, { periodo: 'ultimo' })) as any).periodo).toEqual({ de: '2026-11-01', ate: '2026-11-30' });
+    const [imp] = await q(`select periodo_de::text as de, periodo_ate::text as ate, saldo_centavos, saldo_em::text as em from banco_importacao where tenant_id = $1`, [t]);
+    expect(imp).toEqual({ de: '2026-10-01', ate: '2026-11-30', saldo_centavos: '25000', em: '2026-11-30' });
+  });
+
   // Decisão do dono na auditoria do Financeiro (rodada 2): a conta pela IDENTIDADE (o resumo do banco + número inteiro), não só
   // pelo final. Duas contas do mesmo banco que terminam em 7654 eram a mesma: o extrato da outra entrava e somava.
   it('a outra conta do mesmo banco com o mesmo final é recusada na conferência e na importação; a da loja segue entrando', async () => {

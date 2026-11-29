@@ -356,25 +356,77 @@ export function saldoLedger(movimentos: MovLedger[]): number {
 export function proximaData(
   base: string | null,
   recorrencia: string,
+  diaDaSerie?: number | null,
 ): string | null {
-  if (!base) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(base));
-  if (!m) return null;
-  const ano = Number(m[1]);
-  const mes = Number(m[2]);
-  const dia = Number(m[3]);
-  const p2 = (n: number) => String(n).padStart(2, '0');
+  return ocorrenciaDaSerie(base, recorrencia, diaDaSerie, 1);
+}
+
+const p2 = (n: number) => String(n).padStart(2, '0');
+const isoUTC = (d: Date) => `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+const lerISO = (s: string | null | undefined) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s ?? ''));
+  return m ? { ano: Number(m[1]), mes: Number(m[2]), dia: Number(m[3]) } : null;
+};
+
+/**
+ * A `k`-ésima ocorrência da série depois de `base` (k = 1 é a próxima). Mensal: no DIA DA SÉRIE (o dia original — decisão do
+ * dono de 29/11/2026, rodada 3 da auditoria do Financeiro), e no último dia do mês só quando o mês não tem esse dia:
+ * 31/01 → 28/02 → 31/03. Antes a próxima saía do dia da conta anterior e a série "encolhia": 31/01 → 28/02 → 28/03.
+ * Sem o dia da série, vale o dia da própria base (o comportamento de antes).
+ */
+export function ocorrenciaDaSerie(
+  base: string | null,
+  recorrencia: string,
+  diaDaSerie: number | null | undefined,
+  k: number,
+): string | null {
+  const b = lerISO(base);
+  if (!b || !(k >= 1)) return null;
   if (recorrencia === 'semanal' || recorrencia === 'quinzenal') {
-    const d = new Date(Date.UTC(ano, mes - 1, dia + (recorrencia === 'semanal' ? 7 : 15)));
-    return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+    return isoUTC(new Date(Date.UTC(b.ano, b.mes - 1, b.dia + k * (recorrencia === 'semanal' ? 7 : 15))));
   }
   if (recorrencia === 'mensal') {
-    const proxAno = mes === 12 ? ano + 1 : ano;
-    const proxMes = mes === 12 ? 1 : mes + 1;
-    const ultimoDia = new Date(Date.UTC(proxAno, proxMes, 0)).getUTCDate();
-    return `${proxAno}-${p2(proxMes)}-${p2(Math.min(dia, ultimoDia))}`;
+    const primeiro = new Date(Date.UTC(b.ano, b.mes - 1 + k, 1));
+    const ano = primeiro.getUTCFullYear();
+    const mes = primeiro.getUTCMonth();
+    const ultimoDia = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate();
+    const dia = diaDaSerie && diaDaSerie >= 1 && diaDaSerie <= 31 ? diaDaSerie : b.dia;
+    return `${ano}-${p2(mes + 1)}-${p2(Math.min(dia, ultimoDia))}`;
   }
   return null;
+}
+
+/**
+ * As ocorrências da série DEPOIS de `base` que caem entre `desde` e `ate` (inclusive), calculadas a partir da primeira que
+ * passa de `desde` — sem andar a série desde o começo (FIN-R2-22, parcial da rodada 3: o teto de 400 voltas deixava a conta
+ * semanal antiga sem nenhuma ocorrência na projeção, porque as 400 semanas acabavam antes de hoje).
+ */
+export function ocorrenciasDaSerie(
+  base: string | null,
+  recorrencia: string,
+  diaDaSerie: number | null | undefined,
+  desde: string,
+  ate: string,
+): string[] {
+  const b = lerISO(base);
+  const d = lerISO(desde);
+  if (!b || !d || !lerISO(ate)) return [];
+  let k: number;
+  if (recorrencia === 'semanal' || recorrencia === 'quinzenal') {
+    const passo = recorrencia === 'semanal' ? 7 : 15;
+    const dias = Math.round((Date.UTC(d.ano, d.mes - 1, d.dia) - Date.UTC(b.ano, b.mes - 1, b.dia)) / 86_400_000);
+    k = Math.max(1, Math.ceil(dias / passo));
+  } else if (recorrencia === 'mensal') {
+    k = Math.max(1, (d.ano - b.ano) * 12 + (d.mes - b.mes));
+  } else return [];
+  const saida: string[] = [];
+  // O teto só protege de um horizonte absurdo: começa na primeira de `desde` em diante, então são poucas voltas.
+  for (let n = 0; n < 5000; n++, k++) {
+    const data = ocorrenciaDaSerie(base, recorrencia, diaDaSerie, k);
+    if (!data || data > ate) break;
+    if (data >= desde) saida.push(data);
+  }
+  return saida;
 }
 
 /**

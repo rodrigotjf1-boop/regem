@@ -38,6 +38,10 @@ const FILTROS = [
   { valor: 'pago', label: 'Pagos' },
 ];
 
+/** Contas por página (FIN-R3-13): a lista para em 100 e o "Carregar mais" traz as seguintes — antes, a 301ª nunca aparecia. */
+const PAGINA = 100;
+const daAba = (f: string): [string | undefined, string] => (f === 'pago' ? [undefined, 'pago'] : [f, 'aberto']);
+
 export default function FinanceiroPage() {
   const router = useRouter();
   // Títulos/resumo/fluxo/DRE exigem a permissão "financeiro". Sem ela, o usuário
@@ -76,14 +80,26 @@ export default function FinanceiroPage() {
   }>(null);
   const [pagandoOcupado, setPagandoOcupado] = useState(false);
   const chavesDoEstorno = useRef(chavesAteDarCerto(uuid));
+  // Uma chave por formulário de conta nova (FIN-R3-06): o "Cadastrar conta" de novo depois de a resposta se perder devolve a
+  // conta já criada, em vez de criar outra. Troca a cada cadastro feito.
+  const chaveDoCadastro = useRef(uuid());
+  // A aba de AGORA (FIN-R2-31): a recarga depois de estornar, pagar ou excluir é da aba que está na tela quando a ação
+  // termina — a que estava no clique deixava a lista em "carregando" para sempre se a pessoa trocou de aba no meio.
+  const filtroAtual = useRef(filtro);
+  filtroAtual.current = filtro;
+  const [temMais, setTemMais] = useState(false);
+  const [carregandoMais, setCarregandoMais] = useState(false);
+  // Cada lista nova (recarga) invalida o "Carregar mais" que ainda estava no caminho: ele não emenda na lista nova.
+  const geracaoDaLista = useRef(0);
 
   // Só a leitura mais nova pinta a tela (V64, FIN-R2-31): trocar de "A pagar" para "Pagos" antes de a primeira voltar
   // deixava a lista de contas EM ABERTO, com o botão "Pagar", embaixo da aba "Pagos".
   const ler = useRef(soAMaisNova()).current;
-  const carregar = useCallback(async (f: string) => {
+  const carregar = useCallback(async (f: string, quantas = PAGINA) => {
     // Gerente não acessa dados financeiros — só as formas de pagamento (card próprio).
     if (!isPresidente) return;
     setErro('');
+    const limite = Math.min(500, Math.max(PAGINA, quantas));
     await ler(
       async () => {
         const [res, forn, flx, dr, emp] = await Promise.all([
@@ -93,10 +109,8 @@ export default function FinanceiroPage() {
           api.financeiroDre(),
           api.empresaMinha(),
         ]);
-        const t =
-          f === 'pago'
-            ? await api.financeiroTitulos(undefined, 'pago')
-            : await api.financeiroTitulos(f, 'aberto');
+        const [tipo, status] = daAba(f);
+        const t = (await api.financeiroTitulos(tipo, status, { limite })) as any[];
         return { res, forn, flx, dr, emp, t };
       },
       ({ res, forn, flx, dr, emp, t }) => {
@@ -106,12 +120,38 @@ export default function FinanceiroPage() {
         setDre(dr);
         setMirrorDias(Number((emp as any)?.mirrorDias) || 60);
         setSnapshotHora(String((emp as any)?.snapshotHora ?? '06:00').slice(0, 5));
+        geracaoDaLista.current += 1;
         setTitulos(t);
         setTitulosDe(f);
+        setTemMais(t.length === limite);
       },
       (e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar'),
     );
   }, [isPresidente, ler]);
+  // Recarrega a aba de agora mantendo quantas contas a pessoa já tinha aberto na lista.
+  const recarregar = () => carregar(filtroAtual.current, titulosDe === filtroAtual.current ? titulos?.length ?? PAGINA : PAGINA);
+
+  async function carregarMais() {
+    const f = filtroAtual.current;
+    const ultima = titulosDe === f ? titulos?.[titulos.length - 1] : null;
+    if (!ultima?.posicao || carregandoMais) return;
+    const geracao = geracaoDaLista.current;
+    setCarregandoMais(true);
+    try {
+      const [tipo, status] = daAba(f);
+      const mais = (await api.financeiroTitulos(tipo, status, { limite: PAGINA, apos: ultima.posicao })) as any[];
+      if (geracao !== geracaoDaLista.current || filtroAtual.current !== f) return;
+      setTitulos((atuais) => {
+        const ja = new Set((atuais ?? []).map((x) => x.id));
+        return [...(atuais ?? []), ...mais.filter((x) => !ja.has(x.id))];
+      });
+      setTemMais(mais.length === PAGINA);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível carregar mais contas.');
+    } finally {
+      setCarregandoMais(false);
+    }
+  }
 
   useEffect(() => {
     if (!getToken()) {
@@ -148,8 +188,16 @@ export default function FinanceiroPage() {
       const r: any = await api.pagarTitulo(pagando.id, { valor, chave: pagando.chave, ...(pagando.forma ? { forma: pagando.forma } : {}) });
       toast.success(r?.quitado ? 'Conta quitada.' : `Baixa registrada. Falta ${brl(Number(r?.saldoRestante ?? 0))}.`);
       setPagando(null);
-      await carregar(filtro);
+      await recarregar();
     } catch (e) {
+      // A baixa desta chave já foi gravada com OUTRO valor ou forma (FIN-R2-05): o aviso diz o que ficou gravado; o diálogo
+      // fecha e a lista recarrega — outra baixa é um pagamento novo (chave nova).
+      if ((e as any)?.code === 'BAIXA_JA_REGISTRADA') {
+        toast.error(e instanceof Error ? e.message : 'Esta baixa já foi registrada.');
+        setPagando(null);
+        await recarregar();
+        return;
+      }
       // O diálogo fica aberto com a MESMA chave: confirmar de novo não duplica a baixa.
       toast.error(e instanceof Error ? e.message : 'Erro ao pagar');
     } finally {
@@ -164,7 +212,7 @@ export default function FinanceiroPage() {
       await api.estornarTitulo(id, { chave: chavesDoEstorno.current.de(id) });
       chavesDoEstorno.current.concluir(id);
       toast.success('Pagamento estornado.');
-      await carregar(filtro);
+      await recarregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao estornar');
     }
@@ -194,7 +242,7 @@ export default function FinanceiroPage() {
     try {
       await api.excluirTitulo(id);
       if (editId === id) cancelarEdicao();
-      await carregar(filtro);
+      await recarregar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao excluir');
     }
@@ -409,10 +457,21 @@ export default function FinanceiroPage() {
                 await api.atualizarTitulo(editId, body);
                 cancelarEdicao();
               } else {
-                await api.criarTitulo(body);
+                try {
+                  await api.criarTitulo({ ...body, chave: chaveDoCadastro.current });
+                } catch (e) {
+                  // Esta chave já cadastrou a conta com outro conteúdo: o aviso diz o que ficou gravado, a lista recarrega e
+                  // o próximo "Cadastrar" é uma conta nova.
+                  if ((e as any)?.code === 'CONTA_JA_CADASTRADA') {
+                    chaveDoCadastro.current = uuid();
+                    void recarregar();
+                  }
+                  throw e;
+                }
+                chaveDoCadastro.current = uuid();
                 setVer((n) => n + 1);
               }
-              await carregar(filtro);
+              await recarregar();
             }}
           />
         </Card>
@@ -507,6 +566,13 @@ export default function FinanceiroPage() {
               )}
             </Card>
           ))}
+          {listaDaAba && listaDaAba.length > 0 && temMais && (
+            <div className="flex justify-center pt-1">
+              <Button type="button" variant="outline" size="sm" onClick={() => void carregarMais()} disabled={carregandoMais}>
+                {carregandoMais ? 'Carregando…' : `Carregar mais (mostrando ${listaDaAba.length})`}
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Pagar/receber: o valor desta baixa (o saldo, ou menos = parcial) e a forma. */}

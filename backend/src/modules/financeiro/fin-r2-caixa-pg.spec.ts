@@ -89,6 +89,22 @@ descrever('auditoria do Financeiro, rodada 2 — caixa e turnos (Postgres)', () 
     await financeiro.fecharSessao(T, operador, 'execucao', { valoresInformados: { dinheiro: 100 }, terminalId: terminal, sessaoId: s.id });
   });
 
+  it('FIN-R2-02 (rodada 3): a mesma chave com OUTRO valor não é "já estava registrado" — 409 com o original, nada lançado', async () => {
+    const terminal = await novoTerminal('Caixa R3-02');
+    const s: any = await financeiro.abrirSessao(T, operador, { terminalId: terminal, valorAbertura: 0 });
+    const chave = randomUUID();
+    const corpo = { tipo: 'suprimento' as const, valor: 50, terminalId: terminal, sessaoId: s.id, chave };
+    await financeiro.movimentarCaixa(T, operador, 'execucao', corpo); // a resposta se perdeu
+    // A pessoa corrigiu o valor no MESMO diálogo e confirmou de novo.
+    const erro: any = await financeiro.movimentarCaixa(T, operador, 'execucao', { ...corpo, valor: 60 }).catch((e) => e);
+    expect(erro?.getStatus?.()).toBe(409);
+    expect(erro.getResponse()).toMatchObject({ code: 'CAIXA_MOVIMENTO_DIVERGENTE', details: { original: { tipo: 'suprimento', valor: 50, mesmoTurno: true } } });
+    expect((await lancamentosDa(s.id)).map((l) => l.valor)).toEqual(['50']);
+    // O mesmo valor continua sendo a repetição de sempre.
+    await expect(financeiro.movimentarCaixa(T, operador, 'execucao', corpo)).resolves.toMatchObject({ ok: true, repetido: true });
+    await financeiro.fecharSessao(T, operador, 'execucao', { valoresInformados: { dinheiro: 50 }, terminalId: terminal, sessaoId: s.id });
+  });
+
   it('FIN-R2-14: a forma desativada no meio do turno continua na contagem — os R$ 42 em vale fecham sem diferença', async () => {
     await financeiro.listarFormasPagamento(T); // semeia o cadastro padrão (Vale refeição ativo)
     const terminal = await novoTerminal('Caixa R2-14');
