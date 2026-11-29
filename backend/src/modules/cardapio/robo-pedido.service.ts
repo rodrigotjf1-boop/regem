@@ -95,6 +95,8 @@ import {
   temOpcao,
   textoDoEndereco,
   valorDoTroco,
+  ditoNaFerramenta,
+  primeiroDito,
 } from './robo-pedido';
 import {
   OPCOES_DA_CONFERENCIA,
@@ -875,14 +877,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
     if (ACOES.horarioDoAgendado.includes(acao)) return this.mudarHorarioDoRegistrado(ctx, dto);
     if (ACOES.cancelarAgendado.includes(acao)) return this.cancelarAgendadoRegistrado(ctx, dto);
-    if (ACOES.agendar.includes(acao)) return this.agendarPedido(ctx, menu, dto?.observacao ?? dto?.produto);
+    if (ACOES.agendar.includes(acao)) return this.agendarPedido(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
     if (ACOES.adicionar.includes(acao)) return this.adicionar(ctx, menu, dto, obs, produtos);
     if (ACOES.escolher.includes(acao)) return this.escolher(ctx, menu, dto, produtos);
     if (ACOES.repetir.includes(acao)) return this.repetirUltimo(ctx, menu, produtos);
     if (ACOES.trocarPeloTrio.includes(acao)) return this.trocarPeloTrio(ctx, menu, dto, produtos);
     if (ACOES.usarCashback.includes(acao) || ACOES.guardarCashback.includes(acao))
       return this.decidirCashback(ctx, menu, ACOES.usarCashback.includes(acao));
-    if (ACOES.usarCupom.includes(acao)) return this.usarCupom(ctx, menu, dto?.observacao ?? dto?.produto);
+    if (ACOES.usarCupom.includes(acao)) return this.usarCupom(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
     if (ACOES.tirarCupom.includes(acao)) {
       const r = await this.mudar(ctx, (c) => ({ pagamento: comBeneficios(c.pagamento, { cupom: null }) }));
       return this.responder(ctx, menu, r, 'cupom tirado');
@@ -2243,7 +2245,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const { premios } = await this.cardapio.beneficiosDoCliente(ctx.cfg, tel, 0);
     if (!premios.length) return this.semMudar(ctx, menu, recusa('premio', 'O cliente não tem prêmio da fidelidade para usar agora.'));
     const n = Number(dto?.linha);
-    const dito = normalizar(dto?.produto ?? dto?.observacao ?? '');
+    const dito = normalizar(primeiroDito(dto?.produto, dto?.observacao));
     const p =
       n > 0 && n <= premios.length
         ? premios[n - 1]
@@ -2671,11 +2673,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         enderecoId: salvo.id,
       };
     } else {
-      const novoEndereco = !!(dto?.rua || dto?.numero);
+      // O "" da ferramenta é "não disse" (`ditoNaFerramenta`): a referência dita sozinha mantém a rua e o número de antes.
+      const ruaDita = ditoNaFerramenta(dto?.rua);
+      const numeroDito = ditoNaFerramenta(dto?.numero);
+      const novoEndereco = !!(ruaDita || numeroDito);
       e = {
         tipo: 'entrega',
-        rua: String(dto?.rua ?? (novoEndereco ? '' : (antes?.rua ?? ''))).trim().slice(0, 120),
-        numero: String(dto?.numero ?? (novoEndereco ? '' : (antes?.numero ?? ''))).trim().slice(0, 20),
+        rua: (ruaDita || (novoEndereco ? '' : String(antes?.rua ?? '').trim())).slice(0, 120),
+        numero: (numeroDito || (novoEndereco ? '' : String(antes?.numero ?? '').trim())).slice(0, 20),
         bairro: dto?.bairro ? String(dto.bairro).trim().slice(0, 80) : novoEndereco ? null : (antes?.bairro ?? null),
         bairroId: dto?.bairro || novoEndereco ? null : (antes?.bairroId ?? null),
         referencia: novoEndereco ? null : (antes?.referencia ?? null),

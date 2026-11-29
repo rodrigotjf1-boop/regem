@@ -6,6 +6,7 @@ import {
   esquecerAndamentos,
   fimDaResposta,
   prazoParaSegurar,
+  semResposta,
   tirarOQueChegou,
   trocarRelogio,
   valeSegurar,
@@ -253,5 +254,23 @@ describe('a resposta em andamento (uma resposta por vez em cada conversa)', () =
     expect(fimDaResposta('t1', TEL, true)).toBe('enviar');
     expect(deNovo).toHaveLength(0);
     expect(entregues).toHaveLength(1);
+  });
+
+  // A2 do atendente no Regem (a noite simulada, 29/11/2026): a mensagem que não vai ter resposta (a entrega repetida) fecha a vez.
+  it('semResposta: fecha a vez na hora; o que esperava vai SOZINHO, sem a marca; sem vez aberta, nada acontece', async () => {
+    semResposta('t1', TEL);
+    expect(deNovo).toHaveLength(0);
+    await entregarSegurando(m('oi'), entregar, reentregar);
+    agora += 2000;
+    await entregarSegurando(m('tem coca?'), entregar, reentregar);
+    semResposta('t1', TEL);
+    expect(deNovo).toHaveLength(1);
+    expect(deNovo[0].texto).toBe('tem coca?');
+    expect(deNovo[0].texto).not.toContain(MARCA_DA_RESPOSTA_SEGURADA);
+    // A reentrega abriu a vez dela (é a resposta de agora); o prazo da vez antiga não solta mais nada.
+    expect(andamentoDe('t1', TEL)).toMatchObject({ fila: 0, textos: ['tem coca?'] });
+    agora += prazoParaSegurar() + 1000;
+    await jest.advanceTimersByTimeAsync(prazoParaSegurar() + 1000);
+    expect(deNovo).toHaveLength(1);
   });
 });
