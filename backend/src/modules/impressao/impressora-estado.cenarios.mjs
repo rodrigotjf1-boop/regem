@@ -22,7 +22,8 @@ const ESTADOS = {
 
 // Impressora falsa: responde DLE EOT n com o byte do estado atual (ou não responde, `mudo`),
 // guarda os bytes de impressão recebidos e pode acabar o papel depois de N bytes.
-function impressoraFalsa({ estado = 'pronta', mudo = false, acabaDepoisDe = null } = {}) {
+// `caiDepoisDe`: recebeu N bytes do cupom e a conexão cai (a impressora travou/desligou antes de confirmar — IMP-R1-09).
+function impressoraFalsa({ estado = 'pronta', mudo = false, acabaDepoisDe = null, caiDepoisDe = null } = {}) {
   let atual = ESTADOS[estado];
   let impressos = 0;
   let abertas = 0;
@@ -52,6 +53,7 @@ function impressoraFalsa({ estado = 'pronta', mudo = false, acabaDepoisDe = null
         if (acabaDepoisDe != null && impressos >= acabaDepoisDe) atual = ESTADOS.semPapel;
         i++;
       }
+      if (caiDepoisDe != null && impressos >= caiDepoisDe) sock.destroy();
     });
   });
   // Os bytes chegam do outro lado depois que o envio termina: espera a conexão fechar (até 1 s)
@@ -98,6 +100,7 @@ await cenario('corteAntes', { estado: 'corte' });
 await cenario('acabaNoMeio', { estado: 'pronta', acabaDepoisDe: 50 });
 await cenario('papelAcabando', { estado: 'acabando' });
 await cenario('naoInforma', { mudo: true });
+await cenario('caiDepoisDeReceber', { estado: 'pronta', caiDepoisDe: cupom.length });
 
 // Porta fechada: a impressora desligada não aceita conexão.
 const fechada = await impressoraFalsa();

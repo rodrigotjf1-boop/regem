@@ -90,28 +90,58 @@ export const SQL_RENOVAR = `
    where id = $1 and claim_por = $2 and status = 'enviando'
   returning id`;
 
+// Toda gravação do resultado é SÓ de quem tem a reserva (IMP-R1-04 da auditoria de 28/11/2026): o worker A perde a reserva,
+// o B pega e confirma, e o erro atrasado de A reabria o cupom confirmado — um terceiro o pegava e ele saía de novo. Sem a
+// reserva vigente a gravação não pega nenhuma linha (rowCount 0).
+//  $1 = job; $2 = id deste worker.
 export const SQL_IMPRESSO = `
   update impressao_job set status = 'impresso', impresso_em = now(), claim_por = null, claim_ate = null
-   where id = $1`;
+   where id = $1 and claim_por = $2 and status = 'enviando'`;
+
+// O papel JÁ saiu, mas a confirmação não gravou (IMP-R1-03): o worker guarda o id num arquivo e grava depois, por esta — sem
+// exigir a reserva (ela pode ter vencido no meio), só o que ainda está vivo na fila. Assim o mesmo cupom não sai de novo.
+//  $1 = job.
+export const SQL_IMPRESSO_SEM_REGISTRO = `
+  update impressao_job set status = 'impresso', impresso_em = now(), claim_por = null, claim_ate = null
+   where id = $1 and status in ('pendente', 'enviando')
+  returning id`;
+
+// A marca de reimpressão no topo (decisão do dono, 15/10/2026 — ver SQL_INTERROMPIDO, mais abaixo).
+export const MARCA_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
 
 // Falha passageira (impressora desligada, rede): volta para 'pendente' com espera crescente
-// (claim_ate = "não pegar antes de") até $3 rodadas; depois 'erro'.
-//  $1 = job; $2 = motivo; $3 = teto de rodadas.
+// (claim_ate = "não pegar antes de") até $3 rodadas; depois 'erro'. Só de quem tem a reserva ($4).
+// $5 = parcial: parte das vias JÁ saiu (IMP-R1-07) — o cupom volta com a marca de reimpressão, como o interrompido (decisão
+// do dono: o conjunto sai de novo, marcado), mas contando a tentativa (uma impressora que sempre falha na 2ª via não repete
+// sem fim). A marca entra uma vez só; etiqueta não leva marca.
+//  $1 = job; $2 = motivo; $3 = teto de rodadas; $4 = id deste worker; $5 = parcial (boolean).
 export const SQL_ERRO = `
   update impressao_job set
      tentativas = tentativas + 1,
      erro = $2,
      claim_por = null,
      status = case when tentativas + 1 < $3 then 'pendente' else 'erro' end,
-     claim_ate = case when tentativas + 1 < $3 then now() + (interval '30 seconds' * (tentativas + 1)) else null end
-   where id = $1`;
+     claim_ate = case when tentativas + 1 < $3 then now() + (interval '30 seconds' * (tentativas + 1)) else null end,
+     conteudo = case
+       when not coalesce($5::boolean, false) or conteudo like '@ETIQUETA%' or conteudo like '@CB *** REIMPRESS%' then conteudo
+       else '${MARCA_REIMPRESSAO}' || E'\n' || '@C cupom interrompido (parou no meio das vias)' || E'\n' || conteudo
+     end
+   where id = $1 and claim_por = $4 and status = 'enviando'`;
 
 // Erro de CONFIGURAÇÃO (sem IP, sem nome no Windows, sem impressora): não adianta tentar de
-// novo — antes eram 5 rodadas em ~5 min até cair em 'erro'. Vai direto, com o motivo.
+// novo — antes eram 5 rodadas em ~5 min até cair em 'erro'. Vai direto, com o motivo. Só de quem tem a reserva ($3).
 export const SQL_ERRO_DEFINITIVO = `
   update impressao_job set tentativas = tentativas + 1, erro = $2, status = 'erro',
          claim_por = null, claim_ate = null
-   where id = $1`;
+   where id = $1 and claim_por = $3 and status = 'enviando'`;
+
+// A impressora voltou a imprimir (IMP-R1-24): o aviso de "sem resposta" sai — antes ficava no painel depois do cupom certo,
+// porque a impressora que não informa estado nunca regrava o estado. Só o "sem resposta": falta de papel, tampa e erro
+// ficam até a impressora dizer que voltou.
+//  $1 = impressora.
+export const SQL_LIMPAR_SEM_RESPOSTA = `
+  update impressora_status set estado = null, estado_detalhe = null, estado_em = now(), atualizado_em = now()
+   where equipamento_id = $1::uuid and estado = 'sem_resposta'`;
 
 // Devolve à fila SEM contar tentativa: jobs de uma impressora que acabou de cair (disjuntor
 // aberto) e que estavam na fila dela esperando a vez. Voltam 'pendente' livres; a reserva não os
@@ -225,8 +255,7 @@ export const SQL_FILA_POR_IMPRESSORA = `
 // novo INTEIRO, marcado, para ninguém fazer o pedido duas vezes. A marca entra uma vez só, por
 // mais que pare de novo; etiqueta não leva marca (o conteúdo dela começa com @ETIQUETA, que define
 // o formato da etiqueta).
-//  $1 = job; $2 = id deste worker; $3 = motivo (ex.: 'sem papel').
-export const MARCA_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
+//  $1 = job; $2 = id deste worker; $3 = motivo (ex.: 'sem papel'). (A MARCA_REIMPRESSAO está definida no começo.)
 
 // As duas primeiras linhas que dizem algo do cupom, sem a marcação de impressão — o painel da
 // estação mostra QUAL pedido é. A MESMA regra de `resumoDoCupom` da API (producao-pedido.service.ts);

@@ -1989,7 +1989,9 @@ export class ProducaoPedidoService {
 
   // `definitivo` = erro de CONFIGURAÇÃO (sem IP, sem nome no Windows): não adianta tentar de
   // novo — antes eram 5 rodadas em ~5 min até cair em 'erro'.
-  async marcarErro(tenantId: string, jobId: string, erro?: string, definitivo = false, estacaoId?: string | null) {
+  // `parcial` (IMP-R1-07 da auditoria de Impressão, 28/11/2026): a estação/o agente imprimiu parte das vias e o resto falhou —
+  // o cupom volta com a marca de reimpressão (o conjunto sai de novo, marcado, como o interrompido), contando a tentativa.
+  async marcarErro(tenantId: string, jobId: string, erro?: string, definitivo = false, estacaoId?: string | null, parcial = false) {
     const motivo = (erro ?? 'falha').slice(0, 400);
     // A estação só dá erro em impressão das impressoras dela.
     const dono = estacaoId ? sql` and ${daEstacao(estacaoId, tenantId)}` : sql``;
@@ -2009,7 +2011,11 @@ export class ProducaoPedidoService {
           erro = ${motivo},
           claim_por = null,
           status = case when tentativas + 1 < 5 then 'pendente' else 'erro' end,
-          claim_ate = case when tentativas + 1 < 5 then now() + (interval '30 seconds' * (tentativas + 1)) else null end
+          claim_ate = case when tentativas + 1 < 5 then now() + (interval '30 seconds' * (tentativas + 1)) else null end,
+          conteudo = case
+            when not ${parcial}::boolean or conteudo like '@ETIQUETA%' or conteudo like '@CB *** REIMPRESS%' then conteudo
+            else ${MARCA_REIMPRESSAO}::text || E'\\n' || '@C cupom interrompido (parou no meio das vias)' || E'\\n' || conteudo
+          end
         where id = ${jobId} and tenant_id = ${tenantId}${dono}
         returning equipamento_id`);
     }

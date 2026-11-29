@@ -112,7 +112,8 @@ export class ImpressaoController {
     @Param('id') id: string,
     @Body() dto: any,
   ) {
-    return this.service.marcarErro(ctx.tenantId, id, dto?.erro, dto?.definitivo === true, ctx.estacaoId);
+    // `parcial` (IMP-R1-07): parte das vias já saiu — volta com a marca de reimpressão.
+    return this.service.marcarErro(ctx.tenantId, id, dto?.erro, dto?.definitivo === true, ctx.estacaoId, dto?.parcial === true);
   }
 
   // ESTAÇÃO: o cupom parou no meio (sem papel, tampa aberta, papel preso) — volta inteiro, marcado.

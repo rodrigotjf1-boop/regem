@@ -35,6 +35,14 @@
   e o `proteger-env.ps1` só valem numa instalação nova) e vai no `.zip` (daemon, `edge-web.mjs` + `log-com-limite.mjs`,
   `disco-da-instalacao.mjs`, `backup.ps1`, `reverter.ps1`). O `atualizar.ps1` novo só vale na atualização SEGUINTE à que o
   entrega (V52). Os serviços JÁ instalados seguem com o caminho absoluto (funciona fora de pasta com espaço) até o `.exe`.
+- **Auditoria de Impressão, rodada 1 — a fila e o PC da loja: reserva, confirmação, retomada e entrega incerta (28/11; sem
+  migration; ERR-693 a ERR-695; IMP-R1-03, 04, 07, 09, 24).** Impresso e erro só gravam com a reserva do worker; o "impresso" que
+  não grava fica em `logs\impressao-saiu-sem-registro.json` e não sai de novo; a falha depois de uma das vias volta com a marca
+  de reimpressão (servidor, estação e agente — a API aceita `parcial` no `POST /impressao/:id/erro`); a conexão que cai depois
+  de a impressora receber vira "confira a via"; o cupom certo tira o "sem resposta". **Pede `.exe`** (`impressao-daemon.mjs`,
+  `impressao-fila.mjs`, `impressora-estado.mjs`, `impressos-sem-registro.mjs`, `estacao-impressao.mjs`, `print-agent.mjs`
+  são de `backend/edge/`) e vai no `.zip` (a API da loja com o `parcial`). A estação e o agente instalados mandam o `parcial`
+  só com o pacote novo; até lá a API trata o erro como antes.
 - **Auditoria do Estoque, rodada 1 — combo dentro de combo, ficha até 3 níveis, prévia da planilha e perda no lote (28/11;
   sem migration; ERR-668 a ERR-671).** A venda e o "esgotado" do combo seguem os produtos do combo de dentro; a ficha recusa
   cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta

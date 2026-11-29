@@ -53,6 +53,14 @@ describe('estado da impressora de rede (DLE EOT)', () => {
     expect(r.naoInforma.impressos).toBeGreaterThan(500);
   });
 
+  // IMP-R1-09 (auditoria de Impressão, 28/11/2026): a impressora recebeu o cupom e a conexão caiu antes de confirmar — o envio
+  // terminava "saiu, pronta", com a leitura de ANTES. Agora: saiu (não repete sozinho), mas INCERTA, com o aviso de conferir.
+  it('IMP-R1-09: recebeu o cupom e a conexão caiu antes de confirmar: entrega incerta, com o aviso "confira a via"', () => {
+    expect(r.caiDepoisDeReceber).toMatchObject({ saiu: true, informa: true, incerta: true, estado: 'sem_resposta' });
+    expect(r.caiDepoisDeReceber.detalhe).toMatch(/confira/);
+    expect(r.pronta.incerta).toBeUndefined(); // a que confirmou não é incerta
+  });
+
   it('desligada (não aceita conexão): rejeita — a fila trata como "não recebeu"', () => {
     expect(r.desligada.rejeitou).toBeTruthy();
   });

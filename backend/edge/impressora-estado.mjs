@@ -109,6 +109,8 @@ function conectar(host, porta, conectarMs) {
           }
           return { informa: true, bytes: b, ...interpretarEstado(...b) };
         },
+        /** A conexão caiu (a impressora fechou ou a rede cortou). */
+        caiu: () => sock.destroyed,
         escrever: (buffer) =>
           new Promise((r, rej) => {
             if (sock.destroyed) return rej(new Error('a conexão com a impressora caiu'));
@@ -134,7 +136,10 @@ function conectar(host, porta, conectarMs) {
  *   { saiu: true,  informa, estado, detalhe }            — saiu (informa=false: a impressora não diz o estado)
  *   { saiu: false, motivo: 'nao_pronta', estado, detalhe } — não estava pronta: NADA foi enviado
  *   { saiu: false, motivo: 'interrompido', estado, detalhe } — parou no meio (sem papel, tampa, erro)
- * Rejeita quando não conecta ou a conexão cai (impressora desligada / rede): a fila trata como antes.
+ *   { saiu: true, informa: true, incerta: true, estado: 'sem_resposta', detalhe } — recebeu o cupom inteiro e a conexão CAIU
+ *     antes de qualquer confirmação depois (IMP-R1-09): não se sabe se o papel saiu. Não repete sozinho (decisão do dono:
+ *     duas vias iguais são piores) — a impressora fica com o aviso "confira a via" até o próximo cupom certo.
+ * Rejeita quando não conecta ou a conexão cai ANTES de entregar o cupom (impressora desligada / rede): a fila trata como antes.
  */
 export async function imprimirRedeComEstado({ host, porta, buffer, conectarMs = 3000, estadoMs = 700, conferirMs }) {
   const c = await conectar(host, porta, conectarMs);
@@ -148,14 +153,27 @@ export async function imprimirRedeComEstado({ host, porta, buffer, conectarMs = 
     // Confere durante o tempo provável do cupom: se parar no meio, o cupom não saiu inteiro.
     const ate = Date.now() + (conferirMs ?? tempoDeImpressaoMs(buffer.length));
     let ultimo = antes;
+    let confirmou = false;
     while (Date.now() < ate) {
       await sleep(250);
       const agora = await c.estado(estadoMs);
-      if (!agora.informa) continue; // ocupada respondendo: tenta na próxima
+      if (!agora.informa) {
+        if (c.caiu()) break; // a conexão caiu: nenhuma leitura vai chegar
+        continue; // ocupada respondendo: tenta na próxima
+      }
+      confirmou = true;
       ultimo = agora;
       if (!podeImprimir(agora.estado)) {
         return { saiu: false, motivo: 'interrompido', estado: agora.estado, detalhe: agora.detalhe };
       }
+    }
+    // IMP-R1-09: a conexão caiu depois de a impressora receber o cupom e antes de confirmar — o "pronta" de ANTES não diz que
+    // saiu. Entrega incerta: não repete, avisa para conferir a via.
+    if (!confirmou && c.caiu()) {
+      return {
+        saiu: true, informa: true, incerta: true, estado: 'sem_resposta',
+        detalhe: 'a impressora parou de responder depois de receber o cupom — confira se a via saiu',
+      };
     }
     return { saiu: true, informa: true, estado: ultimo.estado, detalhe: ultimo.detalhe };
   } finally {
