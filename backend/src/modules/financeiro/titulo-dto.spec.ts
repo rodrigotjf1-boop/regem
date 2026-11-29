@@ -20,6 +20,12 @@ describe('valor das contas pela API (FIN-R1-03)', () => {
     expect(await pelaApi(CreateTituloDto, conta(1200.5))).toMatchObject({ valor: 1200.5 });
   });
 
+  it('FIN-R3-06: a chave do formulário chega ao serviço (o whitelist não a descarta, V100); chave torta é recusada', async () => {
+    const chave = '3f1c2b9e-1111-4a2b-9c3d-123456789abc';
+    expect(await pelaApi(CreateTituloDto, { ...conta(100), chave })).toMatchObject({ chave });
+    await expect(pelaApi(CreateTituloDto, { ...conta(100), chave: 'a b' })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('a baixa: sem valor passa (quita o saldo); valor parcial passa; zero ou negativo é recusado', async () => {
     expect(await pelaApi(PagarTituloDto, {})).toEqual({});
     expect(await pelaApi(PagarTituloDto, { valor: 40, forma: 'pix' })).toMatchObject({ valor: 40, forma: 'pix' });

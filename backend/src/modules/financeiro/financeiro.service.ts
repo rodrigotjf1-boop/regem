@@ -28,7 +28,7 @@ import {
 } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
-import { proximaData } from '../../common/regras-negocio';
+import { ocorrenciasDaSerie, proximaData } from '../../common/regras-negocio';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
 import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
@@ -63,6 +63,26 @@ const gerenteOuPresidente = (perfil?: string | null) => perfil === 'gerente' || 
  */
 const chaveDaIntencao = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A ordem da lista de contas (FIN-R3-13): abertas primeiro, depois o vencimento (sem vencimento no fim). */
+const ORDEM_GRUPO = sql`(case when t.status = 'aberto' then 0 else 1 end)`;
+const ORDEM_VENCIMENTO = sql`coalesce(t.vencimento, 'infinity'::date)`;
+
+const RECORRENTES = new Set(['semanal', 'quinzenal', 'mensal']);
+const NOME_DA_FORMA: Record<string, string> = { dinheiro: 'dinheiro', pix: 'Pix', cartao: 'cartão', transferencia: 'transferência' };
+
+/**
+ * A PRÓXIMA conta de uma recorrente nasce com o id do título anterior SÓ — não da data (FIN-R3-07 da auditoria de 29/11/2026).
+ * O id antigo (`titulo-recorrente`, pai, data) mudava quando o vencimento mudava: pagar, estornar, mudar o vencimento e pagar
+ * de novo criava uma SEGUNDA próxima (duas obrigações em aberto, e a projeção contava as duas séries). A próxima também guarda
+ * o elo (`origem = 'recorrencia'`, `origem_id` = a anterior), que leva ao dia original da série.
+ */
+const idDaProxima = (anteriorId: string) => uuidDeChave('titulo-recorrente-proxima', anteriorId);
+/** O id das próximas criadas antes da correção (pela data da anterior) — a série antiga continua sendo achada. */
+const idDaProximaAntiga = (t: { id: string; vencimento: string | null; recorrencia: string }) => {
+  const d = proximaData(t.vencimento, t.recorrencia);
+  return d ? uuidDeChave('titulo-recorrente', t.id, d) : null;
+};
 
 /**
  * A taxa extra da forma de pagamento, em reais com 2 casas (`null` = não informada). FIN-R2-29 da auditoria de 29/11/2026:
@@ -115,20 +135,47 @@ export class FinanceiroService {
     return { operador: op?.nome, terminal };
   }
 
-  async listar(tenantId: string, tipo?: string, status?: string, atual: string | null = null) {
+  /**
+   * As contas em PÁGINAS (FIN-R3-13 da auditoria de 29/11/2026): o `limit 300` fixo escondia a 301ª conta em aberto — a tela
+   * não tinha como chegar nela. A ordem é estável (abertas primeiro, vencimento, criação e o id para desempatar) e cada linha
+   * traz a `posicao`; a página seguinte começa depois da posição da última (`apos`), sem pular nem repetir quando uma conta
+   * muda no meio. Sem `limite`, as mesmas 300 de antes (quem chama sem paginar).
+   */
+  async listar(
+    tenantId: string,
+    tipo?: string,
+    status?: string,
+    atual: string | null = null,
+    pagina: { limite?: number; apos?: string | null } = {},
+  ) {
+    const limite = pagina.limite ?? 300;
+    if (!Number.isInteger(limite) || limite < 1 || limite > 500) throw new BadRequestException('Página inválida: peça de 1 a 500 contas.');
+    let depois = sql``;
+    if (pagina.apos) {
+      const m = /^([01])\|(\d{4}-\d{2}-\d{2}|infinity)\|(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|([0-9a-f-]{36})$/i.exec(pagina.apos);
+      if (!m || !UUID_RE.test(m[4])) throw new BadRequestException('Posição da lista inválida: recarregue a tela.');
+      const [, grupo, venc, criado, id] = m;
+      depois = sql`and (
+        (${ORDEM_GRUPO}, ${ORDEM_VENCIMENTO}) > (${Number(grupo)}::int, ${venc}::date)
+        or ((${ORDEM_GRUPO}, ${ORDEM_VENCIMENTO}) = (${Number(grupo)}::int, ${venc}::date)
+            and (t.created_at < ${criado}::timestamptz or (t.created_at = ${criado}::timestamptz and t.id > ${id}::uuid))))`;
+    }
     const res: any = await this.db.execute(sql`
       select t.id, t.tipo, t.descricao, t.categoria, t.valor, t.vencimento,
              case when t.status = 'aberto' then ${SALDO_DO_TITULO} end as saldo,
              t.recorrencia, t.status, t.origem, t.foto_ref as "fotoRef",
              t.fornecedor_id as "fornecedorId",
-             t.created_at as "createdAt", f.nome as "fornecedorNome"
+             t.created_at as "createdAt", f.nome as "fornecedorNome",
+             concat_ws('|', ${ORDEM_GRUPO}, coalesce(t.vencimento::text, 'infinity'),
+                       to_char(t.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), t.id::text) as posicao
       from titulo_financeiro t
       left join fornecedor f on f.id = t.fornecedor_id and f.tenant_id = t.tenant_id
       where t.tenant_id = ${tenantId} ${sqlUnidade('t.unidade_id', atual)}
       ${tipo ? sql`and t.tipo = ${tipo}` : sql``}
       ${status ? sql`and t.status = ${status}` : sql``}
-      order by (t.status = 'aberto') desc, t.vencimento asc nulls last, t.created_at desc
-      limit 300
+      ${depois}
+      order by ${ORDEM_GRUPO}, ${ORDEM_VENCIMENTO}, t.created_at desc, t.id
+      limit ${limite}
     `);
     return res.rows ?? res;
   }
@@ -143,9 +190,14 @@ export class FinanceiroService {
     opcoes: { origem?: string } = {},
   ) {
     await this.exigirFornecedorDaEmpresa(tenantId, dto.fornecedorId);
+    // A chave da intenção (FIN-R3-06 da auditoria de 29/11/2026): uma por formulário aberto. O "Cadastrar conta" de novo depois
+    // de a resposta se perder criava uma SEGUNDA conta igual (a mesma obrigação duas vezes no resumo e na projeção). Com a
+    // chave, a conta nasce com o id dela e o reenvio devolve a que já existe.
+    const idDaChave = chaveDaIntencao(dto.chave) ? uuidDeChave('criar-titulo', tenantId, dto.chave) : null;
     const [row] = await this.db
       .insert(tituloFinanceiro)
       .values({
+        ...(idDaChave ? { id: idDaChave } : {}),
         tenantId,
         unidadeId: atual ?? dto.unidadeId,
         tipo: dto.tipo ?? 'pagar',
@@ -159,7 +211,27 @@ export class FinanceiroService {
         fotoRef: dto.fotoRef,
         criadoPorId: atorId,
       })
+      .onConflictDoNothing({ target: tituloFinanceiro.id })
       .returning();
+    if (!row) {
+      const [ja] = idDaChave
+        ? await this.db.select().from(tituloFinanceiro).where(and(eq(tituloFinanceiro.id, idDaChave), eq(tituloFinanceiro.tenantId, tenantId)))
+        : [];
+      if (!ja) throw new ConflictException('Não foi possível cadastrar a conta. Tente de novo.');
+      // O reenvio com OUTRO conteúdo (mudou o valor depois da falha) não vira "cadastrei": diz o que ficou gravado.
+      const igual =
+        ja.tipo === (dto.tipo ?? 'pagar') &&
+        ja.descricao === dto.descricao &&
+        Math.round(Number(ja.valor) * 100) === Math.round(Number(dto.valor) * 100) &&
+        (ja.vencimento ?? null) === (dto.vencimento ?? null) &&
+        ja.recorrencia === (dto.recorrencia ?? 'nenhuma');
+      if (!igual)
+        throw new ConflictException({
+          message: `Esta conta já foi cadastrada: ${ja.descricao}, ${formatarReais(Math.round(Number(ja.valor) * 100))}${ja.vencimento ? `, vence ${ja.vencimento}` : ''}. Confira na lista e edite por lá.`,
+          code: 'CONTA_JA_CADASTRADA',
+        });
+      return { ...ja, repetido: true };
+    }
     await this.auditoria.registrar({
       tenantId,
       atorId,
@@ -220,6 +292,10 @@ export class FinanceiroService {
         );
       // Valor igual ao que já foi pago: a conta está quitada — fecha como a baixa que quita, e a recorrente gera a próxima.
       const quitada = pagoCent > 0 && novoValorCent === pagoCent;
+      // Mudou o vencimento (FIN-R3-07): a próxima que já existe (de um pagamento estornado) e ainda está na data que a série
+      // daria é reagendada junto — lida ANTES de gravar, com a data e o dia da série de antes.
+      const mudouData = (dto.vencimento ?? null) !== (t.vencimento ?? null);
+      const proximaParaReagendar = mudouData ? await this.proximaNaDataDaSerie(tx, t) : null;
       const [row] = await tx
         .update(tituloFinanceiro)
         .set({
@@ -232,10 +308,20 @@ export class FinanceiroService {
           recorrencia: dto.recorrencia ?? 'nenhuma',
           fotoRef: dto.fotoRef ?? null,
           ...(quitada ? { status: 'pago' } : {}),
+          // A data posta por uma pessoa vira a âncora da série: o dia original passa a ser o desta data.
+          ...(mudouData && t.origem === 'recorrencia' ? { origem: 'manual' } : {}),
         })
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
         .returning();
       if (!row) throw new BadRequestException('Só é possível editar contas em aberto.');
+      if (proximaParaReagendar && RECORRENTES.has(row.recorrencia) && row.vencimento) {
+        const novaData = proximaData(row.vencimento, row.recorrencia);
+        if (novaData)
+          await tx
+            .update(tituloFinanceiro)
+            .set({ vencimento: novaData, origem: 'recorrencia', origemId: row.id })
+            .where(and(eq(tituloFinanceiro.id, proximaParaReagendar), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')));
+      }
       const prox = quitada ? await this.criarProximaRecorrente(tx, row, atorId) : null;
       return { row, quitada, prox };
     });
@@ -253,16 +339,109 @@ export class FinanceiroService {
   }
 
   /**
-   * A próxima conta de uma recorrente quitada. O id nasce do título e do vencimento: pagar, estornar e pagar de novo acha a
-   * próxima que já existe, em vez de criar outra (ERR-566). Devolve o vencimento da próxima (null se não repete).
+   * As próximas que já existem de cada conta (`pais`), achadas pelo elo e não pela data (FIN-R3-07): o id novo (só do pai), o
+   * `origem_id` (as reagendadas e as criadas depois da correção) e o id antigo pela data (as criadas antes). Em lotes.
+   */
+  private async proximasExistentes(
+    tx: any,
+    tenantId: string,
+    pais: { id: string; vencimento: string | null; recorrencia: string }[],
+  ): Promise<Map<string, { id: string; status: string; vencimento: string | null; recorrencia: string }[]>> {
+    const mapa = new Map<string, { id: string; status: string; vencimento: string | null; recorrencia: string }[]>();
+    for (let i = 0; i < pais.length; i += 500) {
+      const lote = pais.slice(i, i + 500);
+      const doPai = new Map<string, string>();
+      for (const p of lote) {
+        doPai.set(idDaProxima(p.id), p.id);
+        const antiga = idDaProximaAntiga(p);
+        if (antiga) doPai.set(antiga, p.id);
+      }
+      const r: any = await tx.execute(sql`
+        select x.id::text as id, x.status, x.vencimento::text as vencimento, x.recorrencia, x.origem_id::text as "origemId"
+          from titulo_financeiro x
+         where x.tenant_id = ${tenantId}
+           and (x.id in (${sql.join([...doPai.keys()].map((v) => sql`${v}::uuid`), sql`, `)})
+                or (x.origem in ('recorrencia', 'manual') and x.origem_id in (${sql.join(lote.map((p) => sql`${p.id}::uuid`), sql`, `)})))`);
+      const vistos = new Set<string>();
+      for (const x of r.rows ?? r) {
+        if (vistos.has(x.id)) continue;
+        vistos.add(x.id);
+        const pai = doPai.get(x.id) ?? x.origemId;
+        if (!pai) continue;
+        mapa.set(pai, [...(mapa.get(pai) ?? []), { id: x.id, status: x.status, vencimento: x.vencimento, recorrencia: x.recorrencia }]);
+      }
+    }
+    return mapa;
+  }
+
+  /**
+   * O DIA ORIGINAL de cada série mensal (decisão do dono de 29/11/2026): subindo pelo elo até a conta cujo dia não pode ter
+   * sido cortado pelo fim do mês — a que não cai no último dia do mês, ou a que uma pessoa datou (a primeira da série ou a
+   * reagendada). 31/01 → 28/02: o dia da série é 31, e a seguinte é 31/03, não 28/03. A conta sem elo (as próximas antigas)
+   * fica com o próprio dia, como antes.
+   */
+  private async diasDaSerie(tx: any, tenantId: string, ids: string[]): Promise<Map<string, number>> {
+    const dias = new Map<string, number>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const lote = ids.slice(i, i + 500);
+      const r: any = await tx.execute(sql`
+        with recursive sobe as (
+          select t.id as alvo, t.vencimento, t.origem, t.origem_id, 0 as n
+            from titulo_financeiro t
+           where t.tenant_id = ${tenantId} and t.id in (${sql.join(lote.map((v) => sql`${v}::uuid`), sql`, `)})
+          union all
+          select s.alvo, p.vencimento, p.origem, p.origem_id, s.n + 1
+            from sobe s
+            join titulo_financeiro p on p.id = s.origem_id and p.tenant_id = ${tenantId}
+           where s.origem = 'recorrencia' and s.n < 600
+             and s.vencimento = (date_trunc('month', s.vencimento) + interval '1 month - 1 day')::date
+        )
+        select distinct on (alvo) alvo::text as id, extract(day from vencimento)::int as dia
+          from sobe where vencimento is not null
+         order by alvo, n desc`);
+      for (const x of r.rows ?? r) dias.set(x.id, Number(x.dia));
+    }
+    return dias;
+  }
+
+  /**
+   * A próxima (já existente e em aberto, sem baixa) que ainda está na data que a série daria a partir de `t` — a que o
+   * reagendamento de `t` leva junto (FIN-R3-07). A que alguém já mudou de data, pagou em parte ou quitou fica como está.
+   */
+  private async proximaNaDataDaSerie(tx: any, t: any): Promise<string | null> {
+    if (!RECORRENTES.has(t.recorrencia) || !t.vencimento) return null;
+    const candidatas = ((await this.proximasExistentes(tx, t.tenantId, [t])).get(t.id) ?? []).filter((x) => x.status === 'aberto');
+    if (!candidatas.length) return null;
+    const dia = t.recorrencia === 'mensal' ? (await this.diasDaSerie(tx, t.tenantId, [t.id])).get(t.id) : undefined;
+    const naData = new Set([proximaData(t.vencimento, t.recorrencia, dia), proximaData(t.vencimento, t.recorrencia)]);
+    for (const c of candidatas) {
+      if (!naData.has(c.vencimento)) continue;
+      const [s] = await tx
+        .select()
+        .from(tituloFinanceiro)
+        .where(and(eq(tituloFinanceiro.id, c.id), eq(tituloFinanceiro.tenantId, t.tenantId)))
+        .for('update');
+      if (s?.status === 'aberto' && (await this.centavosBaixados(tx, t.tenantId, s.id, s.tipo)) === 0) return s.id;
+    }
+    return null;
+  }
+
+  /**
+   * A próxima conta de uma recorrente quitada. Se ela já existe (pagar, estornar e pagar de novo — ERR-566; ou o vencimento
+   * mudou no meio — FIN-R3-07), devolve a data dela e não cria outra. Senão nasce com o id do título anterior e o elo, no dia
+   * da série. Devolve o vencimento da próxima (null se não repete).
    */
   private async criarProximaRecorrente(tx: any, t: any, atorId: string): Promise<string | null> {
-    const prox = proximaData(t.vencimento, t.recorrencia);
+    if (!RECORRENTES.has(t.recorrencia) || !t.vencimento) return null;
+    const ja = (await this.proximasExistentes(tx, t.tenantId, [t])).get(t.id) ?? [];
+    if (ja.length) return (ja.find((x) => x.status === 'aberto') ?? ja[0]).vencimento;
+    const dia = t.recorrencia === 'mensal' ? (await this.diasDaSerie(tx, t.tenantId, [t.id])).get(t.id) : undefined;
+    const prox = proximaData(t.vencimento, t.recorrencia, dia);
     if (!prox) return null;
     await tx
       .insert(tituloFinanceiro)
       .values({
-        id: uuidDeChave('titulo-recorrente', t.id, prox),
+        id: idDaProxima(t.id),
         tenantId: t.tenantId,
         unidadeId: t.unidadeId,
         tipo: t.tipo,
@@ -272,7 +451,8 @@ export class FinanceiroService {
         valor: t.valor,
         vencimento: prox,
         recorrencia: t.recorrencia,
-        origem: 'manual',
+        origem: 'recorrencia',
+        origemId: t.id,
         criadoPorId: atorId,
       })
       .onConflictDoNothing({ target: tituloFinanceiro.id });
@@ -349,17 +529,28 @@ export class FinanceiroService {
       const idBaixa = chaveDaIntencao(dto.chave) ? uuidDeChave('baixa-titulo', tenantId, t.id, String(dto.chave)) : null;
       if (idBaixa) {
         const [ja] = await tx
-          .select({ id: lancamentoCaixa.id })
+          .select({ id: lancamentoCaixa.id, valor: lancamentoCaixa.valor, forma: lancamentoCaixa.forma })
           .from(lancamentoCaixa)
           .where(and(eq(lancamentoCaixa.id, idBaixa), eq(lancamentoCaixa.tenantId, tenantId)));
         if (ja) {
+          // A chave vale para AQUELA baixa (FIN-R2-05, parcial da rodada 3): reenviada com outro valor ou outra forma (a pessoa
+          // mudou o diálogo depois da falha), a resposta dizia "repetido" e a tela "baixa registrada" — com o valor e a forma
+          // de antes. Agora diz o que ficou gravado e pede uma operação nova.
+          const gravadoCent = Math.round(Number(ja.valor) * 100);
+          const mesmoValor = dto.valor == null || Math.round(dto.valor * 100) === gravadoCent;
+          if (!mesmoValor || (dto.forma ?? null) !== (ja.forma ?? null))
+            throw new ConflictException({
+              message: `Esta baixa já foi registrada: ${formatarReais(gravadoCent)}${ja.forma ? ` em ${NOME_DA_FORMA[ja.forma] ?? ja.forma}` : ', sem forma informada'}. Para lançar outra, abra o pagamento de novo.`,
+              code: 'BAIXA_JA_REGISTRADA',
+            });
           const quitado = t.status === 'pago';
           const falta = Math.max(0, Math.round(Number(t.valor) * 100) - (await this.centavosBaixados(tx, tenantId, t.id, t.tipo)));
+          const proxima = quitado ? ((await this.proximasExistentes(tx, tenantId, [t])).get(t.id) ?? [])[0] : undefined;
           return {
             ok: true,
             quitado,
             saldoRestante: quitado ? 0 : falta / 100,
-            proximoVencimento: quitado ? proximaData(t.vencimento, t.recorrencia) : null,
+            proximoVencimento: proxima?.vencimento ?? null,
             repetido: true,
           };
         }
@@ -621,9 +812,10 @@ export class FinanceiroService {
    * só nasce quando a atual é quitada (`criarProximaRecorrente`), então a projeção de 30 dias de um aluguel semanal mostrava
    * uma semana só (R$ 100 em vez de R$ 500).
    *
-   * Cada ocorrência conta UMA vez: a série segue o id determinístico da próxima conta (`titulo-recorrente`, pai, data) — se
+   * Cada ocorrência conta UMA vez: a série segue o elo da próxima conta (`proximasExistentes`, sem depender da data) — se
    * ela já existe em aberto, ela conta por si (e projeta a própria série); paga, a série segue sem contá-la; cancelada, a
-   * série acabou. Só entram as datas de hoje em diante (as que já passaram sem conta não são "próximas"). Valor = o da conta.
+   * série acabou. Só entram as datas de hoje em diante (as que já passaram sem conta não são "próximas"), no dia original
+   * da série (mensal). Valor = o da conta.
    */
   private async ocorrenciasRecorrentes(
     tx: any,
@@ -637,39 +829,37 @@ export class FinanceiroService {
         from titulo_financeiro t
        where t.tenant_id = ${tenantId} and t.status = 'aberto' and t.vencimento is not null and t.vencimento <= ${limite}
          and t.recorrencia in ('semanal', 'quinzenal', 'mensal') ${sqlUnidade('t.unidade_id', atual)}`);
-    const series: { tipo: string; centavos: number; datas: { id: string; data: string }[] }[] = [];
-    for (const c of r.rows ?? r) {
-      const datas: { id: string; data: string }[] = [];
-      let pai = c.id as string;
-      let data = c.vencimento as string;
-      for (let i = 0; i < 400; i++) {
-        const prox = proximaData(data, c.recorrencia);
-        if (!prox || prox > limite) break;
-        pai = uuidDeChave('titulo-recorrente', pai, prox);
-        datas.push({ id: pai, data: prox });
-        data = prox;
+    // As próximas que JÁ existem, nível a nível pelo elo da série (FIN-R3-07): aberta, ela conta por si (e projeta a própria
+    // série); cancelada, a série acabou; paga, a série segue a partir dela. A primeira que não existe encerra a busca — dali em
+    // diante nenhuma existe, e as datas saem da conta, sem enumerar ids (FIN-R2-22: o teto de 400 voltas parava antes de hoje).
+    type Ponta = { id: string; vencimento: string | null; recorrencia: string; tipo: string; centavos: number };
+    let nivel: Ponta[] = (r.rows ?? r).map((c: any) => ({
+      id: c.id,
+      vencimento: c.vencimento,
+      recorrencia: c.recorrencia,
+      tipo: c.tipo,
+      centavos: paraCentavos(c.valor),
+    }));
+    const pontas: Ponta[] = [];
+    for (let volta = 0; nivel.length && volta < 1000; volta++) {
+      const proximas = await this.proximasExistentes(tx, tenantId, nivel);
+      const seguinte: Ponta[] = [];
+      for (const p of nivel) {
+        const ja = proximas.get(p.id) ?? [];
+        if (!ja.length) pontas.push(p);
+        else if (!ja.some((x) => x.status === 'aberto' || x.status === 'cancelado')) {
+          const paga = ja[0];
+          if (RECORRENTES.has(paga.recorrencia)) seguinte.push({ ...p, id: paga.id, vencimento: paga.vencimento, recorrencia: paga.recorrencia });
+        }
       }
-      if (datas.length) series.push({ tipo: c.tipo, centavos: paraCentavos(c.valor), datas });
+      nivel = seguinte;
     }
-    const ids = series.flatMap((s) => s.datas.map((d) => d.id));
-    const existentes = new Map<string, string>();
-    // Em lotes (a conta antiga semanal tem centenas de datas na série; o Postgres aceita até 65 mil parâmetros por consulta).
-    for (let i = 0; i < ids.length; i += 1000) {
-      const lote = ids.slice(i, i + 1000);
-      const ex: any = await tx.execute(sql`
-        select id::text as id, status from titulo_financeiro
-         where tenant_id = ${tenantId} and id in (${sql.join(lote.map((x) => sql`${x}::uuid`), sql`, `)})`);
-      for (const x of ex.rows ?? ex) existentes.set(x.id, x.status);
-    }
+    const mensais = pontas.filter((p) => p.recorrencia === 'mensal').map((p) => p.id);
+    const dias = mensais.length ? await this.diasDaSerie(tx, tenantId, mensais) : new Map<string, number>();
     const saida: { data: string; tipo: string; centavos: number }[] = [];
-    for (const s of series) {
-      for (const d of s.datas) {
-        const situacao = existentes.get(d.id);
-        if (situacao === 'aberto' || situacao === 'cancelado') break;
-        if (situacao) continue;
-        if (d.data >= hoje) saida.push({ data: d.data, tipo: s.tipo, centavos: s.centavos });
-      }
-    }
+    for (const p of pontas)
+      for (const data of ocorrenciasDaSerie(p.vencimento, p.recorrencia, dias.get(p.id), hoje, limite))
+        saida.push({ data, tipo: p.tipo, centavos: p.centavos });
     return saida;
   }
 
@@ -691,7 +881,17 @@ export class FinanceiroService {
       where tenant_id=${tenantId} and tipo='entrada' and estorno_de is null and ${naoInterno}
         and id not in (${estornados})
         and data between ${inicio} and ${fim} ${sqlUnidade('unidade_id', atual)}`;
-    const rec: any = await this.db.execute(sql`select coalesce(sum(valor),0) as v ${entradas}`);
+    // As três leituras (entradas, gorjeta e despesas) no MESMO instantâneo (FIN-R3-10 da auditoria de 29/11/2026, como a
+    // projeção no FIN-R2-24): a venda com gorjeta que entrava entre a leitura das entradas e a da gorjeta tirava das receitas
+    // uma gorjeta que elas ainda não tinham — "Receitas" negativas na tela.
+    return this.db.transaction(
+      async (tx: any) => this.dreNoInstante(tx, tenantId, inicio, fim, atual, estornados, naoInterno, entradas),
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  }
+
+  private async dreNoInstante(tx: any, tenantId: string, inicio: string, fim: string, atual: string | null, estornados: any, naoInterno: any, entradas: any) {
+    const rec: any = await tx.execute(sql`select coalesce(sum(valor),0) as v ${entradas}`);
     // A gorjeta (taxa de serviço) entra no caixa junto com a venda, mas é repasse ao funcionário, não receita
     // (`common/faturamento.ts`): sai das receitas e aparece à parte — a de cada comanda uma vez, mesmo dividida em formas.
     // Só a gorjeta que ENTROU (PDV-F-02 da revisão de 25/11/2026): proporcional ao recebido da comanda no período, até o total
@@ -708,7 +908,7 @@ export class FinanceiroService {
                                 where l.tenant_id = ${tenantId} and l.comanda_id = c.id and l.tipo = 'entrada' and l.estorno_de is null
                                   and coalesce(l.categoria, '') not in ('sangria', 'suprimento') and l.id not in (${estornados})
                                   and l.data < ${inicio})`;
-    const gorj: any = await this.db.execute(sql`
+    const gorj: any = await tx.execute(sql`
       select coalesce(sum(case
                when pc.total is not null then
                  least(pc.g, greatest(0, (ant.v + e.recebido) - (pc.total - pc.g))) - least(pc.g, greatest(0, ant.v - (pc.total - pc.g)))
@@ -718,7 +918,7 @@ export class FinanceiroService {
         join comanda c on c.id = e.comanda_id and c.tenant_id = ${tenantId}
         left join lateral ${pedidoDaComanda} pc on true
         left join lateral ${recebidoAntes} ant on true`);
-    const desp: any = await this.db.execute(sql`
+    const desp: any = await tx.execute(sql`
       select coalesce(categoria,'outros') as categoria, coalesce(sum(valor),0) as v
       from lancamento_caixa
       where tenant_id=${tenantId} and tipo='saida' and estorno_de is null and ${naoInterno}
