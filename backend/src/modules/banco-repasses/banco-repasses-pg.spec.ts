@@ -40,7 +40,7 @@ const CPF_CRU = '123.456.789-00';
 const CONTA_CRUA = '98765-4';
 
 type L = { d: string; v: string; f?: string; m: string };
-const sgml = (linhas: L[], o: { conta?: string; banco?: string; de?: string; ate?: string; saldo?: string; asof?: string } = {}) =>
+const sgml = (linhas: L[], o: { conta?: string; banco?: string; de?: string; ate?: string; saldo?: string; asof?: string; agencia?: string } = {}) =>
   Buffer.from(
     `OFXHEADER:100
 DATA:OFXSGML
@@ -49,7 +49,7 @@ ENCODING:USASCII
 CHARSET:1252
 
 <OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL
-<BANKACCTFROM><BANKID>${o.banco ?? '0341'}<BRANCHID>1234<ACCTID>${o.conta ?? CONTA_CRUA}<ACCTTYPE>CHECKING</BANKACCTFROM>
+<BANKACCTFROM><BANKID>${o.banco ?? '0341'}${o.agencia === "" ? "" : `<BRANCHID>${o.agencia ?? "1234"}`}<ACCTID>${o.conta ?? CONTA_CRUA}<ACCTTYPE>CHECKING</BANKACCTFROM>
 <BANKTRANLIST><DTSTART>${o.de ?? '20261101'}[-3:BRT]<DTEND>${o.ate ?? '20261110'}235959[-3:BRT]
 ${linhas.map((l) => `<STMTTRN><TRNTYPE>OTHER<DTPOSTED>${l.d}120000[-3:BRT]<TRNAMT>${l.v}<FITID>${l.f ?? ''}<MEMO>${l.m}</STMTTRN>`).join('\n')}
 </BANKTRANLIST><LEDGERBAL><BALAMT>${o.saldo ?? '1000,00'}<DTASOF>${o.asof ?? o.ate ?? '20261110'}</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`,
@@ -317,10 +317,116 @@ descrever('Banco e repasses (Postgres)', () => {
         .replace('<FITID>R2', '<FITID>R2<CORRECTFITID>R1<CORRECTACTION>REPLACE'),
       'latin1',
     );
-    const frase = 'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não lê correções. Baixe de novo o extrato do período no banco: o arquivo novo já vem corrigido.';
+    // FIN-R3-08 (rodada 4): a frase de antes mandava baixar o extrato corrigido — importado, ficavam R$ 180 em vez de R$ 80. Agora
+    // manda NÃO importar por cima e pedir a exclusão do antigo antes (a tela não exclui lançamento).
+    const frase =
+      'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não aplica correções. Não importe o extrato corrigido por cima: antes, confira em Financeiro › Banco e repasses o lançamento antigo que o banco corrigiu e peça ao suporte do Regem para excluí-lo — senão o antigo e o corrigido somam.';
     expect(await svc.conferir(t, null, comCorrecao)).toEqual({ caso: 'nao_abre', motivo: frase });
     await expect(svc.importar(user, null, comCorrecao)).rejects.toThrow(`Não consegui abrir esse arquivo. ${frase} Nada foi gravado.`);
     expect(await linhas(t)).toHaveLength(0);
+  });
+
+  // ── rodada 4 da auditoria do Financeiro (29/11/2026) ──────────────────────────────────────────────────────────────────
+
+  it('FIN-R3-09 (rodada 4): a mesma instituição e o mesmo número com OUTRA agência é outra conta; a conta de antes (sem agência) é fixada na dela', async () => {
+    const pix = (f: string) => [{ d: '20261105', v: '10,00', f, m: 'PIX RECEBIDO' }];
+    // Conta nova, com a agência 1234: o extrato da agência 5678 é recusado.
+    const a = await novaEmpresa();
+    expect(await svc.importar(a.user, null, sgml(pix('AG-1'), { agencia: '1234' }))).toMatchObject({ novos: 1 });
+    expect(await svc.conferir(a.t, null, sgml(pix('AG-2'), { agencia: '5678' }))).toMatchObject({ caso: 'outra_conta', mesmoFinal: true });
+    await expect(svc.importar(a.user, null, sgml(pix('AG-2'), { agencia: '5678' }))).rejects.toThrow('outra conta do mesmo banco');
+    expect(await svc.importar(a.user, null, sgml(pix('AG-3'), { agencia: '01234' }))).toMatchObject({ novos: 1 }); // a mesma, com zero à esquerda
+    expect(await linhas(a.t)).toHaveLength(2);
+    // A conta de antes (cadastrada por um extrato sem agência): o próximo com agência entra e a fixa; outra agência, daí, não.
+    const b = await novaEmpresa();
+    expect(await svc.importar(b.user, null, sgml(pix('SEM-1'), { agencia: '' }))).toMatchObject({ novos: 1 });
+    expect(await svc.importar(b.user, null, sgml(pix('COM-1'), { agencia: '1234' }))).toMatchObject({ novos: 1 });
+    await expect(svc.importar(b.user, null, sgml(pix('COM-2'), { agencia: '5678' }))).rejects.toThrow('outra conta do mesmo banco');
+    expect(await linhas(b.t)).toHaveLength(2);
+  });
+
+  it('FIN-R4-07: duas posições de saldo no mesmo dia — vale a das 18h, em qualquer ordem do arquivo, e a próxima conferência fecha', async () => {
+    for (const ordem of ['tarde-primeiro', 'manha-primeiro']) {
+      const { t, user } = await novaEmpresa();
+      const manha = sgml([{ d: '20261110', v: '10,00', f: `M-${ordem}`, m: 'PIX MANHA' }], { saldo: '120,00', asof: '20261110080000[-3:BRT]' }).toString('latin1');
+      const tarde = sgml([{ d: '20261110', v: '80,00', f: `T-${ordem}`, m: 'PIX TARDE' }], { saldo: '200,00', asof: '20261110180000[-3:BRT]' }).toString('latin1');
+      const resp = (s: string) => s.slice(s.indexOf('<STMTTRNRS>'), s.indexOf('</STMTTRNRS>') + '</STMTTRNRS>'.length);
+      const [primeira, segunda] = ordem === 'tarde-primeiro' ? [tarde, manha] : [manha, tarde];
+      const arq = Buffer.from(primeira.replace(resp(primeira), `${resp(primeira)}\n${resp(segunda)}`), 'latin1');
+      expect(await svc.conferir(t, null, arq)).toMatchObject({ saldoFinal: 20000 });
+      await svc.importar(user, null, arq);
+      const proximo = sgml([{ d: '20261111', v: '5,00', f: `P-${ordem}`, m: 'PIX DEPOIS' }], { de: '20261111', ate: '20261111', saldo: '205,00', asof: '20261111180000[-3:BRT]' });
+      expect(await svc.conferir(t, null, proximo)).toMatchObject({ saldoAnterior: 20000, saldoFinal: 20500 });
+    }
+  });
+
+  it('FIN-R3-14 (rodada 4): a resposta de dezembro SEM início e fim, junto da de novembro — o período vai até o lançamento de dezembro', async () => {
+    const { t, user } = await novaEmpresa();
+    const nov = sgml([{ d: '20261110', v: '10,00', f: 'NV1', m: 'PIX NOVEMBRO' }], { de: '20261101', ate: '20261130' }).toString('latin1');
+    const dez = sgml([{ d: '20261215', v: '20,00', f: 'DZ1', m: 'PIX DEZEMBRO' }], { de: '', ate: '' })
+      .toString('latin1')
+      .replace(/<DTSTART>[^<]*<DTEND>[^\n<]*/, '');
+    const resp = (s: string) => s.slice(s.indexOf('<STMTTRNRS>'), s.indexOf('</STMTTRNRS>') + '</STMTTRNRS>'.length);
+    for (const [a, b] of [[nov, dez], [dez, nov]]) {
+      const arq = Buffer.from(a.replace(resp(a), `${resp(a)}\n${resp(b)}`), 'latin1');
+      expect(await svc.conferir(t, null, arq)).toMatchObject({ periodo: { de: '2026-11-01', ate: '2026-12-15' } });
+    }
+    const arq = Buffer.from(nov.replace(resp(nov), `${resp(nov)}\n${resp(dez)}`), 'latin1');
+    await svc.importar(user, null, arq);
+    expect(((await svc.listar(t, null, { periodo: 'ultimo' })) as any).periodo).toEqual({ de: '2026-12-01', ate: '2026-12-31' });
+  });
+
+  it('FIN-R4-08: a lista lê o resumo e as linhas num estado só — a importação que entra no meio da leitura não aparece pela metade', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261103', v: '10,00', f: 'SN1', m: 'PIX RECEBIDO A' }]));
+    // O executor com gancho: a 2ª leitura da lista só sai depois de a 1ª acabar e de OUTRA importação ser confirmada.
+    let primeira: Promise<unknown> | null = null;
+    let leituras = 0;
+    const noMeio = () => svc.importar(user, null, sgml([{ d: '20261104', v: '20,00', f: 'SN2', m: 'PIX RECEBIDO B' }]));
+    const comGancho = (ex: any): any =>
+      new Proxy(ex, {
+        get: (o: any, k: string | symbol) => {
+          if (k === 'execute')
+            return async (...args: any[]) => {
+              leituras++;
+              if (leituras === 1) return (primeira = o.execute(...args));
+              if (leituras === 2) {
+                await primeira;
+                await noMeio();
+              }
+              return o.execute(...args);
+            };
+          if (k === 'transaction') return (fn: any, cfg: any) => o.transaction((tx: any) => fn(comGancho(tx)), cfg);
+          const v = o[k];
+          return typeof v === 'function' ? v.bind(o) : v;
+        },
+      });
+    const lista: any = await new BancoRepassesService(comGancho(db), auditoria).listar(t, null, { de: '2026-11-01', ate: '2026-11-30' });
+    const soma = lista.lista.reduce((s: number, l: any) => s + (l.valor > 0 ? l.valor : 0), 0);
+    expect(lista.base).toBe(lista.lista.length);
+    expect(lista.totais.entrou).toBe(soma);
+    expect(await linhas(t)).toHaveLength(2); // a 2ª importação entrou de verdade
+  });
+
+  it('FIN-R1-09 (rodada 4): a última meia hora do dia em MANAUS conta no dia da loja — e São Paulo continua como antes', async () => {
+    const arq = sgml(
+      [
+        { d: '20261109', v: '10,00', f: 'MN1', m: 'PIX RECEBIDO' },
+        { d: '20261115', v: '11,00', f: 'MN2', m: 'PIX RECEBIDO' }, // 10 a 14: 5 dias sem lançamento
+        { d: '20261116', v: '12,00', f: 'MN3', m: 'PIX RECEBIDO' },
+      ],
+      { de: '20261109', ate: '20261116' },
+    );
+    // 23h30 de 14/11 em Manaus (UTC-4) = 03h30 de 15/11 em UTC = 00h30 de 15/11 em Brasília.
+    const venda = '2026-11-15T03:30:00Z';
+    const manaus = await novaEmpresa();
+    await admin.query(`update unidade set timezone = 'America/Manaus' where id = $1`, [manaus.lojas[0]]);
+    await admin.query(`insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', 50, $3)`, [manaus.t, manaus.lojas[0], venda]);
+    expect(await svc.conferir(manaus.t, null, arq)).toMatchObject({ caso: 'buraco', buraco: { de: '2026-11-10', ate: '2026-11-14' } });
+    // O controle: a mesma venda numa loja de São Paulo já é do dia 15 — fora do trecho, sem aviso.
+    const sp = await novaEmpresa();
+    await admin.query(`insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', 50, $3)`, [sp.t, sp.lojas[0], venda]);
+    expect(await svc.conferir(sp.t, null, arq)).toMatchObject({ caso: 'ok', buraco: null });
   });
 
   // FIN-R3-14 (rodada 3): o arquivo com dois meses da mesma conta. "Último extrato" abria o mês ANTERIOR (o período e o saldo eram
@@ -352,7 +458,7 @@ descrever('Banco e repasses (Postgres)', () => {
     expect(await svc.importar(user, null, sgml([{ d: '20261107', v: '9,00', f: 'ID-CONTA-3', m: 'PIX RECEBIDO' }]))).toMatchObject({ novos: 1 });
     const [conta] = await q(`select final, identidade from banco_conta where tenant_id = $1`, [t]);
     expect(conta.final).toBe('7654');
-    expect(conta.identidade).toMatch(/^[0-9a-f]{64}$/); // o resumo, nunca o número
+    expect(conta.identidade).toMatch(/^[0-9a-f]{64}(:[0-9a-f]{64})?$/); // o resumo, nunca o número
     expect(JSON.stringify(conta)).not.toContain('98765');
   });
 
@@ -363,7 +469,7 @@ descrever('Banco e repasses (Postgres)', () => {
     const outra = sgml([{ d: '20261106', v: '15,00', f: 'ANT-2', m: 'PIX RECEBIDO' }], { conta: '17654' });
     // Sem identidade gravada, a conferência ainda não distingue (só o banco e o final) — a da loja grava a identidade:
     expect(await svc.importar(user, null, sgml([{ d: '20261107', v: '9,00', f: 'ANT-3', m: 'PIX RECEBIDO' }]))).toMatchObject({ novos: 1 });
-    expect((await q(`select identidade from banco_conta where tenant_id = $1`, [t]))[0].identidade).toMatch(/^[0-9a-f]{64}$/);
+    expect((await q(`select identidade from banco_conta where tenant_id = $1`, [t]))[0].identidade).toMatch(/^[0-9a-f]{64}(:[0-9a-f]{64})?$/);
     expect(await svc.conferir(t, null, outra)).toMatchObject({ caso: 'outra_conta', mesmoFinal: true });
     await expect(svc.importar(user, null, outra)).rejects.toMatchObject({ status: 409 });
     expect(await linhas(t)).toHaveLength(2);
