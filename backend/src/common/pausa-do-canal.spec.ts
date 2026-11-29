@@ -27,6 +27,8 @@ import {
   ehPausaDoRegemNoIfood,
   externoDaLinha,
   pauseTimeDa99,
+  ehFimDoDiaDa99,
+  PAUSE_TIME_FIM_DO_DIA,
   recusaDa99,
 } from './pausa-do-canal';
 
@@ -231,6 +233,27 @@ describe('a 99: os tempos que ela aceita (doc 1949)', () => {
   it('o pause_time do que falta: o tempo mais perto de 10/20/30; mais de 35 min só pode ser o fim do dia', () => {
     const daqui = (min: number) => new Date(agora.getTime() + min * 60_000);
     expect([10, 9.7, 15, 16, 20, 25, 26, 30, 35, 36, 170].map((m) => pauseTimeDa99(daqui(m), agora))).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4]);
+  });
+
+  it('INT-R1-22: "até o fim do dia" segue sendo o fim do dia perto da meia-noite — o tipo vem do fim gravado, não do que falta', () => {
+    // A loja escolheu "até o fim do dia" às 21:00 (Rio): o fim gravado é 23:59:00 em ponto.
+    const fim = ateDa99({ fimDoDia: true }, new Date('2026-11-11T00:00:00Z'));
+    if (!fim.ok) throw new Error('o fim do dia devia valer às 21h');
+    // A rotina manda (ou manda de novo) mais tarde: às 21:00, 23:29 e 23:50 — antes ia 4, 3 e 1.
+    expect(['2026-11-11T00:00:00Z', '2026-11-11T02:29:00Z', '2026-11-11T02:50:00Z'].map((h) => pauseTimeDa99(fim.ate, new Date(h)))).toEqual([
+      PAUSE_TIME_FIM_DO_DIA,
+      PAUSE_TIME_FIM_DO_DIA,
+      PAUSE_TIME_FIM_DO_DIA,
+    ]);
+    // "+10 min" às 23:50 não leva a pausa a 00:10 do dia seguinte.
+    expect(ateEstendidoDa99(fim.ate, 10, new Date('2026-11-11T02:50:00Z'))).toEqual({ ok: false, erro: 'A 99 já está pausada até o fim do dia.' });
+    // Controle: a pausa curta de 20 min (termina com os segundos do clique) continua 2, e estende.
+    const vinte = ateDa99({ minutos: 20 }, new Date('2026-11-11T02:20:17Z'));
+    if (!vinte.ok) throw new Error('20 min devia valer');
+    expect(pauseTimeDa99(vinte.ate, new Date('2026-11-11T02:20:17Z'))).toBe(2);
+    expect(ateEstendidoDa99(vinte.ate, 10, new Date('2026-11-11T02:30:17Z')).ok).toBe(true);
+    // A regra que reconhece: o fim gravado de 23:59:00 em ponto.
+    expect([ehFimDoDiaDa99(fim.ate), ehFimDoDiaDa99(vinte.ate)]).toEqual([true, false]);
   });
 
   it('estender: o tempo da 99 mais perto do fim pedido, a partir de agora; o fim do dia e o máximo de 30 min não estendem', () => {

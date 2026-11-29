@@ -105,7 +105,13 @@ export interface PortasDoLaco {
   colher?(r: ResultadoDaFerramenta): void;
 }
 
-export type FimDaPergunta = { texto: string; motivo: null; trilha: Trilha; resultados: unknown[] } | { texto: null; motivo: MotivoSemResposta; trilha: Trilha };
+/**
+ * `contexto` = o bloco da conversa que o código escreveu e o modelo recebeu (o documento em andamento com o total, o que o
+ * Mister sabe, o jeito da empresa): o R$ dele tem origem na conferência da resposta, como o das consultas (ERR-742).
+ */
+export type FimDaPergunta =
+  | { texto: string; motivo: null; trilha: Trilha; resultados: unknown[]; contexto?: string }
+  | { texto: null; motivo: MotivoSemResposta; trilha: Trilha };
 
 /**
  * Uma pergunta ao modelo, com as ferramentas. Devolve o texto do modelo (ainda sem o filtro de saída) e o que as
@@ -161,7 +167,7 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       if (r.parou !== 'tool_use' || !pedidos.length) {
         // Resposta cortada pelo limite de tamanho não vai pela metade.
         if (r.parou === 'max_tokens' || !r.texto) return { texto: null, motivo: 'nao_fechou', trilha };
-        return { texto: comAContaDasFases(comOQueDeixaDeChegar(r.texto, resultados), resultados), motivo: null, trilha, resultados };
+        return { texto: comAContaDasFases(comOQueDeixaDeChegar(r.texto, resultados), resultados), motivo: null, trilha, resultados, contexto: portas.conversa };
       }
 
       // O que o modelo disse volta INTEIRO (com os blocos de raciocínio), e cada pedido de ferramenta recebe a resposta.

@@ -288,6 +288,11 @@ export class OrzuniEnvioService implements OnModuleInit, OnModuleDestroy {
     try {
       const dados = await mcp.chamar(chamada.ferramenta, argumentos);
       const d = desfechoDoResultado(dados);
+      // Resposta sem a situação: o iFood não confirmou nada — tenta de novo com a mesma chave (INT-R1-18).
+      if (d.repetir) {
+        await this.anotarUso(ctx.ligacao.id);
+        return this.adiar(envio, recuoMinutos(envio.tentativas), d.erro ?? 'resposta sem a situação');
+      }
       await this.finalizar(envio, d);
       await this.anotarUso(ctx.ligacao.id);
       await this.auditar(envio, chamada, d);

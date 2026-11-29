@@ -19,6 +19,22 @@ export const MSG_PUBLICAR_SEM_REGISTRO =
   'Confira a integração no painel do GoGeM e tente de novo.';
 
 /**
+ * O corpo da resposta 2xx do `catalogo.publicar` (contrato `docs/integracao-gogem/AVISOS-ASSINADOS.md` §5: `200`
+ * `{ "alterados": <número> }`). Só a contagem inteira, zero ou mais, confirma; corpo vazio (204), que não é JSON ou com a
+ * contagem quebrada ou negativa = `semConfirmacao` — a tela não diz "publicado" (INT-R1-20).
+ */
+export function respostaDaPublicacao(corpo: string): { ok: true; alterados: number } | { ok: true; semConfirmacao: true } {
+  let j: unknown = null;
+  try {
+    j = JSON.parse(corpo);
+  } catch {
+    j = null;
+  }
+  const n = j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>).alterados : undefined;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? { ok: true, alterados: n } : { ok: true, semConfirmacao: true };
+}
+
+/**
  * "Publicar no GoGeM": empurra na hora as pausas/edições deste tenant para o
  * GoGeM (que re-sincroniza os produtos linkados e republica o cardápio).
  *
@@ -36,7 +52,7 @@ export class GogemPublishService {
   async publicar(
     tenantId: string,
     unidadeId: string | null = null,
-  ): Promise<{ ok: true; alterados?: number }> {
+  ): Promise<{ ok: true; alterados: number } | { ok: true; semConfirmacao: true }> {
     const registro = await registroDoGogem(this.db, tenantId, unidadeId);
     if (!registro) {
       this.logger.warn(`Publicar no GoGeM: sem o registro dos avisos (empresa ${tenantId})`);
@@ -71,10 +87,7 @@ export class GogemPublishService {
           `GoGeM respondeu ${res.status}: ${corpo}`,
         );
       }
-      const data = (await res.json().catch(() => ({}))) as {
-        alterados?: number;
-      };
-      return { ok: true, alterados: data.alterados };
+      return respostaDaPublicacao(await res.text().catch(() => ''));
     } catch (err) {
       if (err instanceof BadRequestException) throw err;
       const msg = err instanceof Error ? err.message : String(err);
