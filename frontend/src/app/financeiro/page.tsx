@@ -454,8 +454,11 @@ export default function FinanceiroPage() {
                 fotoRef: v.fotoRef || undefined,
               };
               if (editId) {
-                await api.atualizarTitulo(editId, body);
+                const r: any = await api.atualizarTitulo(editId, body);
                 cancelarEdicao();
+                // "Não repete" (achado 2 da FIN3-B): a próxima da série que estava livre saiu junto; a que já tinha baixa ficou.
+                if (r?.proximaMantida?.aviso) toast.info(r.proximaMantida.aviso);
+                else if (r?.proximaCancelada) toast.success('A conta não repete mais — a próxima da série, que ainda não tinha baixa, saiu junto.');
               } else {
                 try {
                   await api.criarTitulo({ ...body, chave: chaveDoCadastro.current });
