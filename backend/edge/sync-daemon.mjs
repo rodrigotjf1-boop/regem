@@ -1962,13 +1962,15 @@ function fpEdge() {
 // O ciclo é serial: um powershell pendurado congelaria o sync (mesma disciplina do
 // fetchT/pool). Best-effort: falha → null (a saúde some, o heartbeat continua).
 // A unidade da instalação (EDGE-R1-09): o disco livre medido é o desta unidade — antes, sempre o C.
+// Unidade que não respondeu = SEM medição (null), nunca 0: `[int]($null/1MB)` dava 0 MB e a tela da loja e o
+// console acendiam "acabando o espaço" num disco que só não foi lido (EDGE-R2-14).
 const DISCO_DA_INSTALACAO = unidadeDaInstalacao(process.cwd());
 async function statusServicosEDisco() {
   try {
     const { stdout } = await pExecFile('powershell', [
       '-NoProfile', '-NonInteractive', '-Command',
       // + os contadores TCP do Windows (1.30.16 — análise de rede): brutos, somados desde que o Windows ligou, IPv4 + IPv6
-      `$s=Get-Service RegemEdgeApi,RegemEdgeWeb,RegemEdgeSync,RegemEdgeImpressao,RegemEdgePg -EA SilentlyContinue|ForEach-Object{$_.Name+'='+$_.Status};$d=[int]((Get-PSDrive ${DISCO_DA_INSTALACAO} -EA SilentlyContinue).Free/1MB);$t=@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv4 -EA SilentlyContinue)+@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv6 -EA SilentlyContinue);$tcp=@{abertas=($t|Measure-Object ConnectionsActive -Sum).Sum;falhas=($t|Measure-Object ConnectionFailures -Sum).Sum;enviados=($t|Measure-Object SegmentsSentPersec -Sum).Sum;retransmitidos=($t|Measure-Object SegmentsRetransmittedPersec -Sum).Sum};@{servicos=@($s);discoLivreMb=$d;tcp=$tcp}|ConvertTo-Json -Compress`,
+      `$s=Get-Service RegemEdgeApi,RegemEdgeWeb,RegemEdgeSync,RegemEdgeImpressao,RegemEdgePg -EA SilentlyContinue|ForEach-Object{$_.Name+'='+$_.Status};$pd=Get-PSDrive ${DISCO_DA_INSTALACAO} -EA SilentlyContinue;$d=if($pd){[int]($pd.Free/1MB)}else{$null};$t=@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv4 -EA SilentlyContinue)+@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv6 -EA SilentlyContinue);$tcp=@{abertas=($t|Measure-Object ConnectionsActive -Sum).Sum;falhas=($t|Measure-Object ConnectionFailures -Sum).Sum;enviados=($t|Measure-Object SegmentsSentPersec -Sum).Sum;retransmitidos=($t|Measure-Object SegmentsRetransmittedPersec -Sum).Sum};@{servicos=@($s);discoLivreMb=$d;tcp=$tcp}|ConvertTo-Json -Compress`,
     ], { timeout: 8000, windowsHide: true, encoding: 'utf8', maxBuffer: 1 << 20 });
     const o = JSON.parse(stdout);
     const servicos = {};
