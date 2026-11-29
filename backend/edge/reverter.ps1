@@ -37,6 +37,69 @@ function Restaurar-Banco($pgrestoreExe, $url, $dump) {
   return ''
 }
 
+# EDGE-R2-06 (auditoria do edge, rodada 2, 29/11/2026): os scripts do edge da versao anterior eram copiados SEM entrada no
+# diario - a copia que falhava no 2o script deixava o 1o na versao anterior e o resto na atual, o catch so desfazia as
+# pastas e a tela dizia "o servidor seguiu na versao atual". Agora os scripts que vao ser sobrepostos sao GUARDADOS e a
+# entrada do diario vem ANTES da primeira copia; depois, o conjunto e conferido (cada script igual ao da versao anterior).
+# Os scripts em uso (este, as funcoes comuns e a saude) ficam na versao atual.
+$script:FicamNaVersaoAtual = @('reverter.ps1', 'atualizacao-comum.ps1', 'saude-local.mjs')
+function Sobrepor-ScriptsDoEdge($edgeBak, $edgeAqui, $guardar, $diario) {
+  $aSobrepor = @(Get-ChildItem -LiteralPath $edgeBak -File | Where-Object { $_.Name -notin $script:FicamNaVersaoAtual })
+  New-Item -ItemType Directory -Force $guardar | Out-Null
+  $novos = @()
+  foreach ($f in $aSobrepor) {
+    $daqui = Join-Path $edgeAqui $f.Name
+    if (Test-Path -LiteralPath $daqui) { Copy-Item -LiteralPath $daqui (Join-Path $guardar $f.Name) -Force } else { $novos += $f.Name }
+  }
+  $diario.Add(@{ item = 'edge'; acao = 'sobreposto'; guardado = $guardar; novos = $novos })
+  foreach ($f in $aSobrepor) { Copy-Item -LiteralPath $f.FullName (Join-Path $edgeAqui $f.Name) -Force }
+  foreach ($f in $aSobrepor) {
+    $h1 = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+    $h2 = (Get-FileHash -LiteralPath (Join-Path $edgeAqui $f.Name) -Algorithm SHA256).Hash
+    if ($h1 -ne $h2) { throw "o script do edge $($f.Name) nao ficou igual ao da versao anterior" }
+  }
+}
+
+# Desfaz o que o rollback ja tinha trocado, do ultimo para o primeiro. Devolve a lista do que NAO conseguiu desfazer.
+function Desfazer-Diario($diario, $raiz, $bakDir, $desfeito, $edgeAqui, $envFile) {
+  $falhas = @()
+  for ($i = $diario.Count - 1; $i -ge 0; $i--) {
+    $d = $diario[$i]
+    try {
+      switch ($d.acao) {
+        'restaurado' { Mover (Join-Path $raiz $d.item) (Join-Path $bakDir $d.item) }
+        'afastado'   { Mover (Join-Path $desfeito $d.item) (Join-Path $raiz $d.item) }
+        'sobreposto' {
+          Get-ChildItem -LiteralPath $d.guardado -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName (Join-Path $edgeAqui $_.Name) -Force
+          }
+          # [IO.File]::Delete: nao reclama do arquivo que ja nao existe e aceita o caminho curto do Windows (USURIO~2), que
+          # o Remove-Item do PowerShell 5.1 recusa.
+          foreach ($n in @($d.novos)) { if ($n) { [System.IO.File]::Delete((Join-Path $edgeAqui $n)) } }
+        }
+        'gravado'    { Grava-AppVersion $envFile $d.de }
+        'marcado'    {
+          if ($null -ne $d.antes) { [System.IO.File]::WriteAllText($d.arquivo, $d.antes, $script:Utf8SemBom) }
+          else { [System.IO.File]::Delete($d.arquivo) }
+        }
+      }
+    } catch {
+      Diga "  (aviso) nao desfiz $($d.item): $($_.Exception.Message)"
+      $falhas += [string]$d.item
+    }
+  }
+  return $falhas
+}
+
+# EDGE-R2-13: a orientacao final quando o banco NAO foi restaurado. So diz que a copia do banco "ficou guardada" se o arquivo
+# existe de fato (antes dizia sempre - tambem quando nao havia copia nenhuma desta versao).
+function Orientacao-BancoNaoRestaurado($copiaGuardada) {
+  if ($copiaGuardada -and (Test-Path -LiteralPath $copiaGuardada)) {
+    return "O programa anterior voltou, mas o banco NAO foi restaurado. A copia do banco ficou guardada no servidor ($copiaGuardada); fale com o suporte antes de usar o sistema."
+  }
+  return "O programa anterior voltou, mas o banco NAO foi restaurado e NAO ha copia do banco desta versao para voltar. O banco atual foi mantido; fale com o suporte antes de usar o sistema."
+}
+
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
 if (-not $trava) { Diga "Uma atualizacao ou reversao ja esta rodando - saindo sem mexer em nada."; exit 1 }
 
@@ -50,6 +113,8 @@ $envFile = Join-Path $Raiz ".env.local"
 $diario = New-Object System.Collections.Generic.List[object]
 $desfeito = $null
 $script:alvo = $null
+# 0 = revertida; 2 = o programa voltou mas o banco nao (ou a saude reprovou) - o "erro" da tela tambem no codigo de saida.
+$script:codigoDeSaida = 0
 
 try {
   if (-not (Test-Path $envFile)) { throw ".env.local nao encontrado em $Raiz" }
@@ -103,35 +168,41 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "falha ao extrair o web.tar do backup (rc=$LASTEXITCODE)." }
   }
 
-  # Scripts do edge da versao anterior (sobrepoe; os que so existem na nova ficam, inofensivos).
+  # Scripts do edge da versao anterior (sobrepoe; os que so existem na nova ficam, inofensivos). EDGE-R2-06: com volta.
   $edgeBak = Join-Path $bak.FullName 'edge'
   if (Test-Path -LiteralPath $edgeBak) {
-    Get-ChildItem -LiteralPath $edgeBak -File | ForEach-Object {
-      # este proprio script e as funcoes comuns ficam na versao atual (estao em uso)
-      if ($_.Name -notin @('reverter.ps1', 'atualizacao-comum.ps1', 'saude-local.mjs')) {
-        Copy-Item $_.FullName (Join-Path $Raiz ('edge\' + $_.Name)) -Force
-      }
-    }
+    Sobrepor-ScriptsDoEdge $edgeBak (Join-Path $Raiz 'edge') (Join-Path $desfeito 'edge-atual') $diario
   }
 
-  if ($script:alvo) { Grava-AppVersion $envFile $script:alvo; Diga "APP_VERSION = $($script:alvo)." }
+  if ($script:alvo) {
+    $diario.Add(@{ item = 'APP_VERSION'; acao = 'gravado'; de = $versaoAtual })
+    Grava-AppVersion $envFile $script:alvo; Diga "APP_VERSION = $($script:alvo)."
+  }
   # A tela avisa se o gestor tentar instalar de novo a versao que ele acabou de reverter.
-  [System.IO.File]::WriteAllText((Join-Path $script:logDir 'update-revertida.txt'), $versaoAtual, $script:Utf8SemBom)
+  $marcaRevertida = Join-Path $script:logDir 'update-revertida.txt'
+  $diario.Add(@{ item = 'update-revertida.txt'; acao = 'marcado'; arquivo = $marcaRevertida
+    antes = $(if (Test-Path -LiteralPath $marcaRevertida) { [System.IO.File]::ReadAllText($marcaRevertida) } else { $null }) })
+  [System.IO.File]::WriteAllText($marcaRevertida, $versaoAtual, $script:Utf8SemBom)
 
   $falhaDoBanco = ''
+  $nomeDoDump = $null
   if ($ComBanco) {
     $pgrestore = Get-Command pg_restore -ErrorAction SilentlyContinue
     $dumpEnc = Join-Path $bak.FullName 'db.dump.enc'
     $dumpTxt = Join-Path $bak.FullName 'db.dump'   # backups antigos (sem cifra)
-    if ($pgrestore -and $cfg.EDGE_DATABASE_URL -and ((Test-Path $dumpEnc) -or (Test-Path $dumpTxt))) {
+    $nomeDoDump = if (Test-Path $dumpEnc) { 'db.dump.enc' } elseif (Test-Path $dumpTxt) { 'db.dump' } else { $null }
+    if ($pgrestore -and $cfg.EDGE_DATABASE_URL -and $nomeDoDump) {
       $dump = $dumpTxt
       if (Test-Path $dumpEnc) { $dump = Join-Path $env:TEMP ("regem-restore-{0}.dump" -f (Get-Random)); Decifrar-Arquivo $dumpEnc $dump }
       Diga "Restaurando o banco do backup (--clean)..."
       $falhaDoBanco = Restaurar-Banco $pgrestore.Source $cfg.EDGE_DATABASE_URL $dump
       if ($dump -ne $dumpTxt) { Remove-Item -LiteralPath $dump -Force -ErrorAction SilentlyContinue }
     } else {
-      Diga "(aviso) -ComBanco pedido, mas nao ha dump/pg_restore. Banco mantido."
-      $falhaDoBanco = 'nao ha copia do banco (dump) ou pg_restore nesta maquina'
+      # EDGE-R2-13: o motivo certo (antes era um so, "dump ou pg_restore", e a orientacao dizia que a copia ficou guardada).
+      $falhaDoBanco = if (-not $nomeDoDump) { 'nao ha copia do banco (dump) desta versao' }
+                      elseif (-not $pgrestore) { 'o pg_restore nao esta nesta maquina' }
+                      else { 'a conexao do banco nao esta configurada' }
+      Diga "(aviso) -ComBanco pedido, mas $falhaDoBanco. Banco mantido."
     }
   } else {
     Diga "Banco mantido (rollback so do codigo). Para voltar o banco: reverter.ps1 -ComBanco"
@@ -145,12 +216,17 @@ try {
   Apagar-Pasta $bak.FullName
   Podar $Raiz 'revertido-*' 1
   if ($falhaDoBanco) {
-    # O programa voltou, o banco NAO: nunca "restaurada". A copia do banco ficou junto da versao afastada (revertido-*).
-    Diga "(aviso) programa anterior de volta, mas o BANCO NAO foi restaurado: $falhaDoBanco. A copia do banco ficou em $desfeito"
-    Prog "erro" 100 'erro' "banco nao restaurado: $falhaDoBanco" "O programa anterior voltou, mas o banco NAO foi restaurado. A copia do banco ficou guardada no servidor; fale com o suporte antes de usar o sistema."
+    # O programa voltou, o banco NAO: nunca "restaurada". A copia do banco (quando havia) ficou junto da versao afastada
+    # (revertido-*) - a orientacao so diz "guardada" com o arquivo conferido (EDGE-R2-13).
+    $copiaGuardada = if ($nomeDoDump) { Join-Path $desfeito ('backup-' + $nomeDoDump) } else { $null }
+    $orientacao = Orientacao-BancoNaoRestaurado $copiaGuardada
+    Diga "(aviso) programa anterior de volta, mas o BANCO NAO foi restaurado: $falhaDoBanco. $orientacao"
+    Prog "erro" 100 'erro' "banco nao restaurado: $falhaDoBanco" $orientacao
+    $script:codigoDeSaida = 2
   } elseif ($motivo) {
     Diga "(aviso) versao anterior de volta, mas a saude reprovou: $motivo"
     Prog "erro" 100 'erro' $motivo "A versao anterior foi restaurada, mas o servidor nao respondeu como esperado. Reinicie o computador; se persistir, fale com o suporte."
+    $script:codigoDeSaida = 2
   } else {
     Diga "OK! Versao anterior restaurada e servicos no ar."
     Prog "ok" 100 'ok' $null "Versao anterior restaurada. Recarregue a pagina."
@@ -161,21 +237,22 @@ try {
 catch {
   $erro = $_.Exception.Message
   Diga "ERRO no rollback: $erro"
+  $naoDesfeitos = @()
   if ($diario.Count) {
     Diga "Desfazendo o que o rollback ja tinha trocado..."
     Parar-Servicos
-    for ($i = $diario.Count - 1; $i -ge 0; $i--) {
-      $d = $diario[$i]
-      try {
-        if ($d.acao -eq 'restaurado') { Mover (Join-Path $Raiz $d.item) (Join-Path $bak.FullName $d.item) }
-        elseif ($d.acao -eq 'afastado') { Mover (Join-Path $desfeito $d.item) (Join-Path $Raiz $d.item) }
-      } catch { Diga "  (aviso) nao desfiz $($d.item): $($_.Exception.Message)" }
-    }
+    $naoDesfeitos = @(Desfazer-Diario $diario $Raiz $bak.FullName $desfeito (Join-Path $Raiz 'edge') $envFile)
   }
   Subir-Servicos
-  Prog "erro" 100 'erro' $erro "O rollback nao foi concluido e o servidor seguiu na versao atual. Fale com o suporte."
+  if ($naoDesfeitos.Count) {
+    # EDGE-R2-06: o conjunto NAO voltou inteiro - nunca dizer que "seguiu na versao atual".
+    Prog "erro" 100 'erro' $erro ("O rollback nao foi concluido e NAO consegui desfazer tudo ({0}): o servidor pode estar com partes de duas versoes. Fale com o suporte antes de usar o sistema." -f ($naoDesfeitos -join ', '))
+  } else {
+    Prog "erro" 100 'erro' $erro "O rollback nao foi concluido e o servidor seguiu na versao atual. Fale com o suporte."
+  }
   throw
 }
 finally {
   if ($trava) { $trava.Close() }
 }
+exit $script:codigoDeSaida

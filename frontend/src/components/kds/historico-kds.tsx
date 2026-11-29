@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { ACOES_KDS, resumoKds } from '@/lib/auditoria-kds';
+import { horaDoAviso } from '@/lib/kds-fila';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -11,13 +12,8 @@ import { ACOES_KDS, resumoKds } from '@/lib/auditoria-kds';
 // 11/11/2026); desenho em app/kds/kds-tela.css.
 
 const PERFIL: Record<string, string> = { presidente: 'presidente', gerente: 'gerente', supervisao: 'supervisão', execucao: 'execução', suporte: 'suporte Regem' };
-const hora = (iso: string) => {
-  const d = new Date(iso);
-  const hoje = new Date().toDateString() === d.toDateString();
-  return hoje
-    ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-};
+// A hora no fuso da LOJA, não no do aparelho (KDS-R1-20) — a mesma regra do histórico dos avisos.
+const hora = (iso: string) => horaDoAviso(iso);
 
 export function HistoricoKds() {
   const [rows, setRows] = useState<any[] | null>(null);

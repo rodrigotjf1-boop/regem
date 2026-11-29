@@ -19,7 +19,7 @@ import { Simulador } from '@/components/rota-cozinha/simulador';
 import { TEMAS_KDS } from '@/lib/kds-tema';
 import { cn } from '@/lib/utils';
 import {
-  NOME_DA_ETAPA_MAX, despachoNoFim, escolherVai, iniciarEdicao, incluir, mover, naRota, nomeDaEtapa, paraSalvar, proximoDeVerdade,
+  NOME_DA_ETAPA_MAX, baseDaRota, despachoNoFim, escolherVai, iniciarEdicao, incluir, mover, naRota, nomeDaEtapa, paraSalvar, proximoDeVerdade,
   renomear, resumoDaEdicao, tirar, valeMover, type Edicao, type Etapa, type KdsDaRota, type Movimento, type Rota,
 } from '@/lib/rota-cozinha';
 
@@ -51,6 +51,8 @@ export default function RotaCozinhaPage() {
   const [largura, setLargura] = useState(0);
   const leitura = useRef(0);
   const botaoEditar = useRef<HTMLButtonElement | null>(null);
+  // A rota como estava ao começar a edição: vai junto no salvar (o servidor recusa se outra tela mudou depois — KDS-R2-09).
+  const base = useRef<ReturnType<typeof baseDaRota> | null>(null);
   const botaoSalvar = useRef<HTMLButtonElement | null>(null);
   const observador = useRef<ResizeObserver | null>(null);
 
@@ -124,6 +126,7 @@ export default function RotaCozinhaPage() {
 
   // ── edição ──
   const comecar = () => {
+    base.current = baseDaRota(rota);
     setEd(iniciarEdicao(rota));
     setJuntoDe(null);
     setIncluindo(false);
@@ -170,7 +173,7 @@ export default function RotaCozinhaPage() {
     setSalvando(true);
     setErroSalvar('');
     try {
-      const r = await api.salvarKdsRota(paraSalvar(ed));
+      const r = await api.salvarKdsRota({ ...paraSalvar(ed), ...(base.current ? { base: base.current } : {}) });
       setRota(r);
       setEd(null);
       setDialogo(false);

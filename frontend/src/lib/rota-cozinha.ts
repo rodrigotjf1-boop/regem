@@ -197,6 +197,18 @@ export function opcoesDoVai(ed: Edicao, id: string): { id: string; etapa: number
   return ed.etapas.slice(i + 1).flatMap((e, d) => e.kds.map((x) => ({ id: x, etapa: i + 2 + d })));
 }
 
+/**
+ * A rota como a tela a LEU ao começar a edição (auditoria do KDS, rodada 2, KDS-R2-09): vai junto no salvar e o servidor
+ * recusa (409, com o que mudou) se outra tela salvou depois — a 2ª aba que só renomeava uma etapa desfazia, calada, o "vai
+ * para" que a 1ª tinha acabado de salvar.
+ */
+export function baseDaRota(rota: Pick<Rota, 'etapas' | 'kds'>): { etapas: Etapa[]; vai: Record<string, string | null> } {
+  return {
+    etapas: rota.etapas.map((e) => ({ nome: e.nome, kds: [...e.kds] })),
+    vai: Object.fromEntries(rota.kds.map((k) => [k.id, k.proximoKdsId ?? null])),
+  };
+}
+
 /** O que vai ao servidor: as etapas (nome aparado) e o "vai para" dos KDS que estão na rota. */
 export function paraSalvar(ed: Edicao): { etapas: Etapa[]; vai: Record<string, string | null> } {
   const vai: Record<string, string | null> = {};

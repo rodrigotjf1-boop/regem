@@ -19,8 +19,8 @@ export function lerEstacoes(valor: unknown): PassagemKds[] {
   return Array.isArray(valor) ? valor.filter((x: any) => x && typeof x.kds === 'string' && typeof x.pronto === 'string') : [];
 }
 
-/** Uma tela de KDS como a corrente precisa: para onde manda, se está ligada e o tipo. */
-export type TelaDaCorrente = { proximoKdsId: string | null; ativo: boolean; revogado: boolean; escopo: string | null };
+/** Uma tela de KDS como a corrente precisa: para onde manda, se está ligada, o tipo e a loja (nula = da rede). */
+export type TelaDaCorrente = { proximoKdsId: string | null; ativo: boolean; revogado: boolean; escopo: string | null; unidadeId?: string | null };
 
 /**
  * O próximo KDS DE VERDADE da estação (auditoria do KDS, 11/11/2026): segue o "vai para" pulando o KDS desligado ou
@@ -28,13 +28,16 @@ export type TelaDaCorrente = { proximoKdsId: string | null; ativo: boolean; revo
  * canal), e nunca entrega a corrente à tela de ENTREGA (só senhas: lá o cartão não aceita toque — vale como "termina
  * aqui"). Um círculo antigo no cadastro não trava: cada KDS é visitado uma vez. null = termina aqui.
  */
-export function proximoEfetivo(telas: Map<string, TelaDaCorrente>, estacaoId: string): string | null {
+export function proximoEfetivo(telas: Map<string, TelaDaCorrente>, estacaoId: string, loja: string | null = null): string | null {
   const vistos = new Set<string>([estacaoId]);
   let atual: string | null = telas.get(estacaoId)?.proximoKdsId ?? null;
   while (atual && !vistos.has(atual)) {
     vistos.add(atual);
     const t = telas.get(atual);
     if (!t || t.escopo === 'entrega') return null;
+    // O KDS de OUTRA loja nunca recebe o cartão desta (auditoria do KDS, rodada 2, KDS-R2-02): o KDS da rede que a filial A
+    // mandou para um KDS só dela levava o cartão da filial B para lá. Vale como "termina aqui".
+    if (loja && t.unidadeId && t.unidadeId !== loja) return null;
     if (t.ativo && !t.revogado) return atual;
     atual = t.proximoKdsId ?? null;
   }
@@ -42,12 +45,27 @@ export function proximoEfetivo(telas: Map<string, TelaDaCorrente>, estacaoId: st
 }
 
 /** Algum KDS ligado manda para `kdsId` (pela corrente de verdade)? Esse KDS só vê o que já passou pelo anterior. */
-export function recebeDeOutroKds(telas: Map<string, TelaDaCorrente>, kdsId: string): boolean {
+export function recebeDeOutroKds(telas: Map<string, TelaDaCorrente>, kdsId: string, loja: string | null = null): boolean {
   for (const [id, t] of telas) {
     if (id === kdsId || !t.ativo || t.revogado) continue;
-    if (proximoEfetivo(telas, id) === kdsId) return true;
+    if (loja && t.unidadeId && t.unidadeId !== loja) continue; // o KDS de outra loja não alimenta este nesta loja
+    if (proximoEfetivo(telas, id, loja) === kdsId) return true;
   }
   return false;
+}
+
+/**
+ * O "vai para" de cada KDS NA LOJA (auditoria do KDS, rodada 2, KDS-R2-02): o KDS da REDE (sem loja) é usado por várias
+ * filiais, e cada uma pode mandá-lo para um destino só dela. Esse "vai para por loja" fica na rota da loja
+ * (`kds_cor_config.rota` da linha da empresa, chave `vai:<loja>`); o KDS da loja e a loja sem ajuste seguem o cadastro.
+ */
+export function comVaiDaLoja<T extends { proximoKdsId: string | null; unidadeId?: string | null }>(
+  id: string,
+  t: T,
+  vaiDaLoja: Record<string, string | null>,
+): T {
+  if (t.unidadeId) return t;
+  return Object.prototype.hasOwnProperty.call(vaiDaLoja, id) ? { ...t, proximoKdsId: vaiDaLoja[id] ?? null } : t;
 }
 
 /**
