@@ -66,6 +66,14 @@
 - **Auditoria de Impressão, rodada 1 — o pedido que chegou já aceito (28/11; sem migration; ERR-696; IMP-R1-02 e 21).** A DANFE
   que entrou antes não impede mais a via do caixa e a produção; o pedido cuja impressão falhou sai da frente por 2 min e o
   seguinte é tentado. **Vai no `.zip`** (o processador roda na API do servidor da loja); não pede `.exe`.
+- **Auditoria de Impressão, rodada 1 — o PC da loja: spooler, etiqueta pelo ícone, nomes com acento e a vez da fila (28/11;
+  sem migration; ERR-706 a ERR-708; IMP-R1-08, 17, 18, 23).** O `raw-print.ps1` escreve até o último byte, aborta no spooler o
+  trabalho que falha e devolve 3 ("confira a via", sem repetir) quando o fim do documento não é confirmado; o "reimprimir o
+  último" da estação manda a etiqueta como etiqueta; os nomes das impressoras do Windows chegam com acento; o teste e a
+  reimpressão do ícone esperam a vez da fila. **Pede `.exe`** (`raw-print.ps1`, `escpos.mjs`, `impressao-fila.mjs`,
+  `impressao-daemon.mjs`, `estacao-impressao.mjs`, `print-agent.mjs` são de `backend/edge/`) e vai no `.zip`. O **agente**
+  das lojas em modo nuvem é copiado à mão: levar juntos `print-agent.mjs`, `escpos.mjs` e `raw-print.ps1` (um sem o outro
+  quebra o import).
 - **Auditoria do Estoque, rodada 1 — a pausa por estoque acompanha a reposição (28/11; sem migration; ERR-675).** Compra
   recebida, contagem, perda, movimento manual, planilha e produção passam a avisar o recálculo da pausa; o recálculo lê o saldo
   sem o cache de 30 s e loga a falha com nova tentativa. **Vai no `.zip`** — na loja com servidor é ELE quem calcula a pausa
