@@ -62,6 +62,12 @@ export function FormasPagamentoCard() {
       toast.success('Forma de pagamento adicionada.');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao adicionar');
+      // A mesma chave já criou a forma com OUTRO conteúdo (FIN-R3-15): o aviso diz o que ficou gravado; a lista relê e o
+      // próximo "adicionar" é uma forma nova.
+      if ((e as any)?.code === 'FORMA_JA_CRIADA') {
+        chaveDoAdicionar.current = uuid();
+        await carregar();
+      }
     } finally {
       setBusy(false);
     }
@@ -74,9 +80,13 @@ export function FormasPagamentoCard() {
     if (emCurso.current.has(f.id)) return;
     emCurso.current.add(f.id);
     setAlternando(new Set(emCurso.current));
+    // A leitura da lista que ainda está no caminho não pinta mais nada (FIN-R3-16, parcial da rodada 4) — antes e depois.
+    ler.invalidar();
     try {
       const r: any = await api.ativarFormaPagamento(f.id, !f.ativo);
+      ler.invalidar();
       setFormas((arr) => arr.map((x) => (x.id === f.id ? { ...x, ativo: !!(r?.ativo ?? !f.ativo) } : x)));
+      setEstado('ok');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro');
       await carregar();

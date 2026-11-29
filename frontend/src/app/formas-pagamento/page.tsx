@@ -125,9 +125,14 @@ export default function FormasPagamentoPage() {
     if (emCurso.current.has(f.id)) return;
     emCurso.current.add(f.id);
     setAlternando(new Set(emCurso.current));
+    // A leitura da lista que ainda está no caminho não pinta mais nada (FIN-R3-16, parcial da rodada 4): a que saiu antes do
+    // clique voltava depois da gravação e mostrava a forma desativada como ativa. Antes e depois da gravação.
+    ler.invalidar();
     try {
       const r: any = await api.ativarFormaPagamento(f.id, !f.ativo);
+      ler.invalidar();
       setFormas((arr) => arr.map((x) => (x.id === f.id ? { ...x, ...(r && typeof r === 'object' ? r : {}), ativo: !!(r?.ativo ?? !f.ativo) } : x)));
+      setEstado('ok');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro');
       await carregar();
@@ -165,10 +170,19 @@ export default function FormasPagamentoPage() {
       toast.success('Forma de pagamento salva.');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
-      // Outra tela mudou esta forma depois que a janela abriu: fecha e relê — a pessoa vê o que está gravado.
-      if ((e as any)?.code === 'FORMA_MUDOU') {
+      const code = (e as any)?.code;
+      // Outra tela mudou esta forma depois que a janela abriu, ou esta tela é de antes da atualização (sem versão): fecha e
+      // relê — a pessoa vê o que está gravado.
+      if (code === 'FORMA_MUDOU' || code === 'FORMA_RELER') {
         setEdit(null);
         await carregar();
+      }
+      // A mesma janela já criou a forma com OUTRO conteúdo (FIN-R3-15, parcial da rodada 4): abre a forma GRAVADA para
+      // corrigir pela edição — nunca "salvo" com o valor de antes.
+      if (code === 'FORMA_JA_CRIADA') {
+        const gravada = (e as any)?.details?.forma;
+        await carregar();
+        setEdit(gravada && gravada.id ? gravada : null);
       }
     } finally {
       setSalvando(false);
@@ -307,7 +321,8 @@ export default function FormasPagamentoPage() {
         </section>
       </div>
 
-      {edit && <ModalForma forma={edit} onFechar={() => !salvando && setEdit(null)} onSalvar={salvar} onRemover={remover} salvando={salvando} />}
+      {/* A chave remonta a janela quando ela troca de forma (a gravada que volta no FORMA_JA_CRIADA abre limpa). */}
+      {edit && <ModalForma key={edit.id ?? edit.chave ?? 'nova'} forma={edit} onFechar={() => !salvando && setEdit(null)} onSalvar={salvar} onRemover={remover} salvando={salvando} />}
     </Shell>
   );
 }

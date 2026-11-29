@@ -185,6 +185,28 @@ try {
     assert.match(tela, /if \(gravando\.current\) return;/, 'a leitura sai enquanto o ligar grava (FIN-R3-17)');
   });
 
+  await caso('Rodada 4 — formas: a leitura da lista no caminho não desfaz a troca gravada; reenvio diferente e tela antiga', async () => {
+    // FIN-R3-16 (parcial): a leitura que saiu ANTES do clique volta DEPOIS da gravação — invalidada, não pinta "ativa".
+    const ler = L.soAMaisNova();
+    let ativa = true;
+    const lista = adiada();
+    const r1 = ler(() => lista.p, (v) => (ativa = v));
+    ler.invalidar(); // o clique
+    ativa = false; // a gravação confirmada
+    ler.invalidar();
+    lista.ok(true); // a lista velha chega por último
+    assert.equal(await r1, false);
+    assert.equal(ativa, false);
+    for (const arq of [join(src, 'app', 'formas-pagamento', 'page.tsx'), join(src, 'components', 'financeiro', 'formas-pagamento-card.tsx')]) {
+      const texto = readFileSync(arq, 'utf8');
+      assert.ok((texto.match(/ler\.invalidar\(\)/g) ?? []).length >= 2, `${arq}: o ativar não invalida a leitura da lista (FIN-R3-16)`);
+      assert.match(texto, /FORMA_JA_CRIADA/, `${arq}: o reenvio com outro conteúdo vira "salvo" (FIN-R3-15)`);
+    }
+    const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
+    assert.match(tela, /details\?\.forma/, 'a forma gravada não abre para corrigir (FIN-R3-15)');
+    assert.match(tela, /FORMA_RELER/, 'a tela de antes da atualização não relê (FIN-R3-11)');
+  });
+
   console.log(`check:financeiro-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
