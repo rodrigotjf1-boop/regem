@@ -270,10 +270,22 @@ export function ateDa99(tempo: { minutos?: unknown; fimDoDia?: unknown } | null 
 const maisPertoDa99 = (minutos: number): number => (minutos <= 15 ? 10 : minutos <= 25 ? 20 : 30);
 
 /**
- * O `pause_time` que vai à 99 para o que falta até `ate`: o tempo mais perto de 10/20/30 min (a rotina pode sair alguns
- * segundos depois do clique); mais de 35 min só pode ser o "até o fim do dia".
+ * A pausa da 99 "até o fim do dia" se reconhece pelo PRÓPRIO fim gravado: 23:59:00 em ponto no relógio da operação (é
+ * o que `ateDa99` grava). A de 10/20/30 min termina em "agora + N min", com os segundos do clique. Antes, o tipo era
+ * deduzido do que faltava — perto da meia-noite o "fim do dia" virava pausa curta (às 23:29 ia o código 3, às 23:50 o 1)
+ * e o "+10 min" passava da meia-noite (INT-R1-22). O fuso é o da operação (o fuso por loja é do sistema inteiro).
+ */
+export function ehFimDoDiaDa99(ate: Date): boolean {
+  return horaNoFuso(ate) === '23:59' && ate.getUTCSeconds() === 0 && ate.getUTCMilliseconds() === 0;
+}
+
+/**
+ * O `pause_time` que vai à 99 para o que falta até `ate`: o "até o fim do dia" pelo fim gravado (`ehFimDoDiaDa99`); senão,
+ * o tempo mais perto de 10/20/30 min (a rotina pode sair alguns segundos depois do clique); mais de 35 min só pode ser o
+ * "até o fim do dia".
  */
 export function pauseTimeDa99(ate: Date, agora: Date = new Date()): 1 | 2 | 3 | 4 {
+  if (ehFimDoDiaDa99(ate)) return PAUSE_TIME_FIM_DO_DIA;
   const falta = (ate.getTime() - agora.getTime()) / 60_000;
   if (falta > 35) return PAUSE_TIME_FIM_DO_DIA;
   return ((TEMPOS_DA_99 as readonly number[]).indexOf(maisPertoDa99(falta)) + 1) as 1 | 2 | 3;
