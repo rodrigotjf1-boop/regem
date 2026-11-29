@@ -17,6 +17,10 @@ import { custoMedioDaSaida } from '../../common/custo-loja';
 import type { Periodo } from '../../common/periodo';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
 import { normalizarMotivo } from './motivos';
+import { uuidDeChave } from '../../common/id-deterministico';
+
+/** A chave da intenção que a tela manda (um uuid por gaveta aberta) — o mesmo formato das baixas do Financeiro. */
+const chaveDaPerda = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 
 @Injectable()
 export class DesperdicioService {
@@ -62,6 +66,15 @@ export class DesperdicioService {
       equipamentoId: dto.equipamentoId ?? null,
       registradoPorId: atorId ?? null,
     };
+    // A MESMA perda repetida (EST-R2-10 da auditoria do Estoque, 29/11/2026): a tela manda a chave da intenção (uma por
+    // gaveta aberta) e o registro nasce com o id dela. A resposta que se perdeu e volta pelo "Registrar" de novo devolve a
+    // primeira perda — antes, os 3 kg do lote B reenviados viravam outra baixa de 3 kg, que o FEFO tirava do lote A. O id
+    // é a trava: o 2º `insert` espera o 1º terminar e cai no conflito, sem baixar nada. Duas perdas de verdade e iguais
+    // têm chaves diferentes (a gaveta fecha depois de salvar).
+    const idDaPerda = chaveDaPerda(dto.chave) ? uuidDeChave('desperdicio', tenantId, String(dto.chave)) : null;
+    const comId = idDaPerda ? { id: idDaPerda } : {};
+    const aPrimeira = async (x: any) =>
+      (await x.select().from(desperdicio).where(and(eq(desperdicio.id, idDaPerda!), eq(desperdicio.tenantId, tenantId))))[0];
     // Desperdício vinculado a item baixa o estoque de verdade (movimento saída
     // motivo 'desperdicio') ao custo médio, e é valorizado por custo_unitario.
     // Sem item, permanece apenas um log textual (comportamento antigo).
@@ -69,6 +82,7 @@ export class DesperdicioService {
       const [row] = await db
         .insert(desperdicio)
         .values({
+          ...comId,
           tenantId,
           unidadeId: atual ?? dto.unidadeId,
           setorId: dto.setorId,
@@ -82,8 +96,9 @@ export class DesperdicioService {
           data: dto.data ?? hojeISO(),
           ...rastro,
         })
+        .onConflictDoNothing({ target: desperdicio.id })
         .returning();
-      return row;
+      return row ?? (await aPrimeira(db));
     }
 
     if (!dto.quantidade || dto.quantidade <= 0) {
@@ -112,10 +127,12 @@ export class DesperdicioService {
     // Custo médio DA LOJA do registro (mig 257): a perda da loja B vale pelo custo da B.
     const custoMedio = await custoMedioDaSaida(db, tenantId, item.id, atual ?? dto.unidadeId ?? null);
 
+    let repetida = false;
     const corpo = async (tx: any) => {
       const [row] = await tx
         .insert(desperdicio)
         .values({
+          ...comId,
           tenantId,
           unidadeId: atual ?? dto.unidadeId,
           setorId: dto.setorId,
@@ -130,7 +147,13 @@ export class DesperdicioService {
           data: dto.data ?? hojeISO(),
           ...rastro,
         })
+        .onConflictDoNothing({ target: desperdicio.id })
         .returning();
+      // Já registrada (a repetição da mesma intenção): devolve a primeira, sem nova baixa nem novo lote.
+      if (!row) {
+        repetida = true;
+        return aPrimeira(tx);
+      }
 
       const [mov] = await tx
         .insert(movimentoEstoque)
@@ -154,7 +177,7 @@ export class DesperdicioService {
     };
     const gravado = await (txExterna ? corpo(txExterna) : this.db.transaction(corpo));
     // A perda baixou o estoque → o cardápio recalcula a pausa (EST-R1-02); na transação da etiqueta, roda depois do commit dela.
-    this.events?.emit('estoque.baixado', { tenantId });
+    if (!repetida) this.events?.emit('estoque.baixado', { tenantId });
     return gravado;
   }
 

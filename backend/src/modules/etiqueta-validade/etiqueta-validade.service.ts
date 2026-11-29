@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -24,6 +25,8 @@ import {
   fornecedor,
 } from '../../db/schema';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
+import { saldoLoteSql } from '../../common/lotes';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
 import { dataNoFuso, hojeISO, horaNoFuso } from '../../common/data';
@@ -204,6 +207,10 @@ export class EtiquetaValidadeService {
     // insumo chega com uma validade diferente, então essa data nunca serviria. O lote
     // carrega a validade daquela entrega, e a etiqueta que sai dele guarda o vínculo:
     // é o que faz um recall alcançar até o que já foi ABERTO.
+    // A QUANTIDADE é o saldo de agora (o que entrou menos o consumido — `saldoLoteSql`, a mesma conta do estoque), não a
+    // da entrada, e o lote zerado sai da lista (EST-R2-09 da auditoria do Estoque, 29/11/2026): depois de uma perda dos
+    // 3 kg restantes o lote continuava aqui com "3 kg" e a geração aceitava uma etiqueta nova ligada a ele.
+    const saldoDoLote = saldoLoteSql('lote');
     const lotesAtivos = await this.db
       .select({
         id: lote.id,
@@ -212,7 +219,7 @@ export class EtiquetaValidadeService {
         unidade: itemEstoque.unidadeMedida,
         validade: lote.validade,
         codigo: lote.codigo,
-        quantidade: lote.quantidade,
+        quantidade: sql<string>`${saldoDoLote}`,
       })
       .from(lote)
       .innerJoin(itemEstoque, eq(itemEstoque.id, lote.itemId))
@@ -224,6 +231,7 @@ export class EtiquetaValidadeService {
           // Sem validade não há etiqueta de validade para imprimir (a coluna é NOT NULL).
           isNotNull(lote.validade),
           condUnidadeOuRede(itemEstoque.unidadeId, atual),
+          sql`${saldoDoLote} > 0`,
         ),
       )
       .orderBy(lote.validade);
@@ -253,6 +261,8 @@ export class EtiquetaValidadeService {
       compra?: string;
       impressoraId?: string;
       unidadeId?: string;
+      /** A intenção (uma por gaveta "Gerar e imprimir" — EST-R2-11): o reenvio devolve o conjunto já gerado. */
+      chave?: string;
     },
     atual: string | null = null,
   ) {
@@ -282,6 +292,13 @@ export class EtiquetaValidadeService {
         throw new BadRequestException(
           'Este lote foi recebido com validade indefinida — não há data para a etiqueta.',
         );
+      // O saldo de AGORA (EST-R2-09): a lista pode ter sido aberta antes da perda que zerou o lote.
+      const lido: any = await this.db.execute(
+        sql`select ${saldoLoteSql('l')} as saldo from lote l where l.id = ${lt.id} and l.tenant_id = ${tenantId}`,
+      );
+      const s = (lido.rows ?? lido)[0];
+      if (!(Number(s?.saldo) > 0))
+        throw new ConflictException('Este lote já acabou: não há o que etiquetar dele. Atualize a lista.');
       descricao = lt.nome;
       unidadeMedida = lt.unidadeMedida;
       validade = validadeJaAberta(String(lt.validade).slice(0, 10), usado ? lt.diasAberto : null);
@@ -328,48 +345,82 @@ export class EtiquetaValidadeService {
     const extras = await this.extrasDaEtiqueta(tenantId, {
       atorId, loteId: loteIdOk, fabricacao, criadaEm: new Date(),
     });
-    const criadas: any[] = [];
-    for (let i = 0; i < qtd; i++) {
-      const codigo = this.gerarCodigo();
-      const [row] = await this.db
+    // A impressora que recebe, decidida ANTES (EST-R2-18): sem ela a etiqueta fica só no sistema — nasce SEM "impressa em" e
+    // a resposta diz que nenhuma via entrou na fila. Antes nascia "impressa" e a tela dizia "enviada à impressão".
+    const equipamentoId = await this.impressoraDaEtiqueta(tenantId, atual, dto.impressoraId);
+    // O CONJUNTO numa transação só (EST-R2-11 da auditoria do Estoque, 29/11/2026): antes cada etiqueta era gravada sozinha
+    // e a falha na 2ª deixava a 1ª ativa, fora do resultado e da auditoria — o operador repetia e ficavam 4 de 3. Agora as
+    // etiquetas e as vias entram juntas ou nada entra. Com a chave da intenção (uma por gaveta), cada etiqueta nasce com o
+    // id `chave + posição`: o reenvio depois de a resposta se perder devolve o conjunto já gerado, sem gerar nem imprimir de novo.
+    const chave = typeof dto.chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(dto.chave) ? dto.chave : null;
+    const ids = chave ? Array.from({ length: qtd }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i))) : [];
+    const codigos = this.gerarCodigos(qtd);
+    const { criadas, vias, repetida } = await this.db.transaction(async (tx) => {
+      const rows: any[] = await tx
         .insert(etiquetaValidade)
-        .values({
-          tenantId,
-          unidadeId: atual ?? dto.unidadeId ?? null,
-          produtoId: dto.produtoId ?? null,
-          fichaId: dto.fichaId ?? null,
-          itemId: itemIdOk,
-          loteId: loteIdOk,
-          templateId: (template as any).id ?? null,
-          descricao,
-          unidadeMedida,
-          tipo: usado ? 'usado' : 'novo',
-          status: usado ? 'em_uso' : 'fechado',
-          fabricacao,
-          compra: dto.compra ?? null,
-          abertura: usado ? new Date() : null,
-          validade,
-          codigo,
-          impressaEm: new Date(),
-          criadoPorId: atorId,
-        })
+        .values(
+          codigos.map((codigo, i) => ({
+            ...(chave ? { id: ids[i] } : {}),
+            tenantId,
+            unidadeId: atual ?? dto.unidadeId ?? null,
+            produtoId: dto.produtoId ?? null,
+            fichaId: dto.fichaId ?? null,
+            itemId: itemIdOk,
+            loteId: loteIdOk,
+            templateId: (template as any).id ?? null,
+            descricao,
+            unidadeMedida,
+            tipo: usado ? 'usado' : 'novo',
+            status: usado ? 'em_uso' : 'fechado',
+            fabricacao,
+            compra: dto.compra ?? null,
+            abertura: usado ? new Date() : null,
+            validade,
+            codigo,
+            impressaEm: equipamentoId ? new Date() : null,
+            criadoPorId: atorId,
+          })),
+        )
+        .onConflictDoNothing({ target: etiquetaValidade.id })
         .returning();
-      criadas.push(row);
-      // Imprime (fila do edge). Sem impressora → só registra a etiqueta.
-      await this.enfileirarImpressao(tenantId, atual, dto.impressoraId, template, {
-        loja: nomeLoja,
-        descricao, unidadeMedida, tipoUso: usado ? 'EM USO' : 'FECHADO',
-        fabricacao, compra: dto.compra ?? null, validade, codigo,
-        ...extras,
-      }).catch(() => {});
-    }
-    await this.auditoria.registrar({
-      tenantId, atorId: atorId ?? undefined, atorPerfil: 'gestao',
-      tipo: 'estoque', acao: 'gerou_etiqueta',
-      entidadeTipo: 'etiqueta_validade', entidadeId: criadas[0]?.id,
-      detalhe: { descricao, qtd, validade },
+      // A mesma intenção de novo: o conjunto já existe — devolve o que foi gerado, sem imprimir outra vez.
+      if (chave && !rows.length) {
+        const ja = await tx
+          .select()
+          .from(etiquetaValidade)
+          .where(and(eq(etiquetaValidade.tenantId, tenantId), inArray(etiquetaValidade.id, ids)))
+          .orderBy(asc(etiquetaValidade.codigo));
+        return { criadas: ja, vias: 0, repetida: true };
+      }
+      let n = 0;
+      if (equipamentoId)
+        for (const row of rows) {
+          // Conta só a via que entrou de fato na fila (a resposta diz quantas — a tela escolhe o aviso por ela).
+          const entrou = await this.enfileirarImpressao(tenantId, atual, equipamentoId, template, {
+            loja: nomeLoja,
+            descricao, unidadeMedida, tipoUso: usado ? 'EM USO' : 'FECHADO',
+            fabricacao, compra: dto.compra ?? null, validade, codigo: row.codigo,
+            ...extras,
+          }, tx);
+          if (entrou) n++;
+        }
+      return { criadas: rows, vias: n, repetida: false };
     });
-    return { criadas: criadas.length, etiquetas: criadas };
+    if (!repetida)
+      await this.auditoria.registrar({
+        tenantId, atorId: atorId ?? undefined, atorPerfil: 'gestao',
+        tipo: 'estoque', acao: 'gerou_etiqueta',
+        entidadeTipo: 'etiqueta_validade', entidadeId: criadas[0]?.id,
+        detalhe: { descricao, qtd: criadas.length, validade, vias, etiquetas: criadas.map((e: any) => e.id) },
+      });
+    return { criadas: criadas.length, etiquetas: criadas, vias, semImpressora: !equipamentoId, repetida };
+  }
+
+  /** Códigos distintos para um lote de etiquetas gravado de uma vez (o mesmo milissegundo não repete o código). */
+  private gerarCodigos(qtd: number): string[] {
+    const vistos = new Set<string>();
+    while (vistos.size < qtd) vistos.add(this.gerarCodigo());
+    return [...vistos];
   }
 
   private gerarCodigo(): string {
@@ -380,6 +431,37 @@ export class EtiquetaValidadeService {
   }
 
   // ===== Impressão térmica (via='etiqueta') =====
+  /** A impressora que recebe a etiqueta: a escolhida, a marcada "Etiqueta" da loja/rede ou a 1ª ativa da loja; `null` = nenhuma. */
+  private async impressoraDaEtiqueta(tenantId: string, unidadeId: string | null, impressoraId?: string): Promise<string | null> {
+    if (impressoraId) return impressoraId;
+    // (1) impressora designada como ETIQUETA (faz_etiqueta) da unidade/rede — mig 179.
+    const conds = [
+      eq(equipamento.tenantId, tenantId),
+      eq(equipamento.tipo, 'impressora'),
+      eq(equipamento.fazEtiqueta, true),
+      eq(equipamento.ativo, true),
+    ];
+    if (unidadeId) conds.push(or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId))!);
+    const [etiq] = await this.db.select({ id: equipamento.id }).from(equipamento).where(and(...conds)).limit(1);
+    if (etiq) return etiq.id;
+    // (2) fallback: nenhuma impressora de etiqueta designada → 1ª ativa DA LOJA (ou sem loja)
+    // (não perde a impressão; o ideal é marcar uma impressora como "Etiqueta"). Antes era a 1ª
+    // da EMPRESA — numa rede com duas lojas a etiqueta ia para a impressora da outra loja.
+    const [imp] = await this.db
+      .select({ id: equipamento.id })
+      .from(equipamento)
+      .where(
+        and(
+          eq(equipamento.tenantId, tenantId),
+          eq(equipamento.tipo, 'impressora'),
+          eq(equipamento.ativo, true),
+          unidadeId ? or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId)) : undefined,
+        ),
+      )
+      .limit(1);
+    return imp?.id ?? null;
+  }
+
   private async enfileirarImpressao(
     tenantId: string,
     unidadeId: string | null,
@@ -388,38 +470,7 @@ export class EtiquetaValidadeService {
     dados: DadosEtiqueta,
     db: any = this.db,
   ): Promise<boolean> {
-    let equipamentoId = impressoraId ?? null;
-    if (!equipamentoId) {
-      // (1) impressora designada como ETIQUETA (faz_etiqueta) da unidade/rede — mig 179.
-      const conds = [
-        eq(equipamento.tenantId, tenantId),
-        eq(equipamento.tipo, 'impressora'),
-        eq(equipamento.fazEtiqueta, true),
-        eq(equipamento.ativo, true),
-      ];
-      if (unidadeId)
-        conds.push(or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId))!);
-      const [etiq] = await this.db.select({ id: equipamento.id }).from(equipamento).where(and(...conds)).limit(1);
-      equipamentoId = etiq?.id ?? null;
-      // (2) fallback: nenhuma impressora de etiqueta designada → 1ª ativa DA LOJA (ou sem loja)
-      // (não perde a impressão; o ideal é marcar uma impressora como "Etiqueta"). Antes era a 1ª
-      // da EMPRESA — numa rede com duas lojas a etiqueta ia para a impressora da outra loja.
-      if (!equipamentoId) {
-        const [imp] = await this.db
-          .select({ id: equipamento.id })
-          .from(equipamento)
-          .where(
-            and(
-              eq(equipamento.tenantId, tenantId),
-              eq(equipamento.tipo, 'impressora'),
-              eq(equipamento.ativo, true),
-              unidadeId ? or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId)) : undefined,
-            ),
-          )
-          .limit(1);
-        equipamentoId = imp?.id ?? null;
-      }
-    }
+    const equipamentoId = await this.impressoraDaEtiqueta(tenantId, unidadeId, impressoraId);
     if (!equipamentoId) return false; // sem impressora cadastrada: etiqueta fica só no sistema
     // Texto da etiqueta (cabeçalho + linhas + código) — ver `etiqueta-conteudo.ts`.
     const conteudo = montarConteudoEtiqueta(template, dados);

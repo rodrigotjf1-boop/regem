@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Eye, Plus } from 'lucide-react';
 import { api, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { uuid } from '@/lib/uuid';
 import { Button } from '@/components/ui/button';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { Input } from '@/components/ui/input';
@@ -162,6 +163,9 @@ export function DesperdicioForm({
   aoSalvar: () => void;
 }) {
   const formId = useId();
+  // A intenção desta gaveta (EST-R2-10): o reenvio depois de a resposta se perder leva a MESMA chave e o servidor devolve a
+  // perda já gravada em vez de baixar outro lote. A gaveta fecha ao salvar — a próxima perda abre com outra chave.
+  const chave = useRef(uuid()).current;
   const [descricao, setDescricao] = useState(inicial?.descricao ?? '');
   const [itemId, setItemId] = useState(inicial?.itemId ?? '');
   const [quantidade, setQuantidade] = useState(inicial?.quantidade ?? '');
@@ -185,6 +189,7 @@ export function DesperdicioForm({
     setSalvando(true);
     try {
       await api.post('/desperdicios', {
+        chave,
         descricao: descricao.trim(),
         itemId: itemId || undefined,
         // O lote só vale para o insumo dele: trocado o insumo na gaveta, a perda volta a sair pelo vencimento (FEFO).

@@ -80,4 +80,40 @@ descrever('a perda aberta na linha do lote sai do lote (Postgres real)', () => {
     await perdas.create(T, await pelaApi({ descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade' }), loja);
     expect([await saldoDoLote(a), await saldoDoLote(b)]).toEqual([2, 3]);
   });
+
+  // EST-R2-10 (auditoria do Estoque, rodada 2, 29/11/2026): a perda do lote B confirmada no servidor, a resposta se perde e a
+  // gaveta manda o MESMO corpo de novo. Antes: dois registros, 6 kg de saída e o A baixado (A = 2, B = 0). Agora a chave da
+  // intenção é o id do registro: o reenvio devolve a primeira perda e nada sai de novo.
+  it('a mesma perda reenviada (mesma chave) baixa uma vez só: A = 5, B = 0, um registro', async () => {
+    const { item, a, b } = await bananaComDoisLotes();
+    const chave = randomUUID();
+    const corpo = { chave, descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b };
+    const primeira = await perdas.create(T, await pelaApi(corpo), loja);
+    const segunda = await perdas.create(T, await pelaApi(corpo), loja);
+    expect(segunda.id).toBe(primeira.id);
+    expect([await saldoDoLote(a), await saldoDoLote(b)]).toEqual([5, 0]);
+    const [{ n }] = await q(`select count(*)::int as n from desperdicio where tenant_id = $1 and item_id = $2`, [T, item]);
+    const [{ saidas }] = await q(
+      `select coalesce(sum(quantidade), 0)::float as saidas from movimento_estoque where tenant_id = $1 and item_id = $2 and tipo = 'saida'`,
+      [T, item],
+    );
+    expect([n, saidas]).toEqual([1, 3]);
+  });
+
+  it('duas perdas de verdade e iguais (chaves diferentes) baixam as duas', async () => {
+    const { item, a, b } = await bananaComDoisLotes();
+    const corpo = { descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b };
+    await perdas.create(T, await pelaApi({ ...corpo, chave: randomUUID() }), loja);
+    await perdas.create(T, await pelaApi({ ...corpo, chave: randomUUID() }), loja);
+    expect([await saldoDoLote(a), await saldoDoLote(b)]).toEqual([2, 0]);
+  });
+
+  it('a chave passa pelo pipe da API (V100) e a perda sem item também não se repete', async () => {
+    const chave = randomUUID();
+    const dto = await pelaApi({ chave, descricao: 'Pão do dia caiu no chão' });
+    expect((dto as any).chave).toBe(chave);
+    const um = await perdas.create(T, dto, loja);
+    const dois = await perdas.create(T, dto, loja);
+    expect(dois.id).toBe(um.id);
+  });
 });
