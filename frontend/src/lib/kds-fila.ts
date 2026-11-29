@@ -2,6 +2,7 @@
 // decisão do teclado. A tela (`app/kds/page.tsx`) e os cartões (`components/kds/*`) só desenham o
 // que sai daqui. Conferido por `scripts/check-kds.mjs` (npm run check:kds).
 
+import { dataHoraNaLoja, hojeNaLoja } from './hoje-na-loja';
 import { rotuloSenha, senhaCasa } from './senha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -204,11 +205,10 @@ export const AVISOS_DA_TELA: { k: TipoDeAviso | 'cancelado' | 'alterado'; ic: st
 ];
 
 /** A hora de um aviso no histórico: só a hora se for de hoje; senão o dia e a hora. */
-export function horaDoAviso(iso: string): string {
+export function horaDoAviso(iso: string, agora: Date = new Date()): string {
   const d = new Date(iso);
-  return new Date().toDateString() === d.toDateString()
-    ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  // O "hoje" e a hora no fuso da LOJA (KDS-R1-20), não no do aparelho.
+  return hojeNaLoja(agora) === hojeNaLoja(d) ? horaNaLoja(d) : dataHoraNaLoja(d);
 }
 
 /** Quanto tempo depois: "12 s depois", "3 min depois", "2 h depois". */
@@ -255,7 +255,7 @@ export function faixaDaPausa(
   const ate = new Date(c.ate).getTime();
   const resta = Math.ceil((ate - agoraMs) / 1000);
   if (!Number.isFinite(ate) || resta <= 0) return null;
-  const hora = new Date(ate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const hora = horaNaLoja(ate); // no fuso da loja, não no do aparelho (KDS-R1-20)
   const motivo = c.motivo ? ` · ${c.motivo}` : '';
   if (c.fimDoDia) return { texto: `${c.nome} ${PAUSADA[c.canal] ?? 'pausado'} até o fim do dia`, detalhe: motivo, contador: null, logo: false };
   const logo = avisoMinutos > 0 && resta <= avisoMinutos * 60;
@@ -575,12 +575,22 @@ export function pedidoTemItem(p: any, descricao: string): boolean {
 // Enter fora do campo NUNCA aciona o botão que estava em foco — com número avança o pedido, sem
 // número só leva o foco para o campo. TOQUE: nada depende do foco (Enter num botão é do botão).
 export type FormaUso = 'toque' | 'teclado';
-export type TeclaDoKds = { acao: 'ignorar' | 'digito' | 'enter' | 'apagar'; tomar: boolean };
+// 'serie': a letra da origem (B, D…) ou o hífen — KDS-R2-01: sem ela, "D-17" no teclado físico virava "17" e o Enter
+// avançava o B-17 do balcão. A tela junta a tecla ao que já foi digitado por `senhaDoCampo` (lib/senha).
+export type TeclaDoKds = { acao: 'ignorar' | 'digito' | 'serie' | 'enter' | 'apagar'; tomar: boolean };
 
 export function decidirTecla(uso: FormaUso, tecla: string, alvo: { tag: string; ehCampoSenha: boolean }): TeclaDoKds {
   const nada: TeclaDoKds = { acao: 'ignorar', tomar: false };
   if (alvo.ehCampoSenha) return nada; // o próprio campo trata
-  const acao = /^[0-9]$/.test(tecla) ? 'digito' : tecla === 'Enter' ? 'enter' : tecla === 'Backspace' ? 'apagar' : 'ignorar';
+  const acao = /^[0-9]$/.test(tecla)
+    ? 'digito'
+    : /^[A-Za-z-]$/.test(tecla)
+      ? 'serie'
+      : tecla === 'Enter'
+        ? 'enter'
+        : tecla === 'Backspace'
+          ? 'apagar'
+          : 'ignorar';
   if (acao === 'ignorar') return nada;
   const tag = alvo.tag.toUpperCase();
   if (tag === 'INPUT' || tag === 'TEXTAREA') return nada; // outro campo de texto: é dele
@@ -593,4 +603,102 @@ export function decidirTecla(uso: FormaUso, tecla: string, alvo: { tag: string; 
 export function formaDeUso(escolhida: string | null | undefined, telaDeToque: boolean): FormaUso {
   if (escolhida === 'toque' || escolhida === 'teclado') return escolhida;
   return telaDeToque ? 'toque' : 'teclado'; // primeiro uso: adivinha pelo aparelho
+}
+
+// ── Auditoria do KDS, rodada 2 (29/11/2026): a tela que acredita no que o servidor confirmou ─────────────────────────────
+
+/** A hora (HH:MM) de um instante NO FUSO DA LOJA — nunca no do aparelho (KDS-R1-20: a TV em UTC mostrava 23h no lugar de 20h). */
+export function horaNaLoja(instante: number | string | Date): string {
+  // número = milissegundos (o `dataHoraNaLoja` lê texto ou Date)
+  return dataHoraNaLoja(typeof instante === 'number' ? new Date(instante) : instante, { hour: '2-digit', minute: '2-digit' });
+}
+
+// O RELÓGIO DO SERVIDOR (KDS-R1-20): a TV com o relógio 30 min adiantado marcava o agendado como atrasado. A fila devolve a
+// hora do servidor (`agora`); a tela mede a ida e a volta e corrige o próprio relógio pelo meio delas.
+export type AmostraDoRelogio = { desvio: number; incerteza: number; em: number };
+/** Uma amostra: o desvio (servidor − aparelho) pelo meio da ida e volta; a incerteza é metade dela. null = sem hora válida. */
+export function amostraDoRelogio(agoraDoServidor: unknown, enviadoEm: number, recebidoEm: number): AmostraDoRelogio | null {
+  const s = typeof agoraDoServidor === 'string' ? Date.parse(agoraDoServidor) : NaN;
+  if (!Number.isFinite(s) || !Number.isFinite(enviadoEm) || !Number.isFinite(recebidoEm) || recebidoEm < enviadoEm) return null;
+  const meio = (enviadoEm + recebidoEm) / 2;
+  return { desvio: Math.round(s - meio), incerteza: Math.round((recebidoEm - enviadoEm) / 2), em: recebidoEm };
+}
+/** Fica a amostra mais precisa dos últimos 10 min (a de ida e volta menor); passados 10 min, a nova vale (o relógio anda). */
+export function melhorAmostra(atual: AmostraDoRelogio | null, nova: AmostraDoRelogio | null, validadeMs = 600_000): AmostraDoRelogio | null {
+  if (!nova) return atual;
+  if (!atual || nova.em - atual.em > validadeMs || nova.incerteza <= atual.incerteza) return nova;
+  return atual;
+}
+
+// O SOM DO PEDIDO NOVO (KDS-R1-24): o aviso "novo" relia a fila e só apitava se ESSA leitura achasse o cartão — quando
+// outra leitura (a de 30 s) chegava na frente, a do aviso era descartada e o cartão aparecia mudo. Agora o aviso guarda o
+// cartão esperado e QUALQUER leitura boa que o traga apita (uma vez); o esperado vence em 2 min.
+export function cartaoOuPedidoNaTela(lista: any[], cartaoId: string, despacho: boolean, canal: string, sub: string): any | undefined {
+  return despacho ? pedidoDoDespachoNaTela(lista, cartaoId, canal, sub) : cartaoNaTela(lista, cartaoId, canal, sub);
+}
+export function novosNaTela(
+  esperados: Map<string, number>,
+  lista: any[],
+  naTela: (lista: any[], id: string) => unknown,
+  agoraMs: number,
+  validadeMs = 120_000,
+): { tocar: string[]; restam: Map<string, number> } {
+  const tocar: string[] = [];
+  const restam = new Map<string, number>();
+  for (const [id, desde] of esperados) {
+    if (naTela(lista, id)) tocar.push(id);
+    else if (agoraMs - desde < validadeMs) restam.set(id, desde);
+  }
+  return { tocar, restam };
+}
+
+// OS AVISOS GUARDADOS NA RECONEXÃO (KDS-R1-23, mig 412): a leitura dos pendentes só ACRESCENTAVA — o aviso que levou
+// "Ciente" noutra tela ficava aqui, e a leitura antiga que voltava depois do evento do Ciente o trazia de volta. Agora:
+//  · o que esta tela já soube que foi confirmado (o evento ou o próprio Ciente) nunca volta;
+//  · o aviso do servidor que não está mais pendente sai — só se chegou ANTES desta leitura começar (o que chegou ao vivo
+//    no meio dela fica) e só se a lista veio inteira (com o limite de 50, a falta não prova o Ciente).
+export function conciliarPendentes<T extends { id: string; servidor?: boolean; ciente?: boolean }>(
+  prev: T[],
+  doServidor: T[],
+  o: { inicioMs: number; chegouEm: Map<string, number>; confirmados: Set<string>; completa: boolean },
+): T[] {
+  const pendentes = new Set(doServidor.map((a) => a.id));
+  const fica = prev.filter((x) => {
+    if (o.confirmados.has(x.id)) return false;
+    // Só o aviso guardado que espera "Ciente" está na lista dos pendentes: o informativo (que some sozinho) não sai por ela.
+    if (!x.servidor || !x.ciente || !o.completa || pendentes.has(x.id)) return true;
+    return (o.chegouEm.get(x.id) ?? 0) >= o.inicioMs;
+  });
+  const novos = doServidor.filter((a) => !o.confirmados.has(a.id) && !fica.some((x) => x.id === a.id));
+  return novos.length || fica.length !== prev.length ? [...fica, ...novos] : prev;
+}
+
+// "REABRIU" SÓ COM O SERVIDOR (KDS-R1-22): quando a hora da pausa chegava NESTA tela, o KDS anunciava "iFood reabriu" e
+// apitava antes de a leitura do servidor voltar — e a pausa tinha sido prorrogada noutra tela. Agora o canal que sai da
+// faixa só porque o relógio daqui passou espera a leitura nova; o que o servidor já tirou da lista é anunciado na hora.
+export function classificarReabertos(
+  sairam: CanalPausadoNoKds[],
+  doServidor: CanalPausadoNoKds[],
+): { anunciar: CanalPausadoNoKds[]; conferir: CanalPausadoNoKds[] } {
+  const anunciar: CanalPausadoNoKds[] = [];
+  const conferir: CanalPausadoNoKds[] = [];
+  for (const c of sairam) (doServidor.some((x) => x.canal === c.canal) ? conferir : anunciar).push(c);
+  return { anunciar, conferir };
+}
+/** Depois da leitura do servidor: dos que esperavam, os que reabriram de verdade (o servidor não tem pausa ativa deles). */
+export function reabertosConferidos(
+  aConferir: CanalPausadoNoKds[],
+  doServidor: CanalPausadoNoKds[],
+  agoraMs: number,
+  avisoMinutos: number,
+): CanalPausadoNoKds[] {
+  return aConferir.filter((c) => !doServidor.some((x) => x.canal === c.canal && faixaDaPausa(x, agoraMs, avisoMinutos)));
+}
+
+// O "CIENTE" DO CANCELADO PELO TECLADO (KDS-R1-35): a tela dizia "D-17: cancelado — saiu da tela" mesmo com o Visto
+// recusado, e o cartão continuava. O texto segue o resultado de CADA Visto do pedido.
+export function resultadoDoCiente(ident: string, oks: boolean[]): { texto: string; erro: boolean } {
+  return oks.length && oks.every(Boolean)
+    ? { texto: `${ident}: cancelado — saiu da tela`, erro: false }
+    : { texto: `${ident}: não confirmei o cancelamento. Tente de novo.`, erro: true };
 }
