@@ -583,19 +583,39 @@ export class DeliveryService {
     } else {
       patch.concluidoEm = new Date();
     }
-    const [upd] = await this.db
-      .update(pedidoExterno)
-      .set(patch)
-      .where(
-        novoStatus === 'cancelado'
-          ? // Um só cancela: se o painel concluiu ou cancelou no meio do caminho, ou o mesmo
-            // evento chegou duas vezes, esta gravação não acha o pedido e nada se desfaz em dobro.
-            and(eq(pedidoExterno.id, row.id), notInArray(pedidoExterno.status, ['cancelado', 'concluido']))
-          : // Só para a frente (V43): se o painel concluiu/despachou ou outro reflexo passou à frente entre a leitura e
-            // esta gravação (o poller da 99 pergunta a cada minuto), ela não acha o pedido e nada regride.
-            and(eq(pedidoExterno.id, row.id), inArray(pedidoExterno.status, deOnde)),
-      )
-      .returning();
+    const gravar = (dbOuTx: any) =>
+      dbOuTx
+        .update(pedidoExterno)
+        .set(patch)
+        .where(
+          novoStatus === 'cancelado'
+            ? // Um só cancela: se o painel concluiu ou cancelou no meio do caminho, ou o mesmo
+              // evento chegou duas vezes, esta gravação não acha o pedido e nada se desfaz em dobro.
+              and(eq(pedidoExterno.id, row.id), notInArray(pedidoExterno.status, ['cancelado', 'concluido']))
+            : // Só para a frente (V43): se o painel concluiu/despachou ou outro reflexo passou à frente entre a leitura e
+              // esta gravação (o poller da 99 pergunta a cada minuto), ela não acha o pedido e nada regride.
+              and(eq(pedidoExterno.id, row.id), inArray(pedidoExterno.status, deOnde)),
+        )
+        .returning();
+    // A CONCLUSÃO grava o status e a baixa do estoque JUNTOS (EST-R2-06): antes a baixa rodava depois, com a falha só no log
+    // — o pedido ficava "concluído", o aviso do canal era confirmado e a repetição dele caía em "já concluído": a saída do
+    // estoque nunca mais acontecia. Agora a baixa que falha desfaz o "concluído" e o aviso NÃO é confirmado (V20 ampliada):
+    // o canal repete e a conclusão roda de novo, inteira. A baixa é idempotente pelo índice da saída (uma saída só).
+    let upd: any;
+    if (novoStatus === 'concluido') {
+      try {
+        [upd] = await this.db.transaction(async (tx: any) => {
+          const r = await gravar(tx);
+          if (r[0]?.comandaId) await this.vendas.baixarEstoqueExterno(tenantId, r[0].comandaId, true, tx);
+          return r;
+        });
+      } catch (e: any) {
+        this.logger.error(`conclusão do pedido ${row.id} pelo ${canal} desfeita: a baixa do estoque falhou (${e?.message ?? e}) — o canal repete`);
+        throw new ServiceUnavailableException(`O pedido ${row.displayId ?? row.id} não foi concluído: a baixa do estoque falhou. Tente de novo.`);
+      }
+    } else {
+      [upd] = await gravar(this.db);
+    }
     if (!upd) return 'ignorado';
     // O canal cancelou: a venda é desfeita e o pedido sai da cozinha — como no cancelamento do
     // painel — e o cashback e os pontos do pedido voltam (o cupom se perde).
@@ -609,18 +629,8 @@ export class DeliveryService {
       if (desfeito === 'falhou')
         throw new ServiceUnavailableException(`O pedido ${upd.displayId ?? upd.id} foi cancelado, mas a venda ainda não foi desfeita. Tente de novo.`);
     }
-    // Conclusão baixa o estoque e concilia o dinheiro (igual ao avanço manual).
+    // Conclusão: a baixa do estoque já entrou junto com o status (acima); aqui concilia o dinheiro (igual ao avanço manual).
     if (novoStatus === 'concluido' && upd.comandaId) {
-      await this.vendas
-        .baixarEstoqueExterno(tenantId, upd.comandaId)
-        // NUNCA engolir em silêncio: o pedido conclui de qualquer jeito (não dá para
-        // segurar a entrega por causa do estoque), mas sem o MOTIVO ninguém descobre
-        // por que o insumo não saiu — o saldo simplesmente para de bater.
-        .catch((e) =>
-          this.logger.error(
-            `baixa de estoque FALHOU no pedido ${upd.id} (comanda ${upd.comandaId}): ${e?.message ?? e}`,
-          ),
-        );
       await this.reconciliarDinheiro(tenantId, upd).catch(() => {});
     }
     this.logger.log(`reflexo ${canal} ${externalId.slice(0, 8)} → ${novoStatus}`);
