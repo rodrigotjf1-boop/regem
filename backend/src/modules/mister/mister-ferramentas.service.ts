@@ -373,6 +373,8 @@ const MOTIVO_NA_CONFERENCIA: Record<string, string> = {
   semPrecoNoRegem: 'sem o preço deste app no Regem',
   precoDiferente: 'preço diferente',
   precosDiferentesNosGrupos: 'preços diferentes entre os grupos do app',
+  semPrecoNoApp: 'o app não informou o preço',
+  publicadoPeloId: 'na 99 com o id do produto, sem código PDV (preço e pausa não chegam lá)',
 };
 /** O estado da conexão do Evolution, em português (o `open` é o conectado). */
 const SITUACAO_DO_WHATSAPP: Record<string, string> = {
