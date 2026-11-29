@@ -122,10 +122,19 @@ export function porcentagemDaConta(alvo: number, origem: number[]): boolean {
   return false;
 }
 
+/**
+ * Os resultados das consultas com os números que a pessoa escreveu (`falas` = só o que ela disse: `falaDaPessoa`, nunca o
+ * texto lido da foto). É a origem dos números da imagem, do gráfico e da resposta: repetir o "R$ 480" que a pessoa mandou não é
+ * valor inventado (a avaliação de 29/11 reprovava a c122 e a c130 por isso, e a Segurança contava como "valor sem origem").
+ */
+export function comOsNumerosDaFala(resultados: unknown[], falas: string[]): unknown[] {
+  const daFala = falas.flatMap((f) => numerosDoTexto(f).map((n) => n.centavos / 100));
+  return [...resultados, { numerosDaFala: daFala }];
+}
+
 /** O bruto dos números do pedido da imagem que não têm origem (vazio = todos têm). */
 export function numerosSemOrigem(pedido: string, origem: OrigemDosNumeros): string[] {
-  const daFala = origem.falas.flatMap((f) => numerosDoTexto(f).map((n) => n.centavos / 100));
-  const base = [...origem.resultados, { numerosDaFala: daFala }];
+  const base = comOsNumerosDaFala(origem.resultados, origem.falas);
   const conhecidos = numerosDosResultados(base);
   // O número que está no nome de um item da consulta ("TRIO 09") também tem origem.
   for (const c of numerosNosTextos(origem.resultados)) conhecidos.add(c);
