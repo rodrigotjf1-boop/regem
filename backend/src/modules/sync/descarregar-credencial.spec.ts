@@ -1343,7 +1343,8 @@ descrever('a descarga não libera apagar o banco com linha fora da nuvem — rod
     try {
       const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
       expect(r.codigo).toBe(2); // antes: 0 — a linha nunca subiu e o instalador apagava o banco
-      expect(r.saida).toMatch(/categoria_produto: 1 linha\(s\) — a tabela espera a reconcilia/);
+      // N ≥ 1: no CI o banco é dividido entre as specs — as categorias de outras também ficam depois do cursor.
+      expect(r.saida).toMatch(/categoria_produto: [1-9]\d* linha\(s\) — a tabela espera a reconcilia/);
       expect(nuvem.envios.some(comALinha)).toBe(false); // a tabela em espera não sobe nada
     } finally {
       nuvem.srv.close();
@@ -1381,7 +1382,7 @@ descrever('a descarga não libera apagar o banco com linha fora da nuvem — rod
       const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_LINHAS: '1', SYNC_PUSH_MAX_PAGINAS: '2' });
       const subiram = new Set(nuvem.envios.flat().filter((l: any) => l.tabela === 'categoria_produto').flatMap((l: any) => l.linhas.map((x: any) => x.id)));
       expect(ids.every((id) => subiram.has(id))).toBe(true);
-      expect(r.saida).not.toMatch(/o envio ainda NÃO levou/);
+      expect(r.saida).not.toMatch(/descarregar FALHOU/);
     } finally {
       nuvem.srv.close();
     }
