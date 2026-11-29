@@ -10,6 +10,7 @@ import { textosDasEscolhas } from '@/lib/adicionais';
 import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDoItem, formaDaMaquininha, notasSugeridas, usoDaAprovacao, valorDigitado, type AprovacaoDaMaquininha } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
+import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { ServidorStatus } from '@/components/ui/servidor-status';
@@ -223,13 +224,16 @@ export default function PdvPage() {
     marcar(key);
   }
 
-  const subtotal = carrinho.reduce((s, i) => s + i.preco * i.qtd, 0);
-  const total = subtotal * (taxa ? 1.1 : 1);
+  // O total pela regra ÚNICA do servidor (FIN-R2-07, `lib/total-da-venda.ts`): antes era float — R$ 10,95 + 10% aparecia
+  // R$ 12,04 aqui (troco de R$ 7,96 para R$ 20) e o servidor gravava R$ 12,05.
+  const conta = totalDaVenda(carrinho.map((i) => ({ precoUnitario: i.preco, quantidade: i.qtd })), taxa ? 10 : 0);
+  const subtotal = conta.subtotalCentavos / 100;
+  const total = conta.totalCentavos / 100;
   const pecas = carrinho.reduce((s, i) => s + i.qtd, 0);
   const formaSel = formas.find((f) => f.id === formaId);
   const ehDinheiro = formaSel?.tipo === 'dinheiro';
   const valorRecebido = recebido === '' ? null : valorDigitado(recebido);
-  const troco = valorRecebido == null ? 0 : valorRecebido - Number(total.toFixed(2));
+  const troco = valorRecebido == null ? 0 : (centavos(valorRecebido) - conta.totalCentavos) / 100;
   const mesaInformada = naMesa && mesasAtivo ? mesa.trim() : '';
 
   // O que impede de cobrar — antes de escolher a forma (vale também para "Dividir conta").
@@ -734,7 +738,7 @@ export default function PdvPage() {
               <div className="flex flex-wrap items-center gap-1.5" data-teste="em-espera">
                 <span className="text-xs text-muted-foreground">Em espera</span>
                 {espera.map((p) => {
-                  const t = p.carrinho.reduce((s, i) => s + i.preco * i.qtd, 0) * (p.taxa ? 1.1 : 1);
+                  const t = totalDaVenda(p.carrinho.map((i) => ({ precoUnitario: i.preco, quantidade: i.qtd })), p.taxa ? 10 : 0).totalCentavos / 100;
                   const n = p.carrinho.reduce((s, i) => s + i.qtd, 0);
                   return (
                     <button key={p.id} type="button" onClick={() => voltarAo(p)} title="Voltar para este pedido" className="min-h-9 rounded-full border border-border bg-card px-3 text-xs font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -867,9 +871,9 @@ export default function PdvPage() {
 
       {dividindo && (
         <DividirConta
-          total={Number(total.toFixed(2))}
-          servico={Number((total - subtotal).toFixed(2))}
-          itens={carrinho.map((i) => ({ key: i.key, rotulo: `${i.qtd}× ${i.nome}`, valor: Number((i.preco * i.qtd).toFixed(2)) }))}
+          total={total}
+          servico={conta.servicoCentavos / 100}
+          itens={carrinho.map((i) => ({ key: i.key, rotulo: `${i.qtd}× ${i.nome}`, valor: centavosDaLinha(i.preco, i.qtd) / 100 }))}
           formas={formas}
           enviando={enviando}
           aoReceber={(pags) => finalizar(pags)}

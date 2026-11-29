@@ -171,7 +171,7 @@ descrever('venda do totem com adicional (Postgres real)', () => {
 
   it('o pagamento tem de bater com o total COM os adicionais', async () => {
     const l = await loja();
-    await expect(vender(l, [{ codigoPdv: 'LT1', quantidade: 1 }, { codigoPdv: 'AD1', quantidade: 1 }], 20)).rejects.toThrow('A soma dos pagamentos (20.00) não bate com o total (23.00).');
+    await expect(vender(l, [{ codigoPdv: 'LT1', quantidade: 1 }, { codigoPdv: 'AD1', quantidade: 1 }], 20)).rejects.toThrow('O valor cobrado (R$ 20,00) não é o total da venda (R$ 23,00).');
   });
 
   it('código que não é produto nem opção do produto anterior continua recusado, dizendo qual', async () => {
