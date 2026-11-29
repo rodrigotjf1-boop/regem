@@ -797,15 +797,24 @@ export class DeliveryService {
   async lerCatalogoParaExport(
     tenantId: string,
     canal?: string,
+    // A 99 (INT-R1-16): lê TAMBÉM o pausado no canal e o esgotado — quem chama decide (`selecaoDaExportacao99`) e pausa
+    // lá o que não vai; `unidadeId` = a loja da integração, para o esgotado só daquela loja.
+    opcoes: { comPausados?: boolean; unidadeId?: string | null } = {},
   ): Promise<{ categorias: any[]; produtos: any[] }> {
     const c: any = await this.db.execute(sql`
       select id, nome from categoria_produto
       where tenant_id = ${tenantId} order by ordem asc nulls last, nome asc`);
-    const filtroCanal = canal
+    const filtroCanal = canal && !opcoes.comPausados
       ? sql`and (canais_pausados is null or not jsonb_exists(canais_pausados, ${canal}))`
       : sql``;
     const p: any = await this.db.execute(sql`
-      select id, nome, codigo, preco_venda, preco_custo, categoria_id, descricao, canais_pausados, preco_99
+      select id, nome, codigo, preco_venda, preco_custo, categoria_id, descricao, canais_pausados, preco_99,
+             na_99, pausado_estoque,
+             ${opcoes.unidadeId
+               ? sql`exists (select 1 from produto_pausa_estoque pe
+                              where pe.produto_id = produto.id and pe.unidade_id = ${opcoes.unidadeId}
+                                and pe.pausado and pe.deleted_at is null)`
+               : sql`false`} as esgotado_na_loja
       from produto
       where tenant_id = ${tenantId} and deleted_at is null and disponivel_cardapio = true
       ${filtroCanal}`);
@@ -3085,6 +3094,13 @@ export class DeliveryService {
       eq(lancamentoCaixa.categoria, 'venda'),
     );
     const vendas = await tx.select().from(lancamentoCaixa).where(and(daVenda, isNull(lancamentoCaixa.estornoDe)));
+    // TUDO JÁ PAGO ANTES (FIN-R2-03, auditoria do Financeiro, 29/11/2026): nada a receber na porta e o pré-pago cobre o pedido —
+    // a venda é online e fica FORA da gaveta. Antes ia para o turno na forma da conferência: a encomenda com sinal de 100% no
+    // Pix, conferida com "R$ 0,00 em dinheiro", punha R$ 100 de dinheiro na gaveta que nunca entrou nela.
+    if (vendas.length === 1 && devidoCent <= 0 && prePagoCent > 0) {
+      await tx.update(lancamentoCaixa).set({ forma: 'online', sessaoId: null }).where(eq(lancamentoCaixa.id, vendas[0].id));
+      return;
+    }
     if (vendas.length !== 1 || devidoCent <= 0) {
       await tx.update(lancamentoCaixa).set({ sessaoId, forma: forma || 'dinheiro' }).where(daVenda);
       return;

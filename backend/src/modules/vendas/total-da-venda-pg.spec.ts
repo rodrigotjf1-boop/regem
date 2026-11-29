@@ -135,6 +135,26 @@ descrever('o total da venda é um número só (Postgres)', () => {
     expect(recusa?.detalhe).toMatchObject({ totalCentavos: 5000, cobradoCentavos: 4996 });
   });
 
+  it('pedido de canal (venda externa) e a comanda alterada usam a MESMA regra: 500 g a R$ 19,99 = R$ 10,00, não R$ 9,99', async () => {
+    // A venda do canal somava em ponto flutuante (9,995 → "9.99"); o recálculo da comanda alterada também.
+    const r: any = await vendas.venderExterno(T, ator, {
+      unidadeId: loja,
+      forma: 'online',
+      itens: [
+        { produtoId: queijo, descricao: 'Queijo', quantidade: 0.5, precoUnitario: 19.99 },
+        { produtoId: lanche, descricao: 'Lanche', quantidade: 1, precoUnitario: 10.95 },
+      ],
+    });
+    expect((await comandaDe(r.comandaId)).total).toBe('20.95');
+    expect(await entradasDe(r.comandaId)).toEqual(['20.95']);
+    // Tira o lanche: sobra o queijo — R$ 10,00 na comanda e no lançamento.
+    const [{ id: itemDoLanche }] = await q(`select id from comanda_item where comanda_id = $1 and produto_id = $2`, [r.comandaId, lanche]);
+    const alterado: any = await db.transaction((tx: any) => vendas.alterarItensExterno(tx, T, ator, r.comandaId, { remover: [itemDoLanche] }));
+    expect(alterado.total).toBe(10);
+    expect((await comandaDe(r.comandaId)).total).toBe('10.00');
+    expect(await entradasDe(r.comandaId)).toEqual(['10.00']);
+  });
+
   it('totem (controle): R$ 25,00 + R$ 25,00 numa venda de R$ 50,00 entra inteira', async () => {
     const r = await venderNoTotem([{ codigoPdv: 'C50', quantidade: 1 }], [{ forma: 'pix', valor: 25 }, { forma: 'credito', valor: 25 }]);
     expect((await comandaDe(r.comandaId)).total).toBe('50.00');

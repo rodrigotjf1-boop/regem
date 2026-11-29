@@ -31,9 +31,34 @@ export type CancelamentoParcial99 = {
   tirados: ItemTirado99[];
   /** O total que a 99 devolveu ao cliente (R$), quando ela diz. */
   devolvido: number | null;
+  /**
+   * Algum item do detalhe veio SEM a quantidade pedida (`amount` ausente, zero ou não inteiro — INT-R1-23). Antes ela
+   * valia 0 e "não sobrou item" virava o cancelamento do pedido INTEIRO (estorno e fim na cozinha) por um detalhe
+   * incompleto. Agora o detalhe incompleto nunca cancela tudo: o pedido segue ativo e a equipe confere no caso.
+   */
+  incompleto?: boolean;
 };
 
 const inteiro = (v: unknown) => Math.max(0, Math.trunc(Number(v) || 0));
+/** A quantidade pedida só vale se vier: inteiro maior que zero. Senão null (o detalhe está incompleto). */
+const quantidadePedida = (v: unknown): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+/**
+ * A situação FINAL que o detalhe do pedido já diz (tabela "Order Status" da doc da 99): 901–981 cancelado, 600 concluído;
+ * as outras (100, 200, 400, 500) não são fim. Usada no pedido novo que chega depois do fim (INT-R1-06).
+ */
+export function situacaoFinal99(detalhe: any): 'cancelado' | 'concluido' | null {
+  const o = detalhe?.order_info ?? detalhe ?? {};
+  const s = Number(o?.status);
+  if (!Number.isFinite(s)) return null;
+  if (s >= 900 && s < 1000) return 'cancelado';
+  if (s === 600) return 'concluido';
+  return null;
+}
 
 /** O cancelamento parcial lido do DETALHE do pedido (a resposta do `order/detail`, com ou sem o `order_info`). */
 export function lerCancelamentoParcial(detalhe: any): CancelamentoParcial99 {
@@ -42,9 +67,13 @@ export function lerCancelamentoParcial(detalhe: any): CancelamentoParcial99 {
   const itens: any[] = Array.isArray(o?.order_items) ? o.order_items : [];
   const tirados: ItemTirado99[] = [];
   let sobrou = false;
+  let incompleto = false;
   itens.forEach((it, i) => {
-    const pedido = inteiro(it?.amount);
-    const saiu = Math.min(pedido, inteiro(it?.submit_refund_amount));
+    const lida = quantidadePedida(it?.amount);
+    if (lida == null) incompleto = true;
+    const pedido = lida ?? 0;
+    // Sem a quantidade pedida, o que saiu é o que a 99 diz que saiu (não há teto para conferir).
+    const saiu = lida == null ? inteiro(it?.submit_refund_amount) : Math.min(pedido, inteiro(it?.submit_refund_amount));
     if (pedido - saiu > 0) sobrou = true;
     if (saiu > 0)
       tirados.push({
@@ -58,9 +87,11 @@ export function lerCancelamentoParcial(detalhe: any): CancelamentoParcial99 {
   const canceladoNa99 = Number.isFinite(status) && status >= 900 && status < 1000;
   const centavos = Number(o?.price?.refund_price);
   return {
-    cancelado: canceladoNa99 || (itens.length > 0 && !sobrou),
+    // "Não sobrou item" só cancela tudo com o detalhe COMPLETO; a situação 9xx da própria 99 cancela sempre.
+    cancelado: canceladoNa99 || (itens.length > 0 && !sobrou && !incompleto),
     tirados,
     devolvido: Number.isFinite(centavos) && centavos > 0 ? Math.round(centavos) / 100 : null,
+    ...(incompleto ? { incompleto: true } : {}),
   };
 }
 
@@ -88,6 +119,8 @@ export function mensagemDoParcial(c: CancelamentoParcial99): string {
   } else {
     linhas.push('O detalhe da 99 não diz o que saiu: confira o pedido no portal da 99.');
   }
+  if (c.incompleto)
+    linhas.push('O detalhe da 99 veio sem a quantidade de algum item: o pedido segue ativo no Regem — confira no portal da 99 o que ficou.');
   if (c.devolvido != null) linhas.push(`A 99 devolveu ${brl(c.devolvido)} ao cliente.`);
   linhas.push('Avise a cozinha e quem embala para não mandar o que saiu. A venda no Regem não muda sozinha.');
   return linhas.join('\n');

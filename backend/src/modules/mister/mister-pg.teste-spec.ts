@@ -1437,7 +1437,10 @@ export function testesDoMisterComPostgres(): void {
         ['respondida', 'quanto vendi hoje?\ne ontem?', 'Resposta.', 2],
         ['respondendo', 'e na semana?', null, 0],
       ]);
-      expect(await fila.memoria(A, pessoa.ana)).toEqual([{ pergunta: 'quanto vendi hoje?\ne ontem?', resposta: 'Resposta.', hora: expect.stringMatching(/^\d{2}:\d{2}$/), consultas: [] }]);
+      // ERR-742: a resposta sem nota na conferência leva `valoresConferidos` (o R$ dela vira origem para a próxima).
+      expect(await fila.memoria(A, pessoa.ana)).toEqual([
+        { pergunta: 'quanto vendi hoje?\ne ontem?', resposta: 'Resposta.', hora: expect.stringMatching(/^\d{2}:\d{2}$/), consultas: [], valoresConferidos: true },
+      ]);
     });
 
     it('a pega vence: a pergunta volta para a fila uma vez e, na segunda, é encerrada como interrompida — e a pessoa é avisada', async () => {
@@ -1976,6 +1979,41 @@ export function testesDoMisterComPostgres(): void {
       ia.roteiro = [falar('A Light é de *R$ 480,00*.')];
       await agente.esvaziar();
       expect((await perguntasDe('ana'))[2]).toMatchObject({ situacao: 'respondida', conferencia: [] });
+    });
+
+    it('ERR-742: o total do documento em andamento e o R$ da resposta anterior conferida têm origem; o da resposta anotada, não', async () => {
+      comIa();
+      const tel = telefone();
+      await ligar('ana', tel);
+      // O caso real (24–27/11): a nota no bloco "TRABALHO EM ANDAMENTO" e o Mister dizendo o total sem consultar.
+      const nota = { emitenteNome: 'Fornecedor de teste', valorTotalCentavos: 2630021, duplicatas: [], itens: [] };
+      await q(
+        `insert into mister_documento (tenant_id, colaborador_id, telefone_final, tipo, situacao, motivo, valor_centavos, dados) values ($1, $2, '0000', 'nota', 'confirmar', 'pronto', 2630021, $3::jsonb)`,
+        [A, pessoa.ana, JSON.stringify({ nota })],
+      );
+      try {
+        await perguntar(tel, 'a nota já está pronta?');
+        ia.roteiro = [falar('Está: a nota de *R$ 26.300,21* espera o toque em "Lançar".')];
+        await agente.esvaziar();
+        expect((await perguntasDe('ana'))[0]).toMatchObject({ situacao: 'respondida', conferencia: [] });
+        // O bloco não abre a porta a outro valor: o frete de R$ 77,70 não veio de ninguém.
+        await perguntar(tel, 'e o frete?');
+        ia.roteiro = [falar('A nota é de R$ 26.300,21 e o frete foi R$ 77,70.')];
+        await agente.esvaziar();
+        expect((await perguntasDe('ana'))[1]).toMatchObject({ situacao: 'respondida', conferencia: ['valor_sem_origem'] });
+        // Sem o documento no bloco: o R$ 26.300,21 vem da resposta anterior que passou; o R$ 77,70, só da que foi anotada.
+        await q(`delete from mister_documento where tenant_id = $1 and colaborador_id = $2`, [A, pessoa.ana]);
+        await perguntar(tel, 'quanto era a nota mesmo?');
+        ia.roteiro = [falar('Era *R$ 26.300,21*.')];
+        await agente.esvaziar();
+        expect((await perguntasDe('ana'))[2]).toMatchObject({ situacao: 'respondida', conferencia: [] });
+        await perguntar(tel, 'e o frete, quanto foi?');
+        ia.roteiro = [falar('O frete foi R$ 77,70.')];
+        await agente.esvaziar();
+        expect((await perguntasDe('ana'))[3]).toMatchObject({ situacao: 'respondida', conferencia: ['valor_sem_origem'] });
+      } finally {
+        await q(`delete from mister_documento where tenant_id = $1 and colaborador_id = $2`, [A, pessoa.ana]);
+      }
     });
 
     it('a limpeza diária tira o texto das perguntas com mais de 30 dias e a linha com mais de 90; no servidor da loja o agente não faz nada', async () => {

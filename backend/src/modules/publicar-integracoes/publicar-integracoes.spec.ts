@@ -9,6 +9,7 @@ import { cifrar } from '../../common/cifra-segredo';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { PublicarIntegracoesService } from './publicar-integracoes.service';
 import { PublicarIntegracoesLojaController } from './publicar-integracoes.controller';
+import { respostaDaPublicacao } from '../gogem/gogem-publish.service';
 import {
   linhaDoGogemPublicado,
   linhaDoIfood,
@@ -60,8 +61,24 @@ describe('regras do "Publicar nas integrações" (sem banco)', () => {
   it('GoGeM: o resultado do publicar em palavras; a recusa vira a frase do serviço', () => {
     expect(linhaDoGogemPublicado({ ok: true, alterados: 3 }).frase).toBe('Publicado: 3 produtos atualizados no totem.');
     expect(linhaDoGogemPublicado({ ok: true, alterados: 0 }).frase).toBe('Publicado: o totem já estava em dia.');
-    expect(linhaDoGogemPublicado({ ok: true }).frase).toMatch(/recebeu o pedido/);
     expect(linhaDoGogemPublicado({ erro: 'O GoGeM ainda não se identificou' })).toMatchObject({ tom: 'problema', frase: 'O GoGeM ainda não se identificou' });
+  });
+
+  it('INT-R1-20: o GoGeM responde 2xx SEM a contagem (204, texto, −1, 2,5, lista) — a tela não diz "publicado"', () => {
+    // A linha e o resumo: atenção, nunca "Publicado"/"atualiza o totem agora" (antes: "recebeu o pedido e atualiza o
+    // totem agora" e "Publicado: -1 produtos atualizados").
+    for (const r of [{ ok: true as const, semConfirmacao: true }, { ok: true as const }, { ok: true as const, alterados: -1 }]) {
+      const l = linhaDoGogemPublicado(r as any);
+      expect(l.tom).toBe('atencao');
+      expect(l.frase).toMatch(/não confirmou a atualização/);
+      expect(l.frase).not.toMatch(/Publicado|atualiza o totem agora|-1/);
+      expect(resumoDoPublicar([l])).toBe('Pedido enviado. Sem confirmação de: GoGeM (totem).');
+    }
+    // A leitura do corpo (contrato §5: 200 { "alterados": N }).
+    expect(respostaDaPublicacao('{"alterados":2}')).toEqual({ ok: true, alterados: 2 });
+    expect(respostaDaPublicacao('{"alterados":0}')).toEqual({ ok: true, alterados: 0 });
+    for (const corpo of ['', 'ok', '{"alterados":-1}', '{"alterados":2.5}', '{"alterados":"3"}', '[1]', '{}'])
+      expect(respostaDaPublicacao(corpo)).toEqual({ ok: true, semConfirmacao: true });
   });
 
   it('quem lê pela porta: avisado sozinho, sem aviso, pausado; o botão só faz algo com GoGeM ou aviso', () => {
@@ -82,7 +99,7 @@ describe('regras do "Publicar nas integrações" (sem banco)', () => {
       'porta:farol',
     ]);
     expect(resumoDoPublicar([linhaDoGogemPublicado({ erro: 'x' })])).toBe('Publicado, menos em: GoGeM (totem).');
-    expect(resumoDoPublicar([linhaDoGogemPublicado({ ok: true })])).toBe('Publicado nas integrações.');
+    expect(resumoDoPublicar([linhaDoGogemPublicado({ ok: true, alterados: 1 })])).toBe('Publicado nas integrações.');
   });
 });
 

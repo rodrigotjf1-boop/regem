@@ -128,7 +128,7 @@ import { lerCredencialRede } from '../../common/credencial-rede';
 import { ehServidorLocal } from '../../common/modo';
 import { decidirPrazoPixRede, type DecisaoDoPrazo } from './prazo-pix-rede';
 import { decidirPrazoPixDoProvedor } from './prazo-pix-provedor';
-import { parcelasDoCheckout, valorDoSinal } from './parcelas-do-checkout';
+import { parcelasDoCheckout, sinalCobreOTotal, valorDoSinal } from './parcelas-do-checkout';
 import { GatewayError } from '../../common/gateway-erro';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Cron } from '@nestjs/schedule';
@@ -3335,15 +3335,35 @@ export class CardapioService {
         if (t) aprovado = (await consultarPagamentoMP(t, p.gatewayPaymentId)).status === 'approved';
       }
       if (aprovado) {
-        const r = await this.aprovarPagamento(cfg.tenantId, p.id);
-        return r.tipo === 'sinal'
-          ? { pago: false, sinalPago: true, statusPagamento: 'sinal_pago', status: 'confirmado' }
-          : { pago: true, statusPagamento: 'aprovado', status: 'confirmado' };
+        await this.aprovarPagamento(cfg.tenantId, p.id);
+        // A resposta é o que FICOU gravado, relido depois da confirmação (FIN-R2-18, auditoria do Financeiro, 29/11/2026): com o
+        // aviso do provedor confirmando o mesmo sinal no meio desta consulta, a aprovação daqui voltava "nada" e a resposta dizia
+        // "pago, aprovado e confirmado" — o pedido estava com o sinal pago, R$ 70 a pagar e ainda 'novo' (aceite manual).
+        return await this.pagamentoGravado(p.id);
       }
     } catch {
       /* consulta ao gateway falhou; segue aguardando */
     }
     return { pago: false, statusPagamento: 'aguardando', status: p.status };
+  }
+
+  /** O pagamento do pedido como está gravado (a resposta da consulta pública depois de confirmar). */
+  private async pagamentoGravado(pedidoId: string) {
+    const [g] = await this.db
+      .select({
+        pago: pedidoExterno.pago,
+        statusPagamento: pedidoExterno.statusPagamento,
+        status: pedidoExterno.status,
+        sinalStatus: pedidoExterno.sinalStatus,
+      })
+      .from(pedidoExterno)
+      .where(eq(pedidoExterno.id, pedidoId));
+    return {
+      pago: !!g?.pago,
+      ...(g?.sinalStatus === 'pago' ? { sinalPago: true } : {}),
+      statusPagamento: g?.statusPagamento ?? null,
+      status: g?.status ?? null,
+    };
   }
 
   // Webhook do Mercado Pago: confirma o pagamento. Descobre o tenant pelo pedido
@@ -3894,21 +3914,31 @@ export class CardapioService {
       .from(pedidoExterno)
       .where(eq(pedidoExterno.id, pedidoId));
     if (!p) return { tipo: 'nada' };
-    if (p.sinalStatus === 'pago') return { tipo: 'nada' }; // já confirmado via sinal
+    // A cobrança de uma encomenda com sinal É o sinal: o pedido pago aqui é o Pix do sinal, nunca o total. Só o sinal 'pendente'
+    // muda alguma coisa; nos outros estados (pago, reembolso_pendente, reembolsado, perdido) o aviso repetido do provedor não
+    // faz nada (FIN-R2-17, auditoria do Financeiro, 29/11/2026: com o estorno do sinal falhando, o 2º aviso do mesmo Pix caía no
+    // ramo do pagamento TOTAL e marcava pago=true — a consulta pública dizia "pedido pago" e o resto da encomenda sumia).
+    if (p.sinalStatus && p.sinalStatus !== 'nao' && p.sinalStatus !== 'pendente') return { tipo: 'nada' };
     let tipo: 'sinal' | 'total';
     if (p.sinalStatus === 'pendente') {
       // ATÔMICO (R1): com o pedido TRAVADO, só o 1º caller que acha o sinal pendente o transita para pago. Fecha a corrida
       // webhook×polling → nunca confirma/aceita 2× (que gerava 2 comandas + baixa de estoque dobrada). E lê, na MESMA trava, a
       // situação do pedido (CAR-B-04 da revisão de 25/11/2026): o Pix que chega DEPOIS do cancelamento da encomenda era gravado
       // como pago, ia o aviso "Encomenda confirmada" e ninguém devolvia o dinheiro.
+      // Sinal de 100% (FIN-R2-03): o Pix do sinal quita o pedido — `pago` junto, e a entrega não pede conferência nem põe o
+      // total na gaveta. Em centavos.
       const situacao = await this.db.transaction(async (tx: any) => {
         const [atual] = await tx
-          .select({ status: pedidoExterno.status, sinalStatus: pedidoExterno.sinalStatus })
+          .select({ status: pedidoExterno.status, sinalStatus: pedidoExterno.sinalStatus, total: pedidoExterno.total, sinalValor: pedidoExterno.sinalValor })
           .from(pedidoExterno)
           .where(eq(pedidoExterno.id, pedidoId))
           .for('update');
         if (!atual || atual.sinalStatus !== 'pendente') return null; // outro caller já confirmou o sinal
-        await tx.update(pedidoExterno).set({ sinalStatus: 'pago', statusPagamento: 'sinal_pago' }).where(eq(pedidoExterno.id, pedidoId));
+        const quita = sinalCobreOTotal(Number(atual.total), atual.sinalValor != null ? Number(atual.sinalValor) : null);
+        await tx
+          .update(pedidoExterno)
+          .set(quita ? { sinalStatus: 'pago', pago: true, statusPagamento: 'aprovado' } : { sinalStatus: 'pago', statusPagamento: 'sinal_pago' })
+          .where(eq(pedidoExterno.id, pedidoId));
         return String(atual.status);
       });
       if (situacao === null) return { tipo: 'nada' };
@@ -5154,6 +5184,9 @@ export class CardapioService {
     const aceiteDepois = limiteAntesDoAceite || comPremio || comCashback;
     // O sinal da encomenda, conhecido ANTES de gravar: entra nas parcelas do pedido (FIN-R1-01) e no `sinal_valor` logo abaixo.
     const sinalDoCheckout = exigeSinal && sinalRule ? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0) : null;
+    // Sinal de 100% (FIN-R2-03): o pedido inteiro é pago no Pix do sinal — a forma do pedido é o Pix, não a escolhida para um
+    // "resto" que não existe (com ela, a venda ia como dinheiro e a entrega punha o total na gaveta).
+    const formaDoPedido = sinalCobreOTotal(grande, sinalDoCheckout) ? 'pix' : forma;
     let ped = await this.delivery.ingest(
       cfg.tenantId,
       cfg.unidadeId,
@@ -5163,7 +5196,7 @@ export class CardapioService {
         clienteTelefone: dto.telefone,
         tipo,
         endereco: enderecoTexto ?? dto.endereco,
-        formaPagamento: forma,
+        formaPagamento: formaDoPedido,
         total: grande,
         displayId: senhaCardapio,
         itens: itensOut,
@@ -5450,7 +5483,8 @@ export class CardapioService {
           ? {
               status: 'pendente',
               pct: Number(sinalRule.sinalPct) || 0,
-              valor: Math.round(grande * ((Number(sinalRule.sinalPct) || 0) / 100) * 100) / 100,
+              // O MESMO valor gravado e cobrado (FIN-R2-33): a conta em ponto flutuante dava um centavo a menos no meio centavo.
+              valor: sinalDoCheckout ?? valorDoSinal(grande, Number(sinalRule.sinalPct) || 0),
               cancelavelAte:
                 sinalRule.cancelHoras != null
                   ? new Date(new Date(dto.agendamento as string).getTime() - sinalRule.cancelHoras * 3600_000).toISOString()

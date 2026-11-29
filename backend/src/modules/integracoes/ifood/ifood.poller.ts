@@ -109,15 +109,33 @@ export class IfoodPoller {
           // confirmado e jogado fora — sem ninguém ver, o prazo vencia e o iFood decidia sozinho.
           const r = await this.ifood.registrarDisputa(ig, ev);
           if (r.aberto) this.logger.log(`loja ${ig.tenantId}: disputa do pedido ${String(ev.orderId).slice(0, 8)} na central`);
-          // Disputa numa forma que o Regem não lê (sem o id): não some em silêncio — a forma vai à telemetria (ERR-421).
-          else if (!lerDisputa(ev)) await this.ifood.anotarEventoNaoTratado(ig, ev);
+          // Disputa numa forma que o Regem não lê (sem o id): não some em silêncio — a forma vai à telemetria (ERR-421),
+          // gravada ANTES da confirmação (decisão do dono, 29/11): não gravou → sem ACK, volta.
+          else if (!lerDisputa(ev) && !(await this.ifood.anotarEventoNaoTratado(ig, ev))) continue;
         } else if (code === 'HSS' || code === 'HANDSHAKE_SETTLEMENT') {
           // A disputa TERMINOU (aceita, recusada, vencida ou proposta aceita): o caso ganha o resultado e sai da fila.
           await this.ifood.registrarEncerramento(ig, ev);
+        } else if (code === 'OPA' || code === 'ORDER_PATCHED') {
+          // O iFood ALTEROU o pedido (INT-R1-08; na produção, `changes[].changeType = DELETE_ITEMS`): vira o caso "Mudança no
+          // pedido" na central, com o que saiu (o detalhe de agora contra o que chegou), urgente enquanto o pedido está na
+          // loja — o mesmo caminho do cancelamento parcial da 99. A venda não muda sozinha (decisão 4A do pedido alterado:
+          // o "PEDIDO ALTERADO" do Regem recusa pedido de plataforma). Sem o detalhe, ou com o pedido ainda fora do
+          // Regem: sem ACK, volta.
+          const r = await this.ifood.registrarPedidoAlterado(ig, ev);
+          if (!r.gravado) continue;
+          if (r.aberto) this.logger.log(`loja ${ig.tenantId}: o iFood alterou o pedido ${String(ev.orderId).slice(0, 8)} — caso na central`);
+        } else if (code === 'DAR') {
+          // O cliente pediu MUDANÇA DE ENDEREÇO (INT-R1-21): a resposta ao iFood ainda é pelo Gestor de Pedidos dele (a
+          // forma do evento e a ação de responder não estão na doc que o Regem leu) — mas o operador fica sabendo: caso
+          // urgente na central, gravado ANTES da confirmação.
+          const r = await this.ifood.registrarPedidoDeEndereco(ig, ev);
+          if (!r.gravado) continue;
+          if (r.aberto) this.logger.log(`loja ${ig.tenantId}: pedido de mudança de endereço no pedido ${String(ev.orderId).slice(0, 8)} — caso na central`);
         } else if (deveAnotar(ev)) {
-          // Ainda NÃO tratado — a mudança de endereço (DAR), o pedido alterado (OPA), a volta do pedido, o desconhecido:
-          // era confirmado e jogado fora sem rastro; a forma (sem valores) vai à telemetria da distribuição (ERR-421).
-          await this.ifood.anotarEventoNaoTratado(ig, ev);
+          // Ainda NÃO tratado — a volta do pedido, o desconhecido: era confirmado e jogado fora sem rastro; a forma (sem
+          // valores) vai à telemetria da distribuição (ERR-421). Decisão do dono (29/11, a recomendada da auditoria de
+          // Integrações): o diagnóstico é gravado ANTES da confirmação — se não gravou, sem ACK e o iFood repete.
+          if (!(await this.ifood.anotarEventoNaoTratado(ig, ev))) continue;
         }
         // Demais códigos (só informativos): nada a fazer — reconhecidos.
         processados.push(ev);
@@ -126,11 +144,15 @@ export class IfoodPoller {
       }
     }
     const gravados = Date.now();
-    await this.ifood.acknowledge(ig, processados);
+    // O resultado da confirmação de leitura conta (INT-R1-27): o lote que o iFood recusou ou que não chegou não é
+    // "confirmado" na linha do log — ele volta no próximo polling e é reprocessado (idempotente).
+    const ack = await this.ifood.acknowledge(ig, processados);
     const confirmados = Date.now();
     const pendentes = eventos.length - processados.length;
+    const semAck = ack?.pendentes ?? 0;
     this.logger.log(
-      `loja ${ig.tenantId}: ${processados.length} evento(s)${pendentes ? `, ${pendentes} para repetir` : ''}` +
+      `loja ${ig.tenantId}: ${processados.length - semAck} evento(s)${pendentes ? `, ${pendentes} para repetir` : ''}` +
+        `${semAck ? `, ${semAck} sem confirmação de leitura` : ''}` +
         ` (polling ${lidos - inicio} ms, gravação ${gravados - lidos} ms, confirmação ${confirmados - gravados} ms)`,
     );
   }

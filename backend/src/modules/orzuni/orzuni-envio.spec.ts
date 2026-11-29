@@ -9,7 +9,7 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 import { ErroMcp } from '../../dms/integracao-dms';
 import { OrzuniEnvioService } from './orzuni-envio.service';
 import { OrzuniLigacaoService } from './orzuni-ligacao.service';
-import { chaveDoEnvio, desfechoDaRecusa, lerConfigOrzuni, recuoMinutos } from './orzuni.regras';
+import { chaveDoEnvio, desfechoDaRecusa, desfechoDoResultado, lerConfigOrzuni, recuoMinutos } from './orzuni.regras';
 import { enviosDoAlvo, envioParaTela } from './envios-do-alvo';
 import { OrzuniLojaController } from './orzuni-loja.controller';
 import { FichasService } from '../fichas/fichas.service';
@@ -533,6 +533,35 @@ descrever('iFood pelo Orzuni — fila e envio (Postgres real, porta falsa)', () 
     expect(chamadas[chamadas.length - 1].args.chaveIdempotencia).toBe(primeira);
     [f] = await fila(l.t);
     expect([f.situacao, f.resultado]).toEqual(['feito', 'aplicado']);
+  });
+
+  it('INT-R1-18: a porta responde SEM a situação (vazio, ou uma que o contrato não tem) — nada de "aplicado": volta à fila com a MESMA chave', async () => {
+    const l = await loja({ lojas: 1 });
+    const p = await produto(l);
+    for (const resposta of [{ result: {} }, { result: { content: [{ type: 'text', text: JSON.stringify({ situacao: 'talvez' }) }] } }]) {
+      responder = () => resposta;
+      await q(`update orzuni_envio set situacao = 'feito', resultado = null where tenant_id = $1`, [l.t]);
+      await q(`update produto set preco_ifood = coalesce(preco_ifood, 40) + 1 where id = $1`, [p]);
+      await despachar(l);
+      let [f] = await fila(l.t);
+      // Antes: 'feito' + 'aplicado' — a tela mostrava aplicado e não tentava de novo.
+      expect([f.situacao, f.adiado]).toEqual(['pendente', true]);
+      expect(f.resultado).not.toBe('aplicado');
+      const primeira = chamadas[chamadas.length - 1].args.chaveIdempotencia;
+      // A tela segue "na fila", nunca "aplicado".
+      const [tela] = await enviosDoAlvo(db, l.t, 'produto', p);
+      expect(tela.situacao).toBe('na_fila');
+      // A nova tentativa leva a mesma chave; a porta confirma → feito.
+      await q(`update orzuni_envio set proxima_em = now() where tenant_id = $1`, [l.t]);
+      responder = (c) => ({ result: { content: [{ type: 'text', text: JSON.stringify({ situacao: 'aplicado', depois: c.args.valor }) }] } });
+      await despachar(l);
+      expect(chamadas[chamadas.length - 1].args.chaveIdempotencia).toBe(primeira);
+      [f] = await fila(l.t);
+      expect([f.situacao, f.resultado]).toEqual(['feito', 'aplicado']);
+    }
+    // A regra pura: as situações do contrato valem como vieram.
+    for (const s of ['aplicado', 'sem_mudanca', 'parcial']) expect(desfechoDoResultado({ situacao: s })).toMatchObject({ resultado: s, repetir: false });
+    expect(desfechoDoResultado(null)).toMatchObject({ resultado: 'sem_confirmacao', repetir: true });
   });
 
   it('a loja desfez a ligação no Orzuni (401 ligacao-invalida): revoga aqui e dispensa, sem pedir outro token', async () => {

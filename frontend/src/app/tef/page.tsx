@@ -7,18 +7,20 @@ import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const hora = (d?: string) =>
-  d ? new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—';
+// A hora da transação no fuso da LOJA, não no do computador (FIN-R2-35).
+const hora = (d?: string) => dataHoraNaLoja(d, { hour: '2-digit', minute: '2-digit' });
 
 const COR: Record<string, string> = {
   aprovado: 'bg-ok/10 text-ok',
   negado: 'bg-destructive/10 text-destructive',
   cancelado: 'bg-secondary text-muted-foreground',
   pendente: 'bg-warn/10 text-warn',
+  processando: 'bg-warn/10 text-warn',
 };
 
 export default function TefPage() {
@@ -27,21 +29,30 @@ export default function TefPage() {
   const [cat, setCat] = useState<string | null>(null);
   const isGestor = ['presidente', 'gerente', 'supervisao'].includes(cat ?? '');
   const [pagamentos, setPagamentos] = useState<any[] | null>(null);
-  const [cfg, setCfg] = useState<any>({ ativo: false, provedor: 'mock' });
+  // A configuração LIDA do servidor; `null` = ainda não lida. A falha da leitura não vira "TEF desligado, provedor mock"
+  // (FIN-R2-30): antes, com a leitura falhando, a tela mostrava desligado e o clique gravava `provedor: 'mock'` por cima do
+  // provedor de verdade. Agora o interruptor fica travado até ler, e o clique manda só o `ativo`.
+  const [cfg, setCfg] = useState<{ ativo?: boolean; provedor?: string } | null>(null);
+  const [erroCfg, setErroCfg] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
 
-  const reload = useCallback(async () => {
+  const lerConfig = useCallback(async () => {
     try {
-      const [ps, c] = await Promise.all([
-        api.tefListar(),
-        api.tefConfig().catch(() => ({ ativo: false, provedor: 'mock' })),
-      ]);
-      setPagamentos(ps as any[]);
-      setCfg(c);
+      setCfg((await api.tefConfig()) as any);
+      setErroCfg('');
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar');
+      setErroCfg(e instanceof Error ? e.message : 'Não deu para ler a configuração do TEF.');
     }
   }, []);
+
+  const reload = useCallback(async () => {
+    const [ps] = await Promise.allSettled([api.tefListar(), lerConfig()]);
+    if (ps.status === 'fulfilled') {
+      setPagamentos(ps.value as any[]);
+      setErro('');
+    } else setErro(ps.reason instanceof Error ? ps.reason.message : 'Erro ao carregar');
+  }, [lerConfig]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -55,11 +66,17 @@ export default function TefPage() {
   }, [reload, router]);
 
   async function toggleAtivo(ativo: boolean) {
+    if (!cfg || erroCfg || salvando) return;
+    setSalvando(true);
     try {
-      const c = await api.setTefConfig({ ...cfg, ativo });
-      setCfg(c);
+      // Só o que a pessoa mudou: o provedor fica o que está gravado.
+      const c = await api.setTefConfig({ ativo });
+      setCfg(c as any);
+      toast.success(ativo ? 'TEF ligado.' : 'TEF desligado.');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
+    } finally {
+      setSalvando(false);
     }
   }
 
@@ -80,13 +97,29 @@ export default function TefPage() {
 
         {isGestor && (
           <Card className="p-4">
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <input type="checkbox" checked={!!cfg.ativo} onChange={(e) => toggleAtivo(e.target.checked)} className="h-4 w-4 accent-primary" />
+            {erroCfg && (
+              <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2 text-sm text-destructive">
+                <span>Não deu para ler a configuração do TEF ({erroCfg}). Nada foi mudado.</span>
+                <Button type="button" size="sm" variant="outline" onClick={() => lerConfig()}>
+                  Tentar de novo
+                </Button>
+              </div>
+            )}
+            <label htmlFor="tef-ativo" className="flex items-center gap-2 text-sm font-medium">
+              <input
+                id="tef-ativo"
+                type="checkbox"
+                checked={!!cfg?.ativo}
+                disabled={!cfg || !!erroCfg || salvando}
+                onChange={(e) => toggleAtivo(e.target.checked)}
+                className="h-4 w-4 accent-primary"
+              />
               TEF ativo (cobrança de cartão/pix na maquininha)
             </label>
             <p className="mt-2 text-xs text-muted-foreground">
-              A maquininha é operada pelo agente TEF no servidor local (edge). Sem o agente/pinpad,
-              use “simular” abaixo para aprovar uma cobrança pendente (teste). Provedor: {cfg.provedor}.
+              {cfg
+                ? <>A maquininha é operada pelo agente TEF no servidor local (edge). Sem o agente/pinpad, use “simular” abaixo para aprovar uma cobrança pendente (teste). Provedor: {cfg.provedor}.</>
+                : erroCfg ? 'A situação do TEF só aparece depois de ler a configuração.' : 'Lendo a configuração…'}
             </p>
           </Card>
         )}
@@ -108,7 +141,7 @@ export default function TefPage() {
                 {p.nsu && <span className="font-mono text-[11px] text-muted-foreground">NSU {p.nsu}</span>}
                 {p.bandeira && <span className="text-[11px] text-muted-foreground">{p.bandeira}</span>}
                 <span className="ml-auto text-xs text-muted-foreground">{hora(p.criadoEm)}</span>
-                {p.status === 'pendente' && isGestor && (
+                {(p.status === 'pendente' || p.status === 'processando') && isGestor && (
                   <div className="flex w-full gap-2 pt-1">
                     <Button type="button" size="sm" onClick={() => simular(p, 'aprovado')}>Simular aprovado</Button>
                     <Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={() => simular(p, 'negado')}>Simular negado</Button>

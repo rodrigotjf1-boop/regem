@@ -14,6 +14,7 @@ import {
   MudancaNoItem,
   RESERVA_99_MINUTOS,
   centavos,
+  desfechoDaSituacao99,
   desfechoDoErrno,
   grupoParaAtualizar,
   gruposComOItem,
@@ -253,15 +254,8 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
 
     if (chamada.tipo === 'situacao') {
       const r = await this.food99.situacaoDosItens(ig, [chamada.codigo], chamada.status);
-      let d = desfechoDoErrno(r.errno, r.errmsg, { status: chamada.status });
-      // errno 0 vale para o pedido; o item que a 99 pôs em `failed` não mudou (código que ela não tem, na prática).
-      if (r.errno === 0 && r.falha.includes(chamada.codigo))
-        d = {
-          resultado: 'nao_encontrado',
-          repetir: false,
-          resposta: { errno: 0, status: chamada.status, frase: `A 99 não mudou o item com o código ${chamada.codigo}: confira se ele existe no cardápio desta loja na 99.` },
-          erro: null,
-        };
+      // Só "aplicado" com o código na lista do que deu certo; sem ele em nenhuma lista, tenta de novo (INT-R1-19).
+      const d = desfechoDaSituacao99(r, chamada.codigo, chamada.status);
       if (d.repetir) return this.falhou(envio, d);
       if (d.resultado === 'aplicado') this.anotarNoCardapio(cardapios, ig.id, chamada.codigo, { status: chamada.status });
       await this.finalizar(envio, d);

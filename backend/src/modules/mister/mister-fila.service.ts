@@ -274,6 +274,7 @@ export class MisterFilaService {
     const lidas = linhas(
       await this.db.execute(sql`
         select pergunta, resposta, ferramentas,
+               not coalesce(conferencia @> '["valor_sem_origem"]'::jsonb, false) as "valoresConferidos",
                to_char(coalesce(respondida_em, criado_em) at time zone ${FUSO_SQL}, 'HH24:MI') as hora
           from mister_pergunta
          where tenant_id = ${tenantId}::uuid and colaborador_id = ${colaboradorId}::uuid and situacao = 'respondida'
@@ -290,6 +291,8 @@ export class MisterFilaService {
       resposta: String(l.resposta),
       hora: String(l.hora ?? ''),
       consultas: (Array.isArray(l.ferramentas) ? l.ferramentas : []).filter((f: any) => f?.ok === true).map((f: any) => String(f?.nome ?? '')),
+      // ERR-742: o R$ da resposta que passou na conferência tem origem quando o Mister o repete na próxima.
+      valoresConferidos: l.valoresConferidos === true,
     }));
   }
 

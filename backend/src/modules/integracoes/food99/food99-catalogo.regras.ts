@@ -110,3 +110,78 @@ export function recuoMinutos99(tentativas: number): number {
 export const DESISTIR_99_DEPOIS_HORAS = 24;
 /** Reserva de um envio em andamento: se o processo morrer no meio, ele volta à fila sozinho. */
 export const RESERVA_99_MINUTOS = 2;
+
+/**
+ * O desfecho do `updateItemStatus` (doc 1969) para UM código: ela responde item a item o que deu certo (`data.success`)
+ * e o que não (`data.failed`). Só é "aplicado" com o código na lista do que deu certo; no que não deu certo, "não
+ * encontrado" (código que a loja não tem lá). O `errno` 0 SEM o código em nenhuma das listas (resposta sem o resultado
+ * do item, ou só com OUTRO item) não confirma nada: fica para tentar de novo, com a mesma linha (INT-R1-19).
+ */
+export function desfechoDaSituacao99(
+  r: { errno: number; errmsg: string | null; sucesso: string[]; falha: string[] },
+  codigo: string,
+  status: 1 | 2,
+): Desfecho99 {
+  if (r.errno !== 0) return desfechoDoErrno(r.errno, r.errmsg, { status });
+  if (r.sucesso.includes(codigo)) return desfechoDoErrno(0, r.errmsg, { status });
+  if (r.falha.includes(codigo))
+    return {
+      resultado: 'nao_encontrado',
+      repetir: false,
+      resposta: { errno: 0, status, frase: `A 99 não mudou o item com o código ${codigo}: confira se ele existe no cardápio desta loja na 99.` },
+      erro: null,
+    };
+  return {
+    resultado: 'erro',
+    repetir: true,
+    resposta: { errno: 0, status, frase: `A 99 respondeu sem dizer se o item com o código ${codigo} mudou: o Regem tenta de novo.` },
+    erro: `a 99 não confirmou o item ${codigo}`,
+  };
+}
+
+/** O produto como a leitura do "Exportar catálogo" traz (o SELECT de `lerCatalogoParaExport` com as colunas da 99). */
+export type ProdutoParaA99 = {
+  id: string;
+  codigo?: string | null;
+  categoria_id?: string | null;
+  na_99?: boolean | null;
+  canais_pausados?: unknown;
+  pausado_estoque?: boolean | null;
+  esgotado_na_loja?: boolean | null;
+};
+
+/**
+ * O que o "Exportar catálogo" manda à 99 — a MESMA régua do envio item a item (`montarChamada` do
+ * `Food99CatalogoEnvioService`), para os dois caminhos não discordarem (INT-R1-16 e 17):
+ *  • só com CÓDIGO PDV: o código é a identidade do item na 99 — a conferência, o preço, a pausa e o pedido de volta ligam
+ *    por ele. Antes, sem código, o produto ia com o id do Regem e ficava sem preço e pausa pela fila (que só anda por
+ *    código);
+ *  • com o direito `precos_na_99`, só o marcado "Está na 99" (`na_99`); sem o direito (o de sempre), todo produto do
+ *    cardápio;
+ *  • só o disponível: o esgotado (no produto ou na loja da 99) e o pausado na 99 não vão, como o pausado já não ia.
+ * O que ficou de fora e tem código vai em `pausarLa`: o item que a 99 já tenha fica INDISPONÍVEL lá (o envio item a item
+ * também pausa, nunca apaga).
+ */
+export function selecaoDaExportacao99(produtos: ProdutoParaA99[], o: { comDireito: boolean }) {
+  const enviar: ProdutoParaA99[] = [];
+  const pausarLa: string[] = [];
+  let semCodigo = 0;
+  let foraDa99 = 0;
+  let indisponiveis = 0;
+  for (const p of produtos) {
+    const codigo = String(p.codigo ?? '').trim();
+    if (!codigo) {
+      semCodigo++;
+      continue;
+    }
+    const pausados = Array.isArray(p.canais_pausados) ? (p.canais_pausados as unknown[]).map(String) : [];
+    if (o.comDireito && p.na_99 !== true) {
+      foraDa99++;
+      pausarLa.push(codigo);
+    } else if (pausados.includes('99food') || p.pausado_estoque === true || p.esgotado_na_loja === true) {
+      indisponiveis++;
+      pausarLa.push(codigo);
+    } else enviar.push(p);
+  }
+  return { enviar, pausarLa: [...new Set(pausarLa)], semCodigo, foraDa99, indisponiveis };
+}

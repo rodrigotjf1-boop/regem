@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { comanda, tefConfig, pagamentoTef } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -89,18 +90,54 @@ export class TefService {
     return { ok: true };
   }
 
-  // PDV/gestor cancela uma cobrança pendente (ou estorna aprovada — o void real
-  // é feito pelo agente do edge; aqui marcamos como cancelada).
-  async cancelar(tenantId: string, atorId: string, atorPerfil: string, id: string) {
+  // Cancelar uma cobrança. Dois casos (FIN-R2-25, auditoria do Financeiro, rodada 2):
+  //  • `soPendente` — o que o PDV manda sozinho quando a espera acaba: cancela SÓ a cobrança que a maquininha ainda não
+  //    pegou. Antes, depois de 4 min sem conseguir ler o pagamento, o PDV marcava "cancelado" uma cobrança JÁ APROVADA
+  //    (com o NSU) sem a adquirente estornar nada — o cartão cobrado e a venda perdida. Agora a resposta diz se cancelou
+  //    (`cancelado: true`) ou devolve a situação de verdade (`aprovado`, `processando`…) para o PDV conferir.
+  //  • manual — a pessoa marca como cancelada. A cobrança que a maquininha já pegou ou aprovou só o GESTOR marca (depois
+  //    de conferir/estornar na maquininha: o estorno de verdade é feito lá, aqui só se registra).
+  async cancelar(
+    tenantId: string,
+    atorId: string,
+    atorPerfil: string,
+    id: string,
+    opcoes: { soPendente?: boolean; gestor?: boolean } = {},
+  ) {
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
+    if (opcoes.soPendente) {
+      const [cancelada] = await this.db
+        .update(pagamentoTef)
+        .set({ status: 'cancelado', canceladoEm: new Date() })
+        .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'pendente')))
+        .returning();
+      if (!cancelada) return { ...((await this.get(tenantId, id)) ?? p), cancelado: false };
+      await this.auditoria.registrar({
+        tenantId,
+        atorId,
+        atorPerfil,
+        tipo: 'financeiro',
+        acao: 'cancelou_tef',
+        entidadeTipo: 'pagamento_tef',
+        entidadeId: id,
+        detalhe: { valor: Number(p.valor), forma: p.forma, motivo: 'tempo esgotado no PDV' },
+      });
+      return { ...cancelada, cancelado: true };
+    }
     if (p.status === 'cancelado')
       throw new BadRequestException('Pagamento já cancelado.');
+    if (p.status !== 'pendente' && !opcoes.gestor)
+      throw new ForbiddenException(
+        'Esta cobrança já foi para a maquininha. Só o gestor a marca como cancelada, depois de conferir (ou estornar) na maquininha.',
+      );
     const [row] = await this.db
       .update(pagamentoTef)
       .set({ status: 'cancelado', canceladoEm: new Date() })
-      .where(eq(pagamentoTef.id, id))
+      // Gravação condicional: a situação lida é a que se cancela (o resultado da maquininha que chegou no meio não some).
+      .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, p.status)))
       .returning();
+    if (!row) throw new BadRequestException('A situação deste pagamento mudou agora. Atualize e confira antes de cancelar.');
     await this.auditoria.registrar({
       tenantId,
       atorId,
@@ -115,18 +152,24 @@ export class TefService {
   }
 
   // ===== Agente do edge (token servidor_local) =====
-  pendentes(tenantId: string, limite = 20) {
+  // As cobranças que o agente vai mandar à maquininha, JÁ RESERVADAS para ele (FIN-R2-27): a leitura muda a situação para
+  // `processando` na mesma instrução, pulando as que outra leitura está pegando (`skip locked`). Antes era uma leitura
+  // solta: dois ciclos do agente (ou dois agentes) liam a mesma pendente e o cliente era cobrado duas vezes na maquininha.
+  // Só as da loja do agente (ou sem loja — V4). O agente antigo segue funcionando: ele lê esta lista e manda o resultado.
+  async reservarPendentes(tenantId: string, unidadeId: string | null, limite = 20) {
     return this.db
-      .select()
-      .from(pagamentoTef)
+      .update(pagamentoTef)
+      .set({ status: 'processando' })
       .where(
-        and(
-          eq(pagamentoTef.tenantId, tenantId),
-          eq(pagamentoTef.status, 'pendente'),
-        ),
+        sql`${pagamentoTef.id} in (
+          select id from pagamento_tef
+           where tenant_id = ${tenantId} and status = 'pendente'
+             ${unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``}
+           order by criado_em
+           limit ${limite}
+           for update skip locked)`,
       )
-      .orderBy(pagamentoTef.criadoEm)
-      .limit(limite);
+      .returning();
   }
 
   // Resultado da maquininha reportado pelo agente do edge.
@@ -143,9 +186,13 @@ export class TefService {
   ) {
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
-    if (p.status !== 'pendente')
-      throw new BadRequestException('Pagamento não está pendente.');
     const status = dto.status === 'aprovado' ? 'aprovado' : 'negado';
+    // A MESMA resposta repetida (FIN-R2-26): o agente manda de novo quando a primeira resposta se perdeu na rede. Ela já
+    // está gravada — devolve a linha, sem erro; antes vinha "não está pendente" e o agente não sabia se tinha chegado.
+    const mesma = (x: any) => x.status === status && (x.nsu ?? null) === (dto.nsu ?? null);
+    if (mesma(p)) return p;
+    if (p.status !== 'pendente' && p.status !== 'processando')
+      throw new BadRequestException('Pagamento não está pendente.');
     const [row] = await this.db
       .update(pagamentoTef)
       .set({
@@ -156,11 +203,22 @@ export class TefService {
         mensagem: dto.mensagem,
         processadoEm: new Date(),
       })
-      // Só o pendente: duas respostas juntas do pinpad (aprovado e negado, ou a mesma reenviada) não sobrescrevem uma à
-      // outra. A segunda espera a trava da linha, relê a situação e não acha mais "pendente" (ERR-566).
-      .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'pendente')))
+      // Só o pendente (ou o que o agente reservou, `processando`): duas respostas juntas do pinpad (aprovado e negado) não
+      // sobrescrevem uma à outra. A segunda espera a trava da linha, relê a situação e não acha mais "pendente" (ERR-566).
+      .where(
+        and(
+          eq(pagamentoTef.id, id),
+          eq(pagamentoTef.tenantId, tenantId),
+          inArray(pagamentoTef.status, ['pendente', 'processando']),
+        ),
+      )
       .returning();
-    if (!row) throw new BadRequestException('Pagamento não está pendente.');
+    if (!row) {
+      // Perdeu a corrida para a MESMA resposta (o reenvio chegou junto da primeira): já está gravada, não é erro.
+      const atual = await this.get(tenantId, id);
+      if (atual && mesma(atual)) return atual;
+      throw new BadRequestException('Pagamento não está pendente.');
+    }
     return row;
   }
 
