@@ -13,7 +13,8 @@ import { sql, SQL } from 'drizzle-orm';
  *   NÃO ENTRA  gorjeta / taxa de serviço do garçom — é repasse ao funcionário,
  *              não receita da empresa (Lei 13.419/2017). O dinheiro passa pelo caixa,
  *              mas não é faturamento.
- *              taxa da plataforma — é receita dela.
+ *              taxa da plataforma — é receita dela (a taxa de serviço do iFood, pelo `dono`
+ *              de cada taxa extra; ver `taxasServicoPedido`).
  *   REDUZ .... só o desconto bancado pela LOJA. O bancado pelo MARKETPLACE não reduz:
  *              o cliente pagou menos, mas a loja recebe cheio no repasse semanal.
  *
@@ -50,12 +51,36 @@ export function gorjetaPedido(a = 'pe'): SQL {
                         where x->>'tipo' ~* ${RE_GORJETA}), 0)`;
 }
 
-/** Soma das taxas extras que NÃO são gorjeta — serviço cobrado no pedido. */
+/**
+ * A taxa extra `x` do pedido é da PLATAFORMA — receita dela, cobrada do cliente (pedido do dono, 29/11/2026: a "Taxa de serviço"
+ * do iFood, `RESTAURANT_SERVICE_FEE_…`, com `liabilities` IFOOD 100%, entrava no faturamento da loja). Vale o `dono` que o
+ * adaptador gravou; sem ele (pedido anterior), a taxa adicional do iFood é do iFood — a doc diz que não vai na nota da loja, e
+ * em 29/11 as 2.231 taxas do iFood na nuvem eram todas IFOOD 100%. Nos outros canais, sem `dono` segue como era (da loja).
+ */
+function taxaDaPlataforma(t: SQL): SQL {
+  // Nunca NULL: sem `dono` e fora do iFood a taxa é da loja (o `not (NULL)` do filtro tiraria a taxa do faturamento).
+  return sql`coalesce(x->>'dono', case when ${t}.canal = 'ifood' then 'plataforma' else 'loja' end) = 'plataforma'`;
+}
+
+/** Soma das taxas extras que NÃO são gorjeta e são da LOJA — serviço cobrado no pedido. */
 export function taxasServicoPedido(a = 'pe'): SQL {
   const t = alias(a);
   return sql`coalesce((select sum((x->>'valor')::numeric)
                          from jsonb_array_elements(${comoArray(sql`${t}.taxas_extras_detalhe`)}) x
-                        where x->>'tipo' !~* ${RE_GORJETA}), 0)`;
+                        where x->>'tipo' !~* ${RE_GORJETA} and not (${taxaDaPlataforma(t)})), 0)`;
+}
+
+/** Soma das taxas extras da PLATAFORMA (não são gorjeta) — receita do marketplace, só para relatório (nunca faturamento). */
+export function taxasPlataformaPedido(a = 'pe'): SQL {
+  const t = alias(a);
+  return sql`coalesce((select sum((x->>'valor')::numeric)
+                         from jsonb_array_elements(${comoArray(sql`${t}.taxas_extras_detalhe`)}) x
+                        where x->>'tipo' !~* ${RE_GORJETA} and ${taxaDaPlataforma(t)}), 0)`;
+}
+
+/** A taxa extra (linha `x` do detalhe) é da plataforma? Para a conferência das taxas por tipo. */
+export function taxaExtraEhDaPlataforma(a = 'pe'): SQL {
+  return taxaDaPlataforma(alias(a));
 }
 
 /**

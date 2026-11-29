@@ -892,6 +892,14 @@ export class SyncService {
         const encerradaVence = ehOrdem
           ? sql` or (excluded.status in (${encerradas}) and ordem_producao.status not in (${encerradas}))`
           : sql``;
+        // O CAIXA FECHADO NÃO REABRE PELO SYNC (FIN-R2-28, auditoria do Financeiro, 29/11/2026): a loja fechou o caixa sem
+        // internet e a cópia daqui (ainda aberta) ganhou um carimbo 10 s depois — pela data, o fechamento que subia era recusado
+        // e a nuvem ficava com o caixa aberto para sempre. O fechado que sobe vence mesmo mais velho; a cópia aberta da loja não
+        // desfaz o fechado daqui. Entre dois fechados, a data. Mesma regra no pull do servidor da loja (sync-daemon,
+        // `ESTADOS_TERMINAIS` e `condicaoSobrescrever`).
+        const ehCaixa = lote.tabela === 'caixa_sessao' && colunas.has('status');
+        const naoReabreCaixa = ehCaixa ? sql` and not (caixa_sessao.status = 'fechada' and excluded.status <> 'fechada')` : sql``;
+        const fechadoDoCaixaVence = ehCaixa ? sql` or (excluded.status = 'fechada' and caixa_sessao.status <> 'fechada')` : sql``;
         // LWW (update-se-mais-nova) p/ tabela com updated_at; senão do-nothing (append imutável).
         const conflito =
           (modo === 'lww' || colunas.has('updated_at')) && setCols.length && colunas.has(lwwCol)
@@ -900,7 +908,7 @@ export class SyncService {
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}`
             : sql`on conflict (id) do nothing`;
         const linhaVals = (linha: any) =>
           sql`(${sql.join([tenantId, ...cols.map((c) => coagir(linha[c]))].map((v) => sql`${v}`), sql`, `)})`;

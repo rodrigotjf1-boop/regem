@@ -108,13 +108,13 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
                 <Bloco
                   id="conf-taxas-titulo"
                   titulo="Taxas cobradas no pedido, por tipo"
-                  apoio="serviço entra no faturamento; gorjeta fica fora"
-                  acoes={<BotaoCsv nome="taxas-por-tipo" linhas={taxas.map((x) => ({ canal: x.canal, taxa: x.rotulo, código: x.tipo, pedidos: x.ocorrencias, valor: x.valor, 'entra no faturamento': x.ehGorjeta ? 'não — gorjeta' : 'sim — serviço' }))} />}
+                  apoio="serviço da loja entra no faturamento; gorjeta e taxa da plataforma ficam fora"
+                  acoes={<BotaoCsv nome="taxas-por-tipo" linhas={taxas.map((x) => ({ canal: x.canal, taxa: x.rotulo, código: x.tipo, pedidos: x.ocorrencias, valor: x.valor, 'entra no faturamento': x.ehGorjeta ? 'não — gorjeta' : x.ehDaPlataforma ? 'não — da plataforma' : 'sim — serviço' }))} />}
                 >
                   <ListaDados
                     legenda="Taxas extras por tipo e canal"
                     linhas={taxas}
-                    chave={(x) => `${x.canal}-${x.tipo}`}
+                    chave={(x) => `${x.canal}-${x.tipo}-${x.ehDaPlataforma ? 'plataforma' : 'loja'}`}
                     nome={(x) => String(x.rotulo)}
                     colunas={[
                       { titulo: 'Taxa', celula: (x) => <span className="break-words font-bold">{x.rotulo}</span> },
@@ -122,7 +122,11 @@ export function AbaConferencia({ inicio, fim, todas, chave, versao, verFin, acom
                       { titulo: 'Código do canal', celula: (x) => <span className={`break-all font-mono text-xs ${texto2}`}>{x.tipo}</span> },
                       { titulo: 'Pedidos', celula: (x) => x.ocorrencias, classe: 'font-mono' },
                       { titulo: 'Valor', celula: (x) => rs(x.valor), ...valor },
-                      { titulo: 'Entra no faturamento?', celula: (x) => (x.ehGorjeta ? <Selo>não — gorjeta</Selo> : <Selo tom="ok">sim — serviço</Selo>) },
+                      {
+                        titulo: 'Entra no faturamento?',
+                        celula: (x) =>
+                          x.ehGorjeta ? <Selo>não — gorjeta</Selo> : x.ehDaPlataforma ? <Selo>não — da plataforma</Selo> : <Selo tom="ok">sim — serviço</Selo>,
+                      },
                     ]}
                   />
                 </Bloco>
