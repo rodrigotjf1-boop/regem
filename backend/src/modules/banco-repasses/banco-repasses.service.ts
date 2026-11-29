@@ -200,18 +200,27 @@ export class BancoRepassesService {
    */
   private async jaGravadas(executor: any, contaId: string, lancamentos: LancamentoPreparado[]): Promise<Map<string, string>> {
     const existentes = new Map<string, string>();
+    const procuradas = new Set<string>();
     const procurar = async (chaves: string[]) => {
-      if (!chaves.length) return;
+      const novas = chaves.filter((c) => !procuradas.has(c));
+      for (const c of novas) procuradas.add(c);
+      if (!novas.length) return;
       const achadas = rows(
         await executor.execute(sql`
           select l.chave, l.descricao_hash
-            from jsonb_to_recordset(${JSON.stringify(chaves.map((chave) => ({ chave })))}::jsonb) as x(chave text)
+            from jsonb_to_recordset(${JSON.stringify(novas.map((chave) => ({ chave })))}::jsonb) as x(chave text)
             join banco_lancamento l on l.conta_id = ${contaId} and l.chave = x.chave`),
       );
       for (const a of achadas) existentes.set(a.chave as string, String(a.descricao_hash ?? ''));
     };
     await procurar(chavesParaProcurar(lancamentos));
-    await procurar(chavesDaFolga(lancamentos, existentes));
+    // A folga anda página a página até o fim de cada grupo (FIN-R2-34, rodada 3): a página dobra a cada vez, então 20 voltas
+    // cobrem mais de 20 milhões de posições — o teto só existe para a rotina nunca girar sem fim.
+    for (let pagina = 0; pagina < 20; pagina++) {
+      const mais = chavesDaFolga(lancamentos, existentes, procuradas);
+      if (!mais.length) break;
+      await procurar(mais);
+    }
     return existentes;
   }
 

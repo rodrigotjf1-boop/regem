@@ -87,16 +87,42 @@ export function chavesParaProcurar(lancamentos: LancamentoPreparado[]): string[]
   return [...out];
 }
 
-/** As posições da folga (n+1..n+FOLGA) dos grupos de FITID em que o banco já tem a posição n. */
-export function chavesDaFolga(lancamentos: LancamentoPreparado[], existentes: Map<string, string>): string[] {
+/**
+ * Até onde o grupo de FITID foi procurado no banco, e a página que vem antes desse fim (FIN-R2-34, rodada 3 do Financeiro,
+ * 29/11/2026). Começa nas posições 0..n do arquivo; enquanto a ÚLTIMA posição procurada existe no banco, a procura anda mais uma
+ * página — de FOLGA, depois o dobro a cada vez (20, 40, 80…: poucas leituras mesmo num grupo de milhares). Antes a procura
+ * parava em n+20: com 23 linhas do grupo na conta, a linha nova ganhava a posição 22, que já existia — a prévia dizia "nova" e a
+ * gravação, "repetida". A conta é a mesma na procura (`chavesDaFolga`) e na conciliação (`conciliarChaves`).
+ */
+export function alcanceDoGrupo(g: GrupoDoFitid, existentes: Map<string, string>): { de: number; ate: number } {
+  let de = 0;
+  let ate = g.noArquivo;
+  let passo = FOLGA_DO_GRUPO;
+  while (existentes.has(g.chave(ate))) {
+    de = ate + 1;
+    ate += passo;
+    passo *= 2;
+  }
+  return { de, ate };
+}
+
+/**
+ * As chaves da próxima página da folga de cada grupo de FITID cuja última posição procurada existe no banco (as já procuradas
+ * ficam de fora). Vazio = todos os grupos procurados até o fim — quem chama repete até aqui.
+ */
+export function chavesDaFolga(lancamentos: LancamentoPreparado[], existentes: Map<string, string>, procuradas: ReadonlySet<string> = new Set()): string[] {
   const out = new Set<string>();
   const vistos = new Set<string>();
   for (const l of lancamentos) {
     const g = l.grupo;
     if (!g || vistos.has(g.id)) continue;
     vistos.add(g.id);
-    if (!existentes.has(g.chave(g.noArquivo))) continue;
-    for (let i = g.noArquivo + 1; i <= g.noArquivo + FOLGA_DO_GRUPO; i++) out.add(g.chave(i));
+    const { de, ate } = alcanceDoGrupo(g, existentes);
+    if (ate === g.noArquivo) continue; // o banco não tem a posição n: o grupo acaba no arquivo
+    for (let i = de; i <= ate; i++) {
+      const c = g.chave(i);
+      if (!procuradas.has(c)) out.add(c);
+    }
   }
   return [...out];
 }
@@ -138,7 +164,8 @@ export function conciliarChaves(
     if (!grupoAmbiguo(g, existentes)) continue;
     const livres: { chave: string; hash: string }[] = [];
     const usadas = new Set<string>();
-    for (let i = 0; i <= g.noArquivo + FOLGA_DO_GRUPO; i++) {
+    const { ate } = alcanceDoGrupo(g, existentes);
+    for (let i = 0; i <= ate; i++) {
       const c = g.chave(i);
       if (existentes.has(c)) {
         livres.push({ chave: c, hash: existentes.get(c) as string });
@@ -311,6 +338,8 @@ export function fraseDaRecusa(motivo: MotivoDaRecusa): string {
       return 'Ele é da fatura do cartão de crédito, e o Regem lê o extrato da conta.';
     case 'moeda':
       return 'Ele é de uma conta em outra moeda, e o Regem lê o extrato em real.';
+    case 'retificacao':
+      return 'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não lê correções. Baixe de novo o extrato do período no banco: o arquivo novo já vem corrigido.';
     default:
       return 'Ele não está em OFX, o formato que o Regem lê.';
   }
