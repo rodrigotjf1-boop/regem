@@ -20,9 +20,10 @@ import { fileURLToPath } from 'url';
 import { renderEscpos } from './escpos.mjs';
 import {
   SQL_RESERVAR, SQL_OUTRA_LOJA, SQL_RENOVAR, SQL_IMPRESSO, SQL_ERRO, SQL_ERRO_DEFINITIVO,
-  SQL_DEVOLVER, SQL_STATUS, SQL_INTERROMPIDO, SQL_ESTADO,
+  SQL_DEVOLVER, SQL_STATUS, SQL_INTERROMPIDO, SQL_ESTADO, SQL_IMPRESSO_SEM_REGISTRO, SQL_LIMPAR_SEM_RESPOSTA,
 } from './impressao-fila.mjs';
 import { imprimirRedeComEstado } from './impressora-estado.mjs';
+import { registroLocal } from './impressos-sem-registro.mjs';
 
 // Servico do Windows nao tem shell que exporte envs: carrega o .env.local na mao
 // e DECIFRA os enc: DPAPI (senao a EDGE_DATABASE_URL fica cifrada -> pg 28P01).
@@ -107,34 +108,69 @@ function enviarWindows(dispositivo, buffer) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// O cupom que SAIU e não foi registrado (IMP-R1-03): guardado num arquivo ao lado dos logs do serviço até gravar.
+const saiuSemRegistro = registroLocal(join(process.cwd(), 'logs', 'impressao-saiu-sem-registro.json'));
+
 // Marca 'impresso' com insistência: o papel JÁ saiu — se esta gravação falhar e o job voltar
-// para a fila, ele sai de novo. Três tentativas curtas antes de desistir (e logar).
+// para a fila, ele sai de novo. Três tentativas curtas; se nenhuma entrar, o id fica guardado
+// (`saiuSemRegistro`) e é gravado antes do próximo trabalho — o mesmo cupom não sai de novo.
+// Devolve true quando gravou.
 async function marcarImpresso(id) {
   for (let t = 1; t <= 3; t++) {
     try {
-      await pool.query(SQL_IMPRESSO, [id]);
-      return;
+      const r = await pool.query(SQL_IMPRESSO, [id, WORKER_ID]);
+      if (!r.rowCount) {
+        // A reserva venceu no meio do envio (o cupom demorou): o papel saiu — grava pelo caminho sem a reserva.
+        const s = await pool.query(SQL_IMPRESSO_SEM_REGISTRO, [id]);
+        if (!s.rowCount) console.error(`  ! job ${id.slice(0, 8)} impresso, mas já tinha saído da fila por outro caminho`);
+      }
+      saiuSemRegistro.tirar(id);
+      return true;
     } catch (e) {
-      if (t === 3) console.error(`  ! job ${id.slice(0, 8)} impresso, mas não consegui gravar: ${e.message} — pode sair de novo`);
-      else await sleep(300 * t);
+      if (t === 3) {
+        saiuSemRegistro.guardar(id);
+        console.error(`  ! job ${id.slice(0, 8)} impresso, mas não consegui gravar: ${e.message} — guardado para gravar depois (não sai de novo)`);
+      } else await sleep(300 * t);
+    }
+  }
+  return false;
+}
+// Grava os cupons que saíram e ficaram sem registro (IMP-R1-03), antes de pegar trabalho novo. Banco fora: tenta na próxima.
+async function gravarSaidasSemRegistro() {
+  for (const id of saiuSemRegistro.lista()) {
+    try {
+      await pool.query(SQL_IMPRESSO_SEM_REGISTRO, [id]);
+      saiuSemRegistro.tirar(id);
+    } catch {
+      return;
     }
   }
 }
 // Os dois marcadores de erro NUNCA estouram: uma exceção aqui subia até o `ouvir()`, que
-// abria um SEGUNDO cliente LISTEN com o primeiro ainda conectado.
-async function marcarErro(id, msg) {
+// abria um SEGUNDO cliente LISTEN com o primeiro ainda conectado. Só gravam com a reserva deste
+// worker (IMP-R1-04): o erro atrasado de quem perdeu a reserva não reabre o cupom de outro.
+// `parcial` (IMP-R1-07): parte das vias já saiu — o cupom volta com a marca de reimpressão.
+async function marcarErro(id, msg, parcial = false) {
   try {
-    await pool.query(SQL_ERRO, [id, String(msg || 'falha').slice(0, 400), AUTO_RETRY_CAP]);
+    await pool.query(SQL_ERRO, [id, String(msg || 'falha').slice(0, 400), AUTO_RETRY_CAP, WORKER_ID, !!parcial]);
   } catch (e) {
     console.error(`  ! não gravei o erro do job ${id.slice(0, 8)}: ${e.message} (a reserva vence e ele volta)`);
   }
 }
 async function marcarErroDefinitivo(id, msg) {
   try {
-    await pool.query(SQL_ERRO_DEFINITIVO, [id, String(msg).slice(0, 400)]);
+    await pool.query(SQL_ERRO_DEFINITIVO, [id, String(msg).slice(0, 400), WORKER_ID]);
   } catch (e) {
     console.error(`  ! não gravei o erro do job ${id.slice(0, 8)}: ${e.message}`);
   }
+}
+// A impressora imprimiu certo: o aviso de "sem resposta" sai (IMP-R1-24). Best-effort.
+async function limparSemResposta(equipamentoId) {
+  if (!equipamentoId) return;
+  try {
+    const r = await pool.query(SQL_LIMPAR_SEM_RESPOSTA, [equipamentoId]);
+    if (r.rowCount) estadoAnotado.delete(equipamentoId);
+  } catch { /* sem a mig 324: segue */ }
 }
 
 // Estado da impressora (mig 269) — best-effort: banco antigo sem a tabela não atrapalha a impressão.
@@ -209,6 +245,12 @@ async function imprimirJob(job) {
     console.error(`  job ${job.id.slice(0, 8)} — não renovei a reserva (${e.message}); fica para o próximo ciclo`);
     return 'perdida';
   }
+  // Este cupom JÁ saiu e a confirmação não tinha gravado (IMP-R1-03): grava agora, sem imprimir de novo.
+  if (saiuSemRegistro.tem(job.id)) {
+    await marcarImpresso(job.id);
+    console.log(`  ✓ job ${job.id.slice(0, 8)} já tinha saído — registrado agora, sem imprimir de novo`);
+    return 'ok';
+  }
   const vias = Math.max(1, Number(job.vias) || 1);
   const buffer = renderEscpos(job.conteudo, job.largura || 80, job.linguagem, job.codepage);
   const alvo = local ? `win:${job.dispositivo}` : `${job.impressora || job.host}:${job.porta || PORTA_PADRAO}`;
@@ -217,6 +259,7 @@ async function imprimirJob(job) {
   // REDE: pergunta o estado antes de cada via e confere depois (impressora-estado.mjs). Impressora
   // que não informa estado imprime como sempre. `parada` = não estava pronta ou parou no meio.
   let parada = null;
+  let incerta = false; // IMP-R1-09: a impressora recebeu e a conexão caiu antes de confirmar
   for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada; t++) {
     try {
       while (enviadas < vias) {
@@ -227,6 +270,7 @@ async function imprimirJob(job) {
             host: job.host, porta: job.porta || PORTA_PADRAO, buffer, conectarMs: CONECTAR_MS,
           });
           if (r.informa !== false) await anotarEstado(job.equipamento_id, r.estado, r.detalhe);
+          if (r.incerta) incerta = true;
           if (!r.saiu) {
             parada = r;
             break;
@@ -256,10 +300,14 @@ async function imprimirJob(job) {
     // Fora do laço de envio: falha AO GRAVAR não pode virar reenvio do papel.
     await marcarImpresso(job.id);
     await registrarEstado(job.equipamento_id, true);
+    // Entrega incerta (IMP-R1-09): fica o aviso "confira a via" que o envio anotou; senão, o cupom certo tira o "sem resposta".
+    if (incerta) console.error(`  ? job ${job.id.slice(0, 8)} -> ${alvo}: a impressora parou de responder depois de receber — confira a via`);
+    else await limparSemResposta(job.equipamento_id);
     console.log(`  ✓ job ${job.id.slice(0, 8)} -> ${alvo}` + (vias > 1 ? ` (${vias} vias)` : ''));
     return 'ok';
   }
-  await marcarErro(job.id, ultimoErro);
+  // Parte das vias saiu e o resto falhou (IMP-R1-07): volta com a marca de reimpressão (o conjunto sai de novo, marcado).
+  await marcarErro(job.id, ultimoErro, enviadas > 0);
   await registrarEstado(job.equipamento_id, false, ultimoErro);
   if (!local) await anotarEstado(job.equipamento_id, 'sem_resposta', ultimoErro);
   console.error(`  ✗ job ${job.id.slice(0, 8)} falhou apos ${TENTATIVAS} tentativas (${enviadas}/${vias} vias): ${ultimoErro}`);
@@ -271,6 +319,7 @@ async function imprimirJob(job) {
 // antigo) → sem filtro de loja, comportamento de sempre.
 const EDGE_UNIDADE = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
 async function pendentes() {
+  await gravarSaidasSemRegistro(); // IMP-R1-03: o que saiu sem registro grava antes de pegar trabalho novo
   if (EDGE_UNIDADE) {
     const r = await pool.query(SQL_OUTRA_LOJA, [EDGE_UNIDADE]);
     if (r.rowCount) console.error(`  ${r.rowCount} job(s) apontando para impressora de OUTRA loja — encerrados com erro (redirecione pelo painel)`);

@@ -155,9 +155,10 @@ async function api(path, opts = {}) {
     headers: { 'x-sync-token': TOKEN, 'content-type': 'application/json', ...(opts.headers || {}) },
   });
 }
-async function marcar(id, ok, erro, definitivo = false) {
+async function marcar(id, ok, erro, definitivo = false, parcial = false) {
   const path = `/impressao/${id}/${ok ? 'impresso' : 'erro'}`;
-  const body = JSON.stringify(ok ? { maquina: MAQUINA } : { erro: erro || null, definitivo });
+  // `parcial` (IMP-R1-07): parte das vias já saiu — a fila devolve o cupom com a marca de reimpressão.
+  const body = JSON.stringify(ok ? { maquina: MAQUINA } : { erro: erro || null, definitivo, ...(parcial ? { parcial: true } : {}) });
   // ACK com RETRY: a nuvem reserva o job (120 s). Se este POST falhar, o job volta quando a
   // reserva vence — a memória acima evita que ele saia de novo no papel.
   for (let t = 1; t <= 3; t++) {
@@ -215,7 +216,7 @@ async function imprimirJob(job, recebidoEm) {
     console.log(`  ✓ ${String(job.id).slice(0, 8)} -> ${local ? 'win:' + job.dispositivo : (job.impressora || job.host)}` + (vias > 1 ? ` (${vias} vias)` : ''));
     return 'ok';
   }
-  await marcar(job.id, false, ultimoErro);
+  await marcar(job.id, false, ultimoErro, false, enviadas > 0); // parte das vias saiu: volta marcado (IMP-R1-07)
   console.error(`  ✗ ${String(job.id).slice(0, 8)} falhou (${enviadas}/${vias} vias): ${ultimoErro}`);
   return 'falha';
 }

@@ -164,17 +164,73 @@ descrever('fila de impressão (Postgres real)', () => {
       expect(r.rows).toHaveLength(2);
     });
 
-    it('renovar a reserva só funciona para o dono; impresso e erro gravam', async () => {
+    it('renovar a reserva só funciona para o dono; impresso e erro gravam (para o dono da reserva)', async () => {
       const id = await job(LOJA_A, IMP_A);
       await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
       expect((await q(edge.SQL_RENOVAR, [id, 'outro'])).rowCount).toBe(0);
       expect((await q(edge.SQL_RENOVAR, [id, 'w1'])).rowCount).toBe(1);
-      await q(edge.SQL_ERRO, [id, 'timeout', 5]);
+      await q(edge.SQL_ERRO, [id, 'timeout', 5, 'w1', false]);
       expect((await status(id)).status).toBe('pendente');
-      await q(edge.SQL_ERRO_DEFINITIVO, [id, 'sem IP']);
+      await q(`update impressao_job set claim_ate = null where id = $1`, [id]); // a espera de 30 s passou
+      await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
+      await q(edge.SQL_ERRO_DEFINITIVO, [id, 'sem IP', 'w1']);
       expect((await status(id)).status).toBe('erro');
-      await q(edge.SQL_IMPRESSO, [id]);
+      await q(`update impressao_job set status = 'pendente', claim_ate = null where id = $1`, [id]); // reimprimir
+      await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
+      await q(edge.SQL_IMPRESSO, [id, 'w1']);
       expect((await status(id)).status).toBe('impresso');
+    });
+
+    // IMP-R1-04 (auditoria de Impressão, 28/11/2026): A perdia a reserva, B pegava e confirmava, e o erro ATRASADO de A
+    // voltava o cupom para 'pendente' — um terceiro o pegava e ele saía de novo.
+    it('IMP-R1-04: o resultado atrasado de quem perdeu a reserva não mexe no cupom que outro já confirmou', async () => {
+      const id = await job(LOJA_A, IMP_A);
+      await q(edge.SQL_RESERVAR, ['wA', LOJA_A, []]);
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [id]); // a reserva de A venceu
+      expect((await q(edge.SQL_RESERVAR, ['wB', LOJA_A, []])).rows.map((r) => r.id)).toContain(id);
+      expect((await q(edge.SQL_IMPRESSO, [id, 'wB'])).rowCount).toBe(1);
+      expect((await q(edge.SQL_ERRO, [id, 'timeout', 5, 'wA', false])).rowCount).toBe(0);
+      expect((await q(edge.SQL_ERRO_DEFINITIVO, [id, 'sem IP', 'wA'])).rowCount).toBe(0);
+      expect((await q(edge.SQL_IMPRESSO, [id, 'wA'])).rowCount).toBe(0);
+      expect((await status(id)).status).toBe('impresso');
+      expect((await q(edge.SQL_RESERVAR, ['wC', LOJA_A, []])).rows.map((r) => r.id)).not.toContain(id);
+    });
+
+    // IMP-R1-03: o papel saiu e a confirmação não gravou — o worker guarda o id e grava depois, mesmo com a reserva vencida.
+    it('IMP-R1-03: o impresso guardado para depois grava sem a reserva, só no que ainda está vivo na fila', async () => {
+      const vivo = await job(LOJA_A, IMP_A);
+      await q(edge.SQL_RESERVAR, ['wA', LOJA_A, []]);
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [vivo]); // venceu no meio
+      expect((await q(edge.SQL_IMPRESSO_SEM_REGISTRO, [vivo])).rowCount).toBe(1);
+      expect((await status(vivo)).status).toBe('impresso');
+      expect((await q(edge.SQL_RESERVAR, ['wB', LOJA_A, []])).rows.map((r) => r.id)).not.toContain(vivo);
+      // O que já saiu da fila por outro caminho (cancelado com erro, descartado) fica como está.
+      const encerrado = await job(LOJA_A, IMP_A);
+      await q(`update impressao_job set status = 'erro' where id = $1`, [encerrado]);
+      expect((await q(edge.SQL_IMPRESSO_SEM_REGISTRO, [encerrado])).rowCount).toBe(0);
+      expect((await status(encerrado)).status).toBe('erro');
+    });
+
+    // IMP-R1-07: a 1ª via saiu e a 2ª falhou nas três tentativas — na volta, as duas saíam como originais (sem a marca).
+    it('IMP-R1-07: falha DEPOIS de uma das vias: o cupom volta com a marca de reimpressão (uma vez) e conta a tentativa', async () => {
+      const conteudo = async (id: string) => (await q(`select conteudo, tentativas, status from impressao_job where id = $1`, [id])).rows[0];
+      const id = await job(LOJA_A, IMP_A, 'PEDIDO 31\nX-SALADA');
+      await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
+      await q(edge.SQL_ERRO, [id, 'a conexão caiu', 5, 'w1', true]);
+      let j = await conteudo(id);
+      expect(j).toMatchObject({ status: 'pendente', tentativas: 1 });
+      expect(j.conteudo).toBe(`${edge.MARCA_REIMPRESSAO}\n@C cupom interrompido (parou no meio das vias)\nPEDIDO 31\nX-SALADA`);
+      await q(`update impressao_job set claim_ate = null where id = $1`, [id]);
+      await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
+      await q(edge.SQL_ERRO, [id, 'a conexão caiu', 5, 'w1', true]);
+      j = await conteudo(id);
+      expect(j.conteudo.split('REIMPRESS').length - 1).toBe(1); // a marca não se repete
+      expect(j.tentativas).toBe(2);
+      // Sem nenhuma via impressa: volta sem marca, como sempre.
+      const outro = await job(LOJA_A, IMP_A, 'PEDIDO 32');
+      await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
+      await q(edge.SQL_ERRO, [outro, 'timeout', 5, 'w1', false]);
+      expect((await conteudo(outro)).conteudo).toBe('PEDIDO 32');
     });
 
     it('avisa (pg_notify) no job novo e na REIMPRESSÃO — não na volta automática com espera', async () => {
@@ -191,7 +247,7 @@ descrever('fila de impressão (Postgres real)', () => {
         const deste = () => avisos.filter((a) => a === id);
         expect(deste()).toEqual([id]); // novo
         await q(edge.SQL_RESERVAR, ['w1', LOJA_A, []]);
-        await q(edge.SQL_ERRO, [id, 'timeout', 5]); // volta com espera de 30 s: sem aviso
+        await q(edge.SQL_ERRO, [id, 'timeout', 5, 'w1', false]); // volta com espera de 30 s: sem aviso
         await espera();
         expect(deste()).toEqual([id]);
         await q(`update impressao_job set status='erro' where id=$1`, [id]);
@@ -427,6 +483,22 @@ descrever('fila de impressão (Postgres real)', () => {
       }
     });
 
+    it('IMP-R1-07 (estação e agente): o erro com parte das vias impressas volta com a marca, uma vez, contando a tentativa', async () => {
+      const linhaDo = async (id: string) => (await q(`select conteudo, tentativas, status from impressao_job where id = $1`, [id])).rows[0];
+      const id = await job(LOJA_A, IMP_A, 'PEDIDO 40');
+      await (servico as any).marcarErro(T, id, 'a conexão caiu', false, null, true);
+      let j = await linhaDo(id);
+      expect(j).toMatchObject({ status: 'pendente', tentativas: 1 });
+      expect(j.conteudo).toBe(`${edge.MARCA_REIMPRESSAO}\n@C cupom interrompido (parou no meio das vias)\nPEDIDO 40`);
+      await (servico as any).marcarErro(T, id, 'a conexão caiu', false, null, true);
+      j = await linhaDo(id);
+      expect(j.conteudo.split('REIMPRESS').length - 1).toBe(1);
+      expect(j.tentativas).toBe(2);
+      const semVia = await job(LOJA_A, IMP_A, 'PEDIDO 41');
+      await servico.marcarErro(T, semVia, 'timeout');
+      expect((await linhaDo(semVia)).conteudo).toBe('PEDIDO 41');
+    });
+
     it('erro definitivo não volta para a fila', async () => {
       const id = await job(LOJA_A, IMP_A);
       await servico.marcarErro(T, id, 'impressora de rede sem IP', true);
@@ -482,6 +554,19 @@ descrever('fila de impressão (Postgres real)', () => {
       expect((await desde()).estado_em.getTime()).toBeGreaterThan(a.estado_em.getTime());
       aviso = await q(edge.SQL_IMPRESSORAS_COM_AVISO, [LOJA_A]);
       expect(aviso.rows.map((x) => x.id)).not.toContain(IMP_A);
+    });
+
+    // IMP-R1-24: a impressora sem telemetria falhou ("sem resposta") e voltou a imprimir — o aviso ficava no painel.
+    it('IMP-R1-24: o cupom certo tira o "sem resposta"; falta de papel fica até a impressora dizer que voltou', async () => {
+      const avisos = async () => (await q(edge.SQL_IMPRESSORAS_COM_AVISO, [LOJA_A])).rows.filter((x) => x.id === IMP_A).map((x) => x.estado);
+      await q(edge.SQL_ESTADO, [IMP_A, 'sem_resposta', 'timeout']);
+      expect(await avisos()).toEqual(['sem_resposta']);
+      await q(edge.SQL_LIMPAR_SEM_RESPOSTA, [IMP_A]);
+      expect(await avisos()).toEqual([]);
+      await q(edge.SQL_ESTADO, [IMP_A, 'sem_papel', 'sem papel']);
+      await q(edge.SQL_LIMPAR_SEM_RESPOSTA, [IMP_A]);
+      expect(await avisos()).toEqual(['sem_papel']);
+      await q(edge.SQL_ESTADO, [IMP_A, 'pronta', null]);
     });
   });
 });

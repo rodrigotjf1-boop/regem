@@ -660,7 +660,8 @@ async function imprimirJob(job, recebidoEm) {
     console.log(`  ✓ ${String(job.id).slice(0, 8)} -> ${local ? 'usb:' + job.dispositivo : job.impressora || job.host}` + (vias > 1 ? ` (${vias} vias)` : ''));
     return 'ok';
   }
-  await avisar(`/impressao/${job.id}/erro`, { erro: ultimoErro });
+  // Parte das vias saiu e o resto falhou (IMP-R1-07): a fila devolve com a marca de reimpressão.
+  await avisar(`/impressao/${job.id}/erro`, { erro: ultimoErro, ...(enviadas > 0 ? { parcial: true } : {}) });
   anotar(job.equipamentoId, local ? 'erro' : 'sem_resposta', ultimoErro);
   registrar(job, 'falhou');
   console.error(`  ✗ ${String(job.id).slice(0, 8)} não saiu (${enviadas}/${vias} vias): ${ultimoErro}`);
