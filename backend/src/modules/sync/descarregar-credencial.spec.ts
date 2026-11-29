@@ -1091,3 +1091,131 @@ descrever('a linha recusada por falta do pai sobe de novo (CAR-F-03)', () => {
     }
   });
 });
+
+// ===== A LIMPEZA DA REINSTALAÇÃO COM LINHA QUE AINDA NÃO ESTÁ NA NUVEM (EDGE-R1-01 e EDGE-R1-02, auditoria do edge, 28/11/2026) =====
+// O --descarregar é a conferência que o instalador faz antes de APAGAR o banco da loja (código 0 = pode apagar). Duas brechas:
+// (01) a linha que espera o pai na nuvem fica na `sync_fila` (tipo 'reenvio') — tabela "descartável", fora da conta das
+// pendências — e o --descarregar saía 0 com ela lá; a que esgotava as 50 tentativas era APAGADA da fila; (02) a linha recusada
+// pela nuvem (4xx) era lembrada só por um contador EM MEMÓRIA, e o --descarregar roda num processo NOVO: contava 0 com o cursor
+// já depois da linha. Agora as três ficam na fila e travam o apagamento (código 2) até subirem. Mesmo arquivo: mexe no `sync_state`.
+descrever('a reinstalação não apaga o banco com linha fora da nuvem (EDGE-R1-01 e EDGE-R1-02)', () => {
+  const pool = new Pool({ connectionString: URL_PG });
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  let estadoAntes: { chave: string; valor: string }[] = [];
+  let tabelaExistia = false;
+  let empresa: string | null = null;
+  let linhaId = '';
+
+  beforeAll(async () => {
+    tabelaExistia = !!(await q(`select to_regclass('public.sync_state') t`))[0].t;
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    estadoAntes = await q(`select chave, valor from sync_state`);
+    empresa = (await q(`insert into empresa (nome) values ('Teste limpeza da reinstalação') returning id`))[0].id;
+  });
+
+  // Cada caso: uma categoria NOVA logo depois do cursor, as outras tabelas com o cursor no fim (nada delas sobe), fila limpa.
+  beforeEach(async () => {
+    await q(`delete from sync_state where chave like 'push\\_%' or chave in ('sync_falhando_desde', 'relogio_desvio_s')`);
+    const futuro = '2999-01-01T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff';
+    const tabelas = (await q(`select distinct table_name from information_schema.columns
+                               where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, futuro]);
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+    const [linha] = await q(
+      `insert into categoria_produto (tenant_id, nome, updated_at) values ($1, 'Bebidas', now()) returning id, updated_at::text as ts`,
+      [empresa],
+    );
+    linhaId = linha.id;
+    const cursor = `${new Date(new Date(linha.ts).getTime() - 1000).toISOString()}|00000000-0000-0000-0000-000000000000`;
+    await q(`update sync_state set valor = $1 where chave = 'push_categoria_produto'`, [cursor]);
+  });
+
+  afterEach(async () => {
+    await q(`delete from sync_fila where registro_id = $1`, [linhaId]);
+  });
+
+  afterAll(async () => {
+    try {
+      if (empresa) {
+        await q(`delete from categoria_produto where tenant_id = $1`, [empresa]);
+        await q(`delete from empresa where id = $1`, [empresa]);
+      }
+      if (tabelaExistia) {
+        await q(`delete from sync_state`);
+        for (const l of estadoAntes) await q(`insert into sync_state (chave, valor) values ($1, $2)`, [l.chave, l.valor]);
+      } else {
+        await q(`drop table if exists sync_state`);
+      }
+    } finally {
+      await pool.end();
+    }
+  });
+
+  const comALinha = (lotes: any[]) => lotes.some((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => x.id === linhaId));
+  const fila = (tipo: string) => q(`select tipo, tentativas from sync_fila where registro_id = $1 and tipo = $2`, [linhaId, tipo]);
+
+  it('EDGE-R1-01: a linha que espera o pai na nuvem trava o apagamento (sai 2), e continua na fila', async () => {
+    const nuvem = await nuvemDoEnvio((_n, lotes) =>
+      comALinha(lotes)
+        ? { status: 201, corpo: { resultado: { categoria_produto: { aplicadas: 0, ignoradas: 1, pendentes: [linhaId] } } } }
+        : { status: 201, corpo: { resultado: {} } },
+    );
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r.codigo).toBe(2); // antes: 0 — o instalador apagava o banco com a linha fora da nuvem
+      expect(r.saida).toMatch(/categoria_produto: 1 esperam o pai na nuvem/);
+      expect(await fila('reenvio')).toEqual([{ tipo: 'reenvio', tentativas: 1 }]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R1-01: a que esgota o reenvio fica marcada na fila (não some) e continua travando', async () => {
+    // A linha já subiu antes (o cursor está depois dela) e está no reenvio pela 49ª vez: esta é a 50ª.
+    await q(`update sync_state set valor = '2999-01-01T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff' where chave = 'push_categoria_produto'`);
+    await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas) values ('reenvio', 'categoria_produto', $1, '{}', 49)`, [linhaId]);
+    const nuvem = await nuvemDoEnvio((_n, lotes) =>
+      comALinha(lotes)
+        ? { status: 201, corpo: { resultado: { categoria_produto: { aplicadas: 0, ignoradas: 1, pendentes: [linhaId] } } } }
+        : { status: 201, corpo: { resultado: {} } },
+    );
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r.codigo).toBe(2);
+      expect(r.saida).toMatch(/categoria_produto: 1 esgotaram o reenvio/);
+      expect(await fila('reenvio_esgotado')).toHaveLength(1); // antes: apagada da fila — e o banco podia ser apagado
+      expect(await fila('reenvio')).toEqual([]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R1-02: a recusa de um processo ANTERIOR trava o apagamento no processo seguinte; aceita depois, sai da fila', async () => {
+    let aceitar = false;
+    const nuvem = await nuvemDoEnvio((_n, lotes) =>
+      comALinha(lotes) && !aceitar
+        ? { status: 422, corpo: { statusCode: 422, message: 'nome inválido' } }
+        : { status: 201, corpo: { resultado: {} } },
+    );
+    try {
+      // 1º processo: a nuvem recusa a linha (dead-letter) e o cursor anda.
+      const r1 = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r1.codigo).toBe(2);
+      expect(await fila('recusada')).toEqual([{ tipo: 'recusada', tentativas: 1 }]);
+      // 2º processo (o instalador roda um novo): o cursor já passou da linha — antes saía 0 aqui.
+      const r2 = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r2.codigo).toBe(2);
+      expect(r2.saida).toMatch(/categoria_produto: 1 recusadas pela nuvem/);
+      expect(await fila('recusada')).toEqual([{ tipo: 'recusada', tentativas: 2 }]); // tentou de novo e contou
+      // A nuvem passa a aceitar (o conteúdo foi corrigido do lado de lá): a tentativa explícita a leva e ela sai da fila.
+      aceitar = true;
+      const r3 = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(r3.saida).not.toMatch(/recusadas pela nuvem/);
+      expect(await fila('recusada')).toEqual([]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+});

@@ -29,6 +29,33 @@ if ($Nssm -eq "nssm" -and -not (Get-Command nssm -ErrorAction SilentlyContinue))
   throw "NSSM nao encontrado (nem no bundle $bNssm nem no PATH)."
 }
 
+# EDGE-R1-06 (auditoria do edge, 28/11/2026): o caminho ABSOLUTO do script ia ao AppParameters do NSSM sem aspas - com a
+# instalacao numa pasta com espaco, o node recebia o caminho partido e o servico nao subia. Por aspas nao da: o
+# PowerShell 5.1 nao poe aspas em volta de argumento que ja tem aspas (o caminho chegava partido do mesmo jeito). O
+# servico roda com AppDirectory = a raiz do backend, entao o script vai RELATIVO a ela (dist\main.js, edge\...): sem
+# espaco nenhum, e a pasta (que pode ter espaco) vai sozinha no AppDirectory, como um argumento so.
+$script:ServicosNode = @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb')
+
+# EDGE-R1-05: os servicos que NAO ficaram rodando depois da partida (espera ate $tentativas x $esperaS segundos cada),
+# com o estado e o codigo que a partida do NSSM devolveu. Lista vazia = todos rodando.
+function Servicos-QueNaoSubiram($nomes, $codigos, [int]$tentativas, [int]$esperaS) {
+  $falhas = @()
+  foreach ($s in $nomes) {
+    $estado = 'nao registrado'
+    for ($i = 0; $i -lt $tentativas; $i++) {
+      $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
+      $estado = if ($svc) { [string]$svc.Status } else { 'nao registrado' }
+      if ($estado -eq 'Running') { break }
+      if ($i -lt $tentativas - 1) { Start-Sleep -Seconds $esperaS }
+    }
+    if ($estado -ne 'Running') {
+      $rc = if ($codigos -and $codigos.ContainsKey($s)) { " - partida rc=$($codigos[$s])" } else { '' }
+      $falhas += "$s ($estado$rc)"
+    }
+  }
+  return $falhas
+}
+
 # NAO usar $args como nome de parametro: e variavel automatica do PowerShell e
 # nao recebe o valor posicional (o servico subiria node.exe SEM script -> REPL).
 function Svc($nome, $appArgs, $cwd) {
@@ -69,18 +96,18 @@ function Svc($nome, $appArgs, $cwd) {
 New-Item -ItemType Directory -Force "$Raiz\logs" | Out-Null
 
 # Backend local (serve a LAN). Usa dist/main.js (rode `npm run build` antes).
-Svc "RegemEdgeApi" "$Raiz\dist\main.js" $Raiz
+Svc "RegemEdgeApi" 'dist\main.js' $Raiz
 
 # Daemon de sync (nuvem <-> local).
-Svc "RegemEdgeSync" "$Raiz\edge\sync-daemon.mjs" $Raiz
+Svc "RegemEdgeSync" 'edge\sync-daemon.mjs' $Raiz
 
 # Worker de impressao termica (fila local -> impressoras ESC/POS na LAN).
-Svc "RegemEdgeImpressao" "$Raiz\edge\impressao-daemon.mjs" $Raiz
+Svc "RegemEdgeImpressao" 'edge\impressao-daemon.mjs' $Raiz
 
 # App (Next standalone) servido por HTTPS via edge-web.mjs. PORT = HTTPS publico;
 # WEB_INNER_PORT = HTTP interno do Next (so localhost). Ambos precisam vir da env
 # do servico (o edge-web nao sobrescreve envs ja definidas).
-Svc "RegemEdgeWeb" "$Raiz\edge\edge-web.mjs" $Raiz
+Svc "RegemEdgeWeb" 'edge\edge-web.mjs' $Raiz
 & $Nssm set RegemEdgeWeb AppEnvironmentExtra "PORT=$PortaWeb" "WEB_INNER_PORT=3011" | Out-Null
 
 # Libera as portas do app e da API só na rede local (nunca expostas à internet).
@@ -103,10 +130,13 @@ if (Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue) {
   Write-Host "-> Dependências: Api/Sync/Impressao → RegemEdgePg; Web → RegemEdgeApi"
 }
 
-& $Nssm start RegemEdgeApi
-& $Nssm start RegemEdgeSync
-& $Nssm start RegemEdgeImpressao
-& $Nssm start RegemEdgeWeb
+# EDGE-R1-05 (auditoria do edge, 28/11/2026): o "Pronto. Servicos ... ativos" saia mesmo com a partida falhando (o
+# retorno do NSSM nao era conferido). Agora a partida guarda o codigo e o fim confere o ESTADO de cada servico.
+$script:partida = @{}
+foreach ($s in $script:ServicosNode) {
+  & $Nssm start $s 2>&1 | Out-Null
+  $script:partida[$s] = $LASTEXITCODE
+}
 
 # Auto-update SOB DEMANDA: tarefa que roda o atualizar.ps1 como SYSTEM (privilégio
 # para parar/subir serviços e trocar arquivos). SEM gatilho de horário - a
@@ -152,5 +182,15 @@ try {
   }
 } catch { Write-Warning "Não consegui registrar a tarefa de rollback: $_" }
 
-Write-Host "`nPronto. Serviços RegemEdgeApi + RegemEdgeSync + RegemEdgeImpressao + RegemEdgeWeb ativos e no boot."
+$naoSubiram = @(Servicos-QueNaoSubiram $script:ServicosNode $script:partida 15 2)
+if ($naoSubiram.Count -gt 0) {
+  $lista = $naoSubiram -join ', '
+  Write-Warning "Servicos registrados, mas NAO estao rodando: $lista. Veja os .err.log em $Raiz\logs."
+  # Dentro do instalar-tudo, o aviso vai tambem ao dono no fim da instalacao.
+  if (Get-Command Avisar-Dono -ErrorAction SilentlyContinue) {
+    Avisar-Dono ("Os servicos do Regem neste servidor nao subiram todos ($lista). Reinicie o computador; se continuar, mande esta mensagem ao suporte do Regem.")
+  }
+} else {
+  Write-Host "`nPronto. Serviços RegemEdgeApi + RegemEdgeSync + RegemEdgeImpressao + RegemEdgeWeb ativos e no boot."
+}
 Write-Host "App:  https://localhost:$PortaWeb    API: https://localhost:$PortaApi/api/v1/ping"

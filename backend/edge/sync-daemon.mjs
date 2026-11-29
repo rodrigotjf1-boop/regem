@@ -63,6 +63,7 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // Os contadores TCP do Windows (1.30.16): vão na batida só como INFORMAÇÃO — são do PC inteiro (a rede local entra junto);
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
+import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
@@ -1390,8 +1391,18 @@ async function reenviarPendentes(fila) {
         );
         continue;
       }
-      if (achadas.has(id) && aindaPendentes.has(id))
-        console.warn(`  reenvio ${tabela}/${id} desistido depois de ${REENVIO_MAX_TENTATIVAS} tentativas: o pai não chegou à nuvem`);
+      if (achadas.has(id) && aindaPendentes.has(id)) {
+        // EDGE-R1-01 (auditoria do edge, 28/11/2026): a linha que esgotou o reenvio NUNCA chegou à nuvem. Antes ela saía da fila
+        // e o --descarregar do instalador liberava apagar o banco com ela. Agora fica marcada ('reenvio_esgotado') até subir ou
+        // alguém intervir — e trava o apagamento.
+        console.warn(`  reenvio ${tabela}/${id} esgotado depois de ${REENVIO_MAX_TENTATIVAS} tentativas: o pai não chegou à nuvem — fica na fila (trava a reinstalação limpa)`);
+        await pool.query(`delete from sync_fila where tipo = 'reenvio_esgotado' and tabela = $1 and registro_id = $2`, [tabela, id]);
+        await pool.query(
+          `update sync_fila set tipo = 'reenvio_esgotado', atualizado_em = now() where tipo = 'reenvio' and tabela = $1 and registro_id = $2`,
+          [tabela, id],
+        );
+        continue;
+      }
       await pool.query(`delete from sync_fila where tipo = 'reenvio' and tabela = $1 and registro_id = $2`, [tabela, id]);
     }
     total += linhas.length;
@@ -1451,9 +1462,99 @@ async function enviarLinhaALinha(t, linhas, enviadas, chave, cursorDe) {
       console.error(
         `[push dead-letter] ${t.tabela} id=${linha.id} cursor=${cursorDe(linha)} — PULADA (HTTP ${st}): ${String(e?.message ?? '').slice(0, 160)}`,
       );
+      await guardarRecusada(t.tabela, linha.id, st, e?.message); // EDGE-R1-02: a lembrança dura além deste processo
     }
     await setState(chave, cursorDe(linha));
   }
+}
+
+// EDGE-R1-02 (auditoria do edge, 28/11/2026): a linha recusada pela nuvem (4xx do conteúdo) é PULADA e o cursor anda. Antes só
+// o contador `deadLetters`, EM MEMÓRIA, lembrava dela — e o --descarregar do instalador roda num processo NOVO: contava 0 e
+// liberava apagar o banco com a linha que nunca chegou à nuvem. Agora ela fica na `sync_fila` (tipo 'recusada'; tabela local,
+// descartável, não sincroniza) até subir — o --descarregar tenta de novo e não libera o apagamento enquanto sobrar alguma.
+async function guardarRecusada(tabela, id, status, motivo) {
+  try {
+    await pool.query(
+      `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
+       values ('recusada', $1, $2, $3::jsonb, 1)
+       on conflict (tipo, tabela, registro_id) do update
+         set tentativas = sync_fila.tentativas + 1, conteudo = excluded.conteudo, atualizado_em = now()`,
+      [tabela, String(id), JSON.stringify({ status: status ?? null, motivo: String(motivo ?? '').slice(0, 300) })],
+    );
+  } catch (e) {
+    console.error(`  [push dead-letter] não consegui guardar a recusa de ${tabela}/${id} na fila: ${e?.message ?? e}`);
+  }
+}
+
+// O que a fila ainda prende — e o apagamento do banco não pode acontecer com isso (EDGE-R1-01 e EDGE-R1-02):
+// 'reenvio' (espera o pai na nuvem), 'reenvio_esgotado' (desistiu de esperar) e 'recusada' (a nuvem recusou o conteúdo).
+// Sem a fila (banco anterior à mig 264) não há nada nela; qualquer outro erro sobe (não conseguir contar BLOQUEIA).
+const FILA_QUE_PRENDE = ['reenvio', 'reenvio_esgotado', 'recusada'];
+async function linhasPresasNaFila() {
+  try {
+    const r = await pool.query(
+      `select tipo, tabela, count(*)::int as n from sync_fila where tipo = any($1::text[]) group by 1, 2 order by 1, 2`,
+      [FILA_QUE_PRENDE],
+    );
+    return r.rows;
+  } catch (e) {
+    if (e?.code === '42P01') return [];
+    throw e;
+  }
+}
+
+// Uma tentativa EXPLÍCITA das linhas recusadas e das que esgotaram o reenvio (usada pelo --descarregar): a que a nuvem aceita
+// agora sai da fila; a que ela ainda recusa (ou ainda espera o pai) fica, com a tentativa contada. Falha de rede/5xx/401 sobe.
+// Só as que entraram na fila ANTES de `antesDe` (as recusadas agora mesmo, neste envio, não se repetem na hora).
+async function reprocessarFilaPresa(fila, antesDe) {
+  let r;
+  try {
+    r = await pool.query(
+      `select tipo, tabela, registro_id from sync_fila
+        where tipo in ('recusada', 'reenvio_esgotado') and atualizado_em < $1
+        order by tabela limit 1000`,
+      [antesDe],
+    );
+  } catch (e) {
+    if (e?.code === '42P01') return 0;
+    throw e;
+  }
+  let subiram = 0;
+  for (const x of r.rows) {
+    const tabela = String(x.tabela);
+    const id = String(x.registro_id);
+    if (!/^[a-z_][a-z0-9_]*$/.test(tabela) || !PUSH_TABLES.some((t) => t.tabela === tabela)) continue; // só tabela que sobe
+    const modo = await recon.modoPush(tabela, fila);
+    if (modo === 'esperar') continue;
+    const tirar = Array.isArray(modo) ? modo : null;
+    const achada = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = $1`, [id])).rows[0];
+    if (!achada) {
+      // A linha não existe mais aqui: não há o que levar à nuvem.
+      await pool.query(`delete from sync_fila where tipo = $1 and tabela = $2 and registro_id = $3`, [x.tipo, tabela, id]);
+      continue;
+    }
+    const linha = { ...achada };
+    if (tirar) for (const k of tirar) delete linha[k];
+    try {
+      const resposta = await enviarLote({ tabela, linhas: [linha] });
+      const esperaPai = (resposta?.resultado?.[tabela]?.pendentes ?? []).map(String).includes(id);
+      if (esperaPai) {
+        await pool.query(
+          `update sync_fila set tentativas = tentativas + 1, atualizado_em = now() where tipo = $1 and tabela = $2 and registro_id = $3`,
+          [x.tipo, tabela, id],
+        );
+        continue;
+      }
+      await pool.query(`delete from sync_fila where tipo = $1 and tabela = $2 and registro_id = $3`, [x.tipo, tabela, id]);
+      subiram++;
+    } catch (e) {
+      if (!recusaDoConteudo(e)) throw e;
+      await guardarRecusada(tabela, id, e?.status, e?.message);
+      if (x.tipo !== 'recusada')
+        await pool.query(`delete from sync_fila where tipo = $1 and tabela = $2 and registro_id = $3`, [x.tipo, tabela, id]);
+    }
+  }
+  return subiram;
 }
 
 // Relógio MUITO fora trava o envio: a regra "a mais nova vence" compara o updated_at gravado
@@ -1707,12 +1808,14 @@ function fpEdge() {
 // Status dos 5 serviços Windows + disco livre, numa SÓ chamada powershell COM TIMEOUT.
 // O ciclo é serial: um powershell pendurado congelaria o sync (mesma disciplina do
 // fetchT/pool). Best-effort: falha → null (a saúde some, o heartbeat continua).
+// A unidade da instalação (EDGE-R1-09): o disco livre medido é o desta unidade — antes, sempre o C.
+const DISCO_DA_INSTALACAO = unidadeDaInstalacao(process.cwd());
 async function statusServicosEDisco() {
   try {
     const { stdout } = await pExecFile('powershell', [
       '-NoProfile', '-NonInteractive', '-Command',
       // + os contadores TCP do Windows (1.30.16 — análise de rede): brutos, somados desde que o Windows ligou, IPv4 + IPv6
-      "$s=Get-Service RegemEdgeApi,RegemEdgeWeb,RegemEdgeSync,RegemEdgeImpressao,RegemEdgePg -EA SilentlyContinue|ForEach-Object{$_.Name+'='+$_.Status};$d=[int]((Get-PSDrive C -EA SilentlyContinue).Free/1MB);$t=@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv4 -EA SilentlyContinue)+@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv6 -EA SilentlyContinue);$tcp=@{abertas=($t|Measure-Object ConnectionsActive -Sum).Sum;falhas=($t|Measure-Object ConnectionFailures -Sum).Sum;enviados=($t|Measure-Object SegmentsSentPersec -Sum).Sum;retransmitidos=($t|Measure-Object SegmentsRetransmittedPersec -Sum).Sum};@{servicos=@($s);discoLivreMb=$d;tcp=$tcp}|ConvertTo-Json -Compress",
+      `$s=Get-Service RegemEdgeApi,RegemEdgeWeb,RegemEdgeSync,RegemEdgeImpressao,RegemEdgePg -EA SilentlyContinue|ForEach-Object{$_.Name+'='+$_.Status};$d=[int]((Get-PSDrive ${DISCO_DA_INSTALACAO} -EA SilentlyContinue).Free/1MB);$t=@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv4 -EA SilentlyContinue)+@(Get-CimInstance Win32_PerfRawData_Tcpip_TCPv6 -EA SilentlyContinue);$tcp=@{abertas=($t|Measure-Object ConnectionsActive -Sum).Sum;falhas=($t|Measure-Object ConnectionFailures -Sum).Sum;enviados=($t|Measure-Object SegmentsSentPersec -Sum).Sum;retransmitidos=($t|Measure-Object SegmentsRetransmittedPersec -Sum).Sum};@{servicos=@($s);discoLivreMb=$d;tcp=$tcp}|ConvertTo-Json -Compress`,
     ], { timeout: 8000, windowsHide: true, encoding: 'utf8', maxBuffer: 1 << 20 });
     const o = JSON.parse(stdout);
     const servicos = {};
@@ -1734,7 +1837,7 @@ const historicoNuvem = [];
 // derrubar o heartbeat (já best-effort).
 async function coletarSaude() {
   const sd = await statusServicosEDisco();
-  const saude = { servicos: sd.servicos };
+  const saude = { servicos: sd.servicos, discoUnidade: DISCO_DA_INSTALACAO }; // a unidade do discoLivreMb (EDGE-R1-09)
   try { saude.uptimeS = Math.round(process.uptime()); } catch { /* */ }
   try {
     const os = await import('node:os');
@@ -1858,6 +1961,14 @@ async function coletarSaude() {
     }
     const cache = await getState(CACHE, '');
     if (cache) saude.pendenciasLocais = JSON.parse(cache);
+  } catch { /* best-effort */ }
+  // As linhas que ainda não estão na nuvem e travam a reinstalação limpa (EDGE-R1-01/02): só a contagem por tipo — a consulta é
+  // pela chave da fila, barata. A distribuição vê antes de alguém mandar reinstalar.
+  try {
+    const presas = await linhasPresasNaFila();
+    if (presas.length) {
+      saude.filaPresa = presas.reduce((acc, p) => ({ ...acc, [p.tipo]: (acc[p.tipo] ?? 0) + p.n }), {});
+    }
   } catch { /* best-effort */ }
   return { saude, discoLivreMb: sd.discoLivreMb };
 }
@@ -2965,7 +3076,8 @@ process.on('uncaughtException', (e) => console.error(`[uncaughtException] ${e?.m
 // limpa): sobe para a nuvem TUDO o que ainda não subiu e sai. Código de saída 0 = tudo na
 // nuvem; 1 = falha de rede/nuvem, envio suspenso pelo relógio, ou o envio de uma tabela ficou
 // para depois (429 "em curso" ou passou do tempo — ERR-278); 2 = alguma linha foi
-// recusada (dead-letter); 3 = há dado que não vai para a nuvem; 4 = a nuvem recusou ESTE
+// recusada (dead-letter) agora OU antes (a `sync_fila` 'recusada'), espera o pai na nuvem ('reenvio') ou esgotou
+// o reenvio ('reenvio_esgotado') — EDGE-R1-01/02; 3 = há dado que não vai para a nuvem; 4 = a nuvem recusou ESTE
 // servidor (401: credencial trocada/revogada, relógio). Qualquer coisa diferente de 0 → o
 // instalador NÃO apaga o banco.
 //
@@ -2987,7 +3099,14 @@ if (process.argv.includes('--descarregar')) {
     await enviarLotes([]);
     // A TV de senhas que já existia aqui sobe antes de o instalador apagar o banco (ver `subirTelasDeSenhasUmaVez`).
     await subirTelasDeSenhasUmaVez();
+    const inicioDoEnvio = new Date();
     const n = await push(Number.POSITIVE_INFINITY);
+    // As recusadas e as esgotadas de OUTRO processo (o daemon que rodou antes): uma tentativa explícita agora; o que ficar
+    // preso na fila trava o apagamento (EDGE-R1-01 e EDGE-R1-02).
+    let filaRecon = {};
+    try { filaRecon = await recon.fila(); } catch { filaRecon = {}; }
+    if (!envioAdiado) await reprocessarFilaPresa(filaRecon, inicioDoEnvio);
+    const presas = await linhasPresasNaFila();
     if (envioAdiado) {
       // O envio de uma tabela ficou para depois (429 "em curso" ou passou do tempo): nem tudo chegou — o banco fica.
       console.error(
@@ -2996,6 +3115,13 @@ if (process.argv.includes('--descarregar')) {
       codigo = 1;
     } else if (deadLetters) {
       console.error(`descarregar: ${n} linha(s) enviadas, mas ${deadLetters} recusada(s) pela nuvem — NÃO apagar o banco.`);
+      codigo = 2;
+    } else if (presas.length) {
+      // EDGE-R1-01/02: linha que espera o pai, que esgotou o reenvio ou que a nuvem recusou antes (noutro processo) ainda não
+      // está na nuvem — apagar o banco a perderia.
+      console.error(`descarregar: ${n} linha(s) enviadas, mas há linhas que ainda NÃO estão na nuvem — NÃO apagar o banco:`);
+      const nomes = { reenvio: 'esperam o pai na nuvem', reenvio_esgotado: 'esgotaram o reenvio (o pai não chegou)', recusada: 'recusadas pela nuvem' };
+      for (const p of presas) console.error(`  • ${p.tabela}: ${p.n} ${nomes[p.tipo] ?? p.tipo}`);
       codigo = 2;
     } else {
       // Enviar tudo o que SOBE não basta: pode haver dado de uma tabela que ninguém
