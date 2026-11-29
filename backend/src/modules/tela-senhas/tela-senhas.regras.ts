@@ -18,8 +18,13 @@ export const CAMPOS_TAMANHO = ['pronto', 'preparando', 'titulos'] as const;
 export type CampoTamanho = (typeof CAMPOS_TAMANHO)[number];
 export type Tamanhos = Record<CampoTamanho, number>;
 
-/** Quantas senhas cada coluna leva, no máximo (a TV mostra as que cabem e diz quantas ficaram de fora). */
-export const LIMITE_POR_COLUNA = 60;
+/**
+ * Teto de SEGURANÇA de cada coluna (o tamanho da resposta), nunca o que a TV mostra: a TV diminui a letra e depois
+ * alterna páginas a cada 8 s até mostrar TODAS (mockup `regem-kds-cozinha.html`, aba 4: "não esconde quem espera").
+ * Era 60 — e a 61ª senha de Preparando (a de quem espera há mais tempo) e a 1ª pronta nunca chegavam à TV, em página
+ * nenhuma (auditoria do KDS, rodada 2, KDS-R1-13). 500 cobre um pico de 12 h de qualquer balcão.
+ */
+export const LIMITE_POR_COLUNA = 500;
 
 const tamanhoValido = (n: unknown): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= TAMANHO_MIN && n <= TAMANHO_MAX && n % TAMANHO_PASSO === 0;
