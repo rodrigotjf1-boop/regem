@@ -6,12 +6,20 @@ import { connectAsTela, type Socket } from '@/lib/rt';
 import {
   TEMA_TV,
   aindaNaTela,
-  desvioDoRelogio,
+  amostraDoRelogio,
+  depoisDaFalhaDaLeitura,
+  desvioPelasAmostras,
   esquecerCredencial,
   guardarCredencial,
+  horaNaLoja,
+  leituraFalhou,
+  leituraVoltou,
   lerCredencial,
   novasProntas,
+  novoControleDeLeituras,
+  pedirLeitura,
   tamanhosValidos,
+  type AmostraDoRelogio,
   type CredencialTv,
   type QuadroTv,
   type SenhaProntaTv,
@@ -27,18 +35,19 @@ import { QuadroSenhas } from '@/components/senhas/quadro-senhas';
 // curto, se a loja ligou o aviso — o navegador pode pausar o som até alguém tocar na tela; a TV diz isso no pé.
 
 const LEITURA_DE_SEGURANCA_MS = 30_000;
+const RECONECTAR_MS = 5_000; // sem lista na tela e sem conexão: tenta de novo mais vezes
 const DESTAQUE_MS = 10_000;
+const AMOSTRAS_DO_RELOGIO = 10;
 
 type Estado =
   | { tipo: 'carregando' }
   | { tipo: 'parear'; motivo?: string }
+  | { tipo: 'reconectando'; motivo: string }
   | { tipo: 'quadro' }
   | { tipo: 'desligado'; motivo: string };
 
-function hhmm(ms: number) {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
+/** Uma resposta do quadro com os instantes de envio e chegada (relógio da TV) — o relógio sai deles (KDS-R2-11). */
+type Leitura = { r: QuadroTv; enviado: number; recebido: number };
 
 export default function SenhasPage() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
@@ -49,8 +58,10 @@ export default function SenhasPage() {
   const [agora, setAgora] = useState<number | null>(null); // só depois de montar (V35: nada de hora no 1º render)
   const cred = useRef<CredencialTv | null>(null);
   const desvio = useRef(0);
+  const amostras = useRef<AmostraDoRelogio[]>([]);
   const prontoAntes = useRef<SenhaProntaTv[] | null>(null);
-  const seq = useRef(0);
+  const leituras = useRef(novoControleDeLeituras<Leitura>());
+  const temQuadro = useRef(false);
   const audio = useRef<AudioContext | null>(null);
   const somLigado = useRef(true);
 
@@ -101,15 +112,12 @@ export default function SenhasPage() {
     }
   }, []);
 
-  const ler = useCallback(async () => {
-    const c = cred.current;
-    if (!c) return;
-    const minha = ++seq.current;
-    try {
-      const recebido = Date.now();
-      const r = (await api.quadroDaTelaSenhas(c.id, c.segredo)) as QuadroTv;
-      if (minha !== seq.current) return; // uma leitura mais nova já saiu (V64)
-      desvio.current = desvioDoRelogio(r.agora, recebido);
+  // Aplica uma resposta na tela: o relógio pela ida e volta (KDS-R2-11), a senha que chama e o quadro.
+  const aplicar = useCallback(
+    ({ r, enviado, recebido }: Leitura) => {
+      const amostra = amostraDoRelogio(r.agora, enviado, recebido);
+      if (amostra) amostras.current = [...amostras.current, amostra].slice(-AMOSTRAS_DO_RELOGIO);
+      desvio.current = desvioPelasAmostras(amostras.current, recebido);
       const q: QuadroTv = { ...r, ajustes: { ...r.ajustes, tamanhos: tamanhosValidos(r.ajustes?.tamanhos) } };
       somLigado.current = q.ajustes.som !== false;
       const chamam = novasProntas(prontoAntes.current, q.pronto);
@@ -119,27 +127,58 @@ export default function SenhasPage() {
         setTimeout(() => setNovas((antes) => new Set([...antes].filter((id) => !chamam.includes(id)))), DESTAQUE_MS);
         tocar();
       }
+      temQuadro.current = true;
       setQuadro(q);
       setSemConexao(false);
       setEstado({ tipo: 'quadro' });
+    },
+    [tocar],
+  );
+
+  const ler = useCallback(async () => {
+    const c = cred.current;
+    if (!c) return;
+    // Só a resposta válida mais nova entra (V64); a de uma leitura mais velha fica guardada e entra se a mais nova
+    // falhar — antes ela era jogada fora e a senha pronta naquele intervalo nunca aparecia (KDS-R2-08).
+    const minha = pedirLeitura(leituras.current);
+    const enviado = Date.now();
+    try {
+      const r = (await api.quadroDaTelaSenhas(c.id, c.segredo)) as QuadroTv;
+      const usar = leituraVoltou(leituras.current, minha, { r, enviado, recebido: Date.now() });
+      if (usar) aplicar(usar);
     } catch (e) {
-      if (minha !== seq.current) return;
+      const guardada = leituraFalhou(leituras.current, minha);
+      if (guardada) aplicar(guardada);
+      if (minha !== leituras.current.ultima) return; // uma leitura mais velha falhou: a mais nova ainda vem
       const status = e instanceof ApiError ? e.status : 0;
-      if (status === 401) {
-        esquecerCredencial();
-        cred.current = null;
-        prontoAntes.current = null;
-        setQuadro(null);
-        setEstado({ tipo: 'parear', motivo: 'Esta TV foi desconectada no Regem. Gere um código novo em Configurações › Equipamentos.' });
-      } else if (status === 403) {
-        setEstado({ tipo: 'desligado', motivo: e instanceof Error ? e.message : 'A tela de senhas está desligada nesta loja.' });
-      } else {
-        // Sem conexão (ou o servidor fora): fica a última lista, com o aviso no pé; a próxima leitura tenta de novo.
-        setSemConexao(true);
-        setEstado((atual) => (atual.tipo === 'carregando' ? { tipo: 'parear', motivo: 'Não consegui falar com o Regem. Confira a rede e tente de novo.' } : atual));
+      const code = e instanceof ApiError ? e.code : undefined;
+      switch (depoisDaFalhaDaLeitura(status, code, temQuadro.current)) {
+        case 'esquecer':
+          esquecerCredencial();
+          cred.current = null;
+          prontoAntes.current = null;
+          temQuadro.current = false;
+          setQuadro(null);
+          setEstado({ tipo: 'parear', motivo: 'Esta TV foi desconectada no Regem. Gere um código novo em Configurações › Equipamentos.' });
+          break;
+        case 'desligado':
+          setEstado({ tipo: 'desligado', motivo: e instanceof Error ? e.message : 'A tela de senhas está desligada nesta loja.' });
+          break;
+        case 'reconectar':
+          // Sem lista ainda (a 1ª leitura falhou): a credencial FICA e a TV tenta de novo (KDS-R1-14) — antes ia para
+          // a tela de parear e parava de ler, pedindo um código novo a uma TV já pareada.
+          setSemConexao(true);
+          setEstado({
+            tipo: 'reconectando',
+            motivo: status === 401 ? 'Esta TV não foi reconhecida agora — tentando de novo.' : 'Sem conexão com o Regem — tentando de novo.',
+          });
+          break;
+        default:
+          // Com lista na tela: ela fica, com o aviso no pé; a próxima leitura tenta de novo.
+          setSemConexao(true);
       }
     }
-  }, [tocar]);
+  }, [aplicar]);
 
   // Liga: credencial guardada → lê; sem ela → pede o código.
   useEffect(() => {
@@ -149,8 +188,17 @@ export default function SenhasPage() {
     else setEstado({ tipo: 'parear' });
   }, [ler]);
 
-  // Tempo real (sala só da TV) + leitura de segurança; avisos em sequência viram uma leitura só.
-  const pareada = estado.tipo === 'quadro' || estado.tipo === 'desligado';
+  // Sem lista e sem conexão: tenta de novo a cada 5 s (a leitura de segurança é de 30 s).
+  const reconectando = estado.tipo === 'reconectando';
+  useEffect(() => {
+    if (!reconectando) return;
+    const t = setInterval(() => void ler(), RECONECTAR_MS);
+    return () => clearInterval(t);
+  }, [reconectando, ler]);
+
+  // Tempo real (sala só da TV) + leitura de segurança; avisos em sequência viram uma leitura só. A TV que perdeu a
+  // conexão na 1ª leitura também (KDS-R1-14): ela está pareada, só não falou com o Regem ainda.
+  const pareada = estado.tipo === 'quadro' || estado.tipo === 'desligado' || estado.tipo === 'reconectando';
   useEffect(() => {
     const c = cred.current;
     if (!pareada || !c) return;
@@ -244,6 +292,27 @@ export default function SenhasPage() {
 
   if (estado.tipo === 'parear') return <Pareamento base={base} motivo={estado.motivo} aoParear={parear} />;
 
+  if (estado.tipo === 'reconectando')
+    return (
+      <main style={base} className="grid place-items-center p-6 text-center">
+        <div className="max-w-xl space-y-4">
+          <h1 className="font-display text-2xl font-bold">Tela de senhas</h1>
+          <p role="status" style={{ color: TEMA_TV.fraco }}>{estado.motivo}</p>
+          <p className="text-sm" style={{ color: TEMA_TV.fraco }}>
+            Esta TV continua pareada. Se o problema não passar, gere um código novo em Configurações › Equipamentos.
+          </p>
+          <button
+            type="button"
+            onClick={() => setEstado({ tipo: 'parear' })}
+            className="rounded-lg px-4 py-2 font-semibold focus:outline-none focus-visible:ring-4"
+            style={{ background: TEMA_TV.chip, color: TEMA_TV.tinta }}
+          >
+            Parear com um código novo
+          </button>
+        </div>
+      </main>
+    );
+
   if (estado.tipo === 'desligado' || !quadro)
     return (
       <main style={base} className="grid place-items-center p-6 text-center">
@@ -271,7 +340,7 @@ export default function SenhasPage() {
         preparando={quadro.preparando}
         pronto={pronto}
         novas={novas}
-        hora={agora == null ? '' : hhmm(agoraLocal + desvio.current)}
+        hora={agora == null ? '' : horaNaLoja(agoraLocal + desvio.current, quadro.fuso)}
         aviso={aviso}
       />
     </main>
