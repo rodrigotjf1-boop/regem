@@ -29,6 +29,7 @@ export type ResultadoDaFoto =
   | { ok: false; status: 404 | 409 | 503; motivo: string; nome: string | null; chamou: boolean };
 
 const SEM_RESPOSTA = 'O Orzuni não respondeu agora. Mande de novo daqui a pouco: a mesma foto não vai duas vezes.';
+const SEM_CONFIRMACAO = 'O Orzuni não confirmou a foto no iFood. Mande de novo daqui a pouco: a mesma foto não vai duas vezes.';
 const SEM_PERMISSAO =
   'A ligação da loja com o Orzuni não tem a permissão de editar o cardápio do iFood (catalogo.escrever): a distribuição troca a chave da loja com ela.';
 
@@ -137,6 +138,8 @@ export class OrzuniFotoService {
         chaveIdempotencia: chaveDaFoto(produtoId, foto),
       });
       const d = desfechoDoResultado(dados);
+      // Sem a situação da escrita, o iFood não confirmou a foto (INT-R1-18): mandar de novo leva a mesma chave.
+      if (d.repetir) return { ok: false, status: 503, motivo: SEM_CONFIRMACAO, nome, chamou: true };
       if (d.resultado === 'nao_encontrado') return { ok: false, status: 409, motivo: semItem(codigo), nome, chamou: true };
       if (d.resultado === 'recusado') return { ok: false, status: 409, motivo: 'O Orzuni recusou a foto.', nome, chamou: true };
       const repetido = d.resposta.repetido === true;

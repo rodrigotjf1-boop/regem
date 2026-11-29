@@ -1777,13 +1777,15 @@ export class VendasService {
         })
         .returning();
 
-      let total = 0;
+      // Em centavos pela regra única (`common/total-da-venda.ts`, FIN-R2-07): o unitário do canal pode vir com 6 casas (o
+      // total da linha ÷ quantidade, INT-R1-01) e a soma em ponto flutuante com `toFixed(2)` perdia o centavo.
+      let totalCentavos = 0;
       const itensProducao: ItemProducao[] = [];
       const foraDaProducao: ItemForaDaProducao[] = []; // o resto do pedido — só na via completa da produção
       for (const it of dto.itens) {
         const qtd = Number(it.quantidade) || 1;
         const preco = Number(it.precoUnitario) || 0;
-        total += preco * qtd;
+        totalCentavos += centavosDaLinha(preco, qtd);
         let escolhasDaVia: Escolha[] | undefined; // as do nosso cardápio, para a via destacar
         let p: any = null;
         if (it.produtoId) {
@@ -1900,6 +1902,7 @@ export class VendasService {
         itensProducao,
         foraDaProducao,
       );
+      const total = totalCentavos / 100;
       await tx
         .update(comanda)
         .set({ total: String(total.toFixed(2)) })
@@ -2944,10 +2947,9 @@ export class VendasService {
           eq(comandaItem.comandaId, comandaId),
         ),
       );
-    const total = itens.reduce(
-      (s: number, it: any) => s + Number(it.precoUnitario) * Number(it.quantidade),
-      0,
-    );
+    // A regra única do total (`common/total-da-venda.ts`, FIN-R2-07): cada linha exata em centavos, meio-para-cima — o
+    // mesmo número da venda que nasceu (`venderExterno`) e da tela. Antes, a soma em ponto flutuante com `toFixed(2)`.
+    const total = itens.reduce((s: number, it: any) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
     await tx
       .update(comanda)
       .set({ total: String(total.toFixed(2)) })
