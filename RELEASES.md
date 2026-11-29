@@ -13,6 +13,10 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **O atendente virtual dentro do Regem — fase A1, o motor desligado (29/11; mig 519 `atendente_turno`, só nuvem;
+  `docs/plano-atendente-no-regem.md`).** Só da nuvem (o motor e a tabela não existem no servidor da loja). **Pede `.exe`**
+  só porque o `backend/edge/sync-daemon.mjs` passa a conhecer a tabela nova (`atendente_turno` em `SO_NUVEM`); o `.zip` leva
+  o mesmo arquivo. Nada muda na loja até lá: a tabela é só da nuvem e o sync atual já a ignora (não existe no banco da loja).
 - **Auditoria da Impressão, rodada 1 — o total zerado pelo desconto do canal (28/11; sem migration; ERR-692).** A via do
   delivery e o comprovante do cancelamento imprimem R$ 0,00 quando o canal banca o desconto inteiro (antes, o subtotal ao lado
   de "PAGO - NADA A COBRAR"). **Vai no `.zip`** — a 1ª via do pedido de canal sai no servidor da loja. Não pede `.exe`.
