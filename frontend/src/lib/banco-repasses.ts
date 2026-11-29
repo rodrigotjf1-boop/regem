@@ -31,7 +31,7 @@ export interface RespostaDoBanco {
 
 export type ConferenciaDoArquivo =
   | { caso: 'nao_abre'; motivo: string }
-  | { caso: 'outra_conta'; conta: { banco: string; final: string }; contaDaLoja: { banco: string; final: string } }
+  | { caso: 'outra_conta'; conta: { banco: string; final: string }; contaDaLoja: { banco: string; final: string }; mesmoFinal?: boolean }
   | {
       caso: 'ok' | 'repetido' | 'buraco';
       conta: { banco: string; final: string };

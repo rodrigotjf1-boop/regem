@@ -89,6 +89,7 @@ import { VendaBalcaoDto } from './dto/venda-balcao.dto';
 import { VendaExternaPdvDto } from './dto/venda-externa-pdv.dto';
 import { VendaExternaFalhaDto } from './dto/venda-externa-falha.dto';
 import { hojeISO } from '../../common/data';
+import { paraCentavos } from '../../util/dinheiro';
 import { pedidoDeliveryEmAndamento } from './pedido-delivery-da-venda';
 import { EVENTO_CANCELADOS_NA_BAIXA } from '../delivery/pendencias-turno';
 import { linhaEntra, PEDIDO_EXTERNO, SO_INGREDIENTES, type VendaDaFicha } from '../../common/embalagem-da-ficha';
@@ -2954,18 +2955,58 @@ export class VendasService {
       .update(comanda)
       .set({ total: String(total.toFixed(2)) })
       .where(eq(comanda.id, comandaId));
-    // Ajusta a receita lançada (delivery = 'venda'/'entrada').
-    await tx
-      .update(lancamentoCaixa)
-      .set({ valor: String(total.toFixed(2)) })
-      .where(
-        and(
-          eq(lancamentoCaixa.tenantId, tenantId),
-          eq(lancamentoCaixa.comandaId, comandaId),
-          eq(lancamentoCaixa.categoria, 'venda'),
-          eq(lancamentoCaixa.tipo, 'entrada'),
-        ),
-      );
+    // Ajusta a receita lançada (delivery = 'venda'/'entrada') pela DIFERENÇA, em centavos — nunca regravando o total em
+    // cada lançamento. Achado de passagem da auditoria de Integrações (INT-F, 29/11/2026): o `update` punha o total NOVO dos
+    // itens em TODOS os lançamentos de venda da comanda. O pedido já recebido no caixa ainda em "confirmado"/"pronto" tem a
+    // venda repartida (`lancarRecebimentoNoCaixa`: o sinal online + o resto na porta, ou uma linha por forma do pagamento
+    // dividido) e o recebido inteiro leva o frete: trocar um item pelo mesmo preço dobrava o caixa (R$ 30 + R$ 70 viravam
+    // R$ 100 + R$ 100) ou tirava o frete do lançamento (R$ 105 → R$ 100).
+    // Sem o total de antes gravado (venda antiga), a diferença não se sabe: o lançamento único ainda a receber leva o total
+    // novo, como sempre; o já recebido fica como está.
+    const semTotalAntes = c.total == null || String(c.total).trim() === '';
+    const deltaCent = semTotalAntes ? null : Math.round(total * 100) - paraCentavos(c.total);
+    if (deltaCent !== 0) {
+      const lancados: any[] = await tx
+        .select()
+        .from(lancamentoCaixa)
+        .where(
+          and(
+            eq(lancamentoCaixa.tenantId, tenantId),
+            eq(lancamentoCaixa.comandaId, comandaId),
+            eq(lancamentoCaixa.categoria, 'venda'),
+            eq(lancamentoCaixa.tipo, 'entrada'),
+            isNull(lancamentoCaixa.estornoDe),
+          ),
+        )
+        .orderBy(lancamentoCaixa.createdAt)
+        .for('update');
+      const aReceber = lancados.length === 1 && !lancados[0].sessaoId ? lancados[0] : null;
+      if (aReceber) {
+        // Ainda não recebido: a venda é um lançamento só, fora do turno — ele leva a diferença.
+        const novo = deltaCent == null ? Math.round(total * 100) : paraCentavos(aReceber.valor) + deltaCent;
+        if (novo < 0) throw new BadRequestException('O pedido ficaria com valor negativo.');
+        await tx.update(lancamentoCaixa).set({ valor: (novo / 100).toFixed(2) }).where(eq(lancamentoCaixa.id, aReceber.id));
+      } else if (lancados.length && deltaCent != null) {
+        // Já recebido (no turno ou repartido): o que entrou não muda. A diferença só chega aqui paga na hora (o Pix do
+        // adicional, `pagoNaHora` — a alteração do pedido pago por outro caminho é recusada antes, `valoresDepois`): ela entra
+        // como mais uma venda ONLINE, fora da gaveta. Diminuir o que já foi recebido não se faz por aqui.
+        if (deltaCent < 0)
+          throw new BadRequestException('O pedido já foi recebido: tirar valor dele não se faz pela alteração (estorne pelo caixa).');
+        const base = lancados[0];
+        await tx.insert(lancamentoCaixa).values({
+          tenantId,
+          unidadeId: base.unidadeId,
+          comandaId,
+          tipo: 'entrada',
+          valor: (deltaCent / 100).toFixed(2),
+          data: hojeISO(),
+          categoria: 'venda',
+          forma: 'online',
+          descricao: `${base.descricao ?? 'Venda delivery'} (diferença da alteração)`,
+          criadoPorId: atorId,
+        });
+      }
+    }
     return { total: Number(total.toFixed(2)), tirados, postos };
   }
 

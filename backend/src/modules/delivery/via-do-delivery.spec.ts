@@ -252,3 +252,106 @@ describe('as vias de 16/11: senha por extenso, canal embaixo, caixa alta e o cup
     expect(dadosDaViaDoDelivery({ canal: 'cardapio', displayId: '12', numero: 284 } as any, []).plataforma).toBe('Regem 12');
   });
 });
+
+// AS LINHAS DO MEIO (pedido do dono, 29/11/2026 — as vias do iFood 9295 e 6013 ao lado das da Eclética): a via mostrava
+// Subtotal e Entrega e pulava para o TOTAL pago pelo cliente; o desconto da loja, a entrega grátis paga pelo iFood e a
+// taxa de serviço do iFood não apareciam (a via lia o campo velho `desconto`, 0 no canal). Valores reais, nomes fictícios.
+describe('via do delivery — as linhas entre a entrega e o total fecham no que o cliente pagou', () => {
+  const servico = new ProducaoPedidoService({} as any, {} as any, {} as any);
+  const render = (d: any) => servico.renderCupomPerfil(perfilEfetivo('entregador', null), d).replace(/ /g, ' ').split('\n');
+  const trio = [{ quantidade: 2, descricao: 'Trio Fictício', precoUnitario: 40.99 }];
+  // iFood 9295 (27/11/2026): itens 81,98 + entrega 5,00 − promoção da loja 20,00 − entrega grátis do iFood 5,00 + taxa de
+  // serviço do iFood 1,55 = 63,53 (o `orderAmount`, pago por Pix).
+  const ifood9295 = {
+    canal: 'ifood',
+    displayId: '9295',
+    numero: 117,
+    tipo: 'entrega',
+    taxaEntrega: '5.00',
+    desconto: '0.00',
+    total: '63.53',
+    valorPagoCliente: '63.53',
+    pago: true,
+    statusPagamento: 'aprovado',
+    descontos: [
+      { alvo: 'ITEM', valor: 20, origem: 'promocao', rotulo: 'MERCHANT · FD_DESITEM_FICT', campanha: 'FD_DESITEM_FICT', quemBanca: 'loja' },
+      { alvo: 'DELIVERY_FEE', valor: 5, origem: 'frete', rotulo: 'IFOOD · FD_DESPENT_FICT', campanha: 'FD_DESPENT_FICT', quemBanca: 'marketplace' },
+    ],
+    taxasExtrasDetalhe: [{ tipo: 'RESTAURANT_SERVICE_FEE_FICT', valor: 1.55, rotulo: 'Taxa de serviço' }],
+  };
+
+  it('iFood 9295: desconto da loja, entrega grátis do iFood e a taxa de serviço, e o total de R$ 63,53', () => {
+    const d: any = dadosDaViaDoDelivery(ifood9295, trio, { forma: 'Pix' });
+    expect(d.subtotal).toBe(81.98);
+    expect(d.desconto).toBeUndefined();
+    expect(d.descontos).toEqual([
+      { rotulo: 'Desconto da loja', valor: 20 },
+      { rotulo: 'Entrega gratis (iFood)', valor: 5 },
+    ]);
+    expect(d.taxasExtras).toEqual([{ rotulo: 'Taxa de serviço', valor: 1.55 }]);
+    expect(d.totalGeral).toBe(63.53);
+    const linhas = render(d);
+    const de = (t: string) => linhas.indexOf(t);
+    // A conta no papel, na ordem: subtotal, entrega, taxa, descontos, total.
+    for (const l of ['Subtotal: R$ 81,98', 'Entrega: R$ 5,00', 'Taxa de serviço: R$ 1,55', 'Desconto da loja: -R$ 20,00', 'Entrega gratis (iFood): -R$ 5,00', '@BD TOTAL: R$ 63,53'])
+      expect(linhas).toContain(l);
+    expect(de('Subtotal: R$ 81,98')).toBeLessThan(de('Entrega: R$ 5,00'));
+    expect(de('Taxa de serviço: R$ 1,55')).toBeLessThan(de('Desconto da loja: -R$ 20,00'));
+    expect(de('Entrega gratis (iFood): -R$ 5,00')).toBeLessThan(de('@BD TOTAL: R$ 63,53'));
+    expect(linhas).toContain('@CB PAGO - NADA A COBRAR');
+  });
+
+  it('iFood 6013: R$ 5 da loja, entrega grátis de R$ 6,50 e taxa de R$ 2,96 fecham em R$ 121,46', () => {
+    const d: any = dadosDaViaDoDelivery(
+      {
+        ...ifood9295,
+        displayId: '6013',
+        taxaEntrega: '6.50',
+        total: '121.46',
+        valorPagoCliente: '121.46',
+        descontos: [
+          { alvo: 'ITEM', valor: 5, quemBanca: 'loja' },
+          { alvo: 'DELIVERY_FEE', valor: 6.5, quemBanca: 'marketplace' },
+        ],
+        taxasExtrasDetalhe: [{ tipo: 'RESTAURANT_SERVICE_FEE_FICT', valor: 2.96, rotulo: 'Taxa de serviço' }],
+      },
+      [
+        { quantidade: 3, descricao: 'Trio Fictício', precoUnitario: 33 },
+        { quantidade: 1, descricao: 'Trio Kids Fictício', precoUnitario: 24.5 },
+      ],
+    );
+    expect(d.descontos).toEqual([
+      { rotulo: 'Desconto da loja', valor: 5 },
+      { rotulo: 'Entrega gratis (iFood)', valor: 6.5 },
+    ]);
+    expect(d.taxasExtras).toEqual([{ rotulo: 'Taxa de serviço', valor: 2.96 }]);
+    expect(d.totalGeral).toBe(121.46);
+  });
+
+  it('99Food: a entrega já vem líquida da promoção — o desconto de frete não sai de novo e a conta fecha sem ele', () => {
+    // itens 30 + entrega líquida 0 (era 4,50, a 99 pagou) − desconto da loja 3 = 27 pago pelo cliente.
+    const d: any = dadosDaViaDoDelivery(
+      {
+        canal: '99food', displayId: '77', taxaEntrega: '0', desconto: '0', total: '27', valorPagoCliente: '27', pago: true,
+        descontos: [{ alvo: 'ITEM', valor: 3, quemBanca: 'loja' }, { alvo: 'DELIVERY_FEE', valor: 4.5, quemBanca: 'marketplace' }],
+      },
+      [{ quantidade: 1, descricao: 'Marmita Fictícia', precoUnitario: 30 }],
+    );
+    expect(d.descontos).toEqual([{ rotulo: 'Desconto da loja', valor: 3 }]);
+    expect(d.totalGeral).toBe(27);
+  });
+
+  it('não fecha (pedido antigo, sem o detalhe, ou detalhe que não bate): a via sai como antes, com o "Desconto" único', () => {
+    const semDetalhe: any = dadosDaViaDoDelivery({ ...ifood9295, descontos: null, taxasExtrasDetalhe: null, desconto: '2' }, trio);
+    expect(semDetalhe.descontos).toBeUndefined();
+    expect(semDetalhe.taxasExtras).toBeUndefined();
+    expect(semDetalhe.desconto).toBe(2);
+    const naoBate: any = dadosDaViaDoDelivery({ ...ifood9295, valorPagoCliente: '70.00', total: '70.00' }, trio);
+    expect(naoBate.descontos).toBeUndefined();
+    expect(naoBate.taxasExtras).toBeUndefined();
+    expect(naoBate.totalGeral).toBe(70);
+    // O rótulo gravado é texto de fora: nunca começa a linha com comando da impressora.
+    const comando: any = dadosDaViaDoDelivery({ ...ifood9295, taxasExtrasDetalhe: [{ valor: 1.55, rotulo: '@GAVETA' }] }, trio);
+    expect(render(comando).some((l) => l.trim() === '@GAVETA')).toBe(false);
+  });
+});

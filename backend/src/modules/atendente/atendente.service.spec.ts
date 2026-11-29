@@ -1,0 +1,214 @@
+// O executor das ferramentas importa os controladores das rotas do robô (todo o cardápio): fora do teste do orquestrador.
+jest.mock('./atendente-ferramentas.service', () => ({ AtendenteFerramentasService: class {} }));
+
+import { FalhaDaIa, RespostaDaIa } from '../ia/ia-empresa.service';
+import { definirMotorDoAtendente, entregarAoRobo } from '../whatsapp/entregar-ao-robo';
+import { AtendenteService } from './atendente.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// O orquestrador do atendente dentro do Regem (A1 do `docs/plano-atendente-no-regem.md`) com as peças de mentira: a mesma
+// ordem do fluxo 2.9.2 do n8n, UMA chamada ao `responder` por resposta, a trava, o caminho de falha, o áudio e a memória.
+
+const EMPRESA = '4b324104-f283-4685-96c0-add58e362391';
+const msg = { provedor: 'cloud', tenantId: EMPRESA, de: '5521999990000', nome: 'Ana', tipo: 'text', texto: 'tem coca?', phoneNumberId: '123', mensagemId: 'w1', cardapioToken: 'tok', conversa: 'ficha' };
+
+const r = (conteudo: any[], parou: string): RespostaDaIa => ({
+  texto: conteudo
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n'),
+  recusou: false,
+  origem: 'lojista',
+  uso: { entrada: 10, cacheEscrita: 0, cacheLeitura: 0, saida: 5 },
+  conteudo,
+  parou,
+});
+const texto = (t: string) => r([{ type: 'text', text: t }], 'end_turn');
+
+/** Um OGG/Opus mínimo com a duração lida do próprio arquivo (o motor confere como o Mister: sem duração, não ouve). */
+function oggDeSegundos(s: number): Buffer {
+  const b = Buffer.alloc(80);
+  b.write('OggS', 0, 'ascii');
+  b.write('OpusHead', 28, 'ascii');
+  b.writeUInt16LE(312, 38);
+  b.write('OggS', 50, 'ascii');
+  b.writeBigUInt64LE(BigInt(Math.round(s * 48_000) + 312), 56);
+  return b;
+}
+const usar = (name: string, input: any = {}) => r([{ type: 'tool_use', id: `id-${name}`, name, input }], 'tool_use');
+
+function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer } = {}) {
+  let i = 0;
+  const perguntas: any[] = [];
+  const respondidos: any[] = [];
+  const guardados: any[] = [];
+  const chamados: any[] = [];
+  const ia: any = {
+    pedir: async (_t: string, p: any) => {
+      perguntas.push(p);
+      const x = respostas[i++];
+      if (x instanceof Error) throw x;
+      if (!x) throw new Error('a IA de mentira não tem mais respostas');
+      return x;
+    },
+  };
+  const ferramentas: any = {
+    estaPronto: true,
+    instrucoes: async () => 'INSTRUCOES DO REGEM',
+    contexto: async () => extra.contexto ?? { cliente: { conhecido: true, nome: 'Ana' } },
+    ligacaoDoGraph: async () => ({ id: 'lig' }),
+    midia: async () => ({ buffer: extra.audio ?? oggDeSegundos(6), mime: 'audio/ogg; codecs=opus' }),
+    ouvir: async () => extra.ouvido ?? null,
+    falar: async () => (extra.voz === undefined ? 'BASE64' : extra.voz),
+    responder: async (dto: any) => {
+      respondidos.push(dto);
+      return { ok: true };
+    },
+    chamarAEquipe: async (_c: any, corpo: any) => {
+      chamados.push(corpo);
+      return { ok: true, id: 'caso-1' };
+    },
+    executar: async (nome: string) => ({ ok: true, dados: { de: nome } }),
+  };
+  const memoria: any = {
+    ler: async () => extra.memoria ?? [],
+    guardar: async (...a: any[]) => {
+      guardados.push(a);
+    },
+  };
+  return { servico: new AtendenteService(ia, ferramentas, memoria), perguntas, respondidos, guardados, chamados, ferramentas };
+}
+
+describe('o atendente dentro do Regem', () => {
+  it('texto: instruções + conversa, ferramenta, UMA resposta pela porta de sempre e a vez na memória com as consultas', async () => {
+    const m = montar([usar('buscar_no_cardapio', { busca: 'coca' }), texto('Temos sim! *Coca 2L* R$ 12\nOPCOES: Quero | Não')]);
+    const trilha = await m.servico.responder(msg);
+    expect(m.perguntas[0].system[0]).toMatchObject({ text: 'INSTRUCOES DO REGEM', cache_control: { type: 'ephemeral' } });
+    expect(m.perguntas[0].system[1].text).toContain('O cliente se chama Ana.');
+    expect(m.perguntas[0].system[1].text).toContain('- Cliente conhecido: Ana.');
+    expect(m.respondidos).toEqual([
+      {
+        instancia: undefined,
+        phoneNumberId: '123',
+        para: msg.de,
+        texto: 'Temos sim! *Coca 2L* R$ 12',
+        opcoes: [{ titulo: 'Quero' }, { titulo: 'Não' }],
+        opcoesComo: 'numerado',
+        responderA: 'w1',
+        jid: undefined,
+      },
+    ]);
+    expect(m.guardados).toHaveLength(1);
+    const [tenant, conversa, vez] = m.guardados[0];
+    expect(tenant).toBe(EMPRESA);
+    expect(conversa).toBe(`${EMPRESA}:${msg.de}`);
+    expect(vez).toEqual({ pergunta: 'tem coca?', resposta: 'Temos sim! *Coca 2L* R$ 12\nOPCOES: Quero | Não', consultas: ['buscar_no_cardapio'] });
+    expect(trilha).toMatchObject({ chamadas: 2, trava: null, falha: null, falou: false });
+  });
+
+  it('a trava do 2.9.2: pedido aberto e resposta sem ferramenta → 2ª tentativa com o aviso; sai a 2ª', async () => {
+    const m = montar([texto('Anotado!'), usar('ver_pedido'), texto('Pus 1 X-Bacon no seu pedido.')], { contexto: { emCurso: true } });
+    const trilha = await m.servico.responder({ ...msg, texto: 'quero um x-bacon' });
+    expect(m.perguntas).toHaveLength(3);
+    const segunda = m.perguntas[1].messages[m.perguntas[1].messages.length - 1].content[0].text;
+    expect(segunda).toContain('quero um x-bacon');
+    expect(segunda).toContain('[aviso do sistema: há um pedido sendo montado');
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toBe('Pus 1 X-Bacon no seu pedido.');
+    expect(trilha.trava).toBe('sem_ferramenta');
+    // Na memória vai a pergunta do cliente (sem o aviso) e as consultas das duas tentativas.
+    expect(m.guardados[0][2]).toEqual({ pergunta: 'quero um x-bacon', resposta: 'Pus 1 X-Bacon no seu pedido.', consultas: ['ver_pedido'] });
+  });
+
+  it('vazia duas vezes → o caminho de falha: chama a equipe e avisa o cliente (UMA resposta), sem memória', async () => {
+    const m = montar([texto(''), texto('  ')]);
+    const trilha = await m.servico.responder(msg);
+    expect(m.chamados).toHaveLength(1);
+    expect(m.chamados[0]).toMatchObject({ tipo: 'outro', telefone: msg.de });
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toContain('Já chamei alguém da equipe');
+    expect(m.guardados).toHaveLength(0);
+    expect(trilha.falha).toBe('vazia');
+  });
+
+  it('a IA falhou (limite, fora do ar) → o caminho de falha direto, sem segunda tentativa', async () => {
+    const m = montar([new FalhaDaIa('indisponivel', 'lojista')]);
+    const trilha = await m.servico.responder(msg);
+    expect(m.perguntas).toHaveLength(1);
+    expect(m.respondidos).toHaveLength(1);
+    expect(trilha.falha).toBe('falha_da_ia');
+  });
+
+  it('áudio: a transcrição é a pergunta, o tom escolhe a voz, a resposta vai em áudio com o texto que acompanha', async () => {
+    const m = montar([usar('buscar_no_cardapio', { busca: 'x-bacon' }), texto('Temos sim, o X-Bacon sai vinte e seis reais.\nOPCOES: Quero | Não')], {
+      ouvido: { transcricao: 'tem x-bacon?', inaudivel: false, tom: 'animado' },
+    });
+    const trilha = await m.servico.responder({ ...msg, tipo: 'audio', texto: '', midiaId: 'm1' });
+    expect(m.perguntas[0].messages[0].content[0].text).toBe('tem x-bacon?');
+    expect(m.perguntas[0].system[1].text).toContain('falou por ÁUDIO');
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0]).toMatchObject({ texto: 'Escolha uma opção 👇', audio: { base64: 'BASE64', mime: 'audio/ogg' }, opcoes: [{ titulo: 'Quero' }, { titulo: 'Não' }] });
+    expect(trilha).toMatchObject({ audio: true, falou: true });
+  });
+
+  it('áudio sem voz (o Graph não falou) → a resposta vai por escrito', async () => {
+    const m = montar([texto('Temos sim.')], { ouvido: { transcricao: 'tem?', inaudivel: false }, voz: null });
+    await m.servico.responder({ ...msg, tipo: 'audio', texto: '' });
+    expect(m.respondidos[0]).toMatchObject({ texto: 'Temos sim.' });
+    expect(m.respondidos[0].audio).toBeUndefined();
+  });
+
+  it('áudio que não deu para ouvir vira o aviso para a IA (ela pede para repetir do jeito dela)', async () => {
+    const m = montar([texto('Não consegui ouvir seu áudio, pode mandar de novo?')], { ouvido: null });
+    await m.servico.responder({ ...msg, tipo: 'audio', texto: '' });
+    expect(m.perguntas[0].messages[0].content[0].text).toBe('[o cliente mandou um áudio que não deu para entender]');
+  });
+
+  it('áudio de mais de 3 minutos (ou sem duração legível) não vai ao Graph: vira o aviso', async () => {
+    const m = montar([texto('Pode resumir por escrito?')], { ouvido: { transcricao: 'não deveria chegar aqui', inaudivel: false }, audio: oggDeSegundos(200) });
+    const ouvir = jest.spyOn(m.ferramentas, 'ouvir');
+    await m.servico.responder({ ...msg, tipo: 'audio', texto: '' });
+    expect(ouvir).not.toHaveBeenCalled();
+    expect(m.perguntas[0].messages[0].content[0].text).toBe('[o cliente mandou um áudio que não deu para entender]');
+  });
+
+  it('a memória volta ao modelo antes da pergunta, com as consultas de cada vez', async () => {
+    const m = montar([texto('Claro!')], { memoria: [{ pergunta: 'tem coca?', resposta: 'Tem!', consultas: ['buscar_no_cardapio'], hora: '20:01' }] });
+    await m.servico.responder({ ...msg, texto: 'quero' });
+    const ms = m.perguntas[0].messages;
+    expect(ms[0].content[0].text).toBe('[mensagem das 20:01 · consultas feitas naquela hora: buscar_no_cardapio]\ntem coca?');
+    expect(ms[1].content[0].text).toBe('Tem!');
+    expect(ms[2].content[0].text).toBe('quero');
+  });
+});
+
+describe('a entrega ao robô com o motor registrado', () => {
+  afterEach(() => definirMotorDoAtendente(null));
+
+  it('empresa ligada: o motor atende e nada vai ao n8n', async () => {
+    const atendidas: any[] = [];
+    definirMotorDoAtendente({ aceita: () => true, atender: (m) => atendidas.push(m) });
+    const buscar = jest.fn();
+    process.env.N8N_ROBO_WEBHOOK_URL = 'https://n8n.exemplo/webhook/x';
+    expect(await entregarAoRobo(msg, buscar as any)).toBe(true);
+    expect(atendidas).toEqual([msg]);
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  it('empresa não ligada (ou o motor falhou ao decidir): segue para o n8n como antes', async () => {
+    const buscar = jest.fn(async () => ({ ok: true }) as any);
+    process.env.N8N_ROBO_WEBHOOK_URL = 'https://n8n.exemplo/webhook/x';
+    definirMotorDoAtendente({ aceita: () => false, atender: () => undefined });
+    expect(await entregarAoRobo(msg, buscar as any)).toBe(true);
+    definirMotorDoAtendente({
+      aceita: () => {
+        throw new Error('quebrou');
+      },
+      atender: () => undefined,
+    });
+    expect(await entregarAoRobo(msg, buscar as any)).toBe(true);
+    expect(buscar).toHaveBeenCalledTimes(2);
+    delete process.env.N8N_ROBO_WEBHOOK_URL;
+  });
+});

@@ -89,7 +89,7 @@ export const ACOES_DO_CANAL: Record<string, readonly string[]> = {
   ifood: ['confirm', 'ready', 'dispatch', 'cancel'],
   '99food': ['confirm', 'ready', 'delivered', 'cancel'],
   anotaai: ['ready', 'finalizar', 'cancel'],
-  cardapio_web: ['confirm', 'ready', 'delivered', 'finalize', 'cancel'],
+  cardapio_web: ['confirm', 'ready', 'dispatch', 'delivered', 'finalize', 'cancel'],
   open_delivery: ['dispatch', 'cancel'],
   delivery_direto: ['dispatch', 'cancel'],
 };
