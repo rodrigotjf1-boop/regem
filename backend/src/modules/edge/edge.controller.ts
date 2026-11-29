@@ -185,9 +185,10 @@ export class EdgeController {
   // Comandos remotos (Fase 4): o daemon do edge busca os pendentes e confirma.
   @Get('edge/comandos')
   @UseGuards(SyncTokenGuard)
-  comandos(@SyncCtx() ctx: SyncCtxData, @Query('esperando') esperando?: string) {
+  comandos(@SyncCtx() ctx: SyncCtxData, @Query('esperando') esperando?: string, @Query('depois') depois?: string) {
     // `?esperando=id,id`: as impressoras que ainda não desceram para o servidor (IMP-R1-06) — os comandos delas ficam de fora.
-    return this.service.comandosPendentes(ctx.tenantId, ctx.equipamentoId, String(esperando ?? '').split(',').filter(Boolean));
+    // `?depois=id` (IMP-R2-13): a página seguinte, quando a anterior inteira ficou esperando lá.
+    return this.service.comandosPendentes(ctx.tenantId, ctx.equipamentoId, String(esperando ?? '').split(',').filter(Boolean), depois);
   }
 
   @Post('edge/comandos/:id/ack')

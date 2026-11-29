@@ -1073,7 +1073,14 @@ namespace Regem.Estacao
                 List<string> ids = Marcados();
                 if (ids.Count > 0 && Confirmar(ids.Count)) dona.Retidos("descartar", ids);
             });
-            Configurar(descartarTodos, "Descartar todos", delegate { if (listaRetidos.Count > 0 && Confirmar(listaRetidos.Count)) dona.Retidos("descartar", null); });
+            // "Descartar todos" = os cupons DA LISTA que a pessoa viu (IMP-R2-04): sem os ids, o servidor descartava tambem os que
+            // nao couberam na lista (101 na fila, "100" na pergunta) e os que entraram depois da leitura.
+            Configurar(descartarTodos, "Descartar todos", delegate
+            {
+                List<string> ids = new List<string>();
+                foreach (Dictionary<string, object> r in listaRetidos) ids.Add(E.Txt(r, "id"));
+                if (ids.Count > 0 && Confirmar(ids.Count)) dona.Retidos("descartar", ids);
+            });
             br.Controls.AddRange(new Control[] { todos, marcados, descartar, descartarTodos });
             gr.Controls.Add(aviso); gr.Controls.Add(retidos); gr.Controls.Add(br);
             grupoRetidos.Controls.Add(gr);

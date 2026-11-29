@@ -66,6 +66,7 @@ import { MOTIVO_PERDA_CANCELAMENTO } from '../desperdicio/motivos';
 import { lerItensDaPerda, type ItemDaPerda } from './itens-da-perda';
 export type { ItemDaPerda } from './itens-da-perda';
 import {
+  adicionaisDoCanalPorItem,
   agruparEscolhas,
   escolhasDoCanalQueFaltam,
   REGRA_COM_REPETICAO,
@@ -1588,27 +1589,8 @@ export class VendasService {
     };
   }
 
-  // Pedido de CANAL que chegou ao servidor da loja JÁ ACEITO (a nuvem aceitou — o servidor
-  // estava fora do ar, ou alguém aceitou no painel da nuvem): nem a via nem a produção saíram
-  // (a nuvem não alcança a térmica e não grava trabalho de impressão para a loja). Aqui, no
-  // servidor, saem as duas. A idempotência é de quem chama (ERR-251).
-  async materializarPedidoExternoLocal(
-    tenantId: string,
-    comandaId: string,
-    qrData?: string | null,
-    documento?: DocumentoImpressao,
-  ): Promise<{ enfileirados: number; aviso: string | null }> {
-    const cupom = await this.materializarCupomCaixa(tenantId, comandaId, qrData, documento);
-    let producao = 0;
-    try {
-      producao = await this.producao.materializarProducaoLocal(tenantId, comandaId);
-    } catch (e: any) {
-      // Não derruba a via, mas não passa em silêncio.
-      this.logger.warn(`pedido de canal: a produção da comanda ${comandaId} não saiu (${e?.message ?? e})`);
-    }
-    return { enfileirados: (cupom.enfileirados || 0) + producao, aviso: cupom.aviso };
-  }
-
+  // (O pedido de CANAL que chega JÁ ACEITO ao servidor da loja tem as duas vias feitas em `DeliveryService.imprimirPedidoAceitoFora`,
+  // cada documento conferido na fila — IMP-R2-02.)
   // P/ pedido EXTERNO no edge: imprime SÓ a via do caixa (cupom) da comanda — a
   // produção já saiu no aceitar (emitirNovos). Com `qrData`, a via leva o QR de
   // despacho (o entregador escaneia direto da comanda). Best-effort; silencioso se
@@ -1631,45 +1613,13 @@ export class VendasService {
       .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
     if (!c || c.status !== 'fechada') return { enfileirados: 0, aviso: 'comanda não fechada' };
 
-    const itens = await this.db
-      .select()
-      .from(comandaItem)
-      .where(eq(comandaItem.comandaId, comandaId));
     // O pedido de CANAL da venda (null no balcão e no totem): o texto dos adicionais que ele mandou completa o que não virou
-    // escolha gravada — o adicional sem vínculo de código PDV (IMP-R1-13 da auditoria da Impressão, 28/11/2026: a via do caixa
-    // perdia o "Queijo extra" que a comanda do entregador mostrava). Casa o item da venda com o do pedido pela descrição.
+    // escolha gravada — o adicional sem vínculo de código PDV (IMP-R1-13). A mesma montagem da reimpressão (`itensDaViaCliente`).
     const pedCanal = await this.pedidoDeCanalDaComanda(tenantId, comandaId);
-    const doCanal: { descricao: string; complementos: string | null; usado: boolean }[] = (Array.isArray(pedCanal?.itens) ? pedCanal.itens : []).map(
-      (x: any) => ({ descricao: String(x?.descricao ?? '').trim().toLowerCase(), complementos: typeof x?.complementos === 'string' ? x.complementos : null, usado: false }),
-    );
-    const viaClienteItens: any[] = [];
-    for (const it of itens) {
-      const comps = await this.db
-        .select({ tipo: comandaItemComplemento.tipo, nome: comandaItemComplemento.nome })
-        .from(comandaItemComplemento)
-        .where(eq(comandaItemComplemento.comandaItemId, it.id));
-      // Pedido do nosso cardápio já traz as escolhas na descrição do item: não repete.
-      let compTexto = textoDasEscolhas(comps, it.descricao);
-      let escolhas: { tipo: string | null; nome: string }[] = comps;
-      const doPedido = doCanal.find((x) => !x.usado && x.descricao === String(it.descricao ?? '').trim().toLowerCase());
-      if (doPedido) {
-        doPedido.usado = true;
-        const faltam = escolhasDoCanalQueFaltam(doPedido.complementos, comps);
-        if (faltam) {
-          compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
-          if (comps.length) escolhas = [...comps, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
-        }
-      }
-      viaClienteItens.push({
-        quantidade: Number(it.quantidade),
-        descricao: it.descricao,
-        precoUnitario: Number(it.precoUnitario),
-        complementosTexto: compTexto,
-        observacao: it.observacao,
-        escolhas, // a via tira da descrição e destaca numa linha própria
-        novo: !!alterado?.novos?.has(it.id),
-      });
-    }
+    const viaClienteItens = (await this.itensDaViaCliente(tenantId, comandaId, pedCanal)).map(({ itemId, ...it }) => ({
+      ...it,
+      novo: !!alterado?.novos?.has(itemId),
+    }));
 
     return this.imprimirViaCliente(
       tenantId,
@@ -1683,6 +1633,49 @@ export class VendasService {
       { documento: alterado?.alvo ? undefined : documento, cabecalho: alterado?.cabecalho },
       pedCanal,
     );
+  }
+
+  /**
+   * Os itens da via do CLIENTE (o caixa) montados da venda — uma montagem só para a 1ª via e a reimpressão (IMP-R1-13 da
+   * auditoria da Impressão, rodada 2, 29/11/2026: a reimpressão não juntava o adicional do canal sem vínculo, e a 2ª via saía
+   * sem o "Queijo extra" da 1ª). Os itens vêm na ordem em que foram gravados — sem ordem, a edição da observação de um item
+   * invertia a leitura e dois itens de mesmo nome trocavam de adicional (IMP-R2-05); o do canal casa pela descrição e pela
+   * quantidade (`adicionaisDoCanalPorItem`).
+   */
+  private async itensDaViaCliente(tenantId: string, comandaId: string, pedCanal: any | null) {
+    const itens = await this.db
+      .select()
+      .from(comandaItem)
+      .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId)))
+      .orderBy(comandaItem.createdAt, comandaItem.id);
+    const escolhasGravadas = itens.length
+      ? await this.db
+          .select({ itemId: comandaItemComplemento.comandaItemId, tipo: comandaItemComplemento.tipo, nome: comandaItemComplemento.nome })
+          .from(comandaItemComplemento)
+          .where(inArray(comandaItemComplemento.comandaItemId, itens.map((it) => it.id)))
+          .orderBy(comandaItemComplemento.id)
+      : [];
+    const doCanal = adicionaisDoCanalPorItem(itens, pedCanal?.itens);
+    return itens.map((it, i) => {
+      const comps = escolhasGravadas.filter((e) => e.itemId === it.id).map(({ tipo, nome }) => ({ tipo, nome }));
+      // Pedido do nosso cardápio já traz as escolhas na descrição do item: não repete.
+      let compTexto = textoDasEscolhas(comps, it.descricao);
+      let escolhas: { tipo: string | null; nome: string }[] = comps;
+      const faltam = escolhasDoCanalQueFaltam(doCanal[i], comps);
+      if (faltam) {
+        compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
+        if (comps.length) escolhas = [...comps, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+      }
+      return {
+        itemId: it.id,
+        quantidade: Number(it.quantidade),
+        descricao: it.descricao,
+        precoUnitario: Number(it.precoUnitario),
+        complementosTexto: compTexto,
+        observacao: it.observacao,
+        escolhas, // a via tira da descrição e destaca numa linha própria
+      };
+    });
   }
 
   // O pedido de CANAL de uma venda (delivery, retirada, telefone, marketplaces), ou null. O do totem fica de fora: é venda
@@ -2774,23 +2767,10 @@ export class VendasService {
       .from(comanda)
       .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
     if (!c) throw new NotFoundException('Comanda não encontrada');
-    const itens = await this.db
-      .select()
-      .from(comandaItem)
-      .where(
-        and(
-          eq(comandaItem.tenantId, tenantId),
-          eq(comandaItem.comandaId, comandaId),
-        ),
-      );
-    // As escolhas de todos os itens numa consulta: a reimpressão saía sem os adicionais e sem a
-    // observação (`complementosTexto: null`), diferente da 1ª via.
-    const escolhas = itens.length
-      ? await this.db
-          .select({ itemId: comandaItemComplemento.comandaItemId, tipo: comandaItemComplemento.tipo, nome: comandaItemComplemento.nome })
-          .from(comandaItemComplemento)
-          .where(inArray(comandaItemComplemento.comandaItemId, itens.map((it) => it.id)))
-      : [];
+    // A 2ª via é o mesmo documento da 1ª (ERR-247): pedido de canal reimprime a via do delivery — e com a MESMA montagem dos
+    // itens, inclusive o adicional do canal sem vínculo (IMP-R1-13).
+    const pedCanal = await this.pedidoDeCanalDaComanda(tenantId, comandaId);
+    const itensDaVia = (await this.itensDaViaCliente(tenantId, comandaId, pedCanal)).map(({ itemId: _id, ...it }) => it);
     const res = await this.imprimirViaCliente(
       tenantId,
       comandaId,
@@ -2800,17 +2780,7 @@ export class VendasService {
         senha: c.senha,
         senhaPrefixo: c.senhaPrefixo ?? null,
         mesa: c.mesa,
-        itens: itens.map((it) => {
-          const doItem = escolhas.filter((e) => e.itemId === it.id);
-          return {
-            quantidade: Number(it.quantidade),
-            descricao: it.descricao,
-            precoUnitario: Number(it.precoUnitario),
-            complementosTexto: textoDasEscolhas(doItem, it.descricao),
-            observacao: it.observacao,
-            escolhas: doItem, // a via tira da descrição e destaca numa linha própria
-          };
-        }),
+        itens: itensDaVia,
         total: Number(c.total),
         forma: c.forma,
       },
@@ -2818,8 +2788,7 @@ export class VendasService {
       alvoPreferido,
       qrData,
       { reimpressao: true },
-      // A 2ª via é o mesmo documento da 1ª (ERR-247): pedido de canal reimprime a via do delivery.
-      await this.pedidoDeCanalDaComanda(tenantId, comandaId),
+      pedCanal,
     );
     return { ok: (res?.enfileirados ?? 0) > 0, ...res };
   }

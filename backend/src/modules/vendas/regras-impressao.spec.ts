@@ -169,6 +169,85 @@ descrever('onde cada documento sai (regras por documento)', () => {
     }
   });
 
+  // IMP-R2-05 (rodada 2, 29/11/2026): dois itens de MESMO nome (1x com Queijo A, 2x com Molho B). A edição da observação do
+  // primeiro invertia a leitura sem ordem, e a via do caixa remontada dava o "Queijo A" ao 2x e o "Molho B" ao 1x.
+  it('IMP-R2-05: dois itens de mesmo nome não trocam de adicional quando a observação de um muda', async () => {
+    const l = await loja();
+    await q(`delete from comanda_item where comanda_id = $1`, [l.comanda]);
+    await q(`insert into comanda_item (tenant_id, comanda_id, descricao, quantidade, preco_unitario, observacao) values ($1, $2, 'Sanduiche', 1, 10, 'Embalar A')`, [l.t, l.comanda]);
+    await q(`insert into comanda_item (tenant_id, comanda_id, descricao, quantidade, preco_unitario, observacao) values ($1, $2, 'Sanduiche', 2, 10, 'Embalar B')`, [l.t, l.comanda]);
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, itens, total, status, comanda_id)
+       values ($1, $2, 'ifood', $3, 'retirada', $4::jsonb, 30, 'confirmado', $5)`,
+      [
+        l.t,
+        l.u,
+        `ext-${randomUUID()}`,
+        JSON.stringify([
+          { descricao: 'Sanduiche', quantidade: 1, precoUnitario: 10, complementos: 'Queijo A', observacao: 'Embalar A' },
+          { descricao: 'Sanduiche', quantidade: 2, precoUnitario: 10, complementos: 'Molho B', observacao: 'Embalar B' },
+        ]),
+        l.comanda,
+      ],
+    );
+    try {
+      // O operador muda só a observação do primeiro item: a linha nova vai para o fim da tabela.
+      await q(`update comanda_item set observacao = 'Embalar A separado' where comanda_id = $1 and quantidade = 1`, [l.comanda]);
+      await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+      const [{ conteudo }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em limit 1`, [l.comanda]);
+      const t = String(conteudo).toUpperCase();
+      const pos = (s: string) => t.indexOf(s);
+      expect(pos('QUEIJO A')).toBeGreaterThan(-1);
+      expect(pos('MOLHO B')).toBeGreaterThan(-1);
+      // Cada adicional fica no bloco do SEU item: Queijo A junto do "Embalar A", Molho B junto do "Embalar B".
+      const blocoDoA = [pos('QUEIJO A'), pos('EMBALAR A')];
+      const blocoDoB = [pos('MOLHO B'), pos('EMBALAR B')];
+      expect(Math.max(...blocoDoA) < Math.min(...blocoDoB) || Math.max(...blocoDoB) < Math.min(...blocoDoA)).toBe(true);
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [l.t]);
+    }
+  });
+
+  // IMP-R1-13 (parcial na rodada 2): a REIMPRESSÃO da via do caixa montava os itens sem o adicional do canal sem vínculo — a
+  // 2ª via saía sem o "Queijo extra" da 1ª.
+  it('IMP-R1-13: a reimpressão da via do caixa traz o mesmo adicional do canal sem vínculo da 1ª via', async () => {
+    const l = await loja();
+    await q(`update comanda_item set descricao = 'Hamburguer' where comanda_id = $1`, [l.comanda]);
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, itens, total, status, comanda_id)
+       values ($1, $2, 'ifood', $3, 'retirada', $4::jsonb, 30, 'confirmado', $5)`,
+      [l.t, l.u, `ext-${randomUUID()}`, JSON.stringify([{ descricao: 'Hamburguer', quantidade: 1, precoUnitario: 30, complementos: 'Queijo extra' }]), l.comanda],
+    );
+    try {
+      await vendas.reimprimirViasExterno(l.t, randomUUID(), l.comanda, null, null, l.pdvDelivery);
+      const [{ conteudo }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em desc limit 1`, [l.comanda]);
+      expect(String(conteudo).toUpperCase()).toContain('QUEIJO EXTRA');
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [l.t]);
+    }
+  });
+
+  // IMP-R2-06 (rodada 2): a via de produção REFEITA no servidor da loja a partir da venda (o pedido aceito fora, a alteração)
+  // perdia o adicional do canal sem vínculo e a ENCOMENDA saía como RETIRADA — a via do aceite levava os dois.
+  it('IMP-R2-06: a via de produção refeita da venda leva o adicional do canal e o tipo ENCOMENDA', async () => {
+    const l = await loja();
+    await q(`update comanda_item set descricao = 'Sanduiche teste', observacao = 'bem passado' where comanda_id = $1`, [l.comanda]);
+    await q(`insert into producao_pedido (tenant_id, unidade_id, comanda_id, origem, plataforma) values ($1, $2, $3, 'balcao', 'iFood')`, [l.t, l.u, l.comanda]);
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, retirada_tipo, itens, total, status, comanda_id)
+       values ($1, $2, 'ifood', $3, 'retirada', 'encomenda', $4::jsonb, 30, 'confirmado', $5)`,
+      [l.t, l.u, `ext-${randomUUID()}`, JSON.stringify([{ descricao: 'Sanduiche teste', quantidade: 1, precoUnitario: 30, complementos: 'Queijo extra' }]), l.comanda],
+    );
+    try {
+      const c: any = await (producao as any).contextoDaComanda(l.t, l.comanda);
+      expect(c.ctx.tipoPedido).toBe('ENCOMENDA');
+      expect(String(c.daProducao[0].complementosTexto ?? '')).toContain('Queijo extra');
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [l.t]);
+      await q(`delete from producao_pedido where tenant_id = $1`, [l.t]);
+    }
+  });
+
   it('a reimpressão não usa a regra: sai num lugar só (ERR-247)', async () => {
     const l = await loja();
     await regras(l, { delivery: { impressoras: [{ id: l.imp.usbDelivery, vias: 1 }, { id: l.imp.servidor, vias: 1 }] } });

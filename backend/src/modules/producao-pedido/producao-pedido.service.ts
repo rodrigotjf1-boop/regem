@@ -13,8 +13,16 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
-import { linhasDasEscolhas, separarEscolhas, textoDasEscolhas, type Escolha } from '../../common/adicionais';
-import { linhaDoPedido, pedidoNoCanal, perfilDeProducao, tipoNaProducao } from '../../common/via-do-pedido';
+import {
+  adicionaisDoCanalPorItem,
+  escolhasDoCanalQueFaltam,
+  linhasDasEscolhas,
+  SEPARADOR_ESCOLHAS,
+  separarEscolhas,
+  textoDasEscolhas,
+  type Escolha,
+} from '../../common/adicionais';
+import { ehDoTotem, linhaDoPedido, pedidoNoCanal, perfilDeProducao, tipoDoPedido, tipoNaProducao } from '../../common/via-do-pedido';
 import { inicioDoPreparo, preparoDoTipo } from '../../common/pedido-agendado';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
@@ -40,6 +48,7 @@ import {
   produto,
   produtoComboItem,
   deliveryConfig,
+  pedidoExterno,
 } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AUMENTO_MAXIMO, perfilEfetivo, subirNivelDaFonte } from '../delivery/cupom-perfis';
@@ -954,13 +963,24 @@ export class ProducaoPedidoService {
 
     // Reconstrói os ItemProducao a partir da comanda (produto + complementos que desceram). O resto da venda (sem
     // produto, ou que não vai para a produção) só aparece na via completa.
+    // IMP-R2-06 (auditoria da Impressão, rodada 2, 29/11/2026): a via refeita aqui perdia o adicional do CANAL sem vínculo (o
+    // "Queijo extra" que a via do aceite levou) e o tipo ENCOMENDA virava RETIRADA. O pedido de canal da venda dá os dois — a
+    // mesma regra da via do caixa (`adicionaisDoCanalPorItem`) e do aceite (`tipoDoPedido`). Os itens na ordem gravada.
     const cis = await this.db
       .select()
       .from(comandaItem)
-      .where(eq(comandaItem.comandaId, comandaId));
+      .where(and(eq(comandaItem.comandaId, comandaId), eq(comandaItem.tenantId, tenantId)))
+      .orderBy(comandaItem.createdAt, comandaItem.id);
+    const [pedCanal] = await this.db
+      .select({ canal: pedidoExterno.canal, tipo: pedidoExterno.tipo, retiradaTipo: pedidoExterno.retiradaTipo, itens: pedidoExterno.itens })
+      .from(pedidoExterno)
+      .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.comandaId, comandaId)))
+      .orderBy(desc(pedidoExterno.criadoEm), desc(pedidoExterno.id))
+      .limit(1);
+    const doCanalPorItem = pedCanal && !ehDoTotem(pedCanal.canal) ? adicionaisDoCanalPorItem(cis, pedCanal.itens) : [];
     const daProducao: ItemProducao[] = [];
     const resto: ItemForaDaProducao[] = [];
-    for (const ci of cis) {
+    for (const [i, ci] of cis.entries()) {
       const [p] = ci.produtoId
         ? await this.db
             .select()
@@ -980,7 +1000,13 @@ export class ProducaoPedidoService {
         })
         .from(comandaItemComplemento)
         .where(eq(comandaItemComplemento.comandaItemId, ci.id));
-      const compTexto = textoDasEscolhas(comps, ci.descricao);
+      let compTexto = textoDasEscolhas(comps, ci.descricao);
+      let escolhas: { tipo: string | null; nome: string }[] = comps.map((s) => ({ tipo: s.tipo, nome: s.nome }));
+      const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps);
+      if (faltam) {
+        compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
+        if (comps.length) escolhas = [...escolhas, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+      }
       daProducao.push({
         produto: p ?? produtoDoCanalSemCadastro(ci.descricao),
         descricao: ci.descricao,
@@ -989,7 +1015,7 @@ export class ProducaoPedidoService {
         observacao: ci.observacao,
         comandaItemId: ci.id,
         opcaoIds: comps.map((s) => s.opcaoId).filter(Boolean) as string[],
-        escolhas: comps.map((s) => ({ tipo: s.tipo, nome: s.nome })),
+        escolhas,
       });
     }
     // O nome do cliente vem da venda (o canal e o totem gravam; a venda do PDV não tem).
@@ -1013,6 +1039,8 @@ export class ProducaoPedidoService {
       cliente: venda?.cliente ?? null,
       // Pedido de canal: o número do painel ("PEDIDO #10") — aqui a venda já está ligada ao pedido.
       pedidoNumero: await numeroDoPedidoDaVenda(this.db, tenantId, comandaId),
+      // DELIVERY/RETIRADA/ENCOMENDA, como o aceite manda (IMP-R2-06); sem pedido de canal, a regra de sempre (`tipoNaProducao`).
+      tipoPedido: pedCanal && !ehDoTotem(pedCanal.canal) ? tipoDoPedido(pedCanal) : null,
     };
     return { ped, daProducao, resto, ctx, numero: (ped.numero ?? null) as number | null };
   }
@@ -2001,16 +2029,31 @@ export class ProducaoPedidoService {
   // novo — antes eram 5 rodadas em ~5 min até cair em 'erro'.
   // `parcial` (IMP-R1-07 da auditoria de Impressão, 28/11/2026): a estação/o agente imprimiu parte das vias e o resto falhou —
   // o cupom volta com a marca de reimpressão (o conjunto sai de novo, marcado, como o interrompido), contando a tentativa.
-  async marcarErro(tenantId: string, jobId: string, erro?: string, definitivo = false, estacaoId?: string | null, parcial = false) {
+  async marcarErro(
+    tenantId: string,
+    jobId: string,
+    erro?: string,
+    definitivo = false,
+    estacaoId?: string | null,
+    parcial = false,
+    maquina?: string | null,
+  ) {
     const motivo = (erro ?? 'falha').slice(0, 400);
     // A estação só dá erro em impressão das impressoras dela.
     const dono = estacaoId ? sql` and ${daEstacao(estacaoId, tenantId)}` : sql``;
+    // IMP-R1-04 (auditoria da Impressão, rodada 2, 29/11/2026): o erro ATRASADO de quem já perdeu a reserva reabria o trabalho
+    // — o "impresso" que outra máquina confirmou voltava a "pendente" e saía de novo; e a reserva VIGENTE de outra máquina era
+    // solta no meio da impressão. Agora o erro só vale para o trabalho ainda vivo (nunca o impresso ou o descartado) e, quando
+    // se sabe quem manda (a estação, ou o agente que diz a máquina), não mexe na reserva vigente de OUTRO.
+    const quem = estacaoId ? `estacao:${estacaoId}` : maquina?.trim() || null;
+    const daTentativa = sql` and status not in ('impresso', 'descartado')
+       and not (status = 'enviando' and claim_ate > now() and ${quem}::text is not null and claim_por is distinct from ${quem}::text)`;
     let r: any;
     if (definitivo) {
       r = await this.db.execute(sql`
         update impressao_job set tentativas = tentativas + 1, erro = ${motivo}, status = 'erro',
                claim_por = null, claim_ate = null
-         where id = ${jobId} and tenant_id = ${tenantId}${dono}
+         where id = ${jobId} and tenant_id = ${tenantId}${dono}${daTentativa}
         returning equipamento_id`);
     } else {
       // Auto-retry (P2): re-enfileira 'pendente' com backoff crescente (reusa claim_ate como "não
@@ -2026,10 +2069,17 @@ export class ProducaoPedidoService {
             when not ${parcial}::boolean or conteudo like '@ETIQUETA%' or conteudo like '@CB *** REIMPRESS%' then conteudo
             else ${MARCA_REIMPRESSAO}::text || E'\\n' || '@C cupom interrompido (parou no meio das vias)' || E'\\n' || conteudo
           end
-        where id = ${jobId} and tenant_id = ${tenantId}${dono}
+        where id = ${jobId} and tenant_id = ${tenantId}${dono}${daTentativa}
         returning equipamento_id`);
     }
     const linha = (r.rows ?? r)[0];
+    if (!linha) {
+      // O trabalho existe (desta estação), mas já terminou ou está com outra máquina: o erro atrasado é ignorado — o
+      // resultado que vale é o de quem tem a vez. Não existe: a estação recebe o 404 de sempre.
+      const ainda: any = await this.db.execute(sql`
+        select 1 from impressao_job where id = ${jobId} and tenant_id = ${tenantId}${dono}`);
+      if ((ainda.rows ?? ainda).length) return { ok: true, ignorado: true };
+    }
     if (estacaoId && !linha) throw new NotFoundException('Impressão não encontrada nas impressoras desta estação.');
     await this.registrarEstadoImpressora(linha?.equipamento_id ?? null, false, motivo);
     return { ok: true };
@@ -2147,9 +2197,13 @@ export class ProducaoPedidoService {
   async decidirRetidos(tenantId: string, estacaoId: string, dto: any) {
     const acao = dto?.acao;
     if (acao !== 'imprimir' && acao !== 'descartar') throw new BadRequestException('Ação inválida: imprimir ou descartar.');
-    const ids = Array.isArray(dto?.ids)
+    let ids = Array.isArray(dto?.ids)
       ? dto.ids.filter((x: unknown) => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200)
       : null;
+    // DESCARTAR sem ids = os cupons que a lista da estação mostra (os 100 mais antigos — `retidosDaEstacao`), nunca a fila
+    // inteira: a pergunta dizia "descartar 100" e o servidor descartava 101 (IMP-R2-04 da auditoria da Impressão, rodada 2).
+    // A estação nova manda os ids da lista; esta regra vale para a que ainda não foi atualizada.
+    if (!ids && acao === 'descartar') ids = (await this.retidosDaEstacao(tenantId, estacaoId)).map((x: any) => String(x.id));
     if (ids && !ids.length) return { feitos: 0 };
     const soEstes = ids ? sql`and j.id in (${sql.join(ids.map((x: string) => sql`${x}::uuid`), sql`, `)})` : sql``;
     const efeito =
@@ -2360,10 +2414,15 @@ export class ProducaoPedidoService {
         delete from impressao_job j
         where (j.status = 'impresso' and j.impresso_em < now() - interval '3 days')
            or (j.status in ('erro', 'descartado') and j.criado_em < now() - interval '14 days')
-           or (j.status in ('pendente', 'enviando') and j.criado_em < now() - interval '2 days'
-               and (j.liberado_em is not null
-                    or j.criado_em < now() - interval '30 days'
-                    or not exists (select 1 from equipamento e where e.id = j.equipamento_id and e.estacao_id is not null)))`);
+           -- IMP-R2-03 (rodada 2, 29/11/2026): o cupom antigo LIBERADO agora (imprimir na estação) tem o prazo contado da
+           -- liberação, não da criação — antes ele saía da fila no corte do dia enquanto a estação o imprimia, e a
+           -- confirmação não achava mais o trabalho. E a reserva VIGENTE (alguém imprimindo agora) nunca é apagada.
+           or (j.status in ('pendente', 'enviando')
+               and not (j.status = 'enviando' and j.claim_ate > now())
+               and (j.liberado_em < now() - interval '2 days'
+                    or (j.liberado_em is null and j.criado_em < now() - interval '2 days'
+                        and (j.criado_em < now() - interval '30 days'
+                             or not exists (select 1 from equipamento e where e.id = j.equipamento_id and e.estacao_id is not null)))))`);
       const n = Number(r.rowCount ?? r.rows?.length ?? 0);
       if (n) logImpressao.log(`expurgo: ${n} jobs antigos removidos da fila`);
     } catch (e: any) {

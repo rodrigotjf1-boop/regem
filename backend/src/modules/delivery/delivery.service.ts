@@ -1727,10 +1727,25 @@ export class DeliveryService {
       await this.marcarImpressoNoServidor(ped.id);
       return { enfileirados: producao, aviso: null };
     }
-    const qrData = await this.qrDespacho(tenantId, ped);
-    const res = await this.vendas.materializarPedidoExternoLocal(tenantId, ped.comandaId, qrData, this.documentoDoPedido(ped));
-    if (res.enfileirados > 0) await this.marcarImpressoNoServidor(ped.id);
-    return res;
+    // IMP-R2-02 (auditoria da Impressão, rodada 2, 29/11/2026): a via do caixa entrava, a da produção falhava (o erro era só
+    // registrado) e o pedido era marcado como impresso — a cozinha nunca recebia. Agora cada documento é conferido na fila: o
+    // que JÁ está lá não sai de novo (a via do caixa confirmada não repete) e o que falta é feito; a falha da produção sobe
+    // (quem chama tenta de novo depois, só o que falta) e o pedido só é marcado com os dois tratados.
+    const naFila: any = await this.db.execute(sql`
+      select bool_or(via = 'cliente') as cliente, bool_or(via = 'producao') as producao
+        from impressao_job where tenant_id = ${tenantId} and comanda_id = ${ped.comandaId}`);
+    const ja = (naFila.rows ?? naFila)[0] ?? {};
+    let enfileirados = 0;
+    let aviso: string | null = null;
+    if (!ja.cliente) {
+      const qrData = await this.qrDespacho(tenantId, ped);
+      const cupom = await this.vendas.materializarCupomCaixa(tenantId, ped.comandaId, qrData, this.documentoDoPedido(ped));
+      enfileirados += cupom.enfileirados || 0;
+      aviso = cupom.aviso;
+    }
+    if (!ja.producao) enfileirados += await this.producao.materializarProducaoLocal(tenantId, ped.comandaId);
+    if (enfileirados > 0 || ja.cliente || ja.producao) await this.marcarImpressoNoServidor(ped.id);
+    return { enfileirados, aviso };
   }
 
   // O documento da via de um pedido de canal (mig 327): a retirada no balcão tem a sua (pedido do
@@ -3864,23 +3879,18 @@ export class DeliveryService {
       const jaImprimiu = new Set(antes.filter((x) => x.via === 'producao').map((x) => x.equipamento));
       const destaque = linhasDoAlteradoNaCozinha(m, hora);
       const vias = await this.producao.viasDaAlteracao(tenantId, comandaId, { alterado: destaque, novos });
+      // As vias da cozinha entram JUNTAS, numa gravação só (IMP-R1-31 da auditoria da Impressão, rodada 2): antes uma falha
+      // na segunda deixava a primeira gravada — metade da cozinha com o pedido alterado e a outra metade com o antigo.
+      const daCozinha: (typeof impressaoJob.$inferInsert)[] = [];
       for (const v of vias) {
         if (!jaImprimiu.has(v.equipamentoId) && !v.temNovo) continue;
-        await this.db.insert(impressaoJob).values({
-          tenantId,
-          unidadeId: ped.unidadeId ?? null,
-          equipamentoId: v.equipamentoId,
-          comandaId,
-          via: 'producao',
-          conteudo: v.conteudo,
-        });
-        saiu.push({ impressora: v.equipamentoId, via: 'producao' });
+        daCozinha.push({ tenantId, unidadeId: ped.unidadeId ?? null, equipamentoId: v.equipamentoId, comandaId, via: 'producao', conteudo: v.conteudo });
       }
       // A impressora que imprimiu o pedido e agora não tem nada dele (tudo o que era dela saiu): recebe o destaque com o
       // que mudou — quem estava fazendo precisa saber que parou.
       for (const equipamentoId of jaImprimiu) {
         if (vias.some((v) => v.equipamentoId === equipamentoId)) continue;
-        await this.db.insert(impressaoJob).values({
+        daCozinha.push({
           tenantId,
           unidadeId: ped.unidadeId ?? null,
           equipamentoId,
@@ -3888,7 +3898,10 @@ export class DeliveryService {
           via: 'producao',
           conteudo: `${destaque}@CBD PEDIDO ${ped.numero ?? ''}\n@C Nada deste pedido para esta impressora agora.`,
         });
-        saiu.push({ impressora: equipamentoId, via: 'producao' });
+      }
+      if (daCozinha.length) {
+        await this.db.insert(impressaoJob).values(daCozinha);
+        for (const j of daCozinha) saiu.push({ impressora: j.equipamentoId as string, via: 'producao' });
       }
     }
     const cabecalho = linhasDoAlteradoNoEntregador(m, hora);

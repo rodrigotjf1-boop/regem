@@ -248,8 +248,10 @@ export class EdgePedidosProcessor {
          and coalesce(pe.confirmado_em, pe.criado_em) < now() - interval '30 seconds'
          and exists (select 1 from comanda c where c.id = pe.comanda_id and c.status = 'fechada')
          -- A via fiscal (DANFE mandada pela nuvem) é outro documento: não conta como "a via já saiu" (IMP-R1-02 — a DANFE
-         -- que entrava primeiro impedia a via do caixa e a produção do pedido aceito fora).
-         and not exists (select 1 from impressao_job j where j.comanda_id = pe.comanda_id and j.via is distinct from 'fiscal')
+         -- que entrava primeiro impedia a via do caixa e a produção do pedido aceito fora). E cada documento conta por si
+         -- (IMP-R2-02): a via do caixa na fila sem a da produção ainda é pedido a tratar — o que falta sai, o que já está não.
+         and (not exists (select 1 from impressao_job j where j.comanda_id = pe.comanda_id and j.via = 'cliente')
+              or not exists (select 1 from impressao_job j where j.comanda_id = pe.comanda_id and j.via = 'producao'))
          and not exists (select 1 from impressao_edge_feito f where f.comanda_id in (pe.id, pe.comanda_id))
          ${adiados.length ? sql`and pe.id not in (${sql.join(adiados.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``}
        order by pe.criado_em asc
@@ -269,6 +271,10 @@ export class EdgePedidosProcessor {
         this.logger.warn(`pedido ${p.id} chegou já aceito, mas a impressão falhou (tenta de novo em 2 min): ${e?.message ?? e}`);
       }
       const idadeMin = (Date.now() - new Date(p.criadoEm).getTime()) / 60000;
+      // Zero vias sem erro dentro da carência (sem impressora AINDA — dá tempo de configurar): é tentativa adiada, como a que
+      // falhou — sai da frente da fila por um tempo. Antes ficava na frente a cada ciclo e 20 assim seguravam o 21º, pronto
+      // para sair (IMP-R1-21, rodada 2 da auditoria da Impressão).
+      if (!erro && enfileirados === 0 && idadeMin <= GRACA_MIN) this.aceitoFalhouAte.set(p.id, Date.now() + ACEITO_NOVA_TENTATIVA_MS);
       if (!erro && enfileirados === 0 && idadeMin > GRACA_MIN) {
         await this.db
           .execute(sql`insert into impressao_edge_feito (comanda_id) values (${p.id}) on conflict do nothing`)
