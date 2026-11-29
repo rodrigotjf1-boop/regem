@@ -13,6 +13,9 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Atendente no Regem — a noite simulada da A2 (29/11; sem migration; ERR-874).** A referência do endereço dita sozinha não
+  apaga mais a rua e o número; a entrega repetida da mesma mensagem não trava a conversa por 90 s. **Só nuvem** (as rotas do
+  robô são `@CloudOnly`; sem `.zip` nem `.exe`).
 - **Auditoria do Financeiro, rodada 3 — TEF, PDV, caixa e sync (29/11; #1500, #1501, #1502, #1503; migration 523, que vale
   nos DOIS lados — aplicada na nuvem em 29/11, a loja recebe no `.zip`; ERR-858 a ERR-863, LIC-717).** A chave da cobrança TEF
   nasce no PDV antes do 1º pedido (repetir não cria outra); o agente guarda o comprovante recusado e não cobra de novo; a
