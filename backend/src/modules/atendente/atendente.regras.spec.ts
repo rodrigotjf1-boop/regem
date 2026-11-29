@@ -2,6 +2,8 @@ import {
   AUDIO_SEM_ENTENDER,
   agoraEmBrasilia,
   atendeNoRegem,
+  canaisDoAtendente,
+  canalDaMensagem,
   avisoParaTentarDeNovo,
   chamadoDaFalha,
   chaveDaMemoria,
@@ -52,6 +54,36 @@ describe('quem o atendente do Regem atende (ATENDENTE_NO_REGEM)', () => {
     expect(atendeNoRegem({ ...msgTexto, provedor: 'instagram' }, env)).toBe(false);
     expect(atendeNoRegem({ ...msgTexto, de: 'abc' }, env)).toBe(false);
     expect(atendeNoRegem({ ...msgTexto, tenantId: 'x' }, env)).toBe(false);
+  });
+});
+
+describe('os canais (ATENDENTE_CANAIS, A6)', () => {
+  const direct = { provedor: 'instagram', tenantId: EMPRESA, instancia: 'ig:178', de: 'ig:9876543210123456', tipo: 'text', texto: 'oi' };
+  const messenger = { ...direct, canal: 'messenger', instancia: 'fb:55', de: 'fb:1234567890' };
+  const chat = { ...direct, instancia: 'chat:abc', de: 'chat:abc', plataforma: 'ifood' };
+  const comentario = { ...direct, instancia: 'cm:1', de: 'cm:1' };
+  const teste = { provedor: 'evolution', tenantId: EMPRESA, instancia: 'teste:t1', de: 'teste:t1', tipo: 'text', texto: 'oi' };
+
+  it('cada mensagem no seu canal (a chave da instância manda)', () => {
+    expect(canalDaMensagem(msgTexto)).toBe('whatsapp');
+    expect(canalDaMensagem(direct)).toBe('direct');
+    expect(canalDaMensagem(messenger)).toBe('messenger');
+    expect(canalDaMensagem(chat)).toBe('chat');
+    expect(canalDaMensagem(comentario)).toBe('comentarios');
+    expect(canalDaMensagem(teste)).toBe('teste');
+    expect(canalDaMensagem({ provedor: 'outro' })).toBeNull();
+  });
+  it('vazia = só o WhatsApp; "todos" = os seis; a lista = só os nomeados', () => {
+    expect([...canaisDoAtendente({})]).toEqual(['whatsapp']);
+    expect(canaisDoAtendente({ ATENDENTE_CANAIS: 'todos' }).size).toBe(6);
+    expect([...canaisDoAtendente({ ATENDENTE_CANAIS: 'whatsapp, teste, sms' })].sort()).toEqual(['teste', 'whatsapp']);
+  });
+  it('o canal ligado com a empresa ligada vai ao motor; sem a empresa, não', () => {
+    const env = { ATENDENTE_NO_REGEM: EMPRESA, ATENDENTE_CANAIS: 'todos' };
+    for (const m of [msgTexto, direct, messenger, chat, comentario, teste]) expect(atendeNoRegem(m, env)).toBe(true);
+    expect(atendeNoRegem(direct, { ATENDENTE_CANAIS: 'todos' })).toBe(false);
+    expect(atendeNoRegem(direct, { ATENDENTE_NO_REGEM: EMPRESA, ATENDENTE_CANAIS: 'whatsapp' })).toBe(false);
+    expect(atendeNoRegem({ ...direct, de: '' }, env)).toBe(false);
   });
 });
 

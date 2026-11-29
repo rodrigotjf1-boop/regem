@@ -9,6 +9,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { perfilLigado } from '../../common/segmentos-do-perfil';
+import { lembrado, memoAtivo } from '../../common/memo-da-resposta';
 import { metaDoFunil } from '../perfil-cliente/interacoes-do-cardapio';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { comNomeDoEntregadorParaOCliente } from '../../common/entregador-para-o-cliente';
@@ -2393,6 +2394,14 @@ export class CardapioService {
   }
 
   async menu(token: string, previaEvento?: string) {
+    // A4 do atendente no Regem: dentro de uma resposta do atendente (`comMemoDaResposta`), o cardápio é montado UMA vez e as
+    // outras consultas da mesma resposta recebem uma cópia. Fora dela (cardápio público, telas, n8n), monta como sempre.
+    if (!previaEvento && memoAtivo()) return lembrado(`menu:${token}`, () => this.montarMenu(token));
+    return this.montarMenu(token, previaEvento);
+  }
+
+  /** A montagem do cardápio (o que o `menu` sempre fez). */
+  private async montarMenu(token: string, previaEvento?: string) {
     const cfg = await this.resolver(token);
     // A pausa do cardápio digital (mig 392), em paralelo com o resto. Sem conseguir ler, o cardápio segue como estaria
     // (o pedido confere de novo em `receberPedido`, e lá a falha recusa).

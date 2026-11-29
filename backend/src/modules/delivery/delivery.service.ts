@@ -145,6 +145,7 @@ import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
 import { OpenDeliveryService } from '../integracoes/open-delivery/open-delivery.service';
 import { CardapioWebService } from '../integracoes/cardapio-web/cardapio-web.service';
+import { acoesDoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
 import { IfoodService } from '../integracoes/ifood/ifood.service';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { AnotaAiService } from '../integracoes/anotaai/anotaai.service';
@@ -388,19 +389,24 @@ export class DeliveryService {
     });
   }
 
-  // Status back para o Cardápio Web (API Aberta) — confirm/ready/delivered/
+  // Status back para o Cardápio Web (API Aberta) — confirm/ready/dispatch/delivered/
   // finalize/cancel. Cada transição do Regem reflete no CW. Best-effort.
-  private async statusBackCw(
-    tenantId: string,
-    row: any,
-    acao: 'confirm' | 'ready' | 'delivered' | 'finalize' | 'cancel',
-  ): Promise<ResumoEnvio | null> {
+  private async statusBackCw(tenantId: string, row: any, acao: AcaoCardapioWeb): Promise<ResumoEnvio | null> {
     if (row?.canal !== 'cardapio_web' || !row?.externalId) return null;
     const cw = this.cardapioWeb;
     return this.enviarAoCanal(tenantId, row, acao, async () => {
       if (!cw) return SEM_CREDENCIAL();
       return cw.statusBack(tenantId, String(row.externalId), acao, row.motivoCancelamento ?? undefined);
     });
+  }
+
+  /**
+   * A mudança de etapa do pedido do Cardápio Web, dita NA ORDEM que o canal aceita (`acoesDoCardapioWeb`, INT-R1-13): o
+   * `dispatch` só sai depois do `ready` responder. No servidor da loja cada envio entra, na mesma ordem, na fila por
+   * pedido que a nuvem atende. Nunca rejeita (V3): `enviarAoCanal` não lança.
+   */
+  private async statusBackCwEmOrdem(tenantId: string, row: any, acoes: AcaoCardapioWeb[]): Promise<void> {
+    for (const acao of acoes) await this.statusBackCw(tenantId, row, acao);
   }
 
   // Status back para o iFood — confirm/ready/dispatch/cancel. Best-effort.
@@ -1899,17 +1905,10 @@ export class DeliveryService {
     if (novo === 'despachado' && !dados?.skipRastreio)
       this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
     if (novo === 'despachado') void this.statusBack(tenantId, row, 'dispatch');
-    // Cardápio Web — mapeamento por tipo, alinhado ao fluxo do CW:
-    //  retirada: pronto→ready (pronto p/ retirar), concluído→finalize
-    //  delivery: pronto→(sem mudança), despachado→ready (saiu p/ entrega/em rota),
-    //            concluído→delivered (entregue)
-    if (row.tipo === 'retirada') {
-      if (novo === 'pronto') void this.statusBackCw(tenantId, row, 'ready');
-      else if (novo === 'concluido') void this.statusBackCw(tenantId, row, 'finalize');
-    } else {
-      if (novo === 'despachado') void this.statusBackCw(tenantId, row, 'ready');
-      else if (novo === 'concluido') void this.statusBackCw(tenantId, row, 'delivered');
-    }
+    // Cardápio Web — as ações da documentação deles, na ordem (`acoesDoCardapioWeb`, INT-R1-13): a retirada pronta é
+    // preparada E liberada (ready + dispatch); a entrega pronta é ready; a que sai é dispatch (released); a concluída é
+    // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá.
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, novo));
     // iFood: pronto → readyToPickup; despachado → dispatch.
     if (novo === 'pronto') void this.statusBackIfood(tenantId, row, 'ready');
     else if (novo === 'despachado') void this.statusBackIfood(tenantId, row, 'dispatch');
@@ -1965,7 +1964,8 @@ export class DeliveryService {
     // pelo módulo entregador, cloud-only). Sempre pedido único (multi-parada usa avancar).
     this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
     void this.statusBack(tenantId, row, 'dispatch');
-    void this.statusBackCw(tenantId, row, 'ready'); // CW: saiu para entrega
+    // CW: saiu para entrega = dispatch (released); do pedido ainda em produção, antes o ready (INT-R1-13).
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado'));
     void this.statusBackIfood(tenantId, row, 'dispatch');
     // Consistência de canal (S4): o despacho pula 'pronto', mas 99food/Anota Aí não
     // têm etapa de "despacho" — avisamos 'ready' para todos os canais receberem o
@@ -2562,8 +2562,8 @@ export class DeliveryService {
       void this.imprimirViaPagaNoCaixa(tenantId, row, formaCobrada || 'dinheiro');
     // Status-back de conclusão aos canais.
     void this.dispararWebhook(tenantId, row);
-    if (row.tipo === 'retirada') void this.statusBackCw(tenantId, row, 'finalize');
-    else void this.statusBackCw(tenantId, row, 'delivered');
+    // CW: retirada → finalize; entrega → delivered, com o dispatch antes se o pedido não tinha saído (INT-R1-13).
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'concluido'));
     void this.statusBackFood99(tenantId, row, 'delivered');
     void this.statusBackAnotaAi(tenantId, row, 'finalizar');
     return row;

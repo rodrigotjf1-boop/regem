@@ -83,19 +83,47 @@ export function empresasDoAtendente(env: NodeJS.ProcessEnv = process.env): 'toda
   );
 }
 
+/** Os canais do atendente (a chave da loja na `instancia` diz qual é — `conversa-do-robo.ts`). */
+export const CANAIS_DO_ATENDENTE = ['whatsapp', 'direct', 'messenger', 'chat', 'comentarios', 'teste'] as const;
+export type CanalDoAtendente = (typeof CANAIS_DO_ATENDENTE)[number];
+
+/** O canal da mensagem que vai ao robô, ou null quando não é de nenhum (provedor desconhecido). */
+export function canalDaMensagem(msg: any): CanalDoAtendente | null {
+  const instancia = msg?.instancia;
+  if (ehChaveDeTeste(instancia)) return 'teste';
+  if (ehChaveDoChat(instancia)) return 'chat';
+  if (ehChaveDoComentario(instancia)) return 'comentarios';
+  if (ehChaveDoMessenger(instancia)) return 'messenger';
+  if (ehChaveDoDirect(instancia)) return 'direct';
+  if (msg?.provedor === 'cloud' || msg?.provedor === 'evolution') return 'whatsapp';
+  return null;
+}
+
 /**
- * Esta mensagem é atendida pelo motor do Regem? Só o WhatsApp de TELEFONE (API oficial e Evolution, AT-2) de uma empresa
- * ligada. O Direct, o Messenger, o chat do iFood e da 99, os comentários e o "Testar atendente" seguem no n8n (A6).
+ * Os canais ligados no motor do Regem (`ATENDENTE_CANAIS`, A6): vazia = só o WhatsApp de telefone (AT-2); `todos` = os seis;
+ * uma lista (vírgula ou espaço) dos nomes de `CANAIS_DO_ATENDENTE`. Nome desconhecido é ignorado.
+ */
+export function canaisDoAtendente(env: NodeJS.ProcessEnv = process.env): Set<CanalDoAtendente> {
+  const bruto = String(env.ATENDENTE_CANAIS ?? '').trim().toLowerCase();
+  if (!bruto) return new Set(['whatsapp']);
+  if (bruto === 'todos' || bruto === 'todas') return new Set(CANAIS_DO_ATENDENTE);
+  return new Set(bruto.split(/[\s,;]+/).filter((c): c is CanalDoAtendente => (CANAIS_DO_ATENDENTE as readonly string[]).includes(c)));
+}
+
+/**
+ * Esta mensagem é atendida pelo motor do Regem? A empresa ligada em `ATENDENTE_NO_REGEM` E o canal ligado em
+ * `ATENDENTE_CANAIS` (padrão: só o WhatsApp de telefone — API oficial e Evolution). Os outros canais (Direct, Messenger, chat
+ * do iFood e da 99, comentários e o "Testar atendente") chegam no mesmo formato e o Regem acha as instruções e a porta de
+ * resposta pela chave do canal — o motor é o mesmo; só a porta de entrada muda (A6).
  */
 export function atendeNoRegem(msg: any, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (msg?.provedor !== 'cloud' && msg?.provedor !== 'evolution') return false;
+  const canal = canalDaMensagem(msg);
+  if (!canal || !canaisDoAtendente(env).has(canal)) return false;
   const tenantId = String(msg?.tenantId ?? '').toLowerCase();
   if (!UUID.test(tenantId)) return false;
-  if (!/^\+?\d{8,15}$/.test(String(msg?.de ?? '').trim())) return false;
-  const instancia = msg?.instancia;
-  if (ehChaveDeTeste(instancia) || ehChaveDoChat(instancia) || ehChaveDoComentario(instancia) || ehChaveDoDirect(instancia) || ehChaveDoMessenger(instancia)) {
-    return false;
-  }
+  const de = String(msg?.de ?? '').trim();
+  // No WhatsApp o cliente é o telefone; nos outros canais, a chave do canal (`ig:<igsid>`, `chat:<id>`…).
+  if (canal === 'whatsapp' ? !/^\+?\d{8,15}$/.test(de) : !de || de.length > 200) return false;
   const ligadas = empresasDoAtendente(env);
   return ligadas === 'todas' || ligadas.has(tenantId);
 }
