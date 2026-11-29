@@ -130,7 +130,7 @@ export async function reembolsarPagamentoPagBank(
   token: string,
   orderId: string,
   valor?: number,
-): Promise<{ id: string; status: string }> {
+): Promise<{ id: string; status: string; situacao: 'feito' | 'processando' }> {
   const ord = await fetch(`${API}/orders/${orderId}`, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(FIN_TIMEOUT_CONSULTA_MS),
@@ -151,5 +151,31 @@ export async function reembolsarPagamentoPagBank(
     throw new Error(`PagBank refund ${res.status}: ${txt.slice(0, 200)}`);
   }
   const j: any = await res.json();
-  return { id: String(j.id ?? charge.id), status: String(j.status ?? 'CANCELED') };
+  return { id: String(j.id ?? charge.id), status: String(j.status ?? 'CANCELED'), situacao: situacaoDaCobrancaDevolvida(j, valor == null) };
+}
+
+/**
+ * A devolução TOTAL já saiu, pela cobrança que o PagBank devolve? Doc oficial (developer.pagbank.com.br › "Cancelar pagamento"
+ * e "Passo-a-passo - Devolvendo uma cobrança paga", conferida em 29/11/2026): a devolução total responde a cobrança com
+ * `status: "CANCELED"` e `amount.summary.refunded` cheio; a parcial fica `PAID` com o devolvido em `amount.summary.refunded`.
+ * A doc NÃO mostra estado intermediário — mas a resposta que não traz nem o `CANCELED` nem o valor inteiro devolvido NÃO é
+ * tratada como "feito" (rodada 3 do Financeiro, a família do FIN-R3-04): fica 'processando' e se confere pela consulta.
+ */
+export function situacaoDaCobrancaDevolvida(charge: any, total = true): 'feito' | 'processando' {
+  if (!total) return 'feito'; // a parcial não muda a situação da cobrança (fica PAID) — quem chama confere o valor
+  if (String(charge?.status ?? '').toUpperCase() === 'CANCELED') return 'feito';
+  const valor = Number(charge?.amount?.value);
+  const devolvido = Number(charge?.amount?.summary?.refunded);
+  return Number.isFinite(valor) && valor > 0 && Number.isFinite(devolvido) && devolvido >= valor ? 'feito' : 'processando';
+}
+
+/** O desfecho da devolução TOTAL pelo pedido (`GET /orders/{id}`): alguma cobrança devolvida por inteiro = 'feito'. */
+export async function situacaoDaDevolucaoPagBank(token: string, orderId: string): Promise<'feito' | 'processando'> {
+  const ord = await fetch(`${API}/orders/${orderId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(FIN_TIMEOUT_CONSULTA_MS),
+  });
+  if (!ord.ok) throw new Error(`PagBank order ${ord.status}`);
+  const oj: any = await ord.json();
+  return (oj?.charges ?? []).some((c: any) => situacaoDaCobrancaDevolvida(c) === 'feito') ? 'feito' : 'processando';
 }

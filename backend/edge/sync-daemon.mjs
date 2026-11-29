@@ -595,6 +595,15 @@ function condicaoSobrescrever(tabela, cols) {
     // O CAIXA FECHADO NA NUVEM ENTRA, MESMO MAIS VELHO (FIN-R2-28), sobre o daqui ainda aberto. Entre dois fechados, a data.
     if (tabela === 'caixa_sessao' && cols.has('status')) {
       vence.push(`(excluded.status = 'fechada' and ${q(tabela)}.status <> 'fechada')`);
+      // DOIS FECHADOS COM A MESMA DATA (FIN-R3-12): pela data nenhum vencia e loja e nuvem ficavam com contagens diferentes
+      // para sempre. O MESMO desempate do envio (sync.service, `ordemDoFechamento`): o fechamento mais tarde vence; na mesma
+      // hora, o maior resumo da contagem. A contagem que perde fica na auditoria daqui (gatilho da migration do FIN-R3-12).
+      const ordemDoFechamento = (t) =>
+        `(coalesce(${t}.fechada_em, '-infinity'::timestamptz), md5(concat_ws('|', ${t}.valor_informado::text, ${t}.valores_informados::text, ${t}.obs, ${t}.fechada_por_id::text)))`;
+      if (['fechada_em', 'valor_informado', 'valores_informados', 'obs', 'fechada_por_id'].every((c) => cols.has(c)))
+        vence.push(
+          `(excluded.status = 'fechada' and ${q(tabela)}.status = 'fechada' and excluded.updated_at = ${q(tabela)}.updated_at and ${ordemDoFechamento('excluded')} > ${ordemDoFechamento(q(tabela))})`,
+        );
     }
     cond.push(vence.length > 1 ? `(${vence.join(' or ')})` : maisNova);
   }
