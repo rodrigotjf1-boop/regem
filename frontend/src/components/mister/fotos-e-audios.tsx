@@ -37,7 +37,8 @@ export function FotosEAudiosDoGraph() {
             {acabou && f && (
               <div role="alert" className="rounded-lg border-l-4 border-warn bg-warn/10 px-3 py-2.5 text-sm text-foreground">
                 <b className="block">A franquia de {nomeDoMes(f.mes)} acabou</b>
-                Até {diaDaVolta(f.mes)}, o Mister não ouve áudios (pede para escrever) e as fotos são lidas pela IA da empresa.
+                Até {diaDaVolta(f.mes)}, o Mister não ouve áudios (pede para escrever) e{' '}
+                {s.reservaIa ? 'as fotos são lidas pela IA da empresa.' : 'não lê as fotos: a empresa não tem chave de IA (pede para escrever).'}
               </div>
             )}
           </>
