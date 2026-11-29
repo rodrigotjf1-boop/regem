@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ForbiddenException } from '@nestjs/common';
 import { Pool } from 'pg';
@@ -88,6 +90,38 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     expect(await ctrl.cancelar(caixa, id, { soPendente: true })).toMatchObject({ cancelado: true, status: 'cancelado' });
   });
 
+  it('FIN-R3-01: a criação repetida com a MESMA chave (a 1ª resposta se perdeu) devolve a mesma cobrança — uma só vai ao pinpad', async () => {
+    const chave = `${randomUUID()}:p0:a1b2c3d4`;
+    const corpo = { valor: 45.9, forma: 'debito', chave };
+    const a: any = await ctrl.criar(caixa, corpo);
+    const b: any = await ctrl.criar(caixa, corpo); // a resposta da primeira não chegou ao PDV
+    expect(b.id).toBe(a.id);
+    // Duas repetições juntas também não criam a segunda.
+    const chave2 = `${randomUUID()}:p1:e5f6a7b8`;
+    const [c, d]: any[] = await Promise.all([ctrl.criar(caixa, { ...corpo, chave: chave2 }), ctrl.criar(caixa, { ...corpo, chave: chave2 })]);
+    expect(c.id).toBe(d.id);
+    const n = await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and id = any($2::uuid[])`, [T, [a.id, c.id]]);
+    expect(n[0].n).toBe(2);
+    // O agente recebe cada uma UMA vez.
+    const pend: any[] = await ctrl.pendentes(ctx);
+    expect(pend.filter((p) => p.id === a.id || p.id === c.id).length).toBe(2);
+    // A repetição depois de aprovar devolve a aprovada (o PDV reusa, não cobra de novo).
+    await ctrl.resultado(ctx, a.id, { status: 'aprovado', nsu: '905' });
+    expect(await ctrl.criar(caixa, corpo)).toMatchObject({ id: a.id, status: 'aprovado', nsu: '905' });
+  });
+
+  it('FIN-R3-01: a mesma chave com outro valor é recusada (409) com a cobrança que existe; o PDV confere pela chave sem criar', async () => {
+    const chave = `${randomUUID()}:p0:c0ffee00`;
+    const a: any = await ctrl.criar(caixa, { valor: 45.9, forma: 'debito', chave });
+    const erro: any = await ctrl.criar(caixa, { valor: 50, forma: 'debito', chave }).catch((e: any) => e);
+    expect(erro?.getStatus?.()).toBe(409);
+    expect(erro.getResponse()).toMatchObject({ code: 'TEF_CHAVE_DIVERGENTE', details: { cobranca: { id: a.id, valor: 45.9 } } });
+    expect(await ctrl.porChave(caixa, chave)).toMatchObject({ cobranca: { id: a.id, status: 'pendente' } });
+    const outra = `${randomUUID()}:p0:deadbeef`;
+    expect(await ctrl.porChave(caixa, outra)).toEqual({ cobranca: null }); // a criação não chegou: nada criado
+    expect((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and valor = 50`, [T]))[0].n).toBe(0);
+  });
+
   it('cancelar à mão uma cobrança já aprovada: o caixa não pode; o gestor pode (depois de conferir na maquininha)', async () => {
     const id = await nova();
     await svc.resultado(T, id, { status: 'aprovado', nsu: '904' });
@@ -102,29 +136,46 @@ describe('o agente TEF da loja (FIN-R2-26 e FIN-R2-27)', () => {
   const rodar = (roteiro: string) => {
     const mod = join(__dirname, '..', '..', '..', 'scripts', 'tef-worker.mjs').replace(/\\/g, '/');
     const code = `import { criarAgenteTef, ErroDaApi } from 'file:///${mod.replace(/^\//, '')}';
-      const chamadas = []; const cobradas = []; const guardados = {};
+      const chamadas = []; const cobradas = []; const guardados = {}; const conflitos = {};
       const resultados = {
         lista: () => Object.entries(guardados).map(([id, r]) => ({ id, r })),
         tem: (id) => id in guardados, guardar: (id, r) => { guardados[id] = r; }, tirar: (id) => { delete guardados[id]; },
+        conflito: (id, r, motivo) => { conflitos[id] = { ...r, motivo }; delete guardados[id]; }, emConflito: (id) => id in conflitos,
       };
-      let falharEntrega = 0; let pendentes = [{ id: 'p1', forma: 'debito', valor: '45.90' }];
+      let falharEntrega = 0; let statusDaEntrega = 0; let pendentes = [{ id: 'p1', forma: 'debito', valor: '45.90' }];
       const api = async (caminho, op = {}) => {
         chamadas.push((op.method ?? 'GET') + ' ' + caminho + (op.body ? ' ' + op.body.status + ' ' + (op.body.nsu ?? '') : ''));
         if (caminho === '/tef/pendentes') return pendentes;
-        if (falharEntrega > 0) { falharEntrega--; throw new TypeError('fetch failed'); }
+        if (falharEntrega > 0) { falharEntrega--; if (statusDaEntrega) throw new ErroDaApi(caminho, statusDaEntrega); throw new TypeError('fetch failed'); }
         return {};
       };
       const cobrar = async (pag) => { cobradas.push(pag.id); await new Promise((r) => setTimeout(r, 30)); return { status: 'aprovado', nsu: '777' }; };
       const silencio = { log() {}, error() {} };
       const agente = criarAgenteTef({ api, cobrar, resultados, log: silencio });
       ${roteiro}
-      process.stdout.write(JSON.stringify({ chamadas, cobradas, guardados }));`;
+      process.stdout.write(JSON.stringify({ chamadas, cobradas, guardados, conflitos }));`;
     return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code]).toString()) as {
       chamadas: string[];
       cobradas: string[];
       guardados: Record<string, any>;
+      conflitos: Record<string, any>;
     };
   };
+
+  it('FIN-R2-26 (rodada 3): a API recusa o TOKEN (401) na entrega — o comprovante da aprovação fica e vai de novo', () => {
+    const r = rodar(`falharEntrega = 1; statusDaEntrega = 401; await agente.tick(); pendentes = []; await agente.tick();`);
+    expect(r.cobradas).toEqual(['p1']);
+    expect(r.chamadas.filter((c) => c.startsWith('POST'))).toEqual(['POST /tef/p1/resultado aprovado 777', 'POST /tef/p1/resultado aprovado 777']);
+    expect(r.guardados).toEqual({});
+    expect(r.conflitos).toEqual({});
+  });
+
+  it('FIN-R2-26 (rodada 3): a recusa definitiva (400) guarda o comprovante para conciliar — nunca descarta, nunca cobra de novo', () => {
+    const r = rodar(`falharEntrega = 5; statusDaEntrega = 400; await agente.tick(); await agente.tick();`);
+    expect(r.cobradas).toEqual(['p1']); // listada de novo pela API antiga: não vai outra vez à maquininha
+    expect(r.conflitos).toEqual({ p1: { status: 'aprovado', nsu: '777', motivo: expect.stringContaining('400') } });
+    expect(r.guardados).toEqual({});
+  });
 
   it('o "aprovado" que não chegou à API NÃO vira "negado": fica guardado e vai de novo, com o mesmo NSU', () => {
     // A API reservou a cobrança (ela não volta na lista); a entrega do resultado cai uma vez na rede.
@@ -139,6 +190,29 @@ describe('o agente TEF da loja (FIN-R2-26 e FIN-R2-27)', () => {
     const r = rodar(`falharEntrega = 2; await agente.tick(); await agente.tick();`);
     expect(r.cobradas).toEqual(['p1']);
     expect(r.guardados).toEqual({ p1: { status: 'aprovado', nsu: '777' } }); // segue guardado para a próxima volta
+  });
+
+  it('FIN-R2-26 (rodada 3): o arquivo do agente lê o formato antigo e guarda os conflitos de uma volta para a outra', () => {
+    const pasta = mkdtempSync(join(tmpdir(), 'tef-agente-'));
+    try {
+      const arq = join(pasta, 'resultados.json');
+      writeFileSync(arq, JSON.stringify({ p9: { status: 'aprovado', nsu: '555' } })); // o arquivo da versão anterior
+      const mod = join(__dirname, '..', '..', '..', 'scripts', 'tef-worker.mjs').replace(/\\/g, '/');
+      const code = `import { resultadosEmArquivo } from 'file:///${mod.replace(/^\//, '')}';
+        const arq = process.argv[1];
+        const a = resultadosEmArquivo(arq);
+        const antes = a.lista();
+        a.conflito('p9', { status: 'aprovado', nsu: '555' }, '400 não está pendente');
+        const b = resultadosEmArquivo(arq); // o agente reiniciou
+        process.stdout.write(JSON.stringify({ antes, depois: b.lista(), emConflito: b.emConflito('p9'), conflitos: b.conflitos() }));`;
+      const r = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code, arq]).toString());
+      expect(r.antes).toEqual([{ id: 'p9', r: { status: 'aprovado', nsu: '555' } }]);
+      expect(r.depois).toEqual([]);
+      expect(r.emConflito).toBe(true);
+      expect(r.conflitos).toEqual([{ id: 'p9', r: expect.objectContaining({ nsu: '555', motivo: '400 não está pendente' }) }]);
+    } finally {
+      rmSync(pasta, { recursive: true, force: true });
+    }
   });
 
   it('dois ciclos ao mesmo tempo: a cobrança vai UMA vez à maquininha', () => {

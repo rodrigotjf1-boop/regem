@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -9,7 +10,10 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { comanda, tefConfig, pagamentoTef } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { idConfigDaLoja } from '../../common/id-deterministico';
+import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
+
+/** A chave que o PDV gera para cada cobrança (venda + parte + tentativa), antes da primeira requisição (FIN-R3-01). */
+const chaveDaCobranca = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,120}$/.test(chave);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
@@ -20,6 +24,11 @@ export class TefService {
   ) {}
 
   // ===== PDV cria a cobrança (o agente do edge processa no pinpad) =====
+  // A CHAVE DA COBRANÇA (FIN-R3-01, auditoria do Financeiro, rodada 3): o PDV gera uma por parte da venda ANTES da primeira
+  // requisição e a manda em toda repetição. Antes, a resposta da criação que se perdia na rede deixava a cobrança criada no
+  // servidor sem o PDV saber dela; a nova tentativa criava OUTRA, e o agente mandava as duas ao pinpad — duas aprovações para
+  // uma venda. Agora o id nasce da chave (empresa + chave): a repetição devolve a MESMA cobrança, com a situação de agora; a
+  // chave usada para outro valor ou outra forma é recusada (409) com a cobrança que existe, para o PDV conferir.
   async criar(
     tenantId: string,
     atorId: string,
@@ -29,6 +38,7 @@ export class TefService {
       parcelas?: number;
       comandaId?: string;
       unidadeId?: string | null;
+      chave?: string | null;
     },
   ) {
     if (!(Number(dto.valor) > 0))
@@ -36,22 +46,53 @@ export class TefService {
     const forma = ['credito', 'debito', 'pix'].includes(dto.forma ?? '')
       ? dto.forma!
       : 'credito';
+    const valor = String(Number(dto.valor).toFixed(2));
+    const id = chaveDaCobranca(dto.chave) ? uuidDeChave('pagamento-tef', tenantId, String(dto.chave)) : null;
+    if (id) {
+      const ja = await this.get(tenantId, id);
+      if (ja) return this.mesmaCobranca(ja, valor, forma);
+    }
     const cfg = await this.configRaw(tenantId, dto.unidadeId ?? null);
-    const [row] = await this.db
+    const criada = await this.db
       .insert(pagamentoTef)
       .values({
+        ...(id ? { id } : {}),
         tenantId,
         unidadeId: dto.unidadeId ?? null,
         comandaId: dto.comandaId ?? null,
-        valor: String(Number(dto.valor).toFixed(2)),
+        valor,
         forma,
         parcelas: Number(dto.parcelas) || 1,
         provedor: cfg?.provedor ?? 'mock',
         status: 'pendente',
         criadoPorId: atorId,
       })
+      .onConflictDoNothing({ target: pagamentoTef.id })
       .returning();
-    return row;
+    if (criada[0]) return criada[0];
+    // A repetição chegou junto da primeira (as duas leram "não existe"): a outra gravou — devolve a dela.
+    const outra = id ? await this.get(tenantId, id) : null;
+    if (!outra) throw new ConflictException('Esta cobrança já existe em outro lugar. Receba de novo.');
+    return this.mesmaCobranca(outra, valor, forma);
+  }
+
+  /** A cobrança que já existe com esta chave vale para a repetição só com o mesmo valor e a mesma forma (FIN-R3-01). */
+  private mesmaCobranca(ja: any, valor: string, forma: string) {
+    if (Number(ja.valor).toFixed(2) === valor && ja.forma === forma) return { ...ja, repetida: true };
+    throw new ConflictException({
+      message: 'Já existe uma cobrança na maquininha para esta parte da venda, com outro valor ou outra forma. Confira-a antes de cobrar de novo.',
+      code: 'TEF_CHAVE_DIVERGENTE',
+      details: { cobranca: { id: ja.id, valor: Number(ja.valor), forma: ja.forma, status: ja.status } },
+    });
+  }
+
+  /**
+   * A cobrança criada com esta chave, se o servidor a recebeu (FIN-R3-01): o PDV que perdeu a resposta da criação confere
+   * por aqui antes de decidir — sem criar nada. `null` = a criação não chegou (nada foi para a maquininha).
+   */
+  async porChave(tenantId: string, chave: string) {
+    if (!chaveDaCobranca(chave)) throw new BadRequestException('Chave da cobrança inválida.');
+    return this.get(tenantId, uuidDeChave('pagamento-tef', tenantId, chave));
   }
 
   get(tenantId: string, id: string) {

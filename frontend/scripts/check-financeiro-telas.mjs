@@ -91,6 +91,8 @@ try {
     assert.match(tela, /chave: chaveDoCadastro\.current/, 'o cadastro sem a chave do formulário (FIN-R3-06)');
     // FIN-R2-05: a baixa já registrada com outro valor/forma fecha o diálogo e relê (o próximo pagamento é outra chave).
     assert.match(tela, /BAIXA_JA_REGISTRADA/);
+    // Achado 2 da FIN3-B: ao passar para "Não repete", a tela conta o que houve com a próxima da série (saiu ou ficou e por quê).
+    assert.match(tela, /proximaMantida\?\.aviso/, 'a tela não avisa que a próxima com baixa ficou (achado 2)');
   });
 
   await caso('FIN-R2-35: 01:30 UTC de 29/11 é 22:30 de 28/11 na loja — data e hora, e só a hora no TEF', () => {
