@@ -220,4 +220,65 @@ descrever('pedido de canal aceito pela nuvem com o servidor da loja ligado (ERR-
     await proc.processar();
     expect(await contar('select count(*) n from impressao_job where tenant_id = $1', [l.t])).toBe(antes);
   });
+
+  // IMP-R1-02 (auditoria de Impressão, 28/11/2026): a DANFE mandada pela nuvem entrava na fila ANTES — o "nenhuma via saiu"
+  // contava a via fiscal e o pedido aceito fora ficava sem a via do caixa e sem a produção.
+  it('IMP-R1-02: a via fiscal que entrou primeiro não impede a via e a produção do pedido que chegou já aceito', async () => {
+    delete process.env.EDGE_MODE;
+    const l = await loja();
+    const p = await pedidoNovo(l.t, l.u);
+    expect(await delivery.materializarSeNovoExterno(l.t, 'ifood', p.ext)).toBe('aceito');
+    const comanda = (await pedido(p.id)).comanda_id as string;
+    await q('delete from impressao_job where comanda_id = $1', [comanda]);
+    await q(`update pedido_externo set confirmado_em = now() - interval '1 minute' where id = $1`, [p.id]);
+    await q(
+      `insert into impressao_job (tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo) values ($1, $2, $3, $4, 'fiscal', 'DANFE')`,
+      [l.t, l.u, l.cupom, comanda],
+    );
+    process.env.EDGE_MODE = 'true';
+    process.env.EDGE_UNIDADE_ID = l.u;
+    await new EdgePedidosProcessor(db, delivery).processar();
+    const vias = (await q('select via from impressao_job where comanda_id = $1 order by via', [comanda])).map((x: any) => x.via);
+    expect(vias).toEqual(['cliente', 'fiscal', 'producao']);
+  });
+
+  // IMP-R1-21: o processador pegava os 20 mais antigos; com os 20 falhando sempre, o 21º, pronto para sair, nunca entrava.
+  it('IMP-R1-21: os 20 que falham saem da frente por um tempo e o 21º é tentado no ciclo seguinte', async () => {
+    delete process.env.EDGE_MODE;
+    const l = await loja();
+    const ids: string[] = [];
+    for (let i = 0; i < 21; i++) {
+      const [c] = await q(
+        `insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', 20, now()) returning id`,
+        [l.t, l.u],
+      );
+      const [pe] = await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, cliente_nome, tipo, status, itens, total,
+                                     comanda_id, criado_em, confirmado_em)
+         values ($1, $2, 'ifood', $3, $4, 'Cliente', 'entrega', 'confirmado', '[]'::jsonb, 20, $5,
+                 now() - make_interval(mins => $6), now() - make_interval(mins => $6))
+         returning id`,
+        [l.t, l.u, randomUUID(), String(100 + i), c.id, 30 - i],
+      );
+      pedidos.push(pe.id);
+      ids.push(pe.id);
+    }
+    const tentados: string[] = [];
+    const falham = new Set(ids.slice(0, 20));
+    const deliveryFalso = {
+      imprimirPedidoAceitoFora: async (_t: string, p: any) => {
+        tentados.push(p.id);
+        if (falham.has(p.id)) throw new Error('impressora fora do ar');
+        return { enfileirados: 2 };
+      },
+    } as any;
+    process.env.EDGE_MODE = 'true';
+    process.env.EDGE_UNIDADE_ID = l.u;
+    const proc = new EdgePedidosProcessor(db, deliveryFalso);
+    await (proc as any).imprimirAceitosFora();
+    expect(tentados).toEqual(ids.slice(0, 20));
+    tentados.length = 0;
+    await (proc as any).imprimirAceitosFora(); // os 20 que falharam esperam; o 21º entra
+    expect(tentados).toEqual([ids[20]]);
+  });
 });
