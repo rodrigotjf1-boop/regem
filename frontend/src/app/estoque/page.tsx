@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { diasAtrasNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -41,23 +42,32 @@ export default function EstoqueInteligenciaPage() {
   const [alertas, setAlertas] = useState<any[]>([]);
   const [erro, setErro] = useState('');
 
-  const carregar = useCallback(async (ini: string, f: string) => {
-    setErro('');
-    try {
-      const [intel, vals, cmvData, alrt] = await Promise.all([
-        api.estoqueInteligencia(ini, f),
-        api.estoqueValidades(),
-        api.estoqueCmv(ini, f),
-        api.estoqueAlertas(),
-      ]);
-      setData(intel);
-      setValidades(vals);
-      setCmv(cmvData);
-      setAlertas(alrt);
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar');
-    }
-  }, []);
+  // SÓ A LEITURA MAIS NOVA pinta a tela (EST-R2-15 da auditoria do Estoque, 29/11/2026; V64): trocar outubro por novembro
+  // disparava duas leituras; se a de outubro chegava por último, o seletor seguia em novembro e o CMV voltava a ser o de
+  // outubro. O erro de uma leitura velha também não aparece.
+  const ler = useRef(soAMaisNova()).current;
+  const carregar = useCallback(
+    async (ini: string, f: string) => {
+      setErro('');
+      await ler(
+        () =>
+          Promise.all([
+            api.estoqueInteligencia(ini, f),
+            api.estoqueValidades(),
+            api.estoqueCmv(ini, f),
+            api.estoqueAlertas(),
+          ]),
+        ([intel, vals, cmvData, alrt]) => {
+          setData(intel);
+          setValidades(vals);
+          setCmv(cmvData);
+          setAlertas(alrt);
+        },
+        (e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar'),
+      );
+    },
+    [ler],
+  );
 
   async function bootstrapSnapshot() {
     try {
