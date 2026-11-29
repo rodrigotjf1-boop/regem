@@ -37,8 +37,8 @@ export class ProducaoAparelhoController {
   }
 
   @Post('pedidos/:id/visto')
-  async visto(@AparelhoKds() kds: KdsAparelhoCtx, @Param('id', new ParseUUIDPipe()) id: string) {
+  async visto(@AparelhoKds() kds: KdsAparelhoCtx, @Param('id', new ParseUUIDPipe()) id: string, @Body('evento') evento?: unknown) {
     await this.service.conferirCartaoDaLoja(kds.tenantId, id, kds.unidadeId);
-    return this.service.marcarVisto(kds.tenantId, id, { nome: kds.nome });
+    return this.service.marcarVisto(kds.tenantId, id, { nome: kds.nome }, evento);
   }
 }
