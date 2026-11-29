@@ -33,9 +33,12 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   let falhar: (pagamento: string) => boolean = () => false;
   // Quanto o gateway diz que voltou ao cliente (ERR-472); sem entrada, não diz (como o PagBank e a Rede hoje).
   const devolvidoPor = new Map<string, number>();
+  // O que acontece ENQUANTO o gateway responde (FIN-R2-20: outra réplica pega a vez e termina antes desta voltar).
+  let duranteAChamada: ((pagamento: string) => Promise<void>) | null = null;
   const gateway = {
     reembolsarPagamentoTotal: async (tenantId: string, provedor: string, pagamento: string) => {
       chamadas.push({ tenantId, provedor, pagamento });
+      if (duranteAChamada) await duranteAChamada(pagamento);
       await new Promise((r) => setTimeout(r, 30)); // a chamada leva tempo: duas réplicas juntas se cruzam aqui
       if (falhar(pagamento)) throw new Error('Mercado Pago refund 400: saldo insuficiente');
       return { id: `est-${pagamento}`, status: 'approved', devolvido: devolvidoPor.get(pagamento) ?? null };
@@ -84,6 +87,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     chamadas.length = 0;
     eventos.length = 0;
     falhar = () => false;
+    duranteAChamada = null;
     // os pedidos de outros testes (de outras empresas) também podem entrar: a conferência é sempre pelo pedido
   });
   afterAll(async () => {
@@ -120,13 +124,54 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const naoPago = await pedido({ pago: false, statusPagamento: 'aguardando' });
     const naEntrega = await pedido({ pago: true, statusPagamento: 'na_entrega', provedor: null, pagamento: null });
     const encomenda = await pedido({ sinal: 'pago' });
-    const antigo = await pedido({ diasAtras: 40 });
     const outroMeio = await pedido({ provedor: 'gogem' });
     await svc.volta();
     const meus = chamadas.filter((c) => c.tenantId === T).map((c) => [c.provedor, c.pagamento]).sort();
     expect(meus).toEqual([['mercadopago', mp.pagamento], ['pagseguro', pb.pagamento], ['rede', rede.pagamento]].sort());
     for (const p of [mp, pb, rede]) expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', estorno_id: `est-${p.pagamento}`, tentativas: 1, valor: '34.00' });
-    for (const p of [naoCancelado, naoPago, naEntrega, encomenda, antigo, outroMeio]) expect(await estorno(p.id)).toBeUndefined();
+    for (const p of [naoCancelado, naoPago, naEntrega, encomenda, outroMeio]) expect(await estorno(p.id)).toBeUndefined();
+  });
+
+  it('FIN-R2-19: o cancelamento que chega à nuvem DEPOIS de 30 dias (a loja ficou sem internet) entra na fila — dentro do prazo do Pix, estorna; fora, vira caso', async () => {
+    // Cancelado há 31 dias, pago há 32: o Pix ainda devolve (90 dias). Antes ficava fora da fila para sempre (janela de 30 dias).
+    const tardio = await pedido({ diasAtras: 31, pagoHaDias: 32 });
+    // Cancelado e pago há 120 dias: o Pix não devolve mais — nunca some calado, vira caso para uma pessoa.
+    const muitoTardio = await pedido({ diasAtras: 119, pagoHaDias: 120 });
+    // O controle: cancelado há 29 dias.
+    const controle = await pedido({ diasAtras: 29, pagoHaDias: 30 });
+    for (let i = 0; i < 3; i++) await svc.volta();
+    expect(chamadas.filter((c) => c.pagamento === tardio.pagamento)).toHaveLength(1);
+    expect(await estorno(tardio.id)).toMatchObject({ situacao: 'feito', tentativas: 1 });
+    expect(chamadas.filter((c) => c.pagamento === controle.pagamento)).toHaveLength(1);
+    expect(chamadas.filter((c) => c.pagamento === muitoTardio.pagamento)).toHaveLength(0);
+    expect(await estorno(muitoTardio.id)).toMatchObject({ situacao: 'falhou' });
+    const casos = await q(`select prioridade from atendimento_chamado where pedido_id = $1`, [muitoTardio.id]);
+    expect(casos).toEqual([{ prioridade: 'urgente' }]);
+  });
+
+  it('FIN-R2-20: a resposta ATRASADA da réplica que perdeu a vez não reabre o estorno que a outra já fez (nem pede de novo)', async () => {
+    const p = await pedido();
+    await svc.enfileirar();
+    const outra = new EstornoPixService(db, gateway as any);
+    // Enquanto o gateway responde à 1ª réplica: a vez dela vence (5 min) e a 2ª pega, estorna e grava "feito". Aí a 1ª volta
+    // com erro de transporte.
+    falhar = () => false;
+    // (o gancho vale uma vez só, para este pedido: a chamada da 2ª réplica, lá dentro, já não o vê)
+    duranteAChamada = async (pg) => {
+      if (pg !== p.pagamento) return;
+      duranteAChamada = null;
+      await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
+      await outra.volta();
+      falhar = (x) => x === p.pagamento; // a resposta da 1ª chega como falha
+    };
+    await svc.volta();
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', tentativas: 1, erro: null });
+    falhar = () => false;
+    await svc.volta();
+    await svc.volta();
+    // 2 chamadas: a da 1ª réplica (atrasada) e a da 2ª. Antes, a 1ª devolvia a "pendente" e a volta seguinte pedia de novo (3ª).
+    expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(2);
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'feito' });
   });
 
   it('UM estorno por pedido: outra volta não chama de novo; duas réplicas ao mesmo tempo, uma chamada só', async () => {

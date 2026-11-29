@@ -1,5 +1,5 @@
 import { centavosDevidosNaPorta, centavosPrePagos } from '../delivery/valor-na-porta';
-import { parcelasDoCheckout, valorDoSinal } from './parcelas-do-checkout';
+import { parcelasDoCheckout, sinalCobreOTotal, valorDoSinal } from './parcelas-do-checkout';
 
 // FIN-R1-01 (auditoria do Financeiro, 28/11/2026): a encomenda de R$ 100 com 30% de sinal gravava R$ 100 como pré-pago — na entrega,
 // a conta do recebimento ("total − pré-pago", a MESMA da tela) dava R$ 0 a receber e a gaveta recebia o total, sem a entrada online
@@ -26,11 +26,35 @@ describe('as parcelas do pedido do cardápio (FIN-R1-01)', () => {
     expect(centavosDevidosNaPorta(total, p)).toBe(8735 - Math.round(sinal * 100));
   });
 
-  it('sem sinal: o Pix do pedido inteiro é pré-pago; o "na entrega" é todo da porta; o sinal de 100% é uma parcela só, pré-paga', () => {
+  it('sem sinal: o Pix do pedido inteiro é pré-pago; o "na entrega" é todo da porta', () => {
     expect(centavosDevidosNaPorta(50, parcelasDoCheckout({ forma: 'pix', total: 50, online: true }))).toBe(0);
     expect(centavosDevidosNaPorta(50, parcelasDoCheckout({ forma: 'dinheiro', total: 50, online: false }))).toBe(5000);
-    expect(parcelasDoCheckout({ forma: 'dinheiro', total: 50, online: true, sinal: valorDoSinal(50, 100) })).toEqual([
-      { rotulo: 'dinheiro', valor: 50, prepago: true, troco: null },
-    ]);
+  });
+
+  // FIN-R2-03 (auditoria do Financeiro, 29/11/2026): o sinal de 100% ia como UMA parcela na forma escolhida para o "resto"
+  // (dinheiro), e a entrega punha o total na gaveta como dinheiro. O sinal de 100% é o Pix do sinal, pré-pago.
+  it('sinal de 100%: uma parcela só — o Pix do sinal, pré-pago; nada na porta', () => {
+    const sinal = valorDoSinal(50, 100);
+    expect(sinal).toBe(50);
+    expect(sinalCobreOTotal(50, sinal)).toBe(true);
+    const p = parcelasDoCheckout({ forma: 'dinheiro', total: 50, online: true, troco: 100, sinal });
+    expect(p).toEqual([{ rotulo: 'pix', valor: 50, prepago: true, troco: null, sinal: true }]);
+    expect(centavosDevidosNaPorta(50, p)).toBe(0);
+    expect(sinalCobreOTotal(50, valorDoSinal(50, 30))).toBe(false);
+    expect(sinalCobreOTotal(50, null)).toBe(false);
+  });
+
+  // FIN-R2-33: em ponto flutuante, o meio centavo caía para baixo — 30% de R$ 40,05 (R$ 12,015) dava R$ 12,01 e 50% de
+  // R$ 16,15 (R$ 8,075) dava R$ 8,07. A conta decimal (a do banco) arredonda o meio centavo para cima.
+  it('o sinal em centavos, com o meio centavo para cima', () => {
+    expect(valorDoSinal(40.05, 30)).toBe(12.02);
+    expect(valorDoSinal(16.15, 50)).toBe(8.08);
+    expect(valorDoSinal(100, 30)).toBe(30);
+    expect(valorDoSinal(87.35, 33)).toBe(28.83); // 28,8255
+    expect(valorDoSinal(99.99, 33.33)).toBe(33.33); // 33,326667
+    expect(valorDoSinal(10, 0)).toBe(0);
+    // e o resto fecha o total, sem sobra
+    const p = parcelasDoCheckout({ forma: 'dinheiro', total: 40.05, online: true, sinal: valorDoSinal(40.05, 30) });
+    expect(p.map((x) => x.valor)).toEqual([12.02, 28.03]);
   });
 });
