@@ -1,6 +1,6 @@
 import { FalhaDaIa, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { USO_ZERO } from '../ia/ia.regras';
-import { comMarcaNaUltima, responderNoLaco } from './atendente-laco';
+import { AVISO_DO_QUE_CHEGOU, comMarcaNaUltima, responderNoLaco } from './atendente-laco';
 import { FERRAMENTAS_DO_ATENDENTE } from './atendente-ferramentas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -46,6 +46,7 @@ function portas(respostas: Array<RespostaDaIa | Error>, executar?: (nome: string
       recurso: 'atendente',
       fimDoPrazo: relogio + 75_000,
       agora: () => relogio,
+      chegou: undefined as undefined | (() => { textos: string[]; ids: string[] } | null),
       ...extra,
     },
   };
@@ -164,6 +165,42 @@ describe('o laço do atendente', () => {
       'oi',
     );
     expect(r.trilha).toMatchObject({ chamadas: 2, tokensEntrada: 80, tokensCacheEscrita: 9200, tokensCacheLeitura: 9000, tokensSaida: 60 });
+  });
+});
+
+describe('A3: o que o cliente escreve no meio da resposta', () => {
+  it('chegou enquanto as ferramentas rodavam: vai junto dos resultados (os resultados primeiro) e volta em `chegaram`', async () => {
+    let vezes = 0;
+    const { portas: p, pedidos } = portas([usar(['consultar_loja', {}]), texto('Abertos e temos coca!')]);
+    p.chegou = () => (vezes++ === 0 ? { textos: ['e tem coca?'], ids: ['w9'] } : null);
+    const r = await responderNoLaco(p, 'I', 'C', [], 'tá aberto?');
+    const conteudo = pedidos[1].messages[pedidos[1].messages.length - 1].content;
+    expect(conteudo[0].type).toBe('tool_result');
+    expect(conteudo[1]).toMatchObject({ type: 'text' });
+    expect(conteudo[1].text).toContain(AVISO_DO_QUE_CHEGOU);
+    expect(conteudo[1].text).toContain('e tem coca?');
+    expect(r.chegaram).toEqual({ textos: ['e tem coca?'], ids: ['w9'] });
+  });
+
+  it('chegou depois da resposta pronta: mais uma volta com a resposta de antes no histórico', async () => {
+    let vezes = 0;
+    const { portas: p, pedidos } = portas([texto('Oi!'), texto('Oi! Temos coca sim.')]);
+    p.chegou = () => (vezes++ === 0 ? { textos: ['tem coca?'], ids: ['w2'] } : null);
+    const r = await responderNoLaco(p, 'I', 'C', [], 'oi');
+    expect(r).toMatchObject({ texto: 'Oi! Temos coca sim.', motivo: null });
+    const ms = pedidos[1].messages;
+    expect(ms[ms.length - 2]).toMatchObject({ role: 'assistant' });
+    expect(ms[ms.length - 1].content[0].text).toContain('tem coca?');
+  });
+
+  it('sem prazo para mais uma volta, não tira nada da fila (o caminho de sempre manda depois)', async () => {
+    const chegou = jest.fn(() => ({ textos: ['x'], ids: ['y'] }));
+    const { portas: p } = portas([texto('Oi!')]);
+    p.chegou = chegou;
+    p.fimDoPrazo = p.agora() + 6_000;
+    const r = await responderNoLaco(p, 'I', 'C', [], 'oi');
+    expect(r.texto).toBe('Oi!');
+    expect(chegou).not.toHaveBeenCalled();
   });
 });
 
