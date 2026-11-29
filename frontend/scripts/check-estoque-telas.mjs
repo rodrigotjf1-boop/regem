@@ -1,5 +1,11 @@
 // Confere as telas do Estoque da rodada 2 da auditoria (29/11/2026):
+// - EST-R2-14: na importação, a linha repetida só segue bloqueada enquanto a que a bloqueia estiver marcada
+//   (`src/lib/importar-planilha.ts`);
+// - EST-R2-23: as unidades que pedem escolha são só as das linhas que VÃO entrar — a unidade antiga de um produto que
+//   já existe não trava o "Conferir";
 // - EST-R2-18: sem impressora, a geração de etiquetas não diz "enviada à impressão" (`src/lib/etiqueta-gerada.ts`);
+// - EST-R2-15 (V64): a Inteligência de estoque só pinta a leitura mais nova — a do período anterior, chegando por último,
+//   não volta o CMV;
 // - EST-R2-21: "Criar" fornecedor na ficha do produto trava enquanto cria e manda a chave da intenção.
 // Uso: npm run check:estoque-telas
 import assert from 'node:assert/strict';
@@ -27,8 +33,41 @@ const caso = async (nome, fn) => {
   n++;
   console.log('  ✓', nome);
 };
+const adiada = () => {
+  let soltar;
+  const p = new Promise((ok, falha) => (soltar = { ok, falha }));
+  return { p, ...soltar };
+};
+
 try {
+  const I = await carregar(join(src, 'lib', 'importar-planilha.ts'), 'importar.mjs');
   const E = await carregar(join(src, 'lib', 'etiqueta-gerada.ts'), 'etiqueta.mjs');
+  const L = await carregar(join(src, 'lib', 'leitura-mais-nova.ts'), 'leitura.mjs');
+
+  // A prévia do caso do relatório: Açúcar (comercial "Pacote 5 kg") → "Pacote 5 kg" repetida → Xarope novo.
+  const acucar = { linha: 2, situacao: 'novo', unidadeArquivo: 'kg' };
+  const pacote = { linha: 3, situacao: 'repetido', unidadeArquivo: 'un', repetidoDe: 2, situacaoSemRepeticao: 'novo' };
+  const xarope = { linha: 4, situacao: 'novo', unidadeArquivo: 'L' };
+  const igual = { linha: 5, situacao: 'igual', unidadeArquivo: 'saco velho' };
+
+  await caso('EST-R2-14: com o Açúcar marcado, a linha "Pacote 5 kg" segue repetida e o Xarope entra', async () => {
+    const marcados = new Set([2, 3, 4]);
+    assert.equal(I.situacaoNaSelecao(pacote, marcados), 'repetido');
+    assert.deepEqual(I.linhasEscolhidas([acucar, pacote, xarope], marcados).map((l) => l.linha), [2, 4]);
+  });
+
+  await caso('EST-R2-14: desmarcado o Açúcar, a linha que ele bloqueava volta a ser "novo" e pode entrar', async () => {
+    const marcados = new Set([3, 4]);
+    assert.equal(I.situacaoNaSelecao(pacote, marcados), 'novo');
+    assert.deepEqual(I.linhasEscolhidas([acucar, pacote, xarope], marcados).map((l) => l.linha), [3, 4]);
+  });
+
+  await caso('EST-R2-23: a unidade antiga de um produto IGUAL (fica de fora) não pede escolha; a da linha que entra, sim', async () => {
+    const unidades = [{ noArquivo: 'saco velho' }, { noArquivo: 'L' }];
+    const escolhidas = I.linhasEscolhidas([igual, xarope], new Set([5, 4]));
+    assert.deepEqual(I.unidadesPendentes(unidades, escolhidas, {}).map((u) => u.noArquivo), ['L']);
+    assert.deepEqual(I.unidadesPendentes(unidades, escolhidas, { L: 'litro' }), []);
+  });
 
   await caso('EST-R2-18: sem impressora, o aviso diz que NÃO foram impressas (nunca "enviada à impressão")', async () => {
     const a = E.avisoDaGeracao({ criadas: 2, vias: 0, semImpressora: true });
@@ -42,6 +81,30 @@ try {
     assert.match(E.avisoDaGeracao({ criadas: 2, vias: 2, semImpressora: false }).texto, /enviada/);
     assert.match(E.avisoDaGeracao({ criadas: 3, vias: 0, repetida: true }).texto, /já tinham sido geradas/);
     assert.equal(E.avisoDaGeracao({ criadas: 3, vias: 1, semImpressora: false }).tipo, 'atencao');
+  });
+
+  await caso('EST-R2-15: a resposta de outubro chegando DEPOIS da de novembro não volta o CMV (resposta invertida e erro velho)', async () => {
+    const lerUma = L.soAMaisNova();
+    let cmv = null;
+    let erro = null;
+    const outubro = adiada();
+    const novembro = adiada();
+    const r1 = lerUma(() => outubro.p, (v) => (cmv = v), (e) => (erro = e));
+    const r2 = lerUma(() => novembro.p, (v) => (cmv = v), (e) => (erro = e));
+    novembro.ok(900);
+    await r2;
+    outubro.falha(new Error('outubro caiu'));
+    assert.equal(await r1, false);
+    assert.equal(cmv, 900);
+    assert.equal(erro, null);
+  });
+
+  await caso('EST-R2-15: a Inteligência de estoque lê pelo soAMaisNova (e não pinta CMV fora dele)', async () => {
+    const pagina = ler(join('app', 'estoque', 'page.tsx'));
+    assert.match(pagina, /soAMaisNova\(\)/);
+    const carregar = pagina.slice(pagina.indexOf('const carregar'), pagina.indexOf('async function bootstrapSnapshot'));
+    assert.match(carregar, /await ler\(/);
+    assert.ok(carregar.indexOf('setCmv(') > carregar.indexOf('await ler('), 'setCmv só dentro da leitura mais nova');
   });
 
   await caso('EST-R2-21: "Criar" fornecedor trava enquanto cria, manda a chave e não repete o id na seleção', async () => {
