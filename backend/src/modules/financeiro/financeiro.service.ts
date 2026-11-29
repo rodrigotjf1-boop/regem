@@ -37,6 +37,7 @@ import { instanteDe } from '../../common/fuso-sql';
 import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { CreateTituloDto } from './dto/create-titulo.dto';
 import { PagarTituloDto } from './dto/pagar-titulo.dto';
+import { FLUXO_DIAS_MAX, FLUXO_DIAS_MSG } from './dto/fluxo-query.dto';
 import { hojeISO, somarDias } from '../../common/data';
 import { idadeDoTurno, TURNO_LIMITE_HORAS } from '../../common/turno';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
@@ -268,7 +269,7 @@ export class FinanceiroService {
     // Com a linha do título TRAVADA e o que já foi pago lido na mesma transação (FIN-R2-04 da auditoria de 29/11/2026):
     // com baixa parcial, reduzir o valor abaixo do pago deixava saldo NEGATIVO (R$ −10 a pagar) e trocar "a pagar" por "a
     // receber" virava a saída de R$ 40 numa "entrada" a mais (R$ 140 a receber) — e o estorno não achava mais a baixa.
-    const { row, quitada, prox } = await this.db.transaction(async (tx) => {
+    const { row, quitada, prox, proximaQueSaiu, proximaQueFicou } = await this.db.transaction(async (tx) => {
       const [t] = await tx
         .select()
         .from(tituloFinanceiro)
@@ -295,7 +296,13 @@ export class FinanceiroService {
       // Mudou o vencimento (FIN-R3-07): a próxima que já existe (de um pagamento estornado) e ainda está na data que a série
       // daria é reagendada junto — lida ANTES de gravar, com a data e o dia da série de antes.
       const mudouData = (dto.vencimento ?? null) !== (t.vencimento ?? null);
-      const proximaParaReagendar = mudouData ? await this.proximaNaDataDaSerie(tx, t) : null;
+      // Passou para "Não repete" (achado 2 da FIN3-B, 29/11/2026): a próxima da série que já existe (de um pagamento
+      // estornado) e está livre — em aberto, sem baixa, na data da série — sai JUNTO, nesta mesma transação. Antes ela ficava
+      // como uma obrigação a mais, de uma série que a pessoa acabou de desligar. A que já tem baixa (ou foi paga, ou datada à
+      // mão) fica, e a resposta diz qual e por quê.
+      const desligou = RECORRENTES.has(t.recorrencia) && (dto.recorrencia ?? 'nenhuma') === 'nenhuma';
+      const proxima = mudouData || desligou ? await this.avaliarProxima(tx, t) : null;
+      const proximaParaReagendar = mudouData && !desligou && proxima?.livre ? proxima.id : null;
       const [row] = await tx
         .update(tituloFinanceiro)
         .set({
@@ -322,8 +329,20 @@ export class FinanceiroService {
             .set({ vencimento: novaData, origem: 'recorrencia', origemId: row.id })
             .where(and(eq(tituloFinanceiro.id, proximaParaReagendar), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')));
       }
+      let proximaQueSaiu: { id: string; vencimento: string | null } | null = null;
+      let proximaQueFicou: { id: string; vencimento: string | null; motivo: string } | null = null;
+      if (desligou && proxima) {
+        if (proxima.livre) {
+          const [saiu] = await tx
+            .update(tituloFinanceiro)
+            .set({ status: 'cancelado' })
+            .where(and(eq(tituloFinanceiro.id, proxima.id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
+            .returning({ id: tituloFinanceiro.id, vencimento: tituloFinanceiro.vencimento });
+          proximaQueSaiu = saiu ?? null;
+        } else if (proxima.motivo) proximaQueFicou = { id: proxima.id, vencimento: proxima.vencimento, motivo: proxima.motivo };
+      }
       const prox = quitada ? await this.criarProximaRecorrente(tx, row, atorId) : null;
-      return { row, quitada, prox };
+      return { row, quitada, prox, proximaQueSaiu, proximaQueFicou };
     });
     await this.auditoria.registrar({
       tenantId,
@@ -333,9 +352,42 @@ export class FinanceiroService {
       acao: 'editou_titulo',
       entidadeTipo: 'titulo_financeiro',
       entidadeId: id,
-      detalhe: { descricao: row.descricao, valor: Number(row.valor), ...(quitada ? { quitadaPelaEdicao: true, recorrenteProx: prox } : {}) },
+      detalhe: {
+        descricao: row.descricao,
+        valor: Number(row.valor),
+        ...(quitada ? { quitadaPelaEdicao: true, recorrenteProx: prox } : {}),
+        ...(proximaQueSaiu ? { recorrenciaDesligada: true, proximaCancelada: proximaQueSaiu.id } : {}),
+        ...(proximaQueFicou ? { recorrenciaDesligada: true, proximaMantida: proximaQueFicou.id, motivo: proximaQueFicou.motivo } : {}),
+      },
     });
-    return row;
+    if (proximaQueSaiu)
+      await this.auditoria.registrar({
+        tenantId,
+        atorId,
+        atorPerfil,
+        tipo: 'financeiro',
+        acao: 'cancelou_titulo',
+        entidadeTipo: 'titulo_financeiro',
+        entidadeId: proximaQueSaiu.id,
+        detalhe: { motivo: 'recorrencia_desligada', contaAnterior: id, vencimento: proximaQueSaiu.vencimento },
+      });
+    const AVISO: Record<string, string> = {
+      com_baixa: 'já tem baixa',
+      paga: 'já foi paga',
+      outra_data: 'foi datada à mão',
+    };
+    return {
+      ...row,
+      ...(proximaQueSaiu ? { proximaCancelada: proximaQueSaiu } : {}),
+      ...(proximaQueFicou
+        ? {
+            proximaMantida: {
+              ...proximaQueFicou,
+              aviso: `A próxima conta desta série${proximaQueFicou.vencimento ? ` (vence ${proximaQueFicou.vencimento})` : ''} ${AVISO[proximaQueFicou.motivo] ?? 'não pôde sair'} e continua na lista — estorne ou exclua por lá se não for mais pagar.`,
+            },
+          }
+        : {}),
+    };
   }
 
   /**
@@ -405,25 +457,35 @@ export class FinanceiroService {
   }
 
   /**
-   * A próxima (já existente e em aberto, sem baixa) que ainda está na data que a série daria a partir de `t` — a que o
-   * reagendamento de `t` leva junto (FIN-R3-07). A que alguém já mudou de data, pagou em parte ou quitou fica como está.
+   * A próxima da série que já existe a partir de `t` e se ela está LIVRE — em aberto, sem baixa e ainda na data que a série
+   * daria (travada `for update` antes de somar as baixas, V111). Livre, o reagendamento de `t` a leva junto (FIN-R3-07) e o
+   * "Não repete" a cancela junto (achado 2 da FIN3-B). Senão, o motivo de ficar: `com_baixa`, `paga` ou `outra_data` (alguém
+   * a datou à mão). Sem próxima (ou só cancelada), `null`.
    */
-  private async proximaNaDataDaSerie(tx: any, t: any): Promise<string | null> {
+  private async avaliarProxima(
+    tx: any,
+    t: any,
+  ): Promise<{ id: string; vencimento: string | null; livre: boolean; motivo: 'com_baixa' | 'paga' | 'outra_data' | null } | null> {
     if (!RECORRENTES.has(t.recorrencia) || !t.vencimento) return null;
-    const candidatas = ((await this.proximasExistentes(tx, t.tenantId, [t])).get(t.id) ?? []).filter((x) => x.status === 'aberto');
-    if (!candidatas.length) return null;
+    const todas = ((await this.proximasExistentes(tx, t.tenantId, [t])).get(t.id) ?? []).filter((x) => x.status !== 'cancelado');
+    if (!todas.length) return null;
     const dia = t.recorrencia === 'mensal' ? (await this.diasDaSerie(tx, t.tenantId, [t.id])).get(t.id) : undefined;
     const naData = new Set([proximaData(t.vencimento, t.recorrencia, dia), proximaData(t.vencimento, t.recorrencia)]);
-    for (const c of candidatas) {
-      if (!naData.has(c.vencimento)) continue;
+    let ficou: { id: string; vencimento: string | null; livre: boolean; motivo: 'com_baixa' | 'paga' | 'outra_data' } | null = null;
+    for (const c of todas) {
       const [s] = await tx
         .select()
         .from(tituloFinanceiro)
         .where(and(eq(tituloFinanceiro.id, c.id), eq(tituloFinanceiro.tenantId, t.tenantId)))
         .for('update');
-      if (s?.status === 'aberto' && (await this.centavosBaixados(tx, t.tenantId, s.id, s.tipo)) === 0) return s.id;
+      if (!s || s.status === 'cancelado') continue;
+      const vencimento = s.vencimento ?? null;
+      if (s.status !== 'aberto') ficou ??= { id: s.id, vencimento, livre: false, motivo: 'paga' };
+      else if ((await this.centavosBaixados(tx, t.tenantId, s.id, s.tipo)) !== 0) ficou ??= { id: s.id, vencimento, livre: false, motivo: 'com_baixa' };
+      else if (!naData.has(vencimento)) ficou ??= { id: s.id, vencimento, livre: false, motivo: 'outra_data' };
+      else return { id: s.id, vencimento, livre: true, motivo: null };
     }
-    return null;
+    return ficou;
   }
 
   /**
@@ -735,6 +797,8 @@ export class FinanceiroService {
   // Fluxo de caixa projetado: saldo atual + títulos abertos por vencimento,
   // com saldo acumulado dia a dia (vencidos entram no "hoje"). H2.
   async fluxoCaixa(tenantId: string, dias = 30, atual: string | null = null) {
+    // O teto também aqui (achado 4 da FIN3-B), não só no DTO da rota: quem chama o serviço por dentro não passa da janela.
+    if (!Number.isInteger(dias) || dias < 1 || dias > FLUXO_DIAS_MAX) throw new BadRequestException(FLUXO_DIAS_MSG);
     // O horizonte conta pelo dia da LOJA (FIN-R1-10, 28/11/2026): antes, `Date.now() + dias` virado em texto UTC punha um
     // dia a mais depois das 21h no Brasil.
     const hoje = hojeISO();
