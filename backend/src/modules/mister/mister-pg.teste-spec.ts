@@ -1959,6 +1959,25 @@ export function testesDoMisterComPostgres(): void {
       expect((await perguntasDe('ana'))[1]).toMatchObject({ situacao: 'respondida', conferencia: ['segredo'], resposta: TEXTOS_DO_AGENTE.naoFechou });
     });
 
+    it('ERR-710: o valor que a pessoa escreveu (agora ou numa pergunta da memória) tem origem; o inventado continua anotado', async () => {
+      comIa();
+      const tel = telefone();
+      await ligar('ana', tel);
+      await perguntar(tel, 'o boleto da Light é de 480 reais e vence dia 10/12');
+      ia.roteiro = [falar('Certo: a Light, *R$ 480,00*, vence em 10/12.')];
+      await agente.esvaziar();
+      expect((await perguntasDe('ana'))[0]).toMatchObject({ situacao: 'respondida', conferencia: [] });
+      // A pergunta seguinte não repete o número: ele vem da memória (a fala de antes), e o R$ 512 não veio de ninguém.
+      await perguntar(tel, 'e quanto era mesmo?');
+      ia.roteiro = [falar('Era *R$ 480,00*; antes eu tinha dito R$ 512,00, errado.')];
+      await agente.esvaziar();
+      expect((await perguntasDe('ana'))[1]).toMatchObject({ situacao: 'respondida', conferencia: ['valor_sem_origem'] });
+      await perguntar(tel, 'e a de luz?');
+      ia.roteiro = [falar('A Light é de *R$ 480,00*.')];
+      await agente.esvaziar();
+      expect((await perguntasDe('ana'))[2]).toMatchObject({ situacao: 'respondida', conferencia: [] });
+    });
+
     it('a limpeza diária tira o texto das perguntas com mais de 30 dias e a linha com mais de 90; no servidor da loja o agente não faz nada', async () => {
       const tel = telefone();
       await ligar('ana', tel);
