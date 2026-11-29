@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -37,14 +38,23 @@ export default function TefPage() {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
 
+  // A leitura automática (a cada 10 s) e o "ligar/desligar" passam pela MESMA fila da leitura mais nova (FIN-R3-17 da
+  // auditoria de 29/11/2026): a leitura que saiu ANTES do clique e voltou depois dele pintava "desligado" por cima do "TEF
+  // ligado" já confirmado. Agora a resposta do clique é a mais nova (a velha não pinta), e nenhuma leitura sai enquanto ele
+  // grava (`gravando`).
+  const filaDaConfig = useRef(soAMaisNova()).current;
+  const gravando = useRef(false);
   const lerConfig = useCallback(async () => {
-    try {
-      setCfg((await api.tefConfig()) as any);
-      setErroCfg('');
-    } catch (e) {
-      setErroCfg(e instanceof Error ? e.message : 'Não deu para ler a configuração do TEF.');
-    }
-  }, []);
+    if (gravando.current) return;
+    await filaDaConfig(
+      () => api.tefConfig() as Promise<any>,
+      (c) => {
+        setCfg(c);
+        setErroCfg('');
+      },
+      (e) => setErroCfg(e instanceof Error ? e.message : 'Não deu para ler a configuração do TEF.'),
+    );
+  }, [filaDaConfig]);
 
   const reload = useCallback(async () => {
     const [ps] = await Promise.allSettled([api.tefListar(), lerConfig()]);
@@ -66,16 +76,25 @@ export default function TefPage() {
   }, [reload, router]);
 
   async function toggleAtivo(ativo: boolean) {
-    if (!cfg || erroCfg || salvando) return;
+    if (!cfg || erroCfg || salvando || gravando.current) return;
+    gravando.current = true;
     setSalvando(true);
     try {
       // Só o que a pessoa mudou: o provedor fica o que está gravado.
-      const c = await api.setTefConfig({ ativo });
-      setCfg(c as any);
-      toast.success(ativo ? 'TEF ligado.' : 'TEF desligado.');
+      await filaDaConfig(
+        () => api.setTefConfig({ ativo }) as Promise<any>,
+        (c) => {
+          setCfg(c);
+          toast.success(ativo ? 'TEF ligado.' : 'TEF desligado.');
+        },
+        (e) => {
+          throw e;
+        },
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
     } finally {
+      gravando.current = false;
       setSalvando(false);
     }
   }

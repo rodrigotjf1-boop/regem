@@ -22,6 +22,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { FinanceiroService } from './financeiro.service';
 import { CreateTituloDto } from './dto/create-titulo.dto';
 import { EstornarTituloDto, PagarTituloDto } from './dto/pagar-titulo.dto';
+import { FluxoQueryDto } from './dto/fluxo-query.dto';
 import { exigirBooleano } from '../../common/exigir';
 import { hojeISO } from '../../common/data';
 
@@ -42,8 +43,14 @@ export class FinanceiroController {
     @UnidadeAtual() atual: string | null,
     @Query('tipo') tipo?: string,
     @Query('status') status?: string,
+    // Página (FIN-R3-13): quantas e depois de qual posição. Sem eles, as 300 primeiras de antes.
+    @Query('limite') limite?: string,
+    @Query('apos') apos?: string,
   ) {
-    return this.service.listar(user.tenantId, tipo || undefined, status || undefined, atual);
+    return this.service.listar(user.tenantId, tipo || undefined, status || undefined, atual, {
+      limite: limite ? Number(limite) : undefined,
+      apos: apos || null,
+    });
   }
 
   @Get('resumo')
@@ -54,8 +61,9 @@ export class FinanceiroController {
 
   @Get('fluxo')
   @RequirePerm('financeiro')
-  fluxo(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Query('dias') dias?: string) {
-    return this.service.fluxoCaixa(user.tenantId, dias ? Number(dias) : 30, atual);
+  fluxo(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Query() q: FluxoQueryDto) {
+    // Teto de 366 dias no DTO e no serviço (achado 4 da FIN3-B): acima disso, 400 com o motivo.
+    return this.service.fluxoCaixa(user.tenantId, q?.dias ?? 30, atual);
   }
 
   @Get('dre')

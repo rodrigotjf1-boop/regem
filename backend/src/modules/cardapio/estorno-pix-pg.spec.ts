@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { EstornoPixService, TENTATIVAS_DO_ESTORNO } from './estorno-pix.service';
+import { CardapioService } from './cardapio.service';
 import { pixSemEstorno } from '../mister/mister-conciliacao';
 import { hojeISO, somarDias } from '../../common/data';
 
@@ -35,13 +36,22 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   const devolvidoPor = new Map<string, number>();
   // O que acontece ENQUANTO o gateway responde (FIN-R2-20: outra réplica pega a vez e termina antes desta voltar).
   let duranteAChamada: ((pagamento: string) => Promise<void>) | null = null;
+  // FIN-R3-04: como o provedor respondeu ao PEDIDO de estorno (sem entrada: saiu de vez) e o que ele diz ao CONFERIR, pelo protocolo.
+  const situacaoDoPedido = new Map<string, 'feito' | 'processando'>();
+  const desfecho = new Map<string, 'feito' | 'processando' | 'negado'>();
+  const conferidos: string[] = [];
   const gateway = {
     reembolsarPagamentoTotal: async (tenantId: string, provedor: string, pagamento: string) => {
       chamadas.push({ tenantId, provedor, pagamento });
       if (duranteAChamada) await duranteAChamada(pagamento);
       await new Promise((r) => setTimeout(r, 30)); // a chamada leva tempo: duas réplicas juntas se cruzam aqui
       if (falhar(pagamento)) throw new Error('Mercado Pago refund 400: saldo insuficiente');
-      return { id: `est-${pagamento}`, status: 'approved', devolvido: devolvidoPor.get(pagamento) ?? null };
+      const situacao = situacaoDoPedido.get(pagamento) ?? 'feito';
+      return { id: `est-${pagamento}`, status: situacao === 'feito' ? 'approved' : 'processing', situacao, devolvido: devolvidoPor.get(pagamento) ?? null };
+    },
+    conferirEstorno: async (_tenantId: string, _provedor: string, _pagamento: string, protocolo: string) => {
+      conferidos.push(protocolo);
+      return desfecho.get(protocolo) ?? 'processando';
     },
   };
   const eventos: any[] = [];
@@ -88,10 +98,14 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     eventos.length = 0;
     falhar = () => false;
     duranteAChamada = null;
+    situacaoDoPedido.clear();
+    desfecho.clear();
+    conferidos.length = 0;
     // os pedidos de outros testes (de outras empresas) também podem entrar: a conferência é sempre pelo pedido
   });
   afterAll(async () => {
-    for (const t of ['pedido_estorno', 'atendimento_chamado', 'pedido_externo', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => {});
+    for (const t of ['pedido_estorno', 'atendimento_chamado', 'pedido_externo', 'integracao', 'cardapio_config', 'unidade'])
+      await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
   });
@@ -263,5 +277,167 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     expect(await estorno(preso.id)).toMatchObject({ situacao: 'feito' });
     expect(await estorno(agora.id)).toMatchObject({ situacao: 'processando' });
     expect(chamadas.filter((c) => c.pagamento === agora.pagamento)).toHaveLength(0);
+  });
+
+  // ── rodada 3 da auditoria do Financeiro (29/11/2026) ──────────────────────────────────────────────────────────────────
+
+  it('FIN-R2-20 (lote): a vez de B vence enquanto o gateway responde por A e outra réplica estorna B — esta volta NÃO pede o 2º estorno de B', async () => {
+    const a = await pedido();
+    const b = await pedido();
+    await svc.enfileirar();
+    const outra = new EstornoPixService(db, gateway as any);
+    duranteAChamada = async (pg) => {
+      if (pg !== a.pagamento && pg !== b.pagamento) return;
+      duranteAChamada = null;
+      const o = pg === a.pagamento ? b : a; // o OUTRO do lote: a vez dele vence e a outra réplica o estorna
+      await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [o.id]);
+      await outra.volta();
+    };
+    await svc.volta();
+    for (const p of [a, b]) {
+      expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1);
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', tentativas: 1 });
+    }
+  });
+
+  it('FIN-R3-05: a 3ª falha com o caso que NÃO grava não fecha o estorno calado — ele volta e, na vez seguinte, fecha COM o caso', async () => {
+    const p = await pedido({ total: 19.9 });
+    falhar = (pg) => pg === p.pagamento;
+    await svc.volta();
+    await svc.volta();
+    // O caso do Atendimento é recusado pelo banco na 3ª falha (gatilho só desta empresa).
+    await q(`create or replace function teste_recusa_caso_fin3c() returns trigger language plpgsql as $f$ begin raise exception 'caso recusado (teste)'; end $f$`);
+    await q(`create trigger teste_recusa_caso_fin3c before insert on atendimento_chamado for each row when (new.tenant_id = '${T}'::uuid) execute function teste_recusa_caso_fin3c()`);
+    try {
+      await svc.volta().catch(() => undefined);
+    } finally {
+      await q(`drop trigger if exists teste_recusa_caso_fin3c on atendimento_chamado`);
+      await q(`drop function if exists teste_recusa_caso_fin3c()`);
+    }
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+    expect((await estorno(p.id)).situacao).not.toBe('falhou');
+    // A vez vence (5 min) e a volta seguinte tenta de novo: a falha agora fecha JUNTO com o caso.
+    await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
+    await svc.volta();
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'falhou' });
+    expect(await q(`select prioridade from atendimento_chamado where pedido_id = $1`, [p.id])).toEqual([{ prioridade: 'urgente' }]);
+  });
+
+  describe('FIN-R3-04: o estorno que o provedor deixa EM PROCESSAMENTO (a Rede responde 360)', () => {
+    const daqui30min = (id: string) => q(`update pedido_estorno set atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [id]);
+
+    it('não vira "feito": guarda o protocolo, confere depois (a cada 30 min, sem pedir de novo) e só fecha com o desfecho', async () => {
+      const p = await pedido({ provedor: 'rede', total: 42 });
+      situacaoDoPedido.set(p.pagamento!, 'processando');
+      await svc.volta();
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', estorno_id: `est-${p.pagamento}`, feito_em: null });
+      // logo depois: nem pede de novo nem confere
+      await svc.volta();
+      expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1);
+      expect(conferidos).toEqual([]);
+      // 30 min depois: confere pelo protocolo — ainda em processamento, segue esperando
+      await daqui30min(p.id);
+      await svc.volta();
+      expect(conferidos).toEqual([`est-${p.pagamento}`]);
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', estorno_id: `est-${p.pagamento}` });
+      // o desfecho chega: feito, sem um 2º pedido de estorno e sem caso
+      desfecho.set(`est-${p.pagamento}`, 'feito');
+      await daqui30min(p.id);
+      await svc.volta();
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', estorno_id: `est-${p.pagamento}` });
+      expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1);
+      expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+    });
+
+    it('a devolução NEGADA volta à fila sem o protocolo e pede de novo; a que fica sem desfecho por 3 dias vira caso URGENTE com o protocolo', async () => {
+      const negada = await pedido({ provedor: 'rede' });
+      situacaoDoPedido.set(negada.pagamento!, 'processando');
+      await svc.volta();
+      desfecho.set(`est-${negada.pagamento}`, 'negado');
+      situacaoDoPedido.delete(negada.pagamento!); // o 2º pedido sai de vez
+      await daqui30min(negada.id);
+      await svc.volta();
+      expect(await estorno(negada.id)).toMatchObject({ situacao: 'pendente', estorno_id: null });
+      await svc.volta();
+      expect(await estorno(negada.id)).toMatchObject({ situacao: 'feito', tentativas: 2 });
+      expect(chamadas.filter((c) => c.pagamento === negada.pagamento)).toHaveLength(2);
+
+      const semDesfecho = await pedido({ provedor: 'rede', total: 25 });
+      situacaoDoPedido.set(semDesfecho.pagamento!, 'processando');
+      await svc.volta();
+      await q(`update pedido_estorno set criado_em = now() - interval '4 days', atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [semDesfecho.id]);
+      await svc.volta();
+      expect(await estorno(semDesfecho.id)).toMatchObject({ situacao: 'falhou' });
+      const casos = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [semDesfecho.id]);
+      expect(casos).toHaveLength(1);
+      expect(casos[0].prioridade).toBe('urgente');
+      expect(casos[0].mensagem).toMatch(
+        new RegExp(`^O estorno do Pix do pedido #\\d+ \\(R\\$\\s?25,00\\) foi pedido à Rede, mas ela não confirmou a devolução em 3 dias: confira no portal da Rede se o dinheiro voltou ao cliente e, se não voltou, devolva pelo app da Rede\\. Protocolo da devolução: est-${semDesfecho.pagamento}$`),
+      );
+    });
+  });
+
+  describe('FIN-R3-03: o Pix do sinal que chega DEPOIS do cancelamento da encomenda', () => {
+    const fetchAntes = global.fetch;
+    const mpEnvAntes = process.env.MP_ACCESS_TOKEN;
+    const pedidosAoMp: string[] = [];
+    const u = {} as any;
+    const deliveryFalso = { aceitar: async () => undefined, notificarN8n: async () => undefined, cancelarSistema: async () => undefined } as any;
+    const cardapio = new CardapioService(db, u, deliveryFalso, u, u, u, u, u);
+    beforeAll(async () => {
+      delete process.env.MP_ACCESS_TOKEN;
+      await q(`insert into cardapio_config (tenant_id, token, ativo, auto_kds) values ($1, $2, true, false) on conflict do nothing`, [T, `tk-${randomUUID()}`]);
+      await q(`insert into integracao (tenant_id, canal, ativo, token) values ($1, 'mercadopago', true, 'token-de-teste') on conflict do nothing`, [T]);
+      // O Mercado Pago de mentira: o Pix do sinal está aprovado; o pedido de devolução direto "cai" (o processo morre antes).
+      global.fetch = (async (url: any, init: any) => {
+        const caminho = new URL(String(url)).pathname;
+        if (/\/refunds$/.test(caminho)) {
+          pedidosAoMp.push(`${init?.method ?? 'GET'} ${caminho}`);
+          throw new TypeError('fetch failed');
+        }
+        const m = caminho.match(/^\/v1\/payments\/([^/]+)$/);
+        if (!m) throw new Error(`fetch inesperado: ${url}`);
+        return new Response(JSON.stringify({ id: m[1], status: 'approved', external_reference: null }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as any;
+    });
+    afterAll(() => {
+      global.fetch = fetchAntes;
+      if (mpEnvAntes === undefined) delete process.env.MP_ACCESS_TOKEN;
+      else process.env.MP_ACCESS_TOKEN = mpEnvAntes;
+    });
+
+    it('a devolução fica gravada NA MESMA transação da confirmação: o processo que cai logo depois não perde o estorno; o aviso repetido não vira "pago"', async () => {
+      const pagamento = `pay-${randomUUID().slice(0, 8)}`;
+      const [r] = await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, pago, status_pagamento, gateway_provider, gateway_payment_id,
+                                     sinal_status, sinal_pct, sinal_valor, display_id, cliente_nome, cliente_telefone, cancelado_em, agendamento)
+         values ($1, $2, 'cardapio', 'retirada', '[]', 100, 'cancelado', false, 'aguardando', 'mercadopago', $3, 'pendente', '30', 30, '4321',
+                 'Cliente Teste', '21900000000', now(), now() + interval '2 days')
+         returning id`,
+        [T, loja, pagamento],
+      );
+      // O provedor avisa — e repete o aviso (FIN-R2-17: o repetido não pode virar "pedido pago"; CAR-B-04: nem sai o aviso
+      // "Encomenda confirmada" ao cliente).
+      let avisos = 0;
+      const avisoAntes = (cardapio as any).avisarSinalPago;
+      (cardapio as any).avisarSinalPago = async () => {
+        avisos++;
+      };
+      try {
+        for (let i = 0; i < 3; i++) await cardapio.webhookMercadoPago(pagamento);
+      } finally {
+        (cardapio as any).avisarSinalPago = avisoAntes;
+      }
+      expect(avisos).toBe(0);
+      const gravado = async () => (await q(`select pago, status_pagamento, sinal_status from pedido_externo where id = $1`, [r.id]))[0];
+      expect(await gravado()).toEqual({ pago: false, status_pagamento: 'sinal_pago', sinal_status: 'reembolso_pendente' });
+      expect(await q(`select situacao, valor, provedor from pedido_estorno where pedido_id = $1`, [r.id])).toEqual([{ situacao: 'pendente', valor: '30.00', provedor: 'mercadopago' }]);
+      // A fila devolve — o pedido direto ao Mercado Pago nem existe mais (era o que se perdia se o processo caísse ali).
+      expect(pedidosAoMp).toEqual([]);
+      await svc.volta();
+      expect(chamadas.filter((c) => c.pagamento === pagamento)).toHaveLength(1);
+      expect(await estorno(r.id)).toMatchObject({ situacao: 'feito' });
+      expect(await gravado()).toEqual({ pago: false, status_pagamento: 'sinal_pago', sinal_status: 'reembolsado' });
+    });
   });
 });

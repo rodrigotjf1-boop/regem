@@ -98,6 +98,12 @@ describe('ajustes do motor', () => {
     expect(esforcoDoAtendente({ ATENDENTE_ESFORCO: 'MEDIUM' })).toBe('medium');
     expect(esforcoDoAtendente({ ATENDENTE_ESFORCO: 'max' })).toBe('low');
   });
+  it('A5: o esforço pelo momento — médio com pedido sendo montado (ERR-663), baixo no resto; a variável força um valor só', () => {
+    expect(esforcoDoAtendente({}, true)).toBe('medium');
+    expect(esforcoDoAtendente({}, false)).toBe('low');
+    expect(esforcoDoAtendente({ ATENDENTE_ESFORCO: 'low' }, true)).toBe('low');
+    expect(esforcoDoAtendente({ ATENDENTE_ESFORCO: 'high' }, false)).toBe('high');
+  });
   it('simultâneas: 1 a 200, senão 30', () => {
     expect(simultaneasDoAtendente({})).toBe(30);
     expect(simultaneasDoAtendente({ ATENDENTE_SIMULTANEOS: '5' })).toBe(5);

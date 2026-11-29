@@ -184,6 +184,28 @@ export async function reembolsarPagamentoMP(
   return { id: String(j.id ?? ''), status: j.status ?? 'approved' };
 }
 
+/**
+ * O estorno do Mercado Pago saiu de vez? Pela situação do reembolso (doc: `status` do refund — approved, in_process, rejected,
+ * cancelled, authorized). FIN-R3-04 (rodada 3 do Financeiro, 29/11/2026): o reembolso "in_process" virava "feito".
+ */
+export function situacaoDoEstornoMP(status: string | null | undefined): 'feito' | 'processando' | 'negado' {
+  const s = String(status ?? '').trim().toLowerCase();
+  if (s === 'rejected' || s === 'cancelled') return 'negado';
+  if (s === 'in_process' || s === 'pending' || s === 'authorized') return 'processando';
+  return 'feito'; // approved, e o 'refunded' do pagamento já devolvido por inteiro
+}
+
+/** A situação de um reembolso pelo id (`GET /v1/payments/{id}/refunds/{refund_id}`). Lança em falha da consulta. */
+export async function consultarEstornoMP(token: string, paymentId: string, refundId: string): Promise<'feito' | 'processando' | 'negado'> {
+  const res = await fetch(`${API}/v1/payments/${encodeURIComponent(paymentId)}/refunds/${encodeURIComponent(refundId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(FIN_TIMEOUT_CONSULTA_MS),
+  });
+  if (!res.ok) throw new Error(`Mercado Pago refund status ${res.status}`);
+  const j: any = await res.json();
+  return situacaoDoEstornoMP(j?.status);
+}
+
 /** O valor pago e o quanto já voltou ao cliente (`transaction_amount` e `transaction_amount_refunded` do pagamento). */
 export async function valoresDoPagamentoMP(token: string, paymentId: string): Promise<{ total: number | null; devolvido: number }> {
   const res = await fetch(`${API}/v1/payments/${paymentId}`, {
