@@ -29,7 +29,8 @@ descrever('o canal avança ou cancela e a venda acompanha (Postgres, loja só na
   const pool = new Pool({ connectionString: URL_PG, max: 8 });
   const db = drizzle(pool, { schema }) as any;
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
-  const auditoria = { registrar: async () => undefined } as any;
+  const auditados: any[] = [];
+  const auditoria = { registrar: async (a: any) => void auditados.push(a) } as any;
   const eventos = { emit: () => true } as any;
   const empresas: string[] = [];
   const log = { warn: () => undefined, log: () => undefined, error: () => undefined, debug: () => undefined };
@@ -132,6 +133,19 @@ descrever('o canal avança ou cancela e a venda acompanha (Postgres, loja só na
     expect({ acked, ...(await estado(id)) }).toMatchObject({ acked: [], status: 'cancelado', comanda: 'fechada' });
     await p.tick();
     expect({ acked, ...(await estado(id)) }).toMatchObject({ acked: ['e1'], status: 'cancelado', comanda: 'cancelada' });
+  });
+
+  it('INT-R1-03: o segundo estorno da mesma venda (o canal repetindo o cancelamento) não refaz a auditoria nem o aviso', async () => {
+    const t = await loja();
+    const id = await pedido(t, 'ifood', 'ifood-' + randomUUID());
+    const s = servico();
+    await s.aceitar(t, null, id);
+    const [{ comanda_id: comandaId }] = await q(`select comanda_id::text from pedido_externo where id = $1`, [id]);
+    const vendas = (s as any).vendas;
+    await vendas.estornarVendaExterna(t, null, 'servico', comandaId, 'Cancelado pelo ifood', true);
+    const segundo = await vendas.estornarVendaExterna(t, null, 'servico', comandaId, 'Cancelado pelo ifood', true);
+    expect(auditados.filter((a) => a.acao === 'cancelou_delivery' && a.entidadeId === comandaId)).toHaveLength(1);
+    expect(segundo).toMatchObject({ ok: true, jaEstavaCancelada: true });
   });
 
   it('INT-R1-03: cancelado com a venda de pé numa loja só da nuvem → o resgate da nuvem desfaz a venda', async () => {

@@ -645,8 +645,10 @@ export class DeliveryService {
       // Sem a venda aqui (ainda não desceu pelo sincronismo), ou já desfeita por outro caminho
       // (totem sem cupom fiscal): nada a estornar de novo.
       if (!c || c.status === 'cancelada') return 'sem_venda';
-      await this.vendas.estornarVendaExterna(tenantId, null, 'servico', ped.comandaId, motivo, true);
-      return 'desfeita';
+      // Dois cancelamentos juntos: o segundo espera a trava da comanda e acha a venda já desfeita — 'sem_venda', sem repetir
+      // o aviso nem a auditoria (INT-R1-03).
+      const r: { jaEstavaCancelada?: boolean } = await this.vendas.estornarVendaExterna(tenantId, null, 'servico', ped.comandaId, motivo, true);
+      return r?.jaEstavaCancelada ? 'sem_venda' : 'desfeita';
     } catch (e: any) {
       this.logger.error(
         `pedido ${ped.id} cancelado, mas a venda/cozinha NÃO foi desfeita (comanda ${ped.comandaId}): ${e?.message ?? e}`,
