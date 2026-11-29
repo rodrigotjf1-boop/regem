@@ -132,9 +132,10 @@ import {
   consultarEstornoMP,
   situacaoDoEstornoMP,
 } from '../../common/mercadopago';
-import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank } from '../../common/pagbank';
+import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank, situacaoDaDevolucaoPagBank } from '../../common/pagbank';
 import { criarPixRede, consultarDevolucaoRede, consultarPagamentoRede, reembolsarPagamentoRede, type ConsultaPixRede, type CredencialRede } from '../../common/erede';
 import { GATEWAYS_DO_PIX } from '../../common/prazo-estorno-pix';
+import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { lerCredencialRede } from '../../common/credencial-rede';
 import { ehServidorLocal } from '../../common/modo';
 import { decidirPrazoPixRede, type DecisaoDoPrazo } from './prazo-pix-rede';
@@ -3517,8 +3518,9 @@ export class CardapioService {
     if (provedor === 'pagseguro') {
       const t = await this.resolvePagseguroToken(tenantId);
       if (!t) throw new Error('sem o token do PagBank');
-      // O PagBank devolve a cobrança cancelada (CANCELED) na hora: não há "em processamento" a conferir.
-      return { ...(await reembolsarPagamentoPagBank(t, paymentId)), situacao: 'feito' };
+      // A doc do PagBank mostra a devolução total respondendo a cobrança CANCELED; a resposta sem isso (nem o valor inteiro em
+      // `amount.summary.refunded`) fica 'processando' e se confere pela consulta do pedido (`pagbank.ts`).
+      return reembolsarPagamentoPagBank(t, paymentId);
     }
     if (provedor === 'rede') {
       const c = await lerCredencialRede(this.db, tenantId);
@@ -3555,7 +3557,12 @@ export class CardapioService {
       if (!t) throw new Error('sem o token do Mercado Pago');
       return consultarEstornoMP(t, paymentId, protocolo);
     }
-    return 'feito'; // o PagBank não deixa estorno em processamento
+    if (provedor === 'pagseguro') {
+      const t = await this.resolvePagseguroToken(tenantId);
+      if (!t) throw new Error('sem o token do PagBank');
+      return situacaoDaDevolucaoPagBank(t, paymentId);
+    }
+    throw new Error(`gateway desconhecido: ${provedor}`);
   }
 
   // ===== Pix AVULSO da loja (mig 373 — o Pix do adicional que o robô põe no pedido já pago) =====
@@ -3647,7 +3654,21 @@ export class CardapioService {
   // Estorna o sinal PAGO de uma encomenda cancelada. Idempotente pelo status:
   // só age quando sinal_status='pago'. Sucesso → 'reembolsado'; falha do gateway
   // (ou sem token) → 'reembolso_pendente' (fallback manual do lojista).
-  async reembolsarSinal(tenantId: string, pedidoId: string): Promise<{ ok: boolean; manual?: boolean }> {
+  async reembolsarSinal(tenantId: string, pedidoId: string): Promise<{ ok: boolean; manual?: boolean; fila?: boolean }> {
+    // Na NUVEM, o sinal pago da encomenda CANCELADA vai para a fila durável do estorno (`common/fila-do-sinal.ts`, a família
+    // do FIN-R3-03): a rotina devolve, com as tentativas e o caso urgente. O pedido ao provedor daqui (abaixo) fica para o
+    // que não entra na fila (o servidor da loja, gateway sem Pix, pedido não cancelado).
+    const [atual] = await this.db
+      .select({
+        status: pedidoExterno.status,
+        sinalStatus: pedidoExterno.sinalStatus,
+        gatewayPaymentId: pedidoExterno.gatewayPaymentId,
+        gatewayProvider: pedidoExterno.gatewayProvider,
+      })
+      .from(pedidoExterno)
+      .where(and(eq(pedidoExterno.id, pedidoId), eq(pedidoExterno.tenantId, tenantId)));
+    if (!atual) return { ok: false };
+    if (atual.status === 'cancelado' && temSinalNaFila(atual) && (await sinalParaAFilaDoEstorno(this.db, pedidoId))) return { ok: false, fila: true };
     // RESERVA o estorno numa gravação condicional (CAR-B-04 da revisão de 25/11/2026): só quem tira o sinal de 'pago' segue para o
     // provedor. Antes a leitura era solta — o cancelamento do cliente e a aprovação tardia do Pix podiam ler 'pago' juntos e
     // devolver o sinal DUAS vezes. Enquanto o provedor responde, o sinal fica 'reembolso_pendente' (o mesmo estado da falha:
@@ -3736,25 +3757,28 @@ export class CardapioService {
       throw new BadRequestException(
         'O prazo para cancelar com reembolso já passou. Fale com a loja.',
       );
-    // Estorna o sinal ANTES de cancelar (para devolver o resultado ao cliente).
-    let reembolso = temSinalPago ? await this.reembolsarSinal(cfg.tenantId, pedidoId) : null;
+    // Cancela PRIMEIRO: na nuvem, a transação do cancelamento põe o sinal pago na fila durável do estorno (família do FIN-R3-03,
+    // rodada 3 do Financeiro — antes a devolução era pedida ao provedor aqui, antes de cancelar, sem nada gravado: o processo
+    // que caía no meio perdia o estorno).
     await this.delivery.cancelarSistema(cfg.tenantId, pedidoId, 'Cancelado pelo cliente (encomenda)');
-    // O Pix do sinal que foi aprovado ENQUANTO o cancelamento corria (CAR-B-04): relido depois de cancelar, ele volta também. A
-    // reserva do estorno (`reembolsarSinal`) garante uma devolução só, mesmo se a aprovação tardia chegar a devolver junto.
-    if (!temSinalPago) {
-      const [depois] = await this.db
-        .select({ sinalStatus: pedidoExterno.sinalStatus })
-        .from(pedidoExterno)
-        .where(and(eq(pedidoExterno.id, pedidoId), eq(pedidoExterno.tenantId, cfg.tenantId)));
-      if (depois?.sinalStatus === 'pago') reembolso = await this.reembolsarSinal(cfg.tenantId, pedidoId);
+    // O sinal relido depois de cancelar: o que ficou 'pago' (o servidor da loja, gateway sem fila, ou o Pix aprovado ENQUANTO o
+    // cancelamento corria — CAR-B-04) segue por `reembolsarSinal`, que tenta a fila antes do pedido direto; a reserva garante
+    // uma devolução só.
+    const ler = async () =>
+      (
+        await this.db
+          .select({ sinalStatus: pedidoExterno.sinalStatus })
+          .from(pedidoExterno)
+          .where(and(eq(pedidoExterno.id, pedidoId), eq(pedidoExterno.tenantId, cfg.tenantId)))
+      )[0]?.sinalStatus ?? null;
+    let sinal = await ler();
+    if (sinal === 'pago') {
+      await this.reembolsarSinal(cfg.tenantId, pedidoId);
+      sinal = await ler();
     }
     return {
       ok: true,
-      reembolso: reembolso
-        ? reembolso.ok
-          ? 'estornado'
-          : 'estorno_pendente'
-        : null,
+      reembolso: sinal === 'reembolsado' ? 'estornado' : sinal === 'reembolso_pendente' || (temSinalPago && sinal === 'pago') ? 'estorno_pendente' : null,
     };
   }
 
