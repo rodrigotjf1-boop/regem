@@ -12,6 +12,13 @@ import { DesperdicioService } from './desperdicio.service';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
 import { MOTIVOS_DESPERDICIO, exigirMotivo } from './motivos';
 
+// O custo (base do valor da perda em R$) só sai para quem tem "ver valores em R$" — a MESMA projeção na lista e na resposta
+// do registro (EST-R2-04, auditoria do Estoque, 29/11/2026: o POST devolvia a linha inteira, com o custo que a lista escondia).
+// O custo continua gravado no registro para o uso interno (relatórios, CMV); só a resposta muda.
+export function semCustoSeNaoVe<T extends { custoUnitario?: unknown }>(user: AuthUser, linha: T): T {
+  return user.permissoes?.ver_financeiro ? linha : { ...linha, custoUnitario: null };
+}
+
 @Controller('desperdicios')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
 export class DesperdicioController {
@@ -32,7 +39,9 @@ export class DesperdicioController {
     // Motivo é da LISTA (motivos.ts): o que vier de fora dela é recusado, não vira motivo novo.
     // Sem motivo continua valendo (campo opcional).
     const motivo = dto.motivo === undefined || dto.motivo.trim() === '' ? undefined : exigirMotivo(dto.motivo);
-    return this.service.create(user.tenantId, { ...dto, motivo }, atual, undefined, user.colaboradorId);
+    return this.service
+      .create(user.tenantId, { ...dto, motivo }, atual, undefined, user.colaboradorId)
+      .then((linha) => semCustoSeNaoVe(user, linha));
   }
 
   // Lista fechada de motivos (a tela não guarda cópia). Mesma permissão do registro.
@@ -54,9 +63,6 @@ export class DesperdicioController {
     @Query('fim') fim?: string,
   ) {
     const periodo = periodoDaConsulta(inicio, fim);
-    const verFinanceiro = !!user.permissoes?.ver_financeiro;
-    return this.service
-      .findAll(user, atual, periodo)
-      .then((lista) => (verFinanceiro ? lista : lista.map((d) => ({ ...d, custoUnitario: null }))));
+    return this.service.findAll(user, atual, periodo).then((lista) => lista.map((d) => semCustoSeNaoVe(user, d)));
   }
 }
