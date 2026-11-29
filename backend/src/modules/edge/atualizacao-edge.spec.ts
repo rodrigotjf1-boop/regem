@@ -105,29 +105,42 @@ descrever('atualização do servidor local (Postgres com todas as migrations)', 
 
   it('trava de operação: API e daemon enxergam o mesmo caixa aberto e pedido em produção', async () => {
     process.env.EDGE_UNIDADE_ID = LOJA;
-    const daemon = async (loja: string | null) => (await q(sqlDoDaemon(), [loja])).rows[0];
-    // Banco do CI é compartilhado: compara por DIFERENÇA a partir da linha de base.
-    const base = await svc.operacaoEmAndamento();
-    const baseD = await daemon(LOJA);
-    expect(baseD.caixas).toBe(base.caixasAbertos);
-    expect(baseD.pedidos).toBe(base.pedidosEmProducao);
+    // As duas consultas contam "desta loja OU sem loja" SEM filtro de empresa (o banco da loja tem uma
+    // empresa só). No CI o banco é dividido entre as specs: um pedido "sem loja" de outra spec gravado ou
+    // apagado entre a leitura da API e a do daemon fazia a linha de base divergir (1 × 2) — o teste caía
+    // em PR que não mexia aqui. Por isso tudo roda numa conexão SÓ, numa transação REPEATABLE READ: a
+    // foto é a mesma para as duas consultas, as próprias inserções aparecem nela e o rollback limpa.
+    const c = await pool.connect();
+    try {
+      await c.query('begin isolation level repeatable read');
+      const svcT = new EdgeService(drizzle(c) as any);
+      const qt = (s: string, p: any[] = []) => c.query(s, p);
+      const daemon = async (loja: string | null) => (await qt(sqlDoDaemon(), [loja])).rows[0];
+      const base = await svcT.operacaoEmAndamento();
+      const baseD = await daemon(LOJA);
+      expect(baseD.caixas).toBe(base.caixasAbertos);
+      expect(baseD.pedidos).toBe(base.pedidosEmProducao);
 
-    // caixa esquecido aberto há 2 dias NÃO trava; caixa da OUTRA loja também não
-    await q(`insert into caixa_sessao (tenant_id, unidade_id, status, aberta_em) values ($1,$2,'aberta', now() - interval '2 days')`, [T, LOJA]);
-    await q(`insert into caixa_sessao (tenant_id, unidade_id, status) values ($1,$2,'aberta')`, [T, OUTRA]);
-    expect((await svc.operacaoEmAndamento()).caixasAbertos).toBe(base.caixasAbertos);
-    expect((await daemon(LOJA)).caixas).toBe(base.caixasAbertos);
+      // caixa esquecido aberto há 2 dias NÃO trava; caixa da OUTRA loja também não
+      await qt(`insert into caixa_sessao (tenant_id, unidade_id, status, aberta_em) values ($1,$2,'aberta', now() - interval '2 days')`, [T, LOJA]);
+      await qt(`insert into caixa_sessao (tenant_id, unidade_id, status) values ($1,$2,'aberta')`, [T, OUTRA]);
+      expect((await svcT.operacaoEmAndamento()).caixasAbertos).toBe(base.caixasAbertos);
+      expect((await daemon(LOJA)).caixas).toBe(base.caixasAbertos);
 
-    // caixa aberto agora e pedido em preparo DESTA loja travam; pedido pronto não
-    await q(`insert into caixa_sessao (tenant_id, unidade_id, status) values ($1,$2,'aberta')`, [T, LOJA]);
-    await q(`insert into producao_pedido (tenant_id, unidade_id, status) values ($1,$2,'preparo')`, [T, LOJA]);
-    await q(`insert into producao_pedido (tenant_id, unidade_id, status) values ($1,$2,'pronto')`, [T, LOJA]);
-    const api = await svc.operacaoEmAndamento();
-    expect(api.caixasAbertos).toBe(base.caixasAbertos + 1);
-    expect(api.pedidosEmProducao).toBe(base.pedidosEmProducao + 1);
-    const d = await daemon(LOJA);
-    expect(d.caixas).toBe(api.caixasAbertos);
-    expect(d.pedidos).toBe(api.pedidosEmProducao);
+      // caixa aberto agora e pedido em preparo DESTA loja travam; pedido pronto não
+      await qt(`insert into caixa_sessao (tenant_id, unidade_id, status) values ($1,$2,'aberta')`, [T, LOJA]);
+      await qt(`insert into producao_pedido (tenant_id, unidade_id, status) values ($1,$2,'preparo')`, [T, LOJA]);
+      await qt(`insert into producao_pedido (tenant_id, unidade_id, status) values ($1,$2,'pronto')`, [T, LOJA]);
+      const api = await svcT.operacaoEmAndamento();
+      expect(api.caixasAbertos).toBe(base.caixasAbertos + 1);
+      expect(api.pedidosEmProducao).toBe(base.pedidosEmProducao + 1);
+      const d = await daemon(LOJA);
+      expect(d.caixas).toBe(api.caixasAbertos);
+      expect(d.pedidos).toBe(api.pedidosEmProducao);
+    } finally {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+    }
   });
 });
 
