@@ -163,7 +163,8 @@ describe('IfoodPoller — o que o Regem ainda não trata vai à telemetria', () 
     else process.env.EDGE_MODE = edge;
   });
 
-  it('DAR, OPA, o desconhecido e a disputa sem id são anotados; o informativo e o tratado, não; todos confirmados', async () => {
+  // 29/11/2026 (INT-R1-08, 21): DAR e OPA deixaram a telemetria — viram caso na central (`ifood-eventos-r1.spec`).
+  it('o desconhecido e a disputa sem id são anotados; DAR e OPA viram caso; o informativo e o tratado, não; todos confirmados', async () => {
     const eventos = [
       { id: 'e1', code: 'DAR', fullCode: 'DELIVERY_ADDRESS_CHANGE_REQUESTED', orderId: 'o-1', metadata: { address: { complement: 'apto 2' } } },
       { id: 'e2', code: 'OPA', fullCode: 'ORDER_PATCHED', orderId: 'o-2', metadata: { changes: [{ changeType: 'ADD_ITEMS' }] } },
@@ -175,6 +176,7 @@ describe('IfoodPoller — o que o Regem ainda não trata vai à telemetria', () 
     ];
     const reconhecidos: any[] = [];
     const anotados: string[] = [];
+    const casos: string[] = [];
     const poller = new IfoodPoller(
       {
         integracoesAtivas: async () => [ig],
@@ -182,12 +184,16 @@ describe('IfoodPoller — o que o Regem ainda não trata vai à telemetria', () 
         acknowledge: async (_ig: any, evs: any[]) => void reconhecidos.push(...evs),
         reconciliarCancels: async () => 0,
         registrarDisputa: async (_ig: any, ev: any) => ({ aberto: !!ev.metadata?.id, id: ev.metadata?.id ? 'c-1' : null }),
-        anotarEventoNaoTratado: async (_ig: any, ev: any) => void anotados.push(ev.id),
+        registrarPedidoAlterado: async (_ig: any, ev: any) => (casos.push(ev.id), { gravado: true, aberto: true }),
+        registrarPedidoDeEndereco: async (_ig: any, ev: any) => (casos.push(ev.id), { gravado: true, aberto: true }),
+        // Gravou (true): o evento pode ser confirmado — a decisão do dono é o diagnóstico antes da confirmação.
+        anotarEventoNaoTratado: async (_ig: any, ev: any) => (anotados.push(ev.id), true),
       } as any,
       {} as any,
     );
     await poller.tick();
-    expect(anotados).toEqual(['e1', 'e2', 'e3', 'e4']);
+    expect(anotados).toEqual(['e3', 'e4']);
+    expect(casos).toEqual(['e1', 'e2']);
     expect(reconhecidos.map((e) => e.id)).toEqual(['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7']);
   });
 });
@@ -215,7 +221,8 @@ describe('IfoodPoller — o tempo de cada parte na linha do log', () => {
         integracoesAtivas: async () => [ig],
         // 1ª volta: dois eventos (o iFood leva 120 ms); 2ª: nenhum.
         polling: async () => ((agora += 120), vez++ === 0 ? [{ id: 'e1', code: 'ADR', orderId: 'o-1' }, { id: 'e2', code: 'XYZ', orderId: 'o-2' }] : []),
-        anotarEventoNaoTratado: async () => void (agora += 35),
+        // Gravou (true): o diagnóstico vem antes da confirmação (decisão do dono, 29/11).
+        anotarEventoNaoTratado: async () => ((agora += 35), true),
         acknowledge: async () => void (agora += 80),
         reconciliarCancels: async () => 0,
       } as any,
