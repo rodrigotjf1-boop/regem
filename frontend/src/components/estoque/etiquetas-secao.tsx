@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, PackageOpen, Plus, Recycle } from 'lucide-react';
 import { api, getCategoria, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { uuid } from '@/lib/uuid';
+import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -242,6 +244,9 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
   const [fabricacao, setFabricacao] = useState(hojeIso);
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
+  // A intenção desta gaveta (EST-R2-11): o "Gerar" repetido depois de um erro leva a MESMA chave — se a 1ª vez chegou a
+  // gravar, o servidor devolve o conjunto já gerado em vez de criar e imprimir outro. A gaveta fecha ao gerar.
+  const chave = useRef(uuid()).current;
 
   async function gerar(e: React.FormEvent) {
     e.preventDefault();
@@ -259,8 +264,11 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
         tipoUso,
         quantidade: Number(quantidade) || 1,
         fabricacao,
+        chave,
       });
-      toast.success(`${r?.criadas ?? 1} etiqueta(s) gerada(s) e enviada(s) à impressão.`);
+      const aviso = avisoDaGeracao(r);
+      if (aviso.tipo === 'sucesso') toast.success(aviso.texto);
+      else toast.info(aviso.texto, 8000);
       aoGerar();
     } catch (err: any) {
       setErro(err?.message || 'Falha ao gerar etiqueta.');

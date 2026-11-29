@@ -2,16 +2,23 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { fornecedor } from '../../db/schema';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
+
+const chaveValida = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 
 @Injectable()
 export class FornecedorService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   async create(tenantId: string, dto: CreateFornecedorDto) {
+    // Com a chave da intenção (EST-R2-21): o fornecedor nasce com o id dela e o 2º clique/reenvio cai no conflito e
+    // devolve o primeiro — antes o duplo clique em "Criar" na ficha do produto gravava dois e a ficha ligava os dois.
+    const id = chaveValida(dto.chave) ? uuidDeChave('fornecedor', tenantId, dto.chave) : null;
     const [row] = await this.db
       .insert(fornecedor)
       .values({
+        ...(id ? { id } : {}),
         tenantId,
         nome: dto.nome,
         cnpj: dto.cnpj,
@@ -20,8 +27,11 @@ export class FornecedorService {
         email: dto.email,
         obs: dto.obs,
       })
+      .onConflictDoNothing({ target: fornecedor.id })
       .returning();
-    return row;
+    if (row || !id) return row;
+    const [ja] = await this.db.select().from(fornecedor).where(and(eq(fornecedor.id, id), eq(fornecedor.tenantId, tenantId)));
+    return ja;
   }
 
   findAll(tenantId: string) {
