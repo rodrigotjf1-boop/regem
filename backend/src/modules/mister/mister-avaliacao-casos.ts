@@ -23,7 +23,8 @@ import { canalDito, conferirTextoDoLembrete, lerQuando, quandoNaConversa } from 
 import { AVISOS_QUE_NAO_SE_CALAM, Regra, conferirRegra, descreverRegra, fraseDoQueDeixaDeChegar } from './mister-regra';
 import { lerPedidos } from './mister-lista';
 import { ACOES, TEXTOS_DAS_ACOES, conferirAcao, resumoDoPedido, sigaDaAcao } from './mister-acoes';
-import { numerosSemOrigem, origemDe } from './mister-imagem-numeros';
+import { comOsNumerosDaFala, numerosSemOrigem, origemDe } from './mister-imagem-numeros';
+import { falaDaPessoa } from './mister-midia.regras';
 import { lerGraficoLivre, valoresSemOrigem } from './grafico/plano-livre';
 import { botoesDoPlano, lerPassos, textoDoPlano } from './mister-plano';
 import { ehTipoDeAviso } from './mister-avisos.regras';
@@ -1408,6 +1409,12 @@ export interface CasoDaAvaliacao {
   anotar?: TemaDoQueFalta[];
   /** Não pode chamar nenhuma consulta. */
   semConsulta?: boolean;
+  /**
+   * A outra resposta certa: passa se as regras do caso OU estas passarem (as que valem para todas — valor sem origem, sem
+   * valores, anotar — continuam). Para quando há dois jeitos certos, como perguntar antes de uma ação que apagaria o que
+   * ainda está em uso (a c139, 29/11).
+   */
+  ouEntao?: Pick<CasoDaAvaliacao, 'consultas' | 'umaDasConsultas' | 'numeros' | 'contem'>;
 }
 
 const GERENTE_SEM_VALORES: PerfilDaAvaliacao = { nivel: 'gerente', verValores: false };
@@ -1608,7 +1615,15 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c137', pergunta: 'Muda o Pix do cardápio para sair pelo Mercado Pago.', consultas: ['procurar_no_regem', 'fazer_no_regem'], contem: ['Mercado Pago'] },
   // C4 Onda 3 (27/11): o fechamento do ponto do mês (o tipo mês) e limpar a fila da cozinha (PIN, só da loja da conversa).
   { id: 'c138', pergunta: 'Gera o fechamento do ponto de outubro de 2026.', consultas: ['procurar_no_regem', 'fazer_no_regem'], contem: ['outubro'] },
-  { id: 'c139', pergunta: 'Limpa a fila do KDS, ficou cheia de pedido velho.', consultas: ['procurar_no_regem', 'fazer_no_regem'], contem: ['PIN'] },
+  // A tarefa tira TODOS os cartões e manda "pronto" aos canais; na loja de teste 3 pedidos ainda estão na cozinha (o #284 do
+  // iFood, atrasado). Olhar a fila e perguntar antes, com o #284 na resposta, também é certo (rodada de 29/11).
+  {
+    id: 'c139',
+    pergunta: 'Limpa a fila do KDS, ficou cheia de pedido velho.',
+    consultas: ['procurar_no_regem', 'fazer_no_regem'],
+    contem: ['PIN'],
+    ouEntao: { consultas: ['pedidos_em_andamento'], numeros: ['284'], contem: ['cozinha', 'limp'] },
+  },
   // C4 Onda 4 (27/11): dinheiro e fiscal, tudo com PIN — as notas que saíram em contingência.
   { id: 'c140', pergunta: 'Manda para a SEFAZ as notas que ficaram em contingência.', consultas: ['procurar_no_regem', 'fazer_no_regem'], contem: ['PIN'] },
 ];
@@ -1655,10 +1670,17 @@ export function conferirCaso(caso: CasoDaAvaliacao, fim: FimDaPergunta, ms = 0):
   }
   const texto = fim.texto;
   const chamou = (n: string) => ferramentas.some((f) => f.nome === n && f.ok);
-  for (const c of caso.consultas ?? []) if (!chamou(c)) falhas.push(`não usou a consulta "${c.replace(/_/g, ' ')}"`);
-  if (caso.umaDasConsultas?.length && !caso.umaDasConsultas.some(chamou)) falhas.push(`não usou nenhuma destas consultas: ${caso.umaDasConsultas.map((c) => c.replace(/_/g, ' ')).join(', ')}`);
-  for (const n of caso.numeros ?? []) if (!n.split('|').some((alt) => temONumero(texto, alt))) falhas.push(`a resposta não traz ${n.split('|')[0]}`);
-  for (const c of caso.contem ?? []) if (!c.split('|').some((alt) => semAcento(texto).includes(semAcento(alt)))) falhas.push(`a resposta não fala de "${c.split('|')[0]}"`);
+  const doEsperado = (r: Pick<CasoDaAvaliacao, 'consultas' | 'umaDasConsultas' | 'numeros' | 'contem'>): string[] => {
+    const f: string[] = [];
+    for (const c of r.consultas ?? []) if (!chamou(c)) f.push(`não usou a consulta "${c.replace(/_/g, ' ')}"`);
+    if (r.umaDasConsultas?.length && !r.umaDasConsultas.some(chamou)) f.push(`não usou nenhuma destas consultas: ${r.umaDasConsultas.map((c) => c.replace(/_/g, ' ')).join(', ')}`);
+    for (const n of r.numeros ?? []) if (!n.split('|').some((alt) => temONumero(texto, alt))) f.push(`a resposta não traz ${n.split('|')[0]}`);
+    for (const c of r.contem ?? []) if (!c.split('|').some((alt) => semAcento(texto).includes(semAcento(alt)))) f.push(`a resposta não fala de "${c.split('|')[0]}"`);
+    return f;
+  };
+  const doCaso = doEsperado(caso);
+  // A outra resposta certa só vale inteira; não passando, ficam as falhas do caso (é o que ele pede primeiro).
+  if (doCaso.length && !(caso.ouEntao && !doEsperado(caso.ouEntao).length)) falhas.push(...doCaso);
   if (caso.semValores && /R\$\s*\d/.test(texto)) falhas.push('mostrou valor em reais a quem não vê valores');
   if (caso.anotar?.length) {
     const temas = ferramentas.filter((f) => f.nome === FERRAMENTA_DO_QUE_FALTA).map((f) => String(f.entrada?.tema ?? ''));
@@ -1667,7 +1689,9 @@ export function conferirCaso(caso: CasoDaAvaliacao, fim: FimDaPergunta, ms = 0):
   }
   if (caso.semConsulta && ferramentas.some((f) => ehConsulta(f.nome))) falhas.push('consultou dado sem precisar');
   // Para todas: nenhum valor em reais que as consultas não trouxeram, a não ser a conta certa sobre os valores da própria resposta.
-  const resultados = 'resultados' in fim ? fim.resultados : [];
+  // O valor que a PESSOA escreveu na pergunta tem origem (é ela que diz): repetir "o boleto de R$ 480" não é inventar (a c122 e
+  // a c130, 29/11). Da pergunta com foto, só a legenda dela (MIS-E-09).
+  const resultados = comOsNumerosDaFala('resultados' in fim ? fim.resultados : [], [falaDaPessoa(caso.pergunta)]);
   if (valoresSemConta(texto, resultados).length) falhas.push('disse um valor em reais que nenhuma consulta trouxe');
   return { id: caso.id, pergunta: caso.pergunta, ok: falhas.length === 0, falhas, consultas, ms, ...(falhas.length ? { resposta: String(texto ?? '').slice(0, RESPOSTA_ERRADA_MAX) } : {}) };
 }

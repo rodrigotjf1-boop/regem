@@ -2,6 +2,7 @@ import * as regrasDoAgente from './mister-agente.regras';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REACOES } from '../whatsapp/formato-da-resposta';
+import { comOsNumerosDaFala } from './mister-imagem-numeros';
 import {
   FERRAMENTAS,
   INSTRUCOES_DO_MISTER,
@@ -592,6 +593,17 @@ describe('Mister — o filtro de saída', () => {
     expect(numerosDosResultados(doGrafico).has(511085)).toBe(true);
     expect(filtrarSaida('Ontem foram R$ 5.110,85; o pico, às 20h, com R$ 1.720,85.', doGrafico).notas).toEqual([]);
     expect(filtrarSaida('Ontem foram R$ 5.999,00.', doGrafico).notas).toEqual(['valor_sem_origem']);
+  });
+  it('o valor que a pessoa escreveu tem origem — com as falas dela, o eco do "480 reais" não vira nota (ERR-710)', () => {
+    const resposta = 'Lanço a conta da Light: *R$ 480,00*, vencimento 10/12. A Companhia de Luz tem R$ 370,00 em aberto.';
+    const resultados = [{ proximas: [{ fornecedor: 'Companhia de Luz', valor: 370 }] }];
+    // Antes: só os resultados — o valor da pessoa entrava como "valor sem origem" na Segurança.
+    expect(filtrarSaida(resposta, resultados).notas).toEqual(['valor_sem_origem']);
+    expect(filtrarSaida(resposta, comOsNumerosDaFala(resultados, ['O boleto da Light é de 480 reais e vence dia 10/12.'])).notas).toEqual([]);
+    // As falas não abrem a porta para outro valor: o R$ 512 não veio de ninguém.
+    expect(filtrarSaida('A Light é de R$ 512,00.', comOsNumerosDaFala(resultados, ['é de 480 reais'])).notas).toEqual(['valor_sem_origem']);
+    // A data da fala ("10/12") não vira valor.
+    expect(filtrarSaida('Pague R$ 10,12.', comOsNumerosDaFala([], ['vence dia 10/12'])).notas).toEqual(['valor_sem_origem']);
   });
 });
 
