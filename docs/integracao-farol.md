@@ -298,7 +298,7 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   demora mais na etapa, não um atraso da cozinha.
 - **Retirada finalizada pelo canal** (desde 11/11/2026; ex.: a loja finaliza na Anota Aí): o pedido da cozinha sai como
   `entregue` mesmo quando a cobrança ainda fica no balcão do Regem (retirada a pagar) — antes ficava `recebido` para sempre.
-- **Pedido que já saiu da loja, em qualquer ordem** (desde 29/11/2026, mig 524): o pedido da cozinha que nasce DEPOIS de
+- **Pedido que já saiu da loja, em qualquer ordem** (desde 29/11/2026, mig 521): o pedido da cozinha que nasce DEPOIS de
   o pedido do canal ter saído (despachado, entregue ou concluído) já vem `entregue` — não passa por `recebido`; e o pedido
   que chega ao Regem já concluído (ou é ligado à venda depois de sair) fecha os seus como `entregue`. O totem (`Totem`,
   também quando o canal é GoGeM) continua fora: segue `pronto` até o cliente buscar.

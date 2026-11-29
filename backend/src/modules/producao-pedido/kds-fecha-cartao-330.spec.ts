@@ -105,7 +105,7 @@ descrever('migration 330 e a fila do KDS (Postgres)', () => {
         expect(x.entregue_em).not.toBeNull();
         expect([x.iniciado_em, x.pronto_em]).toEqual([null, null]); // não entra na média de preparo
       }
-      // O pedido que já ENTROU concluído fecha o cartão na hora (mig 524, KDS-R1-04): a parte única da 330 só pega o antigo.
+      // O pedido que já ENTROU concluído fecha o cartão na hora (mig 521, KDS-R1-04): a parte única da 330 só pega o antigo.
       expect((await card(antigo.card)).obs).toContain(MARCA);
       expect((await card(saiu.card)).obs ?? '').not.toContain(MARCA);
       expect((await card(aberto.card)).status).toBe('recebido');
