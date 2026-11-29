@@ -46,9 +46,14 @@ Medido na produção (whatsapp_mensagem, desde o Claude em 28/11): texto p50 18,
 | **A1** | O motor no Regem, desligado: ferramentas pelas rotas, laço com cache, trava do 2.9.2, memória, áudio, voz, resposta, caminho de falha, trilha (tempos e tokens, sem texto) no log e no turno | **519** `atendente_turno` (só nuvem) + `.exe` (o sync conhece a tabela) | Ninguém (variável vazia) |
 | A2 | Ligar na loja de teste, medir p50/p90 contra o n8n, o teste dos modelos (92 perguntas) e o pedido de ponta a ponta; ajustar | — | O dono põe a empresa em `ATENDENTE_NO_REGEM` |
 | A3 | Fila durável por conversa (como a do Mister, mig 418) e a mensagem que chega no meio entra na próxima volta do laço, sem jogar a rodada fora; desligamento gracioso | 1 | — |
-| A4 | O cardápio montado uma vez por resposta (as ferramentas da mesma resposta reaproveitam) | — | — |
+| **A4** | O cardápio montado uma vez por resposta (`common/memo-da-resposta.ts`: dentro da resposta do atendente, as instruções, o contexto e as ferramentas recebem uma cópia da mesma montagem; fora dela nada muda) — **feito em 29/11** | — | — |
 | A5 | Instruções por momento da conversa (núcleo fixo em cache + o trecho do momento) e o resumo da conversa quando a janela anda | — | — |
-| A6 | Os outros canais e o "Testar atendente"; desligar o fluxo do n8n | — | — |
+| **A6** | Os outros canais e o "Testar atendente" pelo mesmo motor (`ATENDENTE_CANAIS`: vazia = só WhatsApp; `todos`; ou a lista `whatsapp, direct, messenger, chat, comentarios, teste`) — **feito em 29/11**. Eles chegam no mesmo formato e o Regem acha as instruções e a porta de resposta pela chave do canal; o fluxo 2.9.2 não usava nenhum campo próprio deles | — | O dono põe os canais em `ATENDENTE_CANAIS` |
+
+## Quando o n8n pode sair
+
+- **O fluxo do atendente** ("Robô Regem (porta única) (atendente 2.9.2)") pode ser **arquivado** (desativado, não apagado) depois de uma noite inteira com `ATENDENTE_NO_REGEM` e `ATENDENTE_CANAIS=todos` ligados sem falha nas linhas `Atendente` do log — com o `N8N_ROBO_WEBHOOK_URL` mantido por uma semana, para voltar atrás só apagando as duas variáveis.
+- **O serviço n8n continua necessário**: o fluxo "Consultar status" manda o código de confirmação do cardápio e os avisos do pedido das lojas na Evolution — também a partir do servidor da loja (`OTP_WEBHOOK_URL`, `delivery.notificarN8n`, `cliente.service`) —, e o fluxo do Monitor de Visão é de outro projeto. Tirar o n8n de vez é outra frente: levar esses envios para o Regem (que já fala direto com a Evolution no espelho de conversas).
 
 ## Como medir (A2)
 
@@ -57,8 +62,11 @@ Medido na produção (whatsapp_mensagem, desde o Claude em 28/11): texto p50 18,
 - Na tabela `whatsapp_mensagem`, a mesma conta da análise (entrada → primeira saída), separando as empresas ligadas.
 - Meta da A2: texto p50 ≤ 10 s e p90 ≤ 20 s com as mesmas respostas do teste dos modelos.
 
-## Pendências do dono
+## Situação e pendências do dono
 
-1. Aplicar a migration 519 na nuvem (pela conexão de escrita, com o clique) — antes do merge da A1.
-2. Ligar a loja de teste: `ATENDENTE_NO_REGEM=<uuid da empresa>` no `regem-api` (EasyPanel) e reiniciar.
+✅ Migration 519 aplicada na nuvem e conferida (29/11). ✅ A1 no ar (#1457, 29/11 10:12 UTC). ✅ A4 e A6 (29/11).
+
+1. Ligar: `ATENDENTE_NO_REGEM=<uuid da empresa>` (e, quando quiser os outros canais, `ATENDENTE_CANAIS=todos`) no `regem-api`
+   (EasyPanel) e reiniciar — de preferência fora do horário de serviço, conferindo pelo número de teste.
+2. Depois de uma noite sem falha: desativar (arquivar) o fluxo do atendente no n8n; manter o "Consultar status".
 3. O `.exe` acumula em `RELEASES.md` (o `sync-daemon.mjs` passa a conhecer a tabela nova).

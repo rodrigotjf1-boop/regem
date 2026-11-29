@@ -92,8 +92,11 @@ export class OpenDeliveryPoller {
         this.logger.warn(`pedido ${ev.orderId}: ${e?.message ?? e}`);
       }
     }
-    await this.od.acknowledge(ig, processados);
+    const ack = await this.od.acknowledge(ig, processados);
     const pendentes = eventos.length - processados.length;
-    this.logger.log(`loja ${ig.tenantId}: ${processados.length} evento(s)${pendentes ? `, ${pendentes} para repetir` : ''}`);
+    const semAck = ack?.falharam ?? 0;
+    this.logger.log(
+      `loja ${ig.tenantId}: ${processados.length} evento(s)${pendentes ? `, ${pendentes} para repetir` : ''}${semAck ? `, ${semAck} sem confirmação do canal (voltam)` : ''}`,
+    );
   }
 }

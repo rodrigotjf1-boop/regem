@@ -1274,7 +1274,11 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
 
     it('escala: três consultas — com 5 pedidos ou com 300 pedidos, 1.200 itens e 2.400 escolhas', async () => {
       let consultas = 0;
-      const contador = { execute: (x: any) => (consultas++, db.execute(x)) };
+      // As três leituras rodam numa transação de leitura (o mesmo retrato, INT-R1-33): conta as consultas DENTRO dela.
+      const contador = {
+        execute: (x: any) => (consultas++, db.execute(x)),
+        transaction: (fn: any, cfg: any) => db.transaction((tx: any) => fn({ execute: (x: any) => (consultas++, tx.execute(x)) }), cfg),
+      };
       const svc = new ProducaoIntegracaoService(contador as any);
       const pequeno: any = await svc.producao(ctxDe(A, A.lojas[0]));
       expect([pequeno.pedidos.length, consultas]).toEqual([5, 3]);
