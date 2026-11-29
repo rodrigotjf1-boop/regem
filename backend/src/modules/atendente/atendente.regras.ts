@@ -212,6 +212,22 @@ export function sistemaDaConversa(d: { nome?: unknown; veioDeAudio: boolean; ago
   ].join('\n');
 }
 
+/** O começo do bloco "situação da loja agora" (`cardapio/situacao-agora.ts`), o último das instruções. */
+export const INICIO_DA_SITUACAO_DE_AGORA = 'SITUAÇÃO DA LOJA AGORA';
+
+/**
+ * As instruções em duas partes, para o cache (A2, medido em 29/11: cada mensagem regravava ~29 mil tokens). O bloco
+ * "SITUAÇÃO DA LOJA AGORA" vem no FIM das instruções e traz a hora com os minutos ("lida do sistema nesta mensagem: domingo,
+ * 16:52") — muda a cada minuto e, dentro do trecho guardado em cache, invalidava o cache de uma mensagem para a outra. Aqui
+ * ele sai para depois da marca (vai antes do bloco da conversa): o modelo lê o mesmo texto na mesma ordem.
+ */
+export function separarAgoraDasInstrucoes(texto: string): { fixas: string; agora: string } {
+  const t = String(texto ?? '');
+  const i = t.lastIndexOf(INICIO_DA_SITUACAO_DE_AGORA);
+  if (i <= 0) return { fixas: t, agora: '' };
+  return { fixas: t.slice(0, i).trimEnd(), agora: t.slice(i).trim() };
+}
+
 /** O texto das instruções quando a leitura falha (o mesmo "senão" do nó do agente no n8n). */
 export const INSTRUCOES_DE_RESERVA =
   'Você atende os clientes da loja no WhatsApp. Responda curto, simpático e objetivo. Use as ferramentas e nunca invente preço, horário ou taxa. Quem quer pedir, mande o link do cardápio. Se não souber resolver, chame o atendente.';

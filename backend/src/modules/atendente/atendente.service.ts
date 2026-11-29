@@ -27,8 +27,10 @@ import {
   perguntaDoTexto,
   prepararResposta,
   resumoDoCliente,
+  separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
+  SO_LEEM,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
 import { AtendenteFerramentasService } from './atendente-ferramentas.service';
@@ -276,19 +278,38 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
     const emCurso = !!contexto?.emCurso;
     const esforco = esforcoDoAtendente(process.env, emCurso);
-    const daConversa = sistemaDaConversa({ nome: msg?.nome, veioDeAudio, resumo: resumoDoCliente(contexto) });
+    // A2 (medido em 29/11): a "situação da loja agora" traz a hora com os minutos — sai do trecho em cache e vai antes do bloco
+    // da conversa (o mesmo texto, na mesma ordem), senão cada mensagem regravava as instruções inteiras no cache.
+    const { fixas, agora: situacaoDeAgora } = separarAgoraDasInstrucoes(instrucoes || INSTRUCOES_DE_RESERVA);
+    const daConversa = [situacaoDeAgora, sistemaDaConversa({ nome: msg?.nome, veioDeAudio, resumo: resumoDoCliente(contexto) })].filter(Boolean).join('\n\n');
+    // A2 (medido em 29/11: 5 de 7 respostas começavam por ele, 2,5 a 5,3 s cada): o ver_pedido devolve exatamente o contexto lido
+    // no começo desta resposta (a mesma consulta) enquanto nada mudou o pedido. Depois de uma ação (mexer, definir, registrar,
+    // cancelar) ou de o cliente escrever no meio, ele consulta de novo.
+    let contextoVale = contexto != null;
     const portas = {
       pedir: (p: any) => this.ia.pedir(tenantId, p),
-      executar: (nome: string, entrada: unknown) => this.ferramentas.executar(nome, entrada, c),
+      executar: async (nome: string, entrada: unknown) => {
+        if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
+        if (!SO_LEEM.has(nome)) contextoVale = false;
+        return this.ferramentas.executar(nome, entrada, c);
+      },
       modelo,
       esforco,
       recurso: RECURSO_DO_ATENDENTE,
       fimDoPrazo,
       // A3: o que o cliente escreveu no meio entra nesta mesma resposta (só o WhatsApp tem "resposta em andamento").
-      ...(canalDaMensagem(msg) === 'whatsapp' ? { chegou: () => tirarOQueChegou(msg.tenantId, msg.de) } : {}),
+      ...(canalDaMensagem(msg) === 'whatsapp'
+        ? {
+            chegou: () => {
+              const c2 = tirarOQueChegou(msg.tenantId, msg.de);
+              if (c2) contextoVale = false; // um "sim" no meio pode ter anotado a confirmação: o pedido se lê de novo
+              return c2;
+            },
+          }
+        : {}),
     };
     const textoDe = (r: FimDoLaco) => (r.motivo === null ? r.texto : '');
-    let r: FimDoLaco = await responderNoLaco(portas, instrucoes || INSTRUCOES_DE_RESERVA, daConversa, memoria, perguntaParaAIa);
+    let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;
     let consultas = [...r.consultas];
     const chegaram = { textos: [...r.chegaram.textos], ids: [...r.chegaram.ids] };
@@ -300,7 +321,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         trava = conf.motivo;
         // A 2ª tentativa leva também o que chegou no meio da 1ª (já tirado da fila: senão, se perderia).
         const perguntaDaSegunda = [perguntaParaAIa, ...chegaram.textos].join('\n') + avisoParaTentarDeNovo(conf.motivo, r.usouFerramenta);
-        const r2 = await responderNoLaco(portas, instrucoes || INSTRUCOES_DE_RESERVA, daConversa, memoria, perguntaDaSegunda);
+        const r2 = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaDaSegunda);
         trilhaDoLaco = somar(trilhaDoLaco, r2.trilha);
         consultas = [...consultas, ...r2.consultas];
         chegaram.textos.push(...r2.chegaram.textos);
