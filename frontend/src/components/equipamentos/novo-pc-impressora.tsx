@@ -68,6 +68,26 @@ export function NovoPcComImpressora({
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState('');
   const [pronto, setPronto] = useState<string[]>([]);
+  // A página de teste que a fila recusou no fim (IMP-R1-28): o cadastro fica, e a nova tentativa é só dela.
+  const [testeFalhou, setTesteFalhou] = useState<{ id: string; dispositivo: string }[]>([]);
+
+  async function testarDeNovo() {
+    if (ocupado || !testeFalhou.length) return;
+    setOcupado(true);
+    const ainda: { id: string; dispositivo: string }[] = [];
+    for (const s of testeFalhou) {
+      try {
+        await api.impressoraTeste(s.id);
+        setPronto((p) => [...p, `${s.dispositivo}: página de teste enviada`]);
+      } catch {
+        ainda.push(s);
+      }
+    }
+    setTesteFalhou(ainda);
+    setOcupado(false);
+    if (ainda.length) toast.error(`A página de teste ainda não saiu em ${ainda.map((s) => s.dispositivo).join(', ')}.`);
+    else toast.success('Página de teste enviada.');
+  }
 
   async function mostrarCodigo() {
     const ja = escolha === 'nova' ? null : existentes.find((e) => e.id === escolha);
@@ -82,7 +102,10 @@ export function NovoPcComImpressora({
         setPareadoAntes(ja.pareadoEm ?? null);
         setCodigo({ codigo: String(c.codigo), expiraEm: c.expiraEm, onde: c.onde ?? null });
       } else {
-        const nova: any = await api.criarEquipamento({ tipo: 'estacao_impressao', nome: nome.trim(), unidadeId: unidadeId || null });
+        // A estação já criada numa tentativa anterior (o código falhou depois do cadastro) é a MESMA: a nova tentativa só gera o
+        // código — antes, repetir criava outra estação com o mesmo nome (IMP-R1-27 da auditoria da Impressão, 28/11/2026).
+        const jaCriada = estacao && estacao.nome === nome.trim() && !existentes.some((e) => e.id === estacao.id) ? estacao : null;
+        const nova: any = jaCriada ?? (await api.criarEquipamento({ tipo: 'estacao_impressao', nome: nome.trim(), unidadeId: unidadeId || null }));
         setEstacao(nova);
         setPareadoAntes(nova.pareadoEm ?? null);
         const c: any = await api.gerarCodigoTerminal(nova.id);
@@ -163,8 +186,11 @@ export function NovoPcComImpressora({
         criadas.push({ id: salva.id, dispositivo, uso });
         feitas.push(`${dispositivo}: ligada ao ${estacao.nome}`);
       }
-      // 2) A regra do documento (Onde cada documento sai): soma às impressoras que já estão lá.
-      const cfg: any = await api.deliveryConfig();
+      // 2) A regra do documento (Onde cada documento sai): soma às impressoras que já estão lá — lida e gravada no escopo da LOJA
+      // DO PC (IMP-R1-10 da auditoria da Impressão, 28/11/2026): com o seletor em "todas as lojas", a regra ia para a rede e a
+      // loja, que tinha regra própria, continuava imprimindo pela antiga. Sem loja no PC, a rede ('todas').
+      const escopo = unidadeId || 'todas';
+      const cfg: any = await api.deliveryConfig(escopo);
       const regras = cfg?.impressaoRegras ?? {};
       const soma = (lista: any[] | undefined, id: string) => [...(lista ?? []).filter((a: any) => a.id !== id), { id, vias: 1 }];
       const enviar: Record<string, unknown> = {};
@@ -181,17 +207,26 @@ export function NovoPcComImpressora({
         }
       }
       if (Object.keys(enviar).length) {
-        await api.setDeliveryConfig({ impressaoRegras: enviar });
+        await api.setDeliveryConfig({ impressaoRegras: enviar }, escopo);
         feitas.push('regra de onde cada documento sai: atualizada');
       }
-      // 3) A página de teste em cada uma (sai no PC, pela estação).
+      // 3) A página de teste em cada uma (sai no PC, pela estação). A que a fila recusa aparece como NÃO enviada, com uma nova
+      // tentativa só dela — antes a falha era engolida e a tela dizia "enviada" e "PC com impressora pronto" (IMP-R1-28).
+      const semTeste: { id: string; dispositivo: string }[] = [];
       for (const c of criadas) {
-        await api.impressoraTeste(c.id).catch(() => undefined);
-        feitas.push(`${c.dispositivo}: página de teste enviada`);
+        try {
+          await api.impressoraTeste(c.id);
+          feitas.push(`${c.dispositivo}: página de teste enviada`);
+        } catch {
+          semTeste.push({ id: c.id, dispositivo: c.dispositivo });
+        }
       }
       setPronto(feitas);
+      setTesteFalhou(semTeste);
       setPasso(4);
-      toast.success(escolhidas.length ? 'PC com impressora pronto.' : 'PC pareado.');
+      if (semTeste.length)
+        toast.error(`Impressora configurada, mas a página de teste não saiu em ${semTeste.map((s) => s.dispositivo).join(', ')}. Tente de novo abaixo.`);
+      else toast.success(escolhidas.length ? 'PC com impressora pronto.' : 'PC pareado.');
       aoConcluir();
     } catch (e) {
       setErro(`${e instanceof Error ? e.message : 'Erro ao concluir.'}${feitas.length ? ` Já feito: ${feitas.join('; ')}.` : ''}`);
@@ -356,12 +391,21 @@ export function NovoPcComImpressora({
 
         {passo === 4 && (
           <div role="status" className="space-y-2 rounded-lg bg-ok/15 px-4 py-3 text-sm">
-            <p className="font-semibold">Pronto.</p>
+            <p className="font-semibold">{testeFalhou.length ? 'Configurado — falta a página de teste.' : 'Pronto.'}</p>
             {pronto.length ? (
               <ul className="list-disc space-y-0.5 pl-5">{pronto.map((x) => <li key={x}>{x}</li>)}</ul>
-            ) : (
+            ) : testeFalhou.length ? null : (
               <p>Nenhuma impressora marcada: o PC fica pareado, e dá para escolher depois.</p>
             )}
+          </div>
+        )}
+        {passo === 4 && testeFalhou.length > 0 && (
+          <div role="alert" className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm">
+            <p className="font-semibold">A página de teste não saiu em: {testeFalhou.map((s) => s.dispositivo).join(', ')}.</p>
+            <p className={texto2}>A impressora já está cadastrada e ligada à estação. Confira se o PC está ligado e tente de novo.</p>
+            <Button type="button" variant="outline" onClick={() => void testarDeNovo()} disabled={ocupado}>
+              {ocupado ? 'Enviando…' : 'Enviar a página de teste de novo'}
+            </Button>
           </div>
         )}
 

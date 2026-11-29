@@ -43,6 +43,12 @@
   `impressao-fila.mjs`, `impressora-estado.mjs`, `impressos-sem-registro.mjs`, `estacao-impressao.mjs`, `print-agent.mjs`
   são de `backend/edge/`) e vai no `.zip` (a API da loja com o `parcial`). A estação e o agente instalados mandam o `parcial`
   só com o pacote novo; até lá a API trata o erro como antes.
+- **Auditoria da Impressão, rodada 1 — as telas de impressoras (28/11; sem migration; ERR-703; IMP-R1-10, 25, 27, 28).** O
+  "Novo PC com impressora" grava a regra de onde sai na loja escolhida (antes, com o seletor em "todas as lojas", ia para a rede
+  e a loja com regra própria seguia na antiga); a leitura do estado das impressoras que falha mostra "estado não lido" com a hora
+  da última leitura (não mais o verde "ativo"); repetir o passo depois de o código falhar não cria outra estação com o mesmo
+  nome; a página de teste recusada pela fila aparece como falha, com "Enviar a página de teste de novo". **Vai no `.zip`** — o
+  servidor da loja serve as telas. Não pede `.exe`.
 - **Auditoria do Estoque, rodada 1 — combo dentro de combo, ficha até 3 níveis, prévia da planilha e perda no lote (28/11;
   sem migration; ERR-668 a ERR-671).** A venda e o "esgotado" do combo seguem os produtos do combo de dentro; a ficha recusa
   cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta

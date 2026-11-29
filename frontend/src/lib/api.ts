@@ -1895,9 +1895,11 @@ export const api = {
   // Checkout de assinatura (Stripe) → devolve { url } da página de pagamento.
   assinaturaCheckout: (body: Record<string, unknown>) =>
     req('/assinatura/checkout', { method: 'POST', body: JSON.stringify(body) }),
-  deliveryConfig: () => req('/delivery/config'),
-  setDeliveryConfig: (body: Record<string, unknown>) =>
-    req('/delivery/config', { method: 'PUT', body: JSON.stringify(body) }),
+  // `loja` (opcional): o escopo EXPLÍCITO da leitura e da gravação — o id da loja, ou 'todas' para a rede. Sem ele vale o seletor
+  // da tela. IMP-R1-10: o assistente "Novo PC com impressora" grava a regra da loja DO PC, não a do seletor.
+  deliveryConfig: (loja?: string) => req('/delivery/config', loja ? { headers: { 'X-Unidade-Id': loja } } : {}),
+  setDeliveryConfig: (body: Record<string, unknown>, loja?: string) =>
+    req('/delivery/config', { method: 'PUT', body: JSON.stringify(body), ...(loja ? { headers: { 'X-Unidade-Id': loja } } : {}) }),
   // Perfis de cupom efetivos (padrão + override) — Fase 1 do construtor de cupons.
   // Salvar = setDeliveryConfig({ cupomPerfis: { caixa: { campos: [...] }, ... } }).
   cupomPerfis: () => req('/delivery/cupom-perfis'),
