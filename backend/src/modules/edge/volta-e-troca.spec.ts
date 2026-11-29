@@ -30,8 +30,9 @@ describe('a volta e a troca da atualização — as peças', () => {
     expect(decide).toBeGreaterThan(chamada);
     expect(ok).toBeGreaterThan(decide); // o "ok" fica no último ramo, depois da falha do banco e da saúde
     expect(s.slice(decide, ok)).toMatch(/Prog "erro" 100 'erro' "banco nao restaurado: \$falhaDoBanco"/);
-    // Sem dump nem pg_restore, o -ComBanco também não termina "restaurada".
-    expect(s).toMatch(/Banco mantido\."\s+\$falhaDoBanco = 'nao ha copia do banco \(dump\) ou pg_restore nesta maquina'/);
+    // Sem dump nem pg_restore, o -ComBanco também não termina "restaurada" — e o motivo diz QUAL faltou (EDGE-R2-13).
+    expect(s).toMatch(/\$falhaDoBanco = if \(-not \$nomeDoDump\) \{ 'nao ha copia do banco \(dump\) desta versao' \}/);
+    expect(s).toMatch(/elseif \(-not \$pgrestore\) \{ 'o pg_restore nao esta nesta maquina' \}/);
   });
 
   it('EDGE-R1-04: a entrada "sobreposto" do diário vem ANTES da primeira cópia dos scripts do edge, com os arquivos novos', () => {

@@ -41,6 +41,49 @@ function Prog($estagio, $pct, $fase = 'instalando', $erro = $null) {
   }
 }
 
+# EDGE-R2-07 e EDGE-R2-08 (auditoria do edge, rodada 2, 29/11/2026): o backup rodava num Start-Job - o job termina
+# "Completed" mesmo com o pg_dump saindo com erro (um programa externo nao falha o job), e o arquivo pela metade ia para a
+# cifra com "Backup do banco OK"; no prazo de 120 s, o encerramento PELO NOME do processo derrubava TODO pg_dump da maquina,
+# inclusive o do backup diario (backup.ps1) que estivesse rodando. Agora o pg_dump e um processo DESTA atualizacao: o codigo
+# de saida decide, a copia so vale depois de o pg_restore conseguir ler o indice dela (--list) e, no prazo, so ESTE processo
+# (e o que ele abriu) e encerrado. Devolve '' = copia valida; texto = o motivo (a copia pela metade e apagada).
+function Backup-DoBanco($pgdumpExe, $pgrestoreExe, $conn, $arquivo, [int]$prazoMs = 120000) {
+  try { [System.IO.File]::Delete($arquivo) } catch {}
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $pgdumpExe
+  $psi.Arguments = ('--format=custom "--file={0}" "{1}"' -f $arquivo, $conn)
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $p = [System.Diagnostics.Process]::Start($psi)
+  if (-not $p.WaitForExit($prazoMs)) {
+    $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+    $ErrorActionPreference = $ea
+    try { [void]$p.WaitForExit(10000) } catch {}
+    try { [System.IO.File]::Delete($arquivo) } catch {}
+    return ("o pg_dump passou de {0} s e foi encerrado" -f [int]($prazoMs / 1000))
+  }
+  $rc = $p.ExitCode
+  if ($rc -ne 0) {
+    try { [System.IO.File]::Delete($arquivo) } catch {}
+    return "o pg_dump terminou com erro (rc=$rc)"
+  }
+  if (-not (Test-Path -LiteralPath $arquivo) -or (Get-Item -LiteralPath $arquivo).Length -eq 0) {
+    try { [System.IO.File]::Delete($arquivo) } catch {}
+    return 'o pg_dump nao gerou a copia'
+  }
+  if ($pgrestoreExe) {
+    $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & $pgrestoreExe --list $arquivo 2>&1 | Out-Null
+    $rcLista = $LASTEXITCODE; $ErrorActionPreference = $ea
+    if ($rcLista -ne 0) {
+      try { [System.IO.File]::Delete($arquivo) } catch {}
+      return "a copia nao passou na conferencia do pg_restore (rc=$rcLista)"
+    }
+  }
+  return ''
+}
+
 # ---- trava: uma atualizacao/reversao por vez ----
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
 if (-not $trava) {
@@ -184,20 +227,14 @@ try {
   if ($pgdump -and $cfg.EDGE_DATABASE_URL) {
     Diga "Backup do banco (prazo 120 s)..."
     $dumpTmp = Join-Path $stage 'db.dump'
-    $job = Start-Job -ScriptBlock { param($exe, $file, $conn) & $exe --format=custom --file $file $conn } `
-      -ArgumentList $pgdump.Source, $dumpTmp, $cfg.EDGE_DATABASE_URL
-    if (Wait-Job $job -Timeout 120) {
-      Receive-Job $job 2>&1 | Out-Null
-      if ($job.State -eq 'Completed' -and (Test-Path $dumpTmp)) {
-        Cifrar-Arquivo $dumpTmp (Join-Path $bakDir 'db.dump.enc')
-        Diga "Backup do banco OK (cifrado)."
-      } else { Diga "AVISO: pg_dump falhou - seguindo sem backup de banco (o codigo volta pelo backup-*)." }
+    $pgrestoreBk = Get-Command pg_restore -ErrorAction SilentlyContinue
+    $falhaBk = Backup-DoBanco $pgdump.Source $(if ($pgrestoreBk) { $pgrestoreBk.Source } else { $null }) $cfg.EDGE_DATABASE_URL $dumpTmp 120000
+    if (-not $falhaBk) {
+      Cifrar-Arquivo $dumpTmp (Join-Path $bakDir 'db.dump.enc')
+      Diga ("Backup do banco OK (cifrado{0})." -f $(if ($pgrestoreBk) { ', conferido pelo pg_restore' } else { '; sem pg_restore para conferir' }))
     } else {
-      Diga "AVISO: pg_dump passou de 120 s - cancelado; seguindo sem backup de banco."
-      Stop-Job $job -ErrorAction SilentlyContinue
-      Get-Process pg_dump -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+      Diga "AVISO: backup do banco NAO feito ($falhaBk) - seguindo sem backup de banco (o codigo volta pelo backup-*)."
     }
-    Remove-Job $job -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $dumpTmp -Force -ErrorAction SilentlyContinue
   } else {
     Diga "AVISO: pg_dump nao encontrado - seguindo sem backup de banco."
@@ -276,9 +313,19 @@ try {
     & $script:nssmExe set RegemEdgeImpressao AppParameters 'edge\impressao-daemon.mjs' | Out-Null
     & $script:nssmExe set RegemEdgeImpressao AppDirectory $Raiz | Out-Null
     & $script:nssmExe set RegemEdgeImpressao Start SERVICE_AUTO_START | Out-Null
-    & $script:nssmExe set RegemEdgeImpressao AppStdout (Join-Path $Raiz 'logs\RegemEdgeImpressao.log') | Out-Null
-    & $script:nssmExe set RegemEdgeImpressao AppStderr (Join-Path $Raiz 'logs\RegemEdgeImpressao.err.log') | Out-Null
   }
+  # EDGE-R2-18 (auditoria do edge, rodada 2): a MESMA politica do instalador novo nos servicos que ja existem - rotacao dos
+  # logs a 10 MB com o servico rodando, reinicio controlado, o log do Postgres e as dependencias (o de impressao registrado
+  # acima nascia sem rotacao e sem depender do Postgres). Os servicos estao parados: vale na partida logo abaixo. O arquivo
+  # e o da versao NOVA (acabou de ser copiado para edge\); sem ele (pacote antigo), fica como estava.
+  try {
+    $servicosDoWindows = Join-Path $edgeAtual 'servicos-do-windows.ps1'
+    if (Test-Path -LiteralPath $servicosDoWindows) {
+      . $servicosDoWindows
+      Ajustar-TodosOsServicos $script:nssmExe $Raiz
+      Diga "Servicos: rotacao dos logs, reinicio e dependencias conferidos."
+    }
+  } catch { Diga "(aviso) nao ajustei a configuracao dos servicos: $($_.Exception.Message)" }
   foreach ($t in @(@('RegemEdgeUpdate', 'atualizar.ps1'), @('RegemEdgeRollback', 'reverter.ps1'))) {
     try {
       $scr = Join-Path $Raiz ('edge\' + $t[1])

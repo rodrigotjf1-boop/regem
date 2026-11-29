@@ -138,6 +138,9 @@ trap {
   } catch { }
 }
 function Diga($m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $m) }
+# A configuracao dos servicos do Windows (log, rotacao, reinicio, dependencias) - a mesma do instalar-servicos.ps1 e da
+# atualizacao (EDGE-R2-18).
+. (Join-Path $PSScriptRoot 'servicos-do-windows.ps1')
 
 # Le um .env.local (CHAVE=VALOR) e decifra os valores DPAPI (enc:). Valor que nao decifra
 # (arquivo trazido de outra maquina) fica de fora: usar o blob cifrado como segredo quebraria
@@ -919,13 +922,11 @@ if ($embutido.pg) {
     & $nssm install RegemEdgePg (Join-Path $pgDir "bin\postgres.exe") $pgArgs | Out-Null
     & $nssm set RegemEdgePg ObjectName "NT AUTHORITY\NetworkService" "" | Out-Null
     & $nssm set RegemEdgePg Start SERVICE_AUTO_START | Out-Null
-    & $nssm set RegemEdgePg AppStderr "$logDir\RegemEdgePg.err.log" | Out-Null
     # ROTACAO do log do Postgres: sem isto, o RegemEdgePg.err.log cresce sem limite
     # (chegou a 445 MB no incidente). AppRotateOnline corta a 10 MB mesmo com o servico
-    # rodando. (O RegemEdgePg e registrado AQUI, nao no instalar-servicos.)
-    & $nssm set RegemEdgePg AppRotateFiles 1 | Out-Null
-    & $nssm set RegemEdgePg AppRotateOnline 1 | Out-Null
-    & $nssm set RegemEdgePg AppRotateBytes 10485760 | Out-Null
+    # rodando. (O RegemEdgePg e registrado AQUI, nao no instalar-servicos.) A mesma funcao da
+    # atualizacao (servicos-do-windows.ps1, EDGE-R2-18).
+    Ajustar-ServicoPg $nssm $logDir
     & $nssm start RegemEdgePg | Out-Null
     Start-Sleep -Seconds 2
     Diga "Postgres embutido: servico iniciado como Servico de rede (porta $PgPorta)."
@@ -939,14 +940,10 @@ if ($embutido.pg) {
       & $nssm install RegemEdgePg (Join-Path $pgDir "bin\postgres.exe") $pgArgs | Out-Null
       & $nssm set RegemEdgePg ObjectName "NT AUTHORITY\NetworkService" "" | Out-Null
       & $nssm set RegemEdgePg Start SERVICE_AUTO_START | Out-Null
-      & $nssm set RegemEdgePg AppStderr "$logDir\RegemEdgePg.err.log" | Out-Null
-    # ROTACAO do log do Postgres: sem isto, o RegemEdgePg.err.log cresce sem limite
-    # (chegou a 445 MB no incidente). AppRotateOnline corta a 10 MB mesmo com o servico
-    # rodando. (O RegemEdgePg e registrado AQUI, nao no instalar-servicos.)
-    & $nssm set RegemEdgePg AppRotateFiles 1 | Out-Null
-    & $nssm set RegemEdgePg AppRotateOnline 1 | Out-Null
-    & $nssm set RegemEdgePg AppRotateBytes 10485760 | Out-Null
     }
+    # EDGE-R2-18: a rotacao do log vale TAMBEM para o RegemEdgePg que ja estava registrado (antes so o recem-criado a
+    # recebia; o servico de uma instalacao antiga, preservado, seguia sem rotacao). Idempotente.
+    Ajustar-ServicoPg $nssm $logDir
     # Mais vagas de trava (ERR-132): so valem num Postgres (re)iniciado - para se estiver no ar.
     if (Garantir-TravasPostgres $pgData) {
       Diga "Postgres: mais vagas de trava para a sincronizacao (max_locks_per_transaction = 256)."
@@ -1045,14 +1042,9 @@ if ((-not $okPg) -and $embutido.pg -and (Test-Path (Join-Path $pgData "PG_VERSIO
     & $nssm install RegemEdgePg (Join-Path $pgDir "bin\postgres.exe") $pgArgs | Out-Null
     & $nssm set RegemEdgePg ObjectName "NT AUTHORITY\NetworkService" "" | Out-Null
     & $nssm set RegemEdgePg Start SERVICE_AUTO_START | Out-Null
-    & $nssm set RegemEdgePg AppStderr "$logDir\RegemEdgePg.err.log" | Out-Null
-    # ROTACAO do log do Postgres: sem isto, o RegemEdgePg.err.log cresce sem limite
-    # (chegou a 445 MB no incidente). AppRotateOnline corta a 10 MB mesmo com o servico
-    # rodando. (O RegemEdgePg e registrado AQUI, nao no instalar-servicos.)
-    & $nssm set RegemEdgePg AppRotateFiles 1 | Out-Null
-    & $nssm set RegemEdgePg AppRotateOnline 1 | Out-Null
-    & $nssm set RegemEdgePg AppRotateBytes 10485760 | Out-Null
   }
+  # Rotacao do log do Postgres tambem no servico que ja existia (EDGE-R2-18) - servicos-do-windows.ps1.
+  Ajustar-ServicoPg $nssm $logDir
   & $nssm start RegemEdgePg 2>$null | Out-Null
   Start-Sleep -Seconds 2
   foreach ($i in 1..15) {
