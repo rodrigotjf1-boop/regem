@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, dataBr, num, semAcento, texto2 } from '@/components/ui/lista';
 import { marcasDe, porMarcaParaEnviar, somaPorMarca, textoDeBusca, textoPorMarca } from '@/lib/produto-compra';
+import { avisoDaContagem, intervaloDaLeitura } from '@/lib/contagem-leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Título da coluna antes do valor: só aparece quando a tabela está empilhada (abaixo de 640 px).
@@ -55,6 +56,13 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
   // Recarimba a cada digitação: se o operador voltar e recontar o item depois do aviso de
   // movimento, a base acompanha.
   const carimbar = (itemId: string) => setContadoEm((s) => ({ ...s, [itemId]: new Date().toISOString() }));
+  // A hora de CADA marca (EST-R2-13): a leitura do produto vai da 1ª à última marca — o servidor confere se algo se
+  // moveu nesse intervalo (a baixa não diz a marca) e, se sim, pede a recontagem em vez de ajustar.
+  const [marcaEm, setMarcaEm] = useState<Record<string, Record<string, string>>>({});
+  const carimbarMarca = (itemId: string, marca: string) => {
+    setMarcaEm((s) => ({ ...s, [itemId]: { ...s[itemId], [marca]: new Date().toISOString() } }));
+    carimbar(itemId);
+  };
 
   async function salvar() {
     if (salvando) return;
@@ -66,21 +74,17 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
           return {
             itemId: i.itemId,
             contado: Number(valor(i)),
-            contadoEm: contadoEm[i.itemId],
+            ...intervaloDaLeitura(marcas, porMarca[i.itemId], marcaEm[i.itemId], contadoEm[i.itemId]),
             porMarca: marcas.length ? porMarcaParaEnviar(marcas, porMarca[i.itemId]) : undefined,
           };
         }),
         aplicarAjuste: ajuste,
       });
-      const moveram = Number(r?.itensComMovimento) || 0;
-      if (ajuste && moveram > 0) {
-        // O ajuste foi lançado contra o saldo da ABERTURA. Se o item se moveu no meio da
-        // contagem, esse ajuste pode estar errado — e este é o único momento em que alguém
-        // ainda lembra o que contou.
-        toast.info(`Contagem salva, mas ${moveram} item(ns) tiveram venda ou produção durante a contagem. O ajuste desses pode estar errado — confira o saldo.`);
-      } else {
-        toast.success(ajuste ? 'Contagem salva e estoque ajustado.' : 'Contagem salva.');
-      }
+      // O produto que ficou sem ajuste (leitura mais nova de outra contagem, venda entre as marcas) é dito pelo nome; o
+      // movimento durante a contagem segue avisado — é o único momento em que alguém ainda lembra o que contou.
+      const aviso = avisoDaContagem(r, ajuste, (id) => itens.find((x) => x.itemId === id)?.nome ?? 'produto');
+      if (aviso.tipo === 'sucesso') toast.success(aviso.texto);
+      else toast.info(aviso.texto, 12000);
       aoSalvar();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
@@ -169,7 +173,7 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
                               <span className="min-w-0 flex-1 break-words text-xs font-semibold sm:w-28 sm:flex-none">{m}</span>
                               <Input type="number" min={0} step="any" inputMode="decimal" className="w-28 flex-none" value={porMarca[i.itemId]?.[m] ?? ''} placeholder="0"
                                 aria-label={`Contado de ${i.nome}, marca ${m}, em ${i.unidadeMedida}`}
-                                onChange={(e) => { setPorMarca((s) => ({ ...s, [i.itemId]: { ...s[i.itemId], [m]: e.target.value } })); carimbar(i.itemId); }} />
+                                onChange={(e) => { setPorMarca((s) => ({ ...s, [i.itemId]: { ...s[i.itemId], [m]: e.target.value } })); carimbarMarca(i.itemId, m); }} />
                             </label>
                           ))}
                           <p className="text-xs font-bold" role="status">{total === '' ? 'Informe ao menos uma marca.' : `Total: ${num(total)} ${i.unidadeMedida}`}</p>
