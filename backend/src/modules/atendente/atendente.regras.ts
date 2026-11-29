@@ -53,10 +53,16 @@ export function modeloDoAtendente(env: NodeJS.ProcessEnv = process.env): string 
   return pedido && PRECOS_POR_MILHAO[pedido] ? pedido : MODELO_PADRAO;
 }
 
-/** O esforço (`ATENDENTE_ESFORCO`): low (o do 2.9.2), medium ou high. Qualquer outro valor = low. */
-export function esforcoDoAtendente(env: NodeJS.ProcessEnv = process.env): Esforco {
+/**
+ * O esforço do raciocínio POR MOMENTO da conversa (A5). Com um pedido sendo montado (`emCurso`), `medium`: a doc da Anthropic
+ * avisa que, em prompt longo de agente, o `low` tende a pular consulta e parar cedo — é o ERR-663 (a resposta "Anotado" sem
+ * gravar), que a trava pegava ao custo de uma rodada inteira a mais. No resto (dúvida, horário, cardápio), `low`, mais rápido
+ * (o do 2.9.2). `ATENDENTE_ESFORCO` (low|medium|high) força um valor só, em todos os momentos.
+ */
+export function esforcoDoAtendente(env: NodeJS.ProcessEnv = process.env, emCurso = false): Esforco {
   const v = String(env.ATENDENTE_ESFORCO ?? '').trim().toLowerCase();
-  return v === 'medium' || v === 'high' ? v : 'low';
+  if (v === 'low' || v === 'medium' || v === 'high') return v;
+  return emCurso ? 'medium' : 'low';
 }
 
 /** Quantas respostas ao mesmo tempo (`ATENDENTE_SIMULTANEOS`, 1 a 200). */

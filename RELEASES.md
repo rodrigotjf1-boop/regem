@@ -114,6 +114,9 @@
   anda o status sem a venda; a porta com microssegundos e data que não existe = 400; o Farol lê cabeçalho e itens no mesmo
   instante; as telas de integrações com a permissão exata, o religar pela via usada, "Ativos" × "Suspensos" e o selo do DMS
   Graph. **#1465 vai no `.zip`** (despacho e conclusão rodam na loja); #1466 e #1467 são da nuvem. Não pede `.exe`.
+- **O atendente virtual dentro do Regem — fases A3 e A5 parte 1 (29/11; mig 522 `atendente_resposta`, só nuvem).** Só da
+  nuvem. **Pede `.exe`** só porque o `backend/edge/sync-daemon.mjs` passa a conhecer a tabela nova (`atendente_resposta` em
+  `SO_NUVEM`); a loja não tem a tabela e o sync atual já a ignora.
 - **O atendente virtual dentro do Regem — fase A1, o motor desligado (29/11; mig 519 `atendente_turno`, só nuvem;
   `docs/plano-atendente-no-regem.md`).** Só da nuvem (o motor e a tabela não existem no servidor da loja). **Pede `.exe`**
   só porque o `backend/edge/sync-daemon.mjs` passa a conhecer a tabela nova (`atendente_turno` em `SO_NUVEM`); o `.zip` leva
