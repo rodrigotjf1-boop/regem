@@ -71,8 +71,34 @@ descrever('auditoria do Financeiro, rodada 3 — formas de pagamento (Postgres)'
     const [agora]: any[] = (await financeiro.listarFormasPagamento(T)).filter((x: any) => x.id === f.id);
     await financeiro.atualizarFormaPagamento(T, f.id, { obs: 'só no balcão', versao: agora.versao });
     expect(await q(`select taxa_extra::text as t, obs from forma_pagamento where id = $1`, [f.id])).toEqual([{ t: '3.50', obs: 'só no balcão' }]);
-    // Sem versão (tela antiga ainda aberta), como antes.
+    // Sem versão e PARCIAL (outro chamador), como antes.
     await financeiro.atualizarFormaPagamento(T, f.id, { obs: 'livre' });
     expect((await q(`select obs from forma_pagamento where id = $1`, [f.id]))[0].obs).toBe('livre');
+  });
+
+  it('FIN-R3-11 (parcial da rodada 4): o formulário COMPLETO sem versão (tela de antes da atualização) pede para reler — a taxa não volta', async () => {
+    const T = await novaEmpresa();
+    const f: any = await financeiro.criarFormaPagamento(T, { nome: 'Crédito', tipo: 'credito', taxaExtra: 2.5 });
+    await financeiro.atualizarFormaPagamento(T, f.id, { taxaExtra: 3.75 });
+    // A tela antiga manda a forma inteira como a leu (taxa R$ 2,50) com a nota nova, sem versão.
+    const antiga = { id: f.id, nome: 'Crédito', tipo: 'credito', ativo: true, cardapio: false, tiposPedido: ['delivery', 'retirada', 'balcao'], taxaExtra: 2.5, obs: 'nota da aba antiga', bandeiras: [] };
+    expect(await codigo(financeiro.atualizarFormaPagamento(T, f.id, antiga))).toBe('FORMA_RELER');
+    expect(await q(`select taxa_extra::text as t, obs from forma_pagamento where id = $1`, [f.id])).toEqual([{ t: '3.75', obs: null }]);
+  });
+
+  it('FIN-R3-15 (parcial da rodada 4): a mesma chave com a taxa trocada (R$ 2,50 → R$ 7,50) não é "repetido": diz o que ficou gravado', async () => {
+    const T = await novaEmpresa();
+    const chave = randomUUID();
+    const a: any = await financeiro.criarFormaPagamento(T, { nome: 'Vale X', tipo: 'vr', taxaExtra: 2.5, chave });
+    const e: any = await financeiro.criarFormaPagamento(T, { nome: 'Vale X', tipo: 'vr', taxaExtra: 7.5, chave }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ConflictException);
+    const corpo = e.getResponse();
+    expect(corpo.code).toBe('FORMA_JA_CRIADA');
+    expect(corpo.details.forma).toMatchObject({ id: a.id, taxaExtra: '2.50' });
+    expect(typeof corpo.details.forma.versao).toBe('string');
+    expect(corpo.details.diferentes).toEqual(['taxaExtra']);
+    expect(await q(`select count(*)::int as n, max(taxa_extra)::text as t from forma_pagamento where tenant_id = $1`, [T])).toEqual([{ n: 1, t: '2.50' }]);
+    // O reenvio IGUAL continua "repetido" com sucesso.
+    expect(await financeiro.criarFormaPagamento(T, { nome: 'Vale X', tipo: 'vr', taxaExtra: 2.5, chave })).toMatchObject({ id: a.id, repetido: true });
   });
 });

@@ -6,10 +6,14 @@
 // Uso: `const ler = useRef(soAMaisNova()).current;` e `ler(() => api.x(), aplicar, falhar, fim)` — `aplicar`, `falhar` e
 // `fim` só rodam se esta ainda for a leitura mais nova quando a resposta chega.
 
-/** Uma fila de leituras em que só a última pedida pode aplicar o resultado (o erro e o "terminou" também). */
+/**
+ * Uma fila de leituras em que só a última pedida pode aplicar o resultado (o erro e o "terminou" também). `invalidar()`
+ * descarta as leituras que ainda estão no caminho — quem grava chama antes e depois da gravação (FIN-R3-16, parcial da rodada
+ * 4: a leitura da lista que saiu antes do clique voltava depois e pintava a forma desativada como ativa).
+ */
 export function soAMaisNova() {
   let atual = 0;
-  return async function ler<T>(
+  const ler = async function ler<T>(
     buscar: () => Promise<T>,
     aplicar: (valor: T) => void,
     falhar?: (erro: unknown) => void,
@@ -28,6 +32,12 @@ export function soAMaisNova() {
       if (vez === atual) fim?.();
     }
   };
+  return Object.assign(ler, {
+    /** Nenhuma leitura em andamento aplica mais nada (nem o erro, nem o "terminou"). */
+    invalidar() {
+      atual++;
+    },
+  });
 }
 
 /** O estado de uma leitura para a tela: "carregando", "erro" (com a última lista boa, se houver) ou "ok". */
