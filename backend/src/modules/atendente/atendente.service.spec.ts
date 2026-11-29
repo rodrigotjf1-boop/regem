@@ -40,7 +40,8 @@ function oggDeSegundos(s: number): Buffer {
 }
 const usar = (name: string, input: any = {}) => r([{ type: 'tool_use', id: `id-${name}`, name, input }], 'tool_use');
 
-function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer } = {}) {
+function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer; instrucoes?: string } = {}) {
+  const executadas: string[] = [];
   let i = 0;
   const perguntas: any[] = [];
   const respondidos: any[] = [];
@@ -57,7 +58,7 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
   };
   const ferramentas: any = {
     estaPronto: true,
-    instrucoes: async () => 'INSTRUCOES DO REGEM',
+    instrucoes: async () => extra.instrucoes ?? 'INSTRUCOES DO REGEM',
     contexto: async () => extra.contexto ?? { cliente: { conhecido: true, nome: 'Ana' } },
     ligacaoDoGraph: async () => ({ id: 'lig' }),
     midia: async () => ({ buffer: extra.audio ?? oggDeSegundos(6), mime: 'audio/ogg; codecs=opus' }),
@@ -71,7 +72,10 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
       chamados.push(corpo);
       return { ok: true, id: 'caso-1' };
     },
-    executar: async (nome: string) => ({ ok: true, dados: { de: nome } }),
+    executar: async (nome: string) => {
+      executadas.push(nome);
+      return { ok: true, dados: { de: nome } };
+    },
   };
   const memoria: any = {
     ler: async () => extra.memoria ?? [],
@@ -94,7 +98,7 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
     },
     pegarAsParadas: async () => registro.paradas.splice(0),
   };
-  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, guardados, chamados, ferramentas, registro };
+  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, guardados, chamados, ferramentas, registro, executadas };
 }
 
 describe('o atendente dentro do Regem', () => {
@@ -200,6 +204,37 @@ describe('o atendente dentro do Regem', () => {
     expect(ms[0].content[0].text).toBe('[mensagem das 20:01 · consultas feitas naquela hora: buscar_no_cardapio]\ntem coca?');
     expect(ms[1].content[0].text).toBe('Tem!');
     expect(ms[2].content[0].text).toBe('quero');
+  });
+});
+
+describe('A2: os ajustes medidos na primeira noite', () => {
+  afterEach(() => esquecerAndamentos());
+
+  it('a situação de agora (com a hora) sai do trecho em cache e vai antes do bloco da conversa', async () => {
+    const instrucoes = 'REGRAS DA LOJA\n\nSITUAÇÃO DA LOJA AGORA (lida do sistema nesta mensagem: domingo, 16:52).\n- Entrega: aberta.';
+    const m = montar([texto('Oi!')], { instrucoes });
+    await m.servico.responder(msg);
+    const [fixo, conversa] = m.perguntas[0].system;
+    expect(fixo).toEqual({ type: 'text', text: 'REGRAS DA LOJA', cache_control: { type: 'ephemeral' } });
+    expect(conversa.text.startsWith('SITUAÇÃO DA LOJA AGORA (lida do sistema nesta mensagem: domingo, 16:52).\n- Entrega: aberta.\n\nO cliente se chama Ana.')).toBe(true);
+  });
+
+  it('o ver_pedido devolve o contexto já lido nesta resposta; depois de uma ação, consulta de novo', async () => {
+    const contexto = { cliente: { conhecido: true, nome: 'Ana' }, emCurso: true, pedido: { itens: [] } };
+    const m = montar([usar('ver_pedido'), usar('mexer_no_pedido', { acao: 'adicionar' }), usar('ver_pedido'), texto('Pus 1 X-Bacon.')], { contexto });
+    await m.servico.responder({ ...msg, texto: 'quero um x-bacon' });
+    expect(m.executadas).toEqual(['mexer_no_pedido', 'ver_pedido']);
+    // O 1º ver_pedido voltou ao modelo com o contexto (uma cópia), o 2º com o que a rota devolveu.
+    const primeiro = m.perguntas[1].messages[m.perguntas[1].messages.length - 1].content[0];
+    expect(JSON.parse(primeiro.content)).toEqual(contexto);
+  });
+
+  it('o cliente escreveu no meio: o ver_pedido seguinte consulta de novo (um "sim" pode ter anotado a confirmação)', async () => {
+    const m = montar([usar('ver_pedido'), usar('ver_pedido'), texto('Pronto!')], { contexto: { emCurso: true } });
+    await entregarSegurando(msg, async () => true);
+    await entregarSegurando({ ...msg, texto: 'sim', mensagemId: 'w2' }, async () => true);
+    await m.servico.responder(msg);
+    expect(m.executadas).toEqual(['ver_pedido']);
   });
 });
 

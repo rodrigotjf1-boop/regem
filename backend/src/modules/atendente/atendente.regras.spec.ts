@@ -17,6 +17,7 @@ import {
   perguntaDoTexto,
   prepararResposta,
   resumoDoCliente,
+  separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
 } from './atendente.regras';
@@ -148,6 +149,20 @@ describe('o contexto e a mensagem do sistema', () => {
     expect(t).toContain('falou por ÁUDIO');
     expect(t).toContain('Agora: domingo, 29/11/2026 às 20:05 (horário de Brasília)');
     expect(t.endsWith('CONTEXTO')).toBe(true);
+  });
+});
+
+describe('A2: a situação de agora fora do trecho em cache', () => {
+  it('separa o último bloco "SITUAÇÃO DA LOJA AGORA" (tem a hora com os minutos) do resto das instruções', () => {
+    const texto = 'REGRAS\n\nMAIS REGRAS\n\nSITUAÇÃO DA LOJA AGORA (lida do sistema nesta mensagem: domingo, 16:52). Ela vale mais…\n- Entrega: aberta.';
+    expect(separarAgoraDasInstrucoes(texto)).toEqual({
+      fixas: 'REGRAS\n\nMAIS REGRAS',
+      agora: 'SITUAÇÃO DA LOJA AGORA (lida do sistema nesta mensagem: domingo, 16:52). Ela vale mais…\n- Entrega: aberta.',
+    });
+  });
+  it('sem o bloco (instruções de reserva, outro canal), tudo fica fixo', () => {
+    expect(separarAgoraDasInstrucoes('REGRAS')).toEqual({ fixas: 'REGRAS', agora: '' });
+    expect(separarAgoraDasInstrucoes('')).toEqual({ fixas: '', agora: '' });
   });
 });
 
