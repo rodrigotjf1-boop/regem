@@ -379,13 +379,21 @@ function GavetaDestinos({ produtos, equipamentos, aoFechar, aoSalvar }: { produt
     setErro('');
     setSalvando(true);
     try {
-      // Uma chamada para todos os produtos marcados.
-      await api.setDirecionamento(produtos.map((p) => p.id), ids, modo);
-      toast.success(
-        ids.length
-          ? `Direcionamento salvo em ${plural(produtos.length, 'produto', 'produtos')}.`
-          : `${plural(produtos.length, 'produto', 'produtos')} sem destino próprio (${um ? 'volta' : 'voltam'} a herdar o padrão do setor).`,
-      );
+      // Uma chamada para todos os produtos marcados. A quantidade anunciada é a que o SERVIDOR confirmou (IMP-R1-20): ele
+      // recusa o lote inteiro se algum produto sumiu no meio — nunca "salvo em 2" com 1 gravado.
+      const r: any = await api.setDirecionamento(produtos.map((p) => p.id), ids, modo);
+      const n = Number(r?.produtos ?? produtos.length);
+      const fora = produtos.length - n;
+      if (fora > 0)
+        toast.error(
+          `Salvo em ${n} de ${plural(produtos.length, 'produto', 'produtos')}: ${fora === 1 ? '1 não existe mais' : `${fora} não existem mais`}. A lista foi atualizada.`,
+        );
+      else
+        toast.success(
+          ids.length
+            ? `Direcionamento salvo em ${plural(n, 'produto', 'produtos')}.`
+            : `${plural(n, 'produto', 'produtos')} sem destino próprio (${n === 1 ? 'volta' : 'voltam'} a herdar o padrão do setor).`,
+        );
       aoSalvar();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Erro ao salvar');

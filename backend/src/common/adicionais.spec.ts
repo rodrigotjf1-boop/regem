@@ -1,5 +1,6 @@
 import {
   agruparEscolhas,
+  escolhasDoCanalQueFaltam,
   descricaoTrazEscolhas,
   linhasDasEscolhas,
   rotuloDaEscolha,
@@ -157,6 +158,18 @@ describe('adicionais — repetição e texto das escolhas', () => {
       expect(linhasDasEscolhas('Batata grande · 2x Coca-Cola · Sem gelo')).toEqual(['+ Batata grande', '+ 2x Coca-Cola', 'Sem gelo']);
       expect(linhasDasEscolhas(null)).toEqual([]);
       expect(linhasDasEscolhas('')).toEqual([]);
+    });
+  });
+
+  // IMP-R1-13: o texto do canal completa a via do caixa com o adicional sem vínculo, sem repetir o que já é escolha gravada.
+  describe('escolhasDoCanalQueFaltam', () => {
+    it('devolve só o que falta, no formato do canal; nada a completar → null', () => {
+      expect(escolhasDoCanalQueFaltam('Bacon · Queijo extra', [{ tipo: 'adicionar', nome: 'Bacon' }])).toBe('Queijo extra');
+      expect(escolhasDoCanalQueFaltam('2x Cebola · Queijo extra', [])).toBe('2x Cebola · Queijo extra');
+      expect(escolhasDoCanalQueFaltam('2x Bacon', [{ tipo: 'adicionar', nome: 'Bacon' }])).toBeNull();
+      expect(escolhasDoCanalQueFaltam('Pão Australiano', [{ tipo: 'adicionar', nome: 'pao australiano' }])).toBeNull();
+      expect(escolhasDoCanalQueFaltam(null, [])).toBeNull();
+      expect(escolhasDoCanalQueFaltam('', [{ tipo: 'adicionar', nome: 'Bacon' }])).toBeNull();
     });
   });
 });

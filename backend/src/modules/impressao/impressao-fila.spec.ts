@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
+import { DeliveryService } from '../delivery/delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -442,6 +443,52 @@ descrever('fila de impressão (Postgres real)', () => {
       const [j] = await servico.jobsPendentes(T, LOJA_A);
       expect(j).toMatchObject({ vias: 1, ativo: true });
       await q(`update equipamento set vias = 1 where id = $1`, [IMP_A]);
+    });
+
+    // IMP-R1-11 (auditoria da Impressão, 28/11/2026): a loja A tem servidor local ativo; a loja B imprime pela nuvem. A pergunta
+    // "a EMPRESA tem servidor ativo?" fazia a reimpressão da loja B responder "use o servidor local" sem reimprimir nada.
+    it('IMP-R1-11: o servidor ativo da loja A não barra a reimpressão da loja B (pela nuvem); a da loja A segue para o servidor', async () => {
+      await q(`create table if not exists edge_status (tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now())`);
+      await q(`create table if not exists edge_heartbeat (tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now())`);
+      await q(`insert into edge_status (tenant_id, unidade_id) values ($1, $2)`, [T, LOJA_A]);
+      (servico as any).db = drizzle(pool);
+      const edgeAntes = process.env.EDGE_MODE;
+      delete process.env.EDGE_MODE; // como NUVEM
+      try {
+        const daB = await job(LOJA_B, IMP_B);
+        await q(`update impressao_job set status='erro', tentativas=5 where id=$1`, [daB]);
+        expect(await servico.reimprimir(T, daB)).toEqual({ ok: true });
+        expect((await status(daB)).status).toBe('pendente');
+        const daA = await job(LOJA_A, IMP_A);
+        await q(`update impressao_job set status='erro', tentativas=5 where id=$1`, [daA]);
+        expect(await servico.reimprimir(T, daA)).toMatchObject({ ok: false, edge: true });
+        expect((await status(daA)).status).toBe('erro');
+      } finally {
+        if (edgeAntes === undefined) delete process.env.EDGE_MODE;
+        else process.env.EDGE_MODE = edgeAntes;
+        await q(`delete from edge_status where tenant_id = $1`, [T]);
+      }
+    });
+
+    // IMP-R1-30: a impressora A imprimiu a via do pedido e a B falhou; alterar só o endereço mandava a via "PEDIDO ALTERADO"
+    // para A e B — a B nunca teve a via original (regra 5A: "cada impressora que já imprimiu").
+    it('IMP-R1-30: a alteração vai só à impressora que imprimiu a via; a que falhou não recebe', async () => {
+      const comandaId = randomUUID();
+      await q(
+        `insert into impressao_job (tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo, status, criado_em)
+         values ($1,$2,$3,$5,'cliente','via','impresso', now() - interval '1 minute'),
+                ($1,$2,$4,$5,'cliente','via','erro', now() - interval '1 minute')`,
+        [T, LOJA_A, IMP_A, IMP_B, comandaId],
+      );
+      const alvos: (string | null)[] = [];
+      const delivery: any = Object.create(DeliveryService.prototype);
+      delivery.db = drizzle(pool);
+      delivery.vendas = { materializarCupomCaixa: async (_t: string, _c: string, _qr: any, _d: any, o: any) => (alvos.push(o?.alvo ?? null), { enfileirados: 1 }) };
+      delivery.qrDespacho = async () => null;
+      const ped = { id: randomUUID(), comandaId, unidadeId: LOJA_A, canal: 'cardapio', tipo: 'entrega', numero: 7 };
+      const mudanca = { itens: [], endereco: { de: 'Rua A, 1', para: 'Rua B, 2', referencia: null }, taxa: null, troco: null };
+      await delivery.imprimirViasDaAlteracao(T, ped, mudanca, new Set(), new Date(), false);
+      expect(alvos).toEqual([IMP_A]);
     });
 
     it('reimprimir zera as tentativas', async () => {

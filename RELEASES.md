@@ -16,6 +16,15 @@
 - **Auditoria da Impressão, rodada 1 — o total zerado pelo desconto do canal (28/11; sem migration; ERR-692).** A via do
   delivery e o comprovante do cancelamento imprimem R$ 0,00 quando o canal banca o desconto inteiro (antes, o subtotal ao lado
   de "PAGO - NADA A COBRAR"). **Vai no `.zip`** — a 1ª via do pedido de canal sai no servidor da loja. Não pede `.exe`.
+- **Auditoria da Impressão, rodada 1 — o conteúdo das vias e as alterações (28/11; sem migration; ERR-697 a ERR-702;
+  IMP-R1-11, 13, 14, 16, 20, 30).** A reimpressão e o teste de impressora olham o servidor da loja do trabalho (o de outra filial
+  não barra mais); a via do caixa do pedido de canal traz o adicional sem código PDV que a comanda do entregador já mostrava; a
+  linha de duas colunas que não cabe quebra o nome e mantém o valor (o preço da alteração não some no 58 mm); a etiqueta trocada
+  ao abrir o pote só troca com a nova via na fila (sem impressora, a tela avisa); o direcionamento em lote conta só os produtos
+  vivos e a tela diz "salvo em N de M"; o pedido alterado não manda a via nova à impressora que falhou a original. **Pede
+  `.exe`** (`backend/edge/escpos.mjs`, que o servidor, a estação e o agente usam para montar o cupom) e vai no `.zip` (a API da
+  loja: reimpressão, via do caixa, etiqueta, alteração, direcionamento). A estação e o agente instalados seguem cortando o valor
+  até o pacote novo.
 - **Auditoria do Financeiro, rodada 1 (28/11; #1425, #1428 a #1431; sem migration; ERR-665 a 667, 672 a 674, 676 a 680).**
   Contas a pagar com baixa parcial pelo saldo, estorno com a forma, valor digitado lido certo e projeção no dia da loja;
   suprimento e sangria só no turno da tela; a contagem do fechamento com as formas ativas do cadastro (vale-refeição etc.);

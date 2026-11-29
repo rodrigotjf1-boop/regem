@@ -277,6 +277,29 @@ descrever('o estoque não anda duas vezes (Postgres)', () => {
     expect(r.filter((x) => x.reimpresso)).toHaveLength(1);
   });
 
+  // IMP-R1-16 (auditoria da Impressão, 28/11/2026): ao abrir o pote, a etiqueta era trocada e a via nova saía DEPOIS do commit,
+  // com a falha engolida — a tela dizia "nova via impressa" sem via nenhuma. Agora a via entra na mesma transação: se ela não
+  // entra, nada muda (a etiqueta continua fechada, o erro diz o motivo); sem impressora cadastrada, `impressa: false`.
+  it('IMP-R1-16: a fila recusa a via nova → a etiqueta continua fechada; sem impressora → aberta com impressa: false', async () => {
+    const item = await novoInsumo('Molho IMP16', 'kg', { diasAberto: 2 });
+    const et = await etiquetaFechada(item, null, '900000000162');
+    const svc: any = etiquetas;
+    const antes = svc.enfileirarImpressao;
+    svc.enfileirarImpressao = async () => {
+      throw new Error('fila indisponível');
+    };
+    try {
+      await expect(etiquetas.abrir(T, null, et)).rejects.toThrow('nada mudou');
+    } finally {
+      svc.enfileirarImpressao = antes;
+    }
+    expect((await q(`select status from etiqueta_validade where id = $1`, [et]))[0].status).toBe('fechado');
+    expect(await q(`select id from etiqueta_validade where item_id = $1 and status = 'em_uso'`, [item])).toHaveLength(0);
+    // A loja de teste não tem impressora: abre, troca a etiqueta e diz que a via não saiu.
+    const r: any = await etiquetas.abrir(T, null, et);
+    expect(r).toMatchObject({ acao: 'aberto', reimpresso: true, impressa: false });
+  });
+
   it('EST-F-02: a perda da etiqueta do lote B baixa o lote B, mesmo com o lote A vencendo antes', async () => {
     const item = await novoInsumo('Presunto F02');
     await entrada(item, 20);

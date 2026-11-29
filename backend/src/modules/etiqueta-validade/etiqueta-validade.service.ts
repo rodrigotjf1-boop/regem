@@ -397,7 +397,8 @@ export class EtiquetaValidadeService {
     impressoraId: string | undefined,
     template: any,
     dados: DadosEtiqueta,
-  ) {
+    db: any = this.db,
+  ): Promise<boolean> {
     let equipamentoId = impressoraId ?? null;
     if (!equipamentoId) {
       // (1) impressora designada como ETIQUETA (faz_etiqueta) da unidade/rede — mig 179.
@@ -430,13 +431,15 @@ export class EtiquetaValidadeService {
         equipamentoId = imp?.id ?? null;
       }
     }
-    if (!equipamentoId) return; // sem impressora cadastrada: etiqueta fica só no sistema
+    if (!equipamentoId) return false; // sem impressora cadastrada: etiqueta fica só no sistema
     // Texto da etiqueta (cabeçalho + linhas + código) — ver `etiqueta-conteudo.ts`.
     const conteudo = montarConteudoEtiqueta(template, dados);
-    // Loja com servidor local ativo: vai por comando para ele (a fila da nuvem não é lida lá).
-    await gravarOuEncaminharImpressao(this.db, {
+    // Loja com servidor local ativo: vai por comando para ele (a fila da nuvem não é lida lá). `db` = a transação de quem chama,
+    // quando a via tem de entrar junto com a mudança da etiqueta (IMP-R1-16).
+    await gravarOuEncaminharImpressao(db, {
       tenantId, unidadeId: unidadeId ?? null, equipamentoId, via: 'etiqueta', conteudo,
     });
+    return true;
   }
 
   // O que a etiqueta mostra além do básico: a hora, quem gerou e, quando ela nasce de um
@@ -570,16 +573,14 @@ export class EtiquetaValidadeService {
    * aberta" (ou a substituta que o primeiro criou) e NÃO imprime outra. A impressão da substituta sai depois do commit.
    */
   private async abrirComTrava(tenantId: string, atorId: string | null, id: string) {
-    const r: any = await this.comTrava(tenantId, id, async (tx, e) => {
-      if (e.status === 'fechado') return this.abrirEtiquetaRow(tx, e, atorId);
+    return this.comTrava(tenantId, id, async (tx, e) => {
+      if (e.status === 'fechado') return this.viaDaSubstituta(tx, await this.abrirEtiquetaRow(tx, e, atorId));
       if (e.status === 'substituida' && e.substituidaPorId) {
         const [nova] = await tx.select().from(etiquetaValidade).where(eq(etiquetaValidade.id, e.substituidaPorId));
         return { acao: 'ja_aberto', reimpresso: false, etiqueta: nova ?? e };
       }
       return { acao: 'ja_aberto', reimpresso: false, etiqueta: e };
     });
-    if (r.reimpresso) await this.reimprimirEtiqueta(r.etiqueta).catch(() => {});
-    return r;
   }
 
   // A etiqueta do código que o LEITOR entregou. O texto lido nem sempre é o gravado
@@ -623,7 +624,8 @@ export class EtiquetaValidadeService {
   }
 
   // Reimprime uma nova via física de uma etiqueta existente (dados atuais dela).
-  private async reimprimirEtiqueta(e: any) {
+  /** A via nova da etiqueta; `true` = entrou na fila (ou foi ao servidor da loja), `false` = não há impressora cadastrada. */
+  private async reimprimirEtiqueta(e: any, db: any = this.db): Promise<boolean> {
     const template = await this.getTemplate(e.tenantId);
     const [emp] = await this.db.select({ nome: empresa.nome }).from(empresa).where(eq(empresa.id, e.tenantId));
     const cfgs = await this.db
@@ -638,7 +640,7 @@ export class EtiquetaValidadeService {
       fabricacao: e.fabricacao,
       criadaEm: e.createdAt ? new Date(e.createdAt) : new Date(),
     });
-    await this.enfileirarImpressao(e.tenantId, e.unidadeId ?? null, undefined, template, {
+    return this.enfileirarImpressao(e.tenantId, e.unidadeId ?? null, undefined, template, {
       loja: nomeLoja,
       descricao: e.descricao,
       unidadeMedida: e.unidadeMedida,
@@ -648,7 +650,23 @@ export class EtiquetaValidadeService {
       validade: e.validade,
       codigo: e.codigo,
       ...extras,
-    });
+    }, db);
+  }
+
+  /**
+   * A via nova da etiqueta substituta, DENTRO da transação que a criou (IMP-R1-16 da auditoria da Impressão, 28/11/2026): antes
+   * ela saía depois do commit com `.catch(() => {})` — a fila recusava e a tela dizia "nova via impressa", com a etiqueta antiga
+   * já substituída. Agora, se a via não entra, nada muda (a etiqueta continua fechada) e a pessoa vê o motivo e abre de novo;
+   * sem impressora cadastrada, a resposta diz `impressa: false`.
+   */
+  private async viaDaSubstituta(tx: any, aberto: any) {
+    if (!aberto?.reimpresso) return aberto;
+    try {
+      return { ...aberto, impressa: await this.reimprimirEtiqueta(aberto.etiqueta, tx) };
+    } catch (err: any) {
+      this.log.warn(`etiqueta ${aberto.etiqueta?.id}: a via nova não entrou na fila — ${err?.message ?? err}`);
+      throw new BadRequestException('Não deu para mandar a nova via da etiqueta para a impressora — nada mudou. Tente abrir de novo.');
+    }
   }
 
   // Abrir por ID (botão "Abrir" na aba Ativas). Baixa direta = finalizar(id).
@@ -662,13 +680,8 @@ export class EtiquetaValidadeService {
   async lerCodigo(tenantId: string, atorId: string | null, codigo: string) {
     const achada = await this.acharPorCodigoLido(tenantId, codigo);
     if (!achada) throw new NotFoundException('Código não encontrado.');
-    let reimprimir: any = null;
-    const r: any = await this.comTrava(tenantId, achada.id, async (tx, e) => {
-      if (e.status === 'fechado') {
-        const aberto = await this.abrirEtiquetaRow(tx, e, atorId);
-        if (aberto.reimpresso) reimprimir = aberto.etiqueta;
-        return aberto;
-      }
+    return this.comTrava(tenantId, achada.id, async (tx, e) => {
+      if (e.status === 'fechado') return this.viaDaSubstituta(tx, await this.abrirEtiquetaRow(tx, e, atorId));
       if (e.status === 'em_uso') {
         // Já aberta → baixa (consumido).
         const [row] = await tx
@@ -681,8 +694,6 @@ export class EtiquetaValidadeService {
       // substituida / baixado / vencido → não muta; informa (o QR já não vale).
       return { acao: 'informativo', status: e.status, etiqueta: e };
     });
-    if (reimprimir) await this.reimprimirEtiqueta(reimprimir).catch(() => {});
-    return r;
   }
 
   // Vencida usada até o fim → finaliza (sem perda).

@@ -2363,13 +2363,14 @@ export class ProducaoPedidoService {
     // sincronizar impressao_job/equipamento — reusa o canal edge_comando (mesmo do
     // rollback). O `equipamentoId` clicado é ignorado (a config de impressora vive no
     // edge; a nuvem não tem os ids dele) — testa todas, que é o que valida "imprime?".
-    if (await edgeAtivo(this.db, tenantId)) {
+    // A loja da impressora clicada vem primeiro (IMP-R1-11): o servidor ativo de OUTRA filial não desvia o teste desta.
+    const [clicada] = await this.db
+      .select({ unidadeId: equipamento.unidadeId })
+      .from(equipamento)
+      .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, equipamentoId)));
+    if (await edgeAtivo(this.db, tenantId, clicada?.unidadeId ?? null)) {
       // Vai para o servidor da LOJA da impressora clicada (mig 269) — antes ia para a empresa e
       // quem buscava primeiro testava (numa rede com duas lojas, podia ser a outra).
-      const [clicada] = await this.db
-        .select({ unidadeId: equipamento.unidadeId })
-        .from(equipamento)
-        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, equipamentoId)));
       await enfileirarComandoEdge(this.db, tenantId, 'testar_impressora', {
         unidadeId: clicada?.unidadeId ?? null,
         solicitadoPor: 'nuvem',
@@ -2422,8 +2423,14 @@ export class ProducaoPedidoService {
   // Reenfileira um job com erro (gestor). `equipamentoId` opcional ("Imprimir em…")
   // reroteia o job para outra impressora com alvo válido (mig 167).
   async reimprimir(tenantId: string, jobId: string, equipamentoId?: string | null, unidadeId: string | null = null) {
-    // F10 — com edge ativo, reimpressão é feita pelo servidor local (evita job órfão).
-    if (await edgeAtivo(this.db, tenantId)) {
+    // A loja do trabalho vem PRIMEIRO (IMP-R1-11 da auditoria da Impressão, 28/11/2026): a pergunta "a empresa tem servidor
+    // ativo?" fazia o servidor da filial A barrar a reimpressão da filial B, que imprime pela nuvem.
+    const [jobLoja] = await this.db
+      .select({ unidadeId: impressaoJob.unidadeId })
+      .from(impressaoJob)
+      .where(and(eq(impressaoJob.id, jobId), eq(impressaoJob.tenantId, tenantId)));
+    // F10 — com o servidor da LOJA DO TRABALHO ativo, a reimpressão é feita por ele (evita job órfão).
+    if (await edgeAtivo(this.db, tenantId, jobLoja?.unidadeId ?? null)) {
       return { ok: false, edge: true, aviso: 'Esta loja usa servidor local (edge). Reimprima pelo servidor local.' };
     }
     const set: {
@@ -2458,10 +2465,6 @@ export class ProducaoPedidoService {
       if (!this.alvoValido(imp))
         throw new BadRequestException('Impressora sem alvo — configure o IP (rede) ou o nome no Windows (local).');
       // "Imprimir em…" só para impressora da loja do job.
-      const [jobLoja] = await this.db
-        .select({ unidadeId: impressaoJob.unidadeId })
-        .from(impressaoJob)
-        .where(and(eq(impressaoJob.id, jobId), eq(impressaoJob.tenantId, tenantId)));
       await garantirImpressoraDaLoja(this.db, tenantId, imp.id, jobLoja?.unidadeId ?? null);
       set.equipamentoId = imp.id;
     }
