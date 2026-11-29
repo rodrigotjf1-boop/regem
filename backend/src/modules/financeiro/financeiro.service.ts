@@ -1334,6 +1334,9 @@ export class FinanceiroService {
     // de verdade do mesmo valor são dois diálogos — duas chaves.
     const idMovimento = chaveDaIntencao(dto.chave) ? uuidDeChave('caixa-movimento', tenantId, dto.chave) : null;
     let repetido = false;
+    // O que ficou gravado com esta chave quando ela se repete (FIN-R2-02, rodada 3): o mesmo diálogo confirmado de novo com
+    // OUTRO valor ("50" perdeu a resposta, a pessoa corrigiu para "60") não é "já estava registrado" — é outra intenção.
+    let gravado: unknown = null;
     const esperadoNaGaveta = await this.db.transaction(async (tx: any) => {
       const trava: any = await tx.execute(
         sangria
@@ -1370,10 +1373,41 @@ export class FinanceiroService {
         })
         .onConflictDoNothing({ target: lancamentoCaixa.id })
         .returning({ id: lancamentoCaixa.id });
-      if (!gravou.length) repetido = true;
+      if (!gravou.length) {
+        repetido = true;
+        // Lido na mesma transação: o `on conflict do nothing` esperou o primeiro terminar, e esta leitura já o enxerga.
+        [gravado] = await tx
+          .select({ valor: lancamentoCaixa.valor, tipo: lancamentoCaixa.tipo, sessaoId: lancamentoCaixa.sessaoId, descricao: lancamentoCaixa.descricao })
+          .from(lancamentoCaixa)
+          .where(and(eq(lancamentoCaixa.id, idMovimento!), eq(lancamentoCaixa.tenantId, tenantId)));
+      }
       return esperadoCent;
     });
-    if (repetido) return { ok: true, repetido: true, comprovante: { enfileirados: 0, aviso: null } };
+    if (repetido) {
+      // (Gravado dentro da transação: o TypeScript não acompanha a atribuição feita na função.)
+      const original = gravado as { valor: string; tipo: string; sessaoId: string | null; descricao: string | null } | null;
+      // A repetição só é "a mesma" com o mesmo valor, o mesmo tipo e o mesmo turno. Divergiu: devolve o original e pede a
+      // decisão explícita — a tela mostra o que foi gravado e oferece lançar OUTRO movimento (outra chave), nunca em silêncio.
+      const mesmo =
+        !!original &&
+        paraCentavos(original.valor) === valorCent &&
+        original.tipo === (dto.tipo === 'suprimento' ? 'entrada' : 'saida') &&
+        original.sessaoId === s.id;
+      if (!mesmo) {
+        const nome = dto.tipo === 'sangria' ? 'sangria' : 'suprimento';
+        throw new ConflictException({
+          message: original
+            ? `${nome === 'sangria' ? 'Esta sangria já foi registrada' : 'Este suprimento já foi registrado'} com ${formatarReais(paraCentavos(original.valor))}, não com ${formatarReais(valorCent)}. Confira o caixa antes de lançar mais.`
+            : 'Esta operação já foi usada para outro lançamento. Feche a janela e faça de novo.',
+          code: 'CAIXA_MOVIMENTO_DIVERGENTE',
+          codigo: 'CAIXA_MOVIMENTO_DIVERGENTE',
+          details: original
+            ? { original: { tipo: original.tipo === 'entrada' ? 'suprimento' : 'sangria', valor: paraReais(paraCentavos(original.valor)), descricao: original.descricao ?? null, mesmoTurno: original.sessaoId === s.id } }
+            : null,
+        });
+      }
+      return { ok: true, repetido: true, comprovante: { enfileirados: 0, aviso: null } };
+    }
     // Sangria acima do dinheiro esperado (C-04): entra (a contagem é cega — recusar diria ao operador quanto o sistema
     // espera), mas fica marcada na auditoria com o esperado, para o gestor achar o erro de digitação antes do fechamento.
     const acimaDoEsperado = esperadoNaGaveta != null && valorCent > esperadoNaGaveta;
