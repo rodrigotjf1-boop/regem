@@ -29,13 +29,24 @@ import { HORAS_DOS_ABERTOS, HORAS_DOS_CONCLUIDOS, montarProducao } from './produ
 export class ProducaoIntegracaoService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  private async rows(q: SQL): Promise<any[]> {
-    const r: any = await this.db.execute(q);
+  private async rows(q: SQL, executor: { execute: (q: SQL) => Promise<unknown> } = this.db): Promise<any[]> {
+    const r: any = await executor.execute(q);
     return r?.rows ?? r ?? [];
   }
 
-  /** `GET /integracao/producao`: a fila da cozinha da loja do token. */
+  /**
+   * `GET /integracao/producao`: a fila da cozinha da loja do token.
+   *
+   * UM RETRATO SÓ (INT-R1-33, auditoria de Integrações, 28/11/2026): as três leituras rodam numa transação de leitura
+   * REPEATABLE READ — o mesmo instantâneo do banco e o mesmo `now()` (o da transação) para a janela. Antes eram três
+   * comandos soltos: o pedido entrava na 1ª leitura e, se a janela de 24 h passasse (ou ele mudasse) antes da 2ª, o Farol
+   * recebia o cabeçalho sem nenhum item.
+   */
   async producao(ctx: IntegracaoCtxData, q: ConsultaComVersao = {}) {
+    return this.db.transaction((tx) => this.lerProducao(ctx, q, tx), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  }
+
+  private async lerProducao(ctx: IntegracaoCtxData, q: ConsultaComVersao, tx: { execute: (q: SQL) => Promise<unknown> }) {
     const tenant = sql`${ctx.tenantId}::uuid`;
     // O pedido que está na janela. `updated_at` primeiro: é o que o índice alcança, e nenhum pedido
     // da janela tem `updated_at` mais velho do que o começo dela.
@@ -56,7 +67,7 @@ export class ProducaoIntegracaoService {
              pp.criado_em, pp.iniciado_em, pp.pronto_em, pp.entregue_em, pp.cancelado_em
         from producao_pedido pp
        where ${naJanela}
-       order by pp.criado_em, pp.id`);
+       order by pp.criado_em, pp.id`, tx);
 
     // O item da fila guarda só o texto; o produto, a variação e a ficha estão no item da venda. A
     // variação é lida mesmo se o produto foi salvo de novo depois (a linha antiga fica, apagada).
@@ -71,7 +82,7 @@ export class ProducaoIntegracaoService {
         left join comanda_item ci on ci.id = i.comanda_item_id and ci.tenant_id = i.tenant_id
         left join produto_variacao v on v.id = ci.variacao_id and v.tenant_id = ci.tenant_id
        where i.tenant_id = ${tenant} and ${naJanela}
-       order by i.pedido_id, ci.created_at nulls last, i.id`);
+       order by i.pedido_id, ci.created_at nulls last, i.id`, tx);
 
     // As escolhas de cada item, como ficaram gravadas na venda: o que acrescentaram (insumo, ficha
     // ou produto) e o ingrediente que tiraram. O id fixo da opção vem da opção do produto de onde
@@ -95,7 +106,7 @@ export class ProducaoIntegracaoService {
              from producao_pedido_item i
              join producao_pedido pp on pp.id = i.pedido_id and pp.tenant_id = i.tenant_id
             where i.tenant_id = ${tenant} and i.comanda_item_id is not null and ${naJanela})
-       order by c.comanda_item_id, c.created_at, c.id`);
+       order by c.comanda_item_id, c.created_at, c.id`, tx);
 
     return responderComVersao(montarProducao(ctx.unidadeId, { pedidos, itens, escolhas }), q);
   }

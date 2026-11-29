@@ -64,24 +64,52 @@ export function lerCursor(texto: unknown, rota: RotaCursor, vinculo: string): Cu
   if (temT && (typeof corpo.t !== 'string' || !INSTANTE_US.test(corpo.t))) invalido();
   if (temI && (typeof corpo.i !== 'string' || !UUID.test(corpo.i))) invalido();
   const d = corpo.d ?? null;
-  if (d !== null && (typeof d !== 'string' || !INSTANTE_ISO.test(d) || Number.isNaN(Date.parse(d)))) invalido();
-  return { posicao: temT ? { t: corpo.t, i: corpo.i.toLowerCase() } : null, desde: d };
+  // O `d` gravado até 29/11/2026 tem milissegundos (.123Z); o de agora, microssegundos (.123000Z). Os dois valem, e o
+  // de antes é lido na forma nova — o cliente que reenvia o mesmo `confirmados_desde` junto do cursor velho não toma 400.
+  if (d !== null && (typeof d !== 'string' || !(INSTANTE_ISO.test(d) || INSTANTE_US.test(d)) || Number.isNaN(Date.parse(d)))) invalido();
+  return {
+    posicao: temT ? { t: corpo.t, i: corpo.i.toLowerCase() } : null,
+    desde: d === null ? null : INSTANTE_ISO.test(d) ? `${d.slice(0, -1)}000Z` : d,
+  };
 }
 
+const RE_INSTANTE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/;
+
 /**
- * `confirmados_desde` (instante ISO 8601 COM fuso: `Z` ou `±hh:mm`) → ISO normalizado em UTC.
- * Sem fuso seria ambíguo (hora de quem?) → 400.
+ * `confirmados_desde` / `desde` (instante ISO 8601 COM fuso: `Z` ou `±hh:mm`) → UTC com MICROSSEGUNDOS
+ * (`2026-07-01T00:00:00.123456Z`). Sem fuso seria ambíguo (hora de quem?) → 400.
+ *
+ * Auditoria de Integrações, rodada 1 (28/11/2026):
+ *  - INT-R1-31: o `Date` do JS guarda só milissegundos — `.123900` virava `.123000`, e a primeira página trazia a venda
+ *    de `.123450`, anterior ao instante pedido. Agora a conta é feita nos campos, sem perder o µs; mais de 6 casas
+ *    arredonda PARA CIMA (o banco guarda µs: "a partir de .1234567" não inclui `.123456`).
+ *  - INT-R1-32: `Date.parse` aceitava 30/02 e consultava 02/03. Agora a data e a hora têm de existir (o mês com o dia, a
+ *    hora até 23:59:59, o fuso até ±23:59) — senão 400, como os outros parâmetros da porta.
  */
 export function lerInstante(v: unknown, campo: string): string {
-  const ok =
-    typeof v === 'string' &&
-    v.length <= 40 &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/.test(v) &&
-    !Number.isNaN(Date.parse(v));
-  if (!ok) {
+  const invalidoInstante = (): never => {
     throw new ProblemaException(400, 'parametro-invalido', `"${campo}" tem de ser um instante ISO 8601 com fuso (ex.: 2026-07-01T00:00:00Z).`);
+  };
+  if (typeof v !== 'string' || v.length > 40) invalidoInstante();
+  const m = RE_INSTANTE.exec(v as string);
+  if (!m) return invalidoInstante();
+  const [, a, me, di, h, mi, s = '00', frac = '', tz] = m;
+  const ano = Number(a), mes = Number(me), dia = Number(di), hora = Number(h), min = Number(mi), seg = Number(s);
+  if (ano < 1970 || mes < 1 || mes > 12 || dia < 1 || hora > 23 || min > 59 || seg > 59) invalidoInstante();
+  if (dia > new Date(Date.UTC(ano, mes, 0)).getUTCDate()) invalidoInstante(); // 30/02, 31/04…
+  let deslocamentoMin = 0;
+  if (tz !== 'Z') {
+    const oh = Number(tz.slice(1, 3)), om = Number(tz.slice(4, 6));
+    if (oh > 23 || om > 59) invalidoInstante();
+    deslocamentoMin = (tz[0] === '+' ? 1 : -1) * (oh * 60 + om);
   }
-  return new Date(Date.parse(v as string)).toISOString();
+  const segundosUtc = Date.UTC(ano, mes - 1, dia, hora, min, seg) / 1000 - deslocamentoMin * 60;
+  const nove = (frac + '000000000').slice(0, 9);
+  const micro = Number(nove.slice(0, 6)) + (Number(nove.slice(6)) > 0 ? 1 : 0);
+  const total = segundosUtc * 1_000_000 + micro; // inteiro exato até o ano 2255 (< 2^53)
+  const inteiros = Math.floor(total / 1_000_000);
+  const resto = total - inteiros * 1_000_000;
+  return `${new Date(inteiros * 1000).toISOString().slice(0, 19)}.${String(resto).padStart(6, '0')}Z`;
 }
 
 /** `limite` da página: padrão 200, de 1 a 500. */

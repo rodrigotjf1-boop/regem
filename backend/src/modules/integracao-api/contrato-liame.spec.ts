@@ -164,7 +164,7 @@ describe('cursor opaco', () => {
   it('volta igual e guarda o confirmados_desde', () => {
     const c = codificarCursor('venda', lojaA1, { posicao: pos, desde: '2026-07-01T00:00:00.000Z' });
     expect(c).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(lerCursor(c, 'venda', lojaA1)).toEqual({ posicao: pos, desde: '2026-07-01T00:00:00.000Z' });
+    expect(lerCursor(c, 'venda', lojaA1)).toEqual({ posicao: pos, desde: '2026-07-01T00:00:00.000000Z' }); // o cursor antigo (ms) é lido com µs (INT-R1-31)
     expect(lerCursor(codificarCursor('venda', lojaA1, { posicao: null, desde: null }), 'venda', lojaA1)).toEqual({
       posicao: null,
       desde: null,
@@ -201,8 +201,8 @@ describe('cursor opaco', () => {
     expect(lerLimite(undefined)).toBe(200);
     expect(lerLimite('500')).toBe(500);
     for (const v of ['0', '501', '-1', 'abc', '10.5', ['1', '2']]) expect(() => lerLimite(v)).toThrow(ProblemaException);
-    expect(lerInstante('2026-07-01T00:00:00Z', 'x')).toBe('2026-07-01T00:00:00.000Z');
-    expect(lerInstante('2026-07-01T00:00:00-03:00', 'x')).toBe('2026-07-01T03:00:00.000Z');
+    expect(lerInstante('2026-07-01T00:00:00Z', 'x')).toBe('2026-07-01T00:00:00.000000Z');
+    expect(lerInstante('2026-07-01T00:00:00-03:00', 'x')).toBe('2026-07-01T03:00:00.000000Z');
     for (const v of ['2026-07-01', '2026-07-01T00:00:00', 'ontem', ['2026-07-01T00:00:00Z']]) {
       expect(() => lerInstante(v, 'x')).toThrow(ProblemaException);
     }
