@@ -92,6 +92,7 @@ export default function PdvPage() {
     setCaixa(cx?.id ? cx : null);
   }, []);
   const chaveRef = useRef<string | null>(null); // chave idempotente da venda atual
+  const recebendoRef = useRef(false); // recebimento em curso (FIN-R4-01): sem guardar nem trocar de pedido até terminar
   // As cobranças da maquininha JÁ FEITAS para esta venda, uma por parte eletrônica (FIN-R1-04, FIN-R2-09/10/25; decisão do
   // dono "TEF na venda dividida"): a nova tentativa confere cada uma na API e usa a aprovada — nunca cobra de novo.
   const tefRef = useRef<CobrancaDaMaquininha[]>([]);
@@ -262,13 +263,14 @@ export default function PdvPage() {
   //    Se a resposta da criação se perde, ela não fica solta: a repetição manda a mesma chave (o servidor devolve a mesma
   //    cobrança) e a nova tentativa de receber confere pela chave antes de cobrar outra vez.
   async function cobrarTef(
+    chaveDaVenda: string,
     parte: number,
     centavosDaParte: number,
     formaId: string,
     tipo?: string,
   ): Promise<{ r: 'aprovado'; id: string } | { r: 'recusado' } | { r: 'desconhecida' }> {
-    if (!chaveRef.current) chaveRef.current = uuid();
-    const chave = chaveDaCobranca(chaveRef.current, parte, uuid().slice(0, 8));
+    // A chave da venda vem FIXADA do início do recebimento (FIN-R4-01): nada que mude a tela no meio a troca.
+    const chave = chaveDaCobranca(chaveDaVenda, parte, uuid().slice(0, 8));
     const mudar = (m: Partial<CobrancaDaMaquininha> | null) => {
       tefRef.current = m === null ? tefRef.current.filter((c) => c.chave !== chave) : tefRef.current.map((c) => (c.chave === chave ? { ...c, ...m } : c));
     };
@@ -367,10 +369,11 @@ export default function PdvPage() {
   }
 
   // Sempre via `pagamentos` (uma forma ou várias) — o servidor já recebia a lista.
-  async function enviarVenda(pagamentos: PagamentoDaVenda[], tefPagIds: string[] = []) {
-    if (!chaveRef.current) chaveRef.current = uuid();
+  // FIN-R4-01: a chave e os itens chegam FIXADOS do início do recebimento (`finalizar`), e as aprovações da maquininha vão na
+  // própria venda (`tefPagamentoIds`) — o servidor as liga na transação dela e recusa a aprovação que já é de outra venda.
+  async function enviarVenda(pagamentos: PagamentoDaVenda[], tefPagIds: string[], fixo: { chave: string; itens: ItemDoPedido[] }) {
     const r: any = await api.vendaBalcao({
-      itens: carrinho.map((i) => ({
+      itens: fixo.itens.map((i) => ({
         produtoId: i.produtoId,
         variacaoId: i.variacaoId,
         complementos: i.complementos,
@@ -381,13 +384,15 @@ export default function PdvPage() {
       taxaServicoPct: taxa ? 10 : 0,
       mesa: mesaInformada || undefined,
       consumo: viagem ? 'viagem' : undefined,
-      idempotencyKey: chaveRef.current,
+      idempotencyKey: fixo.chave,
+      ...(tefPagIds.length ? { tefPagamentoIds: tefPagIds } : {}),
       // Atacado: agenda o excedente que passar do estoque como encomenda.
       encomendaDataEntrega: encomendaAtiva && encomendaData ? encomendaData : undefined,
     });
-    // Cada cobrança da maquininha desta venda fica ligada a ela (uma por parte eletrônica).
+    // Cada cobrança da maquininha desta venda fica ligada a ela (uma por parte eletrônica). O servidor novo já ligou na venda
+    // (`tefVinculados`); o antigo (servidor da loja ainda sem o pacote) ignora o campo — aí liga depois, como antes.
     let tefSolto = false;
-    if (r?.comandaId) for (const id of tefPagIds) if (!(await vincularTef(id, r.comandaId))) tefSolto = true;
+    if (r?.comandaId && r?.tefVinculados == null) for (const id of tefPagIds) if (!(await vincularTef(id, r.comandaId))) tefSolto = true;
     setComprovante({ ...r, mesaInformada, viagem, trocoInformado: ehDinheiro && pagamentos.length === 1 && troco > 0 ? troco : 0 });
     setDividindo(false);
     limparPedido();
@@ -405,9 +410,14 @@ export default function PdvPage() {
       toast.error(impede);
       return;
     }
-    if (enviando) return;
+    if (enviando || recebendoRef.current) return;
     setErro('');
     setEnviando(true);
+    // FIN-R4-01: o recebimento em curso trava "guardar" (F8) e "trocar de pedido" até terminar, e a chave e os itens desta venda
+    // ficam FIXADOS aqui — antes, guardar durante a espera da maquininha limpava a chave e a aprovação virava duas vendas.
+    recebendoRef.current = true;
+    if (!chaveRef.current) chaveRef.current = uuid();
+    const fixo = { chave: chaveRef.current, itens: carrinho };
     try {
       const pags: PagamentoDaVenda[] = pagamentos ?? [{ forma: formaSel.nome, valor: total, formaPagamentoId: formaSel.id }];
       const tipoDe = (p: PagamentoDaVenda) => formas.find((f) => f.id === p.formaPagamentoId)?.tipo;
@@ -440,7 +450,7 @@ export default function PdvPage() {
         }
         if (!parte.eletronica) continue;
         // A cobrança entra na lista da venda dentro de `cobrarTef` (antes da 1ª requisição — FIN-R3-01).
-        const r = await cobrarTef(i, parte.centavos, parte.formaId, tipoDe(pags[i]));
+        const r = await cobrarTef(fixo.chave, i, parte.centavos, parte.formaId, tipoDe(pags[i]));
         if (r.r === 'recusado') return; // nada cobrado nesta parte → não finaliza; as já aprovadas ficam para a nova tentativa
         if (r.r === 'desconhecida') {
           toast.error('Não deu para confirmar o resultado na maquininha. Confira a maquininha: ao receber de novo, o sistema confere esse pagamento antes de cobrar outra vez.', 12000);
@@ -448,15 +458,23 @@ export default function PdvPage() {
         }
         tefIds.push(r.id);
       }
-      await enviarVenda(pags.map((p) => ({ ...p, valor: centavos(p.valor) / 100 })), tefIds);
+      await enviarVenda(pags.map((p) => ({ ...p, valor: centavos(p.valor) / 100 })), tefIds, fixo);
     } catch (e) {
       const m = e instanceof Error ? e.message : 'Erro ao finalizar';
       setErro(m);
       toast.error(m);
     } finally {
+      recebendoRef.current = false;
       setEnviando(false);
       setTefStatus(null);
     }
+  }
+
+  /** Recebimento em curso (FIN-R4-01): guardar ou trocar de pedido agora soltaria a venda que a maquininha está cobrando. */
+  function recebimentoEmCurso(): boolean {
+    if (!recebendoRef.current) return false;
+    toast.error('Espere o recebimento terminar: o pedido não pode ser guardado nem trocado enquanto a maquininha cobra.');
+    return true;
   }
 
   // Fecha o comprovante e deixa a tela pronta para o próximo cliente: cursor na busca. (O diálogo
@@ -469,6 +487,7 @@ export default function PdvPage() {
   // ── pedidos em espera ──
   const guardado = (): PedidoGuardado => ({ id: uuid(), carrinho, taxa, naMesa, mesa, viagem, chave: chaveRef.current, tef: tefRef.current });
   function emEspera() {
+    if (recebimentoEmCurso()) return;
     if (carrinho.length === 0) {
       toast.error('Este pedido está vazio: não há o que guardar.');
       return;
@@ -479,6 +498,7 @@ export default function PdvPage() {
     buscaRef.current?.focus();
   }
   function voltarAo(p: PedidoGuardado) {
+    if (recebimentoEmCurso()) return;
     // O pedido em andamento (se tiver itens) troca de lugar com o guardado.
     const atual = carrinho.length ? guardado() : null;
     setEspera((e) => [...e.filter((x) => x.id !== p.id), ...(atual ? [atual] : [])]);
@@ -803,7 +823,7 @@ export default function PdvPage() {
                 Viagem
               </button>
               <span className="ml-auto flex items-center gap-1">
-                <Button type="button" variant="outline" size="sm" className="h-9 px-2.5" onClick={emEspera} disabled={carrinho.length === 0} title="Guardar este pedido e atender o próximo (F8)">
+                <Button type="button" variant="outline" size="sm" className="h-9 px-2.5" onClick={emEspera} disabled={carrinho.length === 0 || enviando} title="Guardar este pedido e atender o próximo (F8)">
                   <PauseCircle className="h-4 w-4" aria-hidden="true" />
                   Em espera
                 </Button>
@@ -822,7 +842,7 @@ export default function PdvPage() {
                   const t = totalDaVenda(p.carrinho.map((i) => ({ precoUnitario: i.preco, quantidade: i.qtd })), p.taxa ? 10 : 0).totalCentavos / 100;
                   const n = p.carrinho.reduce((s, i) => s + i.qtd, 0);
                   return (
-                    <button key={p.id} type="button" onClick={() => voltarAo(p)} title="Voltar para este pedido" className="min-h-9 rounded-full border border-border bg-card px-3 text-xs font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <button key={p.id} type="button" onClick={() => voltarAo(p)} disabled={enviando} title="Voltar para este pedido" className="min-h-9 rounded-full border border-border bg-card px-3 text-xs font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       {p.naMesa && p.mesa ? `Mesa ${p.mesa}` : p.viagem ? 'Viagem' : 'Balcão'} · {itensTxt(n)} · <span className="font-mono">{brl(t)}</span>
                     </button>
                   );
@@ -977,6 +997,7 @@ export default function PdvPage() {
                 variant="destructive"
                 onClick={async () => {
                   setDescartando(false);
+                  if (recebimentoEmCurso()) return; // FIN-R4-01: nada some no meio do recebimento
                   // O pedido com pagamento na maquininha não some calado: a cobrança ficaria sem venda (FIN-R2-10). Confere
                   // antes — a que o gestor já marcou cancelada no painel TEF sai da conta.
                   if (tefRef.current.length && (await conferirCobrancas()).length) {

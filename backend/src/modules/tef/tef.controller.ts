@@ -14,6 +14,7 @@ import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
+import { TerminalAtual } from '../../auth/terminal-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from '../sync/sync-token.guard';
 import { TefService } from './tef.service';
@@ -30,8 +31,9 @@ export class TefController {
   @Post('pagamentos')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('pdv')
-  criar(@CurrentUser() user: AuthUser, @Body() dto: any) {
-    return this.service.criar(user.tenantId, user.colaboradorId, dto);
+  criar(@CurrentUser() user: AuthUser, @TerminalAtual() terminalId: string | null, @Body() dto: any) {
+    // A loja da cobrança sai do terminal do PDV, no servidor (FIN-R4-03) — como a venda do balcão.
+    return this.service.criar(user.tenantId, user.colaboradorId, dto, terminalId);
   }
 
   @Get('pagamentos')

@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
   IsNumber,
@@ -81,6 +82,14 @@ export class VendaBalcaoDto {
   @IsOptional()
   @IsString()
   idempotencyKey?: string;
+
+  // As aprovações da maquininha desta venda (FIN-R4-01): ligadas DENTRO da transação da venda. A que já está ligada a outra
+  // venda recusa esta (409) — o pedido guardado durante a espera não vira uma segunda venda com o mesmo cartão.
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  tefPagamentoIds?: string[];
 
   // Encomenda de atacado (mig 185): data combinada de entrega/retirada (YYYY-MM-DD).
   // Presente = itens de atacado que passam do estoque disponível têm o excedente
