@@ -1,10 +1,11 @@
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { randomUUID } from 'crypto';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { EquipamentoService } from '../equipamento/equipamento.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { TelaSenhasPublicoController } from './tela-senhas.controller';
+import { TelaSenhasGuard } from './tela-senhas.guard';
 import { TelaSenhasService } from './tela-senhas.service';
 import { CartaoDaTela, erroDosTamanhos, montarQuadro, tamanhosDaTela, tempoProntoValido } from './tela-senhas.regras';
 
@@ -65,6 +66,18 @@ describe('tela de senhas — regras', () => {
     expect(q.preparando.map((s) => s.senha)).toEqual([1, 3]);
     expect(q.pronto.map((s) => s.senha)).toEqual([11, 10]);
     expect(montarQuadro([c('a', 'preparo'), c('b', 'preparo'), c('d', 'preparo')], T0, 10, 2).preparando).toHaveLength(2);
+  });
+
+  // Auditoria do KDS, rodada 2, KDS-R1-13: o servidor cortava cada coluna em 60 — a 61ª de Preparando (quem espera há mais
+  // tempo) e a 1ª pronta nunca chegavam à TV, em página nenhuma. A TV pagina; o servidor manda todas.
+  it('KDS-R1-13: sem corte em 60 — a 61ª de Preparando e a pronta mais antiga chegam à TV', () => {
+    const prep = Array.from({ length: 61 }, (_, i) => c(`p${i}`, 'preparo', { senha: i + 1, criadoEm: em(-100 + i) }));
+    const pront = Array.from({ length: 61 }, (_, i) => c(`r${i}`, 'pronto', { senha: 200 + i, prontoEm: em(-9 + i * 0.1) }));
+    const q = montarQuadro([...prep, ...pront], T0, 10);
+    expect(q.preparando).toHaveLength(61);
+    expect(q.preparando[0].senha).toBe(1); // a de quem espera há mais tempo
+    expect(q.pronto).toHaveLength(61);
+    expect(q.pronto[q.pronto.length - 1].senha).toBe(200); // a pronta mais antiga
   });
 
   it('ajustes: tamanhos de 60% a 160% de 10 em 10 (o que falta vira 100%); tempo só dos que o seletor oferece', () => {
@@ -328,5 +341,88 @@ descrever('tela de senhas — serviço (Postgres real)', () => {
     const tela = await equip.validarTela(s.tv, s.segredo);
     const ctrl = new TelaSenhasPublicoController(svc, { ativo: async () => false } as any);
     await expect(ctrl.quadro(tela)).rejects.toThrow(/KDS está desligado/);
+  });
+
+  // ── Auditoria do KDS, rodada 2 (29/11/2026) ──
+
+  // KDS-R1-33: bastava QUALQUER loja da empresa ter o servidor ligado para a nuvem travar os ajustes de TODAS as TVs.
+  it('KDS-R1-33: o servidor ligado na OUTRA filial não trava os ajustes da TV desta (o desta, sim)', async () => {
+    const s = await cenario();
+    const existe = (await q(`select to_regclass('edge_heartbeat') as t`))[0].t;
+    if (!existe) return console.warn('tela-senhas.spec: banco sem edge_heartbeat — KDS-R1-33 não conferido aqui');
+    const ehEdge = process.env.EDGE_MODE;
+    delete process.env.EDGE_MODE;
+    try {
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, recebido_em) values ($1, $2, now())`, [s.t, s.outra]);
+      await expect(svc.salvarAjustes(s.t, s.tv, { prontoMin: 5 })).resolves.toMatchObject({ prontoMin: 5 });
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, recebido_em) values ($1, $2, now())`, [s.t, s.u]);
+      await expect(svc.salvarAjustes(s.t, s.tv, { prontoMin: 15 })).rejects.toBeInstanceOf(ForbiddenException);
+    } finally {
+      if (ehEdge !== undefined) process.env.EDGE_MODE = ehEdge;
+    }
+  });
+
+  // KDS-R1-32: o salvar gravava o tempo E o aviso juntos, com o valor lido — o campo que ninguém mudou era regravado
+  // (a aba que mudou só o aviso devolvia o tempo antigo). Agora só a coluna do campo que mudou é gravada.
+  it('KDS-R1-32: salvar só o aviso não grava o tempo (a coluna dele continua como estava)', async () => {
+    const s = await cenario();
+    await svc.salvarAjustes(s.t, s.tv, { som: false });
+    const [empresa] = await q(`select tela_pronto_min, tela_som from kds_cor_config where tenant_id = $1 and unidade_id is null`, [s.t]);
+    expect(empresa).toEqual({ tela_pronto_min: null, tela_som: false });
+    await svc.salvarAjustes(s.t, s.tv, { prontoMin: 15 });
+    await svc.salvarAjustes(s.t, s.tv, { som: true });
+    expect(await svc.ajustesDaLoja(s.t, s.u)).toEqual({ prontoMin: 15, som: true });
+  });
+
+  // Decisão do dono ("Tempo e som da TV", a recomendada): separar o efetivo da loja do valor da rede. A loja com valor
+  // próprio: salvar muda a LOJA (antes gravava na rede e a TV continuava igual); a gaveta mostra de onde cada um vem.
+  it('decisão: o ajuste vale de onde vem — loja com valor próprio recebe o salvar; a gaveta mostra a origem e a rede', async () => {
+    const s = await cenario();
+    await q(`insert into kds_cor_config (tenant_id, unidade_id, tela_pronto_min) values ($1, $2, 20)`, [s.t, s.u]);
+    expect(await svc.ajustesDaTela(s.t, s.tv)).toMatchObject({
+      prontoMin: 20,
+      som: true,
+      origem: { prontoMin: 'loja', som: 'padrao' },
+      daRede: { prontoMin: 10, som: true },
+    });
+    await svc.salvarAjustes(s.t, s.tv, { prontoMin: 5 });
+    expect(await svc.ajustesDaLoja(s.t, s.u)).toEqual({ prontoMin: 5, som: true }); // a TV desta loja muda
+    expect(await svc.ajustesDaLoja(s.t, s.outra)).toEqual({ prontoMin: 10, som: true }); // a rede não
+    const [loja] = await q(`select tela_pronto_min from kds_cor_config where tenant_id = $1 and unidade_id = $2`, [s.t, s.u]);
+    expect(loja.tela_pronto_min).toBe(5);
+    // O aviso vem do padrão: salvar grava na rede (a linha da loja não ganha o aviso).
+    await svc.salvarAjustes(s.t, s.tv, { som: false });
+    expect((await svc.ajustesDaTela(s.t, s.tv)).origem).toEqual({ prontoMin: 'loja', som: 'rede' });
+    expect(await svc.ajustesDaLoja(s.t, s.outra)).toEqual({ prontoMin: 10, som: false });
+  });
+
+  // KDS-R1-34: a TV formatava a hora no fuso do APARELHO; o quadro manda o da loja.
+  it('KDS-R1-34: o quadro leva o fuso cadastrado da loja (sem fuso, o da operação)', async () => {
+    const s = await cenario();
+    await q(`update unidade set timezone = 'America/Manaus' where id = $1`, [s.u]);
+    expect((await svc.quadro(await telaDe(s.t, s.tv))).fuso).toBe('America/Manaus');
+    expect(await svc.fusoDaLoja(s.t, null)).toBe('America/Sao_Paulo');
+  });
+
+  // KDS-R1-14 (V70): toda recusa fazia a TV apagar a credencial; o motivo em `code` separa "revogada" do resto.
+  it('KDS-R1-14: a recusa diz o motivo — só a TV revogada recebe TERMINAL_REVOGADO', async () => {
+    const s = await cenario();
+    const guard = new TelaSenhasGuard(equip);
+    const ctx = (id: string, segredo: string) =>
+      ({ switchToHttp: () => ({ getRequest: () => ({ headers: { 'x-tela-id': id, 'x-tela-segredo': segredo } }) }) }) as any;
+    const recusa = async (id: string, segredo: string) => {
+      try {
+        await guard.canActivate(ctx(id, segredo));
+      } catch (e: any) {
+        expect(e).toBeInstanceOf(UnauthorizedException);
+        return e.getResponse()?.code;
+      }
+      throw new Error('passou');
+    };
+    expect(await recusa(randomUUID(), 'qualquer')).toBe('TERMINAL_NAO_RECONHECIDO'); // não existe aqui (servidor novo)
+    expect(await recusa(s.tv, 'segredo-errado')).toBe('TERMINAL_NAO_RECONHECIDO');
+    await expect(guard.canActivate(ctx(s.tv, s.segredo))).resolves.toBe(true);
+    await q(`update equipamento set ativo = false, revogado_em = now() where id = $1`, [s.tv]);
+    expect(await recusa(s.tv, s.segredo)).toBe('TERMINAL_REVOGADO');
   });
 });

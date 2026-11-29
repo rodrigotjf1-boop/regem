@@ -18,6 +18,7 @@ import {
   TEMPOS_PRONTO_MIN,
   TEMPO_PRONTO_PADRAO,
   rotuloTempo,
+  soOQueMudou,
   tamanhosValidos,
   type SenhaProntaTv,
   type SenhaTv,
@@ -31,6 +32,27 @@ import {
 // tamanho das letras DESTA TV; o tempo em Pronto e o aviso, que valem para TODAS as telas de senhas (o servidor grava
 // no ajuste da empresa). Salvo, as TVs se redesenham na hora (aviso pelo tempo real).
 
+type Origem = 'loja' | 'rede' | 'padrao';
+type Carregado = {
+  tamanhos: Tamanhos;
+  prontoMin: number;
+  som: boolean;
+  loja: any;
+  origem: { prontoMin: Origem; som: Origem };
+  daRede: { prontoMin: number; som: boolean };
+};
+const origemValida = (o: unknown): Origem => (o === 'loja' || o === 'rede' ? o : 'padrao');
+
+/**
+ * De onde vem o valor que a TV usa (decisão do dono na auditoria do KDS, rodada 2 — "Tempo e som da TV", a recomendada):
+ * o ajuste desta loja, o da rede ou o padrão. Salvar grava no mesmo lugar de onde o valor vem.
+ */
+function deOndeVem(o: Origem, daRede: string): string {
+  if (o === 'loja') return `Ajuste desta loja (a rede usa ${daRede}). Salvar muda só esta loja.`;
+  if (o === 'rede') return 'Ajuste da rede: vale para todas as lojas sem ajuste próprio. Salvar muda para todas elas.';
+  return 'Padrão do Regem. Salvar grava o ajuste da rede, para todas as lojas sem ajuste próprio.';
+}
+
 const EXEMPLO_PREPARANDO: SenhaTv[] = ['B118', 'D251', 'B119', 'D252', 'B120', 'D253'].map((s, i) => ({ id: `p${i}`, senha: Number(s.slice(1)), prefixo: s[0] }));
 const EXEMPLO_PRONTO: SenhaProntaTv[] = ['D247', 'B115', 'D249'].map((s, i) => ({ id: `r${i}`, senha: Number(s.slice(1)), prefixo: s[0], prontoEm: '', saiEm: null }));
 const CHAMA = new Set(['r0']);
@@ -41,7 +63,7 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
   aoFechar: () => void;
   aoSalvar?: () => void;
 }) {
-  const [carregado, setCarregado] = useState<{ tamanhos: Tamanhos; prontoMin: number; som: boolean; loja: any } | null>(null);
+  const [carregado, setCarregado] = useState<Carregado | null>(null);
   const [erro, setErro] = useState('');
   const [tamanhos, setTamanhos] = useState<Tamanhos>(TAMANHOS_PADRAO);
   const [prontoMin, setProntoMin] = useState<number>(TEMPO_PRONTO_PADRAO);
@@ -55,7 +77,14 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
       .then((r: any) => {
         if (!vivo) return;
         const t = tamanhosValidos(r?.tamanhos);
-        setCarregado({ tamanhos: t, prontoMin: Number(r?.prontoMin ?? TEMPO_PRONTO_PADRAO), som: r?.som !== false, loja: r?.loja ?? { nome: equipamento.nome } });
+        setCarregado({
+          tamanhos: t,
+          prontoMin: Number(r?.prontoMin ?? TEMPO_PRONTO_PADRAO),
+          som: r?.som !== false,
+          loja: r?.loja ?? { nome: equipamento.nome },
+          origem: { prontoMin: origemValida(r?.origem?.prontoMin), som: origemValida(r?.origem?.som) },
+          daRede: { prontoMin: Number(r?.daRede?.prontoMin ?? TEMPO_PRONTO_PADRAO), som: r?.daRede?.som !== false },
+        });
         setTamanhos(t);
         setProntoMin(Number(r?.prontoMin ?? TEMPO_PRONTO_PADRAO));
         setSom(r?.som !== false);
@@ -83,9 +112,23 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
     setSalvando(true);
     setErro('');
     try {
-      const r: any = await api.salvarAjustesDaTelaSenhas(equipamento.id, { tamanhos, prontoMin, som });
+      if (!carregado) return;
+      const corpo = soOQueMudou(carregado, { tamanhos, prontoMin, som });
+      const r: any = await api.salvarAjustesDaTelaSenhas(equipamento.id, corpo);
       const t = tamanhosValidos(r?.tamanhos ?? tamanhos);
-      setCarregado((c) => (c ? { ...c, tamanhos: t, prontoMin: Number(r?.prontoMin ?? prontoMin), som: r?.som ?? som } : c));
+      // O padrão salvo vira ajuste da rede (o servidor grava na linha da empresa); o da loja continua da loja.
+      const virouRede = (o: Origem, mudou: boolean): Origem => (mudou && o === 'padrao' ? 'rede' : o);
+      setCarregado((c) =>
+        c
+          ? {
+              ...c,
+              tamanhos: t,
+              prontoMin: Number(r?.prontoMin ?? prontoMin),
+              som: r?.som ?? som,
+              origem: { prontoMin: virouRede(c.origem.prontoMin, corpo.prontoMin !== undefined), som: virouRede(c.origem.som, corpo.som !== undefined) },
+            }
+          : c,
+      );
       toast.success('Ajustes da tela salvos — as TVs já mostram assim.');
       aoSalvar?.();
     } catch (e) {
@@ -125,7 +168,7 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
         <div className="space-y-5">
           <p className={`text-sm ${texto2}`}>
             O <strong className="text-foreground">tamanho das letras</strong> é só desta TV. O <strong className="text-foreground">tempo em Pronto</strong> e o{' '}
-            <strong className="text-foreground">aviso</strong> valem para todas as telas de senhas. A tela mostra os pedidos que passam por um KDS:
+            <strong className="text-foreground">aviso</strong> valem para todas as telas de senhas da loja — abaixo de cada um aparece de onde ele vem. A tela mostra os pedidos que passam por um KDS:
             Preparando enquanto alguma estação trabalha, e Pronto quando o último KDS termina (ou o despacho chama a senha).
           </p>
 
@@ -173,6 +216,7 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
                 </div>
               );
             })}
+            <p className={`text-xs ${texto2}`} data-origem="tamanhos">Ajuste deste aparelho: vale só para esta TV.</p>
           </section>
 
           {/* Um controle só: o rótulo é do seletor (dar o mesmo nome à seção faria o leitor de tela anunciar duas vezes). */}
@@ -189,6 +233,7 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
               ))}
             </select>
             <p className={`text-xs ${texto2}`}>A senha sai antes se o balcão marcar entregue.</p>
+            <p className={`text-xs ${texto2}`} data-origem="prontoMin">{deOndeVem(carregado.origem.prontoMin, rotuloTempo(carregado.daRede.prontoMin).toLowerCase())}</p>
           </section>
 
           <section className="space-y-2" aria-labelledby="tv-aviso">
@@ -197,6 +242,7 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
               <input type="checkbox" className="h-4 w-4 accent-primary" checked={som} onChange={(e) => setSom(e.target.checked)} />
               Tocar um aviso curto quando uma senha ficar pronta
             </label>
+            <p className={`text-xs ${texto2}`} data-origem="som">{deOndeVem(carregado.origem.som, carregado.daRede.som ? 'com aviso' : 'sem aviso')}</p>
           </section>
         </div>
       )}

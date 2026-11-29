@@ -488,6 +488,21 @@ export class EquipamentoService {
   }
 
   /**
+   * Por que a TV de senhas foi recusada (V70, auditoria do KDS, rodada 2, KDS-R1-14): `TERMINAL_REVOGADO` só quando ESTA
+   * tela existe e foi revogada/desligada — aí a TV esquece o pareamento e pede o código. O resto (id que não existe aqui,
+   * segredo que não confere — o servidor da loja recém-instalado que ainda não recebeu a TV) é `TERMINAL_NAO_RECONHECIDO`:
+   * a TV guarda a credencial e tenta de novo. Antes toda recusa fazia a TV apagar a credencial.
+   */
+  async motivoDaRecusaDaTela(telaId: string): Promise<'TERMINAL_REVOGADO' | 'TERMINAL_NAO_RECONHECIDO'> {
+    if (!telaId || !/^[0-9a-f-]{36}$/i.test(telaId)) return 'TERMINAL_NAO_RECONHECIDO';
+    const [row] = await this.db
+      .select({ ativo: equipamento.ativo, revogadoEm: equipamento.revogadoEm })
+      .from(equipamento)
+      .where(and(eq(equipamento.id, telaId), eq(equipamento.tipo, 'tela_senhas')));
+    return row && (!row.ativo || row.revogadoEm) ? 'TERMINAL_REVOGADO' : 'TERMINAL_NAO_RECONHECIDO';
+  }
+
+  /**
    * Tela de senhas (mig 337): a TV se identifica pelo id + o segredo que recebeu no pareamento, sem login. Só o tipo
    * `tela_senhas`, ativo, não revogado e COM segredo. Como a estação, não grava "último uso" a cada leitura: a TV lê
    * a cada aviso e a cada 30 s, e cada gravação renovaria o `updated_at` de uma linha que sincroniza (ERR-235).

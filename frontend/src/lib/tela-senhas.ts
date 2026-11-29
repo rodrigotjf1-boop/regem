@@ -28,6 +28,19 @@ export const ROTULO_TAMANHO: Record<CampoTamanho, string> = {
 
 export const rotuloTempo = (m: number) => (m === 0 ? 'Até o balcão entregar' : `${m} minutos`);
 
+type AjustesDaGaveta = { tamanhos: Tamanhos; prontoMin: number; som: boolean };
+/**
+ * Só os campos que mudaram desde a leitura da gaveta (auditoria do KDS, rodada 2, KDS-R1-32): mandar tudo desfazia o
+ * que outra aba salvou no meio-tempo — a aba que mudou só o aviso devolvia o tempo antigo por cima do novo.
+ */
+export function soOQueMudou(lido: AjustesDaGaveta, agora: AjustesDaGaveta): Partial<AjustesDaGaveta> {
+  const corpo: Partial<AjustesDaGaveta> = {};
+  if (JSON.stringify(agora.tamanhos) !== JSON.stringify(lido.tamanhos)) corpo.tamanhos = agora.tamanhos;
+  if (agora.prontoMin !== lido.prontoMin) corpo.prontoMin = agora.prontoMin;
+  if (agora.som !== lido.som) corpo.som = agora.som;
+  return corpo;
+}
+
 /**
  * As cores da TV: sempre fundo branco (decisão do dono, 21/10). O verde de Pronto é escuro o bastante para o texto
  * branco da senha que acabou de ficar pronta, e o cinza de Preparando se lê sobre o chip (medidos no check:tela-senhas).
@@ -58,6 +71,8 @@ export interface SenhaProntaTv extends SenhaTv {
 }
 export interface QuadroTv {
   agora: string;
+  /** O fuso da loja (`unidade.timezone`); a hora do cabeçalho sai nele (KDS-R1-34). Servidor antigo: ausente. */
+  fuso?: string;
   tela: { id: string; nome: string };
   loja: { nome: string; logoRef: string | null; logoEmoji: string | null };
   ajustes: { tamanhos: Tamanhos; prontoMin: number; som: boolean };
@@ -69,6 +84,112 @@ export interface QuadroTv {
 export function desvioDoRelogio(agoraDoServidor: string, recebidoEm: number): number {
   const s = new Date(agoraDoServidor).getTime();
   return Number.isFinite(s) ? s - recebidoEm : 0;
+}
+
+// ── O relógio pela ida e volta (auditoria do KDS, rodada 2, KDS-R2-11). A TV marcava como "recebido" o instante em que
+// PEDIA o quadro: com 8 s de atraso na ida, achava o servidor 8 s adiantado e tirava a senha de Pronto 8 s antes da hora.
+// O `agora` do servidor foi lido em algum instante ENTRE o envio e a chegada da resposta (no relógio da TV), então o
+// desvio fica entre `agora − chegada` e `agora − envio`. A TV usa o MENOR (a senha nunca sai antes da hora; no máximo
+// fica a ida e volta a mais) e junta as leituras recentes: a faixa de cada uma estreita a das outras. ──
+
+/** Uma leitura do relógio: a faixa do desvio (servidor − TV), em ms, e quando foi feita (relógio da TV). */
+export interface AmostraDoRelogio {
+  min: number;
+  max: number;
+  em: number;
+}
+/** Quanto tempo uma leitura do relógio vale para estreitar as próximas (o relógio da TV pode ter sido acertado depois). */
+export const AMOSTRA_VALE_MS = 10 * 60_000;
+
+/** A faixa do desvio por uma leitura: o `agora` do servidor, o instante do ENVIO e o da CHEGADA (relógio da TV). */
+export function amostraDoRelogio(agoraDoServidor: string, enviadoEm: number, recebidoEm: number): AmostraDoRelogio | null {
+  const s = new Date(agoraDoServidor).getTime();
+  if (!Number.isFinite(s) || !Number.isFinite(enviadoEm) || !Number.isFinite(recebidoEm)) return null;
+  const [ida, volta] = enviadoEm <= recebidoEm ? [enviadoEm, recebidoEm] : [recebidoEm, enviadoEm];
+  return { min: s - volta, max: s - ida, em: volta };
+}
+
+/**
+ * O desvio que a TV usa: o MENOR possível, juntando as leituras dos últimos 10 min (a maior das mínimas, sem passar da
+ * menor das máximas). Se elas não se encaixam (o relógio da TV foi acertado no meio), vale só a mais nova. Sem leitura: 0.
+ */
+export function desvioPelasAmostras(amostras: readonly AmostraDoRelogio[], agoraLocal: number): number {
+  const vivas = amostras.filter((a) => agoraLocal - a.em <= AMOSTRA_VALE_MS);
+  if (!vivas.length) return amostras.length ? amostras[amostras.length - 1].min : 0;
+  const piso = Math.max(...vivas.map((a) => a.min));
+  const teto = Math.min(...vivas.map((a) => a.max));
+  return piso <= teto ? piso : vivas[vivas.length - 1].min;
+}
+
+// ── Duas leituras sobrepostas (auditoria do KDS, rodada 2, KDS-R2-08). A TV descartava a resposta VÁLIDA de uma leitura
+// porque outra, pedida depois, já tinha saído — e se essa outra falhava, nada era aplicado: a senha que ficou pronta
+// naquele intervalo sumia sem nunca aparecer nem tocar. Agora a resposta válida mais nova fica guardada e entra se a
+// leitura que veio depois falhar; a que é ultrapassada por uma resposta válida mais nova continua descartada (V64). ──
+
+export interface ControleDeLeituras<T> {
+  ultima: number; // o número da leitura mais nova pedida
+  aplicada: number; // o número da leitura cuja resposta está na tela
+  ultimaFalhou: boolean; // a leitura mais nova já voltou com erro
+  reserva: { seq: number; valor: T } | null; // resposta válida de uma leitura mais velha, guardada
+}
+export function novoControleDeLeituras<T>(): ControleDeLeituras<T> {
+  return { ultima: 0, aplicada: 0, ultimaFalhou: false, reserva: null };
+}
+/** Uma leitura vai sair: o número dela. */
+export function pedirLeitura<T>(c: ControleDeLeituras<T>): number {
+  c.ultima += 1;
+  c.ultimaFalhou = false;
+  return c.ultima;
+}
+/** A leitura `seq` voltou com `valor`: o que aplicar na tela agora (ou null — guardado ou ultrapassado). */
+export function leituraVoltou<T>(c: ControleDeLeituras<T>, seq: number, valor: T): T | null {
+  if (seq <= c.aplicada) return null; // a tela já mostra uma resposta mais nova
+  if (seq === c.ultima || c.ultimaFalhou) {
+    c.aplicada = seq;
+    if (c.reserva && c.reserva.seq <= seq) c.reserva = null;
+    return valor;
+  }
+  if (!c.reserva || c.reserva.seq < seq) c.reserva = { seq, valor };
+  return null;
+}
+/** A leitura `seq` falhou: a resposta guardada a aplicar agora (ou null). */
+export function leituraFalhou<T>(c: ControleDeLeituras<T>, seq: number): T | null {
+  if (seq !== c.ultima) return null; // uma leitura mais velha falhou: a mais nova ainda vem
+  c.ultimaFalhou = true;
+  const r = c.reserva;
+  if (r && r.seq > c.aplicada) {
+    c.aplicada = r.seq;
+    c.reserva = null;
+    return r.valor;
+  }
+  return null;
+}
+
+/**
+ * O que a TV faz quando a leitura do quadro falha (auditoria do KDS, rodada 2, KDS-R1-14; V70). Antes a falha de REDE na
+ * primeira leitura levava à tela de parear — com a credencial guardada e sem tentar de novo: a TV já pareada pedia um
+ * código novo depois de uma queda. Agora:
+ *  · 401 `TERMINAL_REVOGADO` → esquece o pareamento e pede o código (a tela foi desconectada no Regem);
+ *  · 403 → o KDS está desligado na loja (a TV diz isso e segue lendo);
+ *  · qualquer outra falha (rede, servidor fora, 429, 401 "não reconhecida" — o servidor da loja recém-instalado ainda sem
+ *    a TV) → guarda a credencial e tenta de novo: sem lista na tela, "reconectando"; com lista, ela fica, com o aviso.
+ */
+export type DepoisDaFalha = 'esquecer' | 'desligado' | 'reconectar' | 'manter';
+export function depoisDaFalhaDaLeitura(status: number, code: string | undefined, temQuadro: boolean): DepoisDaFalha {
+  if (status === 401 && code === 'TERMINAL_REVOGADO') return 'esquecer';
+  if (status === 403) return 'desligado';
+  return temQuadro ? 'manter' : 'reconectar';
+}
+
+/** "HH:MM" de um instante NO FUSO DA LOJA (KDS-R1-34): a TV com o relógio em UTC mostrava 02:30 às 23:30 da loja. */
+export function horaNaLoja(instanteMs: number, fuso?: string | null): string {
+  if (!Number.isFinite(instanteMs)) return '';
+  const opcoes: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  try {
+    return new Date(instanteMs).toLocaleTimeString('pt-BR', { ...opcoes, timeZone: fuso || 'America/Sao_Paulo' });
+  } catch {
+    return new Date(instanteMs).toLocaleTimeString('pt-BR', { ...opcoes, timeZone: 'America/Sao_Paulo' }); // fuso inválido
+  }
 }
 
 /** A senha pronta ainda fica na tela? (`saiEm` null = até o balcão entregar.) */
