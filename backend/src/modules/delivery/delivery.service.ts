@@ -107,7 +107,7 @@ import { idConfigDaLoja } from '../../common/id-deterministico';
 import { validarTokenMP } from '../../common/mercadopago';
 import { validarTokenPagBank } from '../../common/pagbank';
 import { perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom } from './cupom-perfis';
-import { dadosDaViaDoDelivery } from './via-do-delivery';
+import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
 import { pedidoNoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { emSaoPaulo, inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
 import {
@@ -2636,7 +2636,8 @@ export class DeliveryService {
           atendente: ator?.nome,
           autorizadoPor: d.autorizadoPor,
           reaproveitado: d.reaproveitado,
-          totalGeral: Number(ped.valorPagoCliente ?? ped.total) || undefined,
+          // O zero do pedido (desconto integral do canal) sai como zero — antes sumia (IMP-R1-01).
+          totalGeral: valorInformado(ped.valorPagoCliente ?? ped.total) ?? undefined,
         },
         ped.comandaId ?? null,
       );
