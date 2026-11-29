@@ -164,6 +164,25 @@ describe('achar o servidor da loja (edge/achar-servidor.mjs)', () => {
       expect(m.hostsComServidor(novo, '192.168.0.31')).toBe(novo);
     });
 
+    // EDGE-R2-19 (rodada 2): a linha antiga com OUTROS nomes junto do regem.local era comentada inteira — balanca.local
+    // e painel.local paravam de resolver no PC. Agora só o regem.local sai dela.
+    it('linha com regem.local e outros nomes: só o regem.local sai; os outros, o IP e o comentário ficam', () => {
+      const comVarios = `${original}192.168.0.23 regem.local balanca.local painel.local # equipamentos da loja\r\n`;
+      const novo = m.hostsComServidor(comVarios, '192.168.0.31');
+      const linhas = novo.split('\r\n');
+      expect(linhas).toContain(`192.168.0.23 balanca.local painel.local # equipamentos da loja ${m.MARCA_RETIRADO}`);
+      expect(linhas.filter((l: string) => /^\s*#/.test(l) && l.includes('balanca.local'))).toHaveLength(0); // não ficou comentada
+      expect(m.ipNoHosts(novo)).toBe('192.168.0.31');
+      // Nenhuma linha ATIVA ainda dá o IP velho a regem.local; a segunda vez não muda nada.
+      expect(linhas.filter((l: string) => !/^\s*#/.test(l) && /\bregem\.local\b/i.test(l.replace(/#.*$/, '')))).toEqual([
+        `192.168.0.31 regem.local ${m.MARCA_HOSTS}`,
+      ]);
+      expect(m.hostsComServidor(novo, '192.168.0.31')).toBe(novo);
+      // Com nomes à frente e espaços variados também (Regem.Local no meio).
+      const meio = m.hostsComServidor('10.0.0.5\tpainel.local   Regem.Local balanca.local\n', '10.0.0.9');
+      expect(meio.split('\n')[0]).toBe(`10.0.0.5 painel.local balanca.local ${m.MARCA_RETIRADO}`);
+    });
+
     it('tirar a linha do Regem deixa o resto; IP inválido não entra; arquivo vazio funciona', () => {
       const com = m.hostsComServidor(original, '192.168.0.31');
       expect(m.hostsSemServidor(com)).toBe(original);

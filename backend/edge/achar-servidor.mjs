@@ -124,6 +124,8 @@ export async function acharServidor({ configurado, ultimoIp, nuvem, rede = [], t
 
 /** A marca da linha de regem.local escrita à mão que a estação desativou (fica comentada, não some). */
 export const MARCA_DESATIVADA = '# (desativada pela estacao do Regem)';
+/** A marca da linha com outros nomes de que a estação tirou SÓ o regem.local (os outros nomes continuam valendo). */
+export const MARCA_RETIRADO = '# (regem.local retirado pela estacao do Regem)';
 
 // A linha ativa (não comentada) dá um IP para regem.local?
 function mapeiaONome(linha) {
@@ -132,11 +134,26 @@ function mapeiaONome(linha) {
   return s.split(/\s+/).slice(1).some((n) => n.toLowerCase() === NOME_DO_SERVIDOR);
 }
 
+// A linha escrita à mão que dá IP a regem.local, sem o regem.local. Se ela só tinha esse nome, fica COMENTADA (não
+// some); se tinha outros nomes (balanca.local, painel.local…), SÓ o regem.local sai e os outros continuam valendo
+// com o mesmo IP e o mesmo comentário — antes a linha inteira era comentada e os outros nomes paravam de
+// resolver (EDGE-R2-19).
+function semONome(linha) {
+  const i = linha.indexOf('#');
+  const dados = i >= 0 ? linha.slice(0, i) : linha;
+  const comentario = i >= 0 ? linha.slice(i).trim() : '';
+  const [ip, ...nomes] = dados.trim().split(/\s+/);
+  const outros = nomes.filter((n) => n.toLowerCase() !== NOME_DO_SERVIDOR);
+  if (!outros.length) return `# ${linha.trim()} ${MARCA_DESATIVADA}`;
+  const recuo = dados.match(/^\s*/)[0];
+  return [`${recuo}${ip} ${outros.join(' ')}`, comentario, MARCA_RETIRADO].filter(Boolean).join(' ');
+}
+
 /**
  * O arquivo hosts com UMA linha do Regem: `IP regem.local` com a marca. A linha antiga do Regem sai; a
- * linha de regem.local escrita à mão (um técnico, antes) fica COMENTADA — o Windows usaria a dela, com o
- * IP velho. As outras linhas ficam como estavam (inclusive as de outros programas). Mantém o fim de
- * linha do arquivo (CRLF no Windows).
+ * linha de regem.local escrita à mão (um técnico, antes) perde o regem.local — o Windows usaria a dela, com o
+ * IP velho —: comentada se só tinha ele, ou só sem ele se tinha outros nomes. As outras linhas ficam como
+ * estavam (inclusive as de outros programas). Mantém o fim de linha do arquivo (CRLF no Windows).
  */
 export function hostsComServidor(texto, ip) {
   if (!ehIpv4(ip)) throw new Error('IP inválido para o hosts');
@@ -144,7 +161,7 @@ export function hostsComServidor(texto, ip) {
   const linhas = String(texto ?? '')
     .split(/\r?\n/)
     .filter((l) => !l.includes(MARCA_HOSTS))
-    .map((l) => (mapeiaONome(l) ? `# ${l.trim()} ${MARCA_DESATIVADA}` : l));
+    .map((l) => (mapeiaONome(l) ? semONome(l) : l));
   while (linhas.length && linhas[linhas.length - 1] === '') linhas.pop();
   linhas.push(`${ip} ${NOME_DO_SERVIDOR} ${MARCA_HOSTS}`);
   return linhas.join(eol) + eol;
