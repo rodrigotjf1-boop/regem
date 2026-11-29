@@ -21,6 +21,8 @@ writeFileSync(
 const b = await import(pathToFileURL(join(tmp, 'balcao.mjs')).href);
 
 let n = 0;
+// O texto de um arquivo com o fim de linha do Linux: o Windows guarda com CRLF e as fatias por "\n  }\n" passariam do fim.
+const lerSemCRLF = (arq) => readFileSync(arq, 'utf8').split('\r\n').join('\n');
 const caso = (nome, fn) => {
   fn();
   n++;
@@ -328,7 +330,7 @@ try {
 
   // E a página do PDV põe a cobrança na lista ANTES de criar, com a chave, e confere pela função acima.
   {
-    const pagina = readFileSync(join(raiz, '..', 'app', 'pdv', 'page.tsx'), 'utf8');
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
     const i = pagina.indexOf('async function cobrarTef(');
     const corpo = pagina.slice(i, pagina.indexOf('\n  }\n', i));
     assert.ok(i >= 0, 'pdv/page.tsx: não achei cobrarTef');
@@ -343,7 +345,7 @@ try {
   // limpava a chave da venda — a aprovação virava DUAS vendas. O recebimento em curso trava os dois (pelo clique e pelo
   // teclado, antes e depois da resposta do pinpad, até a venda terminar), e a chave e os itens ficam fixados no início.
   {
-    const pagina = readFileSync(join(raiz, '..', 'app', 'pdv', 'page.tsx'), 'utf8');
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
     const corpo = (inicio) => {
       const i = pagina.indexOf(inicio);
       assert.ok(i >= 0, `pdv/page.tsx: não achei "${inicio}"`);
