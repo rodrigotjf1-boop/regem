@@ -11,6 +11,7 @@ import { RAMO_DA_EMPRESA_COM_BOLETIM, RAMO_DO_REGEM, type BoletimDoRamo } from '
 import { paginaPadrao } from '../vagas/vagas';
 import { TEXTOS_DO_AGENTE, filtrarSaida, fraseDoMotivo, semValoresNoTexto } from './mister-agente.regras';
 import { MisterAgenteService } from './mister-agente.service';
+import { origemDaResposta } from './mister-imagem-numeros';
 import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService } from './mister-ferramentas.service';
@@ -308,7 +309,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       if (process.env.MISTER_PERGUNTAS_DESLIGADAS === '1') return await naoSaiu('manutencao');
       const fim = await this.agente.responder(escopo, [], perguntaDoRelatorio(tipo, devido), { recurso: RECURSO_DO_RELATORIO[tipo] });
       if (fim.motivo) return await naoSaiu(fim.motivo, { trilha: fim.trilha });
-      const saida = filtrarSaida(fim.texto, fim.resultados);
+      const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto }));
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores não recebe R$ no relatório.
       if (!escopo.verValores || escopo.pinPendente) saida.texto = semValoresNoTexto(saida.texto);
       const textoFinal = tipo === 'resumo_dia' && regra.linhaAmanha ? await this.comLinhaDeAmanha(escopo, devido.referencia, saida.texto) : saida.texto;
@@ -471,7 +472,7 @@ export class MisterRelatoriosService implements OnModuleInit {
         await this.dizer(quem.telefone, fraseDoMotivo(fim.motivo, escopo.nivel) ?? TEXTOS_DO_AGENTE.passageira);
         return true;
       }
-      const saida = filtrarSaida(fim.texto, fim.resultados);
+      const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto }));
       if (!escopo.verValores || escopo.pinPendente) saida.texto = semValoresNoTexto(saida.texto); // MIS-E-10 (ERR-656)
       // A linha "Amanhã" só vale se o resumo sai antes do dia seguinte ter passado.
       const regraAgora = regraDoRelatorioQueVale(tipo, (await this.config.salvas(vez.tenantId)).get(tipo));
@@ -657,7 +658,7 @@ export class MisterRelatoriosService implements OnModuleInit {
       }
       if (quem.wamid) this.numero.mostrarDigitando(quem.wamid);
       const fim = await this.agente.responder(escopo, [], PERGUNTA_DO_ESTOQUE);
-      await this.dizer(quem.telefone, fim.motivo ? (fraseDoMotivo(fim.motivo, escopo.nivel) ?? TEXTOS_DO_AGENTE.passageira) : filtrarSaida(fim.texto, fim.resultados).texto);
+      await this.dizer(quem.telefone, fim.motivo ? (fraseDoMotivo(fim.motivo, escopo.nivel) ?? TEXTOS_DO_AGENTE.passageira) : filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas: [], contexto: fim.contexto })).texto);
     } catch (e: any) {
       this.logger.error(`a conferência do estoque da véspera ${l.id} falhou — ${e?.message ?? e}`, e?.stack);
       await this.db.execute(sql`update mister_relatorio set trilha = trilha - 'conferiuEstoque' where id = ${l.id}::uuid`).catch(() => undefined);

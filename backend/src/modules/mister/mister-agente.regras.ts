@@ -1609,6 +1609,11 @@ export interface TrocaDaMemoria {
   hora: string;
   /** As consultas que deram certo naquela resposta (os nomes das ferramentas). */
   consultas: string[];
+  /**
+   * A resposta passou na conferência dos valores (sem `valor_sem_origem`): o R$ dela, repetido agora, tem origem (ERR-742).
+   * Ausente = não passou (a troca montada fora da fila não vira origem).
+   */
+  valoresConferidos?: boolean;
 }
 
 /** O nome de uma consulta como se diz numa frase: `resumo_do_dia` → "resumo do dia". */
@@ -2031,7 +2036,8 @@ export function entradaDoGraficoPorHora(en: Record<string, unknown>): Record<str
  *    tamanho é cortado em fim de linha;
  *  • a linha `REACAO: 👍` (versão 4, como no atendente) sai do texto e volta à parte; sobrando só ela, o texto vem vazio e
  *    a reação é a resposta (quem chama reage, ou manda o emoji);
- *  • valor em reais que nenhuma ferramenta trouxe NÃO bloqueia (pode ser uma soma), mas fica anotado na trilha.
+ *  • valor em reais sem origem NÃO bloqueia, mas fica anotado na trilha. A origem é a de `origemDaResposta` (consultas, o bloco
+ *    da conversa, as respostas anteriores conferidas e a fala) e a conta é a da avaliação (`valoresSemConta`, ERR-742).
  */
 /**
  * Rodada 7, MIS-E-11 (ERR-656): só os links (markdown e soltos) saem do texto — para o que o CÓDIGO montou com nomes de cadastro
@@ -2069,8 +2075,9 @@ export function filtrarSaida(texto: string, resultados: unknown[] = []): { texto
     t = `${t.slice(0, corte > TETOS.resposta / 2 ? corte : TETOS.resposta).trim()}…`;
     notas.push('cortada');
   }
-  const origem = numerosDosResultados(resultados);
-  if (valoresEmReais(t).some((v) => !origem.has(v))) notas.push('valor_sem_origem');
+  // ERR-742: a MESMA régua da avaliação (`valoresSemConta`: a soma, a diferença, a média e o arredondado dos valores com origem
+  // valem). Antes o filtro pedia o valor igual ao da consulta, e a soma de duas contas entrava como "valor sem origem".
+  if (valoresSemConta(t, resultados).length) notas.push('valor_sem_origem');
   return { texto: t || TEXTOS_DO_AGENTE.naoFechou, notas: t ? notas : ['vazia'], ...(reacao ? { reacao } : {}) };
 }
 

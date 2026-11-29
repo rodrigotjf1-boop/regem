@@ -2,7 +2,7 @@ import * as regrasDoAgente from './mister-agente.regras';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REACOES } from '../whatsapp/formato-da-resposta';
-import { comOsNumerosDaFala } from './mister-imagem-numeros';
+import { comOsNumerosDaFala, origemDaResposta } from './mister-imagem-numeros';
 import {
   FERRAMENTAS,
   INSTRUCOES_DO_MISTER,
@@ -604,6 +604,27 @@ describe('Mister — o filtro de saída', () => {
     expect(filtrarSaida('A Light é de R$ 512,00.', comOsNumerosDaFala(resultados, ['é de 480 reais'])).notas).toEqual(['valor_sem_origem']);
     // A data da fala ("10/12") não vira valor.
     expect(filtrarSaida('Pague R$ 10,12.', comOsNumerosDaFala([], ['vence dia 10/12'])).notas).toEqual(['valor_sem_origem']);
+  });
+  it('a origem é a mesma da avaliação: o bloco da conversa, a resposta anterior conferida e a soma das contas (ERR-742)', () => {
+    // O caso real (24–27/11): a nota no "TRABALHO EM ANDAMENTO" que o código escreve, e o Mister dizendo o total sem consultar.
+    const contexto = [
+      'ESTA CONVERSA',
+      '- Agora na loja: 26/11/2026 22:48',
+      'TRABALHO EM ANDAMENTO (o que o Regem recebeu desta pessoa por foto, PDF ou botão):',
+      '- Nota fiscal recebida às 21:10 (Fornecedor de teste, 12 itens, R$ 26.300,21): lido e pronto, esperando o toque em "Lançar".',
+    ].join('\n');
+    const resposta = 'A nota do Fornecedor de teste, de R$ 26.300,21, está pronta: é só tocar em "Lançar".';
+    expect(filtrarSaida(resposta, origemDaResposta([], { falas: [] })).notas).toEqual(['valor_sem_origem']);
+    expect(filtrarSaida(resposta, origemDaResposta([], { falas: [], contexto })).notas).toEqual([]);
+    // A resposta anterior que passou na conferência: o R$ 339,60 repetido tem origem.
+    expect(filtrarSaida('Os R$ 339,60 seguem em aberto.', origemDaResposta([], { falas: [], respostas: ['Faltam R$ 339,60 do pedido.'] })).notas).toEqual([]);
+    // O bloco e as respostas não abrem a porta a outro valor; a hora do bloco ("22:48") não é valor.
+    expect(filtrarSaida('A nota é de R$ 27.000,00.', origemDaResposta([], { falas: [], contexto, respostas: ['Faltam R$ 339,60.'] })).notas).toEqual(['valor_sem_origem']);
+    expect(filtrarSaida('Deu R$ 22,48.', origemDaResposta([], { falas: [], contexto })).notas).toEqual(['valor_sem_origem']);
+    // A soma de duas contas com origem (26/11 13:51: R$ 2.655,00 + R$ 232,36): antes anotada, a avaliação já aceitava.
+    const contas = [{ proximas: [{ valor: 2655 }, { valor: 232.36 }] }];
+    expect(filtrarSaida('Vencem R$ 2.655,00 e R$ 232,36: R$ 2.887,36 no total.', contas).notas).toEqual([]);
+    expect(filtrarSaida('Vencem R$ 2.655,00 e R$ 232,36: R$ 2.900,00 no total.', contas).notas).toEqual(['valor_sem_origem']);
   });
 });
 
