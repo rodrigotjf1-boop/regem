@@ -2463,6 +2463,8 @@ export class VendasService {
     // Quantas saídas de estoque a venda tinha: quem chama diz ao operador o que ACONTECEU com o
     // insumo (voltou, ficou baixado como perda, ou nada tinha saído) — não o que se supõe.
     let saidasDaVenda = 0;
+    // A venda já estava desfeita (outro estorno chegou antes): nada a repetir — nem a cozinha nem a auditoria (INT-R1-03).
+    let jaEstavaCancelada = false;
     await this.db.transaction(async (tx) => {
       // `for update` (PDV-D-01 da revisão de 25/11/2026), como o `cancelar` do PDV: dois estornos juntos da mesma venda
       // externa (o painel e o canal, duas abas) — o segundo espera, relê "cancelada" e sai. Antes, os dois passavam pela
@@ -2473,7 +2475,10 @@ export class VendasService {
         .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)))
         .for('update');
       if (!c) throw new NotFoundException('Comanda não encontrada');
-      if (c.status === 'cancelada') return;
+      if (c.status === 'cancelada') {
+        jaEstavaCancelada = true;
+        return;
+      }
 
       const saidas = await tx
         .select()
@@ -2533,6 +2538,9 @@ export class VendasService {
         })
         .where(eq(comanda.id, comandaId));
     });
+    // O segundo estorno da mesma venda (o canal repetindo o cancelamento enquanto o primeiro desfazia) não refaz o aviso à
+    // cozinha nem grava outra auditoria: antes a transação saía cedo, mas o que vem depois dela rodava de novo.
+    if (jaEstavaCancelada) return { ok: true, saidasDaVenda: 0, jaEstavaCancelada: true };
     // Avisa a produção/KDS: os pedidos dessa comanda saem da fila (cancelados).
     await this.producao
       .cancelarPorComanda(tenantId, atorId, comandaId, motivo)

@@ -83,14 +83,21 @@ export class IfoodPoller {
           // iFood confirmou (aceite feito no app/tablet do iFood, fora do kanban do
           // Regem) → materializa localmente, senão o pedido não vira produção/KDS. Com o
           // servidor da loja ligado, quem aceita é ele (o pedido segue 'novo' até lá).
-          await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
+          // A venda não nasceu (falha passageira): SEM confirmação de leitura — o evento volta e o aceite é repetido; o pedido
+          // fica "novo" em destaque no painel (INT-R1-02).
+          const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
+          if (m === 'falhou') continue;
         } else if (code === 'RTP' || code === 'READY_TO_PICKUP' || code === 'DSP' || code === 'DISPATCHED' || code === 'CON' || code === 'CONCLUDED') {
           // iFood marcou pronto p/ retirada (RTP), despachou (DSP) ou concluiu (CON) → garante
           // a produção e move o pedido. Pedido ainda 'novo' numa loja com servidor local ligado:
           // o servidor ainda vai aceitá-lo — o evento fica SEM confirmação de leitura e volta no
           // próximo polling (o iFood guarda por 8 h), até a venda existir (ERR-251).
+          // O mesmo quando a VENDA FALHOU aqui na nuvem (INT-R1-02): antes o pedido avançava para "pronto" sem comanda, o
+          // evento era confirmado, e na repetição o pedido já não era "novo" — ficava pronto sem venda para sempre. Agora o
+          // reflexo só anda com a venda criada; sem ela, o evento volta e o aceite é tentado de novo.
           const alvo = code.startsWith('R') ? 'pronto' : code.startsWith('D') ? 'despachado' : 'concluido';
-          await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
+          const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
+          if (m === 'falhou') continue;
           const r = await this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', String(ev.orderId), alvo);
           if (r === 'adiado') continue;
         } else if (code === 'CAN' || code === 'CANCELLED') {

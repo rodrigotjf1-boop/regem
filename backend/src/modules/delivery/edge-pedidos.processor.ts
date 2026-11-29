@@ -6,7 +6,7 @@ import { pedidoExterno } from '../../db/schema';
 import { ehServidorLocal } from '../../common/modo';
 import { EsperaPorFalha } from '../../common/espera-por-falha';
 import { DeliveryService } from './delivery.service';
-import { deveMaterializar } from './deve-materializar';
+import { deveMaterializar, sqlForaOTotemAPagar } from './deve-materializar';
 
 // Pedido que desceu cancelado com a venda de pé (O3): a janela olhada e a espera pela nuvem (ver `desfazerCanceladosQueDesceram`).
 const CANCELADO_JANELA = '2 days';
@@ -70,6 +70,8 @@ export class EdgePedidosProcessor {
         // Pix/cartão online (ou o sinal) ainda não pago espera FORA da leitura: com o pulo só no laço, 50 deles na frente
         // (o `limit`) travariam o aceite dos outros (V84). `deveMaterializar` confere de novo.
         sql`coalesce(${pedidoExterno.statusPagamento}, '') <> 'aguardando' and coalesce(${pedidoExterno.sinalStatus}, '') <> 'pendente'`,
+        // O totem que espera pagamento também fica FORA da leitura (INT-R1-09): 50 deles na frente travavam o iFood pago atrás.
+        sqlForaOTotemAPagar(),
       ];
       // F2: escopo por unidade quando o edge é de uma loja específica (nunca matriz→filial).
       if (this.unidadeId) conds.push(eq(pedidoExterno.unidadeId, this.unidadeId));

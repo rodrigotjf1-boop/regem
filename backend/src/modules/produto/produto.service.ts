@@ -2305,6 +2305,57 @@ export class ProdutoService {
     }
   }
 
+  /**
+   * O código PDV de uma VARIAÇÃO não pode repetir o de um produto nem o de outra variação (INT-R1-07, V57). O aceite do canal
+   * liga pelo código do produto antes do da variação; com o mesmo código nos dois, o pedido de um ia para o outro (comanda, KDS,
+   * ficha, relatório). O índice do banco só protege produto × produto. Conferido ANTES de gravar (V86): a variação nova
+   * (`variacoes`, edição completa) e o código novo do produto (`codigoDoProduto`, quando muda) contra o resto do catálogo.
+   */
+  private async conferirCodigosDasVariacoes(
+    tenantId: string,
+    produtoId: string | null,
+    o: { codigoDoProduto?: string | null; codigoMudou: boolean; variacoes?: { nome?: string; codigo?: string | null }[] },
+  ) {
+    const limpo = (c: unknown) => {
+      const s = String(c ?? '').trim();
+      return s || null;
+    };
+    const linhas = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
+    const codProduto = limpo(o.codigoDoProduto);
+    const vars = (o.variacoes ?? []).map((v) => ({ nome: String(v.nome ?? '').trim() || 'sem nome', codigo: limpo(v.codigo) })).filter((v) => v.codigo);
+    const recusa = (m: string) => {
+      throw new ConflictException(`${m}. Um código PDV liga a um item só: troque um dos dois em Cadastros › Produtos.`);
+    };
+    const vistos = new Map<string, string>();
+    for (const v of vars) {
+      if (vistos.has(v.codigo!)) recusa(`O código ${v.codigo} está nas variações "${vistos.get(v.codigo!)}" e "${v.nome}"`);
+      vistos.set(v.codigo!, v.nome);
+      if (codProduto && v.codigo === codProduto) recusa(`O código ${v.codigo} da variação "${v.nome}" é o do próprio produto`);
+    }
+    const outroProduto = produtoId ? sql`and p.id <> ${produtoId}` : sql``;
+    if (vars.length) {
+      const lista = sql.join(vars.map((v) => sql`${v.codigo}`), sql`, `);
+      const produtos = linhas(await this.db.execute(sql`
+        select p.nome, btrim(p.codigo) as codigo from produto p
+         where p.tenant_id = ${tenantId} and p.deleted_at is null and btrim(p.codigo) in (${lista}) ${outroProduto}
+         limit 1`));
+      if (produtos.length) recusa(`O código ${produtos[0].codigo} já é o do produto "${produtos[0].nome}"`);
+      const variacoes = linhas(await this.db.execute(sql`
+        select v.nome, p.nome as produto, btrim(v.codigo) as codigo
+          from produto_variacao v join produto p on p.id = v.produto_id and p.deleted_at is null
+         where v.tenant_id = ${tenantId} and v.deleted_at is null and btrim(v.codigo) in (${lista}) ${outroProduto}
+         limit 1`));
+      if (variacoes.length) recusa(`O código ${variacoes[0].codigo} já está na variação "${variacoes[0].nome}" de "${variacoes[0].produto}"`);
+    }
+    if (codProduto && o.codigoMudou) {
+      const variacoes = linhas(await this.db.execute(sql`
+        select v.nome, p.nome as produto from produto_variacao v join produto p on p.id = v.produto_id and p.deleted_at is null
+         where v.tenant_id = ${tenantId} and v.deleted_at is null and btrim(v.codigo) = ${codProduto} ${outroProduto}
+         limit 1`));
+      if (variacoes.length) recusa(`O código ${codProduto} já está na variação "${variacoes[0].nome}" de "${variacoes[0].produto}"`);
+    }
+  }
+
   async criar(
     tenantId: string,
     atorId: string,
@@ -2312,6 +2363,7 @@ export class ProdutoService {
     dto: CreateProdutoDto,
   ) {
     this.exigirCategoria(dto.categoriaId);
+    await this.conferirCodigosDasVariacoes(tenantId, null, { codigoDoProduto: dto.codigo, codigoMudou: true, variacoes: dto.variacoes });
     const vinculo = await this.vinculoComEstoque(tenantId, dto.itemId, dto.itemUnidade);
     // Preço no iFood e "está no iFood" (mig 369): só com o direito ligado; senão ficam no padrão.
     const ifood = await this.camposIfood(tenantId, dto, true);
@@ -2556,6 +2608,23 @@ export class ProdutoService {
     Object.assign(patch, await this.camposIfood(tenantId, dto, true));
     // Preço na 99 e "está na 99" (mig 401): ausente mantém; só com o direito `precos_na_99` ligado.
     Object.assign(patch, await this.campos99(tenantId, dto));
+
+    // Código de variação × código de produto (INT-R1-07), antes de gravar qualquer coisa (V86).
+    if (dto.variacoes !== undefined || dto.codigo !== undefined) {
+      let codigoDoProduto: string | null | undefined = dto.codigo;
+      if (codigoDoProduto === undefined) {
+        const [a] = await this.db
+          .select({ codigo: produto.codigo })
+          .from(produto)
+          .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)));
+        codigoDoProduto = a?.codigo ?? null;
+      }
+      await this.conferirCodigosDasVariacoes(tenantId, id, {
+        codigoDoProduto,
+        codigoMudou: dto.codigo !== undefined,
+        variacoes: dto.variacoes,
+      });
+    }
 
     // DESLIGAR o controle de estoque tira a pausa por estoque na hora — a do produto e a de TODAS as lojas, como o
     // "Reativar estoque" (`permiteNegativo`). Produto que não controla estoque nunca esgota por saldo (`computeEsgotados`),
