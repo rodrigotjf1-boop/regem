@@ -1142,9 +1142,13 @@ export class ProdutoService {
             ),
           );
       }
+      // A quantidade CONFIRMADA (IMP-R1-20 da auditoria da Impressão, 28/11/2026): só os produtos vivos desta empresa contam e
+      // ganham destino — o excluído no meio da seleção (ou o de outra empresa) fica de fora, e a tela anuncia o que o servidor
+      // gravou ("salvo em 1 de 2"), nunca a seleção inteira.
       const doTenant: any = await tx.execute(sql`
         select count(*)::int as n from produto p
-         where p.tenant_id = ${tenantId} and p.id in (${sql.join(produtos.map((id) => sql`${id}::uuid`), sql`, `)})`);
+         where p.tenant_id = ${tenantId} and p.deleted_at is null
+           and p.id in (${sql.join(produtos.map((id) => sql`${id}::uuid`), sql`, `)})`);
       if (equipamentos.length) {
         // Produto × destino que ainda não existe; o índice único (produto, destino) segura a corrida.
         await tx.execute(sql`
@@ -1152,7 +1156,7 @@ export class ProdutoService {
           select p.tenant_id, p.id, e.id
             from produto p
             join equipamento e on e.tenant_id = p.tenant_id
-           where p.tenant_id = ${tenantId}
+           where p.tenant_id = ${tenantId} and p.deleted_at is null
              and p.id in (${sql.join(produtos.map((id) => sql`${id}::uuid`), sql`, `)})
              and e.id in (${sql.join(equipamentos.map((id) => sql`${id}::uuid`), sql`, `)})
           on conflict (produto_id, equipamento_id) do nothing`);

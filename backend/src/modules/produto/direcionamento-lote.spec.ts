@@ -119,6 +119,16 @@ descrever('direcionamento do catálogo em lote', () => {
     expect(await q(`select 1 from produto_destino_producao where produto_id = $1 and tenant_id = $2`, [outra.p1, c.t])).toEqual([]);
   });
 
+  // IMP-R1-20 (auditoria da Impressão, 28/11/2026): o produto excluído entre a seleção e o "Salvar" contava como salvo — a
+  // resposta dizia 2 (e a tela anunciava "salvo em 2 produtos") com a rota gravada só no outro.
+  it('IMP-R1-20: o produto excluído no meio da seleção não conta nem ganha destino; a resposta diz quantos ficaram', async () => {
+    const c = await cenario();
+    await q(`update produto set deleted_at = now() where id = $1`, [c.p2]);
+    const r = await svc.setDirecionamentoLote(c.t, [c.p1, c.p2], [c.kds], 'substituir');
+    expect(r.produtos).toBe(1);
+    expect(await destinos(c.t)).toEqual({ [c.p1]: [c.kds] });
+  });
+
   it('o número de consultas NÃO cresce com a quantidade de produtos', async () => {
     const c = await cenario();
     const muitos = [c.p1, c.p2, c.p3];

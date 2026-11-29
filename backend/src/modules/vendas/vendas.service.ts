@@ -67,7 +67,9 @@ import { lerItensDaPerda, type ItemDaPerda } from './itens-da-perda';
 export type { ItemDaPerda } from './itens-da-perda';
 import {
   agruparEscolhas,
+  escolhasDoCanalQueFaltam,
   REGRA_COM_REPETICAO,
+  SEPARADOR_ESCOLHAS,
   rotuloDaEscolha,
   textoDasEscolhas,
   vezesPorOpcao,
@@ -1629,6 +1631,13 @@ export class VendasService {
       .select()
       .from(comandaItem)
       .where(eq(comandaItem.comandaId, comandaId));
+    // O pedido de CANAL da venda (null no balcão e no totem): o texto dos adicionais que ele mandou completa o que não virou
+    // escolha gravada — o adicional sem vínculo de código PDV (IMP-R1-13 da auditoria da Impressão, 28/11/2026: a via do caixa
+    // perdia o "Queijo extra" que a comanda do entregador mostrava). Casa o item da venda com o do pedido pela descrição.
+    const pedCanal = await this.pedidoDeCanalDaComanda(tenantId, comandaId);
+    const doCanal: { descricao: string; complementos: string | null; usado: boolean }[] = (Array.isArray(pedCanal?.itens) ? pedCanal.itens : []).map(
+      (x: any) => ({ descricao: String(x?.descricao ?? '').trim().toLowerCase(), complementos: typeof x?.complementos === 'string' ? x.complementos : null, usado: false }),
+    );
     const viaClienteItens: any[] = [];
     for (const it of itens) {
       const comps = await this.db
@@ -1636,14 +1645,24 @@ export class VendasService {
         .from(comandaItemComplemento)
         .where(eq(comandaItemComplemento.comandaItemId, it.id));
       // Pedido do nosso cardápio já traz as escolhas na descrição do item: não repete.
-      const compTexto = textoDasEscolhas(comps, it.descricao);
+      let compTexto = textoDasEscolhas(comps, it.descricao);
+      let escolhas: { tipo: string | null; nome: string }[] = comps;
+      const doPedido = doCanal.find((x) => !x.usado && x.descricao === String(it.descricao ?? '').trim().toLowerCase());
+      if (doPedido) {
+        doPedido.usado = true;
+        const faltam = escolhasDoCanalQueFaltam(doPedido.complementos, comps);
+        if (faltam) {
+          compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
+          if (comps.length) escolhas = [...comps, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+        }
+      }
       viaClienteItens.push({
         quantidade: Number(it.quantidade),
         descricao: it.descricao,
         precoUnitario: Number(it.precoUnitario),
         complementosTexto: compTexto,
         observacao: it.observacao,
-        escolhas: comps, // a via tira da descrição e destaca numa linha própria
+        escolhas, // a via tira da descrição e destaca numa linha própria
         novo: !!alterado?.novos?.has(it.id),
       });
     }
@@ -1658,7 +1677,7 @@ export class VendasService {
       alterado?.alvo ?? null,
       qrData,
       { documento: alterado?.alvo ? undefined : documento, cabecalho: alterado?.cabecalho },
-      await this.pedidoDeCanalDaComanda(tenantId, comandaId),
+      pedCanal,
     );
   }
 
