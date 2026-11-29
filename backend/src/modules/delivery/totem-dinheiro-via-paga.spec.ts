@@ -169,8 +169,16 @@ descrever('totem em dinheiro: a via do caixa só depois do pagamento, com "PAGO 
     await delivery.aceitar(t, null, outro);
     const cOutro = await comandaDe(outro);
     await esperarVias(cOutro, 1); // a do aceite
-    await delivery.imprimirPedidoAceitoFora(t, { id: outro, comandaId: cOutro, canal: 'anotaai', tipo: 'retirada', unidadeId: u });
-    expect(await esperarVias(cOutro, 2)).toHaveLength(2);
+    // Como o pedido que chega aceito da NUVEM: no banco da loja não há trabalho nenhum dele.
+    await q('delete from impressao_job where comanda_id = $1', [cOutro]);
+    await q('delete from impressao_edge_feito where comanda_id = $1', [outro]);
+    const doOutro = { id: outro, comandaId: cOutro, canal: 'anotaai', tipo: 'retirada', unidadeId: u };
+    await delivery.imprimirPedidoAceitoFora(t, doOutro);
+    expect(await esperarVias(cOutro, 1)).toHaveLength(1);
+    // De novo: a via do caixa que já está na fila não sai outra vez (IMP-R2-02 — só o que falta).
+    await delivery.imprimirPedidoAceitoFora(t, doOutro);
+    await espera(300);
+    expect(await viasDoCaixa(cOutro)).toHaveLength(1);
   });
 
   it('na nuvem o pagamento não imprime (a térmica é da loja)', async () => {

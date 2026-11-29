@@ -37,4 +37,19 @@ describe('o comando "imprimir" da nuvem no servidor da loja (IMP-R1-05 e 06)', (
     expect(r.vencidaFica).toBe(true); // o próximo comando dela vira erro na hora
     expect(r.teto).toBe(50);
   });
+
+  // Rodada 2 (29/11/2026).
+  it('IMP-R1-06: a espera gravada sobrevive ao reinício — o prazo continua, não recomeça; texto ruim não derruba', () => {
+    expect(r.reinicio.ok).toBe(false);
+    expect(r.reinicio.resultado).toMatch(/não chegou a este servidor/);
+    expect(r.textoRuim).toBe(0);
+  });
+
+  it('IMP-R1-05: o comando de mais de 48 h não imprime de novo; sem data vale o de sempre', () => {
+    expect(r.velho).toEqual({ de49h: true, de47h: false, semData: false });
+  });
+
+  it('IMP-R2-13: a página seguinte só quando a página veio cheia e inteira esperando', () => {
+    expect(r.pagina).toEqual({ cheiaToda: true, umTratado: false, incompleta: false });
+  });
 });

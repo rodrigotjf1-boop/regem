@@ -455,6 +455,25 @@ descrever('fila de impressão (Postgres real)', () => {
       expect(est.find((x: any) => x.id === IMP_B)).toBeUndefined(); // da loja B
     });
 
+    // IMP-R1-04 (parcial na rodada 2, 29/11/2026): A reserva, a reserva vence, B reserva e confirma; o erro ATRASADO de A
+    // voltava o trabalho de "impresso" para "pendente" (e C imprimia de novo). E com a reserva de B ainda valendo, o erro de A
+    // a soltava no meio da impressão.
+    it('IMP-R1-04: o erro atrasado de quem perdeu a reserva não reabre o impresso nem solta a reserva de outro', async () => {
+      await q(`delete from impressao_job`);
+      const id = await job(LOJA_A, IMP_A, 'R104');
+      expect((await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' })).map((x: any) => x.id)).toContain(id);
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [id]); // a vez de A venceu
+      expect((await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-B' })).map((x: any) => x.id)).toContain(id);
+      // B ainda imprimindo: o erro atrasado de A não solta a reserva de B.
+      expect(await (servico as any).marcarErro(T, id, 'a conexão caiu', false, null, false, 'CAIXA-A')).toMatchObject({ ignorado: true });
+      expect(await status(id)).toMatchObject({ status: 'enviando' });
+      // B confirma; o erro atrasado de A (mesmo sem dizer a máquina) não reabre o impresso.
+      await servico.marcarImpresso(T, id, 'CAIXA-B');
+      await (servico as any).marcarErro(T, id, 'a conexão caiu');
+      expect(await status(id)).toMatchObject({ status: 'impresso' });
+      expect(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-C' })).toHaveLength(0);
+    });
+
     it('nuvem: vias de DANFE = 1 e a reserva devolve se a impressora está ativa', async () => {
       await q(`update equipamento set vias = 2 where id = $1`, [IMP_A]);
       await q(`insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo) values ($1,$2,$3,'fiscal','x')`, [T, LOJA_A, IMP_A]);

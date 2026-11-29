@@ -112,8 +112,10 @@ export class ImpressaoController {
     @Param('id') id: string,
     @Body() dto: any,
   ) {
-    // `parcial` (IMP-R1-07): parte das vias já saiu — volta com a marca de reimpressão.
-    return this.service.marcarErro(ctx.tenantId, id, dto?.erro, dto?.definitivo === true, ctx.estacaoId, dto?.parcial === true);
+    // `parcial` (IMP-R1-07): parte das vias já saiu — volta com a marca de reimpressão. `maquina` (o agente que reservou,
+    // IMP-R1-04): o erro atrasado de quem perdeu a reserva não solta a de outro.
+    const maquina = !ctx.estacaoId && typeof dto?.maquina === 'string' ? dto.maquina.slice(0, 120) : null;
+    return this.service.marcarErro(ctx.tenantId, id, dto?.erro, dto?.definitivo === true, ctx.estacaoId, dto?.parcial === true, maquina);
   }
 
   // ESTAÇÃO: o cupom parou no meio (sem papel, tampa aberta, papel preso) — volta inteiro, marcado.

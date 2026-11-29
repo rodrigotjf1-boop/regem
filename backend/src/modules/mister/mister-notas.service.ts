@@ -1342,8 +1342,12 @@ export class MisterNotasService implements OnModuleInit {
         .filter((it) => it.estado === 'ligado' && it.insumoId && it.fator)
         .map((it) => {
           const quantidade = Math.round(it.quantidade * (it.fator as number) * 10000) / 10000;
+          // ZERO ≠ AUSENTE (EST-R2-03, auditoria do Estoque, 29/11/2026): a linha sem valor nenhum na nota (o preço não foi
+          // lido) sai SEM custo — antes virava R$ 0,00 e baixava o custo médio; a bonificação (valor 0 escrito na nota) é um
+          // custo conhecido e entra como zero, ponderada pela quantidade com as linhas pagas do mesmo insumo.
+          const semValor = it.valorTotalCentavos == null && it.valorUnitarioCentavos == null;
           const totalReais = (it.valorTotalCentavos ?? Math.round((it.valorUnitarioCentavos ?? 0) * it.quantidade)) / 100;
-          return { itemId: it.insumoId as string, qtdEsperada: quantidade, qtdRecebida: quantidade, custoUnitario: quantidade > 0 ? Math.round((totalReais / quantidade) * 10000) / 10000 : undefined };
+          return { itemId: it.insumoId as string, qtdEsperada: quantidade, qtdRecebida: quantidade, custoUnitario: quantidade > 0 && !semValor ? Math.round((totalReais / quantidade) * 10000) / 10000 : undefined };
         });
       // P4: o pedido primeiro — com estoque, pelo recebimento do pedido (o que a nota tem a mais segue pelo avulso); sem, só
       // marcado como recebido. A despesa continua a da nota, logo abaixo.
