@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { soAMaisNova, vazioDe, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
+import { uuid } from '@/lib/uuid';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -45,11 +46,16 @@ export function FormasPagamentoCard() {
   }, []);
   const vazio = vazioDe(estado, formas.length, 'Nenhuma cadastrada.');
 
+  // A chave do "adicionar" (FIN-R3-15): a mesma até dar certo — o clique de novo depois de a resposta se perder não cria
+  // uma segunda forma igual.
+  const chaveDoAdicionar = useRef(uuid());
   async function adicionar() {
+    if (busy) return;
     if (!nome.trim()) return toast.error('Informe o nome.');
     setBusy(true);
     try {
-      await api.criarFormaPagamento({ nome: nome.trim(), tipo });
+      await api.criarFormaPagamento({ nome: nome.trim(), tipo, chave: chaveDoAdicionar.current });
+      chaveDoAdicionar.current = uuid();
       setNome('');
       setTipo('outro');
       await carregar();
@@ -61,12 +67,22 @@ export function FormasPagamentoCard() {
     }
   }
 
+  // Ativar/desativar (FIN-R3-16): um pedido por forma de cada vez, e a tela fica com o que o servidor gravou.
+  const emCurso = useRef(new Set<string>());
+  const [alternando, setAlternando] = useState<Set<string>>(new Set());
   async function alternar(f: any) {
+    if (emCurso.current.has(f.id)) return;
+    emCurso.current.add(f.id);
+    setAlternando(new Set(emCurso.current));
     try {
-      await api.ativarFormaPagamento(f.id, !f.ativo);
-      await carregar();
+      const r: any = await api.ativarFormaPagamento(f.id, !f.ativo);
+      setFormas((arr) => arr.map((x) => (x.id === f.id ? { ...x, ativo: !!(r?.ativo ?? !f.ativo) } : x)));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro');
+      await carregar();
+    } finally {
+      emCurso.current.delete(f.id);
+      setAlternando(new Set(emCurso.current));
     }
   }
 
@@ -82,6 +98,8 @@ export function FormasPagamentoCard() {
             key={f.id}
             type="button"
             onClick={() => alternar(f)}
+            disabled={alternando.has(f.id)}
+            aria-pressed={!!f.ativo}
             className={`rounded-full border px-3 py-1 text-xs font-medium ${f.ativo ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground line-through'}`}
             title={f.ativo ? 'Ativa — clique para desativar' : 'Inativa — clique para ativar'}
           >

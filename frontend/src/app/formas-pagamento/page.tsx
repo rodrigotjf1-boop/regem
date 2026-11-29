@@ -6,6 +6,8 @@ import { api, getToken, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
 import { soAMaisNova, vazioDe, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
+import { mudancasDaForma } from '@/lib/forma-pagamento';
+import { uuid } from '@/lib/uuid';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -32,15 +34,17 @@ const BANDEIRAS = ['Visa', 'Mastercard', 'Elo', 'Amex', 'Hipercard'];
 const brl = (n: any) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
       aria-label={label}
+      aria-busy={disabled || undefined}
+      disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative inline-flex h-6 w-11 flex-none cursor-pointer items-center rounded-full border transition-colors ${
+      className={`relative inline-flex h-6 w-11 flex-none cursor-pointer items-center rounded-full border transition-colors disabled:cursor-wait disabled:opacity-60 ${
         on ? 'border-primary bg-primary' : 'border-border bg-muted-foreground/25'
       }`}
     >
@@ -74,7 +78,7 @@ export default function FormasPagamentoPage() {
   );
   const metodo = (f: any) => (
     <div className="flex min-w-0 items-center gap-2.5">
-      <Toggle on={!!f.ativo} onChange={() => alternar(f)} label={`ativar ${f.nome}`} />
+      <Toggle on={!!f.ativo} onChange={() => alternar(f)} label={`ativar ${f.nome}`} disabled={alternando.has(f.id)} />
       <span className={`min-w-0 break-words font-medium ${f.ativo ? '' : 'text-muted-foreground line-through'}`}>{f.nome}</span>
     </div>
   );
@@ -112,30 +116,62 @@ export default function FormasPagamentoPage() {
     carregar();
   }, [carregar, router]);
 
+  // Ativar/desativar (FIN-R3-16): o interruptor fica travado enquanto o pedido vai, e a tela mostra o que o SERVIDOR gravou.
+  // Antes, dois cliques rápidos invertiam a tela duas vezes (de volta a "ativa") e mandavam "desativar" duas vezes — ativa
+  // na tela, inativa no banco.
+  const [alternando, setAlternando] = useState<Set<string>>(new Set());
+  const emCurso = useRef(new Set<string>());
   async function alternar(f: any) {
+    if (emCurso.current.has(f.id)) return;
+    emCurso.current.add(f.id);
+    setAlternando(new Set(emCurso.current));
     try {
-      await api.ativarFormaPagamento(f.id, !f.ativo);
-      setFormas((arr) => arr.map((x) => (x.id === f.id ? { ...x, ativo: !x.ativo } : x)));
+      const r: any = await api.ativarFormaPagamento(f.id, !f.ativo);
+      setFormas((arr) => arr.map((x) => (x.id === f.id ? { ...x, ...(r && typeof r === 'object' ? r : {}), ativo: !!(r?.ativo ?? !f.ativo) } : x)));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro');
+      await carregar();
+    } finally {
+      emCurso.current.delete(f.id);
+      setAlternando(new Set(emCurso.current));
     }
   }
+  // Salvar (FIN-R3-15): um envio por vez — dois cliques em "Salvar" criavam duas formas iguais — e a forma nova vai com a
+  // chave da janela (o reenvio depois de a resposta se perder devolve a mesma). Editar manda só o que mudou e a versão lida
+  // (FIN-R3-11): salvar a observação numa aba não traz de volta a taxa que outra aba mudou.
+  const [salvando, setSalvando] = useState(false);
   async function salvar(dto: any) {
+    if (salvando) return;
     // A taxa extra vai como NÚMERO lido do jeito brasileiro (FIN-R2-29): "2,50" virava 0 no servidor e "1.200", 1,2.
     const taxa = lerValorDigitado(dto.taxaExtra);
     if (taxa !== null && !valorDigitadoValido(taxa)) {
       toast.error('Confira a taxa extra: digite em reais, como 2,50.');
       return;
     }
-    const corpo = { ...dto, taxaExtra: taxa };
+    // Comparado com a forma como a janela a leu (a mesma da versão que vai junto).
+    const original = dto.id ? edit ?? {} : {};
+    const mudou = mudancasDaForma(original, { ...dto, taxaExtra: taxa });
+    if (dto.id && Object.keys(mudou).length === 0) {
+      setEdit(null);
+      toast.info('Nada mudou.');
+      return;
+    }
+    setSalvando(true);
     try {
-      if (dto.id) await api.atualizarFormaPagamento(dto.id, corpo);
-      else await api.criarFormaPagamento(corpo);
+      if (dto.id) await api.atualizarFormaPagamento(dto.id, { ...mudou, versao: edit?.versao ?? undefined });
+      else await api.criarFormaPagamento({ ...mudou, chave: dto.chave });
       setEdit(null);
       await carregar();
       toast.success('Forma de pagamento salva.');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
+      // Outra tela mudou esta forma depois que a janela abriu: fecha e relê — a pessoa vê o que está gravado.
+      if ((e as any)?.code === 'FORMA_MUDOU') {
+        setEdit(null);
+        await carregar();
+      }
+    } finally {
+      setSalvando(false);
     }
   }
   async function remover(f: any) {
@@ -188,7 +224,7 @@ export default function FormasPagamentoPage() {
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold">Formas pré-definidas</h2>
-            <Button type="button" size="sm" onClick={() => setEdit({ tipo: 'outro', tiposPedido: ['delivery', 'retirada', 'balcao'], bandeiras: [] })}>
+            <Button type="button" size="sm" onClick={() => setEdit({ tipo: 'outro', tiposPedido: ['delivery', 'retirada', 'balcao'], bandeiras: [], chave: uuid() })}>
               ＋ Nova forma
             </Button>
           </div>
@@ -271,7 +307,7 @@ export default function FormasPagamentoPage() {
         </section>
       </div>
 
-      {edit && <ModalForma forma={edit} onFechar={() => setEdit(null)} onSalvar={salvar} onRemover={remover} />}
+      {edit && <ModalForma forma={edit} onFechar={() => !salvando && setEdit(null)} onSalvar={salvar} onRemover={remover} salvando={salvando} />}
     </Shell>
   );
 }
@@ -301,7 +337,7 @@ function CardOnline({ icon: Icon, titulo, sub, linhas, botao }: any) {
   );
 }
 
-function ModalForma({ forma, onFechar, onSalvar, onRemover }: any) {
+function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
   const [f, setF] = useState<any>({
     ...forma,
     // A taxa gravada aparece do jeito brasileiro ("2,50"), o mesmo que se digita (FIN-R2-29).
@@ -386,8 +422,8 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover }: any) {
             <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => onRemover(f)}>Remover</Button>
           ) : <span />}
           <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onFechar}>Cancelar</Button>
-            <Button type="button" onClick={() => onSalvar(f)} disabled={!f.nome?.trim()}>Salvar</Button>
+            <Button type="button" variant="outline" onClick={onFechar} disabled={salvando}>Cancelar</Button>
+            <Button type="button" onClick={() => onSalvar(f)} disabled={!f.nome?.trim() || salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Button>
           </div>
         </div>
       </Card>
