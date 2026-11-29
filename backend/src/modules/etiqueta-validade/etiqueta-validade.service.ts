@@ -293,9 +293,10 @@ export class EtiquetaValidadeService {
           'Este lote foi recebido com validade indefinida — não há data para a etiqueta.',
         );
       // O saldo de AGORA (EST-R2-09): a lista pode ter sido aberta antes da perda que zerou o lote.
-      const [s] = await this.db.execute(
+      const lido: any = await this.db.execute(
         sql`select ${saldoLoteSql('l')} as saldo from lote l where l.id = ${lt.id} and l.tenant_id = ${tenantId}`,
-      ).then((r: any) => r.rows ?? r);
+      );
+      const s = (lido.rows ?? lido)[0];
       if (!(Number(s?.saldo) > 0))
         throw new ConflictException('Este lote já acabou: não há o que etiquetar dele. Atualize a lista.');
       descricao = lt.nome;
