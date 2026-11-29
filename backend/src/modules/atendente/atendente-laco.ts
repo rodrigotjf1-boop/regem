@@ -24,7 +24,17 @@ export interface PortasDoLaco {
   /** Quando o prazo da resposta inteira termina (ms do relógio). */
   fimDoPrazo: number;
   agora?: () => number;
+  /**
+   * A3: o que o cliente escreveu DEPOIS que esta resposta começou (`tirarOQueChegou`, só no WhatsApp). O laço pergunta antes de
+   * cada volta seguinte e antes de fechar: o que chegou entra na MESMA conversa com o modelo, em vez de a resposta ser jogada
+   * fora e refeita do zero.
+   */
+  chegou?: () => { textos: string[]; ids: string[] } | null;
 }
+
+/** O aviso que acompanha o que o cliente escreveu no meio da resposta. */
+export const AVISO_DO_QUE_CHEGOU =
+  '[o cliente mandou mais mensagens enquanto você preparava a resposta — ela ainda NÃO foi enviada. Responda considerando também isto:]';
 
 export interface TrilhaDoLaco {
   modelo: string;
@@ -39,9 +49,15 @@ export interface TrilhaDoLaco {
   ferramentas: Array<{ nome: string; ms: number; ok: boolean }>;
 }
 
+/** O que chegou no meio e entrou nesta resposta (a pergunta da memória e o `responderA` seguem com isso). */
+export interface ChegouNoMeio {
+  textos: string[];
+  ids: string[];
+}
+
 export type FimDoLaco =
-  | { texto: string; usouFerramenta: boolean; consultas: string[]; trilha: TrilhaDoLaco; motivo: null }
-  | { texto: ''; usouFerramenta: boolean; consultas: string[]; trilha: TrilhaDoLaco; motivo: MotivoSemTexto };
+  | { texto: string; usouFerramenta: boolean; consultas: string[]; trilha: TrilhaDoLaco; motivo: null; chegaram: ChegouNoMeio }
+  | { texto: ''; usouFerramenta: boolean; consultas: string[]; trilha: TrilhaDoLaco; motivo: MotivoSemTexto; chegaram: ChegouNoMeio };
 
 /**
  * Por que não veio texto: `cortada` (o limite de tamanho) e `recusou` contam como resposta VAZIA na conferência (tenta de
@@ -102,7 +118,20 @@ export async function responderNoLaco(
     { type: 'text', text: daConversa },
   ];
   const messages: Array<{ role: 'user' | 'assistant'; content: any }> = [...memoria.map((m) => ({ ...m })), { role: 'user', content: pergunta }];
-  const fim = (motivo: MotivoSemTexto): FimDoLaco => ({ texto: '', usouFerramenta: consultas.length > 0, consultas, trilha, motivo });
+  const chegaram: ChegouNoMeio = { textos: [], ids: [] };
+  const fim = (motivo: MotivoSemTexto): FimDoLaco => ({ texto: '', usouFerramenta: consultas.length > 0, consultas, trilha, motivo, chegaram });
+  /**
+   * O que chegou no meio — só quando ainda há uma volta e prazo para responder a isso. Sem eles, fica na fila da "resposta em
+   * andamento" e vale o caminho de sempre (o Regem manda tudo de novo ao robô depois): nada que o cliente escreveu se perde.
+   */
+  const pegarOQueChegou = (volta: number): string | null => {
+    if (!portas.chegou || volta >= TETOS.voltas || portas.fimDoPrazo - agora() < TETOS.prazoMinimoDaChamadaMs * 2) return null;
+    const c = portas.chegou();
+    if (!c || !c.textos.length) return null;
+    chegaram.textos.push(...c.textos);
+    chegaram.ids.push(...c.ids);
+    return `${AVISO_DO_QUE_CHEGOU}\n${c.textos.join('\n')}`;
+  };
 
   for (let volta = 1; volta <= TETOS.voltas; volta++) {
     const resta = portas.fimDoPrazo - agora();
@@ -136,7 +165,14 @@ export async function responderNoLaco(
     if (r.parou !== 'tool_use' || !pedidos.length) {
       // A resposta cortada pelo tamanho não vai pela metade (vira "vazia" na conferência: tenta de novo uma vez).
       if (r.parou === 'max_tokens') return fim('cortada');
-      return { texto: r.texto, usouFerramenta: consultas.length > 0, consultas, trilha, motivo: null };
+      // A3: o cliente escreveu enquanto esta resposta era preparada — ela ainda não saiu. Mais uma volta com o que chegou, na
+      // mesma conversa (a resposta de agora fica no histórico do modelo, que responde de novo considerando tudo).
+      const extra = pegarOQueChegou(volta);
+      if (extra) {
+        messages.push({ role: 'assistant', content: r.conteudo }, { role: 'user', content: extra });
+        continue;
+      }
+      return { texto: r.texto, usouFerramenta: consultas.length > 0, consultas, trilha, motivo: null, chegaram };
     }
 
     messages.push({ role: 'assistant', content: r.conteudo });
@@ -160,7 +196,9 @@ export async function responderNoLaco(
       consultas.push(nome);
       return { type: 'tool_result', tool_use_id: p.id, content: resultadoParaOModelo(feito.dados), ...(feito.ok ? {} : { is_error: true }) };
     });
-    messages.push({ role: 'user', content: respostas });
+    // A3: o que o cliente escreveu enquanto as ferramentas rodavam vai junto dos resultados (os resultados primeiro).
+    const extra = pegarOQueChegou(volta);
+    messages.push({ role: 'user', content: extra ? [...respostas, { type: 'text', text: extra }] : respostas });
   }
   return fim('nao_fechou');
 }

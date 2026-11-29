@@ -172,6 +172,26 @@ export function fimDaResposta(tenantId: unknown, telefone: unknown, podeResponde
   return 'descartar';
 }
 
+/**
+ * O ATENDENTE NO REGEM LEVA O QUE CHEGOU NO MEIO (A3 do `docs/plano-atendente-no-regem.md`): o motor do Regem, ao contrário do
+ * n8n, consegue pôr na MESMA resposta o que o cliente escreveu enquanto ela era preparada — antes de cada volta da IA e antes
+ * de mandar. Esta função entrega esses textos (e os ids das mensagens) e os marca como cobertos pela resposta em andamento:
+ * a fila fica vazia, o prazo para soltar o que esperava é desarmado e, no `fimDaResposta`, a resposta SAI (nada é jogado fora
+ * nem refeito). Sem resposta em andamento ou sem nada na fila: null.
+ */
+export function tirarOQueChegou(tenantId: unknown, telefone: unknown): { textos: string[]; ids: string[] } | null {
+  const a = andamentos.get(chave(tenantId, telefone));
+  if (!a || !a.fila.length) return null;
+  const textos = a.fila.flatMap(textosDe);
+  const ids = a.fila.flatMap(idsDe);
+  a.fila = [];
+  if (a.timer) clearTimeout(a.timer);
+  a.timer = null;
+  a.textos.push(...textos);
+  a.ids.push(...ids);
+  return textos.length || ids.length ? { textos, ids } : null;
+}
+
 /** Só para teste: a situação de uma conversa, o relógio e a limpeza. */
 export function andamentoDe(tenantId: unknown, telefone: unknown): { fila: number; seguradas: number; textos: string[] } | null {
   const a = andamentos.get(chave(tenantId, telefone));
