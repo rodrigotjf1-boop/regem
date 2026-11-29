@@ -7,6 +7,7 @@ import {
   encomendaAguarda,
   etiquetasDoLugar,
   faixaTempo,
+  horaNaLoja,
   identPedido,
   inicioDoTempo,
   linhasDasEscolhas,
@@ -36,7 +37,8 @@ import { useMarcadosDoCartao } from './use-marcados-do-cartao';
 export type { TemaKds };
 
 const CLASSE_FAIXA = { ok: 't-ok', atencao: 't-warn', atrasado: 't-late' } as const;
-const hm = (ms: number) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+// A hora no fuso da LOJA, não no do aparelho (KDS-R1-20: a TV em UTC mostrava "começa 23:00" no lugar de 20:00).
+const hm = (ms: number) => horaNaLoja(ms);
 
 /** Etiqueta curta (VIAGEM, OBS, NOVO…): contorno na cor da tinta, "cheia" (invertida) ou "atraso" (contorno vermelho). */
 export function EtiquetaKds({ children, tipo }: { children: React.ReactNode; tipo?: 'cheia' | 'atraso' }) {

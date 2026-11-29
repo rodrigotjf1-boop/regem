@@ -46,9 +46,11 @@ export class ProducaoPedidoController {
 
   // ----- KDS (operacional): fila por setor + avanço de status -----
   // Módulo KDS ativável: presidente desliga → a fila do KDS é cortada no servidor.
+  // `agora` (KDS-R1-20, aditivo): a hora do servidor, para a tela corrigir o relógio do aparelho — a TV adiantada marcava o
+  // agendado como atrasado.
   @Get('fila')
   @RequireModulo('kds')
-  fila(
+  async fila(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() unidadeAtual: string | null,
     @Query('setorId') setorId?: string,
@@ -56,13 +58,14 @@ export class ProducaoPedidoController {
     @Query('canal') canal?: string,
     @Query('equipamentoId') equipamentoId?: string,
   ) {
-    return this.service.filaKds(user.tenantId, {
+    const fila = await this.service.filaKds(user.tenantId, {
       setorId: setorId || undefined,
       // Só o presidente pode escolher a unidade via query; os demais ficam na sua.
       unidadeId: (user.categoria === 'presidente' ? unidadeId || unidadeAtual : unidadeAtual) || undefined,
       canal: canal || undefined,
       equipamentoId: equipamentoId || undefined,
     });
+    return { ...fila, agora: new Date().toISOString() };
   }
 
   // Só o KDS avança o cartão — com o módulo KDS desligado, a fila já responde 403 e o avanço também (auditoria do KDS,
@@ -216,17 +219,18 @@ export class ProducaoPedidoController {
   // consulta (só o presidente escolhe outra).
   @Get('kds/:id/despacho')
   @RequireModulo('kds')
-  filaDespacho(
+  async filaDespacho(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() unidadeAtual: string | null,
     @Param('id') id: string,
     @Query('canal') canal?: string,
     @Query('unidadeId') unidadeId?: string,
   ) {
-    return this.service.filaDespacho(user.tenantId, id, {
+    const fila = await this.service.filaDespacho(user.tenantId, id, {
       unidadeId: (user.categoria === 'presidente' ? unidadeId || unidadeAtual : unidadeAtual) || undefined,
       canal: canal || undefined,
     });
+    return { ...fila, agora: new Date().toISOString() }; // a hora do servidor (KDS-R1-20)
   }
 
   // "Despachar" / "Pronto: chamar a senha" (acao 'pronto') e "Entregue" (acao 'entregue') do pedido inteiro, numa
