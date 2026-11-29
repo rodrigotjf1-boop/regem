@@ -122,9 +122,19 @@ import {
   encomendaRecorrencia,
 } from '../../db/schema';
 import { precoComAtacado } from '../../common/preco-atacado';
-import { criarPixMP, consultarPagamentoMP, cancelarPagamentoMP, reembolsarPagamentoMP, estornarTudoMP, assinaturaWebhookMPOk } from '../../common/mercadopago';
+import {
+  criarPixMP,
+  consultarPagamentoMP,
+  cancelarPagamentoMP,
+  reembolsarPagamentoMP,
+  estornarTudoMP,
+  assinaturaWebhookMPOk,
+  consultarEstornoMP,
+  situacaoDoEstornoMP,
+} from '../../common/mercadopago';
 import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank } from '../../common/pagbank';
-import { criarPixRede, consultarPagamentoRede, reembolsarPagamentoRede, type ConsultaPixRede, type CredencialRede } from '../../common/erede';
+import { criarPixRede, consultarDevolucaoRede, consultarPagamentoRede, reembolsarPagamentoRede, type ConsultaPixRede, type CredencialRede } from '../../common/erede';
+import { GATEWAYS_DO_PIX } from '../../common/prazo-estorno-pix';
 import { lerCredencialRede } from '../../common/credencial-rede';
 import { ehServidorLocal } from '../../common/modo';
 import { decidirPrazoPixRede, type DecisaoDoPrazo } from './prazo-pix-rede';
@@ -3414,7 +3424,10 @@ export class CardapioService {
     } catch {
       /* consulta ao gateway falhou; segue aguardando */
     }
-    return { pago: false, statusPagamento: 'aguardando', status: p.status };
+    // O provedor disse "pendente" (ou não respondeu), mas o aviso dele pode ter gravado o pagamento enquanto esta consulta
+    // esperava (FIN-R2-18, rodada 3 do Financeiro, 29/11/2026): a resposta é SEMPRE o estado gravado, relido agora — antes
+    // devolvia o "aguardando" lido no começo.
+    return await this.pagamentoGravado(p.id);
   }
 
   /** O pagamento do pedido como está gravado (a resposta da consulta pública depois de confirmar). */
@@ -3496,25 +3509,53 @@ export class CardapioService {
     tenantId: string,
     provedor: string,
     paymentId: string,
-  ): Promise<{ id: string; status: string; total?: number | null; devolvido?: number | null }> {
+  ): Promise<{ id: string; status: string; situacao: 'feito' | 'processando'; total?: number | null; devolvido?: number | null }> {
+    // `situacao` (FIN-R3-04, rodada 3 do Financeiro, 29/11/2026): o estorno saiu de vez ('feito') ou ficou EM PROCESSAMENTO no
+    // provedor ('processando' — a Rede responde 360, o Mercado Pago `in_process`): quem chama guarda o protocolo (`id`) e confirma
+    // depois por `conferirEstorno`. Antes os dois viravam "feito". Recusa definitiva do provedor lança (conta como falha).
     if (!paymentId) throw new Error('o pedido não tem o id do pagamento');
     if (provedor === 'pagseguro') {
       const t = await this.resolvePagseguroToken(tenantId);
       if (!t) throw new Error('sem o token do PagBank');
-      return reembolsarPagamentoPagBank(t, paymentId);
+      // O PagBank devolve a cobrança cancelada (CANCELED) na hora: não há "em processamento" a conferir.
+      return { ...(await reembolsarPagamentoPagBank(t, paymentId)), situacao: 'feito' };
     }
     if (provedor === 'rede') {
       const c = await lerCredencialRede(this.db, tenantId);
       if (!c) throw new Error('sem a credencial da Rede');
-      return reembolsarPagamentoRede(c, paymentId);
+      const r = await reembolsarPagamentoRede(c, paymentId);
+      return { ...r, situacao: r.status === 'processing' ? 'processando' : 'feito' };
     }
     if (provedor === 'mercadopago') {
       const t = await this.resolveMpToken(tenantId);
       if (!t) throw new Error('sem o token do Mercado Pago');
       // O valor cheio explícito e a conferência do quanto voltou (ERR-472: o corpo vazio devolveu o valor sem a tarifa).
-      return estornarTudoMP(t, paymentId);
+      const r = await estornarTudoMP(t, paymentId);
+      const s = situacaoDoEstornoMP(r.status);
+      if (s === 'negado') throw new Error(`Mercado Pago recusou o estorno (${r.status})`);
+      return { ...r, situacao: s };
     }
     throw new Error(`gateway desconhecido: ${provedor}`);
+  }
+
+  /**
+   * O DESFECHO de um estorno que ficou em processamento no provedor (FIN-R3-04), pelo protocolo que ele devolveu: 'feito' (o
+   * dinheiro voltou), 'negado' (o provedor recusou — a rotina pede de novo ou avisa a loja) ou 'processando' (ainda não se sabe).
+   * Lança em falha da consulta — a rotina confere de novo na volta seguinte.
+   */
+  async conferirEstorno(tenantId: string, provedor: string, paymentId: string, protocolo: string): Promise<'feito' | 'processando' | 'negado'> {
+    if (provedor === 'rede') {
+      const c = await lerCredencialRede(this.db, tenantId);
+      if (!c) throw new Error('sem a credencial da Rede');
+      const s = await consultarDevolucaoRede(c, paymentId, protocolo);
+      return s === 'done' ? 'feito' : s === 'denied' ? 'negado' : 'processando';
+    }
+    if (provedor === 'mercadopago') {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) throw new Error('sem o token do Mercado Pago');
+      return consultarEstornoMP(t, paymentId, protocolo);
+    }
+    return 'feito'; // o PagBank não deixa estorno em processamento
   }
 
   // ===== Pix AVULSO da loja (mig 373 — o Pix do adicional que o robô põe no pedido já pago) =====
@@ -4005,14 +4046,38 @@ export class CardapioService {
           .for('update');
         if (!atual || atual.sinalStatus !== 'pendente') return null; // outro caller já confirmou o sinal
         const quita = sinalCobreOTotal(Number(atual.total), atual.sinalValor != null ? Number(atual.sinalValor) : null);
+        const pagoAgora = quita ? { pago: true, statusPagamento: 'aprovado' } : { statusPagamento: 'sinal_pago' };
+        if (String(atual.status) === 'cancelado' && !ehServidorLocal()) {
+          // A encomenda JÁ estava cancelada (FIN-R3-03, rodada 3 do Financeiro, 29/11/2026): o pedido de devolução fica gravado
+          // NA MESMA transação da confirmação — a linha da fila `pedido_estorno` (mig 372, `pedido_id` único), que a rotina do
+          // estorno do Pix devolve com as tentativas e o caso urgente dela, e o sinal já nasce 'reembolso_pendente'. Antes a
+          // devolução era pedida DEPOIS do commit: o processo que caía entre os dois deixava o sinal 'pago' de uma encomenda
+          // cancelada, sem estorno e sem aviso.
+          await tx.update(pedidoExterno).set({ sinalStatus: 'reembolso_pendente', ...pagoAgora }).where(eq(pedidoExterno.id, pedidoId));
+          const fila = await tx.execute(sql`
+            insert into pedido_estorno (tenant_id, pedido_id, provedor, valor)
+            select pe.tenant_id, pe.id, pe.gateway_provider, coalesce(pe.sinal_valor, pe.total)
+              from pedido_externo pe
+             where pe.id = ${pedidoId} and pe.gateway_payment_id is not null
+               and pe.gateway_provider in (${sql.join(GATEWAYS_DO_PIX.map((g) => sql`${g}`), sql`, `)})
+            on conflict (pedido_id) do nothing
+            returning id`);
+          return ((fila as any)?.rows ?? fila).length ? 'cancelado_na_fila' : 'cancelado_sem_gateway';
+        }
         await tx
           .update(pedidoExterno)
-          .set(quita ? { sinalStatus: 'pago', pago: true, statusPagamento: 'aprovado' } : { sinalStatus: 'pago', statusPagamento: 'sinal_pago' })
+          .set({ sinalStatus: 'pago', ...pagoAgora })
           .where(eq(pedidoExterno.id, pedidoId));
         return String(atual.status);
       });
       if (situacao === null) return { tipo: 'nada' };
+      if (situacao === 'cancelado_na_fila' || situacao === 'cancelado_sem_gateway') {
+        // Sem gateway de Pix conhecido (o simulado) não há o que devolver pela fila: fica 'reembolso_pendente' (a conferir).
+        this.logger.warn(`sinal aprovado depois do cancelamento (pedido ${pedidoId}): ${situacao === 'cancelado_na_fila' ? 'na fila do estorno' : 'estorno a conferir'}`);
+        return { tipo: 'nada' };
+      }
       if (situacao === 'cancelado') {
+        // Servidor da loja (sem a fila, que é só da nuvem): o caminho de antes.
         // A encomenda já estava cancelada: o sinal recebido volta para o cliente (ou fica a conferir, se o provedor recusar).
         const r = await this.reembolsarSinal(tenantId, pedidoId);
         this.logger.warn(`sinal aprovado depois do cancelamento (pedido ${pedidoId}): ${r.ok ? 'devolvido' : 'estorno a conferir'}`);
