@@ -402,6 +402,8 @@ const daRede = (todas?: boolean): RequestInit => (todas ? { headers: { 'X-Unidad
 
 /** O KDS aberto pelo token do aparelho: o nome do cadastro e o IP com que ele chegou ao servidor (`null` se não deu). */
 export type AparelhoDoKds = { nome: string; ip: string | null };
+/** A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele. */
+export type AparelhoDaFila = AparelhoDoKds & { id?: string };
 
 // O KDS FÍSICO pelo token do aparelho (`/kds?token=…`, TV box da cozinha — 16/11/2026): sem pessoa logada, sem cookie, o
 // token em `X-Device-Token`. Fora do `req` de propósito: o 401 daqui é o aparelho revogado, não "sessão expirada" — não
@@ -1204,7 +1206,7 @@ export const api = {
   producaoVisto: (id: string) => req(`/producao/pedidos/${id}/visto`, { method: 'POST', body: '{}' }),
   // O KDS físico pelo token do aparelho (16/11/2026): a empresa, a loja e o KDS saem do aparelho no servidor. A resposta
   // traz também `aparelho` (17/11/2026): o nome do cadastro e o IP com que o aparelho chegou ao servidor (cabeçalho).
-  kdsAparelhoFila: (tokenAparelho: string, canal?: string): Promise<{ pedidos?: any[]; cores?: any; aparelho?: AparelhoDoKds }> =>
+  kdsAparelhoFila: (tokenAparelho: string, canal?: string): Promise<{ pedidos?: any[]; cores?: any; aparelho?: AparelhoDaFila }> =>
     reqAparelho(`/producao/aparelho/fila${canal ? `?canal=${encodeURIComponent(canal)}` : ''}`, tokenAparelho),
   kdsAparelhoAvancar: (tokenAparelho: string, id: string, de?: string) =>
     reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/avancar`, tokenAparelho, {
@@ -1221,7 +1223,15 @@ export const api = {
   producaoHistorico: () => req('/producao/historico'),
   // Os avisos GUARDADOS do rodapé (onda 3 da auditoria do KDS, mig 412): o urgente que espera o "Ciente" (a tela
   // recarregada recupera), o "Ciente" que vale para todas as telas e o histórico (24 h por padrão, até 90 dias).
-  kdsAvisosPendentes: () => req('/kds/avisos/pendentes'),
+  // `kds` e `tipos` (KDS-R2-07): o servidor filtra QUAL KDS e QUAIS avisos esta tela recebe ANTES do limite — antes a tela
+  // descartava depois, e 50 avisos de outra estação escondiam o urgente desta.
+  kdsAvisosPendentes: (o: { kds?: string | null; tipos?: string[] } = {}) => {
+    const qs = new URLSearchParams();
+    if (o.kds) qs.set('kds', o.kds);
+    if (o.tipos) qs.set('tipos', o.tipos.join(','));
+    const s = qs.toString();
+    return req(`/kds/avisos/pendentes${s ? `?${s}` : ''}`);
+  },
   kdsAvisoCiente: (id: string, kdsId?: string | null) =>
     req(`/kds/avisos/${id}/ciente`, { method: 'POST', body: JSON.stringify(kdsId ? { kdsId } : {}) }),
   kdsAvisosHistorico: (horas?: number) => req(`/kds/avisos/historico${horas ? `?horas=${horas}` : ''}`),

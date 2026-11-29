@@ -19,6 +19,8 @@ export class ProducaoAparelhoController {
   // `aparelho` (17/11/2026, pedido do dono): o nome do cadastro e o IP com que ESTE aparelho chegou ao servidor, para o
   // cabeçalho do KDS dizer qual TV box é e onde ela está na rede. O IP é o que o servidor vê (`req.ip`, o mesmo da presença
   // dos PCs — `ipDoPc`): nada é gravado, só se mostra. Campo novo, ao lado da fila de sempre (aditivo).
+  // `id` (KDS-R1-11): QUAL KDS é este aparelho (o do cadastro, tirado do token). Sem ele a tela tratava todo alerta como
+  // "para esta tela" e a Chapa tocava o aviso cadastrado só para a Fritadeira.
   @Get('fila')
   async fila(@AparelhoKds() kds: KdsAparelhoCtx, @Query('canal') canal?: string, @Req() req?: any) {
     const fila = await this.service.filaKds(kds.tenantId, {
@@ -26,7 +28,7 @@ export class ProducaoAparelhoController {
       canal: canal && CANAIS.has(canal) ? canal : undefined,
       equipamentoId: kds.equipamentoId,
     });
-    return { ...fila, aparelho: { nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress) } };
+    return { ...fila, aparelho: { id: kds.equipamentoId, nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress) } };
   }
 
   @Post('pedidos/:id/avancar')

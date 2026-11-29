@@ -29,9 +29,11 @@ const envios: any[] = JSON.parse(readFileSync(join(__dirname, 'transporte-dos-al
 descrever('avisos do KDS guardados e o Farol (Postgres)', () => {
   const ESQ = 'spec_alerta_kds_' + randomUUID().replace(/-/g, '').slice(0, 10);
   let pool: Pool;
+  let db: any;
   let svc: AlertaKdsService;
   let farol: FarolAlertasService;
   const emitidos: { nome: string; dado: any }[] = [];
+  const emissor = { emit: (nome: string, dado: any) => emitidos.push({ nome, dado }) } as any;
   const [T, T2] = [randomUUID(), randomUUID()];
   const [U1, U2, U3, U_APAGADA] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
@@ -58,8 +60,8 @@ descrever('avisos do KDS guardados e o Farol (Postgres)', () => {
     await admin.query(`create table ${ESQ}.integracao_ligacao (id uuid primary key, tenant_id uuid, revogado_em timestamptz)`);
     await admin.end();
     pool = new Pool({ connectionString: URL_PG, options: `-c search_path=${ESQ},public` });
-    const db = drizzle(pool, { schema }) as any;
-    svc = new AlertaKdsService(db, { emit: (nome: string, dado: any) => emitidos.push({ nome, dado }) } as any);
+    db = drizzle(pool, { schema }) as any;
+    svc = new AlertaKdsService(db, emissor);
     farol = new FarolAlertasService(db, svc);
     await q(`insert into empresa (id, nome) values ($1,'teste avisos'), ($2,'outra empresa')`, [T, T2]);
     await q(`insert into unidade (id, tenant_id, nome) values ($1,$3,'Loja 1'), ($2,$3,'Loja 2'), ($4,$5,'Da outra')`, [U1, U2, T, U3, T2]);
@@ -188,6 +190,70 @@ descrever('avisos do KDS guardados e o Farol (Postgres)', () => {
     expect(mostrados()).toHaveLength(primeira.length);
   });
 
+  // KDS-R1-12 (auditoria do KDS, rodadas 1 e 2): a volta lia os 50 MAIS ANTIGOS da janela e pulava os já mostrados — com
+  // 51 descidos, as voltas seguintes liam os mesmos 50 e o 51º nunca ia às telas (só ao histórico).
+  it('KDS-R1-12: o 51º aviso que desce da nuvem também vai às telas (a volta não fica presa nos 50 já mostrados)', async () => {
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    const lote = (
+      await q(
+        `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, lado, entregar_na_loja, criado_em)
+         select gen_random_uuid(), $1, $2, 'farol', 'lote ' || g, 'nuvem', true, now() - interval '2 minutes' + g * interval '1 second'
+           from generate_series(1, 51) g
+         returning id`,
+        [T, U1],
+      )
+    ).map((r: any) => r.id as string);
+    edge(true);
+    for (let i = 0; i < 3; i++) await svc.mostrarOsQueDesceram();
+    const ids = new Set(mostrados().map((m) => m.dado.id));
+    expect(lote.filter((id) => !ids.has(id))).toEqual([]);
+    expect(mostrados().filter((m) => lote.includes(m.dado.id))).toHaveLength(51); // cada um uma vez
+  });
+
+  // KDS-R2-10: o "já mostrei" morava só na memória — reiniciar o servidor da loja mandava de novo, com som, o aviso da
+  // nuvem que ainda estava na janela de 3 min.
+  it('KDS-R2-10: reiniciar o servidor da loja não manda de novo o aviso da nuvem já mostrado', async () => {
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    const id = randomUUID();
+    await q(`insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, lado, entregar_na_loja) values ($1,$2,$3,'farol','antes do reinício','nuvem',true)`, [id, T, U1]);
+    edge(true);
+    await svc.mostrarOsQueDesceram();
+    expect(mostrados().map((m) => m.dado.id)).toContain(id);
+    limpar();
+    const depoisDoReinicio = new AlertaKdsService(db, emissor);
+    await depoisDoReinicio.mostrarOsQueDesceram();
+    expect(mostrados().map((m) => m.dado.id)).not.toContain(id);
+    // e o que desce depois do reinício vai às telas normalmente
+    const novo = randomUUID();
+    await q(`insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, lado, entregar_na_loja) values ($1,$2,$3,'farol','depois do reinício','nuvem',true)`, [novo, T, U1]);
+    await depoisDoReinicio.mostrarOsQueDesceram();
+    expect(mostrados().map((m) => m.dado.id)).toContain(novo);
+  });
+
+  // KDS-R2-07: a tela que volta pede os pendentes; o servidor devolvia os 50 mais novos da LOJA, e a tela descartava os
+  // de outros KDS DEPOIS — 50 avisos da Fritadeira escondiam o urgente da Chapa. Agora quem pede diz o KDS e os tipos, e o
+  // filtro vem antes do limite.
+  it('KDS-R2-07: 50 avisos de outra estação não escondem o urgente da Chapa na tela recarregada', async () => {
+    const U4 = randomUUID();
+    await q(`insert into unidade (id, tenant_id, nome) values ($1,$2,'Loja 4')`, [U4, T]);
+    const [FRITA, CHAPA] = [randomUUID(), randomUUID()];
+    const daChapa = (await svc.guardarEMostrar({ tenantId: T, unidadeId: U4, titulo: 'Chapa: trocar a grelha', fica: true, prioridade: 'danger', kds: [CHAPA] })).aviso.id;
+    await q(`update alerta_kds set criado_em = now() - interval '1 hour' where id = $1`, [daChapa]);
+    await q(
+      `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, fica, kds_ids, lado)
+       select gen_random_uuid(), $1, $2, 'loja', 'Fritadeira ' || g, true, array[$3::uuid], 'nuvem' from generate_series(1, 50) g`,
+      [T, U4, FRITA],
+    );
+    const naChapa = await (svc as any).pendentes(T, U4, { kdsId: CHAPA });
+    expect(naChapa.map((a) => a.id)).toContain(daChapa);
+    expect(naChapa.filter((a) => a.titulo.startsWith('Fritadeira'))).toEqual([]);
+    // a tela que não recebe "Alertas da loja" não traz o da Chapa (os tipos também filtram antes do limite)
+    expect((await (svc as any).pendentes(T, U4, { kdsId: CHAPA, tipos: ['farol'] })).map((a) => a.id)).not.toContain(daChapa);
+    // a Fritadeira vê os dela; quem não diz o KDS segue como antes (todos da loja, até 50)
+    expect((await (svc as any).pendentes(T, U4, { kdsId: FRITA })).some((a) => a.titulo.startsWith('Fritadeira'))).toBe(true);
+    expect((await svc.pendentes(T, U4)).length).toBeLessThanOrEqual(50);
+  });
+
   it('guardados por 90 dias', async () => {
     const [a, b] = [randomUUID(), randomUUID()];
     await q(`insert into alerta_kds (id, tenant_id, titulo, criado_em) values ($1,$3,'velho', now() - interval '91 days'), ($2,$3,'fica', now() - interval '89 days')`, [a, b, T]);
@@ -270,6 +336,37 @@ descrever('avisos do KDS guardados e o Farol (Postgres)', () => {
         expect(chamadas).toHaveLength(1);
       } finally {
         espiao.mockRestore();
+        if (antes.url === undefined) delete process.env.FAROL_ALERTAS_URL;
+        else process.env.FAROL_ALERTAS_URL = antes.url;
+        if (antes.token === undefined) delete process.env.FAROL_ALERTAS_TOKEN;
+        else process.env.FAROL_ALERTAS_TOKEN = antes.token;
+      }
+    });
+
+    // KDS-R1-26: a espera valia só para a recusa da BUSCA. A recusa do RESULTADO (credencial que o Farol não aceita mais)
+    // seguia mandando o resultado de cada envio do lote e buscava de novo 10 s depois, sem espera (contrato: 5 min).
+    it('KDS-R1-26: a credencial recusada ao devolver o resultado também espera 5 min (e não manda os outros)', async () => {
+      const antes = { url: process.env.FAROL_ALERTAS_URL, token: process.env.FAROL_ALERTAS_TOKEN };
+      const chamadas: string[] = [];
+      const lote = [envioPara(base, U1), envioPara(envios[0], U1)];
+      const espiao = jest.spyOn(global, 'fetch').mockImplementation(async (url: any) => {
+        chamadas.push(String(url));
+        if (String(url).endsWith('/reivindicar')) return new Response(JSON.stringify({ envios: lote }), { status: 200 });
+        return new Response('{}', { status: 401 });
+      });
+      try {
+        process.env.FAROL_ALERTAS_URL = 'https://farol.teste';
+        process.env.FAROL_ALERTAS_TOKEN = 'fart_teste';
+        (farol as any).esperarAte = 0; // a espera do teste anterior não vale aqui
+        await farol.umaVolta();
+        expect(chamadas.filter((u) => u.endsWith('/resultado'))).toHaveLength(1); // parou no primeiro recusado
+        const antesDoTick = chamadas.length;
+        await farol.tick(); // dentro da espera: nem busca
+        expect(chamadas).toHaveLength(antesDoTick);
+        expect((farol as any).esperarAte - Date.now()).toBeGreaterThan(4 * 60_000);
+      } finally {
+        espiao.mockRestore();
+        (farol as any).esperarAte = 0;
         if (antes.url === undefined) delete process.env.FAROL_ALERTAS_URL;
         else process.env.FAROL_ALERTAS_URL = antes.url;
         if (antes.token === undefined) delete process.env.FAROL_ALERTAS_TOKEN;

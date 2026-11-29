@@ -169,6 +169,19 @@ export function recebeAviso(avisos: AvisosDoKds, tipo: unknown): boolean {
   return avisos[t] !== false;
 }
 
+/** Os tipos guardados que esta tela recebe (o pedido dos pendentes filtra por eles antes do limite — KDS-R2-07). */
+export function tiposQueRecebe(avisos: AvisosDoKds): TipoDeAviso[] {
+  return TIPOS_DE_AVISO.filter((t) => recebeAviso(avisos, t));
+}
+
+/**
+ * O KDS desta tela: o escolhido em "Este KDS" (pessoa logada) ou, no KDS físico pelo token do aparelho, o do cadastro
+ * do aparelho (KDS-R1-11 — antes o aparelho não sabia qual KDS era e todo alerta valia "para esta tela").
+ */
+export function kdsDestaTela(escolhido: string | null | undefined, doAparelho: string | null | undefined): string | null {
+  return escolhido || doAparelho || null;
+}
+
 /**
  * O alerta cadastrado é para ESTA tela? (mig 409, A9: "a Fritadeira recebe só o da troca do óleo".) Sem lista de KDS =
  * todos da loja; o aparelho que não escolheu qual KDS é (loja de um KDS só) recebe todos.

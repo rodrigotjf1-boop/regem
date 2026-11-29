@@ -3029,8 +3029,11 @@ export class ProducaoPedidoService {
              (pe.retirada_tipo = 'agendado') as agendado, cc.tempo_entrega_min, cc.tempo_retirada_min
         from pedido_externo pe
         left join lateral (
+          -- A herança é loja → empresa (a config sem loja) → padrão (V59). A config de OUTRA filial nunca vale (KDS-R1-15:
+          -- o prazo de 90 min só da filial B adiantava o preparo do agendado da filial A).
           select c.tempo_entrega_min, c.tempo_retirada_min from cardapio_config c
            where c.tenant_id = pe.tenant_id
+             and (c.unidade_id is not distinct from pe.unidade_id or c.unidade_id is null)
            order by (c.unidade_id is not distinct from pe.unidade_id) desc, (c.unidade_id is null) desc
            limit 1
         ) cc on true

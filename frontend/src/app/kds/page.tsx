@@ -25,6 +25,8 @@ import {
   faixaDaPausa,
   recebeAviso,
   alertaParaEstaTela,
+  kdsDestaTela,
+  tiposQueRecebe,
   TIPOS_DE_AVISO,
   type AvisosDoKds,
   type CanalPausadoNoKds,
@@ -342,6 +344,9 @@ export default function KdsPage() {
   subAtivoRef.current = canal === 'delivery' ? subDelivery : canal === 'balcao' ? subBalcao : 'todos';
   const kdsRef = useRef(kdsSel);
   kdsRef.current = kdsSel;
+  // KDS físico pelo token do aparelho: QUAL KDS ele é vem na fila (`aparelho.id`, KDS-R1-11) — os alertas são filtrados
+  // por ele (antes a TV box não sabia e tocava o aviso cadastrado só para outra estação).
+  const kdsAparelhoRef = useRef<string | null>(null);
   const despachoRef = useRef(false); // este aparelho é o KDS de despacho (Cozinha em estações, entrega 2)
   // Os avisos que esta tela recebe (mig 408) — os ouvintes do tempo real leem pela ref (atribuída abaixo, com o KDS).
   const avisosRef = useRef<AvisosDoKds>(avisosPadrao(null));
@@ -565,11 +570,14 @@ export default function KdsPage() {
   const recuperarPendentes = useCallback(async () => {
     if (!getToken()) return;
     try {
-      const r: any = await api.kdsAvisosPendentes();
+      // KDS-R2-07: o servidor filtra por este KDS e pelos tipos desta tela ANTES do limite (os 50 de outra estação não
+      // escondem mais o urgente desta); o filtro daqui fica de segurança (servidor antigo, sem o filtro).
+      const kds = kdsDestaTela(kdsRef.current, kdsAparelhoRef.current);
+      const r: any = await api.kdsAvisosPendentes({ kds, tipos: tiposQueRecebe(avisosRef.current) });
       const lista: any[] = Array.isArray(r) ? r : [];
       setAlertas((prev) => {
         const novos = lista
-          .filter((a) => recebeAviso(avisosRef.current, a.tipo ?? 'loja') && alertaParaEstaTela(a, kdsRef.current))
+          .filter((a) => recebeAviso(avisosRef.current, a.tipo ?? 'loja') && alertaParaEstaTela(a, kds))
           .filter((a) => !prev.some((x) => x.id === String(a.id)))
           .map(alertaDoServidor);
         return novos.length ? [...prev, ...novos] : prev;
@@ -603,6 +611,7 @@ export default function KdsPage() {
       setNuvemComServidor(r?.nuvemComServidor === true);
       if (aparelho) {
         const a = r?.aparelho;
+        if (typeof a?.id === 'string' && a.id) kdsAparelhoRef.current = a.id; // qual KDS é este aparelho (KDS-R1-11)
         const novo: AparelhoDoKds | null =
           a && typeof a.nome === 'string' ? { nome: a.nome, ip: typeof a.ip === 'string' && a.ip ? a.ip : null } : null;
         setAparelhoInfo((antes) => (antes?.nome === novo?.nome && antes?.ip === novo?.ip ? antes : novo));
@@ -808,7 +817,7 @@ export default function KdsPage() {
       // Cada tela escolhe os tipos que recebe (aba "Avisos" do ⚙, mig 408): o de gestão não toca na tela de preparo.
       if (!recebeAviso(avisosRef.current, a.tipo ?? 'loja')) return;
       // O alerta cadastrado para outros KDS (a troca do óleo só na Fritadeira — mig 409) não toca aqui.
-      if (!alertaParaEstaTela(a, kdsRef.current)) return;
+      if (!alertaParaEstaTela(a, kdsDestaTela(kdsRef.current, kdsAparelhoRef.current))) return;
       const novo = alertaDoServidor(a);
       setAlertas((prev) => [novo, ...prev.filter((x) => x.id !== novo.id)]);
       if (a.som !== false) bip(novo.prioridade === 'danger' ? 'urgente' : 'aviso');

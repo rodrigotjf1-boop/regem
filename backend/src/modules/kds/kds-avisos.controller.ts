@@ -19,10 +19,15 @@ import { AlertaKdsService } from './alerta-kds.service';
 export class KdsAvisosController {
   constructor(private readonly avisos: AlertaKdsService) {}
 
+  // `kds` (o KDS desta tela) e `tipos` (os avisos que ela recebe, separados por vírgula) filtram ANTES do limite (KDS-R2-07).
+  // Sem eles, o que valia (a tela antiga).
   @Get('pendentes')
   @RequireModulo('kds')
-  pendentes(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
-    return this.avisos.pendentes(user.tenantId, unidade);
+  pendentes(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query('kds') kds?: string, @Query('tipos') tipos?: string) {
+    return this.avisos.pendentes(user.tenantId, unidade, {
+      kdsId: kds,
+      tipos: typeof tipos === 'string' ? tipos.split(',').map((t) => t.trim()) : undefined,
+    });
   }
 
   @Get('historico')

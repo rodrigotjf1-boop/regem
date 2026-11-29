@@ -7,6 +7,43 @@ import { kdsAlertaConfig } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { AtorKds } from '../producao-pedido/kds-auditoria';
 import { exigirBooleano } from '../../common/exigir';
+import { uuidDeChave } from '../../common/id-deterministico';
+import { ehServidorLocal } from '../../common/modo';
+
+/** O fuso de quem não tem um válido cadastrado (o mesmo de sempre do resto do sistema). */
+const FUSO_PADRAO = 'America/Sao_Paulo';
+const DIAS_DA_SEMANA: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+/** Hora (HH:MM), dia da semana e data (AAAA-MM-DD) de um instante NUM fuso; fuso inválido cai no padrão. */
+export function horaNoFuso(instante: Date, fuso: string | null | undefined): { hhmm: string; dia: number; ymd: string } {
+  let partes: Intl.DateTimeFormatPart[];
+  try {
+    partes = new Intl.DateTimeFormat('en-CA', {
+      timeZone: fuso || FUSO_PADRAO,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23',
+    }).formatToParts(instante);
+  } catch {
+    return horaNoFuso(instante, FUSO_PADRAO);
+  }
+  const get = (t: string) => partes.find((p) => p.type === t)?.value ?? '';
+  return { hhmm: `${get('hour')}:${get('minute')}`, ymd: `${get('year')}-${get('month')}-${get('day')}`, dia: DIAS_DA_SEMANA[get('weekday')] ?? 0 };
+}
+
+/**
+ * Para quem o agendado toca, e em qual fuso (KDS-R1-17 — decisão do dono, a recomendada: a hora local de cada filial).
+ * O de UMA loja: a loja, no fuso dela. O da REDE (sem loja): se todas as lojas estão no mesmo fuso, um aviso só para a
+ * empresa (o que valia); com fusos diferentes, um por loja, cada um na hora de lá.
+ */
+export function alvosDoAgendado(
+  c: { unidadeId?: string | null },
+  lojas: Map<string, string> | undefined,
+): { unidadeId: string | null; fuso: string }[] {
+  if (c.unidadeId) return [{ unidadeId: c.unidadeId, fuso: lojas?.get(c.unidadeId) ?? FUSO_PADRAO }];
+  const fusos = new Set(lojas ? [...lojas.values()] : []);
+  if (fusos.size <= 1) return [{ unidadeId: null, fuso: [...fusos][0] ?? FUSO_PADRAO }];
+  return [...lojas!.entries()].map(([unidadeId, fuso]) => ({ unidadeId, fuso }));
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -231,6 +268,11 @@ export class KdsAlertaService {
     }
   }
 
+  /** O relógio do agendador (o teste fixa o instante). */
+  protected agora(): Date {
+    return new Date();
+  }
+
   private async umaVolta() {
     let configs: any[];
     try {
@@ -240,22 +282,40 @@ export class KdsAlertaService {
       return;
     }
     if (!configs.length) return;
-    const { hhmm, dia, ymd } = this.agoraSP();
+    const agora = this.agora();
+    // KDS-R1-17: o fuso de cada loja das empresas com agendado (numa consulta só). Sem conseguir ler, vale o padrão.
+    const comAgendado = [...new Set(configs.filter((c) => c.tipo === 'agendado').map((c) => c.tenantId as string))];
+    let fusos = new Map<string, Map<string, string>>();
+    if (comAgendado.length) {
+      try {
+        fusos = await this.fusosDasLojas(comAgendado);
+      } catch (e: any) {
+        this.logger.warn(`tick (fuso das lojas): ${e?.message ?? e}`);
+      }
+    }
     // A contagem de TODAS as empresas com condicional numa consulta só, por loja (antes: uma consulta por empresa, em
     // série, a cada 20 s — auditoria do KDS, 11/11/2026).
     const comCondicional = [...new Set(configs.filter((c) => c.tipo === 'condicional').map((c) => c.tenantId as string))];
     let contagem = new Map<string, Map<string, ContagemDaLoja>>();
+    // KDS-R1-16: a contagem que FALHA não é zero (V37) — sem ela, os condicionais não rodam nesta volta (antes a loja do
+    // alerta caía em "zero pedidos" e "Conferir bancada (0)" tocava com a leitura quebrada).
+    let contou = true;
     if (comCondicional.length) {
       try {
         contagem = await this.contarPedidos(comCondicional);
       } catch (e: any) {
-        this.logger.warn(`tick (contagem): ${e?.message ?? e}`);
+        contou = false;
+        this.logger.warn(`tick (contagem): os condicionais esperam a próxima volta — ${e?.message ?? e}`);
       }
     }
     for (const c of configs) {
       try {
-        if (c.tipo === 'agendado') this.tickAgendado(c, hhmm, dia, ymd);
-        else this.tickCondicional(c, contagem.get(c.tenantId) ?? new Map());
+        if (c.tipo === 'agendado') {
+          for (const alvo of alvosDoAgendado(c, fusos.get(c.tenantId))) {
+            const { hhmm, dia, ymd } = horaNoFuso(agora, alvo.fuso);
+            this.tickAgendado(c, hhmm, dia, ymd, alvo.unidadeId);
+          }
+        } else if (contou) this.tickCondicional(c, contagem.get(c.tenantId) ?? new Map());
       } catch (e: any) {
         this.logger.warn(`alerta ${c.id}: ${e?.message ?? e}`);
       }
@@ -263,15 +323,33 @@ export class KdsAlertaService {
     this.limparDedup();
   }
 
-  private tickAgendado(c: any, hhmm: string, dia: number, ymd: string) {
+  /** O fuso cadastrado de cada loja viva das empresas pedidas (`unidade.timezone`; KDS-R1-17). */
+  async fusosDasLojas(tenantIds: string[]): Promise<Map<string, Map<string, string>>> {
+    const r: any = await this.db.execute(sql`
+      select tenant_id, id, timezone from unidade
+       where deleted_at is null and tenant_id in (${sql.join(tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})`);
+    const mapa = new Map<string, Map<string, string>>();
+    for (const row of (r?.rows ?? r) as any[]) {
+      const t = String(row.tenant_id);
+      if (!mapa.has(t)) mapa.set(t, new Map());
+      mapa.get(t)!.set(String(row.id), String(row.timezone || FUSO_PADRAO));
+    }
+    return mapa;
+  }
+
+  private tickAgendado(c: any, hhmm: string, dia: number, ymd: string, unidadeId: string | null = c.unidadeId ?? null) {
     const horarios: string[] = Array.isArray(c.horarios) ? c.horarios : [];
     const dias: number[] = Array.isArray(c.diasSemana) ? c.diasSemana : [0, 1, 2, 3, 4, 5, 6];
     if (!horarios.includes(hhmm) || !dias.includes(dia)) return;
-    const chave = `ag|${c.id}|${ymd}|${hhmm}`; // 1x por minuto
+    const chave = `ag|${c.id}|${unidadeId ?? '-'}|${ymd}|${hhmm}`; // 1x por minuto (por loja, quando a rede toca loja a loja)
     if (this.disparados.has(chave)) return;
     this.disparados.set(chave, Date.now());
+    // KDS-R1-27: o aviso do minuto tem id pela chave (regra, loja, dia, minuto e o LADO — cada lado mostra o seu, e a
+    // linha da nuvem que desce não pode calar a da loja): o agendador reiniciado no mesmo minuto não repete nas telas.
+    const lado = ehServidorLocal() ? 'loja' : 'nuvem';
+    const id = uuidDeChave('kds-agendado:', `${lado}|${c.id}|${unidadeId ?? '-'}|${ymd}|${hhmm}`);
     // Alerta de uma loja vai só para as telas dela; sem loja, para a empresa inteira.
-    this.emitir(c.tenantId, c, '', c.unidadeId ?? null, { origem: 'Alertas da loja · agendado' });
+    this.emitir(c.tenantId, c, '', unidadeId, { origem: 'Alertas da loja · agendado', id, soNovo: true });
   }
 
   // O condicional olha CADA LOJA (auditoria do KDS, 11/11/2026): antes somava os pedidos da empresa inteira, sem janela de
@@ -284,7 +362,9 @@ export class KdsAlertaService {
     if (fonte === 'externo') return; // disparo externo vem por webhook (dispararManual)
     const lojas = c.unidadeId ? [c.unidadeId as string] : [...porLoja.keys()];
     for (const loja of lojas) {
-      const cont = porLoja.get(loja) ?? { balcao: 0, delivery: 0, total: 0 };
+      // A contagem traz TODA loja da empresa (com zero); a que não veio não foi contada (apagada): não é "zero pedidos".
+      const cont = porLoja.get(loja);
+      if (!cont) continue;
       const valor = fonte === 'pedidos_balcao' ? cont.balcao : fonte === 'pedidos_delivery' ? cont.delivery : cont.total;
       if (!passaDoLimite(valor, cond)) continue;
       const chave = `cond|${c.id}|${loja}`;
@@ -329,10 +409,18 @@ export class KdsAlertaService {
 
   // `origem`: como o histórico mostra (mig 412). `naLoja`: o aviso feito na NUVEM também vai ao KDS do servidor da loja (o
   // teste e o disparo manual pelo app); o agendado e o condicional rodam nos dois lados — cada um mostra o seu.
-  private emitir(tenantId: string, c: any, sufixo = '', unidadeId: string | null = null, extra: { origem?: string; naLoja?: boolean } = {}) {
+  private emitir(
+    tenantId: string,
+    c: any,
+    sufixo = '',
+    unidadeId: string | null = null,
+    extra: { origem?: string; naLoja?: boolean; id?: string; soNovo?: boolean } = {},
+  ) {
     this.events.emit('kds.alerta.sistema', {
       ...(extra.origem ? { origem: extra.origem } : {}),
       ...(extra.naLoja ? { naLoja: true } : {}),
+      ...(extra.id ? { id: extra.id } : {}),
+      ...(extra.soNovo ? { soNovo: true } : {}),
       ...(c?.id ? { ref: `alerta:${c.id}` } : {}),
       tenantId,
       ...(unidadeId ? { unidadeId } : {}),
@@ -364,22 +452,6 @@ export class KdsAlertaService {
     }
     if ((dto.tipo ?? 'agendado') === 'agendado' && !(Array.isArray(dto.horarios) && dto.horarios.length))
       throw new BadRequestException('Alerta agendado exige ao menos um horário.');
-  }
-
-  // Hora/dia/data no fuso de São Paulo (mesma referência do resto do sistema).
-  private agoraSP() {
-    const partes = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Sao_Paulo',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false,
-    }).formatToParts(new Date());
-    const get = (t: string) => partes.find((p) => p.type === t)?.value ?? '';
-    const DIAS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-    return {
-      hhmm: `${get('hour')}:${get('minute')}`,
-      ymd: `${get('year')}-${get('month')}-${get('day')}`,
-      dia: DIAS[get('weekday')] ?? 0,
-    };
   }
 
   // Remove chaves de dedup antigas (>2h) pra não crescer sem limite.
