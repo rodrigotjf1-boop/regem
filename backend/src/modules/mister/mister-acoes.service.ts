@@ -412,7 +412,7 @@ export class MisterAcoesService implements OnModuleInit {
           await this.db.execute(sql`
             select l.id::text as id, l.unidade_id::text as "unidadeId", l.data::text as data, l.descricao, l.valor_centavos::bigint as valor
               from banco_lancamento l
-             where l.tenant_id = ${e.tenantId}::uuid and l.data = ${x.dia}::date and abs(l.valor_centavos) = ${x.valorCentavos}
+             where l.tenant_id = ${e.tenantId}::uuid and l.data = ${x.dia}::date and abs(l.valor_centavos) = ${x.valorCentavos} and l.retificado_em is null
                ${x.trecho ? sql`and l.descricao ilike ${comoTexto(x.trecho.toUpperCase())}` : sql``}
                ${doBanco ? sql`and l.unidade_id in (${sql.join(doBanco.map((u) => sql`${u}::uuid`), sql`, `)})` : sql``}
              order by l.descricao

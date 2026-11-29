@@ -75,7 +75,23 @@ export interface LancamentoPreparado {
   situacao: Situacao;
   /** As linhas do arquivo com o MESMO FITID, data e valor (só nas linhas pelo FITID). */
   grupo?: GrupoDoFitid;
+  /** O resumo do FITID da linha (HMAC com o sal da empresa) — é por ele que uma retificação do banco acha a linha (FIN-R3-08). */
+  fitidResumo: string | null;
 }
+
+/**
+ * Uma RETIFICAÇÃO do banco no arquivo (FIN-R3-08, rodada 4): o resumo do FITID da linha original (`de`), a ação e o dia da linha
+ * de correção. No REPLACE, `indice` aponta o lançamento novo em `lancamentos` (a chave final sai depois da conciliação).
+ */
+export interface CorrecaoPreparada {
+  de: string;
+  acao: 'REPLACE' | 'DELETE';
+  dia: string;
+  indice?: number;
+}
+
+/** O resumo do FITID (o identificador da linha no banco) — o mesmo na gravação e na procura da correção. */
+export const resumoDoFitid = (sal: string, fitid: string): string => resumoComSal(sal, `fitid|${fitid.trim()}`);
 
 /** O grupo de linhas de mesmo FITID + data + valor: a chave da posição `i` (a 0 é a chave de sempre) e quantas vieram no arquivo. */
 export interface GrupoDoFitid {
@@ -208,13 +224,16 @@ export interface LinhasPreparadas {
   lancamentos: LancamentoPreparado[];
   /** Linhas que só informam o saldo, ou de valor zero: não são lançamento. */
   informativas: number;
+  /** As retificações do banco que o arquivo traz (a linha DELETE não vira lançamento; a REPLACE vira e aponta o seu). */
+  correcoes: CorrecaoPreparada[];
 }
 
 /** Linha que só informa o saldo, ou de valor zero: não é lançamento. */
 const ehInformativa = (l: LinhaOfx) => l.valorCentavos === 0 || ehLinhaDeSaldo(descricaoCrua(l.nome, l.memo));
 
 /** Os dias que têm lançamento de verdade: a mesma conta na conferência e na gravação (V74). */
-export const diasComLancamento = (extrato: Pick<ExtratoOfx, 'linhas'>): string[] => extrato.linhas.filter((l) => !ehInformativa(l)).map((l) => l.data);
+export const diasComLancamento = (extrato: Pick<ExtratoOfx, 'linhas'>): string[] =>
+  extrato.linhas.filter((l) => !ehInformativa(l) && l.correcao?.acao !== 'DELETE').map((l) => l.data);
 
 /**
  * Prepara as linhas do arquivo: tira as informativas, mascara a descrição e monta a chave. Com FITID que vale (`fitidVale`),
@@ -226,7 +245,16 @@ export const diasComLancamento = (extrato: Pick<ExtratoOfx, 'linhas'>): string[]
 export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>): LinhasPreparadas {
   const reais: { l: LinhaOfx; cru: string }[] = [];
   let informativas = 0;
+  // As retificações (FIN-R3-08): a linha DELETE não é lançamento; a linha ORIGINAL que o próprio arquivo corrige também não entra
+  // (a correção vale por ela).
+  const correcoes: CorrecaoPreparada[] = [];
+  const corrigidasNoArquivo = new Set(extrato.linhas.filter((l) => l.correcao).map((l) => resumoDoFitid(sal, l.correcao!.de)));
   for (const l of extrato.linhas) {
+    if (l.correcao?.acao === 'DELETE') {
+      correcoes.push({ de: resumoDoFitid(sal, l.correcao.de), acao: 'DELETE', dia: l.data });
+      continue;
+    }
+    if (!l.correcao && l.fitid && corrigidasNoArquivo.has(resumoDoFitid(sal, l.fitid))) continue;
     if (ehInformativa(l)) informativas++;
     else reais.push({ l, cru: descricaoCrua(l.nome, l.memo) });
   }
@@ -277,9 +305,13 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
       fonte,
       situacao: situacaoPelaFonte(fonte),
       ...(grupo ? { grupo } : {}),
+      fitidResumo: l.fitid ? resumoDoFitid(sal, l.fitid) : null,
     };
   });
-  return { lancamentos, informativas };
+  reais.forEach(({ l }, indice) => {
+    if (l.correcao?.acao === 'REPLACE') correcoes.push({ de: resumoDoFitid(sal, l.correcao.de), acao: 'REPLACE', dia: l.data, indice });
+  });
+  return { lancamentos, informativas, correcoes };
 }
 
 // ── o período sem lançamento ───────────────────────────────────────────────────────────────────────────────────────
@@ -353,10 +385,11 @@ export function fraseDaRecusa(motivo: MotivoDaRecusa): string {
     case 'moeda':
       return 'Ele é de uma conta em outra moeda, e o Regem lê o extrato em real.';
     case 'retificacao':
-      // FIN-R3-08 (rodada 4): a frase de antes mandava baixar o extrato corrigido — importado, ele deixava o lançamento antigo E o
-      // corrigido (R$ 180 em vez de R$ 80): o antigo já gravado não sai sozinho, e a tela não exclui lançamento ("Não é da loja"
-      // não tira da soma). Enquanto o Regem não aplica a correção, a frase manda conferir o antigo e pedir a exclusão ANTES.
-      return 'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não aplica correções. Não importe o extrato corrigido por cima: antes, confira em Financeiro › Banco e repasses o lançamento antigo que o banco corrigiu e peça ao suporte do Regem para excluí-lo — senão o antigo e o corrigido somam.';
+      // FIN-R3-08 (rodada 4): a correção do banco se APLICA (a linha original sai da conta, com o histórico — mig 526). Esta frase
+      // fica para a que não dá para aplicar com certeza: o lançamento corrigido foi importado antes de o Regem guardar a
+      // identificação dele (a linha de antes da 526), mais de um lançamento tem a mesma identificação, ou a correção vem incompleta.
+      // A orientação é a mesma de antes: não importar por cima e pedir a exclusão do antigo.
+      return 'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro) que o Regem não consegue aplicar sozinho: o lançamento corrigido não dá para achar com certeza. Não importe o extrato corrigido por cima: antes, confira em Financeiro › Banco e repasses o lançamento antigo que o banco corrigiu e peça ao suporte do Regem para excluí-lo — senão o antigo e o corrigido somam.';
     default:
       return 'Ele não está em OFX, o formato que o Regem lê.';
   }
