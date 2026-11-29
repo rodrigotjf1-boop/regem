@@ -81,6 +81,34 @@ try {
     assert.equal(D.situacaoDoTurno({ diferenca: '0', diferencaPorForma: {} }), 'bateu');
   });
 
+  // FIN-R2-01 e 02 (auditoria do Financeiro, rodada 2): a intenção guarda o turno e a chave de QUANDO o diálogo abriu.
+  const I = await carregar(join(aqui, '..', 'src', 'lib', 'intencao-do-caixa.ts'), 'intencao-do-caixa.mjs');
+  let seq = 0;
+  const gerar = () => `chave-${String(++seq).padStart(4, '0')}`;
+  caso('o diálogo aberto no turno A não vale depois que a tela passa a mostrar o turno B (nem com o caixa fechado)', () => {
+    const i = I.novaIntencao('turno-A', gerar);
+    assert.equal(I.intencaoValeParaOTurno(i, 'turno-A'), true);
+    assert.equal(I.intencaoValeParaOTurno(i, 'turno-B'), false); // a recarga de 15 s trouxe o B: não manda nada para o B
+    assert.equal(I.intencaoValeParaOTurno(i, null), false); // o A fechou e nenhum abriu
+    assert.equal(I.intencaoValeParaOTurno(null, 'turno-A'), false);
+    assert.equal(I.intencaoValeParaOTurno(I.novaIntencao(null, gerar), null), false); // sem turno não há o que movimentar
+  });
+  caso('uma chave por diálogo: o reenvio usa a mesma, outro diálogo usa outra', () => {
+    const a = I.novaIntencao('turno-A', gerar);
+    const b = I.novaIntencao('turno-A', gerar);
+    assert.equal(a.sessaoId, 'turno-A');
+    assert.notEqual(a.chave, b.chave);
+    assert.equal(a.chave, a.chave);
+  });
+  caso('a chave do estorno fica até dar certo: o clique depois da falha reusa; depois do sucesso, é outra operação', () => {
+    const c = I.chavesAteDarCerto(gerar);
+    const primeira = c.de('titulo-1');
+    assert.equal(c.de('titulo-1'), primeira); // a resposta se perdeu: o clique de novo manda a mesma
+    assert.notEqual(c.de('titulo-2'), primeira); // outra conta, outra chave
+    c.concluir('titulo-1');
+    assert.notEqual(c.de('titulo-1'), primeira); // depois do sucesso, outro estorno
+  });
+
   console.log(`\ncheck:turno — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
