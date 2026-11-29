@@ -14,7 +14,7 @@ import { tmpdir, hostname } from 'os';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
-import { renderEscpos } from './escpos.mjs';
+import { renderEscpos, resultadoDoRawPrint, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras } from './escpos.mjs';
 
 // Serviço do Windows não exporta envs: carrega o .env ao lado, se houver.
 const _envFile = fileURLToPath(new URL('./.env', import.meta.url));
@@ -75,7 +75,13 @@ function enviarWindows(dispositivo, buffer) {
     let err = '';
     child.stderr.on('data', (d) => (err += d.toString()));
     child.on('error', (e) => { limpar(); reject(e); });
-    child.on('close', (code) => { limpar(); code === 0 ? resolve() : reject(new Error(err.trim().slice(0, 200) || `powershell saiu ${code}`)); });
+    // IMP-R1-08: código 3 = os bytes chegaram e o Windows não confirmou o fim — saiu (não repete), com o aviso no log.
+    child.on('close', (code) => {
+      limpar();
+      const r = resultadoDoRawPrint(code, err);
+      if (r.incerta) console.error(`  ? win:${dispositivo}: ${r.detalhe}`);
+      r.saiu ? resolve(r) : reject(new Error(r.erro));
+    });
   });
 }
 
@@ -90,7 +96,7 @@ function listarImpressorasWindows() {
     if (process.platform !== 'win32') return resolve(null);
     const child = spawn(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', 'Get-Printer | Select-Object -ExpandProperty Name'],
+      ['-NoProfile', '-NonInteractive', '-Command', LISTAR_IMPRESSORAS_PS], // IMP-R1-18: nomes em base64 do UTF-8
       { windowsHide: true },
     );
     let out = '';
@@ -99,7 +105,7 @@ function listarImpressorasWindows() {
     child.on('error', () => { clearTimeout(t); resolve(null); });
     child.on('close', (code) => {
       clearTimeout(t);
-      resolve(code === 0 ? out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : null);
+      resolve(code === 0 ? nomesDasImpressoras(out) : null);
     });
   });
 }

@@ -17,7 +17,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
-import { renderEscpos } from './escpos.mjs';
+import { renderEscpos, resultadoDoRawPrint } from './escpos.mjs';
 import {
   SQL_RESERVAR, SQL_OUTRA_LOJA, SQL_RENOVAR, SQL_IMPRESSO, SQL_ERRO, SQL_ERRO_DEFINITIVO,
   SQL_DEVOLVER, SQL_STATUS, SQL_INTERROMPIDO, SQL_ESTADO, SQL_IMPRESSO_SEM_REGISTRO, SQL_LIMPAR_SEM_RESPOSTA,
@@ -101,7 +101,9 @@ function enviarWindows(dispositivo, buffer) {
     });
     child.on('close', (code) => {
       limpar();
-      code === 0 ? resolve() : reject(new Error(err.trim().slice(0, 200) || `powershell saiu com código ${code}`));
+      // IMP-R1-08: código 3 = os bytes chegaram e o Windows não confirmou o fim — saiu, mas "confira a via".
+      const r = resultadoDoRawPrint(code, err);
+      r.saiu ? resolve(r) : reject(new Error(r.erro));
     });
   });
 }
@@ -264,7 +266,12 @@ async function imprimirJob(job) {
     try {
       while (enviadas < vias) {
         if (local) {
-          await enviarWindows(job.dispositivo, buffer);
+          const w = await enviarWindows(job.dispositivo, buffer);
+          if (w?.incerta) {
+            // IMP-R1-08: a via conta como saída (não repete sozinha) e fica o aviso "confira a via".
+            incerta = true;
+            await anotarEstado(job.equipamento_id, 'sem_resposta', w.detalhe);
+          }
         } else {
           const r = await imprimirRedeComEstado({
             host: job.host, porta: job.porta || PORTA_PADRAO, buffer, conectarMs: CONECTAR_MS,
@@ -301,7 +308,7 @@ async function imprimirJob(job) {
     await marcarImpresso(job.id);
     await registrarEstado(job.equipamento_id, true);
     // Entrega incerta (IMP-R1-09): fica o aviso "confira a via" que o envio anotou; senão, o cupom certo tira o "sem resposta".
-    if (incerta) console.error(`  ? job ${job.id.slice(0, 8)} -> ${alvo}: a impressora parou de responder depois de receber — confira a via`);
+    if (incerta) console.error(`  ? job ${job.id.slice(0, 8)} -> ${alvo}: a impressora recebeu e a entrega não foi confirmada — confira a via`);
     else await limparSemResposta(job.equipamento_id);
     console.log(`  ✓ job ${job.id.slice(0, 8)} -> ${alvo}` + (vias > 1 ? ` (${vias} vias)` : ''));
     return 'ok';

@@ -45,10 +45,10 @@ import { tmpdir, hostname, networkInterfaces } from 'node:os';
 import { join, dirname } from 'node:path';
 import { X509Certificate, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { renderEscpos } from './escpos.mjs';
+import { renderEscpos, resultadoDoRawPrint, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras } from './escpos.mjs';
 import { imprimirRedeComEstado } from './impressora-estado.mjs';
 import { carregarEnvArquivo } from './decifrar-env.mjs';
-import { MARCA_REIMPRESSAO, resumoDoCupom } from './impressao-fila.mjs';
+import { comMarcaDeReimpressao, naVezDaImpressora, resumoDoCupom } from './impressao-fila.mjs';
 import { NOME_DO_SERVIDOR, acharServidor, ehIpv4, enderecoDigitado, enderecosDaRede, hostsComServidor, ipNoHosts } from './achar-servidor.mjs';
 
 const EDGE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -206,7 +206,8 @@ function enviarWindows(dispositivo, buffer) {
     let err = '';
     child.stderr.on('data', (d) => (err += d.toString()));
     child.on('error', (e) => { limpar(); reject(e); });
-    child.on('close', (code) => { limpar(); code === 0 ? resolve() : reject(new Error(err.trim().slice(0, 200) || `powershell saiu ${code}`)); });
+    // IMP-R1-08: código 3 = os bytes chegaram e o Windows não confirmou o fim — saiu, mas "confira a via".
+    child.on('close', (code) => { limpar(); const r = resultadoDoRawPrint(code, err); r.saiu ? resolve(r) : reject(new Error(r.erro)); });
   });
 }
 // As impressoras deste Windows: vão na batida (o "Ligada em" mostra o que existe neste PC).
@@ -215,12 +216,13 @@ let listadasEm = 0;
 function listarImpressorasWindows() {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') return resolve(null);
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Printer | Select-Object -ExpandProperty Name'], { windowsHide: true });
+    // IMP-R1-18: os nomes em base64 do UTF-8 — com acento, a página de código do console os entortava.
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', LISTAR_IMPRESSORAS_PS], { windowsHide: true });
     let out = '';
     const t = setTimeout(() => { child.kill(); resolve(null); }, 15000);
     child.stdout.on('data', (d) => (out += d.toString()));
     child.on('error', () => { clearTimeout(t); resolve(null); });
-    child.on('close', (code) => { clearTimeout(t); resolve(code === 0 ? out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : null); });
+    child.on('close', (code) => { clearTimeout(t); resolve(code === 0 ? nomesDasImpressoras(out) : null); });
   });
 }
 async function atualizarImpressorasWindows() {
@@ -618,11 +620,13 @@ async function imprimirJob(job, recebidoEm) {
   let enviadas = 0;
   let ultimoErro = null;
   let parada = null;
+  let incerta = null; // IMP-R1-08: o Windows recebeu a via e não confirmou o fim — saiu, mas "confira a via"
   for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada; t++) {
     try {
       while (enviadas < vias) {
         if (local) {
-          await enviarWindows(job.dispositivo, buffer);
+          const w = await enviarWindows(job.dispositivo, buffer);
+          if (w?.incerta) incerta = w.detalhe;
         } else {
           const r = await imprimirRedeComEstado({ host: job.host, porta: job.porta || 9100, buffer });
           if (r.informa !== false) anotar(job.equipamentoId, r.estado, r.detalhe);
@@ -649,7 +653,8 @@ async function imprimirJob(job, recebidoEm) {
   if (enviadas >= vias) {
     lembrarImpresso(job.id); // ANTES da confirmação
     await avisar(`/impressao/${job.id}/impresso`, {});
-    if (local) anotar(job.equipamentoId, 'pronta', null);
+    if (local) anotar(job.equipamentoId, incerta ? 'sem_resposta' : 'pronta', incerta);
+    if (incerta) console.error(`  ? ${String(job.id).slice(0, 8)} -> usb:${job.dispositivo}: ${incerta}`);
     registrar(job, 'impresso');
     if (job.equipamentoId) {
       ultimoDe.set(job.equipamentoId, {
@@ -844,14 +849,17 @@ function estadoDoPainel() {
   };
 }
 
-// Uma via só, direto na impressora (teste e reimpressão do ícone — não passam pela fila).
-async function enviarUma(alvo, equipamentoId, conteudo) {
-  if (filas.get(equipamentoId)?.rodando) throw new Error('A impressora está imprimindo agora. Tente de novo em instantes.');
+// Uma via só, direto na impressora (teste e reimpressão do ícone — não passam pela fila), NA VEZ da fila dela (IMP-R1-23):
+// recusa se ela está imprimindo, a fila não começa no meio, e o que chegou enquanto isso sai logo depois.
+function enviarUma(alvo, equipamentoId, conteudo) {
+  return naVezDaImpressora(filas, equipamentoId || '-', () => enviarUmaAgora(alvo, equipamentoId, conteudo), rodarFila);
+}
+async function enviarUmaAgora(alvo, equipamentoId, conteudo) {
   const buffer = renderEscpos(conteudo, alvo.largura || 80, alvo.linguagem, alvo.codepage);
   if (alvo.conexao === 'local') {
     if (!alvo.dispositivo) throw new Error('A impressora USB está sem o nome do Windows no cadastro.');
-    await enviarWindows(alvo.dispositivo, buffer);
-    anotar(equipamentoId, 'pronta', null);
+    const w = await enviarWindows(alvo.dispositivo, buffer);
+    anotar(equipamentoId, w?.incerta ? 'sem_resposta' : 'pronta', w?.incerta ? w.detalhe : null); // IMP-R1-08
     return;
   }
   if (!alvo.host) throw new Error('A impressora de rede está sem IP no cadastro.');
@@ -881,7 +889,8 @@ async function reimprimirUltimo(id) {
   const u = ultimoDe.get(id);
   if (!u) throw new Error('Nenhum cupom saiu nesta impressora desde que a estação ligou.');
   // Marcada como reimpressão (decisão do dono): ninguém faz o pedido duas vezes.
-  const conteudo = String(u.conteudo).startsWith(MARCA_REIMPRESSAO) ? u.conteudo : `${MARCA_REIMPRESSAO}\n${u.conteudo}`;
+  // A etiqueta sai sem a marca (IMP-R1-17): com ela na frente, a Zebra/Argox recebia um cupom de texto.
+  const conteudo = comMarcaDeReimpressao(u.conteudo);
   await enviarUma(u, id, conteudo);
   registrar({ id: `reimpresso-${Date.now()}`, impressora: u.impressora, conteudo: u.conteudo }, 'reimpresso');
   return { ok: true };
