@@ -1,0 +1,231 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// AS FERRAMENTAS DO ATENDENTE (A1 do `docs/plano-atendente-no-regem.md`): as MESMAS 14 do fluxo 2.9.2 do n8n — nome,
+// descrição e parâmetros (os `$fromAI` dos nós) —, para a IA receber exatamente o que recebia. Aqui fica só o que é
+// texto e conta: o que a IA vê (`FERRAMENTAS_DO_ATENDENTE`) e o pedido que cada uma faz às rotas `publico/bot/*`
+// (`pedidoDaFerramenta`), montado como o corpo e a consulta que o n8n mandava. Quem executa é `AtendenteFerramentasService`.
+
+type Tipo = 'string' | 'number' | 'boolean';
+type Param = [nome: string, descricao: string, tipo: Tipo];
+
+const ferramenta = (name: string, description: string, params: Param[] = []) => ({
+  name,
+  description,
+  input_schema: {
+    type: 'object' as const,
+    properties: Object.fromEntries(params.map(([nome, descricao, tipo]) => [nome, { type: tipo, description: descricao }])),
+    // No n8n todo `$fromAI` é obrigatório: a IA manda o vazio ("" ou 0) quando o cliente não disse — as descrições contam com isso.
+    required: params.map(([nome]) => nome),
+  },
+});
+
+export const FERRAMENTAS_DO_ATENDENTE = [
+  ferramenta(
+    'consultar_loja',
+    'Informações da loja AGORA: aberta, horário, quando abre, pagamentos, endereço, pedido mínimo, tempo de entrega, link do cardápio, taxas por bairro, mensagem de ausência, respostas prontas e base de conhecimento.',
+  ),
+  ferramenta('buscar_no_cardapio', 'Busca no cardápio da loja: preço, se tem o produto, se está esgotado, variações e adicionais. Sem texto, devolve as categorias com os itens.', [
+    ['busca', 'O produto ou palavra que o cliente procura (ex.: x-bacon, pizza, coca). Vazio para ver o cardápio todo.', 'string'],
+  ]),
+  ferramenta(
+    'taxa_de_entrega',
+    'Taxa de entrega SEM montar pedido. Loja por bairro: mande o bairro (devolve a taxa ou os bairros parecidos). Loja por distância ou por área no mapa: mande a rua e o numero, ou a localizacao que o cliente mandou (devolve se atendemos, a taxa, a distância ou o tempo, o pedido mínimo e o frete grátis). Deixe vazio o que o cliente não disse.',
+    [
+      ['bairro', 'O bairro que o cliente informou. Vazio se não disse', 'string'],
+      ['rua', 'A rua que o cliente informou. Vazio se não disse', 'string'],
+      ['numero', 'O número da casa ou prédio. Vazio se não disse', 'string'],
+      ['localizacao', 'Se o cliente mandou a localização: o texto [localização] latitude,longitude como chegou. Vazio se não mandou', 'string'],
+    ],
+  ),
+  ferramenta('pedidos_do_cliente', "Os pedidos recentes deste cliente (até 5), com o status em linguagem simples e a estimativa. Use para 'cadê meu pedido'."),
+  ferramenta('link_personalizado', 'Link do cardápio online já com os dados deste cliente (para ele montar o pedido). Devolve { url }.'),
+  ferramenta(
+    'chamar_atendente',
+    'Chama uma pessoa da loja (abre um chamado no painel e o robô para de responder nesta conversa). Use só nos casos das instruções. urgente = true quando o cliente está chateado ou irritado.',
+    [
+      ['tipo', 'Um destes: humano (quer falar com uma pessoa), mudanca (mudar pedido ou endereço), cancelamento (cancelar pedido), erro (item errado, faltando, atraso) ou outro', 'string'],
+      ['pedidoNumero', 'O número do pedido que o cliente citou, ou vazio', 'string'],
+      ['mensagem', 'Resumo curto do que o cliente quer, para o atendente', 'string'],
+      ['urgente', 'true SÓ se o cliente está chateado, irritado ou reclamando com raiva; nos outros casos, false', 'boolean'],
+    ],
+  ),
+  ferramenta(
+    'ver_pedido',
+    'O cliente desta conversa (conhecido? nome), os endereços salvos dele numerados (enderecosSalvos) e o pedido que está sendo montado (pedido, com o que falta). Use no começo de MONTAR O PEDIDO AQUI.',
+    [['motivo', 'Em poucas palavras, por que está consultando (ex.: começar o pedido)', 'string']],
+  ),
+  ferramenta(
+    'mexer_no_pedido',
+    'Põe, muda ou tira itens do pedido em montagem e faz as outras ações dele (repetir o último, trocar pelo trio, cupom, cashback, prêmio, observação do pedido) e as mudanças do pedido já feito. Devolve o pedido como ficou (itens com preço, o que falta escolher e o que falta para registrar). Também marca o horário do pedido agendado e muda ou cancela o agendado já registrado.',
+    [
+      [
+        'acao',
+        'A ação, como as instruções e o proximo.comoResponder dizem: adicionar, escolher, concluir, fechar, alterar, remover, observacao_do_pedido, repetir, trocar_pelo_trio, usar_cashback, guardar_cashback, usar_premio, guardar_premio, usar_cupom, tirar_cupom, agendar (o dia e a hora em observacao) ou limpar; no pedido já feito: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca, pedido_horario (o novo dia e hora do agendado em observacao) ou cancelar_agendado',
+        'string',
+      ],
+      ['produto', 'adicionar: o nome do produto como o cliente disse ou como veio da busca (ex.: x-bacon, trio x-bacon). Vazio nas outras ações', 'string'],
+      ['versao', 'A versão ou tamanho, se o produto tiver (ex.: 500 ml). Vazio se não tiver ou se não muda', 'string'],
+      ['adicionais', 'Os adicionais e escolhas pelo nome, separados por vírgula (ex.: bacon, cheddar, coca). Em alterar: os que entram (na etapa de uma escolha só, troca). Vazio se nenhum', 'string'],
+      ['tirarAdicionais', 'alterar: os adicionais que saem, separados por vírgula. Vazio se nenhum', 'string'],
+      ['quantidade', 'Quantas unidades (1 se o cliente não disse). Em alterar: a nova quantidade, ou 0 para não mudar', 'number'],
+      [
+        'observacao',
+        'Observação do item (ex.: sem cebola, bem passado). Em usar_cupom: o código do cupom. Em observacao_do_pedido: o texto. Em troco_da_mudanca: o valor ou não preciso. Em agendar e pedido_horario: o dia e a hora (ex.: hoje 19:30). Em cancelar_agendado: "Sim, cancelar" só depois que o cliente tocar nele. Vazio se nenhuma',
+        'string',
+      ],
+      ['linha', 'alterar ou remover: o número do item no pedido (campo linha). 0 em adicionar', 'number'],
+    ],
+  ),
+  ferramenta(
+    'definir_entrega',
+    'Entrega ou retirada do pedido. Entrega: o número de um endereço salvo, ou rua, número e bairro; e o complemento/ponto de referência. Diz se a região é atendida (fora_da_area) e a taxa.',
+    [
+      ['tipo', 'entrega ou retirada', 'string'],
+      ['endereco', 'O número do endereço salvo escolhido (de enderecosSalvos), ou 0 se for um endereço novo ou retirada', 'number'],
+      ['rua', 'Endereço novo: a rua. Vazio se for endereço salvo ou se não muda', 'string'],
+      ['numero', 'Endereço novo: o número da casa ou prédio. Vazio se não muda', 'string'],
+      ['bairro', 'Endereço novo: o bairro. Vazio se não muda', 'string'],
+      ['referencia', 'O complemento e o ponto de referência (ex.: apto 101, portão azul, perto da padaria); sem referência se o cliente não tiver; vazio se ainda não perguntou', 'string'],
+      ['localizacao', 'Se o cliente mandou a localização: o texto [localização] latitude,longitude como chegou. Vazio se não mandou', 'string'],
+    ],
+  ),
+  ferramenta('definir_nome', 'O nome do cliente para o pedido (cliente novo ou que quer outro nome no pedido).', [['nome', 'O nome que o cliente disse', 'string']]),
+  ferramenta('definir_pagamento', 'A forma de pagamento do pedido (uma das formasDePagamento) e o troco quando for em dinheiro.', [
+    ['forma', 'A forma que o cliente escolheu (ex.: dinheiro, cartão, pix na entrega)', 'string'],
+    ['troco', 'Dinheiro: troco para quanto, só o número (ex.: 100). Vazio se não precisa ou não é dinheiro', 'string'],
+    ['semTroco', 'true se o cliente disse que não precisa de troco ou vai pagar no cartão; senão false', 'boolean'],
+  ]),
+  ferramenta('registrar_pedido', 'Registra o pedido que o cliente CONFIRMOU no resumo. O sistema manda sozinho o resumo completo por escrito ao cliente. Só use depois que o cliente confirmou.', [
+    ['versao', 'A versao do pedido que você mostrou no resumo (campo versao do pedido)', 'number'],
+  ]),
+  ferramenta('cancelar_pedido', 'O cliente desistiu do pedido que estava montando: cancela o pedido em montagem (nada foi para a loja).', [
+    ['motivo', 'Em poucas palavras, por que o cliente desistiu', 'string'],
+  ]),
+  ferramenta(
+    'promocoes_da_loja',
+    'Os cupons que ESTE cliente pode usar agora (o código, o desconto e o pedido mínimo) e os planos da fidelidade. Só quando o cliente PERGUNTAR por promoção, cupom ou desconto.',
+    [['motivo', 'Em poucas palavras, o que o cliente perguntou (ex.: tem cupom?)', 'string']],
+  ),
+];
+
+export const NOMES_DAS_FERRAMENTAS = new Set(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name));
+
+/** O que uma ferramenta devolveu ao laço: os dados (o corpo da rota) ou o erro, como o n8n entregava ao agente. */
+export interface FeitoDaFerramenta {
+  ok: boolean;
+  dados: unknown;
+}
+
+/** O tamanho máximo do que uma ferramenta devolve ao modelo (o cardápio inteiro cabe com folga). */
+const MAX_LETRAS_DO_RESULTADO = 60_000;
+
+/** O resultado da ferramenta no tamanho que vai ao modelo. */
+export function resultadoParaOModelo(dados: unknown): string {
+  let texto: string;
+  try {
+    texto = JSON.stringify(dados ?? {});
+  } catch {
+    texto = '{"erro":"resultado ilegível"}';
+  }
+  return texto.length > MAX_LETRAS_DO_RESULTADO ? `${texto.slice(0, MAX_LETRAS_DO_RESULTADO)}…[cortado]` : texto;
+}
+
+/** O texto que o n8n mandava: o valor como veio, "" quando a IA não mandou (nunca "undefined"). */
+const texto = (v: unknown): string => (v == null ? '' : typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
+/** O número: o que a IA mandou (string numérica também), 0 quando não mandou — o mesmo "0 = não muda" das descrições. */
+const numero = (v: unknown): number => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() && Number.isFinite(Number(v.trim().replace(',', '.')))) return Number(v.trim().replace(',', '.'));
+  return 0;
+};
+const booleano = (v: unknown): boolean => v === true || (typeof v === 'string' && v.trim().toLowerCase() === 'true');
+
+/** Os dados da conversa que entram nas chamadas (os mesmos que o n8n tirava da mensagem recebida). */
+export interface ConversaDaFerramenta {
+  instancia: string;
+  phoneNumberId: string;
+  de: string;
+  nome: string;
+  cardapioToken: string;
+  /** A ficha da conversa (`x-regem-conversa`): a loja e o telefone saem dela, nunca do que a IA escreveu (V79). */
+  ficha: string;
+}
+
+export type PedidoDaFerramenta =
+  | { rota: 'loja'; query: Record<string, string> }
+  | { rota: 'cardapio'; query: Record<string, string> }
+  | { rota: 'taxa'; query: Record<string, string> }
+  | { rota: 'pedidos'; query: Record<string, string> }
+  | { rota: 'link'; corpo: Record<string, unknown> }
+  | { rota: 'atendimento'; corpo: Record<string, unknown> }
+  | { rota: 'ver_pedido' | 'promocoes'; query: Record<string, string> }
+  | { rota: 'itens' | 'entrega' | 'nome' | 'pagamento' | 'registrar' | 'cancelar'; query: Record<string, string>; corpo: Record<string, unknown> };
+
+/**
+ * O pedido que cada ferramenta faz, montado como o nó do n8n montava (os mesmos campos, os mesmos vazios). `null` = nome
+ * que não é ferramenta do atendente (a IA inventou): volta ao modelo como erro, nada roda.
+ */
+export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaDaFerramenta): PedidoDaFerramenta | null {
+  const i: Record<string, unknown> = entrada && typeof entrada === 'object' && !Array.isArray(entrada) ? (entrada as Record<string, unknown>) : {};
+  const loja = { instancia: c.instancia, phoneNumberId: c.phoneNumberId };
+  switch (nome) {
+    case 'consultar_loja':
+      return { rota: 'loja', query: loja };
+    case 'buscar_no_cardapio':
+      return { rota: 'cardapio', query: { ...loja, busca: texto(i.busca) } };
+    case 'taxa_de_entrega':
+      return { rota: 'taxa', query: { ...loja, bairro: texto(i.bairro), rua: texto(i.rua), numero: texto(i.numero), localizacao: texto(i.localizacao) } };
+    case 'pedidos_do_cliente':
+      return { rota: 'pedidos', query: { ...loja, telefone: c.de } };
+    case 'link_personalizado':
+      return { rota: 'link', corpo: { telefone: c.de, nome: c.nome || '' } };
+    case 'chamar_atendente':
+      return {
+        rota: 'atendimento',
+        corpo: { tipo: texto(i.tipo), pedidoNumero: texto(i.pedidoNumero), mensagem: texto(i.mensagem), urgente: booleano(i.urgente), telefone: c.de, cliente: c.nome || '' },
+      };
+    case 'ver_pedido':
+      return { rota: 'ver_pedido', query: { ...loja, motivo: texto(i.motivo) } };
+    case 'promocoes_da_loja':
+      return { rota: 'promocoes', query: { ...loja, motivo: texto(i.motivo) } };
+    case 'mexer_no_pedido':
+      return {
+        rota: 'itens',
+        query: loja,
+        corpo: {
+          acao: texto(i.acao),
+          produto: texto(i.produto),
+          versao: texto(i.versao),
+          adicionais: texto(i.adicionais),
+          tirarAdicionais: texto(i.tirarAdicionais),
+          quantidade: numero(i.quantidade),
+          observacao: texto(i.observacao),
+          linha: numero(i.linha),
+        },
+      };
+    case 'definir_entrega':
+      return {
+        rota: 'entrega',
+        query: loja,
+        corpo: {
+          tipo: texto(i.tipo),
+          endereco: numero(i.endereco),
+          rua: texto(i.rua),
+          numero: texto(i.numero),
+          bairro: texto(i.bairro),
+          referencia: texto(i.referencia),
+          localizacao: texto(i.localizacao),
+        },
+      };
+    case 'definir_nome':
+      return { rota: 'nome', query: loja, corpo: { nome: texto(i.nome) } };
+    case 'definir_pagamento':
+      return { rota: 'pagamento', query: loja, corpo: { forma: texto(i.forma), troco: texto(i.troco), semTroco: booleano(i.semTroco) } };
+    case 'registrar_pedido':
+      return { rota: 'registrar', query: loja, corpo: { versao: numero(i.versao) } };
+    case 'cancelar_pedido':
+      return { rota: 'cancelar', query: loja, corpo: { motivo: texto(i.motivo) } };
+    default:
+      return null;
+  }
+}

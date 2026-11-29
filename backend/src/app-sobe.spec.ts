@@ -29,6 +29,20 @@ describe('o aplicativo monta (todas as dependências resolvem)', () => {
     await app.close();
   });
 
+  // O atendente dentro do Regem (mig 519): as ferramentas são os controladores das rotas do robô, achados pelo `ModuleRef`
+  // quando a aplicação sobe. Se um deles sumir ou mudar de nome, o motor fica desligado calado (a mensagem segue ao n8n).
+  it('o atendente do Regem acha as rotas do robô pelo ModuleRef', async () => {
+    const app = await montar();
+    try {
+      const { AtendenteFerramentasService } = await import('./modules/atendente/atendente-ferramentas.service');
+      const ferramentas = app.get(AtendenteFerramentasService);
+      ferramentas.onApplicationBootstrap();
+      expect(ferramentas.estaPronto).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
   // ERR-625: um ciclo de dependências marcadas @Optional (ferramentas → documentos → notas → ferramentas) não derruba nada —
   // o Nest fecha o ciclo injetando `undefined` num dos pontos, calado. O serviço das notas ficou sem as ferramentas, nunca
   // registrou o `documento_em_andamento`, e o Mister respondeu "o cupom pela conversa ainda não está disponível neste servidor"

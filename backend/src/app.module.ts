@@ -105,6 +105,7 @@ import { AvisosNaTelaModule } from './modules/mister/avisos-na-tela.module';
 import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module';
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
+import { AtendenteModule } from './modules/atendente/atendente.module';
 import { AuthModule } from './auth/auth.module';
 
 // Split de build (Fase 1.4): no EDGE_MODE, os módulos CLOUD_ONLY não são
@@ -149,6 +150,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       VigiaModule,
       // O agente de IA do Mister (mig 418): responde às perguntas que chegam pelo número da distribuição. Só na nuvem.
       MisterAgenteModule,
+      // O atendente virtual dentro do Regem (mig 519, `docs/plano-atendente-no-regem.md`): sai do n8n, liga por empresa em
+      // `ATENDENTE_NO_REGEM` (vazia = tudo no n8n, como antes). Só na nuvem.
+      AtendenteModule,
     ];
 
 @Module({

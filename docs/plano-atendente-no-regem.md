@@ -1,0 +1,64 @@
+# Plano — o atendente virtual dentro do Regem (sai do n8n)
+
+Pedido do dono (29/11/2026): "vamos fazer a troca e embutir no Regem". Base: a análise de 29/11 (latência medida, gargalos
+e a comparação com as alternativas ao n8n). A VPS para São Paulo é uma troca à parte, que o dono faz na segunda ou na
+terça à noite (o motor novo ganha com ela sem mudar nada).
+
+## Por que sair do n8n
+
+Medido na produção (whatsapp_mensagem, desde o Claude em 28/11): texto p50 18,5 s e p90 58,8 s; áudio p50 29,4 s.
+
+| Onde o tempo e a qualidade se perdem hoje | O que o motor no Regem muda |
+|---|---|
+| Cada ferramenta é uma chamada HTTP do n8n (Campinas) à API (Boston), que remonta o cardápio no banco (São Paulo) | A ferramenta é uma chamada de função no mesmo processo, ao MESMO código das rotas `publico/bot/*` |
+| 2–3 chamadas ao Claude por mensagem, ~16 mil tokens cada, sem cache | Cache marcado no fim das instruções (as variáveis — hora, cliente — ficam depois da marca) |
+| A memória do n8n guarda só o texto; o modelo imita respostas "sem ferramenta" (ERR-663) | Cada vez antiga volta com as consultas e as ações feitas naquela hora (como o Mister, ERR-561) |
+| Fluxo em JSON nos Documentos, importado à mão; regra em JavaScript dentro do n8n, fora do CI | Código no repositório, com testes, PR e CI; liga e desliga por loja sem importar nada |
+| Erros só da cola (cabeçalho com `\n`, nó de ferramenta quebrado, pop do Redis, formato da voz) | Somem com a cola |
+
+## O que fica igual (de propósito)
+
+- As instruções (`robo-instrucoes.ts`, fluxo 2, versão do fluxo 2.9), as ferramentas e os textos — o motor pede as
+  instruções e chama as rotas exatamente como o fluxo 2.9.2 do n8n chama.
+- Tudo o que acontece ANTES do robô (junção das mensagens, porteiros da pausa e do comprovante, anotação da confirmação,
+  resposta em andamento, "digitando") e a porta de saída (`RoboRespostaService.responder`, uma chamada por resposta).
+- A trava do 2.9.2: resposta sem ferramenta com pedido aberto, ou com opções sem consulta, tenta de novo UMA vez com o
+  aviso; vazia duas vezes vai ao caminho de falha (chama a equipe e avisa o cliente).
+- A voz (`publico/bot/voz` pelo DMS Graph) e o "Prepara a resposta" (opções, reação, fala frase a frase, estilo da voz).
+
+## Decisões (seguidas as recomendadas — regra do dono de 06/11)
+
+| Nº | Decisão | Recomendada e seguida | Por quê |
+|---|---|---|---|
+| AT-1 | Liga como? | Variável `ATENDENTE_NO_REGEM` no `regem-api`: vazia = n8n (hoje); `1` = todas; lista de empresas (uuid) = só elas | Nasce desligado; o dono liga a loja de teste e volta atrás sem deploy |
+| AT-2 | Quais canais primeiro? | Só o WhatsApp de telefone (API oficial e Evolution). Direct, Messenger, chat do iFood e da 99, comentários e o "Testar atendente" seguem no n8n até a A6 | São as conversas que montam pedido; os outros canais têm instruções próprias |
+| AT-3 | De quem é a chave da IA? | A do `IaEmpresaService`, como o Mister: a da empresa, se cadastrada; senão a da distribuição. Soma em "IA e uso" com o recurso `atendente` | Decisão do dono de 12/11 (cada lojista paga os seus créditos) e o custo por loja fica visível |
+| AT-4 | Modelo e esforço | `claude-haiku-5-5` com raciocínio adaptativo e esforço `low` (o mesmo do 2.9.2); `ATENDENTE_ESFORCO=medium` muda sem deploy | Mantém o comportamento de hoje; a doc da Anthropic diz que `low` em prompt longo tende a pular consulta — a troca para `medium` se decide medindo |
+| AT-5 | Memória | Tabela nova `atendente_turno` (mig 519, só nuvem): as últimas 10 vezes da conversa nas últimas 6 h, com as consultas feitas; o texto sai em 30 dias | A memória sobrevive ao deploy (o Redis do n8n é de outro servidor) e leva as consultas (ERR-663) |
+| AT-6 | Áudio | Transcrição pelo DMS Graph (`ouvir_audio`, com o tom), o mesmo do Mister | Já ligado na empresa; tira a chave do Gemini do n8n |
+| AT-7 | Reserva | Sem o Gemini de reserva: falha da IA = o caminho de falha de hoje (chama a equipe e avisa o cliente) | O Gemini de reserva quase não rodou desde o 2.8; uma IA só, um cache só |
+| AT-8 | Quantas respostas ao mesmo tempo | Até 30 por processo (`ATENDENTE_SIMULTANEOS`), as outras esperam a vez sem segurar conexão do banco | O pool do banco tem 10 conexões; a espera é quase toda pela IA |
+
+## Fases
+
+| Fase | O que entra | Migration | Liga |
+|---|---|---|---|
+| **A1** | O motor no Regem, desligado: ferramentas pelas rotas, laço com cache, trava do 2.9.2, memória, áudio, voz, resposta, caminho de falha, trilha (tempos e tokens, sem texto) no log e no turno | **519** `atendente_turno` (só nuvem) + `.exe` (o sync conhece a tabela) | Ninguém (variável vazia) |
+| A2 | Ligar na loja de teste, medir p50/p90 contra o n8n, o teste dos modelos (92 perguntas) e o pedido de ponta a ponta; ajustar | — | O dono põe a empresa em `ATENDENTE_NO_REGEM` |
+| A3 | Fila durável por conversa (como a do Mister, mig 418) e a mensagem que chega no meio entra na próxima volta do laço, sem jogar a rodada fora; desligamento gracioso | 1 | — |
+| A4 | O cardápio montado uma vez por resposta (as ferramentas da mesma resposta reaproveitam) | — | — |
+| A5 | Instruções por momento da conversa (núcleo fixo em cache + o trecho do momento) e o resumo da conversa quando a janela anda | — | — |
+| A6 | Os outros canais e o "Testar atendente"; desligar o fluxo do n8n | — | — |
+
+## Como medir (A2)
+
+- Por resposta (log `Atendente` e `atendente_turno.trilha`): tempo total, instruções, contexto, áudio, cada chamada da IA,
+  cada ferramenta (nome e ms), tokens de entrada, escrita e leitura de cache, tokens de saída e se a trava agiu.
+- Na tabela `whatsapp_mensagem`, a mesma conta da análise (entrada → primeira saída), separando as empresas ligadas.
+- Meta da A2: texto p50 ≤ 10 s e p90 ≤ 20 s com as mesmas respostas do teste dos modelos.
+
+## Pendências do dono
+
+1. Aplicar a migration 519 na nuvem (pela conexão de escrita, com o clique) — antes do merge da A1.
+2. Ligar a loja de teste: `ATENDENTE_NO_REGEM=<uuid da empresa>` no `regem-api` (EasyPanel) e reiniciar.
+3. O `.exe` acumula em `RELEASES.md` (o `sync-daemon.mjs` passa a conhecer a tabela nova).
