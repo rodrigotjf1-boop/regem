@@ -107,4 +107,47 @@ export default async function roteiroTv({ nav, base, ok, foto }) {
     ok(a.erros.length === 0, `${w}×${h} 60: sem erro (${a.erros.join(' | ')})`);
     await a.ctx.close();
   }
+
+  // ── Auditoria do KDS, rodada 2 (29/11/2026) ──
+  // KDS-R1-14: a 1ª leitura falha (rede): a TV pareada NÃO pede código — diz que está reconectando, guarda a credencial e,
+  // quando a rede volta, mostra o quadro sozinha. KDS-R1-34: a hora do cabeçalho no fuso da LOJA com o aparelho em UTC.
+  {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 720 }, locale: 'pt-BR', timezoneId: 'UTC' });
+    await ctx.addInitScript(() => localStorage.setItem('regem_tela_senhas', JSON.stringify({ id: 't1', segredo: 's', nome: 'TV do balcão' })));
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
+    await page.route('**/socket.io/**', (r) => r.abort());
+    let rede = false;
+    await page.route('**/api/v1/**', (route) => {
+      if (!new URL(route.request().url()).pathname.endsWith('/publico/senhas')) return responder(route, {});
+      if (!rede) return route.abort('internetdisconnected');
+      return responder(route, {
+        agora: new Date().toISOString(),
+        fuso: 'America/Manaus',
+        tela: { id: 't1', nome: 'TV do balcão' },
+        loja: { nome: 'Burger da Esquina', logoRef: null, logoEmoji: null },
+        ajustes: { tamanhos: { pronto: 100, preparando: 100, titulos: 100 }, prontoMin: 0, som: false },
+        preparando: [{ id: 'r0', senha: 120, prefixo: 'B' }],
+        pronto: senhas(3),
+      });
+    });
+    await page.goto(base + '/senhas');
+    await page.waitForSelector('text=tentando de novo', { timeout: 20000 });
+    ok((await page.locator('#codigo-tv').count()) === 0, 'R1-14: sem rede na 1ª leitura, a TV pareada NÃO pede código');
+    ok(
+      (await page.evaluate(() => localStorage.getItem('regem_tela_senhas'))) !== null,
+      'R1-14: a credencial continua guardada',
+    );
+    await page.screenshot({ path: foto('reconectando.png') });
+    rede = true;
+    await page.waitForSelector('.tv-quadro [data-senha]', { timeout: 20000 }); // tenta de novo sozinha (a cada 5 s)
+    ok(true, 'R1-14: a rede voltou e o quadro apareceu sem parear de novo');
+    const hora = (await page.locator('.tv-hora').textContent())?.trim();
+    const esperada = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Manaus' });
+    const umMinutoDepois = new Date(Date.now() - 60_000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Manaus' });
+    ok(hora === esperada || hora === umMinutoDepois, `R1-34: aparelho em UTC, hora no fuso da loja (${hora} × ${esperada})`);
+    ok(erros.length === 0, `reconexão: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
 }
