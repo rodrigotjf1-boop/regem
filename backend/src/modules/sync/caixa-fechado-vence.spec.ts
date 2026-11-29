@@ -1,0 +1,128 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { SyncService } from './sync.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// O CAIXA FECHADO NÃO REABRE PELO SYNC (FIN-R2-28, auditoria do Financeiro, 29/11/2026). A loja fecha o caixa sem internet; a
+// cópia aberta do outro lado recebe um carimbo 10 s depois. Pela data, o fechamento que subia era recusado (a nuvem ficava com o
+// caixa aberto) e a cópia aberta da nuvem que descia reabria o caixa da loja, apagando a data do fechamento. Regra: o fechado
+// não reabre por uma cópia aberta do outro lado, e o fechado que chega vence mesmo mais velho. Entre dois fechados, a data.
+// Postgres real no push (nuvem); o SQL do daemon no pull (loja).
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('caixa-fechado-vence.spec: sem TEST_PG_URL — PULADO');
+
+jest.setTimeout(60_000);
+
+const RAIZ = join(__dirname, '..', '..', '..');
+const FONTE_DAEMON = readFileSync(join(RAIZ, 'edge', 'sync-daemon.mjs'), 'utf8').replace(/\r\n/g, '\n');
+
+// Cada caso: situação deste lado → a outra ponta manda (com a data: 'nova' ou 'velha') → o que fica.
+const CASOS: [string, string, 'nova' | 'velha', string][] = [
+  ['fechada', 'aberta', 'nova', 'fechada'], // o fechado não reabre pela cópia aberta "mais nova"
+  ['aberta', 'fechada', 'velha', 'fechada'], // o fechamento vence a cópia aberta carimbada depois
+  ['aberta', 'aberta', 'nova', 'aberta'], // aberto × aberto: a data, como sempre
+  ['fechada', 'fechada', 'nova', 'fechada'], // fechado × fechado: a data (o valor de quem é mais novo)
+];
+
+descrever('caixa fechado — a nuvem recebendo da loja (push)', () => {
+  let pool: Pool;
+  let svc: SyncService;
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const T = randomUUID();
+  const SERVIDOR = randomUUID();
+  const ctx = () => ({ tenantId: T, unidadeId: null, equipamentoId: SERVIDOR, token: 'tok-servidor' });
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG });
+    svc = new SyncService(drizzle(pool, { schema }) as any);
+    await q(`insert into empresa (id, nome) values ($1, 'teste caixa fechado sync')`, [T]);
+    await q(`insert into equipamento (id, tenant_id, tipo, nome, token) values ($1,$2,'servidor_local','Servidor',$3)`, [SERVIDOR, T, 'tok-servidor-' + SERVIDOR]);
+  });
+  afterAll(async () => {
+    if (!pool) return;
+    await q('delete from sync_push_lock where equipamento_id = $1', [SERVIDOR]).catch(() => undefined);
+    await q('delete from caixa_sessao where tenant_id = $1', [T]).catch(() => undefined);
+    await q('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
+    await q('delete from empresa where id = $1', [T]).catch(() => undefined);
+    await pool.end();
+  });
+
+  it.each(CASOS)('nuvem "%s", a loja manda "%s" (%s) → fica "%s"', async (aqui, daLoja, data, fica) => {
+    const id = randomUUID();
+    await q(
+      `insert into caixa_sessao (id, tenant_id, status, valor_abertura, fechada_em, valor_informado)
+       values ($1, $2, $3, 100, case when $3 = 'fechada' then now() - interval '1 hour' end, case when $3 = 'fechada' then 150 end)`,
+      [id, T, aqui],
+    );
+    await q(`begin; select set_config('regem.sync','on',true);
+             update caixa_sessao set updated_at = now() - interval '30 minutes' where id = '${id}'; commit;`);
+    const linha = JSON.parse(JSON.stringify((await q('select * from caixa_sessao where id = $1', [id]))[0]));
+    const quando = data === 'nova' ? new Date() : new Date(Date.now() - 3_600_000);
+    const daLojaLinha =
+      daLoja === 'fechada'
+        ? { ...linha, status: 'fechada', fechada_em: new Date(Date.now() - 3_700_000).toISOString(), valor_informado: '137.00', updated_at: quando.toISOString() }
+        : { ...linha, status: 'aberta', fechada_em: null, valor_informado: null, updated_at: quando.toISOString() };
+    await svc.push(ctx() as any, [{ tabela: 'caixa_sessao', linhas: [daLojaLinha] } as any]);
+    const [r] = await q('select status, fechada_em from caixa_sessao where id = $1', [id]);
+    expect(r.status).toBe(fica);
+    // o fechado sempre fica com a data do fechamento
+    if (fica === 'fechada') expect(r.fechada_em).not.toBeNull();
+  });
+});
+
+// O lado do SERVIDOR DA LOJA (pull e restore do sync-daemon): a regra mora em `condicaoSobrescrever` e em `ESTADOS_TERMINAIS`,
+// avaliados a partir do TEXTO do arquivo — é exatamente o SQL que o daemon monta.
+function condicaoDoDaemon(): (tabela: string, cols: Set<string>) => string {
+  const i = FONTE_DAEMON.indexOf('function condicaoSobrescrever(');
+  if (i < 0) throw new Error('não achei condicaoSobrescrever no sync-daemon.mjs');
+  const funcao = FONTE_DAEMON.slice(i, FONTE_DAEMON.indexOf('\n}\n', i) + 3);
+  const q = FONTE_DAEMON.match(/^const q = .*$/m)?.[0];
+  const terminais = FONTE_DAEMON.match(/^const ESTADOS_TERMINAIS = .*$/m)?.[0];
+  if (!q || !terminais) throw new Error('sync-daemon.mjs mudou: q / ESTADOS_TERMINAIS não encontrados');
+  return new Function(`${q}\n${terminais}\n${funcao}\nreturn condicaoSobrescrever;`)();
+}
+
+descrever('caixa fechado — o servidor da loja recebendo da nuvem (pull)', () => {
+  let pool: Pool;
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  let condicao: string;
+  const esquema = `teste_caixa_${Date.now()}`;
+  const aplicar = (id: string, status: string, updatedAt: Date) =>
+    q(
+      `insert into caixa_sessao (id, status, fechada_em, updated_at) values ($1, $2, case when $2 = 'fechada' then $3::timestamptz end, $3)
+       on conflict (id) do update set status = excluded.status, fechada_em = excluded.fechada_em, updated_at = excluded.updated_at${condicao}`,
+      [id, status, updatedAt],
+    );
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG, options: `-c search_path=${esquema}` });
+    await q(`create schema ${esquema}`);
+    await q(`create table caixa_sessao (id uuid primary key, status text not null, fechada_em timestamptz, updated_at timestamptz)`);
+    condicao = condicaoDoDaemon()('caixa_sessao', new Set(['id', 'status', 'fechada_em', 'updated_at']));
+  });
+  afterAll(async () => {
+    if (!pool) return;
+    await q(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+    await pool.end();
+  });
+
+  it.each(CASOS)('loja "%s", a nuvem manda "%s" (%s) → fica "%s"', async (aqui, daNuvem, data, fica) => {
+    const id = randomUUID();
+    await aplicar(id, aqui, new Date(Date.now() - 1_800_000)); // a daqui: meia hora atrás
+    await aplicar(id, daNuvem, data === 'nova' ? new Date() : new Date(Date.now() - 3_600_000));
+    const [r] = await q('select status, fechada_em from caixa_sessao where id = $1', [id]);
+    expect(r.status).toBe(fica);
+    if (fica === 'fechada') expect(r.fechada_em).not.toBeNull();
+  });
+
+  it('a regra do caixa só vale para o caixa (a ordem e a comanda seguem com as delas)', () => {
+    const daComanda = condicaoDoDaemon()('comanda', new Set(['id', 'status', 'updated_at']));
+    expect(daComanda).not.toContain(`excluded.status = 'fechada' and "comanda".status <> 'fechada'`);
+  });
+});
