@@ -502,8 +502,9 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // Só os comandos DESTE servidor (mig 269) + os antigos sem destino.
   // `impressorasEsperando`: as impressoras que ainda não desceram para o servidor — os comandos "imprimir" delas ficam de fora
   // para não ocupar a vez dos outros (IMP-R1-06).
-  async comandosPendentes(tenantId: string, equipamentoId?: string | null, impressorasEsperando?: unknown) {
-    return comandosDoServidor(this.db, tenantId, equipamentoId, impressorasEsperando);
+  // `depois` (IMP-R2-13): a página seguinte, quando a anterior inteira ficou esperando no servidor.
+  async comandosPendentes(tenantId: string, equipamentoId?: string | null, impressorasEsperando?: unknown, depois?: unknown) {
+    return comandosDoServidor(this.db, tenantId, equipamentoId, impressorasEsperando, depois);
   }
   async ackComando(tenantId: string, id: string, ok: boolean, resultado?: string) {
     await this.db.execute(sql`
