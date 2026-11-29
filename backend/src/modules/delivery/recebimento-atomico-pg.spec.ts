@@ -180,4 +180,16 @@ descrever('o recebimento do pedido entra inteiro ou não entra (Postgres)', () =
       ],
     });
   });
+
+  // FIN-R2-03 (auditoria do Financeiro, 29/11/2026): a encomenda com sinal de 100% no Pix, conferida na entrega com "R$ 0,00 em
+  // dinheiro", punha a venda inteira na gaveta como dinheiro. Tudo pré-pago = venda online, fora da gaveta — na parcela antiga
+  // (a forma do "resto", pré-paga) e na nova (o Pix do sinal).
+  it.each([
+    ['a parcela gravada antes (forma do resto, pré-paga)', [{ rotulo: 'dinheiro', valor: 40, prepago: true, troco: null }]],
+    ['a parcela de agora (o Pix do sinal)', [{ rotulo: 'pix', valor: 40, prepago: true, troco: null, sinal: true }]],
+  ])('FIN-R2-03: tudo já pago antes (%s) — a conferência com R$ 0 não põe nada na gaveta', async (_n, pagamentos) => {
+    const x = await montar({ total: 40, pagamentos });
+    await servico().finalizar(x.t, null, x.pedido, { forma: 'dinheiro', valorRecebido: 0 });
+    expect(await estado(x)).toMatchObject({ pago: true, lancamentos: [{ s: null, forma: 'online', v: 40 }] });
+  });
 });

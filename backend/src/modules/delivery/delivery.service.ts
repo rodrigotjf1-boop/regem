@@ -3085,6 +3085,13 @@ export class DeliveryService {
       eq(lancamentoCaixa.categoria, 'venda'),
     );
     const vendas = await tx.select().from(lancamentoCaixa).where(and(daVenda, isNull(lancamentoCaixa.estornoDe)));
+    // TUDO JÁ PAGO ANTES (FIN-R2-03, auditoria do Financeiro, 29/11/2026): nada a receber na porta e o pré-pago cobre o pedido —
+    // a venda é online e fica FORA da gaveta. Antes ia para o turno na forma da conferência: a encomenda com sinal de 100% no
+    // Pix, conferida com "R$ 0,00 em dinheiro", punha R$ 100 de dinheiro na gaveta que nunca entrou nela.
+    if (vendas.length === 1 && devidoCent <= 0 && prePagoCent > 0) {
+      await tx.update(lancamentoCaixa).set({ forma: 'online', sessaoId: null }).where(eq(lancamentoCaixa.id, vendas[0].id));
+      return;
+    }
     if (vendas.length !== 1 || devidoCent <= 0) {
       await tx.update(lancamentoCaixa).set({ sessaoId, forma: forma || 'dinheiro' }).where(daVenda);
       return;
