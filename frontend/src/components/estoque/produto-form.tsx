@@ -1,10 +1,12 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { uuid } from '@/lib/uuid';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { toast } from '@/lib/toast';
+import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -174,16 +176,27 @@ export function ProdutoForm({
       toast.error(e instanceof Error ? e.message : 'Erro ao criar categoria');
     }
   }
+  // EST-R2-21 (auditoria do Estoque, 29/11/2026): o duplo clique em "Criar" (ou o Enter repetido) mandava dois POST com o
+  // mesmo nome — dois fornecedores, e a ficha ligava os dois. Agora a criação em andamento trava na hora (ref, não estado:
+  // o 2º clique chega antes de a tela redesenhar) e o rascunho leva a chave da intenção — o reenvio devolve o mesmo.
+  const criandoForn = useRef(false);
+  const intencaoForn = useRef<{ nome: string; chave: string } | null>(null);
   async function criarFornecedor() {
-    if (!novoForn.trim()) return;
+    const nomeForn = novoForn.trim();
+    if (!nomeForn || criandoForn.current) return;
+    criandoForn.current = true;
+    if (intencaoForn.current?.nome !== nomeForn) intencaoForn.current = { nome: nomeForn, chave: uuid() };
     try {
-      const f: any = await api.post('/fornecedores', { nome: novoForn.trim() });
-      setForns((l) => [...l, { id: f.id, nome: f.nome }]);
-      setFornecedorIds((l) => [...l, f.id]);
+      const f: any = await api.post('/fornecedores', { nome: nomeForn, chave: intencaoForn.current.chave });
+      setForns((l) => (l.some((x: any) => x.id === f.id) ? l : [...l, { id: f.id, nome: f.nome }]));
+      setFornecedorIds((l) => (l.includes(f.id) ? l : [...l, f.id]));
       setNovoForn('');
+      intencaoForn.current = null;
       onReload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao criar fornecedor');
+    } finally {
+      criandoForn.current = false;
     }
   }
 
@@ -243,7 +256,10 @@ export function ProdutoForm({
             quantidade: Number(qtdEtiq) || 1,
             fabricacao: hojeNaLoja(),
           });
-          toast.success(`${r?.criadas ?? 1} etiqueta(s) enviada(s) à impressão.`);
+          // O que o servidor disse (EST-R2-18): sem impressora ativa a etiqueta fica só no sistema.
+          const aviso = avisoDaGeracao(r);
+          if (aviso.tipo === 'sucesso') toast.success(aviso.texto);
+          else toast.info(aviso.texto, 8000);
         } catch (err) {
           toast.error(err instanceof Error ? err.message : 'Produto salvo, mas falhou ao imprimir etiquetas.');
         }
