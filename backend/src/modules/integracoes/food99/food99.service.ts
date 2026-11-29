@@ -8,7 +8,7 @@ import {
   lerPedidoDoCliente,
   registrarPedidoDoCliente,
 } from './food99-pedido-cliente';
-import { lerCancelamentoParcial, registrarCancelamentoParcial } from './food99-parcial';
+import { lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
 import { situacaoDa99, situacaoVelha, type SituacaoNoCanal } from './situacao-99';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
@@ -1182,7 +1182,11 @@ export class Food99Service {
        where tenant_id = ${ig.tenantId} and canal = ${CANAL} and external_id = ${orderId} limit 1`);
     const ped = (pr.rows ?? pr)[0];
     if (!ped) return false;
-    await this.db.execute(sql`
+    // Fora de ordem (INT-R1-10): o evento MAIS VELHO que o gravado não muda nada — nem a logística, nem o pedido. Antes a
+    // gravação protegia a logística, mas o "saiu com o pedido" (140) atrasado despachava o pedido mesmo depois da entrega
+    // cancelada (170). E o evento SEM horário passava por cima e apagava o carimbo que protege a ordem; agora ele só vale
+    // enquanto nenhum evento com horário chegou, e o horário gravado nunca some (o último confiável fica).
+    const r: any = await this.db.execute(sql`
       insert into pedido_logistica (tenant_id, pedido_id, canal, modo, status, entregador_nome,
                                     entregador_telefone, chegada_loja_prevista, evento_em)
       values (${ig.tenantId}, ${ped.id}, ${CANAL}, 'logistica_canal', ${ev.status}, ${ev.entregadorNome},
@@ -1194,10 +1198,17 @@ export class Food99Service {
         entregador_nome = coalesce(excluded.entregador_nome, pedido_logistica.entregador_nome),
         entregador_telefone = coalesce(excluded.entregador_telefone, pedido_logistica.entregador_telefone),
         chegada_loja_prevista = coalesce(excluded.chegada_loja_prevista, pedido_logistica.chegada_loja_prevista),
-        evento_em = excluded.evento_em
-      where pedido_logistica.evento_em is null or excluded.evento_em is null
-         or excluded.evento_em >= pedido_logistica.evento_em`);
+        evento_em = coalesce(excluded.evento_em, pedido_logistica.evento_em)
+      where pedido_logistica.evento_em is null
+         or (excluded.evento_em is not null and excluded.evento_em >= pedido_logistica.evento_em)
+      returning status`);
+    const gravou = !!(r.rows ?? r)[0];
+    if (!gravou) {
+      this.logger.log(`deliveryStatus ${orderId}: ${ev.status} chegou depois de um evento mais novo — ignorado`);
+      return true;
+    }
     this.logger.log(`deliveryStatus ${orderId}: ${ev.status} (${STATUS_ENTREGA_99[ev.status] ?? '?'})`);
+    // O efeito no pedido só com o evento ACEITO pela gravação condicional (V20, V43).
     if (ev.status === 140) await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
     return true;
   }
@@ -1284,7 +1295,11 @@ export class Food99Service {
         // resposta, o caso fica aberto para alguém ver). Antes daqui o Regem aceitava tudo sozinho (`agree_type` errado).
         await this.receberPedidoDoCliente(ig, raw, ev === 'ordercancelapply' ? 'cancelamento' : 'reembolso');
       } else if (ev === 'ordercancel') {
-        if (orderId) await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'cancelado');
+        // O cancelamento que chega ANTES do pedido (INT-R1-06): antes era respondido "ok" sem achar o pedido, e o orderNew
+        // de depois gravava um pedido "novo" que a 99 já tinha cancelado. Agora a 99 reenvia até o pedido existir.
+        if (orderId && !(await this.refletirFimDoPedido(ig, orderId, 'cancelado'))) {
+          return { errno: 1, errmsg: 'pedido ainda não gravado — reenviar' };
+        }
       } else if (ev === 'orderpartialcancel') {
         // PARTE do pedido saiu (achado O8 da auditoria do KDS, 11/11/2026): antes era tratado como o pedido inteiro —
         // estornava a venda e tirava o pedido da cozinha. Sem o detalhe agora, ou com o pedido ainda fora do Regem →
@@ -1293,7 +1308,11 @@ export class Food99Service {
           return { errno: 1, errmsg: 'cancelamento parcial ainda não lido — reenviar' };
         }
       } else if (ev === 'orderfinish') {
-        if (orderId) await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'concluido');
+        // A conclusão: o pedido precisa existir (senão a 99 reenvia — INT-R1-06) e ter venda (V20: o efeito antes da
+        // confirmação — como o "concluído" do iFood, INT-R1-02); servidor da loja ainda por aceitar → a 99 reenvia.
+        if (orderId && !(await this.refletirFimDoPedido(ig, orderId, 'concluido'))) {
+          return { errno: 1, errmsg: 'conclusão ainda não aplicada — reenviar' };
+        }
       } else if (ev === 'ordernew' || (!ev && orderId)) {
         // orderNew: ingere pelo GET detail autenticado. NÃO gravou → errno≠0: a 99 reenvia
         // o webhook ("keep sending it for several times" — doc oficial). Antes respondia 0 e
@@ -1347,6 +1366,7 @@ export class Food99Service {
       await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'cancelado');
       return true;
     }
+    if (c.incompleto) this.logger.warn(`orderPartialCancel ${orderId}: o detalhe veio sem a quantidade de algum item — o pedido segue ativo, caso na central`);
     const r = await registrarCancelamentoParcial(this.db, (e: string, d: any) => this.events?.emit(e, d), ig, orderId, c);
     if (!r.achou) {
       this.logger.warn(`orderPartialCancel ${orderId}: o pedido ainda não chegou ao Regem — pedindo reenvio à 99`);
@@ -1367,14 +1387,54 @@ export class Food99Service {
       this.logger.warn(`webhook: pedido ${orderId} sem detail autenticado — pedindo reenvio à 99`);
       return false;
     }
+    // O DETALHE já diz o fim (INT-R1-06): a 99 cancelou (9xx) ou concluiu (600) antes de o pedido chegar ao Regem — o
+    // cancelamento ou a conclusão chegou primeiro, ou o aviso do pedido novo veio atrasado. Antes o pedido entrava "novo"
+    // e podia ser aceito (venda, cozinha, via) depois que a 99 já o tinha encerrado. Agora entra sem o aceite automático e
+    // recebe o fim pelo caminho de sempre (o cancelado não vira venda; o concluído vira venda e conclui, como no iFood).
+    const fim = situacaoFinal99(order);
     await this.delivery.ingest(
       ig.tenantId,
       unidadeId,
       CANAL,
       { ...order, order_id: orderId }, // externalId string (bigint-safe)
-      { taxaEntrega: (Number(order?.price?.delivery_price) || 0) / 100 },
+      { taxaEntrega: (Number(order?.price?.delivery_price) || 0) / 100, ...(fim ? { naoAutoAceitar: true } : {}) },
     );
+    if (fim) {
+      this.logger.warn(`orderNew ${orderId}: o detalhe da 99 já diz ${fim} — aplicando no Regem`);
+      // Servidor da loja ainda por aceitar o concluído: o pedido já está gravado; a conclusão vem no reenvio do orderFinish.
+      const r = await this.aplicarFim(ig, orderId, fim);
+      if (r === 'falhou') return false;
+    }
     return true;
+  }
+
+  /** O pedido desta loja já está no Regem? */
+  private async pedidoNoRegem(ig: IntegFood99, orderId: string): Promise<boolean> {
+    const r: any = await this.db.execute(sql`
+      select 1 from pedido_externo where tenant_id = ${ig.tenantId} and canal = ${CANAL} and external_id = ${orderId} limit 1`);
+    return !!(r.rows ?? r)[0];
+  }
+
+  /**
+   * O fim do pedido que a 99 avisou (orderCancel / orderFinish). false = a 99 reenvia: o pedido ainda não chegou ao Regem,
+   * a venda do concluído não nasceu, ou o servidor da loja ainda vai aceitá-lo (V53).
+   */
+  private async refletirFimDoPedido(ig: IntegFood99, orderId: string, fim: 'cancelado' | 'concluido'): Promise<boolean> {
+    if (!(await this.pedidoNoRegem(ig, orderId))) {
+      this.logger.warn(`${fim === 'cancelado' ? 'orderCancel' : 'orderFinish'} ${orderId}: o pedido ainda não chegou ao Regem — pedindo reenvio à 99`);
+      return false;
+    }
+    return (await this.aplicarFim(ig, orderId, fim)) === 'ok';
+  }
+
+  private async aplicarFim(ig: IntegFood99, orderId: string, fim: 'cancelado' | 'concluido'): Promise<'ok' | 'adiado' | 'falhou'> {
+    if (fim === 'concluido') {
+      // Concluído fora do Regem (aceito no app da 99): a venda nasce antes de concluir — sem ela, a receita sumia.
+      const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, CANAL, orderId);
+      if (m === 'falhou') return 'falhou';
+    }
+    const r = await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, fim);
+    return r === 'adiado' ? 'adiado' : 'ok';
   }
 
   // ===== Persistência das credenciais (tela do gestor) =====

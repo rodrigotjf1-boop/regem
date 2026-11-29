@@ -1,0 +1,202 @@
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../../db/schema';
+import { Food99Service } from './food99.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// Auditoria de Integrações, rodada 1 (29/11/2026) — a ORDEM dos avisos da 99, pelo caminho de verdade do aviso
+// (`processarWebhook`, com a integração semeada), contra o Postgres real:
+//  • INT-R1-06: o cancelamento/conclusão que chega ANTES do pedido era respondido "ok" sem achar nada, e o orderNew de
+//    depois gravava um pedido "novo" que a 99 já tinha encerrado (o detalhe dela já dizia 901 ou 600);
+//  • INT-R1-10: o "saiu com o pedido" (140) atrasado despachava o pedido depois da entrega cancelada (170), e o evento
+//    sem horário apagava o carimbo que protege a ordem;
+//  • INT-R1-23: o cancelamento parcial com o detalhe sem a quantidade de um item cancelava o pedido INTEIRO.
+// O serviço de pedidos é de mentira (grava o pedido e anota o que pediram); a 99 também (o detalhe).
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('food99-ordem-dos-avisos-pg.spec: sem TEST_PG_URL — PULADO');
+
+jest.setTimeout(60_000);
+
+const LOJA = `loja-${randomUUID().slice(0, 8)}`;
+const PEDIDO = '5764607801871630999';
+const aviso = (tipo: string, extra = '') =>
+  `{"app_id":123,"app_shop_id":"${LOJA}","type":"${tipo}"${extra},"data":{"order_id":${PEDIDO}}}`;
+const logistica = (status: number, ts: number | null) =>
+  `{"app_id":123,"app_shop_id":"${LOJA}","type":"deliveryStatus"${ts != null ? `,"timestamp":${ts}` : ''},"data":{"order_id":${PEDIDO},"delivery_status":${status}}}`;
+
+descrever('a ordem dos avisos da 99 (Postgres)', () => {
+  let pool: Pool;
+  let food99: Food99Service;
+  let loja: string;
+  const T = randomUUID();
+  const chamadas: string[] = [];
+  let detalheDa99: any = null;
+  let materializar: 'aceito' | 'falhou' | 'adiado' | 'ignorado' = 'aceito';
+  const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
+  const sign = process.env.FOOD99_REQUIRE_SIGN;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG });
+    const db: any = drizzle(pool, { schema });
+    process.env.FOOD99_REQUIRE_SIGN = 'false'; // o teste não assina o aviso (a assinatura tem os seus testes)
+    const delivery: any = {
+      ingest: async (tenantId: string, unidadeId: string | null, canal: string, raw: any, extra: any) => {
+        chamadas.push(`ingest${extra?.naoAutoAceitar ? ':sem-aceite-automatico' : ''}`);
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, numero, status, total)
+           values ($1,$2,$3,$4,1,'novo',30) on conflict do nothing`,
+          [tenantId, unidadeId, canal, String(raw.order_id)],
+        );
+      },
+      refletirStatusExterno: async (_t: string, _c: string, _id: string, alvo: string) => {
+        chamadas.push(`refletir:${alvo}`);
+        return 'aplicado';
+      },
+      materializarSeNovoExterno: async () => {
+        chamadas.push('materializar');
+        return materializar;
+      },
+    };
+    food99 = new Food99Service(db, delivery, { emit: () => undefined } as any);
+    (food99 as any).pedido = async () => detalheDa99;
+    await q(`insert into empresa (id, nome) values ($1, 'teste 99 ordem dos avisos')`, [T]);
+    [{ id: loja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Centro') returning id`, [T]);
+    await q(
+      `insert into integracao (tenant_id, unidade_id, canal, ativo, merchant_id, client_id, client_secret, config) values ($1,$2,'99food',true,$3,'app','segredo','{}')`,
+      [T, loja, LOJA],
+    );
+  });
+  afterAll(async () => {
+    if (sign === undefined) delete process.env.FOOD99_REQUIRE_SIGN;
+    else process.env.FOOD99_REQUIRE_SIGN = sign;
+    if (!pool) return;
+    for (const t of ['atendimento_chamado', 'pedido_logistica', 'pedido_externo', 'integracao', 'unidade'])
+      await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => {});
+    await q(`delete from empresa where id = $1`, [T]).catch(() => {});
+    await pool.end();
+  });
+  beforeEach(async () => {
+    chamadas.length = 0;
+    materializar = 'aceito';
+    delete process.env.EDGE_MODE;
+    for (const t of ['atendimento_chamado', 'pedido_logistica', 'pedido_externo']) await q(`delete from ${t} where tenant_id = $1`, [T]);
+    detalheDa99 = { order_id: PEDIDO, status: 100, order_items: [{ mdu_id: 'A1', name: 'Marmita', amount: 1 }], price: {} };
+  });
+
+  const ok = { errno: 0, errmsg: 'ok' };
+
+  describe('INT-R1-06 — o fim que chega antes do pedido', () => {
+    it('orderCancel antes do pedido: a 99 reenvia; o orderNew com o detalhe 901 entra SEM aceite automático e cancelado', async () => {
+      const r1 = await food99.processarWebhook(aviso('orderCancel'));
+      expect(r1.errno).not.toBe(0); // antes: errno 0 ("ok") sem achar o pedido — o cancelamento se perdia
+      expect(chamadas).toEqual([]);
+      detalheDa99 = { ...detalheDa99, status: 901 };
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest:sem-aceite-automatico', 'refletir:cancelado']);
+      chamadas.length = 0;
+      // O reenvio do orderCancel acha o pedido.
+      expect(await food99.processarWebhook(aviso('orderCancel'))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:cancelado']);
+    });
+
+    it('orderFinish antes do pedido: a 99 reenvia; o orderNew com o detalhe 600 vira venda e conclui', async () => {
+      expect((await food99.processarWebhook(aviso('orderFinish'))).errno).not.toBe(0);
+      detalheDa99 = { ...detalheDa99, status: 600 };
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest:sem-aceite-automatico', 'materializar', 'refletir:concluido']);
+    });
+
+    it('controle: o orderNew de pedido em andamento (100) entra como sempre, com o aceite automático', async () => {
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest']);
+    });
+
+    it('orderFinish de pedido ainda "novo": a venda nasce antes de concluir; se não nasceu, a 99 reenvia', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      expect(await food99.processarWebhook(aviso('orderFinish'))).toEqual(ok);
+      expect(chamadas).toEqual(['materializar', 'refletir:concluido']);
+      chamadas.length = 0;
+      materializar = 'falhou';
+      expect((await food99.processarWebhook(aviso('orderFinish'))).errno).not.toBe(0);
+      expect(chamadas).toEqual(['materializar']);
+    });
+  });
+
+  describe('INT-R1-10 — o evento do entregador fora de ordem', () => {
+    const T0 = 1_764_000_000;
+    const lido = async () => (await q(`select status, evento_em from pedido_logistica where tenant_id = $1`, [T]))[0];
+
+    it('o 140 MAIS VELHO que o 170 (entrega cancelada) não despacha o pedido nem muda a logística', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      expect(await food99.processarWebhook(logistica(170, T0))).toEqual(ok);
+      expect(await food99.processarWebhook(logistica(140, T0 - 100))).toEqual(ok);
+      expect(chamadas).toEqual([]); // antes: refletir:despachado — o pedido saía depois da entrega cancelada
+      const l = await lido();
+      expect(l.status).toBe(170);
+      expect(new Date(l.evento_em).getTime()).toBe(T0 * 1000);
+    });
+
+    it('o evento SEM horário não apaga o carimbo nem passa por cima do evento com horário', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      await food99.processarWebhook(logistica(170, T0));
+      expect(await food99.processarWebhook(logistica(120, null))).toEqual(ok);
+      const l = await lido();
+      expect(l.status).toBe(170);
+      expect(l.evento_em).not.toBeNull(); // antes: o carimbo virava null e o próximo evento velho passava
+      expect(await food99.processarWebhook(logistica(140, T0 - 50))).toEqual(ok);
+      expect((await lido()).status).toBe(170);
+    });
+
+    it('controle: o 140 mais NOVO grava e despacha o pedido', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      await food99.processarWebhook(logistica(130, T0));
+      expect(await food99.processarWebhook(logistica(140, T0 + 60))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:despachado']);
+      expect((await lido()).status).toBe(140);
+    });
+  });
+
+  describe('INT-R1-23 — o cancelamento parcial com o detalhe incompleto', () => {
+    it('o suco sem a quantidade pedida: o pedido NÃO é cancelado inteiro; o caso diz que o detalhe veio incompleto', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      detalheDa99 = {
+        order_id: PEDIDO,
+        status: 200,
+        order_items: [
+          { mdu_id: 'A1', name: 'Marmita', amount: 1, submit_refund_amount: 1 },
+          { mdu_id: 'B2', name: 'Suco', submit_refund_amount: 0 },
+        ],
+        price: {},
+      };
+      expect(await food99.processarWebhook(aviso('orderPartialCancel'))).toEqual(ok);
+      expect(chamadas).toEqual([]); // antes: refletir:cancelado — o pedido inteiro saía
+      const cs = await q(`select tipo, mensagem from atendimento_chamado where tenant_id = $1`, [T]);
+      expect(cs).toHaveLength(1);
+      expect(cs[0].mensagem).toContain('Saiu: 1× Marmita.');
+      expect(cs[0].mensagem).toContain('sem a quantidade de algum item');
+    });
+
+    it('controle: com a quantidade do suco (1), segue parcial; sem sobrar nada com o detalhe completo, cancela', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      detalheDa99 = {
+        order_id: PEDIDO,
+        status: 200,
+        order_items: [
+          { mdu_id: 'A1', name: 'Marmita', amount: 1, submit_refund_amount: 1 },
+          { mdu_id: 'B2', name: 'Suco', amount: 1, submit_refund_amount: 1 },
+        ],
+        price: {},
+      };
+      expect(await food99.processarWebhook(aviso('orderPartialCancel'))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:cancelado']);
+    });
+  });
+});
