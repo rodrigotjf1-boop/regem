@@ -167,6 +167,21 @@ describe('leitor de OFX', () => {
     it('arquivo sem conta', () => {
       expect(motivo(`<OFX><STMTRS><BANKACCTFROM><BANKID>1</BANKACCTFROM><BANKTRANLIST>${linhaSgml('20261105', '1,00', 'F1', 'X')}</BANKTRANLIST></STMTRS></OFX>`)).toBe('sem_conta');
     });
+
+    // FIN-R2-12 (auditoria do Financeiro, 29/11/2026): o `<CURDEF>` era ignorado — o extrato em dólar entrava em real.
+    it('extrato em outra moeda (CURDEF) ou linha em outra moeda (CURRENCY): recusado; real e sem moeda (legado): lido', () => {
+      const corpo = linhaSgml('20261105', '24,99', 'F1', 'PIX RECEBIDO');
+      expect(motivo(SGML(corpo).replace('<CURDEF>BRL', '<CURDEF>USD'))).toBe('moeda');
+      expect(motivo(XML.replace('<CURDEF>BRL</CURDEF>', '<CURDEF>usd</CURDEF>'))).toBe('moeda');
+      const linhaEmDolar = linhaSgml('20261105', '24,99', 'F1', 'COMPRA', '<CURRENCY><CURRATE>5.10<CURSYM>USD</CURRENCY>');
+      expect(motivo(SGML(linhaEmDolar))).toBe('moeda');
+      // a moeda de ORIGEM só informa: o valor já vem em real
+      const origem = linhaSgml('20261105', '127,45', 'F1', 'COMPRA', '<ORIGCURRENCY><CURRATE>5.10<CURSYM>USD</ORIGCURRENCY>');
+      expect(lerOfx(Buffer.from(SGML(origem), 'latin1')).linhas.map((l) => l.valorCentavos)).toEqual([12745]);
+      expect(lerOfx(Buffer.from(SGML(corpo), 'latin1')).linhas.map((l) => l.valorCentavos)).toEqual([2499]);
+      expect(lerOfx(Buffer.from(SGML(corpo).replace('<CURDEF>BRL\n', ''), 'latin1')).linhas.map((l) => l.valorCentavos)).toEqual([2499]);
+      expect(lerOfx(Buffer.from(SGML(linhaSgml('20261105', '1,00', 'F1', 'X', '<CURRENCY><CURRATE>1<CURSYM>BRL</CURRENCY>')), 'latin1')).linhas).toHaveLength(1);
+    });
   });
 
   describe('arquivo vindo de fora', () => {

@@ -31,7 +31,7 @@ import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.servic
 import { proximaData } from '../../common/regras-negocio';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
-import { gorjetaComanda } from '../../common/faturamento';
+import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
 import { formaDoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
 import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
@@ -666,10 +666,28 @@ export class FinanceiroService {
     // (`common/faturamento.ts`): sai das receitas e aparece à parte — a de cada comanda uma vez, mesmo dividida em formas.
     // Só a gorjeta que ENTROU (PDV-F-02 da revisão de 25/11/2026): proporcional ao recebido da comanda no período, até o total
     // dela. O acerto do salão baixado com R$ 0 (quebra do garçom) deduzia a gorjeta inteira e a receita ficava negativa.
+    // A GORJETA DO PEDIDO DE CANAL (FIN-R2-13, auditoria do Financeiro, 29/11/2026): a comanda do pedido não tem taxa de serviço
+    // — a gorjeta vem nas taxas do pedido (`gorjetaPedido`, a mesma conta do faturamento). O pedido de R$ 110 (R$ 100 de
+    // produtos + R$ 10 de gorjeta) conferido na porta entrava inteiro como receita. A gorjeta entra no caixa por ÚLTIMO: conta
+    // a parte do que entrou da comanda que passa do valor sem gorjeta — o acumulado até o fim do período menos o de antes
+    // dele. Assim a venda do marketplace lançada só pelos itens (a gorjeta nunca passou pelo caixa) não perde nada, e o sinal
+    // num mês e o resto (com a gorjeta) no outro apropriam a gorjeta no mês em que ela entrou.
+    const pedidoDaComanda = sql`(select sum(pex.total) as total, sum(${gorjetaPedido('pex')}) as g
+                                   from pedido_externo pex where pex.comanda_id = c.id and pex.tenant_id = ${tenantId})`;
+    const recebidoAntes = sql`(select coalesce(sum(l.valor), 0) as v from lancamento_caixa l
+                                where l.tenant_id = ${tenantId} and l.comanda_id = c.id and l.tipo = 'entrada' and l.estorno_de is null
+                                  and coalesce(l.categoria, '') not in ('sangria', 'suprimento') and l.id not in (${estornados})
+                                  and l.data < ${inicio})`;
     const gorj: any = await this.db.execute(sql`
-      select coalesce(sum(case when c.total > 0 then ${gorjetaComanda('c')} * least(1, e.recebido / c.total) else 0 end), 0) as v
+      select coalesce(sum(case
+               when pc.total is not null then
+                 least(pc.g, greatest(0, (ant.v + e.recebido) - (pc.total - pc.g))) - least(pc.g, greatest(0, ant.v - (pc.total - pc.g)))
+               when c.total > 0 then ${gorjetaComanda('c')} * least(1, e.recebido / c.total)
+               else 0 end), 0) as v
         from (select comanda_id, sum(valor) as recebido ${entradas} and comanda_id is not null group by comanda_id) e
-        join comanda c on c.id = e.comanda_id and c.tenant_id = ${tenantId}`);
+        join comanda c on c.id = e.comanda_id and c.tenant_id = ${tenantId}
+        left join lateral ${pedidoDaComanda} pc on true
+        left join lateral ${recebidoAntes} ant on true`);
     const desp: any = await this.db.execute(sql`
       select coalesce(categoria,'outros') as categoria, coalesce(sum(valor),0) as v
       from lancamento_caixa
