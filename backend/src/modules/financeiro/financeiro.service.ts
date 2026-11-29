@@ -9,7 +9,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import { ehGestor } from '../../auth/niveis';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -100,6 +100,12 @@ export function taxaExtraDoCadastro(v: unknown): string | null {
     throw new BadRequestException('Taxa extra inválida: informe o valor em reais, como 2,50.');
   return (Math.round(n * 100) / 100).toFixed(2);
 }
+
+/**
+ * A versão da forma de pagamento (FIN-R3-11): o `updated_at` (carimbado pelo gatilho da mig 272 a cada mudança) em
+ * microssegundos, como texto — a data em JS perde os microssegundos e a comparação falharia.
+ */
+const VERSAO_DA_FORMA = sql<string>`((extract(epoch from forma_pagamento.updated_at) * 1000000)::bigint)::text`;
 
 @Injectable()
 export class FinanceiroService {
@@ -1130,8 +1136,9 @@ export class FinanceiroService {
   ];
 
   async listarFormasPagamento(tenantId: string, apenasAtivas = false) {
+    // Cada forma com a `versao` (FIN-R3-11): a tela devolve na edição e o servidor confere.
     const rows = await this.db
-      .select()
+      .select({ ...getTableColumns(formaPagamento), versao: VERSAO_DA_FORMA })
       .from(formaPagamento)
       .where(eq(formaPagamento.tenantId, tenantId))
       .orderBy(formaPagamento.ordem, formaPagamento.nome);
@@ -1153,7 +1160,7 @@ export class FinanceiroService {
         )
         .onConflictDoNothing();
       return this.db
-        .select()
+        .select({ ...getTableColumns(formaPagamento), versao: VERSAO_DA_FORMA })
         .from(formaPagamento)
         .where(
           apenasAtivas
@@ -1184,24 +1191,60 @@ export class FinanceiroService {
     return vals;
   }
 
+  // A forma nova com a chave da janela (FIN-R3-15 da auditoria de 29/11/2026): dois cliques em "Salvar", ou o reenvio depois de
+  // a resposta se perder, criavam duas formas iguais. Com a chave, nasce com o id dela e a repetição devolve a mesma.
   async criarFormaPagamento(tenantId: string, dto: any) {
     if (!dto.nome?.trim()) throw new BadRequestException('Informe o nome.');
+    const idDaChave = chaveDaIntencao(dto.chave) ? uuidDeChave('criar-forma-pagamento', tenantId, dto.chave) : null;
     const [row] = await this.db
       .insert(formaPagamento)
-      .values({ tenantId, ...this.valsForma(dto) } as any)
-      .returning();
-    return row;
+      .values({ ...(idDaChave ? { id: idDaChave } : {}), tenantId, ...this.valsForma(dto) } as any)
+      .onConflictDoNothing({ target: formaPagamento.id })
+      .returning({ ...getTableColumns(formaPagamento), versao: VERSAO_DA_FORMA });
+    if (row) return row;
+    const [ja] = idDaChave
+      ? await this.db
+          .select({ ...getTableColumns(formaPagamento), versao: VERSAO_DA_FORMA })
+          .from(formaPagamento)
+          .where(and(eq(formaPagamento.id, idDaChave), eq(formaPagamento.tenantId, tenantId)))
+      : [];
+    if (!ja) throw new ConflictException('Não foi possível criar a forma. Tente de novo.');
+    return { ...ja, repetido: true };
   }
 
+  // Editar com a VERSÃO lida (FIN-R3-11): a tela manda só o que mudou e a versão de quando abriu a janela; outra tela que
+  // salvou depois muda a versão e esta edição é recusada (409) — salvar a observação não traz de volta a taxa antiga. Sem
+  // versão (tela antiga ainda aberta), como antes.
   async atualizarFormaPagamento(tenantId: string, id: string, dto: any) {
     const vals = this.valsForma(dto);
     if (Object.keys(vals).length === 0) throw new BadRequestException('Nada para atualizar.');
+    const versao = dto?.versao == null || dto.versao === '' ? null : String(dto.versao);
+    if (versao !== null && !/^\d{1,20}$/.test(versao)) throw new BadRequestException('Versão da forma inválida: recarregue a tela.');
     const [row] = await this.db
       .update(formaPagamento)
       .set(vals)
-      .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)))
-      .returning();
-    if (!row) throw new BadRequestException('Forma não encontrada.');
+      .where(
+        and(
+          eq(formaPagamento.id, id),
+          eq(formaPagamento.tenantId, tenantId),
+          versao !== null ? sql`${VERSAO_DA_FORMA} = ${versao}` : undefined,
+        ),
+      )
+      .returning({ ...getTableColumns(formaPagamento), versao: VERSAO_DA_FORMA });
+    if (!row) {
+      if (versao !== null) {
+        const [existe] = await this.db
+          .select({ id: formaPagamento.id })
+          .from(formaPagamento)
+          .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)));
+        if (existe)
+          throw new ConflictException({
+            message: 'Esta forma foi alterada em outra tela depois que você abriu. Abra de novo para ver o que está gravado.',
+            code: 'FORMA_MUDOU',
+          });
+      }
+      throw new BadRequestException('Forma não encontrada.');
+    }
     return row;
   }
 
@@ -1215,11 +1258,12 @@ export class FinanceiroService {
   }
 
   async setFormaPagamentoAtiva(tenantId: string, id: string, ativo: boolean) {
+    // Devolve a forma como ficou gravada (a tela mostra este `ativo`, FIN-R3-16) e a versão nova.
     const [row] = await this.db
       .update(formaPagamento)
       .set({ ativo })
       .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)))
-      .returning();
+      .returning({ ...getTableColumns(formaPagamento), versao: VERSAO_DA_FORMA });
     if (!row) throw new BadRequestException('Forma não encontrada.');
     return row;
   }
