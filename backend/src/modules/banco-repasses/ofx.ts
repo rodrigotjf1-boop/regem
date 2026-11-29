@@ -12,7 +12,24 @@ const TETO_DE_CENTAVOS = 999_999_999_999_99;
 const TETO_DO_CAMPO = 512;
 const TETO_DA_TAG = 64;
 
-export type MotivoDaRecusa = 'vazio' | 'pdf' | 'planilha' | 'nao_ofx' | 'grande' | 'muitas_linhas' | 'sem_conta' | 'varias_contas' | 'cartao';
+export type MotivoDaRecusa =
+  | 'vazio'
+  | 'pdf'
+  | 'planilha'
+  | 'nao_ofx'
+  | 'grande'
+  | 'muitas_linhas'
+  | 'sem_conta'
+  | 'varias_contas'
+  | 'cartao'
+  | 'moeda';
+
+/**
+ * A moeda que o Regem lê no extrato: só o REAL (FIN-R2-12, auditoria do Financeiro, 29/11/2026). O OFX diz a moeda do extrato
+ * no `<CURDEF>` (e a de uma linha no `<CURRENCY><CURSYM>`); antes isso era ignorado e US$ 24,99 entrava nos totais como
+ * R$ 24,99. Moeda explícita diferente = arquivo recusado. Sem `<CURDEF>` (os bancos daqui às vezes omitem), vale o real.
+ */
+export const MOEDA_DO_EXTRATO = 'BRL';
 
 /** O arquivo não pôde ser lido como extrato. `motivo` escolhe a frase da tela; a mensagem nunca traz conteúdo do arquivo. */
 export class ArquivoRecusado extends Error {
@@ -234,6 +251,8 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
   let recusadas = 0;
   let atual: Campos | null = null;
   let contaAtual: Campos | null = null;
+  let moeda: string | null = null;
+  let linhaEmOutraMoeda = false;
 
   const fecharConta = () => {
     if (!contaAtual) return;
@@ -249,6 +268,10 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     if (!atual) return;
     const campos = atual;
     atual = null;
+    // A linha em OUTRA moeda (`<CURRENCY><CURSYM>USD`): o valor dela não é em real. (`<ORIGCURRENCY>` só informa a moeda de
+    // origem — o valor já vem convertido para a do extrato.)
+    if (campos.CURRENCY !== undefined && (campos.CURSYM ?? '').trim() && (campos.CURSYM ?? '').trim().toUpperCase() !== MOEDA_DO_EXTRATO)
+      linhaEmOutraMoeda = true;
     const data = diaDe(campos.DTPOSTED ?? '');
     const valor = centavosDe(campos.TRNAMT ?? '');
     if (data === null || valor === null) {
@@ -347,6 +370,8 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
       if (atual[nome] === undefined) atual[nome] = limpo;
     } else if (contaAtual) {
       if (contaAtual[nome] === undefined) contaAtual[nome] = limpo;
+    } else if (nome === 'CURDEF') {
+      if (moeda === null && limpo.trim()) moeda = limpo.trim().toUpperCase();
     } else if (pilhaDeBlocos.includes('LEDGERBAL')) {
       if (nome === 'BALAMT' && saldoCentavos === null) saldoCentavos = centavosDe(limpo);
       if (nome === 'DTASOF' && saldoEm === null) saldoEm = diaDe(limpo);
@@ -360,6 +385,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
 
   if (temCartao && !temConta) throw new ArquivoRecusado('cartao');
   if (contas.size > 1) throw new ArquivoRecusado('varias_contas');
+  if ((moeda !== null && moeda !== MOEDA_DO_EXTRATO) || linhaEmOutraMoeda) throw new ArquivoRecusado('moeda');
   const digitosDaConta = [...contaBruta].filter(ehDigito).join('');
   if (!digitosDaConta) throw new ArquivoRecusado('sem_conta');
   if (linhas.length === 0 && recusadas === 0 && saldoCentavos === null) throw new ArquivoRecusado('nao_ofx');

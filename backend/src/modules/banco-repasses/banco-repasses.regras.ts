@@ -59,6 +59,108 @@ export interface LancamentoPreparado {
   hash: string;
   fonte: Fonte;
   situacao: Situacao;
+  /** As linhas do arquivo com o MESMO FITID, data e valor (só nas linhas pelo FITID). */
+  grupo?: GrupoDoFitid;
+}
+
+/** O grupo de linhas de mesmo FITID + data + valor: a chave da posição `i` (a 0 é a chave de sempre) e quantas vieram no arquivo. */
+export interface GrupoDoFitid {
+  id: string;
+  noArquivo: number;
+  chave: (i: number) => string;
+}
+
+/** Quantas posições a mais de um grupo de FITID repetido se procuram no banco (o banco que repete o FITID muitas vezes no dia). */
+export const FOLGA_DO_GRUPO = 20;
+
+/**
+ * As chaves a procurar no banco para conferir o arquivo (o passo 1 de `conciliarChaves`): a de cada linha e, nos grupos de
+ * FITID, as posições 0..n (n = linhas do grupo no arquivo) — a posição n diz se o banco já tem mais linhas do grupo que o
+ * arquivo. O passo 2 (`chavesDaFolga`) estende só os grupos em que ela existe.
+ */
+export function chavesParaProcurar(lancamentos: LancamentoPreparado[]): string[] {
+  const out = new Set<string>();
+  for (const l of lancamentos) {
+    out.add(l.chave);
+    if (l.grupo) for (let i = 0; i <= l.grupo.noArquivo; i++) out.add(l.grupo.chave(i));
+  }
+  return [...out];
+}
+
+/** As posições da folga (n+1..n+FOLGA) dos grupos de FITID em que o banco já tem a posição n. */
+export function chavesDaFolga(lancamentos: LancamentoPreparado[], existentes: Map<string, string>): string[] {
+  const out = new Set<string>();
+  const vistos = new Set<string>();
+  for (const l of lancamentos) {
+    const g = l.grupo;
+    if (!g || vistos.has(g.id)) continue;
+    vistos.add(g.id);
+    if (!existentes.has(g.chave(g.noArquivo))) continue;
+    for (let i = g.noArquivo + 1; i <= g.noArquivo + FOLGA_DO_GRUPO; i++) out.add(g.chave(i));
+  }
+  return [...out];
+}
+
+/** O grupo de FITID é AMBÍGUO: mais de uma linha no arquivo, ou o banco já tem a posição 1 dele. */
+const grupoAmbiguo = (g: GrupoDoFitid, existentes: Map<string, string>) => g.noArquivo >= 2 || existentes.has(g.chave(1));
+
+/** O arquivo tem algum grupo de FITID ambíguo (a importação trava a conta só nesse caso). */
+export function temGrupoAmbiguo(lancamentos: LancamentoPreparado[], existentes: Map<string, string>): boolean {
+  return lancamentos.some((l) => !!l.grupo && grupoAmbiguo(l.grupo, existentes));
+}
+
+/**
+ * O que do arquivo JÁ ESTÁ no banco, e com que chave entra o que é novo (FIN-R2-34, auditoria do Financeiro, 29/11/2026).
+ * `existentes` = chave → `descricao_hash` das linhas da conta achadas pelas chaves de `chavesParaProcurar`/`chavesDaFolga`.
+ *
+ * O banco que REPETE o FITID em linhas diferentes do mesmo dia e valor (fora da norma, mas acontece — o Regem aceita a
+ * exportação irregular) quebrava a chave pela posição: o arquivo curto trazia só o crédito da maquininha (posição 0); o
+ * longo trazia o do iFood ANTES dele — o iFood ficava com a posição 0 ("já estava") e a maquininha com a 1 (nova): duas
+ * maquininhas e nenhum iFood. Agora, no grupo AMBÍGUO (mais de uma linha no arquivo, ou mais de uma no banco), a linha casa
+ * com a do banco pelo CONTEÚDO (`descricao_hash`, sem o texto) e a nova pega a primeira posição livre; dois lançamentos
+ * idênticos continuam sendo dois. No grupo de uma linha só (o FITID único, o normal) vale a posição de sempre — a mesma
+ * linha com a descrição mudada pelo banco segue sendo a mesma.
+ */
+export function conciliarChaves(
+  lancamentos: LancamentoPreparado[],
+  existentes: Map<string, string>,
+): { lancamento: LancamentoPreparado; jaEsta: boolean }[] {
+  const saida = lancamentos.map((l) => ({ lancamento: l, jaEsta: existentes.has(l.chave) }));
+  const grupos = new Map<string, number[]>();
+  lancamentos.forEach((l, i) => {
+    if (!l.grupo) return;
+    const lista = grupos.get(l.grupo.id) ?? [];
+    lista.push(i);
+    grupos.set(l.grupo.id, lista);
+  });
+  for (const indices of grupos.values()) {
+    const g = lancamentos[indices[0]].grupo as GrupoDoFitid;
+    if (!grupoAmbiguo(g, existentes)) continue;
+    const livres: { chave: string; hash: string }[] = [];
+    const usadas = new Set<string>();
+    for (let i = 0; i <= g.noArquivo + FOLGA_DO_GRUPO; i++) {
+      const c = g.chave(i);
+      if (existentes.has(c)) {
+        livres.push({ chave: c, hash: existentes.get(c) as string });
+        usadas.add(c);
+      }
+    }
+    for (const j of indices) {
+      const l = lancamentos[j];
+      const m = livres.findIndex((x) => x.hash === l.hash);
+      if (m >= 0) {
+        saida[j] = { lancamento: { ...l, chave: livres[m].chave }, jaEsta: true };
+        livres.splice(m, 1);
+        continue;
+      }
+      let i = 0;
+      while (usadas.has(g.chave(i))) i++;
+      const c = g.chave(i);
+      usadas.add(c);
+      saida[j] = { lancamento: { ...l, chave: c }, jaEsta: false };
+    }
+  }
+  return saida;
 }
 
 export interface LinhasPreparadas {
@@ -90,14 +192,34 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
 
   const ordemDoFitid = new Map<string, number>();
   const ordemIgual = new Map<string, number>();
+  // Quantas linhas de cada FITID + data + valor o arquivo traz (o tamanho do grupo — FIN-R2-34).
+  const noArquivo = new Map<string, number>();
+  for (const { l } of reais)
+    if (fitidVale(l.fitid)) {
+      const k = `${String(l.fitid).trim()}|${l.data}|${l.valorCentavos}`;
+      noArquivo.set(k, (noArquivo.get(k) ?? 0) + 1);
+    }
+  const grupos = new Map<string, GrupoDoFitid>();
+  const grupoDe = (k: string): GrupoDoFitid => {
+    let g = grupos.get(k);
+    if (!g) {
+      const chave = (i: number) => resumoComSal(sal, i ? `f|${k}|${i}` : `f|${k}`);
+      g = { id: chave(0), noArquivo: noArquivo.get(k) ?? 1, chave };
+      grupos.set(k, g);
+    }
+    return g;
+  };
   const lancamentos = reais.map(({ l, cru }) => {
     let chave: string;
+    let grupo: GrupoDoFitid | undefined;
     if (fitidVale(l.fitid)) {
       const k = `${String(l.fitid).trim()}|${l.data}|${l.valorCentavos}`;
       const ordem = ordemDoFitid.get(k) ?? 0;
       ordemDoFitid.set(k, ordem + 1);
       // a primeira fica com a chave de sempre; o banco que repete o FITID no mesmo dia e valor ganha a ordem nas seguintes
-      chave = resumoComSal(sal, ordem ? `f|${k}|${ordem}` : `f|${k}`);
+      // (a posição final do grupo repetido sai de `conciliarChaves`, que confere o que o banco já tem)
+      grupo = grupoDe(k);
+      chave = grupo.chave(ordem);
     } else {
       const igual = `${l.data}|${l.valorCentavos}|${normalizarTexto(cru)}`;
       const ordem = ordemIgual.get(igual) ?? 0;
@@ -113,6 +235,7 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
       hash: resumoComSal(sal, textoDaRegra(cru, l.valorCentavos)),
       fonte,
       situacao: situacaoPelaFonte(fonte),
+      ...(grupo ? { grupo } : {}),
     };
   });
   return { lancamentos, informativas };
@@ -186,6 +309,8 @@ export function fraseDaRecusa(motivo: MotivoDaRecusa): string {
       return 'Ele traz mais de uma conta. Baixe o extrato de uma conta por vez.';
     case 'cartao':
       return 'Ele é da fatura do cartão de crédito, e o Regem lê o extrato da conta.';
+    case 'moeda':
+      return 'Ele é de uma conta em outra moeda, e o Regem lê o extrato em real.';
     default:
       return 'Ele não está em OFX, o formato que o Regem lê.';
   }

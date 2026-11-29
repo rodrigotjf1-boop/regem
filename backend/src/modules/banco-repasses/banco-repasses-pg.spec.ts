@@ -256,6 +256,45 @@ descrever('Banco e repasses (Postgres)', () => {
     expect(await linhas(t)).toHaveLength(4);
   });
 
+  // FIN-R2-34 (auditoria do Financeiro, 29/11/2026): o banco repete o FITID em duas linhas de R$ 8,00 do mesmo dia. O arquivo curto
+  // traz só o crédito da maquininha; o longo traz o do iFood ANTES dele. Pela posição, o iFood virava "já estava" (a posição 0, que
+  // era da maquininha) e a maquininha entrava de novo: duas maquininhas e nenhum iFood, com o total de R$ 16,00 "fechando".
+  it.each([
+    ['curto → longo → curto', ['curto', 'longo', 'curto'], [1, 1, 0]],
+    ['longo → curto → longo', ['longo', 'curto', 'longo'], [2, 0, 0]],
+  ])('FIN-R2-34: FITID repetido pelo banco, %s — uma linha de cada origem, nada em dobro', async (_n, ordem, novosEsperados) => {
+    const { t, user } = await novaEmpresa();
+    const ifood = { d: '20261108', v: '8,00', f: 'DOC-REPETIDO', m: 'TED RECEBIDA IFOOD' };
+    const stone = { d: '20261108', v: '8,00', f: 'DOC-REPETIDO', m: 'CRED STONE' };
+    const arquivos: Record<string, Buffer> = { curto: sgml([stone]), longo: sgml([ifood, stone]) };
+    for (let i = 0; i < ordem.length; i++) {
+      // a conferência diz o mesmo que a importação (V74)
+      expect(await svc.conferir(t, null, arquivos[ordem[i]])).toMatchObject({ novos: novosEsperados[i] });
+      expect(await svc.importar(user, null, arquivos[ordem[i]])).toMatchObject({ novos: novosEsperados[i] });
+    }
+    expect((await linhas(t)).map((l: any) => l.descricao).sort()).toEqual(['CRED STONE', 'TED RECEBIDA IFOOD']);
+  });
+
+  it('FIN-R2-34: dois créditos IDÊNTICOS com o FITID repetido continuam dois — e o arquivo de um só não cria o terceiro', async () => {
+    const { t, user } = await novaEmpresa();
+    const pix = { d: '20261109', v: '15,00', f: 'DOC-IGUAL', m: 'PIX RECEBIDO MESA 4' };
+    expect(await svc.importar(user, null, sgml([pix, pix]))).toMatchObject({ novos: 2 });
+    expect(await svc.importar(user, null, sgml([pix]))).toMatchObject({ novos: 0 });
+    expect(await svc.importar(user, null, sgml([pix, pix]))).toMatchObject({ novos: 0 });
+    expect(await linhas(t)).toHaveLength(2);
+  });
+
+  it('FIN-R2-12: extrato em dólar (CURDEF=USD) não abre e não grava; o mesmo arquivo em real entra', async () => {
+    const { t, user } = await novaEmpresa();
+    const linhasDoArquivo = [{ d: '20261105', v: '24,99', f: 'USD1', m: 'PIX RECEBIDO' }];
+    const emDolar = Buffer.from(sgml(linhasDoArquivo).toString('latin1').replace('<CURDEF>BRL', '<CURDEF>USD'), 'latin1');
+    const frase = 'Ele é de uma conta em outra moeda, e o Regem lê o extrato em real.';
+    expect(await svc.conferir(t, null, emDolar)).toEqual({ caso: 'nao_abre', motivo: frase });
+    await expect(svc.importar(user, null, emDolar)).rejects.toThrow(`Não consegui abrir esse arquivo. ${frase} Nada foi gravado.`);
+    expect(await linhas(t)).toHaveLength(0);
+    expect(await svc.importar(user, null, sgml(linhasDoArquivo))).toMatchObject({ novos: 1 });
+  });
+
   it('DOIS ENVIOS AO MESMO TEMPO: as transações se cruzam e nada duplica (V98)', async () => {
     const { t, user } = await novaEmpresa();
     // A conta e o sal já existem: nenhuma trava de "primeira vez" põe uma importação atrás da outra antes dos lançamentos.
