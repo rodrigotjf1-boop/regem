@@ -1901,7 +1901,18 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
     setF99Msg('Exportando cardápio do Regem pro 99Food…');
     try {
       const r: any = await api.food99ExportarCatalogo();
-      setF99Msg(`Cardápio exportado: ${r?.produtos ?? 0} itens em ${r?.categorias ?? 0} categorias.`);
+      // O que ficou de fora (INT-R1-16/17): sem código PDV, fora da 99 e esgotado ou pausado — estes ficam indisponíveis lá.
+      const f = r?.deFora ?? {};
+      const fora = [
+        f.semCodigo ? `${f.semCodigo} sem código PDV` : '',
+        f.foraDa99 ? `${f.foraDa99} sem a marca "Está na 99"` : '',
+        f.indisponiveis ? `${f.indisponiveis} esgotados ou pausados na 99` : '',
+      ].filter(Boolean);
+      setF99Msg(
+        `Cardápio exportado: ${r?.produtos ?? 0} itens em ${r?.categorias ?? 0} categorias.` +
+          (fora.length ? ` Ficaram de fora: ${fora.join(', ')}.` : '') +
+          (r?.pausadosNa99 === null ? ' Não deu para deixar indisponíveis na 99 os que ficaram de fora — exporte de novo.' : ''),
+      );
     } catch (e: any) {
       setF99Msg('Erro ao exportar: ' + (e?.message ?? ''));
     } finally {

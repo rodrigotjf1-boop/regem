@@ -31,7 +31,7 @@ import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.servic
 import { proximaData } from '../../common/regras-negocio';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
-import { gorjetaComanda } from '../../common/faturamento';
+import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
 import { formaDoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
 import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
@@ -63,6 +63,23 @@ const gerenteOuPresidente = (perfil?: string | null) => perfil === 'gerente' || 
  */
 const chaveDaIntencao = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A taxa extra da forma de pagamento, em reais com 2 casas (`null` = não informada). FIN-R2-29 da auditoria de 29/11/2026:
+ * a tela mandava o TEXTO digitado e aqui virava `String(Number(texto) || 0)` — "2,50" e "3,75" gravavam 0, "1.200"
+ * gravava 1,2. Agora a tela lê com `lerValorDigitado` e manda o NÚMERO; aqui só passa número, ou o texto de número com
+ * ponto decimal e até 2 casas (o "2.50" que volta do banco numa edição). Vírgula, ponto de milhar, letra ou negativo são
+ * recusados com o motivo — nunca viram zero calado.
+ */
+export function taxaExtraDoCadastro(v: unknown): string | null {
+  if (v === '' || v == null) return null;
+  const texto = typeof v === 'string' ? v.trim() : null;
+  if (texto === '') return null;
+  const n = typeof v === 'number' ? v : texto !== null && /^\d+(\.\d{1,2})?$/.test(texto) ? Number(texto) : NaN;
+  if (!Number.isFinite(n) || n < 0)
+    throw new BadRequestException('Taxa extra inválida: informe o valor em reais, como 2,50.');
+  return (Math.round(n * 100) / 100).toFixed(2);
+}
 
 @Injectable()
 export class FinanceiroService {
@@ -492,16 +509,23 @@ export class FinanceiroService {
 
   // Resumo p/ o topo da tela (base do fluxo de caixa — H2).
   async resumo(tenantId: string, atual: string | null = null) {
-    const r: any = await this.db.execute(sql`
-      select
-        coalesce(sum(case when t.tipo='pagar' then ${SALDO_DO_TITULO} else 0 end),0) as "aPagar",
-        coalesce(sum(case when t.tipo='receber' then ${SALDO_DO_TITULO} else 0 end),0) as "aReceber"
-      from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
-    `);
-    const c: any = await this.db.execute(sql`
-      select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as "saldoCaixa"
-      from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
-    `);
+    // As contas e o saldo do caixa lidos no MESMO instantâneo (como a projeção, FIN-R2-24): eram duas leituras soltas, e a
+    // conta paga entre elas aparecia ainda "a pagar" com a saída já tirada do saldo — o mesmo dinheiro contado duas vezes.
+    const { r, c } = await this.db.transaction(
+      async (tx: any) => ({
+        r: await tx.execute(sql`
+          select
+            coalesce(sum(case when t.tipo='pagar' then ${SALDO_DO_TITULO} else 0 end),0) as "aPagar",
+            coalesce(sum(case when t.tipo='receber' then ${SALDO_DO_TITULO} else 0 end),0) as "aReceber"
+          from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
+        `),
+        c: await tx.execute(sql`
+          select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as "saldoCaixa"
+          from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
+        `),
+      }),
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
     const t = (r.rows ?? r)[0];
     const cx = (c.rows ?? c)[0];
     return {
@@ -666,10 +690,28 @@ export class FinanceiroService {
     // (`common/faturamento.ts`): sai das receitas e aparece à parte — a de cada comanda uma vez, mesmo dividida em formas.
     // Só a gorjeta que ENTROU (PDV-F-02 da revisão de 25/11/2026): proporcional ao recebido da comanda no período, até o total
     // dela. O acerto do salão baixado com R$ 0 (quebra do garçom) deduzia a gorjeta inteira e a receita ficava negativa.
+    // A GORJETA DO PEDIDO DE CANAL (FIN-R2-13, auditoria do Financeiro, 29/11/2026): a comanda do pedido não tem taxa de serviço
+    // — a gorjeta vem nas taxas do pedido (`gorjetaPedido`, a mesma conta do faturamento). O pedido de R$ 110 (R$ 100 de
+    // produtos + R$ 10 de gorjeta) conferido na porta entrava inteiro como receita. A gorjeta entra no caixa por ÚLTIMO: conta
+    // a parte do que entrou da comanda que passa do valor sem gorjeta — o acumulado até o fim do período menos o de antes
+    // dele. Assim a venda do marketplace lançada só pelos itens (a gorjeta nunca passou pelo caixa) não perde nada, e o sinal
+    // num mês e o resto (com a gorjeta) no outro apropriam a gorjeta no mês em que ela entrou.
+    const pedidoDaComanda = sql`(select sum(pex.total) as total, sum(${gorjetaPedido('pex')}) as g
+                                   from pedido_externo pex where pex.comanda_id = c.id and pex.tenant_id = ${tenantId})`;
+    const recebidoAntes = sql`(select coalesce(sum(l.valor), 0) as v from lancamento_caixa l
+                                where l.tenant_id = ${tenantId} and l.comanda_id = c.id and l.tipo = 'entrada' and l.estorno_de is null
+                                  and coalesce(l.categoria, '') not in ('sangria', 'suprimento') and l.id not in (${estornados})
+                                  and l.data < ${inicio})`;
     const gorj: any = await this.db.execute(sql`
-      select coalesce(sum(case when c.total > 0 then ${gorjetaComanda('c')} * least(1, e.recebido / c.total) else 0 end), 0) as v
+      select coalesce(sum(case
+               when pc.total is not null then
+                 least(pc.g, greatest(0, (ant.v + e.recebido) - (pc.total - pc.g))) - least(pc.g, greatest(0, ant.v - (pc.total - pc.g)))
+               when c.total > 0 then ${gorjetaComanda('c')} * least(1, e.recebido / c.total)
+               else 0 end), 0) as v
         from (select comanda_id, sum(valor) as recebido ${entradas} and comanda_id is not null group by comanda_id) e
-        join comanda c on c.id = e.comanda_id and c.tenant_id = ${tenantId}`);
+        join comanda c on c.id = e.comanda_id and c.tenant_id = ${tenantId}
+        left join lateral ${pedidoDaComanda} pc on true
+        left join lateral ${recebidoAntes} ant on true`);
     const desp: any = await this.db.execute(sql`
       select coalesce(categoria,'outros') as categoria, coalesce(sum(valor),0) as v
       from lancamento_caixa
@@ -893,11 +935,23 @@ export class FinanceiroService {
       .from(formaPagamento)
       .where(eq(formaPagamento.tenantId, tenantId))
       .orderBy(formaPagamento.ordem, formaPagamento.nome);
-    // Semeia os padrões na primeira vez (sem quebrar a leitura).
+    // Semeia os padrões na primeira vez (sem quebrar a leitura). Cada padrão nasce com o id da chave de negócio
+    // (empresa + nome, V42) e `on conflict do nothing`: duas primeiras leituras ao mesmo tempo (dois terminais, ou a
+    // nuvem e o servidor da loja, que sincronizam a tabela nos dois sentidos) semeavam 7 cada — 14 formas, 7 nomes
+    // repetidos (FIN-R2-37 da auditoria de 29/11/2026). Agora a segunda não insere nada e relê as mesmas 7.
     if (rows.length === 0) {
-      await this.db.insert(formaPagamento).values(
-        FinanceiroService.FORMAS_PADRAO.map((f, i) => ({ tenantId, nome: f.nome, tipo: f.tipo, ordem: i })),
-      );
+      await this.db
+        .insert(formaPagamento)
+        .values(
+          FinanceiroService.FORMAS_PADRAO.map((f, i) => ({
+            id: uuidDeChave('forma_pagamento_padrao', tenantId, f.nome),
+            tenantId,
+            nome: f.nome,
+            tipo: f.tipo,
+            ordem: i,
+          })),
+        )
+        .onConflictDoNothing();
       return this.db
         .select()
         .from(formaPagamento)
@@ -924,8 +978,7 @@ export class FinanceiroService {
       vals.tiposPedido = Array.isArray(dto.tiposPedido)
         ? dto.tiposPedido.filter((t: string) => tiposPed.includes(t))
         : [];
-    if (dto.taxaExtra !== undefined)
-      vals.taxaExtra = dto.taxaExtra === '' || dto.taxaExtra == null ? null : String(Number(dto.taxaExtra) || 0);
+    if (dto.taxaExtra !== undefined) vals.taxaExtra = taxaExtraDoCadastro(dto.taxaExtra);
     if (dto.obs !== undefined) vals.obs = dto.obs?.trim() || null;
     if (dto.bandeiras != null) vals.bandeiras = Array.isArray(dto.bandeiras) ? dto.bandeiras : [];
     return vals;

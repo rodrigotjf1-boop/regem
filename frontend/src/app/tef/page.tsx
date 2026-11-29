@@ -7,12 +7,13 @@ import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const hora = (d?: string) =>
-  d ? new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—';
+// A hora da transação no fuso da LOJA, não no do computador (FIN-R2-35).
+const hora = (d?: string) => dataHoraNaLoja(d, { hour: '2-digit', minute: '2-digit' });
 
 const COR: Record<string, string> = {
   aprovado: 'bg-ok/10 text-ok',

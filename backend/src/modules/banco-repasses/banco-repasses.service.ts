@@ -9,7 +9,25 @@ import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { AuthUser } from '../../auth/auth-user';
 import { normalizarTexto, resumoComSal, type Fonte } from './mascara';
 import { ArquivoRecusado, lerOfx, type ExtratoOfx } from './ofx';
-import { CHAVES_DE_TIPO, FONTES, SITUACOES, TIPOS, buracoComVendaEm, buracos, diasComLancamento, fraseDaRecusa, fraseSemLancamento, prepararLinhas, situacaoDoTipo, type LancamentoPreparado, type Situacao } from './banco-repasses.regras';
+import {
+  CHAVES_DE_TIPO,
+  FONTES,
+  SITUACOES,
+  TIPOS,
+  buracoComVendaEm,
+  buracos,
+  chavesDaFolga,
+  chavesParaProcurar,
+  conciliarChaves,
+  diasComLancamento,
+  fraseDaRecusa,
+  fraseSemLancamento,
+  prepararLinhas,
+  situacaoDoTipo,
+  temGrupoAmbiguo,
+  type LancamentoPreparado,
+  type Situacao,
+} from './banco-repasses.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -134,17 +152,11 @@ export class BancoRepassesService {
     const sal = salGravado ?? randomBytes(32).toString('hex');
     const { lancamentos, informativas } = prepararLinhas(sal, extrato);
 
-    const jaTem = new Set<string>();
-    if (conta && lancamentos.length) {
-      const achadas = rows(
-        await this.db.execute(sql`
-          select l.chave
-            from jsonb_to_recordset(${JSON.stringify(lancamentos.map((x) => ({ chave: x.chave })))}::jsonb) as x(chave text)
-            join banco_lancamento l on l.conta_id = ${conta.id} and l.chave = x.chave`),
-      );
-      for (const a of achadas) jaTem.add(a.chave as string);
-    }
-    const novos = lancamentos.filter((x) => !jaTem.has(x.chave));
+    // O que já está no banco: a MESMA conta da importação (V74) — pela chave e, no FITID repetido, pelo conteúdo (FIN-R2-34).
+    const existentes = conta ? await this.jaGravadas(this.db, conta.id as string, lancamentos) : new Map<string, string>();
+    const novos = conciliarChaves(lancamentos, existentes)
+      .filter((x) => !x.jaEsta)
+      .map((x) => x.lancamento);
 
     const arquivoHash = salGravado ? resumoComSal(salGravado, buf) : null;
     const anterior = conta && arquivoHash
@@ -176,6 +188,27 @@ export class BancoRepassesService {
       jaEntrouEm: anterior ? new Date(anterior as string).toISOString() : null,
       novosLista: novos.slice(0, NOVOS_NA_CONFERENCIA).map((x) => ({ data: x.data, descricao: x.descricao, valor: x.valor })),
     };
+  }
+
+  /**
+   * As linhas da conta que o arquivo pode repetir: chave → `descricao_hash`. Duas leituras: as chaves de cada linha (e as posições
+   * do grupo de FITID até o tamanho dele no arquivo) e, só nos grupos em que o banco já tem mais, a folga (FIN-R2-34).
+   */
+  private async jaGravadas(executor: any, contaId: string, lancamentos: LancamentoPreparado[]): Promise<Map<string, string>> {
+    const existentes = new Map<string, string>();
+    const procurar = async (chaves: string[]) => {
+      if (!chaves.length) return;
+      const achadas = rows(
+        await executor.execute(sql`
+          select l.chave, l.descricao_hash
+            from jsonb_to_recordset(${JSON.stringify(chaves.map((chave) => ({ chave })))}::jsonb) as x(chave text)
+            join banco_lancamento l on l.conta_id = ${contaId} and l.chave = x.chave`),
+      );
+      for (const a of achadas) existentes.set(a.chave as string, String(a.descricao_hash ?? ''));
+    };
+    await procurar(chavesParaProcurar(lancamentos));
+    await procurar(chavesDaFolga(lancamentos, existentes));
+    return existentes;
   }
 
   private async saldoAnterior(contaId: string): Promise<{ centavos: number; em: string } | null> {
@@ -227,7 +260,19 @@ export class BancoRepassesService {
             throw new ConflictException(`Esse arquivo é da conta final ${extrato.finalDaConta}, e a loja usa a conta final ${conta.final}. Nada foi gravado.`);
           }
 
-          const { lancamentos } = prepararLinhas(sal, extrato);
+          const { lancamentos: preparados } = prepararLinhas(sal, extrato);
+          // A chave de cada linha depois de conferir o que já está na conta (FIN-R2-34); o que já está não entra de novo.
+          let existentes = await this.jaGravadas(tx, conta.id as string, preparados);
+          if (temGrupoAmbiguo(preparados, existentes)) {
+            // Grupo de FITID repetido: a posição livre depende do que já está — a conta fica TRAVADA e a leitura é refeita depois
+            // da trava, senão duas importações juntas davam a mesma posição a linhas diferentes. Sem grupo ambíguo, nada trava: o
+            // índice único (conta, chave) decide sozinho (V98).
+            await tx.execute(sql`select 1 from banco_conta where id = ${conta.id} for update`);
+            existentes = await this.jaGravadas(tx, conta.id as string, preparados);
+          }
+          const conciliados = conciliarChaves(preparados, existentes);
+          const lancamentos = conciliados.map((x) => x.lancamento);
+          const aInserir = conciliados.filter((x) => !x.jaEsta).map((x) => x.lancamento);
           const arquivoHash = resumoComSal(sal, buf);
           const imp = rows(
             await tx.execute(sql`
@@ -240,7 +285,9 @@ export class BancoRepassesService {
 
           // Uma instrução só, na ordem da chave (duas importações juntas pegam as travas na mesma ordem). O índice único decide o
           // que entra: quem chegou depois não duplica.
-          const ordenados = [...lancamentos].sort((a, b) => (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0));
+          const ordenados = aInserir
+            .map((x) => ({ chave: x.chave, data: x.data, valor: x.valor, descricao: x.descricao, hash: x.hash, fonte: x.fonte, situacao: x.situacao }))
+            .sort((a, b) => (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0));
           const inseridos = ordenados.length
             ? rows(
                 await tx.execute(sql`

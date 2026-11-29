@@ -13,6 +13,8 @@ export type MotivoConferido =
   | 'semPrecoNoRegem'
   | 'precoDiferente'
   | 'precosDiferentesNosGrupos'
+  | 'semPrecoNoApp'
+  | 'publicadoPeloId'
   | null;
 
 /** Uma linha da conferência (o servidor compara; a tela só mostra e filtra). */
@@ -111,10 +113,18 @@ export function seloDa(l: LinhaConferida, canal: CanalConferido): { tom: 'ok' | 
       };
     case 'preco':
       if (l.motivo === 'semPrecoNoRegem') return { tom: 'aviso', rotulo: 'Sem preço no Regem', frase: `No Regem o preço ${a.do} está em branco.` };
+      if (l.motivo === 'semPrecoNoApp')
+        return { tom: 'aviso', rotulo: 'Sem preço no app', frase: `${a.nome} não informou o preço deste item · Regem ${reais(l.regem?.preco)}` };
       if (l.motivo === 'precosDiferentesNosGrupos')
         return { tom: 'aviso', rotulo: 'Preço diferente', frase: `${a.nome}: ${precoNoApp(l)}, conforme o grupo · Regem ${reais(l.regem?.preco)}` };
       return { tom: 'aviso', rotulo: 'Preço diferente', frase: `${a.nome} ${precoNoApp(l)} · Regem ${reais(l.regem?.preco)}` };
     case 'naoLiga':
+      if (l.motivo === 'publicadoPeloId')
+        return {
+          tom: 'critico',
+          rotulo: 'Sem código PDV no Regem',
+          frase: `Está ${a.no} com o id do produto (exportado sem código PDV): o preço e a pausa não chegam lá. Cadastre o código PDV no produto e exporte o catálogo de novo.`,
+        };
       if (l.motivo === 'semCodigo')
         return {
           tom: 'critico',
@@ -138,7 +148,7 @@ export function seloDa(l: LinhaConferida, canal: CanalConferido): { tom: 'ok' | 
     case 'ignorada':
       return { tom: 'neutro', rotulo: 'Ignorada', frase: 'Fica fora das contagens até você desfazer.' };
     default:
-      return { tom: 'ok', rotulo: 'Igual', frase: l.ligaPeloId ? 'Liga pelo id do produto (exportado sem código PDV); preço igual.' : 'Código e preço iguais.' };
+      return { tom: 'ok', rotulo: 'Igual', frase: 'Código e preço iguais.' };
   }
 }
 

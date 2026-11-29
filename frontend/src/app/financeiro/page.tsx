@@ -13,6 +13,7 @@ import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
 import { lerValorDigitado } from '@/lib/valor-digitado';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { chavesAteDarCerto } from '@/lib/intencao-do-caixa';
 import { uuid } from '@/lib/uuid';
 import { toast } from '@/lib/toast';
@@ -49,6 +50,8 @@ export default function FinanceiroPage() {
   const [fluxo, setFluxo] = useState<any>(null);
   const [dre, setDre] = useState<any>(null);
   const [titulos, setTitulos] = useState<any[] | null>(null);
+  // De qual aba é a lista que está na tela: a da aba anterior nunca aparece sob a aba nova (FIN-R2-31).
+  const [titulosDe, setTitulosDe] = useState<string | null>(null);
   const [fornecedores, setFornecedores] = useState<any[]>([]);
   const [filtro, setFiltro] = useState('pagar');
   const [ver, setVer] = useState(0);
@@ -74,33 +77,41 @@ export default function FinanceiroPage() {
   const [pagandoOcupado, setPagandoOcupado] = useState(false);
   const chavesDoEstorno = useRef(chavesAteDarCerto(uuid));
 
+  // Só a leitura mais nova pinta a tela (V64, FIN-R2-31): trocar de "A pagar" para "Pagos" antes de a primeira voltar
+  // deixava a lista de contas EM ABERTO, com o botão "Pagar", embaixo da aba "Pagos".
+  const ler = useRef(soAMaisNova()).current;
   const carregar = useCallback(async (f: string) => {
     // Gerente não acessa dados financeiros — só as formas de pagamento (card próprio).
     if (!isPresidente) return;
     setErro('');
-    try {
-      const [res, forn, flx, dr, emp] = await Promise.all([
-        api.financeiroResumo(),
-        api.fornecedores(),
-        api.financeiroFluxo(30),
-        api.financeiroDre(),
-        api.empresaMinha(),
-      ]);
-      setResumo(res);
-      setFornecedores(forn);
-      setFluxo(flx);
-      setDre(dr);
-      setMirrorDias(Number((emp as any)?.mirrorDias) || 60);
-      setSnapshotHora(String((emp as any)?.snapshotHora ?? '06:00').slice(0, 5));
-      const t =
-        f === 'pago'
-          ? await api.financeiroTitulos(undefined, 'pago')
-          : await api.financeiroTitulos(f, 'aberto');
-      setTitulos(t);
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar');
-    }
-  }, [isPresidente]);
+    await ler(
+      async () => {
+        const [res, forn, flx, dr, emp] = await Promise.all([
+          api.financeiroResumo(),
+          api.fornecedores(),
+          api.financeiroFluxo(30),
+          api.financeiroDre(),
+          api.empresaMinha(),
+        ]);
+        const t =
+          f === 'pago'
+            ? await api.financeiroTitulos(undefined, 'pago')
+            : await api.financeiroTitulos(f, 'aberto');
+        return { res, forn, flx, dr, emp, t };
+      },
+      ({ res, forn, flx, dr, emp, t }) => {
+        setResumo(res);
+        setFornecedores(forn);
+        setFluxo(flx);
+        setDre(dr);
+        setMirrorDias(Number((emp as any)?.mirrorDias) || 60);
+        setSnapshotHora(String((emp as any)?.snapshotHora ?? '06:00').slice(0, 5));
+        setTitulos(t);
+        setTitulosDe(f);
+      },
+      (e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar'),
+    );
+  }, [isPresidente, ler]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -249,6 +260,8 @@ export default function FinanceiroPage() {
     { name: 'fornecedorId', label: 'Fornecedor', type: 'select', options: optForn, defaultValue: editVals?.fornecedorId },
     { name: 'fotoRef', label: 'Comprovante / boleto (opcional)', type: 'image', defaultValue: editVals?.fotoRef },
   ];
+  // A lista só aparece sob a aba de onde veio; enquanto a da aba nova não chega, o esqueleto (FIN-R2-31).
+  const listaDaAba = titulosDe === filtro ? titulos : null;
 
   return (
     <Shell eyebrow="Gestão · financeiro" title="Financeiro">
@@ -410,6 +423,7 @@ export default function FinanceiroPage() {
             <button
               key={f.valor}
               type="button"
+              aria-pressed={filtro === f.valor}
               onClick={() => setFiltro(f.valor)}
               className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
                 filtro === f.valor
@@ -424,13 +438,13 @@ export default function FinanceiroPage() {
 
         {/* Lista */}
         <div className="space-y-2">
-          {titulos === null && <SkeletonList rows={4} />}
-          {titulos?.length === 0 && (
+          {listaDaAba === null && <SkeletonList rows={4} />}
+          {listaDaAba?.length === 0 && (
             <Card className="p-8 text-center text-sm text-muted-foreground">
               Nenhuma conta {filtro === 'pago' ? 'paga' : 'em aberto'} aqui.
             </Card>
           )}
-          {titulos?.map((t) => (
+          {listaDaAba?.map((t) => (
             <Card key={t.id} className="flex items-center gap-3 p-4">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
