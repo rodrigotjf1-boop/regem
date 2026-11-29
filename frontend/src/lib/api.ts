@@ -1157,7 +1157,12 @@ export const api = {
     }>,
   // A Rota da cozinha (onda 2 da auditoria do KDS, mig 410): a ordem das etapas e o "vai para" de cada KDS da loja.
   kdsRota: () => req('/producao/kds/rota') as Promise<import('./rota-cozinha').Rota>,
-  salvarKdsRota: (body: { etapas: { nome: string; kds: string[] }[]; vai: Record<string, string | null> }) =>
+  // `base` = a rota como a tela a leu ao começar a edição: o servidor recusa (409) se ela mudou depois (KDS-R2-09).
+  salvarKdsRota: (body: {
+    etapas: { nome: string; kds: string[] }[];
+    vai: Record<string, string | null>;
+    base?: { etapas: { nome: string; kds: string[] }[]; vai: Record<string, string | null> };
+  }) =>
     req('/producao/kds/rota', { method: 'PUT', body: JSON.stringify(body) }) as Promise<import('./rota-cozinha').Rota>,
   // "Por onde o pedido passa?": o roteamento de verdade de um produto nesta loja.
   kdsRotaSimular: (produtoId: string) =>
@@ -1167,6 +1172,8 @@ export const api = {
       estacoes: boolean;
       caminhos: { inicio: string; passos: string[] }[];
       impressoras: { id: string; nome: string; padrao: boolean }[];
+      /** A via de produção espera o KDS avançar (impressão adiada) — a mesma regra da venda (KDS-R1-30). Ausente = sai na venda. */
+      papelEsperaOKds?: boolean;
     }>,
   // A faixa da pausa no KDS: os canais pausados agora na loja (onda 2 da auditoria do KDS).
   kdsPausas: () =>

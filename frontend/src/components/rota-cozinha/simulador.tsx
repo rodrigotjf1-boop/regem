@@ -139,7 +139,10 @@ export function Simulador({ rota }: { rota: Rota }) {
 }
 
 function Resultado({ res, rota, tv, nome }: { res: Resultado; rota: Rota; tv: Passo[]; nome: (id: string) => string }) {
-  const papel: Passo[] = res.impressoras.map((i) => ({ nome: `Papel · ${i.nome}`, detalhe: i.padrao ? 'impressora padrão, na hora da venda' : 'na hora da venda', papel: true }));
+  // Quando sai o papel: na venda, ou quando o KDS avança o pedido (a impressão da produção espera o KDS) — a MESMA regra da
+  // venda, que o servidor devolve (auditoria do KDS, rodada 2, KDS-R1-30: antes dizia "na hora da venda" com a impressão adiada).
+  const quando = res.papelEsperaOKds ? 'quando o KDS avança o pedido' : 'na hora da venda';
+  const papel: Passo[] = res.impressoras.map((i) => ({ nome: `Papel · ${i.nome}`, detalhe: i.padrao ? `impressora padrão, ${quando}` : quando, papel: true }));
   if (!res.vaiParaProducao)
     return <p className="text-sm">{res.produto.nome} não vai para a produção: não aparece em KDS nem sai na via da cozinha.</p>;
   if (!res.caminhos.length)
@@ -166,7 +169,9 @@ function Resultado({ res, rota, tv, nome }: { res: Resultado; rota: Rota; tv: Pa
       ))}
       {papel.length > 0 && (
         <>
-          <p className={`text-sm ${texto2}`}>Também sai em papel, na hora da venda:</p>
+          <p className={`text-sm ${texto2}`}>
+            {res.papelEsperaOKds ? 'Também sai em papel, quando o KDS avança o pedido (a impressão espera o KDS):' : 'Também sai em papel, na hora da venda:'}
+          </p>
           <Passos passos={papel} />
         </>
       )}
