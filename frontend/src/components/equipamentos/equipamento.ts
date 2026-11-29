@@ -70,6 +70,12 @@ export const SITUACAO: Record<SituacaoEq, { tom: Tom; rotulo: string }> = {
   revogado: { tom: 'neutro', rotulo: 'revogado' },
 };
 
+/**
+ * Marca no mapa de estados das impressoras: a leitura do estado FALHOU e não há leitura anterior (IMP-R1-25 da auditoria da
+ * Impressão, 28/11/2026). Antes a falha virava um mapa vazio e a impressora sem papel passava a selo verde "ativo".
+ */
+export const ESTADO_NAO_LIDO = '__estado_nao_lido__';
+
 // O que a impressora RESPONDEU (mig 324; `ESTADOS_IMPRESSORA` do servidor). "pronta" não vira selo.
 export const ESTADO_IMPRESSORA: Record<string, { tom: Tom; rotulo: string }> = {
   papel_acabando: { tom: 'aviso', rotulo: 'papel acabando' },
@@ -119,6 +125,8 @@ export function situacaoDe(e: any, estado: Record<string, any>, todos: any[] = [
     return e.estacao?.vistoEm || e.pareado ? 'mudo' : 'nunca';
   }
   if (e.tipo === 'impressora') {
+    // A leitura do estado falhou e não há leitura anterior: "precisa de atenção", nunca "ativo" (IMP-R1-25).
+    if (estado[ESTADO_NAO_LIDO]) return 'atencao';
     const s = estado[e.id];
     if (s?.semResponder) return 'mudo';
     if (s?.estado && ESTADO_IMPRESSORA[s.estado]) return 'atencao';
@@ -169,6 +177,7 @@ export function seloDe(e: any, estado: Record<string, any>, todos: any[] = []): 
   }
   if (e.tipo === 'servidor_local' && sit === 'mudo' && e.servidor?.vistoEm) return { tom: 'critico', rotulo: `sem responder · há ${tempoDesde(e.servidor.vistoEm)}` };
   if (e.tipo === 'impressora' && sit === 'atencao') {
+    if (estado[ESTADO_NAO_LIDO]) return { tom: 'aviso', rotulo: 'estado não lido' };
     const s = estado[e.id];
     if (s?.estado && ESTADO_IMPRESSORA[s.estado]) return ESTADO_IMPRESSORA[s.estado];
     return { tom: 'aviso', rotulo: 'esperando a estação' };
