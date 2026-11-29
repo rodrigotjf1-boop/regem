@@ -49,7 +49,16 @@ import {
   SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_DANFE_INSERIR, SQL_JOB_DO_COMANDO,
   SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE,
 } from './impressao-fila.mjs';
-import { idDoJobDoComando, respostaDoComandoImprimir, impressorasQueEsperam } from './comando-imprimir.mjs';
+import {
+  comandoVelho,
+  esperaDoTexto,
+  esperaParaTexto,
+  idDoJobDoComando,
+  impressorasQueEsperam,
+  MAX_PAGINAS_DE_COMANDOS,
+  pedirProximaPagina,
+  respostaDoComandoImprimir,
+} from './comando-imprimir.mjs';
 import { SQL_ALTERACAO_PEDIDA, paramsDaAlteracaoPedida } from './alteracao-pedida.mjs';
 import { reiniciarServicoDeImpressao } from './comando-reiniciar-impressao.mjs';
 import {
@@ -2199,7 +2208,25 @@ async function imprimirDanfeLocal(dados) {
 // (IMP-R1-06) — `comando-imprimir.mjs`. Devolve { ok, resultado } ou { esperar: true }. Enquanto espera, a impressora vai à
 // nuvem (`impressorasEsperandoAgora`, na batida e na busca dos comandos) e os comandos dela ficam de fora da vez dos outros.
 const impressoraFaltandoDesde = new Map();
+// O início da espera de cada impressora fica GRAVADO (IMP-R1-06, rodada 2): o reinício do serviço não recomeça os 20 min.
+const CHAVE_ESPERA_IMPRESSORA = 'impressoras_esperando';
+let esperaCarregada = false;
+let esperaGravada = '{}';
+async function carregarEsperaGravada() {
+  if (esperaCarregada) return;
+  const gravada = esperaDoTexto(await getState(CHAVE_ESPERA_IMPRESSORA, '{}'));
+  for (const [id, desde] of gravada) if (!impressoraFaltandoDesde.has(id)) impressoraFaltandoDesde.set(id, desde);
+  esperaGravada = esperaParaTexto(impressoraFaltandoDesde);
+  esperaCarregada = true;
+}
+async function gravarEspera() {
+  const texto = esperaParaTexto(impressoraFaltandoDesde);
+  if (texto === esperaGravada) return;
+  await setState(CHAVE_ESPERA_IMPRESSORA, texto).catch(() => {}); // falhou: grava na próxima vez
+  esperaGravada = texto;
+}
 async function impressorasEsperandoAgora() {
+  await carregarEsperaGravada();
   if (!impressoraFaltandoDesde.size) return [];
   return impressorasQueEsperam({
     vistoSemImpressora: impressoraFaltandoDesde,
@@ -2207,8 +2234,11 @@ async function impressorasEsperandoAgora() {
     existe: async (id) => (await pool.query(SQL_IMPRESSORA_EXISTE, [id])).rowCount > 0,
   });
 }
-async function imprimirDaNuvem(d, comandoId) {
+async function imprimirDaNuvem(d, comandoId, criadoEm) {
   if (!d?.equipamentoId || !d?.conteudo) return { ok: true, resultado: 'sem impressora ou sem conteúdo' };
+  // O comando velho que volta (a confirmação dele se perdeu) não imprime de novo: a fila já limpou o trabalho dele e não haveria
+  // com o que conferir a repetição (IMP-R1-05, rodada 2).
+  if (comandoVelho(criadoEm, Date.now())) return { ok: true, resultado: 'comando com mais de 48 h: não imprime de novo' };
   const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
   const r = await pool.query(SQL_JOB_DO_COMANDO, [
     d.equipamentoId, minha, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo),
@@ -2264,17 +2294,35 @@ async function enfileirarTesteLocal(soEsta = null) {
 
 // Comandos remotos (Fase 4): a distribuição enfileira (ex.: rollback); o edge busca
 // e executa localmente. Best-effort; confirma o resultado na nuvem.
+// A página de comandos: as impressoras que esperam vão de fora (IMP-R1-06) e `depois` pede a seguinte (IMP-R2-13).
+async function buscarComandos(depois) {
+  const esperando = await impressorasEsperandoAgora().catch(() => []);
+  const params = [];
+  if (esperando.length) params.push(`esperando=${esperando.map(encodeURIComponent).join(',')}`);
+  if (depois) params.push(`depois=${encodeURIComponent(depois)}`);
+  const res = await fetchT(`${CLOUD}/edge/comandos${params.length ? `?${params.join('&')}` : ''}`, { headers: { 'x-sync-token': TOKEN } });
+  if (!res.ok) return null;
+  return res.json();
+}
+
 async function verificarComandos(jaRecebidos) {
   try {
-    let cmds = jaRecebidos;
-    if (!cmds) {
-      const esperando = await impressorasEsperandoAgora().catch(() => []); // IMP-R1-06: fora da vez dos outros
-      const q = esperando.length ? `?esperando=${esperando.map(encodeURIComponent).join(',')}` : '';
-      const res = await fetchT(`${CLOUD}/edge/comandos${q}`, { headers: { 'x-sync-token': TOKEN } });
-      if (!res.ok) return;
-      cmds = await res.json();
+    await carregarEsperaGravada();
+    let cmds = jaRecebidos ?? (await buscarComandos(null));
+    for (let pagina = 0; Array.isArray(cmds) && cmds.length && pagina < MAX_PAGINAS_DE_COMANDOS; pagina++) {
+      const esperaram = await tratarPaginaDeComandos(cmds);
+      await gravarEspera();
+      // A página inteira ficou esperando (impressoras ausentes além das 50 da lista): a próxima, depois do último (IMP-R2-13).
+      if (!pedirProximaPagina(cmds.length, esperaram)) break;
+      cmds = await buscarComandos(cmds[cmds.length - 1].id);
     }
-    if (!Array.isArray(cmds) || !cmds.length) return;
+  } catch { /* sem rede — tenta no próximo ciclo */ }
+}
+
+// Trata uma página de comandos; devolve quantos ficaram esperando (sem confirmar).
+async function tratarPaginaDeComandos(cmds) {
+  let esperaram = 0;
+  {
     for (const c of cmds) {
       let ok = true, resultado = '';
       try {
@@ -2287,10 +2335,11 @@ async function verificarComandos(jaRecebidos) {
         } else if (c.comando === 'imprimir_danfe') {
           resultado = await imprimirDanfeLocal(c.dados);
         } else if (c.comando === 'imprimir') {
-          const r = await imprimirDaNuvem(c.dados, c.id);
+          const r = await imprimirDaNuvem(c.dados, c.id, c.criadoEm);
           if (r.esperar) {
             // A impressora ainda não desceu para este servidor (IMP-R1-06): sem confirmar — o comando volta no próximo ciclo.
             console.log(`comando imprimir ${String(c.id).slice(0, 8)} espera a impressora ${String(c.dados?.equipamentoId).slice(0, 8)} chegar a este servidor`);
+            esperaram++;
             continue;
           }
           ok = r.ok;
@@ -2310,7 +2359,8 @@ async function verificarComandos(jaRecebidos) {
       }).catch(() => {});
       console.log(`comando ${c.comando} -> ${ok ? 'ok' : 'erro'}: ${resultado}`);
     }
-  } catch { /* sem rede — tenta no próximo ciclo */ }
+  }
+  return esperaram;
 }
 
 // ===== CONFERÊNCIA RÁPIDA DOS PEDIDOS (ERR-280) =====

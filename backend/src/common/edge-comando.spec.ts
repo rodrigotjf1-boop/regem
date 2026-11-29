@@ -59,6 +59,32 @@ descrever('edge_comando com destino (Postgres real)', () => {
   });
   beforeEach(() => q(`delete from edge_comando`));
 
+  // IMP-R2-13 (auditoria da Impressão, rodada 2, 29/11/2026): 60 impressoras ausentes; a lista que o servidor manda tem só 50.
+  // Os comandos das outras 10 ocupavam a página para sempre (o servidor as deixa esperando) e o comando da impressora que
+  // existe nunca chegava. Agora o servidor pede a página seguinte (`depois`), e o comando leva a data (`criadoEm`).
+  it('IMP-R2-13: com a página inteira esperando, a página seguinte traz o comando da impressora disponível', async () => {
+    const ausentes = Array.from({ length: 60 }, () => randomUUID());
+    for (const [i, imp] of ausentes.entries()) {
+      await q(
+        `insert into edge_comando (tenant_id, comando, equipamento_id, unidade_id, dados, criado_em)
+         values ($1, 'imprimir', $2, $3, $4::jsonb, now() - make_interval(secs => $5))`,
+        [T, SRV_A, A, JSON.stringify({ equipamentoId: imp, conteudo: 'x' }), 600 - i],
+      );
+    }
+    const disponivel = randomUUID();
+    await q(
+      `insert into edge_comando (tenant_id, comando, equipamento_id, unidade_id, dados) values ($1, 'imprimir', $2, $3, $4::jsonb)`,
+      [T, SRV_A, A, JSON.stringify({ equipamentoId: disponivel, conteudo: 'y' })],
+    );
+    const lista = ausentes.slice(0, 50);
+    const pagina1 = await comandosDoServidor(db, T, SRV_A, lista);
+    expect(pagina1).toHaveLength(10);
+    expect(pagina1.every((c: any) => ausentes.slice(50).includes(c.dados.equipamentoId))).toBe(true);
+    expect(pagina1[0].criadoEm).toBeTruthy();
+    const pagina2 = await (comandosDoServidor as any)(db, T, SRV_A, lista, pagina1[pagina1.length - 1].id);
+    expect(pagina2.map((c: any) => c.dados.equipamentoId)).toEqual([disponivel]);
+  });
+
   it('comando da loja A só chega ao servidor da loja A', async () => {
     await enfileirarComandoEdge(db, T, 'testar_impressora', { unidadeId: A });
     expect((await comandosDoServidor(db, T, SRV_A)).map((c: any) => c.comando)).toEqual(['testar_impressora']);
