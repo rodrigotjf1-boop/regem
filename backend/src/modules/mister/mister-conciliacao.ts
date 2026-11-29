@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { brutoPedido } from '../../common/faturamento';
 import { sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { FUSO_SQL, noPeriodo } from '../../common/fuso-sql';
-import { GATEWAYS_DO_PIX } from '../../common/prazo-estorno-pix';
+import { GATEWAYS_DO_PIX, PRAZO_DO_DESFECHO_DIAS } from '../../common/prazo-estorno-pix';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -59,13 +59,20 @@ export async function pixSemEstorno(db: any, e: EscopoDaConciliacao): Promise<Pa
      ${sqlUnidadeOuRede('pe.unidade_id', e.unidade)} and ${noPeriodo('pe.cancelado_em', e.ini, e.fim)}
      and pe.cancelado_em < now() - make_interval(mins => ${FOLGA_DA_CONCILIACAO_MIN})
      and (es.id is null or es.situacao = 'falhou'
-          or (es.situacao in ('pendente', 'processando') and es.atualizado_em < now() - make_interval(mins => ${FOLGA_DA_CONCILIACAO_MIN})))`;
+          or (es.situacao in ('pendente', 'processando')
+              and (es.estorno_id is not null or es.atualizado_em < now() - make_interval(mins => ${FOLGA_DA_CONCILIACAO_MIN}))))`;
   const [total] = linhas(await db.execute(sql`select count(*)::int as qtd, coalesce(sum(pe.total), 0) as valor ${onde}`));
   const exemplos = linhas(
     await db.execute(sql`
       select pe.canal, pe.numero, pe.display_id as "displayId", pe.total as valor, pe.gateway_provider as provedor,
              to_char(pe.cancelado_em at time zone ${FUSO_SQL}, 'DD/MM HH24:MI') as quando,
-             case when es.id is null then 'sem_pedido_de_estorno' when es.situacao = 'falhou' then 'estorno_falhou' else 'estorno_parado' end as situacao,
+             -- O estorno EM PROCESSAMENTO no provedor (o protocolo guardado, rodada 3 do Financeiro): "aguardando o banco" até o
+             -- prazo do desfecho; só depois dele é "parado" (a rotina do estorno o passa a uma pessoa no mesmo prazo).
+             case when es.id is null then 'sem_pedido_de_estorno' when es.situacao = 'falhou' then 'estorno_falhou'
+                  when es.estorno_id is not null and es.situacao in ('pendente', 'processando')
+                       and es.criado_em > now() - make_interval(days => ${PRAZO_DO_DESFECHO_DIAS}) then 'aguardando_banco'
+                  else 'estorno_parado' end as situacao,
+             case when es.situacao in ('pendente', 'processando') then es.estorno_id end as protocolo,
              es.erro
         ${onde}
        order by pe.cancelado_em desc
