@@ -97,6 +97,7 @@ import { instanteDe } from '../../common/fuso-sql';
 import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
+import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1112,7 +1113,8 @@ export class VendasService {
         })
         .returning();
 
-      let total = 0;
+      // As linhas da conta: o total sai da regra única (`common/total-da-venda.ts`, FIN-R2-07) — a mesma da tela e do troco.
+      const linhasDaConta: { precoUnitario: number; quantidade: number }[] = [];
       const itensProducao: ItemProducao[] = [];
       const foraDaProducao: ItemForaDaProducao[] = []; // o resto da venda — só na via completa da produção
       const viaClienteItens: any[] = []; // p/ cupom do cliente
@@ -1175,7 +1177,7 @@ export class VendasService {
           // Desconto pela quantidade TOTAL pedida (qtd), não só a vendida no ato.
           preco = precoComAtacado(preco, faixas, qtd);
         }
-        total += preco * qtdVenda;
+        linhasDaConta.push({ precoUnitario: preco, quantidade: qtdVenda });
 
         const obs = (it as any).observacao || null;
         const [ci] = await tx
@@ -1250,11 +1252,12 @@ export class VendasService {
         foraDaProducao,
       );
 
-      const totalComTaxa = total * (1 + taxa / 100);
       // Tudo em centavos (A-03 da revisão de 24/11/2026): o total gravado na venda e a soma do que entra no caixa são o
       // MESMO número. Antes, a comanda ficava com R$ 50,00 e o caixa com R$ 49,96 (a tolerância de 5 centavos aceitava a
-      // soma e cada parte era gravada como veio).
-      const totalCent = Math.round(totalComTaxa * 100);
+      // soma e cada parte era gravada como veio). E o total é o da regra ÚNICA (FIN-R2-07): antes, R$ 10,95 + 10% dava
+      // R$ 12,05 aqui e R$ 12,04 na tela (troco errado), e 500 g a R$ 19,99/kg dava R$ 9,99.
+      const conta = totalDaVenda(linhasDaConta, taxa);
+      const totalCent = conta.totalCentavos;
       await tx
         .update(comanda)
         .set({ total: (totalCent / 100).toFixed(2) })
@@ -1326,7 +1329,7 @@ export class VendasService {
         comandaId: cmd.id,
         senha,
         senhaPrefixo: dto.mesa ? null : PREFIXO_BALCAO,
-        subtotal: Number(total.toFixed(2)),
+        subtotal: conta.subtotalCentavos / 100,
         taxaServicoPct: taxa,
         total: totalCent / 100,
         producaoPayloads,
@@ -1961,6 +1964,44 @@ export class VendasService {
     // banco (nunca do cliente). Ver `itensDoTotem`.
     const itensTotem = await this.itensDoTotem(this.db, tenantId, dto.itens);
 
+    // O QUE FOI COBRADO TEM DE SER O TOTAL DA VENDA, centavo a centavo (FIN-R2-08). O pagamento do totem já foi capturado
+    // (cartão/PIX): antes, até 5 centavos de diferença passavam — a comanda ficava com R$ 50,00 e o caixa com R$ 49,96, sem
+    // ninguém saber. Os preços vêm do mesmo cadastro que o totem usa, então diferença é preço velho no totem (ou conta
+    // errada): a venda é recusada ANTES de gravar qualquer coisa, com os dois valores, e o totem segue o caminho de
+    // pagamento que não virou venda (estorno pelo GoGeM). A recusa fica na trilha com os valores.
+    const contaDoTotem = totalDaVenda(
+      itensTotem.map((it) => ({ precoUnitario: it.precoUnitario, quantidade: it.quantidade })),
+      Number(dto.taxaServicoPct) || 0,
+    );
+    const cobradoCentavos = dto.pagamentos.reduce((s, p) => s + Math.round((Number(p.valor) || 0) * 100), 0);
+    if (dto.pagamentos.some((p) => !(Number(p.valor) > 0)) || cobradoCentavos !== contaDoTotem.totalCentavos) {
+      const brlDe = (c: number) => (c / 100).toFixed(2).replace('.', ',');
+      await this.auditoria.registrar({
+        tenantId,
+        atorId: null,
+        atorPerfil: 'servico',
+        tipo: 'venda',
+        acao: 'venda_totem_recusada_valor',
+        unidadeId,
+        detalhe: {
+          idempotencyKey: dto.idempotencyKey,
+          totalCentavos: contaDoTotem.totalCentavos,
+          cobradoCentavos,
+          pagamentos: dto.pagamentos.map((p) => ({ forma: p.forma, centavos: Math.round((Number(p.valor) || 0) * 100) })),
+          equipamentoId: ctx.equipamentoId,
+        },
+      });
+      this.logger.warn(
+        `venda do totem recusada: cobrado ${cobradoCentavos} centavos, a venda vale ${contaDoTotem.totalCentavos} (tenant ${tenantId}, equipamento ${ctx.equipamentoId ?? '-'})`,
+      );
+      throw new BadRequestException({
+        code: 'TOTAL_DIFERENTE_DO_COBRADO',
+        message: `O valor cobrado (R$ ${brlDe(cobradoCentavos)}) não é o total da venda (R$ ${brlDe(contaDoTotem.totalCentavos)}). A venda não foi registrada: o pagamento precisa ser estornado.`,
+        totalCentavos: contaDoTotem.totalCentavos,
+        cobradoCentavos,
+      });
+    }
+
     // COM NFC-e, A COZINHA SÓ RECEBE DEPOIS DA NOTA. No totem a compra só termina com o cupom
     // fiscal na mão do cliente: se a nota não sair, a venda é desfeita e o pagamento estornado —
     // e aí a comida já estaria sendo feita para um pedido que não existe mais. A via da cozinha
@@ -1998,7 +2039,6 @@ export class VendasService {
           })
           .returning();
 
-        let total = 0;
         const itensProducao: ItemProducao[] = [];
         const foraDaProducao: ItemForaDaProducao[] = []; // o resto da venda — só na via completa da produção
         const consumo = new Map<string, number>(); // baixa agregada por item
@@ -2008,7 +2048,6 @@ export class VendasService {
           const p = it.produto;
           const qtd = it.quantidade;
           const preco = it.precoUnitario; // produto + adicionais
-          total += preco * qtd;
           const obs = it.observacao ?? null;
           const [ci] = await tx
             .insert(comandaItem)
@@ -2077,21 +2116,13 @@ export class VendasService {
               foraDaProducao,
             );
 
-        const totalComTaxa = total * (1 + taxa / 100);
+        // O total da regra única, já conferido com o que foi cobrado antes da transação (FIN-R2-07/08): comanda = caixa.
         await tx
           .update(comanda)
-          .set({ total: String(totalComTaxa.toFixed(2)) })
+          .set({ total: (contaDoTotem.totalCentavos / 100).toFixed(2) })
           .where(eq(comanda.id, cmd.id));
 
-        // Pré-pago no totem (TEF/PIX): soma tem de bater; sem sessão de caixa.
-        const somaPag = dto.pagamentos.reduce(
-          (s, p) => s + (Number(p.valor) || 0),
-          0,
-        );
-        if (Math.abs(somaPag - totalComTaxa) > 0.05)
-          throw new BadRequestException(
-            `A soma dos pagamentos (${somaPag.toFixed(2)}) não bate com o total (${totalComTaxa.toFixed(2)}).`,
-          );
+        // Pré-pago no totem (TEF/PIX): sem sessão de caixa; cada forma entra com o valor EXATO que foi capturado.
         for (const pg of dto.pagamentos) {
           await tx.insert(comandaPagamento).values({
             tenantId,
@@ -2123,9 +2154,9 @@ export class VendasService {
           comandaId: cmd.id,
           senha,
           senhaPrefixo: PREFIXO_BALCAO,
-          subtotal: Number(total.toFixed(2)),
+          subtotal: contaDoTotem.subtotalCentavos / 100,
           taxaServicoPct: taxa,
-          total: Number(totalComTaxa.toFixed(2)),
+          total: contaDoTotem.totalCentavos / 100,
           producaoPayloads,
           itensProducao,
         };
@@ -3081,11 +3112,9 @@ export class VendasService {
           .select()
           .from(comandaItem)
           .where(eq(comandaItem.comandaId, c.id));
-        const total = itens.reduce(
-          (s, it) => s + Number(it.precoUnitario) * Number(it.quantidade),
-          0,
-        );
-        return { ...c, itens, total: Number(total.toFixed(2)) };
+        // A mesma regra do fechamento (FIN-R2-07): o que a mesa mostra aberta é o subtotal que a comanda vai fechar.
+        const total = itens.reduce((s, it) => s + centavosDaLinha(it.precoUnitario, it.quantidade), 0) / 100;
+        return { ...c, itens, total };
       }),
     );
     return { ...m, comandas: comComItens };
@@ -3578,11 +3607,9 @@ export class VendasService {
       if (!itens.length)
         throw new BadRequestException('Comanda sem itens');
 
-      let total = 0;
       const consumo = new Map<string, number>();
       const vendaDaFicha = await this.vendaDeBalcao(tx, tenantId); // comanda/mesa: embalagem do balcão
       for (const it of itens) {
-        total += Number(it.precoUnitario) * Number(it.quantidade);
         const [p] = await tx
           .select()
           .from(produto)
@@ -3618,7 +3645,13 @@ export class VendasService {
         dto.taxaServicoPct != null
           ? dto.taxaServicoPct
           : Number(c.taxaServicoPct) || 0;
-      const totalComTaxa = total * (1 + taxa / 100);
+      // A regra única do total (FIN-R2-07): a comanda, o caixa e o acerto do garçom são o MESMO número. Antes, R$ 10,95 + 10%
+      // gravava a comanda com R$ 12,04 (`toFixed`) e o acerto com R$ 12,05 (`Math.round`).
+      const conta = totalDaVenda(
+        itens.map((it) => ({ precoUnitario: it.precoUnitario, quantidade: it.quantidade })),
+        taxa,
+      );
+      const totalTexto = (conta.totalCentavos / 100).toFixed(2);
       // Sub-PDV de salão (mig 143): o dinheiro fica com o garçom, então NÃO entra
       // no caixa agora — vira pendência de acerto. O caixa responsável confere
       // quando receber e só aí lança. Fechamento no próprio PDV entra direto.
@@ -3632,7 +3665,7 @@ export class VendasService {
           mesaId: c.mesaId ?? null,
           subPdvId: salao.id,
           caixaDestinoId: caixaTerminalId,
-          valorCentavos: Math.round(totalComTaxa * 100),
+          valorCentavos: conta.totalCentavos,
           forma: dto.forma,
           fechadoPorId: atorId,
         });
@@ -3643,7 +3676,7 @@ export class VendasService {
           sessaoId,
           comandaId,
           tipo: 'entrada',
-          valor: String(totalComTaxa.toFixed(2)),
+          valor: totalTexto,
           data: hojeISO(),
           categoria: 'venda',
           forma: dto.forma,
@@ -3657,16 +3690,16 @@ export class VendasService {
           status: 'fechada',
           fechadaEm: new Date(),
           taxaServicoPct: String(taxa),
-          total: String(totalComTaxa.toFixed(2)),
+          total: totalTexto,
           forma: dto.forma,
         })
         .where(eq(comanda.id, comandaId));
 
       return {
         comandaId,
-        subtotal: Number(total.toFixed(2)),
+        subtotal: conta.subtotalCentavos / 100,
         taxaServicoPct: taxa,
-        total: Number(totalComTaxa.toFixed(2)),
+        total: conta.totalCentavos / 100,
         senha: c.senha,
         senhaPrefixo: c.senhaPrefixo ?? null,
         mesa: c.mesa,
