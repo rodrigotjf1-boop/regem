@@ -122,6 +122,36 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     expect((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and valor = 50`, [T]))[0].n).toBe(0);
   });
 
+  it('FIN-R3-02: a repetição da leitura com o MESMO lote devolve a cobrança já reservada (a resposta da 1ª se perdeu)', async () => {
+    const id = await nova();
+    const lote = `lote-${randomUUID()}`;
+    const a: any[] = await ctrl.pendentes(ctx, lote);
+    expect(a.some((p) => p.id === id)).toBe(true);
+    const b: any[] = await ctrl.pendentes(ctx, lote); // a resposta da primeira não chegou ao agente
+    expect(b.filter((p) => p.id === id).length).toBe(1);
+    // Outro lote não leva a cobrança deste (ela está reservada e ainda dentro do prazo).
+    expect((await ctrl.pendentes(ctx, `lote-${randomUUID()}`)).some((p: any) => p.id === id)).toBe(false);
+    // A confirmação vale só para o lote dono da reserva.
+    expect(await ctrl.recebido(ctx, `lote-${randomUUID()}`, { ids: [id] })).toEqual({ confirmadas: [] });
+    expect(await ctrl.recebido(ctx, lote, { ids: [id] })).toEqual({ confirmadas: [id] });
+    await ctrl.resultado(ctx, id, { status: 'aprovado', nsu: '906' });
+  });
+
+  it('FIN-R3-02: a reserva que ninguém confirmou em 2 min volta para a fila; a confirmada não', async () => {
+    const solta = await nova();
+    const confirmada = await nova();
+    const loteA = `lote-${randomUUID()}`;
+    await ctrl.pendentes(ctx, loteA);
+    await ctrl.recebido(ctx, loteA, { ids: [confirmada] });
+    await q(`update pagamento_tef set reservado_em = now() - interval '3 minutes' where id = any($1::uuid[])`, [[solta, confirmada]]);
+    const loteB = `lote-${randomUUID()}`;
+    const b: any[] = await ctrl.pendentes(ctx, loteB); // o agente perdeu a resposta E o disco: veio com outro lote
+    expect(b.some((p) => p.id === solta)).toBe(true);
+    expect(b.some((p) => p.id === confirmada)).toBe(false); // essa já pode estar no pinpad: não volta
+    expect((await q(`select reserva_lote from pagamento_tef where id = $1`, [solta]))[0].reserva_lote).toBe(loteB);
+    expect((await q(`select status, reserva_lote from pagamento_tef where id = $1`, [confirmada]))[0]).toEqual({ status: 'processando', reserva_lote: loteA });
+  });
+
   it('cancelar à mão uma cobrança já aprovada: o caixa não pode; o gestor pode (depois de conferir na maquininha)', async () => {
     const id = await nova();
     await svc.resultado(T, id, { status: 'aprovado', nsu: '904' });
@@ -161,6 +191,70 @@ describe('o agente TEF da loja (FIN-R2-26 e FIN-R2-27)', () => {
       conflitos: Record<string, any>;
     };
   };
+
+  // FIN-R3-02: o agente com o estado inteiro (lote e "em cobrança") contra uma API simulada que reserva POR LOTE, como a nova.
+  const rodarComLote = (roteiro: string, inicial: Record<string, any> = {}) => {
+    const mod = join(__dirname, '..', '..', '..', 'scripts', 'tef-worker.mjs').replace(/\\/g, '/');
+    const code = `import { criarAgenteTef, ErroDaApi } from 'file:///${mod.replace(/^\//, '')}';
+      const chamadas = []; const cobradas = []; const estado = Object.assign({ guardados: {}, conflitos: {}, emCobranca: {}, lote: null }, ${JSON.stringify(inicial)});
+      const resultados = {
+        lista: () => Object.entries(estado.guardados).map(([id, r]) => ({ id, r })),
+        tem: (id) => id in estado.guardados,
+        guardar: (id, r) => { estado.guardados[id] = r; delete estado.emCobranca[id]; },
+        tirar: (id) => { delete estado.guardados[id]; },
+        conflito: (id, r, motivo) => { estado.conflitos[id] = { ...r, motivo }; delete estado.guardados[id]; delete estado.emCobranca[id]; },
+        emConflito: (id) => id in estado.conflitos,
+        lote: () => estado.lote, novoLote: (l) => (estado.lote = l), fecharLote: () => { estado.lote = null; },
+        marcarEmCobranca: (id) => { estado.emCobranca[id] = 1; }, emCobranca: (id) => id in estado.emCobranca,
+      };
+      // A API: a fila e as reservas por lote (a reserva sem lote — a do agente antigo — não volta numa repetição).
+      const fila = [{ id: 'p1', forma: 'debito', valor: '45.90' }]; const reservas = Object.assign({}, ${JSON.stringify(inicial.reservas ?? {})});
+      let perderReserva = 0; let confirmacao = 'ok'; let lotesNoGet = [];
+      const api = async (caminho, op = {}) => {
+        chamadas.push((op.method ?? 'GET') + ' ' + caminho);
+        const u = new URL('http://x' + caminho);
+        if (u.pathname === '/tef/pendentes') {
+          const lote = u.searchParams.get('lote'); lotesNoGet.push(lote);
+          const ja = Object.entries(reservas).filter(([, l]) => lote && l === lote).map(([id]) => ({ id, forma: 'debito', valor: '45.90' }));
+          const novas = fila.splice(0); for (const p of novas) reservas[p.id] = lote ?? '(sem lote)';
+          if (perderReserva > 0) { perderReserva--; throw new TypeError('fetch failed'); }
+          return [...ja, ...novas];
+        }
+        if (u.pathname.endsWith('/recebido')) {
+          if (confirmacao === '404') throw new ErroDaApi(caminho, 404);
+          const lote = decodeURIComponent(u.pathname.split('/')[3]);
+          return { confirmadas: confirmacao === 'nenhuma' ? [] : op.body.ids.filter((id) => reservas[id] === lote) };
+        }
+        if (u.pathname.endsWith('/resultado')) { delete reservas[u.pathname.split('/')[2]]; return {}; }
+        return {};
+      };
+      const cobrar = async (pag) => { cobradas.push(pag.id); return { status: 'aprovado', nsu: '888' }; };
+      let n = 0;
+      const agente = criarAgenteTef({ api, cobrar, resultados, log: { log() {}, error() {} }, gerarLote: () => 'lote-' + String(++n).padStart(8, '0') });
+      ${roteiro}
+      process.stdout.write(JSON.stringify({ chamadas, cobradas, estado, lotesNoGet, reservas }));`;
+    return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code]).toString());
+  };
+
+  it('FIN-R3-02: a resposta da RESERVA se perde — o ciclo seguinte pede o MESMO lote, recebe a cobrança e ela vai UMA vez', () => {
+    const r = rodarComLote(`perderReserva = 1; await agente.tick(); await agente.tick(); await agente.tick();`);
+    expect(r.lotesNoGet.slice(0, 2)).toEqual(['lote-00000001', 'lote-00000001']); // o mesmo lote na repetição
+    expect(r.cobradas).toEqual(['p1']);
+    expect(r.chamadas.filter((c: string) => c.endsWith('/resultado'))).toEqual(['POST /tef/p1/resultado']);
+    expect(r.reservas).toEqual({}); // nada ficou preso em "processando"
+    expect(r.estado.lote).toBe('lote-00000002'); // o lote resolvido fechou; o seguinte é outro
+  });
+
+  it('FIN-R3-02: o agente caiu NO MEIO da cobrança — na volta ela NÃO vai de novo ao pinpad, fica para conciliar', () => {
+    const r = rodarComLote(`await agente.tick();`, { lote: 'lote-00000009', emCobranca: { p9: 1 }, reservas: { p9: 'lote-00000009' } });
+    expect(r.cobradas).toEqual(['p1']); // a nova da fila vai; a interrompida não
+    expect(r.estado.conflitos.p9).toMatchObject({ status: 'desconhecido', motivo: expect.stringContaining('meio da cobrança') });
+  });
+
+  it('FIN-R3-02: só vai ao pinpad o que a API confirmou para o lote; a API antiga (404 na confirmação) segue como antes', () => {
+    expect(rodarComLote(`confirmacao = 'nenhuma'; await agente.tick();`).cobradas).toEqual([]);
+    expect(rodarComLote(`confirmacao = '404'; await agente.tick();`).cobradas).toEqual(['p1']);
+  });
 
   it('FIN-R2-26 (rodada 3): a API recusa o TOKEN (401) na entrega — o comprovante da aprovação fica e vai de novo', () => {
     const r = rodar(`falharEntrega = 1; statusDaEntrega = 401; await agente.tick(); pendentes = []; await agente.tick();`);

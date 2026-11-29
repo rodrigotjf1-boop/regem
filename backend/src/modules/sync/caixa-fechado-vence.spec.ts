@@ -74,6 +74,27 @@ descrever('caixa fechado — a nuvem recebendo da loja (push)', () => {
     // o fechado sempre fica com a data do fechamento
     if (fica === 'fechada') expect(r.fechada_em).not.toBeNull();
   });
+
+  // FIN-R3-12 (mig 523): o fechamento da loja venceu o da nuvem — a contagem que a nuvem PERDEU fica na auditoria daqui.
+  it('a contagem do fechamento que perde no sync fica guardada na auditoria (gatilho da caixa_sessao)', async () => {
+    const id = randomUUID();
+    await q(
+      `insert into caixa_sessao (id, tenant_id, status, valor_abertura, fechada_em, valor_informado, valores_informados)
+       values ($1, $2, 'fechada', 100, now() - interval '1 hour', 150, '{"dinheiro": 150}')`,
+      [id, T],
+    );
+    await q(`begin; select set_config('regem.sync','on',true);
+             update caixa_sessao set updated_at = now() - interval '30 minutes' where id = '${id}'; commit;`);
+    const linha = JSON.parse(JSON.stringify((await q('select * from caixa_sessao where id = $1', [id]))[0]));
+    await svc.push(ctx() as any, [
+      { tabela: 'caixa_sessao', linhas: [{ ...linha, valor_informado: '137.00', valores_informados: { dinheiro: 137 }, updated_at: new Date().toISOString() }] } as any,
+    ]);
+    expect((await q('select valor_informado::text as v from caixa_sessao where id = $1', [id]))[0].v).toBe('137.00');
+    const [aud] = await q(`select acao, tipo, detalhe from audit_log where tenant_id = $1 and entidade_id = $2`, [T, id]);
+    expect(aud).toMatchObject({ acao: 'contagem_divergente_no_sync', tipo: 'caixa' });
+    expect(Number(aud.detalhe.perdeu.valorInformado)).toBe(150);
+    expect(Number(aud.detalhe.ficou.valorInformado)).toBe(137);
+  });
 });
 
 // O lado do SERVIDOR DA LOJA (pull e restore do sync-daemon): a regra mora em `condicaoSobrescrever` e em `ESTADOS_TERMINAIS`,

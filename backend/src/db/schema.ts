@@ -3305,6 +3305,11 @@ export const pagamentoTef = pgTable('pagamento_tef', {
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
   processadoEm: timestamp('processado_em', { withTimezone: true }),
   canceladoEm: timestamp('cancelado_em', { withTimezone: true }),
+  // A reserva do agente por LOTE (FIN-R3-02, mig 523): o lote que o agente grava antes de pedir, quando reservou e quando
+  // confirmou o recebimento. A reserva sem confirmação há 2 min volta para a fila.
+  reservaLote: text('reserva_lote'),
+  reservadoEm: timestamp('reservado_em', { withTimezone: true }),
+  reservaConfirmadaEm: timestamp('reserva_confirmada_em', { withTimezone: true }),
 });
 
 // ===== Cardápio digital / QR (Fase J) =====
