@@ -5,6 +5,7 @@ import {
   IsPositive,
   IsString,
   IsUUID,
+  Matches,
   MinLength,
 } from 'class-validator';
 
@@ -46,4 +47,11 @@ export class CreateTituloDto {
   @IsOptional()
   @IsString()
   fotoRef?: string;
+
+  // A chave da intenção (FIN-R3-06): uma por formulário aberto — o reenvio depois de a resposta se perder devolve a conta já
+  // criada, não cria outra. Decorada (V100): sem o decorador, o `whitelist` da API a descartava calado.
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_:-]{8,100}$/, { message: 'Chave da operação inválida.' })
+  chave?: string;
 }
