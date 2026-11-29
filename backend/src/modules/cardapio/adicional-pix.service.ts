@@ -486,7 +486,7 @@ export class AdicionalPixService {
     }
     // Ainda em processamento: passou do prazo CONTADO DO PROTOCOLO (FIN-R4-06, rodada 4 — antes era da idade do Pix: o adicional
     // pago há 5 dias que entrava hoje em devolução nascia vencido), uma pessoa confere no portal do gateway.
-    const dias = (Date.now() - new Date(x.protocolo_em ?? x.criado_em).getTime()) / 86_400_000; // sem o instante (de antes da 526): o do Pix
+    const dias = (Date.now() - new Date(x.protocolo_em ?? x.criado_em).getTime()) / 86_400_000; // sem o instante (de antes da 524): o do Pix
     if (dias > PRAZO_DO_DESFECHO_DIAS) {
       const mensagem = mensagemSemDesfecho(
         `do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${Number(x.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`,

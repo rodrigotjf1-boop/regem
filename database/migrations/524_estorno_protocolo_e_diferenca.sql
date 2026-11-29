@@ -1,5 +1,5 @@
 -- @cloud-only
--- 526 (NÚMERO PROVISÓRIO — o coordenador renumera ao aplicar) — o ESTORNO DO PIX: quando o provedor deu o protocolo e quanto ele
+-- 524 — o ESTORNO DO PIX: quando o provedor deu o protocolo e quanto ele
 -- diz que voltou (auditoria do Financeiro, rodada 4, 29/11/2026).
 --
 -- FIN-R4-06: os 3 dias de espera do desfecho de um estorno EM PROCESSAMENTO contavam pela idade do Pix (o adicional pago há 5

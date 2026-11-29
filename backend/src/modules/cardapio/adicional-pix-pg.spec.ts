@@ -44,7 +44,7 @@ const DA_NUVEM = [
   '431_robo_carrinho_confirmacao.sql', // a confirmação do cliente (`confirmado_versao`), que o `select()` do carrinho lê
   '372_pedido_estorno.sql',
   '373_pedido_adicional_pix.sql',
-  '526_estorno_protocolo_e_diferenca.sql',
+  '524_estorno_protocolo_e_diferenca.sql',
 ];
 const SENHA = 'senha-do-robo-de-teste';
 const umCelular = () => `55219${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;

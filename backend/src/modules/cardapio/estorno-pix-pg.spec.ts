@@ -79,7 +79,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     delete process.env.EDGE_MODE; // como NUVEM
     // A 372 e a 373 (o valor do estorno desconta o Pix do item novo — `pedido_adicional_pix`; a 373 mexe no ajuste do robô,
     // que nasce na 342): só da nuvem, o banco do CI é o de uma loja (ERR-273).
-    for (const arq of ['342_robo_pausa_e_config.sql', '372_pedido_estorno.sql', '373_pedido_adicional_pix.sql', '526_estorno_protocolo_e_diferenca.sql'])
+    for (const arq of ['342_robo_pausa_e_config.sql', '372_pedido_estorno.sql', '373_pedido_adicional_pix.sql', '524_estorno_protocolo_e_diferenca.sql'])
       await repetirNaCorridaDeCatalogo(async () => {
         const c = await pool.connect();
         try {
