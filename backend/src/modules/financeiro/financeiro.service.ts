@@ -53,6 +53,11 @@ const SALDO_DO_TITULO = sql`(t.valor - coalesce((
   select sum(case when l.tipo = (case when t.tipo = 'pagar' then 'saida' else 'entrada' end) then l.valor else -l.valor end)
     from lancamento_caixa l
    where l.tenant_id = t.tenant_id and l.titulo_id = t.id), 0))`;
+/**
+ * O que a conta ainda DEVE, nunca negativo — para as SOMAS (resumo, fluxo, projeção). FIN-R4-02: a conta paga a mais (juros)
+ * e reaberta por um estorno tinha saldo −R$ 10, e o negativo abatia o total devido das OUTRAS contas (R$ 10 a pagar viravam 0).
+ */
+const SALDO_DEVIDO = sql`greatest(${SALDO_DO_TITULO}, 0)`;
 
 /** Tamanho mínimo do motivo para o gestor fechar o turno do delivery com entrega pendente. */
 const JUSTIFICATIVA_MINIMA = 10;
@@ -79,6 +84,11 @@ const NOME_DA_FORMA: Record<string, string> = { dinheiro: 'dinheiro', pix: 'Pix'
  * o elo (`origem = 'recorrencia'`, `origem_id` = a anterior), que leva ao dia original da série.
  */
 const idDaProxima = (anteriorId: string) => uuidDeChave('titulo-recorrente-proxima', anteriorId);
+/**
+ * A marca da próxima que o "Não repete" cancelou SOZINHO (FIN-R4-05): religar a recorrência reabre esta — a excluída pela
+ * pessoa (origem de sempre) fica como está. O cancelamento continua na trilha da auditoria.
+ */
+const ORIGEM_DESLIGADA = 'recorrencia_desligada';
 /** O id das próximas criadas antes da correção (pela data da anterior) — a série antiga continua sendo achada. */
 const idDaProximaAntiga = (t: { id: string; vencimento: string | null; recorrencia: string }) => {
   const d = proximaData(t.vencimento, t.recorrencia);
@@ -231,17 +241,27 @@ export class FinanceiroService {
         ? await this.db.select().from(tituloFinanceiro).where(and(eq(tituloFinanceiro.id, idDaChave), eq(tituloFinanceiro.tenantId, tenantId)))
         : [];
       if (!ja) throw new ConflictException('Não foi possível cadastrar a conta. Tente de novo.');
-      // O reenvio com OUTRO conteúdo (mudou o valor depois da falha) não vira "cadastrei": diz o que ficou gravado.
-      const igual =
-        ja.tipo === (dto.tipo ?? 'pagar') &&
-        ja.descricao === dto.descricao &&
-        Math.round(Number(ja.valor) * 100) === Math.round(Number(dto.valor) * 100) &&
-        (ja.vencimento ?? null) === (dto.vencimento ?? null) &&
-        ja.recorrencia === (dto.recorrencia ?? 'nenhuma');
-      if (!igual)
+      // O reenvio com OUTRO conteúdo (mudou o valor depois da falha) não vira "cadastrei": diz o que ficou gravado. TODOS os
+      // campos que a tela manda e a loja efetiva (FIN-R3-06, parcial da rodada 4: trocar fornecedor, categoria e foto voltava
+      // "repetido" com o fornecedor, a categoria e o comprovante de antes).
+      const texto = (v: unknown) => (v == null || v === '' ? null : String(v));
+      const campos: [string, boolean][] = [
+        ['o tipo', ja.tipo === (dto.tipo ?? 'pagar')],
+        ['a descrição', ja.descricao === dto.descricao],
+        ['o valor', Math.round(Number(ja.valor) * 100) === Math.round(Number(dto.valor) * 100)],
+        ['o vencimento', texto(ja.vencimento) === texto(dto.vencimento)],
+        ['a recorrência', ja.recorrencia === (dto.recorrencia ?? 'nenhuma')],
+        ['o fornecedor', texto(ja.fornecedorId) === texto(dto.fornecedorId)],
+        ['a categoria', texto(ja.categoria) === texto(dto.categoria)],
+        ['o comprovante', texto(ja.fotoRef) === texto(dto.fotoRef)],
+        ['a loja', texto(ja.unidadeId) === texto(atual ?? dto.unidadeId)],
+      ];
+      const diferentes = campos.filter(([, igual]) => !igual).map(([nome]) => nome);
+      if (diferentes.length)
         throw new ConflictException({
-          message: `Esta conta já foi cadastrada: ${ja.descricao}, ${formatarReais(Math.round(Number(ja.valor) * 100))}${ja.vencimento ? `, vence ${ja.vencimento}` : ''}. Confira na lista e edite por lá.`,
+          message: `Esta conta já foi cadastrada: ${ja.descricao}, ${formatarReais(Math.round(Number(ja.valor) * 100))}${ja.vencimento ? `, vence ${ja.vencimento}` : ''}${ja.categoria ? `, ${ja.categoria}` : ''} — com ${diferentes.join(', ')} diferente${diferentes.length > 1 ? 's' : ''} do que você mandou agora. Confira na lista e edite por lá.`,
           code: 'CONTA_JA_CADASTRADA',
+          details: { conta: { id: ja.id, descricao: ja.descricao, valor: Number(ja.valor), vencimento: ja.vencimento, categoria: ja.categoria }, diferentes },
         });
       return { ...ja, repetido: true };
     }
@@ -281,7 +301,7 @@ export class FinanceiroService {
     // Com a linha do título TRAVADA e o que já foi pago lido na mesma transação (FIN-R2-04 da auditoria de 29/11/2026):
     // com baixa parcial, reduzir o valor abaixo do pago deixava saldo NEGATIVO (R$ −10 a pagar) e trocar "a pagar" por "a
     // receber" virava a saída de R$ 40 numa "entrada" a mais (R$ 140 a receber) — e o estorno não achava mais a baixa.
-    const { row, quitada, prox, proximaQueSaiu, proximaQueFicou } = await this.db.transaction(async (tx) => {
+    const { row, quitada, prox, proximaQueSaiu, proximaQueFicou, canceladas, movidas, proximaReaberta, desligou } = await this.db.transaction(async (tx) => {
       const [t] = await tx
         .select()
         .from(tituloFinanceiro)
@@ -313,8 +333,11 @@ export class FinanceiroService {
       // como uma obrigação a mais, de uma série que a pessoa acabou de desligar. A que já tem baixa (ou foi paga, ou datada à
       // mão) fica, e a resposta diz qual e por quê.
       const desligou = RECORRENTES.has(t.recorrencia) && (dto.recorrencia ?? 'nenhuma') === 'nenhuma';
-      const proxima = mudouData || desligou ? await this.avaliarProxima(tx, t) : null;
-      const proximaParaReagendar = mudouData && !desligou && proxima?.livre ? proxima.id : null;
+      // Religou (FIN-R4-05): a próxima que o "Não repete" tinha cancelado sozinho volta (depois de gravar, com a data nova).
+      const religou = !RECORRENTES.has(t.recorrencia) && RECORRENTES.has(dto.recorrencia ?? 'nenhuma');
+      // A cadeia de próximas LIVRES lida no estado de ANTES (FIN-R3-07, parcial da rodada 4): mover a conta leva a próxima E as
+      // próximas dela que ainda estão livres; a primeira que não está (paga, com baixa, datada à mão) fica e vira aviso.
+      const serie = mudouData || desligou ? await this.serieLivre(tx, t) : { livres: [], ficou: null };
       const [row] = await tx
         .update(tituloFinanceiro)
         .set({
@@ -333,28 +356,43 @@ export class FinanceiroService {
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
         .returning();
       if (!row) throw new BadRequestException('Só é possível editar contas em aberto.');
-      if (proximaParaReagendar && RECORRENTES.has(row.recorrencia) && row.vencimento) {
-        const novaData = proximaData(row.vencimento, row.recorrencia);
-        if (novaData)
-          await tx
-            .update(tituloFinanceiro)
-            .set({ vencimento: novaData, origem: 'recorrencia', origemId: row.id })
-            .where(and(eq(tituloFinanceiro.id, proximaParaReagendar), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')));
-      }
       let proximaQueSaiu: { id: string; vencimento: string | null } | null = null;
-      let proximaQueFicou: { id: string; vencimento: string | null; motivo: string } | null = null;
-      if (desligou && proxima) {
-        if (proxima.livre) {
+      const canceladas: string[] = [];
+      let movidas = 0;
+      const proximaQueFicou: { id: string; vencimento: string | null; motivo: string } | null = serie.ficou;
+      if (desligou) {
+        // A cadeia livre sai inteira, marcada como cancelada pelo "Não repete" (religar a reabre — FIN-R4-05).
+        for (const s of serie.livres) {
           const [saiu] = await tx
             .update(tituloFinanceiro)
-            .set({ status: 'cancelado' })
-            .where(and(eq(tituloFinanceiro.id, proxima.id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
+            .set({ status: 'cancelado', origem: ORIGEM_DESLIGADA })
+            .where(and(eq(tituloFinanceiro.id, s.id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
             .returning({ id: tituloFinanceiro.id, vencimento: tituloFinanceiro.vencimento });
-          proximaQueSaiu = saiu ?? null;
-        } else if (proxima.motivo) proximaQueFicou = { id: proxima.id, vencimento: proxima.vencimento, motivo: proxima.motivo };
+          if (saiu) {
+            proximaQueSaiu ??= saiu;
+            canceladas.push(saiu.id);
+          }
+        }
+      } else if (mudouData && RECORRENTES.has(row.recorrencia) && row.vencimento) {
+        // Cada próxima livre vai para a data que a série dá a partir da anterior já movida, no dia da conta datada agora.
+        const dia = row.recorrencia === 'mensal' ? Number(String(row.vencimento).slice(8, 10)) : undefined;
+        let anterior: string = row.vencimento;
+        let pai = row.id;
+        for (const s of serie.livres) {
+          const novaData = proximaData(anterior, row.recorrencia, dia);
+          if (!novaData) break;
+          await tx
+            .update(tituloFinanceiro)
+            .set({ vencimento: novaData, origem: 'recorrencia', origemId: pai })
+            .where(and(eq(tituloFinanceiro.id, s.id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')));
+          movidas++;
+          anterior = novaData;
+          pai = s.id;
+        }
       }
+      const proximaReaberta = religou ? await this.reabrirProximaDesligada(tx, row) : null;
       const prox = quitada ? await this.criarProximaRecorrente(tx, row, atorId) : null;
-      return { row, quitada, prox, proximaQueSaiu, proximaQueFicou };
+      return { row, quitada, prox, proximaQueSaiu, proximaQueFicou, canceladas, movidas, proximaReaberta, desligou };
     });
     await this.auditoria.registrar({
       tenantId,
@@ -368,11 +406,13 @@ export class FinanceiroService {
         descricao: row.descricao,
         valor: Number(row.valor),
         ...(quitada ? { quitadaPelaEdicao: true, recorrenteProx: prox } : {}),
-        ...(proximaQueSaiu ? { recorrenciaDesligada: true, proximaCancelada: proximaQueSaiu.id } : {}),
-        ...(proximaQueFicou ? { recorrenciaDesligada: true, proximaMantida: proximaQueFicou.id, motivo: proximaQueFicou.motivo } : {}),
+        ...(proximaQueSaiu ? { recorrenciaDesligada: true, proximasCanceladas: canceladas } : {}),
+        ...(movidas ? { proximasReagendadas: movidas } : {}),
+        ...(proximaReaberta ? { recorrenciaReligada: true, proximaReaberta: proximaReaberta.id } : {}),
+        ...(proximaQueFicou ? { proximaMantida: proximaQueFicou.id, motivo: proximaQueFicou.motivo } : {}),
       },
     });
-    if (proximaQueSaiu)
+    for (const c of canceladas)
       await this.auditoria.registrar({
         tenantId,
         atorId,
@@ -380,22 +420,37 @@ export class FinanceiroService {
         tipo: 'financeiro',
         acao: 'cancelou_titulo',
         entidadeTipo: 'titulo_financeiro',
-        entidadeId: proximaQueSaiu.id,
-        detalhe: { motivo: 'recorrencia_desligada', contaAnterior: id, vencimento: proximaQueSaiu.vencimento },
+        entidadeId: c,
+        detalhe: { motivo: 'recorrencia_desligada', contaAnterior: id },
+      });
+    if (proximaReaberta)
+      await this.auditoria.registrar({
+        tenantId,
+        atorId,
+        atorPerfil,
+        tipo: 'financeiro',
+        acao: 'reabriu_titulo',
+        entidadeTipo: 'titulo_financeiro',
+        entidadeId: proximaReaberta.id,
+        detalhe: { motivo: 'recorrencia_religada', contaAnterior: id, vencimento: proximaReaberta.vencimento },
       });
     const AVISO: Record<string, string> = {
       com_baixa: 'já tem baixa',
       paga: 'já foi paga',
       outra_data: 'foi datada à mão',
     };
+    const sobre = (p: { vencimento: string | null }) => `A próxima conta desta série${p.vencimento ? ` (vence ${p.vencimento})` : ''}`;
     return {
       ...row,
-      ...(proximaQueSaiu ? { proximaCancelada: proximaQueSaiu } : {}),
+      ...(proximaQueSaiu ? { proximaCancelada: proximaQueSaiu, proximasCanceladas: canceladas.length } : {}),
+      ...(proximaReaberta ? { proximaReaberta } : {}),
       ...(proximaQueFicou
         ? {
             proximaMantida: {
               ...proximaQueFicou,
-              aviso: `A próxima conta desta série${proximaQueFicou.vencimento ? ` (vence ${proximaQueFicou.vencimento})` : ''} ${AVISO[proximaQueFicou.motivo] ?? 'não pôde sair'} e continua na lista — estorne ou exclua por lá se não for mais pagar.`,
+              aviso: desligou
+                ? `${sobre(proximaQueFicou)} ${AVISO[proximaQueFicou.motivo] ?? 'não pôde sair'} e continua na lista — estorne ou exclua por lá se não for mais pagar.`
+                : `${sobre(proximaQueFicou)} ${AVISO[proximaQueFicou.motivo] ?? 'não pôde mudar'} e ficou na data dela — mude por lá se precisar.`,
             },
           }
         : {}),
@@ -410,8 +465,8 @@ export class FinanceiroService {
     tx: any,
     tenantId: string,
     pais: { id: string; vencimento: string | null; recorrencia: string }[],
-  ): Promise<Map<string, { id: string; status: string; vencimento: string | null; recorrencia: string }[]>> {
-    const mapa = new Map<string, { id: string; status: string; vencimento: string | null; recorrencia: string }[]>();
+  ): Promise<Map<string, { id: string; status: string; vencimento: string | null; recorrencia: string; origem: string }[]>> {
+    const mapa = new Map<string, { id: string; status: string; vencimento: string | null; recorrencia: string; origem: string }[]>();
     for (let i = 0; i < pais.length; i += 500) {
       const lote = pais.slice(i, i + 500);
       const doPai = new Map<string, string>();
@@ -421,18 +476,18 @@ export class FinanceiroService {
         if (antiga) doPai.set(antiga, p.id);
       }
       const r: any = await tx.execute(sql`
-        select x.id::text as id, x.status, x.vencimento::text as vencimento, x.recorrencia, x.origem_id::text as "origemId"
+        select x.id::text as id, x.status, x.vencimento::text as vencimento, x.recorrencia, x.origem, x.origem_id::text as "origemId"
           from titulo_financeiro x
          where x.tenant_id = ${tenantId}
            and (x.id in (${sql.join([...doPai.keys()].map((v) => sql`${v}::uuid`), sql`, `)})
-                or (x.origem in ('recorrencia', 'manual') and x.origem_id in (${sql.join(lote.map((p) => sql`${p.id}::uuid`), sql`, `)})))`);
+                or (x.origem in ('recorrencia', 'manual', ${ORIGEM_DESLIGADA}) and x.origem_id in (${sql.join(lote.map((p) => sql`${p.id}::uuid`), sql`, `)})))`);
       const vistos = new Set<string>();
       for (const x of r.rows ?? r) {
         if (vistos.has(x.id)) continue;
         vistos.add(x.id);
         const pai = doPai.get(x.id) ?? x.origemId;
         if (!pai) continue;
-        mapa.set(pai, [...(mapa.get(pai) ?? []), { id: x.id, status: x.status, vencimento: x.vencimento, recorrencia: x.recorrencia }]);
+        mapa.set(pai, [...(mapa.get(pai) ?? []), { id: x.id, status: x.status, vencimento: x.vencimento, recorrencia: x.recorrencia, origem: x.origem }]);
       }
     }
     return mapa;
@@ -501,14 +556,70 @@ export class FinanceiroService {
   }
 
   /**
-   * A próxima conta de uma recorrente quitada. Se ela já existe (pagar, estornar e pagar de novo — ERR-566; ou o vencimento
-   * mudou no meio — FIN-R3-07), devolve a data dela e não cria outra. Senão nasce com o id do título anterior e o elo, no dia
-   * da série. Devolve o vencimento da próxima (null se não repete).
+   * A cadeia de próximas LIVRES a partir de `t` (estado de antes de qualquer gravação), uma depois da outra: a próxima de `t`,
+   * a próxima dela… até a primeira que não está livre (`ficou`, com o motivo) ou que não existe. FIN-R3-07 (parcial da rodada
+   * 4): reagendar a 1ª de três ocorrências movia a 2ª e deixava a 3ª na data velha, ANTES da conta que a gerou.
+   */
+  private async serieLivre(
+    tx: any,
+    t: any,
+  ): Promise<{ livres: any[]; ficou: { id: string; vencimento: string | null; motivo: 'com_baixa' | 'paga' | 'outra_data' } | null }> {
+    const livres: any[] = [];
+    let atual = t;
+    for (let i = 0; i < 100; i++) {
+      const p = await this.avaliarProxima(tx, atual);
+      if (!p) return { livres, ficou: null };
+      if (!p.livre) return { livres, ficou: p.motivo ? { id: p.id, vencimento: p.vencimento, motivo: p.motivo } : null };
+      const [s] = await tx.select().from(tituloFinanceiro).where(and(eq(tituloFinanceiro.id, p.id), eq(tituloFinanceiro.tenantId, t.tenantId)));
+      if (!s) break;
+      livres.push(s);
+      atual = s;
+    }
+    return { livres, ficou: null };
+  }
+
+  /**
+   * Religar a recorrência (FIN-R4-05 da auditoria de 29/11/2026): a próxima que o "Não repete" cancelou SOZINHO (marca
+   * `recorrencia_desligada`) volta a ficar em aberto, na data que a série dá a partir de `t` — o mesmo id, sem duplicar.
+   * Antes, a série ficava sem nenhuma parcela aberta e o pagamento seguinte ainda anunciava a próxima. A excluída pela pessoa
+   * fica como está. Só quando não há nenhuma próxima viva.
+   */
+  private async reabrirProximaDesligada(tx: any, t: any): Promise<{ id: string; vencimento: string } | null> {
+    if (!RECORRENTES.has(t.recorrencia) || !t.vencimento) return null;
+    const ja = (await this.proximasExistentes(tx, t.tenantId, [t])).get(t.id) ?? [];
+    if (ja.some((x) => x.status !== 'cancelado')) return null;
+    const desligada = ja.find((x) => x.status === 'cancelado' && x.origem === ORIGEM_DESLIGADA);
+    if (!desligada) return null;
+    const dia = t.recorrencia === 'mensal' ? (await this.diasDaSerie(tx, t.tenantId, [t.id])).get(t.id) : undefined;
+    const data = proximaData(t.vencimento, t.recorrencia, dia);
+    if (!data) return null;
+    const [r] = await tx
+      .update(tituloFinanceiro)
+      .set({ status: 'aberto', vencimento: data, recorrencia: t.recorrencia, origem: 'recorrencia', origemId: t.id })
+      .where(
+        and(
+          eq(tituloFinanceiro.id, desligada.id),
+          eq(tituloFinanceiro.tenantId, t.tenantId),
+          eq(tituloFinanceiro.status, 'cancelado'),
+          eq(tituloFinanceiro.origem, ORIGEM_DESLIGADA),
+        ),
+      )
+      .returning({ id: tituloFinanceiro.id, vencimento: tituloFinanceiro.vencimento });
+    return r ? { id: r.id, vencimento: String(r.vencimento) } : null;
+  }
+
+  /**
+   * A próxima conta de uma recorrente quitada. Se ela já existe viva (pagar, estornar e pagar de novo — ERR-566; ou o
+   * vencimento mudou no meio — FIN-R3-07), devolve a data dela e não cria outra. A cancelada pelo "Não repete" volta (FIN-R4-05);
+   * a excluída pela pessoa não volta, e então NÃO há próxima a anunciar (null). Sem nenhuma, nasce com o id do título anterior e
+   * o elo, no dia da série. Devolve o vencimento da próxima (null se não há obrigação futura).
    */
   private async criarProximaRecorrente(tx: any, t: any, atorId: string): Promise<string | null> {
     if (!RECORRENTES.has(t.recorrencia) || !t.vencimento) return null;
     const ja = (await this.proximasExistentes(tx, t.tenantId, [t])).get(t.id) ?? [];
-    if (ja.length) return (ja.find((x) => x.status === 'aberto') ?? ja[0]).vencimento;
+    const vivas = ja.filter((x) => x.status !== 'cancelado');
+    if (vivas.length) return (vivas.find((x) => x.status === 'aberto') ?? vivas[0]).vencimento;
+    if (ja.length) return (await this.reabrirProximaDesligada(tx, t))?.vencimento ?? null;
     const dia = t.recorrencia === 'mensal' ? (await this.diasDaSerie(tx, t.tenantId, [t.id])).get(t.id) : undefined;
     const prox = proximaData(t.vencimento, t.recorrencia, dia);
     if (!prox) return null;
@@ -619,7 +730,8 @@ export class FinanceiroService {
             });
           const quitado = t.status === 'pago';
           const falta = Math.max(0, Math.round(Number(t.valor) * 100) - (await this.centavosBaixados(tx, tenantId, t.id, t.tipo)));
-          const proxima = quitado ? ((await this.proximasExistentes(tx, tenantId, [t])).get(t.id) ?? [])[0] : undefined;
+          // Só a próxima VIVA é anunciada (FIN-R4-05): a cancelada não é obrigação futura.
+          const proxima = quitado ? ((await this.proximasExistentes(tx, tenantId, [t])).get(t.id) ?? []).find((x) => x.status !== 'cancelado') : undefined;
           return {
             ok: true,
             quitado,
@@ -757,7 +869,13 @@ export class FinanceiroService {
         estornoDe: lanc.id,
         criadoPorId: atorId,
       });
-      if (t.status === 'pago') {
+      // Depois do inverso, o que SOBRA pago decide (FIN-R4-02 da auditoria de 29/11/2026): R$ 100 pagos com R$ 20 e depois
+      // R$ 110 (com juros) — estornar os R$ 20 reabria a conta com saldo −R$ 10, e esse negativo zerava outra conta de R$ 10
+      // no resumo e no fluxo. A obrigação continua coberta (R$ 110 ≥ R$ 100): a conta fica quitada. Descoberta, reabre.
+      const pagoCent = await this.centavosBaixados(tx, tenantId, t.id, t.tipo);
+      const valorCent = Math.round(Number(t.valor) * 100);
+      const quitado = pagoCent >= valorCent;
+      if (t.status === 'pago' && !quitado) {
         await tx
           .update(tituloFinanceiro)
           .set({ status: 'aberto' })
@@ -772,9 +890,9 @@ export class FinanceiroService {
         acao: 'estornou_titulo',
         entidadeTipo: 'titulo_financeiro',
         entidadeId: id,
-        detalhe: { valor: Number(lanc.valor), forma: lanc.forma ?? null },
+        detalhe: { valor: Number(lanc.valor), forma: lanc.forma ?? null, ...(t.status === 'pago' ? { continuaQuitada: quitado } : {}) },
       });
-      return { ok: true };
+      return { ok: true, quitado: t.status === 'pago' ? quitado : false, saldoRestante: Math.max(0, valorCent - pagoCent) / 100 };
     });
   }
 
@@ -786,8 +904,8 @@ export class FinanceiroService {
       async (tx: any) => ({
         r: await tx.execute(sql`
           select
-            coalesce(sum(case when t.tipo='pagar' then ${SALDO_DO_TITULO} else 0 end),0) as "aPagar",
-            coalesce(sum(case when t.tipo='receber' then ${SALDO_DO_TITULO} else 0 end),0) as "aReceber"
+            coalesce(sum(case when t.tipo='pagar' then ${SALDO_DEVIDO} else 0 end),0) as "aPagar",
+            coalesce(sum(case when t.tipo='receber' then ${SALDO_DEVIDO} else 0 end),0) as "aReceber"
           from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
         `),
         c: await tx.execute(sql`
@@ -824,7 +942,7 @@ export class FinanceiroService {
           from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
         `);
         const t: any = await tx.execute(sql`
-          select t.vencimento::text as data, t.tipo, coalesce(sum(${SALDO_DO_TITULO}),0)::text as valor
+          select t.vencimento::text as data, t.tipo, coalesce(sum(${SALDO_DEVIDO}),0)::text as valor
           from titulo_financeiro t
           where t.tenant_id=${tenantId} and t.status='aberto' and t.vencimento is not null
             and t.vencimento <= ${limite} ${sqlUnidade('t.unidade_id', atual)}
@@ -1003,21 +1121,23 @@ export class FinanceiroService {
       group by coalesce(categoria,'outros')
       order by v desc
     `);
-    const gorjeta = Number((gorj.rows ?? gorj)[0].v);
-    const receitas = Number((Number((rec.rows ?? rec)[0].v) - gorjeta).toFixed(2));
+    // Em CENTAVOS inteiros (FIN-R4-11 da auditoria de 29/11/2026): somar R$ 0,10 + R$ 0,20 em número de ponto flutuante dava
+    // totalDespesas = 0.30000000000000004 na API.
+    const gorjetaCent = paraCentavos((gorj.rows ?? gorj)[0].v);
+    const receitasCent = paraCentavos((rec.rows ?? rec)[0].v) - gorjetaCent;
     const despesas = (desp.rows ?? desp).map((d: any) => ({
       categoria: d.categoria,
-      valor: Number(d.v),
+      valor: paraReais(paraCentavos(d.v)),
     }));
-    const totalDespesas = despesas.reduce((s: number, d: any) => s + d.valor, 0);
+    const despesasCent = (desp.rows ?? desp).reduce((s: number, d: any) => s + paraCentavos(d.v), 0);
     return {
       periodo: { inicio, fim },
-      receitas,
+      receitas: paraReais(receitasCent),
       // Repasse ao funcionário que passou pelo caixa — fora das receitas e do resultado.
-      gorjeta: Number(gorjeta.toFixed(2)),
+      gorjeta: paraReais(gorjetaCent),
       despesas,
-      totalDespesas,
-      resultado: Number((receitas - totalDespesas).toFixed(2)),
+      totalDespesas: paraReais(despesasCent),
+      resultado: paraReais(receitasCent - despesasCent),
     };
   }
 
