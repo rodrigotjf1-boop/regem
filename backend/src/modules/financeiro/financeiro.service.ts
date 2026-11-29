@@ -107,6 +107,18 @@ export function taxaExtraDoCadastro(v: unknown): string | null {
  * microssegundos, como texto — a data em JS perde os microssegundos e a comparação falharia.
  */
 const VERSAO_DA_FORMA = sql<string>`((extract(epoch from forma_pagamento.updated_at) * 1000000)::bigint)::text`;
+/** Os campos que a tela edita na forma — todos presentes sem versão = o formulário inteiro da tela antiga (FIN-R3-11). */
+const CAMPOS_DA_FORMA = ['nome', 'tipo', 'cardapio', 'tiposPedido', 'taxaExtra', 'obs', 'bandeiras'];
+/** O valor gravado `a` é o mesmo que o pedido `b` (já normalizado por `valsForma`)? Taxa em centavos, listas sem ordem. */
+function mesmoValorDaForma(campo: string, a: unknown, b: unknown): boolean {
+  if (campo === 'taxaExtra') return (a == null ? null : Math.round(Number(a) * 100)) === (b == null ? null : Math.round(Number(b) * 100));
+  if (Array.isArray(a) || Array.isArray(b)) {
+    const ordenar = (v: unknown) => JSON.stringify([...(Array.isArray(v) ? v : [])].map(String).sort());
+    return ordenar(a) === ordenar(b);
+  }
+  if (typeof a === 'boolean' || typeof b === 'boolean') return !!a === !!b;
+  return String(a ?? '') === String(b ?? '');
+}
 
 @Injectable()
 export class FinanceiroService {
@@ -1273,17 +1285,35 @@ export class FinanceiroService {
           .where(and(eq(formaPagamento.id, idDaChave), eq(formaPagamento.tenantId, tenantId)))
       : [];
     if (!ja) throw new ConflictException('Não foi possível criar a forma. Tente de novo.');
+    // A chave vale para AQUELE conteúdo (FIN-R3-15, parcial da rodada 4): a resposta de R$ 2,50 se perdeu, a pessoa trocou a
+    // taxa para R$ 7,50 e salvou de novo — o servidor dizia "repetido" e a janela fechava com sucesso, gravado R$ 2,50. Com o
+    // conteúdo diferente, 409 com o que ficou gravado (a tela abre a forma gravada para corrigir pela edição).
+    const pedido = this.valsForma(dto);
+    const diferentes = Object.keys(pedido).filter((k) => !mesmoValorDaForma(k, (ja as any)[k], pedido[k]));
+    if (diferentes.length)
+      throw new ConflictException({
+        message: `Esta forma já foi criada${(ja as any).taxaExtra != null ? ` com taxa extra de ${formatarReais(Math.round(Number((ja as any).taxaExtra) * 100))}` : ''}. Abra "${ja.nome}" na lista para corrigir.`,
+        code: 'FORMA_JA_CRIADA',
+        details: { forma: ja, diferentes },
+      });
     return { ...ja, repetido: true };
   }
 
   // Editar com a VERSÃO lida (FIN-R3-11): a tela manda só o que mudou e a versão de quando abriu a janela; outra tela que
   // salvou depois muda a versão e esta edição é recusada (409) — salvar a observação não traz de volta a taxa antiga. Sem
-  // versão (tela antiga ainda aberta), como antes.
+  // versão: o pedido PARCIAL (outro chamador) passa como antes, mas o formulário COMPLETO sem versão é a tela antiga que
+  // ficou aberta durante a atualização (parcial da rodada 4: ela mandava a forma inteira e devolvia a taxa velha) — recusado,
+  // pedindo para reler a forma.
   async atualizarFormaPagamento(tenantId: string, id: string, dto: any) {
     const vals = this.valsForma(dto);
     if (Object.keys(vals).length === 0) throw new BadRequestException('Nada para atualizar.');
     const versao = dto?.versao == null || dto.versao === '' ? null : String(dto.versao);
     if (versao !== null && !/^\d{1,20}$/.test(versao)) throw new BadRequestException('Versão da forma inválida: recarregue a tela.');
+    if (versao === null && CAMPOS_DA_FORMA.every((k) => dto && k in dto))
+      throw new ConflictException({
+        message: 'Esta tela está com a forma de antes. Recarregue a página para ver o que está gravado e edite de novo.',
+        code: 'FORMA_RELER',
+      });
     const [row] = await this.db
       .update(formaPagamento)
       .set(vals)

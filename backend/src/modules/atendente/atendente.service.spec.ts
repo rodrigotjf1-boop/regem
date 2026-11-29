@@ -3,7 +3,7 @@ jest.mock('./atendente-ferramentas.service', () => ({ AtendenteFerramentasServic
 
 import { FalhaDaIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { definirMotorDoAtendente, entregarAoRobo } from '../whatsapp/entregar-ao-robo';
-import { entregarSegurando, esquecerAndamentos, fimDaResposta } from '../whatsapp/resposta-em-andamento';
+import { andamentoDe, entregarSegurando, esquecerAndamentos, fimDaResposta } from '../whatsapp/resposta-em-andamento';
 import { AVISO_DO_QUE_CHEGOU } from './atendente-laco';
 import { AVISO_DA_RETOMADA, AtendenteService } from './atendente.service';
 
@@ -265,6 +265,28 @@ describe('A3: o que chega no meio, a resposta que morreu e a retomada', () => {
     expect(await m.servico.atenderComRegistro(msg)).toBeNull();
     expect(m.respondidos).toHaveLength(1);
     expect(m.registro.terminados).toEqual([['r1', 'respondida']]);
+  });
+
+  // A noite simulada (A2, 29/11/2026): a entrega repetida abre a "resposta em andamento" e nenhum `responder` a fecha — a mensagem
+  // seguinte do cliente esperava os 90 s do prazo. Agora a vez se fecha na hora e o que esperava vai ao robô sozinho.
+  it('a entrega repetida fecha a vez que abriu: a mensagem que o cliente mandou depois não espera o prazo', async () => {
+    const m = montar([texto('Oi!')]);
+    expect(await m.servico.atenderComRegistro(msg)).not.toBeNull();
+    const entregues: any[] = [];
+    const reentregues: any[] = [];
+    const entregar = async (x: any) => (entregues.push(x), true);
+    const reentregar = async (x: any) => (reentregues.push(x), true);
+    // A plataforma reenvia a mesma mensagem: a "resposta em andamento" abre a vez e a mensagem vai ao motor…
+    await entregarSegurando(msg, entregar, reentregar);
+    // …e o cliente escreve de novo enquanto o motor confere o registro: espera na fila.
+    await entregarSegurando({ ...msg, texto: 'e guaraná?', mensagemId: 'w9' }, entregar, reentregar);
+    expect(andamentoDe(EMPRESA, msg.de)).toMatchObject({ fila: 1 });
+    expect(await m.servico.atenderComRegistro(msg)).toBeNull();
+    expect(andamentoDe(EMPRESA, msg.de)).toBeNull();
+    // O que esperava vai ao robô SOZINHO, sem a marca de "a resposta anterior não foi enviada" (não havia resposta).
+    expect(reentregues).toHaveLength(1);
+    expect(reentregues[0]).toMatchObject({ texto: 'e guaraná?', textosDoCliente: ['e guaraná?'] });
+    expect(m.respondidos).toHaveLength(1);
   });
 
   it('o texto da resposta que morreu num reinício vai antes da mensagem nova', async () => {

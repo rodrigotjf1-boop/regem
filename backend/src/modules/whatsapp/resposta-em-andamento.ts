@@ -192,6 +192,19 @@ export function tirarOQueChegou(tenantId: unknown, telefone: unknown): { textos:
   return textos.length || ids.length ? { textos, ids } : null;
 }
 
+/**
+ * A MENSAGEM QUE NÃO VAI TER RESPOSTA (A2 do `docs/plano-atendente-no-regem.md`, 29/11/2026): o motor do Regem reconheceu a
+ * entrega repetida de uma mensagem já respondida (o registro da mig 522 — a plataforma reenviou depois de um reinício) e não
+ * responde. A "resposta em andamento" que a entrega abriu se fecha AGORA e o que o cliente escreveu nesse meio-tempo vai ao robô
+ * sozinho (sem a marca de "a resposta anterior não foi enviada": não havia resposta). Antes, nada fechava a vez e a mensagem
+ * seguinte do cliente esperava o prazo inteiro (`ROBO_SEGURAR_MS`, 90 s). Só para quem NUNCA chamou o `responder` nesta vez: a
+ * resposta que saiu já fechou a sua no `fimDaResposta`, e fechar de novo largaria a vez de uma mensagem mais nova.
+ */
+export function semResposta(tenantId: unknown, telefone: unknown): void {
+  const a = largar(chave(tenantId, telefone));
+  if (a?.fila.length) void a.reentregar(soAFila(a)).catch(() => {});
+}
+
 /** Só para teste: a situação de uma conversa, o relógio e a limpeza. */
 export function andamentoDe(tenantId: unknown, telefone: unknown): { fila: number; seguradas: number; textos: string[] } | null {
   const a = andamentos.get(chave(tenantId, telefone));

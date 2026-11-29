@@ -27,6 +27,8 @@ import {
   temOpcao,
   textoDoEndereco,
   valorDoTroco,
+  ditoNaFerramenta,
+  primeiroDito,
 } from './robo-pedido';
 import { comoFalarDoUltimo, estavel, formasDaChave, respostaNegativa } from './robo-pedido.service';
 
@@ -298,6 +300,19 @@ describe('a entrega', () => {
     const e: any = { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'Centro', referencia: 'portão azul' };
     expect(textoDoEndereco(e)).toBe('Rua A, 10 · Centro · ref: portão azul');
     expect(textoDoEndereco({ ...e, referencia: 'sem referência' })).toBe('Rua A, 10 · Centro');
+  });
+  // A noite simulada do atendente (29/11/2026): as ferramentas mandam todos os campos, com "" no que não muda.
+  it('o "" da ferramenta é "não disse": o primeiro campo preenchido vale', () => {
+    expect(ditoNaFerramenta('')).toBe('');
+    expect(ditoNaFerramenta('  ')).toBe('');
+    expect(ditoNaFerramenta(undefined)).toBe('');
+    expect(ditoNaFerramenta(null)).toBe('');
+    expect(ditoNaFerramenta(' Rua A ')).toBe('Rua A');
+    expect(ditoNaFerramenta(10)).toBe('10');
+    expect(primeiroDito('', 'PROMO10')).toBe('PROMO10');
+    expect(primeiroDito(undefined, ' hoje 19:30 ')).toBe('hoje 19:30');
+    expect(primeiroDito('PROMO10', 'outro')).toBe('PROMO10');
+    expect(primeiroDito('', '  ', undefined)).toBe('');
   });
 });
 
