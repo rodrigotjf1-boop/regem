@@ -520,6 +520,77 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     }
   });
 
+  it('INT-R1-16/17: o "Exportar catálogo" usa a régua do envio item a item — só o disponível e com código; o resto fica indisponível lá', async () => {
+    const l = await loja({ lojas: 1 });
+    await produto(l); // 2051: na 99, disponível
+    await produto(l, { nome: 'Desmarcado', codigo: '3001', na_99: false });
+    await produto(l, { nome: 'Esgotado em todas', codigo: '3002', pausado_estoque: true });
+    const naLoja = await produto(l, { nome: 'Esgotado na loja', codigo: '3003' });
+    await q(`insert into produto_pausa_estoque (id, tenant_id, produto_id, unidade_id, pausado) values ($4, $1, $2, $3, true)`, [l.t, naLoja, l.lojas[0], randomUUID()]);
+    await produto(l, { nome: 'Pausado na 99', codigo: '3004', canais_pausados: JSON.stringify(['99food']) });
+    await produto(l, { nome: 'Sem código', codigo: null });
+    const entrega = Object.create(DeliveryService.prototype);
+    entrega.db = db;
+    const svc = new Food99Service(db, entrega);
+    const original = global.fetch;
+    const corpos: { url: string; corpo: any }[] = [];
+    global.fetch = (async (url: any, init: any) => {
+      corpos.push({ url: String(url), corpo: JSON.parse(String(init?.body ?? '{}')) });
+      const corpo = String(url).includes('updateItemStatus') ? { errno: 0, errmsg: 'ok', data: { success: ['3002'], failed: [] } } : { errno: 0, errmsg: 'ok' };
+      return new Response(JSON.stringify(corpo), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const r = await svc.exportarCatalogo(l.t);
+      const upload = corpos.find((c) => c.url.includes('/item/item/upload'))!.corpo;
+      // Antes: o desmarcado, os esgotados e o sem código (pelo id do produto) iam no upload, como disponíveis.
+      expect(upload.items.map((it: any) => it.app_item_id)).toEqual(['2051']);
+      expect(upload.categories.flatMap((c: any) => c.app_item_ids)).toEqual(['2051']);
+      const situacao = corpos.find((c) => c.url.includes('updateItemStatus'))!.corpo;
+      expect([[...situacao.app_item_ids].sort(), situacao.status]).toEqual([['3001', '3002', '3003', '3004'], 2]);
+      expect(r).toMatchObject({ produtos: 1, deFora: { semCodigo: 1, foraDa99: 1, indisponiveis: 3 }, pausadosNa99: 1 });
+      // Sem o direito (o de sempre): o "Está na 99" não conta; os indisponíveis e o sem código continuam de fora.
+      await q(`update entitlement set ativo = false where tenant_id = $1`, [l.t]);
+      corpos.length = 0;
+      const sem = await svc.exportarCatalogo(l.t);
+      expect(corpos.find((c) => c.url.includes('/item/item/upload'))!.corpo.items.map((it: any) => it.app_item_id).sort()).toEqual(['2051', '3001']);
+      expect(sem.deFora).toEqual({ semCodigo: 1, foraDa99: 0, indisponiveis: 3 });
+    } finally {
+      global.fetch = original;
+    }
+  });
+
+  it('INT-R1-19: a 99 responde errno 0 SEM o item na lista do que deu certo — a pausa não vira "aplicado"; tenta de novo com a mesma linha', async () => {
+    const l = await loja({ lojas: 1 });
+    const p = await produto(l);
+    const original = food99.situacaoDosItens;
+    try {
+      for (const resposta of [
+        { errno: 0, errmsg: 'ok', sucesso: [] as string[], falha: [] as string[] }, // sem o resultado do item
+        { errno: 0, errmsg: 'ok', sucesso: ['OUTRO'], falha: [] as string[] }, // só outro item
+      ]) {
+        food99.situacaoDosItens = (async (ig: any, ids: string[], status: 1 | 2) => {
+          chamadas.push({ tipo: 'situacao', ig: ig.id, corpo: { ids, status } });
+          return resposta;
+        }) as any;
+        await q(`update food99_envio set situacao = 'feito' where tenant_id = $1`, [l.t]);
+        await q(`update produto set canais_pausados = case when jsonb_exists(canais_pausados, '99food') then '[]'::jsonb else '["99food"]'::jsonb end where id = $1`, [p]);
+        await despachar(l);
+        const [f] = (await fila(l.t)).filter((x: any) => x.tipo === 'status_item');
+        // Antes: 'feito' + 'aplicado' — o Regem contava a pausa como feita sem a 99 dizer.
+        expect([f.situacao, f.adiado]).toEqual(['pendente', true]);
+        expect(f.resultado).not.toBe('aplicado');
+      }
+      // Com o código na lista do que deu certo: aplicado.
+      food99.situacaoDosItens = original;
+      await q(`update food99_envio set proxima_em = now() where tenant_id = $1`, [l.t]);
+      await despachar(l);
+      const [f] = (await fila(l.t)).filter((x: any) => x.tipo === 'status_item');
+      expect([f.situacao, f.resultado]).toEqual(['feito', 'aplicado']);
+    } finally {
+      food99.situacaoDosItens = original;
+    }
+  });
+
   it('o servidor da loja lê o último envio pela nuvem: a rota responde pela empresa do token', async () => {
     const l = await loja({ lojas: 1 });
     const p = await produto(l);

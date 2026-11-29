@@ -403,7 +403,12 @@ try {
     assert.equal(cf.seloDa(L({ situacao: 'naoLiga', motivo: 'repetidoNoRegem', outros: ['Wrap', 'Wrap (cópia)'], pdv: '2070' }), 'ifood').rotulo, 'Código repetido no Regem');
     assert.match(cf.seloDa(L({ situacao: 'naoLiga', motivo: 'semCodigo', tipo: 'opcao', pdv: null }), 'ifood').frase, /o código que o Orzuni gera/);
     assert.equal(cf.seloDa(L({ situacao: 'ignorada', motivo: 'precoDiferente' }), 'ifood').tom, 'neutro');
-    assert.match(cf.seloDa(L({ ligaPeloId: true }), '99food').frase, /pelo id do produto/);
+    // INT-R1-17: exportado sem código não é "igual" — não liga (o preço e a pausa andam pelo código).
+    assert.match(cf.seloDa(L({ ligaPeloId: true, situacao: 'naoLiga', motivo: 'publicadoPeloId' }), '99food').frase, /com o id do produto.*não chegam lá/);
+    assert.equal(cf.seloDa(L({ ligaPeloId: true, situacao: 'naoLiga', motivo: 'publicadoPeloId' }), '99food').tom, 'critico');
+    // INT-R1-24: o app sem preço.
+    assert.match(cf.seloDa(L({ situacao: 'preco', motivo: 'semPrecoNoApp', precos: [] }), 'ifood').frase, /^iFood não informou o preço deste item · Regem R\$\s32,90$/);
+    assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'semPrecoNoApp', precos: [] })), false);
   });
   caso('conferência: "Usar os preços do app" só leva preço diferente, preenchido no Regem e um preço só no app; a busca e as fichas', () => {
     assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'precoDiferente' })), true);
