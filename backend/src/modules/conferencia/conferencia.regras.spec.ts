@@ -170,7 +170,7 @@ describe('comparar pelo código PDV', () => {
     expect(l2.find((l) => l.nome === 'B')).toMatchObject({ situacao: 'ignorada', motivo: 'precoDiferente' });
     expect(pendentes(l2)).toBe(0);
   });
-  it('99: o item exportado sem código liga pelo id do produto; o código vence o id', () => {
+  it('99: o item exportado sem código é achado pelo id, mas NÃO liga (o preço e a pausa andam pelo código — INT-R1-17); o código vence o id', () => {
     const linhas = comparar({
       canal: '99food',
       tipo: 'item',
@@ -178,11 +178,40 @@ describe('comparar pelo código PDV', () => {
       doRegem: [regem({ id: 'p1', nome: 'Pelo id', preco: 20, marcado: true }), regem({ id: '77x', nome: 'Pelo código', codigo: '77', preco: 5, marcado: true })],
       ignorados: ign,
     });
-    expect(linhas.find((l) => l.nome === 'Pelo id')).toMatchObject({ situacao: 'igual', ligaPeloId: true, regem: { id: 'p1' } });
+    // Antes: "igual" — e a mudança de preço ou a pausa do produto não ia à 99 (a fila só anda pelo código).
+    expect(linhas.find((l) => l.nome === 'Pelo id')).toMatchObject({ situacao: 'naoLiga', motivo: 'publicadoPeloId', ligaPeloId: true, regem: { id: 'p1' } });
     expect(linhas.find((l) => l.nome === 'Pelo código')).toMatchObject({ situacao: 'igual', ligaPeloId: false });
     // No iFood não há liga pelo id: o mesmo item seria "só no app".
     const ifood = comparar({ canal: 'ifood', tipo: 'item', doApp: [app({ id: 'p1', pdv: 'p1', nome: 'Pelo id', precos: [20] })], doRegem: [regem({ id: 'p1', nome: 'Pelo id', preco: 20 })], ignorados: ign });
     expect(ifood[0]).toMatchObject({ situacao: 'soApp', ligaPeloId: false });
+  });
+  it('o app sem o preço do item nunca é "igual" — R$ 25,00 no Regem e nada no app; o zero informado compara (INT-R1-24)', () => {
+    for (const canal of ['ifood', '99food'] as const) {
+      const linhas = comparar({
+        canal,
+        tipo: 'item',
+        doApp: [
+          app({ id: 'i0', pdv: '1', nome: 'Sem preço', precos: [] }),
+          app({ id: 'i1', pdv: '2', nome: 'Igual', precos: [25] }),
+          app({ id: 'i2', pdv: '3', nome: 'Diferente', precos: [27] }),
+          app({ id: 'i3', pdv: '4', nome: 'Grátis', precos: [0] }),
+        ],
+        doRegem: [
+          regem({ id: 'p1', nome: 'Sem preço', codigo: '1', preco: 25 }),
+          regem({ id: 'p2', nome: 'Igual', codigo: '2', preco: 25 }),
+          regem({ id: 'p3', nome: 'Diferente', codigo: '3', preco: 25 }),
+          regem({ id: 'p4', nome: 'Grátis', codigo: '4', preco: 0 }),
+        ],
+        ignorados: ign,
+      });
+      const por = (n: string) => linhas.find((l) => l.nome === n);
+      expect(por('Sem preço')).toMatchObject({ situacao: 'preco', motivo: 'semPrecoNoApp', precos: [] });
+      expect(por('Igual')).toMatchObject({ situacao: 'igual', motivo: null });
+      expect(por('Diferente')).toMatchObject({ situacao: 'preco', motivo: 'precoDiferente' });
+      expect(por('Grátis')).toMatchObject({ situacao: 'igual', motivo: null });
+      // "Usar o preço do app" recusa: não há preço lá.
+      expect(precosParaUsar(linhas, [por('Sem preço')!.chave]).recusas[0].motivo).toMatch(/sem preço no app/);
+    }
   });
   it('opções: preços diferentes nos grupos; sem código = chave pelo id do app; nunca "só no Regem"', () => {
     const linhas = comparar({

@@ -66,6 +66,11 @@ export type Motivo =
   | 'semPrecoNoRegem'
   | 'precoDiferente'
   | 'precosDiferentesNosGrupos'
+  // O app não informou o preço: não há com o que comparar (INT-R1-24) — nunca "igual".
+  | 'semPrecoNoApp'
+  // Na 99 com o id do produto (exportado sem código PDV, antes do INT-R1-17): o pedido acha o produto, mas o preço e a
+  // pausa (que andam pelo código) não chegam lá.
+  | 'publicadoPeloId'
   | null;
 
 export type Linha = {
@@ -244,7 +249,9 @@ const distintos = (precos: number[]) => [...new Set(precos.map(centavos))].map((
  * `codigo_pdv`). As situações e a ordem de quem vence seguem o protótipo:
  * ignorada > não dá para ligar (sem código, código repetido no app ou no Regem) > só no app > preço diferente > igual;
  * e, só nos itens, "só no Regem" = o produto marcado "Está no <app>" que o app não tem.
- * Na 99, o item cujo `app_item_id` é o id de um produto do Regem (exportado sem código) liga pelo id.
+ * Na 99, o item cujo `app_item_id` é o id de um produto do Regem (exportado sem código, antes do INT-R1-17) é achado
+ * pelo id, mas fica "não dá para ligar" (`publicadoPeloId`): o preço e a pausa só andam pelo código. Preço do app ausente
+ * nunca é "igual" (`semPrecoNoApp`, INT-R1-24) — o zero informado é preço e compara.
  */
 export function comparar(o: {
   canal: CanalConferido;
@@ -314,9 +321,15 @@ export function comparar(o: {
       situacao = 'naoLiga';
       motivo = 'repetidoNoRegem';
       outros = candidatos.map((c) => c.nome);
+    } else if (ligaPeloId) {
+      situacao = 'naoLiga';
+      motivo = 'publicadoPeloId';
     } else if (r!.preco == null) {
       situacao = 'preco';
       motivo = 'semPrecoNoRegem';
+    } else if (!precos.length) {
+      situacao = 'preco';
+      motivo = 'semPrecoNoApp';
     } else if (precos.some((p) => centavos(p) !== centavos(r!.preco!))) {
       situacao = 'preco';
       motivo = precos.length > 1 ? 'precosDiferentesNosGrupos' : 'precoDiferente';

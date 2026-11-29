@@ -44,6 +44,13 @@ export function ConferenciaComoCorrigir({
       `Em ${ondeNoRegem}, ponha cada código novo ${l.tipo === 'item' ? 'no produto certo' : 'na opção certa'}.`,
       lerDeNovo,
     ];
+  } else if (l.situacao === 'naoLiga' && l.motivo === 'publicadoPeloId') {
+    aviso = `"${l.nome}" está ${a.no} com o id do produto, porque foi exportado sem código PDV. O pedido chega, mas o preço e a pausa que você muda no Regem não vão ${a.ao}: eles andam pelo código.`;
+    passos = [
+      `Em ${ondeNoRegem}, dê um código PDV ao produto "${l.regem?.nome ?? l.nome}".`,
+      'Mande o cardápio de novo em Delivery › Painel › ⚙️ › Integrações › 99Food › "Exportar catálogo".',
+      lerDeNovo,
+    ];
   } else if (l.situacao === 'naoLiga' && l.motivo === 'repetidoNoRegem') {
     aviso = `O código ${l.pdv} está em ${listaE(l.outros)} no Regem. Com o código repetido, o Regem não sabe qual baixar quando ${a.o} vende "${l.nome}".`;
     passos = [`Em ${ondeNoRegem}, deixe o código ${l.pdv} em um só e dê outro código (ou nenhum) aos outros.`, lerDeNovo];
