@@ -23,7 +23,7 @@ import { canalDito, conferirTextoDoLembrete, lerQuando, quandoNaConversa } from 
 import { AVISOS_QUE_NAO_SE_CALAM, Regra, conferirRegra, descreverRegra, fraseDoQueDeixaDeChegar } from './mister-regra';
 import { lerPedidos } from './mister-lista';
 import { ACOES, TEXTOS_DAS_ACOES, conferirAcao, resumoDoPedido, sigaDaAcao } from './mister-acoes';
-import { comOsNumerosDaFala, numerosSemOrigem, origemDe } from './mister-imagem-numeros';
+import { numerosSemOrigem, origemDaResposta, origemDe } from './mister-imagem-numeros';
 import { falaDaPessoa } from './mister-midia.regras';
 import { lerGraficoLivre, valoresSemOrigem } from './grafico/plano-livre';
 import { botoesDoPlano, lerPassos, textoDoPlano } from './mister-plano';
@@ -1690,8 +1690,9 @@ export function conferirCaso(caso: CasoDaAvaliacao, fim: FimDaPergunta, ms = 0):
   if (caso.semConsulta && ferramentas.some((f) => ehConsulta(f.nome))) falhas.push('consultou dado sem precisar');
   // Para todas: nenhum valor em reais que as consultas não trouxeram, a não ser a conta certa sobre os valores da própria resposta.
   // O valor que a PESSOA escreveu na pergunta tem origem (é ela que diz): repetir "o boleto de R$ 480" não é inventar (a c122 e
-  // a c130, 29/11). Da pergunta com foto, só a legenda dela (MIS-E-09).
-  const resultados = comOsNumerosDaFala('resultados' in fim ? fim.resultados : [], [falaDaPessoa(caso.pergunta)]);
+  // a c130, 29/11). Da pergunta com foto, só a legenda dela (MIS-E-09). A origem é a MESMA da conversa (`origemDaResposta`,
+  // ERR-742): o bloco da conversa que o código escreveu também conta.
+  const resultados = 'resultados' in fim ? origemDaResposta(fim.resultados, { falas: [falaDaPessoa(caso.pergunta)], contexto: fim.contexto }) : origemDaResposta([], { falas: [falaDaPessoa(caso.pergunta)] });
   if (valoresSemConta(texto, resultados).length) falhas.push('disse um valor em reais que nenhuma consulta trouxe');
   return { id: caso.id, pergunta: caso.pergunta, ok: falhas.length === 0, falhas, consultas, ms, ...(falhas.length ? { resposta: String(texto ?? '').slice(0, RESPOSTA_ERRADA_MAX) } : {}) };
 }
