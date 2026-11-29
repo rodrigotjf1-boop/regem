@@ -8,7 +8,9 @@
 
 import { dataHoraNoFuso } from '../../common/data';
 import type { Escolha } from '../../common/adicionais';
-import { enderecoDoPedido, pedidoNoCanal, tipoDoPedido } from '../../common/via-do-pedido';
+import { enderecoDoPedido, pedidoNoCanal, rotuloDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
+import { textoNaVia } from '../../common/texto-na-via';
+import { paraCentavos } from '../../util/dinheiro';
 import { calcularCobranca } from '../entregador/cobranca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -36,6 +38,63 @@ export function valorInformado(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Uma linha de valor entre a entrega e o total ("Desconto da loja", "Taxa de servico"). */
+export interface LinhaDeValor {
+  rotulo: string;
+  valor: number;
+}
+
+const centavos = (v: unknown) => paraCentavos(Number(v) || 0);
+
+/**
+ * AS LINHAS DO MEIO — entre "Entrega" e "TOTAL" (pedido do dono, 29/11/2026, com as vias do iFood 9295 e 6013 lado a lado
+ * com as da Eclética): a via mostrava Subtotal R$ 81,98 e Entrega R$ 5,00 e pulava para TOTAL R$ 63,53, porque lia o campo
+ * velho `desconto` (0 nos pedidos de canal: o detalhe da mig 241 fica em `descontos` e `taxas_extras_detalhe`). A conta
+ * não fechava no papel. Agora: o desconto da LOJA, o que a PLATAFORMA pagou (a entrega grátis do iFood) e as taxas extras
+ * com o rótulo gravado, até fechar no total que o cliente pagou (o mesmo do app dele).
+ *
+ * Só vale se FECHAR, centavo a centavo. Duas leituras, nesta ordem: com todos os descontos; depois sem os de frete — no
+ * 99Food a `taxa_entrega` já chega líquida da promoção de entrega (memória faturamento: o mesmo desconto não sai duas vezes).
+ * Não fechou (pedido antigo sem o detalhe, canal com outra forma de contar): `null` e a via sai como antes.
+ */
+export function linhasDoMeio(
+  p: any,
+  subtotal: number,
+  taxaEntrega: number,
+  total: number | null,
+): { descontos: LinhaDeValor[]; taxas: LinhaDeValor[] } | null {
+  if (total == null) return null;
+  const descontos = Array.isArray(p?.descontos) ? (p.descontos as any[]) : null;
+  const detalheTaxas = Array.isArray(p?.taxasExtrasDetalhe) ? (p.taxasExtrasDetalhe as any[]) : [];
+  if (!descontos && !detalheTaxas.length) return null;
+  const canal = rotuloDoCanal(p?.canal);
+  const taxas: LinhaDeValor[] = detalheTaxas
+    .map((t) => ({ rotulo: textoNaVia(t?.rotulo || 'Taxa') || 'Taxa', valor: centavos(t?.valor) / 100 }))
+    .filter((t) => t.valor !== 0);
+  const somaTaxas = taxas.reduce((s, t) => s + paraCentavos(t.valor), 0);
+  for (const semFrete of [false, true]) {
+    const lista = (descontos ?? []).filter((d) => !(semFrete && d?.alvo === 'DELIVERY_FEE'));
+    let loja = 0;
+    let freteDoCanal = 0;
+    let outroDoCanal = 0;
+    for (const d of lista) {
+      const v = centavos(d?.valor);
+      if (d?.quemBanca === 'marketplace') {
+        if (d?.alvo === 'DELIVERY_FEE') freteDoCanal += v;
+        else outroDoCanal += v;
+      } else loja += v;
+    }
+    const linhas: LinhaDeValor[] = [];
+    if (loja) linhas.push({ rotulo: 'Desconto da loja', valor: loja / 100 });
+    if (freteDoCanal) linhas.push({ rotulo: `Entrega gratis (${canal})`, valor: freteDoCanal / 100 });
+    if (outroDoCanal) linhas.push({ rotulo: `Desconto ${canal}`, valor: outroDoCanal / 100 });
+    const conta = paraCentavos(subtotal) + paraCentavos(taxaEntrega) + somaTaxas - loja - freteDoCanal - outroDoCanal;
+    if (conta === paraCentavos(total)) return { descontos: linhas, taxas };
+    if (!descontos) break;
+  }
+  return null;
+}
+
 /** A data do pedido (no fuso da loja); sem ela, ou inválida, a hora de agora. */
 function quando(v: unknown): string {
   const d = v instanceof Date ? v : v ? new Date(String(v)) : null;
@@ -60,6 +119,8 @@ export function dadosDaViaDoDelivery(
   const subtotal = r2(itens.reduce((s, it) => s + (Number(it.precoUnitario) || 0) * (Number(it.quantidade) || 0), 0));
   const taxa = Number(p.taxaEntrega) || 0;
   const desconto = Number(p.desconto) || 0;
+  const totalInformado = valorInformado(p.valorPagoCliente ?? p.total);
+  const meio = linhasDoMeio(p, subtotal, taxa, totalInformado);
   return {
     nomeLoja: extra.nomeLoja,
     senha: extra.senha ?? null,
@@ -77,9 +138,12 @@ export function dadosDaViaDoDelivery(
     mostrarValoresItem: extra.mostrarValoresItem !== false,
     subtotal,
     taxaEntrega: taxa > 0 ? taxa : undefined,
-    desconto: desconto > 0 ? desconto : undefined,
+    // Com as linhas do meio que fecham no total, elas substituem o "Desconto" único (que no canal era sempre 0).
+    desconto: meio ? undefined : desconto > 0 ? desconto : undefined,
+    descontos: meio?.descontos.length ? meio.descontos : undefined,
+    taxasExtras: meio?.taxas.length ? meio.taxas : undefined,
     // O que o cliente paga — a mesma base da cobrança do entregador; sem ela, a conta da própria via.
-    totalGeral: valorInformado(p.valorPagoCliente ?? p.total) ?? r2(subtotal + taxa - desconto),
+    totalGeral: totalInformado ?? r2(subtotal + taxa - desconto),
     cobrarCliente: cobranca.aReceber,
     pagamento: extra.forma || p.formaPagamento || undefined,
     // Troco só quando há o que levar (dinheiro na entrega, nota maior que o valor a receber).
