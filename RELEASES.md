@@ -13,6 +13,25 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 3 — TEF, PDV, caixa e sync (29/11; #1500, #1501, #1502, #1503; migration 523, que vale
+  nos DOIS lados — aplicada na nuvem em 29/11, a loja recebe no `.zip`; ERR-858 a ERR-863, LIC-717).** A chave da cobrança TEF
+  nasce no PDV antes do 1º pedido (repetir não cria outra); o agente guarda o comprovante recusado e não cobra de novo; a
+  reserva das cobranças por lote, confirmada antes da maquininha, e a não confirmada em 2 min volta à fila (523); loja e nuvem
+  escolhem o mesmo vencedor entre dois fechamentos do caixa, e a contagem que perdeu fica na auditoria (523); o valor digitado
+  não passa de um turno a outro; o suprimento repetido com outro valor é recusado com o gravado. **#1502 PEDE `.exe`**
+  (`sync-daemon.mjs`); o resto vai no `.zip`. O agente TEF (`tef-worker.mjs`) roda à mão e não está no `.exe`.
+- **Auditoria do Financeiro, rodada 3 — contas, DRE, formas e a tela do TEF (29/11; #1498, #1499, #1505; sem migration;
+  ERR-864 a ERR-870, LIC-716).** Conta e baixa sem duplicar no clique repetido (baixa repetida com outro valor é recusada); a
+  próxima da série pela conta anterior, no dia original (31/01 → 28/02 → 31/03), acompanhando o vencimento; "Não repete"
+  cancela a próxima em aberto; a projeção com as séries antigas e teto de 366 dias; a DRE lida num instante só; contas em
+  páginas de 100; formas de pagamento sem apagar a edição de outra tela; o "TEF ligado" não volta sozinho. **Vai no `.zip`**;
+  até lá, o servidor da loja cria a próxima conta pela regra antiga.
+- **Auditoria do Financeiro, rodada 3 — Pix, estornos e extrato (29/11; #1496, #1497, #1506; sem migration; ERR-850 a ERR-857,
+  ERR-871 a ERR-873).** O sinal pago depois do cancelamento e o sinal da encomenda cancelada voltam por fila durável; estorno
+  "em processamento" (Rede, Mercado Pago, Pix do adicional, guarda no PagBank) não vira "feito" — confere o desfecho a cada
+  30 min e vira caso urgente em 3 dias; o "falhou" e o caso gravados juntos; a conciliação do Mister mostra "aguardando o
+  banco"; o OFX com outra moeda, contas misturadas ou retificação do banco é recusado, dois meses no mesmo arquivo dão o
+  período e o saldo certos, e o FITID repetido além da folga não esconde a linha nova. **Só nuvem** (sem `.zip` nem `.exe`).
 - **Auditoria do Edge, rodada 2 — a descarga e o sync-daemon (29/11; #1470; sem migration; ERR-769 a ERR-774).** A
   reinstalação só libera apagar o banco depois de conferir que não sobrou nada depois do cursor, tabela por tabela (também a
   que espera a reconciliação); a falha ao gravar a recusa não deixa o cursor andar; o reenvio dos que esperavam o pai vai em
