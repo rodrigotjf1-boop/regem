@@ -48,13 +48,19 @@ export class AvisoAgendadoProcessor {
     const r: any = await this.db.execute(sql`
       select p.id, p.tenant_id
         from pedido_externo p
-        join lateral (
-          select case when p.tipo in ('retirada', 'local') then coalesce(c.tempo_retirada_min, 20) else coalesce(c.tempo_entrega_min, 40) end as preparo
+        -- A herança é loja → empresa (a config sem loja) → padrão (V59, ERR-808). A config de OUTRA filial nunca vale: a
+        -- loja sem config própria nem da rede pegava o tempo de preparo de outra filial e avisava "em produção" fora de hora.
+        left join lateral (
+          select c.tempo_retirada_min, c.tempo_entrega_min
             from cardapio_config c
            where c.tenant_id = p.tenant_id
+             and (c.unidade_id is not distinct from p.unidade_id or c.unidade_id is null)
            order by (c.unidade_id is not distinct from p.unidade_id) desc, (c.unidade_id is null) desc
            limit 1
-        ) cfg on true
+        ) cc on true
+        cross join lateral (
+          select case when p.tipo in ('retirada', 'local') then coalesce(cc.tempo_retirada_min, 20) else coalesce(cc.tempo_entrega_min, 40) end as preparo
+        ) cfg
        where p.canal = 'cardapio'
          and p.retirada_tipo = 'agendado'
          and p.status = 'confirmado'

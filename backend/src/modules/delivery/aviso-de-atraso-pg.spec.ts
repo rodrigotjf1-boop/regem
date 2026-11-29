@@ -86,7 +86,7 @@ descrever('aviso automático de atraso (Postgres)', () => {
   });
   afterAll(async () => {
     if (empresas.length) {
-      for (const t of ['pedido_aviso_atraso', 'pedido_envio', 'pedido_notificacao', 'pedido_externo', 'whatsapp_mensagem', 'whatsapp_template', 'robo_config', 'cardapio_config'])
+      for (const t of ['pedido_aviso_atraso', 'pedido_envio', 'pedido_notificacao', 'pedido_externo', 'whatsapp_mensagem', 'whatsapp_template', 'robo_config', 'cardapio_config', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -146,6 +146,32 @@ descrever('aviso automático de atraso (Postgres)', () => {
     await rotina.avisarAtrasados();
     expect(saidas.filter((s) => s.para === '5521987654321')).toEqual([]);
     expect(await q(`select count(*)::int as n from pedido_aviso_atraso where tenant_id = $1`, [t])).toEqual([{ n: 2 }]);
+  });
+
+  it('ERR-808: a loja sem config própria nem da rede NÃO pega o tempo prometido (nem o WhatsApp) de outra filial', async () => {
+    const t = (await q(`insert into empresa (nome) values ('teste atraso duas filiais') returning id`))[0].id as string;
+    empresas.push(t);
+    const [a, b] = await Promise.all(
+      ['Filial A', 'Filial B'].map(async (nome) => (await q(`insert into unidade (tenant_id, nome) values ($1,$2) returning id`, [t, nome]))[0].id as string),
+    );
+    // Só a filial B tem config (WhatsApp oficial, entrega prometida em 10 min). A filial A não tem a dela nem a da rede.
+    await q(
+      `insert into cardapio_config (tenant_id, unidade_id, token, ativo, provedor, wa_cloud_phone_id, tempo_entrega_min, tempo_retirada_min)
+       values ($1,$2,$3,true,'cloud',$4,10,10)`,
+      [t, b, `tk-${randomUUID()}`, `ph-${randomUUID().slice(0, 12)}`],
+    );
+    await q(`insert into robo_config (tenant_id, aviso_atraso, aviso_atraso_tolerancia_min) values ($1,true,10)`, [t]);
+    const ins = (unidade: string, display: string) =>
+      q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status, criado_em)
+         values ($1,$2,'cardapio',$3,'Ana','21965432109','entrega','[]'::jsonb,30,'confirmado', now() - interval '30 minutes') returning id`,
+        [t, unidade, display],
+      ).then((x) => x[0].id as string);
+    const daA = await ins(a, 'A30');
+    const daB = await ins(b, 'B30'); // B: 10 + 10 = 20 min → atrasado
+    const ids = (await rotina.pedidosAtrasados()).filter((p) => p.tenantId === t).map((p) => p.id);
+    expect(ids).toEqual([daB]); // antes: [daA, daB] — a A pegava os 10 min (e o WhatsApp) da B
+    expect(ids).not.toContain(daA);
   });
 
   it('duas rotinas ao mesmo tempo (duas réplicas da API): o cliente recebe o aviso uma vez só', async () => {
