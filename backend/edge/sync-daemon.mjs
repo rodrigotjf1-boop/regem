@@ -3066,6 +3066,8 @@ const SO_NUVEM = new Set([
   // O atendente virtual no Regem (mig 519, @cloud-only): a memória da conversa e a trilha de cada resposta. Quem responde
   // ao cliente é a nuvem — a loja não tem esta tabela.
   'atendente_turno',
+  // As respostas em andamento do atendente (mig 522, @cloud-only): para retomar a que parou num reinício da API. Só nuvem.
+  'atendente_resposta',
   // Os avisos do Mister (mig 419, @cloud-only): para onde vai cada tipo e os episódios com a trilha. Quem avisa é a nuvem.
   'mister_aviso_regra',
   'mister_aviso',

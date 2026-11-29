@@ -6,6 +6,7 @@ import {
   esquecerAndamentos,
   fimDaResposta,
   prazoParaSegurar,
+  tirarOQueChegou,
   trocarRelogio,
   valeSegurar,
 } from './resposta-em-andamento';
@@ -232,6 +233,25 @@ describe('a resposta em andamento (uma resposta por vez em cada conversa)', () =
     expect(fimDaResposta('t1', TEL, true)).toBe('descartar');
     await jest.advanceTimersByTimeAsync(0);
     expect(andamentoDe('t1', TEL)).toBeNull();
+    expect(entregues).toHaveLength(1);
+  });
+
+  // A3 do atendente no Regem: o motor leva para a MESMA resposta o que chegou no meio — nada é jogado fora nem refeito.
+  it('tirarOQueChegou: entrega o que esperava e a resposta sai (sem reentrega); sem nada esperando, null', async () => {
+    expect(tirarOQueChegou('t1', TEL)).toBeNull();
+    await entregarSegurando(m('tem x-bacon?'), entregar, reentregar);
+    expect(tirarOQueChegou('t1', TEL)).toBeNull();
+    agora += 3000;
+    await entregarSegurando(m('e coca?'), entregar, reentregar);
+    await entregarSegurando(m('2 litros'), entregar, reentregar);
+    expect(tirarOQueChegou('t1', TEL)).toEqual({ textos: ['e coca?', '2 litros'], ids: ['id-e coca?', 'id-2 litros'] });
+    expect(andamentoDe('t1', TEL)).toMatchObject({ fila: 0, textos: ['tem x-bacon?', 'e coca?', '2 litros'] });
+    // O prazo de soltar o que esperava foi desarmado: passar do prazo não manda nada de novo ao robô.
+    agora += prazoParaSegurar() + 1000;
+    await jest.advanceTimersByTimeAsync(prazoParaSegurar() + 1000);
+    expect(deNovo).toHaveLength(0);
+    expect(fimDaResposta('t1', TEL, true)).toBe('enviar');
+    expect(deNovo).toHaveLength(0);
     expect(entregues).toHaveLength(1);
   });
 });
