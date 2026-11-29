@@ -43,7 +43,10 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await q(`create table if not exists edge_heartbeat (id uuid primary key default gen_random_uuid(),
              ativacao_id uuid, tenant_id uuid, unidade_id uuid, versao text, estado text, ultimo_sync timestamptz,
              disco_livre_mb integer, clientes integer, fingerprint text, saude jsonb, erro text,
-             recebido_em timestamptz not null default now())`);
+             recebido_em timestamptz not null default now())`).catch((e: any) => {
+      // Em paralelo, quem perde a corrida do `create table if not exists` recebe 23505/42P07 — é "já existe" (ERR-128).
+      if (!['23505', '42P07'].includes(e?.code)) throw e;
+    });
     proc = new CloudFallbackProcessor(drizzle(pool, { schema }) as any, {
       // Como o aceitar real: o pedido sai de 'novo' (senão fica elegível para sempre e,
       // no banco compartilhado do CI, empurra os pedidos dos testes para fora do limit 50).
@@ -81,7 +84,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, recebido_em) values ($1,$2,$3,'1.30.0', now())`, [randomUUID(), t, u]);
     await q(`insert into edge_heartbeat (tenant_id, unidade_id, recebido_em) values ($1,$2, now() - interval '20 minutes')`, [t, u]);
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(id);
   });
 
@@ -96,7 +99,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await servidorLocal(t, u);
     await statusComFalha(t, u, { syncFalhandoDesde: new Date(Date.now() - 20 * 60000).toISOString() });
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).toContain(id);
   });
 
@@ -105,7 +108,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await servidorLocal(t, u);
     await statusComFalha(t, u, { syncFalhandoDesde: new Date(Date.now() - 2 * 60000).toISOString() });
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(id);
   });
 
@@ -114,14 +117,14 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await servidorLocal(t, u);
     await statusComFalha(t, u, { syncFalhandoDesde: 'ontem' });
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(id);
   });
 
   it('loja SEM servidor local, pedido do iFood aguardando aceite há 6 min → NÃO aceita pela loja', async () => {
     const { t, u } = await empresa();
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(id);
   });
 
@@ -130,7 +133,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await servidorLocal(t, u);
     await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, recebido_em) values ($1,$2,$3,'1.30.0', now() - interval '10 minutes')`, [randomUUID(), t, u]);
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).toContain(id);
   });
 
@@ -145,7 +148,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await q(`update pedido_externo set sinal_status = 'pendente' where id = $1`, [sinal]);
     const pago = await pedidoNovo(t, u, 'cardapio');
     await q(`update pedido_externo set status_pagamento = 'aprovado', pago = true where id = $1`, [pago]);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(pix);
     expect(aceitos).not.toContain(sinal);
     expect(aceitos).toContain(pago);
@@ -159,7 +162,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await q(`update pedido_externo set pago = false, forma_pagamento = 'dinheiro' where id = $1`, [dinheiro]);
     const totemPago = await pedidoNovo(t, u, 'totem');
     await q(`update pedido_externo set pago = true, forma_pagamento = 'pix' where id = $1`, [totemPago]);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(dinheiro);
     expect(aceitos).toContain(totemPago);
   });
@@ -168,7 +171,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     const { t, u } = await empresa();
     await servidorLocal(t, u, { integrador: 'gogem', semPush: true });
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(id); // antes: "servidor morto" → a nuvem confirmava no iFood
   });
 
@@ -176,7 +179,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     const { t, u } = await empresa();
     await servidorLocal(t, u, { semPush: true });
     const id = await pedidoNovo(t, u);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).not.toContain(id);
   });
 
@@ -188,7 +191,7 @@ descrever('resgate da nuvem de pedido online preso', () => {
     await servidorLocal(t, filial);
     await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, recebido_em) values ($1,$2,$3,'1.30.0', now())`, [randomUUID(), t, u]);
     const id = await pedidoNovo(t, filial);
-    await proc.processar();
+    await proc.processar([t]); // só esta empresa: no CI o banco é dividido entre as specs
     expect(aceitos).toContain(id);
   });
 

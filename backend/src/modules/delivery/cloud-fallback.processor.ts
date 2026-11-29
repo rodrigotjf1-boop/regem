@@ -6,7 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { pedidoExterno, edgeHeartbeat } from '../../db/schema';
 import { EsperaPorFalha } from '../../common/espera-por-falha';
 import { DeliveryService } from './delivery.service';
-import { deveMaterializar } from './deve-materializar';
+import { deveMaterializar, sqlForaOTotemAPagar } from './deve-materializar';
 
 /**
  * P2 — Rede de segurança da NUVEM para pedidos online presos.
@@ -103,6 +103,8 @@ export class CloudFallbackProcessor {
             // Pix/cartão online (ou o sinal) ainda não pago espera FORA da leitura (V84): na nuvem quem aceita depois é
             // o pagamento aprovado.
             sql`coalesce(${pedidoExterno.statusPagamento}, '') <> 'aguardando' and coalesce(${pedidoExterno.sinalStatus}, '') <> 'pendente'`,
+            // O totem que espera pagamento também (INT-R1-09): 50 deles na frente travavam o resgate do iFood pago atrás.
+            sqlForaOTotemAPagar(),
             sql`exists (select 1 from equipamento e
                          where e.tenant_id = ${pedidoExterno.tenantId} and e.tipo = 'servidor_local'
                            and e.ativo = true
@@ -146,10 +148,59 @@ export class CloudFallbackProcessor {
           this.logger.warn(`falha ao resgatar ${p.id}: ${e?.message ?? e}${depois}`);
         }
       }
+      await this.desfazerCanceladosDaNuvem(soEmpresas);
     } catch (e: any) {
       this.logger.warn(`ciclo falhou: ${e?.message ?? e}`);
     } finally {
       this.rodando = false;
+    }
+  }
+
+  /** Cancelado com a venda de pé que falhou de novo: fora da consulta até esta hora (V84). */
+  private readonly canceladoFalhouAte = new Map<string, number>();
+
+  /**
+   * CANCELADO PELO CANAL COM A VENDA DE PÉ, NA LOJA SÓ DA NUVEM (INT-R1-03 da auditoria de Integrações, 28/11/2026). O canal
+   * cancelou, o "cancelado" foi gravado e o estorno da venda caiu: a comanda seguia fechada, com a receita. O servidor da loja
+   * conserta o seu (`EdgePedidosProcessor.desfazerCanceladosQueDesceram`); na loja SEM servidor ninguém consertava — o aviso
+   * que o canal não reenvia (o webhook do Cardápio Web, a Anota Aí) ficava assim. A MESMA conferência, aqui, só para a loja sem
+   * servidor de loja (a com servidor é dele — a comanda dela é a de lá). Espera 2 min depois do cancelamento (o reflexo do
+   * próprio aviso ainda pode estar desfazendo) e olha 2 dias para trás; o desfazer é idempotente (trava a comanda).
+   */
+  private async desfazerCanceladosDaNuvem(soEmpresas?: string[]) {
+    try {
+      const agora = Date.now();
+      for (const [id, ate] of this.canceladoFalhouAte) if (ate <= agora) this.canceladoFalhouAte.delete(id);
+      const fora = [...this.canceladoFalhouAte.keys()];
+      const r: any = await this.db.execute(sql`
+        select pe.id, pe.tenant_id as "tenantId", pe.comanda_id as "comandaId", pe.canal,
+               pe.cliente_telefone as "clienteTelefone", pe.motivo_cancelamento as "motivoCancelamento"
+          from pedido_externo pe
+          join comanda c on c.id = pe.comanda_id and c.tenant_id = pe.tenant_id
+         where pe.status = 'cancelado'
+           and pe.comanda_id is not null
+           and pe.deleted_at is null
+           and pe.canal is not null and pe.canal <> 'balcao'
+           and c.status <> 'cancelada'
+           ${Array.isArray(soEmpresas) && soEmpresas.length ? sql`and pe.tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}
+           and coalesce(pe.cancelado_em, pe.updated_at) > now() - interval '2 days'
+           and coalesce(pe.cancelado_em, pe.updated_at) < now() - interval '2 minutes'
+           and not exists (select 1 from equipamento e
+                            where e.tenant_id = pe.tenant_id and e.tipo = 'servidor_local' and e.ativo = true
+                              and e.integrador is null
+                              and (e.last_push_ts is not null or e.last_push_seq is not null)
+                              and (e.unidade_id = pe.unidade_id or e.unidade_id is null))
+           ${fora.length ? sql`and pe.id not in (${sql.join(fora.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``}
+         order by coalesce(pe.cancelado_em, pe.updated_at) asc
+         limit 20`);
+      for (const p of r.rows ?? r) {
+        const feito = await this.delivery.desfazerCanceladoQueDesceu(p.tenantId, p).catch(() => 'falhou' as const);
+        if (feito === 'desfeita')
+          this.logger.warn(`pedido ${p.id} (${p.canal}) cancelado com a venda de pé: venda desfeita pela nuvem (comanda ${p.comandaId})`);
+        else if (feito === 'falhou') this.canceladoFalhouAte.set(p.id, Date.now() + 10 * 60 * 1000);
+      }
+    } catch (e: any) {
+      this.logger.warn(`cancelados com a venda de pé: a conferência falhou (tenta no próximo ciclo) — ${e?.message ?? e}`);
     }
   }
 }
