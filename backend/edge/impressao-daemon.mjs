@@ -11,18 +11,16 @@
 //   PRINT_POLL_MS       intervalo do poll de seguranca (default 3000)
 //   PRINT_PORTA_PADRAO  porta TCP padrao das impressoras (default 9100)
 import pg from 'pg';
-import { spawn } from 'child_process';
-import { readFileSync, existsSync, writeFileSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
-import { renderEscpos, resultadoDoRawPrint } from './escpos.mjs';
+import { renderEscpos, enviarRawWindows } from './escpos.mjs';
 import {
   SQL_RESERVAR, SQL_OUTRA_LOJA, SQL_RENOVAR, SQL_IMPRESSO, SQL_ERRO, SQL_ERRO_DEFINITIVO,
   SQL_DEVOLVER, SQL_STATUS, SQL_INTERROMPIDO, SQL_ESTADO, SQL_IMPRESSO_SEM_REGISTRO, SQL_LIMPAR_SEM_RESPOSTA,
 } from './impressao-fila.mjs';
-import { imprimirRedeComEstado } from './impressora-estado.mjs';
+import { imprimirRedeComEstado, estadoParaAnotar } from './impressora-estado.mjs';
 import { registroLocal } from './impressos-sem-registro.mjs';
 
 // Servico do Windows nao tem shell que exporte envs: carrega o .env.local na mao
@@ -73,45 +71,19 @@ const CONECTAR_MS = Number(process.env.PRINT_CONECTAR_MS || 3000);
 // Usa o spooler em modo RAW (via raw-print.ps1 → winspool WritePrinter), que NÃO
 // rasteriza: os comandos ESC/POS (negrito, fonte dupla, corte) chegam intactos.
 const RAW_PS1 = fileURLToPath(new URL('./raw-print.ps1', import.meta.url));
+// IMP-R2-09 (auditoria de Impressão, rodada 2): COM PRAZO — o PowerShell que nunca terminava prendia a fila desta impressora.
+// Passado o prazo, a via conta como saída incerta (não repete; "confira a via") e a fila segue. Ver escpos.mjs.
 function enviarWindows(dispositivo, buffer) {
-  return new Promise((resolve, reject) => {
-    const tmp = join(tmpdir(), `regem-print-${Date.now()}-${randomUUID().slice(0, 8)}.bin`);
-    try {
-      writeFileSync(tmp, buffer);
-    } catch (e) {
-      return reject(e);
-    }
-    const limpar = () => {
-      try {
-        unlinkSync(tmp);
-      } catch {
-        /* já removido */
-      }
-    };
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', RAW_PS1, '-PrinterName', dispositivo, '-FilePath', tmp],
-      { windowsHide: true },
-    );
-    let err = '';
-    child.stderr.on('data', (d) => (err += d.toString()));
-    child.on('error', (e) => {
-      limpar();
-      reject(e);
-    });
-    child.on('close', (code) => {
-      limpar();
-      // IMP-R1-08: código 3 = os bytes chegaram e o Windows não confirmou o fim — saiu, mas "confira a via".
-      const r = resultadoDoRawPrint(code, err);
-      r.saiu ? resolve(r) : reject(new Error(r.erro));
-    });
-  });
+  return enviarRawWindows({ ps1: RAW_PS1, dispositivo, buffer });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // O cupom que SAIU e não foi registrado (IMP-R1-03): guardado num arquivo ao lado dos logs do serviço até gravar.
-const saiuSemRegistro = registroLocal(join(process.cwd(), 'logs', 'impressao-saiu-sem-registro.json'));
+// Rodada 2: com uma pasta de RESERVA fora da do serviço — vale a primeira que gravar.
+const saiuSemRegistro = registroLocal(join(process.cwd(), 'logs', 'impressao-saiu-sem-registro.json'), {
+  reserva: join(tmpdir(), 'regem-impressao-saiu-sem-registro.json'),
+});
 
 // Marca 'impresso' com insistência: o papel JÁ saiu — se esta gravação falhar e o job voltar
 // para a fila, ele sai de novo. Três tentativas curtas; se nenhuma entrar, o id fica guardado
@@ -130,8 +102,15 @@ async function marcarImpresso(id) {
       return true;
     } catch (e) {
       if (t === 3) {
-        saiuSemRegistro.guardar(id);
-        console.error(`  ! job ${id.slice(0, 8)} impresso, mas não consegui gravar: ${e.message} — guardado para gravar depois (não sai de novo)`);
+        // IMP-R1-03, rodada 2: os dois casos são DIFERENTES — em disco, sobrevive ao reinício; só na memória, não.
+        if (saiuSemRegistro.guardar(id)) {
+          console.error(`  ! job ${id.slice(0, 8)} impresso, mas não consegui gravar: ${e.message} — guardado em disco para gravar depois (não sai de novo)`);
+        } else {
+          console.error(
+            `  !! job ${id.slice(0, 8)} impresso, não gravei no banco (${e.message}) NEM no disco — guardado só na memória: ` +
+              'se o serviço reiniciar antes de o banco ou o disco voltar, este cupom pode sair de novo. Tentando o disco a cada ciclo.',
+          );
+        }
       } else await sleep(300 * t);
     }
   }
@@ -139,6 +118,10 @@ async function marcarImpresso(id) {
 }
 // Grava os cupons que saíram e ficaram sem registro (IMP-R1-03), antes de pegar trabalho novo. Banco fora: tenta na próxima.
 async function gravarSaidasSemRegistro() {
+  // O que ficou só na memória (o disco falhou): tenta o disco de novo antes de qualquer coisa.
+  if (saiuSemRegistro.pendenteDeDisco() && saiuSemRegistro.persistir()) {
+    console.error('  ! os cupons que saíram sem registro agora estão guardados em disco');
+  }
   for (const id of saiuSemRegistro.lista()) {
     try {
       await pool.query(SQL_IMPRESSO_SEM_REGISTRO, [id]);
@@ -276,7 +259,9 @@ async function imprimirJob(job) {
           const r = await imprimirRedeComEstado({
             host: job.host, porta: job.porta || PORTA_PADRAO, buffer, conectarMs: CONECTAR_MS,
           });
-          if (r.informa !== false) await anotarEstado(job.equipamento_id, r.estado, r.detalhe);
+          // IMP-R2-14: uma via já incerta neste cupom não tem o aviso apagado pelo "pronta" da via seguinte.
+          const anotarComo = estadoParaAnotar(incerta, r);
+          if (anotarComo) await anotarEstado(job.equipamento_id, anotarComo, r.detalhe);
           if (r.incerta) incerta = true;
           if (!r.saiu) {
             parada = r;

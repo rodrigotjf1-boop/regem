@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { foraDeUso } from '@/components/equipamentos/equipamento';
+import { juntarNaLinhaDeCima, type LinhaDaPrevia } from '@/lib/previa-agrupada';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
@@ -375,7 +376,8 @@ function EditorPerfil({
   const previa = (() => {
     // Cada linha guarda o texto cru + estilo; alinhamento e quebra ficam no CSS da prévia. O degrau já leva o aumento do
     // cupom inteiro (`comAumento`), como o servidor faz ao imprimir.
-    const out: { txt: string; bold: boolean; lvl: number; align: string; dir?: string }[] = [];
+    const out: LinhaDaPrevia[] = [];
+    let anteriorSimples = false; // o campo de cima ocupou uma linha só (o servidor só agrupa nesse caso)
     for (const c of p.campos) {
       if (!c.visivel) continue;
       // O tipo do movimento é o próprio rótulo do perfil (SANGRIA, SUPRIMENTO, CANCELAMENTO…).
@@ -391,16 +393,18 @@ function EditorPerfil({
           const s = t.startsWith('   OBS:') ? c.obs ?? proprio : t.startsWith('   ') ? c.comp ?? proprio : proprio;
           out.push({ txt: t, bold: !!s.negrito, lvl: comAumento(nivelDe(s), aumento), align: c.alinhamento });
         }
+        anteriorSimples = false;
         continue;
       }
-      // Junto do de cima: divide a linha com o campo anterior (esquerda | direita).
-      if (c.agrupado && out.length && mock.length === 1) {
-        const anterior = out[out.length - 1];
-        anterior.dir = mock[0];
-        anterior.bold = anterior.bold || c.negrito;
+      // Junto do de cima: divide a linha com o campo anterior (esquerda | direita) — com a regra do papel (IMP-R2-15):
+      // a linha agrupada sai Normal e sem negrito, e o 3º campo agrupado em sequência sai na linha dele.
+      const simples = mock.length === 1 && !String(mock[0]).startsWith('@QR:');
+      if (c.agrupado && simples && juntarNaLinhaDeCima(out, mock[0], anteriorSimples)) {
+        anteriorSimples = false;
         continue;
       }
       for (const t of mock) out.push({ txt: t, bold: c.negrito, lvl: comAumento(nivelDe(c), aumento), align: c.alinhamento });
+      anteriorSimples = simples;
     }
     return out;
   })();

@@ -83,8 +83,8 @@ export class ProducaoPedidoController {
   // Pedido ALTERADO (mig 362): a cozinha tocou em "Visto" no cartão — o aviso grande e o som param, o item tirado sai.
   @Post('pedidos/:id/visto')
   @RequireModulo('kds')
-  visto(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.service.marcarVisto(user.tenantId, id, { nome: user.nome ?? null });
+  visto(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body('evento') evento?: unknown) {
+    return this.service.marcarVisto(user.tenantId, id, { nome: user.nome ?? null }, evento);
   }
 
   // Limpa a tela do KDS: avança TODOS os cards ativos num só request (evita o 429 do

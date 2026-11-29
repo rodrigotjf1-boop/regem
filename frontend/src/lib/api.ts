@@ -1203,7 +1203,8 @@ export const api = {
       body: JSON.stringify({ equipamentoId, de, escopo }),
     }),
   // Pedido alterado (mig 362): "Visto" no cartão — o aviso grande e o som param, o item tirado sai do cartão.
-  producaoVisto: (id: string) => req(`/producao/pedidos/${id}/visto`, { method: 'POST', body: '{}' }),
+  producaoVisto: (id: string, evento?: string) =>
+    req(`/producao/pedidos/${id}/visto`, { method: 'POST', body: JSON.stringify(evento ? { evento } : {}) }),
   // O KDS físico pelo token do aparelho (16/11/2026): a empresa, a loja e o KDS saem do aparelho no servidor. A resposta
   // traz também `aparelho` (17/11/2026): o nome do cadastro e o IP com que o aparelho chegou ao servidor (cabeçalho).
   kdsAparelhoFila: (tokenAparelho: string, canal?: string): Promise<{ pedidos?: any[]; cores?: any; aparelho?: AparelhoDaFila }> =>
@@ -1213,8 +1214,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ de }),
     }),
-  kdsAparelhoVisto: (tokenAparelho: string, id: string) =>
-    reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/visto`, tokenAparelho, { method: 'POST', body: '{}' }),
+  kdsAparelhoVisto: (tokenAparelho: string, id: string, evento?: string) =>
+    reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/visto`, tokenAparelho, {
+      method: 'POST',
+      body: JSON.stringify(evento ? { evento } : {}),
+    }),
   // Limpa a fila do KDS num só request (o servidor avança todos) — evita o 429.
   // `ids` = os cartões que a tela mostra (só eles saem).
   producaoLimparFila: (body: { canal?: string; setorId?: string; equipamentoId?: string; ids?: string[] }) =>
