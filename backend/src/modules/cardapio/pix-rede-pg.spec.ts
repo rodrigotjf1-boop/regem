@@ -317,7 +317,7 @@ descrever('PIX pela Rede no cardápio online (Postgres)', () => {
     expect(devolucoes).toEqual([{ tid, amount: 2500 }]);
     for (const [status, esperado] of [['Done', 'feito'], ['Denied', 'negado'], ['Processing', 'processando'], ['', 'processando']] as const) {
       situacaoDaDevolucao.set(r.id, status);
-      expect(await cardapio.conferirEstorno(t, 'rede', tid, r.id)).toBe(esperado);
+      expect((await cardapio.conferirEstorno(t, 'rede', tid, r.id)).situacao).toBe(esperado);
     }
     // 359: a devolução saiu de vez.
     respostaDaDevolucao = '359';

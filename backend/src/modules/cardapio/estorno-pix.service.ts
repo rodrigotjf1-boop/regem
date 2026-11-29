@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { GATEWAYS_DO_PIX, PRAZO_DEVOLUCAO_PIX_DIAS, PRAZO_DO_DESFECHO_DIAS, diasDesdeOPagamento, mensagemSemDesfecho } from '../../common/prazo-estorno-pix';
 import { CardapioService } from './cardapio.service';
+import { uuidDeChave } from '../../common/id-deterministico';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -38,6 +39,8 @@ export type Reembolsador = Pick<CardapioService, 'reembolsarPagamentoTotal' | 'c
 
 const NOME_DO_PROVEDOR: Record<string, string> = { mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' };
 const nomeDo = (provedor: string) => NOME_DO_PROVEDOR[provedor] ?? provedor;
+/** "o Mercado Pago" / "a Rede": o artigo segue o gateway. */
+export const artigoDo = (provedor: string) => (provedor === 'rede' ? { o: 'a', do: 'da' } : { o: 'o', do: 'do' });
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 @Injectable()
@@ -98,7 +101,7 @@ export class EstornoPixService {
           from alvo, pedido_externo pe
          where e.id = alvo.id and pe.id = e.pedido_id
         returning e.id, e.atualizado_em::text as "vez", e.tenant_id as "tenantId", e.pedido_id as "pedidoId", e.provedor, e.valor, e.tentativas,
-                  e.estorno_id as "protocolo", e.criado_em as "pedidoEm",
+                  e.estorno_id as "protocolo", e.protocolo_em as "protocoloEm", e.criado_em as "pedidoEm",
                   pe.gateway_payment_id as "pagamento", pe.unidade_id as "unidadeId", pe.display_id as "numero",
                   pe.cliente_nome as "cliente", pe.cliente_telefone as "telefone", pe.criado_em as "criadoEm"`),
     );
@@ -120,12 +123,12 @@ export class EstornoPixService {
   }
 
   /** O estorno saiu: `feito` (se a vez ainda é desta volta) e, no sinal de encomenda, o sinal vira 'reembolsado'. */
-  private async gravarFeito(e: any, protocolo: string | null, contaTentativa: boolean): Promise<boolean> {
+  private async gravarFeito(e: any, protocolo: string | null, contaTentativa: boolean, devolvido: number | null): Promise<boolean> {
     const r = this.linhas(
       await this.db.execute(sql`
         with f as (
           update pedido_estorno
-             set situacao = 'feito', estorno_id = coalesce(${protocolo}, estorno_id), erro = null,
+             set situacao = 'feito', estorno_id = coalesce(${protocolo}, estorno_id), erro = null, devolvido = ${devolvido},
                  tentativas = tentativas + ${contaTentativa ? 1 : 0}, feito_em = clock_timestamp(), atualizado_em = clock_timestamp()
            where ${this.daVez(e)}
           returning id, pedido_id
@@ -193,6 +196,7 @@ export class EstornoPixService {
         this.logger.error(`estorno do pedido ${e.pedidoId}: ${err?.message ?? err}`);
       }
     }
+    await this.avisarDiferencas().catch((err: any) => this.logger.error(`aviso das diferenças do estorno: ${err?.message ?? err}`));
     return { enfileirados, ...placar };
   }
 
@@ -220,7 +224,8 @@ export class EstornoPixService {
       const gravou = this.linhas(
         await this.db.execute(sql`
           update pedido_estorno
-             set situacao = 'pendente', estorno_id = ${protocolo}, erro = null, tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+             set situacao = 'pendente', estorno_id = ${protocolo}, protocolo_em = coalesce(protocolo_em, clock_timestamp()), erro = null,
+                 tentativas = tentativas + 1, atualizado_em = clock_timestamp()
            where ${this.daVez(e)}
           returning id`),
       );
@@ -230,7 +235,9 @@ export class EstornoPixService {
       }
       return;
     }
-    if (!(await this.gravarFeito(e, protocolo, true))) {
+    // O que voltou de fato fica gravado NA MESMA instrução que encerra o estorno (FIN-R4-04 + FIN-R3-05, rodada 4); a diferença é
+    // avisada por `avisarDiferencas` (reprocessável, um caso por estorno).
+    if (!(await this.gravarFeito(e, protocolo, true, r?.devolvido != null ? Number(r.devolvido) : null))) {
       // A vez passou a outra volta enquanto o gateway respondia: ela é quem grava (o gateway confere o já devolvido).
       this.logger.warn(`estorno do pedido ${e.pedidoId}: a resposta chegou depois de outra volta pegar a vez — nada gravado aqui`);
       return;
@@ -240,12 +247,6 @@ export class EstornoPixService {
       `estorno feito: pedido ${e.pedidoId} (${e.provedor}, R$ ${Number(e.valor).toFixed(2)}` +
         `${r?.devolvido != null ? `; voltou ao cliente R$ ${Number(r.devolvido).toFixed(2)}` : ''})`,
     );
-    // Voltou MENOS que o pago (ERR-472: o gateway ficou com a tarifa): a loja fica sabendo e decide se devolve a diferença.
-    if (r?.devolvido != null && Number(r.devolvido) + 0.005 < Number(e.valor)) {
-      await this.avisarDiferenca(e, Number(r.devolvido)).catch((x: any) =>
-        this.logger.warn(`aviso da diferença do estorno do pedido ${e.pedidoId}: ${x?.message ?? x}`),
-      );
-    }
   }
 
   /** A falha do pedido de estorno: conta a tentativa e devolve à fila; na última, `falhou` + caso urgente (juntos). */
@@ -273,14 +274,18 @@ export class EstornoPixService {
   /** O estorno em processamento: confere o desfecho pelo protocolo (FIN-R3-04). */
   private async conferirDesfecho(e: any, placar: { feitos: number; falhas: number; desistiu: number; emProcessamento: number }): Promise<void> {
     let desfecho: 'feito' | 'processando' | 'negado' = 'processando';
+    let devolvido: number | null = null;
     try {
-      desfecho = await this.cardapio.conferirEstorno(e.tenantId, e.provedor, e.pagamento, String(e.protocolo));
+      const r = await this.cardapio.conferirEstorno(e.tenantId, e.provedor, e.pagamento, String(e.protocolo));
+      desfecho = r.situacao;
+      devolvido = r.devolvido ?? null;
     } catch (err: any) {
       this.logger.warn(`estorno do pedido ${e.pedidoId}: a conferência do desfecho falhou — confere na próxima (${err?.message ?? err})`);
     }
     const nome = nomeDo(e.provedor);
     if (desfecho === 'feito') {
-      if (await this.gravarFeito(e, null, false)) {
+      // Com o que voltou de fato (FIN-R4-04): menos que o pago vira o aviso da diferença.
+      if (await this.gravarFeito(e, null, false, devolvido)) {
         placar.feitos++;
         this.logger.log(`estorno feito (desfecho do ${nome}): pedido ${e.pedidoId}, protocolo ${e.protocolo}`);
       }
@@ -295,7 +300,7 @@ export class EstornoPixService {
       }
       const voltou = this.linhas(
         await this.db.execute(sql`
-          update pedido_estorno set situacao = 'pendente', estorno_id = null, erro = ${motivo}, atualizado_em = clock_timestamp()
+          update pedido_estorno set situacao = 'pendente', estorno_id = null, protocolo_em = null, erro = ${motivo}, atualizado_em = clock_timestamp()
            where ${this.daVez(e)}
           returning id`),
       );
@@ -303,7 +308,8 @@ export class EstornoPixService {
       return;
     }
     // Ainda em processamento. Passou do prazo: uma pessoa confere no portal do provedor (com o protocolo).
-    const dias = (Date.now() - new Date(e.pedidoEm).getTime()) / 86_400_000;
+    // Os dias contam do RECEBIMENTO do protocolo (FIN-R4-06, rodada 4), não da linha da fila nem do Pix.
+    const dias = (Date.now() - new Date(e.protocoloEm ?? e.pedidoEm).getTime()) / 86_400_000;
     if (dias > PRAZO_DO_DESFECHO_DIAS) {
       const mensagem = mensagemSemDesfecho(`do Pix do pedido #${e.numero ?? ''} (${brl(Number(e.valor))})`, String(e.provedor), String(e.protocolo));
       const erro = `sem o desfecho do ${nome} em ${PRAZO_DO_DESFECHO_DIAS} dias (protocolo ${e.protocolo})`;
@@ -317,22 +323,59 @@ export class EstornoPixService {
   }
 
   /**
-   * O estorno saiu, mas voltou MENOS que o pago (o gateway ficou com a tarifa — ERR-472): um caso na fila do Atendimento
-   * (prioridade normal, sem urgência: o cliente já recebeu quase tudo), para a loja decidir se devolve a diferença.
+   * Os estornos feitos que voltaram MENOS que o pago (o gateway ficou com a tarifa — ERR-472) e ainda não avisaram: um caso na
+   * fila do Atendimento (prioridade normal: o cliente já recebeu quase tudo), para a loja decidir se devolve a diferença.
+   * REPROCESSÁVEL (FIN-R4-04 + FIN-R3-05, rodada 4): o que voltou (`devolvido`) foi gravado com o "feito"; aqui, numa transação por
+   * estorno, o caso nasce com o id pela chave do estorno (`uuidDeChave` — um só, mesmo repetido) e `diferenca_avisada_em` marca
+   * que saiu. O caso que não grava fica para a volta seguinte.
    */
-  private async avisarDiferenca(e: any, devolvido: number): Promise<void> {
-    const nome = nomeDo(e.provedor);
-    const diferenca = Math.round((Number(e.valor) - devolvido) * 100) / 100;
-    const mensagem =
-      `O estorno do Pix do pedido #${e.numero ?? ''} saiu, mas o ${nome} devolveu ${brl(devolvido)} dos ${brl(Number(e.valor))} ` +
-      `pagos: a diferença de ${brl(diferenca)} (a tarifa do ${nome}) não voltou ao cliente. Se quiser, devolva a diferença pelo app do ${nome}.`;
-    const [caso] = this.linhas(
+  async avisarDiferencas(): Promise<number> {
+    const pendentes = this.linhas(
       await this.db.execute(sql`
-        insert into atendimento_chamado (tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
-        values (${e.tenantId}::uuid, ${e.unidadeId}::uuid, 'atendimento', ${e.cliente ?? null}, ${e.telefone ?? null},
-                ${e.numero ?? null}, ${e.pedidoId}::uuid, ${mensagem}, 'normal')
-        returning *`),
+        select e.id, e.tenant_id as "tenantId", e.pedido_id as "pedidoId", e.provedor, e.valor, e.devolvido,
+               pe.unidade_id as "unidadeId", pe.display_id as "numero", pe.cliente_nome as "cliente", pe.cliente_telefone as "telefone"
+          from pedido_estorno e join pedido_externo pe on pe.id = e.pedido_id
+         where e.situacao = 'feito' and e.devolvido is not null and e.diferenca_avisada_em is null
+         order by e.atualizado_em
+         limit ${POR_VOLTA}`),
     );
-    if (caso) this.events?.emit('atendimento.novo', { tenantId: e.tenantId, chamado: caso });
+    let avisados = 0;
+    for (const e of pendentes) {
+      const devolvido = Number(e.devolvido);
+      const sobra = Math.round((Number(e.valor) - devolvido) * 100) / 100;
+      try {
+        const caso = await this.db.transaction(async (tx: any) => {
+          // A vez do aviso: só quem marca o "avisado" grava o caso (duas réplicas, um caso).
+          const marcou = this.linhas(
+            await tx.execute(sql`
+              update pedido_estorno set diferenca_avisada_em = clock_timestamp()
+               where id = ${e.id}::uuid and diferenca_avisada_em is null
+              returning id`),
+          );
+          if (!marcou.length || sobra < 0.01) return null; // devolveu tudo: nada a avisar (fica marcado)
+          const nome = nomeDo(e.provedor);
+          const art = artigoDo(e.provedor);
+          const mensagem =
+            `O estorno do Pix do pedido #${e.numero ?? ''} saiu, mas ${art.o} ${nome} devolveu ${brl(devolvido)} dos ${brl(Number(e.valor))} ` +
+            `pagos: a diferença de ${brl(sobra)} (a tarifa ${art.do} ${nome}) não voltou ao cliente. Se quiser, devolva a diferença pelo app ${art.do} ${nome}.`;
+          const [c] = this.linhas(
+            await tx.execute(sql`
+              insert into atendimento_chamado (id, tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
+              values (${uuidDeChave('estorno-pix-diferenca', String(e.id))}::uuid, ${e.tenantId}::uuid, ${e.unidadeId}::uuid, 'atendimento',
+                      ${e.cliente ?? null}, ${e.telefone ?? null}, ${e.numero ?? null}, ${e.pedidoId}::uuid, ${mensagem}, 'normal')
+              on conflict (id) do nothing
+              returning *`),
+          );
+          return c ?? null;
+        });
+        if (caso) {
+          avisados++;
+          this.events?.emit('atendimento.novo', { tenantId: e.tenantId, chamado: caso });
+        }
+      } catch (err: any) {
+        this.logger.warn(`aviso da diferença do estorno do pedido ${e.pedidoId}: não gravou — tenta na próxima volta (${err?.message ?? err})`);
+      }
+    }
+    return avisados;
   }
 }
