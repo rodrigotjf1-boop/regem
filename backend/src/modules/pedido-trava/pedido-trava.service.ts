@@ -66,6 +66,10 @@ export class PedidoTravaService {
   async travar(a: { id: string; tenantId: string; unidadeId: string | null; pedidoId: string; quer: string; ate?: Date }): Promise<TravaDoPedido | null> {
     const ate = a.ate ?? ateDaTrava();
     const { r, antigas } = await this.db.transaction(async (tx: any) => {
+      // O pedido fica travado para gravar até o fim: o "Pronto" do KDS e o "Despachar" conferem a trava com a mesma linha
+      // travada para leitura (`for share`) e gravam na mesma transação — a trava não nasce mais entre a conferência deles e
+      // a gravação do cartão (auditoria do KDS, rodada 2, KDS-R2-05).
+      await tx.execute(sql`select 1 from pedido_externo where tenant_id = ${a.tenantId}::uuid and id = ${a.pedidoId}::uuid for update`);
       // Outra mudança do mesmo pedido tomou o lugar (o robô guarda uma por conversa): a trava dela acaba aqui.
       const antigas = linhasDe(
         await tx.execute(sql`

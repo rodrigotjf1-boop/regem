@@ -6,7 +6,7 @@ import { equipamento } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateEquipamentoDto } from './dto/create-equipamento.dto';
 import { edgeAtivo } from '../../common/edge-ativo';
-import { conferirProximoKds } from '../../common/fluxo-kds';
+import { conferirProximoKds, proximoEfetivo, type TelaDaCorrente } from '../../common/fluxo-kds';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { ForbiddenException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
@@ -952,14 +952,36 @@ export class EquipamentoService {
         .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id)));
       this.recusarAppNaLoja(t?.tipo);
     }
-    const [row] = await this.db
-      .update(equipamento)
-      // Também derruba o pareamento (mig 142): sem isso o PC revogado continuaria
-      // se identificando com o segredo que já tem guardado.
-      .set({ ativo: false, segredoHash: null, revogadoEm: new Date(), pareamentoCodigo: null })
-      .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id)))
-      .returning();
-    if (!row) throw new NotFoundException('Equipamento não encontrado');
+    const { row, cartoesMovidos, para } = await this.db.transaction(async (tx: any) => {
+      const [row] = await tx
+        .update(equipamento)
+        // Também derruba o pareamento (mig 142): sem isso o PC revogado continuaria
+        // se identificando com o segredo que já tem guardado.
+        .set({ ativo: false, segredoHash: null, revogadoEm: new Date(), pareamentoCodigo: null })
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id)))
+        .returning();
+      if (!row) throw new NotFoundException('Equipamento não encontrado');
+      // KDS desligado com cartão em andamento: os cartões vão para o PRÓXIMO KDS ligado da corrente dele (o mesmo que a
+      // passagem no "Pronto" usaria); sem próximo, voltam à entrada da cozinha (sem destino) — o começo da corrente e o
+      // painel de produção do PDV os mostram. Antes ficavam presos ao KDS desligado, fora de todas as filas, até alguém
+      // religá-lo (auditoria do KDS, rodada 2, KDS-R1-05; decisão do dono, a recomendada: nada de recusar o desligar).
+      if (row.tipo !== 'kds') return { row, cartoesMovidos: 0, para: null as string | null };
+      const telas: any = await tx.execute(sql`
+        select id, proximo_kds_id, ativo, revogado_em, escopo from equipamento where tenant_id = ${tenantId}::uuid and tipo = 'kds'`);
+      const corrente = new Map<string, TelaDaCorrente>(
+        ((telas.rows ?? telas) as any[]).map((t) => [
+          String(t.id),
+          { proximoKdsId: t.proximo_kds_id ?? null, ativo: t.ativo === true, revogado: !!t.revogado_em, escopo: t.escopo ?? null },
+        ]),
+      );
+      const para = proximoEfetivo(corrente, id);
+      const movidos: any = await tx.execute(sql`
+        update producao_pedido set destino_equipamento_id = ${para}::uuid, updated_at = now()
+         where tenant_id = ${tenantId}::uuid and destino_equipamento_id = ${id}::uuid
+           and destino_tipo = 'kds' and status in ('recebido', 'preparo')
+        returning id`);
+      return { row, cartoesMovidos: ((movidos.rows ?? movidos) as any[]).length, para };
+    });
     await this.auditoria.registrar({
       tenantId,
       atorId,
@@ -968,7 +990,7 @@ export class EquipamentoService {
       acao: 'revogou_equipamento',
       entidadeTipo: 'equipamento',
       entidadeId: row.id,
-      detalhe: { nome: row.nome, ...via?.detalhe },
+      detalhe: { nome: row.nome, ...(cartoesMovidos ? { cartoesMovidos, cartoesPara: para ?? 'entrada da cozinha' } : {}), ...via?.detalhe },
       ...(via ? { atorTipo: via.atorTipo, origem: via.origem } : {}),
     });
     return this.publico(row);
