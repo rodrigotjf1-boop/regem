@@ -112,6 +112,19 @@ describe('leitor de OFX', () => {
     expect(e.finalDaConta).toBe('5432');
   });
 
+  // A identidade da conta (decisão do dono na auditoria do Financeiro, rodada 2): o resumo do banco + número inteiro, com o sal.
+  it('a identidade da conta: a mesma para o mesmo banco e conta, outra para a conta de mesmo final; nunca o número', () => {
+    const ler = (conta: string, banco = '0341', linha = linhaSgml('20261105', '1,00', 'F1', 'X')) => lerOfx(Buffer.from(SGML(linha, '1252', conta, banco)));
+    const sal = 'sal-de-teste';
+    const a = ler('9876543-2').identidade(sal);
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(ler('9876543-2', '0341', linhaSgml('20261106', '2,00', 'F2', 'Y')).identidade(sal)).toBe(a); // outro período, a mesma
+    expect(ler('1115432').identidade(sal)).not.toBe(a); // outra conta, o mesmo final 5432
+    expect(ler('9876543-2', '0237').identidade(sal)).not.toBe(a); // outro banco
+    expect(ler('9876543-2').identidade('outro-sal')).not.toBe(a); // o sal é da empresa
+    expect(a).not.toContain('9876543');
+  });
+
   it('XML: fecha as tags, ignora comentário, entende CDATA e entidade, e o saldo é o LEDGERBAL (não o AVAILBAL)', () => {
     const e = lerOfx(Buffer.from(XML, 'utf8'));
     expect(e).toMatchObject({ banco: '237', finalDaConta: '7654', periodoDe: '2026-11-01', periodoAte: '2026-11-10', saldoCentavos: 100000, saldoEm: '2026-11-10' });

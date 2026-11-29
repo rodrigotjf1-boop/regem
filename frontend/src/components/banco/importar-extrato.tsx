@@ -225,7 +225,16 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
           <>
             <div role="alert">
               <FaixaTexto tom="aviso">
-                <b>Esse arquivo é de outra conta.</b> Ele é da conta final <b>{c.conta.final}</b>, e a loja usa a conta final <b>{c.contaDaLoja.final}</b>. Nada foi gravado.
+                <b>Esse arquivo é de outra conta.</b>{' '}
+                {c.mesmoFinal ? (
+                  <>
+                    Ele é de outra conta do mesmo banco, que também termina em <b>{c.conta.final}</b>. Nada foi gravado.
+                  </>
+                ) : (
+                  <>
+                    Ele é da conta final <b>{c.conta.final}</b>, e a loja usa a conta final <b>{c.contaDaLoja.final}</b>. Nada foi gravado.
+                  </>
+                )}
               </FaixaTexto>
             </div>
             <p className={texto2}>Confira no banco se você baixou o extrato da conta da loja.</p>

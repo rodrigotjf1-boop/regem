@@ -121,28 +121,44 @@ export class OpenDeliveryService {
     return res;
   }
 
-  // Polling de eventos: 200 com lista, 204 vazio.
+  // Polling de eventos: 200 com lista, 204 vazio. Erro e corpo que não é lista LANÇAM: "não li" não é "não há eventos" —
+  // o poller conta a falha (FalhasDoPoller) em vez de seguir como se a fila estivesse vazia.
   async polling(ig: IntegOD): Promise<any[]> {
     const res = await this.req(ig, '/events:polling', { method: 'GET' });
     if (res.status === 204) return [];
-    if (!res.ok) {
-      this.logger.warn(`polling ${res.status}`);
-      return [];
-    }
-    const j = await res.json().catch(() => []);
-    return Array.isArray(j) ? j : j?.events ?? [];
+    if (!res.ok) throw new Error(`polling respondeu HTTP ${res.status}`);
+    const j = await res.json().catch(() => null);
+    const lista = Array.isArray(j) ? j : Array.isArray(j?.events) ? j.events : null;
+    if (!lista) throw new Error('polling respondeu sem a lista de eventos');
+    return lista;
   }
 
-  // Acknowledgment (descarta os eventos do polling). Lotes de até 100.
-  async acknowledge(ig: IntegOD, eventos: any[]): Promise<void> {
-    if (!eventos.length) return;
-    const corpo = eventos.map((e) => ({ id: e.id, orderId: e.orderId, eventType: e.eventType }));
+  /**
+   * Acknowledgment (descarta os eventos do polling). INT-R1-11 (auditoria de Integrações, 28/11/2026): o endereço do
+   * contrato Open Delivery 1.0 é `POST /events/acknowledgment` (o mesmo prefixo do `/events:polling`), o corpo leva o
+   * identificador do EVENTO no campo `id` — e o evento do polling o traz em `eventId` — e o sucesso é `202 Accepted`.
+   * Antes ia a `/acknowledgment`, com `id: e.id` (vazio): o provedor respondia 404, o erro era engolido e os eventos
+   * voltavam para sempre. Agora cada lote confere a resposta; o que não foi aceito volta no próximo polling (o ingest é
+   * idempotente) e a falha vai ao log. Devolve quantos eventos o provedor aceitou.
+   */
+  async acknowledge(ig: IntegOD, eventos: any[]): Promise<{ confirmados: number; falharam: number }> {
+    if (!eventos.length) return { confirmados: 0, falharam: 0 };
+    const corpo = eventos.map((e) => ({ id: String(e.eventId ?? e.id ?? ''), orderId: e.orderId, eventType: e.eventType }));
+    let confirmados = 0;
+    let falharam = 0;
     for (let i = 0; i < corpo.length; i += 100) {
-      await this.req(ig, '/acknowledgment', {
-        method: 'POST',
-        body: JSON.stringify(corpo.slice(i, i + 100)),
-      }).catch(() => {});
+      const lote = corpo.slice(i, i + 100);
+      const res = await this.req(ig, '/events/acknowledgment', { method: 'POST', body: JSON.stringify(lote) }).catch((e: any) => {
+        this.logger.warn(`acknowledgment: ${e?.message ?? e}`);
+        return null;
+      });
+      if (res && res.status >= 200 && res.status < 300) confirmados += lote.length;
+      else {
+        falharam += lote.length;
+        if (res) this.logger.warn(`acknowledgment respondeu HTTP ${res.status}: ${lote.length} evento(s) voltam no próximo polling`);
+      }
     }
+    return { confirmados, falharam };
   }
 
   async pedido(ig: IntegOD, orderId: string): Promise<any | null> {

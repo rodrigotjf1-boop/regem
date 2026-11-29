@@ -4,6 +4,8 @@
 // O arquivo vem de fora: tem limite de tamanho e de linhas, e a leitura é um percurso único pelo texto (`indexOf`), sem
 // expressão regular sobre o arquivo inteiro. Nada daqui escreve em log: o conteúdo tem nome e documento de terceiros.
 
+import { createHmac } from 'node:crypto';
+
 export const LIMITE_DE_BYTES = 5 * 1024 * 1024;
 export const LIMITE_DE_LINHAS = 20_000;
 /** Maior valor aceito numa linha (o mesmo teto de um numeric(14,2)). */
@@ -54,6 +56,12 @@ export interface ExtratoOfx {
   banco: string;
   /** Só os 4 últimos dígitos: o número inteiro não sai daqui. */
   finalDaConta: string;
+  /**
+   * A IDENTIDADE da conta (decisão do dono na auditoria do Financeiro, rodada 2): o resumo (HMAC com o sal da empresa) do banco +
+   * o número INTEIRO da conta. Duas contas do mesmo banco com o mesmo final são diferentes por ela. É uma função: o número
+   * continua sem sair do leitor (nem no JSON do extrato).
+   */
+  identidade: (sal: string) => string;
   periodoDe: string | null;
   periodoAte: string | null;
   saldoCentavos: number | null;
@@ -395,6 +403,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
   return {
     banco,
     finalDaConta: digitosDaConta.slice(-4),
+    identidade: (sal: string) => createHmac('sha256', sal).update(`conta|${banco}|${digitosDaConta}`).digest('hex'),
     periodoDe: periodoDe ?? dias[0] ?? null,
     periodoAte: periodoAte ?? dias[dias.length - 1] ?? null,
     saldoCentavos,
