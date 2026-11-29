@@ -145,6 +145,11 @@ export interface TaxaExtraCanal {
   tipo: string; // código cru do canal ('waiter_tip', 'addition_pol'…)
   rotulo: string;
   valor: number;
+  /**
+   * Quem RECEBE a taxa, quando o canal diz: 'plataforma' (receita do marketplace, cobrada do cliente — fica fora do faturamento
+   * da loja) ou 'loja'. Sem o campo, o faturamento decide pelo canal (`common/faturamento.ts`, `taxaDaPlataforma`).
+   */
+  dono?: 'loja' | 'plataforma';
 }
 
 // Um desconto como o canal informou. `quemBanca` é o campo que decide tudo: bancado pela
@@ -317,18 +322,30 @@ export function adaptarIfood(raw: any): PedidoNormalizado {
   // A doc é explícita: "não devem ser adicionadas à nota fiscal" — logo não é receita da loja
   // e não pode entrar no bruto. O array traz o detalhe (type/description); `total.additionalFees`
   // é só o somatório. Guardamos o detalhe quando vier, para o relatório nomear cada taxa.
+  // QUEM RECEBE cada taxa vem em `liabilities` (pedido do dono, 29/11/2026): a "Taxa de serviço" do iFood
+  // (`RESTAURANT_SERVICE_FEE_…`, R$ 1,55 no pedido 9295) vem com `[{ name: 'IFOOD', percentage: 100 }]` — receita do iFood, e
+  // o faturamento a somava como serviço da loja (R$ 1.499,64 em 1.329 pedidos desde 13/09). A parte do MERCHANT (se o iFood um
+  // dia mandar) é da loja; o resto, da plataforma. Sem `liabilities`, a taxa adicional do iFood é dele (a doc).
   const lista = Array.isArray(raw?.additionalFees) ? raw.additionalFees : [];
-  const taxasExtras: TaxaExtraCanal[] = lista
-    .map((f: any) => ({
-      tipo: String(f?.type ?? 'ifood_fee'),
-      rotulo: String(f?.description ?? f?.fullDescription ?? f?.type ?? 'Taxa do iFood'),
-      valor: Number(f?.value) || 0,
-    }))
-    .filter((f: TaxaExtraCanal) => f.valor > 0);
-  // Sem o array (payload antigo), cai no somatório para não perder o valor.
+  const taxasExtras: TaxaExtraCanal[] = [];
+  for (const f of lista) {
+    const tipo = String(f?.type ?? 'ifood_fee');
+    const rotulo = String(f?.description ?? f?.fullDescription ?? f?.type ?? 'Taxa do iFood');
+    const valorCent = Math.round((Number(f?.value) || 0) * 100);
+    if (valorCent <= 0) continue;
+    const pctLoja = Array.isArray(f?.liabilities)
+      ? f.liabilities
+          .filter((l: any) => String(l?.name ?? '').toUpperCase() === 'MERCHANT')
+          .reduce((s: number, l: any) => s + (Number(l?.percentage) || 0), 0)
+      : 0;
+    const daLojaCent = Math.min(valorCent, Math.round((valorCent * Math.min(100, Math.max(0, pctLoja))) / 100));
+    if (valorCent - daLojaCent > 0) taxasExtras.push({ tipo, rotulo, valor: (valorCent - daLojaCent) / 100, dono: 'plataforma' });
+    if (daLojaCent > 0) taxasExtras.push({ tipo, rotulo, valor: daLojaCent / 100, dono: 'loja' });
+  }
+  // Sem o array (payload antigo), cai no somatório para não perder o valor (do iFood, como diz a doc).
   const somaFees = Number(raw?.total?.additionalFees) || 0;
   if (!taxasExtras.length && somaFees > 0)
-    taxasExtras.push({ tipo: 'ifood_additional_fees', rotulo: 'Taxas do iFood', valor: somaFees });
+    taxasExtras.push({ tipo: 'ifood_additional_fees', rotulo: 'Taxas do iFood', valor: somaFees, dono: 'plataforma' });
 
   const pagamentos: PagamentoCanal[] = (pay?.methods ?? []).map((m: any) => {
     const t = String(m?.type ?? '').toUpperCase();

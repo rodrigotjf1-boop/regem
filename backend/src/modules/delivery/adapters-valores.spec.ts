@@ -185,7 +185,7 @@ describe('adaptarIfood — quem banca o desconto', () => {
 
   it('additionalFees do iFood não é receita da loja (fallback pelo somatório)', () => {
     const r = adaptarIfood(pedido([], 2));
-    expect(r.taxasExtras).toEqual([{ tipo: 'ifood_additional_fees', rotulo: 'Taxas do iFood', valor: 2 }]);
+    expect(r.taxasExtras).toEqual([{ tipo: 'ifood_additional_fees', rotulo: 'Taxas do iFood', valor: 2, dono: 'plataforma' }]);
   });
 
   // Campanhas reais de produção chegam com código interno opaco ("FD_DESPIT_27D7135_a63_647"),
@@ -223,7 +223,7 @@ describe('adaptarIfood — quem banca o desconto', () => {
         value: 1.0, liabilities: [{ name: 'IFOOD', percentage: 100 }],
       }],
     });
-    expect(r.taxasExtras).toEqual([{ tipo: 'SMALL_ORDER_FEE', rotulo: 'Taxa de Serviço', valor: 1 }]);
+    expect(r.taxasExtras).toEqual([{ tipo: 'SMALL_ORDER_FEE', rotulo: 'Taxa de Serviço', valor: 1, dono: 'plataforma' }]);
   });
 
   // Exemplo COMPLETO da doc oficial: 3 benefits co-patrocinados somando total.benefits 1,99.
