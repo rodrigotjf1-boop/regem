@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { linhasEscolhidas, situacaoNaSelecao, unidadesPendentes } from '@/lib/importar-planilha';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,9 @@ type Linha = {
   custo: number | null;
   quantidade: number | null;
   situacao: Situacao;
+  // Só na `repetido` (EST-R2-14): a linha que a bloqueia e o que ela seria sem o bloqueio. Servidor antigo não manda.
+  repetidoDe?: number;
+  situacaoSemRepeticao?: 'novo' | 'parecido';
   // `pelo`: casou pelo nome do produto (o da ficha) ou pelo nome comercial (o da compra). Servidor antigo não manda.
   existente: { id: string; nome: string; pelo?: 'nome' | 'comercial'; nomeComercial?: string | null } | null;
 };
@@ -31,6 +35,8 @@ type Previa = {
   arquivo: string;
   formato: 'alochefia' | 'regem' | 'generico';
   colunas: Record<'nome' | 'comercial' | 'marcas' | 'unidade' | 'categoria' | 'minimo' | 'custo' | 'quantidade', string | null>;
+  // As colunas do arquivo que não entram (decisão do dono, rodada 2 da auditoria do Estoque). Servidor antigo não manda.
+  colunasIgnoradas?: string[];
   linhas: Linha[];
   unidades: { noArquivo: string; sugestao: string | null; produtos: number }[];
   categoriasNovas: string[];
@@ -106,9 +112,13 @@ export function ImportarProdutos({
     }
   }
 
-  const importaveis = useMemo(() => (previa?.linhas ?? []).filter((l) => l.situacao === 'novo' || l.situacao === 'parecido'), [previa]);
-  const escolhidos = importaveis.filter((l) => marcados.has(l.linha));
-  const semUnidade = previa ? previa.unidades.filter((u) => !mapa[u.noArquivo]) : [];
+  // A situação DE AGORA de cada linha (EST-R2-14) e as unidades que pedem escolha só das linhas que vão entrar (EST-R2-23):
+  // as regras ficam em `lib/importar-planilha.ts` (o `check:estoque-telas` confere).
+  const situacaoDe = (l: Linha): Situacao => situacaoNaSelecao(l, marcados);
+  const importaveis = (previa?.linhas ?? []).filter((l) => situacaoDe(l) === 'novo' || situacaoDe(l) === 'parecido');
+  const escolhidos = linhasEscolhidas(previa?.linhas ?? [], marcados);
+  const unidadesEscolhidas = new Set(escolhidos.map((l) => l.unidadeArquivo));
+  const semUnidade = previa ? unidadesPendentes(previa.unidades, escolhidos, mapa) : [];
   const alternar = (linha: number) =>
     setMarcados((s) => {
       const n = new Set(s);
@@ -120,7 +130,7 @@ export function ImportarProdutos({
     setMarcados((s) => {
       const n = new Set(s);
       for (const l of importaveis) {
-        if (l.situacao !== 'parecido') continue;
+        if (situacaoDe(l) !== 'parecido') continue;
         if (marcar) n.add(l.linha);
         else n.delete(l.linha);
       }
@@ -159,7 +169,7 @@ export function ImportarProdutos({
   }
 
   const r = previa?.resumo;
-  const visiveis = (previa?.linhas ?? []).filter((l) => ver === 'todos' || l.situacao === ver);
+  const visiveis = (previa?.linhas ?? []).filter((l) => ver === 'todos' || situacaoDe(l) === ver);
   const FILTROS: { v: 'todos' | Situacao; rotulo: string; n: number }[] = r
     ? [
         { v: 'todos', rotulo: 'Todos', n: r.total },
@@ -187,7 +197,7 @@ export function ImportarProdutos({
         ) : (
           <>
             <Button type="button" variant="outline" onClick={() => { setPasso(2); setErro(''); }} disabled={enviando}>← Voltar</Button>
-            <Button key="importar" type="button" disabled={enviando || !escolhidos.length} onClick={importar}>
+            <Button key="importar" type="button" disabled={enviando || !escolhidos.length || semUnidade.length > 0} onClick={importar}>
               {enviando ? 'Importando…' : `Importar ${escolhidos.length} produto(s)`}
             </Button>
           </>
@@ -250,7 +260,7 @@ export function ImportarProdutos({
                         <td className="px-3 py-1.5">
                           <Select value={mapa[u.noArquivo] ?? ''} onChange={(e) => setMapa((m) => ({ ...m, [u.noArquivo]: e.target.value }))}
                             aria-label={`Unidade do Regem para ${u.noArquivo || 'produtos sem unidade'}`}
-                            className={mapa[u.noArquivo] ? '' : 'border-destructive'}>
+                            className={mapa[u.noArquivo] || !unidadesEscolhidas.has(u.noArquivo) ? '' : 'border-destructive'}>
                             <option value="">— escolha —</option>
                             {unidades.map((x) => <option key={x} value={x}>{x}</option>)}
                           </Select>
@@ -292,7 +302,17 @@ export function ImportarProdutos({
               {previa.categoriasNovas.length
                 ? `Categorias que serão criadas (${previa.categoriasNovas.length}): ${previa.categoriasNovas.join(', ')}. `
                 : 'Nenhuma categoria nova. '}
-              Quando o produto tem mais de uma categoria na planilha, o Regem usa a primeira. Colunas que o Regem não usa (como ID) são ignoradas.
+              Quando o produto tem mais de uma categoria na planilha, o Regem usa a primeira.
+            </p>
+            {/* O que entra e o que fica de fora (decisão do dono, rodada 2 da auditoria do Estoque — a recomendada): a exportação
+                do Regem traz fornecedores, setores e conversões, que a importação NÃO restaura. */}
+            <p className={texto2}>
+              Colunas que entram: {Object.values(previa.colunas).filter(Boolean).map((c) => `"${c}"`).join(', ')}.{' '}
+              {previa.colunasIgnoradas
+                ? previa.colunasIgnoradas.length
+                  ? `Ficam de fora: ${previa.colunasIgnoradas.map((c) => `"${c}"`).join(', ')}.`
+                  : 'Nenhuma coluna fica de fora.'
+                : 'As colunas que o Regem não usa (como ID) ficam de fora.'}
             </p>
             {(previa.colunas.comercial || previa.colunas.marcas) && (
               <p className={texto2}>
@@ -347,11 +367,15 @@ export function ImportarProdutos({
                 </thead>
                 <tbody>
                   {visiveis.map((l) => {
-                    const pode = l.situacao === 'novo' || l.situacao === 'parecido';
+                    const sit = situacaoDe(l);
+                    const pode = sit === 'novo' || sit === 'parecido';
                     const nome = padronizar ? l.nomeFormatado : l.nome;
                     const situacao = (
                       <>
-                        <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${SELO[l.situacao].cls}`}>{SELO[l.situacao].rotulo}</span>
+                        <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${SELO[sit].cls}`}>{SELO[sit].rotulo}</span>
+                        {sit === 'repetido' && l.repetidoDe != null && (
+                          <span className={`block text-xs ${texto2}`}>a linha {l.repetidoDe} tem o mesmo nome — desmarque-a para importar esta</span>
+                        )}
                         {l.existente && (
                           <span className={`block text-xs ${texto2}`}>
                             no Regem: {l.existente.nome}

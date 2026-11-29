@@ -37,6 +37,12 @@ export type LinhaProduto = {
   quantidade: number | null;
   situacao: Situacao;
   /**
+   * Só na linha `repetido` (EST-R2-14): a linha que a bloqueou (a 1ª que pode ser importada com o mesmo nome ou nome
+   * comercial) e o que ela seria sem esse bloqueio. Se a pessoa desmarcar a que bloqueia, a tela libera esta.
+   */
+  repetidoDe?: number;
+  situacaoSemRepeticao?: 'novo' | 'parecido';
+  /**
    * Produto do Regem igual ou parecido (situação `igual`/`parecido`). `nome` é sempre o do produto (o da ficha);
    * `pelo` diz se casou pelo nome dele ou pelo NOME COMERCIAL (o da compra — regra do dono, 25/11/2026: planilha de
    * estoque de outro sistema, lista, pedido e nota trazem o nome de compra; o `nome` foi renomeado para a ficha).
@@ -79,9 +85,29 @@ export function lerTabela(buffer: Buffer, nomeArquivo = ''): { tabela: string[][
   texto = texto.replace(/^﻿/, '');
   const linhas = linhasCsv(texto);
   if (!linhas.length) return { tabela: [], decimalPonto: false };
-  // Separador: o que mais aparece na 1ª linha, fora de aspas.
-  const sep = [';', '\t', ','].map((s) => ({ s, n: dividirCsv(linhas[0], s).length })).sort((a, b) => b.n - a.n)[0].s;
-  return { tabela: linhas.map((l) => dividirCsv(l, sep)), decimalPonto: false };
+  return { tabela: linhas.map((l) => dividirCsv(l, separadorCsv(linhas))), decimalPonto: false };
+}
+
+const SEPARADORES = [';', '\t', ','];
+/**
+ * O separador do CSV e a linha de títulos achados JUNTOS (EST-R2-22 da auditoria do Estoque, 29/11/2026): o relatório que
+ * traz um título antes ("Relatório de estoque" na 1ª linha, "Produto,Unidade,Quantidade" na 2ª) fazia o separador sair da
+ * 1ª linha — ponto e vírgula, que não aparece em nenhuma — e o cabeçalho virava uma célula só ("não achei a coluna de nome").
+ * Agora vale o separador que, numa das 10 primeiras linhas, faz aparecer uma coluna de nome; com mais de um, o de mais
+ * colunas. Sem nenhum, a regra de antes (o que mais divide a 1ª linha).
+ */
+function separadorCsv(linhas: string[]): string {
+  let melhor: { s: string; n: number } | null = null;
+  for (const s of SEPARADORES)
+    for (let i = 0; i < Math.min(linhas.length, 10); i++) {
+      const titulos = dividirCsv(linhas[i], s).map(semAcento);
+      if (TITULOS.nome.some((t) => titulos.includes(t))) {
+        if (!melhor || titulos.length > melhor.n) melhor = { s, n: titulos.length };
+        break;
+      }
+    }
+  if (melhor) return melhor.s;
+  return SEPARADORES.map((s) => ({ s, n: dividirCsv(linhas[0], s).length })).sort((a, b) => b.n - a.n)[0].s;
 }
 
 // Quebra em linhas sem cortar campo entre aspas que contenha quebra (e aceita CRLF, CR e LF).
@@ -155,6 +181,11 @@ export type PreviaPlanilha = {
   formato: Formato;
   /** Título, no arquivo, da coluna usada para cada dado (`null` = o arquivo não tem). */
   colunas: Record<keyof typeof TITULOS, string | null>;
+  /**
+   * Colunas do arquivo que NÃO entram (decisão do dono, rodada 2 da auditoria do Estoque — a recomendada): a prévia diz o
+   * que fica de fora (ID, fornecedores, setores, conversões…) em vez de a pessoa achar que a planilha voltou inteira.
+   */
+  colunasIgnoradas: string[];
   linhas: LinhaProduto[];
   /** Unidades do arquivo, com a sugestão e quantos produtos usam cada uma. */
   unidades: { noArquivo: string; sugestao: UnidadeEstoque | null; produtos: number }[];
@@ -221,7 +252,10 @@ export function montarPrevia(
     id: a.e.id, nome: a.e.nome, pelo: a.pelo, nomeComercial: (a.e.nomeComercial ?? '').trim() || null,
   });
   const categoriasExistentes = new Set(categorias.map(chaveNome));
-  const vistos = new Set<string>();
+  // Nome e nome comercial RESERVADOS pelas linhas que podem ser importadas (novo/parecido), com a linha que reservou. A linha
+  // igual a um cadastro ou já repetida é pulada na gravação — não reserva nada (EST-R2-14 da auditoria do Estoque, 29/11/2026:
+  // "Pacote 5 kg", repetida, ocupava o comercial "Xarope de agave" e a linha do Xarope, nova, sumia da importação).
+  const reservadoPor = new Map<string, number>();
   const linhas: LinhaProduto[] = [];
   const contUnidade = new Map<string, number>();
   const novasCategorias = new Map<string, string>();
@@ -241,23 +275,34 @@ export function montarPrevia(
     const comercialDaLinha = limparNome(cel(idx.comercial));
     let situacao: Situacao = 'novo';
     let existente: LinhaProduto['existente'] = null;
+    let repetidoDe: number | undefined;
+    let situacaoSemRepeticao: 'novo' | 'parecido' | undefined;
     const chaveComercial = comercialDaLinha ? chaveNome(comercialDaLinha) : '';
     const igual = porChave.get(chave) ?? (chaveComercial ? porChave.get(chaveComercial) : undefined);
+    const numeroDaLinha = iCab + 2 + i;
     if (igual) { situacao = 'igual'; existente = existenteDe(igual); }
-    // Repetido no arquivo pela MESMA régua da gravação (`confirmar` barra o nome e o nome comercial já vistos — EST-R1-06):
-    // antes a prévia só olhava o nome e prometia importar a 2ª linha com o mesmo comercial, que a gravação pulava.
-    else if (vistos.has(chave) || (chaveComercial && vistos.has(chaveComercial))) situacao = 'repetido';
     else {
       const parecido = maisParecido(nome, apelidos.map((a) => ({ ...a, nome: a.texto })));
-      if (parecido) { situacao = 'parecido'; existente = existenteDe(parecido); }
+      const semRepeticao: 'novo' | 'parecido' = parecido ? 'parecido' : 'novo';
+      // Repetido no arquivo pela MESMA régua da gravação (`confirmar` barra o nome e o nome comercial já reservados —
+      // EST-R1-06), mas só contra o que uma linha IMPORTÁVEL reservou (EST-R2-14).
+      const bloqueio = reservadoPor.get(chave) ?? (chaveComercial ? reservadoPor.get(chaveComercial) : undefined);
+      if (bloqueio !== undefined) {
+        situacao = 'repetido';
+        repetidoDe = bloqueio;
+        situacaoSemRepeticao = semRepeticao;
+      } else {
+        situacao = semRepeticao;
+        if (parecido) existente = existenteDe(parecido);
+        if (!reservadoPor.has(chave)) reservadoPor.set(chave, numeroDaLinha);
+        if (chaveComercial && !reservadoPor.has(chaveComercial)) reservadoPor.set(chaveComercial, numeroDaLinha);
+      }
     }
-    vistos.add(chave);
-    if (chaveComercial) vistos.add(chaveComercial);
     contUnidade.set(unidadeArquivo, (contUnidade.get(unidadeArquivo) ?? 0) + 1);
     if (categoria && !categoriasExistentes.has(chaveNome(categoria)) && !novasCategorias.has(chaveNome(categoria)))
       novasCategorias.set(chaveNome(categoria), categoria);
     linhas.push({
-      linha: iCab + 2 + i,
+      linha: numeroDaLinha,
       nome,
       nomeFormatado: formatarTexto(nome),
       nomeComercial: comercialDaLinha, // como está na planilha (a padronização é só do nome)
@@ -269,6 +314,7 @@ export function montarPrevia(
       custo: numeroDaCelula(cel(idx.custo), decimalPonto),
       quantidade: numeroDaCelula(cel(idx.quantidade), decimalPonto),
       situacao,
+      ...(repetidoDe !== undefined ? { repetidoDe, situacaoSemRepeticao } : {}),
       existente,
     });
   });
@@ -276,12 +322,14 @@ export function montarPrevia(
   if (!linhas.length) throw new Error('A planilha não tem nenhum produto abaixo da linha de títulos.');
 
   const conta = (s: Situacao) => linhas.filter((x) => x.situacao === s).length;
+  const usadas = new Set(Object.values(idx).filter((j) => j >= 0));
   return {
     formato,
     colunas: {
       nome: titulo(idx.nome), comercial: titulo(idx.comercial), marcas: titulo(idx.marcas), unidade: titulo(idx.unidade), categoria: titulo(idx.categoria),
       minimo: titulo(idx.minimo), custo: titulo(idx.custo), quantidade: titulo(idx.quantidade),
     },
+    colunasIgnoradas: tabela[iCab].map((t, j) => ({ t: (t ?? '').trim(), j })).filter((c) => c.t && !usadas.has(c.j)).map((c) => c.t),
     linhas,
     unidades: [...contUnidade.entries()]
       .map(([noArquivo, produtos]) => ({ noArquivo, sugestao: normalizarUnidade(noArquivo), produtos }))

@@ -226,6 +226,62 @@ describe('planilha de produtos — leitura e classificação', () => {
       });
       expect(p.resumo).toMatchObject({ novos: 2, repetidos: 2 });
     });
+
+    // EST-R2-14 (auditoria do Estoque, rodada 2, 29/11/2026): só a linha que PODE entrar reserva o nome. A gravação (`importar`)
+    // reserva só o que importa; a prévia reservava também o da linha repetida/igual e descartava um produto válido.
+    it('a linha repetida não reserva o nome comercial dela: o Xarope novo segue importável', () => {
+      const p = previaDe([
+        ['Produto', 'Nome comercial', 'Unidade'],
+        ['Açúcar de teste', 'Pacote 5 kg', 'pct'],
+        ['Pacote 5 kg', 'Xarope de agave de teste', 'pct'],
+        ['Xarope de agave de teste', '', 'un'],
+      ], []);
+      expect(situacoes(p)).toEqual({
+        'Açúcar de teste': ['novo', null, null],
+        'Pacote 5 kg': ['repetido', null, null],
+        'Xarope de agave de teste': ['novo', null, null],
+      });
+      // A repetida diz qual linha a bloqueia e o que seria sem o bloqueio (a tela libera se a pessoa desmarcar a 1ª).
+      expect(p.linhas.find((l) => l.nome === 'Pacote 5 kg')).toMatchObject({ repetidoDe: 2, situacaoSemRepeticao: 'novo' });
+    });
+
+    it('a linha igual a um cadastro também não reserva: o comercial dela não derruba a linha seguinte', () => {
+      const p = previaDe([
+        ['Produto', 'Nome comercial', 'Unidade'],
+        ['Tomate de teste', 'Caixa vermelha de teste', 'kg'],
+        ['Caixa vermelha de teste', '', 'cx'],
+      ]);
+      expect(situacoes(p)).toEqual({
+        'Tomate de teste': ['igual', 'a1', 'nome'],
+        'Caixa vermelha de teste': ['novo', null, null],
+      });
+    });
+  });
+
+  // EST-R2-22: o título acima do cabeçalho escolhia o separador pela 1ª linha (ponto e vírgula) e o cabeçalho virava uma célula.
+  it('CSV por vírgula com um título antes do cabeçalho: acha os títulos e o separador juntos', () => {
+    const t = lerTabela(Buffer.from('Relatório de estoque\nProduto,Unidade,Quantidade\nFeijão de teste,kg,3\n', 'utf8'), 'r.csv');
+    const p = montarPrevia(t.tabela, t.decimalPonto, [], []);
+    expect(p.linhas[0]).toMatchObject({ nome: 'Feijão de teste', unidade: 'kg', quantidade: 3 });
+    // Os controles: sem o título, e por ponto e vírgula e tabulação com o título.
+    for (const [sep, nome] of [[',', 'Sem título'], [';', 'Com ponto e vírgula'], ['\t', 'Com tabulação']] as const) {
+      const texto = (sep === ',' ? '' : 'Relatório de estoque\n') + ['Produto', 'Unidade'].join(sep) + '\n' + [nome, 'kg'].join(sep) + '\n';
+      const x = lerTabela(Buffer.from(texto, 'utf8'), 'x.csv');
+      expect(montarPrevia(x.tabela, x.decimalPonto, [], []).linhas[0]).toMatchObject({ nome, unidade: 'kg' });
+    }
+    // Campos entre aspas, com a vírgula dentro do nome, e o título antes.
+    const aspas = lerTabela(Buffer.from('Relatório de estoque\n"Produto","Unidade","Quantidade"\n"Feijão, carioca de teste",kg,3\n', 'utf8'), 'a.csv');
+    expect(montarPrevia(aspas.tabela, aspas.decimalPonto, [], []).linhas[0]).toMatchObject({ nome: 'Feijão, carioca de teste', unidade: 'kg', quantidade: 3 });
+  });
+
+  // Decisão do dono (rodada 2, a recomendada): a prévia diz o que fica de fora.
+  it('a prévia lista as colunas que ficam de fora (a exportação do Regem traz fornecedores, setores, conversões)', () => {
+    const p = previaDe([
+      ['ID', 'Produto', 'Unidade', 'Fornecedores', 'Setores', 'Conversões'],
+      [1, 'Arroz de teste', 'kg', 'Atacado', 'Depósito', '1 saco = 5 kg'],
+    ], []);
+    expect((p as any).colunasIgnoradas).toEqual(['ID', 'Fornecedores', 'Setores', 'Conversões']);
+    expect(p.colunas.nome).toBe('Produto');
   });
 });
 
