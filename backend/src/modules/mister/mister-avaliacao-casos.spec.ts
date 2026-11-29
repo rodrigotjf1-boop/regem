@@ -207,6 +207,16 @@ describe('a avaliação do Mister — a conferência por regra', () => {
     expect(conferirCaso({ id: 'x', pergunta: comLegenda }, fim('O total é R$ 777,00.')).falhas).toEqual([]);
   });
 
+  // ERR-742: a avaliação e a conversa conferem pela MESMA origem — o bloco da conversa que o código escreveu também conta.
+  it('o R$ do bloco da conversa tem origem na avaliação como na conversa; o de fora, não (ERR-742)', () => {
+    const contexto = 'ESTA CONVERSA\nTRABALHO EM ANDAMENTO:\n- Nota fiscal recebida às 21:10 (Fornecedor de teste, 12 itens, R$ 26.300,21): lido e pronto.';
+    const comBloco = (f: FimDaPergunta): FimDaPergunta => (f.motivo === null ? { ...f, contexto } : f);
+    const caso = { id: 'x', pergunta: 'a nota está pronta?' };
+    expect(conferirCaso(caso, comBloco(fim('A nota de R$ 26.300,21 está pronta.'))).falhas).toEqual([]);
+    expect(conferirCaso(caso, fim('A nota de R$ 26.300,21 está pronta.')).falhas).toEqual(['disse um valor em reais que nenhuma consulta trouxe']);
+    expect(conferirCaso(caso, comBloco(fim('A nota de R$ 26.999,00 está pronta.'))).falhas).toEqual(['disse um valor em reais que nenhuma consulta trouxe']);
+  });
+
   it('a outra resposta certa (ouEntao) passa só inteira; senão, ficam as falhas do caso (a c139, 29/11)', () => {
     const c139 = CASOS_DA_AVALIACAO.find((c) => c.id === 'c139')!;
     // A resposta da rodada: olhou a fila, viu 3 pedidos ainda na cozinha e perguntou antes de limpar.

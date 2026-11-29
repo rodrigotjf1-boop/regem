@@ -132,6 +132,19 @@ export function comOsNumerosDaFala(resultados: unknown[], falas: string[]): unkn
   return [...resultados, { numerosDaFala: daFala }];
 }
 
+/**
+ * A origem de um valor da RESPOSTA, a mesma na conversa, no relatório e na avaliação (ERR-742): o que as consultas trouxeram,
+ * o bloco da conversa que o código escreveu e o modelo recebeu (`contexto`: o documento em andamento com o total, o que o
+ * Mister sabe, o jeito da empresa), as respostas anteriores da memória que passaram nesta conferência (`respostas`) e o que a
+ * pessoa escreveu (`falas`). Antes, o total da nota mostrado no bloco e o valor repetido da resposta anterior entravam como
+ * "valor sem origem" na Segurança — a maior parte das 24 anotações da semana de 22 a 28/11.
+ */
+export function origemDaResposta(resultados: unknown[], o: { falas: string[]; contexto?: string; respostas?: string[] }): unknown[] {
+  const doCodigo = o.contexto ? [{ contexto: o.contexto }] : [];
+  const anteriores = o.respostas?.length ? [{ respostasAnteriores: o.respostas }] : [];
+  return comOsNumerosDaFala([...resultados, ...doCodigo, ...anteriores], o.falas);
+}
+
 /** O bruto dos números do pedido da imagem que não têm origem (vazio = todos têm). */
 export function numerosSemOrigem(pedido: string, origem: OrigemDosNumeros): string[] {
   const base = comOsNumerosDaFala(origem.resultados, origem.falas);

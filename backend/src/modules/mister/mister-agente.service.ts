@@ -21,7 +21,7 @@ import type { PlanoDoGrafico } from './grafico/plano-do-grafico';
 import { linhaDoLinkNaConversa } from './mister-link-publico';
 import { LINKS_PARA_ABRIR_MAX, LinkParaAbrir, linhasParaAbrir } from './mister-abrir';
 import { falaDaPessoa, linhaDaMidia, veioDeAudio } from './mister-midia.regras';
-import { comOsNumerosDaFala } from './mister-imagem-numeros';
+import { origemDaResposta } from './mister-imagem-numeros';
 import { MisterMidiaService } from './mister-midia.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
 import { MisterRelatoriosConfigService } from './mister-relatorios-config.service';
@@ -245,8 +245,10 @@ export class MisterAgenteService implements OnModuleInit {
 
       // O valor que a pessoa escreveu (nesta pergunta e nas da memória — as mesmas falas que o laço dá ao gráfico e à imagem)
       // tem origem: repetir o "R$ 480" que ela mandou não entra como "valor sem origem" na Segurança (avaliação de 29/11).
+      // ERR-742: também o total do documento que o bloco da conversa mostrou e o R$ da resposta anterior que passou na conferência.
       const falas = [falaDaPessoa(pergunta), ...memoria.map((m) => falaDaPessoa(m.pergunta))];
-      const saida = filtrarSaida(fim.texto, comOsNumerosDaFala(fim.resultados, falas));
+      const respostas = memoria.filter((m) => m.valoresConferidos).map((m) => m.resposta);
+      const saida = filtrarSaida(fim.texto, origemDaResposta(fim.resultados, { falas, contexto: fim.contexto, respostas }));
       // Rodada 7, MIS-E-10 (ERR-656): quem não vê valores (ou está com a sessão com PIN pendente) não recebe R$ na resposta —
       // nem o número que a IA repetiu de uma troca antiga. Antes, o valor sem origem só virava nota e saía.
       if (!agora.verValores || agora.pinPendente) saida.texto = semValoresNoTexto(saida.texto);
