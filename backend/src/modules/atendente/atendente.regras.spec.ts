@@ -1,0 +1,230 @@
+import {
+  AUDIO_SEM_ENTENDER,
+  agoraEmBrasilia,
+  atendeNoRegem,
+  avisoParaTentarDeNovo,
+  chamadoDaFalha,
+  chaveDaMemoria,
+  conferirResposta,
+  empresasDoAtendente,
+  esforcoDoAtendente,
+  mensagemDeFalha,
+  mensagensDaMemoria,
+  modeloDoAtendente,
+  perguntaDoAudio,
+  perguntaDoTexto,
+  prepararResposta,
+  resumoDoCliente,
+  simultaneasDoAtendente,
+  sistemaDaConversa,
+} from './atendente.regras';
+import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
+
+// O atendente dentro do Regem (A1 do `docs/plano-atendente-no-regem.md`). Estas funções são a tradução dos nós de código do
+// fluxo 2.9.2 do n8n — a paridade foi conferida rodando os nós originais com as mesmas entradas (586 comparações, 0
+// diferentes, 29/11/2026); aqui ficam os casos que guardam o comportamento.
+
+const EMPRESA = '4b324104-f283-4685-96c0-add58e362391';
+const OUTRA = '11111111-2222-4333-8444-555555555555';
+const msgTexto = { provedor: 'cloud', tenantId: EMPRESA, de: '5521999990000', tipo: 'text', texto: 'oi', phoneNumberId: '123', mensagemId: 'w1', nome: 'Ana' };
+
+describe('quem o atendente do Regem atende (ATENDENTE_NO_REGEM)', () => {
+  it('vazia = ninguém (tudo segue no n8n, como antes)', () => {
+    expect(atendeNoRegem(msgTexto, {})).toBe(false);
+    expect(atendeNoRegem(msgTexto, { ATENDENTE_NO_REGEM: '' })).toBe(false);
+  });
+  it('1 ou "todas" = todas as empresas; a lista = só elas (maiúscula, vírgula, espaço)', () => {
+    expect(atendeNoRegem(msgTexto, { ATENDENTE_NO_REGEM: '1' })).toBe(true);
+    expect(atendeNoRegem(msgTexto, { ATENDENTE_NO_REGEM: 'TODAS' })).toBe(true);
+    expect(atendeNoRegem(msgTexto, { ATENDENTE_NO_REGEM: `${OUTRA}, ${EMPRESA.toUpperCase()}` })).toBe(true);
+    expect(atendeNoRegem(msgTexto, { ATENDENTE_NO_REGEM: OUTRA })).toBe(false);
+  });
+  it('valor que não é uuid nunca liga todas por engano', () => {
+    expect(empresasDoAtendente({ ATENDENTE_NO_REGEM: 'sim' })).toEqual(new Set());
+    expect(atendeNoRegem(msgTexto, { ATENDENTE_NO_REGEM: 'true' })).toBe(false);
+  });
+  it('só o WhatsApp de telefone: Direct, Messenger, chat do iFood/99, comentários e o teste seguem no n8n', () => {
+    const env = { ATENDENTE_NO_REGEM: '1' };
+    expect(atendeNoRegem({ ...msgTexto, provedor: 'evolution', instancia: 'mister-burguer' }, env)).toBe(true);
+    for (const instancia of ['teste:abc', 'chat:xyz', 'cm:1', 'ig:2', 'fb:3']) {
+      expect(atendeNoRegem({ ...msgTexto, provedor: 'evolution', instancia }, env)).toBe(false);
+    }
+    expect(atendeNoRegem({ ...msgTexto, provedor: 'instagram' }, env)).toBe(false);
+    expect(atendeNoRegem({ ...msgTexto, de: 'abc' }, env)).toBe(false);
+    expect(atendeNoRegem({ ...msgTexto, tenantId: 'x' }, env)).toBe(false);
+  });
+});
+
+describe('ajustes do motor', () => {
+  it('modelo: só um com preço na tabela; senão o do 2.9.2', () => {
+    expect(modeloDoAtendente({})).toBe('claude-haiku-5-5');
+    expect(modeloDoAtendente({ ATENDENTE_MODELO: 'claude-sonnet-5-5' })).toBe('claude-sonnet-5-5');
+    expect(modeloDoAtendente({ ATENDENTE_MODELO: 'gpt-qualquer' })).toBe('claude-haiku-5-5');
+  });
+  it('esforço: low (o do 2.9.2), medium ou high', () => {
+    expect(esforcoDoAtendente({})).toBe('low');
+    expect(esforcoDoAtendente({ ATENDENTE_ESFORCO: 'MEDIUM' })).toBe('medium');
+    expect(esforcoDoAtendente({ ATENDENTE_ESFORCO: 'max' })).toBe('low');
+  });
+  it('simultâneas: 1 a 200, senão 30', () => {
+    expect(simultaneasDoAtendente({})).toBe(30);
+    expect(simultaneasDoAtendente({ ATENDENTE_SIMULTANEOS: '5' })).toBe(5);
+    expect(simultaneasDoAtendente({ ATENDENTE_SIMULTANEOS: '0' })).toBe(30);
+  });
+});
+
+describe('a pergunta', () => {
+  it('texto vazio vira o aviso do que veio (como o nó "Pergunta (texto)")', () => {
+    expect(perguntaDoTexto({ texto: 'oi' })).toBe('oi');
+    expect(perguntaDoTexto({ tipo: 'sticker', texto: '' })).toBe('[o cliente mandou sticker sem texto]');
+  });
+  it('áudio: a transcrição e o tom da lista; não ouvido ou inaudível = o aviso; tom fora da lista = neutro', () => {
+    expect(perguntaDoAudio({ transcricao: ' quero um x-bacon ', tom: 'Irritado' })).toEqual({ pergunta: 'quero um x-bacon', tom: 'irritado' });
+    expect(perguntaDoAudio(null)).toEqual({ pergunta: AUDIO_SEM_ENTENDER, tom: 'neutro' });
+    expect(perguntaDoAudio({ transcricao: 'x', inaudivel: true })).toEqual({ pergunta: AUDIO_SEM_ENTENDER, tom: 'neutro' });
+    expect(perguntaDoAudio({ transcricao: 'x', tom: 'furioso' }).tom).toBe('neutro');
+  });
+});
+
+describe('o contexto e a mensagem do sistema', () => {
+  it('o resumo do cliente (nome, pedido em andamento, montando, último pedido até 6 itens)', () => {
+    const t = resumoDoCliente({
+      cliente: { conhecido: true, nome: 'Ana Souza' },
+      pedidoFeito: { numero: 76 },
+      emCurso: true,
+      ultimoPedido: { quando: '02/09', itens: ['1', '2', '3', '4', '5', '6', '7'] },
+    });
+    expect(t).toContain('- Cliente conhecido: Ana.');
+    expect(t).toContain('- Pedido em andamento: nº 76 — veja a situação em pedidos_do_cliente.');
+    expect(t).toContain('continue por ver_pedido, sem mandar o link');
+    expect(t).toContain('- Último pedido (02/09): 1, 2, 3, 4, 5, 6.');
+    expect(resumoDoCliente(null)).toBe('');
+    expect(resumoDoCliente({})).toBe('');
+  });
+  it('a hora em Brasília no formato do n8n', () => {
+    expect(agoraEmBrasilia(new Date('2026-11-29T06:40:00Z'))).toBe('domingo, 29/11/2026 às 03:40');
+  });
+  it('o bloco da conversa: nome, áudio ou escrito, a hora e o resumo', () => {
+    const t = sistemaDaConversa({ nome: '', veioDeAudio: true, agora: new Date('2026-11-29T23:05:00Z'), resumo: 'CONTEXTO' });
+    expect(t.split('\n')[0]).toBe('O cliente se chama (sem nome).');
+    expect(t).toContain('falou por ÁUDIO');
+    expect(t).toContain('Agora: domingo, 29/11/2026 às 20:05 (horário de Brasília)');
+    expect(t.endsWith('CONTEXTO')).toBe(true);
+  });
+});
+
+describe('a memória (ERR-663: cada vez antiga com o que foi consultado e feito)', () => {
+  it('pares cliente/atendente, a nota na fala do cliente, as ações separadas das consultas', () => {
+    const m = mensagensDaMemoria([
+      { pergunta: 'tem x-bacon?', resposta: 'Tem sim!', consultas: ['buscar_no_cardapio'], hora: '20:01' },
+      { pergunta: 'quero um', resposta: 'Anotado', consultas: ['ver_pedido', 'mexer_no_pedido', 'ver_pedido'], hora: '20:02' },
+      { pergunta: 'obrigado', resposta: 'De nada', consultas: [], hora: '20:03' },
+      { pergunta: '', resposta: 'sem pergunta', consultas: [], hora: '20:04' },
+    ]);
+    expect(m).toHaveLength(6);
+    expect(m[0]).toEqual({ role: 'user', content: '[mensagem das 20:01 · consultas feitas naquela hora: buscar_no_cardapio]\ntem x-bacon?' });
+    expect(m[2].content).toBe('[mensagem das 20:02 · consultas feitas naquela hora: ver_pedido · ações feitas naquela hora: mexer_no_pedido]\nquero um');
+    expect(m[4].content.startsWith('[mensagem das 20:03 · sem consulta]')).toBe(true);
+    expect(m[5]).toEqual({ role: 'assistant', content: 'De nada' });
+  });
+  it('a chave: empresa:telefone e a memória do pedido quando o contexto traz (o sessionKey do n8n)', () => {
+    expect(chaveDaMemoria(msgTexto, null)).toBe(`${EMPRESA}:5521999990000`);
+    expect(chaveDaMemoria(msgTexto, { chaveDaMemoria: 'p77' })).toBe(`${EMPRESA}:5521999990000:p77`);
+  });
+});
+
+describe('a trava do 2.9.2 (Confere a resposta + Pergunta de novo)', () => {
+  it('vazia, sem ferramenta com pedido aberto, opções sem consulta → tenta de novo só na 1ª', () => {
+    expect(conferirResposta({ texto: ' ', usouFerramenta: true, emCurso: false, tentativa: 0 })).toEqual({ vazia: true, tentarDeNovo: true, motivo: 'vazia' });
+    expect(conferirResposta({ texto: 'Anotado!', usouFerramenta: false, emCurso: true, tentativa: 0 }).motivo).toBe('sem_ferramenta');
+    expect(conferirResposta({ texto: 'Qual?\nOPCOES: a | b', usouFerramenta: false, emCurso: false, tentativa: 0 }).motivo).toBe('opcoes_sem_ferramenta');
+    expect(conferirResposta({ texto: 'Qual?\nOPCOES: a | b', usouFerramenta: true, emCurso: true, tentativa: 0 }).tentarDeNovo).toBe(false);
+    expect(conferirResposta({ texto: 'Anotado!', usouFerramenta: false, emCurso: true, tentativa: 1 }).tentarDeNovo).toBe(false);
+  });
+  it('o aviso de cada motivo; vazia depois de ferramenta = não repetir ação; vazia sem ferramenta = sem aviso', () => {
+    expect(avisoParaTentarDeNovo('sem_ferramenta', false)).toContain('Comece por ver_pedido');
+    expect(avisoParaTentarDeNovo('opcoes_sem_ferramenta', false)).toContain('Nunca diga "anotado" sem ter gravado');
+    expect(avisoParaTentarDeNovo('vazia', true)).toContain('NÃO repita nenhuma ação');
+    expect(avisoParaTentarDeNovo('vazia', false)).toBe('');
+  });
+});
+
+describe('o "Prepara a resposta"', () => {
+  it('separa as opções (até 10) e a reação; tira "falar com atendente" se o cliente não pediu', () => {
+    const p = prepararResposta({ bruto: 'Temos!\nOPCOES: Sim | Não | Falar com atendente\nREACAO: ❤️', msg: msgTexto, pergunta: 'tem coca?', tomDoCliente: '' });
+    expect(p.texto).toBe('Temos!\nREACAO: ❤️');
+    expect(p.opcoes).toEqual([{ titulo: 'Sim' }, { titulo: 'Não' }]);
+    expect(p.falar).toBe(false);
+    expect(p.responderA).toBe('w1');
+    const pediu = prepararResposta({ bruto: 'Ok\nOPCOES: Falar com atendente', msg: msgTexto, pergunta: 'quero falar com atendente', tomDoCliente: '' });
+    expect(pediu.opcoes).toEqual([{ titulo: 'Falar com atendente' }]);
+  });
+  it('áudio: fala frase a frase (sem emoji, link e marcador), estilo pelo tom e pelo assunto, o link à parte', () => {
+    const msg = { ...msgTexto, tipo: 'audio', mensagemIds: ['a', 'b'] };
+    const p = prepararResposta({ bruto: 'Temos sim 🍔\nVeja: https://x.com/c/1).\n- *X-Bacon* R$ 26', msg, pergunta: 'tem?', tomDoCliente: 'animado' });
+    expect(p.falar).toBe(true);
+    expect(p.falado).toBe('Temos sim. Veja: o link que te mandei aqui. X-Bacon R$ 26.');
+    expect(p.tomDaVoz).toBe('animada');
+    expect(p.textoJuntoDaVoz).toBe('Nosso cardápio 👇 https://x.com/c/1');
+    expect(p.responderA).toBe('b');
+    const atraso = prepararResposta({ bruto: 'Seu pedido atrasou, já vou ver.', msg, pergunta: 'cadê?', tomDoCliente: 'animado' });
+    expect(atraso.tomDaVoz).toBe('calma');
+  });
+  it('a fala longa é cortada no fim de uma frase e vai também por escrito', () => {
+    const msg = { ...msgTexto, tipo: 'audio' };
+    const p = prepararResposta({ bruto: 'Uma frase completa sobre o lanche da casa. '.repeat(30), msg, pergunta: 'conta', tomDoCliente: 'neutro' });
+    expect(p.encurtada).toBe(true);
+    expect(p.falado.length).toBeLessThanOrEqual(600);
+    expect(p.falado.endsWith('.')).toBe(true);
+    expect(p.textoJuntoDaVoz).toBe(p.texto);
+  });
+  it('vazia = "Posso ajudar em mais alguma coisa?" e não fala', () => {
+    const p = prepararResposta({ bruto: '', msg: { ...msgTexto, tipo: 'audio' }, pergunta: 'x', tomDoCliente: '' });
+    expect(p.texto).toBe('Posso ajudar em mais alguma coisa?');
+    expect(p.falar).toBe(false);
+  });
+});
+
+describe('o caminho de falha', () => {
+  it('chamou a equipe / fora do horário / não chamou', () => {
+    expect(mensagemDeFalha({ ok: true }, msgTexto).texto).toContain('Já chamei alguém da equipe');
+    expect(mensagemDeFalha({ foraDoHorario: true, paraOCliente: 'Voltamos às 19h' }, msgTexto).texto).toBe('Voltamos às 19h');
+    expect(mensagemDeFalha(null, msgTexto).texto).toContain('Pode mandar sua mensagem de novo');
+    expect(chamadoDaFalha(msgTexto)).toMatchObject({ tipo: 'outro', urgente: false, telefone: msgTexto.de, cliente: 'Ana' });
+  });
+});
+
+describe('as ferramentas', () => {
+  it('as 14 do fluxo 2.9.2, cada parâmetro obrigatório (como o $fromAI do n8n)', () => {
+    expect(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name)).toEqual([
+      'consultar_loja',
+      'buscar_no_cardapio',
+      'taxa_de_entrega',
+      'pedidos_do_cliente',
+      'link_personalizado',
+      'chamar_atendente',
+      'ver_pedido',
+      'mexer_no_pedido',
+      'definir_entrega',
+      'definir_nome',
+      'definir_pagamento',
+      'registrar_pedido',
+      'cancelar_pedido',
+      'promocoes_da_loja',
+    ]);
+    for (const f of FERRAMENTAS_DO_ATENDENTE) expect(f.input_schema.required).toEqual(Object.keys(f.input_schema.properties));
+  });
+  it('o pedido de cada uma: o telefone e o nome vêm da conversa, nunca do que a IA mandou', () => {
+    const c = { instancia: 'inst', phoneNumberId: '', de: '5521999990000', nome: 'Ana', cardapioToken: 'tok', ficha: 'f' };
+    expect(pedidoDaFerramenta('chamar_atendente', { tipo: 'erro', urgente: 'true', telefone: '5500000000000' }, c)).toEqual({
+      rota: 'atendimento',
+      corpo: { tipo: 'erro', pedidoNumero: '', mensagem: '', urgente: true, telefone: c.de, cliente: 'Ana' },
+    });
+    expect(pedidoDaFerramenta('mexer_no_pedido', { acao: 'adicionar', produto: 'x-bacon', quantidade: '2' }, c)).toMatchObject({
+      rota: 'itens',
+      corpo: { acao: 'adicionar', produto: 'x-bacon', quantidade: 2, linha: 0, adicionais: '' },
+    });
+    expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({ rota: 'pedidos', query: { instancia: 'inst', phoneNumberId: '', telefone: c.de } });
+    expect(pedidoDaFerramenta('apagar_tudo', {}, c)).toBeNull();
+  });
+});
