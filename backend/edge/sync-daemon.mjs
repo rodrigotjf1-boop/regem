@@ -65,6 +65,7 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
+import { sqlCustoDaNuvem } from './custo-da-nuvem.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
@@ -660,6 +661,9 @@ async function upsertLocal(tabela, row, exec = pool, condicaoExtra = null) {
      on conflict (id) ${setSql}${whereSql}`,
     vals,
   );
+  // O custo médio da nuvem vale mesmo com a linha daqui mais nova (EST-R2-01, `custo-da-nuvem.mjs`).
+  const custo = sqlCustoDaNuvem(tabela, [row]);
+  if (custo) await exec.query(custo.text, custo.values);
   return r?.rowCount ?? 0; // 0 = a cópia daqui era mais nova (ou terminal): nada mudou
 }
 
@@ -705,6 +709,9 @@ async function upsertLote(tabela, rows, exec = pool) {
     `insert into ${q(tabela)} (${keys.map(q).join(',')}) values ${ph.join(',')} on conflict (id) ${setSql}`,
     vals,
   );
+  // O custo médio da nuvem vale mesmo com a linha daqui mais nova (EST-R2-01, `custo-da-nuvem.mjs`).
+  const custo = sqlCustoDaNuvem(tabela, rows);
+  if (custo) await exec.query(custo.text, custo.values);
   return rows.length;
 }
 
