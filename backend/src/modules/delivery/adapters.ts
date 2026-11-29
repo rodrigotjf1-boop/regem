@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { todasPrePagas } from './valor-na-porta';
+import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -118,6 +118,18 @@ export function textoComplementos(l: ComplementoCanal[]): string | undefined {
   );
 }
 
+/**
+ * O unitário de uma LINHA que o canal mandou com o total (item + adicionais), sem perder centavo (INT-R1-01).
+ *
+ * Arredondar o unitário em 2 casas perdia o resto: a linha de R$ 100,00 com 3 unidades virava 3 × 33,33 = 99,99 na comanda e no
+ * caixa. Com 6 casas (a coluna `comanda_item.preco_unitario` é `numeric` sem escala; a NFC-e usa 4 no unitário e o valor do
+ * produto em 2), quantidade × unitário volta ao total da linha em centavos — e a divisão exata não muda (51,90 segue 51,9).
+ */
+export function unitarioDaLinha(linha: number, quantidade: number): number {
+  const q = Number(quantidade) > 0 ? Number(quantidade) : 1;
+  return Number((Number(linha) / q).toFixed(6));
+}
+
 // Normaliza a opção crua de qualquer canal. `campos` diz onde procurar código e qtd.
 function complementoDe(o: any, cod: string[], qtd: string[]): ComplementoCanal | null {
   const nome = o?.name ?? o?.nome;
@@ -229,7 +241,7 @@ export function adaptarIfood(raw: any): PedidoNormalizado {
       precoUnitario: (() => {
         const qtd = Number(it.quantity) || 1;
         const linha = Number(it.totalPrice);
-        if (Number.isFinite(linha) && linha > 0) return Number((linha / qtd).toFixed(2));
+        if (Number.isFinite(linha) && linha > 0) return unitarioDaLinha(linha, qtd);
         // Sem totalPrice: base + adição + complementos, na fórmula da própria doc.
         const base = Number(it.unitPrice ?? it.price) || 0;
         const add = Number(it.addition) || 0;
@@ -360,6 +372,43 @@ export function adaptarIfood(raw: any): PedidoNormalizado {
   };
 }
 
+/**
+ * Taxa de ENTREGA de um pedido Open Delivery (INT-R1-05). No contrato (o do Delivery Direto e o da Abrasel) ela vem em
+ * `otherFees[]` com `type: 'DELIVERY_FEE'` e o preço como objeto `{ value, currency }` — `total` não tem campo de frete. O poller
+ * lia `total.deliveryFee` e a taxa de R$ 10,50 entrava como zero (o total do pedido chegava certo). Soma todas as DELIVERY_FEE
+ * em reais (moeda ausente ou BRL); `total.deliveryFee` fica só como reserva para provedor fora do padrão.
+ */
+export function taxaEntregaOpenDelivery(raw: any): number {
+  const fees: any[] = Array.isArray(raw?.otherFees) ? raw.otherFees : [];
+  const entrega = fees.filter((f) => String(f?.type ?? '').toUpperCase() === 'DELIVERY_FEE');
+  if (entrega.length) {
+    const centavos = entrega
+      .filter((f) => {
+        const moeda = String(f?.price?.currency ?? f?.currency ?? 'BRL').toUpperCase();
+        return moeda === 'BRL';
+      })
+      .reduce((s, f) => s + Math.max(0, Math.round((Number(f?.price?.value ?? f?.price) || 0) * 100)), 0);
+    return centavos / 100;
+  }
+  const reserva = Number(raw?.total?.deliveryFee?.value ?? raw?.total?.deliveryFee);
+  return Number.isFinite(reserva) && reserva > 0 ? reserva : 0;
+}
+
+/**
+ * Início da janela de um pedido Open Delivery AGENDADO (`orderTiming: 'SCHEDULED'`, `schedule.scheduledDateTimeStart` /
+ * `scheduledDateTimeEnd`); null se imediato. O poller não mandava a janela e o pedido agendado ia para a cozinha na hora
+ * (INT-R1-12). Mesma regra do iFood e da Anota Aí: o Regem guarda o INÍCIO da janela em `pedido_externo.agendamento`.
+ */
+export function agendamentoOpenDelivery(raw: any): Date | null {
+  const timing = String(raw?.orderTiming ?? raw?.timing ?? '').toUpperCase();
+  if (timing !== 'SCHEDULED') return null;
+  const s = raw?.schedule ?? raw?.scheduling ?? {};
+  const inicio = s?.scheduledDateTimeStart ?? s?.scheduledDateTime ?? s?.deliveryDateTimeStart ?? null;
+  if (!inicio) return null;
+  const d = new Date(inicio);
+  return isNaN(d.getTime()) ? null : d;
+}
+
 // Retorna o INÍCIO da janela de entrega quando o pedido do iFood é AGENDADO
 // (orderTiming === 'SCHEDULED'); null se for imediato. Usado para NÃO despachar
 // antes da hora marcada (regra do iFood p/ pedidos agendados). Lê os vários
@@ -445,7 +494,7 @@ export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
       precoUnitario: (() => {
         const qtd = Number(it.quantity) || 1;
         const linha = Number(it.totalPrice?.value ?? it.totalPrice);
-        if (Number.isFinite(linha) && linha > 0) return Number((linha / qtd).toFixed(2));
+        if (Number.isFinite(linha) && linha > 0) return unitarioDaLinha(linha, qtd);
         const base = Number(it.unitPrice?.value ?? it.unitPrice ?? it.price) || 0;
         const opc = Number(it.optionsPrice?.value ?? it.optionsPrice) || 0;
         return Number((base + opc).toFixed(2));
@@ -540,9 +589,25 @@ export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
     itens,
     total: pagoClienteOD,
     ...(() => {
-      const m: any = metodos[0] ?? {};
-      const t = String(m?.type ?? m?.prepaid ?? '').toUpperCase();
-      const pago = m?.prepaid === true || t === 'PREPAID' || t === 'ONLINE' || t === 'TRUE';
+      // QUITADO só com o saldo zero (INT-R1-04, como o CAR-D-04 da Anota Aí): antes valia o tipo da PRIMEIRA parcela — Pix
+      // pré-pago de R$ 30 e R$ 20,50 em dinheiro na entrega entravam como pagos ou não conforme a ordem da lista, e o pago
+      // tirava o dinheiro da conferência da porta. O saldo é o total menos as parcelas pré-pagas; o `payments.pending` do
+      // contrato, quando vem, também tem de ser zero. A forma do pedido é a que se cobra na porta (a primeira a receber).
+      const temPendenteNoContrato = Number(raw?.payments?.pending?.value ?? raw?.payments?.pending) > 0;
+      const comValor = pagamentosOD.some((p) => p.valor > 0);
+      const pago = comValor
+        ? centavosDevidosNaPorta(pagoClienteOD, pagamentosOD) === 0 &&
+          !pagamentosOD.some((p) => !p.prepago && p.valor > 0) &&
+          !temPendenteNoContrato
+        : !temPendenteNoContrato &&
+          (() => {
+            // Parcela sem valor (fora do padrão): só o tipo da forma diz alguma coisa.
+            const m: any = metodos[0] ?? {};
+            const t = String(m?.type ?? m?.prepaid ?? '').toUpperCase();
+            return m?.prepaid === true || t === 'PREPAID' || t === 'ONLINE' || t === 'TRUE';
+          })();
+      const naPorta = pagamentosOD.findIndex((p) => !p.prepago && p.valor > 0);
+      const m: any = (naPorta >= 0 && !pago ? metodos[naPorta] : metodos[0]) ?? {};
       return { formaPagamento: formaPtBr(m?.method ?? (pago ? 'online' : 'money')), pago };
     })(),
     valorBruto: itemsPrice,
@@ -576,15 +641,16 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
       codigo: it.external_code ?? (it.item_id != null ? 'cw' + it.item_id : undefined),
       descricao: it.name ?? 'Item',
       quantidade: Number(it.quantity) || 1,
-      // BUG corrigido: caía em `total_price` (o total da LINHA) sem dividir pela quantidade —
-      // 3 unidades a R$20 (linha R$60) viravam R$60 cada, R$180 no caixa. Os outros canais
-      // (99food e Anota Aí) já dividiam; este era o único fora do padrão.
+      // `total_price` é a LINHA com os adicionais (exemplo oficial da API: Hamburguer unit_price 12,90, total_price 28,90 — e a
+      // equação do total do pedido soma `items.total_price`). O `unit_price` é só o preço-BASE: usado primeiro, dois
+      // hambúrgueres de R$ 51,90 com adicionais entravam na comanda e no caixa por R$ 25,80 (INT-R1-01). Como nos outros canais,
+      // a linha dividida pela quantidade, sem perder o centavo (`unitarioDaLinha`); o preço-base só quando a linha não vier.
       precoUnitario: (() => {
         const qtd = Number(it.quantity) || 1;
+        const linha = Number(it.total_price);
+        if (Number.isFinite(linha) && linha > 0) return unitarioDaLinha(linha, qtd);
         const un = Number(it.unit_price);
-        if (Number.isFinite(un) && un > 0) return un;
-        const linha = Number(it.total_price) || 0;
-        return Number((linha / qtd).toFixed(2));
+        return Number.isFinite(un) && un > 0 ? un : 0;
       })(),
       observacao: it.observation || undefined,
       complementos: textoComplementos(compl),
@@ -841,7 +907,7 @@ export function adaptarAnotaAi(raw: any): PedidoNormalizado {
       // produção manda `price`/`total`. Aceita os dois para não depender da versão.
       precoUnitario:
         Number(it.total ?? it.totalPrice) > 0
-          ? Number((Number(it.total ?? it.totalPrice) / qtd).toFixed(2))
+          ? unitarioDaLinha(Number(it.total ?? it.totalPrice), qtd)
           : Number(
               (
                 (Number(it.price ?? it.amount) || 0) +

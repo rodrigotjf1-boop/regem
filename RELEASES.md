@@ -102,6 +102,11 @@
   servidor da loja serve o app). Não pede `.exe` além do da T1.
 - _("8 horas" do agendado pelo horário de atendimento da loja e as instruções .f42 do atendente (28/11; sem migration; ERR-664):
   o atendente roda na NUVEM — vale com o deploy. Vai no próximo `.zip` só para o código da loja ficar igual; não pede `.exe`.)_
+- **O pedido agendado na Retirada e na agenda (29/11; sem migration; ERR-732 a ERR-735).** PDV › Retirada / Encomendas mostra
+  "🗓 Agendado" e "Agendado · começa HH:MM" (no fim da coluna, sem "Avisar pronto") até o começo do preparo, "Aguardando o Pix"
+  no lugar do "Aceitar", e o detalhe volta a ter "Mudar o horário"; a agenda das Encomendas mostra o nome do cliente. **Vai no
+  `.zip`**: o servidor da loja serve essas telas e a lista da Retirada. O horário antes do tipo, a hora por extenso, os botões
+  que não se repetem e as instruções .f44 são do atendente, na NUVEM — valem com o deploy. Não pede `.exe`.
 - **Custo manual, pausa por estoque e custo do combo (27/11; #1393 e #1394; mig 514 — JÁ aplicada na nuvem, só nuvem; ERR-635,
   ERR-636, V122).** Desligar "Controla estoque" tira a pausa por estoque na hora, em todas as lojas; o "Override manual" vazio
   limpa o custo; as importações (Anota Aí, Cardápio Web) não gravam mais 0 no custo; o custo do combo é a soma dos produtos do

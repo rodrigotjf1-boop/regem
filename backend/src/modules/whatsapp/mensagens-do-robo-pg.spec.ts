@@ -275,6 +275,35 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
     expect(lista.every((m) => m.fromMe === true && m.doRobo === true)).toBe(true);
   });
 
+  // Teste do dono (29/11/2026): o Regem mandou sozinho o resumo para conferir com os três botões, e a resposta do atendente
+  // veio com os MESMOS botões — o cliente recebeu os botões duas vezes (`botoes-repetidos.ts`).
+  it('API oficial: os mesmos botões que já saíram depois da última mensagem do cliente não saem de novo; o texto sai', async () => {
+    const CONF = [{ titulo: 'Pode registrar' }, { titulo: 'Pôr observação' }, { titulo: 'Quero mudar algo' }];
+    const tipos = () => aMeta.filter((m) => m.caminho.endsWith('/messages')).map((m) => m.corpo?.type);
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, criado_em)
+       values ($1, $2, 'entrada', 'interactive', 'Pix', clock_timestamp() - interval '20 seconds')`,
+      [TC, TEL],
+    );
+    // O resumo que o Regem manda sozinho (o caminho do `robo-pedido`: o enviarOpcoes da API oficial, que grava o que saiu).
+    await cloud.enviarOpcoes(TC, TEL, 'Confere o pedido:\n1x Numero 07\nTotal R$ 24,00', CONF);
+    // A resposta do atendente com os mesmos botões (até com outra grafia): sai só o texto.
+    const mesmos = [{ titulo: 'Pode registrar' }, { titulo: 'Por observacao' }, { titulo: 'Quero mudar algo' }];
+    expect(await responderCloud({ texto: 'Confere aí e me diz se está tudo certo 👆', opcoes: mesmos })).toMatchObject({ enviados: ['texto'] });
+    // Botões DIFERENTES na mesma vez saem.
+    expect(await responderCloud({ texto: 'Mais alguma coisa?', opcoes: [{ titulo: 'Sim' }, { titulo: 'Não' }] })).toMatchObject({ enviados: ['botoes'] });
+    // O cliente respondeu: os mesmos botões voltam a sair.
+    await q(
+      `insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, criado_em)
+       values ($1, $2, 'entrada', 'text', 'Quero mudar', clock_timestamp())`,
+      [TC, TEL],
+    );
+    expect(await responderCloud({ texto: 'Confere de novo 👆', opcoes: CONF })).toMatchObject({ enviados: ['botoes'] });
+    expect(tipos()).toEqual(['interactive', 'text', 'interactive', 'interactive']);
+    // Só botões, sem texto nem voz: vão como vieram (a resposta não fica vazia).
+    expect(await responderCloud({ opcoes: CONF })).toMatchObject({ enviados: ['botoes'] });
+  });
+
   it('Evolution: o envio devolve o key.id; texto, menu numerado, enquete e voz do robô ficam marcados; a equipe não; a lista (findMessages) diz quem é quem', async () => {
     expect(await responderEvo({ texto: 'Olá! Sou o atendente virtual.' })).toEqual({ ok: true, enviado: true, enviados: ['texto'] });
     expect(await responderEvo({ texto: 'Como prefere?', opcoes: [{ titulo: 'Entrega' }, { titulo: 'Retirada' }] })).toMatchObject({ enviados: ['menu_numerado'] });

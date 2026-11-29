@@ -278,23 +278,68 @@ const sem = (s: unknown) =>
  */
 type HorarioLido = { dia: string; hh: number; mm: number; periodo: boolean; zeroNaFrente: boolean };
 
+// A hora POR EXTENSO (teste do dono, 29/11/2026: o áudio "para retirar às onze e meia" chega escrito assim): as palavras
+// viram números ANTES da leitura de sempre — "onze e meia" = "11:30", "às oito" = "às 8", "oito horas" = "8 horas",
+// "quinze para as oito" = "7:45". Os compostos vêm antes dos simples ("vinte e uma" antes de "vinte").
+const HORA_POR_EXTENSO: ReadonlyArray<readonly [string, number]> = [
+  ['vinte e tres', 23], ['vinte e duas', 22], ['vinte e dois', 22], ['vinte e uma', 21], ['vinte e um', 21],
+  ['dezenove', 19], ['dezoito', 18], ['dezessete', 17], ['dezesseis', 16], ['quinze', 15], ['quatorze', 14], ['catorze', 14],
+  ['treze', 13], ['doze', 12], ['onze', 11], ['dez', 10], ['nove', 9], ['oito', 8], ['sete', 7], ['seis', 6], ['cinco', 5],
+  ['quatro', 4], ['tres', 3], ['duas', 2], ['dois', 2], ['uma', 1], ['um', 1], ['vinte', 20],
+];
+const MINUTO_POR_EXTENSO: ReadonlyArray<readonly [string, number]> = [
+  ['cinquenta e cinco', 55], ['quarenta e cinco', 45], ['trinta e cinco', 35], ['vinte e cinco', 25], ['cinquenta', 50],
+  ['quarenta', 40], ['trinta', 30], ['vinte', 20], ['quinze', 15], ['dez', 10], ['cinco', 5], ['meia', 30],
+];
+const HORAS_ALT = HORA_POR_EXTENSO.map(([w]) => w).join('|');
+const MINUTOS_ALT = MINUTO_POR_EXTENSO.map(([w]) => w).join('|');
+const numeroDaHora = (w: string): number => HORA_POR_EXTENSO.find(([p]) => p === w)?.[1] ?? Number(w);
+const numeroDoMinuto = (w: string): number => MINUTO_POR_EXTENSO.find(([p]) => p === w)?.[1] ?? Number(w);
+const RE_PARA_AS = new RegExp(`\\b(${MINUTOS_ALT}) (?:para|pra|pras) (?:as )?(${HORAS_ALT}|\\d{1,2})\\b`);
+const RE_HORA_E_MINUTO = new RegExp(`\\b(${HORAS_ALT}|\\d{1,2}) e (${MINUTOS_ALT})\\b`);
+const RE_DEPOIS_DO_AS = new RegExp(`\\b(as|pras|pelas|para as|ate as|a partir das) (${HORAS_ALT})\\b`);
+const RE_ANTES_DO_PERIODO = new RegExp(`\\b(${HORAS_ALT}) (?=horas?\\b|(?:da|de|pela) (?:manha|tarde|noite|madrugada)\\b)`);
+const RE_SO_A_HORA = new RegExp(`(^|\\b(?:hoje|amanha|depois de amanha) )(${HORAS_ALT})$`);
+
+/** As palavras da hora → números ("onze e meia" → "11:30"), no texto já sem acento e em minúsculas. */
+export function horaPorExtenso(t: string): string {
+  let s = t;
+  const p2h = (h: number, m: number) => `${h}:${p2(m)}`;
+  s = s.replace(RE_PARA_AS, (_x, min: string, hora: string) => {
+    const h = numeroDaHora(hora);
+    return p2h(h > 1 ? h - 1 : 12, 60 - numeroDoMinuto(min));
+  });
+  s = s.replace(RE_HORA_E_MINUTO, (x, hora: string, min: string) => {
+    const h = numeroDaHora(hora);
+    return h >= 0 && h <= 23 ? p2h(h, numeroDoMinuto(min)) : x;
+  });
+  s = s.replace(RE_DEPOIS_DO_AS, (_x, antes: string, hora: string) => `${antes} ${numeroDaHora(hora)}`);
+  s = s.replace(RE_ANTES_DO_PERIODO, (_x, hora: string) => `${numeroDaHora(hora)} `);
+  s = s.replace(RE_SO_A_HORA, (_x, antes: string, hora: string) => `${antes}${numeroDaHora(hora)}h`);
+  return s;
+}
+
 function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } | null {
-  const t = sem(texto);
-  if (!t) return null;
-  if (/^(tirar|sem agendar|nao agendar|o quanto antes|quanto antes|agora|cancelar agendamento|desmarcar)$/.test(t)) return { tirar: true };
+  const t0 = sem(texto);
+  if (!t0) return null;
+  if (/^(tirar|sem agendar|nao agendar|o quanto antes|quanto antes|agora|cancelar agendamento|desmarcar)$/.test(t0)) return { tirar: true };
   let hh: number;
   let mm: number;
   let zeroNaFrente = false;
   let periodo = false;
-  if (/\bmeio[\s-]?dia\b/.test(t)) {
-    hh = 12;
-    mm = /\be meia\b/.test(t) ? 30 : 0;
+  // Meio-dia e meia-noite ANTES das palavras ("meia" é também o minuto de "onze e meia").
+  const meioDia = /\bmeio[\s-]?dia\b/.test(t0);
+  const meiaNoite = /\bmeia[\s-]?noite\b/.test(t0);
+  const t = meioDia || meiaNoite ? t0 : horaPorExtenso(t0);
+  if (meioDia || meiaNoite) {
+    hh = meioDia ? 12 : 0;
+    mm = /\b(?:dia|noite) e meia\b/.test(t) ? 30 : 0;
     periodo = true;
   } else {
     // "19:30", "19h30", "19h" · "20 horas" · "8 da noite" · "às 8" (sem ":" nem "h" depois — esses são os de cima) ·
     // "8 e meia".
     const h =
-      /(\d{1,2})\s*(?::|h)\s*(\d{2})?|(\d{1,2})\s*horas?|(\d{1,2})(?=\s+(?:da|de|a|pela)\s+(?:manha|tarde|noite))|\b(?:as|pras|pelas|para as)\s+(\d{1,2})\b(?!\s*[/:h])|(\d{1,2})(?=\s+e\s+meia\b)/.exec(
+      /(\d{1,2})\s*(?::|h)\s*(\d{2})?|(\d{1,2})\s*horas?|(\d{1,2})(?=\s+(?:da|de|a|pela)\s+(?:manha|tarde|noite|madrugada))|\b(?:as|pras|pelas|para as)\s+(\d{1,2})\b(?!\s*[/:h])|(\d{1,2})(?=\s+e\s+meia\b)/.exec(
         t,
       );
     if (!h) return null;
@@ -303,7 +348,8 @@ function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } 
     mm = Number(h[2] ?? 0);
     zeroNaFrente = hora.length === 2 && hora.startsWith('0');
     if (!h[2] && /\be meia\b/.test(t)) mm = 30;
-    const manha = /\b(?:da|de|pela) manha\b|\d\s*am\b/.test(t);
+    // "1 da madrugada" é 01:00 (a loja que atende até as 3): vale como "da manhã".
+    const manha = /\b(?:da|de|pela) (?:manha|madrugada)\b|\d\s*am\b/.test(t);
     const noite = /\b(?:da|de|a|pela) (?:tarde|noite)\b|\d\s*pm\b/.test(t);
     if (noite && hh >= 1 && hh <= 11) hh += 12;
     periodo = manha || noite;
@@ -320,6 +366,13 @@ function lerHorario(texto: unknown, agora: Date): HorarioLido | { tirar: true } 
       const cand = `${ano}-${p2(Number(d[2]))}-${p2(Number(d[1]))}`;
       dia = cand < hoje ? `${ano + 1}${cand.slice(4)}` : cand;
     }
+  }
+  // A MADRUGADA dita com o período ("meia-noite", "1 da madrugada", "2 da manhã") que já passou hoje é a que VEM — a da
+  // noite de hoje, que no calendário é amanhã (a loja que atende até as 3). Sem o período ("às 2"), as leituras e o
+  // horário de atendimento decidem, como antes.
+  if (dia === hoje && periodo && hh <= 5) {
+    const hojeNaHora = instanteDeSaoPaulo(`${dia}T${p2(hh)}:${p2(mm)}`);
+    if (hojeNaHora && hojeNaHora.getTime() <= agora.getTime()) dia = somarDiasAoDia(hoje, 1);
   }
   return { dia, hh, mm, periodo, zeroNaFrente };
 }

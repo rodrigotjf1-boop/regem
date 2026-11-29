@@ -2159,7 +2159,10 @@ export class DeliveryService {
         ...r,
         chegada: chegadas.get(String(r.id)) ?? null,
         grupoCanal: DeliveryService.grupoCanal(r.canal),
-        retiradaTipo: r.agendamento != null ? 'encomenda' : 'retirada',
+        // O pedido AGENDADO (mig 455) continua "agendado": a tela mostra "Agendado · começa HH:MM" (o `agendadoComeca` do
+        // `listar`) e o detalhe oferece "Mudar o horário" — virando "encomenda" aqui, o cartão dizia "Em preparo" desde o
+        // aceite e o detalhe perdia o "Mudar o horário" (teste do dono, 29/11/2026).
+        retiradaTipo: r.retiradaTipo === 'agendado' ? 'agendado' : r.agendamento != null ? 'encomenda' : 'retirada',
         // 99Food: código de 4 dígitos que o CLIENTE mostra na retirada (`takeaway_code`,
         // fulfillment_mode=1) — a loja confere antes de entregar.
         codigoRetirada:

@@ -247,6 +247,23 @@ describe('instruções do robô', () => {
       expect(instrucoesDoDirect({ loja: 'Mister Burguer', pedidoAgendado: true } as any).texto).not.toContain('PEDIDO AGENDADO');
     });
 
+    // .f44 (29/11/2026, teste do dono): "retirar às onze e meia" — o atendente decidiu sozinho que 11:30 tinha passado, e
+    // ofereceu "Amanhã no almoço" numa loja que só abre à noite.
+    it('.f44: o horário vai ao sistema na mesma vez, nunca decidido pelo atendente; só os horários que o sistema devolveu', () => {
+      expect(VERSAO_INSTRUCOES >= '2026-11-29.f44').toBe(true);
+      const f2 = instrucoesDoRobo({ loja: 'Mister Burguer', pedidoAgendado: true }, '2').texto;
+      expect(f2).toContain('O horário vai ao sistema NA MESMA VEZ em que o cliente o diz (até por extenso: "onze e meia", "oito horas")');
+      expect(f2).toContain('mesmo antes dos itens e antes de saber se é entrega ou retirada');
+      expect(f2).toContain('Nunca decida sozinho que um horário já passou, que a loja está fechada nele ou que é de manhã');
+      expect(f2).toContain('"11h30" é 23:30, e quem diz é o sistema');
+      expect(f2).toContain('Horário nas OPCOES: só os que o sistema devolveu (sugestoes, proximo.opcoes)');
+      expect(f2).toContain('Nunca ofereça "no almoço" nem outro horário em que a loja não atende');
+      expect(f2).toContain('Se o sistema disser que o horário serve só para retirar, diga isso');
+      // Sem o pedido agendado ligado, nada disso entra; no fluxo 1 (o link do cardápio) também não.
+      expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto).not.toContain('O horário vai ao sistema NA MESMA VEZ');
+      expect(instrucoesDoRobo({ loja: 'Mister Burguer', pedidoAgendado: true }, '1').texto).not.toContain('O horário vai ao sistema NA MESMA VEZ');
+    });
+
     // .f42 (28/11/2026, teste do dono): "agendar para as 8 horas" — o atendente entendeu 8 da manhã numa loja da noite.
     it('.f42: o horário vai como o cliente disse (sem converter) e o atendente diz o horário entendido pelo sistema', () => {
       expect(VERSAO_INSTRUCOES >= '2026-11-28.f42').toBe(true);

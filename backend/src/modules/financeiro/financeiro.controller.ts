@@ -21,7 +21,7 @@ import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { FinanceiroService } from './financeiro.service';
 import { CreateTituloDto } from './dto/create-titulo.dto';
-import { PagarTituloDto } from './dto/pagar-titulo.dto';
+import { EstornarTituloDto, PagarTituloDto } from './dto/pagar-titulo.dto';
 import { exigirBooleano } from '../../common/exigir';
 import { hojeISO } from '../../common/data';
 
@@ -107,8 +107,8 @@ export class FinanceiroController {
 
   @Post('titulos/:id/estornar')
   @RequirePerm('financeiro')
-  estornar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string) {
-    return this.service.estornar(user.tenantId, user.colaboradorId, user.categoria, id, atual);
+  estornar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Body() dto: EstornarTituloDto) {
+    return this.service.estornar(user.tenantId, user.colaboradorId, user.categoria, id, atual, { chave: dto?.chave ?? null, lancamentoId: dto?.lancamentoId ?? null });
   }
 
   // ----- Caixa (sessão) — atendente também opera o caixa (Fase A). -----

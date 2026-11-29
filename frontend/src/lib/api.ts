@@ -2604,8 +2604,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  estornarTitulo: (id: string) =>
-    req(`/financeiro/titulos/${id}/estornar`, { method: 'POST' }),
+  estornarTitulo: (id: string, body: Record<string, unknown> = {}) =>
+    req(`/financeiro/titulos/${id}/estornar`, { method: 'POST', body: JSON.stringify(body) }),
   estoqueInteligencia: (inicio?: string, fim?: string, todas?: boolean) => {
     const p = new URLSearchParams();
     if (inicio) p.set('inicio', inicio);

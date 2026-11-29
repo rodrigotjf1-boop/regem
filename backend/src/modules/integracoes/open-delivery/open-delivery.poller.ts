@@ -3,7 +3,7 @@ import { ehServidorLocal } from '../../../common/modo';
 import { FalhasDoPoller } from '../../../common/falhas-do-poller';
 import { Interval } from '@nestjs/schedule';
 import { DeliveryService } from '../../delivery/delivery.service';
-import { adaptarOpenDelivery } from '../../delivery/adapters';
+import { adaptarOpenDelivery, agendamentoOpenDelivery, taxaEntregaOpenDelivery } from '../../delivery/adapters';
 import { IntegOD, OpenDeliveryService } from './open-delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -76,8 +76,12 @@ export class OpenDeliveryPoller {
           continue;
         }
         const norm = adaptarOpenDelivery(raw);
+        // A taxa de entrega vem em `otherFees[]` (DELIVERY_FEE) e a janela do agendado em `schedule` — antes a taxa entrava
+        // zero e o agendado ia para a cozinha na hora (INT-R1-05, INT-R1-12).
+        const agendado = agendamentoOpenDelivery(raw);
         const ped = await this.delivery.ingest(ig.tenantId, ig.unidadeId, ig.canal, raw, {
-          taxaEntrega: Number(raw?.total?.deliveryFee?.value ?? raw?.total?.deliveryFee) || 0,
+          taxaEntrega: taxaEntregaOpenDelivery(raw),
+          ...(agendado ? { agendamento: agendado } : {}),
         });
         // Gravado: já pode ser reconhecido, mesmo que o confirm abaixo falhe (o pedido
         // está no Regem; o confirm segue o fluxo normal da loja).

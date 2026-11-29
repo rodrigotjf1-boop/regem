@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil, Trash2 } from 'lucide-react';
 import { api, getToken, podePerm } from '@/lib/api';
@@ -13,6 +13,11 @@ import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
 import { lerValorDigitado } from '@/lib/valor-digitado';
+import { chavesAteDarCerto } from '@/lib/intencao-do-caixa';
+import { uuid } from '@/lib/uuid';
+import { toast } from '@/lib/toast';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -57,6 +62,17 @@ export default function FinanceiroPage() {
   const [snapMsg, setSnapMsg] = useState('');
   const [savingMirror, setSavingMirror] = useState(false);
   const [mirrorMsg, setMirrorMsg] = useState('');
+  const [pagando, setPagando] = useState<null | {
+    id: string;
+    tipo: string;
+    descricao: string;
+    saldo: number;
+    chave: string;
+    valor: string;
+    forma: string;
+  }>(null);
+  const [pagandoOcupado, setPagandoOcupado] = useState(false);
+  const chavesDoEstorno = useRef(chavesAteDarCerto(uuid));
 
   const carregar = useCallback(async (f: string) => {
     // Gerente não acessa dados financeiros — só as formas de pagamento (card próprio).
@@ -94,19 +110,49 @@ export default function FinanceiroPage() {
     carregar(filtro);
   }, [carregar, filtro, router]);
 
-  async function pagar(id: string) {
+  // Pagar/receber em diálogo: o valor desta baixa (o saldo, ou menos = parcial) e a forma — decisão recomendada da rodada 2
+  // da auditoria (29/11/2026). A chave é uma por diálogo aberto: o "Confirmar" de novo depois de a resposta se perder não
+  // lança a baixa duas vezes (FIN-R2-05).
+  function abrirPagar(t: any) {
+    const saldo = t.saldo != null ? Number(t.saldo) : Number(t.valor);
+    setPagando({
+      id: t.id,
+      tipo: t.tipo,
+      descricao: t.descricao,
+      saldo,
+      chave: uuid(),
+      valor: saldo.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      forma: '',
+    });
+  }
+  async function confirmarPagar() {
+    if (!pagando) return;
+    const valor = lerValorDigitado(pagando.valor);
+    if (valor === null || !Number.isFinite(valor) || valor <= 0) {
+      toast.error('Confira o valor: digite em reais, como 1.200,50.');
+      return;
+    }
+    setPagandoOcupado(true);
     try {
-      await api.pagarTitulo(id, {});
+      const r: any = await api.pagarTitulo(pagando.id, { valor, chave: pagando.chave, ...(pagando.forma ? { forma: pagando.forma } : {}) });
+      toast.success(r?.quitado ? 'Conta quitada.' : `Baixa registrada. Falta ${brl(Number(r?.saldoRestante ?? 0))}.`);
+      setPagando(null);
       await carregar(filtro);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao pagar');
+      // O diálogo fica aberto com a MESMA chave: confirmar de novo não duplica a baixa.
+      toast.error(e instanceof Error ? e.message : 'Erro ao pagar');
+    } finally {
+      setPagandoOcupado(false);
     }
   }
   async function estornar(id: string) {
-    if (!confirm('Estornar este pagamento? Gera um lançamento inverso e reabre o título.'))
+    if (!confirm('Estornar o último pagamento desta conta? Gera um lançamento inverso e reabre o título.'))
       return;
     try {
-      await api.estornarTitulo(id);
+      // A chave fica até dar certo: o clique de novo depois de uma falha de rede não estorna OUTRA baixa (FIN-R2-06).
+      await api.estornarTitulo(id, { chave: chavesDoEstorno.current.de(id) });
+      chavesDoEstorno.current.concluir(id);
+      toast.success('Pagamento estornado.');
       await carregar(filtro);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao estornar');
@@ -417,10 +463,16 @@ export default function FinanceiroPage() {
                 )}
               </p>
               {t.status === 'aberto' ? (
-                <div className="flex items-center gap-1">
-                  <Button type="button" size="sm" onClick={() => pagar(t.id)}>
+                <div className="flex flex-wrap items-center justify-end gap-1">
+                  <Button type="button" size="sm" onClick={() => abrirPagar(t)}>
                     {t.tipo === 'pagar' ? 'Pagar' : 'Receber'}
                   </Button>
+                  {/* Com baixa parcial a conta segue aberta: o estorno da baixa fica aqui (para excluir, estorne antes — FIN-R2-21). */}
+                  {t.saldo != null && Number(t.saldo) < Number(t.valor) && (
+                    <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => estornar(t.id)}>
+                      Estornar
+                    </Button>
+                  )}
                   <Button type="button" variant="ghost" size="icon" aria-label="Editar" onClick={() => editar(t)}>
                     <Pencil className="h-4 w-4" />
                   </Button>
@@ -442,6 +494,66 @@ export default function FinanceiroPage() {
             </Card>
           ))}
         </div>
+
+        {/* Pagar/receber: o valor desta baixa (o saldo, ou menos = parcial) e a forma. */}
+        {pagando && (
+          <div className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-black/50 p-4" onClick={() => !pagandoOcupado && setPagando(null)}>
+            <Card
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pagar-titulo"
+              aria-describedby="pagar-texto"
+              className="w-full max-w-sm p-5"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && !pagandoOcupado) setPagando(null);
+              }}
+            >
+              <h3 id="pagar-titulo" className="font-display font-semibold">
+                {pagando.tipo === 'pagar' ? 'Pagar conta' : 'Receber conta'}
+              </h3>
+              <p id="pagar-texto" className="mt-0.5 text-sm text-muted-foreground">
+                {pagando.descricao} · em aberto <span className="font-mono">{brl(pagando.saldo)}</span>
+              </p>
+              <div className="mt-3 space-y-3">
+                <div className="space-y-1">
+                  <Label htmlFor="pagar-valor" className="text-xs">Valor desta baixa (R$)</Label>
+                  <Input
+                    id="pagar-valor"
+                    inputMode="decimal"
+                    value={pagando.valor}
+                    onChange={(e) => setPagando((p) => (p ? { ...p, valor: e.target.value } : p))}
+                    autoFocus
+                  />
+                  <p className="text-xs text-muted-foreground">Menos que o saldo é uma baixa parcial: a conta segue aberta com o que falta.</p>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="pagar-forma" className="text-xs">Forma</Label>
+                  <select
+                    id="pagar-forma"
+                    value={pagando.forma}
+                    onChange={(e) => setPagando((p) => (p ? { ...p, forma: e.target.value } : p))}
+                    className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                  >
+                    <option value="">Não informar</option>
+                    <option value="dinheiro">Dinheiro</option>
+                    <option value="pix">Pix</option>
+                    <option value="cartao">Cartão</option>
+                    <option value="transferencia">Transferência</option>
+                  </select>
+                </div>
+              </div>
+              <div className="mt-4 flex gap-2">
+                <Button type="button" variant="ghost" className="flex-1" onClick={() => setPagando(null)} disabled={pagandoOcupado}>
+                  Cancelar
+                </Button>
+                <Button type="button" className="flex-1" onClick={confirmarPagar} disabled={pagandoOcupado}>
+                  {pagandoOcupado ? 'Registrando…' : 'Confirmar'}
+                </Button>
+              </div>
+            </Card>
+          </div>
+        )}
 
         {/* Fechamento do estoque — hora do snapshot diário do CMV (empresa.snapshot_hora, mig 250) */}
         <Card className="p-5">
