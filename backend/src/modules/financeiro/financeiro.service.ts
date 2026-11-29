@@ -34,7 +34,7 @@ import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
 import { gorjetaComanda } from '../../common/faturamento';
 import { formaDoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
 import { instanteDe } from '../../common/fuso-sql';
-import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
+import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import { CreateTituloDto } from './dto/create-titulo.dto';
 import { PagarTituloDto } from './dto/pagar-titulo.dto';
 import { hojeISO, somarDias } from '../../common/data';
@@ -57,6 +57,12 @@ const SALDO_DO_TITULO = sql`(t.valor - coalesce((
 const JUSTIFICATIVA_MINIMA = 10;
 /** Gerente ou presidente da loja — o técnico de suporte NÃO entra (ele passa no @Roles como gerente). */
 const gerenteOuPresidente = (perfil?: string | null) => perfil === 'gerente' || perfil === 'presidente';
+/**
+ * A chave da INTENÇÃO que a tela manda (FIN-R2-02, 05, 06): uma por diálogo aberto, a mesma no reenvio depois de a resposta
+ * se perder. Só texto curto de id (a tela usa um uuid); qualquer outra coisa é ignorada e o pedido segue como antes.
+ */
+const chaveDaIntencao = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class FinanceiroService {
@@ -163,31 +169,53 @@ export class FinanceiroService {
     dto: CreateTituloDto,
     atual: string | null = null,
   ) {
-    const [t] = await this.db
-      .select()
-      .from(tituloFinanceiro)
-      .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)));
-    if (!t) throw new NotFoundException('Título não encontrado');
-    if (t.status !== 'aberto')
-      throw new BadRequestException('Só é possível editar contas em aberto.');
     await this.exigirFornecedorDaEmpresa(tenantId, dto.fornecedorId);
-    const [row] = await this.db
-      .update(tituloFinanceiro)
-      .set({
-        tipo: dto.tipo ?? t.tipo,
-        descricao: dto.descricao,
-        categoria: dto.categoria ?? null,
-        fornecedorId: dto.fornecedorId ?? null,
-        valor: String(dto.valor),
-        vencimento: dto.vencimento ?? null,
-        recorrencia: dto.recorrencia ?? 'nenhuma',
-        fotoRef: dto.fotoRef ?? null,
-      })
-      // Só a conta AINDA aberta (F-01 da revisão de 24/11/2026): a baixa que entrou entre a leitura e esta gravação faz a
-      // edição ser recusada — antes, o título pago mudava de valor e de tipo com a saída do caixa já lançada.
-      .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
-      .returning();
-    if (!row) throw new BadRequestException('Só é possível editar contas em aberto.');
+    // Com a linha do título TRAVADA e o que já foi pago lido na mesma transação (FIN-R2-04 da auditoria de 29/11/2026):
+    // com baixa parcial, reduzir o valor abaixo do pago deixava saldo NEGATIVO (R$ −10 a pagar) e trocar "a pagar" por "a
+    // receber" virava a saída de R$ 40 numa "entrada" a mais (R$ 140 a receber) — e o estorno não achava mais a baixa.
+    const { row, quitada, prox } = await this.db.transaction(async (tx) => {
+      const [t] = await tx
+        .select()
+        .from(tituloFinanceiro)
+        .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
+        .for('update');
+      if (!t) throw new NotFoundException('Título não encontrado');
+      // Só a conta AINDA aberta (F-01 da revisão de 24/11/2026): a trava acima espera a baixa que está gravando, e a conta
+      // que ela quitou não se edita mais (estorne antes).
+      if (t.status !== 'aberto')
+        throw new BadRequestException('Só é possível editar contas em aberto.');
+      const pagoCent = await this.centavosBaixados(tx, tenantId, t.id, t.tipo);
+      const novoTipo = dto.tipo ?? t.tipo;
+      const novoValorCent = Math.round(Number(dto.valor) * 100);
+      if (pagoCent !== 0 && novoTipo !== t.tipo)
+        throw new BadRequestException(
+          `Esta conta já tem ${formatarReais(pagoCent)} ${t.tipo === 'pagar' ? 'pago' : 'recebido'}. Estorne as baixas antes de trocar entre "a pagar" e "a receber".`,
+        );
+      if (novoValorCent < pagoCent)
+        throw new BadRequestException(
+          `O valor não pode ficar abaixo do que já foi ${t.tipo === 'pagar' ? 'pago' : 'recebido'} (${formatarReais(pagoCent)}). Estorne a baixa antes de reduzir.`,
+        );
+      // Valor igual ao que já foi pago: a conta está quitada — fecha como a baixa que quita, e a recorrente gera a próxima.
+      const quitada = pagoCent > 0 && novoValorCent === pagoCent;
+      const [row] = await tx
+        .update(tituloFinanceiro)
+        .set({
+          tipo: novoTipo,
+          descricao: dto.descricao,
+          categoria: dto.categoria ?? null,
+          fornecedorId: dto.fornecedorId ?? null,
+          valor: String(dto.valor),
+          vencimento: dto.vencimento ?? null,
+          recorrencia: dto.recorrencia ?? 'nenhuma',
+          fotoRef: dto.fotoRef ?? null,
+          ...(quitada ? { status: 'pago' } : {}),
+        })
+        .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
+        .returning();
+      if (!row) throw new BadRequestException('Só é possível editar contas em aberto.');
+      const prox = quitada ? await this.criarProximaRecorrente(tx, row, atorId) : null;
+      return { row, quitada, prox };
+    });
     await this.auditoria.registrar({
       tenantId,
       atorId,
@@ -196,28 +224,66 @@ export class FinanceiroService {
       acao: 'editou_titulo',
       entidadeTipo: 'titulo_financeiro',
       entidadeId: id,
-      detalhe: { descricao: row.descricao, valor: Number(row.valor) },
+      detalhe: { descricao: row.descricao, valor: Number(row.valor), ...(quitada ? { quitadaPelaEdicao: true, recorrenteProx: prox } : {}) },
     });
     return row;
   }
 
+  /**
+   * A próxima conta de uma recorrente quitada. O id nasce do título e do vencimento: pagar, estornar e pagar de novo acha a
+   * próxima que já existe, em vez de criar outra (ERR-566). Devolve o vencimento da próxima (null se não repete).
+   */
+  private async criarProximaRecorrente(tx: any, t: any, atorId: string): Promise<string | null> {
+    const prox = proximaData(t.vencimento, t.recorrencia);
+    if (!prox) return null;
+    await tx
+      .insert(tituloFinanceiro)
+      .values({
+        id: uuidDeChave('titulo-recorrente', t.id, prox),
+        tenantId: t.tenantId,
+        unidadeId: t.unidadeId,
+        tipo: t.tipo,
+        descricao: t.descricao,
+        categoria: t.categoria,
+        fornecedorId: t.fornecedorId,
+        valor: t.valor,
+        vencimento: prox,
+        recorrencia: t.recorrencia,
+        origem: 'manual',
+        criadoPorId: atorId,
+      })
+      .onConflictDoNothing({ target: tituloFinanceiro.id });
+    return prox;
+  }
+
   // "Excluir" = cancela a conta em aberto (mantém o registro para auditoria).
   async cancelar(tenantId: string, atorId: string, atorPerfil: string, id: string, atual: string | null = null) {
-    const [t] = await this.db
-      .select()
-      .from(tituloFinanceiro)
-      .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)));
-    if (!t) throw new NotFoundException('Título não encontrado');
-    if (t.status !== 'aberto')
-      throw new BadRequestException('Só é possível excluir contas em aberto.');
-    // Só a conta AINDA aberta (F-01): cancelar no meio de uma baixa deixava o título cancelado com a saída no caixa — e um
-    // título cancelado não se estorna pelo caminho normal.
-    const [cancelou] = await this.db
-      .update(tituloFinanceiro)
-      .set({ status: 'cancelado' })
-      .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
-      .returning({ id: tituloFinanceiro.id });
-    if (!cancelou) throw new BadRequestException('Só é possível excluir contas em aberto.');
+    // Com a linha TRAVADA e as baixas conferidas na mesma transação (FIN-R2-21 da auditoria de 29/11/2026): a conta com
+    // baixa parcial (R$ 40 de R$ 100) "excluída" sumia do resumo com os R$ 60 que faltavam, e a saída de R$ 40 ficava no
+    // caixa sem estorno possível (conta cancelada não se estorna). Agora: estorne as baixas antes de excluir.
+    const t = await this.db.transaction(async (tx) => {
+      const [t] = await tx
+        .select()
+        .from(tituloFinanceiro)
+        .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
+        .for('update');
+      if (!t) throw new NotFoundException('Título não encontrado');
+      if (t.status !== 'aberto')
+        throw new BadRequestException('Só é possível excluir contas em aberto.');
+      const pagoCent = await this.centavosBaixados(tx, tenantId, t.id, t.tipo);
+      if (pagoCent !== 0)
+        throw new BadRequestException(
+          `Esta conta já tem ${formatarReais(pagoCent)} ${t.tipo === 'pagar' ? 'pago' : 'recebido'}. Estorne as baixas antes de excluir — o lançamento fica no caixa até o estorno.`,
+        );
+      // Só a conta AINDA aberta (F-01): a trava acima espera a baixa que está gravando.
+      const [cancelou] = await tx
+        .update(tituloFinanceiro)
+        .set({ status: 'cancelado' })
+        .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')))
+        .returning({ id: tituloFinanceiro.id });
+      if (!cancelou) throw new BadRequestException('Só é possível excluir contas em aberto.');
+      return t;
+    });
     await this.auditoria.registrar({
       tenantId,
       atorId,
@@ -252,6 +318,29 @@ export class FinanceiroService {
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
         .for('update');
       if (!t) throw new NotFoundException('Título não encontrado');
+
+      // A MESMA baixa repetida (FIN-R2-05 da auditoria de 29/11/2026): a tela manda a chave da intenção (uma por diálogo de
+      // pagar) e o lançamento nasce com o id dela. A resposta que se perdeu e volta pelo "Pagar" de novo devolve o resultado
+      // da primeira — antes, R$ 40 reenviados viravam duas saídas (caixa −R$ 80, saldo R$ 20). Duas parcelas de verdade do
+      // mesmo valor têm chaves diferentes. Conferido ANTES da situação: a repetição da baixa que quitou não é "não aberto".
+      const idBaixa = chaveDaIntencao(dto.chave) ? uuidDeChave('baixa-titulo', tenantId, t.id, String(dto.chave)) : null;
+      if (idBaixa) {
+        const [ja] = await tx
+          .select({ id: lancamentoCaixa.id })
+          .from(lancamentoCaixa)
+          .where(and(eq(lancamentoCaixa.id, idBaixa), eq(lancamentoCaixa.tenantId, tenantId)));
+        if (ja) {
+          const quitado = t.status === 'pago';
+          const falta = Math.max(0, Math.round(Number(t.valor) * 100) - (await this.centavosBaixados(tx, tenantId, t.id, t.tipo)));
+          return {
+            ok: true,
+            quitado,
+            saldoRestante: quitado ? 0 : falta / 100,
+            proximoVencimento: quitado ? proximaData(t.vencimento, t.recorrencia) : null,
+            repetido: true,
+          };
+        }
+      }
       if (t.status !== 'aberto') throw new BadRequestException('Título não está aberto');
 
       // Em centavos (V113): o saldo é o valor menos as baixas que já existem (as estornadas se anulam com o inverso).
@@ -266,6 +355,7 @@ export class FinanceiroService {
       const saldoRestante = quita ? 0 : (saldo - centavos) / 100;
       const valor = centavos / 100;
       await tx.insert(lancamentoCaixa).values({
+        ...(idBaixa ? { id: idBaixa } : {}),
         tenantId,
         unidadeId: t.unidadeId,
         tituloId: t.id,
@@ -278,34 +368,14 @@ export class FinanceiroService {
         criadoPorId: atorId,
       });
 
-      // Só a baixa que quita fecha a conta e gera a próxima recorrente. O id da próxima nasce deste título e do vencimento:
-      // pagar, estornar e pagar de novo acha a próxima que já existe, em vez de criar outra (ERR-566).
+      // Só a baixa que quita fecha a conta e gera a próxima recorrente (`criarProximaRecorrente`, id pelo título e vencimento).
       let prox: string | null = null;
       if (quita) {
         await tx
           .update(tituloFinanceiro)
           .set({ status: 'pago' })
           .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId)));
-        prox = proximaData(t.vencimento, t.recorrencia);
-      }
-      if (prox) {
-        await tx
-          .insert(tituloFinanceiro)
-          .values({
-            id: uuidDeChave('titulo-recorrente', t.id, prox),
-            tenantId,
-            unidadeId: t.unidadeId,
-            tipo: t.tipo,
-            descricao: t.descricao,
-            categoria: t.categoria,
-            fornecedorId: t.fornecedorId,
-            valor: t.valor,
-            vencimento: prox,
-            recorrencia: t.recorrencia,
-            origem: 'manual',
-            criadoPorId: atorId,
-          })
-          .onConflictDoNothing({ target: tituloFinanceiro.id });
+        prox = await this.criarProximaRecorrente(tx, t, atorId);
       }
 
       await this.auditoria.registrar({
@@ -341,7 +411,16 @@ export class FinanceiroService {
     atorPerfil: string,
     id: string,
     atual: string | null = null,
+    /**
+     * FIN-R2-06 (auditoria de 29/11/2026): `chave` = a intenção da tela (o inverso nasce com o id dela; a repetição devolve
+     * o resultado da primeira) e `lancamentoId` = a baixa escolhida (já estornada → devolve o registrado). Sem os dois, o
+     * estorno de sempre: a última baixa ainda não estornada. Antes, o reenvio do estorno de R$ 25 em dinheiro desfazia
+     * também os R$ 30 em Pix da baixa anterior.
+     */
+    opcoes: { chave?: string | null; lancamentoId?: string | null } = {},
   ) {
+    if (opcoes.lancamentoId != null && !UUID_RE.test(String(opcoes.lancamentoId)))
+      throw new BadRequestException('Pagamento inválido.');
     return this.db.transaction(async (tx) => {
       // Uma vez só: a linha do título é travada ANTES de achar a baixa. O segundo pedido ao mesmo tempo espera, e a baixa
       // que ele acharia já tem o inverso gravado — nada lança (antes, os dois estornavam o mesmo pagamento).
@@ -351,19 +430,33 @@ export class FinanceiroService {
         .where(and(eq(tituloFinanceiro.id, id), eq(tituloFinanceiro.tenantId, tenantId), condUnidade(tituloFinanceiro.unidadeId, atual)))
         .for('update');
       if (!t) throw new NotFoundException('Título não encontrado');
+      const idInverso = chaveDaIntencao(opcoes.chave) ? uuidDeChave('estorno-titulo', tenantId, t.id, String(opcoes.chave)) : null;
+      if (idInverso) {
+        const [ja] = await tx
+          .select({ id: lancamentoCaixa.id })
+          .from(lancamentoCaixa)
+          .where(and(eq(lancamentoCaixa.id, idInverso), eq(lancamentoCaixa.tenantId, tenantId)));
+        if (ja) return { ok: true, repetido: true };
+      }
       if (t.status !== 'pago' && t.status !== 'aberto') throw new BadRequestException('Esta conta está cancelada: não há o que estornar.');
       const tipoBaixa = t.tipo === 'pagar' ? 'saida' : 'entrada';
       const r: any = await tx.execute(sql`
-        select l.id, l.unidade_id as "unidadeId", l.valor::text as valor, l.categoria, l.forma, l.descricao
+        select l.id, l.unidade_id as "unidadeId", l.valor::text as valor, l.categoria, l.forma, l.descricao,
+               exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id) as "jaEstornada"
           from lancamento_caixa l
          where l.tenant_id = ${tenantId} and l.titulo_id = ${t.id} and l.tipo = ${tipoBaixa} and l.estorno_de is null
-           and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id)
+           ${opcoes.lancamentoId
+             ? sql`and l.id = ${opcoes.lancamentoId}::uuid`
+             : sql`and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id)`}
          order by l.created_at desc, l.id desc
          limit 1`);
       const lanc = (r.rows ?? r)[0];
-      if (!lanc) throw new BadRequestException('Esta conta não tem pagamento para estornar.');
+      if (!lanc) throw new BadRequestException(opcoes.lancamentoId ? 'Este pagamento não é desta conta.' : 'Esta conta não tem pagamento para estornar.');
+      // A baixa escolhida já tem o inverso: o estorno pedido já foi feito — devolve o resultado, sem lançar outro.
+      if (lanc.jaEstornada) return { ok: true, repetido: true };
 
       await tx.insert(lancamentoCaixa).values({
+        ...(idInverso ? { id: idInverso } : {}),
         tenantId,
         unidadeId: lanc.unidadeId,
         tituloId: t.id,
@@ -421,25 +514,34 @@ export class FinanceiroService {
   // Fluxo de caixa projetado: saldo atual + títulos abertos por vencimento,
   // com saldo acumulado dia a dia (vencidos entram no "hoje"). H2.
   async fluxoCaixa(tenantId: string, dias = 30, atual: string | null = null) {
-    const c: any = await this.db.execute(sql`
-      select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as saldo
-      from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
-    `);
-    const saldoAtual = Number((c.rows ?? c)[0].saldo);
-
     // O horizonte conta pelo dia da LOJA (FIN-R1-10, 28/11/2026): antes, `Date.now() + dias` virado em texto UTC punha um
     // dia a mais depois das 21h no Brasil.
     const hoje = hojeISO();
     const limite = somarDias(hoje, dias);
-    const t: any = await this.db.execute(sql`
-      select t.vencimento::text as data, t.tipo, coalesce(sum(${SALDO_DO_TITULO}),0)::text as valor
-      from titulo_financeiro t
-      where t.tenant_id=${tenantId} and t.status='aberto' and t.vencimento is not null
-        and t.vencimento <= ${limite} ${sqlUnidade('t.unidade_id', atual)}
-      group by t.vencimento, t.tipo
-      order by t.vencimento asc
-    `);
-    const linhas = t.rows ?? t;
+    // O saldo do caixa e as contas lidos no MESMO instantâneo (FIN-R2-24 da auditoria de 29/11/2026): eram duas leituras
+    // soltas, e a conta paga entre elas sumia das contas sem a saída ter entrado no saldo — R$ 100 de saldo "sobrando".
+    const { saldoAtual, linhas, ocorrencias } = await this.db.transaction(
+      async (tx: any) => {
+        const c: any = await tx.execute(sql`
+          select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as saldo
+          from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
+        `);
+        const t: any = await tx.execute(sql`
+          select t.vencimento::text as data, t.tipo, coalesce(sum(${SALDO_DO_TITULO}),0)::text as valor
+          from titulo_financeiro t
+          where t.tenant_id=${tenantId} and t.status='aberto' and t.vencimento is not null
+            and t.vencimento <= ${limite} ${sqlUnidade('t.unidade_id', atual)}
+          group by t.vencimento, t.tipo
+          order by t.vencimento asc
+        `);
+        return {
+          saldoAtual: Number((c.rows ?? c)[0].saldo),
+          linhas: t.rows ?? t,
+          ocorrencias: await this.ocorrenciasRecorrentes(tx, tenantId, hoje, limite, atual),
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
 
     // Agrega por data (vencidos → hoje), em CENTAVOS (FIN-R1-11: somado em reais, R$ 0,30 − 0,10 − 0,20 dava −0,00000…1 e a
     // tela pintava de "negativo" um saldo de R$ 0,00).
@@ -450,6 +552,12 @@ export class FinanceiroService {
       if (l.tipo === 'pagar') cur.aPagar += paraCentavos(l.valor);
       else cur.aReceber += paraCentavos(l.valor);
       mapa.set(data, cur);
+    }
+    for (const o of ocorrencias) {
+      const cur = mapa.get(o.data) ?? { aPagar: 0, aReceber: 0 };
+      if (o.tipo === 'pagar') cur.aPagar += o.centavos;
+      else cur.aReceber += o.centavos;
+      mapa.set(o.data, cur);
     }
 
     let saldo = paraCentavos(saldoAtual);
@@ -475,6 +583,64 @@ export class FinanceiroService {
       saldoFinal: paraReais(saldo),
       projecao,
     };
+  }
+
+  /**
+   * As PRÓXIMAS ocorrências das contas recorrentes em aberto dentro da janela (FIN-R2-22 da auditoria de 29/11/2026;
+   * docs/logica-negocio.md §2.2 "títulos recorrentes projetam as próximas ocorrências dentro da janela"). A próxima conta
+   * só nasce quando a atual é quitada (`criarProximaRecorrente`), então a projeção de 30 dias de um aluguel semanal mostrava
+   * uma semana só (R$ 100 em vez de R$ 500).
+   *
+   * Cada ocorrência conta UMA vez: a série segue o id determinístico da próxima conta (`titulo-recorrente`, pai, data) — se
+   * ela já existe em aberto, ela conta por si (e projeta a própria série); paga, a série segue sem contá-la; cancelada, a
+   * série acabou. Só entram as datas de hoje em diante (as que já passaram sem conta não são "próximas"). Valor = o da conta.
+   */
+  private async ocorrenciasRecorrentes(
+    tx: any,
+    tenantId: string,
+    hoje: string,
+    limite: string,
+    atual: string | null,
+  ): Promise<{ data: string; tipo: string; centavos: number }[]> {
+    const r: any = await tx.execute(sql`
+      select t.id::text as id, t.tipo, t.valor::text as valor, t.vencimento::text as vencimento, t.recorrencia
+        from titulo_financeiro t
+       where t.tenant_id = ${tenantId} and t.status = 'aberto' and t.vencimento is not null and t.vencimento <= ${limite}
+         and t.recorrencia in ('semanal', 'quinzenal', 'mensal') ${sqlUnidade('t.unidade_id', atual)}`);
+    const series: { tipo: string; centavos: number; datas: { id: string; data: string }[] }[] = [];
+    for (const c of r.rows ?? r) {
+      const datas: { id: string; data: string }[] = [];
+      let pai = c.id as string;
+      let data = c.vencimento as string;
+      for (let i = 0; i < 400; i++) {
+        const prox = proximaData(data, c.recorrencia);
+        if (!prox || prox > limite) break;
+        pai = uuidDeChave('titulo-recorrente', pai, prox);
+        datas.push({ id: pai, data: prox });
+        data = prox;
+      }
+      if (datas.length) series.push({ tipo: c.tipo, centavos: paraCentavos(c.valor), datas });
+    }
+    const ids = series.flatMap((s) => s.datas.map((d) => d.id));
+    const existentes = new Map<string, string>();
+    // Em lotes (a conta antiga semanal tem centenas de datas na série; o Postgres aceita até 65 mil parâmetros por consulta).
+    for (let i = 0; i < ids.length; i += 1000) {
+      const lote = ids.slice(i, i + 1000);
+      const ex: any = await tx.execute(sql`
+        select id::text as id, status from titulo_financeiro
+         where tenant_id = ${tenantId} and id in (${sql.join(lote.map((x) => sql`${x}::uuid`), sql`, `)})`);
+      for (const x of ex.rows ?? ex) existentes.set(x.id, x.status);
+    }
+    const saida: { data: string; tipo: string; centavos: number }[] = [];
+    for (const s of series) {
+      for (const d of s.datas) {
+        const situacao = existentes.get(d.id);
+        if (situacao === 'aberto' || situacao === 'cancelado') break;
+        if (situacao) continue;
+        if (d.data >= hoje) saida.push({ data: d.data, tipo: s.tipo, centavos: s.centavos });
+      }
+    }
+    return saida;
   }
 
   // DRE gerencial (regime de caixa) — receitas − despesas por categoria, do ledger. H3.
@@ -645,7 +811,7 @@ export class FinanceiroService {
       operadorNome,
       ...idadeDoTurno(s.abertaEm),
       limiteHoras: TURNO_LIMITE_HORAS,
-      formasParaContar: await this.formasParaContar(tenantId),
+      formasParaContar: await this.formasParaContar(tenantId, s.id),
     };
   }
 
@@ -654,8 +820,11 @@ export class FinanceiroService {
    * ATIVA do cadastro, pela MESMA chave de conferência do fechamento (`formaDoCaixa`) — só o nome, nunca o valor esperado.
    * Antes a tela pedia só dinheiro, cartão e Pix: a venda em vale-refeição entrava no esperado e o contado dela era zero.
    * "Pago online" fica de fora (não se conta na loja). Leitura pura: não semeia o cadastro (o `listarFormasPagamento` semeia).
+   *
+   * Com o turno (`sessaoId`), também cada forma que JÁ ENTROU nele (FIN-R2-14 da auditoria de 29/11/2026): o gestor que
+   * desativa o vale-refeição no meio do turno tirava o campo da contagem, e os R$ 42 recebidos viravam falta de −R$ 42.
    */
-  async formasParaContar(tenantId: string): Promise<{ chave: string; rotulo: string }[]> {
+  async formasParaContar(tenantId: string, sessaoId?: string | null): Promise<{ chave: string; rotulo: string }[]> {
     const saida = [
       { chave: 'dinheiro', rotulo: 'Dinheiro na gaveta' },
       { chave: 'cartao', rotulo: 'Cartão (terminal)' },
@@ -667,7 +836,15 @@ export class FinanceiroService {
       .from(formaPagamento)
       .where(and(eq(formaPagamento.tenantId, tenantId), eq(formaPagamento.ativo, true)))
       .orderBy(formaPagamento.ordem, formaPagamento.nome);
-    for (const f of ativas) {
+    const doTurno: { nome: string }[] = [];
+    if (sessaoId) {
+      const r: any = await this.db.execute(sql`
+        select distinct forma as nome from lancamento_caixa
+         where tenant_id = ${tenantId} and sessao_id = ${sessaoId} and forma is not null and btrim(forma) <> ''
+         order by 1`);
+      doTurno.push(...(r.rows ?? r));
+    }
+    for (const f of [...ativas, ...doTurno]) {
       const chave = formaDoCaixa(f.nome);
       if (chave === 'online' || vistas.has(chave)) continue;
       vistas.add(chave);
@@ -819,6 +996,8 @@ export class FinanceiroService {
       senhaAutorizacao?: string | null; // a de quem libera, quando o perfil pede (sangria)
       /** O turno que a tela mostrou (V112): a sangria/o suprimento só entra NESTE turno. */
       sessaoId?: string | null;
+      /** A intenção da tela (FIN-R2-02): a mesma no reenvio — o movimento nasce com o id dela e não entra duas vezes. */
+      chave?: string | null;
     },
   ) {
     // SANGRIA DO PERFIL QUE PEDE SENHA (decisão do dono, 23/10/2026): só com a senha de quem libera (presidente, gerente
@@ -852,6 +1031,12 @@ export class FinanceiroService {
     // `for no key update` — duas sangrias juntas passam uma de cada vez, e a segunda enxerga a primeira no esperado.
     const sangria = dto.tipo === 'sangria';
     const valorCent = paraCentavos(dto.valor);
+    // O mesmo movimento reenviado (FIN-R2-02 da auditoria de 29/11/2026): a resposta do suprimento de R$ 50 se perdeu, o
+    // operador confirmou de novo e o caixa ficou com R$ 100. O id do lançamento nasce da chave da intenção (uma por diálogo
+    // aberto na tela): o reenvio acha o primeiro e devolve "ok" sem lançar, auditar nem imprimir de novo. Dois suprimentos
+    // de verdade do mesmo valor são dois diálogos — duas chaves.
+    const idMovimento = chaveDaIntencao(dto.chave) ? uuidDeChave('caixa-movimento', tenantId, dto.chave) : null;
+    let repetido = false;
     const esperadoNaGaveta = await this.db.transaction(async (tx: any) => {
       const trava: any = await tx.execute(
         sangria
@@ -871,20 +1056,27 @@ export class FinanceiroService {
           .reduce((soma: number, x: any) => somarCentavos(soma, paraCentavos(x.mov)), 0);
         esperadoCent = somarCentavos(movDinheiro, paraCentavos(s.valorAbertura));
       }
-      await tx.insert(lancamentoCaixa).values({
-        tenantId,
-        unidadeId: s.unidadeId,
-        sessaoId: s.id,
-        tipo: dto.tipo === 'suprimento' ? 'entrada' : 'saida',
-        valor: String(dto.valor),
-        data: hojeISO(),
-        categoria: dto.tipo,
-        forma: 'dinheiro',
-        descricao: dto.descricao,
-        criadoPorId: atorId,
-      });
+      const gravou = await tx
+        .insert(lancamentoCaixa)
+        .values({
+          ...(idMovimento ? { id: idMovimento } : {}),
+          tenantId,
+          unidadeId: s.unidadeId,
+          sessaoId: s.id,
+          tipo: dto.tipo === 'suprimento' ? 'entrada' : 'saida',
+          valor: String(dto.valor),
+          data: hojeISO(),
+          categoria: dto.tipo,
+          forma: 'dinheiro',
+          descricao: dto.descricao,
+          criadoPorId: atorId,
+        })
+        .onConflictDoNothing({ target: lancamentoCaixa.id })
+        .returning({ id: lancamentoCaixa.id });
+      if (!gravou.length) repetido = true;
       return esperadoCent;
     });
+    if (repetido) return { ok: true, repetido: true, comprovante: { enfileirados: 0, aviso: null } };
     // Sangria acima do dinheiro esperado (C-04): entra (a contagem é cega — recusar diria ao operador quanto o sistema
     // espera), mas fica marcada na auditoria com o esperado, para o gestor achar o erro de digitação antes do fechamento.
     const acimaDoEsperado = esperadoNaGaveta != null && valorCent > esperadoNaGaveta;
@@ -1044,9 +1236,14 @@ export class FinanceiroService {
     // barrado; gerente e presidente podem fechar mesmo assim ESCREVENDO o motivo, que vai para a
     // auditoria — sem isso, um pedido preso deixaria o caixa aberto para sempre. O balcão não é
     // barrado aqui: lá a tela só avisa das retiradas pendentes antes de fechar.
+    // A conferência das pendências e dos agendados roda DENTRO da transação do fechamento, depois da trava do caixa
+    // (FIN-R2-15 da auditoria de 29/11/2026): antes ela vinha antes da transação, e a entrega confirmada no meio (outra loja
+    // da empresa, outro aparelho) passava — o turno do delivery fechava com uma entrega pendente e sem justificativa. O
+    // pedido que confirma DEPOIS desta conferência é do turno seguinte: ele aparece como pendência no próximo fechamento.
+    const conferirPendenciasDoDelivery = async (db: any) => {
     let fechouComPendencias: { total: number; justificativa: string; pedidos: string[] } | null = null;
     if (s.origem === 'delivery') {
-      const pend = await pendenciasDoTurno(this.db, tenantId, this.lojaDasPendencias('delivery', dto.unidadeAtual ?? null), 'delivery');
+      const pend = await pendenciasDoTurno(db, tenantId, this.lojaDasPendencias('delivery', dto.unidadeAtual ?? null), 'delivery');
       if (pend.total > 0) {
         const n = pend.total === 1 ? 'Há 1 entrega pendente' : `Há ${pend.total} entregas pendentes`;
         if (!gerenteOuPresidente(atorPerfil))
@@ -1068,7 +1265,7 @@ export class FinanceiroService {
       // `agendadosMantidos`; mudar o horário ou cancelar tira o pedido da lista antes. Vale para todos (é uma pergunta,
       // não uma pendência a justificar).
       // TODOS: com mais de 100 agendados, o corte da tela deixava o 101º passar sem resposta (C-03, 2ª volta).
-      const agendados = await agendadosParaDepois(this.db, tenantId, this.lojaDasPendencias('delivery', dto.unidadeAtual ?? null), new Date(), TODOS_OS_AGENDADOS);
+      const agendados = await agendadosParaDepois(db, tenantId, this.lojaDasPendencias('delivery', dto.unidadeAtual ?? null), new Date(), TODOS_OS_AGENDADOS);
       const mantidos = new Set(Array.isArray(dto.agendadosMantidos) ? dto.agendadosMantidos.map(String) : []);
       const faltam = agendados.filter((a) => !mantidos.has(a.id));
       if (faltam.length)
@@ -1081,6 +1278,8 @@ export class FinanceiroService {
           agendados: faltam,
         });
     }
+    return fechouComPendencias;
+    };
 
     // Esperado por forma = movimentos (entrada − saída) da sessão agrupados por
     // forma; sangrias/suprimentos já são lançamentos, então entram naturalmente.
@@ -1104,6 +1303,7 @@ export class FinanceiroService {
       const trava: any = await tx.execute(sql`select id from caixa_sessao where id = ${s.id} and status = 'aberta' for update`);
       if (!(trava.rows ?? trava).length)
         throw new ConflictException({ message: 'Este caixa acabou de ser fechado (outro fechamento terminou antes).', code: 'CAIXA_JA_FECHADO', codigo: 'CAIXA_JA_FECHADO' });
+      const fechouComPendencias = await conferirPendenciasDoDelivery(tx);
       const rf: any = await tx.execute(sql`
         select coalesce(forma,'dinheiro') as forma,
                coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as mov
@@ -1158,9 +1358,27 @@ export class FinanceiroService {
         .returning();
       if (!row)
         throw new ConflictException({ message: 'Este caixa acabou de ser fechado (outro fechamento terminou antes).', code: 'CAIXA_JA_FECHADO', codigo: 'CAIXA_JA_FECHADO' });
-      return { row, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, informado, diferenca, excedeu };
+      // A ocorrência da diferença acima do limite nasce JUNTO com o fechamento, num ponto de salvamento da mesma transação
+      // (FIN-R2-16 da auditoria de 29/11/2026): antes ela era gravada depois, com a falha engolida, e a tela dizia
+      // "ocorrência registrada para a gestão" sem ocorrência nenhuma. A falha dela não desfaz o fechamento (a contagem já foi
+      // feita): a resposta diz `ocorrenciaRegistrada: false` e a tela avisa. O id nasce do turno — uma ocorrência por turno.
+      let ocorrenciaRegistrada: boolean | null = null;
+      if (excedeu) {
+        try {
+          await tx.transaction(async (sp: any) =>
+            this.gerarOcorrenciaDiferenca(sp, tenantId, atorId, s.id, {
+              esperado, informado, diferenca, diferencaPorForma, limite: paraReais(limiteCent),
+            }),
+          );
+          ocorrenciaRegistrada = true;
+        } catch (e: any) {
+          ocorrenciaRegistrada = false;
+          this.logger.error(`caixa ${s.id}: a ocorrência da diferença de caixa não foi gravada (${e?.code ?? ''} ${e?.message ?? e})`);
+        }
+      }
+      return { row, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, informado, diferenca, excedeu, fechouComPendencias, ocorrenciaRegistrada };
     });
-    const { row, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, informado, diferenca, excedeu } = fechou;
+    const { row, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, informado, diferenca, excedeu, fechouComPendencias, ocorrenciaRegistrada } = fechou;
 
     await this.auditoria.registrar({
       tenantId,
@@ -1183,13 +1401,6 @@ export class FinanceiroService {
         entidadeId: s.id,
         detalhe: fechouComPendencias,
       });
-    }
-
-    if (excedeu) {
-      // Ocorrência não bloqueia o fechamento (best-effort).
-      await this.gerarOcorrenciaDiferenca(tenantId, atorId, {
-        esperado, informado, diferenca, diferencaPorForma, limite: paraReais(limiteCent),
-      }).catch(() => undefined);
     }
 
     // Cupom de fechamento (Fase 3) — best-effort.
@@ -1222,6 +1433,8 @@ export class FinanceiroService {
       esperado, informado, diferenca,
       esperadoPorForma, informadoPorForma, diferencaPorForma,
       formas, alertou: excedeu, limite: paraReais(limiteCent),
+      // A tela só diz "ocorrência registrada" com `true` (null = não precisou: a diferença ficou no limite).
+      ocorrenciaRegistrada,
       sessao: row,
     };
   }
@@ -1238,9 +1451,14 @@ export class FinanceiroService {
 
   // Ocorrência automática para diferença de caixa acima do limite (get-or-create
   // de um tipo de sistema "Diferença de caixa").
+  // O sinal é 'negativa' (o tipo `sinal_ocorrencia` do banco, mig 006, é 'positiva' | 'negativa'): gravava 'negativo', o
+  // banco recusava SEMPRE e o erro era engolido — nenhuma ocorrência de diferença de caixa existia na produção em 29/11/2026
+  // (achado ao provar o FIN-R2-16). O schema do Drizzle tipa a coluna como texto, então só o banco pega o valor errado.
   private async gerarOcorrenciaDiferenca(
+    db: any,
     tenantId: string,
     atorId: string,
+    sessaoId: string,
     info: {
       esperado: number;
       informado: number;
@@ -1249,34 +1467,35 @@ export class FinanceiroService {
       limite: number;
     },
   ) {
-    let [tipo] = await this.db
+    let [tipo] = await db
       .select()
       .from(tipoOcorrencia)
       .where(and(eq(tipoOcorrencia.tenantId, tenantId), eq(tipoOcorrencia.nome, 'Diferença de caixa')));
     if (!tipo) {
-      [tipo] = await this.db
+      [tipo] = await db
         .insert(tipoOcorrencia)
-        .values({ tenantId, nome: 'Diferença de caixa', sinal: 'negativo' })
+        .values({ tenantId, nome: 'Diferença de caixa', sinal: 'negativa' })
         .returning();
     }
     const detalhe = Object.entries(info.diferencaPorForma)
       .filter(([, v]) => Math.abs(Number(v)) > 0.001)
       .map(([f, v]) => `${f}: ${Number(v) >= 0 ? '+' : ''}R$ ${Number(v).toFixed(2)}`)
       .join(' · ');
-    await this.db.insert(ocorrencia).values({
+    await db.insert(ocorrencia).values({
+      id: uuidDeChave('ocorrencia-diferenca-caixa', tenantId, sessaoId),
       tenantId,
       colaboradorId: atorId,
       data: hojeISO(),
       tipoId: tipo.id,
       autorId: atorId,
-      sinal: 'negativo',
+      sinal: 'negativa',
       gravidade: Math.abs(info.diferenca) > info.limite * 2 ? 'grave' : 'leve',
       descricao:
         `Diferença no fechamento de caixa: total R$ ${info.diferenca.toFixed(2)} ` +
         `(esperado R$ ${info.esperado.toFixed(2)}, contado R$ ${info.informado.toFixed(2)}).` +
         (detalhe ? ` ${detalhe}` : ''),
       setorId: null,
-    });
+    }).onConflictDoNothing({ target: ocorrencia.id });
   }
 
   // Relatório de fechamentos (gerente/presidente): sessões fechadas com operador e

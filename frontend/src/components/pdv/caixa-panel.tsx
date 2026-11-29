@@ -8,6 +8,8 @@ import { toast } from '@/lib/toast';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante } from '@/lib/comprovante';
 import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
+import { intencaoValeParaOTurno, novaIntencao, type IntencaoDoCaixa } from '@/lib/intencao-do-caixa';
+import { uuid } from '@/lib/uuid';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -78,7 +80,33 @@ export function CaixaPanel({
     }
   }, [passou, caixa?.id]);
 
+  // O turno e a chave de QUANDO o diálogo abriu (FIN-R2-01 e 02, `lib/intencao-do-caixa.ts`): a tela de trás recarrega o
+  // caixa a cada 15 s, e a confirmação mandava o turno que estivesse na tela NAQUELE momento (o B, se o A fechou no meio).
+  const movIntencao = useRef<IntencaoDoCaixa | null>(null);
+  const fecharIntencao = useRef<IntencaoDoCaixa | null>(null);
+  function abrirMov(tipo: 'sangria' | 'suprimento') {
+    movIntencao.current = novaIntencao(caixa?.id, uuid);
+    setMov(tipo);
+  }
+  // O turno mudou (ou fechou) com um diálogo aberto: ele fecha, sem levar os valores do turno anterior para o novo.
+  useEffect(() => {
+    if (mov && !intencaoValeParaOTurno(movIntencao.current, caixa?.id)) {
+      setMov(null);
+      movIntencao.current = null;
+      toast.error('O turno mudou enquanto você preenchia. Confira o turno aberto agora e faça de novo.');
+    }
+    if (fechar && !resultado && fecharIntencao.current && !intencaoValeParaOTurno(fecharIntencao.current, caixa?.id)) {
+      setFechar(false);
+      setPend(null);
+      fecharIntencao.current = null;
+      toast.error('O turno mudou enquanto você contava. Confira o turno aberto agora antes de fechar.');
+    }
+    // Só quando o turno da tela muda: abrir e fechar o diálogo não dispara o aviso.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caixa?.id]);
+
   async function abrirFechamento() {
+    fecharIntencao.current = novaIntencao(caixa?.id, uuid);
     setPend(null);
     setJustificativa('');
     setFechar(true);
@@ -128,6 +156,12 @@ export function CaixaPanel({
     if (!valorDigitadoValido(valor) || valor <= 0) return toast.error('Informe um valor válido, como 50 ou 1.200,00.');
     const comSenha = mov === 'sangria' && pedeSenha;
     if (comSenha && !movSenha) return toast.error('Informe a senha de quem libera.');
+    // O turno de quando o diálogo abriu (FIN-R2-01): se ele já não é o da tela, não manda nada.
+    const intencao = movIntencao.current;
+    if (!intencaoValeParaOTurno(intencao, caixa?.id)) {
+      setMov(null);
+      return toast.error('O turno mudou enquanto você preenchia. Confira o turno aberto agora e faça de novo.');
+    }
     setBusy(true);
     try {
       const r: any = await api.movimentarCaixa({
@@ -136,11 +170,18 @@ export function CaixaPanel({
         descricao: movDesc.trim() || undefined,
         origem,
         ...(comSenha ? { senhaAutorizacao: movSenha } : {}),
-        // O turno que esta tela mostrou: o movimento não cai noutro turno do mesmo terminal (FIN-R1-07, V112).
-        ...(caixa?.id ? { sessaoId: caixa.id } : {}),
+        // O turno de quando o diálogo abriu: o movimento não cai noutro turno do mesmo terminal (FIN-R1-07, FIN-R2-01, V112).
+        sessaoId: intencao!.sessaoId,
+        // A mesma chave no reenvio depois de a resposta se perder: o servidor não lança duas vezes (FIN-R2-02).
+        chave: intencao!.chave,
       });
-      toast.success(mov === 'sangria' ? 'Sangria registrada.' : 'Suprimento registrado.');
-      avisarComprovante(r, mov === 'sangria' ? 'O comprovante da sangria' : 'O comprovante do suprimento');
+      toast.success(
+        r?.repetido
+          ? mov === 'sangria' ? 'Esta sangria já estava registrada.' : 'Este suprimento já estava registrado.'
+          : mov === 'sangria' ? 'Sangria registrada.' : 'Suprimento registrado.',
+      );
+      if (!r?.repetido) avisarComprovante(r, mov === 'sangria' ? 'O comprovante da sangria' : 'O comprovante do suprimento');
+      movIntencao.current = null;
       setMov(null);
       setMovValor('');
       setMovDesc('');
@@ -170,14 +211,21 @@ export function CaixaPanel({
       if (!valorDigitadoValido(n)) return toast.error(`O valor contado em "${k}" não é um valor válido. Digite como 150 ou 1.200,50.`);
       valoresInformados[k] = n;
     }
+    // A contagem é do turno de quando ela começou (FIN-R2-01): a do turno A não fecha o B.
+    const intencao = fecharIntencao.current;
+    if (!intencaoValeParaOTurno(intencao, caixa?.id)) {
+      setFechar(false);
+      setPend(null);
+      return toast.error('O turno mudou enquanto você contava. Confira o turno aberto agora antes de fechar.');
+    }
     setBusy(true);
     try {
       const r: any = await api.fecharCaixa({
         valoresInformados,
         obs: obs.trim() || undefined,
         origem,
-        // O turno que esta tela mostrou: a contagem não fecha outro (a confirmação atrasada de outra aba — PDV-C-03).
-        ...(caixa?.id ? { sessaoId: caixa.id } : {}),
+        // O turno de quando a contagem começou: ela não fecha outro (a confirmação atrasada de outra aba — PDV-C-03, FIN-R2-01).
+        sessaoId: intencao!.sessaoId,
         ...(justificativa ? { justificativaPendencias: justificativa } : {}),
         agendadosMantidos: [...mantidos],
       });
@@ -242,8 +290,8 @@ export function CaixaPanel({
           <span className="text-xs text-muted-foreground">desde {aberturaDoTurno(caixa.abertaEm)}</span>
         )}
         <div className="ml-auto flex flex-wrap gap-1.5">
-          <Button type="button" size="sm" variant="outline" className={embedded ? 'h-8 text-sm' : ''} onClick={() => setMov('suprimento')}>Suprimento</Button>
-          <Button type="button" size="sm" variant="outline" className={embedded ? 'h-8 text-sm' : ''} onClick={() => setMov('sangria')}>Sangria</Button>
+          <Button type="button" size="sm" variant="outline" className={embedded ? 'h-8 text-sm' : ''} onClick={() => abrirMov('suprimento')}>Suprimento</Button>
+          <Button type="button" size="sm" variant="outline" className={embedded ? 'h-8 text-sm' : ''} onClick={() => abrirMov('sangria')}>Sangria</Button>
           <Button
             type="button"
             size="sm"
@@ -394,8 +442,12 @@ export function CaixaPanel({
               <>
                 <h3 className="font-display font-semibold text-ok">Turno encerrado ✓</h3>
                 {resultado.alertou && (
-                  <p className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
-                    Diferença acima do limite ({brl(resultado.limite)}) — ocorrência registrada para a gestão.
+                  <p role="status" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
+                    {/* "Registrada" só quando o servidor confirma que gravou (FIN-R2-16). O servidor antigo da loja não manda o
+                        campo: aí vale o texto de antes. */}
+                    {resultado.ocorrenciaRegistrada === false
+                      ? `Diferença acima do limite (${brl(resultado.limite)}) — a ocorrência para a gestão NÃO foi registrada. Avise o gerente.`
+                      : `Diferença acima do limite (${brl(resultado.limite)}) — ocorrência registrada para a gestão.`}
                   </p>
                 )}
                 <div className="mt-3 overflow-x-auto">
