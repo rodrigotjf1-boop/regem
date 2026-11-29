@@ -102,11 +102,97 @@ try {
       ['sobreOk', T.sobreOk, 'marca (iniciais)', T.marca],
       ['erro', T.erro, 'fundo', T.fundo],
       ['sobreAcao', T.sobreAcao, 'acao (botão)', T.acao],
+      ['tinta', T.tinta, 'chip (botão "Parear com um código novo")', T.chip],
     ];
     for (const [a, ca, b, cb] of pares) {
       const r = contraste(ca, cb);
       assert.ok(r >= 4.5, `${a} sobre ${b}: ${r.toFixed(2)} abaixo de 4,5`);
     }
+  });
+
+  // ── Auditoria do KDS, rodada 2 (29/11/2026) ──
+
+  caso('KDS-R2-11: com 8 s de atraso na ida, a senha que ainda tem 2 s NÃO sai antes da hora', () => {
+    // Relógios certos (desvio real = 0). A TV pede às 0 s; o servidor lê o pedido aos 8 s; a resposta chega aos 8 s.
+    const t0 = Date.parse('2026-11-29T20:00:00Z');
+    const agoraDoServidor = new Date(t0 + 8000).toISOString();
+    const senha = { id: 'a', senha: 17, prefixo: 'B', prontoEm: '', saiEm: new Date(t0 + 10_000).toISOString() };
+    // O jeito antigo (o instante do PEDIDO como "recebido") achava o servidor 8 s adiantado e tirava a senha aos 8 s.
+    assert.equal(tela.aindaNaTela(senha, t0 + 8000, tela.desvioDoRelogio(agoraDoServidor, t0)), false, 'o defeito: sumia com 2 s restantes');
+    const amostra = tela.amostraDoRelogio(agoraDoServidor, t0, t0 + 8000);
+    assert.deepEqual(amostra, { min: 0, max: 8000, em: t0 + 8000 });
+    const desvio = tela.desvioPelasAmostras([amostra], t0 + 8000);
+    assert.equal(desvio, 0, 'o menor desvio possível: nunca antecipa');
+    assert.equal(tela.aindaNaTela(senha, t0 + 8000, desvio), true, 'ainda faltam 2 s: fica');
+    assert.equal(tela.aindaNaTela(senha, t0 + 10_001, desvio), false, 'passou a hora: sai');
+  });
+
+  caso('KDS-R2-11: as leituras recentes estreitam o desvio; relógio acertado no meio = vale a mais nova; sem leitura = 0', () => {
+    const t = 1_000_000;
+    // TV 5 s atrasada: o servidor sempre 5 s à frente. Uma leitura lenta (faixa 4–9 s) e uma rápida (faixa 5–5,2 s).
+    const lenta = { min: 4000, max: 9000, em: t };
+    const rapida = { min: 5000, max: 5200, em: t + 30_000 };
+    assert.equal(tela.desvioPelasAmostras([lenta, rapida], t + 30_000), 5000);
+    // A faixa de uma leitura que não encaixa (a TV acertou o relógio): vale a mais nova.
+    const depoisDoAcerto = { min: -100, max: 50, em: t + 60_000 };
+    assert.equal(tela.desvioPelasAmostras([lenta, rapida, depoisDoAcerto], t + 60_000), -100);
+    // Leituras com mais de 10 min não estreitam.
+    assert.equal(tela.desvioPelasAmostras([{ min: 9000, max: 9000, em: t }, { min: 100, max: 300, em: t + 11 * 60_000 }], t + 11 * 60_000), 100);
+    assert.equal(tela.desvioPelasAmostras([], t), 0);
+    assert.equal(tela.amostraDoRelogio('não é data', t, t), null);
+  });
+
+  caso('KDS-R2-08: leitura válida mais velha + a mais nova falhando = a válida entra (a senha não se perde)', () => {
+    const c = tela.novoControleDeLeituras();
+    const l1 = tela.pedirLeitura(c);
+    const l2 = tela.pedirLeitura(c); // 850 ms depois
+    assert.equal(tela.leituraVoltou(c, l1, 'B-17'), null, 'a mais nova ainda vem: guarda');
+    assert.equal(tela.leituraFalhou(c, l2), 'B-17', 'a mais nova falhou: entra a que estava guardada');
+    assert.equal(c.aplicada, l1);
+    // Na ordem inversa: a mais nova falha primeiro, a mais velha chega depois — entra.
+    const d = tela.novoControleDeLeituras();
+    const m1 = tela.pedirLeitura(d);
+    const m2 = tela.pedirLeitura(d);
+    assert.equal(tela.leituraFalhou(d, m2), null);
+    assert.equal(tela.leituraVoltou(d, m1, 'D-5'), 'D-5');
+  });
+
+  caso('KDS-R2-08: a resposta ultrapassada por uma VÁLIDA mais nova continua descartada (V64)', () => {
+    const c = tela.novoControleDeLeituras();
+    const l1 = tela.pedirLeitura(c);
+    const l2 = tela.pedirLeitura(c);
+    assert.equal(tela.leituraVoltou(c, l2, 'novo'), 'novo');
+    assert.equal(tela.leituraVoltou(c, l1, 'velho'), null, 'chegou depois da mais nova: fora');
+    assert.equal(tela.leituraFalhou(c, l1), null, 'a falha de uma leitura velha não mexe em nada');
+    const l3 = tela.pedirLeitura(c);
+    assert.equal(tela.leituraFalhou(c, l3), null, 'sem nada guardado: a tela fica como está');
+  });
+
+  caso('KDS-R1-14: falha de rede na 1ª leitura reconecta (a credencial fica); só "revogada" esquece (V70)', () => {
+    assert.equal(tela.depoisDaFalhaDaLeitura(0, undefined, false), 'reconectar', 'sem rede e sem lista: tenta de novo, sem pedir código');
+    assert.equal(tela.depoisDaFalhaDaLeitura(503, undefined, false), 'reconectar');
+    assert.equal(tela.depoisDaFalhaDaLeitura(0, undefined, true), 'manter', 'com lista: ela fica, com o aviso');
+    assert.equal(tela.depoisDaFalhaDaLeitura(401, 'TERMINAL_NAO_RECONHECIDO', false), 'reconectar', 'não reconhecida agora: guarda e tenta');
+    assert.equal(tela.depoisDaFalhaDaLeitura(401, undefined, false), 'reconectar', 'servidor antigo, sem motivo: não apaga o pareamento');
+    assert.equal(tela.depoisDaFalhaDaLeitura(401, 'TERMINAL_REVOGADO', true), 'esquecer');
+    assert.equal(tela.depoisDaFalhaDaLeitura(403, undefined, true), 'desligado');
+  });
+
+  caso('KDS-R1-34: a hora do cabeçalho no fuso da LOJA, seja qual for o relógio do aparelho', () => {
+    const instante = Date.parse('2026-11-29T02:30:00Z');
+    assert.equal(tela.horaNaLoja(instante, 'America/Sao_Paulo'), '23:30');
+    assert.equal(tela.horaNaLoja(instante, 'America/Manaus'), '22:30');
+    assert.equal(tela.horaNaLoja(instante, undefined), '23:30', 'servidor antigo, sem fuso: o da operação');
+    assert.equal(tela.horaNaLoja(instante, 'Fuso/Inexistente'), '23:30');
+    assert.equal(tela.horaNaLoja(Date.parse('2026-11-29T03:05:00Z'), 'America/Sao_Paulo'), '00:05', 'meia-noite em 00, não 24');
+  });
+
+  caso('KDS-R1-32: a gaveta manda só o que mudou — a outra aba não tem o campo dela desfeito', () => {
+    const lido = { tamanhos: { pronto: 100, preparando: 100, titulos: 100 }, prontoMin: 5, som: true };
+    assert.deepEqual(tela.soOQueMudou(lido, { ...lido, som: false }), { som: false }, 'mudou só o aviso: o tempo não vai');
+    assert.deepEqual(tela.soOQueMudou(lido, { ...lido, prontoMin: 15 }), { prontoMin: 15 });
+    assert.deepEqual(tela.soOQueMudou(lido, { ...lido, tamanhos: { ...lido.tamanhos, pronto: 130 } }), { tamanhos: { pronto: 130, preparando: 100, titulos: 100 } });
+    assert.deepEqual(tela.soOQueMudou(lido, lido), {});
   });
 
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);

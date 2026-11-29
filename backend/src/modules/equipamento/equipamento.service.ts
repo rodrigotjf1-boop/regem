@@ -6,7 +6,8 @@ import { equipamento } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateEquipamentoDto } from './dto/create-equipamento.dto';
 import { edgeAtivo } from '../../common/edge-ativo';
-import { conferirProximoKds, proximoEfetivo, type TelaDaCorrente } from '../../common/fluxo-kds';
+import { conferirProximoKds, proximoEfetivo } from '../../common/fluxo-kds';
+import { correnteDosKds } from '../../common/vai-da-loja';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { ForbiddenException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
@@ -484,6 +485,21 @@ export class EquipamentoService {
     const guardado = Buffer.from(row.segredoHash, 'hex');
     if (recebido.length !== guardado.length || !timingSafeEqual(recebido, guardado)) return null;
     return row;
+  }
+
+  /**
+   * Por que a TV de senhas foi recusada (V70, auditoria do KDS, rodada 2, KDS-R1-14): `TERMINAL_REVOGADO` só quando ESTA
+   * tela existe e foi revogada/desligada — aí a TV esquece o pareamento e pede o código. O resto (id que não existe aqui,
+   * segredo que não confere — o servidor da loja recém-instalado que ainda não recebeu a TV) é `TERMINAL_NAO_RECONHECIDO`:
+   * a TV guarda a credencial e tenta de novo. Antes toda recusa fazia a TV apagar a credencial.
+   */
+  async motivoDaRecusaDaTela(telaId: string): Promise<'TERMINAL_REVOGADO' | 'TERMINAL_NAO_RECONHECIDO'> {
+    if (!telaId || !/^[0-9a-f-]{36}$/i.test(telaId)) return 'TERMINAL_NAO_RECONHECIDO';
+    const [row] = await this.db
+      .select({ ativo: equipamento.ativo, revogadoEm: equipamento.revogadoEm })
+      .from(equipamento)
+      .where(and(eq(equipamento.id, telaId), eq(equipamento.tipo, 'tela_senhas')));
+    return row && (!row.ativo || row.revogadoEm) ? 'TERMINAL_REVOGADO' : 'TERMINAL_NAO_RECONHECIDO';
   }
 
   /**
@@ -966,21 +982,31 @@ export class EquipamentoService {
       // painel de produção do PDV os mostram. Antes ficavam presos ao KDS desligado, fora de todas as filas, até alguém
       // religá-lo (auditoria do KDS, rodada 2, KDS-R1-05; decisão do dono, a recomendada: nada de recusar o desligar).
       if (row.tipo !== 'kds') return { row, cartoesMovidos: 0, para: null as string | null };
-      const telas: any = await tx.execute(sql`
-        select id, proximo_kds_id, ativo, revogado_em, escopo from equipamento where tenant_id = ${tenantId}::uuid and tipo = 'kds'`);
-      const corrente = new Map<string, TelaDaCorrente>(
-        ((telas.rows ?? telas) as any[]).map((t) => [
-          String(t.id),
-          { proximoKdsId: t.proximo_kds_id ?? null, ativo: t.ativo === true, revogado: !!t.revogado_em, escopo: t.escopo ?? null },
-        ]),
-      );
-      const para = proximoEfetivo(corrente, id);
-      const movidos: any = await tx.execute(sql`
-        update producao_pedido set destino_equipamento_id = ${para}::uuid, updated_at = now()
+      // POR LOJA do cartão (ERR-832, achado de passagem do KDS-B na auditoria do KDS, rodada 2): o KDS da REDE serve
+      // várias filiais e cada uma pode mandá-lo para um destino só dela (`vai:<loja>`, ERR-810). Antes todos os cartões
+      // iam ao "vai para" geral do cadastro — o cartão da filial B parava num KDS que B nem usa. Agora cada loja segue a
+      // corrente DELA (`correnteDosKds` + `proximoEfetivo` com a loja, os mesmos do avanço no "Pronto").
+      const lojas: any = await tx.execute(sql`
+        select distinct coalesce(unidade_id, ${row.unidadeId ?? null}::uuid)::text as loja from producao_pedido
          where tenant_id = ${tenantId}::uuid and destino_equipamento_id = ${id}::uuid
-           and destino_tipo = 'kds' and status in ('recebido', 'preparo')
-        returning id`);
-      return { row, cartoesMovidos: ((movidos.rows ?? movidos) as any[]).length, para };
+           and destino_tipo = 'kds' and status in ('recebido', 'preparo')`);
+      let cartoesMovidos = 0;
+      const destinos: Record<string, string> = {};
+      for (const { loja } of (lojas.rows ?? lojas) as { loja: string | null }[]) {
+        const corrente = await correnteDosKds(tx, tenantId, loja ?? null);
+        const para = proximoEfetivo(corrente, id, loja ?? null);
+        const movidos: any = await tx.execute(sql`
+          update producao_pedido set destino_equipamento_id = ${para}::uuid, updated_at = now()
+           where tenant_id = ${tenantId}::uuid and destino_equipamento_id = ${id}::uuid
+             and destino_tipo = 'kds' and status in ('recebido', 'preparo')
+             and coalesce(unidade_id, ${row.unidadeId ?? null}::uuid) is not distinct from ${loja ?? null}::uuid
+          returning id`);
+        const n = ((movidos.rows ?? movidos) as any[]).length;
+        cartoesMovidos += n;
+        if (n) destinos[loja ?? 'sem loja'] = para ?? 'entrada da cozinha';
+      }
+      const varios = Object.values(destinos);
+      return { row, cartoesMovidos, para: varios.length === 1 ? varios[0] : varios.length ? JSON.stringify(destinos) : null };
     });
     await this.auditoria.registrar({
       tenantId,

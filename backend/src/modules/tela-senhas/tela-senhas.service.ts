@@ -32,6 +32,11 @@ import {
 
 /** A janela da TV: a mesma da fila do KDS (os abertos das últimas 12 h). */
 const JANELA_HORAS = 12;
+/** O fuso da operação quando a loja não tem um cadastrado (o mesmo do `hojeISO`). */
+const FUSO_PADRAO = 'America/Sao_Paulo';
+
+/** De onde vem o valor que a TV usa: o ajuste desta loja, o da rede (linha da empresa) ou o padrão do Regem. */
+export type OrigemDoAjuste = 'loja' | 'rede' | 'padrao';
 
 export interface TelaDoQuadro {
   id: string;
@@ -50,21 +55,35 @@ export class TelaSenhasService {
     @Optional() private readonly events?: EventEmitter2,
   ) {}
 
-  /** O quadro da TV: a loja (logo e nome), os ajustes e as duas colunas. `agora` é a hora do servidor (a TV acerta o relógio por ela). */
+  /**
+   * O quadro da TV: a loja (logo e nome), os ajustes e as duas colunas. `agora` é a hora do servidor (a TV acerta o
+   * relógio por ela) e `fuso` o da loja (`unidade.timezone`): a hora do cabeçalho sai no fuso da LOJA, não no do
+   * aparelho (auditoria do KDS, rodada 2, KDS-R1-34 — a TV em UTC mostrava 02:30 às 23:30 da loja).
+   */
   async quadro(tela: TelaDoQuadro) {
     const agora = new Date();
-    const [ajustes, loja, cartoes] = await Promise.all([
+    const [ajustes, loja, cartoes, fuso] = await Promise.all([
       this.ajustesDaLoja(tela.tenantId, tela.unidadeId),
       this.lojaDaTela(tela.tenantId, tela.unidadeId),
       this.cartoes(tela.tenantId, tela.unidadeId),
+      this.fusoDaLoja(tela.tenantId, tela.unidadeId),
     ]);
     return {
       agora: agora.toISOString(),
+      fuso,
       tela: { id: tela.id, nome: tela.nome },
       loja,
       ajustes: { tamanhos: tamanhosDaTela(tela.telaTamanhos), prontoMin: ajustes.prontoMin, som: ajustes.som },
       ...montarQuadro(cartoes, agora, ajustes.prontoMin),
     };
+  }
+
+  /** O fuso cadastrado da loja da TV (`unidade.timezone`); sem loja ou sem fuso, o da operação (São Paulo). */
+  async fusoDaLoja(tenantId: string, unidadeId: string | null): Promise<string> {
+    if (!unidadeId) return FUSO_PADRAO;
+    const r: any = await this.db.execute(sql`select timezone from unidade where id = ${unidadeId}::uuid and tenant_id = ${tenantId}`);
+    const fuso = String((r.rows ?? r)[0]?.timezone ?? '').trim();
+    return fuso || FUSO_PADRAO;
   }
 
   /**
@@ -91,8 +110,20 @@ export class TelaSenhasService {
   }
 
   /** Tempo em Pronto e aviso: campo a campo, loja → empresa → padrão. Lido por `to_jsonb`: não quebra num banco sem a 337. */
-  async ajustesDaLoja(tenantId: string, unidadeId: string | null): Promise<{ prontoMin: number; som: boolean }> {
-    const r: any = await this.db.execute(sql`
+  async ajustesDaLoja(tenantId: string, unidadeId: string | null, db: any = this.db): Promise<{ prontoMin: number; som: boolean }> {
+    const { prontoMin, som } = await this.ajustesComOrigem(tenantId, unidadeId, db);
+    return { prontoMin, som };
+  }
+
+  /**
+   * Os ajustes que valem e DE ONDE cada um vem (decisão do dono na auditoria do KDS, rodada 2 — "Tempo e som da TV", a
+   * recomendada: separar o ajuste do aparelho, o valor da rede e o efetivo da loja). A loja com valor próprio vence a
+   * rede; sem nenhum, o padrão. `daRede` é o valor da linha da empresa (o que as lojas sem ajuste próprio herdam) e
+   * `lojaTemLinha` diz se a loja já tem a linha dela (só ela pode receber o ajuste da loja — nunca se cria a linha da
+   * loja por causa da TV: ela leva as cores do KDS inteiras, V59/ERR-450).
+   */
+  async ajustesComOrigem(tenantId: string, unidadeId: string | null, db: any = this.db) {
+    const r: any = await db.execute(sql`
       select k.unidade_id is null as "daEmpresa", to_jsonb(k) ->> 'tela_pronto_min' as "prontoMin", to_jsonb(k) ->> 'tela_som' as som
         from kds_cor_config k
        where k.tenant_id = ${tenantId} and (k.unidade_id is null ${unidadeId ? sql`or k.unidade_id = ${unidadeId}::uuid` : sql``})`);
@@ -103,10 +134,14 @@ export class TelaSenhasService {
       const n = l?.prontoMin == null ? NaN : Number(l.prontoMin);
       return tempoProntoValido(n) ? n : undefined;
     };
-    const som = (l?: { som: string | null }) => (l?.som === 'true' ? true : l?.som === 'false' ? false : undefined);
+    const somDe = (l?: { som: string | null }) => (l?.som === 'true' ? true : l?.som === 'false' ? false : undefined);
+    const origem = (daL: unknown, daE: unknown): OrigemDoAjuste => (daL !== undefined ? 'loja' : daE !== undefined ? 'rede' : 'padrao');
     return {
       prontoMin: tempo(daLoja) ?? tempo(daEmpresa) ?? TEMPO_PRONTO_PADRAO,
-      som: som(daLoja) ?? som(daEmpresa) ?? SOM_PADRAO,
+      som: somDe(daLoja) ?? somDe(daEmpresa) ?? SOM_PADRAO,
+      origem: { prontoMin: origem(tempo(daLoja), tempo(daEmpresa)), som: origem(somDe(daLoja), somDe(daEmpresa)) },
+      daRede: { prontoMin: tempo(daEmpresa) ?? TEMPO_PRONTO_PADRAO, som: somDe(daEmpresa) ?? SOM_PADRAO },
+      lojaTemLinha: !!daLoja,
     };
   }
 
@@ -144,11 +179,14 @@ export class TelaSenhasService {
     return t;
   }
 
-  /** Os ajustes de uma TV para a gaveta do painel: os dela (tamanhos) e os de todas as telas (tempo e aviso), com a loja da prévia. */
+  /**
+   * Os ajustes de uma TV para a gaveta do painel: os dela (tamanhos), o tempo e o aviso QUE VALEM para ela e de onde
+   * vêm (`origem`: desta loja, da rede ou o padrão) com o valor da rede ao lado, e a loja da prévia.
+   */
   async ajustesDaTela(tenantId: string, id: string) {
     const t = await this.telaDaEmpresa(tenantId, id);
-    const [loja, deTodas] = await Promise.all([this.lojaDaTela(tenantId, t.unidadeId ?? null), this.ajustesDaLoja(tenantId, t.unidadeId ?? null)]);
-    return { tamanhos: tamanhosDaTela(t.telaTamanhos), prontoMin: deTodas.prontoMin, som: deTodas.som, loja };
+    const [loja, a] = await Promise.all([this.lojaDaTela(tenantId, t.unidadeId ?? null), this.ajustesComOrigem(tenantId, t.unidadeId ?? null)]);
+    return { tamanhos: tamanhosDaTela(t.telaTamanhos), prontoMin: a.prontoMin, som: a.som, origem: a.origem, daRede: a.daRede, loja };
   }
 
   /**
@@ -159,7 +197,9 @@ export class TelaSenhasService {
   async salvarAjustes(tenantId: string, id: string, dto: any, ator?: Ator) {
     const t = await this.telaDaEmpresa(tenantId, id);
     if (!t.ativo) throw new BadRequestException('Tela de senhas revogada não é editada.');
-    if (await edgeAtivo(this.db, tenantId))
+    // O servidor DA LOJA DA TV (auditoria do KDS, rodada 2, KDS-R1-33): antes bastava QUALQUER loja da empresa ter o
+    // servidor ligado — a filial A com servidor travava os ajustes da TV da filial B, que não tem servidor nenhum.
+    if (await edgeAtivo(this.db, tenantId, t.unidadeId ?? null))
       throw new ForbiddenException('A tela de senhas desta loja é configurada pelo servidor local (edge) desta loja. Edite direto no servidor local.');
     const corpo = dto && typeof dto === 'object' ? dto : {};
     if (corpo.tamanhos !== undefined) {
@@ -170,7 +210,9 @@ export class TelaSenhasService {
       throw new BadRequestException('Tempo em Pronto inválido: escolha 2, 5, 10, 15, 20 ou 30 minutos, ou "até o balcão entregar".');
     if (corpo.som !== undefined && typeof corpo.som !== 'boolean') throw new BadRequestException('O aviso sonoro deve ser ligado ou desligado.');
 
-    const antes = { tamanhos: tamanhosDaTela(t.telaTamanhos), ...(await this.ajustesDaLoja(tenantId, t.unidadeId ?? null)) };
+    const loja = t.unidadeId ?? null;
+    const lido = await this.ajustesComOrigem(tenantId, loja);
+    const antes = { tamanhos: tamanhosDaTela(t.telaTamanhos), prontoMin: lido.prontoMin, som: lido.som };
     const depois = {
       tamanhos: corpo.tamanhos !== undefined ? (corpo.tamanhos as Tamanhos) : antes.tamanhos,
       prontoMin: corpo.prontoMin !== undefined ? (corpo.prontoMin as number) : antes.prontoMin,
@@ -187,19 +229,32 @@ export class TelaSenhasService {
     await this.db.transaction(async (tx: any) => {
       if (mudouTamanho)
         await tx.update(equipamento).set({ telaTamanhos: depois.tamanhos, updatedAt: new Date() }).where(eq(equipamento.id, t.id));
-      if (mudou.includes('prontoMin') || mudou.includes('som')) {
+      // SÓ o campo que mudou, e na linha de onde o valor que a TV usa vem (auditoria do KDS, rodada 2, KDS-R1-32 e a
+      // decisão "Tempo e som da TV"): antes o salvar gravava o tempo E o aviso juntos, com o que tinha lido — a gaveta
+      // aberta noutra aba que mudava só o aviso desfazia o tempo que a primeira acabara de salvar; e gravava sempre na
+      // linha da EMPRESA, mesmo quando a loja tinha o valor dela (o gestor salvava e a TV continuava igual).
+      //  · valor desta loja (ela já tem a linha e o campo) → a linha da loja recebe;
+      //  · senão → a linha da empresa (a rede), que é o que a loja herda. Nunca se cria a linha da loja aqui (V59).
+      for (const campo of ['prontoMin', 'som'] as const) {
+        if (!mudou.includes(campo)) continue;
+        const coluna = campo === 'prontoMin' ? sql`tela_pronto_min` : sql`tela_som`;
+        const valor = depois[campo];
+        if (lido.origem[campo] === 'loja' && loja) {
+          await tx.execute(sql`update kds_cor_config set ${coluna} = ${valor}, updated_at = now()
+                                where tenant_id = ${tenantId} and unidade_id = ${loja}::uuid`);
+          continue;
+        }
         // A linha da empresa existe (sem ajuste dela, nasce com o padrão nas cores e etapas — o mesmo que a leitura do KDS
         // já usa quando não há linha), e depois recebe o valor. A tabela tem DOIS únicos: o id da chave (mig 339 — a
         // linha que a nuvem e o servidor da loja criam é a MESMA) e empresa+loja (mig 034). `on conflict` de um só deixava
         // o segundo salvamento ao mesmo tempo esbarrar no outro (23505, ERR-391): "não faz nada" vale para qualquer um, e
-        // o `update` grava por cima da linha que o outro criou.
+        // o `update` grava por cima da linha que o outro criou — só a coluna deste campo.
         await tx.execute(sql`
-          insert into kds_cor_config (id, tenant_id, unidade_id, tela_pronto_min, tela_som)
-          values (${idConfigDaLoja('kds_cor_config', tenantId, null)}, ${tenantId}, null, ${depois.prontoMin}, ${depois.som})
+          insert into kds_cor_config (id, tenant_id, unidade_id)
+          values (${idConfigDaLoja('kds_cor_config', tenantId, null)}, ${tenantId}, null)
           on conflict do nothing`);
-        await tx.execute(sql`
-          update kds_cor_config set tela_pronto_min = ${depois.prontoMin}, tela_som = ${depois.som}, updated_at = now()
-           where tenant_id = ${tenantId} and unidade_id is null`);
+        await tx.execute(sql`update kds_cor_config set ${coluna} = ${valor}, updated_at = now()
+                              where tenant_id = ${tenantId} and unidade_id is null`);
       }
     });
     await this.auditoria.registrar({

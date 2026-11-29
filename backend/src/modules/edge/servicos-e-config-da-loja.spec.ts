@@ -157,15 +157,57 @@ describe('as peças amarradas (EDGE-R1-05, 08, 09, 10)', () => {
     const { criarLogComLimite } = carregarMjs('log-com-limite.mjs');
     const linhas: string[] = [];
     let agora = 1_000_000;
-    const registrar = criarLogComLimite({ janelaMs: 30_000, escrever: (l: string) => linhas.push(l), agora: () => agora });
+    let mono = 0;
+    const registrar = criarLogComLimite({
+      janelaMs: 30_000,
+      escrever: (l: string) => linhas.push(l),
+      agora: () => agora,
+      monotonico: () => mono,
+      agendar: () => undefined, // o fechamento pelo temporizador é o caso da rodada 2, abaixo
+    });
     expect(registrar('proxy ECONNREFUSED', 'antes da resposta de GET /pdv')).toBe(true);
     for (let i = 0; i < 5; i++) registrar('proxy ECONNREFUSED', 'de novo');
     expect(registrar('proxy ECONNRESET', 'outra causa')).toBe(true); // outro tipo não espera a janela
     agora += 30_000;
+    mono += 30_000;
     expect(registrar('proxy ECONNREFUSED', 'depois da janela')).toBe(true);
-    expect(linhas).toHaveLength(3);
+    expect(linhas).toHaveLength(4);
     expect(linhas[0]).toContain('proxy ECONNREFUSED: antes da resposta de GET /pdv');
-    expect(linhas[2]).toContain('(+5 igual(is) nos últimos 30 s)');
+    expect(linhas[2]).toContain('proxy ECONNREFUSED: +5 igual(is) entre'); // o resumo da janela que fechou
+    expect(linhas[3]).toContain('proxy ECONNREFUSED: depois da janela');
+  });
+
+  // EDGE-R2-20 (rodada 2): o resumo saía grudado na PRÓXIMA falha (uma hora depois, "+39 nos últimos 30 s" de outro
+  // incidente), sumia se o tipo não voltava, e o relógio do Windows corrigido para trás calava o tipo.
+  it('EDGE-R2-20: o resumo sai quando a janela fecha, com início e fim reais; relógio para trás não cala', async () => {
+    const { criarLogComLimite } = carregarMjs('log-com-limite.mjs');
+    const linhas: string[] = [];
+    let agora = Date.parse('2026-11-29T10:00:00.000Z');
+    let mono = 5_000;
+    const fechamentos: Array<() => void> = [];
+    const registrar = criarLogComLimite({
+      janelaMs: 30_000,
+      escrever: (l: string) => linhas.push(l),
+      agora: () => agora,
+      monotonico: () => mono,
+      agendar: (fn: () => void) => { fechamentos.push(fn); },
+    });
+    // O pico: 40 falhas iguais em 139 ms; o app volta e o tipo NÃO reaparece.
+    registrar('proxy ECONNREFUSED', 'pico');
+    for (let i = 0; i < 39; i++) { agora += 3; mono += 3; registrar('proxy ECONNREFUSED', 'de novo'); }
+    expect(linhas).toHaveLength(1);
+    fechamentos.forEach((f) => f()); // a janela fecha (30 s depois): o resumo sai sozinho, com o período do pico
+    expect(linhas).toHaveLength(2);
+    expect(linhas[1]).toContain('+39 igual(is) entre 2026-11-29T10:00:00.000Z e 2026-11-29T10:00:00.117Z');
+    // Uma hora depois, outro incidente: a linha dele não carrega o volume do pico.
+    agora += 3_600_000;
+    mono += 3_600_000;
+    registrar('proxy ECONNREFUSED', 'outro incidente');
+    expect(linhas[2]).toMatch(/proxy ECONNREFUSED: outro incidente$/);
+    // O relógio do Windows volta 1 hora: a janela segue pelo monotônico — 31 s depois sai de novo.
+    agora -= 3_600_000;
+    mono += 31_000;
+    expect(registrar('proxy ECONNREFUSED', 'depois do ajuste do relógio')).toBe(true);
   });
 
   it('EDGE-R1-09: a batida mede o disco da unidade da instalação e diz qual', async () => {
@@ -176,7 +218,10 @@ describe('as peças amarradas (EDGE-R1-05, 08, 09, 10)', () => {
     expect(unidadeDaInstalacao(undefined)).toBe('C');
     const d = readFileSync(join(EDGE, 'sync-daemon.mjs'), 'utf8');
     expect(d).toContain('const DISCO_DA_INSTALACAO = unidadeDaInstalacao(process.cwd());');
-    expect(d).toContain('(Get-PSDrive ${DISCO_DA_INSTALACAO} -EA SilentlyContinue).Free/1MB');
+    expect(d).toContain('$pd=Get-PSDrive ${DISCO_DA_INSTALACAO} -EA SilentlyContinue;');
+    // EDGE-R2-14: unidade que não respondeu = SEM medição (null), nunca 0 MB (`[int]($null/1MB)` dava 0).
+    expect(d).toContain('$d=if($pd){[int]($pd.Free/1MB)}else{$null}');
+    expect(d).not.toContain('[int]((Get-PSDrive');
     expect(d).not.toContain('Get-PSDrive C -EA');
     expect(d).toContain('discoUnidade: DISCO_DA_INSTALACAO');
   });
