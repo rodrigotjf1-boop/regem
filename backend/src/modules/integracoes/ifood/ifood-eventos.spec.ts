@@ -8,8 +8,10 @@ import { anotarEventoNaoTratado, deveAnotar, formaDoEvento } from './ifood-event
 // campos, tipos de mudança), nunca os valores (endereço, texto do cliente); uma linha por empresa e código, que soma.
 describe('iFood — eventos que o Regem ainda não trata (regras)', () => {
   it('anota o não tratado e o desconhecido; não anota o tratado nem o só informativo', () => {
-    for (const c of ['DAR', 'OPA', 'DRDO', 'XYZ']) expect(deveAnotar({ code: c })).toBe(true);
-    expect(deveAnotar({ fullCode: 'ORDER_PATCHED' })).toBe(true);
+    for (const c of ['DRDO', 'XYZ']) expect(deveAnotar({ code: c })).toBe(true);
+    // 29/11/2026 (INT-R1-08, 21): OPA e DAR viram caso na central — saíram da telemetria.
+    for (const c of ['DAR', 'OPA']) expect(deveAnotar({ code: c })).toBe(false);
+    expect(deveAnotar({ fullCode: 'ORDER_PATCHED' })).toBe(false);
     for (const c of ['PLC', 'CFM', 'DSP', 'CON', 'CAN', 'HSD', 'HSS', 'ADR', 'CLT', 'PRS', 'KEEPALIVE']) expect(deveAnotar({ code: c })).toBe(false);
     expect(deveAnotar({ code: 'x', fullCode: 'CONCLUDED' })).toBe(false);
     expect(deveAnotar({})).toBe(false);

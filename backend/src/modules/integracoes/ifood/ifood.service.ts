@@ -8,6 +8,7 @@ import { registrarDisputa, registrarEncerramento } from './ifood-disputa';
 import { marcarCancelPendente as marcarCancelPendenteNoBanco, tirarCancelPendente } from '../cancel-pendente';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { anotarEventoNaoTratado } from './ifood-eventos';
+import { registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da API do iFood (merchant-api.ifood.com.br). Guardamos por integração
@@ -19,6 +20,8 @@ const CANAL = 'ifood';
 const BASE = 'https://merchant-api.ifood.com.br';
 /** A saúde do canal anotada se reafirma no banco a cada tanto, mesmo sem mudar (ver `anotarSaude`). */
 export const SAUDE_REAFIRMA_MS = 10 * 60_000;
+/** Teto de páginas de 50 avaliações por leitura (1.000 avaliações em 7 dias — muito acima de uma loja). */
+export const MAX_PAGINAS_AVALIACOES = 20;
 
 export interface IntegIfood {
   id: string;
@@ -53,6 +56,30 @@ export class IfoodService {
   }
 
   /** O evento que o Regem ainda não trata vai à telemetria da distribuição — a forma, sem valores (ERR-421). Nunca rejeita. */
+  /**
+   * O pedido ALTERADO pelo iFood (OPA, INT-R1-08): o caso "Mudança no pedido" com o que saiu, lido do detalhe de agora.
+   * `gravado = false` (sem o detalhe, ou o pedido ainda fora do Regem): o poller não confirma e o evento volta.
+   */
+  async registrarPedidoAlterado(ig: IntegIfood, ev: any): Promise<{ gravado: boolean; aberto: boolean }> {
+    const orderId = String(ev?.orderId ?? '');
+    if (!orderId) return { gravado: true, aberto: false };
+    const agora = await this.pedido(ig, orderId);
+    if (!agora) {
+      this.logger.warn(`pedido ${orderId.slice(0, 8)} alterado pelo iFood: detalhe indisponível — sem ACK, volta no próximo polling`);
+      return { gravado: false, aberto: false };
+    }
+    const r = await registrarAlteracaoIfood(this.db, (e, p) => this.events?.emit(e, p), ig, orderId, agora, ev);
+    return { gravado: r.achou, aberto: r.aberto };
+  }
+
+  /** O pedido de mudança de endereço (DAR, INT-R1-21): caso urgente na central. `gravado = false`: o pedido ainda não chegou. */
+  async registrarPedidoDeEndereco(ig: IntegIfood, ev: any): Promise<{ gravado: boolean; aberto: boolean }> {
+    const orderId = String(ev?.orderId ?? '');
+    if (!orderId) return { gravado: true, aberto: false };
+    const r = await registrarPedidoDeEnderecoIfood(this.db, (e, p) => this.events?.emit(e, p), ig, orderId, ev);
+    return { gravado: r.achou, aberto: r.aberto };
+  }
+
   anotarEventoNaoTratado(ig: IntegIfood, ev: any) {
     return anotarEventoNaoTratado(this.db, ig, ev, (m) => this.logger.warn(m));
   }
@@ -92,10 +119,17 @@ export class IfoodService {
    * As avaliações da loja de `desde` até agora, a mais nova primeiro, até `paginas` páginas de 50 (o máximo do iFood).
    * `ok: false` com o status quando o iFood recusa (401/403: o módulo de avaliações não está liberado no app).
    */
-  async avaliacoes(ig: IntegIfood, o: { desde: Date; paginas?: number }): Promise<{ ok: boolean; status: number; itens: any[] }> {
+  // A janela inteira, não só as 3 primeiras páginas (INT-R1-25): com 151 avaliações em 7 dias a 151ª nunca era lida, e a
+  // falha na página 2 voltava como sucesso com 50. Agora lê até o fim da janela (teto de MAX_PAGINAS_AVALIACOES, 1.000
+  // avaliações — muito acima de uma loja em 7 dias) e a falha depois da 1ª página volta como `incompleto` com a página que
+  // faltou: o que já foi lido é tratado (abrir caso é idempotente) e a volta seguinte relê a janela.
+  async avaliacoes(
+    ig: IntegIfood,
+    o: { desde: Date; paginas?: number },
+  ): Promise<{ ok: boolean; status: number; itens: any[]; incompleto?: { pagina: number; status: number } }> {
     const itens: any[] = [];
     const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-    for (let page = 1; page <= (o.paginas ?? 3); page++) {
+    for (let page = 1; page <= (o.paginas ?? MAX_PAGINAS_AVALIACOES); page++) {
       const q = new URLSearchParams({
         page: String(page),
         pageSize: '50',
@@ -108,10 +142,15 @@ export class IfoodService {
       const res = await this.req(ig, `/review/v2.0/merchants/${encodeURIComponent(ig.merchantId)}/reviews?${q}`, { method: 'GET' });
       if (!res.ok) {
         if (page === 1) return { ok: false, status: res.status, itens: [] };
-        break;
+        return { ok: true, status: res.status, itens, incompleto: { pagina: page, status: res.status } };
       }
       const j: any = await res.json().catch(() => null);
-      const lote: any[] = Array.isArray(j) ? j : (j?.reviews ?? j?.items ?? j?.data ?? []);
+      const lote: any[] | null = Array.isArray(j) ? j : (j?.reviews ?? j?.items ?? j?.data ?? null);
+      // Corpo ilegível na página seguinte: o mesmo que a falha (não é "acabou a janela").
+      if (!Array.isArray(lote)) {
+        if (page === 1) return { ok: false, status: 502, itens: [] };
+        return { ok: true, status: 502, itens, incompleto: { pagina: page, status: 502 } };
+      }
       itens.push(...lote);
       if (lote.length < 50) break;
     }
@@ -365,9 +404,24 @@ export class IfoodService {
       this.logger.warn(`polling ${res.status}: ${(await res.text().catch(() => '')).slice(0, 150)}`);
       return [];
     }
+    // 200 com corpo ilegível ou sem a LISTA de eventos (INT-R1-28): não é "fila vazia e saudável" — antes caía no mesmo
+    // `[]` do 204 e limpava a marca de falha. Agora marca a saúde com o motivo e devolve vazio como o erro HTTP acima:
+    // nada foi lido, nada é confirmado, a próxima volta tenta de novo. O log diz a forma, nunca o conteúdo.
+    const texto = await res.text().catch(() => null);
+    let j: unknown;
+    try {
+      j = texto == null || texto === '' ? undefined : JSON.parse(texto);
+    } catch {
+      j = undefined;
+    }
+    if (!Array.isArray(j)) {
+      await this.anotarSaude(ig.id, true, 'resposta_invalida');
+      const forma = texto == null || texto === '' ? 'sem corpo' : j === undefined ? 'JSON ilegível' : `um ${typeof j} em vez da lista`;
+      this.logger.warn(`polling 200 sem a lista de eventos (${forma}) — tenta de novo na próxima volta`);
+      return [];
+    }
     await this.anotarSaude(ig.id, false);
-    const j = await res.json().catch(() => []);
-    return Array.isArray(j) ? j : [];
+    return j;
   }
 
   // ===== A saúde do canal (aviso do Mister "iFood ou 99 desconectado", F1.2c) =====
@@ -398,16 +452,32 @@ export class IfoodService {
     }
   }
 
-  // Acknowledgment: descarta os eventos já lidos (lotes de até 2000).
-  async acknowledge(ig: IntegIfood, eventos: any[]): Promise<void> {
-    if (!eventos.length) return;
+  // Acknowledgment: descarta os eventos já lidos (lotes de até 2000). Devolve QUANTOS o iFood aceitou e quantos não
+  // (INT-R1-27): antes a falha de rede e o 503 eram engolidos e o lote contava como confirmado. O lote recusado não é
+  // perdido — o iFood manda os mesmos eventos de novo no próximo polling e o processamento é idempotente —, mas o log e
+  // quem chama sabem que ele não foi confirmado. Só os lotes que falharam ficam pendentes (os outros não se repetem).
+  async acknowledge(ig: IntegIfood, eventos: any[]): Promise<{ confirmados: number; pendentes: number; falhas: string[] }> {
+    const out = { confirmados: 0, pendentes: 0, falhas: [] as string[] };
+    if (!eventos.length) return out;
     const corpo = eventos.map((e) => ({ id: e.id }));
     for (let i = 0; i < corpo.length; i += 2000) {
-      await this.req(ig, '/events/v1.0/events/acknowledgment', {
-        method: 'POST',
-        body: JSON.stringify(corpo.slice(i, i + 2000)),
-      }).catch(() => {});
+      const lote = corpo.slice(i, i + 2000);
+      let motivo: string | null = null;
+      try {
+        const res = await this.req(ig, '/events/v1.0/events/acknowledgment', { method: 'POST', body: JSON.stringify(lote) });
+        // A doc do iFood responde 202 (Accepted); qualquer 2xx vale.
+        if (!res.ok) motivo = `HTTP ${res.status}`;
+      } catch (e: any) {
+        motivo = String(e?.message ?? e).slice(0, 120) || 'sem resposta';
+      }
+      if (motivo) {
+        out.pendentes += lote.length;
+        out.falhas.push(motivo);
+      } else out.confirmados += lote.length;
     }
+    if (out.pendentes)
+      this.logger.warn(`loja ${ig.tenantId}: ${out.pendentes} evento(s) sem confirmação de leitura (${out.falhas.join('; ')}) — o iFood manda de novo`);
+    return out;
   }
 
   async pedido(ig: IntegIfood, orderId: string): Promise<any | null> {
