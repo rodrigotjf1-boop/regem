@@ -1937,6 +1937,8 @@ export const api = {
   tefCriar: (body: Record<string, unknown>) =>
     req('/tef/pagamentos', { method: 'POST', body: JSON.stringify(body) }),
   tefGet: (id: string) => req(`/tef/pagamentos/${id}`),
+  // A cobrança criada com a chave do PDV, sem criar nada (FIN-R3-01): `{ cobranca: null }` = a criação não chegou.
+  tefPorChave: (chave: string) => req(`/tef/pagamentos/chave/${encodeURIComponent(chave)}`),
   tefListar: () => req('/tef/pagamentos'),
   // `soPendente`: o PDV que desistiu da espera cancela SÓ a cobrança que a maquininha não pegou (FIN-R2-25).
   tefCancelar: (id: string, body: { soPendente?: boolean } = {}) =>

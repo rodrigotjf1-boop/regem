@@ -148,7 +148,54 @@ export const vaiAMaquininha = (tipo?: string | null): boolean => tipo === 'credi
  * `aprovado` = conferida na API; `desconhecida` = a espera acabou sem dar para conferir o resultado (rede): ninguém sabe se o
  * cliente foi cobrado, então a venda não segue até conferir (FIN-R2-25).
  */
-export type CobrancaDaMaquininha = { id: string; parte: number; centavos: number; formaId: string; situacao: 'aprovado' | 'desconhecida' };
+export type CobrancaDaMaquininha = {
+  /** '' = a criação foi enviada e a resposta não chegou (FIN-R3-01): só a `chave` a acha no servidor. */
+  id: string;
+  /** A chave que o PDV gerou ANTES da primeira requisição (venda + parte + tentativa): a repetição devolve a mesma cobrança. */
+  chave?: string;
+  parte: number;
+  centavos: number;
+  formaId: string;
+  situacao: 'aprovado' | 'desconhecida';
+};
+
+/** A chave de uma tentativa de cobrança: a da venda, a parte e um sufixo novo a cada tentativa (FIN-R3-01). */
+export const chaveDaCobranca = (chaveDaVenda: string, parte: number, sufixo: string): string =>
+  `${chaveDaVenda}:p${parte}:${sufixo}`.replace(/[^A-Za-z0-9_:-]/g, '').slice(0, 120);
+
+/**
+ * Confere na API as cobranças que já existem para a venda em curso (FIN-R1-04, FIN-R2-09/25, FIN-R3-01). A aprovada vale; a
+ * negada ou cancelada sai; a que ainda está na maquininha, ou que não deu para ler, fica "sem resposta conferida". A que só
+ * tem a CHAVE (a resposta da criação se perdeu) é procurada por ela, sem criar nada: achou → segue como as outras, com o id;
+ * a API diz que não existe → a criação não chegou e nada foi à maquininha (sai); não deu para perguntar → sem resposta.
+ */
+export async function conferirCobrancasDaVenda(
+  cobrancas: CobrancaDaMaquininha[],
+  lerPorId: (id: string) => Promise<{ id?: string; status?: string } | null>,
+  lerPorChave: (chave: string) => Promise<{ cobranca: { id: string; status?: string } | null }>,
+): Promise<CobrancaDaMaquininha[]> {
+  const lista: CobrancaDaMaquininha[] = [];
+  for (const c of cobrancas) {
+    let at: { id?: string; status?: string } | null = null;
+    if (!c.id) {
+      if (!c.chave) continue; // sem id nem chave não há o que conferir (não acontece)
+      const r = await lerPorChave(c.chave).catch(() => undefined);
+      if (r === undefined) {
+        lista.push({ ...c, situacao: 'desconhecida' });
+        continue;
+      }
+      if (!r?.cobranca) continue; // a criação não chegou ao servidor
+      at = r.cobranca;
+    } else {
+      at = await lerPorId(c.id).catch(() => null);
+    }
+    const id = at?.id || c.id;
+    if (at?.status === 'aprovado') lista.push({ ...c, id, situacao: 'aprovado' });
+    else if (at && (at.status === 'negado' || at.status === 'cancelado')) continue;
+    else lista.push({ ...c, id, situacao: 'desconhecida' });
+  }
+  return lista;
+}
 
 /** Uma parte do pagamento da venda: a forma (cadastro), o valor em centavos e se vai à maquininha. */
 export type ParteDoPagamento = { formaId: string; centavos: number; eletronica: boolean };
