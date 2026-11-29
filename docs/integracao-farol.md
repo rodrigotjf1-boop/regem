@@ -291,7 +291,10 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   KDS desligado no meio do caminho é pulado (o pedido vai ao seguinte ligado), a tela de entrega (só senhas)
   nunca recebe pedido em andamento, e a passagem também vale para a loja sem estações que ligou um KDS ao
   outro (o seguinte só vê o pedido depois que o anterior termina). Sem estações e sem "vai para", nada
-  disso muda: um pedido por venda, que só avança.
+  disso muda: um pedido por venda, que só avança. **Desde 29/11/2026 (auditoria do KDS, rodada 2):** numa empresa com
+  várias lojas, o KDS **da rede** (sem loja) segue o "vai para" de **cada loja** — o pedido da filial B nunca passa a um KDS
+  só da filial A; e o pedido que já passou de estação não volta à anterior quando a loja e a nuvem voltam a conversar (a
+  passagem não se perde no sincronismo). O formato do retrato não muda.
 - **Cliente alterando o pedido** (desde 28/11/2026, mig 517): enquanto o cliente confere pelo WhatsApp uma mudança no
   pedido já feito (até 10 minutos; com o Pix do item novo, até ele ser pago ou vencer), o "Pronto" da cozinha espera — o
   pedido fica em `recebido`/`preparo` nesse tempo e só depois avança. O retrato não muda de formato: é um pedido que
