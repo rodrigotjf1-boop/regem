@@ -337,6 +337,29 @@ describe('proximaData (recorrência de títulos)', () => {
     expect(proximaData('2026-07-03', 'nenhuma')).toBeNull();
     expect(proximaData(null, 'mensal')).toBeNull();
   });
+
+  // FIN-R2-23 (auditoria de 29/11/2026): a data seguinte é a mesma em qualquer fuso do processo. Antes, o vencimento de
+  // 01/02/2027 virava 04/03/2027 no servidor da loja (São Paulo) e 01/03/2027 na nuvem (UTC).
+  it.each(['America/Sao_Paulo', 'UTC', 'Asia/Tokyo', 'Pacific/Honolulu'])('FIN-R2-23: a mesma data civil no fuso %s', (fuso) => {
+    const antes = process.env.TZ;
+    process.env.TZ = fuso;
+    try {
+      expect(proximaData('2027-02-01', 'mensal')).toBe('2027-03-01');
+      expect(proximaData('2027-01-15', 'mensal')).toBe('2027-02-15');
+      expect(proximaData('2026-12-10', 'mensal')).toBe('2027-01-10');
+      expect(proximaData('2026-11-30', 'semanal')).toBe('2026-12-07');
+      expect(proximaData('2026-12-25', 'semanal')).toBe('2027-01-01');
+      expect(proximaData('2027-02-20', 'quinzenal')).toBe('2027-03-07');
+      // Decisão recomendada (dono): o dia que o mês não tem vai para o último dia do mês, sem pular para o seguinte.
+      expect(proximaData('2027-01-31', 'mensal')).toBe('2027-02-28');
+      expect(proximaData('2028-01-31', 'mensal')).toBe('2028-02-29');
+      expect(proximaData('2027-03-31', 'mensal')).toBe('2027-04-30');
+      expect(proximaData('2027-08-31', 'mensal')).toBe('2027-09-30');
+    } finally {
+      if (antes === undefined) delete process.env.TZ;
+      else process.env.TZ = antes;
+    }
+  });
 });
 
 describe('resolverColaboradorTarefa (late-binding tarefa→escala)', () => {

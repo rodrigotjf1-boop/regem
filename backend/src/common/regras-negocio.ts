@@ -347,18 +347,34 @@ export function saldoLedger(movimentos: MovLedger[]): number {
 /**
  * Próximo vencimento de um título financeiro recorrente.
  * 'nenhuma' (ou base ausente) → null.
+ *
+ * Conta pela DATA CIVIL (ano, mês, dia), nunca pelo relógio do processo (FIN-R2-23 da auditoria de 29/11/2026): antes,
+ * `new Date('2027-02-01')` é meia-noite UTC = 31/01 21h em São Paulo, e o `setMonth` local gravava 04/03/2027 no servidor
+ * da loja e 01/03/2027 na nuvem. Mensal no dia que o mês não tem (29 a 31) vai para o ÚLTIMO dia do mês — decisão
+ * recomendada (31/01 → 28/02; 30/03 → 30/04). O dia original não fica guardado: a ocorrência seguinte parte da anterior.
  */
 export function proximaData(
   base: string | null,
   recorrencia: string,
 ): string | null {
   if (!base) return null;
-  const d = new Date(base);
-  if (recorrencia === 'semanal') d.setDate(d.getDate() + 7);
-  else if (recorrencia === 'quinzenal') d.setDate(d.getDate() + 15);
-  else if (recorrencia === 'mensal') d.setMonth(d.getMonth() + 1);
-  else return null;
-  return d.toISOString().slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(base));
+  if (!m) return null;
+  const ano = Number(m[1]);
+  const mes = Number(m[2]);
+  const dia = Number(m[3]);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  if (recorrencia === 'semanal' || recorrencia === 'quinzenal') {
+    const d = new Date(Date.UTC(ano, mes - 1, dia + (recorrencia === 'semanal' ? 7 : 15)));
+    return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+  }
+  if (recorrencia === 'mensal') {
+    const proxAno = mes === 12 ? ano + 1 : ano;
+    const proxMes = mes === 12 ? 1 : mes + 1;
+    const ultimoDia = new Date(Date.UTC(proxAno, proxMes, 0)).getUTCDate();
+    return `${proxAno}-${p2(proxMes)}-${p2(Math.min(dia, ultimoDia))}`;
+  }
+  return null;
 }
 
 /**
