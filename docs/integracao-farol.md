@@ -291,13 +291,22 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   KDS desligado no meio do caminho é pulado (o pedido vai ao seguinte ligado), a tela de entrega (só senhas)
   nunca recebe pedido em andamento, e a passagem também vale para a loja sem estações que ligou um KDS ao
   outro (o seguinte só vê o pedido depois que o anterior termina). Sem estações e sem "vai para", nada
-  disso muda: um pedido por venda, que só avança.
+  disso muda: um pedido por venda, que só avança. **Desde 29/11/2026 (auditoria do KDS, rodada 2):** numa empresa com
+  várias lojas, o KDS **da rede** (sem loja) segue o "vai para" de **cada loja** — o pedido da filial B nunca passa a um KDS
+  só da filial A; e o pedido que já passou de estação não volta à anterior quando a loja e a nuvem voltam a conversar (a
+  passagem não se perde no sincronismo). O formato do retrato não muda.
 - **Cliente alterando o pedido** (desde 28/11/2026, mig 517): enquanto o cliente confere pelo WhatsApp uma mudança no
   pedido já feito (até 10 minutos; com o Pix do item novo, até ele ser pago ou vencer), o "Pronto" da cozinha espera — o
   pedido fica em `recebido`/`preparo` nesse tempo e só depois avança. O retrato não muda de formato: é um pedido que
   demora mais na etapa, não um atraso da cozinha.
 - **Retirada finalizada pelo canal** (desde 11/11/2026; ex.: a loja finaliza na Anota Aí): o pedido da cozinha sai como
   `entregue` mesmo quando a cobrança ainda fica no balcão do Regem (retirada a pagar) — antes ficava `recebido` para sempre.
+- **Pedido que já saiu da loja, em qualquer ordem** (desde 29/11/2026, mig 521): o pedido da cozinha que nasce DEPOIS de
+  o pedido do canal ter saído (despachado, entregue ou concluído) já vem `entregue` — não passa por `recebido`; e o pedido
+  que chega ao Regem já concluído (ou é ligado à venda depois de sair) fecha os seus como `entregue`. O totem (`Totem`,
+  também quando o canal é GoGeM) continua fora: segue `pronto` até o cliente buscar.
+- **Primeiro item de cozinha numa venda que só tinha bebida** (desde 29/11/2026): o pedido que nasce pela alteração traz a
+  `origem` e a senha da venda (a retirada vem `balcao`, não mais `delivery`).
 - `origem`: `balcao`, `mesa`, `comanda`, `delivery` ou `totem`. `canal`: de onde veio o pedido de
   fora ("iFood", "Cardápio", "Totem"…), ou `null`. `consumo`: `local`, `viagem` ou `null`.
 - `numero`: o número do pedido na fila da loja, no dia.

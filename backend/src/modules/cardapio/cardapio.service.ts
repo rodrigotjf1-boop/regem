@@ -292,9 +292,27 @@ export class CardapioService {
   // mesma loja, o que tem o ledger atrasado venceria pela regra da mais nova.
   //
   // Empresa sem loja cadastrada: segue no campo `produto.pausado_estoque`, como antes.
+  //
+  // UMA transação por empresa, com a vez travada (EST-R2-08 e EST-R2-17 da auditoria do Estoque, rodada 2):
+  //  - dois recálculos da mesma empresa ao mesmo tempo (o aviso de uma reposição no meio de um recálculo lento, ou duas
+  //    instâncias) gravavam na ordem em que terminavam: o mais ANTIGO (que leu saldo zero) terminava por último e pausava de
+  //    novo o produto já reposto. Agora o segundo espera o primeiro gravar e lê o saldo de DEPOIS (o cache é limpo na vez);
+  //  - a pausa, o alerta do painel e o campo antigo do produto gravam JUNTOS: antes, a falha ao gravar o alerta deixava a
+  //    pausa gravada e a nova tentativa já não via "virou esgotado" — o painel ficava sem o alerta. Agora a falha desfaz
+  //    tudo e a nova tentativa refaz tudo. O aviso ao vivo (KDS) e o envio imediato saem só DEPOIS de gravar.
   async sincronizarEsgotados(tenantId: string) {
     if (!(await this.autoPausaConfig(tenantId)).ativo) return;
-    const produtos = await this.db
+    const depois: (() => void)[] = [];
+    await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+      this.invalidarEstoque(tenantId); // na vez: o saldo de agora, não o lido por um recálculo anterior
+      await this.sincronizarEsgotadosNaVez(tx, tenantId, depois);
+    });
+    for (const f of depois) f();
+  }
+
+  private async sincronizarEsgotadosNaVez(tx: any, tenantId: string, depois: (() => void)[]) {
+    const produtos = await tx
       .select({
         id: produto.id,
         nome: produto.nome,
@@ -309,7 +327,7 @@ export class CardapioService {
       .where(and(eq(produto.tenantId, tenantId), isNull(produto.deletedAt)));
 
     const lojas = await lojasAtivas(this.db, tenantId);
-    if (!lojas.length) return this.sincronizarEsgotadosSemLoja(tenantId, produtos);
+    if (!lojas.length) return this.sincronizarEsgotadosSemLoja(tx, tenantId, produtos, depois);
 
     const noEdge = ehServidorLocal();
     const lojaDoEdge = process.env.EDGE_UNIDADE_ID || null;
@@ -323,7 +341,7 @@ export class CardapioService {
     }
 
     // Estado atual de todas as lojas (para o "pausado em todas" do campo antigo).
-    const atuais: any = await this.db.execute(sql`
+    const atuais: any = await tx.execute(sql`
       select produto_id, unidade_id, pausado from produto_pausa_estoque
        where tenant_id = ${tenantId} and deleted_at is null`);
     const pausado = new Map<string, boolean>();
@@ -345,7 +363,7 @@ export class CardapioService {
       if (mudar.length) {
         // Set-based: uma ida ao banco por loja. id = md5 do par (mesma regra da mig 261),
         // para servidor local e nuvem gravarem a MESMA linha.
-        const r: any = await this.db.execute(sql`
+        const r: any = await tx.execute(sql`
           insert into produto_pausa_estoque (id, tenant_id, produto_id, unidade_id, pausado, motivo)
           values ${sql.join(
             mudar.map(
@@ -359,7 +377,7 @@ export class CardapioService {
           returning id`);
         for (const x of r.rows ?? r) pausasMudadas.push(x.id);
       }
-      if (novos.length) await this.avisarEsgotados(tenantId, loja, novos);
+      if (novos.length) await this.avisarEsgotados(tx, tenantId, loja, novos, depois);
     }
 
     // Campo antigo = pausado em TODAS as lojas (quem ainda não conhece a loja erra para o
@@ -373,58 +391,58 @@ export class CardapioService {
       else if (!todas && p.pausadoEstoque) desligar.push(p.id);
     }
     if (ligar.length) {
-      await this.db
+      await tx
         .update(produto)
         .set({ pausadoEstoque: true, pausaMotivo: 'Estoque do insumo esgotado', updatedAt: new Date() })
         .where(and(eq(produto.tenantId, tenantId), inArray(produto.id, ligar)));
       idsMudados.push(...ligar);
     }
     if (desligar.length) {
-      await this.db
+      await tx
         .update(produto)
         .set({ pausadoEstoque: false, pausaMotivo: null, updatedAt: new Date() })
         .where(and(eq(produto.tenantId, tenantId), inArray(produto.id, desligar)));
       idsMudados.push(...desligar);
     }
     // Flash-sync: no edge, empurra a disponibilidade para o cardápio ONLINE em segundos.
-    if (idsMudados.length) void this.flash.flashProdutos(idsMudados);
-    if (pausasMudadas.length) void this.flash.flashPausas(pausasMudadas);
+    if (idsMudados.length) depois.push(() => void this.flash.flashProdutos(idsMudados));
+    if (pausasMudadas.length) depois.push(() => void this.flash.flashPausas(pausasMudadas));
   }
 
   // Empresa sem loja cadastrada: a pausa é do produto, pelo saldo da empresa (como sempre foi).
-  private async sincronizarEsgotadosSemLoja(tenantId: string, produtos: any[]) {
+  private async sincronizarEsgotadosSemLoja(tx: any, tenantId: string, produtos: any[], depois: (() => void)[]) {
     const esgotados = await this.computeEsgotados(tenantId, produtos, null);
     const novos: string[] = [];
     const idsMudados: string[] = [];
     for (const p of produtos) {
       const agora = esgotados.has(p.id);
       if (agora && !p.pausadoEstoque) {
-        await this.db
+        await tx
           .update(produto)
           .set({ pausadoEstoque: true, pausaMotivo: 'Estoque do insumo esgotado', updatedAt: new Date() })
           .where(eq(produto.id, p.id));
         novos.push(p.nome);
         idsMudados.push(p.id);
       } else if (!agora && p.pausadoEstoque) {
-        await this.db
+        await tx
           .update(produto)
           .set({ pausadoEstoque: false, pausaMotivo: null, updatedAt: new Date() })
           .where(eq(produto.id, p.id));
         idsMudados.push(p.id);
       }
     }
-    if (idsMudados.length) void this.flash.flashProdutos(idsMudados);
-    if (novos.length) await this.avisarEsgotados(tenantId, null, novos);
+    if (idsMudados.length) depois.push(() => void this.flash.flashProdutos(idsMudados));
+    if (novos.length) await this.avisarEsgotados(tx, tenantId, null, novos, depois);
   }
 
   // Aviso geral em tempo real (KDS da loja) + alerta persistido (painel da loja).
-  private async avisarEsgotados(tenantId: string, unidadeId: string | null, nomes: string[]) {
+  private async avisarEsgotados(tx: any, tenantId: string, unidadeId: string | null, nomes: string[], depois: (() => void)[]) {
     const titulo = `Produto esgotado no cardápio`;
     const detalhe = `${nomes.join(', ')} — pausado(s) por falta de insumo em estoque.`;
-    this.events.emit('kds.alerta.sistema', { tenantId, unidadeId, titulo, detalhe, prioridade: 'alta', tipo: 'estoque' });
+    depois.push(() => this.events.emit('kds.alerta.sistema', { tenantId, unidadeId, titulo, detalhe, prioridade: 'alta', tipo: 'estoque' }));
     // Um alerta ABERTO por (empresa, loja, tipo) — índice da mig 249. Atualiza o aberto
     // (o painel mostra os produtos de agora) e só insere se não houver nenhum.
-    const abertos = await this.db
+    const abertos = await tx
       .update(alertaEstoque)
       .set({ titulo, detalhe, prioridade: 'alta' })
       .where(
@@ -437,7 +455,7 @@ export class CardapioService {
       )
       .returning({ id: alertaEstoque.id });
     if (!abertos.length)
-      await this.db
+      await tx
         .insert(alertaEstoque)
         .values({ tenantId, unidadeId, tipo: 'produto_esgotado', titulo, detalhe, prioridade: 'alta' })
         .onConflictDoNothing(); // corrida entre dois gatilhos simultâneos
@@ -1681,16 +1699,21 @@ export class CardapioService {
     for (const k of this.cacheEstoque.keys()) if (k.startsWith(`${tenantId}|`)) this.cacheEstoque.delete(k);
   }
 
+  // `saldoAgora` (EST-R2-07): o saldo dos insumos destes produtos lido AGORA, sem o cache de 30 s — o fechamento do pedido
+  // não pode aceitar o produto que acabou de esgotar só porque a pausa ainda não foi gravada (o recálculo espera 1,5 s).
   private async computeEsgotados(
     tenantId: string,
     produtos: any[],
     unidadeId: string | null = null,
+    opts: { saldoAgora?: boolean } = {},
   ): Promise<Set<string>> {
     // permite_negativo = reativado sem estoque: não bloqueia por saldo (contagem negativa).
     const alvo = produtos.filter((p) => p.controlaEstoque && !p.permiteNegativo);
     if (!alvo.length) return new Set();
 
-    const { saldo, ingMap, comboMap } = await this.mapasEstoque(tenantId, unidadeId);
+    const mapas = await this.mapasEstoque(tenantId, unidadeId);
+    const { ingMap, comboMap } = mapas;
+    let saldo = mapas.saldo;
 
     const itensDaFicha = (fichaId: string, vis: Set<string>): string[] => {
       if (!fichaId || vis.has(fichaId)) return [];
@@ -1723,6 +1746,11 @@ export class CardapioService {
       return [];
     };
 
+    if (opts.saldoAgora) {
+      const itens = [...new Set(alvo.flatMap((p) => itensDoProduto(p)))];
+      saldo = await this.saldoAgora(tenantId, unidadeId, itens);
+    }
+
     const esgotados = new Set<string>();
     for (const p of alvo) {
       const itens = itensDoProduto(p);
@@ -1730,6 +1758,39 @@ export class CardapioService {
         esgotados.add(p.id);
     }
     return esgotados;
+  }
+
+  /** O saldo de AGORA de poucos insumos (o mesmo sinal de `mapasEstoque`), item a item pelo índice (empresa, item) — V85. */
+  private async saldoAgora(tenantId: string, unidadeId: string | null, itens: string[]): Promise<Map<string, number>> {
+    const saldo = new Map<string, number>();
+    if (!itens.length) return saldo;
+    const r: any = await this.db.execute(sql`
+      select x.item_id as "itemId",
+             coalesce((select sum(case when m.tipo = 'saida' then -m.quantidade else m.quantidade end)
+                         from movimento_estoque m
+                        where m.tenant_id = ${tenantId} and m.item_id = x.item_id
+                          ${unidadeId ? sql`and m.unidade_id = ${unidadeId}` : sql``}), 0) as saldo
+        from unnest(array[${sql.join(itens.map((i) => sql`${i}::uuid`), sql`, `)}]) as x(item_id)`);
+    for (const row of r.rows ?? r) saldo.set(String(row.itemId), Number(row.saldo) || 0);
+    return saldo;
+  }
+
+  /**
+   * Os produtos do pedido que estão ESGOTADOS AGORA na loja (EST-R2-07) — pela mesma conta da pausa (`computeEsgotados`),
+   * com o saldo lido agora. Só quando a auto-pausa está ligada e SÓ do lado que calcula esta loja (a mesma regra do
+   * `sincronizarEsgotados`): o servidor local, a própria loja; a nuvem, a loja sem servidor ativo — na loja com servidor, o
+   * ledger da nuvem pode estar atrasado e quem decide é a pausa que ele grava.
+   */
+  private async esgotadosAgora(tenantId: string, loja: string | null, prods: any[]): Promise<Set<string>> {
+    if (!prods.some((p) => p.controlaEstoque && !p.permiteNegativo)) return new Set();
+    if (!(await this.autoPausaConfig(tenantId)).ativo) return new Set();
+    if (ehServidorLocal()) {
+      const lojaDoEdge = process.env.EDGE_UNIDADE_ID || null;
+      if (loja && lojaDoEdge && lojaDoEdge !== loja) return new Set();
+    } else if (loja && (await edgeAtivo(this.db, tenantId, loja))) {
+      return new Set();
+    }
+    return this.computeEsgotados(tenantId, prods, loja, { saldoAgora: true });
   }
 
   // Menu público rico: loja (tema/hero/frete/pagamento) + produtos com
@@ -4483,6 +4544,12 @@ export class CardapioService {
         pausadoEstoque: produto.pausadoEstoque,
         atacadoAtivo: produto.atacadoAtivo,
         categoriaId: produto.categoriaId,
+        // Para a conta do esgotado de AGORA (EST-R2-07), os mesmos campos que o recálculo da pausa lê.
+        tipo: produto.tipo,
+        fichaId: produto.fichaId,
+        itemId: produto.itemId,
+        controlaEstoque: produto.controlaEstoque,
+        permiteNegativo: produto.permiteNegativo,
       })
       .from(produto)
       // Produto EXCLUÍDO não entra (CAR-A-04 da revisão de 25/11/2026): a exclusão marca `deleted_at`, e o fechamento lia sem
@@ -4502,6 +4569,9 @@ export class CardapioService {
     // Pausa por estoque DA LOJA do cardápio (mig 260); sem loja, o campo antigo do produto.
     const lojaPedido = await lojaDoCanal(this.db, cfg.tenantId, cfg.unidadeId);
     const pausadosPedido = lojaPedido ? await pausadosNaLoja(this.db, cfg.tenantId, lojaPedido, ids) : null;
+    // E o que esgotou AGORA e a pausa ainda não gravou (EST-R2-07): o recálculo espera 1,5 s para juntar as baixas — nesse
+    // intervalo o carrinho aberto fechava o pedido com o produto que acabou de esgotar.
+    const esgotadosAgora = await this.esgotadosAgora(cfg.tenantId, lojaPedido, prods);
     // Faixas de atacado (mig 184) para aplicar o desconto por quantidade na linha.
     const faixasAtacado = await this.faixasAtacadoPorProduto(cfg.tenantId, ids);
     for (const it of itens) {
@@ -4514,7 +4584,7 @@ export class CardapioService {
       // A auto-pausa por estoque era checada só na MONTAGEM do menu: quem estava com a
       // página aberta desde antes de esgotar — ou quem chama a API direto — passava
       // batido e o pedido entrava. A trava tem de estar aqui, no checkout.
-      if (pausadosPedido ? pausadosPedido.has(p.id) : p.pausadoEstoque === true)
+      if ((pausadosPedido ? pausadosPedido.has(p.id) : p.pausadoEstoque === true) || esgotadosAgora.has(p.id))
         throw new BadRequestException(`${p.nome} está sem estoque no momento.`);
     }
     return { porId, faixasAtacado };

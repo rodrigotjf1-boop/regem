@@ -154,6 +154,7 @@ descrever('Rota da cozinha (Postgres)', () => {
     expect(await svc.simularRotaDoProduto(T, U, XB)).toEqual({
       produto: { id: XB, nome: 'X-Burger' }, vaiParaProducao: true, estacoes: true,
       caminhos: [{ inicio: CHAPA, passos: [CHAPA, DESP] }], impressoras: [],
+      papelEsperaOKds: false, // a via de produção sai na venda (sem "adiar até o KDS") — KDS-R1-30
     });
     // A Montagem desligada no meio (Chapa → Montagem → Despacho) é pulada.
     await q(`update equipamento set proximo_kds_id = $2 where id = $1`, [CHAPA, MONT]);

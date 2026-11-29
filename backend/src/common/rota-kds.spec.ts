@@ -31,6 +31,24 @@ describe('Rota da cozinha', () => {
     expect(rotaPeloVaiPara([])).toEqual([]);
   });
 
+  // KDS-R1-09 (auditoria do KDS, rodada 2): A → B desligada → C. A rota herdada só com os ligados punha A e C juntos; o
+  // "vai para" de A (B) ficava fora da rota, a tela o trocava por "termina aqui" e o primeiro salvar cortava a etapa.
+  it('pelo "vai para": o DESLIGADO no meio da corrente fica na etapa dele, e o salvar conserva A → B → C', () => {
+    const kds = [k('chapa', { proximoKdsId: 'mont' }), k('mont', { ativo: false, proximoKdsId: 'desp' }), k('desp', { escopo: 'despacho' })];
+    const etapas = rotaPeloVaiPara(kds);
+    expect(etapas).toEqual([
+      { nome: '', kds: ['chapa'] },
+      { nome: '', kds: ['mont'] },
+      { nome: '', kds: ['desp'] },
+    ]);
+    // Renomear a primeira etapa e salvar com o "vai para" que veio do cadastro: vale, e ninguém perde o destino.
+    const conf = conferirRota([{ ...etapas[0], nome: 'Grelha' }, ...etapas.slice(1)], { chapa: 'mont', mont: 'desp', desp: null }, kds, nome);
+    expect(conf.motivos).toEqual([]);
+    expect(conf.vai).toEqual({ chapa: 'mont', mont: 'desp', desp: null });
+    // O desligado que só manda (ninguém ligado chega nele) continua fora — o caso da lanchonete acima.
+    expect(rotaPeloVaiPara([k('a'), k('off', { ativo: false, proximoKdsId: 'a' })])).toEqual([{ nome: '', kds: ['a'] }]);
+  });
+
   it('a salva vale, limpa: sem KDS que sumiu, sem repetir, sem etapa vazia; nada sobrando = pelo "vai para"', () => {
     const salva = [
       { nome: '  Chapa e fritura  ', kds: ['chapa', 'frita', 'sumiu'] },
