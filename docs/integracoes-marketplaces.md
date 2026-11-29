@@ -231,6 +231,33 @@ adesão ou homologação, bastando implementar a partir da documentação"**. H�
 **"Portal de Aderentes"** opcional (só para usar o **selo/marca**). Cada
 marketplace (ex.: Cardápio Web) apenas fornece **credenciais** e uma loja de teste.
 
+#### Provedores e versões aceitos no Regem (decisão do dono, recomendada, auditoria de Integrações R1 — 29/11/2026)
+O motor é um só (`integracoes/open-delivery/`), mas cada provedor implementa o padrão do seu jeito. Vale só o que está
+nesta matriz; o resto não se liga sem conferir com um pedido de teste do provedor.
+
+| Provedor | Contrato | Na loja | Situação |
+|---|---|---|---|
+| Delivery Direto | Open Delivery 1.0 (base `.../open-delivery-api/v1`) | Delivery › Configurações › Integrações (único canal Open Delivery que a loja liga) | Implementado com o contrato público; **sem pedido real** até 29/11/2026 (nenhuma loja ligada) |
+| Open Delivery genérico (`open_delivery`) | — | Não aparece para a loja | Fora: o código aceita, mas ninguém liga sem passar pela matriz |
+| Cardápio Web | API própria (`/api/partner/v1`) | Conector próprio (`integracoes/cardapio-web/`) | Não usa o motor Open Delivery |
+
+O que o motor faz com o contrato 1.0 (conferido no código e nos testes):
+
+| Assunto | Campo / rota do contrato | O que o Regem faz |
+|---|---|---|
+| Eventos | `GET /events:polling` (200 lista, 204 vazio) | Erro ou corpo sem lista = "não li" (conta falha, não segue vazio) |
+| Reconhecimento | `POST /events/acknowledgment`, corpo `[{ id: <eventId>, orderId, eventType }]`, sucesso 202 | Só o lote aceito conta; o resto volta no polling (INT-R1-11) |
+| Pedido novo | `CREATED` → `GET /orders/{id}` | Grava e confirma (`/orders/{id}/confirm`) |
+| Cancelado pelo canal | `CANCELLED` | Desfaz a venda e estorna; sem ACK se falhar |
+| Outros eventos | `CONFIRMED`, `READY_FOR_PICKUP`, `DISPATCHED`, `PICKED_UP`, `DELIVERED` | Só reconhecidos (são ecos das ações da loja) — **a confirmar** com o provedor se algum nasce fora do Regem |
+| Pagamento | `payments.methods[]` com `prepaid`/`pending` | Pago só com saldo zero, em qualquer ordem (INT-R1-04) |
+| Taxas | `otherFees[]` tipo `DELIVERY_FEE` | Taxa de entrega (INT-R1-05) |
+| Horário | `schedule` (início/fim) do `SCHEDULED` | Agendamento do pedido (INT-R1-12) |
+| Ações da loja | `/dispatch`, `/requestCancellation` | Despacho e cancelamento |
+
+Antes de ligar outro provedor: um pedido de teste por modalidade (entrega, retirada, agendado, pago online e na
+entrega, com taxa e sem), conferido contra esta matriz; o que mudar entra aqui.
+
 ### 🟡 99Food — onboarding (não homologação)
 Cadastro no developer portal → integrador gera **link de autorização** → lojista
 **autoriza** → vincula loja e gera **`AppShopID`**. A "validação" é o vínculo

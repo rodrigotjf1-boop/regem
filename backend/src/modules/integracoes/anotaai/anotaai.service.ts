@@ -194,6 +194,12 @@ export class AnotaAiService {
           seenSet.add(orderId);
           if (check === 0 || check === -2) await this.aceitar(ig, orderId);
           n++;
+        } else if (check === 0 || check === -2) {
+          // JÁ GRAVADO e a Anota Aí ainda o mostra EM ANÁLISE: o aceite de antes não pegou (rede, 5xx). INT-R1-15 (auditoria
+          // de Integrações, 28/11/2026): o "visto" era a deduplicação do pedido E da confirmação — depois da 1ª falha o
+          // aceite nunca mais era tentado e o pedido vencia lá. Agora a confirmação pendente se repete a cada ciclo
+          // enquanto a lista disser 0/-2 (o pedido já está no Regem: a ordem "grava antes de confirmar" segue valendo).
+          if (!(await this.aceitar(ig, orderId))) this.logger.warn(`pedido ${orderId.slice(0, 8)}: aceite na Anota Aí ainda pendente — tenta no próximo ciclo`);
         }
         // 2) Reflete o status vindo DA Anota Aí (bidirecional; vale p/ já ingeridos).
         //    A Anota Aí só expõe o `check` numérico (a LIST não traz status textual):
@@ -211,7 +217,13 @@ export class AnotaAiService {
         // A partir de "aceito na Anota Aí" (check ≥ 1), garante que o pedido está
         // MATERIALIZADO localmente (vira 'confirmado' = coluna Produção). Sem isso o
         // pedido fica preso em "Em análise" e parece que "não atualiza".
-        if (check >= 1 && check <= 3) await this.materializarSeNovo(tenantId, orderId).catch(() => {});
+        // A VENDA ANTES DO STATUS (V20 ampliada; o mesmo defeito do INT-R1-02 no iFood): se a materialização falhou, o
+        // pedido segue "novo" e o reflexo deste ciclo NÃO anda — antes o erro era engolido e o reflexo levava o pedido a
+        // "despachado"/"concluído" sem venda. A lista da Anota Aí traz o mesmo `check` no próximo ciclo: tenta de novo.
+        if (check >= 1 && check <= 3 && (await this.materializarSeNovo(tenantId, orderId)) === 'falhou') {
+          this.logger.warn(`pedido ${orderId.slice(0, 8)}: a venda não nasceu — o status da Anota Aí espera o próximo ciclo`);
+          continue;
+        }
         if (alvo) {
           const feito = await this.delivery.refletirStatusExterno(tenantId, CANAL, orderId, alvo);
           if (feito === 'aplicado') await this.medirAtrasoDoStatus(ig, unidadeId, orderId, alvo, d);
@@ -259,8 +271,13 @@ export class AnotaAiService {
   // LIGADO, quem aceita é ele — antes a nuvem aceitava aqui ~30 s depois, o pedido descia já
   // aceito e não saía no papel, ou os dois aceitavam e a venda ficava em DOBRO (ERR-251).
   private async materializarSeNovo(tenantId: string, orderId: string) {
-    const r = await this.delivery.materializarSeNovoExterno(tenantId, CANAL, orderId);
+    // Erro inesperado (banco fora) também é "a venda não nasceu": devolve 'falhou' em vez de seguir.
+    const r = await this.delivery.materializarSeNovoExterno(tenantId, CANAL, orderId).catch((e: any) => {
+      this.logger.warn(`materializar ${orderId.slice(0, 8)}: ${e?.message ?? e}`);
+      return 'falhou' as const;
+    });
     if (r === 'nao-encontrado') this.logger.warn(`materializar: pedido ${orderId.slice(0, 8)} não encontrado (externalId?)`);
+    return r;
   }
 
   // Cliente pediu cancelamento na Anota Aí (check 6): abre um chamado no SINO
