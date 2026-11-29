@@ -94,6 +94,8 @@ export type TextoApp = {
   leitura: string;
   /** A frase do diálogo de revogar, quando revogar faz mais do que parar uma leitura (o GoGeM). */
   aoRevogar?: string;
+  /** A mesma frase quando a ligação veio pelo clique: o caminho de volta é o clique, não o token (INT-R1-29). */
+  aoRevogarClique?: string;
   naoVai: { titulo: string; texto: string }[];
 };
 
@@ -128,6 +130,7 @@ export const TEXTO_APP: Record<string, TextoApp> = {
     ondeConectar: null,
     leitura: 'o cardápio do totem',
     aoRevogar: 'O GoGeM deixa de receber o cardápio e as vendas feitas no totem deixam de chegar ao Regem, a partir de agora. Para voltar, a distribuição Regem emite um token novo.',
+    aoRevogarClique: 'O GoGeM deixa de receber o cardápio e as vendas feitas no totem deixam de chegar ao Regem, a partir de agora. Para voltar, ligue de novo pelo GoGeM: o botão de conectar o Regem lá refaz a ligação.',
     naoVai: [
       { titulo: 'As outras vendas', texto: 'Balcão, mesa, delivery e caixa não fazem parte.' },
       { titulo: 'Quem é o cliente', texto: 'Nome, telefone e endereço dos clientes ficam no Regem.' },
@@ -150,6 +153,13 @@ export const TEXTO_APP: Record<string, TextoApp> = {
   },
 };
 
+/** A frase do diálogo de revogar pela via da ligação (o clique volta pelo clique; o token, pela distribuição). */
+export function fraseAoRevogar(app: { cliente: string; acessos?: Acesso[] }, acesso: Acesso | null): string | undefined {
+  const t = TEXTO_APP[app.cliente];
+  if (!t) return undefined;
+  return porClique(app, acesso) && t.aoRevogarClique ? t.aoRevogarClique : t.aoRevogar;
+}
+
 /** Os textos do aplicativo. O que ainda não tem os seus usa os do primeiro que a página teve (o Liame). */
 export const textoDoApp = (cliente: string | null | undefined): TextoApp => (cliente && TEXTO_APP[cliente]) || TEXTO_LIAME;
 
@@ -163,22 +173,47 @@ export const NIVEL: Record<string, string> = {
 
 export const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
+/**
+ * Cada permissão da porta, em poucas palavras, NA ORDEM da coluna "Recebe". INT-R1-30 (auditoria de Integrações,
+ * 28/11/2026): o resumo era montado por uma lista à mão — "cupons e usos" aparecia para quem liberou só os cupons, a
+ * disponibilidade do RegeMBoard sumia e a leitura isolada dos avisos de cliente esquecido virava "—". Agora há uma
+ * palavra para CADA permissão do catálogo (`backend/src/modules/integracao-api/escopos.ts`; o `check:integracoes`
+ * reprova a que faltar); cupons e usos juntos viram uma palavra só.
+ */
+export const RESUMO_DA_PERMISSAO: Record<string, string> = {
+  'pedidos.ler': 'pedidos',
+  'clientes.ler': 'clientes',
+  'clientes.anonimizacao.ler': 'avisos de cliente esquecido',
+  'clientes.audiencias.ler': 'tamanho dos públicos',
+  'cupons.ler': 'cupons',
+  'cupons.uso.ler': 'usos de cupom',
+  'custos.ler': 'custo',
+  'clientes.telefone.ler': 'telefone do cliente',
+  'vendas.99food.ler': 'vendas da 99Food',
+  'catalogo.ler': 'produtos e adicionais',
+  'catalogo.disponibilidade.ler': 'o que está esgotado',
+  'catalogo.ifood.ler': 'preço do iFood',
+  'fichas.ler': 'fichas técnicas',
+  'producao.ler': 'pedidos em produção',
+  'totem.catalogo.ler': 'cardápio do totem',
+  'totem.produtos.pausar': 'pausa de item no totem',
+  'atendimento.canais.ler': 'canais da Central de atendimento',
+  // As duas que são AÇÃO aparecem na nota da linha (abaixo), não na lista do que recebe.
+  'cupons.criar': '',
+  'totem.vendas.lancar': '',
+};
+
 /** O que um acesso recebe, em poucas palavras (coluna "Recebe" de Aplicativos conectados). */
 export function resumoDoAcesso(escopos: string[], cliente: string): { recebe: string; nota: string | null } {
   const tem = (e: string) => escopos.includes(e);
   const partes: string[] = [];
-  if (tem('pedidos.ler')) partes.push('pedidos');
-  if (tem('clientes.ler')) partes.push('clientes');
-  if (tem('cupons.ler') || tem('cupons.uso.ler')) partes.push('cupons e usos');
-  if (tem('custos.ler')) partes.push('custo');
-  if (tem('clientes.telefone.ler')) partes.push('telefone do cliente');
-  if (tem('vendas.99food.ler')) partes.push('vendas da 99Food');
-  if (tem('catalogo.ler')) partes.push('produtos e adicionais');
-  if (tem('fichas.ler')) partes.push('fichas técnicas');
-  if (tem('producao.ler')) partes.push('pedidos em produção');
-  if (tem('totem.catalogo.ler')) partes.push('cardápio do totem');
-  if (tem('totem.produtos.pausar')) partes.push('pausa de item no totem');
-  if (tem('catalogo.ifood.ler')) partes.push('preço do iFood');
+  for (const [escopo, palavra] of Object.entries(RESUMO_DA_PERMISSAO)) {
+    if (!palavra || !tem(escopo)) continue;
+    if (escopo === 'cupons.uso.ler' && tem('cupons.ler')) continue; // já contado em "cupons e usos"
+    partes.push(escopo === 'cupons.ler' && tem('cupons.uso.ler') ? 'cupons e usos' : palavra);
+  }
+  // Permissão nova que ainda não tem palavra: aparece pelo nome, nunca some (o check reprova antes do merge).
+  for (const e of escopos) if (!(e in RESUMO_DA_PERMISSAO)) partes.push(e);
   const texto = partes.join(', ');
   const recebe = texto ? texto[0].toUpperCase() + texto.slice(1) : '—';
   if (cliente === 'gogem') return { recebe, nota: tem('totem.vendas.lancar') ? 'Lança as vendas do totem' : null };
@@ -244,9 +279,18 @@ export type Aplicativo = {
   frases?: Record<string, { rotulo: string; texto: string }>;
 };
 
-/** O recado de "Aplicativos conectados": como incluir outra loja ou religar o aplicativo. */
-export function comoMudar(a: Pick<Aplicativo, 'cliente' | 'rotulo' | 'abrangencia' | 'classe'>): string {
+/** A ligação deste aplicativo veio pelo clique (a autorização que começa nele, Hub DMS F3 C)? */
+const porClique = (a: { acessos?: Acesso[] }, acesso?: Acesso | null) =>
+  acesso ? acesso.via === 'clique' : (a.acessos ?? []).some((x) => x.via === 'clique');
+
+/**
+ * O recado de "Aplicativos conectados": como incluir outra loja ou religar o aplicativo. INT-R1-29 (auditoria de
+ * Integrações, 28/11/2026): a instrução sai pela VIA que a ligação usou — a de empresa inteira feita pelo clique
+ * (RegemCast) mandava "fale com o suporte", embora o caminho seja refazer o clique no próprio aplicativo.
+ */
+export function comoMudar(a: Pick<Aplicativo, 'cliente' | 'rotulo' | 'abrangencia' | 'classe'> & { acessos?: Acesso[] }): string {
   if (a.abrangencia === 'empresa') {
+    if (porClique(a)) return `para ligar de novo depois de revogar, comece pelo ${a.rotulo}: o botão de conectar o Regem lá refaz a ligação.`;
     return 'este acesso é emitido pela distribuição DMS a pedido do presidente. Para ligar de novo depois de revogar, fale com o suporte.';
   }
   // O Farol recebe sempre as mesmas três leituras: só há loja para incluir.
