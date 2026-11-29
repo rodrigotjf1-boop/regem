@@ -7,7 +7,7 @@ import { api, getToken } from '@/lib/api';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDoItem, formaDaMaquininha, notasSugeridas, usoDaAprovacao, valorDigitado, type AprovacaoDaMaquininha } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDoItem, formaDaMaquininha, notasSugeridas, planoDaMaquininha, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -34,7 +34,8 @@ const itensTxt = (n: number) => `${n} ${n === 1 ? 'item' : 'itens'}`;
 
 // Pedido guardado ("em espera"): o atendente atende o próximo e volta a este depois. Vive só na
 // tela — recarregar a página perde os pedidos guardados, como já perdia o pedido em andamento.
-type PedidoGuardado = { id: string; carrinho: ItemDoPedido[]; taxa: boolean; naMesa: boolean; mesa: string; viagem: boolean; chave: string | null };
+// As cobranças da maquininha da venda vão JUNTO com o pedido guardado (FIN-R2-09): antes, voltar ao pedido cobrava de novo.
+type PedidoGuardado = { id: string; carrinho: ItemDoPedido[]; taxa: boolean; naMesa: boolean; mesa: string; viagem: boolean; chave: string | null; tef: CobrancaDaMaquininha[] };
 // Janela de escolhas aberta: produto novo, ou a linha `editando` do pedido.
 type Seletor = { produto: any; variacoes: any[]; complementos: any[]; editando?: ItemDoPedido };
 
@@ -65,7 +66,9 @@ export default function PdvPage() {
   const [comprovante, setComprovante] = useState<any>(null);
   const [erro, setErro] = useState('');
   const [enviando, setEnviando] = useState(false);
-  const [tefAtivo, setTefAtivo] = useState(false);
+  // `null` = não deu para ler a configuração do TEF (FIN-R2-11): antes a falha virava "TEF desligado" e o débito era
+  // registrado sem passar pela maquininha.
+  const [tefAtivo, setTefAtivo] = useState<boolean | null>(false);
   const [tefStatus, setTefStatus] = useState<string | null>(null); // aguardando maquininha
   const [caixa, setCaixa] = useState<any>(null); // caixa/turno aberto (ou null)
   const [recebido, setRecebido] = useState(''); // valor recebido (troco em dinheiro)
@@ -89,15 +92,16 @@ export default function PdvPage() {
     setCaixa(cx?.id ? cx : null);
   }, []);
   const chaveRef = useRef<string | null>(null); // chave idempotente da venda atual
-  // A cobrança JÁ APROVADA na maquininha para esta venda (FIN-R1-04): a nova tentativa depois de uma falha usa ela, nunca cobra de novo.
-  const tefAprovadoRef = useRef<AprovacaoDaMaquininha | null>(null);
+  // As cobranças da maquininha JÁ FEITAS para esta venda, uma por parte eletrônica (FIN-R1-04, FIN-R2-09/10/25; decisão do
+  // dono "TEF na venda dividida"): a nova tentativa confere cada uma na API e usa a aprovada — nunca cobra de novo.
+  const tefRef = useRef<CobrancaDaMaquininha[]>([]);
 
   const reload = useCallback(async () => {
     try {
       const [ps, cs, tc, cx, fp, pr, mods] = await Promise.all([
         api.produtos(),
         api.produtoCategorias(),
-        api.tefConfig().catch(() => ({ ativo: false })),
+        api.tefConfig().then((c: any) => !!c?.ativo).catch(() => null),
         api.caixaAberta().catch(() => null),
         api.formasPagamento().catch(() => []),
         api.getPrefs().catch(() => ({})),
@@ -112,7 +116,7 @@ export default function PdvPage() {
         ),
       );
       setCategorias(cs);
-      setTefAtivo(!!(tc as any).ativo);
+      setTefAtivo(tc as boolean | null);
       setCaixa((cx as any)?.id ? cx : null);
       const ativas = (fp as any[]).filter((f) => f.ativo);
       setFormas(ativas);
@@ -249,29 +253,59 @@ export default function PdvPage() {
     (!formaSel ? (formas.length ? 'Escolha a forma de pagamento' : 'Cadastre formas de pagamento em Financeiro') : '') ||
     (ehDinheiro && valorRecebido != null && centavos(valorRecebido) < centavos(total) ? 'O recebido é menor que o total' : '');
 
-  // Cobrança TEF na maquininha (pré-venda): cria a cobrança e aguarda o agente do
-  // edge/pinpad. Devolve o pagamento aprovado, ou null se negado/cancelado.
-  async function cobrarTef(): Promise<any | null> {
+  // Cobrança TEF na maquininha (pré-venda) de UMA parte: cria a cobrança e aguarda o agente do edge/pinpad.
+  //  • `aprovado` → a cobrança aprovada; • `recusado` → negada ou cancelada (nada foi cobrado);
+  //  • `desconhecida` → a espera acabou sem dar para saber o que a maquininha fez (FIN-R2-25): antes o PDV marcava
+  //    "cancelado" uma cobrança já APROVADA; agora ele só cancela a que a maquininha não pegou e, sem resposta, guarda a
+  //    cobrança como "sem resposta conferida" — a venda para até alguém conferir.
+  async function cobrarTef(
+    centavosDaParte: number,
+    tipo?: string,
+  ): Promise<{ r: 'aprovado'; pag: any } | { r: 'recusado' } | { r: 'desconhecida'; id: string }> {
     const pag: any = await api.tefCriar({
-      valor: total,
-      forma: formaDaMaquininha(formaSel?.tipo), // FIN-R1-05: o débito ia como crédito
+      valor: centavosDaParte / 100,
+      forma: formaDaMaquininha(tipo), // FIN-R1-05: o débito ia como crédito
     });
     setTefStatus('aguardando');
-    for (let i = 0; i < 120; i++) {
-      // ~4min: aguarda o cliente inserir/aproximar o cartão
-      await new Promise((r) => setTimeout(r, 2000));
-      const at: any = await api.tefGet(pag.id).catch(() => null);
-      if (at && at.status !== 'pendente') {
-        setTefStatus(null);
-        if (at.status === 'aprovado') return at;
-        toast.error(`Pagamento ${at.status}${at.mensagem ? ` · ${at.mensagem}` : ''}`);
-        return null;
+    try {
+      for (let i = 0; i < 120; i++) {
+        // ~4min: aguarda o cliente inserir/aproximar o cartão
+        await new Promise((r) => setTimeout(r, 2000));
+        const at: any = await api.tefGet(pag.id).catch(() => null);
+        if (at && at.status !== 'pendente' && at.status !== 'processando') {
+          if (at.status === 'aprovado') return { r: 'aprovado', pag: at };
+          toast.error(`Pagamento ${at.status}${at.mensagem ? ` · ${at.mensagem}` : ''}`);
+          return { r: 'recusado' };
+        }
       }
+      const c: any = await api.tefCancelar(pag.id, { soPendente: true }).catch(() => null);
+      if (c?.cancelado) {
+        toast.error('Tempo esgotado na maquininha.');
+        return { r: 'recusado' };
+      }
+      if (c?.status === 'aprovado') return { r: 'aprovado', pag: c }; // aprovou no fim da espera: vale
+      if (c && (c.status === 'negado' || c.status === 'cancelado')) {
+        toast.error(`Pagamento ${c.status}${c.mensagem ? ` · ${c.mensagem}` : ''}`);
+        return { r: 'recusado' };
+      }
+      return { r: 'desconhecida', id: pag.id };
+    } finally {
+      setTefStatus(null);
     }
-    setTefStatus(null);
-    await api.tefCancelar(pag.id).catch(() => {});
-    toast.error('Tempo esgotado na maquininha.');
-    return null;
+  }
+
+  // Confere na API as cobranças que já existem para ESTA venda (FIN-R2-09/25): a aprovada vale, a negada ou cancelada sai,
+  // a que ainda está na maquininha ou que não deu para ler fica "sem resposta conferida" (a venda para até conferir).
+  async function conferirCobrancas(): Promise<CobrancaDaMaquininha[]> {
+    const lista: CobrancaDaMaquininha[] = [];
+    for (const c of tefRef.current) {
+      const at: any = await api.tefGet(c.id).catch(() => null);
+      if (at?.status === 'aprovado') lista.push({ ...c, situacao: 'aprovado' });
+      else if (at && (at.status === 'negado' || at.status === 'cancelado')) continue;
+      else lista.push({ ...c, situacao: 'desconhecida' });
+    }
+    tefRef.current = lista;
+    return lista;
   }
 
   function limparPedido() {
@@ -285,7 +319,7 @@ export default function PdvPage() {
     setEncomendaData('');
     setPreviewEnc(null);
     chaveRef.current = null;
-    tefAprovadoRef.current = null;
+    tefRef.current = [];
   }
 
   // O vínculo do pagamento da maquininha com a venda (FIN-R1-06): antes a falha era descartada e a tela dizia "Venda registrada"
@@ -304,7 +338,7 @@ export default function PdvPage() {
   }
 
   // Sempre via `pagamentos` (uma forma ou várias) — o servidor já recebia a lista.
-  async function enviarVenda(pagamentos: PagamentoDaVenda[], tefPagId?: string) {
+  async function enviarVenda(pagamentos: PagamentoDaVenda[], tefPagIds: string[] = []) {
     if (!chaveRef.current) chaveRef.current = uuid();
     const r: any = await api.vendaBalcao({
       itens: carrinho.map((i) => ({
@@ -322,7 +356,9 @@ export default function PdvPage() {
       // Atacado: agenda o excedente que passar do estoque como encomenda.
       encomendaDataEntrega: encomendaAtiva && encomendaData ? encomendaData : undefined,
     });
-    const tefSolto = !!(tefPagId && r?.comandaId) && !(await vincularTef(tefPagId!, r.comandaId));
+    // Cada cobrança da maquininha desta venda fica ligada a ela (uma por parte eletrônica).
+    let tefSolto = false;
+    if (r?.comandaId) for (const id of tefPagIds) if (!(await vincularTef(id, r.comandaId))) tefSolto = true;
     setComprovante({ ...r, mesaInformada, viagem, trocoInformado: ehDinheiro && pagamentos.length === 1 && troco > 0 ? troco : 0 });
     setDividindo(false);
     limparPedido();
@@ -344,31 +380,53 @@ export default function PdvPage() {
     setErro('');
     setEnviando(true);
     try {
-      // TEF (só pagamento único por cartão/pix): cobra na maquininha antes.
-      const tipoTef = formaSel?.tipo;
-      if (!pagamentos && tefAtivo && (tipoTef === 'credito' || tipoTef === 'debito' || tipoTef === 'pix')) {
-        // FIN-R1-04: a nova tentativa depois de uma falha ao gravar a venda NÃO cobra de novo — usa a aprovação que já existe
-        // (a mesma chave da venda: o servidor não grava duas vezes); com o carrinho ou a forma mudados, para e pede para resolver.
-        const centavosDaVenda = centavos(total);
-        const uso = usoDaAprovacao(tefAprovadoRef.current, centavosDaVenda, formaSel.id);
-        if (uso === 'diferente') {
-          toast.error(
-            `Já há um pagamento APROVADO na maquininha para esta venda (${brl((tefAprovadoRef.current?.centavos ?? 0) / 100)}). Volte ao mesmo valor e forma para concluir, ou cancele esse pagamento na maquininha.`,
-            12000,
-          );
+      const pags: PagamentoDaVenda[] = pagamentos ?? [{ forma: formaSel.nome, valor: total, formaPagamentoId: formaSel.id }];
+      const tipoDe = (p: PagamentoDaVenda) => formas.find((f) => f.id === p.formaPagamentoId)?.tipo;
+      // FIN-R2-11: sem saber se o TEF está ligado (a leitura falhou), o cartão não passa como se estivesse desligado.
+      let tef = tefAtivo;
+      if (tef === null && pags.some((p) => vaiAMaquininha(tipoDe(p)))) {
+        tef = await api.tefConfig().then((c: any) => !!c?.ativo).catch(() => null);
+        setTefAtivo(tef);
+        if (tef === null) {
+          toast.error('Não deu para saber se a maquininha (TEF) está ligada. Confira a conexão e tente receber de novo.', 10000);
           return;
         }
-        let tefId = tefAprovadoRef.current?.id;
-        if (uso === 'cobrar') {
-          const pago = await cobrarTef();
-          if (!pago) return; // negado/cancelado → não finaliza a venda
-          tefId = pago.id;
-          tefAprovadoRef.current = { id: pago.id, centavos: centavosDaVenda, formaId: formaSel.id };
-        }
-        await enviarVenda([{ forma: formaSel.nome, valor: Number(total.toFixed(2)), formaPagamentoId: formaSel.id }], tefId);
-      } else {
-        await enviarVenda(pagamentos ?? [{ forma: formaSel.nome, valor: Number(total.toFixed(2)), formaPagamentoId: formaSel.id }]);
       }
+      // Cada parte do pagamento (a forma única é a parte 0). Com o TEF ligado, TODO cartão/Pix passa pela maquininha — também
+      // na conta dividida, cada um com a sua cobrança (decisão do dono, "TEF na venda dividida").
+      const partes = pags.map((p) => ({ formaId: p.formaPagamentoId ?? '', centavos: centavos(p.valor), eletronica: !!tef && vaiAMaquininha(tipoDe(p)) }));
+      // FIN-R1-04, FIN-R2-09/10/25: as cobranças que já existem para esta venda são conferidas e nunca ficam soltas — a
+      // aprovada é reusada na MESMA parte; trocar a forma, dividir ou mudar o valor para a venda até resolver.
+      const plano = planoDaMaquininha(tefRef.current.length ? await conferirCobrancas() : [], partes);
+      if (plano.tipo === 'bloquear') {
+        toast.error(plano.motivo, 12000);
+        return;
+      }
+      const tefIds: string[] = [];
+      for (const [i, parte] of partes.entries()) {
+        const ja = plano.usar[i];
+        if (ja) {
+          tefIds.push(ja.id);
+          continue;
+        }
+        if (!parte.eletronica) continue;
+        const r = await cobrarTef(parte.centavos, tipoDe(pags[i]));
+        if (r.r === 'recusado') return; // nada cobrado nesta parte → não finaliza; as já aprovadas ficam para a nova tentativa
+        const cobranca: CobrancaDaMaquininha = {
+          id: r.r === 'aprovado' ? r.pag.id : r.id,
+          parte: i,
+          centavos: parte.centavos,
+          formaId: parte.formaId,
+          situacao: r.r === 'aprovado' ? 'aprovado' : 'desconhecida',
+        };
+        tefRef.current = [...tefRef.current, cobranca];
+        if (r.r === 'desconhecida') {
+          toast.error('Não deu para confirmar o resultado na maquininha. Confira a maquininha: ao receber de novo, o sistema confere esse pagamento antes de cobrar outra vez.', 12000);
+          return;
+        }
+        tefIds.push(cobranca.id);
+      }
+      await enviarVenda(pags.map((p) => ({ ...p, valor: centavos(p.valor) / 100 })), tefIds);
     } catch (e) {
       const m = e instanceof Error ? e.message : 'Erro ao finalizar';
       setErro(m);
@@ -387,7 +445,7 @@ export default function PdvPage() {
   }
 
   // ── pedidos em espera ──
-  const guardado = (): PedidoGuardado => ({ id: uuid(), carrinho, taxa, naMesa, mesa, viagem, chave: chaveRef.current });
+  const guardado = (): PedidoGuardado => ({ id: uuid(), carrinho, taxa, naMesa, mesa, viagem, chave: chaveRef.current, tef: tefRef.current });
   function emEspera() {
     if (carrinho.length === 0) {
       toast.error('Este pedido está vazio: não há o que guardar.');
@@ -412,6 +470,7 @@ export default function PdvPage() {
     setEncomendaData('');
     setPreviewEnc(null);
     chaveRef.current = p.chave;
+    tefRef.current = p.tef ?? []; // FIN-R2-09: a cobrança já feita volta com o pedido — retomar não cobra de novo
   }
 
   // Preview do split de atacado (imediato/encomenda) enquanto a encomenda está
@@ -891,7 +950,22 @@ export default function PdvPage() {
           rodape={
             <>
               <Button type="button" variant="outline" onClick={() => setDescartando(false)}>Voltar</Button>
-              <Button type="button" variant="destructive" onClick={() => { setDescartando(false); limparPedido(); }}>Descartar pedido</Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={async () => {
+                  setDescartando(false);
+                  // O pedido com pagamento na maquininha não some calado: a cobrança ficaria sem venda (FIN-R2-10). Confere
+                  // antes — a que o gestor já marcou cancelada no painel TEF sai da conta.
+                  if (tefRef.current.length && (await conferirCobrancas()).length) {
+                    toast.error('Este pedido já tem pagamento na maquininha. Conclua a venda, ou estorne o pagamento na maquininha e marque-o cancelado no painel TEF antes de descartar.', 12000);
+                    return;
+                  }
+                  limparPedido();
+                }}
+              >
+                Descartar pedido
+              </Button>
             </>
           }
         >

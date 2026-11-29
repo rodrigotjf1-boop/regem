@@ -16,6 +16,7 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from '../sync/sync-token.guard';
 import { TefService } from './tef.service';
+import { exigirBooleano } from '../../common/exigir';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
@@ -56,8 +57,12 @@ export class TefController {
   @Post('pagamentos/:id/cancelar')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('pdv')
-  cancelar(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.service.cancelar(user.tenantId, user.colaboradorId, user.categoria, id);
+  cancelar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    // O PDV manda `soPendente` quando a espera acaba (FIN-R2-25): só a cobrança que a maquininha não pegou é cancelada.
+    return this.service.cancelar(user.tenantId, user.colaboradorId, user.categoria, id, {
+      soPendente: dto?.soPendente === true,
+      gestor: GESTOR.includes(user.categoria),
+    });
   }
 
   // Simulador (teste): aprova a cobrança como se o pinpad tivesse aprovado.
@@ -85,14 +90,20 @@ export class TefController {
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('tef')
   setConfig(@CurrentUser() user: AuthUser, @Body() dto: any) {
-    return this.service.setConfig(user.tenantId, dto?.unidadeId ?? null, dto);
+    // A loja liga e desliga o TEF (e escolhe o terminal); o PROVEDOR é configuração da distribuição e não vem do corpo
+    // (FIN-R2-30: a tela que não conseguiu ler a configuração mandava `provedor: 'mock'` por cima do provedor de verdade).
+    // Liga/desliga só com booleano de verdade (V15): "false" em texto não liga.
+    return this.service.setConfig(user.tenantId, dto?.unidadeId ?? null, {
+      ...(dto?.ativo !== undefined ? { ativo: exigirBooleano(dto.ativo, 'TEF ativo') } : {}),
+      ...(dto?.terminalId !== undefined ? { terminalId: dto.terminalId } : {}),
+    });
   }
 
   // ----- Agente TEF do edge (token servidor_local) -----
   @Get('pendentes')
   @UseGuards(SyncTokenGuard)
   pendentes(@SyncCtx() ctx: SyncCtxData) {
-    return this.service.pendentes(ctx.tenantId);
+    return this.service.reservarPendentes(ctx.tenantId, ctx.unidadeId ?? null);
   }
 
   @Post(':id/resultado')
