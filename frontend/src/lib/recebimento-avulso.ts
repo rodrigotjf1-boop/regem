@@ -1,0 +1,35 @@
+// O recebimento avulso (a nota sem pedido) na aba Recebimento — auditoria do Estoque, rodada 2 (29/11/2026).
+//
+// EST-R2-19: a confirmação dizia "estoque atualizado" sempre, mesmo quando nada chegou (a quantidade recebida em branco vira
+// zero, o documento fica conferido e o estoque não muda). A mensagem agora sai do `entradas` que a API devolve: com zero,
+// diz que o documento foi conferido e que nenhuma unidade entrou no estoque.
+//
+// Decisão do dono "Nota avulsa repetida" (seguida a recomendada): o mesmo número de nota digitado à mão para o mesmo fornecedor
+// não é uma chave inequívoca (duas notas diferentes podem ter o mesmo número), então não bloqueia — o diálogo de confirmar
+// MOSTRA a coincidência, para a pessoa conferir antes de dar a segunda entrada.
+
+/** A frase do aviso depois de confirmar, pelo número de entradas que o servidor gravou. */
+export function mensagemDaConfirmacao(entradas: unknown): string {
+  const n = Number(entradas);
+  if (!Number.isFinite(n)) return 'Recebimento confirmado.';
+  if (n <= 0) return 'Recebimento conferido — nenhuma unidade chegou, o estoque não mudou.';
+  return `Recebimento confirmado — ${n} ${n === 1 ? 'entrada' : 'entradas'} no estoque.`;
+}
+
+/** O número da nota como chave de comparação: só os dígitos sem os zeros da frente; sem dígito nenhum, o texto sem espaço. */
+export function chaveDoNumero(ref: unknown): string {
+  const texto = String(ref ?? '').trim();
+  if (!texto) return '';
+  const digitos = texto.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  return digitos || texto.toLowerCase().replace(/\s+/g, '');
+}
+
+type NotaDaLista = { id: string; notaRef?: string | null; fornecedorId?: string | null; fornecedorNome?: string | null; data?: string | null; status?: string | null };
+
+/** Outra nota avulsa do mesmo fornecedor com o mesmo número (a primeira que achar), ou null. */
+export function notaParecida(alvo: NotaDaLista, outras: NotaDaLista[]): NotaDaLista | null {
+  const chave = chaveDoNumero(alvo.notaRef);
+  if (!chave) return null;
+  const doFornecedor = (n: NotaDaLista) => (n.fornecedorId ?? n.fornecedorNome ?? '') === (alvo.fornecedorId ?? alvo.fornecedorNome ?? '');
+  return outras.find((n) => n.id !== alvo.id && doFornecedor(n) && chaveDoNumero(n.notaRef) === chave) ?? null;
+}

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { RecebimentoForm } from '@/components/recebimento/recebimento-form';
+import { mensagemDaConfirmacao, notaParecida } from '@/lib/recebimento-avulso';
 import { ConferirCompra } from './compra-conferir';
 import { GerarListaDoQueFaltou, VerItensDaCompra } from './compra-itens';
 import {
@@ -126,8 +127,9 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
     if (!confirmar || confirmando) return;
     setConfirmando(true);
     try {
-      await api.confirmarRecebimento(confirmar.id);
-      toast.success('Recebimento confirmado — estoque atualizado.');
+      const r: any = await api.confirmarRecebimento(confirmar.id);
+      // A frase pelo que o servidor gravou (EST-R2-19): com zero entradas, nada mudou no estoque.
+      toast.success(mensagemDaConfirmacao(r?.entradas));
       setConfirmar(null);
       await carregar();
       // O botão "Confirmar" da linha deixou de existir: o foco vai para o título.
@@ -272,6 +274,16 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
           }>
           <div className="space-y-3 text-sm">
             <p>Confirmar o recebimento de <b>{confirmar.fornecedorNome ?? 'Sem fornecedor'}</b> de {dataBr(confirmar.data)} ({confirmar.itens} {Number(confirmar.itens) === 1 ? 'item' : 'itens'})?</p>
+            {(() => {
+              // A mesma nota digitada duas vezes (decisão do dono "Nota avulsa repetida"): o número à mão não é chave
+              // inequívoca — mostra a coincidência, não bloqueia.
+              const igual = notaParecida(confirmar, (lista ?? []).filter((l) => l.tipo === 'nota').map((l) => l.bruto));
+              return igual ? (
+                <p role="status" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2">
+                  Já existe a nota {igual.notaRef} deste fornecedor, de {dataBr(igual.data ?? null)} ({igual.status === 'conferido' ? 'já conferida' : 'ainda a conferir'}). Confira se não é a mesma nota antes de dar entrada de novo.
+                </p>
+              ) : null;
+            })()}
             <p className="rounded-md border-l-4 border-info bg-info/10 px-3 py-2">
               A quantidade recebida entra no estoque, os lotes com validade são criados e a conta a pagar do fornecedor é gerada. Não dá para desfazer por aqui.
             </p>
