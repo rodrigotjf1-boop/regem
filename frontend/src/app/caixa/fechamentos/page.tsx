@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Download, Eye, Scale } from 'lucide-react';
 import { api, getCategoria, getToken } from '@/lib/api';
 import { baixarCsv } from '@/lib/csv';
+import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { contadoDoTurno, diferencaDoTurno, esperadoDoTurno, situacaoDoTurno, temDiferencaNaForma } from '@/lib/diferenca-do-turno';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
@@ -33,8 +35,8 @@ const origemDe = (r: any) => (r.origem === 'delivery' ? 'Delivery' : 'PDV');
 const dif = (r: any) => diferencaDoTurno(r) / 100;
 const esperado = (r: any) => esperadoDoTurno(r) / 100;
 const contado = (r: any) => contadoDoTurno(r) / 100;
-const quando = (iso: unknown) =>
-  iso ? new Date(String(iso)).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+// No fuso da LOJA, não no do computador (FIN-R2-35): a tela, o detalhe e o CSV usam este mesmo formatador.
+const quando = (iso: unknown) => dataHoraNaLoja(iso);
 const comSinal = (v: number) => `${v > 0 ? '+' : '−'}${brl(Math.abs(v))}`;
 /** As formas de pagamento em que a diferença não é zero, em ordem alfabética (o banco não guarda ordem). */
 const diferencasPorForma = (m: unknown): [string, number][] =>
@@ -75,20 +77,28 @@ export default function TurnosPage() {
   const [resultado, setResultado] = useState<{ turno: any; r: any } | null>(null);
 
   const { de, ate, pronto } = periodo;
+  // Só a leitura mais nova vale (V64, FIN-R2-32): trocar de "Todas as lojas" para uma loja antes de a primeira voltar
+  // deixava as linhas da REDE sob o nome de uma loja — e o "Exportar CSV" levava as duas. As linhas guardam a consulta
+  // de onde vieram; a lista e o CSV só usam as da consulta de agora.
+  const ler = useRef(soAMaisNova()).current;
+  const consulta = `${de}|${ate}|${loja.total ? 'todas' : 'uma'}`;
+  const [rowsDe, setRowsDe] = useState('');
   const carregar = useCallback(async () => {
     if (!pronto) return;
     setCarregando(true);
     setErro('');
-    try {
-      const r: any = await api.fechamentosCaixa(de, ate, loja.total);
-      setRows(Array.isArray(r) ? r : []);
-      setAtualizadoEm(new Date());
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Tente de novo em instantes.');
-    } finally {
-      setCarregando(false);
-    }
-  }, [de, ate, pronto, loja.total]);
+    const desta = `${de}|${ate}|${loja.total ? 'todas' : 'uma'}`;
+    await ler(
+      () => api.fechamentosCaixa(de, ate, loja.total) as Promise<any>,
+      (r) => {
+        setRows(Array.isArray(r) ? r : []);
+        setRowsDe(desta);
+        setAtualizadoEm(new Date());
+      },
+      (e) => setErro(e instanceof Error ? e.message : 'Tente de novo em instantes.'),
+      () => setCarregando(false),
+    );
+  }, [de, ate, pronto, loja.total, ler]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -119,7 +129,8 @@ export default function TurnosPage() {
     }
   }
 
-  const todos = rows ?? [];
+  const daConsultaDeAgora = rows !== null && rowsDe === consulta;
+  const todos: any[] = daConsultaDeAgora ? (rows as any[]) : [];
   const b = semAcento(busca);
   const base = todos.filter(
     (r) =>
@@ -145,7 +156,7 @@ export default function TurnosPage() {
 
         {erro ? (
           <ErroDeLeitura oQue="os turnos fechados" motivo={erro} aoTentar={() => void carregar()} ocupado={carregando} />
-        ) : rows === null ? (
+        ) : !daConsultaDeAgora ? (
           <SkeletonList rows={4} />
         ) : (
           <section className="space-y-3" aria-labelledby={ID_TITULO}>

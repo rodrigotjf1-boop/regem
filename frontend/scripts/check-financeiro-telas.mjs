@@ -1,0 +1,128 @@
+// Confere as telas do Financeiro da rodada 2 da auditoria (29/11/2026):
+// - FIN-R2-31/32 (V64): só a leitura mais nova pinta a tela (`src/lib/leitura-mais-nova.ts`) — a resposta atrasada de
+//   "A pagar" não aparece sob "Pagos"; a da rede inteira não aparece (nem vai ao CSV) sob o nome de uma loja;
+// - FIN-R2-36: carregando, erro e vazio são estados diferentes — a falha não diz "Nenhuma forma cadastrada.";
+// - FIN-R2-35: Turnos e o TEF mostram a data e a hora no fuso da LOJA (`dataHoraNaLoja`), não no do computador, e
+//   nenhuma das duas telas volta a formatar hora sem o fuso;
+// - FIN-R2-29: a taxa extra é lida do jeito brasileiro ("2,50" = 2,5; "1.200" = 1200), nunca vira zero.
+// Uso: npm run check:financeiro-telas (rode também com TZ=UTC: o resultado não muda)
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+const aqui = dirname(fileURLToPath(import.meta.url));
+const src = join(aqui, '..', 'src');
+const tmp = mkdtempSync(join(tmpdir(), 'check-fin-telas-'));
+async function carregar(caminho, nome) {
+  const js = ts.transpileModule(readFileSync(caminho, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  writeFileSync(join(tmp, nome), js);
+  return import(pathToFileURL(join(tmp, nome)).href);
+}
+
+let n = 0;
+const caso = async (nome, fn) => {
+  await fn();
+  n++;
+  console.log('  ✓', nome);
+};
+const adiada = () => {
+  let soltar;
+  const p = new Promise((ok, falha) => (soltar = { ok, falha }));
+  return { p, ...soltar };
+};
+
+try {
+  const L = await carregar(join(src, 'lib', 'leitura-mais-nova.ts'), 'leitura.mjs');
+  const H = await carregar(join(src, 'lib', 'hoje-na-loja.ts'), 'hoje.mjs');
+  const V = await carregar(join(src, 'lib', 'valor-digitado.ts'), 'valor.mjs');
+
+  await caso('FIN-R2-31: a resposta de "A pagar" que chega DEPOIS da de "Pagos" não pinta a aba "Pagos"', async () => {
+    const ler = L.soAMaisNova();
+    let tela = null;
+    const aPagar = adiada();
+    const pagos = adiada();
+    const r1 = ler(() => aPagar.p, (v) => (tela = v));
+    const r2 = ler(() => pagos.p, (v) => (tela = v));
+    pagos.ok(['luz paga']);
+    await r2;
+    aPagar.ok(['aluguel em aberto']); // a velha chega por último
+    assert.equal(await r1, false);
+    assert.deepEqual(tela, ['luz paga']);
+  });
+
+  await caso('FIN-R2-32: o erro e o "terminou" da leitura velha também não mexem na tela', async () => {
+    const ler = L.soAMaisNova();
+    let erro = null;
+    let carregando = true;
+    const rede = adiada();
+    const loja = adiada();
+    const r1 = ler(() => rede.p, () => {}, (e) => (erro = e), () => (carregando = false));
+    const r2 = ler(() => loja.p, () => {}, (e) => (erro = e), () => (carregando = false));
+    rede.falha(new Error('velha'));
+    await r1;
+    assert.equal(erro, null);
+    assert.equal(carregando, true); // a nova ainda não voltou
+    loja.ok([{ loja: 'A' }]);
+    await r2;
+    assert.equal(carregando, false);
+  });
+
+  await caso('FIN-R2-36: falha não é "nenhuma cadastrada"; vazio só com a leitura certa e sem itens', () => {
+    assert.equal(L.vazioDe('erro', 0, 'Nenhuma forma cadastrada.'), null);
+    assert.equal(L.vazioDe('carregando', 0, 'Nenhuma forma cadastrada.'), null);
+    assert.equal(L.vazioDe('ok', 3, 'Nenhuma forma cadastrada.'), null);
+    assert.equal(L.vazioDe('ok', 0, 'Nenhuma forma cadastrada.'), 'Nenhuma forma cadastrada.');
+  });
+
+  await caso('FIN-R2-35: 01:30 UTC de 29/11 é 22:30 de 28/11 na loja — data e hora, e só a hora no TEF', () => {
+    const instante = '2026-11-29T01:30:00Z';
+    assert.equal(H.dataHoraNaLoja(instante), '28/11, 22:30');
+    assert.equal(H.dataHoraNaLoja(instante, { hour: '2-digit', minute: '2-digit' }), '22:30');
+    assert.equal(H.dataHoraNaLoja(null), '—');
+    assert.equal(H.dataHoraNaLoja('torto'), '—');
+  });
+
+  await caso('FIN-R2-35: Turnos e o TEF não formatam hora sem o fuso da loja', () => {
+    for (const arq of [join(src, 'app', 'caixa', 'fechamentos', 'page.tsx'), join(src, 'app', 'tef', 'page.tsx')]) {
+      const texto = readFileSync(arq, 'utf8');
+      const ruins = texto
+        .split('\n')
+        .filter((l) => /toLocale(Date|Time)String\(/.test(l) || (/toLocaleString\(/.test(l) && /hour|minute|day|month/.test(l) && !/timeZone/.test(l)));
+      assert.deepEqual(ruins, [], `${arq}: hora formatada no fuso do computador`);
+      assert.match(texto, /dataHoraNaLoja/);
+    }
+  });
+
+  await caso('V64: Financeiro, Turnos e Formas de pagamento leem pela fila da leitura mais nova', () => {
+    for (const arq of [
+      join(src, 'app', 'financeiro', 'page.tsx'),
+      join(src, 'app', 'caixa', 'fechamentos', 'page.tsx'),
+      join(src, 'app', 'formas-pagamento', 'page.tsx'),
+      join(src, 'components', 'financeiro', 'formas-pagamento-card.tsx'),
+    ]) {
+      const texto = readFileSync(arq, 'utf8');
+      assert.match(texto, /soAMaisNova\(\)/, `${arq}: sem a fila da leitura mais nova`);
+      assert.doesNotMatch(texto, /formasPagamento\(\)\.catch\(\(\) => \[\]\)/, `${arq}: a falha vira lista vazia`);
+    }
+  });
+
+  await caso('FIN-R2-29: a taxa extra lida do jeito brasileiro — "2,50" é 2,5, "1.200" é 1200, "12a" é recusado', () => {
+    assert.equal(V.lerValorDigitado('2,50'), 2.5);
+    assert.equal(V.lerValorDigitado('3,75'), 3.75);
+    assert.equal(V.lerValorDigitado('1.200'), 1200);
+    assert.equal(V.lerValorDigitado('2.50'), 2.5);
+    assert.ok(Number.isNaN(V.lerValorDigitado('12a')));
+    assert.equal(V.lerValorDigitado(''), null);
+    const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
+    assert.match(tela, /lerValorDigitado\(dto\.taxaExtra\)/, 'a tela manda o texto cru da taxa');
+  });
+
+  console.log(`check:financeiro-telas — ${n} casos ok`);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}

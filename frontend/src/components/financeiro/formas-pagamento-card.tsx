@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { soAMaisNova, vazioDe, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -24,13 +25,25 @@ export function FormasPagamentoCard() {
   const [nome, setNome] = useState('');
   const [tipo, setTipo] = useState('outro');
   const [busy, setBusy] = useState(false);
+  // Carregando, erro e vazio são estados diferentes (FIN-R2-36): a falha de leitura dizia "Nenhuma cadastrada.".
+  const [estado, setEstado] = useState<EstadoDaLeitura>('carregando');
+  const ler = useRef(soAMaisNova()).current;
 
   async function carregar() {
-    setFormas((await api.formasPagamento().catch(() => [])) as any[]);
+    await ler(
+      () => api.formasPagamento() as Promise<any>,
+      (r) => {
+        setFormas(Array.isArray(r) ? r : []);
+        setEstado('ok');
+      },
+      () => setEstado('erro'),
+    );
   }
   useEffect(() => {
-    carregar();
+    void carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const vazio = vazioDe(estado, formas.length, 'Nenhuma cadastrada.');
 
   async function adicionar() {
     if (!nome.trim()) return toast.error('Informe o nome.');
@@ -75,8 +88,15 @@ export function FormasPagamentoCard() {
             {f.nome}
           </button>
         ))}
-        {formas.length === 0 && <span className="text-xs text-muted-foreground">Nenhuma cadastrada.</span>}
+        {estado === 'carregando' && <span className="text-xs text-muted-foreground">Carregando…</span>}
+        {vazio && <span className="text-xs text-muted-foreground">{vazio}</span>}
       </div>
+      {estado === 'erro' && (
+        <p role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive">
+          Não foi possível ler as formas{formas.length ? ' (mostrando a última lista lida)' : ''}.
+          <Button type="button" variant="outline" size="sm" onClick={() => void carregar()}>Tentar de novo</Button>
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         <Input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Cartão Ame, Vale-refeição" className="max-w-[220px]" />
         <select aria-label="Tipo" value={tipo} onChange={(e) => setTipo(e.target.value)} className={selectCls}>
