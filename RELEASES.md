@@ -13,6 +13,57 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 2 — caixa e contas (29/11; #1447; sem migration; ERR-711 a ERR-718).** Suprimento,
+  sangria, baixa e estorno reenviados entram uma vez só (a chave que a tela gera ao abrir o diálogo é o id do lançamento); o
+  diálogo do caixa fica preso ao turno em que abriu; a conta com baixa parcial não muda de tipo, não desce abaixo do pago e só
+  se exclui depois do estorno; o "Pagar" abre o diálogo com o valor e a forma da baixa; a contagem pede também as formas que
+  entraram no turno; as pendências do delivery são conferidas dentro da trava do fechamento; a ocorrência de diferença de caixa
+  passa a gravar (nunca gravava — ERR-711); a projeção soma as recorrências e lê saldo e contas no mesmo instante; o próximo
+  vencimento sai igual em qualquer fuso (fim do mês = último dia). **Vai no `.zip`** (caixa e contas rodam no servidor da
+  loja). Não pede `.exe`.
+- **Auditoria do Financeiro, rodada 2 — o total da venda, o totem e o TEF (29/11; #1446, #1450; sem migration; ERR-723,
+  ERR-724, ERR-729 a ERR-731).** Uma regra só do total em centavos (`common/total-da-venda.ts` e a cópia da tela) no balcão,
+  troco, comanda, acerto do garçom, mesa, PDV e totem (R$ 10,95 + 10% = R$ 12,05 em todo lugar); o totem só registra a venda
+  com o cobrado igual ao total; TEF: a venda em espera leva as cobranças e não cobra de novo, a troca de forma depois da
+  aprovação trava até receber igual ou estornar, sem a configuração lida não recebe em cartão/Pix, o cancelamento automático
+  só do que a maquininha não pegou, o agente guarda o resultado antes de entregar e não manda a mesma cobrança duas vezes, o
+  painel não troca o provedor. **Vai no `.zip`**. Não pede `.exe`; o `backend/scripts/tef-worker.mjs` (roda à mão) precisa
+  da cópia nova.
+- **Auditoria do Financeiro, rodada 2 — Pix e sinal, DRE, extrato, sync e a taxa do iFood (29/11; #1451, #1452, #1453,
+  #1458, #1461; migration 520 só nuvem, APLICADA em 29/11; ERR-736 a ERR-741, ERR-749).** O sinal de 100% quita na aprovação
+  e o pré-pago fica fora da gaveta; o aviso repetido do Pix não marca o pedido inteiro como pago e o "Já paguei" responde o
+  gravado; a fila do estorno não perde o cancelamento tardio e o resultado só grava quem tem a vez; a gorjeta de canal sai da
+  receita da DRE; o extrato só em real e o FITID repetido casa pelo conteúdo; a taxa de serviço do iFood (receita dele) sai
+  do faturamento, também nos pedidos antigos, pela consulta; a conta do banco pela identidade (a 520). **#1451 vai no `.zip`**
+  (o recebimento roda na loja). **#1453 PEDE `.exe`** (`backend/edge/sync-daemon.mjs`: o caixa fechado sem internet não volta
+  a aberto pelo sync). #1452, #1458 e #1461 são da nuvem (valem com o deploy).
+- **Auditoria do Financeiro, rodada 2 — telas, via do delivery e a comanda alterada (29/11; #1462, #1463, #1464; sem
+  migration; ERR-755 a ERR-760).** A taxa extra da forma digitada com vírgula não vira zero; Financeiro e Turnos só aplicam a
+  leitura mais nova (também no CSV); a hora de Turnos e do TEF no fuso da loja; Formas de pagamento separa erro de vazio e não
+  semeia em dobro; a via do delivery mostra a taxa de serviço, o desconto da loja e o que o canal pagou até fechar no total; a
+  comanda de delivery alterada ajusta o caixa só pela diferença (sinal + resto viravam 100 + 100). **Vai no `.zip`** (a via
+  sai no servidor da loja). Não pede `.exe`.
+- **Auditoria de Integrações, rodada 1 — a entrada dos canais e o aceite (29/11; #1445, #1448; sem migration; ERR-719 a
+  ERR-722, ERR-725 a ERR-728).** O Cardápio Web com adicionais entra pelo total da linha; Open Delivery: pago só com saldo
+  zero, a taxa de entrega de `otherFees` e o horário do agendado; o iFood só recebe a confirmação de "pronto"/"cancelado"
+  depois da venda ou do estorno feitos (o pedido fica em destaque na Chegada e repete); o código do produto vence o da
+  variação e o cadastro recusa código de variação repetido; os totens a pagar não travam a fila do aceite. **Vai no `.zip`**
+  (o aceite e a fila rodam no servidor da loja). Não pede `.exe`.
+- **Auditoria de Integrações, rodada 1 — os eventos do iFood e da 99 (29/11; #1454, #1455; sem migration; ERR-743 a
+  ERR-748).** Item tirado pelo iFood e pedido de mudança de endereço viram caso na central; a confirmação de leitura e o
+  polling conferidos; avaliações até o fim da janela e a cada 30 min por loja mesmo com deploy; a 99: o fim que chega antes do
+  pedido, o entregador fora de ordem e o parcial com o detalhe incompleto. Nuvem (pollers e avisos); vai no `.zip` só como
+  parte do backend. Não pede `.exe`.
+- **Auditoria de Integrações, rodada 1 — catálogo, pausas e conferência (29/11; #1459, #1460; sem migration; ERR-750 a
+  ERR-754).** A publicação completa da 99 só com o marcado e disponível, o código PDV como identidade, a pausa só confirmada;
+  "Sem preço no app" na conferência; Orzuni e GoGeM só "aplicado" com a confirmação; a pausa até o fim do dia; a venda de canal
+  e a comanda alterada pela regra única do total. **Vai no `.zip`**. Não pede `.exe`.
+- **Auditoria de Integrações, rodada 1 — Open Delivery, Cardápio Web, Anota Aí, porta DMS e telas (29/11; #1465, #1466,
+  #1467; sem migration; ERR-761 a ERR-767).** O reconhecimento do Open Delivery no endereço certo; o Cardápio Web com as ações
+  de preparo, despacho e entrega separadas e o cursor que não anda na falha; o Anota Aí tenta de novo o aceite que falhou e não
+  anda o status sem a venda; a porta com microssegundos e data que não existe = 400; o Farol lê cabeçalho e itens no mesmo
+  instante; as telas de integrações com a permissão exata, o religar pela via usada, "Ativos" × "Suspensos" e o selo do DMS
+  Graph. **#1465 vai no `.zip`** (despacho e conclusão rodam na loja); #1466 e #1467 são da nuvem. Não pede `.exe`.
 - **O atendente virtual dentro do Regem — fase A1, o motor desligado (29/11; mig 519 `atendente_turno`, só nuvem;
   `docs/plano-atendente-no-regem.md`).** Só da nuvem (o motor e a tabela não existem no servidor da loja). **Pede `.exe`**
   só porque o `backend/edge/sync-daemon.mjs` passa a conhecer a tabela nova (`atendente_turno` em `SO_NUVEM`); o `.zip` leva
