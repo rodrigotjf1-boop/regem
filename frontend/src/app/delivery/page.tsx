@@ -30,6 +30,7 @@ import { DialogoPausa } from '@/components/delivery/pausa/dialogo-pausa';
 import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
 import { lerValorDigitado } from '@/lib/valor-digitado';
 import { centavosAReceber } from '@/lib/valor-na-porta';
+import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -99,13 +100,8 @@ const STATUS_VIVO: Record<string, { label: string; cls: string }> = {
 // Pedidos "pendentes" (pré-despacho) e "em andamento" (em rota).
 const ST_PENDENTES = ['novo', 'confirmado', 'pronto'];
 
-/**
- * Pedido AGENDADO (mig 455, D4) que ainda não entrou em preparo: o servidor manda `agendadoComeca` (o horário menos o tempo
- * de entrega/retirada). Até lá ele é "Agendado" (situação que filtra) e não conta atraso; na hora, vira "Em produção".
- */
-const aguardaAgendado = (p: any, agoraMs = Date.now()) =>
-  !!p?.agendadoComeca && ['novo', 'confirmado'].includes(p?.status) && agoraMs < new Date(p.agendadoComeca).getTime();
-const horaDe = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+// Pedido AGENDADO (mig 455, D4) que ainda não entrou em preparo: "Agendado" (situação que filtra), sem contar atraso; na
+// hora, vira "Em produção". A regra é a mesma da Retirada e da agenda das Encomendas (`lib/agendado-aguarda.ts`).
 const ORDEM_PENDENTE: Record<string, number> = { novo: 0, confirmado: 1, pronto: 2 };
 
 export default function DeliveryPage() {
@@ -1106,7 +1102,7 @@ function ListaPedidos({
     // Pedido agendado que ainda aguarda (mig 455): "Agendado · começa HH:MM", neutro, sem contar atraso.
     const aguarda = aguardaAgendado(p, agora);
     const sv = aguarda
-      ? { label: `Agendado · começa ${horaDe(p.agendadoComeca)}`, cls: 'bg-secondary text-foreground' }
+      ? { label: rotuloDoAgendado(p), cls: 'bg-secondary text-foreground' }
       : STATUS_VIVO[p.status] ?? { label: p.status, cls: 'bg-muted text-foreground' };
     // Atraso (só nos pendentes): prazo de preparo estourado — no agendado, contado do começo do preparo.
     const prepMax = p.tipo === 'retirada' ? cfg?.prepBalcaoMax ?? 25 : cfg?.prepDeliveryMax ?? 55;

@@ -537,6 +537,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ultimoEndereco: cli?.ultimo ?? null,
       emCurso,
       ...(emCurso ? { dicaEmCurso: 'Há um pedido em montagem: pergunte se quer continuar ou acrescentar algo — não mande o link do cardápio.' } : {}),
+      // O pedido AGENDADO (teste do dono, 29/11/2026): o atendente leu "onze e meia" como 11:30 da manhã e respondeu "essa
+      // hora já passou" sem perguntar ao sistema. Com a loja aceitando agendar e nada marcado, a regra vem junto da consulta.
+      ...(menu?.loja?.agendado?.ativo && !agendamentoDoCarrinho(c)
+        ? {
+            comoAgendar:
+              'Se o cliente disser um horário para o pedido, mande mexer_no_pedido com acao = agendar e observacao = o horário como ele disse, AGORA, antes de responder sobre o horário — nunca diga que já passou, que a loja está fechada nele ou que é de manhã sem a resposta do sistema.',
+          }
+        : {}),
       ...(ultimo
         ? {
             ultimoPedido: {
@@ -720,6 +728,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         // "8 horas" numa loja que atende à noite (regra do dono, 28/11/2026): o atendente diz o horário ENTENDIDO.
         (conf.entendido
           ? `. O cliente disse ${conf.entendido.disse}; pelo horário de atendimento da loja, ficou ${conf.entendido.ficou} — diga ao cliente o horário entendido (ex.: "vou agendar para as ${conf.entendido.ficou}, no nosso horário de atendimento")`
+          : '') +
+        // Ainda sem "entrega ou retirada" (teste do dono, 29/11/2026): o horário serve só para RETIRAR — a entrega leva mais
+        // tempo de preparo. O atendente diz isso ao perguntar entrega ou retirada; escolhida a entrega, o Regem recusa este
+        // horário e devolve os da entrega.
+        (conf.soRetirada
+          ? `. ATENÇÃO: este horário serve só para RETIRAR na loja (a entrega leva mais tempo de preparo)${conf.entregaMaisPerto?.length ? `; para entrega, os mais perto são ${conf.entregaMaisPerto.join(' e ')}` : ''} — ao perguntar entrega ou retirada, diga isso ao cliente`
           : '') +
         (conf.pixObrigatorio ? '. O pedido agendado é pago no Pix, na hora: o Regem manda o código depois de registrar' : ''),
     );
@@ -2574,6 +2588,32 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return this.semMudar(ctx, menu, recusa('tipo', tipo === 'retirada' ? 'A loja não faz retirada pelo cardápio.' : 'A loja não faz entrega pelo cardápio.'));
     // O pedido AGENDADO (D4c, mig 455): com o horário marcado, a loja fechada (ou pausada) não barra — ele é para depois.
     const agendadoAqui = agendamentoDoCarrinho(await this.carrinhoAberto(ctx));
+    // O horário foi marcado ANTES de o cliente dizer o tipo (teste do dono, 29/11/2026): ele confere de novo para o tipo
+    // escolhido — a entrega leva mais tempo de preparo (e pode ter outro horário) que a retirada. Não serve: nada muda e o
+    // atendente oferece os horários livres deste tipo ou o outro tipo.
+    if (agendadoAqui) {
+      const serve = await this.cardapio.horarioGuardadoServe(ctx.token, agendadoAqui, tipo);
+      if (serve.ok === false) {
+        const outro = tipo === 'entrega' ? 'retirada' : 'entrega';
+        // O outro tipo só é oferecido no horário marcado quando ele SERVE de fato (conferido agora, pelas mesmas regras).
+        const outroServe = oferecidos.includes(outro) && (await this.cardapio.horarioGuardadoServe(ctx.token, agendadoAqui, outro)).ok;
+        const mensagem = / Escolha outro\.$/.test(serve.mensagem)
+          ? serve.mensagem.replace(/\. Escolha outro\.$/, ` para ${tipo}.`)
+          : serve.mensagem;
+        const comoOutro = outro === 'retirada' ? 'retirar na loja' : 'receber em casa';
+        return this.semMudar(
+          ctx,
+          menu,
+          recusa('horario', mensagem, {
+            ...(serve.sugestoes.length ? { sugestoes: serve.sugestoes } : {}),
+            comoResponder:
+              `diga que o horário marcado não serve para ${tipo}${outroServe ? ` (serve para ${outro})` : ''} e ofereça, como opções, ` +
+              `os horários das sugestoes${outroServe ? ` ou ${comoOutro} no horário marcado` : ''}; escolhido um horário, ` +
+              'mexer_no_pedido com acao = agendar e observacao = o dia e a hora, e depois o tipo de novo',
+          }),
+        );
+      }
+    }
     if (!abertos.includes(tipo) && !agendadoAqui) {
       const volta = menu?.proximaAbertura?.[tipo];
       // Pausa do painel (mig 392): o motivo e a volta, o mesmo texto que o cardápio recusa.

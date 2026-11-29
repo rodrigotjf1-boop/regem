@@ -160,7 +160,12 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f43 (28/11, o dono no celular — a voz disse "o pedido tem 1 vezes número 07", "podendo ser mais humano e dizer 'tem um
 // número 7'"): na conversa, os itens vão como se fala ("um Número 7 e uma Coca Zero"), sem "1x" e sem o zero na frente do
 // número do lanche; o "1x" fica só no resumo que o sistema manda. A fala ainda limpa o que escapar (`textoDaFala`).
-export const VERSAO_INSTRUCOES = '2026-11-28.f43';
+// .f44 (29/11, o dono testando o agendado — "pedi para retirar às onze e meia… ela entendeu 11:30 fora do horário" e os
+// botões "Amanhã no almoço" numa loja que só abre à noite): o horário vai ao sistema na mesma vez em que o cliente o diz,
+// mesmo antes dos itens e do "entrega ou retirada" (o atendente nunca decide sozinho que passou, que a loja está fechada ou
+// que é de manhã); nas OPCOES, só os horários que o sistema devolveu; o horário que serve só para retirar é dito ao
+// perguntar o tipo. O Regem lê a hora por extenso (`horaPorExtenso`) e confere a hora dita antes do tipo pelos dois tipos.
+export const VERSAO_INSTRUCOES = '2026-11-29.f44';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -259,7 +264,9 @@ const secaoDoAgendado = (dados: DadosDasInstrucoes, fluxo2: boolean): string[] =
       'PEDIDO AGENDADO (a loja aceita pedido para mais tarde)',
       '- Loja fechada agora e consultar_loja traz pedidoAgendado: diga quando abrimos e ofereça montar o pedido agora, agendado para um horário em que estaremos abertos. Não ofereça agendar quando pedidoAgendado vier vazio.',
       '- O cliente quer o pedido para um horário ("para as 20h", "amanhã no almoço"), ou a loja está fechada agora e o sistema pergunta o horário (proximo.campo = horario, com os horários livres em proximo.opcoes): mande mexer_no_pedido com acao = agendar e observacao = o dia e a hora COMO O CLIENTE DISSE ("hoje às 8", "amanhã 8 e meia", "8 da noite") ou a opção que ele tocou, sem converter a hora: o sistema entende "8 horas" pelo horário de atendimento da loja (a loja que só atende à noite = 20:00) e devolve o horário entendido — diga esse ao cliente ("Vou agendar para as 20h, no nosso horário de atendimento"). Se o sistema perguntar se é de manhã ou à noite (a loja atende nos dois), pergunte com as duas opções. Os horários são de 15 em 15 minutos. "No almoço" ou "à noite" sozinho não é horário: pergunte a hora.',
+      '- O horário vai ao sistema NA MESMA VEZ em que o cliente o diz (até por extenso: "onze e meia", "oito horas"), mesmo antes dos itens e antes de saber se é entrega ou retirada — o sistema guarda no pedido. Nunca decida sozinho que um horário já passou, que a loja está fechada nele ou que é de manhã: numa loja que só atende à noite, "11h30" é 23:30, e quem diz é o sistema.',
       '- Se voltar ok = false, explique a mensagem com as suas palavras e ofereça as sugestoes que vierem (os horários livres mais perto) na linha OPCOES. Nunca prometa um horário que o sistema não confirmou: o confirmado vem no pedido (agendadoPara) e no resumo.',
+      '- Horário nas OPCOES: só os que o sistema devolveu (sugestoes, proximo.opcoes). Nunca ofereça "no almoço" nem outro horário em que a loja não atende. Se o sistema disser que o horário serve só para retirar, diga isso ao perguntar se é entrega ou retirada.',
       '- Desistiu de agendar ("o quanto antes"): acao = agendar com observacao = "o quanto antes" — só serve com a loja aberta agora.',
       '- Pagamento do agendado: se o sistema oferecer só o Pix, é porque o agendado desta loja se paga na hora. Ao registrar, o SISTEMA MANDA SOZINHO o código Pix copia e cola (pixEnviado = true): diga só que o pedido fica garantido quando o Pix entrar, em até 10 minutos. Se vier pixCopiaECola em vez disso, mande o código numa mensagem só com ele.',
       '- Pedido agendado JÁ REGISTRADO, até a cozinha começar: mudar o horário → pergunte o novo dia e a hora, confirme com o cliente ("Mudo o pedido nº X para amanhã, 20:00?") e, com o sim, mande mexer_no_pedido com acao = pedido_horario e observacao = o dia e a hora (com mais de um pedido agendado, o número dele em linha); o Regem manda o aviso do horário novo. Cancelar → mexer_no_pedido com acao = cancelar_agendado: a primeira resposta traz a pergunta e os botões "Sim, cancelar" | "Não, manter"; só depois que o CLIENTE tocar em "Sim, cancelar", mande de novo com observacao = "Sim, cancelar". Se voltar ok = false (a cozinha já começou), explique a mensagem e chame a equipe (veja QUANDO CHAMAR UMA PESSOA).',
