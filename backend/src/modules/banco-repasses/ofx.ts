@@ -24,7 +24,8 @@ export type MotivoDaRecusa =
   | 'sem_conta'
   | 'varias_contas'
   | 'cartao'
-  | 'moeda';
+  | 'moeda'
+  | 'retificacao';
 
 /**
  * A moeda que o Regem lê no extrato: só o REAL (FIN-R2-12, auditoria do Financeiro, 29/11/2026). O OFX diz a moeda do extrato
@@ -246,36 +247,49 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
   if (inicio < 0) throw new ArquivoRecusado('nao_ofx');
 
   const pilhaDeBlocos: string[] = [];
+  // As contas do arquivo pela DUPLA banco + número (FIN-R3-09, rodada 3 do Financeiro, 29/11/2026): duas instituições com o mesmo
+  // número de conta eram "uma conta" e as duas entravam na conta da última.
   const contas = new Set<string>();
   let banco = '';
   let contaBruta = '';
   let temCartao = false;
   let temConta = false;
+  // O arquivo pode trazer mais de uma resposta da mesma conta (dois meses): o período vai do início mais antigo ao fim mais recente
+  // e o saldo é o da data mais recente (FIN-R3-14 — antes valia o da 1ª resposta, e "Último extrato" abria o mês anterior).
   let periodoDe: string | null = null;
   let periodoAte: string | null = null;
-  let saldoCentavos: number | null = null;
-  let saldoEm: string | null = null;
+  const saldos: { centavos: number | null; em: string | null }[] = [];
+  let saldoAtual: { centavos: number | null; em: string | null } | null = null;
   const linhas: LinhaOfx[] = [];
   let recusadas = 0;
   let atual: Campos | null = null;
   let contaAtual: Campos | null = null;
-  let moeda: string | null = null;
+  // Toda moeda declarada vale, não só a 1ª (FIN-R2-12: a 2ª resposta em dólar entrava somada).
+  let moedaDiferente = false;
   let linhaEmOutraMoeda = false;
+  // A retificação do banco (`<CORRECTFITID>`/`<CORRECTACTION>`, FIN-R3-08): o Regem ainda não aplica a troca — recusa o arquivo.
+  let temRetificacao = false;
 
   const fecharConta = () => {
     if (!contaAtual) return;
     const id = (contaAtual.ACCTID ?? '').trim();
     if (id) {
-      contas.add(id);
+      const bancoDaConta = (contaAtual.BANKID ?? '').trim().replace(/^0+(?=\d)/, '');
+      contas.add(`${bancoDaConta}|${[...id].filter(ehDigito).join('') || id}`);
       contaBruta = id;
-      banco = (contaAtual.BANKID ?? '').trim().replace(/^0+(?=\d)/, '');
+      banco = bancoDaConta;
     }
     contaAtual = null;
+  };
+  const fecharSaldo = () => {
+    if (saldoAtual) saldos.push(saldoAtual);
+    saldoAtual = null;
   };
   const fecharLinha = () => {
     if (!atual) return;
     const campos = atual;
     atual = null;
+    if (campos.CORRECTFITID !== undefined || campos.CORRECTACTION !== undefined) temRetificacao = true;
     // A linha em OUTRA moeda (`<CURRENCY><CURSYM>USD`): o valor dela não é em real. (`<ORIGCURRENCY>` só informa a moeda de
     // origem — o valor já vem convertido para a do extrato.)
     if (campos.CURRENCY !== undefined && (campos.CURSYM ?? '').trim() && (campos.CURSYM ?? '').trim().toUpperCase() !== MOEDA_DO_EXTRATO)
@@ -332,6 +346,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     if (fecha) {
       if (nome === 'STMTTRN') fecharLinha();
       else if (nome === 'BANKACCTFROM' || nome === 'CCACCTFROM') fecharConta();
+      else if (nome === 'LEDGERBAL') fecharSaldo();
       const p = pilhaDeBlocos.lastIndexOf(nome);
       if (p >= 0) pilhaDeBlocos.length = p;
       continue;
@@ -354,6 +369,10 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
       if (nome === 'CCACCTFROM') contaAtual = {};
       pilhaDeBlocos.push(nome);
       continue;
+    }
+    if (nome === 'LEDGERBAL') {
+      fecharSaldo(); // o SGML que não fechou o saldo anterior
+      saldoAtual = { centavos: null, em: null };
     }
     if (nome === 'LEDGERBAL' || nome === 'BANKTRANLIST' || nome === 'AVAILBAL' || nome === 'STMTRS' || nome === 'OFX') {
       pilhaDeBlocos.push(nome);
@@ -379,21 +398,34 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     } else if (contaAtual) {
       if (contaAtual[nome] === undefined) contaAtual[nome] = limpo;
     } else if (nome === 'CURDEF') {
-      if (moeda === null && limpo.trim()) moeda = limpo.trim().toUpperCase();
-    } else if (pilhaDeBlocos.includes('LEDGERBAL')) {
-      if (nome === 'BALAMT' && saldoCentavos === null) saldoCentavos = centavosDe(limpo);
-      if (nome === 'DTASOF' && saldoEm === null) saldoEm = diaDe(limpo);
+      if (limpo.trim() && limpo.trim().toUpperCase() !== MOEDA_DO_EXTRATO) moedaDiferente = true;
+    } else if (saldoAtual && pilhaDeBlocos.includes('LEDGERBAL')) {
+      if (nome === 'BALAMT' && saldoAtual.centavos === null) saldoAtual.centavos = centavosDe(limpo);
+      if (nome === 'DTASOF' && saldoAtual.em === null) saldoAtual.em = diaDe(limpo);
     } else if (pilhaDeBlocos.includes('BANKTRANLIST')) {
-      if (nome === 'DTSTART' && periodoDe === null) periodoDe = diaDe(limpo);
-      if (nome === 'DTEND' && periodoAte === null) periodoAte = diaDe(limpo);
+      const dia = nome === 'DTSTART' || nome === 'DTEND' ? diaDe(limpo) : null;
+      if (dia && nome === 'DTSTART' && (periodoDe === null || dia < periodoDe)) periodoDe = dia;
+      if (dia && nome === 'DTEND' && (periodoAte === null || dia > periodoAte)) periodoAte = dia;
     }
   }
   fecharLinha();
   fecharConta();
+  fecharSaldo();
 
   if (temCartao && !temConta) throw new ArquivoRecusado('cartao');
   if (contas.size > 1) throw new ArquivoRecusado('varias_contas');
-  if ((moeda !== null && moeda !== MOEDA_DO_EXTRATO) || linhaEmOutraMoeda) throw new ArquivoRecusado('moeda');
+  if (moedaDiferente || linhaEmOutraMoeda) throw new ArquivoRecusado('moeda');
+  if (temRetificacao) throw new ArquivoRecusado('retificacao');
+  // O saldo da data mais recente; sem data, vale o último do arquivo (o de uma resposta só segue o de sempre).
+  let saldoCentavos: number | null = null;
+  let saldoEm: string | null = null;
+  for (const s of saldos) {
+    if (s.centavos === null) continue;
+    if (saldoCentavos === null || (s.em ?? '') >= (saldoEm ?? '')) {
+      saldoCentavos = s.centavos;
+      saldoEm = s.em;
+    }
+  }
   const digitosDaConta = [...contaBruta].filter(ehDigito).join('');
   if (!digitosDaConta) throw new ArquivoRecusado('sem_conta');
   if (linhas.length === 0 && recusadas === 0 && saldoCentavos === null) throw new ArquivoRecusado('nao_ofx');

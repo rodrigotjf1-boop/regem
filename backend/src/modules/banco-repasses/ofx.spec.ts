@@ -231,4 +231,49 @@ describe('leitor de OFX', () => {
       expect(e.linhas[0].memo.length).toBeLessThanOrEqual(512);
     });
   });
+
+  // Rodada 3 da auditoria do Financeiro (29/11/2026): o arquivo com MAIS DE UMA resposta (`<STMTTRNRS>`) — o banco que manda dois
+  // meses, duas moedas ou duas instituições no mesmo OFX — e a retificação do banco.
+  describe('arquivo com várias respostas e retificação', () => {
+    type Resposta = { banco?: string; conta?: string; moeda?: string; de: string; ate: string; saldo: string; asof: string; linhas: string };
+    const resposta = (o: Resposta) => `<STMTTRNRS><TRNUID>1<STATUS><CODE>0<SEVERITY>INFO</STATUS><STMTRS><CURDEF>${o.moeda ?? 'BRL'}
+<BANKACCTFROM><BANKID>${o.banco ?? '0341'}<BRANCHID>1234<ACCTID>${o.conta ?? '12345-6'}<ACCTTYPE>CHECKING</BANKACCTFROM>
+<BANKTRANLIST><DTSTART>${o.de}<DTEND>${o.ate}
+${o.linhas}
+</BANKTRANLIST><LEDGERBAL><BALAMT>${o.saldo}<DTASOF>${o.asof}</LEDGERBAL></STMTRS></STMTTRNRS>`;
+    const arquivo = (...r: string[]) =>
+      Buffer.from(`OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\nCHARSET:1252\n\n<OFX><BANKMSGSRSV1>\n${r.join('\n')}\n</BANKMSGSRSV1></OFX>`, 'latin1');
+    const outubro: Resposta = { de: '20261001000000[-3:BRT]', ate: '20261031235959[-3:BRT]', saldo: '100,00', asof: '20261031', linhas: linhaSgml('20261015', '10,00', 'OUT1', 'PIX OUTUBRO') };
+    const novembro: Resposta = { de: '20261101000000[-3:BRT]', ate: '20261130235959[-3:BRT]', saldo: '250,00', asof: '20261130', linhas: linhaSgml('20261115', '20,00', 'NOV1', 'PIX NOVEMBRO') };
+
+    it('FIN-R2-12: a 2ª resposta em dólar no mesmo arquivo — recusado (antes só o 1º CURDEF valia e o dólar entrava somado)', () => {
+      expect(motivo(arquivo(resposta(outubro), resposta({ ...novembro, moeda: 'USD' })))).toBe('moeda');
+      expect(motivo(arquivo(resposta({ ...outubro, moeda: 'USD' }), resposta(novembro)))).toBe('moeda');
+    });
+
+    it('FIN-R3-09: duas instituições com o MESMO número de conta — recusado (antes as duas entravam na conta da última)', () => {
+      expect(motivo(arquivo(resposta(outubro), resposta({ ...novembro, banco: '237' })))).toBe('varias_contas');
+      // o mesmo banco escrito com e sem zeros à esquerda é o mesmo banco
+      expect(motivo(arquivo(resposta(outubro), resposta({ ...novembro, banco: '341' })))).toBe('leu');
+    });
+
+    it('FIN-R3-14: dois meses da MESMA conta — o período vai do mais antigo ao mais recente e o saldo é o do mais recente, em qualquer ordem', () => {
+      for (const ordem of [[outubro, novembro], [novembro, outubro]]) {
+        const e = lerOfx(arquivo(...ordem.map(resposta)));
+        expect(e).toMatchObject({ periodoDe: '2026-10-01', periodoAte: '2026-11-30', saldoCentavos: 25000, saldoEm: '2026-11-30' });
+        expect(e.linhas.map((l) => l.fitid).sort()).toEqual(['NOV1', 'OUT1']);
+      }
+    });
+
+    it('FIN-R3-08: retificação do banco (CORRECTFITID / CORRECTACTION) — recusado antes de gravar, em vez de somar o original e o substituto', () => {
+      const original = linhaSgml('20261105', '10,00', 'F1', 'PIX RECEBIDO');
+      const substituto = linhaSgml('20261105', '12,00', 'F2', 'PIX RECEBIDO', '<CORRECTFITID>F1<CORRECTACTION>REPLACE');
+      expect(motivo(SGML(`${original}\n${substituto}`))).toBe('retificacao');
+      expect(motivo(SGML(linhaSgml('20261105', '10,00', 'F3', 'X', '<CORRECTFITID>F1<CORRECTACTION>DELETE')))).toBe('retificacao');
+      expect(motivo(SGML(linhaSgml('20261105', '10,00', 'F3', 'X', '<CORRECTACTION>REPLACE')))).toBe('retificacao');
+      const xml = XML.replace('<FITID>A2</FITID>', '<FITID>A2</FITID><CORRECTFITID>A1</CORRECTFITID><CORRECTACTION>REPLACE</CORRECTACTION>');
+      expect(motivo(xml)).toBe('retificacao');
+      expect(motivo(SGML(original))).toBe('leu');
+    });
+  });
 });
