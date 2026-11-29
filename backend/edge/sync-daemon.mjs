@@ -496,7 +496,10 @@ async function setState(k, v) {
 // E a ORDEM DE PRODUÇÃO encerrada (ERR-075, V60): concluída aqui sem internet — com a entrada no estoque —, não volta a
 // "pendência crítica" pela rotina da nuvem que marcou a cópia dela depois. As encerradas são as de
 // `OrdemProducaoService.ENCERRADAS` (o ordem-encerrada.spec confere). Entre duas encerradas, a data.
-const ESTADOS_TERMINAIS = { comanda: ['fechada', 'cancelada'], producao_pedido: ['entregue', 'cancelado'], atendimento_chamado: ['resolvido'], ordem_producao: ['concluida_total', 'concluida_parcial', 'nao_concluida', 'cancelada'] };
+// E o CAIXA FECHADO (FIN-R2-28, auditoria do Financeiro, 29/11/2026): fechado aqui sem internet, não volta a "aberto" por uma
+// cópia da nuvem com a data mais nova (lá a sessão ainda aberta recebeu um carimbo depois) — a gaveta conferida reabria e a
+// data do fechamento sumia. Na nuvem, o fechado que sobe daqui vence (sync.service, `fechadoDoCaixaVence`).
+const ESTADOS_TERMINAIS = { comanda: ['fechada', 'cancelada'], producao_pedido: ['entregue', 'cancelado'], atendimento_chamado: ['resolvido'], ordem_producao: ['concluida_total', 'concluida_parcial', 'nao_concluida', 'cancelada'], caixa_sessao: ['fechada'] };
 
 // Quando a linha da nuvem sobrescreve a local (pull e restore, linha a linha e em lote):
 //  • LWW: só se a da nuvem for ESTRITAMENTE mais nova (updated_at);
@@ -562,6 +565,10 @@ function condicaoSobrescrever(tabela, cols) {
     if (tabela === 'ordem_producao' && cols.has('status')) {
       const lst = ESTADOS_TERMINAIS.ordem_producao.map((s) => `'${s}'`).join(',');
       vence.push(`(excluded.status in (${lst}) and ${q(tabela)}.status not in (${lst}))`);
+    }
+    // O CAIXA FECHADO NA NUVEM ENTRA, MESMO MAIS VELHO (FIN-R2-28), sobre o daqui ainda aberto. Entre dois fechados, a data.
+    if (tabela === 'caixa_sessao' && cols.has('status')) {
+      vence.push(`(excluded.status = 'fechada' and ${q(tabela)}.status <> 'fechada')`);
     }
     cond.push(vence.length > 1 ? `(${vence.join(' or ')})` : maisNova);
   }
