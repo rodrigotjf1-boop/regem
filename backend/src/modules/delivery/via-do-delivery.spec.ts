@@ -137,6 +137,24 @@ describe('via do delivery — dados do pedido e impressão', () => {
     expect(ret).toContain('@B OBS: VOU BUSCAR ÀS 20H');
   });
 
+  // IMP-R1-01 (auditoria da Impressão, 28/11/2026): o item de R$ 20 com R$ 20 de desconto bancado pelo canal deixa o pedido em
+  // R$ 0; o `Number(total) || conta` trocava o zero pela conta da via e saía "TOTAL: R$ 20,00" com "PAGO - NADA A COBRAR".
+  it('IMP-R1-01: desconto integral do canal — o total impresso é R$ 0,00, não o subtotal', () => {
+    const zerado = pedido({
+      taxaEntrega: '0', desconto: '0', total: '0.00', valorPagoCliente: '0.00', pago: true,
+      pagamentos: [{ rotulo: 'Pago online', valor: 0, prepago: true }],
+    });
+    const lanche = [{ quantidade: 1, descricao: 'Lanche Fictício', precoUnitario: 20 }];
+    const d: any = dadosDaViaDoDelivery(zerado, lanche);
+    expect(d.totalGeral).toBe(0);
+    const conteudo = producao.renderCupomPerfil(perfilEfetivo('entregador', null), d);
+    expect(conteudo).toMatch(/TOTAL[^\n]*R\$ 0,00/);
+    expect(conteudo).not.toMatch(/TOTAL[^\n]*R\$ 20,00/);
+    expect(conteudo).toContain('PAGO - NADA A COBRAR');
+    // Sem o valor informado (pedido antigo), a via ainda faz a própria conta.
+    expect((dadosDaViaDoDelivery(pedido({ total: null, valorPagoCliente: null }), itens) as any).totalGeral).toBe(34);
+  });
+
   it('pago online sai "PAGO - NADA A COBRAR" (antes, "COBRAR R$ 0,00")', () => {
     const conteudo = producao.renderCupomPerfil(perfilEfetivo('entregador', null), dadosDaViaDoDelivery(pedido({ pago: true }), itens));
     expect(conteudo).toContain('@CB PAGO - NADA A COBRAR');
