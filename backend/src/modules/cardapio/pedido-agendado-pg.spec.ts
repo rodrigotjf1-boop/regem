@@ -330,6 +330,32 @@ descrever('pedido agendado (Postgres)', () => {
     expect(await daLoja()).toEqual([]); // marcado: a volta seguinte não repete
   });
 
+  it('ERR-808: a loja sem config própria nem da rede usa o PADRÃO, nunca o tempo de preparo de outra filial', async () => {
+    const t = (await q(`insert into empresa (nome) values ('teste agendado duas filiais') returning id`))[0].id as string;
+    empresas.push(t);
+    const [a, b] = await Promise.all(
+      ['Filial A', 'Filial B'].map(async (nome) => (await q(`insert into unidade (tenant_id, nome) values ($1,$2) returning id`, [t, nome]))[0].id as string),
+    );
+    // Só a filial B tem config: preparo de retirada de 120 min. A filial A não tem a dela nem a da rede.
+    await q(`insert into cardapio_config (tenant_id, unidade_id, token, ativo, tempo_entrega_min, tempo_retirada_min) values ($1,$2,$3,true,40,120)`, [
+      t,
+      b,
+      `tk-${randomUUID()}`,
+    ]);
+    const ins = (unidade: string) =>
+      q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, client_ref, display_id, cliente_nome, tipo, itens, total, status, agendamento, retirada_tipo)
+         values ($1,$2,'cardapio',$3,'1','Ana','retirada','[]'::jsonb,10,'confirmado', now() + interval '60 minutes','agendado') returning id`,
+        [t, unidade, randomUUID()],
+      ).then((x) => x[0].id as string);
+    const daA = await ins(a); // A: o padrão (20 min) → começa daqui a 40 min, ainda não
+    const daB = await ins(b); // B: 120 min → já começou
+    const proc = new AvisoAgendadoProcessor(db, { avisarAgendadoEmPreparo: async () => undefined } as any);
+    const daEmpresa = (await proc.agendadosEmPreparo()).filter((p) => p.tenantId === t).map((p) => p.id);
+    expect(daEmpresa).toEqual([daB]); // antes: [daA, daB] — a A pegava os 120 min da B
+    expect(daEmpresa).not.toContain(daA);
+  });
+
   it('o KDS: o cartão do agendado começa no tempo de retirada antes do horário e diz "Agendado"', async () => {
     const l = await loja();
     const comanda = (await q(`insert into comanda (tenant_id, status) values ($1, 'aberta') returning id`, [l.t]))[0].id as string;
