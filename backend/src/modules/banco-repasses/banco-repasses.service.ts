@@ -141,14 +141,18 @@ export class BancoRepassesService {
     const { extrato } = lido;
     const unidadeId = await this.lojaDoExtrato(tenantId, atual);
 
-    const conta = rows(await this.db.execute(sql`select id, banco, final from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0];
+    const conta = rows(await this.db.execute(sql`select id, banco, final, identidade from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0];
     const contaDoArquivo = { banco: extrato.banco, final: extrato.finalDaConta };
-    if (conta && (conta.final !== extrato.finalDaConta || conta.banco !== extrato.banco)) {
-      return { caso: 'outra_conta' as CasoDoArquivo, conta: contaDoArquivo, contaDaLoja: { banco: conta.banco as string, final: conta.final as string } };
-    }
-
     // O sal só é criado ao gravar. Sem ele ainda não há lançamento nenhum: um sal de passagem basta para contar as linhas.
     const salGravado = rows(await this.db.execute(sql`select sal from banco_empresa where tenant_id = ${tenantId}`))[0]?.sal as string | undefined;
+    const contaDaLoja = conta ? { banco: conta.banco as string, final: conta.final as string } : null;
+    if (conta && (conta.final !== extrato.finalDaConta || conta.banco !== extrato.banco)) {
+      return { caso: 'outra_conta' as CasoDoArquivo, conta: contaDoArquivo, contaDaLoja };
+    }
+    // O mesmo banco e o mesmo final, mas OUTRA conta (a identidade não bate — decisão do dono, rodada 2 do Financeiro).
+    if (conta?.identidade && salGravado && conta.identidade !== extrato.identidade(salGravado)) {
+      return { caso: 'outra_conta' as CasoDoArquivo, conta: contaDoArquivo, contaDaLoja, mesmoFinal: true };
+    }
     const sal = salGravado ?? randomBytes(32).toString('hex');
     const { lancamentos, informativas } = prepararLinhas(sal, extrato);
 
@@ -252,12 +256,26 @@ export class BancoRepassesService {
           await tx.execute(sql`insert into banco_empresa (tenant_id, sal) values (${tenantId}, ${randomBytes(32).toString('hex')}) on conflict (tenant_id) do nothing`);
           const sal = rows(await tx.execute(sql`select sal from banco_empresa where tenant_id = ${tenantId}`))[0].sal as string;
           await tx.execute(sql`
-            insert into banco_conta (tenant_id, unidade_id, banco, final)
-            values (${tenantId}, ${unidadeId}, ${extrato.banco}, ${extrato.finalDaConta})
+            insert into banco_conta (tenant_id, unidade_id, banco, final, identidade)
+            values (${tenantId}, ${unidadeId}, ${extrato.banco}, ${extrato.finalDaConta}, ${extrato.identidade(sal)})
             on conflict (tenant_id, unidade_id) do nothing`);
-          const conta = rows(await tx.execute(sql`select id, banco, final from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0];
+          const conta = rows(await tx.execute(sql`select id, banco, final, identidade from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0];
           if (conta.final !== extrato.finalDaConta || conta.banco !== extrato.banco) {
             throw new ConflictException(`Esse arquivo é da conta final ${extrato.finalDaConta}, e a loja usa a conta final ${conta.final}. Nada foi gravado.`);
+          }
+          // A IDENTIDADE da conta (decisão do dono, rodada 2 do Financeiro): o mesmo banco e o mesmo final não bastam. A conta de
+          // antes (sem identidade) ganha a deste arquivo — o vínculo do cadastro antigo; se outra importação a gravou junto, ela
+          // é relida (a gravação condicional espera a outra terminar) e conferida.
+          const idDoArquivo = extrato.identidade(sal);
+          let idDaConta = conta.identidade as string | null;
+          if (!idDaConta) {
+            const gravou = rows(
+              await tx.execute(sql`update banco_conta set identidade = ${idDoArquivo} where id = ${conta.id} and identidade is null returning identidade`),
+            )[0];
+            idDaConta = (gravou?.identidade as string | undefined) ?? (rows(await tx.execute(sql`select identidade from banco_conta where id = ${conta.id}`))[0]?.identidade as string);
+          }
+          if (idDaConta !== idDoArquivo) {
+            throw new ConflictException(`Esse arquivo é de outra conta do mesmo banco, que também termina em ${extrato.finalDaConta}. Nada foi gravado.`);
           }
 
           const { lancamentos: preparados } = prepararLinhas(sal, extrato);

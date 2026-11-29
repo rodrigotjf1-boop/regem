@@ -1,4 +1,4 @@
-import { BadRequestException, forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, forwardRef, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { and, eq, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
@@ -8,6 +8,7 @@ import { mapStatusExterno } from '../../delivery/adapters';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { custoDaImportacao } from '../../../common/custo-importado';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
+import type { AcaoCardapioWeb } from './acoes-do-status';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da API Aberta do Cardápio Web (docs.cardapioweb.com).
@@ -266,11 +267,14 @@ export class CardapioWebService {
   }
 
   // Polling de reconciliação (fallback do webhook): pedidos alterados desde X.
-  async listarDesde(tenantId: string, desdeIso: string, status?: string[]): Promise<any[]> {
+  // `null` = NÃO LEU (sem credencial, rede, HTTP fora de 2xx, corpo sem a lista) — diferente da lista vazia. INT-R1-14
+  // (auditoria de Integrações, 28/11/2026): antes as duas viravam `[]`, e o poller andava o cursor depois de um 503 — o
+  // pedido de antes da folga de 60 s saía da consulta seguinte e só voltava se mudasse de situação.
+  async listarDesde(tenantId: string, desdeIso: string, status?: string[]): Promise<any[] | null> {
     const ig = await this.doTenant(tenantId);
     if (!this.autenticavel(ig)) {
       this.logger.warn(`listarDesde: tenant ${tenantId} SEM chave/token salvo (clicou Salvar?)`);
-      return [];
+      return null;
     }
     const env: Ambiente = (ig.config?.env as Ambiente) ?? this.env;
     const p = new URLSearchParams({ updated_since: desdeIso });
@@ -280,26 +284,32 @@ export class CardapioWebService {
       res = await this.req(ig, `/api/partner/v1/orders?${p.toString()}`, { method: 'GET' });
     } catch (e: any) {
       this.logger.warn(`listarDesde fetch falhou @${bases(env).api} [${env}]: ${e?.message ?? e}`);
-      return [];
+      return null;
     }
     if (!res.ok) {
       const body = await res.text().catch(() => '');
       this.logger.warn(`listarDesde ${res.status} @${bases(env).api} [${env}]: ${body.slice(0, 250)}`);
-      return [];
+      return null;
     }
-    const j = await res.json().catch(() => []);
-    const arr = Array.isArray(j) ? j : j?.orders ?? j?.data ?? [];
+    const j = await res.json().catch(() => null);
+    const arr = Array.isArray(j) ? j : Array.isArray(j?.orders) ? j.orders : Array.isArray(j?.data) ? j.data : null;
+    if (!arr) {
+      this.logger.warn(`listarDesde tenant=${tenantId} [${env}]: resposta sem a lista de pedidos`);
+      return null;
+    }
     this.logger.log(`listarDesde tenant=${tenantId} [${env}]: ${arr.length} pedido(s) na janela`);
     return arr;
   }
 
   // ===== 5) Status de volta (Regem → Cardápio Web) =====
-  // Endpoints reais do CW: confirm | ready | delivered | finalize | cancel.
+  // Endpoints reais do CW (docs.cardapioweb.com › Pedidos): confirm | ready (preparado na cozinha, NÃO liberado) |
+  // dispatch (libera a retirada — waiting_to_catch — ou a saída para entrega — released) | delivered (só delivery já
+  // released) | finalize | cancel. Qual mandar em cada etapa do Regem: `acoesDoCardapioWeb` (INT-R1-13).
   // Chamado pelo DeliveryService a cada transição do pedido. Best-effort.
   async statusBack(
     tenantId: string,
     orderId: string,
-    acao: 'confirm' | 'ready' | 'delivered' | 'finalize' | 'cancel',
+    acao: AcaoCardapioWeb,
     motivo?: string,
   ): Promise<boolean> {
     const ig = await this.doTenant(tenantId);
@@ -444,7 +454,9 @@ export class CardapioWebService {
         const bruto = o?.status ?? o?.order_status ?? raw?.status ?? raw?.order_status;
         const st = mapStatusExterno(bruto);
         this.logger.log(`CW pedido ${o.id} status='${bruto ?? ''}' → ${st ?? 'fluxo normal'}`);
-        if (st) await this.delivery.refletirStatusExterno(tenantId, 'cardapio_web', String(o.id), st).catch(() => {});
+        // O reflexo que FALHA conta como falha (o cursor não anda e a janela é relida) — antes era engolido e o cursor
+        // seguia: a mudança de situação do Cardápio Web nunca chegava ao pedido (INT-R1-14).
+        if (st) await this.delivery.refletirStatusExterno(tenantId, 'cardapio_web', String(o.id), st);
         n++;
       } catch (e: any) {
         falhas++;
@@ -462,6 +474,8 @@ export class CardapioWebService {
     const unidadeId = await this.unidadeDestino(tenantId, ig.unidadeId);
     const desde = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
     const lite = await this.listarDesde(tenantId, desde);
+    // "Não li" não vira "nenhum pedido": a tela diz que o Cardápio Web não respondeu (V37).
+    if (!lite) throw new ServiceUnavailableException('O Cardápio Web não respondeu à consulta dos pedidos. Tente de novo em instantes.');
     const { n: ingeridos } = await this.ingerirLista(tenantId, unidadeId, lite);
     this.logger.log(`puxarAgora tenant=${tenantId}: ${ingeridos}/${lite.length}`);
     return { total: lite.length, ingeridos };
@@ -490,6 +504,9 @@ export class CardapioWebService {
     // Marca o início ANTES de listar: o que for criado durante a listagem entra no próximo.
     const inicio = new Date().toISOString();
     const lite = await this.listarDesde(tenantId, new Date(desdeMs).toISOString());
+    // Não leu (503, rede, corpo inválido): o cursor FICA e o poller conta a falha (INT-R1-14). O teto de 23 h do
+    // `desdeMs` já impede a janela de passar do que o Cardápio Web aceita.
+    if (!lite) throw new Error('o Cardápio Web não respondeu à consulta dos pedidos — cursor mantido');
     const { n, falhas } = await this.ingerirLista(tenantId, unidadeId, lite);
     // Com falha, o cursor NÃO avança: a mesma janela é relida no próximo ciclo (o ingest é
     // idempotente). Antes avançava e o pedido que falhou só voltava se mudasse de status.
