@@ -593,6 +593,21 @@ try {
     assert.equal(k.cartaoDaSenha([], '7', anda), null);
   });
 
+  // KDS-R1-11: o KDS físico pelo token do aparelho sabe qual KDS é (o `aparelho.id` da fila) — o alerta da Fritadeira
+  // não toca na Chapa. KDS-R2-07: os pendentes pedem os tipos desta tela (o servidor filtra antes do limite).
+  caso('KDS-R1-11 e R2-07: o KDS desta tela (escolhido ou o do aparelho) e os tipos que ela recebe', () => {
+    const doOleo = { kds: ['FRITA'] };
+    assert.equal(k.kdsDestaTela('', 'CHAPA'), 'CHAPA');
+    assert.equal(k.kdsDestaTela('ESCOLHIDO', 'CHAPA'), 'ESCOLHIDO');
+    assert.equal(k.kdsDestaTela('', null), null);
+    assert.equal(k.alertaParaEstaTela(doOleo, k.kdsDestaTela('', 'CHAPA')), false, 'a Chapa (aparelho) não toca o da Fritadeira');
+    assert.equal(k.alertaParaEstaTela(doOleo, k.kdsDestaTela('', 'FRITA')), true);
+    const preparo = k.avisosPadrao('producao');
+    assert.deepEqual(k.tiposQueRecebe(preparo), k.TIPOS_DE_AVISO.filter((t) => k.recebeAviso(preparo, t)));
+    assert.equal(k.tiposQueRecebe(preparo).includes('gestao'), false);
+    assert.equal(k.tiposQueRecebe({ ...preparo, loja: false }).includes('loja'), false);
+  });
+
   console.log(`\ncheck:kds — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

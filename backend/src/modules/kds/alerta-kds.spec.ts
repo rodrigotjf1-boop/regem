@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { avisoDaLinha, avisoDoFarol, duracaoDoAviso, kdsDoAviso } from './alerta-kds';
 import { FarolAlertasService } from './farol-alertas.service';
+import { AlertaKdsService } from './alerta-kds.service';
 
 // As regras dos avisos guardados do KDS (onda 3 da auditoria do KDS, mig 412), sem banco: o aviso que cada envio do
 // CONTRATO do Farol vira na cozinha (a cópia dos exemplos em `transporte-dos-alertas.farol.json`), e a linha → a tela.
@@ -102,5 +103,54 @@ describe('a configuração do transporte do Farol', () => {
       url: 'https://api.monitorfarol.com.br',
       token: 'fart_abc',
     });
+  });
+});
+
+// KDS-R1-31 (auditoria do KDS, rodadas 1 e 2): o envio do Farol que o banco não conseguiu guardar ia às telas MESMO ASSIM
+// e voltava "não entregue"; o Farol reenviava, a 2ª entrega guardava e ia às telas de novo — o mesmo aviso, duas vezes,
+// com som. Quem reenvia (o Farol) só mostra o que ficou guardado: o efeito acontece quando a gravação diz "novo" (V79).
+describe('KDS-R1-31: o reenvio do Farol não mostra duas vezes o mesmo aviso', () => {
+  const TENANT = '7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
+  // o banco de mentira: a 1ª gravação falha; depois guarda uma vez (a 3ª acha a linha e volta vazia = repetido)
+  function bancoQueFalhaUmaVez() {
+    let chamadas = 0;
+    const guardados = new Set<string>();
+    return {
+      insert: () => ({
+        values: (linha: any) => ({
+          onConflictDoNothing: () => ({
+            returning: async () => {
+              chamadas++;
+              if (chamadas === 1) throw new Error('conexão caiu');
+              if (guardados.has(linha.id)) return [];
+              guardados.add(linha.id);
+              return [{ criadoEm: new Date() }];
+            },
+          }),
+        }),
+      }),
+    };
+  }
+
+  it('sem guardar, o aviso do Farol não vai às telas; guardado, vai uma vez; o 3º envio não repete', async () => {
+    const mostrados: any[] = [];
+    const svc = new AlertaKdsService(bancoQueFalhaUmaVez() as any, { emit: (n: string, d: any) => n === 'kds.alerta.mostrar' && mostrados.push(d) } as any);
+    const aviso = { tenantId: TENANT, id: '0b9a8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d', titulo: 'Farol — touca', naLoja: true };
+    const r: string[] = [];
+    for (let i = 0; i < 3; i++) r.push((await svc.guardarEMostrar(aviso, { soNovo: true, soGravado: true } as any)).situacao);
+    expect(r).toEqual(['sem_gravar', 'novo', 'repetido']);
+    expect(mostrados).toHaveLength(1);
+  });
+
+  it('o aviso de outro módulo (sem quem reenvie) vai às telas mesmo sem o banco, como sempre', async () => {
+    const mostrados: any[] = [];
+    const svc = new AlertaKdsService(bancoQueFalhaUmaVez() as any, { emit: (n: string, d: any) => n === 'kds.alerta.mostrar' && mostrados.push(d) } as any);
+    expect((await svc.guardarEMostrar({ tenantId: TENANT, titulo: 'Estoque: pão' })).situacao).toBe('sem_gravar');
+    expect(mostrados).toHaveLength(1);
+  });
+
+  it('o transporte do Farol pede "só o guardado" ao entregar', () => {
+    const fonte = readFileSync(join(__dirname, 'farol-alertas.service.ts'), 'utf8');
+    expect(fonte).toMatch(/soNovo: true, soGravado: true/);
   });
 });
