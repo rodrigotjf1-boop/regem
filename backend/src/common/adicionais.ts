@@ -85,6 +85,29 @@ export function linhasDasEscolhas(texto: string | null | undefined): string[] {
     .map((s) => (/^(\+|-|sem\b)/i.test(s) ? s : `+ ${s}`));
 }
 
+const chaveDaEscolha = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/^(\+|-|sem\b)\s*/i, '')
+    .replace(/^\d+\s*x\s+/i, '')
+    .trim()
+    .toLowerCase();
+
+/**
+ * O que o texto do CANAL tem e as escolhas gravadas na venda não (IMP-R1-13 da auditoria da Impressão, 28/11/2026): o adicional
+ * sem vínculo de código PDV não vira escolha gravada, e a via do CAIXA — remontada da venda — o perdia, enquanto a do entregador
+ * (do texto do pedido) o mostrava. Devolve só as partes que faltam, no formato do canal ("Queijo extra · 2x Cebola"), ou null.
+ */
+export function escolhasDoCanalQueFaltam(textoDoCanal: string | null | undefined, gravadas: Escolha[]): string | null {
+  const ja = new Set(gravadas.map((c) => chaveDaEscolha(c.nome)));
+  const faltam = String(textoDoCanal ?? '')
+    .split(SEPARADOR_ESCOLHAS.trim())
+    .map((s) => s.trim())
+    .filter((s) => s && !ja.has(chaveDaEscolha(s)));
+  return faltam.length ? faltam.join(SEPARADOR_ESCOLHAS) : null;
+}
+
 // Texto das escolhas para o cupom e para a cozinha: "+ 2x Bacon · sem Cebola".
 // Com `descricao`, devolve null quando ela já traz as escolhas (pedido do nosso cardápio).
 export function textoDasEscolhas(comps: Escolha[], descricao?: string | null): string | null {

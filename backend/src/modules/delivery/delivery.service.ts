@@ -3799,11 +3799,14 @@ export class DeliveryService {
   ): Promise<{ impressora: string; via: string }[]> {
     const comandaId = ped.comandaId as string;
     const hora = horaNoFuso(agora);
+    // A impressora que FALHOU a via original não recebe a alteração (IMP-R1-30 da auditoria da Impressão, 28/11/2026, regra 5A
+    // do mockup: "cada impressora que já imprimiu"): antes o histórico com A = impresso e B = erro mandava a via nova a A e B.
+    // A que ainda vai imprimir (pendente, enviando) continua — a via antiga ainda sai lá. Sem nenhuma, vale a regra de sempre.
     const r: any = await this.db.execute(sql`
       select distinct equipamento_id::text as equipamento, via
         from impressao_job
        where tenant_id = ${tenantId} and comanda_id = ${comandaId} and equipamento_id is not null
-         and via in ('producao', 'cliente') and criado_em < ${agora.toISOString()}::timestamptz`);
+         and via in ('producao', 'cliente') and status <> 'erro' and criado_em < ${agora.toISOString()}::timestamptz`);
     const antes = (r.rows ?? r) as { equipamento: string; via: string }[];
     const saiu: { impressora: string; via: string }[] = [];
     if (mudouCozinha && mudaACozinha(m)) {
