@@ -139,15 +139,50 @@ export function formaDaMaquininha(tipo?: string | null): 'credito' | 'debito' | 
   return tipo === 'debito' || tipo === 'pix' ? tipo : 'credito';
 }
 
-/** A cobrança já aprovada na maquininha para a venda em curso: o id, o valor em centavos e a forma escolhida. */
-export type AprovacaoDaMaquininha = { id: string; centavos: number; formaId: string };
+/** A forma vai à maquininha (TEF)? Cartão de crédito, débito e Pix, com o TEF ligado. */
+export const vaiAMaquininha = (tipo?: string | null): boolean => tipo === 'credito' || tipo === 'debito' || tipo === 'pix';
 
 /**
- * A nova tentativa de finalizar a mesma venda (FIN-R1-04): com uma aprovação que já existe, NÃO se cobra de novo — ela serve
- * quando o valor e a forma são os mesmos ("reusar"); com valor ou forma mudados, a venda para até a pessoa resolver
- * ("diferente": voltar ao valor aprovado ou cancelar na maquininha). Sem aprovação, cobra.
+ * Uma cobrança da maquininha que já existe para a venda em curso — uma por PARTE eletrônica do pagamento (a forma única é a
+ * parte 0; na conta dividida, cada cartão/Pix tem a sua, decisão do dono "TEF na venda dividida", 29/11/2026).
+ * `aprovado` = conferida na API; `desconhecida` = a espera acabou sem dar para conferir o resultado (rede): ninguém sabe se o
+ * cliente foi cobrado, então a venda não segue até conferir (FIN-R2-25).
  */
-export function usoDaAprovacao(a: AprovacaoDaMaquininha | null, centavosDaVenda: number, formaId: string): 'cobrar' | 'reusar' | 'diferente' {
-  if (!a) return 'cobrar';
-  return a.centavos === centavosDaVenda && a.formaId === formaId ? 'reusar' : 'diferente';
+export type CobrancaDaMaquininha = { id: string; parte: number; centavos: number; formaId: string; situacao: 'aprovado' | 'desconhecida' };
+
+/** Uma parte do pagamento da venda: a forma (cadastro), o valor em centavos e se vai à maquininha. */
+export type ParteDoPagamento = { formaId: string; centavos: number; eletronica: boolean };
+
+/**
+ * O que fazer na maquininha ao receber (FIN-R1-04, FIN-R2-09/10/25). As cobranças que já existem para ESTA venda (conferidas
+ * na API logo antes) nunca ficam soltas:
+ *  • a de resultado desconhecido para tudo — confira a maquininha antes de cobrar de novo;
+ *  • a aprovada só serve para a MESMA parte (posição, forma e valor); qualquer outra arrumação — trocar para dinheiro,
+ *    dividir a conta, mudar o carrinho — para a venda até a pessoa receber igual ou estornar o pagamento (antes, trocar para
+ *    dinheiro registrava a venda e o débito aprovado ficava sem venda);
+ *  • o resto: a parte eletrônica sem cobrança é cobrada; a outra não passa pela maquininha.
+ * `usar[i]` é a cobrança aprovada da parte i (ou null).
+ */
+export function planoDaMaquininha(
+  cobrancas: CobrancaDaMaquininha[],
+  partes: ParteDoPagamento[],
+): { tipo: 'bloquear'; motivo: string } | { tipo: 'seguir'; usar: (CobrancaDaMaquininha | null)[] } {
+  const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const incerta = cobrancas.find((c) => c.situacao === 'desconhecida');
+  if (incerta)
+    return {
+      tipo: 'bloquear',
+      motivo: `Há um pagamento de ${brl(incerta.centavos)} na maquininha sem resposta conferida. Confira a maquininha (e o painel TEF) antes de receber de novo.`,
+    };
+  const usar: (CobrancaDaMaquininha | null)[] = partes.map(() => null);
+  for (const c of cobrancas) {
+    const p = partes[c.parte];
+    if (!p || !p.eletronica || p.formaId !== c.formaId || p.centavos !== c.centavos || usar[c.parte])
+      return {
+        tipo: 'bloquear',
+        motivo: `Já há um pagamento APROVADO na maquininha para esta venda (${brl(c.centavos)}). Receba com a mesma forma e o mesmo valor, ou estorne esse pagamento na maquininha e marque-o cancelado no painel TEF.`,
+      };
+    usar[c.parte] = c;
+  }
+  return { tipo: 'seguir', usar };
 }

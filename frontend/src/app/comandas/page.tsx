@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken } from '@/lib/api';
+import { totalDaVenda } from '@/lib/total-da-venda';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -141,11 +142,12 @@ export default function ComandasPage() {
     }
   }
 
-  const subtotal = (sel?.itens ?? []).reduce(
-    (s: number, i: any) => s + Number(i.precoUnitario) * Number(i.quantidade),
-    0,
-  );
-  const total = subtotal * (taxa ? 1.1 : 1);
+  // A regra única do total (FIN-R2-07): o que esta tela mostra é o que o servidor grava ao fechar.
+  const total =
+    totalDaVenda(
+      (sel?.itens ?? []).map((i: any) => ({ precoUnitario: i.precoUnitario, quantidade: i.quantidade })),
+      taxa ? 10 : 0,
+    ).totalCentavos / 100;
 
   return (
     <Shell eyebrow="PDV · mesas" title="Comandas">
