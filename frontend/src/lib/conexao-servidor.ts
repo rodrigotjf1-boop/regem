@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { api, getToken, medirServidor } from '@/lib/api';
+import { umaPorVez } from '@/lib/conexao-servidor-regras';
 
 // CONEXÃO PC ↔ SERVIDOR DA LOJA (parte 1b — protótipo aprovado em 20/10/2026, mockups/regem-conexao-servidor.html
 // peça 2). UMA medição para a tela inteira: o indicador "Servidor da loja", o aviso de queda e o status do PDV e
@@ -53,7 +54,6 @@ let estado: ConexaoServidor = INICIAL;
 const ouvintes = new Set<() => void>();
 let tPing: ReturnType<typeof setInterval> | null = null;
 let tPresenca: ReturnType<typeof setInterval> | null = null;
-let medindo = false;
 
 function mudar(parcial: Partial<ConexaoServidor>) {
   estado = { ...estado, ...parcial };
@@ -80,17 +80,13 @@ export function faseDepois(antes: ConexaoServidor, r: { ok: boolean; ms: number 
   };
 }
 
-async function medir(): Promise<{ ok: boolean; ms: number | null }> {
-  if (medindo) return { ok: estado.fase === 'ok' || estado.fase === 'lento', ms: estado.latenciaMs };
-  medindo = true;
-  try {
-    const r = await medirServidor();
-    mudar({ ...faseDepois(estado, r), ...(r.versao ? { versao: r.versao } : {}) });
-    return r;
-  } finally {
-    medindo = false;
-  }
-}
+// Uma medição por vez: quem chama durante uma em curso ("Testar agora" no meio do ping automático) espera e recebe o
+// resultado DELA. Antes recebia na hora o estado anterior — "Respondeu em 14 ms" com o servidor caindo (EDGE-R2-16).
+const medir = umaPorVez(async (): Promise<{ ok: boolean; ms: number | null }> => {
+  const r = await medirServidor();
+  mudar({ ...faseDepois(estado, r), ...(r.versao ? { versao: r.versao } : {}) });
+  return r;
+});
 
 async function avisarPresenca() {
   if (!EDGE || !getToken()) return;

@@ -13,6 +13,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Situacoes, type Situacao } from '@/components/ui/lista';
 import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
+import { discoBaixo, discoMedido, situacaoDaTentativa, textoDoResumo, verificacoesDoServidor, type ResumoDoServidor, type Verificacao } from '@/lib/servidor-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -138,6 +139,7 @@ function RestaurarServidor() {
 // (checksum, limite de transações do banco) NÃO aparece aqui — vira uma única linha
 // "precisa de manutenção", porque essa parte é da distribuição, não do cliente.
 function espaco(mb: any) {
+  if (mb === null || mb === undefined || mb === '') return null; // sem medição não é "0 MB" (EDGE-R2-14)
   const n = Number(mb);
   if (!Number.isFinite(n)) return null;
   return n >= 1024 ? `${(n / 1024).toFixed(n >= 10240 ? 0 : 1)} GB` : `${Math.round(n)} MB`;
@@ -191,8 +193,9 @@ function SaudeServidor() {
   const b = srv.backup ?? null;
   const horas = Number(b?.horas);
   const backupAtrasado = !b || b.ok === false || (Number.isFinite(horas) && horas > 48);
-  const discoMb = Number(srv.discoLivreMb);
-  const discoBaixo = Number.isFinite(discoMb) && discoMb < 2048;
+  // Sem medição (null) não é "0 MB": antes `Number(null)` acendia "Está acabando o espaço" (EDGE-R2-14).
+  const discoMb = discoMedido(srv.discoLivreMb);
+  const discoAcabando = discoBaixo(srv.discoLivreMb);
   const quandoTxt = b?.ok !== false ? quandoBackup(b?.em) : null;
 
   return (
@@ -223,9 +226,9 @@ function SaudeServidor() {
         <div className="rounded-lg border border-border p-3">
           <dt className="text-xs uppercase tracking-wide text-secondary-foreground">Espaço livre no computador</dt>
           <dd className="mt-1 font-semibold">
-            {espaco(srv.discoLivreMb) ?? '—'}
+            {discoMb === null ? 'Medição indisponível' : (espaco(discoMb) ?? '—')}
           </dd>
-          {discoBaixo && <p className="mt-1 text-xs font-semibold">Está acabando o espaço.</p>}
+          {discoAcabando && <p className="mt-1 text-xs font-semibold">Está acabando o espaço.</p>}
         </div>
 
         <div className="rounded-lg border border-border p-3">
@@ -248,9 +251,9 @@ function SaudeServidor() {
         </div>
       )}
 
-      {discoBaixo && (
+      {discoAcabando && (
         <div className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm" role="alert">
-          <p className="font-semibold">Falta espaço no computador da loja ({espaco(srv.discoLivreMb)} livres).</p>
+          <p className="font-semibold">Falta espaço no computador da loja ({espaco(discoMb)} livres).</p>
           <p className="mt-1 text-secondary-foreground">
             Sem espaço, o servidor para de gravar vendas e de fazer backup. Apague arquivos que não usa
             (fotos, vídeos, downloads) ou acione o suporte.
@@ -264,7 +267,7 @@ function SaudeServidor() {
         </p>
       )}
 
-      {!backupAtrasado && !discoBaixo && !srv.precisaManutencao && (
+      {!backupAtrasado && !discoAcabando && !srv.precisaManutencao && (
         <p className="mt-4 text-sm font-medium"><span className="text-ok" aria-hidden="true">✓</span> Está tudo em dia com o servidor da sua loja.</p>
       )}
     </Card>
@@ -360,6 +363,10 @@ function AtualizacaoServidor() {
   const [agendarAberto, setAgendarAberto] = useState(false);
   const [horaAgenda, setHoraAgenda] = useState(() => hojeAs(23, 30));
   const [pedindo, setPedindo] = useState<'instalar' | 'reverter' | null>(null);
+  // A hora (do servidor) do pedido que esta tela acompanha: só o progresso gravado depois dela é desta tentativa. null =
+  // acompanhando uma execução que já estava em curso. Antes, o `ok` da instalação ANTERIOR, ainda no arquivo de
+  // progresso, encerrava a nova no primeiro segundo e liberava "Instalar agora" (EDGE-R2-10).
+  const [pedidoEm, setPedidoEm] = useState<string | null>(null);
 
   const carregar = useCallback(async () => {
     try {
@@ -380,20 +387,24 @@ function AtualizacaoServidor() {
   // Uma instalação/reversão já em curso (outra aba, agendamento): acompanha também.
   useEffect(() => {
     const f = status?.progresso?.fase;
-    if (f === 'baixando' || f === 'instalando') setMonitorando(true);
-  }, [status?.progresso?.fase]);
+    if ((f === 'baixando' || f === 'instalando') && !monitorando) {
+      setPedidoEm(null);
+      setMonitorando(true);
+    }
+  }, [status?.progresso?.fase, monitorando]);
 
-  // Enquanto instala/reverte: acompanha o progresso (e reconecta no reinício).
+  // Enquanto instala/reverte: acompanha o progresso DESTA tentativa (e reconecta no reinício).
   useEffect(() => {
     if (!monitorando) return;
     const inicio = Date.now();
     const id = setInterval(async () => {
       const s = await carregar();
-      const fase = s?.progresso?.fase;
-      if (s && (fase === 'ok' || fase === 'erro')) {
+      if (!s) return; // reconectando (serviços reiniciando)
+      const sit = situacaoDaTentativa(s.progresso, pedidoEm);
+      if (sit === 'ok' || sit === 'erro') {
         setMonitorando(false);
-        setMsg(s.progresso?.acaoFinal || (fase === 'ok' ? 'Concluído.' : `Falhou: ${s.progresso?.erro || 'erro desconhecido'}.`));
-      } else if (s && (!s.progresso || fase === 'interrompida') && Date.now() - inicio > 90_000) {
+        setMsg(s.progresso?.acaoFinal || (sit === 'ok' ? 'Concluído.' : `Falhou: ${s.progresso?.erro || 'erro desconhecido'}.`));
+      } else if ((sit === 'aguardando' || sit === 'interrompida') && Date.now() - inicio > 90_000) {
         // Nenhum sinal novo do atualizador em 90 s: não fica esperando para sempre com os botões
         // desligados (ERR-322).
         setMonitorando(false);
@@ -401,7 +412,7 @@ function AtualizacaoServidor() {
       }
     }, 2500);
     return () => clearInterval(id);
-  }, [monitorando, carregar]);
+  }, [monitorando, carregar, pedidoEm]);
 
   async function verificar() {
     setMsg('');
@@ -425,8 +436,9 @@ function AtualizacaoServidor() {
     setAplicando(true);
     setMsg('');
     try {
-      await api.edgeAplicarAtualizacao({ forcar });
+      const r: any = await api.edgeAplicarAtualizacao({ forcar });
       setBloqueio(null);
+      setPedidoEm(r?.pedidoEm ?? null); // servidor antigo sem a hora do pedido: acompanha como antes
       setMonitorando(true); // acompanha a barra de progresso + reconexão
     } catch (e) {
       const d: any = e instanceof ApiError ? e.details : null;
@@ -435,6 +447,7 @@ function AtualizacaoServidor() {
       } else if (d?.revertida) {
         setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e) });
       } else if (d?.emCurso) {
+        setPedidoEm(null); // a que já está rodando
         setMonitorando(true);
       } else {
         setMsg(handleApiError(e, 'Erro ao iniciar'));
@@ -473,7 +486,8 @@ function AtualizacaoServidor() {
     setRevertendo(true);
     setMsg('');
     try {
-      await api.edgeReverterAtualizacao();
+      const r: any = await api.edgeReverterAtualizacao();
+      setPedidoEm(r?.pedidoEm ?? null);
       setMonitorando(true); // o reverter grava o mesmo progresso; a tela reconecta sozinha
     } catch (e) {
       setMsg(handleApiError(e, 'Erro ao reverter'));
@@ -485,8 +499,10 @@ function AtualizacaoServidor() {
   const progresso = status?.progresso;
   // Barra só com o atualizador dando sinal; botões travados também na espera logo depois do clique (o clique
   // duplo encerrava a instalação que acabava de começar — ERR-052). Parada (`interrompida`) não trava (ERR-322).
-  const emAndamento = monitorando && (progresso?.fase === 'baixando' || progresso?.fase === 'instalando');
-  const ocupado = monitorando && progresso?.fase !== 'ok' && progresso?.fase !== 'erro';
+  // O progresso que conta é o DESTA tentativa: o resultado da anterior não libera os botões nem mostra a barra cheia.
+  const sitAtual = monitorando ? situacaoDaTentativa(progresso, pedidoEm) : null;
+  const emAndamento = sitAtual === 'em_curso' && (progresso?.fase === 'baixando' || progresso?.fase === 'instalando');
+  const ocupado = monitorando && sitAtual !== 'ok' && sitAtual !== 'erro';
 
   return (
     <Card className="p-6 lg:col-span-3">
@@ -844,42 +860,35 @@ const PASSOS = [
 ];
 
 const NO_EDGE = process.env.NEXT_PUBLIC_EDGE === '1';
-type Verificacao = { nome: string; cartao: 'saude' | 'atualizacao' | 'restaurar'; atencao: boolean };
 const SITUACOES: Situacao<Verificacao>[] = [
   { rotulo: 'Pede atenção', filtro: (v) => v.atencao, tom: 'aviso' },
   { rotulo: 'Em dia', filtro: (v) => !v.atencao },
 ];
 
-// O que o resumo do topo confere: as mesmas leituras dos cartões, uma vez, ao abrir a tela. Cada
-// cartão continua lendo (e acompanhando) o seu estado; isto aqui só conta e filtra.
-function useVerificacoes(): Verificacao[] | null {
-  const [lista, setLista] = useState<Verificacao[] | null>(null);
+// O que o resumo do topo confere: as mesmas leituras dos cartões, ao abrir a tela (e no "Tentar de novo"). Cada
+// cartão continua lendo (e acompanhando) o seu estado; isto aqui só conta e filtra. A leitura que FALHOU entra em
+// `naoLidas` — antes a falha virava null e, com as três falhando, o topo dizia "Nenhum servidor local instalado"
+// (V37: "não li" ≠ "não há" — EDGE-R2-15).
+function useVerificacoes(): { resumo: ResumoDoServidor | null; tentarDeNovo: () => void } {
+  const [resumo, setResumo] = useState<ResumoDoServidor | null>(null);
+  const [vez, setVez] = useState(0);
   useEffect(() => {
     let vivo = true;
     (async () => {
       const presidente = getCategoria() === 'presidente';
+      const naoLidas: string[] = [];
+      const ler = (nome: string, p: Promise<any> | null) =>
+        p ? p.catch(() => { naoLidas.push(nome); return null; }) : Promise.resolve(null);
       const [srv, atu, rest]: any[] = await Promise.all([
-        api.meuServidor().catch(() => null),
-        NO_EDGE ? api.edgeAtualizacaoStatus().catch(() => null) : null,
-        NO_EDGE && presidente ? api.edgeRestaurarStatus().catch(() => null) : null,
+        ler('saúde do servidor', api.meuServidor()),
+        ler('atualização', NO_EDGE ? api.edgeAtualizacaoStatus() : null),
+        ler('restauração', NO_EDGE && presidente ? api.edgeRestaurarStatus() : null),
       ]);
-      const v: Verificacao[] = [];
-      if (srv?.instalado) {
-        const b = srv.backup ?? null;
-        const horas = Number(b?.horas);
-        const disco = Number(srv.discoLivreMb);
-        v.push({ nome: 'Servidor online', cartao: 'saude', atencao: !srv.online });
-        v.push({ nome: 'Backup', cartao: 'saude', atencao: !b || b.ok === false || (Number.isFinite(horas) && horas > 48) });
-        v.push({ nome: 'Espaço livre', cartao: 'saude', atencao: Number.isFinite(disco) && disco < 2048 });
-        if (srv.precisaManutencao) v.push({ nome: 'Manutenção', cartao: 'saude', atencao: true });
-      }
-      if (atu) v.push({ nome: 'Versão do servidor', cartao: 'atualizacao', atencao: !!atu.disponivel || !!atu.versaoAtualRecolhida || atu.progresso?.fase === 'erro' });
-      if (rest) v.push({ nome: 'Restauração', cartao: 'restaurar', atencao: !!rest.erro && !rest.restaurando && !rest.solicitado });
-      if (vivo) setLista(v);
+      if (vivo) setResumo({ lista: verificacoesDoServidor(srv, atu, rest), naoLidas });
     })();
     return () => { vivo = false; };
-  }, []);
-  return lista;
+  }, [vez]);
+  return { resumo, tentarDeNovo: () => { setResumo(null); setVez((n) => n + 1); } };
 }
 
 export default function ServidorPage() {
@@ -888,27 +897,25 @@ export default function ServidorPage() {
   useEffect(() => {
     if (!getToken()) router.replace('/entrar');
   }, [router]);
-  const verificacoes = useVerificacoes();
+  const { resumo, tentarDeNovo } = useVerificacoes();
 
   // Com uma ficha ligada, ficam à vista só os cartões que têm verificação naquela situação. O cartão
   // é escondido, não desmontado: a atualização em andamento continua sendo acompanhada.
-  const base = verificacoes ?? [];
+  const base = resumo?.lista ?? [];
   const noFiltro = sit < 0 ? null : new Set(base.filter(SITUACOES[sit].filtro).map((v) => v.cartao));
   const cartao = (id: Verificacao['cartao'] | 'outros') => (noFiltro === null || (id !== 'outros' && noFiltro.has(id)) ? 'contents' : 'hidden');
-  const atencao = base.filter((v) => v.atencao);
 
   return (
     <Shell eyebrow="Configurações" title="Servidor local">
       <section className="mb-4 space-y-3" aria-labelledby="servidor-titulo">
-        <div>
-          <h2 id="servidor-titulo" tabIndex={-1} className="font-display text-xl font-bold outline-none">Servidor da loja</h2>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 id="servidor-titulo" tabIndex={-1} className="w-full font-display text-xl font-bold outline-none">Servidor da loja</h2>
           <p className="text-sm text-secondary-foreground" role="status" aria-live="polite">
-            {verificacoes === null
-              ? 'Conferindo o servidor…'
-              : base.length === 0
-                ? 'Nenhum servidor local instalado nesta empresa.'
-                : `${base.length - atencao.length} de ${base.length} verificações em dia${atencao.length ? ` · pede atenção: ${atencao.map((v) => v.nome).join(', ')}` : ''}`}
+            {textoDoResumo(resumo)}
           </p>
+          {resumo && resumo.naoLidas.length > 0 && (
+            <Button type="button" variant="outline" onClick={tentarDeNovo}>Tentar de novo</Button>
+          )}
         </div>
         {base.length > 0 && <Situacoes base={base} opcoes={SITUACOES} valor={sit} aoMudar={setSit} />}
       </section>

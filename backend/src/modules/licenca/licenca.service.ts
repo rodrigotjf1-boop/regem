@@ -309,7 +309,9 @@ export class LicencaService {
   // transações do Postgres) é da DISTRIBUIÇÃO: não sai daqui em número nem em nome —
   // vira só `precisaManutencao`, que na tela vira "acione o suporte".
   private saudeDoLojista(saude: any, discoLivreMb: any) {
-    const num = (v: any) => (Number.isFinite(Number(v)) ? Number(v) : null);
+    // Sem medição (null/vazio) fica null — `Number(null)` é 0 e virava "0 MB livres" com o aviso de disco cheio
+    // ligado (EDGE-R2-14). O zero de verdade continua zero.
+    const num = (v: any) => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
     const b = saude?.backup ?? null;
     const backup = b
       ? {

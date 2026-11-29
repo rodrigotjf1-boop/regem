@@ -10,6 +10,7 @@ import { ConferirComOsApps } from '@/components/distribuicao/conferir-com-os-app
 import { MisterNoConsole } from '@/components/distribuicao/mister-no-console';
 import { AvisosNoConsole } from '@/components/distribuicao/avisos-no-console';
 import { DependenciasNoConsole } from '@/components/distribuicao/dependencias-no-console';
+import { discoMedido } from '@/lib/servidor-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -104,8 +105,9 @@ function infraBadges(l: any) {
   const itens: JSX.Element[] = [];
 
   // Disco livre — abaixo de 2 GB o Postgres e o backup começam a falhar.
-  const disco = Number(l?.discoLivreMb);
-  if (Number.isFinite(disco)) {
+  // Sem medição (null) não é "disco 0 MB" em vermelho: `Number(null)` é 0 (EDGE-R2-14).
+  const disco = discoMedido(l?.discoLivreMb);
+  if (disco !== null) {
     itens.push(selo(disco < 2048 ? 'ruim' : 'neutro', `disco ${mb(disco)}`, `espaço livre em disco: ${mb(disco)}${disco < 2048 ? ' — abaixo de 2 GB' : ''}`, 'disco'));
   }
 

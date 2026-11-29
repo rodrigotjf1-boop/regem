@@ -350,9 +350,13 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     } catch {
       /* sem execução presa — segue */
     }
+    // A hora DESTE pedido (o relógio do servidor, o mesmo que o atualizar.ps1 grava no progresso): a tela só aceita
+    // como resultado o progresso gravado depois dela — antes, o `ok` da instalação ANTERIOR, ainda no arquivo,
+    // encerrava o acompanhamento da nova no primeiro segundo (EDGE-R2-10).
+    const pedidoEm = new Date().toISOString();
     try {
       await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeUpdate']);
-      return { iniciada: true, versao: disp };
+      return { iniciada: true, versao: disp, pedidoEm };
     } catch (e: any) {
       throw new InternalServerErrorException(
         `Não consegui iniciar a atualização: ${e.message}`,
@@ -366,9 +370,10 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     this.garanteEdge();
     if (this.atualizacaoEmCurso())
       throw new ConflictException({ message: 'Uma atualização está em andamento. Aguarde terminar para reverter.', details: { emCurso: true } });
+    const pedidoEm = new Date().toISOString(); // a tela acompanha só o progresso desta reversão (EDGE-R2-10)
     try {
       await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeRollback']);
-      return { iniciada: true };
+      return { iniciada: true, pedidoEm };
     } catch (e: any) {
       throw new InternalServerErrorException(
         `Não consegui iniciar o rollback: ${e.message}`,
