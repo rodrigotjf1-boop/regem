@@ -362,6 +362,7 @@ const SITUACAO_DO_ESTORNO: Record<string, string> = {
   sem_pedido_de_estorno: 'o estorno ainda não foi pedido ao gateway',
   estorno_falhou: 'o estorno falhou (devolver à mão)',
   estorno_parado: 'o estorno está parado',
+  aguardando_banco: 'o estorno foi pedido e está aguardando o banco confirmar a devolução',
 };
 const SITUACAO_DA_NOTA: Record<string, string> = { rejeitada: 'recusada pela SEFAZ', denegada: 'denegada pela SEFAZ', pendente: 'sem resposta da SEFAZ' };
 const SITUACAO_NA_CONFERENCIA: Record<string, string> = { soApp: 'só no app', soRegem: 'só no Regem', preco: 'preço diferente', naoLiga: 'não liga pelo código PDV' };
@@ -1509,6 +1510,7 @@ export class MisterFerramentasService {
             canceladoEm: String(x.quando ?? ''),
             valor: dinheiro(x.valor),
             situacao: SITUACAO_DO_ESTORNO[String(x.situacao)] ?? String(x.situacao),
+            ...(x.protocolo ? { protocoloDaDevolucao: String(x.protocolo).slice(0, 64) } : {}),
           })),
           ...(r.adicionaisQueFalharam ? { pixDeItemPostoDepoisQueFalhou: r.adicionaisQueFalharam, valorDesses: dinheiro(r.valorDosAdicionais) } : {}),
           ...(r.quantos || r.adicionaisQueFalharam ? { oQueFazer: 'Devolva o valor ao cliente pelo app do gateway (o Atendimento tem um caso urgente para cada estorno que falhou).' } : {}),

@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { EstornoPixService, TENTATIVAS_DO_ESTORNO } from './estorno-pix.service';
 import { CardapioService } from './cardapio.service';
+import { DeliveryService } from '../delivery/delivery.service';
 import { pixSemEstorno } from '../mister/mister-conciliacao';
 import { hojeISO, somarDias } from '../../common/data';
 
@@ -439,5 +440,60 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
       expect(await estorno(r.id)).toMatchObject({ situacao: 'feito' });
       expect(await gravado()).toEqual({ pago: false, status_pagamento: 'sinal_pago', sinal_status: 'reembolsado' });
     });
+
+    // A família do FIN-R3-03 (rodada 3, achado da correção): o CLIENTE cancela a encomenda com o sinal pago — o cardápio pedia a
+    // devolução ao provedor antes de cancelar, sem nada gravado. Agora a transação do cancelamento (o `cancelarSistema` de
+    // verdade) põe o sinal na fila.
+    it('o cliente cancela a encomenda com o sinal pago: a devolução entra na fila NA transação do cancelamento — nenhum pedido direto ao provedor', async () => {
+      const delivery = new DeliveryService(db, u, u, u, u, u, { flashPedidos: () => undefined } as any);
+      const comDelivery = new CardapioService(db, u, delivery, u, u, u, u, u);
+      const [{ token }] = await q(`select token from cardapio_config where tenant_id = $1`, [T]);
+      const pagamento = `pay-${randomUUID().slice(0, 8)}`;
+      const ref = `ref-${randomUUID().slice(0, 8)}`;
+      const [r] = await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, pago, status_pagamento, gateway_provider, gateway_payment_id,
+                                     sinal_status, sinal_pct, sinal_valor, display_id, cliente_nome, cliente_telefone, client_ref, agendamento, cancelavel_ate)
+         values ($1, $2, 'cardapio', 'retirada', '[]', 100, 'novo', false, 'sinal_pago', 'mercadopago', $3, 'pago', '40', 40, '4322',
+                 'Cliente Teste', '21900000000', $4, now() + interval '3 days', now() + interval '2 days')
+         returning id`,
+        [T, loja, pagamento, ref],
+      );
+      pedidosAoMp.length = 0;
+      const resp: any = await comDelivery.cancelarEncomendaPublico(token, r.id, undefined, ref);
+      expect(resp).toEqual({ ok: true, reembolso: 'estorno_pendente' });
+      expect(pedidosAoMp).toEqual([]); // o pedido direto ao Mercado Pago (o que se perdia se o processo caísse) não sai
+      expect((await q(`select status, sinal_status from pedido_externo where id = $1`, [r.id]))[0]).toEqual({ status: 'cancelado', sinal_status: 'reembolso_pendente' });
+      expect(await q(`select situacao, valor, provedor from pedido_estorno where pedido_id = $1`, [r.id])).toEqual([{ situacao: 'pendente', valor: '40.00', provedor: 'mercadopago' }]);
+      // O evento da loja que cancelou (ou um 2º pedido) não pede de novo: a fila já tem a linha.
+      expect(await comDelivery.reembolsarSinal(T, r.id)).toEqual({ ok: false });
+      await svc.volta();
+      expect(chamadas.filter((c) => c.pagamento === pagamento)).toHaveLength(1);
+      expect((await q(`select sinal_status from pedido_externo where id = $1`, [r.id]))[0]).toEqual({ sinal_status: 'reembolsado' });
+    });
+  });
+
+  // A família do FIN-R3-04 (rodada 3): a conciliação do Mister mostrava o estorno que espera o desfecho do provedor como
+  // "estorno parado". Agora é "aguardando o banco", com o protocolo, até o prazo do desfecho (3 dias); depois, parado.
+  it('conciliação do Mister: o estorno em processamento aparece "aguardando o banco" com o protocolo; passado o prazo, "parado"', async () => {
+    const [{ id: loja3 }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja do protocolo') returning id`, [T]);
+    const naLoja3 = async () => {
+      const p = await pedido({ total: 31 });
+      await q(`update pedido_externo set unidade_id = $2, cancelado_em = now() - interval '20 minutes' where id = $1`, [p.id, loja3]);
+      return p;
+    };
+    const aguardando = await naLoja3();
+    const vencido = await naLoja3();
+    // Os dois com o estorno pedido e EM PROCESSAMENTO na Rede (a linha `pendente` com o protocolo, conferida agora há pouco).
+    for (const [p, dias] of [[aguardando, 0], [vencido, 4]] as const)
+      await q(
+        `insert into pedido_estorno (tenant_id, pedido_id, provedor, valor, situacao, tentativas, estorno_id, criado_em, atualizado_em)
+         values ($1, $2, 'rede', 31, 'pendente', 1, $3, now() - make_interval(days => $4::int), now())`,
+        [T, p.id, `prot-${p.pagamento}`, dias],
+      );
+    const hoje = hojeISO();
+    const r = await pixSemEstorno(db, { tenantId: T, unidade: loja3, ini: `${somarDias(hoje, -1)} 00:00:00`, fim: `${hoje} 23:59:59` });
+    const porProtocolo = Object.fromEntries(r.exemplos.map((x: any) => [x.protocolo, x.situacao]));
+    expect(porProtocolo).toEqual({ [`prot-${aguardando.pagamento}`]: 'aguardando_banco', [`prot-${vencido.pagamento}`]: 'estorno_parado' });
+    expect(r.quantos).toBe(2);
   });
 });

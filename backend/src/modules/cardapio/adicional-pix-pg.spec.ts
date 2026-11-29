@@ -77,6 +77,10 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     cancelados: [] as string[],
     estornos: [] as string[],
     falharEstorno: false,
+    // A família do FIN-R3-04: o estorno que o gateway deixa EM PROCESSAMENTO e o desfecho que ele diz ao conferir.
+    emProcessamento: false,
+    desfecho: 'processando' as 'feito' | 'processando' | 'negado',
+    conferidos: [] as string[],
   };
   (cardapio as any).cobrarPixAvulso = async (_t: string, a: any) => {
     gw.criados.push(a);
@@ -87,7 +91,13 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
   (cardapio as any).reembolsarPagamentoTotal = async (_t: string, _p: string, id: string) => {
     if (gw.falharEstorno) throw new Error('Mercado Pago refund 400: saldo insuficiente');
     gw.estornos.push(id);
-    return { id: `est-${id}`, status: 'approved' };
+    return gw.emProcessamento
+      ? { id: `est-${id}`, status: 'processing', situacao: 'processando' }
+      : { id: `est-${id}`, status: 'approved', situacao: 'feito' };
+  };
+  (cardapio as any).conferirEstorno = async (_t: string, _p: string, _id: string, protocolo: string) => {
+    gw.conferidos.push(protocolo);
+    return gw.desfecho;
   };
   const enviados: { para: string; texto: string; opcoes?: string[] }[] = [];
   const whats = { enviar: async (_t: string, para: string, texto: string) => void enviados.push({ para, texto }) } as any;
@@ -143,6 +153,9 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     gw.cancelados.length = 0;
     gw.estornos.length = 0;
     gw.falharEstorno = false;
+    gw.emProcessamento = false;
+    gw.desfecho = 'processando';
+    gw.conferidos.length = 0;
   });
   afterAll(async () => {
     if (antes.segredo === undefined) delete process.env.BOT_RESOLVER_SECRET;
@@ -393,6 +406,47 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     expect(caso.prioridade).toBe('urgente');
     expect(caso.mensagem).toMatch(/^O estorno do Pix do item novo do pedido #57 \(1x Batata de teste, R\$ 12,00\) não saiu: devolva o valor ao cliente pelo app do Mercado Pago\./);
     expect(eventosEmitidos.some((e) => e.n === 'atendimento.novo')).toBe(true);
+  });
+
+  // A família do FIN-R3-04 (rodada 3 do Financeiro): o estorno do Pix do item novo que o gateway deixa EM PROCESSAMENTO (a Rede
+  // 360) virava "estornado". Agora guarda o protocolo, confere a cada 30 min e, sem desfecho em 3 dias, vira caso URGENTE.
+  it('estorno em processamento no gateway: não vira "estornado" — guarda o protocolo, confere depois; sem desfecho em 3 dias, caso URGENTE', async () => {
+    const l = await loja();
+    const p = await pedidoPagoNoPix(l);
+    const { pix } = await ateOPix(l);
+    await q(`update pedido_externo set status = 'despachado' where id = $1`, [p.id]);
+    gw.pagos.add(pix.gateway_payment_id);
+    gw.emProcessamento = true;
+    await adicional.volta();
+    const protocolo = `est-${pix.gateway_payment_id}`;
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornar', estorno_id: protocolo, tentativas: 1 });
+    // logo depois: nem pede de novo nem confere
+    await adicional.volta();
+    expect(gw.estornos).toEqual([pix.gateway_payment_id]);
+    expect(gw.conferidos).toEqual([]);
+    // 30 min depois: confere — ainda em processamento, segue esperando; o desfecho "feito" fecha como estornado
+    const daqui30min = () => q(`update pedido_adicional_pix set atualizado_em = now() - interval '31 minutes' where id = $1`, [pix.id]);
+    await daqui30min();
+    await adicional.volta();
+    expect(gw.conferidos).toEqual([protocolo]);
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornar', estorno_id: protocolo });
+    gw.desfecho = 'feito';
+    await daqui30min();
+    await adicional.volta();
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornado', estorno_id: protocolo });
+    expect(gw.estornos).toHaveLength(1);
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+
+    // Outro: sem desfecho por mais de 3 dias — "falhou" e o caso urgente com o protocolo (juntos).
+    gw.desfecho = 'processando';
+    await q(`update pedido_adicional_pix set situacao = 'estornar', estorno_id = 'prot-velho', criado_em = now() - interval '4 days', atualizado_em = now() - interval '31 minutes' where id = $1`, [pix.id]);
+    await adicional.volta();
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'falhou' });
+    const [caso] = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
+    expect(caso.prioridade).toBe('urgente');
+    expect(caso.mensagem).toMatch(
+      /^O estorno do Pix do item novo do pedido #57 \(1x Batata de teste, R\$\s?12,00\) foi pedido ao Mercado Pago, mas ele não confirmou a devolução em 3 dias: confira no portal do Mercado Pago se o dinheiro voltou ao cliente e, se não voltou, devolva pelo app do Mercado Pago\. Protocolo da devolução: prot-velho$/,
+    );
   });
 
   it('loja com servidor ligado: o Pix pago vai como "pedida" com a diferença; o servidor aplica e o cliente recebe a confirmação', async () => {

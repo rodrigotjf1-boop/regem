@@ -13,6 +13,28 @@ const DIA_MS = 86_400_000;
 
 export const GATEWAYS_DO_PIX = ['mercadopago', 'pagseguro', 'rede'] as const;
 
+/**
+ * Dias que se espera o desfecho de um estorno EM PROCESSAMENTO no provedor (a Rede fecha em D+1) antes de passar o caso a uma
+ * pessoa — a fila do estorno, a do Pix do adicional e a conciliação do Mister usam o mesmo prazo (rodada 3 do Financeiro).
+ */
+export const PRAZO_DO_DESFECHO_DIAS = 3;
+
+const NOME_DO_GATEWAY: Record<string, string> = { mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' };
+
+/**
+ * O caso urgente do estorno que ficou sem desfecho no prazo (a fila do estorno e a do Pix do adicional). `doQue` = "do Pix do
+ * pedido #12 (R$ 25,00)". O artigo segue o gateway: "à Rede … ela", "ao Mercado Pago … ele".
+ */
+export function mensagemSemDesfecho(doQue: string, provedor: string, protocolo: string): string {
+  const nome = NOME_DO_GATEWAY[provedor] ?? provedor;
+  const a = provedor === 'rede' ? { ao: 'à', do: 'da', ele: 'ela' } : { ao: 'ao', do: 'do', ele: 'ele' };
+  return (
+    `O estorno ${doQue} foi pedido ${a.ao} ${nome}, mas ${a.ele} não confirmou a devolução em ${PRAZO_DO_DESFECHO_DIAS} dias: ` +
+    `confira no portal ${a.do} ${nome} se o dinheiro voltou ao cliente e, se não voltou, devolva pelo app ${a.do} ${nome}. ` +
+    `Protocolo da devolução: ${protocolo}`
+  );
+}
+
 /** O pedido foi pago ONLINE (Pix aprovado por um gateway) — o que o cancelamento tem de estornar (fora encomenda com sinal). */
 export function pagoNoPixOnline(p: {
   pago?: boolean | null;

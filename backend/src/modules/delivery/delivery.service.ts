@@ -32,6 +32,7 @@ import { motivoVendaDesfeita } from '../fiscal/nfce-totem';
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ehServidorLocal } from '../../common/modo';
+import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { linhasDaViaPagaNoCaixa, nomeDaForma } from '../../common/via-paga-no-caixa';
 import { exigirBooleano } from '../../common/exigir';
@@ -2842,6 +2843,8 @@ export class DeliveryService {
         })
         .where(eq(pedidoExterno.id, id))
         .returning();
+      // Encomenda com o sinal pago: a devolução entra na fila do estorno NESTA transação (só nuvem; família do FIN-R3-03).
+      if (temSinalNaFila(linhas[0])) await sinalParaAFilaDoEstorno(tx, id);
       if (ped.canal === 'totem' && ped.externalId)
         aviso = await gravarAvisoCancelamentoTotem(tx, {
           tenantId,
@@ -2985,20 +2988,26 @@ export class DeliveryService {
       .from(pedidoExterno)
       .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, id)));
     if (!ped || ped.status === 'cancelado' || ped.status === 'concluido') return { ok: false };
-    const [row] = await this.db
-      .update(pedidoExterno)
-      .set({ status: 'cancelado', canceladoEm: new Date(), motivoCancelamento: motivo, updatedAt: new Date() })
-      // um só cancela: concluído ou cancelado por outro caminho no meio do caminho não é desfeito
-      .where(
-        and(
-          eq(pedidoExterno.id, id),
-          notInArray(pedidoExterno.status, ['cancelado', 'concluido']),
-          ...(opcoes.soComPagamentoAguardando
-            ? [eq(pedidoExterno.statusPagamento, 'aguardando'), eq(pedidoExterno.pago, false)]
-            : []),
-        ),
-      )
-      .returning();
+    const [row] = await this.db.transaction(async (tx: any) => {
+      const linhas = await tx
+        .update(pedidoExterno)
+        .set({ status: 'cancelado', canceladoEm: new Date(), motivoCancelamento: motivo, updatedAt: new Date() })
+        // um só cancela: concluído ou cancelado por outro caminho no meio do caminho não é desfeito
+        .where(
+          and(
+            eq(pedidoExterno.id, id),
+            notInArray(pedidoExterno.status, ['cancelado', 'concluido']),
+            ...(opcoes.soComPagamentoAguardando
+              ? [eq(pedidoExterno.statusPagamento, 'aguardando'), eq(pedidoExterno.pago, false)]
+              : []),
+          ),
+        )
+        .returning();
+      // A encomenda que o CLIENTE cancela com o sinal pago: a devolução entra na fila do estorno NESTA transação (só nuvem;
+      // família do FIN-R3-03 — antes o cardápio pedia ao provedor antes de cancelar, sem nada durável).
+      if (temSinalNaFila(linhas[0])) await sinalParaAFilaDoEstorno(tx, id);
+      return linhas;
+    });
     if (!row) return { ok: false };
     await this.desfazerVendaDoCancelado(tenantId, row, motivo);
     void this.flash.flashPedidos([row.id]); // push imediato → a nuvem reflete o cancelamento
