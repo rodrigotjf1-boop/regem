@@ -7,6 +7,7 @@ import { LicenseInterceptor } from './modules/licenca/license.interceptor';
 import { ConfigModule } from '@nestjs/config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
+import { rotinasDesligadas } from './common/rotinas';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { CfThrottlerGuard } from './common/cf-throttler.guard';
 import { DrizzleModule } from './db/drizzle.module';
@@ -160,7 +161,8 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     // .env.local (servidor edge/dev, gitignored) tem prioridade; cai no .env (nuvem).
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env.local', '.env'] }),
     EventEmitterModule.forRoot(),
-    ScheduleModule.forRoot(),
+    // A troca da VPS (`common/rotinas.ts`): com `ROTINAS_DESLIGADAS=1` a API sobe sem o agendador — nenhum @Cron/@Interval roda.
+    ...(rotinasDesligadas() ? [] : [ScheduleModule.forRoot()]),
     // Rate limit global (120 req/min por IP). Rotas sensíveis apertam com @Throttle.
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
     DrizzleModule,
