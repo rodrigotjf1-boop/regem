@@ -2339,14 +2339,21 @@ export class ProducaoPedidoService {
   // (histórico do painel), 'erro' e 'descartado' (fila antiga, mig 326) 14 dias (diagnóstico) e
   // órfãos 'pendente'/'enviando' 2 dias.
   // ONDE RODA: nos DOIS lados (ERR-075) — a fila de impressão é de cada banco; cada um limpa a sua.
+  // IMP-R1-22 (auditoria de Impressão, 28/11/2026): o cupom RETIDO da estação (a fila antiga, mig 326 — impressora de uma
+  // estação, ainda não liberado) espera a decisão de quem está no PC (imprimir ou descartar); a regra dos 2 dias o apagava
+  // calado — a loja fechada no fim de semana voltava com o painel vazio. Agora ele fica até a decisão, com um teto de 30 dias
+  // (a estação que sumiu de vez não segura a fila para sempre).
   @Cron('17 4 * * *')
   async expurgarFilaImpressao() {
     try {
       const r: any = await this.db.execute(sql`
-        delete from impressao_job
-        where (status = 'impresso' and impresso_em < now() - interval '3 days')
-           or (status in ('erro', 'descartado') and criado_em < now() - interval '14 days')
-           or (status in ('pendente', 'enviando') and criado_em < now() - interval '2 days')`);
+        delete from impressao_job j
+        where (j.status = 'impresso' and j.impresso_em < now() - interval '3 days')
+           or (j.status in ('erro', 'descartado') and j.criado_em < now() - interval '14 days')
+           or (j.status in ('pendente', 'enviando') and j.criado_em < now() - interval '2 days'
+               and (j.liberado_em is not null
+                    or j.criado_em < now() - interval '30 days'
+                    or not exists (select 1 from equipamento e where e.id = j.equipamento_id and e.estacao_id is not null)))`);
       const n = Number(r.rowCount ?? r.rows?.length ?? 0);
       if (n) logImpressao.log(`expurgo: ${n} jobs antigos removidos da fila`);
     } catch (e: any) {

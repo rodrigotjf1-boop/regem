@@ -25,6 +25,10 @@
   `.exe`** (`backend/edge/escpos.mjs`, que o servidor, a estação e o agente usam para montar o cupom) e vai no `.zip` (a API da
   loja: reimpressão, via do caixa, etiqueta, alteração, direcionamento). A estação e o agente instalados seguem cortando o valor
   até o pacote novo.
+- **Auditoria de Impressão, rodada 1 — a limpeza diária guarda o retido da estação (28/11; sem migration; ERR-709; IMP-R1-22).**
+  O cupom retido (fila antiga da estação) que espera a decisão de quem está no PC não é mais apagado com 2 dias; fica até a
+  decisão, com teto de 30 dias. **Vai no `.zip`** — a limpeza roda também no servidor da loja (a fila é de cada banco); a nuvem
+  vale com o deploy. Não pede `.exe`.
 - **Auditoria do Financeiro, rodada 1 (28/11; #1425, #1428 a #1431; sem migration; ERR-665 a 667, 672 a 674, 676 a 680).**
   Contas a pagar com baixa parcial pelo saldo, estorno com a forma, valor digitado lido certo e projeção no dia da loja;
   suprimento e sangria só no turno da tela; a contagem do fechamento com as formas ativas do cadastro (vale-refeição etc.);
