@@ -52,13 +52,29 @@ export async function enfileirarComandoEdge(
   }
 }
 
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Comandos pendentes PARA ESTE servidor local: os endereçados a ele + os sem destino (antigos).
-export async function comandosDoServidor(db: any, tenantId: string, equipamentoId?: string | null) {
+// `impressorasEsperando` (IMP-R1-06, auditoria de Impressão): as impressoras que ainda não desceram para o servidor — o comando
+// "imprimir" delas espera lá sem confirmar (até 20 min) e, pendente, ocuparia a vez dos outros (são 10 por vez — V84). O servidor
+// manda a lista e o pulo fica no `where`, antes do `limit`. Só ids; no máximo 50.
+export async function comandosDoServidor(db: any, tenantId: string, equipamentoId?: string | null, impressorasEsperando?: unknown) {
+  const esperando = (Array.isArray(impressorasEsperando) ? impressorasEsperando : [])
+    .map((x) => String(x ?? '').trim())
+    .filter((x) => ID.test(x))
+    .slice(0, 50);
+  const semAsQueEsperam = esperando.length
+    ? sql`and not (comando = 'imprimir' and coalesce(dados->>'equipamentoId', '') in (${sql.join(
+        esperando.map((x) => sql`${x}`),
+        sql`, `,
+      )}))`
+    : sql``;
   try {
     const r: any = await db.execute(sql`
       select id, comando, dados from edge_comando
        where tenant_id = ${tenantId} and status = 'pendente'
          and (equipamento_id is null or equipamento_id = ${equipamentoId ?? null}::uuid)
+         ${semAsQueEsperam}
        order by criado_em asc limit 10`);
     return r.rows ?? r;
   } catch (e: any) {

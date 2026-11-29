@@ -338,12 +338,30 @@ descrever('fila de impressão (Postgres real)', () => {
     });
 
     it('comando "imprimir" da nuvem: grava na impressora certa, não repete, ignora impressora inexistente', async () => {
-      const args = (eq: string) => [eq, LOJA_A, null, null, 'etiqueta', 'ETIQUETA 123'];
+      const idDoJob = randomUUID(); // o id que o servidor tira do comando + impressora (comando-imprimir.mjs)
+      const args = (eq: string, id = idDoJob) => [eq, LOJA_A, null, null, 'etiqueta', 'ETIQUETA 123', id];
       expect((await q(edge.SQL_JOB_DO_COMANDO, args(IMP_A))).rowCount).toBe(1);
-      expect((await q(edge.SQL_JOB_DO_COMANDO, args(IMP_A))).rowCount).toBe(0); // reexecução
-      expect((await q(edge.SQL_JOB_DO_COMANDO, args(randomUUID()))).rowCount).toBe(0);
+      expect((await q(edge.SQL_JOB_DO_COMANDO, args(IMP_A))).rowCount).toBe(0); // reexecução do MESMO comando
+      const semImpressora = randomUUID();
+      expect((await q(edge.SQL_JOB_DO_COMANDO, args(semImpressora, randomUUID()))).rowCount).toBe(0);
+      expect((await q(edge.SQL_IMPRESSORA_EXISTE, [semImpressora])).rowCount).toBe(0); // e o servidor sabe por quê
+      expect((await q(edge.SQL_IMPRESSORA_EXISTE, [IMP_A])).rowCount).toBe(1);
       const r = await q(`select tenant_id, via, status from impressao_job where equipamento_id = $1`, [IMP_A]);
       expect(r.rows).toEqual([{ tenant_id: T, via: 'etiqueta', status: 'pendente' }]);
+    });
+
+    // IMP-R1-05 (auditoria de Impressão, 28/11/2026): a conferência era pelo TEXTO em 10 min — duas ordens de produção
+    // diferentes com o mesmo texto viravam uma; e o mesmo comando repetido depois de 11 min entrava de novo.
+    it('IMP-R1-05: dois comandos de texto igual são dois trabalhos; o mesmo comando, mesmo 11 min depois, é um só', async () => {
+      const texto = 'ORDEM DE PRODUCAO\n12 x Pao de alho';
+      const cmd = (id: string) => [IMP_A, LOJA_A, null, null, 'producao', texto, id];
+      const ordem1 = randomUUID();
+      const ordem2 = randomUUID();
+      expect((await q(edge.SQL_JOB_DO_COMANDO, cmd(ordem1))).rowCount).toBe(1);
+      expect((await q(edge.SQL_JOB_DO_COMANDO, cmd(ordem2))).rowCount).toBe(1); // outra ordem, mesmo texto
+      await q(`update impressao_job set criado_em = now() - interval '11 minutes'`);
+      expect((await q(edge.SQL_JOB_DO_COMANDO, cmd(ordem1))).rowCount).toBe(0); // o mesmo comando, repetido tarde
+      expect((await q(`select count(*)::int as n from impressao_job where equipamento_id = $1`, [IMP_A])).rows[0].n).toBe(2);
     });
 
     it('fila por impressora: quantos esperam e desde quando (saúde do servidor local)', async () => {

@@ -22,6 +22,18 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# O estado do servico depois da partida: 'Running' assim que rodar; senao o ultimo estado visto (ou 'nao registrado').
+function Estado-DoServico($nome, [int]$tentativas, [int]$esperaS) {
+  $estado = 'nao registrado'
+  for ($i = 0; $i -lt $tentativas; $i++) {
+    $svc = Get-Service -Name $nome -ErrorAction SilentlyContinue
+    $estado = if ($svc) { [string]$svc.Status } else { 'nao registrado' }
+    if ($estado -eq 'Running') { return 'Running' }
+    if ($i -lt $tentativas - 1) { Start-Sleep -Seconds $esperaS }
+  }
+  return $estado
+}
+
 $app = Split-Path $Raiz -Parent
 $node = Join-Path $app 'node\node.exe'
 if (-not (Test-Path $node)) {
@@ -96,5 +108,14 @@ if ($ServidorHost) { $envs += "ESTACAO_SERVIDOR=$ServidorHost" }
 & $nssm set $servico AppRotateOnline 1 | Out-Null
 & $nssm set $servico AppRotateBytes 5242880 | Out-Null
 & $nssm start $servico | Out-Null
+$rcPartida = $LASTEXITCODE
 
-Write-Host $resultado
+# IMP-R1-19 (auditoria de Impressao, 28/11/2026): o NSSM recusava a partida e o instalador terminava so com o resultado do
+# pareamento - ninguem via o servico parado. Agora confere o servico de verdade (ate ~20 s) e, parado, diz numa linha
+# PROPRIA antes do resultado (o instalar-tudo.ps1 avisa o dono). O resultado continua sendo a ULTIMA linha.
+$estadoSvc = Estado-DoServico $servico 10 2
+if ($estadoSvc -ne 'Running') {
+  Write-Output ("SERVICO-PARADO: o servico $servico nao esta rodando ($estadoSvc, partida rc=$rcPartida) - veja $logs\estacao.err.log")
+}
+# Write-Output (nao Write-Host): no PowerShell 5.1 o Write-Host nao entra na saida que o instalar-tudo.ps1 le.
+Write-Output $resultado

@@ -58,6 +58,15 @@
   da última leitura (não mais o verde "ativo"); repetir o passo depois de o código falhar não cria outra estação com o mesmo
   nome; a página de teste recusada pela fila aparece como falha, com "Enviar a página de teste de novo". **Vai no `.zip`** — o
   servidor da loja serve as telas. Não pede `.exe`.
+- **Auditoria de Impressão, rodada 1 — o comando "imprimir" da nuvem e os instaladores (28/11; sem migration; ERR-704, ERR-705;
+  IMP-R1-05, 06, 19).** O trabalho do comando nasce com o id do comando + impressora (duas ordens de texto igual são duas; o mesmo
+  comando repetido não duplica); sem a impressora no banco da loja o comando espera sem confirmar até 20 min e depois vira erro
+  com o motivo, e a impressora que espera vai à nuvem (`impressorasEsperando` na batida, `?esperando=` em `GET /edge/comandos`)
+  para os comandos dela não tomarem a vez dos outros; os instaladores do agente e da estação conferem o serviço depois da
+  partida (o `instalar-tudo.ps1` avisa o dono com `SERVICO-PARADO`). A parte da nuvem (o filtro na entrega dos comandos) vale
+  com o deploy. **Pede `.exe`** (`sync-daemon.mjs`, `comando-imprimir.mjs`, `impressao-fila.mjs` e os três instaladores são de
+  `backend/edge/`; o instalador só vale numa instalação nova) e vai no `.zip` (o daemon). Até lá, o servidor instalado segue
+  confirmando "ok" o comando sem a impressora, como antes.
 - **Auditoria do Estoque, rodada 1 — combo dentro de combo, ficha até 3 níveis, prévia da planilha e perda no lote (28/11;
   sem migration; ERR-668 a ERR-671).** A venda e o "esgotado" do combo seguem os produtos do combo de dentro; a ficha recusa
   cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta
