@@ -496,6 +496,17 @@ export function referenciaDoPedido(v: unknown): string | null {
 /** A referência que vai no pedido (sem a marca de "sem referência"). */
 export const referenciaParaOPedido = (r: string | null | undefined) => (r && r !== SEM_REFERENCIA ? r : undefined);
 
+/**
+ * O que a IA disse num campo da ferramenta. As ferramentas do atendente têm TODOS os campos obrigatórios e a regra "vazio se
+ * não muda" (como os `$fromAI` do n8n): o "" que chega é "não disse", nunca "apague". Ler com `??` deixava o "" passar por
+ * cima do que já havia — a referência dita sozinha apagava a rua e o número do endereço e voltava "Falta a rua e o número"
+ * (achado na noite simulada do atendente, 29/11/2026).
+ */
+export const ditoNaFerramenta = (v: unknown): string => (v == null ? '' : String(v).trim());
+
+/** O primeiro campo que a IA preencheu (o "" é "não disse"); "" quando nenhum. */
+export const primeiroDito = (...vs: unknown[]): string => vs.map(ditoNaFerramenta).find(Boolean) ?? '';
+
 // ───────────────────────── pagamento ─────────────────────────
 
 /**
