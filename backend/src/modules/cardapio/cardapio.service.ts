@@ -2229,19 +2229,40 @@ export class CardapioService {
     const lido = leiturasDoHorario(texto);
     if (!lido) return { ok: false as const, motivo: 'formato', mensagem: 'Não entendi o horário: peça o dia e a hora (ex.: hoje 19:30).', sugestoes: [] as string[] };
     if ('tirar' in lido) return { ok: true as const, tirar: true as const };
-    const tipoAg = tipo === 'retirada' || tipo === 'local' ? String(tipo) : 'entrega';
     // As leituras são do MESMO dia ("8 horas" → 08:00 e 20:00): uma leitura da ocupação serve às duas.
     const dia = lido.leituras[0].slice(0, 10);
     const [ocupacao, pausa] = await Promise.all([
       this.ocupacaoDasJanelas(cfg.tenantId, null, dia),
       pausaVigenteDoCanal(this.db, cfg.tenantId, cfg.unidadeId ?? null, 'cardapio').catch(() => null),
     ]);
+    const escolhido = tipo === 'entrega' || tipo === 'retirada' || tipo === 'local';
+    const r = await this.horarioDoTipoParaORobo(cfg, ajustes, lido, escolhido ? String(tipo) : 'entrega', ocupacao, pausa);
+    // O cliente disse a hora ANTES de dizer se é entrega ou retirada (teste do dono, 29/11/2026: "amanhã às 19h30" numa loja
+    // que abre às 19:00 — a entrega, com 40 min de preparo, só começa às 19:45; a retirada, com 20, cabe às 19:30). Sem o
+    // tipo escolhido, o horário que não serve para a entrega mas serve para a retirada FICA, com o aviso de que é só para
+    // retirar — o "entrega" depois confere de novo (`horarioGuardadoServe`), e o registro confere tudo de novo.
+    if (!escolhido && !r.ok && (r.motivo === 'fora' || r.motivo === 'esgotada') && cfg.tipoRetirada) {
+      const ret = await this.horarioDoTipoParaORobo(cfg, ajustes, lido, 'retirada', ocupacao, pausa);
+      if (ret.ok && !('tirar' in ret)) return { ...ret, soRetirada: true as const, entregaMaisPerto: r.sugestoes };
+    }
+    return r;
+  }
+
+  /** A escolha e a conferência do horário dito, para UM tipo de pedido (o tempo de preparo e o horário são dele). */
+  private async horarioDoTipoParaORobo(
+    cfg: any,
+    ajustes: ReturnType<typeof ajustesDoAgendado>,
+    lido: { leituras: string[]; preferePrimeira: boolean },
+    tipoAg: string,
+    ocupacao: Map<string, number>,
+    pausa: { ate?: unknown } | null,
+  ) {
     const preparoMin = preparoDoTipo(cfg, tipoAg);
     const horarios = this.horariosDoTipo(cfg, tipoAg);
     const especiais = this.especiaisDoTipo(cfg, tipoAg);
     const agora = new Date();
     const conferir = (valor: string) =>
-      conferirHorario({ ajustes, valor, horarios, especiais, agora, preparoMin, ocupacao, pausaAte: pausa?.ate ? new Date(pausa.ate) : null });
+      conferirHorario({ ajustes, valor, horarios, especiais, agora, preparoMin, ocupacao, pausaAte: pausa?.ate ? new Date(pausa.ate as string) : null });
     const esc = escolherPeloAtendimento({
       leituras: lido.leituras,
       preferePrimeira: lido.preferePrimeira,
@@ -2271,6 +2292,33 @@ export class CardapioService {
       // A outra leitura (o cliente disse "8 horas", a loja atende às 20:00): o atendente diz o horário entendido.
       ...(esc.deOutroJeito ? { entendido: { disse: lido.leituras[0].slice(11, 16), ficou: conf.janela.hora } } : {}),
     };
+  }
+
+  /**
+   * O horário JÁ GUARDADO no pedido em montagem ("AAAA-MM-DDTHH:MM" de São Paulo) serve para o tipo que o cliente acabou de
+   * escolher? (teste do dono, 29/11/2026): o horário marcado antes do "entrega ou retirada" foi conferido sem o tipo; a
+   * escolha confere de novo pelas MESMAS regras das janelas, e a recusa traz os horários livres mais perto daquele tipo.
+   */
+  async horarioGuardadoServe(token: string, valor: string, tipo: string): Promise<{ ok: true } | { ok: false; mensagem: string; sugestoes: string[] }> {
+    const cfg = await this.resolver(token);
+    const ajustes = ajustesDoAgendado(cfg);
+    const [ocupacao, pausa] = await Promise.all([
+      this.ocupacaoDasJanelas(cfg.tenantId, null, String(valor).slice(0, 10)),
+      pausaVigenteDoCanal(this.db, cfg.tenantId, cfg.unidadeId ?? null, 'cardapio').catch(() => null),
+    ]);
+    const agora = new Date();
+    const conf = conferirHorario({
+      ajustes,
+      valor,
+      horarios: this.horariosDoTipo(cfg, tipo),
+      especiais: this.especiaisDoTipo(cfg, tipo),
+      agora,
+      preparoMin: preparoDoTipo(cfg, tipo),
+      ocupacao,
+      pausaAte: pausa?.ate ? new Date(pausa.ate as string) : null,
+    });
+    if (conf.ok) return { ok: true };
+    return { ok: false, mensagem: conf.mensagem, sugestoes: conf.sugestoes.map((j) => rotuloDaJanela(j.valor, agora)) };
   }
 
   /** As janelas livres de hoje e dos próximos dias para o atendente oferecer (as horas, sem as esgotadas). */

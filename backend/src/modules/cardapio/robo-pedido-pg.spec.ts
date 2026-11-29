@@ -1168,4 +1168,46 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 20:00' });
     expect(r.pedido.agendadoPara).toBe('amanhã, 20:00');
   });
+
+  // Teste do dono (29/11/2026): "amanhã às 19h30" dito ANTES de "entrega ou retirada", numa loja que abre às 19:00 — o
+  // Regem conferia como entrega (40 min de preparo → o primeiro é 19:45) e recusava, e a retirada (20 min) cabia. E
+  // "onze e meia" por extenso não era entendido.
+  it('o horário dito antes do tipo: serve só para retirar fica, com o aviso; a entrega depois recusa e a retirada passa', async () => {
+    const l = await loja();
+    const amanha = (emSaoPaulo(new Date()).semana + 1) % 7;
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45, agendado_dias = 1,
+         agendado_limite_janela = 4, tempo_entrega_min = 40, tempo_retirada_min = 20, tipo_retirada = true where tenant_id = $1`,
+      [l.t, JSON.stringify([{ dia: amanha, ativo: true, abre: '19:00', fecha: '23:59' }])],
+    );
+    const c = await l.ctx();
+    // A consulta já diz ao atendente para passar a hora ao sistema (com a loja aceitando agendar e nada marcado).
+    expect((await robo.ver(c)).comoAgendar).toContain('mexer_no_pedido com acao = agendar');
+    // A hora antes dos itens e do tipo: serve para a retirada, não para a entrega — fica, com o aviso e os da entrega.
+    let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 19h30' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.agendadoPara).toBe('amanhã, 19:30');
+    expect(JSON.stringify(r)).toContain('este horário serve só para RETIRAR na loja');
+    expect(JSON.stringify(r)).toContain('para entrega, os mais perto são Amanhã 19:45');
+    expect((await robo.ver(c)).comoAgendar).toBeUndefined(); // já marcado
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 2 });
+    // A entrega confere o horário marcado de novo: não serve — nada muda, com os horários da entrega.
+    r = await robo.definirEntrega(c, { tipo: 'entrega' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario', mensagem: 'O horário das 19:30 não está disponível para entrega.' });
+    expect(r.sugestoes).toContain('Amanhã 19:45');
+    expect(r.comoResponder).toContain('(serve para retirada)');
+    expect(r.comoResponder).toContain('retirar na loja no horário marcado');
+    expect(r.pedido.agendadoPara).toBe('amanhã, 19:30');
+    // A retirada passa no horário marcado.
+    r = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.agendadoPara).toBe('amanhã, 19:30');
+    // Com o tipo escolhido, a hora que só serve para o outro tipo é recusada (não fica "só para retirar").
+    r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 19h15' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario' }); // a retirada começa às 19:00 + 20 min → 19:30
+    // Por extenso: "onze e meia" numa loja da noite é 23:30.
+    r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às onze e meia' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.agendadoPara).toBe('amanhã, 23:30');
+  });
 });

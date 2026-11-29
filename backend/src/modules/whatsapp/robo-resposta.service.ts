@@ -25,6 +25,7 @@ import { WhatsappCloudService, cabeEmBotoes, opcoesValidas } from './whatsapp-cl
 import { EstadoPausa, estadoDaPausa } from './robo-pausa';
 import { idDoEnvio, marcarDoRobo } from './mensagens-do-robo';
 import { fimDaResposta } from './resposta-em-andamento';
+import { botoesJaEnviados } from './botoes-repetidos';
 import { pararDigitando } from './digitando-renovado';
 import { linkDoCardapioDaLoja, separarLinkDoCardapio, soLinksDaLoja } from './links-do-robo';
 import {
@@ -221,8 +222,20 @@ export class RoboRespostaService {
       ? soLinksDaLoja(bruto, linkDoCardapioDaLoja(cfg.token), [cfg.site, cfg.instagram ? 'instagram.com' : null])
       : { texto: bruto, trocados: 0 };
     if (trocados) this.logger.warn(`resposta do robô: ${trocados} link(s) de fora trocado(s) pelo do cardápio (${via})`);
-    const opcoes = lida.opcoes;
     const audio = String(p?.audio?.base64 ?? '').trim();
+    // Os MESMOS botões já saíram nesta vez (o resumo para conferir que o Regem manda sozinho — teste do dono, 29/11/2026):
+    // a resposta vai sem eles (`botoes-repetidos.ts`). Só com texto ou voz para mandar; a leitura que falha não segura nada.
+    let opcoes = lida.opcoes;
+    if (via === 'cloud' && opcoes.length && (texto || audio)) {
+      const repetidos = await botoesJaEnviados(this.db, loja.tenantId, para, opcoes.map((o) => o.titulo)).catch((e: any) => {
+        this.logger.warn(`botões repetidos não conferidos (vão como vieram): ${e?.message ?? e}`);
+        return false;
+      });
+      if (repetidos) {
+        this.logger.log(`resposta do robô sem os botões repetidos (já saíram nesta vez) de=***${para.slice(-4)}`);
+        opcoes = [];
+      }
+    }
     // A RESPOSTA EM ANDAMENTO (16/11/2026 — `resposta-em-andamento.ts`): esta resposta encerra a da conversa, em todo
     // caminho de saída. A que não sai (vazia, robô desligado, conversa com uma pessoa) solta o que o cliente mandou
     // enquanto ela era preparada; a que sairia, mas ficou velha (o cliente escreveu depois que ela começou), é descartada e

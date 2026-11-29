@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
+import { aguardaAgendado, esperaPagamentoOnline, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -35,11 +36,14 @@ export default function EncomendasPage() {
   const [data, setData] = useState('');
   const [carregando, setCarregando] = useState(true);
   const [detalhe, setDetalhe] = useState<any>(null);
+  // O relógio do "Agendado · começa HH:MM" — posto a cada leitura, nunca no primeiro desenho (V35).
+  const [agora, setAgora] = useState(0);
 
   const reload = useCallback(async () => {
     try {
       const g = await api.encomendasPorData(data || undefined);
       setGrupos(Array.isArray(g) ? g : []);
+      setAgora(Date.now());
     } catch {
       /* silencioso — poll tenta de novo */
     } finally {
@@ -100,13 +104,19 @@ export default function EncomendasPage() {
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {g.pedidos.map((p: any) => {
-                    const st = STATUS_LABEL[p.status] ?? { txt: p.status, cls: 'bg-secondary text-muted-foreground' };
+                    // O Pix do agendado ainda não entrou, ou o agendado pago que ainda não começou (mig 455, G4): a
+                    // situação diz isso, não "Novo" nem "Em preparo".
+                    const st = esperaPagamentoOnline(p)
+                      ? { txt: 'Aguardando o Pix', cls: 'bg-warn/10 text-warn' }
+                      : aguardaAgendado(p, agora)
+                        ? { txt: rotuloDoAgendado(p), cls: 'bg-secondary text-foreground' }
+                        : STATUS_LABEL[p.status] ?? { txt: p.status, cls: 'bg-secondary text-muted-foreground' };
                     return (
                       <Card key={p.id} className="p-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate font-semibold">
-                              #{p.numero ?? p.displayId ?? '—'} · {p.cliente ?? 'Cliente'}
+                              #{p.numero ?? p.displayId ?? '—'} · {p.clienteNome || p.cliente || 'Cliente'}
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {hora(p.agendamento) ? `⏰ ${hora(p.agendamento)} · ` : ''}
