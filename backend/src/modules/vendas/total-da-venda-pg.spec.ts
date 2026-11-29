@@ -155,6 +155,70 @@ descrever('o total da venda é um número só (Postgres)', () => {
     expect(await entradasDe(r.comandaId)).toEqual(['10.00']);
   });
 
+  // ACHADO DE PASSAGEM do INT-F (auditoria de Integrações, 29/11/2026): o recálculo da comanda alterada punha o total NOVO
+  // em TODOS os lançamentos de venda. O pedido recebido no caixa ainda em "confirmado"/"pronto" tem a venda repartida (sinal
+  // online + resto na porta, ou uma linha por forma) — trocar um item pelo mesmo preço dobrava o caixa.
+  const vendaDeCanalRecebida = async (partes: { valor: string; forma: string; noTurno: boolean }[]) => {
+    const r: any = await vendas.venderExterno(T, ator, {
+      unidadeId: loja,
+      forma: 'online',
+      itens: [
+        { produtoId: combo, descricao: 'Combo', quantidade: 1, precoUnitario: 50 },
+        { produtoId: combo, descricao: 'Combo', quantidade: 1, precoUnitario: 50 },
+      ],
+    });
+    // O recebimento no caixa (`lancarRecebimentoNoCaixa`) reparte o lançamento único da venda nas partes recebidas.
+    const [{ id: sessao }] = await q(`select id from caixa_sessao where tenant_id = $1 and status = 'aberta' limit 1`, [T]);
+    const [{ id: base }] = await q(`select id from lancamento_caixa where comanda_id = $1 and tipo = 'entrada'`, [r.comandaId]);
+    const [primeira, ...resto] = partes;
+    await q(`update lancamento_caixa set valor = $2, forma = $3, sessao_id = $4 where id = $1`, [base, primeira.valor, primeira.forma, primeira.noTurno ? sessao : null]);
+    for (const p of resto)
+      await q(
+        `insert into lancamento_caixa (tenant_id, unidade_id, comanda_id, tipo, valor, data, categoria, forma, sessao_id)
+         values ($1, $2, $3, 'entrada', $4, current_date, 'venda', $5, $6)`,
+        [T, loja, r.comandaId, p.valor, p.forma, p.noTurno ? sessao : null],
+      );
+    return r.comandaId as string;
+  };
+  const trocarUmCombo = async (comandaId: string, mais: { produtoId: string; quantidade?: number }[] = []) => {
+    const [{ id: um }] = await q(`select id from comanda_item where comanda_id = $1 and produto_id = $2 limit 1`, [comandaId, combo]);
+    return db.transaction((tx: any) =>
+      vendas.alterarItensExterno(tx, T, ator, comandaId, { remover: [um], adicionar: [{ produtoId: combo, quantidade: 1 }, ...mais] }),
+    );
+  };
+
+  it('comanda alterada com o sinal online (R$ 30) e o resto na porta (R$ 70) já recebidos: trocar um item pelo mesmo preço não mexe no caixa', async () => {
+    const id = await vendaDeCanalRecebida([
+      { valor: '70.00', forma: 'dinheiro', noTurno: true },
+      { valor: '30.00', forma: 'online', noTurno: false },
+    ]);
+    const r: any = await trocarUmCombo(id);
+    expect(r.total).toBe(100);
+    expect(await entradasDe(id)).toEqual(['30.00', '70.00']); // antes: ['100.00', '100.00'] — R$ 200 de venda
+  });
+
+  it('pagamento dividido já recebido (R$ 60 Pix + R$ 40 dinheiro) e o adicional pago na hora: a diferença entra à parte, online', async () => {
+    const id = await vendaDeCanalRecebida([
+      { valor: '60.00', forma: 'pix', noTurno: true },
+      { valor: '40.00', forma: 'dinheiro', noTurno: true },
+    ]);
+    const r: any = await trocarUmCombo(id, [{ produtoId: lanche }]);
+    expect(r.total).toBe(110.95);
+    expect(await entradasDe(id)).toEqual(['10.95', '40.00', '60.00']); // antes: dois lançamentos de R$ 110,95
+    const [{ forma, sessao }] = await q(`select forma, sessao_id as sessao from lancamento_caixa where comanda_id = $1 and valor = 10.95`, [id]);
+    expect({ forma, sessao }).toEqual({ forma: 'online', sessao: null }); // fora da gaveta
+    // Tirar valor do que já foi recebido não se faz pela alteração.
+    const [{ id: oLanche }] = await q(`select id from comanda_item where comanda_id = $1 and produto_id = $2`, [id, lanche]);
+    await expect(db.transaction((tx: any) => vendas.alterarItensExterno(tx, T, ator, id, { remover: [oLanche] }))).rejects.toBeInstanceOf(BadRequestException);
+    expect(await entradasDe(id)).toEqual(['10.95', '40.00', '60.00']);
+  });
+
+  it('recebido de uma vez com o frete (R$ 105 no turno): trocar um item pelo mesmo preço não tira o frete do lançamento', async () => {
+    const id = await vendaDeCanalRecebida([{ valor: '105.00', forma: 'dinheiro', noTurno: true }]);
+    await trocarUmCombo(id);
+    expect(await entradasDe(id)).toEqual(['105.00']); // antes: '100.00' — a gaveta fechava com R$ 5 sobrando
+  });
+
   it('totem (controle): R$ 25,00 + R$ 25,00 numa venda de R$ 50,00 entra inteira', async () => {
     const r = await venderNoTotem([{ codigoPdv: 'C50', quantidade: 1 }], [{ forma: 'pix', valor: 25 }, { forma: 'credito', valor: 25 }]);
     expect((await comandaDe(r.comandaId)).total).toBe('50.00');
