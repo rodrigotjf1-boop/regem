@@ -63,6 +63,18 @@ describe('o cancelamento parcial lido do detalhe da 99', () => {
     expect(c).toEqual({ cancelado: false, tirados: [], devolvido: null });
   });
 
+  it('INT-R1-23: item SEM a quantidade pedida não faz "não sobrou nada" — o detalhe incompleto nunca cancela o pedido inteiro', () => {
+    const semQuantidade = { mdu_id: 'B2', name: 'Suco', submit_refund_amount: 0 };
+    const c = lerCancelamentoParcial(detalhe([item('A1', 'Marmita', 1, 1), semQuantidade as any]));
+    expect(c).toEqual({ cancelado: false, tirados: [{ mdu: 'A1', nome: 'Marmita', quantidade: 1, pedido: 1 }], devolvido: null, incompleto: true });
+    expect(mensagemDoParcial(c)).toContain('sem a quantidade de algum item');
+    // Quantidade zero ou não inteira também é detalhe incompleto; a situação 9xx da própria 99 cancela sempre.
+    for (const amount of [0, 1.5, 'x']) {
+      expect(lerCancelamentoParcial(detalhe([item('A1', 'Marmita', 1, 1), { ...semQuantidade, amount } as any])).cancelado).toBe(false);
+    }
+    expect(lerCancelamentoParcial(detalhe([item('A1', 'Marmita', 1, 1), semQuantidade as any], { status: 901 })).cancelado).toBe(true);
+  });
+
   it('detalhe vazio ou estranho: não quebra e não cancela', () => {
     expect(lerCancelamentoParcial(null)).toEqual({ cancelado: false, tirados: [], devolvido: null });
     expect(lerCancelamentoParcial({ order_items: 'x', price: { refund_price: 'abc' } })).toEqual({ cancelado: false, tirados: [], devolvido: null });
