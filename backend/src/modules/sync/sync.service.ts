@@ -1010,6 +1010,18 @@ export class SyncService {
         const ehCaixa = lote.tabela === 'caixa_sessao' && colunas.has('status');
         const naoReabreCaixa = ehCaixa ? sql` and not (caixa_sessao.status = 'fechada' and excluded.status <> 'fechada')` : sql``;
         const fechadoDoCaixaVence = ehCaixa ? sql` or (excluded.status = 'fechada' and caixa_sessao.status <> 'fechada')` : sql``;
+        // DOIS FECHADOS COM A MESMA DATA (FIN-R3-12, auditoria do Financeiro, rodada 3): pela data nenhum vencia — cada lado
+        // ficava com a sua contagem para sempre. Desempate determinístico, o MESMO no pull do servidor da loja (sync-daemon,
+        // `ordemDoFechamento`): o fechamento mais tarde vence; na mesma hora, o maior resumo da contagem. A contagem que perde
+        // não some: o gatilho da `caixa_sessao` (migration do FIN-R3-12) a guarda na auditoria do lado que a perdeu.
+        const ordemDoFechamento = (t: string) =>
+          sql.raw(
+            `(coalesce(${t}.fechada_em, '-infinity'::timestamptz), md5(concat_ws('|', ${t}.valor_informado::text, ${t}.valores_informados::text, ${t}.obs, ${t}.fechada_por_id::text)))`,
+          );
+        const empateDoCaixa =
+          ehCaixa && ['fechada_em', 'valor_informado', 'valores_informados', 'obs', 'fechada_por_id', 'updated_at'].every((c) => colunas.has(c))
+            ? sql` or (excluded.status = 'fechada' and caixa_sessao.status = 'fechada' and excluded.updated_at = caixa_sessao.updated_at and ${ordemDoFechamento('excluded')} > ${ordemDoFechamento('caixa_sessao')})`
+            : sql``;
         // LWW (update-se-mais-nova) p/ tabela com updated_at; senão do-nothing (append imutável).
         const conflito =
           (modo === 'lww' || colunas.has('updated_at')) && setCols.length && colunas.has(lwwCol)
@@ -1018,7 +1030,7 @@ export class SyncService {
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${estacaoAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo

@@ -126,3 +126,102 @@ descrever('caixa fechado — o servidor da loja recebendo da nuvem (pull)', () =
     expect(daComanda).not.toContain(`excluded.status = 'fechada' and "comanda".status <> 'fechada'`);
   });
 });
+
+// DOIS FECHADOS COM A MESMA DATA (FIN-R3-12, auditoria do Financeiro, rodada 3): a loja e a nuvem fecharam o MESMO caixa com
+// contagens diferentes e o mesmo `updated_at`. Pela data nenhum vencia: a nuvem ficava com a dela e a loja com a dela, para
+// sempre. Agora o desempate é o mesmo nos dois sentidos — os dois lados terminam com a MESMA contagem.
+descrever('caixa fechado dos dois lados com a mesma data — o mesmo vencedor no push e no pull', () => {
+  let pool: Pool;
+  let loja: Pool;
+  let svc: SyncService;
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const ql = (s: string, p: any[] = []) => loja.query(s, p).then((r) => r.rows);
+  const T = randomUUID();
+  const SERVIDOR = randomUUID();
+  const esquema = `teste_caixa_empate_${Date.now()}`;
+  const COLS = ['id', 'status', 'fechada_em', 'updated_at', 'valor_informado', 'valores_informados', 'obs', 'fechada_por_id'];
+  const MESMA_DATA = '2026-11-29T10:00:00.000Z';
+  let condicao: string;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG });
+    loja = new Pool({ connectionString: URL_PG, options: `-c search_path=${esquema}` });
+    svc = new SyncService(drizzle(pool, { schema }) as any);
+    await q(`insert into empresa (id, nome) values ($1, 'teste caixa empate sync')`, [T]);
+    await q(`insert into equipamento (id, tenant_id, tipo, nome, token) values ($1,$2,'servidor_local','Servidor',$3)`, [SERVIDOR, T, 'tok-empate-' + SERVIDOR]);
+    await ql(`create schema ${esquema}`);
+    await ql(
+      `create table caixa_sessao (id uuid primary key, status text not null, fechada_em timestamptz, updated_at timestamptz,
+        valor_informado numeric, valores_informados jsonb, obs text, fechada_por_id uuid)`,
+    );
+    condicao = condicaoDoDaemon()('caixa_sessao', new Set(COLS));
+  });
+  afterAll(async () => {
+    if (pool) {
+      await q('delete from sync_push_lock where equipamento_id = $1', [SERVIDOR]).catch(() => undefined);
+      await q('delete from caixa_sessao where tenant_id = $1', [T]).catch(() => undefined);
+      await q('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
+      await q('delete from empresa where id = $1', [T]).catch(() => undefined);
+      await pool.end();
+    }
+    if (loja) {
+      await ql(`drop schema if exists ${esquema} cascade`).catch(() => undefined);
+      await loja.end();
+    }
+  });
+
+  type Fechamento = { fechada_em: string; valor_informado: string; dinheiro: number };
+  /** A nuvem tem `daNuvem`; a loja manda `daLoja` (push) → o que fica na nuvem. */
+  async function noPush(id: string, daNuvem: Fechamento, daLoja: Fechamento) {
+    await q(
+      `insert into caixa_sessao (id, tenant_id, status, valor_abertura, fechada_em, valor_informado, valores_informados)
+       values ($1, $2, 'fechada', 100, $3, $4, $5)`,
+      [id, T, daNuvem.fechada_em, daNuvem.valor_informado, JSON.stringify({ dinheiro: daNuvem.dinheiro })],
+    );
+    await q(`begin; select set_config('regem.sync','on',true);
+             update caixa_sessao set updated_at = '${MESMA_DATA}' where id = '${id}'; commit;`);
+    const linha = JSON.parse(JSON.stringify((await q('select * from caixa_sessao where id = $1', [id]))[0]));
+    const daLojaLinha = {
+      ...linha,
+      fechada_em: daLoja.fechada_em,
+      valor_informado: daLoja.valor_informado,
+      valores_informados: { dinheiro: daLoja.dinheiro },
+      updated_at: MESMA_DATA,
+    };
+    await svc.push({ tenantId: T, unidadeId: null, equipamentoId: SERVIDOR, token: 'tok' } as any, [{ tabela: 'caixa_sessao', linhas: [daLojaLinha] } as any]);
+    return (await q('select valor_informado::text as v from caixa_sessao where id = $1', [id]))[0].v as string;
+  }
+  /** A loja tem `daLoja`; a nuvem manda `daNuvem` (pull, o SQL do daemon) → o que fica na loja. */
+  async function noPull(id: string, daNuvem: Fechamento, daLoja: Fechamento) {
+    const gravar = (f: Fechamento, onde: string) =>
+      ql(
+        `insert into caixa_sessao (id, status, fechada_em, updated_at, valor_informado, valores_informados, obs, fechada_por_id)
+         values ($1, 'fechada', $2, $3, $4, $5, null, null)
+         on conflict (id) do update set status = excluded.status, fechada_em = excluded.fechada_em, updated_at = excluded.updated_at,
+           valor_informado = excluded.valor_informado, valores_informados = excluded.valores_informados${onde}`,
+        [id, f.fechada_em, MESMA_DATA, f.valor_informado, JSON.stringify({ dinheiro: f.dinheiro })],
+      );
+    await gravar(daLoja, '');
+    await gravar(daNuvem, condicao);
+    return (await ql('select valor_informado::text as v from caixa_sessao where id = $1', [id]))[0].v as string;
+  }
+
+  const CENARIOS: [string, Fechamento, Fechamento][] = [
+    ['mesma hora de fechamento, contagens diferentes', { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '150.00', dinheiro: 150 }, { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '137.00', dinheiro: 137 }],
+    ['a loja fechou mais tarde', { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '150.00', dinheiro: 150 }, { fechada_em: '2026-11-29T09:05:00Z', valor_informado: '137.00', dinheiro: 137 }],
+    ['a nuvem fechou mais tarde', { fechada_em: '2026-11-29T09:05:00Z', valor_informado: '150.00', dinheiro: 150 }, { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '137.00', dinheiro: 137 }],
+  ];
+
+  it.each(CENARIOS)('%s → a nuvem e a loja terminam com a mesma contagem', async (_nome, daNuvem, daLoja) => {
+    const id = randomUUID();
+    const naNuvem = await noPush(id, daNuvem, daLoja);
+    const naLoja = await noPull(id, daNuvem, daLoja);
+    expect(naNuvem).toBe(naLoja);
+  });
+
+  it('o fechamento mais tarde vence, dos dois lados', async () => {
+    const [, daNuvem, daLoja] = CENARIOS[1];
+    expect(await noPush(randomUUID(), daNuvem, daLoja)).toBe('137.00');
+    expect(await noPull(randomUUID(), daNuvem, daLoja)).toBe('137.00');
+  });
+});

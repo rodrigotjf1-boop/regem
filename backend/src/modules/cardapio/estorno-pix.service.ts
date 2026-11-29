@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { GATEWAYS_DO_PIX, PRAZO_DEVOLUCAO_PIX_DIAS, diasDesdeOPagamento } from '../../common/prazo-estorno-pix';
+import { GATEWAYS_DO_PIX, PRAZO_DEVOLUCAO_PIX_DIAS, PRAZO_DO_DESFECHO_DIAS, diasDesdeOPagamento, mensagemSemDesfecho } from '../../common/prazo-estorno-pix';
 import { CardapioService } from './cardapio.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -30,8 +30,8 @@ import { CardapioService } from './cardapio.service';
 //      MESMA TRANSAÇÃO (FIN-R3-05, rodada 3): o caso que não gravava deixava o estorno esgotado sem aviso; agora, se o caso
 //      não grava, o `falhou` também não, e a vez volta em 5 min. Nunca some calado.
 export const TENTATIVAS_DO_ESTORNO = 3;
-/** Dias que a rotina espera o desfecho de um estorno em processamento antes de passar o caso a uma pessoa (a Rede fecha em D+1). */
-export const PRAZO_DO_DESFECHO_DIAS = 3;
+/** Dias que a rotina espera o desfecho de um estorno em processamento antes de passar o caso a uma pessoa (`common/prazo-estorno-pix.ts`). */
+export { PRAZO_DO_DESFECHO_DIAS };
 const POR_VOLTA = 20;
 
 export type Reembolsador = Pick<CardapioService, 'reembolsarPagamentoTotal' | 'conferirEstorno'>;
@@ -305,10 +305,7 @@ export class EstornoPixService {
     // Ainda em processamento. Passou do prazo: uma pessoa confere no portal do provedor (com o protocolo).
     const dias = (Date.now() - new Date(e.pedidoEm).getTime()) / 86_400_000;
     if (dias > PRAZO_DO_DESFECHO_DIAS) {
-      const mensagem =
-        `O estorno do Pix do pedido #${e.numero ?? ''} (${brl(Number(e.valor))}) foi pedido à ${nome}, mas ela não confirmou a devolução em ` +
-        `${PRAZO_DO_DESFECHO_DIAS} dias: confira no portal da ${nome} se o dinheiro voltou ao cliente e, se não voltou, devolva pelo app da ${nome}. ` +
-        `Protocolo da devolução: ${e.protocolo}`;
+      const mensagem = mensagemSemDesfecho(`do Pix do pedido #${e.numero ?? ''} (${brl(Number(e.valor))})`, String(e.provedor), String(e.protocolo));
       const erro = `sem o desfecho do ${nome} em ${PRAZO_DO_DESFECHO_DIAS} dias (protocolo ${e.protocolo})`;
       if (await this.fecharComCaso(e, { erro, contaTentativa: false }, mensagem)) placar.desistiu++;
       return;
