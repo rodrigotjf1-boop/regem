@@ -124,6 +124,24 @@ function wrap(texto, cols) {
   return linhas.length ? linhas : [''];
 }
 
+// A linha de duas colunas na largura da bobina (IMP-R1-14): a direita (o valor) nunca é cortada.
+// Cabe tudo → uma linha com a direita alinhada. Não cabe → a esquerda quebra em palavras na
+// largura que sobra depois do valor; as primeiras linhas levam só a descrição e a última leva o
+// valor alinhado à direita. Valor maior que a bobina (não acontece com dinheiro) → o corte antigo.
+export function linhasDuasColunas(left, right, cols) {
+  if (left.length + right.length < cols) return [left + ' '.repeat(cols - left.length - right.length) + right];
+  if (!right) return wrap(left, cols).map((l) => l.slice(0, cols));
+  const largura = cols - right.length - 1;
+  if (largura < 4) return [`${left} ${right}`.slice(0, cols)];
+  const partes = [];
+  for (const l of wrap(left, largura)) {
+    // A palavra maior que a largura (sem espaço para quebrar) é cortada em pedaços.
+    for (let i = 0; i < l.length || i === 0; i += largura) partes.push(l.slice(i, i + largura));
+  }
+  const ultima = partes.pop() ?? '';
+  return [...partes, ultima + ' '.repeat(cols - ultima.length - right.length) + right];
+}
+
 // Classifica a linha do ticket e devolve o estilo a aplicar.
 function estilo(linhaBruta) {
   const l = linhaBruta.trim();
@@ -228,17 +246,16 @@ export function renderEscpos(conteudo, largura = 80, linguagem, codepage) {
       continue;
     }
     // Duas colunas (Fase 4): '@LR<esq>|<dir>' — esquerda + direita alinhada,
-    // preenchendo a largura da bobina. Se não couber, corta.
+    // preenchendo a largura da bobina. Se não couber, a coluna da DIREITA (o valor) é reservada
+    // primeiro e a esquerda quebra na largura que sobra — o valor sai na última linha (IMP-R1-14:
+    // antes a linha era cortada no fim e o preço da alteração sumia no papel de 58 mm).
     if (linhaRaw.startsWith('@LR')) {
       const body = linhaRaw.slice(3);
       const bar = body.indexOf('|');
       const left = limpo(bar >= 0 ? body.slice(0, bar) : body, pagina);
       const right = limpo(bar >= 0 ? body.slice(bar + 1) : '', pagina);
-      const combined =
-        left.length + right.length >= cols
-          ? `${left} ${right}`.slice(0, cols)
-          : left + ' '.repeat(cols - left.length - right.length) + right;
-      push(align(0)); push(fontA()); push(sizeNormal()); texto(combined); push([0x0a]);
+      push(align(0)); push(fontA()); push(sizeNormal());
+      for (const l of linhasDuasColunas(left, right, cols)) { texto(l); push([0x0a]); }
       continue;
     }
     // Marcadores LIMPOS do cupom por perfil (removidos do texto): @C centro, @R

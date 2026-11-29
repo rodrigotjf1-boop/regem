@@ -85,12 +85,17 @@ export function EtiquetasSecao({
     aoAbrirGerar?.();
   }, [gerarPara, lista, aoAbrirGerar]);
 
+  // A validade encurtou e a etiqueta foi trocada, mas não há impressora cadastrada para a via nova (IMP-R1-16).
+  const avisarSemVia = () =>
+    toast.error('Aberta — a validade encurtou, mas não há impressora de etiqueta cadastrada: a nova via não saiu. Cadastre uma em Configurações › Equipamentos.');
+
   async function ler(e: React.FormEvent) {
     e.preventDefault();
     if (!codigo.trim()) return;
     try {
       const r: any = await api.lerEtiqueta(codigo.trim());
-      toast.success(r?.acao === 'aberto' ? 'Etiqueta aberta (em uso).' : 'Etiqueta baixada.');
+      if (r?.acao === 'aberto' && r?.reimpresso && r?.impressa === false) avisarSemVia();
+      else toast.success(r?.acao === 'aberto' ? (r?.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Etiqueta aberta (em uso).') : 'Etiqueta baixada.');
       setCodigo('');
       reload();
     } catch (err: any) {
@@ -100,7 +105,10 @@ export function EtiquetasSecao({
   async function abrir(e: any) {
     try {
       const r: any = await api.abrirEtiqueta(e.id);
-      toast.success(r?.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Aberta (em uso).');
+      // A mensagem segue o que o servidor fez (IMP-R1-16): a via nova entra junto com a troca da etiqueta, ou a troca não
+      // acontece (o erro vem com o motivo); sem impressora cadastrada, a via não sai e a tela diz isso.
+      if (r?.reimpresso && r?.impressa === false) avisarSemVia();
+      else toast.success(r?.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Aberta (em uso).');
       reload();
     } catch (err: any) {
       toast.error(err?.message || 'Falha ao abrir.');
