@@ -28,7 +28,11 @@ export class ProducaoAparelhoController {
       canal: canal && CANAIS.has(canal) ? canal : undefined,
       equipamentoId: kds.equipamentoId,
     });
-    return { ...fila, aparelho: { id: kds.equipamentoId, nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress) } };
+    return {
+      ...fila,
+      aparelho: { id: kds.equipamentoId, nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress) },
+      agora: new Date().toISOString(), // a hora do servidor: a TV corrige o próprio relógio (KDS-R1-20)
+    };
   }
 
   @Post('pedidos/:id/avancar')

@@ -58,6 +58,9 @@ export class AvisoDeAtrasoProcessor {
                  case when p.tipo = 'retirada' then c.tempo_retirada_min else c.tempo_entrega_min end as prometido
             from cardapio_config c
            where c.tenant_id = p.tenant_id
+             -- loja → empresa (a config sem loja); a de OUTRA filial nunca vale (V59, ERR-808): a loja sem config própria nem
+             -- da rede pegava o tempo prometido e o provedor de outra filial e avisava o atraso pela conta dela.
+             and (c.unidade_id is not distinct from p.unidade_id or c.unidade_id is null)
            order by (c.unidade_id is not distinct from p.unidade_id) desc, (c.unidade_id is null) desc
            limit 1
         ) cfg on true
