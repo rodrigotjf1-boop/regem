@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { comMemoDaResposta } from '../../common/memo-da-resposta';
 import { ehServidorLocal } from '../../common/modo';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
@@ -150,8 +151,16 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     }
   }
 
-  /** Uma resposta inteira. Nunca lança: o que der errado vai pelo caminho de falha (o cliente nunca fica sem resposta). */
-  async responder(msg: any): Promise<TrilhaDaResposta> {
+  /**
+   * Uma resposta inteira. Nunca lança: o que der errado vai pelo caminho de falha (o cliente nunca fica sem resposta). Roda com
+   * a memória da resposta (A4, `common/memo-da-resposta.ts`): o cardápio é montado uma vez para as instruções, o contexto e
+   * todas as ferramentas desta resposta.
+   */
+  responder(msg: any): Promise<TrilhaDaResposta> {
+    return comMemoDaResposta(() => this.responderComMemo(msg));
+  }
+
+  private async responderComMemo(msg: any): Promise<TrilhaDaResposta> {
     const inicio = Date.now();
     const fimDoPrazo = inicio + TETOS.prazoMs;
     const c = this.conversa(msg);
