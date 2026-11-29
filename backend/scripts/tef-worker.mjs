@@ -17,6 +17,8 @@
 //  • FIN-R2-26 — a falha ao ENTREGAR o resultado à API não é recusa do cartão: antes, o "aprovado" que não chegou virava um
 //    "negado" (cartão cobrado, venda perdida). Agora o resultado é guardado em arquivo ANTES de entregar e é repetido, com o
 //    mesmo NSU, até a API confirmar — também depois de reiniciar o agente.
+//  • FIN-R2-26, rodada 3 — 401/403 na entrega não descartam o comprovante (repete), e a recusa definitiva (400, 404, 409…)
+//    guarda o comprovante nos `conflitos` do arquivo para a conciliação, em vez de jogá-lo fora.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -29,16 +31,30 @@ export class ErroDaApi extends Error {
   }
 }
 
-/** Os resultados já obtidos na maquininha que a API ainda não confirmou, num arquivo JSON (gravação atômica). */
+/**
+ * Os resultados já obtidos na maquininha que a API ainda não confirmou, num arquivo JSON (gravação atômica). E os que a API
+ * recusou DE VEZ (FIN-R2-26, rodada 3): ficam guardados em `conflitos`, com o motivo, para a conciliação — nunca descartados.
+ * O arquivo da versão anterior (só o mapa dos resultados) é lido como os resultados.
+ */
 export function resultadosEmArquivo(arquivo) {
-  let mapa = {};
+  let estado = { v: 2, resultados: {}, conflitos: {} };
   try {
-    if (existsSync(arquivo)) mapa = JSON.parse(readFileSync(arquivo, 'utf8')) || {};
+    if (existsSync(arquivo)) {
+      const lido = JSON.parse(readFileSync(arquivo, 'utf8')) || {};
+      if (lido.v === 2) estado = { ...estado, ...lido, resultados: lido.resultados || {}, conflitos: lido.conflitos || {} };
+      else estado.resultados = lido;
+    }
   } catch {
-    mapa = {};
+    // Arquivo ilegível: guarda a cópia ao lado em vez de perder o que ele tinha (o NSU de uma aprovação).
+    try {
+      renameSync(arquivo, `${arquivo}.ilegivel-${Date.now()}`);
+    } catch {
+      /* sem o arquivo, nada a guardar */
+    }
   }
+  const mapa = estado.resultados;
   const gravar = () => {
-    writeFileSync(`${arquivo}.tmp`, JSON.stringify(mapa));
+    writeFileSync(`${arquivo}.tmp`, JSON.stringify(estado));
     renameSync(`${arquivo}.tmp`, arquivo);
   };
   return {
@@ -53,6 +69,14 @@ export function resultadosEmArquivo(arquivo) {
       delete mapa[id];
       gravar();
     },
+    /** A API recusou de vez: sai da fila de entrega e fica guardado, com o motivo, para a conciliação. */
+    conflito: (id, r, motivo) => {
+      estado.conflitos[id] = { ...r, motivo, em: new Date().toISOString() };
+      delete mapa[id];
+      gravar();
+    },
+    emConflito: (id) => Object.prototype.hasOwnProperty.call(estado.conflitos, id),
+    conflitos: () => Object.entries(estado.conflitos).map(([id, r]) => ({ id, r })),
   };
 }
 
@@ -70,12 +94,17 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console }) {
       return 'entregue';
     } catch (e) {
       const s = e?.status;
-      if (s && s >= 400 && s < 500 && s !== 408 && s !== 429) {
-        // A API recusou de vez (outro resultado já gravado, pagamento que não existe): repetir não muda. Fica no log, com
-        // o NSU, para o gestor conferir no painel TEF e na maquininha.
-        resultados.tirar(id);
-        log.error(`TEF ${id}: a API recusou o resultado ${r.status}${r.nsu ? ` NSU ${r.nsu}` : ''} (${e.message}) — confira no painel TEF`);
-        return 'recusado';
+      // 401/403 NÃO são resposta sobre o pagamento (FIN-R2-26, rodada 3): a API recusou o TOKEN agora (servidor reiniciando,
+      // token renovado, relógio). Antes o comprovante da aprovação era descartado aqui — o cartão cobrado e a venda sem o
+      // pagamento. Agora fica guardado e vai de novo, como a queda de rede.
+      const recusaDeVez = s && s >= 400 && s < 500 && ![401, 403, 408, 429].includes(s);
+      if (recusaDeVez) {
+        // A API recusou o resultado de vez (outro resultado já gravado, pagamento que não existe): repetir não muda. O
+        // comprovante NÃO se descarta — vai para os conflitos do arquivo, com o NSU, para a conciliação no painel TEF.
+        // (Sem onde guardar os conflitos, o comprovante fica na fila de entrega — repetir é melhor que perder.)
+        if (typeof resultados.conflito === 'function') resultados.conflito(id, r, `${s} ${e?.message ?? ''}`.trim());
+        log.error(`TEF ${id}: a API recusou o resultado ${r.status}${r.nsu ? ` NSU ${r.nsu}` : ''} (${e.message}) — guardado para conciliar; confira no painel TEF`);
+        return 'conflito';
       }
       log.error(`TEF ${id}: o resultado ${r.status} não chegou à API (${e?.message ?? e}) — repete no próximo ciclo`);
       return 'pendente';
@@ -97,6 +126,7 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console }) {
       }
       for (const pag of pend) {
         if (resultados.tem(pag.id)) continue; // já cobrado: só falta entregar
+        if (resultados.emConflito?.(pag.id)) continue; // já cobrado e em conciliação: nunca vai de novo à maquininha
         log.log(`processando ${pag.forma} ${pag.valor} (job ${String(pag.id).slice(0, 8)})…`);
         let r;
         try {

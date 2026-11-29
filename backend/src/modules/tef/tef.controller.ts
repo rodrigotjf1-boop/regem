@@ -40,6 +40,15 @@ export class TefController {
     return this.service.listar(user.tenantId);
   }
 
+  // A cobrança criada com a chave do PDV, sem criar nada (FIN-R3-01): o PDV que perdeu a resposta da criação confere aqui.
+  @Get('pagamentos/chave/:chave')
+  @UseGuards(JwtAuthGuard, PermissoesGuard)
+  @RequirePerm('pdv')
+  async porChave(@CurrentUser() user: AuthUser, @Param('chave') chave: string) {
+    // Num envelope: "não existe" é uma resposta (`cobranca: null`), não um corpo vazio que a tela não consegue ler.
+    return { cobranca: (await this.service.porChave(user.tenantId, chave)) ?? null };
+  }
+
   @Get('pagamentos/:id')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('pdv')

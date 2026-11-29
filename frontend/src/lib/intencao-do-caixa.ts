@@ -23,6 +23,16 @@ export function intencaoValeParaOTurno(intencao: IntencaoDoCaixa | null | undefi
 }
 
 /**
+ * O RASCUNHO dos diálogos do caixa (valor, motivo, senha de quem libera, contagem, observação) é do turno em que foi
+ * digitado (FIN-R2-01, rodada 3 — 29/11/2026). O diálogo já fechava quando o turno mudava, mas os campos guardavam o que
+ * foi digitado para o A: reaberto no B, a confirmação mandava ao B o valor do A. Rascunho de outro turno (ou de quando não
+ * havia turno) se descarta INTEIRO antes de abrir qualquer diálogo.
+ */
+export function rascunhoServeParaOTurno(turnoDoRascunho: string | null | undefined, turnoAtual: string | null | undefined): boolean {
+  return !!turnoDoRascunho && turnoDoRascunho === (turnoAtual ?? null);
+}
+
+/**
  * Chaves que ficam até a operação dar certo, por alvo (o título do estorno): o clique de novo depois de uma falha de rede
  * reusa a chave (o servidor reconhece a repetição); depois do sucesso, o próximo clique é outra operação.
  */

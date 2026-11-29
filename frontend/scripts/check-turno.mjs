@@ -100,6 +100,24 @@ try {
     assert.notEqual(a.chave, b.chave);
     assert.equal(a.chave, a.chave);
   });
+  caso('FIN-R2-01 (rodada 3): o rascunho digitado no turno A não serve ao B (nem sem turno) — sai inteiro antes de reabrir', () => {
+    assert.equal(I.rascunhoServeParaOTurno('turno-A', 'turno-A'), true);
+    assert.equal(I.rascunhoServeParaOTurno('turno-A', 'turno-B'), false); // reabriu no B: os R$ 50 do A não vão para o B
+    assert.equal(I.rascunhoServeParaOTurno('turno-A', null), false);
+    assert.equal(I.rascunhoServeParaOTurno(null, 'turno-B'), false); // digitado sem turno: também sai
+    assert.equal(I.rascunhoServeParaOTurno(undefined, undefined), false);
+    // E o painel do caixa usa a regra ao abrir cada diálogo e quando o turno da tela muda (o diálogo só fechar não basta).
+    const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8');
+    const corpo = (inicio) => {
+      const i = painel.indexOf(inicio);
+      assert.ok(i >= 0, `caixa-panel.tsx: não achei "${inicio}"`);
+      return painel.slice(i, painel.indexOf('\n  }\n', i));
+    };
+    assert.match(corpo('function abrirMov('), /rascunhoDoTurnoDaTela\(\)/);
+    assert.match(corpo('async function abrirFechamento('), /rascunhoDoTurnoDaTela\(\)/);
+    assert.match(corpo('function rascunhoDoTurnoDaTela('), /rascunhoServeParaOTurno\(/);
+    assert.match(painel.slice(painel.indexOf('// O turno mudou (ou fechou) com um diálogo aberto'), painel.indexOf('}, [caixa?.id]);')), /rascunhoDoTurnoDaTela\(\)/);
+  });
   caso('a chave do estorno fica até dar certo: o clique depois da falha reusa; depois do sucesso, é outra operação', () => {
     const c = I.chavesAteDarCerto(gerar);
     const primeira = c.de('titulo-1');

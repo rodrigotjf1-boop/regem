@@ -3,7 +3,9 @@ jest.mock('./atendente-ferramentas.service', () => ({ AtendenteFerramentasServic
 
 import { FalhaDaIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { definirMotorDoAtendente, entregarAoRobo } from '../whatsapp/entregar-ao-robo';
-import { AtendenteService } from './atendente.service';
+import { entregarSegurando, esquecerAndamentos, fimDaResposta } from '../whatsapp/resposta-em-andamento';
+import { AVISO_DO_QUE_CHEGOU } from './atendente-laco';
+import { AVISO_DA_RETOMADA, AtendenteService } from './atendente.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -77,7 +79,22 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
       guardados.push(a);
     },
   };
-  return { servico: new AtendenteService(ia, ferramentas, memoria), perguntas, respondidos, guardados, chamados, ferramentas };
+  // O registro das respostas (mig 522) de mentira: sem nada parado, cada mensagem registra e fecha.
+  const registro = { comecados: [] as any[], terminados: [] as any[], antes: [] as string[], paradas: [] as any[] };
+  const respostasRegistradas: any = {
+    juntarAsQueMorreram: async () => registro.antes,
+    comecar: async (m: any) => {
+      if (registro.comecados.some((x) => x.mensagemId === m.mensagemId)) return 'repetida';
+      registro.comecados.push(m);
+      return { id: `r${registro.comecados.length}`, pegaEm: 'agora' };
+    },
+    terminar: async (r: any, situacao: string) => {
+      registro.terminados.push([r.id, situacao]);
+      return true;
+    },
+    pegarAsParadas: async () => registro.paradas.splice(0),
+  };
+  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, guardados, chamados, ferramentas, registro };
 }
 
 describe('o atendente dentro do Regem', () => {
@@ -117,6 +134,9 @@ describe('o atendente dentro do Regem', () => {
     expect(m.respondidos).toHaveLength(1);
     expect(m.respondidos[0].texto).toBe('Pus 1 X-Bacon no seu pedido.');
     expect(trilha.trava).toBe('sem_ferramenta');
+    // A5: com o pedido sendo montado, o raciocínio vai em esforço médio (o baixo pula consulta em prompt longo).
+    expect(m.perguntas.every((p) => p.esforco === 'medium')).toBe(true);
+    expect(trilha.esforco).toBe('medium');
     // Na memória vai a pergunta do cliente (sem o aviso) e as consultas das duas tentativas.
     expect(m.guardados[0][2]).toEqual({ pergunta: 'quero um x-bacon', resposta: 'Pus 1 X-Bacon no seu pedido.', consultas: ['ver_pedido'] });
   });
@@ -180,6 +200,61 @@ describe('o atendente dentro do Regem', () => {
     expect(ms[0].content[0].text).toBe('[mensagem das 20:01 · consultas feitas naquela hora: buscar_no_cardapio]\ntem coca?');
     expect(ms[1].content[0].text).toBe('Tem!');
     expect(ms[2].content[0].text).toBe('quero');
+  });
+});
+
+describe('A3: o que chega no meio, a resposta que morreu e a retomada', () => {
+  afterEach(() => esquecerAndamentos());
+
+  it('a mensagem que chega enquanto a IA pensa entra na MESMA resposta (sem jogar a rodada fora) e a resposta cita a última', async () => {
+    const m = montar([texto('Temos coca sim!'), texto('Temos coca e guaraná!')]);
+    // A "resposta em andamento" de verdade: a 1ª mensagem abre, a 2ª chega no meio e espera na fila.
+    await entregarSegurando(msg, async () => true);
+    await entregarSegurando({ ...msg, texto: 'tem guaraná também?', mensagemId: 'w2' }, async () => true);
+    const trilha = await m.servico.responder(msg);
+    expect(m.perguntas).toHaveLength(2);
+    const ultima = m.perguntas[1].messages[m.perguntas[1].messages.length - 1].content[0].text;
+    expect(ultima).toContain(AVISO_DO_QUE_CHEGOU);
+    expect(ultima).toContain('tem guaraná também?');
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0]).toMatchObject({ texto: 'Temos coca e guaraná!', responderA: 'w2' });
+    expect(m.guardados[0][2].pergunta).toBe('tem coca?\ntem guaraná também?');
+    expect(trilha.chegaramNoMeio).toBe(1);
+    // A fila ficou vazia: no fim da resposta, nada é jogado fora nem mandado de novo ao robô.
+    expect(fimDaResposta(EMPRESA, msg.de, true)).toBe('enviar');
+  });
+
+  it('a entrega repetida da mesma mensagem (a Meta repete depois de um reinício) não vira outra resposta', async () => {
+    const m = montar([texto('Oi!')]);
+    expect(await m.servico.atenderComRegistro(msg)).not.toBeNull();
+    expect(await m.servico.atenderComRegistro(msg)).toBeNull();
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.registro.terminados).toEqual([['r1', 'respondida']]);
+  });
+
+  it('o texto da resposta que morreu num reinício vai antes da mensagem nova', async () => {
+    const m = montar([texto('Certo!')]);
+    m.registro.antes.push('quero um x-bacon');
+    await m.servico.atenderComRegistro({ ...msg, texto: 'e uma coca' });
+    expect(m.perguntas[0].messages[0].content[0].text).toBe('quero um x-bacon\ne uma coca');
+    expect(m.guardados[0][2].pergunta).toBe('quero um x-bacon\ne uma coca');
+  });
+
+  it('a rotina retoma a resposta parada com o aviso de não refazer nada; na tentativa seguinte, chama a equipe', async () => {
+    const m = montar([usar('ver_pedido'), texto('Seu pedido está com 1 X-Bacon.')]);
+    m.registro.paradas.push({ id: 'p1', pegaEm: 'x', tentativas: 2, msg, antes: [] });
+    expect(await m.servico.retomarAsParadas()).toBe(1);
+    expect(m.perguntas[0].messages[0].content[0].text).toBe(`tem coca?${AVISO_DA_RETOMADA}`);
+    expect(m.respondidos[0].texto).toBe('Seu pedido está com 1 X-Bacon.');
+    expect(m.registro.terminados).toEqual([['p1', 'respondida']]);
+    // Na memória vai a pergunta do cliente, sem o aviso.
+    expect(m.guardados[0][2].pergunta).toBe('tem coca?');
+
+    m.registro.paradas.push({ id: 'p2', pegaEm: 'y', tentativas: 3, msg, antes: [] });
+    await m.servico.retomarAsParadas();
+    expect(m.chamados).toHaveLength(1);
+    expect(m.respondidos[1].texto).toContain('Já chamei alguém da equipe');
+    expect(m.registro.terminados).toContainEqual(['p2', 'falhou']);
   });
 });
 
