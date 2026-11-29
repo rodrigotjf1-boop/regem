@@ -20,7 +20,17 @@ export class TelaSenhasGuard implements CanActivate {
     const id = String(primeiro(req.headers?.['x-tela-id']) ?? '');
     const segredo = primeiro(req.headers?.['x-tela-segredo']);
     const tela = await this.equipamentos.validarTela(id, segredo ? String(segredo) : null);
-    if (!tela) throw new UnauthorizedException('Esta tela de senhas não está pareada ou foi revogada. Pareie de novo com o código gerado em Equipamentos.');
+    if (!tela) {
+      // O motivo em `code` (V70): só `TERMINAL_REVOGADO` faz a TV esquecer o pareamento (KDS-R1-14).
+      const code = await this.equipamentos.motivoDaRecusaDaTela(id);
+      throw new UnauthorizedException({
+        message:
+          code === 'TERMINAL_REVOGADO'
+            ? 'Esta tela de senhas foi desconectada no Regem. Gere um código novo em Configurações › Equipamentos e pareie de novo.'
+            : 'Esta tela de senhas não foi reconhecida agora. Ela tenta de novo sozinha; se continuar, pareie de novo com o código gerado em Equipamentos.',
+        code,
+      });
+    }
     registrarTokenValidado(String(segredo));
     if (!dentroDoLimite(tela.id)) throw new HttpException('Muitas leituras desta tela — aguarde um minuto.', HttpStatus.TOO_MANY_REQUESTS);
     req.telaSenhas = tela;
