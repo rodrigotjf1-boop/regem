@@ -10,6 +10,7 @@ import { unidade } from '../../db/schema';
 import { CreateUnidadeDto } from './dto/create-unidade.dto';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { UnidadeUnicaInterceptor } from '../../auth/unidade-unica.interceptor';
+import { alinharCustoAoNumeroDeLojas, contarLojas } from '../../common/custo-loja';
 
 // Ator da operação (para auditoria) — vem do @CurrentUser do controller.
 type Ator = { colaboradorId?: string; categoria?: string };
@@ -23,10 +24,16 @@ export class UnidadeService {
   ) {}
 
   async create(tenantId: string, dto: CreateUnidadeDto, ator?: Ator) {
-    const [row] = await this.db
-      .insert(unidade)
-      .values({ tenantId, nome: dto.nome, tipo: dto.tipo ?? 'filial', endereco: dto.endereco })
-      .returning();
+    // A loja e o custo médio na mesma transação (EST-R2-02): ao virar duas lojas, o custo da que já existia segue certo.
+    const row = await this.db.transaction(async (tx) => {
+      const antes = await contarLojas(tx, tenantId);
+      const [nova] = await tx
+        .insert(unidade)
+        .values({ tenantId, nome: dto.nome, tipo: dto.tipo ?? 'filial', endereco: dto.endereco })
+        .returning();
+      await alinharCustoAoNumeroDeLojas(tx, tenantId, antes, nova.id);
+      return nova;
+    });
     // Rodada 7, MIS-B-07 (ERR-661): a segunda loja liga o filtro por loja na hora (o cache de "loja única" cai).
     UnidadeUnicaInterceptor.esquecer(tenantId);
     // Auditoria: unidade criada.
@@ -91,11 +98,17 @@ export class UnidadeService {
         'Remova antes os setores, turnos e janelas desta unidade.',
       );
     }
-    const [row] = await this.db
-      .update(unidade)
-      .set({ deletedAt: new Date() })
-      .where(and(eq(unidade.id, id), eq(unidade.tenantId, tenantId)))
-      .returning();
+    // A loja sai e o custo médio da que ficou passa a ser o do cadastro, na mesma transação (EST-R2-02).
+    const row = await this.db.transaction(async (tx) => {
+      const antes = await contarLojas(tx, tenantId);
+      const [saiu] = await tx
+        .update(unidade)
+        .set({ deletedAt: new Date() })
+        .where(and(eq(unidade.id, id), eq(unidade.tenantId, tenantId)))
+        .returning();
+      if (saiu) await alinharCustoAoNumeroDeLojas(tx, tenantId, antes);
+      return saiu;
+    });
     if (!row) throw new NotFoundException('Unidade não encontrada.');
     UnidadeUnicaInterceptor.esquecer(tenantId);
     // Auditoria: unidade removida.

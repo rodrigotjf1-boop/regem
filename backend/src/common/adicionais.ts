@@ -108,6 +108,45 @@ export function escolhasDoCanalQueFaltam(textoDoCanal: string | null | undefined
   return faltam.length ? faltam.join(SEPARADOR_ESCOLHAS) : null;
 }
 
+/**
+ * O texto dos adicionais que o CANAL mandou para cada item da venda — uma regra só para a via do caixa, a reimpressão e a via
+ * de produção remontada (IMP-R2-05, IMP-R2-06 e IMP-R1-13 da auditoria da Impressão, rodada 2, 29/11/2026). Os itens da
+ * venda vêm na ordem em que foram gravados (o chamador ordena por `created_at, id` — sem ordem, a edição de uma observação
+ * invertia a leitura e o "1x com Queijo A" ganhava o adicional do "2x com Molho B"). Cada item do canal casa uma vez só:
+ * primeiro o de mesma descrição, quantidade e observação; depois o de mesma descrição e quantidade; por fim o de mesma
+ * descrição. Devolve, na ordem dos itens, o texto do canal (ou null). Feito em duas passadas: as casas exatas primeiro, para
+ * o item lido antes não tomar o par certo do item lido depois.
+ */
+export function adicionaisDoCanalPorItem(
+  itens: { descricao: string | null | undefined; quantidade: unknown; observacao?: string | null }[],
+  doCanal: unknown,
+): (string | null)[] {
+  const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
+  const canal = (Array.isArray(doCanal) ? doCanal : []).map((x: any) => ({
+    descricao: norm(x?.descricao),
+    quantidade: Number(x?.quantidade),
+    observacao: norm(x?.observacao),
+    complementos: typeof x?.complementos === 'string' ? (x.complementos as string) : null,
+    usado: false,
+  }));
+  const resposta: (string | null | undefined)[] = itens.map(() => undefined);
+  const regras: ((c: (typeof canal)[number], it: (typeof itens)[number]) => boolean)[] = [
+    (c, it) => c.descricao === norm(it.descricao) && c.quantidade === Number(it.quantidade) && c.observacao === norm(it.observacao),
+    (c, it) => c.descricao === norm(it.descricao) && c.quantidade === Number(it.quantidade),
+    (c, it) => c.descricao === norm(it.descricao),
+  ];
+  for (const casa of regras) {
+    itens.forEach((it, i) => {
+      if (resposta[i] !== undefined) return;
+      const achado = canal.find((c) => !c.usado && casa(c, it));
+      if (!achado) return;
+      achado.usado = true;
+      resposta[i] = achado.complementos;
+    });
+  }
+  return resposta.map((r) => r ?? null);
+}
+
 // Texto das escolhas para o cupom e para a cozinha: "+ 2x Bacon · sem Cebola".
 // Com `descricao`, devolve null quando ela já traz as escolhas (pedido do nosso cardápio).
 export function textoDasEscolhas(comps: Escolha[], descricao?: string | null): string | null {

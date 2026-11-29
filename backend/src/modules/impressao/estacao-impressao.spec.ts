@@ -400,7 +400,8 @@ descrever('estação de impressão (Postgres)', () => {
       const retido3d = await antigo(IMP_S1, 3 * dia); // loja fechada no fim de semana: espera a decisão
       const retido31d = await antigo(IMP_S1, 31 * dia); // a estação sumiu de vez: sai
       const liberado3d = await antigo(IMP_S1, 3 * dia);
-      await q(`update impressao_job set liberado_em = now() where id = $1`, [liberado3d]); // liberado e não saiu: órfão
+      // Liberado há 3 dias e não saiu: órfão. (O liberado AGORA conta da liberação — IMP-R2-03, no teste abaixo.)
+      await q(`update impressao_job set liberado_em = now() - interval '3 days' where id = $1`, [liberado3d]);
       const doServidor3d = await antigo(IMP_SERVIDOR, 3 * dia); // sem estação: órfão de 2 dias, como sempre
       const novo = await antigo(IMP_S1, 30);
       await fila.expurgarFilaImpressao();
@@ -409,6 +410,34 @@ descrever('estação de impressão (Postgres)', () => {
       );
       expect(vivos.sort()).toEqual([retido3d, novo].sort());
       expect((await fila.retidosDaEstacao(T, S1)).map((x: any) => x.id)).toContain(retido3d);
+    });
+
+    // IMP-R2-03 (rodada 2, 29/11/2026): o retido de 3 dias LIBERADO agora (a estação já o reservou e está imprimindo) saía da
+    // fila no corte do dia — a confirmação não achava mais o trabalho. O prazo conta da liberação e a reserva vigente fica.
+    it('IMP-R2-03: a limpeza não apaga o cupom antigo recém-liberado nem a reserva vigente', async () => {
+      const dia = 24 * 60;
+      const liberadoAgora = await antigo(IMP_S1, 3 * dia);
+      await q(`update impressao_job set liberado_em = now(), status = 'enviando', claim_por = $2, claim_ate = now() + interval '90 seconds' where id = $1`, [
+        liberadoAgora,
+        `estacao:${S1}`,
+      ]);
+      const liberadoPendente = await antigo(IMP_S1, 3 * dia);
+      await q(`update impressao_job set liberado_em = now() - interval '1 hour' where id = $1`, [liberadoPendente]);
+      await fila.expurgarFilaImpressao();
+      const vivos = (await q(`select id from impressao_job where id = any($1::uuid[])`, [[liberadoAgora, liberadoPendente]])).rows.map((x: any) => x.id);
+      expect(vivos.sort()).toEqual([liberadoAgora, liberadoPendente].sort());
+    });
+
+    // IMP-R2-04 (rodada 2): a estação mostra os 100 mais antigos e pergunta "descartar 100?"; sem ids, o servidor descartava os
+    // 101. Agora "todos" = a lista que a estação mostra.
+    it('IMP-R2-04: descartar todos sem ids descarta só os 100 da lista, não o 101º', async () => {
+      await q(`delete from impressao_job where tenant_id = $1`, [T]);
+      const ids: string[] = [];
+      for (let i = 0; i < 101; i++) ids.push(await antigo(IMP_S1, 300 - i)); // o 101º é o mais novo
+      expect((await fila.retidosDaEstacao(T, S1)).length).toBe(100);
+      expect(await fila.decidirRetidos(T, S1, { acao: 'descartar' })).toEqual({ feitos: 100 });
+      expect((await situacao(ids[100])).status).toBe('pendente');
+      expect((await situacao(ids[0])).status).toBe('descartado');
     });
 
     it('uma estação não decide a fila de outra; ação desconhecida é recusada', async () => {

@@ -135,6 +135,9 @@ export async function ponderarCustoDaEntrada(
   itemId: string,
   qtd: number,
   custo: number,
+  // Os movimentos JÁ GRAVADOS que ainda não ponderaram (as linhas seguintes da mesma compra, gravadas num INSERT só — EST-R1-08):
+  // ficam fora do saldo "antes", como quando cada um era gravado na sua vez.
+  aindaNaoContam: string[] = [],
 ): Promise<void> {
   // O insumo TRAVADO antes de ler o saldo e o custo (EST-D-01 da revisão de 25/11/2026): duas entradas de documentos
   // diferentes (duas notas, uma compra e uma nota) liam o mesmo "antes" e a última gravava por cima — 10 a R$ 10, mais
@@ -154,7 +157,8 @@ export async function ponderarCustoDaEntrada(
                                     when 'saida'   then -quantidade
                                     else quantidade end), 0) as saldo
         from movimento_estoque
-       where tenant_id = ${tenantId} and item_id = ${itemId} and id <> ${movimentoId}
+       where tenant_id = ${tenantId} and item_id = ${itemId}
+         and id not in (${sql.join([movimentoId, ...aindaNaoContam].map((x) => sql`${x}::uuid`), sql`, `)})
          ${loja ? sql`and unidade_id = ${loja}` : sql``}`),
   )[0];
   const atual = Number((await custoMedioNaLoja(tx, tenantId, itemId, loja)) ?? 0);
@@ -169,6 +173,41 @@ export async function ponderarCustoDaEntrada(
     await tx.execute(sql`
       update item_estoque set custo_medio = ${String(novo)}, updated_at = now()
        where id = ${itemId} and tenant_id = ${tenantId}`);
+  }
+}
+
+/**
+ * O custo médio acompanha a MUDANÇA no número de lojas ativas (EST-R2-02, auditoria do Estoque, 29/11/2026). Com duas lojas,
+ * cada uma tem o seu custo na linha por loja (`item_estoque_unidade`); com uma, o custo é o do cadastro (`item_estoque`) — e a
+ * leitura prefere a linha da loja quando ela tem valor. Ao desativar B e ficar só A, a entrada nova ponderava o CADASTRO (que
+ * ainda era a base antiga, R$ 10) e a tela de A continuava lendo a linha dela (R$ 20): gravava R$ 23,33 num lugar e mostrava
+ * R$ 20 no outro, quando o certo era R$ 30.
+ *
+ * - Ficou UMA loja (`antes` > 1): o custo de cada insumo nela vira o do cadastro, e a linha dela fica sem custo (a leitura cai
+ *   no cadastro) — a média de A continua a mesma e a próxima entrada pondera sobre ela.
+ * - Passou de UMA para duas (`antes` = 1): a loja que já existia segue no cadastro (o custo de quando era a única); qualquer
+ *   custo antigo na linha dela (de antes de ser a única) é apagado — senão a leitura voltaria a um valor velho.
+ * Chamar na MESMA transação da mudança da loja, com o número de lojas ativas de ANTES (e a loja criada, quando é criação).
+ */
+export async function alinharCustoAoNumeroDeLojas(tx: any, tenantId: string, antes: number, lojaCriada: string | null = null): Promise<void> {
+  const lojas = rows(
+    await tx.execute(sql`select id from unidade where tenant_id = ${tenantId} and deleted_at is null order by created_at, id`),
+  ).map((l) => String(l.id));
+  if (lojas.length === 1 && antes > 1) {
+    const unica = lojas[0];
+    await tx.execute(sql`
+      update item_estoque i set custo_medio = iu.custo_medio, updated_at = now()
+        from item_estoque_unidade iu
+       where iu.tenant_id = ${tenantId} and iu.unidade_id = ${unica} and iu.deleted_at is null and iu.custo_medio is not null
+         and i.id = iu.item_id and i.tenant_id = ${tenantId} and i.custo_medio is distinct from iu.custo_medio`);
+  }
+  if ((lojas.length === 1 && antes > 1) || (lojas.length === 2 && antes === 1)) {
+    // A(s) loja(s) que seguem no cadastro: a única que ficou, ou a que era a única antes da nova.
+    const noCadastro = lojas.length === 1 ? lojas : lojas.filter((id) => id !== lojaCriada).slice(0, 1);
+    await tx.execute(sql`
+      update item_estoque_unidade set custo_medio = null, updated_at = now()
+       where tenant_id = ${tenantId} and deleted_at is null and custo_medio is not null
+         and unidade_id in (${sql.join(noCadastro.map((id) => sql`${id}::uuid`), sql`, `)})`);
   }
 }
 

@@ -74,6 +74,7 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
+import { sqlCustoDaNuvem } from './custo-da-nuvem.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
@@ -669,6 +670,9 @@ async function upsertLocal(tabela, row, exec = pool, condicaoExtra = null) {
      on conflict (id) ${setSql}${whereSql}`,
     vals,
   );
+  // O custo médio da nuvem vale mesmo com a linha daqui mais nova (EST-R2-01, `custo-da-nuvem.mjs`).
+  const custo = sqlCustoDaNuvem(tabela, [row]);
+  if (custo) await exec.query(custo.text, custo.values);
   return r?.rowCount ?? 0; // 0 = a cópia daqui era mais nova (ou terminal): nada mudou
 }
 
@@ -714,6 +718,9 @@ async function upsertLote(tabela, rows, exec = pool) {
     `insert into ${q(tabela)} (${keys.map(q).join(',')}) values ${ph.join(',')} on conflict (id) ${setSql}`,
     vals,
   );
+  // O custo médio da nuvem vale mesmo com a linha daqui mais nova (EST-R2-01, `custo-da-nuvem.mjs`).
+  const custo = sqlCustoDaNuvem(tabela, rows);
+  if (custo) await exec.query(custo.text, custo.values);
   return rows.length;
 }
 
@@ -1167,14 +1174,16 @@ async function aplicarPull(data, cursores, cli) {
   // 'descartado' (a linha inteira, para conferir e decidir) e a distribuição recebe os ids na telemetria. Não volta a
   // ser tentada sozinha: a decisão é de quem confere.
   if (descartados) {
-    for (const d of descartar.slice(0, 5000)) {
-      try {
-        await pool.query(
-          `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
-           values ('descartado', $1, $2, $3, $4) on conflict (tipo, tabela, registro_id) do nothing`,
-          [d.tabela, d.row.id, JSON.stringify(d.row), d.n],
-        );
-      } catch { /* best-effort: o aviso abaixo sai mesmo assim */ }
+    // Todas, sem o teto de 5.000 (EDGE-R2-05), na MESMA transação do cursor. Continua o melhor esforço (o aviso abaixo sai mesmo
+    // assim): num ponto de salvamento, para a falha daqui não derrubar a transação do recebimento.
+    await cli.query('savepoint sp_descartado');
+    try {
+      await gravarNaFila(cli, 'descartado', descartar.map((d) => ({ tabela: d.tabela, id: d.row.id, conteudo: d.row, tentativas: d.n })),
+        'on conflict (tipo, tabela, registro_id) do nothing');
+      await cli.query('release savepoint sp_descartado');
+    } catch (e) {
+      await cli.query('rollback to savepoint sp_descartado');
+      if (ehErroDeRecurso(e)) throw e;
     }
     const ids = descartar.slice(0, 20).map((d) => `${d.tabela}:${d.row.id}`).join(', ');
     try {
@@ -1182,17 +1191,13 @@ async function aplicarPull(data, cursores, cli) {
     } catch { /* best-effort */ }
   }
   if (guardar.length || orfaosAntes.length) {
-    const manter = guardar.slice(0, 5000);
-    await pool.query(`delete from sync_fila where tipo = 'orfao'`);
-    for (const g of manter) {
-      await pool.query(
-        `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
-         values ('orfao', $1, $2, $3, $4)
-         on conflict (tipo, tabela, registro_id) do update set conteudo = excluded.conteudo,
-           tentativas = excluded.tentativas, atualizado_em = now()`,
-        [g.tabela, g.row.id, JSON.stringify(g.row), g.n],
-      );
-    }
+    // EDGE-R2-05 (auditoria do edge, rodada 2, 29/11/2026): eram só as 5.000 primeiras (`slice(0, 5000)`) e o cursor da página
+    // andava logo depois — a 5.001ª linha que esperava o pai sumia: quando o pai chegasse, ela já não estava em lugar nenhum.
+    // Agora TODAS, em lote e na MESMA transação que grava o cursor (o cursor só anda com a fila gravada).
+    await cli.query(`delete from sync_fila where tipo = 'orfao'`);
+    await gravarNaFila(cli, 'orfao', guardar.map((g) => ({ tabela: g.tabela, id: g.row.id, conteudo: g.row, tentativas: g.n })),
+      `on conflict (tipo, tabela, registro_id) do update set conteudo = excluded.conteudo,
+         tentativas = excluded.tentativas, atualizado_em = now()`);
   }
   if (guardar.length) console.warn(`  ${guardar.length} linha(s) aguardando o pai (FK) — nova tentativa no próximo ciclo`);
   if (descartados) console.warn(`  ${descartados} linha(s) descartada(s): o pai não chegou em ${LIMITE_CICLOS} ciclos (fora da janela ou ausente na nuvem) — guardadas em sync_fila 'descartado' e avisadas na telemetria`);
@@ -1265,7 +1270,12 @@ async function aplicarPull(data, cursores, cli) {
 // registro para tabela sincronizada. Apagar o pai antes do filho sem cascata dá 23503 (ex.:
 // cliente "esquecido" cujo pedido ainda não chegou desvinculado): fica numa fila em sync_state
 // e é retentado nos próximos ciclos, até 50 vezes.
-async function aplicarExclusoes(novas, exec = pool) {
+// EDGE-R2-04 (auditoria do edge, rodada 2, 29/11/2026): `exec` é a conexão da TRANSAÇÃO do recebimento. A exclusão recusada
+// por um filho (23503) abortava a transação inteira: a exclusão seguinte, independente, dava 25P02 (e era "descartada" no
+// log), a gravação do cursor também — a página voltava inteira e, no ciclo seguinte, o mesmo bloqueio de novo: o recebimento
+// parava ali para sempre. Agora cada exclusão roda num PONTO DE SALVAMENTO (só a bloqueada é desfeita e vai para a fila) e a
+// fila é gravada na MESMA transação que grava o cursor.
+async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool) {
   let fila = [];
   try {
     const r = await pool.query(`select tabela, registro_id, tentativas from sync_fila where tipo = 'exclusao'`);
@@ -1278,6 +1288,7 @@ async function aplicarExclusoes(novas, exec = pool) {
     if (!x?.tabela || !x?.id || x.tabela === 'sync_exclusao' || x.tabela === 'sync_state') continue;
     const cols = await colunas(x.tabela);
     if (!cols.has('tenant_id')) continue;
+    if (emTransacao) await exec.query('savepoint sp_exclusao');
     try {
       // Sem o tenant (fila relida da tabela), apaga pelo id — que é único e veio da nuvem.
       await exec.query(
@@ -1286,22 +1297,19 @@ async function aplicarExclusoes(novas, exec = pool) {
           : `delete from ${q(x.tabela)} where ${q('id')} = $1`,
         x.tenant ? [x.id, x.tenant] : [x.id],
       );
+      if (emTransacao) await exec.query('release savepoint sp_exclusao');
     } catch (e) {
+      if (emTransacao) await exec.query('rollback to savepoint sp_exclusao');
+      if (ehErroDeRecurso(e)) throw e; // o banco, não a linha: derruba o ciclo (ERR-132)
       if (e.code === '23503' && (x.n ?? 0) < 50) resta.push({ ...x, n: (x.n ?? 0) + 1 });
       else console.warn(`  exclusão ${x.tabela}/${x.id} descartada: ${e.code || ''} ${e.message}`);
     }
   }
   if (resta.length || fila.length) {
-    await pool.query(`delete from sync_fila where tipo = 'exclusao'`);
-    for (const x of resta.slice(0, 5000)) {
-      await pool.query(
-        `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
-         values ('exclusao', $1, $2, $3, $4)
-         on conflict (tipo, tabela, registro_id) do update set tentativas = excluded.tentativas,
-           atualizado_em = now()`,
-        [x.tabela, x.id, JSON.stringify({ tenant: x.tenant ?? null }), x.n ?? 0],
-      );
-    }
+    // Todas (sem o teto de 5.000 — EDGE-R2-05) e pela conexão da transação: o cursor só anda com a fila gravada.
+    await exec.query(`delete from sync_fila where tipo = 'exclusao'`);
+    await gravarNaFila(exec, 'exclusao', resta.map((x) => ({ tabela: x.tabela, id: x.id, conteudo: { tenant: x.tenant ?? null }, tentativas: x.n ?? 0 })),
+      `on conflict (tipo, tabela, registro_id) do update set tentativas = excluded.tentativas, atualizado_em = now()`);
   }
 }
 
@@ -1351,25 +1359,83 @@ async function enviarLotes(lotes) {
 // linha nunca mais subia — o pedido chegava à nuvem quitado, sem o detalhe das formas. Agora ela fica na `sync_fila`
 // (tipo 'reenvio') e sobe de novo no FIM de cada envio, depois de as tabelas-pai terem subido. Até 50 tentativas.
 const REENVIO_MAX_TENTATIVAS = 50;
+
+// Grava itens na `sync_fila` em lote (um INSERT por bloco, `unnest` das listas), SEM teto: antes cada lista era cortada em
+// 5.000 (`slice(0, 5000)`) e o cursor andava assim mesmo — a 5.001ª linha que esperava o pai (no envio e no recebimento),
+// a exclusão bloqueada e a linha descartada sumiam caladas (EDGE-R2-05, auditoria do edge, rodada 2, 29/11/2026).
+// `itens` = [{ tabela, id, conteudo (objeto|null), tentativas }]. `conflito` = o `on conflict ...` da chamada.
+async function gravarNaFila(exec, tipo, itens, conflito) {
+  const BLOCO = 500;
+  for (let i = 0; i < itens.length; i += BLOCO) {
+    const b = itens.slice(i, i + BLOCO);
+    await exec.query(
+      `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
+       select $1, x.tabela, x.registro_id::uuid, coalesce(x.conteudo, '{}'::jsonb), x.tentativas
+         from unnest($2::text[], $3::text[], $4::jsonb[], $5::int[]) as x(tabela, registro_id, conteudo, tentativas)
+       ${conflito}`,
+      [
+        tipo,
+        b.map((x) => x.tabela),
+        b.map((x) => String(x.id)),
+        b.map((x) => (x.conteudo == null ? null : JSON.stringify(x.conteudo))),
+        b.map((x) => Number(x.tentativas) || 0),
+      ],
+    );
+  }
+}
+
 async function guardarPendentes(tabela, resposta) {
   const ids = resposta?.resultado?.[tabela]?.pendentes;
   if (!Array.isArray(ids) || !ids.length) return 0;
-  for (const id of ids.slice(0, 5000)) {
-    await pool.query(
-      `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
-       values ('reenvio', $1, $2, '{}', 0)
-       on conflict (tipo, tabela, registro_id) do nothing`,
-      [tabela, String(id)],
-    );
-  }
+  // Sem teto (EDGE-R2-05): o cursor do envio anda logo depois — a pendente que não fosse gravada aqui não subiria nunca.
+  await gravarNaFila(pool, 'reenvio', ids.map((id) => ({ tabela, id, conteudo: null, tentativas: 0 })),
+    'on conflict (tipo, tabela, registro_id) do nothing');
   console.warn(`  push: ${ids.length} linha(s) de ${tabela} esperam o pai na nuvem — sobem de novo no fim do envio`);
   return ids.length;
+}
+
+// As tabelas cujo envio ESPERA a reconciliação (o `updated_at` local é artificial — `sync-reconciliacao.mjs`). As filas
+// (`reenvio`, `recusada`, `reenvio_esgotado`) as deixam de fora JÁ NA CONSULTA: antes liam "os primeiros 1.000 por tabela" e
+// pulavam os da tabela em espera depois — 1.000 dela na frente e a linha de outra tabela nunca era tentada (EDGE-R2-12, V84).
+async function tabelasEmEspera(fila) {
+  const lista = [];
+  for (const t of Object.keys(fila ?? {})) if ((await recon.modoPush(t, fila)) === 'esperar') lista.push(t);
+  return lista;
+}
+
+// Divide as linhas em blocos de até `maxLinhas` E até `maxBytes` de JSON (uma linha maior que o teto vai sozinha): o
+// reenvio dos que esperavam o pai mandava ATÉ 1.000 linhas numa requisição só — mil pedidos de ~12 KiB passavam dos 10 MiB
+// que a API aceita, a requisição era recusada inteira em todo ciclo e as mil ficavam na fila para sempre (EDGE-R2-03).
+const REENVIO_MAX_BYTES = Number(process.env.SYNC_PUSH_MAX_BYTES || 4 * 1024 * 1024);
+function emBlocos(linhas, maxLinhas, maxBytes = REENVIO_MAX_BYTES) {
+  const blocos = [];
+  let atual = [];
+  let bytes = 0;
+  for (const l of linhas) {
+    const tam = Buffer.byteLength(JSON.stringify(l));
+    if (atual.length && (atual.length >= maxLinhas || bytes + tam > maxBytes)) {
+      blocos.push(atual);
+      atual = [];
+      bytes = 0;
+    }
+    atual.push(l);
+    bytes += tam;
+  }
+  if (atual.length) blocos.push(atual);
+  return blocos;
 }
 
 async function reenviarPendentes(fila) {
   let r;
   try {
-    r = await pool.query(`select tabela, registro_id, tentativas from sync_fila where tipo = 'reenvio' order by tabela limit 1000`);
+    // A tabela em espera fica de fora da consulta (EDGE-R2-12) e os menos tentados por último vêm primeiro (a que continua
+    // esperando o pai ganha `atualizado_em` novo e vai para o fim): mil que não sobem não seguram as outras.
+    r = await pool.query(
+      `select tabela, registro_id, tentativas from sync_fila
+        where tipo = 'reenvio' and tabela <> all($1::text[])
+        order by atualizado_em, tabela, registro_id limit 1000`,
+      [await tabelasEmEspera(fila)],
+    );
   } catch {
     return 0; // banco antigo sem a fila: nada a reenviar
   }
@@ -1379,23 +1445,33 @@ async function reenviarPendentes(fila) {
     if (!porTabela.has(x.tabela)) porTabela.set(x.tabela, []);
     porTabela.get(x.tabela).push(x);
   }
+  const PUSH_MAX = Number(process.env.SYNC_PUSH_MAX_LINHAS || 200);
   let total = 0;
-  for (const [tabela, itens] of porTabela) {
+  for (const [tabela, todosItens] of porTabela) {
     const modo = await recon.modoPush(tabela, fila);
     if (modo === 'esperar') continue;
     const tirar = Array.isArray(modo) ? modo : null;
-    const ids = itens.map((x) => String(x.registro_id));
-    const linhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [ids])).rows.map((row) => {
+    const ids = todosItens.map((x) => String(x.registro_id));
+    const todasLinhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [ids])).rows.map((row) => {
       const c = { ...row };
       if (tirar) for (const k of tirar) delete c[k];
       return c;
     });
+    const achadasTodas = new Set(todasLinhas.map((l) => String(l.id)));
+    // A que não existe mais aqui sai da fila (não há o que levar).
+    for (const x of todosItens) {
+      if (!achadasTodas.has(String(x.registro_id)))
+        await pool.query(`delete from sync_fila where tipo = 'reenvio' and tabela = $1 and registro_id = $2`, [tabela, String(x.registro_id)]);
+    }
+    // EDGE-R2-03: em blocos do tamanho do envio normal (linhas E bytes), cada resposta tratada com o seu bloco.
+    for (const linhas of emBlocos(todasLinhas, PUSH_MAX)) {
     const achadas = new Set(linhas.map((l) => String(l.id)));
+    const itens = todosItens.filter((x) => achadas.has(String(x.registro_id)));
     let resposta;
     try {
-      resposta = linhas.length ? await enviarLote({ tabela, linhas }) : null;
+      resposta = await enviarLote({ tabela, linhas });
     } catch (e) {
-      console.warn(`  reenvio de ${tabela} fica para o próximo ciclo: ${e?.message ?? e}`);
+      console.warn(`  reenvio de ${tabela} (${linhas.length} linha(s)) fica para o próximo ciclo: ${e?.message ?? e}`);
       continue;
     }
     const aindaPendentes = new Set((resposta?.resultado?.[tabela]?.pendentes ?? []).map(String));
@@ -1423,6 +1499,7 @@ async function reenviarPendentes(fila) {
       await pool.query(`delete from sync_fila where tipo = 'reenvio' and tabela = $1 and registro_id = $2`, [tabela, id]);
     }
     total += linhas.length;
+    } // fim do bloco (EDGE-R2-03)
   }
   return total;
 }
@@ -1489,6 +1566,10 @@ async function enviarLinhaALinha(t, linhas, enviadas, chave, cursorDe) {
 // o contador `deadLetters`, EM MEMÓRIA, lembrava dela — e o --descarregar do instalador roda num processo NOVO: contava 0 e
 // liberava apagar o banco com a linha que nunca chegou à nuvem. Agora ela fica na `sync_fila` (tipo 'recusada'; tabela local,
 // descartável, não sincroniza) até subir — o --descarregar tenta de novo e não libera o apagamento enquanto sobrar alguma.
+// EDGE-R1-02, reteste da rodada 2 (29/11/2026): a falha AO GRAVAR a recusa era engolida aqui (só um log) e o chamador andava
+// o cursor assim mesmo — a linha recusada ficava sem lembrança nenhuma: o processo seguinte (o --descarregar do instalador)
+// contava 0 e liberava apagar o banco. Agora a falha SOBE: o cursor não anda (o `setState` vem depois) e a linha é enviada de
+// novo no próximo ciclo, quando a recusa é gravada. Gravar a lembrança vem SEMPRE antes de andar o cursor.
 async function guardarRecusada(tabela, id, status, motivo) {
   try {
     await pool.query(
@@ -1499,7 +1580,8 @@ async function guardarRecusada(tabela, id, status, motivo) {
       [tabela, String(id), JSON.stringify({ status: status ?? null, motivo: String(motivo ?? '').slice(0, 300) })],
     );
   } catch (e) {
-    console.error(`  [push dead-letter] não consegui guardar a recusa de ${tabela}/${id} na fila: ${e?.message ?? e}`);
+    console.error(`  [push dead-letter] não consegui guardar a recusa de ${tabela}/${id} na fila — o cursor NÃO anda: ${e?.message ?? e}`);
+    throw e;
   }
 }
 
@@ -1524,20 +1606,35 @@ async function linhasPresasNaFila() {
 // agora sai da fila; a que ela ainda recusa (ou ainda espera o pai) fica, com a tentativa contada. Falha de rede/5xx/401 sobe.
 // Só as que entraram na fila ANTES de `antesDe` (as recusadas agora mesmo, neste envio, não se repetem na hora).
 async function reprocessarFilaPresa(fila, antesDe) {
-  let r;
-  try {
-    r = await pool.query(
-      `select tipo, tabela, registro_id from sync_fila
-        where tipo in ('recusada', 'reenvio_esgotado') and atualizado_em < $1
-        order by tabela limit 1000`,
-      [antesDe],
-    );
-  } catch (e) {
-    if (e?.code === '42P01') return 0;
-    throw e;
+  // EDGE-R2-12: a tabela em espera fica fora JÁ na consulta, e as páginas seguem por (tabela, registro_id) até o fim — antes
+  // eram sempre "os primeiros 1.000 por tabela": mil de uma tabela em espera (pulados um a um) e a de outra tabela, depois
+  // dela na ordem, nunca era tentada.
+  const emEspera = await tabelasEmEspera(fila);
+  const linhas = [];
+  let depoisDe = { tabela: '', id: '00000000-0000-0000-0000-000000000000', tipo: '' };
+  for (;;) {
+    let r;
+    try {
+      r = await pool.query(
+        `select tipo, tabela, registro_id from sync_fila
+          where tipo in ('recusada', 'reenvio_esgotado') and atualizado_em < $1
+            and tabela <> all($2::text[])
+            and (tabela, registro_id, tipo) > ($3::text, $4::uuid, $5::text)
+          order by tabela, registro_id, tipo limit 1000`,
+        [antesDe, emEspera, depoisDe.tabela, depoisDe.id, depoisDe.tipo],
+      );
+    } catch (e) {
+      if (e?.code === '42P01') return 0;
+      throw e;
+    }
+    if (!r.rows.length) break;
+    linhas.push(...r.rows);
+    const ultima = r.rows[r.rows.length - 1];
+    depoisDe = { tabela: String(ultima.tabela), id: String(ultima.registro_id), tipo: String(ultima.tipo) };
+    if (r.rows.length < 1000) break;
   }
   let subiram = 0;
-  for (const x of r.rows) {
+  for (const x of linhas) {
     const tabela = String(x.tabela);
     const id = String(x.registro_id);
     if (!/^[a-z_][a-z0-9_]*$/.test(tabela) || !PUSH_TABLES.some((t) => t.tabela === tabela)) continue; // só tabela que sobe
@@ -1630,7 +1727,12 @@ async function push(limiteMs = null) {
     // truncado e era REENVIADA em todo ciclo, para sempre.
     const cursorDe = (row) => (porId ? String(row.id) : `${row.__kc_push}|${row.id}`);
     let cur = await getState(chave, porId ? '' : '1970-01-01T00:00:00Z');
-    for (let pagina = 0; pagina < 10000; pagina++) {
+    // EDGE-R2-02: o teto de 10.000 páginas (2 milhões de linhas no lote padrão) também valia no --descarregar, que roda
+    // sem limite de tempo — a tabela parava no teto com linha depois do cursor e o instalador recebia 0 ("tudo na nuvem").
+    // Sem limite de tempo (a descarga) não há teto de páginas: o keyset sempre anda e a trava abaixo para se não andar.
+    const maxPaginas = Number.isFinite(PUSH_LIMITE_MS) ? Number(process.env.SYNC_PUSH_MAX_PAGINAS || 10000) : Number.POSITIVE_INFINITY;
+    for (let pagina = 0; pagina < maxPaginas; pagina++) {
+      const cursorNoComeco = cur;
       const filtro = t.filtro ? ` and (${t.filtro})` : ''; // constante do PUSH_TABLES, não é entrada de usuário
       // O lote desta tabela: o de sempre, ou menor depois de um envio que passou do tempo (ERR-278).
       const lim = Math.min(PUSH_MAX, loteDaTabela.get(t.tabela) ?? PUSH_MAX);
@@ -1693,6 +1795,9 @@ async function push(limiteMs = null) {
         cur = await getState(chave, cur); // recarrega o cursor avançado pelo row-by-row
       }
       total += r.rows.length;
+      // O cursor TEM de andar a cada página (o keyset garante); se não andou, parar — sem isto, sem teto de páginas, seria um
+      // laço sem fim. O que ficou depois do cursor a conferência da descarga acusa (`linhasDepoisDoCursor`).
+      if (cur === cursorNoComeco) throw new Error(`push: o cursor de ${t.tabela} não andou na página ${pagina + 1} — envio interrompido`);
       if (Date.now() - push_inicio > PUSH_LIMITE_MS) {
         console.log(`  push: fatia de ${PUSH_LIMITE_MS}ms atingida (${total} linha(s)) — libera o ciclo; continua no próximo`);
         return total;
@@ -3069,6 +3174,57 @@ const FORA_DO_ENVIO_SEGURO = {
   equipamento: "tipo in ('servidor_local','totem','atendimento','ponte_chat')",
 };
 
+// O que ainda está DEPOIS do cursor do envio, nas tabelas que sobem (EDGE-R2-01 e EDGE-R2-02, auditoria do edge, rodada 2,
+// 29/11/2026). `pendenciasLocais` pula as tabelas que sobem ("o --descarregar acabou de enviar") — mas o envio pode não ter
+// levado tudo: a tabela que ESPERA a reconciliação de colunas não sobe nada (`modoPush` = 'esperar'), e o envio que parasse
+// num teto também deixaria linha depois do cursor. Antes o --descarregar saía 0 assim e o instalador apagava o banco.
+// Devolve [{ tabela, linhas, espera }] (só as que têm linha). Não conseguir contar BLOQUEIA (linhas = -1).
+async function linhasDepoisDoCursor(fila) {
+  const resto = [];
+  for (const t of PUSH_TABLES) {
+    const locais = await colunas(t.tabela);
+    if (!locais.size) continue;
+    const porId = !locais.has(t.cursor);
+    const chave = porId ? `push_${t.tabela}__id` : `push_${t.tabela}`;
+    const cur = await getState(chave, porId ? '' : '1970-01-01T00:00:00Z');
+    const filtro = t.filtro ? ` and (${t.filtro})` : ''; // constante do PUSH_TABLES (o que fica fora, `pendenciasLocais` conta)
+    const espera = (await recon.modoPush(t.tabela, fila)) === 'esperar';
+    try {
+      let r;
+      if (porId) {
+        r = await pool.query(`select count(*)::int as n from ${q(t.tabela)} where ${q('id')}::text > $1${filtro}`, [cur]);
+      } else {
+        const { ts, id } = parseCursorPush(cur);
+        r = await pool.query(
+          `select count(*)::int as n from ${q(t.tabela)}
+            where (${q(t.cursor)} > $1::timestamptz or (${q(t.cursor)} = $1::timestamptz and ${q('id')} > $2))${filtro}`,
+          [ts, id],
+        );
+      }
+      const n = r.rows[0]?.n ?? 0;
+      if (n > 0) resto.push({ tabela: t.tabela, linhas: n, espera });
+    } catch (e) {
+      resto.push({ tabela: t.tabela, linhas: -1, espera, erro: e?.message });
+    }
+  }
+  return resto;
+}
+
+// EDGE-R2-11: o --descarregar não faz o recebimento, então o desvio do relógio guardado é o do ÚLTIMO ciclo — com a hora
+// do Windows já corrigida, ele seguia travando a descarga. Se o guardado trava, mede de novo agora pela leitura pública
+// `/ping` (o cabeçalho `Date` da nuvem, a mesma conta do recebimento). Falhou a medida: o guardado continua valendo (trava).
+async function medirRelogioAgora() {
+  const d = Number(await getState('relogio_desvio_s', '0')) || 0;
+  if (Math.abs(d) <= RELOGIO_TRAVA_S) return;
+  try {
+    const enviadoEm = Date.now();
+    const res = await fetchT(`${CLOUD}/ping`, { headers: { 'x-sync-token': TOKEN } }, CONFERENCIA_TIMEOUT_MS);
+    await verificarRelogio(res, enviadoEm);
+  } catch (e) {
+    console.warn(`  relógio: não consegui medir de novo com a nuvem (${causaErro(e)}) — vale o desvio guardado`);
+  }
+}
+
 // Tabelas com dado da loja que NÃO sobem nem voltam. Devolve [{ tabela, linhas }].
 // `contar=false` troca o count(*) por "existe alguma linha?" — é o modo usado no sinal de
 // saúde, que roda o tempo todo; o count completo fica para a hora de decidir apagar.
@@ -3166,7 +3322,8 @@ process.on('uncaughtException', (e) => console.error(`[uncaughtException] ${e?.m
 // nuvem; 1 = falha de rede/nuvem, envio suspenso pelo relógio, ou o envio de uma tabela ficou
 // para depois (429 "em curso" ou passou do tempo — ERR-278); 2 = alguma linha foi
 // recusada (dead-letter) agora OU antes (a `sync_fila` 'recusada'), espera o pai na nuvem ('reenvio') ou esgotou
-// o reenvio ('reenvio_esgotado') — EDGE-R1-01/02; 3 = há dado que não vai para a nuvem; 4 = a nuvem recusou ESTE
+// o reenvio ('reenvio_esgotado') — EDGE-R1-01/02 —, ou ficou linha local DEPOIS do cursor de uma tabela que sobe (a tabela
+// espera a reconciliação de colunas, ou o envio parou antes do fim) — EDGE-R2-01/02; 3 = há dado que não vai para a nuvem; 4 = a nuvem recusou ESTE
 // servidor (401: credencial trocada/revogada, relógio). Qualquer coisa diferente de 0 → o
 // instalador NÃO apaga o banco.
 //
@@ -3177,6 +3334,8 @@ if (process.argv.includes('--descarregar')) {
   let codigo = 0;
   try {
     await ensureState();
+    // O desvio guardado é o do último ciclo: se ele trava, mede de novo agora (EDGE-R2-11).
+    await medirRelogioAgora();
     // Relógio fora: o push fica SUSPENSO e devolve 0 linha — sair 0 daqui apagaria o banco com
     // tudo ainda nele.
     if (!(await relogioConfiavel())) {
@@ -3196,6 +3355,9 @@ if (process.argv.includes('--descarregar')) {
     try { filaRecon = await recon.fila(); } catch { filaRecon = {}; }
     if (!envioAdiado) await reprocessarFilaPresa(filaRecon, inicioDoEnvio);
     const presas = await linhasPresasNaFila();
+    // EDGE-R2-01/02: o que o envio NÃO levou (tabela em reconciliação, envio que parou antes do fim) — conferido depois de
+    // enviar, pelo cursor de cada tabela que sobe.
+    const depoisDoCursor = envioAdiado || deadLetters || presas.length ? [] : await linhasDepoisDoCursor(filaRecon);
     if (envioAdiado) {
       // O envio de uma tabela ficou para depois (429 "em curso" ou passou do tempo): nem tudo chegou — o banco fica.
       console.error(
@@ -3211,6 +3373,16 @@ if (process.argv.includes('--descarregar')) {
       console.error(`descarregar: ${n} linha(s) enviadas, mas há linhas que ainda NÃO estão na nuvem — NÃO apagar o banco:`);
       const nomes = { reenvio: 'esperam o pai na nuvem', reenvio_esgotado: 'esgotaram o reenvio (o pai não chegou)', recusada: 'recusadas pela nuvem' };
       for (const p of presas) console.error(`  • ${p.tabela}: ${p.n} ${nomes[p.tipo] ?? p.tipo}`);
+      codigo = 2;
+    } else if (depoisDoCursor.length) {
+      console.error(`descarregar: ${n} linha(s) enviadas, mas há linhas locais que o envio ainda NÃO levou — NÃO apagar o banco:`);
+      for (const p of depoisDoCursor) {
+        const quanto = p.linhas < 0 ? `não consegui contar (${p.erro})` : `${p.linhas} linha(s)`;
+        const porque = p.espera
+          ? 'a tabela espera a reconciliação de colunas depois da atualização (deixe o sincronismo rodar até terminar e tente de novo)'
+          : 'o envio parou antes do fim (tente de novo)';
+        console.error(`  • ${p.tabela}: ${quanto} — ${porque}`);
+      }
       codigo = 2;
     } else {
       // Enviar tudo o que SOBE não basta: pode haver dado de uma tabela que ninguém

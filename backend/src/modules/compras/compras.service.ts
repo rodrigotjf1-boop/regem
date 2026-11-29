@@ -482,6 +482,26 @@ export class ComprasService {
       // esperando uma a outra (antes, cada entrada travava o seu insumo no meio do laço — o Postgres derrubava uma com impasse).
       await travarInsumos(tx, tenantId, itens.filter((it) => Number(conf.get(it.id)!.qtdRecebida) > 0).map((it) => it.itemId));
 
+      // EM DUAS FASES (EST-R1-08, auditoria do Estoque, 29/11/2026): o laço gravava LINHA A LINHA — a conferência da linha, o
+      // movimento e o lote, cada um uma ida ao banco (500 linhas = 1.001 escritas, na transação que trava os insumos). Agora a
+      // 1ª fase só CONFERE (e recusa) todas as linhas, sem gravar nada; a 2ª grava em lote: os "não veio" numa instrução, a
+      // conferência das que vieram noutra, os movimentos num INSERT só, os lotes noutro. O custo médio continua linha a linha
+      // (a 2ª linha do mesmo insumo pondera sobre a 1ª), só para as linhas com custo.
+      type Recebida = {
+        it: (typeof itens)[number];
+        c: ConferenciaItemDto;
+        qtd: number;
+        custo: number | null;
+        custoDaNota: number | null;
+        custoDoPedido: number | null;
+        mudou: boolean;
+        marcaRecebida: string | null;
+        pendente: boolean;
+        codigo: string | null;
+        divergencia: string;
+      };
+      const naoVeio: string[] = [];
+      const recebidas: Recebida[] = [];
       for (const it of itens) {
         const c = conf.get(it.id)!;
         const pedida = Number(it.quantidade);
@@ -492,20 +512,7 @@ export class ComprasService {
         // NÃO VEIO: a conferência fica registrada e mais nada é pedido — validade e lote são da
         // mercadoria que a pessoa tem na mão, e aqui não há mercadoria. O estoque fica intocado.
         if (qtd === 0) {
-          await tx
-            .update(compraItem)
-            .set({
-              qtdRecebida: '0',
-              validade: null,
-              validadeIndefinida: false,
-              validadePendente: false,
-              loteCodigo: null,
-              marcaRecebida: null,
-              fornecedorId: null,
-              divergencia: 'nao_veio',
-              updatedAt: new Date(),
-            })
-            .where(and(eq(compraItem.id, it.id), eq(compraItem.tenantId, tenantId)));
+          naoVeio.push(it.id);
           continue;
         }
         // A VALIDADE (P1 de "Pedidos e recebimento", mig 504 — o dono, 24/11: "lançar o pedido não deve ser o bloqueio").
@@ -547,68 +554,103 @@ export class ComprasService {
         const custo = custoDaNota ?? custoDoPedido;
         const mudou = custoDaNota != null && custoDoPedido != null && Math.abs(custoDaNota - custoDoPedido) > 1e-9;
 
-        // A conferência fica gravada na linha: é o histórico do que chegou (e a
-        // memória que pré-preenche a próxima compra deste insumo).
-        await tx
-          .update(compraItem)
-          .set({
-            qtdRecebida: String(qtd),
-            validade: c.validade ?? null,
-            validadeIndefinida: !!c.validadeIndefinida,
-            validadePendente: pendente,
-            loteCodigo: c.loteCodigo?.trim() || null,
-            marcaRecebida,
-            fornecedorId: c.fornecedorId ?? null,
-            ...(custoDaNota != null ? { custoUnitario: String(custoDaNota), custoPedido: mudou ? String(custoDoPedido) : null } : {}),
-            divergencia: c.divergencia ?? this.divergenciaDe(pedida, qtd),
-            updatedAt: new Date(),
-          })
-          .where(and(eq(compraItem.id, it.id), eq(compraItem.tenantId, tenantId)));
-
-        const [mov] = await tx.insert(movimentoEstoque).values({
-          tenantId,
-          itemId: it.itemId,
-          tipo: 'entrada',
-          quantidade: String(qtd),
-          custoUnitario: custo != null ? String(custo) : undefined,
-          motivo: 'compra',
-          refTipo: 'compra_item', // ref por LINHA: duas linhas do mesmo item não colidem
-          refId: it.id,
-          data,
-        }).returning({ id: movimentoEstoque.id });
-
-        // LOTE — só quando há o que rastrear: uma validade, um código de lote do fabricante ou a validade PENDENTE (o
-        // lote recebe a data quando alguém informar). Sem nenhum dos três (o guardanapo sem código), a linha já diz
-        // tudo pelo próprio `compra_item` e um lote vazio seria só ruído na tela.
-        const codigo = c.loteCodigo?.trim() || null;
-        if (c.validade || codigo || pendente) {
-          await tx.insert(lote).values({
-            tenantId,
-            itemId: it.itemId,
-            unidadeId: lista.unidadeId ?? null,
-            fornecedorId: c.fornecedorId ?? lista.fornecedorId ?? null,
-            compraItemId: it.id,
-            codigo,
-            validade: c.validade ?? null,
-            validadeIndefinida: !!c.validadeIndefinida,
-            validadePendente: pendente,
-            quantidade: String(qtd),
-            custoUnitario: custo != null ? String(custo) : undefined,
-            entrada: data,
-          });
-        }
-
+        recebidas.push({
+          it, c, qtd, custo, custoDaNota, custoDoPedido, mudou, marcaRecebida, pendente,
+          codigo: c.loteCodigo?.trim() || null,
+          divergencia: c.divergencia ?? this.divergenciaDe(pedida, qtd),
+        });
         if (custo != null) valorConferido += qtd * custo;
         const deOnde = c.fornecedorId ?? lista.fornecedorId ?? null;
         if (deOnde && custo != null) {
           valorPorFornecedor.set(deOnde, (valorPorFornecedor.get(deOnde) ?? 0) + qtd * custo);
           itensPorFornecedor.set(deOnde, (itensPorFornecedor.get(deOnde) ?? 0) + 1);
         }
+      }
 
-        // Custo médio DA LOJA da lista (mig 257): a compra da loja A não mexe no custo da B.
-        // O saldo "antes" sai da transação, então a 2ª linha do mesmo insumo na lista já
-        // pondera sobre a 1ª (antes lia um saldo tirado fora da transação, antes do laço).
-        if (custo != null) await ponderarCustoDaEntrada(tx, tenantId, mov.id, it.itemId, qtd, custo);
+      // 2ª fase — gravar. NÃO VEIO, numa instrução.
+      if (naoVeio.length)
+        await tx
+          .update(compraItem)
+          .set({
+            qtdRecebida: '0',
+            validade: null,
+            validadeIndefinida: false,
+            validadePendente: false,
+            loteCodigo: null,
+            marcaRecebida: null,
+            fornecedorId: null,
+            divergencia: 'nao_veio',
+            updatedAt: new Date(),
+          })
+          .where(and(inArray(compraItem.id, naoVeio), eq(compraItem.tenantId, tenantId)));
+      if (recebidas.length) {
+        // A conferência fica gravada na linha: é o histórico do que chegou (e a memória que pré-preenche a próxima compra deste
+        // insumo). O valor da nota, quando veio, troca o custo da linha e guarda o do pedido ao lado; sem ele, fica o do pedido.
+        await tx.execute(sql`
+          update compra_item ci set
+            qtd_recebida = v.qtd, validade = v.validade, validade_indefinida = v.indefinida, validade_pendente = v.pendente,
+            lote_codigo = v.codigo, marca_recebida = v.marca, fornecedor_id = v.fornecedor,
+            custo_unitario = case when v.custo_nota is null then ci.custo_unitario else v.custo_nota end,
+            custo_pedido = case when v.custo_nota is null then ci.custo_pedido else v.custo_pedido end,
+            divergencia = v.divergencia, updated_at = now()
+          from (values ${sql.join(
+            recebidas.map(
+              (r) => sql`(${r.it.id}::uuid, ${String(r.qtd)}::numeric, ${r.c.validade ?? null}::date, ${!!r.c.validadeIndefinida}::boolean,
+                          ${r.pendente}::boolean, ${r.codigo}::text, ${r.marcaRecebida}::text, ${r.c.fornecedorId ?? null}::uuid,
+                          ${r.custoDaNota != null ? String(r.custoDaNota) : null}::numeric,
+                          ${r.custoDaNota != null && r.mudou ? String(r.custoDoPedido) : null}::numeric, ${r.divergencia}::text)`,
+            ),
+            sql`, `,
+          )}) as v(id, qtd, validade, indefinida, pendente, codigo, marca, fornecedor, custo_nota, custo_pedido, divergencia)
+          where ci.id = v.id and ci.tenant_id = ${tenantId}`);
+
+        // Os movimentos num INSERT só (ref por LINHA: duas linhas do mesmo item não colidem).
+        const movs = await tx
+          .insert(movimentoEstoque)
+          .values(
+            recebidas.map((r) => ({
+              tenantId,
+              itemId: r.it.itemId,
+              tipo: 'entrada',
+              quantidade: String(r.qtd),
+              custoUnitario: r.custo != null ? String(r.custo) : undefined,
+              motivo: 'compra',
+              refTipo: 'compra_item',
+              refId: r.it.id,
+              data,
+            })),
+          )
+          .returning({ id: movimentoEstoque.id, refId: movimentoEstoque.refId });
+        const movDaLinha = new Map(movs.map((m) => [String(m.refId), String(m.id)]));
+
+        // LOTE — só quando há o que rastrear: uma validade, um código de lote do fabricante ou a validade PENDENTE (o lote
+        // recebe a data quando alguém informar). Sem nenhum dos três (o guardanapo sem código), a linha já diz tudo pelo
+        // próprio `compra_item` e um lote vazio seria só ruído na tela.
+        const comLote = recebidas.filter((r) => r.c.validade || r.codigo || r.pendente);
+        if (comLote.length)
+          await tx.insert(lote).values(
+            comLote.map((r) => ({
+              tenantId,
+              itemId: r.it.itemId,
+              unidadeId: lista.unidadeId ?? null,
+              fornecedorId: r.c.fornecedorId ?? lista.fornecedorId ?? null,
+              compraItemId: r.it.id,
+              codigo: r.codigo,
+              validade: r.c.validade ?? null,
+              validadeIndefinida: !!r.c.validadeIndefinida,
+              validadePendente: r.pendente,
+              quantidade: String(r.qtd),
+              custoUnitario: r.custo != null ? String(r.custo) : undefined,
+              entrada: data,
+            })),
+          );
+
+        // Custo médio DA LOJA da lista (mig 257): a compra da loja A não mexe no custo da B. Linha a linha, na ordem: o saldo
+        // "antes" de cada linha não conta as linhas seguintes desta compra (que ainda não ponderaram) — a 2ª linha do mesmo
+        // insumo pondera sobre a 1ª, como quando cada movimento era gravado na sua vez.
+        const ordem = recebidas.map((r) => movDaLinha.get(r.it.id)!);
+        for (const [i, r] of recebidas.entries())
+          if (r.custo != null) await ponderarCustoDaEntrada(tx, tenantId, ordem[i], r.it.itemId, r.qtd, r.custo, ordem.slice(i + 1));
       }
 
       // CONTA A PAGAR — `compras.receber()` entrava com a mercadoria e não gerava
@@ -990,12 +1032,17 @@ export class ComprasService {
     atual: string | null = null,
     atorId?: string | null,
   ): Promise<{ id: string; nome: string; itens: number; pendentes: string[] }> {
+    // ZERO EXPLÍCITO É CUSTO CONHECIDO (EST-R2-03, auditoria do Estoque, 29/11/2026): a nota com 1 un a R$ 10 e 1 un de
+    // bonificação (R$ 0) do mesmo insumo virava uma linha SEM custo — o `> 0` tratava o grátis como "não sei" e a entrada não
+    // ponderava nada (2 un a R$ 10 + 2 un da nota ficavam R$ 10, não R$ 7,50). Agora o grátis soma 0 ao total e conta na
+    // quantidade: o custo da linha é o total pago ÷ a quantidade inteira. Só a linha SEM valor (o preço não veio) deixa a linha
+    // agrupada sem custo — a mesma regra do recebimento avulso (custo ausente não pondera; custo zero pondera).
     const porInsumo = new Map<string, { quantidade: number; total: number; comValor: boolean }>();
     for (const i of dados.itens) {
       if (!(i.quantidade > 0)) continue;
       const a = porInsumo.get(i.itemId) ?? { quantidade: 0, total: 0, comValor: true };
       a.quantidade += i.quantidade;
-      if (i.custoUnitario != null && i.custoUnitario > 0) a.total += i.custoUnitario * i.quantidade;
+      if (i.custoUnitario != null && Number.isFinite(i.custoUnitario) && i.custoUnitario >= 0) a.total += i.custoUnitario * i.quantidade;
       else a.comValor = false;
       porInsumo.set(i.itemId, a);
     }
@@ -1024,7 +1071,7 @@ export class ComprasService {
         ids.map((itemId) => {
           const a = porInsumo.get(itemId)!;
           const q = Math.round(a.quantidade * 10000) / 10000;
-          return { tenantId, listaId: l.id, itemId, quantidade: String(q), custoUnitario: a.comValor && a.total > 0 ? String(Math.round((a.total / q) * 10000) / 10000) : undefined };
+          return { tenantId, listaId: l.id, itemId, quantidade: String(q), custoUnitario: a.comValor ? String(Math.round((a.total / q) * 10000) / 10000) : undefined };
         }),
       );
       return l;
