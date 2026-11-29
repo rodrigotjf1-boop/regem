@@ -7,6 +7,7 @@ import {
   acoesDoDespacho,
   agregarItens,
   faixaTempo,
+  horaNaLoja,
   identPedido,
   minutosDesde,
   rotuloDaEstacao,
@@ -14,7 +15,8 @@ import {
   type LimitesTempo,
 } from '@/lib/kds-fila';
 
-const hmDe = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+// A hora no fuso da LOJA, não no do aparelho (KDS-R1-20).
+const hmDe = (iso: string) => horaNaLoja(iso);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 

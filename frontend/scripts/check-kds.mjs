@@ -11,10 +11,12 @@ import ts from 'typescript';
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lib');
 const tmp = mkdtempSync(join(tmpdir(), 'check-kds-'));
-for (const nome of ['senha', 'kds-fila', 'origem-api', 'kds-tema']) {
+for (const nome of ['senha', 'kds-fila', 'origem-api', 'kds-tema', 'hoje-na-loja']) {
   const js = ts.transpileModule(readFileSync(join(raiz, `${nome}.ts`), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-  }).outputText.replace("'./senha'", "'./senha.mjs'");
+  })
+    .outputText.replace("'./senha'", "'./senha.mjs'")
+    .replace("'./hoje-na-loja'", "'./hoje-na-loja.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
 // A regra dos complementos UM POR LINHA mora no servidor (via impressa); a tela tem a cópia em kds-fila — as duas se
@@ -606,6 +608,146 @@ try {
     assert.deepEqual(k.tiposQueRecebe(preparo), k.TIPOS_DE_AVISO.filter((t) => k.recebeAviso(preparo, t)));
     assert.equal(k.tiposQueRecebe(preparo).includes('gestao'), false);
     assert.equal(k.tiposQueRecebe({ ...preparo, loja: false }).includes('loja'), false);
+  });
+
+  // ── Auditoria do KDS, rodada 2 (29/11/2026): a tela do KDS ──────────────────────────────────────────────────────────
+  const sen = await import(pathToFileURL(join(tmp, 'senha.mjs')).href);
+
+  caso('KDS-R2-01: o campo e o teclado guardam a série — "D-17" avança o D-17 nas duas ordens da fila', () => {
+    assert.equal(sen.senhaDoCampo('D-17'), 'D-17');
+    assert.equal(sen.senhaDoCampo('d 17'), 'D17');
+    assert.equal(sen.senhaDoCampo('17'), '17');
+    assert.equal(sen.senhaDoCampo('-17'), '17');
+    assert.equal(sen.senhaDoCampo('17D'), '17', 'letra depois do número não entra');
+    assert.equal(sen.senhaDoCampo('D-1234567'), 'D-123456', 'até 6 dígitos');
+    assert.equal(sen.senhaDoCampo('b'), 'B');
+    assert.equal(sen.senhaDoCampo('D-'), 'D-');
+    // o teclado físico: a letra e o hífen são da senha (antes eram ignorados e "D-17" virava "17")
+    const fora = { tag: 'BODY', ehCampoSenha: false };
+    assert.deepEqual(k.decidirTecla('teclado', 'd', fora), { acao: 'serie', tomar: true });
+    assert.deepEqual(k.decidirTecla('teclado', '-', fora), { acao: 'serie', tomar: true });
+    assert.deepEqual(k.decidirTecla('toque', 'D', fora), { acao: 'serie', tomar: false });
+    assert.equal(k.decidirTecla('teclado', 'D', { tag: 'INPUT', ehCampoSenha: false }).acao, 'ignorar', 'outro campo é dele');
+    // a sequência de teclas como a tela junta (senhaDoCampo a cada tecla)
+    const digitar = (teclas) => teclas.reduce((v, t) => sen.senhaDoCampo(v + t), '');
+    assert.equal(digitar(['D', '-', '1', '7']), 'D-17');
+    const anda = () => true;
+    const b17 = { id: 'b', senha: 17, senhaPrefixo: 'B', status: 'recebido' };
+    const d17 = { id: 'd', senha: 17, senhaPrefixo: 'D', status: 'recebido' };
+    for (const fila of [[b17, d17], [d17, b17]]) {
+      assert.equal(k.cartaoDaSenha(fila, digitar(['D', '-', '1', '7']), anda).cartao.id, 'd');
+      assert.equal(k.cartaoDaSenha(fila, sen.senhaDoCampo('B17'), anda).cartao.id, 'b');
+    }
+    // só o número continua achando as duas origens (quem usa assim não muda)
+    assert.equal(k.cartaoDaSenha([b17, d17], sen.senhaDoCampo('17'), anda).cartao.id, 'b');
+  });
+
+  caso('KDS-R1-20: o relógio da tela segue o do servidor e a hora sai no fuso da loja', () => {
+    const S = Date.parse('2026-11-29T23:00:00.000Z'); // 20:00 em São Paulo
+    const D = S + 30 * 60000; // a TV 30 min adiantada
+    const a = k.amostraDoRelogio(new Date(S + 100).toISOString(), D, D + 200);
+    assert.deepEqual(a, { desvio: -30 * 60000, incerteza: 100, em: D + 200 });
+    assert.equal(k.amostraDoRelogio('lixo', D, D + 200), null);
+    assert.equal(k.amostraDoRelogio(new Date(S).toISOString(), D + 200, D), null, 'volta antes da ida');
+    // o agendado para as 20:40 começa às 20:10 — às 20:00 do servidor ainda aguarda; pelo relógio da TV (20:30), não:
+    // 20 min de preparo (o caso do relatório)
+    const agendado = { status: 'recebido', criadoEm: new Date(S - 10 * 60000).toISOString(), encomendaPara: new Date(S + 40 * 60000).toISOString(), encomendaComeca: new Date(S + 10 * 60000).toISOString() };
+    assert.equal(k.encomendaAguarda(agendado, D), false, 'sem a correção a TV já contava o preparo');
+    assert.equal(k.minutosDoCartao(agendado, D), 20);
+    assert.equal(k.encomendaAguarda(agendado, D + a.desvio), true);
+    assert.equal(k.minutosDoCartao(agendado, D + a.desvio), 0);
+    // a melhor amostra: a de menor ida e volta; passados 10 min, a nova vale
+    const lenta = { desvio: 5, incerteza: 900, em: 1000 };
+    const rapida = { desvio: 1, incerteza: 50, em: 2000 };
+    assert.equal(k.melhorAmostra(rapida, lenta), rapida);
+    assert.equal(k.melhorAmostra(lenta, rapida), rapida);
+    assert.equal(k.melhorAmostra(rapida, { ...lenta, em: 2000 + 600_001 }).incerteza, 900, 'a velha venceu');
+    assert.equal(k.melhorAmostra(null, null), null);
+    // a hora no fuso da loja, seja qual for o do aparelho (rode também com TZ=UTC)
+    assert.equal(k.horaNaLoja(S), '20:00');
+    assert.equal(k.horaDoAviso(new Date(S).toISOString(), new Date(S + 3600_000)), '20:00');
+    assert.match(k.horaDoAviso(new Date(S - 2 * 86_400_000).toISOString(), new Date(S)), /^27\/11/);
+    assert.match(k.faixaDaPausa({ canal: 'ifood', nome: 'iFood', ate: new Date(S).toISOString() }, S - 3600_000, 5).texto, /até 20:00$/);
+  });
+
+  caso('KDS-R1-24: o pedido novo apita na leitura que o trouxer, mesmo que não seja a do aviso', () => {
+    const naTela = (lista, id) => lista.some((c) => c.id === id);
+    const esperados = new Map([['X', 1000], ['Y', 1000], ['Z', 1000]]);
+    const r = k.novosNaTela(esperados, [{ id: 'X' }], naTela, 1000 + 60_000);
+    assert.deepEqual(r.tocar, ['X']);
+    assert.deepEqual([...r.restam.keys()], ['Y', 'Z'], 'os outros esperam a próxima leitura');
+    const r2 = k.novosNaTela(r.restam, [], naTela, 1000 + 120_000);
+    assert.deepEqual(r2.tocar, []);
+    assert.equal(r2.restam.size, 0, 'o esperado vence em 2 min');
+    // o despacho procura o pedido do cartão; os outros KDS, o cartão
+    const lista = [{ id: 'P', comandaId: 'C', cartoes: [{ id: 'X' }], canal: 'balcao' }];
+    assert.ok(k.cartaoOuPedidoNaTela(lista, 'X', true, 'todos', 'todos'));
+  });
+
+  caso('KDS-R1-23: o aviso confirmado noutra tela sai na reconexão e a leitura antiga não o traz de volta', () => {
+    const A = { id: 'A', servidor: true, ciente: true };
+    const B = { id: 'B', servidor: true, ciente: true };
+    const info = { id: 'I', servidor: true, ciente: false }; // informativo: some sozinho, não está entre os pendentes
+    const local = { id: 'alt-1' };
+    const chegouEm = new Map([['A', 100], ['B', 300], ['I', 100]]);
+    const base = { inicioMs: 200, chegouEm, confirmados: new Set(), completa: true };
+    // A levou Ciente noutra tela (não está mais pendente) e chegou antes da leitura: sai; o local e o informativo ficam
+    assert.deepEqual(k.conciliarPendentes([A, local, info], [], base).map((x) => x.id), ['alt-1', 'I']);
+    // B chegou ao vivo DEPOIS de a leitura começar: fica
+    assert.deepEqual(k.conciliarPendentes([B], [], base).map((x) => x.id), ['B']);
+    // lista cortada no limite: a falta não prova o Ciente
+    assert.deepEqual(k.conciliarPendentes([A], [], { ...base, completa: false }).map((x) => x.id), ['A']);
+    // a leitura antiga que volta depois do evento do Ciente não traz o aviso de volta
+    const confirmados = new Set(['A']);
+    assert.deepEqual(k.conciliarPendentes([], [A], { ...base, confirmados }), []);
+    // o pendente novo entra; nada mudou = a mesma lista (não redesenha)
+    assert.deepEqual(k.conciliarPendentes([], [A], base).map((x) => x.id), ['A']);
+    const igual = [A];
+    assert.equal(k.conciliarPendentes(igual, [A], base), igual);
+  });
+
+  caso('KDS-R1-22: "reabriu" só depois de o servidor confirmar (pausa prorrogada noutra tela não apita)', () => {
+    const S = Date.parse('2026-11-29T23:00:00.000Z');
+    const ifood = { canal: 'ifood', nome: 'iFood', ate: new Date(S).toISOString() };
+    // a hora chegou NESTA tela, mas o servidor ainda tem a pausa na lista: conferir antes
+    assert.deepEqual(k.classificarReabertos([ifood], [ifood]), { anunciar: [], conferir: [ifood] });
+    // o servidor já tirou a pausa: anuncia na hora
+    assert.deepEqual(k.classificarReabertos([ifood], []), { anunciar: [ifood], conferir: [] });
+    // a leitura nova: prorrogada até 23:30 → não reabriu; sem a pausa (ou a mesma hora, vencida) → reabriu
+    const prorrogada = { ...ifood, ate: new Date(S + 30 * 60000).toISOString() };
+    assert.deepEqual(k.reabertosConferidos([ifood], [prorrogada], S + 1000, 5), []);
+    assert.deepEqual(k.reabertosConferidos([ifood], [], S + 1000, 5), [ifood]);
+    assert.deepEqual(k.reabertosConferidos([ifood], [ifood], S + 1000, 5), [ifood]);
+  });
+
+  caso('KDS-R1-35: o teclado só diz "saiu da tela" quando o Visto do cancelado deu certo', () => {
+    assert.deepEqual(k.resultadoDoCiente('D-17', [true]), { texto: 'D-17: cancelado — saiu da tela', erro: false });
+    assert.equal(k.resultadoDoCiente('D-17', [false]).erro, true);
+    assert.equal(k.resultadoDoCiente('D-17', [true, false]).erro, true, 'um cartão do pedido ficou');
+    assert.equal(k.resultadoDoCiente('D-17', []).erro, true);
+  });
+
+  caso('KDS-R1-10, R1-23, R1-24, R1-25, R1-35: a tela usa as regras acima (e não volta ao jeito antigo)', () => {
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    const mapa = readFileSync(join(raiz, '..', 'components', 'kds', 'kds-mapa-entregadores.tsx'), 'utf8');
+    const cartao = readFileSync(join(raiz, '..', 'components', 'kds', 'kds-cartao-pedido.tsx'), 'utf8');
+    // R1-10: o Ciente do aviso guardado espera o servidor; a falha não tira o aviso da tela
+    assert.doesNotMatch(tela, /kdsAvisoCiente\([^)]*\)\.catch\(\(\) => undefined\)/, 'o Ciente não pode ser "manda e esquece"');
+    assert.match(tela, /await api\.kdsAvisoCiente\(/);
+    // R1-35: o texto do teclado vem do resultado de cada Visto
+    assert.match(tela, /resultadoDoCiente\(/);
+    // R1-23 e R1-24: as leituras usam a conciliação e o pedido esperado
+    assert.match(tela, /conciliarPendentes\(/);
+    assert.match(tela, /novosNaTela\(/);
+    assert.match(tela, /classificarReabertos\(/);
+    assert.match(tela, /reabertosConferidos\(/);
+    // R2-01: o campo guarda a série (antes: replace(/\D/g, ''))
+    assert.match(tela, /senhaDoCampo\(e\.target\.value\)/);
+    // R1-20: a hora corrigida pelo servidor e no fuso da loja
+    assert.match(tela, /amostraDoRelogio\(/);
+    assert.doesNotMatch(cartao, /toLocaleTimeString\(/, 'o cartão não formata hora no fuso do aparelho');
+    // R1-25: o mapa só aplica a leitura mais nova
+    assert.match(mapa, /soAMaisNova\(\)/);
   });
 
   console.log(`\ncheck:kds — ${n} casos, tudo certo`);

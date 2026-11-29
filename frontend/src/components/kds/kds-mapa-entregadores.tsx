@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import {
   MapaEntregadores,
   horaCurta,
@@ -39,23 +40,26 @@ export function KdsMapaEntregadores({
   const [semConexao, setSemConexao] = useState(false);
   const [carregando, setCarregando] = useState(true);
 
+  // Só a leitura mais nova aplica (V64, KDS-R1-25): a resposta antiga que chegava depois devolvia o mapa ao entregador e
+  // ao centro de antes. O resultado, o erro e o "terminou" de uma leitura superada são descartados.
+  const ler = useRef(soAMaisNova()).current;
   const carregar = useCallback(async () => {
     if (typeof document !== 'undefined' && document.hidden) return;
-    try {
-      const r = (await api.entregadoresAoVivoKds()) as Resposta;
-      if (r?.habilitado === false) {
-        onDesligado();
-        return;
-      }
-      setVivos(Array.isArray(r?.entregadores) ? r.entregadores : []);
-      if (r?.centro) setCentro(r.centro);
-      setSemConexao(r?.semConexao === true);
-    } catch {
-      setSemConexao(true); // o servidor não respondeu: mantém o último mapa e avisa
-    } finally {
-      setCarregando(false);
-    }
-  }, [onDesligado]);
+    await ler(
+      () => api.entregadoresAoVivoKds() as Promise<Resposta>,
+      (r) => {
+        if (r?.habilitado === false) {
+          onDesligado();
+          return;
+        }
+        setVivos(Array.isArray(r?.entregadores) ? r.entregadores : []);
+        if (r?.centro) setCentro(r.centro);
+        setSemConexao(r?.semConexao === true);
+      },
+      () => setSemConexao(true), // o servidor não respondeu: mantém o último mapa e avisa
+      () => setCarregando(false),
+    );
+  }, [onDesligado, ler]);
 
   useEffect(() => {
     carregar();
