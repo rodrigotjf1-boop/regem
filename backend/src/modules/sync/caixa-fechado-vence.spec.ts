@@ -96,7 +96,7 @@ descrever('caixa fechado — a nuvem recebendo da loja (push)', () => {
     expect(Number(aud.detalhe.ficou.valorInformado)).toBe(137);
   });
 
-  // FIN-R3-12, reteste da rodada 4 (mig 524): a MESMA contagem e o esperado diferente — a troca também fica na trilha, com os dois
+  // FIN-R3-12, reteste da rodada 4 (mig 525): a MESMA contagem e o esperado diferente — a troca também fica na trilha, com os dois
   // fechamentos inteiros (contado, esperado e diferença).
   it('a mesma contagem com o esperado diferente também fica na trilha, com os dois fechamentos', async () => {
     const id = randomUUID();
