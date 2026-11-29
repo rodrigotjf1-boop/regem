@@ -14,6 +14,8 @@ import { sql } from 'drizzle-orm';
 export const EVENTOS_TRATADOS = new Set([
   'PLC', 'PLACED', 'CFM', 'CONFIRMED', 'RTP', 'READY_TO_PICKUP', 'DSP', 'DISPATCHED', 'CON', 'CONCLUDED',
   'CAN', 'CANCELLED', 'HSD', 'HANDSHAKE_DISPUTE', 'HSS', 'HANDSHAKE_SETTLEMENT',
+  // 29/11/2026 (INT-R1-08, 21): o pedido alterado e o pedido de mudança de endereço viram caso na central.
+  'OPA', 'ORDER_PATCHED', 'DAR',
 ]);
 
 /** Só informativos para o Regem: confirmados sem anotar (o andamento do entregador do iFood, o preparo, o pedido de cancelar). */
@@ -61,7 +63,8 @@ export function formaDoEvento(ev: any): FormaDoEvento {
 /**
  * Anota na telemetria (origem 'ifood', nível aviso). Uma linha por empresa e código (o mesmo índice de repetição da
  * telemetria: `coalesce(tenant_id, …), hash`), que soma as ocorrências e guarda a forma e o pedido da última. Nunca
- * rejeita: anotar é diagnóstico, não segura a confirmação de leitura do evento.
+ * rejeita; devolve `false` quando não gravou — e o poller então NÃO confirma o evento (decisão do dono de 29/11/2026, a
+ * recomendada da auditoria de Integrações: o diagnóstico é durável antes do ACK; o iFood repete).
  */
 export async function anotarEventoNaoTratado(
   db: any,
