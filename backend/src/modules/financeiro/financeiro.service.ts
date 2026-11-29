@@ -64,6 +64,23 @@ const gerenteOuPresidente = (perfil?: string | null) => perfil === 'gerente' || 
 const chaveDaIntencao = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * A taxa extra da forma de pagamento, em reais com 2 casas (`null` = não informada). FIN-R2-29 da auditoria de 29/11/2026:
+ * a tela mandava o TEXTO digitado e aqui virava `String(Number(texto) || 0)` — "2,50" e "3,75" gravavam 0, "1.200"
+ * gravava 1,2. Agora a tela lê com `lerValorDigitado` e manda o NÚMERO; aqui só passa número, ou o texto de número com
+ * ponto decimal e até 2 casas (o "2.50" que volta do banco numa edição). Vírgula, ponto de milhar, letra ou negativo são
+ * recusados com o motivo — nunca viram zero calado.
+ */
+export function taxaExtraDoCadastro(v: unknown): string | null {
+  if (v === '' || v == null) return null;
+  const texto = typeof v === 'string' ? v.trim() : null;
+  if (texto === '') return null;
+  const n = typeof v === 'number' ? v : texto !== null && /^\d+(\.\d{1,2})?$/.test(texto) ? Number(texto) : NaN;
+  if (!Number.isFinite(n) || n < 0)
+    throw new BadRequestException('Taxa extra inválida: informe o valor em reais, como 2,50.');
+  return (Math.round(n * 100) / 100).toFixed(2);
+}
+
 @Injectable()
 export class FinanceiroService {
   private readonly logger = new Logger('Financeiro');
@@ -492,16 +509,23 @@ export class FinanceiroService {
 
   // Resumo p/ o topo da tela (base do fluxo de caixa — H2).
   async resumo(tenantId: string, atual: string | null = null) {
-    const r: any = await this.db.execute(sql`
-      select
-        coalesce(sum(case when t.tipo='pagar' then ${SALDO_DO_TITULO} else 0 end),0) as "aPagar",
-        coalesce(sum(case when t.tipo='receber' then ${SALDO_DO_TITULO} else 0 end),0) as "aReceber"
-      from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
-    `);
-    const c: any = await this.db.execute(sql`
-      select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as "saldoCaixa"
-      from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
-    `);
+    // As contas e o saldo do caixa lidos no MESMO instantâneo (como a projeção, FIN-R2-24): eram duas leituras soltas, e a
+    // conta paga entre elas aparecia ainda "a pagar" com a saída já tirada do saldo — o mesmo dinheiro contado duas vezes.
+    const { r, c } = await this.db.transaction(
+      async (tx: any) => ({
+        r: await tx.execute(sql`
+          select
+            coalesce(sum(case when t.tipo='pagar' then ${SALDO_DO_TITULO} else 0 end),0) as "aPagar",
+            coalesce(sum(case when t.tipo='receber' then ${SALDO_DO_TITULO} else 0 end),0) as "aReceber"
+          from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
+        `),
+        c: await tx.execute(sql`
+          select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as "saldoCaixa"
+          from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
+        `),
+      }),
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
     const t = (r.rows ?? r)[0];
     const cx = (c.rows ?? c)[0];
     return {
@@ -911,11 +935,23 @@ export class FinanceiroService {
       .from(formaPagamento)
       .where(eq(formaPagamento.tenantId, tenantId))
       .orderBy(formaPagamento.ordem, formaPagamento.nome);
-    // Semeia os padrões na primeira vez (sem quebrar a leitura).
+    // Semeia os padrões na primeira vez (sem quebrar a leitura). Cada padrão nasce com o id da chave de negócio
+    // (empresa + nome, V42) e `on conflict do nothing`: duas primeiras leituras ao mesmo tempo (dois terminais, ou a
+    // nuvem e o servidor da loja, que sincronizam a tabela nos dois sentidos) semeavam 7 cada — 14 formas, 7 nomes
+    // repetidos (FIN-R2-37 da auditoria de 29/11/2026). Agora a segunda não insere nada e relê as mesmas 7.
     if (rows.length === 0) {
-      await this.db.insert(formaPagamento).values(
-        FinanceiroService.FORMAS_PADRAO.map((f, i) => ({ tenantId, nome: f.nome, tipo: f.tipo, ordem: i })),
-      );
+      await this.db
+        .insert(formaPagamento)
+        .values(
+          FinanceiroService.FORMAS_PADRAO.map((f, i) => ({
+            id: uuidDeChave('forma_pagamento_padrao', tenantId, f.nome),
+            tenantId,
+            nome: f.nome,
+            tipo: f.tipo,
+            ordem: i,
+          })),
+        )
+        .onConflictDoNothing();
       return this.db
         .select()
         .from(formaPagamento)
@@ -942,8 +978,7 @@ export class FinanceiroService {
       vals.tiposPedido = Array.isArray(dto.tiposPedido)
         ? dto.tiposPedido.filter((t: string) => tiposPed.includes(t))
         : [];
-    if (dto.taxaExtra !== undefined)
-      vals.taxaExtra = dto.taxaExtra === '' || dto.taxaExtra == null ? null : String(Number(dto.taxaExtra) || 0);
+    if (dto.taxaExtra !== undefined) vals.taxaExtra = taxaExtraDoCadastro(dto.taxaExtra);
     if (dto.obs !== undefined) vals.obs = dto.obs?.trim() || null;
     if (dto.bandeiras != null) vals.bandeiras = Array.isArray(dto.bandeiras) ? dto.bandeiras : [];
     return vals;

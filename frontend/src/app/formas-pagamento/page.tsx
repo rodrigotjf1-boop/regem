@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getPermissoes } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { lerValorDigitado, valorDigitadoValido } from '@/lib/valor-digitado';
+import { soAMaisNova, vazioDe, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -80,9 +82,25 @@ export default function FormasPagamentoPage() {
     <button type="button" onClick={() => setEdit(f)} className="text-sm font-semibold text-primary hover:underline">Editar</button>
   );
 
+  // Carregando, erro e vazio são estados diferentes (FIN-R2-36): a falha de leitura virava lista vazia e a tela dizia
+  // "Nenhuma forma cadastrada." No erro fica a última lista boa (se houver) com o aviso e o "Tentar de novo".
+  const [estado, setEstado] = useState<EstadoDaLeitura>('carregando');
+  const [motivo, setMotivo] = useState('');
+  const ler = useRef(soAMaisNova()).current;
   const carregar = useCallback(async () => {
-    setFormas((await api.formasPagamento().catch(() => [])) as any[]);
-  }, []);
+    await ler(
+      () => api.formasPagamento() as Promise<any>,
+      (r) => {
+        setFormas(Array.isArray(r) ? r : []);
+        setEstado('ok');
+      },
+      (e) => {
+        setMotivo(e instanceof Error ? e.message : 'Tente de novo em instantes.');
+        setEstado('erro');
+      },
+    );
+  }, [ler]);
+  const vazio = vazioDe(estado, formas.length, 'Nenhuma forma cadastrada.');
   useEffect(() => {
     if (!getToken()) {
       router.replace('/entrar');
@@ -103,9 +121,16 @@ export default function FormasPagamentoPage() {
     }
   }
   async function salvar(dto: any) {
+    // A taxa extra vai como NÚMERO lido do jeito brasileiro (FIN-R2-29): "2,50" virava 0 no servidor e "1.200", 1,2.
+    const taxa = lerValorDigitado(dto.taxaExtra);
+    if (taxa !== null && !valorDigitadoValido(taxa)) {
+      toast.error('Confira a taxa extra: digite em reais, como 2,50.');
+      return;
+    }
+    const corpo = { ...dto, taxaExtra: taxa };
     try {
-      if (dto.id) await api.atualizarFormaPagamento(dto.id, dto);
-      else await api.criarFormaPagamento(dto);
+      if (dto.id) await api.atualizarFormaPagamento(dto.id, corpo);
+      else await api.criarFormaPagamento(corpo);
       setEdit(null);
       await carregar();
       toast.success('Forma de pagamento salva.');
@@ -171,11 +196,20 @@ export default function FormasPagamentoPage() {
             Valem para <strong>delivery e balcão</strong>. Desative as que não usa.
           </p>
 
+          {estado === 'erro' && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm">
+              <span className="min-w-0 break-words">
+                Não foi possível ler as formas de pagamento{formas.length ? ' — a lista abaixo é a última lida' : ''}. {motivo}
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={() => void carregar()}>Tentar de novo</Button>
+            </div>
+          )}
           <Card className="p-0">
             <div ref={caixa} className="overflow-x-auto">
             {modo === 2 ? (
               <ul className="divide-y divide-border/60" aria-label="Formas de pagamento pré-definidas" data-formas-cartoes>
-                {formas.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">Nenhuma forma cadastrada.</li>}
+                {estado === 'carregando' && <li className="px-4 py-6 text-center text-sm text-muted-foreground">Carregando as formas…</li>}
+                {vazio && <li className="px-4 py-6 text-center text-sm text-muted-foreground">{vazio}</li>}
                 {formas.map((f) => (
                   <li key={f.id} className="space-y-2 px-4 py-3 text-sm">
                     <div className="flex items-center justify-between gap-3">
@@ -212,8 +246,11 @@ export default function FormasPagamentoPage() {
                 </tr>
               </thead>
               <tbody>
-                {formas.length === 0 && (
-                  <tr><td colSpan={7} className="px-4 py-6 text-center text-muted-foreground">Nenhuma forma cadastrada.</td></tr>
+                {estado === 'carregando' && (
+                  <tr><td colSpan={7} className="px-4 py-6 text-center text-muted-foreground">Carregando as formas…</td></tr>
+                )}
+                {vazio && (
+                  <tr><td colSpan={7} className="px-4 py-6 text-center text-muted-foreground">{vazio}</td></tr>
                 )}
                 {formas.map((f) => (
                   <tr key={f.id} className="border-b border-border/50">
@@ -267,6 +304,11 @@ function CardOnline({ icon: Icon, titulo, sub, linhas, botao }: any) {
 function ModalForma({ forma, onFechar, onSalvar, onRemover }: any) {
   const [f, setF] = useState<any>({
     ...forma,
+    // A taxa gravada aparece do jeito brasileiro ("2,50"), o mesmo que se digita (FIN-R2-29).
+    taxaExtra:
+      forma.taxaExtra != null && forma.taxaExtra !== ''
+        ? Number(forma.taxaExtra).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '',
     tiposPedido: forma.tiposPedido ?? ['delivery', 'retirada', 'balcao'],
     bandeiras: forma.bandeiras ?? [],
   });
