@@ -150,6 +150,7 @@ import { Food99Service } from '../integracoes/food99/food99.service';
 import { AnotaAiService } from '../integracoes/anotaai/anotaai.service';
 import { mesclarNoConfigDaIntegracao } from '../integracoes/config-da-integracao';
 import { adaptar, DescontoCanal, PedidoNormalizado } from './adapters';
+import { ligarItemDoCanal, variacoesPorCodigo } from './ligacao-do-item';
 import { observarChamadasExternas } from '../../common/chamadas-externas';
 import {
   ACOES_DO_CANAL,
@@ -541,6 +542,19 @@ export class DeliveryService {
           .catch((e: any) => this.logger.warn(`retirada ${externalId.slice(0, 8)} finalizada pelo ${canal}: cartão não fechou — ${e?.message ?? e}`));
       }
     }
+    // O CANCELAMENTO JÁ GRAVADO com a venda AINDA de pé (INT-R1-03): o estorno da primeira vez caiu depois de o "cancelado"
+    // ser gravado, o aviso do canal ficou sem confirmação (abaixo) e voltou. Antes a repetição era descartada como "já
+    // concluída" e a comanda ficava fechada, com a receita. Agora a repetição termina o que faltou (idempotente: o estorno
+    // trava a comanda e sai se ela já está cancelada); se cair de novo, o aviso volta outra vez.
+    if (row.status === 'cancelado' && novoStatus === 'cancelado') {
+      if (!row.comandaId) return 'ignorado';
+      const r = await this.desfazerVendaDoCancelado(tenantId, row, row.motivoCancelamento ?? `Cancelado pelo ${canal}`);
+      if (r === 'falhou') throw new ServiceUnavailableException(`O pedido ${row.displayId ?? row.id} foi cancelado, mas a venda ainda não foi desfeita. Tente de novo.`);
+      if (r === 'sem_venda') return 'ignorado';
+      this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: row.id });
+      this.logger.warn(`reflexo ${canal} ${externalId.slice(0, 8)} → cancelado: a venda que tinha ficado de pé foi desfeita na repetição`);
+      return 'aplicado';
+    }
     // Idempotente: já está no estado alvo ou já é terminal (não regride).
     if (row.status === novoStatus) return 'ignorado';
     if (row.status === 'cancelado' || row.status === 'concluido') return 'ignorado';
@@ -580,9 +594,14 @@ export class DeliveryService {
     // O canal cancelou: a venda é desfeita e o pedido sai da cozinha — como no cancelamento do
     // painel — e o cashback e os pontos do pedido voltam (o cupom se perde).
     if (novoStatus === 'cancelado') {
-      await this.desfazerVendaDoCancelado(tenantId, upd, patch.motivoCancelamento);
+      const desfeito = await this.desfazerVendaDoCancelado(tenantId, upd, patch.motivoCancelamento);
       await this.estornarBeneficiosDoCancelado(tenantId, upd);
       this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: upd.id }); // sai do roteiro do entregador (ERR-338)
+      // A venda NÃO foi desfeita (o estorno caiu): o aviso do canal fica sem confirmação e volta — a repetição termina o
+      // estorno (acima). Antes respondia "aplicado", o aviso era confirmado e a venda ficava de pé (INT-R1-03). Na loja só da
+      // nuvem, o resgate da nuvem também desfaz o que sobrar (`CloudFallbackProcessor`, como o servidor da loja faz).
+      if (desfeito === 'falhou')
+        throw new ServiceUnavailableException(`O pedido ${upd.displayId ?? upd.id} foi cancelado, mas a venda ainda não foi desfeita. Tente de novo.`);
     }
     // Conclusão baixa o estoque e concilia o dinheiro (igual ao avanço manual).
     if (novoStatus === 'concluido' && upd.comandaId) {
@@ -626,8 +645,10 @@ export class DeliveryService {
       // Sem a venda aqui (ainda não desceu pelo sincronismo), ou já desfeita por outro caminho
       // (totem sem cupom fiscal): nada a estornar de novo.
       if (!c || c.status === 'cancelada') return 'sem_venda';
-      await this.vendas.estornarVendaExterna(tenantId, null, 'servico', ped.comandaId, motivo, true);
-      return 'desfeita';
+      // Dois cancelamentos juntos: o segundo espera a trava da comanda e acha a venda já desfeita — 'sem_venda', sem repetir
+      // o aviso nem a auditoria (INT-R1-03).
+      const r: { jaEstavaCancelada?: boolean } = await this.vendas.estornarVendaExterna(tenantId, null, 'servico', ped.comandaId, motivo, true);
+      return r?.jaEstavaCancelada ? 'sem_venda' : 'desfeita';
     } catch (e: any) {
       this.logger.error(
         `pedido ${ped.id} cancelado, mas a venda/cozinha NÃO foi desfeita (comanda ${ped.comandaId}): ${e?.message ?? e}`,
@@ -733,7 +754,7 @@ export class DeliveryService {
     tenantId: string,
     canal: string,
     externalId: string,
-  ): Promise<'aceito' | 'adiado' | 'ignorado' | 'nao-encontrado'> {
+  ): Promise<'aceito' | 'adiado' | 'ignorado' | 'nao-encontrado' | 'falhou'> {
     const [row] = await this.db
       .select({ id: pedidoExterno.id, status: pedidoExterno.status, unidadeId: pedidoExterno.unidadeId })
       .from(pedidoExterno)
@@ -752,7 +773,17 @@ export class DeliveryService {
       return 'aceito';
     } catch (e: any) {
       this.logger.warn(`materializar ${canal} ${externalId.slice(0, 8)}: ${e?.message ?? e}`);
-      return 'ignorado';
+      // A venda NÃO nasceu e o pedido segue "novo" (INT-R1-02): 'falhou' — quem chama não confirma o evento ao canal (ele
+      // volta e o aceite é repetido) nem anda o pedido para pronto sem venda. Antes era 'ignorado', igual a "já aceito". O
+      // pedido fica em destaque na coluna Chegada (como o aceite automático que falha) para alguém ver. Se no meio alguém
+      // aceitou, a gravação não acha 'novo' e vale o 'ignorado' de antes.
+      const marcado = await this.db
+        .update(pedidoExterno)
+        .set({ autoAceiteFalhou: true })
+        .where(and(eq(pedidoExterno.id, row.id), eq(pedidoExterno.status, 'novo'), isNull(pedidoExterno.comandaId)))
+        .returning({ id: pedidoExterno.id })
+        .catch(() => [{ id: row.id }]);
+      return marcado.length ? 'falhou' : 'ignorado';
     }
   }
 
@@ -1526,7 +1557,7 @@ export class DeliveryService {
               ),
             )
         : [];
-    const porCodigo = new Map(prods.filter((p) => p.codigo).map((p) => [p.codigo, p.id]));
+    const porCodigo = new Map(prods.filter((p) => p.codigo).map((p) => [String(p.codigo).trim(), p.id]));
     const porNome = new Map(prods.map((p) => [String(p.nome).trim().toLowerCase(), p.id]));
 
     // VARIAÇÃO por código PDV. No marketplace cada tamanho é um SKU próprio ("Coca 500ml"
@@ -1551,7 +1582,15 @@ export class DeliveryService {
             ),
           )
       : [];
-    const porCodigoVariacao = new Map(variacoes.map((v) => [String(v.codigo), v]));
+    // Código do produto ANTES do da variação (V57, INT-R1-07): `ligarItemDoCanal`.
+    const porCodigoVariacao = variacoesPorCodigo(variacoes);
+    const ligacoes = itens.map((it: any) => ligarItemDoCanal(it, porCodigo as Map<string, string>, porCodigoVariacao, porNome));
+    for (const l of ligacoes)
+      if (l.codigoAmbiguo)
+        this.logger.warn(
+          `pedido ${ped.displayId ?? id}: o código PDV ${l.codigoAmbiguo} está em mais de uma variação — o item não ligou pelo código ` +
+            `(corrija em Cadastros › Produtos)`,
+        );
 
     const PLAT: Record<string, string> = { cardapio: 'Cardápio', ifood: 'iFood', totem: 'Totem' };
     const cfg = await this.configRaw(tenantId, ped.unidadeId);
@@ -1581,18 +1620,11 @@ export class DeliveryService {
       // R6 — totem sai na série do BALCÃO e reaproveita a senha já impressa no cupom
       // do cliente. Regra em `serie-da-senha.ts` (com teste).
       ...serieDaSenha(ped.canal, ped.displayId),
-      itens: itens.map((it) => {
-        const varia = it.codigo ? porCodigoVariacao.get(String(it.codigo)) : undefined;
+      itens: itens.map((it, i) => {
         return {
-          // O código do canal pode ser de uma VARIAÇÃO; nesse caso o produto é o pai dela.
-          produtoId:
-            it.produtoId ??
-            varia?.produtoId ??
-            (it.codigo ? porCodigo.get(it.codigo) : undefined) ??
-            porNome.get(String(it.descricao).trim().toLowerCase()) ??
-            null,
-          // Origem interna (nosso cardápio, pedido manual) já traz a variação escolhida.
-          variacaoId: (it as any).variacaoId ?? varia?.id ?? null,
+          // Código do produto > código de UMA variação (o produto é o pai dela) > nome igual (`ligarItemDoCanal`).
+          produtoId: ligacoes[i].produtoId,
+          variacaoId: ligacoes[i].variacaoId,
           descricao: it.descricao,
           quantidade: Number(it.quantidade) || 1,
           precoUnitario: Number(it.precoUnitario) || 0,
