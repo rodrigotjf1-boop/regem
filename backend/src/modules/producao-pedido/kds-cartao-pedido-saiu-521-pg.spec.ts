@@ -5,16 +5,16 @@ import { Pool } from 'pg';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Auditoria do KDS, rodada 2 (29/11/2026), KDS-R1-04 e KDS-R1-21 — a migration 524: o cartão da cozinha de um pedido que
+// Auditoria do KDS, rodada 2 (29/11/2026), KDS-R1-04 e KDS-R1-21 — a migration 521: o cartão da cozinha de um pedido que
 // já saiu da loja fecha em qualquer ordem (o cartão que nasce depois, o pedido que chega já concluído, o pedido ligado à
 // venda depois de sair), e o totem com o canal 'gogem' fica de fora como o 'totem' (a senha segue em "pronto").
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
-if (!URL_PG) console.warn('kds-cartao-pedido-saiu-524-pg.spec: sem TEST_PG_URL — PULADO');
+if (!URL_PG) console.warn('kds-cartao-pedido-saiu-521-pg.spec: sem TEST_PG_URL — PULADO');
 
-const ARQUIVO = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '524_kds_cartao_de_pedido_que_ja_saiu.sql');
+const ARQUIVO = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '521_kds_cartao_de_pedido_que_ja_saiu.sql');
 
-describe('migration 524 (arquivo)', () => {
+describe('migration 521 (arquivo)', () => {
   const texto = readFileSync(ARQUIVO, 'utf8');
   it('vale nos dois lados, sem drop (V9/LIC-171), e o totem pelos dois nomes', () => {
     expect(texto).not.toMatch(/^\s*--\s*@cloud-only\b/im);
@@ -25,7 +25,7 @@ describe('migration 524 (arquivo)', () => {
   });
 });
 
-descrever('migration 524 — o cartão de pedido que já saiu (Postgres)', () => {
+descrever('migration 521 — o cartão de pedido que já saiu (Postgres)', () => {
   jest.setTimeout(60_000);
   let pool: Pool;
   const T = randomUUID();
@@ -49,7 +49,7 @@ descrever('migration 524 — o cartão de pedido que já saiu (Postgres)', () =>
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: URL_PG });
-    await q(`insert into empresa (id, nome) values ($1,'teste migration 524')`, [T]);
+    await q(`insert into empresa (id, nome) values ($1,'teste migration 521')`, [T]);
     await q(`insert into unidade (id, tenant_id, nome) values ($1,$2,'Loja')`, [U, T]);
   });
 

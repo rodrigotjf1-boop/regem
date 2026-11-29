@@ -1,4 +1,4 @@
--- 524 — O CARTÃO DA COZINHA DE UM PEDIDO QUE JÁ SAIU DA LOJA FECHA EM QUALQUER ORDEM (auditoria do KDS, rodada 2,
+-- 521 — O CARTÃO DA COZINHA DE UM PEDIDO QUE JÁ SAIU DA LOJA FECHA EM QUALQUER ORDEM (auditoria do KDS, rodada 2,
 -- 29/11/2026 — KDS-R1-04 e KDS-R1-21).
 --
 -- A 330 fecha os cartões abertos quando o pedido de canal MUDA para despachado/entregue/concluído. Três buracos:
