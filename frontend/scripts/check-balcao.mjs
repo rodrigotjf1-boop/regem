@@ -295,6 +295,50 @@ try {
     assert.equal(b.vaiAMaquininha('dinheiro') || b.vaiAMaquininha('vale') || b.vaiAMaquininha(undefined), false);
   });
 
+  // FIN-R3-01 (auditoria do Financeiro, rodada 3): a resposta da CRIAÇÃO da cobrança se perdeu. A cobrança entra na lista do
+  // PDV ANTES da requisição, só com a chave; a nova tentativa confere por ela (sem criar) em vez de criar outra.
+  {
+    const chave = b.chaveDaCobranca('3f1c-venda', 0, 'a1b2c3d4');
+    assert.equal(chave, '3f1c-venda:p0:a1b2c3d4');
+    assert.notEqual(b.chaveDaCobranca('3f1c-venda', 1, 'a1b2c3d4'), chave); // outra parte, outra chave
+    const semResposta = { id: '', chave, parte: 0, centavos: 4590, formaId: 'f-debito', situacao: 'desconhecida' };
+    const lidas = [];
+    const porId = async (id) => (lidas.push(`id:${id}`), null);
+    // O servidor recebeu a criação e a maquininha APROVOU: a nova tentativa reusa (não cria a segunda cobrança).
+    const achou = await b.conferirCobrancasDaVenda([semResposta], porId, async (k) => (lidas.push(`chave:${k}`), { cobranca: { id: 't-9', status: 'aprovado' } }));
+    assert.deepEqual(achou, [{ ...semResposta, id: 't-9', situacao: 'aprovado' }]);
+    assert.deepEqual(lidas, [`chave:${chave}`]);
+    assert.deepEqual(b.planoDaMaquininha(achou, [{ formaId: 'f-debito', centavos: 4590, eletronica: true }]), { tipo: 'seguir', usar: [achou[0]] });
+    // Recebeu e ainda está na maquininha: a venda para até conferir (nada de cobrar outra vez).
+    const naMaquininha = await b.conferirCobrancasDaVenda([semResposta], porId, async () => ({ cobranca: { id: 't-9', status: 'processando' } }));
+    assert.equal(b.planoDaMaquininha(naMaquininha, [{ formaId: 'f-debito', centavos: 4590, eletronica: true }]).tipo, 'bloquear');
+    // A criação não chegou ao servidor: nada foi à maquininha — sai da lista e a parte é cobrada de novo.
+    assert.deepEqual(await b.conferirCobrancasDaVenda([semResposta], porId, async () => ({ cobranca: null })), []);
+    // Não deu para perguntar (rede): fica sem resposta conferida e a venda para.
+    const semRede = await b.conferirCobrancasDaVenda([semResposta], porId, async () => { throw new Error('fetch failed'); });
+    assert.deepEqual(semRede, [semResposta]);
+    assert.equal(b.planoDaMaquininha(semRede, [{ formaId: 'f-debito', centavos: 4590, eletronica: true }]).tipo, 'bloquear');
+    // A recusada sai; a com id segue conferida pelo id, como antes.
+    assert.deepEqual(await b.conferirCobrancasDaVenda([semResposta], porId, async () => ({ cobranca: { id: 't-9', status: 'negado' } })), []);
+    const comId = { id: 't-1', parte: 0, centavos: 4590, formaId: 'f-debito', situacao: 'desconhecida' };
+    assert.deepEqual(await b.conferirCobrancasDaVenda([comId], async () => ({ id: 't-1', status: 'aprovado' }), async () => { throw new Error('não deveria'); }), [{ ...comId, situacao: 'aprovado' }]);
+    n++;
+    console.log('  ✓ TEF: a resposta da criação se perdeu — a nova tentativa confere pela chave e não cria outra cobrança (FIN-R3-01)');
+  }
+
+  // E a página do PDV põe a cobrança na lista ANTES de criar, com a chave, e confere pela função acima.
+  {
+    const pagina = readFileSync(join(raiz, '..', 'app', 'pdv', 'page.tsx'), 'utf8');
+    const i = pagina.indexOf('async function cobrarTef(');
+    const corpo = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    assert.ok(i >= 0, 'pdv/page.tsx: não achei cobrarTef');
+    assert.ok(corpo.indexOf('tefRef.current = [...tefRef.current') >= 0 && corpo.indexOf('tefRef.current = [...tefRef.current') < corpo.indexOf('api.tefCriar('), 'a cobrança entra na lista ANTES de criar');
+    assert.match(corpo, /chave\b/);
+    assert.match(pagina, /conferirCobrancasDaVenda\(/);
+    n++;
+    console.log('  ✓ TEF: o PDV guarda a cobrança com a chave antes da primeira requisição (FIN-R3-01)');
+  }
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

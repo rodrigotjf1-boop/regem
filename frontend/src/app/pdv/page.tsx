@@ -7,7 +7,7 @@ import { api, getToken } from '@/lib/api';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDoItem, formaDaMaquininha, notasSugeridas, planoDaMaquininha, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, conferirCobrancasDaVenda, formaDaMaquininha, notasSugeridas, planoDaMaquininha, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -258,14 +258,35 @@ export default function PdvPage() {
   //  • `desconhecida` → a espera acabou sem dar para saber o que a maquininha fez (FIN-R2-25): antes o PDV marcava
   //    "cancelado" uma cobrança já APROVADA; agora ele só cancela a que a maquininha não pegou e, sem resposta, guarda a
   //    cobrança como "sem resposta conferida" — a venda para até alguém conferir.
+  //  • FIN-R3-01: a cobrança entra na lista da venda ANTES da primeira requisição, com a chave (venda + parte + tentativa).
+  //    Se a resposta da criação se perde, ela não fica solta: a repetição manda a mesma chave (o servidor devolve a mesma
+  //    cobrança) e a nova tentativa de receber confere pela chave antes de cobrar outra vez.
   async function cobrarTef(
+    parte: number,
     centavosDaParte: number,
+    formaId: string,
     tipo?: string,
-  ): Promise<{ r: 'aprovado'; pag: any } | { r: 'recusado' } | { r: 'desconhecida'; id: string }> {
-    const pag: any = await api.tefCriar({
-      valor: centavosDaParte / 100,
-      forma: formaDaMaquininha(tipo), // FIN-R1-05: o débito ia como crédito
-    });
+  ): Promise<{ r: 'aprovado'; id: string } | { r: 'recusado' } | { r: 'desconhecida' }> {
+    if (!chaveRef.current) chaveRef.current = uuid();
+    const chave = chaveDaCobranca(chaveRef.current, parte, uuid().slice(0, 8));
+    const mudar = (m: Partial<CobrancaDaMaquininha> | null) => {
+      tefRef.current = m === null ? tefRef.current.filter((c) => c.chave !== chave) : tefRef.current.map((c) => (c.chave === chave ? { ...c, ...m } : c));
+    };
+    tefRef.current = [...tefRef.current, { id: '', chave, parte, centavos: centavosDaParte, formaId, situacao: 'desconhecida' }];
+    const corpo = { valor: centavosDaParte / 100, forma: formaDaMaquininha(tipo) /* FIN-R1-05: o débito ia como crédito */, chave };
+    let pag: any = null;
+    for (let tentativa = 0; ; tentativa++) {
+      try {
+        pag = await api.tefCriar(corpo);
+        break;
+      } catch (e) {
+        // Só a queda SEM resposta se repete aqui (a mesma chave: o servidor não cria a segunda). O resto sobe; a cobrança fica
+        // na lista só com a chave e a próxima tentativa de receber confere por ela.
+        if ((e as any)?.status !== 0 || tentativa >= 2) throw e;
+        await new Promise((r) => setTimeout(r, 800 * (tentativa + 1)));
+      }
+    }
+    mudar({ id: pag.id });
     setTefStatus('aguardando');
     try {
       for (let i = 0; i < 120; i++) {
@@ -273,37 +294,45 @@ export default function PdvPage() {
         await new Promise((r) => setTimeout(r, 2000));
         const at: any = await api.tefGet(pag.id).catch(() => null);
         if (at && at.status !== 'pendente' && at.status !== 'processando') {
-          if (at.status === 'aprovado') return { r: 'aprovado', pag: at };
+          if (at.status === 'aprovado') {
+            mudar({ situacao: 'aprovado' });
+            return { r: 'aprovado', id: pag.id };
+          }
+          mudar(null);
           toast.error(`Pagamento ${at.status}${at.mensagem ? ` · ${at.mensagem}` : ''}`);
           return { r: 'recusado' };
         }
       }
       const c: any = await api.tefCancelar(pag.id, { soPendente: true }).catch(() => null);
       if (c?.cancelado) {
+        mudar(null);
         toast.error('Tempo esgotado na maquininha.');
         return { r: 'recusado' };
       }
-      if (c?.status === 'aprovado') return { r: 'aprovado', pag: c }; // aprovou no fim da espera: vale
+      if (c?.status === 'aprovado') {
+        mudar({ situacao: 'aprovado' }); // aprovou no fim da espera: vale
+        return { r: 'aprovado', id: pag.id };
+      }
       if (c && (c.status === 'negado' || c.status === 'cancelado')) {
+        mudar(null);
         toast.error(`Pagamento ${c.status}${c.mensagem ? ` · ${c.mensagem}` : ''}`);
         return { r: 'recusado' };
       }
-      return { r: 'desconhecida', id: pag.id };
+      return { r: 'desconhecida' };
     } finally {
       setTefStatus(null);
     }
   }
 
-  // Confere na API as cobranças que já existem para ESTA venda (FIN-R2-09/25): a aprovada vale, a negada ou cancelada sai,
-  // a que ainda está na maquininha ou que não deu para ler fica "sem resposta conferida" (a venda para até conferir).
+  // Confere na API as cobranças que já existem para ESTA venda (FIN-R2-09/25, FIN-R3-01 — `conferirCobrancasDaVenda`): a
+  // aprovada vale, a negada ou cancelada sai, a que ainda está na maquininha ou que não deu para ler fica "sem resposta
+  // conferida" (a venda para até conferir); a que só tem a chave é procurada por ela, sem criar nada.
   async function conferirCobrancas(): Promise<CobrancaDaMaquininha[]> {
-    const lista: CobrancaDaMaquininha[] = [];
-    for (const c of tefRef.current) {
-      const at: any = await api.tefGet(c.id).catch(() => null);
-      if (at?.status === 'aprovado') lista.push({ ...c, situacao: 'aprovado' });
-      else if (at && (at.status === 'negado' || at.status === 'cancelado')) continue;
-      else lista.push({ ...c, situacao: 'desconhecida' });
-    }
+    const lista = await conferirCobrancasDaVenda(
+      tefRef.current,
+      (id) => api.tefGet(id),
+      (chave) => api.tefPorChave(chave),
+    );
     tefRef.current = lista;
     return lista;
   }
@@ -410,21 +439,14 @@ export default function PdvPage() {
           continue;
         }
         if (!parte.eletronica) continue;
-        const r = await cobrarTef(parte.centavos, tipoDe(pags[i]));
+        // A cobrança entra na lista da venda dentro de `cobrarTef` (antes da 1ª requisição — FIN-R3-01).
+        const r = await cobrarTef(i, parte.centavos, parte.formaId, tipoDe(pags[i]));
         if (r.r === 'recusado') return; // nada cobrado nesta parte → não finaliza; as já aprovadas ficam para a nova tentativa
-        const cobranca: CobrancaDaMaquininha = {
-          id: r.r === 'aprovado' ? r.pag.id : r.id,
-          parte: i,
-          centavos: parte.centavos,
-          formaId: parte.formaId,
-          situacao: r.r === 'aprovado' ? 'aprovado' : 'desconhecida',
-        };
-        tefRef.current = [...tefRef.current, cobranca];
         if (r.r === 'desconhecida') {
           toast.error('Não deu para confirmar o resultado na maquininha. Confira a maquininha: ao receber de novo, o sistema confere esse pagamento antes de cobrar outra vez.', 12000);
           return;
         }
-        tefIds.push(cobranca.id);
+        tefIds.push(r.id);
       }
       await enviarVenda(pags.map((p) => ({ ...p, valor: centavos(p.valor) / 100 })), tefIds);
     } catch (e) {
