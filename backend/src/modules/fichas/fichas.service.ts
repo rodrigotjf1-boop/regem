@@ -157,25 +157,23 @@ export class FichasService {
     const rendimentoUnidade = dto.rendimentoUnidade === undefined ? undefined : unidadeOuPadrao(dto.rendimentoUnidade, 'Unidade do rendimento', 'porção');
     const conversoes = conferirConversoes(dto.conversoes) ?? [];
     let linhas: CreateIngredienteDto[] = [];
-    if (dto.ingredientes?.length) {
-      // Sub-fichas devem existir no tenant (ficha nova não pode fechar ciclo).
-      const subs = dto.ingredientes
-        .map((i) => i.subFichaId)
-        .filter((x): x is string => !!x);
+    // Sub-fichas devem existir no tenant (ficha nova não pode fechar ciclo).
+    const subs = (dto.ingredientes ?? []).map((i) => i.subFichaId).filter((x): x is string => !!x);
+    // Cabeçalho e ingredientes na MESMA transação: ou a ficha entra inteira, ou não entra. A conferência das sub-receitas
+    // também, com a estrutura travada (EST-R2-16).
+    const f = await this.db.transaction(async (tx) => {
       if (subs.length) {
-        const { fichas } = await carregarEstruturaDasFichas(this.db, tenantId);
+        await this.travarEstrutura(tx, tenantId);
+        const { fichas } = await carregarEstruturaDasFichas(tx, tenantId);
         const validos = new Set(fichas.map((x) => x.id));
         for (const s of subs) {
           if (!validos.has(s)) {
             throw new BadRequestException('Sub-ficha inválida para este tenant.');
           }
         }
-        await this.validarProfundidade(tenantId, null, subs);
+        await this.validarProfundidade(tenantId, null, subs, tx);
       }
-      linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
-    }
-    // Cabeçalho e ingredientes na MESMA transação: ou a ficha entra inteira, ou não entra.
-    const f = await this.db.transaction(async (tx) => {
+      if (dto.ingredientes?.length) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
       const [nova] = await tx
         .insert(fichaTecnica)
         .values({
@@ -425,19 +423,21 @@ export class FichasService {
     // Ingredientes (replace-all) quando enviados: TUDO conferido e convertido ANTES de gravar qualquer coisa (ciclo das
     // sub-fichas, produto feito na loja, conversão de cada linha) — a recusa não deixa a ficha pela metade.
     let linhas: CreateIngredienteDto[] | null = null;
-    if (dto.ingredientes) {
+    // O ciclo e a profundidade das sub-receitas são conferidos DENTRO da transação, com a estrutura travada (EST-R2-16).
+    const conferirEstrutura = async (tx: any) => {
+      if (!dto.ingredientes) return;
       const subsNovas = dto.ingredientes.map((i) => i.subFichaId).filter((x): x is string => !!x);
       for (const s of subsNovas) {
-        await this.validarSubFicha(tenantId, id, s);
+        await this.validarSubFicha(tenantId, id, s, tx);
       }
-      await this.validarProfundidade(tenantId, id, subsNovas);
+      await this.validarProfundidade(tenantId, id, subsNovas, tx);
       await this.validarProdutosFeitos(
         tenantId,
         id,
         dto.ingredientes.filter((i) => !i.subFichaId && i.itemId).map((i) => i.itemId as string),
+        tx,
       );
-      linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
-    }
+    };
     const doRegistro = and(eq(fichaTecnica.id, id), eq(fichaTecnica.tenantId, tenantId));
     const colunas = { rendimentoUnidade: fichaTecnica.rendimentoUnidade, conversoes: fichaTecnica.conversoes, rendimento: fichaTecnica.rendimento };
     const mexeNaUnidade = patch.rendimentoUnidade !== undefined || patch.conversoes !== undefined;
@@ -447,8 +447,11 @@ export class FichasService {
     // duas edições ao mesmo tempo podiam misturar as linhas das duas. A trava também faz duas edições partirem uma do
     // resultado da outra.
     const subReceitasAjustadas = await this.db.transaction(async (tx) => {
+      if (dto.ingredientes) await this.travarEstrutura(tx, tenantId);
       const [antes] = await tx.select(colunas).from(fichaTecnica).where(doRegistro).for('update');
       if (!antes) throw new NotFoundException('Ficha não encontrada');
+      await conferirEstrutura(tx);
+      if (dto.ingredientes) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
       let ajustadas = 0;
       if (Object.keys(patch).length) {
         // A unidade do rendimento ou as conversões mudaram: as linhas das fichas que usam esta como
@@ -557,9 +560,19 @@ export class FichasService {
 
   // Ingrediente que é um produto FEITO NA LOJA (mig 314): a ficha que o produz não pode depender
   // desta — o custo de uma entraria no da outra, em círculo.
-  private async validarProdutosFeitos(tenantId: string, fichaId: string, itemIds: string[]) {
+  /**
+   * Trava a ESTRUTURA das fichas da empresa até o fim da transação (EST-R2-16): as conferências de ciclo e de profundidade
+   * leem o desenho de TODAS as fichas e a gravação vem depois — duas ligações conferidas ao mesmo tempo (A→B já existe;
+   * uma pessoa liga C→D e outra B→C) passavam cada uma sozinha e juntas deixavam 4 níveis. Com a trava, a segunda espera
+   * a primeira gravar e confere já com ela. Trava de transação (some no commit), por empresa — não segura venda nem leitura.
+   */
+  private async travarEstrutura(tx: any, tenantId: string) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`fichas-estrutura:${tenantId}`}), 0)`);
+  }
+
+  private async validarProdutosFeitos(tenantId: string, fichaId: string, itemIds: string[], db: any = this.db) {
     if (!itemIds.length) return;
-    const { ings, feitos, fichaDoItem, nome } = await carregarEstruturaDasFichas(this.db, tenantId);
+    const { ings, feitos, fichaDoItem, nome } = await carregarEstruturaDasFichas(db, tenantId);
     const dependencias = dependenciasDasFichas(ings, fichaDoItem);
     for (const itemId of new Set(itemIds)) {
       const feitaPor = fichaDoItem.get(itemId);
@@ -574,9 +587,9 @@ export class FichasService {
 
   // A cadeia de sub-receitas que passa por esta ficha não pode passar de 3 fichas com as sub-receitas `subsNovas` no lugar das
   // de hoje (EST-R1-05; `profundidadeDaCadeia`). `fichaId` null = ficha nova (ninguém a usa ainda).
-  private async validarProfundidade(tenantId: string, fichaId: string | null, subsNovas: string[]) {
+  private async validarProfundidade(tenantId: string, fichaId: string | null, subsNovas: string[], db: any = this.db) {
     if (!subsNovas.length) return;
-    const { fichas, ings } = await carregarEstruturaDasFichas(this.db, tenantId);
+    const { fichas, ings } = await carregarEstruturaDasFichas(db, tenantId);
     const vivas = new Set(fichas.map((f) => f.id));
     const subsDeCada: Record<string, string[]> = {};
     for (const i of ings) if (i.subFichaId && vivas.has(i.subFichaId)) (subsDeCada[i.fichaId] ??= []).push(i.subFichaId);
@@ -593,11 +606,12 @@ export class FichasService {
     tenantId: string,
     fichaId: string,
     subFichaId: string,
+    db: any = this.db,
   ) {
     if (subFichaId === fichaId) {
       throw new BadRequestException('Uma ficha não pode ser sub-receita dela mesma.');
     }
-    const { fichas, ings, fichaDoItem } = await carregarEstruturaDasFichas(this.db, tenantId);
+    const { fichas, ings, fichaDoItem } = await carregarEstruturaDasFichas(db, tenantId);
     if (!fichas.some((f) => f.id === subFichaId)) {
       throw new BadRequestException('Sub-ficha inválida para este tenant.');
     }
@@ -619,29 +633,33 @@ export class FichasService {
   ) {
     await this.getOne(tenantId, fichaId);
     this.conferirCanais([dto]);
-    if (dto.subFichaId) {
-      await this.validarSubFicha(tenantId, fichaId, dto.subFichaId);
-      const atuais = await this.db
-        .select({ sub: fichaIngrediente.subFichaId })
-        .from(fichaIngrediente)
-        .where(and(eq(fichaIngrediente.tenantId, tenantId), eq(fichaIngrediente.fichaId, fichaId), isNull(fichaIngrediente.deletedAt)));
-      const subs = atuais.map((x: any) => x.sub).filter((x: any): x is string => !!x);
-      await this.validarProfundidade(tenantId, fichaId, [...subs, dto.subFichaId]);
-    } else if (dto.itemId) await this.validarProdutosFeitos(tenantId, fichaId, [dto.itemId]);
-    const [linha] = await this.linhasParaGravar(tenantId, [dto]);
-    await this.db.insert(fichaIngrediente).values({
-      tenantId,
-      fichaId,
-      itemId: dto.subFichaId ? undefined : dto.itemId,
-      subFichaId: dto.subFichaId,
-      insumoNome: linha.insumoNome,
-      quantidade: linha.quantidade != null ? String(linha.quantidade) : '0',
-      unidade: linha.unidade,
-      fatorCorrecao: dto.fatorCorrecao != null ? String(dto.fatorCorrecao) : '1',
-      custoUnitario: linha.custoUnitario != null ? String(linha.custoUnitario) : '0',
-      somenteDelivery: dto.somenteDelivery ?? false,
-      somenteBalcao: dto.somenteBalcao ?? false,
-      ordem: dto.ordem ?? 0,
+    // Conferência de ciclo/profundidade e gravação na MESMA transação, com a estrutura travada (EST-R2-16).
+    await this.db.transaction(async (tx: any) => {
+      await this.travarEstrutura(tx, tenantId);
+      if (dto.subFichaId) {
+        await this.validarSubFicha(tenantId, fichaId, dto.subFichaId, tx);
+        const atuais = await tx
+          .select({ sub: fichaIngrediente.subFichaId })
+          .from(fichaIngrediente)
+          .where(and(eq(fichaIngrediente.tenantId, tenantId), eq(fichaIngrediente.fichaId, fichaId), isNull(fichaIngrediente.deletedAt)));
+        const subs = atuais.map((x: any) => x.sub).filter((x: any): x is string => !!x);
+        await this.validarProfundidade(tenantId, fichaId, [...subs, dto.subFichaId], tx);
+      } else if (dto.itemId) await this.validarProdutosFeitos(tenantId, fichaId, [dto.itemId], tx);
+      const [linha] = await this.linhasParaGravar(tenantId, [dto]);
+      await tx.insert(fichaIngrediente).values({
+        tenantId,
+        fichaId,
+        itemId: dto.subFichaId ? undefined : dto.itemId,
+        subFichaId: dto.subFichaId,
+        insumoNome: linha.insumoNome,
+        quantidade: linha.quantidade != null ? String(linha.quantidade) : '0',
+        unidade: linha.unidade,
+        fatorCorrecao: dto.fatorCorrecao != null ? String(dto.fatorCorrecao) : '1',
+        custoUnitario: linha.custoUnitario != null ? String(linha.custoUnitario) : '0',
+        somenteDelivery: dto.somenteDelivery ?? false,
+        somenteBalcao: dto.somenteBalcao ?? false,
+        ordem: dto.ordem ?? 0,
+      });
     });
     return this.getOne(tenantId, fichaId, unidadeAtual);
   }
