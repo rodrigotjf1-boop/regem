@@ -9,12 +9,10 @@
 // Config (env ou .env ao lado): CLOUD_API + SYNC_TOKEN (o token do tenant/loja).
 import net from 'net';
 import { spawn } from 'child_process';
-import { readFileSync, existsSync, writeFileSync, unlinkSync, appendFileSync } from 'fs';
-import { tmpdir, hostname } from 'os';
-import { join } from 'path';
-import { randomUUID } from 'crypto';
+import { readFileSync, existsSync } from 'fs';
+import { hostname } from 'os';
 import { fileURLToPath } from 'url';
-import { renderEscpos, resultadoDoRawPrint, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras } from './escpos.mjs';
+import { renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, viasDaRetomada, relogioMonotono, MARCA_DE_REIMPRESSAO } from './escpos.mjs';
 
 // Serviço do Windows não exporta envs: carrega o .env ao lado, se houver.
 const _envFile = fileURLToPath(new URL('./.env', import.meta.url));
@@ -62,27 +60,12 @@ function enviarTcp(host, porta, buffer) {
     sock.on('error', (e) => fim(e));
   });
 }
-function enviarWindows(dispositivo, buffer) {
-  return new Promise((resolve, reject) => {
-    const tmp = join(tmpdir(), `regem-print-${Date.now()}-${randomUUID().slice(0, 8)}.bin`);
-    try { writeFileSync(tmp, buffer); } catch (e) { return reject(e); }
-    const limpar = () => { try { unlinkSync(tmp); } catch {} };
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', RAW_PS1, '-PrinterName', dispositivo, '-FilePath', tmp],
-      { windowsHide: true },
-    );
-    let err = '';
-    child.stderr.on('data', (d) => (err += d.toString()));
-    child.on('error', (e) => { limpar(); reject(e); });
-    // IMP-R1-08: código 3 = os bytes chegaram e o Windows não confirmou o fim — saiu (não repete), com o aviso no log.
-    child.on('close', (code) => {
-      limpar();
-      const r = resultadoDoRawPrint(code, err);
-      if (r.incerta) console.error(`  ? win:${dispositivo}: ${r.detalhe}`);
-      r.saiu ? resolve(r) : reject(new Error(r.erro));
-    });
-  });
+// IMP-R2-09 (auditoria de Impressão, rodada 2): COM PRAZO — o PowerShell que nunca terminava prendia a fila desta impressora.
+// Passado o prazo, a via conta como saída incerta (não repete; "confira a via") e a fila segue. Ver escpos.mjs.
+async function enviarWindows(dispositivo, buffer) {
+  const r = await enviarRawWindows({ ps1: RAW_PS1, dispositivo, buffer });
+  if (r.incerta) console.error(`  ? win:${dispositivo}: ${r.detalhe}`);
+  return r;
 }
 
 // --- identidade desta máquina ---
@@ -127,31 +110,11 @@ async function atualizarDispositivos() {
 // (até 5 mil ids) era reescrito a cada ticket. Quando passa de 10 mil linhas, é compactado uma
 // vez (só os ids dos últimos 2 dias, no máximo 5 mil).
 const MEMORIA = fileURLToPath(new URL('./.impressos.log', import.meta.url));
-const MEMORIA_MS = 2 * 24 * 60 * 60 * 1000;
-const impressos = new Map();
-let linhasNoArquivo = 0;
-const NL = '\n';
-const TAB = '\t';
-try {
-  for (const l of readFileSync(MEMORIA, 'utf8').split(NL)) {
-    const [id, em] = l.split(TAB);
-    linhasNoArquivo++;
-    if (id && Date.now() - Number(em) < MEMORIA_MS) impressos.set(id, Number(em));
-  }
-} catch { /* primeira vez: começa vazia */ }
-function compactarMemoria() {
-  const corte = Date.now() - MEMORIA_MS;
-  const vivos = [...impressos].filter(([, em]) => em >= corte).slice(-5000);
-  impressos.clear();
-  for (const [k, em] of vivos) impressos.set(k, em);
-  try { writeFileSync(MEMORIA, vivos.map(([k, em]) => k + TAB + em).join(NL) + NL); } catch { /* disco */ }
-  linhasNoArquivo = vivos.length;
-}
+// IMP-R2-07 e IMP-R1-07 (auditoria de Impressão, rodada 2): a memória compartilhada (escpos.mjs) — a compactação não tira o
+// que ainda pode voltar (as 48 h inteiras) e guarda quantas vias saíram quando o resto falha.
+const memoria = memoriaDeImpressos(MEMORIA);
 function lembrarImpresso(id) {
-  const agora = Date.now();
-  impressos.set(id, agora);
-  try { appendFileSync(MEMORIA, id + TAB + agora + NL); linhasNoArquivo++; } catch { /* disco: segue */ }
-  if (linhasNoArquivo > 10000) compactarMemoria();
+  memoria.lembrar(id);
 }
 
 // --- API da nuvem ---
@@ -191,8 +154,10 @@ const RESERVA_UTIL_MS = 100 * 1000;
 
 // Devolve 'ok' | 'config' (erro de cadastro) | 'falha' (a impressora não recebeu) | 'pulado'.
 async function imprimirJob(job, recebidoEm) {
-  if (impressos.has(job.id)) { await marcar(job.id, true); return 'ok'; }
-  if (Date.now() - recebidoEm > RESERVA_UTIL_MS) return 'pulado';
+  if (memoria.tem(job.id)) { await marcar(job.id, true); return 'ok'; }
+  // IMP-R2-10: o tempo de espera pelo relógio que só anda para a frente — o Windows ajustando a hora para trás fazia 125 s
+  // de espera virarem 35 s, e o cupom cuja reserva já tinha passado a outro PC saía aqui também.
+  if (relogioMonotono() - recebidoEm > RESERVA_UTIL_MS) return 'pulado';
   const local = job.conexao === 'local';
   // Erro de CONFIGURAÇÃO: definitivo (não adianta 5 rodadas de nova tentativa).
   if (!job.conexao && !job.host && !job.dispositivo) { await marcar(job.id, false, 'impressora não encontrada (removida ou sem cadastro)', true); return 'config'; }
@@ -203,7 +168,10 @@ async function imprimirJob(job, recebidoEm) {
     await marcar(job.id, false, `impressora "${job.dispositivo}" não está instalada na máquina ${MAQUINA}`);
     return 'falha';
   }
-  const vias = Math.max(1, Number(job.vias) || 1);
+  // IMP-R1-07: parte das vias já saiu numa vez anterior e os avisos à nuvem se perderam (o cupom voltou SEM a marca de
+  // reimpressão) — sai só o que faltava. Com a marca, a nuvem soube e o conjunto volta marcado (decisão do dono).
+  const jaSairam = memoria.parcial(job.id);
+  const vias = viasDaRetomada(job.conteudo, job.vias, jaSairam);
   const buffer = renderEscpos(job.conteudo, job.largura || 80, job.linguagem, job.codepage);
   const enviar = local ? () => enviarWindows(job.dispositivo, buffer) : () => enviarTcp(job.host, job.porta, buffer);
   let ultimoErro = null;
@@ -222,6 +190,9 @@ async function imprimirJob(job, recebidoEm) {
     console.log(`  ✓ ${String(job.id).slice(0, 8)} -> ${local ? 'win:' + job.dispositivo : (job.impressora || job.host)}` + (vias > 1 ? ` (${vias} vias)` : ''));
     return 'ok';
   }
+  // Parte das vias saiu (IMP-R1-07): ANTES do aviso, anota quantas (somando as de uma volta anterior) — se o aviso se perder,
+  // a volta imprime só o resto.
+  if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
   await marcar(job.id, false, ultimoErro, false, enviadas > 0); // parte das vias saiu: volta marcado (IMP-R1-07)
   console.error(`  ✗ ${String(job.id).slice(0, 8)} falhou (${enviadas}/${vias} vias): ${ultimoErro}`);
   return 'falha';
@@ -299,7 +270,7 @@ let falhas = 0;
 async function ciclo() {
   try {
     const jobs = await buscar();
-    const recebidoEm = Date.now();
+    const recebidoEm = relogioMonotono();
     // Distribui nas filas das impressoras e volta a esperar na hora — cada fila anda sozinha.
     const tocadas = new Set();
     for (const j of jobs) {

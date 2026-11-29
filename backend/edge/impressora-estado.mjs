@@ -167,18 +167,43 @@ export async function imprimirRedeComEstado({ host, porta, buffer, conectarMs = 
         return { saiu: false, motivo: 'interrompido', estado: agora.estado, detalhe: agora.detalhe };
       }
     }
-    // IMP-R1-09: a conexão caiu depois de a impressora receber o cupom e antes de confirmar — o "pronta" de ANTES não diz que
-    // saiu. Entrega incerta: não repete, avisa para conferir a via.
-    if (!confirmou && c.caiu()) {
+    // Uma última pergunta antes de concluir: a impressora lenta para responder (mais que uma leitura na janela curta) não vira
+    // "incerta" à toa.
+    if (!confirmou && !c.caiu()) {
+      const fim = await c.estado(estadoMs);
+      if (fim.informa) {
+        confirmou = true;
+        ultimo = fim;
+        if (!podeImprimir(fim.estado)) return { saiu: false, motivo: 'interrompido', estado: fim.estado, detalhe: fim.detalhe };
+      }
+    }
+    // IMP-R1-09: a impressora RESPONDIA o estado antes e, depois de receber o cupom, a janela inteira passou sem nenhuma
+    // confirmação — a conexão caiu OU ficou aberta e muda (a rodada 2 achou a segunda: ela "travou" com o socket de pé e o
+    // envio terminava "pronta", com a leitura de ANTES). O "pronta" de antes não diz que saiu. Entrega incerta: não repete,
+    // avisa para conferir a via. A impressora que nunca informa estado segue o caminho de sempre (lá em cima).
+    if (!confirmou) {
       return {
         saiu: true, informa: true, incerta: true, estado: 'sem_resposta',
-        detalhe: 'a impressora parou de responder depois de receber o cupom — confira se a via saiu',
+        detalhe: c.caiu()
+          ? 'a impressora parou de responder depois de receber o cupom — confira se a via saiu'
+          : 'a impressora recebeu o cupom e não respondeu mais — confira se a via saiu',
       };
     }
     return { saiu: true, informa: true, estado: ultimo.estado, detalhe: ultimo.detalhe };
   } finally {
     await c.fechar();
   }
+}
+
+/**
+ * O estado a ANOTAR depois de uma via (IMP-R2-14, auditoria de Impressão, 29/11/2026): numa impressão de duas vias, a primeira
+ * saiu incerta ("sem resposta") e a segunda "pronta" — a anotação da segunda apagava o aviso de conferir a primeira. Com uma
+ * via já incerta NESTE cupom, o "pronta" das seguintes não é anotado (o aviso fica até o próximo cupom certo). null = não anotar.
+ */
+export function estadoParaAnotar(jaIncerta, r) {
+  if (!r || r.informa === false || !r.estado) return null;
+  if (jaIncerta && r.estado === 'pronta') return null;
+  return r.estado;
 }
 
 /** Só pergunta o estado (sem imprimir). `{ informa:false }` quando a impressora não responde estado. */

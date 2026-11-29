@@ -9,6 +9,12 @@
 // Acentos sao transliterados para ASCII: evita lixo por divergencia de codepage
 // entre impressoras (robustez > acento; os tickets ja sao majoritariamente ASCII).
 
+import { spawn } from 'node:child_process';
+import { appendFileSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
 const ESC = 0x1b;
 const GS = 0x1d;
 
@@ -131,8 +137,11 @@ function wrap(texto, cols) {
 export function linhasDuasColunas(left, right, cols) {
   if (left.length + right.length < cols) return [left + ' '.repeat(cols - left.length - right.length) + right];
   if (!right) return wrap(left, cols).map((l) => l.slice(0, cols));
+  // A direita LONGA (IMP-R2-12, auditoria de Impressão, 29/11/2026): um texto (o endereço agrupado com o nome do cliente) não
+  // cabe ao lado da esquerda — reservá-lo cortava o fim ("Rua das Laranjeiras, 12" sem o 0 nem o apartamento). O valor curto
+  // (dinheiro) continua reservado à direita (IMP-R1-14); o longo sai INTEIRO nas linhas de baixo, depois da esquerda.
   const largura = cols - right.length - 1;
-  if (largura < 4) return [`${left} ${right}`.slice(0, cols)];
+  if (right.length > Math.floor(cols / 2) || largura < 4) return [...emPedacos(left, cols), ...emPedacos(right, cols)];
   const partes = [];
   for (const l of wrap(left, largura)) {
     // A palavra maior que a largura (sem espaço para quebrar) é cortada em pedaços.
@@ -140,6 +149,15 @@ export function linhasDuasColunas(left, right, cols) {
   }
   const ultima = partes.pop() ?? '';
   return [...partes, ultima + ' '.repeat(cols - ultima.length - right.length) + right];
+}
+
+// O texto inteiro em linhas da bobina: quebra nas palavras e corta em pedaços a palavra maior que a linha (nada some).
+function emPedacos(texto, cols) {
+  const partes = [];
+  for (const l of wrap(texto, cols)) {
+    for (let i = 0; i < l.length || i === 0; i += cols) partes.push(l.slice(i, i + cols));
+  }
+  return partes;
 }
 
 // Classifica a linha do ticket e devolve o estilo a aplicar.
@@ -167,13 +185,38 @@ function barcodeEan13(data) {
   const bytes = [...Buffer.from(d, 'ascii')];
   return [GS, 0x48, 0x02, GS, 0x77, 0x03, GS, 0x68, 0x50, GS, 0x6b, 67, bytes.length, ...bytes];
 }
-// QR Code via GS ( k (modelo 2).
-function qrCode(data) {
+// O TAMANHO DO QR PELA BOBINA (IMP-R2-11, auditoria de Impressão, 29/11/2026): o módulo era fixo em 6 pontos. O QR da DANFE em
+// CONTINGÊNCIA leva a assinatura no endereço (~450 bytes): a matriz passa de 80 módulos e, com 6 pontos cada, fica mais larga
+// que o papel inteiro de 58 mm (~384 pontos úteis a 203 dpi). Agora o módulo sai da versão do QR (o que a impressora escolhe
+// para esses bytes no nível de correção M) e da largura útil, com 4 módulos de margem de cada lado; teto de 6 (o de antes).
+// Capacidade em BYTES do QR modelo 2 no nível M, versões 1 a 40 (ISO/IEC 18004, tabela 7).
+const QR_CAPACIDADE_BYTE_M = [
+  0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287, 331, 362, 412, 450, 504, 560, 624, 666, 711, 779, 857, 911, 997,
+  1059, 1125, 1190, 1264, 1370, 1452, 1538, 1628, 1722, 1809, 1911, 1989, 2099, 2213, 2331,
+];
+/** A menor versão do QR (nível M, modo byte) que comporta `nBytes`; null = não cabe em QR nenhum. */
+export function versaoDoQr(nBytes) {
+  for (let v = 1; v <= 40; v++) if (QR_CAPACIDADE_BYTE_M[v] >= nBytes) return v;
+  return null;
+}
+/** Pontos úteis da cabeça térmica a 203 dpi: 48 mm no papel de 58, 72 mm no de 80. */
+export const PONTOS_UTEIS = (largura) => (Number(largura) === 58 ? 384 : 576);
+/** O módulo (pontos por quadradinho) que faz o QR caber na bobina com a margem; 0 = não cabe de jeito legível. */
+export function moduloDoQr(nBytes, largura) {
+  const v = versaoDoQr(nBytes);
+  if (!v) return 0;
+  const modulos = 17 + 4 * v;
+  const m = Math.min(6, Math.floor(PONTOS_UTEIS(largura) / (modulos + 8)));
+  return m >= 2 ? m : 0; // com 1 ponto por módulo a térmica não dá leitura confiável
+}
+// QR Code via GS ( k (modelo 2). Sem `largura` (chamada antiga): o módulo de sempre, 6.
+function qrCode(data, largura) {
   const d = [...Buffer.from(ascii(data), 'ascii')];
   const len = d.length + 3;
   const pL = len & 0xff, pH = (len >> 8) & 0xff;
   const model = [GS, 0x28, 0x6b, 4, 0, 0x31, 0x41, 0x32, 0x00];
-  const size = [GS, 0x28, 0x6b, 3, 0, 0x31, 0x43, 6];
+  const modulo = largura == null ? 6 : moduloDoQr(d.length, largura) || 2;
+  const size = [GS, 0x28, 0x6b, 3, 0, 0x31, 0x43, modulo];
   const err = [GS, 0x28, 0x6b, 3, 0, 0x31, 0x45, 0x31];
   const store = [GS, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30, ...d];
   const print = [GS, 0x28, 0x6b, 3, 0, 0x31, 0x51, 0x30];
@@ -194,7 +237,7 @@ function renderEtiqueta(conteudo, largura) {
   push(align(1)); // etiqueta centralizada
   for (const raw of String(conteudo ?? '').split(/\r?\n/)) {
     if (raw.startsWith('@ETIQUETA')) continue; // header (@ETIQUETA:LxA) — bobina ignora o tamanho
-    if (raw.startsWith('@QR:')) { push(qrCode(raw.slice(4))); push([0x0a]); continue; }
+    if (raw.startsWith('@QR:')) { push(qrCode(raw.slice(4), largura)); push([0x0a]); continue; }
     if (raw.startsWith('@BARCODE:')) {
       const [, tipo, cod] = raw.split(':');
       push(tipo === 'ean13' ? barcodeEan13(cod) : barcode128(cod));
@@ -242,7 +285,17 @@ export function renderEscpos(conteudo, largura = 80, linguagem, codepage) {
     }
     // QR do cupom por perfil (Fase 3): '@QR:<dados>' vira um QR centralizado.
     if (linhaRaw.startsWith('@QR:')) {
-      push(align(1)); push(qrCode(linhaRaw.slice(4))); push([0x0a]); push(align(0));
+      const dados = linhaRaw.slice(4);
+      if (!moduloDoQr(Buffer.byteLength(ascii(dados)), largura)) {
+        // Não cabe na bobina de jeito legível (IMP-R2-11): diz isso no papel e imprime o endereço em texto — nunca um QR cortado.
+        push(align(0));
+        for (const l of [`QR nao cabe no papel de ${Number(largura) === 58 ? 58 : 80} mm. Consulte em:`, ...emPedacos(ascii(dados), cols)]) {
+          texto(l);
+          push([0x0a]);
+        }
+        continue;
+      }
+      push(align(1)); push(qrCode(dados, largura)); push([0x0a]); push(align(0));
       continue;
     }
     // Duas colunas (Fase 4): '@LR<esq>|<dir>' — esquerda + direita alinhada,
@@ -678,4 +731,185 @@ export function paginaTeste(nomeImpressora, largura = 80) {
     'Se leu isto, a impressora esta OK.',
   ].join('\n');
   return renderEscpos(txt, largura);
+}
+
+// =====================================================================================================================
+// PEÇAS DO PC DA LOJA que a ESTAÇÃO, o AGENTE e o DAEMON dividem (auditoria de Impressão, rodada 2, 29/11/2026). Ficam neste
+// arquivo pelo mesmo motivo do `resultadoDoRawPrint`: o agente das lojas em modo nuvem é copiado à mão só com
+// print-agent.mjs + escpos.mjs + raw-print.ps1 — um arquivo novo quebraria essas cópias.
+// =====================================================================================================================
+
+/** A marca de reimpressão que o servidor põe no topo do cupom que volta (a mesma de `impressao-fila.mjs`). */
+export const MARCA_DE_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
+
+/**
+ * A MEMÓRIA DO QUE JÁ SAIU neste PC (`id\tquando`, uma linha por cupom; `id\tquando\tparcial:N` = N vias saíram e o resto
+ * falhou). O papel sai e a confirmação falha: a reserva vence, o cupom volta e aqui ele só é confirmado, sem sair de novo.
+ *  - IMP-R2-07: a compactação guardava só os 5.000 mais novos — o cupom de antes (ainda dentro das 48 h, ainda reentregável)
+ *    saía do arquivo e, depois de reiniciar, imprimia de novo. Agora a compactação só tira o que passou da janela; o arquivo é
+ *    reescrito a cada `limiteDoArquivo` linhas acrescentadas (nunca a cada cupom; o arquivo fica no que vale + o limite).
+ *  - IMP-R1-07: guarda QUANTAS vias já saíram quando o resto falha (`lembrarParcial`) — se as três notificações ao servidor se
+ *    perdem e o cupom volta sem a marca de reimpressão, só sai o que faltava (`viasDaRetomada`).
+ */
+export function memoriaDeImpressos(arquivo, { janelaMs = 2 * 24 * 60 * 60 * 1000, agora = () => Date.now(), limiteDoArquivo = 10_000 } = {}) {
+  const impressos = new Map(); // id → quando
+  const parciais = new Map(); // id → { vias, em }
+  let linhas = 0;
+  let proximaCompactacao = limiteDoArquivo; // arquivo grande herdado: compacta no primeiro cupom
+  try {
+    for (const l of readFileSync(arquivo, 'utf8').split('\n')) {
+      if (!l) continue;
+      linhas++;
+      const [id, em, extra] = l.split('\t');
+      const quando = Number(em);
+      if (!id || !(agora() - quando < janelaMs)) continue;
+      if (extra && extra.startsWith('parcial:')) {
+        if (!impressos.has(id)) parciais.set(id, { vias: Math.max(0, Number(extra.slice(8)) || 0), em: quando });
+      } else {
+        impressos.set(id, quando);
+        parciais.delete(id);
+      }
+    }
+  } catch { /* primeira vez: começa vazia */ }
+
+  const acrescentar = (linha) => {
+    try {
+      appendFileSync(arquivo, linha + '\n');
+      linhas++;
+    } catch { /* disco: segue com a memória em uso */ }
+  };
+  const compactar = () => {
+    const corte = agora() - janelaMs;
+    for (const [k, em] of impressos) if (em < corte) impressos.delete(k);
+    for (const [k, p] of parciais) if (p.em < corte) parciais.delete(k);
+    const texto = [
+      ...[...impressos].map(([k, em]) => `${k}\t${em}`),
+      ...[...parciais].map(([k, p]) => `${k}\t${p.em}\tparcial:${p.vias}`),
+    ].join('\n');
+    try {
+      writeFileSync(arquivo, texto ? texto + '\n' : '');
+      linhas = impressos.size + parciais.size;
+      proximaCompactacao = linhas + limiteDoArquivo;
+    } catch { /* disco: tenta de novo na próxima */ }
+  };
+  const talvezCompactar = () => {
+    if (linhas >= proximaCompactacao) compactar();
+  };
+  return {
+    tem: (id) => impressos.has(String(id)),
+    /** Quantas vias deste cupom já saíram num envio que parou no meio (0 = nenhuma anotada). */
+    parcial: (id) => parciais.get(String(id))?.vias ?? 0,
+    lembrar(id) {
+      const em = agora();
+      impressos.set(String(id), em);
+      parciais.delete(String(id));
+      acrescentar(`${id}\t${em}`);
+      talvezCompactar();
+    },
+    lembrarParcial(id, vias) {
+      const em = agora();
+      parciais.set(String(id), { vias, em });
+      acrescentar(`${id}\t${em}\tparcial:${vias}`);
+      talvezCompactar();
+    },
+    tamanho: () => impressos.size + parciais.size,
+    compactar,
+  };
+}
+
+/**
+ * Quantas vias imprimir quando o cupom volta (IMP-R1-07). Com a marca de reimpressão, o servidor recebeu o aviso de que parte
+ * saiu e o conjunto volta marcado (decisão do dono) — sai inteiro. SEM a marca (os avisos se perderam), sai só o que faltava.
+ */
+export function viasDaRetomada(conteudo, vias, jaSairam) {
+  const total = Math.max(1, Number(vias) || 1);
+  if (!jaSairam) return total;
+  if (String(conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO)) return total;
+  return Math.max(0, total - jaSairam);
+}
+
+/**
+ * O RELÓGIO DA RESERVA (IMP-R2-10): "há quanto tempo o cupom chegou" medido pelo relógio do sistema errava quando o Windows
+ * ajustava a hora para trás — 125 s de espera viravam 35 s e o agente imprimia um cupom cuja reserva já tinha passado a outro
+ * PC. `performance.now()` só anda para a frente.
+ */
+export const relogioMonotono = () => performance.now();
+
+/**
+ * Imprime bytes crus numa impressora do WINDOWS (USB/local) pelo spooler em modo RAW (raw-print.ps1), COM PRAZO (IMP-R2-09):
+ * um PowerShell que nunca terminava prendia a fila daquela impressora para sempre (os cupons seguintes esperando). Passado o
+ * prazo, o processo é encerrado e a via conta como SAÍDA INCERTA — não repete sozinha (a regra da entrega incerta, IMP-R1-08:
+ * duas vias iguais são piores) e fica o aviso "confira a via"; a fila segue. Devolve o mesmo que `resultadoDoRawPrint` (rejeita
+ * quando não saiu).
+ */
+export function enviarRawWindows({ ps1, dispositivo, buffer, limiteMs = Number(process.env.PRINT_USB_LIMITE_MS || 60_000), iniciar = spawn, pasta = tmpdir() }) {
+  return new Promise((resolve, reject) => {
+    const tmp = join(pasta, `regem-print-${Date.now()}-${randomUUID().slice(0, 8)}.bin`);
+    try {
+      writeFileSync(tmp, buffer);
+    } catch (e) {
+      return reject(e);
+    }
+    let acabou = false;
+    const limpar = () => {
+      try {
+        unlinkSync(tmp);
+      } catch { /* já removido, ou ainda preso pelo processo encerrado */ }
+    };
+    const child = iniciar(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-PrinterName', dispositivo, '-FilePath', tmp],
+      { windowsHide: true },
+    );
+    const prazo = setTimeout(() => {
+      if (acabou) return;
+      acabou = true;
+      try {
+        child.kill();
+      } catch { /* já saiu */ }
+      limpar();
+      resolve({
+        saiu: true,
+        incerta: true,
+        travou: true,
+        detalhe: `o Windows não terminou o envio em ${Math.max(1, Math.round(limiteMs / 1000))} s — a fila seguiu; confira se a via saiu`,
+      });
+    }, limiteMs);
+    let err = '';
+    child.stderr?.on('data', (d) => (err += d.toString()));
+    child.on('error', (e) => {
+      if (acabou) return;
+      acabou = true;
+      clearTimeout(prazo);
+      limpar();
+      reject(e);
+    });
+    child.on('close', (code) => {
+      if (acabou) return;
+      acabou = true;
+      clearTimeout(prazo);
+      limpar();
+      // IMP-R1-08: código 3 = os bytes chegaram e o Windows não confirmou o fim — saiu, mas "confira a via".
+      const r = resultadoDoRawPrint(code, err);
+      r.saiu ? resolve(r) : reject(new Error(r.erro));
+    });
+  });
+}
+
+/**
+ * O alvo do "Reimprimir o último" da estação (IMP-R2-08): a CONEXÃO vem da configuração atual da impressora (trocada a fila do
+ * Windows de USB-A para USB-B, a reimpressão ia para a USB-A guardada junto do cupom); o formato do papel, se a configuração
+ * não trouxer, do cupom guardado.
+ */
+export function alvoDaReimpressao(ultimo, atual) {
+  return {
+    conexao: atual.conexao,
+    dispositivo: atual.dispositivo,
+    host: atual.host,
+    porta: atual.porta,
+    impressora: atual.nome ?? ultimo.impressora,
+    largura: atual.largura ?? ultimo.largura,
+    linguagem: atual.linguagem ?? ultimo.linguagem,
+    codepage: atual.codepage ?? ultimo.codepage,
+  };
 }
