@@ -1412,7 +1412,13 @@ export class ProducaoPedidoService {
       operador: () => (dados.operador ? [`Operador: ${textoNaVia(dados.operador)}`] : []),
       // itens é tratado à parte no loop (estilo por linha: nome/complemento/obs/valor).
       subtotal: () => (dados.subtotal != null ? [`Subtotal: ${money(dados.subtotal)}`] : []),
-      desconto: () => (dados.desconto ? [`Desconto: -${money(dados.desconto)}`] : []),
+      // Pedido de canal: uma linha por quem bancou (a loja, a entrega grátis do canal) — via do delivery, 29/11/2026.
+      desconto: () =>
+        Array.isArray(dados.descontos) && dados.descontos.length
+          ? dados.descontos.map((d: any) => `${textoNaVia(d.rotulo)}: -${money(d.valor)}`)
+          : dados.desconto
+            ? [`Desconto: -${money(dados.desconto)}`]
+            : [],
       totalGeral: () => (dados.totalGeral != null ? [`TOTAL: ${money(dados.totalGeral)}`] : []),
       pagamento: () => {
         const ls: string[] = [];
@@ -1452,7 +1458,11 @@ export class ProducaoPedidoService {
         return t ? [`OBS: ${t.toLocaleUpperCase('pt-BR')}`] : []; // em caixa alta (16/11/2026)
       },
       telefone: () => (dados.telefone ? [textoNaVia(dados.telefone)] : []),
-      taxaEntrega: () => (dados.taxaEntrega != null ? [`Entrega: ${money(dados.taxaEntrega)}`] : []),
+      // A entrega e, logo abaixo, as taxas extras do pedido com o rótulo gravado ("Taxa de servico" do iFood, gorjeta).
+      taxaEntrega: () => [
+        ...(dados.taxaEntrega != null ? [`Entrega: ${money(dados.taxaEntrega)}`] : []),
+        ...(Array.isArray(dados.taxasExtras) ? dados.taxasExtras.map((t: any) => `${textoNaVia(t.rotulo)}: ${money(t.valor)}`) : []),
+      ],
       // Pago online: o entregador não cobra nada — "COBRAR R$ 0,00" parecia defeito.
       cobrarCliente: () =>
         dados.cobrarCliente == null
