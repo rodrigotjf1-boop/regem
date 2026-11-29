@@ -109,6 +109,35 @@ export const SQL_IMPRESSO_SEM_REGISTRO = `
 // A marca de reimpressão no topo (decisão do dono, 15/10/2026 — ver SQL_INTERROMPIDO, mais abaixo).
 export const MARCA_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
 
+// O conteúdo com a marca de reimpressão no topo, uma vez só. ETIQUETA não leva marca (IMP-R1-17, auditoria de Impressão,
+// 28/11/2026): o conteúdo dela tem de começar com @ETIQUETA (é o que escolhe o ZPL/EPL da impressora de etiqueta) — com a
+// marca na frente, o "reimprimir o último" do ícone da estação mandava a etiqueta como cupom de TEXTO à Zebra/Argox. A mesma
+// regra dos SQL (SQL_ERRO, SQL_INTERROMPIDO) e da API.
+export function comMarcaDeReimpressao(conteudo) {
+  const s = String(conteudo ?? '');
+  if (s.startsWith('@ETIQUETA') || s.startsWith(MARCA_REIMPRESSAO)) return s;
+  return `${MARCA_REIMPRESSAO}\n${s}`;
+}
+
+// A VEZ DA IMPRESSORA na estação (IMP-R1-23): o teste e o "reimprimir o último" do ícone não passam pela fila — conferiam só
+// "está imprimindo?" e seguiam; a fila podia começar no meio do envio direto (um cupom da fila e o do ícone ao mesmo tempo na
+// mesma impressora) e dois cliques saíam juntos. Agora o envio direto TOMA a vez da fila dela: recusa se ela está imprimindo;
+// enquanto ele corre, a fila não começa (`rodando`); no fim, o que chegou nesse meio-tempo sai na ordem (`seguir`).
+//  `filas` = o Map da estação (chave → { jobs, rodando }); `enviar` = o envio direto; `seguir(chave)` = andar a fila.
+export const naVezDaImpressora = async (filas, chave, enviar, seguir) => {
+  const f = filas.get(chave) ?? { jobs: [], rodando: false };
+  if (f.rodando) throw new Error('A impressora está imprimindo agora. Tente de novo em instantes.');
+  f.rodando = true;
+  filas.set(chave, f);
+  try {
+    return await enviar();
+  } finally {
+    f.rodando = false;
+    if (f.jobs.length) seguir(chave);
+    else if (filas.get(chave) === f) filas.delete(chave);
+  }
+};
+
 // Falha passageira (impressora desligada, rede): volta para 'pendente' com espera crescente
 // (claim_ate = "não pegar antes de") até $3 rodadas; depois 'erro'. Só de quem tem a reserva ($4).
 // $5 = parcial: parte das vias JÁ saiu (IMP-R1-07) — o cupom volta com a marca de reimpressão, como o interrompido (decisão

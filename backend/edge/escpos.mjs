@@ -629,6 +629,37 @@ function renderEtiquetaEpl(conteudo) {
   return Buffer.from(out.join('\n') + '\n', 'ascii');
 }
 
+// O resultado do raw-print.ps1 (a impressora USB pelo spooler do Windows — IMP-R1-08, auditoria de Impressão, 28/11/2026).
+// Fica aqui porque o servidor, a estação e o agente (que é copiado com o escpos.mjs e o raw-print.ps1) leem o mesmo código:
+//  • 0 → saiu (o Windows confirmou o trabalho inteiro);
+//  • 3 → saiu, mas INCERTA: os bytes chegaram inteiros ao spooler e o fim da página ou do documento falhou — a via conta como
+//        saída e fica o aviso "confira a via" (decisão do dono: entrega incerta não se repete sozinha);
+//  • outro → não saiu (o trabalho começado foi abortado no spooler); `erro` traz a saída de erro do PowerShell.
+export const RAW_PRINT_INCERTA = 3;
+export function resultadoDoRawPrint(codigo, saidaDeErro) {
+  if (codigo === 0) return { saiu: true, incerta: false };
+  if (codigo === RAW_PRINT_INCERTA) {
+    return { saiu: true, incerta: true, detalhe: 'o Windows não confirmou o fim do trabalho de impressão — confira se a via saiu' };
+  }
+  return { saiu: false, erro: String(saidaDeErro || '').trim().slice(0, 200) || `powershell saiu com código ${codigo}` };
+}
+
+// A LISTA DAS IMPRESSORAS DO WINDOWS (IMP-R1-18, auditoria de Impressão, 28/11/2026): a saída do PowerShell redirecionada vem
+// na página de código do console (CP850 no Windows em português) e era lida como UTF-8 — "Impressora Térmica" chegava como
+// "Impressora T�rmica": o nome não batia com o cadastro, o cupom da USB falhava com "não está instalada neste PC" e a lista
+// mandada ao servidor saía torta. Agora cada nome sai em base64 do UTF-8 (só ASCII na saída, seja qual for a página de
+// código). Fica aqui pelo mesmo motivo do `resultadoDoRawPrint`: a estação e o agente (copiado só com este arquivo) usam.
+export const LISTAR_IMPRESSORAS_PS =
+  'Get-Printer | ForEach-Object { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes([string]$_.Name)) }';
+export function nomesDasImpressoras(saida) {
+  return String(saida ?? '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => /^[A-Za-z0-9+/]+={0,2}$/.test(s)) // aviso ou lixo na saída não vira nome
+    .map((b) => Buffer.from(b, 'base64').toString('utf8').trim())
+    .filter(Boolean);
+}
+
 // Pagina de teste (botao "imprimir teste" do painel).
 export function paginaTeste(nomeImpressora, largura = 80) {
   const linha = '-'.repeat(colsDe(largura));

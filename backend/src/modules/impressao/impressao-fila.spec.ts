@@ -635,3 +635,54 @@ descrever('fila de impressão (Postgres real)', () => {
     });
   });
 });
+
+// Sem banco: as regras puras do impressao-fila.mjs que a estação usa (IMP-R1-17 e IMP-R1-23).
+describe('estação: a marca de reimpressão e a vez da impressora (sem banco)', () => {
+  const edge: any = carregarSqlDoEdge();
+
+  it('IMP-R1-17: a etiqueta sai sem a marca (o @ETIQUETA tem de ser a 1ª linha); o cupom leva uma vez só', () => {
+    const etiqueta = '@ETIQUETA:60x40\nFRANGO\nVALIDADE 30/11';
+    expect(edge.comMarcaDeReimpressao(etiqueta)).toBe(etiqueta);
+    expect(edge.comMarcaDeReimpressao('@CB PEDIDO 12\nX-Burger')).toBe(`${edge.MARCA_REIMPRESSAO}\n@CB PEDIDO 12\nX-Burger`);
+    const marcado = `${edge.MARCA_REIMPRESSAO}\n@CB PEDIDO 12`;
+    expect(edge.comMarcaDeReimpressao(marcado)).toBe(marcado);
+  });
+
+  it('IMP-R1-23: o envio direto toma a vez — a fila não começa no meio, dois cliques não saem juntos, e o que chegou sai depois', async () => {
+    const filas = new Map<string, any>();
+    const seguidas: string[] = [];
+    const seguir = (chave: string) => seguidas.push(chave);
+    let soltar: () => void = () => {};
+    const enviando = edge.naVezDaImpressora(filas, 'imp-1', () => new Promise<string>((ok) => (soltar = () => ok('saiu'))), seguir);
+    // Durante o envio direto: a fila está "rodando" (o rodarFila sai sem começar) e o segundo clique é recusado.
+    expect(filas.get('imp-1')?.rodando).toBe(true);
+    await expect(edge.naVezDaImpressora(filas, 'imp-1', async () => 'outro', seguir)).rejects.toThrow(/imprimindo agora/);
+    // Um cupom chega pela fila no meio do envio direto: entra na fila e espera.
+    filas.get('imp-1').jobs.push({ job: { id: 'j1' } });
+    soltar();
+    await expect(enviando).resolves.toBe('saiu');
+    expect(filas.get('imp-1').rodando).toBe(false);
+    expect(seguidas).toEqual(['imp-1']); // o que chegou anda logo depois
+    // Sem nada na fila, a entrada sai do Map; com a fila rodando, recusa sem mexer nela.
+    const filas2 = new Map<string, any>();
+    await edge.naVezDaImpressora(filas2, 'imp-2', async () => 'ok', seguir);
+    expect(filas2.has('imp-2')).toBe(false);
+    filas2.set('imp-3', { jobs: [{ job: { id: 'j' } }], rodando: true });
+    await expect(edge.naVezDaImpressora(filas2, 'imp-3', async () => 'x', seguir)).rejects.toThrow(/imprimindo agora/);
+    expect(filas2.get('imp-3').rodando).toBe(true);
+    // O envio que falha também devolve a vez.
+    await expect(
+      edge.naVezDaImpressora(filas2, 'imp-4', async () => {
+        throw new Error('caiu');
+      }, seguir),
+    ).rejects.toThrow('caiu');
+    expect(filas2.has('imp-4')).toBe(false);
+  });
+
+  it('a estação usa as duas regras (o "reimprimir o último" e o envio direto)', () => {
+    const s = readFileSync(join(RAIZ, 'edge', 'estacao-impressao.mjs'), 'utf8');
+    expect(s).toMatch(/const conteudo = comMarcaDeReimpressao\(u\.conteudo\);/);
+    expect(s).toMatch(/return naVezDaImpressora\(filas, equipamentoId \|\| '-', \(\) => enviarUmaAgora\(alvo, equipamentoId, conteudo\), rodarFila\);/);
+    expect(s).not.toMatch(/MARCA_REIMPRESSAO\}\\n\$\{u\.conteudo\}/);
+  });
+});
