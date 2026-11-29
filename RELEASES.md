@@ -13,6 +13,56 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Edge, rodada 2 — a descarga e o sync-daemon (29/11; #1470; sem migration; ERR-769 a ERR-774).** A
+  reinstalação só libera apagar o banco depois de conferir que não sobrou nada depois do cursor, tabela por tabela (também a
+  que espera a reconciliação); a falha ao gravar a recusa não deixa o cursor andar; o reenvio dos que esperavam o pai vai em
+  blocos de até 4 MiB; cada exclusão num ponto de salvamento; as filas sem o teto de 5.000; o desvio de relógio medido de novo.
+  **PEDE `.exe`** (`backend/edge/sync-daemon.mjs`).
+- **Auditoria do Edge, rodada 2 — os scripts do servidor da loja (29/11; #1484, #1485; sem migration; ERR-817 a ERR-821).**
+  A volta manual guarda os scripts antes e desfaz tudo no erro; a cópia do banco na atualização só vale com o `pg_dump` bem
+  terminado e lido de volta, e o prazo encerra só o dela; o "Pronto" do instalador confere os quatro serviços de novo; a volta
+  sem cópia não diz "guardada"; a política dos serviços (log de 10 MiB, reinício, dependências) é uma só
+  (`servicos-do-windows.ps1`, novo) para instalador e atualização. #1485 (nuvem): os avisos de agendado e de atraso leem a
+  config da própria loja → rede → padrão. **PEDE `.exe`**; a parte nova do `atualizar.ps1` só vale na atualização SEGUINTE.
+- **Auditoria do Edge, rodada 2 — telas do servidor e a estação (29/11; #1489, #1490; sem migration; ERR-833 a ERR-837).**
+  "Instalar agora" e "Reverter" acompanham só o progresso gravado depois do pedido (o resultado da instalação anterior não
+  encerra a nova); disco sem medição fica "Medição indisponível", sem aviso de espaço; a leitura que falha não vira "nenhum
+  servidor instalado"; "Testar agora" recebe a medição em curso; a dispensa do aviso de queda vale só para aquela queda; na
+  troca de IP da estação, só o `regem.local` sai da linha antiga do hosts; o resumo das falhas do proxy por relógio monotônico.
+  **#1489 PEDE `.exe`** (`backend/edge/achar-servidor.mjs`, `log-com-limite.mjs`, `sync-daemon.mjs`); #1490 vai no `.zip`.
+- **Auditoria do Estoque, rodada 2 — custo, compras e notas (29/11; #1471, #1472; sem migration; ERR-780 a ERR-785).** O
+  custo médio passa a ser calculado só pela nuvem, a partir dos movimentos (a loja aceita o que desce — `custo-da-nuvem.mjs`,
+  novo); o custo acompanha a mudança do número de lojas ativas; bonificação de R$ 0 conta como custo conhecido; o recebimento
+  de compra grava em lote; a perda esconde o custo de quem não vê valores; a nota sem nada recebido diz que nada chegou.
+  **#1471 PEDE `.exe`** (sync-daemon) e vai no `.zip`; #1472 vai no `.zip`.
+- **Auditoria do Estoque, rodada 2 — combo, pausa e fichas (29/11; #1483; sem migration; ERR-812 a ERR-816).** Edições
+  simultâneas do combo e da ficha não se misturam; a baixa que falha na conclusão do canal é refeita uma vez; o checkout
+  confere o saldo de agora; o recálculo da pausa serializado por empresa, e a pausa e o alerta gravados juntos. **Vai no
+  `.zip`**.
+- **Auditoria do Estoque, rodada 2 — lotes, etiquetas, contagem e planilha (29/11; #1491, #1492, #1493; sem migration;
+  ERR-838 a ERR-849).** Etiqueta só de lote com saldo, gerada como conjunto e "impressa" só com via na fila; a perda repetida
+  não baixa outro lote; contagem antiga ou com venda no meio pede recontagem em vez de ajustar; a prévia da planilha mostra as
+  colunas que entram, lê CSV com título e não trava pela linha ignorada; a tela de Inteligência só aplica a leitura mais nova;
+  o fornecedor não nasce em dobro. **Vai no `.zip`**.
+- **Auditoria da Impressão, rodada 2 — a fila e o conteúdo no servidor (29/11; #1473, #1474; sem migration; ERR-775 a
+  ERR-779).** A etiqueta pela própria filial → rede → empresa; o pedido aceito fora só marcado com caixa E produção na fila; as
+  vias da alteração tudo ou nada; o erro atrasado não reabre o impresso; a limpeza conta da liberação; "Descartar todos" só os
+  ids vistos; itens de mesmo nome sem trocar adicional; a via refeita com o adicional do canal e ENCOMENDA; o comando da nuvem
+  com data e a espera no `sync_state`. **#1473 vai no `.zip` e PEDE `.exe`** (`RegemEstacao.cs`); **#1474 PEDE `.exe`**.
+- **Auditoria da Impressão, rodada 2 — o PC da loja e o papel (29/11; #1478, #1479; sem migration; ERR-795 a ERR-801).**
+  O PC anota as vias que já saíram e não reimprime; memória das vias por 48 h; USB com prazo de 60 s; impressora muda depois do
+  cupom = entrega incerta, que a via seguinte não apaga; "Reimprimir o último" pela configuração atual; QR de contingência que
+  cabe no 58 mm; endereço longo inteiro; a prévia é a do papel. **#1478 PEDE `.exe`** e a cópia à mão do agente das lojas em
+  modo nuvem MUDOU (`print-agent.mjs` + `escpos.mjs` + `raw-print.ps1`, juntos); #1479 vai no `.zip`.
+- **Auditoria do KDS, rodadas 1 e 2 (29/11; #1476, #1477, #1480–#1482, #1486–#1488; migration 521, que vale nos DOIS lados —
+  aplicada na nuvem em 29/11, a loja recebe no `.zip`; ERR-787 a ERR-794, ERR-802 a ERR-811, ERR-822 a ERR-832).** Fila,
+  avanço e despacho (o despacho confere o pedido inteiro, o Visto só do que a tela viu, a trava do cliente na gravação do
+  Pronto, desligar uma estação leva os cartões adiante); o cartão de pedido que já saiu fecha em qualquer ordem e o GoGeM é
+  totem (521); alertas por estação, sem repetir no reinício, no fuso de cada loja; sync que não volta o cartão à Chapa nem
+  perde o Visto/Ciente (`mescla-do-kds.mjs`, novo); rota pela filial do cartão; a tela com a série da senha, Ciente/Visto só
+  confirmados e a hora do servidor; a TV sem o corte na 60ª senha, sem pedir código na queda, no fuso da loja. **Vai no
+  `.zip`**; **#1481 PEDE `.exe`** (sync-daemon). ⚠️ Avisar o Farol (V63): `docs/integracao-farol.md` mudou (o cartão que nasce
+  depois de o pedido sair vem `entregue`; alerta não guardado não aparece).
 - **Auditoria do Financeiro, rodada 2 — caixa e contas (29/11; #1447; sem migration; ERR-711 a ERR-718).** Suprimento,
   sangria, baixa e estorno reenviados entram uma vez só (a chave que a tela gera ao abrir o diálogo é o id do lançamento); o
   diálogo do caixa fica preso ao turno em que abriu; a conta com baixa parcial não muda de tipo, não desce abaixo do pago e só
