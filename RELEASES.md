@@ -63,6 +63,9 @@
   cadeia de sub-receitas acima de 3 níveis; a prévia da importação marca "repetido" também pelo nome comercial; a perda aberta
   na aba Validades sai do lote da linha. **Vai no `.zip`** (o servidor da loja baixa o estoque da venda e serve as telas); não
   pede `.exe`.
+- **Auditoria de Impressão, rodada 1 — o pedido que chegou já aceito (28/11; sem migration; ERR-696; IMP-R1-02 e 21).** A DANFE
+  que entrou antes não impede mais a via do caixa e a produção; o pedido cuja impressão falhou sai da frente por 2 min e o
+  seguinte é tentado. **Vai no `.zip`** (o processador roda na API do servidor da loja); não pede `.exe`.
 - **Auditoria do Estoque, rodada 1 — a pausa por estoque acompanha a reposição (28/11; sem migration; ERR-675).** Compra
   recebida, contagem, perda, movimento manual, planilha e produção passam a avisar o recálculo da pausa; o recálculo lê o saldo
   sem o cache de 30 s e loga a falha com nova tentativa. **Vai no `.zip`** — na loja com servidor é ELE quem calcula a pausa

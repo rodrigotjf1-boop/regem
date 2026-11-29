@@ -13,6 +13,8 @@ const CANCELADO_JANELA = '2 days';
 const CANCELADO_ESPERA_NUVEM = '3 minutes';
 const CANCELADO_POR_CICLO = 20;
 const CANCELADO_NOVA_TENTATIVA_MS = 10 * 60 * 1000;
+/** O pedido aceito fora cuja impressão falhou espera isto antes de voltar à consulta (IMP-R1-21). */
+export const ACEITO_NOVA_TENTATIVA_MS = 2 * 60 * 1000;
 
 /**
  * P1b — Processador de pedidos ONLINE no EDGE.
@@ -36,6 +38,8 @@ export class EdgePedidosProcessor {
   // Pedido cancelado cuja venda não se desfez (erro do banco): fica FORA da consulta até esta hora (ms), para não ocupar
   // a frente dos outros nem repetir o erro a cada 15 s (V84).
   private readonly canceladoFalhouAte = new Map<string, number>();
+  /** Pedido aceito fora cuja impressão falhou → quando volta a ser tentado (IMP-R1-21). */
+  private readonly aceitoFalhouAte = new Map<string, number>();
   // Pedido cujo ACEITE falha seguidas vezes (V84, ERR-493): as duas primeiras falhas tentam de novo no ciclo seguinte (a
   // falha passageira não atrasa ninguém); a partir da terceira ele sai da consulta por 2, 4, 6… min (teto de 10) — não
   // toma a vez dos outros no lote de 50 nem repete o erro a cada 15 s. Segue "novo" no painel, para alguém aceitar à mão.
@@ -224,6 +228,11 @@ export class EdgePedidosProcessor {
    *  • sem impressora: tenta por até 20 min (dá tempo de configurar) e desiste com aviso.
    */
   private async imprimirAceitosFora() {
+    // IMP-R1-21 (auditoria de Impressão, 28/11/2026): o pedido cuja impressão falhou volta à consulta só depois de um tempo,
+    // FORA da frente — antes, 20 pedidos falhando sempre ocupavam o lote e o 21º, pronto para sair, nunca entrava (V84).
+    const agora = Date.now();
+    for (const [id, ate] of this.aceitoFalhouAte) if (ate <= agora) this.aceitoFalhouAte.delete(id);
+    const adiados = [...this.aceitoFalhouAte.keys()];
     const r: any = await this.db.execute(sql`
       select pe.id, pe.tenant_id as "tenantId", pe.comanda_id as "comandaId", pe.canal, pe.tipo,
              pe.unidade_id as "unidadeId", pe.criado_em as "criadoEm"
@@ -236,8 +245,11 @@ export class EdgePedidosProcessor {
          and pe.criado_em > now() - interval '2 hours'
          and coalesce(pe.confirmado_em, pe.criado_em) < now() - interval '30 seconds'
          and exists (select 1 from comanda c where c.id = pe.comanda_id and c.status = 'fechada')
-         and not exists (select 1 from impressao_job j where j.comanda_id = pe.comanda_id)
+         -- A via fiscal (DANFE mandada pela nuvem) é outro documento: não conta como "a via já saiu" (IMP-R1-02 — a DANFE
+         -- que entrava primeiro impedia a via do caixa e a produção do pedido aceito fora).
+         and not exists (select 1 from impressao_job j where j.comanda_id = pe.comanda_id and j.via is distinct from 'fiscal')
          and not exists (select 1 from impressao_edge_feito f where f.comanda_id in (pe.id, pe.comanda_id))
+         ${adiados.length ? sql`and pe.id not in (${sql.join(adiados.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``}
        order by pe.criado_em asc
        limit 20
     `);
@@ -250,8 +262,9 @@ export class EdgePedidosProcessor {
         enfileirados = res.enfileirados;
         if (enfileirados > 0) this.logger.log(`pedido ${p.id} chegou já aceito: via e produção impressas aqui (${enfileirados})`);
       } catch (e: any) {
-        erro = true; // falha passageira: tenta de novo no próximo ciclo
-        this.logger.warn(`pedido ${p.id} chegou já aceito, mas a impressão falhou: ${e?.message ?? e}`);
+        erro = true; // falha passageira: tenta de novo — depois de uma espera, fora da frente das outras (IMP-R1-21)
+        this.aceitoFalhouAte.set(p.id, Date.now() + ACEITO_NOVA_TENTATIVA_MS);
+        this.logger.warn(`pedido ${p.id} chegou já aceito, mas a impressão falhou (tenta de novo em 2 min): ${e?.message ?? e}`);
       }
       const idadeMin = (Date.now() - new Date(p.criadoEm).getTime()) / 60000;
       if (!erro && enfileirados === 0 && idadeMin > GRACA_MIN) {
