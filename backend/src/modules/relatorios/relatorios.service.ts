@@ -20,6 +20,7 @@ import {
   pedidoVale,
   taxaEntregaLoja,
   taxaEntregaTerceiro,
+  taxaExtraEhDaPlataforma,
   taxasServicoPedido,
 } from '../../common/faturamento';
 
@@ -746,14 +747,16 @@ export class RelatoriosService {
              coalesce(max(x->>'rotulo'), x->>'tipo') as rotulo,
              count(*)::int as ocorrencias,
              round(sum((x->>'valor')::numeric), 2) as valor,
-             bool_or(x->>'tipo' ~* '(^|_)tips?(_|$)|gorjeta') as eh_gorjeta
+             bool_or(x->>'tipo' ~* '(^|_)tips?(_|$)|gorjeta') as eh_gorjeta,
+             -- a taxa da PLATAFORMA (a de serviço do iFood) não entra no faturamento (pedido do dono, 29/11/2026)
+             ${taxaExtraEhDaPlataforma('pe')} as eh_da_plataforma
         -- jsonb_array_elements estoura em valor que não seja array; uma linha
         -- malformada não pode derrubar o relatório de dinheiro inteiro.
         from pedido_externo pe,
              jsonb_array_elements(case when jsonb_typeof(pe.taxas_extras_detalhe) = 'array'
                                        then pe.taxas_extras_detalhe else '[]'::jsonb end) x
        where ${janela}
-       group by pe.canal, x->>'tipo'
+       group by pe.canal, x->>'tipo', ${taxaExtraEhDaPlataforma('pe')}
        order by valor desc`);
 
     const n = (v: any) => Number(v) || 0;
@@ -770,6 +773,7 @@ export class RelatoriosService {
         ocorrencias: Number(t.ocorrencias),
         valor: n(t.valor),
         ehGorjeta: !!t.eh_gorjeta,
+        ehDaPlataforma: !!t.eh_da_plataforma,
       })),
       cobertura: {
         pedidos: Number(cob?.pedidos ?? 0),
