@@ -339,6 +339,36 @@ try {
     console.log('  ✓ TEF: o PDV guarda a cobrança com a chave antes da primeira requisição (FIN-R3-01)');
   }
 
+  // FIN-R4-01 (auditoria do Financeiro, rodada 4): guardar o pedido (F8) ou trocar de pedido durante a espera da maquininha
+  // limpava a chave da venda — a aprovação virava DUAS vendas. O recebimento em curso trava os dois (pelo clique e pelo
+  // teclado, antes e depois da resposta do pinpad, até a venda terminar), e a chave e os itens ficam fixados no início.
+  {
+    const pagina = readFileSync(join(raiz, '..', 'app', 'pdv', 'page.tsx'), 'utf8');
+    const corpo = (inicio) => {
+      const i = pagina.indexOf(inicio);
+      assert.ok(i >= 0, `pdv/page.tsx: não achei "${inicio}"`);
+      return pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    };
+    const fin = corpo('async function finalizar(');
+    assert.match(fin, /recebendoRef\.current = true;/, 'o recebimento não se marca em curso');
+    assert.match(fin, /const fixo = \{ chave: chaveRef\.current, itens: carrinho \}/, 'a chave e os itens não são fixados no início');
+    assert.match(fin, /finally \{\s*recebendoRef\.current = false;/, 'o fim do recebimento não destrava');
+    assert.match(fin, /cobrarTef\(fixo\.chave,/, 'a cobrança não usa a chave fixada');
+    assert.match(fin, /enviarVenda\([^\n]*, tefIds, fixo\)/, 'a venda não usa a chave e os itens fixados');
+    // Guardar (o F8 chama `emEspera` pelo `acoes.current`), trocar e descartar começam pela trava.
+    assert.match(corpo('function emEspera('), /^function emEspera\(\) \{\s*if \(recebimentoEmCurso\(\)\) return;/);
+    assert.match(corpo('function voltarAo('), /^function voltarAo\(p: PedidoGuardado\) \{\s*if \(recebimentoEmCurso\(\)\) return;/);
+    assert.match(pagina, /ev\.key === 'F8'\) \{\s*ev\.preventDefault\(\);\s*acoes\.current\.emEspera\(\);/, 'o F8 não passa pelo emEspera');
+    assert.match(pagina, /setDescartando\(false\);\s*if \(recebimentoEmCurso\(\)\) return;/, 'descartar no meio do recebimento');
+    const envio = corpo('async function enviarVenda(');
+    assert.match(envio, /idempotencyKey: fixo\.chave/);
+    assert.match(envio, /itens: fixo\.itens\.map/);
+    assert.match(envio, /tefPagamentoIds: tefPagIds/, 'as aprovações não vão na própria venda');
+    assert.doesNotMatch(corpo('async function cobrarTef('), /chaveRef\.current =/, 'a cobrança troca a chave da venda');
+    n++;
+    console.log('  ✓ FIN-R4-01: recebimento em curso trava guardar/trocar/descartar; chave e itens fixados; aprovação vai na venda');
+  }
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
