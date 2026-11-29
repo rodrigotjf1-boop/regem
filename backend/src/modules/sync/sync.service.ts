@@ -10,7 +10,7 @@ import {
 import { timingSafeEqual } from 'node:crypto';
 import { createGzip } from 'node:zlib';
 import type { Response } from 'express';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
   TABELAS_PULL,
@@ -40,6 +40,48 @@ export const ORDEM_ENCERRADAS = ['concluida_total', 'concluida_parcial', 'nao_co
 // uma loja) e a linha por loja (mig 257). A cópia que sobe da loja não troca o custo daqui (`valorDoPush`); a loja recebe o daqui
 // no pull (`edge/custo-da-nuvem.mjs`).
 export const COLUNA_CUSTO_DA_NUVEM = new Set(['item_estoque', 'item_estoque_unidade']);
+
+// O "VISTO" DO CARTÃO E O "CIENTE" DO AVISO SE MESCLAM, COLUNA A COLUNA (auditoria do KDS, rodada 2 — KDS-R1-18 e R1-28). São
+// marcas que alguém deu numa tela de UM lado; o sync é última-escrita-vence pela linha e os relógios são diferentes:
+//  • o Visto do cancelamento dado na loja às 10h01 sumia quando a cópia da nuvem (o mesmo cancelamento, sem Visto, 10h02)
+//    voltava pela data — o cartão cancelado reaparecia na janela da cozinha nos dois lados. O VISTO MAIS NOVO vence (um Visto
+//    dado depois de uma alteração nova nunca volta ao antigo; o vazio nunca apaga um Visto);
+//  • dois "Ciente" do mesmo aviso (Ana na loja, Bia na nuvem) convergiam para o da linha mais nova. O PRIMEIRO "Ciente" vence
+//    nos dois lados (quem ficou ciente primeiro é quem conta), e o vazio nunca apaga um "Ciente".
+// No upsert, cada coluna dessas escolhe o lado (as expressões leem a linha ANTES da gravação); quando a linha inteira não
+// é gravada (a cópia é mais velha), `mesclarMarcasDoKds` grava só essas colunas. A mesma regra no pull do servidor da loja
+// (`edge/mescla-do-kds.mjs`).
+const COLUNAS_DO_CIENTE = ['ciente_em', 'ciente_por_id', 'ciente_por_nome', 'ciente_kds_id'];
+const COLUNAS_DO_VISTO = ['visto_em', 'visto_por'];
+export function valorMescladoDoKds(tabela: string, c: string): SQL | null {
+  const col = sql.identifier(c);
+  if (tabela === 'alerta_kds' && COLUNAS_DO_CIENTE.includes(c))
+    return sql`case when alerta_kds.ciente_em is not null and (excluded.ciente_em is null or alerta_kds.ciente_em <= excluded.ciente_em)
+                    then alerta_kds.${col} else excluded.${col} end`;
+  if (tabela === 'producao_pedido' && COLUNAS_DO_VISTO.includes(c))
+    return sql`case when producao_pedido.visto_em is not null and (excluded.visto_em is null or producao_pedido.visto_em >= excluded.visto_em)
+                    then producao_pedido.${col} else excluded.${col} end`;
+  return null;
+}
+/** Grava só as marcas do KDS que vencem, nas linhas que o upsert não regravou (a cópia mais velha). Sem o que fazer, nada. */
+export async function mesclarMarcasDoKds(tx: any, tabela: string, tenantId: string, linhas: any[]): Promise<void> {
+  const cols = tabela === 'alerta_kds' ? COLUNAS_DO_CIENTE : tabela === 'producao_pedido' ? COLUNAS_DO_VISTO : null;
+  if (!cols) return;
+  const marca = cols[0];
+  const com = linhas.filter((l) => l?.id && l[marca] != null && cols.every((c) => Object.prototype.hasOwnProperty.call(l, c)));
+  if (!com.length) return;
+  const tipo: Record<string, string> = { ciente_em: 'timestamptz', ciente_por_id: 'uuid', ciente_kds_id: 'uuid', visto_em: 'timestamptz' };
+  const tuplas = com.map(
+    (l) => sql`(${sql.join([sql`${String(l.id)}::uuid`, ...cols.map((c) => sql`${l[c] ?? null}::${sql.raw(tipo[c] ?? 'text')}`)], sql`, `)})`,
+  );
+  const t = sql.identifier(tabela);
+  const vence =
+    tabela === 'alerta_kds' ? sql`(x.ciente_em is null or v.ciente_em < x.ciente_em)` : sql`(x.visto_em is null or v.visto_em > x.visto_em)`;
+  await tx.execute(sql`
+    update ${t} as x set ${sql.join(cols.map((c) => sql`${sql.identifier(c)} = v.${sql.identifier(c)}`), sql`, `)}
+      from (values ${sql.join(tuplas, sql`, `)}) as v(id, ${sql.join(cols.map((c) => sql.identifier(c)), sql`, `)})
+     where x.id = v.id and x.tenant_id = ${tenantId} and ${vence}`);
+}
 // As entradas que ponderam o custo onde nascem (compra, nota avulsa, produção — `ponderarCustoDaEntrada`). A devolução, o estorno
 // e o ajuste não ponderam lá; aqui também não.
 const ENTRADAS_QUE_PONDERAM = new Set(['compra_item', 'recebimento_item', 'producao']);
@@ -829,6 +871,28 @@ export class SyncService {
           ? sql` and not (producao_pedido.status in ('entregue', 'cancelado') and excluded.status not in ('entregue', 'cancelado'))
                  and not (producao_pedido.status = 'cancelado' and excluded.status <> 'cancelado')`
           : sql``;
+        // O CARTÃO NÃO VOLTA DE ESTAÇÃO PELO SYNC (auditoria do KDS, rodada 2, KDS-R2-04): sem internet a Chapa terminou a parte
+        // dela e o cartão passou à Montagem (uma PASSAGEM a mais em `estacoes`); a cópia da nuvem, ainda na Chapa e com o relógio
+        // um minuto à frente, voltava pela data e apagava a passagem nos dois lados. As passagens só crescem (o avanço só anda
+        // para a frente — decisão do dono): a cópia com MAIS passagens vence, mesmo mais velha; a com menos não desfaz a daqui
+        // (a não ser que traga o estado final, que tem regra própria acima). Com o mesmo número de passagens, a data.
+        // Mesma regra no pull do servidor da loja (sync-daemon, `condicaoSobrescrever`).
+        const nPassagens = (t: SQL) => sql`jsonb_array_length(case when jsonb_typeof(${t}) = 'array' then ${t} else '[]'::jsonb end)`;
+        const comPassagens = ehCartao && colunas.has('estacoes') && cols.includes('estacoes');
+        const naoVoltaEstacao = comPassagens
+          ? sql` and not (${nPassagens(sql`producao_pedido.estacoes`)} > ${nPassagens(sql`excluded.estacoes`)}
+                          and excluded.status not in ('entregue', 'cancelado'))`
+          : sql``;
+        const estacaoAdianteVence = comPassagens
+          ? sql` or (${nPassagens(sql`excluded.estacoes`)} > ${nPassagens(sql`producao_pedido.estacoes`)}
+                     and producao_pedido.status not in ('entregue', 'cancelado'))`
+          : sql``;
+        // O ITEM TIRADO DO PEDIDO NÃO VOLTA À PRODUÇÃO (KDS-R1-03): a loja marcou "removido" às 10h01 e a cópia da nuvem, "ok"
+        // às 10h02, voltava pela data — o item reaparecia no cartão e na seleção da cozinha. Nenhum caminho tira um item de
+        // "removido": a cópia removida vence mesmo mais velha, e a não removida não desfaz a daqui. Mesma regra no pull.
+        const ehItemDoCartao = lote.tabela === 'producao_pedido_item' && colunas.has('status');
+        const removidoVence = ehItemDoCartao ? sql` or (excluded.status = 'removido' and producao_pedido_item.status <> 'removido')` : sql``;
+        const naoVoltaItem = ehItemDoCartao ? sql` and not (producao_pedido_item.status = 'removido' and excluded.status <> 'removido')` : sql``;
         // E o CANCELADO da loja vence mesmo MAIS VELHO (auditoria do KDS, 11/11/2026, O14): a loja cancelou o cartão (o
         // pedido foi cancelado lá) enquanto aqui ele andava ou era fechado com a data mais nova — só pelo LWW o
         // cancelamento não subia, e a nuvem ficava "entregue"/na fila para sempre. Mesma regra no pull (sync-daemon).
@@ -875,6 +939,9 @@ export class SyncService {
           // da loja não sobrescreve o custo daqui; a nuvem pondera cada entrada que sobe (`ponderarEntradasQueSubiram`) e a
           // loja recebe o custo da nuvem no pull (`edge/custo-da-nuvem.mjs`).
           if (COLUNA_CUSTO_DA_NUVEM.has(lote.tabela) && c === 'custo_medio') return sql`${sql.identifier(lote.tabela)}.custo_medio`;
+          // O "Visto" e o "Ciente" do KDS se MESCLAM, coluna a coluna (KDS-R1-18, KDS-R1-28): ver `valorMescladoDoKds`.
+          const mesclado = valorMescladoDoKds(lote.tabela, c);
+          if (mesclado) return mesclado;
           if (!aceiteDaLoja) return daLoja;
           const daqui = sql`pedido_externo.${sql.identifier(c)}`;
           const maisVelho = sql`${aceiteDaLoja} and pedido_externo.${sql.identifier(lwwCol)} >= excluded.${sql.identifier(lwwCol)}`;
@@ -951,7 +1018,7 @@ export class SyncService {
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${estacaoAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo
@@ -1029,6 +1096,9 @@ export class SyncService {
           // transação marcada — então não gera outro registro de exclusão (sem eco). Só em
           // tabela sincronizada com estado e só dentro da empresa do token.
           if (lote.tabela === 'sync_exclusao') await this.aplicarExclusoes(tx, tenantId, linhas);
+          // KDS-R1-18/R1-28: o Visto e o "Ciente" da cópia mais velha (o upsert não regravou a linha) entram só nessas colunas.
+          if ((lote.tabela === 'producao_pedido' && colunas.has('visto_em')) || (lote.tabela === 'alerta_kds' && colunas.has('ciente_em')))
+            await mesclarMarcasDoKds(tx, lote.tabela, tenantId, linhas);
           // EST-R2-01: o cadastro que NASCEU aqui pelo push traz o custo da loja já com as entradas dela; as entradas do mesmo
           // envio não ponderam de novo. As outras entradas novas que subiram ponderam o custo daqui, na MESMA transação.
           if (lote.tabela === 'item_estoque') for (const x of entrou) if (x.novo) itensNovosDoEnvio.add(String(x.id));
