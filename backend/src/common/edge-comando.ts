@@ -58,7 +58,17 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // `impressorasEsperando` (IMP-R1-06, auditoria de Impressão): as impressoras que ainda não desceram para o servidor — o comando
 // "imprimir" delas espera lá sem confirmar (até 20 min) e, pendente, ocuparia a vez dos outros (são 10 por vez — V84). O servidor
 // manda a lista e o pulo fica no `where`, antes do `limit`. Só ids; no máximo 50.
-export async function comandosDoServidor(db: any, tenantId: string, equipamentoId?: string | null, impressorasEsperando?: unknown) {
+// `depois` (IMP-R2-13, rodada 2): o id do último comando de uma página que o servidor só pôde deixar esperando (as impressoras
+// além das 50 da lista) — a próxima página começa depois dele. Sem isso, 10 comandos de impressoras ausentes fora da lista
+// ocupavam a página para sempre e o comando de uma impressora disponível nunca chegava. `criadoEm` vai junto: o servidor não
+// reimprime o comando velho que volta depois de a fila dele já ter sido limpa (IMP-R1-05).
+export async function comandosDoServidor(
+  db: any,
+  tenantId: string,
+  equipamentoId?: string | null,
+  impressorasEsperando?: unknown,
+  depois?: unknown,
+) {
   const esperando = (Array.isArray(impressorasEsperando) ? impressorasEsperando : [])
     .map((x) => String(x ?? '').trim())
     .filter((x) => ID.test(x))
@@ -69,13 +79,18 @@ export async function comandosDoServidor(db: any, tenantId: string, equipamentoI
         sql`, `,
       )}))`
     : sql``;
+  const apos = typeof depois === 'string' && ID.test(depois.trim()) ? depois.trim() : null;
+  const depoisDe = apos
+    ? sql`and (criado_em, id) > (select c.criado_em, c.id from edge_comando c where c.id = ${apos}::uuid and c.tenant_id = ${tenantId})`
+    : sql``;
   try {
     const r: any = await db.execute(sql`
-      select id, comando, dados from edge_comando
+      select id, comando, dados, criado_em as "criadoEm" from edge_comando
        where tenant_id = ${tenantId} and status = 'pendente'
          and (equipamento_id is null or equipamento_id = ${equipamentoId ?? null}::uuid)
          ${semAsQueEsperam}
-       order by criado_em asc limit 10`);
+         ${depoisDe}
+       order by criado_em asc, id asc limit 10`);
     return r.rows ?? r;
   } catch (e: any) {
     if (e?.code !== '42703') throw e;

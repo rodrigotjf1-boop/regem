@@ -891,10 +891,14 @@ export default function KdsPage() {
 
   // "Visto" no cartão alterado (mig 362): o aviso grande, o som e o rodapé param; o item tirado sai do cartão.
   async function visto(id: string) {
+    // O "Visto" confirma o que ESTA tela viu (auditoria do KDS, rodada 2, KDS-R1-02): o cancelamento, ou a alteração da
+    // hora lida. Se o cartão mudou depois (cancelado, alterado de novo), o servidor recusa e a releitura mostra o novo.
+    const c = pedidos.find((x) => x.id === id);
+    const evento = c ? (c.status === 'cancelado' ? 'cancelado' : c.alteradoEm ? String(c.alteradoEm) : undefined) : undefined;
     try {
       const aparelho = getToken() ? null : tokenDoAparelho();
-      if (aparelho) await api.kdsAparelhoVisto(aparelho, id);
-      else await api.producaoVisto(id);
+      if (aparelho) await api.kdsAparelhoVisto(aparelho, id, evento);
+      else await api.producaoVisto(id, evento);
     } catch {
       /* outra tela já marcou (ou o cartão saiu): a releitura corrige */
     }

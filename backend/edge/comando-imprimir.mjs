@@ -11,8 +11,52 @@
 //    comandos dela de fora — pendentes, ocupariam a vez dos outros (a nuvem manda 10 por vez — V84).
 import { createHash, randomUUID } from 'node:crypto';
 
+//
+// Rodada 2 (29/11/2026):
+//  • IMP-R1-05 — o "mesmo comando não duplica" dependia do trabalho ainda estar na fila: a limpeza tira o impresso com 3 dias e o
+//    comando que a nuvem reentregava depois (a confirmação dele tinha se perdido) imprimia de novo. Agora o comando com mais de
+//    48 h (`comandoVelho`) é confirmado sem imprimir — a janela fica dentro da retenção da fila.
+//  • IMP-R1-06 — o início da espera de cada impressora ficava só na memória: o reinício do serviço recomeçava os 20 min. Agora ele
+//    é gravado (`esperaParaTexto`/`esperaDoTexto`, no sync_state) e o prazo continua de onde estava.
+//  • IMP-R2-13 — a página de 10 comandos inteira de impressoras ausentes além das 50 da lista ocupava a vez para sempre: o servidor
+//    pede a página seguinte (`depois`) enquanto a página inteira só esperou (`pedirProximaPagina`).
+
 /** Prazo para a impressora do comando chegar a este servidor antes de os comandos dela virarem erro. */
 export const PRAZO_IMPRESSORA_DESCER_MS = 20 * 60 * 1000;
+/** O comando "imprimir" mais velho que isto não imprime (a fila limpa o impresso com 3 dias — a repetição não teria com o que conferir). */
+export const PRAZO_COMANDO_IMPRIMIR_MS = 48 * 60 * 60 * 1000;
+/** Quantas páginas seguidas o servidor pede quando a anterior inteira ficou esperando. */
+export const MAX_PAGINAS_DE_COMANDOS = 5;
+
+/** O comando tem mais de 48 h (sem data: não é velho — vale o de sempre). */
+export function comandoVelho(criadoEm, agora, prazoMs = PRAZO_COMANDO_IMPRIMIR_MS) {
+  const t = criadoEm ? new Date(criadoEm).getTime() : NaN;
+  return Number.isFinite(t) && agora - t > prazoMs;
+}
+
+/** A espera por impressora (Map id → desde, ms) em texto, para gravar. */
+export function esperaParaTexto(vistoSemImpressora) {
+  return JSON.stringify(Object.fromEntries([...vistoSemImpressora].filter(([, v]) => Number.isFinite(v))));
+}
+
+/** A espera gravada de volta num Map (texto ruim ou vazio: Map vazio — recomeça a contar, como antes). */
+export function esperaDoTexto(texto) {
+  const m = new Map();
+  try {
+    const o = JSON.parse(String(texto ?? ''));
+    if (o && typeof o === 'object' && !Array.isArray(o)) {
+      for (const [k, v] of Object.entries(o)) if (typeof k === 'string' && Number.isFinite(Number(v))) m.set(k, Number(v));
+    }
+  } catch {
+    /* sem espera gravada */
+  }
+  return m;
+}
+
+/** Pedir a página seguinte? Só quando a página veio cheia e NENHUM comando dela foi tratado (todos ficaram esperando). */
+export function pedirProximaPagina(tamanhoDaPagina, esperaram, tamanhoMaximo = 10) {
+  return tamanhoDaPagina >= tamanhoMaximo && esperaram === tamanhoDaPagina;
+}
 /** No máximo tantas impressoras na lista que vai à nuvem (a nuvem também corta em 50). */
 export const MAX_IMPRESSORAS_ESPERANDO = 50;
 
