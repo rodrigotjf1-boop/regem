@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useConexaoServidor } from '@/lib/conexao-servidor';
+import { avisoDeQuedaVisivel } from '@/lib/conexao-servidor-regras';
 
 // Verificador do servidor local (só no app do EDGE). Se o servidor local cair
 // COM o app aberto (queda do edge / problema no PC), avisa e oferece abrir o
@@ -20,10 +21,12 @@ export function ServidorOfflineAviso() {
 
 function AvisoNoModoLocal() {
   const conexao = useConexaoServidor();
-  const [dispensado, setDispensado] = useState(false);
-  const offline = conexao.fase === 'caiu'; // 2 falhas seguidas (~10 s) = offline de verdade
+  // A queda dispensada (pelo instante em que ela começou): "Continuar tentando o local" vale SÓ para ela — voltou e caiu
+  // de novo, avisa de novo (antes a dispensa valia até sair da tela — EDGE-R2-17).
+  const [dispensadaDe, setDispensadaDe] = useState<number | null>(null);
 
-  if (!offline || dispensado) return null;
+  // 2 falhas seguidas (~10 s) = offline de verdade
+  if (!avisoDeQuedaVisivel(conexao, dispensadaDe)) return null;
 
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-amber-500/40 bg-amber-500/10 px-5 py-3">
@@ -38,7 +41,7 @@ function AvisoNoModoLocal() {
       </a>
       <button
         type="button"
-        onClick={() => setDispensado(true)}
+        onClick={() => setDispensadaDe(conexao.semRespostaDesde)}
         className="text-sm font-medium text-muted-foreground hover:text-foreground"
       >
         Continuar tentando o local
