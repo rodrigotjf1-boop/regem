@@ -17,6 +17,18 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# O estado do servico depois da partida: 'Running' assim que rodar; senao o ultimo estado visto (ou 'nao registrado').
+function Estado-DoServico($nome, [int]$tentativas, [int]$esperaS) {
+  $estado = 'nao registrado'
+  for ($i = 0; $i -lt $tentativas; $i++) {
+    $svc = Get-Service -Name $nome -ErrorAction SilentlyContinue
+    $estado = if ($svc) { [string]$svc.Status } else { 'nao registrado' }
+    if ($estado -eq 'Running') { return 'Running' }
+    if ($i -lt $tentativas - 1) { Start-Sleep -Seconds $esperaS }
+  }
+  return $estado
+}
+
 # Resolve node e nssm (usa os embutidos do edge se existirem ao lado).
 $edgeBase = Split-Path $Pasta -Parent
 if (-not $NodeExe) {
@@ -52,6 +64,14 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 & $Nssm set RegemImpressoraAgente AppStdout (Join-Path $logDir "agente-impressao.log") | Out-Null
 & $Nssm set RegemImpressoraAgente AppStderr (Join-Path $logDir "agente-impressao.err.log") | Out-Null
 & $Nssm start RegemImpressoraAgente | Out-Null
+$rcPartida = $LASTEXITCODE
+
+# IMP-R1-19 (auditoria de Impressao, 28/11/2026): o NSSM recusava a partida e o script dizia "iniciado" e saia com 0.
+$estado = Estado-DoServico 'RegemImpressoraAgente' 10 2
+if ($estado -ne 'Running') {
+  Write-Warning "O servico RegemImpressoraAgente foi instalado, mas NAO esta rodando ($estado, partida rc=$rcPartida). Veja $logDir\agente-impressao.err.log."
+  exit 1
+}
 
 Write-Host "OK! Servico RegemImpressoraAgente instalado e iniciado."
 Write-Host "Ele imprime os jobs da loja na termica local (USB/rede). Logs em $logDir."
