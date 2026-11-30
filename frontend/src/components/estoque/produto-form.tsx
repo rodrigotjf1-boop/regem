@@ -5,6 +5,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { uuid } from '@/lib/uuid';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
+import { textoOpcionalDaEdicao, valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { toast } from '@/lib/toast';
 import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
 import { Button } from '@/components/ui/button';
@@ -164,16 +165,26 @@ export function ProdutoForm({
   const alternar = (set: React.Dispatch<React.SetStateAction<string[]>>) => (id: string) =>
     set((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
 
+  // EST-R3-12 (auditoria do Estoque, rodada 3): dois cliques em "Criar categoria" criavam duas categorias iguais. O padrão do
+  // fornecedor (EST-R2-21): a criação em andamento trava na hora (ref) e o rascunho leva a chave da intenção, presa ao nome.
+  const criandoCat = useRef(false);
+  const intencaoCat = useRef<{ nome: string; chave: string } | null>(null);
   async function criarCategoria() {
-    if (!novaCat.trim()) return;
+    const nomeCat = novaCat.trim();
+    if (!nomeCat || criandoCat.current) return;
+    criandoCat.current = true;
+    if (intencaoCat.current?.nome !== nomeCat) intencaoCat.current = { nome: nomeCat, chave: uuid() };
     try {
-      const c: any = await api.criarEstoqueCategoria({ nome: novaCat.trim() });
-      setCats((l) => [...l, { id: c.id, nome: c.nome }]);
+      const c: any = await api.criarEstoqueCategoria({ nome: nomeCat, chave: intencaoCat.current.chave });
+      setCats((l) => (l.some((x: any) => x.id === c.id) ? l : [...l, { id: c.id, nome: c.nome }]));
       setCategoriaItemId(c.id);
       setNovaCat('');
+      intencaoCat.current = null;
       onReload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao criar categoria');
+    } finally {
+      criandoCat.current = false;
     }
   }
   // EST-R2-21 (auditoria do Estoque, 29/11/2026): o duplo clique em "Criar" (ou o Enter repetido) mandava dois POST com o
@@ -221,10 +232,12 @@ export function ProdutoForm({
       fichaId: fichaId || null, // null desfaz a ligação
       unidadeMedida: unidade || undefined,
       estoqueMinimo: estoqueMinimo ? Number(estoqueMinimo) : undefined,
-      validade: validade || undefined,
-      validadeAbertoDias: validadeAbertoDias ? Number(validadeAbertoDias) : undefined,
+      // Apagar o valor na edição LIMPA o campo (EST-R3-09, V122): vazio que antes tinha valor vai `null`; vazio que já era vazio,
+      // ausente (`lib/campo-opcional.ts`). Antes a tela omitia todo vazio e a validade, o prazo após aberto e a categoria ficavam.
+      validade: textoOpcionalDaEdicao(validade, item?.validade ? String(item.validade).slice(0, 10) : null),
+      validadeAbertoDias: valorOpcionalDaEdicao(validadeAbertoDias, item?.validadeAbertoDias ?? null),
       validadeObrigatoria,
-      categoriaItemId: categoriaItemId || undefined,
+      categoriaItemId: textoOpcionalDaEdicao(categoriaItemId, item?.categoriaItemId ?? null),
       setorIds, // o 1º é o principal; lista vazia tira o produto de todos os setores
       fornecedorIds, // lista N:N (o backend deriva o principal do 1º)
       conversoes: conversoes

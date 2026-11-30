@@ -27,3 +27,14 @@ export function valorOpcionalDaEdicao(
   if (v === null) return numeroDoCampo(antes) === null ? undefined : null;
   return Number.isNaN(v) ? undefined : v;
 }
+
+/**
+ * O mesmo para um campo de TEXTO (a data de validade, a categoria escolhida — EST-R3-09 da auditoria do Estoque, rodada 3):
+ * preenchido → o texto; esvaziado AGORA (antes tinha valor) → `null` (limpa); vazio que já era vazio → ausente. Antes a ficha do
+ * produto omitia todo vazio e a validade, o prazo após aberto e a categoria removidos voltavam ao salvar.
+ */
+export function textoOpcionalDaEdicao(agora: string | null | undefined, antes: string | null | undefined): string | null | undefined {
+  const v = String(agora ?? '').trim();
+  if (v) return v;
+  return String(antes ?? '').trim() ? null : undefined;
+}
