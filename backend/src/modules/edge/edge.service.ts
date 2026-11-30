@@ -24,6 +24,7 @@ import { MIN_CLIENT_VERSION, MIN_SERVER_VERSION } from './versao';
 import { TelemetriaBridge } from '../../common/telemetria-bridge';
 import { exigirBooleano } from '../../common/exigir';
 import { checarBanco } from '../../common/saude-banco';
+import { rotinasDesligadas } from '../../common/rotinas';
 import {
   ReleaseLinha,
   aceitaPacote,
@@ -542,6 +543,8 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       versao: process.env.APP_VERSION ?? '1',
       unidadeId: process.env.EDGE_UNIDADE_ID ?? null,
       banco: banco.ok,
+      // A troca da VPS (`common/rotinas.ts`): diz se ESTE processo roda as rotinas automáticas — na troca, uma VPS só.
+      rotinas: !rotinasDesligadas(),
       ts: new Date().toISOString(),
     };
   }

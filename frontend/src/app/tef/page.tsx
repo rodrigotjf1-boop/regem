@@ -56,13 +56,26 @@ export default function TefPage() {
     );
   }, [filaDaConfig]);
 
+  // As TRANSAÇÕES têm a fila delas (FIN-R4-10, auditoria do Financeiro, rodada 4): a leitura de 10 s que saiu antes e voltou
+  // depois de uma mais nova pintava de novo "pendente" por cima do "aprovado" já mostrado (a fila da configuração não cobria a
+  // lista). Agora só a resposta da leitura mais nova pinta a lista — e o erro de uma leitura velha também não.
+  const filaDasTransacoes = useRef(soAMaisNova()).current;
+  const lerTransacoes = useCallback(
+    () =>
+      filaDasTransacoes(
+        () => api.tefListar() as Promise<any[]>,
+        (ps) => {
+          setPagamentos(ps);
+          setErro('');
+        },
+        (e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar'),
+      ),
+    [filaDasTransacoes],
+  );
+
   const reload = useCallback(async () => {
-    const [ps] = await Promise.allSettled([api.tefListar(), lerConfig()]);
-    if (ps.status === 'fulfilled') {
-      setPagamentos(ps.value as any[]);
-      setErro('');
-    } else setErro(ps.reason instanceof Error ? ps.reason.message : 'Erro ao carregar');
-  }, [lerConfig]);
+    await Promise.allSettled([lerTransacoes(), lerConfig()]);
+  }, [lerConfig, lerTransacoes]);
 
   useEffect(() => {
     if (!getToken()) {
