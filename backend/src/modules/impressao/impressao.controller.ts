@@ -118,6 +118,16 @@ export class ImpressaoController {
     return this.service.marcarErro(ctx.tenantId, id, dto?.erro, dto?.definitivo === true, ctx.estacaoId, dto?.parcial === true, maquina);
   }
 
+  // A reserva ainda é deste PC? Renova antes de enviar (IMP-R2-10, conferência da rodada 2): a estação e o agente chamam antes
+  // da 1ª via e a cada 60 s. Sempre 200 { ok } — { ok: false } = não é mais deste PC (não imprime); o 404 é do servidor antigo.
+  //  corpo (agente): { maquina } — a estação é reconhecida pela credencial.
+  @Post(':id/renovar')
+  @UseGuards(FilaImpressaoGuard)
+  renovar(@FilaCtx() ctx: FilaCtxData, @Param('id') id: string, @Body() dto: any) {
+    const maquina = !ctx.estacaoId && typeof dto?.maquina === 'string' ? dto.maquina.slice(0, 120) : null;
+    return this.service.renovarReserva(ctx.tenantId, id, maquina, ctx.estacaoId);
+  }
+
   // ESTAÇÃO: o cupom parou no meio (sem papel, tampa aberta, papel preso) — volta inteiro, marcado.
   //  corpo: { motivo }
   @Post(':id/interrompido')
@@ -147,7 +157,7 @@ export class ImpressaoController {
   }
 
   // ESTAÇÃO: a fila ANTIGA (mig 326) — os cupons com mais de 10 min que esperam a decisão no painel
-  // do PC. GET lista; POST decide: { acao: 'imprimir' | 'descartar', ids?: [...] } (sem ids = todos).
+  // do PC. GET lista; POST decide: { acao: 'imprimir' | 'descartar', ids?: [...] } (sem ids = os 100 da lista — DP-1/IMP-R2-04).
   @Get('estacao/retidos')
   @UseGuards(FilaImpressaoGuard)
   retidos(@FilaCtx() ctx: FilaCtxData) {

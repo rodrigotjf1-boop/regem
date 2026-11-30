@@ -52,9 +52,10 @@ function limparVencidos() {
   for (const [k, c] of contagem) if (agora - c.inicio >= JANELA_MS) contagem.delete(k);
 }
 
-// Rotas cobertas: a fila de impressão consumida pelo agente e pela estação (não as rotas de gestão).
+// Rotas cobertas: a fila de impressão consumida pelo agente e pela estação (não as rotas de gestão). `renovar` (IMP-R2-10,
+// conferência da rodada 2): o PC renova a reserva antes de cada cupom — no balde do IP da loja, sobraria menos para o resto.
 export function rotaDaFilaDeImpressao(url: string | undefined): boolean {
-  return /\/impressao\/(pendentes|estacao\/(batida|retidos)|[0-9a-f-]{36}\/(impresso|erro|devolver|interrompido))(\?|$)/i.test(
+  return /\/impressao\/(pendentes|estacao\/(batida|retidos)|[0-9a-f-]{36}\/(impresso|erro|devolver|interrompido|renovar))(\?|$)/i.test(
     String(url ?? ''),
   );
 }

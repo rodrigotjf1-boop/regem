@@ -335,4 +335,60 @@ descrever('pedido de canal aceito pela nuvem com o servidor da loja ligado (ERR-
       prod.materializarProducaoLocal = original;
     }
   });
+
+  // IMP-R2-02 (conferência da rodada 2, 30/11/2026): com DUAS impressoras de produção, as vias entravam uma a uma — a 1ª
+  // gravada e a 2ª falhando deixava a produção pela metade, e a volta seguinte, vendo "produção já na fila", nunca mandava a
+  // 2ª. Agora as vias de produção entram juntas: a falha não deixa nenhuma, e a volta grava as duas (a do caixa não repete).
+  it('IMP-R2-02: a falha na 2ª impressora de produção não deixa a cozinha pela metade; a volta grava as duas', async () => {
+    delete process.env.EDGE_MODE;
+    const l = await loja();
+    // A via de produção COMPLETA vai à impressora do caixa; a direcionada, à Cozinha — duas vias de produção.
+    await q(`update delivery_config set cupom_perfis = $2::jsonb where tenant_id = $1`, [
+      l.t,
+      JSON.stringify({ producao_delivery: { impressoras: [l.cupom] } }),
+    ]);
+    const p = await pedidoNovo(l.t, l.u);
+    expect(await delivery.materializarSeNovoExterno(l.t, 'ifood', p.ext)).toBe('aceito');
+    const comanda = (await pedido(p.id)).comanda_id as string;
+    await q('delete from impressao_job where comanda_id = $1', [comanda]);
+    await q(`update pedido_externo set confirmado_em = now() - interval '1 minute' where id = $1`, [p.id]);
+    process.env.EDGE_MODE = 'true';
+    process.env.EDGE_UNIDADE_ID = l.u;
+    // O banco recusa a via da Cozinha uma vez (a gravação que pede a linha dela falha inteira).
+    const insertOriginal = db.insert;
+    let falhas = 1;
+    db.insert = (tabela: any) => {
+      const b = insertOriginal.call(db, tabela);
+      if (tabela !== schema.impressaoJob) return b;
+      const valuesOriginal = b.values.bind(b);
+      b.values = (v: any) => {
+        const lista = Array.isArray(v) ? v : [v];
+        if (falhas > 0 && lista.some((x: any) => x.via === 'producao' && x.equipamentoId === l.cozinha)) {
+          falhas--;
+          throw new Error('o banco caiu no meio');
+        }
+        return valuesOriginal(v);
+      };
+      return b;
+    };
+    try {
+      const proc = new EdgePedidosProcessor(db, delivery);
+      const vias = async () =>
+        (await q(`select via, equipamento_id from impressao_job where comanda_id = $1 order by via, equipamento_id`, [comanda])).map(
+          (x: any) => `${x.via}:${x.equipamento_id === l.cozinha ? 'cozinha' : 'caixa'}`,
+        );
+      await proc.processar();
+      // Nenhuma via de produção ficou (antes: a completa do caixa ficava e a Cozinha nunca recebia).
+      expect(await vias()).toEqual(['cliente:caixa']);
+      expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(0);
+      (proc as any).aceitoFalhouAte.clear(); // passou a espera da nova tentativa
+      await proc.processar();
+      expect((await vias()).sort()).toEqual(['cliente:caixa', 'producao:caixa', 'producao:cozinha']);
+      expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(1);
+      await proc.processar(); // de novo: nada repete
+      expect(await contar('select count(*) n from impressao_job where comanda_id = $1', [comanda])).toBe(3);
+    } finally {
+      db.insert = insertOriginal;
+    }
+  });
 });

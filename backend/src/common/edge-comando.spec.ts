@@ -85,6 +85,42 @@ descrever('edge_comando com destino (Postgres real)', () => {
     expect(pagina2.map((c: any) => c.dados.equipamentoId)).toEqual([disponivel]);
   });
 
+  // IMP-R2-13 (conferência da rodada 2, 30/11/2026): os casos de borda pedidos — 59, 60 e 61 impressoras ausentes (a lista leva
+  // 50; o resto chega e espera no servidor) e o comando da impressora disponível no FIM.
+  it.each([
+    [59, [9 + 1], 'na 1ª página'],
+    [60, [10, 1], 'na 2ª página'],
+    [61, [10, 2], 'na 2ª página, depois do 61º'],
+  ])('IMP-R2-13: %i ausentes — páginas de %j, o disponível chega %s', async (n, tamanhos) => {
+    const ausentes = Array.from({ length: n }, () => randomUUID());
+    for (const [i, imp] of ausentes.entries()) {
+      await q(
+        `insert into edge_comando (tenant_id, comando, equipamento_id, unidade_id, dados, criado_em)
+         values ($1, 'imprimir', $2, $3, $4::jsonb, now() - make_interval(secs => $5))`,
+        [T, SRV_A, A, JSON.stringify({ equipamentoId: imp, conteudo: 'x' }), 600 - i],
+      );
+    }
+    const disponivel = randomUUID();
+    await q(
+      `insert into edge_comando (tenant_id, comando, equipamento_id, unidade_id, dados) values ($1, 'imprimir', $2, $3, $4::jsonb)`,
+      [T, SRV_A, A, JSON.stringify({ equipamentoId: disponivel, conteudo: 'y' })],
+    );
+    const lista = ausentes.slice(0, 50);
+    const paginas: any[][] = [];
+    let depois: string | undefined;
+    for (let i = 0; i < 5; i++) {
+      const p = await (comandosDoServidor as any)(db, T, SRV_A, lista, depois);
+      if (!p.length) break;
+      paginas.push(p);
+      // O servidor só pede a seguinte quando a página veio cheia e inteira esperando (`pedirProximaPagina`).
+      if (p.length < 10 || p.some((c: any) => c.dados.equipamentoId === disponivel)) break;
+      depois = p[p.length - 1].id;
+    }
+    expect(paginas.map((p) => p.length)).toEqual(tamanhos);
+    expect(paginas.flat().map((c: any) => c.dados.equipamentoId).pop()).toBe(disponivel);
+    expect(paginas.flat().some((c: any) => lista.includes(c.dados.equipamentoId))).toBe(false); // os 50 da lista não vêm
+  });
+
   it('comando da loja A só chega ao servidor da loja A', async () => {
     await enfileirarComandoEdge(db, T, 'testar_impressora', { unidadeId: A });
     expect((await comandosDoServidor(db, T, SRV_A)).map((c: any) => c.comando)).toEqual(['testar_impressora']);

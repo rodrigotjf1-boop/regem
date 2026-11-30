@@ -1029,6 +1029,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/impressao/{id}/impresso', marca: 'tela', frase: 'impressao: impresso' },
   { rota: 'POST /api/v1/impressao/{id}/interrompido', marca: 'tela', frase: 'impressao: interrompido' },
   { rota: 'POST /api/v1/impressao/{id}/reimprimir', marca: 'tela', frase: 'impressao: reimprimir' },
+  { rota: 'POST /api/v1/impressao/{id}/renovar', marca: 'tela', frase: 'impressao: renovar a reserva' },
   { rota: 'POST /api/v1/impressao/estacao/batida', marca: 'tela', frase: 'impressao: batida' },
   { rota: 'POST /api/v1/impressao/estacao/retidos', marca: 'tela', frase: 'impressao: decidir retidos' },
   { rota: 'POST /api/v1/impressao/impressoras/{id}/teste', marca: 'tela', frase: 'impressao: teste' },

@@ -1082,35 +1082,26 @@ export class ProducaoPedidoService {
     // Adiar até o KDS? Só se houver KDS armado (imprime_ao_avancar) — igual a criarPedidos (em estações, não se adia).
     const emitirProducaoAgora = !(await this.producaoAdiadaAteOKds(db, tenantId, ctx.unidadeId ?? null, estacoes, cfgCupom.adiarProducao));
 
-    let enfileirados = 0;
+    // IMP-R2-02 (auditoria da Impressão, rodada 2, conferência de 30/11/2026): as vias entravam uma a uma — a 1ª (Chapa)
+    // gravada e a 2ª (Bar) falhando deixava a produção pela METADE; a volta seguinte via "produção já na fila" e o Bar nunca
+    // recebia. Agora todas as vias (completas, direcionadas e etiquetas) entram JUNTAS, numa gravação só, como a alteração do
+    // pedido (IMP-R1-31): o documento "produção" é todos os destinos ou nenhum, e a volta refaz todos.
+    const linhas: (typeof impressaoJob.$inferInsert)[] = [];
+    // `clock_timestamp()` por linha: numa gravação só, o `now()` empataria todas — e na mesma impressora a etiqueta podia sair
+    // antes da via de produção (a fila pega por `criado_em`). Assim a ordem é a de sempre (V9/ERR-379).
+    const linha = (equipamentoId: string, via: 'producao' | 'etiqueta', conteudo: string) =>
+      linhas.push({
+        tenantId, unidadeId: ctx.unidadeId ?? null, equipamentoId, pedidoId: ped.id, comandaId, via, conteudo,
+        criadoEm: sql`clock_timestamp()` as any,
+      });
     // A via completa (na hora) e as direcionadas — a impressora da completa não recebe a direcionada (igual a criarPedidos).
     await this.marcarCombos(db, tenantId, daProducao);
     const completas = await this.viasCompletas(db, tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd);
-    for (const via of completas) {
-      await db.insert(impressaoJob).values({
-        tenantId,
-        unidadeId: ctx.unidadeId ?? null,
-        equipamentoId: via.equipamentoId,
-        pedidoId: ped.id,
-        comandaId,
-        via: 'producao',
-        conteudo: via.conteudo,
-      });
-      enfileirados++;
-    }
+    for (const via of completas) linha(via.equipamentoId, 'producao', via.conteudo);
     if (emitirProducaoAgora) {
       for (const via of await this.viasDeProducao(db, tenantId, daProducao, { impressoras, kds }, ctx, numero, ppProd)) {
         if (completas.some((c) => c.equipamentoId === via.equipamentoId)) continue;
-        await db.insert(impressaoJob).values({
-          tenantId,
-          unidadeId: ctx.unidadeId ?? null,
-          equipamentoId: via.equipamentoId,
-          pedidoId: ped.id,
-          comandaId,
-          via: 'producao',
-          conteudo: via.conteudo,
-        });
-        enfileirados++;
+        linha(via.equipamentoId, 'producao', via.conteudo);
       }
     }
 
@@ -1138,20 +1129,11 @@ export class ProducaoPedidoService {
       if (!alvos.length && padraoId) alvos = [padraoId];
       if (!alvos.length) continue;
       const conteudo = this.renderEtiquetaItem(ctx, it, numero);
-      for (const eqId of [...new Set(alvos)]) {
-        await db.insert(impressaoJob).values({
-          tenantId,
-          unidadeId: ctx.unidadeId ?? null,
-          equipamentoId: eqId,
-          pedidoId: ped.id,
-          comandaId,
-          via: 'etiqueta',
-          conteudo,
-        });
-        enfileirados++;
-      }
+      for (const eqId of [...new Set(alvos)]) linha(eqId, 'etiqueta', conteudo);
     }
-    return enfileirados;
+    // Uma instrução só: o Postgres grava todas as linhas ou nenhuma (IMP-R2-02).
+    if (linhas.length) await db.insert(impressaoJob).values(linhas);
+    return linhas.length;
   }
 
   // VIA DE PRODUÇÃO (cozinha) — sem valores; senha e observações/adicionais em
@@ -1924,7 +1906,14 @@ export class ProducaoPedidoService {
       ),
       claimed as (
         update impressao_job
-        set status = 'enviando', claim_por = ${maquina ?? 'cloud'}, claim_ate = now() + interval '120 seconds'
+        set status = 'enviando', claim_por = ${maquina ?? 'cloud'}, claim_ate = now() + interval '120 seconds',
+            -- IMP-R1-03 (conferência da rodada 2): o enviando com a reserva VENCIDA tem o resultado desconhecido (o papel
+            -- pode ter saído e a confirmação se perdido) — volta com a marca de reimpressão, como no servidor da loja
+            -- (edge/impressao-fila.mjs › SQL_RESERVAR). No SET, "status" é o valor de antes. Etiqueta sem marca; uma vez só.
+            conteudo = case
+              when status <> 'enviando' or conteudo like '@ETIQUETA%' or conteudo like '@CB *** REIMPRESS%' then conteudo
+              else ${MARCA_REIMPRESSAO}::text || E'\\n' || '@C entrega anterior sem confirmação' || E'\\n' || conteudo
+            end
         where id in (select id from alvo)
         returning id, equipamento_id, pedido_id, via, conteudo, tentativas, criado_em, vias
       )
@@ -2081,6 +2070,24 @@ export class ProducaoPedidoService {
     return { ok: true };
   }
 
+  /**
+   * RENOVA A RESERVA antes de enviar (IMP-R2-10, conferência da rodada 2, 30/11/2026): a estação e o agente pedem isto antes da
+   * 1ª via e a cada 60 s. Só renova o trabalho ainda `enviando`, com a reserva DESTE PC (`estacao:<id>` ou a máquina do agente)
+   * e ainda VÁLIDA — a mesma regra do `SQL_RENOVAR` do servidor da loja. `{ ok: false }` = não é mais deste PC (venceu, outro
+   * pegou, já terminou): ele não imprime. Responde sempre 200 — o 404 fica para o servidor antigo sem a rota.
+   */
+  async renovarReserva(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null) {
+    if (!UUID_RE.test(String(jobId ?? ''))) return { ok: false };
+    const quem = estacaoId ? `estacao:${estacaoId}` : maquina?.trim() || 'cloud';
+    const dono = estacaoId ? sql` and ${daEstacao(estacaoId, tenantId)}` : sql``;
+    const r: any = await this.db.execute(sql`
+      update impressao_job set claim_ate = now() + interval '120 seconds'
+       where id = ${jobId} and tenant_id = ${tenantId} and status = 'enviando'
+         and claim_por = ${quem} and claim_ate > now()${dono}
+      returning id`);
+    return { ok: (r.rows ?? r).length > 0 };
+  }
+
   // Devolve o job à fila SEM gastar tentativa — o agente abriu o disjuntor da impressora e
   // estes esperavam a vez dela. Só um job que está reservado ('enviando').
   // Só quem RESERVOU devolve (claim_por = máquina do agente): um agente com defeito não pode
@@ -2189,7 +2196,7 @@ export class ProducaoPedidoService {
     }));
   }
 
-  /** `imprimir` libera (sai na hora); `descartar` tira da fila (situação `descartado`). Sem `ids`: todos. */
+  /** `imprimir` libera (sai na hora); `descartar` tira da fila (situação `descartado`). Sem `ids`: os 100 da lista da estação. */
   async decidirRetidos(tenantId: string, estacaoId: string, dto: any) {
     const acao = dto?.acao;
     if (acao !== 'imprimir' && acao !== 'descartar') throw new BadRequestException('Ação inválida: imprimir ou descartar.');
@@ -2199,12 +2206,20 @@ export class ProducaoPedidoService {
     // DESCARTAR sem ids = os cupons que a lista da estação mostra (os 100 mais antigos — `retidosDaEstacao`), nunca a fila
     // inteira: a pergunta dizia "descartar 100" e o servidor descartava 101 (IMP-R2-04 da auditoria da Impressão, rodada 2).
     // A estação nova manda os ids da lista; esta regra vale para a que ainda não foi atualizada.
-    if (!ids && acao === 'descartar') ids = (await this.retidosDaEstacao(tenantId, estacaoId)).map((x: any) => String(x.id));
-    if (ids && !ids.length) return { feitos: 0 };
-    const soEstes = ids ? sql`and j.id in (${sql.join(ids.map((x: string) => sql`${x}::uuid`), sql`, `)})` : sql``;
+    // IMPRIMIR sem ids também (DP-1 da conferência da rodada 2, 30/11/2026): o "Imprimir todos" liberava a fila antiga INTEIRA —
+    // o 101º, o 300º e os que entraram depois da leitura —, o risco que a fila antiga existe para evitar.
+    if (!ids) ids = (await this.retidosDaEstacao(tenantId, estacaoId)).map((x: any) => String(x.id));
+    if (!ids.length) return { feitos: 0 };
+    const soEstes = sql`and j.id in (${sql.join(ids.map((x: string) => sql`${x}::uuid`), sql`, `)})`;
+    // O liberado que estava `enviando` com a reserva vencida (o papel pode ter saído e a confirmação se perdido) sai com a marca
+    // de reimpressão — como na reserva (IMP-R1-03). Etiqueta sem marca; uma vez só. No SET, "status" é o valor de antes.
     const efeito =
       acao === 'imprimir'
-        ? sql`liberado_em = now(), status = 'pendente', claim_ate = null, claim_por = null`
+        ? sql`liberado_em = now(), status = 'pendente', claim_ate = null, claim_por = null,
+              conteudo = case
+                when j.status <> 'enviando' or j.conteudo like '@ETIQUETA%' or j.conteudo like '@CB *** REIMPRESS%' then j.conteudo
+                else ${MARCA_REIMPRESSAO}::text || E'\\n' || '@C entrega anterior sem confirmação' || E'\\n' || j.conteudo
+              end`
         : sql`status = 'descartado', erro = 'descartado na estação (fila antiga)', claim_ate = null, claim_por = null`;
     const r: any = await this.db.execute(sql`
       update impressao_job j set ${efeito}

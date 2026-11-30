@@ -50,13 +50,14 @@ import {
   SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE,
 } from './impressao-fila.mjs';
 import {
-  comandoVelho,
+  antesDeGravarOComando,
   esperaDoTexto,
   esperaParaTexto,
   idDoJobDoComando,
   impressorasQueEsperam,
-  MAX_PAGINAS_DE_COMANDOS,
-  pedirProximaPagina,
+  percorrerPaginasDeComandos,
+  recibosDoTexto,
+  recibosParaTexto,
   respostaDoComandoImprimir,
 } from './comando-imprimir.mjs';
 import { SQL_ALTERACAO_PEDIDA, paramsDaAlteracaoPedida } from './alteracao-pedida.mjs';
@@ -2447,20 +2448,49 @@ async function impressorasEsperandoAgora() {
     existe: async (id) => (await pool.query(SQL_IMPRESSORA_EXISTE, [id])).rowCount > 0,
   });
 }
+// O RECIBO de cada comando "imprimir" tratado aqui (IMP-R1-05, conferência da rodada 2): gravado antes da confirmação à nuvem e
+// tirado quando ela a aceita. O comando que volta (a confirmação se perdeu) é reconhecido pelo recibo, com qualquer idade.
+const CHAVE_RECIBOS_IMPRIMIR = 'impressao_comandos_tratados';
+const recibosDeComandos = new Map();
+let recibosCarregados = false;
+let recibosGravados = '{}';
+async function carregarRecibos() {
+  if (recibosCarregados) return;
+  for (const [id, em] of recibosDoTexto(await getState(CHAVE_RECIBOS_IMPRIMIR, '{}'))) if (!recibosDeComandos.has(id)) recibosDeComandos.set(id, em);
+  recibosGravados = recibosParaTexto(recibosDeComandos, Date.now());
+  recibosCarregados = true;
+}
+async function gravarRecibos() {
+  const texto = recibosParaTexto(recibosDeComandos, Date.now());
+  if (texto === recibosGravados) return;
+  try {
+    await setState(CHAVE_RECIBOS_IMPRIMIR, texto);
+    recibosGravados = texto;
+  } catch (e) {
+    console.error(`  ! não gravei o recibo dos comandos de impressão (${e?.message ?? e}) — vale na memória até gravar`);
+  }
+}
 async function imprimirDaNuvem(d, comandoId, criadoEm) {
   if (!d?.equipamentoId || !d?.conteudo) return { ok: true, resultado: 'sem impressora ou sem conteúdo' };
-  // O comando velho que volta (a confirmação dele se perdeu) não imprime de novo: a fila já limpou o trabalho dele e não haveria
-  // com o que conferir a repetição (IMP-R1-05, rodada 2).
-  if (comandoVelho(criadoEm, Date.now())) return { ok: true, resultado: 'comando com mais de 48 h: não imprime de novo' };
+  // O comando repetido (com recibo) não imprime de novo; o de mais de 48 h SEM recibo volta como ERRO, com o motivo — nunca
+  // "executado" sem imprimir (IMP-R1-05, conferência da rodada 2).
+  await carregarRecibos();
+  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora: Date.now(), recibos: recibosDeComandos });
+  if (antes) return antes;
   const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
   const r = await pool.query(SQL_JOB_DO_COMANDO, [
     d.equipamentoId, minha, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo),
     idDoJobDoComando(comandoId, d.equipamentoId),
   ]);
   const impressoraExiste = r.rowCount ? true : (await pool.query(SQL_IMPRESSORA_EXISTE, [d.equipamentoId])).rowCount > 0;
-  return respostaDoComandoImprimir({
+  const resposta = respostaDoComandoImprimir({
     gravou: r.rowCount > 0, impressoraExiste, equipamentoId: d.equipamentoId, agora: Date.now(), vistoSemImpressora: impressoraFaltandoDesde,
   });
+  if (resposta.ok && comandoId) {
+    recibosDeComandos.set(String(comandoId), Date.now());
+    await gravarRecibos();
+  }
+  return resposta;
 }
 
 // Comando 'alterar_pedido' (nuvem→loja, mig 362): a alteração do pedido pedida na tela da nuvem ou pelo robô. Grava a
@@ -2521,14 +2551,17 @@ async function buscarComandos(depois) {
 async function verificarComandos(jaRecebidos) {
   try {
     await carregarEsperaGravada();
-    let cmds = jaRecebidos ?? (await buscarComandos(null));
-    for (let pagina = 0; Array.isArray(cmds) && cmds.length && pagina < MAX_PAGINAS_DE_COMANDOS; pagina++) {
-      const esperaram = await tratarPaginaDeComandos(cmds);
-      await gravarEspera();
-      // A página inteira ficou esperando (impressoras ausentes além das 50 da lista): a próxima, depois do último (IMP-R2-13).
-      if (!pedirProximaPagina(cmds.length, esperaram)) break;
-      cmds = await buscarComandos(cmds[cmds.length - 1].id);
-    }
+    // A página inteira ficou esperando (impressoras ausentes além das 50 da lista): a próxima, depois do último (IMP-R2-13) —
+    // o laço em `percorrerPaginasDeComandos` (comando-imprimir.mjs, com teste).
+    await percorrerPaginasDeComandos({
+      primeira: jaRecebidos,
+      buscar: buscarComandos,
+      tratar: async (cmds) => {
+        const esperaram = await tratarPaginaDeComandos(cmds);
+        await gravarEspera();
+        return esperaram;
+      },
+    });
   } catch { /* sem rede — tenta no próximo ciclo */ }
 }
 
@@ -2566,10 +2599,12 @@ async function tratarPaginaDeComandos(cmds) {
           resultado = 'ignorado';
         }
       } catch (e) { ok = false; resultado = String(e.message).slice(0, 200); }
-      await fetchT(`${CLOUD}/edge/comandos/${c.id}/ack`, {
+      const ack = await fetchT(`${CLOUD}/edge/comandos/${c.id}/ack`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
         body: JSON.stringify({ ok, resultado }),
-      }).catch(() => {});
+      }).catch(() => null);
+      // A nuvem aceitou a confirmação: o comando não volta mais — o recibo dele sai (IMP-R1-05).
+      if (c.comando === 'imprimir' && ack?.ok && recibosDeComandos.delete(String(c.id))) await gravarRecibos();
       console.log(`comando ${c.comando} -> ${ok ? 'ok' : 'erro'}: ${resultado}`);
     }
   }

@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { DeliveryService } from '../delivery/delivery.service';
+import { ImpressaoController } from './impressao.controller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -195,6 +197,26 @@ descrever('fila de impressão (Postgres real)', () => {
       expect((await q(edge.SQL_IMPRESSO, [id, 'wA'])).rowCount).toBe(0);
       expect((await status(id)).status).toBe('impresso');
       expect((await q(edge.SQL_RESERVAR, ['wC', LOJA_A, []])).rows.map((r) => r.id)).not.toContain(id);
+    });
+
+    // IMP-R1-03 e DP-3 (conferência da rodada 2, 30/11/2026): o banco fora E os dois arquivos do recibo no mesmo disco cheio —
+    // depois do reinício o id sumia e o cupom que JÁ tinha saído voltava como ORIGINAL. Agora o enviando com a reserva vencida
+    // (resultado desconhecido) volta com a marca de reimpressão; o pendente nunca reservado e a etiqueta, não; a marca, uma vez.
+    it('IMP-R1-03: o trabalho retomado de "enviando" com a reserva vencida volta marcado como reimpressão (uma vez)', async () => {
+      const cupom = await job(LOJA_A, IMP_A, '@CB PEDIDO 7\nX-Burger', 30);
+      const etiqueta = await job(LOJA_A, IMP_A, '@ETIQUETA:60x40\nFRANGO', 29);
+      await q(edge.SQL_RESERVAR, ['wA', LOJA_A, []]);
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = any($1::uuid[])`, [[cupom, etiqueta]]);
+      const novo = await job(LOJA_A, IMP_A, '@CB PEDIDO 8\nX-Salada');
+      const r = (await q(edge.SQL_RESERVAR, ['wB', LOJA_A, []])).rows;
+      const conteudo = (id: string) => r.find((x) => x.id === id)?.conteudo as string;
+      expect(conteudo(cupom)).toBe(`${edge.MARCA_REIMPRESSAO}\n@C entrega anterior sem confirmação\n@CB PEDIDO 7\nX-Burger`);
+      expect(conteudo(etiqueta)).toBe('@ETIQUETA:60x40\nFRANGO');
+      expect(conteudo(novo)).toBe('@CB PEDIDO 8\nX-Salada');
+      // Vence de novo e outro retoma: a marca não se repete.
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [cupom]);
+      const [de3] = (await q(edge.SQL_RESERVAR, ['wC', LOJA_A, []])).rows.filter((x) => x.id === cupom);
+      expect(de3.conteudo.split(edge.MARCA_REIMPRESSAO).length - 1).toBe(1);
     });
 
     // IMP-R1-03: o papel saiu e a confirmação não gravou — o worker guarda o id e grava depois, mesmo com a reserva vencida.
@@ -472,6 +494,81 @@ descrever('fila de impressão (Postgres real)', () => {
       await (servico as any).marcarErro(T, id, 'a conexão caiu');
       expect(await status(id)).toMatchObject({ status: 'impresso' });
       expect(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-C' })).toHaveLength(0);
+    });
+
+    // IMP-R1-04 (conferência da rodada 2, 30/11/2026): o teste acima passava a máquina direto ao serviço — o AGENTE de verdade
+    // mandava o erro SEM ela, e o servidor não barrava o erro atrasado. Aqui o corpo é o que o agente monta
+    // (`corpoDoAvisoDoAgente`, edge/escpos.mjs) e passa pelo controller.
+    it('IMP-R1-04: o erro atrasado do AGENTE (o corpo que ele monta, pelo controller) não solta a reserva de outro agente', async () => {
+      await q(`delete from impressao_job`);
+      const id = await job(LOJA_A, IMP_A, 'R104-agente');
+      const controller = new ImpressaoController(servico, {} as any);
+      const ctx = { tenantId: T, unidadeId: LOJA_A, equipamentoId: randomUUID(), estacaoId: null };
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' });
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [id]); // a vez de A venceu
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-B' }); // B pegou e está imprimindo
+      const p = spawnSync(process.execPath, [join(__dirname, 'aviso-do-agente.cenarios.mjs'), 'CAIXA-A', 'a conexão caiu'], { encoding: 'utf8', timeout: 30_000 });
+      if (p.status !== 0) throw new Error(`cenário falhou: ${p.stderr || p.error}`);
+      const corpoDoAgente = JSON.parse(p.stdout.trim().split('\n').pop()!);
+      expect(corpoDoAgente).toMatchObject({ maquina: 'CAIXA-A' });
+      expect(await controller.erro(ctx as any, id, corpoDoAgente)).toMatchObject({ ignorado: true });
+      expect((await q(`select status, claim_por from impressao_job where id = $1`, [id])).rows[0]).toEqual({ status: 'enviando', claim_por: 'CAIXA-B' });
+      expect(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-C' })).toHaveLength(0); // ninguém imprime junto com B
+    });
+
+    // IMP-R2-10 (conferência da rodada 2, 30/11/2026): o PC conferia a reserva só pelo relógio dele — a resposta demorada e o
+    // cupom de várias vias que passa dos 120 s imprimiam o que já era de outro. A rota nova renova SÓ a reserva vigente do PC.
+    it('IMP-R2-10: renovar (pelo controller) vale só para quem tem a reserva vigente — o que perdeu, o impresso e o inválido não', async () => {
+      await q(`delete from impressao_job`);
+      const id = await job(LOJA_A, IMP_A, 'R210');
+      const controller = new ImpressaoController(servico, {} as any);
+      const ctx: any = { tenantId: T, unidadeId: LOJA_A, equipamentoId: randomUUID(), estacaoId: null };
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' });
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-A' })).toEqual({ ok: true });
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-B' })).toEqual({ ok: false }); // não é dele
+      // A reserva de A venceu entre dois PCs (a resposta dele demorou): A não renova mais, nem depois que B pegou.
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [id]);
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-A' })).toEqual({ ok: false });
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-B' });
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-A' })).toEqual({ ok: false });
+      await q(`update impressao_job set claim_ate = now() + interval '5 seconds' where id = $1`, [id]);
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-B' })).toEqual({ ok: true });
+      const { rows } = await q(`select claim_ate > now() + interval '100 seconds' as andou from impressao_job where id = $1`, [id]);
+      expect(rows[0].andou).toBe(true); // a reserva andou para 120 s
+      await servico.marcarImpresso(T, id, 'CAIXA-B');
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-B' })).toEqual({ ok: false }); // já terminou
+      expect(await controller.renovar(ctx, 'lixo', {})).toEqual({ ok: false }); // id malformado: sem 500
+      expect(await controller.renovar({ ...ctx, tenantId: randomUUID() }, id, { maquina: 'CAIXA-B' })).toEqual({ ok: false }); // outra empresa
+    });
+
+    it('IMP-R2-10: a estação renova só o que ELA reservou (não o de outra estação)', async () => {
+      await q(`delete from impressao_job`);
+      const S1 = randomUUID();
+      const S2 = randomUUID();
+      await q(`update equipamento set estacao_id = $1 where id = $2`, [S1, USB_LIVRE]);
+      try {
+        const id = await job(LOJA_A, USB_LIVRE, 'R210-estacao');
+        expect((await servico.jobsPendentes(T, LOJA_A, { estacaoId: S1 })).map((x: any) => x.id)).toEqual([id]);
+        expect(await servico.renovarReserva(T, id, null, S2)).toEqual({ ok: false });
+        expect(await servico.renovarReserva(T, id, 'CAIXA-1', null)).toEqual({ ok: false }); // um agente não renova a da estação
+        expect(await servico.renovarReserva(T, id, null, S1)).toEqual({ ok: true });
+      } finally {
+        await q(`update equipamento set estacao_id = null where id = $1`, [USB_LIVRE]);
+      }
+    });
+
+    it('IMP-R1-03: na nuvem também — o enviando vencido volta marcado; o pendente e a etiqueta, não', async () => {
+      await q(`delete from impressao_job`);
+      const cupom = await job(LOJA_A, IMP_A, '@CB PEDIDO 9\nX-Burger', 30);
+      const etiqueta = await job(LOJA_A, IMP_A, '@ETIQUETA:60x40\nFRANGO', 29);
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' });
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = any($1::uuid[])`, [[cupom, etiqueta]]);
+      const novo = await job(LOJA_A, IMP_A, '@CB PEDIDO 10');
+      const r = await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-B' });
+      const conteudo = (id: string) => r.find((x: any) => x.id === id)?.conteudo as string;
+      expect(conteudo(cupom)).toBe(`${edge.MARCA_REIMPRESSAO}\n@C entrega anterior sem confirmação\n@CB PEDIDO 9\nX-Burger`);
+      expect(conteudo(etiqueta)).toBe('@ETIQUETA:60x40\nFRANGO');
+      expect(conteudo(novo)).toBe('@CB PEDIDO 10');
     });
 
     it('nuvem: vias de DANFE = 1 e a reserva devolve se a impressora está ativa', async () => {

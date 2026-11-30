@@ -1066,7 +1066,14 @@ namespace Regem.Estacao
             retidos.CheckOnClick = true; retidos.Dock = DockStyle.Fill; retidos.Height = 110; retidos.IntegralHeight = false;
             FlowLayoutPanel br = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
             Button todos = new Button(), marcados = new Button(), descartar = new Button(), descartarTodos = new Button();
-            Configurar(todos, "Imprimir todos", delegate { dona.Retidos("imprimir", null); });
+            // "Imprimir todos" = os cupons DA LISTA que a pessoa viu, com confirmacao (DP-1 da conferencia da rodada 2): sem os ids, o
+            // servidor liberava a fila antiga INTEIRA - o 101o e os que entraram depois da leitura -, o risco que ela existe para evitar.
+            Configurar(todos, "Imprimir todos", delegate
+            {
+                List<string> ids = new List<string>();
+                foreach (Dictionary<string, object> r in listaRetidos) ids.Add(E.Txt(r, "id"));
+                if (ids.Count > 0 && ConfirmarImprimir(ids.Count)) dona.Retidos("imprimir", ids);
+            });
             Configurar(marcados, "Imprimir os marcados", delegate { List<string> ids = Marcados(); if (ids.Count > 0) dona.Retidos("imprimir", ids); });
             Configurar(descartar, "Descartar os marcados", delegate
             {
@@ -1111,6 +1118,11 @@ namespace Regem.Estacao
         static bool Confirmar(int n)
         {
             return MessageBox.Show(string.Format("Descartar {0} cupom(ns)? Eles nao saem mais nesta impressora.", n), "Regem neste PC",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+        static bool ConfirmarImprimir(int n)
+        {
+            return MessageBox.Show(string.Format("Imprimir {0} cupom(ns) agora? Um pedido que ja foi feito a mao sai de novo.", n), "Regem neste PC",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
         void Botoes()
