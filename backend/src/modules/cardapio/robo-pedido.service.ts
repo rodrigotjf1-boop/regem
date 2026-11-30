@@ -153,6 +153,7 @@ import { linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado }
 import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
+import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela } from '../../common/pedido-agendado';
 import {
@@ -1004,7 +1005,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       }
       const daLoja = ped?.status === 'despachado' && ped?.tipo !== 'retirada' && modoEntrega(ped) !== 'logistica_canal';
       const chega = daLoja && this.delivery ? await this.delivery.horaPrevistaDoPedido(tenantId, String(ped.id)).catch(() => null) : null;
-      return acompanharPedido(ped, { basePublica: basePublicaDoApp(), chegaPorVoltaDe: chega, totalDeParadas: total });
+      // O entregador da loja que levou (Q6, 30/11): o contato só com a permissão dele e se ele já foi avisado pelo app.
+      const doEntregador = daLoja ? (await entregadorParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) : undefined;
+      return acompanharPedido(ped, { basePublica: basePublicaDoApp(), chegaPorVoltaDe: chega, totalDeParadas: total, ...(doEntregador ?? {}) });
     } catch (e: any) {
       this.logger.warn(`acompanhamento do pedido ${ped?.id ?? '?'} não montado: ${e?.message ?? e}`);
       return null;

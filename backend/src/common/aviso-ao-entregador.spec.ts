@@ -13,8 +13,22 @@ describe('aviso ao entregador — a mensagem do cliente', () => {
       expect([t, motivoDaMensagem(t)]).toEqual([t, 'demora']);
   });
 
+  // Q6 (30/11/2026): sem a permissão do entregador o atendente não tem o telefone — o entregador fica sabendo pelo app.
+  it('quer o número do entregador ou falar com ele → "onde_esta"', () => {
+    for (const t of [
+      'me passa o número do entregador',
+      'Qual o telefone do motoboy?',
+      'tem o zap do entregador?',
+      'quero falar com o entregador',
+      'liga pro motoqueiro por favor',
+      'pode chamar o entregador?',
+      'contato do entregador',
+    ])
+      expect([t, motivoDaMensagem(t)]).toEqual([t, 'onde_esta']);
+  });
+
   it('o resto não avisa o entregador: agradecimento, cardápio, conversa, vazio, texto longo demais', () => {
-    for (const t of ['obrigado!', 'quero fazer um pedido', 'tem coca?', 'ok', '', null, 'x '.repeat(200)])
+    for (const t of ['obrigado!', 'quero fazer um pedido', 'tem coca?', 'ok', '', null, 'x '.repeat(200), 'o entregador foi muito educado', 'vocês têm vaga de entregador?', 'quero falar com o atendente'])
       expect([t, motivoDaMensagem(t)]).toEqual([t, null]);
   });
 });

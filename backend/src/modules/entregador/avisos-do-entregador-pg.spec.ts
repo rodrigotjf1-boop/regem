@@ -10,6 +10,7 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { EntregadorService } from './entregador.service';
 import { AvisosDoEntregadorService } from './avisos-do-entregador.service';
 import { AvisarOEntregadorService } from '../atendimento/avisar-o-entregador.service';
+import { WhatsappService } from '../whatsapp/whatsapp.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -234,5 +235,71 @@ descrever('os avisos ao entregador (Postgres)', () => {
     expect(r.entregas.map((e: any) => e.id).sort()).toEqual([a, b].sort());
     expect(r.entregas.find((e: any) => e.id === a)).toMatchObject({ status: 'entregue', canal: 'cardapio', cliente: 'Maria Silva', taxaCentavos: 0 });
     await expect(entregador.entregas({ ...eu(), funcaoNome: 'Caixa' })).rejects.toThrow('Apenas entregadores');
+  });
+
+  // Q6 (30/11/2026 — o dono: "dados do pedido com o entregador que saiu… se tiver contato liberado, já encaminhar ao cliente
+  // se ele quiser"): o cliente pede o número → o entregador é avisado pelo app → o atendente recebe o contato SÓ com a
+  // permissão dele, e o "já avisado" pela leitura do banco (nunca pela palavra da IA).
+  it('Q6: o cliente pede o número do entregador — avisado pelo app; o contato vai ao atendente só com a permissão', async () => {
+    const TEL = '21955554444';
+    const SENHA = 'senha-do-robo-q6';
+    const INST = `inst-${randomUUID()}`;
+    const antesDoSegredo = process.env.BOT_RESOLVER_SECRET;
+    process.env.BOT_RESOLVER_SECRET = SENHA;
+    const permitir = (sim: boolean) =>
+      q(
+        `insert into entregador_preferencia (colaborador_id, tenant_id, compartilha_contato) values ($1,$2,$3)
+         on conflict (colaborador_id) do update set compartilha_contato = excluded.compartilha_contato`,
+        [carlos, T, sim],
+      );
+    try {
+      await q(`update cardapio_config set evolution_instancia = $2 where tenant_id = $1`, [T, INST]);
+      await q(`update colaborador set telefone = '21977776666' where id = $1`, [carlos]);
+      const id = await pedido({ tel: TEL });
+      await q(`update pedido_externo set entregador_nome = 'Carlos Moto' where id = $1`, [id]);
+      await permitir(false);
+      const wa = new WhatsappService(db);
+      const acompanhar = async () => {
+        const lista: any[] = await wa.pedidosPorTelefoneBot(INST, SENHA, `55${TEL}`);
+        expect(lista).toHaveLength(1);
+        return { a: lista[0].acompanhar, json: JSON.stringify(lista) };
+      };
+
+      // antes de o cliente pedir: sem contato (não liberou) e sem aviso
+      expect((await acompanhar()).a).toMatchObject({ quemEntrega: 'loja', contatoDoEntregador: null, entregadorAvisado: false });
+
+      // "me passa o número do entregador": o entregador fica sabendo pelo app — e o atendente sabe que ele foi avisado
+      expect(await avisarPelaMensagemDoCliente(db, { tenantId: T, telefone: `55${TEL}`, texto: 'me passa o número do entregador' })).toMatchObject({
+        estado: 'avisado',
+      });
+      expect((await doPedido(id)).map((a: any) => [a.origem, a.motivo, a.colaborador_id])).toEqual([['robo', 'onde_esta', carlos]]);
+      const semPermissao = await acompanhar();
+      expect(semPermissao.a).toMatchObject({ contatoDoEntregador: null, entregadorAvisado: true });
+      expect(semPermissao.json).not.toContain('77776666'); // o telefone não sai sem a permissão
+
+      // com a permissão: o nome e o telefone como o cliente lê
+      await permitir(true);
+      expect((await acompanhar()).a).toMatchObject({ contatoDoEntregador: { nome: 'Carlos Moto', telefone: '(21) 97777-6666' }, entregadorAvisado: true });
+
+      // o entregador respondeu no app: o aviso fechou — "avisado" volta a falso (o cliente já recebeu a resposta dele)
+      await q(`update entregador_aviso set respondido_em = now(), resposta = 'a_caminho' where pedido_id = $1`, [id]);
+      expect((await acompanhar()).a.entregadorAvisado).toBe(false);
+
+      // o pedido trocou de mão: o aviso aberto do entregador antigo não vale para o novo; o contato é o do novo (sem permissão)
+      await q(`update entregador_aviso set respondido_em = null, resposta = null where pedido_id = $1`, [id]);
+      await q(`update pedido_externo set entregador_id = $2 where id = $1`, [id, outro]);
+      expect((await acompanhar()).a).toMatchObject({ contatoDoEntregador: null, entregadorAvisado: false });
+
+      // entregue: nada de acompanhar (o texto da situação basta) — o número não vai depois da entrega
+      await q(`update pedido_externo set entregador_id = $2, status = 'concluido', concluido_em = now() where id = $1`, [id, carlos]);
+      const lista: any[] = await wa.pedidosPorTelefoneBot(INST, SENHA, `55${TEL}`);
+      expect(lista[0].acompanhar).toBeUndefined();
+      expect(JSON.stringify(lista)).not.toContain('77776666');
+    } finally {
+      if (antesDoSegredo === undefined) delete process.env.BOT_RESOLVER_SECRET;
+      else process.env.BOT_RESOLVER_SECRET = antesDoSegredo;
+      await q(`delete from entregador_preferencia where colaborador_id = $1`, [carlos]).catch(() => {});
+      await q(`update cardapio_config set evolution_instancia = null where tenant_id = $1`, [T]).catch(() => {});
+    }
   });
 });

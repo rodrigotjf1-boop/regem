@@ -34,7 +34,30 @@ describe('o acompanhamento do pedido para o atendente', () => {
       agendadoPara: null,
       linkAcompanhar: 'https://app.dmsregem.com/r/tok123',
       acompanhaPeloApp: null,
+      contatoDoEntregador: null,
+      entregadorAvisado: false,
     });
+  });
+
+  // Q6 (30/11/2026 — o dono: "se tiver contato liberado, já encaminhar ao cliente se ele quiser").
+  it('o contato do entregador e o "já avisado": só no pedido que saiu com o entregador da loja, mesmo que alguém mande', () => {
+    const contato = { nome: 'Bruna', telefone: '(21) 98888-7777' };
+    const saiu = acompanharPedido({ status: 'despachado', tipo: 'entrega', canal: 'cardapio' }, { basePublica: BASE, contatoDoEntregador: contato, entregadorAvisado: true })!;
+    expect([saiu.contatoDoEntregador, saiu.entregadorAvisado]).toEqual([contato, true]);
+    // sem a permissão (null) ou com um telefone vazio: nada
+    const semPermissao = acompanharPedido({ status: 'despachado', tipo: 'entrega', canal: 'cardapio' }, { basePublica: BASE, contatoDoEntregador: null })!;
+    expect([semPermissao.contatoDoEntregador, semPermissao.entregadorAvisado]).toEqual([null, false]);
+    const vazio = acompanharPedido({ status: 'despachado', tipo: 'entrega', canal: 'cardapio' }, { basePublica: BASE, contatoDoEntregador: { nome: 'X', telefone: '' } })!;
+    expect(vazio.contatoDoEntregador).toBeNull();
+    // ainda na cozinha, retirada, o entregador do iFood: nunca, mesmo que venha
+    for (const p of [
+      { status: 'confirmado', tipo: 'entrega', canal: 'cardapio' },
+      { status: 'despachado', tipo: 'retirada', canal: 'cardapio' },
+      { status: 'despachado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'IFOOD' } } },
+    ]) {
+      const a = acompanharPedido(p, { basePublica: BASE, contatoDoEntregador: contato, entregadorAvisado: true })!;
+      expect([p, a.contatoDoEntregador, a.entregadorAvisado]).toEqual([p, null, false]);
+    }
   });
 
   it('em preparo: sem "saiu", sem previsão e sem parada (mesmo que alguém mande)', () => {
