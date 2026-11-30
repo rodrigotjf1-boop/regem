@@ -16,25 +16,55 @@
 $script:ServicosNodeDoRegem = @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb')
 $script:LogMaxBytes = 10485760   # 10 MiB por arquivo de log, cortado com o servico rodando
 
+# EDGE-R2-18 (auditoria do edge, rodada 3): o Windows recusou SO o AppRotateOnline da Impressao (rc=5) e a funcao chegou ao
+# fim normalmente - a atualizacao dizia "conferidos" com 4 de 5 servicos com rotacao. Agora cada `nssm set` confere o codigo
+# de saida nativo; recusado, tenta de novo uma vez; recusado de novo, entra nesta lista ("<servico> <parametro> (rc=N)") e
+# quem chama avisa a politica pendente no lugar de "conferidos".
+$script:PendenciasDosServicos = New-Object System.Collections.ArrayList
+
+# Grava UM parametro de um servico no NSSM (os valores vem depois do parametro) e confere o codigo de saida.
+function Gravar-ParametroNssm($nssmExe, $servico, $parametro) {
+  $valores = @($args)
+  $rc = $null
+  for ($tent = 1; $tent -le 2; $tent++) {
+    $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+      & $nssmExe set $servico $parametro @valores 2>&1 | Out-Null
+      $rc = $LASTEXITCODE
+    } catch { $rc = -1 } finally { $ErrorActionPreference = $ea }
+    if ($rc -eq 0) { return }
+    if ($tent -lt 2) { Start-Sleep -Milliseconds 500 }
+  }
+  [void]$script:PendenciasDosServicos.Add(("{0} {1} (rc={2})" -f $servico, $parametro, $rc))
+}
+
+# A frase da politica pendente (vazia se tudo foi gravado) - e zera a lista para a proxima conferencia.
+function Texto-DasPendenciasDosServicos {
+  $p = @($script:PendenciasDosServicos)
+  [void]$script:PendenciasDosServicos.Clear()
+  if (-not $p.Count) { return '' }
+  return ("(aviso) o Windows recusou parte da politica dos servicos - pendente: {0}. Fica para a proxima atualizacao ou reinstalacao." -f ($p -join '; '))
+}
+
 # Politica de um servico node do Regem: reinicio controlado (os daemons saem(1) em erro inesperado; o NSSM sobe de novo
 # com 5 s de "partida rapida demais" e 3 s de espera) e os logs em <raiz>\logs com rotacao online.
 function Ajustar-ServicoNode($nssmExe, $nome, $raiz) {
-  & $nssmExe set $nome AppExit Default Restart | Out-Null
-  & $nssmExe set $nome AppThrottle 5000 | Out-Null
-  & $nssmExe set $nome AppRestartDelay 3000 | Out-Null
-  & $nssmExe set $nome AppStdout (Join-Path $raiz "logs\$nome.log") | Out-Null
-  & $nssmExe set $nome AppStderr (Join-Path $raiz "logs\$nome.err.log") | Out-Null
-  & $nssmExe set $nome AppRotateFiles 1 | Out-Null
-  & $nssmExe set $nome AppRotateOnline 1 | Out-Null
-  & $nssmExe set $nome AppRotateBytes $script:LogMaxBytes | Out-Null
+  Gravar-ParametroNssm $nssmExe $nome AppExit Default Restart
+  Gravar-ParametroNssm $nssmExe $nome AppThrottle 5000
+  Gravar-ParametroNssm $nssmExe $nome AppRestartDelay 3000
+  Gravar-ParametroNssm $nssmExe $nome AppStdout (Join-Path $raiz "logs\$nome.log")
+  Gravar-ParametroNssm $nssmExe $nome AppStderr (Join-Path $raiz "logs\$nome.err.log")
+  Gravar-ParametroNssm $nssmExe $nome AppRotateFiles 1
+  Gravar-ParametroNssm $nssmExe $nome AppRotateOnline 1
+  Gravar-ParametroNssm $nssmExe $nome AppRotateBytes $script:LogMaxBytes
 }
 
 # O log do Postgres embutido (RegemEdgePg): stderr em <logs> com a mesma rotacao online.
 function Ajustar-ServicoPg($nssmExe, $logDir) {
-  & $nssmExe set RegemEdgePg AppStderr (Join-Path $logDir 'RegemEdgePg.err.log') | Out-Null
-  & $nssmExe set RegemEdgePg AppRotateFiles 1 | Out-Null
-  & $nssmExe set RegemEdgePg AppRotateOnline 1 | Out-Null
-  & $nssmExe set RegemEdgePg AppRotateBytes $script:LogMaxBytes | Out-Null
+  Gravar-ParametroNssm $nssmExe RegemEdgePg AppStderr (Join-Path $logDir 'RegemEdgePg.err.log')
+  Gravar-ParametroNssm $nssmExe RegemEdgePg AppRotateFiles 1
+  Gravar-ParametroNssm $nssmExe RegemEdgePg AppRotateOnline 1
+  Gravar-ParametroNssm $nssmExe RegemEdgePg AppRotateBytes $script:LogMaxBytes
 }
 
 # Boot limpo: Api/Sync/Impressao dependem do Postgres local (so se o RegemEdgePg existe - instalacao avulsa sem PG nao
@@ -43,11 +73,11 @@ function Ajustar-Dependencias($nssmExe) {
   $comPg = [bool](Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue)
   if ($comPg) {
     foreach ($s in @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao')) {
-      if (Get-Service -Name $s -ErrorAction SilentlyContinue) { & $nssmExe set $s DependOnService RegemEdgePg | Out-Null }
+      if (Get-Service -Name $s -ErrorAction SilentlyContinue) { Gravar-ParametroNssm $nssmExe $s DependOnService RegemEdgePg }
     }
   }
   if ((Get-Service -Name RegemEdgeWeb -ErrorAction SilentlyContinue) -and (Get-Service -Name RegemEdgeApi -ErrorAction SilentlyContinue)) {
-    & $nssmExe set RegemEdgeWeb DependOnService RegemEdgeApi | Out-Null
+    Gravar-ParametroNssm $nssmExe RegemEdgeWeb DependOnService RegemEdgeApi
   }
   return $comPg
 }
@@ -88,7 +118,9 @@ function Reiniciar-PgParaOLog($nssmExe, $pgIsReady, $conn, [int]$prazoS = 60) {
 }
 
 # Os 4 servicos node + o Postgres + as dependencias, de uma vez (a atualizacao e a reinstalacao). So mexe no que existe.
+# O que o Windows recusar fica em $script:PendenciasDosServicos (zerada aqui, no comeco).
 function Ajustar-TodosOsServicos($nssmExe, $raiz) {
+  [void]$script:PendenciasDosServicos.Clear()
   foreach ($s in $script:ServicosNodeDoRegem) {
     if (Get-Service -Name $s -ErrorAction SilentlyContinue) { Ajustar-ServicoNode $nssmExe $s $raiz }
   }

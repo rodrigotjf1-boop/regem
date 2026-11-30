@@ -187,4 +187,35 @@ descrever('comer aqui / viagem chega à cozinha: pedido de produção e via impr
     expect(visto[0].consumo).toBe('viagem');
     await q(`delete from setor where id = $1`, [setor.id]).catch(() => {});
   });
+
+  // IMP-R3-04 (auditoria da Impressão, rodada 3, 30/11/2026): dois KDS ativos no mesmo setor com a mesma impressora — um com ela
+  // escolhida, o outro herdando a do setor (e depois os dois escolhendo) — gravavam DUAS fichas iguais nela num avanço só.
+  it('IMP-R3-04: um avanço no KDS grava UMA ficha por impressora, mesmo com dois KDS do setor apontando para ela', async () => {
+    const l = await loja();
+    const r = await noBalcao(l, 'local');
+    const [ped] = await q(`select * from producao_pedido where comanda_id = $1`, [r.comandaId]);
+    const [imp] = await q(`select id from equipamento where tenant_id = $1 and tipo = 'impressora'`, [l.t]);
+    const [setor] = await q(`insert into setor (tenant_id, unidade_id, nome) values ($1,$2,'Chapa de teste') returning id`, [l.t, l.u]);
+    await q(`update equipamento set setor_id = $2 where id = $1`, [imp.id, setor.id]); // a impressora do setor
+    const kds = (nome: string, impressora: string | null) =>
+      q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, setor_id, imprime_ao_avancar, imprime_no_status, impressora_destino_id)
+         values ($1,$2,'kds',$3,$4,true,$5,true,'pronto',$6) returning id`, [l.t, l.u, nome, randomUUID(), setor.id, impressora]);
+    const [kdsA] = await kds('KDS chapa 1', imp.id); // escolhida
+    const [kdsB] = await kds('KDS chapa 2', null); // herda a do setor (a mesma)
+    const fichas = async () => (await q(`select equipamento_id from impressao_job where comanda_id = $1 and via = 'producao'`, [r.comandaId])).map((x: any) => x.equipamento_id);
+    const avancar = () =>
+      (producao as any).imprimirNaEtapa(l.t, { id: ped.id, unidadeId: l.u, comandaId: r.comandaId, setorId: setor.id, destinoEquipamentoId: null, senha: ped.senha, origem: ped.origem, plataforma: null, senhaPlataforma: null, mesa: null, numero: ped.numero, consumo: ped.consumo }, 'pronto');
+    try {
+      await q(`delete from impressao_job where comanda_id = $1`, [r.comandaId]);
+      await avancar();
+      expect(await fichas()).toEqual([imp.id]); // antes: duas
+      await q(`update equipamento set impressora_destino_id = $2 where id = $1`, [kdsB.id, imp.id]); // os dois escolhendo
+      await q(`delete from impressao_job where comanda_id = $1`, [r.comandaId]);
+      await avancar();
+      expect(await fichas()).toEqual([imp.id]);
+    } finally {
+      await q(`delete from equipamento where id = any($1::uuid[])`, [[kdsA.id, kdsB.id]]).catch(() => {});
+      await q(`delete from setor where id = $1`, [setor.id]).catch(() => {});
+    }
+  });
 });

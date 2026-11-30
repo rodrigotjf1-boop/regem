@@ -6,6 +6,7 @@ import { api, getCategoria, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
+import { tentativaDaLeitura, type TentativaDeLeitura } from '@/lib/leitura-da-etiqueta';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -91,11 +92,16 @@ export function EtiquetasSecao({
   const avisarSemVia = () =>
     toast.error('Aberta — a validade encurtou, mas não há impressora de etiqueta cadastrada: a nova via não saiu. Cadastre uma em Configurações › Equipamentos.');
 
+  // A tentativa de leitura (EST-R3-04): o reenvio do mesmo código depois de a resposta se perder leva a mesma chave e o servidor
+  // devolve o que a 1ª leitura fez — antes o 2º envio baixava o pote que o 1º tinha aberto.
+  const tentativa = useRef<TentativaDeLeitura | null>(null);
   async function ler(e: React.FormEvent) {
     e.preventDefault();
     if (!codigo.trim()) return;
+    tentativa.current = tentativaDaLeitura(tentativa.current, codigo, uuid);
     try {
-      const r: any = await api.lerEtiqueta(codigo.trim());
+      const r: any = await api.lerEtiqueta(codigo.trim(), tentativa.current.chave);
+      tentativa.current = null; // a resposta chegou: a próxima leitura é outra
       if (r?.acao === 'aberto' && r?.reimpresso && r?.impressa === false) avisarSemVia();
       else toast.success(r?.acao === 'aberto' ? (r?.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Etiqueta aberta (em uso).') : 'Etiqueta baixada.');
       setCodigo('');
@@ -427,6 +433,25 @@ function TemplateEditor({ template, onSaved }: { template: any; onSaved: () => v
   const [modelo, setModelo] = useState<'classico' | 'moderno'>(template.modelo === 'moderno' ? 'moderno' : 'classico');
   const [busy, setBusy] = useState(false);
   const moderno = modelo === 'moderno';
+  // IMP-R3-08 (auditoria da Impressão, rodada 3, 30/11/2026): a etiquetadora EPL (Zebra EPL2, Argox PPLB) recebe o código em
+  // barras Code128 — o QR (e o modelo moderno) sai lá como o clássico com barras. A pessoa fica sabendo AO ESCOLHER o código.
+  // `null` = não deu para ler as impressoras (sem a permissão): o aviso vale para "se a loja tiver EPL".
+  const [temEpl, setTemEpl] = useState<boolean | null>(false);
+  useEffect(() => {
+    let vivo = true;
+    api
+      .impressoras()
+      .then((l: any) => {
+        if (vivo) setTemEpl(((l as any[]) ?? []).some((e) => e?.ativo !== false && e?.linguagemEtiqueta === 'epl'));
+      })
+      .catch(() => {
+        if (vivo) setTemEpl(null);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  const qrEscolhido = moderno ? codigoTipo !== 'nenhum' : codigoTipo === 'qr';
 
   function trocarModelo(novo: 'classico' | 'moderno') {
     setModelo(novo);
@@ -540,6 +565,12 @@ function TemplateEditor({ template, onSaved }: { template: any; onSaved: () => v
                 </select>
               )}
               {moderno && <p className="text-xs text-muted-foreground">Leitor só de barras? Use o Clássico.</p>}
+              {qrEscolhido && temEpl !== false && (
+                <p className="text-xs text-muted-foreground" role="note">
+                  {temEpl ? 'Na etiquetadora EPL desta loja' : 'Numa etiquetadora EPL'} o QR sai como código de barras (Code128), com o
+                  mesmo código{moderno ? ', e a etiqueta sai no modelo clássico' : ''}.
+                </p>
+              )}
             </div>
           </div>
           <p className="mt-4 mb-2 text-sm font-medium">Campos da etiqueta</p>

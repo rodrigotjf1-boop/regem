@@ -68,6 +68,15 @@ describe('estado da impressora de rede (DLE EOT)', () => {
     expect(r.silenciaDepoisDeReceber.detalhe).toMatch(/confira/);
   });
 
+  // IMP-R1-09, rodada 3 (30/11/2026): as 4 consultas responderam ANTES; depois do cupom só a 1ª respondeu — as de papel e de erro
+  // expiravam e a leitura parcial virava "pronta" sem ressalva. Agora a parcial não confirma: entrega incerta, "confira a via".
+  it('IMP-R1-09 (rodada 3): depois do cupom só o sensor 1 responde — não é "pronta": entrega incerta, com o aviso', () => {
+    expect(r.soOPrimeiroDepoisDeReceber).toMatchObject({ saiu: true, informa: true, incerta: true, estado: 'sem_resposta' });
+    expect(r.soOPrimeiroDepoisDeReceber.detalhe).toMatch(/papel e os erros.*confira/);
+    expect(r.pronta).toMatchObject({ saiu: true, estado: 'pronta' }); // a que responde tudo continua confirmando
+    expect(r.pronta.incerta).toBeUndefined();
+  });
+
   it('desligada (não aceita conexão): rejeita — a fila trata como "não recebeu"', () => {
     expect(r.desligada.rejeitou).toBeTruthy();
   });

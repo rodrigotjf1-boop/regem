@@ -512,7 +512,9 @@ descrever('fila de impressão (Postgres real)', () => {
       const corpoDoAgente = JSON.parse(p.stdout.trim().split('\n').pop()!);
       expect(corpoDoAgente).toMatchObject({ maquina: 'CAIXA-A' });
       expect(await controller.erro(ctx as any, id, corpoDoAgente)).toMatchObject({ ignorado: true });
-      expect((await q(`select status, claim_por from impressao_job where id = $1`, [id])).rows[0]).toEqual({ status: 'enviando', claim_por: 'CAIXA-B' });
+      const vigente = (await q(`select status, claim_por from impressao_job where id = $1`, [id])).rows[0];
+      expect(vigente.status).toBe('enviando');
+      expect(vigente.claim_por).toMatch(/^CAIXA-B#[0-9a-f]{16}$/); // a reserva de B, com a marca da tentativa (rodada 3)
       expect(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-C' })).toHaveLength(0); // ninguém imprime junto com B
     });
 
@@ -622,7 +624,7 @@ descrever('fila de impressão (Postgres real)', () => {
       const ped = { id: randomUUID(), comandaId, unidadeId: LOJA_A, canal: 'cardapio', tipo: 'entrega', numero: 7 };
       const mudanca = { itens: [], endereco: { de: 'Rua A, 1', para: 'Rua B, 2', referencia: null }, taxa: null, troco: null };
       await delivery.imprimirViasDaAlteracao(T, ped, mudanca, new Set(), new Date(), false);
-      expect(alvos).toEqual([IMP_A]);
+      expect(alvos).toEqual([[IMP_A]]); // uma chamada, com a lista das que imprimiram (IMP-R1-31, rodada 3)
     });
 
     it('reimprimir zera as tentativas', async () => {
@@ -666,24 +668,185 @@ descrever('fila de impressão (Postgres real)', () => {
 
     it('IMP-R1-07 (estação e agente): o erro com parte das vias impressas volta com a marca, uma vez, contando a tentativa', async () => {
       const linhaDo = async (id: string) => (await q(`select conteudo, tentativas, status from impressao_job where id = $1`, [id])).rows[0];
+      // O erro vale só para o trabalho RESERVADO (rodada 3): cada volta é uma reserva (a espera da 1ª volta é vencida à mão).
+      const reservar = async (id: string) => {
+        await q(`update impressao_job set claim_ate = null where id = $1`, [id]);
+        await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-1' });
+      };
       const id = await job(LOJA_A, IMP_A, 'PEDIDO 40');
-      await (servico as any).marcarErro(T, id, 'a conexão caiu', false, null, true);
+      await reservar(id);
+      await (servico as any).marcarErro(T, id, 'a conexão caiu', false, null, true, 'CAIXA-1');
       let j = await linhaDo(id);
       expect(j).toMatchObject({ status: 'pendente', tentativas: 1 });
       expect(j.conteudo).toBe(`${edge.MARCA_REIMPRESSAO}\n@C cupom interrompido (parou no meio das vias)\nPEDIDO 40`);
-      await (servico as any).marcarErro(T, id, 'a conexão caiu', false, null, true);
+      await reservar(id);
+      await (servico as any).marcarErro(T, id, 'a conexão caiu', false, null, true, 'CAIXA-1');
       j = await linhaDo(id);
       expect(j.conteudo.split('REIMPRESS').length - 1).toBe(1);
       expect(j.tentativas).toBe(2);
       const semVia = await job(LOJA_A, IMP_A, 'PEDIDO 41');
+      await reservar(semVia);
       await servico.marcarErro(T, semVia, 'timeout');
       expect((await linhaDo(semVia)).conteudo).toBe('PEDIDO 41');
     });
 
     it('erro definitivo não volta para a fila', async () => {
       const id = await job(LOJA_A, IMP_A);
-      await servico.marcarErro(T, id, 'impressora de rede sem IP', true);
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-1' });
+      await servico.marcarErro(T, id, 'impressora de rede sem IP', true, null, false, 'CAIXA-1');
       expect((await status(id)).status).toBe('erro');
+    });
+
+    // ===== Rodada 3 (30/11/2026): a TENTATIVA da reserva (IMP-R3-02, IMP-R1-04, IMP-R3-01) =====
+    const tentativaDe = (lista: any[], id: string) => lista.find((x: any) => x.id === id)?.tentativa as string;
+
+    // A nuvem gravava o erro, o agente perdia a resposta e reenviava a MESMA confirmação (3 POSTs por falha): duas tentativas de
+    // envio viravam 6 contagens, o cupom ia para "erro" e a 3ª reserva devolvia zero.
+    it('IMP-R3-02: o erro repetido da MESMA tentativa (a resposta se perdeu) conta uma vez — o cupom não esgota as tentativas', async () => {
+      await q(`delete from impressao_job`);
+      const controller = new ImpressaoController(servico, {} as any);
+      const ctx: any = { tenantId: T, unidadeId: LOJA_A, equipamentoId: randomUUID(), estacaoId: null };
+      const id = await job(LOJA_A, IMP_A, 'R302');
+      for (let envio = 1; envio <= 2; envio++) {
+        await q(`update impressao_job set claim_ate = null where id = $1`, [id]); // a espera da volta anterior, vencida à mão
+        const t = tentativaDe(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' }), id);
+        expect(t).toMatch(/^[0-9a-f]{16}$/);
+        const corpo = { maquina: 'CAIXA-A', tentativa: t, erro: 'a impressora não respondeu', definitivo: false };
+        expect(await controller.erro(ctx, id, corpo)).toEqual({ ok: true });
+        // As 2 repetições do agente (a resposta se perdeu depois de gravar): reconhecidas, sem contar.
+        expect(await controller.erro(ctx, id, corpo)).toMatchObject({ ok: true, repetido: true });
+        expect(await controller.erro(ctx, id, corpo)).toMatchObject({ ok: true, repetido: true });
+      }
+      const j = (await q(`select status, tentativas from impressao_job where id = $1`, [id])).rows[0];
+      expect(j).toEqual({ status: 'pendente', tentativas: 2 }); // 2 envios = 2 tentativas (antes: 6 e "erro")
+      await q(`update impressao_job set claim_ate = null where id = $1`, [id]);
+      expect((await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' })).map((x: any) => x.id)).toEqual([id]); // a 3ª reserva vem
+    });
+
+    // O erro tardio de uma tentativa ANTIGA do mesmo PC soltava a reserva NOVA dele (e um terceiro imprimia junto); e o erro tardio
+    // reabria o erro DEFINITIVO que outro PC deu.
+    it('IMP-R1-04: o erro tardio da tentativa antiga não solta a reserva nova do mesmo PC nem reabre o erro definitivo de outro', async () => {
+      await q(`delete from impressao_job`);
+      const controller = new ImpressaoController(servico, {} as any);
+      const ctx: any = { tenantId: T, unidadeId: LOJA_A, equipamentoId: randomUUID(), estacaoId: null };
+      const id = await job(LOJA_A, IMP_A, 'R104-r3');
+      const t1 = tentativaDe(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' }), id);
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [id]); // a 1ª venceu
+      const t2 = tentativaDe(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' }), id); // o MESMO PC pega de novo
+      expect(t2).not.toBe(t1);
+      // O erro (e a renovação, e o devolver) da 1ª tentativa chega atrasado: nada muda na 2ª.
+      expect(await controller.erro(ctx, id, { maquina: 'CAIXA-A', tentativa: t1, erro: 'caiu' })).toMatchObject({ ignorado: true });
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-A', tentativa: t1 })).toEqual({ ok: false });
+      await controller.devolver(ctx, id, { maquina: 'CAIXA-A', tentativa: t1 });
+      expect((await status(id)).status).toBe('enviando');
+      expect(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-C' })).toHaveLength(0); // ninguém imprime junto
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-A', tentativa: t2 })).toEqual({ ok: true });
+      // B pega depois que a 2ª venceu e dá erro DEFINITIVO; o erro tardio de A (identificado, com ou sem a marca) não o reabre.
+      await q(`update impressao_job set claim_ate = now() - interval '1 second' where id = $1`, [id]);
+      const tb = tentativaDe(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-B' }), id);
+      expect(await controller.erro(ctx, id, { maquina: 'CAIXA-B', tentativa: tb, erro: 'sem IP', definitivo: true })).toEqual({ ok: true });
+      expect(await controller.erro(ctx, id, { maquina: 'CAIXA-A', tentativa: t2, erro: 'caiu' })).toMatchObject({ ignorado: true });
+      expect(await controller.erro(ctx, id, { maquina: 'CAIXA-A', erro: 'caiu' })).toMatchObject({ ignorado: true });
+      expect(await (servico as any).marcarErro(T, id, 'caiu')).toMatchObject({ ignorado: true }); // nem o agente antigo, sem a máquina
+      expect((await status(id)).status).toBe('erro');
+      expect(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-C' })).toHaveLength(0); // um terceiro não reserva
+    });
+
+    it('IMP-R3-02: o PC antigo (sem a marca) segue valendo pela máquina; a estação também usa a marca no "interrompido"', async () => {
+      await q(`delete from impressao_job`);
+      const controller = new ImpressaoController(servico, {} as any);
+      const ctx: any = { tenantId: T, unidadeId: LOJA_A, equipamentoId: randomUUID(), estacaoId: null };
+      const id = await job(LOJA_A, IMP_A, 'antigo');
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' });
+      expect(await controller.renovar(ctx, id, { maquina: 'CAIXA-A' })).toEqual({ ok: true });
+      expect(await controller.erro(ctx, id, { maquina: 'CAIXA-A', erro: 'caiu', definitivo: false })).toEqual({ ok: true });
+      expect((await q(`select status, tentativas from impressao_job where id = $1`, [id])).rows[0]).toEqual({ status: 'pendente', tentativas: 1 });
+      const S1 = randomUUID();
+      await q(`update equipamento set estacao_id = $1 where id = $2`, [S1, USB_LIVRE]);
+      try {
+        const daEstacao = await job(LOJA_A, USB_LIVRE, 'estacao');
+        const t1 = tentativaDe(await servico.jobsPendentes(T, LOJA_A, { estacaoId: S1 }), daEstacao);
+        await servico.marcarInterrompido(T, daEstacao, 'sem papel', S1, t1);
+        // O aviso repetido da mesma tentativa: reconhecido (sem 404); o de uma tentativa que não é a vigente: 404.
+        expect(await servico.marcarInterrompido(T, daEstacao, 'sem papel', S1, t1)).toMatchObject({ repetido: true });
+        const t2 = tentativaDe(await servico.jobsPendentes(T, LOJA_A, { estacaoId: S1 }), daEstacao);
+        await expect(servico.marcarInterrompido(T, daEstacao, 'sem papel', S1, t1)).rejects.toThrow(/desta estação/);
+        expect((await status(daEstacao)).status).toBe('enviando');
+        await servico.marcarInterrompido(T, daEstacao, 'tampa aberta', S1, t2);
+        expect((await status(daEstacao)).status).toBe('pendente');
+      } finally {
+        await q(`update equipamento set estacao_id = null where id = $1`, [USB_LIVRE]);
+      }
+    });
+
+    // Dois gestores com o diálogo do mesmo cupom com erro aberto: o 1º reimprimia; o 2º confirmava o diálogo antigo com o cupom já
+    // com o agente A (enviando) ou logo depois de impresso — o trabalho voltava a "pendente" e B imprimia o mesmo cupom.
+    it('IMP-R3-01: a confirmação antiga de reimpressão não reabre o cupom que outro operador já retomou (antes e depois do ACK)', async () => {
+      await q(`delete from impressao_job`);
+      const controller = new ImpressaoController(servico, {} as any);
+      const gestor: any = { tenantId: T, unidadeId: null };
+      const edgeAntes = process.env.EDGE_MODE;
+      process.env.EDGE_MODE = 'true'; // reimpressão do próprio servidor (sem consulta ao edge_status)
+      try {
+        const id = await job(LOJA_A, IMP_A, 'R301');
+        await q(`update impressao_job set status = 'erro', tentativas = 5 where id = $1`, [id]);
+        const visto = { tentativas: 5 }; // o que os dois diálogos mostravam
+        expect(await controller.reimprimir(gestor, id, visto)).toEqual({ ok: true }); // o 1º gestor
+        await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' }); // A pegou e está imprimindo
+        await expect(controller.reimprimir(gestor, id, visto)).rejects.toThrow(/Outro operador/); // o 2º, com A imprimindo
+        expect((await status(id)).status).toBe('enviando');
+        await servico.marcarImpresso(T, id, 'CAIXA-A'); // A concluiu (ACK)
+        await expect(controller.reimprimir(gestor, id, visto)).rejects.toThrow(/Outro operador/); // o 2º, depois do ACK
+        expect((await status(id)).status).toBe('impresso');
+        expect(await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-B' })).toHaveLength(0); // B não recebe o mesmo cupom
+        // A falha nova de outro tamanho (1 tentativa) também não é a que o diálogo antigo mostrava (5).
+        const outro = await job(LOJA_A, IMP_A, 'R301-b');
+        await q(`update impressao_job set status = 'erro', tentativas = 1 where id = $1`, [outro]);
+        await expect(controller.reimprimir(gestor, outro, { tentativas: 5 })).rejects.toThrow(/Outro operador/);
+        expect(await controller.reimprimir(gestor, outro, { tentativas: 1 })).toEqual({ ok: true });
+        await expect(controller.reimprimir(gestor, randomUUID(), {})).rejects.toThrow(/não encontrado/);
+      } finally {
+        if (edgeAntes === undefined) delete process.env.EDGE_MODE;
+        else process.env.EDGE_MODE = edgeAntes;
+      }
+    });
+
+    // IMP-R1-25 (rodada 3): uma transação travou a tabela de estado; a consulta estourou o prazo (150 ms) e o serviço respondia
+    // LISTA VAZIA como leitura boa — a tela trocava o mapa e a impressora sem papel passava a "sem estado".
+    it('IMP-R1-25: a leitura do estado presa atrás de uma trava responde "não li" (503), nunca a lista vazia', async () => {
+      const trava = await pool.connect();
+      const curto = new Pool({ connectionString: URL_PG, options: `-c search_path=${schema} -c statement_timeout=150` });
+      const s2: any = Object.create(ProducaoPedidoService.prototype);
+      s2.db = drizzle(curto);
+      try {
+        await trava.query('begin');
+        await trava.query('lock table impressora_status in access exclusive mode');
+        await expect(s2.estadoImpressoras(T, LOJA_A)).rejects.toMatchObject({ status: 503 });
+        await trava.query('rollback');
+        expect(Array.isArray(await s2.estadoImpressoras(T, LOJA_A))).toBe(true); // sem a trava, lê
+      } finally {
+        await trava.query('rollback').catch(() => undefined);
+        trava.release();
+        await curto.end();
+      }
+    });
+
+    // O agente entregou e a impressora não confirmou (IMP-R3-03): o cupom fica impresso (não repete) e a impressora, "confira a via".
+    it('IMP-R3-03: o "impresso" incerto do agente põe a impressora em "sem resposta" com o aviso; o próximo certo tira', async () => {
+      await q(`delete from impressao_job`);
+      await q(`delete from impressora_status where equipamento_id = $1`, [IMP_A]);
+      const controller = new ImpressaoController(servico, {} as any);
+      const ctx: any = { tenantId: T, unidadeId: LOJA_A, equipamentoId: randomUUID(), estacaoId: null };
+      const id = await job(LOJA_A, IMP_A, 'R303');
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' });
+      await controller.impresso(ctx, id, { maquina: 'CAIXA-A', incerta: 'a impressora recebeu a via e não fechou a conexão — confira se a via saiu' });
+      const est = async () => (await q(`select estado, estado_detalhe from impressora_status where equipamento_id = $1`, [IMP_A])).rows[0];
+      expect((await status(id)).status).toBe('impresso');
+      expect(await est()).toEqual({ estado: 'sem_resposta', estado_detalhe: 'a impressora recebeu a via e não fechou a conexão — confira se a via saiu' });
+      const id2 = await job(LOJA_A, IMP_A, 'R303-b');
+      await servico.jobsPendentes(T, LOJA_A, { maquina: 'CAIXA-A' });
+      await controller.impresso(ctx, id2, { maquina: 'CAIXA-A' });
+      expect(await est()).toEqual({ estado: 'pronta', estado_detalhe: null });
     });
   });
 

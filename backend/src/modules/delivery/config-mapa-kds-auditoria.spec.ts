@@ -18,7 +18,7 @@ describe('configuração do delivery — auditoria do mapa no KDS', () => {
 
   it('ligar registra quem ligou', async () => {
     const { ctl, auditoria } = montar(false, true);
-    await expect(ctl.setConfig(gestor, { kdsMapaEntregadores: true })).resolves.toMatchObject({ kdsMapaEntregadores: true });
+    await expect(ctl.setConfig(gestor, null, { kdsMapaEntregadores: true })).resolves.toMatchObject({ kdsMapaEntregadores: true });
     expect(auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 't1', atorId: 'g1', tipo: 'delivery', acao: 'ligou_mapa_entregadores_kds' }),
     );
@@ -26,11 +26,11 @@ describe('configuração do delivery — auditoria do mapa no KDS', () => {
 
   it('desligar também; salvar outra coisa sem mudar a chave não registra', async () => {
     const d = montar(true, false);
-    await d.ctl.setConfig(gestor, { kdsMapaEntregadores: false });
+    await d.ctl.setConfig(gestor, null, { kdsMapaEntregadores: false });
     expect(d.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'desligou_mapa_entregadores_kds' }));
 
     const igual = montar(true, true);
-    await igual.ctl.setConfig(gestor, { qrDespacho: true, kdsMapaEntregadores: true });
+    await igual.ctl.setConfig(gestor, null, { qrDespacho: true, kdsMapaEntregadores: true });
     expect(igual.auditoria.registrar).not.toHaveBeenCalled();
   });
 });

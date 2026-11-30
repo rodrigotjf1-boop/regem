@@ -60,6 +60,12 @@ export class CreateContagemListaDto {
   @ArrayNotEmpty()
   @IsUUID('4', { each: true })
   itemIds!: string[];
+
+  // A intenção (uma por gaveta "Nova lista" — EST-R3-10): o reenvio depois de a resposta se perder devolve a mesma lista.
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_:-]{8,100}$/)
+  chave?: string;
 }
 
 // Quanto foi contado de UMA marca do produto (mig 312).
@@ -77,7 +83,9 @@ export class SalvarContagemItemDto {
   @IsUUID()
   itemId!: string;
 
+  // Nunca negativo (EST-R3-06): zero vale (acabou); −2 levava o saldo de 10 a −2.
   @IsNumber()
+  @Min(0)
   contado!: number;
 
   // Instante em que este item foi contado (ISO). O servidor limita ao intervalo
@@ -113,4 +121,12 @@ export class SalvarContagemDto {
   @IsOptional()
   @IsBoolean()
   aplicarAjuste?: boolean;
+
+  // A margem do relógio das leituras, em ms (EST-R3-07): a tela que corrige a hora pelo servidor manda a incerteza dela; venda
+  // ou produção dentro dessa margem pede recontagem. Ausente (tela antiga, relógio do aparelho): 1 min.
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(600000)
+  margemRelogioMs?: number;
 }

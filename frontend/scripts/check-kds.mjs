@@ -795,6 +795,81 @@ try {
     assert.equal(k.resultadoDoCiente('D-17', []).erro, true);
   });
 
+  caso('KDS-R3-04: "Finalizar todos" conta CARTÕES (não etapas) e diz o que ficou na tela e por quê', () => {
+    // um cartão que passou por 3 etapas: 1 pedido finalizado (antes: "3 pedidos finalizados")
+    assert.deepEqual(k.avisoDoFinalizar({ avancados: 3, concluidos: 1, cancelados: 0, encaminhados: 0, parados: 0, resultados: [] }), {
+      texto: '1 pedido finalizado',
+      erro: false,
+    });
+    // a trava do cliente segurou em preparo: nada finalizado, ficou com o motivo (antes: "1 pedido finalizado")
+    const travado = k.avisoDoFinalizar({
+      avancados: 1, concluidos: 0, cancelados: 0, encaminhados: 0, parados: 1,
+      resultados: [{ id: 'a', situacao: 'parado', motivo: 'O cliente está alterando o pedido.' }],
+    });
+    assert.deepEqual(travado, { texto: '1 ficou na tela: O cliente está alterando o pedido', erro: true });
+    // misto: finalizados, encaminhados e parados, cada um com o seu número
+    const misto = k.avisoDoFinalizar({
+      avancados: 9, concluidos: 2, cancelados: 1, encaminhados: 2, parados: 2,
+      resultados: [
+        { situacao: 'parado', motivo: 'A entrega é concluída no KDS de entrega.' },
+        { situacao: 'parado', motivo: 'A entrega é concluída no KDS de entrega.' },
+      ],
+    });
+    assert.equal(misto.texto, '3 pedidos finalizados · 2 seguiram para a próxima estação · 2 ficaram na tela: A entrega é concluída no KDS de entrega');
+    assert.equal(misto.erro, false);
+    // resposta sem as contagens (servidor antigo): não inventa número pelas etapas
+    assert.doesNotMatch(k.avisoDoFinalizar({ ok: true, avancados: 3 }).texto, /3/);
+    // a tela usa a regra (e não volta ao `avancados`)
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    assert.match(tela, /avisoDoFinalizar\(r\)/);
+    assert.doesNotMatch(tela, /r\?\.avancados/);
+  });
+
+  caso('KDS-R3-05: 51 urgentes guardados e a leitura de 50 — o Ciente confirmado relê e o 51º aparece', () => {
+    assert.equal(k.leituraNoLimite(50, 50), true, 'a leitura cheia pode ter deixado avisos de fora');
+    assert.equal(k.leituraNoLimite(49, 50), false);
+    assert.equal(k.leituraNoLimite(0, 50), false);
+    // a leitura cheia não tira o que ficou de fora; a releitura depois dos 50 Cientes (1 guardado) o traz
+    const cheia = Array.from({ length: 50 }, (_, i) => ({ id: `a${i}`, servidor: true, fica: true }));
+    const naTela = k.conciliarPendentes([], cheia, { inicioMs: 0, chegouEm: new Map(), confirmados: new Set(), completa: !k.leituraNoLimite(50, 50) });
+    assert.equal(naTela.length, 50);
+    const confirmados = new Set(cheia.map((a) => a.id));
+    const depois = k.conciliarPendentes([], [{ id: 'a50', servidor: true, fica: true }], {
+      inicioMs: 0, chegouEm: new Map(), confirmados, completa: !k.leituraNoLimite(1, 50),
+    });
+    assert.deepEqual(depois.map((a) => a.id), ['a50']);
+    // a tela: a leitura anota se veio cheia; o Ciente confirmado agenda a releitura quando veio
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    assert.match(tela, /pendentesNoLimiteRef\.current = leituraNoLimite\(lista\.length, LIMITE_DOS_PENDENTES\)/);
+    const i = tela.indexOf('async function ciente(');
+    const corpo = tela.slice(i, tela.indexOf('\n  }\n', i));
+    const iConf = corpo.indexOf('marcarConfirmado(a.id)');
+    assert.ok(iConf > 0 && corpo.indexOf('pendentesNoLimiteRef.current', iConf) > iConf, 'depois do Ciente confirmado, confere a leitura cheia');
+    assert.ok(corpo.indexOf('recuperarPendentes()', iConf) > iConf, 'e relê os pendentes');
+  });
+
+  caso('KDS-R1-11 (rodada 3): o alerta só da Fritadeira que chega ANTES de o aparelho saber qual KDS é espera — não toca na Chapa', () => {
+    const daFritadeira = { kds: ['frita'] };
+    const geral = { kds: null };
+    // antes da 1ª leitura da fila (o aparelho ainda não sabe qual KDS é): o direcionado espera; o geral aparece
+    assert.equal(k.destinoDoAlertaAoVivo(daFritadeira, null, true), 'esperar');
+    assert.equal(k.destinoDoAlertaAoVivo(geral, null, true), 'mostrar');
+    // depois da 1ª leitura (a Chapa): o da Fritadeira não toca; o da Chapa, sim
+    assert.equal(k.destinoDoAlertaAoVivo(daFritadeira, 'chapa', false), 'ignorar');
+    assert.equal(k.destinoDoAlertaAoVivo({ kds: ['chapa'] }, 'chapa', false), 'mostrar');
+    // o servidor antigo, que não diz o id: depois da 1ª leitura vale "para esta tela", como antes
+    assert.equal(k.destinoDoAlertaAoVivo(daFritadeira, null, false), 'mostrar');
+    // a pessoa logada que escolheu "Este KDS" não espera nada
+    assert.equal(k.destinoDoAlertaAoVivo(daFritadeira, 'chapa', true), 'ignorar');
+    // a tela: o ouvinte usa a regra, guarda o que espera e solta tudo quando a 1ª leitura do aparelho volta
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    assert.match(tela, /destinoDoAlertaAoVivo\(\s*a,\s*kdsDestaTela\(kdsRef\.current, kdsAparelhoRef\.current\),\s*!!deviceToken && !aparelhoIdentificadoRef\.current,?\s*\)/);
+    assert.match(tela, /socket\.on\('kds:alerta', receberAlerta\)/);
+    const iId = tela.indexOf('kdsAparelhoRef.current = a.id');
+    assert.ok(iId > 0 && tela.indexOf('aparelhoIdentificadoRef.current = true', iId) > iId, 'a 1ª leitura marca o aparelho identificado');
+    assert.ok(tela.indexOf('receberAlertaRef.current?.(x)', iId) > iId, 'e solta os alertas que esperavam');
+  });
+
   caso('KDS-R1-10, R1-23, R1-24, R1-25, R1-35: a tela usa as regras acima (e não volta ao jeito antigo)', () => {
     const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
     const mapa = readFileSync(join(raiz, '..', 'components', 'kds', 'kds-mapa-entregadores.tsx'), 'utf8');

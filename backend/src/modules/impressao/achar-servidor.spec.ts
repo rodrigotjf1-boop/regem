@@ -183,6 +183,34 @@ describe('achar o servidor da loja (edge/achar-servidor.mjs)', () => {
       expect(meio.split('\n')[0]).toBe(`10.0.0.5 painel.local balanca.local ${m.MARCA_RETIRADO}`);
     });
 
+    // EDGE-R2-19 (rodada 3): os nomes acrescentados NA linha que a própria estação escreveu (com a marca) sumiam na troca de IP
+    // e na retirada — a linha inteira era descartada. Agora só o regem.local e a marca saem; os outros ficam no IP de antes.
+    it('linha DO REGEM com outros nomes acrescentados: a troca de IP e a retirada mantêm os outros no IP anterior', () => {
+      const daEstacao = m.hostsComServidor(original, '192.168.0.10');
+      // Alguém (um técnico) acrescentou dois nomes na linha que a estação escreveu.
+      const comAliases = daEstacao.replace(
+        `192.168.0.10 regem.local ${m.MARCA_HOSTS}`,
+        `192.168.0.10 regem.local balanca.local painel.local ${m.MARCA_HOSTS}`,
+      );
+      expect(comAliases).toContain('balanca.local painel.local');
+      // Troca de IP: o regem.local vai para o IP novo; balanca e painel ficam no anterior.
+      const trocado = m.hostsComServidor(comAliases, '192.168.0.11');
+      const linhas = trocado.split('\r\n');
+      expect(linhas).toContain(`192.168.0.10 balanca.local painel.local ${m.MARCA_RETIRADO}`); // antes: a linha sumia inteira
+      expect(linhas).toContain(`192.168.0.11 regem.local ${m.MARCA_HOSTS}`);
+      expect(m.ipNoHosts(trocado)).toBe('192.168.0.11');
+      expect(linhas.filter((l: string) => !/^\s*#/.test(l) && /\bregem\.local\b/i.test(l.replace(/#.*$/, '')))).toHaveLength(1);
+      expect(m.hostsComServidor(trocado, '192.168.0.11')).toBe(trocado); // a segunda vez não muda nada
+      // Retirada: só o regem.local e a marca saem.
+      const retirado = m.hostsSemServidor(comAliases);
+      expect(retirado.split('\r\n')).toContain(`192.168.0.10 balanca.local painel.local ${m.MARCA_RETIRADO}`); // antes: sumia
+      expect(m.ipNoHosts(retirado)).toBeNull();
+      expect(retirado.startsWith(original.trimEnd())).toBe(true);
+      // Um comentário que alguém escreveu depois da marca também fica.
+      const comNota = m.hostsComServidor(`192.168.0.10 regem.local balanca.local ${m.MARCA_HOSTS} (balança da cozinha)\n`, '192.168.0.12');
+      expect(comNota.split('\n')[0]).toBe(`192.168.0.10 balanca.local # (balança da cozinha) ${m.MARCA_RETIRADO}`);
+    });
+
     it('tirar a linha do Regem deixa o resto; IP inválido não entra; arquivo vazio funciona', () => {
       const com = m.hostsComServidor(original, '192.168.0.31');
       expect(m.hostsSemServidor(com)).toBe(original);

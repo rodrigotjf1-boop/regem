@@ -107,7 +107,9 @@ function conectar(host, porta, conectarMs) {
             b.push(await proximoByte(prazoMs));
             if (n === 1 && b[0] === undefined) return { informa: false }; // não responde estado
           }
-          return { informa: true, bytes: b, ...interpretarEstado(...b) };
+          // `completo`: os 4 sensores responderam (IMP-R1-09, rodada 3) — a leitura em que só o 1º responde não diz nada do
+          // papel nem do erro.
+          return { informa: true, bytes: b, completo: b.every((x) => x !== undefined), ...interpretarEstado(...b) };
         },
         /** A conexão caiu (a impressora fechou ou a rede cortou). */
         caiu: () => sock.destroyed,
@@ -154,6 +156,11 @@ export async function imprimirRedeComEstado({ host, porta, buffer, conectarMs = 
     const ate = Date.now() + (conferirMs ?? tempoDeImpressaoMs(buffer.length));
     let ultimo = antes;
     let confirmou = false;
+    let soParte = false; // houve leitura em que só parte dos sensores respondeu
+    // IMP-R1-09 (rodada 3): a impressora respondia os 4 sensores ANTES e, depois do cupom, só o 1º — os de papel e de erro
+    // expiravam e a leitura parcial virava "pronta" sem ressalva. Se ela respondia tudo antes, só a leitura COMPLETA confirma; a
+    // parcial que já mostra parada vale (interrompido), a parcial "boa" não diz nada.
+    const confirma = (l) => l.informa && (!antes.completo || l.completo);
     while (Date.now() < ate) {
       await sleep(250);
       const agora = await c.estado(estadoMs);
@@ -161,20 +168,25 @@ export async function imprimirRedeComEstado({ host, porta, buffer, conectarMs = 
         if (c.caiu()) break; // a conexão caiu: nenhuma leitura vai chegar
         continue; // ocupada respondendo: tenta na próxima
       }
-      confirmou = true;
-      ultimo = agora;
       if (!podeImprimir(agora.estado)) {
         return { saiu: false, motivo: 'interrompido', estado: agora.estado, detalhe: agora.detalhe };
       }
+      if (!confirma(agora)) {
+        if (c.caiu()) break;
+        soParte = true;
+        continue; // só parte dos sensores respondeu: tenta na próxima
+      }
+      confirmou = true;
+      ultimo = agora;
     }
     // Uma última pergunta antes de concluir: a impressora lenta para responder (mais que uma leitura na janela curta) não vira
     // "incerta" à toa.
     if (!confirmou && !c.caiu()) {
       const fim = await c.estado(estadoMs);
-      if (fim.informa) {
+      if (fim.informa && !podeImprimir(fim.estado)) return { saiu: false, motivo: 'interrompido', estado: fim.estado, detalhe: fim.detalhe };
+      if (confirma(fim)) {
         confirmou = true;
         ultimo = fim;
-        if (!podeImprimir(fim.estado)) return { saiu: false, motivo: 'interrompido', estado: fim.estado, detalhe: fim.detalhe };
       }
     }
     // IMP-R1-09: a impressora RESPONDIA o estado antes e, depois de receber o cupom, a janela inteira passou sem nenhuma
@@ -186,7 +198,9 @@ export async function imprimirRedeComEstado({ host, porta, buffer, conectarMs = 
         saiu: true, informa: true, incerta: true, estado: 'sem_resposta',
         detalhe: c.caiu()
           ? 'a impressora parou de responder depois de receber o cupom — confira se a via saiu'
-          : 'a impressora recebeu o cupom e não respondeu mais — confira se a via saiu',
+          : soParte
+            ? 'a impressora recebeu o cupom e não respondeu mais sobre o papel e os erros — confira se a via saiu'
+            : 'a impressora recebeu o cupom e não respondeu mais — confira se a via saiu',
       };
     }
     return { saiu: true, informa: true, estado: ultimo.estado, detalhe: ultimo.detalhe };

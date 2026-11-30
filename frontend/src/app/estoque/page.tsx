@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
-import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { periodoDaTela, soAMaisNova } from '@/lib/leitura-mais-nova';
 import { diasAtrasNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -69,11 +69,19 @@ export default function EstoqueInteligenciaPage() {
     [ler],
   );
 
+  // O período SELECIONADO AGORA (EST-R2-15, reteste da rodada 3): "Gerar snapshot" em outubro, troca para novembro, a resposta do
+  // snapshot chega e a releitura ia a OUTUBRO (o período do clique) — por ser a leitura mais nova, pintava R$ 100 de outubro sob o
+  // filtro de novembro. Depois do snapshot relê o período da tela de agora (`periodoDaTela`).
+  const periodo = useRef({ inicio, fim });
+  useEffect(() => {
+    periodo.current = { inicio, fim };
+  }, [inicio, fim]);
   async function bootstrapSnapshot() {
     try {
       await api.gerarSnapshotEstoque();
       toast.success('Snapshot de estoque gerado.');
-      await carregar(inicio, fim);
+      const agora = periodoDaTela(periodo);
+      await carregar(agora.inicio, agora.fim);
     } catch (e) {
       const m = e instanceof Error ? e.message : 'Erro ao gerar snapshot';
       setErro(m);

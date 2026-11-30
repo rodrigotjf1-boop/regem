@@ -41,6 +41,9 @@ import {
   classificarReabertos,
   reabertosConferidos,
   resultadoDoCiente,
+  avisoDoFinalizar,
+  leituraNoLimite,
+  destinoDoAlertaAoVivo,
   efeitoDoCiente,
   horaNaLoja,
   cartaoDaSenha,
@@ -144,6 +147,8 @@ const agoraCom = (relogio: { current: AmostraDoRelogio | null }) => new Date(Dat
 // Quantos avisos guardados a leitura dos pendentes devolve no máximo (o `limit 50` de `AlertaKdsService.pendentes`): a lista
 // cheia pode estar cortada, e aí a falta de um aviso não prova que ele levou "Ciente" (KDS-R1-23).
 const LIMITE_DOS_PENDENTES = 50;
+// Depois do último "Ciente" de uma sequência, a releitura dos pendentes que repõe o rodapé (KDS-R3-05) — uma leitura só.
+const ESPERA_DA_REPOSICAO_MS = 800;
 // O token do KDS físico (`/kds?token=…`): lido na hora, do endereço — o mesmo que o tempo real usa (`connectAsDevice`).
 const tokenDoAparelho = (): string | null =>
   typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('token') || null;
@@ -366,6 +371,10 @@ export default function KdsPage() {
   // KDS físico pelo token do aparelho: QUAL KDS ele é vem na fila (`aparelho.id`, KDS-R1-11) — os alertas são filtrados
   // por ele (antes a TV box não sabia e tocava o aviso cadastrado só para outra estação).
   const kdsAparelhoRef = useRef<string | null>(null);
+  // O KDS físico já sabe qual KDS é (a 1ª leitura da fila voltou)? Até lá, o alerta DIRECIONADO espera aqui (KDS-R1-11).
+  const aparelhoIdentificadoRef = useRef(false);
+  const alertasEsperandoRef = useRef<any[]>([]);
+  const receberAlertaRef = useRef<((a: any) => void) | null>(null);
   const despachoRef = useRef(false); // este aparelho é o KDS de despacho (Cozinha em estações, entrega 2)
   // O relógio do SERVIDOR (KDS-R1-20): a fila devolve `agora`; a tela corrige o próprio relógio pela melhor amostra (a TV
   // adiantada marcava o agendado como atrasado). O desvio entra em toda conta de tempo do cartão (`nowMs`, as travas).
@@ -374,6 +383,15 @@ export default function KdsPage() {
   const novosEsperadosRef = useRef<Map<string, number>>(new Map());
   // Os avisos guardados (KDS-R1-23): quando cada um chegou aqui e os que esta tela já soube que levaram "Ciente".
   const pendentesSeq = useRef(0);
+  // A última leitura dos pendentes veio CHEIA (o limite do servidor): pode haver mais guardados (KDS-R3-05).
+  const pendentesNoLimiteRef = useRef(false);
+  const reposicaoRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (reposicaoRef.current) clearTimeout(reposicaoRef.current);
+    },
+    [],
+  );
   const chegouEmRef = useRef<Map<string, number>>(new Map());
   const confirmadosRef = useRef<Map<string, number>>(new Map());
   const marcarConfirmado = useCallback((id: string) => {
@@ -618,6 +636,7 @@ export default function KdsPage() {
         : await api.kdsAvisosPendentes({ kds, tipos: tiposQueRecebe(avisosRef.current) });
       if (seq !== pendentesSeq.current) return;
       const lista: any[] = Array.isArray(r) ? r : [];
+      pendentesNoLimiteRef.current = leituraNoLimite(lista.length, LIMITE_DOS_PENDENTES);
       const doServidor = lista
         .filter((a) => recebeAviso(avisosRef.current, a.tipo ?? 'loja') && alertaParaEstaTela(a, kds))
         .map(alertaDoServidor);
@@ -664,6 +683,13 @@ export default function KdsPage() {
       if (aparelho) {
         const a = r?.aparelho;
         if (typeof a?.id === 'string' && a.id) kdsAparelhoRef.current = a.id; // qual KDS é este aparelho (KDS-R1-11)
+        // A 1ª leitura voltou: os alertas direcionados que chegaram antes dela seguem agora a regra de sempre (rodada 3).
+        if (!aparelhoIdentificadoRef.current) {
+          aparelhoIdentificadoRef.current = true;
+          const esperando = alertasEsperandoRef.current;
+          alertasEsperandoRef.current = [];
+          for (const x of esperando) receberAlertaRef.current?.(x);
+        }
         const novo: AparelhoDoKds | null =
           a && typeof a.nome === 'string' ? { nome: a.nome, ip: typeof a.ip === 'string' && a.ip ? a.ip : null } : null;
         setAparelhoInfo((antes) => (antes?.nome === novo?.nome && antes?.ip === novo?.ip ? antes : novo));
@@ -878,17 +904,29 @@ export default function KdsPage() {
     socket.on('connect', () => void recuperarPendentes());
 
     // Aviso para o rodapé (alertas cadastrados, estoque, gestão, Farol), já guardado no servidor (mig 412).
-    socket.on('kds:alerta', (a: any) => {
+    const receberAlerta = (a: any) => {
       // Cada tela escolhe os tipos que recebe (aba "Avisos" do ⚙, mig 408): o de gestão não toca na tela de preparo.
       if (!recebeAviso(avisosRef.current, a.tipo ?? 'loja')) return;
-      // O alerta cadastrado para outros KDS (a troca do óleo só na Fritadeira — mig 409) não toca aqui.
-      if (!alertaParaEstaTela(a, kdsDestaTela(kdsRef.current, kdsAparelhoRef.current))) return;
+      // O alerta cadastrado para outros KDS (a troca do óleo só na Fritadeira — mig 409) não toca aqui. O KDS físico que ainda
+      // não sabe qual KDS é (a 1ª leitura da fila não voltou) guarda o direcionado até saber (KDS-R1-11, rodada 3).
+      const destino = destinoDoAlertaAoVivo(
+        a,
+        kdsDestaTela(kdsRef.current, kdsAparelhoRef.current),
+        !!deviceToken && !aparelhoIdentificadoRef.current,
+      );
+      if (destino === 'esperar') {
+        alertasEsperandoRef.current = [...alertasEsperandoRef.current.filter((x) => x?.id !== a?.id), a].slice(-50);
+        return;
+      }
+      if (destino === 'ignorar') return;
       const novo = alertaDoServidor(a);
       if (confirmadosRef.current.has(novo.id)) return; // já levou "Ciente" (KDS-R1-23)
       chegouEmRef.current.set(novo.id, Date.now()); // a leitura dos pendentes que começou antes dele não o tira
       setAlertas((prev) => [novo, ...prev.filter((x) => x.id !== novo.id)]);
       if (a.som !== false) bip(novo.prioridade === 'danger' ? 'urgente' : 'aviso');
-    });
+    };
+    receberAlertaRef.current = receberAlerta;
+    socket.on('kds:alerta', receberAlerta);
 
     // "Ciente" dado noutra tela (mig 412): o aviso sai daqui também — e a leitura antiga dos pendentes que voltar depois não
     // o traz de volta (KDS-R1-23).
@@ -1018,6 +1056,15 @@ export default function KdsPage() {
         return; // o aviso fica na tela
       }
       marcarConfirmado(a.id);
+      // A leitura veio cheia (51 guardados, 50 lidos): cada Ciente confirmado abre lugar — relê os pendentes (uma vez depois
+      // da sequência de toques), e o 51º aparece. Antes o rodapé ficava vazio com um urgente sem Ciente (KDS-R3-05).
+      if (pendentesNoLimiteRef.current) {
+        if (reposicaoRef.current) clearTimeout(reposicaoRef.current);
+        reposicaoRef.current = setTimeout(() => {
+          reposicaoRef.current = null;
+          void recuperarPendentes();
+        }, ESPERA_DA_REPOSICAO_MS);
+      }
     }
     setAlertas((prev) => prev.filter((x) => x.id !== a.id));
     mostrarToque(`Ciente: ${nome}`);
@@ -1375,8 +1422,9 @@ export default function KdsPage() {
         equipamentoId: kdsSel || undefined,
         ids: ativos.map((p) => p.id),
       });
-      const n = Number(r?.avancados ?? ativos.length);
-      mostrarToque(`${n} pedido${n === 1 ? '' : 's'} finalizado${n === 1 ? '' : 's'}`);
+      // Por CARTÃO, não por etapa, e com o que ficou na tela e o porquê (KDS-R3-04).
+      const aviso = avisoDoFinalizar(r);
+      mostrarToque(aviso.texto, aviso.erro);
     } catch (e: any) {
       mostrarToque(`Não finalizei os pedidos: ${e?.message || 'tente de novo.'}`, true);
     }

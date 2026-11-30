@@ -391,4 +391,41 @@ descrever('pedido de canal aceito pela nuvem com o servidor da loja ligado (ERR-
       db.insert = insertOriginal;
     }
   });
+
+  // IMP-R2-02 (a), rodada 3 (30/11/2026): o CARTÃO da cozinha ainda não tinha descido — a produção devolvia zero, só a via do
+  // caixa entrava, o pedido era marcado e o 3º ciclo continuava sem praça de produção. Agora o pedido espera o cartão: não é
+  // marcado, e quando o cartão chega a volta faz só a produção.
+  it('IMP-R2-02 (a): o cartão da cozinha que ainda não desceu é espera — a volta depois dele faz a produção, sem repetir o caixa', async () => {
+    delete process.env.EDGE_MODE;
+    const l = await loja();
+    const p = await pedidoNovo(l.t, l.u);
+    expect(await delivery.materializarSeNovoExterno(l.t, 'ifood', p.ext)).toBe('aceito');
+    const comanda = (await pedido(p.id)).comanda_id as string;
+    await q('delete from impressao_job where comanda_id = $1', [comanda]);
+    await q(`update pedido_externo set confirmado_em = now() - interval '1 minute' where id = $1`, [p.id]);
+    // O cartão ainda não desceu da nuvem: sai da venda (fica "guardado" numa venda à parte) e volta depois.
+    const [guarda] = await q(
+      `insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1,$2,'fechada',0, now()) returning id`,
+      [l.t, l.u],
+    );
+    const cartoes = (await q(`select id from producao_pedido where comanda_id = $1`, [comanda])).map((c: any) => c.id);
+    expect(cartoes.length).toBeGreaterThan(0);
+    await q(`update producao_pedido set comanda_id = $2 where id = any($1::uuid[])`, [cartoes, guarda.id]);
+    process.env.EDGE_MODE = 'true';
+    process.env.EDGE_UNIDADE_ID = l.u;
+    const proc = new EdgePedidosProcessor(db, delivery);
+    const vias = async () => (await q('select via from impressao_job where comanda_id = $1 order by via', [comanda])).map((x: any) => x.via);
+    await proc.processar();
+    expect(await vias()).toEqual(['cliente']);
+    expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(0); // antes: marcado
+    (proc as any).aceitoFalhouAte.clear();
+    await proc.processar(); // o cartão ainda não chegou: segue esperando, sem repetir o caixa
+    expect(await vias()).toEqual(['cliente']);
+    // O cartão desce.
+    await q(`update producao_pedido set comanda_id = $2 where id = any($1::uuid[])`, [cartoes, comanda]);
+    (proc as any).aceitoFalhouAte.clear();
+    await proc.processar();
+    expect(await vias()).toEqual(['cliente', 'producao']);
+    expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(1);
+  });
 });

@@ -1400,8 +1400,8 @@ export const api = {
   etiquetasValidade: (soVivas = false) => req('/etiquetas-validade' + (soVivas ? '?situacao=vivas' : '')),
   criarEtiqueta: (body: Record<string, unknown>) =>
     req('/etiquetas-validade', { method: 'POST', body: JSON.stringify(body) }),
-  lerEtiqueta: (codigo: string) =>
-    req('/etiquetas-validade/ler', { method: 'POST', body: JSON.stringify({ codigo }) }),
+  lerEtiqueta: (codigo: string, chave?: string) =>
+    req('/etiquetas-validade/ler', { method: 'POST', body: JSON.stringify({ codigo, ...(chave ? { chave } : {}) }) }),
   buscarEtiqueta: (codigo: string) =>
     req('/etiquetas-validade/buscar', { method: 'POST', body: JSON.stringify({ codigo }) }),
   abrirEtiqueta: (id: string) => req(`/etiquetas-validade/${id}/abrir`, { method: 'POST', body: '{}' }),
@@ -2593,8 +2593,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ativo }),
     }),
-  reimprimir: (id: string, equipamentoId?: string | null) =>
-    req(`/impressao/${id}/reimprimir`, { method: 'POST', body: JSON.stringify({ equipamentoId: equipamentoId ?? null }) }),
+  // `visto` (IMP-R3-01, rodada 3): o erro que a tela mostrava (as tentativas) — mudou (outro operador retomou) → 409.
+  reimprimir: (id: string, equipamentoId?: string | null, visto?: { tentativas?: number }) =>
+    req(`/impressao/${id}/reimprimir`, { method: 'POST', body: JSON.stringify({ equipamentoId: equipamentoId ?? null, ...(visto ?? {}) }) }),
   impressaoFila: () => req('/impressao/fila'),
   // Estado de cada impressora (última impressão certa / falha / sem responder) — mig 269.
   impressorasEstado: () => req('/impressao/impressoras/estado'),

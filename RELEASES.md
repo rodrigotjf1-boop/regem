@@ -13,6 +13,38 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria da rodada 3 — KDS, Impressão, Edge e Estoque (30/11; #1541, um PR só; mig 530, nos DOIS lados; ERR-947 a ERR-961,
+  ERR-964 a ERR-990, LIC-726; V139 a V144).** **No servidor da loja:** a descarga antes de reinstalar só libera apagar o banco
+  depois da conferência POR ID com a nuvem (`POST /sync/conferir-envio` — **a NUVEM sobe antes do `.exe`**; com a nuvem sem a
+  rota, a descarga sai 1 e o banco fica) e a resposta do envio cortada depois do 200 não tira nada da fila; a fila de órfãos e a
+  de exclusões são lidas na conexão da transação; scripts — backup sem o `pg_restore` para conferir fica "NAO VERIFICADO", o
+  `nssm set` recusado vira "política pendente", a reversão com destino exclusivo e cópia conferida por SHA-256, o `web.tar` antigo
+  extraído e conferido ao lado (desfazer incompleto = serviços parados), o instalador só diz "API respondeu" com 200 e o certificado
+  local conferido por delegate compilado (o `{ $true }` não rodava no PowerShell 5.1), e o `confiar-certificado.ps1` dos outros PCs
+  da loja passa a baixar a CA (nunca funcionou no 5.1); o id da tentativa da atualização e o R2-07/R2-18 SÓ na atualização seguinte
+  à que instala o `atualizar.ps1` novo (ERR-253); estação — o `hosts` mantém os outros nomes da linha do Regem, a busca atrasada não
+  desfaz a troca confirmada; impressão — a reserva guarda a tentativa (`claim_por = quem#marca`, o aviso repetido não conta de
+  novo), a entrega TCP incerta não repete ("confira a via", e o ícone mostra), a compactação da memória do que saiu é atômica, a
+  falha passageira do banco no comando "imprimir" repete com o mesmo id, a varredura guarda a posição, o "Descartar todos" da
+  estação antiga vale a última lista lida (muda a `RegemEstacao.cs`); KDS — a mescla do cartão separa o aviso de alteração, o
+  Visto e o Ciente da passagem de estação (`mescla-do-kds.mjs`, nos dois lados). **Na nuvem (deploy):** o Entregue do despacho
+  exige todos os cartões prontos; rotina de 60 s fecha o cartão de pedido que já saiu (nos dois lados); a troca de destino trava o
+  produto/setor; a Rota antiga sem a leitura só renomeia; alertas do KDS (filial arquivada/módulo desligado, a última leitura boa
+  dos fusos, o condicional não repete esperando o Ciente); a TV não chama senha vencida; reimprimir só o erro visto (409);
+  Delivery › config e perfis de cupom pela loja escolhida (**muda**: o gerente de uma loja numa empresa com várias grava na linha
+  da loja dele); a perda do cancelamento pelo que a venda baixou; o cardápio da rede esgota só sem saldo em todas as lojas; a nota
+  avulsa exige a validade do produto obrigatório ("não sei" = lote pendente — mig 530); etiqueta (chave da leitura, código único
+  sem índice, saldo na transação, fuso da loja); contagem (contado ≥ 0, relógio do servidor com margem, aviso por hora e minuto);
+  agendar a atualização no fuso da loja; fornecedores com busca e página opcionais (as telas não mudaram). **Mig 530 vale nos dois
+  lados:** a loja aplica com o `.zip` (até lá, as 3 colunas novas não existem na loja). **PEDE `.exe`** (`sync-daemon.mjs`,
+  `mescla-do-kds.mjs`, `achar-servidor.mjs`, `estacao-impressao.mjs`, `impressora-estado.mjs`, `comando-imprimir.mjs`,
+  `escpos.mjs`, `print-agent.mjs`, `atualizar.ps1`, `reverter.ps1`, `atualizacao-comum.ps1`, `servicos-do-windows.ps1`,
+  `instalar-tudo.ps1`, `instalar-servicos.ps1`, `confiar-certificado.ps1`, `RegemEstacao.cs`); o resto vai no `.zip`. O agente das
+  lojas em modo nuvem mudou de novo: copiar `print-agent.mjs` + `escpos.mjs` + `raw-print.ps1`. ⚠️ Avisar o Farol (V63):
+  `docs/integracao-farol.md` mudou (o Entregue exige todos os cartões prontos; a rotina de 60 s fecha o cartão do pedido que saiu).
+  Adiados: EST-R1-04 (consentimento LGPD da foto do desperdício/vistoria — pede migration e tela), EST-R1-08 (ponderação em lote,
+  PR próprio), o "informar a validade depois" da nota avulsa (sem mockup), as telas do seletor de fornecedor (sem mockup) e o QR
+  nativo em EPL (conferir a documentação do PPLB).
 - **Auditoria do Financeiro, rodada 6 — TEF, PDV e caixa (30/11; #1537; sem migration; ERR-942, ERR-943 e reincidências de
   ERR-863, 886, 895 e 897).** Venda dividida com preço que mudou durante o cartão recusa (409 `VENDA_VALOR_MUDOU`) e pede a
   diferença antes de gravar, com a parcela aprovada preservada; cobrança nova com o TEF desligado na filial recusa (409

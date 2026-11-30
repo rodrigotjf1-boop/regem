@@ -145,7 +145,7 @@ export class EstoqueController {
   @Roles('presidente', 'gerente', 'supervisao')
   createCategoria(
     @CurrentUser() user: AuthUser,
-    @Body() dto: { nome: string; cor?: string },
+    @Body() dto: { nome: string; cor?: string; chave?: string }, // `chave`: a intenção (EST-R3-12) — o 2º clique devolve a 1ª
   ) {
     return this.service.createCategoria(user.tenantId, dto);
   }

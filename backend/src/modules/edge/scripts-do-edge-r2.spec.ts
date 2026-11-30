@@ -325,6 +325,8 @@ describe('EDGE-R2-13 e DP-5: o -ComBanco nos quatro casos, com uma pasta de back
       carregar(COMUM, 'Apagar-Pasta'),
       carregar(REVERTER, 'Restaurar-Banco'),
       carregar(REVERTER, 'Restaurar-BancoDoBackup'),
+      carregar(REVERTER, 'Destino-Exclusivo'), // EDGE-R3-03: o destino exclusivo e a cópia conferida
+      carregar(REVERTER, 'Mover-Conferido'),
       carregar(REVERTER, 'Guardar-SobrasDoBackup'),
       carregar(REVERTER, 'Orientacao-BancoNaoRestaurado'),
       `$b = Restaurar-BancoDoBackup ${aspas(bak)} ${restore} ${o.url ? "'postgresql://x@127.0.0.1:1/x'" : '$null'}`,

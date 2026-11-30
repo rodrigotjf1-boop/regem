@@ -16,13 +16,15 @@ import { sql } from 'drizzle-orm';
 import { comandosDoServidor } from '../../common/edge-comando';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { existsSync, readFileSync, readdirSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { MIN_CLIENT_VERSION, MIN_SERVER_VERSION } from './versao';
 import { TelemetriaBridge } from '../../common/telemetria-bridge';
 import { exigirBooleano } from '../../common/exigir';
+import { ehRelogioSemFuso, fusoValido, instanteDoRelogio } from '../../common/relogio-no-fuso';
+import { FUSO_OPERACAO } from '../../common/data';
 import { checarBanco } from '../../common/saude-banco';
 import { rotinasDesligadas } from '../../common/rotinas';
 import {
@@ -131,9 +133,45 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
         erro: j.erro ?? null,
         acaoFinal: j.acaoFinal ?? null,
         ts: j.ts ?? null,
+        // A tentativa que gravou este progresso (EDGE-R2-10, rodada 3): o id do pedido, lido pelo script no começo.
+        tentativa: typeof j.tentativa === 'string' && j.tentativa ? j.tentativa : null,
       };
     } catch {
       return null;
+    }
+  }
+
+  // EDGE-R2-10 (auditoria do edge, rodada 3): o pedido de instalar/reverter ganha um ID de TENTATIVA, gravado em
+  // logs/update-pedido.json logo antes de disparar a tarefa; o atualizar.ps1/reverter.ps1 o lê no começo (e apaga) e o põe
+  // em cada progresso — a tela aceita só o progresso DESTA tentativa (a hora do pedido com 2 s de folga ainda deixava passar o
+  // resultado da anterior gravado 1,5 s antes). false = não conseguiu anotar: a tela usa a regra sem o id.
+  private gravarPedidoDaTentativa(tentativa: string, pedidoEm: string, tipo: 'instalar' | 'reverter'): boolean {
+    try {
+      const pasta = join(process.cwd(), 'logs');
+      mkdirSync(pasta, { recursive: true });
+      writeFileSync(join(pasta, 'update-pedido.json'), JSON.stringify({ tentativa, em: pedidoEm, tipo }));
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`não anotei o pedido da ${tipo === 'instalar' ? 'instalação' : 'reversão'}: ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
+  // EDGE-R3-07 (auditoria do edge, rodada 3): o fuso CADASTRADO da loja deste servidor (`unidade.timezone`) — o agendamento é
+  // lido e mostrado nele, não no do navegador. Sem a loja definida: a única loja da empresa; mais de uma, ou fuso inválido: o
+  // fuso da operação. Nunca lança.
+  async fusoDaLoja(): Promise<string> {
+    const loja = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
+    try {
+      const r: any = loja
+        ? await this.db.execute(sql`select timezone from unidade where id = ${loja}::uuid`)
+        : await this.db.execute(sql`select timezone from unidade where deleted_at is null`);
+      const linhas = (r.rows ?? r) as any[];
+      const fuso = linhas.length === 1 ? String(linhas[0]?.timezone ?? '').trim() : '';
+      return fusoValido(fuso) ? fuso : FUSO_OPERACAO;
+    } catch (e: any) {
+      this.logger.warn(`fusoDaLoja: ${e?.message ?? e}`);
+      return FUSO_OPERACAO;
     }
   }
 
@@ -149,6 +187,8 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       ultima: disp || null,
       notas: (await this.getState('update_notas')) || null,
       agendadaPara: (await this.getState('update_agendado_para')) || null,
+      // O fuso da loja (EDGE-R3-07): a tela escolhe e mostra o horário do agendamento nele.
+      fuso: await this.fusoDaLoja(),
       // O gestor reverteu ESTA versão antes — instalar de novo exige confirmação.
       revertida: !!disp && revertida === disp,
       // A distribuição RECOLHEU a versão que este servidor roda (a tela avisa).
@@ -320,13 +360,18 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
         await this.setState('update_agendado_para', '');
         return { agendadaPara: null };
       }
-      const t = Date.parse(String(dto.agendarPara));
+      // EDGE-R3-07: o horário de parede (sem fuso, o do campo da tela) é lido no fuso da LOJA; o instante com fuso (tela
+      // antiga) vale como veio.
+      const fuso = await this.fusoDaLoja();
+      const t = ehRelogioSemFuso(dto.agendarPara)
+        ? (instanteDoRelogio(dto.agendarPara, fuso)?.getTime() ?? NaN)
+        : Date.parse(String(dto.agendarPara));
       const agora = Date.now();
       if (!Number.isFinite(t) || t < agora - 60_000 || t > agora + 7 * 86400_000)
         throw new BadRequestException('Escolha um horário entre agora e os próximos 7 dias.');
       const iso = new Date(t).toISOString();
       await this.setState('update_agendado_para', iso);
-      return { agendadaPara: iso, versao: disp };
+      return { agendadaPara: iso, versao: disp, fuso };
     }
 
     if (!forcar) {
@@ -355,9 +400,11 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     // como resultado o progresso gravado depois dela — antes, o `ok` da instalação ANTERIOR, ainda no arquivo,
     // encerrava o acompanhamento da nova no primeiro segundo (EDGE-R2-10).
     const pedidoEm = new Date().toISOString();
+    const tentativa = randomUUID();
+    const anotou = this.gravarPedidoDaTentativa(tentativa, pedidoEm, 'instalar');
     try {
       await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeUpdate']);
-      return { iniciada: true, versao: disp, pedidoEm };
+      return { iniciada: true, versao: disp, pedidoEm, tentativa: anotou ? tentativa : null };
     } catch (e: any) {
       throw new InternalServerErrorException(
         `Não consegui iniciar a atualização: ${e.message}`,
@@ -372,9 +419,11 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     if (this.atualizacaoEmCurso())
       throw new ConflictException({ message: 'Uma atualização está em andamento. Aguarde terminar para reverter.', details: { emCurso: true } });
     const pedidoEm = new Date().toISOString(); // a tela acompanha só o progresso desta reversão (EDGE-R2-10)
+    const tentativa = randomUUID();
+    const anotou = this.gravarPedidoDaTentativa(tentativa, pedidoEm, 'reverter');
     try {
       await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeRollback']);
-      return { iniciada: true, pedidoEm };
+      return { iniciada: true, pedidoEm, tentativa: anotou ? tentativa : null };
     } catch (e: any) {
       throw new InternalServerErrorException(
         `Não consegui iniciar o rollback: ${e.message}`,

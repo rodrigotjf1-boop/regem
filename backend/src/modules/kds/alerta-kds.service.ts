@@ -80,6 +80,8 @@ export class AlertaKdsService {
   private mostradosDaNuvem = new Map<string, number>();
   private leuMostrados = false;
   private avisouGravarMostrados = false;
+  /** O "já mostrei" mudou e ainda não ficou no banco (a gravação falhou): a volta seguinte grava de novo (KDS-R2-10, rodada 3). */
+  private gravacaoPendente = false;
   private conferindo = false;
 
   constructor(
@@ -248,6 +250,10 @@ export class AlertaKdsService {
       // 1ª leitura falhava, o mapa ficava vazio para sempre e a volta seguinte mostrava de novo, com som, os avisos dos
       // últimos 3 min. Sem a leitura, esta volta não mostra nada e tenta de novo na próxima.
       if (!this.leuMostrados && !(await this.lerMostrados())) return;
+      // A gravação do "já mostrei" que falhou numa volta anterior (rodada 3, KDS-R2-10): só se tentava de novo quando um aviso
+      // NOVO descia — numa volta saudável sem novidade o recibo seguia vazio no banco, e o reinício dentro da janela mandava o
+      // mesmo aviso outra vez, com som. Agora toda volta refaz a gravação pendente até ela entrar.
+      if (this.gravacaoPendente) await this.gravarMostrados();
       const agora = Date.now();
       for (const [id, em] of this.mostradosDaNuvem) if (agora - em > LEMBRA_MOSTRADO_MS) this.mostradosDaNuvem.delete(id);
       // KDS-R1-12: os já mostrados ficam FORA da consulta (antes a volta lia os 50 mais antigos e pulava os mostrados —
@@ -309,12 +315,16 @@ export class AlertaKdsService {
     return true;
   }
 
+  // Só deixa de estar pendente quando o banco CONFIRMOU a gravação (a instrução voltou sem erro).
   private async gravarMostrados() {
+    this.gravacaoPendente = true;
     try {
       const valor = JSON.stringify(Object.fromEntries(this.mostradosDaNuvem));
       await this.db.execute(sql`
         insert into sync_state (chave, valor) values (${CHAVE_MOSTRADOS}, ${valor})
         on conflict (chave) do update set valor = excluded.valor`);
+      this.gravacaoPendente = false;
+      this.avisouGravarMostrados = false;
     } catch (e: any) {
       if (!this.avisouGravarMostrados) {
         this.avisouGravarMostrados = true;

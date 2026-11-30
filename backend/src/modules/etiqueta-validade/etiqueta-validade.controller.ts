@@ -73,7 +73,8 @@ export class EtiquetaValidadeController {
   @Roles(...TODOS)
   @RequirePerm('desperdicio')
   ler(@CurrentUser() user: AuthUser, @Body() dto: any) {
-    return this.service.lerCodigo(user.tenantId, user.colaboradorId, dto?.codigo);
+    // `chave`: a tentativa de leitura (EST-R3-04) — a mesma leitura repetida devolve o que a 1ª fez.
+    return this.service.lerCodigo(user.tenantId, user.colaboradorId, dto?.codigo, dto?.chave);
   }
 
   // Busca por código (read-only) — o Ponto de baixa lê, mostra e decide a ação.

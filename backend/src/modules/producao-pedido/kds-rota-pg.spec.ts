@@ -98,7 +98,9 @@ descrever('Rota da cozinha (Postgres)', () => {
     expect(emitidos.some((e) => e.nome === 'kds.telas.mudou')).toBe(true);
     // Paralelo: Chapa e Montagem na mesma etapa, os dois mandando para o Despacho.
     const paralelo = [{ nome: 'Preparo', kds: [CHAPA, MONT] }, { nome: '', kds: [DESP] }];
-    expect((await svc.salvarRotaDaCozinha(T, ATOR, U, { etapas: paralelo, vai: { [CHAPA]: DESP, [MONT]: DESP } })).etapas).toEqual(paralelo);
+    // A rota já guardada muda a ordem só com a leitura que a tela abriu (`base`, KDS-R2-09 — rodada 3).
+    const base = { etapas: r.etapas, vai: Object.fromEntries(r.kds.map((k: any) => [k.id, k.proximoKdsId ?? null])) };
+    expect((await svc.salvarRotaDaCozinha(T, ATOR, U, { etapas: paralelo, vai: { [CHAPA]: DESP, [MONT]: DESP }, base })).etapas).toEqual(paralelo);
   });
 
   it('recusa sem gravar nada: despacho no meio, "vai para" para trás, KDS de outra loja ou de entrega', async () => {

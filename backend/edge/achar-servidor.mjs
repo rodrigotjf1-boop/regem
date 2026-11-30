@@ -149,28 +149,59 @@ function semONome(linha) {
   return [`${recuo}${ip} ${outros.join(' ')}`, comentario, MARCA_RETIRADO].filter(Boolean).join(' ');
 }
 
+// A linha do Regem (com a marca) sem o regem.local e sem a marca — ou null se ela só tinha o regem.local (sai inteira).
+// EDGE-R2-19 (auditoria do edge, rodada 3): alguém acrescentou balanca.local e painel.local NA linha que a própria estação
+// escreveu; a troca de IP e a retirada descartavam a linha inteira e os dois nomes paravam de resolver. Agora eles ficam no IP
+// de antes, com o comentário que tinham e a marca de "regem.local retirado".
+function semALinhaDoRegem(linha) {
+  const s = String(linha);
+  const k = s.indexOf(MARCA_HOSTS);
+  const antes = s.slice(0, k);
+  const depois = s.slice(k + MARCA_HOSTS.length).trim(); // o que alguém escreveu depois da marca: comentário
+  const i = antes.indexOf('#');
+  const dados = i >= 0 ? antes.slice(0, i) : antes;
+  const juntos = [i >= 0 ? antes.slice(i).trim() : '', depois].filter(Boolean).join(' ');
+  const comentario = juntos && !juntos.startsWith('#') ? `# ${juntos}` : juntos; // nunca vira nome no hosts
+  const [ip, ...nomes] = dados.trim().split(/\s+/);
+  const outros = nomes.filter((n) => n && n.toLowerCase() !== NOME_DO_SERVIDOR);
+  if (!ip || !outros.length) return null;
+  const recuo = dados.match(/^\s*/)[0];
+  return [`${recuo}${ip} ${outros.join(' ')}`, comentario, MARCA_RETIRADO].filter(Boolean).join(' ');
+}
+
+// As linhas do hosts sem nenhuma que dê IP ao regem.local: a do Regem perde o nome e a marca (`semALinhaDoRegem`); a escrita à
+// mão perde o nome (`semONome`). As outras ficam como estavam.
+function linhasSemONome(texto) {
+  const linhas = String(texto ?? '')
+    .split(/\r?\n/)
+    .map((l) => (l.includes(MARCA_HOSTS) ? semALinhaDoRegem(l) : mapeiaONome(l) ? semONome(l) : l))
+    .filter((l) => l !== null);
+  while (linhas.length && linhas[linhas.length - 1] === '') linhas.pop();
+  return linhas;
+}
+
 /**
- * O arquivo hosts com UMA linha do Regem: `IP regem.local` com a marca. A linha antiga do Regem sai; a
- * linha de regem.local escrita à mão (um técnico, antes) perde o regem.local — o Windows usaria a dela, com o
- * IP velho —: comentada se só tinha ele, ou só sem ele se tinha outros nomes. As outras linhas ficam como
- * estavam (inclusive as de outros programas). Mantém o fim de linha do arquivo (CRLF no Windows).
+ * O arquivo hosts com UMA linha do Regem: `IP regem.local` com a marca. A linha antiga do Regem sai (se tinha outros
+ * nomes, só o regem.local e a marca saem dela — EDGE-R2-19); a linha de regem.local escrita à mão (um técnico, antes)
+ * perde o regem.local — o Windows usaria a dela, com o IP velho —: comentada se só tinha ele, ou só sem ele se tinha
+ * outros nomes. As outras linhas ficam como estavam (inclusive as de outros programas). Mantém o fim de linha do arquivo
+ * (CRLF no Windows).
  */
 export function hostsComServidor(texto, ip) {
   if (!ehIpv4(ip)) throw new Error('IP inválido para o hosts');
   const eol = /\r\n/.test(texto ?? '') ? '\r\n' : '\n';
-  const linhas = String(texto ?? '')
-    .split(/\r?\n/)
-    .filter((l) => !l.includes(MARCA_HOSTS))
-    .map((l) => (mapeiaONome(l) ? semONome(l) : l));
-  while (linhas.length && linhas[linhas.length - 1] === '') linhas.pop();
+  const linhas = linhasSemONome(texto);
   linhas.push(`${ip} ${NOME_DO_SERVIDOR} ${MARCA_HOSTS}`);
   return linhas.join(eol) + eol;
 }
 
-/** O hosts sem a linha do Regem (as outras ficam). */
+/** O hosts sem a linha do Regem (as outras ficam; os outros nomes da linha do Regem também — EDGE-R2-19). */
 export function hostsSemServidor(texto) {
   const eol = /\r\n/.test(texto ?? '') ? '\r\n' : '\n';
-  const linhas = String(texto ?? '').split(/\r?\n/).filter((l) => !l.includes(MARCA_HOSTS));
+  const linhas = String(texto ?? '')
+    .split(/\r?\n/)
+    .map((l) => (l.includes(MARCA_HOSTS) ? semALinhaDoRegem(l) : l))
+    .filter((l) => l !== null);
   while (linhas.length && linhas[linhas.length - 1] === '') linhas.pop();
   return linhas.join(eol) + eol;
 }

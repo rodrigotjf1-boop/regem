@@ -40,6 +40,15 @@ export function soAMaisNova() {
   });
 }
 
+/**
+ * O filtro que a tela mostra AGORA, para a releitura que nasce depois de uma espera (EST-R2-15, reteste da rodada 3): a função
+ * guardada no clique ("Gerar snapshot") fecha sobre o período DAQUELE render — depois da resposta, ela relia outubro com a tela
+ * já em novembro. `ref.current` é atualizado a cada render; quem relê depois de um `await` lê por aqui.
+ */
+export function periodoDaTela<T>(ref: { current: T }): T {
+  return ref.current;
+}
+
 /** O estado de uma leitura para a tela: "carregando", "erro" (com a última lista boa, se houver) ou "ok". */
 export type EstadoDaLeitura = 'carregando' | 'erro' | 'ok';
 

@@ -26,10 +26,30 @@ function Diga($m) {
   try { Add-Content -Path $script:log -Value $l } catch {}
 }
 
+# EDGE-R2-10 (auditoria do edge, rodada 3): a TENTATIVA que a tela acompanha. A API grava logs\update-pedido.json (o id e a
+# hora do pedido) logo antes de disparar a tarefa; o primeiro status desta execucao le o arquivo, o APAGA (nao serve a outra
+# execucao, como a agendada) e passa a gravar o id em cada status. Pedido de mais de 15 min: nao e desta execucao.
+$script:tentativa = $null
+$script:tentativaLida = $false
+function Ler-TentativaDoPedido {
+  if ($script:tentativaLida) { return }
+  $script:tentativaLida = $true
+  try {
+    $arq = Join-Path (Split-Path -Parent $script:statusFile) 'update-pedido.json'
+    if (-not (Test-Path -LiteralPath $arq)) { return }
+    $p = [System.IO.File]::ReadAllText($arq) | ConvertFrom-Json
+    [System.IO.File]::Delete($arq)
+    $em = [DateTime]::Parse([string]$p.em, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+    if (([DateTime]::UtcNow - $em.ToUniversalTime()).TotalMinutes -le 15 -and $p.tentativa) { $script:tentativa = [string]$p.tentativa }
+  } catch {}
+}
+
 # Status para a tela Servidor. SEM BOM: com BOM o JSON.parse da API falhava e a barra de
 # progresso nunca aparecia (ERR-055).
 function Grava-Status($obj) {
   try {
+    Ler-TentativaDoPedido
+    if ($script:tentativa) { $obj['tentativa'] = $script:tentativa }
     $obj['ts'] = (Get-Date -Format o)
     [System.IO.File]::WriteAllText($script:statusFile, ($obj | ConvertTo-Json -Compress), $script:Utf8SemBom)
   } catch {}

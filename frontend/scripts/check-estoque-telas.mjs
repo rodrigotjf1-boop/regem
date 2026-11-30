@@ -217,6 +217,100 @@ try {
     assert.match(corpo, /intencaoDoFornecedor = null/);
   });
 
+  // ── Auditoria do Estoque, RODADA 3 (30/11/2026) ──────────────────────────────────────────────────────────────────────────
+  const R = await carregar(join(src, 'lib', 'leitura-da-etiqueta.ts'), 'leitura-etiqueta.mjs');
+  const O = await carregar(join(src, 'lib', 'campo-opcional.ts'), 'campo-opcional.mjs');
+
+  await caso('EST-R2-14 (o caso do auditor): desmarcado o Açúcar e marcado o Pacote (comercial Xarope de agave), o Xarope fica repetido', async () => {
+    const acucarR3 = { linha: 2, situacao: 'novo', unidadeArquivo: 'kg', chaves: ['acucar', 'pacote 5 kg'] };
+    const pacoteR3 = { linha: 3, situacao: 'repetido', unidadeArquivo: 'un', repetidoDe: 2, situacaoSemRepeticao: 'novo', chaves: ['pacote 5 kg', 'xarope de agave'] };
+    const xaropeR3 = { linha: 4, situacao: 'novo', unidadeArquivo: 'L', chaves: ['xarope de agave'] };
+    const linhas = [acucarR3, pacoteR3, xaropeR3];
+    const marcados = new Set([3, 4]);
+    const classes = I.classificarNaSelecao(linhas, marcados);
+    assert.equal(classes.get(3).situacao, 'novo');
+    assert.deepEqual(classes.get(4), { situacao: 'repetido', repetidoDe: 3 }); // o seletor oferecia os dois
+    assert.deepEqual(confereComAGravacao(linhas, marcados), [3]);
+  });
+
+  await caso('EST-R3-04: o reenvio do MESMO código leva a mesma chave; outro código (ou depois da resposta) leva outra', async () => {
+    let seq = 0;
+    const nova = () => `k${++seq}`;
+    const t1 = R.tentativaDaLeitura(null, ' 123456789012 ', nova);
+    assert.deepEqual(t1, { codigo: '123456789012', chave: 'k1' });
+    assert.equal(R.tentativaDaLeitura(t1, '123456789012', nova).chave, 'k1'); // a resposta se perdeu: a mesma tentativa
+    assert.equal(R.tentativaDaLeitura(t1, '999999999999', nova).chave, 'k2');
+    assert.equal(R.tentativaDaLeitura(null, '123456789012', nova).chave, 'k3'); // a resposta chegou (null): leitura nova
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const corpo = tela.slice(tela.indexOf('async function ler('), tela.indexOf('async function abrir('));
+    assert.match(corpo, /tentativa\.current = tentativaDaLeitura\(tentativa\.current, codigo, uuid\)/);
+    assert.match(corpo, /api\.lerEtiqueta\(codigo\.trim\(\), tentativa\.current\.chave\)/);
+    assert.ok(corpo.indexOf('tentativa.current = null') > corpo.indexOf('api.lerEtiqueta('), 'a tentativa só acaba com a resposta');
+  });
+
+  await caso('EST-R3-06: o contado negativo é erro no campo (zero e vazio valem) e trava o salvar', async () => {
+    assert.match(C.erroDoContado('-2'), /não pode ser negativo/);
+    assert.equal(C.erroDoContado('0'), null);
+    assert.equal(C.erroDoContado(''), null);
+    assert.equal(C.erroDoContado('3,5'), null);
+    const tela = ler(join('components', 'estoque', 'contagem-contar.tsx'));
+    assert.match(tela, /if \(salvando \|\| comErro\) return/);
+    assert.match(tela, /disabled=\{salvando \|\| contados === 0 \|\| comErro > 0\}/);
+  });
+
+  await caso('EST-R3-07: o relógio corrigido pelo servidor — 35 s atrasado vira a hora certa; a margem vai junto', async () => {
+    const enviado = Date.parse('2026-11-30T15:00:00.000Z'); // o aparelho, 35 s atrasado
+    const r = C.relogioDaContagem('2026-11-30T15:00:35.400Z', enviado, enviado + 800);
+    assert.deepEqual(r, { desvio: 35_000, incerteza: 400 });
+    assert.equal(C.horaDaLeitura(r, Date.parse('2026-11-30T15:01:00.000Z')), '2026-11-30T15:01:35.000Z');
+    assert.equal(C.margemDoRelogio(r), 2_400);
+    assert.equal(C.margemDoRelogio(null), undefined);
+    assert.equal(C.relogioDaContagem(undefined, enviado, enviado + 10), null);
+    const a = C.avisoDaContagem({ recontar: [{ itemId: 'l', motivo: 'movimento_na_hora' }] }, true, () => 'Lata');
+    assert.match(a.texto, /Lata \(houve venda ou produção na hora da leitura\)/);
+    const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
+    assert.match(secao, /relogio: relogioDaContagem\(exec\?\.agora, enviadoEm, Date\.now\(\)\)/);
+    const tela = ler(join('components', 'estoque', 'contagem-contar.tsx'));
+    assert.match(tela, /horaDaLeitura\(relogio\)/);
+    assert.match(tela, /margemRelogioMs: margemDoRelogio\(relogio\)/);
+    assert.doesNotMatch(tela, /\[itemId\]: new Date\(\)\.toISOString\(\)/, 'a hora da leitura não sai mais do relógio do aparelho');
+  });
+
+  await caso('EST-R3-09: apagar a validade, o prazo após aberto e a categoria manda null; o que já era vazio fica ausente', async () => {
+    assert.equal(O.textoOpcionalDaEdicao('', '2026-12-01'), null);
+    assert.equal(O.textoOpcionalDaEdicao('', null), undefined);
+    assert.equal(O.textoOpcionalDaEdicao('2026-12-05', '2026-12-01'), '2026-12-05');
+    assert.equal(O.valorOpcionalDaEdicao('', 3), null);
+    const form = ler(join('components', 'estoque', 'produto-form.tsx'));
+    assert.match(form, /validade: textoOpcionalDaEdicao\(validade,/);
+    assert.match(form, /validadeAbertoDias: valorOpcionalDaEdicao\(validadeAbertoDias,/);
+    assert.match(form, /categoriaItemId: textoOpcionalDaEdicao\(categoriaItemId,/);
+  });
+
+  await caso('EST-R3-12: "Criar categoria" trava enquanto cria e manda a chave presa ao nome', async () => {
+    const form = ler(join('components', 'estoque', 'produto-form.tsx'));
+    const corpo = form.slice(form.indexOf('async function criarCategoria'), form.indexOf('async function criarCategoria') + 900);
+    assert.match(corpo, /criandoCat\.current\) return/);
+    assert.match(corpo, /chave: intencaoCat\.current\.chave/);
+    assert.match(corpo, /finally \{\s*criandoCat\.current = false/);
+  });
+
+  await caso('EST-R3-10: a gaveta "Nova lista" de contagem manda a chave da intenção (só na criação)', async () => {
+    const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
+    assert.match(secao, /const chave = useRef\(uuid\(\)\)\.current/);
+    assert.match(secao, /\.\.\.\(lista\?\.id \? \{\} : \{ chave \}\)/);
+  });
+
+  await caso('EST-R2-15 (reteste): depois do snapshot a releitura é a do período da tela de AGORA, não o do clique', async () => {
+    const box = { current: { inicio: '2026-10-01', fim: '2026-10-31' } };
+    box.current = { inicio: '2026-11-01', fim: '2026-11-30' }; // a pessoa trocou o período durante o snapshot
+    assert.deepEqual(L.periodoDaTela(box), { inicio: '2026-11-01', fim: '2026-11-30' });
+    const pagina = ler(join('app', 'estoque', 'page.tsx'));
+    const snap = pagina.slice(pagina.indexOf('async function bootstrapSnapshot'), pagina.indexOf('async function resolverAlerta'));
+    assert.match(snap, /const agora = periodoDaTela\(periodo\);\s*await carregar\(agora\.inicio, agora\.fim\)/);
+    assert.doesNotMatch(snap, /carregar\(inicio, fim\)/);
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

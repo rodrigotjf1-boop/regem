@@ -64,6 +64,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { MOTIVO_PERDA_CANCELAMENTO } from '../desperdicio/motivos';
 import { lerItensDaPerda, type ItemDaPerda } from './itens-da-perda';
+import { ratearConsumoRegistrado, type ItemDaVenda } from './consumo-registrado';
 export type { ItemDaPerda } from './itens-da-perda';
 import {
   adicionaisDoCanalPorItem,
@@ -164,8 +165,9 @@ export class VendasService {
     tenantId: string,
     itemId: string,
     unidadeId: string | null = null,
+    db: any = this.db, // a leitura de quem chama (EST-R2-05: a disponibilidade lê tudo num retrato só)
   ): Promise<number> {
-    const r: any = await this.db.execute(sql`
+    const r: any = await db.execute(sql`
       select coalesce(sum(case tipo
                when 'entrada' then quantidade
                when 'saida'   then -quantidade
@@ -189,23 +191,32 @@ export class VendasService {
     produtoId: string,
     unidadeId: string | null = null,
   ): Promise<{ disponivel: number | null; podeEncomendar: boolean }> {
-    const [p] = await this.db
-      .select()
-      .from(produto)
-      .where(and(eq(produto.id, produtoId), eq(produto.tenantId, tenantId)));
-    if (!p) return { disponivel: 0, podeEncomendar: false };
-    if (!p.controlaEstoque) return { disponivel: null, podeEncomendar: !!p.fichaId };
-    const consumo = new Map<string, number>();
-    await this.acumularProduto(this.db, tenantId, p, 1, 1, [], consumo);
-    if (consumo.size === 0) return { disponivel: null, podeEncomendar: !!p.fichaId };
-    let disp = Infinity;
-    for (const [itemId, porUn] of consumo) {
-      if (!(porUn > 0)) continue;
-      const saldo = await this.saldoItem(tenantId, itemId, unidadeId);
-      disp = Math.min(disp, Math.floor(saldo / porUn));
-    }
-    const disponivel = Number.isFinite(disp) ? Math.max(disp, 0) : null;
-    return { disponivel, podeEncomendar: !!p.fichaId };
+    // UM RETRATO SÓ (EST-R2-05 da auditoria do Estoque, rodada 3): a árvore do combo é lida combo a combo e os saldos insumo a
+    // insumo, cada um numa consulta. O combo com dois ramos que usam o MESMO subcombo, consultado durante a troca de "3 latas" por
+    // "4 sucos", lia um ramo antes e outro depois da troca (3 latas + 4 sucos) e respondia 4 — antes e depois, 2. Agora tudo é
+    // lido numa transação `repeatable read` só de leitura: a mesma composição em todas as ocorrências e os saldos do mesmo instante.
+    return this.db.transaction(
+      async (tx) => {
+        const [p] = await tx
+          .select()
+          .from(produto)
+          .where(and(eq(produto.id, produtoId), eq(produto.tenantId, tenantId)));
+        if (!p) return { disponivel: 0, podeEncomendar: false };
+        if (!p.controlaEstoque) return { disponivel: null, podeEncomendar: !!p.fichaId };
+        const consumo = new Map<string, number>();
+        await this.acumularProduto(tx, tenantId, p, 1, 1, [], consumo);
+        if (consumo.size === 0) return { disponivel: null, podeEncomendar: !!p.fichaId };
+        let disp = Infinity;
+        for (const [itemId, porUn] of consumo) {
+          if (!(porUn > 0)) continue;
+          const saldo = await this.saldoItem(tenantId, itemId, unidadeId, tx);
+          disp = Math.min(disp, Math.floor(saldo / porUn));
+        }
+        const disponivel = Number.isFinite(disp) ? Math.max(disp, 0) : null;
+        return { disponivel, podeEncomendar: !!p.fichaId };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   /**
@@ -1474,7 +1485,7 @@ export class VendasService {
     atorId: string | null,
     dados: { senha?: number | null; senhaPrefixo?: string | null; mesa?: string | null; itens: any[]; total: number; forma?: string | null },
     terminalId?: string | null,
-    alvoPreferido?: string | null,
+    alvoPreferido?: string | string[] | null, // a lista: a via do pedido alterado numa gravação só (IMP-R1-31, rodada 3)
     qrData?: string | null,
     // `cabecalho`: texto pronto que vai no ALTO da via (o destaque do pedido alterado, mig 362).
     opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; cabecalho?: string } = {},
@@ -1633,7 +1644,8 @@ export class VendasService {
     // Pedido ALTERADO (mig 362): o destaque no alto, o "<< NOVO" nos itens que entraram e a impressora que já tinha
     // imprimido a via (sem ela, a regra de sempre escolhe).
     // `forma`: a que sai na via no lugar da gravada na venda (o totem cobrado no balcão, "PAGO NO CAIXA" — 16/11/2026).
-    alterado?: { cabecalho: string; novos?: Set<string>; alvo?: string | null; forma?: string },
+    // `alvo` pode ser a LISTA das impressoras que já imprimiram a via (IMP-R1-31, rodada 3): uma gravação só para todas.
+    alterado?: { cabecalho: string; novos?: Set<string>; alvo?: string | string[] | null; forma?: string },
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const [c] = await this.db
       .select()
@@ -2684,10 +2696,30 @@ export class VendasService {
       .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
     if (!c) throw new NotFoundException('Venda não encontrada.');
     const escolhidos = await this.itensDaPerda(tx, tenantId, comandaId, selecao);
+    // O CONSUMO REGISTRADO da venda (EST-R3-02 da auditoria do Estoque, rodada 3): a perda sai do que a venda REALMENTE baixou,
+    // rateado entre os itens (`consumo-registrado.ts`) — não da composição de agora. O combo de 3 latas que passou a ter 4 sucos,
+    // cancelado com 1 de 2 perdido, lançava 4 sucos como desperdício; agora, 3 latas. Sem saída registrada, a composição de agora.
+    const saidas: any = await tx.execute(sql`
+      select item_id as "itemId", coalesce(sum(quantidade), 0)::float8 as q
+        from movimento_estoque
+       where tenant_id = ${tenantId} and ref_tipo = 'venda' and ref_id = ${comandaId} and tipo = 'saida'
+       group by item_id`);
+    const registrado = new Map<string, number>((saidas.rows ?? saidas).map((x: any) => [String(x.itemId), Number(x.q) || 0]));
+    let doRegistrado: Map<string, Map<string, number>> | null = null;
+    if (registrado.size) {
+      const todos = await tx
+        .select()
+        .from(comandaItem)
+        .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId)));
+      const comTeorico: ItemDaVenda[] = [];
+      for (const x of todos)
+        comTeorico.push({ id: x.id, quantidade: Number(x.quantidade) || 1, teorico: await this.consumoDoItem(tx, tenantId, x, opts.venda) });
+      doRegistrado = ratearConsumoRegistrado(registrado, comTeorico);
+    }
     let n = 0;
     let custoTotal = 0;
     for (const { it, qtd } of escolhidos) {
-      const inteiro = await this.consumoDoItem(tx, tenantId, it, opts.venda);
+      const inteiro = doRegistrado ? (doRegistrado.get(it.id) ?? new Map<string, number>()) : await this.consumoDoItem(tx, tenantId, it, opts.venda);
       const fracao = qtd / (Number(it.quantidade) || 1);
       const consumo: { insumo: string; q: number; custo: number | null }[] = [];
       let custoDoItem = 0;

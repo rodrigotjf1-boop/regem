@@ -35,6 +35,7 @@ import { hojeISO, somarDias } from '../../common/data';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { uuidDeChave } from '../../common/id-deterministico';
 import {
   contarLojas,
   gravarEstoqueMinimoDaLoja,
@@ -247,8 +248,11 @@ export class EstoqueService {
           ),
         );
       if (!alvo) throw new NotFoundException('Item não encontrado');
-      await gravarEstoqueMinimoDaLoja(this.db, tenantId, id, atual!, Number(dto.estoqueMinimo));
+      // O mínimo do produto DA PRÓPRIA LOJA vai na MESMA transação do cadastro, depois das conferências (EST-R3-08 da auditoria do
+      // Estoque, rodada 3): antes era gravado aqui, fora dela — a troca de kg para g era recusada (o produto tem histórico) e o
+      // mínimo da filial já tinha ido de 1 para 50 kg. O produto compartilhado (sem loja) só grava o mínimo da loja e sai.
       if (alvo.unidadeId == null) {
+        await gravarEstoqueMinimoDaLoja(this.db, tenantId, id, atual!, Number(dto.estoqueMinimo));
         await this.auditoria.registrar({
           tenantId,
           atorId: ator?.colaboradorId,
@@ -364,6 +368,7 @@ export class EstoqueService {
       }
       const [salvo] = await tx.update(itemEstoque).set(patch).where(doItem).returning();
       if (!salvo) throw new NotFoundException('Item não encontrado');
+      if (minimoDaLoja) await gravarEstoqueMinimoDaLoja(tx, tenantId, id, atual!, Number(dto.estoqueMinimo)); // EST-R3-08
       if (conversoes) await this.gravarConversoes(tx, tenantId, id, conversoes);
       if (velho)
         fichasAjustadas = await this.reconverterFichas(
@@ -685,12 +690,20 @@ export class EstoqueService {
       .where(and(eq(categoriaItem.tenantId, tenantId), isNull(categoriaItem.deletedAt)))
       .orderBy(categoriaItem.nome);
   }
-  async createCategoria(tenantId: string, dto: { nome: string; cor?: string }) {
+  // Com a chave da intenção (EST-R3-12 da auditoria do Estoque, rodada 3 — o padrão do fornecedor, EST-R2-21): dois cliques em
+  // "Criar categoria" na ficha do produto criavam duas categorias iguais. A categoria nasce com o id da chave e o 2º envio (ou o
+  // reenvio depois de a resposta se perder) devolve a primeira. Sem chave (outras telas), como antes.
+  async createCategoria(tenantId: string, dto: { nome: string; cor?: string; chave?: string }) {
+    const chave = typeof dto?.chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(dto.chave) ? dto.chave : null;
+    const id = chave ? uuidDeChave('categoria-item', tenantId, chave) : null;
     const [row] = await this.db
       .insert(categoriaItem)
-      .values({ tenantId, nome: dto.nome, cor: dto.cor })
+      .values({ ...(id ? { id } : {}), tenantId, nome: dto.nome, cor: dto.cor })
+      .onConflictDoNothing({ target: categoriaItem.id })
       .returning();
-    return row;
+    if (row || !id) return row;
+    const [ja] = await this.db.select().from(categoriaItem).where(and(eq(categoriaItem.id, id), eq(categoriaItem.tenantId, tenantId)));
+    return ja;
   }
   async removerCategoria(tenantId: string, id: string) {
     const [row] = await this.db

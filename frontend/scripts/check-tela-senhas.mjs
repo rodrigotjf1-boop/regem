@@ -217,6 +217,61 @@ try {
     assert.match(gaveta, /setSom\(agora\.som\)/);
   });
 
+  // Rodada 3 (KDS-R1-13): com uma senha nova a cada 4 s a coluna voltava à página 1 (e a nova medição zerava a página e o
+  // relógio) — a 74ª senha não aparecia em 25 amostras. Agora quem chama fica FIXA no alto e a página continua andando.
+  caso('KDS-R1-13: senha nova a cada 4 s — quem chama fica em todas as páginas e a coluna continua girando até a 74ª', () => {
+    let lista = Array.from({ length: 74 }, (_, i) => ({ id: `p${i}` })); // p0 = a mais nova, p73 = a 74ª
+    const vistas = new Set();
+    const vistasAntes = new Set();
+    for (let k = 0; k < 25; k++) {
+      const t = k * 4000;
+      const nova = { id: `n${k}` };
+      lista = [nova, ...lista];
+      const chamam = new Set([nova.id, ...(k ? [`n${k - 1}`] : [])]); // a nova (e a anterior, ainda em destaque)
+      const p = tela.paginaDaColuna(lista, 25, Math.floor(t / tela.TROCA_DE_PAGINA_MS), chamam);
+      assert.ok(p.itens.some((s) => s.id === nova.id), 'a que chama está na página que a TV mostra');
+      assert.ok(p.itens.length <= 25);
+      p.itens.forEach((s) => vistas.add(s.id));
+      // o jeito antigo: cada senha nova voltava à página 1, sem fixar
+      tela.paginaDaColuna(lista, 25, 0).itens.forEach((s) => vistasAntes.add(s.id));
+    }
+    assert.ok(vistas.has('p73'), 'a 74ª senha aparece');
+    assert.ok(!vistasAntes.has('p73'), 'no jeito antigo ela nunca aparecia (o defeito reproduzido)');
+    // as fixas não repetem nas páginas do resto, e as páginas juntas cobrem todas
+    const s = Array.from({ length: 60 }, (_, i) => ({ id: `s${i}` }));
+    const fixas = new Set(['s0']);
+    const todas = [0, 1, 2].flatMap((pg) => tela.paginaDaColuna(s, 25, pg, fixas).itens.map((x) => x.id));
+    assert.deepEqual(new Set(todas), new Set(s.map((x) => x.id)));
+    assert.equal(todas.filter((x) => x === 's0').length, 3, 'a que chama aparece em cada página');
+    // a coluna: "tem páginas" pela última medida; nada de voltar à página 1 a cada senha nova
+    const quadro = readFileSync(join(aqui, '..', 'src', 'components', 'senhas', 'quadro-senhas.tsx'), 'utf8');
+    assert.match(quadro, /paginaDaColuna\(senhas, medindo \? null : m\.porPagina, pagina, novas\)/);
+    assert.match(quadro, /const temPaginas = !!m\.porPagina && senhas\.length > m\.porPagina/);
+    assert.doesNotMatch(quadro, /chaveDasNovas/);
+  });
+
+  // Rodada 3 (KDS-R3-07): a novidade era calculada sobre a lista recebida ANTES da validade — a senha que venceu no
+  // trânsito não aparecia no quadro, mas a TV tocava por ela.
+  caso('KDS-R3-07: a senha que venceu no trânsito não chama; a válida da mesma resposta chama', () => {
+    const S = Date.parse('2026-11-30T20:00:00Z');
+    const recebidas = [
+      { id: 'B-901', senha: 901, saiEm: new Date(S + 1300).toISOString() }, // 1,3 s no instante do servidor
+      { id: 'B-902', senha: 902, saiEm: new Date(S + 60_000).toISOString() },
+    ];
+    // a resposta chega 4,8 s depois; o relógio da TV está certo (desvio 0)
+    assert.deepEqual(tela.chamamAgora([], recebidas, S + 4800, 0), ['B-902']);
+    assert.deepEqual(tela.novasProntas([], recebidas), ['B-901', 'B-902'], 'o jeito antigo chamava as duas');
+    // a mesma régua da pintura: o que não chama é o que a TV não mostra
+    assert.equal(tela.aindaNaTela(recebidas[0], S + 4800, 0), false);
+    // com o relógio da TV 5 s atrasado (desvio +5 s), a conta é a mesma
+    assert.deepEqual(tela.chamamAgora([], recebidas, S - 200, 5000), ['B-902']);
+    // na primeira leitura nenhuma chama (como antes)
+    assert.deepEqual(tela.chamamAgora(null, recebidas, S, 0), []);
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, Date\.now\(\), desvio\.current\)/);
+    assert.doesNotMatch(pagina, /novasProntas\(/);
+  });
+
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

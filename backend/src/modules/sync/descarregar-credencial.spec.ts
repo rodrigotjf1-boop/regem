@@ -37,6 +37,11 @@ async function nuvemFalsa(responder: (n: number) => { status: number; corpo: any
     let b = '';
     req.on('data', (c) => (b += c));
     req.on('end', () => {
+      // A conferência final da descarga (EDGE-R3-01): esta nuvem tem tudo — e não conta como requisição do `responder`.
+      if ((req.url ?? '').startsWith('/api/v1/sync/conferir-envio')) {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ faltam: [] }));
+      }
       let lotes: any[] | null = null;
       try {
         lotes = JSON.parse(b || '{}').lotes ?? null;
@@ -402,6 +407,8 @@ async function nuvemDoEnvio(push: (n: number, lotes: any[]) => { status: number;
       }
       if (u.startsWith('/api/v1/sync/pull')) return responder(200, { tabelas: {}, cursores: {} });
       if (u.startsWith('/api/v1/edge/comandos')) return responder(200, []);
+      // A conferência final da descarga (EDGE-R3-01): esta nuvem tem tudo.
+      if (u.startsWith('/api/v1/sync/conferir-envio')) return responder(200, { faltam: [] });
       return responder(200, {});
     });
   });

@@ -10,7 +10,7 @@
 // entre impressoras (robustez > acento; os tickets ja sao majoritariamente ASCII).
 
 import { spawn } from 'node:child_process';
-import { appendFileSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -759,7 +759,10 @@ export const MARCA_DE_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
 export const JANELA_SEM_CONFIRMACAO_MS = 35 * 24 * 60 * 60 * 1000;
 export function memoriaDeImpressos(
   arquivo,
-  { janelaMs = 2 * 24 * 60 * 60 * 1000, janelaSemConfirmacaoMs = JANELA_SEM_CONFIRMACAO_MS, agora = () => Date.now(), limiteDoArquivo = 10_000 } = {},
+  {
+    janelaMs = 2 * 24 * 60 * 60 * 1000, janelaSemConfirmacaoMs = JANELA_SEM_CONFIRMACAO_MS, agora = () => Date.now(), limiteDoArquivo = 10_000,
+    fs = { appendFileSync, readFileSync, writeFileSync, renameSync, unlinkSync }, // o teste passa um disco que enche no meio
+  } = {},
 ) {
   const impressos = new Map(); // id → { em, ok } (ok = o servidor aceitou o "impresso")
   const parciais = new Map(); // id → { vias, em }
@@ -767,7 +770,7 @@ export function memoriaDeImpressos(
   let linhas = 0;
   let proximaCompactacao = limiteDoArquivo; // arquivo grande herdado: compacta no primeiro cupom
   try {
-    for (const l of readFileSync(arquivo, 'utf8').split('\n')) {
+    for (const l of fs.readFileSync(arquivo, 'utf8').split('\n')) {
       if (!l) continue;
       linhas++;
       const [id, em, extra] = l.split('\t');
@@ -789,10 +792,14 @@ export function memoriaDeImpressos(
 
   const acrescentar = (linha) => {
     try {
-      appendFileSync(arquivo, linha + '\n');
+      fs.appendFileSync(arquivo, linha + '\n');
       linhas++;
     } catch { /* disco: segue com a memória em uso */ }
   };
+  // IMP-R2-07 (rodada 3, 30/11/2026): a compactação reescrevia o PRÓPRIO arquivo — com o disco cheio depois de 5 linhas
+  // escritas, o arquivo ficava com 5 linhas; reiniciado o serviço, a memória lia 5 e o cupom J9999 saía de novo. Agora escreve num
+  // arquivo AO LADO, confere que ele tem tudo e só então troca (renomear é atômico no mesmo disco). Falhou: o arquivo de antes
+  // fica inteiro, o pedaço ao lado sai, a falha vai para o log e a próxima tentativa espera mais 1.000 linhas (não a cada cupom).
   const compactar = () => {
     for (const [k, v] of impressos) if (!vale(v.em, v.ok)) impressos.delete(k);
     for (const [k, p] of parciais) if (!vale(p.em, false)) parciais.delete(k);
@@ -800,11 +807,21 @@ export function memoriaDeImpressos(
       ...[...impressos].map(([k, v]) => (v.ok ? `${k}\t${v.em}\tok` : `${k}\t${v.em}`)),
       ...[...parciais].map(([k, p]) => `${k}\t${p.em}\tparcial:${p.vias}`),
     ].join('\n');
+    const conteudo = texto ? texto + '\n' : '';
+    const novo = `${arquivo}.novo`;
     try {
-      writeFileSync(arquivo, texto ? texto + '\n' : '');
+      fs.writeFileSync(novo, conteudo);
+      if (fs.readFileSync(novo, 'utf8') !== conteudo) throw new Error('o arquivo compactado não confere com a memória');
+      fs.renameSync(novo, arquivo);
       linhas = impressos.size + parciais.size;
       proximaCompactacao = linhas + limiteDoArquivo;
-    } catch { /* disco: tenta de novo na próxima */ }
+      return true;
+    } catch (e) {
+      try { fs.unlinkSync(novo); } catch { /* não chegou a existir */ }
+      proximaCompactacao = linhas + Math.min(1000, limiteDoArquivo);
+      console.error(`  ! não consegui compactar a memória do que saiu (${e?.code ?? e?.message ?? e}) — o arquivo de antes continua inteiro`);
+      return false;
+    }
   };
   const talvezCompactar = () => {
     if (linhas >= proximaCompactacao) compactar();
@@ -1025,13 +1042,70 @@ export function reservaConferida({ renovar, recebidoEm, compat, relogio = relogi
  * O corpo dos avisos do AGENTE das lojas em modo nuvem (IMP-R1-04, conferência da rodada 2, 30/11/2026): o aviso de ERRO ia sem
  * `maquina` e o servidor não sabia de quem era — o erro atrasado do agente que perdeu a reserva soltava a reserva vigente de
  * outro e um terceiro imprimia de novo. Agora o "impresso" e o "erro" dizem a máquina (a mesma com que ela reservou).
+ * Rodada 3 (IMP-R3-02, IMP-R1-04, 30/11/2026): e a TENTATIVA — a marca que a reserva trouxe na fila (`job.tentativa`). O erro
+ * repetido (a resposta do 1º se perdeu) contava de novo a cada POST e esgotava as tentativas; o erro tardio da tentativa antiga
+ * soltava a reserva nova do mesmo PC. Com a marca, o servidor aceita só a transição daquela tentativa. Servidor antigo: ignora.
  */
-export function corpoDoAvisoDoAgente({ ok, maquina, erro = null, definitivo = false, parcial = false }) {
-  if (ok) return { maquina };
-  return { maquina, erro: erro || null, definitivo: !!definitivo, ...(parcial ? { parcial: true } : {}) };
+export function corpoDoAvisoDoAgente({ ok, maquina, erro = null, definitivo = false, parcial = false, tentativa = null, incerta = null }) {
+  const marca = typeof tentativa === 'string' && tentativa ? { tentativa } : {};
+  // `incerta` (IMP-R3-03): a via saiu sem confirmação da impressora — a nuvem anota "confira a via".
+  if (ok) return { maquina, ...marca, ...(incerta ? { incerta: String(incerta).slice(0, 200) } : {}) };
+  return { maquina, ...marca, erro: erro || null, definitivo: !!definitivo, ...(parcial ? { parcial: true } : {}) };
 }
 
 /** O servidor ACEITOU o "impresso"? (2xx e não "ignorado" — a reserva era de outro) — então a memória o dá por confirmado. */
 export function avisoAceito(status, corpo) {
   return Number(status) >= 200 && Number(status) < 300 && !corpo?.ignorado;
+}
+
+/**
+ * ENVIO PELA REDE do agente das lojas em modo nuvem, separando "não entregou" de "entregou e não confirmou" (IMP-R3-03 da
+ * auditoria da Impressão, rodada 3, 30/11/2026). A impressora aceitava os bytes e segurava a conexão aberta; a espera pelo
+ * fechamento estourava o prazo e o envio REJEITAVA — o agente tentava de novo e a mesma via saía 3 vezes, terminando em falha e
+ * sem recibo local. Agora:
+ *  - rejeita só quando nada foi entregue (não conectou, recusou, caiu antes de a escrita terminar) — aí a nova tentativa é segura;
+ *  - depois da escrita aceita, qualquer fim que não seja o fechamento normal (prazo, conexão cortada) resolve
+ *    `{ incerta: true, detalhe }` — a via conta como saída e NÃO se repete (a regra da entrega incerta, como a estação faz com o
+ *    `sem_resposta`): o PC guarda o recibo e o painel pede "confira a via".
+ * `conectar` = `net.createConnection` (o teste passa um falso).
+ */
+export function enviarTcpComEntrega({ host, porta, buffer, conectarMs = 3000, enviarMs = 8000, conectar }) {
+  return new Promise((resolve, reject) => {
+    const sock = conectar({ host, port: porta || 9100 });
+    let feito = false;
+    let escrito = false; // a escrita inteira foi aceita (os bytes saíram deste PC)
+    const fim = (err) => {
+      if (feito) return;
+      feito = true;
+      clearTimeout(tConectar);
+      sock.destroy();
+      if (!err) return resolve({ incerta: false });
+      if (escrito) {
+        return resolve({
+          incerta: true,
+          detalhe: `a impressora recebeu a via e não fechou a conexão (${String(err?.message ?? err).slice(0, 80)}) — confira se a via saiu`,
+        });
+      }
+      reject(err);
+    };
+    const tConectar = setTimeout(() => fim(new Error(`impressora não respondeu (sem conexão em ${conectarMs / 1000} s)`)), conectarMs);
+    sock.setTimeout(enviarMs);
+    sock.on('connect', () => {
+      clearTimeout(tConectar);
+      sock.write(buffer, (e) => {
+        if (e) return fim(e);
+        escrito = true;
+        sock.end();
+      });
+    });
+    // Fechou antes de a escrita terminar: nada foi entregue por inteiro (nova tentativa segura).
+    sock.on('close', () => fim(escrito ? undefined : new Error('a impressora fechou a conexão antes de receber a via')));
+    sock.on('timeout', () => fim(new Error('timeout na conexao com a impressora')));
+    sock.on('error', (e) => fim(e));
+  });
+}
+
+/** A marca da tentativa para os avisos da ESTAÇÃO (rodada 3): `{ tentativa }` quando a reserva a trouxe; senão nada. */
+export function daTentativa(job) {
+  return typeof job?.tentativa === 'string' && job.tentativa ? { tentativa: job.tentativa } : {};
 }

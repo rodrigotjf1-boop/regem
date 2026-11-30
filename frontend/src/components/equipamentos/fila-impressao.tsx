@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { RefreshCw, RotateCw } from 'lucide-react';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -124,12 +124,19 @@ function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impres
     setErro('');
     setEnviando(true);
     try {
-      const r: any = await api.reimprimir(job.id, destino || null);
+      // Só o erro que este diálogo mostra (IMP-R3-01): se outro operador já retomou o cupom, o servidor recusa (409).
+      const r: any = await api.reimprimir(job.id, destino || null, { tentativas: Number(job.tentativas) });
       // Com servidor local, quem reimprime é ele — e a resposta diz isso.
       if (r?.edge) toast.info(r.aviso || 'Reimpressão feita no servidor local.');
       else toast.success('Reenviado para a impressora.');
       aoEnviar();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        // Outro operador retomou: fecha e relê a fila (a linha mostra a situação de agora).
+        toast.info(e.message || 'Outro operador já retomou esta impressão. A fila foi atualizada.');
+        aoEnviar();
+        return;
+      }
       setErro(e instanceof Error ? e.message : 'Erro ao reimprimir');
       setEnviando(false);
     }

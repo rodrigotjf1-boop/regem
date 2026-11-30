@@ -99,12 +99,27 @@ const chaveDaEscolha = (s: string) =>
  * sem vínculo de código PDV não vira escolha gravada, e a via do CAIXA — remontada da venda — o perdia, enquanto a do entregador
  * (do texto do pedido) o mostrava. Devolve só as partes que faltam, no formato do canal ("Queijo extra · 2x Cebola"), ou null.
  */
+//
+// Rodada 3 (IMP-R2-06 e IMP-R1-13, 30/11/2026): a conta era por NOME — o combo do iFood com dois "Bacon" (um com código PDV,
+// gravado como escolha; o outro sem) imprimia duas linhas na via da cozinha do aceite e UMA na via refeita da venda (e na 1ª e 2ª
+// via do caixa): o "Bacon" gravado escondia os dois do canal. Agora confronta as OCORRÊNCIAS e as quantidades: cada escolha
+// gravada (uma linha por vez — `linhasPorVez`) cobre UMA vez do canal; "2x Bacon" no canal são duas vezes; o que sobra falta.
 export function escolhasDoCanalQueFaltam(textoDoCanal: string | null | undefined, gravadas: Escolha[]): string | null {
-  const ja = new Set(gravadas.map((c) => chaveDaEscolha(c.nome)));
-  const faltam = String(textoDoCanal ?? '')
-    .split(SEPARADOR_ESCOLHAS.trim())
-    .map((s) => s.trim())
-    .filter((s) => s && !ja.has(chaveDaEscolha(s)));
+  const sobram = new Map<string, number>();
+  for (const c of gravadas) sobram.set(chaveDaEscolha(c.nome), (sobram.get(chaveDaEscolha(c.nome)) ?? 0) + 1);
+  const faltam: string[] = [];
+  for (const parte of String(textoDoCanal ?? '').split(SEPARADOR_ESCOLHAS.trim()).map((s) => s.trim())) {
+    if (!parte) continue;
+    const chave = chaveDaEscolha(parte);
+    const m = /^(\+\s*)?(\d+)\s*x\s+(.+)$/i.exec(parte);
+    const vezes = m ? Math.max(1, Number(m[2])) : 1;
+    const cobertas = Math.min(vezes, sobram.get(chave) ?? 0);
+    if (cobertas) sobram.set(chave, (sobram.get(chave) ?? 0) - cobertas);
+    const falta = vezes - cobertas;
+    if (!falta) continue;
+    // Faltou tudo: a parte como o canal escreveu; faltou só parte das vezes: "Nx Nome" com o que falta.
+    faltam.push(falta === vezes ? parte : rotuloDaEscolha(m ? m[3].trim() : parte, falta));
+  }
   return faltam.length ? faltam.join(SEPARADOR_ESCOLHAS) : null;
 }
 
@@ -129,22 +144,35 @@ export function escolhasDoCanalQueFaltam(textoDoCanal: string | null | undefined
  *  - itens diferentes (a observação ou a quantidade mudou) e linhas diferentes → AMBÍGUO: cada item do grupo leva
  *    "conferir no pedido: Queijo A ou Molho B" (`PREFIXO_CONFERIR`) — a via manda conferir, nunca põe o adicional do outro.
  */
+//
+// Rodada 3 (IMP-R2-05, 30/11/2026): dois "1x Sanduiche" de mesma observação, gravados juntos (o `created_at` empatado até o µs,
+// a ordem é a do id) — o 1º de R$ 20 com Queijo A, o 2º de R$ 29 com Molho B: o grupo os via como IGUAIS e dava as linhas na
+// ordem do id, e a via do caixa e a reimpressão trocavam os adicionais. O PREÇO da linha (o do canal é gravado no item da venda,
+// `venderExterno`) entra nos degraus: os dois primeiros casam também pelo preço; sem ele (o item cujo preço mudou), os de antes.
+// Itens iguais em tudo (nome, quantidade, preço e observação) seguem na ordem — no papel dá o mesmo.
 export const PREFIXO_CONFERIR = 'conferir no pedido: ';
 export function adicionaisDoCanalPorItem(
-  itens: { descricao: string | null | undefined; quantidade: unknown; observacao?: string | null }[],
+  itens: { descricao: string | null | undefined; quantidade: unknown; observacao?: string | null; precoUnitario?: unknown }[],
   doCanal: unknown,
 ): (string | null)[] {
   const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
+  // Em centavos (o unitário do canal pode ter 6 casas — `unitarioDaLinha`); sem preço válido, nunca casa por ele.
+  const centavos = (v: unknown) => (v != null && v !== '' && Number.isFinite(Number(v)) ? String(Math.round(Number(v) * 100)) : '?');
   const canal = (Array.isArray(doCanal) ? doCanal : []).map((x: any) => ({
     descricao: norm(x?.descricao),
     quantidade: Number(x?.quantidade),
     observacao: norm(x?.observacao),
+    preco: centavos(x?.precoUnitario),
     complementos: typeof x?.complementos === 'string' ? (x.complementos as string) : null,
     usado: false,
   }));
   const resposta: (string | null | undefined)[] = itens.map(() => undefined);
-  type Partes = { descricao: string; quantidade: number; observacao: string };
-  const degraus: ((p: Partes) => string)[] = [
+  type Partes = { descricao: string; quantidade: number; observacao: string; preco: string };
+  // O preço desconhecido ('?') não entra nos degraus com preço (null = fica para o degrau seguinte).
+  const comPreco = (p: Partes, resto: string) => (p.preco === '?' ? null : `${resto}\u0000${p.preco}`);
+  const degraus: ((p: Partes) => string | null)[] = [
+    (p) => comPreco(p, `${p.descricao}\u0000${p.quantidade}\u0000${p.observacao}`),
+    (p) => comPreco(p, `${p.descricao}\u0000${p.quantidade}`),
     (p) => `${p.descricao}\u0000${p.quantidade}\u0000${p.observacao}`,
     (p) => `${p.descricao}\u0000${p.quantidade}`,
     (p) => p.descricao,
@@ -153,6 +181,7 @@ export function adicionaisDoCanalPorItem(
     descricao: norm(it.descricao),
     quantidade: Number(it.quantidade),
     observacao: norm(it.observacao),
+    preco: centavos(it.precoUnitario),
   });
   const mesmoAdicional = (s: string | null) => norm(s).replace(/\s+/g, ' ');
   for (const [n, chave] of degraus.entries()) {
@@ -161,13 +190,15 @@ export function adicionaisDoCanalPorItem(
     itens.forEach((it, i) => {
       if (resposta[i] !== undefined) return;
       const k = chave(doItem(it));
+      if (k === null) return;
       grupos.set(k, [...(grupos.get(k) ?? []), i]);
     });
     for (const [k, idx] of grupos) {
       const livres = canal.filter((c) => !c.usado && chave(c) === k);
       if (!livres.length) continue;
       const opcoes = new Set(livres.map((c) => mesmoAdicional(c.complementos)));
-      const iguais = new Set(idx.map((i) => `${doItem(itens[i]).quantidade}\u0000${doItem(itens[i]).observacao}`)).size === 1;
+      // Iguais = mesma quantidade, observação E preço (rodada 3): o de R$ 20 e o de R$ 29 não são o mesmo item.
+      const iguais = new Set(idx.map((i) => { const p = doItem(itens[i]); return `${p.quantidade}\u0000${p.observacao}\u0000${p.preco}`; })).size === 1;
       if (opcoes.size <= 1 || (iguais && livres.length <= idx.length)) {
         idx.forEach((i, j) => {
           if (j >= livres.length) return;

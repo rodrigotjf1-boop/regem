@@ -225,13 +225,13 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
   // DP-01 da conferência da R2 (30/11/2026): a conclusão MANUAL (painel, entregador, KDS do despacho, "Receber") não segura a
   // entrega por causa do estoque e deixava a falha da baixa só no log — nada a refazia, e o "concluído" do canal que chegava
   // depois era "já concluído".
-  async function concluidoSemBaixa(nome: string) {
+  async function concluidoSemBaixa(nome: string, canal = 'ifood') {
     const { t, lata } = await revenda(nome, 10);
-    const ext = 'ifood-' + randomUUID();
+    const ext = `${canal}-` + randomUUID();
     const [{ id }] = await q(
       `insert into pedido_externo (tenant_id, canal, external_id, tipo, status, total, itens)
-       values ($1, 'ifood', $2, 'entrega', 'novo', 15, $3::jsonb) returning id`,
-      [t, ext, JSON.stringify([{ descricao: `Refri ${nome}`, quantidade: 3, precoUnitario: 5 }])],
+       values ($1, $4, $2, 'entrega', 'novo', 15, $3::jsonb) returning id`,
+      [t, ext, JSON.stringify([{ descricao: `Refri ${nome}`, quantidade: 3, precoUnitario: 5 }]), canal],
     );
     const s = delivery('antes'); // a 1ª baixa cai
     await s.aceitar(t, null, id);
@@ -253,6 +253,21 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     const rotina = new BaixaDoConcluidoProcessor(db, s);
     (rotina as any).logger = log;
     expect(await rotina.processar([t])).toBe(0); // concluído agora: a baixa da própria conclusão ainda pode estar rodando
+    await q(`update pedido_externo set concluido_em = now() - interval '10 minutes' where id = $1`, [id]);
+    expect(await rotina.processar([t])).toBe(1);
+    expect(await saidas()).toBe(3);
+    expect(await rotina.processar([t])).toBe(0);
+    expect(await saidas()).toBe(3);
+  });
+
+  // EST-R2-06 (reteste da rodada 3): o caminho do auditor — o pedido do CARDÁPIO (canal próprio: nenhum aviso do canal chega
+  // depois) concluído pelo painel com a baixa falhando. A rotina cobre: a saída entra uma vez, e o painel nunca segurou a entrega.
+  it('EST-R2-06 (R3): o pedido do CARDÁPIO concluído pelo painel com a baixa falhada — a rotina refaz a saída (uma vez)', async () => {
+    const { t, id, s, saidas } = await concluidoSemBaixa('r3 cardapio', 'cardapio');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { BaixaDoConcluidoProcessor } = require('../delivery/baixa-do-concluido.processor');
+    const rotina = new BaixaDoConcluidoProcessor(db, s);
+    (rotina as any).logger = log;
     await q(`update pedido_externo set concluido_em = now() - interval '10 minutes' where id = $1`, [id]);
     expect(await rotina.processar([t])).toBe(1);
     expect(await saidas()).toBe(3);
@@ -543,5 +558,142 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     expect(await pausado()).toBe(true);
     const [{ n }] = await q(`select count(*)::int as n from alerta_estoque where tenant_id = $1 and tipo = 'produto_esgotado' and resolvido_em is null`, [t]);
     expect(n).toBe(1); // antes: 0 — a pausa já estava gravada e a nova tentativa não via "virou esgotado"
+  });
+
+  // ── Auditoria do Estoque, RODADA 3 (30/11/2026) ──────────────────────────────────────────────────────────────────────────
+  function vendasDeTeste() {
+    const eventos = { emit: () => true } as any;
+    const producao = new ProducaoPedidoService(db, auditoria, eventos);
+    return new VendasService(db, auditoria, eventos, producao, new FiscalService(db, auditoria), {} as any);
+  }
+  /** O combo "Dupla" com dois ramos que usam o MESMO subcombo "Kit" (3 latas); 12 latas e 16 sucos no estoque. */
+  async function comboDeDoisRamos(nome: string) {
+    const t = await empresa(nome);
+    const loja = await inserir('unidade', { tenant_id: t, nome: 'Loja' });
+    const estoque = new (EstoqueService as any)(db, auditoria, new EventEmitter2()) as EstoqueService;
+    const itemLata = ((await estoque.createItem(t, { nome: 'Lata R3', unidadeMedida: 'unidade' } as any, null, ator)) as any).id as string;
+    const itemSuco = ((await estoque.createItem(t, { nome: 'Suco R3', unidadeMedida: 'unidade' } as any, null, ator)) as any).id as string;
+    await estoque.createMovimento(t, { itemId: itemLata, tipo: 'entrada', quantidade: 12 } as any, loja, ator);
+    await estoque.createMovimento(t, { itemId: itemSuco, tipo: 'entrada', quantidade: 16 } as any, loja, ator);
+    const cat = await inserir('categoria_produto', { tenant_id: t, nome: 'Combos' });
+    const lata = await inserir('produto', { tenant_id: t, nome: 'Lata', categoria_id: cat, preco_venda: '6', item_id: itemLata, item_fator: '1', controla_estoque: true });
+    const suco = await inserir('produto', { tenant_id: t, nome: 'Suco', categoria_id: cat, preco_venda: '6', item_id: itemSuco, item_fator: '1', controla_estoque: true });
+    const kit = await inserir('produto', { tenant_id: t, nome: 'Kit', categoria_id: cat, preco_venda: '15', tipo: 'combo', controla_estoque: true });
+    const meio = await inserir('produto', { tenant_id: t, nome: 'Meio', categoria_id: cat, preco_venda: '15', tipo: 'combo', controla_estoque: true });
+    const dupla = await inserir('produto', { tenant_id: t, nome: 'Dupla', categoria_id: cat, preco_venda: '30', tipo: 'combo', controla_estoque: true });
+    const kitLatas = await inserir('produto_combo_item', { tenant_id: t, combo_produto_id: kit, componente_produto_id: lata, quantidade: 3 });
+    // Dois ramos: o Kit direto e o Kit dentro do "Meio" — a mesma composição nas duas ocorrências.
+    await inserir('produto_combo_item', { tenant_id: t, combo_produto_id: meio, componente_produto_id: kit, quantidade: 1 });
+    await inserir('produto_combo_item', { tenant_id: t, combo_produto_id: dupla, componente_produto_id: kit, quantidade: 1 });
+    await inserir('produto_combo_item', { tenant_id: t, combo_produto_id: dupla, componente_produto_id: meio, quantidade: 1 });
+    return { t, loja, lata, suco, kit, dupla, kitLatas, itemLata, itemSuco };
+  }
+
+  it('EST-R2-05 (R3): a DISPONIBILIDADE do combo lida durante a troca do subcombo (3 latas → 4 sucos) é a de um retrato só: 2', async () => {
+    const { t, suco, kit, dupla, kitLatas } = await comboDeDoisRamos('disponibilidade combo');
+    const vendas = vendasDeTeste();
+    expect((await vendas.disponibilidadeProduto(t, dupla)).disponivel).toBe(2); // 12 latas / 6
+    // A troca do Kit (3 latas → 4 sucos) confirma NO MEIO da leitura da árvore: depois que a 1ª ocorrência do Kit foi lida.
+    const acumular = (vendas as any).acumularProduto.bind(vendas);
+    let kitsLidos = 0;
+    (vendas as any).acumularProduto = async (tx: any, tenantId: string, p: any, ...resto: any[]) => {
+      const r = await acumular(tx, tenantId, p, ...resto);
+      if (p.id === kit && ++kitsLidos === 1) {
+        await q(`update produto_combo_item set deleted_at = now() where id = $1`, [kitLatas]);
+        await inserir('produto_combo_item', { tenant_id: t, combo_produto_id: kit, componente_produto_id: suco, quantidade: 4 });
+      }
+      return r;
+    };
+    expect((await vendas.disponibilidadeProduto(t, dupla)).disponivel).toBe(2); // antes: 4 (3 latas de um ramo + 4 sucos do outro)
+    (vendas as any).acumularProduto = acumular;
+    expect((await vendas.disponibilidadeProduto(t, dupla)).disponivel).toBe(2); // depois da troca: 16 sucos / 8
+  });
+
+  it('EST-R3-02: o cancelamento com 1 de 2 combos perdido lança o que a VENDA baixou (3 latas), não a composição de agora (4 sucos)', async () => {
+    const { t, loja, lata, suco, kit, kitLatas, itemLata, itemSuco } = await comboDeDoisRamos('perda pelo registrado');
+    const comanda = await inserir('comanda', { tenant_id: t, unidade_id: loja, status: 'fechada' });
+    const item = await inserir('comanda_item', { tenant_id: t, comanda_id: comanda, produto_id: kit, descricao: 'Kit', quantidade: 2, preco_unitario: 15 });
+    // A venda baixou 6 latas (2 kits × 3) — a saída registrada.
+    await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, ref_tipo, ref_id, data)
+             values ($1, $2, $3, 'saida', 6, 'venda', 'venda', $4, current_date)`, [t, loja, itemLata, comanda]);
+    // Depois o Kit passou a ter 4 sucos.
+    await q(`update produto_combo_item set deleted_at = now() where id = $1`, [kitLatas]);
+    await inserir('produto_combo_item', { tenant_id: t, combo_produto_id: kit, componente_produto_id: suco, quantidade: 4 });
+    void lata;
+    const vendas = vendasDeTeste();
+    const { SO_INGREDIENTES } = await import('../../common/embalagem-da-ficha');
+    const r = await vendas.registrarPerda(t, comanda, [{ comandaItemId: item, quantidade: 1 }] as any, { venda: SO_INGREDIENTES, atorId: null, rotulo: 'Venda do balcão' });
+    expect(r.itens).toBe(1);
+    const perdas = await q(
+      `select item_id::text as item, sum(quantidade)::float8 as q from movimento_estoque where tenant_id = $1 and ref_tipo = 'desperdicio' group by item_id`,
+      [t],
+    );
+    expect(perdas).toEqual([{ item: itemLata, q: 3 }]); // antes: 4 sucos
+    expect(perdas.some((p: any) => p.item === itemSuco)).toBe(false);
+  });
+
+  it('EST-R3-02 (controle): sem saída registrada (cancelado ainda na cozinha), a perda segue a composição de agora', async () => {
+    const { t, loja, kit, itemLata } = await comboDeDoisRamos('perda sem registro');
+    const comanda = await inserir('comanda', { tenant_id: t, unidade_id: loja, status: 'fechada' });
+    const item = await inserir('comanda_item', { tenant_id: t, comanda_id: comanda, produto_id: kit, descricao: 'Kit', quantidade: 2, preco_unitario: 15 });
+    const { SO_INGREDIENTES } = await import('../../common/embalagem-da-ficha');
+    await vendasDeTeste().registrarPerda(t, comanda, [{ comandaItemId: item, quantidade: 1 }] as any, { venda: SO_INGREDIENTES, atorId: null, rotulo: 'x' });
+    const perdas = await q(`select item_id::text as item, sum(quantidade)::float8 as q from movimento_estoque where tenant_id = $1 and ref_tipo = 'desperdicio' group by item_id`, [t]);
+    expect(perdas).toEqual([{ item: itemLata, q: 3 }]);
+  });
+
+  it('EST-R2-07 (R3): a ficha editada (o insumo com saldo 3 trocado por um com saldo 0) é recusada no fechamento mesmo com o mapa no cache', async () => {
+    const t = await empresa('ficha editada cache');
+    const loja = await inserir('unidade', { tenant_id: t, nome: 'Loja' });
+    const eventos = new EventEmitter2();
+    const estoque = new (EstoqueService as any)(db, auditoria, eventos) as EstoqueService;
+    const comSaldo = ((await estoque.createItem(t, { nome: 'Molho com saldo', unidadeMedida: 'unidade' } as any, null, ator)) as any).id as string;
+    const semSaldo = ((await estoque.createItem(t, { nome: 'Molho sem saldo', unidadeMedida: 'unidade' } as any, null, ator)) as any).id as string;
+    await estoque.createMovimento(t, { itemId: comSaldo, tipo: 'entrada', quantidade: 3 } as any, loja, ator);
+    const ficha = await inserir('ficha_tecnica', { tenant_id: t, nome: 'Lanche' });
+    const ing = await inserir('ficha_ingrediente', { tenant_id: t, ficha_id: ficha, item_id: comSaldo, insumo_nome: 'Molho com saldo', quantidade: 1 });
+    const cat = await inserir('categoria_produto', { tenant_id: t, nome: 'Lanches' });
+    const prod = await inserir('produto', { tenant_id: t, nome: 'Lanche da casa', categoria_id: cat, preco_venda: '20', ficha_id: ficha, controla_estoque: true });
+    const cardapio = new CardapioService(db, u, u, u, u, u, eventos, flash);
+    (cardapio as any).logger = log;
+    const fechar = () => cardapio.conferirProdutosDoPedido({ tenantId: t, unidadeId: loja }, [{ produtoId: prod }]);
+    await expect(fechar()).resolves.toBeTruthy(); // o mapa da ficha (com o molho de saldo 3) vai ao cache de 30 s
+    await (cardapio as any).mapasEstoque(t, loja); // e o cache do menu também
+    // A ficha é editada (sem passar pelo cardápio, como a edição em outra instância): o molho vira o de saldo 0.
+    await q(`update ficha_ingrediente set deleted_at = now() where id = $1`, [ing]);
+    await inserir('ficha_ingrediente', { tenant_id: t, ficha_id: ficha, item_id: semSaldo, insumo_nome: 'Molho sem saldo', quantidade: 1 });
+    await expect(fechar()).rejects.toThrow(/sem estoque/); // antes: aceitava enquanto o mapa estava no cache
+  });
+
+  it('EST-R3-03: cardápio da REDE (sem loja) — A com −10 e B com 9: fecha (B tem); A 0 e B 0: recusa; A −10 e B 0: recusa', async () => {
+    const t = await empresa('rede negativo');
+    const a = await inserir('unidade', { tenant_id: t, nome: 'Loja A' });
+    const b = await inserir('unidade', { tenant_id: t, nome: 'Loja B' });
+    const eventos = new EventEmitter2();
+    const estoque = new (EstoqueService as any)(db, auditoria, eventos) as EstoqueService;
+    const item = ((await estoque.createItem(t, { nome: 'Lata da rede', unidadeMedida: 'unidade' } as any, null, ator)) as any).id as string;
+    const cat = await inserir('categoria_produto', { tenant_id: t, nome: 'Bebidas' });
+    const prod = await inserir('produto', { tenant_id: t, nome: 'Refri da rede', categoria_id: cat, preco_venda: '6', item_id: item, item_fator: '1', controla_estoque: true });
+    const cardapio = new CardapioService(db, u, u, u, u, u, eventos, flash);
+    (cardapio as any).logger = log;
+    const saldoEm = async (loja: string, alvo: number) => {
+      const [{ s }] = await q(
+        `select coalesce(sum(case tipo when 'saida' then -quantidade else quantidade end), 0)::float8 s from movimento_estoque where item_id = $1 and unidade_id = $2`,
+        [item, loja],
+      );
+      if (alvo !== s)
+        await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, data) values ($1, $2, $3, 'ajuste', $4, 'teste', current_date)`, [t, loja, item, alvo - s]);
+    };
+    const fecharNaRede = () => cardapio.conferirProdutosDoPedido({ tenantId: t, unidadeId: null }, [{ produtoId: prod }]);
+    await saldoEm(a, -10);
+    await saldoEm(b, 9);
+    await expect(fecharNaRede()).resolves.toBeTruthy(); // antes: −10 + 9 = −1 → "sem estoque"
+    await saldoEm(a, 0);
+    await saldoEm(b, 0);
+    await expect(fecharNaRede()).rejects.toThrow(/sem estoque/);
+    await saldoEm(a, -10);
+    await expect(fecharNaRede()).rejects.toThrow(/sem estoque/);
+    await saldoEm(b, 1);
+    await expect(fecharNaRede()).resolves.toBeTruthy();
   });
 });

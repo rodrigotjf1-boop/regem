@@ -72,17 +72,86 @@ export function pedirProximaPagina(tamanhoDaPagina, esperaram, tamanhoMaximo = 1
  * do último id — no máximo `max` páginas por vez. `buscar(depois)` → a página (lista) ou null; `tratar(pagina)` → quantos
  * ficaram esperando. `primeira`: a página já recebida (sem ela, busca). Devolve quantas páginas tratou.
  */
-export async function percorrerPaginasDeComandos({ buscar, tratar, primeira, max = MAX_PAGINAS_DE_COMANDOS, tamanhoMaximo = 10 }) {
+//
+// Rodada 3 (IMP-R2-13, 30/11/2026): com 100 impressoras ausentes (50 na lista, os comandos das outras 50 pela frente) e 1
+// disponível, o comando dela vinha na 6ª página — depois do teto de 5 — e TODO ciclo recomeçava do início: ficava pendente para
+// sempre. Agora a POSIÇÃO fica guardada entre ciclos (`cursor.depois`, o chamador mantém o objeto): a página que já chegou (a da
+// batida, do começo da lista) é tratada — nunca descartada — e a varredura continua de onde o ciclo anterior parou. No fim da lista
+// (página vazia ou incompleta), a posição volta ao começo: o comando de uma impressora que chegou fica antes da posição e é
+// reencontrado na volta seguinte.
+export async function percorrerPaginasDeComandos({ buscar, tratar, primeira, max = MAX_PAGINAS_DE_COMANDOS, tamanhoMaximo = 10, cursor = null }) {
+  const pos = cursor ?? { depois: null };
+  let pediuCom = null; // o `depois` que trouxe a página da vez (null = o começo da lista)
   let cmds = primeira ?? (await buscar(null));
   let tratadas = 0;
+  let usouAPosicao = false;
   while (Array.isArray(cmds) && cmds.length && tratadas < max) {
     const esperaram = await tratar(cmds);
     tratadas++;
-    // No teto, não pede a página que não vai tratar (o laço antigo buscava uma a mais e a jogava fora).
-    if (tratadas >= max || !pedirProximaPagina(cmds.length, esperaram, tamanhoMaximo)) break;
-    cmds = await buscar(cmds[cmds.length - 1].id);
+    if (!pedirProximaPagina(cmds.length, esperaram, tamanhoMaximo)) {
+      // Fim da lista (página incompleta): a próxima volta começa do início. A página CHEIA com algo tratado: a próxima volta
+      // recomeça desta região (o que ficou esperando nela continua à frente da posição); se era a 1ª (o começo), a posição fica.
+      if (cmds.length < tamanhoMaximo) pos.depois = null;
+      else if (pediuCom !== null) pos.depois = pediuCom;
+      return tratadas;
+    }
+    const ultimo = cmds[cmds.length - 1].id;
+    // No teto, não pede a página que não vai tratar (o laço antigo buscava uma a mais e a jogava fora): guarda a posição.
+    if (tratadas >= max) {
+      pos.depois = ultimo;
+      return tratadas;
+    }
+    // Da 1ª página (o começo da lista) a varredura pula para onde o ciclo anterior parou, se ela está à frente.
+    pediuCom = !usouAPosicao && pos.depois && pediuCom === null ? pos.depois : ultimo;
+    usouAPosicao = true;
+    cmds = await buscar(pediuCom);
   }
+  // A busca não trouxe nada (a posição passou do fim ou o comando dela sumiu): a próxima volta começa do início.
+  if (tratadas < max) pos.depois = null;
   return tratadas;
+}
+
+/**
+ * Grava o texto se ele mudou e devolve o que ficou GRAVADO (IMP-R1-06, rodada 3, 30/11/2026). A espera da impressora era dada
+ * por gravada mesmo quando a escrita no banco falhava (`.catch(() => {})` e a cópia "gravada" trocada assim mesmo): a escrita
+ * nunca era repetida e, reiniciado o serviço, a espera recomeçava do zero (no minuto 21 a impressora ainda "aguardava"). Agora a
+ * cópia só muda quando o banco confirma; a falha vai para `aoFalhar` e a próxima chamada tenta de novo.
+ */
+export async function gravarSeMudou({ texto, gravado, gravar, aoFalhar }) {
+  if (texto === gravado) return gravado;
+  try {
+    await gravar(texto);
+    return texto;
+  } catch (e) {
+    aoFalhar?.(e);
+    return gravado;
+  }
+}
+
+/**
+ * Falha PASSAGEIRA do banco ou da conexão (IMP-R3-05, rodada 3, 30/11/2026): a 1ª gravação do trabalho de um comando devolveu
+ * SQLSTATE 40001 (conflito de serialização) e o comando era confirmado como ERRO à nuvem — no ciclo seguinte, zero trabalhos e o
+ * comando em erro para sempre. Estas falhas não dizem nada do comando: a gravação se repete (o id do trabalho vem do comando — a
+ * repetição não duplica), e se ainda falhar o comando fica SEM confirmar (volta no próximo ciclo).
+ */
+const CODIGOS_PASSAGEIROS = new Set(['40001', '40P01', '55P03', '57014', '57P01', '57P02', '57P03', '53300', '08000', '08001', '08003', '08004', '08006']);
+export function ehFalhaPassageira(e) {
+  const codigo = String(e?.code ?? '');
+  if (CODIGOS_PASSAGEIROS.has(codigo)) return true;
+  if (['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE'].includes(codigo)) return true;
+  return /Connection terminated|connection timeout|terminating connection/i.test(String(e?.message ?? ''));
+}
+
+/** Roda `fn` de novo na falha passageira (`esperasMs` entre as vezes); a outra falha, ou a última, sobe. */
+export async function repetirSePassageira(fn, { esperasMs = [100, 400], dormir = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = {}) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= esperasMs.length || !ehFalhaPassageira(e)) throw e;
+      await dormir(esperasMs[i]);
+    }
+  }
 }
 
 /** Quanto tempo um recibo de comando fica, no máximo, quando a confirmação à nuvem nunca entra (IMP-R1-05). */

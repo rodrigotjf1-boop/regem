@@ -4,6 +4,7 @@ import { SyncService } from './sync.service';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from './sync-token.guard';
 import { SyncPushDto } from './dto/push.dto';
 import { PedidosPorIdDto } from './dto/pedidos-por-id.dto';
+import { ConferirEnvioDto } from './dto/conferir-envio.dto';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 
 // API de sync consumida pelo SERVIDOR LOCAL (ver docs/arquitetura-edge.md).
@@ -48,6 +49,15 @@ export class SyncController {
   @CloudOnly()
   pedidosPorId(@SyncCtx() ctx: SyncCtxData, @Body() dto: PedidosPorIdDto) {
     return this.service.pedidosPorId(ctx.tenantId, dto.ids, ctx.unidadeId);
+  }
+
+  // Conferência final da descarga (EDGE-R3-01): antes de o instalador apagar o banco da loja, o servidor manda, página por
+  // página, os ids (e versões) de cada tabela que sobe; a nuvem devolve os que não tem ou tem mais velhos — sem depender do
+  // cursor do envio, que pula a linha gravada com data anterior a ele (transação longa, relógio que voltou, id menor).
+  @Post('conferir-envio')
+  @CloudOnly()
+  conferirEnvio(@SyncCtx() ctx: SyncCtxData, @Body() dto: ConferirEnvioDto) {
+    return this.service.conferirEnvio(ctx.tenantId, dto);
   }
 
   @Post('push')

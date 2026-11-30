@@ -8,6 +8,20 @@
 // não é uma chave inequívoca (duas notas diferentes podem ter o mesmo número), então não bloqueia — o diálogo de confirmar
 // MOSTRA a coincidência, para a pessoa conferir antes de dar a segunda entrada.
 
+/**
+ * A validade de uma linha da nota avulsa como vai ao servidor (EST-R3-01, auditoria do Estoque, rodada 3): o produto com
+ * "Validade obrigatória no recebimento" leva a data, "sem validade" ou "não sei" (a validade fica pendente no lote) — a mesma regra
+ * do pedido de compra. Antes a nota avulsa confirmava esse produto sem data, sem lote e sem pendência. Nos outros, a data é opcional.
+ */
+export function validadeDaLinha(
+  l: { validade: string; escolhaValidade?: 'data' | 'sem' | 'naoSei' },
+  obrigatoria: boolean,
+): { validade?: string; validadeIndefinida?: true; validadePendente?: true } {
+  if (obrigatoria && l.escolhaValidade === 'sem') return { validadeIndefinida: true };
+  if (obrigatoria && l.escolhaValidade === 'naoSei') return { validadePendente: true };
+  return l.validade ? { validade: l.validade } : {};
+}
+
 /** A frase do aviso depois de confirmar, pelo número de entradas que o servidor gravou. */
 export function mensagemDaConfirmacao(entradas: unknown): string {
   const n = Number(entradas);

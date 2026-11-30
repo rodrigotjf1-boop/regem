@@ -3,8 +3,11 @@
 import {
   antesDeGravarOComando,
   comandoVelho,
+  ehFalhaPassageira,
   esperaDoTexto,
   esperaParaTexto,
+  gravarSeMudou,
+  repetirSePassageira,
   idDoJobDoComando,
   impressorasQueEsperam,
   MAX_PAGINAS_DE_COMANDOS,
@@ -130,6 +133,79 @@ r.pagina = { cheiaToda: pedirProximaPagina(10, 10), umTratado: pedirProximaPagin
     com11: await simular(11),
     com60: await simular(60), // 6 páginas: além do teto de 5 por vez — chega na vez seguinte
     jaRecebida: await percorrerPaginasDeComandos({ primeira: [{ id: 'a' }], buscar: async () => { throw new Error('não busca'); }, tratar: async () => 0 }),
+  };
+}
+
+// Rodada 3 (30/11/2026).
+// IMP-R2-13: a POSIÇÃO da varredura fica entre os ciclos. 100 impressoras ausentes (50 na lista da nuvem; os comandos das OUTRAS
+// 50 chegam e esperam) + 1 disponível no fim: a cada ciclo a batida traz a 1ª página (do começo) e o laço segue de onde parou.
+{
+  const ciclos = async (ausentesForaDaLista, nCiclos) => {
+    let todos = [...Array.from({ length: ausentesForaDaLista }, (_, i) => ({ id: `c${String(i).padStart(3, '0')}`, espera: true })), { id: 'disponivel', espera: false }];
+    const buscar = async (depois) => {
+      const i = depois ? todos.findIndex((c) => c.id === depois) + 1 : 0;
+      return i > 0 || !depois ? todos.slice(i, i + 10) : [];
+    };
+    const cursor = { depois: null };
+    const porCiclo = [];
+    for (let n = 0; n < nCiclos; n++) {
+      const tratados = [];
+      const primeira = await buscar(null); // a página que vem com a batida (sempre do começo)
+      const paginas = await percorrerPaginasDeComandos({
+        primeira, buscar, cursor,
+        tratar: async (pagina) => {
+          for (const c of pagina.filter((x) => !x.espera)) tratados.push(c.id);
+          todos = todos.filter((c) => c.espera || !tratados.includes(c.id)); // o confirmado sai da fila da nuvem
+          return pagina.filter((c) => c.espera).length;
+        },
+      });
+      porCiclo.push({ paginas, tratados, posicao: cursor.depois });
+    }
+    return porCiclo;
+  };
+  r.posicao = {
+    com50: await ciclos(50, 3), // a fronteira do auditor: 100 ausentes (50 fora da lista) + 1 — o disponível na 6ª página
+    com60: await ciclos(60, 3),
+  };
+}
+
+// IMP-R1-06: a espera só fica "gravada" quando o banco confirma — a falha da 1ª escrita é repetida na volta seguinte.
+{
+  const escritas = [];
+  let falhar = 1;
+  const gravar = async (t) => {
+    escritas.push(t);
+    if (falhar-- > 0) throw new Error('o banco recusou');
+  };
+  const falhas = [];
+  let gravado = '{}';
+  gravado = await gravarSeMudou({ texto: '{"imp":1}', gravado, gravar, aoFalhar: (e) => falhas.push(e.message) });
+  const depoisDaFalha = gravado;
+  gravado = await gravarSeMudou({ texto: '{"imp":1}', gravado, gravar, aoFalhar: (e) => falhas.push(e.message) });
+  const depoisDaVolta = gravado;
+  await gravarSeMudou({ texto: '{"imp":1}', gravado, gravar });
+  r.gravarEspera = { depoisDaFalha, depoisDaVolta, escritas: escritas.length, falhas };
+}
+
+// IMP-R3-05: a falha passageira (40001) na gravação se repete; a outra sobe na hora; esgotadas as vezes, sobe a passageira.
+{
+  const vezes = (codigos) => {
+    let n = 0;
+    return async () => {
+      const c = codigos[n++];
+      if (c) { const e = new Error(`falhou ${c}`); e.code = c; throw e; }
+      return 'gravado';
+    };
+  };
+  const dormir = async () => undefined;
+  const resultado = async (fn) => repetirSePassageira(fn, { dormir }).then((x) => x, (e) => `subiu ${e.code}`);
+  r.passageira = {
+    umConflito: await resultado(vezes(['40001'])),
+    impasseEConexao: await resultado(vezes(['40P01', 'ECONNRESET'])),
+    tresConflitos: await resultado(vezes(['40001', '40001', '40001'])),
+    definitiva: await resultado(vezes(['23503'])),
+    eh: ['40001', '40P01', '08006', '57P01', 'ECONNRESET', '23505', '22P02'].map((code) => ehFalhaPassageira({ code })),
+    porMensagem: ehFalhaPassageira({ message: 'Connection terminated unexpectedly' }),
   };
 }
 console.log(JSON.stringify(r));
