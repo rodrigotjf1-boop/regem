@@ -358,6 +358,9 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
   it('DP-07: o recálculo da pausa usa só a conexão da transação — três empresas juntas num pool de 2 conexões terminam', async () => {
     const nomeApp = `dp07-${sfx}`;
     const poolPequeno = new Pool({ connectionString: URL_PG, max: 2, application_name: nomeApp });
+    // O `finally` derruba as conexões deste pool (no código antigo elas ficam presas): a conexão OCIOSA derrubada vira um evento
+    // 'error' do pool — sem ouvinte, o jest o acusava como "Unhandled error" (57P01) no teste SEGUINTE, por temporização.
+    poolPequeno.on('error', () => undefined);
     const dbPequeno = drizzle(poolPequeno, { schema }) as any;
     let prazo: ReturnType<typeof setTimeout> | undefined;
     try {

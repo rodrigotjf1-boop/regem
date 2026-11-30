@@ -29,6 +29,16 @@ descrever('heartbeat — a batida antecipada não apaga o disco medido (DP-4)', 
              ativacao_id uuid, tenant_id uuid, unidade_id uuid, versao text, estado text, ultimo_sync timestamptz,
              disco_livre_mb integer, clientes integer, fingerprint text, saude jsonb, erro text,
              recebido_em timestamptz not null default now())`);
+    // No CI as specs dividem o banco e mais de dez criam a `edge_heartbeat` cada uma com as SUAS colunas (ERR-329): se outra
+    // chegou antes, o `if not exists` não acrescenta nada e o insert do serviço falhava ("ativacao_id não existe"). Garante as
+    // colunas que o `heartbeat` grava, qualquer que seja quem criou a tabela.
+    for (const [col, tipo] of [
+      ['id', 'uuid default gen_random_uuid()'], // o `impressao-fila.spec` cria a tabela sem o id; o Drizzle manda `id` (default)
+      ['ativacao_id', 'uuid'], ['tenant_id', 'uuid'], ['unidade_id', 'uuid'], ['versao', 'text'], ['estado', 'text'],
+      ['ultimo_sync', 'timestamptz'], ['disco_livre_mb', 'integer'], ['clientes', 'integer'], ['fingerprint', 'text'],
+      ['saude', 'jsonb'], ['erro', 'text'], ['recebido_em', 'timestamptz not null default now()'],
+    ])
+      await q(`alter table edge_heartbeat add column if not exists ${col} ${tipo}`);
     licenca = new LicencaService(drizzle(pool, { schema }) as any, {} as any, {} as any);
   });
   afterAll(async () => {
