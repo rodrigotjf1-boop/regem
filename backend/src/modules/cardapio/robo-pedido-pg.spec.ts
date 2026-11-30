@@ -1232,4 +1232,84 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.ok).toBe(true);
     expect(r.pedido.agendadoPara).toBe('amanhã, 23:30');
   });
+
+  // Q4 (30/11/2026 — o dono: "atendente entender localização e conseguir auxiliar cadastro de endereço através de
+  // localização enviada no WhatsApp… perguntar e confirmar ao final… ponto de referência é importante pedir"): só a
+  // localização volta com a rua mais perto pelo NOSSO OSRM (de mentira aqui) e o que falta perguntar; nada fica gravado; com
+  // as respostas, o endereço entra com o ponto do cliente. Na loja por distância, fora da área responde antes de perguntar.
+  it('Q4: só a localização — a rua pelo mapa e o que perguntar, nada gravado; com as respostas entra com o ponto; fora da área antes', async () => {
+    const antesOsrm = process.env.OSRM_URL;
+    process.env.OSRM_URL = 'http://osrm.teste';
+    const pedidas: string[] = [];
+    const espiao = jest.spyOn(global, 'fetch').mockImplementation((async (url: any) => {
+      const u = new URL(String(url));
+      pedidas.push(u.pathname);
+      if (u.hostname === 'osrm.teste' && u.pathname.startsWith('/nearest/v1/driving/'))
+        return new Response(JSON.stringify({ code: 'Ok', waypoints: [{ name: 'Rua das Flores', distance: 12.5, location: [-43.17, -22.9] }] }), { status: 200 });
+      throw new Error('sem rede no teste'); // rota e geocodificador: caem no plano B (linha reta)
+    }) as any);
+    try {
+      const l = await loja();
+      const c = await l.ctx();
+      const conversa = { instancia: l.instancia, phoneNumberId: '', de: CELULAR, nome: '', cardapioToken: l.token, ficha: '' };
+      const corpo = (entrada: any) => (pedidoDaFerramenta('definir_entrega', entrada, conversa) as any).corpo;
+      const vazio = { tipo: 'entrega', endereco: 0, rua: '', numero: '', bairro: '', referencia: '' };
+      await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+      await robo.mexerNosItens(c, { acao: 'fechar' });
+
+      // loja por bairro: a rua do mapa, e o bairro entra no que perguntar
+      let r: any = await robo.definirEntrega(c, corpo({ ...vazio, localizacao: '[localização] -22.9068,-43.1729' }));
+      expect(r).toMatchObject({ ok: false, motivo: 'endereco', pelaLocalizacao: { rua: 'Rua das Flores' } });
+      expect(r.pelaLocalizacao.atende).toBeUndefined(); // por bairro, o ponto não decide a área
+      expect(r.perguntar).toEqual(expect.arrayContaining(['se é na Rua das Flores', 'o número', 'o ponto de referência', 'o bairro']));
+      expect(pedidas.filter((p) => p.startsWith('/nearest/v1/driving/-43.1729,-22.9068'))).toHaveLength(1); // lng,lat
+      const [antesDasRespostas] = (await q(`select entrega from robo_carrinho where tenant_id = $1`, [l.t])) as any[];
+      expect(antesDasRespostas?.entrega?.rua ?? null).toBeNull(); // nada gravado: nem a rua do mapa
+
+      // as respostas do cliente com a mesma localização: entra, com o ponto dele
+      r = await robo.definirEntrega(
+        c,
+        corpo({ ...vazio, rua: 'Rua das Flores', numero: '45', bairro: 'centro', referencia: 'apto 302, em frente à padaria', localizacao: '[localização] -22.9068,-43.1729' }),
+      );
+      expect(r.ok).not.toBe(false);
+      expect(r.pedido.entrega).toMatchObject({ tipo: 'entrega', endereco: 'Rua das Flores, 45 · Centro · ref: apto 302, em frente à padaria' });
+      const [car] = (await q(`select entrega from robo_carrinho where tenant_id = $1 order by atualizado_em desc limit 1`, [l.t])) as any[];
+      expect([Number(car?.entrega?.lat), Number(car?.entrega?.lng)]).toEqual([-22.9068, -43.1729]);
+
+      // depois do endereço dito, outra localização sozinha não apaga a rua (como antes): não volta a perguntar
+      r = await robo.definirEntrega(c, corpo({ ...vazio, localizacao: '[localização] -22.9100,-43.1800' }));
+      expect(r.ok).not.toBe(false);
+
+      // loja por distância: fora da última faixa, o "não cobre" vem ANTES de perguntar o número
+      const l2 = await loja();
+      await q(`update cardapio_config set area_modo = 'raio', end_lat = -22.9068, end_lng = -43.1729, raios = '[{"ateKm":3,"taxa":5}]'::jsonb where tenant_id = $1`, [l2.t]);
+      const c2 = await l2.ctx();
+      const conversa2 = { ...conversa, instancia: l2.instancia, cardapioToken: l2.token };
+      const corpo2 = (entrada: any) => (pedidoDaFerramenta('definir_entrega', entrada, conversa2) as any).corpo;
+      await robo.mexerNosItens(c2, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+      await robo.mexerNosItens(c2, { acao: 'fechar' });
+      espiao.mockImplementation((async (url: any) => {
+        const u = new URL(String(url));
+        if (u.pathname.startsWith('/nearest/')) return new Response(JSON.stringify({ code: 'Ok', waypoints: [{ name: 'Av. Longe', distance: 5 }] }), { status: 200 });
+        throw new Error('sem rede no teste');
+      }) as any);
+      r = await robo.definirEntrega(c2, corpo2({ ...vazio, localizacao: '[localização] -23.0500,-43.5000' })); // ~ 40 km em linha reta
+      expect(r).toMatchObject({ ok: false, motivo: 'fora_da_area' });
+      // dentro da faixa: atende, e o bairro NÃO entra no que perguntar (a área é pelo ponto)
+      r = await robo.definirEntrega(c2, corpo2({ ...vazio, localizacao: '[localização] -22.9100,-43.1750' }));
+      expect(r).toMatchObject({ ok: false, motivo: 'endereco', pelaLocalizacao: { rua: 'Av. Longe', atende: true } });
+      expect(r.perguntar).not.toContain('o bairro');
+      // o OSRM fora: a recusa diz que falta a rua — sem inventar nome
+      espiao.mockImplementation((async () => {
+        throw new Error('OSRM fora');
+      }) as any);
+      r = await robo.definirEntrega(c2, corpo2({ ...vazio, localizacao: '[localização] -22.9100,-43.1750' }));
+      expect(r).toMatchObject({ ok: false, motivo: 'endereco', pelaLocalizacao: { rua: null, atende: true } });
+      expect(r.perguntar[0]).toBe('a rua');
+    } finally {
+      espiao.mockRestore();
+      if (antesOsrm === undefined) delete process.env.OSRM_URL;
+      else process.env.OSRM_URL = antesOsrm;
+    }
+  });
 });

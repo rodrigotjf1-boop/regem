@@ -154,6 +154,7 @@ import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
 import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
+import { ruaPeloMapa } from '../../common/rua-pelo-mapa';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { horarioDoTexto, instanteDeSaoPaulo, quandoDoAgendado, rotuloDaJanela } from '../../common/pedido-agendado';
 import {
@@ -2698,6 +2699,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       e.lat = ponto.lat;
       e.lng = ponto.lng;
     }
+    if (!e.rua && ponto) return this.enderecoPelaLocalizacao(ctx, menu, ponto, e, oferecidos, abertos, o);
     if (!e.rua || !e.numero)
       return recusa('endereco', 'Falta a rua e o número do endereço de entrega.', { tem: { rua: e.rua || null, numero: e.numero || null } });
 
@@ -2729,6 +2731,51 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return { ok: true, e };
+  }
+
+  /**
+   * SÓ A LOCALIZAÇÃO, sem a rua (Q4 do `docs/plano-atendente-qualidade.md`, 30/11/2026): antes de perguntar o resto, a área
+   * pelo ponto (loja por distância ou por área no mapa — fora dela, o "não cobre" de sempre, sem fazer o cliente digitar o
+   * número à toa) e a rua mais perto pelo NOSSO OSRM (`common/rua-pelo-mapa.ts`). Nada fica gravado: volta a recusa com o que
+   * o mapa deu e o que falta perguntar — o número, o complemento, o ponto de referência (sempre) e, na loja por bairro, o
+   * bairro; a rua do mapa se confere com o cliente. O endereço inteiro aparece no resumo antes de registrar.
+   */
+  private async enderecoPelaLocalizacao(
+    ctx: Contexto,
+    menu: any,
+    ponto: { lat: number; lng: number },
+    e: Extract<EntregaDoCarrinho, { tipo: 'entrega' }>,
+    oferecidos: string[],
+    abertos: string[],
+    o: { aceitaForaDaArea?: boolean },
+  ): Promise<Recusa> {
+    let atende: boolean | null = null;
+    if (porPonto(menu)) {
+      const taxa = await this.cardapio.taxaDeEntrega(ctx.cfg, { lat: ponto.lat, lng: ponto.lng }, 0);
+      if (taxa.alemDaUltimaFaixa && !o.aceitaForaDaArea) return this.foraDaArea(oferecidos, abertos, taxa.km);
+      atende = taxa.semLocalizacao ? null : !taxa.alemDaUltimaFaixa; // sem a conta (loja sem o ponto dela): não se sabe
+    }
+    const rua = await ruaPeloMapa(ponto);
+    const perguntar = [
+      rua ? `se é na ${rua}` : 'a rua',
+      'o número',
+      'o complemento (apartamento, bloco, casa dos fundos), se tiver',
+      'o ponto de referência',
+      ...(porPonto(menu) || e.bairro ? [] : ['o bairro']),
+    ];
+    return recusa(
+      'endereco',
+      rua
+        ? `Recebi a localização: fica na ${rua} (a rua mais perto do ponto, pelo mapa). Falta o número, o complemento e o ponto de referência.`
+        : 'Recebi a localização, mas o mapa não deu o nome da rua. Falta a rua, o número, o complemento e o ponto de referência.',
+      {
+        tem: { rua: null, numero: null },
+        pelaLocalizacao: { rua, ...(atende != null ? { atende } : {}) },
+        perguntar,
+        depois:
+          'Com as respostas, mostre o endereço inteiro e pergunte se está certo; com o sim, definir_entrega com rua, numero, bairro, referencia (o complemento junto) e a MESMA localizacao.',
+      },
+    );
   }
 
   /** "Infelizmente nosso delivery não cobre a região" — e a retirada, quando a loja faz e está aberta. */
