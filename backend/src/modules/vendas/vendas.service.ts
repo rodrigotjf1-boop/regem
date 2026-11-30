@@ -64,7 +64,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { MOTIVO_PERDA_CANCELAMENTO } from '../desperdicio/motivos';
 import { lerItensDaPerda, type ItemDaPerda } from './itens-da-perda';
-import { ratearConsumoRegistrado, type ItemDaVenda } from './consumo-registrado';
+import { atribuirConsumoRegistrado, ratearConsumoRegistrado, type ItemDaVenda } from './consumo-registrado';
 export type { ItemDaPerda } from './itens-da-perda';
 import {
   adicionaisDoCanalPorItem,
@@ -99,6 +99,7 @@ import { mesmaEmbalagemDaEmpresa } from '../fichas/fichas-carga';
 import { instanteDe } from '../../common/fuso-sql';
 import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { custoMedioDaSaida } from '../../common/custo-loja';
+import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 import { vincularTefNaVenda } from '../tef/vincular-na-venda';
@@ -202,21 +203,45 @@ export class VendasService {
           .from(produto)
           .where(and(eq(produto.id, produtoId), eq(produto.tenantId, tenantId)));
         if (!p) return { disponivel: 0, podeEncomendar: false };
-        if (!p.controlaEstoque) return { disponivel: null, podeEncomendar: !!p.fichaId };
-        const consumo = new Map<string, number>();
-        await this.acumularProduto(tx, tenantId, p, 1, 1, [], consumo);
-        if (consumo.size === 0) return { disponivel: null, podeEncomendar: !!p.fichaId };
-        let disp = Infinity;
-        for (const [itemId, porUn] of consumo) {
-          if (!(porUn > 0)) continue;
-          const saldo = await this.saldoItem(tenantId, itemId, unidadeId, tx);
-          disp = Math.min(disp, Math.floor(saldo / porUn));
-        }
-        const disponivel = Number.isFinite(disp) ? Math.max(disp, 0) : null;
+        const { disponivel } = await this.disponivelNoPedido(tx, tenantId, p, unidadeId, new Map());
         return { disponivel, podeEncomendar: !!p.fichaId };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+  }
+
+  /**
+   * Quantas unidades do produto ainda dá para atender AGORA com o saldo da loja MENOS o que as linhas anteriores do MESMO
+   * pedido já prometeram (EST-R4-03 da auditoria do Estoque, rodada 4): dois sanduíches de fichas diferentes que usam o mesmo
+   * pão, 6 pães, 5 de cada com data de encomenda — cada linha olhava o saldo inteiro (6), as duas saíam com 5 imediatas, o
+   * cupom cobrava 10, nenhuma ordem nascia e o saldo ia a −4. `prometido` = insumo → quantidade já reservada pelas linhas de
+   * antes (na venda, o próprio consumo acumulado da baixa). `porUnidade` = o consumo de 1 unidade (só os ingredientes), para
+   * quem precisa acumular. `disponivel: null` = ilimitado (sem controle de estoque ou sem insumo). Só lê, pelo `db` de quem
+   * chama (V136: dentro da venda, a transação dela).
+   */
+  private async disponivelNoPedido(
+    db: any,
+    tenantId: string,
+    p: any,
+    unidadeId: string | null,
+    prometido: ReadonlyMap<string, number>,
+  ): Promise<{ disponivel: number | null; porUnidade: Map<string, number> }> {
+    const porUnidade = new Map<string, number>();
+    if (!p.controlaEstoque) return { disponivel: null, porUnidade };
+    await this.acumularProduto(db, tenantId, p, 1, 1, [], porUnidade);
+    if (porUnidade.size === 0) return { disponivel: null, porUnidade };
+    let disp = Infinity;
+    for (const [itemId, porUn] of porUnidade) {
+      if (!(porUn > 0)) continue;
+      const saldo = (await this.saldoItem(tenantId, itemId, unidadeId, db)) - (prometido.get(itemId) ?? 0);
+      disp = Math.min(disp, Math.floor(saldo / porUn));
+    }
+    return { disponivel: Number.isFinite(disp) ? Math.max(disp, 0) : null, porUnidade };
+  }
+
+  /** O produto de atacado que DIVIDE em imediato e encomenda (a mesma regra na prévia e na venda): atacado ligado e ficha. */
+  private static divideEncomenda(p: any): boolean {
+    return p?.atacadoAtivo === true && !!p?.fichaId;
   }
 
   /**
@@ -264,35 +289,43 @@ export class VendasService {
     itens: { produtoId: string; quantidade: number }[],
     unidadeId: string | null = null,
   ) {
-    const out: any[] = [];
-    for (const it of itens ?? []) {
-      const qtd = Number(it.quantidade) || 0;
-      const [p] = await this.db
-        .select({ id: produto.id, nome: produto.nome, atacadoAtivo: produto.atacadoAtivo })
-        .from(produto)
-        .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
-      if (!p) continue;
-      const { disponivel, podeEncomendar } = await this.disponibilidadeProduto(
-        tenantId,
-        it.produtoId,
-        unidadeId,
-      );
-      // Ilimitado (disponivel null) → tudo imediato, sem encomenda.
-      const imediato = disponivel == null ? qtd : Math.min(qtd, Math.max(disponivel, 0));
-      const encomenda = Math.max(qtd - imediato, 0);
-      out.push({
-        produtoId: p.id,
-        nome: p.nome,
-        atacadoAtivo: p.atacadoAtivo === true,
-        solicitado: qtd,
-        disponivel,
-        imediato,
-        encomenda,
-        // Só dá pra encomendar o excedente se o produto tem ficha (é produzível).
-        podeEncomendar: encomenda > 0 && podeEncomendar,
-      });
-    }
-    return out;
+    // A MESMA conta da venda (`vendaBalcao`, EST-R4-03): o disponível de cada linha desconta o que as linhas de ANTES já
+    // prometeram (dois produtos com o mesmo insumo não prometem o mesmo pão duas vezes), tudo num retrato só.
+    return this.db.transaction(
+      async (tx) => {
+        const out: any[] = [];
+        const prometido = new Map<string, number>();
+        for (const it of itens ?? []) {
+          const qtd = Number(it.quantidade) || 0;
+          const [p] = await tx
+            .select()
+            .from(produto)
+            .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
+          if (!p) continue;
+          const { disponivel, porUnidade } = await this.disponivelNoPedido(tx, tenantId, p, unidadeId, prometido);
+          const divide = VendasService.divideEncomenda(p);
+          // Ilimitado (disponivel null) → tudo imediato, sem encomenda.
+          const imediato = disponivel == null ? qtd : Math.min(qtd, Math.max(disponivel, 0));
+          const encomenda = Math.max(qtd - imediato, 0);
+          // O que esta linha leva do estoque na venda: o produto que divide leva só o imediato; o outro sai inteiro.
+          const leva = divide ? imediato : qtd;
+          for (const [insumo, porUn] of porUnidade) prometido.set(insumo, (prometido.get(insumo) ?? 0) + porUn * leva);
+          out.push({
+            produtoId: p.id,
+            nome: p.nome,
+            atacadoAtivo: p.atacadoAtivo === true,
+            solicitado: qtd,
+            disponivel,
+            imediato,
+            encomenda,
+            // Só vira encomenda o excedente do produto de atacado com ficha (o que a venda faz).
+            podeEncomendar: encomenda > 0 && divide,
+          });
+        }
+        return out;
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   // Faixas de atacado (mig 184) de UM produto: só as com desconto > 0, ordenadas
@@ -1143,6 +1176,25 @@ export class VendasService {
       const consumo = new Map<string, number>(); // baixa agregada por item
       const vendaDaFicha = await this.vendaDeBalcao(tx, tenantId); // embalagem do balcão
 
+      // ATACADO COM ENCOMENDA (EST-R4-03): o saldo que decide o imediato é lido NESTA transação, com os insumos dos produtos que
+      // dividem travados antes (V114, em ordem de id — `travarInsumos`): duas vendas de atacado juntas não prometem o mesmo
+      // pão. A venda comum não espera (a saída pega só `for key share`). E cada linha desconta o que as anteriores já levam
+      // (`consumo`), como a prévia.
+      if (dto.encomendaDataEntrega) {
+        const insumos: string[] = [];
+        for (const it of dto.itens) {
+          const [p] = await tx
+            .select()
+            .from(produto)
+            .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
+          if (!p || !VendasService.divideEncomenda(p) || !p.controlaEstoque) continue;
+          const porUnidade = new Map<string, number>();
+          await this.acumularProduto(tx, tenantId, p, 1, 1, [], porUnidade);
+          insumos.push(...porUnidade.keys());
+        }
+        await travarInsumos(tx, tenantId, insumos);
+      }
+
       for (const it of dto.itens) {
         const [p] = await tx
           .select()
@@ -1155,8 +1207,8 @@ export class VendasService {
         // produzível (tem ficha), o que passa do estoque disponível AGORA vira
         // ordem de produção agendada; vende só o disponível no ato.
         let qtdVenda = qtd;
-        if (dto.encomendaDataEntrega && p.atacadoAtivo && p.fichaId) {
-          const { disponivel } = await this.disponibilidadeProduto(tenantId, p.id, dto.unidadeId ?? null);
+        if (dto.encomendaDataEntrega && VendasService.divideEncomenda(p)) {
+          const { disponivel } = await this.disponivelNoPedido(tx, tenantId, p, dto.unidadeId ?? null, consumo);
           if (disponivel != null && qtd > disponivel) {
             qtdVenda = Math.max(disponivel, 0);
             const encQtd = qtd - qtdVenda;
@@ -2715,25 +2767,10 @@ export class VendasService {
     if (!c) throw new NotFoundException('Venda não encontrada.');
     const escolhidos = await this.itensDaPerda(tx, tenantId, comandaId, selecao);
     // O CONSUMO REGISTRADO da venda (EST-R3-02 da auditoria do Estoque, rodada 3): a perda sai do que a venda REALMENTE baixou,
-    // rateado entre os itens (`consumo-registrado.ts`) — não da composição de agora. O combo de 3 latas que passou a ter 4 sucos,
+    // atribuído a cada item (`consumo-registrado.ts`) — não da composição de agora. O combo de 3 latas que passou a ter 4 sucos,
     // cancelado com 1 de 2 perdido, lançava 4 sucos como desperdício; agora, 3 latas. Sem saída registrada, a composição de agora.
-    const saidas: any = await tx.execute(sql`
-      select item_id as "itemId", coalesce(sum(quantidade), 0)::float8 as q
-        from movimento_estoque
-       where tenant_id = ${tenantId} and ref_tipo = 'venda' and ref_id = ${comandaId} and tipo = 'saida'
-       group by item_id`);
-    const registrado = new Map<string, number>((saidas.rows ?? saidas).map((x: any) => [String(x.itemId), Number(x.q) || 0]));
-    let doRegistrado: Map<string, Map<string, number>> | null = null;
-    if (registrado.size) {
-      const todos = await tx
-        .select()
-        .from(comandaItem)
-        .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId)));
-      const comTeorico: ItemDaVenda[] = [];
-      for (const x of todos)
-        comTeorico.push({ id: x.id, quantidade: Number(x.quantidade) || 1, teorico: await this.consumoDoItem(tx, tenantId, x, opts.venda) });
-      doRegistrado = ratearConsumoRegistrado(registrado, comTeorico);
-    }
+    // A atribuição que não é certa (rodada 4) recusa com 409 — nada muda na transação de quem chama.
+    const doRegistrado = await this.consumoRegistradoDaPerda(tx, tenantId, comandaId, escolhidos);
     let n = 0;
     let custoTotal = 0;
     for (const { it, qtd } of escolhidos) {
@@ -2820,9 +2857,60 @@ export class VendasService {
     });
   }
 
-  /** Confere a lista da perda ANTES de desfazer a venda (o cancelamento não pode parar no meio). */
+  /**
+   * O consumo REGISTRADO da venda atribuído a cada item, para a perda (`null` = a venda não baixou nada: vale a composição de
+   * agora). A COMPOSIÇÃO AMBÍGUA (EST-R3-02, reteste da rodada 4): um combo de 3 latas e UMA lata avulsa, o combo mudou para 4
+   * sucos e só o combo se perdeu — o rateio dava as 4 latas à lata avulsa e ZERO ao combo, com "1 item lançado como PERDA".
+   * Agora o que a venda baixou vai primeiro aos itens que não mudaram, e a sobra ao que mudou (`atribuirConsumoRegistrado`).
+   * Quando nem assim dá para saber o que cada item baixou (a quantidade de um item mudou, dois itens mudaram), a perda de PARTE
+   * da venda é recusada com 409 (pede conferência); a perda da venda inteira continua (é o que a venda baixou, somado). E o item
+   * escolhido nunca sai com zero se a composição dele baixa algo.
+   * A conta do teórico é a da baixa que gerou as saídas: o pedido de canal baixa como pedido externo (com a embalagem do delivery).
+   */
+  private async consumoRegistradoDaPerda(
+    db: any,
+    tenantId: string,
+    comandaId: string,
+    escolhidos: { it: any; qtd: number }[],
+  ): Promise<Map<string, Map<string, number>> | null> {
+    const saidas: any = await db.execute(sql`
+      select item_id as "itemId", coalesce(sum(quantidade), 0)::float8 as q
+        from movimento_estoque
+       where tenant_id = ${tenantId} and ref_tipo = 'venda' and ref_id = ${comandaId} and tipo = 'saida'
+       group by item_id`);
+    const registrado = new Map<string, number>((saidas.rows ?? saidas).map((x: any) => [String(x.itemId), Number(x.q) || 0]));
+    if (!registrado.size) return null;
+    const todos = await db
+      .select()
+      .from(comandaItem)
+      .where(and(eq(comandaItem.tenantId, tenantId), eq(comandaItem.comandaId, comandaId)));
+    const externo: any = await db.execute(sql`
+      select 1 from pedido_externo where tenant_id = ${tenantId} and comanda_id = ${comandaId} limit 1`);
+    const vendaDaBaixa = (externo.rows ?? externo).length ? PEDIDO_EXTERNO : await this.vendaDeBalcao(db, tenantId);
+    const comTeorico: ItemDaVenda[] = [];
+    for (const x of todos)
+      comTeorico.push({ id: x.id, quantidade: Number(x.quantidade) || 1, teorico: await this.consumoDoItem(db, tenantId, x, vendaDaBaixa) });
+    const { porItem, certo } = atribuirConsumoRegistrado(registrado, comTeorico);
+    const teoricoDe = new Map(comTeorico.map((i) => [i.id, i.teorico]));
+    const zerado = escolhidos.some(({ it }) => !(porItem.get(it.id)?.size) && [...(teoricoDe.get(it.id) ?? new Map()).values()].some((q) => q > 0));
+    if (certo && !zerado) return porItem;
+    // A venda inteira perdida: a soma é o que ela baixou — a divisão entre os itens só muda a descrição de cada linha.
+    const inteira =
+      escolhidos.length === todos.length &&
+      escolhidos.every(({ it, qtd }) => qtd >= (Number(it.quantidade) || 1));
+    if (inteira) return ratearConsumoRegistrado(registrado, comTeorico);
+    throw new ConflictException({
+      code: 'PERDA_AMBIGUA',
+      message:
+        'A composição de um produto desta venda mudou depois dela, e não dá para saber quanto deste item saiu do estoque. ' +
+        'Marque a venda inteira como perdida, ou cancele com os insumos reaproveitados e lance a perda em Estoque › Desperdício.',
+    });
+  }
+
+  /** Confere a lista da perda ANTES de desfazer a venda (o cancelamento não pode parar no meio) — a composição ambígua também. */
   async conferirItensDaPerda(tenantId: string, comandaId: string, selecao: ItemDaPerda[]): Promise<void> {
-    await this.itensDaPerda(this.db, tenantId, comandaId, selecao);
+    const escolhidos = await this.itensDaPerda(this.db, tenantId, comandaId, selecao);
+    await this.consumoRegistradoDaPerda(this.db, tenantId, comandaId, escolhidos);
   }
 
   /** `registrarPerdaDosItens` na sua própria transação. */
