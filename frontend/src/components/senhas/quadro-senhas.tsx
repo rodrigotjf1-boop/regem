@@ -70,7 +70,7 @@ function Coluna({ titulo, cor, fundo, senhas, grande, novas, vivo, escala }: {
   const [m, setM] = useState<Medida>({ chave: '', fit: 1, porPagina: null });
   const medindo = m.chave !== chave;
   const [pagina, setPagina] = useState(0);
-  const pag = paginaDaColuna(senhas, medindo ? null : m.porPagina, pagina);
+  const pag = paginaDaColuna(senhas, medindo ? null : m.porPagina, pagina, novas);
 
   useEffect(() => {
     const el = caixa.current;
@@ -129,8 +129,11 @@ function Coluna({ titulo, cor, fundo, senhas, grande, novas, vivo, escala }: {
     setM({ chave, fit, porPagina });
   }, [medindo, chave]);
 
-  // Páginas: a cada 8 s a próxima; senha nova (que chama) volta para a primeira, onde ela está.
-  const temPaginas = pag.paginas > 1;
+  // Páginas: a cada 8 s a próxima. A senha nova que chama fica FIXA no alto de todas as páginas (`paginaDaColuna`) e a
+  // coluna continua girando (rodada 3, KDS-R1-13): antes cada senha nova voltava à página 1 e, enquanto a coluna se media
+  // de novo, "sem páginas" zerava a página e reiniciava o relógio — com uma senha nova a cada 4 s, as outras páginas nunca
+  // apareciam. Agora "tem páginas" vem da ÚLTIMA medida (não some durante a nova medição).
+  const temPaginas = !!m.porPagina && senhas.length > m.porPagina;
   useEffect(() => {
     if (!temPaginas) {
       setPagina(0);
@@ -139,10 +142,6 @@ function Coluna({ titulo, cor, fundo, senhas, grande, novas, vivo, escala }: {
     const t = setInterval(() => setPagina((p) => p + 1), TROCA_DE_PAGINA_MS);
     return () => clearInterval(t);
   }, [temPaginas]);
-  const chaveDasNovas = novas ? [...novas].sort().join(',') : '';
-  useEffect(() => {
-    if (chaveDasNovas) setPagina(0);
-  }, [chaveDasNovas]);
 
   return (
     <section className="tv-col" style={{ background: fundo }} aria-label={`${titulo}: ${senhas.length} ${senhas.length === 1 ? 'senha' : 'senhas'}`}>
