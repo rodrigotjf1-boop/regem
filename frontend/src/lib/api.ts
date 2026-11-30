@@ -1932,6 +1932,8 @@ export const api = {
     req(`/delivery/pedidos/${id}/cupom-entregador`, { method: 'POST', body: '{}' }),
   // TEF (Fase I)
   tefConfig: () => req('/tef/config'),
+  // O que o PDV lê (FIN-R5-02): a maquininha ligada para a LOJA DO TERMINAL (loja → rede → padrão), não a configuração da rede.
+  tefConfigDoPdv: () => req('/tef/config/pdv'),
   setTefConfig: (body: Record<string, unknown>) =>
     req('/tef/config', { method: 'PUT', body: JSON.stringify(body) }),
   tefCriar: (body: Record<string, unknown>) =>

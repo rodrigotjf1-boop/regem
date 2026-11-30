@@ -33,6 +33,16 @@ describe('devolução do PagBank', () => {
     expect(situacaoDaCobrancaDevolvida({ status: 'PAID', amount: { value: 1000, summary: { refunded: 500 } } }, false)).toBe('feito');
   });
 
+  // FIN-R5-04 (rodada 5): a resposta do cancelamento se perdeu, e o pedido já mostra a cobrança CANCELED com o valor inteiro
+  // devolvido — antes, "charge paga não encontrada" virava falha e, na 3ª, um caso mandando devolver à mão o que já voltou.
+  it('FIN-R5-04: a cobrança JÁ devolvida por inteiro é sucesso com o valor — sem pedir o cancelamento de novo', async () => {
+    cobrancasDoPedido = [{ id: 'CHAR_9', status: 'CANCELED', amount: { value: 1000, summary: { paid: 1000, refunded: 1000 } } }];
+    cobrancaDoCancelamento = { erro: 'não devia ser chamado' };
+    expect(await reembolsarPagamentoPagBank('tk', 'ORDE_1')).toEqual({ id: 'CHAR_9', status: 'CANCELED', situacao: 'feito', devolvido: 10 });
+    // a parcial (o sinal) continua exigindo a cobrança paga
+    await expect(reembolsarPagamentoPagBank('tk', 'ORDE_1', 3)).rejects.toThrow('charge paga não encontrada');
+  });
+
   it('o cancelamento que volta sem CANCELED fica "processando"; a consulta do pedido diz o desfecho', async () => {
     cobrancasDoPedido = [{ id: 'CHAR_1', status: 'PAID', amount: { value: 2500, summary: { paid: 2500, refunded: 0 } } }];
     cobrancaDoCancelamento = { id: 'CHAR_1', status: 'PAID', amount: { value: 2500, summary: { paid: 2500, refunded: 0 } } };

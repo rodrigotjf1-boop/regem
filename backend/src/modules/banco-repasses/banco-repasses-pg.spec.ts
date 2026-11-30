@@ -32,6 +32,7 @@ jest.setTimeout(120_000);
 const MIG = join(__dirname, '../../../../database/migrations/499_banco_e_repasses.sql');
 const MIG_IDENTIDADE = join(__dirname, '../../../../database/migrations/520_banco_conta_identidade.sql');
 const MIG_RETIFICACAO = join(__dirname, '../../../../database/migrations/526_banco_retificacao.sql');
+const MIG_RODADA5 = join(__dirname, '../../../../database/migrations/528_banco_saldo_instante_e_correcao.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
 const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
@@ -113,6 +114,8 @@ descrever('Banco e repasses (Postgres)', () => {
         await c.query(readFileSync(MIG_IDENTIDADE, 'utf8'));
         // A retificação do banco (mig 526): o FITID guardado e a ligação da correção ao lançamento original (FIN-R3-08).
         await c.query(readFileSync(MIG_RETIFICACAO, 'utf8'));
+        // O instante do saldo e a referência da correção que chega antes do original (mig 528, rodada 5).
+        await c.query(readFileSync(MIG_RODADA5, 'utf8'));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => {});
@@ -379,6 +382,87 @@ descrever('Banco e repasses (Postgres)', () => {
     await svc.importar(b.user, null, sgml([{ d: '20261105', v: '30,00', f: 'RP-1', m: 'PIX A' }, { d: '20261106', v: '40,00', f: 'RP-1', m: 'PIX B' }]));
     await expect(svc.importar(b.user, null, comCorrecao([{ d: '20261106', v: '45,00', f: 'RP-2', m: 'PIX B' }], 'RP-2', 'RP-1', 'REPLACE'))).rejects.toThrow(frase);
     expect((await doMes(b.t)).totais).toMatchObject({ entrou: 7000 });
+  });
+
+  // ── rodada 5 da auditoria do Financeiro (30/11/2026) ──────────────────────────────────────────────────────────────────
+
+  it('FIN-R3-08 (rodada 5): a correção que chega ANTES do original — o original carregado depois entra já fora da conta (REPLACE e DELETE)', async () => {
+    // REPLACE primeiro: a substituta de R$ 80, depois o extrato antigo com a original de R$ 100.
+    const a = await novaEmpresa();
+    expect(await svc.importar(a.user, null, comCorrecao([{ d: '20261105', v: '80,00', f: 'AN-2', m: 'PIX' }], 'AN-2', 'AN-1', 'REPLACE'))).toMatchObject({ novos: 1 });
+    const antigo = sgml([{ d: '20261105', v: '100,00', f: 'AN-1', m: 'PIX' }]);
+    expect(await svc.conferir(a.t, null, antigo)).toMatchObject({ novos: 0, chegamCorrigidos: 1 });
+    await svc.importar(a.user, null, antigo);
+    expect((await doMes(a.t)).totais).toMatchObject({ entrou: 8000 });
+    const [orig] = await q(`select retificacao, retificado_em, retificado_por from banco_lancamento where tenant_id = $1 and valor_centavos = 10000`, [a.t]);
+    const [subst] = await q(`select id from banco_lancamento where tenant_id = $1 and valor_centavos = 8000`, [a.t]);
+    expect(orig).toMatchObject({ retificacao: 'REPLACE', retificado_por: subst.id });
+    expect(orig.retificado_em).not.toBeNull();
+    // idempotente: o antigo de novo não muda nada
+    expect(await svc.importar(a.user, null, antigo)).toMatchObject({ novos: 0 });
+    expect((await doMes(a.t)).totais).toMatchObject({ entrou: 8000 });
+    // DELETE primeiro (a marca fica na conta, sem contar), depois o original de R$ 100: a conta fica em zero.
+    const b = await novaEmpresa();
+    await svc.importar(b.user, null, sgml([{ d: '20261106', v: '30,00', f: 'BX-0', m: 'PIX OUTRO' }]));
+    expect(await svc.importar(b.user, null, comCorrecao([{ d: '20261106', v: '100,00', f: 'BX-2', m: 'PIX' }], 'BX-2', 'BX-1', 'DELETE'))).toMatchObject({ novos: 0 });
+    await svc.importar(b.user, null, sgml([{ d: '20261106', v: '100,00', f: 'BX-1', m: 'PIX' }]));
+    expect((await doMes(b.t)).totais).toMatchObject({ entrou: 3000 });
+    // ambígua: duas correções diferentes para o mesmo FITID, e o original depois — recusado
+    const c = await novaEmpresa();
+    await svc.importar(c.user, null, comCorrecao([{ d: '20261107', v: '70,00', f: 'CX-2', m: 'PIX' }], 'CX-2', 'CX-1', 'REPLACE'));
+    await svc.importar(c.user, null, comCorrecao([{ d: '20261107', v: '60,00', f: 'CX-3', m: 'PIX' }], 'CX-3', 'CX-1', 'REPLACE'));
+    await expect(svc.importar(c.user, null, sgml([{ d: '20261107', v: '100,00', f: 'CX-1', m: 'PIX' }]))).rejects.toThrow('não consegue aplicar sozinho');
+  });
+
+  it('FIN-R4-07 (rodada 5): dois arquivos do mesmo dia — o saldo anterior é o do instante mais recente, não o da última importação', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261110', v: '80,00', f: 'TD-1', m: 'PIX TARDE' }], { saldo: '200,00', asof: '20261110180000[-3:BRT]' }));
+    await svc.importar(user, null, sgml([{ d: '20261110', v: '10,00', f: 'MN-1', m: 'PIX MANHA' }], { saldo: '120,00', asof: '20261110080000[-3:BRT]' }));
+    const proximo = sgml([{ d: '20261111', v: '5,00', f: 'PX-1', m: 'PIX DEPOIS' }], { de: '20261111', ate: '20261111', saldo: '205,00', asof: '20261111' });
+    expect(await svc.conferir(t, null, proximo)).toMatchObject({ saldoAnterior: 20000, fecha: true });
+    // o saldo SEM hora (o de antes da 528) vale o FIM do dia: passa à frente do das 18h
+    await q(`update banco_importacao set saldo_instante = null where tenant_id = $1 and saldo_centavos = 12000`, [t]);
+    expect(await svc.conferir(t, null, proximo)).toMatchObject({ saldoAnterior: 12000 });
+  });
+
+  it('FIN-R5-06: a conta usa só os movimentos ATÉ o saldo do arquivo; com a hora no meio do dia e movimento nele, os dados não bastam', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261110', v: '1,00', f: 'BS-0', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110' }));
+    const linhasDoArquivo: L[] = [{ d: '20261111', v: '5,00', f: 'BS-1', m: 'PIX A' }, { d: '20261112', v: '10,00', f: 'BS-2', m: 'PIX B' }];
+    const comSaldo = (saldo: string, asof: string) => sgml(linhasDoArquivo, { de: '20261111', ate: '20261112', saldo, asof });
+    expect(await svc.conferir(t, null, comSaldo('105,00', '20261111'))).toMatchObject({ fecha: true, contaDoSaldo: { anterior: 10000, entradas: 500, saidas: 0, retificacao: 0, final: 10500 } });
+    expect(await svc.conferir(t, null, comSaldo('115,00', '20261111'))).toMatchObject({ fecha: false });
+    expect(await svc.conferir(t, null, comSaldo('115,00', '20261112'))).toMatchObject({ fecha: true });
+    expect(await svc.conferir(t, null, comSaldo('105,00', '20261111120000[-3:BRT]'))).toMatchObject({ fecha: null });
+  });
+
+  it('FIN-R5-07: a prévia traz o efeito da retificação na conta — a troca de um crédito e a de um débito', async () => {
+    const credito = await novaEmpresa();
+    await svc.importar(credito.user, null, sgml([{ d: '20261110', v: '100,00', f: 'EC-1', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110' }));
+    const trocaCredito = Buffer.from(
+      sgml([{ d: '20261111', v: '80,00', f: 'EC-2', m: 'PIX' }], { de: '20261111', ate: '20261111', saldo: '80,00', asof: '20261111' })
+        .toString('latin1')
+        .replace('<FITID>EC-2<', '<FITID>EC-2<CORRECTFITID>EC-1<CORRECTACTION>REPLACE<'),
+      'latin1',
+    );
+    expect(await svc.conferir(credito.t, null, trocaCredito)).toMatchObject({
+      fecha: true,
+      retificacao: -10000,
+      contaDoSaldo: { anterior: 10000, entradas: 8000, saidas: 0, retificacao: -10000, final: 8000 },
+    });
+    const debito = await novaEmpresa();
+    await svc.importar(debito.user, null, sgml([{ d: '20261110', v: '-100,00', f: 'ED-1', m: 'TARIFA' }], { de: '20261110', ate: '20261110', saldo: '500,00', asof: '20261110' }));
+    const trocaDebito = Buffer.from(
+      sgml([{ d: '20261111', v: '-80,00', f: 'ED-2', m: 'TARIFA' }], { de: '20261111', ate: '20261111', saldo: '520,00', asof: '20261111' })
+        .toString('latin1')
+        .replace('<FITID>ED-2<', '<FITID>ED-2<CORRECTFITID>ED-1<CORRECTACTION>REPLACE<'),
+      'latin1',
+    );
+    expect(await svc.conferir(debito.t, null, trocaDebito)).toMatchObject({
+      fecha: true,
+      retificacao: 10000,
+      contaDoSaldo: { anterior: 50000, entradas: 0, saidas: 8000, retificacao: 10000, final: 52000 },
+    });
   });
 
   // ── rodada 4 da auditoria do Financeiro (29/11/2026) ──────────────────────────────────────────────────────────────────

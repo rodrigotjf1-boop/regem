@@ -13,6 +13,24 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 5 — TEF, PDV e caixa (30/11; #1530; sem migration; ERR-895 a ERR-897 e reincidências de
+  ERR-884 e 886).** A parcela de cartão grava o valor APROVADO; preço que mudou no catálogo durante o débito recusa a venda
+  (409 `VENDA_VALOR_MUDOU`) sem perder a aprovação, que segue no pedido; o TEF vale pela filial do terminal (filial → rede →
+  padrão; rota `GET /tef/config/pdv`); com o TEF ligado, o servidor só aceita cartão/Pix com a aprovação (409
+  `TEF_EXIGE_MAQUININHA`; a aba antiga aproveita a aprovação livre do mesmo operador e valor em 30 min ou pede atualizar a
+  página); a data do caixa da venda do totem e do balcão no fuso da loja. **Vai no `.zip`**.
+- **Auditoria do Financeiro, rodada 5 — contas, projeção e formas (30/11; #1527, #1528; sem migration; ERR-893, ERR-894 e
+  reincidências de ERR-667, 864, 865, 868, 881 e 882).** Baixa com data até hoje no fuso da loja; conta coberta pelas baixas
+  líquidas aparece e age como quitada (0 casos na produção); religar recupera a próxima cancelada pela versão antiga; trocar a
+  frequência leva as próximas livres e a série inteira é percorrida; baixa e estorno repetidos com outra data ou outro
+  lançamento dão conflito; projeção no dia da filial; a forma recém-criada não some ao desativar outra e a janela fecha depois
+  de excluir. **Vai no `.zip`**.
+- **Auditoria do Financeiro, rodada 5 — Pix, estornos e extrato (30/11; #1529, #1531; migration 528, só nuvem, aplicada em
+  30/11; ERR-898 a ERR-900 e reincidências de ERR-875, 880, 890 e 891).** PagBank (e Mercado Pago/Rede) que já devolveu é
+  conferido antes de mandar devolver à mão; o valor devolvido que faltou é relido sem repetir o estorno; protocolo sem data
+  ganha a janela na primeira conferência; o saldo do extrato pelo instante entre importações (528); a correção do banco que
+  chega antes do original (528); a conferência só até o saldo, e "dados não bastam" quando o saldo tem hora no meio do dia; a
+  prévia mostra o efeito da correção. **Só nuvem** (sem `.zip` nem `.exe`).
 - **Auditoria do Financeiro, rodada 4 — TEF, PDV, caixa e sync (29–30/11; #1515, #1516, #1517, #1518; migration 525, que vale
   nos DOIS lados — aplicada na nuvem em 30/11, a loja recebe no `.zip`; ERR-884 a ERR-889).** Uma aprovação, uma venda: o PDV
   não guarda, troca nem descarta o pedido com a maquininha cobrando, e a aprovação é ligada à venda na mesma transação (409 se já

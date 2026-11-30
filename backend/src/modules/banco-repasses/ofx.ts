@@ -77,6 +77,13 @@ export interface ExtratoOfx {
   periodoAte: string | null;
   saldoCentavos: number | null;
   saldoEm: string | null;
+  /**
+   * O INSTANTE do saldo (ISO) quando o DTASOF traz a HORA (FIN-R4-07, rodada 5: gravado para ordenar os saldos entre
+   * importações); `null` = só o dia (vale o fim do dia). `saldoComHora` = a hora é do meio do dia (antes de 23h59) — aí o
+   * movimento do mesmo dia pode ser antes ou depois do saldo (FIN-R5-06).
+   */
+  saldoInstante: string | null;
+  saldoComHora: boolean;
   linhas: LinhaOfx[];
   /** Linhas com valor ou data ilegível: ficaram de fora, e a tela diz quantas. */
   recusadas: number;
@@ -311,7 +318,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
   };
   // Cada saldo com o próprio instante (`DTASOF` com hora e fuso — FIN-R4-07, rodada 4: duas posições no mesmo dia, a das 18h
   // primeiro no arquivo, e valia a das 08h).
-  type Saldo = { centavos: number | null; em: string | null; instante: number | null };
+  type Saldo = { centavos: number | null; em: string | null; instante: number | null; hora: string | null };
   const saldos: Saldo[] = [];
   let saldoAtual: Saldo | null = null;
   // As contas do arquivo com a agência declarada (FIN-R3-09, rodada 4: a mesma instituição e o mesmo número com agências
@@ -447,7 +454,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     }
     if (nome === 'LEDGERBAL') {
       fecharSaldo(); // o SGML que não fechou o saldo anterior
-      saldoAtual = { centavos: null, em: null, instante: null };
+      saldoAtual = { centavos: null, em: null, instante: null, hora: null };
     }
     if (nome === 'STMTRS') {
       fecharLinha();
@@ -483,6 +490,8 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
       if (nome === 'DTASOF' && saldoAtual.em === null) {
         saldoAtual.em = diaDe(limpo);
         saldoAtual.instante = instanteDoOfx(limpo);
+        const hhmm = limpo.trim().slice(8, 12);
+        saldoAtual.hora = hhmm.length === 4 && [...hhmm].every(ehDigito) ? hhmm : null;
       }
     } else if (pilhaDeBlocos.includes('BANKTRANLIST')) {
       const dia = nome === 'DTSTART' || nome === 'DTEND' ? diaDe(limpo) : null;
@@ -506,13 +515,18 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
   let saldoCentavos: number | null = null;
   let saldoEm: string | null = null;
   let saldoInstante = -Infinity;
+  let saldoHora: string | null = null;
+  let saldoInstanteComHora: number | null = null;
   for (const s of saldos) {
     if (s.centavos === null) continue;
-    const instante = s.instante ?? -Infinity;
+    // Só o dia (sem hora) vale o FIM do dia — a mesma regra dos saldos já gravados sem a hora (FIN-R4-07, rodada 5).
+    const instante = s.instante == null ? -Infinity : s.hora ? s.instante : s.instante + 86_399_999;
     if (saldoCentavos === null || instante >= saldoInstante) {
       saldoCentavos = s.centavos;
       saldoEm = s.em;
       saldoInstante = instante;
+      saldoHora = s.hora;
+      saldoInstanteComHora = s.hora ? s.instante : null;
     }
   }
   const digitosDaConta = [...contaBruta].filter(ehDigito).join('');
@@ -530,6 +544,8 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     periodoAte,
     saldoCentavos,
     saldoEm,
+    saldoInstante: saldoInstanteComHora != null ? new Date(saldoInstanteComHora).toISOString() : null,
+    saldoComHora: saldoHora != null && saldoHora < '2359',
     linhas,
     recusadas,
   };

@@ -7,7 +7,7 @@ import { texto2 } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
-import { brlDeCentavos, comSinal, diaCurto, periodoCurto, type ConferenciaDoArquivo } from '@/lib/banco-repasses';
+import { brlDeCentavos, comSinal, contaQueFecha, diaCurto, periodoCurto, type ConferenciaDoArquivo } from '@/lib/banco-repasses';
 
 // Importar o extrato em 3 passos (protótipo, aba "Na loja"): escolher, conferir e confirmar. O passo 2 só lê: nada é gravado
 // antes do "Importar". O arquivo fica só no navegador entre os passos e vai ao servidor de novo na hora de gravar.
@@ -290,9 +290,10 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
                 {dados.novos > dados.novosLista.length && <p className={`mt-1 text-xs ${texto2}`}>Mostrando {dados.novosLista.length} de {dados.novos}.</p>}
               </div>
             )}
-            {dados.fecha === true && dados.saldoAnterior !== null && dados.saldoFinal !== null && (
+            {dados.fecha === true && dados.contaDoSaldo && (
               <FaixaTexto tom="ok">
-                A conta fecha: {brlDeCentavos(dados.saldoAnterior)} {comSinal(dados.entradasNovas)} {comSinal(-dados.saidasNovas)} = {brlDeCentavos(dados.saldoFinal)}.
+                {/* A conta que o servidor usou (FIN-R5-07): os movimentos até o saldo do arquivo e a correção do banco. */}
+                {contaQueFecha(dados.contaDoSaldo)}
               </FaixaTexto>
             )}
             {dados.fecha === false && (

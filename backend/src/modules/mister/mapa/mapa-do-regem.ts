@@ -591,6 +591,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/tarefas-instancias/politica-foto', marca: 'tela', frase: 'tarefa instancia: politica foto' },
   { rota: 'GET /api/v1/tarefas-instancias/responsaveis', marca: 'le', frase: 'Quem está escalado numa função (e setor) num dia, para ser responsável por uma tarefa', pessoal: true },
   { rota: 'GET /api/v1/tef/config', marca: 'interna', frase: 'tef: config' },
+  { rota: 'GET /api/v1/tef/config/pdv', marca: 'interna', frase: 'tef: config da loja do PDV' },
   { rota: 'GET /api/v1/tef/pagamentos', marca: 'interna', frase: 'tef: listar' },
   { rota: 'GET /api/v1/tef/pagamentos/chave/{chave}', marca: 'interna', frase: 'tef: ver pela chave' },
   { rota: 'GET /api/v1/tef/pagamentos/{id}', marca: 'interna', frase: 'tef: ver' },
