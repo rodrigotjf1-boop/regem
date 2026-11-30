@@ -341,7 +341,9 @@ const disjuntor = new Map(); // equipamento_id → { ate: ms, falhas: n }
 function foraDaReserva() {
   const agora = Date.now();
   const ids = [];
-  for (const [id, f] of filas) if (f.rodando || f.jobs.length) ids.push(id);
+  // A fila do trabalho SEM impressora tem a chave '-' (`job.equipamento_id || '-'`): ela não entra na lista — a lista vai ao
+  // SQL como `$3::uuid[]` e o '-' derrubava a reserva inteira com erro de conversão enquanto esse trabalho estivesse na fila.
+  for (const [id, f] of filas) if (id !== '-' && (f.rodando || f.jobs.length)) ids.push(id);
   for (const [id, d] of disjuntor) if (d.ate > agora) ids.push(id);
   return ids;
 }

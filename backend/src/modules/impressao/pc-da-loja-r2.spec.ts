@@ -135,6 +135,8 @@ describe('PC da loja — auditoria de Impressão, rodada 2', () => {
     expect(daemon).toMatch(/estadoParaAnotar\(incerta, r\)/);
     expect(daemon).toMatch(/registroLocal\([\s\S]{0,200}?\{\s*reserva:/);
     expect(daemon).toMatch(/saiuSemRegistro\.persistir\(\)/);
+    // A chave '-' (trabalho sem impressora) nunca vai na lista `$3::uuid[]` da reserva (o cast derrubava a reserva).
+    expect(daemon).toMatch(/for \(const \[id, f\] of filas\) if \(id !== '-' && \(f\.rodando \|\| f\.jobs\.length\)\) ids\.push\(id\);/);
 
     for (const arq of ['estacao-impressao.mjs', 'print-agent.mjs']) {
       const s = fonte(arq);
