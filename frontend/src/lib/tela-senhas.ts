@@ -29,16 +29,39 @@ export const ROTULO_TAMANHO: Record<CampoTamanho, string> = {
 export const rotuloTempo = (m: number) => (m === 0 ? 'Até o balcão entregar' : `${m} minutos`);
 
 type AjustesDaGaveta = { tamanhos: Tamanhos; prontoMin: number; som: boolean };
+type CorpoDosAjustes = { tamanhos?: Partial<Tamanhos>; prontoMin?: number; som?: boolean };
 /**
  * Só os campos que mudaram desde a leitura da gaveta (auditoria do KDS, rodada 2, KDS-R1-32): mandar tudo desfazia o
- * que outra aba salvou no meio-tempo — a aba que mudou só o aviso devolvia o tempo antigo por cima do novo.
+ * que outra aba salvou no meio-tempo — a aba que mudou só o aviso devolvia o tempo antigo por cima do novo. Os TAMANHOS
+ * também, um a um (o servidor junta aos de agora): a aba que mudou "Preparando" devolvia o "Pronto" que a outra mudou.
  */
-export function soOQueMudou(lido: AjustesDaGaveta, agora: AjustesDaGaveta): Partial<AjustesDaGaveta> {
-  const corpo: Partial<AjustesDaGaveta> = {};
-  if (JSON.stringify(agora.tamanhos) !== JSON.stringify(lido.tamanhos)) corpo.tamanhos = agora.tamanhos;
+export function soOQueMudou(lido: AjustesDaGaveta, agora: AjustesDaGaveta): CorpoDosAjustes {
+  const corpo: CorpoDosAjustes = {};
+  const tamanhos: Partial<Tamanhos> = {};
+  for (const c of CAMPOS_TAMANHO) if (agora.tamanhos[c] !== lido.tamanhos[c]) tamanhos[c] = agora.tamanhos[c];
+  if (Object.keys(tamanhos).length) corpo.tamanhos = tamanhos;
   if (agora.prontoMin !== lido.prontoMin) corpo.prontoMin = agora.prontoMin;
   if (agora.som !== lido.som) corpo.som = agora.som;
   return corpo;
+}
+
+/**
+ * Depois de salvar (KDS-R1-32): a gaveta continua aberta, e a base da comparação (`lido`) E o que ela mostra passam a ser
+ * o que o SERVIDOR devolveu — o que as TVs usam agora, com o que outra aba salvou no meio-tempo. Antes só a base mudava:
+ * o seletor seguia com o tempo velho, o botão ficava ligado e o 2º salvar devolvia o tempo antigo por cima do novo.
+ */
+export function depoisDeSalvar(
+  resposta: { tamanhos?: unknown; prontoMin?: unknown; som?: unknown } | null | undefined,
+  enviado: AjustesDaGaveta,
+): AjustesDaGaveta {
+  const t = resposta?.tamanhos && typeof resposta.tamanhos === 'object' ? (resposta.tamanhos as Record<string, unknown>) : {};
+  const tamanhos = { ...enviado.tamanhos };
+  for (const c of CAMPOS_TAMANHO) if (typeof t[c] === 'number') tamanhos[c] = t[c] as number;
+  return {
+    tamanhos,
+    prontoMin: typeof resposta?.prontoMin === 'number' ? resposta.prontoMin : enviado.prontoMin,
+    som: typeof resposta?.som === 'boolean' ? resposta.som : enviado.som,
+  };
 }
 
 /**

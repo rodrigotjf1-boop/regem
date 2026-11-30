@@ -191,8 +191,30 @@ try {
     const lido = { tamanhos: { pronto: 100, preparando: 100, titulos: 100 }, prontoMin: 5, som: true };
     assert.deepEqual(tela.soOQueMudou(lido, { ...lido, som: false }), { som: false }, 'mudou só o aviso: o tempo não vai');
     assert.deepEqual(tela.soOQueMudou(lido, { ...lido, prontoMin: 15 }), { prontoMin: 15 });
-    assert.deepEqual(tela.soOQueMudou(lido, { ...lido, tamanhos: { ...lido.tamanhos, pronto: 130 } }), { tamanhos: { pronto: 130, preparando: 100, titulos: 100 } });
+    // os tamanhos, um a um (de passagem do KDS-R1-32): mudou só "Pronto" → só ele vai; o servidor junta aos de agora
+    assert.deepEqual(tela.soOQueMudou(lido, { ...lido, tamanhos: { ...lido.tamanhos, pronto: 130 } }), { tamanhos: { pronto: 130 } });
+    assert.deepEqual(tela.soOQueMudou(lido, { ...lido, tamanhos: { ...lido.tamanhos, preparando: 80 } }), { tamanhos: { preparando: 80 } });
     assert.deepEqual(tela.soOQueMudou(lido, lido), {});
+  });
+
+  caso('KDS-R1-32: depois de salvar, a gaveta fica com o que o servidor devolveu — o 2º salvar não devolve o tempo da outra aba', () => {
+    // lido 10; a outra aba salvou 15; esta muda só o aviso e salva — o servidor devolve o tempo de agora (15)
+    const lido = { tamanhos: { pronto: 100, preparando: 100, titulos: 100 }, prontoMin: 10, som: true };
+    const enviado = { ...lido, som: false };
+    assert.deepEqual(tela.soOQueMudou(lido, enviado), { som: false });
+    const agora = tela.depoisDeSalvar({ tamanhos: { pronto: 130, preparando: 100, titulos: 100 }, prontoMin: 15, som: false }, enviado);
+    assert.deepEqual(agora, { tamanhos: { pronto: 130, preparando: 100, titulos: 100 }, prontoMin: 15, som: false });
+    // a gaveta mostra 15 e não tem mudança pendente; o 2º salvar (liga o aviso de novo) manda só o aviso — sem prontoMin
+    assert.deepEqual(tela.soOQueMudou(agora, agora), {});
+    assert.deepEqual(tela.soOQueMudou(agora, { ...agora, som: true }), { som: true });
+    // resposta sem um campo (servidor antigo): fica o enviado
+    assert.deepEqual(tela.depoisDeSalvar({}, enviado), enviado);
+    assert.deepEqual(tela.depoisDeSalvar(null, enviado), enviado);
+    // a gaveta usa a regra (e não só a base da comparação)
+    const gaveta = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components', 'senhas', 'tela-senhas-gaveta.tsx'), 'utf8');
+    assert.match(gaveta, /depoisDeSalvar\(/);
+    assert.match(gaveta, /setProntoMin\(agora\.prontoMin\)/);
+    assert.match(gaveta, /setSom\(agora\.som\)/);
   });
 
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);
