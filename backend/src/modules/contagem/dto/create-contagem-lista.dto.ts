@@ -129,4 +129,11 @@ export class SalvarContagemDto {
   @Min(0)
   @Max(600000)
   margemRelogioMs?: number;
+
+  // A CONCLUSÃO PARCIAL EXPLÍCITA (EST-R4-07, auditoria do Estoque, rodada 4): sem ela a contagem só conclui quando TODOS os
+  // produtos têm leitura — cada gravação é progresso (dois aparelhos dividem a lista). Com ela, conclui assim mesmo e os que
+  // faltam ficam sem leitura (o "o outro item da lista fica sem contar" que o Mister mostra antes de autorizar). A tela não manda.
+  @IsOptional()
+  @IsBoolean()
+  concluirComFaltantes?: boolean;
 }

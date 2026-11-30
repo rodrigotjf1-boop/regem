@@ -1511,7 +1511,13 @@ export class MisterAcoesService implements OnModuleInit {
     try {
       const exec = await contagem.iniciarExecucao(p.tenantId, x.listaId, quem, p.unidadeId);
       execId = String(exec?.id ?? '');
-      const r = await contagem.salvarContagem(p.tenantId, execId, quem, { itens: x.itens.map((i) => ({ itemId: i.itemId, contado: i.contado })), aplicarAjuste: true });
+      // `concluirComFaltantes` (EST-R4-07): a contagem da tela só fecha com todos os produtos lidos; a do Mister fecha com o que foi
+      // dito — o resumo autorizado já disse que o resto da lista fica sem contar.
+      const r = await contagem.salvarContagem(p.tenantId, execId, quem, {
+        itens: x.itens.map((i) => ({ itemId: i.itemId, contado: i.contado })),
+        aplicarAjuste: true,
+        concluirComFaltantes: true,
+      });
       const [ok] = linhas(await this.db.execute(sql`select status from contagem_execucao where id = ${execId}::uuid and tenant_id = ${p.tenantId}::uuid`));
       if (ok?.status !== 'concluida') return { feita: false, texto: TEXTOS_DAS_ACOES.contagemNaoConcluida };
       const ajustados = Number(r?.ajustados ?? 0);

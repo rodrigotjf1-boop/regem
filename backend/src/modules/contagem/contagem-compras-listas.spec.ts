@@ -106,7 +106,8 @@ descrever('contagem e compras: listas das abas do Estoque (Postgres real)', () =
     await s.salvarContagem(t, exec.id, ana, { itens: [{ itemId: a, contado: 10 }, { itemId: b, contado: 3 }], aplicarAjuste: true } as any);
     const h: any[] = await s.historico(t, lista.id);
     expect(h).toHaveLength(1);
-    expect(h[0]).toMatchObject({ id: exec.id, status: 'concluida', quemNome: 'Ana de teste', itens: 3, contados: 2, comDiferenca: 1 });
+    // 2 de 3 contados: a contagem segue ABERTA, com o progresso (EST-R4-07 da auditoria do Estoque, rodada 4 — antes concluía).
+    expect(h[0]).toMatchObject({ id: exec.id, status: 'aberta', quemNome: 'Ana de teste', itens: 3, contados: 2, comDiferenca: 1 });
     expect(String(h[0].data).slice(0, 10)).toBe(hoje);
     // outra empresa não lê o histórico alheio
     await expect(s.historico(await empresa(), lista.id)).rejects.toThrow(NotFoundException);
