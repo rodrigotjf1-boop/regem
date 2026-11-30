@@ -119,6 +119,53 @@ descrever('etiquetas de validade: lote com saldo, conjunto inteiro e "impressa" 
     expect(de_novo.etiquetas.map((e: any) => e.id).sort()).toEqual(r.etiquetas.map((e: any) => e.id).sort());
   });
 
+  // Conferência da R2 (30/11/2026): "preservar a reimpressão de etiquetas antigas" — a substituta do "abrir" não lê o saldo do
+  // lote; se alguém puser a conferência de saldo num ponto comum, abrir o pote de um lote que acabou deixaria de reimprimir.
+  async function etiquetaDeLoteZerado(impressora: boolean) {
+    const { item, lote } = await insumoComLote(3);
+    await q(`update item_estoque set validade_aberto_dias = 2 where id = $1`, [item]); // aberto vale 2 dias (o lote, 10)
+    if (impressora) await comImpressora();
+    const gerada: any = await etiquetas.criar(T, null, { loteId: lote, tipoUso: 'novo', quantidade: 1 }, loja);
+    await perdas.create(T, { descricao: 'Perdeu o resto', itemId: item, quantidade: 3, loteId: lote } as any, loja); // o lote zera
+    return { item, lote, etiqueta: gerada.etiquetas[0] };
+  }
+
+  it('EST-R2-09: abrir o pote de uma etiqueta antiga cujo lote ZEROU ainda reimprime — a substituta com o mesmo lote e uma via nova', async () => {
+    const { lote, etiqueta } = await etiquetaDeLoteZerado(true);
+    const antes = await jobs();
+    const r: any = await etiquetas.abrir(T, null, etiqueta.id);
+    expect(r).toMatchObject({ reimpresso: true, impressa: true, substituida: true });
+    expect(await jobs()).toBe(antes + 1);
+    expect(r.etiqueta.loteId).toBe(lote);
+    expect(r.etiqueta.impressaEm).not.toBeNull();
+    const f: any = await etiquetas.fontes(T, loja);
+    expect(f.lotes.map((l: any) => l.id)).not.toContain(lote); // as fontes continuam sem o lote zerado
+  });
+
+  // DP-11: a substituta nascia "impressa" sem impressora (o EST-R2-18 no caminho vizinho).
+  it('DP-11: sem impressora, a etiqueta substituta nasce SEM "impressa em" e a resposta diz que não imprimiu', async () => {
+    const { etiqueta } = await etiquetaDeLoteZerado(false);
+    const r: any = await etiquetas.abrir(T, null, etiqueta.id);
+    expect(r).toMatchObject({ reimpresso: true, impressa: false });
+    const [{ impressa_em }] = await q(`select impressa_em from etiqueta_validade where id = $1`, [r.etiqueta.id]);
+    expect(impressa_em).toBeNull(); // antes: a hora de agora
+    expect(r.etiqueta.impressaEm).toBeNull();
+  });
+
+  // DP-10: a chave é da gaveta — a repetição com OUTRO lote ou outra quantidade devolvia as etiquetas antigas (ou só as a mais).
+  it('DP-10: a mesma chave com outro lote ou outra quantidade é recusada (409); igual, devolve o conjunto', async () => {
+    const a = await insumoComLote(5);
+    const b = await insumoComLote(5);
+    const chave = randomUUID();
+    const r: any = await etiquetas.criar(T, null, { loteId: a.lote, tipoUso: 'novo', quantidade: 2, chave } as any, loja);
+    expect(r.criadas).toBe(2);
+    await expect(etiquetas.criar(T, null, { loteId: b.lote, tipoUso: 'novo', quantidade: 2, chave } as any, loja)).rejects.toMatchObject({ status: 409 });
+    await expect(etiquetas.criar(T, null, { loteId: a.lote, tipoUso: 'novo', quantidade: 3, chave } as any, loja)).rejects.toMatchObject({ status: 409 });
+    expect(await vivas()).toBe(2); // antes: a 3ª posição nascia
+    const igual: any = await etiquetas.criar(T, null, { loteId: a.lote, tipoUso: 'novo', quantidade: 2, chave } as any, loja);
+    expect([igual.repetida, igual.criadas]).toEqual([true, 2]);
+  });
+
   it('EST-R2-18: sem impressora a etiqueta nasce SEM "impressa em" e a resposta diz 0 vias; com impressora, uma via por etiqueta', async () => {
     const { lote } = await insumoComLote(4);
     const sem: any = await etiquetas.criar(T, null, { loteId: lote, tipoUso: 'novo', quantidade: 2 }, loja);
