@@ -277,8 +277,18 @@ try {
     // FIN-R5-10: a janela fecha DEPOIS de o serviço confirmar a remoção; na falha, continua aberta.
     const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
     const remover = tela.slice(tela.indexOf('async function remover'), tela.indexOf('return (', tela.indexOf('async function remover')));
-    assert.match(remover, /await api\.removerFormaPagamento\(f\.id\);\s*(\/\/[^\n]*\n\s*)*setEdit\(null\)/, 'a janela não fecha depois de remover (FIN-R5-10)');
-    assert.doesNotMatch(remover.slice(remover.indexOf('catch')), /setEdit\(null\)/, 'a janela fecha mesmo com a remoção falhando (FIN-R5-10)');
+    // FIN-R6-06: fecha só a janela DA forma removida — a resposta que demorou não fecha a janela de outra (ou de uma nova).
+    assert.match(
+      remover,
+      /await api\.removerFormaPagamento\(f\.id\);\s*(\/\/[^\n]*\n\s*)*setEdit\(\(atual: any\) => \(atual && atual\.id === f\.id \? null : atual\)\)/,
+      'a janela não fecha depois de remover, ou fecha a de outra forma (FIN-R5-10, FIN-R6-06)',
+    );
+    assert.doesNotMatch(remover.slice(remover.indexOf('catch')), /setEdit\(/, 'a janela fecha mesmo com a remoção falhando (FIN-R5-10)');
+    // FIN-R6-07: a janela é a peça comum (role="dialog", foco no Nome, Tab preso, foco de volta), não um <div> solto por cima.
+    const modal = tela.slice(tela.indexOf('function ModalForma'));
+    assert.match(modal, /<Dialogo[\s>]/, 'a janela da forma não usa a peça comum de diálogo (FIN-R6-07)');
+    assert.match(modal, /data-foco-inicial/, 'o foco não vai para o Nome ao abrir (FIN-R6-07)');
+    assert.doesNotMatch(modal, /fixed inset-0/, 'a janela da forma ainda é um <div> solto por cima da lista (FIN-R6-07)');
   });
 
   console.log(`check:financeiro-telas — ${n} casos ok`);
