@@ -242,6 +242,45 @@ try {
     assert.doesNotMatch(tela, /allSettled\(\[\s*api\.tefListar\(\)/, 'a lista de transações lida solta (FIN-R4-10)');
   });
 
+  await caso('Rodada 5 — formas: o ativar que descarta a releitura relê a lista inteira; remover fecha a janela só se removeu', async () => {
+    // FIN-R5-09: criar uma forma (a lista relê) e desativar outra antes da releitura voltar — a releitura é descartada e, sem
+    // reler no fim, a forma nova some da tela.
+    const ler = L.soAMaisNova();
+    let lista = ['Vale da loja'];
+    let lendo = 0;
+    const carregar = async (resposta) => {
+      lendo++;
+      try {
+        await ler(() => resposta, (v) => (lista = v));
+      } finally {
+        lendo--;
+      }
+    };
+    const releitura = adiada();
+    const r1 = carregar(releitura.p); // depois de salvar "Vale novo"
+    let descartou = lendo > 0;
+    ler.invalidar(); // o clique em desativar "Vale da loja"
+    descartou ||= lendo > 0;
+    ler.invalidar();
+    lista = lista.map((x) => (x === 'Vale da loja' ? 'Vale da loja (inativa)' : x));
+    releitura.ok(['Vale da loja', 'Vale novo']); // a releitura velha chega depois: descartada
+    await r1;
+    assert.deepEqual(lista, ['Vale da loja (inativa)']);
+    assert.equal(descartou, true);
+    if (descartou) await carregar(Promise.resolve(['Vale da loja (inativa)', 'Vale novo']));
+    assert.deepEqual(lista, ['Vale da loja (inativa)', 'Vale novo']);
+    for (const arq of [join(src, 'app', 'formas-pagamento', 'page.tsx'), join(src, 'components', 'financeiro', 'formas-pagamento-card.tsx')]) {
+      const texto = readFileSync(arq, 'utf8');
+      assert.match(texto, /if \(descartou\) await carregar\(\)/, `${arq}: o ativar não relê a lista depois de descartar uma leitura (FIN-R5-09)`);
+      assert.match(texto, /lendo\.current\+\+/, `${arq}: sem a contagem das leituras no caminho (FIN-R5-09)`);
+    }
+    // FIN-R5-10: a janela fecha DEPOIS de o serviço confirmar a remoção; na falha, continua aberta.
+    const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
+    const remover = tela.slice(tela.indexOf('async function remover'), tela.indexOf('return (', tela.indexOf('async function remover')));
+    assert.match(remover, /await api\.removerFormaPagamento\(f\.id\);\s*(\/\/[^\n]*\n\s*)*setEdit\(null\)/, 'a janela não fecha depois de remover (FIN-R5-10)');
+    assert.doesNotMatch(remover.slice(remover.indexOf('catch')), /setEdit\(null\)/, 'a janela fecha mesmo com a remoção falhando (FIN-R5-10)');
+  });
+
   console.log(`check:financeiro-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

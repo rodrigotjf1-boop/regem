@@ -91,18 +91,26 @@ export default function FormasPagamentoPage() {
   const [estado, setEstado] = useState<EstadoDaLeitura>('carregando');
   const [motivo, setMotivo] = useState('');
   const ler = useRef(soAMaisNova()).current;
+  // Quantas leituras da lista estão no caminho agora (FIN-R5-09): o ativar descarta as que estão no caminho e, se descartou
+  // alguma, relê a lista inteira no fim — senão a forma criada logo antes sumia da tela.
+  const lendo = useRef(0);
   const carregar = useCallback(async () => {
-    await ler(
-      () => api.formasPagamento() as Promise<any>,
-      (r) => {
-        setFormas(Array.isArray(r) ? r : []);
-        setEstado('ok');
-      },
-      (e) => {
-        setMotivo(e instanceof Error ? e.message : 'Tente de novo em instantes.');
-        setEstado('erro');
-      },
-    );
+    lendo.current++;
+    try {
+      await ler(
+        () => api.formasPagamento() as Promise<any>,
+        (r) => {
+          setFormas(Array.isArray(r) ? r : []);
+          setEstado('ok');
+        },
+        (e) => {
+          setMotivo(e instanceof Error ? e.message : 'Tente de novo em instantes.');
+          setEstado('erro');
+        },
+      );
+    } finally {
+      lendo.current--;
+    }
   }, [ler]);
   const vazio = vazioDe(estado, formas.length, 'Nenhuma forma cadastrada.');
   useEffect(() => {
@@ -127,12 +135,17 @@ export default function FormasPagamentoPage() {
     setAlternando(new Set(emCurso.current));
     // A leitura da lista que ainda está no caminho não pinta mais nada (FIN-R3-16, parcial da rodada 4): a que saiu antes do
     // clique voltava depois da gravação e mostrava a forma desativada como ativa. Antes e depois da gravação.
+    let descartou = lendo.current > 0;
     ler.invalidar();
     try {
       const r: any = await api.ativarFormaPagamento(f.id, !f.ativo);
+      descartou ||= lendo.current > 0;
       ler.invalidar();
       setFormas((arr) => arr.map((x) => (x.id === f.id ? { ...x, ...(r && typeof r === 'object' ? r : {}), ativo: !!(r?.ativo ?? !f.ativo) } : x)));
       setEstado('ok');
+      // Uma leitura da lista foi descartada (FIN-R5-09: a de depois de criar outra forma): relê a lista INTEIRA agora, depois
+      // da gravação — a forma nova aparece e a desativada vem como o servidor gravou.
+      if (descartou) await carregar();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro');
       await carregar();
@@ -192,8 +205,12 @@ export default function FormasPagamentoPage() {
     if (!confirm(`Remover "${f.nome}"?`)) return;
     try {
       await api.removerFormaPagamento(f.id);
+      // Removida de fato: a janela de edição fecha (FIN-R5-10 — ficava aberta, e o "Salvar" respondia "Forma não encontrada").
+      setEdit(null);
+      toast.success('Forma de pagamento removida.');
       await carregar();
     } catch (e) {
+      // A remoção falhou: a janela continua aberta para tentar de novo.
       toast.error(e instanceof Error ? e.message : 'Erro ao remover');
     }
   }
