@@ -181,6 +181,28 @@ descrever('o recebimento do pedido entra inteiro ou não entra (Postgres)', () =
     });
   });
 
+  // FIN-R1-01, retestado na rodada 4: o pedido do checkout ANTIGO — uma parcela pré-paga do total inteiro — com R$ 30 de sinal
+  // pago fechava com R$ 100 online e nada na gaveta (a porta mostrava R$ 0). Agora a conta reconcilia pelo sinal do pedido e as
+  // duas parcelas certas se gravam na MESMA transação do recebimento.
+  it('FIN-R1-01: checkout antigo com sinal de R$ 30 pago — a porta recebe R$ 70 na gaveta e as parcelas viram as duas certas', async () => {
+    const x = await montar({ total: 100, pagamentos: [{ rotulo: 'dinheiro', valor: 100, prepago: true, troco: 100 }] });
+    await q(`update pedido_externo set sinal_valor = 30, sinal_status = 'pago' where id = $1`, [x.pedido]);
+    await expect(servico().finalizar(x.t, null, x.pedido, { forma: 'dinheiro', valorRecebido: 69 })).rejects.toMatchObject({ status: 400 });
+    await servico().finalizar(x.t, null, x.pedido, { forma: 'dinheiro', valorRecebido: 70 });
+    expect(await estado(x)).toMatchObject({
+      pago: true,
+      lancamentos: [
+        { s: x.sessao, forma: 'dinheiro', v: 70 },
+        { s: null, forma: 'online', v: 30 },
+      ],
+    });
+    const [{ pagamentos }] = await q(`select pagamentos from pedido_externo where id = $1`, [x.pedido]);
+    expect(pagamentos).toEqual([
+      { rotulo: 'pix', valor: 30, prepago: true, troco: null, sinal: true },
+      { rotulo: 'dinheiro', valor: 70, prepago: false, troco: null },
+    ]);
+  });
+
   // FIN-R2-03 (auditoria do Financeiro, 29/11/2026): a encomenda com sinal de 100% no Pix, conferida na entrega com "R$ 0,00 em
   // dinheiro", punha a venda inteira na gaveta como dinheiro. Tudo pré-pago = venda online, fora da gaveta — na parcela antiga
   // (a forma do "resto", pré-paga) e na nova (o Pix do sinal).
