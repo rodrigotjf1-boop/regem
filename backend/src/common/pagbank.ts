@@ -137,6 +137,13 @@ export async function reembolsarPagamentoPagBank(
   });
   if (!ord.ok) throw new Error(`PagBank order ${ord.status}`);
   const oj: any = await ord.json();
+  // A cobrança JÁ devolvida por inteiro (FIN-R5-04, rodada 5): a resposta do cancelamento anterior se perdeu no caminho, mas o
+  // PagBank já devolveu — é SUCESSO, com o valor, nunca "charge paga não encontrada" (que virava "falhou" e um caso mandando a
+  // loja devolver à mão o que já voltou). Só no estorno total; o parcial segue exigindo a cobrança paga.
+  if (valor == null) {
+    const jaDevolvida = (oj?.charges ?? []).find((c: any) => situacaoDaCobrancaDevolvida(c) === 'feito');
+    if (jaDevolvida) return { id: String(jaDevolvida.id), status: String(jaDevolvida.status ?? 'CANCELED'), situacao: 'feito', devolvido: devolvidoDaCobranca(jaDevolvida) };
+  }
   const charge = (oj?.charges ?? []).find((c: any) => String(c?.status).toUpperCase() === 'PAID');
   if (!charge?.id) throw new Error('PagBank: charge paga não encontrada para estorno.');
   const body = valor != null ? JSON.stringify({ amount: { value: centavos(valor) } }) : undefined;
