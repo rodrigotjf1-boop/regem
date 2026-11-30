@@ -204,6 +204,8 @@ export default function EntregadoresPage() {
         baseTaxa: cfg.baseTaxa ?? 'real',
         periodicidade: cfg.periodicidade ?? 'dia',
         maxPedidosEntregador: cfg.maxPedidosEntregador ?? 1,
+        // Ausente o servidor mantém o que estava; aqui vai sempre o que a tela mostra (o que veio da leitura).
+        ...(cfg.avisoPortariaMin != null ? { avisoPortariaMin: Number(cfg.avisoPortariaMin) } : {}),
       });
       toast.success('Modelo de pagamento salvo.');
       carregarFech();
@@ -333,6 +335,25 @@ export default function EntregadoresPage() {
                 </Select>
                 <span className="text-xs text-muted-foreground">
                   Ao entrar nesse raio do endereço, o cliente é avisado automaticamente que o entregador está chegando.
+                </span>
+              </label>
+              <label className="flex flex-col gap-1 text-sm sm:col-span-2">
+                <span className="text-muted-foreground">Aviso antes para apartamento e condomínio</span>
+                <Select
+                  value={String(cfg.avisoPortariaMin ?? 0)}
+                  onChange={(e) => setCfg({ ...cfg, avisoPortariaMin: Number(e.target.value) })}
+                >
+                  <option value={0}>Desligado</option>
+                  {[2, 3, 5].map((m) => (
+                    <option key={m} value={m}>
+                      {m} minutos antes
+                    </option>
+                  ))}
+                </Select>
+                <span className="text-xs text-muted-foreground">
+                  Quando o complemento indica apartamento, bloco ou condomínio, o cliente recebe o aviso esses minutos antes,
+                  com a pergunta &quot;Você pode aguardar na portaria?&quot; — no lugar do aviso de chegada. A resposta vai ao app do
+                  entregador. Vale para os pedidos do cardápio e do WhatsApp com entregador da loja.
                 </span>
               </label>
             </div>

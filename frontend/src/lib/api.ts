@@ -2318,6 +2318,7 @@ export const api = {
     baseTaxa?: string; // real | fixa
     periodicidade?: string; // dia | semana | quinzena
     maxPedidosEntregador?: number; // lote da saída multi-parada
+    avisoPortariaMin?: number; // o aviso da portaria (mig 527): 0 = desligado, 2, 3 ou 5 minutos antes
   }) => req('/entregador/pagamento/config', { method: 'POST', body: JSON.stringify(body) }),
   // Fechamento por PERÍODO (dia/semana/quinzena conforme a config de cada entregador).
   entregadorFechamento: () => req('/entregador/pagamento/fechamento'),

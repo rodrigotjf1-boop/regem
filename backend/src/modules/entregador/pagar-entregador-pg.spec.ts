@@ -32,7 +32,8 @@ descrever('pagar o entregador (Postgres)', () => {
   const empresas: string[] = [];
 
   beforeAll(async () => {
-    for (const a of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql']) {
+    // 203 (o raio), 210 (o lote por entregador) e 527 (o aviso da portaria): as colunas que a configuração lê e grava.
+    for (const a of ['202_entregador_pagamento.sql', '205_entregador_perfil_pagamento.sql', '207_entregador_fechamento_periodo.sql', '203_entregador_raio_chegada.sql', '210_entregador_saida_rastreio.sql', '527_aviso_portaria.sql']) {
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG(a), 'utf8'))));
     }
   });
@@ -41,6 +42,7 @@ descrever('pagar o entregador (Postgres)', () => {
       await pool.query('delete from pedido_externo where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
       await pool.query('delete from entregador_fechamento where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
       await pool.query('delete from entregador_perfil_pagamento where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
+      await pool.query('delete from entregador_config where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
       await pool.query('delete from lancamento_caixa where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
       await pool.query('delete from caixa_sessao where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
       await pool.query('delete from colaborador where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
@@ -204,6 +206,22 @@ descrever('pagar o entregador (Postgres)', () => {
       expect(await lojaDaSangria(t)).toBeNull();
       expect(await saidasDaDre(t, null)).toBe(24);
     });
+  });
+
+  // O aviso da PORTARIA (Q5, mig 527): nasce desligado; só desligado, 2, 3 ou 5 minutos; AUSENTE MANTÉM (V16 — a tela antiga
+  // não manda o campo e não pode desligar o aviso); o inválido é recusado e não muda nada.
+  it('a configuração do aviso da portaria: desligado, 2, 3 ou 5; ausente mantém; o resto é recusado', async () => {
+    const t = (await q(`insert into empresa (nome) values ('teste config da portaria') returning id`))[0].id as string;
+    empresas.push(t);
+    expect((await svc.configPagamento(t)).avisoPortariaMin).toBe(0);
+    let c: any = await svc.salvarConfigPagamento(t, { modelo: 'so_taxas', avisoPortariaMin: 3 });
+    expect(c.avisoPortariaMin).toBe(3);
+    c = await svc.salvarConfigPagamento(t, { modelo: 'so_taxas', raioChegadaM: 40 });
+    expect(c).toMatchObject({ avisoPortariaMin: 3, raioChegadaM: 40 });
+    c = await svc.salvarConfigPagamento(t, { modelo: 'so_taxas', avisoPortariaMin: 0 });
+    expect(c.avisoPortariaMin).toBe(0);
+    await expect(svc.salvarConfigPagamento(t, { modelo: 'so_taxas', avisoPortariaMin: 4 })).rejects.toThrow('desligado, 2, 3 ou 5 minutos');
+    expect((await svc.configPagamento(t)).avisoPortariaMin).toBe(0);
   });
 
   it('sem o caixa de entregas aberto não paga', async () => {

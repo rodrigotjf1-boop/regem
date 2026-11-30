@@ -33,6 +33,15 @@ export const ROTULO_DO_MOTIVO: Record<MotivoDoAviso, string> = {
   outro: 'Recado do atendimento',
 };
 
+/**
+ * O rótulo do aviso para quem lê (app e Atendimento). O `outro` que vem do ROBÔ é a resposta do cliente ao aviso da portaria
+ * (mig 527, `common/aviso-da-portaria.ts` — o robô não cria `outro` de nenhum outro jeito); o da equipe é o recado dela.
+ */
+export function rotuloDoAviso(origem: unknown, motivo: unknown): string {
+  if (origem === 'robo' && motivo === 'outro') return 'Resposta ao aviso da portaria';
+  return ROTULO_DO_MOTIVO[motivo as MotivoDoAviso] ?? String(motivo ?? '');
+}
+
 /** Depois de concluído, por quanto tempo a equipe ainda encaminha ao entregador (faltou bebida, troco, item). */
 export const HORAS_DEPOIS_DA_ENTREGA = 12;
 /** O app mostra os avisos abertos até este tempo; depois, o assunto já passou. */

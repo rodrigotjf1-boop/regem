@@ -24,6 +24,7 @@ import { limparMarcasDoRobo } from './mensagens-do-robo';
 import { ChegadaService } from '../chegada/chegada.service';
 import { clienteRespondeu } from '../atendimento/abrir-chamado';
 import { avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
+import { portaoDaPortaria } from '../../common/aviso-da-portaria';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -131,6 +132,13 @@ const CATALOGO_UTILIDADE: Array<{
   // O "estou chegando" do entregador fora da janela de 24 h (Bloco 5, 01/11/2026): dentro dela vai em texto, com o nome e
   // o contato do entregador só se ele autorizou no app.
   { nome: 'pedido_chegando', evento: 'chegando', cabecalho: 'Pedido chegando', corpo: 'Oi {{1}}, seu pedido da {loja} está chegando! 🛵 O entregador está a poucos minutos daí.', botoes: [] },
+  // O aviso da PORTARIA (mig 527, pedido do dono de 29/11/2026): endereço de prédio — sai uns minutos antes e pergunta se o
+  // cliente pode aguardar na portaria. Os botões voltam com o texto e o portão da portaria leva a resposta ao entregador.
+  // "Deixe na portaria" só no pedido JÁ PAGO (o dono, 30/11: o entregador não é obrigado a subir) — por isso dois modelos: o de
+  // um botão serve a qualquer pedido; o `_pago` leva os dois. Nomes NOVOS (o seed não troca o que a loja já tem): enquanto a
+  // Meta não aprova, fora da janela vai o `pedido_chegando`.
+  { nome: 'pedido_chegando_portaria', evento: 'chegando_portaria', cabecalho: 'Pedido chegando', corpo: 'Oi {{1}}, seu pedido da {loja} está chegando! 🛵 O entregador está a poucos minutos daí. Você pode aguardar na portaria?', botoes: [{ tipo: 'quick_reply', texto: 'Aguardo na portaria' }] },
+  { nome: 'pedido_chegando_portaria_pago', evento: 'chegando_portaria_pago', cabecalho: 'Pedido chegando', corpo: 'Oi {{1}}, seu pedido da {loja} está chegando! 🛵 O entregador está a poucos minutos daí. Você pode aguardar na portaria? Se preferir, ele deixa o pedido lá.', botoes: [{ tipo: 'quick_reply', texto: 'Aguardo na portaria' }, { tipo: 'quick_reply', texto: 'Deixe na portaria' }] },
   // O entregador não conseguiu falar com o cliente (Bloco 3, 01/11/2026), fora da janela de 24 h — sem o contato dele
   // (no modelo não dá para saber se ele autorizou); o botão abre onde ele está.
   { nome: 'pedido_sem_contato', evento: 'sem_contato', cabecalho: 'Entregador tentando contato', corpo: 'Oi {{1}}, o entregador da {loja} está com o seu pedido e não conseguiu falar com você. Responda esta mensagem para combinar a entrega, ou veja onde ele está pelo botão abaixo.', botoes: [{ tipo: 'rastreio', texto: 'Ver onde ele está' }] },
@@ -657,6 +665,33 @@ export class WhatsappCloudService {
     }
   }
 
+  // O aviso da PORTARIA (mig 527): é a resposta do cliente ao "está chegando — pode aguardar na portaria?"? O botão vai ao
+  // entregador e o Regem responde (true: o robô não recebe); o texto livre logo depois do aviso vai ao entregador e segue
+  // (false). Nunca lança: a conferência que falhar deixa a mensagem seguir o caminho de sempre.
+  private async respostaAPortaria(cfg: any, de: string, m: any): Promise<boolean> {
+    try {
+      const r = await portaoDaPortaria(this.db, {
+        tenantId: cfg.tenantId,
+        telefone: de,
+        texto: this.textoDe(m),
+        opcaoId: m?.interactive?.button_reply?.id ?? null,
+      });
+      if (!r.tratou) return false;
+      this.logger.log(`resposta ao aviso da portaria (pedido ${r.pedidoId}): foi ao entregador, sem robô — de=${mascarar(de)}`);
+      if (r.responder) {
+        try {
+          await this.enviarTexto(cfg.tenantId, de, r.responder);
+        } catch (e: any) {
+          this.logger.warn(`resposta ao aviso da portaria não saiu para ${mascarar(de)}: ${e?.message ?? e}`);
+        }
+      }
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`aviso da portaria não conferido para ${mascarar(de)} (segue ao robô): ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
   // "Cheguei" na retirada (Onda 3, mig 354; chegada/chegada.service.ts). É um "cheguei" de quem tem pedido de RETIRADA
   // esperando hoje, numa loja que usa o "Cheguei"? Avisa a loja (a Retirada, o KDS e o aviso em qualquer tela) e responde
   // ao cliente. Não é, ou a conferência falhou: segue o caminho de sempre (o motivo vai para o log).
@@ -1045,6 +1080,11 @@ export class WhatsappCloudService {
           // A resposta ao "entregador sem contato" (Onda 0, 01/11/2026): vai à equipe e ao entregador, não ao robô — com o
           // robô ligado ou desligado (quem pediu a resposta foi o aviso) e antes da pausa (o chamado aberto já pausa).
           if (await this.respostaAoSemContato(cfg, de, nome, this.textoDe(m))) continue;
+
+          // O aviso da PORTARIA (mig 527, `common/aviso-da-portaria.ts`): o botão "Aguardo na portaria" / "Deixe na portaria"
+          // vai ao app do entregador e o Regem responde — não vai ao robô; o que o cliente escrever logo depois do aviso também
+          // vai ao entregador, e segue ao robô.
+          if (await this.respostaAPortaria(cfg, de, m)) continue;
 
           // "Cheguei" na retirada (Onda 3, mig 354): o botão do aviso de pronto ou o cliente escrevendo — avisa a loja e
           // responde, com o robô ligado ou não. Antes do B1 (cuja resposta "chegou" é de entrega, não de retirada).
