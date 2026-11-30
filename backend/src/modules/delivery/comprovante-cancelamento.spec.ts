@@ -125,7 +125,9 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
     const id = await aceito(l);
     const r: any = await delivery.cancelar(l.t, l.atendente, 'execucao', id, 'Cliente desistiu', SENHA.supervisao, false, l.pdv);
     expect(r.status).toBe('cancelado');
-    expect(r.comprovante).toEqual({ enfileirados: 1, aviso: null, impressoras: ['Caixa delivery'] });
+    // `equipamentos` (IMP-R1-31, rodada 3): a via devolve também o id das impressoras onde saiu — a via do pedido alterado usa
+    // para mandar ao caixa e ao entregador na MESMA gravação.
+    expect(r.comprovante).toEqual({ enfileirados: 1, aviso: null, impressoras: ['Caixa delivery'], equipamentos: [l.caixaDelivery] });
     const [c] = await comprovantes(l);
     expect(c.eq).toBe(l.caixaDelivery);
     expect(c.linhas).toEqual(

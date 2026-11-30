@@ -34,6 +34,54 @@ const DAEMON = process.env.SYNC_DAEMON_DO_TESTE || join(__dirname, '..', '..', '
 const FUTURO = '2999-01-01T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff';
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// O BANCO DA LOJA deste arquivo: um banco novo com as migrations do instalador (como o do `reinstalacao-simulada.spec` e o de
+// uma instalação nova). O daemon mexe no `sync_state` (o estado dele, SEM empresa) e a conferência final olha a tabela INTEIRA
+// pelo id — no banco DIVIDIDO do CI, o `descarregar-credencial.spec` apagava e regravava o mesmo `sync_state` ao mesmo tempo
+// (os cursores "no futuro" deste arquivo sumiam e as 6.773 categorias dos outros specs entravam na descarga; a restauração
+// batia em chave repetida) — ERR-329/ERR-451. A loja de verdade tem um banco só dela; o teste também.
+const APLICAR = join(__dirname, '..', '..', '..', 'scripts', 'apply-all-local.mjs');
+const NOME_LOJA = `regem_descarga_r3_${process.pid}_${Date.now()}`;
+const URL_LOJA = URL_PG
+  ? (() => {
+      const u = new URL(URL_PG);
+      u.pathname = `/${NOME_LOJA}`;
+      return u.toString();
+    })()
+  : '';
+let lojaCriada = false;
+
+async function noBancoGeral(sql: string) {
+  const c = new Client({ connectionString: URL_PG });
+  await c.connect();
+  try {
+    await c.query(sql);
+  } finally {
+    await c.end();
+  }
+}
+
+if (URL_PG) {
+  beforeAll(async () => {
+    await noBancoGeral(`create database "${NOME_LOJA}"`);
+    lojaCriada = true;
+    const mig = await new Promise<{ codigo: number; saida: string }>((resolve) => {
+      const p = spawn(process.execPath, [APLICAR], {
+        env: { ...process.env, DATABASE_URL: URL_LOJA, EDGE_MODE: 'true' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let saida = '';
+      p.stdout.on('data', (d) => (saida += d));
+      p.stderr.on('data', (d) => (saida += d));
+      p.on('close', (codigo) => resolve({ codigo: codigo ?? -1, saida }));
+    });
+    if (mig.codigo !== 0) throw new Error(`as migrations do banco da loja falharam:\n${mig.saida.slice(-2000)}`);
+  }, 300_000);
+
+  afterAll(async () => {
+    if (lojaCriada) await noBancoGeral(`drop database if exists "${NOME_LOJA}" with (force)`).catch(() => undefined);
+  });
+}
+
 describe('conferência final da descarga — a rota (sem banco)', () => {
   it('só a nuvem responde (@CloudOnly: no servidor da loja, 404)', () => {
     expect(Reflect.getMetadata(CLOUD_ONLY, SyncController.prototype.conferirEnvio)).toBe(true);
@@ -180,8 +228,8 @@ function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra:
     const p = spawn(process.execPath, [DAEMON, modo], {
       env: {
         ...process.env,
-        EDGE_DATABASE_URL: URL_PG,
-        DATABASE_URL: URL_PG,
+        EDGE_DATABASE_URL: URL_LOJA,
+        DATABASE_URL: URL_LOJA,
         CLOUD_API: cloud,
         SYNC_TOKEN: 'token-do-servidor',
         SYNC_FETCH_RETRIES: '1',
@@ -204,7 +252,7 @@ function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra:
 const comOId = (lotes: any[], id: string) => lotes.some((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => x.id === id));
 
 descrever('a descarga confere pelo id e a resposta interrompida não confirma nada (EDGE-R3-01, EDGE-R3-02)', () => {
-  const pool = new Pool({ connectionString: URL_PG });
+  const pool = new Pool({ connectionString: URL_LOJA });
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   let estadoAntes: { chave: string; valor: string }[] = [];
   let tabelaExistia = false;
@@ -284,7 +332,7 @@ descrever('a descarga confere pelo id e a resposta interrompida não confirma na
 
   it('EDGE-R3-01: a linha da transação longa, que confirma depois de a mais nova já ter subido, é levada pela conferência final', async () => {
     // Duas transações a ~70 ms uma da outra: a 1ª fica aberta (como no PREPARE TRANSACTION do auditor), a 2ª confirma e sobe.
-    const longa = new Client({ connectionString: URL_PG });
+    const longa = new Client({ connectionString: URL_LOJA });
     await longa.connect();
     const nuvem = await nuvemR3({ meus });
     try {
@@ -429,7 +477,7 @@ descrever('a descarga confere pelo id e a resposta interrompida não confirma na
 // A falha é provocada de verdade: o teste trava a `sync_fila` (lock exclusivo) quando a nuvem entrega a página e CANCELA a
 // leitura da fila que o daemon fizer (`pg_cancel_backend`, só nas conexões dele — `PGAPPNAME`); depois solta a trava.
 descrever('o recebimento não perde a fila de órfãos quando a leitura dela falha (EDGE-R2-05, rodada 3)', () => {
-  const pool = new Pool({ connectionString: URL_PG });
+  const pool = new Pool({ connectionString: URL_LOJA });
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   let estadoAntes: { chave: string; valor: string }[] = [];
   let tabelaExistia = false;
@@ -493,7 +541,7 @@ descrever('o recebimento não perde a fila de órfãos quando a leitura dela fal
     const cursorDaPagina = `${novo.updated_at}|${novo.id}`;
     const pagina = { tabelas: { producao_pedido_item: [novo] }, cursores: { producao_pedido_item: cursorDaPagina } };
 
-    const trava = new Client({ connectionString: URL_PG });
+    const trava = new Client({ connectionString: URL_LOJA });
     await trava.connect();
     const pidTrava = (await trava.query('select pg_backend_pid() as p')).rows[0].p as number;
     let travar = true;
