@@ -35,15 +35,37 @@ export function horaNoFuso(instante: Date, fuso: string | null | undefined): { h
  * O de UMA loja: a loja, no fuso dela. O da REDE (sem loja): se todas as lojas estão no mesmo fuso, um aviso só para a
  * empresa (o que valia); com fusos diferentes, um por loja, cada um na hora de lá.
  */
+// `lojas` = as lojas VIVAS da empresa com o KDS ligado (loja → fuso), como `fusosDasLojas` devolve:
+//  • `undefined` = NÃO SE SABE (a leitura falhou e não há a última boa): a avaliação ESPERA a próxima volta — nunca o fuso
+//    padrão por engano (rodada 3, KDS-R1-17: com a leitura dos fusos interrompida, a regra de Manaus tocou na hora de São
+//    Paulo, 23h30 do dia anterior lá);
+//  • `null` = a empresa não tem loja cadastrada (configuração ausente): a rede toca no fuso padrão, como sempre;
+//  • a loja do alerta FORA do mapa (arquivada, ou com o módulo KDS desligado nela) não recebe nada (rodada 3, KDS-R3-06).
 export function alvosDoAgendado(
   c: { unidadeId?: string | null },
-  lojas: Map<string, string> | undefined,
+  lojas: Map<string, string> | null | undefined,
 ): { unidadeId: string | null; fuso: string }[] {
-  if (c.unidadeId) return [{ unidadeId: c.unidadeId, fuso: lojas?.get(c.unidadeId) ?? FUSO_PADRAO }];
-  const fusos = new Set(lojas ? [...lojas.values()] : []);
-  if (fusos.size <= 1) return [{ unidadeId: null, fuso: [...fusos][0] ?? FUSO_PADRAO }];
-  return [...lojas!.entries()].map(([unidadeId, fuso]) => ({ unidadeId, fuso }));
+  if (lojas === undefined) return [];
+  if (c.unidadeId) {
+    const fuso = lojas?.get(c.unidadeId);
+    return fuso ? [{ unidadeId: c.unidadeId, fuso }] : [];
+  }
+  if (lojas === null) return [{ unidadeId: null, fuso: FUSO_PADRAO }];
+  const fusos = new Set(lojas.values());
+  if (!fusos.size) return []; // todas as lojas da empresa com o KDS desligado
+  if (fusos.size === 1) return [{ unidadeId: null, fuso: [...fusos][0] }];
+  return [...lojas.entries()].map(([unidadeId, fuso]) => ({ unidadeId, fuso }));
 }
+
+/**
+ * O módulo KDS LIGADO na loja `u` (alias da `unidade` na consulta): a escolha da loja; sem ela, a da rede; sem nenhuma, ligado
+ * (o padrão do módulo, `ModuloService`). O plano contratado não entra aqui: fora do plano, as telas do KDS nem abrem.
+ */
+const kdsLigadoNaLoja = (u: string) =>
+  sql.raw(`coalesce(
+    (select m.ativo from modulo_ativacao m where m.tenant_id = ${u}.tenant_id and m.unidade_id = ${u}.id and m.modulo = 'kds' limit 1),
+    (select m.ativo from modulo_ativacao m where m.tenant_id = ${u}.tenant_id and m.unidade_id is null and m.modulo = 'kds' limit 1),
+    true)`);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -68,6 +90,9 @@ export class KdsAlertaService {
   private readonly logger = new Logger('KdsAlerta');
   // Dedup em memória: agendado = 1x por minuto; condicional = cooldown por config.
   private disparados = new Map<string, number>();
+  // A última leitura BOA das lojas de cada empresa com agendado (rodada 3, KDS-R1-17): com a leitura dos fusos falhando
+  // numa volta, vale esta; sem ela, o agendado espera (`alvosDoAgendado` com `undefined`).
+  private ultimasLojas = new Map<string, Map<string, string> | null>();
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -283,14 +308,15 @@ export class KdsAlertaService {
     }
     if (!configs.length) return;
     const agora = this.agora();
-    // KDS-R1-17: o fuso de cada loja das empresas com agendado (numa consulta só). Sem conseguir ler, vale o padrão.
+    // KDS-R1-17: o fuso de cada loja das empresas com agendado (numa consulta só). Sem conseguir ler, vale a ÚLTIMA leitura
+    // boa; sem ela, o agendado espera a próxima volta (rodada 3 — antes valia o padrão, São Paulo, para a loja de Manaus).
     const comAgendado = [...new Set(configs.filter((c) => c.tipo === 'agendado').map((c) => c.tenantId as string))];
-    let fusos = new Map<string, Map<string, string>>();
     if (comAgendado.length) {
       try {
-        fusos = await this.fusosDasLojas(comAgendado);
+        const fusos = await this.fusosDasLojas(comAgendado);
+        for (const t of comAgendado) this.ultimasLojas.set(t, fusos.has(t) ? fusos.get(t)! : null);
       } catch (e: any) {
-        this.logger.warn(`tick (fuso das lojas): ${e?.message ?? e}`);
+        this.logger.warn(`tick (fuso das lojas): os agendados usam a última leitura boa (ou esperam a próxima volta) — ${e?.message ?? e}`);
       }
     }
     // A contagem de TODAS as empresas com condicional numa consulta só, por loja (antes: uma consulta por empresa, em
@@ -311,11 +337,12 @@ export class KdsAlertaService {
     for (const c of configs) {
       try {
         if (c.tipo === 'agendado') {
-          for (const alvo of alvosDoAgendado(c, fusos.get(c.tenantId))) {
+          const lojas = this.ultimasLojas.has(c.tenantId) ? this.ultimasLojas.get(c.tenantId) : undefined;
+          for (const alvo of alvosDoAgendado(c, lojas)) {
             const { hhmm, dia, ymd } = horaNoFuso(agora, alvo.fuso);
             this.tickAgendado(c, hhmm, dia, ymd, alvo.unidadeId);
           }
-        } else if (contou) this.tickCondicional(c, contagem.get(c.tenantId) ?? new Map());
+        } else if (contou) await this.tickCondicional(c, contagem.get(c.tenantId) ?? new Map());
       } catch (e: any) {
         this.logger.warn(`alerta ${c.id}: ${e?.message ?? e}`);
       }
@@ -323,16 +350,19 @@ export class KdsAlertaService {
     this.limparDedup();
   }
 
-  /** O fuso cadastrado de cada loja viva das empresas pedidas (`unidade.timezone`; KDS-R1-17). */
+  /**
+   * O fuso cadastrado de cada loja viva das empresas pedidas (`unidade.timezone`; KDS-R1-17), só as com o módulo KDS ligado
+   * (rodada 3, KDS-R3-06). A empresa com loja viva entra no mapa mesmo com todas desligadas (mapa vazio); a sem loja, não.
+   */
   async fusosDasLojas(tenantIds: string[]): Promise<Map<string, Map<string, string>>> {
     const r: any = await this.db.execute(sql`
-      select tenant_id, id, timezone from unidade
-       where deleted_at is null and tenant_id in (${sql.join(tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})`);
+      select u.tenant_id, u.id, u.timezone, ${kdsLigadoNaLoja('u')} as kds from unidade u
+       where u.deleted_at is null and u.tenant_id in (${sql.join(tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})`);
     const mapa = new Map<string, Map<string, string>>();
     for (const row of (r?.rows ?? r) as any[]) {
       const t = String(row.tenant_id);
       if (!mapa.has(t)) mapa.set(t, new Map());
-      mapa.get(t)!.set(String(row.id), String(row.timezone || FUSO_PADRAO));
+      if (row.kds === true) mapa.get(t)!.set(String(row.id), String(row.timezone || FUSO_PADRAO));
     }
     return mapa;
   }
@@ -356,13 +386,14 @@ export class KdsAlertaService {
   // tempo — com as retiradas que ficaram "pronto" para sempre (ERR-438) e as encomendas de outros dias, "pedidos
   // aguardando ≥ N" disparava o tempo todo, e o alerta ia para todas as lojas. O alerta de uma loja olha só ela; o da
   // empresa olha cada loja e avisa a loja que passou do limite (com o número dela).
-  private tickCondicional(c: any, porLoja: Map<string, ContagemDaLoja>) {
+  private async tickCondicional(c: any, porLoja: Map<string, ContagemDaLoja>) {
     const cond = c.condicao ?? {};
     const fonte = String(cond.fonte ?? 'pedidos_total');
     if (fonte === 'externo') return; // disparo externo vem por webhook (dispararManual)
     const lojas = c.unidadeId ? [c.unidadeId as string] : [...porLoja.keys()];
     for (const loja of lojas) {
-      // A contagem traz TODA loja da empresa (com zero); a que não veio não foi contada (apagada): não é "zero pedidos".
+      // A contagem traz TODA loja viva da empresa com o KDS ligado (com zero); a que não veio não foi contada (apagada,
+      // arquivada ou com o KDS desligado — KDS-R3-06): não é "zero pedidos".
       const cont = porLoja.get(loja);
       if (!cont) continue;
       const valor = fonte === 'pedidos_balcao' ? cont.balcao : fonte === 'pedidos_delivery' ? cont.delivery : cont.total;
@@ -372,14 +403,49 @@ export class KdsAlertaService {
       // Cooldown = duração + 60s (não repete o alerta enquanto ainda está no ar).
       const cooldown = (Number(c.duracaoSeg) || 60) * 1000 + 60000;
       if (Date.now() - ultimo <= cooldown) continue;
+      // O "ainda no ar" que SOBREVIVE ao reinício (rodada 3, KDS-R1-27): a memória acima some num deploy ou no reinício do
+      // servidor da loja, e o condicional de 90 s que pede "Ciente" criava OUTRA linha logo depois — duas pendentes de
+      // Ciente. O que este lado já mostrou desta regra para esta loja dentro do intervalo, ou que ainda espera o PRIMEIRO
+      // Ciente, segura o novo.
+      const noAr = await this.aindaNoAr(c, loja, cooldown);
+      if (noAr !== null) {
+        this.disparados.set(chave, noAr);
+        continue;
+      }
       this.disparados.set(chave, Date.now());
       this.emitir(c.tenantId, c, ` (${valor})`, loja, { origem: 'Alertas da loja · condicional' });
     }
   }
 
+  /**
+   * O aviso desta regra para esta loja que ainda está no ar NESTE lado (guardado na `alerta_kds`, mig 412): o que nasceu dentro
+   * do intervalo (devolve quando nasceu) ou o que fica até o "Ciente" e ainda não o teve (devolve agora — confere de novo
+   * depois de um intervalo). Sem nada no ar, `null`. Falha ao ler = no ar (não duplica; tenta de novo no próximo intervalo).
+   */
+  private async aindaNoAr(c: any, loja: string, cooldownMs: number): Promise<number | null> {
+    try {
+      const lado = ehServidorLocal() ? 'loja' : 'nuvem';
+      const r: any = await this.db.execute(sql`
+        select max(case when criado_em > now() - make_interval(secs => ${Math.ceil(cooldownMs / 1000)}) then criado_em end) as recente,
+               bool_or(fica and ciente_em is null) as espera_ciente
+          from alerta_kds
+         where tenant_id = ${c.tenantId}::uuid and lado = ${lado} and ref = ${`alerta:${c.id}`}
+           and unidade_id is not distinct from ${loja}::uuid
+           and criado_em > now() - interval '12 hours'`);
+      const x = (r?.rows ?? r)[0];
+      if (x?.recente) return new Date(x.recente).getTime();
+      if (x?.espera_ciente === true) return Date.now();
+      return null;
+    } catch (e: any) {
+      this.logger.warn(`alerta ${c.id}: não li se o aviso ainda está no ar (espera o próximo intervalo) — ${e?.message ?? e}`);
+      return Date.now();
+    }
+  }
+
   // Os pedidos EM ANDAMENTO (confirmado/pronto) de cada loja das empresas pedidas, numa consulta só: só os das últimas
-  // 12 horas (a mesma janela da fila do KDS) e sem a encomenda de daqui a mais de 1 hora. Toda loja da empresa entra (com
-  // zero), para "menos de N pedidos" também valer na loja vazia.
+  // 12 horas (a mesma janela da fila do KDS) e sem a encomenda de daqui a mais de 1 hora. Toda loja VIVA da empresa com o
+  // KDS ligado entra (com zero), para "menos de N pedidos" também valer na loja vazia — a arquivada e a com o KDS desligado
+  // ficam de fora (rodada 3, KDS-R3-06: "menos de N" tocava, com o id dela, para a filial arquivada).
   async contarPedidos(tenantIds: string[]): Promise<Map<string, Map<string, ContagemDaLoja>>> {
     const r: any = await this.db.execute(sql`
       select u.tenant_id, u.id as unidade_id,
@@ -393,6 +459,7 @@ export class KdsAlertaService {
          and pe.criado_em > now() - interval '12 hours'
          and (pe.agendamento is null or pe.agendamento <= now() + interval '1 hour')
        where u.tenant_id in (${sql.join(tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})
+         and u.deleted_at is null and ${kdsLigadoNaLoja('u')}
        group by u.tenant_id, u.id`);
     const mapa = new Map<string, Map<string, ContagemDaLoja>>();
     for (const row of (r?.rows ?? r) as any[]) {
