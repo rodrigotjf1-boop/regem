@@ -562,6 +562,20 @@ export class DeliveryService {
       this.logger.warn(`reflexo ${canal} ${externalId.slice(0, 8)} → cancelado: a venda que tinha ficado de pé foi desfeita na repetição`);
       return 'aplicado';
     }
+    // O PEDIDO JÁ CONCLUÍDO NO PAINEL com a baixa do estoque que falhou (DP-01 da conferência da R2, 30/11/2026): a conclusão
+    // manual não segura a entrega e deixava a falha só no log; o "concluído" do canal que chegava depois era "já concluído" e
+    // a saída nunca acontecia. Agora ele refaz a baixa que falta (idempotente pelo índice da saída); se cair de novo, o aviso
+    // não é confirmado e o canal repete. A loja com servidor ligado conserta a dela lá (`BaixaDoConcluidoProcessor`).
+    if (row.status === 'concluido' && novoStatus === 'concluido' && row.comandaId && !(await this.deferirParaEdge(tenantId, row.unidadeId ?? null))) {
+      try {
+        if ((await this.refazerBaixaDoConcluido(tenantId, row.comandaId)) === 'baixou')
+          this.logger.warn(`reflexo ${canal} ${externalId.slice(0, 8)} → concluído: a baixa do estoque que tinha falhado foi feita na repetição`);
+      } catch (e: any) {
+        this.logger.error(`reflexo ${canal} ${externalId.slice(0, 8)} → concluído: a baixa do estoque falhou de novo (${e?.message ?? e}) — o canal repete`);
+        throw new ServiceUnavailableException(`O pedido ${row.displayId ?? row.id} está concluído, mas a baixa do estoque falhou. Tente de novo.`);
+      }
+      return 'ignorado';
+    }
     // Idempotente: já está no estado alvo ou já é terminal (não regride).
     if (row.status === novoStatus) return 'ignorado';
     if (row.status === 'cancelado' || row.status === 'concluido') return 'ignorado';
@@ -848,6 +862,26 @@ export class DeliveryService {
       limit 1
     `);
     return (r?.rows ?? r)?.[0]?.id ?? null;
+  }
+
+  /**
+   * Refaz a baixa do estoque do pedido JÁ concluído quando ela não aconteceu (DP-01 da conferência da R2, 30/11/2026): a
+   * conclusão pelo painel, pelo entregador, pelo KDS do despacho ou pelo "Receber" não segura a entrega por causa do estoque e
+   * deixava a falha só no log. Sem saída da venda ainda: baixa agora (a mesma `baixarEstoqueExterno`, idempotente pelo índice
+   * da saída — uma saída só, mesmo com duas tentativas juntas). Devolve 'ja_baixado' (já tinha saída), 'baixou' ou
+   * 'sem_saida' (o pedido não tem o que baixar). A falha da baixa sobe para quem chamou.
+   */
+  async refazerBaixaDoConcluido(tenantId: string, comandaId: string): Promise<'ja_baixado' | 'baixou' | 'sem_saida'> {
+    const temSaida = async () => {
+      const r: any = await this.db.execute(sql`
+        select 1 from movimento_estoque
+         where tenant_id = ${tenantId} and ref_tipo = 'venda' and ref_id = ${comandaId}::uuid and tipo = 'saida'
+         limit 1`);
+      return (r?.rows ?? r ?? []).length > 0;
+    };
+    if (await temSaida()) return 'ja_baixado';
+    await this.vendas.baixarEstoqueExterno(tenantId, comandaId);
+    return (await temSaida()) ? 'baixou' : 'sem_saida';
   }
 
   // A nuvem deve adiar a materialização deste pedido para o EDGE? Sim quando NÃO

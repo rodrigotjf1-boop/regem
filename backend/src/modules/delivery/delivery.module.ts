@@ -25,6 +25,7 @@ import { EntregadoresAoVivoService } from './entregadores-ao-vivo.service';
 import { AvisoDeAtrasoProcessor } from './aviso-de-atraso.processor';
 import { AvisoDa99Processor } from './aviso-da-99.processor';
 import { AvisoAgendadoProcessor } from './aviso-agendado.processor';
+import { BaixaDoConcluidoProcessor } from './baixa-do-concluido.processor';
 import { PausaDoCanalService } from './pausa-do-canal.service';
 import { PausaNosCanaisService } from './pausa-nos-canais.service';
 import { OrzuniModule } from '../orzuni/orzuni.module';
@@ -53,6 +54,7 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     AvisoDa99Processor, // o "saiu" com o rastreio ao cliente da 99 pelo WhatsApp da loja (mig 388), só na nuvem
     AvisoAgendadoProcessor, // o "em produção" do pedido agendado na hora do preparo (mig 455), só na nuvem
     EdgeAlteracoesProcessor, // a alteração pedida na nuvem, aplicada no servidor da loja (mig 362)
+    BaixaDoConcluidoProcessor, // a baixa do estoque que falhou na conclusão manual, refeita (DP-01 da R2), nos dois lados
     PausaDoCanalService, // a pausa dos pedidos por canal e por loja (mig 392)
     PausaNosCanaisService], // F5: a pausa levada ao iFood (pelo Orzuni) e à 99, só na nuvem
   // PausaDoCanalService: o grupo "Pausa dos pedidos" dos ajustes do atendimento (F2, mig 393).
