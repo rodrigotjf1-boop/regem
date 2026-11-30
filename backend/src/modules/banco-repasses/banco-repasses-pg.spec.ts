@@ -465,6 +465,101 @@ descrever('Banco e repasses (Postgres)', () => {
     });
   });
 
+  // ── rodada 6 da auditoria do Financeiro (30/11/2026) ──────────────────────────────────────────────────────────────────
+  /** O arquivo SEM o saldo (sem LEDGERBAL): o extrato que só traz os lançamentos. */
+  const semSaldo = (b: Buffer) => Buffer.from(b.toString('latin1').replace(/<LEDGERBAL>[\s\S]*?<\/LEDGERBAL>/, ''), 'latin1');
+
+  it('FIN-R6-04: o lançamento que entrou num extrato SEM saldo conta UMA vez entre os dois saldos — no arquivo cumulativo e no reenvio', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261110', v: '1,00', f: 'CU-0', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110' }));
+    // Dia 11: o extrato sem saldo traz +5.
+    const doDia11 = semSaldo(sgml([{ d: '20261111', v: '5,00', f: 'CU-1', m: 'PIX A' }], { de: '20261111', ate: '20261111' }));
+    expect(await svc.conferir(t, null, doDia11)).toMatchObject({ saldoFinal: null, fecha: null });
+    await svc.importar(user, null, doDia11);
+    // Dia 12: o arquivo cumulativo traz os mesmos +5 e os +10, com o saldo de R$ 115.
+    const linhas12: L[] = [{ d: '20261111', v: '5,00', f: 'CU-1', m: 'PIX A' }, { d: '20261112', v: '10,00', f: 'CU-2', m: 'PIX B' }];
+    const doDia12 = (saldo: string) => sgml(linhas12, { de: '20261111', ate: '20261112', saldo, asof: '20261112' });
+    expect(await svc.conferir(t, null, doDia12('115,00'))).toMatchObject({
+      novos: 1, // as linhas a gravar, contadas à parte
+      jaEstavam: 1,
+      saldoAnterior: 10000,
+      fecha: true,
+      contaDoSaldo: { anterior: 10000, entradas: 1500, saidas: 0, retificacao: 0, final: 11500 },
+    });
+    expect(await svc.conferir(t, null, doDia12('110,00'))).toMatchObject({ fecha: false, contaDoSaldo: { entradas: 1500, final: 11000 } });
+    // O reenvio do mesmo arquivo depois de importado: o anterior é o de ANTES dele (não ele mesmo) e a conta continua fechando.
+    await svc.importar(user, null, doDia12('115,00'));
+    expect(await svc.conferir(t, null, doDia12('115,00'))).toMatchObject({ caso: 'repetido', novos: 0, saldoAnterior: 10000, fecha: true });
+  });
+
+  it('FIN-R5-06 (rodada 6): a correção do banco vale pelo DIA dela — a substituta do dia 12 não tira o original da conta do saldo do dia 11', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261110', v: '100,00', f: 'EF-1', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110' }));
+    // O arquivo: +5 no dia 11 e a SUBSTITUTA de R$ 80 (troca os R$ 100) no dia 12.
+    const linhasDoArquivo: L[] = [{ d: '20261111', v: '5,00', f: 'EF-X', m: 'PIX A' }, { d: '20261112', v: '80,00', f: 'EF-2', m: 'PIX' }];
+    const comSaldo = (saldo: string, asof: string) =>
+      Buffer.from(
+        sgml(linhasDoArquivo, { de: '20261111', ate: '20261112', saldo, asof }).toString('latin1').replace('<FITID>EF-2<', '<FITID>EF-2<CORRECTFITID>EF-1<CORRECTACTION>REPLACE<'),
+        'latin1',
+      );
+    // O saldo do dia 11: os R$ 100 ainda valem, os R$ 80 ainda não — R$ 105 fecha; R$ 5 (a conta de antes) não.
+    expect(await svc.conferir(t, null, comSaldo('105,00', '20261111'))).toMatchObject({
+      fecha: true,
+      contaDoSaldo: { anterior: 10000, entradas: 500, saidas: 0, retificacao: 0, final: 10500 },
+    });
+    expect(await svc.conferir(t, null, comSaldo('5,00', '20261111'))).toMatchObject({ fecha: false });
+    // O saldo do dia 12: a troca já valeu — 100 + 5 + 80 − 100 = R$ 85.
+    expect(await svc.conferir(t, null, comSaldo('85,00', '20261112'))).toMatchObject({
+      fecha: true,
+      contaDoSaldo: { anterior: 10000, entradas: 8500, saidas: 0, retificacao: -10000, final: 8500 },
+    });
+    // O saldo do dia 12 ao MEIO-DIA, com a correção nesse dia: a ordem não se sabe.
+    expect(await svc.conferir(t, null, comSaldo('85,00', '20261112120000[-3:BRT]'))).toMatchObject({ fecha: null });
+    // A correção cujo original não está na conta (nem no arquivo): o efeito até o saldo não se sabe.
+    const semOriginal = Buffer.from(
+      sgml([{ d: '20261112', v: '80,00', f: 'EF-4', m: 'PIX' }], { de: '20261112', ate: '20261112', saldo: '180,00', asof: '20261112' })
+        .toString('latin1')
+        .replace('<FITID>EF-4<', '<FITID>EF-4<CORRECTFITID>EF-NUNCA<CORRECTACTION>REPLACE<'),
+      'latin1',
+    );
+    expect(await svc.conferir(t, null, semOriginal)).toMatchObject({ fecha: null });
+  });
+
+  it('FIN-R3-08 (rodada 6): a cadeia 100 → 80 → 60 dá R$ 60 em QUALQUER ordem dos arquivos (antes, de trás para a frente, R$ 140)', async () => {
+    const original = () => sgml([{ d: '20261105', v: '100,00', f: 'CD-1', m: 'PIX' }]);
+    const primeira = () => comCorrecao([{ d: '20261106', v: '80,00', f: 'CD-2', m: 'PIX' }], 'CD-2', 'CD-1', 'REPLACE');
+    const segunda = () => comCorrecao([{ d: '20261107', v: '60,00', f: 'CD-3', m: 'PIX' }], 'CD-3', 'CD-2', 'REPLACE');
+    const ordens: [string, (() => Buffer)[]][] = [
+      ['de trás para a frente', [segunda, primeira, original]],
+      ['a original, a última, a do meio', [original, segunda, primeira]],
+      ['na ordem', [original, primeira, segunda]],
+    ];
+    for (const [nome, arquivos] of ordens) {
+      const { t, user } = await novaEmpresa();
+      for (const a of arquivos) await svc.importar(user, null, a());
+      const lista = await doMes(t);
+      expect([nome, lista.totais.entrou]).toEqual([nome, 6000]);
+      expect([nome, lista.lista.map((l: any) => l.valor)]).toEqual([nome, [6000]]);
+      // e reenviar tudo de novo não muda nada
+      for (const a of arquivos) await svc.importar(user, null, a());
+      expect([nome, (await doMes(t)).totais.entrou]).toEqual([nome, 6000]);
+    }
+  });
+
+  it('FIN-R3-08 (rodada 6): a EXCLUSÃO sem o original na conta não é "repetida" — a prévia a mostra, importa, e o R$ 100 que chega depois fica fora', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261106', v: '30,00', f: 'EX-0', m: 'PIX OUTRO' }]));
+    const exclusao = comCorrecao([{ d: '20261106', v: '100,00', f: 'EX-2', m: 'PIX' }], 'EX-2', 'EX-1', 'DELETE');
+    // A primeira prévia: a marca ainda não está na conta — o arquivo é para importar (antes: "repetido", só "Fechar").
+    expect(await svc.conferir(t, null, exclusao)).toMatchObject({ caso: 'ok', novos: 0, exclusoesARegistrar: 1 });
+    expect(await svc.importar(user, null, exclusao)).toMatchObject({ novos: 0, exclusoes: 1 });
+    // Agora sim, repetido (a marca já está na conta).
+    expect(await svc.conferir(t, null, exclusao)).toMatchObject({ caso: 'repetido', exclusoesARegistrar: 0 });
+    // O original de R$ 100 que chega depois entra já fora da conta.
+    await svc.importar(user, null, sgml([{ d: '20261106', v: '100,00', f: 'EX-1', m: 'PIX' }]));
+    expect((await doMes(t)).totais).toMatchObject({ entrou: 3000 });
+  });
+
   // ── rodada 4 da auditoria do Financeiro (29/11/2026) ──────────────────────────────────────────────────────────────────
 
   it('FIN-R3-09 (rodada 4): a mesma instituição e o mesmo número com OUTRA agência é outra conta; a conta de antes (sem agência) é fixada na dela', async () => {

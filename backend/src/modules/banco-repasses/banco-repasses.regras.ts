@@ -338,6 +338,88 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
   return { lancamentos, informativas, correcoes, marcas };
 }
 
+// ── a conta entre dois saldos ──────────────────────────────────────────────────────────────────────────────────────
+
+/** A conta que decidiu o "fecha" (a tela mostra a mesma — FIN-R5-07), em centavos. */
+export interface ContaDoSaldo {
+  anterior: number;
+  entradas: number;
+  saidas: number;
+  retificacao: number;
+  final: number;
+}
+
+/**
+ * Um movimento da conta, para a conta do saldo: o dia em que passa a contar (`data`) e o dia da correção do banco que o tira da
+ * conta (`fim` — o dia da substituta ou da marca da exclusão: o EFEITO, FIN-R5-06 rodada 6). `novo` = chega neste arquivo (não
+ * estava quando o saldo anterior foi gravado). `fimDesconhecido` = corrigido, mas a correção não diz o dia.
+ */
+export interface MovimentoDoSaldo {
+  data: string;
+  valor: number;
+  fim?: string | null;
+  novo?: boolean;
+  fimDesconhecido?: boolean;
+}
+
+/** Uma posição de saldo: o dia e se a hora é do meio do dia (aí a ordem dentro dele não se sabe). */
+export interface PosicaoDoSaldo {
+  dia: string;
+  comHora: boolean;
+}
+
+/**
+ * "A conta fecha" ENTRE DOIS SALDOS do banco (FIN-R6-04 e FIN-R5-06, rodada 6 do Financeiro): saldo anterior + o efeito de CADA
+ * movimento da conta entre as duas posições = saldo do arquivo. Cada movimento conta UMA vez — o que já estava na conta (até o que
+ * entrou num extrato SEM saldo) e o que chega neste arquivo —, pelo modelo do saldo do banco: um movimento vale numa posição `t` se
+ * `data ≤ t` e a correção do banco ainda não o tirou (`fim > t`). O efeito é `valor × (vale no final − vale no anterior)`:
+ * - entrou entre os dois (data no intervalo) → entradas/saídas;
+ * - saiu entre os dois pela correção do banco (fim no intervalo, data antes) → `retificacao`;
+ * - corrigido DEPOIS do saldo do arquivo (a substituta do dia 12 e o saldo do dia 11) → ainda vale; a substituta ainda não.
+ * Os dados não bastam (`fecha: null`) quando: falta um dos saldos; a posição tem hora no meio do dia e há movimento ou correção
+ * nesse dia; chega agora um movimento com data de antes do saldo anterior (o banco pode não tê-lo contado); a correção do arquivo
+ * não acha o lançamento original na conta e vale depois do saldo anterior (o efeito até o saldo não se sabe — `indeterminado`);
+ * ou nada se move entre os dois.
+ */
+export function contaEntreSaldos(
+  anterior: (PosicaoDoSaldo & { centavos: number }) | null,
+  final: (PosicaoDoSaldo & { centavos: number }) | null,
+  movimentos: MovimentoDoSaldo[],
+  indeterminado = false,
+): { fecha: boolean | null; conta: ContaDoSaldo | null } {
+  const nada = { fecha: null, conta: null };
+  if (!anterior || !final || indeterminado) return nada;
+  const A = anterior.dia;
+  const S = final.dia;
+  if (S < A) return nada;
+  let entradas = 0;
+  let saidas = 0;
+  let retificacao = 0;
+  let tocou = false;
+  for (const m of movimentos) {
+    if (m.fimDesconhecido) return nada;
+    const fim = m.fim ?? null;
+    const noIntervalo = (d: string | null) => d != null && d > A && d <= S;
+    if (!noIntervalo(m.data) && !noIntervalo(fim)) continue;
+    tocou = true;
+    if (final.comHora && (m.data === S || fim === S)) return nada;
+    if (anterior.comHora && fim === A) return nada;
+    const vale = (t: string) => m.data <= t && !(fim != null && fim <= t);
+    const noAnterior = vale(A);
+    const noFinal = vale(S);
+    if (noAnterior === noFinal) continue;
+    if (noFinal) {
+      if (m.valor > 0) entradas += m.valor;
+      else saidas -= m.valor;
+    } else retificacao -= m.valor;
+  }
+  // O movimento novo com data de antes do saldo anterior, mesmo fora do intervalo (FIN-R5-06, a regra de antes): não se sabe.
+  if (movimentos.some((m) => m.novo && m.data <= A && !(m.fim != null && m.fim <= A))) return nada;
+  if (!tocou) return nada;
+  const conta: ContaDoSaldo = { anterior: anterior.centavos, entradas, saidas: saidas || 0, retificacao: retificacao || 0, final: final.centavos };
+  return { fecha: conta.anterior + conta.entradas - conta.saidas + conta.retificacao === conta.final, conta };
+}
+
 // ── o período sem lançamento ───────────────────────────────────────────────────────────────────────────────────────
 
 /** Dias seguidos sem lançamento a partir dos quais o Regem pergunta se a loja vendeu neles. */

@@ -53,7 +53,29 @@ export type ConferenciaDoArquivo =
       contaDoSaldo?: ContaDoSaldo | null;
       /** O efeito líquido das correções do banco (o que sai da conta), em centavos. */
       retificacao?: number;
+      /** As linhas que a correção do banco troca ou exclui, e as que chegam já corrigidas (FIN-R3-08). */
+      corrigidos?: number;
+      chegamCorrigidos?: number;
+      /** As exclusões do banco que ficam registradas mesmo sem o original na conta (FIN-R3-08, rodada 6). */
+      exclusoesARegistrar?: number;
     };
+
+/**
+ * As correções do banco que o arquivo traz e que vão ficar gravadas (FIN-R3-08, rodada 6): as trocas e exclusões aplicadas, as que
+ * chegam já corrigidas e a EXCLUSÃO cujo original ainda não está na conta — sem ela, a prévia dizia "repetido", a tela só oferecia
+ * fechar e o original importado depois ficava valendo.
+ */
+export function correcoesDoArquivo(c: { corrigidos?: number; chegamCorrigidos?: number; exclusoesARegistrar?: number }): number {
+  return (c.corrigidos ?? 0) + (c.chegamCorrigidos ?? 0) + (c.exclusoesARegistrar ?? 0);
+}
+
+/** O aviso depois de importar: o que entrou — lançamentos novos, ou só a correção do banco registrada (FIN-R3-08, rodada 6). */
+export function avisoDaImportacao(r: { novos: number; corrigidos?: number; exclusoes?: number }): string {
+  const correcoes = (r.corrigidos ?? 0) + (r.exclusoes ?? 0);
+  if (r.novos) return `Importado: ${r.novos} ${r.novos === 1 ? 'lançamento novo' : 'lançamentos novos'}${correcoes ? ` e ${correcoes === 1 ? 'a correção do banco' : `${correcoes} correções do banco`}` : ''}.`;
+  if (correcoes) return correcoes === 1 ? 'Importado: a correção do banco ficou registrada.' : `Importado: ${correcoes} correções do banco ficaram registradas.`;
+  return 'Nada novo: esses lançamentos já estavam aqui.';
+}
 
 export type ContaDoSaldo = { anterior: number; entradas: number; saidas: number; retificacao: number; final: number };
 
@@ -62,9 +84,22 @@ export type ContaDoSaldo = { anterior: number; entradas: number; saidas: number;
  * correção do banco quando houver — antes a tela omitia esse termo e mostrava "R$ 100,00 +R$ 80,00 +R$ 0,00 = R$ 80,00".
  */
 export function contaQueFecha(c: ContaDoSaldo): string {
+  return `A conta fecha: ${termosDaConta(c)} = ${brlDeCentavos(c.final)}.`;
+}
+
+const termosDaConta = (c: ContaDoSaldo) => {
   const partes = [brlDeCentavos(c.anterior), comSinal(c.entradas), comSinal(-c.saidas)];
   if (c.retificacao) partes.push(`${comSinal(c.retificacao)} (correção do banco)`);
-  return `A conta fecha: ${partes.join(' ')} = ${brlDeCentavos(c.final)}.`;
+  return partes.join(' ');
+};
+
+/**
+ * A conta que NÃO fecha (FIN-R6-04, rodada 6): o que a conta dá com TODOS os movimentos entre os dois saldos (até os que já estavam
+ * aqui, de um extrato sem saldo) e o que o arquivo diz — antes a frase falava só dos "novos lançamentos".
+ */
+export function contaQueNaoFecha(c: ContaDoSaldo): string {
+  const da = c.anterior + c.entradas - c.saidas + c.retificacao;
+  return `O saldo do arquivo não fecha: ${termosDaConta(c)} = ${brlDeCentavos(da)}, e o arquivo diz ${brlDeCentavos(c.final)}. A conta usa todos os lançamentos entre os dois saldos, até os que já estavam aqui. Confira se o extrato está completo.`;
 }
 
 export const SITUACOES: { v: SituacaoDoLancamento; rotulo: string; tom: Tom; explica: string }[] = [
