@@ -427,6 +427,25 @@ function TemplateEditor({ template, onSaved }: { template: any; onSaved: () => v
   const [modelo, setModelo] = useState<'classico' | 'moderno'>(template.modelo === 'moderno' ? 'moderno' : 'classico');
   const [busy, setBusy] = useState(false);
   const moderno = modelo === 'moderno';
+  // IMP-R3-08 (auditoria da Impressão, rodada 3, 30/11/2026): a etiquetadora EPL (Zebra EPL2, Argox PPLB) recebe o código em
+  // barras Code128 — o QR (e o modelo moderno) sai lá como o clássico com barras. A pessoa fica sabendo AO ESCOLHER o código.
+  // `null` = não deu para ler as impressoras (sem a permissão): o aviso vale para "se a loja tiver EPL".
+  const [temEpl, setTemEpl] = useState<boolean | null>(false);
+  useEffect(() => {
+    let vivo = true;
+    api
+      .impressoras()
+      .then((l: any) => {
+        if (vivo) setTemEpl(((l as any[]) ?? []).some((e) => e?.ativo !== false && e?.linguagemEtiqueta === 'epl'));
+      })
+      .catch(() => {
+        if (vivo) setTemEpl(null);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  const qrEscolhido = moderno ? codigoTipo !== 'nenhum' : codigoTipo === 'qr';
 
   function trocarModelo(novo: 'classico' | 'moderno') {
     setModelo(novo);
@@ -540,6 +559,12 @@ function TemplateEditor({ template, onSaved }: { template: any; onSaved: () => v
                 </select>
               )}
               {moderno && <p className="text-xs text-muted-foreground">Leitor só de barras? Use o Clássico.</p>}
+              {qrEscolhido && temEpl !== false && (
+                <p className="text-xs text-muted-foreground" role="note">
+                  {temEpl ? 'Na etiquetadora EPL desta loja' : 'Numa etiquetadora EPL'} o QR sai como código de barras (Code128), com o
+                  mesmo código{moderno ? ', e a etiqueta sai no modelo clássico' : ''}.
+                </p>
+              )}
             </div>
           </div>
           <p className="mt-4 mb-2 text-sm font-medium">Campos da etiqueta</p>

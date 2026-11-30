@@ -2585,8 +2585,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ativo }),
     }),
-  reimprimir: (id: string, equipamentoId?: string | null) =>
-    req(`/impressao/${id}/reimprimir`, { method: 'POST', body: JSON.stringify({ equipamentoId: equipamentoId ?? null }) }),
+  // `visto` (IMP-R3-01, rodada 3): o erro que a tela mostrava (as tentativas) — mudou (outro operador retomou) → 409.
+  reimprimir: (id: string, equipamentoId?: string | null, visto?: { tentativas?: number }) =>
+    req(`/impressao/${id}/reimprimir`, { method: 'POST', body: JSON.stringify({ equipamentoId: equipamentoId ?? null, ...(visto ?? {}) }) }),
   impressaoFila: () => req('/impressao/fila'),
   // Estado de cada impressora (última impressão certa / falha / sem responder) — mig 269.
   impressorasEstado: () => req('/impressao/impressoras/estado'),

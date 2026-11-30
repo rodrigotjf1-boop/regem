@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { depoisDaGravacao } from '@/lib/edicao-durante-gravacao';
 import { Shell } from '@/components/app-shell/shell';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
 import { Button } from '@/components/ui/button';
@@ -134,12 +135,14 @@ export default function ImpressaoPage() {
     if (!mudou.length || salvandoRegras) return;
     setErroRegras('');
     setSalvandoRegras(true);
+    const naHora = regras;
     try {
       // Só os documentos que mudaram; `null` volta o documento a "sem regra". O servidor confere as impressoras.
       const c: any = await api.setDeliveryConfig({ impressaoRegras: Object.fromEntries(mudou.map((d) => [d, regraDoValor(regras[d])])) });
       const gravadas: Valores = Object.fromEntries(DOCUMENTOS.map((d) => [d, valorDaRegra(d, c?.impressaoRegras?.[d])]));
       setRegrasSalvas(gravadas);
-      setRegras(gravadas);
+      // O que a pessoa mudou enquanto a gravação ia (IMP-R3-10) fica como ela deixou — e segue "ainda não salvo".
+      setRegras((agora) => depoisDaGravacao(DOCUMENTOS, naHora, agora, gravadas));
       toast.success('Onde cada documento sai: salvo.');
     } catch (e) {
       setErroRegras(e instanceof Error ? e.message : 'Erro ao salvar');

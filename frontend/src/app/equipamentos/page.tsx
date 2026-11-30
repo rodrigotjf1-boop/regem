@@ -83,14 +83,17 @@ export default function EquipamentosPage() {
     } catch { /* só não lembra */ }
   };
 
+  // SÓ A LEITURA MAIS NOVA DA FILA VALE (IMP-R3-09, auditoria da Impressão, rodada 3; V64): a página de teste pedida com a 1ª
+  // leitura em voo — a 1ª voltava por último com o retrato vazio de antes e apagava a via com falha que a mais nova mostrou.
+  const lerFilaUma = useRef(soAMaisNova()).current;
   const lerFila = useCallback(async () => {
     setErroFila('');
-    try {
-      setFila(((await api.impressaoFila()) as any[]) ?? []);
-    } catch (e) {
-      setErroFila(motivo(e, 'Não foi possível carregar a fila de impressão.'));
-    }
-  }, []);
+    await lerFilaUma(
+      () => api.impressaoFila(),
+      (r: any) => setFila(((r as any[]) ?? [])),
+      (e) => setErroFila(motivo(e, 'Não foi possível carregar a fila de impressão.')),
+    );
+  }, [lerFilaUma]);
   // A falha da leitura NÃO apaga o estado (IMP-R1-25): fica a última leitura boa, com o aviso e a hora dela; sem nenhuma, as
   // impressoras saem "estado não lido" — antes o mapa virava vazio e a impressora sem papel passava a verde.
   // SÓ A LEITURA MAIS NOVA VALE (IMP-R2-16, auditoria de Impressão, 29/11/2026; V64): o teste de impressão dispara uma leitura
