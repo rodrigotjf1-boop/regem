@@ -7,7 +7,17 @@ import { texto2 } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
-import { brlDeCentavos, comSinal, contaQueFecha, diaCurto, periodoCurto, type ConferenciaDoArquivo } from '@/lib/banco-repasses';
+import {
+  avisoDaImportacao,
+  brlDeCentavos,
+  comSinal,
+  contaQueFecha,
+  contaQueNaoFecha,
+  correcoesDoArquivo,
+  diaCurto,
+  periodoCurto,
+  type ConferenciaDoArquivo,
+} from '@/lib/banco-repasses';
 
 // Importar o extrato em 3 passos (protótipo, aba "Na loja"): escolher, conferir e confirmar. O passo 2 só lê: nada é gravado
 // antes do "Importar". O arquivo fica só no navegador entre os passos e vai ao servidor de novo na hora de gravar.
@@ -89,7 +99,8 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
     setOcupado(true);
     try {
       const r = await api.bancoImportarExtrato(arquivo);
-      toast.success(r.novos ? `Importado: ${plural(r.novos, 'lançamento novo', 'lançamentos novos')}.` : 'Nada novo: esses lançamentos já estavam aqui.');
+      // O que entrou, inclusive só a correção do banco registrada (FIN-R3-08, rodada 6).
+      toast.success(avisoDaImportacao(r));
       aoImportar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui importar. Nada foi gravado.');
@@ -265,6 +276,8 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
                 ['Lançamentos no arquivo', String(dados.total)],
                 ['Já estavam aqui', String(dados.jaEstavam)],
                 ['Novos', String(dados.novos)],
+                // As correções do banco que ficam gravadas — até a exclusão cujo original ainda não chegou (FIN-R3-08, rodada 6).
+                ...(correcoesDoArquivo(dados) ? ([['Correções do banco', String(correcoesDoArquivo(dados))]] as [string, string][]) : []),
                 ...(dados.buraco ? ([['Dias sem lançamento', `${diaCurto(dados.buraco.de)} a ${diaCurto(dados.buraco.ate)}`]] as [string, string][]) : []),
                 ['Saldo final', saldoTxt],
               ]}
@@ -276,6 +289,10 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
             )}
             {dados.caso === 'buraco' ? (
               <p className={texto2}>Você pode importar o que veio. O Regem marca o buraco e não usa esse período na conta do caixa até o arquivo completo chegar.</p>
+            ) : dados.novos === 0 ? (
+              <FaixaTexto tom="info">
+                Nenhum lançamento novo na conta: o arquivo traz correções do banco (ou lançamentos que o banco já corrigiu). Importe para ficarem registradas — o lançamento corrigido sai da conta, mesmo se chegar depois.
+              </FaixaTexto>
             ) : (
               <div>
                 <h3 className="mb-1 font-display text-sm font-bold">{dados.novos === 1 ? 'O novo' : `Os ${dados.novos} novos`}</h3>
@@ -297,7 +314,12 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
               </FaixaTexto>
             )}
             {dados.fecha === false && (
-              <FaixaTexto tom="aviso">O saldo do arquivo não fecha com o saldo anterior e os novos lançamentos. Confira se o extrato está completo.</FaixaTexto>
+              <FaixaTexto tom="aviso">
+                {/* A conta com TODOS os lançamentos entre os dois saldos (FIN-R6-04): os que já estavam aqui também. */}
+                {dados.contaDoSaldo
+                  ? contaQueNaoFecha(dados.contaDoSaldo)
+                  : 'O saldo do arquivo não fecha com o saldo anterior e os lançamentos entre os dois saldos. Confira se o extrato está completo.'}
+              </FaixaTexto>
             )}
           </>
         )}
@@ -308,6 +330,9 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
               linhas={[
                 ['Conta', contaTxt],
                 ['Vai entrar', plural(dados.novos, 'lançamento novo', 'lançamentos novos')],
+                ...(correcoesDoArquivo(dados)
+                  ? ([['Correções do banco', plural(correcoesDoArquivo(dados), 'fica registrada', 'ficam registradas')]] as [string, string][])
+                  : []),
                 ['Vai ficar de fora', plural(dados.jaEstavam, 'repetido', 'repetidos')],
                 ['Saldo final', saldoTxt],
               ]}

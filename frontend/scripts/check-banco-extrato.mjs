@@ -42,7 +42,26 @@ try {
   const tela = readFileSync(join(src, 'components', 'banco', 'importar-extrato.tsx'), 'utf8');
   assert.match(tela, /contaQueFecha\(dados\.contaDoSaldo\)/, 'a prévia mostra contaQueFecha(dados.contaDoSaldo)');
   console.log('  ✓ a prévia mostra a conta que o servidor usou');
-  console.log('check:banco-extrato ok (4)');
+
+  // ── rodada 6 ──
+  // FIN-R6-04: a conta que NÃO fecha mostra a equação com todos os lançamentos entre os dois saldos e o que o arquivo diz.
+  assert.equal(typeof B.contaQueNaoFecha, 'function', 'contaQueNaoFecha existe');
+  assert.equal(
+    nbsp(B.contaQueNaoFecha({ anterior: 10000, entradas: 1500, saidas: 0, retificacao: 0, final: 11000 })),
+    'O saldo do arquivo não fecha: R$ 100,00 +R$ 15,00 +R$ 0,00 = R$ 115,00, e o arquivo diz R$ 110,00. A conta usa todos os lançamentos entre os dois saldos, até os que já estavam aqui. Confira se o extrato está completo.',
+  );
+  assert.match(tela, /contaQueNaoFecha\(dados\.contaDoSaldo\)/, 'a prévia que não fecha mostra contaQueNaoFecha(dados.contaDoSaldo)');
+  console.log('  ✓ a conta que não fecha mostra a equação e o saldo do arquivo');
+  // FIN-R3-08 (rodada 6): a exclusão do banco sem o original na conta conta como correção, e a tela a mostra e importa.
+  assert.equal(B.correcoesDoArquivo({ corrigidos: 0, chegamCorrigidos: 0, exclusoesARegistrar: 1 }), 1);
+  assert.equal(B.correcoesDoArquivo({}), 0);
+  assert.match(tela, /correcoesDoArquivo\(dados\)/, 'a prévia mostra as correções do banco');
+  assert.equal(B.avisoDaImportacao({ novos: 0, corrigidos: 0, exclusoes: 1 }), 'Importado: a correção do banco ficou registrada.');
+  assert.equal(B.avisoDaImportacao({ novos: 0 }), 'Nada novo: esses lançamentos já estavam aqui.');
+  assert.equal(B.avisoDaImportacao({ novos: 2, corrigidos: 1 }), 'Importado: 2 lançamentos novos e a correção do banco.');
+  assert.match(tela, /toast\.success\(avisoDaImportacao\(r\)\)/, 'o aviso depois de importar diz a correção registrada');
+  console.log('  ✓ a exclusão sem o original aparece, importa e o aviso diz que ficou registrada');
+  console.log('check:banco-extrato ok (7)');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
