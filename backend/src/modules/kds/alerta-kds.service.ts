@@ -207,8 +207,10 @@ export class AlertaKdsService {
          and a.fica and a.ciente_em is null
          and a.criado_em > now() - make_interval(hours => ${HORAS_DO_PENDENTE})
          and ${this.doLado()}
-       order by a.criado_em desc
+       order by a.criado_em desc, a.id desc
        limit 50`);
+    // Ordem ESTÁVEL (KDS-R2-07): com mais de 50 elegíveis e a mesma hora (gravada à mão ou igual vinda do sync), duas
+    // leituras podiam devolver conjuntos diferentes — o `id` desempata.
     return (r.rows ?? r).map(avisoDaLinha);
   }
 
@@ -242,7 +244,10 @@ export class AlertaKdsService {
     if (!ehServidorLocal() || this.conferindo) return;
     this.conferindo = true;
     try {
-      if (!this.leuMostrados) await this.lerMostrados();
+      // O "já mostrei" guardado PRECISA ter sido lido antes de mostrar (de passagem R2-10-a): com o banco ainda subindo, a
+      // 1ª leitura falhava, o mapa ficava vazio para sempre e a volta seguinte mostrava de novo, com som, os avisos dos
+      // últimos 3 min. Sem a leitura, esta volta não mostra nada e tenta de novo na próxima.
+      if (!this.leuMostrados && !(await this.lerMostrados())) return;
       const agora = Date.now();
       for (const [id, em] of this.mostradosDaNuvem) if (agora - em > LEMBRA_MOSTRADO_MS) this.mostradosDaNuvem.delete(id);
       // KDS-R1-12: os já mostrados ficam FORA da consulta (antes a volta lia os 50 mais antigos e pulava os mostrados —
@@ -277,10 +282,20 @@ export class AlertaKdsService {
    * O "já mostrei" que sobreviveu ao reinício (KDS-R2-10). Na `sync_state` LOCAL (chave/valor, criada pelo sync-daemon; não
    * sincroniza): sem a tabela ou ilegível, começa vazio — o pior caso é o que valia antes (mostrar de novo uma vez).
    */
-  private async lerMostrados() {
+  // Devolve se a leitura TERMINOU (lida, vazia, sem a tabela ou ilegível): só aí `leuMostrados` vale. Erro de conexão (o
+  // banco ainda subindo) → false: a volta não mostra nada e lê de novo na próxima (de passagem R2-10-a).
+  private async lerMostrados(): Promise<boolean> {
+    let r: any;
+    try {
+      r = await this.db.execute(sql`select valor from sync_state where chave = ${CHAVE_MOSTRADOS}`);
+    } catch (e: any) {
+      const semTabela = e?.code === '42P01' || e?.cause?.code === '42P01';
+      if (!semTabela) return false; // tenta de novo na próxima volta
+      this.leuMostrados = true; // sem a tabela (o sync-daemon ainda não a criou): começa vazio
+      return true;
+    }
     this.leuMostrados = true;
     try {
-      const r: any = await this.db.execute(sql`select valor from sync_state where chave = ${CHAVE_MOSTRADOS}`);
       const valor = (r.rows ?? r)[0]?.valor;
       const lidos = valor ? JSON.parse(String(valor)) : {};
       const agora = Date.now();
@@ -289,8 +304,9 @@ export class AlertaKdsService {
         if (UUID_RE.test(id) && Number.isFinite(quando) && agora - quando <= LEMBRA_MOSTRADO_MS) this.mostradosDaNuvem.set(id, quando);
       }
     } catch {
-      /* sem a tabela (o sync-daemon ainda não a criou) ou valor ilegível: começa vazio */
+      /* valor ilegível: começa vazio */
     }
+    return true;
   }
 
   private async gravarMostrados() {

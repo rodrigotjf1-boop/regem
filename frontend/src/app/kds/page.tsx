@@ -599,9 +599,12 @@ export default function KdsPage() {
   // Devolve a fila nova (ou null se falhou) — o som de pedido novo confere se o cartão entrou NESTA tela.
   // O urgente que ainda espera o "Ciente" (mig 412): a tela recarregada, ou que ficou sem conexão, recupera do servidor —
   // antes ele se perdia. Só os tipos que esta tela recebe e os que são para este KDS; o que já está no rodapé não repete.
-  // Rota ausente (servidor da loja antes do `.zip`) ou sem login de pessoa: segue só com o que chega ao vivo.
+  // Rota ausente (servidor da loja antes do `.zip`): segue só com o que chega ao vivo. O KDS físico (só o token do
+  // aparelho) recupera pela rota do APARELHO (KDS-R2-07-b): antes ele saía aqui e a TV box que ficou sem conexão perdia o
+  // urgente guardado.
   const recuperarPendentes = useCallback(async () => {
-    if (!getToken()) return;
+    const aparelho = getToken() ? null : tokenDoAparelho();
+    if (!getToken() && !aparelho) return;
     // KDS-R1-23: só a leitura mais nova vale, e ela CONCILIA o rodapé (`conciliarPendentes`): o aviso que levou "Ciente"
     // noutra tela sai, e a leitura antiga que volta depois do evento do Ciente não o traz de volta.
     const seq = ++pendentesSeq.current;
@@ -610,7 +613,9 @@ export default function KdsPage() {
       // KDS-R2-07: o servidor filtra por este KDS e pelos tipos desta tela ANTES do limite (os 50 de outra estação não
       // escondem mais o urgente desta); o filtro daqui fica de segurança (servidor antigo, sem o filtro).
       const kds = kdsDestaTela(kdsRef.current, kdsAparelhoRef.current);
-      const r: any = await api.kdsAvisosPendentes({ kds, tipos: tiposQueRecebe(avisosRef.current) });
+      const r: any = aparelho
+        ? await api.kdsAparelhoAvisosPendentes(aparelho, tiposQueRecebe(avisosRef.current))
+        : await api.kdsAvisosPendentes({ kds, tipos: tiposQueRecebe(avisosRef.current) });
       if (seq !== pendentesSeq.current) return;
       const lista: any[] = Array.isArray(r) ? r : [];
       const doServidor = lista
@@ -996,12 +1001,14 @@ export default function KdsPage() {
       mostrarToque(r.ok ? `Ciente: ${nome}` : `Não confirmei o Ciente: ${r.motivo}. Tente de novo.`, !r.ok);
       return;
     }
-    // O aviso guardado (mig 412): o "Ciente" fica registrado (quem e quando) e sai das outras telas. Sem login de pessoa
-    // (aparelho só com o token), vale só nesta tela, como antes.
-    if (a.servidor && getToken()) {
+    // O aviso guardado (mig 412): o "Ciente" fica registrado (quem e quando) e sai das outras telas. O KDS físico (só o token
+    // do aparelho) também, pela rota do aparelho — o KDS e a loja saem do token (KDS-R2-07-b; antes valia só nesta tela).
+    const aparelho = getToken() ? null : tokenDoAparelho();
+    if (a.servidor && (getToken() || aparelho)) {
       let falha: any = null;
       try {
-        await api.kdsAvisoCiente(a.id, kdsRef.current || null);
+        if (aparelho) await api.kdsAparelhoAvisoCiente(aparelho, a.id);
+        else await api.kdsAvisoCiente(a.id, kdsRef.current || null);
       } catch (e: any) {
         falha = e ?? {};
       }

@@ -819,6 +819,9 @@ try {
     assert.doesNotMatch(tela, /(const em = |em: |em: p\.em \?\? )new Date\(\)/, 'aviso ou falha com a hora do aparelho');
     assert.doesNotMatch(tela, /const desde = new Date\(\)/, '"sem conexão desde" pela hora do aparelho');
     assert.match(tela, /agoraCom\(relogioRef\)/);
+    // R2-07-b: o KDS físico (só o token do aparelho) recupera os pendentes e dá o Ciente pela rota do aparelho
+    assert.match(tela, /api\.kdsAparelhoAvisosPendentes\(aparelho,/);
+    assert.match(tela, /await api\.kdsAparelhoAvisoCiente\(aparelho, a\.id\)/);
     // R1-25: o mapa só aplica a leitura mais nova
     assert.match(mapa, /soAMaisNova\(\)/);
   });

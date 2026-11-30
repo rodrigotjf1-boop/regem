@@ -7,6 +7,7 @@ import { ModuloService } from '../modulo/modulo.service';
 import { ProducaoPedidoService } from './producao-pedido.service';
 import { KdsAparelhoGuard } from './kds-aparelho.guard';
 import { ProducaoAparelhoController } from './producao-aparelho.controller';
+import { AlertaKdsService } from '../kds/alerta-kds.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,7 +56,7 @@ descrever('KDS físico pelo token do aparelho (Postgres)', () => {
     const eventos = { emit: () => true } as any;
     const modulos = new ModuloService(db, auditoria);
     guard = new KdsAparelhoGuard(new EquipamentoService(db, auditoria), modulos, db);
-    ctrl = new ProducaoAparelhoController(new ProducaoPedidoService(db, auditoria, eventos, undefined, modulos));
+    ctrl = new (ProducaoAparelhoController as any)(new ProducaoPedidoService(db, auditoria, eventos, undefined, modulos), new AlertaKdsService(db, eventos));
 
     await q(`insert into empresa (id, nome) values ($1, 'teste KDS pelo token do aparelho')`, [T]);
     for (const [id, nome, apagada] of [
@@ -157,5 +158,36 @@ descrever('KDS físico pelo token do aparelho (Postgres)', () => {
     ]);
     await expect(ctrl.visto(kds, cartao.loja2)).rejects.toMatchObject({ status: 404 });
     await ctrl.visto(kds, cartao.loja1); // não lança
+  });
+
+  // De passagem R2-07-b: a TV box só com o token não recuperava o urgente guardado (a tela saía sem login de pessoa) e o
+  // "Ciente" dela valia só nela. Agora pela rota do APARELHO, com a loja e o KDS do token.
+  it('R2-07-b: o KDS físico recupera o urgente DELE (50 de outra estação não escondem) e dá o Ciente só no aviso da loja dele', async () => {
+    const kds = await entra(tk('cozinha'));
+    const OUTRO_KDS = randomUUID();
+    const aviso = async (loja: string, kdsIds: string[] | null, titulo: string) =>
+      (await q(
+        `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, fica, kds_ids, lado, criado_em)
+         values (gen_random_uuid(), $1,$2,'loja',$3,true,$4,'nuvem', now() - interval '1 hour') returning id`,
+        [T, loja, titulo, kdsIds],
+      ))[0].id as string;
+    const daChapa = await aviso(U1, [kds.equipamentoId], 'Chapa: trocar a grelha');
+    await q(
+      `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, fica, kds_ids, lado)
+       select gen_random_uuid(), $1, $2, 'loja', 'Fritadeira ' || g, true, array[$3::uuid], 'nuvem' from generate_series(1, 50) g`,
+      [T, U1, OUTRO_KDS],
+    );
+    const daOutraLoja = await aviso(U2, null, 'Loja 2: aviso');
+    const pend = await (ctrl as any).avisosPendentes(kds, 'loja');
+    expect(pend.map((a: any) => a.id)).toContain(daChapa);
+    expect(pend.some((a: any) => String(a.titulo).startsWith('Fritadeira'))).toBe(false);
+    expect(pend.map((a: any) => a.id)).not.toContain(daOutraLoja);
+    // o Ciente pelo aparelho fica registrado com o KDS do token; o aviso de outra loja é "não encontrado" (ERR-661)
+    await (ctrl as any).avisoCiente(kds, daChapa);
+    const [g] = await q(`select ciente_kds_id, ciente_por_nome from alerta_kds where id = $1`, [daChapa]);
+    expect(g).toMatchObject({ ciente_kds_id: kds.equipamentoId, ciente_por_nome: 'KDS cozinha' });
+    await expect((ctrl as any).avisoCiente(kds, daOutraLoja)).rejects.toMatchObject({ status: 404 });
+    expect((await (ctrl as any).avisosPendentes(kds, 'loja')).map((a: any) => a.id)).not.toContain(daChapa);
+    await q('delete from alerta_kds where tenant_id = $1', [T]);
   });
 });
