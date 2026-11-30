@@ -13,6 +13,25 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 4 — TEF, PDV, caixa e sync (29–30/11; #1515, #1516, #1517, #1518; migration 525, que vale
+  nos DOIS lados — aplicada na nuvem em 30/11, a loja recebe no `.zip`; ERR-884 a ERR-889).** Uma aprovação, uma venda: o PDV
+  não guarda, troca nem descarta o pedido com a maquininha cobrando, e a aprovação é ligada à venda na mesma transação (409 se já
+  for de outra); a cobrança vai só à maquininha da filial do terminal (a antiga sem filial, numa rede, fica para conferência); o
+  painel TEF não volta a "pendente"; sangria e suprimento no fuso da loja; o sinal do checkout antigo descontado na porta; o
+  desempate do sync de dois caixas fechados também pelo esperado e pela diferença, e a trilha guarda os dois fechamentos
+  inteiros (525). **#1517 PEDE `.exe`** (`sync-daemon.mjs`); o resto vai no `.zip`.
+- **Auditoria do Financeiro, rodada 4 — contas, DRE e formas (29–30/11; #1509, #1511; sem migration; ERR-881 a ERR-883 e
+  reincidências de ERR-864, 865 e 868).** Estornar uma baixa anterior à quitação com juros mantém a conta quitada se ela segue
+  coberta, e saldo negativo de uma conta não abate as outras no resumo e no fluxo; religar a recorrência reabre a próxima
+  cancelada pelo "Não repete"; reagendar move a cadeia de próximas livres; a DRE soma em centavos; o reenvio da mesma chave com
+  outro conteúdo (conta ou forma) dá conflito com o gravado; a aba antiga sem versão e a lista velha não desfazem a forma.
+  **Vai no `.zip`**.
+- **Auditoria do Financeiro, rodada 4 — Pix, estornos, banco e OFX (29–30/11; #1510, #1514, #1520; migrations 524 e 526, só
+  nuvem, aplicadas em 30/11; ERR-875 a ERR-880, ERR-890 a ERR-892).** A diferença de uma devolução menor gravada com o
+  encerramento do estorno e o aviso reprocessado até sair (524); os 3 dias do estorno em processamento contam do protocolo (524);
+  a vez do adicional por versão; o saldo do OFX pelo instante mais recente; Banco e repasses lido num estado só; a agência na
+  identidade da conta; o período por resposta; a lacuna do extrato no fuso da loja; a retificação do banco (REPLACE/DELETE)
+  aplicada uma vez, com histórico, e a linha trocada fora das somas (526). **Só nuvem** (sem `.zip` nem `.exe`).
 - **Atendente no Regem — a noite simulada da A2 (29/11; sem migration; ERR-874).** A referência do endereço dita sozinha não
   apaga mais a rua e o número; a entrega repetida da mesma mensagem não trava a conversa por 90 s. **Só nuvem** (as rotas do
   robô são `@CloudOnly`; sem `.zip` nem `.exe`).
