@@ -750,10 +750,20 @@ export const MARCA_DE_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
  *    reescrito a cada `limiteDoArquivo` linhas acrescentadas (nunca a cada cupom; o arquivo fica no que vale + o limite).
  *  - IMP-R1-07: guarda QUANTAS vias já saíram quando o resto falha (`lembrarParcial`) — se as três notificações ao servidor se
  *    perdem e o cupom volta sem a marca de reimpressão, só sai o que faltava (`viasDaRetomada`).
+ *  - IMP-R2-07 (conferência da rodada 2, 30/11/2026): a janela fixa de 48 h valia para TODOS os ids, mas a reentrega dura mais —
+ *    o cupom impresso cujo "impresso" se perdeu vira fila antiga na estação e espera até 30 dias (+2 depois de liberado), e o
+ *    pendente sem estação só sai da fila na limpeza das 04:17 (~72 h). Agora a memória separa: o id cujo "impresso" o servidor
+ *    ACEITOU (`confirmado`, linha `id\tquando\tok`) sai com 48 h — ele não volta; o que ficou SEM confirmação (a linha
+ *    `id\tquando`, também o formato de antes) e o parcial ficam 35 dias, mais que a maior reentrega.
  */
-export function memoriaDeImpressos(arquivo, { janelaMs = 2 * 24 * 60 * 60 * 1000, agora = () => Date.now(), limiteDoArquivo = 10_000 } = {}) {
-  const impressos = new Map(); // id → quando
+export const JANELA_SEM_CONFIRMACAO_MS = 35 * 24 * 60 * 60 * 1000;
+export function memoriaDeImpressos(
+  arquivo,
+  { janelaMs = 2 * 24 * 60 * 60 * 1000, janelaSemConfirmacaoMs = JANELA_SEM_CONFIRMACAO_MS, agora = () => Date.now(), limiteDoArquivo = 10_000 } = {},
+) {
+  const impressos = new Map(); // id → { em, ok } (ok = o servidor aceitou o "impresso")
   const parciais = new Map(); // id → { vias, em }
+  const vale = (em, ok) => agora() - em < (ok ? janelaMs : janelaSemConfirmacaoMs);
   let linhas = 0;
   let proximaCompactacao = limiteDoArquivo; // arquivo grande herdado: compacta no primeiro cupom
   try {
@@ -762,12 +772,17 @@ export function memoriaDeImpressos(arquivo, { janelaMs = 2 * 24 * 60 * 60 * 1000
       linhas++;
       const [id, em, extra] = l.split('\t');
       const quando = Number(em);
-      if (!id || !(agora() - quando < janelaMs)) continue;
+      if (!id || !Number.isFinite(quando)) continue;
       if (extra && extra.startsWith('parcial:')) {
-        if (!impressos.has(id)) parciais.set(id, { vias: Math.max(0, Number(extra.slice(8)) || 0), em: quando });
-      } else {
-        impressos.set(id, quando);
+        if (vale(quando, false) && !impressos.has(id)) parciais.set(id, { vias: Math.max(0, Number(extra.slice(8)) || 0), em: quando });
+      } else if (extra === 'ok') {
+        // A confirmação (sempre depois da linha do impresso): com 48 h, o id sai — o servidor já o tem como impresso.
         parciais.delete(id);
+        if (vale(quando, true)) impressos.set(id, { em: quando, ok: true });
+        else impressos.delete(id);
+      } else {
+        parciais.delete(id);
+        if (vale(quando, false) && !impressos.get(id)?.ok) impressos.set(id, { em: quando, ok: false });
       }
     }
   } catch { /* primeira vez: começa vazia */ }
@@ -779,11 +794,10 @@ export function memoriaDeImpressos(arquivo, { janelaMs = 2 * 24 * 60 * 60 * 1000
     } catch { /* disco: segue com a memória em uso */ }
   };
   const compactar = () => {
-    const corte = agora() - janelaMs;
-    for (const [k, em] of impressos) if (em < corte) impressos.delete(k);
-    for (const [k, p] of parciais) if (p.em < corte) parciais.delete(k);
+    for (const [k, v] of impressos) if (!vale(v.em, v.ok)) impressos.delete(k);
+    for (const [k, p] of parciais) if (!vale(p.em, false)) parciais.delete(k);
     const texto = [
-      ...[...impressos].map(([k, em]) => `${k}\t${em}`),
+      ...[...impressos].map(([k, v]) => (v.ok ? `${k}\t${v.em}\tok` : `${k}\t${v.em}`)),
       ...[...parciais].map(([k, p]) => `${k}\t${p.em}\tparcial:${p.vias}`),
     ].join('\n');
     try {
@@ -799,13 +813,24 @@ export function memoriaDeImpressos(arquivo, { janelaMs = 2 * 24 * 60 * 60 * 1000
     tem: (id) => impressos.has(String(id)),
     /** Quantas vias deste cupom já saíram num envio que parou no meio (0 = nenhuma anotada). */
     parcial: (id) => parciais.get(String(id))?.vias ?? 0,
+    /** O papel saiu (ANTES de avisar o servidor): fica como "sem confirmação" — 35 dias — até `confirmado`. */
     lembrar(id) {
       const em = agora();
-      impressos.set(String(id), em);
+      impressos.set(String(id), { em, ok: false });
       parciais.delete(String(id));
       acrescentar(`${id}\t${em}`);
       talvezCompactar();
     },
+    /** O servidor ACEITOU o "impresso" (IMP-R2-07): o id não volta mais — sai com a janela curta (48 h). */
+    confirmado(id) {
+      const em = agora();
+      impressos.set(String(id), { em, ok: true });
+      parciais.delete(String(id));
+      acrescentar(`${id}\t${em}\tok`);
+      talvezCompactar();
+    },
+    /** Ainda sem a confirmação do servidor? (só para o teste e o log) */
+    semConfirmacao: (id) => impressos.get(String(id))?.ok === false,
     lembrarParcial(id, vias) {
       const em = agora();
       parciais.set(String(id), { vias, em });
@@ -912,4 +937,101 @@ export function alvoDaReimpressao(ultimo, atual) {
     linguagem: atual.linguagem ?? ultimo.linguagem,
     codepage: atual.codepage ?? ultimo.codepage,
   };
+}
+
+/** Quanto tempo a lista de impressoras da última batida vale para o "Reimprimir o último" quando a batida de agora falha. */
+export const LISTA_DA_ESTACAO_VALE_MS = 2 * 60_000;
+
+/**
+ * "Reimprimir o último" CONFERIDO NO SERVIDOR (IMP-R2-08, conferência da rodada 2, 30/11/2026): o destino vinha da lista da
+ * última batida — até 1 min atrás, ou sem limite quando a batida falhava —, e a impressora desativada, tirada da estação ou com
+ * o IP trocado havia pouco ainda recebia a reimpressão. Agora a estação bate ANTES de reimprimir (`batidaOk`) e:
+ *  - a impressora que não está na lista (desativada, tirada desta estação) ou marcada `ativo: false` → recusa;
+ *  - a batida falhou e a lista tem mais de 2 min → recusa ("tente de novo"), nunca a lista velha;
+ *  - senão, o alvo com a conexão ATUAL (fila do Windows, IP e porta de agora).
+ * Devolve `{ alvo }` ou `{ recusa: 'motivo' }`.
+ */
+export function alvoDaReimpressaoOuRecusa(ultimo, lista, id, { batidaOk, listaEm, agora, valeMs = LISTA_DA_ESTACAO_VALE_MS }) {
+  if (!batidaOk && !(Number.isFinite(listaEm) && agora - listaEm <= valeMs)) {
+    return { recusa: 'Não consegui conferir a impressora no servidor agora — tente de novo em instantes.' };
+  }
+  const atual = (Array.isArray(lista) ? lista : []).find((i) => i?.id === id);
+  if (!atual || atual.ativo === false) return { recusa: 'Esta impressora não está mais ligada nesta estação (ou foi desativada).' };
+  return { alvo: alvoDaReimpressao(ultimo, atual) };
+}
+
+/**
+ * O QUE A FILA DE UMA IMPRESSORA FAZ DEPOIS DE CADA CUPOM — uma regra para o servidor da loja, a estação e o agente (DP-2 da
+ * conferência da rodada 2, 30/11/2026). A via USB que estoura o prazo do Windows (`enviarRawWindows` → `travou`) contava como
+ * "ok": FECHAVA a pausa e o cupom seguinte ia na hora para o mesmo spooler preso — cada um levava 60 s por via e terminava
+ * "impresso (incerto)", a fila "andando" e consumindo cupons que talvez nunca saíssem.
+ *  - 'ok'     → a impressora está bem: a pausa fecha;
+ *  - 'travou' → o cupom conta como saído, incerto (não repete — regra do dono), mas a impressora PAUSA como a que não respondeu
+ *               (30 s, dobrando até 5 min) e o resto da fila dela volta sem gastar tentativa; vencida a pausa, UM cupom testa;
+ *  - 'falha'  → a mesma pausa de quem não respondeu, o resto volta;
+ *  - 'parada' → pausa curta (respondeu: sem papel, tampa aberta), o resto volta;
+ *  - outro ('config', 'pulado', 'perdida') → nada muda.
+ */
+export function depoisDoCupom(resultado) {
+  if (resultado === 'ok') return { fecharPausa: true, pausa: null, devolverResto: false };
+  if (resultado === 'travou' || resultado === 'falha') return { fecharPausa: false, pausa: 'sem_resposta', devolverResto: true };
+  if (resultado === 'parada') return { fecharPausa: false, pausa: 'parada', devolverResto: true };
+  return { fecharPausa: false, pausa: null, devolverResto: false };
+}
+
+/**
+ * A RESERVA CONFERIDA NO SERVIDOR antes de enviar (IMP-R2-10, conferência da rodada 2, 30/11/2026). O tempo de espera medido no
+ * PC (`relogioMonotono`) não via três casos: a resposta da fila que demorou (a reserva começou no servidor ANTES de ela chegar),
+ * o cupom de várias vias que começa perto do fim da reserva e termina depois dela, e a reserva já passada a outro PC. Agora, antes
+ * da 1ª via e de novo a cada 60 s, o PC pede `POST /impressao/:id/renovar` — o servidor só renova se o trabalho ainda está
+ * `enviando`, com a reserva DESTE PC e ainda válida (a mesma regra do `SQL_RENOVAR` do servidor da loja).
+ *  - `renovar()` → `{ status, ok }` (ok = o corpo disse `ok: true`); lança na falha de rede;
+ *  - `{ ok: false }`, outro status ou rede → não envia (o cupom volta quando a reserva vencer; o dono dela imprime);
+ *  - 404/405 (servidor antigo, sem a rota) → o relógio monotônico de antes (`compat.semRotaEm`), conferido de novo a cada 10 min.
+ * Devolve `conferir()` → true (pode enviar) | false.
+ */
+export function reservaConferida({ renovar, recebidoEm, compat, relogio = relogioMonotono, utilMs = 100_000, renovarACadaMs = 60_000, esperaMs = 300 }) {
+  let renovadaEm = null;
+  const peloRelogio = () => relogio() - recebidoEm <= utilMs;
+  return async function conferir() {
+    if (compat?.semRotaEm != null && relogio() - compat.semRotaEm < 10 * 60_000) return peloRelogio();
+    if (renovadaEm !== null && relogio() - renovadaEm < renovarACadaMs) return true;
+    let r;
+    try {
+      r = await renovar();
+    } catch {
+      // Um soluço de rede: uma 2ª tentativa curta (sem ela, o cupom esperaria a reserva vencer e sairia marcado).
+      try {
+        await new Promise((ok) => setTimeout(ok, esperaMs));
+        r = await renovar();
+      } catch {
+        return false; // sem conferir, não envia
+      }
+    }
+    if (r?.status === 404 || r?.status === 405) {
+      if (compat) compat.semRotaEm = relogio();
+      return peloRelogio();
+    }
+    if (compat) compat.semRotaEm = null;
+    if (r && r.status >= 200 && r.status < 300 && r.ok === true) {
+      renovadaEm = relogio();
+      return true;
+    }
+    return false;
+  };
+}
+
+/**
+ * O corpo dos avisos do AGENTE das lojas em modo nuvem (IMP-R1-04, conferência da rodada 2, 30/11/2026): o aviso de ERRO ia sem
+ * `maquina` e o servidor não sabia de quem era — o erro atrasado do agente que perdeu a reserva soltava a reserva vigente de
+ * outro e um terceiro imprimia de novo. Agora o "impresso" e o "erro" dizem a máquina (a mesma com que ela reservou).
+ */
+export function corpoDoAvisoDoAgente({ ok, maquina, erro = null, definitivo = false, parcial = false }) {
+  if (ok) return { maquina };
+  return { maquina, erro: erro || null, definitivo: !!definitivo, ...(parcial ? { parcial: true } : {}) };
+}
+
+/** O servidor ACEITOU o "impresso"? (2xx e não "ignorado" — a reserva era de outro) — então a memória o dá por confirmado. */
+export function avisoAceito(status, corpo) {
+  return Number(status) >= 200 && Number(status) < 300 && !corpo?.ignorado;
 }

@@ -45,7 +45,10 @@ import { tmpdir, hostname, networkInterfaces } from 'node:os';
 import { join, dirname } from 'node:path';
 import { X509Certificate, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, viasDaRetomada, relogioMonotono, MARCA_DE_REIMPRESSAO, alvoDaReimpressao } from './escpos.mjs';
+import {
+  renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, viasDaRetomada, relogioMonotono,
+  MARCA_DE_REIMPRESSAO, alvoDaReimpressaoOuRecusa, depoisDoCupom, reservaConferida, avisoAceito,
+} from './escpos.mjs';
 import { imprimirRedeComEstado, estadoParaAnotar } from './impressora-estado.mjs';
 import { carregarEnvArquivo } from './decifrar-env.mjs';
 import { comMarcaDeReimpressao, naVezDaImpressora, resumoDoCupom } from './impressao-fila.mjs';
@@ -232,6 +235,11 @@ function carregarMemoria() {
 }
 function lembrarImpresso(id) {
   memoria.lembrar(id);
+}
+// O "impresso" aceito pelo servidor: a memória dá o id por confirmado (sai com 48 h; o sem confirmação fica 35 dias — IMP-R2-07).
+async function confirmarImpresso(id) {
+  const r = await avisar(`/impressao/${id}/impresso`, {});
+  if (r && avisoAceito(r.status, r.json)) memoria.confirmado(id);
 }
 
 // ===== API (servidor da loja ou nuvem), com a credencial da estação =====
@@ -572,11 +580,22 @@ function registrar(job, situacao) {
 const TENTATIVAS = 3;
 const RESERVA_UTIL_MS = 100_000; // a reserva é de 120 s: depois disto pode ter ido para outra
 
-// Devolve 'ok' | 'config' | 'falha' (não recebeu) | 'parada' (respondeu: sem papel, tampa…) | 'pulado'.
+// IMP-R2-10 (conferência da rodada 2): a reserva conferida no servidor antes da 1ª via e a cada 60 s (`reservaConferida`).
+// Servidor antigo sem a rota → o relógio monotônico de antes.
+const compatDaReserva = { semRotaEm: null };
+async function renovarReserva(id) {
+  const r = await api('POST', `/impressao/${id}/renovar`, {}, 10000);
+  return { status: r.status, ok: r.json?.ok === true };
+}
+
+// Devolve 'ok' | 'travou' (saiu incerto: o Windows não terminou no prazo — DP-2) | 'config' | 'falha' (não recebeu) |
+// 'parada' (respondeu: sem papel, tampa…) | 'pulado' (a reserva não é mais desta estação).
 async function imprimirJob(job, recebidoEm) {
-  if (memoria.tem(job.id)) { await avisar(`/impressao/${job.id}/impresso`, {}); return 'ok'; }
-  // IMP-R2-10: o tempo de espera pelo relógio que só anda para a frente — o ajuste da hora do Windows não alonga a reserva.
-  if (relogioMonotono() - recebidoEm > RESERVA_UTIL_MS) return 'pulado';
+  if (memoria.tem(job.id)) { await confirmarImpresso(job.id); return 'ok'; }
+  // IMP-R2-10: a reserva conferida no servidor (`reservaConferida`); sem a rota, o tempo de espera pelo relógio que só anda para
+  // a frente — o ajuste da hora do Windows não alonga a reserva.
+  const reservaMinha = reservaConferida({ renovar: () => renovarReserva(job.id), recebidoEm, compat: compatDaReserva, utilMs: RESERVA_UTIL_MS });
+  if (!(await reservaMinha())) return 'pulado';
   const local = job.conexao === 'local';
   const definitivo = (motivo) => { registrar(job, 'falhou'); return avisar(`/impressao/${job.id}/erro`, { erro: motivo, definitivo: true }); };
   if (job.ativo === false) { await definitivo('impressora desativada — use "Imprimir em…" para outra'); return 'config'; }
@@ -597,12 +616,16 @@ async function imprimirJob(job, recebidoEm) {
   let ultimoErro = null;
   let parada = null;
   let incerta = null; // IMP-R1-08: o Windows recebeu a via e não confirmou o fim — saiu, mas "confira a via"
-  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada; t++) {
+  let travou = false; // DP-2: o Windows não terminou o envio no prazo (a via conta como saída incerta)
+  let perdeu = false; // IMP-R2-10: a reserva passou a outro no meio das vias
+  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada && !perdeu; t++) {
     try {
       while (enviadas < vias) {
+        if (!(await reservaMinha())) { perdeu = true; break; }
         if (local) {
           const w = await enviarWindows(job.dispositivo, buffer);
           if (w?.incerta) incerta = w.detalhe;
+          if (w?.travou) travou = true;
         } else {
           const r = await imprimirRedeComEstado({ host: job.host, porta: job.porta || 9100, buffer });
           // IMP-R2-14: a via "pronta" depois de uma incerta não apaga o aviso de conferir a primeira.
@@ -618,6 +641,12 @@ async function imprimirJob(job, recebidoEm) {
       if (t < TENTATIVAS) await sleep(500 * t);
     }
   }
+  if (perdeu) {
+    // Não é mais desta estação: não confirma nem dá erro (o dono da reserva cuida). As vias que já saíram ficam anotadas.
+    if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
+    console.error(`  ? ${String(job.id).slice(0, 8)}: a reserva passou a outro no meio (${enviadas}/${vias} vias) — não confirmo`);
+    return 'pulado';
+  }
   if (parada) {
     if (parada.motivo === 'interrompido' || enviadas > 0) {
       await avisar(`/impressao/${job.id}/interrompido`, { motivo: parada.detalhe || parada.estado });
@@ -631,7 +660,7 @@ async function imprimirJob(job, recebidoEm) {
   }
   if (enviadas >= vias) {
     lembrarImpresso(job.id); // ANTES da confirmação
-    await avisar(`/impressao/${job.id}/impresso`, {});
+    await confirmarImpresso(job.id);
     if (local) anotar(job.equipamentoId, incerta ? 'sem_resposta' : 'pronta', incerta);
     if (incerta) console.error(`  ? ${String(job.id).slice(0, 8)} -> usb:${job.dispositivo}: ${incerta}`);
     registrar(job, 'impresso');
@@ -642,7 +671,7 @@ async function imprimirJob(job, recebidoEm) {
       });
     }
     console.log(`  ✓ ${String(job.id).slice(0, 8)} -> ${local ? 'usb:' + job.dispositivo : job.impressora || job.host}` + (vias > 1 ? ` (${vias} vias)` : ''));
-    return 'ok';
+    return travou ? 'travou' : 'ok';
   }
   // Parte das vias saiu e o resto falhou (IMP-R1-07): a fila devolve com a marca de reimpressão. ANTES do aviso, este PC
   // anota quantas saíram (somando as de uma volta anterior): se o aviso se perder, a volta imprime só o resto.
@@ -684,13 +713,15 @@ async function rodarFila(chave) {
       const { job, recebidoEm } = f.jobs.shift();
       let r;
       try { r = await imprimirJob(job, recebidoEm); } catch (e) { console.error(`  ${String(job.id).slice(0, 8)} — erro inesperado: ${e?.message ?? e}`); continue; }
-      if (r === 'ok') pausa.delete(chave);
-      if ((r === 'falha' || r === 'parada') && chave !== '-') {
+      // DP-2: a via que travou no Windows conta como saída (incerta), mas a impressora pausa como a que não respondeu.
+      const depois = depoisDoCupom(r);
+      if (depois.fecharPausa) pausa.delete(chave);
+      if (depois.pausa && chave !== '-') {
         const p = pausa.get(chave) ?? { falhas: 0, ate: 0 };
-        if (r === 'parada') p.ate = Date.now() + PAUSA_PARADA_MS;
+        if (depois.pausa === 'parada') p.ate = Date.now() + PAUSA_PARADA_MS;
         else { p.falhas++; p.ate = Date.now() + Math.min(5 * 60_000, 30_000 * 2 ** (p.falhas - 1)); }
         pausa.set(chave, p);
-        for (const resto of f.jobs.splice(0)) await avisar(`/impressao/${resto.job.id}/devolver`, {});
+        if (depois.devolverResto) for (const resto of f.jobs.splice(0)) await avisar(`/impressao/${resto.job.id}/devolver`, {});
       }
     }
   } finally {
@@ -700,17 +731,27 @@ async function rodarFila(chave) {
 }
 
 // ===== BATIDA (a cada minuto) =====
+// Devolve true quando trouxe a lista de impressoras desta estação (IMP-R2-08: o "Reimprimir o último" bate antes e confere).
+let impressorasEm = null; // quando a lista veio (relógio monotônico)
 async function bater() {
   await atualizarImpressorasWindows();
   const lista = [...estados].map(([equipamentoId, e]) => ({ equipamentoId, ...e }));
   try {
     const inicio = Date.now();
     const r = await api('POST', '/impressao/estacao/batida', { versao: VERSAO, maquina: MAQUINA, impressoras: impressorasDoWindows, estados: lista }, 15000);
-    if (r.status === 401) return marcarRecusa(r);
+    if (r.status === 401) {
+      marcarRecusa(r);
+      return false;
+    }
     if (r.status < 500) marcarResposta({ ip: r.ip, ms: Date.now() - inicio }); // o tempo de resposta que o ícone mostra
     // As impressoras ligadas nesta estação (o painel mostra cada uma, mesmo antes do primeiro cupom).
-    if (r.status < 300 && Array.isArray(r.json?.impressoras)) impressorasDaEstacao = r.json.impressoras;
+    if (r.status < 300 && Array.isArray(r.json?.impressoras)) {
+      impressorasDaEstacao = r.json.impressoras;
+      impressorasEm = relogioMonotono();
+      return true;
+    }
   } catch { /* rede: a próxima batida tenta */ }
+  return false;
 }
 
 // A fila ANTIGA (mig 326): o servidor guarda; o painel pergunta a cada 30 s e depois de cada decisão.
@@ -871,10 +912,13 @@ async function reimprimirUltimo(id) {
   if (!u) throw new Error('Nenhum cupom saiu nesta impressora desde que a estação ligou.');
   // IMP-R2-08: o destino é o da configuração ATUAL desta impressora (a batida traz cada uma pelo id) — trocada a fila do
   // Windows de USB-A para USB-B, o "Reimprimir o último" ia para a USB-A guardada junto do cupom. Do histórico só vem o
-  // conteúdo; a impressora desativada ou desligada desta estação não reimprime.
-  const atual = daEstacao(id);
-  if (!atual) throw new Error('Esta impressora não está mais ligada nesta estação (ou foi desativada).');
-  const alvo = alvoDaReimpressao(u, atual);
+  // conteúdo; a impressora desativada ou desligada desta estação não reimprime. Conferência da rodada 2: a lista era a da
+  // última batida (até 1 min, ou sem limite com a batida falhando) — agora bate ANTES e, sem resposta, só vale a lista de até
+  // 2 min (`alvoDaReimpressaoOuRecusa`).
+  const batidaOk = await bater();
+  const decisao = alvoDaReimpressaoOuRecusa(u, impressorasDaEstacao, id, { batidaOk, listaEm: impressorasEm, agora: relogioMonotono() });
+  if (decisao.recusa) throw new Error(decisao.recusa);
+  const alvo = decisao.alvo;
   // Marcada como reimpressão (decisão do dono): ninguém faz o pedido duas vezes.
   // A etiqueta sai sem a marca (IMP-R1-17): com ela na frente, a Zebra/Argox recebia um cupom de texto.
   const conteudo = comMarcaDeReimpressao(u.conteudo);

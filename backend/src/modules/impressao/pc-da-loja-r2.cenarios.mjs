@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   memoriaDeImpressos, viasDaRetomada, relogioMonotono, enviarRawWindows, moduloDoQr, versaoDoQr, renderEscpos,
-  linhasDuasColunas, alvoDaReimpressao, MARCA_DE_REIMPRESSAO,
+  linhasDuasColunas, alvoDaReimpressao, MARCA_DE_REIMPRESSAO, alvoDaReimpressaoOuRecusa, depoisDoCupom, reservaConferida,
+  corpoDoAvisoDoAgente, avisoAceito,
 } from '../../../edge/escpos.mjs';
 import { registroLocal } from '../../../edge/impressos-sem-registro.mjs';
 import { estadoParaAnotar } from '../../../edge/impressora-estado.mjs';
@@ -29,14 +30,147 @@ try {
     m.compactar(); // a compactação de antes guardava só os 5.000 mais novos
     const depois = memoriaDeImpressos(arq); // o serviço reiniciou
     r.compactacao = { primeiro: depois.tem('job-0'), ultimo: depois.tem('job-10000'), tamanho: depois.tamanho() };
-    // Passada a janela de 48 h, a compactação tira (o arquivo não cresce para sempre).
+    // Passada a janela de 48 h, a compactação tira o CONFIRMADO (o arquivo não cresce para sempre).
     let agora = Date.now();
     const curta = memoriaDeImpressos(join(pasta, 'janela.log'), { janelaMs: 1000, agora: () => agora, limiteDoArquivo: 10 });
-    for (let i = 0; i < 5; i++) curta.lembrar(`velho-${i}`);
+    for (let i = 0; i < 5; i++) {
+      curta.lembrar(`velho-${i}`);
+      curta.confirmado(`velho-${i}`);
+    }
     agora += 5000;
     for (let i = 0; i < 20; i++) curta.lembrar(`novo-${i}`);
     r.janela = { velho: curta.tem('velho-0'), novo: curta.tem('novo-19'), tamanho: curta.tamanho() };
   }
+
+  // ---- IMP-R2-07 (conferência da rodada 2): confirmado × sem confirmação ----
+  // O "impresso" que o servidor não aceitou fica 35 dias (a fila antiga da estação reentrega até 30 dias + 2); o confirmado sai
+  // com 48 h. Compactar + reiniciar + reentregar o 1º id.
+  {
+    const arq = join(pasta, 'confirmacao.log');
+    let agora = 1_000_000_000_000;
+    const DIA = 24 * 60 * 60 * 1000;
+    writeFileSync(arq, `antigo\t${agora}\n`); // linha no formato de antes (sem saber se confirmou)
+    const m = memoriaDeImpressos(arq, { agora: () => agora });
+    m.lembrar('sem-ack'); // o papel saiu e as 3 confirmações falharam
+    m.lembrar('com-ack');
+    m.confirmado('com-ack');
+    agora += 3 * DIA;
+    m.compactar();
+    const depois3 = memoriaDeImpressos(arq, { agora: () => agora }); // o serviço reiniciou
+    const tres = { semAck: depois3.tem('sem-ack'), comAck: depois3.tem('com-ack'), antigo: depois3.tem('antigo'), semConfirmacao: depois3.semConfirmacao('sem-ack') };
+    agora += 33 * DIA; // 36 dias
+    depois3.compactar();
+    const depois36 = memoriaDeImpressos(arq, { agora: () => agora });
+    r.confirmacao = { tres, trintaESeis: { semAck: depois36.tem('sem-ack'), antigo: depois36.tem('antigo'), tamanho: depois36.tamanho() } };
+  }
+
+  // ---- DP-2: a USB que travou não fecha a pausa — o cupom seguinte volta sem ser enviado ----
+  {
+    const preso = () => () => {
+      const c = new EventEmitter();
+      c.stderr = new EventEmitter();
+      c.kill = () => true;
+      return c; // nunca emite 'close'
+    };
+    const fila = ['cupom-1', 'cupom-2'];
+    const enviados = [];
+    const devolvidos = [];
+    let pausa = null;
+    let primeiro = null;
+    while (fila.length) {
+      const id = fila.shift();
+      enviados.push(id);
+      const w = await enviarRawWindows({ ps1: 'x', dispositivo: 'USB-A', buffer: Buffer.from(id), limiteMs: 100, pasta, iniciar: preso() });
+      primeiro ??= w;
+      const depois = depoisDoCupom(w.travou ? 'travou' : 'ok');
+      if (depois.pausa) pausa = depois.pausa;
+      if (depois.devolverResto) devolvidos.push(...fila.splice(0));
+    }
+    r.travouPausa = {
+      enviados, devolvidos, pausa, primeiro: { saiu: primeiro.saiu, incerta: primeiro.incerta, travou: primeiro.travou },
+      regras: Object.fromEntries(['ok', 'travou', 'falha', 'parada', 'pulado', 'config'].map((x) => [x, depoisDoCupom(x)])),
+    };
+  }
+
+  // ---- IMP-R2-10 (conferência da rodada 2): a reserva conferida no servidor antes de enviar ----
+  {
+    let t = 0;
+    const relogio = () => t;
+    const contador = { n: 0 };
+    const comResposta = (resp, c = { n: 0 }) => async () => {
+      c.n++;
+      if (resp instanceof Error) throw resp;
+      return resp;
+    };
+    // Resposta demorada: o cupom chegou há 99 s pelo relógio do PC — quem decide é o servidor, não o relógio.
+    const compat = { semRotaEm: null };
+    const minha = reservaConferida({ renovar: comResposta({ status: 200, ok: true }, contador), recebidoEm: -99_000, compat, relogio });
+    const a1 = await minha();
+    t = 30_000;
+    const a2 = await minha(); // dentro dos 60 s: não pergunta de novo
+    const perguntasEm30s = contador.n;
+    t = 61_000;
+    const a3 = await minha(); // passou de 60 s: pergunta de novo
+    const deOutro = reservaConferida({ renovar: comResposta({ status: 200, ok: false }), recebidoEm: 0, compat: { semRotaEm: null }, relogio });
+    const semRede = reservaConferida({ renovar: comResposta(new Error('ECONNRESET')), recebidoEm: 0, compat: { semRotaEm: null }, relogio, esperaMs: 1 });
+    // Um soluço de rede: a 2ª tentativa curta resolve (sem ela, o cupom esperaria a reserva vencer e sairia marcado).
+    let jaFalhou = false;
+    const soluco = reservaConferida({
+      renovar: async () => {
+        if (!jaFalhou) {
+          jaFalhou = true;
+          throw new Error('ECONNRESET');
+        }
+        return { status: 200, ok: true };
+      },
+      recebidoEm: 0, compat: { semRotaEm: null }, relogio, esperaMs: 1,
+    });
+    const recusada = reservaConferida({ renovar: comResposta({ status: 401, ok: false }), recebidoEm: 0, compat: { semRotaEm: null }, relogio });
+    // Servidor antigo (404): o relógio monotônico de antes — e não pergunta de novo por 10 min.
+    t = 0;
+    const compatAntigo = { semRotaEm: null };
+    const doAntigo = { n: 0 };
+    const antigoNovo = reservaConferida({ renovar: comResposta({ status: 404, ok: false }, doAntigo), recebidoEm: 0, compat: compatAntigo, relogio });
+    const antigo1 = await antigoNovo();
+    t = 101_000;
+    const antigo2 = await antigoNovo();
+    // Relógio do Windows adiantado ou atrasado 1 h: nada muda (o relógio da reserva é o monotônico; a validade é do servidor).
+    const real = Date.now;
+    Date.now = () => real() + 3_600_000;
+    const adiantado = await reservaConferida({ renovar: async () => ({ status: 200, ok: true }), recebidoEm: relogioMonotono(), compat: { semRotaEm: null } })();
+    Date.now = () => real() - 3_600_000;
+    const atrasadoSemRota = await reservaConferida({ renovar: async () => ({ status: 404 }), recebidoEm: relogioMonotono(), compat: { semRotaEm: null } })();
+    Date.now = real;
+    r.reserva = {
+      demorada: [a1, a2, a3], perguntasEm30s, perguntasEm61s: contador.n,
+      deOutro: await deOutro(), semRede: await semRede(), soluco: await soluco(), recusada: await recusada(),
+      antigo: [antigo1, antigo2], perguntasDoAntigo: doAntigo.n, semRotaMarcado: compatAntigo.semRotaEm !== null,
+      adiantado, atrasadoSemRota,
+    };
+  }
+
+  // ---- IMP-R2-08 (conferência da rodada 2): "Reimprimir o último" conferido no servidor ----
+  {
+    const ultimo = { conexao: 'local', dispositivo: 'USB-A', host: null, impressora: 'Caixa', largura: 80, codepage: 'cp850' };
+    const agora = 1_000_000;
+    const caso = (lista, opts) => alvoDaReimpressaoOuRecusa(ultimo, lista, 'imp-1', { agora, ...opts });
+    r.reimpressaoConferida = {
+      usbTrocada: caso([{ id: 'imp-1', nome: 'Caixa', conexao: 'local', dispositivo: 'USB-B' }], { batidaOk: true, listaEm: agora }),
+      ipTrocado: caso([{ id: 'imp-1', nome: 'Caixa', conexao: 'rede', host: '10.0.0.9', porta: 9100 }], { batidaOk: true, listaEm: agora }),
+      foraDaLista: caso([{ id: 'outra', nome: 'Outra', conexao: 'rede', host: '10.0.0.5' }], { batidaOk: true, listaEm: agora }),
+      desativada: caso([{ id: 'imp-1', nome: 'Caixa', conexao: 'local', dispositivo: 'USB-B', ativo: false }], { batidaOk: true, listaEm: agora }),
+      listaVelhaSemBatida: caso([{ id: 'imp-1', nome: 'Caixa', conexao: 'local', dispositivo: 'USB-A' }], { batidaOk: false, listaEm: agora - 3 * 60_000 }),
+      nuncaLeuSemBatida: caso([], { batidaOk: false, listaEm: null }),
+      listaDeUmMinutoSemBatida: caso([{ id: 'imp-1', nome: 'Caixa', conexao: 'local', dispositivo: 'USB-B' }], { batidaOk: false, listaEm: agora - 60_000 }),
+    };
+  }
+
+  // ---- IMP-R1-04 (conferência da rodada 2): o aviso de ERRO do agente diz a máquina ----
+  r.avisoDoAgente = {
+    erro: corpoDoAvisoDoAgente({ ok: false, maquina: 'CAIXA-A', erro: 'a conexão caiu', definitivo: false, parcial: true }),
+    impresso: corpoDoAvisoDoAgente({ ok: true, maquina: 'CAIXA-A' }),
+    aceito: [avisoAceito(200, { ok: true }), avisoAceito(200, { ok: true, ignorado: true }), avisoAceito(404, null), avisoAceito(201, null)],
+  };
 
   // ---- IMP-R1-07: quantas vias saíram, por id, sobrevive ao reinício ----
   {

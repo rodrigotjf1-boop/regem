@@ -29,6 +29,16 @@ export const LEASE_SEG = 120;
 //
 // Impressora ligada numa ESTAÇÃO de impressão (mig 324, `estacao_id`) é da estação daquele PC:
 // o servidor não a pega — no Windows dele ela não existe ("OpenPrinter falhou" em laço).
+//
+// IMP-R1-03 e DP-3 (conferência da rodada 2, 30/11/2026): o trabalho que volta de `enviando` com a reserva VENCIDA tem o
+// resultado desconhecido — o papel pode ter saído e a confirmação se perdido (banco fora E os dois arquivos do recibo no mesmo
+// disco cheio, ou o aviso de "parte saiu" que não gravou). Ele saía de novo como ORIGINAL. Agora a reserva o retoma com a marca
+// de reimpressão no topo e "entrega anterior sem confirmação" (a mesma regra do dono para o interrompido: o conjunto sai de
+// novo, marcado, para ninguém fazer o pedido duas vezes). O `pendente` nunca reservado sai sem marca; etiqueta nunca leva
+// marca (o @ETIQUETA tem de ser a 1ª linha); a marca entra uma vez só.
+
+// A marca de reimpressão no topo (decisão do dono, 15/10/2026 — ver SQL_INTERROMPIDO, mais abaixo).
+export const MARCA_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
 export const SQL_RESERVAR = `
   with alvo as (
     select j.id from impressao_job j
@@ -45,7 +55,12 @@ export const SQL_RESERVAR = `
   ),
   claimed as (
     update impressao_job
-    set status = 'enviando', claim_por = $1, claim_ate = now() + interval '${LEASE_SEG} seconds'
+    set status = 'enviando', claim_por = $1, claim_ate = now() + interval '${LEASE_SEG} seconds',
+        -- No SET, "status" é o valor de ANTES: o enviando vencido volta marcado (IMP-R1-03).
+        conteudo = case
+          when status <> 'enviando' or conteudo like '@ETIQUETA%' or conteudo like '@CB *** REIMPRESS%' then conteudo
+          else '${MARCA_REIMPRESSAO}' || E'\\n' || '@C entrega anterior sem confirmação' || E'\\n' || conteudo
+        end
     where id in (select id from alvo)
     returning id, conteudo, via, tentativas, equipamento_id, criado_em, vias
   )
@@ -106,8 +121,7 @@ export const SQL_IMPRESSO_SEM_REGISTRO = `
    where id = $1 and status in ('pendente', 'enviando')
   returning id`;
 
-// A marca de reimpressão no topo (decisão do dono, 15/10/2026 — ver SQL_INTERROMPIDO, mais abaixo).
-export const MARCA_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
+// (A MARCA_REIMPRESSAO está definida antes do SQL_RESERVAR, que também a usa.)
 
 // O conteúdo com a marca de reimpressão no topo, uma vez só. ETIQUETA não leva marca (IMP-R1-17, auditoria de Impressão,
 // 28/11/2026): o conteúdo dela tem de começar com @ETIQUETA (é o que escolhe o ZPL/EPL da impressora de etiqueta) — com a
