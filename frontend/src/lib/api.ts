@@ -1785,7 +1785,15 @@ export const api = {
   bancoRepasses: (q: Record<string, string>) => req(`/banco-repasses?${new URLSearchParams(q).toString()}`),
   bancoConferirExtrato: (file: File) => uploadFile('/banco-repasses/importar/conferir', file) as unknown as Promise<unknown>,
   bancoImportarExtrato: (file: File) =>
-    uploadFile('/banco-repasses/importar', file) as unknown as Promise<{ novos: number; repetidos: number; recusados: number; buraco: { de: string; ate: string } | null }>,
+    uploadFile('/banco-repasses/importar', file) as unknown as Promise<{
+      novos: number;
+      repetidos: number;
+      recusados: number;
+      buraco: { de: string; ate: string } | null;
+      /** As correções do banco aplicadas e as exclusões registradas (FIN-R3-08, rodada 6). */
+      corrigidos?: number;
+      exclusoes?: number;
+    }>,
   bancoClassificar: (id: string, body: { tipo?: string | null; lembrar?: boolean }) =>
     req(`/banco-repasses/lancamentos/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   whatsappGasto: (q: Record<string, string>) => req(`/whatsapp/gasto${Object.keys(q).length ? `?${new URLSearchParams(q).toString()}` : ''}`),
