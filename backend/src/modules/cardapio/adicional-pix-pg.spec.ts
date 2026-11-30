@@ -90,14 +90,23 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     jaFeito: null as { feito: boolean; devolvido: number | null } | Error | null,
     valoresLidos: [] as ({ informa: boolean; devolvido: number | null } | Error)[],
     leiturasDoValor: 0,
+    // Rodada 6: a consulta do Pix que FALHA (o gateway fora do ar — FIN-R6-01) e cada consulta feita; os pedidos de estorno (até os que falham).
+    consultaFalha: new Set<string>(),
+    consultas: [] as string[],
+    pedidosDeEstorno: 0,
   };
   (cardapio as any).cobrarPixAvulso = async (_t: string, a: any) => {
     gw.criados.push(a);
     return { provider: 'mercadopago', id: `pix-${a.referencia}`, copiaECola: `00020126PIX${String(a.valor).replace('.', '')}CODIGO` };
   };
-  (cardapio as any).situacaoDoPixAvulso = async (_t: string, _p: string, id: string) => (gw.pagos.has(id) ? 'pago' : 'aguardando');
+  (cardapio as any).situacaoDoPixAvulso = async (_t: string, _p: string, id: string) => {
+    gw.consultas.push(id);
+    if (gw.consultaFalha.has(id)) throw new Error('PagBank status 503');
+    return gw.pagos.has(id) ? 'pago' : 'aguardando';
+  };
   (cardapio as any).cancelarPixAvulso = async (_t: string, _p: string, id: string) => void gw.cancelados.push(id);
   (cardapio as any).reembolsarPagamentoTotal = async (_t: string, _p: string, id: string) => {
+    gw.pedidosDeEstorno++;
     if (gw.falharEstorno) throw new Error('Mercado Pago refund 400: saldo insuficiente');
     gw.estornos.push(id);
     if (gw.duranteOEstorno) await gw.duranteOEstorno(id);
@@ -181,6 +190,9 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     gw.jaFeito = null;
     gw.valoresLidos = [];
     gw.leiturasDoValor = 0;
+    gw.consultaFalha.clear();
+    gw.consultas.length = 0;
+    gw.pedidosDeEstorno = 0;
     gw.conferidos.length = 0;
   });
   afterAll(async () => {
@@ -660,5 +672,136 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     expect(await q(`select count(*)::int as n from pedido_alteracao where pedido_id = $1`, [p.id])).toEqual([{ n: 1 }]);
     expect(await totais(p)).toMatchObject({ pedido: 57, venda: 51 });
     expect(l.doCliente().filter((x) => x.startsWith('✅ Pagamento recebido'))).toHaveLength(1);
+  });
+
+  // ── rodada 6 da auditoria do Financeiro (30/11/2026) ──
+  /** `n` Pix de adicional esperando numa loja à parte, com o gateway FORA DO AR para eles, `atualizadoHa` atrás na vez. */
+  async function esperandoComOGatewayForaDoAr(n: number, atualizadoHa: string) {
+    const a = await loja();
+    const ids = (
+      await q(
+        `with ped as (
+           insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, display_id, cliente_telefone)
+           select $1, $2, 'cardapio', 'entrega', '[]', 10, 'confirmado', 'A' || g, '21900000000' from generate_series(1, $3::int) g
+           returning id)
+         insert into pedido_adicional_pix (id, tenant_id, unidade_id, pedido_id, telefone, descricao, mudanca, valor, gateway_provider,
+                                           gateway_payment_id, expira_em, atualizado_em)
+         select gen_random_uuid(), $1, $2, ped.id, '5521900000000', '1x Água', '{"op":{"tipo":"por"}}', 3, 'pagseguro',
+                'fora-' || ped.id, now() + interval '5 minutes', now() - $4::interval
+           from ped
+         returning gateway_payment_id as id`,
+        [a.t, a.u, n, atualizadoHa],
+      )
+    ).map((r: any) => String(r.id));
+    for (const id of ids) gw.consultaFalha.add(id);
+    return ids;
+  }
+
+  it('FIN-R6-01: 30 Pix de uma loja com o gateway fora do ar não trancam o vencido PAGO de outra loja — ele volta ao cliente na volta seguinte', async () => {
+    const daLojaA = await esperandoComOGatewayForaDoAr(30, '2 days');
+    // A loja B: o Pix do item venceu há 5 min (a Rede não cancela o QR) e o cliente pagou tarde; na vez, logo atrás dos 30 de A.
+    const b = await loja();
+    await pedidoPagoNoPix(b);
+    const { pix } = await ateOPix(b);
+    await q(
+      `update pedido_adicional_pix set situacao = 'expirado', gateway_provider = 'rede', expira_em = now() - interval '5 minutes',
+              atualizado_em = now() - interval '1 day'
+        where id = $1`,
+      [pix.id],
+    );
+    gw.pagos.add(pix.gateway_payment_id);
+    enviados.length = 0;
+    for (let i = 0; i < 3; i++) await adicional.volta();
+    // B: conferido, devolvido e avisado (antes: 3 voltas com as 30 de A na frente e nenhuma consulta de B).
+    expect(gw.consultas).toContain(pix.gateway_payment_id);
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornado' });
+    expect(gw.estornos.filter((x) => x === pix.gateway_payment_id)).toHaveLength(1);
+    expect(b.doCliente()[0]).toMatch(/^Recebi o Pix de R\$ 12,00, mas não deu para pôr 1x Batata de teste no pedido nº 57/);
+    // A: cada um consultado UMA vez nas 3 voltas (a espera depois da falha), a situação do pagamento intacta e a falha anotada.
+    expect(gw.consultas.filter((x) => daLojaA.includes(x))).toHaveLength(30);
+    const deA = await q(`select situacao, erro from pedido_adicional_pix where gateway_payment_id = any($1::text[])`, [daLojaA]);
+    expect(new Set(deA.map((r: any) => r.situacao))).toEqual(new Set(['aguardando']));
+    expect(deA.every((r: any) => String(r.erro).startsWith('a consulta ao gateway falhou: PagBank status 503'))).toBe(true);
+    // Passada a espera, voltam à vez — e o gateway que voltou tira a marca.
+    await q(`update pedido_adicional_pix set atualizado_em = now() - interval '2 minutes' where gateway_payment_id = any($1::text[])`, [daLojaA]);
+    for (const id of daLojaA) gw.consultaFalha.delete(id);
+    await adicional.volta();
+    const depois = await q(`select erro from pedido_adicional_pix where gateway_payment_id = any($1::text[])`, [daLojaA]);
+    expect(depois.every((r: any) => r.erro === null)).toBe(true);
+  });
+
+  it('FIN-R6-01: o vencido sem DESFECHO continua na conferência depois da janela — pago, volta ao cliente; com a consulta respondida depois dela, sai', async () => {
+    // (1) Ninguém o conferiu depois do vencimento (a fila de outra loja tomou as voltas) e a janela de 30 min fechou há 10.
+    const l1 = await loja();
+    await pedidoPagoNoPix(l1);
+    const { pix: semVez } = await ateOPix(l1);
+    await q(
+      `update pedido_adicional_pix set situacao = 'expirado', gateway_provider = 'rede', expira_em = now() - interval '40 minutes',
+              atualizado_em = now() - interval '39 minutes'
+        where id = $1`,
+      [semVez.id],
+    );
+    // (2) O gateway ficou fora do ar a janela inteira e voltou agora (a última consulta falhou há 2 min).
+    const l2 = await loja();
+    await pedidoPagoNoPix(l2);
+    const { pix: foraDoAr } = await ateOPix(l2);
+    await q(
+      `update pedido_adicional_pix set situacao = 'expirado', gateway_provider = 'rede', expira_em = now() - interval '50 minutes',
+              erro = 'a consulta ao gateway falhou: Rede status 503', atualizado_em = now() - interval '2 minutes'
+        where id = $1`,
+      [foraDoAr.id],
+    );
+    gw.pagos.add(semVez.gateway_payment_id);
+    gw.pagos.add(foraDoAr.gateway_payment_id);
+    enviados.length = 0;
+    await adicional.volta();
+    expect(await pixDe(semVez.id)).toMatchObject({ situacao: 'estornado' });
+    expect(await pixDe(foraDoAr.id)).toMatchObject({ situacao: 'estornado' });
+    expect(l1.doCliente()[0]).toMatch(/^Recebi o Pix de R\$ 12,00/);
+    expect(l2.doCliente()[0]).toMatch(/^Recebi o Pix de R\$ 12,00/);
+
+    // (3) Não pago: a consulta depois da janela é o desfecho — uma só; as voltas seguintes não consultam mais.
+    const l3 = await loja();
+    await pedidoPagoNoPix(l3);
+    const { pix: naoPago } = await ateOPix(l3);
+    await q(
+      `update pedido_adicional_pix set situacao = 'expirado', gateway_provider = 'rede', expira_em = now() - interval '40 minutes',
+              atualizado_em = now() - interval '39 minutes'
+        where id = $1`,
+      [naoPago.id],
+    );
+    gw.consultas.length = 0;
+    await adicional.volta();
+    await adicional.volta();
+    expect(gw.consultas.filter((x) => x === naoPago.gateway_payment_id)).toHaveLength(1);
+    expect(await pixDe(naoPago.id)).toMatchObject({ situacao: 'expirado', erro: null });
+  });
+
+  it('FIN-R5-04 (rodada 6): sem resposta nenhuma do gateway, o estorno do adicional fica A CONFIRMAR (não "falhou") — o caso manda conferir antes; a leitura que volta confirma, sem pedir de novo', async () => {
+    const { p, pix } = await adicionalParaEstornar();
+    gw.pagos.add(pix.gateway_payment_id);
+    gw.falharEstorno = true; // o pedido de estorno não responde
+    gw.jaFeito = new Error('Mercado Pago status 503'); // e a consulta também não
+    for (let i = 0; i < 5; i++) await adicional.volta();
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornar', tentativas: 5 });
+    const urgentes = await q(`select mensagem from atendimento_chamado where pedido_id = $1 and prioridade = 'urgente'`, [p.id]);
+    expect(urgentes).toHaveLength(1);
+    expect(urgentes[0].mensagem).toMatch(
+      /^Não deu para confirmar se o estorno do Pix do item novo do pedido #57 \(1x Batata de teste, R\$ 12,00\) saiu: o Mercado Pago não respondeu às consultas\. ANTES de devolver à mão, confira no app do Mercado Pago/,
+    );
+    expect(urgentes[0].mensagem).not.toMatch(/não saiu: devolva o valor/);
+    const pedidos = gw.pedidosDeEstorno;
+    expect(pedidos).toBe(5);
+    // Antes dos 5 min: nem pedido nem leitura. Depois: SÓ a leitura — e o gateway respondeu que já devolveu.
+    await adicional.volta();
+    gw.jaFeito = { feito: true, devolvido: 12 };
+    await q(`update pedido_adicional_pix set atualizado_em = now() - interval '6 minutes' where id = $1`, [pix.id]);
+    await adicional.volta();
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornado', devolvido: '12.00' });
+    expect(gw.pedidosDeEstorno).toBe(pedidos); // o estorno nunca foi pedido de novo
+    expect((await casosNormais(p.id)).map((c: any) => c.mensagem)).toEqual([
+      'Confirmado: o estorno do Pix do item novo do pedido #57 (1x Batata de teste, R$ 12,00) saiu — o Mercado Pago devolveu R$ 12,00 ao cliente. Não devolva à mão.',
+    ]);
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1 and prioridade = 'urgente'`, [p.id])).toHaveLength(1);
   });
 });

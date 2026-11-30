@@ -2,7 +2,20 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { GATEWAYS_DO_PIX, PRAZO_DEVOLUCAO_PIX_DIAS, PRAZO_DO_DESFECHO_DIAS, diasDesdeOPagamento, mensagemSemDesfecho } from '../../common/prazo-estorno-pix';
+import {
+  GATEWAYS_DO_PIX,
+  PRAZO_DEVOLUCAO_PIX_DIAS,
+  PRAZO_DO_DESFECHO_DIAS,
+  RELER_A_CONFIRMACAO_MIN,
+  A_CONFIRMAR_DO_ESTORNO,
+  TENTATIVAS_DO_ESTORNO_DO_PIX,
+  diasDesdeOPagamento,
+  mensagemEstornoAConfirmar,
+  mensagemEstornoConfirmado,
+  mensagemEstornoNaoSaiu,
+  emReais,
+  mensagemSemDesfecho,
+} from '../../common/prazo-estorno-pix';
 import { CardapioService } from './cardapio.service';
 import { uuidDeChave } from '../../common/id-deterministico';
 
@@ -30,7 +43,14 @@ import { uuidDeChave } from '../../common/id-deterministico';
 //   4. falha → conta a tentativa e devolve à fila; na 3ª, `falhou` e um caso URGENTE na fila do Atendimento — os dois NA
 //      MESMA TRANSAÇÃO (FIN-R3-05, rodada 3): o caso que não gravava deixava o estorno esgotado sem aviso; agora, se o caso
 //      não grava, o `falhou` também não, e a vez volta em 5 min. Nunca some calado.
-export const TENTATIVAS_DO_ESTORNO = 3;
+//   5. sem resposta NENHUMA no fim (FIN-R5-04, rodada 6): o pedido de estorno falhou e as consultas também — o estorno fica A
+//      CONFIRMAR (`pendente`, `tentativas` ≥ TENTATIVAS_DO_ESTORNO + 2, sem protocolo), com um caso URGENTE que manda conferir antes
+//      de devolver à mão. Daí em diante a volta só LÊ (`estornoJaFeito`, a cada 5 min — nunca pede de novo): saiu → `feito` e o
+//      caso "Confirmado: não devolva à mão"; não saiu → `falhou` e o caso "Confirmado: NÃO saiu".
+export const TENTATIVAS_DO_ESTORNO = TENTATIVAS_DO_ESTORNO_DO_PIX;
+/** A marca do estorno A CONFIRMAR: a contagem passou das tentativas e das voltas da consulta (FIN-R5-04, rodada 6). */
+const A_CONFIRMAR = A_CONFIRMAR_DO_ESTORNO;
+const aConfirmar = (e: any) => !e.protocolo && Number(e.tentativas) >= A_CONFIRMAR;
 /** Dias que a rotina espera o desfecho de um estorno em processamento antes de passar o caso a uma pessoa (`common/prazo-estorno-pix.ts`). */
 export { PRAZO_DO_DESFECHO_DIAS };
 const POR_VOLTA = 20;
@@ -90,7 +110,11 @@ export class EstornoPixService {
       await this.db.execute(sql`
         with alvo as (
           select e.id from pedido_estorno e
-           where (e.situacao = 'pendente' and (e.estorno_id is null or e.atualizado_em < now() - interval '30 minutes'))
+           where (e.situacao = 'pendente'
+                  and ((e.estorno_id is null and e.tentativas < ${A_CONFIRMAR})
+                       -- o estorno A CONFIRMAR (FIN-R5-04): só a leitura, a cada RELER_A_CONFIRMACAO_MIN
+                       or (e.estorno_id is null and e.atualizado_em < now() - make_interval(mins => ${RELER_A_CONFIRMACAO_MIN}))
+                       or e.atualizado_em < now() - interval '30 minutes'))
               or (e.situacao = 'processando' and e.atualizado_em < now() - interval '5 minutes')
            order by e.atualizado_em
            limit ${POR_VOLTA}
@@ -123,9 +147,9 @@ export class EstornoPixService {
   }
 
   /** O estorno saiu: `feito` (se a vez ainda é desta volta) e, no sinal de encomenda, o sinal vira 'reembolsado'. */
-  private async gravarFeito(e: any, protocolo: string | null, contaTentativa: boolean, devolvido: number | null): Promise<boolean> {
+  private async gravarFeito(e: any, protocolo: string | null, contaTentativa: boolean, devolvido: number | null, ex: any = this.db): Promise<boolean> {
     const r = this.linhas(
-      await this.db.execute(sql`
+      await ex.execute(sql`
         with f as (
           update pedido_estorno
              set situacao = 'feito', estorno_id = coalesce(${protocolo}, estorno_id), erro = null, devolvido = ${devolvido},
@@ -146,34 +170,106 @@ export class EstornoPixService {
    * Fecha o estorno como `falhou` e abre o caso URGENTE NA MESMA TRANSAÇÃO (FIN-R3-05). `false` = a vez já não era desta volta,
    * ou o caso não gravou (aí nada muda: a vez volta em 5 min e a volta seguinte tenta de novo).
    */
-  private async fecharComCaso(e: any, campos: { erro: string; contaTentativa: boolean }, mensagem: string): Promise<boolean> {
-    let caso: any = null;
+  private async fecharComCaso(
+    e: any,
+    campos: { erro: string; contaTentativa: boolean; situacao?: 'falhou' | 'pendente'; casoId?: string },
+    mensagem: string,
+  ): Promise<boolean> {
+    let r: { caso: any } | null = null;
     try {
-      caso = await this.db.transaction(async (tx: any) => {
+      r = await this.db.transaction(async (tx: any) => {
         const fechou = this.linhas(
           await tx.execute(sql`
             update pedido_estorno
-               set situacao = 'falhou', erro = ${campos.erro}, tentativas = tentativas + ${campos.contaTentativa ? 1 : 0}, atualizado_em = clock_timestamp()
+               set situacao = ${campos.situacao ?? 'falhou'}, erro = ${campos.erro}, tentativas = tentativas + ${campos.contaTentativa ? 1 : 0},
+                   atualizado_em = clock_timestamp()
              where ${this.daVez(e)}
             returning id`),
         );
         if (!fechou.length) return null; // outra volta pegou a vez — ela avisa
+        // Com `casoId` (o caso "a confirmar" — FIN-R5-04): um só por estorno, mesmo reprocessado.
         const [c] = this.linhas(
           await tx.execute(sql`
-            insert into atendimento_chamado (tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
-            values (${e.tenantId}::uuid, ${e.unidadeId}::uuid, 'atendimento', ${e.cliente ?? null}, ${e.telefone ?? null},
+            insert into atendimento_chamado (id, tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
+            values (coalesce(${campos.casoId ?? null}::uuid, gen_random_uuid()), ${e.tenantId}::uuid, ${e.unidadeId}::uuid, 'atendimento', ${e.cliente ?? null}, ${e.telefone ?? null},
                     ${e.numero ?? null}, ${e.pedidoId}::uuid, ${mensagem}, 'urgente')
+            on conflict (id) do nothing
             returning *`),
         );
-        return c;
+        return { caso: c ?? null };
       });
     } catch (err: any) {
       this.logger.error(`estorno do pedido ${e.pedidoId}: o caso do Atendimento não gravou — o estorno volta à fila em 5 min (${err?.message ?? err})`);
       return false;
     }
-    if (!caso) return false;
-    this.events?.emit('atendimento.novo', { tenantId: e.tenantId, chamado: caso });
+    if (!r) return false;
+    if (r.caso) this.events?.emit('atendimento.novo', { tenantId: e.tenantId, chamado: r.caso });
     return true;
+  }
+
+  /** "do Pix do pedido #57 (R$ 10,00)" — o que os casos do estorno dizem. */
+  private doQue(e: any): string {
+    return `do Pix do pedido #${e.numero ?? ''} (${emReais(Number(e.valor))})`;
+  }
+
+  /**
+   * O estorno A CONFIRMAR (FIN-R5-04, rodada 6): só a LEITURA (`estornoJaFeito`), nunca o pedido de estorno. Saiu → `feito` com o
+   * valor e o caso "Confirmado: não devolva à mão" NA MESMA TRANSAÇÃO; o provedor diz que não saiu → `falhou` e o caso "NÃO saiu";
+   * sem resposta → a leitura volta em RELER_A_CONFIRMACAO_MIN. Depois do prazo do Pix (90 dias), para de ler (o caso de conferir
+   * já está na fila).
+   */
+  private async confirmar(e: any, placar: { feitos: number; falhas: number; desistiu: number; emProcessamento: number; aConfirmar?: number }): Promise<void> {
+    if (diasDesdeOPagamento(e.criadoEm) > PRAZO_DEVOLUCAO_PIX_DIAS) {
+      const fechou = this.linhas(
+        await this.db.execute(sql`
+          update pedido_estorno set situacao = 'falhou', erro = ${`sem a confirmação do provedor em ${PRAZO_DEVOLUCAO_PIX_DIAS} dias (o caso de conferir está na fila)`},
+                 atualizado_em = clock_timestamp()
+           where ${this.daVez(e)} returning id`),
+      );
+      if (fechou.length) placar.desistiu++;
+      return;
+    }
+    if (!(await this.renovarAVez(e))) return;
+    let r: { feito: boolean; devolvido: number | null };
+    try {
+      r = await this.cardapio.estornoJaFeito(e.tenantId, e.provedor, e.pagamento);
+    } catch (err: any) {
+      const voltou = this.linhas(
+        await this.db.execute(sql`
+          update pedido_estorno set situacao = 'pendente', atualizado_em = clock_timestamp() where ${this.daVez(e)} returning id`),
+      );
+      if (voltou.length) placar.aConfirmar = (placar.aConfirmar ?? 0) + 1;
+      this.logger.warn(`estorno do pedido ${e.pedidoId}: a confirmação ainda não respondeu — lê de novo em ${RELER_A_CONFIRMACAO_MIN} min (${err?.message ?? err})`);
+      return;
+    }
+    if (r.feito) {
+      let caso: any = null;
+      try {
+        caso = await this.db.transaction(async (tx: any) => {
+          if (!(await this.gravarFeito(e, null, false, r.devolvido, tx))) return null;
+          const [c] = this.linhas(
+            await tx.execute(sql`
+              insert into atendimento_chamado (id, tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
+              values (${uuidDeChave('estorno-pix-confirmado', String(e.id))}::uuid, ${e.tenantId}::uuid, ${e.unidadeId}::uuid, 'atendimento',
+                      ${e.cliente ?? null}, ${e.telefone ?? null}, ${e.numero ?? null}, ${e.pedidoId}::uuid,
+                      ${mensagemEstornoConfirmado(this.doQue(e), String(e.provedor), r.devolvido)}, 'normal')
+              on conflict (id) do nothing
+              returning *`),
+          );
+          return { c: c ?? null };
+        });
+      } catch (err: any) {
+        this.logger.error(`estorno do pedido ${e.pedidoId}: a confirmação não gravou — lê de novo em 5 min (${err?.message ?? err})`);
+        return;
+      }
+      if (!caso) return;
+      placar.feitos++;
+      if (caso.c) this.events?.emit('atendimento.novo', { tenantId: e.tenantId, chamado: caso.c });
+      this.logger.log(`estorno do pedido ${e.pedidoId}: confirmado — o ${nomeDo(e.provedor)} já tinha devolvido (a resposta do pedido se perdeu)`);
+      return;
+    }
+    if (await this.fecharComCaso(e, { erro: `o ${nomeDo(e.provedor)} confirmou que a devolução não saiu`, contaTentativa: false }, mensagemEstornoNaoSaiu(this.doQue(e), String(e.provedor))))
+      placar.desistiu++;
   }
 
   private mensagemDaFalha(e: any, motivo: string, doGateway = true): string {
@@ -185,9 +281,14 @@ export class EstornoPixService {
   }
 
   /** Uma volta: enfileira e trata a vez. Devolve o que aconteceu (a rotina anota; o teste confere). */
-  async volta(): Promise<{ enfileirados: number; feitos: number; falhas: number; desistiu: number; emProcessamento: number }> {
-    const enfileirados = await this.enfileirar();
-    const placar = { feitos: 0, falhas: 0, desistiu: 0, emProcessamento: 0 };
+  async volta(): Promise<{ enfileirados: number; feitos: number; falhas: number; desistiu: number; emProcessamento: number; aConfirmar: number }> {
+    // A falha do enfileirar (o pedido apagado entre a leitura e a gravação — a chave estrangeira; o banco ocupado) não para a volta:
+    // a fila que já existe anda, e o que faltou entra na próxima (V84 — a família do FIN-R6-01).
+    const enfileirados = await this.enfileirar().catch((err: any) => {
+      this.logger.warn(`estorno do Pix: enfileirar falhou — tenta na próxima volta (${err?.message ?? err})`);
+      return 0;
+    });
+    const placar = { feitos: 0, falhas: 0, desistiu: 0, emProcessamento: 0, aConfirmar: 0 };
     for (const e of await this.pegar()) {
       try {
         await this.tratar(e, placar);
@@ -201,8 +302,10 @@ export class EstornoPixService {
     return { enfileirados, ...placar };
   }
 
-  private async tratar(e: any, placar: { feitos: number; falhas: number; desistiu: number; emProcessamento: number }): Promise<void> {
+  private async tratar(e: any, placar: { feitos: number; falhas: number; desistiu: number; emProcessamento: number; aConfirmar?: number }): Promise<void> {
     if (e.protocolo) return this.conferirDesfecho(e, placar);
+    // A CONFIRMAR (FIN-R5-04, rodada 6): só a leitura — antes do prazo dos 90 dias, que mandaria "devolva à mão".
+    if (aConfirmar(e)) return this.confirmar(e, placar);
     // O Pix só devolve até 90 dias depois do pagamento (`common/prazo-estorno-pix.ts`): passou, nem tenta — uma pessoa resolve.
     if (diasDesdeOPagamento(e.criadoEm) > PRAZO_DEVOLUCAO_PIX_DIAS) {
       const motivo = `o Pix só aceita devolução até ${PRAZO_DEVOLUCAO_PIX_DIAS} dias depois do pagamento (regra do Banco Central)`;
@@ -251,7 +354,7 @@ export class EstornoPixService {
   }
 
   /** A falha do pedido de estorno: conta a tentativa e devolve à fila; na última, `falhou` + caso urgente (juntos). */
-  private async contarFalha(e: any, motivo: string, placar: { feitos?: number; falhas: number; desistiu: number }): Promise<void> {
+  private async contarFalha(e: any, motivo: string, placar: { feitos?: number; falhas: number; desistiu: number; aConfirmar?: number }): Promise<void> {
     const ultima = Number(e.tentativas) + 1 >= TENTATIVAS_DO_ESTORNO;
     if (ultima) {
       // ANTES de mandar a loja devolver à mão, a consulta de novo (FIN-R5-04, rodada 5): a resposta do pedido de estorno pode ter
@@ -261,17 +364,30 @@ export class EstornoPixService {
       try {
         jaFeito = await this.cardapio.estornoJaFeito(e.tenantId, e.provedor, e.pagamento);
       } catch (err: any) {
-        if (Number(e.tentativas) + 1 < TENTATIVAS_DO_ESTORNO + 2) {
+        const erro = `${motivo} (e a consulta do estorno não respondeu: ${String(err?.message ?? err).slice(0, 120)})`;
+        if (Number(e.tentativas) + 1 < A_CONFIRMAR) {
           const voltou = this.linhas(
             await this.db.execute(sql`
-              update pedido_estorno set situacao = 'pendente', erro = ${`${motivo} (e a consulta do estorno não respondeu: ${String(err?.message ?? err).slice(0, 120)})`},
-                     tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+              update pedido_estorno set situacao = 'pendente', erro = ${erro}, tentativas = tentativas + 1, atualizado_em = clock_timestamp()
                where ${this.daVez(e)}
               returning id`),
           );
           if (voltou.length) placar.falhas++;
           return;
         }
+        // As consultas acabaram SEM RESPOSTA (FIN-R5-04, rodada 6): não é "falhou" — o pedido pode ter sido aceito com a resposta
+        // perdida. Fica A CONFIRMAR (a volta só lê, a cada 5 min) e o caso urgente manda conferir ANTES de devolver à mão.
+        if (
+          await this.fecharComCaso(
+            e,
+            { erro: `a confirmar: ${erro}`, contaTentativa: true, situacao: 'pendente', casoId: uuidDeChave('estorno-pix-a-confirmar', String(e.id)) },
+            mensagemEstornoAConfirmar(this.doQue(e), String(e.provedor), motivo),
+          )
+        ) {
+          placar.aConfirmar = (placar.aConfirmar ?? 0) + 1;
+          this.logger.warn(`estorno do pedido ${e.pedidoId}: sem resposta do ${nomeDo(e.provedor)} — fica A CONFIRMAR (só a leitura, a cada ${RELER_A_CONFIRMACAO_MIN} min)`);
+        }
+        return;
       }
       if (jaFeito?.feito) {
         if (await this.gravarFeito(e, null, true, jaFeito.devolvido)) {
@@ -361,7 +477,7 @@ export class EstornoPixService {
   async conferirValores(): Promise<void> {
     const faltam = this.linhas(
       await this.db.execute(sql`
-        select e.id, e.tenant_id as "tenantId", e.provedor, e.estorno_id as "protocolo", pe.gateway_payment_id as "pagamento"
+        select e.id, e.tenant_id as "tenantId", e.provedor, e.estorno_id as "protocolo", e.feito_em as "feitoEm", pe.gateway_payment_id as "pagamento"
           from pedido_estorno e join pedido_externo pe on pe.id = e.pedido_id
          where e.situacao = 'feito' and e.devolvido is null and e.diferenca_avisada_em is null
            and e.feito_em > now() - interval '90 days' and e.atualizado_em < now() - interval '5 minutes'
@@ -370,7 +486,7 @@ export class EstornoPixService {
     );
     for (const e of faltam) {
       try {
-        const r = await this.cardapio.valorDevolvido(e.tenantId, e.provedor, String(e.pagamento), e.protocolo ? String(e.protocolo) : null);
+        const r = await this.cardapio.valorDevolvido(e.tenantId, e.provedor, String(e.pagamento), e.protocolo ? String(e.protocolo) : null, e.feitoEm ?? null);
         if (r.informa && r.devolvido != null)
           await this.db.execute(sql`update pedido_estorno set devolvido = ${r.devolvido}, atualizado_em = clock_timestamp() where id = ${e.id}::uuid and devolvido is null`);
         else

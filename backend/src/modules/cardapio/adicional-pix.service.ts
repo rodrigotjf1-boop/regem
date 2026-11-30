@@ -8,13 +8,25 @@ import { VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { CardapioService } from './cardapio.service';
-import { PRAZO_DO_DESFECHO_DIAS, mensagemSemDesfecho } from '../../common/prazo-estorno-pix';
+import {
+  PRAZO_DEVOLUCAO_PIX_DIAS,
+  PRAZO_DO_DESFECHO_DIAS,
+  RELER_A_CONFIRMACAO_MIN,
+  VOLTAS_DA_CONSULTA_DEPOIS_DAS_TENTATIVAS,
+  mensagemEstornoAConfirmar,
+  mensagemEstornoConfirmado,
+  mensagemEstornoNaoSaiu,
+  emReais,
+  mensagemSemDesfecho,
+} from '../../common/prazo-estorno-pix';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { lerMudanca, linhasDaMudanca, type MudancaDoRobo, r2 } from './robo-mudanca';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 // (o `robo-mudanca.ts` importa os textos do `adicional-pix.ts`; este serviço importa dos dois)
 import {
   CONFERIR_DEPOIS_DE_VENCIDO_MIN,
+  ESPERA_DEPOIS_DA_FALHA_DA_CONSULTA_S,
+  MARCA_DA_FALHA_DA_CONSULTA,
   TENTATIVAS_DO_ESTORNO_DO_ADICIONAL,
   VALIDADE_DO_PIX_DO_ADICIONAL_MIN,
   descricaoDoQueEntra,
@@ -32,6 +44,10 @@ const MARGEM_DA_DECISAO_MIN = 3;
 /** O pago que não conseguiu entrar por falha de infraestrutura (banco, rede) tenta de novo por este tempo; depois, devolve. */
 const TENTAR_APLICAR_MIN = 10;
 const POR_VOLTA = 30;
+/** A marca do estorno A CONFIRMAR: a contagem passou das tentativas e das voltas da consulta (FIN-R5-04, rodada 6). */
+const A_CONFIRMAR = TENTATIVAS_DO_ESTORNO_DO_ADICIONAL + VOLTAS_DA_CONSULTA_DEPOIS_DAS_TENTATIVAS;
+/** `erro` sem a marca da consulta que falhou (a consulta respondeu): os outros motivos ("a loja liberou o pedido") ficam. */
+const SEM_A_FALHA_DA_CONSULTA = sql`case when erro like ${`${MARCA_DA_FALHA_DA_CONSULTA}%`} then null else erro end`;
 
 /**
  * O PIX DO ADICIONAL (mig 373; pedido do dono de 06/11/2026): o robô põe um item no pedido do cardápio já pago no Pix e
@@ -153,12 +169,24 @@ export class AdicionalPixService {
         from pedido_externo pe
        where pe.id = a.pedido_id and pe.status = 'cancelado' and a.situacao in ('aplicado', 'pago', 'pedido_a_loja')`);
 
+    // FIN-R6-01 (rodada 6 do Financeiro): a consulta que FALHA não fica na frente. Antes, 30 Pix de uma loja com o gateway fora
+    // do ar voltavam no topo a cada volta (nada mudava na linha) e o vencido PAGO de outra loja nunca chegava à vez — passava da
+    // janela de 30 min e ficava sem devolução. Agora: (1) a linha que falhou vai para o FIM, com a marca no `erro`, e a condição
+    // do pulo no `where` a deixa de fora por ESPERA_DEPOIS_DA_FALHA_DA_CONSULTA_S (V84; o `idx_pedido_adicional_pix_fila` cobre o
+    // `aguardando`); (2) o vencido só sai da conferência com um DESFECHO: uma consulta que respondeu com a janela já fechada
+    // (`atualizado_em` depois do fim dela e sem a marca da falha) — até o prazo de devolução do Pix.
     for (const row of linhasDe(
       await this.db.execute(sql`
         select a.* from pedido_adicional_pix a
-         where a.situacao = 'aguardando' and a.gateway_payment_id is not null
-            or (a.situacao = 'expirado' and a.gateway_payment_id is not null
-                and a.expira_em > now() - make_interval(mins => ${CONFERIR_DEPOIS_DE_VENCIDO_MIN}))
+         where a.gateway_payment_id is not null
+           and (a.situacao = 'aguardando'
+                or (a.situacao = 'expirado'
+                    and a.expira_em > now() - make_interval(days => ${PRAZO_DEVOLUCAO_PIX_DIAS})
+                    and (a.expira_em > now() - make_interval(mins => ${CONFERIR_DEPOIS_DE_VENCIDO_MIN})
+                         or a.atualizado_em < a.expira_em + make_interval(mins => ${CONFERIR_DEPOIS_DE_VENCIDO_MIN})
+                         or a.erro like ${`${MARCA_DA_FALHA_DA_CONSULTA}%`})))
+           and (a.erro is null or a.erro not like ${`${MARCA_DA_FALHA_DA_CONSULTA}%`}
+                or a.atualizado_em < now() - make_interval(secs => ${ESPERA_DEPOIS_DA_FALHA_DA_CONSULTA_S}))
          order by a.atualizado_em
          limit ${POR_VOLTA}`),
     )) {
@@ -168,7 +196,8 @@ export class AdicionalPixService {
         if (r === 'aplicado') conta.aplicados++;
       } catch (e: any) {
         conta.falhas++;
-        this.logger.warn(`adicional ${row.id}: a conferência falhou (${e?.message ?? e})`);
+        this.logger.warn(`adicional ${row.id}: a conferência falhou — volta à vez em ${ESPERA_DEPOIS_DA_FALHA_DA_CONSULTA_S} s (${e?.message ?? e})`);
+        await this.depoisDaFalhaDaConsulta(row, e).catch((e2: any) => this.logger.warn(`adicional ${row.id}: a falha da conferência não gravou (${e2?.message ?? e2})`));
       }
     }
     // O Pix que nem chegou a sair do gateway e passou da validade (sem id): fecha.
@@ -181,7 +210,11 @@ export class AdicionalPixService {
       await this.db.execute(sql`
         select * from pedido_adicional_pix where situacao = 'pago' order by atualizado_em limit ${POR_VOLTA}`),
     )) {
-      if ((await this.aplicar(row).catch(() => 'falhou')) === 'aplicado') conta.aplicados++;
+      const r = await this.aplicar(row).catch(() => 'falhou' as const);
+      if (r === 'aplicado') conta.aplicados++;
+      // A mudança paga que não entrou agora (banco, rede) vai para o FIM (V84, a mesma família do FIN-R6-01): 30 pagos com falha
+      // não seguram os de trás pelos 10 min em que tentam de novo.
+      if (r === 'depois' || r === 'falhou') await this.paraOFim(row.id, 'pago').catch(() => undefined);
     }
     for (const row of linhasDe(
       await this.db.execute(sql`
@@ -192,7 +225,10 @@ export class AdicionalPixService {
          order by a.atualizado_em
          limit ${POR_VOLTA}`),
     )) {
-      await this.decisaoDaLoja(row).catch((e: any) => this.logger.warn(`adicional ${row.id}: decisão da loja (${e?.message ?? e})`));
+      await this.decisaoDaLoja(row).catch(async (e: any) => {
+        this.logger.warn(`adicional ${row.id}: decisão da loja (${e?.message ?? e})`);
+        await this.paraOFim(row.id, 'pedido_a_loja').catch(() => undefined);
+      });
     }
     conta.estornados += await this.estornar();
     return conta;
@@ -216,7 +252,8 @@ export class AdicionalPixService {
       }
       const [pago] = linhasDe(
         await this.db.execute(sql`
-          update pedido_adicional_pix set situacao = 'pago', pago_em = clock_timestamp(), atualizado_em = clock_timestamp()
+          update pedido_adicional_pix
+             set situacao = 'pago', pago_em = clock_timestamp(), erro = ${SEM_A_FALHA_DA_CONSULTA}, atualizado_em = clock_timestamp()
            where id = ${row.id}::uuid and situacao = 'aguardando'
           returning *`),
       );
@@ -231,7 +268,7 @@ export class AdicionalPixService {
     await this.cardapio.cancelarPixAvulso(String(row.tenant_id), String(row.gateway_provider), String(row.gateway_payment_id));
     const [vencido] = linhasDe(
       await this.db.execute(sql`
-        update pedido_adicional_pix set situacao = 'expirado', atualizado_em = clock_timestamp()
+        update pedido_adicional_pix set situacao = 'expirado', erro = ${SEM_A_FALHA_DA_CONSULTA}, atualizado_em = clock_timestamp()
          where id = ${row.id}::uuid and situacao = 'aguardando'
         returning *, (select status from pedido_externo where id = pedido_id) as status_do_pedido`),
     );
@@ -334,8 +371,23 @@ export class AdicionalPixService {
    * isto, 30 Pix esperando trancariam a conferência dos mais novos. Só se a situação ainda é a lida.
    */
   private async paraOFim(id: string, situacao: string): Promise<void> {
+    // A consulta respondeu: a marca da falha anterior sai (FIN-R6-01) — e, no vencido, o `atualizado_em` depois do fim da janela
+    // é o DESFECHO que o tira da conferência.
     await this.db.execute(sql`
-      update pedido_adicional_pix set atualizado_em = clock_timestamp() where id = ${id}::uuid and situacao = ${situacao}`);
+      update pedido_adicional_pix set erro = ${SEM_A_FALHA_DA_CONSULTA}, atualizado_em = clock_timestamp()
+       where id = ${id}::uuid and situacao = ${situacao}`);
+  }
+
+  /**
+   * A consulta ao gateway FALHOU (FIN-R6-01): a linha vai para o fim da vez com a marca no `erro` — o `where` da volta a deixa de
+   * fora por ESPERA_DEPOIS_DA_FALHA_DA_CONSULTA_S — e a situação do pagamento não muda (o vencido continua na conferência até
+   * uma consulta responder). Só se a situação ainda é a lida.
+   */
+  private async depoisDaFalhaDaConsulta(row: any, e: any): Promise<void> {
+    const motivo = `${MARCA_DA_FALHA_DA_CONSULTA}: ${String(e?.message ?? e).slice(0, 240)}`;
+    await this.db.execute(sql`
+      update pedido_adicional_pix set erro = ${motivo}, atualizado_em = clock_timestamp()
+       where id = ${row.id}::uuid and situacao = ${String(row.situacao)}`);
   }
 
   /** O Pix pago que não entrou vai para o estorno, e o cliente sabe na hora que o valor volta. */
@@ -368,7 +420,11 @@ export class AdicionalPixService {
       await this.db.execute(sql`
         with alvo as (
           select id from pedido_adicional_pix
-           where (situacao = 'estornar' and (estorno_id is null or atualizado_em < now() - interval '30 minutes'))
+           where (situacao = 'estornar'
+                  and ((estorno_id is null and tentativas < ${A_CONFIRMAR})
+                       -- o estorno A CONFIRMAR (FIN-R5-04, rodada 6): só a leitura, a cada RELER_A_CONFIRMACAO_MIN
+                       or (estorno_id is null and atualizado_em < now() - make_interval(mins => ${RELER_A_CONFIRMACAO_MIN}))
+                       or atualizado_em < now() - interval '30 minutes'))
               or (situacao = 'estornando' and atualizado_em < now() - interval '5 minutes')
            order by atualizado_em
            limit ${POR_VOLTA}
@@ -383,6 +439,11 @@ export class AdicionalPixService {
       try {
         if (x.estorno_id) {
           if (await this.conferirDesfecho(x)) feitos++;
+          continue;
+        }
+        // A CONFIRMAR (FIN-R5-04, rodada 6): só a leitura, nunca o pedido de estorno de novo.
+        if (Number(x.tentativas) >= A_CONFIRMAR) {
+          if (await this.confirmarEstorno(x)) feitos++;
           continue;
         }
         if (!(await this.renovarAVez(x))) {
@@ -407,6 +468,8 @@ export class AdicionalPixService {
           await this.db.execute(sql`
             update pedido_adicional_pix
                set situacao = 'estornado', estorno_id = ${protocolo}, devolvido = ${r?.devolvido != null ? Number(r.devolvido) : null},
+                   -- o instante do protocolo (o id do reembolso): a conferência do valor conta dele a espera da conciliação (FIN-R4-04)
+                   protocolo_em = coalesce(protocolo_em, case when ${protocolo}::text is not null then clock_timestamp() end),
                    tentativas = tentativas + 1, atualizado_em = clock_timestamp()
              where ${this.daVez(x)}
             returning id`),
@@ -428,14 +491,22 @@ export class AdicionalPixService {
           try {
             jaFeito = await this.cardapio.estornoJaFeito(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id));
           } catch (e2: any) {
-            if (Number(x.tentativas) + 1 < TENTATIVAS_DO_ESTORNO_DO_ADICIONAL + 2) {
+            const erro = `${motivo} (e a consulta do estorno não respondeu: ${String(e2?.message ?? e2).slice(0, 120)})`;
+            if (Number(x.tentativas) + 1 < A_CONFIRMAR) {
               await this.db.execute(sql`
                 update pedido_adicional_pix
-                   set situacao = 'estornar', erro = ${`${motivo} (e a consulta do estorno não respondeu: ${String(e2?.message ?? e2).slice(0, 120)})`},
-                       tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+                   set situacao = 'estornar', erro = ${erro}, tentativas = tentativas + 1, atualizado_em = clock_timestamp()
                  where ${this.daVez(x)}`);
               continue;
             }
+            // As consultas acabaram SEM RESPOSTA (FIN-R5-04, rodada 6): não é "falhou" — o estorno pode ter sido aceito com a
+            // resposta perdida. Fica A CONFIRMAR (`estornar` com a contagem no limite: a volta só lê) e o caso manda conferir ANTES
+            // de devolver à mão — um só por estorno.
+            await this.fecharComCaso(x, `a confirmar: ${erro}`, true, mensagemEstornoAConfirmar(this.doQue(x), String(x.gateway_provider), motivo), {
+              situacao: 'estornar',
+              casoId: uuidDeChave('adicional-pix-a-confirmar', String(x.id)),
+            });
+            continue;
           }
           if (jaFeito?.feito) {
             const gravou = linhasDe(
@@ -538,7 +609,7 @@ export class AdicionalPixService {
   private async conferirValores(): Promise<void> {
     const faltam = linhasDe(
       await this.db.execute(sql`
-        select a.id, a.tenant_id, a.gateway_provider, a.gateway_payment_id, a.estorno_id from pedido_adicional_pix a
+        select a.id, a.tenant_id, a.gateway_provider, a.gateway_payment_id, a.estorno_id, a.protocolo_em from pedido_adicional_pix a
          where a.situacao = 'estornado' and a.devolvido is null and a.diferenca_avisada_em is null
            and a.atualizado_em > now() - interval '90 days' and a.atualizado_em < now() - interval '5 minutes'
          order by a.atualizado_em
@@ -546,7 +617,7 @@ export class AdicionalPixService {
     );
     for (const x of faltam) {
       try {
-        const r = await this.cardapio.valorDevolvido(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id), x.estorno_id ? String(x.estorno_id) : null);
+        const r = await this.cardapio.valorDevolvido(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id), x.estorno_id ? String(x.estorno_id) : null, x.protocolo_em ?? null);
         if (r.informa && r.devolvido != null)
           await this.db.execute(sql`update pedido_adicional_pix set devolvido = ${r.devolvido} where id = ${x.id}::uuid and devolvido is null`);
         else
@@ -616,33 +687,112 @@ export class AdicionalPixService {
    * `falhou` e o caso URGENTE na fila do Atendimento NA MESMA TRANSAÇÃO (a família do FIN-R3-05): se o caso não grava, nada
    * muda e a vez volta em 5 min — o estorno nunca fica esgotado sem aviso.
    */
-  private async fecharComCaso(x: any, erro: string, contaTentativa: boolean, mensagem: string): Promise<void> {
-    let caso: any = null;
+  private async fecharComCaso(
+    x: any,
+    erro: string,
+    contaTentativa: boolean,
+    mensagem: string,
+    o: { situacao?: 'falhou' | 'estornar'; casoId?: string } = {},
+  ): Promise<boolean> {
+    let r: { caso: any } | null = null;
     try {
-      caso = await this.db.transaction(async (tx: any) => {
+      r = await this.db.transaction(async (tx: any) => {
         const fechou = linhasDe(
           await tx.execute(sql`
             update pedido_adicional_pix
-               set situacao = 'falhou', erro = ${erro}, tentativas = tentativas + ${contaTentativa ? 1 : 0}, atualizado_em = clock_timestamp()
+               set situacao = ${o.situacao ?? 'falhou'}, erro = ${erro}, tentativas = tentativas + ${contaTentativa ? 1 : 0}, atualizado_em = clock_timestamp()
              where ${this.daVez(x)}
             returning id`),
         );
         if (!fechou.length) return null;
+        // Com `casoId` (o caso "a confirmar" — FIN-R5-04): um só por estorno, mesmo reprocessado.
         const [c] = linhasDe(
           await tx.execute(sql`
-            insert into atendimento_chamado (tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
-            select ${x.tenant_id}::uuid, ${x.unidade_id}::uuid, 'atendimento', pe.cliente_nome, ${x.telefone}, ${this.numero(x)},
-                   ${x.pedido_id}::uuid, ${mensagem}, 'urgente'
+            insert into atendimento_chamado (id, tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
+            select coalesce(${o.casoId ?? null}::uuid, gen_random_uuid()), ${x.tenant_id}::uuid, ${x.unidade_id}::uuid, 'atendimento',
+                   pe.cliente_nome, ${x.telefone}, ${this.numero(x)}, ${x.pedido_id}::uuid, ${mensagem}, 'urgente'
               from pedido_externo pe where pe.id = ${x.pedido_id}::uuid
+            on conflict (id) do nothing
             returning *`),
         );
-        return c ?? null;
+        return { caso: c ?? null };
       });
     } catch (e: any) {
       this.logger.error(`adicional ${x.id}: o caso do Atendimento não gravou — o estorno volta à fila em 5 min (${e?.message ?? e})`);
-      return;
+      return false;
     }
-    if (caso) this.events?.emit('atendimento.novo', { tenantId: String(x.tenant_id), chamado: caso });
+    if (!r) return false;
+    if (r.caso) this.events?.emit('atendimento.novo', { tenantId: String(x.tenant_id), chamado: r.caso });
+    return true;
+  }
+
+  /** "do Pix do item novo do pedido #57 (1x Batata, R$ 12,00)" — o que os casos do estorno dizem. */
+  private doQue(x: any): string {
+    return `do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${emReais(Number(x.valor))})`;
+  }
+
+  /**
+   * O estorno A CONFIRMAR (FIN-R5-04, rodada 6): só a LEITURA (`estornoJaFeito`), nunca o pedido de estorno. Saiu → `estornado` com
+   * o valor e o caso "Confirmado: não devolva à mão" NA MESMA TRANSAÇÃO; o gateway diz que não saiu → `falhou` e o caso "NÃO saiu";
+   * sem resposta → a leitura volta em RELER_A_CONFIRMACAO_MIN. Depois do prazo do Pix (90 dias), para de ler (o caso de conferir já
+   * está na fila).
+   */
+  private async confirmarEstorno(x: any): Promise<boolean> {
+    if ((Date.now() - new Date(x.pago_em ?? x.criado_em).getTime()) / 86_400_000 > PRAZO_DEVOLUCAO_PIX_DIAS) {
+      await this.db.execute(sql`
+        update pedido_adicional_pix set situacao = 'falhou', erro = ${`sem a confirmação do gateway em ${PRAZO_DEVOLUCAO_PIX_DIAS} dias (o caso de conferir está na fila)`},
+               atualizado_em = clock_timestamp()
+         where ${this.daVez(x)}`);
+      return false;
+    }
+    if (!(await this.renovarAVez(x))) return false;
+    let r: { feito: boolean; devolvido: number | null };
+    try {
+      r = await this.cardapio.estornoJaFeito(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id));
+    } catch (e: any) {
+      await this.db.execute(sql`update pedido_adicional_pix set situacao = 'estornar', atualizado_em = clock_timestamp() where ${this.daVez(x)}`);
+      this.logger.warn(`adicional ${x.id}: a confirmação do estorno ainda não respondeu — lê de novo em ${RELER_A_CONFIRMACAO_MIN} min (${e?.message ?? e})`);
+      return false;
+    }
+    if (!r.feito) {
+      await this.fecharComCaso(
+        x,
+        'o gateway confirmou que a devolução não saiu',
+        false,
+        mensagemEstornoNaoSaiu(this.doQue(x), String(x.gateway_provider)),
+      );
+      return false;
+    }
+    let caso: { c: any } | null = null;
+    try {
+      caso = await this.db.transaction(async (tx: any) => {
+        const gravou = linhasDe(
+          await tx.execute(sql`
+            update pedido_adicional_pix set situacao = 'estornado', devolvido = ${r.devolvido}, erro = null, atualizado_em = clock_timestamp()
+             where ${this.daVez(x)}
+            returning id`),
+        );
+        if (!gravou.length) return null;
+        const [c] = linhasDe(
+          await tx.execute(sql`
+            insert into atendimento_chamado (id, tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
+            select ${uuidDeChave('adicional-pix-confirmado', String(x.id))}::uuid, ${x.tenant_id}::uuid, ${x.unidade_id}::uuid, 'atendimento',
+                   pe.cliente_nome, ${x.telefone}, ${this.numero(x)}, ${x.pedido_id}::uuid,
+                   ${mensagemEstornoConfirmado(this.doQue(x), String(x.gateway_provider), r.devolvido)}, 'normal'
+              from pedido_externo pe where pe.id = ${x.pedido_id}::uuid
+            on conflict (id) do nothing
+            returning *`),
+        );
+        return { c: c ?? null };
+      });
+    } catch (e: any) {
+      this.logger.error(`adicional ${x.id}: a confirmação do estorno não gravou — lê de novo em 5 min (${e?.message ?? e})`);
+      return false;
+    }
+    if (!caso) return false;
+    if (caso.c) this.events?.emit('atendimento.novo', { tenantId: String(x.tenant_id), chamado: caso.c });
+    this.logger.log(`adicional ${x.id}: estorno confirmado — o gateway já tinha devolvido (a resposta do pedido se perdeu)`);
+    return true;
   }
 
   /** A mudança da conversa (o carrinho do robô) passa a dizer o que aconteceu: o robô responde certo se o cliente perguntar. */
