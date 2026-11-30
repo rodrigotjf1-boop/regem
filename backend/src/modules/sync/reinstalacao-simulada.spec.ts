@@ -63,6 +63,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
   const TOKEN = `tok-reinst-${randomUUID()}`;
   const ctx = { tenantId: T, unidadeId: LOJA, equipamentoId: SERVIDOR, token: TOKEN };
   const rotasDesconhecidas: string[] = [];
+  const conferencias: string[] = [];
   const errosDaNuvem: string[] = [];
   const ids: Record<string, string> = {};
   const umaHoraAtras = new Date(Date.now() - 3600_000).toISOString();
@@ -173,6 +174,11 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
           return json(200, await svc.pull(T, url.searchParams.get('desde') ?? undefined, cursores, LOJA, SERVIDOR));
         }
         if (req.method === 'GET' && caminho === '/sync/snapshot') return void (await svc.snapshot(T, res as any, LOJA));
+        // A conferência final da descarga (EDGE-R3-01), no SyncService de verdade.
+        if (req.method === 'POST' && caminho === '/sync/conferir-envio') {
+          conferencias.push(JSON.parse(corpo || '{}').tabela);
+          return json(200, await svc.conferirEnvio(T, JSON.parse(corpo || '{}')));
+        }
         if (caminho === '/sync/pedidos-pendentes') {
           return json(200, req.method === 'GET' ? await svc.pedidosPendentes(T, LOJA) : await svc.pedidosPorId(T, JSON.parse(corpo || '{}').ids ?? [], LOJA));
         }
@@ -214,6 +220,10 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     if (desc.codigo !== 0) throw new Error(`--descarregar saiu ${desc.codigo}:\n${desc.saida.slice(-3000)}\nerros da nuvem: ${errosDaNuvem.join('\n')}`);
     const naNuvem = await fotografia(nuvem);
     expect(naNuvem.equipamento.map((e: any) => e.id)).toEqual(antes.equipamento.map((e: any) => e.id));
+    // EDGE-R3-01: a conferência final pelo id, na nuvem de verdade, achou tudo (a versão que o envio gravou bate com a daqui —
+    // nada é reenviado à toa).
+    expect(conferencias).toContain('equipamento');
+    expect(desc.saida).toMatch(/conferência final pelo id — [1-9]\d* linha\(s\) conferida\(s\) na nuvem\n/);
 
     // 2. A reinstalação apaga o banco: os dados da loja (a estrutura fica, como depois das migrations).
     const tabelas: string[] = (

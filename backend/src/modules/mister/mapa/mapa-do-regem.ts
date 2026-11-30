@@ -1221,6 +1221,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/revenda', marca: 'interna', frase: 'licenca: criar revenda' },
   { rota: 'POST /api/v1/revenda/token', marca: 'interna', frase: 'licenca: emitir' },
   { rota: 'POST /api/v1/setores', marca: 'botao', frase: 'setor: criar' },
+  { rota: 'POST /api/v1/sync/conferir-envio', marca: 'interna', frase: 'sync: conferir envio' },
   { rota: 'POST /api/v1/sync/pedidos-pendentes', marca: 'interna', frase: 'sync: pedidos por id' },
   { rota: 'POST /api/v1/sync/produtos/pausa', marca: 'interna', frase: 'catalogo sync: pausar' },
   { rota: 'POST /api/v1/sync/push', marca: 'interna', frase: 'sync: push' },
