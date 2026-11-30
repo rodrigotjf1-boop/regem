@@ -887,6 +887,21 @@ export class SyncService {
           ? sql` or (${nPassagens(sql`excluded.estacoes`)} > ${nPassagens(sql`producao_pedido.estacoes`)}
                      and producao_pedido.status not in ('entregue', 'cancelado'))`
           : sql``;
+        // EMPATE TOTAL (KDS-R2-04): o MESMO número de passagens e a MESMA data, com o conteúdo diferente (recebido × preparo na
+        // mesma estação, a passagem forçada do despacho × a normal) — pelo `<` estrito nenhuma cópia vencia e as duas pontas
+        // ficavam diferentes para sempre. Desempate determinístico, o MESMO texto no pull (sync-daemon, `ordemDoCartao`): a
+        // situação mais adiantada vence; na mesma situação, o maior resumo (situação, estação, passagens). Sem data no resumo:
+        // o texto de uma data depende do fuso da sessão, e cada lado tem o seu.
+        const ordemDoCartao = (t: string) =>
+          sql.raw(
+            `(case ${t}.status when 'recebido' then 1 when 'preparo' then 2 when 'pronto' then 3 when 'entregue' then 4 when 'cancelado' then 5 else 0 end, md5(concat_ws('|', ${t}.status, ${t}.destino_equipamento_id::text, ${t}.estacoes::text)))`,
+          );
+        const empateDoCartao =
+          comPassagens && colunas.has('destino_equipamento_id') && cols.includes('destino_equipamento_id') && colunas.has('updated_at') && cols.includes('updated_at')
+            ? sql` or (excluded.updated_at = producao_pedido.updated_at
+                       and ${nPassagens(sql`excluded.estacoes`)} = ${nPassagens(sql`producao_pedido.estacoes`)}
+                       and ${ordemDoCartao('excluded')} > ${ordemDoCartao('producao_pedido')})`
+            : sql``;
         // O ITEM TIRADO DO PEDIDO NÃO VOLTA À PRODUÇÃO (KDS-R1-03): a loja marcou "removido" às 10h01 e a cópia da nuvem, "ok"
         // às 10h02, voltava pela data — o item reaparecia no cartão e na seleção da cozinha. Nenhum caminho tira um item de
         // "removido": a cópia removida vence mesmo mais velha, e a não removida não desfaz a daqui. Mesma regra no pull.
@@ -1036,7 +1051,7 @@ export class SyncService {
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo

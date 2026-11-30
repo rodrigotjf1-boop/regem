@@ -571,6 +571,17 @@ function condicaoSobrescrever(tabela, cols) {
     // passagens vence, mesmo mais velha. Mesma regra no envio (sync.service, `estacaoAdianteVence`).
     if (tabela === 'producao_pedido' && cols.has('status') && cols.has('estacoes')) {
       vence.push(`(${nPassagens('excluded.estacoes')} > ${nPassagens(`${q(tabela)}.estacoes`)} and ${q(tabela)}.status not in ('entregue','cancelado'))`);
+      // EMPATE TOTAL (KDS-R2-04): o mesmo número de passagens e a mesma data, com o conteúdo diferente — pela data nenhuma
+      // cópia vencia e as pontas ficavam diferentes para sempre. O MESMO desempate do envio (sync.service, `ordemDoCartao`):
+      // a situação mais adiantada; depois, o maior resumo (situação, estação, passagens) — sem data (o texto dela depende do
+      // fuso da sessão).
+      if (cols.has('destino_equipamento_id')) {
+        const ordemDoCartao = (t) =>
+          `(case ${t}.status when 'recebido' then 1 when 'preparo' then 2 when 'pronto' then 3 when 'entregue' then 4 when 'cancelado' then 5 else 0 end, md5(concat_ws('|', ${t}.status, ${t}.destino_equipamento_id::text, ${t}.estacoes::text)))`;
+        vence.push(
+          `(excluded.updated_at = ${q(tabela)}.updated_at and ${nPassagens('excluded.estacoes')} = ${nPassagens(`${q(tabela)}.estacoes`)} and ${ordemDoCartao('excluded')} > ${ordemDoCartao(q(tabela))})`,
+        );
+      }
     }
     // O ITEM TIRADO DO PEDIDO NÃO VOLTA À PRODUÇÃO (KDS-R1-03): o "removido" da nuvem vence mesmo mais velho. Nenhum caminho
     // tira um item de "removido". Mesma regra no envio (sync.service, `removidoVence`).
