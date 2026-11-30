@@ -35,7 +35,7 @@ export class RecebimentoItemDto {
   @IsDateString()
   validade?: string;
 
-  // A escolha da validade no produto de "Validade obrigatória no recebimento" (EST-R3-01, mig 533): "sem validade" ou "não sei"
+  // A escolha da validade no produto de "Validade obrigatória no recebimento" (EST-R3-01, mig 530): "sem validade" ou "não sei"
   // (a validade fica pendente no lote) — a mesma regra do pedido de compra.
   @IsOptional()
   @IsBoolean()

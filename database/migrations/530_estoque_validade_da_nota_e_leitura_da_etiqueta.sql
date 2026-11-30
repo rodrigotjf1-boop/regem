@@ -1,5 +1,5 @@
--- 533 — A ESCOLHA DA VALIDADE NA NOTA AVULSA E A CHAVE DA LEITURA DA ETIQUETA (auditoria do Estoque, rodada 3, 30/11/2026).
--- Número provisório: renumerar ao mesclar se outra migration entrar antes.
+-- 530 — A ESCOLHA DA VALIDADE NA NOTA AVULSA E A CHAVE DA LEITURA DA ETIQUETA (auditoria do Estoque, rodada 3, 30/11/2026).
+-- (Era a 533 provisória da rodada; a 529 está reservada à sessão do atendente.)
 --
 -- (1) EST-R3-01: a nota avulsa (Estoque › Recebimento) confirmava o produto com "Validade obrigatória no recebimento" sem data,
 --     sem lote e sem pendência — o pedido de compra já exigia uma das três (a data, "sem validade" ou "não sei"). A nota é
