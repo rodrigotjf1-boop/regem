@@ -1030,6 +1030,11 @@ export class LicencaService {
           : estado.saude
             ? JSON.stringify(estado.saude)
             : null;
+      // DP-4 (conferência da rodada 2 do edge, 30/11/2026): só a batida do FIM do ciclo (`comSaude`) mede o disco. A batida
+      // antecipada (ciclo longo, restauração) gravava `null` por cima da medida — a tela dizia "medição indisponível" e o vigia
+      // fechava o "disco baixo" como recuperado e o reabria na batida seguinte. Agora ela mantém a medida; a do fim do ciclo
+      // que não conseguiu medir continua gravando null (EDGE-R2-14). Edge antigo sem o `comSaude`: vale se trouxe o disco.
+      const mediuDisco = !!dto?.comSaude || estado.discoLivreMb != null;
       await this.db.execute(sql`
         insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, estado, ultimo_sync,
           disco_livre_mb, clientes, fingerprint, saude, erro, recebido_em)
@@ -1039,7 +1044,8 @@ export class LicencaService {
         on conflict (equipamento_id) do update set
           tenant_id = excluded.tenant_id, unidade_id = excluded.unidade_id, versao = excluded.versao,
           estado = excluded.estado, ultimo_sync = excluded.ultimo_sync,
-          disco_livre_mb = excluded.disco_livre_mb, clientes = excluded.clientes,
+          disco_livre_mb = case when ${mediuDisco}::boolean then excluded.disco_livre_mb else edge_status.disco_livre_mb end,
+          clientes = excluded.clientes,
           fingerprint = coalesce(excluded.fingerprint, edge_status.fingerprint),
           saude = coalesce(excluded.saude, edge_status.saude), erro = excluded.erro,
           recebido_em = now()`);
