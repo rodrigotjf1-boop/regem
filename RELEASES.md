@@ -13,6 +13,26 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 6 — TEF, PDV e caixa (30/11; #1537; sem migration; ERR-942, ERR-943 e reincidências de
+  ERR-863, 886, 895 e 897).** Venda dividida com preço que mudou durante o cartão recusa (409 `VENDA_VALOR_MUDOU`) e pede a
+  diferença antes de gravar, com a parcela aprovada preservada; cobrança nova com o TEF desligado na filial recusa (409
+  `TEF_DESLIGADO`) e o PDV relê a configuração; a repetição da reserva do agente devolve o lote original; a janela de espera
+  mostra o valor da parcela; fechamento da mesa, baixa do acerto do garçom e estorno com a data pelo fuso da loja; painel TEF
+  com carregando/erro/ok separados. **Vai no `.zip`**; o `backend/scripts/tef-worker.mjs` mudou — **copiar à mão** no PC da
+  loja que roda o agente da maquininha (não pede `.exe`).
+- **Auditoria do Financeiro, rodada 6 — contas, DRE, formas e boleto do Mister (30/11; #1534, #1536; sem migration; ERR-944
+  a ERR-946 e reincidências de ERR-864, 882, 883, 893 e 894).** Baixa com data futura fica fora do saldo de hoje; exclusão à
+  mão da parcela recorrente não ressuscita; a mesma chave não troca baixa parcial por quitação; boleto lançado pelo Mister
+  retomável depois de reinício (título por chave estável); o Mister mostra o saldo em aberto depois de baixa parcial; gorjeta
+  da DRE em centavos por linha (rede = soma das filiais); a janela de Formas de pagamento é um diálogo de verdade (foco,
+  fundo inerte) e a remoção que demora não fecha o editor de outra forma. **Vai no `.zip`**.
+- **Auditoria do Financeiro, rodada 6 — Pix e extrato (30/11; #1538, #1539; sem migration; ERR-962, ERR-963 e reincidências
+  de ERR-880, 890, 898 e 899).** A consulta de Pix adicional que falha não prende mais a fila das outras lojas e o Pix vencido
+  segue conferido até o desfecho; estorno sem resposta do provedor fica "a confirmar" (não "falhou") e continua sendo
+  relido; o valor devolvido do Mercado Pago só vale com o reembolso confirmado no pagamento; a conferência do extrato soma uma
+  vez os movimentos entre os dois saldos (inclusive os de importação sem saldo); a retificação vale pela data de efeito; a
+  cadeia de correções resolve em qualquer ordem e a exclusão sem o original não aparece como repetida. **Só nuvem** (sem
+  `.zip` nem `.exe`).
 - **Conferência da rodada 2 — KDS, Impressão, Edge e Estoque (30/11; um PR só; sem migration; ERR-901 a ERR-940, LIC-719 a
   LIC-721).** Os 115 itens da rodada 2 conferidos na main: 34 parciais, 1 descoberto e 30 achados de passagem corrigidos (fica
   de fora só o P-01 do KDS). **No servidor da loja:** o recebimento do sync não para mais com a mesma exclusão repetida
