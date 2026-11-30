@@ -20,7 +20,8 @@ import {
   SalvarContagemDto,
 } from './dto/create-contagem-lista.dto';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
-import { hojeISO } from '../../common/data';
+import { dataNoFuso, hojeISO } from '../../common/data';
+import { pendente, venceHoje } from './contagem-recorrencia';
 import { acharMarca } from '../estoque/produto-nome';
 
 /** Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12 e EST-R2-13). */
@@ -137,22 +138,27 @@ export class ContagemService {
           .where(inArray(contagemExecucao.listaId, ids))
           .orderBy(desc(contagemExecucao.data))
       : [];
+    // A última contagem CONCLUÍDA de cada lista (DP-03 da conferência da R2, vizinho A): a execução aberta e abandonada não tira
+    // a lista de "Nunca contada".
     const ultima = new Map<string, any>();
-    for (const e of execs) if (!ultima.has(e.listaId)) ultima.set(e.listaId, e);
-    // EST-R2-20 (auditoria do Estoque, 29/11/2026): "para hoje" é a lista do dia AINDA NÃO concluída hoje. Antes era só a
-    // recorrência — a diária contada de manhã seguia "para hoje" e nunca entrava em "Em dia". O dia é o da operação
-    // (`hojeISO`, o mesmo que a execução grava em `data`).
+    for (const e of execs) if (e.status === 'concluida' && !ultima.has(e.listaId)) ultima.set(e.listaId, e);
+    // EST-R2-20 e DP-03 (auditoria do Estoque, rodada 2): "para hoje" é a lista que VENCEU — hoje ou num dia que passou sem
+    // contagem — e não tem contagem concluída desde esse dia (`contagem-recorrencia.ts`, a mesma regra do "Hora de contar").
+    // Antes a semanal contada há 3 meses (ou que perdeu o dia) aparecia "Em dia", e a mensal do dia 31 nunca vencia em
+    // novembro. O dia é o da operação (`hojeISO`, o mesmo que a execução grava em `data`).
     const hoje = hojeISO();
-    const concluidaHoje = new Set(execs.filter((e) => String(e.data) === hoje && e.status === 'concluida').map((e) => e.listaId));
-    return listas.map((l) => ({
-      ...l,
-      itens: (itensDe.get(l.id) ?? []).length,
-      itemIds: itensDe.get(l.id) ?? [],
-      delegadoNome: l.delegadoId ? (nomeDe.get(l.delegadoId) ?? null) : null,
-      ultimaContagem: ultima.get(l.id)?.data ?? null,
-      previstaHoje: this.dueHoje(l),
-      pendenteHoje: this.dueHoje(l) && !concluidaHoje.has(l.id),
-    }));
+    return listas.map((l) => {
+      const ultimaConcluida = ultima.get(l.id)?.data ? String(ultima.get(l.id).data) : null;
+      return {
+        ...l,
+        itens: (itensDe.get(l.id) ?? []).length,
+        itemIds: itensDe.get(l.id) ?? [],
+        delegadoNome: l.delegadoId ? (nomeDe.get(l.delegadoId) ?? null) : null,
+        ultimaContagem: ultimaConcluida,
+        previstaHoje: venceHoje(l, hoje),
+        pendenteHoje: pendente(l, hoje, ultimaConcluida, l.createdAt ? dataNoFuso(new Date(l.createdAt)) : null),
+      };
+    });
   }
 
   // Edita a lista: nome, recorrência, horário, responsável, avisos e os produtos (troca o
@@ -246,17 +252,6 @@ export class ContagemService {
       porExecucao.set(x.execucaoId, lista);
     }
     return execucoes.map((e) => ({ ...e, porMarca: porExecucao.get(e.id) ?? [] }));
-  }
-
-  // A lista deve ser contada hoje? (recorrência × dia atual no fuso SP)
-  private dueHoje(l: any): boolean {
-    const spDate = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-    const d = new Date(`${spDate}T00:00:00Z`);
-    if (!l.ativo) return false;
-    if (l.recorrencia === 'diaria') return true;
-    if (l.recorrencia === 'semanal') return l.diaSemana === d.getUTCDay();
-    if (l.recorrencia === 'mensal') return l.diaMes === d.getUTCDate();
-    return false;
   }
 
   async removerLista(tenantId: string, id: string, atual: string | null = null) {
@@ -684,6 +679,19 @@ export class ContagemService {
          ${lojaExec ? sql`and (l.unidade_id = ${lojaExec} or l.unidade_id is null)` : sql``}
     `);
     for (const r of maisNova.rows ?? maisNova) motivos.set(r.itemId, 'leitura_mais_nova');
+    // O "saldo contado" lançado à mão DEPOIS da leitura também é uma leitura mais nova (DP-09 da conferência da R2, 30/11/2026):
+    // o saldo em 10, a lista conta 9 às 10h, o gerente acerta para 7 às 10h15 e a lista salva às 10h30 lançava +2 — o saldo
+    // voltava a 9. Agora a leitura antiga fica no histórico e pede recontagem, como diante de outra contagem.
+    const acertoMaisNovo: any = await tx.execute(sql`
+      with alvo(item_id, ate) as (values ${sql.join(pares, sql`, `)})
+      select distinct a.item_id as "itemId"
+        from alvo a
+        join movimento_estoque m
+          on m.tenant_id = ${tenantId} and m.item_id = a.item_id
+         and m.ref_tipo = 'saldo_contado' and m.created_at > a.ate
+       ${lojaExec ? sql`where (m.unidade_id = ${lojaExec} or m.unidade_id is null)` : sql``}
+    `);
+    for (const r of acertoMaisNovo.rows ?? acertoMaisNovo) motivos.set(r.itemId, 'leitura_mais_nova');
 
     // O intervalo de cada produto contado por marca: da 1ª marca (limitada à abertura) até a hora da leitura.
     const intervalos: any[] = [];
@@ -733,10 +741,26 @@ export class ContagemService {
         .toLocaleString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false })
         .slice(0, 2),
     );
-    for (const l of listas) {
-      if (l.hora == null) continue;
-      if (Number(String(l.hora).slice(0, 2)) !== spHora) continue;
-      if (!this.dueHoje(l)) continue;
+    // DP-02 da conferência da R2 (30/11/2026): a lista que vence agora e JÁ FOI CONCLUÍDA hoje não recebe o aviso (antes a
+    // diária contada de manhã ainda tocava "Hora de contar"). A mesma regra da tela (`contagem-recorrencia.ts`); uma consulta.
+    const hoje = hojeISO();
+    const daHora = listas.filter((l) => l.hora != null && Number(String(l.hora).slice(0, 2)) === spHora && venceHoje(l, hoje));
+    const concluidasHoje = new Set<string>();
+    if (daHora.length) {
+      const r = await this.db
+        .select({ listaId: contagemExecucao.listaId })
+        .from(contagemExecucao)
+        .where(
+          and(
+            inArray(contagemExecucao.listaId, daHora.map((l) => l.id)),
+            eq(contagemExecucao.status, 'concluida'),
+            eq(contagemExecucao.data, hoje),
+          ),
+        );
+      for (const x of r) concluidasHoje.add(x.listaId);
+    }
+    for (const l of daHora) {
+      if (concluidasHoje.has(l.id)) continue;
       let alvo = '';
       if (l.delegadoId) {
         const [c] = await this.db

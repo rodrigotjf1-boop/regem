@@ -5,6 +5,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { ContagemService } from './contagem.service';
 import { SalvarContagemDto } from './dto/create-contagem-lista.dto';
+import { EstoqueService } from '../estoque/estoque.service';
+import { hojeISO } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -181,5 +183,70 @@ descrever('contagem: leitura mais nova vale, marcas com venda no meio pedem reco
 
     await s.iniciarExecucao(t, outra.id, quem); // aberta, sem salvar
     expect(await de(outra.id)).toMatchObject({ pendenteHoje: true });
+  });
+
+  // DP-03 da conferência da R2 (30/11/2026): "para hoje" só valia no próprio dia da recorrência — a semanal contada há meses,
+  // ou que perdeu o dia, aparecia "Em dia"; e a execução aberta e abandonada tirava a lista de "Nunca contada".
+  const diasAtras = (n: number) => {
+    const d = new Date(`${hojeISO()}T00:00:00Z`);
+    return new Date(d.getTime() - n * 86_400_000).toISOString().slice(0, 10);
+  };
+  const diaDaSemana = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay();
+
+  it('DP-03: a semanal que venceu ONTEM, contada há 8 dias, segue "para hoje" (não "Em dia"); contada ontem, sai', async () => {
+    const { t, quem, s } = await empresa();
+    const sal = await produto(t, 'Sal de teste DP-03');
+    const lista: any = await s.createLista(t, { nome: 'Semanal de teste', recorrencia: 'semanal', diaSemana: diaDaSemana(diasAtras(1)), itemIds: [sal] } as any);
+    await q(`update contagem_lista set created_at = now() - interval '30 days' where id = $1`, [lista.id]);
+    const exec = async (dias: number) =>
+      q(`insert into contagem_execucao (tenant_id, lista_id, delegado_id, criada_por_id, data, status, concluida_em)
+         values ($1, $2, $3, $3, $4::date, 'concluida', now() - ($5 || ' days')::interval)`, [t, lista.id, quem, diasAtras(dias), String(dias)]);
+    await exec(8);
+    const de = async () => ((await s.listListas(t)) as any[]).find((l) => l.id === lista.id);
+    expect(await de()).toMatchObject({ pendenteHoje: true, previstaHoje: false, ultimaContagem: diasAtras(8) }); // antes: "Em dia"
+    await exec(1);
+    expect(await de()).toMatchObject({ pendenteHoje: false, ultimaContagem: diasAtras(1) });
+  });
+
+  it('DP-03: só a execução ABERTA (abandonada) não conta como contagem — a lista segue "Nunca contada"', async () => {
+    const { t, quem, s } = await empresa();
+    const sal = await produto(t, 'Sal de teste DP-03 aberta');
+    const lista: any = await s.createLista(t, { nome: 'Semanal aberta', recorrencia: 'semanal', diaSemana: diaDaSemana(diasAtras(3)), itemIds: [sal] } as any);
+    await s.iniciarExecucao(t, lista.id, quem);
+    const de = ((await s.listListas(t)) as any[]).find((l) => l.id === lista.id);
+    expect(de.ultimaContagem).toBeNull(); // antes: a data da execução aberta
+  });
+
+  // DP-02: o "Hora de contar" avisava a lista JÁ concluída no dia.
+  it('DP-02: "Hora de contar" não avisa a lista diária já concluída hoje; a não concluída, avisa', async () => {
+    const { t, quem, s } = await empresa();
+    const sal = await produto(t, 'Sal de teste DP-02');
+    const hora = new Date().toLocaleString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }).slice(0, 2);
+    const feita: any = await s.createLista(t, { nome: 'Diária já feita', recorrencia: 'diaria', itemIds: [sal] } as any);
+    const aFazer: any = await s.createLista(t, { nome: 'Diária a fazer', recorrencia: 'diaria', itemIds: [sal] } as any);
+    await q(`update contagem_lista set hora = $2::time, enviar_kds = true where id = any($1::uuid[])`, [[feita.id, aFazer.id], `${hora}:00:00`]);
+    const e: any = await s.iniciarExecucao(t, feita.id, quem);
+    await s.salvarContagem(t, e.id, quem, { aplicarAjuste: false, itens: [{ itemId: sal, contado: 3 }] } as any);
+    eventos.emit.mockClear();
+    await s.alertasContagem();
+    const avisadas = eventos.emit.mock.calls
+      .filter(([nome, p]: any[]) => nome === 'kds.alerta.sistema' && p?.tenantId === t)
+      .map(([, p]: any[]) => p.titulo);
+    expect(avisadas).toEqual(['Contagem: Diária a fazer']); // antes: as duas
+  });
+
+  // DP-09: o acerto pelo "saldo contado" (Estoque › Produtos, Mister) lançado DEPOIS da leitura era desfeito por ela.
+  it('DP-09: o saldo contado à mão às 10h15 não é desfeito pela contagem lida às 10h e salva depois — pede recontagem', async () => {
+    const { t, quem, s } = await empresa();
+    const queijo = await produto(t, 'Queijo de teste DP-09');
+    await movimento(t, queijo, 'entrada', 10, minutosAtras(120));
+    const lista: any = await s.createLista(t, { nome: 'Avulsa DP-09', recorrencia: 'avulsa', itemIds: [queijo] } as any);
+    const e1 = await abrir(s, t, lista.id, quem);
+    const estoque = new (EstoqueService as any)(db, auditoria, eventos) as EstoqueService;
+    await estoque.createMovimento(t, { itemId: queijo, tipo: 'ajuste', saldoContado: 7, motivo: 'acerto de teste' } as any, null, { colaboradorId: undefined, categoria: 'gerente' } as any);
+    expect(await saldo(queijo)).toBe(7);
+    const r: any = await s.salvarContagem(t, e1, quem, { aplicarAjuste: true, itens: [{ itemId: queijo, contado: 9, contadoEm: minutosAtras(40) }] } as any);
+    expect(await saldo(queijo)).toBe(7); // antes: 9 — a leitura antiga lançava +2
+    expect(r.recontar).toEqual([{ itemId: queijo, motivo: 'leitura_mais_nova' }]);
   });
 });
