@@ -58,6 +58,12 @@ const SALDO_DO_TITULO = sql`(t.valor - coalesce((
  * e reaberta por um estorno tinha saldo −R$ 10, e o negativo abatia o total devido das OUTRAS contas (R$ 10 a pagar viravam 0).
  */
 const SALDO_DEVIDO = sql`greatest(${SALDO_DO_TITULO}, 0)`;
+/**
+ * A situação que a conta TEM de fato (FIN-R4-02, parcial da rodada 5): a conta que versões antigas deixaram "aberta" mas já
+ * coberta pelas baixas líquidas (saldo ≤ 0) aparece e age como QUITADA — ia para "A pagar" com saldo −R$ 10 e o "Pagar"
+ * recusava por falta de saldo. O livro (os lançamentos) não muda.
+ */
+const STATUS_EFETIVO = sql`(case when t.status = 'aberto' and ${SALDO_DO_TITULO} <= 0 then 'pago' else t.status end)`;
 
 /** Tamanho mínimo do motivo para o gestor fechar o turno do delivery com entrega pendente. */
 const JUSTIFICATIVA_MINIMA = 10;
@@ -71,7 +77,7 @@ const chaveDaIntencao = (chave: unknown): chave is string => typeof chave === 's
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A ordem da lista de contas (FIN-R3-13): abertas primeiro, depois o vencimento (sem vencimento no fim). */
-const ORDEM_GRUPO = sql`(case when t.status = 'aberto' then 0 else 1 end)`;
+const ORDEM_GRUPO = sql`(case when ${STATUS_EFETIVO} = 'aberto' then 0 else 1 end)`;
 const ORDEM_VENCIMENTO = sql`coalesce(t.vencimento, 'infinity'::date)`;
 
 const RECORRENTES = new Set(['semanal', 'quinzenal', 'mensal']);
@@ -89,6 +95,8 @@ const idDaProxima = (anteriorId: string) => uuidDeChave('titulo-recorrente-proxi
  * pessoa (origem de sempre) fica como está. O cancelamento continua na trilha da auditoria.
  */
 const ORIGEM_DESLIGADA = 'recorrencia_desligada';
+/** Quantas próximas livres o reagendamento move de uma vez; além disso, recusa explícita (FIN-R3-07, parcial da rodada 5). */
+const SERIE_MAX = 1000;
 /** O id das próximas criadas antes da correção (pela data da anterior) — a série antiga continua sendo achada. */
 const idDaProximaAntiga = (t: { id: string; vencimento: string | null; recorrencia: string }) => {
   const d = proximaData(t.vencimento, t.recorrencia);
@@ -185,8 +193,8 @@ export class FinanceiroService {
     }
     const res: any = await this.db.execute(sql`
       select t.id, t.tipo, t.descricao, t.categoria, t.valor, t.vencimento,
-             case when t.status = 'aberto' then ${SALDO_DO_TITULO} end as saldo,
-             t.recorrencia, t.status, t.origem, t.foto_ref as "fotoRef",
+             case when ${STATUS_EFETIVO} = 'aberto' then ${SALDO_DO_TITULO} end as saldo,
+             t.recorrencia, ${STATUS_EFETIVO} as status, t.origem, t.foto_ref as "fotoRef",
              t.fornecedor_id as "fornecedorId",
              t.created_at as "createdAt", f.nome as "fornecedorNome",
              concat_ws('|', ${ORDEM_GRUPO}, coalesce(t.vencimento::text, 'infinity'),
@@ -195,7 +203,7 @@ export class FinanceiroService {
       left join fornecedor f on f.id = t.fornecedor_id and f.tenant_id = t.tenant_id
       where t.tenant_id = ${tenantId} ${sqlUnidade('t.unidade_id', atual)}
       ${tipo ? sql`and t.tipo = ${tipo}` : sql``}
-      ${status ? sql`and t.status = ${status}` : sql``}
+      ${status ? sql`and ${STATUS_EFETIVO} = ${status}` : sql``}
       ${depois}
       order by ${ORDEM_GRUPO}, ${ORDEM_VENCIMENTO}, t.created_at desc, t.id
       limit ${limite}
@@ -335,9 +343,12 @@ export class FinanceiroService {
       const desligou = RECORRENTES.has(t.recorrencia) && (dto.recorrencia ?? 'nenhuma') === 'nenhuma';
       // Religou (FIN-R4-05): a próxima que o "Não repete" tinha cancelado sozinho volta (depois de gravar, com a data nova).
       const religou = !RECORRENTES.has(t.recorrencia) && RECORRENTES.has(dto.recorrencia ?? 'nenhuma');
+      // Trocou só a frequência (semanal → mensal — FIN-R3-07, parcial da rodada 5): as próximas livres seguem a nova (data e
+      // frequência). Antes a filha semanal ficava em 07/12 e a projeção contava a série semanal inteira.
+      const mudouFrequencia = RECORRENTES.has(t.recorrencia) && RECORRENTES.has(dto.recorrencia ?? 'nenhuma') && dto.recorrencia !== t.recorrencia;
       // A cadeia de próximas LIVRES lida no estado de ANTES (FIN-R3-07, parcial da rodada 4): mover a conta leva a próxima E as
       // próximas dela que ainda estão livres; a primeira que não está (paga, com baixa, datada à mão) fica e vira aviso.
-      const serie = mudouData || desligou ? await this.serieLivre(tx, t) : { livres: [], ficou: null };
+      const serie = mudouData || desligou || mudouFrequencia ? await this.serieLivre(tx, t) : { livres: [], ficou: null };
       const [row] = await tx
         .update(tituloFinanceiro)
         .set({
@@ -373,8 +384,9 @@ export class FinanceiroService {
             canceladas.push(saiu.id);
           }
         }
-      } else if (mudouData && RECORRENTES.has(row.recorrencia) && row.vencimento) {
-        // Cada próxima livre vai para a data que a série dá a partir da anterior já movida, no dia da conta datada agora.
+      } else if ((mudouData || mudouFrequencia) && RECORRENTES.has(row.recorrencia) && row.vencimento) {
+        // Cada próxima livre vai para a data que a série dá a partir da anterior já movida, no dia da conta datada agora, e
+        // com a frequência de agora.
         const dia = row.recorrencia === 'mensal' ? Number(String(row.vencimento).slice(8, 10)) : undefined;
         let anterior: string = row.vencimento;
         let pai = row.id;
@@ -383,7 +395,7 @@ export class FinanceiroService {
           if (!novaData) break;
           await tx
             .update(tituloFinanceiro)
-            .set({ vencimento: novaData, origem: 'recorrencia', origemId: pai })
+            .set({ vencimento: novaData, recorrencia: row.recorrencia, origem: 'recorrencia', origemId: pai })
             .where(and(eq(tituloFinanceiro.id, s.id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')));
           movidas++;
           anterior = novaData;
@@ -564,18 +576,43 @@ export class FinanceiroService {
     tx: any,
     t: any,
   ): Promise<{ livres: any[]; ficou: { id: string; vencimento: string | null; motivo: 'com_baixa' | 'paga' | 'outra_data' } | null }> {
+    // A série INTEIRA (FIN-R3-07, parcial da rodada 5): o teto de 100 voltas movia 100 de 101 e deixava a última antes da
+    // penúltima, sem aviso. Agora anda até o fim, com detecção de ciclo; passar de SERIE_MAX é recusa explícita (a edição
+    // inteira volta atrás — nada fica pela metade).
     const livres: any[] = [];
+    const vistos = new Set<string>([t.id]);
     let atual = t;
-    for (let i = 0; i < 100; i++) {
+    for (;;) {
       const p = await this.avaliarProxima(tx, atual);
       if (!p) return { livres, ficou: null };
       if (!p.livre) return { livres, ficou: p.motivo ? { id: p.id, vencimento: p.vencimento, motivo: p.motivo } : null };
+      if (vistos.has(p.id)) throw new ConflictException({ message: 'A série desta conta volta para uma conta anterior: nada foi mudado. Fale com o suporte.', code: 'SERIE_EM_CICLO' });
+      if (livres.length >= SERIE_MAX)
+        throw new ConflictException({
+          message: `Esta série tem mais de ${SERIE_MAX} contas em aberto à frente: nada foi mudado. Exclua as que não valem mais e tente de novo.`,
+          code: 'SERIE_LONGA_DEMAIS',
+        });
+      vistos.add(p.id);
       const [s] = await tx.select().from(tituloFinanceiro).where(and(eq(tituloFinanceiro.id, p.id), eq(tituloFinanceiro.tenantId, t.tenantId)));
-      if (!s) break;
+      if (!s) return { livres, ficou: null };
       livres.push(s);
       atual = s;
     }
-    return { livres, ficou: null };
+  }
+
+  /**
+   * As próximas canceladas SOZINHAS pelo "Não repete" da versão anterior à marca (FIN-R4-05, parcial da rodada 5): ela não
+   * marcava a origem, mas gravava na auditoria `cancelou_titulo` com o motivo `recorrencia_desligada` e o id da filha. A
+   * exclusão feita pela pessoa grava sem esse motivo — fica como está.
+   */
+  private async canceladasPeloNaoRepete(tx: any, tenantId: string, ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const r: any = await tx.execute(sql`
+      select distinct a.entidade_id::text as id
+        from audit_log a
+       where a.tenant_id = ${tenantId} and a.acao = 'cancelou_titulo' and a.detalhe ->> 'motivo' = 'recorrencia_desligada'
+         and a.entidade_id in (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`);
+    return new Set((r.rows ?? r).map((x: any) => x.id));
   }
 
   /**
@@ -588,7 +625,10 @@ export class FinanceiroService {
     if (!RECORRENTES.has(t.recorrencia) || !t.vencimento) return null;
     const ja = (await this.proximasExistentes(tx, t.tenantId, [t])).get(t.id) ?? [];
     if (ja.some((x) => x.status !== 'cancelado')) return null;
-    const desligada = ja.find((x) => x.status === 'cancelado' && x.origem === ORIGEM_DESLIGADA);
+    // Pela marca (desde o #1511) ou pela trilha da auditoria (a versão de antes da marca).
+    const semMarca = ja.filter((x) => x.status === 'cancelado' && x.origem !== ORIGEM_DESLIGADA).map((x) => x.id);
+    const pelaTrilha = await this.canceladasPeloNaoRepete(tx, t.tenantId, semMarca);
+    const desligada = ja.find((x) => x.status === 'cancelado' && (x.origem === ORIGEM_DESLIGADA || pelaTrilha.has(x.id)));
     if (!desligada) return null;
     const dia = t.recorrencia === 'mensal' ? (await this.diasDaSerie(tx, t.tenantId, [t.id])).get(t.id) : undefined;
     const data = proximaData(t.vencimento, t.recorrencia, dia);
@@ -597,12 +637,7 @@ export class FinanceiroService {
       .update(tituloFinanceiro)
       .set({ status: 'aberto', vencimento: data, recorrencia: t.recorrencia, origem: 'recorrencia', origemId: t.id })
       .where(
-        and(
-          eq(tituloFinanceiro.id, desligada.id),
-          eq(tituloFinanceiro.tenantId, t.tenantId),
-          eq(tituloFinanceiro.status, 'cancelado'),
-          eq(tituloFinanceiro.origem, ORIGEM_DESLIGADA),
-        ),
+        and(eq(tituloFinanceiro.id, desligada.id), eq(tituloFinanceiro.tenantId, t.tenantId), eq(tituloFinanceiro.status, 'cancelado')),
       )
       .returning({ id: tituloFinanceiro.id, vencimento: tituloFinanceiro.vencimento });
     return r ? { id: r.id, vencimento: String(r.vencimento) } : null;
@@ -714,19 +749,23 @@ export class FinanceiroService {
       const idBaixa = chaveDaIntencao(dto.chave) ? uuidDeChave('baixa-titulo', tenantId, t.id, String(dto.chave)) : null;
       if (idBaixa) {
         const [ja] = await tx
-          .select({ id: lancamentoCaixa.id, valor: lancamentoCaixa.valor, forma: lancamentoCaixa.forma })
+          .select({ id: lancamentoCaixa.id, valor: lancamentoCaixa.valor, forma: lancamentoCaixa.forma, data: lancamentoCaixa.data })
           .from(lancamentoCaixa)
           .where(and(eq(lancamentoCaixa.id, idBaixa), eq(lancamentoCaixa.tenantId, tenantId)));
         if (ja) {
           // A chave vale para AQUELA baixa (FIN-R2-05, parcial da rodada 3): reenviada com outro valor ou outra forma (a pessoa
           // mudou o diálogo depois da falha), a resposta dizia "repetido" e a tela "baixa registrada" — com o valor e a forma
-          // de antes. Agora diz o que ficou gravado e pede uma operação nova.
+          // de antes. Agora diz o que ficou gravado e pede uma operação nova. A DATA informada também (parcial da rodada 5:
+          // 27/11 reenviado voltava "repetido" com o lançamento em 28/11).
           const gravadoCent = Math.round(Number(ja.valor) * 100);
           const mesmoValor = dto.valor == null || Math.round(dto.valor * 100) === gravadoCent;
-          if (!mesmoValor || (dto.forma ?? null) !== (ja.forma ?? null))
+          const dataGravada = String(ja.data ?? '').slice(0, 10);
+          const mesmaData = !dto.data || dto.data.slice(0, 10) === dataGravada;
+          if (!mesmoValor || (dto.forma ?? null) !== (ja.forma ?? null) || !mesmaData)
             throw new ConflictException({
-              message: `Esta baixa já foi registrada: ${formatarReais(gravadoCent)}${ja.forma ? ` em ${NOME_DA_FORMA[ja.forma] ?? ja.forma}` : ', sem forma informada'}. Para lançar outra, abra o pagamento de novo.`,
+              message: `Esta baixa já foi registrada: ${formatarReais(gravadoCent)}${ja.forma ? ` em ${NOME_DA_FORMA[ja.forma] ?? ja.forma}` : ', sem forma informada'}, com data de ${dataGravada.split('-').reverse().join('/')}. Para lançar outra, abra o pagamento de novo.`,
               code: 'BAIXA_JA_REGISTRADA',
+              details: { valor: gravadoCent / 100, forma: ja.forma ?? null, data: dataGravada },
             });
           const quitado = t.status === 'pago';
           const falta = Math.max(0, Math.round(Number(t.valor) * 100) - (await this.centavosBaixados(tx, tenantId, t.id, t.tipo)));
@@ -743,10 +782,35 @@ export class FinanceiroService {
       }
       if (t.status !== 'aberto') throw new BadRequestException('Título não está aberto');
 
+      // A data da baixa vai no máximo até HOJE na loja da conta (FIN-R5-05 da auditoria de 30/11/2026): a baixa com data de
+      // daqui a um mês quitava a conta na hora e punha o dinheiro no saldo de hoje — 30 dias antes de ele entrar.
+      const hojeNaLoja = await this.dataNaLoja(tenantId, t.unidadeId ?? null);
+      if (dto.data && dto.data.slice(0, 10) > hojeNaLoja)
+        throw new BadRequestException(
+          `A data do pagamento não pode ser depois de hoje (${hojeNaLoja.split('-').reverse().join('/')}). Para um pagamento futuro, deixe a conta em aberto e dê a baixa quando ele acontecer.`,
+        );
+
       // Em centavos (V113): o saldo é o valor menos as baixas que já existem (as estornadas se anulam com o inverso).
       const saldo = Math.round(Number(t.valor) * 100) - (await this.centavosBaixados(tx, tenantId, t.id, t.tipo));
       if (saldo <= 0) {
-        throw new BadRequestException('Esta conta não tem saldo em aberto: as baixas já somam o valor dela. Confira o valor da conta.');
+        // A conta já COBERTA pelas baixas líquidas e ainda "aberta" (versões antigas — FIN-R4-02, parcial da rodada 5) age como
+        // quitada: fica quitada agora (o livro não muda) e a resposta diz isso; nada é lançado de novo.
+        await tx
+          .update(tituloFinanceiro)
+          .set({ status: 'pago' })
+          .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId), eq(tituloFinanceiro.status, 'aberto')));
+        const prox = await this.criarProximaRecorrente(tx, t, atorId);
+        await this.auditoria.registrar({
+          tenantId,
+          atorId,
+          atorPerfil,
+          tipo: 'financeiro',
+          acao: 'regularizou_titulo',
+          entidadeTipo: 'titulo_financeiro',
+          entidadeId: t.id,
+          detalhe: { motivo: 'coberta_pelas_baixas', saldo: saldo / 100, recorrenteProx: prox },
+        });
+        return { ok: true, quitado: true, saldoRestante: 0, proximoVencimento: prox, jaCoberta: true };
       }
       const centavos = dto.valor != null ? Math.round(dto.valor * 100) : saldo;
       if (!(centavos > 0)) throw new BadRequestException('O valor da baixa precisa ser maior que zero.');
@@ -761,7 +825,7 @@ export class FinanceiroService {
         tituloId: t.id,
         tipo: t.tipo === 'pagar' ? 'saida' : 'entrada',
         valor: String(valor),
-        data: dto.data ?? hojeISO(),
+        data: dto.data ? dto.data.slice(0, 10) : hojeNaLoja,
         categoria: t.categoria,
         forma: dto.forma,
         descricao: t.descricao,
@@ -833,10 +897,26 @@ export class FinanceiroService {
       const idInverso = chaveDaIntencao(opcoes.chave) ? uuidDeChave('estorno-titulo', tenantId, t.id, String(opcoes.chave)) : null;
       if (idInverso) {
         const [ja] = await tx
-          .select({ id: lancamentoCaixa.id })
+          .select({ id: lancamentoCaixa.id, estornoDe: lancamentoCaixa.estornoDe })
           .from(lancamentoCaixa)
           .where(and(eq(lancamentoCaixa.id, idInverso), eq(lancamentoCaixa.tenantId, tenantId)));
-        if (ja) return { ok: true, repetido: true };
+        if (ja) {
+          // A chave vale para AQUELE estorno (FIN-R2-06, parcial da rodada 5): reenviada com OUTRA baixa escolhida, respondia
+          // "repetido" e só a primeira tinha sido desfeita. Agora diz qual lançamento foi desfeito.
+          if (opcoes.lancamentoId && ja.estornoDe && ja.estornoDe !== opcoes.lancamentoId) {
+            const [desfeito] = await tx
+              .select({ id: lancamentoCaixa.id, valor: lancamentoCaixa.valor, forma: lancamentoCaixa.forma, data: lancamentoCaixa.data })
+              .from(lancamentoCaixa)
+              .where(and(eq(lancamentoCaixa.id, ja.estornoDe), eq(lancamentoCaixa.tenantId, tenantId)));
+            const cent = Math.round(Number(desfeito?.valor ?? 0) * 100);
+            throw new ConflictException({
+              message: `Este estorno já desfez outro pagamento: ${formatarReais(cent)}${desfeito?.forma ? ` em ${NOME_DA_FORMA[desfeito.forma] ?? desfeito.forma}` : ''}${desfeito?.data ? ` de ${String(desfeito.data).slice(0, 10).split('-').reverse().join('/')}` : ''}. Para estornar este, faça um estorno novo.`,
+              code: 'ESTORNO_JA_FEITO',
+              details: { lancamentoDesfeito: ja.estornoDe },
+            });
+          }
+          return { ok: true, repetido: true, lancamentoDesfeito: ja.estornoDe };
+        }
       }
       if (t.status !== 'pago' && t.status !== 'aberto') throw new BadRequestException('Esta conta está cancelada: não há o que estornar.');
       const tipoBaixa = t.tipo === 'pagar' ? 'saida' : 'entrada';
@@ -862,7 +942,8 @@ export class FinanceiroService {
         tituloId: t.id,
         tipo: tipoBaixa === 'saida' ? 'entrada' : 'saida',
         valor: lanc.valor,
-        data: hojeISO(),
+        // O dia de hoje na loja da baixa (FIN-R4-09/R5-05): o fuso de São Paulo punha o estorno de Manaus às 23h30 no dia seguinte.
+        data: await this.dataNaLoja(tenantId, lanc.unidadeId ?? null),
         categoria: lanc.categoria,
         forma: lanc.forma,
         descricao: `Estorno · ${lanc.descricao ?? ''}`,
@@ -875,10 +956,13 @@ export class FinanceiroService {
       const pagoCent = await this.centavosBaixados(tx, tenantId, t.id, t.tipo);
       const valorCent = Math.round(Number(t.valor) * 100);
       const quitado = pagoCent >= valorCent;
-      if (t.status === 'pago' && !quitado) {
+      // A situação segue o que sobrou, nos dois sentidos: a conta "aberta" que versões antigas deixaram coberta (FIN-R4-02,
+      // parcial da rodada 5) fica quitada se ainda estiver coberta depois do estorno.
+      const novaSituacao = quitado ? 'pago' : 'aberto';
+      if (t.status !== novaSituacao) {
         await tx
           .update(tituloFinanceiro)
-          .set({ status: 'aberto' })
+          .set({ status: novaSituacao })
           .where(and(eq(tituloFinanceiro.id, t.id), eq(tituloFinanceiro.tenantId, tenantId)));
       }
 
@@ -890,9 +974,9 @@ export class FinanceiroService {
         acao: 'estornou_titulo',
         entidadeTipo: 'titulo_financeiro',
         entidadeId: id,
-        detalhe: { valor: Number(lanc.valor), forma: lanc.forma ?? null, ...(t.status === 'pago' ? { continuaQuitada: quitado } : {}) },
+        detalhe: { valor: Number(lanc.valor), forma: lanc.forma ?? null, lancamento: lanc.id, ...(t.status !== novaSituacao ? { situacao: novaSituacao } : { continuaQuitada: quitado }) },
       });
-      return { ok: true, quitado: t.status === 'pago' ? quitado : false, saldoRestante: Math.max(0, valorCent - pagoCent) / 100 };
+      return { ok: true, quitado, saldoRestante: Math.max(0, valorCent - pagoCent) / 100, lancamentoDesfeito: lanc.id };
     });
   }
 
@@ -930,8 +1014,9 @@ export class FinanceiroService {
     // O teto também aqui (achado 4 da FIN3-B), não só no DTO da rota: quem chama o serviço por dentro não passa da janela.
     if (!Number.isInteger(dias) || dias < 1 || dias > FLUXO_DIAS_MAX) throw new BadRequestException(FLUXO_DIAS_MSG);
     // O horizonte conta pelo dia da LOJA (FIN-R1-10, 28/11/2026): antes, `Date.now() + dias` virado em texto UTC punha um
-    // dia a mais depois das 21h no Brasil.
-    const hoje = hojeISO();
+    // dia a mais depois das 21h no Brasil. E no fuso GRAVADO da filial (parcial da rodada 5): às 23h30 de 31/12 em Manaus o
+    // fuso de São Paulo já está em 01/01 — o limite andava um dia e os vencidos iam para 01/01. Sem loja escolhida, a operação.
+    const hoje = await this.dataNaLoja(tenantId, atual);
     const limite = somarDias(hoje, dias);
     // O saldo do caixa e as contas lidos no MESMO instantâneo (FIN-R2-24 da auditoria de 29/11/2026): eram duas leituras
     // soltas, e a conta paga entre elas sumia das contas sem a saída ter entrado no saldo — R$ 100 de saldo "sobrando".
@@ -946,6 +1031,7 @@ export class FinanceiroService {
           from titulo_financeiro t
           where t.tenant_id=${tenantId} and t.status='aberto' and t.vencimento is not null
             and t.vencimento <= ${limite} ${sqlUnidade('t.unidade_id', atual)}
+            and ${SALDO_DO_TITULO} > 0
           group by t.vencimento, t.tipo
           order by t.vencimento asc
         `);
