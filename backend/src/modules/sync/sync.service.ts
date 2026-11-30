@@ -1014,12 +1014,18 @@ export class SyncService {
         // ficava com a sua contagem para sempre. Desempate determinístico, o MESMO no pull do servidor da loja (sync-daemon,
         // `ordemDoFechamento`): o fechamento mais tarde vence; na mesma hora, o maior resumo da contagem. A contagem que perde
         // não some: o gatilho da `caixa_sessao` (migration do FIN-R3-12) a guarda na auditoria do lado que a perdeu.
+        // FIN-R3-12, retestado na rodada 4: com a MESMA contagem e o esperado diferente (R$ 50 × R$ 60), o resumo empatava e cada
+        // lado ficava com a sua diferença. O resumo agora leva também os campos efetivos do fechamento (esperado e diferença,
+        // no total e por forma) — o MESMO texto no `sync-daemon.mjs`.
         const ordemDoFechamento = (t: string) =>
           sql.raw(
-            `(coalesce(${t}.fechada_em, '-infinity'::timestamptz), md5(concat_ws('|', ${t}.valor_informado::text, ${t}.valores_informados::text, ${t}.obs, ${t}.fechada_por_id::text)))`,
+            `(coalesce(${t}.fechada_em, '-infinity'::timestamptz), md5(concat_ws('|', ${t}.valor_informado::text, ${t}.valores_informados::text, ${t}.valor_esperado::text, ${t}.diferenca::text, ${t}.esperado_por_forma::text, ${t}.diferenca_por_forma::text, ${t}.obs, ${t}.fechada_por_id::text)))`,
           );
         const empateDoCaixa =
-          ehCaixa && ['fechada_em', 'valor_informado', 'valores_informados', 'obs', 'fechada_por_id', 'updated_at'].every((c) => colunas.has(c))
+          ehCaixa &&
+          ['fechada_em', 'valor_informado', 'valores_informados', 'valor_esperado', 'diferenca', 'esperado_por_forma', 'diferenca_por_forma', 'obs', 'fechada_por_id', 'updated_at'].every((c) =>
+            colunas.has(c),
+          )
             ? sql` or (excluded.status = 'fechada' and caixa_sessao.status = 'fechada' and excluded.updated_at = caixa_sessao.updated_at and ${ordemDoFechamento('excluded')} > ${ordemDoFechamento('caixa_sessao')})`
             : sql``;
         // LWW (update-se-mais-nova) p/ tabela com updated_at; senão do-nothing (append imutável).
