@@ -15,6 +15,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { TerminalAtual } from '../../auth/terminal-atual.decorator';
+import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from '../sync/sync-token.guard';
 import { TefService } from './tef.service';
@@ -89,6 +90,15 @@ export class TefController {
       bandeira: dto?.bandeira ?? 'VISA',
       mensagem: 'Simulado',
     });
+  }
+
+  // O que o PDV lê (FIN-R5-02): a maquininha ligada ou não PARA A LOJA DO TERMINAL (loja → rede → padrão). Antes o PDV lia a
+  // configuração da rede: com a rede desligada e a filial ligada, o débito passava sem maquininha.
+  @Get('config/pdv')
+  @UseGuards(JwtAuthGuard, PermissoesGuard)
+  @RequirePerm('pdv')
+  configDoPdv(@CurrentUser() user: AuthUser, @TerminalAtual() terminalId: string | null, @UnidadeAtual() unidadeAtual: string | null) {
+    return this.service.configDoPdv(user.tenantId, terminalId, unidadeAtual);
   }
 
   @Get('config')

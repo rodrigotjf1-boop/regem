@@ -93,6 +93,7 @@ export default function PdvPage() {
   }, []);
   const chaveRef = useRef<string | null>(null); // chave idempotente da venda atual
   const recebendoRef = useRef(false); // recebimento em curso (FIN-R4-01): sem guardar nem trocar de pedido até terminar
+  const jaRepetiuPelaMaquininha = useRef(false); // a nova tentativa depois do TEF_EXIGE_MAQUININHA: uma vez por pedido (FIN-R5-03)
   // As cobranças da maquininha JÁ FEITAS para esta venda, uma por parte eletrônica (FIN-R1-04, FIN-R2-09/10/25; decisão do
   // dono "TEF na venda dividida"): a nova tentativa confere cada uma na API e usa a aprovada — nunca cobra de novo.
   const tefRef = useRef<CobrancaDaMaquininha[]>([]);
@@ -102,7 +103,7 @@ export default function PdvPage() {
       const [ps, cs, tc, cx, fp, pr, mods] = await Promise.all([
         api.produtos(),
         api.produtoCategorias(),
-        api.tefConfig().then((c: any) => !!c?.ativo).catch(() => null),
+        api.tefConfigDoPdv().then((c: any) => !!c?.ativo).catch(() => null),
         api.caixaAberta().catch(() => null),
         api.formasPagamento().catch(() => []),
         api.getPrefs().catch(() => ({})),
@@ -350,6 +351,7 @@ export default function PdvPage() {
     setEncomendaData('');
     setPreviewEnc(null);
     chaveRef.current = null;
+    jaRepetiuPelaMaquininha.current = false;
     tefRef.current = [];
   }
 
@@ -424,7 +426,7 @@ export default function PdvPage() {
       // FIN-R2-11: sem saber se o TEF está ligado (a leitura falhou), o cartão não passa como se estivesse desligado.
       let tef = tefAtivo;
       if (tef === null && pags.some((p) => vaiAMaquininha(tipoDe(p)))) {
-        tef = await api.tefConfig().then((c: any) => !!c?.ativo).catch(() => null);
+        tef = await api.tefConfigDoPdv().then((c: any) => !!c?.ativo).catch(() => null);
         setTefAtivo(tef);
         if (tef === null) {
           toast.error('Não deu para saber se a maquininha (TEF) está ligada. Confira a conexão e tente receber de novo.', 10000);
@@ -442,10 +444,13 @@ export default function PdvPage() {
         return;
       }
       const tefIds: string[] = [];
+      // A aprovação de CADA parte (FIN-R5-01): o servidor confere a parte contra ela e grava o valor aprovado.
+      const idsPorParte: (string | null)[] = partes.map(() => null);
       for (const [i, parte] of partes.entries()) {
         const ja = plano.usar[i];
         if (ja) {
           tefIds.push(ja.id);
+          idsPorParte[i] = ja.id;
           continue;
         }
         if (!parte.eletronica) continue;
@@ -457,12 +462,39 @@ export default function PdvPage() {
           return;
         }
         tefIds.push(r.id);
+        idsPorParte[i] = r.id;
       }
-      await enviarVenda(pags.map((p) => ({ ...p, valor: centavos(p.valor) / 100 })), tefIds, fixo);
+      await enviarVenda(
+        pags.map((p, i) => ({ ...p, valor: centavos(p.valor) / 100, ...(idsPorParte[i] ? { tefPagamentoId: idsPorParte[i] as string } : {}) })),
+        tefIds,
+        fixo,
+      );
     } catch (e) {
       const m = e instanceof Error ? e.message : 'Erro ao finalizar';
       setErro(m);
-      toast.error(m);
+      toast.error(m, 12000);
+      const code = (e as any)?.code;
+      // FIN-R5-03: a maquininha foi ligada para esta loja depois de a tela abrir — relê a configuração e, ligada, recebe de novo
+      // pela maquininha (uma vez), com o mesmo pedido.
+      if (code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiuPelaMaquininha.current) {
+        const ativo = await api.tefConfigDoPdv().then((c: any) => !!c?.ativo).catch(() => null);
+        setTefAtivo(ativo);
+        if (ativo) {
+          jaRepetiuPelaMaquininha.current = true;
+          setTimeout(() => void acoes.current.finalizar(pagamentos), 150); // depois de a tela redesenhar com o TEF ligado
+        }
+      }
+      // FIN-R5-01: o preço mudou durante o pagamento — os itens ficam com o preço de agora (o que o servidor devolveu, na ordem
+      // do pedido) e a aprovação continua no pedido, para receber a diferença em outra forma ou ser estornada.
+      if (code === 'VENDA_VALOR_MUDOU') {
+        const precos: (number | null)[] = Array.isArray((e as any)?.details?.precos) ? (e as any).details.precos : [];
+        if (precos.length === fixo.itens.length)
+          setCarrinho((c) => c.map((item) => {
+            const k = fixo.itens.findIndex((f) => f.key === item.key);
+            const novo = k >= 0 ? precos[k] : null;
+            return novo != null && Number.isFinite(Number(novo)) ? { ...item, preco: Number(novo) } : item;
+          }));
+      }
     } finally {
       recebendoRef.current = false;
       setEnviando(false);

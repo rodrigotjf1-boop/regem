@@ -101,6 +101,9 @@ import { custoMedioDaSaida } from '../../common/custo-loja';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 import { vincularTefNaVenda } from '../tef/vincular-na-venda';
+import { planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
+import { configTefEfetiva } from '../tef/config-efetiva';
+import { dataDaLoja } from '../../common/data-da-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1116,9 +1119,10 @@ export class VendasService {
         })
         .returning();
 
-      // As aprovações da maquininha ligadas AQUI, na transação da venda (FIN-R4-01): a que já é de outra venda recusa esta
-      // inteira (409) — o pedido guardado durante a espera não registra uma segunda venda com o mesmo cartão.
-      const tefVinculados = await vincularTefNaVenda(tx, tenantId, dto.tefPagamentoIds, cmd.id);
+      // As aprovações da maquininha são ligadas mais abaixo, depois de conferir cada parte do pagamento contra elas (FIN-R5-01/03).
+      let tefVinculados = 0;
+      // O preço de cada item desta venda (na ordem do pedido): volta ao PDV quando o preço mudou durante o pagamento (FIN-R5-01).
+      const precosDosItens: (number | null)[] = [];
 
       // As linhas da conta: o total sai da regra única (`common/total-da-venda.ts`, FIN-R2-07) — a mesma da tela e do troco.
       const linhasDaConta: { precoUnitario: number; quantidade: number }[] = [];
@@ -1157,7 +1161,10 @@ export class VendasService {
           }
         }
         // Tudo virou encomenda → nada a vender/baixar agora nesta linha.
-        if (qtdVenda <= 0) continue;
+        if (qtdVenda <= 0) {
+          precosDosItens.push(null);
+          continue;
+        }
 
         let preco = Number(p.precoVenda);
         let descricao = p.nome;
@@ -1185,6 +1192,7 @@ export class VendasService {
           preco = precoComAtacado(preco, faixas, qtd);
         }
         linhasDaConta.push({ precoUnitario: preco, quantidade: qtdVenda });
+        precosDosItens.push(preco);
 
         const obs = (it as any).observacao || null;
         const [ci] = await tx
@@ -1274,24 +1282,29 @@ export class VendasService {
         | { forma: string; valor: number; formaPagamentoId?: string }[]
         | undefined;
       const descBase = dto.mesa ? `Venda balcão · mesa ${dto.mesa}` : 'Venda balcão';
+      // A data do caixa é a da LOJA da venda (FIN-R5-08): o instante no fuso gravado da unidade.
+      const dataDaVenda = await dataDaLoja(tx, tenantId, dto.unidadeId ?? null);
+      // O TEF que vale para a loja da venda (loja → rede → padrão, FIN-R5-02): ligado, o cartão só entra com a aprovação.
+      const tefAtivo = (await configTefEfetiva(tx, tenantId, dto.unidadeId ?? null)).ativo;
       if (pagamentos?.length) {
         // Dividir conta / multi-pagamento: cada parte maior que zero, e a soma bate com o total. Até 5 centavos de
-        // diferença (arredondamento da tela) vão para a maior parte — o caixa soma exatamente o total da venda.
-        const partes = pagamentos.map((p) => Math.round(Number(p.valor) * 100));
-        if (partes.some((c) => !Number.isFinite(c) || c <= 0))
-          throw new BadRequestException('Cada forma de pagamento precisa de um valor maior que zero.');
-        const somaCent = partes.reduce((s, c) => s + c, 0);
-        if (Math.abs(somaCent - totalCent) > 5)
-          throw new BadRequestException(
-            `A soma dos pagamentos (${(somaCent / 100).toFixed(2)}) não bate com o total (${(totalCent / 100).toFixed(2)}).`,
-          );
-        const maior = partes.indexOf(Math.max(...partes));
-        partes[maior] += totalCent - somaCent;
-        // O ajuste não pode zerar nem negativar a parte (PDV-A-01): R$ 0,03 + R$ 0,02 numa venda de R$ 0,01 deixava −R$ 0,01.
-        if (partes[maior] <= 0)
-          throw new BadRequestException(
-            `A soma dos pagamentos (${(somaCent / 100).toFixed(2)}) não bate com o total (${(totalCent / 100).toFixed(2)}).`,
-          );
+        // diferença (arredondamento da tela) vão para a maior parte SEM aprovação da maquininha — o caixa soma exatamente o total
+        // da venda e a parte aprovada grava o valor aprovado (FIN-R5-01). As aprovações são conferidas e ligadas AQUI, na
+        // transação da venda (FIN-R4-01, R5-03).
+        const plano = await planoDosPagamentosDaVenda(tx, {
+          tenantId,
+          unidadeId: dto.unidadeId ?? null,
+          atorId,
+          pagamentos,
+          tefPagamentoIds: dto.tefPagamentoIds,
+          totalCent,
+          tefAtivo,
+          precosDosItens,
+        });
+        const partes = plano.centavos;
+        // As aprovações de cada parte e as da lista da venda (o PDV da rodada 4 manda só a lista) — todas ligadas a esta venda.
+        const ids = [...new Set([...(plano.aprovacoes.filter(Boolean) as string[]), ...(dto.tefPagamentoIds ?? [])])];
+        tefVinculados = await vincularTefNaVenda(tx, tenantId, ids, cmd.id);
         for (const [i, p] of pagamentos.entries()) {
           const valorDaParte = (partes[i] / 100).toFixed(2);
           await tx.insert(comandaPagamento).values({
@@ -1309,7 +1322,7 @@ export class VendasService {
             comandaId: cmd.id,
             tipo: 'entrada',
             valor: valorDaParte,
-            data: hojeISO(),
+            data: dataDaVenda,
             categoria: 'venda',
             forma: p.forma,
             descricao: descBase,
@@ -1317,6 +1330,14 @@ export class VendasService {
           });
         }
       } else {
+        // Forma única (cliente antigo, sem a lista): o cartão com o TEF ligado também só entra pela maquininha (FIN-R5-03) — este
+        // caminho não traz a aprovação.
+        if (tefAtivo && /cart[aã]o|cr[eé]dito|d[eé]bito/i.test(String(dto.forma ?? '')) && !dto.tefPagamentoIds?.length)
+          throw new ConflictException({
+            message: 'A maquininha (TEF) está ligada nesta loja: o cartão passa por ela. Atualize a página (F5) e receba de novo.',
+            code: 'TEF_EXIGE_MAQUININHA',
+          });
+        tefVinculados = await vincularTefNaVenda(tx, tenantId, dto.tefPagamentoIds, cmd.id);
         await tx.insert(lancamentoCaixa).values({
           tenantId,
           unidadeId: dto.unidadeId,
@@ -1324,7 +1345,7 @@ export class VendasService {
           comandaId: cmd.id,
           tipo: 'entrada',
           valor: (totalCent / 100).toFixed(2),
-          data: hojeISO(),
+          data: dataDaVenda,
           categoria: 'venda',
           forma: dto.forma,
           descricao: descBase,
@@ -2125,7 +2146,9 @@ export class VendasService {
           .set({ total: (contaDoTotem.totalCentavos / 100).toFixed(2) })
           .where(eq(comanda.id, cmd.id));
 
-        // Pré-pago no totem (TEF/PIX): sem sessão de caixa; cada forma entra com o valor EXATO que foi capturado.
+        // Pré-pago no totem (TEF/PIX): sem sessão de caixa; cada forma entra com o valor EXATO que foi capturado. A data é a da
+        // LOJA do totem (FIN-R5-08): às 23h30 de 31/12 em Manaus as parcelas entravam em 01/01 — no exercício seguinte da DRE.
+        const dataDoTotem = await dataDaLoja(tx, tenantId, unidadeId);
         for (const pg of dto.pagamentos) {
           await tx.insert(comandaPagamento).values({
             tenantId,
@@ -2146,7 +2169,7 @@ export class VendasService {
             comandaId: cmd.id,
             tipo: 'entrada',
             valor: String(Number(pg.valor).toFixed(2)),
-            data: hojeISO(),
+            data: dataDoTotem,
             categoria: 'venda',
             forma: pg.forma,
             descricao: ref ? `Venda totem · ${ref}` : 'Venda totem',
