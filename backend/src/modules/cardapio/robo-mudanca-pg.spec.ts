@@ -123,6 +123,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     delete process.env.EDGE_MODE; // como NUVEM (o jest do CI roda sem EDGE_MODE — V44)
     delete process.env.OSRM_URL; // a distância do caso em linha reta (sem rede)
     for (const m of DO_ROBO) await aplicar(m);
+    // "O cliente cancela pelo atendente" (mig 529, C12): a coluna da robo_config (só nuvem; o banco do CI é de loja — V44).
+    await aplicar('529_cliente_cancela_pelo_atendente.sql');
     // "Servidor da loja ligado" (V53) e a versão dele: tabelas da nuvem (o banco do CI é de loja — V44).
     for (const t of ['edge_status', 'edge_heartbeat'])
       await pool
@@ -1143,6 +1145,116 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const tarde: any = await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
       expect(tarde).toMatchObject({ ok: false, motivo: 'sem_mudanca' });
       expect(await alteracoes(p.id)).toHaveLength(0);
+    });
+  });
+
+  // ── C12 (30/11/2026): O CLIENTE CANCELA PELO ATENDENTE — protótipo aprovado (`mockups/regem-cancelamento-pelo-cliente.html`).
+  //    Em análise ou em produção com o ajuste ligado, cancela pelo serviço do sistema; pronto ou desligado, a cozinha segura
+  //    e a equipe decide; em rota, a equipe. O caso de verdade (`atendimento_chamado`) e a trava de verdade.
+  describe('C12: o cliente cancela pelo atendente', () => {
+    const roboCancela = new RoboPedidoService(db, cardapio, whats, oficial, deliveryComTrava, atendimentoDeVerdade, undefined, travas);
+    const situacao = async (id: string) => (await q(`select status from pedido_externo where id = $1`, [id]))[0].status;
+    const casos = (id: string) =>
+      q(`select tipo, prioridade, pedido_numero, mensagem from atendimento_chamado where pedido_id = $1 order by criado_em`, [id]);
+
+    it('em produção com o ajuste ligado: pergunta antes; "Sim, cancelar" cancela pelo sistema com o motivo do cliente', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      let r: any = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito' });
+      expect(r).toMatchObject({ ok: false, motivo: 'confirmar_cancelamento', opcoes: ['Sim, cancelar', 'Não, manter'] });
+      expect(r.mensagem).toContain('pedido nº 57');
+      expect(r.mensagem).toContain('R$ 45,00');
+      expect(await situacao(p.id)).toBe('confirmado');
+
+      r = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar: tive um imprevisto' });
+      expect(r).toMatchObject({ ok: true, numero: '57', cancelado: true, pixDevolvido: null });
+      const [ped] = await q(`select status, motivo_cancelamento from pedido_externo where id = $1`, [p.id]);
+      expect(ped).toEqual({ status: 'cancelado', motivo_cancelamento: 'Cancelado pelo cliente (WhatsApp): tive um imprevisto' });
+      // A cozinha: os cartões saem da fila com o motivo (o aviso ao KDS leva só a marca "pelo cliente").
+      const cartoes = await q(`select status, obs from producao_pedido where comanda_id = $1`, [p.comandaId]);
+      expect(cartoes.length).toBeGreaterThan(0);
+      expect(cartoes.every((x: any) => x.status === 'cancelado' && x.obs === ped.motivo_cancelamento)).toBe(true);
+      // Nada de trava nem de caso: o atendente resolveu sozinho.
+      expect(await q(`select 1 from pedido_trava where pedido_id = $1`, [p.id])).toHaveLength(0);
+      expect(await casos(p.id)).toHaveLength(0);
+      // De novo (o cliente repetiu): o pedido já não está em andamento.
+      expect(await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' })).toMatchObject({ ok: false, motivo: 'sem_pedido' });
+    });
+
+    it('ajuste desligado: a cozinha segura ("Cancelar o pedido") e o caso urgente; "Seguir com o pedido" manda a mensagem da equipe uma vez', async () => {
+      const l = await loja();
+      await q(
+        `insert into robo_config (tenant_id, cliente_cancela) values ($1, false) on conflict (tenant_id) do update set cliente_cancela = false`,
+        [l.t],
+      );
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      const r: any = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' });
+      expect(r).toMatchObject({ ok: true, numero: '57', pausado: true, chamouEquipe: true });
+      expect(r.orientacao).toContain('PEDIU para a cozinha segurar');
+      expect(await situacao(p.id)).toBe('confirmado');
+      expect(await q(`select quer, situacao from pedido_trava where pedido_id = $1`, [p.id])).toEqual([{ quer: 'Cancelar o pedido', situacao: 'ativa' }]);
+      const [caso] = await casos(p.id);
+      expect(caso).toMatchObject({ tipo: 'cancelamento', prioridade: 'urgente', pedido_numero: '57' });
+      expect(caso.mensagem).toContain('o ajuste "O cliente cancela pelo atendente" está desligado');
+      expect(caso.mensagem).toContain('Já fiz: pedi para a cozinha segurar o pedido');
+      // O "Despachar" recusa enquanto a pausa vale (a trava de sempre).
+      await expect(travas.exigirSemTrava(l.t, p.id)).rejects.toBeTruthy();
+
+      // "Seguir com o pedido" = o "Liberar o pedido" da pausa, com a mensagem da equipe no motivo.
+      await q(`update colaborador set senha_hash = $1 where id = $2`, [await bcrypt.hash('4321', 4), l.gestor]);
+      await travas.liberar({ tenantId: l.t, colaboradorId: l.gestor, categoria: 'gerente' }, p.id, {
+        senha: '4321',
+        motivo: 'O seu pedido já estava saindo e não conseguimos cancelar.',
+      });
+      await roboCancela.avisarFimDasTravas();
+      const textos = l.doCliente().map((e) => e.texto);
+      expect(textos).toContain('Sobre o cancelamento do seu pedido nº 57: O seu pedido já estava saindo e não conseguimos cancelar.');
+      const quantos = l.doCliente().length;
+      await roboCancela.avisarFimDasTravas(); // a outra volta (ou réplica): nada de novo
+      expect(l.doCliente()).toHaveLength(quantos);
+    });
+
+    it('pronto, esperando sair: a pausa mesmo com o ajuste ligado (CP-3); a equipe cancela e a pausa acaba', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await q(`update pedido_externo set status = 'pronto' where id = $1`, [p.id]);
+      const c = await l.ctx();
+      const r: any = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' });
+      expect(r).toMatchObject({ ok: true, pausado: true, chamouEquipe: true });
+      expect((await casos(p.id))[0].mensagem).toContain('já estava pronto');
+      // A equipe cancela (o caminho do sistema): a pausa acaba como "descartada" — pelo aviso `pedido.cancelado`.
+      await deliveryComTrava.cancelarSistema(l.t, p.id, 'pedido do cliente');
+      await travas.aoCancelarOPedido({ tenantId: l.t, pedidoId: p.id });
+      expect((await q(`select situacao from pedido_trava where pedido_id = $1`, [p.id]))[0].situacao).toBe('descartada');
+    });
+
+    it('em rota: diz que saiu e dá as opções; "Não vou receber" abre o caso urgente; sem o entregador da loja, não promete o aviso', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await q(`update pedido_externo set status = 'despachado', despachado_em = now() where id = $1`, [p.id]);
+      const c = await l.ctx();
+      let r: any = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito' });
+      expect(r).toMatchObject({ ok: false, motivo: 'em_rota', opcoes: ['Não vou receber', 'Vou receber'], contatoDoEntregador: null });
+      expect(r.mensagem).toContain('já saiu para entrega');
+      r = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Não vou receber' });
+      expect(r).toMatchObject({ ok: true, emRota: true, avisouEntregador: false, chamouEquipe: true });
+      expect(r.orientacao).toContain('Não diga que avisou o entregador');
+      expect(await casos(p.id)).toEqual([expect.objectContaining({ tipo: 'cancelamento', prioridade: 'urgente' })]);
+      expect(await situacao(p.id)).toBe('despachado'); // em rota, quem cancela é a equipe
+    });
+
+    it('o "Pronto" que chega entre a pergunta e o "Sim, cancelar": a gravação condicional não cancela — vai para a pausa', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      // O cancelamento do sistema só nas situações do cliente: com o pedido pronto, não cancela.
+      await q(`update pedido_externo set status = 'pronto' where id = $1`, [p.id]);
+      expect(await deliveryComTrava.cancelarSistema(l.t, p.id, 'x', { soNasSituacoes: ['novo', 'confirmado'] })).toEqual({ ok: false });
+      expect(await situacao(p.id)).toBe('pronto');
+      const r: any = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' });
+      expect(r).toMatchObject({ ok: true, pausado: true });
     });
   });
 });

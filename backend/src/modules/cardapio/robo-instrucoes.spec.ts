@@ -26,6 +26,22 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f46 (30/11/2026) — C12: o cliente cancela pelo atendente (protótipo aprovado pelo dono).
+  it('.f46: cancelar o pedido já feito pela ação própria no fluxo 2 — confirmar, cancelado, pausa, em rota; o fluxo 1 não muda', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-11-30.f46').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    const secao = f2.slice(f2.indexOf('CANCELAR UM PEDIDO JÁ FEITO'), f2.indexOf('\n\n', f2.indexOf('CANCELAR UM PEDIDO JÁ FEITO')));
+    expect(secao).toContain('acao = cancelar_pedido_feito — nunca a ferramenta cancelar_pedido, que é só do pedido em montagem');
+    expect(secao).toContain('OPCOES: Sim, cancelar | Não, manter');
+    expect(secao).toContain('"Sim, cancelar: tive um imprevisto"');
+    expect(secao).toContain('nunca diga que já cancelou nem que a cozinha parou');
+    expect(secao).toContain('"Não vou receber": acao = cancelar_pedido_feito com observacao = "Não vou receber"');
+    expect(secao).toContain('nunca invente');
+    expect(f2).toContain('desistir_da_mudanca ou cancelar_pedido_feito (veja CANCELAR UM PEDIDO JÁ FEITO)');
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    expect(f1).not.toContain('CANCELAR UM PEDIDO JÁ FEITO');
+  });
+
   // .f45 (30/11/2026) — Q3 / C3: "resolver quase tudo e deixar o mínimo para a equipe". O atraso deixa de perguntar antes:
   // a situação, a hora (chegaPorVoltaDe ou previstoAte) e a desculpa; com chamarAEquipe, a equipe direto e urgente.
   it('.f45: pedido atrasado — o prazo da loja, a desculpa sem humor e a equipe direto só com chamarAEquipe, nos dois fluxos', () => {
@@ -258,8 +274,9 @@ describe('instruções do robô', () => {
       // O agendado já registrado: mudar o horário e cancelar com a confirmação do cliente; o "chamar uma pessoa" abre a exceção.
       expect(f2).toContain('acao = pedido_horario');
       expect(f2).toContain('só depois que o CLIENTE tocar em "Sim, cancelar"');
-      expect(f2).toContain('quer cancelar um pedido (menos o agendado antes da cozinha começar: veja PEDIDO AGENDADO)');
-      expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto).not.toContain('menos o agendado');
+      // .f46 (C12): cancelar o pedido já feito — o agendado também — vai pela ferramenta; o "pergunte antes" não fala mais dele.
+      expect(f2).toContain('CANCELAR UM PEDIDO JÁ FEITO');
+      expect(f2).not.toContain('menos o agendado');
       const f1 = instrucoesDoRobo({ loja: 'Mister Burguer', pedidoAgendado: true }, '1').texto;
       expect(f1).toContain('PEDIDO AGENDADO');
       expect(f1).toContain('"Para quando?"');
@@ -366,11 +383,13 @@ describe('instruções do robô', () => {
         const perguntar = trecho(t, '- Nos outros casos, PERGUNTE ANTES', '\n');
         expect(perguntar).not.toContain('faltando');
         expect(perguntar).not.toContain('atraso');
-        expect(perguntar).toContain('cancelar um pedido');
       }
+      // fluxo 1 (n8n): cancelar continua perguntando; fluxo 2 (o atendente do Regem): vai pela ferramenta (.f46, C12)
+      expect(trecho(f1, '- Nos outros casos, PERGUNTE ANTES', '\n')).toContain('cancelar um pedido');
+      expect(trecho(f2, '- Nos outros casos, PERGUNTE ANTES', '\n')).not.toContain('cancelar');
       // o fluxo 2 ainda troca os casos próprios dele (as substituições acharam o texto)
       expect(f2).toContain('tentou montar o pedido aqui e não deu certo; ');
-      expect(f2).toContain('quer cancelar um pedido; quer mudar um pedido e você não pode mudar');
+      expect(f2).toContain('quer mudar um pedido e você não pode mudar (veja MUDAR UM PEDIDO JÁ FEITO)');
     });
 
     it('a foto que chega depois do chamado não abre outro', () => {
@@ -750,6 +769,8 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
       'usar_cashback', 'guardar_cashback', 'usar_premio', 'guardar_premio', 'usar_cupom', 'tirar_cupom',
       // As ações da mudança do pedido já feito (PR 3 e 3b), também do mexer_no_pedido.
       'pedido_por', 'pedido_tirar', 'pedido_trocar', 'pedido_endereco', 'troco_da_mudanca', 'confirmar_mudanca', 'desistir_da_mudanca',
+      // O cancelamento do pedido já feito (.f46, C12): a ação e os motivos da resposta.
+      'cancelar_pedido_feito', 'confirmar_cancelamento', 'em_rota', 'sem_pedido',
     ];
     for (const nome of citadas) if (!motivos.includes(nome)) expect(doFluxo2).toContain(nome);
     for (const nome of doFluxo2) expect(citadas.has(nome)).toBe(true);

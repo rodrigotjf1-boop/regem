@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { ehServidorLocal } from './modo';
 import { chaveTelefone, sqlChaveTelefone } from './telefone-chave';
 import { SEM_LOGISTICA_DO_CANAL } from '../modules/entregador/modo-entrega';
+import { rotuloDoAvisoPeloTexto } from './cancelamento-pelo-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -37,7 +38,13 @@ export const ROTULO_DO_MOTIVO: Record<MotivoDoAviso, string> = {
  * O rótulo do aviso para quem lê (app e Atendimento). O `outro` que vem do ROBÔ é a resposta do cliente ao aviso da portaria
  * (mig 527, `common/aviso-da-portaria.ts` — o robô não cria `outro` de nenhum outro jeito); o da equipe é o recado dela.
  */
-export function rotuloDoAviso(origem: unknown, motivo: unknown): string {
+export function rotuloDoAviso(origem: unknown, motivo: unknown, texto?: unknown): string {
+  // O cancelamento pelo cliente (C12, `common/cancelamento-pelo-cliente.ts`): "não vai receber" e "pedido cancelado" vão
+  // como `outro` (a 391 só aceita os cinco motivos) — o rótulo sai do começo do texto.
+  if (motivo === 'outro') {
+    const peloTexto = rotuloDoAvisoPeloTexto(texto);
+    if (peloTexto) return peloTexto;
+  }
   if (origem === 'robo' && motivo === 'outro') return 'Resposta ao aviso da portaria';
   return ROTULO_DO_MOTIVO[motivo as MotivoDoAviso] ?? String(motivo ?? '');
 }

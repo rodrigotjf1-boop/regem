@@ -355,7 +355,9 @@ export class AtendimentoController {
       // para comparar — não lido, a tela diz que não leu (V37), o resto dos ajustes não cai por causa dele.
       this.filaEAvisos.tempoMedido(user.tenantId).catch(() => null),
     ]);
-    const alterado = { som, sons: SONS_DO_ALTERADO, roboMuda, roboCobraPix };
+    // "O cliente cancela pelo atendente" (mig 529, C12): no grupo "Pedido alterado"; da empresa; nasce ligado.
+    const clienteCancela = await this.filaEAvisos.roboClienteCancela(user.tenantId);
+    const alterado = { som, sons: SONS_DO_ALTERADO, roboMuda, roboCobraPix, clienteCancela };
     return {
       ...da99,
       equipe,
@@ -441,6 +443,7 @@ export class AtendimentoController {
       await this.producao.salvarSomDoAlterado(user.tenantId, unidade, alterado.som, { id: user.colaboradorId, perfil: user.categoria });
     if (alterado?.roboMuda !== undefined) await this.filaEAvisos.salvarRoboMudaPedido(user, alterado.roboMuda);
     if (alterado?.roboCobraPix !== undefined) await this.filaEAvisos.salvarRoboCobraAdicionalPix(user, alterado.roboCobraPix);
+    if (alterado?.clienteCancela !== undefined) await this.filaEAvisos.salvarRoboClienteCancela(user, alterado.clienteCancela);
     if (gestorWa) await this.gestorWa?.salvar(user, gestorWa);
     if (dto?.copiloto !== undefined) await this.copiloto?.salvar(user, dto.copiloto.ligado);
     if (dto?.fotos !== undefined) await this.filaEAvisos.salvarFotosDoCliente(user, dto.fotos);

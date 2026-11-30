@@ -130,6 +130,7 @@ descrever('fila e avisos (Postgres)', () => {
       '380_perfis_do_atendente.sql',
       '381_assuntos_do_atendente.sql',
       '442_fotos_do_cliente.sql', // "Fotos do cliente" (`robo_config.fotos_ler`, `robo_foto_lida`) — o GET dos ajustes lê
+      '529_cliente_cancela_pelo_atendente.sql', // "O cliente cancela pelo atendente" (`robo_config.cliente_cancela`, C12)
       '469_tempo_medio_da_fila.sql', // "Tempo médio para resolver um caso" (`robo_config.tempo_medio_min`) — ERR-273
     ])
       await aplicar(m);
@@ -319,7 +320,7 @@ descrever('fila e avisos (Postgres)', () => {
     expect([gravadosCheguei.length, gravadosSom]).toEqual([1, []]);
     const comSom: any = await rota.salvarAjustes(user, 'loja-x', { alterado: { som: 'uma' } });
     expect(gravadosSom).toEqual([{ loja: 'loja-x', som: 'uma' }]);
-    expect(comSom.alterado).toEqual({ som: '1min', sons: ['uma', '1min', '2min'], roboMuda: true, roboCobraPix: false });
+    expect(comSom.alterado).toEqual({ som: '1min', sons: ['uma', '1min', '2min'], roboMuda: true, roboCobraPix: false, clienteCancela: true });
     // "O robô faz mudanças simples" (mig 363), no mesmo grupo: nasce ligado; só verdadeiro/falso; o som não muda junto.
     auditados.length = 0;
     await expect(rota.salvarAjustes(user, null, { alterado: { roboMuda: 'sim' } })).rejects.toThrow('O robô faz mudanças simples');
@@ -341,6 +342,14 @@ descrever('fila e avisos (Postgres)', () => {
     expect((await q(`select muda_pedido, cobra_adicional_pix from robo_config where tenant_id = $1`, [D]))[0]).toEqual({ muda_pedido: true, cobra_adicional_pix: true });
     expect(auditados.map((a) => a.acao)).toEqual(['robo_cobra_adicional_pix_ligado']);
     expect((await rota.salvarAjustes(user, null, { alterado: { roboCobraPix: false } })).alterado.roboCobraPix).toBe(false);
+    // "O cliente cancela pelo atendente" (mig 529, C12): nasce LIGADO (pedido do dono); só verdadeiro/falso; grava só a dela.
+    auditados.length = 0;
+    await expect(rota.salvarAjustes(user, null, { alterado: { clienteCancela: 'não' } })).rejects.toThrow('O cliente cancela pelo atendente');
+    const semCancelar: any = await rota.salvarAjustes(user, null, { alterado: { clienteCancela: false } });
+    expect(semCancelar.alterado).toMatchObject({ clienteCancela: false, roboMuda: true, roboCobraPix: false });
+    expect((await q(`select cliente_cancela, muda_pedido from robo_config where tenant_id = $1`, [D]))[0]).toEqual({ cliente_cancela: false, muda_pedido: true });
+    expect(auditados.map((a) => a.acao)).toEqual(['robo_cliente_cancela_desligado']);
+    expect((await rota.salvarAjustes(user, null, { alterado: { clienteCancela: true } })).alterado.clienteCancela).toBe(true);
     await expect(rota.salvarAjustes(user, null, { alterado: {} })).rejects.toThrow('nada para salvar');
   });
 

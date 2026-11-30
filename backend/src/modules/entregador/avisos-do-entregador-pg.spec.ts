@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { avisarEntregador, avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
+import { avisarEntregadorDoCancelado, textoDoNaoVaiReceber } from '../../common/cancelamento-pelo-cliente';
 import { DeliveryService } from '../delivery/delivery.service';
 import { EntregadorService } from './entregador.service';
 import { AvisosDoEntregadorService } from './avisos-do-entregador.service';
@@ -301,5 +302,46 @@ descrever('os avisos ao entregador (Postgres)', () => {
       await q(`delete from entregador_preferencia where colaborador_id = $1`, [carlos]).catch(() => {});
       await q(`update cardapio_config set evolution_instancia = null where tenant_id = $1`, [T]).catch(() => {});
     }
+  });
+
+  // C12 (30/11/2026 — correção do dono no protótipo do cancelamento pelo cliente): "se o pedido for cancelado, só informar ao
+  // entregador para desconsiderar o pedido e ir para o próximo ou, se for o caso, retornar à loja"; "se estiver em tratativas,
+  // pede o aguardo dele". Os dois vão como `outro` (a 391 só aceita os cinco motivos) e o rótulo sai do começo do texto.
+  it('C12: cancelado com ele na rua — "siga para a próxima" (outra parada) ou "volte à loja"; uma vez; o rótulo no app', async () => {
+    const saida = randomUUID();
+    const a = await pedido();
+    const b = await pedido();
+    await q(`update pedido_externo set saida_id = $2 where id = any($1::uuid[])`, [[a, b], saida]);
+    const [{ display_id: numA }] = await q(`select display_id from pedido_externo where id = $1`, [a]);
+    // A ainda tem o B na mesma saída: segue para a próxima.
+    await q(`update pedido_externo set status = 'cancelado' where id = $1`, [a]);
+    expect(await avisarEntregadorDoCancelado(db, T, a)).toBe(true);
+    expect(await avisarEntregadorDoCancelado(db, T, a)).toBe(false); // uma vez só
+    const [avisoA] = await doPedido(a);
+    expect(avisoA).toMatchObject({ origem: 'atendimento', motivo: 'outro', colaborador_id: carlos });
+    expect(avisoA.texto).toBe(`Pedido cancelado #${numA}: desconsidere este pedido e siga para a próxima entrega.`);
+    // B, o último da saída: volta à loja.
+    await q(`update pedido_externo set status = 'cancelado' where id = $1`, [b]);
+    expect(await avisarEntregadorDoCancelado(db, T, b)).toBe(true);
+    expect((await doPedido(b))[0].texto).toMatch(/: desconsidere este pedido e volte à loja\.$/);
+    // O app mostra os dois com o rótulo certo.
+    const meus = await avisos.meus(eu());
+    expect(meus.find((x: any) => x.pedido?.id === a)).toMatchObject({ rotulo: 'Pedido cancelado', texto: avisoA.texto });
+    // Fora: pedido que não saiu (sem saída), retirada, sem entregador, ainda não cancelado.
+    const naoSaiu = await pedido({ status: 'cancelado' });
+    expect(await avisarEntregadorDoCancelado(db, T, naoSaiu)).toBe(false);
+    const vivo = await pedido();
+    await q(`update pedido_externo set saida_id = $2 where id = $1`, [vivo, randomUUID()]);
+    expect(await avisarEntregadorDoCancelado(db, T, vivo)).toBe(false);
+  });
+
+  it('C12: "não vou receber" — o aviso de aguardar a loja vai como recado do atendimento, com o rótulo "Cliente não vai receber"', async () => {
+    const id = await pedido();
+    const [{ display_id: num }] = await q(`select display_id from pedido_externo where id = $1`, [id]);
+    const r = await avisarEntregador(db, { tenantId: T, pedidoId: id, origem: 'atendimento', motivo: 'outro', texto: textoDoNaoVaiReceber(num) });
+    expect(r.estado).toBe('avisado');
+    const meu = (await avisos.meus(eu())).find((x: any) => x.id === r.id);
+    expect(meu).toMatchObject({ rotulo: 'Cliente não vai receber' });
+    expect(meu?.texto).toBe(`O cliente disse pelo WhatsApp que não vai receber o pedido #${num} e pediu o cancelamento. Segure o pedido e aguarde a loja decidir antes de seguir.`);
   });
 });
