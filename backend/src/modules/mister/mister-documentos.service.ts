@@ -89,6 +89,13 @@ const linhas = (r: any) => (r?.rows ?? r ?? []) as any[];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Rodada 7, MIS-F-08: o `lancar` achou o mesmo código de barras já lançado na empresa (mig 518). */
 const JA_LANCADO = 'ja_lancado' as const;
+/** Outro toque (ou a outra metade de uma corrida) já terminou este lançamento: nada novo foi feito agora. */
+const JA_FEITO = 'ja_feito' as const;
+/**
+ * A chave ESTÁVEL da conta a pagar de um documento (FIN-R6-02 da auditoria de 30/11/2026): a criação da conta é idempotente
+ * pela chave (FIN-R3-06) — o toque que retoma um lançamento interrompido acha a MESMA conta, nunca uma segunda.
+ */
+export const chaveDoDocumento = (documentoId: string) => `mister-doc-${documentoId}`;
 
 /** O resumo da nota para a tela: sem as sugestões nem os ids dos insumos (só o que a gaveta mostra). */
 function resumoDaNota(n: NotaNoMister, recebimentoId: string | null): NonNullable<DocumentoNaTela['nota']> {
@@ -400,12 +407,13 @@ export class MisterDocumentosService implements OnModuleInit {
     }
 
     if (b.acao === 'lancar') {
-      if (d.situacao !== 'confirmar') {
+      // "lancado" SEM a conta ligada é o lançamento que parou no meio (FIN-R6-02): o toque retoma.
+      if (d.situacao !== 'confirmar' && !(d.situacao === 'lancado' && !d.tituloId)) {
         await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.jaRespondido });
         return true;
       }
       const titulo = await this.lancar(d.id, d.tenantId, v.colaboradorId, d.unidadeId ?? null);
-      if (!titulo || titulo === JA_LANCADO) {
+      if (!titulo || titulo === JA_LANCADO || titulo === JA_FEITO) {
         await this.falar(quem.telefone, { texto: titulo === JA_LANCADO ? FRASES_DO_DOCUMENTO.jaNasContas : FRASES_DO_DOCUMENTO.jaRespondido });
         return true;
       }
@@ -892,13 +900,22 @@ export class MisterDocumentosService implements OnModuleInit {
    * repetido e o de outro aparelho não passam), depois a conta pelo serviço da tela. Se a conta for recusada, o documento
    * volta a "confirmar". Devolve o id da conta, ou null.
    */
-  private async lancar(documentoId: string, tenantId: string, colaboradorId: string, unidadeId: string | null): Promise<string | null | typeof JA_LANCADO> {
+  private async lancar(
+    documentoId: string,
+    tenantId: string,
+    colaboradorId: string,
+    unidadeId: string | null,
+  ): Promise<string | null | typeof JA_LANCADO | typeof JA_FEITO> {
     let d: any;
     try {
+      // A passagem para "lancado" OU a RETOMADA do lançamento que parou no meio (FIN-R6-02): "lancado" sem a conta ligada é a
+      // operação pendente (o processo parou depois de marcar e antes de criar ou de ligar a conta) — antes, todo toque depois
+      // disso dizia "já respondido" e a conta nunca nascia.
       [d] = linhas(
         await this.db.execute(sql`
-          update mister_documento set situacao = 'lancado', respondido_em = now(), atualizado_em = clock_timestamp()
-           where id = ${documentoId}::uuid and tenant_id = ${tenantId}::uuid and situacao = 'confirmar'
+          update mister_documento set situacao = 'lancado', respondido_em = coalesce(respondido_em, now()), atualizado_em = clock_timestamp()
+           where id = ${documentoId}::uuid and tenant_id = ${tenantId}::uuid
+             and (situacao = 'confirmar' or (situacao = 'lancado' and titulo_id is null))
           returning tipo, valor_centavos as "valorCentavos", vencimento::text as vencimento, beneficiario, fornecedor_id::text as "fornecedorId", dados ->> 'fotoRef' as "fotoRef"`),
       );
     } catch (e: any) {
@@ -913,24 +930,40 @@ export class MisterDocumentosService implements OnModuleInit {
     if (!d || d.valorCentavos == null) return null;
     let criada: string | null = null;
     try {
-      const t: any = await this.financeiro.criar(
-        tenantId,
-        colaboradorId,
-        'presidente',
-        {
-          tipo: 'pagar',
-          descricao: `${d.tipo === 'conta' ? 'Conta' : 'Boleto'} · ${d.beneficiario ?? 'lançado por foto'}`.slice(0, 200),
-          valor: Number(d.valorCentavos) / 100,
-          vencimento: d.vencimento ?? undefined,
-          fornecedorId: d.fornecedorId ?? undefined,
-          // 27/11/2026: a foto do boleto ou da conta, guardada na leitura, fica na conta a pagar (a mesma da tela).
-          ...(d.fotoRef ? { fotoRef: d.fotoRef } : {}),
-        } as any,
-        unidadeId,
-        { origem: 'mister' },
-      );
+      let t: any;
+      try {
+        t = await this.financeiro.criar(
+          tenantId,
+          colaboradorId,
+          'presidente',
+          {
+            tipo: 'pagar',
+            descricao: `${d.tipo === 'conta' ? 'Conta' : 'Boleto'} · ${d.beneficiario ?? 'lançado por foto'}`.slice(0, 200),
+            valor: Number(d.valorCentavos) / 100,
+            vencimento: d.vencimento ?? undefined,
+            fornecedorId: d.fornecedorId ?? undefined,
+            // 27/11/2026: a foto do boleto ou da conta, guardada na leitura, fica na conta a pagar (a mesma da tela).
+            ...(d.fotoRef ? { fotoRef: d.fotoRef } : {}),
+            // A chave estável do documento (FIN-R6-02): a retomada e o toque em corrida acham a mesma conta.
+            chave: chaveDoDocumento(documentoId),
+          } as any,
+          unidadeId,
+          { origem: 'mister' },
+        );
+      } catch (e: any) {
+        // A conta desta chave já existe com outro conteúdo (o vencimento foi corrigido depois): é a conta DESTE documento.
+        const ja = e?.getResponse?.()?.code === 'CONTA_JA_CADASTRADA' ? e.getResponse()?.details?.conta?.id : null;
+        if (!ja) throw e;
+        t = { id: ja };
+      }
       criada = t.id;
-      await this.db.execute(sql`update mister_documento set titulo_id = ${t.id}::uuid, atualizado_em = clock_timestamp() where id = ${documentoId}::uuid`);
+      // Quem LIGA a conta é quem lançou agora; o outro toque (ou a retomada de algo já ligado) não repete o "Lancei".
+      const [ligou] = linhas(
+        await this.db.execute(sql`
+          update mister_documento set titulo_id = ${t.id}::uuid, atualizado_em = clock_timestamp()
+           where id = ${documentoId}::uuid and titulo_id is null returning id`),
+      );
+      if (!ligou) return JA_FEITO;
       await this.auditar(tenantId, colaboradorId, 'mister_documento_lancado', documentoId, { titulo: t.id, valor: Number(d.valorCentavos) / 100 });
       return t.id;
     } catch (e: any) {

@@ -180,6 +180,7 @@ import { canceladoComVendaDePe, concluidoSemPagamento, pixSemEstorno, vendaComNo
 import { primeiroNome } from './mister.regras';
 import { diaCurto, montarAgenda, periodoDaAgenda } from './mister-clima-eventos';
 import { lerCalendarioDaLoja, lerChuvaNaVespera, lerCidadeDaLoja, lerClimaDaCidade, lerEventosDaBase } from './mister-clima-eventos.leitura';
+import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { JANELA_DA_COMPARACAO, TIPOS_DE_COMPARACAO, type TipoDeComparacao, compararDias, diasDeChuva, diasDoTipo, nomeDaComparacao } from './mister-comparacao-dias';
 import {
   ParteDoVencimento,
@@ -1603,20 +1604,23 @@ export class MisterFerramentasService {
       // Não é mais uma faixa: junta as vencidas e as que vencem até o fim do mês ("quanto devo neste mês").
       ['ateOFimDoMes', sql`t.vencimento <= ${fim}::date`],
     ];
+    // O SALDO em aberto, não o valor cheio (rodada 6 da auditoria do Financeiro): depois de baixar R$ 400 de um boleto de
+    // R$ 1.284,90, a tela mostrava R$ 884,90 e o Mister ainda R$ 1.284,90. A mesma regra do Financeiro (`common/saldo-do-titulo`);
+    // a conta já coberta pelas baixas (saldo ≤ 0) não entra.
     const colunas = sql.join(
-      faixas.map(([k, c]) => sql`count(*) filter (where ${c})::int as ${sql.raw(`"n_${k}"`)}, coalesce(sum(t.valor) filter (where ${c}), 0) as ${sql.raw(`"v_${k}"`)}`),
+      faixas.map(([k, c]) => sql`count(*) filter (where ${c})::int as ${sql.raw(`"n_${k}"`)}, coalesce(sum(${SALDO_DEVIDO}) filter (where ${c}), 0) as ${sql.raw(`"v_${k}"`)}`),
       sql`, `,
     );
     const de = sql`
       from titulo_financeiro t
       left join fornecedor f on f.id = t.fornecedor_id and f.tenant_id = t.tenant_id
-      where t.tenant_id = ${e.tenantId} and t.status = 'aberto' ${sqlUnidade('t.unidade_id', loja.atual)} ${filtro}`;
-    const totais = linhas(await this.db.execute(sql`select t.tipo, count(*)::int as n, coalesce(sum(t.valor), 0) as v, ${colunas} ${de} and t.tipo in ('pagar', 'receber') group by t.tipo`));
+      where t.tenant_id = ${e.tenantId} and t.status = 'aberto' and ${SALDO_DO_TITULO} > 0 ${sqlUnidade('t.unidade_id', loja.atual)} ${filtro}`;
+    const totais = linhas(await this.db.execute(sql`select t.tipo, count(*)::int as n, coalesce(sum(${SALDO_DEVIDO}), 0) as v, ${colunas} ${de} and t.tipo in ('pagar', 'receber') group by t.tipo`));
     // O código do boleto lançado por foto (o documento do Mister que virou esta conta): a linha digitável e o Pix copia e cola
     // lidos e conferidos na foto — para a pessoa pedir "me manda o código do boleto da JFC" e pagar.
     const proximas = linhas(
       await this.db.execute(sql`
-        select t.descricao, f.nome as fornecedor, t.valor, t.vencimento::text as vencimento, t.foto_ref is not null as "temFoto",
+        select t.descricao, f.nome as fornecedor, ${SALDO_DEVIDO} as valor, t.valor as "valorDaConta", t.vencimento::text as vencimento, t.foto_ref is not null as "temFoto",
                (select d.linha_digitavel from mister_documento d where d.titulo_id = t.id and d.tenant_id = t.tenant_id order by d.criado_em desc limit 1) as "linhaDigitavel",
                (select d.dados ->> 'pix' from mister_documento d where d.titulo_id = t.id and d.tenant_id = t.tenant_id order by d.criado_em desc limit 1) as pix
         ${de} and t.tipo = 'pagar'
@@ -1644,7 +1648,11 @@ export class MisterFerramentasService {
         proximasAPagar: proximas.map((p) => ({
           descricao: String(p.descricao ?? '').replace(/\s+/g, ' ').trim().slice(0, 60),
           fornecedor: p.fornecedor ? String(p.fornecedor).slice(0, 60) : null,
+          // O que falta pagar; com baixa parcial, o valor cheio da conta ao lado (a origem do número — V105/V132).
           valor: dinheiro(p.valor),
+          ...(Math.round(Number(p.valor) * 100) !== Math.round(Number(p.valorDaConta) * 100)
+            ? { valorDaConta: dinheiro(p.valorDaConta), jaPago: dinheiro(Number(p.valorDaConta) - Number(p.valor)) }
+            : {}),
           vencimento: p.vencimento ? diaMes(String(p.vencimento)) : null,
           situacao: situacao(p.vencimento ? String(p.vencimento) : null),
           // O código para pagar: só com os valores liberados (o mesmo de quem vê a conta na tela).

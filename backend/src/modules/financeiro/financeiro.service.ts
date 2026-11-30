@@ -29,6 +29,7 @@ import {
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { ocorrenciasDaSerie, proximaData } from '../../common/regras-negocio';
+import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
 import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
@@ -45,19 +46,8 @@ import { agendadosParaDepois, baixarPendenciasAntigas, escopoDoTurno, EVENTO_CAN
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/**
- * O saldo em aberto do título `t` (valor − baixas líquidas), para as leituras: lista, resumo e projeção mostram o que ainda
- * falta pagar ou receber, não o valor cheio (baixa parcial — docs/logica-negocio.md §2.1; FIN-R1-02).
- */
-const SALDO_DO_TITULO = sql`(t.valor - coalesce((
-  select sum(case when l.tipo = (case when t.tipo = 'pagar' then 'saida' else 'entrada' end) then l.valor else -l.valor end)
-    from lancamento_caixa l
-   where l.tenant_id = t.tenant_id and l.titulo_id = t.id), 0))`;
-/**
- * O que a conta ainda DEVE, nunca negativo — para as SOMAS (resumo, fluxo, projeção). FIN-R4-02: a conta paga a mais (juros)
- * e reaberta por um estorno tinha saldo −R$ 10, e o negativo abatia o total devido das OUTRAS contas (R$ 10 a pagar viravam 0).
- */
-const SALDO_DEVIDO = sql`greatest(${SALDO_DO_TITULO}, 0)`;
+// O saldo em aberto do título `t` (valor − baixas líquidas — FIN-R1-02) e o que ele ainda DEVE, nunca negativo, para as somas
+// (FIN-R4-02): a regra mora em `common/saldo-do-titulo.ts`, a MESMA do Mister (rodada 6).
 /**
  * A situação que a conta TEM de fato (FIN-R4-02, parcial da rodada 5): a conta que versões antigas deixaram "aberta" mas já
  * coberta pelas baixas líquidas (saldo ≤ 0) aparece e age como QUITADA — ia para "A pagar" com saldo −R$ 10 e o "Pagar"
@@ -607,11 +597,18 @@ export class FinanceiroService {
    */
   private async canceladasPeloNaoRepete(tx: any, tenantId: string, ids: string[]): Promise<Set<string>> {
     if (!ids.length) return new Set();
+    // Decide pela ÚLTIMA ação sobre a filha (FIN-R4-05, parcial da rodada 6): desligar, religar (ela reabre) e depois a pessoa
+    // EXCLUIR à mão — a trilha ainda tinha o cancelamento automático antigo, e pagar a mãe ressuscitava a filha excluída. Só
+    // volta a que foi cancelada pelo "Não repete" e não foi tocada depois (nem reaberta, nem excluída pela pessoa).
     const r: any = await tx.execute(sql`
-      select distinct a.entidade_id::text as id
-        from audit_log a
-       where a.tenant_id = ${tenantId} and a.acao = 'cancelou_titulo' and a.detalhe ->> 'motivo' = 'recorrencia_desligada'
-         and a.entidade_id in (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})`);
+      select x.id from (
+        select distinct on (a.entidade_id) a.entidade_id::text as id, a.acao, a.detalhe ->> 'motivo' as motivo
+          from audit_log a
+         where a.tenant_id = ${tenantId} and a.acao in ('cancelou_titulo', 'reabriu_titulo')
+           and a.entidade_id in (${sql.join(ids.map((v) => sql`${v}::uuid`), sql`, `)})
+         order by a.entidade_id, a.seq desc nulls last, a.created_at desc, a.id desc
+      ) x
+       where x.acao = 'cancelou_titulo' and x.motivo = 'recorrencia_desligada'`);
     return new Set((r.rows ?? r).map((x: any) => x.id));
   }
 
@@ -752,6 +749,24 @@ export class FinanceiroService {
           .select({ id: lancamentoCaixa.id, valor: lancamentoCaixa.valor, forma: lancamentoCaixa.forma, data: lancamentoCaixa.data })
           .from(lancamentoCaixa)
           .where(and(eq(lancamentoCaixa.id, idBaixa), eq(lancamentoCaixa.tenantId, tenantId)));
+        if (ja && dto.valor == null) {
+          // A intenção da chave (FIN-R2-05, parcial da rodada 6): a baixa PARCIAL de R$ 40 reenviada com a mesma chave pedindo a
+          // QUITAÇÃO (sem valor) voltava "repetido" com R$ 60 em aberto. Sem valor = "quitar o que faltava" — só é a mesma
+          // intenção se a baixa gravada quitou o que faltava naquela hora (o saldo de antes dela, pelas baixas anteriores).
+          const r: any = await tx.execute(sql`
+            select coalesce(sum(case when tipo = ${t.tipo === 'pagar' ? 'saida' : 'entrada'} then valor else -valor end), 0)::text as v
+              from lancamento_caixa
+             where tenant_id = ${tenantId} and titulo_id = ${t.id} and id <> ${ja.id}
+               and created_at < (select g.created_at from lancamento_caixa g where g.id = ${ja.id})`);
+          const saldoAntesCent = Math.round(Number(t.valor) * 100) - Math.round(Number((r.rows ?? r)[0]?.v ?? 0) * 100);
+          const gravadoCent = Math.round(Number(ja.valor) * 100);
+          if (gravadoCent < saldoAntesCent)
+            throw new ConflictException({
+              message: `Esta chave registrou uma baixa PARCIAL de ${formatarReais(gravadoCent)}, não a quitação. Para quitar o que falta, abra o pagamento de novo.`,
+              code: 'BAIXA_JA_REGISTRADA',
+              details: { valor: gravadoCent / 100, forma: ja.forma ?? null, data: String(ja.data ?? '').slice(0, 10), parcial: true },
+            });
+        }
         if (ja) {
           // A chave vale para AQUELA baixa (FIN-R2-05, parcial da rodada 3): reenviada com outro valor ou outra forma (a pessoa
           // mudou o diálogo depois da falha), a resposta dizia "repetido" e a tela "baixa registrada" — com o valor e a forma
@@ -982,19 +997,28 @@ export class FinanceiroService {
 
   // Resumo p/ o topo da tela (base do fluxo de caixa — H2).
   async resumo(tenantId: string, atual: string | null = null) {
+    // O dia de hoje NA LOJA, lido antes da transação (V136: dentro dela, só o `tx`).
+    const hoje = await this.dataNaLoja(tenantId, atual);
     // As contas e o saldo do caixa lidos no MESMO instantâneo (como a projeção, FIN-R2-24): eram duas leituras soltas, e a
     // conta paga entre elas aparecia ainda "a pagar" com a saída já tirada do saldo — o mesmo dinheiro contado duas vezes.
     const { r, c } = await this.db.transaction(
       async (tx: any) => ({
+        // A baixa com data FUTURA que versões antigas gravaram (FIN-R5-05, parcial da rodada 6) ainda é obrigação: entra no
+        // "a pagar/receber" até o dia dela, e fora do saldo de hoje.
         r: await tx.execute(sql`
           select
-            coalesce(sum(case when t.tipo='pagar' then ${SALDO_DEVIDO} else 0 end),0) as "aPagar",
-            coalesce(sum(case when t.tipo='receber' then ${SALDO_DEVIDO} else 0 end),0) as "aReceber"
+            coalesce(sum(case when t.tipo='pagar' then ${SALDO_DEVIDO} else 0 end),0)
+              + (select coalesce(sum(l.valor), 0) from lancamento_caixa l
+                  where l.tenant_id=${tenantId} and l.titulo_id is not null and l.tipo='saida' and l.data > ${hoje}::date ${sqlUnidade('l.unidade_id', atual)}) as "aPagar",
+            coalesce(sum(case when t.tipo='receber' then ${SALDO_DEVIDO} else 0 end),0)
+              + (select coalesce(sum(l.valor), 0) from lancamento_caixa l
+                  where l.tenant_id=${tenantId} and l.titulo_id is not null and l.tipo='entrada' and l.data > ${hoje}::date ${sqlUnidade('l.unidade_id', atual)}) as "aReceber"
           from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
         `),
+        // O saldo de HOJE: só o que entrou e saiu até o dia da loja.
         c: await tx.execute(sql`
           select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as "saldoCaixa"
-          from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
+          from lancamento_caixa where tenant_id=${tenantId} and data <= ${hoje}::date ${sqlUnidade('unidade_id', atual)}
         `),
       }),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
@@ -1020,12 +1044,21 @@ export class FinanceiroService {
     const limite = somarDias(hoje, dias);
     // O saldo do caixa e as contas lidos no MESMO instantâneo (FIN-R2-24 da auditoria de 29/11/2026): eram duas leituras
     // soltas, e a conta paga entre elas sumia das contas sem a saída ter entrado no saldo — R$ 100 de saldo "sobrando".
-    const { saldoAtual, linhas, ocorrencias } = await this.db.transaction(
+    const { saldoAtual, linhas, ocorrencias, futuros } = await this.db.transaction(
       async (tx: any) => {
+        // O saldo de HOJE só com o que já aconteceu (FIN-R5-05, parcial da rodada 6): a baixa com data futura que a versão
+        // anterior gravou punha +R$ 120 no saldo de hoje. Ela entra na projeção, no dia dela (`futuros`).
         const c: any = await tx.execute(sql`
           select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as saldo
-          from lancamento_caixa where tenant_id=${tenantId} ${sqlUnidade('unidade_id', atual)}
+          from lancamento_caixa where tenant_id=${tenantId} and data <= ${hoje}::date ${sqlUnidade('unidade_id', atual)}
         `);
+        const f: any = await tx.execute(sql`
+          select data::text as data,
+                 coalesce(sum(valor) filter (where tipo = 'entrada'), 0)::text as entradas,
+                 coalesce(sum(valor) filter (where tipo = 'saida'), 0)::text as saidas
+            from lancamento_caixa
+           where tenant_id=${tenantId} and data > ${hoje}::date and data <= ${limite}::date ${sqlUnidade('unidade_id', atual)}
+           group by data`);
         const t: any = await tx.execute(sql`
           select t.vencimento::text as data, t.tipo, coalesce(sum(${SALDO_DEVIDO}),0)::text as valor
           from titulo_financeiro t
@@ -1039,6 +1072,7 @@ export class FinanceiroService {
           saldoAtual: Number((c.rows ?? c)[0].saldo),
           linhas: t.rows ?? t,
           ocorrencias: await this.ocorrenciasRecorrentes(tx, tenantId, hoje, limite, atual),
+          futuros: (f.rows ?? f) as { data: string; entradas: string; saidas: string }[],
         };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
@@ -1059,6 +1093,13 @@ export class FinanceiroService {
       if (o.tipo === 'pagar') cur.aPagar += o.centavos;
       else cur.aReceber += o.centavos;
       mapa.set(o.data, cur);
+    }
+    // Os lançamentos com data futura, no dia deles (FIN-R5-05, parcial da rodada 6).
+    for (const m of futuros) {
+      const cur = mapa.get(m.data) ?? { aPagar: 0, aReceber: 0 };
+      cur.aReceber += paraCentavos(m.entradas);
+      cur.aPagar += paraCentavos(m.saidas);
+      mapa.set(m.data, cur);
     }
 
     let saldo = paraCentavos(saldoAtual);
@@ -1188,11 +1229,16 @@ export class FinanceiroService {
                                 where l.tenant_id = ${tenantId} and l.comanda_id = c.id and l.tipo = 'entrada' and l.estorno_de is null
                                   and coalesce(l.categoria, '') not in ('sangria', 'suprimento') and l.id not in (${estornados})
                                   and l.data < ${inicio})`;
+    // Em CENTAVOS por comanda (FIN-R6-08 da auditoria de 30/11/2026): a parte da gorjeta de cada comanda é arredondada NELA, e só
+    // depois somada — R$ 0,954… por filial virava R$ 0,95 em cada loja e R$ 1,91 na rede (a soma das frações arredondada uma vez
+    // só). Recebimentos em datas diferentes: a diferença dos ACUMULADOS arredondados (até o fim do período menos o de antes),
+    // então os meses somam a gorjeta inteira da comanda, centavo a centavo.
     const gorj: any = await tx.execute(sql`
       select coalesce(sum(case
                when pc.total is not null then
-                 least(pc.g, greatest(0, (ant.v + e.recebido) - (pc.total - pc.g))) - least(pc.g, greatest(0, ant.v - (pc.total - pc.g)))
-               when c.total > 0 then ${gorjetaComanda('c')} * least(1, e.recebido / c.total)
+                 round(least(pc.g, greatest(0, (ant.v + e.recebido) - (pc.total - pc.g))), 2) - round(least(pc.g, greatest(0, ant.v - (pc.total - pc.g))), 2)
+               when c.total > 0 then
+                 round(${gorjetaComanda('c')} * least(1, (ant.v + e.recebido) / c.total), 2) - round(${gorjetaComanda('c')} * least(1, ant.v / c.total), 2)
                else 0 end), 0) as v
         from (select comanda_id, sum(valor) as recebido ${entradas} and comanda_id is not null group by comanda_id) e
         join comanda c on c.id = e.comanda_id and c.tenant_id = ${tenantId}
