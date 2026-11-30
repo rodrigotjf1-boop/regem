@@ -129,13 +129,14 @@ import {
   reembolsarPagamentoMP,
   estornarTudoMP,
   assinaturaWebhookMPOk,
-  consultarEstornoMP,
+  lerEstornoMP,
+  devolvidoConciliado,
   valoresDoPagamentoMP,
   situacaoDoEstornoMP,
 } from '../../common/mercadopago';
 import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank, situacaoDaDevolucaoPagBank } from '../../common/pagbank';
 import { criarPixRede, consultarDevolucaoRede, consultarPagamentoRede, reembolsarPagamentoRede, type ConsultaPixRede, type CredencialRede } from '../../common/erede';
-import { GATEWAYS_DO_PIX } from '../../common/prazo-estorno-pix';
+import { GATEWAYS_DO_PIX, PRAZO_DO_DESFECHO_DIAS } from '../../common/prazo-estorno-pix';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { lerCredencialRede } from '../../common/credencial-rede';
 import { ehServidorLocal } from '../../common/modo';
@@ -3611,11 +3612,28 @@ export class CardapioService {
    * QUANTO voltou de um estorno já feito (FIN-R4-04, rodada 5): repete só a LEITURA, nunca o estorno. `informa: false` = o provedor
    * não diz o valor (nada a conferir); lança quando o provedor está fora do ar agora (a rotina lê de novo depois).
    */
-  async valorDevolvido(tenantId: string, provedor: string, paymentId: string, protocolo: string | null): Promise<{ informa: boolean; devolvido: number | null }> {
+  async valorDevolvido(
+    tenantId: string,
+    provedor: string,
+    paymentId: string,
+    protocolo: string | null,
+    /** Quando o estorno foi dado por feito: a divergência com o reembolso só se espera por PRAZO_DO_DESFECHO_DIAS a partir dele. */
+    feitoEm: Date | string | null = null,
+  ): Promise<{ informa: boolean; devolvido: number | null }> {
     if (provedor === 'mercadopago') {
       const t = await this.resolveMpToken(tenantId);
       if (!t) throw new Error('sem o token do Mercado Pago');
-      return { informa: true, devolvido: (await valoresDoPagamentoMP(t, paymentId)).devolvido };
+      const pagamento = (await valoresDoPagamentoMP(t, paymentId)).devolvido;
+      // FIN-R4-04 (rodada 6): o pagamento conciliado com o reembolso que o protocolo confirmou. O pagamento que ainda não o mostra
+      // (o Mercado Pago atualiza depois) não vira "voltou R$ 0": a leitura volta depois (lança). Divergência que passa de 3 dias do
+      // "feito" vale o pagamento (o aviso da diferença sai) — a espera não esconde para sempre uma tarifa que ficou.
+      if (protocolo) {
+        const reembolso = await lerEstornoMP(t, paymentId, protocolo);
+        const venceu = feitoEm != null && Date.now() - new Date(feitoEm).getTime() > PRAZO_DO_DESFECHO_DIAS * 86_400_000;
+        if (reembolso.situacao === 'feito' && devolvidoConciliado(pagamento, reembolso.valor) == null && !venceu)
+          throw new Error(`o pagamento ainda não mostra o reembolso de R$ ${Number(reembolso.valor).toFixed(2)} que o Mercado Pago confirmou`);
+      }
+      return { informa: true, devolvido: pagamento };
     }
     if (provedor === 'pagseguro') {
       const t = await this.resolvePagseguroToken(tenantId);
@@ -3650,10 +3668,13 @@ export class CardapioService {
     if (provedor === 'mercadopago') {
       const t = await this.resolveMpToken(tenantId);
       if (!t) throw new Error('sem o token do Mercado Pago');
-      const situacao = await consultarEstornoMP(t, paymentId, protocolo);
-      // O que voltou é o do PAGAMENTO (`transaction_amount_refunded`), como no estorno direto (ERR-472).
-      const devolvido = situacao === 'feito' ? ((await valoresDoPagamentoMP(t, paymentId).catch(() => null))?.devolvido ?? null) : null;
-      return { situacao, devolvido };
+      const reembolso = await lerEstornoMP(t, paymentId, protocolo);
+      const situacao = reembolso.situacao;
+      // O que voltou é o do PAGAMENTO (`transaction_amount_refunded`), como no estorno direto (ERR-472) — CONCILIADO com o reembolso
+      // confirmado (FIN-R4-04, rodada 6): o pagamento que ainda mostra menos que o reembolso aprovado (zero, o Mercado Pago atualiza
+      // depois) fica `null` — a conferência dos valores lê de novo, só a leitura, antes de qualquer aviso de diferença.
+      const pagamento = situacao === 'feito' ? ((await valoresDoPagamentoMP(t, paymentId).catch(() => null))?.devolvido ?? null) : null;
+      return { situacao, devolvido: situacao === 'feito' ? devolvidoConciliado(pagamento, reembolso.valor) : null };
     }
     if (provedor === 'pagseguro') {
       const t = await this.resolvePagseguroToken(tenantId);

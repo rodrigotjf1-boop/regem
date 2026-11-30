@@ -164,7 +164,7 @@ export async function reembolsarPagamentoMP(
   valor?: number,
   /** Outra chave de idempotência para OUTRO pedido de estorno do mesmo pagamento (a 2ª forma do `estornarTudoMP`). */
   chave = `refund-${paymentId}`,
-): Promise<{ id: string; status: string }> {
+): Promise<{ id: string; status: string; valor: number | null }> {
   const body = valor != null ? JSON.stringify({ amount: Math.round(Number(valor) * 100) / 100 }) : undefined;
   const res = await fetch(`${API}/v1/payments/${paymentId}/refunds`, {
     method: 'POST',
@@ -181,7 +181,26 @@ export async function reembolsarPagamentoMP(
     throw new Error(`Mercado Pago refund ${res.status}: ${txt.slice(0, 200)}`);
   }
   const j: any = await res.json();
-  return { id: String(j.id ?? ''), status: j.status ?? 'approved' };
+  return { id: String(j.id ?? ''), status: j.status ?? 'approved', valor: valorDoReembolso(j) };
+}
+
+/** O `amount` do reembolso ("Valor do reembolso" — a doc oficial do refund, GET e POST, conferida em 30/11/2026); sem ele, `null`. */
+function valorDoReembolso(j: any): number | null {
+  const v = Number(j?.amount);
+  return j?.amount != null && Number.isFinite(v) ? v : null;
+}
+
+/**
+ * O VALOR DEVOLVIDO conciliado com o reembolso CONFIRMADO (FIN-R4-04, rodada 6 do Financeiro): o reembolso aprovado de R$ 10 com o
+ * pagamento ainda mostrando `transaction_amount_refunded` ZERO (o Mercado Pago atualiza o pagamento depois) virava "voltou R$ 0" e um
+ * caso mandando a loja devolver os R$ 10. O pagamento é a fonte do quanto voltou (ERR-472) — mas só quando ele JÁ mostra o reembolso
+ * que o protocolo confirmou: `devolvidoAntes` + o valor do reembolso. Divergiu → `null` ("ainda não se sabe"): quem chama repete SÓ a
+ * leitura depois, nunca o estorno. Sem o valor do reembolso, vale o do pagamento (como antes).
+ */
+export function devolvidoConciliado(pagamento: number | null | undefined, reembolso: number | null | undefined, devolvidoAntes = 0): number | null {
+  if (pagamento == null || !Number.isFinite(Number(pagamento))) return null;
+  if (reembolso != null && Number(pagamento) + 0.005 < Number(devolvidoAntes) + Number(reembolso)) return null;
+  return Number(pagamento);
 }
 
 /**
@@ -197,13 +216,22 @@ export function situacaoDoEstornoMP(status: string | null | undefined): 'feito' 
 
 /** A situação de um reembolso pelo id (`GET /v1/payments/{id}/refunds/{refund_id}`). Lança em falha da consulta. */
 export async function consultarEstornoMP(token: string, paymentId: string, refundId: string): Promise<'feito' | 'processando' | 'negado'> {
+  return (await lerEstornoMP(token, paymentId, refundId)).situacao;
+}
+
+/** O reembolso pelo id: a situação e o VALOR dele (`amount`; FIN-R4-04, rodada 6 — para conciliar com o pagamento). Lança em falha. */
+export async function lerEstornoMP(
+  token: string,
+  paymentId: string,
+  refundId: string,
+): Promise<{ situacao: 'feito' | 'processando' | 'negado'; valor: number | null }> {
   const res = await fetch(`${API}/v1/payments/${encodeURIComponent(paymentId)}/refunds/${encodeURIComponent(refundId)}`, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(FIN_TIMEOUT_CONSULTA_MS),
   });
   if (!res.ok) throw new Error(`Mercado Pago refund status ${res.status}`);
   const j: any = await res.json();
-  return situacaoDoEstornoMP(j?.status);
+  return { situacao: situacaoDoEstornoMP(j?.status), valor: valorDoReembolso(j) };
 }
 
 /** O valor pago e o quanto já voltou ao cliente (`transaction_amount` e `transaction_amount_refunded` do pagamento). */
@@ -235,7 +263,7 @@ export async function estornarTudoMP(
   if (antes?.total != null && antes.devolvido >= antes.total - 0.005) {
     return { id: '', status: 'refunded', total: antes.total, devolvido: antes.devolvido };
   }
-  let r: { id: string; status: string };
+  let r: { id: string; status: string; valor?: number | null };
   if (antes?.total != null) {
     const falta = Math.round((antes.total - antes.devolvido) * 100) / 100;
     try {
@@ -248,7 +276,10 @@ export async function estornarTudoMP(
     r = await reembolsarPagamentoMP(token, paymentId);
   }
   const depois = await valoresDoPagamentoMP(token, paymentId).catch(() => null);
-  return { ...r, total: depois?.total ?? antes?.total ?? null, devolvido: depois ? depois.devolvido : null };
+  // O pagamento que ainda não mostra o reembolso aprovado agora (FIN-R4-04, rodada 6): `null` — a conferência lê de novo depois,
+  // pelo protocolo (`id`), em vez de gravar "voltou R$ 0".
+  const devolvido = depois ? devolvidoConciliado(depois.devolvido, r.valor ?? null, antes?.devolvido ?? 0) : null;
+  return { id: r.id, status: r.status, total: depois?.total ?? antes?.total ?? null, devolvido };
 }
 
 // Consulta o status de um pagamento (usado pelo webhook).

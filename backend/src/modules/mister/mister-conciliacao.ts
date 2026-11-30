@@ -2,7 +2,8 @@ import { sql } from 'drizzle-orm';
 import { brutoPedido } from '../../common/faturamento';
 import { sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { FUSO_SQL, noPeriodo } from '../../common/fuso-sql';
-import { GATEWAYS_DO_PIX, PRAZO_DO_DESFECHO_DIAS } from '../../common/prazo-estorno-pix';
+import { A_CONFIRMAR_DO_ESTORNO, GATEWAYS_DO_PIX, PRAZO_DO_DESFECHO_DIAS, VOLTAS_DA_CONSULTA_DEPOIS_DAS_TENTATIVAS } from '../../common/prazo-estorno-pix';
+import { TENTATIVAS_DO_ESTORNO_DO_ADICIONAL } from '../cardapio/adicional-pix';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -48,7 +49,13 @@ const parte = (total: any, exemplos: any[]): ParteDaConciliacao => ({ quantos: N
  * 1) Pix pago em pedido cancelado sem o estorno feito: sem pedido de estorno há mais de 10 min, estorno que falhou, ou
  * pendente/processando parado há mais de 10 min. Mais o Pix do item posto depois (mig 373) que falhou ao estornar.
  */
-export async function pixSemEstorno(db: any, e: EscopoDaConciliacao): Promise<ParteDaConciliacao & { adicionaisQueFalharam: number; valorDosAdicionais: number }> {
+export async function pixSemEstorno(
+  db: any,
+  e: EscopoDaConciliacao,
+): Promise<ParteDaConciliacao & { adicionaisQueFalharam: number; valorDosAdicionais: number; adicionaisAConfirmar: number; valorDosAConfirmar: number }> {
+  // O estorno A CONFIRMAR (FIN-R5-04, rodada 6): sem resposta do provedor — a rotina só lê a cada 5 min (o `atualizado_em` anda),
+  // então entra pela marca, e a situação diz "conferir antes de devolver à mão" (V74: a mesma regra da rotina).
+  const aConfirmar = sql`(es.situacao in ('pendente', 'processando') and es.estorno_id is null and es.tentativas >= ${A_CONFIRMAR_DO_ESTORNO})`;
   const onde = sql`
     from pedido_externo pe
     left join pedido_estorno es on es.pedido_id = pe.id
@@ -58,7 +65,7 @@ export async function pixSemEstorno(db: any, e: EscopoDaConciliacao): Promise<Pa
      and pe.sinal_status is null
      ${sqlUnidadeOuRede('pe.unidade_id', e.unidade)} and ${noPeriodo('pe.cancelado_em', e.ini, e.fim)}
      and pe.cancelado_em < now() - make_interval(mins => ${FOLGA_DA_CONCILIACAO_MIN})
-     and (es.id is null or es.situacao = 'falhou'
+     and (es.id is null or es.situacao = 'falhou' or ${aConfirmar}
           or (es.situacao in ('pendente', 'processando')
               and (es.estorno_id is not null or es.atualizado_em < now() - make_interval(mins => ${FOLGA_DA_CONCILIACAO_MIN}))))`;
   const [total] = linhas(await db.execute(sql`select count(*)::int as qtd, coalesce(sum(pe.total), 0) as valor ${onde}`));
@@ -69,6 +76,7 @@ export async function pixSemEstorno(db: any, e: EscopoDaConciliacao): Promise<Pa
              -- O estorno EM PROCESSAMENTO no provedor (o protocolo guardado, rodada 3 do Financeiro): "aguardando o banco" até o
              -- prazo do desfecho; só depois dele é "parado" (a rotina do estorno o passa a uma pessoa no mesmo prazo).
              case when es.id is null then 'sem_pedido_de_estorno' when es.situacao = 'falhou' then 'estorno_falhou'
+                  when ${aConfirmar} then 'estorno_a_confirmar'
                   when es.estorno_id is not null and es.situacao in ('pendente', 'processando')
                        and es.criado_em > now() - make_interval(days => ${PRAZO_DO_DESFECHO_DIAS}) then 'aguardando_banco'
                   else 'estorno_parado' end as situacao,
@@ -78,16 +86,27 @@ export async function pixSemEstorno(db: any, e: EscopoDaConciliacao): Promise<Pa
        order by pe.cancelado_em desc
        limit ${EXEMPLOS_DA_CONCILIACAO}`),
   );
-  // O Pix do item posto depois que falhou ao estornar (a tabela é a do adicional; o valor é só o do item).
+  // O Pix do item posto depois que falhou ao estornar (a tabela é a do adicional; o valor é só o do item) — e o que ficou A
+  // CONFIRMAR (sem resposta do gateway: conferir antes de devolver à mão), contado à parte.
+  const adicionalAConfirmar = sql`(a.situacao in ('estornar', 'estornando') and a.estorno_id is null
+    and a.tentativas >= ${TENTATIVAS_DO_ESTORNO_DO_ADICIONAL + VOLTAS_DA_CONSULTA_DEPOIS_DAS_TENTATIVAS})`;
   const adicionais = linhas(
     await db.execute(sql`
-      select count(*)::int as qtd, coalesce(sum(a.valor), 0) as valor
+      select count(*) filter (where a.situacao = 'falhou')::int as qtd, coalesce(sum(a.valor) filter (where a.situacao = 'falhou'), 0) as valor,
+             count(*) filter (where ${adicionalAConfirmar})::int as qtd_a_confirmar,
+             coalesce(sum(a.valor) filter (where ${adicionalAConfirmar}), 0) as valor_a_confirmar
         from pedido_adicional_pix a
         join pedido_externo pe on pe.id = a.pedido_id and pe.tenant_id = a.tenant_id
-       where a.tenant_id = ${e.tenantId}::uuid and a.situacao = 'falhou'
+       where a.tenant_id = ${e.tenantId}::uuid and (a.situacao = 'falhou' or ${adicionalAConfirmar})
          ${sqlUnidadeOuRede('pe.unidade_id', e.unidade)} and ${noPeriodo('a.atualizado_em', e.ini, e.fim)}`),
   );
-  return { ...parte(total, exemplos), adicionaisQueFalharam: Number(adicionais[0]?.qtd) || 0, valorDosAdicionais: numero(adicionais[0]?.valor) };
+  return {
+    ...parte(total, exemplos),
+    adicionaisQueFalharam: Number(adicionais[0]?.qtd) || 0,
+    valorDosAdicionais: numero(adicionais[0]?.valor),
+    adicionaisAConfirmar: Number(adicionais[0]?.qtd_a_confirmar) || 0,
+    valorDosAConfirmar: numero(adicionais[0]?.valor_a_confirmar),
+  };
 }
 
 /** 2) Pedido cancelado com a venda ainda de pé: a comanda dele continua fechada. */

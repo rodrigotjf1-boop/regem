@@ -1,4 +1,4 @@
-import { estornarTudoMP } from './mercadopago';
+import { devolvidoConciliado, estornarTudoMP } from './mercadopago';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -87,5 +87,25 @@ describe('estorno total do Pix pelo Mercado Pago (ERR-472)', () => {
     }) as any;
     await expect(estornarTudoMP('tk', '123')).rejects.toThrow('Mercado Pago refund 503');
     expect(posts).toBe(1);
+  });
+
+  // FIN-R4-04 (rodada 6 do Financeiro): o reembolso APROVADO de R$ 10 e o pagamento ainda com `transaction_amount_refunded` ZERO (o
+  // Mercado Pago atualiza depois) gravavam "voltou R$ 0" — e a loja recebia um caso para devolver os R$ 10.
+  it('FIN-R4-04 (rodada 6): o reembolso aprovado de R$ 10 com o pagamento ainda em ZERO não vira "voltou R$ 0" — fica sem valor (a leitura volta depois)', async () => {
+    global.fetch = (async (_url: string, init: any = {}) => {
+      if ((init.method ?? 'GET') === 'GET') return { ok: true, status: 200, json: async () => ({ transaction_amount: 10, transaction_amount_refunded: 0 }) } as any;
+      return { ok: true, status: 201, json: async () => ({ id: 777, status: 'approved', amount: 10 }) } as any;
+    }) as any;
+    expect(await estornarTudoMP('tk', '123')).toEqual({ id: '777', status: 'approved', total: 10, devolvido: null });
+  });
+
+  it('FIN-R4-04 (rodada 6): o valor devolvido só vale quando o pagamento já mostra o reembolso confirmado', () => {
+    expect(devolvidoConciliado(0, 10)).toBeNull(); // o pagamento ainda não atualizou
+    expect(devolvidoConciliado(10, 10)).toBe(10);
+    expect(devolvidoConciliado(9.5, 9.5)).toBe(9.5); // o reembolso menor (a tarifa): o pagamento concorda — a diferença se avisa
+    expect(devolvidoConciliado(64.54, null)).toBe(64.54); // sem o valor do reembolso: o do pagamento, como antes
+    expect(devolvidoConciliado(15, 10, 5)).toBe(15); // R$ 5 já devolvidos antes + o reembolso de R$ 10
+    expect(devolvidoConciliado(5, 10, 5)).toBeNull();
+    expect(devolvidoConciliado(null, 10)).toBeNull();
   });
 });

@@ -632,4 +632,119 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     expect(porProtocolo).toEqual({ [`prot-${aguardando.pagamento}`]: 'aguardando_banco', [`prot-${vencido.pagamento}`]: 'estorno_parado' });
     expect(r.quantos).toBe(2);
   });
+
+  // ── rodada 6 da auditoria do Financeiro (30/11/2026) ──
+  it('FIN-R6-01 (a fila do estorno): a falha do enfileirar (o pedido apagado no meio — a chave estrangeira) não para a volta: a fila anda', async () => {
+    const p = await pedido({ total: 15 });
+    await svc.enfileirar();
+    (svc as any).enfileirar = async () => {
+      throw new Error('inserção em "pedido_estorno" viola a chave estrangeira "pedido_estorno_pedido_id_fkey" (teste)');
+    };
+    try {
+      expect(await svc.volta()).toMatchObject({ enfileirados: 0 });
+    } finally {
+      delete (svc as any).enfileirar; // volta o do serviço
+    }
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'feito' });
+  });
+
+  it('FIN-R5-04 (rodada 6): sem resposta nenhuma do provedor, o estorno fica A CONFIRMAR (não "falhou") — o caso manda conferir antes; a leitura que volta confirma, sem pedir de novo', async () => {
+    const [{ id: lojaR6 }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja do a confirmar') returning id`, [T]);
+    const p = await pedido({ total: 10, provedor: 'pagseguro' });
+    await q(`update pedido_externo set unidade_id = $2, cancelado_em = now() - interval '20 minutes' where id = $1`, [p.id, lojaR6]);
+    // O PagBank aceitou o cancelamento mas a resposta se perdeu; daí em diante, nem o pedido nem a consulta respondem.
+    falhar = (pg) => pg === p.pagamento;
+    jaFeitoPor.set(p.pagamento!, new Error('PagBank order 503'));
+    for (let i = 0; i < 5; i++) await svc.volta();
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', tentativas: 5 });
+    const casos = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
+    expect(casos).toHaveLength(1);
+    expect(casos[0].prioridade).toBe('urgente');
+    expect(casos[0].mensagem).toMatch(
+      /^Não deu para confirmar se o estorno do Pix do pedido #\d+ \(R\$ 10,00\) saiu: o PagBank não respondeu às consultas\. ANTES de devolver à mão, confira no app do PagBank se a devolução já aparece — se aparece, não devolva de novo\./,
+    );
+    expect(casos[0].mensagem).not.toMatch(/não saiu: devolva o valor/);
+    // A conciliação do Mister vê o mesmo (V74): "a confirmar", não "falhou" nem "parado".
+    const hoje = hojeISO();
+    const escopo = { tenantId: T, unidade: lojaR6, ini: `${somarDias(hoje, -1)} 00:00:00`, fim: `${hoje} 23:59:59` };
+    expect((await pixSemEstorno(db, escopo)).exemplos.map((x: any) => x.situacao)).toEqual(['estorno_a_confirmar']);
+    const pedidos = chamadas.filter((c) => c.pagamento === p.pagamento).length;
+    expect(pedidos).toBe(5);
+    // Antes dos 5 min, nada; depois, SÓ a leitura — e o PagBank respondeu: já devolvido.
+    await svc.volta();
+    jaFeitoPor.set(p.pagamento!, { feito: true, devolvido: 10 });
+    await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
+    await svc.volta();
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: '10.00' });
+    expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(pedidos); // nunca pediu de novo
+    const normais = await q(`select mensagem from atendimento_chamado where pedido_id = $1 and prioridade = 'normal'`, [p.id]);
+    expect(normais.map((c: any) => c.mensagem)).toEqual([
+      expect.stringMatching(/^Confirmado: o estorno do Pix do pedido #\d+ \(R\$ 10,00\) saiu — o PagBank devolveu R\$ 10,00 ao cliente\. Não devolva à mão\.$/),
+    ]);
+    expect((await pixSemEstorno(db, escopo)).quantos).toBe(0);
+
+    // A Rede responde que NÃO devolveu: `falhou` e o caso "NÃO saiu" (o de conferir já estava na fila).
+    const r = await pedido({ total: 10, provedor: 'rede' });
+    falhar = (pg) => pg === r.pagamento;
+    jaFeitoPor.set(r.pagamento!, new Error('Rede status 503'));
+    for (let i = 0; i < 5; i++) await svc.volta();
+    expect(await estorno(r.id)).toMatchObject({ situacao: 'pendente', tentativas: 5 });
+    jaFeitoPor.set(r.pagamento!, { feito: false, devolvido: null });
+    await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [r.id]);
+    await svc.volta();
+    expect(await estorno(r.id)).toMatchObject({ situacao: 'falhou' });
+    const daRede = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1 order by criado_em`, [r.id]);
+    expect(daRede.map((c: any) => c.prioridade)).toEqual(['urgente', 'urgente']);
+    expect(daRede[1].mensagem).toMatch(/^Confirmado: o estorno do Pix do pedido #\d+ \(R\$ 10,00\) NÃO saiu — a Rede respondeu que a devolução não aparece\./);
+    expect(chamadas.filter((c) => c.pagamento === r.pagamento)).toHaveLength(5);
+  });
+
+  it('FIN-R4-04 (rodada 6): o Mercado Pago confirma o reembolso de R$ 10 pelo protocolo e o pagamento ainda mostra ZERO — nada de "voltou R$ 0" nem caso; quando o pagamento atualiza, fecha sem caso', async () => {
+    // O Mercado Pago de mentira, pela API (o `fetch`): o reembolso aprovado de R$ 10; o pagamento atualiza depois.
+    let devolvidoNoPagamento = 0;
+    const fetchAntes = global.fetch;
+    global.fetch = (async (url: any) => {
+      const u = new URL(String(url));
+      if (u.hostname !== 'api.mercadopago.com') throw new Error(`fora do teste: ${u.hostname}`);
+      if (/\/refunds\//.test(u.pathname)) return { ok: true, status: 200, json: async () => ({ id: 555, status: 'approved', amount: 10 }) } as any;
+      return { ok: true, status: 200, json: async () => ({ transaction_amount: 10, transaction_amount_refunded: devolvidoNoPagamento }) } as any;
+    }) as any;
+    // O CardapioService de verdade nessas duas leituras (o token da loja de mentira).
+    const real = Object.create(CardapioService.prototype);
+    real.resolveMpToken = async () => 'tk-teste';
+    const conferirAntes = gateway.conferirEstorno;
+    const lerAntes = gateway.valorDevolvido;
+    // Só para o pedido deste teste (a fila é de todas as empresas do banco: os outros seguem com o gateway de mentira).
+    const p = await pedido({ total: 10 });
+    (gateway as any).conferirEstorno = (...a: any[]) => (a[2] === p.pagamento ? real.conferirEstorno(...a) : (conferirAntes as any)(...a));
+    (gateway as any).valorDevolvido = (...a: any[]) => (a[2] === p.pagamento ? real.valorDevolvido(...a) : (lerAntes as any)(...a));
+    try {
+      situacaoDoPedido.set(p.pagamento!, 'processando'); // o reembolso fica em processamento: o protocolo
+      await svc.volta();
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', estorno_id: `est-${p.pagamento}` });
+      // A conferência do protocolo (30 min depois): aprovado de R$ 10, mas o pagamento ainda diz 0.
+      await q(`update pedido_estorno set atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [p.id]);
+      await svc.volta();
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: null });
+      expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+      // A leitura de 5 em 5 min: o pagamento ainda em zero — continua sem valor e sem caso.
+      const atrasar = () => q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
+      await atrasar();
+      await svc.volta();
+      expect(await estorno(p.id)).toMatchObject({ devolvido: null, diferenca_avisada_em: null });
+      expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+      // O Mercado Pago atualizou o pagamento: R$ 10 — gravado, e nenhum caso de diferença.
+      devolvidoNoPagamento = 10;
+      await atrasar();
+      await svc.volta();
+      expect(await estorno(p.id)).toMatchObject({ devolvido: '10.00' });
+      await svc.volta();
+      expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+      expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1); // o estorno não se repetiu
+    } finally {
+      global.fetch = fetchAntes;
+      (gateway as any).conferirEstorno = conferirAntes;
+      (gateway as any).valorDevolvido = lerAntes;
+    }
+  });
 });
