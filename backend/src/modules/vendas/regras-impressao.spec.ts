@@ -377,17 +377,18 @@ descrever('onde cada documento sai (regras por documento)', () => {
         l.comanda,
       ],
     );
-    // O par (adicional, preço do item de cima) de cada adicional da via.
+    // O par (adicional, preço do item) de cada adicional da via — na via do delivery o adicional sai embaixo do nome e o preço da
+    // linha depois dele: o adicional fica com o PRÓXIMO preço.
     const pares = (conteudo: string) => {
-      let preco = '';
+      const pendentes: string[] = [];
       const r: string[] = [];
       for (const linha of String(conteudo).toUpperCase().split('\n')) {
+        if (linha.includes('QUEIJO A')) pendentes.push('QUEIJO A');
+        if (linha.includes('MOLHO B')) pendentes.push('MOLHO B');
         const p = /\b(20|29)[,.]00\b/.exec(linha);
-        if (p) preco = p[1];
-        if (linha.includes('QUEIJO A')) r.push(`QUEIJO A@${preco}`);
-        if (linha.includes('MOLHO B')) r.push(`MOLHO B@${preco}`);
+        if (p) for (const a of pendentes.splice(0)) r.push(`${a}@${p[1]}`);
       }
-      return r.sort();
+      return [...r, ...pendentes.map((a) => `${a}@?`)].sort();
     };
     try {
       await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
@@ -418,7 +419,13 @@ descrever('onde cada documento sai (regras por documento)', () => {
        values ($1, $2, 'ifood', $3, 'retirada', $4::jsonb, 30, 'confirmado', $5)`,
       [l.t, l.u, `ext-${randomUUID()}`, JSON.stringify([{ descricao: 'Combo Bacon', quantidade: 1, precoUnitario: 30, complementos: 'Bacon · Bacon' }]), l.comanda],
     );
-    const bacons = (s: string) => String(s).toUpperCase().split('\n').filter((x) => /\bBACON\b/.test(x) && !/COMBO BACON/.test(x)).length;
+    // Quantos Bacon a via mostra: as linhas ("+ Bacon" duas vezes) ou o agrupado ("+ 2x Bacon") — o mesmo papel.
+    const bacons = (s: string) =>
+      String(s)
+        .toUpperCase()
+        .split('\n')
+        .filter((x) => /\bBACON\b/.test(x) && !/COMBO BACON/.test(x))
+        .reduce((n, x) => n + Number(/(\d+)\s*X\s+BACON/.exec(x)?.[1] ?? 1), 0);
     try {
       await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
       const [{ conteudo: primeira }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em limit 1`, [l.comanda]);

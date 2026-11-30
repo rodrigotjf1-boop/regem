@@ -2237,8 +2237,12 @@ export class ProducaoPedidoService {
   // mostra a lista e quem está no PC decide — imprimir (todos ou os escolhidos) ou descartar.
   // A ÚLTIMA lista da fila antiga que cada estação LEU (IMP-R2-04, rodada 3): a estação antiga manda "todos" sem os ids — o
   // servidor relia a lista NA HORA da confirmação e, com uma liberação no meio, o lote mudava e o 101º (que ninguém viu) entrava.
-  // Em memória do processo, por estação (poucas por loja); vale 15 min.
-  private readonly listaLidaDaEstacao = new Map<string, { ids: string[]; em: number }>();
+  // Em memória do processo, por estação (poucas por loja); vale 15 min. Criado sob demanda (o serviço montado sem construtor
+  // nos testes não roda os inicializadores de campo).
+  private listaLidaDaEstacao?: Map<string, { ids: string[]; em: number }>;
+  private get listasLidas() {
+    return (this.listaLidaDaEstacao ??= new Map());
+  }
 
   async retidosDaEstacao(tenantId: string, estacaoId: string) {
     const r: any = await this.db.execute(sql`
@@ -2259,8 +2263,8 @@ export class ProducaoPedidoService {
       criadoEm: x.criadoEm,
       resumo: resumoDoCupom(x.conteudo),
     }));
-    this.listaLidaDaEstacao.set(`${tenantId}:${estacaoId}`, { ids: lista.map((x: any) => String(x.id)), em: Date.now() });
-    if (this.listaLidaDaEstacao.size > 5_000) this.listaLidaDaEstacao.delete(this.listaLidaDaEstacao.keys().next().value as string);
+    this.listasLidas.set(`${tenantId}:${estacaoId}`, { ids: lista.map((x: any) => String(x.id)), em: Date.now() });
+    if (this.listasLidas.size > 5_000) this.listasLidas.delete(this.listasLidas.keys().next().value as string);
     return lista;
   }
 
@@ -2280,7 +2284,7 @@ export class ProducaoPedidoService {
     // releitura na hora — com uma liberação no meio, a releitura trazia o 101º que ninguém viu. Sem a lista lida (o servidor
     // reiniciou, passou de 15 min): recusa e pede para abrir a lista de novo.
     if (!ids) {
-      const lida = this.listaLidaDaEstacao.get(`${tenantId}:${estacaoId}`);
+      const lida = this.listasLidas.get(`${tenantId}:${estacaoId}`);
       if (!lida || Date.now() - lida.em > 15 * 60_000)
         throw new ConflictException('Atualize a lista da fila antiga e decida de novo (a lista que este PC mostra é antiga).');
       ids = lida.ids;
