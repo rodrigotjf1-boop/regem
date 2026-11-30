@@ -77,6 +77,8 @@ export interface LancamentoPreparado {
   grupo?: GrupoDoFitid;
   /** O resumo do FITID da linha (HMAC com o sal da empresa) — é por ele que uma retificação do banco acha a linha (FIN-R3-08). */
   fitidResumo: string | null;
+  /** A linha de CORREÇÃO do banco: o resumo do FITID que ela corrige e a ação (FIN-R3-08, rodada 5 — fica gravado na conta). */
+  corrige?: { de: string; acao: 'REPLACE' | 'DELETE' };
 }
 
 /**
@@ -226,6 +228,11 @@ export interface LinhasPreparadas {
   informativas: number;
   /** As retificações do banco que o arquivo traz (a linha DELETE não vira lançamento; a REPLACE vira e aponta o seu). */
   correcoes: CorrecaoPreparada[];
+  /**
+   * As linhas-MARCA das exclusões (DELETE) do banco: gravadas já fora da conta (`retificado_em`), só para guardar a referência ao
+   * FITID excluído — o original que chegar depois sai da conta por ela (FIN-R3-08, rodada 5).
+   */
+  marcas: LancamentoPreparado[];
 }
 
 /** Linha que só informa o saldo, ou de valor zero: não é lançamento. */
@@ -248,10 +255,26 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
   // As retificações (FIN-R3-08): a linha DELETE não é lançamento; a linha ORIGINAL que o próprio arquivo corrige também não entra
   // (a correção vale por ela).
   const correcoes: CorrecaoPreparada[] = [];
+  const marcas: LancamentoPreparado[] = [];
   const corrigidasNoArquivo = new Set(extrato.linhas.filter((l) => l.correcao).map((l) => resumoDoFitid(sal, l.correcao!.de)));
   for (const l of extrato.linhas) {
     if (l.correcao?.acao === 'DELETE') {
-      correcoes.push({ de: resumoDoFitid(sal, l.correcao.de), acao: 'DELETE', dia: l.data });
+      const de = resumoDoFitid(sal, l.correcao.de);
+      correcoes.push({ de, acao: 'DELETE', dia: l.data });
+      // A linha-marca da exclusão (chave própria, `d|…`): guarda na conta a referência ao FITID excluído (FIN-R3-08, rodada 5).
+      const cru = descricaoCrua(l.nome, l.memo);
+      const fonte = origemDaDescricao(cru, l.valorCentavos);
+      marcas.push({
+        chave: resumoComSal(sal, `d|${l.fitid}|${l.data}|${l.valorCentavos}|${l.correcao.de}`),
+        data: l.data,
+        valor: l.valorCentavos,
+        descricao: mascararDescricao(cru),
+        hash: resumoComSal(sal, textoDaRegra(cru, l.valorCentavos)),
+        fonte,
+        situacao: situacaoPelaFonte(fonte),
+        fitidResumo: l.fitid ? resumoDoFitid(sal, l.fitid) : null,
+        corrige: { de, acao: 'DELETE' },
+      });
       continue;
     }
     if (!l.correcao && l.fitid && corrigidasNoArquivo.has(resumoDoFitid(sal, l.fitid))) continue;
@@ -306,12 +329,13 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
       situacao: situacaoPelaFonte(fonte),
       ...(grupo ? { grupo } : {}),
       fitidResumo: l.fitid ? resumoDoFitid(sal, l.fitid) : null,
+      ...(l.correcao?.acao === 'REPLACE' ? { corrige: { de: resumoDoFitid(sal, l.correcao.de), acao: 'REPLACE' as const } } : {}),
     };
   });
   reais.forEach(({ l }, indice) => {
     if (l.correcao?.acao === 'REPLACE') correcoes.push({ de: resumoDoFitid(sal, l.correcao.de), acao: 'REPLACE', dia: l.data, indice });
   });
-  return { lancamentos, informativas, correcoes };
+  return { lancamentos, informativas, correcoes, marcas };
 }
 
 // ── o período sem lançamento ───────────────────────────────────────────────────────────────────────────────────────

@@ -49,7 +49,23 @@ export type ConferenciaDoArquivo =
       buraco: { de: string; ate: string } | null;
       jaEntrouEm: string | null;
       novosLista: { data: string; descricao: string; valor: number }[];
+      /** A conta que fecha (FIN-R5-07): o saldo anterior, os movimentos até o saldo do arquivo e o efeito da correção do banco. */
+      contaDoSaldo?: ContaDoSaldo | null;
+      /** O efeito líquido das correções do banco (o que sai da conta), em centavos. */
+      retificacao?: number;
     };
+
+export type ContaDoSaldo = { anterior: number; entradas: number; saidas: number; retificacao: number; final: number };
+
+/**
+ * A equação de "a conta fecha" (FIN-R5-07, rodada 5 da auditoria do Financeiro): anterior + entradas − saídas, mais o efeito da
+ * correção do banco quando houver — antes a tela omitia esse termo e mostrava "R$ 100,00 +R$ 80,00 +R$ 0,00 = R$ 80,00".
+ */
+export function contaQueFecha(c: ContaDoSaldo): string {
+  const partes = [brlDeCentavos(c.anterior), comSinal(c.entradas), comSinal(-c.saidas)];
+  if (c.retificacao) partes.push(`${comSinal(c.retificacao)} (correção do banco)`);
+  return `A conta fecha: ${partes.join(' ')} = ${brlDeCentavos(c.final)}.`;
+}
 
 export const SITUACOES: { v: SituacaoDoLancamento; rotulo: string; tom: Tom; explica: string }[] = [
   { v: 'casado', rotulo: 'Casado', tom: 'ok', explica: 'O valor do banco bateu, exato e em data próxima, com o que a outra fonte informou.' },
