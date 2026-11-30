@@ -116,7 +116,10 @@ descrever('KDS rodada 3 — nuvem e servidor da loja convergem (push e pull junt
   const ler = async (p: Pool, ids: string[]) =>
     (
       await p.query(
-        `select id, status, destino_equipamento_id, jsonb_array_length(estacoes) as passagens, obs, alterado_em, visto_em, visto_por
+        // As datas em ISO, em UTC: cada ponta tem o fuso da sua sessão (a do teste em UTC — V46 — e a "loja" no da máquina).
+        `select id, status, destino_equipamento_id, jsonb_array_length(estacoes) as passagens, obs, visto_por,
+                to_char(alterado_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as alterado_em,
+                to_char(visto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as visto_em
            from producao_pedido where id = any($1::uuid[]) order by id`,
         [ids],
       )
