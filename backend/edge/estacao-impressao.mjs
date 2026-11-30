@@ -300,6 +300,11 @@ let portaApi = process.env.REGEM_PORTA_API || '3002';
 let ultimoIp = null; // o último IP que respondeu (fica em conexao.json: a busca começa por ele)
 let procuradoEm = 0;
 let buscaEmAndamento = null;
+// A GERAÇÃO da conexão (EDGE-R3-05, auditoria do edge, rodada 3): sobe quando quem está no PC CONFIRMA um endereço ("Trocar
+// endereço do servidor" com usar, "Parear com código"). A busca automática guarda a geração em que começou e só aplica o que
+// achou se ela ainda é a atual — antes, a resposta atrasada do endereço antigo (.10) voltava a fila, o endereço em uso e o
+// hosts para .10 depois de o operador confirmar .11 (e o REGEM_API ficava .11).
+let geracaoDaConexao = 0;
 const modoLocal = () => !!CA; // fala com o servidor da loja; na nuvem não há o que procurar
 
 function lerConexaoSalva() {
@@ -435,7 +440,15 @@ function anotarHosts(ip) {
 
 // Passa a usar `host` (achado pela busca ou digitado). Achou por IP e o nome não responde aqui → anota
 // no hosts; se o endereço configurado é o nome e ele passa a responder, a estação volta para ele.
-async function usarServidor(host, como, teste) {
+// `geracao`: a da busca que achou (EDGE-R3-05) — confirmada outra troca depois dela, nada se aplica (nem depois de cada
+// espera: o endereço, o hosts e o arquivo da conexão ficam com a troca confirmada). Devolve false se descartou.
+async function usarServidor(host, como, teste, geracao = geracaoDaConexao) {
+  const vale = () => geracao === geracaoDaConexao;
+  const descartar = () => {
+    console.warn(`  servidor da loja: o resultado da busca (${host}, ${como}) chegou depois de uma troca confirmada — descartado`);
+    return false;
+  };
+  if (!vale()) return descartar();
   const antes = conexao.alvo;
   apontarPara(host);
   conexao.como = como;
@@ -444,8 +457,10 @@ async function usarServidor(host, como, teste) {
     // A busca só chega ao último IP, à nuvem ou à varredura depois de o nome falhar; quando o IP é o
     // configurado ou o digitado, o nome é testado agora (com o nome respondendo, o hosts fica como está).
     const nomeFalhou = ['ultimo-ip', 'nuvem', 'varredura'].includes(como) || !(await testarHost(NOME_DO_SERVIDOR)).ok;
+    if (!vale()) return descartar();
     if (nomeFalhou && anotarHosts(host) && conexao.configurado === NOME_DO_SERVIDOR) {
       const deNovo = await testarHost(NOME_DO_SERVIDOR);
+      if (!vale()) return descartar();
       if (deNovo.ok) {
         apontarPara(NOME_DO_SERVIDOR);
         marcarResposta(deNovo);
@@ -454,6 +469,7 @@ async function usarServidor(host, como, teste) {
   }
   salvarConexao();
   if (antes !== conexao.alvo) console.log(`  servidor da loja: ${antes || '(nenhum)'} -> ${conexao.alvo} (${como}${conexao.ip ? `, IP ${conexao.ip}` : ''})`);
+  return true;
 }
 
 /**
@@ -470,6 +486,7 @@ function procurar(motivo, { forcar = false, peloIcone = false } = {}) {
   conexao.buscando = true;
   // `peloIcone`: o ícone mostra o resultado na própria ação (sem o aviso do Windows repetido).
   conexao.busca = { em: new Date().toISOString(), motivo, peloIcone, duracaoMs: null, achou: null, como: null, passos };
+  const geracao = geracaoDaConexao; // EDGE-R3-05: só vale se ninguém confirmar outro endereço até ela terminar
   buscaEmAndamento = (async () => {
     try {
       const achados = new Map();
@@ -486,8 +503,12 @@ function procurar(motivo, { forcar = false, peloIcone = false } = {}) {
         },
       });
       Object.assign(conexao.busca, { duracaoMs: Date.now() - inicio, achou: r.host, como: r.como });
-      if (r.host) await usarServidor(r.host, r.como, achados.get(r.host));
-      else console.error(`  procurei o servidor da loja (${motivo}) e não achei — ${passos.length} tentativas`);
+      if (r.host) {
+        if (!(await usarServidor(r.host, r.como, achados.get(r.host), geracao))) {
+          conexao.busca.descartada = true;
+          return { ...r, host: null, descartada: true };
+        }
+      } else console.error(`  procurei o servidor da loja (${motivo}) e não achei — ${passos.length} tentativas`);
       return r;
     } catch (e) {
       console.error(`  a busca do servidor falhou: ${e?.message ?? e}`);
@@ -530,6 +551,9 @@ async function trocarServidor(endereco, usar) {
   const t = await testarHost(host, 4000);
   if (!t.ok) return { ok: false, endereco: host, motivo: t.motivo };
   if (!usar) return { ...t, endereco: host };
+  // A troca CONFIRMADA invalida a busca em curso (EDGE-R3-05): a resposta atrasada do endereço antigo não volta a valer. O
+  // configurado já é o novo — uma busca que comece agora testa ele primeiro.
+  geracaoDaConexao++;
   if (!API) {
     // Sem pareamento: o endereço vale para o próximo "Parear com código" (o pareamento confere a loja).
     conexao.configurado = host;
@@ -537,6 +561,7 @@ async function trocarServidor(endereco, usar) {
     conexao.como = 'digitado';
     return { ...t, endereco: host, usado: true };
   }
+  conexao.configurado = host;
   await usarServidor(host, 'digitado', t);
   gravarEnderecoNoEnv(host);
   return { ...t, endereco: host, usado: true, agora: conexao.alvo, hosts: conexao.hosts, hostsErro: conexao.hostsErro };
@@ -973,6 +998,7 @@ async function parearPeloPainel(codigo, endereco) {
   // Lê o .env.local novo no lugar do antigo (as variáveis do arquivo anterior saem antes).
   for (const k of ['REGEM_API', 'REGEM_CA', 'ESTACAO_ID', 'ESTACAO_SEGREDO', 'ESTACAO_NOME']) delete process.env[k];
   carregarEnvArquivo(ENV_ARQ);
+  geracaoDaConexao++; // o endereço do pareamento novo vence a busca que estava em curso (EDGE-R3-05)
   if (aplicarConfig()) {
     iniciarConexao();
     salvarConexao();
