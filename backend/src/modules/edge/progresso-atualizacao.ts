@@ -19,6 +19,8 @@ export type ProgressoAtualizacao = {
   erro: string | null;
   acaoFinal: string | null;
   ts: string | null;
+  /** O id da tentativa que gravou o progresso (EDGE-R2-10, rodada 3); null no script antigo. */
+  tentativa?: string | null;
 };
 
 const TERMINAL = new Set(['ok', 'erro']);

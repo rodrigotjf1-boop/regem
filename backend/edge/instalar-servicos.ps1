@@ -131,6 +131,9 @@ try {
 if (Ajustar-Dependencias $Nssm) {
   Write-Host "-> Dependências: Api/Sync/Impressao → RegemEdgePg; Web → RegemEdgeApi"
 }
+# EDGE-R2-18 (rodada 3): o que o Windows recusou da politica dos servicos (rotacao, reinicio, dependencias) aparece aqui.
+$avisoServ = Texto-DasPendenciasDosServicos
+if ($avisoServ) { Write-Host "-> $avisoServ" }
 
 # EDGE-R1-05 (auditoria do edge, 28/11/2026): o "Pronto. Servicos ... ativos" saia mesmo com a partida falhando (o
 # retorno do NSSM nao era conferido). Agora a partida guarda o codigo e o fim confere o ESTADO de cada servico.

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import { api, ApiError, getToken, getCategoria, handleApiError } from '@/lib/api';
@@ -13,7 +13,21 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Situacoes, type Situacao } from '@/components/ui/lista';
 import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
-import { discoBaixo, discoMedido, situacaoDaTentativa, textoDoResumo, verificacoesDoServidor, type ResumoDoServidor, type Verificacao } from '@/lib/servidor-local';
+import {
+  ACOMPANHAR_A_QUE_RODA,
+  discoBaixo,
+  discoMedido,
+  fusoDaTela,
+  horaNaLoja,
+  nomeDoFuso,
+  proximoHorarioNaLoja,
+  situacaoDaTentativa,
+  textoDoResumo,
+  verificacoesDoServidor,
+  type Acompanhamento,
+  type ResumoDoServidor,
+  type Verificacao,
+} from '@/lib/servidor-local';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -331,21 +345,8 @@ const ESTAGIO_LABEL: Record<string, string> = {
   erro: 'Falhou',
 };
 
-// datetime-local (horário local) → ISO; e o inverso para mostrar.
-function paraIso(local: string): string | null {
-  const t = Date.parse(local);
-  return Number.isFinite(t) ? new Date(t).toISOString() : null;
-}
-function hojeAs(h: number, m = 0): string {
-  const d = new Date();
-  d.setHours(h, m, 0, 0);
-  if (d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-function formatarHora(iso: string): string {
-  return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
+// O campo do agendamento é o horário de parede DA LOJA (sem fuso): o servidor o lê no fuso cadastrado dela e a tela mostra o
+// agendado nesse fuso, com o nome dele (EDGE-R3-07 — antes era o fuso do navegador).
 
 type Bloqueio =
   | { tipo: 'operacao'; caixasAbertos: number; pedidosEmProducao: number; mensagem: string }
@@ -361,12 +362,25 @@ function AtualizacaoServidor() {
   const [msg, setMsg] = useState('');
   const [bloqueio, setBloqueio] = useState<Bloqueio | null>(null);
   const [agendarAberto, setAgendarAberto] = useState(false);
-  const [horaAgenda, setHoraAgenda] = useState(() => hojeAs(23, 30));
+  const [horaAgenda, setHoraAgenda] = useState('');
   const [pedindo, setPedindo] = useState<'instalar' | 'reverter' | null>(null);
-  // A hora (do servidor) do pedido que esta tela acompanha: só o progresso gravado depois dela é desta tentativa. null =
-  // acompanhando uma execução que já estava em curso. Antes, o `ok` da instalação ANTERIOR, ainda no arquivo de
-  // progresso, encerrava a nova no primeiro segundo e liberava "Instalar agora" (EDGE-R2-10).
-  const [pedidoEm, setPedidoEm] = useState<string | null>(null);
+  // A tentativa que esta tela acompanha (EDGE-R2-10): o id e a hora do pedido, o progresso que a tela tinha ao pedir e se ela
+  // já foi vista andando — só o progresso DELA encerra o acompanhamento. Antes, o `ok` da instalação ANTERIOR, ainda no
+  // arquivo de progresso, encerrava a nova e liberava "Instalar agora". O ref leva o valor atual para o laço do acompanhamento.
+  const [acomp, setAcompEstado] = useState<Acompanhamento>(ACOMPANHAR_A_QUE_RODA);
+  const acompRef = useRef<Acompanhamento>(ACOMPANHAR_A_QUE_RODA);
+  const setAcomp = useCallback((a: Acompanhamento) => {
+    acompRef.current = a;
+    setAcompEstado(a);
+  }, []);
+  /** O acompanhamento de um pedido feito agora por esta tela. */
+  const doPedido = (r: any, antes: any): Acompanhamento => ({
+    tentativa: typeof r?.tentativa === 'string' ? r.tentativa : null,
+    pedidoEm: r?.pedidoEm ?? null,
+    antes: antes ? { fase: antes.fase ?? null, ts: antes.ts ?? null } : null,
+    viuEmCurso: false,
+  });
+  const fuso = fusoDaTela(status?.fuso);
 
   const carregar = useCallback(async () => {
     try {
@@ -388,10 +402,10 @@ function AtualizacaoServidor() {
   useEffect(() => {
     const f = status?.progresso?.fase;
     if ((f === 'baixando' || f === 'instalando') && !monitorando) {
-      setPedidoEm(null);
+      setAcomp(ACOMPANHAR_A_QUE_RODA);
       setMonitorando(true);
     }
-  }, [status?.progresso?.fase, monitorando]);
+  }, [status?.progresso?.fase, monitorando, setAcomp]);
 
   // Enquanto instala/reverte: acompanha o progresso DESTA tentativa (e reconecta no reinício).
   useEffect(() => {
@@ -400,7 +414,9 @@ function AtualizacaoServidor() {
     const id = setInterval(async () => {
       const s = await carregar();
       if (!s) return; // reconectando (serviços reiniciando)
-      const sit = situacaoDaTentativa(s.progresso, pedidoEm);
+      const sit = situacaoDaTentativa(s.progresso, acompRef.current);
+      // A transição nova (EDGE-R2-10): vista andando, o desfecho dela passa a valer.
+      if (sit === 'em_curso' && !acompRef.current.viuEmCurso) setAcomp({ ...acompRef.current, viuEmCurso: true });
       if (sit === 'ok' || sit === 'erro') {
         setMonitorando(false);
         setMsg(s.progresso?.acaoFinal || (sit === 'ok' ? 'Concluído.' : `Falhou: ${s.progresso?.erro || 'erro desconhecido'}.`));
@@ -412,7 +428,7 @@ function AtualizacaoServidor() {
       }
     }, 2500);
     return () => clearInterval(id);
-  }, [monitorando, carregar, pedidoEm]);
+  }, [monitorando, carregar, setAcomp]);
 
   async function verificar() {
     setMsg('');
@@ -435,10 +451,11 @@ function AtualizacaoServidor() {
     setPedindo(null);
     setAplicando(true);
     setMsg('');
+    const antes = status?.progresso ?? null; // a leitura que a tela tinha ao pedir (EDGE-R2-10)
     try {
       const r: any = await api.edgeAplicarAtualizacao({ forcar });
       setBloqueio(null);
-      setPedidoEm(r?.pedidoEm ?? null); // servidor antigo sem a hora do pedido: acompanha como antes
+      setAcomp(doPedido(r, antes)); // servidor antigo, sem o id nem a hora: a leitura de antes e a transição nova decidem
       setMonitorando(true); // acompanha a barra de progresso + reconexão
     } catch (e) {
       const d: any = e instanceof ApiError ? e.details : null;
@@ -447,7 +464,7 @@ function AtualizacaoServidor() {
       } else if (d?.revertida) {
         setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e) });
       } else if (d?.emCurso) {
-        setPedidoEm(null); // a que já está rodando
+        setAcomp(ACOMPANHAR_A_QUE_RODA); // a que já está rodando
         setMonitorando(true);
       } else {
         setMsg(handleApiError(e, 'Erro ao iniciar'));
@@ -458,13 +475,16 @@ function AtualizacaoServidor() {
   }
 
   async function agendar() {
-    const iso = paraIso(horaAgenda);
-    if (!iso) return setMsg('Escolha data e hora.');
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(horaAgenda)) return setMsg('Escolha data e hora.');
     try {
-      await api.edgeAplicarAtualizacao({ agendarPara: iso });
+      // O horário de parede da LOJA (sem fuso): o servidor o lê no fuso cadastrado dela (EDGE-R3-07).
+      const r: any = await api.edgeAplicarAtualizacao({ agendarPara: horaAgenda });
       setAgendarAberto(false);
       setBloqueio(null);
-      setMsg(`Instalação agendada para ${formatarHora(iso)}. Ela só começa com a loja parada (sem caixa aberto nem pedido em produção).`);
+      const f = fusoDaTela(r?.fuso ?? status?.fuso);
+      setMsg(
+        `Instalação agendada para ${r?.agendadaPara ? horaNaLoja(r.agendadaPara, f) : horaAgenda.replace('T', ' ')} (${nomeDoFuso(f)}). Ela só começa com a loja parada (sem caixa aberto nem pedido em produção).`,
+      );
       await carregar();
     } catch (e) {
       setMsg(handleApiError(e, 'Não consegui agendar.'));
@@ -485,9 +505,10 @@ function AtualizacaoServidor() {
     setPedindo(null);
     setRevertendo(true);
     setMsg('');
+    const antes = status?.progresso ?? null;
     try {
       const r: any = await api.edgeReverterAtualizacao();
-      setPedidoEm(r?.pedidoEm ?? null);
+      setAcomp(doPedido(r, antes));
       setMonitorando(true); // o reverter grava o mesmo progresso; a tela reconecta sozinha
     } catch (e) {
       setMsg(handleApiError(e, 'Erro ao reverter'));
@@ -500,7 +521,7 @@ function AtualizacaoServidor() {
   // Barra só com o atualizador dando sinal; botões travados também na espera logo depois do clique (o clique
   // duplo encerrava a instalação que acabava de começar — ERR-052). Parada (`interrompida`) não trava (ERR-322).
   // O progresso que conta é o DESTA tentativa: o resultado da anterior não libera os botões nem mostra a barra cheia.
-  const sitAtual = monitorando ? situacaoDaTentativa(progresso, pedidoEm) : null;
+  const sitAtual = monitorando ? situacaoDaTentativa(progresso, acomp) : null;
   const emAndamento = sitAtual === 'em_curso' && (progresso?.fase === 'baixando' || progresso?.fase === 'instalando');
   const ocupado = monitorando && sitAtual !== 'ok' && sitAtual !== 'erro';
 
@@ -531,7 +552,11 @@ function AtualizacaoServidor() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setAgendarAberto((v) => !v)}
+                onClick={() => {
+                  // O valor inicial: hoje às 23h30 NO FUSO DA LOJA (ou amanhã, se já passou lá) — a hora fora do 1º render (V35).
+                  if (!agendarAberto && !horaAgenda) setHoraAgenda(proximoHorarioNaLoja(Date.now(), fuso, 23, 30));
+                  setAgendarAberto((v) => !v);
+                }}
                 aria-expanded={agendarAberto}
                 disabled={ocupado}
               >
@@ -562,7 +587,7 @@ function AtualizacaoServidor() {
       {status?.agendadaPara && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 p-3 text-sm">
           <span>
-            Instalação agendada para <strong className="font-mono">{formatarHora(status.agendadaPara)}</strong> — começa só com a loja parada.
+            Instalação agendada para <strong className="font-mono">{horaNaLoja(status.agendadaPara, fuso)}</strong> ({nomeDoFuso(fuso)}) — começa só com a loja parada.
           </span>
           <Button type="button" variant="outline" onClick={cancelarAgenda}>
             Cancelar agendamento
@@ -573,17 +598,18 @@ function AtualizacaoServidor() {
       {agendarAberto && status?.disponivel && (
         <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-border p-3">
           <div className="w-full max-w-xs">
-            <Label htmlFor="hora-agenda">Instalar em</Label>
+            <Label htmlFor="hora-agenda">Instalar em ({nomeDoFuso(fuso)})</Label>
             <Input
               id="hora-agenda"
               type="datetime-local"
               value={horaAgenda}
               onChange={(e) => setHoraAgenda(e.target.value)}
+              aria-describedby="hora-agenda-fuso"
             />
           </div>
           <Button type="button" onClick={agendar}>Confirmar agendamento</Button>
-          <p className="w-full text-xs text-secondary-foreground">
-            No horário, a instalação espera não haver caixa aberto nem pedido em produção (por até 12 h).
+          <p id="hora-agenda-fuso" className="w-full text-xs text-secondary-foreground">
+            O horário é o da loja ({fuso}), qualquer que seja o relógio deste computador. No horário, a instalação espera não haver caixa aberto nem pedido em produção (por até 12 h).
           </p>
         </div>
       )}
@@ -650,7 +676,7 @@ function AtualizacaoServidor() {
           <p className="font-semibold">A última tentativa de atualização parou sem terminar.</p>
           <p className="mt-1 text-secondary-foreground">
             Ela ficou em “{ESTAGIO_LABEL[progresso.estagio] ?? progresso.estagio}”
-            {progresso.ts ? ` (${formatarHora(progresso.ts)})` : ''}. Você pode instalar de novo.
+            {progresso.ts ? ` (${horaNaLoja(progresso.ts, fuso)})` : ''}. Você pode instalar de novo.
           </p>
         </div>
       )}

@@ -34,6 +34,18 @@ pelo nome. A regra é propositalmente ao contrário de uma lista de proibidas: *
 que ninguém classificou trava a reinstalação em vez de ser apagada em silêncio.**
 Guardado por `backend/src/modules/sync/pendencias-wipe.spec.ts`.
 
+**"Acabou de enviar" não é "está na nuvem" (EDGE-R3-01, auditoria do edge, rodada 3, 29/11/2026).** O envio anda por um
+cursor de data (e de id nas tabelas sem a coluna): a linha gravada com data ANTERIOR ao cursor — uma transação longa que
+confirmou depois de outra mais nova já ter subido, o relógio do Windows que voltou, o id aleatório menor num banco antigo —
+nunca subia, e a descarga saía 0. Antes de liberar, o `--descarregar` faz a **conferência final pelo id**: para cada tabela
+que sobe, manda à nuvem (`POST /sync/conferir-envio`, só nuvem, pelo token do servidor da loja, só a empresa dele) os ids da
+página e a versão de cada um (a coluna do cursor, em milissegundo, como o envio a mandou); a nuvem devolve os que não tem ou
+tem mais velhos (a linha que ela apagou — exclusão registrada — não falta). O que falta sobe de novo pelo envio de sempre
+(o pai que falta vai para o reenvio, a recusa vai para a fila — os dois travam a limpeza); falta numa tabela que espera a
+reconciliação de colunas trava (código 2); a nuvem sem a rota, ou a resposta incompleta, sai 1 (o banco fica). As exclusões
+da loja (`sync_exclusao`) só entram com menos de 25 dias (a nuvem guarda 30). Guardado por
+`backend/src/modules/sync/descarga-r3.spec.ts` e, contra o `SyncService` de verdade, por `reinstalacao-simulada.spec.ts`.
+
 ## 2. Classificação
 
 ### 2.1 Já sincronizam (43 tabelas)

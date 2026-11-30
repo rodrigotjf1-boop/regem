@@ -72,14 +72,18 @@ function Backup-DoBanco($pgdumpExe, $pgrestoreExe, $conn, $arquivo, [int]$prazoM
     try { [System.IO.File]::Delete($arquivo) } catch {}
     return 'o pg_dump nao gerou a copia'
   }
-  if ($pgrestoreExe) {
-    $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    & $pgrestoreExe --list $arquivo 2>&1 | Out-Null
-    $rcLista = $LASTEXITCODE; $ErrorActionPreference = $ea
-    if ($rcLista -ne 0) {
-      try { [System.IO.File]::Delete($arquivo) } catch {}
-      return "a copia nao passou na conferencia do pg_restore (rc=$rcLista)"
-    }
+  # EDGE-R2-07 (rodada 3): sem o pg_restore para conferir, a copia CRIADA nao e uma copia VALIDADA - o pg_dump que sai 0 com
+  # bytes ilegiveis passava como "Backup do banco OK". Agora volta 'NAO-VERIFICADA: ...' (a copia fica, e quem chama a
+  # apresenta como nao verificada, nunca como backup valido).
+  if (-not $pgrestoreExe) {
+    return 'NAO-VERIFICADA: a copia foi criada, mas nao foi conferida (sem o pg_restore neste servidor)'
+  }
+  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  & $pgrestoreExe --list $arquivo 2>&1 | Out-Null
+  $rcLista = $LASTEXITCODE; $ErrorActionPreference = $ea
+  if ($rcLista -ne 0) {
+    try { [System.IO.File]::Delete($arquivo) } catch {}
+    return "a copia nao passou na conferencia do pg_restore (rc=$rcLista)"
   }
   return ''
 }
@@ -231,7 +235,12 @@ try {
     $falhaBk = Backup-DoBanco $pgdump.Source $(if ($pgrestoreBk) { $pgrestoreBk.Source } else { $null }) $cfg.EDGE_DATABASE_URL $dumpTmp 120000
     if (-not $falhaBk) {
       Cifrar-Arquivo $dumpTmp (Join-Path $bakDir 'db.dump.enc')
-      Diga ("Backup do banco OK (cifrado{0})." -f $(if ($pgrestoreBk) { ', conferido pelo pg_restore' } else { '; sem pg_restore para conferir' }))
+      Diga "Backup do banco OK (cifrado, conferido pelo pg_restore)."
+    } elseif ("$falhaBk".StartsWith('NAO-VERIFICADA')) {
+      # Copia criada, mas sem conferencia (EDGE-R2-07, rodada 3): guardada, e dita como NAO verificada - nunca "OK".
+      Cifrar-Arquivo $dumpTmp (Join-Path $bakDir 'db.dump.enc')
+      [System.IO.File]::WriteAllText((Join-Path $bakDir 'db.dump.nao-verificada.txt'), "$falhaBk", $script:Utf8SemBom)
+      Diga "AVISO: backup do banco feito e cifrado, mas NAO VERIFICADO (sem o pg_restore neste servidor para conferir a copia) - nao conte com ele como copia valida."
     } else {
       Diga "AVISO: backup do banco NAO feito ($falhaBk) - seguindo sem backup de banco (o codigo volta pelo backup-*)."
     }
@@ -327,12 +336,22 @@ try {
       . $servicosDoWindows
       $pgReiniciar = [bool](Get-Command Pg-SemRotacaoGravada -ErrorAction SilentlyContinue) -and (Pg-SemRotacaoGravada)
       Ajustar-TodosOsServicos $script:nssmExe $Raiz
-      Diga "Servicos: rotacao dos logs, reinicio e dependencias conferidos."
+      # EDGE-R2-18 (rodada 3): "conferidos" so com TODOS os parametros gravados; o que o Windows recusou vai na frase.
+      $pendServicos = @()
+      if (Get-Variable -Name PendenciasDosServicos -Scope Script -ErrorAction SilentlyContinue) { $pendServicos = @($script:PendenciasDosServicos) }
+      $pgPendente = @($pendServicos | Where-Object { "$_" -like 'RegemEdgePg *' }).Count -gt 0
+      if ($pendServicos.Count) { Diga (Texto-DasPendenciasDosServicos) }
+      else { Diga "Servicos: rotacao dos logs, reinicio e dependencias conferidos." }
       if ($pgReiniciar) {
-        $pgIsReady = Get-Command pg_isready -ErrorAction SilentlyContinue
-        $mPg = Reiniciar-PgParaOLog $script:nssmExe $(if ($pgIsReady) { $pgIsReady.Source } else { $null }) $cfg.EDGE_DATABASE_URL 60
-        if ($mPg) { Diga "(aviso) $mPg - a saude da atualizacao confere a seguir." }
-        else { Diga "Postgres reiniciado uma vez: a rotacao do log dele vale a partir de agora." }
+        if ($pgPendente) {
+          # A rotacao do Postgres nao foi gravada: reiniciar nao a aplicaria - fica para a proxima vez.
+          Diga "(aviso) a rotacao do log do Postgres nao foi gravada - o Postgres NAO foi reiniciado agora."
+        } else {
+          $pgIsReady = Get-Command pg_isready -ErrorAction SilentlyContinue
+          $mPg = Reiniciar-PgParaOLog $script:nssmExe $(if ($pgIsReady) { $pgIsReady.Source } else { $null }) $cfg.EDGE_DATABASE_URL 60
+          if ($mPg) { Diga "(aviso) $mPg - a saude da atualizacao confere a seguir." }
+          else { Diga "Postgres reiniciado uma vez: a rotacao do log dele vale a partir de agora." }
+        }
       }
     }
   } catch { Diga "(aviso) nao ajustei a configuracao dos servicos: $($_.Exception.Message)" }

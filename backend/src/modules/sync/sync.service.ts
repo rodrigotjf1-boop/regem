@@ -406,6 +406,52 @@ export class SyncService {
     };
   }
 
+  // CONFERÊNCIA FINAL DA DESCARGA (EDGE-R3-01, auditoria do edge, rodada 3): antes de o instalador apagar o banco da loja, o
+  // servidor manda os ids de cada tabela que sobe, página por página, com a versão (a coluna do cursor do envio, como ele a
+  // mandou no envio) — e a nuvem devolve os que ela NÃO tem ou tem MAIS VELHOS. O cursor do envio anda pela data: a linha
+  // gravada com data anterior a ele (uma transação longa que confirmou depois de outra mais nova já ter subido, o relógio que
+  // voltou, o id menor nas tabelas sem a coluna) nunca subia — e a descarga liberava apagar o banco com ela.
+  // A linha que a nuvem APAGOU (exclusão registrada) não falta: o envio dela seria descartado ("a exclusão vence"). Só a
+  // empresa do token; tabela fora do envio é recusada; a coluna da versão só entra se existe aqui e é uma das do cursor.
+  async conferirEnvio(
+    tenantId: string,
+    dto: { tabela: string; coluna?: string | null; ids: string[]; versoes?: (string | null)[] | null },
+  ): Promise<{ faltam: string[] }> {
+    const tabela = String(dto?.tabela ?? '');
+    if (!/^[a-z_][a-z0-9_]*$/.test(tabela) || !modoPush(tabela)) {
+      throw new BadRequestException(`Tabela não permitida na conferência: ${tabela}`);
+    }
+    const colunas = await this.colunasDe(tabela);
+    if (!colunas.has('id') || !colunas.has('tenant_id')) {
+      throw new BadRequestException(`Tabela sem id ou empresa: ${tabela}`);
+    }
+    const ids = (Array.isArray(dto.ids) ? dto.ids : []).map(String);
+    if (ids.some((x) => !UUID.test(x))) throw new BadRequestException('Id inválido na conferência.');
+    if (!ids.length) return { faltam: [] };
+    const coluna =
+      dto.coluna && COLUNAS_DE_VERSAO.has(String(dto.coluna)) && colunas.has(String(dto.coluna)) ? String(dto.coluna) : null;
+    const versoes = Array.isArray(dto.versoes) ? dto.versoes : [];
+    // Versão ilegível (ou ausente) = confere só se a linha existe.
+    const versaoDe = (i: number): string | null => {
+      const v = versoes[i];
+      return typeof v === 'string' && v && Number.isFinite(Date.parse(v)) ? v : null;
+    };
+    const t = sql.identifier(tabela);
+    const valores = sql.join(
+      ids.map((id, i) => sql`(${id}::uuid, ${coluna ? versaoDe(i) : null}::timestamptz)`),
+      sql`, `,
+    );
+    const maisVelha = coluna ? sql` or (x.v is not null and t.${sql.identifier(coluna)} < x.v)` : sql``;
+    const r: any = await this.db.execute(sql`
+      select x.id::text as id
+        from (values ${valores}) as x(id, v)
+        left join ${t} t on t.id = x.id and t.tenant_id = ${tenantId}
+       where (t.id is null
+              and not exists (select 1 from sync_exclusao e
+                               where e.tenant_id = ${tenantId} and e.tabela = ${tabela} and e.registro_id = x.id))${maisVelha}`);
+    return { faltam: (r.rows ?? r).map((x: any) => String(x.id)) };
+  }
+
   // RESTAURAÇÃO (nuvem → edge, sob demanda): deltas das tabelas TRANSACIONAIS.
   // Mesma mecânica do pull, outra whitelist (TABELAS_RESTORE). O edge faz UPSERT
   // por id (aditivo). Autenticado pelo mesmo sync token (tenant forçado).
@@ -1338,6 +1384,8 @@ async function aplicarExclusoesTx(tx: any, tenantId: string, linhas: any[]): Pro
 const LIMITE_PEDIDOS_PENDENTES = 500;
 const LIMITE_PEDIDOS_POR_ID = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// As colunas de versão que a conferência final da descarga compara (EDGE-R3-01): as do cursor do envio do servidor da loja.
+const COLUNAS_DE_VERSAO = new Set(['updated_at', 'created_at', 'atualizado_em', 'criado_em']);
 
 // Colunas que nunca descem (REDIGIR), fora do pull: a mesma regra para quem devolve linha inteira.
 function semSegredos(tabela: string, rows: any[]): any[] {

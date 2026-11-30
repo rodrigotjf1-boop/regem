@@ -24,6 +24,8 @@ function servico(): EdgeService {
   s.versaoRevertida = () => null;
   s.atualizacaoEmCurso = () => false;
   s.garanteEdge = () => undefined; // o modo servidor da loja (ehServidorLocal) é conferido noutros testes
+  // O pedido da tentativa (EDGE-R2-10, rodada 3) não vai para logs/ da pasta do repositório.
+  s.gravarPedidoDaTentativa = () => true;
   return svc;
 }
 
