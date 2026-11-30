@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, dataBr, num, semAcento, texto2 } from '@/components/ui/lista';
 import { marcasDe, porMarcaParaEnviar, somaPorMarca, textoDeBusca, textoPorMarca } from '@/lib/produto-compra';
-import { avisoDaContagem, intervaloDaLeitura } from '@/lib/contagem-leitura';
+import { avisoDaContagem, erroDoContado, horaDaLeitura, intervaloDaLeitura, margemDoRelogio, type RelogioDaContagem } from '@/lib/contagem-leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Título da coluna antes do valor: só aparece quando a tabela está empilhada (abaixo de 640 px).
@@ -55,17 +55,25 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
   const visiveis = itens.filter((i) => (!b || semAcento(textoDeBusca(i)).includes(b)) && (!soFaltam || !informado(i)) && (!soDiferenca || temDiferenca(i)));
   // Recarimba a cada digitação: se o operador voltar e recontar o item depois do aviso de
   // movimento, a base acompanha.
-  const carimbar = (itemId: string) => setContadoEm((s) => ({ ...s, [itemId]: new Date().toISOString() }));
+  // A hora vem do relógio CORRIGIDO pelo servidor (EST-R3-07): o aparelho 35 s atrasado punha a leitura antes da venda.
+  const relogio: RelogioDaContagem | null = exec.relogio ?? null;
+  const carimbar = (itemId: string) => setContadoEm((s) => ({ ...s, [itemId]: horaDaLeitura(relogio) }));
   // A hora de CADA marca (EST-R2-13): a leitura do produto vai da 1ª à última marca — o servidor confere se algo se
   // moveu nesse intervalo (a baixa não diz a marca) e, se sim, pede a recontagem em vez de ajustar.
   const [marcaEm, setMarcaEm] = useState<Record<string, Record<string, string>>>({});
   const carimbarMarca = (itemId: string, marca: string) => {
-    setMarcaEm((s) => ({ ...s, [itemId]: { ...s[itemId], [marca]: new Date().toISOString() } }));
+    setMarcaEm((s) => ({ ...s, [itemId]: { ...s[itemId], [marca]: horaDaLeitura(relogio) } }));
     carimbar(itemId);
   };
+  // Contado negativo (EST-R3-06): o erro fica no campo e o salvar espera a correção (o servidor também recusa).
+  const erroDe = (i: any): string | null =>
+    marcasDoItem(i).length
+      ? marcasDoItem(i).map((m) => erroDoContado(porMarca[i.itemId]?.[m])).find(Boolean) ?? null
+      : erroDoContado(contado[i.itemId]);
+  const comErro = itens.filter((i) => erroDe(i)).length;
 
   async function salvar() {
-    if (salvando) return;
+    if (salvando || comErro) return;
     setSalvando(true);
     try {
       const r: any = await api.salvarContagem(exec.id, {
@@ -79,6 +87,8 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
           };
         }),
         aplicarAjuste: ajuste,
+        // A incerteza do relógio corrigido (EST-R3-07): venda ou produção dentro dela pede recontagem.
+        ...(margemDoRelogio(relogio) != null ? { margemRelogioMs: margemDoRelogio(relogio) } : {}),
       });
       // O produto que ficou sem ajuste (leitura mais nova de outra contagem, venda entre as marcas) é dito pelo nome; o
       // movimento durante a contagem segue avisado — é o único momento em que alguém ainda lembra o que contou.
@@ -105,7 +115,7 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
             Ajustar o estoque pela contagem (lança a diferença)
           </label>
           <Button type="button" variant="outline" onClick={aoFechar} disabled={salvando}>Cancelar</Button>
-          <Button type="button" onClick={salvar} disabled={salvando || contados === 0}>{salvando ? 'Salvando…' : 'Salvar contagem'}</Button>
+          <Button type="button" onClick={salvar} disabled={salvando || contados === 0 || comErro > 0}>{salvando ? 'Salvando…' : 'Salvar contagem'}</Button>
         </>
       }>
       <div className="space-y-3 text-sm">
@@ -164,7 +174,7 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
                     <td className="block sm:table-cell sm:px-3 sm:py-1.5">
                       {marcas.length === 0 ? (
                         <Input type="number" min={0} step="any" inputMode="decimal" className="w-full sm:w-28" value={contado[i.itemId] ?? ''} placeholder="contado"
-                          aria-label={`Contado de ${i.nome}, em ${i.unidadeMedida}`}
+                          aria-label={`Contado de ${i.nome}, em ${i.unidadeMedida}`} aria-invalid={!!erroDoContado(contado[i.itemId])}
                           onChange={(e) => { setContado((s) => ({ ...s, [i.itemId]: e.target.value })); carimbar(i.itemId); }} />
                       ) : (
                         <div className="space-y-1.5" role="group" aria-label={`Contado de ${i.nome}, por marca`}>
@@ -179,6 +189,7 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
                           <p className="text-xs font-bold" role="status">{total === '' ? 'Informe ao menos uma marca.' : `Total: ${num(total)} ${i.unidadeMedida}`}</p>
                         </div>
                       )}
+                      {erroDe(i) && <p role="alert" className="mt-1 text-xs font-semibold text-destructive">{erroDe(i)}</p>}
                     </td>
                     <td className="block sm:table-cell sm:px-3 sm:py-1.5">
                       <RotuloNaLinha>Diferença</RotuloNaLinha>

@@ -132,6 +132,21 @@ descrever('o custo médio entre a loja e a nuvem (EST-R2-01, 02, 03)', () => {
       expect(await custo(item)).toBeCloseTo(25, 4);
     });
 
+    // Reteste da rodada 3 (30/11/2026): o mesmo lote em VÁRIAS PÁGINAS (o daemon manda uma página por requisição), com a saída
+    // intercalada, e o reenvio da 1ª página depois da 2ª — o custo é o da loja (R$ 25) e nada pondera duas vezes.
+    it('as entradas em DUAS páginas com a saída intercalada e o reenvio da 1ª: R$ 25, como na loja', async () => {
+      const item = await insumo(loja);
+      const e1 = { ...movimentoDaLoja(item, loja, 10, 20), created_at: hora(4) };
+      const venda = { ...movimentoDaLoja(item, loja, 5, 15), tipo: 'saida', motivo: 'venda', ref_tipo: 'comanda', created_at: hora(3) };
+      const e2 = { ...movimentoDaLoja(item, loja, 10, 40), created_at: hora(2) };
+      await svc.push(ctx() as any, [{ tabela: 'movimento_estoque', linhas: [e1] } as any]); // página 1
+      expect(await custo(item)).toBeCloseTo(15, 4);
+      await svc.push(ctx() as any, [{ tabela: 'movimento_estoque', linhas: [venda, e2] } as any]); // página 2
+      expect(await custo(item)).toBeCloseTo(25, 4); // (15×15 + 10×40) / 25
+      await svc.push(ctx() as any, [{ tabela: 'movimento_estoque', linhas: [e1, venda] } as any]); // a 1ª de novo (resposta perdida)
+      expect(await custo(item)).toBeCloseTo(25, 4);
+    });
+
     it('a devolução e o ajuste que sobem não mexem no custo (só a compra, a nota e a produção ponderam)', async () => {
       const item = await insumo(loja);
       await svc.push(ctx() as any, [
@@ -357,6 +372,20 @@ descrever('o custo médio entre a loja e a nuvem (EST-R2-01, 02, 03)', () => {
 
     // Quatro tentativas: o gatilho do marcador do sync (mig 264) escolhe um "balde" ao acaso e, quando as duas remoções caem no
     // mesmo, a 2ª espera a 1ª confirmar — e o defeito não aparece. Em 4 tentativas o código sem a trava passa por sorte ~0,4%.
+    it('EST-R2-02 (o caso do auditor, rodada 3): A com 20 a R$ 20 e B, desativada, com 20 no histórico; 10 a R$ 50 em A = R$ 30 (não 26)', async () => {
+      const { T3, lojas, item, entrada, limpar, unidades } = await empresaDeLojas(['A', 'B']);
+      try {
+        await entrada(lojas.A, 20, 20);
+        await q(`insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, data) values ($1, $2, $3, 'ajuste', 20, 'contagem', $4)`, [T3, lojas.B, item, hojeISO()]);
+        await unidades.remove(T3, lojas.B);
+        await entrada(lojas.A, 10, 50);
+        expect(Number(await custoMedioNaLoja(db, T3, item, lojas.A))).toBeCloseTo(30, 4); // antes: R$ 26
+        expect(Number(await custoMedioDaSaida(db, T3, item, lojas.A))).toBeCloseTo(30, 4);
+      } finally {
+        await limpar();
+      }
+    });
+
     it('DP-05: duas remoções de loja AO MESMO TEMPO ({A, B, C} → {A}) alinham o custo: o de A vai ao cadastro e a linha dela fica sem custo', async () => {
       const nome = `teste_dp05_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
       // A confirmação de cada remoção demora (gatilho ADIADO para o commit, só das lojas deste teste): as duas leem as lojas antes

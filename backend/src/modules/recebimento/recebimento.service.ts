@@ -77,6 +77,40 @@ export class RecebimentoService {
     }
   }
 
+  /**
+   * A VALIDADE DE CADA LINHA (EST-R3-01 da auditoria do Estoque, rodada 3): a nota avulsa confirmava o produto com "Validade
+   * obrigatória no recebimento" sem data, sem lote e sem pendência (4 un, validade em branco → movimento sem lote). Agora vale a
+   * mesma regra do pedido de compra (`compras.receber`, P1 de "Pedidos e recebimento", mig 504): no produto marcado, a data, "sem
+   * validade" ou "não sei" — uma só; "não sei" deixa a validade PENDENTE no lote. Nos outros, a data é opcional e o "não sei" não
+   * cria pendência. Só a linha que recebeu algo (o "não veio" não tem mercadoria). Devolve se a linha fica pendente.
+   */
+  private async conferirValidades(
+    db: any,
+    tenantId: string,
+    linhas: { itemId: string; qtdRecebida?: unknown; validade?: string | null; validadeIndefinida?: boolean | null; validadePendente?: boolean | null }[],
+  ): Promise<boolean[]> {
+    const ids = [...new Set(linhas.map((l) => l.itemId).filter(Boolean))];
+    const produtos = ids.length
+      ? await db
+          .select({ id: itemEstoque.id, nome: itemEstoque.nome, nomeComercial: itemEstoque.nomeComercial, obrigatoria: itemEstoque.validadeObrigatoria })
+          .from(itemEstoque)
+          .where(and(eq(itemEstoque.tenantId, tenantId), inArray(itemEstoque.id, ids)))
+      : [];
+    const de = new Map<string, any>(produtos.map((p: any) => [p.id, p]));
+    return linhas.map((l) => {
+      const p = de.get(l.itemId);
+      const obrigatoria = p?.obrigatoria === true;
+      if ([!!l.validade, !!l.validadeIndefinida, !!l.validadePendente].filter(Boolean).length > 1)
+        throw new BadRequestException('A validade é uma das três: a data, "sem validade" ou "não sei" — só uma por linha.');
+      if (!(Number(l.qtdRecebida) > 0)) return false;
+      if (obrigatoria && !l.validade && !l.validadeIndefinida && !l.validadePendente)
+        throw new BadRequestException(
+          `"${p?.nomeComercial || p?.nome}" tem validade obrigatória: informe a data, marque "sem validade" ou "não sei".`,
+        );
+      return obrigatoria && !!l.validadePendente && !l.validade && !l.validadeIndefinida;
+    });
+  }
+
   // Cria o recebimento como rascunho (status 'aberto') — ainda NÃO mexe no estoque.
   async create(tenantId: string, dto: CreateRecebimentoDto, atual: string | null = null) {
     // Usuário preso a uma loja recebe SEMPRE na dele; a rede informa e nós conferimos.
@@ -90,6 +124,7 @@ export class RecebimentoService {
       unidadeIdRec = u.id;
     }
     await this.conferirDonos(tenantId, dto, unidadeIdRec);
+    const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
 
     return this.db.transaction(async (tx) => {
       const [rec] = await tx
@@ -109,7 +144,7 @@ export class RecebimentoService {
 
       if (dto.itens?.length) {
         await tx.insert(recebimentoItem).values(
-          dto.itens.map((it) => ({
+          dto.itens.map((it, i) => ({
             tenantId,
             recebimentoId: rec.id,
             itemId: it.itemId,
@@ -119,6 +154,8 @@ export class RecebimentoService {
               it.custoUnitario != null ? String(it.custoUnitario) : undefined,
             divergencia: it.divergencia ?? 'ok',
             validade: it.validade,
+            validadeIndefinida: !!it.validadeIndefinida && !it.validade,
+            validadePendente: pendentes[i] === true,
             fotoRef: it.fotoRef,
             obs: it.obs,
           })),
@@ -207,14 +244,18 @@ export class RecebimentoService {
         .select()
         .from(recebimentoItem)
         .where(eq(recebimentoItem.recebimentoId, id));
+      // A régua da validade de novo, na confirmação (EST-R3-01): o rascunho gravado antes da regra (ou por outro caminho) não entra
+      // no estoque sem a data, "sem validade" ou "não sei" no produto de validade obrigatória.
+      const pendentes = await this.conferirValidades(tx, tenantId, itens);
       // Os insumos da nota TRAVADOS de uma vez, em ordem (EST-D-01): o custo médio de cada um é lido e gravado com
       // ninguém mais dando entrada nele; duas notas com os mesmos insumos em outra ordem não ficam esperando uma a outra.
       await travarInsumos(tx, tenantId, itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.itemId));
 
       let entradas = 0;
       let valorTotal = 0;
-      for (const it of itens) {
+      for (const [i, it] of itens.entries()) {
         const qtd = Number(it.qtdRecebida);
+        const pendente = pendentes[i] === true;
         if (qtd > 0) {
           const custo =
             it.custoUnitario != null ? Number(it.custoUnitario) : null;
@@ -237,7 +278,8 @@ export class RecebimentoService {
           }).returning({ id: movimentoEstoque.id });
           entradas++;
 
-          if (it.validade) {
+          // O lote também nasce com a validade PENDENTE ("não sei", EST-R3-01): ele recebe a data quando alguém informar.
+          if (it.validade || pendente) {
             // O lote é da MESMA loja do movimento (EST-D-02 da revisão de 25/11/2026): o gatilho da mig 253 gravou a loja
             // da nota no movimento, mas o lote saía sem loja — e lote sem loja serve a todas, então a venda da filial B
             // consumia o lote que estava na loja A.
@@ -250,7 +292,8 @@ export class RecebimentoService {
               unidadeId: mvLoja?.unidadeId ?? undefined,
               itemId: it.itemId,
               recebimentoId: id,
-              validade: it.validade,
+              validade: it.validade ?? null,
+              validadePendente: pendente,
               quantidade: String(qtd),
               custoUnitario: custo != null ? String(custo) : undefined,
               entrada: rec.data,

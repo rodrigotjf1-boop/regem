@@ -15,6 +15,9 @@ if (!URL_PG) console.warn('contagem-aviso-da-hora.spec: sem TEST_PG_URL — PULA
 const horaDeSaoPaulo = () =>
   Number(new Date().toLocaleString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }).slice(0, 2));
 const hhmm = (h: number) => `${String((h + 24) % 24).padStart(2, '0')}:00`;
+// A hora E o minuto de agora (EST-R3-11, rodada 3 da auditoria do Estoque): a rotina avisa a lista cuja hora caiu nos últimos 30 min.
+const agoraEmSaoPaulo = () =>
+  new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).slice(0, 5);
 
 descrever('aviso da hora de contar (Postgres)', () => {
   jest.setTimeout(60_000);
@@ -50,13 +53,14 @@ descrever('aviso da hora de contar (Postgres)', () => {
           `insert into contagem_lista (tenant_id, unidade_id, nome, recorrencia, hora, enviar_kds, ativo) values ($1, $2, $3, 'diaria', $4, $5, $6)`,
           [T, loja, nome, hora, o.avisa ?? true, o.ativa ?? true],
         );
-      await lista('Freezer da loja A', lojaA, hhmm(h));
-      await lista('Bebidas da loja B', lojaB, hhmm(h));
-      await lista('Lista da rede', null, hhmm(h));
+      const agora = agoraEmSaoPaulo();
+      await lista('Freezer da loja A', lojaA, agora);
+      await lista('Bebidas da loja B', lojaB, agora);
+      await lista('Lista da rede', null, agora);
       await lista('De outra hora', lojaA, hhmm(h + 3));
       await lista('Sem horário', lojaA, null);
-      await lista('Sem aviso', lojaA, hhmm(h), { avisa: false });
-      await lista('Desligada', lojaA, hhmm(h), { ativa: false });
+      await lista('Sem aviso', lojaA, agora, { avisa: false });
+      await lista('Desligada', lojaA, agora, { ativa: false });
       await svc.alertasContagem();
       if (horaDeSaoPaulo() === h) break;
     }

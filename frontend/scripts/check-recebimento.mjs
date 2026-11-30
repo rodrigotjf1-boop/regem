@@ -17,7 +17,7 @@ const js = ts.transpileModule(readFileSync(join(src, 'lib', 'recebimento-avulso.
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 writeFileSync(join(tmp, 'recebimento-avulso.mjs'), js);
-const { mensagemDaConfirmacao, chaveDoNumero, notaParecida } = await import(pathToFileURL(join(tmp, 'recebimento-avulso.mjs')).href);
+const { mensagemDaConfirmacao, chaveDoNumero, notaParecida, validadeDaLinha } = await import(pathToFileURL(join(tmp, 'recebimento-avulso.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -58,6 +58,17 @@ try {
     assert.doesNotMatch(tela, /Recebimento confirmado — estoque atualizado/);
     assert.match(tela, /mensagemDaConfirmacao\(/);
     assert.match(tela, /notaParecida\(/);
+  });
+  // EST-R3-01 (auditoria do Estoque, rodada 3): o produto de validade obrigatória leva a data, "sem validade" ou "não sei".
+  caso('EST-R3-01: validade obrigatória — a data, "sem validade" ou "não sei" (pendente); nos outros, a data opcional', () => {
+    assert.deepEqual(validadeDaLinha({ validade: '2026-12-10', escolhaValidade: 'data' }, true), { validade: '2026-12-10' });
+    assert.deepEqual(validadeDaLinha({ validade: '', escolhaValidade: 'sem' }, true), { validadeIndefinida: true });
+    assert.deepEqual(validadeDaLinha({ validade: '', escolhaValidade: 'naoSei' }, true), { validadePendente: true });
+    assert.deepEqual(validadeDaLinha({ validade: '', escolhaValidade: 'naoSei' }, false), {});
+    assert.deepEqual(validadeDaLinha({ validade: '' }, false), {});
+    const form = readFileSync(join(src, 'components', 'recebimento', 'recebimento-form.tsx'), 'utf8');
+    assert.match(form, /\.\.\.validadeDaLinha\(l, obrigatoria\(l\.itemId\)\)/);
+    assert.match(form, /Não sei \(fica pendente\)/);
   });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {

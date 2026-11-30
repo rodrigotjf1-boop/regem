@@ -10,9 +10,10 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { nomeDeApoio, nomeDeCompra } from '@/lib/produto-compra';
+import { validadeDaLinha } from '@/lib/recebimento-avulso';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Item = { id: string; nome: string; nomeComercial?: string | null; unidadeMedida?: string };
+type Item = { id: string; nome: string; nomeComercial?: string | null; unidadeMedida?: string; validadeObrigatoria?: boolean };
 type Fornecedor = { id: string; nome: string };
 type Linha = {
   itemId: string;
@@ -21,6 +22,8 @@ type Linha = {
   custoUnitario: string;
   divergencia: string;
   validade: string;
+  /** Só no produto de validade obrigatória (EST-R3-01): a data, "sem validade" ou "não sei". */
+  escolhaValidade: 'data' | 'sem' | 'naoSei';
   obs: string;
 };
 
@@ -49,6 +52,7 @@ function linhaVazia(itens: Item[]): Linha {
     custoUnitario: '',
     divergencia: 'ok',
     validade: '',
+    escolhaValidade: 'data',
     obs: '',
   };
 }
@@ -82,6 +86,7 @@ export function RecebimentoForm({
   function setLinha(i: number, patch: Partial<Linha>) {
     setLinhas((ls) => ls.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
   }
+  const obrigatoria = (itemId: string) => itens.find((it) => it.id === itemId)?.validadeObrigatoria === true;
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
@@ -103,7 +108,7 @@ export function RecebimentoForm({
           qtdRecebida: l.qtdRecebida ? Number(l.qtdRecebida) : 0,
           custoUnitario: l.custoUnitario ? Number(l.custoUnitario) : undefined,
           divergencia: l.divergencia,
-          validade: l.validade || undefined,
+          ...validadeDaLinha(l, obrigatoria(l.itemId)),
           obs: l.obs || undefined,
         })),
       });
@@ -297,13 +302,30 @@ export function RecebimentoForm({
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor={`recebimento-${i}-validade`} className="text-xs">Validade</Label>
-                  <Input
-                    id={`recebimento-${i}-validade`}
-                    type="date"
-                    value={l.validade}
-                    onChange={(e) => setLinha(i, { validade: e.target.value })}
-                  />
+                  <Label htmlFor={`recebimento-${i}-validade`} className="text-xs">
+                    Validade{obrigatoria(l.itemId) ? ' (obrigatória)' : ''}
+                  </Label>
+                  {/* Produto com "Validade obrigatória no recebimento" (EST-R3-01): a data, "sem validade" ou "não sei" — a
+                      mesma regra do pedido de compra; o servidor confere. "Não sei" deixa a validade pendente no lote. */}
+                  {obrigatoria(l.itemId) && (
+                    <Select
+                      aria-label={`Validade do item ${i + 1}: como informar`}
+                      value={l.escolhaValidade}
+                      onChange={(e) => setLinha(i, { escolhaValidade: e.target.value as Linha['escolhaValidade'], ...(e.target.value === 'data' ? {} : { validade: '' }) })}
+                    >
+                      <option value="data">Informar a data</option>
+                      <option value="sem">Sem validade</option>
+                      <option value="naoSei">Não sei (fica pendente)</option>
+                    </Select>
+                  )}
+                  {(!obrigatoria(l.itemId) || l.escolhaValidade === 'data') && (
+                    <Input
+                      id={`recebimento-${i}-validade`}
+                      type="date"
+                      value={l.validade}
+                      onChange={(e) => setLinha(i, { validade: e.target.value })}
+                    />
+                  )}
                 </div>
               </div>
             </div>

@@ -77,11 +77,22 @@ export class DesperdicioService {
     // A repetição devolve a primeira SÓ se ela é a mesma perda (DP-10 da conferência da R2, 30/11/2026): a chave é da gaveta, não
     // do conteúdo — a resposta se perdia, a pessoa corrigia a quantidade (3 → 2) ou o produto e mandava de novo, e o servidor
     // devolvia a perda de 3 com a tela dizendo que deu certo. Mudou o produto ou a quantidade: 409, sem baixar nada.
+    // A intenção inteira (EST-R2-10, reteste da rodada 3): também a LOJA e o LOTE — a mesma gaveta reenviada com a loja do topo
+    // trocada, ou com outro lote, devolvia a perda anterior como sucesso.
     const aPrimeira = async (x: any) => {
       const [p] = await x.select().from(desperdicio).where(and(eq(desperdicio.id, idDaPerda!), eq(desperdicio.tenantId, tenantId)));
       const mesmaQuantidade = (p?.quantidade == null ? null : Number(p.quantidade)) === (dto.quantidade == null ? null : Number(dto.quantidade));
-      if (p && ((p.itemId ?? null) !== (dto.itemId ?? null) || !mesmaQuantidade))
-        throw new ConflictException('Esta perda já foi registrada com outro produto ou outra quantidade. Feche a gaveta, confira e registre de novo.');
+      const mesmaLoja = (p?.unidadeId ?? null) === ((atual ?? dto.unidadeId) ?? null);
+      let mesmoLote = true;
+      if (p && dto.loteId) {
+        const r: any = await x.execute(sql`
+          select 1 from movimento_lote ml join movimento_estoque m on m.id = ml.movimento_id
+           where m.tenant_id = ${tenantId} and m.ref_tipo = 'desperdicio' and m.ref_id = ${p.id} and ml.lote_id = ${dto.loteId}
+           limit 1`);
+        mesmoLote = (r.rows ?? r).length > 0;
+      }
+      if (p && ((p.itemId ?? null) !== (dto.itemId ?? null) || !mesmaQuantidade || !mesmaLoja || !mesmoLote))
+        throw new ConflictException('Esta perda já foi registrada com outro produto, lote, loja ou quantidade. Feche a gaveta, confira e registre de novo.');
       return p;
     };
     // Desperdício vinculado a item baixa o estoque de verdade (movimento saída
