@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { ProducaoPedidoService } from './producao-pedido.service';
+import { EquipamentoService } from '../equipamento/equipamento.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -156,5 +157,152 @@ descrever('KDS rodada 2 — rota, estações e configuração (Postgres)', () =>
     await q(`update equipamento set imprime_ao_avancar = true where id = $1`, [MONT_A]);
     const depois = await svc.simularRotaDoProduto(T, A, P);
     expect((depois as any).papelEsperaOKds).toBe(true);
+  });
+
+  // KDS-R2-02, os dois caminhos que ainda ignoravam a filial do KDS da rede: a gaveta "Configurar este KDS" (e o cadastro em
+  // Equipamentos) e a fila do KDS da rede aberto SEM loja (o aparelho da rede, "todas as lojas").
+  describe('KDS-R2-02: o KDS da rede na gaveta e na fila sem loja', () => {
+    const T2 = randomUUID();
+    const [A2, B2] = [randomUUID(), randomUUID()];
+    const [REDE, MONT, DR, DA2, MA2] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const prox = (estacao: string, loja: string) => (svc as any).proximoDaEstacao(T2, estacao, loja);
+    const rota = (r: any) => q(`update kds_cor_config set rota = $2::jsonb where tenant_id = $1 and unidade_id is null`, [T2, JSON.stringify(r)]);
+    const cartao = async (loja: string, destino: string | null) => {
+      const cmd = (await q(`insert into comanda (tenant_id, unidade_id, status, total) values ($1,$2,'fechada',10) returning id`, [T2, loja]))[0].id;
+      const [c] = await q(
+        `insert into producao_pedido (tenant_id, unidade_id, comanda_id, destino_tipo, destino_equipamento_id, origem, status, senha, senha_prefixo)
+         values ($1,$2,$3,'kds',$4,'delivery','recebido',5,'D') returning id`,
+        [T2, loja, cmd, destino],
+      );
+      return c.id as string;
+    };
+    beforeAll(async () => {
+      await q(`insert into empresa (id, nome) values ($1,'kds r2-02 rede')`, [T2]);
+      await q(`insert into unidade (id, tenant_id, nome) values ($1,$3,'Filial A'), ($2,$3,'Filial B')`, [A2, B2, T2]);
+      const kds = (id: string, loja: string | null, nome: string, escopo = 'producao') =>
+        q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, escopo, ativo) values ($1,$2,$3,$4,$5,'kds',$6,true)`, [
+          id, T2, loja, nome, 'tok-' + id, escopo,
+        ]);
+      await kds(REDE, null, 'Chapa da rede');
+      await kds(MONT, null, 'Montagem da rede');
+      await kds(DR, null, 'Despacho da rede', 'despacho');
+      await kds(DA2, A2, 'Despacho A', 'despacho');
+      await kds(MA2, A2, 'Montagem A');
+      await q(`insert into kds_cor_config (tenant_id, unidade_id, rota) values ($1, null, '{}'::jsonb)`, [T2]);
+    });
+    afterAll(async () => {
+      for (const t of ['producao_pedido', 'comanda', 'kds_cor_config', 'equipamento', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [T2]).catch(() => undefined);
+      await q(`delete from empresa where id = $1`, [T2]).catch(() => undefined);
+    });
+
+    it('a gaveta grava o "vai para" do KDS da rede SÓ na loja escolhida; sem loja, pede a loja; o cadastro não muda', async () => {
+      await rota({ [`vai:${A2}`]: { [REDE]: DA2 } });
+      await expect((svc as any).setFluxoDoKds(T2, REDE, { proximoKdsId: MA2 }, ATOR as any, null)).rejects.toThrow(/escolha a loja/);
+      expect(await (svc as any).setFluxoDoKds(T2, REDE, { proximoKdsId: MA2 }, ATOR as any, A2)).toMatchObject({ proximoKdsId: MA2, mudou: true });
+      expect(await prox(REDE, A2)).toBe(MA2); // na A mudou de verdade (antes: o cadastro mudava e o `vai:A` vencia)
+      expect(await prox(REDE, B2)).toBeNull(); // a B segue o cadastro, que não mudou
+      expect(await proximo(REDE)).toBeNull();
+      // o KDS só da A não serve à B; repetir o mesmo valor não muda nada
+      await expect((svc as any).setFluxoDoKds(T2, REDE, { proximoKdsId: MA2 }, ATOR as any, B2)).rejects.toThrow(/outra loja/);
+      expect(await (svc as any).setFluxoDoKds(T2, REDE, { proximoKdsId: MA2 }, ATOR as any, A2)).toMatchObject({ mudou: false });
+      // o CADASTRO do KDS da rede (Equipamentos) não aponta para o KDS de uma loja numa empresa com várias
+      const equip = new EquipamentoService(drizzle(pool) as any, { registrar: async () => undefined } as any);
+      await expect(equip.setProximoKds(T2, REDE, MA2)).rejects.toThrow(/Rota da cozinha/);
+      expect(await proximo(REDE)).toBeNull();
+    });
+
+    it('a fila do KDS da rede sem loja: o cartão novo entra só onde ele é o começo da corrente NA LOJA do cartão', async () => {
+      // cadastro: Chapa e Montagem terminam; só na filial B a Chapa manda para a Montagem
+      await rota({ [`vai:${B2}`]: { [REDE]: MONT } });
+      const deA = await cartao(A2, null);
+      const deB = await cartao(B2, null);
+      const naFila = async (kds: string) => ((await svc.filaKds(T2, { equipamentoId: kds })) as any).pedidos.map((c: any) => c.id);
+      const mont = await naFila(MONT);
+      expect(mont).toContain(deA); // na A a Montagem é começo de corrente
+      expect(mont).not.toContain(deB); // na B ela recebe da Chapa: o cartão novo não pula a Chapa
+      expect(await naFila(REDE)).toEqual(expect.arrayContaining([deA, deB]));
+    });
+
+    it('o despacho da rede sem loja: o caminho até ele é o de cada filial', async () => {
+      await rota({ [`vai:${B2}`]: { [REDE]: DR } });
+      const deA = await cartao(A2, REDE); // na A a Chapa termina: não vem ao despacho
+      const deB = await cartao(B2, REDE); // na B a Chapa manda para o despacho da rede
+      const desp: any = await svc.filaDespacho(T2, DR);
+      const ids = desp.pedidos.flatMap((p: any) => (p.cartoes ?? []).map((c: any) => c.id));
+      expect(ids).toContain(deB);
+      expect(ids).not.toContain(deA);
+    });
+  });
+
+  it('P-02: a empresa que voltou a ter uma loja só — salvar a Rota muda o KDS da rede (o "vai para" antigo da loja sai)', async () => {
+    const T3 = randomUUID();
+    const L3 = randomUUID();
+    const [R3, M3, D3] = [randomUUID(), randomUUID(), randomUUID()];
+    try {
+      await q(`insert into empresa (id, nome) values ($1,'kds p-02')`, [T3]);
+      await q(`insert into unidade (id, tenant_id, nome) values ($1,$2,'Loja que ficou')`, [L3, T3]);
+      const kds = (id: string, loja: string | null, nome: string, escopo = 'producao') =>
+        q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, escopo, ativo) values ($1,$2,$3,$4,$5,'kds',$6,true)`, [
+          id, T3, loja, nome, 'tok-' + id, escopo,
+        ]);
+      await kds(R3, null, 'Chapa da rede');
+      await kds(M3, L3, 'Montagem');
+      await kds(D3, L3, 'Despacho', 'despacho');
+      // do tempo das duas lojas: nesta, a Chapa da rede ia direto ao despacho
+      await q(`insert into kds_cor_config (tenant_id, unidade_id, rota) values ($1, null, $2::jsonb)`, [T3, JSON.stringify({ [`vai:${L3}`]: { [R3]: D3 } })]);
+      expect(await (svc as any).proximoDaEstacao(T3, R3, L3)).toBe(D3);
+      await svc.salvarRotaDaCozinha(T3, ATOR, L3, {
+        etapas: [{ nome: '', kds: [R3] }, { nome: '', kds: [M3] }, { nome: '', kds: [D3] }],
+        vai: { [R3]: M3, [M3]: D3, [D3]: null },
+      });
+      expect(await (svc as any).proximoDaEstacao(T3, R3, L3)).toBe(M3); // antes: o `vai:<loja>` antigo vencia (D3)
+      expect((await svc.rotaDaCozinha(T3, L3)).kds.find((k: any) => k.id === R3)?.proximoKdsId).toBe(M3);
+    } finally {
+      for (const t of ['kds_cor_config', 'equipamento', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [T3]).catch(() => undefined);
+      await q(`delete from empresa where id = $1`, [T3]).catch(() => undefined);
+    }
+  });
+
+  it('KDS-R1-09: desligar no app (= REVOGAR) o KDS do meio não corta a etapa seguinte no 1º salvar da Rota', async () => {
+    // Empresa de uma loja só, A → B → C. No app o único "desligar" é Revogar (ativo = false E revogado_em): antes a Rota
+    // não listava o revogado, montava A e C juntos na 1ª etapa, a tela trocava o "vai para" de A por "termina aqui" e o
+    // 1º salvar (até só renomear) gravava A sem destino — a operação, que pulava B e levava a C, passava a terminar em A.
+    const T9 = randomUUID();
+    const L9 = randomUUID();
+    const [KA, KB, KC] = [randomUUID(), randomUUID(), randomUUID()];
+    const equip = new EquipamentoService(drizzle(pool) as any, { registrar: async () => undefined } as any);
+    await q(`insert into empresa (id, nome) values ($1,'kds r1-09')`, [T9]);
+    await q(`insert into unidade (id, tenant_id, nome) values ($1,$2,'Loja única')`, [L9, T9]);
+    const kds = (id: string, nome: string, prox: string | null) =>
+      q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, escopo, ativo, proximo_kds_id) values ($1,$2,$3,$4,$5,'kds','producao',true,$6)`, [
+        id, T9, L9, nome, 'tok-' + id, prox,
+      ]);
+    try {
+      await kds(KC, 'Montagem', null);
+      await kds(KB, 'Forno', KC);
+      await kds(KA, 'Chapa', KB);
+      await equip.revogar(T9, KB, null, null);
+      const prox = (estacao: string) => (svc as any).proximoDaEstacao(T9, estacao, L9);
+      expect(await prox(KA)).toBe(KC); // a operação pula o revogado
+      const lida = await svc.rotaDaCozinha(T9, L9);
+      expect(lida.etapas.map((e: any) => e.kds)).toEqual([[KA], [KB], [KC]]); // o revogado do meio fica na etapa dele
+      expect(lida.kds.find((k: any) => k.id === KB)).toMatchObject({ ativo: false, revogado: true });
+      // A tela (`iniciarEdicao` + `paraSalvar`): o "vai para" de cada KDS como veio, só a 1ª etapa renomeada.
+      const vai = Object.fromEntries(lida.kds.map((k: any) => [k.id, k.proximoKdsId ?? null]));
+      const base = { etapas: lida.etapas, vai };
+      await svc.salvarRotaDaCozinha(T9, ATOR, L9, { etapas: [{ ...lida.etapas[0], nome: 'Fogo' }, ...lida.etapas.slice(1)], vai, base });
+      expect(await proximo(KA)).toBe(KB);
+      expect(await prox(KA)).toBe(KC); // continua chegando à Montagem
+      // Relida (agora pela rota salva), o revogado continua na etapa dele.
+      expect((await svc.rotaDaCozinha(T9, L9)).etapas.map((e: any) => e.kds)).toEqual([[KA], [KB], [KC]]);
+      // O revogado SOLTO (ninguém manda para ele) continua fora da Rota.
+      const KX = randomUUID();
+      await kds(KX, 'KDS antigo', null);
+      await equip.revogar(T9, KX, null, null);
+      expect((await svc.rotaDaCozinha(T9, L9)).kds.some((k: any) => k.id === KX)).toBe(false);
+    } finally {
+      for (const t of ['kds_cor_config', 'equipamento', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [T9]).catch(() => undefined);
+      await q(`delete from empresa where id = $1`, [T9]).catch(() => undefined);
+    }
   });
 });

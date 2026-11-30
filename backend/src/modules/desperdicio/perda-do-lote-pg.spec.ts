@@ -100,6 +100,21 @@ descrever('a perda aberta na linha do lote sai do lote (Postgres real)', () => {
     expect([n, saidas]).toEqual([1, 3]);
   });
 
+  // DP-10 da conferência da R2 (30/11/2026): a chave é da gaveta, não do conteúdo — a pessoa corrige a quantidade (3 → 2) depois
+  // de a resposta se perder e manda de novo; o servidor devolvia a perda de 3 e a tela dizia que deu certo.
+  it('a MESMA chave com outra quantidade é recusada (409) e nada sai de novo', async () => {
+    const { item, a, b } = await bananaComDoisLotes();
+    const chave = randomUUID();
+    await perdas.create(T, await pelaApi({ chave, descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b }), loja);
+    await expect(
+      perdas.create(T, await pelaApi({ chave, descricao: 'Banana vencida', itemId: item, quantidade: 2, motivo: 'Validade', loteId: b }), loja),
+    ).rejects.toMatchObject({ status: 409 });
+    expect([await saldoDoLote(a), await saldoDoLote(b)]).toEqual([5, 0]);
+    // A mesma de novo (sem mudar nada) continua devolvendo a primeira.
+    const igual = await perdas.create(T, await pelaApi({ chave, descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b }), loja);
+    expect(Number(igual.quantidade)).toBe(3);
+  });
+
   it('duas perdas de verdade e iguais (chaves diferentes) baixam as duas', async () => {
     const { item, a, b } = await bananaComDoisLotes();
     const corpo = { descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b };

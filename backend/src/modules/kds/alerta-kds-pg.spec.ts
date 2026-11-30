@@ -254,6 +254,79 @@ descrever('avisos do KDS guardados e o Farol (Postgres)', () => {
     expect((await svc.pendentes(T, U4)).length).toBeLessThanOrEqual(50);
   });
 
+  it('KDS-R2-07: o controle de 49, o limite pelos TIPOS e a ordem estável na mesma hora', async () => {
+    // Uma empresa só deste caso: os avisos "da empresa inteira" dos outros casos entrariam na conta dos 50.
+    const T = randomUUID();
+    const [U5, U6, U7] = [randomUUID(), randomUUID(), randomUUID()];
+    await q(`insert into empresa (id, nome) values ($1,'teste avisos r2-07')`, [T]);
+    await q(`insert into unidade (id, tenant_id, nome) values ($1,$4,'Loja 5'), ($2,$4,'Loja 6'), ($3,$4,'Loja 7')`, [U5, U6, U7, T]);
+    const [FRITA, CHAPA] = [randomUUID(), randomUUID()];
+    const daChapa = async (loja: string) => {
+      const id = (await svc.guardarEMostrar({ tenantId: T, unidadeId: loja, titulo: 'Chapa: trocar a grelha', fica: true, prioridade: 'danger', kds: [CHAPA] })).aviso.id;
+      await q(`update alerta_kds set criado_em = now() - interval '1 hour' where id = $1`, [id]);
+      return id;
+    };
+    try {
+    // (a) controle: 49 da Fritadeira + o da Chapa = 50 — cabem; a leitura SEM o KDS (tela antiga) também traz o da Chapa
+    const c5 = await daChapa(U5);
+    await q(
+      `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, fica, kds_ids, lado)
+       select gen_random_uuid(), $1, $2, 'loja', 'Fritadeira ' || g, true, array[$3::uuid], 'nuvem' from generate_series(1, 49) g`,
+      [T, U5, FRITA],
+    );
+    expect((await (svc as any).pendentes(T, U5, { kdsId: CHAPA })).map((a: any) => a.id)).toContain(c5);
+    expect((await svc.pendentes(T, U5)).map((a: any) => a.id)).toContain(c5);
+    // (b) o limite pelos TIPOS: 50 do Farol (para todos os KDS) mais novos que o da Chapa ("Alertas da loja")
+    const c6 = await daChapa(U6);
+    await q(
+      `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, fica, lado)
+       select gen_random_uuid(), $1, $2, 'farol', 'Farol ' || g, true, 'nuvem' from generate_series(1, 50) g`,
+      [T, U6],
+    );
+    expect((await (svc as any).pendentes(T, U6, { kdsId: CHAPA, tipos: ['loja'] })).map((a: any) => a.id)).toEqual([c6]);
+    // (c) 51 elegíveis com a MESMA hora: a ordem é a do id (desempate) — duas leituras, os mesmos 50 na mesma ordem
+    await q(
+      `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, fica, lado, criado_em)
+       select gen_random_uuid(), $1, $2, 'loja', 'Mesma hora ' || g, true, 'nuvem', date_trunc('second', now()) + interval '1 minute'
+         from generate_series(1, 51) g`,
+      [T, U7],
+    );
+    const todos = (await q(`select id from alerta_kds where unidade_id = $1`, [U7])).map((r: any) => String(r.id)).sort().reverse();
+    const um = (await svc.pendentes(T, U7)).map((a: any) => a.id);
+    const dois = (await svc.pendentes(T, U7)).map((a: any) => a.id);
+    expect(um).toEqual(todos.slice(0, 50));
+    expect(dois).toEqual(um);
+    } finally {
+      await q(`delete from alerta_kds where tenant_id = $1`, [T]).catch(() => undefined);
+      await q(`delete from unidade where tenant_id = $1`, [T]).catch(() => undefined);
+      await q(`delete from empresa where id = $1`, [T]).catch(() => undefined);
+    }
+  });
+
+  // De passagem R2-10-a: a 1ª leitura do "já mostrei" falhava com o banco ainda subindo, o mapa ficava vazio para sempre e a
+  // volta seguinte mostrava de novo, com som, o aviso dos últimos 3 min.
+  it('R2-10-a: o "já mostrei" que não pôde ser lido no reinício (banco subindo) é lido de novo — o aviso não repete', async () => {
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    const id = randomUUID();
+    await q(`insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, lado, entregar_na_loja) values ($1,$2,$3,'farol','antes do reinício (banco subindo)','nuvem',true)`, [id, T, U1]);
+    edge(true);
+    await svc.mostrarOsQueDesceram();
+    expect(mostrados().map((m) => m.dado.id)).toContain(id);
+    limpar();
+    // o reinício: a 1ª ida ao banco falha (conexão recusada); as seguintes vão ao banco de verdade
+    let falhas = 1;
+    const dbSubindo = new Proxy(db, {
+      get(alvo: any, p: string | symbol) {
+        if (p !== 'execute') return alvo[p];
+        return (...a: any[]) => (falhas-- > 0 ? Promise.reject(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })) : alvo.execute(...a));
+      },
+    });
+    const depoisDoReinicio = new AlertaKdsService(dbSubindo, emissor);
+    await depoisDoReinicio.mostrarOsQueDesceram(); // a leitura falhou: esta volta não mostra nada
+    await depoisDoReinicio.mostrarOsQueDesceram(); // relê o "já mostrei" e não repete
+    expect(mostrados().map((m) => m.dado.id)).not.toContain(id);
+  });
+
   it('guardados por 90 dias', async () => {
     const [a, b] = [randomUUID(), randomUUID()];
     await q(`insert into alerta_kds (id, tenant_id, titulo, criado_em) values ($1,$3,'velho', now() - interval '91 days'), ($2,$3,'fica', now() - interval '89 days')`, [a, b, T]);

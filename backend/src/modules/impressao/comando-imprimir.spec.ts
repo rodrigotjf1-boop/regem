@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -51,5 +52,38 @@ describe('o comando "imprimir" da nuvem no servidor da loja (IMP-R1-05 e 06)', (
 
   it('IMP-R2-13: a página seguinte só quando a página veio cheia e inteira esperando', () => {
     expect(r.pagina).toEqual({ cheiaToda: true, umTratado: false, incompleta: false });
+  });
+
+  // Conferência da rodada 2 (30/11/2026).
+  it('IMP-R1-05: o comando de mais de 48 h que chega pela 1ª vez vira ERRO com o motivo — nunca "executado" sem imprimir', () => {
+    expect(r.recibo.primeiraVezCom49h.ok).toBe(false);
+    expect(r.recibo.primeiraVezCom49h.resultado).toMatch(/não impresso: .*mais de 48 h.*confira e mande de novo/);
+    expect(r.recibo.novoCom1h).toBeNull(); // segue para gravar e imprimir
+    expect(r.recibo.semData).toBeNull();
+  });
+
+  it('IMP-R1-05: o comando repetido é reconhecido pelo RECIBO (gravado e relido), com qualquer idade — não imprime de novo', () => {
+    expect(r.recibo.repetidoCom72h).toEqual({ ok: true, resultado: expect.stringMatching(/já tratado por este servidor/) });
+    expect(r.recibo.repetidoCom1h.ok).toBe(true);
+    expect(r.recibo.textoRuim).toBe(0);
+    expect(r.recibo.prazo.ficou).toEqual(['novo']); // o recibo sem confirmação há mais de 35 dias sai
+  });
+
+  it('IMP-R2-13: o laço das páginas — 9, 10, 11 ausentes fora da lista e o disponível no fim; o teto de 5 páginas por vez', () => {
+    expect(r.laco.com9).toEqual({ paginas: 1, chegou: true, depois: [] });
+    expect(r.laco.com10).toEqual({ paginas: 2, chegou: true, depois: ['c009'] });
+    expect(r.laco.com11).toEqual({ paginas: 2, chegou: true, depois: ['c009'] });
+    // 60 fora da lista: 6 páginas — o teto é 5 por vez (sem buscar a 6ª à toa); o disponível chega na vez seguinte.
+    expect(r.laco.com60).toEqual({ paginas: 5, chegou: false, depois: ['c009', 'c019', 'c029', 'c039'] });
+    expect(r.laco.jaRecebida).toBe(1); // a página que veio na batida não é buscada de novo
+  });
+
+  it('o sync-daemon usa as peças (recibo antes de gravar, recibo tirado com a confirmação aceita, o laço das páginas)', () => {
+    const s = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs'), 'utf8');
+    expect(s).toMatch(/const antes = antesDeGravarOComando\(\{ comandoId, criadoEm, agora: Date\.now\(\), recibos: recibosDeComandos \}\);\s*if \(antes\) return antes;/);
+    expect(s).toMatch(/if \(resposta\.ok && comandoId\) \{\s*recibosDeComandos\.set\(String\(comandoId\), Date\.now\(\)\);\s*await gravarRecibos\(\);/);
+    expect(s).toMatch(/if \(c\.comando === 'imprimir' && ack\?\.ok && recibosDeComandos\.delete\(String\(c\.id\)\)\) await gravarRecibos\(\);/);
+    expect(s).toMatch(/await percorrerPaginasDeComandos\(\{/);
+    expect(s).not.toMatch(/comandoVelho\(criadoEm, Date\.now\(\)\)\) return \{ ok: true/);
   });
 });

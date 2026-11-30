@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { foraDeUso } from '@/components/equipamentos/equipamento';
-import { juntarNaLinhaDeCima, type LinhaDaPrevia } from '@/lib/previa-agrupada';
+import { direitaVaiEmbaixo, juntarNaLinhaDeCima, type LinhaDaPrevia } from '@/lib/previa-agrupada';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
@@ -620,6 +620,14 @@ function EditorPerfil({
           <div data-previa className="min-h-[240px] rounded-md border border-border bg-white p-3 font-mono text-[13px] leading-snug text-black">
             {previa.map((l, i) => {
               const estilo = { fontWeight: l.bold ? 700 : 400, fontSize: `${NIVEIS_FONTE[l.lvl]?.px ?? 13}px` };
+              // A direita longa sai embaixo, inteira — como o papel (`direitaVaiEmbaixo`, ressalva do IMP-R2-15).
+              if (l.dir !== undefined && direitaVaiEmbaixo(l.txt, l.dir))
+                return (
+                  <div key={i} style={estilo}>
+                    <div className="whitespace-pre-wrap break-words">{l.txt}</div>
+                    <div className="whitespace-pre-wrap break-words">{l.dir}</div>
+                  </div>
+                );
               if (l.dir !== undefined)
                 return (
                   <div key={i} className="flex justify-between gap-3" style={estilo}>

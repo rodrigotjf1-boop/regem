@@ -208,6 +208,62 @@ descrever('onde cada documento sai (regras por documento)', () => {
     }
   });
 
+  // IMP-R2-05 (conferência da rodada 2, 30/11/2026): dois "1x Sanduiche" SEM observação, gravados juntos (um insert — o
+  // `created_at` empata e a ordem é a do id), canal com "Queijo A" e "Molho B". A observação editada no item lido primeiro
+  // trocava os adicionais na via remontada. Agora a 2ª via traz o mesmo par da 1ª ou manda conferir — nunca o trocado.
+  it('IMP-R2-05: dois itens iguais gravados juntos não trocam de adicional quando a observação de um muda', async () => {
+    const l = await loja();
+    await q(`delete from comanda_item where comanda_id = $1`, [l.comanda]);
+    await q(
+      `insert into comanda_item (tenant_id, comanda_id, descricao, quantidade, preco_unitario)
+       values ($1, $2, 'Sanduiche', 1, 10), ($1, $2, 'Sanduiche', 1, 10)`,
+      [l.t, l.comanda],
+    );
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, itens, total, status, comanda_id)
+       values ($1, $2, 'ifood', $3, 'retirada', $4::jsonb, 20, 'confirmado', $5)`,
+      [
+        l.t,
+        l.u,
+        `ext-${randomUUID()}`,
+        JSON.stringify([
+          { descricao: 'Sanduiche', quantidade: 1, precoUnitario: 10, complementos: 'Queijo A' },
+          { descricao: 'Sanduiche', quantidade: 1, precoUnitario: 10, complementos: 'Molho B' },
+        ]),
+        l.comanda,
+      ],
+    );
+    // Os adicionais da via, na ordem dos itens: 'QUEIJO A', 'MOLHO B' ou 'CONFERIR'.
+    const adicionais = (conteudo: string) =>
+      String(conteudo)
+        .toUpperCase()
+        .split('\n')
+        .filter((x) => /QUEIJO A|MOLHO B|CONFERIR/.test(x))
+        .map((x) => (x.includes('CONFERIR') ? 'CONFERIR' : x.includes('QUEIJO A') ? 'QUEIJO A' : 'MOLHO B'));
+    try {
+      await regras(l, { delivery: { impressoras: [{ id: l.imp.servidor, vias: 1 }] } });
+      await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+      const [{ conteudo: primeira }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em, id limit 1`, [l.comanda]);
+      const antes = adicionais(primeira);
+      expect(antes.sort()).toEqual(['MOLHO B', 'QUEIJO A']);
+      const ordem = adicionais(primeira);
+      // A observação muda no item que a venda lê PRIMEIRO (o que tomava a 1ª linha do canal).
+      await q(
+        `update comanda_item set observacao = 'sem cebola'
+          where id = (select id from comanda_item where comanda_id = $1 order by created_at, id limit 1)`,
+        [l.comanda],
+      );
+      await limpar(l);
+      await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+      const [{ conteudo: segunda }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em, id limit 1`, [l.comanda]);
+      const depois = adicionais(segunda);
+      expect(depois).toHaveLength(2);
+      depois.forEach((a, i) => expect([ordem[i], 'CONFERIR']).toContain(a)); // o mesmo da 1ª via, ou conferir — nunca o do outro
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [l.t]);
+    }
+  });
+
   // IMP-R1-13 (parcial na rodada 2): a REIMPRESSÃO da via do caixa montava os itens sem o adicional do canal sem vínculo — a
   // 2ª via saía sem o "Queijo extra" da 1ª.
   it('IMP-R1-13: a reimpressão da via do caixa traz o mesmo adicional do canal sem vínculo da 1ª via', async () => {

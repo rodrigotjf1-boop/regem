@@ -15,7 +15,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
-import { renderEscpos, enviarRawWindows } from './escpos.mjs';
+import { renderEscpos, enviarRawWindows, depoisDoCupom } from './escpos.mjs';
 import {
   SQL_RESERVAR, SQL_OUTRA_LOJA, SQL_RENOVAR, SQL_IMPRESSO, SQL_ERRO, SQL_ERRO_DEFINITIVO,
   SQL_DEVOLVER, SQL_STATUS, SQL_INTERROMPIDO, SQL_ESTADO, SQL_IMPRESSO_SEM_REGISTRO, SQL_LIMPAR_SEM_RESPOSTA,
@@ -245,6 +245,7 @@ async function imprimirJob(job) {
   // que não informa estado imprime como sempre. `parada` = não estava pronta ou parou no meio.
   let parada = null;
   let incerta = false; // IMP-R1-09: a impressora recebeu e a conexão caiu antes de confirmar
+  let travou = false; // DP-2: o Windows não terminou o envio no prazo — a impressora pausa depois deste cupom
   for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada; t++) {
     try {
       while (enviadas < vias) {
@@ -255,6 +256,7 @@ async function imprimirJob(job) {
             incerta = true;
             await anotarEstado(job.equipamento_id, 'sem_resposta', w.detalhe);
           }
+          if (w?.travou) travou = true;
         } else {
           const r = await imprimirRedeComEstado({
             host: job.host, porta: job.porta || PORTA_PADRAO, buffer, conectarMs: CONECTAR_MS,
@@ -296,7 +298,7 @@ async function imprimirJob(job) {
     if (incerta) console.error(`  ? job ${job.id.slice(0, 8)} -> ${alvo}: a impressora recebeu e a entrega não foi confirmada — confira a via`);
     else await limparSemResposta(job.equipamento_id);
     console.log(`  ✓ job ${job.id.slice(0, 8)} -> ${alvo}` + (vias > 1 ? ` (${vias} vias)` : ''));
-    return 'ok';
+    return travou ? 'travou' : 'ok';
   }
   // Parte das vias saiu e o resto falhou (IMP-R1-07): volta com a marca de reimpressão (o conjunto sai de novo, marcado).
   await marcarErro(job.id, ultimoErro, enviadas > 0);
@@ -339,7 +341,9 @@ const disjuntor = new Map(); // equipamento_id → { ate: ms, falhas: n }
 function foraDaReserva() {
   const agora = Date.now();
   const ids = [];
-  for (const [id, f] of filas) if (f.rodando || f.jobs.length) ids.push(id);
+  // A fila do trabalho SEM impressora tem a chave '-' (`job.equipamento_id || '-'`): ela não entra na lista — a lista vai ao
+  // SQL como `$3::uuid[]` e o '-' derrubava a reserva inteira com erro de conversão enquanto esse trabalho estivesse na fila.
+  for (const [id, f] of filas) if (id !== '-' && (f.rodando || f.jobs.length)) ids.push(id);
   for (const [id, d] of disjuntor) if (d.ate > agora) ids.push(id);
   return ids;
 }
@@ -378,12 +382,16 @@ async function rodarFila(chave) {
         console.error(`  job ${String(job.id).slice(0, 8)} — erro inesperado: ${e?.message ?? e}`);
         continue;
       }
-      if (r === 'ok') disjuntor.delete(chave);
-      if ((r === 'falha' || r === 'parada') && chave !== '-') {
-        abrirDisjuntor(chave, r === 'parada');
+      // DP-2: a via que travou no Windows conta como saída (incerta), mas a impressora pausa como a que não respondeu.
+      const depois = depoisDoCupom(r);
+      if (depois.fecharPausa) disjuntor.delete(chave);
+      if (depois.pausa && chave !== '-') {
+        abrirDisjuntor(chave, depois.pausa === 'parada');
         // Os que esperavam a vez nesta impressora voltam para o banco sem gastar tentativa.
-        for (const resto of f.jobs.splice(0)) {
-          await pool.query(SQL_DEVOLVER, [resto.id, WORKER_ID]).catch(() => {});
+        if (depois.devolverResto) {
+          for (const resto of f.jobs.splice(0)) {
+            await pool.query(SQL_DEVOLVER, [resto.id, WORKER_ID]).catch(() => {});
+          }
         }
       }
     }

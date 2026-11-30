@@ -356,6 +356,31 @@ export class EtiquetaValidadeService {
     const ids = chave ? Array.from({ length: qtd }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i))) : [];
     const codigos = this.gerarCodigos(qtd);
     const { criadas, vias, repetida } = await this.db.transaction(async (tx) => {
+      // A MESMA chave com OUTRO conteúdo (DP-10 da conferência da R2, 30/11/2026): a chave é da gaveta, não do conteúdo — a
+      // resposta se perdia, a pessoa trocava o lote ou a quantidade e mandava de novo; a repetição devolvia as etiquetas do lote
+      // antigo (ou gerava só as posições a mais) e a tela dizia que deu certo. Agora a repetição confere o que identifica a
+      // geração (o produto, o lote, o uso e quantas) e, se mudou, recusa com 409 sem gravar nada.
+      if (chave) {
+        const daChave = Array.from({ length: 50 }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i)));
+        const anteriores = await tx
+          .select()
+          .from(etiquetaValidade)
+          .where(and(eq(etiquetaValidade.tenantId, tenantId), inArray(etiquetaValidade.id, daChave)))
+          .orderBy(asc(etiquetaValidade.codigo));
+        if (anteriores.length) {
+          const a = anteriores[0];
+          const mesma =
+            anteriores.length === qtd &&
+            (a.produtoId ?? null) === (dto.produtoId ?? null) &&
+            (a.fichaId ?? null) === (dto.fichaId ?? null) &&
+            (a.itemId ?? null) === (itemIdOk ?? null) &&
+            (a.loteId ?? null) === (loteIdOk ?? null) &&
+            a.tipo === (usado ? 'usado' : 'novo');
+          if (!mesma)
+            throw new ConflictException('Estas etiquetas já foram geradas com outro lote, produto ou quantidade. Feche a gaveta, confira e gere de novo.');
+          return { criadas: anteriores, vias: 0, repetida: true };
+        }
+      }
       const rows: any[] = await tx
         .insert(etiquetaValidade)
         .values(
@@ -712,12 +737,20 @@ export class EtiquetaValidadeService {
    */
   private async viaDaSubstituta(tx: any, aberto: any) {
     if (!aberto?.reimpresso) return aberto;
+    let impressa: boolean;
     try {
-      return { ...aberto, impressa: await this.reimprimirEtiqueta(aberto.etiqueta, tx) };
+      impressa = await this.reimprimirEtiqueta(aberto.etiqueta, tx);
     } catch (err: any) {
       this.log.warn(`etiqueta ${aberto.etiqueta?.id}: a via nova não entrou na fila — ${err?.message ?? err}`);
       throw new BadRequestException('Não deu para mandar a nova via da etiqueta para a impressora — nada mudou. Tente abrir de novo.');
     }
+    // Sem impressora a substituta NÃO nasce "impressa" (DP-11 da conferência da R2, 30/11/2026 — o EST-R2-18 no caminho vizinho):
+    // ela era gravada com "impressa em" agora mesmo quando nenhuma via entrou na fila.
+    if (!impressa) {
+      await tx.update(etiquetaValidade).set({ impressaEm: null }).where(eq(etiquetaValidade.id, aberto.etiqueta.id));
+      return { ...aberto, etiqueta: { ...aberto.etiqueta, impressaEm: null }, impressa };
+    }
+    return { ...aberto, impressa };
   }
 
   // Abrir por ID (botão "Abrir" na aba Ativas). Baixa direta = finalizar(id).

@@ -11,7 +11,7 @@ describe('KDS-R1-11: a fila do aparelho diz qual KDS ele é', () => {
   it('o id do KDS vem do token do aparelho, ao lado do nome e do IP', async () => {
     const chamadas: any[] = [];
     const service = { filaKds: async (t: string, o: any) => (chamadas.push([t, o]), { pedidos: [], cores: null }) } as any;
-    const ctrl = new ProducaoAparelhoController(service);
+    const ctrl = new ProducaoAparelhoController(service, {} as any); // os avisos guardados não entram na fila
     const kds = { tenantId: 'T', unidadeId: 'U', equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa' } as any;
     const r: any = await ctrl.fila(kds, undefined, { ip: '192.168.1.40' });
     expect(r.aparelho).toEqual({ id: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa', ip: '192.168.1.40' });
@@ -29,7 +29,7 @@ describe('KDS-R1-20: as filas do KDS devolvem a hora do servidor', () => {
     } as any;
     const antes = Date.now();
     const kds = { tenantId: 'T', unidadeId: 'U', equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa' } as any;
-    const doAparelho: any = await new ProducaoAparelhoController(service).fila(kds, undefined, { ip: '10.0.0.2' });
+    const doAparelho: any = await new ProducaoAparelhoController(service, {} as any).fila(kds, undefined, { ip: '10.0.0.2' });
     const ctrl = new ProducaoPedidoController(service);
     const user = { tenantId: 'T', categoria: 'gerente' } as any;
     const daTela: any = await ctrl.fila(user, 'U');

@@ -2879,4 +2879,10 @@ export const api = {
   politicaFotoTarefa: () => req('/tarefas-instancias/politica-foto'),
   setPoliticaFotoTarefa: (body: { conclusao?: boolean; parcial?: boolean }) =>
     req('/tarefas-instancias/politica-foto', { method: 'POST', body: JSON.stringify(body) }),
+  // O KDS FÍSICO pelo token do aparelho (KDS-R2-07-b): os avisos guardados que esperam o "Ciente" (a TV box que esteve sem
+  // conexão recupera o urgente) e o "Ciente" que vale para todas as telas. A empresa, a loja e o KDS saem do token.
+  kdsAparelhoAvisosPendentes: (tokenAparelho: string, tipos?: string[]) =>
+    reqAparelho(`/producao/aparelho/avisos/pendentes${tipos ? `?tipos=${encodeURIComponent(tipos.join(','))}` : ''}`, tokenAparelho),
+  kdsAparelhoAvisoCiente: (tokenAparelho: string, id: string) =>
+    reqAparelho(`/producao/aparelho/avisos/${encodeURIComponent(id)}/ciente`, tokenAparelho, { method: 'POST', body: '{}' }),
 };

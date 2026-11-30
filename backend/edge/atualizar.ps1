@@ -318,12 +318,22 @@ try {
   # logs a 10 MB com o servico rodando, reinicio controlado, o log do Postgres e as dependencias (o de impressao registrado
   # acima nascia sem rotacao e sem depender do Postgres). Os servicos estao parados: vale na partida logo abaixo. O arquivo
   # e o da versao NOVA (acabou de ser copiado para edge\); sem ele (pacote antigo), fica como estava.
+  # Este passo e novo: a loja so o roda a partir da atualizacao SEGUINTE a que trouxe este atualizar.ps1 (a tarefa roda o
+  # script ja instalado - ERR-253). O Postgres segue rodando durante a atualizacao e o NSSM so le a politica na partida: se a
+  # rotacao do log dele ainda nao estava gravada (lido ANTES de gravar), ele reinicia aqui - uma vez na vida da loja.
   try {
     $servicosDoWindows = Join-Path $edgeAtual 'servicos-do-windows.ps1'
     if (Test-Path -LiteralPath $servicosDoWindows) {
       . $servicosDoWindows
+      $pgReiniciar = [bool](Get-Command Pg-SemRotacaoGravada -ErrorAction SilentlyContinue) -and (Pg-SemRotacaoGravada)
       Ajustar-TodosOsServicos $script:nssmExe $Raiz
       Diga "Servicos: rotacao dos logs, reinicio e dependencias conferidos."
+      if ($pgReiniciar) {
+        $pgIsReady = Get-Command pg_isready -ErrorAction SilentlyContinue
+        $mPg = Reiniciar-PgParaOLog $script:nssmExe $(if ($pgIsReady) { $pgIsReady.Source } else { $null }) $cfg.EDGE_DATABASE_URL 60
+        if ($mPg) { Diga "(aviso) $mPg - a saude da atualizacao confere a seguir." }
+        else { Diga "Postgres reiniciado uma vez: a rotacao do log dele vale a partir de agora." }
+      }
     }
   } catch { Diga "(aviso) nao ajustei a configuracao dos servicos: $($_.Exception.Message)" }
   foreach ($t in @(@('RegemEdgeUpdate', 'atualizar.ps1'), @('RegemEdgeRollback', 'reverter.ps1'))) {

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
 import { valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { toast } from '@/lib/toast';
+import { destinosDepoisDaFalha } from '@/lib/kds-fila';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -80,6 +81,9 @@ export default function ProdutosPage() {
   // O custo manual e o preço promocional como vieram do servidor: esvaziar o campo LIMPA (manda null); vazio que já era
   // vazio não manda nada (ERR-636, `lib/campo-opcional.ts`).
   const valoresAntes = useRef<{ precoCusto: string; precoPromocional: string }>({ precoCusto: '', precoPromocional: '' });
+  // A versão (o `updatedAt`) do produto que o formulário leu: o combo salvo confere com ela e, se outra pessoa salvou no meio,
+  // o servidor recusa (409) em vez de gravar por cima (EST-R2-05).
+  const versaoLida = useRef<string | null>(null);
 
   // categoria rápida
   const [catNome, setCatNome] = useState('');
@@ -92,6 +96,8 @@ export default function ProdutosPage() {
 
   // destinos de produção (KDS/impressora) — só ao editar
   const [destinosSel, setDestinosSel] = useState<string[]>([]);
+  // A última seleção que o servidor TEM (lida ou salva): é para ela que a tela volta se a troca falhar (KDS-R2-06).
+  const destinosSalvosRef = useRef<string[]>([]);
   const [salvandoDest, setSalvandoDest] = useState(false);
   const [faixas, setFaixas] = useState<{ qtdMin: string; descontoPct: string }[]>([]);
 
@@ -119,12 +125,14 @@ export default function ProdutosPage() {
   function novo() {
     setEditId(null);
     valoresAntes.current = { precoCusto: '', precoPromocional: '' };
+    versaoLida.current = null;
     setF(vazio());
     setOndeVende(ONDE_VENDE_NOVO);
     setAntesDeVenda(null);
     setComps([]);
     setFichaIngs([]);
     setDestinosSel([]);
+    destinosSalvosRef.current = [];
     setFaixas([]);
   }
   function abrirNovo() {
@@ -152,9 +160,15 @@ export default function ProdutosPage() {
     setSalvandoDest(true);
     try {
       await api.setDestinosProduto(editId, destinosSel);
+      destinosSalvosRef.current = [...destinosSel];
       toast.success('Destinos de produção salvos.');
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao salvar destinos');
+      // KDS-R2-06: nada mudou no servidor (a troca é uma transação) — a seleção volta à que ficou valendo, relida; a tela
+      // não mostra mais "Montagem" marcada com o servidor seguindo a "Chapa".
+      const relidos = await api.destinosProduto(editId).catch(() => null);
+      const r = destinosDepoisDaFalha(relidos, destinosSalvosRef.current, e instanceof Error ? e.message : 'Erro ao salvar destinos');
+      setDestinosSel(r.selecao);
+      setErro(r.mensagem);
     } finally {
       setSalvandoDest(false);
     }
@@ -189,6 +203,7 @@ export default function ProdutosPage() {
       setComps(cs as any[]);
       setInsumos(its as any[]);
       setDestinosSel((dest as any[]).map((d) => d.equipamentoId));
+      destinosSalvosRef.current = (dest as any[]).map((d) => d.equipamentoId);
       setFaixas((fx as any[]).map((f) => ({
         qtdMin: String(f.qtdMin),
         descontoPct: f.descontoPct != null ? String(f.descontoPct) : '',
@@ -212,6 +227,7 @@ export default function ProdutosPage() {
       const daLista: any = (produtos as any[]).find((x) => x.id === id);
       setAntesDeVenda(estadoDeVenda(p));
       valoresAntes.current = { precoCusto: String(p.precoCusto ?? ''), precoPromocional: String(p.precoPromocional ?? '') };
+      versaoLida.current = p.updatedAt ? String(p.updatedAt) : null;
       setEditId(id);
       setModalAba('info');
       setFormAberto(true);
@@ -380,6 +396,7 @@ export default function ProdutosPage() {
         for (const k of ['precoVenda', 'precoIfood', 'disponivelBalcao', 'disponivelCardapio', 'noIfood', 'canaisPausados']) delete body[k];
         const { patch, canais } = mudancasAoEditar(antesDeVenda ?? estadoDeVenda(f), estadoDeVenda(f), ifoodLigado);
         Object.assign(body, patch);
+        if (f.tipo === 'combo' && versaoLida.current) body.versao = versaoLida.current;
         await api.atualizarProduto(editId, body);
         for (const c of canais) {
           try {

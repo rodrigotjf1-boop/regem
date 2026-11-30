@@ -27,7 +27,8 @@ import {
   TABELAS_EXCLUIVEIS_PELA_LOJA,
   TABELAS_CADASTRO_DA_LOJA,
 } from './sync-config';
-import { ponderarCustoDaEntrada } from '../../common/custo-loja';
+import { contarLojas, ponderarCustoDaEntrada } from '../../common/custo-loja';
+import { travarInsumos } from '../../common/trava-do-insumo';
 import { LoteSyncDto } from './dto/push.dto';
 import { assinarSync } from './sync-sig';
 import type { SyncCtxData } from './sync-token.guard';
@@ -89,8 +90,16 @@ const ENTRADAS_QUE_PONDERAM = new Set(['compra_item', 'recebimento_item', 'produ
 /**
  * As entradas NOVAS que subiram da loja ponderam o custo médio daqui (EST-R2-01): cada uma uma vez só (o reenvio do mesmo
  * movimento não entra de novo — só chega aqui o que o `insert` acabou de gravar), na ordem em que aconteceram, pela MESMA conta
- * do lugar onde nasceram (`ponderarCustoDaEntrada`, com o insumo travado). O cadastro que nasceu neste envio fica fora: ele veio
- * com o custo da loja, que já inclui essas entradas.
+ * do lugar onde nasceram (`ponderarCustoDaEntrada`, com o insumo travado).
+ *
+ * - VÁRIAS entradas do mesmo insumo no mesmo envio (duas linhas de uma compra, duas notas sem internet — conferência da R2,
+ *   30/11/2026): o `insert` grava a página inteira antes de ponderar, então cada uma deixa FORA do saldo "antes" os movimentos do
+ *   mesmo insumo que vêm DEPOIS dela no envio (`aindaNaoContam`) — a mesma regra do recebimento em lote (EST-R1-08). Sem isso o
+ *   saldo "antes" já somava a 2ª entrada e 10 a R$ 10 + 10 a R$ 20 + 10 a R$ 40 dava R$ 22,22 aqui (R$ 23,33 na loja).
+ * - Os insumos travados TODOS antes, em ordem de id (V114): a nota lançada aqui trava os mesmos em ordem de id.
+ * - O cadastro que nasceu neste envio fica fora quando a empresa tem UMA loja: ele veio com o custo da loja (no cadastro), que já
+ *   inclui essas entradas. Com duas lojas o custo é da linha por loja, que nasce aqui SEM custo — a base é o cadastro e as
+ *   entradas ponderam normalmente.
  */
 export async function ponderarEntradasQueSubiram(
   tx: any,
@@ -98,19 +107,31 @@ export async function ponderarEntradasQueSubiram(
   movimentos: { id: string; item_id: string; tipo: string; quantidade: unknown; custo_unitario: unknown; ref_tipo: string | null; created_at: unknown }[],
   itensNovos: Set<string> = new Set(),
 ): Promise<number> {
-  const aPonderar = movimentos
-    .filter(
-      (m) =>
-        m.tipo === 'entrada' &&
-        m.custo_unitario != null &&
-        ENTRADAS_QUE_PONDERAM.has(String(m.ref_tipo ?? '')) &&
-        Number(m.quantidade) > 0 &&
-        !itensNovos.has(String(m.item_id)),
-    )
-    .sort((a, b) => new Date(String(a.created_at)).getTime() - new Date(String(b.created_at)).getTime() || String(a.id).localeCompare(String(b.id)));
-  for (const m of aPonderar)
-    await ponderarCustoDaEntrada(tx, tenantId, String(m.id), String(m.item_id), Number(m.quantidade), Number(m.custo_unitario));
-  return aPonderar.length;
+  const momento = (x: unknown) => (x instanceof Date ? x.getTime() : Date.parse(String(x)));
+  const emOrdem = [...movimentos].sort(
+    (a, b) => momento(a.created_at) - momento(b.created_at) || String(a.id).localeCompare(String(b.id)),
+  );
+  const pondera = (m: (typeof movimentos)[number]) =>
+    m.tipo === 'entrada' &&
+    m.custo_unitario != null &&
+    ENTRADAS_QUE_PONDERAM.has(String(m.ref_tipo ?? '')) &&
+    Number(m.quantidade) > 0;
+  const candidatas = emOrdem.filter(pondera);
+  if (!candidatas.length) return 0;
+  const novosFora = itensNovos.size && (await contarLojas(tx, tenantId)) <= 1 ? itensNovos : new Set<string>();
+  const aPonderar = new Set(candidatas.filter((m) => !novosFora.has(String(m.item_id))));
+  if (!aPonderar.size) return 0;
+  await travarInsumos(tx, tenantId, [...aPonderar].map((m) => String(m.item_id)));
+  for (let i = 0; i < emOrdem.length; i++) {
+    const m = emOrdem[i];
+    if (!aPonderar.has(m)) continue;
+    const depois = emOrdem
+      .slice(i + 1)
+      .filter((x) => String(x.item_id) === String(m.item_id))
+      .map((x) => String(x.id));
+    await ponderarCustoDaEntrada(tx, tenantId, String(m.id), String(m.item_id), Number(m.quantidade), Number(m.custo_unitario), depois);
+  }
+  return aPonderar.size;
 }
 
 @Injectable()
@@ -887,6 +908,21 @@ export class SyncService {
           ? sql` or (${nPassagens(sql`excluded.estacoes`)} > ${nPassagens(sql`producao_pedido.estacoes`)}
                      and producao_pedido.status not in ('entregue', 'cancelado'))`
           : sql``;
+        // EMPATE TOTAL (KDS-R2-04): o MESMO número de passagens e a MESMA data, com o conteúdo diferente (recebido × preparo na
+        // mesma estação, a passagem forçada do despacho × a normal) — pelo `<` estrito nenhuma cópia vencia e as duas pontas
+        // ficavam diferentes para sempre. Desempate determinístico, o MESMO texto no pull (sync-daemon, `ordemDoCartao`): a
+        // situação mais adiantada vence; na mesma situação, o maior resumo (situação, estação, passagens). Sem data no resumo:
+        // o texto de uma data depende do fuso da sessão, e cada lado tem o seu.
+        const ordemDoCartao = (t: string) =>
+          sql.raw(
+            `(case ${t}.status when 'recebido' then 1 when 'preparo' then 2 when 'pronto' then 3 when 'entregue' then 4 when 'cancelado' then 5 else 0 end, md5(concat_ws('|', ${t}.status, ${t}.destino_equipamento_id::text, ${t}.estacoes::text)))`,
+          );
+        const empateDoCartao =
+          comPassagens && colunas.has('destino_equipamento_id') && cols.includes('destino_equipamento_id') && colunas.has('updated_at') && cols.includes('updated_at')
+            ? sql` or (excluded.updated_at = producao_pedido.updated_at
+                       and ${nPassagens(sql`excluded.estacoes`)} = ${nPassagens(sql`producao_pedido.estacoes`)}
+                       and ${ordemDoCartao('excluded')} > ${ordemDoCartao('producao_pedido')})`
+            : sql``;
         // O ITEM TIRADO DO PEDIDO NÃO VOLTA À PRODUÇÃO (KDS-R1-03): a loja marcou "removido" às 10h01 e a cópia da nuvem, "ok"
         // às 10h02, voltava pela data — o item reaparecia no cartão e na seleção da cozinha. Nenhum caminho tira um item de
         // "removido": a cópia removida vence mesmo mais velha, e a não removida não desfaz a daqui. Mesma regra no pull.
@@ -1036,7 +1072,7 @@ export class SyncService {
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo

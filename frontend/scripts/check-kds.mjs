@@ -685,8 +685,9 @@ try {
   });
 
   caso('KDS-R1-23: o aviso confirmado noutra tela sai na reconexão e a leitura antiga não o traz de volta', () => {
-    const A = { id: 'A', servidor: true, ciente: true };
-    const B = { id: 'B', servidor: true, ciente: true };
+    // A e B "ficam até o Ciente" (fica = true): são os que o servidor devolve nos pendentes (`and a.fica`)
+    const A = { id: 'A', servidor: true, ciente: true, fica: true };
+    const B = { id: 'B', servidor: true, ciente: true, fica: true };
     const info = { id: 'I', servidor: true, ciente: false }; // informativo: some sozinho, não está entre os pendentes
     const local = { id: 'alt-1' };
     const chegouEm = new Map([['A', 100], ['B', 300], ['I', 100]]);
@@ -706,6 +707,22 @@ try {
     assert.equal(k.conciliarPendentes(igual, [A], base), igual);
   });
 
+  caso('KDS-R1-23 (DP-01): o urgente que NÃO fica até o Ciente não some na reconexão sem ninguém dar Ciente', () => {
+    // O urgente do cadastro sem "fica até o Ciente" (etiquetas vencidas, lotes vencidos, manutenção crítica) tem o botão
+    // "Ciente" (ciente = true) mas o servidor NÃO o lista nos pendentes (`and a.fica`): a falta dele na leitura não prova
+    // nada — ele fica até o Ciente daqui ou até o tempo dele acabar. Antes, a 1ª reconexão o tirava da tela.
+    const U = { id: 'U', servidor: true, ciente: true, fica: false, prioridade: 'danger' };
+    const F = { id: 'F', servidor: true, ciente: true, fica: true, prioridade: 'danger' };
+    const chegouEm = new Map([['U', 100], ['F', 100]]);
+    const base = { inicioMs: 200, chegouEm, confirmados: new Set(), completa: true };
+    // U chegou antes da leitura e não está entre os pendentes (nunca estará): continua; F (fica) levou Ciente noutra tela: sai
+    assert.deepEqual(k.conciliarPendentes([U, F], [], base).map((x) => x.id), ['U']);
+    // sem a marca `fica` (aviso antigo, informativo): também continua
+    assert.deepEqual(k.conciliarPendentes([{ id: 'V', servidor: true, ciente: true }], [], base).map((x) => x.id), ['V']);
+    // o Ciente DESTA tela (confirmado) tira o U, como antes
+    assert.deepEqual(k.conciliarPendentes([U], [], { ...base, confirmados: new Set(['U']) }), []);
+  });
+
   caso('KDS-R1-22: "reabriu" só depois de o servidor confirmar (pausa prorrogada noutra tela não apita)', () => {
     const S = Date.parse('2026-11-29T23:00:00.000Z');
     const ifood = { canal: 'ifood', nome: 'iFood', ate: new Date(S).toISOString() };
@@ -718,6 +735,57 @@ try {
     assert.deepEqual(k.reabertosConferidos([ifood], [prorrogada], S + 1000, 5), []);
     assert.deepEqual(k.reabertosConferidos([ifood], [], S + 1000, 5), [ifood]);
     assert.deepEqual(k.reabertosConferidos([ifood], [ifood], S + 1000, 5), [ifood]);
+  });
+
+  caso('KDS-R1-10: o Ciente (ou o Visto) recusado deixa o aviso na tela, com o motivo', () => {
+    // deu certo, ou o servidor diz que o aviso já não existe (outra tela confirmou): sai
+    assert.deepEqual(k.efeitoDoCiente(null), { tirar: true });
+    assert.deepEqual(k.efeitoDoCiente({ status: 404, message: 'Aviso não encontrado' }), { tirar: true });
+    // sem rede (status 0 ou ausente), 409 (mudou depois do que esta tela viu), 500: FICA, com o motivo
+    assert.deepEqual(k.efeitoDoCiente({ status: 0 }), { tirar: false, motivo: 'sem resposta do servidor' });
+    assert.deepEqual(k.efeitoDoCiente({}), { tirar: false, motivo: 'sem resposta do servidor' });
+    assert.deepEqual(k.efeitoDoCiente({ status: 409, message: 'O cartão mudou' }), { tirar: false, motivo: 'O cartão mudou' });
+    assert.deepEqual(k.efeitoDoCiente({ status: 500, message: 'Erro interno' }), { tirar: false, motivo: 'Erro interno' });
+    // o aviso que ficou (Ciente recusado) e volta na reconexão não se duplica nem sai (continua pendente no servidor)
+    const A = { id: 'A', servidor: true, ciente: true, fica: true };
+    const igual = [A];
+    assert.equal(k.conciliarPendentes(igual, [A], { inicioMs: 0, chegouEm: new Map([['A', 0]]), confirmados: new Set(), completa: true }), igual);
+    // A ORDEM na tela: o aviso só sai DEPOIS da resposta e do efeito (tirar antes do `await` era o defeito original)
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n'); // a worktree no Windows tem CRLF
+    const corpo = (nome) => {
+      const i = tela.indexOf(`async function ${nome}(`);
+      assert.ok(i >= 0, `a tela tem ${nome}()`);
+      const fim = tela.indexOf('\n  }\n', i);
+      return tela.slice(i, fim);
+    };
+    const ciente = corpo('ciente');
+    const iCiente = ciente.indexOf('await api.kdsAvisoCiente(');
+    const iEfeito = ciente.indexOf('efeitoDoCiente(', iCiente);
+    const iTira = ciente.indexOf('setAlertas(');
+    assert.ok(iCiente >= 0 && iEfeito > iCiente && iTira > iEfeito, 'no Ciente: chamada → efeito → tira (nunca tirar antes da resposta)');
+    assert.ok(ciente.indexOf('marcarConfirmado(') > iEfeito, 'o "confirmado" só depois do efeito');
+    const visto = corpo('visto');
+    const iVisto = visto.search(/await api\.(producaoVisto|kdsAparelhoVisto)\(/);
+    assert.ok(iVisto >= 0 && visto.indexOf('efeitoDoCiente(') > iVisto && visto.indexOf('setAlertas(') > visto.indexOf('efeitoDoCiente('), 'no Visto: a mesma ordem');
+  });
+
+  caso('KDS-R2-06: a troca do destino do produto que falha volta a tela ao destino que ficou valendo', () => {
+    // o servidor desfez tudo: a seleção volta à relida (a Chapa), não fica a Montagem marcada
+    const r = k.destinosDepoisDaFalha([{ equipamentoId: 'chapa' }], ['velha'], 'Erro interno');
+    assert.deepEqual(r.selecao, ['chapa']);
+    assert.match(r.mensagem, /^Nada mudou: o destino de produção continua o de antes\. Erro interno$/);
+    // a releitura também falhou: a última que esta tela sabe salva
+    assert.deepEqual(k.destinosDepoisDaFalha(null, ['chapa'], 'sem rede').selecao, ['chapa']);
+    assert.deepEqual(k.destinosDepoisDaFalha([], ['chapa'], 'x').selecao, [], 'relida vazia = nenhum destino salvo');
+    // a tela usa a regra no erro do salvar (relê antes de decidir) e guarda a salva no sucesso
+    const tela = readFileSync(join(raiz, '..', 'app', 'produtos', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    assert.ok(tela.indexOf('\n  }\n', tela.indexOf('async function salvarDestinos(')) > 0, 'o fim da função foi achado');
+    const i = tela.indexOf('async function salvarDestinos(');
+    const corpo = tela.slice(i, tela.indexOf('\n  }\n', i));
+    const iCatch = corpo.indexOf('catch (e)');
+    assert.ok(iCatch > 0 && corpo.indexOf('api.destinosProduto(', iCatch) > iCatch, 'o erro relê os destinos');
+    assert.ok(corpo.indexOf('destinosDepoisDaFalha(', iCatch) > iCatch && corpo.indexOf('setDestinosSel(', iCatch) > iCatch, 'e repõe a seleção');
+    assert.ok(corpo.indexOf('destinosSalvosRef.current = ') < iCatch, 'o sucesso guarda a seleção salva');
   });
 
   caso('KDS-R1-35: o teclado só diz "saiu da tela" quando o Visto do cancelado deu certo', () => {
@@ -746,6 +814,14 @@ try {
     // R1-20: a hora corrigida pelo servidor e no fuso da loja
     assert.match(tela, /amostraDoRelogio\(/);
     assert.doesNotMatch(cartao, /toLocaleTimeString\(/, 'o cartão não formata hora no fuso do aparelho');
+    // R1-20: o que a tela MOSTRA ("Fila lida às", "sem conexão desde", a hora dos avisos daqui) sai do relógio corrigido
+    assert.doesNotMatch(tela, /hm\(new Date\(\)\)/, '"Fila lida às" pelo relógio do aparelho');
+    assert.doesNotMatch(tela, /(const em = |em: |em: p\.em \?\? )new Date\(\)/, 'aviso ou falha com a hora do aparelho');
+    assert.doesNotMatch(tela, /const desde = new Date\(\)/, '"sem conexão desde" pela hora do aparelho');
+    assert.match(tela, /agoraCom\(relogioRef\)/);
+    // R2-07-b: o KDS físico (só o token do aparelho) recupera os pendentes e dá o Ciente pela rota do aparelho
+    assert.match(tela, /api\.kdsAparelhoAvisosPendentes\(aparelho,/);
+    assert.match(tela, /await api\.kdsAparelhoAvisoCiente\(aparelho, a\.id\)/);
     // R1-25: o mapa só aplica a leitura mais nova
     assert.match(mapa, /soAMaisNova\(\)/);
   });

@@ -213,8 +213,10 @@ export class TelaSenhasService {
     const loja = t.unidadeId ?? null;
     const lido = await this.ajustesComOrigem(tenantId, loja);
     const antes = { tamanhos: tamanhosDaTela(t.telaTamanhos), prontoMin: lido.prontoMin, som: lido.som };
+    // Os tamanhos chegam PARCIAIS (só o que a gaveta mudou) e se juntam aos de agora (de passagem do KDS-R1-32).
+    const tamanhosEnviados = (corpo.tamanhos ?? {}) as Partial<Tamanhos>;
     const depois = {
-      tamanhos: corpo.tamanhos !== undefined ? (corpo.tamanhos as Tamanhos) : antes.tamanhos,
+      tamanhos: corpo.tamanhos !== undefined ? { ...antes.tamanhos, ...tamanhosEnviados } : antes.tamanhos,
       prontoMin: corpo.prontoMin !== undefined ? (corpo.prontoMin as number) : antes.prontoMin,
       som: corpo.som !== undefined ? (corpo.som as boolean) : antes.som,
     };
@@ -227,8 +229,20 @@ export class TelaSenhasService {
     if (!mudou.length) return depois;
 
     await this.db.transaction(async (tx: any) => {
-      if (mudouTamanho)
-        await tx.update(equipamento).set({ telaTamanhos: depois.tamanhos, updatedAt: new Date() }).where(eq(equipamento.id, t.id));
+      // Cada salvar grava SÓ os tamanhos que mandou, mesclando no banco (V82): duas abas mudando tamanhos DIFERENTES da
+      // mesma TV ao mesmo tempo — a 2ª devolvia o tamanho antigo da 1ª (o objeto inteiro lido antes). O que a TV usa de
+      // verdade volta da gravação (com o da outra aba).
+      if (mudouTamanho) {
+        const [g] = await tx
+          .update(equipamento)
+          .set({
+            telaTamanhos: sql`(case when jsonb_typeof(${equipamento.telaTamanhos}) = 'object' then ${equipamento.telaTamanhos} else '{}'::jsonb end) || ${JSON.stringify(tamanhosEnviados)}::jsonb`,
+            updatedAt: new Date(),
+          })
+          .where(eq(equipamento.id, t.id))
+          .returning({ telaTamanhos: equipamento.telaTamanhos });
+        if (g) depois.tamanhos = tamanhosDaTela(g.telaTamanhos);
+      }
       // SÓ o campo que mudou, e na linha de onde o valor que a TV usa vem (auditoria do KDS, rodada 2, KDS-R1-32 e a
       // decisão "Tempo e som da TV"): antes o salvar gravava o tempo E o aviso juntos, com o que tinha lido — a gaveta
       // aberta noutra aba que mudava só o aviso desfazia o tempo que a primeira acabara de salvar; e gravava sempre na

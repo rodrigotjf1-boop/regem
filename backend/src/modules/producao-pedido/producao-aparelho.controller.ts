@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuard
 import { ProducaoPedidoService } from './producao-pedido.service';
 import { AparelhoKds, KdsAparelhoGuard, type KdsAparelhoCtx } from './kds-aparelho.guard';
 import { ipDoPc } from '../equipamento/presenca.service';
+import { AlertaKdsService } from '../kds/alerta-kds.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -14,7 +15,10 @@ const CANAIS = new Set(['balcao', 'delivery', 'todos']);
 @Controller('producao/aparelho')
 @UseGuards(KdsAparelhoGuard)
 export class ProducaoAparelhoController {
-  constructor(private readonly service: ProducaoPedidoService) {}
+  constructor(
+    private readonly service: ProducaoPedidoService,
+    private readonly alertas: AlertaKdsService,
+  ) {}
 
   // `aparelho` (17/11/2026, pedido do dono): o nome do cadastro e o IP com que ESTE aparelho chegou ao servidor, para o
   // cabeçalho do KDS dizer qual TV box é e onde ela está na rede. O IP é o que o servidor vê (`req.ip`, o mesmo da presença
@@ -46,5 +50,23 @@ export class ProducaoAparelhoController {
   async visto(@AparelhoKds() kds: KdsAparelhoCtx, @Param('id', new ParseUUIDPipe()) id: string, @Body('evento') evento?: unknown) {
     await this.service.conferirCartaoDaLoja(kds.tenantId, id, kds.unidadeId);
     return this.service.marcarVisto(kds.tenantId, id, { nome: kds.nome }, evento);
+  }
+
+  // OS AVISOS GUARDADOS no KDS físico (auditoria do KDS, rodada 2, de passagem R2-07-b): a TV box só com o token não
+  // recuperava o urgente que esperava o "Ciente" (a tela saía sem login de pessoa) e o "Ciente" dela valia só nela. As
+  // mesmas regras das rotas de quem está logado (`KdsAvisosController`), com a loja e o KDS tirados do APARELHO: os
+  // pendentes deste KDS (o filtro antes do limite — KDS-R2-07) e o "Ciente" só no aviso desta loja ou da empresa inteira
+  // (ERR-661), registrado em nome do aparelho.
+  @Get('avisos/pendentes')
+  avisosPendentes(@AparelhoKds() kds: KdsAparelhoCtx, @Query('tipos') tipos?: string) {
+    return this.alertas.pendentes(kds.tenantId, kds.unidadeId ?? null, {
+      kdsId: kds.equipamentoId,
+      tipos: typeof tipos === 'string' ? tipos.split(',').map((t) => t.trim()) : undefined,
+    });
+  }
+
+  @Post('avisos/:id/ciente')
+  avisoCiente(@AparelhoKds() kds: KdsAparelhoCtx, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.alertas.ciente(kds.tenantId, id, { id: null, nome: kds.nome }, kds.equipamentoId, kds.unidadeId ?? null);
   }
 }

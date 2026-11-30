@@ -13,6 +13,24 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Conferência da rodada 2 — KDS, Impressão, Edge e Estoque (30/11; um PR só; sem migration; ERR-901 a ERR-940, LIC-719 a
+  LIC-721).** Os 115 itens da rodada 2 conferidos na main: 34 parciais, 1 descoberto e 30 achados de passagem corrigidos (fica
+  de fora só o P-01 do KDS). **No servidor da loja:** o recebimento do sync não para mais com a mesma exclusão repetida
+  (regressão do #1470); a descarga da reinstalação não libera apagar a tabela que subiu sem as colunas da reconciliação nem a
+  linha recusada no reenvio; a reversão não apaga a cópia do banco que não se moveu; a atualização reinicia o RegemEdgePg uma vez
+  para a rotação do log valer (SÓ na atualização seguinte à que instala o `atualizar.ps1` novo — ERR-253; a reinstalação pelo
+  `.exe` já aplica); impressão — a reserva reconfirmada no servidor antes do papel (subir a NUVEM antes; PC novo com servidor
+  antigo segue pelo relógio), o desconhecido volta marcado, a memória do que saiu separa confirmado de sem confirmação, a USB
+  que trava pausa a impressora, "Imprimir todos" com os ids vistos (muda a `RegemEstacao.cs`), o comando "imprimir" de mais de
+  48 h vira erro, o trabalho sem impressora não derruba mais a reserva; KDS — o desempate do cartão no sync igual nos dois
+  lados; estoque — o daemon sobe o insumo novo junto com as entradas dele (até o `.exe`, a loja com o daemon antigo segue
+  contando em dobro as entradas do insumo criado antes da primeira subida). **Na nuvem (deploy):** o custo das entradas do
+  mesmo envio, o pronto do canal dentro da trava (varredura de 60 s), a baixa refeita da conclusão manual (rotina de 2 min nos
+  dois lados — medido em 30/11: 0 pedidos a refazer), o disco da batida antecipada e a rota de renovar a reserva. **PEDE
+  `.exe`** (`sync-daemon.mjs`, `custo-da-nuvem.mjs`, `impressao-daemon.mjs`, `impressao-fila.mjs`, `estacao-impressao.mjs`,
+  `print-agent.mjs`, `escpos.mjs`, `comando-imprimir.mjs`, `reverter.ps1`, `atualizar.ps1`, `servicos-do-windows.ps1`,
+  `RegemEstacao.cs`); o resto vai no `.zip`. O agente das lojas em modo nuvem mudou: copiar `print-agent.mjs` + `escpos.mjs` +
+  `raw-print.ps1` juntos.
 - **Auditoria do Financeiro, rodada 5 — TEF, PDV e caixa (30/11; #1530; sem migration; ERR-895 a ERR-897 e reincidências de
   ERR-884 e 886).** A parcela de cartão grava o valor APROVADO; preço que mudou no catálogo durante o débito recusa a venda
   (409 `VENDA_VALOR_MUDOU`) sem perder a aprovação, que segue no pedido; o TEF vale pela filial do terminal (filial → rede →

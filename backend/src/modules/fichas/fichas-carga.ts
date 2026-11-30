@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { custoDaLinhaDaFicha, custoTotalFicha, fichaAlcancavel, type FichaCusto } from '../../common/regras-negocio';
 import { lerCustosMedios } from '../../common/custo-loja';
 import { MODULO_MESMA_EMBALAGEM } from '../../common/embalagem-da-ficha';
@@ -160,6 +160,15 @@ export function dependenciasDasFichas(
 }
 
 /**
+ * Trava a ESTRUTURA das fichas da empresa até o fim da transação (EST-R2-16): quem confere ciclo ou profundidade e depois grava
+ * uma ligação entre fichas (sub-receita, ou o produto feito na loja) espera a vez. Trava de transação, por empresa — chamar com
+ * a transação de quem grava.
+ */
+export async function travarEstruturaDasFichas(tx: any, tenantId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`fichas-estrutura:${tenantId}`}), 0)`);
+}
+
+/**
  * Confere a ligação "este produto é feito por esta ficha" ANTES de gravar (400 dizendo o porquê):
  *  • a ficha existe e não foi excluída;
  *  • ela rende na unidade do produto — é o que faz "custo total ÷ rendimento" ser o custo de uma
@@ -172,6 +181,10 @@ export async function conferirFichaDoProduto(
   tenantId: string,
   p: { itemId?: string | null; fichaId: string; unidade: string; nome: string },
 ): Promise<{ id: string; nome: string }> {
+  // A MESMA trava das fichas (DP-08 da conferência da R2, 30/11/2026): ligar o produto à ficha que o faz cria uma dependência
+  // entre fichas, como pôr uma sub-receita. Sem a trava, uma pessoa punha o "Molho" na ficha F enquanto outra ligava o Molho a
+  // ser feito por F — cada uma conferia sem ver a outra, as duas gravavam (em tabelas diferentes) e o ciclo ficava gravado.
+  if (p.itemId) await travarEstruturaDasFichas(db, tenantId);
   const [ficha] = await db
     .select({ id: fichaTecnica.id, nome: fichaTecnica.nome, rendimentoUnidade: fichaTecnica.rendimentoUnidade })
     .from(fichaTecnica)

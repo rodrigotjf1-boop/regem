@@ -22,7 +22,7 @@ import {
   profundidadeDaCadeia,
   type FichaCusto,
 } from '../../common/regras-negocio';
-import { carregarEstruturaDasFichas, carregarFichas, custoPorUnidadeDaFicha, dependenciasDasFichas, mesmaEmbalagemDaEmpresa, rendeEm, type Rendimento } from './fichas-carga';
+import { carregarEstruturaDasFichas, carregarFichas, custoPorUnidadeDaFicha, dependenciasDasFichas, mesmaEmbalagemDaEmpresa, rendeEm, travarEstruturaDasFichas, type Rendimento } from './fichas-carga';
 import { CreateFichaDto } from './dto/create-ficha.dto';
 import { CreateIngredienteDto } from './dto/create-ingrediente.dto';
 import { UpdateFichaDto } from './dto/update-ficha.dto';
@@ -567,7 +567,7 @@ export class FichasService {
    * a primeira gravar e confere já com ela. Trava de transação (some no commit), por empresa — não segura venda nem leitura.
    */
   private async travarEstrutura(tx: any, tenantId: string) {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`fichas-estrutura:${tenantId}`}), 0)`);
+    await travarEstruturaDasFichas(tx, tenantId); // a mesma do produto feito na loja (`conferirFichaDoProduto`, DP-08)
   }
 
   private async validarProdutosFeitos(tenantId: string, fichaId: string, itemIds: string[], db: any = this.db) {

@@ -84,7 +84,10 @@ describe('tela de senhas — regras', () => {
     expect(tamanhosDaTela({ pronto: 120, preparando: 55, titulos: 'x' })).toEqual({ pronto: 120, preparando: 100, titulos: 100 });
     expect(tamanhosDaTela(null)).toEqual({ pronto: 100, preparando: 100, titulos: 100 });
     expect(erroDosTamanhos({ pronto: 120, preparando: 100, titulos: 90 })).toBeNull();
-    expect(erroDosTamanhos({ pronto: 120 })).toMatch(/três tamanhos/);
+    // parcial vale (a gaveta manda só o tamanho que mudou — de passagem do KDS-R1-32); o vazio também (nada muda)
+    expect(erroDosTamanhos({ pronto: 120 })).toBeNull();
+    expect(erroDosTamanhos({})).toBeNull();
+    expect(erroDosTamanhos({ preparando: 55 })).toMatch(/de 10 em 10/);
     expect(erroDosTamanhos({ pronto: 125, preparando: 100, titulos: 100 })).toMatch(/de 10 em 10/);
     expect(erroDosTamanhos({ pronto: 100, preparando: 100, titulos: 100, cor: 1 })).toMatch(/desconhecido/);
     expect([0, 2, 10, 30].every(tempoProntoValido)).toBe(true);
@@ -372,6 +375,43 @@ descrever('tela de senhas — serviço (Postgres real)', () => {
     await svc.salvarAjustes(s.t, s.tv, { prontoMin: 15 });
     await svc.salvarAjustes(s.t, s.tv, { som: true });
     expect(await svc.ajustesDaLoja(s.t, s.u)).toEqual({ prontoMin: 15, som: true });
+  });
+
+  // De passagem do KDS-R1-32: duas abas mudando tamanhos DIFERENTES da mesma TV — a 2ª mandava os três e devolvia o da 1ª.
+  it('KDS-R1-32 (tamanhos): cada aba grava só o tamanho que mudou — as duas mudanças ficam, também ao mesmo tempo', async () => {
+    const s = await cenario();
+    expect((await svc.salvarAjustes(s.t, s.tv, { tamanhos: { pronto: 130 } })).tamanhos).toEqual({ pronto: 130, preparando: 100, titulos: 100 });
+    // a 2ª aba (aberta antes) muda só "Preparando": o 130 da 1ª fica, e a resposta já traz os dois
+    expect((await svc.salvarAjustes(s.t, s.tv, { tamanhos: { preparando: 80 } })).tamanhos).toEqual({ pronto: 130, preparando: 80, titulos: 100 });
+    // ao mesmo tempo: uma conexão segura a TV, os dois salvares esperam atrás dela e gravam um depois do outro
+    const c = await pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`select 1 from equipamento where id = $1 for update`, [s.tv]);
+      const um = svc.salvarAjustes(s.t, s.tv, { tamanhos: { titulos: 120 } });
+      const dois = svc.salvarAjustes(s.t, s.tv, { tamanhos: { pronto: 150 } });
+      // os dois PRESOS atrás desta conexão (V72: pelo pid dela, não um tempo fixo)
+      const pid = (await c.query('select pg_backend_pid() as pid')).rows[0].pid;
+      for (let i = 0; i < 400; i++) {
+        // o 1º espera esta conexão; o 2º pode esperar o 1º (fila da mesma linha)
+        const [{ n }] = await q(
+          `with presos as (select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)))
+           select ((select count(*) from presos)
+                 + (select count(*) from pg_stat_activity a
+                     where exists (select 1 from presos p where p.pid = any(pg_blocking_pids(a.pid)))))::int as n`,
+          [pid],
+        );
+        if (n >= 2) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await c.query('commit');
+      await Promise.all([um, dois]);
+    } finally {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+    }
+    const [tv] = await q(`select tela_tamanhos from equipamento where id = $1`, [s.tv]);
+    expect(tv.tela_tamanhos).toEqual({ pronto: 150, preparando: 80, titulos: 120 });
   });
 
   // Decisão do dono ("Tempo e som da TV", a recomendada): separar o efetivo da loja do valor da rede. A loja com valor

@@ -48,7 +48,7 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
 
   /** Um gatilho BEFORE INSERT só da empresa `t`: `corpo` é o PL/pgSQL que roda quando `quando` vale. */
   async function gatilho(tabela: string, t: string, quando: string, corpo: string) {
-    const nome = `teste_estb_${tabela}_${sfx}`.slice(0, 60);
+    const nome = `teste_estb_${tabela}_${sfx}_${gatilhos.length}`.slice(0, 63); // um por chamada: a mesma tabela pode ter dois
     await q(`create or replace function ${nome}() returns trigger language plpgsql as $f$
       begin
         if new.tenant_id = '${t}'::uuid and (${quando}) then ${corpo} end if;
@@ -132,6 +132,35 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     expect(await vivos()).toEqual([{ c: outro, q: 4 }]); // antes: 2 latas + 4 batatas, que ninguém salvou
   });
 
+  // Conferência da R2 (30/11/2026): faltava CONFERIR A VERSÃO — a 2ª edição esperava a 1ª e gravava por cima sem avisar.
+  it('EST-R2-05: duas edições do combo a partir da MESMA leitura — a 2ª recebe 409 e fica a composição da 1ª', async () => {
+    const t = await empresa('teste combo versao');
+    const cat = await inserir('categoria_produto', { tenant_id: t, nome: 'Combos' });
+    const lata = await inserir('produto', { tenant_id: t, nome: 'Lata', categoria_id: cat, preco_venda: '6' });
+    const outro = await inserir('produto', { tenant_id: t, nome: 'Batata', categoria_id: cat, preco_venda: '9' });
+    const combo = await inserir('produto', { tenant_id: t, nome: 'Combo', categoria_id: cat, preco_venda: '20', tipo: 'combo' });
+    await q(`insert into produto_combo_item (tenant_id, combo_produto_id, componente_produto_id, quantidade) values ($1, $2, $3, 1)`, [t, combo, lata]);
+    const produtos = new (ProdutoService as any)(db, auditoria, flash, new FichasService(db)) as ProdutoService;
+    // As duas telas leram o produto ANTES de qualquer uma salvar: a mesma versão (o `updatedAt` em JSON, como a tela recebe).
+    const versao = JSON.parse(JSON.stringify((await q(`select updated_at from produto where id = $1`, [combo]))[0].updated_at));
+    await gatilho('produto_combo_item', t, 'new.quantidade = 2', 'perform pg_sleep(1.2);');
+    const vivos = async () =>
+      (await q(`select componente_produto_id::text as c, quantidade::int as q from produto_combo_item
+                 where combo_produto_id = $1 and deleted_at is null order by quantidade`, [combo])) as { c: string; q: number }[];
+    const a = produtos.atualizar(t, combo, { combo: [{ componenteProdutoId: lata, quantidade: 2 }], versao } as any);
+    await dormir(400);
+    const b = produtos.atualizar(t, combo, { combo: [{ componenteProdutoId: outro, quantidade: 4 }], versao } as any);
+    const [ra, rb] = await Promise.allSettled([a, b]);
+    expect(ra.status).toBe('fulfilled');
+    expect(rb.status).toBe('rejected'); // antes: as duas "salvas" e ficava a da 2ª, sem aviso para a 1ª pessoa
+    expect((rb as PromiseRejectedResult).reason?.status).toBe(409);
+    expect(await vivos()).toEqual([{ c: lata, q: 2 }]);
+    // Quem leu DEPOIS (a versão nova) salva normalmente.
+    const nova = JSON.parse(JSON.stringify((await q(`select updated_at from produto where id = $1`, [combo]))[0].updated_at));
+    await produtos.atualizar(t, combo, { combo: [{ componenteProdutoId: outro, quantidade: 3 }], versao: nova } as any);
+    expect(await vivos()).toEqual([{ c: outro, q: 3 }]);
+  });
+
   /** O Delivery real (como a spec do INT-C), com a baixa da conclusão podendo falhar. */
   function delivery(falha: 'antes' | 'depois' | null) {
     const eventos = { emit: () => true } as any;
@@ -193,6 +222,52 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     });
   }
 
+  // DP-01 da conferência da R2 (30/11/2026): a conclusão MANUAL (painel, entregador, KDS do despacho, "Receber") não segura a
+  // entrega por causa do estoque e deixava a falha da baixa só no log — nada a refazia, e o "concluído" do canal que chegava
+  // depois era "já concluído".
+  async function concluidoSemBaixa(nome: string) {
+    const { t, lata } = await revenda(nome, 10);
+    const ext = 'ifood-' + randomUUID();
+    const [{ id }] = await q(
+      `insert into pedido_externo (tenant_id, canal, external_id, tipo, status, total, itens)
+       values ($1, 'ifood', $2, 'entrega', 'novo', 15, $3::jsonb) returning id`,
+      [t, ext, JSON.stringify([{ descricao: `Refri ${nome}`, quantidade: 3, precoUnitario: 5 }])],
+    );
+    const s = delivery('antes'); // a 1ª baixa cai
+    await s.aceitar(t, null, id);
+    const [{ comanda_id: comanda }] = await q(`select comanda_id::text from pedido_externo where id = $1`, [id]);
+    await q(`update pedido_externo set status = 'despachado' where id = $1`, [id]);
+    await s.avancar(t, id); // o painel conclui: a entrega não espera o estoque
+    const saidas = async () =>
+      Number((await q(`select coalesce(sum(quantidade), 0)::numeric as q from movimento_estoque where tenant_id = $1 and item_id = $2 and ref_tipo = 'venda' and ref_id = $3`, [t, lata, comanda]))[0].q);
+    expect((await q(`select status from pedido_externo where id = $1`, [id]))[0].status).toBe('concluido');
+    expect(await saidas()).toBe(0);
+    return { t, id, ext, s, saidas };
+  }
+
+  it('DP-01: a baixa que falhou na conclusão pelo painel é refeita pela rotina — uma saída só, e a volta seguinte não baixa de novo', async () => {
+    const { t, id, s, saidas } = await concluidoSemBaixa('dp01 rotina');
+    // Carregada aqui (não no topo): a prova contra o código de antes compila o resto da spec sem a rotina nova.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { BaixaDoConcluidoProcessor } = require('../delivery/baixa-do-concluido.processor');
+    const rotina = new BaixaDoConcluidoProcessor(db, s);
+    (rotina as any).logger = log;
+    expect(await rotina.processar([t])).toBe(0); // concluído agora: a baixa da própria conclusão ainda pode estar rodando
+    await q(`update pedido_externo set concluido_em = now() - interval '10 minutes' where id = $1`, [id]);
+    expect(await rotina.processar([t])).toBe(1);
+    expect(await saidas()).toBe(3);
+    expect(await rotina.processar([t])).toBe(0);
+    expect(await saidas()).toBe(3);
+  });
+
+  it('DP-01: o "concluído" do canal depois da conclusão pelo painel com a baixa falhada refaz a baixa (uma saída)', async () => {
+    const { t, ext, s, saidas } = await concluidoSemBaixa('dp01 canal');
+    expect(await s.refletirStatusExterno(t, 'ifood', ext, 'concluido')).toBe('ignorado');
+    expect(await saidas()).toBe(3); // antes: 0 para sempre
+    expect(await s.refletirStatusExterno(t, 'ifood', ext, 'concluido')).toBe('ignorado');
+    expect(await saidas()).toBe(3);
+  });
+
   it('EST-R2-07: o fechamento do pedido recusa o produto que acabou de esgotar, antes de a pausa ser gravada', async () => {
     const { t, loja, estoque, lata, cat, prod, cardapio } = await revenda('checkout esgotado', 1);
     const semControle = await inserir('produto', { tenant_id: t, nome: 'Água sem controle', categoria_id: cat, preco_venda: '3' });
@@ -204,6 +279,62 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     await expect(cardapio.conferirProdutosDoPedido(cfg, [{ produtoId: prod }])).rejects.toThrow(/sem estoque/);
     // O produto que não controla estoque segue fechando.
     await expect(cardapio.conferirProdutosDoPedido(cfg, [{ produtoId: semControle }])).resolves.toBeTruthy();
+  });
+
+  // Conferência da R2 (30/11/2026): "retestar a segunda loja" — o teste acima monta uma loja só.
+  it('EST-R2-07: com DUAS lojas, o produto que esgotou na loja A é recusado em A e fecha em B; com o servidor de A ligado, quem decide é ele', async () => {
+    const t = await empresa('checkout duas lojas');
+    const a = await inserir('unidade', { tenant_id: t, nome: 'Loja A' });
+    const b = await inserir('unidade', { tenant_id: t, nome: 'Loja B' });
+    const eventos = new EventEmitter2();
+    const estoque = new (EstoqueService as any)(db, auditoria, eventos) as EstoqueService;
+    const lata = ((await estoque.createItem(t, { nome: 'Lata duas lojas', unidadeMedida: 'unidade' } as any, null, ator)) as any).id as string;
+    const cat = await inserir('categoria_produto', { tenant_id: t, nome: 'Bebidas' });
+    const prod = await inserir('produto', { tenant_id: t, nome: 'Refri duas lojas', categoria_id: cat, preco_venda: '6', item_id: lata, item_fator: '1', controla_estoque: true });
+    for (const loja of [a, b]) await estoque.createMovimento(t, { itemId: lata, tipo: 'entrada', quantidade: 1 } as any, loja, ator);
+    const cardapio = new CardapioService(db, u, u, u, u, u, eventos, flash);
+    (cardapio as any).logger = log;
+    const fechar = (loja: string) => cardapio.conferirProdutosDoPedido({ tenantId: t, unidadeId: loja }, [{ produtoId: prod }]);
+    await expect(fechar(a)).resolves.toBeTruthy();
+    await expect(fechar(b)).resolves.toBeTruthy();
+    // A última lata da loja A sai; o recálculo da pausa ainda não rodou.
+    await estoque.createMovimento(t, { itemId: lata, tipo: 'saida', quantidade: 1 } as any, a, ator);
+    await expect(fechar(a)).rejects.toThrow(/sem estoque/);
+    await expect(fechar(b)).resolves.toBeTruthy(); // a loja B ainda tem a dela
+    // A loja A com o servidor ligado: o ledger daqui pode estar atrasado — quem decide é a pausa que o servidor grava.
+    // A tabela de verdade (outra spec pode tê-la criado no banco dividido do CI) tem `equipamento_id`; a desta spec, não.
+    const comEquipamento =
+      (await q(`select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'edge_status' and column_name = 'equipamento_id'`)).length > 0;
+    await q(
+      comEquipamento
+        ? `insert into edge_status (equipamento_id, tenant_id, unidade_id, recebido_em) values (gen_random_uuid(), $1, $2, now())`
+        : `insert into edge_status (tenant_id, unidade_id, recebido_em) values ($1, $2, now())`,
+      [t, a],
+    );
+    await expect(fechar(a)).resolves.toBeTruthy();
+  });
+
+  it('EST-R2-07: no servidor da loja o recálculo da pausa espera menos depois de uma baixa (a janela do fechamento na nuvem encurta)', async () => {
+    const { t, cardapio } = await revenda('espera no servidor', 1);
+    const c: any = cardapio;
+    const chamadas: number[] = [];
+    const inicio = Date.now();
+    c.recalcularPausa = async () => {
+      chamadas.push(Date.now() - inicio);
+      return true;
+    };
+    const antes = process.env.EDGE_MODE;
+    process.env.EDGE_MODE = 'true';
+    try {
+      c.onEstoqueBaixado({ tenantId: t });
+    } finally {
+      if (antes === undefined) delete process.env.EDGE_MODE;
+      else process.env.EDGE_MODE = antes;
+    }
+    const espera = Number((CardapioService as any).ESPERA_NO_SERVIDOR_DA_LOJA_MS ?? 300);
+    await dormir(espera + 300);
+    expect(chamadas.length).toBe(1); // na nuvem seriam 1,5 s
+    expect(espera).toBeLessThan(CardapioService.ESPERA_DO_RECALCULO_MS);
   });
 
   it('EST-R2-08: o recálculo antigo, terminando por último, não pausa de novo o produto já reposto', async () => {
@@ -219,6 +350,63 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     const b = cardapio.recalcularPausa(t);
     expect(await Promise.all([a, b])).toEqual([true, true]);
     expect(await pausado()).toBe(false); // antes: pausado com 5 latas no estoque
+  });
+
+  // DP-07 da conferência da R2 (30/11/2026): a transação do recálculo segura uma conexão enquanto espera a vez e lia as lojas, o
+  // servidor da loja e o saldo por OUTRAS conexões do pool — com recálculos juntos em número igual ao do pool, todos esperavam
+  // uma conexão que nenhum soltava e a API parava.
+  it('DP-07: o recálculo da pausa usa só a conexão da transação — três empresas juntas num pool de 2 conexões terminam', async () => {
+    const nomeApp = `dp07-${sfx}`;
+    const poolPequeno = new Pool({ connectionString: URL_PG, max: 2, application_name: nomeApp });
+    // O `finally` derruba as conexões deste pool (no código antigo elas ficam presas): a conexão OCIOSA derrubada vira um evento
+    // 'error' do pool — sem ouvinte, o jest o acusava como "Unhandled error" (57P01) no teste SEGUINTE, por temporização.
+    poolPequeno.on('error', () => undefined);
+    const dbPequeno = drizzle(poolPequeno, { schema }) as any;
+    let prazo: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const casos = await Promise.all(['dp07 a', 'dp07 b', 'dp07 c'].map((n) => revenda(n, 0)));
+      const recalculos = casos.map((c) => {
+        const s = new CardapioService(dbPequeno, u, u, u, u, u, new EventEmitter2(), flash);
+        (s as any).logger = log;
+        return s.sincronizarEsgotados(c.t);
+      });
+      const travou = new Promise((_, rej) => {
+        prazo = setTimeout(() => rej(new Error('o pool travou: os recálculos esperam conexão')), 15_000);
+      });
+      await Promise.race([Promise.all(recalculos), travou]);
+      for (const c of casos) expect(await c.pausado()).toBe(true);
+    } finally {
+      if (prazo) clearTimeout(prazo);
+      // No código antigo as conexões ficam presas: derruba as deste pool para ele poder fechar.
+      await q(`select pg_terminate_backend(pid) from pg_stat_activity where application_name = $1`, [nomeApp]).catch(() => undefined);
+      await poolPequeno.end().catch(() => undefined);
+    }
+  });
+
+  it('DP-07: o recálculo não lê o cache — o saldo velho que volta ao cache depois da limpeza não pausa o produto reposto', async () => {
+    const { t, loja, estoque, lata, cardapio, pausado } = await revenda('cache velho', 1);
+    await estoque.createMovimento(t, { itemId: lata, tipo: 'saida', quantidade: 1 } as any, loja, ator); // saldo 0
+    await (cardapio as any).mapasEstoque(t, loja); // o cache guarda o saldo 0
+    await estoque.createMovimento(t, { itemId: lata, tipo: 'entrada', quantidade: 5 } as any, loja, ator); // saldo 5
+    // Uma leitura começada antes da limpeza devolve o saldo velho ao cache logo depois dela: aqui, a limpeza não limpa.
+    (cardapio as any).invalidarEstoque = () => undefined;
+    await cardapio.sincronizarEsgotados(t);
+    expect(await pausado()).toBe(false); // antes: pausado com 5 latas, pelo saldo 0 do cache
+  });
+
+  it('DP-07: a leitura do cache começada ANTES da limpeza não o repovoa com o saldo velho', async () => {
+    const { t, loja, cardapio } = await revenda('geracao do cache', 1);
+    const c: any = cardapio;
+    const dbReal = c.db;
+    let soltar!: () => void;
+    const portao = new Promise<void>((r) => (soltar = r));
+    c.db = { execute: async (...a: any[]) => { await portao; return dbReal.execute(...a); } };
+    const leitura = c.mapasEstoque(t, loja); // começou a ler...
+    c.invalidarEstoque(t); // ...a reposição limpou o cache no meio...
+    soltar();
+    await leitura; // ...e a leitura velha termina depois
+    c.db = dbReal;
+    expect(c.cacheEstoque.has(`${t}|${loja}`)).toBe(false); // antes: o saldo velho voltava ao cache por 30 s
   });
 
   it('EST-R2-16: duas ligações de ficha ao mesmo tempo não passam do limite de 3 níveis — a segunda confere com a primeira', async () => {
@@ -257,6 +445,91 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
       [t],
     );
     expect(n).toBeLessThanOrEqual(3);
+  });
+
+  // Conferência da R2 (30/11/2026): a trava já valia na criação e na edição, mas só o acréscimo tinha teste de corrida. A tela
+  // de ficha salva pela EDIÇÃO (`PATCH /fichas/:id`, os ingredientes trocados por inteiro) — é o cenário do relatório.
+  async function fichasDeTeste(nome: string) {
+    const t = await empresa(nome);
+    const fichas = new FichasService(db);
+    const [{ id: item }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida, custo_medio) values ($1, 'Farinha de teste', 'kg', 5) returning id`, [t]);
+    const deItem = [{ insumoNome: 'Farinha de teste', itemId: item, quantidade: 1, unidade: 'kg', custoUnitario: 5 }];
+    const sub = (nome: string, id: string) => [{ insumoNome: nome, subFichaId: id, quantidade: 1, unidade: 'porção' }];
+    const criar = async (nome: string, subDe?: string) =>
+      (await fichas.create(t, { nome, rendimento: 1, rendimentoUnidade: 'porção', ingredientes: subDe ? sub(nome, subDe) : deItem } as any)) as any;
+    const niveis = async () =>
+      (
+        await q(
+          `with recursive cadeia(ficha, nivel) as (
+             select ft.id, 1 from ficha_tecnica ft where ft.tenant_id = $1 and ft.deleted_at is null
+             union all
+             select fi.sub_ficha_id, cadeia.nivel + 1 from cadeia
+               join ficha_ingrediente fi on fi.ficha_id = cadeia.ficha and fi.sub_ficha_id is not null and fi.deleted_at is null
+              where cadeia.nivel < 10)
+           select max(nivel)::int as n from cadeia`,
+          [t],
+        )
+      )[0].n as number;
+    return { t, fichas, item, sub, criar, niveis };
+  }
+
+  it('EST-R2-16: duas EDIÇÕES de ficha ao mesmo tempo (PATCH, os ingredientes trocados) — a segunda confere com a primeira e é recusada', async () => {
+    const { t, fichas, sub, criar, niveis } = await fichasDeTeste('teste ficha edicao concorrente');
+    const d = await criar('D');
+    const c = await criar('C');
+    const b = await criar('B');
+    await criar('A', b.id); // A → B
+    // A edição de B (passa a usar C) grava devagar; a edição de C (passa a usar D) chega no meio. Sozinha, cada uma cabe.
+    await gatilho('ficha_ingrediente', t, `new.sub_ficha_id = '${c.id}'::uuid`, 'perform pg_sleep(1.2);');
+    const bc = fichas.update(t, b.id, { ingredientes: sub('C', c.id) } as any);
+    await dormir(400);
+    const cd = fichas.update(t, c.id, { ingredientes: sub('D', d.id) } as any);
+    const [r1, r2] = await Promise.allSettled([bc, cd]);
+    expect(r1.status).toBe('fulfilled');
+    expect(r2.status).toBe('rejected');
+    expect(String((r2 as PromiseRejectedResult).reason?.message)).toMatch(/até 3 níveis/);
+    expect(await niveis()).toBeLessThanOrEqual(3);
+  });
+
+  it('EST-R2-16: a CRIAÇÃO de ficha com sub-receita ao mesmo tempo que outra ligação aprofunda a cadeia — a segunda é recusada', async () => {
+    const { t, fichas, sub, criar, niveis } = await fichasDeTeste('teste ficha criacao concorrente');
+    const c = await criar('C');
+    const b = await criar('B');
+    const a = await criar('A', b.id); // A → B
+    // A criação de X (X → A → B) grava devagar; a ligação B → C (A → B → C) chega no meio. Juntas: X → A → B → C.
+    await gatilho('ficha_ingrediente', t, `new.sub_ficha_id = '${a.id}'::uuid`, 'perform pg_sleep(1.2);');
+    const x = fichas.create(t, { nome: 'X', rendimento: 1, rendimentoUnidade: 'porção', ingredientes: sub('A', a.id) } as any);
+    await dormir(400);
+    const bc = fichas.addIngrediente(t, b.id, { insumoNome: 'C', subFichaId: c.id, quantidade: 1, unidade: 'porção' } as any);
+    const [r1, r2] = await Promise.allSettled([x, bc]);
+    expect(r1.status).toBe('fulfilled');
+    expect(r2.status).toBe('rejected');
+    expect(String((r2 as PromiseRejectedResult).reason?.message)).toMatch(/até 3 níveis/);
+    expect(await niveis()).toBeLessThanOrEqual(3);
+  });
+
+  // DP-08 da conferência da R2: ligar o produto à ficha que o FAZ ("feito na loja") conferia o ciclo sem a trava das fichas.
+  it('DP-08: pôr o "Molho" na ficha F enquanto outra pessoa liga o Molho a ser feito por F — a segunda é recusada (sem ciclo)', async () => {
+    const { t, fichas, item } = await fichasDeTeste('teste ficha feito na loja');
+    const [{ id: molho }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida, custo_medio) values ($1, 'Molho de teste', 'kg', 8) returning id`, [t]);
+    const f = (await fichas.create(t, {
+      nome: 'F',
+      rendimento: 1,
+      rendimentoUnidade: 'kg',
+      ingredientes: [{ insumoNome: 'Farinha de teste', itemId: item, quantidade: 1, unidade: 'kg', custoUnitario: 5 }],
+    } as any)) as any;
+    const estoque = new (EstoqueService as any)(db, auditoria, new EventEmitter2()) as EstoqueService;
+    // A edição de F (passa a usar o Molho) grava devagar; a ligação "o Molho é feito por F" chega no meio.
+    await gatilho('ficha_ingrediente', t, `new.item_id = '${molho}'::uuid`, 'perform pg_sleep(1.2);');
+    const usar = fichas.update(t, f.id, { ingredientes: [{ insumoNome: 'Molho de teste', itemId: molho, quantidade: 1, unidade: 'kg', custoUnitario: 8 }] } as any);
+    await dormir(400);
+    const ligar = estoque.updateItem(t, molho, { fichaId: f.id } as any, null, ator);
+    const [r1, r2] = await Promise.allSettled([usar, ligar]);
+    expect(r1.status).toBe('fulfilled');
+    expect(r2.status).toBe('rejected'); // antes: as duas passavam e o ciclo F → Molho → F ficava gravado
+    expect(String((r2 as PromiseRejectedResult).reason?.message)).toMatch(/feito dele mesmo/);
+    const [{ ficha_id }] = await q(`select ficha_id from item_estoque where id = $1`, [molho]);
+    expect(ficha_id).toBeNull();
   });
 
   it('EST-R2-17: a falha ao gravar o alerta não deixa a pausa sem alerta — a nova tentativa grava as duas', async () => {

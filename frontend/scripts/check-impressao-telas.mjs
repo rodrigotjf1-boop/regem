@@ -61,6 +61,21 @@ try {
     assert.doesNotMatch(tela, /anterior\.bold = anterior\.bold \|\| c\.negrito/);
   });
 
+  // Ressalva da conferência da rodada 2 (30/11/2026): depois do IMP-R2-12 o papel põe EMBAIXO a direita maior que meia linha (o
+  // endereço longo agrupado com o nome); a prévia mostrava lado a lado. Mesma regra do `linhasDuasColunas` do edge/escpos.mjs.
+  const { direitaVaiEmbaixo, COLUNAS_DA_PREVIA } = await carregar(join(src, 'lib', 'previa-agrupada.ts'), 'previa-agrupada-2.mjs');
+  caso('IMP-R2-15: o endereço longo agrupado sai embaixo na prévia, como no papel; o telefone curto continua ao lado', () => {
+    assert.equal(COLUNAS_DA_PREVIA, 48);
+    assert.equal(direitaVaiEmbaixo('ANA CLIENTE', 'Rua das Laranjeiras, 120, bloco Azul, apto 204'), true);
+    assert.equal(direitaVaiEmbaixo('ANA CLIENTE', '(21) 99999-0000'), false);
+    assert.equal(direitaVaiEmbaixo('ANA CLIENTE', 'Rua das Laranjeiras, 120, bloco Azul, apto 204', 32), true);
+    // O mesmo corte do papel: cabe tudo numa linha → ao lado; não cabe e a direita passa de meia linha → embaixo.
+    const papel = readFileSync(join(src, '..', '..', 'backend', 'edge', 'escpos.mjs'), 'utf8');
+    assert.match(papel, /if \(right\.length > Math\.floor\(cols \/ 2\) \|\| largura < 4\) return \[\.\.\.emPedacos\(left, cols\), \.\.\.emPedacos\(right, cols\)\];/);
+    const tela = readFileSync(join(src, 'components', 'impressao', 'perfis-cupom.tsx'), 'utf8');
+    assert.match(tela, /l\.dir !== undefined && direitaVaiEmbaixo\(l\.txt, l\.dir\)/);
+  });
+
   caso('IMP-R2-16: a leitura do estado das impressoras passa pelo "só a mais nova vale"', () => {
     const tela = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
     assert.match(tela, /const lerEstadoUm = useRef\(soAMaisNova\(\)\)\.current/);

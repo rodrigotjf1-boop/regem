@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -73,8 +74,16 @@ export class DesperdicioService {
     // têm chaves diferentes (a gaveta fecha depois de salvar).
     const idDaPerda = chaveDaPerda(dto.chave) ? uuidDeChave('desperdicio', tenantId, String(dto.chave)) : null;
     const comId = idDaPerda ? { id: idDaPerda } : {};
-    const aPrimeira = async (x: any) =>
-      (await x.select().from(desperdicio).where(and(eq(desperdicio.id, idDaPerda!), eq(desperdicio.tenantId, tenantId))))[0];
+    // A repetição devolve a primeira SÓ se ela é a mesma perda (DP-10 da conferência da R2, 30/11/2026): a chave é da gaveta, não
+    // do conteúdo — a resposta se perdia, a pessoa corrigia a quantidade (3 → 2) ou o produto e mandava de novo, e o servidor
+    // devolvia a perda de 3 com a tela dizendo que deu certo. Mudou o produto ou a quantidade: 409, sem baixar nada.
+    const aPrimeira = async (x: any) => {
+      const [p] = await x.select().from(desperdicio).where(and(eq(desperdicio.id, idDaPerda!), eq(desperdicio.tenantId, tenantId)));
+      const mesmaQuantidade = (p?.quantidade == null ? null : Number(p.quantidade)) === (dto.quantidade == null ? null : Number(dto.quantidade));
+      if (p && ((p.itemId ?? null) !== (dto.itemId ?? null) || !mesmaQuantidade))
+        throw new ConflictException('Esta perda já foi registrada com outro produto ou outra quantidade. Feche a gaveta, confira e registre de novo.');
+      return p;
+    };
     // Desperdício vinculado a item baixa o estoque de verdade (movimento saída
     // motivo 'desperdicio') ao custo médio, e é valorizado por custo_unitario.
     // Sem item, permanece apenas um log textual (comportamento antigo).

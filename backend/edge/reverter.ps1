@@ -100,6 +100,54 @@ function Orientacao-BancoNaoRestaurado($copiaGuardada) {
   return "O programa anterior voltou, mas o banco NAO foi restaurado e NAO ha copia do banco desta versao para voltar. O banco atual foi mantido; fale com o suporte antes de usar o sistema."
 }
 
+# -ComBanco: restaura o banco pela copia guardada no backup. Devolve @{ nome = o arquivo da copia ($null = nao ha);
+# falha = '' (restaurou) ou o motivo; tentou = se o pg_restore rodou }. EDGE-R2-13: o motivo diz QUAL faltou - a copia, o
+# pg_restore ou a conexao (antes era um so, "dump ou pg_restore").
+function Restaurar-BancoDoBackup($bakDir, $pgrestoreExe, $url) {
+  $dumpEnc = Join-Path $bakDir 'db.dump.enc'
+  $dumpTxt = Join-Path $bakDir 'db.dump'   # backups antigos (sem cifra)
+  $nomeDoDump = if (Test-Path -LiteralPath $dumpEnc) { 'db.dump.enc' } elseif (Test-Path -LiteralPath $dumpTxt) { 'db.dump' } else { $null }
+  $pgrestore = $pgrestoreExe
+  $falhaDoBanco = if (-not $nomeDoDump) { 'nao ha copia do banco (dump) desta versao' }
+                  elseif (-not $pgrestore) { 'o pg_restore nao esta nesta maquina' }
+                  elseif (-not $url) { 'a conexao do banco nao esta configurada' }
+                  else { '' }
+  if ($falhaDoBanco) { return @{ nome = $nomeDoDump; falha = $falhaDoBanco; tentou = $false } }
+  $dump = $dumpTxt
+  if ($nomeDoDump -eq 'db.dump.enc') { $dump = Join-Path $env:TEMP ("regem-restore-{0}.dump" -f (Get-Random)); Decifrar-Arquivo $dumpEnc $dump }
+  Diga "Restaurando o banco do backup (--clean)..."
+  try { $falhaDoBanco = Restaurar-Banco $pgrestore $url $dump }
+  finally {
+    # A copia DECIFRADA nao fica na pasta temporaria. [IO.File]::Delete: o Remove-Item do PowerShell 5.1 recusa o caminho
+    # curto do Windows (USURIO~2) com erro que encerra, mesmo com SilentlyContinue.
+    if ($dump -ne $dumpTxt) {
+      try { [System.IO.File]::Delete($dump) } catch { Diga "(aviso) nao apaguei a copia decifrada $($dump): $($_.Exception.Message)" }
+    }
+  }
+  return @{ nome = $nomeDoDump; falha = $falhaDoBanco; tentou = $true }
+}
+
+# O backup foi consumido: o que sobrou dele (a copia do banco, scripts) vai junto com a versao afastada (revertido-*), e a
+# pasta do backup so e apagada VAZIA. Devolve onde a copia do banco ficou ($null = nao ha copia).
+# DP-5 (conferencia da rodada 2 do edge, 30/11/2026): a falha ao mover era engolida (`catch {}`) e a pasta do backup era
+# apagada logo depois - com o antivirus segurando o db.dump.enc, a copia ia embora junto e a orientacao dizia "NAO ha copia
+# do banco desta versao", quando quem a tinha apagado era o proprio script. Agora o que nao se moveu fica na pasta do backup,
+# que fica, e o caminho devolvido aponta para onde a copia esta de fato.
+function Guardar-SobrasDoBackup($bakDir, $desfeito, $nomeDoDump) {
+  $naoMovidos = @()
+  foreach ($it in @(Get-ChildItem -LiteralPath $bakDir -Force -ErrorAction SilentlyContinue)) {
+    try { Mover $it.FullName (Join-Path $desfeito ('backup-' + $it.Name)) }
+    catch { $naoMovidos += $it.Name; Diga "(aviso) nao consegui mover $($it.Name) do backup: $($_.Exception.Message)" }
+  }
+  if ($naoMovidos.Count) { Diga "(aviso) a pasta do backup FICOU, com o que nao se moveu ($($naoMovidos -join ', ')): $bakDir" }
+  else { Apagar-Pasta $bakDir }
+  if (-not $nomeDoDump) { return $null }
+  foreach ($c in @((Join-Path $desfeito ('backup-' + $nomeDoDump)), (Join-Path $bakDir $nomeDoDump))) {
+    if (Test-Path -LiteralPath $c) { return $c }
+  }
+  return $null
+}
+
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
 if (-not $trava) { Diga "Uma atualizacao ou reversao ja esta rodando - saindo sem mexer em nada."; exit 1 }
 
@@ -188,22 +236,10 @@ try {
   $nomeDoDump = $null
   if ($ComBanco) {
     $pgrestore = Get-Command pg_restore -ErrorAction SilentlyContinue
-    $dumpEnc = Join-Path $bak.FullName 'db.dump.enc'
-    $dumpTxt = Join-Path $bak.FullName 'db.dump'   # backups antigos (sem cifra)
-    $nomeDoDump = if (Test-Path $dumpEnc) { 'db.dump.enc' } elseif (Test-Path $dumpTxt) { 'db.dump' } else { $null }
-    if ($pgrestore -and $cfg.EDGE_DATABASE_URL -and $nomeDoDump) {
-      $dump = $dumpTxt
-      if (Test-Path $dumpEnc) { $dump = Join-Path $env:TEMP ("regem-restore-{0}.dump" -f (Get-Random)); Decifrar-Arquivo $dumpEnc $dump }
-      Diga "Restaurando o banco do backup (--clean)..."
-      $falhaDoBanco = Restaurar-Banco $pgrestore.Source $cfg.EDGE_DATABASE_URL $dump
-      if ($dump -ne $dumpTxt) { Remove-Item -LiteralPath $dump -Force -ErrorAction SilentlyContinue }
-    } else {
-      # EDGE-R2-13: o motivo certo (antes era um so, "dump ou pg_restore", e a orientacao dizia que a copia ficou guardada).
-      $falhaDoBanco = if (-not $nomeDoDump) { 'nao ha copia do banco (dump) desta versao' }
-                      elseif (-not $pgrestore) { 'o pg_restore nao esta nesta maquina' }
-                      else { 'a conexao do banco nao esta configurada' }
-      Diga "(aviso) -ComBanco pedido, mas $falhaDoBanco. Banco mantido."
-    }
+    $banco = Restaurar-BancoDoBackup $bak.FullName $(if ($pgrestore) { $pgrestore.Source } else { $null }) $cfg.EDGE_DATABASE_URL
+    $nomeDoDump = $banco.nome
+    $falhaDoBanco = $banco.falha
+    if ($falhaDoBanco -and -not $banco.tentou) { Diga "(aviso) -ComBanco pedido, mas $falhaDoBanco. Banco mantido." }
   } else {
     Diga "Banco mantido (rollback so do codigo). Para voltar o banco: reverter.ps1 -ComBanco"
   }
@@ -211,14 +247,12 @@ try {
   Subir-Servicos
   Prog "verificando" 90
   $motivo = if ($script:alvo) { Checar-Saude $porta $script:alvo 150 } else { Checar-Saude $porta '' 150 }
-  # O backup foi consumido: o que sobrou dele (dump, scripts) vai junto com a versao afastada.
-  Get-ChildItem -LiteralPath $bak.FullName -Force | ForEach-Object { try { Mover $_.FullName (Join-Path $desfeito ('backup-' + $_.Name)) } catch {} }
-  Apagar-Pasta $bak.FullName
+  # O backup foi consumido: o que sobrou dele (dump, scripts) vai junto com a versao afastada (DP-5: so apaga a pasta vazia).
+  $copiaGuardada = Guardar-SobrasDoBackup $bak.FullName $desfeito $nomeDoDump
   Podar $Raiz 'revertido-*' 1
   if ($falhaDoBanco) {
     # O programa voltou, o banco NAO: nunca "restaurada". A copia do banco (quando havia) ficou junto da versao afastada
-    # (revertido-*) - a orientacao so diz "guardada" com o arquivo conferido (EDGE-R2-13).
-    $copiaGuardada = if ($nomeDoDump) { Join-Path $desfeito ('backup-' + $nomeDoDump) } else { $null }
+    # (revertido-*) ou, se nao se moveu, na pasta do backup - a orientacao so diz "guardada" com o arquivo conferido (EDGE-R2-13).
     $orientacao = Orientacao-BancoNaoRestaurado $copiaGuardada
     Diga "(aviso) programa anterior de volta, mas o BANCO NAO foi restaurado: $falhaDoBanco. $orientacao"
     Prog "erro" 100 'erro' "banco nao restaurado: $falhaDoBanco" $orientacao

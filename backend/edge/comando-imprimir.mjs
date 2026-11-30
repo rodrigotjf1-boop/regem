@@ -20,6 +20,15 @@ import { createHash, randomUUID } from 'node:crypto';
 //    é gravado (`esperaParaTexto`/`esperaDoTexto`, no sync_state) e o prazo continua de onde estava.
 //  • IMP-R2-13 — a página de 10 comandos inteira de impressoras ausentes além das 50 da lista ocupava a vez para sempre: o servidor
 //    pede a página seguinte (`depois`) enquanto a página inteira só esperou (`pedirProximaPagina`).
+//
+// Conferência da rodada 2 (30/11/2026):
+//  • IMP-R1-05 — o corte por IDADE confirmava como "executado" o comando de mais de 48 h que chegava pela PRIMEIRA vez (servidor
+//    desligado logo depois do comando, feriado, página de comandos travada): a nuvem dava por feito e nada saía (V37). Agora há um
+//    RECIBO por comando processado (`recibosDoTexto`/`recibosParaTexto`, gravado no sync_state ANTES da confirmação à nuvem e
+//    tirado quando ela aceita a confirmação — só então ela não reentrega): o comando repetido é reconhecido pelo recibo, com
+//    qualquer idade; o de mais de 48 h SEM recibo responde ERRO com o motivo ("confira e mande de novo"), nunca "feito" sem
+//    imprimir (`antesDeGravarOComando`).
+//  • IMP-R2-13 — o laço das páginas saiu do sync-daemon para cá (`percorrerPaginasDeComandos`), com teste.
 
 /** Prazo para a impressora do comando chegar a este servidor antes de os comandos dela virarem erro. */
 export const PRAZO_IMPRESSORA_DESCER_MS = 20 * 60 * 1000;
@@ -56,6 +65,61 @@ export function esperaDoTexto(texto) {
 /** Pedir a página seguinte? Só quando a página veio cheia e NENHUM comando dela foi tratado (todos ficaram esperando). */
 export function pedirProximaPagina(tamanhoDaPagina, esperaram, tamanhoMaximo = 10) {
   return tamanhoDaPagina >= tamanhoMaximo && esperaram === tamanhoDaPagina;
+}
+
+/**
+ * O laço das páginas de comandos (IMP-R2-13): trata a página; se ela veio cheia e inteira ficou esperando, pede a seguinte depois
+ * do último id — no máximo `max` páginas por vez. `buscar(depois)` → a página (lista) ou null; `tratar(pagina)` → quantos
+ * ficaram esperando. `primeira`: a página já recebida (sem ela, busca). Devolve quantas páginas tratou.
+ */
+export async function percorrerPaginasDeComandos({ buscar, tratar, primeira, max = MAX_PAGINAS_DE_COMANDOS, tamanhoMaximo = 10 }) {
+  let cmds = primeira ?? (await buscar(null));
+  let tratadas = 0;
+  while (Array.isArray(cmds) && cmds.length && tratadas < max) {
+    const esperaram = await tratar(cmds);
+    tratadas++;
+    // No teto, não pede a página que não vai tratar (o laço antigo buscava uma a mais e a jogava fora).
+    if (tratadas >= max || !pedirProximaPagina(cmds.length, esperaram, tamanhoMaximo)) break;
+    cmds = await buscar(cmds[cmds.length - 1].id);
+  }
+  return tratadas;
+}
+
+/** Quanto tempo um recibo de comando fica, no máximo, quando a confirmação à nuvem nunca entra (IMP-R1-05). */
+export const PRAZO_RECIBO_MS = 35 * 24 * 60 * 60 * 1000;
+
+/** Os recibos gravados (texto JSON `{ comandoId: ms }`) num Map; texto ruim = vazio. */
+export function recibosDoTexto(texto) {
+  const m = new Map();
+  try {
+    const o = JSON.parse(String(texto ?? ''));
+    if (o && typeof o === 'object' && !Array.isArray(o)) {
+      for (const [k, v] of Object.entries(o)) if (k && Number.isFinite(Number(v))) m.set(k, Number(v));
+    }
+  } catch {
+    /* sem recibos gravados */
+  }
+  return m;
+}
+
+/** Os recibos em texto para gravar, sem os que passaram do prazo (tira do Map também). */
+export function recibosParaTexto(recibos, agora, prazoMs = PRAZO_RECIBO_MS) {
+  for (const [k, em] of [...recibos]) if (agora - em > prazoMs) recibos.delete(k);
+  return JSON.stringify(Object.fromEntries(recibos));
+}
+
+/**
+ * Antes de gravar o trabalho de um comando "imprimir" (IMP-R1-05): o que responder SEM gravar, ou null (segue para gravar).
+ *  - o comando tem recibo (este servidor já o tratou; a confirmação à nuvem se perdeu) → ok, sem imprimir de novo;
+ *  - sem recibo e com mais de 48 h → ERRO com o motivo: pode ter saído antes (por outra versão, antes do recibo existir), e a
+ *    nuvem precisa saber que não saiu agora — nunca "executado" sem imprimir.
+ */
+export function antesDeGravarOComando({ comandoId, criadoEm, agora, recibos }) {
+  if (comandoId && recibos?.has(String(comandoId))) return { ok: true, resultado: 'já tratado por este servidor (o mesmo comando, repetido): não imprime de novo' };
+  if (comandoVelho(criadoEm, agora)) {
+    return { ok: false, resultado: 'não impresso: o comando tem mais de 48 h e só chegou agora a este servidor (pode ter saído antes) — confira e mande de novo' };
+  }
+  return null;
 }
 /** No máximo tantas impressoras na lista que vai à nuvem (a nuvem também corta em 50). */
 export const MAX_IMPRESSORAS_ESPERANDO = 50;
