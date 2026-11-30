@@ -118,6 +118,13 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 - Quando o pedido sai pelo app do entregador da loja, o atendente sabe quem está levando; **se o entregador liberou o contato**
   (a mesma permissão de hoje), passa o contato ao cliente que pedir. Sem permissão, oferece a ponte (o atendente avisa o
   entregador pelo app — já existe o aviso ao entregador).
+- **Feito em 30/11/2026 (sem migration)** — o `acompanhar` (pedidos do cliente e o pedido feito do `ver_pedido`) traz
+  `contatoDoEntregador` (nome e telefone, só com "compartilhar contato" ligado no app) e `entregadorAvisado` (um aviso aberto
+  do MESMO entregador, lido no banco), só no pedido que saiu com o entregador da loja; "me passa o número do entregador" e
+  afins avisam o entregador no app como "o cliente está perguntando pelo pedido". Regra em
+  `common/entregador-para-o-cliente.ts` (`entregadorParaOAcompanhar`); teste com banco em
+  `entregador/avisos-do-entregador-pg.spec.ts` (o caminho inteiro: pedir → avisado → sem e com a permissão → respondeu →
+  trocou de mão → entregue).
 
 ### Q7 — Jeito humano e impaciência
 

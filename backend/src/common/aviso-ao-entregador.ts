@@ -50,13 +50,19 @@ const DEMORA =
   /\b(demor\w*|atrasad\w*|atraso|ainda nao chegou|nao chegou|falta muito|to esperando|estou esperando|esperando ate agora|faz uma hora|mais de uma hora)\b/;
 const ONDE_ESTA =
   /\b(cade|onde (esta|ta|anda|fica)|ja saiu|saiu ja|quanto tempo|previsao|que horas|chega quando|quando chega|ta chegando|esta chegando|ta vindo|esta vindo|vem quando)\b/;
+// O cliente quer o contato do entregador ou falar com ele (Q6, 30/11/2026): sem a permissão do entregador o atendente não
+// tem o telefone — o entregador fica sabendo pelo app (o mesmo "perguntando pelo pedido"; sem motivo novo nem migration).
+const ENTREGADOR = '(entregador\\w*|motoboy\\w*|motoqueir\\w*|motociclista)';
+const QUER_FALAR = new RegExp(
+  `\\b((telefone|numero|contato|celular|whats\\w*|zap|wpp)( (do|da|de|pro|pra))? ${ENTREGADOR}|(falar|fala|ligar|liga|conversar|chamar|chama) (com|pro|pra|para|no|o)( o)? ${ENTREGADOR})\\b`,
+);
 
-/** O que a mensagem do cliente pede ao entregador saber: a demora, onde está o pedido — ou nada. */
+/** O que a mensagem do cliente pede ao entregador saber: a demora, onde está o pedido (ou quer falar com ele) — ou nada. */
 export function motivoDaMensagem(texto: unknown): 'onde_esta' | 'demora' | null {
   const t = normalizar(texto);
   if (!t || t.length > 300) return null;
   if (DEMORA.test(t)) return 'demora';
-  if (ONDE_ESTA.test(t)) return 'onde_esta';
+  if (ONDE_ESTA.test(t) || QUER_FALAR.test(t)) return 'onde_esta';
   return null;
 }
 
