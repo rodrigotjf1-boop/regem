@@ -86,6 +86,10 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     devolvidoNoEstorno: null as number | null,
     devolvidoNoDesfecho: null as number | null,
     duranteOEstorno: null as ((id: string) => Promise<void>) | null,
+    // Rodada 5: a consulta "já foi devolvido?" (FIN-R5-04) e a leitura só do valor (FIN-R4-04).
+    jaFeito: null as { feito: boolean; devolvido: number | null } | Error | null,
+    valoresLidos: [] as ({ informa: boolean; devolvido: number | null } | Error)[],
+    leiturasDoValor: 0,
   };
   (cardapio as any).cobrarPixAvulso = async (_t: string, a: any) => {
     gw.criados.push(a);
@@ -104,6 +108,16 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
   (cardapio as any).conferirEstorno = async (_t: string, _p: string, _id: string, protocolo: string) => {
     gw.conferidos.push(protocolo);
     return { situacao: gw.desfecho, devolvido: gw.devolvidoNoDesfecho };
+  };
+  (cardapio as any).estornoJaFeito = async () => {
+    if (gw.jaFeito instanceof Error) throw gw.jaFeito;
+    return gw.jaFeito ?? { feito: false, devolvido: null };
+  };
+  (cardapio as any).valorDevolvido = async () => {
+    gw.leiturasDoValor++;
+    const r = gw.valoresLidos.length > 1 ? gw.valoresLidos.shift() : gw.valoresLidos[0];
+    if (r instanceof Error) throw r;
+    return r ?? { informa: false, devolvido: null };
   };
   const enviados: { para: string; texto: string; opcoes?: string[] }[] = [];
   const whats = { enviar: async (_t: string, para: string, texto: string) => void enviados.push({ para, texto }) } as any;
@@ -164,6 +178,9 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     gw.devolvidoNoEstorno = null;
     gw.devolvidoNoDesfecho = null;
     gw.duranteOEstorno = null;
+    gw.jaFeito = null;
+    gw.valoresLidos = [];
+    gw.leiturasDoValor = 0;
     gw.conferidos.length = 0;
   });
   afterAll(async () => {
@@ -430,6 +447,45 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     return { p, pix };
   }
   const casosNormais = (pedidoId: string) => q(`select mensagem from atendimento_chamado where pedido_id = $1 and prioridade = 'normal'`, [pedidoId]);
+
+  // ── rodada 5 da auditoria do Financeiro (30/11/2026) ──
+  it('FIN-R5-04: na última falha do adicional, a consulta mostra o Pix já devolvido — estornado com o valor, sem caso', async () => {
+    const { p, pix } = await adicionalParaEstornar();
+    gw.pagos.add(pix.gateway_payment_id);
+    gw.falharEstorno = true;
+    gw.jaFeito = { feito: true, devolvido: 12 };
+    for (let i = 0; i < 3; i++) await adicional.volta();
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornado', devolvido: '12.00' });
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1 and prioridade = 'urgente'`, [p.id])).toHaveLength(0);
+  });
+
+  it('FIN-R4-04 (rodada 5): o adicional sem o valor lido (fora do ar) é lido de novo, só a leitura — e a diferença vira caso', async () => {
+    const { p, pix } = await adicionalParaEstornar();
+    gw.valoresLidos = [new Error('Mercado Pago status 503'), { informa: true, devolvido: 11.4 }];
+    await adicional.volta(); // o estorno sai sem o valor
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornado', devolvido: null });
+    const atrasar = () => q(`update pedido_adicional_pix set atualizado_em = now() - interval '6 minutes' where id = $1`, [pix.id]);
+    await atrasar();
+    await adicional.volta(); // a leitura falha
+    expect(await pixDe(pix.id)).toMatchObject({ devolvido: null });
+    await atrasar();
+    await adicional.volta(); // a leitura volta: 11,40 de 12 → o caso
+    expect(await pixDe(pix.id)).toMatchObject({ devolvido: '11.40' });
+    expect(await casosNormais(p.id)).toHaveLength(1);
+    expect(gw.estornos.filter((x) => x === pix.gateway_payment_id)).toHaveLength(1); // o estorno não se repetiu
+  });
+
+  it('FIN-R4-06 (rodada 5): o protocolo do adicional de antes da 524 (sem protocolo_em) não vence na 1ª conferência — o marco fica gravado', async () => {
+    const { p, pix } = await adicionalParaEstornar();
+    gw.emProcessamento = true;
+    await adicional.volta();
+    await q(`update pedido_adicional_pix set protocolo_em = null, criado_em = now() - interval '5 days', atualizado_em = now() - interval '31 minutes' where id = $1`, [pix.id]);
+    await adicional.volta();
+    const x = await pixDe(pix.id);
+    expect(x).toMatchObject({ situacao: 'estornar' });
+    expect(x.protocolo_em).not.toBeNull();
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1 and prioridade = 'urgente'`, [p.id])).toHaveLength(0);
+  });
 
   it('FIN-R4-04: o adicional que volta MENOS que o pago avisa a diferença (no estorno direto e no protocolo); o integral não; um caso só', async () => {
     for (const momento of ['direto', 'protocolo'] as const)

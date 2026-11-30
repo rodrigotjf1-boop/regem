@@ -43,6 +43,9 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   // FIN-R4-04: quanto o provedor diz que voltou ao confirmar o desfecho (sem entrada: não diz).
   const devolvidoNoDesfecho = new Map<string, number>();
   const conferidos: string[] = [];
+  const jaFeitoPor = new Map<string, { feito: boolean; devolvido: number | null } | Error>();
+  const valorLidoPor = new Map<string, ({ informa: boolean; devolvido: number | null } | Error)[]>();
+  const leiturasDoValor: string[] = [];
   const gateway = {
     reembolsarPagamentoTotal: async (tenantId: string, provedor: string, pagamento: string) => {
       chamadas.push({ tenantId, provedor, pagamento });
@@ -55,6 +58,19 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     conferirEstorno: async (_tenantId: string, _provedor: string, _pagamento: string, protocolo: string) => {
       conferidos.push(protocolo);
       return { situacao: desfecho.get(protocolo) ?? 'processando', devolvido: devolvidoNoDesfecho.get(protocolo) ?? null };
+    },
+    // Rodada 5: a consulta "já foi devolvido?" antes do caso (FIN-R5-04) e a leitura só do valor (FIN-R4-04). Sem entrada: não.
+    estornoJaFeito: async (_tenantId: string, _provedor: string, pagamento: string) => {
+      const r = jaFeitoPor.get(pagamento);
+      if (r instanceof Error) throw r;
+      return r ?? { feito: false, devolvido: null };
+    },
+    valorDevolvido: async (_tenantId: string, _provedor: string, pagamento: string) => {
+      leiturasDoValor.push(pagamento);
+      const fila = valorLidoPor.get(pagamento) ?? [];
+      const r = fila.length > 1 ? fila.shift() : fila[0];
+      if (r instanceof Error) throw r;
+      return r ?? { informa: false, devolvido: null };
     },
   };
   const eventos: any[] = [];
@@ -104,6 +120,9 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     situacaoDoPedido.clear();
     desfecho.clear();
     devolvidoNoDesfecho.clear();
+    jaFeitoPor.clear();
+    valorLidoPor.clear();
+    leiturasDoValor.length = 0;
     conferidos.length = 0;
     // os pedidos de outros testes (de outras empresas) também podem entrar: a conferência é sempre pelo pedido
   });
@@ -328,6 +347,61 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   });
 
   // ── rodada 4 da auditoria do Financeiro (29/11/2026) ──────────────────────────────────────────────────────────────────
+
+  // ── rodada 5 da auditoria do Financeiro (30/11/2026) ──────────────────────────────────────────────────────────────────
+
+  it('FIN-R5-04: na última falha, a consulta mostra o Pix JÁ devolvido (a resposta se perdeu) — feito com o valor, sem caso; sem resposta, não fecha', async () => {
+    const p = await pedido({ total: 10 });
+    falhar = (pg) => pg === p.pagamento;
+    jaFeitoPor.set(p.pagamento!, { feito: true, devolvido: 10 });
+    for (let i = 0; i < 3; i++) await svc.volta();
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: '10.00' });
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+    // A consulta que não responde (informação ambígua): não manda devolver à mão — a vez volta.
+    const q2 = await pedido({ total: 10 });
+    falhar = (pg) => pg === q2.pagamento;
+    jaFeitoPor.set(q2.pagamento!, new Error('PagBank order 503'));
+    for (let i = 0; i < 3; i++) await svc.volta();
+    expect((await estorno(q2.id)).situacao).toBe('pendente');
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [q2.id])).toHaveLength(0);
+  });
+
+  it('FIN-R4-04 (rodada 5): o valor que ficou sem leitura (o provedor fora do ar) é lido de novo — SÓ a leitura — e a diferença vira caso; quem não informa fecha', async () => {
+    const p = await pedido({ total: 10 }); // o estorno sai, mas sem o valor (a leitura complementar falhou)
+    const semValor = await pedido({ total: 10 });
+    valorLidoPor.set(p.pagamento!, [new Error('Mercado Pago status 503'), { informa: true, devolvido: 9.5 }]);
+    valorLidoPor.set(semValor.pagamento!, [{ informa: false, devolvido: null }]);
+    await svc.volta();
+    expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: null });
+    const atrasar = () => q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = any($1::uuid[])`, [[p.id, semValor.id]]);
+    await atrasar();
+    await svc.volta(); // a leitura falha: nada muda
+    expect(await estorno(p.id)).toMatchObject({ devolvido: null, diferenca_avisada_em: null });
+    await atrasar();
+    await svc.volta(); // a leitura volta: 9,50 de 10 → o caso da diferença
+    expect(await estorno(p.id)).toMatchObject({ devolvido: '9.50' });
+    expect(await q(`select prioridade from atendimento_chamado where pedido_id = $1`, [p.id])).toEqual([{ prioridade: 'normal' }]);
+    expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1); // o estorno não se repetiu
+    // o provedor que não informa: a conferência fecha, sem caso e sem novas leituras
+    expect((await estorno(semValor.id)).diferenca_avisada_em).not.toBeNull();
+    const lidas = leiturasDoValor.filter((x) => x === semValor.pagamento).length;
+    await atrasar();
+    await svc.volta();
+    expect(leiturasDoValor.filter((x) => x === semValor.pagamento)).toHaveLength(lidas);
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [semValor.id])).toHaveLength(0);
+  });
+
+  it('FIN-R4-06 (rodada 5): o protocolo de ANTES da 524 (sem protocolo_em) não vence na 1ª conferência — a janela começa nela e fica gravada', async () => {
+    const p = await pedido({ provedor: 'rede', total: 15 });
+    situacaoDoPedido.set(p.pagamento!, 'processando');
+    await svc.volta();
+    await q(`update pedido_estorno set protocolo_em = null, criado_em = now() - interval '5 days', atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [p.id]);
+    await svc.volta();
+    const e = await estorno(p.id);
+    expect(e).toMatchObject({ situacao: 'pendente' });
+    expect(e.protocolo_em).not.toBeNull(); // o marco gravado
+    expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
+  });
 
   it('FIN-R4-04: a devolução MENOR que o pago confirmada pelo PROTOCOLO avisa a diferença; a integral não', async () => {
     const parcial = await pedido({ provedor: 'rede', total: 10 });
