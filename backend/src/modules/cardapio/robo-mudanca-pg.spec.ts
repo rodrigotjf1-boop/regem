@@ -142,6 +142,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     // fim da trava (nuvem) lê o Pix do item (mig 373, só-nuvem): a spec cria (o banco do CI é de loja — V44).
     if (!(await tem('pedido_trava'))) await aplicar('517_pedido_trava.sql');
     if (!(await tem('pedido_adicional_pix'))) await aplicar('373_pedido_adicional_pix.sql');
+    await aplicar('524_estorno_protocolo_e_diferenca.sql'); // as colunas do protocolo e da diferença (idempotente)
     // O índice parcial da rotina do "Endereço atualizado!" (PR 3b-2) — idempotente.
     await aplicar('364_pedido_alteracao_aviso_do_endereco.sql');
   });
