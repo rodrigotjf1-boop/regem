@@ -2608,8 +2608,25 @@ export class VendasService {
   // receita se perdeu, mas a embalagem e os outros custos só de delivery nem chegaram a ser usados.
   // `txDeQuemChama` (EST-R2-06): o reflexo da conclusão do canal grava o status E a baixa na MESMA transação — a baixa que
   // falha desfaz o "concluído" e o canal repete o aviso, em vez de o pedido ficar concluído sem a saída do estoque.
-  async baixarEstoqueExterno(tenantId: string, comandaId: string, comEmbalagem = true, txDeQuemChama?: any) {
-    const baixar = async (tx: any) => {
+  // A VENDA JÁ DESFEITA não baixa (EST-R4-02 da auditoria do Estoque, rodada 4): a baixa que caiu na conclusão é refeita
+  // depois (a rotina `BaixaDoConcluidoProcessor`, o "concluído" repetido do canal), e o gerente pode cancelar o cupom no meio —
+  // a rotina lançava as 3 latas como venda de um cupom cancelado. Agora a baixa pega a MESMA trava do cancelamento (`for
+  // update` na comanda, como `cancelar` e `estornarVendaExterna`) e relê a situação na transação que grava as saídas:
+  // cancelada → 'venda_desfeita', nada sai (o reaproveitamento ou a perda que o cancelamento registrou valem). Quem chegou
+  // primeiro decide: o cancelamento que espera a baixa vê a saída e a devolve.
+  async baixarEstoqueExterno(
+    tenantId: string,
+    comandaId: string,
+    comEmbalagem = true,
+    txDeQuemChama?: any,
+  ): Promise<'baixou' | 'venda_desfeita'> {
+    const baixar = async (tx: any): Promise<'baixou' | 'venda_desfeita'> => {
+      const [c] = await tx
+        .select({ status: comanda.status })
+        .from(comanda)
+        .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)))
+        .for('update');
+      if (c?.status === 'cancelada') return 'venda_desfeita';
       const itens = await tx
         .select()
         .from(comandaItem)
@@ -2626,9 +2643,10 @@ export class VendasService {
         for (const [insumo, q] of doItem) consumo.set(insumo, (consumo.get(insumo) ?? 0) + q);
       }
       await this.lancarSaidas(tx, tenantId, consumo, comandaId);
+      return 'baixou';
     };
     if (txDeQuemChama) return baixar(txDeQuemChama);
-    await this.db.transaction(baixar);
+    return this.db.transaction(baixar);
   }
 
   /**

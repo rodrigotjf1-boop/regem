@@ -83,6 +83,10 @@ export class BaixaDoConcluidoProcessor {
          and p.concluido_em < now() - interval '5 minutes'
          and exists (select 1 from comanda_item ci join produto pr on pr.id = ci.produto_id
                       where ci.tenant_id = p.tenant_id and ci.comanda_id = p.comanda_id and pr.controla_estoque)
+         -- O cupom cancelado (devolução depois da entrega) não tem mais o que baixar (EST-R4-02); a baixa confere de novo,
+         -- com a trava do cancelamento.
+         and exists (select 1 from comanda c
+                      where c.tenant_id = p.tenant_id and c.id = p.comanda_id and c.status <> 'cancelada')
          and not exists (select 1 from movimento_estoque m
                           where m.tenant_id = p.tenant_id and m.ref_tipo = 'venda' and m.ref_id = p.comanda_id)
          ${deQuem} ${soEstas} ${semOsDeFora}
@@ -97,6 +101,7 @@ export class BaixaDoConcluidoProcessor {
           baixados++;
           this.logger.warn(`pedido ${p.id}: a baixa do estoque que tinha falhado na conclusão foi feita agora`);
         } else if (feito === 'sem_saida') this.semSaidaAte.set(p.id, agora + 48 * 3_600_000);
+        else if (feito === 'venda_desfeita') this.logger.warn(`pedido ${p.id}: o cupom foi cancelado antes de a baixa ser refeita — nada sai`);
       } catch (e: any) {
         const espera = this.falhou.falhou(p.id, agora);
         this.logger.error(

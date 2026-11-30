@@ -872,17 +872,27 @@ export class DeliveryService {
    * da saída — uma saída só, mesmo com duas tentativas juntas). Devolve 'ja_baixado' (já tinha saída), 'baixou' ou
    * 'sem_saida' (o pedido não tem o que baixar). A falha da baixa sobe para quem chamou.
    */
-  async refazerBaixaDoConcluido(tenantId: string, comandaId: string): Promise<'ja_baixado' | 'baixou' | 'sem_saida'> {
-    const temSaida = async () => {
-      const r: any = await this.db.execute(sql`
-        select 1 from movimento_estoque
-         where tenant_id = ${tenantId} and ref_tipo = 'venda' and ref_id = ${comandaId}::uuid and tipo = 'saida'
-         limit 1`);
-      return (r?.rows ?? r ?? []).length > 0;
-    };
-    if (await temSaida()) return 'ja_baixado';
-    await this.vendas.baixarEstoqueExterno(tenantId, comandaId);
-    return (await temSaida()) ? 'baixou' : 'sem_saida';
+  async refazerBaixaDoConcluido(
+    tenantId: string,
+    comandaId: string,
+  ): Promise<'ja_baixado' | 'baixou' | 'sem_saida' | 'venda_desfeita'> {
+    // Tudo numa transação, com a trava da comanda (a do cancelamento) ANTES de olhar a saída (EST-R4-02): o cupom cancelado
+    // no meio não ganha a baixa — 'venda_desfeita' —, e o que o cancelamento registrou (reaproveitado ou perda) fica.
+    return this.db.transaction(async (tx: any) => {
+      const temSaida = async () => {
+        const r: any = await tx.execute(sql`
+          select 1 from movimento_estoque
+           where tenant_id = ${tenantId} and ref_tipo = 'venda' and ref_id = ${comandaId}::uuid and tipo = 'saida'
+           limit 1`);
+        return (r?.rows ?? r ?? []).length > 0;
+      };
+      const c: any = await tx.execute(sql`
+        select status from comanda where tenant_id = ${tenantId} and id = ${comandaId}::uuid for update`);
+      if ((c?.rows ?? c ?? [])[0]?.status === 'cancelada') return 'venda_desfeita';
+      if (await temSaida()) return 'ja_baixado';
+      if ((await this.vendas.baixarEstoqueExterno(tenantId, comandaId, true, tx)) === 'venda_desfeita') return 'venda_desfeita';
+      return (await temSaida()) ? 'baixou' : 'sem_saida';
+    });
   }
 
   // A nuvem deve adiar a materialização deste pedido para o EDGE? Sim quando NÃO
