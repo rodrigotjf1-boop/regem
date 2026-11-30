@@ -133,6 +133,18 @@ describe('EDGE-R2-09: Servicos-QueNaoSubiram confere o GRUPO a cada volta', () =
     expect(r).toEqual(['RegemEdgeApi (Stopped)']);
   });
 
+  comPs('os quatro de pé na 1ª leitura e a API cai na leitura de CONFIRMAÇÃO → NÃO sai "Pronto"', () => {
+    // Conferência da rodada 2: sem a segunda leitura do grupo logo antes de responder, a 1ª volta (os quatro Running) já
+    // devolvia "todos de pé".
+    const r = conferir('servicos-cai-na-confirmacao', {
+      RegemEdgeApi: ['Running', 'Stopped'],
+      RegemEdgeSync: ['Running'],
+      RegemEdgeImpressao: ['Running'],
+      RegemEdgeWeb: ['Running'],
+    });
+    expect(r).toEqual(['RegemEdgeApi (Stopped)']);
+  });
+
   comPs('controles: os quatro rodando → vazio; o Web que demora e sobe → vazio', () => {
     const todos = { RegemEdgeApi: ['Running'], RegemEdgeSync: ['Running'], RegemEdgeImpressao: ['Running'], RegemEdgeWeb: ['Running'] };
     expect(conferir('servicos-todos', todos)).toEqual([]);
@@ -286,6 +298,98 @@ describe('EDGE-R2-13: a orientação só diz "guardada" com a cópia conferida',
   });
 });
 
+// Conferência da rodada 2 (30/11/2026): o -ComBanco passa pelo FLUXO nos quatro casos (o motivo, onde a cópia ficou, a
+// orientação) — antes só a orientação era testada, com 3 entradas. DP-5: a falha ao mover a cópia do banco era engolida e a
+// pasta do backup apagada em seguida, com a cópia dentro.
+describe('EDGE-R2-13 e DP-5: o -ComBanco nos quatro casos, com uma pasta de backup de teste', () => {
+  const COMUM = join(EDGE, 'atualizacao-comum.ps1');
+  const caso = (nome: string, o: { dump: boolean; pgRestoreRc: number | null; url: boolean; travarDump?: boolean }) => {
+    const raiz = join(pasta, `combanco-${nome}`);
+    const bak = join(raiz, 'backup-20261130-000000');
+    const desfeito = join(raiz, 'revertido-20261130-000100');
+    mkdirSync(join(bak, 'edge'), { recursive: true });
+    mkdirSync(desfeito, { recursive: true });
+    writeFileSync(join(bak, 'versao.txt'), '1.30.16');
+    if (o.dump) writeFileSync(join(bak, 'db.dump.enc'), 'copia cifrada');
+    let restore = '$null';
+    if (o.pgRestoreRc !== null) {
+      const f = join(raiz, 'pg_restore.cmd');
+      writeFileSync(f, `@exit /b ${o.pgRestoreRc}\r\n`);
+      restore = aspas(f);
+    }
+    const r = rodar(`combanco-${nome}`, [
+      'function Diga($m) { }',
+      'function Start-Sleep { param($Seconds) }',
+      'function Decifrar-Arquivo($de, $para) { Copy-Item -LiteralPath $de $para }',
+      carregar(COMUM, 'Mover'),
+      carregar(COMUM, 'Apagar-Pasta'),
+      carregar(REVERTER, 'Restaurar-Banco'),
+      carregar(REVERTER, 'Restaurar-BancoDoBackup'),
+      carregar(REVERTER, 'Guardar-SobrasDoBackup'),
+      carregar(REVERTER, 'Orientacao-BancoNaoRestaurado'),
+      `$b = Restaurar-BancoDoBackup ${aspas(bak)} ${restore} ${o.url ? "'postgresql://x@127.0.0.1:1/x'" : '$null'}`,
+      // o antivírus segura a cópia do banco na hora de guardá-la (aberta sem compartilhar)
+      o.travarDump ? `$trava = [IO.File]::Open(${aspas(join(bak, 'db.dump.enc'))}, 'Open', 'Read', 'None')` : '',
+      `$copia = Guardar-SobrasDoBackup ${aspas(bak)} ${aspas(desfeito)} $b.nome`,
+      o.travarDump ? '$trava.Close()' : '',
+      '$o = @{ falha = $b.falha; tentou = $b.tentou; copia = $copia; orientacao = (Orientacao-BancoNaoRestaurado $copia)',
+      `  backupFicou = (Test-Path -LiteralPath ${aspas(bak)}); sobras = @(Get-ChildItem -LiteralPath ${aspas(desfeito)} | ForEach-Object { $_.Name } | Sort-Object) }`,
+      "Write-Output ('RESULTADO=' + ($o | ConvertTo-Json -Compress))",
+    ]);
+    return { r, bak, desfeito };
+  };
+
+  comPs('sem a cópia do banco → o motivo é a cópia e a orientação diz que NÃO há cópia; o backup vazio sai', () => {
+    const { r } = caso('sem-dump', { dump: false, pgRestoreRc: 0, url: true });
+    expect(r.falha).toBe('nao ha copia do banco (dump) desta versao');
+    expect(r.tentou).toBe(false);
+    expect(r.copia).toBeNull();
+    expect(r.orientacao).toMatch(/NAO ha copia do banco desta versao/);
+    expect(r.backupFicou).toBe(false);
+    expect(r.sobras).toEqual(['backup-edge', 'backup-versao.txt']);
+  });
+
+  comPs('com a cópia e sem o pg_restore → o motivo é o pg_restore e a orientação aponta a cópia guardada em revertido-*', () => {
+    const { r, desfeito } = caso('sem-pgrestore', { dump: true, pgRestoreRc: null, url: true });
+    expect(r.falha).toBe('o pg_restore nao esta nesta maquina');
+    expect(r.copia).toBe(join(desfeito, 'backup-db.dump.enc'));
+    expect(r.orientacao).toContain(`A copia do banco ficou guardada no servidor (${join(desfeito, 'backup-db.dump.enc')})`);
+    expect(r.backupFicou).toBe(false);
+  });
+
+  comPs('com a cópia e o pg_restore, sem a conexão → o motivo é a conexão; a cópia guardada', () => {
+    const { r, desfeito } = caso('sem-conexao', { dump: true, pgRestoreRc: 0, url: false });
+    expect(r.falha).toBe('a conexao do banco nao esta configurada');
+    expect(r.tentou).toBe(false);
+    expect(r.copia).toBe(join(desfeito, 'backup-db.dump.enc'));
+  });
+
+  comPs('o pg_restore termina com erro (rc=1) → o motivo diz o rc; a cópia guardada', () => {
+    const { r, desfeito } = caso('restore-rc1', { dump: true, pgRestoreRc: 1, url: true });
+    expect(r.falha).toBe('o pg_restore terminou com erro (rc=1)');
+    expect(r.tentou).toBe(true);
+    expect(r.copia).toBe(join(desfeito, 'backup-db.dump.enc'));
+    expect(r.orientacao).toMatch(/A copia do banco ficou guardada no servidor/);
+  });
+
+  comPs('controle: o pg_restore restaura (rc=0) → sem motivo; as sobras vão para revertido-*', () => {
+    const { r } = caso('restore-ok', { dump: true, pgRestoreRc: 0, url: true });
+    expect(r.falha).toBe('');
+    expect(r.backupFicou).toBe(false);
+    expect(r.sobras).toEqual(['backup-db.dump.enc', 'backup-edge', 'backup-versao.txt']);
+  });
+
+  comPs('DP-5: a cópia do banco presa (antivírus) não se move → a pasta do backup FICA e a orientação aponta onde a cópia está', () => {
+    const { r, bak } = caso('dump-preso', { dump: true, pgRestoreRc: 1, url: true, travarDump: true });
+    // antes: `catch {}` e a pasta apagada logo depois — a cópia ia junto e a tela dizia "NAO ha copia do banco desta versao"
+    expect(r.backupFicou).toBe(true);
+    expect(existsSync(join(bak, 'db.dump.enc'))).toBe(true);
+    expect(r.copia).toBe(join(bak, 'db.dump.enc'));
+    expect(r.orientacao).toContain(`A copia do banco ficou guardada no servidor (${join(bak, 'db.dump.enc')})`);
+    expect(r.sobras).toEqual(['backup-edge', 'backup-versao.txt']); // o resto foi guardado normalmente
+  });
+});
+
 describe('EDGE-R2-18: Ajustar-TodosOsServicos (servicos-do-windows.ps1)', () => {
   comPs('loja antiga: os 4 serviços node e o Postgres recebem rotação online, reinício e dependências', () => {
     const d = join(pasta, 'nssm-18');
@@ -311,5 +415,67 @@ describe('EDGE-R2-18: Ajustar-TodosOsServicos (servicos-do-windows.ps1)', () => 
     expect(linhas).toContain('set RegemEdgePg AppRotateBytes 10485760');
     for (const s of ['RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao']) expect(linhas).toContain(`set ${s} DependOnService RegemEdgePg`);
     expect(linhas).toContain('set RegemEdgeWeb DependOnService RegemEdgeApi');
+  });
+
+  // Conferência da rodada 2: o NSSM só lê a rotação na PARTIDA e a atualização não para o Postgres — o log dele seguia sem
+  // limite até o Windows reiniciar. Reinicia SÓ quando a rotação ainda não estava gravada (uma vez na vida da loja).
+  const reiniciarPg = (nome: string, registro: string) => {
+    const d = join(pasta, `nssm-18-${nome}`);
+    mkdirSync(d, { recursive: true });
+    const nssm = join(d, 'nssm.cmd');
+    const log = join(d, 'nssm.log');
+    writeFileSync(nssm, `@>>"${log}" echo %*\r\n`);
+    const pronto = join(d, 'pg_isready.cmd');
+    writeFileSync(pronto, '@exit /b 0\r\n');
+    const r = rodar(`servicos-18-${nome}`, [
+      'function Get-Service { param([string]$Name, $ErrorAction) return [pscustomobject]@{ Name = $Name; Status = "Running" } }',
+      'function Start-Sleep { param($Seconds) }',
+      registro,
+      `. ${aspas(SERVICOS_DO_WINDOWS)}`,
+      // a ordem do atualizar.ps1: lê ANTES de gravar, grava, e só então reinicia
+      '$antes = Pg-SemRotacaoGravada',
+      `Ajustar-TodosOsServicos ${aspas(nssm)} 'C:\\loja\\backend'`,
+      `$m = if ($antes) { Reiniciar-PgParaOLog ${aspas(nssm)} ${aspas(pronto)} 'postgresql://x@127.0.0.1:1/x' 5 } else { 'nao reiniciou' }`,
+      `$o = @{ antes = $antes; m = $m; linhas = @([IO.File]::ReadAllLines(${aspas(log)}) | ForEach-Object { $_.Trim() }) }`,
+      "Write-Output ('RESULTADO=' + ($o | ConvertTo-Json -Compress))",
+    ]);
+    return r as { antes: boolean; m: string; linhas: string[] };
+  };
+
+  comPs('o Postgres sem a rotação gravada reinicia UMA vez, depois dos ajustes, e espera o pg_isready', () => {
+    const r = reiniciarPg('sem', 'function Get-ItemProperty { param($LiteralPath, $ErrorAction) return [pscustomobject]@{ AppStdout = "x" } }');
+    expect(r.antes).toBe(true);
+    expect(r.m).toBe('');
+    const ajuste = r.linhas.indexOf('set RegemEdgePg AppRotateBytes 10485760');
+    expect(ajuste).toBeGreaterThan(-1);
+    expect(r.linhas.slice(ajuste)).toEqual(expect.arrayContaining(['stop RegemEdgePg', 'start RegemEdgePg']));
+    expect(r.linhas.indexOf('stop RegemEdgePg')).toBeLessThan(r.linhas.indexOf('start RegemEdgePg'));
+  });
+
+  comPs('controles: com a rotação já gravada, ou sem conseguir ler o registro, o Postgres NÃO reinicia', () => {
+    const gravada = reiniciarPg(
+      'gravada',
+      'function Get-ItemProperty { param($LiteralPath, $ErrorAction) return [pscustomobject]@{ AppRotateOnline = 1; AppRotateBytes = 10485760 } }',
+    );
+    expect(gravada.antes).toBe(false);
+    expect(gravada.linhas).not.toContain('stop RegemEdgePg');
+    const semLer = reiniciarPg('sem-ler', 'function Get-ItemProperty { param($LiteralPath, $ErrorAction) throw "sem acesso" }');
+    expect(semLer.antes).toBe(false);
+    expect(semLer.linhas).not.toContain('stop RegemEdgePg');
+  });
+});
+
+describe('EDGE-R2-18: a atualização lê a rotação do Postgres ANTES de gravar e só reinicia depois (roda também no CI)', () => {
+  it('a ordem no atualizar.ps1: Pg-SemRotacaoGravada → Ajustar-TodosOsServicos → Reiniciar-PgParaOLog', () => {
+    const atu = readFileSync(ATUALIZAR, 'utf8');
+    const le = atu.indexOf('(Pg-SemRotacaoGravada)');
+    const ajuste = atu.indexOf('Ajustar-TodosOsServicos $script:nssmExe $Raiz');
+    const reinicia = atu.indexOf('Reiniciar-PgParaOLog $script:nssmExe');
+    const sobe = atu.indexOf('Diga "Subindo servicos..."; Prog "subindo" 80');
+    expect(le).toBeGreaterThan(-1);
+    expect(ajuste).toBeGreaterThan(le);
+    expect(reinicia).toBeGreaterThan(ajuste);
+    expect(sobe).toBeGreaterThan(reinicia);
+    expect(atu.slice(ajuste, reinicia)).toMatch(/if \(\$pgReiniciar\) \{/); // só quando a rotação acabou de ser gravada
   });
 });
