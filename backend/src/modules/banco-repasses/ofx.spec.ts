@@ -298,14 +298,24 @@ ${o.linhas}
         expect(lerOfx(arquivo(...ordem.map(resposta)))).toMatchObject({ periodoDe: '2026-11-01', periodoAte: '2026-12-15' });
     });
 
-    it('FIN-R3-08: retificação do banco (CORRECTFITID / CORRECTACTION) — recusado antes de gravar, em vez de somar o original e o substituto', () => {
+    // FIN-R3-08 (rodada 4): a retificação se LÊ (REPLACE e DELETE com o FITID original vão na linha) e o serviço aplica; só a
+    // correção incompleta (sem o FITID original) ou com outra ação recusa o arquivo.
+    it('FIN-R3-08: retificação do banco (CORRECTFITID / CORRECTACTION) — REPLACE e DELETE seguem na linha; a incompleta recusa', () => {
       const original = linhaSgml('20261105', '10,00', 'F1', 'PIX RECEBIDO');
       const substituto = linhaSgml('20261105', '12,00', 'F2', 'PIX RECEBIDO', '<CORRECTFITID>F1<CORRECTACTION>REPLACE');
-      expect(motivo(SGML(`${original}\n${substituto}`))).toBe('retificacao');
-      expect(motivo(SGML(linhaSgml('20261105', '10,00', 'F3', 'X', '<CORRECTFITID>F1<CORRECTACTION>DELETE')))).toBe('retificacao');
-      expect(motivo(SGML(linhaSgml('20261105', '10,00', 'F3', 'X', '<CORRECTACTION>REPLACE')))).toBe('retificacao');
+      expect(lerOfx(Buffer.from(SGML(`${original}\n${substituto}`), 'latin1')).linhas.map((l) => [l.fitid, l.correcao ?? null])).toEqual([
+        ['F1', null],
+        ['F2', { de: 'F1', acao: 'REPLACE' }],
+      ]);
+      expect(lerOfx(Buffer.from(SGML(linhaSgml('20261105', '10,00', 'F3', 'X', '<CORRECTFITID>F1<CORRECTACTION>delete')), 'latin1')).linhas[0].correcao).toEqual({
+        de: 'F1',
+        acao: 'DELETE',
+      });
       const xml = XML.replace('<FITID>A2</FITID>', '<FITID>A2</FITID><CORRECTFITID>A1</CORRECTFITID><CORRECTACTION>REPLACE</CORRECTACTION>');
-      expect(motivo(xml)).toBe('retificacao');
+      expect(lerOfx(Buffer.from(xml)).linhas[1].correcao).toEqual({ de: 'A1', acao: 'REPLACE' });
+      // a correção que não dá para aplicar
+      expect(motivo(SGML(linhaSgml('20261105', '10,00', 'F3', 'X', '<CORRECTACTION>REPLACE')))).toBe('retificacao');
+      expect(motivo(SGML(linhaSgml('20261105', '10,00', 'F3', 'X', '<CORRECTFITID>F1<CORRECTACTION>MUDAR')))).toBe('retificacao');
       expect(motivo(SGML(original))).toBe('leu');
     });
   });

@@ -44,7 +44,7 @@ export async function lerCaixaDoBanco(db: DrizzleDB, tenantId: string, de: strin
         from banco_lancamento l
        where l.tenant_id = ${tenantId}::uuid
          and l.data >= ${de}::date and l.data <= ${ate}::date
-         and l.situacao <> 'esperado'
+         and l.situacao <> 'esperado' and l.retificado_em is null -- a linha trocada pela retificação do banco saiu (FIN-R3-08)
        group by 1, 2`),
   );
   const vendas = rows(

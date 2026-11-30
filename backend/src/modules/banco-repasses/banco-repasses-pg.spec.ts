@@ -31,6 +31,7 @@ jest.setTimeout(120_000);
 
 const MIG = join(__dirname, '../../../../database/migrations/499_banco_e_repasses.sql');
 const MIG_IDENTIDADE = join(__dirname, '../../../../database/migrations/520_banco_conta_identidade.sql');
+const MIG_RETIFICACAO = join(__dirname, '../../../../database/migrations/526_banco_retificacao.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
 const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
@@ -110,6 +111,8 @@ descrever('Banco e repasses (Postgres)', () => {
         await c.query(comTravaDaEmpresa(readFileSync(MIG, 'utf8')));
         // A identidade da conta (mig 520): o mesmo banco e o mesmo final não bastam para ser a mesma conta.
         await c.query(readFileSync(MIG_IDENTIDADE, 'utf8'));
+        // A retificação do banco (mig 526): o FITID guardado e a ligação da correção ao lançamento original (FIN-R3-08).
+        await c.query(readFileSync(MIG_RETIFICACAO, 'utf8'));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => {});
@@ -309,21 +312,73 @@ descrever('Banco e repasses (Postgres)', () => {
 
   // FIN-R3-08 (rodada 3): o arquivo com a retificação do banco (um lançamento que SUBSTITUI outro) somava o original e o
   // substituto. Enquanto o Regem não aplica a correção, o arquivo é recusado na prévia e na gravação, sem gravar nada.
-  it('FIN-R3-08: retificação do banco — não abre, não grava e diz o que fazer', async () => {
+  // FIN-R3-08 (rodada 4, a correção de verdade — mig 526): a retificação do banco TROCA ou EXCLUI o lançamento original, uma vez, com
+  // o histórico (a linha fica, marcada, ligada à que a substituiu), e a linha trocada sai da lista, dos totais e das leituras.
+  /** O arquivo com a correção: a linha `f` (valor `v`) com `<CORRECTFITID>de<CORRECTACTION>acao`. */
+  const comCorrecao = (linhasDoArquivo: L[], f: string, de: string, acao: string) =>
+    Buffer.from(sgml(linhasDoArquivo).toString('latin1').replace(`<FITID>${f}<`, `<FITID>${f}<CORRECTFITID>${de}<CORRECTACTION>${acao}<`), 'latin1');
+  const doMes = async (t: string) => (await svc.listar(t, null, { de: '2026-11-01', ate: '2026-11-30' })) as any;
+
+  it('FIN-R3-08: R$ 100 importados e a retificação de R$ 80 — a conta fica com R$ 80, uma vez só, com o histórico', async () => {
     const { t, user } = await novaEmpresa();
-    const comCorrecao = Buffer.from(
-      sgml([{ d: '20261105', v: '10,00', f: 'R1', m: 'PIX RECEBIDO' }, { d: '20261105', v: '12,00', f: 'R2', m: 'PIX RECEBIDO' }])
-        .toString('latin1')
-        .replace('<FITID>R2', '<FITID>R2<CORRECTFITID>R1<CORRECTACTION>REPLACE'),
-      'latin1',
-    );
-    // FIN-R3-08 (rodada 4): a frase de antes mandava baixar o extrato corrigido — importado, ficavam R$ 180 em vez de R$ 80. Agora
-    // manda NÃO importar por cima e pedir a exclusão do antigo antes (a tela não exclui lançamento).
+    const original = [{ d: '20261105', v: '100,00', f: 'RT-1', m: 'PIX RECEBIDO' }];
+    expect(await svc.importar(user, null, sgml(original))).toMatchObject({ novos: 1 });
+    const retificacao = comCorrecao([{ d: '20261105', v: '80,00', f: 'RT-2', m: 'PIX RECEBIDO' }], 'RT-2', 'RT-1', 'REPLACE');
+    // a prévia diz o mesmo que a gravação (V74)
+    expect(await svc.conferir(t, null, retificacao)).toMatchObject({ caso: 'ok', novos: 1, corrigidos: 1 });
+    expect(await svc.importar(user, null, retificacao)).toMatchObject({ novos: 1, corrigidos: 1 });
+    const lista = await doMes(t);
+    expect(lista.totais).toMatchObject({ entrou: 8000 });
+    expect(lista.lista.map((l: any) => l.valor)).toEqual([8000]);
+    expect(lista.base).toBe(1);
+    // o histórico: a linha de R$ 100 fica, trocada pela de R$ 80
+    const todas = await q(`select id, valor_centavos, retificado_em, retificacao, retificado_por from banco_lancamento where tenant_id = $1 order by valor_centavos`, [t]);
+    expect(todas).toHaveLength(2);
+    const [nova, antiga] = todas;
+    expect(antiga).toMatchObject({ valor_centavos: '10000', retificacao: 'REPLACE', retificado_por: nova.id });
+    expect(antiga.retificado_em).not.toBeNull();
+    expect(nova.retificado_em).toBeNull();
+    // uma vez só: a mesma retificação de novo, e o extrato antigo de novo, não mudam nada
+    expect(await svc.importar(user, null, retificacao)).toMatchObject({ novos: 0 });
+    expect(await svc.importar(user, null, sgml(original))).toMatchObject({ novos: 0 });
+    expect((await doMes(t)).totais).toMatchObject({ entrou: 8000 });
+    const trilha = auditados.filter((a) => a.tenantId === t && a.detalhe?.retificados);
+    expect(trilha).toHaveLength(1);
+    expect(trilha[0].detalhe.retificados).toEqual([{ original: antiga.id, acao: 'REPLACE', novo: nova.id }]);
+    // a linha trocada não se classifica mais
+    await expect(svc.classificar(user, null, antiga.id, { tipo: 'fornecedor' })).rejects.toThrow('Lançamento não encontrado.');
+  });
+
+  it('FIN-R3-08: DELETE tira o lançamento da conta; a correção que vem no MESMO arquivo vale pela original', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261106', v: '100,00', f: 'DL-1', m: 'PIX A' }, { d: '20261107', v: '50,00', f: 'DL-2', m: 'PIX B' }]));
+    const apaga = comCorrecao([{ d: '20261106', v: '100,00', f: 'DL-3', m: 'PIX A' }], 'DL-3', 'DL-1', 'DELETE');
+    expect(await svc.conferir(t, null, apaga)).toMatchObject({ caso: 'ok', novos: 0, corrigidos: 1 });
+    expect(await svc.importar(user, null, apaga)).toMatchObject({ novos: 0, corrigidos: 1 });
+    expect((await doMes(t)).totais).toMatchObject({ entrou: 5000 });
+    // o banco que manda a original E a correção juntas: só a substituta entra
+    const b = await novaEmpresa();
+    const juntas = comCorrecao([{ d: '20261105', v: '10,00', f: 'MS-1', m: 'PIX' }, { d: '20261105', v: '12,00', f: 'MS-2', m: 'PIX' }], 'MS-2', 'MS-1', 'REPLACE');
+    expect(await svc.importar(b.user, null, juntas)).toMatchObject({ novos: 1 });
+    expect((await doMes(b.t)).totais).toMatchObject({ entrou: 1200 });
+  });
+
+  it('FIN-R3-08: a correção que não dá para aplicar com certeza (linha de antes da 526, ou duas com a mesma identificação) continua recusada', async () => {
     const frase =
-      'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro), e o Regem ainda não aplica correções. Não importe o extrato corrigido por cima: antes, confira em Financeiro › Banco e repasses o lançamento antigo que o banco corrigiu e peça ao suporte do Regem para excluí-lo — senão o antigo e o corrigido somam.';
-    expect(await svc.conferir(t, null, comCorrecao)).toEqual({ caso: 'nao_abre', motivo: frase });
-    await expect(svc.importar(user, null, comCorrecao)).rejects.toThrow(`Não consegui abrir esse arquivo. ${frase} Nada foi gravado.`);
-    expect(await linhas(t)).toHaveLength(0);
+      'Ele traz uma correção do banco (um lançamento que substitui ou apaga outro) que o Regem não consegue aplicar sozinho: o lançamento corrigido não dá para achar com certeza. Não importe o extrato corrigido por cima: antes, confira em Financeiro › Banco e repasses o lançamento antigo que o banco corrigiu e peça ao suporte do Regem para excluí-lo — senão o antigo e o corrigido somam.';
+    // A linha importada antes da mig 526 (sem o FITID guardado).
+    const a = await novaEmpresa();
+    await svc.importar(a.user, null, sgml([{ d: '20261105', v: '100,00', f: 'AN-1', m: 'PIX' }]));
+    await q(`update banco_lancamento set fitid_resumo = null where tenant_id = $1`, [a.t]);
+    const corrige = comCorrecao([{ d: '20261105', v: '80,00', f: 'AN-2', m: 'PIX' }], 'AN-2', 'AN-1', 'REPLACE');
+    expect(await svc.conferir(a.t, null, corrige)).toEqual({ caso: 'nao_abre', motivo: frase });
+    await expect(svc.importar(a.user, null, corrige)).rejects.toThrow(`Não consegui abrir esse arquivo. ${frase} Nada foi gravado.`);
+    expect((await doMes(a.t)).totais).toMatchObject({ entrou: 10000 });
+    // Duas linhas com a MESMA identificação (o banco que repete o FITID): não se sabe qual trocar.
+    const b = await novaEmpresa();
+    await svc.importar(b.user, null, sgml([{ d: '20261105', v: '30,00', f: 'RP-1', m: 'PIX A' }, { d: '20261106', v: '40,00', f: 'RP-1', m: 'PIX B' }]));
+    await expect(svc.importar(b.user, null, comCorrecao([{ d: '20261106', v: '45,00', f: 'RP-2', m: 'PIX B' }], 'RP-2', 'RP-1', 'REPLACE'))).rejects.toThrow(frase);
+    expect((await doMes(b.t)).totais).toMatchObject({ entrou: 7000 });
   });
 
   // ── rodada 4 da auditoria do Financeiro (29/11/2026) ──────────────────────────────────────────────────────────────────

@@ -50,6 +50,11 @@ export interface LinhaOfx {
   memo: string;
   nome: string;
   numeroDoCheque: string;
+  /**
+   * A RETIFICAÇÃO do banco (FIN-R3-08, rodada 4): o FITID da linha original (`<CORRECTFITID>`) e o que fazer com ela
+   * (`<CORRECTACTION>`): REPLACE (esta linha a substitui) ou DELETE (a original deixa de existir; esta linha não é lançamento).
+   */
+  correcao?: { de: string; acao: 'REPLACE' | 'DELETE' };
 }
 
 export interface ExtratoOfx {
@@ -320,7 +325,8 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
   // Toda moeda declarada vale, não só a 1ª (FIN-R2-12: a 2ª resposta em dólar entrava somada).
   let moedaDiferente = false;
   let linhaEmOutraMoeda = false;
-  // A retificação do banco (`<CORRECTFITID>`/`<CORRECTACTION>`, FIN-R3-08): o Regem ainda não aplica a troca — recusa o arquivo.
+  // A retificação do banco (`<CORRECTFITID>` + `<CORRECTACTION>`, FIN-R3-08): REPLACE e DELETE com o FITID original seguem na
+  // linha (`correcao`) e o serviço aplica; a correção incompleta ou com outra ação recusa o arquivo.
   let temRetificacao = false;
 
   const fecharConta = () => {
@@ -346,7 +352,13 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
     if (!atual) return;
     const campos = atual;
     atual = null;
-    if (campos.CORRECTFITID !== undefined || campos.CORRECTACTION !== undefined) temRetificacao = true;
+    let correcao: LinhaOfx['correcao'];
+    if (campos.CORRECTFITID !== undefined || campos.CORRECTACTION !== undefined) {
+      const de = (campos.CORRECTFITID ?? '').trim().slice(0, 255);
+      const acao = (campos.CORRECTACTION ?? '').trim().toUpperCase();
+      if (de && (acao === 'REPLACE' || acao === 'DELETE')) correcao = { de, acao };
+      else temRetificacao = true; // sem o FITID original ou com outra ação: não dá para aplicar
+    }
     // A linha em OUTRA moeda (`<CURRENCY><CURSYM>USD`): o valor dela não é em real. (`<ORIGCURRENCY>` só informa a moeda de
     // origem — o valor já vem convertido para a do extrato.)
     if (campos.CURRENCY !== undefined && (campos.CURSYM ?? '').trim() && (campos.CURSYM ?? '').trim().toUpperCase() !== MOEDA_DO_EXTRATO)
@@ -367,6 +379,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
       memo: campos.MEMO ?? '',
       nome: campos.NAME ?? '',
       numeroDoCheque: (campos.CHECKNUM ?? '').trim().slice(0, 32),
+      ...(correcao ? { correcao } : {}),
     });
   };
 
