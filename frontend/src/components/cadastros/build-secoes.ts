@@ -1,4 +1,5 @@
 import { api, getCategoria } from '@/lib/api';
+import { uuid } from '@/lib/uuid';
 import { type FieldDef } from '@/components/cadastros/entity-form';
 import {
   CATEGORIAS,
@@ -10,6 +11,16 @@ import {
 } from '@/components/cadastros/constants';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A chave da intenção do fornecedor em criação (DP-13 da conferência da R2, o padrão do EST-R2-21): o mesmo nome e CNPJ
+// enviados de novo antes de a 1ª resposta voltar (duplo clique, resposta perdida) levam a MESMA chave — o servidor devolve o
+// mesmo cadastro. Dada a resposta, ela se apaga: um homônimo criado de propósito depois ganha chave nova.
+let intencaoDoFornecedor: { assinatura: string; chave: string } | null = null;
+function chaveDoFornecedor(v: any): string {
+  const assinatura = JSON.stringify([String(v?.nome ?? '').trim(), String(v?.cnpj ?? '').trim()]);
+  if (intencaoDoFornecedor?.assinatura !== assinatura) intencaoDoFornecedor = { assinatura, chave: uuid() };
+  return intencaoDoFornecedor.chave;
+}
 
 export type Opt = { value: string; label: string };
 export type Secao = {
@@ -360,15 +371,19 @@ export function buildSecoes({
         },
         { name: 'obs', label: 'Observações', type: 'text' },
       ] as FieldDef[],
-      submit: (v: any) =>
-        api.post('/fornecedores', {
+      submit: async (v: any) => {
+        const r = await api.post('/fornecedores', {
           nome: v.nome,
           cnpj: v.cnpj || undefined,
           contato: v.contato || undefined,
           telefone: v.telefone || undefined,
           email: v.email || undefined,
           obs: v.obs || undefined,
-        }),
+          chave: chaveDoFornecedor(v),
+        });
+        intencaoDoFornecedor = null;
+        return r;
+      },
     },
     {
       key: 'etiqueta',

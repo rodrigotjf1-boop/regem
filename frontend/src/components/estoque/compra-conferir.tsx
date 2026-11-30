@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { uuid } from '@/lib/uuid';
 import { api, getCategoria, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -94,20 +95,29 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
     .map(([f, n]) => `${nomeDoFornecedor(f)}${porFornecedor.size > 1 ? ` (${n} ${n === 1 ? 'item' : 'itens'})` : ''}`)
     .join(', ');
 
+  // DP-13 da conferência da R2 (30/11/2026), o padrão do EST-R2-21: a criação em andamento trava na hora (ref, não estado — o
+  // 2º clique chega antes de a tela redesenhar) e o pedido leva a chave da intenção, presa ao nome: a resposta perdida seguida
+  // de nova tentativa devolve o MESMO fornecedor, em vez de criar o segundo cadastro.
+  const criandoForn = useRef(false);
+  const intencaoForn = useRef<{ nome: string; chave: string } | null>(null);
   async function cadastrarFornecedor(itemId: string) {
     const nome = nomeNovo.trim();
-    if (!nome || criando) return;
+    if (!nome || criando || criandoForn.current) return;
+    criandoForn.current = true;
     setCriando(true);
+    if (intencaoForn.current?.nome !== nome) intencaoForn.current = { nome, chave: uuid() };
     try {
-      const f: any = await api.post('/fornecedores', { nome });
-      setForns((l) => [...l, { id: f.id, nome: f.nome }]);
+      const f: any = await api.post('/fornecedores', { nome, chave: intencaoForn.current.chave });
+      setForns((l) => (l.some((x) => x.id === f.id) ? l : [...l, { id: f.id, nome: f.nome }]));
       mudar(itemId, { deOnde: f.id });
       setNovoPara(null);
       setNomeNovo('');
+      intencaoForn.current = null;
       toast.success(`Fornecedor "${f.nome}" cadastrado.`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao cadastrar o fornecedor');
     } finally {
+      criandoForn.current = false;
       setCriando(false);
     }
   }

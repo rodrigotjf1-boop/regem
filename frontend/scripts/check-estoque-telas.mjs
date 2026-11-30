@@ -65,6 +65,60 @@ try {
     assert.deepEqual(I.linhasEscolhidas([acucar, pacote, xarope], marcados).map((l) => l.linha), [3, 4]);
   });
 
+  // Conferência da R2 (30/11/2026): a tela olhava UM bloqueador e um nível — com dois bloqueadores ou em cascata, prometia
+  // "Novo" e a gravação pulava a linha. Agora a régua é a da gravação (`produtos-planilha.service`, `importar`): na ordem, a
+  // linha marcada que entra reserva as chaves; a que bate numa reservada é pulada.
+  const gravacao = (enviadas) => {
+    const ocupadas = new Set();
+    return enviadas.filter((l) => {
+      if (l.chaves.some((c) => ocupadas.has(c))) return false;
+      for (const c of l.chaves) ocupadas.add(c);
+      return true;
+    });
+  };
+  const confereComAGravacao = (linhas, marcados) => {
+    const escolhidas = I.linhasEscolhidas(linhas, marcados);
+    assert.deepEqual(gravacao(escolhidas).map((l) => l.linha), escolhidas.map((l) => l.linha), 'a tela prometeu uma linha que a gravação pula');
+    return escolhidas.map((l) => l.linha);
+  };
+
+  await caso('EST-R2-14 (bloqueio duplo): desmarcado o Arroz, a linha "Arroz · comercial Feijão" segue bloqueada pelo Feijão', async () => {
+    const arroz = { linha: 2, situacao: 'novo', unidadeArquivo: 'kg', chaves: ['arroz'] };
+    const feijao = { linha: 3, situacao: 'novo', unidadeArquivo: 'kg', chaves: ['feijao'] };
+    const duplo = { linha: 4, situacao: 'repetido', unidadeArquivo: 'kg', repetidoDe: 2, situacaoSemRepeticao: 'novo', chaves: ['arroz', 'feijao'] };
+    const linhas = [arroz, feijao, duplo];
+    const marcados = new Set([3, 4]);
+    const classes = I.classificarNaSelecao(linhas, marcados);
+    assert.deepEqual(classes.get(4), { situacao: 'repetido', repetidoDe: 3 }); // antes: "novo" (só olhava a linha 2)
+    assert.deepEqual(confereComAGravacao(linhas, marcados), [3]);
+    // Desmarcado também o Feijão, a linha 4 entra.
+    assert.equal(I.classificarNaSelecao(linhas, new Set([4])).get(4).situacao, 'novo');
+    assert.deepEqual(confereComAGravacao(linhas, new Set([4])), [4]);
+  });
+
+  await caso('EST-R2-14 (cascata): a linha liberada reserva o comercial dela e bloqueia a seguinte, como na gravação', async () => {
+    const arroz = { linha: 2, situacao: 'novo', unidadeArquivo: 'kg', chaves: ['arroz'] };
+    const arrozPacote = { linha: 3, situacao: 'repetido', unidadeArquivo: 'pct', repetidoDe: 2, situacaoSemRepeticao: 'novo', chaves: ['arroz', 'pacote 1 kg'] };
+    const pacote = { linha: 4, situacao: 'novo', unidadeArquivo: 'pct', chaves: ['pacote 1 kg'] };
+    const linhas = [arroz, arrozPacote, pacote];
+    const marcados = new Set([3, 4]);
+    const classes = I.classificarNaSelecao(linhas, marcados);
+    assert.equal(classes.get(3).situacao, 'novo');
+    assert.deepEqual(classes.get(4), { situacao: 'repetido', repetidoDe: 3 }); // antes: "novo" — e a gravação o pulava
+    assert.deepEqual(confereComAGravacao(linhas, marcados), [3]);
+    // A marcação inicial passa pela mesma régua: os novos que entram de fato.
+    assert.deepEqual([...I.marcacaoInicial(linhas)].sort(), [2, 4]);
+  });
+
+  await caso('EST-R2-14: a marcação inicial não deixa de fora o novo que só um PARECIDO (desmarcado) bloqueava', async () => {
+    const parecido = { linha: 2, situacao: 'parecido', unidadeArquivo: 'kg', chaves: ['oleo'] };
+    const novo = { linha: 3, situacao: 'repetido', unidadeArquivo: 'kg', repetidoDe: 2, situacaoSemRepeticao: 'novo', chaves: ['oleo'] };
+    const linhas = [parecido, novo];
+    const inicial = I.marcacaoInicial(linhas);
+    assert.deepEqual([...inicial], [3]);
+    assert.deepEqual(confereComAGravacao(linhas, inicial), [3]);
+  });
+
   await caso('EST-R2-23: a unidade antiga de um produto IGUAL (fica de fora) não pede escolha; a da linha que entra, sim', async () => {
     const unidades = [{ noArquivo: 'saco velho' }, { noArquivo: 'L' }];
     const escolhidas = I.linhasEscolhidas([igual, xarope], new Set([5, 4]));
@@ -142,6 +196,25 @@ try {
     assert.match(corpo, /chave: intencaoForn\.current\.chave/);
     assert.match(corpo, /l\.includes\(f\.id\) \? l/);
     assert.match(corpo, /finally \{\s*criandoForn\.current = false/);
+  });
+
+  // DP-13 da conferência da R2 (30/11/2026): o fornecedor criado na CONFERÊNCIA DA COMPRA e o do cadastro rápido iam sem chave —
+  // a resposta perdida seguida de nova tentativa criava o segundo cadastro.
+  await caso('DP-13: o fornecedor da conferência da compra trava enquanto cria e manda a chave presa ao nome', async () => {
+    const tela = ler(join('components', 'estoque', 'compra-conferir.tsx'));
+    const corpo = tela.slice(tela.indexOf('async function cadastrarFornecedor'), tela.indexOf('async function cadastrarFornecedor') + 1200);
+    assert.match(corpo, /criandoForn\.current\) return/);
+    assert.match(corpo, /intencaoForn\.current\?\.nome !== nome\) intencaoForn\.current = \{ nome, chave: uuid\(\) \}/);
+    assert.match(corpo, /chave: intencaoForn\.current\.chave/);
+    assert.match(corpo, /l\.some\(\(x\) => x\.id === f\.id\) \? l/);
+    assert.match(corpo, /finally \{\s*criandoForn\.current = false/);
+  });
+
+  await caso('DP-13: o cadastro rápido de fornecedor manda a chave da intenção e a apaga depois da resposta', async () => {
+    const secoes = ler(join('components', 'cadastros', 'build-secoes.ts'));
+    const corpo = secoes.slice(secoes.indexOf("api.post('/fornecedores'") - 80, secoes.indexOf("api.post('/fornecedores'") + 500);
+    assert.match(corpo, /chave: chaveDoFornecedor\(v\)/);
+    assert.match(corpo, /intencaoDoFornecedor = null/);
   });
 
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
