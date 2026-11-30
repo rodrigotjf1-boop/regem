@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
 import { valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { toast } from '@/lib/toast';
+import { destinosDepoisDaFalha } from '@/lib/kds-fila';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -92,6 +93,8 @@ export default function ProdutosPage() {
 
   // destinos de produção (KDS/impressora) — só ao editar
   const [destinosSel, setDestinosSel] = useState<string[]>([]);
+  // A última seleção que o servidor TEM (lida ou salva): é para ela que a tela volta se a troca falhar (KDS-R2-06).
+  const destinosSalvosRef = useRef<string[]>([]);
   const [salvandoDest, setSalvandoDest] = useState(false);
   const [faixas, setFaixas] = useState<{ qtdMin: string; descontoPct: string }[]>([]);
 
@@ -125,6 +128,7 @@ export default function ProdutosPage() {
     setComps([]);
     setFichaIngs([]);
     setDestinosSel([]);
+    destinosSalvosRef.current = [];
     setFaixas([]);
   }
   function abrirNovo() {
@@ -152,9 +156,15 @@ export default function ProdutosPage() {
     setSalvandoDest(true);
     try {
       await api.setDestinosProduto(editId, destinosSel);
+      destinosSalvosRef.current = [...destinosSel];
       toast.success('Destinos de produção salvos.');
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao salvar destinos');
+      // KDS-R2-06: nada mudou no servidor (a troca é uma transação) — a seleção volta à que ficou valendo, relida; a tela
+      // não mostra mais "Montagem" marcada com o servidor seguindo a "Chapa".
+      const relidos = await api.destinosProduto(editId).catch(() => null);
+      const r = destinosDepoisDaFalha(relidos, destinosSalvosRef.current, e instanceof Error ? e.message : 'Erro ao salvar destinos');
+      setDestinosSel(r.selecao);
+      setErro(r.mensagem);
     } finally {
       setSalvandoDest(false);
     }
@@ -189,6 +199,7 @@ export default function ProdutosPage() {
       setComps(cs as any[]);
       setInsumos(its as any[]);
       setDestinosSel((dest as any[]).map((d) => d.equipamentoId));
+      destinosSalvosRef.current = (dest as any[]).map((d) => d.equipamentoId);
       setFaixas((fx as any[]).map((f) => ({
         qtdMin: String(f.qtdMin),
         descontoPct: f.descontoPct != null ? String(f.descontoPct) : '',

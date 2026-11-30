@@ -751,7 +751,7 @@ try {
     const igual = [A];
     assert.equal(k.conciliarPendentes(igual, [A], { inicioMs: 0, chegouEm: new Map([['A', 0]]), confirmados: new Set(), completa: true }), igual);
     // A ORDEM na tela: o aviso só sai DEPOIS da resposta e do efeito (tirar antes do `await` era o defeito original)
-    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n'); // a worktree no Windows tem CRLF
     const corpo = (nome) => {
       const i = tela.indexOf(`async function ${nome}(`);
       assert.ok(i >= 0, `a tela tem ${nome}()`);
@@ -767,6 +767,25 @@ try {
     const visto = corpo('visto');
     const iVisto = visto.search(/await api\.(producaoVisto|kdsAparelhoVisto)\(/);
     assert.ok(iVisto >= 0 && visto.indexOf('efeitoDoCiente(') > iVisto && visto.indexOf('setAlertas(') > visto.indexOf('efeitoDoCiente('), 'no Visto: a mesma ordem');
+  });
+
+  caso('KDS-R2-06: a troca do destino do produto que falha volta a tela ao destino que ficou valendo', () => {
+    // o servidor desfez tudo: a seleção volta à relida (a Chapa), não fica a Montagem marcada
+    const r = k.destinosDepoisDaFalha([{ equipamentoId: 'chapa' }], ['velha'], 'Erro interno');
+    assert.deepEqual(r.selecao, ['chapa']);
+    assert.match(r.mensagem, /^Nada mudou: o destino de produção continua o de antes\. Erro interno$/);
+    // a releitura também falhou: a última que esta tela sabe salva
+    assert.deepEqual(k.destinosDepoisDaFalha(null, ['chapa'], 'sem rede').selecao, ['chapa']);
+    assert.deepEqual(k.destinosDepoisDaFalha([], ['chapa'], 'x').selecao, [], 'relida vazia = nenhum destino salvo');
+    // a tela usa a regra no erro do salvar (relê antes de decidir) e guarda a salva no sucesso
+    const tela = readFileSync(join(raiz, '..', 'app', 'produtos', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    assert.ok(tela.indexOf('\n  }\n', tela.indexOf('async function salvarDestinos(')) > 0, 'o fim da função foi achado');
+    const i = tela.indexOf('async function salvarDestinos(');
+    const corpo = tela.slice(i, tela.indexOf('\n  }\n', i));
+    const iCatch = corpo.indexOf('catch (e)');
+    assert.ok(iCatch > 0 && corpo.indexOf('api.destinosProduto(', iCatch) > iCatch, 'o erro relê os destinos');
+    assert.ok(corpo.indexOf('destinosDepoisDaFalha(', iCatch) > iCatch && corpo.indexOf('setDestinosSel(', iCatch) > iCatch, 'e repõe a seleção');
+    assert.ok(corpo.indexOf('destinosSalvosRef.current = ') < iCatch, 'o sucesso guarda a seleção salva');
   });
 
   caso('KDS-R1-35: o teclado só diz "saiu da tela" quando o Visto do cancelado deu certo', () => {

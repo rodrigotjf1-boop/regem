@@ -710,6 +710,22 @@ export function efeitoDoCiente(falha?: { status?: unknown; message?: unknown } |
   return { tirar: false, motivo: typeof falha.message === 'string' && falha.message ? falha.message : 'sem resposta do servidor' };
 }
 
+/**
+ * A troca dos destinos de produção do produto FALHOU (KDS-R2-06): o servidor desfaz tudo (transação) e o destino que
+ * funcionava continua — mas a tela seguia mostrando a seleção NÃO salva ("Montagem" marcada, o servidor com "Chapa"). Agora
+ * a seleção volta à que o servidor tem: a relida (`relidos`, a lista de `destinosProduto`) ou, se nem a releitura veio, a
+ * última que esta tela sabe salva (`salvos`).
+ */
+export function destinosDepoisDaFalha(relidos: unknown, salvos: string[], motivo: string): { selecao: string[]; mensagem: string } {
+  const lista = Array.isArray(relidos)
+    ? relidos.map((d: any) => (typeof d?.equipamentoId === 'string' ? d.equipamentoId : null)).filter((x): x is string => !!x)
+    : null;
+  return {
+    selecao: lista ?? [...salvos],
+    mensagem: `Nada mudou: o destino de produção continua o de antes. ${motivo}`.trim(),
+  };
+}
+
 export function resultadoDoCiente(ident: string, oks: boolean[]): { texto: string; erro: boolean } {
   return oks.length && oks.every(Boolean)
     ? { texto: `${ident}: cancelado — saiu da tela`, erro: false }
