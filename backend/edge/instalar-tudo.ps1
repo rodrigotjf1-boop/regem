@@ -927,6 +927,7 @@ if ($embutido.pg) {
     # rodando. (O RegemEdgePg e registrado AQUI, nao no instalar-servicos.) A mesma funcao da
     # atualizacao (servicos-do-windows.ps1, EDGE-R2-18).
     Ajustar-ServicoPg $nssm $logDir
+    $avisoServ = Texto-DasPendenciasDosServicos; if ($avisoServ) { Diga "  $avisoServ" }
     & $nssm start RegemEdgePg | Out-Null
     Start-Sleep -Seconds 2
     Diga "Postgres embutido: servico iniciado como Servico de rede (porta $PgPorta)."
@@ -944,6 +945,7 @@ if ($embutido.pg) {
     # EDGE-R2-18: a rotacao do log vale TAMBEM para o RegemEdgePg que ja estava registrado (antes so o recem-criado a
     # recebia; o servico de uma instalacao antiga, preservado, seguia sem rotacao). Idempotente.
     Ajustar-ServicoPg $nssm $logDir
+    $avisoServ = Texto-DasPendenciasDosServicos; if ($avisoServ) { Diga "  $avisoServ" }
     # Mais vagas de trava (ERR-132): so valem num Postgres (re)iniciado - para se estiver no ar.
     if (Garantir-TravasPostgres $pgData) {
       Diga "Postgres: mais vagas de trava para a sincronizacao (max_locks_per_transaction = 256)."
@@ -1045,6 +1047,7 @@ if ((-not $okPg) -and $embutido.pg -and (Test-Path (Join-Path $pgData "PG_VERSIO
   }
   # Rotacao do log do Postgres tambem no servico que ja existia (EDGE-R2-18) - servicos-do-windows.ps1.
   Ajustar-ServicoPg $nssm $logDir
+  $avisoServ = Texto-DasPendenciasDosServicos; if ($avisoServ) { Diga "  $avisoServ" }
   & $nssm start RegemEdgePg 2>$null | Out-Null
   Start-Sleep -Seconds 2
   foreach ($i in 1..15) {
@@ -1341,8 +1344,36 @@ if (Test-Path $ca) {
 
 # ---- 5) health-check ----
 # PS 5.1 NAO tem -SkipCertificateCheck. Aceita o cert local via callback + TLS 1.2.
+# EDGE-R3-06 (auditoria do edge, rodada 3): o `{ $true }` NAO funcionava no PowerShell 5.1 - o .NET chama a conferencia do
+# certificado noutro thread, sem Runspace ("Nao ha Runspace disponivel para executar scripts neste thread"): o /ping por
+# HTTPS falhava SEMPRE (o "OK - API respondeu" vinha so do teste de porta) e as chamadas HTTPS seguintes (a telemetria do
+# fim) tambem. Agora a conferencia e um delegate COMPILADO: o certificado proprio da loja so e aceito no proprio PC
+# (localhost, 127.0.0.1, ::1); fora dele, so certificado valido.
+function Confiar-NoLocal {
+  try {
+    if (-not ('RegemConfiaNoLocal' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class RegemConfiaNoLocal {
+  public static bool Conferir(object remetente, X509Certificate cert, X509Chain cadeia, SslPolicyErrors erros) {
+    if (erros == SslPolicyErrors.None) return true;
+    HttpWebRequest req = remetente as HttpWebRequest;
+    if (req == null) return false;
+    string h = req.RequestUri.Host;
+    return h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1";
+  }
+  public static readonly RemoteCertificateValidationCallback Delegado = new RemoteCertificateValidationCallback(Conferir);
+}
+'@
+    }
+    [System.Net.ServicePointManager]::ServerCertificateValidationCallback = [RegemConfiaNoLocal]::Delegado
+    return $true
+  } catch { return $false }
+}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-try { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true } } catch {}
+if (-not (Confiar-NoLocal)) { Diga "  (aviso) nao consegui preparar a conferencia do certificado local - o teste da API pode cair na porta TCP." }
 # Tenta o /ping real (HTTPS). Se o TLS do PS 5.1 falhar com o cert local, cai para
 # um teste de porta TCP (o servico esta aceitando conexao = no ar).
 # Desde set/2026 o /ping confere o BANCO: 503 com "banco":false quer dizer API de pe e
@@ -1350,28 +1381,57 @@ try { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { 
 # a instalacao terminava dizendo que estava tudo certo com o banco fora. Agora o 503 e
 # tratado como FALHA explicita, e o teste de porta so vale quando nem houve resposta HTTP
 # (caso do TLS do PS 5.1 com o certificado local).
+# EDGE-R3-06 (auditoria do edge, rodada 3): o 500 e o 404 caiam no teste de porta e voltavam
+# "OK - API respondeu". Agora, havendo resposta HTTP, so o 200 vale (o status fica em
+# $script:StatusDoPing para a mensagem); o teste de porta so roda quando NAO houve resposta
+# HTTP, e volta 'tcp' (a porta aceita conexao), nunca "a API respondeu".
+# Devolve 'ok' (200), 'tcp' (sem resposta HTTP, porta aberta) ou 'falha'.
+$script:StatusDoPing = $null
 function Testa-Ping($porta) {
   try {
     $r = Invoke-WebRequest -Uri ("https://localhost:{0}/api/v1/ping" -f $porta) -TimeoutSec 5 -UseBasicParsing
-    if ($r.StatusCode -eq 200) { return $true }
+    if ([int]$r.StatusCode -eq 200) { $script:StatusDoPing = 200; return 'ok' }
+    $script:StatusDoPing = [int]$r.StatusCode
+    return 'falha'
   } catch {
     $resp = $_.Exception.Response
-    if ($resp -and [int]$resp.StatusCode -eq 503) {
-      Diga "  (aviso) a API respondeu, mas o BANCO local esta fora (503 no /ping)."
-      return $false
+    if ($resp) {
+      $script:StatusDoPing = [int]$resp.StatusCode
+      if ($script:StatusDoPing -eq 503) {
+        Diga "  (aviso) a API respondeu, mas o BANCO local esta fora (503 no /ping)."
+      }
+      return 'falha'
     }
   }
-  try { $c = New-Object System.Net.Sockets.TcpClient; $c.Connect('localhost', [int]$porta); $ok = $c.Connected; $c.Close(); return $ok } catch { return $false }
+  try {
+    $c = New-Object System.Net.Sockets.TcpClient
+    $c.Connect('localhost', [int]$porta)
+    $ok = $c.Connected
+    $c.Close()
+    if ($ok) { return 'tcp' }
+  } catch { }
+  return 'falha'
 }
 function Testa-Porta($porta) {
   try { $c = New-Object System.Net.Sockets.TcpClient; $c.Connect('localhost', [int]$porta); $ok = $c.Connected; $c.Close(); return $ok } catch { return $false }
 }
+# A frase do fim do teste da API (EDGE-R3-06): "respondeu" so com o 200; a porta aberta sem
+# resposta HTTP e "conectividade TCP"; o status recusado aparece na frase.
+function Mensagem-DoPing($okPing, $soTcp, $status, $porta, $pastaLog) {
+  if ($okPing) { return ("OK - API respondeu (porta {0})." -f $porta) }
+  if ($soTcp) { return ("AVISO: a porta {0} aceita conexao (conectividade TCP), mas o /ping nao respondeu por HTTPS daqui - confira a API pelo navegador; logs em {1}." -f $porta, $pastaLog) }
+  if ($status) { return ("AVISO: a API (porta {0}) respondeu HTTP {1} no /ping (o esperado e 200); veja os logs em {2}." -f $porta, $status, $pastaLog) }
+  return ("AVISO: API (porta {0}) ainda nao respondeu; veja os logs em {1}." -f $porta, $pastaLog)
+}
 $okPing = $false
+$soTcp = $false
 foreach ($i in 1..15) {
   Start-Sleep -Seconds 2
-  if (Testa-Ping $Porta) { $okPing = $true; break }
+  $resPing = Testa-Ping $Porta
+  if ($resPing -eq 'ok') { $okPing = $true; break }
+  if ($resPing -eq 'tcp') { $soTcp = $true; break }
 }
-if ($okPing) { Diga "OK - API respondeu (porta $Porta)." } else { Diga "AVISO: API (porta $Porta) ainda nao respondeu; veja os logs em $logDir." }
+Diga (Mensagem-DoPing $okPing $soTcp $script:StatusDoPing $Porta $logDir)
 $okWeb = $false
 foreach ($i in 1..10) { if (Testa-Porta $PortaWeb) { $okWeb = $true; break }; Start-Sleep -Seconds 2 }
 if ($okWeb) { Diga "OK - app no ar (porta $PortaWeb)." } else { Diga "AVISO: app (porta $PortaWeb) ainda nao subiu; veja o log RegemEdgeWeb.err.log em $logDir." }

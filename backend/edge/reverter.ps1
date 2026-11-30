@@ -69,6 +69,11 @@ function Desfazer-Diario($diario, $raiz, $bakDir, $desfeito, $edgeAqui, $envFile
       switch ($d.acao) {
         'restaurado' { Mover (Join-Path $raiz $d.item) (Join-Path $bakDir $d.item) }
         'afastado'   { Mover (Join-Path $desfeito $d.item) (Join-Path $raiz $d.item) }
+        # EDGE-R3-04: a web que veio do web.tar sai do lugar (a atual volta pela entrada 'afastado', logo depois).
+        'extraido'   {
+          $w = Join-Path $raiz $d.item
+          if (Test-Path -LiteralPath $w) { Mover $w $d.extraido }
+        }
         'sobreposto' {
           Get-ChildItem -LiteralPath $d.guardado -File -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName (Join-Path $edgeAqui $_.Name) -Force
@@ -133,19 +138,84 @@ function Restaurar-BancoDoBackup($bakDir, $pgrestoreExe, $url) {
 # apagada logo depois - com o antivirus segurando o db.dump.enc, a copia ia embora junto e a orientacao dizia "NAO ha copia
 # do banco desta versao", quando quem a tinha apagado era o proprio script. Agora o que nao se moveu fica na pasta do backup,
 # que fica, e o caminho devolvido aponta para onde a copia esta de fato.
+# EDGE-R3-03 (auditoria do edge, rodada 3): com um arquivo de MESMO NOME ja no destino, a copia do banco nao se movia (ficava,
+# certo, na pasta do backup), mas o caminho devolvido era o do destino - a orientacao mandava o suporte ao arquivo ERRADO. E a
+# copia ia por renomear, sem conferencia. Agora o destino e EXCLUSIVO (nunca um que ja existe), a copia do banco vai por copiar
+# -> conferir o SHA-256 -> so entao apagar a origem, e o caminho devolvido e o de onde ELA esta de fato.
+function Destino-Exclusivo($p) {
+  if (-not (Test-Path -LiteralPath $p)) { return $p }
+  for ($n = 1; $n -lt 1000; $n++) { $c = "$p.$n"; if (-not (Test-Path -LiteralPath $c)) { return $c } }
+  throw "sem destino livre para $p"
+}
+function Mover-Conferido($de, $para) {
+  $h1 = (Get-FileHash -LiteralPath $de -Algorithm SHA256).Hash
+  [System.IO.File]::Copy($de, $para, $false)   # sem sobrescrever: o destino e exclusivo
+  $h2 = (Get-FileHash -LiteralPath $para -Algorithm SHA256).Hash
+  if ($h1 -ne $h2) {
+    try { [System.IO.File]::Delete($para) } catch {}
+    throw "a copia nao conferiu (SHA-256 diferente) - a original ficou onde estava"
+  }
+  for ($i = 1; $i -le 5; $i++) {
+    try { [System.IO.File]::Delete($de); return } catch {
+      if ($i -eq 5) { throw "copiada e conferida em $para, mas a original nao saiu de '$de': $($_.Exception.Message)" }
+      Start-Sleep -Seconds 2
+    }
+  }
+}
+
 function Guardar-SobrasDoBackup($bakDir, $desfeito, $nomeDoDump) {
   $naoMovidos = @()
+  $copiaMovida = $null
   foreach ($it in @(Get-ChildItem -LiteralPath $bakDir -Force -ErrorAction SilentlyContinue)) {
-    try { Mover $it.FullName (Join-Path $desfeito ('backup-' + $it.Name)) }
+    try {
+      $destino = Destino-Exclusivo (Join-Path $desfeito ('backup-' + $it.Name))
+      if ($nomeDoDump -and $it.Name -eq $nomeDoDump -and -not $it.PSIsContainer) {
+        Mover-Conferido $it.FullName $destino
+        $copiaMovida = $destino
+      } else {
+        Mover $it.FullName $destino
+      }
+    }
     catch { $naoMovidos += $it.Name; Diga "(aviso) nao consegui mover $($it.Name) do backup: $($_.Exception.Message)" }
   }
   if ($naoMovidos.Count) { Diga "(aviso) a pasta do backup FICOU, com o que nao se moveu ($($naoMovidos -join ', ')): $bakDir" }
   else { Apagar-Pasta $bakDir }
   if (-not $nomeDoDump) { return $null }
-  foreach ($c in @((Join-Path $desfeito ('backup-' + $nomeDoDump)), (Join-Path $bakDir $nomeDoDump))) {
-    if (Test-Path -LiteralPath $c) { return $c }
+  # Onde a copia do banco esta DE FATO: a que esta conferida no destino, ou a que ficou na pasta do backup.
+  foreach ($c in @($copiaMovida, (Join-Path $bakDir $nomeDoDump))) {
+    if ($c -and (Test-Path -LiteralPath $c)) { return $c }
   }
   return $null
+}
+
+# EDGE-R3-04 (auditoria do edge, rodada 3): o backup no formato ANTIGO (web.tar) era extraido DIRETO na pasta web, depois de
+# afastar a atual: o tar interrompido deixava o app pela metade (web\index.html sumia) e o desfazer nao conseguia devolver a
+# web atual (a pasta ja existia); o tar valido seguido de um erro depois deixava o site na versao anterior com o resto
+# voltando para a atual - e os servicos subiam assim. Agora o tar e extraido numa pasta a parte, o conjunto e conferido (cada
+# arquivo que o tar lista existe), e so entao a troca acontece - com entrada no diario para o desfazer devolver a web atual.
+function Restaurar-WebDoTar($webTar, $raiz, $desfeito, $diario, $tarExe) {
+  $extraido = Destino-Exclusivo (Join-Path $desfeito 'web-do-backup')
+  New-Item -ItemType Directory -Force $extraido | Out-Null
+  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  & $tarExe -xf $webTar -C $extraido 2>&1 | Out-Null
+  $rc = $LASTEXITCODE
+  $lista = @(& $tarExe -tf $webTar 2>$null)
+  $rcLista = $LASTEXITCODE
+  $ErrorActionPreference = $ea
+  if ($rc -ne 0 -or $rcLista -ne 0) {
+    Apagar-Pasta $extraido
+    throw "falha ao extrair o web.tar do backup (rc=$rc) - o app atual ficou como estava."
+  }
+  $arquivos = @($lista | Where-Object { $_ -and -not "$_".EndsWith('/') })
+  $faltam = @($arquivos | Where-Object { -not (Test-Path -LiteralPath (Join-Path $extraido ("$_" -replace '/', '\'))) })
+  if (-not $arquivos.Count -or $faltam.Count) {
+    Apagar-Pasta $extraido
+    throw ("o web.tar do backup nao extraiu inteiro ({0} de {1} arquivo(s) faltando) - o app atual ficou como estava." -f $faltam.Count, $arquivos.Count)
+  }
+  $webAtual = Join-Path $raiz 'web'
+  if (Test-Path -LiteralPath $webAtual) { Mover $webAtual (Join-Path $desfeito 'web'); $diario.Add(@{ item = 'web'; acao = 'afastado' }) }
+  $diario.Add(@{ item = 'web'; acao = 'extraido'; extraido = $extraido })
+  Mover $extraido $webAtual
 }
 
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
@@ -205,15 +275,11 @@ try {
     $diario.Add(@{ item = $it; acao = 'restaurado' })
   }
 
-  # Backup no formato antigo (so dist + web.tar): o app volta do tar.
+  # Backup no formato antigo (so dist + web.tar): o app volta do tar - extraido a parte e conferido antes da troca (EDGE-R3-04).
   $webTar = Join-Path $bak.FullName 'web.tar'
   if ((Test-Path $webTar) -and -not (Test-Path -LiteralPath (Join-Path $bak.FullName 'web'))) {
-    $webAtual = Join-Path $Raiz 'web'
-    if (Test-Path -LiteralPath $webAtual) { Mover $webAtual (Join-Path $desfeito 'web'); $diario.Add(@{ item = 'web'; acao = 'afastado' }) }
-    New-Item -ItemType Directory -Force $webAtual | Out-Null
     $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'; if (-not (Test-Path $tarExe)) { $tarExe = 'tar' }
-    & $tarExe -xf $webTar -C $webAtual
-    if ($LASTEXITCODE -ne 0) { throw "falha ao extrair o web.tar do backup (rc=$LASTEXITCODE)." }
+    Restaurar-WebDoTar $webTar $Raiz $desfeito $diario $tarExe
   }
 
   # Scripts do edge da versao anterior (sobrepoe; os que so existem na nova ficam, inofensivos). EDGE-R2-06: com volta.
@@ -277,11 +343,14 @@ catch {
     Parar-Servicos
     $naoDesfeitos = @(Desfazer-Diario $diario $Raiz $bak.FullName $desfeito (Join-Path $Raiz 'edge') $envFile)
   }
-  Subir-Servicos
   if ($naoDesfeitos.Count) {
     # EDGE-R2-06: o conjunto NAO voltou inteiro - nunca dizer que "seguiu na versao atual".
-    Prog "erro" 100 'erro' $erro ("O rollback nao foi concluido e NAO consegui desfazer tudo ({0}): o servidor pode estar com partes de duas versoes. Fale com o suporte antes de usar o sistema." -f ($naoDesfeitos -join ', '))
+    # EDGE-R3-04 (rodada 3): e os servicos NAO sobem com partes de duas versoes (antes subiam assim mesmo: o app de uma versao
+    # com a API de outra). Ficam parados, e a tela diz isso.
+    Diga "(aviso) os servicos ficam PARADOS: o conjunto nao voltou inteiro ($($naoDesfeitos -join ', '))."
+    Prog "erro" 100 'erro' $erro ("O rollback nao foi concluido e NAO consegui desfazer tudo ({0}): o servidor ficou com partes de duas versoes e os servicos foram deixados PARADOS para nao rodar assim. Fale com o suporte antes de usar o sistema." -f ($naoDesfeitos -join ', '))
   } else {
+    Subir-Servicos
     Prog "erro" 100 'erro' $erro "O rollback nao foi concluido e o servidor seguiu na versao atual. Fale com o suporte."
   }
   throw
