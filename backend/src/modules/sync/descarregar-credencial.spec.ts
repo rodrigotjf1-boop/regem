@@ -24,7 +24,8 @@ if (!URL_PG) console.warn('descarregar-credencial.spec: sem TEST_PG_URL — PULA
 
 jest.setTimeout(120_000);
 
-const DAEMON = join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs');
+// SYNC_DAEMON_DO_TESTE: outra cópia do daemon NA MESMA pasta (ex.: a versão antiga, para provar que o teste reprova nela).
+const DAEMON = process.env.SYNC_DAEMON_DO_TESTE || join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs');
 const RECUSA = { message: 'Token de sync inválido.', error: 'Unauthorized', statusCode: 401 };
 
 type Pedido = { url: string; lotes: any[] | null };
@@ -413,6 +414,7 @@ function rodarDaemon(
   modo: '--descarregar' | '--um-ciclo' | '--conferir-pedidos',
   cloud: string,
   extra: Record<string, string>,
+  prazoMs = 100_000,
 ): Promise<{ codigo: number; saida: string }> {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [DAEMON, modo], {
@@ -430,7 +432,7 @@ function rodarDaemon(
     let saida = '';
     p.stdout.on('data', (d) => (saida += d));
     p.stderr.on('data', (d) => (saida += d));
-    const prazo = setTimeout(() => p.kill(), 100_000);
+    const prazo = setTimeout(() => p.kill(), prazoMs);
     p.on('close', (codigo) => {
       clearTimeout(prazo);
       resolve({ codigo: codigo ?? -1, saida });
@@ -1421,6 +1423,262 @@ descrever('a descarga não libera apagar o banco com linha fora da nuvem — rod
       nuvem.srv.close();
     }
   });
+
+  // ── Conferência da rodada 2 (30/11/2026): os casos que faltavam e os defeitos achados de passagem ──
+
+  // As linhas na fila de reenvio, depois do cursor (já "subiram"): só o reenvio as leva.
+  const noReenvio = async (nomes: string[]) => {
+    const ids: string[] = [];
+    for (const nome of nomes)
+      ids.push((await q(`insert into categoria_produto (tenant_id, nome, updated_at) values ($1, $2, now()) returning id`, [empresa, nome]))[0].id);
+    idsDoTeste.push(...ids);
+    await q(`update sync_state set valor = $1 where chave = 'push_categoria_produto'`, [FUTURO]);
+    for (const id of ids)
+      await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas) values ('reenvio', 'categoria_produto', $1, '{}', 0)`, [id]);
+    return ids;
+  };
+  const lotesCom = (nuvem: { envios: any[][] }, ids: string[]) =>
+    nuvem.envios.flat().filter((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => ids.includes(x.id)));
+  // Milhares de páginas: o daemon grava o estado a cada uma — sem esperar o disco em cada `commit` (só no teste; a lógica é a
+  // mesma), o caso cabe no tempo do CI.
+  const SEM_ESPERAR_O_DISCO = { PGOPTIONS: `${process.env.PGOPTIONS ?? ''} -c synchronous_commit=off`.trim() };
+
+  it('DP-2: a tabela que sobe SEM as colunas novas (reconciliação em curso), com linha mudada aqui depois, trava o apagamento', async () => {
+    // Reconciliação de `categoria_produto` desde 1 min atrás, com o `updated_at` real: o envio leva a linha SEM a coluna que
+    // este servidor ainda não recebeu da nuvem ('nome', aqui) e o cursor anda — o valor dela, mudado aqui, só existe aqui.
+    await q(`insert into sync_state (chave, valor) values ('reconciliacao', $1) on conflict (chave) do update set valor = excluded.valor`, [
+      JSON.stringify({ categoria_produto: { cols: ['nome'], desde: new Date(Date.now() - 60_000).toISOString(), rebobinado: true, pullOk: false } }),
+    ]);
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      const enviada = lotesCom(nuvem, [linhaId])[0]?.linhas.find((x: any) => x.id === linhaId);
+      expect(enviada).toBeDefined();
+      expect(enviada).not.toHaveProperty('nome'); // subiu sem a coluna
+      expect(r.codigo).toBe(2); // antes: 0 — o instalador apagava o banco com o único valor da coluna
+      expect(r.saida).toMatch(/categoria_produto: [1-9]\d* linha\(s\) — mudaram aqui depois da atualiza.+o e subiram SEM as colunas novas \(nome\)/);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('DP-3: no reenvio, a nuvem recusa (422) UMA linha do bloco — as outras saem da fila e a recusada vira "recusada"', async () => {
+    const ids = await noReenvio(['DP-3 a', 'DP-3 b', 'DP-3 c']);
+    const veneno = ids[1];
+    const nuvem = await nuvemDoEnvio((_n, lotes) =>
+      lotes.some((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => x.id === veneno))
+        ? { status: 422, corpo: { statusCode: 422, message: 'nome inválido' } }
+        : { status: 201, corpo: { resultado: {} } },
+    );
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      // antes: as três ficavam no 'reenvio' para sempre (o 4xx não isolava nem contava), e a descarga dizia "esperam o pai"
+      expect(await q(`select registro_id::text as id, tipo, tentativas from sync_fila where registro_id = any($1::uuid[])`, [ids])).toEqual([
+        { id: veneno, tipo: 'recusada', tentativas: 1 },
+      ]);
+      expect(r.codigo).toBe(2);
+      expect(r.saida).toMatch(/categoria_produto: 1 recusadas pela nuvem/);
+      expect(r.saida).not.toMatch(/esperam o pai/);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('DP-3: a linha única recusada no reenvio (413, maior que o limite da API) vira "recusada" e não volta a cada ciclo', async () => {
+    const [id] = await noReenvio(['DP-3 grande']);
+    const nuvem = await nuvemDoEnvio((_n, lotes) =>
+      lotes.some((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => x.id === id))
+        ? { status: 413, corpo: { statusCode: 413, message: 'request entity too large' } }
+        : { status: 201, corpo: { resultado: {} } },
+    );
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(lotesCom(nuvem, [id])).toHaveLength(1); // uma tentativa, sem repetir a mesma linha sozinha
+      expect(await q(`select tipo from sync_fila where registro_id = $1`, [id])).toEqual([{ tipo: 'recusada' }]);
+      expect(r.saida).toMatch(/categoria_produto: 1 recusadas pela nuvem/);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-03: o reenvio respeita o teto de BYTES — 3 linhas de ~3 KB com teto de 8.000 vão em [2, 1]', async () => {
+    const ids = await noReenvio([0, 1, 2].map((i) => `Média ${i} ${'x'.repeat(3000)}`));
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_BYTES: '8000' });
+      expect(lotesCom(nuvem, ids).map((l: any) => l.linhas.length).sort()).toEqual([1, 2]); // antes: [3] — um corpo só
+      expect(await q(`select 1 from sync_fila where registro_id = any($1::uuid[])`, [ids])).toEqual([]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-03: a linha única maior que o teto de bytes vai sozinha e não segura as outras', async () => {
+    const ids = await noReenvio(['Pequena 1', `Grande ${'x'.repeat(20_000)}`, 'Pequena 2']);
+    const grande = ids[1];
+    const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+    try {
+      await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_BYTES: '8000' });
+      const lotes = lotesCom(nuvem, ids);
+      expect(lotes.find((l: any) => l.linhas.some((x: any) => x.id === grande))?.linhas).toHaveLength(1); // antes: 3
+      expect(new Set(lotes.flatMap((l: any) => l.linhas.map((x: any) => x.id)))).toEqual(new Set(ids));
+      expect(await q(`select 1 from sync_fila where registro_id = any($1::uuid[])`, [ids])).toEqual([]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-03: o bloco do reenvio que falha (503) fica na fila como estava; os outros saem; a descarga seguinte o leva', async () => {
+    const ids = await noReenvio(['Repete 1', 'Repete 2', 'Repete 3']);
+    let falhou: string | null = null;
+    const nuvem = await nuvemDoEnvio((_n, lotes) => {
+      const lote = lotes.find((l: any) => l.tabela === 'categoria_produto' && l.linhas?.some((x: any) => ids.includes(x.id)));
+      if (lote && !falhou) {
+        falhou = lote.linhas[0].id;
+        return { status: 503, corpo: { statusCode: 503, message: 'fora do ar' } };
+      }
+      return { status: 201, corpo: { resultado: {} } };
+    });
+    try {
+      await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_LINHAS: '1' });
+      // antes: um corpo só — o 503 deixava as três na fila
+      expect(await q(`select registro_id::text as id, tipo, tentativas from sync_fila where registro_id = any($1::uuid[])`, [ids])).toEqual([
+        { id: falhou, tipo: 'reenvio', tentativas: 0 },
+      ]);
+      await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_LINHAS: '1' });
+      expect(await q(`select 1 from sync_fila where registro_id = any($1::uuid[])`, [ids])).toEqual([]);
+      expect(lotesCom(nuvem, [falhou as unknown as string])).toHaveLength(2); // a 2ª descarga o levou
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-02: os dois lados do teto antigo (10.000 páginas) — com 10.000 e com 10.001 linhas, uma por página, todas sobem', async () => {
+    // O teto antigo era fixo (10.000 páginas) e valia também na descarga: com a 10.001ª linha depois do cursor, saía 0.
+    // Só no teste: o índice do envio é (tenant_id, updated_at, id) e o keyset da página não filtra a empresa — sem um índice
+    // (updated_at, id), cada uma das 10 mil páginas varria a tabela inteira (a lógica é a mesma, só a leitura fica barata).
+    await q(`create index if not exists zz_teste_fronteira_r202 on categoria_produto (updated_at, id)`);
+    try {
+      for (const total of [10_000, 10_001]) {
+        const ids = (
+          await q(
+            `insert into categoria_produto (tenant_id, nome, updated_at)
+             select $1, 'Fronteira ' || $2::int || ' ' || g, now() from generate_series(1, $2::int) g returning id`,
+            [empresa, total],
+          )
+        ).map((x: any) => x.id as string);
+        idsDoTeste.push(...ids);
+        // O cursor logo antes das linhas novas (as dos casos anteriores ficam para trás).
+        const [{ ts }] = await q(
+          `select (min(updated_at) - interval '1 microsecond')::text as ts from categoria_produto where id = any($1::uuid[])`,
+          [ids],
+        );
+        await q(`update sync_state set valor = $1 where chave = 'push_categoria_produto'`, [`${ts}|ffffffff-ffff-ffff-ffff-ffffffffffff`]);
+        const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+        try {
+          const r = await rodarDaemon(
+            '--descarregar',
+            nuvem.url,
+            { SYNC_FETCH_RETRIES: '1', SYNC_PUSH_MAX_LINHAS: '1', ...SEM_ESPERAR_O_DISCO },
+            600_000,
+          );
+          const subiram = new Set<string>();
+          for (const l of nuvem.envios.flat()) if (l.tabela === 'categoria_produto') for (const x of l.linhas ?? []) subiram.add(x.id);
+          expect(ids.filter((id) => !subiram.has(id))).toEqual([]); // antes (10.001): a última ficava aqui e a descarga saía 0
+          expect(r.saida).not.toMatch(/o envio parou antes do fim|descarregar FALHOU/);
+        } finally {
+          nuvem.srv.close();
+        }
+      }
+    } finally {
+      await q(`drop index if exists zz_teste_fronteira_r202`);
+    }
+  }, 1_300_000);
+
+  it('EDGE-R2-02: linha gravada aqui enquanto o último lote ia para a nuvem fica depois do cursor — sai 2, "o envio parou antes do fim"', async () => {
+    let gravou = false;
+    const nuvem = await nuvemDoEnvio((_n, lotes) => {
+      if (!gravou && comALinha(lotes)) {
+        gravou = true;
+        // A loja grava outra categoria enquanto o lote está a caminho (a resposta demora): ela fica depois do cursor.
+        pool
+          .query(`insert into categoria_produto (tenant_id, nome, updated_at) values ($1, 'Gravada no meio do envio', now()) returning id`, [empresa])
+          .then((x) => idsDoTeste.push(x.rows[0].id))
+          .catch(() => undefined);
+        return { status: 201, corpo: { resultado: {} }, atrasoMs: 500 };
+      }
+      return { status: 201, corpo: { resultado: {} } };
+    });
+    try {
+      const r = await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1' });
+      expect(gravou).toBe(true);
+      expect(r.codigo).toBe(2); // sem a conferência pelo cursor, saía 0: "tudo na nuvem"
+      expect(r.saida).toMatch(/categoria_produto: [1-9]\d* linha\(s\) — o envio parou antes do fim/);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-11: a medição do relógio que FALHA mantém a trava — sai 1, sem nenhum envio, e o desvio guardado fica', async () => {
+    await q(`insert into sync_state (chave, valor) values ('relogio_desvio_s', '1200') on conflict (chave) do update set valor = excluded.valor`);
+    const pedidos: string[] = [];
+    const srv: Server = createServer((req, res) => {
+      pedidos.push(req.url ?? '');
+      if ((req.url ?? '').includes('/ping')) {
+        req.socket.destroy(); // a nuvem não responde à medição
+        return;
+      }
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(201, { 'content-type': 'application/json; charset=utf-8' });
+        res.end('{}');
+      });
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    try {
+      const r = await rodarDaemon('--descarregar', `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`, { SYNC_FETCH_RETRIES: '1' });
+      expect(pedidos.some((u) => u.includes('/ping'))).toBe(true); // tentou medir de novo
+      expect(pedidos.filter((u) => u.includes('/sync/push'))).toEqual([]);
+      expect(r.codigo).toBe(1);
+      expect(r.saida).toMatch(/envio suspenso pelo rel/);
+      expect(await estado('relogio_desvio_s')).toBe('1200');
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('EDGE-R2-12: 999, 1.000 e 1.001 recusadas de uma tabela que tenta — cada uma vai UMA vez, a de outra tabela também, e a fila zera', async () => {
+    for (const total of [999, 1000, 1001]) {
+      const forns = (
+        await q(`insert into fornecedor (tenant_id, nome) select $1, 'Fornecedor R2-12 ' || g from generate_series(1, $2::int) g returning id`, [
+          empresa,
+          total,
+        ])
+      ).map((x: any) => x.id as string);
+      // A outra tabela vem DEPOIS de 'fornecedor' na ordem das páginas (tabela, registro, tipo).
+      const [uni] = await q(`insert into unidade (tenant_id, nome) values ($1, $2) returning id`, [empresa, `Loja R2-12 ${total}`]);
+      const todos = [...forns, uni.id as string];
+      idsDoTeste.push(...todos);
+      await q(
+        `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas, atualizado_em)
+         select 'recusada', 'fornecedor', x, '{}', 1, now() - interval '1 minute' from unnest($1::uuid[]) x`,
+        [forns],
+      );
+      await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas, atualizado_em)
+               values ('recusada', 'unidade', $1, '{}', 1, now() - interval '1 minute')`, [uni.id]);
+      const nuvem = await nuvemDoEnvio(() => ({ status: 201, corpo: { resultado: {} } }));
+      try {
+        await rodarDaemon('--descarregar', nuvem.url, { SYNC_FETCH_RETRIES: '1', ...SEM_ESPERAR_O_DISCO }, 300_000);
+        const vezes = new Map<string, number>();
+        for (const l of nuvem.envios.flat())
+          if (l.tabela === 'fornecedor' || l.tabela === 'unidade') for (const x of l.linhas ?? []) vezes.set(x.id, (vezes.get(x.id) ?? 0) + 1);
+        expect(todos.filter((id) => vezes.get(id) !== 1)).toEqual([]); // nem repetida, nem esquecida
+        expect(await q(`select count(*)::int as n from sync_fila where registro_id = any($1::uuid[])`, [todos])).toEqual([{ n: 0 }]);
+      } finally {
+        nuvem.srv.close();
+      }
+    }
+  }, 900_000);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1454,6 +1712,7 @@ descrever('o recebimento não para na exclusão bloqueada nem perde a fila — r
     try {
       if (empresa) {
         await q(`delete from producao_pedido_item where tenant_id = $1`, [empresa]);
+        await q(`delete from producao_pedido where tenant_id = $1`, [empresa]);
         await q(`delete from produto where tenant_id = $1`, [empresa]);
         await q(`delete from categoria_produto where tenant_id = $1`, [empresa]);
         await q(`delete from sync_exclusao where tenant_id = $1`, [empresa]);
@@ -1503,19 +1762,67 @@ descrever('o recebimento não para na exclusão bloqueada nem perde a fila — r
     }
   });
 
-  it('EDGE-R2-05: 5.001 linhas esperando o pai ficam TODAS na fila (eram só as 5.000 primeiras)', async () => {
-    // 5.000 que já esperavam de ciclos anteriores (na fila) + 1 nova que chega agora, todas sem o pedido (pai).
+  // DP-1 (conferência da rodada 2, 30/11/2026 — regressão do #1470): a `sync_exclusao` da nuvem não tem índice único (apagar,
+  // recriar pelo envio de uma loja e apagar de novo grava duas). A mesma exclusão bloqueada entrava DUAS vezes no mesmo
+  // `insert ... on conflict do update` da fila: 21000, a transação abortava, o cursor dava 25P02 — o recebimento parava de novo.
+  const exclusaoDe = (id: string, quando: number) => ({
+    id: randomUUID(), tenant_id: empresa, tabela: 'categoria_produto', registro_id: id, created_at: new Date(quando).toISOString(),
+  });
+
+  it('DP-1: a exclusão bloqueada que já esperava na fila e chega DE NOVO na página não derruba o recebimento', async () => {
+    const [p1] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, 'Presa na fila e na página') returning id`, [empresa]);
+    const [p2] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, 'Livre DP-1') returning id`, [empresa]);
+    await q(`insert into produto (tenant_id, nome, categoria_id) values ($1, 'Produto que segura', $2)`, [empresa, p1.id]);
+    await q(`insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas) values ('exclusao', 'categoria_produto', $1, '{}', 1)`, [p1.id]);
+    const agora = Date.now();
+    const e1 = exclusaoDe(p1.id, agora);
+    const e2 = exclusaoDe(p2.id, agora + 1);
+    const cursor = `${e2.created_at}|${e2.id}`;
+    const nuvem = await nuvemDoCiclo({ tabelas: { sync_exclusao: [e1, e2] }, cursores: { sync_exclusao: cursor } });
+    try {
+      await umCiclo(nuvem.url);
+      expect((await q(`select id from categoria_produto where id = any($1::uuid[])`, [[p1.id, p2.id]])).map((x: any) => x.id)).toEqual([p1.id]);
+      expect(await q(`select tentativas from sync_fila where tipo = 'exclusao' and registro_id = $1`, [p1.id])).toEqual([{ tentativas: 2 }]);
+      expect(JSON.parse((await estado('pull_cursores')) ?? '{}').sync_exclusao).toBe(cursor); // antes: 21000 → 25P02, não andava
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('DP-1: duas exclusões da MESMA linha bloqueada na mesma página — uma linha na fila e o cursor anda', async () => {
+    const [p3] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, 'Presa duas vezes na página') returning id`, [empresa]);
+    const [p4] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, 'Livre DP-1 b') returning id`, [empresa]);
+    await q(`insert into produto (tenant_id, nome, categoria_id) values ($1, 'Produto que segura b', $2)`, [empresa, p3.id]);
+    const agora = Date.now();
+    const pagina = [exclusaoDe(p3.id, agora), exclusaoDe(p3.id, agora + 1), exclusaoDe(p4.id, agora + 2)];
+    const cursor = `${pagina[2].created_at}|${pagina[2].id}`;
+    const nuvem = await nuvemDoCiclo({ tabelas: { sync_exclusao: pagina }, cursores: { sync_exclusao: cursor } });
+    try {
+      await umCiclo(nuvem.url);
+      expect((await q(`select id from categoria_produto where id = any($1::uuid[])`, [[p3.id, p4.id]])).map((x: any) => x.id)).toEqual([p3.id]);
+      expect(await q(`select tentativas from sync_fila where tipo = 'exclusao' and registro_id = $1`, [p3.id])).toEqual([{ tentativas: 1 }]);
+      expect(JSON.parse((await estado('pull_cursores')) ?? '{}').sync_exclusao).toBe(cursor);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('EDGE-R2-05: 5.001 linhas esperando o pai ficam TODAS na fila (eram só as 5.000 primeiras) e entram quando os pais chegam', async () => {
+    // 5.000 do pedido A que já esperavam de ciclos anteriores (na fila) + 1 do pedido B que chega agora, os dois pedidos (pais)
+    // ainda ausentes.
+    const pedidoA = randomUUID();
+    const pedidoB = randomUUID();
     await q(
       `insert into sync_fila (tipo, tabela, registro_id, conteudo, tentativas)
        select 'orfao', 'producao_pedido_item', x.id,
-              jsonb_build_object('id', x.id, 'tenant_id', $1::uuid, 'pedido_id', gen_random_uuid(), 'descricao', 'Item antigo',
+              jsonb_build_object('id', x.id, 'tenant_id', $1::uuid, 'pedido_id', $2::uuid, 'descricao', 'Item antigo',
                                  'quantidade', '1', 'status', 'ok', 'updated_at', now()),
               1
          from (select gen_random_uuid() as id from generate_series(1, 5000)) x`,
-      [empresa],
+      [empresa, pedidoA],
     );
     const nova = {
-      id: randomUUID(), tenant_id: empresa, pedido_id: randomUUID(), descricao: 'Item novo', quantidade: '1', status: 'ok',
+      id: randomUUID(), tenant_id: empresa, pedido_id: pedidoB, descricao: 'Item novo', quantidade: '1', status: 'ok',
       updated_at: new Date().toISOString(),
     };
     const nuvem = await nuvemDoCiclo({
@@ -1531,5 +1838,21 @@ descrever('o recebimento não para na exclusão bloqueada nem perde a fila — r
     } finally {
       nuvem.srv.close();
     }
-  }, 150_000);
+    // O ciclo seguinte traz os dois pedidos: as 5.001 entram e a fila zera.
+    const agora = new Date().toISOString();
+    const pais = [pedidoA, pedidoB].sort().map((id) => ({ id, tenant_id: empresa, updated_at: agora }));
+    const nuvem2 = await nuvemDoCiclo({
+      tabelas: { producao_pedido: pais },
+      cursores: { producao_pedido: `${agora}|${pais[1].id}` },
+    });
+    try {
+      await umCiclo(nuvem2.url);
+      expect(await q(`select count(*)::int as n from producao_pedido_item where tenant_id = $1 and pedido_id = any($2::uuid[])`, [
+        empresa, [pedidoA, pedidoB],
+      ])).toEqual([{ n: 5001 }]); // antes: 5.000 — a que não coube na fila nunca mais apareceu
+      expect(await q(`select count(*)::int as n from sync_fila where tipo = 'orfao' and conteudo->>'tenant_id' = $1`, [empresa])).toEqual([{ n: 0 }]);
+    } finally {
+      nuvem2.srv.close();
+    }
+  }, 300_000);
 });
