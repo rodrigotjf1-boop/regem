@@ -440,6 +440,59 @@ descrever('estação de impressão (Postgres)', () => {
       expect((await situacao(ids[0])).status).toBe('descartado');
     });
 
+    // DP-1 (conferência da rodada 2, 30/11/2026): o "Imprimir todos" da estação ia SEM ids e o servidor liberava a fila antiga
+    // INTEIRA — o 101º, o 300º e os que entraram depois da leitura —, o risco que ela existe para evitar. E o que estava
+    // "enviando" com a reserva vencida (o papel pode ter saído) saía como original.
+    it('DP-1: imprimir todos sem ids libera só os 100 da lista; o enviando vencido sai com a marca de reimpressão', async () => {
+      await q(`delete from impressao_job where tenant_id = $1`, [T]);
+      const ids: string[] = [];
+      for (let i = 0; i < 101; i++) ids.push(await antigo(IMP_S1, 300 - i)); // o 101º é o mais novo
+      await q(`update impressao_job set status = 'enviando', claim_por = $2, claim_ate = now() - interval '1 minute' where id = $1`, [ids[0], `estacao:${S1}`]);
+      expect(await fila.decidirRetidos(T, S1, { acao: 'imprimir' })).toEqual({ feitos: 100 });
+      const linha = async (id: string) => (await q(`select status, liberado_em, conteudo from impressao_job where id = $1`, [id])).rows[0];
+      expect(await linha(ids[100])).toMatchObject({ status: 'pendente', liberado_em: null }); // continua esperando a decisão
+      expect((await linha(ids[1])).liberado_em).not.toBeNull();
+      expect((await linha(ids[0])).conteudo).toMatch(/^@CB \*\*\* REIMPRESSÃO \*\*\*\n@C entrega anterior sem confirmação\n@CB SENHA 452/);
+      expect((await linha(ids[1])).conteudo).toMatch(/^@CB SENHA 452/);
+    });
+
+    // IMP-R2-04 (conferência da rodada 2): a estação leu a lista (30), um cupom passou dos 10 min antes do clique, e o "Descartar
+    // todos" (e o "Imprimir todos") mandam os 30 ids VISTOS — o novo continua esperando a decisão.
+    it('IMP-R2-04: com os ids da lista lida, o cupom que entrou na fila antiga depois da leitura não é descartado nem liberado', async () => {
+      await q(`delete from impressao_job where tenant_id = $1`, [T]);
+      for (let i = 0; i < 30; i++) await antigo(IMP_S1, 60 - i);
+      const lidos = (await fila.retidosDaEstacao(T, S1)).map((x: any) => String(x.id));
+      expect(lidos).toHaveLength(30);
+      const depoisDaLeitura = await antigo(IMP_S1, 11);
+      expect(await fila.decidirRetidos(T, S1, { acao: 'descartar', ids: lidos })).toEqual({ feitos: 30 });
+      expect((await situacao(depoisDaLeitura)).status).toBe('pendente');
+      const outro = await antigo(IMP_S1, 12);
+      expect(await fila.decidirRetidos(T, S1, { acao: 'imprimir', ids: [depoisDaLeitura] })).toEqual({ feitos: 1 });
+      expect((await q(`select liberado_em from impressao_job where id = $1`, [outro])).rows[0].liberado_em).toBeNull();
+    });
+
+    // O ícone do Windows (RegemEstacao.cs, compilado no instalador): os dois "todos" mandam os ids da lista que a pessoa viu e
+    // perguntam antes (IMP-R2-04 e DP-1). O compilador de verdade roda em estacao-instalador.spec.ts (só no Windows).
+    it('IMP-R2-04 e DP-1: no ícone, "Imprimir todos" e "Descartar todos" mandam os ids vistos, com confirmação — nunca sem ids', () => {
+      const cs = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'bandeja', 'RegemEstacao.cs'), 'utf8').replace(/\r\n/g, '\n');
+      expect(cs).not.toMatch(/Retidos\("imprimir", null\)/);
+      expect(cs).not.toMatch(/Retidos\("descartar", null\)/);
+      const botao = (nome: string) => {
+        const i = cs.indexOf(`Configurar(${nome}, `);
+        return cs.slice(i, cs.indexOf('});', i) + 3);
+      };
+      const daLista = /List<string> ids = new List<string>\(\);\s*foreach \(Dictionary<string, object> r in listaRetidos\) ids\.Add\(E\.Txt\(r, "id"\)\);/;
+      expect(botao('todos')).toMatch(daLista);
+      expect(botao('todos')).toMatch(/if \(ids\.Count > 0 && ConfirmarImprimir\(ids\.Count\)\) dona\.Retidos\("imprimir", ids\);/);
+      expect(botao('descartarTodos')).toMatch(daLista);
+      expect(botao('descartarTodos')).toMatch(/if \(ids\.Count > 0 && Confirmar\(ids\.Count\)\) dona\.Retidos\("descartar", ids\);/);
+      expect(cs).toMatch(/static bool ConfirmarImprimir\(int n\)[\s\S]{0,300}MessageBoxDefaultButton\.Button2\) == DialogResult\.Yes;/);
+      expect([...cs].filter((c) => c.charCodeAt(0) > 127)).toEqual([]); // o csc lê na página de código do Windows
+      // O serviço da estação repassa os ids do ícone (até 200).
+      const js = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'estacao-impressao.mjs'), 'utf8');
+      expect(js).toMatch(/api\('POST', '\/impressao\/estacao\/retidos', \{ acao, \.\.\.\(ids \? \{ ids \} : \{\}\) \}, 15000\)/);
+    });
+
     it('uma estação não decide a fila de outra; ação desconhecida é recusada', async () => {
       const daS1 = await antigo(IMP_S1, 30);
       expect(await fila.decidirRetidos(T, S2, { acao: 'descartar', ids: [daS1] })).toEqual({ feitos: 0 });

@@ -90,7 +90,8 @@ describe('lista fechada: a guarda da estação só existe nas rotas da fila', ()
 
   // A 10ª (conexão PC ↔ servidor, parte 2): `servidorDaLoja`, na nuvem, dá à estação só o IP do
   // servidor da loja dela — a estação confere o certificado da loja antes de usá-lo.
-  it('só as 10 rotas da estação e da fila de impressão usam a FilaImpressaoGuard', () => {
+  // A 11ª (IMP-R2-10, conferência da rodada 2): `renovar` — o PC renova a reserva antes de enviar.
+  it('só as 11 rotas da estação e da fila de impressão usam a FilaImpressaoGuard', () => {
     const usos: string[] = [];
     for (const arq of arquivos) {
       const mod = require(arq);
@@ -115,6 +116,7 @@ describe('lista fechada: a guarda da estação só existe nas rotas da fila', ()
       'ImpressaoController#interrompido',
       'ImpressaoController#pendentes',
       'ImpressaoController#pendentesEspera',
+      'ImpressaoController#renovar',
       'ImpressaoController#retidos',
       'ImpressaoController#servidorDaLoja',
     ]);
@@ -125,6 +127,7 @@ describe('lista fechada: a guarda da estação só existe nas rotas da fila', ()
     expect(rotaDaFilaDeImpressao('/api/v1/impressao/estacao/batida')).toBe(true);
     expect(rotaDaFilaDeImpressao('/api/v1/impressao/estacao/retidos')).toBe(true);
     expect(rotaDaFilaDeImpressao(`/api/v1/impressao/${id}/interrompido`)).toBe(true);
+    expect(rotaDaFilaDeImpressao(`/api/v1/impressao/${id}/renovar`)).toBe(true); // IMP-R2-10: antes de cada cupom
     expect(rotaDaFilaDeImpressao(`/api/v1/impressao/${id}/reimprimir`)).toBe(false); // gestão: JWT
   });
 
