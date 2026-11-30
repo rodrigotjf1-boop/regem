@@ -43,7 +43,7 @@ descrever('estoque, rodada 3: nota avulsa, mínimo da filial, campos opcionais, 
   }
   afterAll(async () => {
     for (const t of empresas) {
-      for (const tab of ['movimento_lote', 'lote', 'desperdicio', 'movimento_estoque', 'recebimento_item', 'recebimento', 'item_estoque_unidade', 'item_estoque', 'categoria_item', 'fornecedor', 'unidade'])
+      for (const tab of ['movimento_lote', 'lote', 'desperdicio', 'movimento_estoque', 'recebimento_item', 'recebimento', 'item_estoque_unidade', 'item_estoque', 'categoria_item', 'fornecedor', 'colaborador', 'unidade'])
         await q(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => undefined);
       await q(`delete from auditoria where tenant_id = $1`, [t]).catch(() => undefined);
       await q(`delete from empresa where id = $1`, [t]).catch(() => undefined);
@@ -77,7 +77,7 @@ descrever('estoque, rodada 3: nota avulsa, mínimo da filial, campos opcionais, 
     );
     const pipe = new ValidationPipe({ whitelist: true, transform: true });
     const { CreateItemDto } = await import('./dto/create-item.dto');
-    const dto: any = await pipe.transform({ validade: null, validadeAbertoDias: null, categoriaItemId: null }, { type: 'body', metatype: CreateItemDto });
+    const dto: any = await pipe.transform({ nome: 'Arroz', validade: null, validadeAbertoDias: null, categoriaItemId: null }, { type: 'body', metatype: CreateItemDto });
     await s.updateItem(t, item, dto, null, ator);
     const [lido] = await q(`select validade, validade_aberto_dias, categoria_item_id from item_estoque where id = $1`, [item]);
     expect(lido).toEqual({ validade: null, validade_aberto_dias: null, categoria_item_id: null });
@@ -128,7 +128,9 @@ descrever('estoque, rodada 3: nota avulsa, mínimo da filial, campos opcionais, 
       const [{ id: item }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida, validade_obrigatoria) values ($1, 'Iogurte', 'unidade', true) returning id`, [t]);
       const [{ id: livre }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Guardanapo', 'unidade') returning id`, [t]);
       const s = new RecebimentoService(db, auditoria, { emit: () => true } as any);
-      return { t, loja, item, livre, s };
+      // Quem confere (o `conferido_por_id` tem chave estrangeira para o colaborador).
+      const [{ id: quem }] = await q(`insert into colaborador (tenant_id, nome) values ($1, 'Conferente de teste') returning id`, [t]);
+      return { t, loja, item, livre, s, quem };
     }
     it('validade em branco no produto obrigatório: o rascunho é recusado (antes: entrava sem lote nem pendência)', async () => {
       const { t, loja, item, s } = await nota();
@@ -140,23 +142,23 @@ descrever('estoque, rodada 3: nota avulsa, mínimo da filial, campos opcionais, 
       expect((await q(`select count(*)::int n from movimento_estoque where tenant_id = $1`, [t]))[0].n).toBe(0);
     });
     it('"não sei": entra no estoque e o lote nasce com a validade PENDENTE; "sem validade": entra sem lote', async () => {
-      const { t, loja, item, s } = await nota();
+      const { t, loja, item, s, quem } = await nota();
       const r1: any = await s.create(t, { itens: [{ itemId: item, qtdRecebida: 4, validadePendente: true }] } as any, loja);
-      const c1: any = await s.confirmar(t, randomUUID(), 'gerente', r1.id, loja);
+      const c1: any = await s.confirmar(t, quem, 'gerente', r1.id, loja);
       expect(c1.entradas).toBe(1);
       const lotes = await q(`select validade, validade_pendente, quantidade::float8 q from lote where tenant_id = $1`, [t]);
       expect(lotes).toEqual([{ validade: null, validade_pendente: true, q: 4 }]);
       const r2: any = await s.create(t, { itens: [{ itemId: item, qtdRecebida: 2, validadeIndefinida: true }] } as any, loja);
-      await s.confirmar(t, randomUUID(), 'gerente', r2.id, loja);
+      await s.confirmar(t, quem, 'gerente', r2.id, loja);
       expect((await q(`select count(*)::int n from lote where tenant_id = $1`, [t]))[0].n).toBe(1);
       expect((await q(`select validade_indefinida from recebimento_item where recebimento_id = $1`, [r2.id]))[0].validade_indefinida).toBe(true);
       // Duas escolhas na mesma linha: recusado.
       await expect(s.create(t, { itens: [{ itemId: item, qtdRecebida: 1, validade: somarDias(hojeISO(), 5), validadePendente: true }] } as any, loja)).rejects.toMatchObject({ status: 400 });
     });
     it('o produto SEM a marca segue livre (data opcional; "não sei" não cria pendência) e os campos passam pelo pipe (V100)', async () => {
-      const { t, loja, livre, s } = await nota();
+      const { t, loja, livre, s, quem } = await nota();
       const r: any = await s.create(t, { itens: [{ itemId: livre, qtdRecebida: 3, validadePendente: true }] } as any, loja);
-      await s.confirmar(t, randomUUID(), 'gerente', r.id, loja);
+      await s.confirmar(t, quem, 'gerente', r.id, loja);
       expect((await q(`select count(*)::int n from lote where tenant_id = $1`, [t]))[0].n).toBe(0);
       const pipe = new ValidationPipe({ whitelist: true, transform: true });
       const dto: any = await pipe.transform(

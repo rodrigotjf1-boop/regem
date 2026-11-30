@@ -772,11 +772,14 @@ export class ContagemService {
     // ajuste −2 descontava a venda outra vez (10 → 6). A tela nova corrige a hora pelo servidor e manda a incerteza (`margemMs`);
     // a antiga fica com 1 min. Venda, produção ou entrada DENTRO dessa margem: não se sabe de que lado dela a leitura caiu — o
     // produto fica no histórico e pede recontagem, sem ajuste.
+    // A margem não volta antes da ABERTURA desta contagem: a leitura nunca é anterior a ela (a hora é limitada a [abertura, agora]),
+    // então o que se moveu antes da abertura está, com certeza, na base.
     const naHora: any[] = [];
     for (const [itemId, ate] of instantes) {
       if (motivos.has(itemId) || !comHora.has(itemId)) continue;
+      const desde = new Date(Math.max(ate.getTime() - margemMs, abertura.getTime()));
       naHora.push(
-        sql`(${itemId}::uuid, ${new Date(ate.getTime() - margemMs).toISOString()}::timestamptz, ${new Date(ate.getTime() + margemMs).toISOString()}::timestamptz)`,
+        sql`(${itemId}::uuid, ${desde.toISOString()}::timestamptz, ${new Date(ate.getTime() + margemMs).toISOString()}::timestamptz)`,
       );
     }
     if (naHora.length) {
