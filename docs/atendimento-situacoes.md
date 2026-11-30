@@ -56,7 +56,7 @@ cliente aqui).
 |---|---|---|---|---|
 | C1 | "Cadê meu pedido?" (em preparo) | `pedidos_do_cliente`: situação, previsão, "Acompanhar pedido" | resolve | — |
 | C2 | "Cadê?" (já saiu) | idem, com o rastreio | resolve | — |
-| C3 | Atrasado (passou da previsão) | "QUANDO CHAMAR UMA PESSOA": atraso → PERGUNTA ANTES | a previsão real + desculpa; passou do limite → equipe 🟠 direto | Q3 |
+| C3 | Atrasado (passou da previsão) | "QUANDO CHAMAR UMA PESSOA" › "PEDIDO ATRASADO" (.f45, 30/11): `pedidos_do_cliente` traz `previstoAte` (o prometido da loja), `atrasadoMin` e `chamarAEquipe` (passou do prometido + a tolerância da loja, sem a previsão ao vivo do entregador) — a mesma conta do aviso automático de atraso (mig 347, `common/prazo-do-pedido.ts`); a situação, a hora e a desculpa; com `chamarAEquipe`, a equipe direto e urgente | a previsão real + desculpa; passou do limite → equipe 🟠 direto | — (Q3, 30/11; o 🟠 é o "urgente" de hoje até a triagem) |
 | C4 | Pôr um item | "MUDAR UM PEDIDO JÁ FEITO": `pedido_por` + a conferência | resolve | — |
 | C5 | Tirar ou trocar um item | `pedido_tirar` / `pedido_trocar` | resolve | — |
 | C6 | Observação depois de pedir ("sem cebola") | [medir] — não há ação própria | resolve (operação nova na mudança) | Q3 |

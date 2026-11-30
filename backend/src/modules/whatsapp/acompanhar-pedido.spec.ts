@@ -36,6 +36,74 @@ describe('o acompanhamento do pedido para o atendente', () => {
       acompanhaPeloApp: null,
       contatoDoEntregador: null,
       entregadorAvisado: false,
+      // Sem o prazo da loja (não veio `prazo`): sem previsão nem atraso — não inventar.
+      previstoAte: null,
+      atrasadoMin: null,
+      chamarAEquipe: false,
+      lojaAvisouOAtraso: false,
+    });
+  });
+
+  // Q3 / C3 (30/11/2026 — "cadê meu pedido?" com o pedido ainda na loja): até quando a loja prometeu, quanto passou e quando
+  // chamar a equipe sem perguntar. A conta é a do aviso automático de atraso (mig 347): entrada + prometido (+ tolerância).
+  describe('o prazo da loja e o atraso (C3)', () => {
+    const prazo = { prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false };
+    const naCozinha = { status: 'confirmado', tipo: 'entrega', canal: 'cardapio', criadoEm: as('19:40') };
+
+    it('dentro do prazo: a previsão, sem atraso e sem chamar ninguém', () => {
+      const a = acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:05') })!;
+      expect(a).toMatchObject({ previstoAte: '20h20', atrasadoMin: null, chamarAEquipe: false, lojaAvisouOAtraso: false });
+    });
+
+    it('passou do prometido mas não da tolerância: os minutos de atraso, ainda sem chamar a equipe', () => {
+      const a = acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:27') })!;
+      expect(a).toMatchObject({ previstoAte: '20h20', atrasadoMin: 7, chamarAEquipe: false });
+      // Exatamente no limite (entrada + prometido + tolerância) ainda não passou — a régua do aviso é "<" agora.
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo, agora: as('20:30') })!.chamarAEquipe).toBe(false);
+    });
+
+    it('passou da tolerância na cozinha: chama a equipe direto; o aviso automático que já saiu vem junto', () => {
+      const a = acompanharPedido(naCozinha, { basePublica: BASE, prazo: { ...prazo, lojaAvisouOAtraso: true }, agora: as('20:31') })!;
+      expect(a).toMatchObject({ previstoAte: '20h20', atrasadoMin: 11, chamarAEquipe: true, lojaAvisouOAtraso: true });
+    });
+
+    it('saiu com a previsão ao vivo do entregador: o atraso aparece, mas a notícia é a chegada — sem chamar a equipe', () => {
+      const saiu = { ...naCozinha, status: 'despachado', despachadoEm: as('20:25') };
+      const com = acompanharPedido(saiu, { basePublica: BASE, prazo, chegaPorVoltaDe: '20h40', agora: as('20:35') })!;
+      expect(com).toMatchObject({ chegaPorVoltaDe: '20h40', atrasadoMin: 15, chamarAEquipe: false });
+      // Sem o GPS (o entregador sem o app aberto), a equipe é quem descobre onde ele está.
+      const sem = acompanharPedido(saiu, { basePublica: BASE, prazo, agora: as('20:35') })!;
+      expect(sem).toMatchObject({ chegaPorVoltaDe: null, atrasadoMin: 15, chamarAEquipe: true });
+    });
+
+    it('retirada: atrasa enquanto está na cozinha; pronta para buscar não está atrasada', () => {
+      const retirada = { status: 'confirmado', tipo: 'retirada', canal: 'cardapio', criadoEm: as('19:40') };
+      const p20 = { prometidoMin: 20, toleranciaMin: 10, lojaAvisouOAtraso: false };
+      expect(acompanharPedido(retirada, { basePublica: BASE, prazo: p20, agora: as('20:15') })!).toMatchObject({
+        previstoAte: '20h00',
+        atrasadoMin: 15,
+        chamarAEquipe: true,
+      });
+      expect(acompanharPedido({ ...retirada, status: 'pronto' }, { basePublica: BASE, prazo: p20, agora: as('20:15') })!).toMatchObject({
+        previstoAte: null,
+        atrasadoMin: null,
+        chamarAEquipe: false,
+      });
+    });
+
+    it('sem prazo: o agendado, a entrega da plataforma e a loja sem o tempo informado', () => {
+      const agora = as('21:30');
+      const agendado = { ...naCozinha, retiradaTipo: 'agendado', agendamento: as('21:00') };
+      expect(acompanharPedido(agendado, { basePublica: BASE, prazo, agora })!).toMatchObject({ previstoAte: null, chamarAEquipe: false });
+      const plataforma = { status: 'confirmado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'IFOOD' } }, criadoEm: as('19:40') };
+      const daPlataforma = acompanharPedido(plataforma, { basePublica: BASE, prazo, agora })!;
+      expect(daPlataforma.quemEntrega).toBe('plataforma');
+      expect(daPlataforma).toMatchObject({ previstoAte: null, atrasadoMin: null, chamarAEquipe: false });
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: { ...prazo, prometidoMin: 0 }, agora })!).toMatchObject({
+        previstoAte: null,
+        chamarAEquipe: false,
+      });
+      expect(acompanharPedido(naCozinha, { basePublica: BASE, prazo: null, agora })!).toMatchObject({ previstoAte: null, chamarAEquipe: false });
     });
   });
 

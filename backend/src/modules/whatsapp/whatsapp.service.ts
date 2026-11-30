@@ -17,6 +17,7 @@ import { modoEntrega } from '../entregador/modo-entrega';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger, lerConversa } from '../../common/conversa-do-robo';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
+import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 
 /**
  * O telefone das consultas do robô (16/11/2026 — o documento do dono, "separação de acesso: vincular ferramentas ao
@@ -1246,6 +1247,8 @@ export class WhatsappService {
     const base = basePublicaDoApp();
     // O entregador da loja que levou (Q6, 30/11): o contato só com a permissão dele e se ele já foi avisado pelo app.
     const doEntregador = await entregadorParaOAcompanhar(this.db, tenantId, vivos);
+    // O prazo da loja e o atraso (Q3 / C3, 30/11): a mesma conta do aviso automático de atraso (mig 347). Nunca rejeita.
+    const prazos = await prazoParaOAcompanhar(this.db, tenantId, vivos);
     for (const r of vivos) {
       const daLoja = r.status === 'despachado' && modoEntrega({ tipo: r.tipo, canal: r.canal, raw: r.raw }) !== 'logistica_canal' && r.tipo !== 'retirada';
       const chega = daLoja && this.previsaoDoPedido ? await this.previsaoDoPedido(tenantId, String(r.id)).catch(() => null) : null;
@@ -1253,6 +1256,7 @@ export class WhatsappService {
         basePublica: base,
         chegaPorVoltaDe: chega,
         totalDeParadas: r.saidaId ? (paradas.get(String(r.saidaId)) ?? null) : null,
+        prazo: prazos.get(String(r.id)) ?? null,
         ...(doEntregador.get(String(r.id)) ?? {}),
       });
       if (a) saida.set(String(r.id), a);

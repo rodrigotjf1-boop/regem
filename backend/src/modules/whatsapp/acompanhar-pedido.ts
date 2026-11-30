@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { horaNoFuso } from '../../common/data';
+import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 import { modoEntrega } from '../entregador/modo-entrega';
 
 // "CADÊ MEU PEDIDO?" COM A PREVISÃO REAL (item 1 do plano das leituras do Mister para o atendente — aprovado pelo dono em
@@ -53,6 +54,21 @@ export type Acompanhar = {
    * ainda sem resposta — mig 391). É o que deixa o atendente dizer "já avisei o entregador" sem inventar.
    */
   entregadorAvisado: boolean;
+  /**
+   * Até quando a loja prometeu ("20h10"): a entrada do pedido + o tempo de entrega ou de retirada da loja (a mesma conta do
+   * aviso automático de atraso, `common/prazo-do-pedido.ts`). Só o pedido do cardápio próprio, sem agendamento, que ainda
+   * não está pronto para retirar; sem o tempo da loja, null (não inventar).
+   */
+  previstoAte: string | null;
+  /** Quantos minutos já passou do `previstoAte` (null = não passou, ou não há prazo). */
+  atrasadoMin: number | null;
+  /**
+   * Passou do prometido MAIS a tolerância da loja e o entregador não está com a previsão ao vivo (`chegaPorVoltaDe`): o
+   * atendente chama a equipe direto, urgente, sem perguntar (C3 do catálogo).
+   */
+  chamarAEquipe: boolean;
+  /** O aviso automático de atraso (mig 347) já foi ao cliente — o atendente não repete a mesma notícia como novidade. */
+  lojaAvisouOAtraso: boolean;
 };
 
 const ENCERRADOS = new Set(['entregue', 'concluido', 'cancelado']);
@@ -90,6 +106,10 @@ export function acompanharPedido(
     totalDeParadas?: number | null;
     contatoDoEntregador?: { nome: string | null; telefone: string } | null;
     entregadorAvisado?: boolean;
+    /** O prazo da loja para este pedido (`prazoParaOAcompanhar`); sem ele, sem previsão nem atraso. */
+    prazo?: PrazoDoPedido | null;
+    /** O relógio da conta (os testes fixam; o padrão é agora). */
+    agora?: Date;
   },
 ): Acompanhar | null {
   const status = String(p.status ?? '');
@@ -102,13 +122,15 @@ export function acompanharPedido(
   const token = String(p.rastreioToken ?? '').trim();
   const base = String(extra.basePublica ?? '').replace(/\/+$/, '');
   const canal = String(p.canal ?? '');
+  const chegaPorVoltaDe = saiu && quemEntrega === 'loja' ? (extra.chegaPorVoltaDe ?? null) : null;
+  const prazo = prazoDoAcompanhar(p, status, quemEntrega, extra.prazo ?? null, extra.agora ?? new Date());
   return {
     quemEntrega,
     recebidoAs: horaDoPedido(p.criadoEm),
     aceitoAs: horaDoPedido(p.confirmadoEm),
     prontoAs: horaDoPedido(p.prontoEm),
     saiuAs: saiu ? horaDoPedido(p.despachadoEm) : null,
-    chegaPorVoltaDe: saiu && quemEntrega === 'loja' ? (extra.chegaPorVoltaDe ?? null) : null,
+    chegaPorVoltaDe,
     parada:
       saiu && quemEntrega === 'loja' && Number.isInteger(ordem) && ordem >= 1 && Number.isInteger(total) && total > 1 && ordem <= total
         ? { suaEntrega: ordem, de: total }
@@ -118,6 +140,40 @@ export function acompanharPedido(
     acompanhaPeloApp: quemEntrega === 'plataforma' ? (canal === 'ifood' ? 'pelo app do iFood' : canal === '99food' ? 'pelo app da 99' : 'pelo app da plataforma') : null,
     contatoDoEntregador: saiu && quemEntrega === 'loja' && extra.contatoDoEntregador?.telefone ? extra.contatoDoEntregador : null,
     entregadorAvisado: saiu && quemEntrega === 'loja' && extra.entregadorAvisado === true,
+    previstoAte: prazo.previstoAte,
+    atrasadoMin: prazo.atrasadoMin,
+    // Com a previsão ao vivo do entregador, a notícia é a chegada — a equipe não tem o que fazer além dele (o cliente que
+    // pedir uma pessoa ou estiver chateado segue as regras de sempre).
+    chamarAEquipe: prazo.passouDaTolerancia && !chegaPorVoltaDe,
+    lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,
+  };
+}
+
+/**
+ * O prazo e o atraso de um pedido em andamento (C3). Pronto para retirar não está atrasado (falta o cliente buscar — como o
+ * aviso automático, que só conta a retirada `confirmado`); a entrega da plataforma tem o prazo do app dela.
+ */
+function prazoDoAcompanhar(
+  p: LinhaParaAcompanhar,
+  status: string,
+  quemEntrega: Acompanhar['quemEntrega'],
+  prazo: PrazoDoPedido | null,
+  agora: Date,
+): { previstoAte: string | null; atrasadoMin: number | null; passouDaTolerancia: boolean; lojaAvisouOAtraso: boolean } {
+  const nada = { previstoAte: null, atrasadoMin: null, passouDaTolerancia: false, lojaAvisouOAtraso: false };
+  const entrou = data(p.criadoEm);
+  if (!prazo || !entrou || !(prazo.prometidoMin > 0) || quemEntrega === 'plataforma') return nada;
+  if (String(p.retiradaTipo ?? '') === 'agendado' || data(p.agendamento)) return nada;
+  if (quemEntrega === 'retirada' && status === 'pronto') return nada;
+  const previsto = new Date(entrou.getTime() + prazo.prometidoMin * 60_000);
+  const passouMs = agora.getTime() - previsto.getTime();
+  const atrasadoMin = passouMs >= 60_000 ? Math.floor(passouMs / 60_000) : null;
+  return {
+    previstoAte: horaDoPedido(previsto),
+    atrasadoMin,
+    // A mesma régua do aviso automático: entrada + prometido + tolerância < agora.
+    passouDaTolerancia: passouMs > Math.max(0, prazo.toleranciaMin) * 60_000,
+    lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,
   };
 }
 

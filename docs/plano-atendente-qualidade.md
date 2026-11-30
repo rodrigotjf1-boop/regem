@@ -98,6 +98,17 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 - **Reclamação de demora** — a previsão REAL (rastreio + OSRM quando saiu; o tempo da loja quando em preparo), o pedido de
   desculpas e, passado do limite, a equipe no nível 🟠.
 - O resto, conforme o catálogo mostrar.
+- **Ordem medida em 30/11/2026** (leitura do banco, só contagens): 22 conversas de cliente no WhatsApp em 60 dias — pouco para
+  ordenar pela frequência (retirada × entrega e demora em 2 conversas cada; cancelar e observação em 1). Começou pela demora,
+  que fica nos arquivos do atendente (a sessão de auditoria mexia no `delivery.service.ts` ao mesmo tempo).
+- **Demora (C3) feita em 30/11/2026 (sem migration; instruções .f45).** Em cima do que existia: o aviso automático de atraso
+  (mig 347) já tinha a conta do prometido — entrada do pedido + o tempo de entrega ou de retirada da loja — e a tolerância que
+  a loja ajusta (`robo_config.aviso_atraso_tolerancia_min`, padrão 10). `common/prazo-do-pedido.ts` lê os dois numa consulta
+  (a config da loja → a da empresa, nunca a de outra filial) e o `acompanhar` do "cadê meu pedido?" ganhou `previstoAte`,
+  `atrasadoMin`, `chamarAEquipe` e `lojaAvisouOAtraso`. O atraso saiu do "pergunte antes": a situação, a hora (a do entregador
+  ao vivo, senão a da loja) e a desculpa sem humor; com `chamarAEquipe` (passou do prometido + a tolerância e o entregador não
+  está com a previsão ao vivo), a equipe direto, urgente. Só o pedido do cardápio próprio sem agendamento (o do iFood e o da
+  99 têm o prazo da plataforma); a retirada pronta não está atrasada. O "🟠" é o "urgente" de hoje até a triagem (T1).
 
 ### Q4 — Endereço pela localização do WhatsApp
 
