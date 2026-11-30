@@ -9,6 +9,7 @@ import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { CardapioService } from './cardapio.service';
 import { PRAZO_DO_DESFECHO_DIAS, mensagemSemDesfecho } from '../../common/prazo-estorno-pix';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { lerMudanca, linhasDaMudanca, type MudancaDoRobo, r2 } from './robo-mudanca';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 // (o `robo-mudanca.ts` importa os textos do `adicional-pix.ts`; este serviço importa dos dois)
@@ -357,6 +358,8 @@ export class AdicionalPixService {
   /**
    * Pede ao gateway o estorno TOTAL dos Pix de adicional que não entraram (ou cujo pedido foi cancelado). A vez é de uma
    * réplica só (`estornando`, `skip locked`); a que caiu no meio devolve a vez em 5 min. Na 3ª falha: caso URGENTE.
+   * A VEZ tem versão (o `atualizado_em` da pega — FIN-R2-20, rodada 4): renovada logo antes de cada pedido ao gateway, e toda
+   * gravação exige a mesma versão; o item só conta quando a mudança de situação aconteceu de verdade.
    */
   private async estornar(): Promise<number> {
     // O estorno EM PROCESSAMENTO no provedor (o protocolo em `estorno_id`, situação 'estornar') volta à vez só a cada 30 min,
@@ -373,7 +376,7 @@ export class AdicionalPixService {
         )
         update pedido_adicional_pix a set situacao = 'estornando', atualizado_em = clock_timestamp()
           from alvo where a.id = alvo.id
-        returning a.*`),
+        returning a.*, a.atualizado_em::text as "vez"`),
     );
     let feitos = 0;
     for (const x of vez) {
@@ -382,23 +385,36 @@ export class AdicionalPixService {
           if (await this.conferirDesfecho(x)) feitos++;
           continue;
         }
+        if (!(await this.renovarAVez(x))) {
+          this.logger.warn(`adicional ${x.id}: outra volta pegou a vez antes do pedido ao gateway — nada pedido aqui`);
+          continue;
+        }
         const r = await this.cardapio.reembolsarPagamentoTotal(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id));
         const protocolo = r?.id ? String(r.id) : null;
         if (r?.situacao === 'processando' && protocolo) {
-          // EM PROCESSAMENTO no provedor (a Rede 360, o Mercado Pago `in_process` — rodada 3 do Financeiro, a família do
-          // FIN-R3-04): não é "estornado". Guarda o protocolo e confere o desfecho a cada 30 min.
+          // EM PROCESSAMENTO no provedor (a Rede 360, o Mercado Pago `in_process`): não é "estornado". Guarda o protocolo e o
+          // INSTANTE em que ele chegou (FIN-R4-06 — o prazo do desfecho conta dele, não da idade do Pix).
           await this.db.execute(sql`
             update pedido_adicional_pix
-               set situacao = 'estornar', estorno_id = ${protocolo}, erro = null, tentativas = tentativas + 1, atualizado_em = clock_timestamp()
-             where id = ${x.id}::uuid and situacao = 'estornando'`);
+               set situacao = 'estornar', estorno_id = ${protocolo}, protocolo_em = coalesce(protocolo_em, clock_timestamp()), erro = null,
+                   tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+             where ${this.daVez(x)}`);
           this.logger.log(`adicional ${x.id}: estorno em processamento no gateway (protocolo ${protocolo}) — confere o desfecho depois`);
           continue;
         }
-        await this.db.execute(sql`
-          update pedido_adicional_pix
-             set situacao = 'estornado', estorno_id = ${protocolo}, tentativas = tentativas + 1,
-                 atualizado_em = clock_timestamp()
-           where id = ${x.id}::uuid and situacao = 'estornando'`);
+        // O que voltou de fato fica gravado com o "estornado" (FIN-R4-04): menos que o pago vira o aviso da diferença.
+        const gravou = linhasDe(
+          await this.db.execute(sql`
+            update pedido_adicional_pix
+               set situacao = 'estornado', estorno_id = ${protocolo}, devolvido = ${r?.devolvido != null ? Number(r.devolvido) : null},
+                   tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+             where ${this.daVez(x)}
+            returning id`),
+        );
+        if (!gravou.length) {
+          this.logger.warn(`adicional ${x.id}: a resposta do gateway chegou depois de outra volta pegar a vez — nada gravado aqui`);
+          continue;
+        }
         feitos++;
         this.logger.log(`adicional ${x.id}: estorno feito (${x.gateway_provider}, R$ ${Number(x.valor).toFixed(2)})`);
       } catch (e: any) {
@@ -412,26 +428,48 @@ export class AdicionalPixService {
         await this.db.execute(sql`
           update pedido_adicional_pix
              set situacao = 'estornar', erro = ${motivo}, tentativas = tentativas + 1, atualizado_em = clock_timestamp()
-           where id = ${x.id}::uuid and situacao = 'estornando'`);
+           where ${this.daVez(x)}`);
       }
     }
+    await this.avisarDiferencas().catch((e: any) => this.logger.error(`aviso das diferenças do estorno do adicional: ${e?.message ?? e}`));
     return feitos;
+  }
+
+  /** A condição "a vez ainda é desta volta": `estornando` com o carimbo (versão) da pega. */
+  private daVez(x: any) {
+    return sql`id = ${x.id}::uuid and situacao = 'estornando' and atualizado_em = ${x.vez}::timestamptz`;
+  }
+
+  /** Renova a vez logo antes do pedido ao gateway (FIN-R2-20). `false` = outra volta pegou a vez — não chama. */
+  private async renovarAVez(x: any): Promise<boolean> {
+    const [r] = linhasDe(
+      await this.db.execute(sql`update pedido_adicional_pix set atualizado_em = clock_timestamp() where ${this.daVez(x)} returning atualizado_em::text as vez`),
+    );
+    if (!r) return false;
+    x.vez = r.vez;
+    return true;
   }
 
   /** O estorno em processamento: confere o desfecho pelo protocolo (feito, negado, ou ainda em processamento). */
   private async conferirDesfecho(x: any): Promise<boolean> {
     let desfecho: 'feito' | 'processando' | 'negado' = 'processando';
+    let devolvido: number | null = null;
     try {
-      desfecho = await this.cardapio.conferirEstorno(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id), String(x.estorno_id));
+      const r = await this.cardapio.conferirEstorno(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id), String(x.estorno_id));
+      desfecho = r.situacao;
+      devolvido = r.devolvido ?? null;
     } catch (e: any) {
       this.logger.warn(`adicional ${x.id}: a conferência do desfecho falhou — confere na próxima (${e?.message ?? e})`);
     }
     if (desfecho === 'feito') {
-      await this.db.execute(sql`
-        update pedido_adicional_pix set situacao = 'estornado', erro = null, atualizado_em = clock_timestamp()
-         where id = ${x.id}::uuid and situacao = 'estornando'`);
-      this.logger.log(`adicional ${x.id}: estorno feito (desfecho do gateway, protocolo ${x.estorno_id})`);
-      return true;
+      const gravou = linhasDe(
+        await this.db.execute(sql`
+          update pedido_adicional_pix set situacao = 'estornado', devolvido = ${devolvido}, erro = null, atualizado_em = clock_timestamp()
+           where ${this.daVez(x)}
+          returning id`),
+      );
+      if (gravou.length) this.logger.log(`adicional ${x.id}: estorno feito (desfecho do gateway, protocolo ${x.estorno_id})`);
+      return gravou.length > 0;
     }
     const nome = ({ mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' } as Record<string, string>)[String(x.gateway_provider)] ?? String(x.gateway_provider);
     if (desfecho === 'negado') {
@@ -440,14 +478,15 @@ export class AdicionalPixService {
         await this.fecharComCaso(x, motivo, false, textoDoCasoDoEstorno(this.dadosDoCaso(x, motivo)));
         return false;
       }
-      // A tentativa (já contada no pedido) falhou: volta à fila sem o protocolo e pede de novo.
+      // A tentativa (já contada no pedido) falhou: volta à fila sem o protocolo (e sem o instante dele) e pede de novo.
       await this.db.execute(sql`
-        update pedido_adicional_pix set situacao = 'estornar', estorno_id = null, erro = ${motivo}, atualizado_em = clock_timestamp()
-         where id = ${x.id}::uuid and situacao = 'estornando'`);
+        update pedido_adicional_pix set situacao = 'estornar', estorno_id = null, protocolo_em = null, erro = ${motivo}, atualizado_em = clock_timestamp()
+         where ${this.daVez(x)}`);
       return false;
     }
-    // Ainda em processamento: passou dos dias de prazo (contados do Pix), uma pessoa confere no portal do gateway.
-    const dias = (Date.now() - new Date(x.criado_em).getTime()) / 86_400_000;
+    // Ainda em processamento: passou do prazo CONTADO DO PROTOCOLO (FIN-R4-06, rodada 4 — antes era da idade do Pix: o adicional
+    // pago há 5 dias que entrava hoje em devolução nascia vencido), uma pessoa confere no portal do gateway.
+    const dias = (Date.now() - new Date(x.protocolo_em ?? x.criado_em).getTime()) / 86_400_000; // sem o instante (de antes da 524): o do Pix
     if (dias > PRAZO_DO_DESFECHO_DIAS) {
       const mensagem = mensagemSemDesfecho(
         `do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${Number(x.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`,
@@ -459,8 +498,58 @@ export class AdicionalPixService {
     }
     await this.db.execute(sql`
       update pedido_adicional_pix set situacao = 'estornar', atualizado_em = clock_timestamp()
-       where id = ${x.id}::uuid and situacao = 'estornando'`);
+       where ${this.daVez(x)}`);
     return false;
+  }
+
+  /**
+   * Os estornos de adicional feitos que voltaram MENOS que o pago e ainda não avisaram (FIN-R4-04, rodada 4: o adicional nem
+   * comparava): um caso NORMAL na fila do Atendimento, com o id pela chave do estorno (um só, mesmo reprocessado), e
+   * `diferenca_avisada_em` na mesma transação. O que não grava fica para a volta seguinte.
+   */
+  private async avisarDiferencas(): Promise<void> {
+    const pendentes = linhasDe(
+      await this.db.execute(sql`
+        select a.* from pedido_adicional_pix a
+         where a.situacao = 'estornado' and a.devolvido is not null and a.diferenca_avisada_em is null
+         order by a.atualizado_em
+         limit ${POR_VOLTA}`),
+    );
+    for (const x of pendentes) {
+      const devolvido = Number(x.devolvido);
+      const sobra = Math.round((Number(x.valor) - devolvido) * 100) / 100;
+      try {
+        const caso = await this.db.transaction(async (tx: any) => {
+          const marcou = linhasDe(
+            await tx.execute(sql`
+              update pedido_adicional_pix set diferenca_avisada_em = clock_timestamp()
+               where id = ${x.id}::uuid and diferenca_avisada_em is null
+              returning id`),
+          );
+          if (!marcou.length || sobra < 0.01) return null;
+          const nome = ({ mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' } as Record<string, string>)[String(x.gateway_provider)] ?? String(x.gateway_provider);
+          const art = String(x.gateway_provider) === 'rede' ? { o: 'a', do: 'da' } : { o: 'o', do: 'do' };
+          const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+          const mensagem =
+            `O estorno do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}) saiu, mas ${art.o} ${nome} devolveu ${brl(devolvido)} dos ` +
+            `${brl(Number(x.valor))} pagos: a diferença de ${brl(sobra)} (a tarifa ${art.do} ${nome}) não voltou ao cliente. Se quiser, devolva a ` +
+            `diferença pelo app ${art.do} ${nome}.`;
+          const [c] = linhasDe(
+            await tx.execute(sql`
+              insert into atendimento_chamado (id, tenant_id, unidade_id, tipo, cliente, telefone, pedido_numero, pedido_id, mensagem, prioridade)
+              select ${uuidDeChave('adicional-pix-diferenca', String(x.id))}::uuid, ${x.tenant_id}::uuid, ${x.unidade_id}::uuid, 'atendimento',
+                     pe.cliente_nome, ${x.telefone}, ${this.numero(x)}, ${x.pedido_id}::uuid, ${mensagem}, 'normal'
+                from pedido_externo pe where pe.id = ${x.pedido_id}::uuid
+              on conflict (id) do nothing
+              returning *`),
+          );
+          return c ?? null;
+        });
+        if (caso) this.events?.emit('atendimento.novo', { tenantId: String(x.tenant_id), chamado: caso });
+      } catch (e: any) {
+        this.logger.warn(`adicional ${x.id}: o aviso da diferença do estorno não gravou — tenta na próxima volta (${e?.message ?? e})`);
+      }
+    }
   }
 
   private dadosDoCaso(x: any, motivo: string) {
@@ -479,7 +568,7 @@ export class AdicionalPixService {
           await tx.execute(sql`
             update pedido_adicional_pix
                set situacao = 'falhou', erro = ${erro}, tentativas = tentativas + ${contaTentativa ? 1 : 0}, atualizado_em = clock_timestamp()
-             where id = ${x.id}::uuid and situacao = 'estornando'
+             where ${this.daVez(x)}
             returning id`),
         );
         if (!fechou.length) return null;

@@ -130,6 +130,7 @@ import {
   estornarTudoMP,
   assinaturaWebhookMPOk,
   consultarEstornoMP,
+  valoresDoPagamentoMP,
   situacaoDoEstornoMP,
 } from '../../common/mercadopago';
 import { criarPixPagBank, consultarPagamentoPagBank, reembolsarPagamentoPagBank, situacaoDaDevolucaoPagBank } from '../../common/pagbank';
@@ -3545,17 +3546,27 @@ export class CardapioService {
    * dinheiro voltou), 'negado' (o provedor recusou — a rotina pede de novo ou avisa a loja) ou 'processando' (ainda não se sabe).
    * Lança em falha da consulta — a rotina confere de novo na volta seguinte.
    */
-  async conferirEstorno(tenantId: string, provedor: string, paymentId: string, protocolo: string): Promise<'feito' | 'processando' | 'negado'> {
+  async conferirEstorno(
+    tenantId: string,
+    provedor: string,
+    paymentId: string,
+    protocolo: string,
+  ): Promise<{ situacao: 'feito' | 'processando' | 'negado'; devolvido: number | null }> {
+    // Com o desfecho, QUANTO voltou de fato (FIN-R4-04, rodada 4: a confirmação pelo protocolo não comparava — R$ 9,50 de R$ 10
+    // virava "feito" sem o aviso da diferença). `null` = o provedor não diz.
     if (provedor === 'rede') {
       const c = await lerCredencialRede(this.db, tenantId);
       if (!c) throw new Error('sem a credencial da Rede');
-      const s = await consultarDevolucaoRede(c, paymentId, protocolo);
-      return s === 'done' ? 'feito' : s === 'denied' ? 'negado' : 'processando';
+      const r = await consultarDevolucaoRede(c, paymentId, protocolo);
+      return { situacao: r.status === 'done' ? 'feito' : r.status === 'denied' ? 'negado' : 'processando', devolvido: r.status === 'done' ? r.valor : null };
     }
     if (provedor === 'mercadopago') {
       const t = await this.resolveMpToken(tenantId);
       if (!t) throw new Error('sem o token do Mercado Pago');
-      return consultarEstornoMP(t, paymentId, protocolo);
+      const situacao = await consultarEstornoMP(t, paymentId, protocolo);
+      // O que voltou é o do PAGAMENTO (`transaction_amount_refunded`), como no estorno direto (ERR-472).
+      const devolvido = situacao === 'feito' ? ((await valoresDoPagamentoMP(t, paymentId).catch(() => null))?.devolvido ?? null) : null;
+      return { situacao, devolvido };
     }
     if (provedor === 'pagseguro') {
       const t = await this.resolvePagseguroToken(tenantId);
