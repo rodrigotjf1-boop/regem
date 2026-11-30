@@ -338,7 +338,11 @@ export class CardapioService {
       .from(produto)
       .where(and(eq(produto.tenantId, tenantId), isNull(produto.deletedAt)));
 
-    const lojas = await lojasAtivas(this.db, tenantId);
+    // TUDO pela conexão da transação, sem o cache (conferência da R2, DP-07): a transação segura uma conexão do pool enquanto
+    // espera a vez da empresa, e as leituras daqui iam por OUTRAS (`this.db`) — com uns dez recálculos juntos o pool (10)
+    // esgotava e a API inteira parava esperando conexão. E o cache limpo na vez podia voltar com o saldo velho de uma leitura
+    // começada antes da limpeza.
+    const lojas = await lojasAtivas(tx, tenantId);
     if (!lojas.length) return this.sincronizarEsgotadosSemLoja(tx, tenantId, produtos, depois);
 
     const noEdge = ehServidorLocal();
@@ -347,7 +351,7 @@ export class CardapioService {
     for (const l of lojas) {
       if (noEdge) {
         if (!lojaDoEdge || lojaDoEdge === l) calcular.push(l);
-      } else if (!(await edgeAtivo(this.db, tenantId, l))) {
+      } else if (!(await edgeAtivo(tx, tenantId, l))) {
         calcular.push(l);
       }
     }
@@ -361,7 +365,7 @@ export class CardapioService {
 
     const pausasMudadas: string[] = []; // ids das linhas (flash-sync)
     for (const loja of calcular) {
-      const esgotados = await this.computeEsgotados(tenantId, produtos, loja);
+      const esgotados = await this.computeEsgotados(tenantId, produtos, loja, { db: tx, semCache: true });
       const novos: string[] = [];
       const mudar: { produtoId: string; pausar: boolean }[] = [];
       for (const p of produtos) {
@@ -423,7 +427,7 @@ export class CardapioService {
 
   // Empresa sem loja cadastrada: a pausa é do produto, pelo saldo da empresa (como sempre foi).
   private async sincronizarEsgotadosSemLoja(tx: any, tenantId: string, produtos: any[], depois: (() => void)[]) {
-    const esgotados = await this.computeEsgotados(tenantId, produtos, null);
+    const esgotados = await this.computeEsgotados(tenantId, produtos, null, { db: tx, semCache: true });
     const novos: string[] = [];
     const idsMudados: string[] = [];
     for (const p of produtos) {
@@ -480,14 +484,25 @@ export class CardapioService {
   // engolida (`.catch(() => undefined)`): sem log, sem nova tentativa. Agora: um recálculo por empresa, um pouco DEPOIS do
   // aviso (junta a rajada de baixas de uma noite de pico e dá tempo de a transação de quem avisou terminar), com o cache da
   // empresa limpo; a falha vai ao log e tenta de novo (até 3 vezes, espaçadas).
+  //
+  // No SERVIDOR DA LOJA a espera é menor (EST-R2-07, conferência da R2, 30/11/2026): na loja com servidor, o cardápio online e o
+  // robô fecham o pedido na NUVEM, que não confere o saldo dessa loja (o ledger de lá pode estar atrasado) — quem decide é a pausa
+  // que o servidor grava e manda na hora (`flashPausas`). A janela em que a nuvem ainda aceita o produto que acabou de esgotar
+  // era a espera de 1,5 s mais o envio; o servidor calcula só a própria loja, e 300 ms bastam para a transação de quem avisou
+  // terminar.
   @OnEvent('estoque.baixado')
   onEstoqueBaixado(payload: { tenantId: string }) {
-    if (payload?.tenantId) this.agendarRecalculoDaPausa(payload.tenantId);
+    if (payload?.tenantId)
+      this.agendarRecalculoDaPausa(
+        payload.tenantId,
+        ehServidorLocal() ? CardapioService.ESPERA_NO_SERVIDOR_DA_LOJA_MS : CardapioService.ESPERA_DO_RECALCULO_MS,
+      );
   }
 
   /** Recálculos da pausa por estoque já marcados, por empresa (o aviso que chega antes da hora entra no que já está marcado). */
   private readonly recalculoMarcado = new Map<string, ReturnType<typeof setTimeout>>();
   static readonly ESPERA_DO_RECALCULO_MS = 1500;
+  static readonly ESPERA_NO_SERVIDOR_DA_LOJA_MS = 300;
 
   private agendarRecalculoDaPausa(tenantId: string, esperaMs = CardapioService.ESPERA_DO_RECALCULO_MS, tentativa = 1) {
     if (this.recalculoMarcado.has(tenantId)) return;
@@ -1619,22 +1634,33 @@ export class CardapioService {
   // Ajustavel por CARDAPIO_ESTOQUE_TTL_MS; 0 desliga (loja que queira exatidao).
   private static readonly ESTOQUE_TTL_PADRAO = 30_000;
   private cacheEstoque = new Map<string, { exp: number; dados: MapasEstoque }>();
+  // A "geração" do cache de cada empresa (DP-07 da conferência da R2): a limpeza a avança, e a leitura começada ANTES dela não
+  // grava o resultado — senão o saldo velho voltava ao cache logo depois de limpo.
+  private geracaoEstoque = new Map<string, number>();
 
-  // `unidadeId`: saldo DA LOJA (mig 253); null = saldo somado da empresa.
-  private async mapasEstoque(tenantId: string, unidadeId: string | null = null): Promise<MapasEstoque> {
-    const ttl = Number(process.env.CARDAPIO_ESTOQUE_TTL_MS ?? CardapioService.ESTOQUE_TTL_PADRAO);
+  // `unidadeId`: saldo DA LOJA (mig 253); null = saldo somado da empresa. `opts.db`: a conexão (a transação do recálculo);
+  // `opts.semCache`: lê o banco agora e não guarda.
+  private async mapasEstoque(
+    tenantId: string,
+    unidadeId: string | null = null,
+    opts: { db?: any; semCache?: boolean } = {},
+  ): Promise<MapasEstoque> {
+    const ttl = opts.semCache ? 0 : Number(process.env.CARDAPIO_ESTOQUE_TTL_MS ?? CardapioService.ESTOQUE_TTL_PADRAO);
     const agora = Date.now();
     const chave = `${tenantId}|${unidadeId ?? ''}`;
+    const geracao = this.geracaoEstoque.get(tenantId) ?? 0;
     if (ttl > 0) {
       const hit = this.cacheEstoque.get(chave);
       if (hit && hit.exp > agora) return hit.dados;
     }
+    const db = opts.db ?? this.db;
 
     // As tres consultas sao independentes (todas filtram so por tenant): em
-    // paralelo viram UMA ida ao banco em vez de tres.
-    const [saldoRows, ingRows, comboRows]: any[] = await Promise.all([
+    // paralelo viram UMA ida ao banco em vez de tres. Na conexão da TRANSAÇÃO (o recálculo da pausa, DP-07) vão uma por vez:
+    // um cliente só não roda consultas juntas (LIC-004).
+    const leituras: (() => Promise<any>)[] = [
       // Saldo por item (mesmo sinal do módulo de estoque).
-      this.db.execute(sql`
+      () => db.execute(sql`
         select item_id as "itemId",
                coalesce(sum(case when tipo = 'saida' then -quantidade else quantidade end), 0) as saldo
         from movimento_estoque
@@ -1646,7 +1672,7 @@ export class CardapioService {
       // consome (`vendas.acumularFicha`): ingrediente removido da ficha (soft-delete da mig
       // 242 — toda edição da ficha deixa as linhas antigas marcadas) e ficha excluída ficam
       // de fora. Sem isso o produto aparecia "Esgotado" por um insumo que já não sai mais.
-      this.db.execute(sql`
+      () => db.execute(sql`
         select fi.ficha_id as "fichaId", fi.item_id as "itemId",
                fi.sub_ficha_id as "subFichaId"
         from ficha_ingrediente fi
@@ -1662,14 +1688,20 @@ export class CardapioService {
       // `controla_estoque` do componente, para espelhar exatamente o que a venda
       // consome (`acumularProduto`). Componente retirado do combo (soft-delete da
       // mig 242) fica de fora — senão o combo esgotaria por um item que não sai mais.
-      this.db.execute(sql`
+      () => db.execute(sql`
         select pci.combo_produto_id as "comboId", p.id as "componenteId", p.tipo,
                p.ficha_id as "fichaId", p.item_id as "itemId", p.controla_estoque as "controla"
         from produto_combo_item pci
         join produto p on p.id = pci.componente_produto_id
         where p.tenant_id = ${tenantId} and pci.deleted_at is null
       `),
-    ]);
+    ];
+    let saldoRows: any, ingRows: any, comboRows: any;
+    if (opts.db) {
+      saldoRows = await leituras[0]();
+      ingRows = await leituras[1]();
+      comboRows = await leituras[2]();
+    } else [saldoRows, ingRows, comboRows] = await Promise.all(leituras.map((f) => f()));
 
     const saldo = new Map<string, number>();
     for (const r of saldoRows.rows ?? saldoRows) saldo.set(r.itemId, Number(r.saldo) || 0);
@@ -1694,7 +1726,7 @@ export class CardapioService {
     }
 
     const dados: MapasEstoque = { saldo, ingMap, comboMap };
-    if (ttl > 0) {
+    if (ttl > 0 && (this.geracaoEstoque.get(tenantId) ?? 0) === geracao) {
       // Varredura simples ao crescer: o mapa de saldo de uma loja grande tem
       // milhares de itens, e sem isso lojas inativas ficariam ocupando memoria.
       if (this.cacheEstoque.size > 100) {
@@ -1709,6 +1741,7 @@ export class CardapioService {
   // hora (ex.: apos baixa manual) sem esperar o TTL.
   invalidarEstoque(tenantId: string) {
     for (const k of this.cacheEstoque.keys()) if (k.startsWith(`${tenantId}|`)) this.cacheEstoque.delete(k);
+    this.geracaoEstoque.set(tenantId, (this.geracaoEstoque.get(tenantId) ?? 0) + 1);
   }
 
   // `saldoAgora` (EST-R2-07): o saldo dos insumos destes produtos lido AGORA, sem o cache de 30 s — o fechamento do pedido
@@ -1717,13 +1750,13 @@ export class CardapioService {
     tenantId: string,
     produtos: any[],
     unidadeId: string | null = null,
-    opts: { saldoAgora?: boolean } = {},
+    opts: { saldoAgora?: boolean; db?: any; semCache?: boolean } = {},
   ): Promise<Set<string>> {
     // permite_negativo = reativado sem estoque: não bloqueia por saldo (contagem negativa).
     const alvo = produtos.filter((p) => p.controlaEstoque && !p.permiteNegativo);
     if (!alvo.length) return new Set();
 
-    const mapas = await this.mapasEstoque(tenantId, unidadeId);
+    const mapas = await this.mapasEstoque(tenantId, unidadeId, { db: opts.db, semCache: opts.semCache });
     const { ingMap, comboMap } = mapas;
     let saldo = mapas.saldo;
 
