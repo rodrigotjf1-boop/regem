@@ -433,6 +433,43 @@ export class FilaEAvisosService {
   }
 
   /**
+   * "O cliente cancela pelo atendente" (mig 529; grupo "Pedido alterado" — `mockups/regem-cancelamento-pelo-cliente.html`,
+   * CP-1): nasce LIGADO (pedido do dono, 30/11/2026); sem linha (ou banco sem a 529), ligado. Vale para a empresa toda.
+   */
+  async roboClienteCancela(tenantId: string): Promise<boolean> {
+    try {
+      const r: any = await this.db.execute(sql`select cliente_cancela from robo_config where tenant_id = ${tenantId}::uuid`);
+      const l = (r.rows ?? r)[0];
+      return l ? l.cliente_cancela !== false : true;
+    } catch (e: any) {
+      if (e?.code === '42703' || e?.code === '42P01') return true; // banco sem a 529 (ou sem o robô): como nasce
+      throw e;
+    }
+  }
+
+  /** Grava SÓ a coluna dele (`cliente_cancela` — V82); a mudança vai à auditoria. */
+  async salvarRoboClienteCancela(user: AuthUser, ligado: boolean): Promise<boolean> {
+    const antes = await this.roboClienteCancela(user.tenantId);
+    if (antes === ligado) return antes;
+    await this.db.execute(sql`
+      insert into robo_config (tenant_id, cliente_cancela, atualizado_por)
+      values (${user.tenantId}::uuid, ${ligado}, ${user.colaboradorId}::uuid)
+      on conflict (tenant_id) do update
+         set cliente_cancela = excluded.cliente_cancela, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+    await this.auditoria?.registrar({
+      tenantId: user.tenantId,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'config',
+      acao: ligado ? 'robo_cliente_cancela_ligado' : 'robo_cliente_cancela_desligado',
+      entidadeTipo: 'robo_config',
+      entidadeId: user.tenantId,
+      detalhe: {},
+    });
+    return this.roboClienteCancela(user.tenantId);
+  }
+
+  /**
    * "O robô cobra no Pix o item posto em pedido já pago" (mig 373; grupo "Pedido alterado"): nasce DESLIGADO — o dono liga.
    * Sem linha (ou banco sem a 373), desligado. Vale para a empresa toda (o robô é um só).
    */

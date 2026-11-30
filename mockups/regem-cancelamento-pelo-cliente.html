@@ -214,7 +214,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <body>
 <header class="proto">
   <strong>Protótipo · o cliente cancela pelo atendente</strong>
-  <span class="obs">30/11/2026 · para o dono aprovar · nada aqui fala com o Regem</span>
+  <span class="obs">versão 2 · APROVADA pelo dono em 30/11/2026 com as correções · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="robo">No WhatsApp</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="kds">KDS</button>
@@ -313,7 +313,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <!-- ═════════════ 2. KDS ═════════════ -->
 <section class="vista" id="v-kds" aria-labelledby="t-kds" hidden>
   <h1 id="t-kds">KDS da cozinha</h1>
-  <p class="intro">O cancelamento já chega ao KDS hoje: o aviso "❌ Cancelado — Senha 123 · Não preparar. Descartar o que já saiu.", com o som urgente, até alguém tocar em <b>Ciente</b>. A mudança é só dizer <b>quem cancelou</b>. Na pausa (pronto, ou o ajuste desligado), o cartão ganha a faixa <b>⏸ CLIENTE QUER CANCELAR</b>, na mesma forma da trava do pedido em alteração, e o Pronto fica bloqueado até a equipe decidir.</p>
+  <p class="intro">O cancelamento já chega ao KDS hoje: o aviso "❌ Cancelado — Senha 123", com o som urgente, até alguém tocar em <b>Ciente</b>. Duas mudanças: dizer <b>quem cancelou</b> e — correção do dono — avisar só para <b>não preparar o pedido</b> (o que já saiu pode ir para outro pedido; antes dizia "Descartar o que já saiu", em todo cancelamento). Na pausa (pronto, ou o ajuste desligado), o cartão ganha a faixa <b>⏸ CLIENTE QUER CANCELAR</b>, na mesma forma da trava do pedido em alteração, e o Pronto fica bloqueado até a equipe decidir.</p>
   <div class="ctls">
     <div class="ctl"><span>Tema:</span>
       <button type="button" data-grupo="tema" data-valor="claro">claro</button>
@@ -366,7 +366,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     </div>
     <div class="k-alerta" data-mostra="kds:cancelado" role="status" data-teste="rodape-cancelado">
       <span class="lado">Cancelado</span>
-      <span class="txt"><span>❌ Cancelado pelo cliente — Senha 123 · Não preparar. Descartar o que já saiu.</span></span>
+      <span class="txt"><span>❌ Cancelado pelo cliente — Senha 123 · Não preparar este pedido.</span></span>
       <button type="button" class="ciente">Ciente</button>
     </div>
     <div class="k-alerta pausa" data-mostra="kds:pausa" role="status" data-teste="rodape-pausa">
@@ -479,21 +479,32 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <!-- ═════════════ 4. APP DO ENTREGADOR ═════════════ -->
 <section class="vista" id="v-entregador" aria-labelledby="t-ent" hidden>
   <h1 id="t-ent">App do entregador</h1>
-  <p class="intro">O pedido em rota: quando o cliente diz que não vai receber, o entregador da loja recebe no app o aviso — o mesmo caminho dos avisos "onde está" e "demora" que o atendimento já manda —, com som. Ele não perde a viagem esperando à toa: segura e espera a loja decidir.</p>
+  <p class="intro">O pedido em rota (correção do dono): enquanto a loja resolve, o entregador recebe <b>"aguarde a solução"</b>; se o pedido for cancelado, <b>"desconsidere este pedido e siga para a próxima entrega"</b> — ou <b>"volte à loja"</b>, quando não há outra entrega na saída. O mesmo caminho dos avisos "onde está" e "demora" que o atendimento já manda, com som. O "pedido cancelado" vale para todo cancelamento com o entregador na rua.</p>
+  <div class="ctls">
+    <div class="ctl"><span>O aviso:</span>
+      <button type="button" data-grupo="ent" data-valor="aguarde">em tratativa: aguarde a loja</button>
+      <button type="button" data-grupo="ent" data-valor="proxima">cancelado: siga para a próxima</button>
+      <button type="button" data-grupo="ent" data-valor="volte">cancelado: volte à loja</button></div>
+  </div>
   <div class="fones">
     <article class="caso">
       <h2><span class="n">1</span> O aviso no app</h2>
       <div class="fone"><div class="vidro">
         <div class="app-topo"><span class="av">R</span><div><b>Regem Entregador</b><small>Carlos · em rota</small></div></div>
         <div class="app-corpo">
-          <div class="cartao-av" data-teste="aviso-entregador">
+          <div class="cartao-av" data-teste="aviso-entregador" data-mostra="ent:aguarde">
             <h3>🔔 Cliente não vai receber</h3>
-            <p><b>Pedido #123</b> — o cliente disse pelo WhatsApp que não vai receber e pediu o cancelamento.</p>
-            <p>Segure o pedido e aguarde a loja decidir antes de seguir.</p>
+            <p>O cliente disse pelo WhatsApp que não vai receber o pedido #123 e pediu o cancelamento. Segure o pedido e aguarde a loja decidir antes de seguir.</p>
             <div class="app-bts"><button type="button" class="pri">Ciente</button><button type="button">Ligar para a loja</button></div>
           </div>
+          <div class="cartao-av" data-teste="aviso-cancelado" data-mostra="ent:proxima|volte">
+            <h3>🔔 Pedido cancelado</h3>
+            <p data-mostra="ent:proxima">Pedido cancelado #123: desconsidere este pedido e siga para a próxima entrega.</p>
+            <p data-mostra="ent:volte">Pedido cancelado #123: desconsidere este pedido e volte à loja.</p>
+            <div class="app-bts"><button type="button" class="pri">Ciente</button></div>
+          </div>
           <div class="cartao-pd"><b>#123 · Rua das Flores, 120</b><br>1 X-Bacon, 1 Coca-Cola lata · a receber R$ 45,00</div>
-          <div class="cartao-pd"><b>#126 · Av. Central, 900</b><br>2 X-Salada · pago</div>
+          <div class="cartao-pd" data-mostra="ent:aguarde|proxima"><b>#126 · Av. Central, 900</b><br>2 X-Salada · pago</div>
         </div>
       </div></div>
       <p class="leg">O texto do aviso vem do servidor (o rótulo do motivo): o app não precisa de versão nova. O "Ciente" fica registrado e aparece no caso do Atendimento.</p>
@@ -521,6 +532,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
   <h1 id="t-notas">Plano e decisões</h1>
   <div class="notas">
+    <p><b>APROVADO pelo dono em 30/11/2026</b> — "fora isso o plano está completo… o restante tudo aprovado" —, com duas correções já aplicadas: (1) no KDS, o aviso é só para <b>não preparar o pedido</b> (o que já saiu pode ir para outro pedido), em todo cancelamento; (2) ao entregador, "aguarde a solução" enquanto a loja trata e, cancelado, "desconsidere e siga para a próxima entrega" ou "volte à loja". As decisões abaixo valem como recomendadas.</p>
     <p>C12 da Q3 do <code>docs/plano-atendente-qualidade.md</code>. A regra aprovada em 29/11 (Q-5: "sozinho antes do preparo") esbarrou num dado medido: <b>o Regem não sabe quando o preparo começa</b>. O dono definiu o fluxo em 30/11 pela situação do pedido e por um ajuste ligado de fábrica.</p>
     <div class="medidas">
       <div class="medida"><b>"Iniciar" no KDS</b><span class="num">3 de 3.356</span><p>cartões dos últimos 30 dias com a hora de início marcada — a cozinha toca só no Pronto.</p></div>
@@ -557,8 +569,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <li>Com a senha do gerente e a mensagem ao cliente escrita na hora (vai pelo WhatsApp) <span class="rec">recomendada</span></li>
       <li>Sem senha, com uma mensagem fixa.</li></ol></div>
     <div class="dec"><h3>CP-6 · Em rota, "não vou receber"</h3><ol>
-      <li>Aviso no app do entregador da loja (motivo novo "Cliente não vai receber", com som) e caso urgente; <b>nunca</b> cancela sozinho <span class="rec">recomendada</span></li>
-      <li>Ligar para o entregador: o Regem não faz ligação hoje (ver a Q8, por último). [confirmar] se "liga no entregador" era ligação de verdade.</li></ol></div>
+      <li>Aviso no app do entregador da loja ("Cliente não vai receber — aguarde a loja", com som) e caso urgente; <b>nunca</b> cancela sozinho. Cancelado depois, "desconsidere e siga para a próxima" ou "volte à loja" <span class="rec">aprovada, com a correção do dono</span></li>
+      <li>Ligar para o entregador: o Regem não faz ligação hoje (ver a Q8, por último).</li></ol></div>
     <div class="dec"><h3>CP-7 · O motivo</h3><ol>
       <li>Grava o que o cliente disse ("tive um imprevisto"); se ele não disse, não insiste <span class="rec">recomendada</span></li>
       <li>Pergunta sempre o motivo antes de cancelar.</li></ol></div>
@@ -582,7 +594,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 
 <script>
 (() => {
-  const estado = { vista: 'robo', aj: 'ligado', situ: 'producao', pago: 'entrega', contato: 'sim', equipe: 'cancelou', tema: 'claro', kds: 'cancelado', painel: 'cancelado', fluxo: 'cancela' };
+  const estado = { vista: 'robo', aj: 'ligado', situ: 'producao', pago: 'entrega', contato: 'sim', equipe: 'cancelou', tema: 'claro', kds: 'cancelado', painel: 'cancelado', ent: 'aguarde', fluxo: 'cancela' };
   const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
     const [g, v] = c.split(':');
     return v.split('|').includes(estado[g]);

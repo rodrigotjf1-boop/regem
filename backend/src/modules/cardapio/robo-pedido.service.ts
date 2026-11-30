@@ -154,6 +154,17 @@ import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
 import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
+import { avisarEntregador } from '../../common/aviso-ao-entregador';
+import { uuidDeChave } from '../../common/id-deterministico';
+import {
+  HORAS_DA_PAUSA_DE_CANCELAR,
+  QUER_CANCELAR,
+  SITUACOES_QUE_O_CLIENTE_CANCELA,
+  caminhoDoCancelamento,
+  motivoDoCancelamentoPeloCliente,
+  textoDoNaoVaiReceber,
+  textoDoSeguirComOPedido,
+} from '../../common/cancelamento-pelo-cliente';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { ruaPeloMapa } from '../../common/rua-pelo-mapa';
 import { modoEntrega } from '../entregador/modo-entrega';
@@ -256,6 +267,8 @@ const ACOES = {
   // D4c (G6): o pedido agendado JÁ REGISTRADO — mudar o horário (até o preparo começar) e cancelar (com o "Sim, cancelar").
   horarioDoAgendado: ['pedido_horario', 'mudar_horario', 'mudar_horario_do_pedido', 'horario_do_pedido'],
   cancelarAgendado: ['cancelar_agendado', 'pedido_cancelar_agendado', 'cancelar_pedido_agendado'],
+  // C12 (30/11/2026): o cliente cancela o pedido JÁ FEITO pelo atendente (`common/cancelamento-pelo-cliente.ts`).
+  cancelarPedido: ['cancelar_pedido_feito', 'cancelar_o_pedido_feito', 'pedido_cancelar', 'nao_vou_receber'],
 };
 
 /** G5 (D4c): o pedido em montagem está AGENDADO e a loja tem o Pix online no cardápio — só o Pix, pago na hora. */
@@ -853,6 +866,198 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * O CLIENTE CANCELA O PEDIDO JÁ FEITO PELO ATENDENTE (C12, protótipo aprovado em 30/11/2026 —
+   * `common/cancelamento-pelo-cliente.ts`). O agendado segue o caminho dele. A decisão é pela situação do pedido e pelo
+   * ajuste "O cliente cancela pelo atendente" (ligado de fábrica): em análise ou em produção, cancela pelo serviço do
+   * sistema (com o estorno do Pix pela rotina de sempre); pronto ou com o ajuste desligado, a cozinha segura e a equipe
+   * decide; em rota, o que dá para dizer e, no "não vou receber", o aviso ao entregador e a equipe. Sempre com o "Sim,
+   * cancelar" do cliente antes de cancelar ou de segurar (CP-2).
+   */
+  private async cancelarPedidoFeito(ctx: Contexto, dto: any) {
+    const cli = await this.clienteDaConversa(ctx);
+    const f = await this.pedidoFeitoDaConversa(ctx, cli);
+    if (!f)
+      return recusa(
+        'sem_pedido',
+        'Não achei pedido em andamento deste número no cardápio da loja. Se o pedido foi pelo iFood ou pela 99, o cancelamento é pelo app da plataforma.',
+      );
+    if (f.ped.retiradaTipo === 'agendado' && f.ped.agendamento) return this.cancelarAgendadoRegistrado(ctx, { ...dto, linha: f.p.numero });
+    const tenantId = ctx.cfg.tenantId;
+    const numero = f.p.numero ?? '';
+    const caminho = caminhoDoCancelamento(f.ped.status, f.ped.tipo, await this.clienteCancela(tenantId));
+    const dito = String(dto?.observacao ?? '').trim();
+    if (caminho === 'encerrado') return recusa('encerrado', `O pedido nº ${numero} já foi entregue ou encerrado: não há o que cancelar por aqui.`);
+    if (caminho === 'rota') return this.cancelarEmRota(ctx, f, cli, dito);
+    const motivoDoCliente = dito.replace(/^\s*sim\s*,?\s*cancel\w*\s*[:—–-]?\s*/i, '').trim();
+    if (!/^sim\b.*cancel/i.test(normalizar(dito))) {
+      const itens = f.p.itens.map((i) => `${i.quantidade > 1 ? `${i.quantidade} ` : ''}${i.descricao}`).join(', ');
+      return recusa(
+        'confirmar_cancelamento',
+        `Pergunte se o cliente quer mesmo cancelar o pedido nº ${numero}${itens ? ` (${itens}, ${reais(f.p.total)})` : ''}.`,
+        {
+          opcoes: ['Sim, cancelar', 'Não, manter'],
+          comoResponder:
+            '"Sim, cancelar": mexer_no_pedido com acao = cancelar_pedido_feito e observacao = "Sim, cancelar" seguido do motivo, se o cliente disse (ex.: "Sim, cancelar: tive um imprevisto"); "Não, manter": nada a fazer.',
+        },
+      );
+    }
+    if (caminho === 'cancela' && this.delivery) {
+      const r = await this.delivery.cancelarSistema(tenantId, f.p.id, motivoDoCancelamentoPeloCliente(motivoDoCliente), {
+        soNasSituacoes: SITUACOES_QUE_O_CLIENTE_CANCELA,
+      });
+      if (r?.ok)
+        return {
+          ok: true,
+          numero,
+          cancelado: true,
+          pixDevolvido: f.p.pagoNoPix ? 'estorno automático' : null,
+          orientacao: f.p.pagoNoPix
+            ? 'Diga que o pedido foi cancelado, que a cozinha já foi avisada e que o Pix volta para a conta dele automaticamente.'
+            : 'Diga que o pedido foi cancelado e que a cozinha já foi avisada.',
+        };
+      // Não cancelou: o pedido andou no meio (ficou pronto, saiu) ou outro caminho já cancelou — relê e decide de novo.
+      const [agora] = linhasDe(
+        await this.db.execute(sql`select status, tipo from pedido_externo where tenant_id = ${tenantId}::uuid and id = ${f.p.id}::uuid`),
+      );
+      if (agora?.status === 'cancelado') return { ok: true, numero, cancelado: true, orientacao: 'Diga que o pedido já está cancelado.' };
+      const depois = caminhoDoCancelamento(agora?.status, agora?.tipo, true);
+      if (depois === 'rota') return this.cancelarEmRota(ctx, f, cli, '');
+      if (depois === 'encerrado') return recusa('encerrado', `O pedido nº ${numero} acabou de ser entregue: não há o que cancelar por aqui.`);
+    }
+    return this.pausarParaCancelar(ctx, f, cli, motivoDoCliente, caminho === 'cancela' ? 'ficou pronto enquanto o cliente confirmava' : f.ped.status === 'pronto' ? 'já estava pronto' : 'o ajuste "O cliente cancela pelo atendente" está desligado');
+  }
+
+  /**
+   * A PAUSA (CP-3, CP-4): a cozinha segura o pedido (a trava da mig 517 com o "quer" = QUER_CANCELAR, sem prazo de verdade)
+   * e o caso vai urgente para a equipe, que cancela ou segue com o pedido. Na loja com servidor numa versão sem a trava,
+   * nada de prometer que segurou: só a equipe.
+   */
+  private async pausarParaCancelar(ctx: Contexto, f: { p: PedidoFeito; ped: any }, cli: ClienteDaConversa, motivoDoCliente: string, porque: string) {
+    const tenantId = ctx.cfg.tenantId;
+    const numero = f.p.numero ?? '';
+    let segurou = false;
+    if (this.travas) {
+      try {
+        const vale = !this.delivery || (await this.delivery.travaValeNaLoja(tenantId, f.ped.unidadeId ?? null));
+        if (vale)
+          segurou = !!(await this.travas.travar({
+            id: uuidDeChave('cancelar-pedido:', f.p.id),
+            tenantId,
+            unidadeId: f.ped.unidadeId ?? null,
+            pedidoId: f.p.id,
+            quer: QUER_CANCELAR,
+            ate: new Date(Date.now() + HORAS_DA_PAUSA_DE_CANCELAR * 3600_000),
+          }));
+      } catch (e: any) {
+        this.logger.warn(`pausa do cancelamento do pedido ${f.p.id}: não travou — ${e?.message ?? e}`);
+      }
+    }
+    const motivo = `quer cancelar o pedido nº ${numero} (${porque})${motivoDoCliente ? ` — "${motivoDoCliente.slice(0, 120)}"` : ''}`;
+    const jaFez = segurou ? 'pedi para a cozinha segurar o pedido' : 'não deu para segurar o pedido na cozinha (o servidor da loja não tem a versão da pausa)';
+    const chamado: any = this.atendimento
+      ? await this.atendimento
+          .abrirPeloRobo(tenantId, f.ped.unidadeId ?? null, {
+            tipo: 'cancelamento',
+            prioridade: 'urgente',
+            cliente: cli?.nome ?? f.ped.clienteNome ?? undefined,
+            telefone: ctx.conversa.telefone,
+            pedidoNumero: numero || undefined,
+            pedidoId: f.p.id,
+            mensagem: `Motivo: ${motivo}\nQuer: o cancelamento\nJá fiz: ${jaFez}`,
+            resumo: { motivo, quer: 'o cancelamento', jaFez, humor: null },
+          })
+          .catch((e: any) => {
+            this.logger.warn(`caso do cancelamento do pedido ${f.p.id}: não abriu — ${e?.message ?? e}`);
+            return null;
+          })
+      : null;
+    return {
+      ok: true,
+      numero,
+      pausado: segurou,
+      chamouEquipe: !!chamado,
+      ...(chamado?.foraDoHorario ? { foraDoHorario: true, paraOCliente: chamado.paraOCliente ?? null } : {}),
+      orientacao: segurou
+        ? `Diga que PEDIU para a cozinha segurar o pedido nº ${numero} e que passou o cancelamento para a equipe da loja, que responde aqui. Nunca diga que já cancelou nem que a cozinha parou.`
+        : `Diga que passou o pedido de cancelamento do nº ${numero} para a equipe da loja, que responde aqui. Nunca diga que já cancelou nem que a cozinha parou.`,
+    };
+  }
+
+  /**
+   * EM ROTA: o atendente diz que já saiu, a previsão e — só com a permissão do entregador (ERR-623) — o nome e o contato.
+   * "Não vou receber": o entregador é avisado no app para segurar e aguardar a loja, e o caso vai urgente para a equipe.
+   */
+  private async cancelarEmRota(ctx: Contexto, f: { p: PedidoFeito; ped: any }, cli: ClienteDaConversa, dito: string) {
+    const tenantId = ctx.cfg.tenantId;
+    const numero = f.p.numero ?? '';
+    const a = await this.acompanharDoFeito(tenantId, f.ped);
+    const contato = a?.contatoDoEntregador ?? null;
+    if (!/n[aã]o\s+(vou|vamos|irei|poderei|consigo)\s+(receber|estar)/i.test(dito)) {
+      return recusa(
+        'em_rota',
+        `O pedido nº ${numero} já saiu para entrega${a?.chegaPorVoltaDe ? ` e deve chegar por volta de ${a.chegaPorVoltaDe}` : ''}: como já está na rua, o cancelamento agora é com a equipe da loja.`,
+        {
+          contatoDoEntregador: contato,
+          opcoes: contato ? ['Quero o contato dele', 'Não vou receber', 'Vou receber'] : ['Não vou receber', 'Vou receber'],
+          comoResponder:
+            '"Não vou receber": mexer_no_pedido com acao = cancelar_pedido_feito e observacao = "Não vou receber"; "Quero o contato dele": passe o nome e o telefone de contatoDoEntregador como vieram; "Vou receber": nada a fazer.',
+        },
+      );
+    }
+    const motivo = `o cliente diz que não vai receber o pedido nº ${numero}, que já saiu para entrega`;
+    const chamado: any = this.atendimento
+      ? await this.atendimento
+          .abrirPeloRobo(tenantId, f.ped.unidadeId ?? null, {
+            tipo: 'cancelamento',
+            prioridade: 'urgente',
+            cliente: cli?.nome ?? f.ped.clienteNome ?? undefined,
+            telefone: ctx.conversa.telefone,
+            pedidoNumero: numero || undefined,
+            pedidoId: f.p.id,
+            mensagem: `Motivo: ${motivo}\nQuer: cancelar\nJá fiz: avisei o entregador pelo app para segurar e aguardar a loja`,
+            resumo: { motivo, quer: 'cancelar', jaFez: 'avisei o entregador pelo app para segurar e aguardar a loja', humor: null },
+          })
+          .catch((e: any) => {
+            this.logger.warn(`caso do pedido em rota ${f.p.id}: não abriu — ${e?.message ?? e}`);
+            return null;
+          })
+      : null;
+    const aviso = await avisarEntregador(this.db, {
+      tenantId,
+      pedidoId: f.p.id,
+      origem: 'atendimento',
+      motivo: 'outro',
+      texto: textoDoNaoVaiReceber(numero),
+      chamadoId: chamado?.id ?? null,
+    }).catch((e: any) => {
+      this.logger.warn(`aviso "não vai receber" ao entregador do pedido ${f.p.id}: ${e?.message ?? e}`);
+      return { estado: 'fora' as const };
+    });
+    const avisou = aviso.estado === 'avisado';
+    return {
+      ok: true,
+      numero,
+      emRota: true,
+      avisouEntregador: avisou,
+      chamouEquipe: !!chamado,
+      orientacao: avisou
+        ? 'Diga que já avisou o entregador pelo app para ele não seguir à toa e que passou o cancelamento para a equipe da loja, que responde aqui.'
+        : 'Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui. Não diga que avisou o entregador.',
+    };
+  }
+
+  /** "O cliente cancela pelo atendente" (mig 529; nasce LIGADO — pedido do dono). Banco sem a 529: ligado. */
+  private async clienteCancela(tenantId: string): Promise<boolean> {
+    try {
+      const [l] = linhasDe(await this.db.execute(sql`select cliente_cancela from robo_config where tenant_id = ${tenantId}::uuid`));
+      return l ? l.cliente_cancela !== false : true;
+    } catch (e: any) {
+      if (e?.code === '42P01' || e?.code === '42703') return true;
+      throw e;
+    }
+  }
+
   private async semMudar(ctx: Contexto, menu: any, r: Recusa) {
     return { ...r, pedido: (await this.calcular(ctx, menu, await this.carrinhoAberto(ctx), await this.clienteDaConversa(ctx))).visao };
   }
@@ -880,6 +1085,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
     if (ACOES.horarioDoAgendado.includes(acao)) return this.mudarHorarioDoRegistrado(ctx, dto);
     if (ACOES.cancelarAgendado.includes(acao)) return this.cancelarAgendadoRegistrado(ctx, dto);
+    if (ACOES.cancelarPedido.includes(acao)) return this.cancelarPedidoFeito(ctx, acao === 'nao_vou_receber' ? { ...dto, observacao: 'Não vou receber' } : dto);
     if (ACOES.agendar.includes(acao)) return this.agendarPedido(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
     if (ACOES.adicionar.includes(acao)) return this.adicionar(ctx, menu, dto, obs, produtos);
     if (ACOES.escolher.includes(acao)) return this.escolher(ctx, menu, dto, produtos);
@@ -2141,6 +2347,52 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       } catch (e: any) {
         this.logger.warn(`aviso do pedido liberado (trava ${l?.id}): ${e?.message ?? e}`);
       }
+    }
+    n += await this.avisarSeguirComOPedido();
+    return n;
+  }
+
+  /**
+   * C12, "SEGUIR COM O PEDIDO" (CP-5): a equipe liberou a pausa do cancelamento pedido pelo cliente (aqui ou no servidor
+   * da loja, que sobe) — o cliente recebe a mensagem que ela escreveu. Uma vez: a marca vai no caso do cancelamento, por
+   * gravação condicional ANTES do envio; o pulo (caso já avisado) fica no `where` (V84). Nunca rejeita.
+   */
+  private async avisarSeguirComOPedido(): Promise<number> {
+    let n = 0;
+    try {
+      const seguiu = linhasDe(
+        await this.db.execute(sql`
+          select t.id, t.tenant_id, t.pedido_id, t.motivo from pedido_trava t
+           where t.situacao = 'liberada' and t.quer = ${QUER_CANCELAR} and t.encerrada_em > now() - interval '1 day'
+             and exists (select 1 from atendimento_chamado c
+                          where c.tenant_id = t.tenant_id and c.pedido_id = t.pedido_id and c.tipo = 'cancelamento'
+                            and (c.detalhe->>'seguiuAvisado') is null)
+           order by t.encerrada_em
+           limit 50`),
+      );
+      for (const s of seguiu) {
+        try {
+          const tenantId = String(s.tenant_id);
+          const [caso] = linhasDe(
+            await this.db.execute(sql`
+              update atendimento_chamado
+                 set detalhe = coalesce(detalhe, '{}'::jsonb) || jsonb_build_object('seguiuAvisado', ${String(s.id)}::text)
+               where id = (select c.id from atendimento_chamado c
+                            where c.tenant_id = ${tenantId}::uuid and c.pedido_id = ${String(s.pedido_id)}::uuid
+                              and c.tipo = 'cancelamento' and (c.detalhe->>'seguiuAvisado') is null
+                            order by c.criado_em desc limit 1)
+                 and (detalhe->>'seguiuAvisado') is null
+              returning telefone, pedido_numero`),
+          );
+          if (!caso?.telefone) continue; // outra volta (ou réplica) já avisou
+          await this.enviarDaRotina(tenantId, String(caso.telefone), textoDoSeguirComOPedido(caso.pedido_numero, s.motivo), null, null);
+          n++;
+        } catch (e: any) {
+          this.logger.warn(`aviso do "seguir com o pedido" (trava ${s?.id}): ${e?.message ?? e}`);
+        }
+      }
+    } catch (e: any) {
+      if (e?.code !== '42P01') this.logger.warn(`avisos do "seguir com o pedido": ${e?.message ?? e}`); // servidor da loja: sem o caso
     }
     return n;
   }

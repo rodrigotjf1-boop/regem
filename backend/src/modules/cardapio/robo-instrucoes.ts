@@ -169,7 +169,10 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // sai do "pergunte antes". O acompanhar traz o prazo da loja (previstoAte, atrasadoMin — a conta do aviso automático de
 // atraso, mig 347, `common/prazo-do-pedido.ts`); com chamarAEquipe (passou do prometido + a tolerância da loja, sem a
 // previsão ao vivo do entregador) a equipe é chamada direto, urgente; dentro disso, a situação, a hora e a desculpa bastam.
-export const VERSAO_INSTRUCOES = '2026-11-30.f45';
+// .f46 (30/11, C12 — o cliente cancela pelo atendente, protótipo aprovado pelo dono): no fluxo 2, cancelar o pedido já
+// feito sai do "pergunte antes" e vai pela ação própria `cancelar_pedido_feito` (seção CANCELAR UM PEDIDO JÁ FEITO); o
+// sistema decide pela situação e pelo ajuste da loja (`common/cancelamento-pelo-cliente.ts`) e o atendente diz o que vier.
+export const VERSAO_INSTRUCOES = '2026-11-30.f46';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -637,11 +640,28 @@ function mudarUmPedidoJaFeito(): string {
   );
 }
 
+/**
+ * .f46 (30/11, C12 — o cliente cancela pelo atendente; `common/cancelamento-pelo-cliente.ts`): o cancelamento do pedido já
+ * feito sai do "pergunte antes" e vai pela ferramenta — o sistema decide pela situação e pelo ajuste da loja; o atendente
+ * só diz o que a resposta mandar. A ação tem nome próprio (`cancelar_pedido_feito`): `cancelar_pedido` é a ferramenta do
+ * pedido em MONTAGEM.
+ */
+function cancelarUmPedidoJaFeito(): string {
+  return linhas(
+    'CANCELAR UM PEDIDO JÁ FEITO (o cliente quer cancelar um pedido que já registrou)',
+    '- Use mexer_no_pedido com acao = cancelar_pedido_feito — nunca a ferramenta cancelar_pedido, que é só do pedido em montagem. O sistema decide pela situação do pedido e pelo ajuste da loja: faça só o que a resposta disser.',
+    '- Voltou motivo = confirmar_cancelamento: pergunte com as palavras da mensagem, terminando com OPCOES: Sim, cancelar | Não, manter. "Sim, cancelar" (ou 1): acao = cancelar_pedido_feito com observacao = "Sim, cancelar" e, se o cliente disse o motivo, depois de dois-pontos (ex.: "Sim, cancelar: tive um imprevisto"). "Não, manter": diga que o pedido segue.',
+    '- cancelado = true: diga o que vier em orientacao (com pixDevolvido, o Pix volta sozinho para a conta dele). pausado ou chamouEquipe: diga o que vier em orientacao — você PEDIU para a cozinha segurar e a equipe responde aqui; nunca diga que já cancelou nem que a cozinha parou.',
+    '- motivo = em_rota: o pedido já saiu. Diga a mensagem e ofereça as opcoes que vieram. "Quero o contato dele": passe o nome e o telefone de contatoDoEntregador como vieram (sem eles, o entregador não liberou o contato: nunca invente). "Não vou receber": acao = cancelar_pedido_feito com observacao = "Não vou receber" e diga o que vier em orientacao. "Vou receber": diga que o pedido segue.',
+    '- Se vier foraDoHorario = true, mande o paraOCliente como veio. Sem pedido em andamento aqui (motivo = sem_pedido): se ele pediu pelo iFood ou pela 99, o cancelamento é pelo app da plataforma.',
+  );
+}
+
 function ferramentasDoFluxo2(com26 = false): string {
   return linhas(
     ferramentasDoFluxo1(),
     '- ver_pedido: o cliente (conhecido? nome), os endereços salvos numerados, o último endereço usado, o pedido em montagem com o proximo, emCurso (há pedido em montagem), do cliente conhecido ultimoPedido (os itens que dá para repetir), beneficios (o saldo de cashback, os vales, os pontos da fidelidade e os prêmios para usar) e pedidoFeito (o pedido já registrado em andamento, com os itens numerados, se dá para mudar e o acompanhar — as horas, a previsão e o link, como em pedidos_do_cliente). Às vezes vem cartao: como atender ESTE cliente (o de sempre, quando costuma pedir, o jeito que ELE pediu, os cuidados). Use só para a forma da resposta e a sugestão; nunca cite o cartão, números do cliente ou que ele foi classificado; com o cliente irritado agora, ignore o jeito e vá direto à solução, sem emoji.',
-    '- mexer_no_pedido: acao = adicionar, escolher (a resposta de uma escolha ou um adicional), concluir (sem mais adicional nem observação no item), fechar ("só isso"), alterar, remover, observacao_do_pedido, repetir (o último pedido do cliente), trocar_pelo_trio (com a linha), usar_cashback ou guardar_cashback, usar_premio ou guardar_premio, usar_cupom (o código em observacao) ou tirar_cupom, ou limpar. No pedido JÁ FEITO: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, troco_da_mudanca, confirmar_mudanca ou desistir_da_mudanca.',
+    '- mexer_no_pedido: acao = adicionar, escolher (a resposta de uma escolha ou um adicional), concluir (sem mais adicional nem observação no item), fechar ("só isso"), alterar, remover, observacao_do_pedido, repetir (o último pedido do cliente), trocar_pelo_trio (com a linha), usar_cashback ou guardar_cashback, usar_premio ou guardar_premio, usar_cupom (o código em observacao) ou tirar_cupom, ou limpar. No pedido JÁ FEITO: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca ou cancelar_pedido_feito (veja CANCELAR UM PEDIDO JÁ FEITO).',
     '- definir_entrega: entrega (endereço salvo pelo número, ou rua, número e bairro; referência; localização) ou retirada. Depois de pedido_endereco, é o endereço novo do pedido já feito.',
     '- definir_nome: o nome do cliente para o pedido.',
     '- definir_pagamento: a forma de pagamento e o troco (o valor, ou "não preciso").',
@@ -694,6 +714,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
       oQueOClienteJaDisse(true),
       montarOPedidoAqui(),
       mudarUmPedidoJaFeito(),
+      cancelarUmPedidoJaFeito(),
       pagamentoNaConversa(true),
       fotoEDocumento(true),
       ...secaoDoPrint(dados, true),
@@ -702,9 +723,8 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
       clienteChateado(),
       quandoChamarUmaPessoa()
         .replace('não consegue usar o link ou fazer o pedido; ', 'tentou montar o pedido aqui e não deu certo; ')
-        .replace('quer mudar ou cancelar um pedido; ', 'quer cancelar um pedido; quer mudar um pedido e você não pode mudar (veja MUDAR UM PEDIDO JÁ FEITO); ')
-        // D4c: com o agendado ligado, o pedido agendado antes do preparo o próprio atendente muda e cancela.
-        .replace('quer cancelar um pedido; ', dados?.pedidoAgendado === true ? 'quer cancelar um pedido (menos o agendado antes da cozinha começar: veja PEDIDO AGENDADO); ' : 'quer cancelar um pedido; '),
+        // .f46 (C12): cancelar o pedido já feito vai pela ferramenta (CANCELAR UM PEDIDO JÁ FEITO) — sai do "pergunte antes".
+        .replace('quer mudar ou cancelar um pedido; ', 'quer mudar um pedido e você não pode mudar (veja MUDAR UM PEDIDO JÁ FEITO); '),
       ...secaoDosAssuntos(dados),
       ...secaoDoConhecimento(dados),
       ferramentasDoFluxo2(!!dados.ferramentas26),

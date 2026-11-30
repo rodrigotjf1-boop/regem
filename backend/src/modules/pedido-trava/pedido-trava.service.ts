@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE } from '../../db/drizzle.module';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
@@ -57,6 +57,26 @@ export class PedidoTravaService {
     @Optional() private readonly auditoria?: AuditoriaService,
     @Optional() private readonly events?: EventEmitter2,
   ) {}
+
+  /**
+   * O pedido foi CANCELADO (qualquer caminho — painel, sistema, canal, o cliente pelo atendente): a trava que ainda o segurava
+   * acaba como "descartada" — inclusive a pausa do cancelamento pedido pelo cliente (C12), que a equipe resolveu cancelando.
+   * Sem isto, a faixa ficava num pedido que já saiu da fila. Nunca rejeita (V3).
+   */
+  @OnEvent('pedido.cancelado')
+  async aoCancelarOPedido(p: { tenantId: string; pedidoId: string }): Promise<void> {
+    try {
+      const rows = linhasDe(
+        await this.db.execute(sql`
+          update pedido_trava set situacao = 'descartada', encerrada_em = clock_timestamp()
+           where tenant_id = ${p.tenantId}::uuid and pedido_id = ${p.pedidoId}::uuid and situacao = 'ativa'
+          returning *`),
+      );
+      for (const r of rows) this.avisarTelas(p.tenantId, r);
+    } catch (e: any) {
+      this.logger.warn(`trava do pedido cancelado ${p?.pedidoId}: não encerrou — ${e?.message ?? e}`);
+    }
+  }
 
   /**
    * TR-1: trava o pedido para a mudança `id` (a conferência foi mandada). Repetir com a MESMA mudança (o troco perguntado

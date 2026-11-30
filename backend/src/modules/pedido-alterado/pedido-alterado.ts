@@ -47,9 +47,9 @@ export const SOM_DO_ALTERADO_PADRAO: SomDoAlterado = '1min';
  * e "O robô faz mudanças simples" (`roboMuda` — `robo_config.muda_pedido`, mig 363). O que não vem fica como estava (V16);
  * o liga/desliga só como verdadeiro/falso (V15). Nada dos dois: recusa.
  */
-export function lerAjusteAlterado(dto: unknown): { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean } {
+export function lerAjusteAlterado(dto: unknown): { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean } {
   const d = (dto ?? {}) as any;
-  const r: { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean } = {};
+  const r: { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean } = {};
   if (d.som !== undefined) {
     if (!(SONS_DO_ALTERADO as readonly string[]).includes(d.som))
       throw new BadRequestException('Som do pedido alterado: escolha "uma vez", "a cada 1 minuto" ou "a cada 2 minutos".');
@@ -58,7 +58,9 @@ export function lerAjusteAlterado(dto: unknown): { som?: SomDoAlterado; roboMuda
   if (d.roboMuda !== undefined) r.roboMuda = exigirBooleano(d.roboMuda, 'O robô faz mudanças simples');
   // "O robô cobra no Pix o item posto em pedido já pago" (mig 373; nasce desligado).
   if (d.roboCobraPix !== undefined) r.roboCobraPix = exigirBooleano(d.roboCobraPix, 'O robô cobra no Pix o item posto em pedido já pago');
-  if (r.som === undefined && r.roboMuda === undefined && r.roboCobraPix === undefined)
+  // "O cliente cancela pelo atendente" (mig 529, C12; nasce ligado).
+  if (d.clienteCancela !== undefined) r.clienteCancela = exigirBooleano(d.clienteCancela, 'O cliente cancela pelo atendente');
+  if (r.som === undefined && r.roboMuda === undefined && r.roboCobraPix === undefined && r.clienteCancela === undefined)
     throw new BadRequestException('Pedido alterado: nada para salvar (o som do KDS ou os ajustes do robô).');
   return r;
 }

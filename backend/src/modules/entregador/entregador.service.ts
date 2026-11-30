@@ -25,6 +25,7 @@ import { CODIGO_PEDIDO_EM_ALTERACAO } from '../pedido-trava/pedido-trava';
 import { geocode, montarEndereco } from '../../common/geocode';
 import { calcularCobranca } from './cobranca';
 import { hojeISO } from '../../common/data';
+import { avisarEntregadorDoCancelado } from '../../common/cancelamento-pelo-cliente';
 import {
   SEM_LOGISTICA_DO_CANAL,
   codigoOffline99,
@@ -1803,6 +1804,10 @@ export class EntregadorService implements OnModuleInit {
    */
   @OnEvent('pedido.cancelado')
   async aoCancelar(p: { tenantId: string; pedidoId: string }) {
+    // O entregador da loja que estava com o pedido na rua recebe no app "desconsidere este pedido e siga para a próxima
+    // entrega" (ou "volte à loja", sem outra parada na saída) — correção do dono no protótipo do cancelamento pelo cliente
+    // (30/11/2026). Vale para todo cancelamento com ele na rua. Nunca rejeita; o roteiro anda do mesmo jeito.
+    await avisarEntregadorDoCancelado(this.db, p.tenantId, p.pedidoId);
     try {
       const [ped] = await this.db
         .select({ saidaId: pedidoExterno.saidaId, ordem: pedidoExterno.ordemParada })
