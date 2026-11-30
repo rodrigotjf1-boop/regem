@@ -24,7 +24,8 @@ const ESTADOS = {
 // guarda os bytes de impressão recebidos e pode acabar o papel depois de N bytes.
 // `caiDepoisDe`: recebeu N bytes do cupom e a conexão cai (a impressora travou/desligou antes de confirmar — IMP-R1-09).
 // `silenciaDepoisDe`: recebeu N bytes do cupom e PAROU de responder o estado, com a conexão de pé (IMP-R1-09, rodada 2).
-function impressoraFalsa({ estado = 'pronta', mudo = false, acabaDepoisDe = null, caiDepoisDe = null, silenciaDepoisDe = null } = {}) {
+// `soOPrimeiroDepoisDe`: recebeu N bytes do cupom e passou a responder SÓ o sensor 1 — os de papel e de erro expiram (IMP-R1-09, rodada 3).
+function impressoraFalsa({ estado = 'pronta', mudo = false, acabaDepoisDe = null, caiDepoisDe = null, silenciaDepoisDe = null, soOPrimeiroDepoisDe = null } = {}) {
   let atual = ESTADOS[estado];
   let impressos = 0;
   let abertas = 0;
@@ -45,7 +46,7 @@ function impressoraFalsa({ estado = 'pronta', mudo = false, acabaDepoisDe = null
           }
           if (buf[i + 1] === 0x04) {
             const n = buf[i + 2];
-            const calada = silenciaDepoisDe != null && impressos >= silenciaDepoisDe;
+            const calada = (silenciaDepoisDe != null && impressos >= silenciaDepoisDe) || (soOPrimeiroDepoisDe != null && impressos >= soOPrimeiroDepoisDe && n !== 1);
             if (!mudo && !calada && n >= 1 && n <= 4) sock.write(Buffer.from([atual[n - 1]]));
             i += 3;
             continue;
@@ -104,6 +105,7 @@ await cenario('papelAcabando', { estado: 'acabando' });
 await cenario('naoInforma', { mudo: true });
 await cenario('caiDepoisDeReceber', { estado: 'pronta', caiDepoisDe: cupom.length });
 await cenario('silenciaDepoisDeReceber', { estado: 'pronta', silenciaDepoisDe: cupom.length });
+await cenario('soOPrimeiroDepoisDeReceber', { estado: 'pronta', soOPrimeiroDepoisDe: cupom.length });
 
 // Porta fechada: a impressora desligada não aceita conexão.
 const fechada = await impressoraFalsa();

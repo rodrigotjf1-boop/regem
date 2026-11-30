@@ -51,13 +51,16 @@ import {
 } from './impressao-fila.mjs';
 import {
   antesDeGravarOComando,
+  ehFalhaPassageira,
   esperaDoTexto,
   esperaParaTexto,
+  gravarSeMudou,
   idDoJobDoComando,
   impressorasQueEsperam,
   percorrerPaginasDeComandos,
   recibosDoTexto,
   recibosParaTexto,
+  repetirSePassageira,
   respostaDoComandoImprimir,
 } from './comando-imprimir.mjs';
 import { SQL_ALTERACAO_PEDIDA, paramsDaAlteracaoPedida } from './alteracao-pedida.mjs';
@@ -2434,10 +2437,14 @@ async function carregarEsperaGravada() {
   esperaCarregada = true;
 }
 async function gravarEspera() {
-  const texto = esperaParaTexto(impressoraFaltandoDesde);
-  if (texto === esperaGravada) return;
-  await setState(CHAVE_ESPERA_IMPRESSORA, texto).catch(() => {}); // falhou: grava na próxima vez
-  esperaGravada = texto;
+  // IMP-R1-06 (rodada 3): a cópia "gravada" só muda quando o banco confirma — antes a falha era dada por gravada e nunca se
+  // repetia (`gravarSeMudou`); falhou, tenta de novo na próxima volta (que chama isto a cada ciclo).
+  esperaGravada = await gravarSeMudou({
+    texto: esperaParaTexto(impressoraFaltandoDesde),
+    gravado: esperaGravada,
+    gravar: (t) => setState(CHAVE_ESPERA_IMPRESSORA, t),
+    aoFalhar: (e) => console.error(`  ! não gravei a espera das impressoras (${e?.message ?? e}) — tento de novo no próximo ciclo`),
+  });
 }
 async function impressorasEsperandoAgora() {
   await carregarEsperaGravada();
@@ -2548,13 +2555,18 @@ async function buscarComandos(depois) {
   return res.json();
 }
 
+// A posição da varredura das páginas de comandos entre os ciclos (IMP-R2-13, rodada 3): o ciclo que parou no teto de páginas
+// continua dali no ciclo seguinte (a página da batida é tratada antes, nunca descartada).
+const posicaoDosComandos = { depois: null };
 async function verificarComandos(jaRecebidos) {
   try {
     await carregarEsperaGravada();
+    await gravarEspera(); // a gravação que falhou no ciclo anterior se repete mesmo sem comando (IMP-R1-06)
     // A página inteira ficou esperando (impressoras ausentes além das 50 da lista): a próxima, depois do último (IMP-R2-13) —
     // o laço em `percorrerPaginasDeComandos` (comando-imprimir.mjs, com teste).
     await percorrerPaginasDeComandos({
       primeira: jaRecebidos,
+      cursor: posicaoDosComandos,
       buscar: buscarComandos,
       tratar: async (cmds) => {
         const esperaram = await tratarPaginaDeComandos(cmds);
@@ -2581,7 +2593,10 @@ async function tratarPaginaDeComandos(cmds) {
         } else if (c.comando === 'imprimir_danfe') {
           resultado = await imprimirDanfeLocal(c.dados);
         } else if (c.comando === 'imprimir') {
-          const r = await imprimirDaNuvem(c.dados, c.id, c.criadoEm);
+          // IMP-R3-05 (rodada 3): o conflito passageiro do banco (40001, impasse, conexão) na gravação do trabalho virava ERRO
+          // confirmado à nuvem. Agora a gravação se repete (o id do trabalho vem do comando: não duplica) e, se ainda falhar
+          // assim, o comando fica sem confirmar (cai no `catch` abaixo e volta no próximo ciclo).
+          const r = await repetirSePassageira(() => imprimirDaNuvem(c.dados, c.id, c.criadoEm));
           if (r.esperar) {
             // A impressora ainda não desceu para este servidor (IMP-R1-06): sem confirmar — o comando volta no próximo ciclo.
             console.log(`comando imprimir ${String(c.id).slice(0, 8)} espera a impressora ${String(c.dados?.equipamentoId).slice(0, 8)} chegar a este servidor`);
@@ -2598,7 +2613,15 @@ async function tratarPaginaDeComandos(cmds) {
         } else {
           resultado = 'ignorado';
         }
-      } catch (e) { ok = false; resultado = String(e.message).slice(0, 200); }
+      } catch (e) {
+        // A falha passageira do comando "imprimir" não é a resposta dele (IMP-R3-05): sem confirmar, com a causa no log.
+        if (c.comando === 'imprimir' && ehFalhaPassageira(e)) {
+          console.error(`comando imprimir ${String(c.id).slice(0, 8)}: falha passageira do banco (${e?.code ?? ''} ${String(e?.message ?? e).slice(0, 120)}) — fica para o próximo ciclo`);
+          esperaram++;
+          continue;
+        }
+        ok = false; resultado = String(e.message).slice(0, 200);
+      }
       const ack = await fetchT(`${CLOUD}/edge/comandos/${c.id}/ack`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
         body: JSON.stringify({ ok, resultado }),
