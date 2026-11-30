@@ -91,6 +91,22 @@ const MAX_INSUMOS = 3000;
  */
 const unidadeImpressa = (u: string | null | undefined): string | null => (u ? (normalizarUnidade(u) ?? u) : (u ?? null));
 
+/**
+ * O custo unitário de UMA linha da nota, na unidade do estoque (`quantidadeNoEstoque` = a quantidade da nota × o fator).
+ * ZERO ≠ AUSENTE (EST-R2-03, auditoria do Estoque, 29/11/2026): a linha sem valor nenhum (o preço não foi lido) sai SEM custo
+ * (`undefined`) — antes virava R$ 0,00 e baixava o custo médio; a bonificação (valor 0 escrito na nota) é um custo conhecido e
+ * entra como zero, ponderada pela quantidade com as linhas pagas do mesmo insumo. Só o unitário: unitário × quantidade da nota.
+ */
+export function custoDaLinhaDaNota(
+  it: { quantidade: number; valorTotalCentavos?: number | null; valorUnitarioCentavos?: number | null },
+  quantidadeNoEstoque: number,
+): number | undefined {
+  const semValor = it.valorTotalCentavos == null && it.valorUnitarioCentavos == null;
+  if (semValor || !(quantidadeNoEstoque > 0)) return undefined;
+  const totalReais = (it.valorTotalCentavos ?? Math.round((it.valorUnitarioCentavos ?? 0) * it.quantidade)) / 100;
+  return Math.round((totalReais / quantidadeNoEstoque) * 10000) / 10000;
+}
+
 /** Versão 9, O1: o "Aceitar as sugestões" da nota ligada pela IA: "doc:ia:<documento>". */
 export function lerAceitarSugestoes(botaoId: unknown): string | null {
   const m = /^doc:ia:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(String(botaoId ?? ''));
@@ -676,11 +692,14 @@ export class MisterNotasService implements OnModuleInit {
          where ci.lista_id = ${pedido.listaId}::uuid and ci.tenant_id = ${tenantId}::uuid`),
     );
     // A nota por insumo: a quantidade somada (na unidade do estoque) e o valor dela (sem valor lido, vale o do pedido).
+    // ZERO ≠ AUSENTE também aqui (EST-R2-03, conferência da R2, 30/11/2026): a bonificação (R$ 0 escrito na nota) é valor
+    // conhecido e pondera com as linhas pagas do mesmo insumo; só a linha SEM valor lido faz o insumo usar o preço do pedido.
+    // Antes o `> 0` tratava a bonificação como "sem valor" e o insumo inteiro entrava pelo preço do pedido (R$ 10, não R$ 7,50).
     const porInsumo = new Map<string, { qtd: number; total: number; comValor: boolean }>();
     for (const x of daNota) {
       const a = porInsumo.get(x.itemId) ?? { qtd: 0, total: 0, comValor: true };
       a.qtd += x.qtdRecebida;
-      if (x.custoUnitario != null && x.custoUnitario > 0) a.total += x.custoUnitario * x.qtdRecebida;
+      if (x.custoUnitario != null && Number.isFinite(x.custoUnitario) && x.custoUnitario >= 0) a.total += x.custoUnitario * x.qtdRecebida;
       else a.comValor = false;
       porInsumo.set(x.itemId, a);
     }
@@ -706,7 +725,7 @@ export class MisterNotasService implements OnModuleInit {
       return {
         compraItemId: l.id,
         qtdRecebida: qtd,
-        custoUnitario: total !== null && total > 0 ? Math.round((total / qtd) * 10000) / 10000 : undefined,
+        custoUnitario: total !== null && qtd > 0 ? Math.round((total / qtd) * 10000) / 10000 : undefined,
         validadePendente: true,
         ...(o && !qNota ? { fornecedorId: o.fornecedorId } : {}),
       };
@@ -1342,12 +1361,7 @@ export class MisterNotasService implements OnModuleInit {
         .filter((it) => it.estado === 'ligado' && it.insumoId && it.fator)
         .map((it) => {
           const quantidade = Math.round(it.quantidade * (it.fator as number) * 10000) / 10000;
-          // ZERO ≠ AUSENTE (EST-R2-03, auditoria do Estoque, 29/11/2026): a linha sem valor nenhum na nota (o preço não foi
-          // lido) sai SEM custo — antes virava R$ 0,00 e baixava o custo médio; a bonificação (valor 0 escrito na nota) é um
-          // custo conhecido e entra como zero, ponderada pela quantidade com as linhas pagas do mesmo insumo.
-          const semValor = it.valorTotalCentavos == null && it.valorUnitarioCentavos == null;
-          const totalReais = (it.valorTotalCentavos ?? Math.round((it.valorUnitarioCentavos ?? 0) * it.quantidade)) / 100;
-          return { itemId: it.insumoId as string, qtdEsperada: quantidade, qtdRecebida: quantidade, custoUnitario: quantidade > 0 && !semValor ? Math.round((totalReais / quantidade) * 10000) / 10000 : undefined };
+          return { itemId: it.insumoId as string, qtdEsperada: quantidade, qtdRecebida: quantidade, custoUnitario: custoDaLinhaDaNota(it, quantidade) };
         });
       // P4: o pedido primeiro — com estoque, pelo recebimento do pedido (o que a nota tem a mais segue pelo avulso); sem, só
       // marcado como recebido. A despesa continua a da nota, logo abaixo.

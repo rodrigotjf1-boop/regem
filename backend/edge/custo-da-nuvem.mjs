@@ -36,3 +36,83 @@ export function sqlCustoDaNuvem(tabela, rows) {
     values,
   };
 }
+
+// O INSUMO QUE NASCE AQUI sobe com o custo daqui, que JÁ inclui as entradas ponderadas antes de ele subir (conferência da R2,
+// 30/11/2026). A nuvem deixa essas entradas fora da conta quando elas chegam NA MESMA requisição do cadastro novo (`itensNovos`
+// do `sync.service`); o envio mandava uma tabela por requisição, então elas chegavam depois e ponderavam DE NOVO — um insumo de
+// R$ 10 com 10 un e uma nota de 10 a R$ 20 ficava R$ 15 aqui e R$ 17,50 na nuvem, que descia para cá.
+// Agora a página do cadastro e as entradas dos insumos que ainda não subiram são lidas na MESMA fotografia do banco (o custo lido
+// inclui exatamente as entradas lidas — uma entrada gravada no meio fica fora das duas) e vão juntas. O reenvio pelo cursor normal
+// cai no "já existe" da nuvem e não pondera.
+
+/** Teto das entradas que vão junto do cadastro: acima dele a requisição fica grande demais e o envio segue como antes. */
+export const TETO_ENTRADAS_DOS_NOVOS = 1000;
+
+/**
+ * Abre uma fotografia do banco (repeatable read, só leitura) para ler a página do cadastro e as entradas dos insumos novos. A
+ * conexão volta ao pool no fim de `entradasDosNovos` ou na falha de `query`.
+ */
+export async function abrirFotografia(pool) {
+  const c = await pool.connect();
+  let aberta = true;
+  const fechar = async (ok) => {
+    if (!aberta) return;
+    aberta = false;
+    try {
+      await c.query(ok ? 'commit' : 'rollback');
+    } catch {
+      /* a conexão volta mesmo assim */
+    } finally {
+      c.release();
+    }
+  };
+  try {
+    await c.query('begin isolation level repeatable read read only');
+  } catch (e) {
+    await fechar(false);
+    throw e;
+  }
+  return {
+    async query(texto, params) {
+      try {
+        return await c.query(texto, params);
+      } catch (e) {
+        await fechar(false);
+        throw e;
+      }
+    },
+    /**
+     * As entradas dos insumos da página que nasceram DEPOIS do cursor do cadastro (ainda não subiram), na mesma fotografia.
+     * Vazio sem insumo novo, sem cursor ou acima do teto. Sempre devolve a conexão.
+     */
+    async entradasDosNovos(itens, desde) {
+      try {
+        const ids = (itens ?? []).map((i) => i?.id).filter((x) => x != null).map(String);
+        if (!ids.length || !desde) return [];
+        const r = await c.query(
+          `select m.* from movimento_estoque m
+             join item_estoque i on i.id = m.item_id
+            where m.item_id = any($1::uuid[]) and i.created_at > $2::timestamptz and m.tipo = 'entrada'
+            order by m.created_at, m.id
+            limit ${TETO_ENTRADAS_DOS_NOVOS + 1}`,
+          [ids, desde],
+        );
+        return r.rows.length > TETO_ENTRADAS_DOS_NOVOS ? [] : r.rows;
+      } finally {
+        await fechar(true);
+      }
+    },
+    fechar: () => fechar(true),
+  };
+}
+
+/** As entradas como sobem: sem as colunas que a reconciliação tira, ou nenhuma se a tabela espera (`recon.modoPush`). */
+export function entradasNoModo(linhas, modo) {
+  if (!linhas?.length || modo === 'esperar') return [];
+  if (!Array.isArray(modo)) return linhas;
+  return linhas.map((l) => {
+    const c = { ...l };
+    for (const k of modo) delete c[k];
+    return c;
+  });
+}

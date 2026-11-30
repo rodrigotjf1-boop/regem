@@ -245,6 +245,23 @@ describe('planilha de produtos — leitura e classificação', () => {
       expect(p.linhas.find((l) => l.nome === 'Pacote 5 kg')).toMatchObject({ repetidoDe: 2, situacaoSemRepeticao: 'novo' });
     });
 
+    // Conferência da R2 (30/11/2026): a tela aplica a régua gulosa da gravação sobre o que está marcado — ela precisa das chaves
+    // de cada linha (o nome e o comercial como a gravação os compara), não só do 1º bloqueador.
+    it('cada linha manda as chaves do nome e do nome comercial (sem acento e sem caixa), uma vez cada', () => {
+      const p = previaDe([
+        ['Produto', 'Nome comercial', 'Unidade'],
+        ['Arroz de teste', '', 'kg'],
+        ['Feijão de teste', '', 'kg'],
+        ['ARROZ DE TESTE', 'Feijão de teste', 'kg'],
+        ['Sal de teste', 'sal de teste', 'kg'],
+      ], []);
+      const chaves: Record<number, string[]> = Object.fromEntries(p.linhas.map((l) => [l.linha, (l as any).chaves]));
+      expect(chaves[2]).toHaveLength(1);
+      expect(chaves[4]).toEqual([chaves[2][0], chaves[3][0]]); // o nome da linha 2 e o comercial = o nome da linha 3
+      expect(chaves[5]).toHaveLength(1); // comercial igual ao nome: uma chave só
+      expect(chaves[2][0]).toBe(chaves[4][0]);
+    });
+
     it('a linha igual a um cadastro também não reserva: o comercial dela não derruba a linha seguinte', () => {
       const p = previaDe([
         ['Produto', 'Nome comercial', 'Unidade'],
@@ -272,6 +289,18 @@ describe('planilha de produtos — leitura e classificação', () => {
     // Campos entre aspas, com a vírgula dentro do nome, e o título antes.
     const aspas = lerTabela(Buffer.from('Relatório de estoque\n"Produto","Unidade","Quantidade"\n"Feijão, carioca de teste",kg,3\n', 'utf8'), 'a.csv');
     expect(montarPrevia(aspas.tabela, aspas.decimalPonto, [], []).linhas[0]).toMatchObject({ nome: 'Feijão, carioca de teste', unidade: 'kg', quantidade: 3 });
+  });
+
+  // DP-12 da conferência da R2: o separador era recalculado para CADA linha (até 10 linhas × 3 separadores a cada uma) — um CSV
+  // grande e curto travava o laço da API antes da recusa por tamanho.
+  it('CSV de 50 mil linhas: o separador sai uma vez e a leitura termina rápido', () => {
+    const texto = 'Relatório de estoque\nProduto,Unidade\n' + Array.from({ length: 50_000 }, (_, i) => `Item ${i},kg`).join('\n');
+    const ini = Date.now();
+    const t = lerTabela(Buffer.from(texto, 'utf8'), 'grande.csv');
+    const ms = Date.now() - ini;
+    expect(t.tabela).toHaveLength(50_002);
+    expect(t.tabela[2]).toEqual(['Item 0', 'kg']);
+    expect(ms).toBeLessThan(1500); // antes: dezenas de segundos
   });
 
   // Decisão do dono (rodada 2, a recomendada): a prévia diz o que fica de fora.

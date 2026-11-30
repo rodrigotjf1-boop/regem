@@ -918,6 +918,10 @@ export class EstoqueService {
           tipo: dto.tipo,
           quantidade,
           motivo: dto.motivo,
+          // O acerto pelo SALDO CONTADO é uma leitura do estoque, como a contagem (DP-09 da conferência da R2, 30/11/2026): marcado,
+          // a contagem salva depois com uma leitura MAIS ANTIGA não o desfaz (`leiturasQuePedemRecontagem`). Sem `ref_id`: o índice
+          // da origem não vale para ele.
+          ...(dto.tipo === 'ajuste' && dto.saldoContado !== undefined ? { refTipo: 'saldo_contado' } : {}),
           data: dto.data ?? hojeISO(),
         })
         .returning();

@@ -74,7 +74,7 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
-import { sqlCustoDaNuvem } from './custo-da-nuvem.mjs';
+import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo } from './custo-da-nuvem.mjs';
 import { sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
@@ -1835,6 +1835,8 @@ async function push(limiteMs = null) {
       // O lote desta tabela: o de sempre, ou menor depois de um envio que passou do tempo (ERR-278).
       const lim = Math.min(PUSH_MAX, loteDaTabela.get(t.tabela) ?? PUSH_MAX);
       let r;
+      // O cadastro de insumo e as entradas dos insumos novos na MESMA fotografia, para subirem juntos (`custo-da-nuvem.mjs`).
+      const foto = t.tabela === 'item_estoque' && !porId ? await abrirFotografia(pool) : null;
       if (porId) {
         r = await pool.query(
           `select * from ${q(t.tabela)} where ${q('id')}::text > $1${filtro} order by ${q('id')}::text asc limit $2`,
@@ -1846,7 +1848,7 @@ async function push(limiteMs = null) {
         // desempate por id, ≥PUSH_MAX linhas com o MESMO timestamp na fronteira da página eram
         // PULADAS pra sempre (perda silenciosa): now()=início da tx → uma transação grande
         // (audit_log, movimento_estoque, comanda_item…) gera muitos timestamps idênticos.
-        r = await pool.query(
+        r = await (foto ?? pool).query(
           `select *, ${q(t.cursor)}::text as __kc_push from ${q(t.tabela)}
              where (${q(t.cursor)} > $1::timestamptz
                     or (${q(t.cursor)} = $1::timestamptz and ${q('id')} > $2))${filtro}
@@ -1854,6 +1856,9 @@ async function push(limiteMs = null) {
           [ts, id, lim],
         );
       }
+      const entradasDosNovos = foto
+        ? entradasNoModo(await foto.entradasDosNovos(r.rows, parseCursorPush(cur).ts), await recon.modoPush('movimento_estoque', fila))
+        : [];
       if (!r.rows.length) break;
       const enviadas = semColunas(r.rows);
       // 429 "em curso" ou o envio passou do tempo: o lote fica para o próximo ciclo, com o cursor parado — não é falha
@@ -1867,9 +1872,12 @@ async function push(limiteMs = null) {
         return true;
       };
       try {
-        const resposta = await enviarLote({ tabela: t.tabela, linhas: enviadas });
+        const resposta = entradasDosNovos.length
+          ? await enviarLotes([{ tabela: t.tabela, linhas: enviadas }, { tabela: 'movimento_estoque', linhas: entradasDosNovos }])
+          : await enviarLote({ tabela: t.tabela, linhas: enviadas });
         // As linhas que a nuvem recusou por falta do pai vão para o reenvio ANTES de o cursor andar (CAR-F-03).
         await guardarPendentes(t.tabela, resposta);
+        if (entradasDosNovos.length) await guardarPendentes('movimento_estoque', resposta);
         const ultima = r.rows[r.rows.length - 1]; // ordenado pelo keyset → a última é o máximo
         cur = cursorDe(ultima);
         await setState(chave, cur);

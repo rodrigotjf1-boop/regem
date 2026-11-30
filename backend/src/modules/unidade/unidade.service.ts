@@ -10,7 +10,7 @@ import { unidade } from '../../db/schema';
 import { CreateUnidadeDto } from './dto/create-unidade.dto';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { UnidadeUnicaInterceptor } from '../../auth/unidade-unica.interceptor';
-import { alinharCustoAoNumeroDeLojas, contarLojas } from '../../common/custo-loja';
+import { alinharCustoAoNumeroDeLojas, contarLojas, travarLojasDaEmpresa } from '../../common/custo-loja';
 
 // Ator da operação (para auditoria) — vem do @CurrentUser do controller.
 type Ator = { colaboradorId?: string; categoria?: string };
@@ -26,6 +26,7 @@ export class UnidadeService {
   async create(tenantId: string, dto: CreateUnidadeDto, ator?: Ator) {
     // A loja e o custo médio na mesma transação (EST-R2-02): ao virar duas lojas, o custo da que já existia segue certo.
     const row = await this.db.transaction(async (tx) => {
+      await travarLojasDaEmpresa(tx, tenantId); // DP-05: a criação e a remoção ao mesmo tempo esperam a vez
       const antes = await contarLojas(tx, tenantId);
       const [nova] = await tx
         .insert(unidade)
@@ -100,6 +101,7 @@ export class UnidadeService {
     }
     // A loja sai e o custo médio da que ficou passa a ser o do cadastro, na mesma transação (EST-R2-02).
     const row = await this.db.transaction(async (tx) => {
+      await travarLojasDaEmpresa(tx, tenantId); // DP-05: duas remoções ao mesmo tempo esperam a vez (senão nenhuma alinha o custo)
       const antes = await contarLojas(tx, tenantId);
       const [saiu] = await tx
         .update(unidade)

@@ -81,6 +81,9 @@ export default function ProdutosPage() {
   // O custo manual e o preço promocional como vieram do servidor: esvaziar o campo LIMPA (manda null); vazio que já era
   // vazio não manda nada (ERR-636, `lib/campo-opcional.ts`).
   const valoresAntes = useRef<{ precoCusto: string; precoPromocional: string }>({ precoCusto: '', precoPromocional: '' });
+  // A versão (o `updatedAt`) do produto que o formulário leu: o combo salvo confere com ela e, se outra pessoa salvou no meio,
+  // o servidor recusa (409) em vez de gravar por cima (EST-R2-05).
+  const versaoLida = useRef<string | null>(null);
 
   // categoria rápida
   const [catNome, setCatNome] = useState('');
@@ -122,6 +125,7 @@ export default function ProdutosPage() {
   function novo() {
     setEditId(null);
     valoresAntes.current = { precoCusto: '', precoPromocional: '' };
+    versaoLida.current = null;
     setF(vazio());
     setOndeVende(ONDE_VENDE_NOVO);
     setAntesDeVenda(null);
@@ -223,6 +227,7 @@ export default function ProdutosPage() {
       const daLista: any = (produtos as any[]).find((x) => x.id === id);
       setAntesDeVenda(estadoDeVenda(p));
       valoresAntes.current = { precoCusto: String(p.precoCusto ?? ''), precoPromocional: String(p.precoPromocional ?? '') };
+      versaoLida.current = p.updatedAt ? String(p.updatedAt) : null;
       setEditId(id);
       setModalAba('info');
       setFormAberto(true);
@@ -391,6 +396,7 @@ export default function ProdutosPage() {
         for (const k of ['precoVenda', 'precoIfood', 'disponivelBalcao', 'disponivelCardapio', 'noIfood', 'canaisPausados']) delete body[k];
         const { patch, canais } = mudancasAoEditar(antesDeVenda ?? estadoDeVenda(f), estadoDeVenda(f), ifoodLigado);
         Object.assign(body, patch);
+        if (f.tipo === 'combo' && versaoLida.current) body.versao = versaoLida.current;
         await api.atualizarProduto(editId, body);
         for (const c of canais) {
           try {

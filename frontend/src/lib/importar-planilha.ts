@@ -10,11 +10,14 @@ export type LinhaDaPrevia = {
   /** Só na `repetido`: a linha que a bloqueia e o que ela seria sem o bloqueio (o servidor manda — EST-R2-14). */
   repetidoDe?: number;
   situacaoSemRepeticao?: 'novo' | 'parecido';
+  /** O nome e o nome comercial da linha como a gravação os compara (o servidor manda — conferência da R2). */
+  chaves?: string[];
 };
 
 /**
  * A situação DE AGORA (EST-R2-14): a linha repetida só segue bloqueada enquanto a que a bloqueia estiver marcada — é a
  * régua da gravação, que reserva o nome só do que importa de fato. Desmarcada a 1ª, a outra pode entrar.
+ * Olha UM bloqueador só: vale para o servidor antigo, que não manda as `chaves`; com elas, `classificarNaSelecao`.
  */
 export function situacaoNaSelecao(l: LinhaDaPrevia, marcados: ReadonlySet<number>): SituacaoDaLinha {
   if (l.situacao === 'repetido' && l.repetidoDe != null && l.situacaoSemRepeticao && !marcados.has(l.repetidoDe))
@@ -22,12 +25,62 @@ export function situacaoNaSelecao(l: LinhaDaPrevia, marcados: ReadonlySet<number
   return l.situacao;
 }
 
-/** As linhas que vão entrar: importáveis AGORA e marcadas. */
+export type ClasseNaSelecao = { situacao: SituacaoDaLinha; repetidoDe?: number };
+
+/**
+ * A situação de CADA linha na seleção de agora pela MESMA régua gulosa da gravação (`produtos-planilha.service`, `importar`;
+ * conferência da R2, 30/11/2026): na ordem do arquivo, a linha importável MARCADA reserva o nome e o nome comercial dela; a
+ * que bate num nome reservado é pulada. Antes a tela olhava um bloqueador só e um nível só — com dois bloqueadores (o nome
+ * numa linha, o comercial noutra) ou em cascata (a linha liberada reserva o comercial de uma terceira), ela mostrava "Novo" e a
+ * gravação pulava a linha.
+ */
+export function classificarNaSelecao(linhas: LinhaDaPrevia[], marcados: ReadonlySet<number>): Map<number, ClasseNaSelecao> {
+  const out = new Map<number, ClasseNaSelecao>();
+  if (!linhas.every((l) => Array.isArray(l.chaves))) {
+    for (const l of linhas) {
+      const situacao = situacaoNaSelecao(l, marcados);
+      out.set(l.linha, situacao === 'repetido' ? { situacao, repetidoDe: l.repetidoDe } : { situacao });
+    }
+    return out;
+  }
+  const reservadoPor = new Map<string, number>();
+  for (const l of linhas) {
+    const base = l.situacao === 'repetido' ? l.situacaoSemRepeticao : l.situacao;
+    if (!base || base === 'igual') {
+      out.set(l.linha, { situacao: l.situacao === 'igual' ? 'igual' : l.situacao, ...(l.situacao === 'repetido' ? { repetidoDe: l.repetidoDe } : {}) });
+      continue;
+    }
+    const bloqueio = (l.chaves ?? []).map((c) => reservadoPor.get(c)).find((x) => x !== undefined);
+    if (bloqueio !== undefined) {
+      out.set(l.linha, { situacao: 'repetido', repetidoDe: bloqueio });
+      continue;
+    }
+    out.set(l.linha, { situacao: base });
+    if (marcados.has(l.linha)) for (const c of l.chaves ?? []) if (!reservadoPor.has(c)) reservadoPor.set(c, l.linha);
+  }
+  return out;
+}
+
+/** As linhas que vão entrar: importáveis AGORA e marcadas — exatamente as que a gravação cria. */
 export function linhasEscolhidas<T extends LinhaDaPrevia>(linhas: T[], marcados: ReadonlySet<number>): T[] {
+  const classes = classificarNaSelecao(linhas, marcados);
   return linhas.filter((l) => {
-    const s = situacaoNaSelecao(l, marcados);
+    const s = classes.get(l.linha)?.situacao ?? l.situacao;
     return (s === 'novo' || s === 'parecido') && marcados.has(l.linha);
   });
+}
+
+/**
+ * A marcação de quando a prévia chega: os NOVOS marcados, os parecidos não (a pessoa marca só os que forem outro produto) —
+ * pela mesma régua: a linha nova bloqueada por outra marcada fica desmarcada; a que só um parecido (desmarcado) bloqueava, não.
+ */
+export function marcacaoInicial(linhas: LinhaDaPrevia[]): Set<number> {
+  const base = (l: LinhaDaPrevia) => (l.situacao === 'repetido' ? l.situacaoSemRepeticao : l.situacao);
+  const candidatos = new Set(
+    linhas.filter((l) => (Array.isArray(l.chaves) ? base(l) === 'novo' : l.situacao === 'novo')).map((l) => l.linha),
+  );
+  const classes = classificarNaSelecao(linhas, candidatos);
+  return new Set([...candidatos].filter((n) => classes.get(n)?.situacao === 'novo'));
 }
 
 /**

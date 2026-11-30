@@ -14,6 +14,16 @@ import { travarInsumos } from './trava-do-insumo';
 
 const rows = (r: any) => (r.rows ?? r) as any[];
 
+/**
+ * Trava a MUDANÇA no número de lojas da empresa até o fim da transação (DP-05 da conferência da R2, 30/11/2026): duas remoções
+ * ao mesmo tempo de {A, B, C} liam "3 antes" e, cada uma, "2 depois" (a da outra ainda não confirmada) — nenhuma alinhava o
+ * custo e a empresa ficava com UMA loja e o custo na linha dela (o defeito do EST-R2-02 de volta). Chamar antes do `contarLojas`
+ * de quem cria ou remove loja.
+ */
+export async function travarLojasDaEmpresa(tx: any, tenantId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`lojas-da-empresa:${tenantId}`}), 0)`);
+}
+
 export async function contarLojas(db: any, tenantId: string): Promise<number> {
   const r = await db.execute(
     sql`select count(*)::int as n from unidade where tenant_id = ${tenantId} and deleted_at is null`,
@@ -159,10 +169,34 @@ export async function ponderarCustoDaEntrada(
         from movimento_estoque
        where tenant_id = ${tenantId} and item_id = ${itemId}
          and id not in (${sql.join([movimentoId, ...aindaNaoContam].map((x) => sql`${x}::uuid`), sql`, `)})
-         ${loja ? sql`and unidade_id = ${loja}` : sql``}`),
+         ${
+           loja
+             ? sql`and unidade_id = ${loja}`
+             : // Com uma loja só (o custo no cadastro), o saldo é o que a TELA dela mostra (`sqlLojasDoItem`): o das lojas ativas e o
+               // sem loja — nunca o da loja desativada (DP-04 da conferência da R2, 30/11/2026: A com 20 un a R$ 20 e B, desativada,
+               // com 10; a entrada de 10 a R$ 50 em A dava R$ 27,50 com o saldo de B na conta, quando o certo é R$ 30).
+               sql`and (unidade_id is null or unidade_id in (select u.id from unidade u where u.tenant_id = ${tenantId} and u.deleted_at is null))`
+         }`),
   )[0];
   const atual = Number((await custoMedioNaLoja(tx, tenantId, itemId, loja)) ?? 0);
-  const novo = custoMedioPonderado(Number(s?.saldo ?? 0), atual, qtd, custo);
+  let novo = custoMedioPonderado(Number(s?.saldo ?? 0), atual, qtd, custo);
+  // CUSTO 0 CONHECIDO (DP-06 da conferência da R2, 30/11/2026): com o custo médio em 0, o saldo é tratado como de custo
+  // DESCONHECIDO (ERR-630 — a contagem sem custo) e a entrada leva o custo dela. Mas a unidade que entrou de GRAÇA (bonificação,
+  // R$ 0 escrito na nota — EST-R2-03) tem custo conhecido: insumo sem custo, 10 un grátis e depois 10 a R$ 20 dava R$ 20, quando
+  // o certo é R$ 10. Agora só a parte do saldo que veio de entrada grátis pesa como R$ 0; o resto segue desconhecido.
+  if (!(atual > 0) && custo > 0 && Number(s?.saldo ?? 0) > 0) {
+    const g = rows(
+      await tx.execute(sql`
+        select coalesce(sum(quantidade), 0) as q
+          from movimento_estoque
+         where tenant_id = ${tenantId} and item_id = ${itemId} and tipo = 'entrada' and custo_unitario = 0
+           and ref_tipo in ('compra_item', 'recebimento_item', 'producao')
+           and id not in (${sql.join([movimentoId, ...aindaNaoContam].map((x) => sql`${x}::uuid`), sql`, `)})
+           ${loja ? sql`and unidade_id = ${loja}` : sql`and (unidade_id is null or unidade_id in (select u.id from unidade u where u.tenant_id = ${tenantId} and u.deleted_at is null))`}`),
+    )[0];
+    const gratis = Math.min(Number(s?.saldo ?? 0), Number(g?.q ?? 0));
+    if (gratis > 0) novo = (qtd * custo) / (gratis + qtd);
+  }
 
   if (loja) {
     await tx.execute(sql`
