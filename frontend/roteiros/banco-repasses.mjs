@@ -43,6 +43,8 @@ const CONFERENCIAS = {
   ok: {
     caso: 'ok', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 37, jaEstavam: 35, novos: 2, recusados: 1, informativas: 0,
     saldoFinal: 3925030, saldoAnterior: 3842000, fecha: true, entradasNovas: 124030, saidasNovas: 41000, buraco: null, jaEntrouEm: null,
+    // A conta entre os dois saldos vem pronta do servidor (`contaEntreSaldos`, #1531/#1539): a tela não a monta com os "novos".
+    contaDoSaldo: { anterior: 3842000, entradas: 124030, saidas: 41000, retificacao: 0, final: 3925030 },
     novosLista: [
       { data: '2026-11-23', descricao: 'CRED MAQUININHA LOTE 1123', valor: 124030 },
       { data: '2026-11-23', descricao: 'BOLETO · DISTRIBUIDORA *** LTDA · CNPJ **.***.678/0001-** COM UM NOME BEM COMPRIDO', valor: -41000 },
@@ -51,6 +53,17 @@ const CONFERENCIAS = {
   repetido: {
     caso: 'repetido', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-01', ate: '2026-11-22' }, total: 35, jaEstavam: 35, novos: 0, recusados: 0, informativas: 0,
     saldoFinal: 3842000, saldoAnterior: 3842000, fecha: null, entradasNovas: 0, saidasNovas: 0, buraco: null, jaEntrouEm: '2026-11-22T15:00:00.000Z', novosLista: [],
+  },
+  // A conta que NÃO fecha (FIN-R6-04): soma TODOS os lançamentos entre os dois saldos — os R$ 5,00 que já estavam aqui (de um
+  // extrato sem saldo) entram — e o arquivo traz uma correção do banco (FIN-R3-08).
+  naofecha: {
+    caso: 'ok', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 37, jaEstavam: 35, novos: 2, recusados: 0, informativas: 0,
+    saldoFinal: 3930030, saldoAnterior: 3842000, fecha: false, entradasNovas: 124030, saidasNovas: 41000, buraco: null, jaEntrouEm: null, corrigidos: 1,
+    contaDoSaldo: { anterior: 3842000, entradas: 124530, saidas: 41000, retificacao: 0, final: 3930030 },
+    novosLista: [
+      { data: '2026-11-23', descricao: 'CRED MAQUININHA LOTE 1123', valor: 124030 },
+      { data: '2026-11-23', descricao: 'BOLETO · DISTRIBUIDORA *** LTDA · CNPJ **.***.678/0001-** COM UM NOME BEM COMPRIDO', valor: -41000 },
+    ],
   },
   outra: { caso: 'outra_conta', conta: { banco: '341', final: '7306' }, contaDaLoja: { banco: '341', final: '4821' } },
   naoabre: { caso: 'nao_abre', motivo: 'Ele veio em PDF, e o Regem lê o extrato em OFX.' },
@@ -214,7 +227,7 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     ok(a.length === 0, `${w}px: importar, passo 1${a.length ? ` (${umaLinha(a.join(' | '))})` : ''}`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
-    for (const c of ['ok', 'repetido', 'outra', 'naoabre', 'buraco']) {
+    for (const c of ['ok', 'naofecha', 'repetido', 'outra', 'naoabre', 'buraco']) {
       estado.cenario = c;
       await irAoPasso2(page);
       a = await medir(page);
@@ -375,6 +388,14 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
       const x = (await g.innerText()).replace(/\s+/g, ' ');
       return x;
     };
+    t = await caso('naofecha');
+    ok(
+      t.includes('O saldo do arquivo não fecha: R$ 38.420,00 +R$ 1.245,30 −R$ 410,00 = R$ 39.255,30, e o arquivo diz R$ 39.300,30.') &&
+        t.includes('até os que já estavam aqui') && !t.includes('A conta fecha'),
+      `conta que não fecha: a conta com todos os lançamentos entre os saldos e o que o arquivo diz (${umaLinha(t.slice(t.indexOf('O saldo'), t.indexOf('O saldo') + 200))})`,
+    );
+    ok(/Correções do banco 1/.test(t), 'conta que não fecha: a linha "Correções do banco" com a correção do arquivo');
+    await page.keyboard.press('Escape');
     t = await caso('repetido');
     ok(t.includes('Esse arquivo já entrou em 22/11.') && t.includes('35 lançamentos dele já estão aqui, e nada vai duplicar'), 'arquivo repetido: a frase do protótipo');
     ok((await g.getByRole('button', { name: 'Importar', exact: true }).count()) === 0, 'arquivo repetido: sem botão de importar');
