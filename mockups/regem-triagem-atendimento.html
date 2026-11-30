@@ -1,0 +1,1614 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Triagem da Central de atendimento (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO DA TRIAGEM DA CENTRAL DE ATENDIMENTO — versão 1 (29/11/2026), para o dono APROVAR antes de qualquer código.
+   Fase Q2 de docs/plano-atendente-qualidade.md (decisões Q-2, Q-3 e Q-4). Continua o mockups/regem-central-atendimento.html
+   (aprovado em 02/11/2026, versão 3 de 04/11): mesmos tokens, mesmo shell, a fila com o caso ao lado (no estreito, o caso
+   vira folha por cima), os blocos, a gaveta, os diálogos e o modelo de ajustes do mockups/regem-configuracoes.html.
+   O que é novo: os 5 NÍVEIS (🔴 Imediato · 🟠 Muito urgente · 🟡 Urgente · 🟢 Pouco urgente · 🔵 Não urgente), cada um com o
+   tempo-alvo; a fila por nível e, dentro do nível, quem espera há mais tempo primeiro (hoje o mais novo fica em cima); o
+   "por que" de cada nível (a IA propõe, o Regem confere os sinais, vale o maior); o histórico da cor; "Mudar o nível" com o
+   motivo obrigatório; a subida pela espera; o aviso ao gerente por nível; e o mesmo no app de atendimento e no WhatsApp do
+   gerente. Os exemplos saem do catálogo das situações (docs/atendimento-situacoes.md, Q1).
+   Nada aqui fala com o Regem; os nomes, pedidos e valores são inventados. A hora é simulada (20:16) e anda pelo botão
+   "Avançar 5 min" da barra do protótipo, para mostrar a subida da cor e os avisos.
+   Regras de tela: a cor NUNCA sozinha (sempre o nome do nível junto; o emoji é decorativo, escondido do leitor de tela);
+   contraste medido pela fórmula da WCAG (os números estão nas Notas); nenhuma barra de rolagem para o lado — a fila e o
+   caso, as tabelas e os ajustes se arrumam pelo ESPAÇO da peça (@container), não pela janela (V45, ERR-219); a tabela que
+   não cabe vira cartões; as abas quebram a linha; Esc fecha só o diálogo de cima; o foco não sai do diálogo aberto. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --radius:12px;
+  --c-ig:#B02E7A; --c-fb:#0866FF; --c-wa:#0B6E3A; --c-ifood:#C3122B; --c-99:#FFD21F; --c-99-ink:#2A2300; --c-card:#7A5209; --c-card-bg:#FCF1DD;
+  /* Triagem: fundo claro + texto escuro de cada nível (selo) e a faixa da borda do cartão. Contraste medido (Notas):
+     texto no selo de 6,80:1 a 7,48:1; texto do nível no cartão branco de 8,19:1 a 9,14:1; faixa no branco de 4,05:1 a 5,63:1. */
+  --n1-bg:#FBE3E3; --n1-ink:#8C1C1C; --n1-faixa:#C42B2B;
+  --n2-bg:#FDE6D3; --n2-ink:#863708; --n2-faixa:#C95A12;
+  --n3-bg:#FAF0C2; --n3-ink:#634800; --n3-faixa:#A07800;
+  --n4-bg:#DCF1E3; --n4-ink:#135733; --n4-faixa:#2B8551;
+  --n5-bg:#E1ECF8; --n5-ink:#1C4B7C; --n5-faixa:#3874BD;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.proto .ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px}
+.proto .ctl button{min-height:32px;padding:0 10px;border-radius:8px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-size:12.5px;font-weight:600}
+.proto .ctl button[aria-pressed="true"]{background:#2C6699;border-color:#2C6699;color:#fff}
+.proto .ctl .hora{font-family:var(--mono);font-weight:700;color:#fff;background:#13283A;border:1px solid #2E4456;border-radius:8px;padding:4px 8px}
+
+/* shell do Regem (o mesmo da Central) */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:calc(100vh - 58px)}
+.lado{background:var(--navy);color:#C9D6E2;padding:14px 10px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.lado .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 14px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado .marca svg{width:28px;height:28px}
+.lado .it{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:36px;text-align:left;border:none;background:transparent;color:inherit;padding:6px 10px;border-radius:10px;font-weight:600;font-size:14px}
+.lado .it.sub{padding-left:26px;font-size:13.5px}
+.lado .it:hover{background:rgba(255,255,255,.06);color:#fff}
+.lado .it[aria-current="page"]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+.lado .grupo-menu{padding:8px 10px 2px;color:#fff;font-weight:700;font-size:14px}
+.lado .badge{font-family:var(--mono);font-size:11.5px;font-weight:700;background:var(--crit);color:#fff;border-radius:999px;padding:1px 7px}
+.topo{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+.topo .menu-bt{display:none}
+.topo .onde{font-size:13px;color:var(--ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topo .dir{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px}
+.sino{position:relative;min-width:42px;min-height:42px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-size:18px}
+.sino b{position:absolute;top:-6px;right:-6px;font-family:var(--mono);font-size:11px;background:var(--crit);color:#fff;border-radius:999px;padding:1px 6px}
+.quem{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+.quem .av{width:32px;height:32px;border-radius:50%;background:#1D3B4D;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:13px}
+.pop-sino{position:absolute;right:12px;top:calc(100% + 6px);width:min(380px,calc(100vw - 32px));background:var(--card);border:1px solid var(--line-2);border-radius:var(--radius);box-shadow:0 12px 40px rgba(15,34,48,.18);z-index:30;padding:10px}
+.pop-sino h3{font-family:var(--display);font-size:15px;margin:2px 4px 8px}
+.pop-sino .pi{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);border-left-width:5px;margin-bottom:6px;width:100%;text-align:left;background:#fff}
+.pop-sino .pi:hover{border-color:var(--ink-2)}
+.pop-sino .pi .l1{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+main{min-width:0;padding:18px 22px 110px;container-type:inline-size;container-name:principal}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#7A5209}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
+.resumo{color:var(--ink-2);font-size:13.5px;margin:0 0 12px}
+.cab-atend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}
+.cab-atend h1{font-size:21px;margin:0;white-space:nowrap}
+.cab-atend .resumo{flex:1 1 18rem;min-width:0;margin:0;overflow-wrap:anywhere}
+.cab-atend .bt{min-height:36px;padding:0 12px;font-size:13.5px}
+
+/* situações e filtros */
+.sits{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.sit{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;color:var(--ink-2)}
+.sit b{font-family:var(--mono);font-size:13px;background:#EEF2F6;color:var(--ink);border-radius:999px;padding:1px 8px}
+.sit[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sit[aria-pressed="true"] b{background:rgba(255,255,255,.18);color:#fff}
+.sit.crit b{background:var(--crit-bg);color:var(--crit)}
+.sit[aria-pressed="true"].crit b{background:rgba(255,255,255,.18);color:#fff}
+/* a situação de cada nível: a contagem no fundo do nível (o nome escrito ao lado) */
+.sit.sn1 b{background:var(--n1-bg);color:var(--n1-ink)} .sit.sn2 b{background:var(--n2-bg);color:var(--n2-ink)}
+.sit.sn3 b{background:var(--n3-bg);color:var(--n3-ink)} .sit.sn4 b{background:var(--n4-bg);color:var(--n4-ink)}
+.sit.sn5 b{background:var(--n5-bg);color:var(--n5-ink)}
+.sit[aria-pressed="true"].sn1 b,.sit[aria-pressed="true"].sn2 b,.sit[aria-pressed="true"].sn3 b,.sit[aria-pressed="true"].sn4 b,.sit[aria-pressed="true"].sn5 b{box-shadow:0 0 0 2px #fff}
+.filtros{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.filtros.linha{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:transparent;border:0;padding:0;margin-bottom:12px}
+.campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.campo label,.rot{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.campo input,.campo select,.campo textarea{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:#fff;width:100%;min-width:0}
+.campo textarea{padding:8px 12px;min-height:72px;resize:vertical}
+.filtros.linha .campo{flex-direction:row;align-items:center;gap:6px;max-width:100%}
+.filtros.linha .campo label{white-space:nowrap}
+.filtros.linha .larga{flex:1 1 15rem}
+.filtros.linha select{width:auto;max-width:100%;min-height:38px}
+.filtros.linha input{min-height:38px}
+@container principal (max-width:520px){.filtros.linha .campo{flex:1 1 100%}.filtros.linha select{flex:1 1 auto}}
+.ajuda{font-size:12.5px;color:var(--ink-2)}
+.erro{font-size:12.5px;font-weight:700;color:var(--crit)}
+
+/* botões */
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-2)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt.ok{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700}
+.bt.leve{border-color:transparent;background:transparent;color:var(--info);font-weight:700;padding:0 8px}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+
+/* chips de canal e selos (os da Central) */
+.canal{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:800;letter-spacing:.02em;border-radius:6px;padding:2px 7px;white-space:nowrap}
+.canal.wa{background:var(--c-wa);color:#fff} .canal.ifood{background:var(--c-ifood);color:#fff}
+.canal.ig{background:var(--c-ig);color:#fff} .canal.fb{background:var(--c-fb);color:#fff}
+.canal.n99{background:var(--c-99);color:var(--c-99-ink)} .canal.card{background:var(--c-card-bg);color:var(--c-card);border:1px solid #E9CF9E}
+.selo{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;white-space:nowrap}
+.selo.neutro{background:#EEF2F6;color:var(--ink-2)} .selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.info{background:var(--info-bg);color:var(--info)}
+
+/* o SELO DO NÍVEL: sempre o nome escrito; o emoji é decorativo */
+.nivel{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-weight:800;font-size:12.5px;line-height:1.35;white-space:nowrap;border:1px solid}
+.nivel.mini{font-size:11.5px;padding:0 7px;font-weight:700}
+.nivel.grande{font-size:15px;padding:4px 12px}
+.nivel.n1{background:var(--n1-bg);color:var(--n1-ink);border-color:var(--n1-faixa)}
+.nivel.n2{background:var(--n2-bg);color:var(--n2-ink);border-color:var(--n2-faixa)}
+.nivel.n3{background:var(--n3-bg);color:var(--n3-ink);border-color:var(--n3-faixa)}
+.nivel.n4{background:var(--n4-bg);color:var(--n4-ink);border-color:var(--n4-faixa)}
+.nivel.n5{background:var(--n5-bg);color:var(--n5-ink);border-color:var(--n5-faixa)}
+.nv1{--faixa:var(--n1-faixa)} .nv2{--faixa:var(--n2-faixa)} .nv3{--faixa:var(--n3-faixa)} .nv4{--faixa:var(--n4-faixa)} .nv5{--faixa:var(--n5-faixa)}
+.tempo{font-family:var(--mono);font-weight:700;font-size:12.5px;color:var(--ink-2)}
+.tempo.perto{color:var(--warn)} .tempo.passou{color:var(--crit)} .tempo.ok{color:var(--ok)}
+.pos{font-family:var(--mono);font-weight:700;color:var(--ink)}
+
+/* fila + caso: duas colunas quando a peça tem espaço; uma só (caso em folha por cima) quando não tem */
+.corpo{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.corpo[data-modo="duplo"]{grid-template-columns:minmax(300px,390px) minmax(0,1fr);align-items:start}
+.fila{display:flex;flex-direction:column;gap:8px;min-width:0}
+.fila .cab{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;align-items:baseline;font-size:12.5px;color:var(--ink-2);padding:0 2px}
+.fila .cab strong{font-family:var(--display);font-size:15px;color:var(--ink)}
+.grupo-fila{display:flex;flex-direction:column;gap:8px;margin-bottom:6px}
+.gf-cab{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:4px 2px 0;font-size:12.5px;font-weight:600;color:var(--ink-2);font-family:var(--body)}
+.grupo-fila [role="list"]{display:flex;flex-direction:column;gap:8px}
+.item{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-left:6px solid var(--faixa,var(--line-2));border-radius:var(--radius);padding:10px 12px}
+.item:hover{border-color:var(--line-2);border-left-color:var(--faixa)}
+.item[aria-current="true"]{border-color:var(--gold);border-left-color:var(--faixa);box-shadow:0 0 0 2px var(--gold)}
+.item.feito{opacity:.75}
+.item .l1{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.item .l1 .dir{margin-left:auto;display:flex;gap:6px;align-items:center}
+.item .tit{font-weight:700;margin-top:5px;overflow-wrap:anywhere}
+.item .motivo{font-size:14px;margin-top:1px;overflow-wrap:anywhere}
+.item .l3{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:12.5px;color:var(--ink-2);margin-top:5px;overflow-wrap:anywhere}
+.item .pq-curto{min-width:0}
+.item .pq-curto b{color:var(--ink)}
+.vazio{padding:28px 16px;text-align:center;color:var(--ink-2);background:var(--card);border:1px dashed var(--line-2);border-radius:var(--radius)}
+.vazio .grande{font-size:28px}
+.esq{height:92px;border-radius:var(--radius);background:linear-gradient(90deg,#E6ECF2 0%,#F3F6F9 50%,#E6ECF2 100%);background-size:200% 100%;animation:brilho 1.3s linear infinite}
+@keyframes brilho{from{background-position:200% 0}to{background-position:0 0}}
+.nota{border-left:4px solid var(--info);background:var(--info-bg);padding:10px 12px;border-radius:8px;font-size:14px;margin:0}
+.nota.warn{border-color:var(--warn);background:var(--warn-bg)} .nota.ok{border-color:var(--ok);background:var(--ok-bg)}
+
+/* o caso */
+.caso{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);min-width:0;container-type:inline-size;container-name:caso}
+.caso .c-topo{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-start;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line)}
+.caso .c-tit{min-width:0;flex:1 1 260px}
+.caso .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.caso .c-topo h2{font-family:var(--display);font-size:19px;margin:6px 0 2px;overflow-wrap:anywhere}
+.caso .c-topo .sub{font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.caso .voltar{display:none}
+.caso .c-corpo{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:14px 16px}
+@container caso (min-width:780px){.caso .c-corpo{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}}
+.col{display:flex;flex-direction:column;gap:14px;min-width:0}
+.bloco{border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}
+.bloco > h3{font-family:var(--display);font-size:14px;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bloco > h3 .dir{margin-left:auto;font-family:var(--body);font-size:12px;font-weight:600;color:var(--ink-2)}
+/* bloco "Por que 🟠 Muito urgente" */
+.bloco.porque{border-left:6px solid var(--faixa);background:#FBFCFE}
+.bloco.porque > h3{font-size:16px}
+.alvo-l{margin:0 0 10px;font-size:14px;overflow-wrap:anywhere}
+.pq{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;margin:0 0 12px;font-size:14px}
+.pq dt{font-weight:700;color:var(--ink-2);font-size:12.5px;padding-top:2px}
+.pq dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.pq q{color:var(--ink)}
+@container caso (max-width:440px){.pq{grid-template-columns:minmax(0,1fr)}.pq dt{padding-top:6px}}
+.sinais{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.sinais li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 6px;align-items:start}
+.sinais .mk{font-weight:800;text-align:center}
+.sinais li.sim .mk{color:var(--ok)} .sinais li.nao{color:var(--ink-2)}
+.sinais .ef{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.hist{list-style:none;margin:0 0 8px;padding:0;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+.hist li{display:grid;grid-template-columns:46px minmax(0,1fr);gap:8px;align-items:start}
+.hist .h{font-family:var(--mono);color:var(--ink-2);padding-top:1px}
+.hist li span:last-child{overflow-wrap:anywhere}
+.resumo-robo{background:#F6F9FC}
+.resumo-robo p{margin:0;font-size:14px;overflow-wrap:anywhere}
+.msgs{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow-y:auto;padding:2px}
+.msg{max-width:88%;padding:7px 10px;border-radius:12px;font-size:14px;overflow-wrap:anywhere}
+.msg small{display:block;font-size:11px;color:var(--ink-2);margin-top:2px}
+.msg.cli{background:#EEF2F6;align-self:flex-start;border-top-left-radius:4px}
+.msg.robo{background:#E6F0F8;align-self:flex-end;border-top-right-radius:4px}
+.msg.loja{background:#FCF1DD;align-self:flex-end;border-top-right-radius:4px}
+.prontas{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.pronta{min-height:34px;padding:4px 10px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-size:13px;text-align:left}
+.escrever{display:flex;gap:8px;align-items:flex-end}
+.escrever textarea{flex:1;min-width:0;min-height:44px;border:1px solid var(--line-2);border-radius:10px;padding:8px 10px;resize:vertical}
+.itens{width:100%;border-collapse:collapse;font-size:13.5px}
+.itens td{padding:4px 0;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.itens td.v{text-align:right;font-family:var(--mono);white-space:nowrap;padding-left:8px}
+.linha-tempo{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.linha-tempo li{display:grid;grid-template-columns:46px minmax(0,1fr);gap:8px}
+.linha-tempo .h{font-family:var(--mono);color:var(--ink-2)}
+
+/* modo uma coluna: o caso abre numa folha por cima da página */
+.folha{position:fixed;inset:0;z-index:40;background:rgba(15,34,48,.45);display:flex;justify-content:flex-end}
+.folha > .caso{width:min(760px,100%);height:100%;overflow-y:auto;border-radius:0;border:none}
+.folha .caso .voltar{display:inline-flex}
+
+/* toast */
+.toasts{position:fixed;bottom:16px;right:16px;z-index:70;display:flex;flex-direction:column;gap:8px;width:min(400px,calc(100vw - 32px))}
+.toast{background:var(--navy);color:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 12px 40px rgba(0,0,0,.25);display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;overflow-wrap:anywhere}
+.toast > span{flex:1 1 200px;min-width:0}
+.toast .bt{min-height:34px;margin-left:auto}
+
+/* diálogos e gaveta */
+.fundo{position:fixed;inset:0;background:rgba(15,34,48,.55);z-index:60;display:grid;place-items:center;padding:16px}
+.dlg{background:var(--card);border-radius:14px;width:min(560px,100%);max-height:calc(100vh - 32px);overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.dlg header{padding:14px 16px;border-bottom:1px solid var(--line)}
+.dlg header h2{font-family:var(--display);font-size:18px;margin:0;overflow-wrap:anywhere}
+.dlg .meio{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.opcoes{display:flex;flex-wrap:wrap;gap:8px}
+.opcao{flex:1 1 150px;min-height:48px;border-radius:10px;border:1px solid var(--line-2);background:#fff;padding:6px 10px;font-weight:600;font-size:13.5px;text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.opcao[aria-pressed="true"]{border-color:var(--gold);background:#FFF6E4;box-shadow:inset 0 0 0 2px var(--gold)}
+.opcao[disabled]{opacity:.6;cursor:not-allowed}
+.fundo.lado-dir{display:flex;justify-content:flex-end;align-items:stretch;padding:0}
+.dlg.gaveta{width:min(460px,100%);height:100%;max-height:none;border-radius:0;display:flex;flex-direction:column}
+.dlg.gaveta .meio{flex:1;overflow-y:auto}
+.lista-niveis{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.lista-niveis li{border:1px solid var(--line);border-left:6px solid var(--faixa);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:3px}
+.lista-niveis li .l1{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.lista-niveis b.alvo{font-family:var(--mono);font-size:13px}
+
+/* ajustes (modelo do mockups/regem-configuracoes.html) */
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:12px}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,300px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:none}
+.aj .rot-aj{font-weight:600;display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.aj .ajuda{display:block;margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj.invalido{background:var(--crit-bg);box-shadow:inset 3px 0 0 var(--crit)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 8px;min-width:0}
+.aj .ctrl select,.aj .ctrl input{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:#fff;min-width:0}
+.aj .ctrl select{width:100%}
+.aj .ctrl input[type="number"]{width:7.5rem;font-family:var(--mono)}
+.aj .ctrl input[aria-invalid="true"]{border-color:var(--crit);box-shadow:0 0 0 1px var(--crit)}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2);white-space:nowrap}
+.aj .ctrl .erro{flex-basis:100%;text-align:right}
+.aj .fixo{font-weight:700;font-size:14px;text-align:right;overflow-wrap:anywhere}
+.aj .liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+.aj.nota-g{grid-template-columns:minmax(0,1fr)}
+@container principal (max-width:640px){.aj{grid-template-columns:minmax(0,1fr)}.aj .ctrl{justify-content:flex-start}.aj .ctrl .erro{text-align:left}.aj .fixo{text-align:left}}
+.chave{position:relative;width:52px;height:30px;border-radius:999px;border:none;background:#8796A5;flex:none}
+.chave::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}
+.chave[aria-checked="true"]{background:var(--ok)}
+.chave[aria-checked="true"]::after{left:25px}
+.salvar{position:fixed;left:0;right:0;bottom:0;background:var(--navy);color:#fff;padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:flex-end;z-index:25}
+.salvar .msg-s{margin-right:auto;font-weight:600;min-width:0}
+.salvar .msg-s .erro-b{display:block;color:#FFC9C9;font-size:13px}
+.salvar .bt{min-height:38px}
+.salvar .bt:not(.pri){background:transparent;color:#fff;border-color:rgba(255,255,255,.45)}
+
+/* páginas de explicação (Como o nível é decidido) e notas */
+.pagina{max-width:1180px;margin:0 auto;padding:20px 16px 80px;container-type:inline-size;container-name:pagina}
+.pagina > h1{margin-bottom:6px}
+.intro{font-size:15.5px;color:var(--ink-2);margin:0 0 14px;max-width:820px}
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin:0 0 14px;min-width:0}
+.cartao > h2{font-family:var(--display);font-size:19px;margin:0 0 8px}
+.cartao > h3{font-family:var(--display);font-size:15.5px;margin:14px 0 6px}
+.cartao p,.cartao li{font-size:15px}
+.cartao ul,.cartao ol{padding-left:22px;margin:6px 0}
+.cartao code{overflow-wrap:anywhere;font-size:13.5px}
+.niveis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px}
+.niv{border:1px solid var(--line);border-top:6px solid var(--faixa);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.niv .alvo{font-family:var(--mono);font-size:20px;font-weight:700}
+.niv .alvo small{font-family:var(--body);font-size:12.5px;font-weight:600;color:var(--ink-2);display:block}
+.niv p{margin:0;font-size:14px}
+.niv .ex{font-size:13px;color:var(--ink-2)}
+.fluxo{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;counter-reset:passo}
+.fluxo li{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#F7F9FC;counter-increment:passo;min-width:0}
+.fluxo li::before{content:counter(passo);display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;font-family:var(--mono);font-weight:700;font-size:13px;margin-right:6px}
+.fluxo li b{font-family:var(--display)}
+.fluxo li p{margin:6px 0 0;font-size:14px}
+.subida{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:0}
+.subida li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px dashed var(--line-2)}
+.subida li:first-child{border-top:0}
+.subida .h{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
+.subida li > span:last-child{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0;overflow-wrap:anywhere}
+/* tabela que vira cartões quando a PEÇA não tem espaço (nunca pela janela) */
+.tab-c{width:100%;border-collapse:collapse;font-size:14px}
+.tab-c caption{text-align:left;font-size:13px;color:var(--ink-2);padding:0 0 8px}
+.tab-c th{text-align:left;font-size:12.5px;color:var(--ink-2);padding:8px 10px;border-bottom:2px solid var(--line);vertical-align:bottom}
+.tab-c td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.tab-c .rot-m{display:none;font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:2px}
+.tab-c td.cor{white-space:nowrap}
+.tab-c .num{font-family:var(--mono);font-weight:700;white-space:nowrap}
+@container pagina (max-width:760px){
+  .tab-c,.tab-c tbody,.tab-c tr,.tab-c td{display:block;width:100%}
+  .tab-c thead{display:none}
+  .tab-c caption{display:block}
+  .tab-c tr{border:1px solid var(--line);border-left:6px solid var(--faixa,var(--line-2));border-radius:10px;padding:8px 12px;margin-bottom:8px;background:var(--card)}
+  .tab-c td{border:0;padding:4px 0}
+  .tab-c td.cor{white-space:normal}
+  .tab-c .rot-m{display:block}
+}
+.decs{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.dec{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0;min-width:0}
+.dec .cod{display:inline-block;font-family:var(--mono);font-weight:700;font-size:12.5px;background:var(--navy);color:#fff;border-radius:6px;padding:1px 7px;margin-right:6px}
+.dec .perg{font-weight:700}
+.dec .ops{margin:6px 0;padding-left:20px;font-size:14px}
+.dec .ops li{margin:0 0 3px;font-size:14px}
+.dec .ops li.rec{font-weight:700}
+.dec .porque-rec{margin:0;background:#FFF6E4;border-left:4px solid var(--gold);border-radius:6px;padding:6px 10px;font-size:14px}
+.fase{border:1px solid var(--line);border-left:6px solid var(--navy);border-radius:10px;padding:10px 12px;margin:10px 0;min-width:0}
+.fase h3{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.mig{display:inline-block;font-size:11.5px;font-weight:800;letter-spacing:.04em;background:var(--warn-bg);color:var(--warn);border:1px solid #F0CDB8;border-radius:6px;padding:1px 7px;margin-left:4px}
+
+/* celular (app de atendimento e WhatsApp do gerente) */
+.vitrine{padding:20px 16px 60px;display:flex;flex-wrap:wrap;gap:28px 24px;justify-content:center}
+.tela-app{width:min(360px,100%);display:flex;flex-direction:column;gap:8px;margin:0}
+.tela-app > figcaption{font-size:13.5px;color:var(--ink-2)}
+.tela-app > figcaption strong{display:block;font-family:var(--display);color:var(--ink);font-size:15px}
+.fone{width:100%;height:700px;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{height:100%;border-radius:20px;background:#EDF0F4;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.fone.cresce{height:auto;min-height:640px}
+.fone.cresce .vidro{min-height:620px}
+.barra-sis{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:#C9D6E2;background:#0F2230;padding:4px 14px}
+.a-topo{background:#0F2230;color:#fff;padding:8px 14px 12px}
+.a-topo .l1{display:flex;align-items:center;gap:8px}
+.a-topo .nome{font-family:var(--display);font-weight:800;font-size:16px}
+.a-topo .loja{font-size:12px;color:#9FB2C4}
+.a-topo .av{margin-left:auto;width:32px;height:32px;border-radius:50%;background:#1D3B4D;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:13px}
+.conexao{display:flex;align-items:center;gap:6px;font-size:12px;color:#BFE8D8;margin-top:6px}
+.conexao i{width:8px;height:8px;border-radius:50%;background:#2BD18F;display:inline-block}
+.a-meio{flex:1;overflow-y:auto;padding:12px}
+.a-sec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;font-weight:700;color:var(--ink-2);margin:6px 2px}
+.a-card{background:#fff;border:1px solid var(--line);border-left:6px solid var(--faixa,var(--line));border-radius:14px;padding:12px;margin-bottom:10px;min-width:0}
+.a-card .l1{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.a-card .l1 .dir{margin-left:auto}
+.a-card .tit{font-weight:700;font-size:15px;margin-top:6px;overflow-wrap:anywhere}
+.a-card .fala{font-size:13.5px;color:var(--ink-2);margin-top:2px;overflow-wrap:anywhere}
+.a-card .bt{width:100%;min-height:48px;margin-top:10px;font-size:15px}
+.a-nav{display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid var(--line)}
+.a-nav button{min-height:56px;border:none;background:none;font-size:12px;font-weight:700;color:var(--ink-2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.a-nav button[aria-current="page"]{color:var(--ink);box-shadow:inset 0 3px 0 var(--gold)}
+.a-nav b{font-family:var(--mono);font-size:11px;background:var(--crit);color:#fff;border-radius:999px;padding:0 6px}
+.a-volta{display:flex;align-items:center;gap:8px;background:#0F2230;color:#fff;padding:10px 14px}
+.a-volta button{border:none;background:none;color:#fff;font-size:15px;font-weight:700;min-height:40px;padding:0}
+.a-baixo{background:#fff;border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.a-baixo .acoes .bt{flex:1 1 0}
+.bloqueio{height:100%;background:linear-gradient(160deg,#1D3B4D,#0B1822);color:#fff;padding:22px 14px;display:flex;flex-direction:column;gap:10px}
+.bloqueio .hora-g{font-family:var(--display);font-size:54px;font-weight:700;text-align:center;line-height:1}
+.bloqueio .data{text-align:center;color:#9FB2C4;font-size:13px;margin-bottom:10px}
+.notif{background:rgba(255,255,255,.97);color:var(--ink);border-radius:16px;padding:10px 12px;border-left:6px solid var(--faixa,transparent)}
+.notif .app-n{display:flex;gap:6px;font-size:11.5px;color:var(--ink-2);font-weight:600}
+.notif .app-n span:last-child{margin-left:auto}
+.notif .t{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:700;margin-top:4px;font-size:14px}
+.notif .d{font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.notif .acs{display:flex;gap:6px;margin-top:8px}
+.notif .acs button{flex:1;min-height:38px;border-radius:10px;border:none;background:#EEF2F6;font-weight:700;font-size:13px;color:var(--info)}
+.wa-topo{display:flex;align-items:center;gap:10px;background:#1F3A4D;color:#fff;padding:9px 12px}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:var(--gold);color:var(--on-gold);display:grid;place-items:center;font-weight:800;font-size:13px;flex:none}
+.wa-topo b{display:block;font-size:14px}
+.wa-topo small{font-size:11.5px;color:#C9D6E2}
+.wa-chat{flex:1;padding:12px 10px;display:flex;flex-direction:column;gap:8px;background:#E9E4DC}
+.wa-dia{align-self:center;font-size:11.5px;background:#fff;color:var(--ink-2);border-radius:8px;padding:3px 10px}
+.bolha{max-width:88%;background:#fff;color:var(--ink);border-radius:10px;padding:8px 10px 6px;font-size:13.5px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9F2D0}
+.bolha small{display:block;text-align:right;font-family:var(--mono);font-size:10.5px;color:var(--ink-2);margin-top:2px}
+.bolha .lk{color:var(--info);font-weight:600}
+.bolha .cab-m{display:block;font-weight:800;font-family:var(--display);margin-bottom:2px}
+.wa-bts{display:flex;flex-direction:column;gap:4px;max-width:88%}
+.wa-bts button{min-height:40px;border:none;border-radius:10px;background:#fff;color:var(--info);font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.08)}
+.wa-bts button[disabled]{cursor:default}
+
+/* telas estreitas: o menu lateral some (no app é o ☰) */
+@media (max-width:900px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .lado{display:none}
+  .topo .menu-bt{display:inline-flex;min-width:42px;min-height:42px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);align-items:center;justify-content:center;font-size:18px}
+  main{padding:14px 14px 110px}
+  .topo{padding:8px 12px}
+  .quem .nome-u{display:none}
+}
+</style>
+</head>
+<body>
+
+<div class="proto" role="region" aria-label="Controles do protótipo">
+  <strong>Protótipo · Triagem do atendimento</strong>
+  <div class="abas" role="group" aria-label="Ver">
+    <button type="button" class="aba" data-vista="pc" aria-pressed="true">Tela do PC</button>
+    <button type="button" class="aba" data-vista="regra" aria-pressed="false">Como o nível é decidido</button>
+    <button type="button" class="aba" data-vista="aj" aria-pressed="false">Ajustes</button>
+    <button type="button" class="aba" data-vista="cel" aria-pressed="false">No celular</button>
+    <button type="button" class="aba" data-vista="notas" aria-pressed="false">Notas e decisões</button>
+  </div>
+  <div class="ctl" id="ctl-pc" role="group" aria-label="Estado da fila">
+    <span>Fila:</span>
+    <button type="button" data-estado="com" aria-pressed="true">com casos</button>
+    <button type="button" data-estado="vazia" aria-pressed="false">vazia</button>
+    <button type="button" data-estado="carregando" aria-pressed="false">carregando</button>
+    <button type="button" data-estado="erro" aria-pressed="false">sem conexão</button>
+    <span>Hora simulada:</span><span class="hora" id="hora-sim" aria-live="polite">20:16</span>
+    <button type="button" id="avancar">Avançar 5 min</button>
+    <button type="button" id="reiniciar">Voltar às 20:16</button>
+    <button type="button" id="simular">Simular caso novo (Imediato)</button>
+  </div>
+  <span class="obs">Dados inventados. Nada aqui fala com o Regem.</span>
+</div>
+
+<!-- ============ TELA DO PC e AJUSTES (o mesmo shell da Central) ============ -->
+<div class="app" id="shell">
+  <nav class="lado" aria-label="Menu principal">
+    <div class="marca"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="#E8A845" stroke-width="2"/><text x="16" y="21" text-anchor="middle" font-family="Archivo" font-weight="800" font-size="12" fill="#fff">R.O</text></svg>Regem</div>
+    <button type="button" class="it">Dashboard</button>
+    <button type="button" class="it">PDV · Balcão</button>
+    <div class="grupo-menu">Delivery</div>
+    <button type="button" class="it sub">Painel</button>
+    <button type="button" class="it sub">Mapa ao vivo</button>
+    <button type="button" class="it sub">Clientes</button>
+    <button type="button" class="it sub">WhatsApp</button>
+    <button type="button" class="it sub" id="menu-config" data-ir="aj">Configurações</button>
+    <button type="button" class="it" id="menu-atend" data-ir="pc" aria-current="page"><span>Atendimento</span><span class="badge" id="badge-menu">14</span></button>
+    <button type="button" class="it">Tarefas</button>
+    <button type="button" class="it">Estoque</button>
+    <button type="button" class="it">Financeiro</button>
+    <div class="grupo-menu">Relatórios</div>
+    <button type="button" class="it sub">Atendimento</button>
+    <button type="button" class="it">Configurações</button>
+  </nav>
+  <div style="min-width:0">
+    <header class="topo">
+      <button type="button" class="menu-bt" aria-label="Menu (no Regem abre o menu lateral)">☰</button>
+      <span class="onde" id="onde">Atendimento</span>
+      <div class="dir">
+        <button type="button" class="sino" id="sino" aria-expanded="false" aria-controls="pop-sino" aria-label="Avisos de atendimento: 14 abertos">🔔<b id="badge-sino">14</b></button>
+        <span class="quem"><span class="av" aria-hidden="true">AN</span><span class="nome-u">Ana · gerente · Loja Centro</span></span>
+      </div>
+      <div class="pop-sino" id="pop-sino" hidden role="dialog" aria-label="Avisos de atendimento">
+        <h3>Atendimento · o que vem primeiro</h3>
+        <div id="pop-lista"></div>
+        <button type="button" class="bt pri" style="width:100%" data-ir="pc" id="pop-abrir">Abrir o Atendimento</button>
+      </div>
+    </header>
+
+    <!-- vista: o atendimento com a triagem -->
+    <main id="v-pc">
+      <div class="cab-atend">
+        <h1 id="titulo-fila">14 casos abertos</h1>
+        <p class="resumo" id="resumo-fila" aria-live="polite"></p>
+        <button type="button" class="bt" id="bt-como" aria-haspopup="dialog" aria-expanded="false">ⓘ Como a cor é decidida</button>
+      </div>
+      <div class="sits" role="group" aria-label="Situação" id="sits"></div>
+      <div class="filtros linha" role="group" aria-label="Filtros">
+        <div class="campo larga"><label for="busca" class="sr">Buscar</label><input id="busca" type="search" placeholder="Buscar cliente, pedido, telefone ou motivo" autocomplete="off"></div>
+        <div class="campo"><label for="f-canal">Canal</label><select id="f-canal"><option value="">Todos</option><option value="wa">WhatsApp</option><option value="ifood">iFood</option><option value="n99">99Food</option><option value="card">Cardápio online</option><option value="ig">Instagram</option><option value="fb">Messenger</option></select></div>
+        <div class="campo"><label for="f-tipo">Tipo</label><select id="f-tipo"><option value="">Todos</option></select></div>
+        <div class="campo"><label for="f-resp">Com quem</label><select id="f-resp"><option value="">Qualquer um</option><option value="-">Ninguém ainda</option><option value="Ana">Ana (você)</option><option value="Bruno">Bruno</option></select></div>
+      </div>
+      <div class="corpo" id="corpo" data-modo="duplo">
+        <section class="fila" aria-labelledby="cab-fila">
+          <div class="cab"><strong id="cab-fila">Fila</strong><span>Ordem: o nível e, dentro dele, quem espera há mais tempo</span></div>
+          <div id="lista"></div>
+        </section>
+        <div id="vaga-caso" style="min-width:0"></div>
+      </div>
+    </main>
+
+    <!-- vista: ajustes (Delivery › Configurações › Atendimento — os grupos novos da triagem) -->
+    <main id="v-aj" hidden>
+      <div class="trilha">Delivery › Configurações › Atendimento</div>
+      <h1 id="t-aj" tabindex="-1">Triagem</h1>
+      <p class="resumo" id="resumo-aj" role="status" aria-live="polite"></p>
+      <p class="ajuda" style="margin:-6px 0 12px">Quatro grupos novos na tela de ajustes do Atendimento. Os grupos que já existem (horário da equipe, perfil do atendente, gerente no WhatsApp, iFood e 99…) continuam como na Central aprovada e não aparecem aqui.</p>
+      <div class="sits" role="group" aria-label="Situação dos ajustes" id="sits-aj"></div>
+      <div class="filtros" style="grid-template-columns:minmax(0,1fr)"><div class="campo"><label for="busca-aj">Buscar ajuste</label><input id="busca-aj" type="search" placeholder="Ex.: alvo, gerente, mensagens" autocomplete="off"></div></div>
+      <div id="aj-grupos"></div>
+    </main>
+  </div>
+</div>
+
+<!-- ============ COMO O NÍVEL É DECIDIDO ============ -->
+<section id="v-regra" class="pagina" hidden aria-labelledby="t-regra">
+  <div class="trilha">Protótipo · a regra da triagem</div>
+  <h1 id="t-regra">Como o nível é decidido</h1>
+  <p class="intro">Como na classificação de risco de um pronto-socorro: quem está mais grave passa na frente, e cada cor tem um tempo-alvo para alguém da equipe pegar o caso. O que o atendente virtual resolve sozinho não vira caso e não ganha cor.</p>
+
+  <section class="cartao" aria-labelledby="t-niveis">
+    <h2 id="t-niveis">Os 5 níveis</h2>
+    <div class="niveis" id="regra-niveis"></div>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-quem">
+    <h2 id="t-quem">Quem decide: a IA propõe, o Regem confere, vale o maior</h2>
+    <ol class="fluxo">
+      <li><b>A IA propõe</b><p>Ao chamar a equipe, o atendente virtual lê a conversa e diz o nível e o motivo: o tom, o que o cliente quer, se fala de saúde ou de dinheiro.</p></li>
+      <li><b>O Regem confere</b><p>Os sinais que não dependem da IA acertar: o pedido e a previsão, os pagamentos, o entregador, as mensagens seguidas, o prazo da plataforma. Pelo banco e pela hora do servidor.</p></li>
+      <li><b>Vale o maior</b><p>A IA nunca baixa o que os sinais pedem, e o sinal nunca baixa o que a IA viu. Sem a IA, valem os sinais (TR-9).</p></li>
+      <li><b>A espera sobe</b><p>Passou do tempo-alvo e ninguém pegou: sobe um nível, até 🟠 Muito urgente (TR-3). A pessoa pode mudar o nível, sempre com o motivo.</p></li>
+    </ol>
+    <p class="nota" style="margin-top:12px"><b>Exemplo:</b> o Rui escreve, calmo, "apareceram duas cobranças no meu banco". A IA propõe <span class="nivel n3 mini"><span aria-hidden="true">🟡</span> Urgente</span>. O Regem acha dois Pix de R$ 58,90 para o mesmo pedido: o sinal pede <span class="nivel n1 mini"><span aria-hidden="true">🔴</span> Imediato</span>. Vale o maior: o caso entra como Imediato e o gerente é avisado na hora.</p>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-sinais">
+    <h2 id="t-sinais">Sinal → nível mínimo</h2>
+    <p style="margin-top:0">Cada sinal põe um piso. O caso fica no maior piso entre os sinais que conferem e a proposta da IA.</p>
+    <div id="regra-sinais"></div>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-espera">
+    <h2 id="t-espera">A espera sobe o nível</h2>
+    <p style="margin-top:0">Passou do tempo-alvo sem ninguém pegar, sobe um nível. O alvo do nível novo conta de quando subiu. Exemplo: a Bia pede a nota fiscal com CPF do pedido de ontem.</p>
+    <ol class="subida" id="regra-subida"></ol>
+    <h3>Regras da espera</h3>
+    <ul>
+      <li>O alvo é até alguém <b>pegar</b> o caso. Pegou, o relógio para; em "Aguardando o cliente", também (TR-4).</li>
+      <li>Sobe um nível de cada vez e só até 🟠 Muito urgente. O 🔴 Imediato fica para o que é grave — saúde, dinheiro, alguém na porta — ou para a pessoa que muda à mão (TR-3).</li>
+      <li>🔵 Não urgente: o alvo é o fim do horário da equipe naquele dia.</li>
+      <li>Fora do horário da equipe nada toca: vira recado e entra na fila na abertura, no topo do seu nível, com o alvo contando da abertura (TR-7, versão 10 da Central).</li>
+      <li>O aviso ao gerente segue o ajuste de cada nível: o Imediato na hora; o Muito urgente quando passa do alvo (padrão).</li>
+    </ul>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-exemplos">
+    <h2 id="t-exemplos">Exemplos do catálogo</h2>
+    <p style="margin-top:0">As situações de <code>docs/atendimento-situacoes.md</code> que vão à equipe, com a cor que recebem. As falas são de exemplo.</p>
+    <div id="regra-exemplos"></div>
+    <p class="ajuda" style="margin:10px 0 0">Não viram caso e não têm cor: o que o catálogo marca como "resolve" — dúvidas (A1–A5, A7–A11), fazer o pedido (B1–B16) e boa parte do pedido já feito (C1, C2, C4, C5, C7, C10, C11).</p>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-nao">
+    <h2 id="t-nao">O que não muda o nível</h2>
+    <ul>
+      <li><b>Cliente da casa</b> e <b>valor do pedido</b>: aparecem no "por que" como informação, mas a triagem é pela gravidade, como no hospital (TR-8).</li>
+      <li><b>O canal</b>: WhatsApp, iFood, 99, cardápio, Instagram e Messenger entram na mesma fila, pela mesma régua.</li>
+      <li><b>Quem está de plantão</b>: a cor é do caso, não da pessoa que vai atender.</li>
+    </ul>
+  </section>
+</section>
+
+<!-- ============ NO CELULAR ============ -->
+<section id="v-cel" hidden aria-label="No celular: app de atendimento e WhatsApp do gerente">
+  <div class="vitrine">
+
+    <figure class="tela-app">
+      <div class="fone"><div class="vidro">
+        <div class="barra-sis"><span>20:16</span><span>Wi-Fi da loja</span></div>
+        <div class="a-topo">
+          <div class="l1"><div><div class="nome">Atendimento</div><div class="loja">Loja Centro</div></div><span class="av" aria-label="Bruno">BR</span></div>
+          <div class="conexao"><i aria-hidden="true"></i>Servidor da loja · recebendo na hora</div>
+        </div>
+        <div class="a-meio">
+          <div class="a-sec"><span class="nivel n1 mini"><span aria-hidden="true">🔴</span> Imediato</span> · 2 · alvo: já</div>
+          <div class="a-card nv1"><div class="l1"><span class="nivel n1"><span aria-hidden="true">🔴</span> Imediato</span><span class="tempo passou">passou 1 min do alvo</span><span class="dir pos">1º</span></div>
+            <div class="tit">Joana R. · pedido 1204</div><div class="fala">Reação alérgica relatada · ninguém pegou</div>
+            <button type="button" class="bt pri">Pegar</button></div>
+          <div class="a-sec"><span class="nivel n2 mini"><span aria-hidden="true">🟠</span> Muito urgente</span> · 4 · alvo: 5 min</div>
+          <div class="a-card nv2"><div class="l1"><span class="nivel n2"><span aria-hidden="true">🟠</span> Muito urgente</span><span class="tempo">faltam 3 min</span><span class="dir pos">2º</span></div>
+            <div class="tit">Juliana C. · pedido 1176</div><div class="fala">Faltou o refrigerante · subiu: passou do alvo do Urgente</div>
+            <button type="button" class="bt pri">Pegar</button></div>
+          <div class="a-card nv2"><div class="l1"><span class="nivel n2"><span aria-hidden="true">🟠</span> Muito urgente</span><span class="tempo passou">passou 5 min do alvo</span><span class="dir pos">3º</span></div>
+            <div class="tit">Carlos M. · pedido 1180</div><div class="fala">Pedido 12 min além da previsão · 3 mensagens seguidas</div>
+            <button type="button" class="bt pri">Pegar</button></div>
+        </div>
+        <nav class="a-nav" aria-label="Navegação do app"><button type="button" aria-current="page">Fila <b>11</b></button><button type="button">Comigo</button><button type="button">Feitos</button><button type="button">Eu</button></nav>
+      </div></div>
+      <figcaption><strong>1 · A fila com as cores</strong>A mesma ordem do computador: o nível e, dentro dele, quem espera há mais tempo. O nome do nível vai sempre escrito; a faixa da cor fica na borda do cartão.</figcaption>
+    </figure>
+
+    <figure class="tela-app">
+      <div class="fone"><div class="vidro">
+        <div class="bloqueio">
+          <div class="hora-g">20:16</div><div class="data">domingo, 29 de novembro</div>
+          <div class="notif nv1"><div class="app-n"><span>🔔 Regem Atendimento</span><span>agora</span></div>
+            <div class="t"><span class="nivel n1 mini"><span aria-hidden="true">🔴</span> Imediato</span> Reação alérgica relatada</div>
+            <div class="d">Joana R. · pedido 1204 · "ficou com a boca inchada". Ninguém pegou ainda.</div>
+            <div class="acs"><button type="button">Pegar</button><button type="button">Abrir</button></div></div>
+          <div class="notif nv2"><div class="app-n"><span>🔔 Regem Atendimento</span><span>5 min</span></div>
+            <div class="t"><span class="nivel n2 mini"><span aria-hidden="true">🟠</span> Muito urgente</span> Passou do alvo</div>
+            <div class="d">Carlos M. · pedido 1180 · 12 min além da previsão. Esperando há 10 min.</div>
+            <div class="acs"><button type="button">Pegar</button><button type="button">Abrir</button></div></div>
+          <div class="notif nv2"><div class="app-n"><span>🔔 Regem Atendimento</span><span>2 min</span></div>
+            <div class="t"><span class="nivel n2 mini"><span aria-hidden="true">🟠</span> Muito urgente</span> Subiu de Urgente</div>
+            <div class="d">Juliana C. · pedido 1176 · faltou o refrigerante. Passou do tempo-alvo sem ninguém pegar.</div></div>
+        </div>
+      </div></div>
+      <figcaption><strong>2 · Avisos com o celular bloqueado</strong>O título do aviso começa pelo nível escrito. Toca na hora no Imediato; no Muito urgente, quando passa do alvo (o ajuste de cada nível). "Ocupado: embalando" continua valendo: toca só o que o ajuste manda avisar.</figcaption>
+    </figure>
+
+    <figure class="tela-app">
+      <div class="fone"><div class="vidro">
+        <div class="barra-sis"><span>20:17</span><span>Wi-Fi da loja</span></div>
+        <div class="a-volta"><button type="button">← Fila</button><span style="margin-left:auto;font-size:12.5px;color:#9FB2C4">com você · agora</span></div>
+        <div class="a-meio">
+          <div style="display:flex;flex-wrap:wrap;gap:6px"><span class="nivel n2"><span aria-hidden="true">🟠</span> Muito urgente</span><span class="canal wa">WhatsApp</span><span class="selo neutro">Item faltando</span></div>
+          <div style="font-family:var(--display);font-weight:800;font-size:18px;margin:6px 0 8px">Juliana Costa · pedido 1176</div>
+          <div class="a-card nv2" style="background:#FBFCFE">
+            <div style="font-family:var(--display);font-weight:800;font-size:14px">Por que Muito urgente</div>
+            <ul class="sinais" style="margin-top:6px;font-size:13.5px">
+              <li class="sim"><span class="mk" aria-hidden="true">✓</span><span>Item faltando depois da entrega <span class="ef">pede <span class="nivel n3 mini"><span aria-hidden="true">🟡</span> Urgente</span></span></span></li>
+              <li class="sim"><span class="mk" aria-hidden="true">⏱</span><span>Passou do alvo do Urgente às 20:14 sem ninguém pegar <span class="ef">subiu um nível</span></span></li>
+              <li class="nao"><span class="mk" aria-hidden="true">–</span><span>A IA propôs Urgente; o entregador já voltou à loja</span></li>
+            </ul>
+          </div>
+          <div class="msgs" style="max-height:none">
+            <div class="msg cli">Boa noite, veio sem o refrigerante 😕<small>19:58</small></div>
+            <div class="msg robo">Poxa, sinto muito! Já chamei a equipe da loja para resolver. Pode me mandar uma foto do pedido?<small>atendente virtual · 19:59</small></div>
+          </div>
+        </div>
+        <div class="a-baixo">
+          <div class="prontas" style="margin:0"><button type="button" class="pronta">Vou mandar o refrigerante agora.</button><button type="button" class="pronta">Desculpe o erro.</button></div>
+          <div class="acoes"><button type="button" class="bt">Mudar o nível</button><button type="button" class="bt ok">Resolver</button></div>
+        </div>
+      </div></div>
+      <figcaption><strong>3 · O caso no app</strong>O "por que" em três linhas, antes da conversa. "Mudar o nível" abre a mesma escolha do computador, com o motivo obrigatório.</figcaption>
+    </figure>
+
+    <figure class="tela-app">
+      <div class="fone cresce"><div class="vidro">
+        <div class="barra-sis"><span>20:16</span><span>4G</span></div>
+        <div class="wa-topo"><span class="av" aria-hidden="true">LC</span><span><b>Loja Centro</b><small>WhatsApp da loja · API oficial</small></span></div>
+        <div class="wa-chat">
+          <span class="wa-dia">hoje</span>
+          <div class="bolha"><span class="cab-m">🔴 IMEDIATO · reação alérgica relatada</span>Joana R. · WhatsApp · pedido 1204<br>"Meu filho comeu o X-salada e ficou com a boca inchada"<br><br>O atendente pediu para procurar atendimento médico e disse que a equipe vai olhar os ingredientes. Ninguém pegou ainda.<br><span class="lk">Abrir no Regem</span><small>20:15</small></div>
+          <div class="bolha"><span class="cab-m">🟠 MUITO URGENTE · passou 5 min do alvo</span>Carlos M. · WhatsApp · pedido 1180<br>12 min além da previsão · 3 mensagens seguidas. Esperando há 10 min.<br><span class="lk">Abrir no Regem</span><small>20:16</small></div>
+          <div class="bolha">✅ O Bruno pegou o caso da Joana às 20:17. Não precisa fazer nada.<small>20:17</small></div>
+        </div>
+      </div></div>
+      <figcaption><strong>4 · WhatsApp do gerente</strong>No WhatsApp não há cor de texto: vai o emoji e o NOME do nível em maiúsculas, o motivo, quanto falta ou passou e o link. Quando alguém pega, uma linha avisa — o gerente não liga à toa. Só gestores que ligaram o "Gerente no WhatsApp" (versão 4 da Central).</figcaption>
+    </figure>
+
+    <figure class="tela-app">
+      <div class="fone cresce"><div class="vidro">
+        <div class="barra-sis"><span>20:15</span><span>4G</span></div>
+        <div class="wa-topo"><span class="av" aria-hidden="true">LC</span><span><b>Loja Centro</b><small>WhatsApp da loja · API oficial</small></span></div>
+        <div class="wa-chat">
+          <span class="wa-dia">mais de 24 h sem conversa</span>
+          <div class="bolha"><span class="cab-m">Atendimento</span>Atendimento da Loja Centro: um caso Imediato esperando, reação alérgica relatada. Toque abaixo para ver por aqui.<small>20:15</small></div>
+          <div class="wa-bts"><button type="button" disabled>Ver por aqui</button></div>
+          <div class="bolha eu">Ver por aqui<small>20:15 ✓✓</small></div>
+          <div class="bolha"><span class="cab-m">🔴 IMEDIATO · reação alérgica relatada</span>Joana R. · WhatsApp · pedido 1204 · ninguém pegou ainda.<br><span class="lk">Abrir no Regem</span><small>20:15</small></div>
+        </div>
+      </div></div>
+      <figcaption><strong>5 · Fora da janela de 24 h (API oficial)</strong>Regra da Meta: sem conversa nas últimas 24 h, a loja só manda modelo aprovado. Vai o modelo "Atendimento" que já existe (versão 4 da Central), com o nível escrito no texto; o toque abre a conversa e chega o aviso inteiro.</figcaption>
+    </figure>
+
+  </div>
+</section>
+
+<!-- ============ NOTAS E DECISÕES ============ -->
+<section id="v-notas" hidden class="pagina" aria-labelledby="t-notas">
+  <div class="trilha">Notas do protótipo · versão 1 · 29/11/2026</div>
+  <h1 id="t-notas">Triagem do atendimento: notas e decisões</h1>
+  <p class="intro">Fase Q2 do <code>docs/plano-atendente-qualidade.md</code>. Aprovar o protótipo vale por todas as recomendadas — ou diga o código da decisão que quer mudar (Q-2, TR-5…).</p>
+
+  <section class="cartao" aria-labelledby="t-mostra">
+    <h2 id="t-mostra">O que cada aba mostra</h2>
+    <ul>
+      <li><b>Tela do PC</b> — a fila da Central com os 5 níveis, os grupos por nível, as situações que filtram com a contagem de cada nível, a busca e os filtros (canal, tipo, com quem); o caso ao lado (no estreito, folha por cima) com o bloco "Por que", o histórico da cor e "Mudar o nível"; os estados vazia, carregando e sem conexão. Na barra do protótipo, "Avançar 5 min" faz a hora andar e mostra a cor subindo e os avisos ao gerente; "Simular caso novo (Imediato)" mostra um caso grave chegando.</li>
+      <li><b>Como o nível é decidido</b> — os níveis, a regra "a IA propõe + o Regem confere; vale o maior", a tabela sinal → nível mínimo, a subida pela espera e os exemplos do catálogo.</li>
+      <li><b>Ajustes</b> — os tempos-alvo, a subida pela espera, o aviso ao gerente por nível e os sinais ajustáveis, com a barra "N alterações ainda não salvas". O que se salva aqui já muda a fila da Tela do PC.</li>
+      <li><b>No celular</b> — o app de atendimento (fila, aviso com o celular bloqueado, o caso) e o WhatsApp do gerente.</li>
+    </ul>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-hoje">
+    <h2 id="t-hoje">O que muda em relação a hoje</h2>
+    <ul>
+      <li><b>Hoje o chamado tem só duas prioridades</b>: <code>normal</code> ou <code>urgente</code> (mig 343; o atendente abre urgente quando o cliente está irritado).</li>
+      <li><b>Hoje a ordem da fila é "urgente primeiro e, dentro do grupo, o mais novo em cima"</b> (<code>atendimento.service.ts</code>, <code>listar</code>: <code>order by (prioridade = 'urgente') desc, criado_em desc</code>, conferido em <code>origin/main</code> em 29/11/2026). Quem chegou primeiro afunda na lista. Com a triagem, dentro do nível, <b>quem espera há mais tempo vem primeiro</b> (Q-3).</li>
+      <li>A Central aprovada (02/11) ordenava "prazo vencendo → urgente → espera" e tinha a situação "Com prazo". O prazo da plataforma vira um sinal da triagem (TR-2) e as situações passam a ser os níveis.</li>
+      <li>Novo: o tempo-alvo de cada nível, a subida pela espera, o "por que" de cada nível, o histórico da cor, "Mudar o nível" com o motivo e o aviso ao gerente por nível.</li>
+      <li>Não muda: o ciclo do caso (na fila → com alguém → aguardando o cliente → resolvido), a disputa do iFood, os pedidos da 99, a ponte do chat, o Direct, o Messenger, os recados e o horário da equipe — tudo continua como na Central aprovada.</li>
+    </ul>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-dec-plano">
+    <h2 id="t-dec-plano">Decisões do plano (a recomendada primeiro)</h2>
+    <ol class="decs">
+      <li class="dec"><span class="cod">Q-2</span><span class="perg">Os níveis da triagem</span>
+        <ul class="ops"><li class="rec">A · os 5 níveis com os tempos-alvo: 🔴 Imediato, já · 🟠 Muito urgente, 5 min · 🟡 Urgente, 15 min · 🟢 Pouco urgente, 30 min · 🔵 Não urgente, no dia (recomendada)</li><li>B · 3 níveis (urgente, normal, pode esperar)</li><li>C · manter "normal" e "urgente" como hoje</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: a linguagem das cores do hospital é conhecida e os tempos cabem na operação. Os tempos ficam nos ajustes; os nomes e as cores não mudam por loja.</p></li>
+      <li class="dec"><span class="cod">Q-3</span><span class="perg">A ordem dentro do nível</span>
+        <ul class="ops"><li class="rec">A · quem espera há mais tempo primeiro (recomendada)</li><li>B · quem passou mais do alvo primeiro</li><li>C · o mais novo em cima (hoje)</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: na triagem a espera conta e é a regra que a equipe entende de cara. Efeito visível na fila: a Juliana (esperando há 17 min, faltam 3 min do alvo — acabou de subir) vem antes do Carlos (10 min, passou 5 min do alvo). O Carlos não fica esquecido: o gerente já foi avisado por ele.</p></li>
+      <li class="dec"><span class="cod">Q-4</span><span class="perg">Quem classifica</span>
+        <ul class="ops"><li class="rec">A · a IA propõe e o Regem confere os sinais; vale o maior (recomendada)</li><li>B · só os sinais, sem a IA</li><li>C · só a IA</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: a IA lê o tom e a fala ("boca inchada"); os sinais não dependem dela acertar (dois Pix, a previsão vencida). Valendo o maior, um erro de um lado não baixa a cor.</p></li>
+    </ol>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-dec-tr">
+    <h2 id="t-dec-tr">Decisões novas deste protótipo (a recomendada primeiro)</h2>
+    <ol class="decs">
+      <li class="dec"><span class="cod">TR-1</span><span class="perg">Como a cor aparece na fila</span>
+        <ul class="ops"><li class="rec">A · selo com o nome do nível e o tempo ("faltam 3 min", "passou 4 min do alvo") + a faixa da cor na borda; cartão branco (recomendada)</li><li>B · o cartão inteiro pintado na cor</li><li>C · só o selo</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: a cor nunca vai sozinha (o nome está escrito), o texto fica legível em qualquer nível e a lista não cansa a vista numa noite cheia.</p></li>
+      <li class="dec"><span class="cod">TR-2</span><span class="perg">O prazo da plataforma (disputa do iFood, cancelamento da 99)</span>
+        <ul class="ops"><li class="rec">A · vira sinal: com 5 min ou menos, Imediato; com até 15 min, Muito urgente; a fila segue uma ordem só (recomendada)</li><li>B · continua o grupo "Com prazo" acima de tudo, como na Central aprovada</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: uma régua só para tudo. Com o prazo perto o caso já fica Imediato e vai ao topo; o relógio do prazo continua no caso.</p></li>
+      <li class="dec"><span class="cod">TR-3</span><span class="perg">Até onde a espera sobe o nível</span>
+        <ul class="ops"><li class="rec">A · um nível de cada vez, até Muito urgente; o Imediato só por sinal grave ou à mão (recomendada)</li><li>B · até Imediato</li><li>C · sobe uma vez só</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: se a espera chegasse ao Imediato, numa noite cheia tudo ficaria vermelho e o vermelho perderia o sentido. O Muito urgente que passa do alvo avisa o gerente. Fica nos ajustes ("Sobe sozinho até").</p></li>
+      <li class="dec"><span class="cod">TR-4</span><span class="perg">O tempo-alvo vale até quando</span>
+        <ul class="ops"><li class="rec">A · até alguém pegar o caso; o relógio para no "Pegar" e em "Aguardando o cliente" (recomendada)</li><li>B · até resolver</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: como no hospital, o alvo é até alguém atender. O tempo até resolver depende do cliente e fica para os Números do atendimento.</p></li>
+      <li class="dec"><span class="cod">TR-5</span><span class="perg">Quem muda o nível à mão</span>
+        <ul class="ops"><li class="rec">A · qualquer pessoa da equipe sobe; descer abaixo do que os sinais pedem, só gerente e presidente — conferido no servidor; o motivo é sempre obrigatório e fica na auditoria; depois de descer, o Regem só sobe de novo por um sinal novo ou pela espera (recomendada)</li><li>B · qualquer pessoa sobe e desce</li><li>C · só gerente e presidente mudam</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: subir é seguro e não pode depender de achar o gerente; descer esconde um caso e precisa de quem responde por isso. Sem a regra do "sinal novo", o Regem desfaria a decisão da pessoa no minuto seguinte.</p></li>
+      <li class="dec"><span class="cod">TR-6</span><span class="perg">Alergia</span>
+        <ul class="ops"><li class="rec">A · reação relatada: Imediato; alergia citada com o pedido na cozinha: Muito urgente (dá tempo de avisar a cozinha); alergia numa dúvida sem pedido: Pouco urgente (catálogo A6). Na reação, o atendente diz para procurar atendimento médico (em emergência, 192 — SAMU) e não dá conselho de saúde (recomendada)</li><li>B · toda alergia citada: Imediato</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: o vermelho fica para quem já passou mal. A dúvida antes de pedir é respondida pelos alérgenos cadastrados; só o "não informado" chega à equipe.</p></li>
+      <li class="dec"><span class="cod">TR-7</span><span class="perg">Fora do horário da equipe</span>
+        <ul class="ops"><li class="rec">A · vale a versão 10 da Central para todos os níveis: vira recado e, na abertura, entra no topo do seu nível, com o alvo contando da abertura; pedido em andamento já conta como horário (recomendada)</li><li>B · o Imediato avisa o gerente pelo WhatsApp mesmo fora do horário</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: o pedido em andamento já conta como horário, então o Imediato que precisa da loja (Pix pago e pedido sumido, entregador na porta) acontece com a equipe trabalhando. A regra aprovada ("ninguém é chamado quando não há ninguém") continua.</p></li>
+      <li class="dec"><span class="cod">TR-8</span><span class="perg">Cliente da casa e valor do pedido</span>
+        <ul class="ops"><li class="rec">A · não mudam o nível; aparecem no "por que" como informação (recomendada)</li><li>B · cliente da casa sobe um nível</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: a triagem é pela gravidade. O plano cita "cliente recorrente" entre os sinais; aqui ele informa, não sobe.</p></li>
+      <li class="dec"><span class="cod">TR-9</span><span class="perg">Quando a IA não propõe (fora do ar, sem resposta)</span>
+        <ul class="ops"><li class="rec">A · vale o maior dos sinais; sem sinal, o nível padrão do tipo do chamado (mudança, erro e cancelamento: Urgente; humano e outro: Pouco urgente; avaliação: Não urgente), e o caso mostra "a IA não propôs" (recomendada)</li><li>B · entra como Urgente até alguém olhar</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: o caso nunca fica sem cor e a equipe sabe por quê.</p></li>
+      <li class="dec"><span class="cod">TR-10</span><span class="perg">Recados para o responsável (fornecedor, vaga, parceria — versão 12 da Central)</span>
+        <ul class="ops"><li class="rec">A · continuam fora da fila, em "📋 Recados", com o selo 🔵 Não urgente (recomendada)</li><li>B · entram na fila como Não urgente</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: a versão 12 aprovou que recado não toca nem conta no tempo de espera. O catálogo (E1, E2) e o plano dão Não urgente a eles: a cor vai no selo do recado.</p></li>
+      <li class="dec"><span class="cod">TR-11</span><span class="perg">Onde fica o histórico da cor</span>
+        <ul class="ops"><li class="rec">A · cada mudança na auditoria imutável que já existe (quem — o Regem, a IA ou a pessoa —, de qual nível para qual, o motivo); o caso lê a própria trilha (recomendada)</li><li>B · tabela nova só de acréscimo, sincronizada</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: sem tabela nova e sem classificar mais uma tabela no sync. [confirmar na T1 se a auditoria tem índice pelo caso; sem ele, B]</p></li>
+      <li class="dec"><span class="cod">TR-12</span><span class="perg">Quantas mensagens seguidas sobem a cor</span>
+        <ul class="ops"><li class="rec">A · 3 mensagens em até 2 min sem ninguém responder no meio sobem para Muito urgente, ajustável (recomendada)</li><li>B · 5 em 5 min</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: o "??", "oi?" seguidos do catálogo (F1) são exatamente isso. A junção de 3 s que já existe junta as falas da mesma frase e não conta como seguidas.</p></li>
+      <li class="dec"><span class="cod">TR-13</span><span class="perg">Quando alguém pega um caso de que o gerente foi avisado</span>
+        <ul class="ops"><li class="rec">A · uma linha no mesmo canal do aviso: "O Bruno pegou o caso da Joana às 20:17. Não precisa fazer nada." (recomendada)</li><li>B · nada; o gerente confere no Regem</li></ul>
+        <p class="porque-rec">Recomendo <b>A</b>: sem essa linha o gerente liga para a loja ou abre o Regem à toa no meio da noite. Vai só a quem recebeu o aviso daquele caso.</p></li>
+    </ol>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-fases">
+    <h2 id="t-fases">As fases</h2>
+    <div class="fase">
+      <h3>T1 · servidor <span class="mig">1 MIGRATION</span></h3>
+      <ul>
+        <li><b>Migration</b> (o próximo número, conferido em <code>origin/main</code> na hora — hoje a última é a 523): no <code>atendimento_chamado</code>, o nível (1 a 5), o nível que a IA propôs, os sinais conferidos (o que pesou e o que não), desde quando o caso está no nível e quando avisou o gerente. A <code>prioridade</code> de hoje continua e vira sinal (<code>urgente</code> = Muito urgente no mínimo): nada antigo quebra. A tabela já sincroniza e o nível muda depois de gravado: classificar as colunas no <code>sync-daemon</code> (V21), <code>atualizado_em</code> + carimbo (V91) e o <code>.exe</code> se mexer no daemon.</li>
+        <li><b>A classificação</b>: a IA propõe no <code>chamar_atendente</code> que ela já chama — um campo a mais (o nível e o motivo), sem chamada nova de IA, sem custo novo [confirmar na T1]; o Regem confere os sinais pelo banco e pela hora do servidor (V46); vale o maior.</li>
+        <li><b>A subida e os avisos</b>: uma rotina curta (a cada minuto — V104) que olha só os casos na fila, numa consulta só para todas as empresas (set-based), com o "já subi" e o "já avisei" gravados (idempotente — V42).</li>
+        <li><b>A ordem da fila</b> no servidor: o nível e, dentro dele, quem chegou primeiro; a posição dita ao cliente ("você é o 2º") segue a mesma ordem.</li>
+        <li><b>"Mudar o nível"</b>: rota nova com o motivo obrigatório; descer abaixo dos sinais só gerente e presidente, conferido no servidor (RBAC); auditoria; a linha no mapa do Mister (V81).</li>
+        <li>Testes com Postgres: vale o maior, a subida, o teto, a ordem, o descer recusado à supervisão, a hora em outro fuso (V46).</li>
+      </ul>
+    </div>
+    <div class="fase">
+      <h3>T2 · as telas</h3>
+      <ul>
+        <li>A fila e o caso da Central (o selo, o tempo, o "por quê", o bloco "Por que", o histórico, "Mudar o nível"), o sino, o grupo de ajustes da Triagem, o app de atendimento e o aviso no WhatsApp do gerente.</li>
+        <li>As 16 larguras com o caso, a gaveta e o diálogo abertos (V45); a cor medida nos fundos onde aparece.</li>
+      </ul>
+    </div>
+    <p>Depois: a avaliação automática (Q1) passa a conferir "passou à equipe com o nível certo" pelo nível gravado no chamado.</p>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-fora">
+    <h2 id="t-fora">O que NÃO é deste protótipo</h2>
+    <ul>
+      <li><b>As ligações</b> ficam por último (fase Q8 do plano). O sinal "ligações seguidas" aparece na tabela só como futuro; até a Q8 o Regem não recebe ligação.</li>
+      <li>Resolver mais sozinho (Q3: observação no pedido feito, retirada ↔ entrega, cancelamento por imprevisto, reclamação de demora), o endereço pela localização (Q4), o "chegando" para apartamento (Q5), o entregador que saiu (Q6) e o "digitando…" do começo ao fim (Q7).</li>
+      <li>Os Números do atendimento por nível (quanto tempo cada cor esperou de verdade) — depois da T2.</li>
+      <li>O resto da Central (disputa, 99, ponte, Direct, Messenger, copiloto, recados) não muda.</li>
+    </ul>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-contraste">
+    <h2 id="t-contraste">Contraste medido (fórmula da WCAG 2)</h2>
+    <p style="margin-top:0">Luminância relativa do sRGB, (L1 + 0,05) / (L2 + 0,05). Texto pede 4,5:1; a faixa da borda (não é texto) pede 3:1. A medida foi refeita na página aberta, pelas cores calculadas de cada selo.</p>
+    <div id="tab-contraste"></div>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-medida">
+    <h2 id="t-medida">Medida das larguras</h2>
+    <p style="margin-top:0" id="medida-txt">Medido com o Playwright (Chrome) em 29/11/2026, 16 larguras: 320, 360, 375, 390, 412, 480, 600, 768, 820, 1024, 1180, 1280, 1366, 1440, 1600 e 1920. Critério: <code>document.documentElement.scrollWidth</code> ≤ largura da janela e nenhum elemento com rolagem horizontal própria (mais: nada visível fora da tela). O medidor provou antes que pega um estouro de propósito.</p>
+    <ul>
+      <li><b>208 de 208 medidas sem rolagem para o lado</b> — 13 por largura: Tela do PC fechada, com o caso aberto, com o diálogo "Mudar o nível" aberto (com o aviso de descer e o erro do motivo à vista), com a gaveta "Como a cor é decidida", com o sino, e nos estados vazia, carregando e sem conexão; Como o nível é decidido; Ajustes fechados e com a barra de salvar e o erro da ordem dos tempos; No celular; Notas e decisões.</li>
+      <li>Cada peça foi reaberta em cada largura e provada visível. O caso abre em folha por cima até 1180 e ao lado da fila de 1280 em diante (decidido pelo espaço da peça).</li>
+      <li>Esc fecha só o diálogo de cima; a folha do caso continua (16 de 16). Nenhum texto esmagado; nenhum erro de JavaScript.</li>
+      <li>Interações conferidas (27 de 27): a ordem da fila, a cor subindo com a hora, o prazo do iFood virando Imediato, "Mudar o nível" sem motivo não fecha, o mesmo sinal não desfaz a mudança à mão e o limite novo do prazo sobe, o erro da ordem dos tempos barra o Salvar, o valor salvo muda a fila, os filtros e o caso novo.</li>
+    </ul>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-sua">
+    <h2 id="t-sua">Da sua parte</h2>
+    <ul>
+      <li>Aprovar o protótipo (todas as recomendadas) ou dizer o código da decisão que quer mudar.</li>
+      <li>Conferir os tempos-alvo com a operação da loja (Muito urgente 5 min, Urgente 15 min, Pouco urgente 30 min): eles ficam nos ajustes, mas o padrão nasce daqui.</li>
+    </ul>
+  </section>
+</section>
+
+<div class="salvar" id="barra-salvar" hidden><span class="msg-s"><span id="n-mud" role="status">1 alteração ainda não salva</span><span class="erro-b" id="erro-b" hidden></span></span><button type="button" class="bt" id="descartar">Descartar</button><button type="button" class="bt pri" id="salvar">Salvar alterações</button></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div id="camada"></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const hh = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+  // ---------- os níveis ----------
+  const NV = {
+    1: { nome: 'Imediato', e: '🔴' }, 2: { nome: 'Muito urgente', e: '🟠' }, 3: { nome: 'Urgente', e: '🟡' },
+    4: { nome: 'Pouco urgente', e: '🟢' }, 5: { nome: 'Não urgente', e: '🔵' },
+  };
+  // A cor nunca sozinha: o nome do nível vai escrito; o emoji é decorativo (escondido do leitor de tela).
+  const selo = (n, cl = '') => `<span class="nivel n${n}${cl ? ' ' + cl : ''}"><span aria-hidden="true">${NV[n].e}</span> ${NV[n].nome}</span>`;
+  const CANAL = { wa: ['wa', 'WhatsApp'], ifood: ['ifood', 'iFood'], n99: ['n99', '99Food'], card: ['card', 'Cardápio online'], ig: ['ig', 'Instagram'], fb: ['fb', 'Messenger'] };
+  const chip = (c) => `<span class="canal ${CANAL[c][0]}">${CANAL[c][1]}</span>`;
+
+  // ---------- os ajustes SALVOS (a fila usa estes) ----------
+  const AJ_PADRAO = { a2: 5, a3: 15, a4: 30, a5: 'dia', subir: true, teto: 2, av1: 'hora', av2: 'alvo', av3: 'nao', av4: 'nao', av5: 'nao', msgs: 3, janela: 2, perto: 500 };
+  let AJ = { ...AJ_PADRAO };
+  const FIM_DO_DIA = 23 * 60; // fim do horário da equipe (o "no dia" do 🔵)
+  const alvoTxt = (n) => (n === 1 ? 'já' : n === 5 ? (AJ.a5 === 'dia' ? 'no dia' : `em ${Number(AJ.a5) / 60} h`) : `${AJ['a' + n]} min`);
+  function alvoEm(c) {
+    if (c.nivel === 1) return c.desde;
+    if (c.nivel === 5) return AJ.a5 === 'dia' ? FIM_DO_DIA : c.desde + Number(AJ.a5);
+    return c.desde + Number(AJ['a' + c.nivel]);
+  }
+
+  // ---------- os casos (inventados; exemplos do catálogo docs/atendimento-situacoes.md) ----------
+  // chegou/desde/pegou em minutos do dia. nivel 1 = 🔴 … 5 = 🔵. ia = o que a IA propôs; sinais = o que o Regem conferiu.
+  const INICIO = 20 * 60 + 16;
+  const CASOS0 = [
+    { id: 'joana', cliente: 'Joana Ribeiro', tel: '(21) 98811-2040', canal: 'wa', tipo: 'Alergia', pedido: '1204', cat: 'D8',
+      motivo: 'Reação alérgica relatada depois do pedido', porque: 'reação alérgica relatada',
+      chegou: 1215, nivel: 1, desde: 1215, sit: 'fila', resp: null, avisou: 1,
+      ia: { n: 1, txt: 'Relata reação depois de comer: boca inchada. Pede ajuda.' },
+      sinais: [{ s: true, n: 1, t: 'Reação citada na conversa ("boca inchada", "alergia")' }, { s: true, n: null, t: 'Pedido 1204 entregue às 19:58' }],
+      hist: [{ h: 1215, para: 1, t: 'a IA e o sinal "reação relatada" pedem Imediato' }, { h: 1215, t: 'Aviso ao gerente na hora (Imediato): Ana e Pedro, pelo app e pelo WhatsApp' }],
+      robo: 'Contou que o filho ficou com a boca inchada depois do X-salada e perguntou se o molho tem amendoim. O atendente disse para procurar atendimento médico se piorar (em emergência, 192), chamou a equipe e não prometeu nada sobre os ingredientes.',
+      msgs: [['cli', 'Meu filho comeu o X-salada e ficou com a boca inchada, ele tem alergia a amendoim. Tem amendoim no molho?', 1214], ['robo', 'Sinto muito! Se ele estiver com falta de ar ou o inchaço aumentar, procure atendimento médico agora — em emergência, ligue 192 (SAMU). Já chamei a equipe da loja para conferir os ingredientes com você.', 1215]],
+      ped: { itens: [['1× X-salada', '29,90'], ['1× Batata média', '12,90'], ['Taxa de entrega', '6,00']], total: '48,80', tempo: [['19:20', 'Aceito'], ['19:41', 'Saiu com o Diego'], ['19:58', 'Entregue']] } },
+    { id: 'rui', cliente: 'Rui Andrade', tel: '(21) 99702-3318', canal: 'card', tipo: 'Pagamento', pedido: '1199', cat: 'D5',
+      motivo: 'Pagou duas vezes no Pix', porque: 'cobrança em dobro: 2 Pix de R$ 58,90',
+      chegou: 1213, nivel: 1, desde: 1213, sit: 'comigo', resp: 'Ana', pegou: 1214, avisou: 1,
+      ia: { n: 3, txt: 'Dúvida sobre pagamento; tom calmo.' },
+      sinais: [{ s: true, n: 1, t: 'Dois Pix de R$ 58,90 para o pedido 1199 (20:09 e 20:11)' }, { s: true, n: null, t: 'O pedido está em preparo (previsão 20:45)' }],
+      hist: [{ h: 1213, para: 1, t: 'a IA propôs Urgente; os dois Pix do mesmo pedido pedem Imediato — vale o maior' }, { h: 1213, t: 'Aviso ao gerente na hora (Imediato)' }, { h: 1214, t: 'Ana pegou: 1 min depois do alvo' }],
+      robo: 'Diz que apareceram duas cobranças de R$ 58,90 no banco. O atendente confirmou o pedido 1199 em preparo e chamou a equipe para o estorno.',
+      msgs: [['cli', 'Oi, apareceram duas cobranças de 58,90 no meu banco, paguei duas vezes?', 1212], ['robo', 'Vou conferir com a equipe agora. O seu pedido 1199 está em preparo e chega por volta das 20h45.', 1213]],
+      ped: { itens: [['1× Smash duplo', '36,90'], ['1× Batata média', '12,90'], ['1× Refrigerante lata', '9,10']], total: '58,90', tempo: [['20:09', 'Pago no Pix'], ['20:11', 'Outro Pix do mesmo valor'], ['20:12', 'Em preparo (cozinha)']] } },
+    { id: 'juliana', cliente: 'Juliana Costa', tel: '(21) 97710-8822', canal: 'wa', tipo: 'Item faltando', pedido: '1176', cat: 'D1',
+      motivo: 'Faltou o refrigerante (pedido entregue)', porque: 'subiu: passou do alvo do Urgente sem ninguém pegar',
+      chegou: 1199, nivel: 2, desde: 1214, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 3, txt: 'Item faltando depois da entrega; a cliente está calma.' },
+      sinais: [{ s: true, n: 3, t: 'Item faltando depois da entrega (entregue às 19:40)' }, { s: false, n: null, t: 'Entregador perto? Não: o Diego voltou à loja às 19:52' }, { s: false, n: null, t: 'Mensagens seguidas: 2 (sobe com 3)' }],
+      hist: [{ h: 1199, para: 3, t: 'a IA e o sinal "item faltando depois da entrega" pedem Urgente' }, { h: 1214, de: 3, para: 2, espera: true, t: 'passou do tempo-alvo (15 min) sem ninguém pegar' }],
+      robo: 'O pedido 1176 chegou sem a Coca-Cola lata. A cliente mandou a foto. O atendente pediu desculpas e chamou a equipe.',
+      msgs: [['cli', 'Boa noite, veio sem o refrigerante 😕', 1198], ['robo', 'Poxa, sinto muito! Já chamei a equipe da loja para resolver. Pode me mandar uma foto do pedido?', 1199], ['cli', '[foto]', 1200], ['cli', 'Tá aí', 1200]],
+      ped: { itens: [['1× Combo smash', '42,90'], ['1× Coca-Cola lata', '6,00'], ['Taxa de entrega', '6,00']], total: '54,90', tempo: [['18:55', 'Aceito'], ['19:28', 'Saiu com o Diego'], ['19:40', 'Entregue']] } },
+    { id: 'carlos', cliente: 'Carlos Mendes', tel: '(21) 98412-3301', canal: 'wa', tipo: 'Atraso', pedido: '1180', cat: 'C3 · F1',
+      motivo: 'Pedido atrasado, cliente impaciente', porque: 'pedido 12 min além da previsão · 3 mensagens seguidas',
+      chegou: 1206, nivel: 2, desde: 1206, sit: 'fila', resp: null, avisou: 2,
+      ia: { n: 2, txt: 'Pergunta do pedido atrasado; impaciente.' },
+      sinais: [{ s: true, n: 2, t: 'Pedido 12 min além da previsão (previsão 20:04)' }, { s: true, n: 2, t: '3 mensagens seguidas em 2 min, sem resposta' }, { s: true, n: null, t: 'Saiu com o João às 19:52; o rastreio diz 6 min para chegar' }, { s: false, n: null, t: 'Cliente da casa (23 pedidos): não muda o nível' }],
+      hist: [{ h: 1206, para: 2, t: 'o atraso e as mensagens seguidas pedem Muito urgente' }, { h: 1211, t: 'Passou do tempo-alvo: aviso ao gerente (Muito urgente avisa se passar do alvo)' }],
+      robo: 'Quer saber do pedido 1180, que passou da previsão. Está impaciente. O João saiu às 19:52; o atendente mandou o rastreio e chamou a equipe.',
+      msgs: [['cli', 'Cadê meu lanche? Já faz mais de 1 hora', 1205], ['robo', 'Já saiu com o João, ele chega em uns 6 minutos. Acompanhe aqui: (link). Já chamei a equipe da loja.', 1206], ['cli', '??', 1207], ['cli', 'oi?', 1208], ['cli', 'isso é um absurdo', 1208]],
+      ped: { itens: [['1× X-tudo', '38,90'], ['1× Batata média', '12,90'], ['Taxa de entrega', '6,00']], total: '57,80', tempo: [['19:10', 'Aceito'], ['19:45', 'Pronto (cozinha)'], ['19:52', 'Saiu com o João'], ['20:04', 'Previsão de chegada']] } },
+    { id: 'maria', cliente: 'Maria Souza', tel: '', canal: 'ifood', tipo: 'Item faltando', pedido: 'iFood 4821', cat: 'D1',
+      motivo: 'Faltou a batata; o entregador da loja ainda está perto', porque: 'item faltando · entregador a 300 m',
+      chegou: 1212, nivel: 2, desde: 1212, sit: 'comigo', resp: 'Bruno', pegou: 1213, avisou: 0,
+      ia: { n: 3, txt: 'Item faltando depois da entrega.' },
+      sinais: [{ s: true, n: 3, t: 'Item faltando depois da entrega (entregue às 20:10)' }, { s: true, n: 2, t: 'O Carlos (entregador da loja) está a 300 m — dá para voltar com a batata' }],
+      hist: [{ h: 1212, para: 2, t: 'a IA propôs Urgente; o entregador perto pede Muito urgente — vale o maior' }, { h: 1213, t: 'Bruno pegou: dentro do alvo' }],
+      robo: 'No chat do iFood (pela ponte): faltou a batata média e o motoboy acabou de sair. O entregador da loja ainda está a 300 m.',
+      msgs: [['cli', 'Faltou a batata, o motoboy acabou de sair daqui', 1211], ['robo', 'Sinto muito! Já chamei a equipe — o entregador ainda está perto.', 1212]],
+      ped: { itens: [['1× X-burguer duplo', '32,90'], ['1× Batata média', '14,00'], ['1× Guaraná lata', '8,00']], total: '54,90', tempo: [['19:44', 'Aceito'], ['20:02', 'Pronto (cozinha)'], ['20:05', 'Saiu com o Carlos (entrega da loja)'], ['20:10', 'Entregue']] } },
+    { id: 'rafael', cliente: 'Rafael Moura', tel: '', canal: 'ifood', tipo: 'Disputa', pedido: 'iFood 4530', cat: 'Central v1',
+      motivo: 'Disputa do iFood: atraso, quer cancelar', porque: 'prazo do iFood · pedido 9 min além da previsão',
+      chegou: 1214, nivel: 2, desde: 1214, sit: 'fila', resp: null, avisou: 0, prazo: 1227,
+      ia: { n: 3, txt: 'Quer cancelar pelo atraso.' },
+      sinais: [{ s: true, n: 2, prazo: true, t: '' }, { s: true, n: 2, t: 'Pedido 9 min além da previsão' }],
+      hist: [{ h: 1214, para: 2, t: 'o prazo do iFood (13 min) e o atraso pedem Muito urgente' }],
+      robo: 'Disputa aberta pelo cliente no iFood: "Já passou do horário, quero cancelar". Só gerente e presidente respondem.',
+      msgs: [['cli', 'Já passou do horário, quero cancelar', 1214]],
+      ped: { itens: [['2× Smash duplo', '59,80'], ['1× Batata grande', '16,90']], total: '76,70', tempo: [['19:20', 'Aceito'], ['19:44', 'Pronto (cozinha)'], ['—', 'Esperando o entregador do iFood (previsto 20:07)']] } },
+    { id: 'bia', cliente: 'Bia Lopes', tel: '(21) 98877-1200', canal: 'wa', tipo: 'Nota fiscal', pedido: '1166', cat: 'E4',
+      motivo: 'Quer a nota fiscal com CPF do pedido de ontem', porque: 'subiu: passou do alvo do Pouco urgente',
+      chegou: 1180, nivel: 3, desde: 1210, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 4, txt: 'Pede a nota fiscal com CPF; sem pressa.' },
+      sinais: [{ s: true, n: 4, t: 'Nota fiscal de pedido já entregue' }],
+      hist: [{ h: 1180, para: 4, t: 'a IA e o sinal "nota fiscal" pedem Pouco urgente' }, { h: 1210, de: 4, para: 3, espera: true, t: 'passou do tempo-alvo (30 min) sem ninguém pegar' }],
+      robo: 'Precisa da nota fiscal do pedido 1166 (ontem) com o CPF, para reembolso da empresa. O atendente chamou a equipe.',
+      msgs: [['cli', 'Preciso da nota com meu CPF, é pra reembolso da empresa', 1179], ['robo', 'Claro! Já passei para a equipe da loja, que te manda por aqui.', 1180]],
+      ped: { itens: [['1× X-salada', '29,90'], ['1× Guaraná lata', '6,00'], ['Taxa de entrega', '6,00']], total: '41,90', tempo: [['ontem 21:10', 'Aceito'], ['ontem 21:52', 'Entregue']] } },
+    { id: 'pedro', cliente: 'Pedro Alves', tel: '(21) 98001-7733', canal: 'card', tipo: 'Cancelamento', pedido: '1185', cat: 'C13',
+      motivo: 'Quer cancelar com o preparo começado', porque: 'cancelamento com o preparo começado',
+      chegou: 1208, nivel: 3, desde: 1208, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 3, txt: 'Quer cancelar: pediu o tamanho errado.' },
+      sinais: [{ s: true, n: 3, t: 'Cancelamento com o preparo começado (cozinha desde 20:05)' }],
+      hist: [{ h: 1208, para: 3, t: 'o sinal "preparo começado" pede Urgente' }],
+      robo: 'Pediu o açaí de 300 ml e queria o de 500 ml. Pediu para cancelar pelo cardápio; o preparo já começou.',
+      msgs: [['cli', 'Pedi o tamanho errado, quero cancelar', 1207], ['robo', 'Entendi! Como o preparo já começou, passei para a equipe ver o que dá para fazer.', 1208]],
+      ped: { itens: [['1× Açaí 300 ml', '18,00'], ['Taxa de entrega', '5,00']], total: '23,00', tempo: [['20:03', 'Aceito'], ['20:05', 'Em preparo (cozinha)']] } },
+    { id: 'renata', cliente: 'Renata Dias', tel: '(21) 99614-2210', canal: 'wa', tipo: 'Mudança', pedido: '1190', cat: 'C15',
+      motivo: 'Quer trocar dois itens de uma vez', porque: 'mudança que o atendente não pôde fazer',
+      chegou: 1210, nivel: 3, desde: 1210, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 3, txt: 'Mudança com mais de um item.' },
+      sinais: [{ s: true, n: 3, t: 'O atendente chamou: mudança com mais de um item' }, { s: true, n: null, t: 'Pedido ainda na loja (em preparo desde 20:06)' }],
+      hist: [{ h: 1210, para: 3, t: 'o sinal "mudança que o atendente não pôde fazer" pede Urgente' }],
+      robo: 'Quer trocar o X-tudo por dois X-salada e tirar a batata. O atendente faz uma mudança por vez; passou para a equipe.',
+      msgs: [['cli', 'Troca o X-tudo por dois X-salada e tira a batata', 1209], ['robo', 'Vou passar para a equipe fazer as duas mudanças juntas, tá? Um instante.', 1210]],
+      ped: { itens: [['1× X-tudo', '38,90'], ['1× Batata média', '12,90'], ['Taxa de entrega', '6,00']], total: '57,80', tempo: [['20:02', 'Aceito'], ['20:06', 'Em preparo (cozinha)']] } },
+    { id: 'joao', cliente: 'João Pereira', tel: '', canal: 'n99', tipo: 'Item errado', pedido: '99Food 92', cat: 'D2',
+      motivo: 'Veio o refrigerante errado', porque: 'item errado depois da entrega',
+      chegou: 1211, nivel: 3, desde: 1211, sit: 'aguardando', resp: 'Bruno', pegou: 1212, aguarda: 1213, avisou: 0,
+      ia: { n: 3, txt: 'Item errado depois da entrega.' },
+      sinais: [{ s: true, n: 3, t: 'Item errado depois da entrega (entregue às 20:05)' }],
+      hist: [{ h: 1211, para: 3, t: 'a IA e o sinal "item errado" pedem Urgente' }, { h: 1212, t: 'Bruno pegou: dentro do alvo' }, { h: 1213, t: 'Bruno aguarda o cliente (pediu a foto)' }],
+      robo: 'No chat da 99 (pela ponte): pediu guaraná e veio Coca-Cola.',
+      msgs: [['cli', 'Pedi guaraná e veio coca', 1210], ['loja', 'Oi, João! Pode mandar uma foto do pedido? Já vejo a troca.', 1213]],
+      ped: { itens: [['1× Combo smash', '39,90'], ['1× Guaraná lata', '8,00']], total: '47,90', tempo: [['19:50', 'Aceito'], ['20:05', 'Entregue']] } },
+    { id: 'marcos', cliente: 'Marcos Lima', tel: '', canal: 'fb', tipo: 'Falar com alguém', pedido: '', cat: 'E3',
+      motivo: 'Quer falar com o dono sobre um aniversário', porque: 'pediu para falar com uma pessoa',
+      chegou: 1190, nivel: 4, desde: 1190, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 4, txt: 'Pergunta de evento; quer uma pessoa.' },
+      sinais: [{ s: true, n: 4, t: 'Pediu uma pessoa, sem pedido aberto' }],
+      hist: [{ h: 1190, para: 4, t: 'a IA e o sinal "falar com uma pessoa" pedem Pouco urgente' }],
+      robo: 'Pelo Messenger: quer fazer um aniversário de 20 pessoas no sábado e falar com o dono.',
+      msgs: [['cli', 'Dá pra fazer um aniversário de 20 pessoas aí no sábado? Queria falar com o dono', 1189], ['robo', 'Que legal! Já deixei o seu pedido com a equipe; alguém te responde por aqui.', 1190]],
+      ped: null },
+    { id: 'larissa', cliente: 'Larissa Nunes', tel: '(21) 97733-4410', canal: 'wa', tipo: 'Dúvida', pedido: '', cat: 'A6',
+      motivo: 'Pergunta se o pão tem glúten', porque: 'alérgeno "não informado" no cadastro',
+      chegou: 1202, nivel: 4, desde: 1202, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 4, txt: 'Dúvida sobre glúten antes de pedir.' },
+      sinais: [{ s: true, n: 4, t: 'Alergia citada numa dúvida, sem pedido aberto' }, { s: true, n: null, t: 'O pão está como "não informado" nos alérgenos' }],
+      hist: [{ h: 1202, para: 4, t: 'a IA e o sinal "dúvida sem pedido" pedem Pouco urgente' }],
+      robo: 'É celíaca e quer saber se o pão tem glúten. O cadastro do pão está "não informado"; o atendente não respondeu sem certeza e chamou a equipe.',
+      msgs: [['cli', 'O pão de vocês tem glúten? Sou celíaca', 1201], ['robo', 'Boa pergunta! Esse dado do pão eu não tenho com certeza, então chamei a equipe para te responder certinho.', 1202]],
+      ped: null },
+    { id: 'luiza', cliente: 'Luiza Freitas', tel: '', canal: 'ifood', tipo: 'Avaliação', pedido: 'iFood 4511', cat: 'D10',
+      motivo: 'Avaliação nota 2: "a pizza chegou fria"', porque: 'avaliação baixa, sem pedido aberto',
+      chegou: 1170, nivel: 5, desde: 1170, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 5, txt: 'Avaliação baixa de pedido já entregue.' },
+      sinais: [{ s: true, n: 5, t: 'Avaliação nota 2, pedido entregue ontem' }],
+      hist: [{ h: 1170, para: 5, t: 'o sinal "avaliação baixa sem pedido aberto" pede Não urgente' }],
+      robo: 'Avaliou com nota 2: "A pizza chegou fria e demorou bastante". A resposta fica pública no iFood.',
+      msgs: [['cli', '★★☆☆☆ "A pizza chegou fria e demorou bastante"', 1170]],
+      ped: { itens: [['1× Pizza grande portuguesa', '62,90'], ['1× Guaraná 2 L', '14,00']], total: '76,90', tempo: [['ontem 20:40', 'Entregue'], ['19:30', 'A cliente avaliou: nota 2']] } },
+    { id: 'thiago', cliente: 'Thiago Rocha', tel: '', canal: 'ig', tipo: 'Sugestão', pedido: '', cat: 'D9',
+      motivo: 'Sugere um hambúrguer vegano', porque: 'sugestão que não pede retorno',
+      chegou: 1195, nivel: 5, desde: 1195, sit: 'fila', resp: null, avisou: 0,
+      ia: { n: 5, txt: 'Sugestão de produto; não pede retorno.' },
+      sinais: [{ s: true, n: 5, t: 'Sugestão, sem pedido e sem pedir retorno' }],
+      hist: [{ h: 1195, para: 5, t: 'a IA propôs Não urgente; nenhum sinal acima' }],
+      robo: 'Pelo Direct: sugere uma opção vegana. O atendente agradeceu e deixou a sugestão para a equipe.',
+      msgs: [['cli', 'Podiam ter uma opção vegana, ia pedir sempre', 1194], ['robo', 'Que ideia boa, Thiago! Passei para a equipe. Obrigado!', 1195]],
+      ped: null },
+    // resolvidos hoje (para a situação "Resolvidos hoje")
+    { id: 'r1', cliente: 'Lucas Pereira', canal: 'wa', tipo: 'Atraso', pedido: '1150', motivo: 'Pedido atrasado', porque: 'pedido 8 min além da previsão', chegou: 1092, nivel: 2, desde: 1092, sit: 'resolvido', fim: 'resolvido por Ana às 18:20 · pegou dentro do alvo',
+      ia: { n: 3, txt: 'Pergunta do pedido.' }, sinais: [{ s: true, n: 2, t: 'Pedido 8 min além da previsão' }],
+      hist: [{ h: 1092, para: 2, t: 'o atraso pedia Muito urgente' }, { h: 1095, t: 'Ana pegou: dentro do alvo' }, { h: 1100, t: 'Ana resolveu' }], msgs: [], ped: null },
+    { id: 'r2', cliente: 'Bruna Teixeira', canal: 'ifood', tipo: 'Disputa', pedido: 'iFood 4498', motivo: 'Disputa do iFood recusada', porque: 'prazo do iFood com 4 min', chegou: 1068, nivel: 1, desde: 1068, sit: 'resolvido', fim: 'recusada por Ana às 17:55 · pegou dentro do alvo',
+      ia: { n: 3, txt: 'Disputa: diz que faltou um item.' }, sinais: [{ s: true, n: 1, t: 'Prazo do iFood com 4 min' }],
+      hist: [{ h: 1068, para: 1, t: 'o prazo do iFood pedia Imediato' }, { h: 1068, t: 'Ana pegou: dentro do alvo' }, { h: 1075, t: 'Ana recusou a disputa' }], msgs: [], ped: null },
+    { id: 'r3', cliente: 'Paula Gomes', canal: 'wa', tipo: 'Dúvida', pedido: '', motivo: 'Perguntou de encomenda para sábado', porque: 'dúvida que o atendente não soube', chegou: 1130, nivel: 4, desde: 1130, sit: 'resolvido', fim: 'resolvido por Bruno às 19:40 · pegou 4 min depois do alvo',
+      ia: { n: 4, txt: 'Dúvida de encomenda.' }, sinais: [{ s: true, n: 4, t: 'Dúvida sem pedido aberto' }],
+      hist: [{ h: 1130, para: 4, t: 'a IA e o sinal pediam Pouco urgente' }, { h: 1164, t: 'Bruno pegou: 4 min depois do alvo' }, { h: 1180, t: 'Bruno resolveu' }], msgs: [], ped: null },
+  ];
+  const NOVO = { id: 'marcos-e', cliente: 'Marcos Vieira', tel: '(21) 99231-0045', canal: 'wa', tipo: 'Entrega', pedido: '1182', cat: 'D6',
+    motivo: 'Entregador e cliente sem se achar na porta', porque: 'o entregador marcou "sem contato" e o cliente respondeu',
+    chegou: 0, nivel: 1, desde: 0, sit: 'fila', resp: null, avisou: 0,
+    ia: { n: 2, txt: 'Cliente na porta esperando o entregador.' },
+    sinais: [{ s: true, n: 1, t: 'O Diego marcou "sem contato" e o cliente respondeu: está no portão azul' }],
+    hist: [], robo: 'O entregador marcou "sem contato" no app. O cliente respondeu que está no portão azul, na frente do prédio.',
+    msgs: [['cli', 'O entregador disse que não me achou, estou no portão azul', 0]],
+    ped: { itens: [['1× Pizza média calabresa', '49,90'], ['Taxa de entrega', '6,00']], total: '55,90', tempo: [['19:40', 'Aceito'], ['20:05', 'Saiu com o Diego'], ['—', 'Diego no endereço · "sem contato"']] } };
+
+  const clonar = (x) => JSON.parse(JSON.stringify(x));
+  let CASOS = clonar(CASOS0);
+  let agora = INICIO, estado = 'com', filtroSit = 'todos', selecionado = 'juliana', modo = 'duplo', mostrouNovo = false;
+  const caso = (id) => CASOS.find((c) => c.id === id);
+  const abertos = () => CASOS.filter((c) => c.sit !== 'resolvido');
+  const passouDoAlvo = (c) => c.sit === 'fila' && !(c.nivel === 5 && AJ.a5 === 'dia') && agora > alvoEm(c);
+  const nomeDe = (r) => (r === 'Ana' ? 'você' : r);
+  const ordenar = (l) => [...l].sort((a, b) => a.nivel - b.nivel || a.chegou - b.chegou); // Q-3: dentro do nível, quem espera há mais tempo
+  // o sinal do prazo da plataforma (TR-2): com 5 min ou menos, 🔴; com até 15 min, 🟠
+  const nivelDoPrazo = (resta) => (resta <= 5 ? 1 : resta <= 15 ? 2 : null);
+  const sinaisDe = (c) => c.sinais.map((s) => (s.prazo ? { ...s, n: nivelDoPrazo(c.prazo - agora), t: `Prazo do iFood: ${c.prazo - agora > 0 ? `faltam ${c.prazo - agora} min` : 'acabou'} (às ${hh(c.prazo)} o iFood decide sozinho)` } : s));
+  const minSinais = (c) => Math.min(5, ...sinaisDe(c).filter((s) => s.s && s.n).map((s) => s.n));
+
+  // ---------- o tempo de cada caso ----------
+  function tempoDe(c) {
+    if (c.sit === 'resolvido') return { txt: 'resolvido', cl: 'ok' };
+    if (c.sit !== 'fila') { const d = c.pegou - alvoEm(c); return { txt: d <= 0 ? 'pegou dentro do alvo' : `pegou ${d} min depois do alvo`, cl: d <= 0 ? 'ok' : '' }; }
+    if (c.nivel === 5 && AJ.a5 === 'dia') return { txt: `no dia · até ${hh(FIM_DO_DIA)}`, cl: '' };
+    const d = alvoEm(c) - agora;
+    if (d > 0) return { txt: `faltam ${d} min`, cl: d <= 2 ? 'perto' : '' };
+    if (d === 0) return { txt: c.nivel === 1 ? 'alvo: já' : 'vence agora', cl: 'perto' };
+    return { txt: `passou ${-d} min do alvo`, cl: 'passou' };
+  }
+  function quemDe(c) {
+    if (c.sit === 'resolvido') return [c.fim || 'resolvido'];
+    if (c.sit === 'fila') return ['ninguém pegou', `esperando há ${agora - c.chegou} min`];
+    if (c.sit === 'aguardando') return [`${nomeDe(c.resp)} aguarda o cliente`, `desde ${hh(c.aguarda)}`];
+    return [`com ${nomeDe(c.resp)}`, `pegou às ${hh(c.pegou)}`];
+  }
+
+  // ---------- a hora anda (botão "Avançar 5 min"): a espera sobe o nível e o aviso ao gerente segue o ajuste ----------
+  function regrasNoMinuto(t) {
+    let subiram = 0, avisos = 0;
+    CASOS.forEach((c) => {
+      if (c.sit !== 'fila') return;
+      if (c.prazo) {
+        const resta = c.prazo - t, precisa = nivelDoPrazo(resta);
+        if (resta <= 0) { c.hist.push({ h: t, t: 'Ninguém respondeu: o iFood decidiu sozinho e cancelou o pedido' }); c.sit = 'resolvido'; c.fim = `o iFood decidiu sozinho às ${hh(t)}`; return; }
+        // TR-5: depois de a pessoa mudar à mão, o prazo só sobe a cor de novo quando cruza um limite NOVO (sinal novo).
+        if (precisa && precisa < c.nivel && (c.prazoVisto == null || precisa < c.prazoVisto)) {
+          c.hist.push({ h: t, de: c.nivel, para: precisa, t: `faltam ${resta} min para o iFood decidir sozinho` });
+          c.nivel = precisa; c.desde = t; c.prazoVisto = precisa; c.porque = `faltam ${resta} min para o iFood decidir sozinho`; subiram++;
+        }
+      }
+      if (AJ.subir && c.nivel > Number(AJ.teto) && c.nivel <= 4 && t >= alvoEm(c)) {
+        const de = c.nivel; c.nivel = de - 1; c.desde = t; subiram++;
+        c.hist.push({ h: t, de, para: c.nivel, espera: true, t: `passou do tempo-alvo (${alvoTxt(de)}) sem ninguém pegar` });
+        c.porque = `subiu: passou do alvo do ${NV[de].nome} sem ninguém pegar`;
+      }
+      const modoAv = AJ['av' + c.nivel];
+      const fimDoAlvo = !(c.nivel === 5 && AJ.a5 === 'dia') && t >= alvoEm(c);
+      if (c.avisou !== c.nivel && (modoAv === 'hora' || (modoAv === 'alvo' && fimDoAlvo))) {
+        c.avisou = c.nivel; avisos++;
+        c.hist.push({ h: t, t: modoAv === 'hora' ? `Aviso ao gerente na hora (${NV[c.nivel].nome})` : `Passou do tempo-alvo: aviso ao gerente (${NV[c.nivel].nome} avisa se passar do alvo)` });
+      }
+    });
+    return { subiram, avisos };
+  }
+  function avancar(min) {
+    let s = 0, a = 0;
+    for (let t = agora + 1; t <= agora + min; t++) { const r = regrasNoMinuto(t); s += r.subiram; a += r.avisos; }
+    agora += min;
+    $('#hora-sim').textContent = hh(agora);
+    desenharTudo();
+    toast(`⏱ Mais ${min} min (simulado): ${hh(agora)}. ${s ? plural(s, 'caso subiu de nível', 'casos subiram de nível') : 'Nenhum caso subiu'}; ${a ? plural(a, 'aviso ao gerente', 'avisos ao gerente') : 'nenhum aviso novo'}.`);
+  }
+
+  // ---------- filtros e situações ----------
+  function passa(c) {
+    const q = $('#busca').value.trim().toLowerCase();
+    if (q && !`${c.cliente} ${c.pedido} ${c.tel || ''} ${c.motivo} ${c.tipo}`.toLowerCase().includes(q)) return false;
+    if ($('#f-canal').value && c.canal !== $('#f-canal').value) return false;
+    if ($('#f-tipo').value && c.tipo !== $('#f-tipo').value) return false;
+    const r = $('#f-resp').value;
+    if (r === '-' && c.resp) return false;
+    if (r && r !== '-' && c.resp !== r) return false;
+    if (filtroSit === 'resolvido') return c.sit === 'resolvido';
+    if (c.sit === 'resolvido') return false;
+    if (/^[1-5]$/.test(filtroSit)) return c.nivel === Number(filtroSit);
+    if (filtroSit === 'alvo') return passouDoAlvo(c);
+    if (filtroSit === 'comigo') return c.resp === 'Ana';
+    if (filtroSit === 'aguardando') return c.sit === 'aguardando';
+    return true;
+  }
+  function desenharSits() {
+    const a = abertos();
+    const n = { todos: a.length, alvo: a.filter(passouDoAlvo).length, comigo: a.filter((c) => c.resp === 'Ana').length, aguardando: a.filter((c) => c.sit === 'aguardando').length, resolvido: CASOS.filter((c) => c.sit === 'resolvido').length };
+    [1, 2, 3, 4, 5].forEach((k) => { n[k] = a.filter((c) => c.nivel === k).length; });
+    const S = [['todos', 'Abertos'], ...[1, 2, 3, 4, 5].map((k) => [String(k), `<span aria-hidden="true">${NV[k].e}</span> ${NV[k].nome}`, 'sn' + k]), ['alvo', 'Passou do alvo', 'crit'], ['comigo', 'Comigo'], ['aguardando', 'Aguardando o cliente'], ['resolvido', 'Resolvidos hoje']];
+    $('#sits').innerHTML = S.map(([k, r, cl]) => `<button type="button" class="sit ${cl || ''}" data-sit="${k}" aria-pressed="${filtroSit === k}">${r} <b>${n[k]}</b></button>`).join('');
+    $$('#sits .sit').forEach((b) => b.addEventListener('click', () => { filtroSit = b.dataset.sit; desenharTudo(); }));
+    $('#titulo-fila').textContent = `${plural(n.todos, 'caso aberto', 'casos abertos')}`;
+    const ped = n[1] + n[2];
+    $('#resumo-fila').textContent = `${ped} ${ped === 1 ? 'pede' : 'pedem'} atenção agora (Imediato e Muito urgente) · ${plural(n.alvo, 'passou', 'passaram')} do alvo · ${a.filter((c) => c.sit === 'fila').length} sem ninguém`;
+    $('#badge-menu').textContent = n.todos; $('#badge-sino').textContent = n.todos;
+    $('#sino').setAttribute('aria-label', `Avisos de atendimento: ${n.todos} abertos`);
+  }
+
+  // ---------- a lista ----------
+  function linhaItem(c, pos) {
+    const t = tempoDe(c), [quem, quando] = quemDe(c);
+    return `<div role="listitem"><button type="button" class="item nv${c.nivel}${c.sit === 'resolvido' ? ' feito' : ''}" data-id="${c.id}" aria-current="${selecionado === c.id}">
+      <div class="l1">${selo(c.nivel)}<span class="tempo ${t.cl}">${esc(t.txt)}</span><span class="dir">${pos ? `<span class="pos"><span class="sr">posição na fila: </span>${pos}º</span>` : ''}</span></div>
+      <div class="tit">${esc(c.cliente)}${c.pedido ? ' · pedido ' + esc(c.pedido) : ''}</div>
+      <div class="motivo">${esc(c.motivo)}</div>
+      <div class="l3">${chip(c.canal)}<span class="pq-curto"><b>Por quê:</b> ${esc(c.porque)}</span></div>
+      <div class="l3"><span>${esc(quem)}</span>${quando ? `<span>${esc(quando)}</span>` : ''}</div></button></div>`;
+  }
+  function desenharLista() {
+    const el = $('#lista');
+    el.setAttribute('aria-busy', String(estado === 'carregando'));
+    if (estado === 'carregando') { el.innerHTML = '<p class="sr" role="status">Carregando a fila…</p><div class="esq" aria-hidden="true"></div><div class="esq" aria-hidden="true"></div><div class="esq" aria-hidden="true"></div>'; return; }
+    if (estado === 'erro') {
+      el.innerHTML = '<div class="vazio" role="alert"><div class="grande" aria-hidden="true">⚠️</div><p><b>Não consegui ler a fila agora.</b><br>Os casos continuam guardados e o tempo de cada um continua contando no servidor. Tento de novo sozinho em 10 s.</p><button type="button" class="bt pri" id="tentar">Tentar de novo</button></div>';
+      $('#tentar').addEventListener('click', tentarDeNovo);
+      return;
+    }
+    const vis = estado === 'vazia' ? [] : ordenar(CASOS.filter(passa));
+    if (!vis.length) {
+      el.innerHTML = estado === 'vazia' || filtroSit === 'todos'
+        ? '<div class="vazio" role="status"><div class="grande" aria-hidden="true">🎉</div><p><b>Ninguém esperando.</b><br>O atendente virtual está nas conversas. Se alguma precisar de você, ela aparece aqui já com a cor e o sino toca.</p></div>'
+        : '<div class="vazio" role="status"><p><b>Nenhum caso com este filtro.</b></p><button type="button" class="bt" id="limpar">Limpar filtros</button></div>';
+      const l = $('#limpar'); if (l) l.addEventListener('click', limparFiltros);
+      return;
+    }
+    if (filtroSit === 'resolvido') {
+      el.innerHTML = `<div role="list" style="display:flex;flex-direction:column;gap:8px">${vis.map((c) => linhaItem(c, 0)).join('')}</div>`;
+    } else {
+      const pos = {}; let p = 0;
+      ordenar(CASOS.filter((c) => c.sit === 'fila')).forEach((c) => { pos[c.id] = ++p; });
+      el.innerHTML = [1, 2, 3, 4, 5].map((n) => [n, vis.filter((c) => c.nivel === n)]).filter(([, l]) => l.length)
+        .map(([n, l]) => `<section class="grupo-fila" aria-labelledby="gf-${n}"><h3 class="gf-cab" id="gf-${n}">${selo(n)}<span>alvo: ${alvoTxt(n)} · ${plural(l.length, 'caso', 'casos')}</span></h3><div role="list">${l.map((c) => linhaItem(c, pos[c.id])).join('')}</div></section>`).join('');
+    }
+    $$('#lista .item').forEach((b) => b.addEventListener('click', () => abrirCaso(b.dataset.id, true)));
+  }
+  function limparFiltros() { $('#busca').value = ''; $('#f-canal').value = ''; $('#f-tipo').value = ''; $('#f-resp').value = ''; filtroSit = 'todos'; desenharTudo(); }
+  function tentarDeNovo() { estado = 'carregando'; marcarEstado(); desenharTudo(); setTimeout(() => { estado = 'com'; marcarEstado(); desenharTudo(); }, 900); }
+
+  // ---------- o caso ----------
+  function htmlPorque(c) {
+    const t = tempoDe(c), sin = sinaisDe(c), minS = minSinais(c);
+    const subidas = c.hist.filter((h) => h.espera).length;
+    const manual = [...c.hist].reverse().find((h) => h.manual);
+    const alvo = c.sit === 'fila'
+      ? `<b>Alvo:</b> alguém pegar ${c.nivel === 5 && AJ.a5 === 'dia' ? `até o fim do dia (${hh(FIM_DO_DIA)})` : c.nivel === 1 && alvoEm(c) >= agora ? 'já' : `até ${hh(alvoEm(c))}`} · <span class="tempo ${t.cl}">${esc(t.txt)}</span>`
+      : `<b>Alvo:</b> <span class="tempo ${t.cl}">${esc(t.txt)}</span> (às ${hh(c.pegou)}) · o relógio parou`;
+    const partes = [`IA: ${NV[c.ia.n].nome}`, `sinais: ${NV[minS].nome}`];
+    if (subidas) partes.push(`espera: subiu ${subidas === 1 ? 'um nível' : subidas + ' níveis'}`);
+    if (manual) partes.push(`à mão: ${manual.quem}`);
+    return `<section class="bloco porque nv${c.nivel}" aria-labelledby="pq-t">
+      <h3 id="pq-t">Por que ${selo(c.nivel, 'grande')}</h3>
+      <p class="alvo-l">${alvo}${c.prazo && c.sit === 'fila' ? ` · <b>o iFood decide sozinho às ${hh(c.prazo)}</b>` : ''}</p>
+      <dl class="pq">
+        <dt>A IA propôs</dt><dd>${selo(c.ia.n, 'mini')} <q>${esc(c.ia.txt)}</q></dd>
+        <dt>O Regem conferiu</dt><dd><ul class="sinais">${sin.map((s) => `<li class="${s.s ? 'sim' : 'nao'}"><span class="mk" aria-hidden="true">${s.s ? '✓' : '–'}</span><span><span class="sr">${s.s ? 'Confere: ' : 'Não pesa: '}</span>${esc(s.t)}<span class="ef">${s.n ? `pede ${selo(s.n, 'mini')} no mínimo` : s.s ? 'informação: não muda o nível' : 'não muda o nível'}</span></span></li>`).join('')}
+          ${subidas ? `<li class="sim"><span class="mk" aria-hidden="true">⏱</span><span>A espera: passou do tempo-alvo sem ninguém pegar<span class="ef">subiu ${subidas === 1 ? 'um nível' : subidas + ' níveis'} · sobe sozinho até ${selo(Number(AJ.teto), 'mini')}</span></span></li>` : ''}</ul></dd>
+        ${manual ? `<dt>Mudado à mão</dt><dd>${esc(manual.quem)}, às ${hh(manual.h)}: <q>${esc(manual.motivo)}</q></dd>` : ''}
+        <dt>Vale o maior</dt><dd>${selo(c.nivel)} <span class="ajuda">(${esc(partes.join(' · '))})</span></dd>
+      </dl>
+      ${c.sit === 'resolvido' ? '' : '<div class="acoes"><button type="button" class="bt" data-dlg="nivel" aria-haspopup="dialog" aria-expanded="false">Mudar o nível</button><button type="button" class="bt leve" data-ir="regra">Como a cor é decidida</button></div>'}</section>`;
+  }
+  function htmlHist(c) {
+    const linha = (h) => {
+      let ini = '';
+      if (h.para && h.de) ini = `${h.manual ? `${esc(h.quem)} mudou` : 'Subiu'} de ${selo(h.de, 'mini')} para ${selo(h.para, 'mini')} — `;
+      else if (h.para) ini = `Entrou em ${selo(h.para, 'mini')} — `;
+      return `<li><span class="h">${hh(h.h)}</span><span>${ini}${esc(h.manual ? `motivo: "${h.motivo}"` : h.t)}</span></li>`;
+    };
+    return `<section class="bloco" aria-labelledby="hist-t"><h3 id="hist-t">Histórico da cor</h3><ol class="hist">${c.hist.map(linha).join('')}</ol>
+      <p class="ajuda" style="margin:0">Cada mudança fica na auditoria: quem mudou (o Regem, a IA ou a pessoa), de qual nível para qual e o motivo.</p></section>`;
+  }
+  function htmlPedido(c) {
+    if (!c.ped) return '<section class="bloco"><h3>Sem pedido aberto</h3><p class="ajuda" style="margin:0">Este caso não é de um pedido.</p></section>';
+    return `<section class="bloco" aria-labelledby="ped-t"><h3 id="ped-t">Pedido ${esc(c.pedido)} <span class="dir">total R$ ${c.ped.total}</span></h3>
+      <table class="itens"><caption class="sr">Itens do pedido ${esc(c.pedido)}</caption><tbody>${c.ped.itens.map(([d, v]) => `<tr><td>${esc(d)}</td><td class="v">R$ ${v}</td></tr>`).join('')}</tbody></table>
+      <ol class="linha-tempo">${c.ped.tempo.map(([h, t]) => `<li><span class="h">${esc(h)}</span><span>${esc(t)}</span></li>`).join('')}</ol>
+      <div class="acoes" style="margin-top:10px"><button type="button" class="bt">Ver no painel</button></div></section>`;
+  }
+  function htmlConversa(c) {
+    const quem = { cli: '', robo: 'atendente virtual · ', loja: 'loja · ' };
+    return `<section class="bloco" aria-labelledby="conv-t"><h3 id="conv-t">Conversa <span class="dir">${chip(c.canal)}</span></h3>
+      <div class="msgs">${c.msgs.map(([k, t, h]) => `<div class="msg ${k}">${esc(t)}<small>${quem[k]}${hh(h)}</small></div>`).join('')}</div>
+      ${c.sit === 'resolvido' ? '' : `<div class="prontas"><button type="button" class="pronta" data-pronta>Já estou vendo o seu caso.</button><button type="button" class="pronta" data-pronta>Desculpe o transtorno.</button></div>
+      <div class="escrever"><label for="txt-${c.id}" class="sr">Escrever ao cliente</label><textarea id="txt-${c.id}" placeholder="Escrever ao cliente"></textarea><button type="button" class="bt pri" data-enviar>Enviar</button></div>`}</section>`;
+  }
+  function htmlCaso(c) {
+    const [quem, quando] = quemDe(c);
+    let acoes = '';
+    if (c.sit === 'fila') acoes = '<button type="button" class="bt pri" data-acao="pegar">Pegar para mim</button><button type="button" class="bt" data-acao="passar">Passar</button><button type="button" class="bt" data-acao="aguardar">Aguardar o cliente</button><button type="button" class="bt ok" data-acao="resolver">Resolver</button>';
+    else if (c.sit !== 'resolvido') acoes = `<button type="button" class="bt" data-acao="passar">Passar</button>${c.sit === 'comigo' ? '<button type="button" class="bt" data-acao="aguardar">Aguardar o cliente</button>' : ''}<button type="button" class="bt ok" data-acao="resolver">Resolver</button>`;
+    return `<article class="caso" aria-labelledby="titulo-caso">
+      <div class="c-topo"><div class="c-tit">
+        <button type="button" class="bt leve voltar" data-fechar-folha>← Voltar à fila</button>
+        <div class="chips">${selo(c.nivel)}${chip(c.canal)}<span class="selo neutro">${esc(c.tipo)}</span>${c.cat ? `<span class="ajuda">catálogo ${esc(c.cat)}</span>` : ''}</div>
+        <h2 id="titulo-caso">${esc(c.cliente)}${c.pedido ? ' · pedido ' + esc(c.pedido) : ''}</h2>
+        <div class="sub">${c.tel ? esc(c.tel) + ' · ' : ''}${esc(quem)}${quando ? ' · ' + esc(quando) : ''} · chegou às ${hh(c.chegou)}</div></div>
+        <div class="acoes">${acoes}</div></div>
+      <div class="c-corpo">
+        <div class="col">${htmlPorque(c)}${c.robo ? `<section class="bloco resumo-robo"><h3>O atendente virtual resumiu</h3><p>${esc(c.robo)}</p></section>` : ''}${c.msgs.length ? htmlConversa(c) : ''}</div>
+        <div class="col">${c.hist.length ? htmlHist(c) : ''}${htmlPedido(c)}</div>
+      </div></article>`;
+  }
+  function abrirCaso(id, doClique) {
+    selecionado = id;
+    const c = caso(id);
+    $$('#lista .item').forEach((b) => b.setAttribute('aria-current', String(b.dataset.id === id)));
+    const visivel = c && estado === 'com' && passa(c);
+    fecharFolha(false);
+    if (modo === 'duplo') {
+      $('#vaga-caso').innerHTML = estado === 'carregando' ? '<div class="esq" style="height:320px" aria-hidden="true"></div>'
+        : visivel ? htmlCaso(c) : `<div class="vazio">${estado === 'com' ? 'Escolha um caso na fila para ver aqui.' : 'Quando chegar um caso, ele abre aqui.'}</div>`;
+    } else {
+      $('#vaga-caso').innerHTML = '';
+      if (doClique && visivel) {
+        const f = document.createElement('div'); f.className = 'folha'; f.id = 'folha'; f.innerHTML = htmlCaso(c); $('#camada').appendChild(f);
+        f.addEventListener('click', (e) => { if (e.target === f) fecharFolha(true); });
+        const v = $('[data-fechar-folha]', f); if (v) v.focus();
+      }
+    }
+    ligarBotoesDoCaso();
+  }
+  function fecharFolha(devolver) { const f = $('#folha'); if (f) { f.remove(); if (devolver) { const it = $(`#lista .item[data-id="${selecionado}"]`); if (it) it.focus(); } } }
+  function ligarBotoesDoCaso() {
+    $$('[data-fechar-folha]').forEach((b) => b.addEventListener('click', () => fecharFolha(true)));
+    $$('.caso [data-dlg]').forEach((b) => b.addEventListener('click', () => abrirDialogo(b.dataset.dlg, b)));
+    $$('.caso [data-ir]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.ir)));
+    $$('.caso [data-pronta]').forEach((b) => b.addEventListener('click', () => { const t = $('textarea', b.closest('.bloco')); if (t) { t.value = b.textContent; t.focus(); } }));
+    $$('.caso [data-enviar]').forEach((b) => b.addEventListener('click', () => { const t = $('textarea', b.closest('.bloco')); if (t && t.value.trim()) { t.value = ''; toast('✅ Mensagem enviada ao cliente (protótipo).'); } else if (t) t.focus(); }));
+    $$('.caso [data-acao]').forEach((b) => b.addEventListener('click', () => acaoDoCaso(b.dataset.acao)));
+  }
+  function acaoDoCaso(a) {
+    const c = caso(selecionado); if (!c) return;
+    const estavaNaFolha = !!$('#folha');
+    if (a === 'pegar') { c.sit = 'comigo'; c.resp = 'Ana'; c.pegou = agora; const d = agora - alvoEm(c); c.hist.push({ h: agora, t: `Ana pegou: ${d <= 0 ? 'dentro do alvo' : d + ' min depois do alvo'}` }); toast('✅ O caso está com você. O relógio do alvo parou.'); }
+    else if (a === 'aguardar') { if (!c.resp) { c.resp = 'Ana'; c.pegou = agora; } c.sit = 'aguardando'; c.aguarda = agora; c.hist.push({ h: agora, t: `${c.resp} aguarda o cliente` }); toast('⏸ Aguardando o cliente. Quando ele responder, o caso volta para quem estava com ele.'); }
+    else if (a === 'resolver') { c.sit = 'resolvido'; c.fim = `resolvido por Ana às ${hh(agora)}`; toast('✅ Caso resolvido. A conversa volta para o atendente virtual.'); }
+    else if (a === 'passar') { toast('↪ No Regem, aqui se escolhe para quem passar. O nível e o alvo continuam os mesmos.'); return; }
+    desenharTudo();
+    if (estavaNaFolha && c.sit !== 'resolvido') abrirCaso(c.id, true);
+  }
+
+  // modo da peça: decide pelo espaço da área (ERR-219), não pela janela
+  const ro = new ResizeObserver(() => {
+    const w = $('#corpo').getBoundingClientRect().width;
+    const novo = w >= 900 ? 'duplo' : 'unico';
+    if (novo !== modo) { modo = novo; $('#corpo').dataset.modo = modo; abrirCaso(selecionado, false); }
+  });
+
+  // ---------- diálogos (pilha: Esc fecha só o de cima; o foco não sai do de cima) ----------
+  const pilha = [];
+  const DLG = {
+    nivel() {
+      const c = caso(selecionado), minS = minSinais(c);
+      return { t: `Mudar o nível · ${esc(c.cliente)}`, ok: 'Mudar o nível', cl: 'pri', b: `
+        <p style="margin:0">Agora: ${selo(c.nivel)}. Os sinais pedem no mínimo ${selo(minS)}.</p>
+        <div class="campo"><span class="rot" id="nv-rot">Novo nível</span>
+          <div class="opcoes" role="group" aria-labelledby="nv-rot">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="opcao" data-op data-nv="${n}" aria-pressed="false"${n === c.nivel ? ' disabled' : ''}>${selo(n)}<span class="ajuda">alvo: ${alvoTxt(n)}${n === c.nivel ? ' · é o de agora' : ''}</span></button>`).join('')}</div>
+          <span class="erro" id="nv-erro" hidden>Escolha o novo nível.</span></div>
+        <p class="nota warn" id="nv-abaixo" hidden>Abaixo do que os sinais pedem (${NV[minS].nome}): só gerente e presidente podem descer — o servidor confere. Você é gerente. Depois disso, o Regem só sobe de novo por um sinal novo ou pela espera.</p>
+        <div class="campo"><label for="nv-motivo">Motivo (obrigatório)</label>
+          <textarea id="nv-motivo" maxlength="300" aria-describedby="nv-motivo-aj nv-motivo-erro" placeholder="Ex.: falei com a cliente, ela pode esperar o próximo entregador"></textarea>
+          <span class="ajuda" id="nv-motivo-aj">Fica na auditoria com o seu nome e a hora.</span>
+          <span class="erro" id="nv-motivo-erro" hidden>Escreva o motivo: ele fica na auditoria.</span></div>`,
+        aoAbrir(f) { $$('[data-op]', f).forEach((o) => o.addEventListener('click', () => { $$('[data-op]', f).forEach((x) => x.setAttribute('aria-pressed', String(x === o))); $('#nv-erro', f).hidden = true; $('#nv-abaixo', f).hidden = !(Number(o.dataset.nv) > minS); })); },
+        conferir(f) {
+          const esc1 = $('[data-op][aria-pressed="true"]', f), m = $('#nv-motivo', f).value.trim();
+          $('#nv-erro', f).hidden = !!esc1; $('#nv-motivo-erro', f).hidden = !!m;
+          $('#nv-motivo', f).setAttribute('aria-invalid', String(!m));
+          if (!esc1) { $('[data-op]:not([disabled])', f).focus(); return false; }
+          if (!m) { $('#nv-motivo', f).focus(); return false; }
+          return true;
+        },
+        ler(f) { return { n: Number($('[data-op][aria-pressed="true"]', f).dataset.nv), motivo: $('#nv-motivo', f).value.trim() }; },
+        aoConfirmar(v) {
+          const de = c.nivel;
+          c.hist.push({ h: agora, de, para: v.n, manual: true, quem: 'Ana', motivo: v.motivo });
+          c.nivel = v.n; c.desde = agora; c.avisou = 0; c.porque = `mudado à mão por Ana: ${v.motivo}`;
+          if (c.prazo) c.prazoVisto = nivelDoPrazo(c.prazo - agora); // TR-5: o mesmo sinal não desfaz a decisão da pessoa
+          const r = regrasNoMinuto(agora);
+          const estavaNaFolha = !!$('#folha');
+          desenharTudo();
+          if (estavaNaFolha) abrirCaso(c.id, true);
+          toast(`✅ Nível mudado para ${NV[v.n].nome}. Ficou na auditoria com o motivo (protótipo).${r.avisos ? ' O gerente foi avisado.' : ''}`);
+        } };
+    },
+    como() {
+      return { gaveta: true, t: 'Como a cor é decidida', ok: null, b: `
+        <p style="margin:0">A fila segue o nível e, dentro dele, quem espera há mais tempo. O alvo é o tempo até alguém pegar o caso.</p>
+        <ul class="lista-niveis">${[1, 2, 3, 4, 5].map((n) => `<li class="nv${n}"><div class="l1">${selo(n)}<b class="alvo">alvo: ${alvoTxt(n)}</b></div><span class="ajuda">${esc(NIV_TXT[n][1])}</span></li>`).join('')}</ul>
+        <h3 style="font-family:var(--display);font-size:15px;margin:4px 0 0">Quatro regras</h3>
+        <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px">
+          <li>A IA propõe o nível pela conversa.</li>
+          <li>O Regem confere os sinais: o pedido e a previsão, os pagamentos, o entregador, as mensagens seguidas, o prazo da plataforma.</li>
+          <li>Vale o maior dos dois.</li>
+          <li>Passou do alvo sem ninguém pegar: sobe um nível, até ${selo(Number(AJ.teto), 'mini')}.</li>
+        </ol>
+        <p class="ajuda" style="margin:0">Quem muda o nível à mão escreve o motivo; descer abaixo dos sinais é só para gerente e presidente.</p>
+        <button type="button" class="bt" data-ir-dlg="regra" style="align-self:flex-start">Ver a explicação inteira</button>` };
+    },
+  };
+  const focaveis = (r) => $$('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])', r).filter((el) => el.offsetParent !== null);
+  function abrirDialogo(k, origem) {
+    const d = DLG[k](origem);
+    const fundo = document.createElement('div'); fundo.className = d.gaveta ? 'fundo lado-dir' : 'fundo';
+    const idT = `dlg-t-${pilha.length}`;
+    fundo.innerHTML = `<div class="dlg ${d.gaveta ? 'gaveta' : ''}" role="dialog" aria-modal="true" aria-labelledby="${idT}" data-dlg-k="${k}"><header><h2 id="${idT}">${d.t}</h2></header><div class="meio">${d.b}</div>
+      <footer><button type="button" class="bt" data-cancelar>${d.ok ? 'Cancelar' : 'Fechar'}</button>${d.ok ? `<button type="button" class="bt ${d.cl}" data-confirmar>${d.ok}</button>` : ''}</footer></div>`;
+    $('#camada').appendChild(fundo);
+    pilha.push({ fundo, origem });
+    if (origem && origem.hasAttribute('aria-expanded')) origem.setAttribute('aria-expanded', 'true');
+    if (d.aoAbrir) d.aoAbrir(fundo);
+    $('[data-cancelar]', fundo).addEventListener('click', fecharDialogo);
+    $$('[data-ir-dlg]', fundo).forEach((b) => b.addEventListener('click', () => { while (pilha.length) fecharDialogo(); irPara(b.dataset.irDlg); }));
+    const conf = $('[data-confirmar]', fundo);
+    if (conf) conf.addEventListener('click', () => { if (d.conferir && !d.conferir(fundo)) return; const v = d.ler ? d.ler(fundo) : undefined; fecharDialogo(); if (d.aoConfirmar) d.aoConfirmar(v); });
+    fundo.addEventListener('click', (e) => { if (e.target === fundo) fecharDialogo(); });
+    const primeiro = $('[data-op]:not([disabled])', fundo) || $('[data-cancelar]', fundo); primeiro.focus();
+  }
+  function fecharDialogo() {
+    const top = pilha.pop(); if (!top) return;
+    top.fundo.remove();
+    if (top.origem && top.origem.hasAttribute('aria-expanded')) top.origem.setAttribute('aria-expanded', 'false');
+    if (top.origem && document.contains(top.origem)) top.origem.focus();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      const camada = pilha.length ? pilha[pilha.length - 1].fundo : $('#folha');
+      if (!camada) return;
+      const f = focaveis(camada); if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+      return;
+    }
+    if (e.key !== 'Escape') return;
+    if (pilha.length) { fecharDialogo(); return; }
+    if (!$('#pop-sino').hidden) { fecharSino(); $('#sino').focus(); return; }
+    if ($('#folha')) fecharFolha(true);
+  });
+
+  // ---------- sino e toast ----------
+  function desenharPop() {
+    const top = ordenar(CASOS.filter((c) => c.sit === 'fila')).slice(0, 3);
+    $('#pop-lista').innerHTML = top.length ? top.map((c) => { const t = tempoDe(c); return `<button type="button" class="pi nv${c.nivel}" data-id="${c.id}" style="border-left-color:var(--faixa)"><span class="l1">${selo(c.nivel)}<span class="tempo ${t.cl}">${esc(t.txt)}</span></span><b>${esc(c.cliente)}${c.pedido ? ' · pedido ' + esc(c.pedido) : ''}</b><span class="ajuda">${esc(c.motivo)}</span></button>`; }).join('') : '<p class="ajuda" style="margin:4px">Ninguém esperando.</p>';
+    $$('#pop-lista .pi').forEach((b) => b.addEventListener('click', () => { fecharSino(); irPara('pc'); abrirCaso(b.dataset.id, true); }));
+  }
+  function fecharSino() { $('#pop-sino').hidden = true; $('#sino').setAttribute('aria-expanded', 'false'); }
+  $('#sino').addEventListener('click', () => { const ab = $('#pop-sino').hidden; if (ab) desenharPop(); $('#pop-sino').hidden = !ab; $('#sino').setAttribute('aria-expanded', String(ab)); });
+  document.addEventListener('click', (e) => { if (!$('#pop-sino').hidden && !e.target.closest('#pop-sino') && !e.target.closest('#sino')) fecharSino(); });
+  function toast(html, acao) {
+    const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = `<span>${html}</span>${acao ? '<button type="button" class="bt pri">Abrir</button>' : ''}`;
+    $('#toasts').appendChild(t);
+    if (acao) $('.bt', t).addEventListener('click', () => { t.remove(); acao(); });
+    setTimeout(() => t.remove(), 7000);
+  }
+
+  // ---------- vistas e estado ----------
+  function irPara(v) {
+    $$('.proto .aba').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.vista === v)));
+    $('#shell').hidden = !(v === 'pc' || v === 'aj');
+    $('#v-pc').hidden = v !== 'pc'; $('#v-aj').hidden = v !== 'aj';
+    $('#v-regra').hidden = v !== 'regra'; $('#v-cel').hidden = v !== 'cel'; $('#v-notas').hidden = v !== 'notas';
+    $('#ctl-pc').hidden = v !== 'pc';
+    $('#menu-atend').toggleAttribute('aria-current', v === 'pc'); if (v === 'pc') $('#menu-atend').setAttribute('aria-current', 'page');
+    $('#menu-config').toggleAttribute('aria-current', v === 'aj'); if (v === 'aj') $('#menu-config').setAttribute('aria-current', 'page');
+    $('#onde').textContent = v === 'aj' ? 'Delivery › Configurações › Atendimento' : 'Atendimento';
+    fecharFolha(false); fecharSino();
+    if (v === 'regra') desenharRegra();
+    if (v === 'aj') desenharAj();
+    $('#barra-salvar').hidden = v !== 'aj' || !pendentes();
+    window.scrollTo(0, 0);
+  }
+  $$('.proto .aba').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.vista)));
+  $$('[data-ir]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.ir)));
+  function marcarEstado() { $$('#ctl-pc [data-estado]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.estado === estado))); }
+  $$('#ctl-pc [data-estado]').forEach((b) => b.addEventListener('click', () => { estado = b.dataset.estado; marcarEstado(); desenharTudo(); }));
+  ['#busca', '#f-canal', '#f-tipo', '#f-resp'].forEach((s) => $(s).addEventListener('input', desenharTudo));
+  $('#f-tipo').innerHTML = '<option value="">Todos</option>' + [...new Set(CASOS0.concat(NOVO).map((c) => c.tipo))].sort().map((t) => `<option>${esc(t)}</option>`).join('');
+  $('#bt-como').addEventListener('click', (e) => abrirDialogo('como', e.currentTarget));
+  $('#avancar').addEventListener('click', () => { irPara('pc'); avancar(5); });
+  $('#reiniciar').addEventListener('click', () => { CASOS = clonar(CASOS0); agora = INICIO; mostrouNovo = false; selecionado = 'juliana'; $('#hora-sim').textContent = hh(agora); irPara('pc'); desenharTudo(); toast('↺ De volta às 20:16, com os casos do começo.'); });
+  $('#simular').addEventListener('click', () => {
+    if (!mostrouNovo) {
+      const n = clonar(NOVO); n.chegou = agora; n.desde = agora; n.msgs[0][2] = agora;
+      n.hist = [{ h: agora, para: 1, t: 'a IA propôs Muito urgente; o "sem contato" respondido pede Imediato — vale o maior' }];
+      CASOS.push(n); regrasNoMinuto(agora); mostrouNovo = true;
+    }
+    irPara('pc'); filtroSit = 'todos'; desenharTudo();
+    toast(`🔔 <b>Imediato</b> · Marcos Vieira · pedido 1182 · entregador e cliente sem se achar na porta. Entrou no topo da fila e o gerente foi avisado.`, () => abrirCaso('marcos-e', true));
+  });
+  function desenharTudo() {
+    desenharSits(); desenharLista();
+    const vis = estado === 'com' ? ordenar(CASOS.filter(passa)) : [];
+    if (!vis.find((c) => c.id === selecionado) && vis.length) selecionado = vis[0].id;
+    abrirCaso(selecionado, false);
+  }
+
+  // ---------- "Como o nível é decidido" ----------
+  const NIV_TXT = {
+    1: ['O que não pode esperar: saúde, dinheiro do cliente, alguém na porta.', 'reação alérgica relatada · cobrança em dobro · Pix pago e pedido sumido · entregador e cliente sem se achar · prazo da plataforma acabando'],
+    2: ['Quem está esperando o pedido agora e já passou do combinado.', 'pedido passou da previsão · mensagens seguidas · cliente irritado · item faltando com o entregador perto · endereço errado com o pedido na rua'],
+    3: ['Problema real que pede uma pessoa, sem o relógio do pedido correndo.', 'item errado ou faltando depois da entrega · mudança que o atendente não pôde fazer · cancelamento com o preparo começado'],
+    4: ['Pede uma pessoa, mas o cliente não está esperando um pedido.', 'dúvida que o atendente não soube · nota fiscal · falar com o dono · elogio que pede retorno'],
+    5: ['Pode esperar a operação acalmar, no mesmo dia.', 'avaliação baixa sem pedido aberto · sugestão · fornecedor e vaga (em 📋 Recados)'],
+  };
+  const SINAIS = [
+    [1, 'Reação alérgica relatada', 'Inchaço, falta de ar, "passou mal" depois de comer: a IA marca e o Regem confere as palavras na conversa e um pedido entregue nas últimas 24 h.', 'D8'],
+    [1, 'Cobrança em dobro', 'Dois pagamentos para o mesmo pedido (Pix ou cartão online).', 'D5'],
+    [1, 'Pix pago e o pedido não confirmado', 'O comprovante do cliente não bate com nenhum pagamento recebido.', 'D4'],
+    [1, 'Entregador e cliente sem se achar na porta', 'O entregador marcou "sem contato" no app e o cliente respondeu.', 'D6'],
+    [1, 'Prazo da plataforma com 5 min ou menos', 'O prazo do caso (disputa do iFood, cancelamento da 99): no fim, a plataforma decide sozinha.', 'TR-2'],
+    [2, 'Prazo da plataforma com até 15 min', 'O mesmo prazo, mais longe do fim.', 'TR-2'],
+    [2, 'Pedido passou da previsão', 'A previsão do pedido × a hora do servidor.', 'C3'],
+    [2, 'Endereço errado com o pedido já na rua', 'O pedido saiu e o cliente pede outro endereço.', 'C8'],
+    [2, 'Mensagens seguidas sem resposta', '3 ou mais em até 2 min, sem ninguém responder no meio (ajustável).', 'F1 · TR-12'],
+    [2, 'Cliente irritado', 'A IA marca a irritação — o que hoje já abre o chamado como "urgente" (mig 343).', 'D7'],
+    [2, 'Item faltando com o entregador ainda perto', 'A posição do app do entregador da loja: até 500 m (ajustável).', 'D1'],
+    [2, 'Alergia citada com o pedido na cozinha', 'O pedido está em preparo e a conversa fala de alergia.', 'TR-6'],
+    [2, 'Ligações seguidas', 'Só com a fase Q8 (as ligações ficam por último). Até lá, não existe.', 'F2 · Q8'],
+    [3, 'Item faltando, errado, frio ou derramado depois da entrega', 'O pedido está entregue.', 'D1, D2, D3'],
+    [3, 'Mudança que o atendente não pôde fazer', 'O atendente chamou a equipe com o tipo "mudança" (ex.: mais de um item de uma vez).', 'C14, C15'],
+    [3, 'Cancelamento com o preparo começado', 'O pedido já está na cozinha.', 'C13 · Q-5'],
+    [4, 'Dúvida que o atendente não soube', 'Chamado sem pedido aberto; a alergia numa dúvida antes de pedir também.', 'A6'],
+    [4, '"Quero falar com uma pessoa"', 'Sem nenhum sinal acima.', 'E3'],
+    [4, 'Nota fiscal, CPF na nota', 'Pedido já entregue.', 'E4'],
+    [4, 'Sugestão ou elogio que pede retorno', 'A IA marca o pedido de retorno.', 'D9'],
+    [5, 'Avaliação baixa sem pedido aberto', 'Caso de avaliação (nota até 3 ou com comentário).', 'D10'],
+    [5, 'Fornecedor, parceria, vaga', 'Recado para o responsável, fora da fila (versão 12 da Central).', 'E1, E2 · TR-10'],
+  ];
+  const EXEMPLOS = [
+    ['D8', 'Reação alérgica relatada', '"Meu filho comeu e ficou com a boca inchada"', 1, 'vai à frente de tudo; o gerente é avisado na hora'],
+    ['D5', 'Cobrança em dobro', '"Apareceram duas cobranças no meu banco"', 1, 'a IA pode achar calmo; os dois Pix pedem Imediato — vale o maior'],
+    ['D4', 'Pix pago e não confirmado (não bate)', 'manda o comprovante', 1, 'o porteiro do comprovante não achou o pagamento'],
+    ['D6', 'Entregador não acha o cliente', '"Estou no portão azul"', 1, 'o entregador está na porta agora'],
+    ['C3', 'Pedido atrasado', '"Cadê meu lanche? Já faz mais de 1 hora"', 2, 'passou da previsão'],
+    ['C8', 'Mudar o endereço com o pedido já na rua', '"Entrega no meu trabalho"', 2, 'o entregador já está a caminho'],
+    ['D7', 'Irritado, xingando', '"Isso é um absurdo"', 2, 'irritação marcada; tom calmo, áudio curto (Q7)'],
+    ['F1', '"??", "oi?" seguidos', '3 mensagens em 2 min', 2, 'impaciência: resposta curta, em áudio (Q7)'],
+    ['D1', 'Item faltando, o entregador perto', '"O motoboy acabou de sair"', 2, 'dá para voltar com o item'],
+    ['D1', 'Item faltando depois da entrega', '"Veio sem o refrigerante"', 3, 'acolhe e pede a foto'],
+    ['D2', 'Item errado', '"Pedi guaraná e veio coca"', 3, 'troca ou devolução pela equipe'],
+    ['D3', 'Frio, derramado', 'manda a foto', 3, 'acolhe e chama a equipe'],
+    ['C13', 'Cancelar com o preparo começado', '"Pedi o tamanho errado"', 3, 'há custo da loja (Q-5)'],
+    ['C15', 'Mais de uma mudança de uma vez', '"Troca o X-tudo e tira a batata"', 3, 'o atendente faz uma por vez; o resto vai à equipe'],
+    ['A6', 'Alergia numa dúvida, sem pedido', '"O pão tem glúten? Sou celíaca"', 4, 'alérgeno "não informado" no cadastro'],
+    ['E3', 'Quer falar com uma pessoa', '"Quero falar com o dono"', 4, 'sem sinal acima'],
+    ['E4', 'Nota fiscal, CPF na nota', '"Preciso da nota com CPF"', 4, 'pedido já entregue'],
+    ['D10', 'Nota baixa na avaliação', '★★☆☆☆ "chegou fria"', 5, 'sem pedido aberto'],
+    ['E2', 'Fornecedor, parceria', '"Sou da Embalagens Rio"', 5, 'recado para o responsável (TR-10)'],
+  ];
+  function tabela(cap, cols, linhas, faixa) {
+    return `<table class="tab-c" role="table"><caption>${cap}</caption><thead role="rowgroup"><tr role="row">${cols.map((c) => `<th role="columnheader" scope="col">${c}</th>`).join('')}</tr></thead>
+      <tbody role="rowgroup">${linhas.map((l, i) => `<tr role="row"${faixa ? ` class="nv${faixa(i)}"` : ''}>${l.map((v, j) => `<td role="cell"${v.cl ? ` class="${v.cl}"` : ''}><span class="rot-m" aria-hidden="true">${cols[j]}</span>${v.h}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  }
+  function desenharRegra() {
+    $('#regra-niveis').innerHTML = [1, 2, 3, 4, 5].map((n) => `<div class="niv nv${n}">${selo(n, 'grande')}<div class="alvo">${alvoTxt(n)}<small>tempo-alvo para alguém pegar</small></div><p>${esc(NIV_TXT[n][0])}</p><p class="ex">${esc(NIV_TXT[n][1])}</p></div>`).join('');
+    $('#regra-sinais').innerHTML = tabela('Sinais que o Regem confere e o nível mínimo que cada um pede', ['Nível mínimo', 'Sinal', 'Como o Regem confere', 'Catálogo'],
+      SINAIS.map(([n, s, como, cat]) => [{ h: selo(n), cl: 'cor' }, { h: `<b>${esc(s)}</b>` }, { h: esc(como) }, { h: esc(cat) }]), (i) => SINAIS[i][0]);
+    $('#regra-exemplos').innerHTML = tabela('Situações do catálogo que vão à equipe e a cor de cada uma', ['Nº', 'Situação', 'Exemplo de fala', 'Cor', 'Por quê'],
+      EXEMPLOS.map(([cod, sit, fala, n, pq]) => [{ h: `<span class="num">${esc(cod)}</span>` }, { h: `<b>${esc(sit)}</b>` }, { h: esc(fala) }, { h: selo(n), cl: 'cor' }, { h: esc(pq) }]), (i) => EXEMPLOS[i][3]);
+    const a4 = Number(AJ.a4), a3 = Number(AJ.a3), a2 = Number(AJ.a2), t0 = 19 * 60 + 40;
+    const passos = [[t0, `Entrou em ${selo(4, 'mini')} — alvo às ${hh(t0 + a4)}`], [t0 + a4, `Ninguém pegou: subiu para ${selo(3, 'mini')} — alvo às ${hh(t0 + a4 + a3)}`]];
+    if (Number(AJ.teto) <= 2) passos.push([t0 + a4 + a3, `Ninguém pegou: subiu para ${selo(2, 'mini')} — alvo às ${hh(t0 + a4 + a3 + a2)}`], [t0 + a4 + a3 + a2, `Passou do alvo do ${selo(2, 'mini')}: o gerente é avisado; não sobe mais sozinho${Number(AJ.teto) === 1 ? '' : ' (o Imediato fica para o que é grave)'}`]);
+    if (Number(AJ.teto) === 1) passos.splice(3, 1, [t0 + a4 + a3 + a2, `Ninguém pegou: subiu para ${selo(1, 'mini')}`]);
+    if (!AJ.subir) passos.splice(1, passos.length, [t0 + a4, 'A subida pela espera está desligada nos ajustes: a cor só muda pelos sinais ou à mão.']);
+    $('#regra-subida').innerHTML = passos.map(([h, t]) => `<li><span class="h">${hh(h)}</span><span>${t}</span></li>`).join('');
+  }
+
+  // ---------- ajustes (modelo do regem-configuracoes.html) ----------
+  const rotNivel = (n) => selo(n);
+  const OPS_AVISO = [['hora', 'Na hora'], ['alvo', 'Se passar do alvo'], ['nao', 'Não avisar']];
+  const GRUPOS_AJ = [
+    { titulo: 'Triagem · tempos-alvo', nota: 'O alvo é o tempo até alguém PEGAR o caso. Conta de quando o caso entrou no nível; se subiu, conta da subida. Cada tempo tem de ser maior que o do nível de cima.', itens: [
+      { id: 'a1', rot: rotNivel(1), busca: 'imediato alvo', ajuda: 'O que é grave não espera: entra no topo da fila.', tipo: 'fixo', v: 'Já (0 min) · não muda' },
+      { id: 'a2', rot: rotNivel(2), busca: 'muito urgente alvo', ajuda: 'Entre 1 e 15 min.', tipo: 'num', min: 1, max: 15, suf: 'min' },
+      { id: 'a3', rot: rotNivel(3), busca: 'urgente alvo', ajuda: 'Entre 5 e 60 min.', tipo: 'num', min: 5, max: 60, suf: 'min' },
+      { id: 'a4', rot: rotNivel(4), busca: 'pouco urgente alvo', ajuda: 'Entre 10 e 180 min.', tipo: 'num', min: 10, max: 180, suf: 'min' },
+      { id: 'a5', rot: rotNivel(5), busca: 'não urgente alvo dia', ajuda: '"No dia" = até a equipe parar, no horário da equipe.', tipo: 'sel', ops: [['dia', 'No dia (até a equipe parar)'], ['120', 'Em até 2 h'], ['240', 'Em até 4 h']] },
+    ] },
+    { titulo: 'Triagem · subir com a espera', itens: [
+      { id: 'subir', rot: 'Subir o nível quando passar do tempo-alvo', busca: 'subir espera', ajuda: 'Sem ninguém pegar, sobe um nível de cada vez. Desligado, a cor só muda pelos sinais ou à mão.', tipo: 'liga' },
+      { id: 'teto', rot: 'Sobe sozinho até', busca: 'teto sobe', ajuda: 'O Imediato fica para o que é grave — saúde, dinheiro, alguém na porta (TR-3).', tipo: 'sel', ops: [['2', '🟠 Muito urgente (recomendado)'], ['1', '🔴 Imediato']], soSe: 'subir' },
+    ] },
+    { titulo: 'Triagem · avisar o gerente', nota: 'Pelo app de atendimento e pelo WhatsApp de quem ligou o "Gerente no WhatsApp". Fora do horário da equipe nada toca: vira recado para a abertura (TR-7).', itens: [1, 2, 3, 4, 5].map((n) => ({ id: 'av' + n, rot: rotNivel(n), busca: `aviso avisar gerente ${NV[n].nome}`, ajuda: n === 1 ? 'Padrão: na hora.' : n === 2 ? 'Padrão: se passar do alvo.' : 'Padrão: não avisar.', tipo: 'sel', ops: OPS_AVISO })) },
+    { titulo: 'Triagem · sinais', itens: [
+      { id: 'msgs', rot: 'Mensagens seguidas que sobem para 🟠 Muito urgente', busca: 'mensagens seguidas', ajuda: 'Sem ninguém responder no meio. Entre 2 e 10.', tipo: 'num', min: 2, max: 10, suf: 'mensagens' },
+      { id: 'janela', rot: '… em até', busca: 'mensagens tempo janela', ajuda: 'Da primeira à última. Entre 1 e 10 min.', tipo: 'num', min: 1, max: 10, suf: 'min' },
+      { id: 'perto', rot: 'Entregador "perto" no item faltando', busca: 'entregador perto distancia', ajuda: 'Pela posição do app do entregador da loja. Perto, o caso vai a Muito urgente: dá para voltar com o item. Entre 100 e 2.000 m.', tipo: 'num', min: 100, max: 2000, step: 50, suf: 'm' },
+      { id: 'f-prazo', rot: 'Prazo da plataforma', busca: 'prazo ifood 99 disputa', ajuda: 'Disputa do iFood e cancelamento da 99: no fim do prazo a plataforma decide sozinha (TR-2).', tipo: 'fixo', v: '5 min ou menos: Imediato · até 15 min: Muito urgente' },
+      { id: 'f-sempre', rot: 'Sempre vale', busca: 'sempre ia sinais motivo', ajuda: 'Não se desliga.', tipo: 'fixo', v: 'A IA nunca baixa o que os sinais pedem · descer abaixo dos sinais só gerente e presidente, com o motivo · cliente da casa e valor do pedido não mudam o nível' },
+    ] },
+  ];
+  const ITENS_AJ = GRUPOS_AJ.flatMap((g) => g.itens);
+  let ED = {}, buscaAj = '', sitAj = 'todos';
+  const valorAj = (it) => (it.tipo === 'fixo' ? it.v : it.id in ED ? ED[it.id] : AJ[it.id]);
+  const mudouAj = (it) => it.tipo !== 'fixo' && it.id in ED && String(ED[it.id]) !== String(AJ[it.id]);
+  const pendentes = () => ITENS_AJ.filter(mudouAj).length;
+  function errosAj() {
+    const e = {};
+    ITENS_AJ.filter((it) => it.tipo === 'num').forEach((it) => {
+      const s = String(valorAj(it)).trim(), v = Number(s);
+      if (s === '' || !Number.isInteger(v)) e[it.id] = 'Use um número inteiro.';
+      else if (v < it.min || v > it.max) e[it.id] = `Entre ${it.min} e ${it.max}.`;
+    });
+    const v2 = Number(valorAj({ id: 'a2' })), v3 = Number(valorAj({ id: 'a3' })), v4 = Number(valorAj({ id: 'a4' }));
+    if (!e.a3 && !e.a2 && v3 <= v2) e.a3 = `Tem de ser maior que o do Muito urgente (${v2} min).`;
+    if (!e.a4 && !e.a3 && v4 <= v3) e.a4 = `Tem de ser maior que o do Urgente (${v3} min).`;
+    return e;
+  }
+  const casaAj = (it, g) => { const q = buscaAj.trim().toLowerCase(); return !q || `${it.busca || ''} ${String(it.rot).replace(/<[^>]+>/g, '')} ${it.ajuda || ''} ${g.titulo}`.toLowerCase().includes(q); };
+  const SITS_AJ = [['todos', 'Todos', () => true], ['lig', 'Ligados', (it) => it.tipo === 'liga' && valorAj(it) === true], ['desl', 'Desligados', (it) => it.tipo === 'liga' && valorAj(it) === false], ['alt', 'Alterados, sem salvar', mudouAj, 'crit']];
+  function controleAj(it, err) {
+    const v = valorAj(it), a = `data-aj="${it.id}" id="c-${it.id}" aria-labelledby="r-${it.id}"`;
+    if (it.tipo === 'fixo') return `<span class="fixo">${esc(v)}</span>`;
+    if (it.tipo === 'liga') return `<span class="liga-txt" aria-hidden="true">${v ? 'Ligado' : 'Desligado'}</span><button type="button" class="chave" role="switch" aria-checked="${v}" ${a}></button>`;
+    if (it.tipo === 'sel') return `<select ${a}>${it.ops.map(([k, r]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>`;
+    return `<input type="number" inputmode="numeric" min="${it.min}" max="${it.max}" step="${it.step || 1}" value="${esc(v)}" ${a} aria-describedby="e-${it.id}"${err ? ' aria-invalid="true"' : ''}><span class="suf">${it.suf}</span><span class="erro" id="e-${it.id}"${err ? '' : ' hidden'}>${err ? esc(err) : ''}</span>`;
+  }
+  function desenharAj() {
+    const E = errosAj();
+    const visivel = (it, g) => casaAj(it, g) && (SITS_AJ.find((s) => s[0] === sitAj)[2](it)) && !(it.soSe && valorAj({ id: it.soSe }) !== true);
+    const todos = ITENS_AJ.length, vis = GRUPOS_AJ.reduce((s, g) => s + g.itens.filter((it) => visivel(it, g)).length, 0), alt = pendentes();
+    $('#resumo-aj').textContent = `${vis === todos ? plural(todos, 'ajuste', 'ajustes') : `${vis} de ${plural(todos, 'ajuste', 'ajustes')}`} em ${plural(GRUPOS_AJ.length, 'grupo', 'grupos')}${alt ? ` · ${plural(alt, 'alteração ainda não salva', 'alterações ainda não salvas')}` : ''}`;
+    $('#sits-aj').innerHTML = SITS_AJ.map(([k, r, f, cl]) => `<button type="button" class="sit ${cl || ''}" data-sit-aj="${k}" aria-pressed="${sitAj === k}">${r} <b>${ITENS_AJ.filter((it) => { const g = GRUPOS_AJ.find((x) => x.itens.includes(it)); return casaAj(it, g) && f(it); }).length}</b></button>`).join('');
+    $$('#sits-aj [data-sit-aj]').forEach((b) => b.addEventListener('click', () => { sitAj = b.dataset.sitAj; desenharAj(); }));
+    const html = GRUPOS_AJ.map((g) => {
+      const its = g.itens.filter((it) => visivel(it, g)); if (!its.length) return '';
+      const lg = g.itens.filter((it) => it.tipo === 'liga');
+      return `<section class="grupo" aria-labelledby="g-${g.itens[0].id}"><header><h3 id="g-${g.itens[0].id}">${g.titulo}</h3><span>${lg.length ? `${lg.filter((it) => valorAj(it) === true).length} de ${lg.length} ligados · ` : ''}${plural(g.itens.length, 'ajuste', 'ajustes')}</span></header>
+        ${g.nota ? `<div class="aj nota-g"><span class="ajuda">${esc(g.nota)}</span></div>` : ''}
+        ${its.map((it) => `<div class="aj${mudouAj(it) ? ' mudou' : ''}${E[it.id] ? ' invalido' : ''}" data-linha="${it.id}"><div><span class="rot-aj" id="r-${it.id}">${it.rot}</span>${it.ajuda ? `<span class="ajuda">${esc(it.ajuda)}</span>` : ''}</div><div class="ctrl">${controleAj(it, E[it.id])}</div></div>`).join('')}</section>`;
+    }).join('');
+    $('#aj-grupos').innerHTML = html || '<div class="vazio" role="status"><p><b>Nenhum ajuste com esses filtros.</b></p><button type="button" class="bt" id="limpar-aj">Limpar filtros</button></div>';
+    const l = $('#limpar-aj'); if (l) l.addEventListener('click', () => { buscaAj = ''; $('#busca-aj').value = ''; sitAj = 'todos'; desenharAj(); });
+    barraSalvar(E);
+  }
+  function barraSalvar(E = errosAj()) {
+    const n = pendentes(), ne = Object.keys(E).length, v = !$('#v-aj').hidden;
+    $('#barra-salvar').hidden = !v || !n;
+    $('#n-mud').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+    $('#erro-b').hidden = !ne; $('#erro-b').textContent = ne ? `Corrija ${plural(ne, 'ajuste', 'ajustes')} antes de salvar.` : '';
+    $('#salvar').disabled = !!ne;
+  }
+  function atualizarLinhas() { // enquanto a pessoa digita: não redesenha (o foco fica no campo)
+    const E = errosAj();
+    ITENS_AJ.forEach((it) => {
+      const lin = $(`#v-aj [data-linha="${it.id}"]`); if (!lin) return;
+      lin.classList.toggle('mudou', mudouAj(it)); lin.classList.toggle('invalido', !!E[it.id]);
+      const er = $(`#e-${it.id}`), inp = $(`#c-${it.id}`);
+      if (er) { er.hidden = !E[it.id]; er.textContent = E[it.id] || ''; }
+      if (inp && it.tipo === 'num') { if (E[it.id]) inp.setAttribute('aria-invalid', 'true'); else inp.removeAttribute('aria-invalid'); }
+    });
+    const alt = pendentes();
+    $('#resumo-aj').textContent = $('#resumo-aj').textContent.replace(/ · \d+ alteraç.*$/, '') + (alt ? ` · ${plural(alt, 'alteração ainda não salva', 'alterações ainda não salvas')}` : '');
+    const bAlt = $('#sits-aj [data-sit-aj="alt"] b'); if (bAlt) bAlt.textContent = alt;
+    barraSalvar(E);
+  }
+  $('#v-aj').addEventListener('click', (e) => {
+    const ch = e.target.closest('.chave[data-aj]'); if (!ch) return;
+    const id = ch.dataset.aj; ED[id] = !(valorAj({ id }) === true); desenharAj(); const n = $(`#c-${id}`); if (n) n.focus();
+  });
+  $('#v-aj').addEventListener('change', (e) => {
+    const s = e.target.closest('select[data-aj]'); if (!s) return;
+    ED[s.dataset.aj] = s.value; desenharAj(); const n = $(`#c-${s.dataset.aj}`); if (n) n.focus();
+  });
+  $('#v-aj').addEventListener('input', (e) => {
+    const i = e.target.closest('input[data-aj]'); if (!i) return;
+    ED[i.dataset.aj] = i.value; atualizarLinhas();
+  });
+  $('#busca-aj').addEventListener('input', (e) => { buscaAj = e.target.value; desenharAj(); });
+  $('#descartar').addEventListener('click', () => { ED = {}; desenharAj(); toast('Alterações descartadas.'); $('#t-aj').focus(); });
+  $('#salvar').addEventListener('click', () => {
+    const E = errosAj(); if (Object.keys(E).length) { const p = $(`#c-${Object.keys(E)[0]}`); if (p) p.focus(); return; }
+    ITENS_AJ.forEach((it) => { if (mudouAj(it)) AJ[it.id] = it.tipo === 'num' || it.id === 'teto' ? Number(ED[it.id]) : ED[it.id]; });
+    ED = {}; desenharAj(); desenharTudo();
+    toast('✅ Ajustes da triagem salvos (protótipo). A fila da Tela do PC já usa os valores novos.'); $('#t-aj').focus();
+  });
+
+  // ---------- notas: o contraste medido na página (cores calculadas de cada selo) ----------
+  const linC = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const rgb = (s) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+  const lumi = ([r, g, b]) => 0.2126 * linC(r) + 0.7152 * linC(g) + 0.0722 * linC(b);
+  const razao = (a, b) => { const [x, y] = [lumi(a), lumi(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  function desenharContraste() {
+    const caixa = document.createElement('div'); caixa.style.cssText = 'position:absolute;left:-9999px;top:0;background:#fff'; document.body.appendChild(caixa);
+    const linhas = [1, 2, 3, 4, 5].map((n) => {
+      caixa.innerHTML = `${selo(n)}<span class="nv${n}" style="display:block;border-left:6px solid var(--faixa)"></span>`;
+      const s = getComputedStyle(caixa.firstElementChild), f = getComputedStyle(caixa.lastElementChild);
+      const tx = rgb(s.color), bg = rgb(s.backgroundColor), fx = rgb(f.borderLeftColor), br = [255, 255, 255];
+      const fmt = (v) => v.toFixed(2).replace('.', ',') + ':1';
+      return [{ h: selo(n), cl: 'cor' }, { h: `<span class="num">${fmt(razao(tx, bg))}</span>` }, { h: `<span class="num">${fmt(razao(tx, br))}</span>` }, { h: `<span class="num">${fmt(razao(fx, br))}</span>` }];
+    });
+    caixa.remove();
+    const tab = tabela('Contraste de cada nível, medido pelas cores calculadas na página', ['Nível', 'Texto no fundo do selo (pede 4,5)', 'Texto do nível no cartão branco (pede 4,5)', 'Faixa da borda no cartão branco (pede 3)'], linhas, (i) => i + 1);
+    $('#tab-contraste').innerHTML = tab + '<p class="ajuda" style="margin:8px 0 0">Também medidos: "passou do alvo" (vermelho da Central) no cartão branco 5,89:1; texto secundário no cartão 7,37:1; branco na situação marcada (navy) 16,26:1.</p>';
+  }
+
+  ro.observe($('#corpo'));
+  desenharTudo();
+  desenharContraste();
+})();
+</script>
+</body>
+</html>
