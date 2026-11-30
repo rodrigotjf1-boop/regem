@@ -7,7 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateEquipamentoDto } from './dto/create-equipamento.dto';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { conferirProximoKds, proximoEfetivo } from '../../common/fluxo-kds';
-import { correnteDosKds } from '../../common/vai-da-loja';
+import { correnteDosKds, empresaDeUmaLoja, temVaiDoKdsDaRede, tirarVaiDoKdsDaRede } from '../../common/vai-da-loja';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { ForbiddenException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
@@ -1370,12 +1370,19 @@ export class EquipamentoService {
       if (kds.escopo === 'despacho') throw new BadRequestException('O KDS de despacho é a última etapa: ele não manda o pedido para outro KDS.');
       await conferirProximoKds(this.db, tenantId, { id: kds.id, unidadeId: kds.unidadeId ?? null }, proximoKdsId);
     }
-    const [row] = await this.db
-      .update(equipamento)
-      .set({ proximoKdsId: proximoKdsId || null })
-      .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id), eq(equipamento.tipo, 'kds')))
-      .returning();
-    if (!row) throw new NotFoundException('KDS não encontrado.');
+    // O KDS da rede numa empresa que voltou a ter UMA loja (auditoria do KDS, rodada 3, KDS-R2-02): o `vai:<loja>` de quando
+    // havia várias passava por cima do cadastro — salvava aqui e a loja seguia o destino antigo. Sai junto, na mesma transação.
+    const row = await this.db.transaction(async (tx: any) => {
+      const [r] = await tx
+        .update(equipamento)
+        .set({ proximoKdsId: proximoKdsId || null })
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id), eq(equipamento.tipo, 'kds')))
+        .returning();
+      if (!r) throw new NotFoundException('KDS não encontrado.');
+      if (!r.unidadeId && (await empresaDeUmaLoja(tx, tenantId)) && (await temVaiDoKdsDaRede(tx, tenantId, r.id)))
+        await tirarVaiDoKdsDaRede(tx, tenantId, r.id);
+      return r;
+    });
     await this.auditar(tenantId, ator, 'alterou_proximo_kds', row, {
       nome: row.nome,
       proximoKds: await this.nomeDe(tenantId, row.proximoKdsId),

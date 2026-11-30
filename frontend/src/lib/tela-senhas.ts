@@ -232,6 +232,23 @@ export function novasProntas(antes: readonly SenhaProntaTv[] | null, agora: read
   return agora.filter((s) => !ja.has(s.id)).map((s) => s.id);
 }
 
+/**
+ * As que CHAMAM nesta resposta, contadas só entre as que ainda ficam na tela pelo relógio estimado do servidor — a MESMA
+ * validade da pintura (`aindaNaTela`). Auditoria do KDS, rodada 3, KDS-R3-07: a B-901 tinha 1,3 s no instante do servidor e
+ * a resposta chegou 4,8 s depois — o quadro já não a mostrava, mas a TV tocava 880/660 Hz por ela.
+ */
+export function chamamAgora(
+  antes: readonly SenhaProntaTv[] | null,
+  recebidas: readonly SenhaProntaTv[],
+  agoraLocal: number,
+  desvio: number,
+): string[] {
+  return novasProntas(
+    antes,
+    recebidas.filter((s) => aindaNaTela(s, agoraLocal, desvio)),
+  );
+}
+
 /** Tamanhos vindos do servidor (ou de nada), com o padrão no que falta — a TV nunca desenha com um tamanho fora da faixa. */
 export function tamanhosValidos(v: unknown): Tamanhos {
   const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
@@ -250,12 +267,28 @@ export function tamanhosValidos(v: unknown): Tamanhos {
 export const LETRA_MINIMA = 0.6;
 export const TROCA_DE_PAGINA_MS = 8000;
 
-/** A página `pagina` (que dá a volta) de uma coluna com `porPagina` senhas por página; sem divisão, todas. */
-export function paginaDaColuna<T>(senhas: readonly T[], porPagina: number | null, pagina: number): { itens: T[]; paginas: number; atual: number } {
+/**
+ * A página `pagina` (que dá a volta) de uma coluna com `porPagina` senhas por página; sem divisão, todas.
+ * `fixas` = as senhas que CHAMAM agora (auditoria do KDS, rodada 3, KDS-R1-13): ficam em TODAS as páginas, no alto, e as
+ * páginas dividem o resto. Antes cada senha nova que chamava levava a coluna de volta à página 1 — com uma nova a cada 4 s
+ * as páginas 2 em diante nunca apareciam e a 74ª senha não saía na TV. Agora quem chama aparece sem a coluna parar de girar.
+ * No máximo `porPagina - 1` fixas (sobra lugar para a página andar).
+ */
+export function paginaDaColuna<T>(
+  senhas: readonly T[],
+  porPagina: number | null,
+  pagina: number,
+  fixas?: ReadonlySet<string>,
+): { itens: T[]; paginas: number; atual: number } {
   if (!porPagina || porPagina < 1 || senhas.length <= porPagina) return { itens: [...senhas], paginas: 1, atual: 0 };
-  const paginas = Math.ceil(senhas.length / porPagina);
+  const id = (s: T) => String((s as { id?: unknown })?.id ?? '');
+  const presas = fixas?.size && porPagina > 1 ? senhas.filter((s) => fixas.has(id(s))).slice(0, porPagina - 1) : [];
+  const ids = new Set(presas.map(id));
+  const resto = presas.length ? senhas.filter((s) => !ids.has(id(s))) : [...senhas];
+  const cabem = porPagina - presas.length;
+  const paginas = Math.max(1, Math.ceil(resto.length / cabem));
   const atual = ((pagina % paginas) + paginas) % paginas;
-  return { itens: senhas.slice(atual * porPagina, atual * porPagina + porPagina), paginas, atual };
+  return { itens: [...presas, ...resto.slice(atual * cabem, atual * cabem + cabem)], paginas, atual };
 }
 
 /** As iniciais da loja, para o círculo quando ela não tem logo (ou a imagem não carrega). */

@@ -15,7 +15,7 @@ import {
   leituraFalhou,
   leituraVoltou,
   lerCredencial,
-  novasProntas,
+  chamamAgora,
   novoControleDeLeituras,
   pedirLeitura,
   tamanhosValidos,
@@ -120,7 +120,9 @@ export default function SenhasPage() {
       desvio.current = desvioPelasAmostras(amostras.current, recebido);
       const q: QuadroTv = { ...r, ajustes: { ...r.ajustes, tamanhos: tamanhosValidos(r.ajustes?.tamanhos) } };
       somLigado.current = q.ajustes.som !== false;
-      const chamam = novasProntas(prontoAntes.current, q.pronto);
+      // Só chama (som e destaque) a que ainda fica na tela pelo relógio estimado do servidor — a mesma validade da pintura:
+      // a que venceu no trânsito não toca (KDS-R3-07).
+      const chamam = chamamAgora(prontoAntes.current, q.pronto, Date.now(), desvio.current);
       prontoAntes.current = q.pronto;
       if (chamam.length) {
         setNovas((antes) => new Set([...antes, ...chamam]));

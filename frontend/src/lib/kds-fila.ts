@@ -192,6 +192,22 @@ export function alertaParaEstaTela(a: { kds?: unknown }, kdsSel: string | null |
   return a.kds.includes(kdsSel);
 }
 
+/**
+ * O alerta que chega AO VIVO: mostrar, ignorar (é de outro KDS) ou ESPERAR (auditoria do KDS, rodada 3, KDS-R1-11). O KDS
+ * físico (só o token do aparelho) só sabe qual KDS é quando a 1ª leitura da fila volta; o alerta só da Fritadeira que chegava
+ * ANTES disso tocava na Chapa (sem saber qual KDS é, "vale para esta tela"). Agora o alerta DIRECIONADO (com lista de KDS)
+ * espera a identificação; o geral (sem lista) aparece na hora. Depois da 1ª leitura, a regra de sempre (`alertaParaEstaTela`).
+ */
+export function destinoDoAlertaAoVivo(
+  a: { kds?: unknown },
+  kdsSel: string | null | undefined,
+  aguardandoIdentificacao: boolean,
+): 'mostrar' | 'ignorar' | 'esperar' {
+  const direcionado = Array.isArray(a?.kds) && a.kds.length > 0;
+  if (direcionado && !kdsSel && aguardandoIdentificacao) return 'esperar';
+  return alertaParaEstaTela(a, kdsSel) ? 'mostrar' : 'ignorar';
+}
+
 /** A aba "Avisos" da gaveta ⚙: o que cada tipo traz e como aparece (protótipo, aba 3). */
 export const AVISOS_DA_TELA: { k: TipoDeAviso | 'cancelado' | 'alterado'; ic: string; nome: string; det: string; pri: string; trava?: boolean }[] = [
   { k: 'cancelado', ic: '❌', nome: 'Pedido cancelado', det: 'Não preparar; descartar o que já saiu. Bipe forte.', pri: 'Urgente · fica até o Ciente', trava: true },
@@ -730,4 +746,45 @@ export function resultadoDoCiente(ident: string, oks: boolean[]): { texto: strin
   return oks.length && oks.every(Boolean)
     ? { texto: `${ident}: cancelado — saiu da tela`, erro: false }
     : { texto: `${ident}: não confirmei o cancelamento. Tente de novo.`, erro: true };
+}
+
+/**
+ * A leitura dos pendentes veio CHEIA (o limite do servidor, 50)? Então pode haver mais guardados esperando o "Ciente" — a tela
+ * relê depois de cada Ciente confirmado (auditoria do KDS, rodada 3, KDS-R3-05: 51 urgentes da Chapa, a 1ª leitura trouxe 50,
+ * os 50 levaram Ciente e o rodapé ficou vazio com o 51º sem Ciente, até a próxima reconexão).
+ */
+export function leituraNoLimite(lidos: number, limite: number): boolean {
+  return Number.isFinite(lidos) && Number.isFinite(limite) && limite > 0 && lidos >= limite;
+}
+
+/**
+ * O aviso do "Finalizar todos" (auditoria do KDS, rodada 3, KDS-R3-04): a tela dizia "N pedidos finalizados" com o número de
+ * ETAPAS que o servidor andou — um cartão que passou por 3 etapas virava "3 pedidos finalizados", e o cartão que a trava do
+ * cliente segurou em preparo virava "1 pedido finalizado". Agora conta CARTÕES, pelo resultado de cada um que o servidor
+ * devolve: finalizados (concluídos ou cancelados), os que seguiram para a próxima estação e os que FICARAM na tela, com o
+ * motivo. `erro` = nenhum saiu e algum ficou. Resposta sem as contagens (servidor antigo): o texto não inventa número.
+ */
+export function avisoDoFinalizar(r: any): { texto: string; erro: boolean } {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const concluidos = num(r?.concluidos);
+  const encaminhados = num(r?.encaminhados);
+  const parados = num(r?.parados);
+  if (concluidos === null || encaminhados === null || parados === null) return { texto: 'Pedidos enviados para finalizar.', erro: false };
+  const finalizados = concluidos + (num(r?.cancelados) ?? 0);
+  const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+  const partes: string[] = [];
+  if (finalizados) partes.push(plural(finalizados, 'pedido finalizado', 'pedidos finalizados'));
+  if (encaminhados) partes.push(plural(encaminhados, 'seguiu para a próxima estação', 'seguiram para a próxima estação'));
+  if (parados) {
+    const motivos = [
+      ...new Set(
+        (Array.isArray(r?.resultados) ? r.resultados : [])
+          .filter((x: any) => x?.situacao === 'parado' && typeof x?.motivo === 'string' && x.motivo)
+          .map((x: any) => String(x.motivo).replace(/\.$/, '')),
+      ),
+    ].slice(0, 2);
+    partes.push(`${plural(parados, 'ficou na tela', 'ficaram na tela')}${motivos.length ? `: ${motivos.join('; ')}` : ''}`);
+  }
+  if (!partes.length) return { texto: 'Nenhum pedido para finalizar.', erro: false };
+  return { texto: partes.join(' · '), erro: parados > 0 && finalizados + encaminhados === 0 };
 }

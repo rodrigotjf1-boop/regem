@@ -311,7 +311,15 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
 - **Pedido que já saiu da loja, em qualquer ordem** (desde 29/11/2026, mig 521): o pedido da cozinha que nasce DEPOIS de
   o pedido do canal ter saído (despachado, entregue ou concluído) já vem `entregue` — não passa por `recebido`; e o pedido
   que chega ao Regem já concluído (ou é ligado à venda depois de sair) fecha os seus como `entregue`. O totem (`Totem`,
-  também quando o canal é GoGeM) continua fora: segue `pronto` até o cliente buscar.
+  também quando o canal é GoGeM) continua fora: segue `pronto` até o cliente buscar. **Desde 30/11/2026 (auditoria do
+  KDS, rodada 3):** o pedido da cozinha gravado no mesmo instante em que o pedido do canal saía (cada gravação sem ver a
+  outra) também fecha como `entregue` — uma conferência a cada minuto, pela mesma regra (o totem fora). Na janela de até
+  um minuto o retrato ainda pode mostrá-lo aberto.
+- **Despacho e alteração do pedido** (desde 30/11/2026, a mesma rodada): o "Entregue" do KDS de despacho só confirma quando
+  TODOS os pedidos da cozinha daquela venda estão prontos — o item novo que a alteração do pedido pôs noutra estação no meio
+  do toque fica `recebido` e nada vira `entregue`; e o despacho desligado no meio do "Pronto" não deixa o pedido `pronto`
+  na estação para onde o desligar o mandou. A passagem de estação feita sem internet não apaga mais o aviso de "pedido
+  alterado" gravado do outro lado (o `alterado` segue até o "Visto"). O formato do retrato não muda.
 - **Primeiro item de cozinha numa venda que só tinha bebida** (desde 29/11/2026): o pedido que nasce pela alteração traz a
   `origem` e a senha da venda (a retirada vem `balcao`, não mais `delivery`).
 - `origem`: `balcao`, `mesa`, `comanda`, `delivery` ou `totem`. `canal`: de onde veio o pedido de

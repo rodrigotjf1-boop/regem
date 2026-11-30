@@ -8,7 +8,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -79,7 +79,15 @@ import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { TIPOS_DE_AVISO, avisosDoKds, lerAvisosDoKds } from '../../common/avisos-do-kds';
 import { chaveDaRota, chaveDoVaiDaLoja, conferirRota, diferencasDaRota, rotaDaLoja } from '../../common/rota-kds';
 import { comVaiDaLoja, conferirProximoKds, kdsQueChegamA, lerEstacoes, proximoEfetivo, recebeDeOutroKds, type TelaDaCorrente } from '../../common/fluxo-kds';
-import { correnteDosKds as correnteDosKdsComum, correntesDasLojas, gravarVaiDaLoja, lerVaiDaLoja } from '../../common/vai-da-loja';
+import {
+  correnteDosKds as correnteDosKdsComum,
+  correntesDasLojas,
+  empresaDeUmaLoja,
+  gravarVaiDaLoja,
+  lerVaiDaLoja,
+  temVaiDoKdsDaRede,
+  tirarVaiDoKdsDaRede,
+} from '../../common/vai-da-loja';
 import { ACOES_KDS, type AtorKds } from './kds-auditoria';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -3806,15 +3814,23 @@ export class ProducaoPedidoService {
       (p) => p.status !== 'cancelado' && p.status !== 'entregue' && (!daTela || daTela.has(p.id)),
     );
     let avancados = 0;
+    // O RESULTADO POR CARTÃO (auditoria do KDS, rodada 3, KDS-R3-04): `avancados` conta as ETAPAS (um cartão que passou
+    // por 3 dá 3) e a tela dizia "3 pedidos finalizados" para um pedido só — e "1 pedido finalizado" quando a trava do cliente
+    // segurou o cartão em preparo. Agora cada cartão diz onde terminou: concluído, cancelado, encaminhado ao próximo KDS ou
+    // PARADO nesta tela, com o motivo da recusa que o segurou.
+    type Fim = { id: string; situacao: 'concluido' | 'cancelado' | 'encaminhado' | 'parado'; motivo?: string };
+    const resultados: Fim[] = [];
     // Avança um card até ele sair desta fila (concluído/cancelado ou roteado p/ outro KDS).
     const finalizarUm = async (p: any) => {
+      let motivo: string | undefined;
       for (let i = 0; i < 6; i++) {
         let novo: string;
         try {
           const r = await this.avancar(tenantId, atorId, p.id, 'entrega', opts.equipamentoId);
           novo = (r as any)?.status;
           avancados++; // JS single-thread: ++ é seguro mesmo com Promise.all
-        } catch {
+        } catch (e: any) {
+          motivo = typeof e?.message === 'string' && e.message ? e.message : 'Não avançou.';
           break; // já concluído ou não avança mais
         }
         if (novo === 'entregue' || novo === 'cancelado') break;
@@ -3827,12 +3843,21 @@ export class ProducaoPedidoService {
           if (atual?.destino && atual.destino !== opts.equipamentoId) break;
         }
       }
+      const [fim] = await this.db
+        .select({ status: producaoPedido.status, destino: producaoPedido.destinoEquipamentoId })
+        .from(producaoPedido)
+        .where(eq(producaoPedido.id, p.id));
+      if (fim?.status === 'entregue') resultados.push({ id: p.id, situacao: 'concluido' });
+      else if (fim?.status === 'cancelado') resultados.push({ id: p.id, situacao: 'cancelado' });
+      else if (opts.equipamentoId && fim?.destino && fim.destino !== opts.equipamentoId) resultados.push({ id: p.id, situacao: 'encaminhado' });
+      else resultados.push({ id: p.id, situacao: 'parado', motivo: motivo ?? 'Não avançou.' });
     };
     // Lotes concorrentes (limite < pool de conexões p/ não esgotar).
     const CONC = 8;
     for (let i = 0; i < ativos.length; i += CONC) {
       await Promise.all(ativos.slice(i, i + CONC).map(finalizarUm));
     }
+    const quantos = (s: Fim['situacao']) => resultados.filter((r) => r.situacao === s).length;
     // Limpar a tela inteira é a ação de maior consequência do KDS: UM registro, com quem fez,
     // em qual KDS e quais senhas saíram (até 60) — não um registro por card.
     if (ativos.length) {
@@ -3849,6 +3874,9 @@ export class ProducaoPedidoService {
         detalhe: {
           cards: ativos.length,
           avancos: avancados,
+          concluidos: quantos('concluido'),
+          encaminhados: quantos('encaminhado'),
+          parados: quantos('parado'),
           canal: opts.canal ?? 'todos',
           kds: (await this.nomesDeEquipamentos(tenantId, opts.equipamentoId ? [opts.equipamentoId] : []))[0] ?? null,
           setor: await this.nomeDoSetor(tenantId, opts.setorId),
@@ -3856,7 +3884,17 @@ export class ProducaoPedidoService {
         },
       });
     }
-    return { ok: true, avancados };
+    // `avancados` (as etapas) fica para a tela antiga; a nova lê as contagens por cartão.
+    return {
+      ok: true,
+      avancados,
+      cartoes: ativos.length,
+      concluidos: quantos('concluido'),
+      cancelados: quantos('cancelado'),
+      encaminhados: quantos('encaminhado'),
+      parados: quantos('parado'),
+      resultados,
+    };
   }
 
   // ===== Histórico do KDS (auditoria) =====
@@ -4144,6 +4182,63 @@ export class ProducaoPedidoService {
     return fechados.length;
   }
 
+  private reconciliandoSaidos = false;
+  /**
+   * O CARTÃO ABERTO DE UM PEDIDO QUE JÁ SAIU DA LOJA (auditoria do KDS, rodada 3, KDS-R1-04). Os gatilhos das migs 330 e 521
+   * fecham o cartão em qualquer ordem — menos na CORRIDA: o cartão gravado numa transação ainda aberta e o despacho (ou o
+   * pedido que chega já despachado pela sincronização) confirmado por outra no meio. Cada uma não via a gravação da outra:
+   * o pedido saiu, o cartão ficou "recebido"/"em preparo" e repetir o despacho não mudava nada (a situação não muda, o
+   * gatilho não dispara). Esta volta reconcilia pela MESMA regra dos gatilhos (o canal do totem pelos dois nomes fica de
+   * fora — V56): os cartões abertos cujo pedido já saiu vão a 'entregue', com a data de mudança (o fechamento chega ao outro
+   * lado do sync), e as telas recebem o aviso. Sem migration: o gatilho continua sendo o caminho de sempre; aqui só o resto.
+   */
+  // ONDE RODA: nos DOIS lados (ERR-075) — a corrida acontece em cada banco (o servidor da loja e a nuvem gravam cartões e
+  // recebem despachos); 'entregue' é estado final dos dois lados do sync (V60), então as duas voltas convergem.
+  // `soEmpresas` = só estas empresas (o teste; a volta agendada passa por todas).
+  @Interval(60_000)
+  async fecharCartoesDePedidoQueSaiu(soEmpresas?: string[]): Promise<number> {
+    if (this.reconciliandoSaidos) return 0;
+    this.reconciliandoSaidos = true;
+    try {
+      const filtro = soEmpresas?.length ? sql`and c.tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
+      const r: any = await this.db.execute(sql`
+        update producao_pedido pp
+           set status = 'entregue', entregue_em = coalesce(pp.entregue_em, now()), updated_at = now()
+         where pp.id in (
+                 select c.id from producao_pedido c
+                  where c.status in ('recebido', 'preparo', 'pronto') and c.comanda_id is not null
+                    and c.criado_em > now() - interval '3 days' ${filtro}
+                    and exists (select 1 from pedido_externo pe
+                                 where pe.tenant_id = c.tenant_id and pe.comanda_id = c.comanda_id
+                                   and pe.canal is distinct from 'totem' and pe.canal is distinct from 'gogem'
+                                   and pe.status in ('despachado', 'entregue', 'concluido'))
+                  order by c.criado_em
+                  limit 500
+                  for update skip locked)
+           and pp.status in ('recebido', 'preparo', 'pronto')
+        returning pp.id, pp.tenant_id, pp.unidade_id, pp.setor_id, pp.destino_equipamento_id`);
+      const fechados = (r.rows ?? r) as any[];
+      for (const c of fechados) {
+        this.events?.emit('producao.evento', {
+          tenantId: c.tenant_id,
+          unidadeId: c.unidade_id ?? null,
+          setorId: c.setor_id ?? null,
+          destinoEquipamentoId: c.destino_equipamento_id ?? null,
+          pedidoId: c.id,
+          tipo: 'status',
+          status: 'entregue',
+        });
+      }
+      if (fechados.length) new Logger('KDS').warn(`${fechados.length} cartão(ões) de pedido que já saiu fechado(s) pela reconciliação (KDS-R1-04).`);
+      return fechados.length;
+    } catch (e: any) {
+      new Logger('KDS').warn(`reconciliação dos cartões de pedido que já saiu não rodou (tenta na próxima volta): ${e?.message ?? e}`);
+      return 0;
+    } finally {
+      this.reconciliandoSaidos = false;
+    }
+  }
+
   // Cancela TODOS os pedidos de produção de uma comanda (ao cancelar o cupom):
   // marca 'cancelado' e avisa o KDS por cada destino.
   async cancelarPorComanda(
@@ -4263,17 +4358,23 @@ export class ProducaoPedidoService {
   ) {
     // Conferido ANTES de apagar: a recusa (revogado, de outra empresa) não deixa o produto sem destino.
     const lista = await conferirDestinosDeProducao(this.db, tenantId, equipamentoIds);
-    const antes = (await this.destinosDoProduto(tenantId, produtoId)).map((d) => d.equipamentoId);
     // Tirar os antigos e pôr os novos NUMA transação (auditoria do KDS, rodada 2, KDS-R2-06): antes eram duas gravações
     // soltas — uma falha na inclusão (queda, recusa do banco) deixava o produto SEM destino nenhum, e o encaminhamento que
     // funcionava (a batata na Chapa) sumia. Agora, ou troca inteiro, ou fica como estava.
-    await this.db.transaction(async (tx: any) => {
-      await tx
-        .delete(produtoDestinoProducao)
-        .where(and(eq(produtoDestinoProducao.tenantId, tenantId), eq(produtoDestinoProducao.produtoId, produtoId)));
+    // E com o PRODUTO travado, lendo o "antes" já dentro (rodada 3, KDS-R3-03): dois gestores quase juntos no produto ainda
+    // sem KDS — um escolheu só a Chapa, o outro só a Montagem — apagavam "nada" e incluíam cada um o seu; ficavam os DOIS e a
+    // venda de 1 unidade ia à Chapa E à Montagem. Agora a segunda troca espera a primeira e substitui o que ela gravou.
+    const antes = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from produto where tenant_id = ${tenantId}::uuid and id = ${produtoId}::uuid for no key update`);
+      const deste = and(eq(produtoDestinoProducao.tenantId, tenantId), eq(produtoDestinoProducao.produtoId, produtoId));
+      const lidos: string[] = (await tx.select({ id: produtoDestinoProducao.equipamentoId }).from(produtoDestinoProducao).where(deste)).map(
+        (r: any) => r.id,
+      );
+      await tx.delete(produtoDestinoProducao).where(deste);
       if (lista.length) {
         await tx.insert(produtoDestinoProducao).values(lista.map((equipamentoId) => ({ tenantId, produtoId, equipamentoId })));
       }
+      return lidos;
     });
     const [prod] = await this.db.select({ nome: produto.nome }).from(produto).where(and(eq(produto.tenantId, tenantId), eq(produto.id, produtoId)));
     await this.auditarDestinos(tenantId, ator, 'produto', produtoId, prod?.nome ?? null, antes, lista);
@@ -4563,12 +4664,26 @@ export class ProducaoPedidoService {
          where k.tenant_id = ${tenantId} and k.unidade_id is null for update`);
       // A rota mudou DEPOIS que esta tela a abriu? Recusa com o que mudou (KDS-R2-09: a 2ª aba só renomeava uma etapa e
       // desfazia, calada, o "vai para" que a 1ª tinha acabado de salvar). Tela antiga (sem `base`): como antes.
+      const guardada = (cfg.rows ?? cfg)[0]?.rota ?? null;
       if (dto?.base) {
         const kdsAgora = await this.kdsDaRota(tenantId, loja, tx);
-        const dif = diferencasDaRota(dto.base, rotaDaLoja((cfg.rows ?? cfg)[0]?.rota ?? null, kdsAgora), kdsAgora, nome);
+        const dif = diferencasDaRota(dto.base, rotaDaLoja(guardada, kdsAgora), kdsAgora, nome);
         if (dif.length)
           throw new ConflictException(
             `A rota mudou em outra tela depois que você a abriu (${dif.join('; ')}). Nada foi gravado: abra a rota de novo e refaça a sua mudança.`,
+          );
+      } else if (guardada) {
+        // A TELA ANTERIOR AO KDS-R2-09 (sem a leitura que ela abriu — rodada 3): duas abas antigas, a 1ª mudou o "vai para" e
+        // a 2ª só renomeou a etapa mandando a rota inteira que tinha lido — a rota voltava, calada. Sem a base, a rota JÁ
+        // GUARDADA só aceita renomear (a mesma ordem e o mesmo "vai para" de agora: a mudança parcial, sem desfazer nada);
+        // mudar a ordem ou o "vai para" pede a tela atualizada.
+        const kdsAgora = await this.kdsDaRota(tenantId, loja, tx);
+        const atual = rotaDaLoja(guardada, kdsAgora);
+        const mesmaOrdem = JSON.stringify(conf.etapas.map((e) => e.kds)) === JSON.stringify(atual.map((e) => e.kds));
+        const mesmoVai = kdsAgora.every((k) => (conf.vai[k.id] ?? null) === (k.proximoKdsId ?? null));
+        if (!mesmaOrdem || !mesmoVai)
+          throw new ConflictException(
+            'Esta tela da Rota da cozinha está desatualizada (é de antes da última atualização do Regem). Nada foi gravado: recarregue a página (F5) e refaça a mudança.',
           );
       }
       const vaiDaLoja: Record<string, string | null> = {};
@@ -4735,11 +4850,18 @@ export class ProducaoPedidoService {
       await conferirProximoKds(this.db, tenantId, { id: k.id, unidadeId: k.unidadeId ?? null }, proximo);
     // Estação: o despacho volta a ser de produção; os outros escopos (entrega, avisos) ficam como estão.
     const escopo = papel === 'despacho' ? 'despacho' : k.escopo === 'despacho' ? 'producao' : k.escopo;
-    if (escopo === k.escopo && proximo === (k.proximoKdsId ?? null)) return { papel, proximoKdsId: proximo, mudou: false };
-    await this.db
-      .update(equipamento)
-      .set({ escopo, proximoKdsId: proximo })
-      .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, k.id)));
+    // O KDS da rede numa empresa que VOLTOU a ter uma loja só (rodada 3, KDS-R2-02): o `vai:<loja>` de quando havia várias
+    // ainda vencia o cadastro — a gaveta salvava, e a rota e o avanço seguiam o destino antigo. O cadastro passa a valer: o
+    // "vai para" guardado por filial sai junto, na mesma transação.
+    const vaiVelho = !k.unidadeId && (await empresaDeUmaLoja(this.db, tenantId)) && (await temVaiDoKdsDaRede(this.db, tenantId, k.id));
+    if (escopo === k.escopo && proximo === (k.proximoKdsId ?? null) && !vaiVelho) return { papel, proximoKdsId: proximo, mudou: false };
+    await this.db.transaction(async (tx: any) => {
+      await tx
+        .update(equipamento)
+        .set({ escopo, proximoKdsId: proximo })
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, k.id)));
+      if (vaiVelho) await tirarVaiDoKdsDaRede(tx, tenantId, k.id);
+    });
     const [vaiAntes, vaiDepois] = await Promise.all([
       this.nomesDeEquipamentos(tenantId, k.proximoKdsId ? [k.proximoKdsId] : []),
       this.nomesDeEquipamentos(tenantId, proximo ? [proximo] : []),
@@ -5039,12 +5161,26 @@ export class ProducaoPedidoService {
     const aberto = (c: any) => c.status === 'recebido' || c.status === 'preparo';
     const agora = new Date();
 
+    const daqui = (c: any) => (!k.unidadeId || c.unidadeId === k.unidadeId) && (!loja || !c.unidadeId || c.unidadeId === loja);
     if (acao === 'entregue') {
       if (vivos.some(aberto)) throw new ConflictException('Despache o pedido antes de entregar.');
-      const prontos = vivos.filter((c) => c.status === 'pronto');
-      if (!prontos.length) throw new ConflictException('O pedido já foi entregue.');
-      await this.db.transaction(async (tx: any) => {
-        for (const c of prontos) {
+      const lidos = vivos.filter((c) => c.status === 'pronto');
+      if (!lidos.length) throw new ConflictException('O pedido já foi entregue.');
+      // NA TRANSAÇÃO, o conjunto de cartões de AGORA (auditoria do KDS, rodada 3, KDS-R3-01): a leitura acima viu o hambúrguer
+      // pronto; antes da gravação a alteração do pedido pôs o suco no Bar — e o "Entregue" confirmava um cartão e deixava o
+      // outro "recebido" na mesma comanda. Agora: o pedido do canal e a comanda travados (a MESMA ordem do "Pronto" e da
+      // alteração), o despacho conferido ligado e os cartões RELIDOS; só entrega se TODOS os vivos estão prontos.
+      const prontos = await this.db.transaction(async (tx: any) => {
+        const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
+        const vivosAgora = agoraNaComanda.filter((c) => c.status !== 'cancelado' && daqui(c));
+        const abertos = vivosAgora.filter(aberto);
+        if (abertos.length) {
+          const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(abertos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
+          throw new ConflictException(`O pedido mudou enquanto você entregava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
+        }
+        const aEntregar = vivosAgora.filter((c) => c.status === 'pronto');
+        if (!aEntregar.length) throw new ConflictException('O pedido já foi entregue.');
+        for (const c of aEntregar) {
           const r = await tx
             .update(producaoPedido)
             .set({ status: 'entregue', entregueEm: agora })
@@ -5052,6 +5188,7 @@ export class ProducaoPedidoService {
             .returning({ id: producaoPedido.id });
           if (!r.length) throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
         }
+        return aEntregar;
       });
       // O despacho com "imprimir ao despachar/entregar" (etapa 'entregue') imprime aqui — o pedido inteiro num ticket só.
       // Antes a ação "Entregue" não chamava a impressão e o ajuste nunca tinha efeito (auditoria do KDS, 11/11/2026, R5).
@@ -5087,15 +5224,9 @@ export class ProducaoPedidoService {
       // cartão novo na comanda depois da leitura acima espera ou já entrou — e aqui os cartões são relidos. Antes o despacho
       // confirmava "pronto" com a batata nova em preparo na Chapa (auditoria do KDS, rodada 2, KDS-R2-03).
       await this.exigirPedidoSemTrava(tenantId, comandaId, tx);
-      await tx.execute(sql`select 1 from comanda where tenant_id = ${tenantId}::uuid and id = ${comandaId}::uuid for update`);
-      const agoraNaComanda: any[] = await tx
-        .select({ id: producaoPedido.id, status: producaoPedido.status, destinoEquipamentoId: producaoPedido.destinoEquipamentoId, unidadeId: producaoPedido.unidadeId })
-        .from(producaoPedido)
-        .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.comandaId, comandaId), eq(producaoPedido.destinoTipo, 'kds')));
+      const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
       const conhecidos = new Set(mover.map((c) => c.id));
-      const novos = agoraNaComanda.filter(
-        (c) => aberto(c) && !conhecidos.has(c.id) && (!k.unidadeId || c.unidadeId === k.unidadeId) && (!loja || !c.unidadeId || c.unidadeId === loja),
-      );
+      const novos = agoraNaComanda.filter((c) => aberto(c) && !conhecidos.has(c.id) && daqui(c));
       if (novos.length) {
         const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(novos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
         throw new ConflictException(`O pedido mudou enquanto você despachava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
@@ -5109,10 +5240,18 @@ export class ProducaoPedidoService {
             ? [...lerEstacoes(c.estacoes), { kds: c.destinoEquipamentoId, pronto: agora.toISOString(), forcado: true }]
             : lerEstacoes(c.estacoes);
         }
+        // A situação E a estação que a leitura viu (KDS-R2-03, rodada 3): o cartão que um desligar mandou a outra estação
+        // entre a leitura e aqui não fica "pronto" lá.
         const r = await tx
           .update(producaoPedido)
           .set(set)
-          .where(and(eq(producaoPedido.id, c.id), eq(producaoPedido.status, c.status)))
+          .where(
+            and(
+              eq(producaoPedido.id, c.id),
+              eq(producaoPedido.status, c.status),
+              sql`${producaoPedido.destinoEquipamentoId} is not distinct from ${c.destinoEquipamentoId ?? null}::uuid`,
+            ),
+          )
           .returning({ id: producaoPedido.id });
         if (!r.length) throw new ConflictException('O pedido mudou enquanto você despachava. A tela vai atualizar.');
       }
@@ -5153,6 +5292,29 @@ export class ProducaoPedidoService {
       });
     }
     return { ok: true, situacao: 'pronto', cartoes: mover.length, forcado: !!liberou };
+  }
+
+  /**
+   * A parte comum das duas ações do despacho, DENTRO da transação (auditoria do KDS, rodada 3 — KDS-R3-01 e R2-03): trava o
+   * pedido do canal (leitura) e a comanda (gravação), nesta ordem — a mesma da alteração do pedido, que trava o pedido e
+   * depois grava o cartão novo na comanda —, confere que ESTE despacho continua ligado (travando a linha dele: o desligar
+   * espera, ou já desligou e aqui se vê) e devolve os cartões de KDS da comanda como estão agora.
+   */
+  private async prenderODespacho(tx: any, tenantId: string, comandaId: string, k: { id: string; nome: string | null }): Promise<any[]> {
+    await tx.execute(sql`
+      select 1 from pedido_externo where tenant_id = ${tenantId}::uuid and comanda_id = ${comandaId}::uuid for share`);
+    await tx.execute(sql`select 1 from comanda where tenant_id = ${tenantId}::uuid and id = ${comandaId}::uuid for update`);
+    const r: any = await tx.execute(sql`
+      select ativo, revogado_em from equipamento where tenant_id = ${tenantId}::uuid and id = ${k.id}::uuid for share`);
+    const eq0 = (Array.isArray(r) ? r : (r?.rows ?? []))[0];
+    if (!eq0 || !eq0.ativo || eq0.revogado_em)
+      throw new ConflictException(
+        `O ${k.nome ?? 'despacho'} foi desligado agora e os pedidos dele seguiram para outra estação. Nada foi confirmado — a tela vai atualizar.`,
+      );
+    return tx
+      .select()
+      .from(producaoPedido)
+      .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.comandaId, comandaId), eq(producaoPedido.destinoTipo, 'kds')));
   }
 
   /**
@@ -5224,24 +5386,20 @@ export class ProducaoPedidoService {
   ) {
     // Conferido ANTES de apagar: a recusa (revogado, de outra empresa) não deixa o setor sem destino.
     const lista = await conferirDestinosDeProducao(this.db, tenantId, equipamentoIds);
-    const antes = (await this.destinosDoSetor(tenantId, setorId)).map((d) => d.equipamentoId);
-    await this.db
-      .delete(setorDestinoProducao)
-      .where(
-        and(
-          eq(setorDestinoProducao.tenantId, tenantId),
-          eq(setorDestinoProducao.setorId, setorId),
-        ),
+    // A mesma régua do destino do produto (auditoria do KDS, rodadas 2 e 3 — KDS-R2-06 e R3-03): numa transação, com o setor
+    // travado e o "antes" lido dentro — uma falha não deixa o setor sem destino, e duas trocas juntas não somam os dois.
+    const antes = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from setor where tenant_id = ${tenantId}::uuid and id = ${setorId}::uuid for no key update`);
+      const deste = and(eq(setorDestinoProducao.tenantId, tenantId), eq(setorDestinoProducao.setorId, setorId));
+      const lidos: string[] = (await tx.select({ id: setorDestinoProducao.equipamentoId }).from(setorDestinoProducao).where(deste)).map(
+        (r: any) => r.id,
       );
-    if (lista.length) {
-      await this.db.insert(setorDestinoProducao).values(
-        lista.map((equipamentoId) => ({
-          tenantId,
-          setorId,
-          equipamentoId,
-        })),
-      );
-    }
+      await tx.delete(setorDestinoProducao).where(deste);
+      if (lista.length) {
+        await tx.insert(setorDestinoProducao).values(lista.map((equipamentoId) => ({ tenantId, setorId, equipamentoId })));
+      }
+      return lidos;
+    });
     await this.auditarDestinos(tenantId, ator, 'setor', setorId, await this.nomeDoSetor(tenantId, setorId), antes, lista);
     return this.destinosDoSetor(tenantId, setorId);
   }

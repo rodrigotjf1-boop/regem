@@ -51,37 +51,80 @@ export const COLUNA_CUSTO_DA_NUVEM = new Set(['item_estoque', 'item_estoque_unid
 //    nos dois lados (quem ficou ciente primeiro é quem conta), e o vazio nunca apaga um "Ciente".
 // No upsert, cada coluna dessas escolhe o lado (as expressões leem a linha ANTES da gravação); quando a linha inteira não
 // é gravada (a cópia é mais velha), `mesclarMarcasDoKds` grava só essas colunas. A mesma regra no pull do servidor da loja
-// (`edge/mescla-do-kds.mjs`).
-const COLUNAS_DO_CIENTE = ['ciente_em', 'ciente_por_id', 'ciente_por_nome', 'ciente_kds_id'];
-const COLUNAS_DO_VISTO = ['visto_em', 'visto_por'];
+// (`edge/mescla-do-kds.mjs`, com o MESMO texto de SQL):
+//  • NA MESMA HORA (rodada 3 — KDS-R1-18 e R1-28): Ana e Bia no mesmo milissegundo, cada ponta ficava com o seu nome para
+//    sempre. Desempate por uma CHAVE estável de quem confirmou, byte a byte (`collate "C"`): no Ciente vence a MENOR, no Visto
+//    a MAIOR. A hora conta até o milissegundo (o JSON do sync não leva os microssegundos);
+//  • A ALTERAÇÃO DO PEDIDO (rodada 3 — KDS-R3-02): a cópia com a passagem da Chapa à Montagem vencia a linha inteira e levava
+//    embora o aviso da alteração feita do outro lado (`obs = 'ALTERADO'`, `alterado_em`). A alteração MAIS NOVA fica, com a
+//    etiqueta, seja qual for a cópia que venceu a linha;
+//  • A DATA DA LINHA (rodada 3, V66): a cópia que vence pela regra (passagem, cancelado) mesmo mais velha não leva a data daqui
+//    para trás — fica a MAIOR, e o pull da loja traz a linha mesclada (a data dela passa do cursor da loja).
+const GRUPOS_DO_KDS: Record<string, string[][]> = {
+  alerta_kds: [['ciente_em', 'ciente_por_id', 'ciente_por_nome', 'ciente_kds_id']],
+  producao_pedido: [
+    ['visto_em', 'visto_por'],
+    ['alterado_em', 'obs'],
+  ],
+};
+const msDe = (e: string) => `date_trunc('milliseconds', ${e})`;
+const chaveDoCiente = (t: string) => `(concat_ws('|', ${t}.ciente_por_id::text, ${t}.ciente_por_nome, ${t}.ciente_kds_id::text) collate "C")`;
+const chaveDoVisto = (t: string) => `(coalesce(${t}.visto_por, '') collate "C")`;
+/** `a` (com a marca) fica no lugar de `b`? O primeiro Ciente; na mesma hora, a menor chave. */
+const cienteDeAVence = (a: string, b: string) =>
+  `(${a}.ciente_em is not null and (${b}.ciente_em is null or ${msDe(`${a}.ciente_em`)} < ${msDe(`${b}.ciente_em`)}` +
+  ` or (${msDe(`${a}.ciente_em`)} = ${msDe(`${b}.ciente_em`)} and ${chaveDoCiente(a)} < ${chaveDoCiente(b)})))`;
+/** O Visto mais novo; na mesma hora, a maior chave. */
+const vistoDeAVence = (a: string, b: string) =>
+  `(${a}.visto_em is not null and (${b}.visto_em is null or ${msDe(`${a}.visto_em`)} > ${msDe(`${b}.visto_em`)}` +
+  ` or (${msDe(`${a}.visto_em`)} = ${msDe(`${b}.visto_em`)} and ${chaveDoVisto(a)} > ${chaveDoVisto(b)})))`;
+/** A alteração mais nova (a mesma hora é a mesma alteração). */
+const alteracaoDeAVence = (a: string, b: string) =>
+  `(${a}.alterado_em is not null and (${b}.alterado_em is null or ${a}.alterado_em > ${b}.alterado_em))`;
 export function valorMescladoDoKds(tabela: string, c: string): SQL | null {
-  const col = sql.identifier(c);
-  if (tabela === 'alerta_kds' && COLUNAS_DO_CIENTE.includes(c))
-    return sql`case when alerta_kds.ciente_em is not null and (excluded.ciente_em is null or alerta_kds.ciente_em <= excluded.ciente_em)
-                    then alerta_kds.${col} else excluded.${col} end`;
-  if (tabela === 'producao_pedido' && COLUNAS_DO_VISTO.includes(c))
-    return sql`case when producao_pedido.visto_em is not null and (excluded.visto_em is null or producao_pedido.visto_em >= excluded.visto_em)
-                    then producao_pedido.${col} else excluded.${col} end`;
-  return null;
+  if (tabela === 'producao_pedido' && c === 'updated_at') return sql.raw(`greatest(producao_pedido.updated_at, excluded.updated_at)`);
+  const grupo = (GRUPOS_DO_KDS[tabela] ?? []).find((g) => g.includes(c));
+  if (!grupo) return null;
+  const t = tabela; // `alerta_kds` ou `producao_pedido` — nomes fixos daqui
+  const col = `"${c}"`;
+  if (tabela === 'alerta_kds')
+    return sql.raw(`case when not ${cienteDeAVence('excluded', t)} and ${t}.ciente_em is not null then ${t}.${col} else excluded.${col} end`);
+  if (grupo[0] === 'visto_em')
+    return sql.raw(`case when not ${vistoDeAVence('excluded', t)} and ${t}.visto_em is not null then ${t}.${col} else excluded.${col} end`);
+  // A alteração: a hora mais nova; a etiqueta "ALTERADO" daqui não some pela cópia sem etiqueta (o motivo do cancelamento,
+  // que também mora em `obs`, vem na cópia que venceu e fica).
+  if (c === 'alterado_em') return sql.raw(`case when ${alteracaoDeAVence(t, 'excluded')} then ${t}.${col} else excluded.${col} end`);
+  return sql.raw(`case when excluded.${col} is null and ${t}.${col} = 'ALTERADO' then ${t}.${col} else excluded.${col} end`);
 }
-/** Grava só as marcas do KDS que vencem, nas linhas que o upsert não regravou (a cópia mais velha). Sem o que fazer, nada. */
+/** Grava só as marcas do KDS que vencem, nas linhas que o upsert não regravou (a cópia que perdeu). Sem o que fazer, nada. */
 export async function mesclarMarcasDoKds(tx: any, tabela: string, tenantId: string, linhas: any[]): Promise<void> {
-  const cols = tabela === 'alerta_kds' ? COLUNAS_DO_CIENTE : tabela === 'producao_pedido' ? COLUNAS_DO_VISTO : null;
-  if (!cols) return;
-  const marca = cols[0];
-  const com = linhas.filter((l) => l?.id && l[marca] != null && cols.every((c) => Object.prototype.hasOwnProperty.call(l, c)));
+  const tem = (l: any, c: string) => Object.prototype.hasOwnProperty.call(l, c);
+  const vivas = linhas.filter((l) => l?.id);
+  const grupos = (GRUPOS_DO_KDS[tabela] ?? []).filter((g) => vivas.length && vivas.every((l) => g.every((c) => tem(l, c))));
+  if (!grupos.length) return;
+  const com = vivas.filter((l) => grupos.some((g) => l[g[0]] != null));
   if (!com.length) return;
-  const tipo: Record<string, string> = { ciente_em: 'timestamptz', ciente_por_id: 'uuid', ciente_kds_id: 'uuid', visto_em: 'timestamptz' };
+  const cols = grupos.flat();
+  const tipo: Record<string, string> = {
+    ciente_em: 'timestamptz', ciente_por_id: 'uuid', ciente_kds_id: 'uuid', visto_em: 'timestamptz', alterado_em: 'timestamptz',
+  };
   const tuplas = com.map(
     (l) => sql`(${sql.join([sql`${String(l.id)}::uuid`, ...cols.map((c) => sql`${l[c] ?? null}::${sql.raw(tipo[c] ?? 'text')}`)], sql`, `)})`,
   );
   const t = sql.identifier(tabela);
-  const vence =
-    tabela === 'alerta_kds' ? sql`(x.ciente_em is null or v.ciente_em < x.ciente_em)` : sql`(x.visto_em is null or v.visto_em > x.visto_em)`;
+  const vence = (g: string[]) =>
+    g[0] === 'ciente_em' ? cienteDeAVence('v', 'x') : g[0] === 'visto_em' ? vistoDeAVence('v', 'x') : alteracaoDeAVence('v', 'x');
+  const sets = grupos.flatMap((g) =>
+    g.map((c) =>
+      c === 'obs'
+        ? `"obs" = case when ${vence(g)} and x.obs is null and v.obs = 'ALTERADO' then v.obs else x.obs end`
+        : `"${c}" = case when ${vence(g)} then v."${c}" else x."${c}" end`,
+    ),
+  );
   await tx.execute(sql`
-    update ${t} as x set ${sql.join(cols.map((c) => sql`${sql.identifier(c)} = v.${sql.identifier(c)}`), sql`, `)}
+    update ${t} as x set ${sql.raw(sets.join(', '))}
       from (values ${sql.join(tuplas, sql`, `)}) as v(id, ${sql.join(cols.map((c) => sql.identifier(c)), sql`, `)})
-     where x.id = v.id and x.tenant_id = ${tenantId} and ${vence}`);
+     where x.id = v.id and x.tenant_id = ${tenantId} and (${sql.raw(grupos.map(vence).join(' or '))})`);
 }
 // As entradas que ponderam o custo onde nascem (compra, nota avulsa, produção — `ponderarCustoDaEntrada`). A devolução, o estorno
 // e o ajuste não ponderam lá; aqui também não.
@@ -900,10 +943,21 @@ export class SyncService {
         // Mesma regra no pull do servidor da loja (sync-daemon, `condicaoSobrescrever`).
         const nPassagens = (t: SQL) => sql`jsonb_array_length(case when jsonb_typeof(${t}) = 'array' then ${t} else '[]'::jsonb end)`;
         const comPassagens = ehCartao && colunas.has('estacoes') && cols.includes('estacoes');
+        // A CÓPIA DE UM SERVIDOR DA LOJA ANTERIOR À MIG 334 (rodada 3, KDS-R2-04 — atualização gradual): ela não traz a coluna
+        // `estacoes`, então a contagem não vale e a data decidia sozinha — a Chapa em preparo, um minuto mais nova, levava de
+        // volta à Chapa o cartão que aqui já passou à Montagem (e a passagem ficava no histórico, contradizendo o destino). Sem
+        // o histórico na cópia, ela não manda o cartão de volta a uma estação pela qual ELE JÁ PASSOU aqui (a não ser com o
+        // estado final); um destino novo (a Montagem mandando ao Despacho) continua entrando pela data.
+        const semHistorico =
+          ehCartao && colunas.has('estacoes') && !cols.includes('estacoes') && colunas.has('destino_equipamento_id') && cols.includes('destino_equipamento_id');
         const naoVoltaEstacao = comPassagens
           ? sql` and not (${nPassagens(sql`producao_pedido.estacoes`)} > ${nPassagens(sql`excluded.estacoes`)}
                           and excluded.status not in ('entregue', 'cancelado'))`
-          : sql``;
+          : semHistorico
+            ? sql` and not (excluded.status not in ('entregue', 'cancelado')
+                            and excluded.destino_equipamento_id is distinct from producao_pedido.destino_equipamento_id
+                            and coalesce(producao_pedido.estacoes @> jsonb_build_array(jsonb_build_object('kds', excluded.destino_equipamento_id::text)), false))`
+            : sql``;
         const estacaoAdianteVence = comPassagens
           ? sql` or (${nPassagens(sql`excluded.estacoes`)} > ${nPassagens(sql`producao_pedido.estacoes`)}
                      and producao_pedido.status not in ('entregue', 'cancelado'))`
