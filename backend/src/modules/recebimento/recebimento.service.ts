@@ -87,7 +87,7 @@ export class RecebimentoService {
   private async conferirValidades(
     db: any,
     tenantId: string,
-    linhas: { itemId: string; qtdRecebida: unknown; validade?: string | null; validadeIndefinida?: boolean | null; validadePendente?: boolean | null }[],
+    linhas: { itemId: string; qtdRecebida?: unknown; validade?: string | null; validadeIndefinida?: boolean | null; validadePendente?: boolean | null }[],
   ): Promise<boolean[]> {
     const ids = [...new Set(linhas.map((l) => l.itemId).filter(Boolean))];
     const produtos = ids.length
