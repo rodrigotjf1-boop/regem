@@ -116,6 +116,11 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
     }
   }
 
+  /** "Gravando…" enquanto a voz é gerada (Q7) — só na loja por QR; na API oficial segue o "digitando". Nunca lança. */
+  mostrarGravando(tenantId: string, corpo: { instancia?: string; phoneNumberId?: string; para?: string }): void {
+    this.resposta?.mostrarGravando(tenantId, corpo);
+  }
+
   /** A porta de saída (os nós "Responde em texto / com voz / a falha"): UMA chamada por resposta. */
   responder(dto: Record<string, unknown>) {
     return this.resposta.responder(this.segredo(), dto as any);

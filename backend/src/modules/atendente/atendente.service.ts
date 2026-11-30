@@ -351,6 +351,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         const prep = prepararResposta({ bruto: textoDe(r), msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
         let audioBase64: string | null = null;
         if (prep.falar) {
+          // "Gravando…" enquanto a voz sai (Q7, 30/11/2026 — na loja por QR; a API oficial só tem o "digitando").
+          this.ferramentas.mostrarGravando(String(msg.tenantId ?? ''), { instancia: prep.instancia, phoneNumberId: prep.phoneNumberId, para: prep.para });
           const tv = Date.now();
           audioBase64 = await this.ferramentas.falar({ instancia: prep.instancia, phoneNumberId: prep.phoneNumberId, texto: prep.falado, tom: prep.tomDoCliente, pergunta: prep.perguntaDoCliente });
           msVoz = Date.now() - tv;

@@ -144,6 +144,13 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   documentação de "Typing indicators" citada no código fala do "digitando"); na Evolution, **[confirmar]** a presença de
   gravação no código da versão em uso (hoje o Regem manda só `composing` — `whatsapp/whatsapp.service.ts`, `mostrarDigitando`).
 - **Impaciente** (várias mensagens seguidas, ligações seguidas, irritação): resposta curta, **em áudio**, e subida na triagem.
+- **Q7a feita em 30/11/2026 (sem migration)** — o "digitando" e o "gravando". Conferido: a API oficial só tem o "digitando"
+  (doc da Meta, "Typing indicators": `type` só `text`; some ao responder ou em 25 s) — **não existe "gravando" na oficial**; o
+  Baileys tem `recording` (`WAPresence`), e a Evolution v2 manda a presença, espera o `delay` e manda "pausado" no fim (o
+  código dela). Na loja por QR: o "digitando" agora se renova até a resposta sair (`renovarNaEvolution`: 9 s no ar, a cada
+  10 s, depois do "pausado" da anterior; antes eram 10 s e nada mais); e **"gravando…" enquanto a voz do atendente é gerada**
+  (`RoboRespostaService.mostrarGravando`, chamado pelo `atendente.service` antes da voz) — sem somar espera nenhuma. Falta:
+  o "nunca instantâneo" (depois da VPS) e o impaciente (com a triagem).
 
 ### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`) — POR ÚLTIMO (o dono, 29/11: "deixando a ligação para o fim")
 

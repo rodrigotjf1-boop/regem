@@ -113,10 +113,23 @@ export class WhatsappService {
    * mensagem do robô que chegar antes já tira o "digitando". Dispara e segue: nunca lança e não segura a entrada.
    */
   mostrarDigitando(instancia: string, numero: string, ms = 10_000): void {
+    this.mostrarPresenca(instancia, numero, 'composing', ms);
+  }
+
+  /**
+   * "Gravando…" enquanto a VOZ da resposta é gerada (Q7, 30/11/2026 — o dono: "o ícone quando estamos gravando… faz o
+   * cliente aguardar"). Só na Evolution: o `recording` é um valor da presença do Baileys (`WAPresence`); a API oficial só tem
+   * o "digitando" (doc da Meta, "Typing indicators": `type` só `text`). Dispara e segue, como o "digitando".
+   */
+  mostrarGravando(instancia: string, numero: string, ms = 10_000): void {
+    this.mostrarPresenca(instancia, numero, 'recording', ms);
+  }
+
+  private mostrarPresenca(instancia: string, numero: string, presence: 'composing' | 'recording', ms: number): void {
     if (!instancia || !numero) return;
     void this.req(`/chat/sendPresence/${encodeURIComponent(instancia)}`, {
       method: 'POST',
-      body: JSON.stringify({ number: numero, presence: 'composing', delay: ms }),
+      body: JSON.stringify({ number: numero, presence, delay: ms }),
       signal: AbortSignal.timeout(ms + 5_000),
     }).catch(() => undefined);
   }
