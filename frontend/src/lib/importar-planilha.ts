@@ -61,6 +61,26 @@ export function classificarNaSelecao(linhas: LinhaDaPrevia[], marcados: Readonly
   return out;
 }
 
+export type ContagemNaSelecao = { novos: number; parecidos: number; iguais: number; repetidos: number };
+
+/**
+ * Quantas linhas há em cada situação NA SELEÇÃO DE AGORA (EST-R2-14, reteste da rodada 4): a tabela já mostrava a situação de
+ * agora, mas o resumo e os filtros contavam pelo resumo da PRÉVIA — duas linhas com o mesmo nome comercial, desmarcada a 1ª, a
+ * tabela dizia 2 novos e 0 repetidos e o resumo "1 novo, 1 repetido". Uma régua só: `classificarNaSelecao`.
+ */
+export function contarNaSelecao(linhas: LinhaDaPrevia[], marcados: ReadonlySet<number>): ContagemNaSelecao {
+  const classes = classificarNaSelecao(linhas, marcados);
+  const n: ContagemNaSelecao = { novos: 0, parecidos: 0, iguais: 0, repetidos: 0 };
+  for (const l of linhas) {
+    const s = classes.get(l.linha)?.situacao ?? l.situacao;
+    if (s === 'novo') n.novos++;
+    else if (s === 'parecido') n.parecidos++;
+    else if (s === 'igual') n.iguais++;
+    else n.repetidos++;
+  }
+  return n;
+}
+
 /** As linhas que vão entrar: importáveis AGORA e marcadas — exatamente as que a gravação cria. */
 export function linhasEscolhidas<T extends LinhaDaPrevia>(linhas: T[], marcados: ReadonlySet<number>): T[] {
   const classes = classificarNaSelecao(linhas, marcados);

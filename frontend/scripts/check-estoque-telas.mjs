@@ -126,6 +126,20 @@ try {
     assert.deepEqual(I.unidadesPendentes(unidades, escolhidas, { L: 'litro' }), []);
   });
 
+  // EST-R2-14 (reteste da rodada 4): duas linhas com o MESMO nome comercial; desmarcada a 1ª, as duas viram "novo" na tabela —
+  // e o resumo e os filtros diziam "1 novo, 1 repetido" (contavam pelo resumo da prévia).
+  await caso('EST-R2-14 (rodada 4): resumo e filtros contam pela seleção de agora — desmarcada a 1ª, 2 novos e 0 repetidos', async () => {
+    const um = { linha: 2, situacao: 'novo', unidadeArquivo: 'kg', chaves: ['farinha', 'saco 25 kg'] };
+    const dois = { linha: 3, situacao: 'repetido', unidadeArquivo: 'kg', repetidoDe: 2, situacaoSemRepeticao: 'novo', chaves: ['farinha especial', 'saco 25 kg'] };
+    assert.deepEqual(I.contarNaSelecao([um, dois], new Set([2])), { novos: 1, parecidos: 0, iguais: 0, repetidos: 1 });
+    assert.deepEqual(I.contarNaSelecao([um, dois], new Set()), { novos: 2, parecidos: 0, iguais: 0, repetidos: 0 });
+    assert.deepEqual(I.contarNaSelecao([um, dois, igual], new Set([3])), { novos: 2, parecidos: 0, iguais: 1, repetidos: 0 });
+    const tela = ler(join('components', 'estoque', 'importar-produtos.tsx'));
+    assert.match(tela, /const conta = contarNaSelecao\(previa\?\.linhas \?\? \[\], marcados\)/);
+    // Nenhuma contagem de situação sai mais do resumo da prévia (só o total e as linhas sem nome).
+    assert.doesNotMatch(tela, /r\.(novos|parecidos|iguais|repetidos)\b/);
+  });
+
   await caso('EST-R2-18: sem impressora, o aviso diz que NÃO foram impressas (nunca "enviada à impressão")', async () => {
     const a = E.avisoDaGeracao({ criadas: 2, vias: 0, semImpressora: true });
     assert.equal(a.tipo, 'atencao');
