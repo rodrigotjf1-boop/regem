@@ -737,6 +737,38 @@ try {
     assert.deepEqual(k.reabertosConferidos([ifood], [ifood], S + 1000, 5), [ifood]);
   });
 
+  caso('KDS-R1-10: o Ciente (ou o Visto) recusado deixa o aviso na tela, com o motivo', () => {
+    // deu certo, ou o servidor diz que o aviso já não existe (outra tela confirmou): sai
+    assert.deepEqual(k.efeitoDoCiente(null), { tirar: true });
+    assert.deepEqual(k.efeitoDoCiente({ status: 404, message: 'Aviso não encontrado' }), { tirar: true });
+    // sem rede (status 0 ou ausente), 409 (mudou depois do que esta tela viu), 500: FICA, com o motivo
+    assert.deepEqual(k.efeitoDoCiente({ status: 0 }), { tirar: false, motivo: 'sem resposta do servidor' });
+    assert.deepEqual(k.efeitoDoCiente({}), { tirar: false, motivo: 'sem resposta do servidor' });
+    assert.deepEqual(k.efeitoDoCiente({ status: 409, message: 'O cartão mudou' }), { tirar: false, motivo: 'O cartão mudou' });
+    assert.deepEqual(k.efeitoDoCiente({ status: 500, message: 'Erro interno' }), { tirar: false, motivo: 'Erro interno' });
+    // o aviso que ficou (Ciente recusado) e volta na reconexão não se duplica nem sai (continua pendente no servidor)
+    const A = { id: 'A', servidor: true, ciente: true, fica: true };
+    const igual = [A];
+    assert.equal(k.conciliarPendentes(igual, [A], { inicioMs: 0, chegouEm: new Map([['A', 0]]), confirmados: new Set(), completa: true }), igual);
+    // A ORDEM na tela: o aviso só sai DEPOIS da resposta e do efeito (tirar antes do `await` era o defeito original)
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    const corpo = (nome) => {
+      const i = tela.indexOf(`async function ${nome}(`);
+      assert.ok(i >= 0, `a tela tem ${nome}()`);
+      const fim = tela.indexOf('\n  }\n', i);
+      return tela.slice(i, fim);
+    };
+    const ciente = corpo('ciente');
+    const iCiente = ciente.indexOf('await api.kdsAvisoCiente(');
+    const iEfeito = ciente.indexOf('efeitoDoCiente(', iCiente);
+    const iTira = ciente.indexOf('setAlertas(');
+    assert.ok(iCiente >= 0 && iEfeito > iCiente && iTira > iEfeito, 'no Ciente: chamada → efeito → tira (nunca tirar antes da resposta)');
+    assert.ok(ciente.indexOf('marcarConfirmado(') > iEfeito, 'o "confirmado" só depois do efeito');
+    const visto = corpo('visto');
+    const iVisto = visto.search(/await api\.(producaoVisto|kdsAparelhoVisto)\(/);
+    assert.ok(iVisto >= 0 && visto.indexOf('efeitoDoCiente(') > iVisto && visto.indexOf('setAlertas(') > visto.indexOf('efeitoDoCiente('), 'no Visto: a mesma ordem');
+  });
+
   caso('KDS-R1-35: o teclado só diz "saiu da tela" quando o Visto do cancelado deu certo', () => {
     assert.deepEqual(k.resultadoDoCiente('D-17', [true]), { texto: 'D-17: cancelado — saiu da tela', erro: false });
     assert.equal(k.resultadoDoCiente('D-17', [false]).erro, true);
@@ -763,6 +795,11 @@ try {
     // R1-20: a hora corrigida pelo servidor e no fuso da loja
     assert.match(tela, /amostraDoRelogio\(/);
     assert.doesNotMatch(cartao, /toLocaleTimeString\(/, 'o cartão não formata hora no fuso do aparelho');
+    // R1-20: o que a tela MOSTRA ("Fila lida às", "sem conexão desde", a hora dos avisos daqui) sai do relógio corrigido
+    assert.doesNotMatch(tela, /hm\(new Date\(\)\)/, '"Fila lida às" pelo relógio do aparelho');
+    assert.doesNotMatch(tela, /(const em = |em: |em: p\.em \?\? )new Date\(\)/, 'aviso ou falha com a hora do aparelho');
+    assert.doesNotMatch(tela, /const desde = new Date\(\)/, '"sem conexão desde" pela hora do aparelho');
+    assert.match(tela, /agoraCom\(relogioRef\)/);
     // R1-25: o mapa só aplica a leitura mais nova
     assert.match(mapa, /soAMaisNova\(\)/);
   });

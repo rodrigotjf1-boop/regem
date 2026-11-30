@@ -699,6 +699,17 @@ export function reabertosConferidos(
 
 // O "CIENTE" DO CANCELADO PELO TECLADO (KDS-R1-35): a tela dizia "D-17: cancelado — saiu da tela" mesmo com o Visto
 // recusado, e o cartão continuava. O texto segue o resultado de CADA Visto do pedido.
+/**
+ * O que a resposta do "Ciente" (aviso guardado) ou do "Visto" (cartão alterado/cancelado) faz na tela (KDS-R1-10): o aviso
+ * só sai quando o servidor confirmou (`falha` vazia) ou disse que ele já não existe (404 — outra tela confirmou e ele foi
+ * embora). Sem rede (status 0/ausente), 409 (mudou depois do que esta tela viu) e 5xx: o aviso FICA, com o motivo — antes
+ * a tela o tirava, a chamada falhava calada e a reconexão o devolvia.
+ */
+export function efeitoDoCiente(falha?: { status?: unknown; message?: unknown } | null): { tirar: boolean; motivo?: string } {
+  if (!falha || falha.status === 404) return { tirar: true };
+  return { tirar: false, motivo: typeof falha.message === 'string' && falha.message ? falha.message : 'sem resposta do servidor' };
+}
+
 export function resultadoDoCiente(ident: string, oks: boolean[]): { texto: string; erro: boolean } {
   return oks.length && oks.every(Boolean)
     ? { texto: `${ident}: cancelado — saiu da tela`, erro: false }
