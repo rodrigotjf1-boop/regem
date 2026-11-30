@@ -121,6 +121,17 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   pode aguardar na portaria"), **uma vez por pedido**, pelo tempo estimado (a posição do app do entregador +
   OSRM) ou, sem rastreio, pela distância. Entrega da plataforma (iFood/99 com entregador deles) fica de fora — ela avisa. Fora
   das 24 h, o modelo `chegando` que já existe. N e a distância: decisão Q-6.
+- **Feito em 30/11/2026 (mig 527, só nuvem, nasce desligado)** — `backend/src/common/aviso-da-portaria.ts`. O que já existia e foi
+  aproveitado: a cerca automática de chegada a cada posição do app do entregador (`EntregadorService.checarChegada`), a rota do
+  OSRM com o cache do rastreio e o aviso ao entregador da mig 391. Ligar: Delivery › Entregadores › "Aviso antes para apartamento e
+  condomínio" (2, 3 ou 5 minutos). Os botões: "Aguardo na portaria" sempre e "Deixe na portaria" **só no pedido já pago** (o
+  dono, 30/11: "hoje entregador não é obrigado a subir em prédios… a não ser que seja para entregador deixar na portaria caso já
+  esteja pago" — o "Não consigo descer" do primeiro desenho saiu); o pagamento se confere de novo quando a resposta chega, e o
+  recado "deixe na portaria" leva ao entregador o código de entrega (com o código ligado, o app só conclui com ele). Na janela
+  de 24 h, o texto com os botões; fora dela, os modelos `pedido_chegando_portaria_pago` (dois botões) e
+  `pedido_chegando_portaria` (um) depois que a loja manda os "Modelos de utilidade" e a Meta aprova (até lá, o
+  `pedido_chegando`). A resposta vai ao app do entregador como "Resposta ao aviso da portaria". Sem o OSRM, a linha reta a 300 m
+  por minuto (estimativa — calibrar com a loja).
 
 ### Q6 — O entregador que saiu
 

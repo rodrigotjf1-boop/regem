@@ -19,6 +19,7 @@ import {
   HORAS_DEPOIS_DA_ENTREGA,
   MOTIVOS_DO_AVISO,
   ROTULO_DO_MOTIVO,
+  rotuloDoAviso,
   avisarEntregador,
   ehMotivoDoAviso,
 } from '../../common/aviso-ao-entregador';
@@ -127,7 +128,7 @@ export class AvisarOEntregadorService {
         id: String(a.id),
         origem: a.origem,
         motivo: a.motivo,
-        rotulo: ROTULO_DO_MOTIVO[a.motivo as keyof typeof ROTULO_DO_MOTIVO] ?? a.motivo,
+        rotulo: rotuloDoAviso(a.origem, a.motivo),
         texto: a.texto ?? null,
         enviadoPor: a.enviadoPor ?? null,
         em: new Date(a.em).toISOString(),

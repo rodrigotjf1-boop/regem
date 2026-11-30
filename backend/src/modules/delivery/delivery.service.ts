@@ -154,6 +154,7 @@ import { mesclarNoConfigDaIntegracao } from '../integracoes/config-da-integracao
 import { adaptar, DescontoCanal, PedidoNormalizado } from './adapters';
 import { ligarItemDoCanal, variacoesPorCodigo } from './ligacao-do-item';
 import { observarChamadasExternas } from '../../common/chamadas-externas';
+import { botoesDaPortaria, pedidoJaPago } from '../../common/aviso-da-portaria';
 import {
   ACOES_DO_CANAL,
   enviadoHaPouco,
@@ -4571,6 +4572,10 @@ export class DeliveryService {
             `${this.basePublica()}/r/${rastreio}`,
             evento === 'sem_contato' ? 'Ver onde ele está' : 'Acompanhar entrega',
           );
+        // O aviso da portaria (mig 527): "Aguardo na portaria" e, só no pedido já pago, "Deixe na portaria" — o toque volta como
+        // a resposta e vai ao app do entregador.
+        else if (evento === 'chegando_portaria')
+          await this.whatsappOficial.enviarOpcoes(tenantId, para, texto, botoesDaPortaria(pedidoJaPago(ped)));
         // "Cheguei" (mig 354): o aviso de pronto da retirada vai com o botão — o toque volta como "Cheguei".
         else if (evento === 'pronto_retirada' && opcoes.cheguei)
           await this.whatsappOficial.enviarOpcoes(tenantId, para, `${texto}\nQuando chegar, toque em Cheguei.`, [
@@ -4633,6 +4638,47 @@ export class DeliveryService {
       return await this.avisoPelaOficial(tenantId, p, 'chegando');
     } catch (e: any) {
       this.logger.warn(`[aviso-chegada] pedido ${pedidoId}: não conferido — ${e?.message ?? e}`);
+      return { saiu: false, motivo: 'não deu para conferir o WhatsApp oficial da loja agora' };
+    }
+  }
+
+  /**
+   * O AVISO DA PORTARIA (Q5 do `docs/plano-atendente-qualidade.md`, mig 527 — quem chama é o `EntregadorService`, que já
+   * marcou o pedido): o entregador está chegando a um endereço de PRÉDIO — o cliente fica sabendo uns minutos antes e a
+   * mensagem pergunta se ele pode aguardar na portaria (pedido do dono, 29/11/2026). Na janela de 24 h, o texto com o botão
+   * "Aguardo na portaria" e, só no pedido JÁ PAGO, "Deixe na portaria" (o dono, 30/11: o entregador não é obrigado a subir —
+   * deixar na portaria só se já está pago; a resposta vai ao app do entregador — `common/aviso-da-portaria.ts`); fora dela, o
+   * modelo `pedido_chegando_portaria_pago` (pago) ou `pedido_chegando_portaria` e, enquanto a Meta não aprovou, o
+   * `pedido_chegando` de sempre. O aviso também fica no cardápio online. `null` = a loja não é da oficial (quem chama manda o
+   * aviso de chegada de sempre). Nunca rejeita.
+   */
+  async avisarChegadaNaPortaria(
+    tenantId: string,
+    pedidoId: string,
+    entregador: { nome: string | null; telefone: string | null },
+    minutos: number,
+  ): Promise<{ saiu: boolean; motivo?: string } | null> {
+    try {
+      const [cfg] = await this.db.select({ provedor: cardapioConfig.provedor }).from(cardapioConfig).where(eq(cardapioConfig.tenantId, tenantId));
+      if ((cfg?.provedor ?? 'evolution') !== 'cloud') return null;
+      if (ehServidorLocal()) return null;
+      const [ped] = await this.db
+        .select()
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
+      if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
+      if (!DeliveryService.podeAvisarPeloWhatsapp(ped.canal)) return { saiu: false, motivo: 'pedido de outro canal: o cliente acompanha pelo app do canal' };
+      const p = { ...ped, chegandoEntregadorNome: entregador.nome, chegandoEntregadorTelefone: entregador.telefone, chegandoMinutos: minutos };
+      await this.gravarNotificacaoPedido(tenantId, p, 'chegando_portaria');
+      // Fora da janela: o modelo da portaria que a Meta já aprovou — o com "Deixe na portaria" só no pedido pago; o de um botão
+      // serve aos dois —, senão o de chegada de sempre (o cliente não fica sem aviso).
+      const pago = pedidoJaPago(ped);
+      const modeloPago = pago ? await this.templateDoEvento(tenantId, 'chegando_portaria_pago') : null;
+      const modeloDaPortaria = modeloPago ? null : await this.templateDoEvento(tenantId, 'chegando_portaria');
+      const eventoDoModelo = modeloPago ? 'chegando_portaria_pago' : modeloDaPortaria ? 'chegando_portaria' : 'chegando';
+      return await this.avisoPelaOficial(tenantId, p, 'chegando_portaria', { eventoDoModelo });
+    } catch (e: any) {
+      this.logger.warn(`[aviso-portaria] pedido ${pedidoId}: não conferido — ${e?.message ?? e}`);
       return { saiu: false, motivo: 'não deu para conferir o WhatsApp oficial da loja agora' };
     }
   }
@@ -5046,6 +5092,21 @@ export class DeliveryService {
         const quem = nome ? `O entregador ${nome}${tel ? ` (${tel})` : ''}` : 'O entregador';
         const lembrete = codigo ? `\n🔑 Tenha em mãos o código ${codigo} para liberar o pedido.` : lembrete99;
         return { titulo: 'Pedido chegando', texto: `Seu pedido${ref} está chegando! 🛵 ${quem} está a poucos minutos daí.${lembrete}` };
+      }
+      case 'chegando_portaria': {
+        // O aviso da portaria (mig 527): o endereço é de prédio — o cliente fica sabendo antes e a mensagem pergunta se ele
+        // pode aguardar na portaria. O nome e o contato do entregador, só se ELE autorizou no app.
+        const nome = String(ped.chegandoEntregadorNome ?? '').trim();
+        const tel = String(ped.chegandoEntregadorTelefone ?? '').replace(/\D/g, '');
+        const quem = nome ? `O entregador ${nome}${tel ? ` (${tel})` : ''}` : 'O entregador';
+        const min = Math.round(Number(ped.chegandoMinutos));
+        const quando = Number.isFinite(min) && min > 0 ? `chega em cerca de ${min} ${min === 1 ? 'minuto' : 'minutos'}` : 'chega em poucos minutos';
+        const lembrete = codigo ? `\n🔑 Tenha em mãos o código ${codigo} para liberar o pedido.` : lembrete99;
+        // Pago: ele pode deixar na portaria (o botão "Deixe na portaria"); a pagar: o entregador precisa encontrar o cliente.
+        const pergunta = pedidoJaPago(ped)
+          ? 'Você pode aguardar na portaria? Se preferir, ele deixa o pedido lá.'
+          : 'Você pode aguardar na portaria? O pagamento é na entrega.';
+        return { titulo: 'Pedido chegando', texto: `Seu pedido${ref} está chegando! 🛵 ${quem} ${quando}. ${pergunta}${lembrete}` };
       }
       case 'sem_contato': {
         // Bloco 3: o entregador não conseguiu falar com o cliente. O nome e o contato, só se ELE autorizou no app.

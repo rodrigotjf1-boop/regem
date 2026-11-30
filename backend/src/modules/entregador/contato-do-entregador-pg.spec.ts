@@ -7,6 +7,8 @@ import * as schema from '../../db/schema';
 import { EntregadorService } from './entregador.service';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import * as geocodeMod from '../../common/geocode';
+import { portaoDaPortaria } from '../../common/aviso-da-portaria';
+import { rotuloDoAviso } from '../../common/aviso-ao-entregador';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -28,12 +30,19 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
   let ligado99 = false;
   const posicoes: any[] = [];
+  // O aviso de chegada pela oficial (o de 70 m) e o da PORTARIA (mig 527): `portariaDaOficial` = null faz de conta que a loja é
+  // por QR (Evolution) — quem chama manda o aviso de sempre.
+  const oficiais: string[] = [];
+  const portarias: { id: string; min: number }[] = [];
+  let portariaDaOficial: { saiu: boolean } | null = { saiu: true };
   const delivery: any = {
     cliente99Ligado: async () => ligado99,
     avisarPosicaoDoEntregador: async (_t: string, id: string, pos: any) => {
       posicoes.push({ id, pos });
       return { saiu: true };
     },
+    avisarChegada: async (_t: string, id: string) => (oficiais.push(id), { saiu: true }),
+    avisarChegadaNaPortaria: async (_t: string, id: string, _contato: any, min: number) => (portarias.push({ id, min }), portariaDaOficial),
   };
   const chegadas: string[] = [];
   const avisosDoChat: any = { enfileirarChegando: async (_t: string, id: string) => (chegadas.push(id), 'enfileirado') };
@@ -42,11 +51,15 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
   const svc: any = new EntregadorService(db, delivery, {} as any, undefined, avisosDoChat, chat);
   const T = randomUUID();
   let carlos: string;
+  let osrmAntes: string | undefined;
   const eu = () => ({ tenantId: T, colaboradorId: carlos, funcaoNome: 'Entregador', categoria: 'execucao', nome: 'Carlos' }) as any;
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE; // como NUVEM
-    for (const arq of ['201_entregador_chegada.sql', '222_entregador_posicao_latest.sql'])
+    osrmAntes = process.env.OSRM_URL;
+    delete process.env.OSRM_URL; // sem o OSRM: o aviso da portaria vai pela distância em linha reta
+    // 208 (o "compartilhar contato" que o aviso lê), 391 (o aviso ao entregador) e 527 (o aviso da portaria).
+    for (const arq of ['201_entregador_chegada.sql', '222_entregador_posicao_latest.sql', '208_entregador_preferencia.sql', '391_avisos_ao_entregador.sql', '527_aviso_portaria.sql'])
       await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8'))));
     await q(`insert into empresa (id, nome) values ($1, 'teste contato do entregador')`, [T]);
     [{ id: carlos }] = await q(`insert into colaborador (tenant_id, nome, status) values ($1, 'Carlos Moto', 'ativo') returning id`, [T]);
@@ -55,23 +68,29 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
     ligado99 = false;
     posicoes.length = 0;
     chegadas.length = 0;
+    oficiais.length = 0;
+    portarias.length = 0;
+    portariaDaOficial = { saiu: true };
     ultimas.clear();
+    await q(`delete from entregador_aviso where tenant_id = $1`, [T]);
+    await q(`delete from entregador_chegada where tenant_id = $1`, [T]);
     await q(`delete from pedido_externo where tenant_id = $1`, [T]);
   });
   afterAll(async () => {
     jest.restoreAllMocks();
-    for (const tab of ['entregador_chegada', 'entregador_posicao', 'pedido_externo', 'cardapio_config', 'colaborador'])
+    if (osrmAntes !== undefined) process.env.OSRM_URL = osrmAntes;
+    for (const tab of ['entregador_aviso', 'entregador_chegada', 'entregador_posicao', 'pedido_externo', 'cardapio_config', 'colaborador'])
       await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
   });
 
-  async function pedido(o: { canal: string; tel: string; raw: any; rua?: string | null; numero?: string | null }) {
+  async function pedido(o: { canal: string; tel: string; raw: any; rua?: string | null; numero?: string | null; referencia?: string | null }) {
     const [{ id }] = await q(
       `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status, raw, entregador_id,
-                                   endereco_rua, endereco_numero, endereco_bairro, endereco, despachado_em)
-       values ($1,$2,'4821','MARIA SILVA',$3,'entrega','[]'::jsonb,50,'despachado',$4::jsonb,$5,$6,$7,'Penha',$8, now()) returning id`,
-      [T, o.canal, o.tel, JSON.stringify(o.raw), carlos, o.rua ?? null, o.numero ?? null, [o.rua, o.numero, 'Penha'].filter(Boolean).join(', ')],
+                                   endereco_rua, endereco_numero, endereco_bairro, endereco, endereco_referencia, despachado_em)
+       values ($1,$2,'4821','MARIA SILVA',$3,'entrega','[]'::jsonb,50,'despachado',$4::jsonb,$5,$6,$7,'Penha',$8,$9, now()) returning id`,
+      [T, o.canal, o.tel, JSON.stringify(o.raw), carlos, o.rua ?? null, o.numero ?? null, [o.rua, o.numero, 'Penha'].filter(Boolean).join(', '), o.referencia ?? null],
     );
     return id as string;
   }
@@ -138,5 +157,105 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
     expect(procurados).toEqual(['Rua Guaíba, 375, Penha']);
     expect(chegadas.sort()).toEqual([completo, daPlataforma].sort());
     expect((await q(`select lat from entregador_chegada where pedido_id = $1`, [semNumero]))[0]).toEqual({ lat: null });
+  });
+
+  // O AVISO DA PORTARIA (Q5, mig 527; pedido do dono, 29/11/2026): o endereço de prédio é avisado minutos antes, perguntando se
+  // o cliente pode aguardar na portaria — no lugar do aviso de 70 m. Sem o OSRM (este teste), pela distância em linha reta.
+  const DESTINO = { lat: -22.83, lng: -43.28 };
+  const A_500M: [number, number] = [-22.83 + 0.0045, -43.28]; // ~500 m em linha reta → 2 min (300 m por minuto)
+  const A_4KM: [number, number] = [-22.83 + 0.036, -43.28];
+
+  it('portaria: o prédio é avisado N minutos antes, UMA vez (dois pings juntos), e não recebe o de 70 m; a casa recebe o de 70 m', async () => {
+    jest.spyOn(geocodeMod, 'geocode').mockImplementation(async () => DESTINO);
+    svc.configPagamento = async () => ({ raioChegadaM: 70, avisoPortariaMin: 3 });
+    const predio = await pedido({ canal: 'cardapio', tel: '21987654321', raw: {}, rua: 'Rua A', numero: '10', referencia: 'apto 302, bloco B' });
+    const casa = await pedido({ canal: 'cardapio', tel: '21987650000', raw: {}, rua: 'Rua A', numero: '12', referencia: 'casa 2, portão azul' });
+    // longe (4 km): ninguém
+    await svc.checarChegada(eu(), ...A_4KM);
+    expect(portarias).toEqual([]);
+    // a ~500 m: o prédio (2 min ≤ 3), uma vez só mesmo com dois pings ao mesmo tempo; a casa ainda não (fora dos 70 m)
+    await Promise.all([svc.checarChegada(eu(), ...A_500M), svc.checarChegada(eu(), ...A_500M)]);
+    expect(portarias).toEqual([{ id: predio, min: 2 }]);
+    expect(oficiais).toEqual([]);
+    // na porta: a casa recebe o aviso de sempre; o prédio, nada de novo
+    await svc.checarChegada(eu(), DESTINO.lat, DESTINO.lng);
+    await svc.checarChegada(eu(), DESTINO.lat, DESTINO.lng);
+    expect(oficiais).toEqual([casa]);
+    expect(portarias).toHaveLength(1);
+    const [ch] = await q(`select avisada, portaria_avisada_em from entregador_chegada where pedido_id = $1`, [predio]);
+    expect(ch.avisada).toBe(true);
+    expect(ch.portaria_avisada_em).not.toBeNull();
+    const [chCasa] = await q(`select avisada, portaria_avisada_em from entregador_chegada where pedido_id = $1`, [casa]);
+    expect(chCasa).toEqual({ avisada: true, portaria_avisada_em: null });
+  });
+
+  it('portaria desligada: o prédio recebe o aviso de 70 m de sempre; iFood fica de fora da portaria; loja por QR recebe o de sempre', async () => {
+    jest.spyOn(geocodeMod, 'geocode').mockImplementation(async () => DESTINO);
+    // desligado (0): nada a 500 m; o de 70 m na porta
+    svc.configPagamento = async () => ({ raioChegadaM: 70, avisoPortariaMin: 0 });
+    const predio = await pedido({ canal: 'cardapio', tel: '21987654321', raw: {}, rua: 'Rua A', numero: '10', referencia: 'apto 302' });
+    await svc.checarChegada(eu(), ...A_500M);
+    expect(portarias).toEqual([]);
+    await svc.checarChegada(eu(), DESTINO.lat, DESTINO.lng);
+    expect(oficiais).toEqual([predio]);
+    // ligado: o iFood (o app dele avisa) não entra na portaria — o de 70 m vai pelo chat da plataforma
+    await q(`delete from entregador_chegada where tenant_id = $1`, [T]);
+    await q(`delete from pedido_externo where tenant_id = $1`, [T]);
+    oficiais.length = 0;
+    svc.configPagamento = async () => ({ raioChegadaM: 70, avisoPortariaMin: 3 });
+    const ifood = await pedido({ canal: 'ifood', tel: '08007050000', raw: { delivery: { deliveredBy: 'MERCHANT' } }, rua: 'Rua A', numero: '10', referencia: 'apto 302' });
+    await svc.checarChegada(eu(), ...A_500M);
+    expect(portarias).toEqual([]);
+    await svc.checarChegada(eu(), DESTINO.lat, DESTINO.lng);
+    expect(chegadas).toEqual([ifood]);
+    // a loja por QR (Evolution — a oficial devolve null): o prédio recebe o aviso de chegada de sempre, na hora da portaria
+    await q(`delete from entregador_chegada where tenant_id = $1`, [T]);
+    await q(`delete from pedido_externo where tenant_id = $1`, [T]);
+    portariaDaOficial = null;
+    const porQr = await pedido({ canal: 'cardapio', tel: '21987654321', raw: {}, rua: 'Rua A', numero: '10', referencia: 'bl 2 ap 101' });
+    await svc.checarChegada(eu(), ...A_500M);
+    expect(portarias).toEqual([{ id: porQr, min: 2 }]);
+    expect(oficiais).toEqual([porQr]);
+  });
+
+  it('portaria: a resposta vai ao app do entregador — o botão o Regem responde; o texto livre soma ao recado e segue ao robô; depois de 30 min, não', async () => {
+    const predio = await pedido({ canal: 'cardapio', tel: '21987654321', raw: {}, rua: 'Rua A', numero: '10', referencia: 'apto 302' });
+    await q(`insert into entregador_chegada (tenant_id, pedido_id, lat, lng, avisada, portaria_avisada_em) values ($1, $2, -22.83, -43.28, true, now())`, [T, predio]);
+    // o telefone da conversa vem com o 55; o do pedido, sem — a chave do telefone liga os dois
+    let r = await portaoDaPortaria(db, { tenantId: T, telefone: '5521987654321', texto: 'Aguardo na portaria' });
+    expect(r).toMatchObject({ tratou: true, pedidoId: predio });
+    expect(r.responder).toContain('esperar na portaria');
+    r = await portaoDaPortaria(db, { tenantId: T, telefone: '5521987654321', texto: 'é o apto 302, interfone 3' });
+    expect(r).toEqual({ tratou: false, pedidoId: predio });
+    const avisos = await q(`select origem, motivo, texto, visto_em from entregador_aviso where pedido_id = $1`, [predio]);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatchObject({ origem: 'robo', motivo: 'outro', visto_em: null });
+    expect(avisos[0].texto).toBe('O cliente vai aguardar na portaria.\nO cliente escreveu: "é o apto 302, interfone 3"');
+    expect(rotuloDoAviso('robo', 'outro')).toBe('Resposta ao aviso da portaria');
+    expect(rotuloDoAviso('atendimento', 'outro')).toBe('Recado do atendimento');
+    // o botão da mensagem normal chega pelo id
+    expect(await portaoDaPortaria(db, { tenantId: T, telefone: '5521987654321', texto: '', opcaoId: 'portaria_aguardo' })).toMatchObject({ tratou: true });
+
+    // "Deixe na portaria" (o dono, 30/11: o entregador não é obrigado a subir — deixar só se já está pago), conferido na hora
+    // da resposta: este pedido é pago na entrega (sem `pago`, sem parcela pré-paga) → o cliente fica sabendo e o entregador
+    // recebe "receba antes", SEM o código.
+    await q(`update pedido_externo set codigo_entrega = '7391' where id = $1`, [predio]);
+    r = await portaoDaPortaria(db, { tenantId: T, telefone: '5521987654321', texto: '', opcaoId: 'portaria_deixar' });
+    expect(r).toMatchObject({ tratou: true, pedidoId: predio });
+    expect(r.responder).toContain('pago na entrega');
+    let [recado] = await q(`select texto from entregador_aviso where pedido_id = $1`, [predio]);
+    expect(recado.texto).toContain('NÃO está pago');
+    expect(recado.texto).not.toContain('7391');
+    // pago (o Pix confirmado marca `pago`): o entregador recebe o pedido de deixar com o código para concluir
+    await q(`update pedido_externo set pago = true where id = $1`, [predio]);
+    r = await portaoDaPortaria(db, { tenantId: T, telefone: '5521987654321', texto: 'Deixe na portaria' });
+    expect(r).toMatchObject({ tratou: true, pedidoId: predio });
+    expect(r.responder).toContain('deixar o seu pedido na portaria');
+    [recado] = await q(`select texto from entregador_aviso where pedido_id = $1`, [predio]);
+    expect(recado.texto).toContain('DEIXAR NA PORTARIA (o pedido já está pago). Código de entrega para concluir: 7391.');
+    // outro telefone: nada; depois de 30 min do aviso: nada
+    expect(await portaoDaPortaria(db, { tenantId: T, telefone: '5521911112222', texto: 'Aguardo na portaria' })).toEqual({ tratou: false, pedidoId: null });
+    await q(`update entregador_chegada set portaria_avisada_em = now() - interval '31 minutes' where pedido_id = $1`, [predio]);
+    expect(await portaoDaPortaria(db, { tenantId: T, telefone: '5521987654321', texto: 'Aguardo na portaria' })).toEqual({ tratou: false, pedidoId: null });
   });
 });

@@ -68,6 +68,9 @@
   a vez do adicional por versão; o saldo do OFX pelo instante mais recente; Banco e repasses lido num estado só; a agência na
   identidade da conta; o período por resposta; a lacuna do extrato no fuso da loja; a retificação do banco (REPLACE/DELETE)
   aplicada uma vez, com histórico, e a linha trocada fora das somas (526). **Só nuvem** (sem `.zip` nem `.exe`).
+- **O aviso da portaria (30/11; migration 527, SÓ NUVEM — aplicar antes do merge).** O cliente de apartamento ou condomínio é
+  avisado minutos antes do entregador chegar e responde se pode aguardar na portaria; a resposta vai ao app do entregador. Nasce
+  desligado (Delivery › Entregadores). **Só nuvem** (as tabelas são `@cloud-only`; o servidor da loja não usa; sem `.exe`).
 - **Atendente no Regem — a noite simulada da A2 (29/11; sem migration; ERR-874).** A referência do endereço dita sozinha não
   apaga mais a rua e o número; a entrega repetida da mesma mensagem não trava a conversa por 90 s. **Só nuvem** (as rotas do
   robô são `@CloudOnly`; sem `.zip` nem `.exe`).

@@ -37,6 +37,7 @@ import { consultarAoVivo } from '../delivery/entregadores-ao-vivo';
 import { consultarFila } from '../delivery/fila-entregadores';
 import { PREFIXO_DA_RESPOSTA } from '../whatsapp/resposta-ao-sem-contato';
 import { posicaoDaPlataforma } from './posicao-da-plataforma';
+import { METROS_PARA_CONSULTAR_A_ROTA, METROS_POR_MINUTO, ehEnderecoDePredio, lerMinutosDaPortaria } from '../../common/aviso-da-portaria';
 import { AvisosDoChatService } from '../ponte-chat/avisos-do-chat.service';
 import { ligacaoDoPedido } from './ligacao';
 import { ChatDoEntregadorService } from './chat-do-entregador.service';
@@ -1084,7 +1085,8 @@ export class EntregadorService implements OnModuleInit {
   // Config de pagamento da loja (default se ainda não configurou).
   async configPagamento(tenantId: string) {
     const r: any = await this.db.execute(
-      sql`select modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos, raio_chegada_m, base_taxa, periodicidade, max_pedidos_entregador
+      sql`select modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos, raio_chegada_m, base_taxa, periodicidade, max_pedidos_entregador,
+                 aviso_portaria_min
           from entregador_config where tenant_id = ${tenantId}`,
     );
     const c = (r.rows ?? r)[0];
@@ -1097,6 +1099,8 @@ export class EntregadorService implements OnModuleInit {
       periodicidade: c?.periodicidade ?? 'dia',
       raioChegadaM: Number(c?.raio_chegada_m ?? 70),
       maxPedidosEntregador: Number(c?.max_pedidos_entregador ?? 1),
+      // O aviso da portaria (mig 527, `common/aviso-da-portaria.ts`): minutos antes de chegar; 0 = desligado.
+      avisoPortariaMin: Number(c?.aviso_portaria_min ?? 0),
     };
   }
 
@@ -1111,8 +1115,13 @@ export class EntregadorService implements OnModuleInit {
       baseTaxa?: string;
       periodicidade?: string;
       maxPedidosEntregador?: number;
+      avisoPortariaMin?: number;
     },
   ) {
+    // O aviso da portaria (mig 527): só 0 (desligado), 2, 3 ou 5 minutos. AUSENTE MANTÉM o que estava (V16) — a tela antiga
+    // não manda o campo e não pode desligar o aviso; inválido é recusado (nunca vira outro valor calado).
+    const portaria = lerMinutosDaPortaria(dto?.avisoPortariaMin);
+    if (Number.isNaN(portaria)) throw new BadRequestException('O aviso da portaria aceita desligado, 2, 3 ou 5 minutos.');
     const modelo = this.MODELOS.includes(String(dto?.modelo)) ? String(dto.modelo) : 'diaria_taxas';
     const cent = (v: any) => Math.max(0, Math.round(Number(v) || 0));
     const diaria = cent(dto?.diariaCentavos);
@@ -1125,8 +1134,8 @@ export class EntregadorService implements OnModuleInit {
     // Lote da saída multi-parada: 1 (sem multi-parada) a 15.
     const maxPed = Math.min(15, Math.max(1, Math.round(Number(dto?.maxPedidosEntregador) || 1)));
     await this.db.execute(sql`
-      insert into entregador_config (tenant_id, modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos, raio_chegada_m, base_taxa, periodicidade, max_pedidos_entregador)
-      values (${tenantId}, ${modelo}, ${diaria}, ${taxaEnt}, ${taxaFix}, ${raio}, ${base}, ${periodo}, ${maxPed})
+      insert into entregador_config (tenant_id, modelo, diaria_centavos, taxa_entrega_centavos, taxa_fixa_centavos, raio_chegada_m, base_taxa, periodicidade, max_pedidos_entregador, aviso_portaria_min)
+      values (${tenantId}, ${modelo}, ${diaria}, ${taxaEnt}, ${taxaFix}, ${raio}, ${base}, ${periodo}, ${maxPed}, coalesce(${portaria}::int, 0))
       on conflict (tenant_id) do update set
         modelo = excluded.modelo,
         diaria_centavos = excluded.diaria_centavos,
@@ -1136,6 +1145,7 @@ export class EntregadorService implements OnModuleInit {
         base_taxa = excluded.base_taxa,
         periodicidade = excluded.periodicidade,
         max_pedidos_entregador = excluded.max_pedidos_entregador,
+        aviso_portaria_min = coalesce(${portaria}::int, entregador_config.aviso_portaria_min),
         atualizado_em = now()`);
     // Retorna a config persistida (não `{ ok: true }`): o front faz setEntCfg(resposta),
     // e devolver só {ok} apagava maxPedidosEntregador do estado → o próximo clique calculava
@@ -2119,7 +2129,7 @@ export class EntregadorService implements OnModuleInit {
         if (ped.tipo === 'retirada') continue;
         let ch: any = (
           await this.db.execute(
-            sql`select lat, lng, avisada from entregador_chegada where pedido_id = ${ped.id}`,
+            sql`select lat, lng, avisada, portaria_avisada_em from entregador_chegada where pedido_id = ${ped.id}`,
           )
         ).rows?.[0];
         if (!ch) {
@@ -2139,17 +2149,64 @@ export class EntregadorService implements OnModuleInit {
             insert into entregador_chegada (tenant_id, pedido_id, lat, lng)
             values (${user.tenantId}, ${ped.id}, ${g?.lat ?? null}, ${g?.lng ?? null})
             on conflict (pedido_id) do nothing`);
-          ch = { lat: g?.lat ?? null, lng: g?.lng ?? null, avisada: false };
+          ch = { lat: g?.lat ?? null, lng: g?.lng ?? null, avisada: false, portaria_avisada_em: null };
         }
         if (ch.avisada || ch.lat == null || ch.lng == null) continue;
         const dist = this.distanciaM(lat, lng, Number(ch.lat), Number(ch.lng));
-        if (dist <= RAIO) {
-          await this.db.execute(sql`update entregador_chegada set avisada = true where pedido_id = ${ped.id}`);
-          await this.dispararChegada(user, ped);
+        // O AVISO DA PORTARIA (mig 527, `common/aviso-da-portaria.ts`): endereço de prédio, com o aviso ligado na loja e pedido
+        // do próprio Regem — sai ANTES, quando faltam N minutos, e no lugar do aviso de 70 m (o cliente não recebe dois).
+        const portariaMin = Number(cfg.avisoPortariaMin) || 0;
+        if (portariaMin > 0 && DeliveryService.podeAvisarPeloWhatsapp(ped.canal) && ehEnderecoDePredio(ped.enderecoReferencia || ped.endereco)) {
+          const minutos = await this.minutosAteChegar(String(ped.id), { lat, lng }, { lat: Number(ch.lat), lng: Number(ch.lng) }, dist);
+          if (minutos != null && minutos <= portariaMin && (await this.marcarChegada(String(ped.id), true)))
+            await this.dispararChegadaNaPortaria(user, ped, minutos);
+          continue;
         }
+        if (dist <= RAIO && (await this.marcarChegada(String(ped.id), false))) await this.dispararChegada(user, ped);
       }
     } catch {
       // silencioso
     }
+  }
+
+  /**
+   * Marca o aviso deste pedido como dado — e diz se FOI ESTE ping que marcou (gravação condicional): dois pings ao mesmo
+   * tempo não mandam o aviso duas vezes. `portaria` marca também a hora do aviso da portaria (a resposta do cliente vale
+   * por 30 min a partir dela).
+   */
+  private async marcarChegada(pedidoId: string, portaria: boolean): Promise<boolean> {
+    const r: any = await this.db.execute(sql`
+      update entregador_chegada
+         set avisada = true${portaria ? sql`, portaria_avisada_em = now()` : sql``}
+       where pedido_id = ${pedidoId}::uuid and not avisada
+      returning pedido_id`);
+    return (r?.rows ?? r ?? []).length > 0;
+  }
+
+  /**
+   * Quantos minutos faltam para o entregador chegar (o aviso da portaria): o tempo da rota pelo OSRM — com o cache por pedido
+   * do rastreio, que só consulta de novo quando o entregador andou mais de 100 m —, só a menos de 3 km em linha reta; sem o
+   * OSRM, a distância em linha reta a `METROS_POR_MINUTO`. Longe demais: null (ainda não é hora).
+   */
+  private async minutosAteChegar(
+    pedidoId: string,
+    pos: { lat: number; lng: number },
+    destino: { lat: number; lng: number },
+    distanciaReta: number,
+  ): Promise<number | null> {
+    if (distanciaReta > METROS_PARA_CONSULTAR_A_ROTA) return null;
+    const rota = await this.rotaComCache(pedidoId, pos, destino).catch(() => null);
+    if (rota && Number.isFinite(Number(rota.duracaoMin))) return Number(rota.duracaoMin);
+    return Math.max(1, Math.ceil(distanciaReta / METROS_POR_MINUTO));
+  }
+
+  /**
+   * Dispara o aviso da PORTARIA (mig 527): a loja na API oficial manda pelo número dela, com os botões; a loja por QR
+   * (Evolution) e o que não sair pela oficial ficam com o aviso de chegada de sempre — o cliente nunca fica sem aviso.
+   */
+  private async dispararChegadaNaPortaria(user: AuthUser, ped: any, minutos: number): Promise<void> {
+    const contato = await this.contatoAutorizado(user, ped);
+    const r = await this.delivery.avisarChegadaNaPortaria(user.tenantId, String(ped.id), { nome: contato.nome, telefone: contato.telefone }, minutos);
+    if (r === null) await this.dispararChegada(user, ped);
   }
 }
