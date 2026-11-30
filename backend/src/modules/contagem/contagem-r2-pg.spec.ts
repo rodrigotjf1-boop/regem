@@ -221,10 +221,11 @@ descrever('contagem: leitura mais nova vale, marcas com venda no meio pedem reco
   it('DP-02: "Hora de contar" não avisa a lista diária já concluída hoje; a não concluída, avisa', async () => {
     const { t, quem, s } = await empresa();
     const sal = await produto(t, 'Sal de teste DP-02');
-    const hora = new Date().toLocaleString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }).slice(0, 2);
+    // A hora e o minuto de agora (EST-R3-11: o aviso compara os dois — a rotina avisa a hora que caiu nos últimos 30 min).
+    const hora = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).slice(0, 5);
     const feita: any = await s.createLista(t, { nome: 'Diária já feita', recorrencia: 'diaria', itemIds: [sal] } as any);
     const aFazer: any = await s.createLista(t, { nome: 'Diária a fazer', recorrencia: 'diaria', itemIds: [sal] } as any);
-    await q(`update contagem_lista set hora = $2::time, enviar_kds = true where id = any($1::uuid[])`, [[feita.id, aFazer.id], `${hora}:00:00`]);
+    await q(`update contagem_lista set hora = $2::time, enviar_kds = true where id = any($1::uuid[])`, [[feita.id, aFazer.id], `${hora}:00`]);
     const e: any = await s.iniciarExecucao(t, feita.id, quem);
     await s.salvarContagem(t, e.id, quem, { aplicarAjuste: false, itens: [{ itemId: sal, contado: 3 }] } as any);
     eventos.emit.mockClear();

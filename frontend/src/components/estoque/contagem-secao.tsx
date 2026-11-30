@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ClipboardCheck, History, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, getCategoria, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
@@ -11,6 +11,8 @@ import { Select } from '@/components/ui/select';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { ContarContagem, HistoricoDaContagem } from './contagem-contar';
+import { relogioDaContagem } from '@/lib/contagem-leitura';
+import { uuid } from '@/lib/uuid';
 import { EscolhaProdutos, type Escolha } from './escolha-produtos';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio,
@@ -68,7 +70,10 @@ export function ContagemSecao({ itens, aoMudarEstoque }: { itens: any[]; aoMudar
 
   async function contar(l: any) {
     try {
-      setContando({ lista: l, exec: await api.iniciarContagem(l.id) });
+      // O relógio do servidor (EST-R3-07): a contagem devolve `agora`; o desvio do aparelho é medido pela ida e volta.
+      const enviadoEm = Date.now();
+      const exec: any = await api.iniciarContagem(l.id);
+      setContando({ lista: l, exec: { ...exec, relogio: relogioDaContagem(exec?.agora, enviadoEm, Date.now()) } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao iniciar a contagem');
     }
@@ -206,12 +211,16 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
   const itemIds = Object.keys(escolha).filter((id) => itens.some((i) => i.id === id));
   const falta = nome.trim().length < 2 || itemIds.length === 0;
 
+  // A intenção desta gaveta (EST-R3-10): o reenvio depois de a resposta se perder leva a MESMA chave e o servidor devolve a lista
+  // já criada, em vez de criar outra com o mesmo nome. A gaveta fecha ao salvar — a próxima lista abre com outra chave.
+  const chave = useRef(uuid()).current;
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (falta || salvando) return;
     setErro('');
     setSalvando(true);
     const body = {
+      ...(lista?.id ? {} : { chave }),
       nome: nome.trim(),
       itemIds,
       recorrencia,
