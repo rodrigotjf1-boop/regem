@@ -15,6 +15,7 @@ import { KdsResumoItens } from '@/components/kds/kds-resumo-itens';
 import { KdsProdutosGaveta } from '@/components/kds/kds-produtos-gaveta';
 import { KdsDespacho } from '@/components/kds/kds-despacho';
 import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tema';
+import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import {
   AVISOS_DA_TELA,
   COR_STATUS,
@@ -598,8 +599,13 @@ export default function KdsPage() {
           .filter((p) => ativas.has(`trava-${p.id}`) && !ja.has(`trava-${p.id}`))
           .map((p) => ({
             id: `trava-${p.id}`,
-            titulo: `⏸ Cliente alterando — ${identPedido(p)}`,
-            detalhe: `até ${hm(new Date(p.travadoAte))}${p.travaQuer ? ` · ${p.travaQuer}` : ''} — segure o pedido`,
+            // C12: a pausa do cancelamento pedido pelo cliente — sem a hora (o prazo dela é técnico).
+            ...(ehPausaDeCancelar(p.travaQuer)
+              ? { titulo: `⏸ Cliente quer cancelar — ${identPedido(p)}`, detalhe: 'segure o pedido: a equipe está vendo com o cliente' }
+              : {
+                  titulo: `⏸ Cliente alterando — ${identPedido(p)}`,
+                  detalhe: `até ${hm(new Date(p.travadoAte))}${p.travaQuer ? ` · ${p.travaQuer}` : ''} — segure o pedido`,
+                }),
             prioridade: 'alta' as const,
             em,
             restanteSeg: 60,
@@ -958,8 +964,10 @@ export default function KdsPage() {
         setAlertas((prev) => [
           {
             id: `canc-${p.pedidoId}`,
-            titulo: `❌ Cancelado — ${ref}`,
-            detalhe: 'Não preparar. Descartar o que já saiu.',
+            // C12 (correção do dono, 30/11/2026): só NÃO PREPARAR — o que já saiu pode ir para outro pedido; e quem cancelou,
+            // quando foi o cliente (o servidor manda só a marca `peloCliente`, nunca o texto dele).
+            titulo: p?.peloCliente === true ? `❌ Cancelado pelo cliente — ${ref}` : `❌ Cancelado — ${ref}`,
+            detalhe: 'Não preparar este pedido.',
             prioridade: 'danger',
             em: p.em ?? agoraCom(relogioRef).toISOString(),
             restanteSeg: 0,

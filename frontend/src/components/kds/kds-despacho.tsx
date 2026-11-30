@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ACAO_KDS, type TemaKds } from '@/lib/kds-tema';
+import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import {
   acoesDoDespacho,
@@ -108,6 +109,8 @@ export function KdsDespacho({
           // CLIENTE ALTERANDO (mig 517): o pedido inteiro espera — "Despachar"/"Chamar a senha" e o "assim mesmo" param
           // (o servidor também recusa); a "Entregue" do pedido que já saiu segue.
           const travado = !cancelado && travadoAgora(p, agoraMs);
+          // C12: a pausa do cancelamento pedido pelo cliente — "Cliente quer cancelar", sem a hora (prazo técnico).
+          const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
           const segura = travado && principal?.acao === 'pronto';
           const itens = agregarItens(p.itens ?? []);
           const fs = (px: number) => Math.round(px * esc);
@@ -125,19 +128,19 @@ export function KdsDespacho({
               </header>
 
               {travado && (
-                <div className="k-alt k-trava" role="status" data-kds-trava>
+                <div className="k-alt k-trava" role="status" data-kds-trava data-kds-trava-cancelar={pausaDeCancelar ? '' : undefined}>
                   <span className="ex" aria-hidden="true">
                     ⏸
                   </span>
                   <span className="tx">
-                    <b>Cliente alterando</b>
-                    <span>até {hmDe(p.travadoAte)}</span>
-                    <small>Segure o pedido: não despache.</small>
+                    <b>{pausaDeCancelar ? 'Cliente quer cancelar' : 'Cliente alterando'}</b>
+                    {!pausaDeCancelar && <span>até {hmDe(p.travadoAte)}</span>}
+                    <small>{pausaDeCancelar ? 'Segure o pedido: a equipe está vendo com o cliente.' : 'Segure o pedido: não despache.'}</small>
                   </span>
                 </div>
               )}
               <div className="flex flex-1 flex-col gap-2 px-3 py-2">
-                {travado && p.travaQuer && (
+                {travado && p.travaQuer && !pausaDeCancelar && (
                   <p className="font-bold" style={{ fontSize: fs(15) }} data-kds-trava-quer>
                     O cliente quer: {p.travaQuer}
                   </p>
@@ -213,10 +216,18 @@ export function KdsDespacho({
                       background: principal.liberada && !segura ? ACAO_KDS.fundo : T.panel2,
                       color: principal.liberada && !segura ? ACAO_KDS.texto : T.muted,
                     }}
-                    title={segura ? 'O cliente está alterando este pedido' : principal.liberada ? undefined : 'Libera quando todas as estações terminarem'}
+                    title={
+                      segura
+                        ? pausaDeCancelar
+                          ? 'O cliente quer cancelar este pedido'
+                          : 'O cliente está alterando este pedido'
+                        : principal.liberada
+                          ? undefined
+                          : 'Libera quando todas as estações terminarem'
+                    }
                     data-kds-espera-cliente={segura ? '' : undefined}
                   >
-                    {segura ? 'Aguarde o cliente' : ocupado === p.comandaId ? 'Aguarde…' : principal.rotulo}
+                    {segura ? (pausaDeCancelar ? 'Aguarde a equipe' : 'Aguarde o cliente') : ocupado === p.comandaId ? 'Aguarde…' : principal.rotulo}
                   </button>
                   {forcar && !segura && (
                     <button

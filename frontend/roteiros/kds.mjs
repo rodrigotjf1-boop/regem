@@ -403,6 +403,8 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     const medLista = await medir(page);
     ok(medLista.achados.length === 0 && medLista.pequenos.length === 0, `lista de avisos aberta: ${[...medLista.achados, ...medLista.pequenos].slice(0, 3).join(' | ')}`);
     const lista = await page.locator('.k-lista').innerText();
+    // C12 (correção do dono): o cancelado só manda NÃO PREPARAR — o que já saiu pode ir para outro pedido
+    ok(/Não preparar este pedido/.test(lista) && !/Descartar/i.test(lista), `o cancelado só diz "Não preparar este pedido": ${umaLinha(lista, 120)}`);
     ok(lista.indexOf('Cancelado') < lista.indexOf('Lavar as mãos'), 'lista: o urgente primeiro');
     await page.screenshot({ path: foto('1280-lista-avisos.png') });
     await page.keyboard.press('Escape');
@@ -614,6 +616,39 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       ok(true, 'a trava acabou: o rodapé "Pausado" sai sozinho');
     }
     ok(erros.length === 0, `${tema}: sem erro na página (cliente alterando): ${erros.join(' | ')}`);
+    await ctx.close();
+  }
+
+  // ── 4c. O CLIENTE QUER CANCELAR (C12, `mockups/regem-cancelamento-pelo-cliente.html`): a mesma trava com o "quer" =
+  //       "Cancelar o pedido" — a faixa sem a hora (o prazo é técnico), sem o "O cliente quer", o "Aguarde a equipe" e o
+  //       rodapé; a equipe cancela → "Cancelado pelo cliente" e só "Não preparar este pedido" (correção do dono) ──
+  for (const tema of ['claro', 'escuro']) {
+    Object.assign(S, {
+      pedidos: [...pedidosIniciais(), { ...pedidoTravado(), travaQuer: 'Cancelar o pedido', travadoAte: daqui(720) }],
+      pausas: [], semSocket: false, nuvem: false, filaFalha: false, vistos: [],
+    });
+    const { ctx, page, erros } = await abrir({ w: 1280, h: 900, tema });
+    const c246 = page.locator('[data-kds-cartao="d246"]');
+    await c246.waitFor({ timeout: 15000 });
+    const faixa = await c246.locator('[data-kds-trava]').innerText();
+    ok(/Cliente quer cancelar/i.test(faixa) && !/até \d{2}:\d{2}/.test(faixa) && /a equipe está vendo com o cliente/i.test(faixa),
+      `${tema}: a faixa "Cliente quer cancelar", sem a hora ("${umaLinha(faixa, 80)}")`);
+    ok((await c246.locator('[data-kds-trava-cancelar]').count()) === 1 && (await c246.locator('[data-kds-trava-quer]').count()) === 0,
+      `${tema}: a marca da pausa de cancelar e sem o "O cliente quer"`);
+    const espera = c246.locator('[data-kds-espera-cliente]');
+    ok((await espera.count()) === 1 && (await espera.isDisabled()) && /Aguarde a equipe/i.test(await espera.innerText()), `${tema}: o "Pronto" parado ("Aguarde a equipe")`);
+    await page.waitForFunction(() => /Cliente quer cancelar — Senha D-246/i.test(document.querySelector('.k-pe')?.textContent || ''), null, { timeout: 15000 });
+    ok(true, `${tema}: o rodapé "Pausado" diz que o cliente quer cancelar`);
+    await c246.screenshot({ path: foto(`1280-${tema}-cliente-quer-cancelar.png`) });
+    if (tema === 'claro') {
+      // a equipe cancelou: o aviso de cancelado diz "pelo cliente" (só a marca chega) e só manda não preparar
+      S.fila.push(['producao:atualizado', { tipo: 'cancelado', pedidoId: 'd246', peloCliente: true, em: new Date().toISOString() }]);
+      await page.waitForFunction(() => /Cancelado pelo cliente — Senha D-246/i.test(document.querySelector('.k-rodape')?.textContent || ''), null, { timeout: 15000 });
+      ok(true, 'cancelado pela equipe a pedido do cliente: "Cancelado pelo cliente" no rodapé');
+      const todos = await page.evaluate(() => document.body.innerText);
+      ok(!/Descartar o que já saiu/i.test(todos), 'nada de "Descartar o que já saiu" (correção do dono)');
+    }
+    ok(erros.length === 0, `${tema}: sem erro na página (cliente quer cancelar): ${erros.join(' | ')}`);
     await ctx.close();
   }
 
