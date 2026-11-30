@@ -1459,7 +1459,9 @@ export class MisterNotasService implements OnModuleInit {
             vencimento: cupom ? undefined : nota.duplicatas[0]?.vencimento,
             notaRef: nota.numero ?? undefined,
             obs: `${cupom ? 'Cupom fiscal lançado' : 'Lançada'} por foto pelo Mister${nota.chave ? ` · chave ${nota.chave}` : ''}`,
-            itens,
+            // A nota por foto não sabe a validade: no produto de validade obrigatória ela fica PENDENTE, como no pedido criado
+            // pela nota (EST-R3-01 — a nota avulsa agora exige uma das três; nos outros produtos o "não sei" não cria pendência).
+            itens: itens.map((i: any) => (i.validade || i.validadeIndefinida ? i : { ...i, validadePendente: true })),
           } as any,
           null,
         );
