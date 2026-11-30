@@ -312,7 +312,7 @@ export class BancoRepassesService {
 
   /**
    * O saldo anterior: o do INSTANTE mais recente entre as importações da conta (FIN-R4-07, rodada 5 — antes valia o dia e, no empate,
-   * a ordem de importação: o das 08h importado depois do das 18h virava o "anterior"). O saldo SEM hora (os de antes da mig 530 e o
+   * a ordem de importação: o das 08h importado depois do das 18h virava o "anterior"). O saldo SEM hora (os de antes da mig 528 e o
    * arquivo que só dá o dia) vale o FIM do dia no fuso da operação; no empate, a importação mais nova.
    */
   private async saldoAnterior(contaId: string): Promise<{ centavos: number; em: string } | null> {

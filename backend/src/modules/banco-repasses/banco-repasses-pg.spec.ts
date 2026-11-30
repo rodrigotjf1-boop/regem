@@ -32,7 +32,7 @@ jest.setTimeout(120_000);
 const MIG = join(__dirname, '../../../../database/migrations/499_banco_e_repasses.sql');
 const MIG_IDENTIDADE = join(__dirname, '../../../../database/migrations/520_banco_conta_identidade.sql');
 const MIG_RETIFICACAO = join(__dirname, '../../../../database/migrations/526_banco_retificacao.sql');
-const MIG_RODADA5 = join(__dirname, '../../../../database/migrations/530_banco_saldo_instante_e_correcao.sql');
+const MIG_RODADA5 = join(__dirname, '../../../../database/migrations/528_banco_saldo_instante_e_correcao.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
 const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
@@ -114,7 +114,7 @@ descrever('Banco e repasses (Postgres)', () => {
         await c.query(readFileSync(MIG_IDENTIDADE, 'utf8'));
         // A retificação do banco (mig 526): o FITID guardado e a ligação da correção ao lançamento original (FIN-R3-08).
         await c.query(readFileSync(MIG_RETIFICACAO, 'utf8'));
-        // O instante do saldo e a referência da correção que chega antes do original (mig 530, rodada 5).
+        // O instante do saldo e a referência da correção que chega antes do original (mig 528, rodada 5).
         await c.query(readFileSync(MIG_RODADA5, 'utf8'));
         await c.query('commit');
       } catch (e) {
@@ -420,7 +420,7 @@ descrever('Banco e repasses (Postgres)', () => {
     await svc.importar(user, null, sgml([{ d: '20261110', v: '10,00', f: 'MN-1', m: 'PIX MANHA' }], { saldo: '120,00', asof: '20261110080000[-3:BRT]' }));
     const proximo = sgml([{ d: '20261111', v: '5,00', f: 'PX-1', m: 'PIX DEPOIS' }], { de: '20261111', ate: '20261111', saldo: '205,00', asof: '20261111' });
     expect(await svc.conferir(t, null, proximo)).toMatchObject({ saldoAnterior: 20000, fecha: true });
-    // o saldo SEM hora (o de antes da 530) vale o FIM do dia: passa à frente do das 18h
+    // o saldo SEM hora (o de antes da 528) vale o FIM do dia: passa à frente do das 18h
     await q(`update banco_importacao set saldo_instante = null where tenant_id = $1 and saldo_centavos = 12000`, [t]);
     expect(await svc.conferir(t, null, proximo)).toMatchObject({ saldoAnterior: 12000 });
   });

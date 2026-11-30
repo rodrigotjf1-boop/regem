@@ -1,5 +1,5 @@
 -- @cloud-only
--- 530 (NÚMERO PROVISÓRIO — o coordenador renumera ao aplicar) — o EXTRATO DO BANCO, rodada 5 da auditoria do Financeiro (30/11/2026).
+-- 528 — o EXTRATO DO BANCO, rodada 5 da auditoria do Financeiro (30/11/2026).
 --
 -- banco_importacao.saldo_instante — FIN-R4-07: o INSTANTE do saldo (o DTASOF com a hora e o fuso). Dois arquivos do mesmo dia (o saldo
 --   das 08h importado depois do das 18h) faziam o "saldo anterior" depender da ordem de importação. A importação grava o instante
