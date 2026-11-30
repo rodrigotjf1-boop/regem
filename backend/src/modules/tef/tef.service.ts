@@ -11,6 +11,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { comanda, equipamento, tefConfig, pagamentoTef } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
+import { configTefEfetiva } from './config-efetiva';
 
 /** A chave que o PDV gera para cada cobrança (venda + parte + tentativa), antes da primeira requisição (FIN-R3-01). */
 const chaveDaCobranca = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,120}$/.test(chave);
@@ -58,7 +59,9 @@ export class TefService {
     // A FILIAL DA COBRANÇA SAI DO TERMINAL DO PDV (FIN-R4-03, auditoria do Financeiro, rodada 4), como a venda já faz: antes a
     // cobrança nascia sem loja e a maquininha de OUTRA filial a pegava primeiro (o cliente da filial A pagava no pinpad da B).
     const unidadeId = await this.lojaDaCobranca(tenantId, terminalId ?? null, dto.unidadeId ?? null);
-    const cfg = await this.configRaw(tenantId, unidadeId);
+    // O provedor que VALE para a loja da cobrança: o da loja, senão o da rede (FIN-R5-02 — antes, a filial sem linha própria
+    // gravava `mock` com o SiTef na rede).
+    const cfg = await configTefEfetiva(this.db, tenantId, unidadeId);
     const criada = await this.db
       .insert(pagamentoTef)
       .values({
@@ -69,7 +72,7 @@ export class TefService {
         valor,
         forma,
         parcelas: Number(dto.parcelas) || 1,
-        provedor: cfg?.provedor ?? 'mock',
+        provedor: cfg.provedor,
         status: 'pendente',
         criadoPorId: atorId,
       })
@@ -373,6 +376,16 @@ export class TefService {
         ),
       );
     return row;
+  }
+
+  /**
+   * O que o PDV precisa saber do TEF (FIN-R5-02): se a maquininha está LIGADA para a loja do terminal — a configuração que vale
+   * (loja → rede → padrão). Só o liga/desliga e a loja; o provedor é da distribuição.
+   */
+  async configDoPdv(tenantId: string, terminalId: string | null, unidadeAtual: string | null) {
+    const unidadeId = terminalId ? await this.lojaDaCobranca(tenantId, terminalId, unidadeAtual) : unidadeAtual;
+    const cfg = await configTefEfetiva(this.db, tenantId, unidadeId);
+    return { ativo: cfg.ativo, unidadeId: unidadeId ?? null };
   }
 
   async getConfig(tenantId: string, unidadeId?: string | null) {

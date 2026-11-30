@@ -1,0 +1,135 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** As formas (o `tipo` do cadastro) que passam pela maquininha com o TEF ligado — as mesmas do PDV (`vaiAMaquininha`). */
+export const TIPOS_DA_MAQUININHA = ['credito', 'debito', 'pix'];
+
+export type ParteDoPagamento = { forma: string; valor: number; formaPagamentoId?: string | null; tefPagamentoId?: string | null };
+
+const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+/**
+ * Os valores de cada parte do pagamento da venda do balcão e a aprovação da maquininha de cada parte eletrônica — conferidos no
+ * SERVIDOR, na transação da venda (auditoria do Financeiro, rodada 5):
+ *  • FIN-R5-03 e FIN-R4-01 (reteste): com o TEF LIGADO para a loja (a configuração que vale — loja → rede → padrão), a parte de
+ *    cartão/Pix só entra com a aprovação da maquininha. A aba do PDV aberta antes de ligarem o TEF (ou a versão anterior, que liga
+ *    a aprovação só DEPOIS da venda) registrava o débito sem maquininha, ou uma segunda venda com a mesma aprovação. A aprovação
+ *    que a aba antiga já tirou (aprovada, livre, desta loja, do mesmo operador, dos últimos 30 min, do mesmo valor) é usada aqui;
+ *    sem ela, 409 `TEF_EXIGE_MAQUININHA` — o PDV novo relê a configuração e cobra na maquininha; a aba antiga recebe a mensagem
+ *    para atualizar, com o pedido ainda na tela.
+ *  • FIN-R5-01: a parte eletrônica grava SEMPRE o valor aprovado — o ajuste de centavos da tela vai para outra parte. O preço que
+ *    mudou no catálogo durante o débito não liga mais a aprovação de R$ 45,90 a um recebimento de R$ 45,93: a venda é recusada
+ *    (409 `VENDA_VALOR_MUDOU`, com o total de agora e os preços de cada item), nada é gravado, e a aprovação continua no pedido do
+ *    PDV para receber a diferença em outra forma (ou ser estornada) — nunca solta.
+ */
+export async function planoDosPagamentosDaVenda(
+  tx: any,
+  o: {
+    tenantId: string;
+    unidadeId: string | null;
+    atorId: string;
+    pagamentos: ParteDoPagamento[];
+    tefPagamentoIds?: string[] | null;
+    totalCent: number;
+    tefAtivo: boolean;
+    precosDosItens?: (number | null)[];
+  },
+): Promise<{ centavos: number[]; aprovacoes: (string | null)[] }> {
+  const centavos = o.pagamentos.map((p) => Math.round(Number(p.valor) * 100));
+  if (centavos.some((c) => !Number.isFinite(c) || c <= 0))
+    throw new BadRequestException('Cada forma de pagamento precisa de um valor maior que zero.');
+
+  // Que partes vão à maquininha: pelo tipo da forma no cadastro (o mesmo critério do PDV).
+  const idsDeForma = [...new Set(o.pagamentos.map((p) => p.formaPagamentoId).filter(Boolean))] as string[];
+  const tipos = new Map<string, string>();
+  if (idsDeForma.length) {
+    const r: any = await tx.execute(sql`
+      select id::text as id, tipo from forma_pagamento
+       where tenant_id = ${o.tenantId} and id in (${sql.join(idsDeForma.map((i) => sql`${i}::uuid`), sql`, `)})`);
+    for (const f of r.rows ?? r) tipos.set(f.id, f.tipo);
+  }
+  const eletronica = o.pagamentos.map((p) => !!p.formaPagamentoId && TIPOS_DA_MAQUININHA.includes(tipos.get(p.formaPagamentoId) ?? ''));
+
+  // As aprovações informadas: na própria parte (o PDV novo) ou na lista da venda (o PDV da rodada 4) — esta casada pelo valor.
+  const aprovacoes: (string | null)[] = o.pagamentos.map((p) => p.tefPagamentoId ?? null);
+  const daLista = (o.tefPagamentoIds ?? []).filter((id) => !aprovacoes.includes(id));
+  const todas = [...new Set([...aprovacoes.filter(Boolean), ...daLista])] as string[];
+  const valorDe = new Map<string, number>();
+  if (todas.length) {
+    const r: any = await tx.execute(sql`
+      select id::text as id, round(valor * 100)::int as c from pagamento_tef
+       where tenant_id = ${o.tenantId} and id in (${sql.join(todas.map((i) => sql`${i}::uuid`), sql`, `)})`);
+    for (const a of r.rows ?? r) valorDe.set(a.id, Number(a.c));
+  }
+  for (const id of daLista) {
+    const i = o.pagamentos.findIndex((_, k) => eletronica[k] && !aprovacoes[k] && centavos[k] === valorDe.get(id));
+    if (i >= 0) aprovacoes[i] = id;
+  }
+
+  // A aba antiga (FIN-R4-01, reteste): a aprovação que ela tirou e ainda não ligou é usada aqui, ANTES de gravar a venda.
+  if (o.tefAtivo) {
+    for (const [i, c] of centavos.entries()) {
+      if (!eletronica[i] || aprovacoes[i]) continue;
+      const usadas = aprovacoes.filter(Boolean) as string[];
+      const r: any = await tx.execute(sql`
+        select id::text as id from pagamento_tef
+         where tenant_id = ${o.tenantId} and status = 'aprovado' and comanda_id is null
+           and criado_por_id = ${o.atorId} and criado_em > now() - interval '30 minutes'
+           and round(valor * 100)::int = ${c}
+           ${o.unidadeId ? sql`and unidade_id = ${o.unidadeId}` : sql`and unidade_id is null`}
+           ${usadas.length ? sql`and id not in (${sql.join(usadas.map((u) => sql`${u}::uuid`), sql`, `)})` : sql``}
+         order by criado_em
+         limit 1
+         for update skip locked`);
+      const achada = (r.rows ?? r)[0];
+      if (achada) {
+        aprovacoes[i] = achada.id;
+        valorDe.set(achada.id, c);
+      }
+    }
+    if (o.pagamentos.some((_, i) => eletronica[i] && !aprovacoes[i]))
+      throw new ConflictException({
+        message:
+          'A maquininha (TEF) está ligada nesta loja: o cartão e o Pix passam por ela. Se esta tela não cobrou na maquininha, atualize a página (F5) e receba de novo — os itens continuam na tela até você atualizar.',
+        code: 'TEF_EXIGE_MAQUININHA',
+      });
+  }
+
+  // A parte com aprovação grava o valor APROVADO (FIN-R5-01).
+  for (const [i, id] of aprovacoes.entries()) {
+    if (!id) continue;
+    const aprovado = valorDe.get(id);
+    if (aprovado == null) throw new BadRequestException('Pagamento da maquininha não encontrado. Confira no painel TEF.');
+    if (aprovado !== centavos[i])
+      throw new ConflictException({
+        message: `O pagamento da maquininha foi de ${brl(aprovado)}, não de ${brl(centavos[i])}. Confira no painel TEF.`,
+        code: 'TEF_VALOR_DIVERGE',
+      });
+  }
+
+  // A soma tem de fechar com o total da venda. O ajuste de centavos da tela (até 5) vai para a maior parte SEM aprovação; a
+  // parte aprovada nunca muda de valor.
+  const soma = centavos.reduce((s, c) => s + c, 0);
+  const falta = o.totalCent - soma;
+  if (falta !== 0) {
+    const livres = centavos.map((c, i) => ({ c, i })).filter(({ i }) => !aprovacoes[i]);
+    const maior = livres.sort((a, b) => b.c - a.c)[0];
+    const cabe = maior && Math.abs(falta) <= 5 && maior.c + falta > 0;
+    if (cabe) centavos[maior.i] += falta;
+    else if (aprovacoes.some(Boolean))
+      throw new ConflictException({
+        message: `O preço mudou durante o pagamento: a venda agora dá ${brl(o.totalCent)} e a maquininha aprovou ${brl(
+          soma,
+        )}. Os preços do pedido foram atualizados — receba a diferença em outra forma (Dividir), ou estorne o pagamento na maquininha e marque-o cancelado no painel TEF.`,
+        code: 'VENDA_VALOR_MUDOU',
+        details: { total: o.totalCent / 100, pago: soma / 100, precos: o.precosDosItens ?? [] },
+      });
+    else
+      throw new BadRequestException(
+        `A soma dos pagamentos (${(soma / 100).toFixed(2)}) não bate com o total (${(o.totalCent / 100).toFixed(2)}).`,
+      );
+  }
+  return { centavos, aprovacoes };
+}
