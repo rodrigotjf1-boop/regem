@@ -356,6 +356,63 @@ try {
     assert.match(secao, /if \(idDaLista\) await api\.atualizarContagemLista\(idDaLista, body\)/);
   });
 
+  // ── Auditoria do Estoque, RODADA 4, frente C (etiquetas) ────────────────────────────────────────────────────────────────
+  await caso('EST-R3-04 (rodada 4): a tentativa sem resposta sobrevive ao recarregar — mesma pessoa e loja; a resposta libera', async () => {
+    const mem = new Map();
+    const armazem = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+    const dono = R.donoDaTentativa('ana', 'loja1');
+    const t = R.tentativaDaLeitura(null, '123456789012', () => 'k1');
+    R.guardarTentativa(armazem, dono, t, 1_000);
+    // A página recarregou: a tentativa volta e o mesmo código leva a MESMA chave.
+    const volta = R.tentativaGuardada(armazem, dono, 2_000);
+    assert.deepEqual(volta, { codigo: '123456789012', chave: 'k1' });
+    assert.equal(R.tentativaDaLeitura(volta, '123456789012', () => 'k2').chave, 'k1');
+    assert.equal(R.tentativaGuardada(armazem, R.donoDaTentativa('bia', 'loja1'), 2_000), null); // outra pessoa
+    assert.equal(R.tentativaGuardada(armazem, R.donoDaTentativa('ana', 'loja2'), 2_000), null); // outra loja
+    assert.equal(R.tentativaGuardada(armazem, dono, 1_000 + R.VALIDADE_DA_TENTATIVA_MS), null); // venceu
+    R.guardarTentativa(armazem, dono, null);
+    assert.equal(R.tentativaGuardada(armazem, dono, 2_000), null); // a resposta chegou
+    const quebrado = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => { throw new Error('cheio'); }, removeItem: () => {} };
+    assert.equal(R.tentativaGuardada(quebrado, dono), null);
+    R.guardarTentativa(quebrado, dono, t); // não derruba a leitura
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const corpo = tela.slice(tela.indexOf('async function ler('), tela.indexOf('async function abrir('));
+    assert.ok(corpo.indexOf('guardarTentativa(sessaoDoNavegador(), dono, tentativa.current)') < corpo.indexOf('api.lerEtiqueta('), 'guarda ANTES do envio');
+    assert.ok(corpo.indexOf('guardarTentativa(sessaoDoNavegador(), dono, null)') > corpo.indexOf('api.lerEtiqueta('), 'apaga só com a resposta');
+    assert.match(tela, /tentativa\.current = tentativaGuardada\(sessaoDoNavegador\(\), dono\)/);
+    assert.match(tela, /donoDaTentativa\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    assert.match(corpo, /r\?\.confirmacao/);
+  });
+
+  await caso('EST-R1-09 (rodada 4): às 23h30 de 31/12 em Manaus a gaveta abre com 31/12 (não o dia de São Paulo)', async () => {
+    const agora = new Date('2027-01-01T03:30:00Z');
+    assert.equal(R.hojeNoFusoDaLoja('America/Manaus', agora), '2026-12-31');
+    assert.equal(R.hojeNoFusoDaLoja('America/Sao_Paulo', agora), '2027-01-01');
+    assert.equal(R.hojeNoFusoDaLoja(null, agora), '2027-01-01'); // servidor antigo: o da operação
+    assert.equal(R.hojeNoFusoDaLoja('Fuso/Inexistente', agora), '2027-01-01');
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    assert.match(tela, /useState\(\(\) => hojeNoFusoDaLoja\(fontes\.fuso\)\)/);
+    assert.doesNotMatch(tela, /useState\(hojeIso\)/);
+  });
+
+  await caso('EST-R4-06: a lista das vivas por página no servidor — total, contagens e "Mostrar mais" sem repetir', async () => {
+    const r = { etiquetas: [{ id: 'a' }, { id: 'b' }], total: 1001, filtrados: 1001, contagens: { todas: 1001, vencidas: 3, vencemAteAmanha: 5, emUso: 333, fechadas: 668 }, proximo: '2027-03-01|b' };
+    assert.deepEqual(R.paginaDasEtiquetas(r), r);
+    assert.equal(R.paginaDasEtiquetas([{ id: 'x' }]), null); // servidor antigo: a lista de sempre
+    assert.equal(R.paginaDasEtiquetas(null), null);
+    assert.deepEqual(R.juntarPagina([{ id: 'a' }, { id: 'b' }], [{ id: 'b' }, { id: 'c' }]).map((e) => e.id), ['a', 'b', 'c']);
+    assert.deepEqual(R.FILTROS_DAS_ETIQUETAS, ['vencidas', 'vencem_ate_amanha', 'em_uso', 'fechadas']);
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    assert.match(tela, /api\.etiquetasValidade\(true, \{ busca: buscaFirme \|\| undefined, filtro: filtroDaSituacao, limite \}\)/);
+    assert.match(tela, /if \(n !== leitura\.current\) return;/); // só a leitura mais nova pinta (V64)
+    assert.match(tela, /total=\{totalVivas\}/);
+    assert.match(tela, /<SituacoesDoServidor contagens=\{pagina\.contagens\}/);
+    assert.match(tela, /Mostrar mais \$\{/);
+    // As fichas da tela e os filtros do servidor na MESMA ordem.
+    const rotulos = [...tela.matchAll(/\{ rotulo: '([^']+)', filtro:/g)].map((m) => m[1]);
+    assert.deepEqual(rotulos, ['Vencidas', 'Vencem até amanhã', 'Em uso', 'Fechadas']);
+  });
+
   await caso('EST-R2-15 (reteste): depois do snapshot a releitura é a do período da tela de AGORA, não o do clique', async () => {
     const box = { current: { inicio: '2026-10-01', fim: '2026-10-31' } };
     box.current = { inicio: '2026-11-01', fim: '2026-11-30' }; // a pessoa trocou o período durante o snapshot
