@@ -12,6 +12,7 @@ import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Dialogo } from '@/components/ui/sobreposto';
 import { useModoDaLista } from '@/components/ui/lista';
 import { CreditCard, Landmark, Bike, Footprints, Store } from 'lucide-react';
 
@@ -205,8 +206,9 @@ export default function FormasPagamentoPage() {
     if (!confirm(`Remover "${f.nome}"?`)) return;
     try {
       await api.removerFormaPagamento(f.id);
-      // Removida de fato: a janela de edição fecha (FIN-R5-10 — ficava aberta, e o "Salvar" respondia "Forma não encontrada").
-      setEdit(null);
+      // Removida de fato: a janela de edição DESTA forma fecha (FIN-R5-10 — ficava aberta, e o "Salvar" respondia "Forma não
+      // encontrada"). Só a dela (FIN-R6-06): se a resposta demorou e a pessoa já abriu outra forma (ou uma nova), essa fica.
+      setEdit((atual: any) => (atual && atual.id === f.id ? null : atual));
       toast.success('Forma de pagamento removida.');
       await carregar();
     } catch (e) {
@@ -385,14 +387,30 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
     set({ [campo]: (f[campo] ?? []).includes(v) ? f[campo].filter((x: string) => x !== v) : [...(f[campo] ?? []), v] });
   const ehCartao = f.tipo === 'credito' || f.tipo === 'debito';
 
+  // A janela pela peça comum (FIN-R6-07 da auditoria de 30/11/2026): role="dialog" com rótulo, o foco no Nome ao abrir, o Tab
+  // preso dentro, o Esc fecha e o foco volta para quem abriu. A janela de antes era um <div> solto: o Tab saía para o
+  // interruptor "ativar" da lista atrás, e o Espaço desativava uma forma sem a pessoa ver.
   return (
-    <div className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-black/50 p-4" onClick={onFechar}>
-      <Card className="w-full max-w-md space-y-3 p-5" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-display text-lg font-semibold">{f.id ? 'Editar forma' : 'Nova forma'}</h3>
-
+    <Dialogo
+      titulo={f.id ? 'Editar forma' : 'Nova forma'}
+      aoFechar={onFechar}
+      fecharNoFundo={false}
+      rodape={
+        <div className="flex w-full items-center justify-between gap-2">
+          {f.id ? (
+            <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => onRemover(f)}>Remover</Button>
+          ) : <span />}
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" onClick={onFechar} disabled={salvando}>Cancelar</Button>
+            <Button type="button" onClick={() => onSalvar(f)} disabled={!f.nome?.trim() || salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-3">
         <label className="block space-y-1">
           <span className="text-xs text-muted-foreground">Nome</span>
-          <Input value={f.nome ?? ''} onChange={(e) => set({ nome: e.target.value })} placeholder="Ex.: Cartão de crédito" />
+          <Input data-foco-inicial value={f.nome ?? ''} onChange={(e) => set({ nome: e.target.value })} placeholder="Ex.: Cartão de crédito" />
         </label>
         <label className="block space-y-1">
           <span className="text-xs text-muted-foreground">Tipo</span>
@@ -448,17 +466,7 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
             </div>
           </div>
         )}
-
-        <div className="flex items-center justify-between pt-2">
-          {f.id ? (
-            <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => onRemover(f)}>Remover</Button>
-          ) : <span />}
-          <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onFechar} disabled={salvando}>Cancelar</Button>
-            <Button type="button" onClick={() => onSalvar(f)} disabled={!f.nome?.trim() || salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Button>
-          </div>
-        </div>
-      </Card>
-    </div>
+      </div>
+    </Dialogo>
   );
 }
