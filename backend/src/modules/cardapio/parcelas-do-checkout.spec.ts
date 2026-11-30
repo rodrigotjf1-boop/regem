@@ -1,9 +1,51 @@
-import { centavosDevidosNaPorta, centavosPrePagos } from '../delivery/valor-na-porta';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as ts from 'typescript';
+import { centavosDevidosNaPorta, centavosPrePagos, parcelasReconciliadas } from '../delivery/valor-na-porta';
 import { parcelasDoCheckout, sinalCobreOTotal, valorDoSinal } from './parcelas-do-checkout';
 
 // FIN-R1-01 (auditoria do Financeiro, 28/11/2026): a encomenda de R$ 100 com 30% de sinal gravava R$ 100 como pré-pago — na entrega,
 // a conta do recebimento ("total − pré-pago", a MESMA da tela) dava R$ 0 a receber e a gaveta recebia o total, sem a entrada online
 // do sinal. As parcelas do checkout agora separam o sinal (pré-pago) do resto (na porta).
+// FIN-R1-01, retestado na rodada 4: o pedido do checkout ANTIGO (uma parcela pré-paga do total inteiro) com R$ 30 de sinal pago
+// mostrava R$ 0 na porta e fechava com R$ 100 online. A conta da porta — no servidor e na tela, a mesma tabela — reconcilia o
+// formato antigo com o sinal gravado no próprio pedido.
+describe('o formato antigo do checkout com sinal (FIN-R1-01, rodada 4)', () => {
+  const legado = [{ rotulo: 'dinheiro', valor: 100, prepago: true, troco: 100 }];
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const CASOS: [string, any, number][] = [
+    ['sinal de R$ 30 pago: R$ 70 na porta', { sinalValor: '30.00', sinalStatus: 'pago' }, 7000],
+    ['sinal ainda não pago: o total na porta', { sinalValor: '30.00', sinalStatus: 'pendente' }, 10000],
+    ['sinal de 100% pago: nada na porta', { sinalValor: '100.00', sinalStatus: 'pago' }, 0],
+    ['nome de coluna do banco (snake): igual', { sinal_valor: '30', sinal_status: 'pago' }, 7000],
+    ['sem sinal no pedido: as parcelas valem como estão', { sinalValor: null, sinalStatus: null }, 0],
+  ];
+  // A cópia da tela (`frontend/src/lib/valor-na-porta.ts`) é carregada como texto e avaliada aqui — a MESMA tabela (V74).
+  const tela = (() => {
+    const fonte = readFileSync(join(__dirname, '..', '..', '..', '..', 'frontend', 'src', 'lib', 'valor-na-porta.ts'), 'utf8');
+    const js = ts.transpileModule(fonte, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+    const m: any = { exports: {} };
+    new Function('module', 'exports', js)(m, m.exports);
+    return m.exports as { centavosAReceber: (p: any) => number };
+  })();
+
+  it.each(CASOS)('%s (servidor e tela)', (_n, sinal, esperado) => {
+    expect(centavosDevidosNaPorta(100, legado, sinal)).toBe(esperado);
+    expect(tela.centavosAReceber({ total: 100, pagamentos: legado, ...sinal })).toBe(esperado);
+  });
+
+  it('as parcelas reconciliadas são as do formato novo (o sinal pago + o resto na porta), para gravar na transação do recebimento', () => {
+    expect(parcelasReconciliadas(100, legado, { sinalValor: '30', sinalStatus: 'pago' })).toEqual([
+      { rotulo: 'pix', valor: 30, prepago: true, troco: null, sinal: true },
+      { rotulo: 'dinheiro', valor: 70, prepago: false, troco: null },
+    ]);
+    // O formato novo (com a parcela do sinal marcada) não muda.
+    const novo = parcelasDoCheckout({ forma: 'dinheiro', total: 100, online: true, sinal: 30 });
+    expect(parcelasReconciliadas(100, novo, { sinalValor: '30', sinalStatus: 'pago' })).toBeNull();
+    expect(centavosDevidosNaPorta(100, novo, { sinalValor: '30', sinalStatus: 'pago' })).toBe(7000);
+  });
+});
+
 describe('as parcelas do pedido do cardápio (FIN-R1-01)', () => {
   it('encomenda de R$ 100 com 30% de sinal: R$ 30 pré-pagos (o Pix do sinal) e R$ 70 a receber na porta', () => {
     const sinal = valorDoSinal(100, 30);
