@@ -162,7 +162,17 @@ async function rotas(page) {
       const ids = JSON.parse(req.postData() || '{}').ids ?? [];
       S.ultimosFinalizados = ids;
       S.pedidos = S.pedidos.filter((p) => !ids.includes(p.id));
-      return responder(route, { ok: true, avancados: ids.length });
+      // A resposta de hoje (KDS-R3-04): o resultado por cartão — a tela conta CARTÕES, não etapas (2 etapas por cartão aqui).
+      return responder(route, {
+        ok: true,
+        avancados: ids.length * 2,
+        cartoes: ids.length,
+        concluidos: ids.length,
+        cancelados: 0,
+        encaminhados: 0,
+        parados: 0,
+        resultados: ids.map((id) => ({ id, situacao: 'concluido' })),
+      });
     }
     return responder(route, {});
   });
