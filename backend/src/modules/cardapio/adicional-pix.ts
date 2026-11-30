@@ -18,8 +18,20 @@ const noPedido = (numero: string | null | undefined) => (numero ? `pedido nº ${
  * (`vencimentoNoMP`, em `common/mercadopago.ts`), e quem fecha no prazo é a rotina daqui, que cancela o Pix ao vencer.
  */
 export const VALIDADE_DO_PIX_DO_ADICIONAL_MIN = 10;
-/** Depois de vencido, a Rede (que não deixa cancelar o QR) ainda é conferida por este tempo: pagou tarde, devolve. */
+/**
+ * Depois de vencido, a Rede (que não deixa cancelar o QR) ainda é conferida por este tempo: pagou tarde, devolve. A janela não
+ * fecha sem um DESFECHO (FIN-R6-01, rodada 6 do Financeiro): o vencido só sai da conferência depois de uma consulta que RESPONDEU
+ * com a janela já fechada — a que não chegou à vez (a fila cheia de outra loja) ou falhou (o gateway fora do ar) ainda é feita.
+ */
 export const CONFERIR_DEPOIS_DE_VENCIDO_MIN = 30;
+/**
+ * A consulta ao gateway que FALHOU (fora do ar, sem token) volta à vez depois deste tempo, nunca mais (FIN-R6-01): a linha vai para
+ * o fim da fila e, até lá, a condição do pulo no `where` a deixa de fora (V84) — 30 Pix de uma loja com o gateway fora do ar não
+ * ocupam mais a volta inteira das outras lojas.
+ */
+export const ESPERA_DEPOIS_DA_FALHA_DA_CONSULTA_S = 60;
+/** O começo do `erro` que marca "a última consulta ao gateway falhou" (o pulo da espera; some na consulta que responde). */
+export const MARCA_DA_FALHA_DA_CONSULTA = 'a consulta ao gateway falhou';
 /** O estorno do adicional que não entrou: 3 tentativas; na 3ª falha, caso URGENTE no Atendimento (devolver à mão). */
 export const TENTATIVAS_DO_ESTORNO_DO_ADICIONAL = 3;
 

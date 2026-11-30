@@ -363,6 +363,7 @@ const SITUACAO_DO_ESTORNO: Record<string, string> = {
   sem_pedido_de_estorno: 'o estorno ainda não foi pedido ao gateway',
   estorno_falhou: 'o estorno falhou (devolver à mão)',
   estorno_parado: 'o estorno está parado',
+  estorno_a_confirmar: 'o gateway não respondeu se o estorno saiu — conferir no app do gateway ANTES de devolver à mão',
   aguardando_banco: 'o estorno foi pedido e está aguardando o banco confirmar a devolução',
 };
 const SITUACAO_DA_NOTA: Record<string, string> = { rejeitada: 'recusada pela SEFAZ', denegada: 'denegada pela SEFAZ', pendente: 'sem resposta da SEFAZ' };
@@ -1514,7 +1515,12 @@ export class MisterFerramentasService {
             ...(x.protocolo ? { protocoloDaDevolucao: String(x.protocolo).slice(0, 64) } : {}),
           })),
           ...(r.adicionaisQueFalharam ? { pixDeItemPostoDepoisQueFalhou: r.adicionaisQueFalharam, valorDesses: dinheiro(r.valorDosAdicionais) } : {}),
+          ...(r.adicionaisAConfirmar ? { pixDeItemPostoDepoisAConfirmar: r.adicionaisAConfirmar, valorDosAConfirmar: dinheiro(r.valorDosAConfirmar) } : {}),
           ...(r.quantos || r.adicionaisQueFalharam ? { oQueFazer: 'Devolva o valor ao cliente pelo app do gateway (o Atendimento tem um caso urgente para cada estorno que falhou).' } : {}),
+          // FIN-R5-04 (rodada 6): o estorno sem resposta do gateway pode já ter saído — a orientação muda.
+          ...(r.adicionaisAConfirmar || r.exemplos.some((x: any) => x.situacao === 'estorno_a_confirmar')
+            ? { antesDeDevolver: 'Os estornos "a confirmar" podem já ter saído: confira no app do gateway se a devolução aparece ANTES de devolver à mão — se aparece, não devolva de novo.' }
+            : {}),
         }),
       );
       dados.pedidoCanceladoComAVendaDePe = await ler(
