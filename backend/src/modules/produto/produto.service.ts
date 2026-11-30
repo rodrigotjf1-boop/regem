@@ -2531,7 +2531,7 @@ export class ProdutoService {
     return { produtos, fraseDeCautela: linhas(cautela)[0]?.alergenos_cautela ?? null };
   }
 
-  async atualizar(tenantId: string, id: string, dto: Partial<CreateProdutoDto>) {
+  async atualizar(tenantId: string, id: string, dto: Partial<CreateProdutoDto> & { versao?: string | null }) {
     // Se o campo veio no payload, não pode vir vazio (limpar categoria é proibido).
     if (dto.categoriaId !== undefined) this.exigirCategoria(dto.categoriaId);
     const patch: any = { updatedAt: new Date() };
@@ -2635,12 +2635,26 @@ export class ProdutoService {
       patch.pausadoEstoque = false;
       patch.pausaMotivo = null;
     }
+    // A VERSÃO que a tela leu, ao trocar o combo (EST-R2-05, conferência da R2, 30/11/2026): a 2ª edição ao mesmo tempo esperava
+    // a 1ª e gravava por cima sem avisar — a composição que a 1ª pessoa salvou sumia. Com a versão, o `update` só acha o produto
+    // que ainda está como a tela leu (o carimbo grava com milissegundos; a tela recebe o mesmo valor em JSON); mudou no meio = 409.
+    const conferirVersao = !!dto.versao && dto.combo !== undefined;
     const { row, pausasLiberadas } = await this.db.transaction(async (tx: any) => {
       const [r] = await tx
         .update(produto)
         .set(patch)
-        .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)))
+        .where(
+          and(
+            eq(produto.id, id),
+            eq(produto.tenantId, tenantId),
+            conferirVersao ? sql`abs(extract(epoch from (${produto.updatedAt} - ${dto.versao}::timestamptz))) < 0.001` : undefined,
+          ),
+        )
         .returning();
+      if (!r && conferirVersao) {
+        const [existe] = await tx.select({ id: produto.id }).from(produto).where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)));
+        if (existe) throw new ConflictException('O produto mudou enquanto você editava (outra pessoa salvou o combo). Abra de novo para ver o que mudou.');
+      }
       if (!r) throw new NotFoundException('Produto não encontrado');
       let liberadas: string[] = [];
       if (desligouEstoque) {
