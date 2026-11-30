@@ -370,6 +370,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       // a parte "Pessoas"
       pessoas: o.pessoas ?? PESSOAS, souPresidente: o.souPresidente ?? true, disponivel: o.disponivel ?? true, pessoasFalha: !!o.pessoasFalha,
       recusaDoCodigo: o.recusaDoCodigo ?? null, valeMs: o.valeMs ?? 600_000, ligaNaLeitura: o.ligaNaLeitura ?? 0, leiturasDoMeu: 0, codigos: 0, doMister: [],
+      // o corpo de cada pedido de código (ERR-651: gerar o código pede a senha de quem está logado), recusado ou não
+      corposDoCodigo: [],
       meu: { disponivel: true, numeroDoMister: '5521900000000', ligado: false, final: null, ligadoEm: null, pausado: false, codigo: null },
       // a parte "Avisos e relatórios"
       avisos: o.avisos ?? AVISOS_PADRAO(), avisosFalha: !!o.avisosFalha, recusaDosAvisos: o.recusaDosAvisos ?? null, salvamentos: [],
@@ -548,6 +550,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
         return responder(route, { disponivel: S.disponivel, numeroDoMister: S.disponivel ? '5521900000000' : null, souPresidente: S.souPresidente, total: S.pessoas.length, pessoas: S.pessoas });
       }
       if (p === '/mister/whatsapp/codigo' && metodo === 'POST') {
+        S.corposDoCodigo.push(JSON.parse(req.postData() || '{}'));
         if (S.recusaDoCodigo) return responder(route, { statusCode: 409, message: S.recusaDoCodigo }, 409);
         S.codigos += 1;
         const codigo = String(482912 + S.codigos);
@@ -823,8 +826,8 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await page.waitForSelector('text=Quem fala com o Mister', { timeout: 20000 });
     const partes = page.locator('[aria-label="Partes do Mister"] button');
     ok(
-      (await partes.allInnerTexts()).join('|') === 'Resumo|Pessoas|Regras|IA e uso|Avisos e relatórios|Documentos|Modelos de compra|Histórico|Jeito e memória' && (await partes.nth(1).getAttribute('aria-pressed')) === 'true',
-      'presidente: as partes "Resumo", "Pessoas", "Regras", "IA e uso", "Avisos e relatórios", "Documentos", "Modelos de compra", "Histórico" e "Jeito e memória", com o link abrindo em Pessoas',
+      (await partes.allInnerTexts()).join('|') === 'Resumo|Pessoas|Regras|IA e uso|Avisos e relatórios|Documentos|Modelos de compra|O que aprendi|Histórico|Jeito e memória' && (await partes.nth(1).getAttribute('aria-pressed')) === 'true',
+      `presidente: as partes "Resumo", "Pessoas", "Regras", "IA e uso", "Avisos e relatórios", "Documentos", "Modelos de compra", "O que aprendi" (C7), "Histórico" e "Jeito e memória", com o link abrindo em Pessoas (${(await partes.allInnerTexts()).join(', ')})`,
     );
     ok(S.pedidos.length === 0, 'em Pessoas, a parte da IA não é lida');
     ok(/O número do Mister é \+55 21 90000-0000/.test(await page.locator('main').innerText()), 'o número do Mister, formatado, para salvar nos contatos');
@@ -895,12 +898,37 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
 
-  // ── PESSOAS: ligar o meu WhatsApp — o código, o QR, o link, a espera e o "Ligado" ──
+  // Gerar o código pede a senha de quem está logado (rodada 7 do Mister, MIS-A-06, ERR-651 — o PC da loja é compartilhado):
+  // o diálogo abre no campo da senha e só depois do "Gerar o código" pede o código ao servidor.
+  const SENHA = 'senha-da-ana';
+  const gerarComSenha = async (dialogo) => {
+    const campo = dialogo.locator('#mister-codigo-senha');
+    await campo.waitFor({ timeout: 15000 });
+    await campo.fill(SENHA);
+    await dialogo.getByRole('button', { name: 'Gerar o código', exact: true }).click();
+  };
+
+  // ── PESSOAS: ligar o meu WhatsApp — a senha, o código, o QR, o link, a espera e o "Ligado" ──
   {
     const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pessoas: NINGUEM, ligaNaLeitura: 2 });
     await page.click('main table button:has-text("Ligar o meu WhatsApp")');
     const dialogo = page.locator('[role="dialog"]');
+    const campoSenha = dialogo.locator('#mister-codigo-senha');
+    await campoSenha.waitFor({ timeout: 15000 });
+    ok(S.codigos === 0 && S.corposDoCodigo.length === 0, 'ligar: o diálogo pede a senha antes de gerar o código');
+    ok(
+      (await page.evaluate(() => document.activeElement?.id)) === 'mister-codigo-senha',
+      'ligar: o foco entra no campo da senha',
+    );
+    ok(
+      (await campoSenha.getAttribute('type')) === 'password' || (await campoSenha.getAttribute('data-senha-sem-salvar')) !== null,
+      'ligar: a senha com a máscara de pontos e sem o navegador guardar (V54)',
+    );
+    ok(await dialogo.getByRole('button', { name: 'Gerar o código', exact: true }).isDisabled(), 'ligar: sem a senha, "Gerar o código" fica travado');
+    await gerarComSenha(dialogo);
     await dialogo.locator('text=Esperando a sua mensagem').waitFor({ timeout: 15000 });
+    ok(S.corposDoCodigo.length === 1 && S.corposDoCodigo[0].senha === SENHA, 'ligar: a senha vai no pedido do código');
+    ok((await campoSenha.count()) === 0, 'ligar: com o código na tela, o campo da senha sai');
     const texto = await dialogo.innerText();
     ok(/Ligar o meu WhatsApp ao Mister/.test(texto) && /MISTER 482913/.test(texto) && /para o número do Mister/.test(texto), 'ligar: o diálogo mostra a mensagem com a palavra MISTER e o código');
     ok(/o código vale até \d{2}:\d{2} e uma vez só/.test(texto), 'ligar: diz até quando o código vale');
@@ -926,11 +954,17 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const { ctx, page, S } = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pessoas: NINGUEM, valeMs: 2000 });
     await page.click('main table button:has-text("Ligar o meu WhatsApp")');
     const dialogo = page.locator('[role="dialog"]');
-    await dialogo.locator('text=O código venceu. Gere outro para ligar.').waitFor({ timeout: 15000 });
+    await gerarComSenha(dialogo);
+    await dialogo.locator('text=O código venceu. Gere outro para ligar').waitFor({ timeout: 15000 });
     ok(!/MISTER 482913/.test(await dialogo.innerText()), 'código vencido: o código velho sai da tela');
+    ok(/a senha é pedida de novo/.test(await dialogo.innerText()), 'código vencido: avisa que a senha é pedida de novo');
     await dialogo.locator('button:has-text("Gerar outro código")').click();
+    // O outro código pede a senha de novo, com o campo vazio — nada vai ao servidor antes dela.
+    await dialogo.locator('#mister-codigo-senha').waitFor();
+    ok((await dialogo.locator('#mister-codigo-senha').inputValue()) === '' && S.codigos === 1, 'código vencido: "Gerar outro código" pede a senha de novo, sem pedir o código antes');
+    await gerarComSenha(dialogo);
     await dialogo.locator('text=MISTER 482914').first().waitFor();
-    ok(S.codigos === 2, 'código vencido: "Gerar outro código" pede um novo ao servidor');
+    ok(S.codigos === 2 && S.corposDoCodigo.every((c) => c.senha === SENHA), 'código vencido: com a senha, o código novo vem do servidor');
     await ctx.close();
   }
 
@@ -943,10 +977,22 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await ctx.close();
   }
   {
-    const { ctx, page } = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pessoas: NINGUEM, recusaDoCodigo: 'O Mister ainda não está disponível pelo WhatsApp. Fale com a Regem.' });
+    const { ctx, page, S } = await abrir(1280, 900, { caminho: '/mister?parte=pessoas', pessoas: NINGUEM, recusaDoCodigo: 'O Mister ainda não está disponível pelo WhatsApp. Fale com a Regem.' });
     await page.click('main table button:has-text("Ligar o meu WhatsApp")');
+    const dialogo = page.locator('[role="dialog"]');
+    await gerarComSenha(dialogo);
     await page.waitForSelector('[role="dialog"] [role="alert"]:has-text("Fale com a Regem")');
-    ok((await page.locator('[role="dialog"] button:has-text("Tentar de novo")').count()) === 1, 'recusa ao gerar o código: a frase do servidor, com "Tentar de novo"');
+    // A recusa fica junto da senha (o campo é descrito por ela) e tentar de novo é gerar de novo, sem digitar a senha outra vez.
+    ok(
+      (await dialogo.locator('#mister-codigo-senha').getAttribute('aria-describedby')) === 'mister-codigo-erro' &&
+        (await dialogo.locator('#mister-codigo-senha').inputValue()) === SENHA,
+      'recusa ao gerar o código: a frase do servidor junto da senha, que continua no campo',
+    );
+    await dialogo.getByRole('button', { name: 'Gerar o código', exact: true }).click();
+    // O alerta já estava na tela: espera o SEGUNDO pedido chegar ao servidor simulado (até 5 s).
+    for (let i = 0; i < 50 && S.corposDoCodigo.length < 2; i++) await page.waitForTimeout(100);
+    await dialogo.locator('[role="alert"]:has-text("Fale com a Regem")').waitFor();
+    ok(S.corposDoCodigo.length === 2 && S.codigos === 0, `recusa ao gerar o código: "Gerar o código" pede de novo ao servidor (${S.corposDoCodigo.length} pedidos)`);
     await ctx.close();
   }
   {
@@ -1101,6 +1147,10 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await a.ctx.close();
     const b = await abrir(w, w < 700 ? 820 : 900, { caminho: '/mister?parte=pessoas', pessoas: NINGUEM });
     await b.page.locator('button:has-text("Ligar o meu WhatsApp") >> visible=true').first().click();
+    await b.page.locator('#mister-codigo-senha').waitFor({ timeout: 15000 });
+    m = await medir(b.page);
+    ok(m.length === 0, `${w}px: o diálogo de ligar, pedindo a senha, inteiro na tela (${m.join(' | ')})`);
+    await gerarComSenha(b.page.locator('[role="dialog"]'));
     await b.page.locator('[role="dialog"] img').waitFor({ timeout: 15000 });
     m = await medir(b.page);
     ok(m.length === 0, `${w}px: o diálogo de ligar, com o código, inteiro na tela (${m.join(' | ')})`);
@@ -1136,7 +1186,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=avisos' });
     await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
     const t0 = await page.locator('main').innerText();
-    ok(/28 ajustes em 10 grupos/.test(t0), "avisos: os nove avisos em quatro grupos, o do boleto (M3a), os dois do ponto (M3e), os dois do gasto do WhatsApp (G2), os quatro relatórios e o 'Como mandar o resumo' (M5e) , a conversa (M3a, o 'Responder em áudio', M5c, e a 'Voz com emoção', V7d) e as análises (V7e e o 'Ligar as linhas pela IA' da versão 9, O1)");
+    ok(/30 ajustes em 10 grupos/.test(t0), `avisos: os nove avisos em quatro grupos, o do boleto (M3a), os dois do ponto (M3e), os dois do gasto do WhatsApp (G2), os quatro relatórios e o 'Como mandar o resumo' (M5e) , a conversa (M3a, o 'Responder em áudio', M5c, a 'Voz com emoção', V7d, e a 'Imagem na conversa', C10c) e as análises (V7e, o 'Ligar as linhas pela IA' da versão 9, O1, e o 'Aprender pela tarefa feita', C7) (${t0.match(/\d+ ajustes? em \d+ grupos?/)?.[0] ?? 'sem a contagem'})`);
     ok(/Fichas novas de candidatos[\s\S]*Vai para: o presidente e quem tem a permissão Candidatos, cada um só das lojas que vê\./.test(t0), 'relatórios: o das fichas novas diz para quem vai (F4c)');
     ok(t0.includes('O de fichas novas e o boletim do ramo não usam a IA.') && t0.includes('No boletim do ramo, esse convite é opcional.'), 'relatórios: a nota diz que o das fichas novas e o boletim não usam a IA, e que o convite do boletim é opcional');
     ok(['Na loja', 'Servidor da loja', 'Fiscal', 'O próprio Mister'].every((g) => t0.includes(g)), 'avisos: os quatro grupos do protótipo');
@@ -1387,7 +1437,9 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     const { ctx, page, erros, S } = await abrir(1280, 900, { caminho: '/mister?parte=avisos' });
     await page.waitForSelector('#mister-avisos-titulo', { timeout: 20000 });
     const t = await page.locator('main').innerText();
-    ok(/28 ajustes em 10 grupos/.test(t), "conversa: o grupo Conversa entra com três ajustes (o do boleto, o 'Responder em áudio', M5c, e a 'Voz com emoção', V7d), Documentos e dinheiro com o do boleto e os dois do gasto (G2), Pessoas e ponto com os dois do ponto, Relatórios com o 'Como mandar o resumo' (M5e) e Análises com o ajuste da V7e e o da O1");
+    ok(/30 ajustes em 10 grupos/.test(t), `conversa: o grupo Conversa entra com quatro ajustes (o do boleto, o 'Responder em áudio', M5c, a 'Voz com emoção', V7d, e a 'Imagem na conversa', C10c), Documentos e dinheiro com o do boleto e os dois do gasto (G2), Pessoas e ponto com os dois do ponto, Relatórios com o 'Como mandar o resumo' (M5e) e Análises com o ajuste da V7e, o da O1 e o 'Aprender pela tarefa feita' (C7) (${t.match(/\d+ ajustes? em \d+ grupos?/)?.[0] ?? 'sem a contagem'})`);
+    // Os dois ajustes da versão 10 que entraram depois do roteiro, cada um no seu grupo.
+    ok(/Conversa[\s\S]*Imagem na conversa[\s\S]*Análises[\s\S]*Aprender pela tarefa feita/.test(t), "versão 10: a 'Imagem na conversa' (C10c) no grupo Conversa e o 'Aprender pela tarefa feita' (C7) em Análises");
     ok(/Documentos e dinheiro[\s\S]*Boleto perto de vencer[\s\S]*Já paguei/.test(t), 'boleto: o aviso novo no grupo "Documentos e dinheiro", com o "Já paguei"');
     ok(/Lançar boletos por foto/.test(t) && /só o presidente manda/.test(t) && /a leitura da nota do fornecedor vem numa próxima entrega/.test(t), 'conversa: o ajuste diz o que faz, quem manda e que a nota vem depois');
     const sel = page.locator('select:has(option:text-is("boleto: pergunta antes"))');

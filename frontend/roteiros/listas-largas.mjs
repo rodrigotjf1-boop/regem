@@ -113,11 +113,18 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
   {
     const { ctx, page, erros } = await abrir(375, '/formas-pagamento', 'text=Cartão de crédito na entrega');
     await page.locator('[data-formas-cartoes] li').nth(1).locator('button:has-text("Editar")').click();
-    await page.waitForSelector('h3:has-text("Editar forma")', { timeout: 5000 }).catch(() => null);
-    const valores = await page.locator('input').evaluateAll((els) => els.map((e) => e.value));
+    // O diálogo é o comum (`Dialogo`, FIN-R6-07): achado pelo papel e pelo nome — o título é o `h2` dele, não mais um `h3` à mão.
+    const dialogo = page.getByRole('dialog', { name: 'Editar forma' });
+    await dialogo.waitFor({ timeout: 5000 }).catch(() => null);
+    const valores = await dialogo.locator('input').evaluateAll((els) => els.map((e) => e.value));
     ok(
-      (await page.locator('h3:has-text("Editar forma")').isVisible()) && valores.includes('Cartão de crédito na entrega (maquininha do entregador)'),
+      (await dialogo.isVisible()) && valores.includes('Cartão de crédito na entrega (maquininha do entregador)'),
       'formas: "Editar" no cartão abre a forma certa',
+    );
+    // O foco entra no Nome da forma aberta (`data-foco-inicial`), não no fundo.
+    ok(
+      (await page.evaluate(() => (document.activeElement instanceof HTMLInputElement ? document.activeElement.value : ''))) === 'Cartão de crédito na entrega (maquininha do entregador)',
+      'formas: o foco entra no nome da forma aberta',
     );
     const m = await medir(page);
     ok(m.length === 0, `formas: com o diálogo aberto, nada fora da janela ${m.slice(0, 3).join(' | ')}`);
