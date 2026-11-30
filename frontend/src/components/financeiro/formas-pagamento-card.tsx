@@ -30,15 +30,22 @@ export function FormasPagamentoCard() {
   const [estado, setEstado] = useState<EstadoDaLeitura>('carregando');
   const ler = useRef(soAMaisNova()).current;
 
+  // Leituras da lista no caminho (FIN-R5-09): o ativar que descarta alguma relê a lista inteira no fim.
+  const lendo = useRef(0);
   async function carregar() {
-    await ler(
-      () => api.formasPagamento() as Promise<any>,
-      (r) => {
-        setFormas(Array.isArray(r) ? r : []);
-        setEstado('ok');
-      },
-      () => setEstado('erro'),
-    );
+    lendo.current++;
+    try {
+      await ler(
+        () => api.formasPagamento() as Promise<any>,
+        (r) => {
+          setFormas(Array.isArray(r) ? r : []);
+          setEstado('ok');
+        },
+        () => setEstado('erro'),
+      );
+    } finally {
+      lendo.current--;
+    }
   }
   useEffect(() => {
     void carregar();
@@ -81,12 +88,15 @@ export function FormasPagamentoCard() {
     emCurso.current.add(f.id);
     setAlternando(new Set(emCurso.current));
     // A leitura da lista que ainda está no caminho não pinta mais nada (FIN-R3-16, parcial da rodada 4) — antes e depois.
+    let descartou = lendo.current > 0;
     ler.invalidar();
     try {
       const r: any = await api.ativarFormaPagamento(f.id, !f.ativo);
+      descartou ||= lendo.current > 0;
       ler.invalidar();
       setFormas((arr) => arr.map((x) => (x.id === f.id ? { ...x, ativo: !!(r?.ativo ?? !f.ativo) } : x)));
       setEstado('ok');
+      if (descartou) await carregar();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro');
       await carregar();
