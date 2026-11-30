@@ -17,6 +17,8 @@ export class ProntoDepoisDaTravaProcessor {
 
   constructor(private readonly delivery: DeliveryService) {}
 
+  // ONDE RODA: nos dois lados — o servidor da loja refaz os pedidos dele; a nuvem pula a loja com servidor ligado (V53, a
+  // condição está no `refazerProntoDoPedido`/consulta do `prontosDepoisDaTrava`).
   @Interval(60_000)
   async processar(): Promise<number> {
     if (this.rodando) return 0;

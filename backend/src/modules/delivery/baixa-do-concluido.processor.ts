@@ -42,6 +42,8 @@ export class BaixaDoConcluidoProcessor {
   ) {}
 
   /** `soEmpresas`: só para o teste (no CI as specs dividem o banco). O `@Interval` não passa nada. */
+  // ONDE RODA: nos dois lados — o servidor da loja conserta a PRÓPRIA loja (`EDGE_UNIDADE_ID`); a nuvem, só as lojas que nunca
+  // tiveram servidor (`edge_status`) — o filtro `deQuem` da consulta.
   @Interval(120_000)
   async processar(soEmpresas?: string[]): Promise<number> {
     if (this.rodando) return 0;

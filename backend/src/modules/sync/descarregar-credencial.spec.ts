@@ -1585,7 +1585,19 @@ descrever('a descarga não libera apagar o banco com linha fora da nuvem — rod
           const subiram = new Set<string>();
           for (const l of nuvem.envios.flat()) if (l.tabela === 'categoria_produto') for (const x of l.linhas ?? []) subiram.add(x.id);
           expect(ids.filter((id) => !subiram.has(id))).toEqual([]); // antes (10.001): a última ficava aqui e a descarga saía 0
-          expect(r.saida).not.toMatch(/o envio parou antes do fim|descarregar FALHOU/);
+          expect(r.saida).not.toMatch(/descarregar FALHOU/);
+          if (/o envio parou antes do fim/.test(r.saida)) {
+            // No CI as specs dividem o banco: outra spec pode gravar `categoria_produto` (de OUTRA empresa) enquanto este envio
+            // de 10 mil páginas anda — aí "parou antes do fim" é a resposta CERTA (há linha local depois do cursor). Só vale com
+            // essa linha de fora gravada durante o envio; sem ela, o aviso seria do nosso lote e o teste reprova.
+            const [{ n }] = await q(
+              `select count(*)::int as n from categoria_produto
+                where not (id = any($1::uuid[]))
+                  and updated_at > (select max(updated_at) from categoria_produto where id = any($1::uuid[]))`,
+              [ids],
+            );
+            expect(n).toBeGreaterThan(0);
+          }
         } finally {
           nuvem.srv.close();
         }
