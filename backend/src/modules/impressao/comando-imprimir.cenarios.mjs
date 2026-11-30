@@ -1,13 +1,19 @@
 // Cenários da regra do comando "imprimir" da nuvem no servidor da loja (edge/comando-imprimir.mjs — IMP-R1-05 e IMP-R1-06). Roda
 // em Node puro (o módulo é ESM; o jest é CommonJS) e imprime o resultado em JSON na última linha.
 import {
+  antesDeGravarOComando,
   comandoVelho,
   esperaDoTexto,
   esperaParaTexto,
   idDoJobDoComando,
   impressorasQueEsperam,
+  MAX_PAGINAS_DE_COMANDOS,
   pedirProximaPagina,
+  percorrerPaginasDeComandos,
   PRAZO_IMPRESSORA_DESCER_MS,
+  PRAZO_RECIBO_MS,
+  recibosDoTexto,
+  recibosParaTexto,
   respostaDoComandoImprimir,
 } from '../../../edge/comando-imprimir.mjs';
 
@@ -71,4 +77,59 @@ r.velho = {
 };
 // IMP-R2-13: a página seguinte só quando a página veio cheia e nenhum comando dela foi tratado.
 r.pagina = { cheiaToda: pedirProximaPagina(10, 10), umTratado: pedirProximaPagina(10, 9), incompleta: pedirProximaPagina(5, 5) };
+
+// Conferência da rodada 2 (30/11/2026).
+// IMP-R1-05: o RECIBO do comando. O que chega pela 1ª vez com mais de 48 h NÃO é "executado" sem imprimir (vira erro com o
+// motivo); o repetido (com recibo) não imprime de novo, com qualquer idade; o novo segue para gravar.
+{
+  const agora = 10_000_000_000;
+  const h = 3600_000;
+  const recibos = recibosDoTexto(recibosParaTexto(new Map([['cmd-feito', agora - 72 * h]]), agora)); // gravado e relido (reinício)
+  const decide = (comandoId, horas) => antesDeGravarOComando({ comandoId, criadoEm: new Date(agora - horas * h).toISOString(), agora, recibos });
+  r.recibo = {
+    primeiraVezCom49h: decide('cmd-novo', 49),
+    repetidoCom72h: decide('cmd-feito', 72),
+    repetidoCom1h: decide('cmd-feito', 1),
+    novoCom1h: decide('cmd-outro', 1),
+    semData: antesDeGravarOComando({ comandoId: 'cmd-x', criadoEm: null, agora, recibos }),
+    // O texto: ruim → vazio; o recibo que passou do prazo (35 dias sem a nuvem aceitar a confirmação) sai ao gravar.
+    textoRuim: recibosDoTexto('lixo').size + recibosDoTexto(null).size + recibosDoTexto('[1,2]').size,
+    prazo: (() => {
+      const m = new Map([['velho', agora - PRAZO_RECIBO_MS - 1], ['novo', agora - 1000]]);
+      return { texto: recibosParaTexto(m, agora), ficou: [...m.keys()] };
+    })(),
+  };
+}
+
+// IMP-R2-13: o LAÇO das páginas (`percorrerPaginasDeComandos`, que o sync-daemon usa). A nuvem tira os comandos das 50 impressoras
+// da lista de espera; os de impressoras ausentes FORA da lista chegam e ficam esperando no servidor. N ausentes fora da lista + 1
+// comando de uma impressora disponível no fim: em quantas páginas ele chega?
+{
+  const simular = async (ausentes, max = MAX_PAGINAS_DE_COMANDOS) => {
+    const todos = [...Array.from({ length: ausentes }, (_, i) => ({ id: `c${String(i).padStart(3, '0')}`, espera: true })), { id: 'disponivel', espera: false }];
+    const pedidos = [];
+    const tratados = [];
+    const buscar = async (depois) => {
+      pedidos.push(depois);
+      const i = depois ? todos.findIndex((c) => c.id === depois) + 1 : 0;
+      return todos.slice(i, i + 10);
+    };
+    const paginas = await percorrerPaginasDeComandos({
+      buscar,
+      max,
+      tratar: async (pagina) => {
+        tratados.push(...pagina.filter((c) => !c.espera).map((c) => c.id));
+        return pagina.filter((c) => c.espera).length;
+      },
+    });
+    return { paginas, chegou: tratados.includes('disponivel'), depois: pedidos.slice(1) };
+  };
+  r.laco = {
+    com9: await simular(9), // a 1ª página já traz o disponível
+    com10: await simular(10), // a 1ª página inteira esperando → a 2ª, depois do último
+    com11: await simular(11),
+    com60: await simular(60), // 6 páginas: além do teto de 5 por vez — chega na vez seguinte
+    jaRecebida: await percorrerPaginasDeComandos({ primeira: [{ id: 'a' }], buscar: async () => { throw new Error('não busca'); }, tratar: async () => 0 }),
+  };
+}
 console.log(JSON.stringify(r));
