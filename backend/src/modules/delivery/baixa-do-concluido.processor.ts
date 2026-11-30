@@ -5,6 +5,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { EsperaPorFalha } from '../../common/espera-por-falha';
 import { DeliveryService } from './delivery.service';
+import { guardarBaixaPendente, resolverBaixaPendente } from './baixa-pendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -25,6 +26,11 @@ import { DeliveryService } from './delivery.service';
  *
  * V84: o que não tem o que baixar (produto controlado sem ficha nem item) e o que falha seguidas vezes saem da consulta (pelo
  * `where`), para não tomar a vez dos outros.
+ *
+ * EST-R2-06 (rodada 4; mig 531): a falha guarda uma PENDÊNCIA durável (`estoque_baixa_pendente`, `baixa-pendente.ts`) — a da
+ * conclusão pelo painel e pelo "Receber", e a de cada volta desta rotina. As pendências abertas entram na volta SEM a janela de
+ * 48 h e com a espera gravada no banco: a baixa que cai por mais de 48 h, ou o servidor religado depois disso, não some mais.
+ * Fecham no desfecho: a saída feita, o cupom cancelado (EST-R4-02) ou nada a baixar.
  */
 @Injectable()
 export class BaixaDoConcluidoProcessor {
@@ -92,20 +98,60 @@ export class BaixaDoConcluidoProcessor {
          ${deQuem} ${soEstas} ${semOsDeFora}
        order by p.concluido_em
        limit ${this.lote}`);
+    // AS PENDÊNCIAS GUARDADAS (EST-R2-06, rodada 4; mig 531), sem a janela de 48 h: a baixa que falhou na conclusão ou numa volta
+    // desta rotina fica até o desfecho — depois de 48 h e depois de o servidor religar. A espera de cada uma está no banco
+    // (`proxima_tentativa_em`, no `where` com índice — V84). A mesma regra de quem conserta cada loja (`deQuem`).
+    const pend: any = await this.db
+      .execute(sql`
+        select p.pedido_id::text as id, p.tenant_id::text as tenant_id, p.comanda_id::text as comanda_id
+          from estoque_baixa_pendente p
+         where p.status = 'pendente' and p.proxima_tentativa_em <= clock_timestamp()
+           ${deQuem} ${soEstas}
+         order by p.proxima_tentativa_em
+         limit ${this.lote}`)
+      .catch((e: any) => {
+        // Sem a tabela (a migration ainda não chegou a esta máquina): a janela de 48 h segue cobrindo.
+        this.logger.warn(`baixa dos concluídos: as pendências não foram lidas — ${e?.message ?? e}`);
+        return [];
+      });
+    const vez = new Map<string, { id: string | null; tenant_id: string; comanda_id: string }>();
+    for (const p of [...((r?.rows ?? r ?? []) as any[]), ...((pend?.rows ?? pend ?? []) as any[])])
+      if (!vez.has(p.comanda_id)) vez.set(p.comanda_id, p);
     let baixados = 0;
-    for (const p of (r?.rows ?? r ?? []) as { id: string; tenant_id: string; comanda_id: string }[]) {
+    for (const p of vez.values()) {
+      const quem = p.id ?? `da venda ${p.comanda_id}`;
       try {
         const feito = await this.delivery.refazerBaixaDoConcluido(p.tenant_id, p.comanda_id);
-        this.falhou.deuCerto(p.id);
+        if (p.id) this.falhou.deuCerto(p.id);
+        await resolverBaixaPendente(
+          this.db,
+          p.tenant_id,
+          p.comanda_id,
+          feito === 'venda_desfeita' ? 'desfeita' : feito === 'sem_saida' ? 'sem_saida' : 'feita',
+        );
         if (feito === 'baixou') {
           baixados++;
-          this.logger.warn(`pedido ${p.id}: a baixa do estoque que tinha falhado na conclusão foi feita agora`);
-        } else if (feito === 'sem_saida') this.semSaidaAte.set(p.id, agora + 48 * 3_600_000);
-        else if (feito === 'venda_desfeita') this.logger.warn(`pedido ${p.id}: o cupom foi cancelado antes de a baixa ser refeita — nada sai`);
+          this.logger.warn(`pedido ${quem}: a baixa do estoque que tinha falhado na conclusão foi feita agora`);
+        } else if (feito === 'sem_saida' && p.id) this.semSaidaAte.set(p.id, agora + 48 * 3_600_000);
+        else if (feito === 'venda_desfeita') this.logger.warn(`pedido ${quem}: o cupom foi cancelado antes de a baixa ser refeita — nada sai`);
       } catch (e: any) {
-        const espera = this.falhou.falhou(p.id, agora);
+        const espera = p.id ? this.falhou.falhou(p.id, agora) : 0;
+        // A falha vira (ou continua) pendência durável: passa das 48 h e do reinício.
+        const [ped] = p.id
+          ? ((await this.db
+              .execute(sql`select unidade_id::text as unidade_id from pedido_externo where id = ${p.id}::uuid`)
+              .then((x: any) => x?.rows ?? x)
+              .catch(() => [])) as any[])
+          : [];
+        await guardarBaixaPendente(this.db, {
+          tenantId: p.tenant_id,
+          unidadeId: ped?.unidade_id ?? null,
+          comandaId: p.comanda_id,
+          pedidoId: p.id,
+          erro: e,
+        });
         this.logger.error(
-          `pedido ${p.id}: a baixa do estoque falhou de novo — ${e?.message ?? e}${espera ? ` (nova tentativa em ${Math.round(espera / 60_000)} min)` : ''}`,
+          `pedido ${quem}: a baixa do estoque falhou de novo — ${e?.message ?? e}${espera ? ` (nova tentativa em ${Math.round(espera / 60_000)} min)` : ''}`,
         );
       }
     }

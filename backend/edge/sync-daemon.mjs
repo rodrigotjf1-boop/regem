@@ -3390,6 +3390,9 @@ const DESCARTAVEL = new Set([
 // apagado. O que já foi entregue (ou recusado, com alerta) é histórico — não trava.
 const FILA_DE_SAIDA = new Set([
   'aviso_integracao',
+  // A baixa do estoque pendente do pedido concluído (mig 531, EST-R2-06): trabalho DESTA máquina (quem baixa é quem guarda);
+  // a pendência aberta ('pendente') é a baixa que ainda falta — não pode sumir num banco apagado.
+  'estoque_baixa_pendente',
 ]);
 const FILA_DE_SAIDA_PENDENTE = "status in ('pendente', 'enviando', 'aguardando_integracao')";
 

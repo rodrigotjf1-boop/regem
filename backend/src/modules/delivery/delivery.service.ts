@@ -153,6 +153,7 @@ import { AnotaAiService } from '../integracoes/anotaai/anotaai.service';
 import { mesclarNoConfigDaIntegracao } from '../integracoes/config-da-integracao';
 import { adaptar, DescontoCanal, PedidoNormalizado } from './adapters';
 import { ligarItemDoCanal, variacoesPorCodigo } from './ligacao-do-item';
+import { guardarBaixaPendente } from './baixa-pendente';
 import { observarChamadasExternas } from '../../common/chamadas-externas';
 import { botoesDaPortaria, pedidoJaPago } from '../../common/aviso-da-portaria';
 import {
@@ -872,6 +873,18 @@ export class DeliveryService {
    * da saída — uma saída só, mesmo com duas tentativas juntas). Devolve 'ja_baixado' (já tinha saída), 'baixou' ou
    * 'sem_saida' (o pedido não tem o que baixar). A falha da baixa sobe para quem chamou.
    */
+  /** A baixa da conclusão manual caiu: o log com o motivo e a pendência durável que a rotina refaz (EST-R2-06). Nunca lança. */
+  private async baixaDaConclusaoFalhou(tenantId: string, row: any, e: any): Promise<void> {
+    this.logger.error(`baixa de estoque FALHOU no pedido ${row.id} (comanda ${row.comandaId}): ${e?.message ?? e}`);
+    await guardarBaixaPendente(this.db, {
+      tenantId,
+      unidadeId: row.unidadeId ?? null,
+      comandaId: row.comandaId,
+      pedidoId: row.id ?? null,
+      erro: e,
+    });
+  }
+
   async refazerBaixaDoConcluido(
     tenantId: string,
     comandaId: string,
@@ -1968,11 +1981,8 @@ export class DeliveryService {
         // NUNCA engolir em silêncio: o pedido conclui de qualquer jeito (não dá para
         // segurar a entrega por causa do estoque), mas sem o MOTIVO ninguém descobre
         // por que o insumo não saiu — o saldo simplesmente para de bater.
-        .catch((e) =>
-          this.logger.error(
-            `baixa de estoque FALHOU no pedido ${row.id} (comanda ${row.comandaId}): ${e?.message ?? e}`,
-          ),
-        );
+        // E a falha guarda a PENDÊNCIA durável (EST-R2-06, rodada 4): a rotina refaz até o desfecho, passando das 48 h.
+        .catch((e) => this.baixaDaConclusaoFalhou(tenantId, row, e));
       await this.reconciliarDinheiro(tenantId, row);
     }
     void this.flash.flashPedidos([row.id]); // push IMEDIATO p/ a nuvem (app do entregador vê em segundos)
@@ -2741,11 +2751,8 @@ export class DeliveryService {
         // NUNCA engolir em silêncio: o pedido conclui de qualquer jeito (não dá para
         // segurar a entrega por causa do estoque), mas sem o MOTIVO ninguém descobre
         // por que o insumo não saiu — o saldo simplesmente para de bater.
-        .catch((e) =>
-          this.logger.error(
-            `baixa de estoque FALHOU no pedido ${row.id} (comanda ${row.comandaId}): ${e?.message ?? e}`,
-          ),
-        );
+        // E a falha guarda a PENDÊNCIA durável (EST-R2-06, rodada 4): a rotina refaz até o desfecho, passando das 48 h.
+        .catch((e) => this.baixaDaConclusaoFalhou(tenantId, row, e));
     // Totem em DINHEIRO cobrado aqui ("Cobrar e entregar"): a via do caixa sai agora, com "PAGO NO CAIXA" (pedido do dono,
     // 16/11/2026). O pago antes (no totem ou no "Receber pagamento") não imprime de novo.
     if (sessaoId && row.comandaId && ehServidorLocal() && DeliveryService.grupoCanal(row.canal ?? '') === 'totem')
