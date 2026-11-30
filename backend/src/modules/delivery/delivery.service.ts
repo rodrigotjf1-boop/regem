@@ -102,7 +102,7 @@ import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chav
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { ChegadaService } from '../chegada/chegada.service';
-import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
+import { EVENTO_TRAVA_DO_PEDIDO, PedidoTravaService, pedidoSemTravaSql } from '../pedido-trava/pedido-trava.service';
 import { VERSAO_MINIMA_DA_TRAVA } from '../pedido-trava/pedido-trava';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { validarTokenMP } from '../../common/mercadopago';
@@ -1882,6 +1882,21 @@ export class DeliveryService {
       }
       throw new ConflictException('O pedido mudou de etapa enquanto você avançava. A tela vai atualizar.');
     }
+    return this.depoisDoAvanco(tenantId, ped.status, row, novo, dados);
+  }
+
+  /**
+   * O que sai DEPOIS de gravar a etapa nova do pedido (a cozinha acompanha, estoque e gaveta na conclusão, o envio à nuvem,
+   * o webhook e o aviso a cada canal). Um lugar só: o `avancar` e o reflexo do "pronto" da cozinha (`refletirProntoDaCozinha`,
+   * que grava dentro da trava do pedido — KDS-R2-05) mandam os mesmos avisos.
+   */
+  private async depoisDoAvanco(
+    tenantId: string,
+    antes: string,
+    row: any,
+    novo: string,
+    dados?: { skipRastreio?: boolean },
+  ) {
     // O "Pronto" marcado na loja pelo painel (ou pelo PDV › Retirada) também fecha a etapa na cozinha (auditoria do KDS,
     // O11): a TV de senhas passa a mostrar a senha em "Pronto". Quando o pronto veio do próprio KDS (`aoProducaoPronto`,
     // só com todos os cartões prontos), não sobra cartão a mudar. Nunca segura o avanço do pedido — fica no log. Com
@@ -1919,7 +1934,7 @@ export class DeliveryService {
     // Cardápio Web — as ações da documentação deles, na ordem (`acoesDoCardapioWeb`, INT-R1-13): a retirada pronta é
     // preparada E liberada (ready + dispatch); a entrega pronta é ready; a que sai é dispatch (released); a concluída é
     // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá.
-    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, novo));
+    void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, antes, novo));
     // iFood: pronto → readyToPickup; despachado → dispatch.
     if (novo === 'pronto') void this.statusBackIfood(tenantId, row, 'ready');
     else if (novo === 'despachado') void this.statusBackIfood(tenantId, row, 'dispatch');
@@ -1986,28 +2001,140 @@ export class DeliveryService {
     return row;
   }
 
+  /**
+   * O REFLEXO DO "PRONTO" DA COZINHA NO PEDIDO DO CANAL, decidido DENTRO da trava do pedido (auditoria do KDS, rodada 2,
+   * KDS-R2-05 e DP-K2). Antes o ouvinte lia "a comanda está toda pronta" e a trava SOLTOS e só depois gravava:
+   *  · a alteração do cliente gravando o cartão novo (a batata) com o pedido preso não impedia o "pronto" — a leitura
+   *    da comanda era de antes dela, e o pedido ia a "pronto" (canal avisado) com a batata ainda na Chapa;
+   *  · a trava criada logo DEPOIS do "Pronto" do KDS recusava o reflexo (409 só no log) e ninguém o refazia quando ela
+   *    acabava — se o cliente desistisse ou mudasse só o endereço, o pedido ficava "em produção" para sempre.
+   * Agora o pedido do canal é preso para gravar (`for update`, a MESMA linha do `travar` e da alteração) e SÓ DEPOIS se
+   * relêem a comanda e a trava; a gravação condicional `confirmado → pronto` é na mesma transação; os avisos saem depois
+   * do commit (`depoisDoAvanco`, os mesmos do `avancar`). Com a trava valendo, não sobe — e é refeito quando ela acaba
+   * (`aoMudarATrava` e `prontosDepoisDaTrava`). Devolve o pedido lido (com `avancou`) ou null: sem pedido, a comanda ainda
+   * não pronta, ou a trava segurando.
+   */
+  async refletirProntoDaCozinha(
+    tenantId: string,
+    comandaId: string,
+    o: { algumPronto?: boolean } = {},
+  ): Promise<{ id: string; status: string; canal: string | null; pago: boolean | null; avancou: boolean } | null> {
+    const r = await this.db.transaction(async (tx: any) => {
+      const [ped] = await tx
+        .select({ id: pedidoExterno.id, status: pedidoExterno.status, canal: pedidoExterno.canal, pago: pedidoExterno.pago })
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.comandaId, comandaId)))
+        .limit(1)
+        .for('update');
+      if (!ped) return null;
+      // Item acrescentado depois do aceite vira um SEGUNDO card da mesma comanda: o pedido só está pronto (e o canal só é
+      // avisado) quando o último card fica pronto. Lido DEPOIS de prender o pedido: a alteração que gravava o cartão novo
+      // já confirmou (e ele conta) ou ainda nem começou (e vai achar o pedido em "pronto" e devolvê-lo à produção).
+      if (!(await this.producao.comandaTodaPronta(tenantId, comandaId, tx, o))) return null;
+      if (ped.status !== 'confirmado') return { ped, row: null };
+      // A trava do cliente (mig 517): o pedido não fica pronto enquanto ele confere a mudança — o reflexo volta quando ela
+      // acaba. Lida com o pedido preso: a trava não nasce entre esta leitura e a gravação.
+      if (this.travas && (await this.travas.travaAtiva(tenantId, ped.id, tx))) return null;
+      const [row] = await tx
+        .update(pedidoExterno)
+        .set({ status: 'pronto', prontoEm: new Date(), updatedAt: new Date() })
+        .where(and(eq(pedidoExterno.id, ped.id), eq(pedidoExterno.status, 'confirmado')))
+        .returning();
+      return { ped, row: row ?? null };
+    });
+    if (!r) return null;
+    if (r.row) await this.depoisDoAvanco(tenantId, 'confirmado', r.row, 'pronto'); // + status-back ready a cada canal
+    return { ...r.ped, status: r.row ? 'pronto' : r.ped.status, avancou: !!r.row };
+  }
+
+  /**
+   * A trava do cliente ACABOU (confirmou, desistiu, venceu, foi descartada ou liberada pela loja): o pronto da cozinha que
+   * ela segurou sobe agora (KDS-R2-05). Na NUVEM de uma loja com o servidor ligado, quem tem a cozinha e o pedido é o
+   * servidor da loja (V53): ele refaz pela varredura `prontosDepoisDaTrava`. Nunca lança (V3).
+   */
+  @OnEvent(EVENTO_TRAVA_DO_PEDIDO)
+  async aoMudarATrava(payload: { tenantId?: string; pedidoId?: string; trava?: unknown }) {
+    if (!payload?.tenantId || !payload?.pedidoId || payload.trava) return;
+    try {
+      await this.refazerProntoDoPedido(payload.tenantId, payload.pedidoId);
+    } catch (e: any) {
+      this.logger.warn(`pronto do pedido ${payload.pedidoId} depois da trava: ${e?.message ?? e}`);
+    }
+  }
+
+  /** O reflexo do pronto de UM pedido que a trava segurou (o ouvinte e a varredura). Só o "confirmado" com comanda. */
+  private async refazerProntoDoPedido(tenantId: string, pedidoId: string): Promise<boolean> {
+    const [p] = await this.db
+      .select({ status: pedidoExterno.status, comandaId: pedidoExterno.comandaId, unidadeId: pedidoExterno.unidadeId })
+      .from(pedidoExterno)
+      .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
+    if (!p || p.status !== 'confirmado' || !p.comandaId) return false;
+    if (!ehServidorLocal() && (await edgeAtivo(this.db, tenantId, p.unidadeId ?? null))) return false;
+    // `algumPronto`: este caminho não veio de um "Pronto" — o pedido sem cozinha (ou com tudo cancelado) não sobe.
+    return (await this.refletirProntoDaCozinha(tenantId, p.comandaId, { algumPronto: true }))?.avancou === true;
+  }
+
+  /**
+   * A VARREDURA dos prontos que a trava segurou (KDS-R2-05): o fim da trava nem sempre vira evento AQUI — ela vence pelo
+   * relógio, a mudança é decidida no servidor da loja (aplicada só com o endereço, ou recusada), ou o fim chega ao servidor
+   * da loja pelo sync. Pega o pedido "confirmado" que teve trava nas últimas 12 h, já não tem trava valendo e cuja cozinha
+   * está toda pronta (com pelo menos um cartão pronto), e refaz o reflexo (que relê tudo dentro da trava do pedido). As
+   * condições do pulo estão no `where` (V84); até 50 por volta, a mais antiga primeiro. Devolve quantos subiram.
+   */
+  // `soEmpresas`: só para o teste (no CI as specs dividem o banco); a rotina não passa nada.
+  async prontosDepoisDaTrava(o: { limite?: number; soEmpresas?: string[] } = {}): Promise<number> {
+    const limite = o.limite ?? 50;
+    const linhas: any = await this.db.execute(sql`
+      select p.tenant_id, p.id from pedido_externo p
+       where p.status = 'confirmado' and p.comanda_id is not null
+         ${o.soEmpresas?.length ? sql`and p.tenant_id in (${sql.join(o.soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}
+         and exists (select 1 from pedido_trava t
+                      where t.tenant_id = p.tenant_id and t.pedido_id = p.id and t.created_at > now() - interval '12 hours')
+         and ${pedidoSemTravaSql('p')}
+         ${
+           // Na NUVEM, a loja com o servidor ligado fica com ele (V53) — o pulo vai no `where` (V84), a MESMA régua do
+           // `edgeAtivo` (tabelas só da nuvem; no servidor da loja não se pergunta).
+           ehServidorLocal()
+             ? sql``
+             : sql`and not exists (select 1 from edge_status e
+                                    where e.tenant_id = p.tenant_id and e.recebido_em >= now() - make_interval(mins => ${EDGE_JANELA_MIN})
+                                      and (p.unidade_id is null or e.unidade_id = p.unidade_id or e.unidade_id is null))
+                   and not exists (select 1 from edge_heartbeat h
+                                    where h.tenant_id = p.tenant_id and h.recebido_em >= now() - make_interval(mins => ${EDGE_JANELA_MIN})
+                                      and (p.unidade_id is null or h.unidade_id = p.unidade_id or h.unidade_id is null))`
+         }
+         and exists (select 1 from producao_pedido c
+                      where c.tenant_id = p.tenant_id and c.comanda_id = p.comanda_id and c.destino_tipo = 'kds'
+                        and c.status in ('pronto', 'entregue'))
+         and not exists (select 1 from producao_pedido c
+                          where c.tenant_id = p.tenant_id and c.comanda_id = p.comanda_id and c.destino_tipo = 'kds'
+                            and c.status not in ('cancelado', 'pronto', 'entregue'))
+       order by p.updated_at, p.id
+       limit ${limite}`);
+    let n = 0;
+    for (const l of (linhas.rows ?? linhas) as any[]) {
+      try {
+        if (await this.refazerProntoDoPedido(String(l.tenant_id), String(l.id))) n++;
+      } catch (e: any) {
+        this.logger.warn(`pronto do pedido ${l.id} depois da trava (varredura): ${e?.message ?? e}`);
+      }
+    }
+    return n;
+  }
+
   // Reflexo do KDS: quando a produção da comanda fica 'pronto', o pedido de delivery
   // ligado sobe para 'pronto' no Painel (só se ainda estiver 'confirmado'). Idempotente
-  // e best-effort — nunca derruba o avanço do KDS.
+  // e best-effort — nunca derruba o avanço do KDS. Decide dentro da trava do pedido (`refletirProntoDaCozinha`).
   @OnEvent('producao.pronto')
   async aoProducaoPronto(payload: { tenantId: string; comandaId?: string | null }) {
     const tenantId = payload?.tenantId;
     const comandaId = payload?.comandaId;
     if (!tenantId || !comandaId) return;
-    let ped: { id: string; status: string; canal: string | null; pago: boolean | null } | undefined;
+    let ped: { id: string; status: string; canal: string | null; pago: boolean | null } | null = null;
     try {
-      // Item acrescentado depois do aceite vira um SEGUNDO card da mesma comanda: o pedido só
-      // está pronto (e o canal só é avisado) quando o último card fica pronto. O evento chega a
-      // cada card; os primeiros esperam.
-      if (!(await this.producao.comandaTodaPronta(tenantId, comandaId))) return;
-      [ped] = await this.db
-        .select({ id: pedidoExterno.id, status: pedidoExterno.status, canal: pedidoExterno.canal, pago: pedidoExterno.pago })
-        .from(pedidoExterno)
-        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.comandaId, comandaId)));
-      if (ped && ped.status === 'confirmado') {
-        // `de`: outro cartão que ficou pronto junto já pode ter levado o pedido a "pronto" — aí não avança de novo.
-        await this.avancar(tenantId, ped.id, { de: 'confirmado' }); // confirmado → pronto (+ status-back ready)
-      }
+      // A comanda ainda não toda pronta, ou a trava do cliente segurando: o pedido fica (e o totem não conclui).
+      ped = await this.refletirProntoDaCozinha(tenantId, comandaId);
+      if (!ped) return;
     } catch (e: any) {
       // Nunca derruba o avanço do KDS — mas o pedido que não subiu para "pronto" fica com o motivo.
       this.logger.warn(`pronto do KDS não refletido no pedido da comanda ${comandaId}: ${e?.message ?? e}`);

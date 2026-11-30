@@ -41,6 +41,7 @@ import {
   classificarReabertos,
   reabertosConferidos,
   resultadoDoCiente,
+  efeitoDoCiente,
   horaNaLoja,
   cartaoDaSenha,
   cartaoNaTela,
@@ -137,6 +138,9 @@ const MONO = 'JetBrains Mono, monospace';
 const TITULO = 'Archivo, sans-serif';
 // A hora no fuso da LOJA, não no do aparelho (KDS-R1-20).
 const hm = (d: Date) => horaNaLoja(d);
+// O "agora" que a tela MOSTRA (KDS-R1-20): o relógio do aparelho corrigido pelo do servidor — a mesma hora do resto da tela
+// (`nowMs`). Na TV 30 min adiantada, "Fila lida às", "sem conexão desde" e a hora dos avisos daqui saíam adiantados.
+const agoraCom = (relogio: { current: AmostraDoRelogio | null }) => new Date(Date.now() + (relogio.current?.desvio ?? 0));
 // Quantos avisos guardados a leitura dos pendentes devolve no máximo (o `limit 50` de `AlertaKdsService.pendentes`): a lista
 // cheia pode estar cortada, e aí a falta de um aviso não prova que ele levou "Ciente" (KDS-R1-23).
 const LIMITE_DOS_PENDENTES = 50;
@@ -489,7 +493,7 @@ export default function KdsPage() {
       if (!novos.length || !recebeAviso(avisosRef.current, 'chegou')) return;
       const ondeTxt = (c: any) =>
         c?.onde === 'balcao' ? `No balcão${c.obs ? ` · ${c.obs}` : ''}` : c?.onde === 'porta' ? `Na porta${c.obs ? `: ${c.obs}` : ''}` : c?.obs ?? 'Para retirar';
-      const em = new Date().toISOString();
+      const em = agoraCom(relogioRef).toISOString();
       setAlertas((prev) => [
         ...novos.map((p) => ({
           id: `cheg-${p.comandaId}`,
@@ -527,7 +531,7 @@ export default function KdsPage() {
       }
       alteracoesVistas.current = mapa;
       if (!novos.length) return;
-      const em = new Date().toISOString();
+      const em = agoraCom(relogioRef).toISOString();
       setAlertas((prev) => [
         ...novos.map((p) => ({
           id: `alt-${p.id}`,
@@ -568,7 +572,7 @@ export default function KdsPage() {
         }
       }
       travasVistas.current = mapa;
-      const em = new Date().toISOString();
+      const em = agoraCom(relogioRef).toISOString();
       setAlertas((prev) => {
         const sem = prev.filter((x) => !String(x.id).startsWith('trava-') || ativas.has(String(x.id)));
         const ja = new Set(sem.map((x) => String(x.id)));
@@ -595,9 +599,12 @@ export default function KdsPage() {
   // Devolve a fila nova (ou null se falhou) — o som de pedido novo confere se o cartão entrou NESTA tela.
   // O urgente que ainda espera o "Ciente" (mig 412): a tela recarregada, ou que ficou sem conexão, recupera do servidor —
   // antes ele se perdia. Só os tipos que esta tela recebe e os que são para este KDS; o que já está no rodapé não repete.
-  // Rota ausente (servidor da loja antes do `.zip`) ou sem login de pessoa: segue só com o que chega ao vivo.
+  // Rota ausente (servidor da loja antes do `.zip`): segue só com o que chega ao vivo. O KDS físico (só o token do
+  // aparelho) recupera pela rota do APARELHO (KDS-R2-07-b): antes ele saía aqui e a TV box que ficou sem conexão perdia o
+  // urgente guardado.
   const recuperarPendentes = useCallback(async () => {
-    if (!getToken()) return;
+    const aparelho = getToken() ? null : tokenDoAparelho();
+    if (!getToken() && !aparelho) return;
     // KDS-R1-23: só a leitura mais nova vale, e ela CONCILIA o rodapé (`conciliarPendentes`): o aviso que levou "Ciente"
     // noutra tela sai, e a leitura antiga que volta depois do evento do Ciente não o traz de volta.
     const seq = ++pendentesSeq.current;
@@ -606,7 +613,9 @@ export default function KdsPage() {
       // KDS-R2-07: o servidor filtra por este KDS e pelos tipos desta tela ANTES do limite (os 50 de outra estação não
       // escondem mais o urgente desta); o filtro daqui fica de segurança (servidor antigo, sem o filtro).
       const kds = kdsDestaTela(kdsRef.current, kdsAparelhoRef.current);
-      const r: any = await api.kdsAvisosPendentes({ kds, tipos: tiposQueRecebe(avisosRef.current) });
+      const r: any = aparelho
+        ? await api.kdsAparelhoAvisosPendentes(aparelho, tiposQueRecebe(avisosRef.current))
+        : await api.kdsAvisosPendentes({ kds, tipos: tiposQueRecebe(avisosRef.current) });
       if (seq !== pendentesSeq.current) return;
       const lista: any[] = Array.isArray(r) ? r : [];
       const doServidor = lista
@@ -681,7 +690,7 @@ export default function KdsPage() {
       // Mantém a fila atual, mas a cozinha FICA SABENDO que ela pode estar velha (erro, limite de chamadas, módulo
       // desligado, rede): antes a falha sumia e a tela vazia dizia "Nenhum pedido" com o "online" aceso (auditoria do
       // KDS, 11/11/2026; V37: a tela separa "vazio" de "não li"). A releitura de 30 s tenta de novo.
-      if (seq === filaSeq.current) setFalhaFila({ em: new Date(), motivo: String(e?.message ?? '').slice(0, 120) });
+      if (seq === filaSeq.current) setFalhaFila({ em: agoraCom(relogioRef), motivo: String(e?.message ?? '').slice(0, 120) });
       return null;
     }
   }, [avisarChegadas, avisarAlteracoes, avisarTravas, bip]);
@@ -914,7 +923,7 @@ export default function KdsPage() {
             titulo: `❌ Cancelado — ${ref}`,
             detalhe: 'Não preparar. Descartar o que já saiu.',
             prioridade: 'danger',
-            em: p.em ?? new Date().toISOString(),
+            em: p.em ?? agoraCom(relogioRef).toISOString(),
             restanteSeg: 0,
             fica: true,
             ciente: true,
@@ -952,7 +961,7 @@ export default function KdsPage() {
       setSemConexaoDesde(null);
       return;
     }
-    const desde = new Date();
+    const desde = agoraCom(relogioRef);
     const t = setTimeout(() => {
       setSemConexao(true);
       setSemConexaoDesde(desde);
@@ -966,16 +975,18 @@ export default function KdsPage() {
     // hora lida. Se o cartão mudou depois (cancelado, alterado de novo), o servidor recusa e a releitura mostra o novo.
     const c = pedidos.find((x) => x.id === id);
     const evento = c ? (c.status === 'cancelado' ? 'cancelado' : c.alteradoEm ? String(c.alteradoEm) : undefined) : undefined;
-    let r: { ok: boolean; motivo?: string } = { ok: true };
+    let falha: any = null;
     try {
       const aparelho = getToken() ? null : tokenDoAparelho();
       if (aparelho) await api.kdsAparelhoVisto(aparelho, id, evento);
       else await api.producaoVisto(id, evento);
     } catch (e: any) {
-      // 404: o cartão já saiu (outra tela marcou e ele foi embora) — vale como feito. O resto (sem rede, 409: o cartão
-      // mudou depois do que esta tela viu, 5xx) NÃO é feito: o aviso fica e a tela diz (KDS-R1-10, KDS-R1-35).
-      r = e?.status === 404 ? { ok: true } : { ok: false, motivo: e?.message || 'sem resposta do servidor' };
+      falha = e ?? {};
     }
+    // 404: o cartão já saiu (outra tela marcou e ele foi embora) — vale como feito. O resto (sem rede, 409: o cartão
+    // mudou depois do que esta tela viu, 5xx) NÃO é feito: o aviso fica e a tela diz (KDS-R1-10, KDS-R1-35).
+    const ef = efeitoDoCiente(falha);
+    const r: { ok: boolean; motivo?: string } = ef.tirar ? { ok: true } : { ok: false, motivo: ef.motivo };
     if (r.ok) setAlertas((prev) => prev.filter((a) => a.id !== `alt-${id}`));
     await carregarFila();
     return r;
@@ -990,16 +1001,21 @@ export default function KdsPage() {
       mostrarToque(r.ok ? `Ciente: ${nome}` : `Não confirmei o Ciente: ${r.motivo}. Tente de novo.`, !r.ok);
       return;
     }
-    // O aviso guardado (mig 412): o "Ciente" fica registrado (quem e quando) e sai das outras telas. Sem login de pessoa
-    // (aparelho só com o token), vale só nesta tela, como antes.
-    if (a.servidor && getToken()) {
+    // O aviso guardado (mig 412): o "Ciente" fica registrado (quem e quando) e sai das outras telas. O KDS físico (só o token
+    // do aparelho) também, pela rota do aparelho — o KDS e a loja saem do token (KDS-R2-07-b; antes valia só nesta tela).
+    const aparelho = getToken() ? null : tokenDoAparelho();
+    if (a.servidor && (getToken() || aparelho)) {
+      let falha: any = null;
       try {
-        await api.kdsAvisoCiente(a.id, kdsRef.current || null);
+        if (aparelho) await api.kdsAparelhoAvisoCiente(aparelho, a.id);
+        else await api.kdsAvisoCiente(a.id, kdsRef.current || null);
       } catch (e: any) {
-        if (e?.status !== 404) {
-          mostrarToque(`Não confirmei o Ciente: ${e?.message || 'sem resposta do servidor'}. Tente de novo.`, true);
-          return; // o aviso fica na tela
-        }
+        falha = e ?? {};
+      }
+      const ef = efeitoDoCiente(falha);
+      if (!ef.tirar) {
+        mostrarToque(`Não confirmei o Ciente: ${ef.motivo}. Tente de novo.`, true);
+        return; // o aviso fica na tela
       }
       marcarConfirmado(a.id);
     }
@@ -1073,7 +1089,7 @@ export default function KdsPage() {
   const aConferirRef = useRef<{ c: CanalPausadoNoKds; depoisDe: number }[]>([]);
   const anunciarReabertos = (reabertos: CanalPausadoNoKds[]) => {
     if (!reabertos.length || !recebeAviso(avisosRef.current, 'pausa')) return;
-    const em = new Date().toISOString();
+    const em = agoraCom(relogioRef).toISOString();
     setAlertas((prev) => [
       ...reabertos.map((c) => ({
         id: `reab-${c.canal}-${c.ate}`,
@@ -1587,7 +1603,7 @@ export default function KdsPage() {
             <button
               type="button"
               className="k-fbt"
-              onClick={() => void carregarFila().then((l) => l && mostrarToque(`Fila lida às ${hm(new Date())}`))}
+              onClick={() => void carregarFila().then((l) => l && mostrarToque(`Fila lida às ${hm(agoraCom(relogioRef))}`))}
             >
               Tentar agora
             </button>

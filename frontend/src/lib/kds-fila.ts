@@ -657,7 +657,7 @@ export function novosNaTela(
 //  · o que esta tela já soube que foi confirmado (o evento ou o próprio Ciente) nunca volta;
 //  · o aviso do servidor que não está mais pendente sai — só se chegou ANTES desta leitura começar (o que chegou ao vivo
 //    no meio dela fica) e só se a lista veio inteira (com o limite de 50, a falta não prova o Ciente).
-export function conciliarPendentes<T extends { id: string; servidor?: boolean; ciente?: boolean }>(
+export function conciliarPendentes<T extends { id: string; servidor?: boolean; fica?: boolean }>(
   prev: T[],
   doServidor: T[],
   o: { inicioMs: number; chegouEm: Map<string, number>; confirmados: Set<string>; completa: boolean },
@@ -665,8 +665,10 @@ export function conciliarPendentes<T extends { id: string; servidor?: boolean; c
   const pendentes = new Set(doServidor.map((a) => a.id));
   const fica = prev.filter((x) => {
     if (o.confirmados.has(x.id)) return false;
-    // Só o aviso guardado que espera "Ciente" está na lista dos pendentes: o informativo (que some sozinho) não sai por ela.
-    if (!x.servidor || !x.ciente || !o.completa || pendentes.has(x.id)) return true;
+    // Só o aviso guardado que FICA até o "Ciente" está na lista dos pendentes (o servidor lista `and a.fica`, a mesma
+    // regra daqui): o informativo e o URGENTE que não fica (tem o botão "Ciente", mas some no fim do tempo) nunca vêm
+    // nela — a falta deles não prova o Ciente (DP-01: o urgente sumia na 1ª reconexão, sem ninguém tocar).
+    if (!x.servidor || !x.fica || !o.completa || pendentes.has(x.id)) return true;
     return (o.chegouEm.get(x.id) ?? 0) >= o.inicioMs;
   });
   const novos = doServidor.filter((a) => !o.confirmados.has(a.id) && !fica.some((x) => x.id === a.id));
@@ -697,6 +699,33 @@ export function reabertosConferidos(
 
 // O "CIENTE" DO CANCELADO PELO TECLADO (KDS-R1-35): a tela dizia "D-17: cancelado — saiu da tela" mesmo com o Visto
 // recusado, e o cartão continuava. O texto segue o resultado de CADA Visto do pedido.
+/**
+ * O que a resposta do "Ciente" (aviso guardado) ou do "Visto" (cartão alterado/cancelado) faz na tela (KDS-R1-10): o aviso
+ * só sai quando o servidor confirmou (`falha` vazia) ou disse que ele já não existe (404 — outra tela confirmou e ele foi
+ * embora). Sem rede (status 0/ausente), 409 (mudou depois do que esta tela viu) e 5xx: o aviso FICA, com o motivo — antes
+ * a tela o tirava, a chamada falhava calada e a reconexão o devolvia.
+ */
+export function efeitoDoCiente(falha?: { status?: unknown; message?: unknown } | null): { tirar: boolean; motivo?: string } {
+  if (!falha || falha.status === 404) return { tirar: true };
+  return { tirar: false, motivo: typeof falha.message === 'string' && falha.message ? falha.message : 'sem resposta do servidor' };
+}
+
+/**
+ * A troca dos destinos de produção do produto FALHOU (KDS-R2-06): o servidor desfaz tudo (transação) e o destino que
+ * funcionava continua — mas a tela seguia mostrando a seleção NÃO salva ("Montagem" marcada, o servidor com "Chapa"). Agora
+ * a seleção volta à que o servidor tem: a relida (`relidos`, a lista de `destinosProduto`) ou, se nem a releitura veio, a
+ * última que esta tela sabe salva (`salvos`).
+ */
+export function destinosDepoisDaFalha(relidos: unknown, salvos: string[], motivo: string): { selecao: string[]; mensagem: string } {
+  const lista = Array.isArray(relidos)
+    ? relidos.map((d: any) => (typeof d?.equipamentoId === 'string' ? d.equipamentoId : null)).filter((x): x is string => !!x)
+    : null;
+  return {
+    selecao: lista ?? [...salvos],
+    mensagem: `Nada mudou: o destino de produção continua o de antes. ${motivo}`.trim(),
+  };
+}
+
 export function resultadoDoCiente(ident: string, oks: boolean[]): { texto: string; erro: boolean } {
   return oks.length && oks.every(Boolean)
     ? { texto: `${ident}: cancelado — saiu da tela`, erro: false }

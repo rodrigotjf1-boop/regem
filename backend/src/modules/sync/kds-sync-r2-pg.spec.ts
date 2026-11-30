@@ -97,6 +97,44 @@ descrever('KDS — a nuvem recebendo da loja (push)', () => {
     expect((await q('select status from producao_pedido where id = $1', [id2]))[0].status).toBe('cancelado');
   });
 
+  // Os casos que o relatório pediu e faltavam: as marcas IGUAIS e a cadeia de três estações; e o empate total.
+  const MARCA = '2026-11-29T10:05:00.000Z';
+  const marcar = (id: string, iso: string) =>
+    q(`begin; select set_config('regem.sync','on',true); update producao_pedido set updated_at = '${iso}' where id = '${id}'; commit;`);
+  const PASSAGENS_2 = [...PASSAGEM_CHAPA, { kds: '00000000-0000-4000-8000-000000000002', pronto: '2026-11-29T10:03:00.000Z' }];
+
+  it('KDS-R2-04: marcas IGUAIS — a cópia da loja com a passagem vence a da nuvem sem ela', async () => {
+    const id = await novoCartao('preparo');
+    await marcar(id, MARCA);
+    await mandar('producao_pedido', { ...(await linhaDe('producao_pedido', id)), status: 'recebido', estacoes: PASSAGEM_CHAPA, updated_at: MARCA });
+    const r = (await q('select status, estacoes from producao_pedido where id = $1', [id]))[0];
+    expect(r).toMatchObject({ status: 'recebido' });
+    expect(r.estacoes).toHaveLength(1);
+  });
+
+  it('KDS-R2-04: cadeia de três estações — a loja no Despacho (2 passagens) vence a nuvem na Montagem (1), mesmo mais velha', async () => {
+    const id = await novoCartao('preparo', PASSAGEM_CHAPA); // a nuvem: na Montagem, em preparo, data mais nova
+    await envelhecer('producao_pedido', id, 1 * MIN);
+    await mandar('producao_pedido', { ...(await linhaDe('producao_pedido', id)), status: 'recebido', estacoes: PASSAGENS_2, updated_at: agoraMenos(3 * MIN) });
+    expect((await q('select estacoes from producao_pedido where id = $1', [id]))[0].estacoes).toHaveLength(2);
+    // e a volta: a cópia com 1 passagem (mais nova) não desfaz as 2
+    await mandar('producao_pedido', { ...(await linhaDe('producao_pedido', id)), status: 'preparo', estacoes: PASSAGEM_CHAPA, updated_at: new Date().toISOString() });
+    expect((await q('select estacoes from producao_pedido where id = $1', [id]))[0].estacoes).toHaveLength(2);
+  });
+
+  it('KDS-R2-04: empate TOTAL (mesma marca, mesmas passagens) — a situação mais adiantada vence, nas duas ordens', async () => {
+    // a nuvem "recebido", a loja "preparo": vence "preparo"
+    const id = await novoCartao('recebido', PASSAGEM_CHAPA);
+    await marcar(id, MARCA);
+    await mandar('producao_pedido', { ...(await linhaDe('producao_pedido', id)), status: 'preparo', updated_at: MARCA });
+    expect((await q('select status from producao_pedido where id = $1', [id]))[0].status).toBe('preparo');
+    // a nuvem "preparo", a loja "recebido": fica "preparo" (antes: cada lado ficava com o seu para sempre)
+    const id2 = await novoCartao('preparo', PASSAGEM_CHAPA);
+    await marcar(id2, MARCA);
+    await mandar('producao_pedido', { ...(await linhaDe('producao_pedido', id2)), status: 'recebido', updated_at: MARCA });
+    expect((await q('select status from producao_pedido where id = $1', [id2]))[0].status).toBe('preparo');
+  });
+
   it('KDS-R1-03: o item "removido" da loja vence o "ok" daqui mesmo mais velho; o "ok" da loja não tira o "removido" daqui', async () => {
     const cartao = await novoCartao('preparo');
     const item = randomUUID();
@@ -213,6 +251,36 @@ descrever('KDS — o servidor da loja recebendo da nuvem (pull)', () => {
     r = (await q('select status, estacoes from producao_pedido where id = $1', [id2]))[0];
     expect(r.status).toBe('recebido');
     expect(r.estacoes).toHaveLength(1);
+  });
+
+  it('KDS-R2-04: marcas iguais, cadeia de três estações e o empate TOTAL — o mesmo resultado do envio', async () => {
+    await q(`alter table producao_pedido add column if not exists destino_equipamento_id uuid`);
+    const MARCA = '2026-11-29T10:05:00.000Z';
+    const PASSAGENS_2 = [...PASSAGEM_CHAPA, { kds: '00000000-0000-4000-8000-000000000002', pronto: '2026-11-29T10:03:00.000Z' }];
+    const ler = async (id: string) => (await q('select status, estacoes from producao_pedido where id = $1', [id]))[0];
+    // marcas iguais: a passagem da nuvem entra
+    const a = randomUUID();
+    await descer('producao_pedido', { id: a, status: 'preparo', estacoes: [], destino_equipamento_id: null, updated_at: MARCA });
+    await descer('producao_pedido', { id: a, status: 'recebido', estacoes: PASSAGEM_CHAPA, destino_equipamento_id: null, updated_at: MARCA });
+    expect((await ler(a)).estacoes).toHaveLength(1);
+    // cadeia: 2 passagens daqui não voltam a 1 pela cópia mais nova; 2 da nuvem entram sobre 1 daqui mais nova
+    const b = randomUUID();
+    await descer('producao_pedido', { id: b, status: 'recebido', estacoes: PASSAGENS_2, destino_equipamento_id: null, updated_at: agoraMenos(3 * MIN) });
+    await descer('producao_pedido', { id: b, status: 'preparo', estacoes: PASSAGEM_CHAPA, destino_equipamento_id: null, updated_at: new Date().toISOString() });
+    expect((await ler(b)).estacoes).toHaveLength(2);
+    const c = randomUUID();
+    await descer('producao_pedido', { id: c, status: 'preparo', estacoes: PASSAGEM_CHAPA, destino_equipamento_id: null, updated_at: new Date().toISOString() });
+    await descer('producao_pedido', { id: c, status: 'recebido', estacoes: PASSAGENS_2, destino_equipamento_id: null, updated_at: agoraMenos(3 * MIN) });
+    expect((await ler(c)).estacoes).toHaveLength(2);
+    // empate total: a situação mais adiantada, nas duas ordens (o mesmo do envio — as pontas convergem)
+    const d = randomUUID();
+    await descer('producao_pedido', { id: d, status: 'recebido', estacoes: PASSAGEM_CHAPA, destino_equipamento_id: null, updated_at: MARCA });
+    await descer('producao_pedido', { id: d, status: 'preparo', estacoes: PASSAGEM_CHAPA, destino_equipamento_id: null, updated_at: MARCA });
+    expect((await ler(d)).status).toBe('preparo');
+    const e = randomUUID();
+    await descer('producao_pedido', { id: e, status: 'preparo', estacoes: PASSAGEM_CHAPA, destino_equipamento_id: null, updated_at: MARCA });
+    await descer('producao_pedido', { id: e, status: 'recebido', estacoes: PASSAGEM_CHAPA, destino_equipamento_id: null, updated_at: MARCA });
+    expect((await ler(e)).status).toBe('preparo');
   });
 
   it('KDS-R1-03: o "removido" daqui não volta a "ok"; o "removido" da nuvem entra mesmo mais velho', async () => {

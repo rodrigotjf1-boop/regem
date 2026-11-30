@@ -37,14 +37,17 @@ export function tamanhosDaTela(v: unknown): Tamanhos {
   return t;
 }
 
-/** Confere os tamanhos enviados: só os três campos, cada um inteiro, de 10 em 10, de 60 a 160. A mensagem do erro, ou null. */
+/**
+ * Confere os tamanhos enviados: só os três campos conhecidos, cada um inteiro, de 10 em 10, de 60 a 160. PARCIAL vale
+ * (auditoria do KDS, rodada 2, de passagem do KDS-R1-32): a gaveta manda só o tamanho que mudou — mandar os três desfazia
+ * o tamanho que outra aba acabara de salvar. A mensagem do erro, ou null.
+ */
 export function erroDosTamanhos(v: unknown): string | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'Tamanhos inválidos.';
   const o = v as Record<string, unknown>;
   for (const k of Object.keys(o)) if (!(CAMPOS_TAMANHO as readonly string[]).includes(k)) return `Tamanho desconhecido: ${k}.`;
   for (const c of CAMPOS_TAMANHO) {
-    if (!(c in o)) return 'Informe os três tamanhos: Pronto, Preparando e títulos.';
-    if (!tamanhoValido(o[c])) return `O tamanho vai de ${TAMANHO_MIN}% a ${TAMANHO_MAX}%, de ${TAMANHO_PASSO} em ${TAMANHO_PASSO}.`;
+    if (c in o && !tamanhoValido(o[c])) return `O tamanho vai de ${TAMANHO_MIN}% a ${TAMANHO_MAX}%, de ${TAMANHO_PASSO} em ${TAMANHO_PASSO}.`;
   }
   return null;
 }

@@ -298,7 +298,14 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
 - **Cliente alterando o pedido** (desde 28/11/2026, mig 517): enquanto o cliente confere pelo WhatsApp uma mudança no
   pedido já feito (até 10 minutos; com o Pix do item novo, até ele ser pago ou vencer), o "Pronto" da cozinha espera — o
   pedido fica em `recebido`/`preparo` nesse tempo e só depois avança. O retrato não muda de formato: é um pedido que
-  demora mais na etapa, não um atraso da cozinha.
+  demora mais na etapa, não um atraso da cozinha. **Desde 30/11/2026 (auditoria do KDS, rodada 2, conferência):** o
+  "pronto" do pedido do canal espera a alteração que está sendo gravada (o pedido novo da cozinha da mesma venda conta) e,
+  quando a cozinha terminou durante a conferência do cliente, sobe assim que ela acaba (antes o pedido do canal podia
+  ficar "em produção" com a cozinha toda `pronto`).
+- **Passagem e sincronismo** (desde 30/11/2026, a mesma conferência): o KDS desligado (revogado) no instante do "Pronto" da
+  estação anterior não recebe o pedido — ele vai ao seguinte ligado (antes podia parar no desligado, fora de toda fila);
+  e quando a loja e a nuvem gravam o mesmo pedido da cozinha na mesma hora, com o mesmo número de passagens e etapas
+  diferentes, as duas ficam com a etapa mais adiantada. O formato do retrato não muda.
 - **Retirada finalizada pelo canal** (desde 11/11/2026; ex.: a loja finaliza na Anota Aí): o pedido da cozinha sai como
   `entregue` mesmo quando a cobrança ainda fica no balcão do Regem (retirada a pagar) — antes ficava `recebido` para sempre.
 - **Pedido que já saiu da loja, em qualquer ordem** (desde 29/11/2026, mig 521): o pedido da cozinha que nasce DEPOIS de

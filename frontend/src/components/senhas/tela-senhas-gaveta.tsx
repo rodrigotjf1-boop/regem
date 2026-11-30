@@ -115,7 +115,13 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
       if (!carregado) return;
       const corpo = soOQueMudou(carregado, { tamanhos, prontoMin, som });
       const r: any = await api.salvarAjustesDaTelaSenhas(equipamento.id, corpo);
-      const t = tamanhosValidos(r?.tamanhos ?? tamanhos);
+      // O que o servidor devolveu (o que as TVs usam agora, com o que outra aba salvou no meio-tempo) vira a base E o que a
+      // gaveta mostra (KDS-R1-32: só a base mudava — o 2º salvar da mesma gaveta devolvia o tempo antigo).
+      const agora = depoisDeSalvar(r, { tamanhos, prontoMin, som });
+      const t = tamanhosValidos(agora.tamanhos);
+      setTamanhos(t);
+      setProntoMin(agora.prontoMin);
+      setSom(agora.som);
       // O padrão salvo vira ajuste da rede (o servidor grava na linha da empresa); o da loja continua da loja.
       const virouRede = (o: Origem, mudou: boolean): Origem => (mudou && o === 'padrao' ? 'rede' : o);
       setCarregado((c) =>
@@ -123,8 +129,8 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
           ? {
               ...c,
               tamanhos: t,
-              prontoMin: Number(r?.prontoMin ?? prontoMin),
-              som: r?.som ?? som,
+              prontoMin: agora.prontoMin,
+              som: agora.som,
               origem: { prontoMin: virouRede(c.origem.prontoMin, corpo.prontoMin !== undefined), som: virouRede(c.origem.som, corpo.som !== undefined) },
             }
           : c,
