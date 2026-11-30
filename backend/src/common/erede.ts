@@ -239,11 +239,20 @@ export async function reembolsarPagamentoRede(c: CredencialRede, tid: string, va
  * `GET /v2/transactions/{tid}/refunds/{refundId}`): `status` Done (efetivada), Denied (negada) ou Processing. Outro valor, ou a
  * resposta sem `status`, segue em processamento — só Done fecha. Lança em falha da consulta (quem chama tenta na próxima).
  */
-export async function consultarDevolucaoRede(c: CredencialRede, tid: string, refundId: string): Promise<'done' | 'denied' | 'processing'> {
+export async function consultarDevolucaoRede(
+  c: CredencialRede,
+  tid: string,
+  refundId: string,
+): Promise<{ status: 'done' | 'denied' | 'processing'; valor: number | null }> {
   const r = await chamar(c, `${urlTransacoes()}/${encodeURIComponent(tid)}/refunds/${encodeURIComponent(refundId)}`, { method: 'GET' }, FIN_TIMEOUT_CONSULTA_MS);
   if (r.status !== 200) throw new Error(falha(r, 'consulta da devolução'));
   const s = String(r.j?.status ?? '').trim();
-  return s === 'Done' ? 'done' : s === 'Denied' ? 'denied' : 'processing';
+  // `amount` = o valor da devolução, em centavos (a doc): o que de fato voltou (FIN-R4-04 — comparar com o pago).
+  const centavosDevolvidos = Number(r.j?.amount);
+  return {
+    status: s === 'Done' ? 'done' : s === 'Denied' ? 'denied' : 'processing',
+    valor: Number.isFinite(centavosDevolvidos) && centavosDevolvidos > 0 ? centavosDevolvidos / 100 : null,
+  };
 }
 
 /** "Testar conexão": faz o login com o PV e a chave (sem cobrar nada). */

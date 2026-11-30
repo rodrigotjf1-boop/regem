@@ -130,7 +130,7 @@ export async function reembolsarPagamentoPagBank(
   token: string,
   orderId: string,
   valor?: number,
-): Promise<{ id: string; status: string; situacao: 'feito' | 'processando' }> {
+): Promise<{ id: string; status: string; situacao: 'feito' | 'processando'; devolvido: number | null }> {
   const ord = await fetch(`${API}/orders/${orderId}`, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(FIN_TIMEOUT_CONSULTA_MS),
@@ -151,7 +151,7 @@ export async function reembolsarPagamentoPagBank(
     throw new Error(`PagBank refund ${res.status}: ${txt.slice(0, 200)}`);
   }
   const j: any = await res.json();
-  return { id: String(j.id ?? charge.id), status: String(j.status ?? 'CANCELED'), situacao: situacaoDaCobrancaDevolvida(j, valor == null) };
+  return { id: String(j.id ?? charge.id), status: String(j.status ?? 'CANCELED'), situacao: situacaoDaCobrancaDevolvida(j, valor == null), devolvido: devolvidoDaCobranca(j) };
 }
 
 /**
@@ -169,13 +169,23 @@ export function situacaoDaCobrancaDevolvida(charge: any, total = true): 'feito' 
   return Number.isFinite(valor) && valor > 0 && Number.isFinite(devolvido) && devolvido >= valor ? 'feito' : 'processando';
 }
 
-/** O desfecho da devolução TOTAL pelo pedido (`GET /orders/{id}`): alguma cobrança devolvida por inteiro = 'feito'. */
-export async function situacaoDaDevolucaoPagBank(token: string, orderId: string): Promise<'feito' | 'processando'> {
+/** Quanto a cobrança diz que voltou ao cliente (`amount.summary.refunded`, em centavos) — em reais; sem o campo, `null`. */
+export function devolvidoDaCobranca(charge: any): number | null {
+  const c = Number(charge?.amount?.summary?.refunded);
+  return Number.isFinite(c) && c > 0 ? c / 100 : null;
+}
+
+/**
+ * O desfecho da devolução TOTAL pelo pedido (`GET /orders/{id}`): alguma cobrança devolvida por inteiro = 'feito', com o que ela
+ * diz que voltou (FIN-R4-04 — comparar com o pago).
+ */
+export async function situacaoDaDevolucaoPagBank(token: string, orderId: string): Promise<{ situacao: 'feito' | 'processando'; devolvido: number | null }> {
   const ord = await fetch(`${API}/orders/${orderId}`, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(FIN_TIMEOUT_CONSULTA_MS),
   });
   if (!ord.ok) throw new Error(`PagBank order ${ord.status}`);
   const oj: any = await ord.json();
-  return (oj?.charges ?? []).some((c: any) => situacaoDaCobrancaDevolvida(c) === 'feito') ? 'feito' : 'processando';
+  const devolvida = (oj?.charges ?? []).find((c: any) => situacaoDaCobrancaDevolvida(c) === 'feito');
+  return devolvida ? { situacao: 'feito', devolvido: devolvidoDaCobranca(devolvida) } : { situacao: 'processando', devolvido: null };
 }

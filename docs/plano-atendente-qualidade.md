@@ -47,6 +47,9 @@ Pedido do dono (29/11/2026, depois da noite simulada da A2 — `docs/plano-atend
 
 ### Q1 — Catálogo vivo das situações + avaliação automática (a base de tudo; sem mudar o produto)
 
+**Situação (29/11/2026):** o catálogo está em `docs/atendimento-situacoes.md` — 65 situações em 6 grupos, cada uma com a regra
+de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de desenvolvimento (pendência 5).
+
 - **Catálogo** (`docs/atendimento-situacoes.md` + o mesmo em código para a avaliação): cada situação com o exemplo de fala, o jeito
   do cliente (impaciente, confuso, irritado, idoso, com pressa, que só manda áudio, que só manda a localização), **o que o
   atendente deve fazer** (resolver com qual ferramenta, ou passar à equipe com qual nível da triagem) e **o que conta como
@@ -104,8 +107,9 @@ Pedido do dono (29/11/2026, depois da noite simulada da A2 — `docs/plano-atend
 
 ### Q5 — "Entregador chegando" para apartamento e condomínio
 
-- Quando o complemento ou a referência indicam apartamento, bloco, torre ou condomínio, um aviso personalizado ("o entregador
-  chega em ~N min — já deixa a portaria avisada"), **uma vez por pedido**, pelo tempo estimado (a posição do app do entregador +
+- Quando o complemento ou a referência indicam apartamento, bloco, torre ou condomínio, um aviso personalizado que diz que o
+  entregador **está chegando e pergunta se o cliente pode aguardar na portaria** (o dono, 29/11: "avisar que está chegando, se
+  pode aguardar na portaria"), **uma vez por pedido**, pelo tempo estimado (a posição do app do entregador +
   OSRM) ou, sem rastreio, pela distância. Entrega da plataforma (iFood/99 com entregador deles) fica de fora — ela avisa. Fora
   das 24 h, o modelo `chegando` que já existe. N e a distância: decisão Q-6.
 
@@ -125,9 +129,9 @@ Pedido do dono (29/11/2026, depois da noite simulada da A2 — `docs/plano-atend
   gravação no código da versão em uso (hoje o Regem manda só `composing` — `whatsapp/whatsapp.service.ts`, `mostrarDigitando`).
 - **Impaciente** (várias mensagens seguidas, ligações seguidas, irritação): resposta curta, **em áudio**, e subida na triagem.
 
-### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`)
+### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`) — POR ÚLTIMO (o dono, 29/11: "deixando a ligação para o fim")
 
-- **F1** (recomendada primeiro): detectar e contar a ligação, responder por áudio no WhatsApp ("vi que você ligou…") e subir a
+- **F1** (a primeira das ligações): detectar e contar a ligação, responder por áudio no WhatsApp ("vi que você ligou…") e subir a
   prioridade. Na oficial pede o número **fora da coexistência**, limite ≥ 2.000 e o recurso ligado na Meta; na Evolution, o evento
   `CALL`. **[confirmar]** o número da loja (coexistência e limite) antes de começar.
 - **F2**: a equipe atende e liga pela plataforma (WebRTC no navegador; R$ 0,0556/min para ligar). **F3**: voz com IA — depois.
@@ -136,7 +140,7 @@ Pedido do dono (29/11/2026, depois da noite simulada da A2 — `docs/plano-atend
 
 | Nº | Decisão | Recomendada | Por quê |
 |---|---|---|---|
-| Q-1 | Ordem | VPS (segunda) → Q1 → protótipo da Q2 → Q4/Q5/Q6 → Q7 → Q8 F1 → Q3 caso a caso | A avaliação mede tudo o que vem depois; Q4–Q6 são pequenas e de efeito rápido |
+| Q-1 | Ordem | **APROVADA pelo dono em 29/11/2026** ("vamos iniciar o processo das fases apresentadas, deixando a ligação para o fim"): VPS (segunda) → Q1 → protótipo da Q2 → Q4/Q5/Q6 → Q7 → Q3 caso a caso → Q8 | A avaliação mede tudo o que vem depois; Q4–Q6 são pequenas e de efeito rápido; as ligações por último |
 | Q-2 | Níveis da triagem | os 5 acima, com os tempos-alvo | Linguagem conhecida (cores do hospital) e tempos que cabem na operação |
 | Q-3 | Ordem dentro do nível | quem espera há mais tempo primeiro | Na triagem, a espera conta; hoje o mais novo fica em cima |
 | Q-4 | Quem classifica | IA propõe + Regem confere sinais; vale o maior | A IA lê o tom; os sinais não dependem da IA acertar |
@@ -146,7 +150,10 @@ Pedido do dono (29/11/2026, depois da noite simulada da A2 — `docs/plano-atend
 
 ## Pendências do dono
 
-1. **A troca da VPS na segunda** (roteiro nos Documentos) — antes de calibrar o "nunca instantâneo".
+1. **A troca da VPS na segunda** (o roteiro é um doc privado do dono e tem cópia nos Documentos) — antes de calibrar o "nunca
+   instantâneo".
 2. **A leitura do banco de produção** pediu login de novo (`/mcp`) — o catálogo sai das conversas e chamados reais.
 3. **O número da loja**: em coexistência com o app do celular? qual o limite de mensagens? (decide a Q8 F1).
 4. Aprovar o protótipo da triagem (Q2) quando ele estiver pronto.
+5. **Uma chave da Anthropic para a avaliação** (Q1), de preferência num workspace só de avaliação, com limite de gasto — o dono
+   põe no `backend/.env.local` do PC de desenvolvimento (`ANTHROPIC_API_KEY=…`); nunca pelo chat.
