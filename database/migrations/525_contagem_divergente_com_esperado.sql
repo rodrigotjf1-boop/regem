@@ -1,4 +1,4 @@
--- 524 — A TRILHA DO FECHAMENTO QUE PERDE NO SYNC GUARDA TAMBÉM O ESPERADO (auditoria do Financeiro, rodada 4, 29/11/2026 —
+-- 525 — A TRILHA DO FECHAMENTO QUE PERDE NO SYNC GUARDA TAMBÉM O ESPERADO (auditoria do Financeiro, rodada 4, 29/11/2026 —
 -- FIN-R3-12, reteste parcial). Número provisório: renumerar ao mesclar se outra migration entrar antes.
 --
 -- A 523 guardava na auditoria a contagem do fechamento que perde no sync só quando o CONTADO mudava. No reteste, a loja e a
