@@ -1,5 +1,5 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { fornecedor } from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
@@ -34,12 +34,34 @@ export class FornecedorService {
     return ja;
   }
 
-  findAll(tenantId: string) {
-    return this.db
+  /**
+   * A lista de fornecedores DA EMPRESA. Sem opções, o cadastro inteiro (como sempre). Com `busca`, `limite`/`apos` ou `ids`
+   * (EST-R3-13 da auditoria do Estoque, rodada 3), só o pedido — a busca e a página saem do banco, na ordem estável (nome, id).
+   */
+  findAll(tenantId: string, o: { busca?: string; limite?: string | number; apos?: string; ids?: string } = {}) {
+    const conds = [eq(fornecedor.tenantId, tenantId), isNull(fornecedor.deletedAt)];
+    const busca = String(o.busca ?? '').trim().slice(0, 80);
+    if (busca) {
+      const padrao = `%${busca.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      conds.push(sql`(${fornecedor.nome} ilike ${padrao} or coalesce(${fornecedor.cnpj}, '') ilike ${padrao})`);
+    }
+    const ids = String(o.ids ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter((x) => /^[0-9a-f-]{36}$/i.test(x))
+      .slice(0, 100);
+    if (o.ids != null) conds.push(ids.length ? inArray(fornecedor.id, ids) : sql`false`);
+    const apos = String(o.apos ?? '');
+    const corte = apos.lastIndexOf('|');
+    if (corte > 0 && /^[0-9a-f-]{36}$/i.test(apos.slice(corte + 1)))
+      conds.push(sql`(${fornecedor.nome}, ${fornecedor.id}) > (${apos.slice(0, corte)}, ${apos.slice(corte + 1)}::uuid)`);
+    const limite = Number(o.limite);
+    const consulta = this.db
       .select()
       .from(fornecedor)
-      .where(and(eq(fornecedor.tenantId, tenantId), isNull(fornecedor.deletedAt)))
-      .orderBy(asc(fornecedor.nome));
+      .where(and(...conds))
+      .orderBy(asc(fornecedor.nome), asc(fornecedor.id));
+    return Number.isFinite(limite) && limite > 0 ? consulta.limit(Math.min(200, Math.floor(limite))) : consulta;
   }
 
   async update(tenantId: string, id: string, dto: CreateFornecedorDto) {
