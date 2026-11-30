@@ -67,6 +67,8 @@ descrever('a aprovação da maquininha, a venda e a filial (Postgres)', () => {
       [T, lojaA, randomUUID()],
     );
     await financeiro.abrirSessao(T, ator, { terminalId: caixaA, valorAbertura: 0 });
+    // A maquininha LIGADA na rede (a cobrança nova só nasce com ela ligada — FIN-R5-03, rodada 6).
+    await q(`insert into tef_config (tenant_id, unidade_id, ativo, provedor) values ($1, null, true, 'mock')`, [T]);
   });
   afterAll(async () => {
     for (const t of ['pagamento_tef', 'producao_pedido', 'comanda_pagamento', 'comanda_item_complemento', 'comanda_item', 'lancamento_caixa',

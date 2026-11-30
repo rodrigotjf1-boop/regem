@@ -62,6 +62,14 @@ export class TefService {
     // O provedor que VALE para a loja da cobrança: o da loja, senão o da rede (FIN-R5-02 — antes, a filial sem linha própria
     // gravava `mock` com o SiTef na rede).
     const cfg = await configTefEfetiva(this.db, tenantId, unidadeId);
+    // A maquininha DESLIGADA para a loja não recebe cobrança NOVA (FIN-R5-03, reteste da rodada 6): a aba do PDV aberta antes de
+    // desligarem o TEF ainda mandava o débito ao pinpad. A repetição de uma cobrança que já existe (a mesma chave, acima) segue
+    // valendo — o PDV confere as anteriores pelo mesmo identificador. O PDV relê a configuração ao receber este 409.
+    if (!cfg.ativo)
+      throw new ConflictException({
+        message: 'A maquininha (TEF) está desligada nesta loja. A tela vai reler a configuração: receba de novo, sem a maquininha.',
+        code: 'TEF_DESLIGADO',
+      });
     const criada = await this.db
       .insert(pagamentoTef)
       .values({
@@ -273,7 +281,12 @@ export class TefService {
           .select()
           .from(pagamentoTef)
           .where(and(eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'processando'), eq(pagamentoTef.reservaLote, lote!)))
+          .orderBy(pagamentoTef.criadoEm)
       : [];
+    // A REPETIÇÃO do lote devolve o lote ORIGINAL, do mesmo tamanho (FIN-R3-02, reteste da rodada 6): antes, cada repetição
+    // (a resposta perdida) reservava mais 20 — com 120 cobranças e as 5 primeiras respostas perdidas, o lote chegou a 120, a
+    // confirmação parou em 100 e 20 ficaram "processando" sem ninguém até vencer. O lote que ainda tem cobranças não cresce.
+    if (jaDoLote.length) return jaDoLote;
     const novas: any[] = await this.db
       .update(pagamentoTef)
       .set(comLote ? { status: 'processando', reservaLote: lote!, reservadoEm: new Date() } : { status: 'processando' })

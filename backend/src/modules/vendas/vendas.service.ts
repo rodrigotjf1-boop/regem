@@ -438,7 +438,7 @@ export class VendasService {
         comandaId,
         tipo: 'saida',
         valor: l.valor,
-        data: hojeISO(),
+        data: await dataDaLoja(tx, tenantId, l.unidadeId), // o fuso da loja do movimento (FIN-R6-05)
         categoria: 'estorno',
         forma: l.forma,
         estornoDe: l.id,
@@ -1300,6 +1300,7 @@ export class VendasService {
           totalCent,
           tefAtivo,
           precosDosItens,
+          totalCentavosDaTela: Number.isInteger((dto as any).totalCentavosDaTela) ? (dto as any).totalCentavosDaTela : null,
         });
         const partes = plano.centavos;
         // As aprovações de cada parte e as da lista da venda (o PDV da rodada 4 manda só a lista) — todas ligadas a esta venda.
@@ -1935,7 +1936,7 @@ export class VendasService {
         comandaId: cmd.id,
         tipo: 'entrada',
         valor: String(total.toFixed(2)),
-        data: hojeISO(),
+        data: await dataDaLoja(tx, tenantId, dto.unidadeId ?? null), // o fuso da loja (FIN-R6-05)
         categoria: 'venda',
         forma: dto.forma ?? 'online',
         descricao: `Venda ${dto.origem ?? 'delivery'}`,
@@ -3001,7 +3002,7 @@ export class VendasService {
           comandaId,
           tipo: 'entrada',
           valor: (deltaCent / 100).toFixed(2),
-          data: hojeISO(),
+          data: await dataDaLoja(tx, tenantId, base.unidadeId ?? null), // o fuso da loja (FIN-R6-05)
           categoria: 'venda',
           forma: 'online',
           descricao: `${base.descricao ?? 'Venda delivery'} (diferença da alteração)`,
@@ -3587,7 +3588,7 @@ export class VendasService {
         comandaId: a.comandaId,
         tipo: 'entrada',
         valor: String((recebido / 100).toFixed(2)),
-        data: hojeISO(),
+        data: await dataDaLoja(tx, tenantId, a.unidadeId ?? null), // o fuso da loja, no instante da baixa (FIN-R6-05)
         categoria: 'venda',
         forma: a.forma ?? undefined,
         descricao: 'Acerto do salão',
@@ -3730,7 +3731,7 @@ export class VendasService {
           comandaId,
           tipo: 'entrada',
           valor: totalTexto,
-          data: hojeISO(),
+          data: await dataDaLoja(tx, tenantId, c.unidadeId ?? null), // o fuso da loja, no instante do fechamento (FIN-R6-05)
           categoria: 'venda',
           forma: dto.forma,
           descricao: c.mesa ? `Comanda · mesa ${c.mesa}` : 'Comanda',

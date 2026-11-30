@@ -44,6 +44,7 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
   let caixaA: string;
   let totemA: string;
   let totemRio: string;
+  let caixaRio: string;
   let lanche: string;
   let debito: string;
   let dinheiro: string;
@@ -84,6 +85,7 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
     caixaA = await equip('pdv', 'Caixa Manaus', lojaA);
     totemA = await equip('totem', 'Totem Manaus', lojaA);
     totemRio = await equip('totem', 'Totem Rio', lojaRio);
+    caixaRio = await equip('pdv', 'Caixa Rio', lojaRio);
     await financeiro.abrirSessao(T, ator, { terminalId: caixaA, valorAbertura: 0 });
     // A REDE com o TEF desligado e o SiTef; a filial de Manaus com o TEF LIGADO (o PUT aceita essa combinação).
     await q(`insert into tef_config (tenant_id, unidade_id, ativo, provedor) values ($1, null, false, 'sitef'), ($1, $2, true, 'mock')`, [T, lojaA]);
@@ -164,6 +166,71 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
     } finally {
       await precoDoLanche(45.9);
       await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [id]);
+    }
+  });
+
+  // RODADA 6 — FIN-R5-01 (reteste): a venda DIVIDIDA desde o início (R$ 35,90 no cartão + R$ 10,00 em dinheiro) com o reajuste de
+  // R$ 0,03 durante a autorização gravava R$ 10,03 em dinheiro sem ninguém receber. O total que a tela mostrou separa o
+  // arredondamento da tela (segue ajustando) da mudança de PREÇO (a venda para, com a parcela do cartão preservada).
+  it('FIN-R5-01 (rodada 6): venda dividida com reajuste durante o cartão — 409, nada gravado; com a diferença recebida, entra', async () => {
+    const id = await aprovada(35.9, '6001');
+    await precoDoLanche(45.93);
+    try {
+      const antes = await vendasDe();
+      const partes = (dinheiroValor: number) => [
+        { forma: 'Débito', valor: 35.9, formaPagamentoId: debito, tefPagamentoId: id },
+        { forma: 'Dinheiro', valor: dinheiroValor, formaPagamentoId: dinheiro },
+      ];
+      const erro: any = await venda(partes(10), { totalCentavosDaTela: 4590 }).catch((e: any) => e);
+      expect(erro?.getStatus?.()).toBe(409);
+      expect(erro.getResponse()).toMatchObject({ code: 'VENDA_VALOR_MUDOU', details: { total: 45.93, precos: [45.93] } });
+      expect(await vendasDe()).toBe(antes);
+      expect(await situacao(id)).toEqual({ status: 'aprovado', comanda_id: null });
+      // O operador recebeu a diferença: R$ 10,03 em dinheiro, com a tela já no preço novo.
+      const r: any = await venda(partes(10.03), { totalCentavosDaTela: 4593 });
+      const gravadas = await q(`select forma, valor::text as v from comanda_pagamento where comanda_id = $1 order by valor desc`, [r.comandaId]);
+      expect(gravadas).toEqual([
+        { forma: 'Débito', v: '35.90' },
+        { forma: 'Dinheiro', v: '10.03' },
+      ]);
+    } finally {
+      await precoDoLanche(45.9);
+    }
+  });
+
+  it('FIN-R5-01 (rodada 6): o arredondamento da TELA (sem mudança de preço) segue indo para a parte sem aprovação', async () => {
+    const id = await aprovada(35.9, '6002');
+    const r: any = await venda(
+      [
+        { forma: 'Débito', valor: 35.9, formaPagamentoId: debito, tefPagamentoId: id },
+        { forma: 'Dinheiro', valor: 9.99, formaPagamentoId: dinheiro },
+      ],
+      { totalCentavosDaTela: 4590 },
+    );
+    const gravadas = await q(`select forma, valor::text as v from comanda_pagamento where comanda_id = $1 order by valor desc`, [r.comandaId]);
+    expect(gravadas).toEqual([
+      { forma: 'Débito', v: '35.90' },
+      { forma: 'Dinheiro', v: '10.00' },
+    ]);
+  });
+
+  // RODADA 6 — FIN-R5-03 (reteste, o inverso): DESLIGAR o TEF com a aba aberta ainda mandava o débito à maquininha. A cobrança NOVA
+  // numa loja com o TEF desligado é recusada (409 TEF_DESLIGADO); a repetição de uma cobrança que já existe segue valendo.
+  it('FIN-R5-03 (rodada 6): com o TEF desligado na loja, a cobrança NOVA é recusada; a repetição da que já existe vale', async () => {
+    const erro: any = await ctrl.criar(usuario(), caixaRio, { valor: 45.9, forma: 'debito', chave: `${randomUUID()}:p0:rio00001` }).catch((e: any) => e);
+    expect(erro?.getStatus?.()).toBe(409);
+    expect(erro.getResponse()).toMatchObject({ code: 'TEF_DESLIGADO' });
+    expect(Number((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and unidade_id = $2`, [T, lojaRio]))[0].n)).toBe(0);
+    // A cobrança criada com o TEF ligado em Manaus; o TEF é desligado; a repetição da MESMA chave devolve a mesma cobrança.
+    const chave = `${randomUUID()}:p0:man00001`;
+    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito', chave });
+    await q(`update tef_config set ativo = false where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+    try {
+      await expect(ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito', chave })).resolves.toMatchObject({ id: pag.id });
+      expect(await ctrl.configDoPdv(usuario(), caixaA, null)).toMatchObject({ ativo: false });
+    } finally {
+      await q(`update tef_config set ativo = true where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+      await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [pag.id]);
     }
   });
 

@@ -35,6 +35,8 @@ export async function planoDosPagamentosDaVenda(
     totalCent: number;
     tefAtivo: boolean;
     precosDosItens?: (number | null)[];
+    /** O total que a TELA mostrou quando o recebimento começou (FIN-R5-01, rodada 6); sem ele (PDV antigo), só a tolerância. */
+    totalCentavosDaTela?: number | null;
   },
 ): Promise<{ centavos: number[]; aprovacoes: (string | null)[] }> {
   const centavos = o.pagamentos.map((p) => Math.round(Number(p.valor) * 100));
@@ -113,19 +115,24 @@ export async function planoDosPagamentosDaVenda(
   // parte aprovada nunca muda de valor.
   const soma = centavos.reduce((s, c) => s + c, 0);
   const falta = o.totalCent - soma;
+  const precoMudou = () =>
+    new ConflictException({
+      message: `O preço mudou durante o pagamento: a venda agora dá ${brl(o.totalCent)} e o pedido foi pago com ${brl(
+        soma,
+      )}. Os preços do pedido foram atualizados — receba a diferença (Dividir, com o pagamento da maquininha já aprovado), ou estorne o pagamento na maquininha e marque-o cancelado no painel TEF.`,
+      code: 'VENDA_VALOR_MUDOU',
+      details: { total: o.totalCent / 100, pago: soma / 100, precos: o.precosDosItens ?? [] },
+    });
+  // FIN-R5-01, reteste da rodada 6: o arredondamento da TELA (a divisão que sobra um centavo) não é a mudança de PREÇO. O PDV manda
+  // o total que mostrou: se o catálogo mudou durante a cobrança da maquininha, a diferença não cai calada no dinheiro (R$ 10,00
+  // virava R$ 10,03 sem ninguém receber) — a venda para, com as parcelas confirmadas preservadas, até o operador receber a diferença.
+  if (o.totalCentavosDaTela != null && o.totalCentavosDaTela !== o.totalCent && aprovacoes.some(Boolean)) throw precoMudou();
   if (falta !== 0) {
     const livres = centavos.map((c, i) => ({ c, i })).filter(({ i }) => !aprovacoes[i]);
     const maior = livres.sort((a, b) => b.c - a.c)[0];
     const cabe = maior && Math.abs(falta) <= 5 && maior.c + falta > 0;
     if (cabe) centavos[maior.i] += falta;
-    else if (aprovacoes.some(Boolean))
-      throw new ConflictException({
-        message: `O preço mudou durante o pagamento: a venda agora dá ${brl(o.totalCent)} e a maquininha aprovou ${brl(
-          soma,
-        )}. Os preços do pedido foram atualizados — receba a diferença em outra forma (Dividir), ou estorne o pagamento na maquininha e marque-o cancelado no painel TEF.`,
-        code: 'VENDA_VALOR_MUDOU',
-        details: { total: o.totalCent / 100, pago: soma / 100, precos: o.precosDosItens ?? [] },
-      });
+    else if (aprovacoes.some(Boolean)) throw precoMudou();
     else
       throw new BadRequestException(
         `A soma dos pagamentos (${(soma / 100).toFixed(2)}) não bate com o total (${(o.totalCent / 100).toFixed(2)}).`,

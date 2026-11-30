@@ -69,7 +69,9 @@ export default function PdvPage() {
   // `null` = não deu para ler a configuração do TEF (FIN-R2-11): antes a falha virava "TEF desligado" e o débito era
   // registrado sem passar pela maquininha.
   const [tefAtivo, setTefAtivo] = useState<boolean | null>(false);
-  const [tefStatus, setTefStatus] = useState<string | null>(null); // aguardando maquininha
+  // A espera da maquininha guarda o valor DA PARCELA enviada a ela, em centavos (FIN-R6-03): na venda dividida a janela mostrava o
+  // total da venda (R$ 45,90) enquanto o pinpad cobrava R$ 35,90.
+  const [tefStatus, setTefStatus] = useState<{ centavos: number } | null>(null);
   const [caixa, setCaixa] = useState<any>(null); // caixa/turno aberto (ou null)
   const [recebido, setRecebido] = useState(''); // valor recebido (troco em dinheiro)
   const [encomendaAtiva, setEncomendaAtiva] = useState(false); // agendar excedente de atacado
@@ -290,7 +292,7 @@ export default function PdvPage() {
       }
     }
     mudar({ id: pag.id });
-    setTefStatus('aguardando');
+    setTefStatus({ centavos: centavosDaParte });
     try {
       for (let i = 0; i < 120; i++) {
         // ~4min: aguarda o cliente inserir/aproximar o cartão
@@ -373,7 +375,7 @@ export default function PdvPage() {
   // Sempre via `pagamentos` (uma forma ou várias) — o servidor já recebia a lista.
   // FIN-R4-01: a chave e os itens chegam FIXADOS do início do recebimento (`finalizar`), e as aprovações da maquininha vão na
   // própria venda (`tefPagamentoIds`) — o servidor as liga na transação dela e recusa a aprovação que já é de outra venda.
-  async function enviarVenda(pagamentos: PagamentoDaVenda[], tefPagIds: string[], fixo: { chave: string; itens: ItemDoPedido[] }) {
+  async function enviarVenda(pagamentos: PagamentoDaVenda[], tefPagIds: string[], fixo: { chave: string; itens: ItemDoPedido[]; totalCent: number }) {
     const r: any = await api.vendaBalcao({
       itens: fixo.itens.map((i) => ({
         produtoId: i.produtoId,
@@ -387,6 +389,8 @@ export default function PdvPage() {
       mesa: mesaInformada || undefined,
       consumo: viagem ? 'viagem' : undefined,
       idempotencyKey: fixo.chave,
+      // O total que a tela mostrou no início do recebimento: separa o arredondamento da tela da mudança de PREÇO (FIN-R5-01).
+      totalCentavosDaTela: fixo.totalCent,
       ...(tefPagIds.length ? { tefPagamentoIds: tefPagIds } : {}),
       // Atacado: agenda o excedente que passar do estoque como encomenda.
       encomendaDataEntrega: encomendaAtiva && encomendaData ? encomendaData : undefined,
@@ -419,7 +423,7 @@ export default function PdvPage() {
     // ficam FIXADOS aqui — antes, guardar durante a espera da maquininha limpava a chave e a aprovação virava duas vendas.
     recebendoRef.current = true;
     if (!chaveRef.current) chaveRef.current = uuid();
-    const fixo = { chave: chaveRef.current, itens: carrinho };
+    const fixo = { chave: chaveRef.current, itens: carrinho, totalCent: conta.totalCentavos }; // o total que a tela mostrou (FIN-R5-01)
     try {
       const pags: PagamentoDaVenda[] = pagamentos ?? [{ forma: formaSel.nome, valor: total, formaPagamentoId: formaSel.id }];
       const tipoDe = (p: PagamentoDaVenda) => formas.find((f) => f.id === p.formaPagamentoId)?.tipo;
@@ -482,6 +486,16 @@ export default function PdvPage() {
         if (ativo) {
           jaRepetiuPelaMaquininha.current = true;
           setTimeout(() => void acoes.current.finalizar(pagamentos), 150); // depois de a tela redesenhar com o TEF ligado
+        }
+      }
+      // FIN-R5-03, reteste da rodada 6 (o inverso): a maquininha foi DESLIGADA depois de a tela abrir — o servidor recusou a
+      // cobrança nova; relê a configuração e, desligada, recebe de novo sem a maquininha (uma vez), com o mesmo pedido.
+      if (code === 'TEF_DESLIGADO' && !jaRepetiuPelaMaquininha.current) {
+        const ativo = await api.tefConfigDoPdv().then((c: any) => !!c?.ativo).catch(() => null);
+        setTefAtivo(ativo);
+        if (ativo === false) {
+          jaRepetiuPelaMaquininha.current = true;
+          setTimeout(() => void acoes.current.finalizar(pagamentos), 150); // depois de a tela redesenhar com o TEF desligado
         }
       }
       // FIN-R5-01: o preço mudou durante o pagamento — os itens ficam com o preço de agora (o que o servidor devolveu, na ordem
@@ -1056,7 +1070,7 @@ export default function PdvPage() {
             <p className="mt-2 text-sm text-muted-foreground">
               Peça ao cliente para inserir ou aproximar o cartão na maquininha.
             </p>
-            <p className="mt-4 font-mono text-2xl font-bold">{brl(total)}</p>
+            <p className="mt-4 font-mono text-2xl font-bold">{brl(tefStatus.centavos / 100)}</p>
             <p className="mt-3 animate-pulse text-xs uppercase tracking-wide text-foreground">
               processando…
             </p>
