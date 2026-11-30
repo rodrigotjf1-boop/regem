@@ -105,7 +105,9 @@ export class BandejaService implements OnModuleInit {
     const lista = todos.filter((e) => e.tipo !== 'servidor_local' && daLoja(e) && (e.ativo || this.podeReativar(e, agoraMs)));
     let impressoras = new Map<string, any>();
     if (lista.some((e) => e.tipo === 'impressora')) {
-      impressoras = new Map((await this.producao.estadoImpressoras(loja.tenantId, loja.unidadeId)).map((x: any) => [String(x.id), x]));
+      // A leitura que falha agora LANÇA (IMP-R1-25, rodada 3); aqui o ícone segue como antes, sem o estado das impressoras.
+      const lidas: any[] = await this.producao.estadoImpressoras(loja.tenantId, loja.unidadeId).catch(() => []);
+      impressoras = new Map(lidas.map((x: any) => [String(x.id), x]));
     }
     const nomes = new Map(todos.map((e) => [String(e.id), String(e.nome ?? '')]));
     // Os terminais de caixa com o caixa (financeiro) ABERTO (decisão do dono, 25/10/2026): o terminal que para com o

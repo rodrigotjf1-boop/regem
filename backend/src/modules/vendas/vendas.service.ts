@@ -1473,7 +1473,7 @@ export class VendasService {
     atorId: string | null,
     dados: { senha?: number | null; senhaPrefixo?: string | null; mesa?: string | null; itens: any[]; total: number; forma?: string | null },
     terminalId?: string | null,
-    alvoPreferido?: string | null,
+    alvoPreferido?: string | string[] | null, // a lista: a via do pedido alterado numa gravação só (IMP-R1-31, rodada 3)
     qrData?: string | null,
     // `cabecalho`: texto pronto que vai no ALTO da via (o destaque do pedido alterado, mig 362).
     opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; cabecalho?: string } = {},
@@ -1632,7 +1632,8 @@ export class VendasService {
     // Pedido ALTERADO (mig 362): o destaque no alto, o "<< NOVO" nos itens que entraram e a impressora que já tinha
     // imprimido a via (sem ela, a regra de sempre escolhe).
     // `forma`: a que sai na via no lugar da gravada na venda (o totem cobrado no balcão, "PAGO NO CAIXA" — 16/11/2026).
-    alterado?: { cabecalho: string; novos?: Set<string>; alvo?: string | null; forma?: string },
+    // `alvo` pode ser a LISTA das impressoras que já imprimiram a via (IMP-R1-31, rodada 3): uma gravação só para todas.
+    alterado?: { cabecalho: string; novos?: Set<string>; alvo?: string | string[] | null; forma?: string },
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const [c] = await this.db
       .select()

@@ -126,7 +126,9 @@ descrever('estação de impressão (Postgres)', () => {
       const pegos = await fila.jobsPendentes(T, LOJA_1, { estacaoId: S1 });
       expect(pegos.map((x: any) => x.id)).toEqual([j1]);
       expect(pegos[0].dispositivo).toBe('MP-4200 TH');
-      expect((await situacao(j1)).claim_por).toBe(`estacao:${S1}`);
+      // A reserva leva a marca da TENTATIVA (IMP-R3-02, rodada 3): '<quem>#<16 letras>', devolvida na fila.
+      expect((await situacao(j1)).claim_por).toBe(`estacao:${S1}#${pegos[0].tentativa}`);
+      expect(pegos[0].tentativa).toMatch(/^[0-9a-f]{16}$/);
     });
 
     it('o token de sempre (servidor da loja / agente antigo) NÃO pega impressora de estação', async () => {
@@ -162,8 +164,9 @@ descrever('estação de impressão (Postgres)', () => {
 
     it('erro: a estação não marca erro na impressão de outra estação', async () => {
       const daS1 = await job(IMP_S1);
+      await fila.jobsPendentes(T, LOJA_1, { estacaoId: S1 }); // o erro vale só para o reservado (rodada 3)
       await expect(fila.marcarErro(T, daS1, 'sem papel', false, S2)).rejects.toThrow(/desta estação/);
-      expect((await situacao(daS1)).status).toBe('pendente');
+      expect((await situacao(daS1)).status).toBe('enviando');
       await fila.marcarErro(T, daS1, 'sem papel', false, S1);
       expect((await q('select tentativas, erro from impressao_job where id = $1', [daS1])).rows[0]).toEqual({ tentativas: 1, erro: 'sem papel' });
     });
@@ -386,6 +389,7 @@ descrever('estação de impressão (Postgres)', () => {
       const b = await antigo(IMP_S1, 30);
       expect(await fila.decidirRetidos(T, S1, { acao: 'imprimir', ids: [a] })).toEqual({ feitos: 1 });
       expect((await fila.jobsPendentes(T, LOJA_1, { estacaoId: S1 })).map((x: any) => x.id)).toEqual([a]);
+      await fila.retidosDaEstacao(T, S1); // a estação lê a lista (a cada 30 s) — "todos" é o que ela leu (rodada 3)
       expect(await fila.decidirRetidos(T, S1, { acao: 'descartar' })).toEqual({ feitos: 1 }); // sem ids: todos os retidos (o b)
       const d = (await q(`select status, erro from impressao_job where id = $1`, [b])).rows[0];
       expect(d).toEqual({ status: 'descartado', erro: 'descartado na estação (fila antiga)' });
@@ -448,12 +452,30 @@ descrever('estação de impressão (Postgres)', () => {
       const ids: string[] = [];
       for (let i = 0; i < 101; i++) ids.push(await antigo(IMP_S1, 300 - i)); // o 101º é o mais novo
       await q(`update impressao_job set status = 'enviando', claim_por = $2, claim_ate = now() - interval '1 minute' where id = $1`, [ids[0], `estacao:${S1}`]);
+      await fila.retidosDaEstacao(T, S1); // a lista que a estação leu
       expect(await fila.decidirRetidos(T, S1, { acao: 'imprimir' })).toEqual({ feitos: 100 });
       const linha = async (id: string) => (await q(`select status, liberado_em, conteudo from impressao_job where id = $1`, [id])).rows[0];
       expect(await linha(ids[100])).toMatchObject({ status: 'pendente', liberado_em: null }); // continua esperando a decisão
       expect((await linha(ids[1])).liberado_em).not.toBeNull();
       expect((await linha(ids[0])).conteudo).toMatch(/^@CB \*\*\* REIMPRESSÃO \*\*\*\n@C entrega anterior sem confirmação\n@CB SENHA 452/);
       expect((await linha(ids[1])).conteudo).toMatch(/^@CB SENHA 452/);
+    });
+
+    // IMP-R2-04 (rodada 3, 30/11/2026): a estação ANTIGA (sem ids) leu os 100 da lista; uma liberação no meio tirou 3 deles da
+    // fila antiga e o servidor, relendo a lista NA HORA, descartava 100 com o 101º que ninguém viu. Agora vale a lista LIDA.
+    it('IMP-R2-04: "todos" sem ids é a lista que a estação LEU — a liberação no meio não põe o 101º no lote; sem leitura, recusa', async () => {
+      await q(`delete from impressao_job where tenant_id = $1`, [T]);
+      const ids: string[] = [];
+      for (let i = 0; i < 101; i++) ids.push(await antigo(IMP_S1, 300 - i)); // o 101º é o mais novo
+      const fila2: any = Object.create(Object.getPrototypeOf(fila));
+      Object.assign(fila2, fila, { listaLidaDaEstacao: new Map() }); // um processo novo: nada lido ainda
+      await expect(fila2.decidirRetidos(T, S1, { acao: 'descartar' })).rejects.toThrow(/Atualize a lista/);
+      expect((await fila2.retidosDaEstacao(T, S1)).length).toBe(100); // a estação lê (e mostra) os 100
+      expect(await fila2.decidirRetidos(T, S1, { acao: 'imprimir', ids: ids.slice(0, 3) })).toEqual({ feitos: 3 }); // liberação no meio
+      expect(await fila2.decidirRetidos(T, S1, { acao: 'descartar' })).toEqual({ feitos: 97 }); // os 97 que ela leu e ainda esperam
+      expect((await situacao(ids[100])).status).toBe('pendente'); // o 101º: ninguém viu, continua esperando
+      expect((await q(`select liberado_em from impressao_job where id = $1`, [ids[100]])).rows[0].liberado_em).toBeNull();
+      expect((await situacao(ids[0])).status).toBe('pendente'); // o liberado não é descartado
     });
 
     // IMP-R2-04 (conferência da rodada 2): a estação leu a lista (30), um cupom passou dos 10 min antes do clique, e o "Descartar

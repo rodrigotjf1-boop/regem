@@ -261,9 +261,11 @@ export class EdgePedidosProcessor {
     for (const p of r.rows ?? r) {
       let enfileirados = 0;
       let erro = false;
+      let esperaCartao = false;
       try {
         const res = await this.delivery.imprimirPedidoAceitoFora(p.tenantId, p);
         enfileirados = res.enfileirados;
+        esperaCartao = !!res.esperaCartao;
         if (enfileirados > 0) this.logger.log(`pedido ${p.id} chegou já aceito: via e produção impressas aqui (${enfileirados})`);
       } catch (e: any) {
         erro = true; // falha passageira: tenta de novo — depois de uma espera, fora da frente das outras (IMP-R1-21)
@@ -271,6 +273,20 @@ export class EdgePedidosProcessor {
         this.logger.warn(`pedido ${p.id} chegou já aceito, mas a impressão falhou (tenta de novo em 2 min): ${e?.message ?? e}`);
       }
       const idadeMin = (Date.now() - new Date(p.criadoEm).getTime()) / 60000;
+      // IMP-R2-02 (a), rodada 3: o cartão da cozinha ainda não desceu — o pedido NÃO foi marcado; volta depois (fora da frente)
+      // e faz só a produção. Passada a carência sem o cartão, desiste com aviso (a cozinha precisa saber pelo KDS/telefone).
+      if (esperaCartao) {
+        if (idadeMin <= GRACA_MIN) {
+          this.aceitoFalhouAte.set(p.id, Date.now() + ACEITO_NOVA_TENTATIVA_MS);
+          this.logger.log(`pedido ${p.id} chegou já aceito: a via do caixa saiu; a da cozinha espera o cartão descer da nuvem`);
+        } else {
+          await this.db
+            .execute(sql`insert into impressao_edge_feito (comanda_id) values (${p.id}) on conflict do nothing`)
+            .catch(() => undefined);
+          this.logger.error(`pedido ${p.id} chegou já aceito e a via da COZINHA não saiu: o cartão não desceu em ${GRACA_MIN} min`);
+        }
+        continue;
+      }
       // Zero vias sem erro dentro da carência (sem impressora AINDA — dá tempo de configurar): é tentativa adiada, como a que
       // falhou — sai da frente da fila por um tempo. Antes ficava na frente a cada ciclo e 20 assim seguravam o 21º, pronto
       // para sair (IMP-R1-21, rodada 2 da auditoria da Impressão).

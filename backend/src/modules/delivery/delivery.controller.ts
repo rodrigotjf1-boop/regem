@@ -18,7 +18,7 @@ import { RequirePerm } from '../../auth/require-perm.decorator';
 import { ModuloGuard } from '../../auth/modulo.guard';
 import { RequireModulo } from '../../auth/require-modulo.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
-import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
+import { NIL_UUID, UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from '../sync/sync-token.guard';
 import { AceitaIntegrador } from '../sync/aceita-integrador.decorator';
@@ -34,6 +34,21 @@ import { PausaDoCanalService } from './pausa-do-canal.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
+
+/**
+ * A loja da configuração do delivery (IMP-R1-10, auditoria da Impressão, rodada 3, 30/11/2026). A rota lia SEMPRE a linha da rede
+ * e gravava na loja do corpo (que a tela não manda): o escopo que a tela pede (`X-Unidade-Id` — "Onde cada documento sai", "Novo
+ * PC com impressora") não chegava, e salvar para uma loja que herda mudava a rede (a outra loja recebia a regra nova). Agora: a
+ * loja da pessoa pelo `@UnidadeAtual` (a fixa dela — o corpo não a troca —, ou a rede quando a empresa tem uma loja só); o
+ * presidente, a do corpo ou a do seletor (`null` = a rede). A pessoa sem loja e sem ser presidente segue na rede, como antes.
+ * A MESMA loja na leitura, na gravação e nos perfis de cupom (a tela relê o que gravou).
+ */
+export function lojaDaConfig(user: AuthUser, atual: string | null, doCorpo: unknown): string | null {
+  const daRequisicao = atual && atual !== NIL_UUID ? atual : null;
+  if (user.unidadeId) return daRequisicao;
+  if (typeof doCorpo === 'string' && doCorpo) return doCorpo;
+  return daRequisicao && doCorpo !== null ? daRequisicao : null;
+}
 
 @Controller('delivery')
 export class DeliveryController {
@@ -538,16 +553,16 @@ export class DeliveryController {
   @Get('config')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('delivery')
-  config(@CurrentUser() user: AuthUser) {
-    return this.service.getConfig(user.tenantId, null);
+  config(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.getConfig(user.tenantId, lojaDaConfig(user, atual, undefined));
   }
 
   @Put('config')
   @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
   @Roles('presidente', 'gerente')
   @RequirePerm('delivery')
-  async setConfig(@CurrentUser() user: AuthUser, @Body() dto: any) {
-    const unidadeId = dto?.unidadeId ?? null;
+  async setConfig(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Body() dto: any) {
+    const unidadeId = lojaDaConfig(user, atual, dto?.unidadeId);
     const antes: any = await this.service.getConfig(user.tenantId, unidadeId);
     const depois: any = await this.service.setConfig(user.tenantId, unidadeId, dto);
     // O mapa dos entregadores no KDS mostra onde estão PESSOAS (mig 293): quem liga ou desliga
@@ -586,8 +601,9 @@ export class DeliveryController {
   @Get('cupom-perfis')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('delivery')
-  cupomPerfis(@CurrentUser() user: AuthUser) {
-    return this.service.getCupomPerfis(user.tenantId, null);
+  cupomPerfis(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    // A mesma loja da gravação (`lojaDaConfig`, IMP-R1-10 da rodada 3): a tela relê o perfil que acabou de salvar.
+    return this.service.getCupomPerfis(user.tenantId, lojaDaConfig(user, atual, undefined));
   }
 
   // Simulador (teste): injeta um pedido iFood de exemplo — como se o edge tivesse

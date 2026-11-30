@@ -168,10 +168,22 @@ describe('adicionais — repetição e texto das escolhas', () => {
     it('devolve só o que falta, no formato do canal; nada a completar → null', () => {
       expect(escolhasDoCanalQueFaltam('Bacon · Queijo extra', [{ tipo: 'adicionar', nome: 'Bacon' }])).toBe('Queijo extra');
       expect(escolhasDoCanalQueFaltam('2x Cebola · Queijo extra', [])).toBe('2x Cebola · Queijo extra');
-      expect(escolhasDoCanalQueFaltam('2x Bacon', [{ tipo: 'adicionar', nome: 'Bacon' }])).toBeNull();
       expect(escolhasDoCanalQueFaltam('Pão Australiano', [{ tipo: 'adicionar', nome: 'pao australiano' }])).toBeNull();
       expect(escolhasDoCanalQueFaltam(null, [])).toBeNull();
       expect(escolhasDoCanalQueFaltam('', [{ tipo: 'adicionar', nome: 'Bacon' }])).toBeNull();
+    });
+
+    // IMP-R2-06 / IMP-R1-13 (rodada 3, 30/11/2026): o combo do iFood com dois "Bacon" (um com código PDV, gravado; o outro sem) —
+    // a via do aceite imprimia duas linhas e a via refeita da venda, uma: o "Bacon" gravado escondia os dois do canal. Agora conta
+    // as ocorrências e as quantidades: cada escolha gravada (uma linha por vez) cobre uma vez do canal.
+    it('IMP-R2-06: confronta ocorrências e quantidades — o 2º "Bacon" do combo (sem código) não some', () => {
+      const bacon = { tipo: 'adicionar', nome: 'Bacon' };
+      expect(escolhasDoCanalQueFaltam('Bacon · Bacon', [bacon])).toBe('Bacon');
+      expect(escolhasDoCanalQueFaltam('Bacon · Bacon', [bacon, bacon])).toBeNull();
+      expect(escolhasDoCanalQueFaltam('2x Bacon', [bacon, bacon])).toBeNull(); // "2x" gravado como duas linhas (linhasPorVez)
+      expect(escolhasDoCanalQueFaltam('2x Bacon', [bacon])).toBe('Bacon'); // uma vez ficou sem vínculo
+      expect(escolhasDoCanalQueFaltam('3x Bacon · Queijo', [bacon])).toBe('2x Bacon · Queijo');
+      expect(escolhasDoCanalQueFaltam('Bacon · 2x Cebola', [])).toBe('Bacon · 2x Cebola'); // nada gravado: como o canal escreveu
     });
   });
 
@@ -214,6 +226,26 @@ describe('adicionais — repetição e texto das escolhas', () => {
         { descricao: 'Sanduiche', quantidade: 2, complementos: 'Molho B', observacao: 'Embalar B' },
       ];
       expect(adicionaisDoCanalPorItem([item('Embalar A separado', 1), item('Embalar B', 2)], qtd)).toEqual(['Queijo A', 'Molho B']);
+    });
+
+    // IMP-R2-05 (rodada 3, 30/11/2026): mesma descrição, quantidade e observação, gravados juntos (o `created_at` empatado, a ordem
+    // é a do id) — o de R$ 20 com Queijo A e o de R$ 29 com Molho B; com os ids em ordem contrária, a via trocava os adicionais.
+    it('IMP-R2-05: o PREÇO da linha separa os itens — em qualquer ordem de leitura, cada um leva o seu adicional', () => {
+      const comPreco = [
+        { descricao: 'Sanduiche', quantidade: 1, precoUnitario: 20, complementos: 'Queijo A' },
+        { descricao: 'Sanduiche', quantidade: 1, precoUnitario: 29, complementos: 'Molho B' },
+      ];
+      const de = (preco: unknown, observacao: string | null = null) => ({ descricao: 'Sanduiche', quantidade: 1, observacao, precoUnitario: preco });
+      expect(adicionaisDoCanalPorItem([de('20'), de('29')], comPreco)).toEqual(['Queijo A', 'Molho B']);
+      expect(adicionaisDoCanalPorItem([de('29'), de('20')], comPreco)).toEqual(['Molho B', 'Queijo A']); // ids ao contrário
+      // A observação editada não muda nada (o preço ainda separa); o unitário com 6 casas casa pelos centavos.
+      expect(adicionaisDoCanalPorItem([de('29.000000', 'sem cebola'), de(20)], comPreco)).toEqual(['Molho B', 'Queijo A']);
+      // O canal sem preço (pedido antigo) e itens de preços diferentes: não são "iguais" — manda conferir, nunca troca.
+      const semPreco = comPreco.map(({ precoUnitario: _p, ...c }) => c);
+      expect(adicionaisDoCanalPorItem([de('29'), de('20')], semPreco)).toEqual([conferir, conferir]);
+      // Iguais em tudo (mesmo preço): na ordem, como antes — no papel dá o mesmo.
+      const mesmoPreco = comPreco.map((c) => ({ ...c, precoUnitario: 20 }));
+      expect(adicionaisDoCanalPorItem([de('20'), de('20')], mesmoPreco)).toEqual(['Queijo A', 'Molho B']);
     });
 
     it('um item só e duas linhas diferentes (tiraram um da venda): manda conferir, com os dois textos', () => {
