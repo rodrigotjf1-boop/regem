@@ -93,12 +93,12 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
   it('FIN-R3-01: a criação repetida com a MESMA chave (a 1ª resposta se perdeu) devolve a mesma cobrança — uma só vai ao pinpad', async () => {
     const chave = `${randomUUID()}:p0:a1b2c3d4`;
     const corpo = { valor: 45.9, forma: 'debito', chave };
-    const a: any = await ctrl.criar(caixa, corpo);
-    const b: any = await ctrl.criar(caixa, corpo); // a resposta da primeira não chegou ao PDV
+    const a: any = await ctrl.criar(caixa, null, corpo);
+    const b: any = await ctrl.criar(caixa, null, corpo); // a resposta da primeira não chegou ao PDV
     expect(b.id).toBe(a.id);
     // Duas repetições juntas também não criam a segunda.
     const chave2 = `${randomUUID()}:p1:e5f6a7b8`;
-    const [c, d]: any[] = await Promise.all([ctrl.criar(caixa, { ...corpo, chave: chave2 }), ctrl.criar(caixa, { ...corpo, chave: chave2 })]);
+    const [c, d]: any[] = await Promise.all([ctrl.criar(caixa, null, { ...corpo, chave: chave2 }), ctrl.criar(caixa, null, { ...corpo, chave: chave2 })]);
     expect(c.id).toBe(d.id);
     const n = await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and id = any($2::uuid[])`, [T, [a.id, c.id]]);
     expect(n[0].n).toBe(2);
@@ -107,13 +107,13 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     expect(pend.filter((p) => p.id === a.id || p.id === c.id).length).toBe(2);
     // A repetição depois de aprovar devolve a aprovada (o PDV reusa, não cobra de novo).
     await ctrl.resultado(ctx, a.id, { status: 'aprovado', nsu: '905' });
-    expect(await ctrl.criar(caixa, corpo)).toMatchObject({ id: a.id, status: 'aprovado', nsu: '905' });
+    expect(await ctrl.criar(caixa, null, corpo)).toMatchObject({ id: a.id, status: 'aprovado', nsu: '905' });
   });
 
   it('FIN-R3-01: a mesma chave com outro valor é recusada (409) com a cobrança que existe; o PDV confere pela chave sem criar', async () => {
     const chave = `${randomUUID()}:p0:c0ffee00`;
-    const a: any = await ctrl.criar(caixa, { valor: 45.9, forma: 'debito', chave });
-    const erro: any = await ctrl.criar(caixa, { valor: 50, forma: 'debito', chave }).catch((e: any) => e);
+    const a: any = await ctrl.criar(caixa, null, { valor: 45.9, forma: 'debito', chave });
+    const erro: any = await ctrl.criar(caixa, null, { valor: 50, forma: 'debito', chave }).catch((e: any) => e);
     expect(erro?.getStatus?.()).toBe(409);
     expect(erro.getResponse()).toMatchObject({ code: 'TEF_CHAVE_DIVERGENTE', details: { cobranca: { id: a.id, valor: 45.9 } } });
     expect(await ctrl.porChave(caixa, chave)).toMatchObject({ cobranca: { id: a.id, status: 'pendente' } });

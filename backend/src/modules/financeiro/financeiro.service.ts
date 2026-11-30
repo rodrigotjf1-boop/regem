@@ -38,7 +38,7 @@ import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../uti
 import { CreateTituloDto } from './dto/create-titulo.dto';
 import { PagarTituloDto } from './dto/pagar-titulo.dto';
 import { FLUXO_DIAS_MAX, FLUXO_DIAS_MSG } from './dto/fluxo-query.dto';
-import { hojeISO, somarDias } from '../../common/data';
+import { dataNoFusoDaLoja, hojeISO, somarDias } from '../../common/data';
 import { idadeDoTurno, TURNO_LIMITE_HORAS } from '../../common/turno';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { agendadosParaDepois, baixarPendenciasAntigas, escopoDoTurno, EVENTO_CANCELADOS_NA_BAIXA, pendenciasDoTurno, TODOS_OS_AGENDADOS } from '../delivery/pendencias-turno';
@@ -1551,6 +1551,9 @@ export class FinanceiroService {
     // O que ficou gravado com esta chave quando ela se repete (FIN-R2-02, rodada 3): o mesmo diálogo confirmado de novo com
     // OUTRO valor ("50" perdeu a resposta, a pessoa corrigiu para "60") não é "já estava registrado" — é outra intenção.
     let gravado: unknown = null;
+    // A data do movimento é a da LOJA do turno (FIN-R4-09): o instante de agora no fuso gravado da unidade. Antes ia pelo fuso da
+    // operação (São Paulo) e a sangria das 23h30 de 30/11 em Manaus entrava em 01/12 — no dia e no mês seguintes.
+    const dataDoMovimento = await this.dataNaLoja(tenantId, s.unidadeId ?? null);
     const esperadoNaGaveta = await this.db.transaction(async (tx: any) => {
       const trava: any = await tx.execute(
         sangria
@@ -1579,7 +1582,7 @@ export class FinanceiroService {
           sessaoId: s.id,
           tipo: dto.tipo === 'suprimento' ? 'entrada' : 'saida',
           valor: String(dto.valor),
-          data: hojeISO(),
+          data: dataDoMovimento,
           categoria: dto.tipo,
           forma: 'dinheiro',
           descricao: dto.descricao,
@@ -1664,6 +1667,16 @@ export class FinanceiroService {
       comprovante = { enfileirados: 0, aviso: `O comprovante de ${dto.tipo} não foi impresso.` };
     }
     return { ok: true, comprovante };
+  }
+
+  /** A data de agora no fuso gravado da loja (FIN-R4-09); sem loja (ou loja de outra empresa), o fuso da operação. */
+  private async dataNaLoja(tenantId: string, unidadeId: string | null): Promise<string> {
+    if (!unidadeId) return hojeISO();
+    const [u] = await this.db
+      .select({ timezone: unidade.timezone })
+      .from(unidade)
+      .where(and(eq(unidade.id, unidadeId), eq(unidade.tenantId, tenantId)));
+    return dataNoFusoDaLoja(new Date(), u?.timezone ?? null);
   }
 
   // Turno é do operador que abriu: só ele fecha/movimenta (gerente+ faz override).

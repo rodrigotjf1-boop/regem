@@ -207,6 +207,41 @@ try {
     assert.match(tela, /FORMA_RELER/, 'a tela de antes da atualização não relê (FIN-R3-11)');
   });
 
+  await caso('FIN-R4-10: a lista de transações do painel TEF tem a sua fila — a leitura velha não volta "pendente" sobre "aprovado"', async () => {
+    // Com sucesso da primeira consulta (lenta): chega depois da segunda e não pinta.
+    const fila = L.soAMaisNova();
+    let lista = null;
+    let erro = '';
+    const primeira = adiada();
+    const segunda = adiada();
+    const r1 = fila(() => primeira.p, (v) => (lista = v), (e) => (erro = String(e)));
+    const r2 = fila(() => segunda.p, (v) => (lista = v), (e) => (erro = String(e)));
+    segunda.ok([{ id: 't1', status: 'aprovado' }]);
+    await r2;
+    primeira.ok([{ id: 't1', status: 'pendente' }]);
+    await r1;
+    assert.deepEqual(lista, [{ id: 't1', status: 'aprovado' }]);
+    // Com ERRO da primeira consulta: o erro velho também não aparece por cima da lista boa.
+    const fila2 = L.soAMaisNova();
+    let lista2 = null;
+    let erro2 = '';
+    const p1 = adiada();
+    const p2 = adiada();
+    const s1 = fila2(() => p1.p, (v) => (lista2 = v), (e) => (erro2 = String(e)));
+    const s2 = fila2(() => p2.p, (v) => (lista2 = v), (e) => (erro2 = String(e)));
+    p2.ok([{ id: 't1', status: 'aprovado' }]);
+    await s2;
+    p1.falha(new Error('rede'));
+    await s1;
+    assert.deepEqual(lista2, [{ id: 't1', status: 'aprovado' }]);
+    assert.equal(erro2, '');
+    assert.equal(erro, '');
+    // E a tela lê a lista pela fila DELA (não a da configuração, nem a chamada solta no Promise.allSettled).
+    const tela = readFileSync(join(src, 'app', 'tef', 'page.tsx'), 'utf8');
+    assert.match(tela, /filaDasTransacoes\(\s*\(\) => api\.tefListar\(\)/, 'a lista de transações fora da fila própria (FIN-R4-10)');
+    assert.doesNotMatch(tela, /allSettled\(\[\s*api\.tefListar\(\)/, 'a lista de transações lida solta (FIN-R4-10)');
+  });
+
   console.log(`check:financeiro-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
