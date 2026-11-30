@@ -23,8 +23,11 @@ const comPs = temPs && process.platform === 'win32' ? it : it.skip;
 describe('a volta e a troca da atualização — as peças', () => {
   it('EDGE-R1-03: a reversão só diz "restaurada" sem falha do banco (o pg_restore com erro vira status de erro)', () => {
     const s = readFileSync(REVERTER, 'utf8');
-    const chamada = s.indexOf('$falhaDoBanco = Restaurar-Banco $pgrestore.Source $cfg.EDGE_DATABASE_URL $dump');
-    const decide = s.indexOf('if ($falhaDoBanco) {');
+    // O -ComBanco numa função (conferência da rodada 2, R2-13): o motivo dela vai para `$falhaDoBanco`, que decide o final.
+    expect(s).toMatch(/try \{ \$falhaDoBanco = Restaurar-Banco \$pgrestore \$url \$dump \}/);
+    const chamada = s.indexOf('$banco = Restaurar-BancoDoBackup $bak.FullName');
+    expect(s.indexOf('$falhaDoBanco = $banco.falha', chamada)).toBeGreaterThan(chamada);
+    const decide = s.indexOf('if ($falhaDoBanco) {', chamada);
     const ok = s.indexOf('Versao anterior restaurada e servicos no ar.');
     expect(chamada).toBeGreaterThan(-1);
     expect(decide).toBeGreaterThan(chamada);
