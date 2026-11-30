@@ -136,6 +136,20 @@ try {
     );
   });
 
+  caso('KDS-R1-09: o REVOGADO no meio (desligar no app = Revogar) — renomear a 1ª etapa não troca o "vai para" de quem manda para ele', () => {
+    // o servidor manda o revogado do meio com `ativo: false, revogado: true` e na etapa dele (kdsDaRota)
+    const kds = [k('a', 'Chapa', { proximoKdsId: 'b' }), k('b', 'Forno', { ativo: false, revogado: true, proximoKdsId: 'c' }), k('c', 'Montagem')];
+    const rota = { etapas: [{ nome: '', kds: ['a'] }, { nome: '', kds: ['b'] }, { nome: '', kds: ['c'] }], kds };
+    const ed = R.renomear(R.iniciarEdicao(rota), 0, 'Fogo');
+    const s = R.paraSalvar(ed);
+    assert.equal(s.vai.a, 'b', 'a Chapa continua mandando para o Forno (a operação pula o revogado e chega à Montagem)');
+    assert.equal(s.vai.b, 'c');
+    assert.equal(R.proximoDeVerdade(kds, 'a'), 'c');
+    // e a tela diz "Revogado", não "Desligado"
+    const no = readFileSync(join(aqui, '..', 'src', 'components', 'rota-cozinha', 'no-kds.tsx'), 'utf8');
+    assert.match(no, /k\.revogado \? 'Revogado' : 'Desligado'/);
+  });
+
   caso('5.000 edições aleatórias: o que a tela deixa salvar o servidor aceita, sem círculo; o que ela recusa o servidor recusa', () => {
     let semente = 20261111;
     const rnd = (n) => {

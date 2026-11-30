@@ -74,7 +74,7 @@ export function BlocoEdicao({
           </span>
           <h4 className="font-display text-lg font-extrabold leading-tight [overflow-wrap:anywhere]">{k.nome}</h4>
         </div>
-        {!k.ativo && <Selo tom="aviso">Desligado</Selo>}
+        {!k.ativo && <Selo tom="aviso">{k.revogado ? 'Revogado' : 'Desligado'}</Selo>}
       </header>
       {desp ? (
         <p className={`text-sm ${texto2}`}>Ao despachar: termina aqui e chama a senha na TV. Fica sempre na última etapa.</p>

@@ -238,7 +238,7 @@ export default function RotaCozinhaPage() {
     const depois = proximoDeVerdade(kds, k.id);
     notas.push(
       <Nota key={`off-${k.id}`} tom="neutro">
-        <b>KDS {k.nome} desligado:</b> é pulado — {depois ? `quem manda para ele passa direto para ${porId.get(depois)?.nome}` : 'quem manda para ele termina ali'} até ele
+        <b>KDS {k.nome} {k.revogado ? 'revogado' : 'desligado'}:</b> é pulado — {depois ? `quem manda para ele passa direto para ${porId.get(depois)?.nome}` : 'quem manda para ele termina ali'} até ele
         voltar.
       </Nota>,
     );

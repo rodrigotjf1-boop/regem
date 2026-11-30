@@ -5,7 +5,8 @@ import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema';
 import { ProducaoPedidoService } from './producao-pedido.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
-import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
+import { EVENTO_TRAVA_DO_PEDIDO, PedidoTravaService } from '../pedido-trava/pedido-trava.service';
+import { DeliveryService } from '../delivery/delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -74,6 +75,23 @@ descrever('KDS — fila, avanço e despacho (auditoria rodada 2, Postgres)', () 
     await svc.avancar(T, ATOR.id, id, 'entrega', kds);
     return svc.avancar(T, ATOR.id, id, 'entrega', kds);
   };
+  /** Espera uma sessão ficar presa ATRÁS da conexão `c` do teste (V72: pelo `pg_backend_pid()` dela — no CI o banco é dividido). */
+  const esperarPresoAtras = async (c: any) => {
+    const pid = (await c.query('select pg_backend_pid() as pid')).rows[0].pid;
+    for (let i = 0; i < 400; i++) {
+      const [{ n }] = await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]);
+      if (n > 0) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error('ninguém ficou preso atrás da conexão do teste');
+  };
+  const pedidoDoCanal = async (cmd: string, status = 'confirmado') =>
+    (await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, cliente_nome, tipo, status, itens, total, comanda_id)
+       values ($1,$2,'manual',$3,'1','Cliente de teste','entrega',$4,'[]'::jsonb,20,$5) returning id`,
+      [T, U, randomUUID(), status, cmd],
+    ))[0].id as string;
+  const statusDoPedido = async (id: string) => (await q(`select status from pedido_externo where id = $1`, [id]))[0].status;
 
   beforeAll(async () => {
     process.env.EDGE_MODE = 'true'; // as vias são gravadas aqui (caminho do servidor local)
@@ -229,7 +247,9 @@ descrever('KDS — fila, avanço e despacho (auditoria rodada 2, Postgres)', () 
         () => 'avancou',
         (e: any) => e?.response?.code ?? e?.message,
       );
-      await new Promise((r) => setTimeout(r, 400));
+      // O toque PRESO atrás desta conexão (V72), não um tempo fixo: com 400 ms o caso passava também no código antigo
+      // quando o toque demorava mais que isso para chegar ao banco.
+      await esperarPresoAtras(c);
       await c.query('commit');
       expect(await resultado).toBe('PEDIDO_EM_ALTERACAO');
     } finally {
@@ -237,6 +257,133 @@ descrever('KDS — fila, avanço e despacho (auditoria rodada 2, Postgres)', () 
       c.release();
     }
     expect((await ler(id)).status).toBe('preparo');
+  });
+
+  // O REFLEXO DO "PRONTO" NO PEDIDO (KDS-R2-05 na outra ordem e o de passagem DP-K2): o `DeliveryService` de verdade, com a
+  // trava de verdade; o fim da trava chega ao ouvinte como o EventEmitter da API entrega.
+  const montarDelivery = () => {
+    const fins: Promise<unknown>[] = [];
+    let delivery: DeliveryService;
+    const travas = new PedidoTravaService(db, undefined, {
+      emit: (nome: string, dado: any) => {
+        if (nome === EVENTO_TRAVA_DO_PEDIDO) fins.push((delivery as any).aoMudarATrava(dado));
+        return true;
+      },
+    } as any);
+    delivery = new DeliveryService(
+      db, {} as any, svc, {} as any, {} as any, { emit: () => true } as any, { flashPedidos: () => undefined } as any,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, travas,
+    );
+    return { delivery, travas, fins };
+  };
+
+  it('DP-K2: o reflexo do "pronto" espera a alteração que grava o cartão novo e não sobe o pedido com a batata na Chapa', async () => {
+    const { delivery } = montarDelivery();
+    const v = await vender([p.burger]);
+    const id = cartao(v, CHAPA);
+    await q(`update producao_pedido set status = 'pronto' where id = $1`, [id]); // o despacho confirmou "pronto"
+    const pe = await pedidoDoCanal(v.cmd);
+    // A alteração do cliente: o pedido preso para gravar (`for update`, como o `alterar`) e a batata já inserida, sem commit.
+    const c = await pool.connect();
+    let batata = '';
+    try {
+      await c.query('begin');
+      await c.query(`select 1 from pedido_externo where id = $1 for update`, [pe]);
+      batata = (await c.query(
+        `insert into producao_pedido (tenant_id, unidade_id, comanda_id, destino_equipamento_id, destino_tipo, origem, status, senha, senha_prefixo)
+         values ($1,$2,$3,$4,'kds','delivery','recebido',1,'D') returning id`,
+        [T, U, v.cmd, CHAPA],
+      )).rows[0].id;
+      const reflexo = delivery.aoProducaoPronto({ tenantId: T, comandaId: v.cmd });
+      await esperarPresoAtras(c); // o reflexo esperando a alteração
+      await c.query('commit');
+      await reflexo;
+    } finally {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+    }
+    expect(await statusDoPedido(pe)).toBe('confirmado'); // a batata ainda está na Chapa
+    // A batata fica pronta: aí sim o pedido sobe.
+    await q(`update producao_pedido set status = 'pronto' where id = $1`, [batata]);
+    await delivery.aoProducaoPronto({ tenantId: T, comandaId: v.cmd });
+    expect(await statusDoPedido(pe)).toBe('pronto');
+  });
+
+  it('KDS-R2-05 (a outra ordem): o "Pronto" primeiro e a trava logo depois — o pedido espera a trava e sobe quando ela acaba', async () => {
+    const { delivery, travas, fins } = montarDelivery();
+    const v = await vender([p.pizza]);
+    const id = cartao(v, FORNO);
+    await q(`update producao_pedido set destino_equipamento_id = $2, status = 'pronto' where id = $1`, [id, FINAL]); // o KDS gravou "Pronto"
+    const pe = await pedidoDoCanal(v.cmd);
+    // A trava do cliente entra ANTES de o reflexo rodar (o `avancar` do KDS ainda imprimia a via).
+    const trava = await travas.travar({ id: randomUUID(), tenantId: T, unidadeId: U, pedidoId: pe, quer: 'uma batata' });
+    expect(trava).not.toBeNull();
+    await delivery.aoProducaoPronto({ tenantId: T, comandaId: v.cmd });
+    expect(await statusDoPedido(pe)).toBe('confirmado'); // com a trava valendo, não fica pronto
+    // O cliente desistiu: a trava acaba e o pronto que ela segurou sobe (antes: "em produção" para sempre).
+    await travas.encerrar(T, trava!.id, 'desistiu');
+    await Promise.all(fins);
+    expect(await statusDoPedido(pe)).toBe('pronto');
+  });
+
+  it('KDS-R2-05: a trava que acaba sem aviso aqui (venceu, mudança decidida no servidor da loja) — a varredura sobe o pronto', async () => {
+    const { delivery } = montarDelivery();
+    const v = await vender([p.pizza]);
+    const id = cartao(v, FORNO);
+    await q(`update producao_pedido set destino_equipamento_id = $2, status = 'pronto' where id = $1`, [id, FINAL]);
+    const pe = await pedidoDoCanal(v.cmd);
+    const trava = randomUUID();
+    await q(`insert into pedido_trava (id, tenant_id, unidade_id, pedido_id, quer, ate) values ($1,$2,$3,$4,'uma batata', now() + interval '10 minutes')`, [
+      trava, T, U, pe,
+    ]);
+    await delivery.aoProducaoPronto({ tenantId: T, comandaId: v.cmd });
+    expect(await statusDoPedido(pe)).toBe('confirmado');
+    // Ainda valendo: a varredura não mexe.
+    expect(await (delivery as any).prontosDepoisDaTrava({ soEmpresas: [T] })).toBe(0);
+    // Venceu pelo relógio (sem `encerrar` — nenhum evento aqui): a varredura sobe.
+    await q(`update pedido_trava set ate = now() - interval '1 second' where id = $1`, [trava]);
+    // O pedido SEM cozinha pronta (só cancelado) e com a trava vencida fica como está.
+    const v2 = await vender([p.pizza]);
+    await q(`update producao_pedido set status = 'cancelado' where comanda_id = $1`, [v2.cmd]);
+    const pe2 = await pedidoDoCanal(v2.cmd);
+    await q(`insert into pedido_trava (id, tenant_id, unidade_id, pedido_id, quer, ate) values ($1,$2,$3,$4,'x', now() - interval '1 second')`, [
+      randomUUID(), T, U, pe2,
+    ]);
+    expect(await (delivery as any).prontosDepoisDaTrava({ soEmpresas: [T] })).toBe(1);
+    expect(await statusDoPedido(pe)).toBe('pronto');
+    expect(await statusDoPedido(pe2)).toBe('confirmado');
+  });
+
+  it('KDS-R2-05: na NUVEM, a varredura deixa ao servidor da loja o pedido da loja com ele ligado (V53) e sobe o da loja sem', async () => {
+    // "como nuvem": as tabelas só da nuvem que o `edgeAtivo` lê (o banco do CI é de loja), no formato das outras specs
+    await q(`create table if not exists edge_status (id uuid primary key default gen_random_uuid(), tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now())`);
+    await q(`create table if not exists edge_heartbeat (id uuid primary key default gen_random_uuid(),
+             ativacao_id uuid, tenant_id uuid, unidade_id uuid, versao text, estado text, ultimo_sync timestamptz,
+             disco_livre_mb integer, clientes integer, fingerprint text, saude jsonb, erro text,
+             recebido_em timestamptz not null default now())`);
+    const { delivery } = montarDelivery();
+    const prontoComTravaVencida = async () => {
+      const v = await vender([p.pizza]);
+      await q(`update producao_pedido set status = 'pronto' where comanda_id = $1`, [v.cmd]);
+      const pe = await pedidoDoCanal(v.cmd);
+      await q(`insert into pedido_trava (id, tenant_id, unidade_id, pedido_id, quer, ate) values ($1,$2,$3,$4,'x', now() - interval '1 second')`, [
+        randomUUID(), T, U, pe,
+      ]);
+      return pe;
+    };
+    const pe = await prontoComTravaVencida(); // a venda como no servidor da loja (as vias), o resto "como nuvem"
+    delete process.env.EDGE_MODE; // a nuvem
+    try {
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, recebido_em) values ($1, $2, now())`, [T, U]);
+      expect(await (delivery as any).prontosDepoisDaTrava({ soEmpresas: [T] })).toBe(0); // o servidor da loja está ligado: é dele
+      expect(await statusDoPedido(pe)).toBe('confirmado');
+      await q(`delete from edge_heartbeat where tenant_id = $1`, [T]);
+      expect(await (delivery as any).prontosDepoisDaTrava({ soEmpresas: [T] })).toBe(1); // sem servidor ligado, a nuvem sobe
+      expect(await statusDoPedido(pe)).toBe('pronto');
+    } finally {
+      process.env.EDGE_MODE = 'true';
+      await q(`delete from edge_heartbeat where tenant_id = $1`, [T]).catch(() => undefined);
+    }
   });
 
   it('KDS-R1-08: o primeiro item de cozinha numa retirada manual nasce com a origem e a senha da venda', async () => {
@@ -267,5 +414,46 @@ descrever('KDS — fila, avanço e despacho (auditoria rodada 2, Postgres)', () 
     await equip.revogar(T, FORNO, null, 'presidente');
     expect(await ler(id)).toMatchObject({ destino: FINAL, status: 'preparo' });
     expect(await naFila(FINAL, v.cmd)).toEqual([id]);
+  });
+
+  it('DP-K1: o "Visto" do cancelamento gravado com o relógio da outra máquina 1 min à frente tira o cartão (e o 2º toque não troca o autor)', async () => {
+    const v = await vender([p.burger]);
+    const id = cartao(v, CHAPA);
+    // o cancelamento veio da nuvem pelo sync, com a hora dela (1 min adiantada)
+    await q(`update producao_pedido set status = 'cancelado', cancelado_em = now() + interval '1 minute' where id = $1`, [id]);
+    expect(await naFila(CHAPA, v.cmd)).toEqual([id]);
+    await svc.marcarVisto(T, id, { nome: 'Ana' }, 'cancelado');
+    expect(await naFila(CHAPA, v.cmd)).toEqual([]); // antes: o "Visto" ficava "antes" do cancelamento e o cartão voltava
+    const r: any = await svc.marcarVisto(T, id, { nome: 'Bia' }, 'cancelado');
+    expect(r.vistoPor).toBe('Ana');
+    expect((await ler(id)).visto_por).toBe('Ana');
+  });
+
+  it('DP-K3: o "Pronto" que calculou o próximo KDS antes de ele ser desligado não grava o cartão no KDS desligado', async () => {
+    const [KA, KB, KC] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const [id, nome, prox] of [[KC, 'Embalagem', null], [KB, 'Grelha 2', KC], [KA, 'Corte', KB]] as const)
+      await q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, ativo, proximo_kds_id) values ($1,$2,$3,$4,$5,'kds',true,$6)`, [
+        id, T, U, nome, 'tok-' + id, prox,
+      ]);
+    const v = await vender([p.burger]);
+    const id = cartao(v, CHAPA);
+    await q(`update producao_pedido set destino_equipamento_id = $2, status = 'preparo' where id = $1`, [id, KA]);
+    // o "Pronto" do Corte calcula a Grelha 2 e, ANTES de gravar, alguém a desliga (revoga)
+    const original = (svc as any).proximoDaEstacao.bind(svc);
+    let primeira = true;
+    (svc as any).proximoDaEstacao = async (...a: any[]) => {
+      const r = await original(...a);
+      if (primeira) {
+        primeira = false;
+        await equip.revogar(T, KB, null, 'presidente');
+      }
+      return r;
+    };
+    try {
+      await svc.avancar(T, ATOR.id, id, 'entrega', KA);
+    } finally {
+      (svc as any).proximoDaEstacao = original;
+    }
+    expect(await ler(id)).toMatchObject({ destino: KC, status: 'recebido' }); // na Embalagem, não na Grelha desligada
   });
 });

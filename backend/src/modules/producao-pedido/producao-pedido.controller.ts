@@ -201,8 +201,9 @@ export class ProducaoPedidoController {
   @RequireModulo('kds')
   @Roles(...GESTOR)
   @RequirePerm('producao_kds')
-  setFluxoKds(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.setFluxoDoKds(user.tenantId, id, dto, ator(user));
+  // A loja escolhida no topo: o "vai para" do KDS da REDE numa empresa com várias lojas é o desta loja (KDS-R2-02).
+  setFluxoKds(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeAtual: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.service.setFluxoDoKds(user.tenantId, id, dto, ator(user), unidadeAtual);
   }
 
   // Os avisos que este KDS recebe (aba "Avisos" do ⚙; onda 2 da auditoria do KDS, mig 408). Gerência, como os produtos e

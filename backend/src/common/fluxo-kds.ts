@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { equipamento } from '../db/schema';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -99,6 +99,8 @@ export async function conferirProximoKds(
   tenantId: string,
   kds: { id: string; unidadeId: string | null },
   proximoId: string,
+  // O "vai para" da loja dos KDS da rede (`vai:<loja>`), quando o ajuste é o de uma filial: o círculo se confere com ele.
+  vaiDaLoja: Record<string, string | null> = {},
 ): Promise<void> {
   if (typeof proximoId !== 'string' || !UUID_RE.test(proximoId)) throw new BadRequestException('Escolha um KDS da lista.');
   if (proximoId === kds.id) throw new BadRequestException('Um KDS não pode mandar o pedido para ele mesmo.');
@@ -124,7 +126,21 @@ export async function conferirProximoKds(
     );
   if (kds.unidadeId && alvo.unidadeId && alvo.unidadeId !== kds.unidadeId)
     throw new BadRequestException('O KDS escolhido é de outra loja.');
-  const proximoDe = new Map<string, string | null>(telas.map((t) => [t.id, t.proximoKdsId ?? null]));
+  // O CADASTRO do KDS da REDE numa empresa com várias lojas vale para todas as filiais (auditoria do KDS, rodada 2,
+  // KDS-R2-02): mandá-lo para o KDS de UMA loja levava os cartões das outras a terminar nele, sem chegar ao despacho delas.
+  // O destino só de uma filial se ajusta na Rota da cozinha dela (ou no "Configurar este KDS" com a loja escolhida).
+  if (!kds.unidadeId && alvo.unidadeId) {
+    const r: any = await db.execute(
+      sql`select count(*)::int as n from (select 1 from unidade where tenant_id = ${tenantId} and deleted_at is null limit 2) x`,
+    );
+    if (Number((r.rows ?? r)[0]?.n ?? 0) > 1)
+      throw new BadRequestException(
+        `Este KDS é da rede (vale para todas as lojas) e o ${alvo.nome} é só de uma loja: escolha a loja no topo e ajuste o "vai para" na Rota da cozinha dela.`,
+      );
+  }
+  const proximoDe = new Map<string, string | null>(
+    telas.map((t) => [t.id, !t.unidadeId && Object.prototype.hasOwnProperty.call(vaiDaLoja, t.id) ? vaiDaLoja[t.id] ?? null : t.proximoKdsId ?? null]),
+  );
   proximoDe.set(kds.id, proximoId);
   const nome = new Map<string, string>(telas.map((t) => [t.id, t.nome]));
   const caminho = [kds.id];

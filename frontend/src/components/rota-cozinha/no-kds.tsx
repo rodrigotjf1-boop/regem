@@ -58,7 +58,7 @@ export function NoKds({
           <span className={`block text-xs font-extrabold uppercase tracking-wider ${texto2}`}>KDS · {desp ? 'despacho' : 'estação de preparo'}</span>
           <h4 className="font-display text-lg font-extrabold leading-tight [overflow-wrap:anywhere]">{k.nome}</h4>
         </div>
-        {k.ativo ? <Selo tom="ok">Ligado</Selo> : <Selo tom="aviso">Desligado · é pulado</Selo>}
+        {k.ativo ? <Selo tom="ok">Ligado</Selo> : <Selo tom="aviso">{k.revogado ? 'Revogado' : 'Desligado'} · é pulado</Selo>}
       </header>
       <dl className="grid gap-1.5 text-sm">
         {de.length > 0 && (

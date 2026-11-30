@@ -12,6 +12,8 @@ export type KdsDaRota = {
   nome: string;
   escopo: string | null;
   ativo: boolean;
+  // Desligar no app = Revogar: o revogado vem (desligado) só quando um KDS vivo manda para ele (KDS-R1-09).
+  revogado?: boolean;
   proximoKdsId: string | null;
   unidadeId?: string | null;
   imprimeAoAvancar?: boolean;
