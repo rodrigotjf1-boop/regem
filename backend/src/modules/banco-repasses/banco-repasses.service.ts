@@ -167,14 +167,17 @@ export class BancoRepassesService {
     const sal = salGravado ?? randomBytes(32).toString('hex');
     const { lancamentos, informativas, correcoes } = prepararLinhas(sal, extrato);
     // As retificações do banco (FIN-R3-08): a mesma conta da gravação (V74).
-    const retificar = await this.retificacoes(this.db, (conta?.id as string | undefined) ?? null, correcoes);
+    const retificar = await this.retificacoes(this.db, (conta?.id as string | undefined) ?? null, correcoes, lancamentos);
     if (retificar.recusa) return { caso: 'nao_abre' as CasoDoArquivo, motivo: fraseDaRecusa('retificacao') };
 
     // O que já está no banco: a MESMA conta da importação (V74) — pela chave e, no FITID repetido, pelo conteúdo (FIN-R2-34).
     const existentes = conta ? await this.jaGravadas(this.db, conta.id as string, lancamentos) : new Map<string, string>();
-    const novos = conciliarChaves(lancamentos, existentes)
-      .filter((x) => !x.jaEsta)
+    const conciliadosDaPrevia = conciliarChaves(lancamentos, existentes);
+    // O original que chega DEPOIS da correção do banco não é novo: entra já fora da conta (FIN-R3-08, rodada 5).
+    const novos = conciliadosDaPrevia
+      .filter((x, i) => !x.jaEsta && !retificar.chegamCorrigidos.has(i))
       .map((x) => x.lancamento);
+    const chegamCorrigidos = conciliadosDaPrevia.filter((x, i) => !x.jaEsta && retificar.chegamCorrigidos.has(i)).length;
     const saem = retificar.aplicar.reduce((s, a) => s + a.valor, 0);
 
     const arquivoHash = salGravado ? resumoComSal(salGravado, buf) : null;
@@ -186,9 +189,9 @@ export class BancoRepassesService {
     const buraco = await this.buracoComVenda(tenantId, unidadeId, extrato);
 
     const saldoAnterior = conta ? await this.saldoAnterior(conta.id as string) : null;
-    const fechamento = this.fechamento(saldoAnterior, novos, extrato, saem);
+    const fechamento = this.contaDoSaldo(saldoAnterior, novos, extrato, saem);
 
-    const caso: CasoDoArquivo = novos.length === 0 && retificar.aplicar.length === 0 ? 'repetido' : buraco ? 'buraco' : 'ok';
+    const caso: CasoDoArquivo = novos.length === 0 && retificar.aplicar.length === 0 && chegamCorrigidos === 0 ? 'repetido' : buraco ? 'buraco' : 'ok';
     return {
       caso,
       conta: contaDoArquivo,
@@ -198,11 +201,16 @@ export class BancoRepassesService {
       novos: novos.length,
       // As linhas que a retificação do banco vai trocar ou excluir (saem da conta).
       corrigidos: retificar.aplicar.length,
+      // Os lançamentos que chegam depois da correção do banco já gravada: entram já fora da conta (FIN-R3-08, rodada 5).
+      chegamCorrigidos,
       recusados: extrato.recusadas,
       informativas,
       saldoFinal: extrato.saldoCentavos,
       saldoAnterior: saldoAnterior?.centavos ?? null,
-      fecha: fechamento,
+      fecha: fechamento.fecha,
+      // A conta que a tela mostra quando fecha (FIN-R5-07): anterior + entradas − saídas + retificação = final, em centavos.
+      contaDoSaldo: fechamento.conta,
+      retificacao: -saem || 0,
       entradasNovas: novos.filter((x) => x.valor > 0).reduce((s, x) => s + x.valor, 0),
       saidasNovas: -novos.filter((x) => x.valor < 0).reduce((s, x) => s + x.valor, 0),
       buraco,
@@ -252,8 +260,32 @@ export class BancoRepassesService {
     executor: any,
     contaId: string | null,
     correcoes: CorrecaoPreparada[],
-  ): Promise<{ recusa: boolean; aplicar: { original: string; valor: number; correcao: CorrecaoPreparada }[] }> {
-    if (!correcoes.length || !contaId) return { recusa: false, aplicar: [] };
+    lancamentos: LancamentoPreparado[] = [],
+  ): Promise<{
+    recusa: boolean;
+    aplicar: { original: string; valor: number; correcao: CorrecaoPreparada }[];
+    /** Os lançamentos do arquivo que chegam DEPOIS da correção do banco já gravada (o índice → a correção que os tira). */
+    chegamCorrigidos: Map<number, { acao: 'REPLACE' | 'DELETE'; por: string | null }>;
+  }> {
+    const chegamCorrigidos = new Map<number, { acao: 'REPLACE' | 'DELETE'; por: string | null }>();
+    // O ORIGINAL que chega depois da correção (FIN-R3-08, rodada 5): a correção já gravada na conta (a substituta ou a marca da
+    // exclusão) aponta o FITID dele — ele entra já fora da conta. Duas correções para o mesmo FITID = ambígua (recusa).
+    const comFitid = lancamentos.map((l, i) => ({ i, r: l.fitidResumo })).filter((x) => x.r && !lancamentos[x.i].corrige);
+    if (contaId && comFitid.length) {
+      const correcoesGravadas = rows(
+        await executor.execute(sql`
+          select l.id, l.corrige_resumo, l.corrige_acao
+            from jsonb_to_recordset(${JSON.stringify([...new Set(comFitid.map((x) => x.r))].map((de) => ({ de })))}::jsonb) as x(de text)
+            join banco_lancamento l on l.conta_id = ${contaId} and l.corrige_resumo = x.de`),
+      );
+      for (const { i, r } of comFitid) {
+        const delas = correcoesGravadas.filter((c) => c.corrige_resumo === r);
+        if (delas.length > 1) return { recusa: true, aplicar: [], chegamCorrigidos };
+        if (delas.length === 1)
+          chegamCorrigidos.set(i, { acao: delas[0].corrige_acao as 'REPLACE' | 'DELETE', por: delas[0].corrige_acao === 'REPLACE' ? (delas[0].id as string) : null });
+      }
+    }
+    if (!correcoes.length || !contaId) return { recusa: false, aplicar: [], chegamCorrigidos };
     const achadas = rows(
       await executor.execute(sql`
         select l.id, l.fitid_resumo, l.valor_centavos, l.retificado_em
@@ -268,37 +300,58 @@ export class BancoRepassesService {
     const aplicar: { original: string; valor: number; correcao: CorrecaoPreparada }[] = [];
     for (const c of correcoes) {
       const delas = achadas.filter((a) => a.fitid_resumo === c.de);
-      if (delas.length > 1) return { recusa: true, aplicar: [] };
+      if (delas.length > 1) return { recusa: true, aplicar: [], chegamCorrigidos };
       if (delas.length === 1) {
         if (!delas[0].retificado_em) aplicar.push({ original: delas[0].id as string, valor: Number(delas[0].valor_centavos), correcao: c });
         continue;
       }
-      if (temAntigas) return { recusa: true, aplicar: [] };
+      if (temAntigas) return { recusa: true, aplicar: [], chegamCorrigidos };
     }
-    return { recusa: false, aplicar };
+    return { recusa: false, aplicar, chegamCorrigidos };
   }
 
+  /**
+   * O saldo anterior: o do INSTANTE mais recente entre as importações da conta (FIN-R4-07, rodada 5 — antes valia o dia e, no empate,
+   * a ordem de importação: o das 08h importado depois do das 18h virava o "anterior"). O saldo SEM hora (os de antes da mig 530 e o
+   * arquivo que só dá o dia) vale o FIM do dia no fuso da operação; no empate, a importação mais nova.
+   */
   private async saldoAnterior(contaId: string): Promise<{ centavos: number; em: string } | null> {
     const r = rows(
       await this.db.execute(sql`
         select saldo_centavos, saldo_em::text as saldo_em
           from banco_importacao
          where conta_id = ${contaId} and saldo_centavos is not null and saldo_em is not null
-         order by saldo_em desc, criado_em desc
+         order by coalesce(saldo_instante, ((saldo_em + 1)::timestamp - interval '1 millisecond') at time zone ${FUSO_SQL}) desc, criado_em desc
          limit 1`),
     )[0];
     return r ? { centavos: Number(r.saldo_centavos), em: r.saldo_em as string } : null;
   }
 
   /**
-   * "A conta fecha": saldo anterior + o que entrou de novo = saldo do arquivo. Só faz sentido com todos os novos DEPOIS do saldo
-   * anterior; fora disso devolve `null` (não dá para afirmar nem que fecha nem que não fecha).
+   * "A conta fecha": saldo anterior + os movimentos ENTRE os dois saldos − o que a retificação do banco tira = saldo do arquivo.
+   * - Só os movimentos até o DIA do saldo do arquivo (FIN-R5-06, rodada 5: somavam também os de depois — o crédito do dia 12 entrava
+   *   na conta de um saldo do dia 11). O saldo que só dá o dia vale o fim dele (o movimento do dia entra).
+   * - O saldo com HORA no meio do dia e movimento NAQUELE dia: a ordem dentro do dia não se sabe — `null` (os dados não bastam).
+   * - Movimento novo no dia (ou antes) do saldo anterior: também `null`.
+   * Devolve a conta usada (FIN-R5-07: a tela mostra a equação com o efeito da retificação, que antes não aparecia).
    */
-  private fechamento(anterior: { centavos: number; em: string } | null, novos: LancamentoPreparado[], extrato: ExtratoOfx, saem = 0): boolean | null {
-    if (!anterior || extrato.saldoCentavos === null || !novos.length) return null;
-    if (novos.some((x) => x.data <= anterior.em)) return null;
-    // `saem`: o que as retificações do banco tiram da conta (as linhas originais trocadas ou excluídas — FIN-R3-08).
-    return anterior.centavos + novos.reduce((s, x) => s + x.valor, 0) - saem === extrato.saldoCentavos;
+  private contaDoSaldo(
+    anterior: { centavos: number; em: string } | null,
+    novos: LancamentoPreparado[],
+    extrato: ExtratoOfx,
+    saem = 0,
+  ): { fecha: boolean | null; conta: { anterior: number; entradas: number; saidas: number; retificacao: number; final: number } | null } {
+    if (!anterior || extrato.saldoCentavos === null || !extrato.saldoEm) return { fecha: null, conta: null };
+    if (novos.some((x) => x.data <= anterior.em)) return { fecha: null, conta: null };
+    const doIntervalo = novos.filter((x) => x.data <= (extrato.saldoEm as string));
+    if (!doIntervalo.length && !saem) return { fecha: null, conta: null };
+    if (extrato.saldoComHora && doIntervalo.some((x) => x.data === extrato.saldoEm)) return { fecha: null, conta: null };
+    const entradas = doIntervalo.filter((x) => x.valor > 0).reduce((s, x) => s + x.valor, 0);
+    const saidas = -doIntervalo.filter((x) => x.valor < 0).reduce((s, x) => s + x.valor, 0) || 0; // sem o "-0"
+    // `retificacao`: o efeito líquido das linhas originais que a retificação do banco tira da conta (FIN-R3-08) — negativo quando sai
+    // um crédito, positivo quando sai um débito.
+    const conta = { anterior: anterior.centavos, entradas, saidas, retificacao: -saem || 0, final: extrato.saldoCentavos };
+    return { fecha: conta.anterior + entradas - saidas + conta.retificacao === conta.final, conta };
   }
 
   // ── passo 3: gravar tudo numa transação ──────────────────────────────────────────────────────────────────────────
@@ -351,10 +404,16 @@ export class BancoRepassesService {
             throw new ConflictException(`Esse arquivo é de outra conta do mesmo banco, que também termina em ${extrato.finalDaConta}. Nada foi gravado.`);
           }
 
-          const { lancamentos: preparados, correcoes } = prepararLinhas(sal, extrato);
-          // As retificações do banco (FIN-R3-08): com a conta TRAVADA, a mesma conta da prévia — e aplicadas uma vez só.
+          const { lancamentos: preparados, correcoes, marcas } = prepararLinhas(sal, extrato);
+          // As retificações do banco (FIN-R3-08): com a conta TRAVADA, a mesma conta da prévia — e aplicadas uma vez só. O arquivo sem
+          // correção só trava se algum original dele já tem a correção gravada (rodada 5) — aí a procura se refaz depois da trava; o
+          // arquivo comum segue sem travar (V98: duas importações juntas não se esperam à toa).
           if (correcoes.length) await tx.execute(sql`select 1 from banco_conta where id = ${conta.id} for update`);
-          const retificar = await this.retificacoes(tx, conta.id as string, correcoes);
+          let retificar = await this.retificacoes(tx, conta.id as string, correcoes, preparados);
+          if (!correcoes.length && retificar.chegamCorrigidos.size) {
+            await tx.execute(sql`select 1 from banco_conta where id = ${conta.id} for update`);
+            retificar = await this.retificacoes(tx, conta.id as string, correcoes, preparados);
+          }
           if (retificar.recusa) throw new BadRequestException(`Não consegui abrir esse arquivo. ${fraseDaRecusa('retificacao')} Nada foi gravado.`);
           // A chave de cada linha depois de conferir o que já está na conta (FIN-R2-34); o que já está não entra de novo.
           let existentes = await this.jaGravadas(tx, conta.id as string, preparados);
@@ -372,33 +431,67 @@ export class BancoRepassesService {
           const imp = rows(
             await tx.execute(sql`
               insert into banco_importacao (tenant_id, unidade_id, conta_id, arquivo_hash, periodo_de, periodo_ate, linhas_arquivo, recusados,
-                                            saldo_centavos, saldo_em, buraco_de, buraco_ate, criado_por)
+                                            saldo_centavos, saldo_em, saldo_instante, buraco_de, buraco_ate, criado_por)
               values (${tenantId}, ${unidadeId}, ${conta.id}, ${arquivoHash}, ${extrato.periodoDe}::date, ${extrato.periodoAte}::date, ${lancamentos.length}, ${extrato.recusadas},
-                      ${extrato.saldoCentavos}, ${extrato.saldoEm}::date, ${buraco?.de ?? null}::date, ${buraco?.ate ?? null}::date, ${user.colaboradorId})
+                      ${extrato.saldoCentavos}, ${extrato.saldoEm}::date, ${extrato.saldoInstante}::timestamptz, ${buraco?.de ?? null}::date, ${buraco?.ate ?? null}::date, ${user.colaboradorId})
               returning id`),
           )[0];
 
           // Uma instrução só, na ordem da chave (duas importações juntas pegam as travas na mesma ordem). O índice único decide o
           // que entra: quem chegou depois não duplica.
+          // O original que chega DEPOIS da correção já gravada entra já fora da conta, ligado à substituta (FIN-R3-08, rodada 5).
+          const corrigidoAntes = new Map<string, { acao: string; por: string | null }>();
+          retificar.chegamCorrigidos.forEach((c, i) => corrigidoAntes.set(lancamentos[i].chave, c));
           const ordenados = aInserir
-            .map((x) => ({ chave: x.chave, data: x.data, valor: x.valor, descricao: x.descricao, hash: x.hash, fonte: x.fonte, situacao: x.situacao, fitid: x.fitidResumo }))
+            .map((x) => ({
+              chave: x.chave,
+              data: x.data,
+              valor: x.valor,
+              descricao: x.descricao,
+              hash: x.hash,
+              fonte: x.fonte,
+              situacao: x.situacao,
+              fitid: x.fitidResumo,
+              corrige: x.corrige?.de ?? null,
+              corrigeAcao: x.corrige?.acao ?? null,
+              retAcao: corrigidoAntes.get(x.chave)?.acao ?? null,
+              retPor: corrigidoAntes.get(x.chave)?.por ?? null,
+            }))
             .sort((a, b) => (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0));
           const inseridos = ordenados.length
             ? rows(
                 await tx.execute(sql`
                   insert into banco_lancamento (tenant_id, unidade_id, conta_id, importacao_id, chave, data, valor_centavos, descricao, descricao_hash, fonte, situacao, tipo,
-                                                fitid_resumo)
+                                                fitid_resumo, corrige_resumo, corrige_acao, retificado_em, retificacao, retificado_por)
                   select ${tenantId}::uuid, ${unidadeId}::uuid, ${conta.id}::uuid, ${imp.id}::uuid, x.chave, x.data::date, x.valor, x.descricao, x.hash, x.fonte,
                          case when r.tipo = 'nao_e_da_loja' then 'nao_e_da_loja' else x.situacao end,
-                         r.tipo, x.fitid
+                         r.tipo, x.fitid, x.corrige, x."corrigeAcao",
+                         case when x."retAcao" is not null then clock_timestamp() end, x."retAcao", x."retPor"::uuid
                     from jsonb_to_recordset(${JSON.stringify(ordenados)}::jsonb)
-                         as x(chave text, data text, valor bigint, descricao text, hash text, fonte text, situacao text, fitid text)
+                         as x(chave text, data text, valor bigint, descricao text, hash text, fonte text, situacao text, fitid text,
+                              corrige text, "corrigeAcao" text, "retAcao" text, "retPor" text)
                     left join banco_regra r on r.tenant_id = ${tenantId} and r.descricao_hash = x.hash
                    order by x.chave
                   on conflict (conta_id, chave) do nothing
-                  returning id`),
+                  returning id, retificado_em`),
               )
             : [];
+          // As linhas-MARCA das exclusões do banco: a referência ao FITID excluído fica na conta, já fora dela (`retificado_em`).
+          const marcasGravadas = !marcas.length
+            ? 0
+            : rows(
+                await tx.execute(sql`
+              insert into banco_lancamento (tenant_id, unidade_id, conta_id, importacao_id, chave, data, valor_centavos, descricao, descricao_hash, fonte, situacao,
+                                            fitid_resumo, corrige_resumo, corrige_acao, retificado_em, retificacao)
+              select ${tenantId}::uuid, ${unidadeId}::uuid, ${conta.id}::uuid, ${imp.id}::uuid, x.chave, x.data::date, x.valor, x.descricao, x.hash, x.fonte, x.situacao,
+                     x.fitid, x.corrige, 'DELETE', clock_timestamp(), 'DELETE'
+                from jsonb_to_recordset(${JSON.stringify(marcas.map((m) => ({ chave: m.chave, data: m.data, valor: m.valor, descricao: m.descricao, hash: m.hash, fonte: m.fonte, situacao: m.situacao, fitid: m.fitidResumo, corrige: m.corrige?.de ?? null })))}::jsonb)
+                     as x(chave text, data text, valor bigint, descricao text, hash text, fonte text, situacao text, fitid text, corrige text)
+               order by x.chave
+              on conflict (conta_id, chave) do nothing
+              returning id`),
+              ).length;
+          const chegaramCorrigidos = inseridos.filter((x: any) => x.retificado_em).length;
 
           // A retificação: a linha original sai da conta UMA vez (a gravação condicional), com a ligação ao lançamento que a
           // substituiu (REPLACE) e o instante — a linha fica, é o histórico (FIN-R3-08).
@@ -418,18 +511,18 @@ export class BancoRepassesService {
             if (feita) retificados.push({ original: a.original, acao: a.correcao.acao, novo });
           }
 
-          if (!inseridos.length && !retificados.length) {
+          if (!inseridos.length && !retificados.length && !marcasGravadas) {
             // Nada de novo: a importação não deixa rastro. Volta inteira.
             throw new SemNovidade(lancamentos.length);
           }
           await tx.execute(sql`
-            update banco_importacao set novos = ${inseridos.length}, repetidos = ${lancamentos.length - inseridos.length}
+            update banco_importacao set novos = ${inseridos.length - chegaramCorrigidos}, repetidos = ${lancamentos.length - inseridos.length}
              where id = ${imp.id}`);
-          return { importacaoId: imp.id as string, novos: inseridos.length, repetidos: lancamentos.length - inseridos.length, retificados };
+          return { importacaoId: imp.id as string, novos: inseridos.length - chegaramCorrigidos, repetidos: lancamentos.length - inseridos.length, retificados, chegaramCorrigidos };
         }),
       { aoRepetir: (n) => this.log.warn(`importar extrato: impasse no banco, tentativa ${n}`) },
     ).catch((e) => {
-      if (e instanceof SemNovidade) return { importacaoId: null, novos: 0, repetidos: e.linhas, retificados: [] as { original: string; acao: string; novo: string | null }[] };
+      if (e instanceof SemNovidade) return { importacaoId: null, novos: 0, repetidos: e.linhas, retificados: [] as { original: string; acao: string; novo: string | null }[], chegaramCorrigidos: 0 };
       throw e;
     });
 
@@ -452,10 +545,11 @@ export class BancoRepassesService {
           ate: extrato.periodoAte,
           incompleto: !!buraco,
           ...(r.retificados.length ? { retificados: r.retificados } : {}),
+          ...(r.chegaramCorrigidos ? { chegaramCorrigidos: r.chegaramCorrigidos } : {}),
         },
       });
     }
-    return { novos: r.novos, repetidos: r.repetidos, recusados: extrato.recusadas, buraco, corrigidos: r.retificados.length };
+    return { novos: r.novos, repetidos: r.repetidos, recusados: extrato.recusadas, buraco, corrigidos: r.retificados.length + r.chegaramCorrigidos };
   }
 
   // ── a lista ──────────────────────────────────────────────────────────────────────────────────────────────────────
