@@ -657,7 +657,7 @@ export function novosNaTela(
 //  · o que esta tela já soube que foi confirmado (o evento ou o próprio Ciente) nunca volta;
 //  · o aviso do servidor que não está mais pendente sai — só se chegou ANTES desta leitura começar (o que chegou ao vivo
 //    no meio dela fica) e só se a lista veio inteira (com o limite de 50, a falta não prova o Ciente).
-export function conciliarPendentes<T extends { id: string; servidor?: boolean; ciente?: boolean }>(
+export function conciliarPendentes<T extends { id: string; servidor?: boolean; fica?: boolean }>(
   prev: T[],
   doServidor: T[],
   o: { inicioMs: number; chegouEm: Map<string, number>; confirmados: Set<string>; completa: boolean },
@@ -665,8 +665,10 @@ export function conciliarPendentes<T extends { id: string; servidor?: boolean; c
   const pendentes = new Set(doServidor.map((a) => a.id));
   const fica = prev.filter((x) => {
     if (o.confirmados.has(x.id)) return false;
-    // Só o aviso guardado que espera "Ciente" está na lista dos pendentes: o informativo (que some sozinho) não sai por ela.
-    if (!x.servidor || !x.ciente || !o.completa || pendentes.has(x.id)) return true;
+    // Só o aviso guardado que FICA até o "Ciente" está na lista dos pendentes (o servidor lista `and a.fica`, a mesma
+    // regra daqui): o informativo e o URGENTE que não fica (tem o botão "Ciente", mas some no fim do tempo) nunca vêm
+    // nela — a falta deles não prova o Ciente (DP-01: o urgente sumia na 1ª reconexão, sem ninguém tocar).
+    if (!x.servidor || !x.fica || !o.completa || pendentes.has(x.id)) return true;
     return (o.chegouEm.get(x.id) ?? 0) >= o.inicioMs;
   });
   const novos = doServidor.filter((a) => !o.confirmados.has(a.id) && !fica.some((x) => x.id === a.id));

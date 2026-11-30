@@ -685,8 +685,9 @@ try {
   });
 
   caso('KDS-R1-23: o aviso confirmado noutra tela sai na reconexão e a leitura antiga não o traz de volta', () => {
-    const A = { id: 'A', servidor: true, ciente: true };
-    const B = { id: 'B', servidor: true, ciente: true };
+    // A e B "ficam até o Ciente" (fica = true): são os que o servidor devolve nos pendentes (`and a.fica`)
+    const A = { id: 'A', servidor: true, ciente: true, fica: true };
+    const B = { id: 'B', servidor: true, ciente: true, fica: true };
     const info = { id: 'I', servidor: true, ciente: false }; // informativo: some sozinho, não está entre os pendentes
     const local = { id: 'alt-1' };
     const chegouEm = new Map([['A', 100], ['B', 300], ['I', 100]]);
@@ -704,6 +705,22 @@ try {
     assert.deepEqual(k.conciliarPendentes([], [A], base).map((x) => x.id), ['A']);
     const igual = [A];
     assert.equal(k.conciliarPendentes(igual, [A], base), igual);
+  });
+
+  caso('KDS-R1-23 (DP-01): o urgente que NÃO fica até o Ciente não some na reconexão sem ninguém dar Ciente', () => {
+    // O urgente do cadastro sem "fica até o Ciente" (etiquetas vencidas, lotes vencidos, manutenção crítica) tem o botão
+    // "Ciente" (ciente = true) mas o servidor NÃO o lista nos pendentes (`and a.fica`): a falta dele na leitura não prova
+    // nada — ele fica até o Ciente daqui ou até o tempo dele acabar. Antes, a 1ª reconexão o tirava da tela.
+    const U = { id: 'U', servidor: true, ciente: true, fica: false, prioridade: 'danger' };
+    const F = { id: 'F', servidor: true, ciente: true, fica: true, prioridade: 'danger' };
+    const chegouEm = new Map([['U', 100], ['F', 100]]);
+    const base = { inicioMs: 200, chegouEm, confirmados: new Set(), completa: true };
+    // U chegou antes da leitura e não está entre os pendentes (nunca estará): continua; F (fica) levou Ciente noutra tela: sai
+    assert.deepEqual(k.conciliarPendentes([U, F], [], base).map((x) => x.id), ['U']);
+    // sem a marca `fica` (aviso antigo, informativo): também continua
+    assert.deepEqual(k.conciliarPendentes([{ id: 'V', servidor: true, ciente: true }], [], base).map((x) => x.id), ['V']);
+    // o Ciente DESTA tela (confirmado) tira o U, como antes
+    assert.deepEqual(k.conciliarPendentes([U], [], { ...base, confirmados: new Set(['U']) }), []);
   });
 
   caso('KDS-R1-22: "reabriu" só depois de o servidor confirmar (pausa prorrogada noutra tela não apita)', () => {
