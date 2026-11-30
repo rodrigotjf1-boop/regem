@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ForbiddenException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { TefService } from './tef.service';
@@ -172,6 +172,67 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     } finally {
       await q(`delete from pagamento_tef where tenant_id = $1`, [T2]).catch(() => undefined);
       await q(`delete from empresa where id = $1`, [T2]).catch(() => undefined);
+    }
+  });
+
+  // RODADA 7 — FIN-R3-02 (reteste): as duas PRIMEIRAS leituras do mesmo lote juntas (a do agente e a repetição dela) viam o lote
+  // vazio e cada uma reservava 20 — o `skip locked` dava conjuntos diferentes e a repetição devolvia 40. A barreira fica DEPOIS da
+  // leitura vazia: a gravação da reserva (`update "pagamento_tef"`, venha do pool ou da conexão de uma transação) espera até as duas
+  // chegarem a ela — ou até a segunda ficar PRESA no banco atrás da conexão da primeira (V72: pela `pg_blocking_pids` dela).
+  it('FIN-R3-02 (rodada 7): as duas PRIMEIRAS leituras do mesmo lote ao mesmo tempo — o MESMO conjunto de 20; o próximo lote leva o resto', async () => {
+    const T3 = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, 'teste lote simultaneo')`, [T3]);
+    const ctx3 = { tenantId: T3, unidadeId: null, equipamentoId: randomUUID(), token: 'x' } as any;
+    const original = (Client.prototype as any).query;
+    try {
+      await q(
+        `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em)
+         select $1, 10, 'debito', 'pendente', now() - (n || ' seconds')::interval from generate_series(1, 30) n`,
+        [T3],
+      );
+      const lote = `lote-${randomUUID()}`;
+      const naBarreira: number[] = []; // o pid da conexão de cada gravação de reserva que chegou
+      let soltar!: () => void;
+      const solta = new Promise<void>((r) => (soltar = r));
+      (Client.prototype as any).query = function (this: any, ...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+        if (!/^\s*update\s+"pagamento_tef"/i.test(texto)) return original.apply(this, args);
+        naBarreira.push(this.processID);
+        const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+        const p = solta.then(() => original.apply(this, args));
+        if (!cb) return p;
+        p.then((r: any) => cb(null, r), (e: any) => cb(e));
+        return undefined;
+      };
+      let respostas: Promise<any[]>[] = [];
+      let atras = 0;
+      try {
+        respostas = [ctrl.pendentes(ctx3, lote), ctrl.pendentes(ctx3, lote)];
+        respostas.forEach((r) => r.catch(() => undefined));
+        for (let i = 0; i < 400 && naBarreira.length < 2 && atras < 1; i++) {
+          await new Promise((r) => setTimeout(r, 25));
+          if (naBarreira.length === 1)
+            atras = (await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [naBarreira[0]]))[0].n;
+        }
+        // Ou as duas leram o lote vazio e chegaram à gravação (o defeito), ou a segunda ficou presa atrás da primeira (a correção).
+        expect(naBarreira.length === 2 || atras >= 1).toBe(true);
+      } finally {
+        soltar();
+        (Client.prototype as any).query = original;
+      }
+      const [a, b] = await Promise.all(respostas);
+      const ids = (l: any[]) => l.map((p) => p.id).sort();
+      expect(a.length).toBe(20);
+      expect(ids(b)).toEqual(ids(a)); // o MESMO conjunto nas duas
+      expect(Number((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and reserva_lote = $2`, [T3, lote]))[0].n)).toBe(20);
+      expect(ids(await ctrl.pendentes(ctx3, lote))).toEqual(ids(a)); // a repetição seguinte também
+      const resto: any[] = await ctrl.pendentes(ctx3, `lote-${randomUUID()}`);
+      expect(resto.length).toBe(10);
+      expect(resto.some((p) => a.some((x: any) => x.id === p.id))).toBe(false);
+    } finally {
+      (Client.prototype as any).query = original;
+      await q(`delete from pagamento_tef where tenant_id = $1`, [T3]).catch(() => undefined);
+      await q(`delete from empresa where id = $1`, [T3]).catch(() => undefined);
     }
   });
 
