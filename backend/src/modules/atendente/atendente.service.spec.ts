@@ -45,6 +45,7 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
   let i = 0;
   const perguntas: any[] = [];
   const respondidos: any[] = [];
+  const gravando: any[] = [];
   const guardados: any[] = [];
   const chamados: any[] = [];
   const ia: any = {
@@ -64,6 +65,8 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
     midia: async () => ({ buffer: extra.audio ?? oggDeSegundos(6), mime: 'audio/ogg; codecs=opus' }),
     ouvir: async () => extra.ouvido ?? null,
     falar: async () => (extra.voz === undefined ? 'BASE64' : extra.voz),
+    // Q7: o "gravando…" antes da voz (quem decide se a via tem esse indicador é o `RoboRespostaService`)
+    mostrarGravando: (t: string, c: any) => void gravando.push([t, c]),
     responder: async (dto: any) => {
       respondidos.push(dto);
       return { ok: true };
@@ -98,7 +101,7 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
     },
     pegarAsParadas: async () => registro.paradas.splice(0),
   };
-  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, guardados, chamados, ferramentas, registro, executadas };
+  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, gravando, guardados, chamados, ferramentas, registro, executadas };
 }
 
 describe('o atendente dentro do Regem', () => {
@@ -174,6 +177,15 @@ describe('o atendente dentro do Regem', () => {
     expect(m.respondidos).toHaveLength(1);
     expect(m.respondidos[0]).toMatchObject({ texto: 'Escolha uma opção 👇', audio: { base64: 'BASE64', mime: 'audio/ogg' }, opcoes: [{ titulo: 'Quero' }, { titulo: 'Não' }] });
     expect(trilha).toMatchObject({ audio: true, falou: true });
+    // Q7: o "gravando…" pedido UMA vez, antes da voz, para a conversa da resposta
+    expect(m.gravando).toEqual([[EMPRESA, { instancia: undefined, phoneNumberId: '123', para: m.respondidos[0].para }]]);
+  });
+
+  it('Q7: sem resposta em áudio, nada de "gravando…"', async () => {
+    const m = montar([texto('Temos sim.')]);
+    await m.servico.responder(msg);
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.gravando).toEqual([]);
   });
 
   it('áudio sem voz (o Graph não falou) → a resposta vai por escrito', async () => {

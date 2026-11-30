@@ -4,6 +4,7 @@ import { EvolutionEntradaService, lerMensagemEvolution, telefoneDaConversa } fro
 import { esquecerEnvios, lembrarEnvio } from './evolution-envios';
 import { enderecoDoRobo, entregarAoRobo } from './entregar-ao-robo';
 import { esquecerAndamentos } from './resposta-em-andamento';
+import { esquecerDigitando } from './digitando-renovado';
 import { assinaturaDaInstancia, assinaturaDaInstanciaOk, assinarParaORobo, assinaturaDoMister, assinaturaDoMisterOk } from '../../common/segredo-robo';
 import { EvolutionEntradaController } from './evolution-entrada.controller';
 
@@ -96,11 +97,15 @@ describe('entrada pela Evolution — as travas', () => {
     // cada teste é uma conversa nova: a resposta "em andamento" de um não segura a mensagem do seguinte
     // (`resposta-em-andamento.ts` — aqui o robô de mentira nunca responde)
     esquecerAndamentos();
+    // e o "digitando" renovado de um (Q7 — `digitando-renovado.ts`: a presença no ar e o "pausado" que ainda vai chegar) não
+    // atrasa o "digitando" do seguinte
+    esquecerDigitando();
   });
   afterEach(() => {
     espiao.mockRestore();
     jest.useRealTimers();
     esquecerAndamentos();
+    esquecerDigitando();
   });
   afterAll(() => {
     delete process.env.ROBO_JUNTAR_MS;

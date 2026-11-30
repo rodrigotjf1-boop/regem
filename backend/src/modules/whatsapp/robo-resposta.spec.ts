@@ -11,6 +11,7 @@ import { semFormatacao, urlDoPrint } from './formato-da-resposta';
 import { corpoDaReacao } from './whatsapp-cloud.service';
 import { corpoDaReacaoEvolution } from './whatsapp.service';
 import { MARCA_DA_RESPOSTA_SEGURADA, entregarSegurando, esquecerAndamentos } from './resposta-em-andamento';
+import { EVOLUTION_DURA_MS, esquecerDigitando } from './digitando-renovado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -587,5 +588,43 @@ describe('resposta do robô — formato, reação e balões (17/11/2026)', () =>
       local: false,
     });
     expect(lerResposta({ texto: 'Veja.\nPRINT: tela inventada' }, semFormatacao)).toMatchObject({ texto: 'Veja.', print: null });
+  });
+});
+
+// Q7 (30/11/2026 — o dono: "o ícone quando estamos gravando… faz o cliente aguardar"): o "gravando…" enquanto a voz sai.
+describe('o "gravando…" enquanto a voz da resposta sai (Q7)', () => {
+  afterEach(() => esquecerDigitando());
+
+  it('na loja por QR (Evolution) manda o "recording" com a duração; oficial, teste, chat, comentário, Messenger e Direct: nada', () => {
+    const gravou: any[] = [];
+    const evolution: any = { mostrarGravando: (...a: any[]) => gravou.push(a) };
+    const svc = new RoboRespostaService({} as any, evolution, {} as any);
+    svc.mostrarGravando('t1', { instancia: 'loja-1', phoneNumberId: '', para: '5521999998888@s.whatsapp.net' });
+    expect(gravou).toEqual([['loja-1', '5521999998888', EVOLUTION_DURA_MS]]);
+    gravou.length = 0;
+    let n = 0;
+    for (const p of [
+      { instancia: 'loja-1', phoneNumberId: '123456789', para: '5521999998888' }, // API oficial: não tem "gravando"
+      { instancia: 'teste:abc', para: '5521999998888' },
+      { instancia: 'chat:abc', para: 'chat:abc' },
+      { instancia: 'cm:abc', para: 'cm:123' },
+      { instancia: 'fb:abc', para: 'fb:123' },
+      { instancia: 'ig:abc', para: 'ig:123' },
+      { instancia: '', para: '5521999998888' },
+      { instancia: 'loja-1', para: '' },
+    ])
+      svc.mostrarGravando(`t${++n + 10}`, p);
+    svc.mostrarGravando('', { instancia: 'loja-1', para: '5521999998888' });
+    expect(gravou).toEqual([]);
+  });
+
+  it('o indicador nunca derruba a resposta: a Evolution que falha não lança', () => {
+    const evolution: any = {
+      mostrarGravando: () => {
+        throw new Error('Evolution fora');
+      },
+    };
+    const svc = new RoboRespostaService({} as any, evolution, {} as any);
+    expect(() => svc.mostrarGravando('t1', { instancia: 'loja-1', para: '5521999998888' })).not.toThrow();
   });
 });

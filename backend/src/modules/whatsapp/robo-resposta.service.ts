@@ -26,7 +26,7 @@ import { EstadoPausa, estadoDaPausa } from './robo-pausa';
 import { idDoEnvio, marcarDoRobo } from './mensagens-do-robo';
 import { fimDaResposta } from './resposta-em-andamento';
 import { botoesJaEnviados } from './botoes-repetidos';
-import { pararDigitando } from './digitando-renovado';
+import { pararDigitando, renovarNaEvolution } from './digitando-renovado';
 import { linkDoCardapioDaLoja, separarLinkDoCardapio, soLinksDaLoja } from './links-do-robo';
 import {
   escolherProduto,
@@ -179,6 +179,27 @@ export class RoboRespostaService {
   async responder(segredo: string, p: PedidoDeResposta): Promise<RespostaDoRobo> {
     if (!segredoDoRoboOk(segredo)) throw new UnauthorizedException('Não autorizado.');
     return this.responderDoRegem(p);
+  }
+
+  /**
+   * "GRAVANDO…" enquanto a voz da resposta é gerada (Q7 do `docs/plano-atendente-qualidade.md`, 30/11/2026): só na conversa do
+   * WhatsApp da loja por QR (Evolution — o `recording` do Baileys). A API oficial não tem esse indicador (doc da Meta: o
+   * `typing_indicator` só tem `text`) e segue com o "digitando" renovado; teste, chat do iFood/99, comentário, Messenger e
+   * Direct não têm presença. Troca a presença da conversa (`renovarNaEvolution` — espera o "pausado" do "digitando" chegar);
+   * o `responder` para quando a resposta sai. Dispara e segue: nunca lança.
+   */
+  mostrarGravando(tenantId: string, p: { instancia?: unknown; phoneNumberId?: unknown; para?: unknown }): void {
+    try {
+      if (String(p?.phoneNumberId ?? '').trim()) return;
+      const chaves = [p?.instancia, p?.para];
+      if (chaves.some((c) => ehChaveDeTeste(c) || ehChaveDoChat(c) || ehChaveDoComentario(c) || ehChaveDoMessenger(c) || ehChaveDoDirect(c))) return;
+      const instancia = String(p?.instancia ?? '').trim();
+      const para = soDigitos(p?.para);
+      if (!tenantId || !instancia || !para) return;
+      renovarNaEvolution(tenantId, para, (ms) => this.evolution.mostrarGravando(instancia, para, ms));
+    } catch {
+      /* o indicador nunca derruba a resposta */
+    }
   }
 
   /**

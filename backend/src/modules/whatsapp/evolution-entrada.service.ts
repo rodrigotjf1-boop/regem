@@ -21,6 +21,7 @@ import { assinarConversa, ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, eh
 import { MisterEntradaService } from '../mister/mister-entrada.service';
 import { MisterQrService } from '../mister/mister-qr.service';
 import { RespostasDoMarketingService } from './respostas-do-marketing.service';
+import { renovarNaEvolution } from './digitando-renovado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -372,7 +373,9 @@ export class EvolutionEntradaService {
       roboMensagens: Array.isArray(cfg.roboMensagens) ? (cfg.roboMensagens as any[]) : [],
       conversa: assinarConversa(cfg.tenantId, de),
     };
-    this.evolution.mostrarDigitando(instancia, de); // "digitando…" enquanto o robô pensa (dispara e segue)
+    // "Digitando…" enquanto o robô pensa, RENOVADO até a resposta sair (Q7, 30/11/2026: antes eram 10 s e nada mais, com a
+    // resposta levando de 12 a 25 s) — `renovarNaEvolution`. Dispara e segue.
+    renovarNaEvolution(cfg.tenantId, de, (ms) => this.evolution.mostrarDigitando(instancia, de, ms));
     await entregarJuntando(msg);
   }
 }
