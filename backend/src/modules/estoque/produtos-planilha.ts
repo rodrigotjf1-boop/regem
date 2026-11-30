@@ -43,6 +43,11 @@ export type LinhaProduto = {
   repetidoDe?: number;
   situacaoSemRepeticao?: 'novo' | 'parecido';
   /**
+   * O nome e o nome comercial da linha como a GRAVAÇÃO os compara (`chaveNome`; conferência da R2, 30/11/2026): a tela aplica
+   * sobre o que está marcado a mesma régua gulosa da gravação — dois bloqueadores e a cascata, não só o 1º.
+   */
+  chaves: string[];
+  /**
    * Produto do Regem igual ou parecido (situação `igual`/`parecido`). `nome` é sempre o do produto (o da ficha);
    * `pelo` diz se casou pelo nome dele ou pelo NOME COMERCIAL (o da compra — regra do dono, 25/11/2026: planilha de
    * estoque de outro sistema, lista, pedido e nota trazem o nome de compra; o `nome` foi renomeado para a ficha).
@@ -85,7 +90,10 @@ export function lerTabela(buffer: Buffer, nomeArquivo = ''): { tabela: string[][
   texto = texto.replace(/^﻿/, '');
   const linhas = linhasCsv(texto);
   if (!linhas.length) return { tabela: [], decimalPonto: false };
-  return { tabela: linhas.map((l) => dividirCsv(l, separadorCsv(linhas))), decimalPonto: false };
+  // O separador UMA vez (DP-12 da conferência da R2, 30/11/2026): calculado dentro do `map`, ele dividia até 10 linhas × 3
+  // separadores para CADA linha — um CSV de 150 mil linhas curtas (cabe nos 5 MB) travava a API antes da recusa por tamanho.
+  const separador = separadorCsv(linhas);
+  return { tabela: linhas.map((l) => dividirCsv(l, separador)), decimalPonto: false };
 }
 
 const SEPARADORES = [';', '\t', ','];
@@ -315,6 +323,7 @@ export function montarPrevia(
       quantidade: numeroDaCelula(cel(idx.quantidade), decimalPonto),
       situacao,
       ...(repetidoDe !== undefined ? { repetidoDe, situacaoSemRepeticao } : {}),
+      chaves: chaveComercial && chaveComercial !== chave ? [chave, chaveComercial] : [chave],
       existente,
     });
   });

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { linhasEscolhidas, situacaoNaSelecao, unidadesPendentes } from '@/lib/importar-planilha';
+import { classificarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,8 @@ type Linha = {
   // Só na `repetido` (EST-R2-14): a linha que a bloqueia e o que ela seria sem o bloqueio. Servidor antigo não manda.
   repetidoDe?: number;
   situacaoSemRepeticao?: 'novo' | 'parecido';
+  // O nome e o nome comercial como a gravação compara (conferência da R2): a tela aplica a régua dela. Servidor antigo não manda.
+  chaves?: string[];
   // `pelo`: casou pelo nome do produto (o da ficha) ou pelo nome comercial (o da compra). Servidor antigo não manda.
   existente: { id: string; nome: string; pelo?: 'nome' | 'comercial'; nomeComercial?: string | null } | null;
 };
@@ -101,8 +103,8 @@ export function ImportarProdutos({
       const p: Previa = await api.importarProdutosPrevia(file);
       setPrevia(p);
       setMapa(Object.fromEntries(p.unidades.map((u) => [u.noArquivo, u.sugestao ?? ''])));
-      // Novos já vêm marcados; parecidos, não — a pessoa marca só os que forem outro produto.
-      setMarcados(new Set(p.linhas.filter((l) => l.situacao === 'novo').map((l) => l.linha)));
+      // Novos já vêm marcados; parecidos, não — a pessoa marca só os que forem outro produto (pela régua da gravação).
+      setMarcados(marcacaoInicial(p.linhas));
       setVer('todos');
       setPasso(2);
     } catch (e) {
@@ -114,7 +116,9 @@ export function ImportarProdutos({
 
   // A situação DE AGORA de cada linha (EST-R2-14) e as unidades que pedem escolha só das linhas que vão entrar (EST-R2-23):
   // as regras ficam em `lib/importar-planilha.ts` (o `check:estoque-telas` confere).
-  const situacaoDe = (l: Linha): Situacao => situacaoNaSelecao(l, marcados);
+  const classes = classificarNaSelecao(previa?.linhas ?? [], marcados);
+  const situacaoDe = (l: Linha): Situacao => classes.get(l.linha)?.situacao ?? l.situacao;
+  const bloqueadaPor = (l: Linha): number | undefined => classes.get(l.linha)?.repetidoDe;
   const importaveis = (previa?.linhas ?? []).filter((l) => situacaoDe(l) === 'novo' || situacaoDe(l) === 'parecido');
   const escolhidos = linhasEscolhidas(previa?.linhas ?? [], marcados);
   const unidadesEscolhidas = new Set(escolhidos.map((l) => l.unidadeArquivo));
@@ -373,8 +377,8 @@ export function ImportarProdutos({
                     const situacao = (
                       <>
                         <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${SELO[sit].cls}`}>{SELO[sit].rotulo}</span>
-                        {sit === 'repetido' && l.repetidoDe != null && (
-                          <span className={`block text-xs ${texto2}`}>a linha {l.repetidoDe} tem o mesmo nome — desmarque-a para importar esta</span>
+                        {sit === 'repetido' && bloqueadaPor(l) != null && (
+                          <span className={`block text-xs ${texto2}`}>a linha {bloqueadaPor(l)} tem o mesmo nome — desmarque-a para importar esta</span>
                         )}
                         {l.existente && (
                           <span className={`block text-xs ${texto2}`}>
