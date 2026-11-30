@@ -107,7 +107,8 @@ try {
     assert.equal(I.rascunhoServeParaOTurno(null, 'turno-B'), false); // digitado sem turno: também sai
     assert.equal(I.rascunhoServeParaOTurno(undefined, undefined), false);
     // E o painel do caixa usa a regra ao abrir cada diálogo e quando o turno da tela muda (o diálogo só fechar não basta).
-    const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8');
+    // (com o fim de linha do Linux: o Windows guarda com CRLF e a fatia por "\n  }\n" passaria do fim)
+    const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8').split('\r\n').join('\n');
     const corpo = (inicio) => {
       const i = painel.indexOf(inicio);
       assert.ok(i >= 0, `caixa-panel.tsx: não achei "${inicio}"`);

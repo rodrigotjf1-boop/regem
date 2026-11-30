@@ -36,13 +36,13 @@ describe('devolução do PagBank', () => {
   it('o cancelamento que volta sem CANCELED fica "processando"; a consulta do pedido diz o desfecho', async () => {
     cobrancasDoPedido = [{ id: 'CHAR_1', status: 'PAID', amount: { value: 2500, summary: { paid: 2500, refunded: 0 } } }];
     cobrancaDoCancelamento = { id: 'CHAR_1', status: 'PAID', amount: { value: 2500, summary: { paid: 2500, refunded: 0 } } };
-    expect(await reembolsarPagamentoPagBank('tk', 'ORDE_1')).toEqual({ id: 'CHAR_1', status: 'PAID', situacao: 'processando' });
-    expect(await situacaoDaDevolucaoPagBank('tk', 'ORDE_1')).toBe('processando');
+    expect(await reembolsarPagamentoPagBank('tk', 'ORDE_1')).toEqual({ id: 'CHAR_1', status: 'PAID', situacao: 'processando', devolvido: null });
+    expect(await situacaoDaDevolucaoPagBank('tk', 'ORDE_1')).toEqual({ situacao: 'processando', devolvido: null });
     cobrancasDoPedido = [{ id: 'CHAR_1', status: 'CANCELED', amount: { value: 2500, summary: { paid: 2500, refunded: 2500 } } }];
-    expect(await situacaoDaDevolucaoPagBank('tk', 'ORDE_1')).toBe('feito');
+    expect(await situacaoDaDevolucaoPagBank('tk', 'ORDE_1')).toEqual({ situacao: 'feito', devolvido: 25 }); // FIN-R4-04: o que voltou (R$ 25,00)
     // o exemplo da doc (devolução total): CANCELED com o refunded cheio → feito na hora
     cobrancasDoPedido = [{ id: 'CHAR_1', status: 'PAID', amount: { value: 2500, summary: { paid: 2500, refunded: 0 } } }];
     cobrancaDoCancelamento = { id: 'CHAR_1', status: 'CANCELED', amount: { value: 2500, summary: { paid: 2500, refunded: 2500 } } };
-    expect(await reembolsarPagamentoPagBank('tk', 'ORDE_1')).toEqual({ id: 'CHAR_1', status: 'CANCELED', situacao: 'feito' });
+    expect(await reembolsarPagamentoPagBank('tk', 'ORDE_1')).toEqual({ id: 'CHAR_1', status: 'CANCELED', situacao: 'feito', devolvido: 25 });
   });
 });

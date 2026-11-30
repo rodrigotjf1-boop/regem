@@ -125,6 +125,7 @@ descrever('fila e avisos (Postgres)', () => {
       '363_robo_mudanca_do_pedido.sql',
       '431_robo_carrinho_confirmacao.sql', // a confirmação do cliente (`confirmado_versao`), que o `select()` do carrinho lê
       '373_pedido_adicional_pix.sql',
+      '524_estorno_protocolo_e_diferenca.sql', // as colunas do protocolo e da diferença no Pix do item (rodada 4 do Financeiro)
       '379_horario_da_equipe.sql',
       '380_perfis_do_atendente.sql',
       '381_assuntos_do_atendente.sql',

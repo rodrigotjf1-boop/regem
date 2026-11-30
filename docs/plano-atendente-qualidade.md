@@ -1,0 +1,159 @@
+# Plano — a qualidade do atendimento (o atendente resolve quase tudo; a equipe recebe só o que precisa, já triado)
+
+Pedido do dono (29/11/2026, depois da noite simulada da A2 — `docs/plano-atendente-no-regem.md`):
+
+- "concentrar na **qualidade** do atendimento: suprir as dúvidas, ter recursos para resolver pequenos problemas e **analisar os
+  pedidos de atendimento para classificar** — graves, precisa de atendimento rápido, intermediário, pode aguardar mais — **como
+  a triagem de um hospital**, e avaliar a ordem de atendimento para entrar na fila";
+- "o tempo de resposta é importante, porém **não pode parecer nada instantâneo**: o ícone de gravando ou escrevendo faz o
+  cliente aguardar e dá mais sensação de atendimento humanizado";
+- "desempenho é também a **qualidade das respostas, atenciosidade, carisma, humanização e condução**", em todas as
+  possibilidades — alteração, observação, endereço, reclamação de demora, agendamento, cancelamento por imprevisto, quem pediu
+  retirada por engano e era entrega — "**fazer quase todos os atendimentos e deixar só o que não for possível** para a equipe";
+  "deixar no final o cliente feliz e satisfeito";
+- "são muitas as possibilidades… as que citei foram exemplos"; "**ligações seguidas**: clientes que ficam ligando são mais
+  impacientes, não chegam nem a ler as respostas escritas";
+- o **aviso de entregador chegando** personalizado quando a entrega é em **apartamento** (a informação fica no complemento), pelo
+  tempo estimado do rastreio ou pela distância, com o **OSRM** próprio;
+- o atendente **entender a localização** mandada no WhatsApp e cadastrar o endereço, perguntando o que faltar e confirmando no
+  fim — **o ponto de referência é importante pedir**;
+- os **dados do entregador** que saiu (pelo app do entregador) e, **se o contato estiver liberado**, encaminhar ao cliente se ele
+  quiser;
+- "**sem achismo, com precisão e base de conhecimento à mão**".
+
+## O que o atendente já faz hoje (conferido no código em 29/11/2026, `origin/main`)
+
+| Capacidade | Onde |
+|---|---|
+| Montar o pedido: pôr/escolher/concluir/fechar, observação do pedido, repetir o último, trocar pelo trio, cashback, cupom, prêmio | `backend/src/modules/cardapio/robo-pedido.service.ts` (`ACOES`) |
+| Pedido agendado: marcar, mudar o horário e cancelar o já registrado | idem (`agendar`, `horarioDoAgendado`, `cancelarAgendado`) |
+| Mudar o pedido JÁ FEITO: pôr, tirar, trocar item, troco, endereço (com a trava na cozinha — mig 517) | `backend/src/modules/cardapio/robo-mudanca.ts` (`ACOES_DA_MUDANCA`) |
+| Cancelar: só o pedido em montagem e o agendado; o pedido feito vai à equipe (`chamar_atendente`, tipo `cancelamento`) | `atendente/atendente-ferramentas.ts` (`cancelar_pedido`, `chamar_atendente`) |
+| "Cadê meu pedido": situação, previsão, botão "Acompanhar pedido" e o tempo de espera do momento | `whatsapp/acompanhar-pedido.ts`, `cardapio/tempo-de-espera.ts` |
+| Taxa por bairro, endereço ou localização; endereço por localização no pedido (mas exige rua e número) | `publico/bot/taxa`; `robo-pedido.service.ts` (`enderecoConferido`: "Falta a rua e o número") |
+| Chamar a equipe: tipos `mudanca`, `erro`, `humano`, `outro`, `cancelamento`, `avaliacao`; prioridade **só** `normal` ou `urgente` | `atendimento/abrir-chamado.ts:127`; `atendimento/atendimento.service.ts:126` |
+| A fila: urgente primeiro e, **dentro do grupo, o mais novo em cima** | `atendimento/atendimento.service.ts:207–212` |
+| Posição na fila e tempo estimado ditos ao cliente | `atendimento.service.ts` (`dizerPosicao`, `tempoEstimadoDaFila`) |
+| "Digitando…": renovado a cada 20 s (a Meta tira em 25 s), teto 2,5 min — **só na API oficial** | `whatsapp/digitando-renovado.ts` |
+| Resposta em áudio: **só** quando o cliente mandou áudio ou insiste com o cardápio pausado | `atendente/atendente.regras.ts` (`prepararResposta`) |
+| Nome do entregador da loja ao cliente/atendente **só** com "compartilhar contato" no app; o telefone não vai | `common/entregador-para-o-cliente.ts` |
+| "Estou chegando": o ENTREGADOR aperta no app → modelo `chegando` | `delivery/delivery.service.ts:4430–4458` |
+| Rota e minutos pelo OSRM próprio (`OSRM_URL`) | `cardapio/cardapio.service.ts:1907–1915` |
+| "Chegou tudo certo?" e a nota do pedido | mig 352; `avaliacao-pedido/nota-do-pedido.service.ts` |
+| Ligações | **nenhum tratamento** (ver `docs/estudo-ligacoes-whatsapp.md`) |
+| Qualidade sob carga | noite simulada (`atendente/atendente-carga-pg.spec.ts`): nada perdido, em dobro ou misturado; tempo depende da VPS |
+
+## As frentes
+
+### Q1 — Catálogo vivo das situações + avaliação automática (a base de tudo; sem mudar o produto)
+
+**Situação (29/11/2026):** o catálogo está em `docs/atendimento-situacoes.md` — 65 situações em 6 grupos, cada uma com a regra
+de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de desenvolvimento (pendência 5).
+
+- **Catálogo** (`docs/atendimento-situacoes.md` + o mesmo em código para a avaliação): cada situação com o exemplo de fala, o jeito
+  do cliente (impaciente, confuso, irritado, idoso, com pressa, que só manda áudio, que só manda a localização), **o que o
+  atendente deve fazer** (resolver com qual ferramenta, ou passar à equipe com qual nível da triagem) e **o que conta como
+  sucesso**. Nasce dos exemplos do dono, das decisões dos protótipos aprovados e — com a leitura do banco liberada — das
+  conversas e dos chamados reais (só contagens e padrões; sem texto de cliente em documento). Cresce sempre: toda situação nova
+  que aparecer na produção vira um caso.
+- **Avaliação automática**: a noite simulada com a **IA de verdade** e um **cliente simulado** por situação (as falas e o jeito
+  do catálogo). A nota sai de três perguntas:
+  1. **Resolveu?** — conferido no banco (o pedido ficou certo, a mudança gravou, o cancelamento estornou), nunca pela fala;
+  2. **Passou à equipe só quando devia, e com o nível certo?** — conferido no chamado aberto;
+  3. **Como foi a conversa?** — carisma, empatia, não repetir, conduzir ao fim, cliente satisfeito — por uma IA juíza com régua
+     escrita, guardando a justificativa.
+- **Custo**: a ser MEDIDO na 1ª rodada (a estimativa pelos tokens medidos na A2 é de alguns dólares por rodada de ~100
+  situações — **[confirmar]**). Roda com a chave da distribuição, nunca a da loja.
+- **Portão**: toda mudança nas instruções ou nas ferramentas passa pela avaliação sem piorar caso nenhum (como a do Mister —
+  `docs/plano-mister.md`).
+
+### Q2 — Triagem como no pronto-socorro (protótipo para aprovar + migration)
+
+- **Níveis** (proposta — a decisão é do dono; inspirada na classificação de risco dos hospitais, adaptada ao delivery):
+
+  | Nível | Tempo-alvo | Exemplos |
+  |---|---|---|
+  | 🔴 Imediato | já | reação alérgica relatada; cobrança em dobro ou Pix pago e pedido sumido; entregador e cliente sem se achar na porta |
+  | 🟠 Muito urgente | 5 min | pedido passou da previsão; ligações/mensagens seguidas de quem espera; item faltando com o entregador ainda perto |
+  | 🟡 Urgente | 15 min | item errado ou faltando depois da entrega; mudança que o robô não pôde fazer; cancelamento com o preparo começado |
+  | 🟢 Pouco urgente | 30 min | dúvida que o robô não soube; nota fiscal; sugestão ou elogio que pede retorno |
+  | 🔵 Não urgente | no dia | avaliação baixa sem pedido aberto; fornecedor; vaga de emprego |
+
+- **Quem classifica**: a IA propõe (pela conversa) e o **Regem confere por sinais objetivos** — o pedido passou da previsão e
+  quanto, já saiu, alergia citada, Pix/estorno, mensagens ou ligações seguidas, irritação marcada, cliente recorrente — e vale o
+  **maior** dos dois. O nível **sobe com a espera** (passou do tempo-alvo → sobe um).
+- **A fila**: por nível e, dentro do nível, **o que espera há mais tempo primeiro** (hoje é o mais novo em cima — decisão Q-3).
+- **Na Central**: a cor, o tempo-alvo, o "por que esse nível" (os sinais) e o aviso ao gerente por nível — protótipo novo,
+  continuação do `mockups/regem-central-atendimento.html`.
+- **Migration**: o nível, os sinais e quando mudou no `atendimento_chamado`.
+
+### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
+
+- **Observação no pedido já feito** ("tira a cebola" depois de pedir) — uma operação nova na mudança do pedido feito, com a
+  mesma trava, a via "PEDIDO ALTERADO" e o KDS (o desenho do `mockups/regem-alteracao-pedido.html`).
+- **Retirada ↔ entrega depois do pedido feito** (quem escolheu retirada por engano) — operação nova: o endereço (com a
+  referência), a taxa e a diferença no pagamento (Pix da diferença como na mudança de hoje).
+- **Cancelamento por imprevisto** — sozinho quando o preparo **ainda não começou**, pelo MESMO serviço do painel, com o estorno
+  automático do Pix que já existe; com o preparo começado, oferece o que dá e passa à equipe com o nível 🟡 (decisão Q-5).
+- **Reclamação de demora** — a previsão REAL (rastreio + OSRM quando saiu; o tempo da loja quando em preparo), o pedido de
+  desculpas e, passado do limite, a equipe no nível 🟠.
+- O resto, conforme o catálogo mostrar.
+
+### Q4 — Endereço pela localização do WhatsApp
+
+- A localização dá a rua (o `nearest` do OSRM devolve o nome da rua mais próxima — **[confirmar na documentação do OSRM e no
+  nosso servidor]**) e a taxa pela distância/área; o atendente pergunta **o número, o complemento e o ponto de referência** (a
+  referência sempre), mostra o endereço inteiro e **só grava depois do "confirmo"**.
+
+### Q5 — "Entregador chegando" para apartamento e condomínio
+
+- Quando o complemento ou a referência indicam apartamento, bloco, torre ou condomínio, um aviso personalizado que diz que o
+  entregador **está chegando e pergunta se o cliente pode aguardar na portaria** (o dono, 29/11: "avisar que está chegando, se
+  pode aguardar na portaria"), **uma vez por pedido**, pelo tempo estimado (a posição do app do entregador +
+  OSRM) ou, sem rastreio, pela distância. Entrega da plataforma (iFood/99 com entregador deles) fica de fora — ela avisa. Fora
+  das 24 h, o modelo `chegando` que já existe. N e a distância: decisão Q-6.
+
+### Q6 — O entregador que saiu
+
+- Quando o pedido sai pelo app do entregador da loja, o atendente sabe quem está levando; **se o entregador liberou o contato**
+  (a mesma permissão de hoje), passa o contato ao cliente que pedir. Sem permissão, oferece a ponte (o atendente avisa o
+  entregador pelo app — já existe o aviso ao entregador).
+
+### Q7 — Jeito humano e impaciência
+
+- **"Digitando…" do começo ao fim** também na Evolution (a presença "composing" já é mandada; falta renovar como na oficial).
+- **Nunca instantâneo**: um tempo mínimo de acordo com o tamanho da resposta, com o "digitando" ligado — calibrado DEPOIS da
+  troca da VPS (hoje a resposta leva 12–25 s; nada a segurar).
+- **"Gravando…"** antes do áudio onde o WhatsApp deixa: **[confirmar]** se a API oficial tem indicador de gravação (a
+  documentação de "Typing indicators" citada no código fala do "digitando"); na Evolution, **[confirmar]** a presença de
+  gravação no código da versão em uso (hoje o Regem manda só `composing` — `whatsapp/whatsapp.service.ts`, `mostrarDigitando`).
+- **Impaciente** (várias mensagens seguidas, ligações seguidas, irritação): resposta curta, **em áudio**, e subida na triagem.
+
+### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`) — POR ÚLTIMO (o dono, 29/11: "deixando a ligação para o fim")
+
+- **F1** (a primeira das ligações): detectar e contar a ligação, responder por áudio no WhatsApp ("vi que você ligou…") e subir a
+  prioridade. Na oficial pede o número **fora da coexistência**, limite ≥ 2.000 e o recurso ligado na Meta; na Evolution, o evento
+  `CALL`. **[confirmar]** o número da loja (coexistência e limite) antes de começar.
+- **F2**: a equipe atende e liga pela plataforma (WebRTC no navegador; R$ 0,0556/min para ligar). **F3**: voz com IA — depois.
+
+## Decisões (a recomendada primeiro)
+
+| Nº | Decisão | Recomendada | Por quê |
+|---|---|---|---|
+| Q-1 | Ordem | **APROVADA pelo dono em 29/11/2026** ("vamos iniciar o processo das fases apresentadas, deixando a ligação para o fim"): VPS (segunda) → Q1 → protótipo da Q2 → Q4/Q5/Q6 → Q7 → Q3 caso a caso → Q8 | A avaliação mede tudo o que vem depois; Q4–Q6 são pequenas e de efeito rápido; as ligações por último |
+| Q-2 | Níveis da triagem | os 5 acima, com os tempos-alvo | Linguagem conhecida (cores do hospital) e tempos que cabem na operação |
+| Q-3 | Ordem dentro do nível | quem espera há mais tempo primeiro | Na triagem, a espera conta; hoje o mais novo fica em cima |
+| Q-4 | Quem classifica | IA propõe + Regem confere sinais; vale o maior | A IA lê o tom; os sinais não dependem da IA acertar |
+| Q-5 | Cancelamento por imprevisto | sozinho antes do preparo, com estorno automático; depois, à equipe 🟡 | O dono quer a equipe "o mínimo possível"; com o preparo começado há custo da loja |
+| Q-6 | "Chegando" para apartamento | 3 min pelo rastreio; sem rastreio, 500 m | Tempo de descer/avisar a portaria **[ajustar com a loja]** |
+| Q-7 | Juíza da avaliação | IA com régua escrita + a justificativa guardada; amostra lida pelo dono | Nota de "carisma" sem régua vira opinião |
+
+## Pendências do dono
+
+1. **A troca da VPS na segunda** (o roteiro é um doc privado do dono e tem cópia nos Documentos) — antes de calibrar o "nunca
+   instantâneo".
+2. **A leitura do banco de produção** pediu login de novo (`/mcp`) — o catálogo sai das conversas e chamados reais.
+3. **O número da loja**: em coexistência com o app do celular? qual o limite de mensagens? (decide a Q8 F1).
+4. Aprovar o protótipo da triagem (Q2) quando ele estiver pronto.
+5. **Uma chave da Anthropic para a avaliação** (Q1), de preferência num workspace só de avaliação, com limite de gasto — o dono
+   põe no `backend/.env.local` do PC de desenvolvimento (`ANTHROPIC_API_KEY=…`); nunca pelo chat.

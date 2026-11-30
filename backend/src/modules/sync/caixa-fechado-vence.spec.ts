@@ -95,6 +95,30 @@ descrever('caixa fechado — a nuvem recebendo da loja (push)', () => {
     expect(Number(aud.detalhe.perdeu.valorInformado)).toBe(150);
     expect(Number(aud.detalhe.ficou.valorInformado)).toBe(137);
   });
+
+  // FIN-R3-12, reteste da rodada 4 (mig 525): a MESMA contagem e o esperado diferente — a troca também fica na trilha, com os dois
+  // fechamentos inteiros (contado, esperado e diferença).
+  it('a mesma contagem com o esperado diferente também fica na trilha, com os dois fechamentos', async () => {
+    const id = randomUUID();
+    await q(
+      `insert into caixa_sessao (id, tenant_id, status, valor_abertura, fechada_em, valor_informado, valor_esperado, diferenca)
+       values ($1, $2, 'fechada', 0, now() - interval '1 hour', 50, 50, 0)`,
+      [id, T],
+    );
+    await q(`begin; select set_config('regem.sync','on',true);
+             update caixa_sessao set updated_at = now() - interval '30 minutes' where id = '${id}'; commit;`);
+    const linha = JSON.parse(JSON.stringify((await q('select * from caixa_sessao where id = $1', [id]))[0]));
+    await svc.push(ctx() as any, [
+      { tabela: 'caixa_sessao', linhas: [{ ...linha, valor_esperado: '60.00', diferenca: '-10.00', updated_at: new Date().toISOString() }] } as any,
+    ]);
+    const [aud] = await q(`select detalhe from audit_log where tenant_id = $1 and entidade_id = $2`, [T, id]);
+    expect(aud).toBeTruthy();
+    expect(Number(aud.detalhe.perdeu.valorEsperado)).toBe(50);
+    expect(Number(aud.detalhe.perdeu.diferenca)).toBe(0);
+    expect(Number(aud.detalhe.ficou.valorEsperado)).toBe(60);
+    expect(Number(aud.detalhe.ficou.diferenca)).toBe(-10);
+    expect(Number(aud.detalhe.ficou.valorInformado)).toBe(50);
+  });
 });
 
 // O lado do SERVIDOR DA LOJA (pull e restore do sync-daemon): a regra mora em `condicaoSobrescrever` e em `ESTADOS_TERMINAIS`,
@@ -160,7 +184,7 @@ descrever('caixa fechado dos dois lados com a mesma data — o mesmo vencedor no
   const T = randomUUID();
   const SERVIDOR = randomUUID();
   const esquema = `teste_caixa_empate_${Date.now()}`;
-  const COLS = ['id', 'status', 'fechada_em', 'updated_at', 'valor_informado', 'valores_informados', 'obs', 'fechada_por_id'];
+  const COLS = ['id', 'status', 'fechada_em', 'updated_at', 'valor_informado', 'valores_informados', 'obs', 'fechada_por_id', 'valor_esperado', 'diferenca', 'esperado_por_forma', 'diferenca_por_forma'];
   const MESMA_DATA = '2026-11-29T10:00:00.000Z';
   let condicao: string;
 
@@ -173,7 +197,8 @@ descrever('caixa fechado dos dois lados com a mesma data — o mesmo vencedor no
     await ql(`create schema ${esquema}`);
     await ql(
       `create table caixa_sessao (id uuid primary key, status text not null, fechada_em timestamptz, updated_at timestamptz,
-        valor_informado numeric, valores_informados jsonb, obs text, fechada_por_id uuid)`,
+        valor_informado numeric, valores_informados jsonb, obs text, fechada_por_id uuid,
+        valor_esperado numeric, diferenca numeric, esperado_por_forma jsonb, diferenca_por_forma jsonb)`,
     );
     condicao = condicaoDoDaemon()('caixa_sessao', new Set(COLS));
   });
@@ -191,13 +216,13 @@ descrever('caixa fechado dos dois lados com a mesma data — o mesmo vencedor no
     }
   });
 
-  type Fechamento = { fechada_em: string; valor_informado: string; dinheiro: number };
+  type Fechamento = { fechada_em: string; valor_informado: string; dinheiro: number; esperado?: string; diferenca?: string };
   /** A nuvem tem `daNuvem`; a loja manda `daLoja` (push) → o que fica na nuvem. */
   async function noPush(id: string, daNuvem: Fechamento, daLoja: Fechamento) {
     await q(
-      `insert into caixa_sessao (id, tenant_id, status, valor_abertura, fechada_em, valor_informado, valores_informados)
-       values ($1, $2, 'fechada', 100, $3, $4, $5)`,
-      [id, T, daNuvem.fechada_em, daNuvem.valor_informado, JSON.stringify({ dinheiro: daNuvem.dinheiro })],
+      `insert into caixa_sessao (id, tenant_id, status, valor_abertura, fechada_em, valor_informado, valores_informados, valor_esperado, diferenca)
+       values ($1, $2, 'fechada', 100, $3, $4, $5, $6, $7)`,
+      [id, T, daNuvem.fechada_em, daNuvem.valor_informado, JSON.stringify({ dinheiro: daNuvem.dinheiro }), daNuvem.esperado ?? null, daNuvem.diferenca ?? null],
     );
     await q(`begin; select set_config('regem.sync','on',true);
              update caixa_sessao set updated_at = '${MESMA_DATA}' where id = '${id}'; commit;`);
@@ -207,30 +232,39 @@ descrever('caixa fechado dos dois lados com a mesma data — o mesmo vencedor no
       fechada_em: daLoja.fechada_em,
       valor_informado: daLoja.valor_informado,
       valores_informados: { dinheiro: daLoja.dinheiro },
+      valor_esperado: daLoja.esperado ?? null,
+      diferenca: daLoja.diferenca ?? null,
       updated_at: MESMA_DATA,
     };
     await svc.push({ tenantId: T, unidadeId: null, equipamentoId: SERVIDOR, token: 'tok' } as any, [{ tabela: 'caixa_sessao', linhas: [daLojaLinha] } as any]);
-    return (await q('select valor_informado::text as v from caixa_sessao where id = $1', [id]))[0].v as string;
+    return (await q(`select concat_ws('|', valor_informado::numeric(12,2), valor_esperado::numeric(12,2), diferenca::numeric(12,2)) as v from caixa_sessao where id = $1`, [id]))[0].v as string;
   }
   /** A loja tem `daLoja`; a nuvem manda `daNuvem` (pull, o SQL do daemon) → o que fica na loja. */
   async function noPull(id: string, daNuvem: Fechamento, daLoja: Fechamento) {
     const gravar = (f: Fechamento, onde: string) =>
       ql(
-        `insert into caixa_sessao (id, status, fechada_em, updated_at, valor_informado, valores_informados, obs, fechada_por_id)
-         values ($1, 'fechada', $2, $3, $4, $5, null, null)
+        `insert into caixa_sessao (id, status, fechada_em, updated_at, valor_informado, valores_informados, obs, fechada_por_id, valor_esperado, diferenca)
+         values ($1, 'fechada', $2, $3, $4, $5, null, null, $6, $7)
          on conflict (id) do update set status = excluded.status, fechada_em = excluded.fechada_em, updated_at = excluded.updated_at,
-           valor_informado = excluded.valor_informado, valores_informados = excluded.valores_informados${onde}`,
-        [id, f.fechada_em, MESMA_DATA, f.valor_informado, JSON.stringify({ dinheiro: f.dinheiro })],
+           valor_informado = excluded.valor_informado, valores_informados = excluded.valores_informados,
+           valor_esperado = excluded.valor_esperado, diferenca = excluded.diferenca${onde}`,
+        [id, f.fechada_em, MESMA_DATA, f.valor_informado, JSON.stringify({ dinheiro: f.dinheiro }), f.esperado ?? null, f.diferenca ?? null],
       );
     await gravar(daLoja, '');
     await gravar(daNuvem, condicao);
-    return (await ql('select valor_informado::text as v from caixa_sessao where id = $1', [id]))[0].v as string;
+    return (await ql(`select concat_ws('|', valor_informado::numeric(12,2), valor_esperado::numeric(12,2), diferenca::numeric(12,2)) as v from caixa_sessao where id = $1`, [id]))[0].v as string;
   }
 
   const CENARIOS: [string, Fechamento, Fechamento][] = [
     ['mesma hora de fechamento, contagens diferentes', { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '150.00', dinheiro: 150 }, { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '137.00', dinheiro: 137 }],
     ['a loja fechou mais tarde', { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '150.00', dinheiro: 150 }, { fechada_em: '2026-11-29T09:05:00Z', valor_informado: '137.00', dinheiro: 137 }],
     ['a nuvem fechou mais tarde', { fechada_em: '2026-11-29T09:05:00Z', valor_informado: '150.00', dinheiro: 150 }, { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '137.00', dinheiro: 137 }],
+    // Rodada 4: a MESMA contagem (R$ 50), o mesmo operador e a mesma hora — mas um lado esperava R$ 50 e o outro R$ 60.
+    [
+      'mesma contagem, esperado diferente (rodada 4)',
+      { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '50.00', dinheiro: 50, esperado: '50.00', diferenca: '0.00' },
+      { fechada_em: '2026-11-29T09:00:00Z', valor_informado: '50.00', dinheiro: 50, esperado: '60.00', diferenca: '-10.00' },
+    ],
   ];
 
   it.each(CENARIOS)('%s → a nuvem e a loja terminam com a mesma contagem', async (_nome, daNuvem, daLoja) => {
@@ -244,5 +278,6 @@ descrever('caixa fechado dos dois lados com a mesma data — o mesmo vencedor no
     const [, daNuvem, daLoja] = CENARIOS[1];
     expect(await noPush(randomUUID(), daNuvem, daLoja)).toBe('137.00');
     expect(await noPull(randomUUID(), daNuvem, daLoja)).toBe('137.00');
+    // (sem esperado nem diferença: o `concat_ws` deixa só a contagem)
   });
 });
