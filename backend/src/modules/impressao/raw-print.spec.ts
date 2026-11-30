@@ -119,7 +119,8 @@ describe('raw-print.ps1 — o envio pelo spooler do Windows (IMP-R1-08)', () => 
     );
     expect(p.status).not.toBe(0);
     expect(p.status).not.toBe(3);
-    expect(p.stderr + p.stdout).toMatch(/OpenPrinter falhou/);
+    // o PowerShell quebra a mensagem do erro na largura do console ("OpenPrinter\n falhou") — junta os espaços antes de comparar
+    expect((p.stderr + p.stdout).replace(/\s+/g, ' ')).toMatch(/OpenPrinter falhou/);
   });
 
   it('o fim do script: o código 3 sai com ENTREGA-INCERTA na saída de erro; o resto é 0; .ps1 em ASCII (V19)', () => {
