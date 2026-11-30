@@ -24,6 +24,22 @@ export function dataNoFuso(d: Date): string {
   return d.toLocaleDateString('en-CA', { timeZone: FUSO });
 }
 
+/**
+ * Data (YYYY-MM-DD) de um instante no fuso GRAVADO da loja (`unidade.timezone`) — FIN-R4-09, auditoria do Financeiro, rodada 4:
+ * às 23h30 de 30/11 em Manaus o fuso da operação (São Paulo) já está em 01/12, e a sangria da loja de Manaus entrava no dia (e
+ * no mês) seguinte. Sem fuso (registro sem loja) ou com um fuso que não existe: a contingência do projeto, o fuso da operação.
+ */
+export function dataNoFusoDaLoja(d: Date, fuso?: string | null): string {
+  if (fuso) {
+    try {
+      return d.toLocaleDateString('en-CA', { timeZone: fuso });
+    } catch {
+      /* fuso inválido: cai na contingência abaixo */
+    }
+  }
+  return dataNoFuso(d);
+}
+
 /** Soma `dias` a uma data YYYY-MM-DD, sem depender do fuso do servidor. */
 export function somarDias(iso: string, dias: number): string {
   // Meio-dia UTC + aritmética em UTC: montar a data em hora local e ler de volta em UTC

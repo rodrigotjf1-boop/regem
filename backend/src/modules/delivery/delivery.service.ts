@@ -12,7 +12,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
-import { centavosDevidosNaPorta, centavosPrePagos, reaisDeCentavos } from './valor-na-porta';
+import { centavosDevidosNaPorta, centavosPrePagos, parcelasReconciliadas, reaisDeCentavos } from './valor-na-porta';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { CANAL_REDE, PV_VALIDO, abrirChaveRede, cifrarChaveRede } from '../../common/credencial-rede';
 import { validarCredencialRede } from '../../common/erede';
@@ -2747,9 +2747,10 @@ export class DeliveryService {
         ped.comandaId,
         sessao.id,
         'dinheiro',
-        centavosDevidosNaPorta(ped.total, ped.pagamentos),
+        // O formato antigo do checkout com sinal conta pelo sinal pago (FIN-R1-01), como no recebimento.
+        centavosDevidosNaPorta(ped.total, ped.pagamentos, ped),
         [],
-        centavosPrePagos(ped.pagamentos),
+        centavosPrePagos(ped.pagamentos, ped.total, ped),
       );
     });
   }
@@ -3070,9 +3071,15 @@ export class DeliveryService {
           select 1 from caixa_sessao where id = ${o.sessaoId}::uuid and tenant_id = ${tenantId}::uuid and status = 'aberta' for share`);
         if (!(caixa.rows ?? caixa).length) throw new ConflictException('O caixa fechou enquanto o pagamento era registrado. Abra o caixa e tente de novo.');
         const lido: any = await tx.execute(sql`
-          select pago, status, total, pagamentos from pedido_externo where id = ${id}::uuid and tenant_id = ${tenantId}::uuid for update`);
+          select pago, status, total, pagamentos, sinal_valor, sinal_status
+            from pedido_externo where id = ${id}::uuid and tenant_id = ${tenantId}::uuid for update`);
         const atual = (lido.rows ?? lido)[0];
         if (!atual || atual.pago || atual.status === 'cancelado' || atual.status === 'concluido') return null;
+        // O formato ANTIGO do checkout (uma parcela pré-paga do total, com sinal no pedido — FIN-R1-01, rodada 4) vira as duas
+        // parcelas certas (o sinal pago e o resto na porta) AQUI, com o pedido travado: elas se gravam na MESMA transação do
+        // recebimento, e a conta da porta já sai delas.
+        const reconciliadas = parcelasReconciliadas(atual.total, atual.pagamentos, atual);
+        if (reconciliadas) atual.pagamentos = reconciliadas;
         // O que o cliente deve NA PORTA (CAR-C-03 e CAR-C-04 da revisão de 25/11/2026): o total do pedido — com o frete e já sem
         // o desconto — menos o que ele já pagou antes (a parcela pré-paga do canal). Conferido aqui, com o pedido travado.
         const devidoCent = centavosDevidosNaPorta(atual.total, atual.pagamentos);
@@ -3093,7 +3100,14 @@ export class DeliveryService {
         if (o.pagamentos?.length) await this.registrarSplit(tenantId, id, o.pagamentos, tx);
         const [row] = await tx
           .update(pedidoExterno)
-          .set({ ...(o.patch ?? {}), pago: true, statusPagamento: 'aprovado', caixaSessaoId: o.sessaoId, ...(o.forma ? { formaPagamento: o.forma } : {}) })
+          .set({
+            ...(o.patch ?? {}),
+            ...(reconciliadas ? { pagamentos: reconciliadas } : {}),
+            pago: true,
+            statusPagamento: 'aprovado',
+            caixaSessaoId: o.sessaoId,
+            ...(o.forma ? { formaPagamento: o.forma } : {}),
+          })
           .where(and(eq(pedidoExterno.id, id), eq(pedidoExterno.tenantId, tenantId)))
           .returning();
         if (row.comandaId)
