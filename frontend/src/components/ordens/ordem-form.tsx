@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, getUnidadeAtual } from '@/lib/api';
+import { uuid } from '@/lib/uuid';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Chave } from '@/components/ui/chave';
@@ -37,6 +38,9 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
   });
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  // A chave da intenção de criar (EST-R4-04): nasce ao abrir a gaveta e é a MESMA no reenvio — a resposta que se perdeu e
+  // o "Criar ordem" de novo devolvem a ordem já criada, em vez de criar a segunda. Outra gaveta, outra chave.
+  const chave = useRef(uuid()).current;
   const muda = (campos: Partial<typeof f>) => setF((x) => ({ ...x, ...campos }));
 
   useEffect(() => {
@@ -86,7 +90,7 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
         unidadeId: getUnidadeAtual() ?? undefined,
       };
       if (f.recorrente) await api.ordemRecorrencia(corpo);
-      else await api.criarOrdemProducao(corpo);
+      else await api.criarOrdemProducao({ ...corpo, chave });
       toast.success(f.recorrente ? 'Ordem recorrente criada.' : 'Ordem criada.');
       aoSalvar();
     } catch (err) {
