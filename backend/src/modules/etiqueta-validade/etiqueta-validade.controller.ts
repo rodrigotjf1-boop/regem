@@ -53,12 +53,27 @@ export class EtiquetaValidadeController {
 
   // `?situacao=vivas` = só as fechadas e em uso (a aba Etiquetas). Sem o parâmetro, as 300 mais
   // recentes de qualquer situação, como sempre foi.
+  // Com `busca`, `filtro`, `limite` ou `apos` (EST-R4-06), só as vivas, buscadas e filtradas AQUI, por página — a resposta traz
+  // `{ etiquetas, total, filtrados, contagens, proximo }`. Sem nenhum deles, a lista de sempre.
   @Get()
   @ApiQuery({ name: 'situacao', required: false, enum: ['vivas'], description: 'Só as etiquetas fechadas e em uso, por ordem de validade.' })
+  @ApiQuery({ name: 'busca', required: false, description: 'Parte do produto ou do código (liga o modo por página).' })
+  @ApiQuery({ name: 'filtro', required: false, enum: ['vencidas', 'vencem_ate_amanha', 'em_uso', 'fechadas'], description: 'A situação (liga o modo por página).' })
+  @ApiQuery({ name: 'limite', required: false, description: 'Quantas por página (1–500; padrão 200).' })
+  @ApiQuery({ name: 'apos', required: false, description: 'Onde a página começa: o `proximo` da página anterior.' })
   @Roles(...GESTAO)
   @RequirePerm('estoque', 'ver')
-  listar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Query('situacao') situacao?: string) {
-    return this.service.listar(user.tenantId, atual, situacao === 'vivas');
+  listar(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Query('situacao') situacao?: string,
+    @Query('busca') busca?: string,
+    @Query('filtro') filtro?: string,
+    @Query('limite') limite?: string,
+    @Query('apos') apos?: string,
+  ) {
+    const porPagina = [busca, filtro, limite, apos].some((v) => v != null && v !== '');
+    return this.service.listar(user.tenantId, atual, situacao === 'vivas', porPagina ? { busca, filtro, limite, apos } : undefined);
   }
 
   @Post()

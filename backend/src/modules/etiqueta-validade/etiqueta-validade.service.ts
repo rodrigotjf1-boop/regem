@@ -23,13 +23,14 @@ import {
   desperdicio,
   colaborador,
   fornecedor,
+  unidade,
 } from '../../db/schema';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { saldoLoteSql } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
-import { dataNoFusoDaLoja, hojeISO, horaNoFuso } from '../../common/data';
+import { FUSO_OPERACAO, dataNoFusoDaLoja, hojeISO, horaNoFuso } from '../../common/data';
 import { DesperdicioService } from '../desperdicio/desperdicio.service';
 import { candidatosCodigoLido, escolherPorCodigoLido } from './codigo-lido';
 import {
@@ -95,6 +96,36 @@ const horaNoFusoDaEtiqueta = (d: Date, fuso: string | null) => {
 
 /** A chave de uma tentativa do cliente (gaveta, leitura): o formato que o servidor aceita; fora dele, sem chave. */
 const chaveDoCliente = (c: unknown): string | null => (typeof c === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(c) ? c : null);
+
+/** Dias de `hoje` até a validade (negativo = venceu), pelo meio-dia UTC: nenhum fuso do servidor vira o dia. */
+const diasAteAValidade = (validade: unknown, hoje: string) =>
+  Math.round((Date.parse(`${String(validade).slice(0, 10)}T12:00:00Z`) - Date.parse(`${hoje}T12:00:00Z`)) / 86_400_000);
+
+/**
+ * A janela em que a MESMA pessoa lendo de novo o pote que ela acabou de abrir CONFIRMA o aberto, em vez de baixar (EST-R3-04 da
+ * auditoria do Estoque, rodada 4): a resposta da 1ª leitura se perdia, a página recarregava e o leitor mandava o código com outra
+ * chave — o pote aberto virava consumido. A tela guarda a tentativa (`leitura-da-etiqueta.ts`); esta é a proteção do servidor
+ * para o que a tela não alcança (outro aparelho, a sessão perdida). O erro possível vai para o lado seguro: quem abriu e usou
+ * tudo em menos de 2 min baixa pelo botão "Baixar (usei)".
+ */
+export const JANELA_DA_ABERTURA_MS = 2 * 60_000;
+
+/** As situações da lista das vivas (EST-R4-06) — as mesmas fichas da tela, com a mesma regra dos dias. */
+const FILTROS_DA_LISTA = ['vencidas', 'vencem_ate_amanha', 'em_uso', 'fechadas'] as const;
+/** O que liga o modo por página da lista (EST-R4-06): busca, situação, quantas e onde começa (o `proximo` da anterior). */
+export type OpcoesDaLista = { busca?: unknown; filtro?: unknown; limite?: unknown; apos?: unknown };
+export type PaginaDaLista = {
+  etiquetas: any[];
+  total: number;
+  filtrados: number;
+  contagens: { todas: number; vencidas: number; vencemAteAmanha: number; emUso: number; fechadas: number };
+  proximo: string | null;
+};
+const ACENTOS = 'áàâãäéèêëíìîïóòôõöúùûüçñ';
+const SEM_ACENTOS = 'aaaaaeeeeiiiiooooouuuucn';
+const semAcentoNaBusca = (s: unknown) =>
+  String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const paraLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 @Injectable()
 export class EtiquetaValidadeService {
@@ -261,7 +292,12 @@ export class EtiquetaValidadeService {
       )
       .orderBy(lote.validade);
 
+    // O fuso e o dia de hoje DA LOJA (EST-R1-09, rodada 4): a gaveta abre com a data de fabricação da loja — às 23h30 de 31/12 em
+    // Manaus ela abria com 01/01 (o dia de São Paulo, `hojeIso` da tela) e a etiqueta saía um dia adiantada.
+    const fuso = await fusoDaEtiqueta(this.db, tenantId, atual);
     return {
+      fuso: fuso ?? FUSO_OPERACAO,
+      hoje: hojeNoFuso(fuso),
       produtos: prods.map((p) => ({ tipo: 'produto', ...p })),
       fichas: fichas
         .filter((f) => f.fechado != null || f.aberto != null)
@@ -391,15 +427,27 @@ export class EtiquetaValidadeService {
           .orderBy(asc(etiquetaValidade.codigo));
         if (anteriores.length) {
           const a = anteriores[0];
+          // A DATA, A LOJA E A COMPRA também são a intenção (EST-R2-11 da auditoria do Estoque, rodada 4): a gaveta deixa trocar a
+          // fabricação — a pessoa mudava de 25/11 para 26/11 e reenviava, e a repetição dizia "sucesso" com 25/11 e a validade 27/11.
+          // A fabricação conta quando veio no corpo (a tela sempre manda); sem ela, o "hoje" do servidor não é intenção de ninguém.
+          const dia = (d: unknown) => (d == null || d === '' ? null : String(d).slice(0, 10));
           const mesma =
             anteriores.length === qtd &&
             (a.produtoId ?? null) === (dto.produtoId ?? null) &&
             (a.fichaId ?? null) === (dto.fichaId ?? null) &&
             (a.itemId ?? null) === (itemIdOk ?? null) &&
             (a.loteId ?? null) === (loteIdOk ?? null) &&
-            a.tipo === (usado ? 'usado' : 'novo');
+            a.tipo === (usado ? 'usado' : 'novo') &&
+            (a.unidadeId ?? null) === lojaDaEtiqueta &&
+            (!dto.fabricacao || dia(a.fabricacao) === dia(dto.fabricacao)) &&
+            dia(a.compra) === dia(dto.compra);
           if (!mesma)
-            throw new ConflictException('Estas etiquetas já foram geradas com outro lote, produto ou quantidade. Feche a gaveta, confira e gere de novo.');
+            throw new ConflictException({
+              statusCode: 409,
+              code: 'ETIQUETAS_JA_GERADAS',
+              message: `Estas etiquetas já foram geradas com outros dados: ${anteriores.length} de "${a.descricao}", fabricação ${String(a.fabricacao ?? '').slice(0, 10).split('-').reverse().join('/')} e validade ${String(a.validade).slice(0, 10).split('-').reverse().join('/')}. Feche a gaveta, confira a lista e gere de novo se precisar.`,
+              details: { fabricacao: dia(a.fabricacao), validade: dia(a.validade), quantidade: anteriores.length, tipo: a.tipo, descricao: a.descricao },
+            });
           return { criadas: anteriores, vias: 0, repetida: true };
         }
       }
@@ -608,25 +656,126 @@ export class EtiquetaValidadeService {
   // para a que vence por último — é o que a aba Etiquetas mostra e conta. Sem o filtro vêm as
   // 300 mais recentes de QUALQUER situação: numa cozinha que etiqueta muito, a vencida ainda
   // não baixada (a mais antiga, justamente a que pede a perda) ficava fora da lista.
-  async listar(tenantId: string, atual: string | null = null, soVivas = false) {
-    const rows = await this.db
-      .select()
+  //
+  // O DIA DE CADA ETIQUETA no fuso da LOJA dela (EST-R1-09 da auditoria do Estoque, rodada 4): a conta era pelo dia de São Paulo —
+  // às 23h30 de 31/12 em Manaus a etiqueta que vence em 31/12 (ainda no último dia lá) aparecia com −1 dia e "vencida". O "hoje" sai
+  // do instante do serviço (V46) no fuso da loja da etiqueta (`unidade.timezone`); sem loja, o das lojas da empresa quando é um só,
+  // senão o da operação — a mesma regra de quem gera a etiqueta (`fusoDaEtiqueta`).
+  //
+  // A LISTA INTEIRA (EST-R4-06, rodada 4): sem parâmetros, a resposta de sempre (as vivas até 1.000). Com `opcoes` (busca, situação,
+  // limite ou página), a busca e a situação são aplicadas AQUI, a ordem é estável (validade e id), a página seguinte começa depois
+  // da última vista (`apos` = "validade|id") e a resposta traz o total, o filtrado e a contagem de cada situação — antes a tela
+  // filtrava as 1.000 que recebeu e usava o tamanho dela como total: a 1.001ª não aparecia nem na busca.
+  listar(tenantId: string, atual?: string | null, soVivas?: boolean): Promise<any[]>;
+  listar(tenantId: string, atual: string | null, soVivas: boolean, opcoes: OpcoesDaLista, agora?: Date): Promise<PaginaDaLista>;
+  listar(tenantId: string, atual: string | null, soVivas: boolean, opcoes?: OpcoesDaLista, agora?: Date): Promise<any[] | PaginaDaLista>;
+  async listar(
+    tenantId: string,
+    atual: string | null = null,
+    soVivas = false,
+    opcoes?: OpcoesDaLista,
+    agora: Date = new Date(),
+  ): Promise<any[] | PaginaDaLista> {
+    const reserva = (await fusoDaEtiqueta(this.db, tenantId, null)) ?? FUSO_OPERACAO;
+    const hojeDaLoja = sql`((${agora.toISOString()}::timestamptz) at time zone coalesce(${unidade.timezone}, ${reserva}))::date`;
+    const dias = sql<number>`(${etiquetaValidade.validade} - ${hojeDaLoja})::int`;
+    const daLoja = and(eq(unidade.id, etiquetaValidade.unidadeId), eq(unidade.tenantId, etiquetaValidade.tenantId));
+    const comDias = (r: { e: any; dias: unknown }) => ({ ...r.e, diasRestantes: Number(r.dias), vencida: Number(r.dias) < 0 });
+    const doTenant = and(
+      eq(etiquetaValidade.tenantId, tenantId),
+      condUnidade(etiquetaValidade.unidadeId, atual),
+      isNull(etiquetaValidade.deletedAt),
+      soVivas || opcoes ? inArray(etiquetaValidade.status, EtiquetaValidadeService.VIVA) : undefined,
+    );
+    if (!opcoes) {
+      const rows = await this.db
+        .select({ e: etiquetaValidade, dias })
+        .from(etiquetaValidade)
+        .leftJoin(unidade, daLoja)
+        .where(doTenant)
+        .orderBy(...(soVivas ? [asc(etiquetaValidade.validade), asc(etiquetaValidade.createdAt), asc(etiquetaValidade.id)] : [desc(etiquetaValidade.createdAt)]))
+        .limit(soVivas ? 1000 : 300);
+      return rows.map(comDias);
+    }
+
+    // ── o modo paginado (EST-R4-06) ──
+    const filtro = opcoes.filtro == null || opcoes.filtro === '' ? null : String(opcoes.filtro);
+    if (filtro && !(FILTROS_DA_LISTA as readonly string[]).includes(filtro))
+      throw new BadRequestException(`Situação desconhecida: use ${FILTROS_DA_LISTA.join(', ')}.`);
+    let apos: { validade: string; id: string } | null = null;
+    if (opcoes.apos != null && opcoes.apos !== '') {
+      const m = String(opcoes.apos).match(/^(\d{4}-\d{2}-\d{2})\|([0-9a-f-]{36})$/i);
+      if (!m) throw new BadRequestException('Página inválida: atualize a lista.');
+      apos = { validade: m[1], id: m[2] };
+    }
+    const n = Math.round(Number(opcoes.limite));
+    const limite = Number.isFinite(n) && n > 0 ? Math.min(500, n) : 200;
+    const termo = semAcentoNaBusca(opcoes.busca);
+    const digitos = String(opcoes.busca ?? '').replace(/\D/g, '');
+    const busca = termo
+      ? or(
+          sql`translate(lower(${etiquetaValidade.descricao}), ${ACENTOS}, ${SEM_ACENTOS}) like ${`%${paraLike(termo)}%`}`,
+          sql`lower(${etiquetaValidade.codigo}) like ${`%${paraLike(termo)}%`}`,
+          digitos ? sql`${etiquetaValidade.codigo} like ${`%${paraLike(digitos)}%`}` : undefined,
+        )
+      : undefined;
+    const condDoFiltro = (f: string) =>
+      f === 'vencidas'
+        ? sql`${dias} < 0`
+        : f === 'vencem_ate_amanha'
+          ? sql`${dias} between 0 and 1`
+          : eq(etiquetaValidade.status, f === 'em_uso' ? 'em_uso' : 'fechado');
+    const [contas] = await this.db
+      .select({
+        todas: sql<number>`count(*)::int`,
+        vencidas: sql<number>`(count(*) filter (where ${dias} < 0))::int`,
+        vencemAteAmanha: sql<number>`(count(*) filter (where ${dias} between 0 and 1))::int`,
+        emUso: sql<number>`(count(*) filter (where ${etiquetaValidade.status} = 'em_uso'))::int`,
+        fechadas: sql<number>`(count(*) filter (where ${etiquetaValidade.status} = 'fechado'))::int`,
+      })
       .from(etiquetaValidade)
+      .leftJoin(unidade, daLoja)
+      .where(and(doTenant, busca));
+    const [tot] = await this.db.select({ n: sql<number>`count(*)::int` }).from(etiquetaValidade).where(doTenant);
+    const contagens = {
+      todas: Number(contas?.todas) || 0,
+      vencidas: Number(contas?.vencidas) || 0,
+      vencemAteAmanha: Number(contas?.vencemAteAmanha) || 0,
+      emUso: Number(contas?.emUso) || 0,
+      fechadas: Number(contas?.fechadas) || 0,
+    };
+    const filtrados = !filtro
+      ? contagens.todas
+      : filtro === 'vencidas'
+        ? contagens.vencidas
+        : filtro === 'vencem_ate_amanha'
+          ? contagens.vencemAteAmanha
+          : filtro === 'em_uso'
+            ? contagens.emUso
+            : contagens.fechadas;
+    const rows = await this.db
+      .select({ e: etiquetaValidade, dias })
+      .from(etiquetaValidade)
+      .leftJoin(unidade, daLoja)
       .where(
         and(
-          eq(etiquetaValidade.tenantId, tenantId),
-          condUnidade(etiquetaValidade.unidadeId, atual),
-          isNull(etiquetaValidade.deletedAt),
-          soVivas ? inArray(etiquetaValidade.status, EtiquetaValidadeService.VIVA) : undefined,
+          doTenant,
+          busca,
+          filtro ? condDoFiltro(filtro) : undefined,
+          apos ? sql`(${etiquetaValidade.validade}, ${etiquetaValidade.id}) > (${apos.validade}::date, ${apos.id}::uuid)` : undefined,
         ),
       )
-      .orderBy(...(soVivas ? [asc(etiquetaValidade.validade), asc(etiquetaValidade.createdAt)] : [desc(etiquetaValidade.createdAt)]))
-      .limit(soVivas ? 1000 : 300);
-    const hoje = hojeISO();
-    return rows.map((r) => {
-      const diasRestantes = Math.round((new Date(r.validade + 'T00:00:00').getTime() - new Date(hoje + 'T00:00:00').getTime()) / 86400000);
-      return { ...r, diasRestantes, vencida: diasRestantes < 0 };
-    });
+      .orderBy(asc(etiquetaValidade.validade), asc(etiquetaValidade.id))
+      .limit(limite + 1);
+    const pagina = rows.slice(0, limite).map(comDias);
+    const ultima = pagina[pagina.length - 1];
+    return {
+      etiquetas: pagina,
+      total: Number(tot?.n) || 0,
+      filtrados,
+      contagens,
+      proximo: rows.length > limite && ultima ? `${String(ultima.validade).slice(0, 10)}|${ultima.id}` : null,
+    };
   }
 
   // Núcleo de ABRIR (fechado → em uso). Recalcula a validade após aberto pela fonte
@@ -741,10 +890,10 @@ export class EtiquetaValidadeService {
     if (!String(codigo ?? '').trim()) throw new NotFoundException('Código vazio.');
     const e = await this.acharPorCodigoLido(tenantId, codigo);
     if (!e) throw new NotFoundException('Etiqueta não encontrada.');
-    const hoje = hojeISO();
-    const diasRestantes = Math.round(
-      (new Date(e.validade + 'T00:00:00').getTime() - new Date(hoje + 'T00:00:00').getTime()) / 86400000,
-    );
+    // O dia no fuso da LOJA da etiqueta (EST-R1-09, rodada 4): a mesma conta da lista (`listar`).
+    const fuso = (e.unidadeId ? await fusoDaEtiqueta(this.db, tenantId, e.unidadeId) : null) ?? (await fusoDaEtiqueta(this.db, tenantId, null));
+    const hoje = hojeNoFuso(fuso);
+    const diasRestantes = diasAteAValidade(e.validade, hoje);
     let substituta: any = null;
     if (e.status === 'substituida' && e.substituidaPorId) {
       const [n] = await this.db
@@ -850,6 +999,13 @@ export class EtiquetaValidadeService {
       }
       if (e.status === 'fechado') return this.viaDaSubstituta(tx, await this.abrirEtiquetaRow(tx, e, atorId, leitura));
       if (e.status === 'em_uso') {
+        // A MESMA PESSOA lendo de novo logo depois de abrir (EST-R3-04, rodada 4): a resposta da abertura se perdeu e a página
+        // recarregada mandou outra chave — confirma o aberto, não baixa (`JANELA_DA_ABERTURA_MS`). Outra pessoa, ou passada a
+        // janela, a leitura baixa como sempre.
+        const quemAbriu = e.baixadoPorId ?? e.criadoPorId ?? null;
+        const abertaHa = e.abertura ? Date.now() - new Date(e.abertura).getTime() : Number.POSITIVE_INFINITY;
+        if (atorId && quemAbriu === atorId && abertaHa >= 0 && abertaHa < JANELA_DA_ABERTURA_MS)
+          return { acao: 'aberto', reimpresso: false, etiqueta: e, repetida: true, confirmacao: true };
         // Já aberta → baixa (consumido).
         const [row] = await tx
           .update(etiquetaValidade)
@@ -943,7 +1099,9 @@ export class EtiquetaValidadeService {
   // ===== Job diário: alerta de a-vencer/vencidas (mig 136) =====
   async alertasValidade(): Promise<number> {
     const hoje = hojeISO();
-    // A vencer nas próximas 24h (status ainda ativo) e vencidas não resolvidas.
+    // A vencer nas próximas 24h (status ainda ativo) e vencidas não resolvidas. O "hoje" de cada etiqueta é o da LOJA dela
+    // (EST-R1-09, rodada 4 — a mesma conta da lista): a consulta pega até hoje + 2 no fuso da operação (cobre a loja adiantada) e
+    // a conta fina é por linha.
     const rows = await this.db
       .select({
         tenantId: etiquetaValidade.tenantId,
@@ -951,22 +1109,39 @@ export class EtiquetaValidadeService {
         descricao: etiquetaValidade.descricao,
         validade: etiquetaValidade.validade,
         status: etiquetaValidade.status,
+        fuso: unidade.timezone,
       })
       .from(etiquetaValidade)
+      .leftJoin(unidade, and(eq(unidade.id, etiquetaValidade.unidadeId), eq(unidade.tenantId, etiquetaValidade.tenantId)))
       .where(
         and(
           isNull(etiquetaValidade.deletedAt),
           sql`${etiquetaValidade.status} in ('fechado','em_uso')`,
-          lte(etiquetaValidade.validade, addDias(hoje, 1)),
+          lte(etiquetaValidade.validade, addDias(hoje, 2)),
         ),
       );
+    const hojeDe = new Map<string, string>();
+    const hojeDaLinha = (fuso: string | null) => {
+      const k = fuso ?? '';
+      if (!hojeDe.has(k)) hojeDe.set(k, hojeNoFuso(fuso));
+      return hojeDe.get(k)!;
+    };
     // Um aviso por LOJA (ERR-494): a etiqueta é de uma loja. Antes a conta era da empresa inteira e o aviso, sem loja, ia às
     // telas de todas — a loja B via "3 vencidas" que eram da loja A. A etiqueta sem loja (rede de uma loja) segue como era.
     const porLoja = new Map<string, { tenantId: string; unidadeId: string | null; vencendo: number; vencidas: number }>();
+    // Sem loja: o fuso das lojas da empresa quando é um só (a mesma regra de `fusoDaEtiqueta` e da lista).
+    const reservaDe = new Map<string, string | null>();
     for (const r of rows) {
+      let fuso = r.fuso ?? null;
+      if (!r.unidadeId) {
+        if (!reservaDe.has(r.tenantId)) reservaDe.set(r.tenantId, await fusoDaEtiqueta(this.db, r.tenantId, null));
+        fuso = reservaDe.get(r.tenantId) ?? null;
+      }
+      const hojeLocal = hojeDaLinha(fuso);
+      if (String(r.validade).slice(0, 10) > addDias(hojeLocal, 1)) continue; // ainda não está nas próximas 24 h da loja
       const chave = `${r.tenantId}|${r.unidadeId ?? ''}`;
       const g = porLoja.get(chave) ?? { tenantId: r.tenantId, unidadeId: r.unidadeId ?? null, vencendo: 0, vencidas: 0 };
-      if (r.validade < hoje) g.vencidas++;
+      if (String(r.validade).slice(0, 10) < hojeLocal) g.vencidas++;
       else g.vencendo++;
       porLoja.set(chave, g);
     }

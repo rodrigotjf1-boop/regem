@@ -9,7 +9,10 @@ import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, dataBr, num, semAcento, texto2 } from '@/components/ui/lista';
 import { marcasDe, porMarcaParaEnviar, somaPorMarca, textoDeBusca, textoPorMarca } from '@/lib/produto-compra';
-import { avisoDaContagem, erroDoContado, horaDaLeitura, intervaloDaLeitura, margemDoRelogio, type RelogioDaContagem } from '@/lib/contagem-leitura';
+import {
+  avisoDaContagem, diferencaNoHistorico, erroDoContado, horaDaLeitura, intervaloDaLeitura, leiturasGuardadas, margemDoRelogio,
+  situacaoNoHistorico, type RelogioDaContagem,
+} from '@/lib/contagem-leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Título da coluna antes do valor: só aparece quando a tabela está empilhada (abaixo de 640 px).
@@ -22,9 +25,13 @@ function RotuloNaLinha({ children }: { children: React.ReactNode }) {
 // ela que ajusta o estoque — que continua um só; o detalhe por marca fica guardado na contagem.
 export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any; exec: any; aoFechar: () => void; aoSalvar: () => void }) {
   const itens: any[] = exec.itens ?? [];
-  const [contado, setContado] = useState<Record<string, string>>({});
+  // O PROGRESSO GUARDADO (EST-R4-07): a contagem só conclui com todos os produtos contados; o que esta contagem já leu (neste ou
+  // em outro aparelho) abre preenchido. Reenviado sem mudança, o servidor reconhece e não ajusta de novo.
+  const [guardadas] = useState(() => leiturasGuardadas(itens, (i) => { const m = marcasDe(i); return m.length >= 2 ? m : []; }));
+  const jaContados = itens.filter((i) => i.contado != null && i.contado !== '').length;
+  const [contado, setContado] = useState<Record<string, string>>(guardadas.contado);
   // Produto com duas ou mais marcas: o que foi digitado em cada marca (item → marca → texto).
-  const [porMarca, setPorMarca] = useState<Record<string, Record<string, string>>>({});
+  const [porMarca, setPorMarca] = useState<Record<string, Record<string, string>>>(guardadas.porMarca);
   // Hora em que CADA item foi informado. É o que permite o servidor usar o saldo do instante
   // certo: o inventário roda durante o expediente e o operador conta item a item, andando
   // entre câmara e freezer, enquanto a venda consome.
@@ -119,6 +126,11 @@ export function ContarContagem({ lista, exec, aoFechar, aoSalvar }: { lista: any
         </>
       }>
       <div className="space-y-3 text-sm">
+        {jaContados > 0 && (
+          <p className="rounded-md bg-info/10 px-3 py-2">
+            {jaContados === 1 ? '1 produto já foi contado' : `${jaContados} produtos já foram contados`} nesta contagem (aqui ou em outro aparelho) e {jaContados === 1 ? 'aparece preenchido' : 'aparecem preenchidos'}. A contagem fecha quando todos estiverem contados.
+          </p>
+        )}
         {Number(exec.itensComMovimento) > 0 && (
           <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2">
             {Number(exec.itensComMovimento)} item(ns) tiveram venda ou produção desde que esta contagem abriu. O saldo do sistema abaixo é o da abertura — confira esses itens.
@@ -241,14 +253,17 @@ export function HistoricoDaContagem({ lista, aoFechar }: { lista: any; aoFechar:
               </thead>
               {linhas.map((h) => {
                 const marcas: any[] = Array.isArray(h.porMarca) ? h.porMarca : [];
+                // A situação parcial (EST-R4-07): "tudo conferiu" só com todos contados; a aberta diz quantos faltam.
+                const dif = diferencaNoHistorico(h);
+                const sit = situacaoNoHistorico(h);
                 return (
                   <tbody key={h.id} className="block border-b border-border last:border-b-0 sm:table-row-group">
                     <tr className="block space-y-1 p-3 sm:table-row sm:space-y-0 sm:p-0">
                       <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Data</RotuloNaLinha>{dataBr(h.data)}</td>
                       <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Quem abriu</RotuloNaLinha>{h.quemNome ?? <span className={texto2}>não identificado</span>}</td>
                       <td className="block font-mono sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Contados</RotuloNaLinha>{h.contados} de {h.itens}</td>
-                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Diferença</RotuloNaLinha>{Number(h.comDiferenca) > 0 ? <Selo tom="aviso">{h.comDiferenca} produto(s)</Selo> : Number(h.contados) > 0 ? <Selo tom="ok">tudo conferiu</Selo> : '—'}</td>
-                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Situação</RotuloNaLinha>{h.status === 'concluida' ? <Selo tom="ok">concluída</Selo> : <Selo tom="aviso">aberta</Selo>}</td>
+                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Diferença</RotuloNaLinha>{dif ? <Selo tom={dif.tom}>{dif.texto}</Selo> : '—'}</td>
+                      <td className="block sm:table-cell sm:px-3 sm:py-2"><RotuloNaLinha>Situação</RotuloNaLinha><Selo tom={sit.tom}>{sit.texto}</Selo></td>
                     </tr>
                     {marcas.length > 0 && (
                       <tr className="block px-3 pb-3 sm:table-row sm:p-0">

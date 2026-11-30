@@ -298,7 +298,119 @@ try {
   await caso('EST-R3-10: a gaveta "Nova lista" de contagem manda a chave da intenção (só na criação)', async () => {
     const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
     assert.match(secao, /const chave = useRef\(uuid\(\)\)\.current/);
-    assert.match(secao, /\.\.\.\(lista\?\.id \? \{\} : \{ chave \}\)/);
+    assert.match(secao, /\.\.\.\(idDaLista \? \{\} : \{ chave \}\)/);
+  });
+
+  // ── Auditoria do Estoque, RODADA 4, frente C (contagem) ─────────────────────────────────────────────────────────────────
+  await caso('EST-R4-07: a gravação parcial diz que a contagem continua aberta e quantos faltam', async () => {
+    const a = C.avisoDaContagem({ recontar: [], itensComMovimento: 0, concluida: false, faltam: 1 }, true, () => '');
+    assert.equal(a.tipo, 'atencao');
+    assert.match(a.texto, /Contagem salva e estoque ajustado\. Faltam 1 produto: a contagem continua aberta/);
+    assert.deepEqual(C.avisoDaContagem({ recontar: [], concluida: true, faltam: 0 }, true, () => ''), { tipo: 'sucesso', texto: 'Contagem salva e estoque ajustado.' });
+    const r = C.avisoDaContagem({ recontar: [{ itemId: 'a', motivo: 'ja_contado' }, { itemId: 'l', motivo: 'movimento_sem_hora' }], concluida: false, faltam: 2 }, true, (id) => (id === 'a' ? 'Arroz' : 'Lata'));
+    assert.match(r.texto, /Arroz \(já foi contado nesta contagem com outro número\)/);
+    assert.match(r.texto, /Lata \(houve venda ou produção depois que a contagem abriu e a leitura veio sem a hora\)/);
+    assert.match(r.texto, /Faltam 2 produtos/);
+  });
+
+  await caso('EST-R4-07: o histórico não diz "tudo conferiu" com 1 de 2 e mostra a situação parcial', async () => {
+    assert.deepEqual(C.diferencaNoHistorico({ itens: 2, contados: 1, comDiferenca: 0 }), { tom: 'neutro', texto: 'nenhuma nos contados' });
+    assert.deepEqual(C.diferencaNoHistorico({ itens: 2, contados: 2, comDiferenca: 0 }), { tom: 'ok', texto: 'tudo conferiu' });
+    assert.deepEqual(C.diferencaNoHistorico({ itens: 2, contados: 2, comDiferenca: 1 }), { tom: 'aviso', texto: '1 produto(s)' });
+    assert.equal(C.diferencaNoHistorico({ itens: 2, contados: 0, comDiferenca: 0 }), null);
+    assert.deepEqual(C.situacaoNoHistorico({ status: 'aberta', itens: 2, contados: 1 }), { tom: 'aviso', texto: 'em andamento · faltam 1' });
+    assert.deepEqual(C.situacaoNoHistorico({ status: 'concluida', itens: 2, contados: 1 }), { tom: 'aviso', texto: 'concluída sem 1' });
+    assert.deepEqual(C.situacaoNoHistorico({ status: 'concluida', itens: 2, contados: 2 }), { tom: 'ok', texto: 'concluída' });
+    const tela = ler(join('components', 'estoque', 'contagem-contar.tsx'));
+    assert.match(tela, /diferencaNoHistorico\(h\)/);
+    assert.match(tela, /situacaoNoHistorico\(h\)/);
+    assert.doesNotMatch(tela, /Number\(h\.contados\) > 0 \? <Selo tom="ok">tudo conferiu/);
+  });
+
+  await caso('EST-R4-07: a tela "Contar" abre com o que a contagem já leu (o progresso de outro aparelho)', async () => {
+    const marcasDe = (i) => (Array.isArray(i.marcas) && i.marcas.length >= 2 ? i.marcas : []);
+    const g = C.leiturasGuardadas(
+      [
+        { itemId: 'arroz', contado: '8' },
+        { itemId: 'feijao', contado: null },
+        { itemId: 'queijo', contado: '6', marcas: ['A', 'B'], porMarca: { A: 4, B: 2 } },
+      ],
+      marcasDe,
+    );
+    assert.deepEqual(g, { contado: { arroz: '8' }, porMarca: { queijo: { A: '4', B: '2' } } });
+    const tela = ler(join('components', 'estoque', 'contagem-contar.tsx'));
+    assert.match(tela, /useState<Record<string, string>>\(guardadas\.contado\)/);
+    assert.match(tela, /useState<Record<string, Record<string, string>>>\(guardadas\.porMarca\)/);
+  });
+
+  await caso('EST-R3-10 (rodada 4): o 409 da mesma chave traz a lista gravada e a gaveta passa a editá-la', async () => {
+    const erro = { status: 409, code: 'LISTA_JA_CRIADA', message: 'x', details: { lista: { id: 'L1', nome: 'Tarde', recorrencia: 'diaria', diaSemana: null, diaMes: null, hora: '15:00', delegadoId: null, enviarKds: true, enviarDashboard: true, itemIds: ['s'] } } };
+    assert.deepEqual(C.listaGravadaDoConflito(erro), { id: 'L1', nome: 'Tarde', recorrencia: 'diaria', diaSemana: null, diaMes: null, hora: '15:00', delegadoId: null, enviarKds: true, enviarDashboard: true, itemIds: ['s'] });
+    assert.equal(C.listaGravadaDoConflito({ status: 409, code: 'OUTRO' }), null);
+    assert.equal(C.listaGravadaDoConflito(new Error('rede')), null);
+    const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
+    const corpo = secao.slice(secao.indexOf('const gravada = listaGravadaDoConflito(err)'), secao.indexOf('const gravada = listaGravadaDoConflito(err)') + 900);
+    assert.match(corpo, /setIdDaLista\(gravada\.id\)/);
+    assert.match(corpo, /setRecorrencia\(gravada\.recorrencia\)/);
+    assert.match(corpo, /setEnviarKds\(gravada\.enviarKds\)/);
+    assert.match(secao, /if \(idDaLista\) await api\.atualizarContagemLista\(idDaLista, body\)/);
+  });
+
+  // ── Auditoria do Estoque, RODADA 4, frente C (etiquetas) ────────────────────────────────────────────────────────────────
+  await caso('EST-R3-04 (rodada 4): a tentativa sem resposta sobrevive ao recarregar — mesma pessoa e loja; a resposta libera', async () => {
+    const mem = new Map();
+    const armazem = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+    const dono = R.donoDaTentativa('ana', 'loja1');
+    const t = R.tentativaDaLeitura(null, '123456789012', () => 'k1');
+    R.guardarTentativa(armazem, dono, t, 1_000);
+    // A página recarregou: a tentativa volta e o mesmo código leva a MESMA chave.
+    const volta = R.tentativaGuardada(armazem, dono, 2_000);
+    assert.deepEqual(volta, { codigo: '123456789012', chave: 'k1' });
+    assert.equal(R.tentativaDaLeitura(volta, '123456789012', () => 'k2').chave, 'k1');
+    assert.equal(R.tentativaGuardada(armazem, R.donoDaTentativa('bia', 'loja1'), 2_000), null); // outra pessoa
+    assert.equal(R.tentativaGuardada(armazem, R.donoDaTentativa('ana', 'loja2'), 2_000), null); // outra loja
+    assert.equal(R.tentativaGuardada(armazem, dono, 1_000 + R.VALIDADE_DA_TENTATIVA_MS), null); // venceu
+    R.guardarTentativa(armazem, dono, null);
+    assert.equal(R.tentativaGuardada(armazem, dono, 2_000), null); // a resposta chegou
+    const quebrado = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => { throw new Error('cheio'); }, removeItem: () => {} };
+    assert.equal(R.tentativaGuardada(quebrado, dono), null);
+    R.guardarTentativa(quebrado, dono, t); // não derruba a leitura
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const corpo = tela.slice(tela.indexOf('async function ler('), tela.indexOf('async function abrir('));
+    assert.ok(corpo.indexOf('guardarTentativa(sessaoDoNavegador(), dono, tentativa.current)') < corpo.indexOf('api.lerEtiqueta('), 'guarda ANTES do envio');
+    assert.ok(corpo.indexOf('guardarTentativa(sessaoDoNavegador(), dono, null)') > corpo.indexOf('api.lerEtiqueta('), 'apaga só com a resposta');
+    assert.match(tela, /tentativa\.current = tentativaGuardada\(sessaoDoNavegador\(\), dono\)/);
+    assert.match(tela, /donoDaTentativa\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    assert.match(corpo, /r\?\.confirmacao/);
+  });
+
+  await caso('EST-R1-09 (rodada 4): às 23h30 de 31/12 em Manaus a gaveta abre com 31/12 (não o dia de São Paulo)', async () => {
+    const agora = new Date('2027-01-01T03:30:00Z');
+    assert.equal(R.hojeNoFusoDaLoja('America/Manaus', agora), '2026-12-31');
+    assert.equal(R.hojeNoFusoDaLoja('America/Sao_Paulo', agora), '2027-01-01');
+    assert.equal(R.hojeNoFusoDaLoja(null, agora), '2027-01-01'); // servidor antigo: o da operação
+    assert.equal(R.hojeNoFusoDaLoja('Fuso/Inexistente', agora), '2027-01-01');
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    assert.match(tela, /useState\(\(\) => hojeNoFusoDaLoja\(fontes\.fuso\)\)/);
+    assert.doesNotMatch(tela, /useState\(hojeIso\)/);
+  });
+
+  await caso('EST-R4-06: a lista das vivas por página no servidor — total, contagens e "Mostrar mais" sem repetir', async () => {
+    const r = { etiquetas: [{ id: 'a' }, { id: 'b' }], total: 1001, filtrados: 1001, contagens: { todas: 1001, vencidas: 3, vencemAteAmanha: 5, emUso: 333, fechadas: 668 }, proximo: '2027-03-01|b' };
+    assert.deepEqual(R.paginaDasEtiquetas(r), r);
+    assert.equal(R.paginaDasEtiquetas([{ id: 'x' }]), null); // servidor antigo: a lista de sempre
+    assert.equal(R.paginaDasEtiquetas(null), null);
+    assert.deepEqual(R.juntarPagina([{ id: 'a' }, { id: 'b' }], [{ id: 'b' }, { id: 'c' }]).map((e) => e.id), ['a', 'b', 'c']);
+    assert.deepEqual(R.FILTROS_DAS_ETIQUETAS, ['vencidas', 'vencem_ate_amanha', 'em_uso', 'fechadas']);
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    assert.match(tela, /api\.etiquetasValidade\(true, \{ busca: buscaFirme \|\| undefined, filtro: filtroDaSituacao, limite \}\)/);
+    assert.match(tela, /if \(n !== leitura\.current\) return;/); // só a leitura mais nova pinta (V64)
+    assert.match(tela, /total=\{totalVivas\}/);
+    assert.match(tela, /<SituacoesDoServidor contagens=\{pagina\.contagens\}/);
+    assert.match(tela, /Mostrar mais \$\{/);
+    // As fichas da tela e os filtros do servidor na MESMA ordem.
+    const rotulos = [...tela.matchAll(/\{ rotulo: '([^']+)', filtro:/g)].map((m) => m[1]);
+    assert.deepEqual(rotulos, ['Vencidas', 'Vencem até amanhã', 'Em uso', 'Fechadas']);
   });
 
   await caso('EST-R2-15 (reteste): depois do snapshot a releitura é a do período da tela de AGORA, não o do clique', async () => {

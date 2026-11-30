@@ -171,7 +171,9 @@ export async function lerContagem(
             from movimento_estoque mv
            where mv.tenant_id = ci.tenant_id and mv.ref_tipo = 'contagem_item' and mv.ref_id = ci.id and mv.tipo = 'ajuste'
         ) m on true
-       where ci.tenant_id = ${o.tenantId} and e.status = 'concluida' and ci.contado is not null
+       -- A contagem em andamento também entra no que JÁ AJUSTOU (EST-R4-07: a contagem só conclui com todos os produtos lidos;
+       -- o ajuste de cada gravação parcial já mexeu no estoque e não pode sumir desta conta).
+       where ci.tenant_id = ${o.tenantId} and (e.status = 'concluida' or m.quantidade is not null) and ci.contado is not null
          and e.data between ${o.de}::date and ${o.ate}::date ${sqlUnidadeOuRede('l.unidade_id', o.atual)}
     )`;
   const tot = await db.execute(sql`${base} select count(*)::int as n from contado`);

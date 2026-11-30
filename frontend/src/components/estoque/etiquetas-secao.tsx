@@ -2,11 +2,14 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, PackageOpen, Plus, Recycle } from 'lucide-react';
-import { api, getCategoria, podePerm } from '@/lib/api';
+import { api, getCategoria, getColaboradorDaSessao, getUnidadeAtual, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
-import { tentativaDaLeitura, type TentativaDeLeitura } from '@/lib/leitura-da-etiqueta';
+import {
+  FILTROS_DAS_ETIQUETAS, donoDaTentativa, guardarTentativa, hojeNoFusoDaLoja, juntarPagina, paginaDasEtiquetas, sessaoDoNavegador,
+  tentativaDaLeitura, tentativaGuardada, type ContagensDasEtiquetas, type PaginaDeEtiquetas, type TentativaDeLeitura,
+} from '@/lib/leitura-da-etiqueta';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,7 +18,7 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import {
   FiltroBusca, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio,
-  dataBr, hojeIso, semAcento, texto2, type Situacao,
+  dataBr, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,8 +27,12 @@ const CAMPO_LABEL: Record<string, string> = {
   loja: 'Nome da loja', produto: 'Produto', unidade: 'Unidade', fabricacao: 'Fabricação',
   compra: 'Data da compra', status: 'Status (fechado/uso)', validade: 'Validade', responsavel: 'Responsável',
 };
-type Fontes = { produtos: any[]; fichas: any[]; itens: any[]; lotes: any[] };
+// `fuso` e `hoje` (EST-R1-09, rodada 4): o fuso cadastrado da loja e o dia de hoje nela — a gaveta abre com a data da LOJA.
+type Fontes = { produtos: any[]; fichas: any[]; itens: any[]; lotes: any[]; fuso?: string | null; hoje?: string };
 const SEM_FONTES: Fontes = { produtos: [], fichas: [], itens: [], lotes: [] };
+// Quantas etiquetas cada leitura traz (EST-R4-06): a busca, a situação e a página são do SERVIDOR; "Mostrar mais" traz as seguintes.
+const POR_VEZ = 200;
+type PaginaVista = Omit<PaginaDeEtiquetas, 'etiquetas'>;
 
 // Só a etiqueta VIVA (fechada ou em uso) entra na lista e oferece "usei"/"perda". As já
 // baixadas e as que viraram perda saem — antes a vencida aparecia de novo e o botão estava lá
@@ -68,18 +75,60 @@ export function EtiquetasSecao({
   const [codigo, setCodigo] = useState('');
   const [gerar, setGerar] = useState<{ fonte: string } | null>(null);
   const [perda, setPerda] = useState<any>(null);
+  // A LISTA INTEIRA (EST-R4-06 da auditoria do Estoque, rodada 4): a lista parava nas 1.000 que vencem primeiro, o total era o
+  // tamanho dela e a busca (no navegador) não achava a 1.001ª. Agora a busca, a situação e a página vão ao SERVIDOR, que devolve o
+  // total, as contagens de cada situação e onde a próxima página começa. `pagina` null = servidor antigo (a lista de sempre).
+  const [pagina, setPagina] = useState<PaginaVista | null>(null);
+  const [buscaFirme, setBuscaFirme] = useState('');
+  const [lendoMais, setLendoMais] = useState(false);
+  const leitura = useRef(0); // só a leitura mais nova vale (V64)
+  const carregadas = useRef(0);
+  useEffect(() => {
+    const t = setTimeout(() => setBuscaFirme(busca.trim()), 300);
+    return () => clearTimeout(t);
+  }, [busca]);
+  const filtroDaSituacao = sit >= 0 ? FILTROS_DAS_ETIQUETAS[sit] : undefined;
 
-  const reload = useCallback(async () => {
+  // `manter` = depois de uma ação (abrir, baixar, perda): relê o que já estava na tela; mudar a busca ou a situação recomeça.
+  const reload = useCallback(async (manter = true) => {
+    const n = ++leitura.current;
+    const limite = manter ? Math.min(500, Math.max(POR_VEZ, carregadas.current)) : POR_VEZ;
     const [f, l, t] = await Promise.all([
       api.etiquetaFontes().catch(() => SEM_FONTES),
-      api.etiquetasValidade(true).catch(() => []),
+      api.etiquetasValidade(true, { busca: buscaFirme || undefined, filtro: filtroDaSituacao, limite }).catch(() => []),
       api.etiquetaTemplate().catch(() => null),
     ]);
+    if (n !== leitura.current) return; // outra busca ou situação já pediu uma leitura mais nova
     setFontes(f as any);
-    setLista(Array.isArray(l) ? l : []);
+    const p = paginaDasEtiquetas(l);
+    if (p) {
+      setLista(p.etiquetas as any[]);
+      setPagina({ total: p.total, filtrados: p.filtrados, contagens: p.contagens, proximo: p.proximo });
+      carregadas.current = p.etiquetas.length;
+    } else {
+      setLista(Array.isArray(l) ? l : []);
+      setPagina(null);
+    }
     setTemplate(t);
-  }, []);
-  useEffect(() => { reload(); }, [reload]);
+  }, [buscaFirme, filtroDaSituacao]);
+  useEffect(() => { reload(false); }, [reload]);
+  async function verMais() {
+    if (!pagina?.proximo || lendoMais) return;
+    const n = leitura.current;
+    setLendoMais(true);
+    try {
+      const r = paginaDasEtiquetas(await api.etiquetasValidade(true, { busca: buscaFirme || undefined, filtro: filtroDaSituacao, limite: POR_VEZ, apos: pagina.proximo }));
+      if (!r || n !== leitura.current) return; // a lista foi relida no meio: esta página não emenda na nova
+      const juntas = juntarPagina((lista ?? []) as { id: string }[], r.etiquetas as { id: string }[]);
+      carregadas.current = juntas.length;
+      setLista(juntas);
+      setPagina({ total: r.total, filtrados: r.filtrados, contagens: r.contagens, proximo: r.proximo });
+    } catch (err: any) {
+      toast.error(err?.message || 'Não consegui ler mais etiquetas. Tente de novo.');
+    } finally {
+      setLendoMais(false);
+    }
+  }
   // Outra aba pediu "gerar etiqueta deste lote": abre a gaveta já com ele escolhido.
   useEffect(() => {
     if (!gerarPara || lista === null) return;
@@ -95,14 +144,25 @@ export function EtiquetasSecao({
   // A tentativa de leitura (EST-R3-04): o reenvio do mesmo código depois de a resposta se perder leva a mesma chave e o servidor
   // devolve o que a 1ª leitura fez — antes o 2º envio baixava o pote que o 1º tinha aberto.
   const tentativa = useRef<TentativaDeLeitura | null>(null);
+  // A tentativa SEM RESPOSTA sobrevive ao recarregar (EST-R3-04, rodada 4): guardada na sessão desta aba, presa a quem lê e à loja,
+  // volta ao abrir a tela — o mesmo código lido de novo leva a mesma chave e o servidor devolve o que a 1ª leitura fez (antes a
+  // página recarregada gerava outra chave e o pote aberto virava consumido). Só a resposta libera uma leitura nova do código.
+  const dono = donoDaTentativa(getColaboradorDaSessao(), getUnidadeAtual());
+  useEffect(() => {
+    tentativa.current = tentativaGuardada(sessaoDoNavegador(), dono);
+  }, [dono]);
   async function ler(e: React.FormEvent) {
     e.preventDefault();
     if (!codigo.trim()) return;
     tentativa.current = tentativaDaLeitura(tentativa.current, codigo, uuid);
+    guardarTentativa(sessaoDoNavegador(), dono, tentativa.current); // ANTES do envio: a resposta pode não voltar
     try {
       const r: any = await api.lerEtiqueta(codigo.trim(), tentativa.current.chave);
       tentativa.current = null; // a resposta chegou: a próxima leitura é outra
+      guardarTentativa(sessaoDoNavegador(), dono, null);
       if (r?.acao === 'aberto' && r?.reimpresso && r?.impressa === false) avisarSemVia();
+      // A leitura repetida logo depois de abrir (o servidor reconhece a mesma pessoa e não baixa — EST-R3-04, rodada 4).
+      else if (r?.confirmacao) toast.info('Esta etiqueta foi aberta por você agora há pouco: a leitura repetida não baixa. Se já usou tudo, toque em “Baixar (usei)” na lista.', 10000);
       else toast.success(r?.acao === 'aberto' ? (r?.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Etiqueta aberta (em uso).') : 'Etiqueta baixada.');
       setCodigo('');
       reload();
@@ -133,10 +193,14 @@ export function EtiquetasSecao({
     }
   }
 
-  const vivas = (lista ?? []).filter(viva).sort((a, b) => String(a.validade).localeCompare(String(b.validade)));
+  // Com o servidor novo a lista já vem buscada, filtrada e na ordem (validade e id); o servidor antigo manda a lista de sempre e a
+  // tela busca, filtra e conta aqui, como antes.
+  const doServidor = pagina !== null;
+  const vivas = doServidor ? (lista ?? []) : (lista ?? []).filter(viva).sort((a, b) => String(a.validade).localeCompare(String(b.validade)));
   const b = semAcento(busca);
-  const base = vivas.filter((e) => !b || semAcento(`${e.descricao} ${e.codigo}`).includes(b));
-  const linhas = sit < 0 ? base : base.filter(SITUACOES[sit].filtro);
+  const base = doServidor ? vivas : vivas.filter((e) => !b || semAcento(`${e.descricao} ${e.codigo}`).includes(b));
+  const linhas = doServidor || sit < 0 ? base : base.filter(SITUACOES[sit].filtro);
+  const totalVivas = pagina ? pagina.total : vivas.length;
   const filtrando = !!(busca.trim() || sit >= 0);
   const limpar = () => { setBusca(''); setSit(-1); };
   // O servidor é quem autoriza; aqui só não se oferece o que ele recusaria. Gerar é da gestão
@@ -150,7 +214,7 @@ export function EtiquetasSecao({
 
   return (
     <section className="space-y-3" aria-labelledby={ID_TITULO}>
-      <TituloLista id={ID_TITULO} titulo="Etiquetas de validade" total={vivas.length} mostrando={aba === 'lista' ? linhas.length : vivas.length}
+      <TituloLista id={ID_TITULO} titulo="Etiquetas de validade" total={totalVivas} mostrando={aba === 'lista' ? (pagina ? pagina.filtrados : linhas.length) : totalVivas}
         um="etiqueta viva" varios="etiquetas vivas" extra="as baixadas saem da lista">
         <div className="flex gap-1" role="group" aria-label="O que ver">
           <button type="button" aria-pressed={aba === 'lista'} className={ficha(aba === 'lista')} onClick={() => setAba('lista')}>Etiquetas</button>
@@ -177,12 +241,16 @@ export function EtiquetasSecao({
               </form>
             </Card>
           )}
-          <Situacoes base={base} opcoes={SITUACOES} valor={sit} aoMudar={setSit} />
+          {pagina ? (
+            <SituacoesDoServidor contagens={pagina.contagens} valor={sit} aoMudar={setSit} />
+          ) : (
+            <Situacoes base={base} opcoes={SITUACOES} valor={sit} aoMudar={setSit} />
+          )}
           <Filtros>
             <FiltroBusca id="etiquetas-busca" valor={busca} aoMudar={setBusca} placeholder="Produto ou código da etiqueta" />
           </Filtros>
 
-          {vivas.length === 0 ? (
+          {totalVivas === 0 ? (
             <Vazio>Nenhuma etiqueta viva. Gere a etiqueta de um produto, de uma ficha ou de um lote recebido.</Vazio>
           ) : linhas.length === 0 ? (
             <Vazio aoLimpar={limpar} />
@@ -209,6 +277,14 @@ export function EtiquetasSecao({
               }
             />
           )}
+          {pagina?.proximo && linhas.length > 0 && (
+            <div className={`flex flex-wrap items-center gap-3 text-sm ${texto2}`}>
+              <span>Mostrando {linhas.length} de {pagina.filtrados}</span>
+              <Button type="button" variant="outline" onClick={verMais} disabled={lendoMais}>
+                {lendoMais ? 'Lendo…' : `Mostrar mais ${Math.min(POR_VEZ, Math.max(1, pagina.filtrados - linhas.length))}`}
+              </Button>
+            </div>
+          )}
           {filtrando && linhas.length > 0 && (
             <p><Button type="button" variant="outline" size="sm" onClick={limpar}>Limpar filtros</Button></p>
           )}
@@ -231,6 +307,33 @@ export function EtiquetasSecao({
   );
 }
 
+// ── situações contadas pelo SERVIDOR (EST-R4-06) ────────────────────────────────────────────
+// As mesmas fichas de `Situacoes` (o mesmo desenho), com a contagem da lista inteira que o servidor devolve — a tela tem só uma
+// página, então contar as linhas dela daria o número errado.
+function SituacoesDoServidor({ contagens, valor, aoMudar }: { contagens: ContagensDasEtiquetas; valor: number; aoMudar: (i: number) => void }) {
+  const ficha = (ligada: boolean) =>
+    `inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
+      ligada ? 'border-foreground bg-foreground text-background' : `border-input bg-card ${texto2} hover:border-secondary-foreground hover:text-foreground`
+    }`;
+  const conta = (ligada: boolean, tom?: 'aviso' | 'critico') =>
+    `rounded-full px-2 py-px font-mono text-xs ${
+      ligada ? 'bg-background/20 text-background' : tom === 'critico' ? 'bg-destructive/15 text-foreground' : tom === 'aviso' ? 'bg-warn/15 text-foreground' : 'bg-secondary text-foreground'
+    }`;
+  const n = [contagens.vencidas, contagens.vencemAteAmanha, contagens.emUso, contagens.fechadas];
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Situação">
+      <button type="button" aria-pressed={valor < 0} className={ficha(valor < 0)} onClick={() => aoMudar(-1)}>
+        Todas <span className={conta(valor < 0)}>{contagens.todas}</span>
+      </button>
+      {SITUACOES.map((o, i) => (
+        <button key={o.rotulo} type="button" aria-pressed={valor === i} className={ficha(valor === i)} onClick={() => aoMudar(valor === i ? -1 : i)}>
+          {o.rotulo} <span className={conta(valor === i, o.tom)}>{Number(n[i]) || 0}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // ── gerar etiqueta (gaveta) ─────────────────────────────────────────────────────────────────
 function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fontes; fonteInicial: string; aoFechar: () => void; aoGerar: () => void }) {
   const formId = useId();
@@ -247,7 +350,8 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
   const [fonteKey, setFonteKey] = useState(() => (chaves.includes(fonteInicial) ? fonteInicial : ''));
   const [tipoUso, setTipoUso] = useState<'novo' | 'usado'>('novo');
   const [quantidade, setQuantidade] = useState('1');
-  const [fabricacao, setFabricacao] = useState(hojeIso);
+  // A data inicial no fuso da LOJA (EST-R1-09, rodada 4): às 23h30 de 31/12 em Manaus a gaveta abria com 01/01 (o dia de São Paulo).
+  const [fabricacao, setFabricacao] = useState(() => hojeNoFusoDaLoja(fontes.fuso));
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
   // A intenção desta gaveta (EST-R2-11): o "Gerar" repetido depois de um erro leva a MESMA chave — se a 1ª vez chegou a
