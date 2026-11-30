@@ -104,6 +104,15 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 - A localização dá a rua (o `nearest` do OSRM devolve o nome da rua mais próxima — **[confirmar na documentação do OSRM e no
   nosso servidor]**) e a taxa pela distância/área; o atendente pergunta **o número, o complemento e o ponto de referência** (a
   referência sempre), mostra o endereço inteiro e **só grava depois do "confirmo"**.
+- **Feito em 30/11/2026 (sem migration)** — confirmado na documentação do OSRM v5.24 ("Waypoint object": `name` = a rua em
+  que o ponto encaixa, `distance` = os metros até ela; sem número nem bairro). **No nosso servidor ainda [confirmar]:** o
+  primeiro teste real mostra se o extrato da VPS traz os nomes — sem nome, o atendente pergunta a rua como antes. O
+  Nominatim público ficou de fora: a política dele pede para não mandar dado pessoal, e a localização da casa do cliente é.
+  `common/rua-pelo-mapa.ts` (`ruaPeloMapa`, até 80 m da rua, 2,5 s de espera); `RoboPedidoService.enderecoPelaLocalizacao`:
+  só a localização → na loja por distância ou no mapa, a área primeiro (fora dela, o "não cobre" antes de perguntar o
+  número) → a recusa com `pelaLocalizacao` (a rua do mapa e se atende) e `perguntar` (conferir a rua, o número, o
+  complemento, a referência e, na loja por bairro, o bairro); nada gravado. O endereço inteiro aparece no resumo antes de
+  registrar. Teste com banco em `cardapio/robo-pedido-pg.spec.ts` (reprova sem a mudança).
 
 ### Q5 — "Entregador chegando" para apartamento e condomínio
 
