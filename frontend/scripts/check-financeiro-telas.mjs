@@ -291,6 +291,19 @@ try {
     assert.doesNotMatch(modal, /fixed inset-0/, 'a janela da forma ainda é um <div> solto por cima da lista (FIN-R6-07)');
   });
 
+  await caso('FIN-R6-09: a lista do painel TEF separa carregando, falha (com "Tentar de novo") e sucesso', () => {
+    const tela = readFileSync(join(src, 'app', 'tef', 'page.tsx'), 'utf8').split('\r\n').join('\n');
+    assert.match(tela, /useState<EstadoDaLeitura>\('carregando'\)/, 'a lista sem estado próprio (FIN-R6-09)');
+    assert.match(tela, /setEstadoLista\('erro'\)/);
+    assert.match(tela, /setEstadoLista\('ok'\)/);
+    // "Carregando…" só enquanto a consulta corre — nunca junto do erro.
+    assert.match(tela, /\{!pagamentos && estadoLista === 'carregando' && <p[^>]*>Carregando…<\/p>\}/, 'o "Carregando…" aparece junto da falha');
+    // A falha da lista tem o seu "Tentar de novo" (que lê de novo a lista).
+    assert.match(tela, /estadoLista === 'erro' && \([\s\S]*?onClick=\{\(\) => lerTransacoes\(\)\}[\s\S]*?Tentar de novo/, 'a falha da lista sem "Tentar de novo"');
+    // O vazio só com a leitura certa.
+    assert.match(tela, /estadoLista === 'ok' && pagamentos\?\.length === 0/);
+  });
+
   console.log(`check:financeiro-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

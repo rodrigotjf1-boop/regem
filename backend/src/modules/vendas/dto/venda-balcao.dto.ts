@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -94,6 +95,12 @@ export class VendaBalcaoDto {
   @ArrayMaxSize(10)
   @IsUUID('all', { each: true })
   tefPagamentoIds?: string[];
+
+  // O total (em centavos) que a tela mostrou quando o recebimento começou (FIN-R5-01, rodada 6): separa o arredondamento da tela
+  // de uma mudança de PREÇO durante a cobrança da maquininha.
+  @IsOptional()
+  @IsInt()
+  totalCentavosDaTela?: number;
 
   // Encomenda de atacado (mig 185): data combinada de entrega/retirada (YYYY-MM-DD).
   // Presente = itens de atacado que passam do estoque disponível têm o excedente

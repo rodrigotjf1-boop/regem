@@ -167,10 +167,17 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console, gerarLo
           }
         }
       }
+      // A que a API não confirmou NESTE pedido fica para a próxima volta, com o MESMO lote (FIN-R3-02, reteste da rodada 6): antes
+      // o lote fechava mesmo assim e a cobrança ficava "processando" sem ninguém até vencer. Se a reserva venceu de verdade, a
+      // repetição do lote já não a traz.
+      let sobrou = false;
       for (const pag of pend) {
         if (resultados.tem(pag.id)) continue; // já cobrado: só falta entregar
         if (resultados.emConflito?.(pag.id)) continue; // já cobrado e em conciliação: nunca vai de novo à maquininha
-        if (confirmadas && !confirmadas.has(pag.id)) continue; // a reserva venceu: não é mais deste agente
+        if (confirmadas && !confirmadas.has(pag.id)) {
+          sobrou = true;
+          continue;
+        }
         if (resultados.emCobranca?.(pag.id)) {
           // O agente parou NO MEIO desta cobrança (caiu com o pinpad esperando o cartão): o cliente pode ter pagado. Não vai
           // de novo à maquininha — fica guardada para conciliar, e a cobrança segue "processando" até o gestor conferir.
@@ -190,9 +197,9 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console, gerarLo
         const como = await entregar(pag.id, r);
         log.log(`  → ${r.status}${r.nsu ? ` NSU ${r.nsu}` : ''}${como === 'entregue' ? '' : ` (${como})`}`);
       }
-      // Tudo o que este lote trouxe ficou resolvido aqui (guardado, entregue, em conciliação ou de outro agente): o próximo
-      // pedido usa um lote novo. Lote que não trouxe nada continua o mesmo.
-      if (lote && pend.length) resultados.fecharLote?.();
+      // Tudo o que este lote trouxe ficou resolvido aqui (guardado, entregue ou em conciliação): o próximo pedido usa um lote
+      // novo. Lote que não trouxe nada — ou que ainda tem cobrança sem confirmação — continua o mesmo.
+      if (lote && pend.length && !sobrou) resultados.fecharLote?.();
     } finally {
       emCurso = false;
     }

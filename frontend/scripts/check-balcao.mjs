@@ -353,7 +353,7 @@ try {
     };
     const fin = corpo('async function finalizar(');
     assert.match(fin, /recebendoRef\.current = true;/, 'o recebimento não se marca em curso');
-    assert.match(fin, /const fixo = \{ chave: chaveRef\.current, itens: carrinho \}/, 'a chave e os itens não são fixados no início');
+    assert.match(fin, /const fixo = \{ chave: chaveRef\.current, itens: carrinho[,}\s]/, 'a chave e os itens não são fixados no início');
     assert.match(fin, /finally \{\s*recebendoRef\.current = false;/, 'o fim do recebimento não destrava');
     assert.match(fin, /cobrarTef\(fixo\.chave,/, 'a cobrança não usa a chave fixada');
     assert.match(fin, /enviarVenda\([\s\S]*?tefIds,\s*fixo,?\s*\)/, 'a venda não usa a chave e os itens fixados');
@@ -386,6 +386,27 @@ try {
     assert.match(pagina, /jaRepetiuPelaMaquininha\.current = false;/, 'a nova tentativa não recomeça a cada pedido (FIN-R5-03)');
     n++;
     console.log('  ✓ FIN-R5: TEF da loja do terminal; aprovação por parte; o 409 da maquininha relê e cobra; o do preço atualiza');
+  }
+
+  // Rodada 6 (auditoria do Financeiro): a tela manda o total que mostrou (FIN-R5-01: o reajuste durante a cobrança não cai calado
+  // no dinheiro); o TEF desligado depois de a tela abrir relê e recebe sem a maquininha (FIN-R5-03, o inverso); a espera da
+  // maquininha mostra o valor DA PARCELA (FIN-R6-03).
+  {
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const corpo = (inicio) => {
+      const i = pagina.indexOf(inicio);
+      assert.ok(i >= 0, `pdv/page.tsx: não achei "${inicio}"`);
+      return pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    };
+    const fin = corpo('async function finalizar(');
+    assert.match(fin, /const fixo = \{ chave: chaveRef\.current, itens: carrinho, totalCent: conta\.totalCentavos \}/, 'o total da tela não é fixado (FIN-R5-01)');
+    assert.match(corpo('async function enviarVenda('), /totalCentavosDaTela: fixo\.totalCent/, 'a venda não manda o total da tela (FIN-R5-01)');
+    assert.match(fin, /code === 'TEF_DESLIGADO' && !jaRepetiuPelaMaquininha\.current/, 'o TEF desligado não relê (FIN-R5-03)');
+    assert.match(corpo('async function cobrarTef('), /setTefStatus\(\{ centavos: centavosDaParte \}\)/, 'a espera não guarda o valor da parcela (FIN-R6-03)');
+    assert.match(pagina, /\{brl\(tefStatus\.centavos \/ 100\)\}/, 'a espera mostra o total da venda, não o da parcela (FIN-R6-03)');
+    assert.doesNotMatch(pagina, /setTefStatus\('aguardando'\)/);
+    n++;
+    console.log('  ✓ Rodada 6: total da tela na venda; TEF desligado relê; a espera mostra o valor da parcela');
   }
 
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);

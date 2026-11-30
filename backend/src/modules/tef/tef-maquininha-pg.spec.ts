@@ -51,6 +51,8 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     expect((await q(`select ativo, provedor from tef_config where tenant_id = $1`, [T]))[0]).toEqual({ ativo: true, provedor: 'sitef' });
     await ctrl.setConfig(gerente, { ativo: 'false' });
     expect((await q(`select ativo from tef_config where tenant_id = $1`, [T]))[0].ativo).toBe(false);
+    // (o TEF volta a ligado: a cobrança nova só nasce com a maquininha ligada — FIN-R5-03, rodada 6)
+    await q(`update tef_config set ativo = true where tenant_id = $1`, [T]);
   });
 
   it('FIN-R2-27: dois ciclos do agente pedem as pendentes juntos — a cobrança sai UMA vez, já reservada', async () => {
@@ -135,6 +137,42 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     expect(await ctrl.recebido(ctx, `lote-${randomUUID()}`, { ids: [id] })).toEqual({ confirmadas: [] });
     expect(await ctrl.recebido(ctx, lote, { ids: [id] })).toEqual({ confirmadas: [id] });
     await ctrl.resultado(ctx, id, { status: 'aprovado', nsu: '906' });
+  });
+
+  it('FIN-R3-02 (rodada 6): 120 cobranças e as 5 primeiras respostas de reserva perdidas — o lote não cresce e todas são entregues', async () => {
+    const T2 = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, 'teste lote de 120')`, [T2]);
+    try {
+      await q(
+        `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em)
+         select $1, 10, 'debito', 'pendente', now() - (n || ' seconds')::interval from generate_series(1, 120) n`,
+        [T2],
+      );
+      const ctx2 = { tenantId: T2, unidadeId: null, equipamentoId: randomUUID(), token: 'x' } as any;
+      const lote = `lote-${randomUUID()}`;
+      for (let i = 0; i < 5; i++) await ctrl.pendentes(ctx2, lote); // as respostas que se perderam
+      const sexta: any[] = await ctrl.pendentes(ctx2, lote);
+      expect(sexta.length).toBe(20); // o lote ORIGINAL, do mesmo tamanho
+      expect(Number((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and reserva_lote = $2`, [T2, lote]))[0].n)).toBe(20);
+      expect((await ctrl.recebido(ctx2, lote, { ids: sexta.map((p) => p.id) })).confirmadas.length).toBe(20);
+      // Lote a lote até esgotar: todas recebem resultado e nenhuma fica "processando" esperando vencer.
+      let ps = sexta;
+      let feitas = 0;
+      for (let volta = 0; volta < 10 && ps.length; volta++) {
+        for (const p of ps) {
+          await svc.resultado(T2, p.id, { status: 'aprovado', nsu: `9${volta}${feitas}` });
+          feitas++;
+        }
+        const novo = `lote-${randomUUID()}`;
+        ps = await ctrl.pendentes(ctx2, novo);
+        if (ps.length) await ctrl.recebido(ctx2, novo, { ids: ps.map((p: any) => p.id) });
+      }
+      expect(feitas).toBe(120);
+      expect(Number((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and status <> 'aprovado'`, [T2]))[0].n)).toBe(0);
+    } finally {
+      await q(`delete from pagamento_tef where tenant_id = $1`, [T2]).catch(() => undefined);
+      await q(`delete from empresa where id = $1`, [T2]).catch(() => undefined);
+    }
   });
 
   it('FIN-R3-02: a reserva que ninguém confirmou em 2 min volta para a fila; a confirmada não', async () => {
@@ -223,7 +261,8 @@ describe('o agente TEF da loja (FIN-R2-26 e FIN-R2-27)', () => {
         if (u.pathname.endsWith('/recebido')) {
           if (confirmacao === '404') throw new ErroDaApi(caminho, 404);
           const lote = decodeURIComponent(u.pathname.split('/')[3]);
-          return { confirmadas: confirmacao === 'nenhuma' ? [] : op.body.ids.filter((id) => reservas[id] === lote) };
+          const doLote = op.body.ids.filter((id) => reservas[id] === lote);
+          return { confirmadas: confirmacao === 'nenhuma' ? [] : confirmacao === 'primeira' ? doLote.slice(0, 1) : doLote };
         }
         if (u.pathname.endsWith('/resultado')) { delete reservas[u.pathname.split('/')[2]]; return {}; }
         return {};
@@ -249,6 +288,15 @@ describe('o agente TEF da loja (FIN-R2-26 e FIN-R2-27)', () => {
     const r = rodarComLote(`await agente.tick();`, { lote: 'lote-00000009', emCobranca: { p9: 1 }, reservas: { p9: 'lote-00000009' } });
     expect(r.cobradas).toEqual(['p1']); // a nova da fila vai; a interrompida não
     expect(r.estado.conflitos.p9).toMatchObject({ status: 'desconhecido', motivo: expect.stringContaining('meio da cobrança') });
+  });
+
+  it('FIN-R3-02 (rodada 6): a cobrança que a API ainda não confirmou mantém o lote ABERTO — a próxima volta, com o mesmo lote, a cobra', () => {
+    const r = rodarComLote(
+      `fila.push({ id: 'p2', forma: 'debito', valor: '45.90' }); confirmacao = 'primeira'; await agente.tick(); confirmacao = 'ok'; await agente.tick();`,
+    );
+    expect(r.cobradas).toEqual(['p1', 'p2']);
+    expect(r.lotesNoGet[1]).toBe(r.lotesNoGet[0]); // o lote não fechou com a p2 ainda reservada para ele
+    expect(r.reservas).toEqual({});
   });
 
   it('FIN-R3-02: só vai ao pinpad o que a API confirmou para o lote; a API antiga (404 na confirmação) segue como antes', () => {

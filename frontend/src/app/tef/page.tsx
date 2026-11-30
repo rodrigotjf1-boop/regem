@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
-import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { soAMaisNova, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
@@ -60,18 +60,25 @@ export default function TefPage() {
   // depois de uma mais nova pintava de novo "pendente" por cima do "aprovado" já mostrado (a fila da configuração não cobria a
   // lista). Agora só a resposta da leitura mais nova pinta a lista — e o erro de uma leitura velha também não.
   const filaDasTransacoes = useRef(soAMaisNova()).current;
-  const lerTransacoes = useCallback(
-    () =>
-      filaDasTransacoes(
-        () => api.tefListar() as Promise<any[]>,
-        (ps) => {
-          setPagamentos(ps);
-          setErro('');
-        },
-        (e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar'),
-      ),
-    [filaDasTransacoes],
-  );
+  // Os estados da LISTA separados (FIN-R6-09, rodada 6): "carregando" só enquanto a consulta corre; a falha mostra o erro com
+  // "Tentar de novo" (e a última lista boa, se houver) — antes, sem lista anterior, a tela dizia "Resposta indisponível" e
+  // "Carregando…" ao mesmo tempo.
+  const [estadoLista, setEstadoLista] = useState<EstadoDaLeitura>('carregando');
+  const lerTransacoes = useCallback(() => {
+    setEstadoLista('carregando');
+    return filaDasTransacoes(
+      () => api.tefListar() as Promise<any[]>,
+      (ps) => {
+        setPagamentos(ps);
+        setErro('');
+        setEstadoLista('ok');
+      },
+      (e) => {
+        setErro(e instanceof Error ? e.message : 'Erro ao carregar');
+        setEstadoLista('erro');
+      },
+    );
+  }, [filaDasTransacoes]);
 
   const reload = useCallback(async () => {
     await Promise.allSettled([lerTransacoes(), lerConfig()]);
@@ -125,7 +132,7 @@ export default function TefPage() {
   return (
     <Shell eyebrow="Pagamentos · TEF" title="TEF / Maquininha">
       <div className="max-w-3xl space-y-4">
-        {erro && <p className="text-destructive">{erro}</p>}
+        {/* O erro da lista mora no cartão das transações (FIN-R6-09). */}
 
         {isGestor && (
           <Card className="p-4">
@@ -160,8 +167,18 @@ export default function TefPage() {
           <p className="mb-3 text-sm font-medium text-muted-foreground">
             Transações {pagamentos ? `(${pagamentos.length})` : ''}
           </p>
-          {!pagamentos && <p className="text-sm text-muted-foreground">Carregando…</p>}
-          {pagamentos?.length === 0 && (
+          {estadoLista === 'erro' && (
+            <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2 text-sm text-destructive">
+              <span>
+                Não deu para ler as transações ({erro}).{pagamentos ? ' Mostrando a última lista lida.' : ''}
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={() => lerTransacoes()}>
+                Tentar de novo
+              </Button>
+            </div>
+          )}
+          {!pagamentos && estadoLista === 'carregando' && <p className="text-sm text-muted-foreground">Carregando…</p>}
+          {estadoLista === 'ok' && pagamentos?.length === 0 && (
             <p className="text-sm text-muted-foreground">Nenhuma transação ainda.</p>
           )}
           <div className="space-y-2">
