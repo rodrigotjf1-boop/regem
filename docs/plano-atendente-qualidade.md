@@ -98,6 +98,14 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 - **Reclamação de demora** — a previsão REAL (rastreio + OSRM quando saiu; o tempo da loja quando em preparo), o pedido de
   desculpas e, passado do limite, a equipe no nível 🟠.
 - O resto, conforme o catálogo mostrar.
+- **Cancelamento (C12) — o fluxo do dono (30/11/2026), protótipo A APROVAR (`mockups/regem-cancelamento-pelo-cliente.html`).**
+  A regra Q-5 ("sozinho antes do preparo") esbarrou num dado: o Regem não sabe quando o preparo começa — o "iniciar" do KDS
+  foi marcado em 3 de 3.356 cartões em 30 dias, e o aceite leva 19 s na mediana (10 pedidos do cardápio). O dono definiu:
+  um ajuste "O cliente cancela pelo atendente", **ligado de fábrica**; em análise ou em produção, o atendente cancela sozinho
+  (pelo serviço do painel, com o estorno do Pix) e a cozinha recebe "cancelado pelo cliente"; em rota, diz que já saiu, o
+  nome do entregador (da loja, com o app) e o contato se ele compartilha e o cliente quer, e o "não vou receber" avisa o
+  entregador e vai para a equipe; desligado, o pedido que não saiu fica em pausa e vai para a equipe. Decisões CP-1 a CP-8 no
+  protótipo (o pedido pronto vai para a pausa — CP-3); fases K1 (servidor, mig 529) e K2 (telas).
 - **Ordem medida em 30/11/2026** (leitura do banco, só contagens): 22 conversas de cliente no WhatsApp em 60 dias — pouco para
   ordenar pela frequência (retirada × entrega e demora em 2 conversas cada; cancelar e observação em 1). Começou pela demora,
   que fica nos arquivos do atendente (a sessão de auditoria mexia no `delivery.service.ts` ao mesmo tempo).

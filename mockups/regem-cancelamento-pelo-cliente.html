@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — O cliente cancela pelo atendente (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (30/11/2026) — O CLIENTE CANCELA PELO ATENDENTE (C12 da Q3 do docs/plano-atendente-qualidade.md), para o dono
+   aprovar ANTES de qualquer código. Nada aqui fala com o Regem; a loja ("Burger da Praça"), o cliente e os números são
+   inventados. O estilo é o do protótipo aprovado em 28/11 (regem-pedido-em-alteracao.html).
+   Pedido do dono (30/11/2026): "por padrão, deixamos marcado que se o status está em produção ou análise o cliente consegue
+   cancelar sozinho e o pedido aparece com alerta de cancelado pelo cliente; se estiver em rota, avisar o cliente que já está
+   a caminho, verificar o entregador — se estiver usando o app, informar o nome; se o contato estiver marcado para
+   compartilhar, enviar nome e contato caso o cliente queira; [se o cliente] informar que não vai receber, já avisa o
+   entregador, e assim ele não perde tempo na rota, e depois repassa o caso ao atendimento, que vai ver o pedido de
+   cancelamento no histórico da conversa; ter a opção de desmarcar: [desmarcado], o cliente solicita, se não estiver em rota
+   o pedido entra em modo pausa e passa ao atendimento para solucionar ou iniciar o cancelamento."
+   Vistas: (1) No WhatsApp; (2) KDS; (3) Painel e Atendimento; (4) App do entregador; (5) Ajuste; (6) Plano e decisões. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+
+/* ── celulares ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.wa-topo,.app-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.app-topo{background:var(--navy)}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.app-topo .av{background:var(--gold);color:var(--on-gold)}
+.wa-topo b,.app-topo b{display:block;font-size:15px} .wa-topo small,.app-topo small{font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 6px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.wa-bts{display:flex;flex-direction:column;gap:2px;width:88%;max-width:88%}
+.wa-bts span{background:#fff;border-radius:10px;text-align:center;color:#00719F;font-weight:600;font-size:14px;padding:8px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.wa-escrever{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px;align-items:center}
+.wa-escrever span{flex:1;background:#fff;border-radius:999px;padding:9px 14px;color:#54656F;font-size:14px}
+
+/* ── KDS (tokens do mockups/regem-kds-producao.html) ── */
+.kds{--s-ok:#0E7C66;--on-ok:#FFFFFF;--s-warn:#F5C842;--on-warn:#0F2230;--s-late:#D92D20;--on-late:#FFFFFF;
+  background:var(--k-bg);color:var(--k-ink);border-radius:16px;border:1px solid var(--line-2);overflow:hidden}
+.kds[data-tema="claro"]{--k-bg:#EDF0F4;--k-panel:#FFFFFF;--k-panel-2:#F1F4F7;--k-line:#D5DCE4;--k-ink:#0F2230;--k-muted:#4F6476}
+.kds[data-tema="escuro"]{--k-bg:#0B1117;--k-panel:#151E27;--k-panel-2:#1D2833;--k-line:#2C3A47;--k-ink:#F1F5F8;--k-muted:#A3B1BD}
+.k-topo{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 16px;background:var(--k-panel);border-bottom:1px solid var(--k-line)}
+.k-logo{width:38px;height:38px;flex:none;border-radius:10px;display:grid;place-items:center;background:#0F2230;color:#E2A340;font-family:var(--display);font-weight:800;font-size:17px}
+.k-marca b{display:block;font-family:var(--display);font-weight:800;font-size:16px}
+.k-marca span{display:block;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--k-muted)}
+.k-esp{flex:1 1 0;min-width:0}
+.k-relogio{font-family:var(--mono);font-size:24px;font-weight:700}
+.k-grade{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));padding:14px;align-items:start}
+.kc{--inv-bg:var(--k-ink);--inv-fg:var(--k-panel);display:flex;flex-direction:column;overflow:hidden;background:var(--k-panel);color:var(--k-ink);border:1px solid var(--k-line);border-radius:12px}
+.kc.t-ok{--c:var(--s-ok);--on:var(--on-ok)} .kc.t-warn{--c:var(--s-warn);--on:var(--on-warn)} .kc.t-late{--c:var(--s-late);--on:var(--on-late)}
+.kc .cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:11px 14px;background:var(--c);color:var(--on)}
+.kc .ident{font-family:var(--display);font-weight:800;font-size:27px;line-height:1.05;white-space:nowrap}
+.kc .tempo{font-family:var(--mono);font-weight:700;font-size:24px;white-space:nowrap}
+.kc .tempo small{font-family:var(--body);font-size:13.5px;font-weight:700;margin-left:3px}
+.kc .sub{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13.5px;font-weight:700}
+.ktag{display:inline-block;border:1.5px solid currentColor;border-radius:5px;padding:0 6px;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.5}
+.ktag.cheia{background:var(--inv-bg);color:var(--inv-fg);border-color:var(--inv-bg)}
+.kc .cc{display:flex;flex-direction:column;flex:1;padding:12px 14px 14px}
+.faixa-pausa{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 12px;padding:10px 12px;border-radius:9px;background:var(--inv-bg);color:var(--inv-fg)}
+.faixa-pausa .pausa-ic{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--inv-fg);color:var(--inv-bg);font-weight:800;font-size:17px;flex:none}
+.faixa-pausa b{font-family:var(--display);font-weight:800;font-size:21px;letter-spacing:.03em;line-height:1.1;flex:1 1 12ch;min-width:0}
+.faixa-pausa small{flex-basis:100%;font-weight:700;font-size:14.5px}
+.kc .itens{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px;flex:1}
+.kc .itens li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;font-size:16px;line-height:1.3}
+.kc .q{font-family:var(--mono);font-weight:700;min-width:2.2ch;text-align:right}
+.kc .d{font-weight:700}
+.kc .obs{margin-top:4px;font-size:13.5px;font-weight:800}
+.kc .itens.riscado .d,.kc .itens.riscado .q{text-decoration:line-through;text-decoration-thickness:2px}
+.kc .avancar{width:100%;min-height:48px;border-radius:9px;border:0;background:var(--c);color:var(--on);font-family:var(--display);font-weight:800;font-size:14.5px;letter-spacing:.08em;text-transform:uppercase}
+.kc .avancar[aria-disabled="true"]{background:var(--k-panel-2);color:var(--k-muted);border:2px dashed var(--k-line);cursor:not-allowed}
+.kc .muda{margin:0 0 10px;padding:8px 10px;border:1.5px solid var(--k-line);border-radius:8px;font-size:14px;font-weight:700}
+.kc .muda span{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--k-muted);margin-bottom:2px}
+.k-alerta{display:flex;align-items:stretch;min-height:56px;color:#fff;background:#B42318}
+.k-alerta.pausa{background:#3D4A55}
+.k-alerta .lado{display:grid;place-items:center;padding:0 14px;background:rgba(0,0,0,.22);font-weight:800;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+.k-alerta .txt{flex:1;min-width:0;display:flex;align-items:center;padding:8px 14px;font-family:var(--display);font-weight:800;font-size:18px;overflow-wrap:anywhere}
+.k-alerta .ciente{margin:8px;min-height:40px;padding:0 16px;border:0;border-radius:8px;background:#fff;color:#B42318;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+
+/* ── painel da loja e Atendimento ── */
+.gav{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.08);max-width:660px;margin:0 auto}
+.gav-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.gav-cab h2{font-family:var(--display);font-size:20px;margin:0;flex:1 1 auto}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)}
+.gav-sec{padding:14px 18px;border-bottom:1px solid var(--line)}
+.gav-sec:last-child{border-bottom:0}
+.gav-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px;font-family:var(--display)}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.perigo{color:var(--crit);border-color:#E7B8B8}
+.travado{display:flex;flex-direction:column;gap:6px;background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;font-weight:600}
+.travado b{font-size:15px}
+.cancelado{display:flex;flex-direction:column;gap:6px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.cancelado b{font-size:15px}
+.dlg-fixo{position:relative;background:rgba(15,34,48,.08);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:460px;box-shadow:0 10px 30px rgba(15,34,48,.25)}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:6px}
+.linha-tempo{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.linha-tempo li{display:grid;grid-template-columns:4.5ch minmax(0,1fr);gap:10px;font-size:14px}
+.linha-tempo time{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
+.resumo{font-family:var(--body);font-size:14px;background:var(--bg);border-radius:10px;padding:10px 12px;margin:0}
+.resumo b{display:inline-block;min-width:6ch}
+.conv{display:grid;gap:6px;font-size:14px}
+.conv p{margin:0;padding:6px 10px;border-radius:9px;background:var(--bg);max-width:92%}
+.conv p.cli{justify-self:end;background:#E7F6E1}
+.conv time{font-family:var(--mono);font-size:12px;color:var(--ink-2);margin-right:6px}
+
+/* ── app do entregador ── */
+.app-corpo{padding:14px;background:#F6F7F9;display:flex;flex-direction:column;gap:10px}
+.cartao-av{background:#fff;border:1px solid var(--line);border-left:5px solid var(--crit);border-radius:12px;padding:12px}
+.cartao-av h3{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.cartao-av p{margin:0 0 8px;font-size:14px}
+.cartao-pd{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:14px}
+.cartao-pd b{font-family:var(--display)}
+.app-bts{display:flex;flex-wrap:wrap;gap:8px}
+.app-bts button{flex:1 1 140px;min-height:46px;border-radius:10px;font-weight:800;border:1.5px solid var(--line-2);background:#fff}
+.app-bts button.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── ajustes ── */
+.aj{max-width:880px;margin:0 auto}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 4px}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 10px;overflow:hidden}
+.g-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:12px 16px;font-family:var(--display);font-weight:800}
+.g-cab .cont{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);font-weight:700}
+.novo-tag{font-family:var(--body);font-size:11px;background:var(--ouro-bg);color:var(--ouro);border-radius:999px;padding:2px 8px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:2px}
+.aj-linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.aj-linha p{margin:2px 0 0;font-size:13px;color:var(--ink-2)}
+.aj-linha b{font-weight:700}
+@media (max-width:560px){.aj-linha{grid-template-columns:minmax(0,1fr)}}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--line-2);border:0;position:relative;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{left:25px}
+.sel{min-height:42px;border:1px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-weight:600;max-width:100%}
+
+/* ── plano e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.dono{display:inline-block;background:var(--ouro-bg);color:var(--ouro);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.tabela-fluxo{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.tabela-fluxo th,.tabela-fluxo td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tabela-fluxo th{background:var(--bg);font-family:var(--display);font-size:13px}
+.rolavel{overflow-x:auto}
+@media (max-width:640px){
+  .tabela-fluxo thead{display:none}
+  .tabela-fluxo tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela-fluxo td{border-top:0;padding:3px 12px}
+  .tabela-fluxo td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · o cliente cancela pelo atendente</strong>
+  <span class="obs">30/11/2026 · para o dono aprovar · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="robo">No WhatsApp</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="kds">KDS</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="painel">Painel e Atendimento</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="entregador">App do entregador</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajuste">Ajuste</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Plano e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. NO WHATSAPP ═════════════ -->
+<section class="vista" id="v-robo" aria-labelledby="t-robo">
+  <h1 id="t-robo">No WhatsApp</h1>
+  <p class="intro">O cliente pede para cancelar. O que o atendente faz depende de <b>onde o pedido está</b> e do ajuste <b>"O cliente cancela pelo atendente"</b> (ligado de fábrica). Em análise ou em produção, com o ajuste ligado, ele cancela sozinho — pelo mesmo serviço do painel, com o estorno do Pix. Pronto (esperando sair) ou com o ajuste desligado, ele pede para a cozinha <b>segurar</b> e passa à equipe. Em rota, ele diz que já saiu, quem leva e, se o cliente não vai receber, avisa o entregador e passa à equipe.</p>
+  <div class="ctls">
+    <div class="ctl"><span>O ajuste:</span>
+      <button type="button" data-grupo="aj" data-valor="ligado">ligado (de fábrica)</button>
+      <button type="button" data-grupo="aj" data-valor="desligado">desligado</button></div>
+    <div class="ctl"><span>O pedido está:</span>
+      <button type="button" data-grupo="situ" data-valor="analise">em análise</button>
+      <button type="button" data-grupo="situ" data-valor="producao">em produção</button>
+      <button type="button" data-grupo="situ" data-valor="pronto">pronto, esperando sair</button>
+      <button type="button" data-grupo="situ" data-valor="rota">em rota</button></div>
+    <div class="ctl"><span>O pagamento:</span>
+      <button type="button" data-grupo="pago" data-valor="entrega">na entrega</button>
+      <button type="button" data-grupo="pago" data-valor="pix">já pago no Pix</button></div>
+    <div class="ctl" data-mostra="fluxo:rota"><span>O entregador:</span>
+      <button type="button" data-grupo="contato" data-valor="sim">compartilha o contato</button>
+      <button type="button" data-grupo="contato" data-valor="nao">não compartilha</button></div>
+    <div class="ctl" data-mostra="fluxo:pausa"><span>A equipe:</span>
+      <button type="button" data-grupo="equipe" data-valor="cancelou">cancelou</button>
+      <button type="button" data-grupo="equipe" data-valor="seguiu">seguiu com o pedido</button></div>
+  </div>
+
+  <div class="fones">
+    <article class="caso">
+      <h2><span class="n">1</span> A conversa</h2>
+      <div class="fone"><div class="vidro">
+        <div class="wa-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>conta comercial</small></div></div>
+        <div class="wa">
+          <span class="wa-dia">Hoje</span>
+          <div class="bolha"><p>✅ <b>Pedido nº 123 registrado!</b> 1 X-Bacon e 1 Coca-Cola lata — R$ 45,00<span data-mostra="pago:pix"> · pago no Pix</span>.</p><small>19:42</small></div>
+          <div class="bolha eu"><p>Oi, tive um imprevisto e não vou conseguir receber. Dá pra cancelar?</p><small>19:47</small></div>
+
+          <!-- cancela sozinho -->
+          <div class="bolha" data-mostra="fluxo:cancela" data-teste="pergunta"><p>Poxa, sem problema. Confirma que é para <b>cancelar o pedido nº 123</b> (1 X-Bacon e 1 Coca-Cola lata, R$ 45,00)?</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="fluxo:cancela"><span>Sim, cancelar</span><span>Não, manter</span></div>
+          <div class="bolha eu" data-mostra="fluxo:cancela"><p>Sim, cancelar</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="fluxo:cancela" data-teste="cancelado"><p>Pronto, o <b>pedido nº 123 foi cancelado</b> e a cozinha já foi avisada.</p><p data-mostra="pago:pix">O Pix de R$ 45,00 volta para a sua conta automaticamente.</p><p>Quando quiser pedir de novo, é só chamar aqui 🙂</p><small>19:48</small></div>
+
+          <!-- pausa + equipe -->
+          <div class="bolha" data-mostra="fluxo:pausa situ:pronto" data-teste="pausa-pronto"><p>Entendi. O seu pedido nº 123 <b>já está pronto</b>, esperando o entregador. <b>Pedi para a cozinha segurar</b> e passei o cancelamento para a equipe da loja — eles respondem aqui em instantes.</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="fluxo:pausa situ:analise|producao" data-teste="pausa-desligado"><p>Entendi. <b>Pedi para a cozinha segurar o seu pedido nº 123</b> e passei o cancelamento para a equipe da loja — eles respondem aqui em instantes.</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="fluxo:pausa equipe:cancelou" data-teste="pausa-cancelou"><p>❌ O pedido nº 123 foi cancelado pela loja.</p><p data-mostra="pago:pix">O Pix de R$ 45,00 volta para a sua conta automaticamente.</p><small>19:50</small></div>
+          <div class="bolha" data-mostra="fluxo:pausa equipe:seguiu" data-teste="pausa-seguiu"><p>Oi! Aqui é a Ana, da loja. Conversei com a cozinha: o seu pedido nº 123 já estava saindo e não conseguimos cancelar 😕 Ele segue para a entrega — se precisar, me chama aqui.</p><small>19:51</small></div>
+
+          <!-- em rota -->
+          <div class="bolha" data-mostra="fluxo:rota" data-teste="rota"><p>Entendi. O seu pedido nº 123 <b>já saiu e está a caminho</b> com o <b>Carlos</b>, entregador da loja 🛵 — deve chegar por volta das 20h05.</p><p>Como ele já está na rua, o cancelamento agora é com a equipe da loja.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="fluxo:rota contato:sim"><span>Quero o contato dele</span><span>Não vou receber</span><span>Vou receber</span></div>
+          <div class="wa-bts" data-mostra="fluxo:rota contato:nao"><span>Não vou receber</span><span>Vou receber</span></div>
+          <div class="bolha eu" data-mostra="fluxo:rota contato:sim"><p>Quero o contato dele</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="fluxo:rota contato:sim" data-teste="contato"><p>O Carlos liberou o contato: <b>(21) 97777-6666</b>.</p><small>19:48</small></div>
+          <div class="bolha eu" data-mostra="fluxo:rota"><p>Não vou receber</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="fluxo:rota" data-teste="rota-avisou"><p>Certo. <b>Já avisei o Carlos pelo app</b> para ele não seguir à toa, e passei o seu pedido de cancelamento para a equipe da loja — eles respondem aqui.</p><small>19:48</small></div>
+        </div>
+        <div class="wa-escrever"><span>Mensagem</span></div>
+      </div></div>
+      <p class="leg">O atendente <b>pergunta antes</b> de cancelar ("Sim, cancelar" / "Não, manter"), como já faz no pedido agendado. Na pausa ele diz que <b>pediu</b> para a cozinha segurar — nunca "a cozinha parou". Sem o entregador da loja (pedido do iFood ou da 99), o cancelamento é pelo app da plataforma: ele diz isso e passa à equipe se o cliente insistir.</p>
+    </article>
+
+    <article class="caso">
+      <h2><span class="n">2</span> A linha do tempo do pedido</h2>
+      <div class="gav" style="max-width:420px">
+        <div class="gav-cab"><h2>Pedido 123</h2>
+          <span class="chip crit" data-mostra="fluxo:cancela">Cancelado pelo cliente</span>
+          <span class="chip warn" data-mostra="fluxo:pausa equipe:seguiu|cancelou">Pausa encerrada</span>
+          <span class="chip warn" data-mostra="fluxo:rota">Cliente não vai receber</span></div>
+        <div class="gav-sec">
+          <ul class="linha-tempo">
+            <li><time>19:42</time><span>Pedido feito pelo atendente · em produção</span></li>
+            <li data-mostra="fluxo:cancela"><time>19:48</time><span><b>Cancelado pelo cliente</b> pelo WhatsApp ("tive um imprevisto") · a cozinha avisada<span data-mostra="pago:pix"> · estorno do Pix de R$ 45,00 pedido</span></span></li>
+            <li data-mostra="fluxo:pausa"><time>19:47</time><span><b>Pausado</b>: o cliente quer cancelar · caso aberto no Atendimento (urgente)</span></li>
+            <li data-mostra="fluxo:pausa equipe:cancelou"><time>19:50</time><span>Ana (gerente) cancelou · motivo "pedido do cliente"<span data-mostra="pago:pix"> · estorno do Pix pedido</span></span></li>
+            <li data-mostra="fluxo:pausa equipe:seguiu"><time>19:51</time><span>Ana (gerente) seguiu com o pedido: "já estava saindo" · a pausa acabou</span></li>
+            <li data-mostra="fluxo:rota"><time>19:45</time><span>Saiu para entrega com o Carlos</span></li>
+            <li data-mostra="fluxo:rota"><time>19:48</time><span>O cliente disse que <b>não vai receber</b> · aviso ao Carlos no app · caso aberto no Atendimento (urgente)</span></li>
+          </ul>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ═════════════ 2. KDS ═════════════ -->
+<section class="vista" id="v-kds" aria-labelledby="t-kds" hidden>
+  <h1 id="t-kds">KDS da cozinha</h1>
+  <p class="intro">O cancelamento já chega ao KDS hoje: o aviso "❌ Cancelado — Senha 123 · Não preparar. Descartar o que já saiu.", com o som urgente, até alguém tocar em <b>Ciente</b>. A mudança é só dizer <b>quem cancelou</b>. Na pausa (pronto, ou o ajuste desligado), o cartão ganha a faixa <b>⏸ CLIENTE QUER CANCELAR</b>, na mesma forma da trava do pedido em alteração, e o Pronto fica bloqueado até a equipe decidir.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Tema:</span>
+      <button type="button" data-grupo="tema" data-valor="claro">claro</button>
+      <button type="button" data-grupo="tema" data-valor="escuro">escuro</button></div>
+    <div class="ctl"><span>Situação:</span>
+      <button type="button" data-grupo="kds" data-valor="cancelado">cancelado pelo cliente</button>
+      <button type="button" data-grupo="kds" data-valor="pausa">o cliente quer cancelar (pausa)</button></div>
+  </div>
+  <div class="kds" id="kds" data-tema="claro">
+    <div class="k-topo">
+      <span class="k-logo" aria-hidden="true">R</span>
+      <span class="k-marca"><b>Cozinha</b><span>KDS · por pedido</span></span>
+      <span class="k-esp"></span>
+      <span class="k-relogio">19:48</span>
+    </div>
+    <div class="k-grade">
+      <article class="kc t-ok" aria-label="Senha 123, 6 minutos" data-teste="cartao-123" data-mostra="kds:pausa">
+        <div class="cab">
+          <span class="ident">Senha 123</span>
+          <span class="tempo">6<small>min</small></span>
+          <span class="sub"><span>Em preparo · WhatsApp</span></span>
+        </div>
+        <div class="cc">
+          <div class="faixa-pausa" data-teste="faixa-cancelar">
+            <span class="pausa-ic" aria-hidden="true">⏸</span>
+            <b>CLIENTE QUER CANCELAR</b>
+            <small>Segure o pedido: a equipe está vendo com o cliente.</small>
+          </div>
+          <ul class="itens">
+            <li><span class="q">1×</span><div><span class="d">X-Bacon</span><div class="obs"><span class="ktag cheia">Obs</span> sem cebola</div></div></li>
+            <li><span class="q">1×</span><div><span class="d">Coca-Cola lata</span></div></li>
+          </ul>
+          <button type="button" class="avancar" aria-disabled="true" title="O cliente quer cancelar este pedido">Aguarde a equipe</button>
+        </div>
+      </article>
+      <article class="kc t-ok" aria-label="Senha 130, 3 minutos, em preparo">
+        <div class="cab">
+          <span class="ident">Senha 130</span>
+          <span class="tempo">3<small>min</small></span>
+          <span class="sub"><span>Em preparo · iFood #8842</span></span>
+        </div>
+        <div class="cc">
+          <ul class="itens">
+            <li><span class="q">2×</span><div><span class="d">X-Salada</span></div></li>
+            <li><span class="q">1×</span><div><span class="d">Batata frita média</span></div></li>
+          </ul>
+          <button type="button" class="avancar">Pronto</button>
+        </div>
+      </article>
+    </div>
+    <div class="k-alerta" data-mostra="kds:cancelado" role="status" data-teste="rodape-cancelado">
+      <span class="lado">Cancelado</span>
+      <span class="txt"><span>❌ Cancelado pelo cliente — Senha 123 · Não preparar. Descartar o que já saiu.</span></span>
+      <button type="button" class="ciente">Ciente</button>
+    </div>
+    <div class="k-alerta pausa" data-mostra="kds:pausa" role="status" data-teste="rodape-pausa">
+      <span class="lado">Pausado</span>
+      <span class="txt"><span>Senha 123: o cliente quer cancelar — segure o pedido</span></span>
+    </div>
+  </div>
+  <p class="mini">Cancelado: o cartão sai da fila como hoje (o aviso fica no rodapé até o Ciente). A única diferença é o "pelo cliente" — a cozinha sabe que não foi erro da loja. Pausa: a faixa fica até a equipe cancelar (vira o aviso de cancelado) ou seguir com o pedido (a faixa some). Na visão por item e no KDS de despacho, a mesma faixa no pedido inteiro. A TV de senhas não muda.</p>
+</section>
+
+<!-- ═════════════ 3. PAINEL E ATENDIMENTO ═════════════ -->
+<section class="vista" id="v-painel" aria-labelledby="t-painel" hidden>
+  <h1 id="t-painel">Painel do Delivery e Atendimento</h1>
+  <p class="intro">No painel, o pedido mostra quem cancelou. Na pausa, a gaveta mostra "⏸ Cliente quer cancelar" com as duas saídas: <b>Cancelar o pedido</b> (o cancelamento de sempre, com a senha do gerente) e <b>Seguir com o pedido</b> (a pausa acaba e o cliente é avisado). O caso no Atendimento traz o resumo do atendente e a conversa — o pedido de cancelamento fica no histórico.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Ver:</span>
+      <button type="button" data-grupo="painel" data-valor="cancelado">pedido cancelado pelo cliente</button>
+      <button type="button" data-grupo="painel" data-valor="pausa">pedido em pausa</button>
+      <button type="button" data-grupo="painel" data-valor="seguir">"Seguir com o pedido"</button>
+      <button type="button" data-grupo="painel" data-valor="caso">o caso no Atendimento</button>
+      <button type="button" data-grupo="painel" data-valor="rota">o caso do pedido em rota</button></div>
+  </div>
+
+  <div class="gav" data-mostra="painel:cancelado" data-teste="gaveta-cancelado">
+    <div class="gav-cab"><h2>Pedido 123</h2><span class="chip crit">Cancelado pelo cliente</span></div>
+    <div class="gav-sec">
+      <div class="cancelado" role="status">
+        <b>O cliente cancelou pelo WhatsApp às 19:48</b>
+        <span>Estava em produção. Motivo dito: "tive um imprevisto". O Pix de R$ 45,00 voltou pelo estorno automático.</span>
+      </div>
+    </div>
+    <div class="gav-sec">
+      <h3>Histórico</h3>
+      <ul class="linha-tempo">
+        <li><time>19:42</time><span>Pedido feito pelo atendente</span></li>
+        <li><time>19:48</time><span>Cancelado pelo cliente (atendente do WhatsApp) · estorno do Pix pedido</span></li>
+        <li><time>19:49</time><span>Estorno do Pix confirmado pelo banco</span></li>
+      </ul>
+      <p class="mini">Nos relatórios, o cancelamento entra com a origem "cliente", separado do cancelado pela loja.</p>
+    </div>
+  </div>
+
+  <div class="gav" data-mostra="painel:pausa" data-teste="gaveta-pausa">
+    <div class="gav-cab"><h2>Pedido 123</h2><span class="chip">Em produção</span><span class="chip warn">⏸ Cliente quer cancelar</span></div>
+    <div class="gav-sec">
+      <div class="travado" role="status">
+        <b>O cliente pediu para cancelar pelo WhatsApp às 19:47</b>
+        <span>A cozinha está segurando o pedido. Decida: cancelar (o Pix pago volta sozinho) ou seguir com o pedido (o cliente é avisado).</span>
+      </div>
+    </div>
+    <div class="gav-sec">
+      <div class="acoes-l" style="margin-top:0">
+        <button type="button" class="bt-a perigo">Cancelar o pedido</button>
+        <button type="button" class="bt-a" data-grupo="painel" data-valor="seguir">Seguir com o pedido</button>
+        <button type="button" class="bt-a">Abrir a conversa</button>
+      </div>
+      <p class="mini">"Cancelar o pedido" é o cancelamento de hoje (motivo e senha do gerente), com o motivo já preenchido: "pedido do cliente". "Despachar" fica recusado enquanto a pausa vale.</p>
+    </div>
+  </div>
+
+  <div class="dlg-fixo" data-mostra="painel:seguir" data-teste="seguir">
+    <div class="dlg" role="dialog" aria-labelledby="t-seg">
+      <h3 id="t-seg">Seguir com o pedido 123?</h3>
+      <p>A pausa acaba e o pedido segue <b>como estava</b>. O cliente recebe a sua mensagem — escreva por quê.</p>
+      <label class="campo" for="msg-seg">Mensagem ao cliente</label>
+      <input id="msg-seg" class="inp" value="O seu pedido já estava saindo e não conseguimos cancelar.">
+      <label class="campo" for="senha-seg">Senha do gerente</label>
+      <input id="senha-seg" class="inp" value="••••" autocomplete="new-password">
+      <div class="bts"><button type="button" class="bt-a" data-grupo="painel" data-valor="pausa">Voltar</button><button type="button" class="bt-a pri">Seguir com o pedido</button></div>
+    </div>
+  </div>
+
+  <div class="gav" data-mostra="painel:caso" data-teste="caso-pausa">
+    <div class="gav-cab"><h2>Cancelamento · pedido 123</h2><span class="chip crit">Urgente</span><span class="chip">WhatsApp</span></div>
+    <div class="gav-sec">
+      <h3>O que o atendente já fez</h3>
+      <p class="resumo"><b>Motivo:</b> quer cancelar o pedido nº 123 (em produção) — "tive um imprevisto"<br><b>Quer:</b> o cancelamento<br><b>Já fiz:</b> pedi para a cozinha segurar; o ajuste "O cliente cancela pelo atendente" está desligado</p>
+    </div>
+    <div class="gav-sec">
+      <h3>A conversa</h3>
+      <div class="conv">
+        <p class="cli"><time>19:47</time>Oi, tive um imprevisto e não vou conseguir receber. Dá pra cancelar?</p>
+        <p><time>19:47</time>Entendi. Pedi para a cozinha segurar o seu pedido nº 123 e passei o cancelamento para a equipe da loja — eles respondem aqui em instantes.</p>
+      </div>
+      <div class="acoes-l">
+        <button type="button" class="bt-a pri">Pegar o caso</button>
+        <button type="button" class="bt-a perigo">Cancelar o pedido</button>
+        <button type="button" class="bt-a" data-grupo="painel" data-valor="seguir">Seguir com o pedido</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="gav" data-mostra="painel:rota" data-teste="caso-rota">
+    <div class="gav-cab"><h2>Cancelamento · pedido 123</h2><span class="chip crit">Urgente</span><span class="chip warn">Em rota</span></div>
+    <div class="gav-sec">
+      <h3>O que o atendente já fez</h3>
+      <p class="resumo"><b>Motivo:</b> o cliente diz que não vai receber o pedido nº 123, que já saiu com o Carlos<br><b>Quer:</b> cancelar<br><b>Já fiz:</b> avisei o Carlos pelo app às 19:48; passei o contato dele ao cliente</p>
+    </div>
+    <div class="gav-sec">
+      <div class="acoes-l" style="margin-top:0">
+        <button type="button" class="bt-a pri">Pegar o caso</button>
+        <button type="button" class="bt-a perigo">Cancelar o pedido</button>
+        <button type="button" class="bt-a">Ligar para o Carlos</button>
+      </div>
+      <p class="mini">A equipe decide: cancelar (o Carlos volta com o pedido) ou combinar a entrega com o cliente. O app do Carlos mostra o aviso até a loja decidir.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 4. APP DO ENTREGADOR ═════════════ -->
+<section class="vista" id="v-entregador" aria-labelledby="t-ent" hidden>
+  <h1 id="t-ent">App do entregador</h1>
+  <p class="intro">O pedido em rota: quando o cliente diz que não vai receber, o entregador da loja recebe no app o aviso — o mesmo caminho dos avisos "onde está" e "demora" que o atendimento já manda —, com som. Ele não perde a viagem esperando à toa: segura e espera a loja decidir.</p>
+  <div class="fones">
+    <article class="caso">
+      <h2><span class="n">1</span> O aviso no app</h2>
+      <div class="fone"><div class="vidro">
+        <div class="app-topo"><span class="av">R</span><div><b>Regem Entregador</b><small>Carlos · em rota</small></div></div>
+        <div class="app-corpo">
+          <div class="cartao-av" data-teste="aviso-entregador">
+            <h3>🔔 Cliente não vai receber</h3>
+            <p><b>Pedido #123</b> — o cliente disse pelo WhatsApp que não vai receber e pediu o cancelamento.</p>
+            <p>Segure o pedido e aguarde a loja decidir antes de seguir.</p>
+            <div class="app-bts"><button type="button" class="pri">Ciente</button><button type="button">Ligar para a loja</button></div>
+          </div>
+          <div class="cartao-pd"><b>#123 · Rua das Flores, 120</b><br>1 X-Bacon, 1 Coca-Cola lata · a receber R$ 45,00</div>
+          <div class="cartao-pd"><b>#126 · Av. Central, 900</b><br>2 X-Salada · pago</div>
+        </div>
+      </div></div>
+      <p class="leg">O texto do aviso vem do servidor (o rótulo do motivo): o app não precisa de versão nova. O "Ciente" fica registrado e aparece no caso do Atendimento.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ═════════════ 5. AJUSTE ═════════════ -->
+<section class="vista" id="v-ajuste" aria-labelledby="t-aj" hidden>
+  <div class="aj">
+    <p class="migalha">Delivery › Configurações › Atendimento</p>
+    <h1 id="t-aj" style="font-family:var(--display);font-size:24px;margin:4px 0 12px">Pedido alterado</h1>
+    <div class="grupo">
+      <div class="g-cab"><span>Pedido alterado</span><span class="cont">4 ajustes</span></div>
+      <div class="aj-linha"><div><b>O robô faz mudanças simples</b><p>Pôr, tirar ou trocar um produto (uma vez por pedido) e mudar o endereço, com o pedido em produção e pago na entrega.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O robô faz mudanças simples"></button></div>
+      <div class="aj-linha"><div><b>O robô cobra no Pix o item posto em pedido já pago</b><p>O Pix só da diferença, que vale 10 minutos; a cozinha segura o pedido até o pagamento cair.</p></div><button type="button" class="sw" role="switch" aria-checked="false" aria-label="O robô cobra no Pix"></button></div>
+      <div class="aj-linha" data-teste="ajuste-cancela"><div><b>O cliente cancela pelo atendente <span class="novo-tag">novo</span></b><p>Ligado: com o pedido em análise ou em produção, o atendente cancela quando o cliente pede (e confirma), pelo mesmo serviço do painel; o Pix pago volta sozinho e a cozinha recebe "Cancelado pelo cliente". Desligado: a cozinha segura o pedido e o cancelamento vai para a equipe (Atendimento). Pronto ou em rota: sempre com a equipe.</p></div><button type="button" class="sw" role="switch" data-grupo="aj" data-valor-sw="1" aria-checked="true" aria-label="O cliente cancela pelo atendente"></button></div>
+      <div class="aj-linha"><div><b>Som do KDS no pedido alterado</b><p>O aviso grande "PEDIDO ALTERADO" fica no cartão até alguém da cozinha tocar em Visto.</p></div><select class="sel" aria-label="Som do KDS no pedido alterado"><option>Sino</option></select></div>
+    </div>
+    <p class="mini">Vale para todas as lojas da empresa, como "O robô faz mudanças simples". Nasce <b>ligado</b>, a pedido do dono. Pedidos do iFood e da 99 não entram: o cancelamento deles é pela plataforma.</p>
+  </div>
+</section>
+
+<!-- ═════════════ 6. PLANO E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <h1 id="t-notas">Plano e decisões</h1>
+  <div class="notas">
+    <p>C12 da Q3 do <code>docs/plano-atendente-qualidade.md</code>. A regra aprovada em 29/11 (Q-5: "sozinho antes do preparo") esbarrou num dado medido: <b>o Regem não sabe quando o preparo começa</b>. O dono definiu o fluxo em 30/11 pela situação do pedido e por um ajuste ligado de fábrica.</p>
+    <div class="medidas">
+      <div class="medida"><b>"Iniciar" no KDS</b><span class="num">3 de 3.356</span><p>cartões dos últimos 30 dias com a hora de início marcada — a cozinha toca só no Pronto.</p></div>
+      <div class="medida"><b>Aceite do pedido</b><span class="num">19 s</span><p>mediana entre entrar e ser aceito (10 pedidos do cardápio, 30 dias) — "antes do aceite" quase nunca valeria.</p></div>
+    </div>
+
+    <h2>O fluxo (do dono)</h2>
+    <div class="rolavel">
+    <table class="tabela-fluxo">
+      <caption class="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">O que o atendente faz em cada situação</caption>
+      <thead><tr><th>O pedido</th><th>Ajuste ligado (de fábrica)</th><th>Ajuste desligado</th></tr></thead>
+      <tbody>
+        <tr><td data-rotulo="O pedido">Em análise ou em produção</td><td data-rotulo="Ligado">Cancela sozinho depois do "Sim, cancelar"; Pix volta; KDS "Cancelado pelo cliente"</td><td data-rotulo="Desligado">Pausa + caso urgente no Atendimento</td></tr>
+        <tr><td data-rotulo="O pedido">Pronto, esperando sair</td><td data-rotulo="Ligado">Pausa + caso urgente (CP-3)</td><td data-rotulo="Desligado">Pausa + caso urgente</td></tr>
+        <tr><td data-rotulo="O pedido">Em rota</td><td data-rotulo="Ligado" colspan="2">Diz que saiu, quem leva (entregador da loja com o app) e a previsão; o contato só se ele compartilha e o cliente pede; "não vou receber" → aviso ao entregador no app + caso urgente</td></tr>
+        <tr><td data-rotulo="O pedido">iFood ou 99</td><td data-rotulo="Ligado" colspan="2">O cancelamento é pela plataforma: o atendente orienta pelo app dela; insistindo, caso para a equipe</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h2>Decisões (a recomendada primeiro)</h2>
+    <div class="dec"><h3>CP-1 · O ajuste</h3><ol>
+      <li>"O cliente cancela pelo atendente", na empresa toda (como "O robô faz mudanças simples"), <b>ligado de fábrica</b> <span class="dono">do dono</span></li></ol></div>
+    <div class="dec"><h3>CP-2 · Confirmar antes de cancelar</h3><ol>
+      <li>Pergunta "Cancelar o pedido nº 123 (itens, valor)?" com "Sim, cancelar" / "Não, manter" — como no agendado <span class="rec">recomendada</span></li>
+      <li>Cancela na primeira mensagem (um "cancela" mal entendido cancelaria um pedido).</li></ol></div>
+    <div class="dec"><h3>CP-3 · O pedido pronto, esperando sair</h3><ol>
+      <li>Pausa + equipe, mesmo com o ajuste ligado: a comida já está feita <span class="rec">recomendada</span></li>
+      <li>Cancela sozinho, como em produção.</li></ol></div>
+    <div class="dec"><h3>CP-4 · A pausa (ajuste desligado ou pronto)</h3><ol>
+      <li>A trava do pedido em alteração (mig 517) com o motivo "cliente quer cancelar", <b>sem prazo</b>: fica até a equipe cancelar ou seguir; o caso nasce urgente <span class="rec">recomendada</span></li>
+      <li>10 minutos e segue sozinho (o pedido sairia sem ninguém ter respondido ao cliente).</li></ol></div>
+    <div class="dec"><h3>CP-5 · "Seguir com o pedido"</h3><ol>
+      <li>Com a senha do gerente e a mensagem ao cliente escrita na hora (vai pelo WhatsApp) <span class="rec">recomendada</span></li>
+      <li>Sem senha, com uma mensagem fixa.</li></ol></div>
+    <div class="dec"><h3>CP-6 · Em rota, "não vou receber"</h3><ol>
+      <li>Aviso no app do entregador da loja (motivo novo "Cliente não vai receber", com som) e caso urgente; <b>nunca</b> cancela sozinho <span class="rec">recomendada</span></li>
+      <li>Ligar para o entregador: o Regem não faz ligação hoje (ver a Q8, por último). [confirmar] se "liga no entregador" era ligação de verdade.</li></ol></div>
+    <div class="dec"><h3>CP-7 · O motivo</h3><ol>
+      <li>Grava o que o cliente disse ("tive um imprevisto"); se ele não disse, não insiste <span class="rec">recomendada</span></li>
+      <li>Pergunta sempre o motivo antes de cancelar.</li></ol></div>
+    <div class="dec"><h3>CP-8 · Onde vale</h3><ol>
+      <li>Pedidos do cardápio do Regem e do WhatsApp (os que o atendente vê); iFood e 99 pelo app da plataforma <span class="rec">recomendada</span></li></ol></div>
+
+    <h2>O plano</h2>
+    <div class="pr"><h3>K1 · O servidor</h3><ul>
+      <li>A ação "cancelar o pedido" do atendente para o pedido que não é agendado: confere a situação e o ajuste, pede a confirmação e cancela pelo MESMO serviço do painel (estorno automático do Pix, cozinha, estoque), com a origem "cliente" no histórico e no aviso do KDS.</li>
+      <li>A pausa: a trava da mig 517 com o tipo "cancelar" e sem prazo; "Despachar" e "Pronto" recusam; "Cancelar o pedido" e "Seguir com o pedido" a encerram.</li>
+      <li>Em rota: o motivo novo do aviso ao entregador e o caso urgente "Cancelamento" com o resumo nas três linhas.</li>
+      <li>As instruções do atendente (.f46): os três caminhos e o que dizer em cada um.</li></ul>
+      <span class="mig">1 migration (529): o ajuste e o tipo da trava</span> <span class="zip">.zip e .exe (a trava viaja pelo sincronismo)</span></div>
+    <div class="pr"><h3>K2 · As telas</h3><ul>
+      <li>KDS: "Cancelado pelo cliente" no aviso e a faixa "CLIENTE QUER CANCELAR"; painel: o chip, "Cancelar o pedido" com o motivo pronto e "Seguir com o pedido"; o ajuste em Delivery › Configurações › Atendimento.</li></ul>
+      <span class="zip">.zip</span></div>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'robo', aj: 'ligado', situ: 'producao', pago: 'entrega', contato: 'sim', equipe: 'cancelou', tema: 'claro', kds: 'cancelado', painel: 'cancelado', fluxo: 'cancela' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    estado.fluxo = estado.situ === 'rota' ? 'rota' : estado.situ === 'pronto' || estado.aj === 'desligado' ? 'pausa' : 'cancela';
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+    const sw = document.querySelector('[data-valor-sw]');
+    if (sw) sw.setAttribute('aria-checked', String(estado.aj === 'ligado'));
+    document.getElementById('kds').dataset.tema = estado.tema;
+  }
+  document.addEventListener('click', (e) => {
+    const sw = e.target.closest('[data-valor-sw]');
+    if (sw) { estado.aj = estado.aj === 'ligado' ? 'desligado' : 'ligado'; aplicar(); return; }
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && estado.vista === 'painel' && estado.painel === 'seguir') { estado.painel = 'pausa'; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>
