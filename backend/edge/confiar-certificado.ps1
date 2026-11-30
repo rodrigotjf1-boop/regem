@@ -35,16 +35,63 @@ if (-not $souAdmin) {
 Write-Host "Regem - confiar certificado do servidor $Servidor`:$Porta" -ForegroundColor Cyan
 
 # 2) Baixa o ca.pem do servidor. O cert ainda NAO e confiavel, entao o download
-#    precisa ignorar a validacao TLS. PS 5.1 NAO tem -SkipCertificateCheck, entao
-#    usamos o callback do ServicePointManager + TLS 1.2 (licao do instalador).
+#    precisa aceitar o certificado do servidor da loja. PS 5.1 NAO tem -SkipCertificateCheck.
+#    EDGE-R3-06 (auditoria do edge, rodada 3, 30/11/2026): o `{ $true }` NAO roda no PowerShell 5.1 - o .NET confere o
+#    certificado noutro thread, sem Runspace - e o download falhava SEMPRE ("A conexao subjacente estava fechada"): este
+#    script nunca funcionou nos PCs da loja. Agora a conferencia e um delegate COMPILADO, que aceita so o certificado
+#    emitido pela CA local do Regem ("Regem Edge CA"); e o arquivo baixado so vai para a Raiz Confiavel se for essa CA (V71).
+function Preparar-DownloadDaCa {
+  try {
+    if (-not ('RegemConfiaNaCaDaLoja' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class RegemConfiaNaCaDaLoja {
+  public static bool Conferir(object remetente, X509Certificate cert, X509Chain cadeia, SslPolicyErrors erros) {
+    if (erros == SslPolicyErrors.None) return true;
+    if (cert == null) return false;
+    foreach (string parte in cert.Issuer.Split(',')) {
+      if (string.Equals(parte.Trim(), "CN=Regem Edge CA", StringComparison.OrdinalIgnoreCase)) return true;
+    }
+    return false;
+  }
+  public static readonly RemoteCertificateValidationCallback Delegado = new RemoteCertificateValidationCallback(Conferir);
+}
+'@
+    }
+    [Net.ServicePointManager]::ServerCertificateValidationCallback = [RegemConfiaNaCaDaLoja]::Delegado
+    return $true
+  } catch { return $false }
+}
+
+# O arquivo baixado so serve se for a CA do Regem: certificado de AUTORIDADE com o nome "Regem Edge CA".
+function Conferir-CaBaixada([string]$arquivo) {
+  try {
+    $ca = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList $arquivo
+  } catch { return "o arquivo baixado nao e um certificado" }
+  $nomeOk = $false
+  foreach ($parte in $ca.Subject.Split(',')) { if ($parte.Trim() -ieq 'CN=Regem Edge CA') { $nomeOk = $true } }
+  if (-not $nomeOk) { return "o certificado baixado nao e a CA do Regem ($($ca.Subject))" }
+  $ehAutoridade = $false
+  foreach ($ext in $ca.Extensions) {
+    if ($ext -is [System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension] -and $ext.CertificateAuthority) { $ehAutoridade = $true }
+  }
+  if (-not $ehAutoridade) { return "o certificado baixado nao e de autoridade (CA)" }
+  return $null
+}
+
 $destino = Join-Path $env:TEMP "regem-ca.crt"
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $antigoCb = [Net.ServicePointManager]::ServerCertificateValidationCallback
-  [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+  if (-not (Preparar-DownloadDaCa)) { throw "nao consegui preparar a conferencia do certificado do servidor" }
   $url = "https://$Servidor`:$Porta/ca.pem"
   Write-Host "Baixando $url ..."
   Invoke-WebRequest -Uri $url -OutFile $destino -UseBasicParsing
+  $problema = Conferir-CaBaixada $destino
+  if ($problema) { Remove-Item $destino -ErrorAction SilentlyContinue; throw $problema }
 } catch {
   Write-Host "Falha ao baixar o certificado: $($_.Exception.Message)" -ForegroundColor Red
   Write-Host "Confira se o servidor esta ligado e o IP/nome esta certo." -ForegroundColor Yellow
