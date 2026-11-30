@@ -7,6 +7,7 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -58,7 +59,7 @@ import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
-import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO } from '../../common/impressao-marca';
+import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
 import { dataHoraNoFuso, hojeISO } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
@@ -201,6 +202,12 @@ function lojaOuRede(unidadeId: string | null | undefined) {
 function daEstacao(estacaoId: string, tenantId: string): SQL {
   return sql`impressao_job.equipamento_id in (select id from equipamento
                 where estacao_id = ${estacaoId}::uuid and tenant_id = ${tenantId})`;
+}
+
+// A reserva é DESTA tentativa (IMP-R3-02/R3-01/R1-04, rodada 3 — `common/impressao-marca.ts`): com a marca, a reserva exata
+// (`<quem>#<tentativa>`); sem ela (o PC antigo), só o `quem` — o que vem antes do `#`.
+function daReserva(quem: string, tentativa: string | null): SQL {
+  return tentativa ? sql`claim_por = ${`${quem}#${tentativa}`}` : sql`split_part(claim_por, '#', 1) = ${quem}`;
 }
 
 // Status válidos, em ordem de avanço.
@@ -954,6 +961,21 @@ export class ProducaoPedidoService {
   // e enfileiramos as vias na(s) impressora(s) local(is) — ESPELHANDO o roteamento de
   // `criarPedidos` (mantê-los em sincronia). O pedido de produção NÃO é recriado (já
   // desceu). O job leva `comandaId` → o processador do edge não reprocessa.
+  /**
+   * A cozinha ainda ESPERA o cartão desta venda (IMP-R2-02 (a), auditoria da Impressão, rodada 3, 30/11/2026)? Verdade quando o
+   * cartão (`producao_pedido`) ainda não desceu da nuvem e a venda TEM item de cozinha (o mesmo critério de `contextoDaComanda`:
+   * produto que vai para a produção, ou o item do canal sem cadastro). Sem item de cozinha não há cartão a esperar.
+   */
+  async cozinhaEsperaOCartao(tenantId: string, comandaId: string): Promise<boolean> {
+    const r: any = await this.db.execute(sql`
+      select not exists (select 1 from producao_pedido where tenant_id = ${tenantId} and comanda_id = ${comandaId})
+             and exists (select 1 from comanda_item ci
+                           left join produto p on p.id = ci.produto_id and p.tenant_id = ci.tenant_id
+                          where ci.tenant_id = ${tenantId} and ci.comanda_id = ${comandaId}
+                            and (p.id is null or p.vai_para_producao)) as espera`);
+    return !!(r.rows ?? r)[0]?.espera;
+  }
+
   async materializarProducaoLocal(tenantId: string, comandaId: string): Promise<number> {
     const c = await this.contextoDaComanda(tenantId, comandaId);
     if (!c || !c.daProducao.length) return 0;
@@ -1636,11 +1658,14 @@ export class ProducaoPedidoService {
     comandaId: string | null,
     conteudo: string,
     terminalId?: string | null,
-    alvoPreferido?: string | null,
+    // Uma impressora (o "Imprimir em…" da reimpressão) ou a LISTA (a via do pedido alterado, IMP-R1-31 da rodada 3: o caixa e o
+    // entregador que já imprimiram recebem a via nova na MESMA gravação — antes eram chamadas separadas e a falha da 2ª deixava
+    // só o caixa com o endereço novo).
+    alvoPreferido?: string | string[] | null,
     via: string = 'cliente',
     impressorasPerfil?: string[] | null, // S5 — impressoras direcionadas ao perfil deste cupom
     opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null } = {},
-  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[] }> {
+  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[] }> {
     // Loja com servidor local ATIVO: a impressora está na rede dela e quem imprime é o worker
     // do servidor (a venda feita na nuvem desce e o EdgeImpressaoProcessor gera o cupom lá).
     // O job da nuvem ficava 'pendente' até o expurgo de 2 dias sem ninguém consumir — e, se a
@@ -1681,8 +1706,17 @@ export class ProducaoPedidoService {
         .where(and(eq(equipamento.id, id), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)));
     };
 
-    // (0) alvo preferido explícito (override do reimprimir).
-    if (alvoPreferido) printers = await impressoraAtiva(alvoPreferido);
+    // (0) alvo preferido explícito (override do reimprimir) — ou a lista, na ordem dada (as fora de uso ficam de fora).
+    if (Array.isArray(alvoPreferido)) {
+      const ids = [...new Set(alvoPreferido.filter((x) => typeof x === 'string' && UUID_RE.test(x)))];
+      const achadas: Imp[] = ids.length
+        ? await this.db
+            .select(cols)
+            .from(equipamento)
+            .where(and(inArray(equipamento.id, ids), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)))
+        : [];
+      printers = ids.map((id) => achadas.find((p) => p.id === id)).filter((p): p is Imp => !!p);
+    } else if (alvoPreferido) printers = await impressoraAtiva(alvoPreferido);
 
     // A impressora de cupom do terminal de PDV (impressora_padrao_id), se ele é desta empresa e ativo.
     const doTerminal = async (id: string | null | undefined = terminalId): Promise<Imp[]> => {
@@ -1826,7 +1860,7 @@ export class ProducaoPedidoService {
         vias: viasDaRegra.get(p.id) ?? null, // as da regra; vazio = as da impressora
       })),
     );
-    return { enfileirados: validos.length, aviso, impressoras: validos.map((p) => p.nome) };
+    return { enfileirados: validos.length, aviso, impressoras: validos.map((p) => p.nome), equipamentos: validos.map((p) => p.id) };
   }
 
   // ===== Fila de impressão (worker do edge; auth por token servidor_local) =====
@@ -1914,7 +1948,11 @@ export class ProducaoPedidoService {
       ),
       claimed as (
         update impressao_job
-        set status = 'enviando', claim_por = ${maquina ?? 'cloud'}, claim_ate = now() + interval '120 seconds',
+        -- A TENTATIVA desta reserva (IMP-R3-02, rodada 3): '<quem>#<16 letras>'. O PC devolve a marca em cada aviso e o
+        -- servidor aceita só a transição dela (a resposta repetida ou atrasada de outra tentativa não vale).
+        set status = 'enviando',
+            claim_por = ${maquina ?? 'cloud'}::text || '#' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16),
+            claim_ate = now() + interval '120 seconds',
             -- IMP-R1-03 (conferência da rodada 2): o enviando com a reserva VENCIDA tem o resultado desconhecido (o papel
             -- pode ter saído e a confirmação se perdido) — volta com a marca de reimpressão, como no servidor da loja
             -- (edge/impressao-fila.mjs › SQL_RESERVAR). No SET, "status" é o valor de antes. Etiqueta sem marca; uma vez só.
@@ -1923,10 +1961,10 @@ export class ProducaoPedidoService {
               else ${MARCA_REIMPRESSAO}::text || E'\\n' || '@C entrega anterior sem confirmação' || E'\\n' || conteudo
             end
         where id in (select id from alvo)
-        returning id, equipamento_id, pedido_id, via, conteudo, tentativas, criado_em, vias
+        returning id, equipamento_id, pedido_id, via, conteudo, tentativas, criado_em, vias, claim_por
       )
       select c.id, c.equipamento_id as "equipamentoId", c.pedido_id as "pedidoId",
-             c.conteudo, c.tentativas, c.criado_em as "criadoEm",
+             c.conteudo, c.tentativas, c.criado_em as "criadoEm", split_part(c.claim_por, '#', 2) as tentativa,
              e.conexao, e.host, e.porta, e.dispositivo, e.largura, e.codepage,
              -- DANFE, etiqueta e teste: UMA via (antes seguiam as vias gerais da impressora).
              -- As vias do JOB (regra do documento, mig 327) vencem as da impressora.
@@ -1973,7 +2011,7 @@ export class ProducaoPedidoService {
     return false;
   }
 
-  async marcarImpresso(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null) {
+  async marcarImpresso(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null, incerta?: unknown) {
     const [job] = await this.db
       .update(impressaoJob)
       .set({ status: 'impresso', impressoEm: new Date(), claimPor: null, claimAte: null })
@@ -1990,6 +2028,9 @@ export class ProducaoPedidoService {
     // a loja não configura nada. Não aprende quando outra máquina tem o mesmo nome instalado.
     // A estação não aprende: a impressora dela já está no cadastro (`estacao_id`).
     await this.registrarEstadoImpressora(job?.equipamentoId ?? null, true, null);
+    // IMP-R3-03 (rodada 3): o AGENTE entregou e a impressora não confirmou — saiu (não se repete), mas a impressora fica com o
+    // aviso "confira a via" (`sem_resposta`), como a estação anota na batida; o próximo cupom certo dele tira o aviso.
+    if (!estacaoId) await this.anotarEntregaDoAgente(job?.equipamentoId ?? null, incerta);
     const m = estacaoId ? undefined : maquina?.trim();
     if (m && job?.equipamentoId) {
       const [imp] = await this.db
@@ -2030,22 +2071,27 @@ export class ProducaoPedidoService {
     estacaoId?: string | null,
     parcial = false,
     maquina?: string | null,
+    tentativaDoPc?: string | null,
   ) {
     const motivo = (erro ?? 'falha').slice(0, 400);
     // A estação só dá erro em impressão das impressoras dela.
     const dono = estacaoId ? sql` and ${daEstacao(estacaoId, tenantId)}` : sql``;
     // IMP-R1-04 (auditoria da Impressão, rodada 2, 29/11/2026): o erro ATRASADO de quem já perdeu a reserva reabria o trabalho
     // — o "impresso" que outra máquina confirmou voltava a "pendente" e saía de novo; e a reserva VIGENTE de outra máquina era
-    // solta no meio da impressão. Agora o erro só vale para o trabalho ainda vivo (nunca o impresso ou o descartado) e, quando
-    // se sabe quem manda (a estação, ou o agente que diz a máquina), não mexe na reserva vigente de OUTRO.
+    // solta no meio da impressão.
+    // Rodada 3 (IMP-R3-02 e IMP-R1-04, 30/11/2026): o erro só vale para o trabalho ainda RESERVADO (`enviando`) — o erro
+    // reenviado (a resposta do 1º se perdeu) contava de novo a cada POST e esgotava as tentativas, e o erro tardio reabria o
+    // erro DEFINITIVO que outro PC deu. Com a marca da tentativa (`tentativa`, o PC novo), só a reserva DAQUELA tentativa; sem
+    // ela, só a reserva de quem manda (a estação, ou o agente que diz a máquina — o que vem antes do `#`). O agente antigo, que
+    // não diz a máquina, segue valendo para qualquer reserva em curso. A reserva fica anotada depois do erro: a repetição da
+    // mesma tentativa é reconhecida ("repetido") sem contar outra vez.
     const quem = estacaoId ? `estacao:${estacaoId}` : maquina?.trim() || null;
-    const daTentativa = sql` and status not in ('impresso', 'descartado')
-       and not (status = 'enviando' and claim_ate > now() and ${quem}::text is not null and claim_por is distinct from ${quem}::text)`;
+    const tentativa = quem ? tentativaDoAviso(tentativaDoPc) : null;
+    const daTentativa = quem ? sql` and status = 'enviando' and ${daReserva(quem, tentativa)}` : sql` and status = 'enviando'`;
     let r: any;
     if (definitivo) {
       r = await this.db.execute(sql`
-        update impressao_job set tentativas = tentativas + 1, erro = ${motivo}, status = 'erro',
-               claim_por = null, claim_ate = null
+        update impressao_job set tentativas = tentativas + 1, erro = ${motivo}, status = 'erro', claim_ate = null
          where id = ${jobId} and tenant_id = ${tenantId}${dono}${daTentativa}
         returning equipamento_id`);
     } else {
@@ -2055,7 +2101,6 @@ export class ProducaoPedidoService {
         update impressao_job set
           tentativas = tentativas + 1,
           erro = ${motivo},
-          claim_por = null,
           status = case when tentativas + 1 < 5 then 'pendente' else 'erro' end,
           claim_ate = case when tentativas + 1 < 5 then now() + (interval '30 seconds' * (tentativas + 1)) else null end,
           conteudo = case
@@ -2068,10 +2113,14 @@ export class ProducaoPedidoService {
     const linha = (r.rows ?? r)[0];
     if (!linha) {
       // O trabalho existe (desta estação), mas já terminou ou está com outra máquina: o erro atrasado é ignorado — o
-      // resultado que vale é o de quem tem a vez. Não existe: a estação recebe o 404 de sempre.
+      // resultado que vale é o de quem tem a vez. Não existe: a estação recebe o 404 de sempre. A MESMA tentativa que já deu
+      // o erro (a resposta se perdeu e o PC repetiu): reconhecida, sem contar de novo (IMP-R3-02).
       const ainda: any = await this.db.execute(sql`
-        select 1 from impressao_job where id = ${jobId} and tenant_id = ${tenantId}${dono}`);
-      if ((ainda.rows ?? ainda).length) return { ok: true, ignorado: true };
+        select status, claim_por from impressao_job where id = ${jobId} and tenant_id = ${tenantId}${dono}`);
+      const atual = (ainda.rows ?? ainda)[0];
+      if (atual && quem && tentativa && atual.status !== 'enviando' && atual.claim_por === `${quem}#${tentativa}`)
+        return { ok: true, repetido: true };
+      if (atual) return { ok: true, ignorado: true };
     }
     if (estacaoId && !linha) throw new NotFoundException('Impressão não encontrada nas impressoras desta estação.');
     await this.registrarEstadoImpressora(linha?.equipamento_id ?? null, false, motivo);
@@ -2084,14 +2133,16 @@ export class ProducaoPedidoService {
    * e ainda VÁLIDA — a mesma regra do `SQL_RENOVAR` do servidor da loja. `{ ok: false }` = não é mais deste PC (venceu, outro
    * pegou, já terminou): ele não imprime. Responde sempre 200 — o 404 fica para o servidor antigo sem a rota.
    */
-  async renovarReserva(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null) {
+  async renovarReserva(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null, tentativaDoPc?: string | null) {
     if (!UUID_RE.test(String(jobId ?? ''))) return { ok: false };
     const quem = estacaoId ? `estacao:${estacaoId}` : maquina?.trim() || 'cloud';
     const dono = estacaoId ? sql` and ${daEstacao(estacaoId, tenantId)}` : sql``;
+    // Rodada 3 (IMP-R3-02): com a marca, só a reserva DESTA tentativa (a mesma máquina que pegou o cupom de novo não renova a
+    // reserva nova com o pedido da tentativa antiga).
     const r: any = await this.db.execute(sql`
       update impressao_job set claim_ate = now() + interval '120 seconds'
        where id = ${jobId} and tenant_id = ${tenantId} and status = 'enviando'
-         and claim_por = ${quem} and claim_ate > now()${dono}
+         and ${daReserva(quem, tentativaDoAviso(tentativaDoPc))} and claim_ate > now()${dono}
       returning id`);
     return { ok: (r.rows ?? r).length > 0 };
   }
@@ -2099,14 +2150,15 @@ export class ProducaoPedidoService {
   // Devolve o job à fila SEM gastar tentativa — o agente abriu o disjuntor da impressora e
   // estes esperavam a vez dela. Só um job que está reservado ('enviando').
   // Só quem RESERVOU devolve (claim_por = máquina do agente): um agente com defeito não pode
-  // soltar o job que outro está imprimindo — ele seria repegado e sairia em dobro.
-  async devolverJob(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null) {
+  // soltar o job que outro está imprimindo — ele seria repegado e sairia em dobro. Com a marca da tentativa (rodada 3), só a
+  // reserva dela.
+  async devolverJob(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null, tentativaDoPc?: string | null) {
     // A estação reserva como `estacao:<id>` (jobsPendentes): só ela devolve o que reservou.
     const quem = estacaoId ? `estacao:${estacaoId}` : maquina?.trim() || 'cloud';
     await this.db.execute(sql`
       update impressao_job set status = 'pendente', claim_por = null, claim_ate = null
        where id = ${jobId} and tenant_id = ${tenantId} and status = 'enviando'
-         and claim_por = ${quem}`);
+         and ${daReserva(quem, tentativaDoAviso(tentativaDoPc))}`);
     return { ok: true };
   }
 
@@ -2114,20 +2166,28 @@ export class ProducaoPedidoService {
   // fila sem gastar tentativa e com a marca de reimpressão no topo, uma vez só — a mesma regra do
   // servidor da loja (edge/impressao-fila.mjs › SQL_INTERROMPIDO). Etiqueta não leva marca (o
   // conteúdo dela começa com @ETIQUETA, que define o formato). Só a estação que reservou.
-  async marcarInterrompido(tenantId: string, jobId: string, motivo: unknown, estacaoId: string) {
+  async marcarInterrompido(tenantId: string, jobId: string, motivo: unknown, estacaoId: string, tentativaDoPc?: string | null) {
     const m = String(motivo ?? '').trim().slice(0, 80) || 'parou no meio';
+    const tentativa = tentativaDoAviso(tentativaDoPc);
     const r: any = await this.db.execute(sql`
       update impressao_job set
-         status = 'pendente', claim_por = null, claim_ate = null,
+         status = 'pendente', claim_ate = null, -- a reserva fica anotada: o aviso repetido da mesma tentativa é reconhecido
          erro = 'interrompido: ' || ${m}::text,
          conteudo = case
            when conteudo like '@ETIQUETA%' or conteudo like '@CB *** REIMPRESS%' then conteudo
            else ${MARCA_REIMPRESSAO}::text || E'\\n' || '@C cupom interrompido (' || ${m}::text || ')' || E'\\n' || conteudo
          end
        where id = ${jobId} and tenant_id = ${tenantId} and status = 'enviando'
-         and claim_por = ${`estacao:${estacaoId}`} and ${daEstacao(estacaoId, tenantId)}
+         and ${daReserva(`estacao:${estacaoId}`, tentativa)} and ${daEstacao(estacaoId, tenantId)}
       returning id`);
-    if (!(r.rows ?? r).length) throw new NotFoundException('Impressão não encontrada nas impressoras desta estação.');
+    if (!(r.rows ?? r).length) {
+      // O aviso repetido da MESMA tentativa (a resposta do 1º se perdeu): já valeu — reconhecido, sem 404 (rodada 3).
+      const ainda: any = await this.db.execute(sql`
+        select status, claim_por from impressao_job where id = ${jobId} and tenant_id = ${tenantId} and ${daEstacao(estacaoId, tenantId)}`);
+      const atual = (ainda.rows ?? ainda)[0];
+      if (atual && tentativa && atual.status !== 'enviando' && atual.claim_por === `estacao:${estacaoId}#${tentativa}`) return { ok: true, repetido: true };
+      throw new NotFoundException('Impressão não encontrada nas impressoras desta estação.');
+    }
     return { ok: true };
   }
 
@@ -2183,6 +2243,15 @@ export class ProducaoPedidoService {
   // ===== Fila ANTIGA da estação (mig 326, decisão do dono 15/10/2026) =====
   // Cupom com mais de 10 min (a impressora ou o PC ficou fora) não sai sozinho: o painel da estação
   // mostra a lista e quem está no PC decide — imprimir (todos ou os escolhidos) ou descartar.
+  // A ÚLTIMA lista da fila antiga que cada estação LEU (IMP-R2-04, rodada 3): a estação antiga manda "todos" sem os ids — o
+  // servidor relia a lista NA HORA da confirmação e, com uma liberação no meio, o lote mudava e o 101º (que ninguém viu) entrava.
+  // Em memória do processo, por estação (poucas por loja); vale 15 min. Criado sob demanda (o serviço montado sem construtor
+  // nos testes não roda os inicializadores de campo).
+  private listaLidaDaEstacao?: Map<string, { ids: string[]; em: number }>;
+  private get listasLidas() {
+    return (this.listaLidaDaEstacao ??= new Map());
+  }
+
   async retidosDaEstacao(tenantId: string, estacaoId: string) {
     const r: any = await this.db.execute(sql`
       select j.id, j.equipamento_id as "equipamentoId", e.nome as impressora, j.via,
@@ -2194,7 +2263,7 @@ export class ProducaoPedidoService {
          and (j.status = 'pendente' or (j.status = 'enviando' and j.claim_ate < now()))
        order by j.criado_em asc
        limit 100`);
-    return (r.rows ?? r).map((x: any) => ({
+    const lista = (r.rows ?? r).map((x: any) => ({
       id: x.id,
       equipamentoId: x.equipamentoId,
       impressora: x.impressora,
@@ -2202,6 +2271,9 @@ export class ProducaoPedidoService {
       criadoEm: x.criadoEm,
       resumo: resumoDoCupom(x.conteudo),
     }));
+    this.listasLidas.set(`${tenantId}:${estacaoId}`, { ids: lista.map((x: any) => String(x.id)), em: Date.now() });
+    if (this.listasLidas.size > 5_000) this.listasLidas.delete(this.listasLidas.keys().next().value as string);
+    return lista;
   }
 
   /** `imprimir` libera (sai na hora); `descartar` tira da fila (situação `descartado`). Sem `ids`: os 100 da lista da estação. */
@@ -2216,7 +2288,15 @@ export class ProducaoPedidoService {
     // A estação nova manda os ids da lista; esta regra vale para a que ainda não foi atualizada.
     // IMPRIMIR sem ids também (DP-1 da conferência da rodada 2, 30/11/2026): o "Imprimir todos" liberava a fila antiga INTEIRA —
     // o 101º, o 300º e os que entraram depois da leitura —, o risco que a fila antiga existe para evitar.
-    if (!ids) ids = (await this.retidosDaEstacao(tenantId, estacaoId)).map((x: any) => String(x.id));
+    // Rodada 3 (IMP-R2-04, 30/11/2026): "a lista que a estação mostra" é a que ela LEU por último (`listaLidaDaEstacao`), não uma
+    // releitura na hora — com uma liberação no meio, a releitura trazia o 101º que ninguém viu. Sem a lista lida (o servidor
+    // reiniciou, passou de 15 min): recusa e pede para abrir a lista de novo.
+    if (!ids) {
+      const lida = this.listasLidas.get(`${tenantId}:${estacaoId}`);
+      if (!lida || Date.now() - lida.em > 15 * 60_000)
+        throw new ConflictException('Atualize a lista da fila antiga e decida de novo (a lista que este PC mostra é antiga).');
+      ids = lida.ids;
+    }
     if (!ids.length) return { feitos: 0 };
     const soEstes = sql`and j.id in (${sql.join(ids.map((x: string) => sql`${x}::uuid`), sql`, `)})`;
     // O liberado que estava `enviando` com a reserva vencida (o papel pode ter saído e a confirmação se perdido) sai com a marca
@@ -2288,6 +2368,31 @@ export class ProducaoPedidoService {
     }
   }
 
+  // A entrega incerta do AGENTE (IMP-R3-03): `incerta` (texto) → `sem_resposta` com o detalhe; o cupom certo seguinte tira só o
+  // aviso que ESTA regra pôs. A impressora da estação não passa aqui (o estado dela vem da batida). Best-effort.
+  private async anotarEntregaDoAgente(equipamentoId: string | null, incerta: unknown) {
+    if (!equipamentoId) return;
+    const detalhe = typeof incerta === 'string' && incerta.trim() ? incerta.trim().slice(0, 200) : null;
+    try {
+      if (detalhe) {
+        await this.db.execute(sql`
+          insert into impressora_status as s (equipamento_id, tenant_id, unidade_id, estado, estado_em, estado_detalhe, atualizado_em)
+          select e.id, e.tenant_id, e.unidade_id, 'sem_resposta', now(), ${detalhe}::text, now()
+            from equipamento e where e.id = ${equipamentoId} and e.estacao_id is null
+          on conflict (equipamento_id) do update set
+             estado_em = case when s.estado is distinct from 'sem_resposta' then now() else s.estado_em end,
+             estado = 'sem_resposta', estado_detalhe = excluded.estado_detalhe, atualizado_em = now()`);
+      } else {
+        await this.db.execute(sql`
+          update impressora_status set estado = 'pronta', estado_em = now(), estado_detalhe = null, atualizado_em = now()
+           where equipamento_id = ${equipamentoId} and estado = 'sem_resposta'
+             and equipamento_id in (select id from equipamento where estacao_id is null)`);
+      }
+    } catch {
+      /* banco sem a mig 324: segue sem o estado */
+    }
+  }
+
   // AVISOS DE ROTEAMENTO (rede com 2+ lojas): produtos de produção cujo setor é de OUTRA loja e
   // que, nesta loja, não têm setor de mesmo nome — a via deles cai na impressora padrão da loja
   // (`setorNaLoja`). Sem este aviso, renomear "Cozinha" para "Cozinha Central" numa loja mudaria
@@ -2343,8 +2448,14 @@ export class ProducaoPedidoService {
         pendentes: Number(x.pendentes ?? 0),
         origem: 'nuvem',
       }));
-    } catch {
-      return [];
+    } catch (e: any) {
+      // IMP-R1-25 (auditoria da Impressão, rodada 3, 30/11/2026): QUALQUER falha virava "lista vazia" com sucesso — a leitura
+      // presa atrás de uma trava (o prazo de 150 ms estourava) devolvia [] e a tela trocava o mapa por "sem estado" como se fosse
+      // uma leitura boa. Só o banco SEM a tabela/coluna (mig 269/324) é "nada a mostrar"; o resto é "não li agora" (503, com log
+      // — V11): a tela fica com a última leitura boa.
+      if (e?.code === '42P01' || e?.code === '42703') return [];
+      logImpressao.warn(`estado das impressoras: a leitura falhou (${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e})`);
+      throw new ServiceUnavailableException('Não consegui ler o estado das impressoras agora. Tente de novo em instantes.');
     }
     if (ehServidorLocal()) return base;
     // Saúde recente dos servidores locais da empresa (da loja, se o usuário tem loja).
@@ -2517,7 +2628,18 @@ export class ProducaoPedidoService {
 
   // Reenfileira um job com erro (gestor). `equipamentoId` opcional ("Imprimir em…")
   // reroteia o job para outra impressora com alvo válido (mig 167).
-  async reimprimir(tenantId: string, jobId: string, equipamentoId?: string | null, unidadeId: string | null = null) {
+  // IMP-R3-01 (auditoria da Impressão, rodada 3, 30/11/2026): a reimpressão aceitava QUALQUER situação — dois gestores com o
+  // diálogo do mesmo cupom com erro aberto: o 1º reimprimia; o 2º confirmava o diálogo antigo com o cupom já com o agente A
+  // (`enviando`) ou logo depois de impresso, e o trabalho voltava a `pendente` — B pegava o MESMO cupom e saía em dobro. Agora só
+  // o ERRO que a pessoa viu: a situação `erro` e, quando a tela manda, o número de tentativas que ela mostrava. Mudou → 409
+  // ("outro operador já retomou"), e a tela relê a fila.
+  async reimprimir(
+    tenantId: string,
+    jobId: string,
+    equipamentoId?: string | null,
+    unidadeId: string | null = null,
+    visto: { tentativas?: unknown } | null = null,
+  ) {
     // A loja do trabalho vem PRIMEIRO (IMP-R1-11 da auditoria da Impressão, 28/11/2026): a pergunta "a empresa tem servidor
     // ativo?" fazia o servidor da filial A barrar a reimpressão da filial B, que imprime pela nuvem.
     const [jobLoja] = await this.db
@@ -2563,21 +2685,30 @@ export class ProducaoPedidoService {
       await garantirImpressoraDaLoja(this.db, tenantId, imp.id, jobLoja?.unidadeId ?? null);
       set.equipamentoId = imp.id;
     }
+    const daLoja = and(
+      eq(impressaoJob.id, jobId),
+      eq(impressaoJob.tenantId, tenantId),
+      // Usuário com loja só reimprime job da própria loja (ou sem loja).
+      unidadeId ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId)) : undefined,
+    );
+    const tentativasVistas = Number.isInteger(visto?.tentativas) ? Number(visto!.tentativas) : null;
     const [feito] = await this.db
       .update(impressaoJob)
       .set(set)
       .where(
         and(
-          eq(impressaoJob.id, jobId),
-          eq(impressaoJob.tenantId, tenantId),
-          // Usuário com loja só reimprime job da própria loja (ou sem loja).
-          unidadeId
-            ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId))
-            : undefined,
+          daLoja,
+          // Só o erro que a pessoa viu (IMP-R3-01): na mesma gravação, para dois "Reimprimir" juntos valer um só.
+          eq(impressaoJob.status, 'erro'),
+          tentativasVistas !== null ? eq(impressaoJob.tentativas, tentativasVistas) : undefined,
         ),
       )
       .returning({ id: impressaoJob.id });
-    if (!feito) throw new NotFoundException('Job de impressão não encontrado');
+    if (!feito) {
+      const [existe] = await this.db.select({ id: impressaoJob.id }).from(impressaoJob).where(daLoja);
+      if (existe) throw new ConflictException('Outro operador já retomou esta impressão (ou ela mudou de situação). A fila foi atualizada.');
+      throw new NotFoundException('Job de impressão não encontrado');
+    }
     return { ok: true };
   }
 
@@ -3993,6 +4124,10 @@ export class ProducaoPedidoService {
       p.numero ?? 0,
       ppEtapa,
     );
+    // IMP-R3-04 (auditoria da Impressão, rodada 3, 30/11/2026): dois KDS ativos no mesmo setor com a mesma impressora (ou um com
+    // ela escolhida e o outro herdando a do setor) gravavam DUAS fichas iguais nela num avanço só. Uma via por impressora
+    // distinta — as cópias são as configuradas na impressora.
+    const jaGravadas = new Set<string>();
     for (const k of kdss) {
       // Sem impressora explícita, cai na padrão do setor do pedido — DA LOJA do pedido. A escolhida só vale se ainda é uma
       // impressora ligada da empresa, da loja do pedido (ou da rede): desligada, excluída ou de outra loja, o ticket iria
@@ -4018,7 +4153,8 @@ export class ProducaoPedidoService {
           .limit(1);
         alvo = padrao?.id ?? null;
       }
-      if (!alvo) continue;
+      if (!alvo || jaGravadas.has(alvo)) continue;
+      jaGravadas.add(alvo);
       // KDS avançado pela nuvem numa loja com servidor local: vai por comando para ele.
       await gravarOuEncaminharImpressao(this.db, {
         tenantId,

@@ -12,7 +12,7 @@ import { spawn } from 'child_process';
 import { readFileSync, existsSync } from 'fs';
 import { hostname } from 'os';
 import { fileURLToPath } from 'url';
-import { renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, viasDaRetomada, relogioMonotono, MARCA_DE_REIMPRESSAO, depoisDoCupom, reservaConferida, corpoDoAvisoDoAgente, avisoAceito } from './escpos.mjs';
+import { renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, viasDaRetomada, relogioMonotono, MARCA_DE_REIMPRESSAO, depoisDoCupom, reservaConferida, corpoDoAvisoDoAgente, avisoAceito, daTentativa, enviarTcpComEntrega } from './escpos.mjs';
 
 // Serviço do Windows não exporta envs: carrega o .env ao lado, se houver.
 const _envFile = fileURLToPath(new URL('./.env', import.meta.url));
@@ -46,18 +46,14 @@ process.on('uncaughtException', (e) => {
 
 // --- envio para a impressora (idêntico ao worker do edge) ---
 // Duas esperas: CONECTAR (3 s — impressora desligada não responde nada) e ENVIAR (8 s).
+// IMP-R3-03 (rodada 3): a via que a impressora recebeu e cuja conexão não fechou volta `{ incerta }` — não se repete (antes saía
+// 3 vezes). Só o que não foi entregue rejeita (e ganha nova tentativa). Ver `enviarTcpComEntrega` (escpos.mjs).
 const CONECTAR_MS = Number(process.env.PRINT_CONECTAR_MS || 3000);
 function enviarTcp(host, porta, buffer) {
-  return new Promise((resolve, reject) => {
-    const sock = net.createConnection({ host, port: porta || PORTA_PADRAO });
-    let feito = false;
-    const fim = (err) => { if (feito) return; feito = true; clearTimeout(tConectar); sock.destroy(); err ? reject(err) : resolve(); };
-    const tConectar = setTimeout(() => fim(new Error(`impressora não respondeu (sem conexão em ${CONECTAR_MS / 1000} s)`)), CONECTAR_MS);
-    sock.setTimeout(8000);
-    sock.on('connect', () => { clearTimeout(tConectar); sock.write(buffer, () => sock.end()); });
-    sock.on('close', () => fim());
-    sock.on('timeout', () => fim(new Error('timeout na conexao com a impressora')));
-    sock.on('error', (e) => fim(e));
+  const r = enviarTcpComEntrega({ host, porta: porta || PORTA_PADRAO, buffer, conectarMs: CONECTAR_MS, conectar: (o) => net.createConnection(o) });
+  return r.then((w) => {
+    if (w.incerta) console.error(`  ? rede:${host}: ${w.detalhe}`);
+    return w;
   });
 }
 // IMP-R2-09 (auditoria de Impressão, rodada 2): COM PRAZO — o PowerShell que nunca terminava prendia a fila desta impressora.
@@ -125,11 +121,14 @@ async function api(path, opts = {}) {
   });
 }
 // Devolve true quando a nuvem ACEITOU o aviso (2xx e não "ignorado").
-async function marcar(id, ok, erro, definitivo = false, parcial = false) {
+async function marcar(job, ok, erro, definitivo = false, parcial = false, incerta = null) {
+  const id = job.id;
   const path = `/impressao/${id}/${ok ? 'impresso' : 'erro'}`;
   // `parcial` (IMP-R1-07): parte das vias já saiu — a fila devolve o cupom com a marca de reimpressão. `maquina` também no ERRO
-  // (IMP-R1-04, conferência da rodada 2): sem ela, o erro atrasado deste agente soltava a reserva vigente de outro.
-  const body = JSON.stringify(corpoDoAvisoDoAgente({ ok, maquina: MAQUINA, erro, definitivo, parcial }));
+  // (IMP-R1-04, conferência da rodada 2): sem ela, o erro atrasado deste agente soltava a reserva vigente de outro. `tentativa`
+  // (IMP-R3-02, rodada 3): a marca desta reserva — o POST repetido abaixo não conta outra tentativa na nuvem. `incerta`
+  // (IMP-R3-03): saiu sem confirmação — a nuvem anota "confira a via" na impressora.
+  const body = JSON.stringify(corpoDoAvisoDoAgente({ ok, maquina: MAQUINA, erro, definitivo, parcial, tentativa: job.tentativa, incerta }));
   // ACK com RETRY: a nuvem reserva o job (120 s). Se este POST falhar, o job volta quando a
   // reserva vence — a memória acima evita que ele saia de novo no papel.
   for (let t = 1; t <= 3; t++) {
@@ -145,22 +144,22 @@ async function marcar(id, ok, erro, definitivo = false, parcial = false) {
   return false;
 }
 // O "impresso" aceito pela nuvem: a memória dá o id por confirmado (sai com 48 h; o sem confirmação fica 35 dias — IMP-R2-07).
-async function confirmarImpresso(id) {
-  if (await marcar(id, true)) memoria.confirmado(id);
+async function confirmarImpresso(job, incerta = null) {
+  if (await marcar(job, true, null, false, false, incerta)) memoria.confirmado(job.id);
 }
 
 // IMP-R2-10 (conferência da rodada 2): a reserva conferida na nuvem antes da 1ª via e a cada 60 s (`reservaConferida`).
-// Nuvem antiga sem a rota → o relógio monotônico de antes.
+// Nuvem antiga sem a rota → o relógio monotônico de antes. Com a marca da tentativa (rodada 3): só a reserva DESTA vez.
 const compatDaReserva = { semRotaEm: null };
-async function renovarReserva(id) {
-  const res = await api(`/impressao/${id}/renovar`, { method: 'POST', body: JSON.stringify({ maquina: MAQUINA }), signal: AbortSignal.timeout(10000) });
+async function renovarReserva(job) {
+  const res = await api(`/impressao/${job.id}/renovar`, { method: 'POST', body: JSON.stringify({ maquina: MAQUINA, ...daTentativa(job) }), signal: AbortSignal.timeout(10000) });
   const corpo = await res.json().catch(() => null);
   return { status: res.status, ok: corpo?.ok === true };
 }
 
 // Devolve à fila da nuvem SEM gastar tentativa (a impressora dele acabou de cair).
-async function devolver(id) {
-  try { await api(`/impressao/${id}/devolver`, { method: 'POST', body: JSON.stringify({ maquina: MAQUINA }), signal: AbortSignal.timeout(15000) }); }
+async function devolver(job) {
+  try { await api(`/impressao/${job.id}/devolver`, { method: 'POST', body: JSON.stringify({ maquina: MAQUINA, ...daTentativa(job) }), signal: AbortSignal.timeout(15000) }); }
   catch { /* a reserva vence em 120 s e ele volta sozinho */ }
 }
 
@@ -171,19 +170,19 @@ const RESERVA_UTIL_MS = 100 * 1000;
 // Devolve 'ok' | 'travou' (saiu incerto: o Windows não terminou no prazo — DP-2) | 'config' (erro de cadastro) | 'falha' (a
 // impressora não recebeu) | 'pulado' (a reserva não é mais deste agente).
 async function imprimirJob(job, recebidoEm) {
-  if (memoria.tem(job.id)) { await confirmarImpresso(job.id); return 'ok'; }
+  if (memoria.tem(job.id)) { await confirmarImpresso(job); return 'ok'; }
   // IMP-R2-10: a reserva conferida na nuvem (`reservaConferida`); sem a rota, o tempo de espera pelo relógio que só anda para a
   // frente — o Windows ajustando a hora para trás fazia 125 s de espera virarem 35 s.
-  const reservaMinha = reservaConferida({ renovar: () => renovarReserva(job.id), recebidoEm, compat: compatDaReserva, utilMs: RESERVA_UTIL_MS });
+  const reservaMinha = reservaConferida({ renovar: () => renovarReserva(job), recebidoEm, compat: compatDaReserva, utilMs: RESERVA_UTIL_MS });
   if (!(await reservaMinha())) return 'pulado';
   const local = job.conexao === 'local';
   // Erro de CONFIGURAÇÃO: definitivo (não adianta 5 rodadas de nova tentativa).
-  if (!job.conexao && !job.host && !job.dispositivo) { await marcar(job.id, false, 'impressora não encontrada (removida ou sem cadastro)', true); return 'config'; }
-  if (job.ativo === false) { await marcar(job.id, false, 'impressora desativada — use "Imprimir em…" para outra', true); return 'config'; }
-  if (local && !job.dispositivo) { await marcar(job.id, false, 'impressora local sem nome do Windows', true); return 'config'; }
-  if (!local && !job.host) { await marcar(job.id, false, 'impressora de rede sem IP', true); return 'config'; }
+  if (!job.conexao && !job.host && !job.dispositivo) { await marcar(job, false, 'impressora não encontrada (removida ou sem cadastro)', true); return 'config'; }
+  if (job.ativo === false) { await marcar(job, false, 'impressora desativada — use "Imprimir em…" para outra', true); return 'config'; }
+  if (local && !job.dispositivo) { await marcar(job, false, 'impressora local sem nome do Windows', true); return 'config'; }
+  if (!local && !job.host) { await marcar(job, false, 'impressora de rede sem IP', true); return 'config'; }
   if (local && dispositivos && !dispositivos.includes(job.dispositivo)) {
-    await marcar(job.id, false, `impressora "${job.dispositivo}" não está instalada na máquina ${MAQUINA}`);
+    await marcar(job, false, `impressora "${job.dispositivo}" não está instalada na máquina ${MAQUINA}`);
     return 'falha';
   }
   // IMP-R1-07: parte das vias já saiu numa vez anterior e os avisos à nuvem se perderam (o cupom voltou SEM a marca de
@@ -195,6 +194,7 @@ async function imprimirJob(job, recebidoEm) {
   let ultimoErro = null;
   let enviadas = 0; // via-a-via: uma via que já saiu NÃO é reimpressa no retry
   let travou = false; // DP-2: o Windows não terminou o envio no prazo (a via conta como saída incerta)
+  let incerta = null; // IMP-R3-03: a via foi entregue e a impressora (ou o Windows) não confirmou — saiu, mas "confira a via"
   let perdeu = false; // IMP-R2-10: a reserva passou a outro no meio das vias
   for (let t = 1; t <= TENTATIVAS && enviadas < vias && !perdeu; t++) {
     try {
@@ -202,6 +202,7 @@ async function imprimirJob(job, recebidoEm) {
         if (!(await reservaMinha())) { perdeu = true; break; }
         const w = await enviar();
         if (w?.travou) travou = true;
+        if (w?.incerta) incerta = w.detalhe || 'entrega sem confirmação — confira a via';
         enviadas++;
       }
     } catch (e) {
@@ -217,14 +218,15 @@ async function imprimirJob(job, recebidoEm) {
   }
   if (enviadas >= vias) {
     lembrarImpresso(job.id); // ANTES do ACK: se o ACK falhar, a volta do job não imprime de novo
-    await confirmarImpresso(job.id);
+    // Entrega incerta (IMP-R3-03): confirma como saída (não repete) e diz à nuvem — o painel mostra "confira a via".
+    await confirmarImpresso(job, incerta);
     console.log(`  ✓ ${String(job.id).slice(0, 8)} -> ${local ? 'win:' + job.dispositivo : (job.impressora || job.host)}` + (vias > 1 ? ` (${vias} vias)` : ''));
     return travou ? 'travou' : 'ok';
   }
   // Parte das vias saiu (IMP-R1-07): ANTES do aviso, anota quantas (somando as de uma volta anterior) — se o aviso se perder,
   // a volta imprime só o resto.
   if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
-  await marcar(job.id, false, ultimoErro, false, enviadas > 0); // parte das vias saiu: volta marcado (IMP-R1-07)
+  await marcar(job, false, ultimoErro, false, enviadas > 0); // parte das vias saiu: volta marcado (IMP-R1-07)
   console.error(`  ✗ ${String(job.id).slice(0, 8)} falhou (${enviadas}/${vias} vias): ${ultimoErro}`);
   return 'falha';
 }
@@ -264,7 +266,7 @@ async function rodarFila(chave) {
         d.ate = Date.now() + ms;
         disjuntor.set(chave, d);
         console.error(`  impressora ${chave.slice(0, 8)} ${r === 'travou' ? 'travou no Windows' : 'fora do ar'} — pausa de ${ms / 1000}s (as outras seguem)`);
-        if (depois.devolverResto) for (const resto of f.jobs.splice(0)) await devolver(resto.job.id);
+        if (depois.devolverResto) for (const resto of f.jobs.splice(0)) await devolver(resto.job);
       }
     }
   } finally {

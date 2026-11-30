@@ -78,6 +78,43 @@ describe('o comando "imprimir" da nuvem no servidor da loja (IMP-R1-05 e 06)', (
     expect(r.laco.jaRecebida).toBe(1); // a página que veio na batida não é buscada de novo
   });
 
+  // Rodada 3 (30/11/2026) — IMP-R2-13: com 100 ausentes (50 fora da lista) e 1 disponível, o comando dela vinha na 6ª página,
+  // depois do teto de 5, e cada ciclo recomeçava do início: pendente para sempre. A posição agora fica entre os ciclos.
+  it('IMP-R2-13: a posição da varredura fica entre os ciclos — o disponível depois de 50 e de 60 ausentes chega no 2º ciclo', () => {
+    for (const k of ['com50', 'com60'] as const) {
+      const [c1, c2] = r.posicao[k];
+      expect(c1).toMatchObject({ paginas: 5, tratados: [], posicao: 'c049' }); // parou no teto: guarda onde
+      expect(c2.tratados).toEqual(['disponivel']); // a página da batida tratada + a varredura de onde parou
+      expect(c2.posicao).toBeNull(); // chegou ao fim: a próxima volta começa do início
+    }
+  });
+
+  it('IMP-R1-06: a espera só fica gravada quando o banco confirma; a falha se repete na volta seguinte', () => {
+    expect(r.gravarEspera).toEqual({ depoisDaFalha: '{}', depoisDaVolta: '{"imp":1}', escritas: 2, falhas: ['o banco recusou'] });
+  });
+
+  it('IMP-R3-05: o conflito passageiro (40001, impasse, conexão) na gravação se repete; a recusa de verdade sobe na hora', () => {
+    expect(r.passageira).toEqual({
+      umConflito: 'gravado',
+      impasseEConexao: 'gravado',
+      tresConflitos: 'subiu 40001', // esgotadas as vezes: sobe — o comando fica SEM confirmar (não vira erro)
+      definitiva: 'subiu 23503',
+      eh: [true, true, true, true, true, false, false],
+      porMensagem: true,
+    });
+  });
+
+  it('o sync-daemon usa as peças da rodada 3 (posição entre ciclos, gravação da espera, falha passageira sem confirmar)', () => {
+    const s = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs'), 'utf8').replace(/\r\n/g, '\n');
+    expect(s).toMatch(/const posicaoDosComandos = \{ depois: null \};/);
+    expect(s).toMatch(/cursor: posicaoDosComandos,/);
+    expect(s).toMatch(/esperaGravada = await gravarSeMudou\(\{/);
+    expect(s).not.toMatch(/setState\(CHAVE_ESPERA_IMPRESSORA, texto\)\.catch\(\(\) => \{\}\)/);
+    expect(s).toMatch(/await gravarEspera\(\); \/\/ a gravação que falhou no ciclo anterior se repete/);
+    expect(s).toMatch(/const r = await repetirSePassageira\(\(\) => imprimirDaNuvem\(c\.dados, c\.id, c\.criadoEm\)\);/);
+    expect(s).toMatch(/if \(c\.comando === 'imprimir' && ehFalhaPassageira\(e\)\) \{[\s\S]{0,300}esperaram\+\+;\s*continue;/);
+  });
+
   it('o sync-daemon usa as peças (recibo antes de gravar, recibo tirado com a confirmação aceita, o laço das páginas)', () => {
     const s = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs'), 'utf8');
     expect(s).toMatch(/const antes = antesDeGravarOComando\(\{ comandoId, criadoEm, agora: Date\.now\(\), recibos: recibosDeComandos \}\);\s*if \(antes\) return antes;/);

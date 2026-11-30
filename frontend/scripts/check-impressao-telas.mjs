@@ -97,6 +97,52 @@ try {
     assert.equal(selo, 'sem_papel');
   });
 
+  // ===== Rodada 3 (30/11/2026) =====
+  // IMP-R3-09: a 1ª leitura da FILA (o retrato vazio de antes) voltava depois da leitura pedida pela página de teste e apagava a
+  // via com falha que a mais nova mostrou. A fila passa pelo mesmo "só a mais nova vale".
+  caso('IMP-R3-09: a leitura da fila em Equipamentos passa pelo "só a mais nova vale"', () => {
+    const tela = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
+    assert.match(tela, /const lerFilaUma = useRef\(soAMaisNova\(\)\)\.current/);
+    assert.match(tela, /lerFilaUma\(\s*\(\) => api\.impressaoFila\(\)/);
+    assert.doesNotMatch(tela, /setFila\(\(\(await api\.impressaoFila\(\)\)/);
+  });
+  {
+    const lerFila = soAMaisNova();
+    let fila = null;
+    let soltaPrimeira;
+    const primeira = lerFila(() => new Promise((r) => (soltaPrimeira = r)), (v) => (fila = v));
+    const segunda = lerFila(() => Promise.resolve(['via com falha']), (v) => (fila = v));
+    await segunda;
+    soltaPrimeira([]); // o retrato vazio de antes chega por último
+    await primeira;
+    caso('IMP-R3-09: duas consultas intercaladas — o retrato vazio antigo não apaga a via com falha da leitura mais nova', () => {
+      assert.deepEqual(fila, ['via com falha']);
+    });
+  }
+
+  // IMP-R3-10: marcar Delivery e Salvar; com a resposta a caminho, marcar Balcão — a resposta (só o Delivery) desmarcava o Balcão.
+  const { depoisDaGravacao } = await carregar(join(src, 'lib', 'edicao-durante-gravacao.ts'), 'edicao-durante-gravacao.mjs');
+  caso('IMP-R3-10: a edição feita durante a gravação fica (e segue não salva); o resto passa a ser o gravado', () => {
+    const docs = ['balcao', 'delivery', 'retirada', 'entregador'];
+    const naHora = { balcao: 'antigo', delivery: 'novo-d', retirada: 'r', entregador: 'e' };
+    const agora = { ...naHora, balcao: 'marcado-durante' };
+    const gravados = { balcao: 'antigo', delivery: 'novo-d (do servidor)', retirada: 'r', entregador: 'e' };
+    assert.deepEqual(depoisDaGravacao(docs, naHora, agora, gravados), { ...gravados, balcao: 'marcado-durante' });
+    const tela = readFileSync(join(src, 'app', 'impressao', 'page.tsx'), 'utf8');
+    assert.match(tela, /setRegras\(\(agora\) => depoisDaGravacao\(DOCUMENTOS, naHora, agora, gravadas\)\)/);
+    assert.doesNotMatch(tela, /setRegrasSalvas\(gravadas\);\s*setRegras\(gravadas\);/);
+  });
+
+  // IMP-R3-01: a confirmação de um diálogo antigo de "Reimprimir" (outro operador já retomou) não pode reabrir o cupom — a tela
+  // manda o erro que mostrava (as tentativas) e, no 409, fecha e relê a fila.
+  caso('IMP-R3-01: "Reimprimir" manda o que a tela via e trata o 409 relendo a fila', () => {
+    const tela = readFileSync(join(src, 'components', 'equipamentos', 'fila-impressao.tsx'), 'utf8');
+    assert.match(tela, /api\.reimprimir\(job\.id, destino \|\| null, \{ tentativas: Number\(job\.tentativas\) \}\)/);
+    assert.match(tela, /e instanceof ApiError && e\.status === 409/);
+    const apiTs = readFileSync(join(src, 'lib', 'api.ts'), 'utf8');
+    assert.match(apiTs, /reimprimir: \(id: string, equipamentoId\?: string \| null, visto\?: \{ tentativas\?: number \}\) =>/);
+  });
+
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

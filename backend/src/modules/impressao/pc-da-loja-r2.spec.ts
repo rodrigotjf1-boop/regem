@@ -148,12 +148,13 @@ describe('PC da loja — auditoria de Impressão, rodada 2', () => {
       expect(s).not.toMatch(/\.slice\(-5000\)/);
       expect(s).not.toMatch(/Date\.now\(\) - recebidoEm/);
       // IMP-R2-10: a reserva conferida no servidor antes da 1ª via e antes de cada via seguinte.
-      expect(s).toMatch(/const reservaMinha = reservaConferida\(\{ renovar: \(\) => renovarReserva\(job\.id\), recebidoEm, compat: compatDaReserva, utilMs: RESERVA_UTIL_MS \}\);\s*if \(!\(await reservaMinha\(\)\)\) return 'pulado';/);
+      // Rodada 3 (IMP-R3-02): o trabalho inteiro vai para a renovação e o aviso — eles levam a marca da tentativa.
+      expect(s).toMatch(/const reservaMinha = reservaConferida\(\{ renovar: \(\) => renovarReserva\(job\), recebidoEm, compat: compatDaReserva, utilMs: RESERVA_UTIL_MS \}\);\s*if \(!\(await reservaMinha\(\)\)\) return 'pulado';/);
       expect(s).toMatch(/while \(enviadas < vias\) \{\s*if \(!\(await reservaMinha\(\)\)\) \{ perdeu = true; break; \}/);
-      expect(s).toMatch(/\/impressao\/\$\{id\}\/renovar/);
+      expect(s).toMatch(/\/impressao\/\$\{job\.id\}\/renovar/);
       // IMP-R2-07: o "impresso" aceito confirma a memória.
-      expect(s).toMatch(/memoria\.confirmado\(id\)/);
-      expect(s).toMatch(/if \(memoria\.tem\(job\.id\)\) \{ await confirmarImpresso\(job\.id\); return 'ok'; \}/);
+      expect(s).toMatch(/memoria\.confirmado\(job\.id\)/);
+      expect(s).toMatch(/if \(memoria\.tem\(job\.id\)\) \{ await confirmarImpresso\(job\); return 'ok'; \}/);
     }
     // DP-2: os três programas devolvem 'travou' e decidem a pausa por `depoisDoCupom` (o 'travou' não fecha a pausa).
     for (const arq of ['estacao-impressao.mjs', 'print-agent.mjs', 'impressao-daemon.mjs']) {
@@ -164,7 +165,7 @@ describe('PC da loja — auditoria de Impressão, rodada 2', () => {
       expect(s).not.toMatch(/if \(r === 'ok'\) (disjuntor|pausa)\.delete\(chave\);/);
     }
     // IMP-R1-04: o agente monta os avisos pela peça comum (o erro leva a máquina).
-    expect(fonte('print-agent.mjs')).toMatch(/JSON\.stringify\(corpoDoAvisoDoAgente\(\{ ok, maquina: MAQUINA, erro, definitivo, parcial \}\)\)/);
+    expect(fonte('print-agent.mjs')).toMatch(/JSON\.stringify\(corpoDoAvisoDoAgente\(\{ ok, maquina: MAQUINA, erro, definitivo, parcial, tentativa: job\.tentativa, incerta \}\)\)/);
     const estacao = fonte('estacao-impressao.mjs');
     // IMP-R2-08: bate antes de reimprimir e decide pela peça comum.
     expect(estacao).toMatch(/const batidaOk = await bater\(\);\s*const decisao = alvoDaReimpressaoOuRecusa\(u, impressorasDaEstacao, id, \{ batidaOk, listaEm: impressorasEm, agora: relogioMonotono\(\) \}\);/);

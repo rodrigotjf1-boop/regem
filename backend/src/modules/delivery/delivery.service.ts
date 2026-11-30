@@ -19,7 +19,7 @@ import { validarCredencialRede } from '../../common/erede';
 import { ChaveSegredosAusente } from '../../common/cifra-segredo';
 import { compararVersao } from '../edge/release-selecao';
 import { createHmac, randomBytes, randomUUID } from 'crypto';
-import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { OnEvent, EventEmitter2 } from '@nestjs/event-emitter';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO } from '../../common/senha-origem';
@@ -1764,7 +1764,7 @@ export class DeliveryService {
   // estava fora do ar (o resgate dela), ou alguém aceitou no painel da nuvem. Nenhuma via saiu: a
   // nuvem não alcança a térmica da loja e não grava trabalho de impressão para ela. Aqui saem a
   // via (pela regra do documento) e a produção. Quem chama cuida de imprimir uma vez só.
-  async imprimirPedidoAceitoFora(tenantId: string, ped: any): Promise<{ enfileirados: number; aviso: string | null }> {
+  async imprimirPedidoAceitoFora(tenantId: string, ped: any): Promise<{ enfileirados: number; aviso: string | null; esperaCartao?: boolean }> {
     // Totem: só a PRODUÇÃO (pedido do dono, 16/11/2026). O pago no totem (cartão/PIX, liberado pela nuvem) já tem a via do
     // cliente, impressa no totem — a do caixa sobrava; o de dinheiro tem a via "PAGO NO CAIXA" na hora do pagamento, no
     // servidor que cobrou. Marca o pedido mesmo sem papel de produção (loja só com KDS): não há mais o que esperar.
@@ -1789,9 +1789,16 @@ export class DeliveryService {
       enfileirados += cupom.enfileirados || 0;
       aviso = cupom.aviso;
     }
-    if (!ja.producao) enfileirados += await this.producao.materializarProducaoLocal(tenantId, ped.comandaId);
-    if (enfileirados > 0 || ja.cliente || ja.producao) await this.marcarImpressoNoServidor(ped.id);
-    return { enfileirados, aviso };
+    // IMP-R2-02 (a), rodada 3 (30/11/2026): o CARTÃO da cozinha ainda não tinha descido da nuvem — a produção devolvia zero, só
+    // o caixa ia para a fila, o pedido era marcado e a cozinha nunca recebia. Cartão ausente com item de cozinha = ESPERA: o
+    // pedido não é marcado e volta depois (quem chama adia), e a volta faz só a produção (a via do caixa já está na fila).
+    let esperaCartao = false;
+    if (!ja.producao) {
+      if (await this.producao.cozinhaEsperaOCartao(tenantId, ped.comandaId)) esperaCartao = true;
+      else enfileirados += await this.producao.materializarProducaoLocal(tenantId, ped.comandaId);
+    }
+    if (!esperaCartao && (enfileirados > 0 || ja.cliente || ja.producao)) await this.marcarImpressoNoServidor(ped.id);
+    return { enfileirados, aviso, ...(esperaCartao ? { esperaCartao } : {}) };
   }
 
   // O documento da via de um pedido de canal (mig 327): a retirada no balcão tem a sua (pedido do
@@ -4101,10 +4108,18 @@ export class DeliveryService {
     }
     const cabecalho = linhasDoAlteradoNoEntregador(m, hora);
     const qrData = await this.qrDespacho(tenantId, ped).catch(() => null);
+    // O caixa e o entregador que já imprimiram recebem a via nova NUMA gravação só (IMP-R1-31, auditoria da Impressão, rodada 3):
+    // antes uma chamada por impressora — a falha da 2ª deixava só o caixa com o endereço novo e o entregador com o antigo. Sem
+    // nenhuma anterior, a regra de sempre (que também grava todas de uma vez).
     const doCaixa = [...new Set(antes.filter((x) => x.via === 'cliente').map((x) => x.equipamento))];
-    for (const alvo of doCaixa.length ? doCaixa : [null]) {
-      const res = await this.vendas.materializarCupomCaixa(tenantId, comandaId, qrData, this.documentoDoPedido(ped), { cabecalho, novos, alvo });
-      if ((res?.enfileirados ?? 0) > 0) saiu.push({ impressora: alvo ?? 'regra', via: 'cliente' });
+    const res = await this.vendas.materializarCupomCaixa(tenantId, comandaId, qrData, this.documentoDoPedido(ped), {
+      cabecalho, novos, alvo: doCaixa.length ? doCaixa : null,
+    });
+    if ((res?.enfileirados ?? 0) > 0) {
+      // As que entraram de fato (a que saiu de uso fica de fora); sem a lista (servidor que não a devolve), as pedidas.
+      const entraram: string[] = (res as any)?.equipamentos ?? doCaixa;
+      if (doCaixa.length) for (const alvo of entraram) saiu.push({ impressora: alvo, via: 'cliente' });
+      else saiu.push({ impressora: 'regra', via: 'cliente' });
     }
     return saiu;
   }
@@ -6004,34 +6019,56 @@ export class DeliveryService {
     }
     // Onde cada documento sai (mig 327): ausente mantém (V16); mescla por documento; `null` num
     // documento volta a "sem regra". As impressoras são conferidas (desta empresa, em uso).
+    // IMP-R3-06 (auditoria da Impressão, rodada 3, 30/11/2026): a mescla era sobre a cópia LIDA — dois salvamentos de documentos
+    // diferentes ao mesmo tempo (um o balcão, outro o delivery): o 2º gravava por cima e só restava o dele. Agora a gravação
+    // mescla NO BANCO, sobre o valor vigente (V82): tira os documentos com `null` e põe só os enviados (`mesclaDasRegras`).
+    let mesclaDasRegras: SQL | null = null;
     if (dto.impressaoRegras !== undefined) {
       const enviadas = dto.impressaoRegras;
       if (!enviadas || typeof enviadas !== 'object' || Array.isArray(enviadas))
         throw new BadRequestException('Regras de impressão inválidas.');
-      const juntas: Record<string, unknown> = { ...((row?.impressaoRegras as any) ?? {}) };
+      const removidas: string[] = [];
+      const postas: Record<string, unknown> = {};
       for (const [doc, regra] of Object.entries(enviadas)) {
-        if (regra === null) delete juntas[doc];
-        else juntas[doc] = regra;
+        if (regra === null) removidas.push(doc);
+        else postas[doc] = regra;
       }
-      vals.impressaoRegras = await conferirRegras(this.db, tenantId, juntas);
+      const conferidas = await conferirRegras(this.db, tenantId, postas);
+      // O valor inteiro, para a linha que nasce agora (sobre a regra vigente: a própria ou a herdada da rede).
+      const juntas: Record<string, unknown> = { ...((row?.impressaoRegras as any) ?? {}) };
+      for (const doc of removidas) delete juntas[doc];
+      vals.impressaoRegras = { ...juntas, ...conferidas };
+      let expr: SQL = sql`coalesce(${deliveryConfig.impressaoRegras}, '{}'::jsonb)`;
+      for (const doc of removidas) expr = sql`(${expr} - ${doc}::text)`;
+      mesclaDasRegras = sql`(${expr} || ${JSON.stringify(conferidas)}::jsonb)`;
     }
-    if (row) {
+    const naLinha = (v: any) => (mesclaDasRegras ? { ...v, impressaoRegras: mesclaDasRegras } : v);
+    // IMP-R1-10 (rodada 3): a loja SEM linha própria herda a da rede — e salvar para ela gravava na linha da REDE: a outra loja
+    // que herdava passava a receber a regra nova. Agora a linha da rede só muda na escolha da rede; para a loja, nasce a linha
+    // DELA, com a herdada por base (os campos que não vieram ficam como ela via) — V59.
+    const herdada = !!row && unidadeId != null && row.unidadeId !== unidadeId;
+    if (row && !herdada) {
       await this.db
         .update(deliveryConfig)
-        .set({ ...vals, updatedAt: new Date() })
+        .set(naLinha({ ...vals, updatedAt: new Date() }))
         .where(eq(deliveryConfig.id, row.id));
     } else {
+      const base: any = {};
+      if (herdada) {
+        const { id: _id, tenantId: _t, unidadeId: _u, createdAt: _c, updatedAt: _a, ...daRede } = row as any;
+        Object.assign(base, daRede);
+      }
       // id pela chave (mig 339): a linha que a nuvem e o servidor da loja criam é a MESMA. Outro salvamento pode criá-la
-      // ao mesmo tempo (dois únicos — ERR-391): "não faz nada" e grava por cima pela chave.
+      // ao mesmo tempo (dois únicos — ERR-391): "não faz nada" e grava por cima pela chave (mesclando as regras no banco).
       const criada = await this.db
         .insert(deliveryConfig)
-        .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...vals })
+        .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...base, ...vals })
         .onConflictDoNothing()
         .returning({ id: deliveryConfig.id });
       if (!criada.length)
         await this.db
           .update(deliveryConfig)
-          .set({ ...vals, updatedAt: new Date() })
+          .set(naLinha({ ...vals, updatedAt: new Date() }))
           .where(and(eq(deliveryConfig.tenantId, tenantId), unidadeId ? eq(deliveryConfig.unidadeId, unidadeId) : isNull(deliveryConfig.unidadeId)));
     }
     return this.getConfig(tenantId, unidadeId);

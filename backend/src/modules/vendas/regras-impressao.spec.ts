@@ -264,6 +264,184 @@ descrever('onde cada documento sai (regras por documento)', () => {
     }
   });
 
+  // IMP-R3-06 (rodada 3, 30/11/2026): dois salvamentos de documentos DIFERENTES ao mesmo tempo — o 1º lia a linha, o 2º gravava o
+  // balcão e confirmava, o 1º gravava o delivery por cima: só restava o delivery. Também quando a linha ainda não existia.
+  it('IMP-R3-06: duas gravações de documentos diferentes ao mesmo tempo ficam as duas (com e sem a linha já criada)', async () => {
+    const l = await loja();
+    const regrasGravadas = async () =>
+      (await q(`select impressao_regras as r from delivery_config where tenant_id = $1 and unidade_id is null`, [l.t]))[0]?.r ?? null;
+    // O 1º salvamento LÊ a linha; antes de ele gravar, o 2º grava e confirma (a leitura do 1º fica velha).
+    const cruzar = async (primeiro: any, segundo: any) => {
+      const real = (delivery as any).configRaw.bind(delivery);
+      let vez = 0;
+      (delivery as any).configRaw = async (...a: any[]) => {
+        const lida = await real(...a);
+        if (vez++ === 0) {
+          (delivery as any).configRaw = real;
+          await delivery.setConfig(l.t, null, { impressaoRegras: segundo });
+        }
+        return lida;
+      };
+      try {
+        await delivery.setConfig(l.t, null, { impressaoRegras: primeiro });
+      } finally {
+        (delivery as any).configRaw = real;
+      }
+    };
+    // A linha ainda não existe: as duas criações juntas.
+    await cruzar({ delivery: { impressoras: [{ id: l.imp.usbDelivery, vias: 1 }] } }, { balcao: { pdv: true, pdvVias: 1, impressoras: [] } });
+    let r = await regrasGravadas();
+    expect(Object.keys(r).sort()).toEqual(['balcao', 'delivery']);
+    // A linha já existe: o 1º muda a retirada, o 2º tira o balcão (null) — os dois valem, e o delivery fica.
+    await cruzar({ retirada: { mesmasDoDelivery: false, impressoras: [{ id: l.imp.servidor, vias: 2 }] } }, { balcao: null });
+    r = await regrasGravadas();
+    expect(Object.keys(r).sort()).toEqual(['delivery', 'retirada']);
+    expect(r.retirada.impressoras).toEqual([{ id: l.imp.servidor, vias: 2 }]);
+  });
+
+  // IMP-R1-31 (rodada 3): a via ALTERADA do caixa e a do entregador eram gravadas em chamadas separadas — com erro na 2ª gravação,
+  // o banco ficava só com a do caixa (o entregador seguia com o endereço antigo).
+  it('IMP-R1-31: as vias alteradas do caixa e do entregador entram juntas — a falha da 2ª gravação não deixa só uma', async () => {
+    const l = await loja();
+    await q(
+      `insert into impressao_job (tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo, status, criado_em)
+       values ($1,$2,$3,$5,'cliente','via','impresso', now() - interval '1 minute'), ($1,$2,$4,$5,'cliente','via','impresso', now() - interval '1 minute')`,
+      [l.t, l.u, l.imp.servidor, l.imp.antiga, l.comanda],
+    );
+    const ped = { id: randomUUID(), comandaId: l.comanda, unidadeId: l.u, canal: 'cardapio', tipo: 'entrega', numero: 31 };
+    const mudanca = { itens: [], endereco: { de: 'Rua A, 1', para: 'Rua B, 2', referencia: null }, taxa: null, troco: null };
+    const real = db.insert.bind(db);
+    let gravacoes = 0;
+    db.insert = (t: any) => {
+      if (t === schema.impressaoJob && ++gravacoes === 2) throw new Error('a 2ª gravação falhou');
+      return real(t);
+    };
+    let saiu: any[] = [];
+    try {
+      saiu = await (delivery as any).imprimirViasDaAlteracao(l.t, ped, mudanca, new Set(), new Date(), false);
+    } finally {
+      db.insert = real;
+    }
+    const novas = await q(
+      `select equipamento_id, criado_em from impressao_job where comanda_id = $1 and conteudo like '%ALTERADO%' order by equipamento_id`,
+      [l.comanda],
+    );
+    expect(novas.map((x: any) => x.equipamento_id).sort()).toEqual([l.imp.antiga, l.imp.servidor].sort()); // as duas (antes: só a 1ª)
+    expect(gravacoes).toBe(1); // uma gravação só
+    expect(saiu.map((x: any) => x.impressora).sort()).toEqual([l.imp.antiga, l.imp.servidor].sort());
+  });
+
+  // IMP-R1-10 (rodada 3): duas lojas herdando a regra da REDE; salvar a via do delivery para a loja A gravava na linha da rede —
+  // a loja B passava a receber a rota nova. Com a linha própria de A, só A muda.
+  it('IMP-R1-10: salvar a regra de UMA loja que herda da rede cria a linha dela — a outra loja e a rede ficam como estavam', async () => {
+    const l = await loja();
+    const lojaB = await um(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [l.t]);
+    await delivery.setConfig(l.t, null, { impressaoRegras: { delivery: { impressoras: [{ id: l.imp.servidor, vias: 1 }] } }, autoAceitar: true });
+    const { regrasDaLoja } = await import('../../common/regras-impressao');
+    await delivery.setConfig(l.t, l.u, { impressaoRegras: { delivery: { impressoras: [{ id: l.imp.usbDelivery, vias: 2 }] } } });
+    expect((await regrasDaLoja(db, l.t, l.u)).delivery?.impressoras).toEqual([{ id: l.imp.usbDelivery, vias: 2 }]);
+    expect((await regrasDaLoja(db, l.t, lojaB)).delivery?.impressoras).toEqual([{ id: l.imp.servidor, vias: 1 }]); // antes: a de A
+    expect((await regrasDaLoja(db, l.t, null)).delivery?.impressoras).toEqual([{ id: l.imp.servidor, vias: 1 }]);
+    // A linha de A nasceu com a herdada por base: o que não veio (aceitar automático) continua como A via.
+    expect((await delivery.getConfig(l.t, l.u) as any).autoAceitar).toBe(true);
+    // Com a linha própria, salvar de novo para A muda só A.
+    await delivery.setConfig(l.t, l.u, { impressaoRegras: { delivery: { impressoras: [{ id: l.imp.antiga, vias: 1 }] } } });
+    expect((await regrasDaLoja(db, l.t, l.u)).delivery?.impressoras).toEqual([{ id: l.imp.antiga, vias: 1 }]);
+    expect((await regrasDaLoja(db, l.t, lojaB)).delivery?.impressoras).toEqual([{ id: l.imp.servidor, vias: 1 }]);
+    const linhas = await q(`select unidade_id from delivery_config where tenant_id = $1 order by unidade_id nulls first`, [l.t]);
+    expect(linhas.map((x: any) => x.unidade_id)).toEqual([null, l.u]);
+  });
+
+  // IMP-R2-05 (rodada 3, 30/11/2026 — o cenário do auditor): dois "1x Sanduiche" de MESMA observação gravados juntos (um insert:
+  // `created_at` igual até o µs), o 1º de R$ 20 com Queijo A e o 2º de R$ 29 com Molho B, com os ids em ordem CONTRÁRIA. A via do
+  // caixa e a reimpressão trocavam os adicionais (o grupo os via como iguais e seguia a ordem do id).
+  it('IMP-R2-05: o de R$ 20 sai com o Queijo A e o de R$ 29 com o Molho B, na 1ª via e na reimpressão (ids ao contrário)', async () => {
+    const l = await loja();
+    await q(`delete from comanda_item where comanda_id = $1`, [l.comanda]);
+    const doDe20 = `ffffffff${randomUUID().slice(8)}`; // o id MAIOR: lido depois do de R$ 29
+    const doDe29 = `00000000${randomUUID().slice(8)}`;
+    await q(
+      `insert into comanda_item (id, tenant_id, comanda_id, descricao, quantidade, preco_unitario, observacao)
+       values ($3, $1, $2, 'Sanduiche', 1, 20, 'sem sal'), ($4, $1, $2, 'Sanduiche', 1, 29, 'sem sal')`,
+      [l.t, l.comanda, doDe20, doDe29],
+    );
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, itens, total, status, comanda_id)
+       values ($1, $2, 'ifood', $3, 'retirada', $4::jsonb, 49, 'confirmado', $5)`,
+      [
+        l.t, l.u, `ext-${randomUUID()}`,
+        JSON.stringify([
+          { descricao: 'Sanduiche', quantidade: 1, precoUnitario: 20, observacao: 'sem sal', complementos: 'Queijo A' },
+          { descricao: 'Sanduiche', quantidade: 1, precoUnitario: 29, observacao: 'sem sal', complementos: 'Molho B' },
+        ]),
+        l.comanda,
+      ],
+    );
+    // O par (adicional, preço do item) de cada adicional da via — na via do delivery o adicional sai embaixo do nome e o preço da
+    // linha depois dele: o adicional fica com o PRÓXIMO preço.
+    const pares = (conteudo: string) => {
+      const pendentes: string[] = [];
+      const r: string[] = [];
+      for (const linha of String(conteudo).toUpperCase().split('\n')) {
+        if (linha.includes('QUEIJO A')) pendentes.push('QUEIJO A');
+        if (linha.includes('MOLHO B')) pendentes.push('MOLHO B');
+        const p = /\b(20|29)[,.]00\b/.exec(linha);
+        if (p) for (const a of pendentes.splice(0)) r.push(`${a}@${p[1]}`);
+      }
+      return [...r, ...pendentes.map((a) => `${a}@?`)].sort();
+    };
+    try {
+      await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+      const [{ conteudo: primeira }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em, id limit 1`, [l.comanda]);
+      expect(pares(primeira)).toEqual(['MOLHO B@29', 'QUEIJO A@20']);
+      await limpar(l);
+      await vendas.reimprimirViasExterno(l.t, randomUUID(), l.comanda, null, null, l.pdvDelivery);
+      const [{ conteudo: segunda }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em desc limit 1`, [l.comanda]);
+      expect(pares(segunda)).toEqual(['MOLHO B@29', 'QUEIJO A@20']);
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [l.t]);
+    }
+  });
+
+  // IMP-R2-06 / IMP-R1-13 (rodada 3): o combo do iFood com dois "Bacon" (um com código PDV, gravado como escolha; o outro sem) —
+  // a via da cozinha do aceite imprimia duas linhas; a via refeita da venda (e a 1ª e a 2ª via do caixa), uma só.
+  it('IMP-R2-06: o combo com dois "Bacon" (um sem código) sai com os dois na via do caixa, na reimpressão e na produção refeita', async () => {
+    const l = await loja();
+    await q(`update comanda_item set descricao = 'Combo Bacon' where comanda_id = $1`, [l.comanda]);
+    const [{ id: itemId }] = await q(`select id from comanda_item where comanda_id = $1`, [l.comanda]);
+    await q(
+      `insert into comanda_item_complemento (tenant_id, comanda_item_id, tipo, nome, preco_delta, quantidade) values ($1, $2, 'adicionar', 'Bacon', 0, 1)`,
+      [l.t, itemId],
+    );
+    await q(`insert into producao_pedido (tenant_id, unidade_id, comanda_id, origem, plataforma) values ($1, $2, $3, 'balcao', 'iFood')`, [l.t, l.u, l.comanda]);
+    await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, tipo, itens, total, status, comanda_id)
+       values ($1, $2, 'ifood', $3, 'retirada', $4::jsonb, 30, 'confirmado', $5)`,
+      [l.t, l.u, `ext-${randomUUID()}`, JSON.stringify([{ descricao: 'Combo Bacon', quantidade: 1, precoUnitario: 30, complementos: 'Bacon · Bacon' }]), l.comanda],
+    );
+    // Quantos Bacon a via mostra: as linhas ("+ Bacon" duas vezes) ou o agrupado ("+ 2x Bacon") — o mesmo papel.
+    const bacons = (s: string) =>
+      String(s)
+        .toUpperCase()
+        .split('\n')
+        .filter((x) => /\bBACON\b/.test(x) && !/COMBO BACON/.test(x))
+        .reduce((n, x) => n + Number(/(\d+)\s*X\s+BACON/.exec(x)?.[1] ?? 1), 0);
+    try {
+      await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+      const [{ conteudo: primeira }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em limit 1`, [l.comanda]);
+      expect(bacons(primeira)).toBe(2);
+      await limpar(l);
+      await vendas.reimprimirViasExterno(l.t, randomUUID(), l.comanda, null, null, l.pdvDelivery);
+      const [{ conteudo: segunda }] = await q(`select conteudo from impressao_job where comanda_id = $1 order by criado_em desc limit 1`, [l.comanda]);
+      expect(bacons(segunda)).toBe(2);
+      const c: any = await (producao as any).contextoDaComanda(l.t, l.comanda);
+      expect(String(c.daProducao[0].complementosTexto ?? '').split(/Bacon/).length - 1).toBe(2);
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1`, [l.t]);
+      await q(`delete from producao_pedido where comanda_id = $1`, [l.comanda]);
+    }
+  });
+
   // IMP-R1-13 (parcial na rodada 2): a REIMPRESSÃO da via do caixa montava os itens sem o adicional do canal sem vínculo — a
   // 2ª via saía sem o "Queijo extra" da 1ª.
   it('IMP-R1-13: a reimpressão da via do caixa traz o mesmo adicional do canal sem vínculo da 1ª via', async () => {

@@ -189,6 +189,7 @@ namespace Regem.Estacao
             if (s == "falhou") return "nao saiu";
             if (s == "teste") return "pagina de teste";
             if (s == "reimpresso") return "reimpresso";
+            if (s == "incerto") return "enviado sem confirmacao - confira a via"; // IMP-R3-07
             return s;
         }
     }
@@ -679,9 +680,14 @@ namespace Regem.Estacao
         }
 
         // Acoes: rodam fora da thread da tela; o resultado vem no aviso do Windows.
+        // IMP-R3-07 (rodada 3): o envio que a impressora (ou o Windows) nao confirmou volta "incerta" - o aviso diz para conferir
+        // a via, em vez de "Ultimo cupom reimpresso" sem ressalva.
+        public const string AVISO_INCERTA = "Envio feito, mas a impressora nao confirmou: confira se a via saiu.";
         public void Acao(string caminho, Dictionary<string, object> imp, string okTexto)
         {
-            Executar(delegate { painel.Chamar("POST", caminho, new Dictionary<string, object> { { "equipamentoId", E.Txt(imp, "id") } }); }, okTexto);
+            Dictionary<string, object> r = null;
+            Executar(delegate { r = painel.Chamar("POST", caminho, new Dictionary<string, object> { { "equipamentoId", E.Txt(imp, "id") } }); },
+                okTexto, delegate { return r != null && E.Sim(r, "incerta") ? AVISO_INCERTA : null; });
         }
         public void Pausar(Dictionary<string, object> imp, bool pausar)
         {
@@ -720,17 +726,22 @@ namespace Regem.Estacao
                 catch { }
             });
         }
-        public void Executar(ThreadStart chamada, string okTexto)
+        public void Executar(ThreadStart chamada, string okTexto) { Executar(chamada, okTexto, null); }
+        // `aviso` (IMP-R3-07): quando devolve um texto, a resposta deu certo COM ressalva - o balao sai como aviso, com esse texto.
+        public void Executar(ThreadStart chamada, string okTexto, Func<string> aviso)
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string erro = null;
                 try { chamada(); } catch (Exception e) { erro = e.Message; }
+                string ressalva = null;
+                if (erro == null && aviso != null) { try { ressalva = aviso(); } catch { } }
                 try
                 {
                     ui.BeginInvoke(new MethodInvoker(delegate
                     {
-                        if (erro == null) icone.ShowBalloonTip(5000, "Regem", okTexto, ToolTipIcon.Info);
+                        if (erro == null && ressalva != null) icone.ShowBalloonTip(8000, "Regem", ressalva, ToolTipIcon.Warning);
+                        else if (erro == null) icone.ShowBalloonTip(5000, "Regem", okTexto, ToolTipIcon.Info);
                         else MessageBox.Show(erro, "Regem neste PC", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         Ler();
                     }));

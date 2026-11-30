@@ -94,7 +94,8 @@ export class ImpressaoController {
   @UseGuards(FilaImpressaoGuard)
   impresso(@FilaCtx() ctx: FilaCtxData, @Param('id') id: string, @Body() dto: any) {
     const maquina = !ctx.estacaoId && typeof dto?.maquina === 'string' ? dto.maquina.slice(0, 120) : null;
-    return this.service.marcarImpresso(ctx.tenantId, id, maquina, ctx.estacaoId);
+    // `incerta` (IMP-R3-03, rodada 3): o agente entregou e a impressora não confirmou — a impressora fica com "confira a via".
+    return this.service.marcarImpresso(ctx.tenantId, id, maquina, ctx.estacaoId, dto?.incerta);
   }
 
   // Devolve sem gastar tentativa (o agente pausou a impressora — disjuntor).
@@ -102,7 +103,7 @@ export class ImpressaoController {
   @UseGuards(FilaImpressaoGuard)
   devolver(@FilaCtx() ctx: FilaCtxData, @Param('id') id: string, @Body() dto: any) {
     const maquina = typeof dto?.maquina === 'string' ? dto.maquina.slice(0, 120) : null;
-    return this.service.devolverJob(ctx.tenantId, id, maquina, ctx.estacaoId);
+    return this.service.devolverJob(ctx.tenantId, id, maquina, ctx.estacaoId, dto?.tentativa);
   }
 
   @Post(':id/erro')
@@ -113,9 +114,10 @@ export class ImpressaoController {
     @Body() dto: any,
   ) {
     // `parcial` (IMP-R1-07): parte das vias já saiu — volta com a marca de reimpressão. `maquina` (o agente que reservou,
-    // IMP-R1-04): o erro atrasado de quem perdeu a reserva não solta a de outro.
+    // IMP-R1-04): o erro atrasado de quem perdeu a reserva não solta a de outro. `tentativa` (a marca da reserva que veio na
+    // fila — IMP-R3-02, rodada 3): só a transição DAQUELA tentativa; a repetição dela é reconhecida sem contar de novo.
     const maquina = !ctx.estacaoId && typeof dto?.maquina === 'string' ? dto.maquina.slice(0, 120) : null;
-    return this.service.marcarErro(ctx.tenantId, id, dto?.erro, dto?.definitivo === true, ctx.estacaoId, dto?.parcial === true, maquina);
+    return this.service.marcarErro(ctx.tenantId, id, dto?.erro, dto?.definitivo === true, ctx.estacaoId, dto?.parcial === true, maquina, dto?.tentativa);
   }
 
   // A reserva ainda é deste PC? Renova antes de enviar (IMP-R2-10, conferência da rodada 2): a estação e o agente chamam antes
@@ -125,7 +127,7 @@ export class ImpressaoController {
   @UseGuards(FilaImpressaoGuard)
   renovar(@FilaCtx() ctx: FilaCtxData, @Param('id') id: string, @Body() dto: any) {
     const maquina = !ctx.estacaoId && typeof dto?.maquina === 'string' ? dto.maquina.slice(0, 120) : null;
-    return this.service.renovarReserva(ctx.tenantId, id, maquina, ctx.estacaoId);
+    return this.service.renovarReserva(ctx.tenantId, id, maquina, ctx.estacaoId, dto?.tentativa);
   }
 
   // ESTAÇÃO: o cupom parou no meio (sem papel, tampa aberta, papel preso) — volta inteiro, marcado.
@@ -134,7 +136,7 @@ export class ImpressaoController {
   @UseGuards(FilaImpressaoGuard)
   interrompido(@FilaCtx() ctx: FilaCtxData, @Param('id') id: string, @Body() dto: any) {
     if (!ctx.estacaoId) throw new ForbiddenException('Só a estação de impressão usa esta rota.');
-    return this.service.marcarInterrompido(ctx.tenantId, id, dto?.motivo, ctx.estacaoId);
+    return this.service.marcarInterrompido(ctx.tenantId, id, dto?.motivo, ctx.estacaoId, dto?.tentativa);
   }
 
   // ESTAÇÃO: a batida de cada minuto — o painel sabe que ela está viva e o que as impressoras dela
@@ -224,6 +226,7 @@ export class ImpressaoController {
   }
 
   // Reimprimir (gestor logado) — reenfileira um job com erro. Usuário com loja: só da dela.
+  //  corpo: { equipamentoId?, tentativas? } — só o erro que a tela mostrava (IMP-R3-01); mudou → 409.
   @Post(':id/reimprimir')
   @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
   @Roles('presidente', 'gerente', 'supervisao')
@@ -233,6 +236,8 @@ export class ImpressaoController {
     @Param('id') id: string,
     @Body() dto: any,
   ) {
-    return this.service.reimprimir(user.tenantId, id, dto?.equipamentoId ?? null, user.unidadeId ?? null);
+    // `tentativas` (IMP-R3-01, rodada 3): o número que a tela mostrava no erro — a confirmação de um diálogo antigo não reabre
+    // o cupom que outro operador já retomou (409).
+    return this.service.reimprimir(user.tenantId, id, dto?.equipamentoId ?? null, user.unidadeId ?? null, { tentativas: dto?.tentativas });
   }
 }
