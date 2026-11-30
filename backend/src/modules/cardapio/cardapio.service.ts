@@ -1643,9 +1643,11 @@ export class CardapioService {
   private async mapasEstoque(
     tenantId: string,
     unidadeId: string | null = null,
-    opts: { db?: any; semCache?: boolean } = {},
+    // `soComposicao` (EST-R2-07, reteste da rodada 3): só a composição (fichas e combos) lida AGORA, sem o saldo da empresa inteira
+    // e sem passar pelo cache — o fechamento do pedido lê o saldo dos insumos dele à parte (`saldoAgora`).
+    opts: { db?: any; semCache?: boolean; soComposicao?: boolean } = {},
   ): Promise<MapasEstoque> {
-    const ttl = opts.semCache ? 0 : Number(process.env.CARDAPIO_ESTOQUE_TTL_MS ?? CardapioService.ESTOQUE_TTL_PADRAO);
+    const ttl = opts.semCache || opts.soComposicao ? 0 : Number(process.env.CARDAPIO_ESTOQUE_TTL_MS ?? CardapioService.ESTOQUE_TTL_PADRAO);
     const agora = Date.now();
     const chave = `${tenantId}|${unidadeId ?? ''}`;
     const geracao = this.geracaoEstoque.get(tenantId) ?? 0;
@@ -1659,8 +1661,8 @@ export class CardapioService {
     // paralelo viram UMA ida ao banco em vez de tres. Na conexão da TRANSAÇÃO (o recálculo da pausa, DP-07) vão uma por vez:
     // um cliente só não roda consultas juntas (LIC-004).
     const leituras: (() => Promise<any>)[] = [
-      // Saldo por item (mesmo sinal do módulo de estoque).
-      () => db.execute(sql`
+      // Saldo por item (mesmo sinal do módulo de estoque). Só a composição: nada aqui.
+      () => opts.soComposicao ? Promise.resolve({ rows: [] }) : db.execute(sql`
         select item_id as "itemId",
                coalesce(sum(case when tipo = 'saida' then -quantidade else quantidade end), 0) as saldo
         from movimento_estoque
@@ -1756,7 +1758,13 @@ export class CardapioService {
     const alvo = produtos.filter((p) => p.controlaEstoque && !p.permiteNegativo);
     if (!alvo.length) return new Set();
 
-    const mapas = await this.mapasEstoque(tenantId, unidadeId, { db: opts.db, semCache: opts.semCache });
+    // No fechamento do pedido (`saldoAgora`) a COMPOSIÇÃO também é a de agora (EST-R2-07, reteste da rodada 3): a ficha editada
+    // (o insumo com saldo 3 trocado por um com saldo 0) seguia aceita enquanto o mapa de ingredientes estava no cache de 30 s.
+    const mapas = await this.mapasEstoque(
+      tenantId,
+      unidadeId,
+      opts.saldoAgora ? { db: opts.db, soComposicao: true } : { db: opts.db, semCache: opts.semCache },
+    );
     const { ingMap, comboMap } = mapas;
     let saldo = mapas.saldo;
 
@@ -1826,9 +1834,29 @@ export class CardapioService {
    * `sincronizarEsgotados`): o servidor local, a própria loja; a nuvem, a loja sem servidor ativo — na loja com servidor, o
    * ledger da nuvem pode estar atrasado e quem decide é a pausa que ele grava.
    */
+  //
+  // CARDÁPIO DA REDE (sem loja) numa empresa de VÁRIAS lojas (EST-R3-03 da auditoria do Estoque, rodada 3): o saldo era somado
+  // entre as lojas — A com −10 e B com 9 davam −1 e o pedido era recusado, com B abastecida. Agora vale a regra da pausa por loja
+  // (decisoes-design: "bloqueia só quando esgotado em TODAS"): cada loja pela conta dela, nenhum saldo negativo compensa o positivo
+  // da outra. A soma só vale para a empresa sem nenhuma loja cadastrada. Loja com servidor ligado (ou o próprio servidor de uma
+  // loja): não se decide aqui — vale a pausa gravada.
   private async esgotadosAgora(tenantId: string, loja: string | null, prods: any[]): Promise<Set<string>> {
     if (!prods.some((p) => p.controlaEstoque && !p.permiteNegativo)) return new Set();
     if (!(await this.autoPausaConfig(tenantId)).ativo) return new Set();
+    if (!loja) {
+      const lojas = await lojasAtivas(this.db, tenantId);
+      if (lojas.length > 1) {
+        if (ehServidorLocal()) return new Set();
+        let emTodas: Set<string> | null = null;
+        for (const l of lojas) {
+          if (await edgeAtivo(this.db, tenantId, l)) return new Set();
+          const daLoja = await this.computeEsgotados(tenantId, prods, l, { saldoAgora: true });
+          emTodas = emTodas ? new Set([...emTodas].filter((id) => daLoja.has(id))) : daLoja;
+          if (!emTodas.size) break;
+        }
+        return emTodas ?? new Set();
+      }
+    }
     if (ehServidorLocal()) {
       const lojaDoEdge = process.env.EDGE_UNIDADE_ID || null;
       if (loja && lojaDoEdge && lojaDoEdge !== loja) return new Set();
