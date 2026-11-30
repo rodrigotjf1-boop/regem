@@ -26,6 +26,27 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f45 (30/11/2026) — Q3 / C3: "resolver quase tudo e deixar o mínimo para a equipe". O atraso deixa de perguntar antes:
+  // a situação, a hora (chegaPorVoltaDe ou previstoAte) e a desculpa; com chamarAEquipe, a equipe direto e urgente.
+  it('.f45: pedido atrasado — o prazo da loja, a desculpa sem humor e a equipe direto só com chamarAEquipe, nos dois fluxos', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-11-30.f45').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      const atrasado = t.slice(t.indexOf('- PEDIDO ATRASADO'), t.indexOf('\n', t.indexOf('- PEDIDO ATRASADO')));
+      expect(atrasado.length).toBeGreaterThan(100);
+      expect(atrasado).toContain('consulte pedidos_do_cliente ANTES de responder');
+      expect(atrasado).toContain('previstoAte ("a previsão da loja era até 20h10")');
+      expect(atrasado).toContain('sem emoji e sem humor');
+      expect(atrasado).toContain('sem prometer um horário que o sistema não deu');
+      expect(atrasado).toContain('Com chamarAEquipe = true, chame a equipe NA MESMA VEZ, sem perguntar: chamar_atendente com urgente = true');
+      expect(atrasado).toContain('Sem chamarAEquipe e com o cliente calmo, não chame ninguém');
+      expect(atrasado).toContain('lojaAvisouOAtraso = true');
+      // o "cadê meu pedido?" explica os dois campos novos e aponta a regra
+      expect(t).toContain('previstoAte = até quando a loja prometeu');
+      expect(t).toContain('atrasadoMin = quantos minutos já passou disso');
+    }
+  });
+
   // .f43 (28/11/2026) — o dono no celular: a voz disse "o pedido tem 1 vezes número 07"; "podendo ser mais humano".
   it('.f43: os itens na conversa como se fala, sem "1x" nem o zero na frente — nos dois fluxos do WhatsApp, não no Direct', () => {
     expect(VERSAO_INSTRUCOES >= '2026-11-28.f43').toBe(true);
@@ -340,11 +361,11 @@ describe('instruções do robô', () => {
       }
     });
 
-    it('saiu do "pergunte antes" — atraso, mudar e cancelar continuam perguntando', () => {
+    it('saiu do "pergunte antes" — mudar e cancelar continuam perguntando; o atraso vai pelo prazo da loja (.f45)', () => {
       for (const t of [f1, f2]) {
         const perguntar = trecho(t, '- Nos outros casos, PERGUNTE ANTES', '\n');
         expect(perguntar).not.toContain('faltando');
-        expect(perguntar).toContain('atraso (consulte antes pedidos_do_cliente');
+        expect(perguntar).not.toContain('atraso');
         expect(perguntar).toContain('cancelar um pedido');
       }
       // o fluxo 2 ainda troca os casos próprios dele (as substituições acharam o texto)
@@ -519,9 +540,9 @@ describe('instruções do robô', () => {
 
   // Dica do dono (30/10, depois do teste no celular): antes de passar para o atendimento, perguntar se o cliente está com
   // dificuldade e se quer ajuda; o chamado leva o resumo da dificuldade.
-  it('pergunta ANTES de chamar a equipe — direto só quando o cliente pediu uma pessoa, está chateado ou veio item faltando/errado (.f27)', () => {
+  it('pergunta ANTES de chamar a equipe — direto só quando o cliente pediu uma pessoa, está chateado, veio item faltando/errado (.f27) ou o pedido passou do prazo com chamarAEquipe (.f45)', () => {
     expect(texto).toContain(
-      'Chame direto, sem perguntar, só em três casos: o cliente PEDIU para falar com uma pessoa; está chateado (urgente); ou veio item faltando ou errado no pedido que ele recebeu (urgente — veja ITEM FALTANDO OU ERRADO abaixo).',
+      'Chame direto, sem perguntar, só em quatro casos: o cliente PEDIU para falar com uma pessoa; está chateado (urgente); veio item faltando ou errado no pedido que ele recebeu (urgente — veja ITEM FALTANDO OU ERRADO abaixo); ou o pedido passou do prazo e o acompanhar dele trouxe chamarAEquipe = true (urgente — veja PEDIDO ATRASADO abaixo).',
     );
     expect(texto).toContain('PERGUNTE ANTES');
     expect(texto).toContain('OPCOES: Sim, quero ajuda | Não, obrigado');

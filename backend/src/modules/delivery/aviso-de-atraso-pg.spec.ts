@@ -8,6 +8,7 @@ import { DeliveryService } from './delivery.service';
 import { AvisoDeAtrasoProcessor } from './aviso-de-atraso.processor';
 import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -199,5 +200,69 @@ descrever('aviso automático de atraso (Postgres)', () => {
     await expect(ajustes.salvarRoboConfig(ator, { avisoAtrasoToleranciaMin: 7 })).rejects.toThrow('avisoAtrasoToleranciaMin');
     await expect(ajustes.salvarRoboConfig(ator, {})).rejects.toThrow('Nada para salvar');
     expect(auditados.filter((a) => a.tenantId === t).map((a) => a.acao)).toEqual(['robo_pausa_alterada', 'aviso_atraso_ligado', 'aviso_atraso_tolerancia_alterada']);
+  });
+
+  // Q3 / C3 (30/11/2026): o prazo que o ATENDENTE recebe no "cadê meu pedido?" sai da MESMA conta do aviso — o prometido da
+  // loja (entrega 40, retirada 20), a tolerância dela e se o aviso já saiu. Fica nesta spec porque ela já monta as tabelas só
+  // da nuvem (342, 347) — ERR-451.
+  it('o prazo para o atendente (C3): o prometido por tipo, a tolerância da loja, o aviso que já saiu; só o cardápio próprio sem agendamento', async () => {
+    const t = await loja('cloud', false); // o aviso automático desligado: o prazo do atendente vale do mesmo jeito
+    await q(`update robo_config set aviso_atraso_tolerancia_min = 15 where tenant_id = $1`, [t]);
+    const entrega = await pedido(t, 55);
+    const retirada = await pedido(t, 10, { tipo: 'retirada' });
+    const ifood = await pedido(t, 55, { canal: 'ifood' });
+    const agendado = await pedido(t, 55, { agendado: true });
+    await q(`insert into pedido_aviso_atraso (pedido_id, tenant_id) values ($1,$2)`, [entrega, t]);
+    const prazos = await prazoParaOAcompanhar(db, t, [{ id: entrega }, { id: retirada }, { id: ifood }, { id: agendado }, { id: 'nao-e-uuid' }]);
+    expect(prazos.get(entrega)).toEqual({ prometidoMin: 40, toleranciaMin: 15, lojaAvisouOAtraso: true });
+    expect(prazos.get(retirada)).toEqual({ prometidoMin: 20, toleranciaMin: 15, lojaAvisouOAtraso: false });
+    expect(prazos.has(ifood)).toBe(false); // o prazo do iFood é o do app dele
+    expect(prazos.has(agendado)).toBe(false); // o agendado tem o horário dele
+    expect(prazos.size).toBe(2);
+
+    // Outra empresa não lê o pedido desta, nem com o id certo (filtro de empresa).
+    const outra = await loja('cloud', false, '5521911112222');
+    expect((await prazoParaOAcompanhar(db, outra, [{ id: entrega }])).size).toBe(0);
+
+    // Sem robo_config: a tolerância padrão da mig 347 (10). A loja sem o tempo informado (0): sem prazo — não inventar.
+    const semAjuste = await loja('cloud', false, '5521933334444');
+    await q(`delete from robo_config where tenant_id = $1`, [semAjuste]);
+    const p1 = await pedido(semAjuste, 30);
+    expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).get(p1)).toEqual({ prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false });
+    await q(`update cardapio_config set tempo_entrega_min = 0 where tenant_id = $1`, [semAjuste]);
+    expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).size).toBe(0);
+  });
+
+  it('o prazo para o atendente (C3): a config da loja do pedido → a da empresa; a de OUTRA filial nunca (V59, ERR-808)', async () => {
+    const t = (await q(`insert into empresa (nome) values ('teste prazo por loja') returning id`))[0].id as string;
+    empresas.push(t);
+    const [a, b] = await Promise.all(
+      ['Filial A', 'Filial B'].map(async (nome) => (await q(`insert into unidade (tenant_id, nome) values ($1,$2) returning id`, [t, nome]))[0].id as string),
+    );
+    await q(
+      `insert into cardapio_config (tenant_id, unidade_id, token, ativo, provedor, tempo_entrega_min, tempo_retirada_min) values ($1,$2,$3,true,'cloud',25,10)`,
+      [t, a, `tk-${randomUUID()}`],
+    );
+    const doPedido = async (unidade: string) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status, criado_em)
+           values ($1,$2,'cardapio','1','Ana','21976543210','entrega','[]'::jsonb,30,'confirmado', now()) returning id`,
+          [t, unidade],
+        )
+      )[0].id as string;
+    const daA = await doPedido(a);
+    const daB = await doPedido(b);
+    const so = await prazoParaOAcompanhar(db, t, [{ id: daA }, { id: daB }]);
+    expect(so.get(daA)).toMatchObject({ prometidoMin: 25 });
+    expect(so.has(daB)).toBe(false); // a Filial B sem config própria nem da empresa: o tempo da A não vale para ela
+    // Com a config da empresa (sem loja), a B herda a da empresa; a A continua com a dela.
+    await q(
+      `insert into cardapio_config (tenant_id, unidade_id, token, ativo, provedor, tempo_entrega_min, tempo_retirada_min) values ($1,null,$2,true,'cloud',50,15)`,
+      [t, `tk-${randomUUID()}`],
+    );
+    const com = await prazoParaOAcompanhar(db, t, [{ id: daA }, { id: daB }]);
+    expect(com.get(daA)).toMatchObject({ prometidoMin: 25 });
+    expect(com.get(daB)).toMatchObject({ prometidoMin: 50 });
   });
 });
