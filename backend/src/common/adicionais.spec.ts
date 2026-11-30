@@ -1,6 +1,8 @@
 import {
+  adicionaisDoCanalPorItem,
   agruparEscolhas,
   escolhasDoCanalQueFaltam,
+  PREFIXO_CONFERIR,
   descricaoTrazEscolhas,
   linhasDasEscolhas,
   rotuloDaEscolha,
@@ -170,6 +172,64 @@ describe('adicionais — repetição e texto das escolhas', () => {
       expect(escolhasDoCanalQueFaltam('Pão Australiano', [{ tipo: 'adicionar', nome: 'pao australiano' }])).toBeNull();
       expect(escolhasDoCanalQueFaltam(null, [])).toBeNull();
       expect(escolhasDoCanalQueFaltam('', [{ tipo: 'adicionar', nome: 'Bacon' }])).toBeNull();
+    });
+  });
+
+  // IMP-R2-05 e IMP-R2-06 (conferência da rodada 2, 30/11/2026): dois itens de mesmo nome e MESMA quantidade — a edição da
+  // observação de um deles trocava os adicionais (o outro tomava a 1ª linha do canal). Agora nunca troca: ou o mesmo par, ou
+  // "conferir no pedido" nos dois.
+  describe('adicionaisDoCanalPorItem', () => {
+    const canal = [
+      { descricao: 'Sanduiche', quantidade: 1, complementos: 'Queijo A' },
+      { descricao: 'Sanduiche', quantidade: 1, complementos: 'Molho B' },
+    ];
+    const item = (observacao: string | null = null, quantidade = 1) => ({ descricao: 'Sanduiche', quantidade, observacao });
+    const conferir = `${PREFIXO_CONFERIR}Queijo A ou Molho B`;
+
+    it('itens iguais: cada um leva a sua linha, na ordem (no papel dá o mesmo)', () => {
+      expect(adicionaisDoCanalPorItem([item(), item()], canal)).toEqual(['Queijo A', 'Molho B']);
+    });
+
+    it('a observação editada num dos dois: nunca o adicional do outro — os dois mandam conferir', () => {
+      expect(adicionaisDoCanalPorItem([item('sem cebola'), item()], canal)).toEqual([conferir, conferir]);
+      expect(adicionaisDoCanalPorItem([item(), item('sem cebola')], canal)).toEqual([conferir, conferir]);
+    });
+
+    it('o mesmo adicional nas duas linhas: cada item leva o seu, com ou sem a observação editada', () => {
+      const igual = canal.map((c) => ({ ...c, complementos: 'Bacon' }));
+      expect(adicionaisDoCanalPorItem([item('sem cebola'), item()], igual)).toEqual(['Bacon', 'Bacon']);
+    });
+
+    it('a observação do CANAL separa os itens (lidos em outra ordem): casa pela observação', () => {
+      const comObs = [
+        { ...canal[0], observacao: 'para o Joao' },
+        { ...canal[1], observacao: 'para a Ana' },
+      ];
+      expect(adicionaisDoCanalPorItem([item('para a Ana'), item('para o Joao')], comObs)).toEqual(['Molho B', 'Queijo A']);
+    });
+
+    it('quantidades diferentes separam os itens mesmo com a observação editada (o caso da rodada 2)', () => {
+      const qtd = [
+        { descricao: 'Sanduiche', quantidade: 1, complementos: 'Queijo A', observacao: 'Embalar A' },
+        { descricao: 'Sanduiche', quantidade: 2, complementos: 'Molho B', observacao: 'Embalar B' },
+      ];
+      expect(adicionaisDoCanalPorItem([item('Embalar A separado', 1), item('Embalar B', 2)], qtd)).toEqual(['Queijo A', 'Molho B']);
+    });
+
+    it('um item só e duas linhas diferentes (tiraram um da venda): manda conferir, com os dois textos', () => {
+      expect(adicionaisDoCanalPorItem([item()], canal)).toEqual([conferir]);
+      // O texto de conferir não tem o separador " · " (viraria duas linhas e o "faltam" o cortaria).
+      const varias = [
+        { descricao: 'X', quantidade: 1, complementos: 'Queijo · Bacon' },
+        { descricao: 'X', quantidade: 1, complementos: null },
+      ];
+      expect(adicionaisDoCanalPorItem([{ descricao: 'X', quantidade: 1, observacao: 'nova' }, { descricao: 'X', quantidade: 1 }], varias)).toEqual([
+        `${PREFIXO_CONFERIR}Queijo, Bacon ou nenhum`,
+        `${PREFIXO_CONFERIR}Queijo, Bacon ou nenhum`,
+      ]);
+      expect(escolhasDoCanalQueFaltam(`${PREFIXO_CONFERIR}Queijo, Bacon ou nenhum`, [{ tipo: 'adicionar', nome: 'Queijo' }])).toBe(
+        `${PREFIXO_CONFERIR}Queijo, Bacon ou nenhum`,
+      );
     });
   });
 });

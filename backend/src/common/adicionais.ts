@@ -116,7 +116,20 @@ export function escolhasDoCanalQueFaltam(textoDoCanal: string | null | undefined
  * primeiro o de mesma descrição, quantidade e observação; depois o de mesma descrição e quantidade; por fim o de mesma
  * descrição. Devolve, na ordem dos itens, o texto do canal (ou null). Feito em duas passadas: as casas exatas primeiro, para
  * o item lido antes não tomar o par certo do item lido depois.
+ *
+ * Conferência da rodada 2 (30/11/2026, IMP-R2-05 e a ressalva do IMP-R2-06): com DOIS itens de mesmo nome e MESMA quantidade
+ * (gravados juntos no aceite — `created_at` empatado, a ordem é a do id), a edição da observação de um deles ainda trocava os
+ * adicionais: a observação editada não casava mais, o OUTRO item tomava a 1ª linha do canal no 1º degrau e o editado ficava
+ * com a 2ª. O vínculo linha do canal → item da venda não foi gravado no aceite; sem ele, a regra agora é por GRUPO, degrau a
+ * degrau (descrição+quantidade+observação → descrição+quantidade → descrição), e nunca troca:
+ *  - as linhas livres do grupo têm o MESMO adicional → cada item leva o seu, na ordem (qualquer ordem dá o mesmo papel);
+ *  - os itens do grupo são iguais (mesma quantidade e observação) e há linhas que bastam → na ordem (itens iguais saem iguais
+ *    no papel; a ordem de leitura é estável);
+ *  - itens iguais e MAIS linhas que itens, com adicionais diferentes → não escolhe aqui: o próximo degrau decide;
+ *  - itens diferentes (a observação ou a quantidade mudou) e linhas diferentes → AMBÍGUO: cada item do grupo leva
+ *    "conferir no pedido: Queijo A ou Molho B" (`PREFIXO_CONFERIR`) — a via manda conferir, nunca põe o adicional do outro.
  */
+export const PREFIXO_CONFERIR = 'conferir no pedido: ';
 export function adicionaisDoCanalPorItem(
   itens: { descricao: string | null | undefined; quantidade: unknown; observacao?: string | null }[],
   doCanal: unknown,
@@ -130,21 +143,65 @@ export function adicionaisDoCanalPorItem(
     usado: false,
   }));
   const resposta: (string | null | undefined)[] = itens.map(() => undefined);
-  const regras: ((c: (typeof canal)[number], it: (typeof itens)[number]) => boolean)[] = [
-    (c, it) => c.descricao === norm(it.descricao) && c.quantidade === Number(it.quantidade) && c.observacao === norm(it.observacao),
-    (c, it) => c.descricao === norm(it.descricao) && c.quantidade === Number(it.quantidade),
-    (c, it) => c.descricao === norm(it.descricao),
+  type Partes = { descricao: string; quantidade: number; observacao: string };
+  const degraus: ((p: Partes) => string)[] = [
+    (p) => `${p.descricao}\u0000${p.quantidade}\u0000${p.observacao}`,
+    (p) => `${p.descricao}\u0000${p.quantidade}`,
+    (p) => p.descricao,
   ];
-  for (const casa of regras) {
+  const doItem = (it: (typeof itens)[number]): Partes => ({
+    descricao: norm(it.descricao),
+    quantidade: Number(it.quantidade),
+    observacao: norm(it.observacao),
+  });
+  const mesmoAdicional = (s: string | null) => norm(s).replace(/\s+/g, ' ');
+  for (const [n, chave] of degraus.entries()) {
+    const ultimo = n === degraus.length - 1;
+    const grupos = new Map<string, number[]>();
     itens.forEach((it, i) => {
       if (resposta[i] !== undefined) return;
-      const achado = canal.find((c) => !c.usado && casa(c, it));
-      if (!achado) return;
-      achado.usado = true;
-      resposta[i] = achado.complementos;
+      const k = chave(doItem(it));
+      grupos.set(k, [...(grupos.get(k) ?? []), i]);
     });
+    for (const [k, idx] of grupos) {
+      const livres = canal.filter((c) => !c.usado && chave(c) === k);
+      if (!livres.length) continue;
+      const opcoes = new Set(livres.map((c) => mesmoAdicional(c.complementos)));
+      const iguais = new Set(idx.map((i) => `${doItem(itens[i]).quantidade}\u0000${doItem(itens[i]).observacao}`)).size === 1;
+      if (opcoes.size <= 1 || (iguais && livres.length <= idx.length)) {
+        idx.forEach((i, j) => {
+          if (j >= livres.length) return;
+          livres[j].usado = true;
+          resposta[i] = livres[j].complementos;
+        });
+        continue;
+      }
+      if (iguais && !ultimo) continue; // mais linhas que itens, com adicionais diferentes: o próximo degrau decide
+      const texto = textoParaConferir(livres.map((c) => c.complementos));
+      for (const i of idx) resposta[i] = texto;
+      for (const c of livres) c.usado = true;
+    }
   }
   return resposta.map((r) => r ?? null);
+}
+
+// "conferir no pedido: Queijo A ou Bacon, Cebola ou nenhum" — sem o separador " · " (cada parte do texto do canal viraria uma
+// linha e o "faltam" a cortaria).
+function textoParaConferir(opcoes: (string | null)[]): string {
+  const vistas = new Set<string>();
+  const partes: string[] = [];
+  for (const o of opcoes) {
+    const t =
+      String(o ?? '')
+        .split(SEPARADOR_ESCOLHAS.trim())
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(', ') || 'nenhum';
+    if (vistas.has(t.toLowerCase())) continue;
+    vistas.add(t.toLowerCase());
+    partes.push(t);
+  }
+  return `${PREFIXO_CONFERIR}${partes.join(' ou ')}`;
 }
 
 // Texto das escolhas para o cupom e para a cozinha: "+ 2x Bacon · sem Cebola".
