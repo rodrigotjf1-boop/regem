@@ -42,6 +42,10 @@ export class PagamentoDto {
   @IsOptional()
   @IsUUID()
   formaPagamentoId?: string;
+  // A aprovação da maquininha DESTA parte (FIN-R5-01): a parte grava o valor aprovado e o servidor confere um contra o outro.
+  @IsOptional()
+  @IsUUID()
+  tefPagamentoId?: string;
 }
 
 export class VendaBalcaoDto {

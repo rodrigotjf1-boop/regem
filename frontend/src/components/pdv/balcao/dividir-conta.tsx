@@ -10,7 +10,7 @@ import { centavos, notasSugeridas, partesIguais, partesPorItem, valorDigitado } 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-export type PagamentoDaVenda = { forma: string; valor: number; formaPagamentoId?: string };
+export type PagamentoDaVenda = { forma: string; valor: number; formaPagamentoId?: string; tefPagamentoId?: string };
 type Modo = 'pessoas' | 'valor' | 'itens';
 const MODOS: [Modo, string][] = [['pessoas', 'Por pessoas'], ['valor', 'Por valor'], ['itens', 'Por item']];
 

@@ -356,7 +356,7 @@ try {
     assert.match(fin, /const fixo = \{ chave: chaveRef\.current, itens: carrinho \}/, 'a chave e os itens não são fixados no início');
     assert.match(fin, /finally \{\s*recebendoRef\.current = false;/, 'o fim do recebimento não destrava');
     assert.match(fin, /cobrarTef\(fixo\.chave,/, 'a cobrança não usa a chave fixada');
-    assert.match(fin, /enviarVenda\([^\n]*, tefIds, fixo\)/, 'a venda não usa a chave e os itens fixados');
+    assert.match(fin, /enviarVenda\([\s\S]*?tefIds,\s*fixo,?\s*\)/, 'a venda não usa a chave e os itens fixados');
     // Guardar (o F8 chama `emEspera` pelo `acoes.current`), trocar e descartar começam pela trava.
     assert.match(corpo('function emEspera('), /^function emEspera\(\) \{\s*if \(recebimentoEmCurso\(\)\) return;/);
     assert.match(corpo('function voltarAo('), /^function voltarAo\(p: PedidoGuardado\) \{\s*if \(recebimentoEmCurso\(\)\) return;/);
@@ -369,6 +369,23 @@ try {
     assert.doesNotMatch(corpo('async function cobrarTef('), /chaveRef\.current =/, 'a cobrança troca a chave da venda');
     n++;
     console.log('  ✓ FIN-R4-01: recebimento em curso trava guardar/trocar/descartar; chave e itens fixados; aprovação vai na venda');
+  }
+
+  // FIN-R5-01/02/03 (auditoria do Financeiro, rodada 5): o PDV lê o TEF da LOJA do terminal; cada parte eletrônica leva a sua
+  // aprovação; o 409 "a maquininha está ligada" relê e cobra pela maquininha (uma vez); o 409 "o preço mudou" atualiza os preços.
+  {
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    assert.doesNotMatch(pagina, /api\.tefConfig\(\)/, 'o PDV ainda lê o TEF da rede (FIN-R5-02)');
+    assert.equal((pagina.match(/api\.tefConfigDoPdv\(\)/g) ?? []).length >= 2, true, 'o PDV não lê o TEF da loja do terminal (FIN-R5-02)');
+    const i = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    assert.match(fin, /tefPagamentoId: idsPorParte\[i\]/, 'a parte eletrônica não leva a sua aprovação (FIN-R5-01)');
+    assert.match(fin, /code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiuPelaMaquininha\.current/, 'o 409 da maquininha ligada não relê (FIN-R5-03)');
+    assert.match(fin, /acoes\.current\.finalizar\(pagamentos\)/, 'o 409 da maquininha ligada não cobra pela maquininha (FIN-R5-03)');
+    assert.match(fin, /code === 'VENDA_VALOR_MUDOU'/, 'o 409 do preço que mudou não atualiza os preços (FIN-R5-01)');
+    assert.match(pagina, /jaRepetiuPelaMaquininha\.current = false;/, 'a nova tentativa não recomeça a cada pedido (FIN-R5-03)');
+    n++;
+    console.log('  ✓ FIN-R5: TEF da loja do terminal; aprovação por parte; o 409 da maquininha relê e cobra; o do preço atualiza');
   }
 
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
