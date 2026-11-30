@@ -8330,6 +8330,47 @@ export function testesDoMisterComPostgres(): void {
         expect(numero.enviadas.slice(-1)[0].texto).toContain('confira quem recebe antes');
       });
 
+      it('FIN-R6-02 (auditoria do Financeiro, rodada 6): o lançamento que parou no meio é retomado no toque — uma conta só, dos dois lados da parada', async () => {
+        await q(`delete from mister_documento where tenant_id = $1`, [A]);
+        const paraConfirmar = async (linha: string) => {
+          ia.roteiro = [leitura({ linhaDigitavel: linha, beneficiario: 'Distribuidora Carne Boa', cnpj: '11222333000181', valor: '1.284,90', vencimento: '2026-11-25' })];
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          return (await docs()).slice(-1)[0];
+        };
+        // Parada ANTES de criar a conta: o documento ficou "lancado" sem a conta (o que a versão anterior deixava depois do
+        // reinício — e todo toque dizia "já respondido", zero contas).
+        const d1 = await paraConfirmar(LINHA_DO_BOLETO);
+        await q(`update mister_documento set situacao = 'lancado', respondido_em = now() where id = $1`, [d1.id]);
+        numero.pedidos.length = 0;
+        expect(await tocar(telAna, `doc:lancar:${d1.id}`)).toBe('respondeu_proposta');
+        let ts = await titulos();
+        expect(ts).toHaveLength(1);
+        expect((await docs()).find((x) => x.id === d1.id)).toMatchObject({ situacao: 'lancado', titulo_id: ts[0].id });
+        expect(numero.enviadas.map((m) => m.texto)).toEqual(['Lancei nas contas a pagar, para 25/11.']);
+        // O toque de novo: nada novo.
+        numero.pedidos.length = 0;
+        expect(await tocar(telAna, `doc:lancar:${d1.id}`)).toBe('respondeu_proposta');
+        expect(numero.enviadas.map((m) => m.texto)).toEqual([FRASES_DO_DOCUMENTO.jaRespondido]);
+        expect(await titulos()).toHaveLength(1);
+        // Parada DEPOIS de criar a conta (pela chave do documento) e antes de ligá-la: o toque acha a MESMA conta e liga.
+        const d2 = await paraConfirmar(LINHA_DO_BOLETO_2);
+        const criada: any = await financeiro.criar(
+          A,
+          pessoa.ana,
+          'presidente',
+          // A chave estável do documento (`chaveDoDocumento` do serviço), escrita aqui para a prova rodar também no código antigo.
+          { tipo: 'pagar', descricao: 'Boleto · Distribuidora Carne Boa', valor: 1284.9, vencimento: '2026-11-25', chave: `mister-doc-${d2.id}` } as any,
+          null,
+          { origem: 'mister' },
+        );
+        await q(`update mister_documento set situacao = 'lancado', respondido_em = now() where id = $1`, [d2.id]);
+        numero.pedidos.length = 0;
+        expect(await tocar(telAna, `doc:lancar:${d2.id}`)).toBe('respondeu_proposta');
+        ts = await titulos();
+        expect(ts).toHaveLength(2);
+        expect((await docs()).find((x) => x.id === d2.id)).toMatchObject({ situacao: 'lancado', titulo_id: criada.id });
+      });
+
       // 27/11/2026 (pedido do dono): a foto do boleto fica guardada na conta a pagar que o Mister lança. Sem a mídia, a conta
       // entra sem a foto, como antes.
       it('a foto do boleto vai para a conta a pagar (foto_ref); sem a mídia, a conta entra sem a foto', async () => {
@@ -13268,6 +13309,31 @@ export function testesDoMisterComPostgres(): void {
         ]);
         // A descrição da conta a receber (pode ter nome de cliente) não vai à IA.
         expect(JSON.stringify(d)).not.toContain('João');
+      });
+
+      it('rodada 6 do Financeiro: depois de baixar R$ 400 de um boleto de R$ 1.284,90, a lista e a soma usam o SALDO (R$ 884,90)', async () => {
+        const tel = telefone();
+        await ligar('ana', tel);
+        const hoje = hojeISO();
+        const [{ id }] = await q(
+          `insert into titulo_financeiro (tenant_id, tipo, descricao, valor, vencimento, status) values ($1, 'pagar', 'Boleto parcial', 1284.90, $2, 'aberto') returning id::text as id`,
+          [A, hoje],
+        );
+        // E uma conta já COBERTA pelas baixas (o estado que versões antigas deixavam "aberto"): não entra.
+        const [{ id: coberta }] = await q(
+          `insert into titulo_financeiro (tenant_id, tipo, descricao, valor, vencimento, status) values ($1, 'pagar', 'Coberta', 50, $2, 'aberto') returning id::text as id`,
+          [A, hoje],
+        );
+        await q(`insert into lancamento_caixa (tenant_id, titulo_id, tipo, valor, data, categoria, forma) values ($1, $2, 'saida', 400, $3, 'conta', 'pix'), ($1, $4, 'saida', 50, $3, 'conta', 'pix')`, [A, id, hoje, coberta]);
+        try {
+          const r = await ferramentas.executar((await ferramentas.escopo(A, pessoa.ana, tel))!, 'contas_a_pagar_e_receber', {});
+          const d = r.dados as any;
+          expect(d.aPagar).toMatchObject({ quantas: 1, valor: 884.9, venceHoje: { quantas: 1, valor: 884.9 } });
+          expect(d.proximasAPagar).toHaveLength(1);
+          expect(d.proximasAPagar[0]).toMatchObject({ descricao: 'Boleto parcial', valor: 884.9, valorDaConta: 1284.9, jaPago: 400 });
+        } finally {
+          await q(`delete from lancamento_caixa where titulo_id = any($1::uuid[])`, [[id, coberta]]);
+        }
       });
 
       it('com mais contas do que cabem na lista, a resposta avisa que a lista é parcial (c29)', async () => {
