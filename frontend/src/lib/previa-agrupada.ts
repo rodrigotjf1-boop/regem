@@ -25,3 +25,16 @@ export function juntarNaLinhaDeCima(out: LinhaDaPrevia[], texto: string, anterio
   anterior.lvl = NIVEL_NORMAL;
   return true;
 }
+
+/** As colunas da bobina de 80 mm (o papel padrão) — a prévia não sabe em qual impressora o perfil vai sair. */
+export const COLUNAS_DA_PREVIA = 48;
+
+/**
+ * A direita da linha agrupada sai EMBAIXO, inteira? (conferência da rodada 2, ressalva do IMP-R2-15, 30/11/2026). Depois do
+ * IMP-R2-12, o papel (`linhasDuasColunas`, edge/escpos.mjs) imprime a direita maior que meia linha nas linhas de baixo — o
+ * endereço longo agrupado com o nome do cliente —, e a prévia continuava mostrando as duas lado a lado. A mesma regra aqui.
+ */
+export function direitaVaiEmbaixo(esquerda: string, direita: string, colunas = COLUNAS_DA_PREVIA): boolean {
+  if (esquerda.length + direita.length < colunas) return false;
+  return direita.length > Math.floor(colunas / 2) || colunas - direita.length - 1 < 4;
+}
