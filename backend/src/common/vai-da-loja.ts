@@ -94,6 +94,49 @@ export async function gravarVaiDaLoja(tx: any, tenantId: string, loja: string, v
 }
 
 /**
+ * A empresa com UMA loja viva (ou nenhuma): o cadastro do KDS da rede é o da loja, e um `vai:<loja>` guardado de quando havia
+ * várias passaria por cima dele (auditoria do KDS, rodada 3, KDS-R2-02: a filial B desativada; A escolheu outra estação na
+ * gaveta e o cadastro mudou, mas a rota e o avanço em A seguiam o destino antigo gravado por filial — "salvei e não ficou").
+ */
+export async function empresaDeUmaLoja(db: any, tenantId: string): Promise<boolean> {
+  const r: any = await db.execute(sql`
+    select count(*)::int as n from (select 1 from unidade where tenant_id = ${tenantId} and deleted_at is null limit 2) x`);
+  return Number((r.rows ?? r)[0]?.n ?? 0) <= 1;
+}
+
+/** Algum `vai:<loja>` guardado manda este KDS da rede para outro lugar? (leitura que tolera a coluna ausente) */
+export async function temVaiDoKdsDaRede(db: any, tenantId: string, kdsId: string): Promise<boolean> {
+  try {
+    const r: any = await db.execute(sql`
+      select exists (
+        select 1 from kds_cor_config k,
+               jsonb_each(case when jsonb_typeof(to_jsonb(k) -> 'rota') = 'object' then to_jsonb(k) -> 'rota' else '{}'::jsonb end) e(chave, v)
+         where k.tenant_id = ${tenantId} and k.unidade_id is null
+           and e.chave like 'vai:%' and jsonb_typeof(e.v) = 'object' and e.v ? ${kdsId}::text) as tem`);
+    return (r.rows ?? r)[0]?.tem === true;
+  } catch (e: any) {
+    new Logger('KDS').warn(`vai para por loja não lido: ${e?.message ?? e}`);
+    return false;
+  }
+}
+
+/**
+ * Tira este KDS da rede de TODO `vai:<loja>` guardado — o cadastro dele volta a valer em todas as lojas. Para a empresa de
+ * uma loja só (`empresaDeUmaLoja`), quando o cadastro muda pela gaveta ou por Equipamentos. Na transação de quem chama.
+ */
+export async function tirarVaiDoKdsDaRede(tx: any, tenantId: string, kdsId: string): Promise<void> {
+  await tx.execute(sql`
+    update kds_cor_config
+       set rota = (select coalesce(jsonb_object_agg(e.chave, case when e.chave like 'vai:%' and jsonb_typeof(e.v) = 'object'
+                                                                   then e.v - ${kdsId}::text else e.v end), '{}'::jsonb)
+                     from jsonb_each(rota) e(chave, v)),
+           updated_at = now()
+     where tenant_id = ${tenantId} and unidade_id is null and jsonb_typeof(rota) = 'object'
+       and exists (select 1 from jsonb_each(rota) e(chave, v)
+                    where e.chave like 'vai:%' and jsonb_typeof(e.v) = 'object' and e.v ? ${kdsId}::text)`);
+}
+
+/**
  * As telas de KDS da empresa como a corrente precisa (regras em `common/fluxo-kds`). Com `loja`, o KDS da rede segue o
  * "vai para" daquela loja (`lerVaiDaLoja`).
  */
