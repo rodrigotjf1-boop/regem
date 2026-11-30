@@ -422,6 +422,31 @@ export class AdicionalPixService {
         const ultima = Number(x.tentativas) + 1 >= TENTATIVAS_DO_ESTORNO_DO_ADICIONAL;
         this.logger.warn(`adicional ${x.id}: o estorno falhou (tentativa ${Number(x.tentativas) + 1}/${TENTATIVAS_DO_ESTORNO_DO_ADICIONAL}): ${motivo}`);
         if (ultima) {
+          // ANTES de mandar a loja devolver à mão, a consulta de novo (FIN-R5-04, rodada 5): a resposta pode ter se perdido com o
+          // gateway já tendo devolvido. Devolvido = estornado (com o valor); sem resposta agora, a vez volta (até 2 voltas a mais).
+          let jaFeito: { feito: boolean; devolvido: number | null } | null = null;
+          try {
+            jaFeito = await this.cardapio.estornoJaFeito(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id));
+          } catch (e2: any) {
+            if (Number(x.tentativas) + 1 < TENTATIVAS_DO_ESTORNO_DO_ADICIONAL + 2) {
+              await this.db.execute(sql`
+                update pedido_adicional_pix
+                   set situacao = 'estornar', erro = ${`${motivo} (e a consulta do estorno não respondeu: ${String(e2?.message ?? e2).slice(0, 120)})`},
+                       tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+                 where ${this.daVez(x)}`);
+              continue;
+            }
+          }
+          if (jaFeito?.feito) {
+            const gravou = linhasDe(
+              await this.db.execute(sql`
+                update pedido_adicional_pix set situacao = 'estornado', devolvido = ${jaFeito.devolvido}, tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+                 where ${this.daVez(x)}
+                returning id`),
+            );
+            if (gravou.length) feitos++;
+            continue;
+          }
           await this.fecharComCaso(x, motivo, true, textoDoCasoDoEstorno(this.dadosDoCaso(x, motivo)));
           continue;
         }
@@ -431,6 +456,7 @@ export class AdicionalPixService {
            where ${this.daVez(x)}`);
       }
     }
+    await this.conferirValores().catch((e: any) => this.logger.error(`conferência do valor devolvido do adicional: ${e?.message ?? e}`));
     await this.avisarDiferencas().catch((e: any) => this.logger.error(`aviso das diferenças do estorno do adicional: ${e?.message ?? e}`));
     return feitos;
   }
@@ -486,7 +512,9 @@ export class AdicionalPixService {
     }
     // Ainda em processamento: passou do prazo CONTADO DO PROTOCOLO (FIN-R4-06, rodada 4 — antes era da idade do Pix: o adicional
     // pago há 5 dias que entrava hoje em devolução nascia vencido), uma pessoa confere no portal do gateway.
-    const dias = (Date.now() - new Date(x.protocolo_em ?? x.criado_em).getTime()) / 86_400_000; // sem o instante (de antes da 524): o do Pix
+    // O protocolo de ANTES da 524 (sem `protocolo_em` — FIN-R4-06, rodada 5): a janela começa NESTA conferência (não pela idade do
+    // Pix, que já vencia na primeira), e o marco fica gravado abaixo.
+    const dias = x.protocolo_em ? (Date.now() - new Date(x.protocolo_em).getTime()) / 86_400_000 : 0;
     if (dias > PRAZO_DO_DESFECHO_DIAS) {
       const mensagem = mensagemSemDesfecho(
         `do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${Number(x.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`,
@@ -497,9 +525,37 @@ export class AdicionalPixService {
       return false;
     }
     await this.db.execute(sql`
-      update pedido_adicional_pix set situacao = 'estornar', atualizado_em = clock_timestamp()
+      update pedido_adicional_pix set situacao = 'estornar', protocolo_em = coalesce(protocolo_em, clock_timestamp()), atualizado_em = clock_timestamp()
        where ${this.daVez(x)}`);
     return false;
+  }
+
+  /**
+   * O VALOR de um estorno de adicional feito que ficou sem ele (FIN-R4-04, rodada 5): repete SÓ a leitura (`valorDevolvido`), nunca
+   * o estorno. Com o valor, grava e `avisarDiferencas` avisa; o gateway que não informa fecha a conferência; fora do ar, volta em
+   * 5 min. Até 90 dias.
+   */
+  private async conferirValores(): Promise<void> {
+    const faltam = linhasDe(
+      await this.db.execute(sql`
+        select a.id, a.tenant_id, a.gateway_provider, a.gateway_payment_id, a.estorno_id from pedido_adicional_pix a
+         where a.situacao = 'estornado' and a.devolvido is null and a.diferenca_avisada_em is null
+           and a.atualizado_em > now() - interval '90 days' and a.atualizado_em < now() - interval '5 minutes'
+         order by a.atualizado_em
+         limit ${POR_VOLTA}`),
+    );
+    for (const x of faltam) {
+      try {
+        const r = await this.cardapio.valorDevolvido(String(x.tenant_id), String(x.gateway_provider), String(x.gateway_payment_id), x.estorno_id ? String(x.estorno_id) : null);
+        if (r.informa && r.devolvido != null)
+          await this.db.execute(sql`update pedido_adicional_pix set devolvido = ${r.devolvido} where id = ${x.id}::uuid and devolvido is null`);
+        else
+          await this.db.execute(sql`update pedido_adicional_pix set diferenca_avisada_em = clock_timestamp() where id = ${x.id}::uuid and devolvido is null and diferenca_avisada_em is null`);
+      } catch (e: any) {
+        await this.db.execute(sql`update pedido_adicional_pix set atualizado_em = clock_timestamp() where id = ${x.id}::uuid`);
+        this.logger.warn(`adicional ${x.id}: a leitura do valor devolvido não respondeu — tenta de novo em 5 min (${e?.message ?? e})`);
+      }
+    }
   }
 
   /**

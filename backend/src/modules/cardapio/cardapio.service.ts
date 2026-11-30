@@ -3546,6 +3546,60 @@ export class CardapioService {
    * dinheiro voltou), 'negado' (o provedor recusou — a rotina pede de novo ou avisa a loja) ou 'processando' (ainda não se sabe).
    * Lança em falha da consulta — a rotina confere de novo na volta seguinte.
    */
+  /**
+   * O pagamento JÁ voltou ao cliente por inteiro? (FIN-R5-04, rodada 5) A consulta de novo ANTES de mandar a loja devolver à mão: a
+   * resposta do pedido de estorno pode ter se perdido com o provedor já tendo devolvido. `feito` com o valor que ele informa
+   * (`null` = não informa). Lança quando não dá para saber agora (o provedor fora do ar) — quem chama NÃO conclui "falhou" por isso.
+   */
+  async estornoJaFeito(tenantId: string, provedor: string, paymentId: string): Promise<{ feito: boolean; devolvido: number | null }> {
+    if (!paymentId) return { feito: false, devolvido: null };
+    if (provedor === 'pagseguro') {
+      const t = await this.resolvePagseguroToken(tenantId);
+      if (!t) throw new Error('sem o token do PagBank');
+      const r = await situacaoDaDevolucaoPagBank(t, paymentId);
+      return { feito: r.situacao === 'feito', devolvido: r.devolvido };
+    }
+    if (provedor === 'mercadopago') {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) throw new Error('sem o token do Mercado Pago');
+      const v = await valoresDoPagamentoMP(t, paymentId);
+      return { feito: v.total != null && v.devolvido >= v.total - 0.005, devolvido: v.devolvido };
+    }
+    if (provedor === 'rede') {
+      const c = await lerCredencialRede(this.db, tenantId);
+      if (!c) throw new Error('sem a credencial da Rede');
+      // "Canceled" = devolvido por inteiro (a doc da Rede); o valor sai da consulta da devolução, que pede o refundId.
+      return { feito: (await consultarPagamentoRede(c, paymentId)).status === 'canceled', devolvido: null };
+    }
+    throw new Error(`gateway desconhecido: ${provedor}`);
+  }
+
+  /**
+   * QUANTO voltou de um estorno já feito (FIN-R4-04, rodada 5): repete só a LEITURA, nunca o estorno. `informa: false` = o provedor
+   * não diz o valor (nada a conferir); lança quando o provedor está fora do ar agora (a rotina lê de novo depois).
+   */
+  async valorDevolvido(tenantId: string, provedor: string, paymentId: string, protocolo: string | null): Promise<{ informa: boolean; devolvido: number | null }> {
+    if (provedor === 'mercadopago') {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) throw new Error('sem o token do Mercado Pago');
+      return { informa: true, devolvido: (await valoresDoPagamentoMP(t, paymentId)).devolvido };
+    }
+    if (provedor === 'pagseguro') {
+      const t = await this.resolvePagseguroToken(tenantId);
+      if (!t) throw new Error('sem o token do PagBank');
+      const r = await situacaoDaDevolucaoPagBank(t, paymentId);
+      return r.devolvido != null ? { informa: true, devolvido: r.devolvido } : { informa: false, devolvido: null };
+    }
+    if (provedor === 'rede') {
+      if (!protocolo) return { informa: false, devolvido: null };
+      const c = await lerCredencialRede(this.db, tenantId);
+      if (!c) throw new Error('sem a credencial da Rede');
+      const r = await consultarDevolucaoRede(c, paymentId, protocolo);
+      return r.valor != null ? { informa: true, devolvido: r.valor } : { informa: false, devolvido: null };
+    }
+    return { informa: false, devolvido: null };
+  }
+
   async conferirEstorno(
     tenantId: string,
     provedor: string,

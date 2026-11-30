@@ -35,7 +35,7 @@ export const TENTATIVAS_DO_ESTORNO = 3;
 export { PRAZO_DO_DESFECHO_DIAS };
 const POR_VOLTA = 20;
 
-export type Reembolsador = Pick<CardapioService, 'reembolsarPagamentoTotal' | 'conferirEstorno'>;
+export type Reembolsador = Pick<CardapioService, 'reembolsarPagamentoTotal' | 'conferirEstorno' | 'estornoJaFeito' | 'valorDevolvido'>;
 
 const NOME_DO_PROVEDOR: Record<string, string> = { mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' };
 const nomeDo = (provedor: string) => NOME_DO_PROVEDOR[provedor] ?? provedor;
@@ -196,6 +196,7 @@ export class EstornoPixService {
         this.logger.error(`estorno do pedido ${e.pedidoId}: ${err?.message ?? err}`);
       }
     }
+    await this.conferirValores().catch((err: any) => this.logger.error(`conferência do valor devolvido: ${err?.message ?? err}`));
     await this.avisarDiferencas().catch((err: any) => this.logger.error(`aviso das diferenças do estorno: ${err?.message ?? err}`));
     return { enfileirados, ...placar };
   }
@@ -250,9 +251,35 @@ export class EstornoPixService {
   }
 
   /** A falha do pedido de estorno: conta a tentativa e devolve à fila; na última, `falhou` + caso urgente (juntos). */
-  private async contarFalha(e: any, motivo: string, placar: { falhas: number; desistiu: number }): Promise<void> {
+  private async contarFalha(e: any, motivo: string, placar: { feitos?: number; falhas: number; desistiu: number }): Promise<void> {
     const ultima = Number(e.tentativas) + 1 >= TENTATIVAS_DO_ESTORNO;
     if (ultima) {
+      // ANTES de mandar a loja devolver à mão, a consulta de novo (FIN-R5-04, rodada 5): a resposta do pedido de estorno pode ter
+      // se perdido com o provedor já tendo devolvido. Devolvido por inteiro = feito (com o valor). Sem resposta agora: a vez volta
+      // (até 2 voltas a mais); depois disso, o caso — com o motivo de que não deu para confirmar.
+      let jaFeito: { feito: boolean; devolvido: number | null } | null = null;
+      try {
+        jaFeito = await this.cardapio.estornoJaFeito(e.tenantId, e.provedor, e.pagamento);
+      } catch (err: any) {
+        if (Number(e.tentativas) + 1 < TENTATIVAS_DO_ESTORNO + 2) {
+          const voltou = this.linhas(
+            await this.db.execute(sql`
+              update pedido_estorno set situacao = 'pendente', erro = ${`${motivo} (e a consulta do estorno não respondeu: ${String(err?.message ?? err).slice(0, 120)})`},
+                     tentativas = tentativas + 1, atualizado_em = clock_timestamp()
+               where ${this.daVez(e)}
+              returning id`),
+          );
+          if (voltou.length) placar.falhas++;
+          return;
+        }
+      }
+      if (jaFeito?.feito) {
+        if (await this.gravarFeito(e, null, true, jaFeito.devolvido)) {
+          placar.feitos = (placar.feitos ?? 0) + 1;
+          this.logger.log(`estorno do pedido ${e.pedidoId}: a consulta mostrou o Pix já devolvido (a resposta do pedido se perdeu) — feito`);
+        }
+        return;
+      }
       if (await this.fecharComCaso(e, { erro: motivo, contaTentativa: true }, this.mensagemDaFalha(e, motivo))) placar.desistiu++;
     } else {
       const gravou = this.linhas(
@@ -308,8 +335,9 @@ export class EstornoPixService {
       return;
     }
     // Ainda em processamento. Passou do prazo: uma pessoa confere no portal do provedor (com o protocolo).
-    // Os dias contam do RECEBIMENTO do protocolo (FIN-R4-06, rodada 4), não da linha da fila nem do Pix.
-    const dias = (Date.now() - new Date(e.protocoloEm ?? e.pedidoEm).getTime()) / 86_400_000;
+    // Os dias contam do RECEBIMENTO do protocolo (FIN-R4-06, rodada 4), não da linha da fila nem do Pix. O protocolo de ANTES da
+    // 524 (sem `protocolo_em` — FIN-R4-06, rodada 5): a janela começa NESTA conferência, e o marco fica gravado abaixo.
+    const dias = e.protocoloEm ? (Date.now() - new Date(e.protocoloEm).getTime()) / 86_400_000 : 0;
     if (dias > PRAZO_DO_DESFECHO_DIAS) {
       const mensagem = mensagemSemDesfecho(`do Pix do pedido #${e.numero ?? ''} (${brl(Number(e.valor))})`, String(e.provedor), String(e.protocolo));
       const erro = `sem o desfecho do ${nome} em ${PRAZO_DO_DESFECHO_DIAS} dias (protocolo ${e.protocolo})`;
@@ -317,9 +345,41 @@ export class EstornoPixService {
       return;
     }
     const devolveu = this.linhas(
-      await this.db.execute(sql`update pedido_estorno set situacao = 'pendente', atualizado_em = clock_timestamp() where ${this.daVez(e)} returning id`),
+      await this.db.execute(sql`
+        update pedido_estorno set situacao = 'pendente', protocolo_em = coalesce(protocolo_em, clock_timestamp()), atualizado_em = clock_timestamp()
+         where ${this.daVez(e)} returning id`),
     );
     if (devolveu.length) placar.emProcessamento++;
+  }
+
+  /**
+   * O VALOR de um estorno feito que ficou sem ele (FIN-R4-04, rodada 5): a leitura complementar falhou (o provedor fora do ar) ou
+   * nunca foi feita. Repete SÓ a leitura (`valorDevolvido`), nunca o estorno: com o valor, ele é gravado e `avisarDiferencas` avisa
+   * a diferença; o provedor que não informa fecha a conferência (`diferenca_avisada_em`, nada a avisar); fora do ar, a leitura volta
+   * em 5 min. Até 90 dias do "feito" (o prazo do Pix).
+   */
+  async conferirValores(): Promise<void> {
+    const faltam = this.linhas(
+      await this.db.execute(sql`
+        select e.id, e.tenant_id as "tenantId", e.provedor, e.estorno_id as "protocolo", pe.gateway_payment_id as "pagamento"
+          from pedido_estorno e join pedido_externo pe on pe.id = e.pedido_id
+         where e.situacao = 'feito' and e.devolvido is null and e.diferenca_avisada_em is null
+           and e.feito_em > now() - interval '90 days' and e.atualizado_em < now() - interval '5 minutes'
+         order by e.atualizado_em
+         limit ${POR_VOLTA}`),
+    );
+    for (const e of faltam) {
+      try {
+        const r = await this.cardapio.valorDevolvido(e.tenantId, e.provedor, String(e.pagamento), e.protocolo ? String(e.protocolo) : null);
+        if (r.informa && r.devolvido != null)
+          await this.db.execute(sql`update pedido_estorno set devolvido = ${r.devolvido}, atualizado_em = clock_timestamp() where id = ${e.id}::uuid and devolvido is null`);
+        else
+          await this.db.execute(sql`update pedido_estorno set diferenca_avisada_em = clock_timestamp() where id = ${e.id}::uuid and devolvido is null and diferenca_avisada_em is null`);
+      } catch (err: any) {
+        await this.db.execute(sql`update pedido_estorno set atualizado_em = clock_timestamp() where id = ${e.id}::uuid`);
+        this.logger.warn(`estorno ${e.id}: a leitura do valor devolvido não respondeu — tenta de novo em 5 min (${err?.message ?? err})`);
+      }
+    }
   }
 
   /**
