@@ -6,6 +6,7 @@ import { api, getCategoria, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
+import { tentativaDaLeitura, type TentativaDeLeitura } from '@/lib/leitura-da-etiqueta';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -91,11 +92,16 @@ export function EtiquetasSecao({
   const avisarSemVia = () =>
     toast.error('Aberta — a validade encurtou, mas não há impressora de etiqueta cadastrada: a nova via não saiu. Cadastre uma em Configurações › Equipamentos.');
 
+  // A tentativa de leitura (EST-R3-04): o reenvio do mesmo código depois de a resposta se perder leva a mesma chave e o servidor
+  // devolve o que a 1ª leitura fez — antes o 2º envio baixava o pote que o 1º tinha aberto.
+  const tentativa = useRef<TentativaDeLeitura | null>(null);
   async function ler(e: React.FormEvent) {
     e.preventDefault();
     if (!codigo.trim()) return;
+    tentativa.current = tentativaDaLeitura(tentativa.current, codigo, uuid);
     try {
-      const r: any = await api.lerEtiqueta(codigo.trim());
+      const r: any = await api.lerEtiqueta(codigo.trim(), tentativa.current.chave);
+      tentativa.current = null; // a resposta chegou: a próxima leitura é outra
       if (r?.acao === 'aberto' && r?.reimpresso && r?.impressa === false) avisarSemVia();
       else toast.success(r?.acao === 'aberto' ? (r?.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Etiqueta aberta (em uso).') : 'Etiqueta baixada.');
       setCodigo('');

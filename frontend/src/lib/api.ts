@@ -1400,8 +1400,8 @@ export const api = {
   etiquetasValidade: (soVivas = false) => req('/etiquetas-validade' + (soVivas ? '?situacao=vivas' : '')),
   criarEtiqueta: (body: Record<string, unknown>) =>
     req('/etiquetas-validade', { method: 'POST', body: JSON.stringify(body) }),
-  lerEtiqueta: (codigo: string) =>
-    req('/etiquetas-validade/ler', { method: 'POST', body: JSON.stringify({ codigo }) }),
+  lerEtiqueta: (codigo: string, chave?: string) =>
+    req('/etiquetas-validade/ler', { method: 'POST', body: JSON.stringify({ codigo, ...(chave ? { chave } : {}) }) }),
   buscarEtiqueta: (codigo: string) =>
     req('/etiquetas-validade/buscar', { method: 'POST', body: JSON.stringify({ codigo }) }),
   abrirEtiqueta: (id: string) => req(`/etiquetas-validade/${id}/abrir`, { method: 'POST', body: '{}' }),

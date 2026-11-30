@@ -1196,6 +1196,9 @@ export const recebimentoItem = pgTable('recebimento_item', {
   custoUnitario: numeric('custo_unitario'),
   divergencia: text('divergencia').notNull().default('ok'),
   validade: date('validade'),
+  // A escolha da validade na nota avulsa (mig 533, EST-R3-01): "sem validade" e "não sei" (a validade fica pendente no lote).
+  validadeIndefinida: boolean('validade_indefinida').notNull().default(false),
+  validadePendente: boolean('validade_pendente').notNull().default(false),
   fotoRef: text('foto_ref'),
   obs: text('obs'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -3927,6 +3930,8 @@ export const etiquetaValidade = pgTable('etiqueta_validade', {
   virouPerda: boolean('virou_perda'),
   desperdicioId: uuid('desperdicio_id'),
   criadoPorId: uuid('criado_por_id'),
+  // A chave da última LEITURA do código que mudou a etiqueta (mig 533, EST-R3-04): a mesma leitura repetida devolve o que a 1ª fez.
+  leituraChave: text('leitura_chave'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),

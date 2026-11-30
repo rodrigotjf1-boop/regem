@@ -29,7 +29,7 @@ import { saldoLoteSql } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
-import { dataNoFuso, hojeISO, horaNoFuso } from '../../common/data';
+import { dataNoFusoDaLoja, hojeISO, horaNoFuso } from '../../common/data';
 import { DesperdicioService } from '../desperdicio/desperdicio.service';
 import { candidatosCodigoLido, escolherPorCodigoLido } from './codigo-lido';
 import {
@@ -65,11 +65,36 @@ const addDias = (iso: string, d: number) => {
  * a validade de fechado: o lote que vence 01/12, aberto em 24/11 com 2 dias de aberto, saía com 01/12 em vez de 26/11.
  * Sem os dias de aberto cadastrados, fica a validade original.
  */
-export function validadeJaAberta(validadeOriginal: string, diasAberto: number | null | undefined): string {
+export function validadeJaAberta(validadeOriginal: string, diasAberto: number | null | undefined, hoje: string = hojeISO()): string {
   if (diasAberto == null || !Number.isFinite(Number(diasAberto))) return validadeOriginal;
-  const aberta = addDias(hojeISO(), Number(diasAberto));
+  const aberta = addDias(hoje, Number(diasAberto));
   return aberta < validadeOriginal ? aberta : validadeOriginal;
 }
+
+/**
+ * O FUSO da etiqueta (EST-R1-09 da auditoria do Estoque, rodada 3): o da loja dela (`unidade.timezone`); sem loja, o das lojas da
+ * empresa quando todas têm o mesmo; senão `null` (a contingência do projeto, o fuso da operação). Às 23h15 de 27/11 em Manaus o
+ * fuso de São Paulo já está em 28/11 — a etiqueta de 2 dias saía fabricada em 28/11 e vencendo em 30/11 (o certo: 27/11 e 29/11).
+ */
+export async function fusoDaEtiqueta(exec: any, tenantId: string, unidadeId: string | null): Promise<string | null> {
+  const r: any = unidadeId
+    ? await exec.execute(sql`select timezone from unidade where id = ${unidadeId} and tenant_id = ${tenantId}`)
+    : await exec.execute(sql`select distinct timezone from unidade where tenant_id = ${tenantId} and deleted_at is null`);
+  const fusos = (r.rows ?? r).map((x: any) => x.timezone).filter(Boolean);
+  return fusos.length === 1 ? String(fusos[0]) : null;
+}
+const hojeNoFuso = (fuso: string | null, agora: Date = new Date()) => dataNoFusoDaLoja(agora, fuso);
+const horaNoFusoDaEtiqueta = (d: Date, fuso: string | null) => {
+  if (!fuso) return horaNoFuso(d);
+  try {
+    return d.toLocaleTimeString('en-GB', { timeZone: fuso, hour12: false }).slice(0, 5);
+  } catch {
+    return horaNoFuso(d);
+  }
+};
+
+/** A chave de uma tentativa do cliente (gaveta, leitura): o formato que o servidor aceita; fora dele, sem chave. */
+const chaveDoCliente = (c: unknown): string | null => (typeof c === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(c) ? c : null);
 
 @Injectable()
 export class EtiquetaValidadeService {
@@ -269,7 +294,11 @@ export class EtiquetaValidadeService {
     if (!dto.produtoId && !dto.fichaId && !dto.itemId && !dto.loteId)
       throw new BadRequestException('Escolha um produto, ficha, insumo ou lote.');
     const usado = dto.tipoUso === 'usado';
-    const fabricacao = dto.fabricacao || hojeISO();
+    // "Hoje" no fuso da LOJA da etiqueta (EST-R1-09): a fabricação, o "usado a partir de hoje" e a hora impressa.
+    const lojaDaEtiqueta = atual ?? dto.unidadeId ?? null;
+    const fuso = await fusoDaEtiqueta(this.db, tenantId, lojaDaEtiqueta);
+    const hoje = hojeNoFuso(fuso);
+    const fabricacao = dto.fabricacao || hoje;
 
     // Nome + validade da fonte. Produto/ficha usam DIAS (fechado/aberto); insumo
     // (item_estoque) tem uma DATA de validade absoluta cadastrada.
@@ -292,16 +321,10 @@ export class EtiquetaValidadeService {
         throw new BadRequestException(
           'Este lote foi recebido com validade indefinida — não há data para a etiqueta.',
         );
-      // O saldo de AGORA (EST-R2-09): a lista pode ter sido aberta antes da perda que zerou o lote.
-      const lido: any = await this.db.execute(
-        sql`select ${saldoLoteSql('l')} as saldo from lote l where l.id = ${lt.id} and l.tenant_id = ${tenantId}`,
-      );
-      const s = (lido.rows ?? lido)[0];
-      if (!(Number(s?.saldo) > 0))
-        throw new ConflictException('Este lote já acabou: não há o que etiquetar dele. Atualize a lista.');
+      // O saldo de AGORA (EST-R2-09) é conferido DENTRO da transação que grava, com o lote travado (abaixo).
       descricao = lt.nome;
       unidadeMedida = lt.unidadeMedida;
-      validade = validadeJaAberta(String(lt.validade).slice(0, 10), usado ? lt.diasAberto : null);
+      validade = validadeJaAberta(String(lt.validade).slice(0, 10), usado ? lt.diasAberto : null, hoje);
       // O insumo vai junto: é por ele que `abrir()` recalcula a validade após aberto.
       itemIdOk = lt.itemId;
       loteIdOk = lt.id;
@@ -312,7 +335,7 @@ export class EtiquetaValidadeService {
         throw new BadRequestException('Cadastre a validade do insumo antes de gerar a etiqueta.');
       descricao = it.nome;
       unidadeMedida = it.unidadeMedida;
-      validade = validadeJaAberta(String(it.validade).slice(0, 10), usado ? it.validadeAbertoDias : null);
+      validade = validadeJaAberta(String(it.validade).slice(0, 10), usado ? it.validadeAbertoDias : null, hoje);
     } else {
       let diasFechado: number | null = null;
       let diasAberto: number | null = null;
@@ -336,14 +359,14 @@ export class EtiquetaValidadeService {
         throw new BadRequestException(
           usado ? 'Cadastre a validade após aberto no produto/ficha.' : 'Cadastre a validade fechado no produto/ficha.',
         );
-      validade = addDias(usado ? hojeISO() : fabricacao, dias);
+      validade = addDias(usado ? hoje : fabricacao, dias);
     }
     const qtd = Math.max(1, Math.min(50, Number(dto.quantidade) || 1));
 
     const template = await this.getTemplate(tenantId);
     const nomeLoja = await this.nomeDaLojaNaEtiqueta(tenantId, atual);
     const extras = await this.extrasDaEtiqueta(tenantId, {
-      atorId, loteId: loteIdOk, fabricacao, criadaEm: new Date(),
+      atorId, loteId: loteIdOk, fabricacao, criadaEm: new Date(), fuso,
     });
     // A impressora que recebe, decidida ANTES (EST-R2-18): sem ela a etiqueta fica só no sistema — nasce SEM "impressa em" e
     // a resposta diz que nenhuma via entrou na fila. Antes nascia "impressa" e a tela dizia "enviada à impressão".
@@ -352,9 +375,8 @@ export class EtiquetaValidadeService {
     // e a falha na 2ª deixava a 1ª ativa, fora do resultado e da auditoria — o operador repetia e ficavam 4 de 3. Agora as
     // etiquetas e as vias entram juntas ou nada entra. Com a chave da intenção (uma por gaveta), cada etiqueta nasce com o
     // id `chave + posição`: o reenvio depois de a resposta se perder devolve o conjunto já gerado, sem gerar nem imprimir de novo.
-    const chave = typeof dto.chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(dto.chave) ? dto.chave : null;
+    const chave = chaveDoCliente(dto.chave);
     const ids = chave ? Array.from({ length: qtd }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i))) : [];
-    const codigos = this.gerarCodigos(qtd);
     const { criadas, vias, repetida } = await this.db.transaction(async (tx) => {
       // A MESMA chave com OUTRO conteúdo (DP-10 da conferência da R2, 30/11/2026): a chave é da gaveta, não do conteúdo — a
       // resposta se perdia, a pessoa trocava o lote ou a quantidade e mandava de novo; a repetição devolvia as etiquetas do lote
@@ -381,6 +403,21 @@ export class EtiquetaValidadeService {
           return { criadas: anteriores, vias: 0, repetida: true };
         }
       }
+      // O SALDO DO LOTE dentro da transação, com o lote TRAVADO (EST-R2-09 da auditoria do Estoque, rodada 3): a leitura vinha
+      // antes da transação, e a perda dos 3 kg gravada entre as duas deixava nascer a etiqueta fechada de um lote zerado. A perda
+      // trava os lotes do insumo (`consumirLotes`, `for update`): quem chega depois espera o outro terminar e lê o saldo que ficou
+      // (a soma é uma consulta à parte, depois da trava — em READ COMMITTED cada comando vê o que já foi confirmado). E vem DEPOIS
+      // da conferência da chave (EST-R2-11): o reenvio idêntico de um lote que se esgotou depois do 1º sucesso devolve o que foi
+      // gravado, em vez de 409.
+      if (loteIdOk) {
+        await tx.execute(sql`select id from lote where id = ${loteIdOk} and tenant_id = ${tenantId} for share`);
+        const lido: any = await tx.execute(
+          sql`select ${saldoLoteSql('l')} as saldo from lote l where l.id = ${loteIdOk} and l.tenant_id = ${tenantId}`,
+        );
+        if (!(Number((lido.rows ?? lido)[0]?.saldo) > 0))
+          throw new ConflictException('Este lote já acabou: não há o que etiquetar dele. Atualize a lista.');
+      }
+      const codigos = await this.codigosLivres(tx, tenantId, qtd);
       const rows: any[] = await tx
         .insert(etiquetaValidade)
         .values(
@@ -441,11 +478,32 @@ export class EtiquetaValidadeService {
     return { criadas: criadas.length, etiquetas: criadas, vias, semImpressora: !equipamentoId, repetida };
   }
 
-  /** Códigos distintos para um lote de etiquetas gravado de uma vez (o mesmo milissegundo não repete o código). */
-  private gerarCodigos(qtd: number): string[] {
-    const vistos = new Set<string>();
-    while (vistos.size < qtd) vistos.add(this.gerarCodigo());
-    return [...vistos];
+  /**
+   * Códigos LIVRES na empresa para `qtd` etiquetas (EST-R3-05 da auditoria do Estoque, rodada 3): duas emissões no mesmo
+   * milissegundo com o mesmo sufixo aleatório davam o MESMO código a embalagens de lotes diferentes — o gerador só conferia
+   * dentro da própria emissão. Agora, com a empresa travada para os códigos (trava da TRANSAÇÃO; some no commit), o código que já
+   * existe na empresa é trocado por outro. Sem índice único de propósito: a etiqueta sincroniza nos dois sentidos (V24, ERR-159) —
+   * um índice faria o sync recusar para sempre a etiqueta que a loja e a nuvem gerassem com o mesmo código. Chamar DENTRO da
+   * transação que grava.
+   */
+  private async codigosLivres(tx: any, tenantId: string, qtd: number): Promise<string[]> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`etiqueta-codigo:${tenantId}`}), 0)`);
+    const escolhidos = new Set<string>();
+    for (let volta = 0; escolhidos.size < qtd; volta++) {
+      if (volta > 20) throw new ConflictException('Não consegui gerar códigos livres para as etiquetas. Tente de novo.');
+      const candidatos = new Set<string>();
+      while (candidatos.size < qtd - escolhidos.size) {
+        const c = this.gerarCodigo();
+        if (!escolhidos.has(c)) candidatos.add(c);
+      }
+      const lista = [...candidatos];
+      const r: any = await tx.execute(
+        sql`select codigo from etiqueta_validade where tenant_id = ${tenantId} and codigo in (${sql.join(lista.map((c) => sql`${c}`), sql`, `)})`,
+      );
+      const usados = new Set((r.rows ?? r).map((x: any) => String(x.codigo)));
+      for (const c of lista) if (!usados.has(c)) escolhidos.add(c);
+    }
+    return [...escolhidos];
   }
 
   private gerarCodigo(): string {
@@ -512,13 +570,14 @@ export class EtiquetaValidadeService {
   // para o log e ela é impressa sem o dado.
   private async extrasDaEtiqueta(
     tenantId: string,
-    o: { atorId: string | null; loteId: string | null; fabricacao?: string | null; criadaEm: Date },
+    o: { atorId: string | null; loteId: string | null; fabricacao?: string | null; criadaEm: Date; fuso?: string | null },
   ): Promise<Pick<DadosEtiqueta, 'hora' | 'responsavel' | 'lote' | 'fornecedor'>> {
     const extras: Pick<DadosEtiqueta, 'hora' | 'responsavel' | 'lote' | 'fornecedor'> = {};
     // A hora só vale quando a etiqueta nasce NO DIA da manipulação: numa reimpressão de
-    // outro dia (ou com a fabricação informada à mão) ela seria a hora de outra coisa.
-    if (o.fabricacao && dataNoFuso(o.criadaEm) === String(o.fabricacao).slice(0, 10))
-      extras.hora = horaNoFuso(o.criadaEm);
+    // outro dia (ou com a fabricação informada à mão) ela seria a hora de outra coisa. O dia e a hora são os da LOJA (EST-R1-09).
+    const fuso = o.fuso ?? null;
+    if (o.fabricacao && hojeNoFuso(fuso, o.criadaEm) === String(o.fabricacao).slice(0, 10))
+      extras.hora = horaNoFusoDaEtiqueta(o.criadaEm, fuso);
     try {
       if (o.atorId) {
         const [c] = await this.db
@@ -577,7 +636,7 @@ export class EtiquetaValidadeService {
   // Roda DENTRO da transação de quem travou a etiqueta (`abrirComTrava`, EST-F-04 da revisão de 25/11/2026): antes, dois
   // aparelhos que abriam o mesmo pote leram "fechado" os dois e criaram DUAS substitutas em uso — dois códigos válidos
   // para o mesmo pote e duas perdas possíveis. A reimpressão sai DEPOIS do commit (quem chama), nunca de dentro.
-  private async abrirEtiquetaRow(tx: any, e: any, atorId: string | null) {
+  private async abrirEtiquetaRow(tx: any, e: any, atorId: string | null, leituraChave: string | null = null) {
     let diasAberto: number | null = null;
     if (e.produtoId) {
       const [p] = await tx.select({ ab: produto.validadeAbertoDias }).from(produto).where(eq(produto.id, e.produtoId));
@@ -589,11 +648,13 @@ export class EtiquetaValidadeService {
       const [it] = await tx.select({ ab: itemEstoque.validadeAbertoDias }).from(itemEstoque).where(eq(itemEstoque.id, e.itemId));
       diasAberto = it?.ab ?? null;
     }
-    const cand = diasAberto != null ? addDias(hojeISO(), diasAberto) : null;
+    // "Hoje" no fuso da LOJA da etiqueta (EST-R1-09).
+    const hoje = diasAberto != null ? hojeNoFuso(await fusoDaEtiqueta(tx, e.tenantId, e.unidadeId ?? null)) : null;
+    const cand = diasAberto != null && hoje ? addDias(hoje, diasAberto) : null;
     // Encurtou a validade ao abrir → ANULA a antiga (status 'substituida') e CRIA uma
     // NOVA etiqueta (novo QR) que a sobrepõe. Assim o QR antigo passa a ser inválido.
     if (cand && cand < String(e.validade).slice(0, 10)) {
-      const codigo = this.gerarCodigo();
+      const [codigo] = await this.codigosLivres(tx, e.tenantId, 1); // código livre na empresa (EST-R3-05)
       const [nova] = await tx
         .insert(etiquetaValidade)
         .values({
@@ -620,14 +681,14 @@ export class EtiquetaValidadeService {
         .returning();
       await tx
         .update(etiquetaValidade)
-        .set({ status: 'substituida', substituidaPorId: nova.id, baixadoEm: new Date(), baixadoPorId: atorId, updatedAt: new Date() })
+        .set({ status: 'substituida', substituidaPorId: nova.id, baixadoEm: new Date(), baixadoPorId: atorId, leituraChave, updatedAt: new Date() })
         .where(eq(etiquetaValidade.id, e.id));
       return { acao: 'aberto', reimpresso: true, substituida: true, etiqueta: nova, anteriorId: e.id };
     }
     // Não encurta → só abre a MESMA etiqueta (a via física continua válida).
     const [row] = await tx
       .update(etiquetaValidade)
-      .set({ status: 'em_uso', tipo: 'usado', abertura: new Date(), baixadoPorId: atorId, updatedAt: new Date() })
+      .set({ status: 'em_uso', tipo: 'usado', abertura: new Date(), baixadoPorId: atorId, leituraChave, updatedAt: new Date() })
       .where(eq(etiquetaValidade.id, e.id))
       .returning();
     return { acao: 'aberto', reimpresso: false, substituida: false, etiqueta: row };
@@ -664,7 +725,14 @@ export class EtiquetaValidadeService {
           isNull(etiquetaValidade.deletedAt),
         ),
       );
-    return escolherPorCodigoLido(candidatos, achadas);
+    const e = escolherPorCodigoLido(candidatos, achadas);
+    // CÓDIGO AMBÍGUO (EST-R3-05): antes da trava dos códigos, duas emissões podiam gravar o mesmo código em embalagens de lotes
+    // diferentes. Com duas etiquetas no código lido, a leitura não escolhe uma por palpite — nada muda e a pessoa usa a lista.
+    if (e && achadas.filter((a: any) => a.codigo === e.codigo).length > 1)
+      throw new ConflictException(
+        'Este código está em mais de uma etiqueta (código repetido de antes da correção). Nada mudou: abra ou baixe a embalagem pela lista de Etiquetas, conferindo o produto e o lote.',
+      );
+    return e;
   }
 
   // Busca a etiqueta pelo código (read-only) — o ponto de baixa lê, mostra e decide
@@ -715,6 +783,7 @@ export class EtiquetaValidadeService {
       loteId: e.loteId ?? null,
       fabricacao: e.fabricacao,
       criadaEm: e.createdAt ? new Date(e.createdAt) : new Date(),
+      fuso: await fusoDaEtiqueta(db, e.tenantId, e.unidadeId ?? null),
     });
     return this.enfileirarImpressao(e.tenantId, e.unidadeId ?? null, undefined, template, {
       loja: nomeLoja,
@@ -761,16 +830,30 @@ export class EtiquetaValidadeService {
   // Leitura do código: fechado → em uso (recalcula/reimprime) → baixado.
   // A situação é RELIDA com a etiqueta travada (EST-F-04): duas leituras juntas do mesmo código não abrem duas vezes nem
   // baixam o pote que a outra acabou de abrir.
-  async lerCodigo(tenantId: string, atorId: string | null, codigo: string) {
+  //
+  // A MESMA LEITURA repetida (EST-R3-04 da auditoria do Estoque, rodada 3): a resposta da 1ª leitura se perdia, o leitor mandava
+  // o código de novo e a 2ª chamada BAIXAVA (consumido) o pote que a 1ª tinha acabado de abrir. A tela manda a chave da tentativa
+  // (`chave`, uma por leitura); a etiqueta guarda a da leitura que a mudou, e a mesma chave de novo devolve o que a 1ª fez, sem
+  // mudar nada. Uma leitura deliberada nova vem com outra chave. Sem chave (leitor antigo), vale como sempre.
+  async lerCodigo(tenantId: string, atorId: string | null, codigo: string, chaveDaLeitura?: unknown) {
+    const leitura = chaveDoCliente(chaveDaLeitura);
     const achada = await this.acharPorCodigoLido(tenantId, codigo);
     if (!achada) throw new NotFoundException('Código não encontrado.');
     return this.comTrava(tenantId, achada.id, async (tx, e) => {
-      if (e.status === 'fechado') return this.viaDaSubstituta(tx, await this.abrirEtiquetaRow(tx, e, atorId));
+      if (leitura && e.leituraChave === leitura) {
+        if (e.status === 'substituida' && e.substituidaPorId) {
+          const [nova] = await tx.select().from(etiquetaValidade).where(eq(etiquetaValidade.id, e.substituidaPorId));
+          return { acao: 'aberto', reimpresso: true, impressa: !!nova?.impressaEm, etiqueta: nova ?? e, repetida: true };
+        }
+        if (e.status === 'em_uso') return { acao: 'aberto', reimpresso: false, etiqueta: e, repetida: true };
+        if (e.status === 'baixado') return { acao: 'baixado', etiqueta: e, repetida: true };
+      }
+      if (e.status === 'fechado') return this.viaDaSubstituta(tx, await this.abrirEtiquetaRow(tx, e, atorId, leitura));
       if (e.status === 'em_uso') {
         // Já aberta → baixa (consumido).
         const [row] = await tx
           .update(etiquetaValidade)
-          .set({ status: 'baixado', baixadoEm: new Date(), baixadoPorId: atorId, updatedAt: new Date() })
+          .set({ status: 'baixado', baixadoEm: new Date(), baixadoPorId: atorId, leituraChave: leitura, updatedAt: new Date() })
           .where(eq(etiquetaValidade.id, e.id))
           .returning();
         return { acao: 'baixado', etiqueta: row };
@@ -790,7 +873,7 @@ export class EtiquetaValidadeService {
       this.exigirViva(e, 'finalizar');
       const [row] = await tx
         .update(etiquetaValidade)
-        .set({ status: 'baixado', baixadoEm: new Date(), baixadoPorId: atorId, virouPerda: false, updatedAt: new Date() })
+        .set({ status: 'baixado', baixadoEm: new Date(), baixadoPorId: atorId, virouPerda: false, leituraChave: null, updatedAt: new Date() })
         .where(eq(etiquetaValidade.id, id))
         .returning();
       return row;
@@ -843,7 +926,7 @@ export class EtiquetaValidadeService {
 
       const [row] = await tx
         .update(etiquetaValidade)
-        .set({ status: 'vencido', virouPerda: true, desperdicioId: d.id, baixadoEm: new Date(), baixadoPorId: atorId, updatedAt: new Date() })
+        .set({ status: 'vencido', virouPerda: true, desperdicioId: d.id, baixadoEm: new Date(), baixadoPorId: atorId, leituraChave: null, updatedAt: new Date() })
         .where(eq(etiquetaValidade.id, id))
         .returning();
       return { row, baixouEstoque: baixa, descricao: e.descricao, itemId: e.itemId };
