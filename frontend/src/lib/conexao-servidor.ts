@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { api, getToken, medirServidor } from '@/lib/api';
-import { umaPorVez } from '@/lib/conexao-servidor-regras';
+import { presencaQueSoAplicaAMaisNova, umaPorVez } from '@/lib/conexao-servidor-regras';
 
 // CONEXÃO PC ↔ SERVIDOR DA LOJA (parte 1b — protótipo aprovado em 20/10/2026, mockups/regem-conexao-servidor.html
 // peça 2). UMA medição para a tela inteira: o indicador "Servidor da loja", o aviso de queda e o status do PDV e
@@ -88,14 +88,18 @@ const medir = umaPorVez(async (): Promise<{ ok: boolean; ms: number | null }> =>
   return r;
 });
 
+// A presença tem prazo e só a resposta da MAIS NOVA vale (EDGE-R3-08): a atrasada, que chegava depois da que já informava a
+// recuperação, voltava a faixa para "sem conexão com a nuvem". Falha ou prazo: a medição já mostra a queda; servidor antigo sem
+// a rota: o indicador segue sem o detalhe.
+export const PRESENCA_PRAZO_MS = 20_000;
+const presenca = presencaQueSoAplicaAMaisNova(
+  () => api.edgePresenca() as Promise<any>,
+  (r: any) => mudar({ servidor: r?.servidor ?? null, pc: r?.pc ?? null, terminal: r?.terminal ?? null, nuvem: r?.nuvem ?? null }),
+  PRESENCA_PRAZO_MS,
+);
 async function avisarPresenca() {
   if (!EDGE || !getToken()) return;
-  try {
-    const r: any = await api.edgePresenca();
-    mudar({ servidor: r?.servidor ?? null, pc: r?.pc ?? null, terminal: r?.terminal ?? null, nuvem: r?.nuvem ?? null });
-  } catch {
-    /* a medição já mostra a queda; servidor antigo sem a rota: o indicador segue sem o detalhe */
-  }
+  await presenca();
 }
 
 const aoVoltar = () => {
