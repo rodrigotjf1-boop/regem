@@ -317,6 +317,14 @@ try {
       if ($txt.Contains($bak.Name) -and $txt -match 'Versao instalada: (\d+\.\d+\.\d+)') { $script:alvo = $Matches[1]; break }
     }
   }
+  # EDGE-R5-08 (auditoria do edge, rodada 5, 01/12/2026): o backup legado sem versao.txt e sem o log que o identificasse
+  # voltava os arquivos da v2, CONSERVAVA o APP_VERSION da v3 e terminava "ok" com a versao nula (a saude aceitava qualquer
+  # versao). Sem identificar a versao do conjunto por uma fonte confiavel, a reversao para AQUI - antes de parar os servicos
+  # e de trocar qualquer coisa: o codigo e o APP_VERSION so mudam juntos.
+  if (-not (Chave-DaVersao $script:alvo)) {
+    $script:alvo = $null
+    throw ("nao deu para identificar a versao guardada no backup $($bak.Name) (sem versao.txt e sem o log da atualizacao que o gravou) - a reversao foi interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao $versaoAtual. Fale com o suporte.")
+  }
   Diga ("Revertendo {0} -> {1} a partir de {2}" -f $versaoAtual, $(if ($script:alvo) { $script:alvo } else { '(versao nao registrada)' }), $bak.Name)
   Prog "revertendo" 20
 
@@ -350,10 +358,9 @@ try {
     Sobrepor-ScriptsDoEdge $edgeBak (Join-Path $Raiz 'edge') (Join-Path $desfeito 'edge-atual') $diario
   }
 
-  if ($script:alvo) {
-    $diario.Add(@{ item = 'APP_VERSION'; acao = 'gravado'; de = $versaoAtual })
-    Grava-AppVersion $envFile $script:alvo; Diga "APP_VERSION = $($script:alvo)."
-  }
+  # A versao foi identificada antes da troca (EDGE-R5-08): o APP_VERSION acompanha o codigo SEMPRE.
+  $diario.Add(@{ item = 'APP_VERSION'; acao = 'gravado'; de = $versaoAtual })
+  Grava-AppVersion $envFile $script:alvo; Diga "APP_VERSION = $($script:alvo)."
   # A tela avisa se o gestor tentar instalar de novo a versao que ele acabou de reverter.
   $marcaRevertida = Join-Path $script:logDir 'update-revertida.txt'
   $diario.Add(@{ item = 'update-revertida.txt'; acao = 'marcado'; arquivo = $marcaRevertida
@@ -374,7 +381,8 @@ try {
 
   Subir-Servicos
   Prog "verificando" 90
-  $motivo = if ($script:alvo) { Checar-Saude $porta $script:alvo 150 } else { Checar-Saude $porta '' 150 }
+  # A saude confere a versao identificada (nunca '' - qualquer versao passava; EDGE-R5-08).
+  $motivo = Checar-Saude $porta $script:alvo 150
   # O backup foi consumido: o que sobrou dele (dump, scripts) vai junto com a versao afastada (DP-5: so apaga a pasta vazia).
   $copiaGuardada = Guardar-SobrasDoBackup $bak.FullName $desfeito $nomeDoDump
   # EDGE-R3-03 (rodada 4): a pasta DESTA reversao (onde a copia do banco acabou de ser guardada) nunca e podada - com o

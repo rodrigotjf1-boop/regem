@@ -196,9 +196,12 @@ function Decifrar-Arquivo($de, $para) {
 # EDGE-R5-03 (auditoria do edge, rodada 5): o servico que o Windows NAO listava (Get-Service sem resposta para o
 # RegemEdgeSync) passava como saudavel - so o listado como parado reprovava. Agora cada servico obrigatorio tem de ESTAR na
 # lista e rodando; o que falta reprova pelo nome.
+# EDGE-R5-08: a versao esperada e obrigatoria - sem ela o /ping de QUALQUER versao aprovava (a reversao de um backup sem
+# versao identificada terminava "ok" com o codigo da v2 e o APP_VERSION da v3).
 function Checar-Saude($porta, $versao, $segundos = 120) {
   # Stop + stderr de nativo = erro fatal no PS 5.1 (licao do #457): aqui o codigo le o rc.
   $ErrorActionPreference = 'Continue'
+  if (-not "$versao".Trim()) { return "a versao esperada nao foi informada - sem ela nao da para conferir se o codigo e o APP_VERSION batem" }
   $saude = Join-Path $script:Raiz 'edge\saude-local.mjs'
   $fim = (Get-Date).AddSeconds($segundos)
   $ultimo = ''

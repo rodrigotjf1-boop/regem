@@ -112,31 +112,54 @@ describe('EDGE-R5-03: a saúde exige a PRESENÇA e o estado de cada serviço obr
     expect(saude('ativo', TODOS).motivo).toBeNull();
   });
 
-  // O reverter.ps1 INTEIRO numa raiz de teste: a v3 instalada, o backup da v2 (associado à instalação da v3).
-  const reverter = (nome: string, estados: Record<string, string>) => {
-    const caso = join(pasta, `rev-${nome}`);
-    const raiz = join(caso, 'backend');
-    const bak = join(raiz, 'backup-20261130-010000');
-    mkdirSync(join(raiz, 'dist'), { recursive: true });
-    mkdirSync(join(bak, 'dist'), { recursive: true });
-    writeFileSync(join(raiz, 'dist', 'main.js'), 'v3');
-    writeFileSync(join(bak, 'dist', 'main.js'), 'v2');
-    writeFileSync(join(raiz, '.env.local'), 'APP_VERSION=3.0.0\r\nPORT=3001\r\n');
-    writeFileSync(join(bak, 'versao.txt'), '2.0.0');
-    writeFileSync(join(bak, 'instalacao.json'), JSON.stringify({ de: '2.0.0', para: '3.0.0', seq: 1 }));
-    return rodar(`rev-${nome}`, [
-      ...windowsFalso(estados),
-      `$env:Path = ${aspas(bin)} + ';' + $env:Path`,
-      '$falhou = $null',
-      `try { & ${aspas(REVERTER)} -Raiz ${aspas(raiz)} *> $null } catch { $falhou = $_.Exception.Message }`,
-      '$rc = $LASTEXITCODE',
-      `$st = [IO.File]::ReadAllText(${aspas(join(raiz, 'logs', 'update-status.json'))}) | ConvertFrom-Json`,
-      `$av = ([IO.File]::ReadAllLines(${aspas(join(raiz, '.env.local'))}) | Where-Object { $_ -like 'APP_VERSION=*' })`,
-      `$o = @{ rc = $rc; falhou = $falhou; fase = $st.fase; erro = $st.erro; versao = $st.versao; app = "$av"; codigo = [IO.File]::ReadAllText(${aspas(join(raiz, 'dist', 'main.js'))}) }`,
-      "Write-Output ('RESULTADO=' + ($o | ConvertTo-Json -Compress))",
+  comPs('o Checar-Saude não aprova sem a versão esperada (qualquer versão passava) — EDGE-R5-08', () => {
+    const raiz = join(pasta, 'saude-sem-versao');
+    mkdirSync(join(raiz, 'edge'), { recursive: true });
+    writeFileSync(join(raiz, '.env.local'), 'APP_VERSION=3.0.0\r\n');
+    const r = rodar('saude-sem-versao', [
+      ...windowsFalso(TODOS),
+      `$script:Raiz = ${aspas(raiz)}; $script:nodeExe = ${aspas(join(bin, 'node.cmd'))}`,
+      "$script:Servicos = @('RegemEdgeApi', 'RegemEdgeSync', 'RegemEdgeImpressao', 'RegemEdgeWeb')",
+      carregar(COMUM, 'Checar-Saude'),
+      "$m = Checar-Saude 3001 '' 5",
+      "Write-Output ('RESULTADO=' + (ConvertTo-Json -Compress -InputObject @{ motivo = $m }))",
     ]);
-  };
+    // antes: $null (aprovado) — o saude-local.mjs sem a versão esperada sai 0 para qualquer /ping
+    expect(r.motivo).toMatch(/a versao esperada nao foi informada/);
+  });
+});
 
+// O reverter.ps1 INTEIRO numa raiz de teste: a v3 instalada (código, site e APP_VERSION), o backup da v2. Por padrão, o
+// backup associado à instalação da v3; `bk` monta o LEGADO (sem a associação), com ou sem versao.txt e o log que o identifica.
+type Bk = { versao?: string; associado?: boolean; log?: string };
+const reverter = (nome: string, estados: Record<string, string>, bk: Bk = { versao: '2.0.0', associado: true }) => {
+  const caso = join(pasta, `rev-${nome}`);
+  const raiz = join(caso, 'backend');
+  const bak = join(raiz, 'backup-20261130-010000');
+  for (const d of [join(raiz, 'dist'), join(raiz, 'web'), join(raiz, 'logs'), join(bak, 'dist'), join(bak, 'web')]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(raiz, 'dist', 'main.js'), 'v3');
+  writeFileSync(join(bak, 'dist', 'main.js'), 'v2');
+  writeFileSync(join(raiz, 'web', 'index.html'), 'v3');
+  writeFileSync(join(bak, 'web', 'index.html'), 'v2');
+  writeFileSync(join(raiz, '.env.local'), 'APP_VERSION=3.0.0\r\nPORT=3001\r\n');
+  if (bk.versao) writeFileSync(join(bak, 'versao.txt'), bk.versao);
+  if (bk.associado) writeFileSync(join(bak, 'instalacao.json'), JSON.stringify({ de: bk.versao, para: '3.0.0', seq: 1 }));
+  if (bk.log) writeFileSync(join(raiz, 'logs', 'atualizar-20261130-010000.log'), bk.log);
+  return rodar(`rev-${nome}`, [
+    ...windowsFalso(estados),
+    `$env:Path = ${aspas(bin)} + ';' + $env:Path`,
+    '$falhou = $null',
+    `try { & ${aspas(REVERTER)} -Raiz ${aspas(raiz)} *> $null } catch { $falhou = $_.Exception.Message }`,
+    '$rc = $LASTEXITCODE',
+    `$st = [IO.File]::ReadAllText(${aspas(join(raiz, 'logs', 'update-status.json'))}) | ConvertFrom-Json`,
+    `$av = ([IO.File]::ReadAllLines(${aspas(join(raiz, '.env.local'))}) | Where-Object { $_ -like 'APP_VERSION=*' })`,
+    `$o = @{ rc = $rc; falhou = $falhou; fase = $st.fase; erro = $st.erro; versao = $st.versao; app = "$av"`,
+    `  codigo = [IO.File]::ReadAllText(${aspas(join(raiz, 'dist', 'main.js'))}); web = [IO.File]::ReadAllText(${aspas(join(raiz, 'web', 'index.html'))}) }`,
+    "Write-Output ('RESULTADO=' + ($o | ConvertTo-Json -Compress))",
+  ]);
+};
+
+describe('EDGE-R5-03 na reversão: o reverter.ps1 de verdade não termina "ok" sem o Sync', () => {
   comPs('a reversão (reverter.ps1 de verdade) com o Sync ausente → erro com o nome e código de saída 2; com os quatro → ok', () => {
     const r = reverter('ausente', SEM_SYNC);
     // antes: fase "ok", código 0 — "Versao anterior restaurada e servicos no ar." sem o Sync
@@ -153,5 +176,38 @@ describe('EDGE-R5-03: a saúde exige a PRESENÇA e o estado de cada serviço obr
     const comum = readFileSync(COMUM, 'utf8');
     expect(comum).not.toMatch(/if \(\$svc -and \$svc\.Status -ne 'Running'\)/);
     for (const f of [REVERTER, ATUALIZAR, COMUM]) expect([...readFileSync(f, 'utf8')].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
+  });
+});
+
+// EDGE-R5-08 — a reversão de um backup LEGADO sem versao.txt e sem o log que o identificasse recompunha os arquivos da v2,
+// CONSERVAVA o APP_VERSION=3.0.0 e registrava 100% e sucesso com a versão nula. Agora a versão do conjunto se identifica
+// ANTES da troca; sem ela, a reversão para sem mexer em nada.
+describe('EDGE-R5-08: a reversão só troca o código com a versão do backup identificada (código e APP_VERSION juntos)', () => {
+  comPs('o cenário do auditor: v3 instalada, backup legado com backend e web da v2, sem versao.txt e sem log → para ANTES da troca', () => {
+    const r = reverter('legado-sem-versao', TODOS, {});
+    // antes: fase "ok", código e site da v2, APP_VERSION=3.0.0 e versão nula
+    expect(r).toMatchObject({ fase: 'erro', versao: null, codigo: 'v3', web: 'v3', app: 'APP_VERSION=3.0.0' });
+    expect(r.falhou).toMatch(/nao deu para identificar a versao guardada no backup backup-20261130-010000/);
+    expect(r.erro).toMatch(/interrompida ANTES de trocar qualquer arquivo; o servidor segue na versao 3\.0\.0/);
+  });
+
+  comPs('controles: com o versao.txt ou com o log da atualização que o gravou → termina coerente (v2 / v2)', () => {
+    expect(reverter('legado-com-versao', TODOS, { versao: '2.0.0' })).toMatchObject({
+      rc: 0, fase: 'ok', versao: '2.0.0', codigo: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0',
+    });
+    const log = '[01:00:00] Backup em C:\\regem-edge\\backend\\backup-20261130-010000\r\n[01:00:01] Versao instalada: 2.0.0\r\n';
+    expect(reverter('legado-com-log', TODOS, { log })).toMatchObject({
+      rc: 0, fase: 'ok', versao: '2.0.0', codigo: 'v2', web: 'v2', app: 'APP_VERSION=2.0.0',
+    });
+  });
+
+  it('a reversão identifica a versão antes de parar os serviços e a saúde sempre confere a versão (roda no CI)', () => {
+    const rev = readFileSync(REVERTER, 'utf8');
+    const confere = rev.indexOf('if (-not (Chave-DaVersao $script:alvo)) {');
+    const parar = rev.indexOf('  Parar-Servicos\r\n  # Nome exclusivo');
+    expect(confere).toBeGreaterThan(-1);
+    expect(parar === -1 ? rev.indexOf('  Parar-Servicos\n  # Nome exclusivo') : parar).toBeGreaterThan(confere);
+    expect(rev).toContain('$motivo = Checar-Saude $porta $script:alvo 150');
+    expect(rev).not.toContain("Checar-Saude $porta '' 150");
   });
 });
