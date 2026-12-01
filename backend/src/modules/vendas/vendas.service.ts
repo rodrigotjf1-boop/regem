@@ -1127,6 +1127,26 @@ export class VendasService {
     let res: any;
     try {
       res = await this.db.transaction(async (tx) => {
+      // ATACADO COM ENCOMENDA (EST-R4-03): o saldo que decide o imediato é lido NESTA transação, com os insumos dos produtos que
+      // dividem travados antes (V114, em ordem de id — `travarInsumos`): duas vendas de atacado juntas não prometem o mesmo
+      // pão. A venda comum não espera (a saída pega só `for key share`). E cada linha desconta o que as anteriores já levam
+      // (`consumo`), como a prévia. A trava vem ANTES de qualquer gravação: a venda que espera não pode estar segurando o
+      // marcador do sync de uma tabela (o gatilho `marcar_mudanca_sync` trava um "balde" sorteado a cada comando) — senão a
+      // que tem o pão precisa desse balde e as duas se travam (impasse medido com a trava depois da comanda gravada).
+      if (dto.encomendaDataEntrega) {
+        const insumos: string[] = [];
+        for (const it of dto.itens) {
+          const [p] = await tx
+            .select()
+            .from(produto)
+            .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
+          if (!p || !VendasService.divideEncomenda(p) || !p.controlaEstoque) continue;
+          const porUnidade = new Map<string, number>();
+          await this.acumularProduto(tx, tenantId, p, 1, 1, [], porUnidade);
+          insumos.push(...porUnidade.keys());
+        }
+        await travarInsumos(tx, tenantId, insumos);
+      }
       // Fase A: venda exige caixa aberto (deste terminal).
       const sessaoId = await this.sessaoAbertaId(tx, tenantId, terminalId, {
         id: atorId,
@@ -1175,25 +1195,6 @@ export class VendasService {
       const viaClienteItens: any[] = []; // p/ cupom do cliente
       const consumo = new Map<string, number>(); // baixa agregada por item
       const vendaDaFicha = await this.vendaDeBalcao(tx, tenantId); // embalagem do balcão
-
-      // ATACADO COM ENCOMENDA (EST-R4-03): o saldo que decide o imediato é lido NESTA transação, com os insumos dos produtos que
-      // dividem travados antes (V114, em ordem de id — `travarInsumos`): duas vendas de atacado juntas não prometem o mesmo
-      // pão. A venda comum não espera (a saída pega só `for key share`). E cada linha desconta o que as anteriores já levam
-      // (`consumo`), como a prévia.
-      if (dto.encomendaDataEntrega) {
-        const insumos: string[] = [];
-        for (const it of dto.itens) {
-          const [p] = await tx
-            .select()
-            .from(produto)
-            .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
-          if (!p || !VendasService.divideEncomenda(p) || !p.controlaEstoque) continue;
-          const porUnidade = new Map<string, number>();
-          await this.acumularProduto(tx, tenantId, p, 1, 1, [], porUnidade);
-          insumos.push(...porUnidade.keys());
-        }
-        await travarInsumos(tx, tenantId, insumos);
-      }
 
       for (const it of dto.itens) {
         const [p] = await tx
