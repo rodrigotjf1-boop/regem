@@ -111,6 +111,13 @@
   (a troca grava a revisão em `pedido_alteracao.mudanca.tipo.em` — campo aditivo no jsonb que já sincroniza; troca antiga segue
   pelo `created_at`); o alerta condicional não conta pedido excluído. O recibo legado do Visto (KDS-R1-02) some com o `.exe`
   da 1.30.17 (a loja passa a mandar o recibo por evento).
+- **Auditoria da Impressão, rodada 5 — num PR único (01/12; sem migration; ERR-1113 a ERR-1120).** **PEDE `.exe`:**
+  `sync-daemon.mjs` (só os comandos de impressão: a espera da DANFE gravada em `danfe_esperando` até a confirmação aceita),
+  `comando-imprimir.mjs` (a DANFE com o id só do comando; o "imprimir" recusa a impressora desativada/de outra loja; o teste
+  pedido pelo Mister sai como etiqueta na ZPL/EPL) e `impressao-fila.mjs`. **Vai no `.zip`** (API e telas da loja): o despacho
+  do KDS grava a ficha na transação da etapa (sem ficha, não anda); a Fila de impressão mostra a falha mesmo atrás de 300
+  pendentes; o Reimprimir e a via do cliente nunca mandam cupom para etiquetadora (409 `IMPRESSORA_NAO_SERVE` no "Imprimir
+  em…"). **Só nuvem (no merge):** as mesmas regras da fila, do despacho e da via para as lojas sem servidor local.
 - **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
   e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
   valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409
