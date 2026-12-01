@@ -11,7 +11,7 @@
     "check:area": "node scripts/check-area.mjs",
     "check:banco-extrato": "node scripts/check-banco-extrato.mjs",
     "check:eventos": "node scripts/check-eventos.mjs",
-    "check:kds": "node scripts/check-kds.mjs",
+    "check:kds": "node scripts/check-kds.mjs && node scripts/check-kds-tela.mjs",
     "check:balcao": "node scripts/check-balcao.mjs",
     "check:atendimento": "node scripts/check-atendimento.mjs",
     "check:unidades": "node scripts/check-unidades.mjs",

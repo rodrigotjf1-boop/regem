@@ -639,10 +639,19 @@ export function amostraDoRelogio(agoraDoServidor: unknown, enviadoEm: number, re
   const meio = (enviadoEm + recebidoEm) / 2;
   return { desvio: Math.round(s - meio), incerteza: Math.round((recebidoEm - enviadoEm) / 2), em: recebidoEm };
 }
-/** Fica a amostra mais precisa dos últimos 10 min (a de ida e volta menor); passados 10 min, a nova vale (o relógio anda). */
+/** Folga entre duas amostras do mesmo relógio (o aparelho anda um pouco diferente do servidor em 10 min). */
+export const FOLGA_DO_RELOGIO_MS = 250;
+/**
+ * Fica a amostra mais precisa dos últimos 10 min (a de ida e volta menor); passados 10 min, a nova vale (o relógio anda).
+ * Rodada 4 (KDS-R1-20 parcial): com o relógio do APARELHO acertado entre duas leituras (+6 min), a amostra antiga e precisa
+ * (8 ms) vencia a atual (80 ms) — e às 22h01 do servidor o KDS liberava o preparo previsto para 22h03. As duas faixas
+ * [desvio ± incerteza] de um mesmo relógio se cruzam; se NÃO se cruzam (com a folga), o relógio do aparelho mudou: a antiga
+ * não vale mais. Vale nos dois sentidos (adiantar ou atrasar o aparelho).
+ */
 export function melhorAmostra(atual: AmostraDoRelogio | null, nova: AmostraDoRelogio | null, validadeMs = 600_000): AmostraDoRelogio | null {
   if (!nova) return atual;
   if (!atual || nova.em - atual.em > validadeMs || nova.incerteza <= atual.incerteza) return nova;
+  if (Math.abs(nova.desvio - atual.desvio) > nova.incerteza + atual.incerteza + FOLGA_DO_RELOGIO_MS) return nova;
   return atual;
 }
 
