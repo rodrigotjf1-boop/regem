@@ -763,7 +763,9 @@ async function uploadFile(path: string, file: File | null, campos?: Record<strin
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as any);
-    throw new Error(body.message || `Erro ${res.status}`);
+    // O `code` do servidor vai junto (FIN-R9-01, rodada 10: o extrato reage ao EXTRATO_TELA_ANTIGA). `ApiError` estende `Error`:
+    // quem lê `.message` segue igual.
+    throw new ApiError({ status: res.status, code: body.code, message: body.message || `Erro ${res.status}` });
   }
   return res.json() as Promise<{ url: string; path: string }>;
 }

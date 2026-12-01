@@ -85,7 +85,17 @@ try {
   const api = readFileSync(join(src, 'lib', 'api.ts'), 'utf8');
   assert.match(api, /bancoImportarExtrato: \(file: File, previa\?: \{ loja\?: string; vinculo\?: string \}\)/, 'a API do extrato recebe o vínculo');
   console.log('  ✓ a gravação vai para a loja da prévia (e a confirmação diz qual)');
-  console.log('check:banco-extrato ok (9)');
+
+  // ── rodada 10 ──
+  // FIN-R9-01 (instalação mista): sem o vínculo, o servidor recusa com EXTRATO_TELA_ANTIGA — o envio de arquivo leva o `code`, e a
+  // tela mostra a mensagem com "Recarregar a página" (no lugar de "Conferir de novo") e não deixa importar.
+  assert.match(api, /throw new ApiError\(\{ status: res\.status, code: body\.code, message: body\.message \|\| `Erro \$\{res\.status\}` \}\)/, 'o envio de arquivo leva o code do servidor');
+  assert.match(tela, /e instanceof ApiError && e\.code === 'EXTRATO_TELA_ANTIGA'/, 'a tela reconhece a recusa da tela antiga');
+  assert.match(tela, /erro && telaAntiga && <Button[^>]*onClick=\{\(\) => window\.location\.reload\(\)\}>Recarregar a página</, 'a tela antiga oferece recarregar');
+  assert.match(tela, /erro && !telaAntiga && <Button[^>]*>Conferir de novo</, '"Conferir de novo" só fora da tela antiga');
+  assert.match(tela, /disabled=\{ocupado \|\| telaAntiga\}/, 'importar fica parado até recarregar');
+  console.log('  ✓ a gravação sem o vínculo pede recarregar a página');
+  console.log('check:banco-extrato ok (10)');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
