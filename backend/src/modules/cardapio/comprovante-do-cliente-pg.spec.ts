@@ -97,6 +97,8 @@ descrever('o comprovante que o cliente manda (Postgres)', () => {
     expect(l.casos).toHaveLength(1);
     expect(l.casos[0].d).toMatchObject({ tipo: 'outro', telefone: '5521987654321', pedidoNumero: '4473', prioridade: 'normal' });
     expect(l.casos[0].d.resumo).toMatchObject({ motivo: expect.stringContaining('não confirmou no provedor'), quer: 'confirmar o pagamento' });
+    // T1c: o comprovante que não confirma pede Imediato (o sinal "Pix pago e o pedido não confirmado").
+    expect(l.casos[0].d.sinais).toEqual([{ codigo: 'pix_nao_confirmado', nivel: 1, texto: 'O cliente mandou o comprovante e o Regem não confirma o pagamento' }]);
     expect(l.enviados[1]).toBe('O pagamento do pedido nº 4473 ainda não confirmou por aqui.\nJá chamei a equipe para conferir e te respondem por aqui. Você é o 1º da fila.');
   });
 

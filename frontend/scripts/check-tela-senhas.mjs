@@ -29,6 +29,11 @@ const caso = (nome, fn) => {
   n++;
   console.log('  ✓', nome);
 };
+const casoAssincrono = async (nome, fn) => {
+  await fn();
+  n++;
+  console.log('  ✓', nome);
+};
 const lum = (hex) => {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -332,6 +337,221 @@ try {
     const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
     assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, Date\.now\(\), desvio\.current\)/);
     assert.doesNotMatch(pagina, /novasProntas\(/);
+  });
+
+  // Rodada 5 (KDS-R5-01): 501 senhas prontas com "Até o balcão entregar"; o balcão entrega a B-501 depois de a TV ler a
+  // página 0 e antes da 1. A 2ª página vinha do quadro RECALCULADO: a TV mostrava 500, guardava a B-501 (entregue) e perdia
+  // a B-1 (ainda pronta) — que "chamava" de novo na leitura seguinte. O servidor falso é a função REAL do servidor.
+  await casoAssincrono('KDS-R5-01: entrega entre as páginas — a TV refaz a leitura; a B-1 fica e só a passagem REAL a Pronto chama', async () => {
+    const T0 = new Date('2026-12-01T20:00:00Z');
+    const em = (min) => new Date(T0.getTime() + min * 60_000);
+    const pronta = (i) => ({ comandaId: `b-${i}`, senha: i, senhaPrefixo: 'B', status: 'pronto', criadoEm: em(-700), prontoEm: em(-600 + i) });
+    const original = Array.from({ length: 501 }, (_, i) => pronta(i + 1)); // a B-1 ficou pronta primeiro
+    let cartoes = original;
+    const base = { agora: T0.toISOString(), tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: { tamanhos: {}, prontoMin: 0, som: true } };
+    let lidas = [];
+    let depoisDaPagina0 = null; // o que o balcão faz depois de a TV ler a página 0 (uma vez)
+    const servidorFalso = async (p) => {
+      lidas.push(p);
+      const r = { ...base, ...servidor.paginaDoQuadro(cartoes, T0, 0, p) };
+      if (p === 0 && depoisDaPagina0) {
+        const f = depoisDaPagina0;
+        depoisDaPagina0 = null;
+        f();
+      }
+      return r;
+    };
+    const entregar = (id) => (cartoes = cartoes.map((c) => (c.comandaId === id ? { ...c, status: 'entregue' } : c)));
+    const ids = (q) => new Set(q.pronto.map((s) => s.id));
+
+    // controle: quadro estável — as 501, páginas 0 e 1 com a MESMA revisão
+    const estavel = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.equal(estavel.r.pronto.length, 501);
+    assert.deepEqual(lidas, [0, 1]);
+    assert.equal(servidor.paginaDoQuadro(cartoes, T0, 0, 0).revisao, servidor.paginaDoQuadro(cartoes, T0, 0, 1).revisao);
+
+    // o defeito (o jeito antigo: juntar as páginas sem olhar a revisão), com os números do auditor
+    const p0 = await servidorFalso(0);
+    entregar('b-501');
+    const p1 = await servidorFalso(1);
+    const antigo = tela.juntarPaginasDoQuadro([p0, p1]);
+    assert.equal(antigo.pronto.length, 500);
+    assert.ok(ids(antigo).has('b-501') && !ids(antigo).has('b-1'), 'o defeito: guardava a entregue e perdia a B-1');
+    assert.notEqual(p0.revisao, p1.revisao, 'a revisão denuncia o quadro que mudou');
+
+    // agora: a mesma entrega no meio da leitura — a página 1 de outra revisão faz a leitura recomeçar da 0
+    cartoes = original;
+    lidas = [];
+    depoisDaPagina0 = () => entregar('b-501');
+    const lida = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.deepEqual(lidas, [0, 1, 0], 'refez a leitura inteira (o quadro novo cabe numa página)');
+    assert.equal(lida.r.pronto.length, 500);
+    assert.ok(ids(lida.r).has('b-1') && !ids(lida.r).has('b-501'), 'a B-1 (pronta) fica; a B-501 (entregue) sai');
+
+    // a leitura seguinte, com o quadro parado: ninguém chama (antes a B-1 chamava de novo)
+    const seguinte = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.deepEqual(tela.chamamAgora(lida.r.pronto, seguinte.r.pronto, T0.getTime(), 0), []);
+    assert.deepEqual(tela.chamamAgora(antigo.pronto, seguinte.r.pronto, T0.getTime(), 0), ['b-1'], 'o jeito antigo: a B-1 chamava de novo');
+    // só a passagem REAL a Pronto chama
+    cartoes = [...cartoes, pronta(502)];
+    const comNova = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.deepEqual(tela.chamamAgora(seguinte.r.pronto, comNova.r.pronto, T0.getTime(), 0), ['b-502']);
+
+    // o quadro que muda a CADA leitura: depois das tentativas, null (a tela fica como está), sem ler para sempre
+    cartoes = original;
+    lidas = [];
+    let proxima = 600;
+    const sempreMuda = async (p) => {
+      lidas.push(p);
+      const r = { ...base, ...servidor.paginaDoQuadro(cartoes, T0, 0, p) };
+      if (p === 0) cartoes = [...cartoes, pronta(proxima++)];
+      return r;
+    };
+    assert.equal(await tela.lerRetratoDoQuadro(sempreMuda), null);
+    assert.equal(lidas.filter((p) => p === 0).length, tela.TENTATIVAS_DO_RETRATO);
+    // a leitura que deixou de valer no meio para de ler as páginas
+    lidas = [];
+    cartoes = original;
+    assert.equal(await tela.lerRetratoDoQuadro(servidorFalso, Date.now, () => lidas.length === 0), null);
+    assert.deepEqual(lidas, [0]);
+    // servidor antigo (sem revisão): junta como antes
+    const antigoServidor = async (p) => {
+      const { revisao: _r, ...r } = { ...base, ...servidor.paginaDoQuadro(original, T0, 0, p) };
+      return r;
+    };
+    assert.equal((await tela.lerRetratoDoQuadro(antigoServidor)).r.pronto.length, 501);
+    // o relógio sai da ida e volta da página 0 da leitura que valeu
+    let relogio = 1000;
+    cartoes = original;
+    depoisDaPagina0 = () => entregar('b-501');
+    const comRelogio = await tela.lerRetratoDoQuadro(async (p) => {
+      relogio += 10;
+      return servidorFalso(p);
+    }, () => relogio);
+    assert.deepEqual([comRelogio.enviado, comRelogio.recebido], [1020, 1030], 'o envio e a chegada da página 0 que valeu');
+    // a página usa a leitura de um retrato só (pela `lerQuadroDaTv`, que chama a `lerRetratoDoQuadro` — rodada 5, KDS-R5-02)
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /lerQuadroDaTv\(\s*leituras\.current,\s*\(p\) => api\.quadroDaTelaSenhas\(c\.id, c\.segredo, p\)/);
+    assert.doesNotMatch(pagina, /juntarPaginasDoQuadro\(/);
+  });
+
+  // Rodada 5 (KDS-R5-02): uma leitura autorizada fica em trânsito; a POSTERIOR volta 401 TERMINAL_REVOGADO (a TV apaga a
+  // credencial e abre o pareamento) e a anterior chega DEPOIS — trazia o quadro de volta, com a credencial apagada, e a TV
+  // parava de ler. Com 403 (KDS desligado), o mesmo: voltava de "desligado" para o quadro. A `lerQuadroDaTv` é a leitura
+  // inteira da página; as respostas são promessas que o teste resolve na ordem do auditor.
+  await casoAssincrono('KDS-R5-02: depois do 401 de revogada ou do 403, a resposta autorizada atrasada não pinta; só uma leitura POSTERIOR', async () => {
+    const quadro = (id) => ({ agora: '2026-12-01T20:00:00Z', tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: {}, preparando: [], pronto: [{ id, senha: 1, prefixo: 'B', prontoEm: '', saiEm: null }] });
+    const erro = (status, code) => Object.assign(new Error(status === 403 ? 'O KDS está desligado nesta loja.' : 'recusada'), { status, code });
+    const motivo = (e) => ({ status: typeof e?.status === 'number' ? e.status : 0, code: e?.code });
+    // um "servidor" que só responde quando o teste manda
+    const pendentes = [];
+    const lerPagina = () => new Promise((ok, falha) => pendentes.push({ ok, falha }));
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const ler = (c, temQuadro = true) => tela.lerQuadroDaTv(c, lerPagina, motivo, () => temQuadro);
+
+    // 401 explícito: A (autorizada) em voo; B volta 401 TERMINAL_REVOGADO; A chega depois
+    let c = tela.novoControleDeLeituras();
+    let a = ler(c);
+    let b = ler(c);
+    await tick();
+    pendentes[1].falha(erro(401, 'TERMINAL_REVOGADO'));
+    assert.equal((await b).acao, 'esquecer', 'B: esquece e abre o pareamento');
+    pendentes[0].ok(quadro('B-7'));
+    assert.deepEqual(await a, { acao: 'ignorar' }, 'A (autorizada, atrasada) não traz o quadro de volta');
+    // o defeito, no controle antigo: a resposta de A seria aplicada
+    const velho = { ultima: 2, aplicada: 0, ultimaFalhou: true, reserva: null };
+    assert.equal(tela.leituraVoltou({ ...velho, barreira: 0 }, 1, 'quadro de A'), 'quadro de A', 'sem a barreira, A entrava (o defeito)');
+    // credencial nova (pareada de novo) → outra geração; a leitura nova consulta o servidor e pinta
+    tela.invalidarLeiturasPendentes(c);
+    const nova = ler(c);
+    await tick();
+    pendentes[2].ok(quadro('B-8'));
+    assert.equal((await nova).acao, 'aplicar');
+
+    // 403 (KDS desligado): A em voo; B volta 403; A chega depois — continua "desligado"; só a POSTERIOR (C) volta ao quadro
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[1].falha(erro(403));
+    const rb = await b;
+    assert.equal(rb.acao, 'desligado');
+    assert.match(rb.erro.message, /KDS está desligado/);
+    pendentes[0].ok(quadro('B-7'));
+    assert.deepEqual(await a, { acao: 'ignorar' }, 'A atrasada não tira a TV de "desligado"');
+    const posterior = ler(c);
+    await tick();
+    pendentes[2].ok(quadro('B-9'));
+    const rc = await posterior;
+    assert.equal(rc.acao, 'aplicar', 'a leitura POSTERIOR autorizada volta ao quadro');
+    assert.equal(rc.leitura.r.pronto[0].id, 'B-9');
+    // o 403 de uma leitura MAIS VELHA também bloqueia (a mais nova, já em voo, não pinta)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[0].falha(erro(403));
+    assert.equal((await a).acao, 'desligado');
+    pendentes[1].ok(quadro('B-7'));
+    assert.deepEqual(await b, { acao: 'ignorar' });
+
+    // falha de REDE: nada de barreira — A (válida) que chega depois da falha de B entra (KDS-R2-08 continua)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[1].falha(new TypeError('Failed to fetch'));
+    const rede = await b;
+    assert.equal(rede.acao, 'manter', 'com lista: ela fica, com o aviso');
+    assert.equal(rede.status, 0);
+    pendentes[0].ok(quadro('B-7'));
+    assert.equal((await a).acao, 'aplicar', 'a válida que chegou depois da falha de rede entra');
+    // sem lista: reconecta; 401 sem motivo (servidor antigo) também — nunca esquece (V70)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    const semLista = ler(c, false);
+    await tick();
+    pendentes[0].falha(erro(401, undefined));
+    assert.equal((await semLista).acao, 'reconectar');
+
+    // sucesso atrasado sem bloqueio: B (mais nova) pinta; A, mais velha, chega depois e fica fora (V64)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[1].ok(quadro('B-8'));
+    assert.equal((await b).acao, 'aplicar');
+    pendentes[0].ok(quadro('B-7'));
+    assert.deepEqual(await a, { acao: 'ignorar' });
+
+    // o 401 da credencial VELHA voltando depois do pareamento novo não apaga a nova
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    await tick();
+    tela.invalidarLeiturasPendentes(c); // pareou de novo
+    pendentes[0].falha(erro(401, 'TERMINAL_REVOGADO'));
+    assert.deepEqual(await a, { acao: 'ignorar' }, 'a falha da geração anterior não mexe na TV');
+
+    // a leitura que fica atrás da barreira no MEIO das páginas para de ler (não pede a página seguinte)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    await tick();
+    tela.invalidarLeiturasPendentes(c);
+    pendentes[0].ok({ ...quadro('B-1'), paginas: 2, revisao: 'r1' });
+    assert.deepEqual(await a, { acao: 'ignorar' });
+    assert.equal(pendentes.length, 1, 'não leu a página 1');
+
+    // a página: a leitura pela `lerQuadroDaTv` (com o motivo do ApiError), e o pareamento invalida as leituras em voo
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /\(e\) => \(e instanceof ApiError \? \{ status: e\.status, code: e\.code \} : \{ status: 0 \}\)/);
+    assert.match(pagina, /guardarCredencial\(c\);\s*\/\/[^\n]*\n\s*invalidarLeiturasPendentes\(leituras\.current\);\s*cred\.current = c;/);
+    assert.doesNotMatch(pagina, /leituraVoltou\(|leituraFalhou\(|depoisDaFalhaDaLeitura\(/, 'a decisão fica só na lerQuadroDaTv');
   });
 
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);

@@ -75,12 +75,12 @@ cliente aqui).
 
 | Nº | Situação | Hoje | Meta | Fase |
 |---|---|---|---|---|
-| D1 | Item faltando | "ITEM FALTANDO OU ERRADO": acolhe, chama a equipe urgente e pede a foto | equipe 🟡 (🟠 se o entregador ainda está perto) | Q2 |
+| D1 | Item faltando | "ITEM FALTANDO OU ERRADO": acolhe, chama a equipe urgente e pede a foto; desde 01/12 (T1c) o Regem confere "o entregador ainda perto" (entregue há até 15 min, a até o "Entregador perto" da loja — padrão 500 m) e o caso sobe para Muito urgente | equipe 🟡 (🟠 se o entregador ainda está perto) ✅ | Q2 |
 | D2 | Item errado | idem | equipe 🟡 | Q2 |
 | D3 | Frio, derramado | "FOTO… DO CLIENTE": acolhe e chama urgente | equipe 🟡 | Q2 |
-| D4 | Pagou o Pix e não confirmou (manda o comprovante) | o porteiro do comprovante confere e responde | resolve; não bate → equipe 🔴 | Q2 |
-| D5 | Cobrança em dobro | [medir] | equipe 🔴 | Q2 |
-| D6 | Entregador não acha / está na porta | [medir] | o contato do entregador (Q6) ou equipe 🔴 | Q2/Q6 |
+| D4 | Pagou o Pix e não confirmou (manda o comprovante) | o porteiro do comprovante confere e responde; não confirmou → a equipe com o sinal "Pix pago e o pedido não confirmado" (Imediato, T1c) | resolve; não bate → equipe 🔴 ✅ | Q2 |
+| D5 | Cobrança em dobro | desde 01/12 (T1c): o pedido e o seu possível repetido (mig 360) pagos antes, sem "São dois pedidos" → o caso nasce Imediato; a IA ainda propõe pela conversa nos outros casos | equipe 🔴 ✅ | Q2 |
+| D6 | Entregador não acha / está na porta | o contato do entregador (Q6); desde 01/12 (T1c) o caso com o entregador a até 150 m e o pedido na rua nasce Imediato | o contato do entregador (Q6) ou equipe 🔴 ✅ | Q2/Q6 |
 | D7 | Irritado, xingando | "CLIENTE CHATEADO OU IRRITADO": acolhe, não promete, equipe urgente | equipe 🟠, tom calmo, áudio curto | Q2/Q7 |
 | D8 | Reação alérgica relatada | [medir] | equipe 🔴 | Q2 |
 | D9 | Elogio | [medir] | agradece com carisma | Q1 |

@@ -7,19 +7,15 @@ import {
   TEMA_TV,
   aindaNaTela,
   amostraDoRelogio,
-  depoisDaFalhaDaLeitura,
   desvioPelasAmostras,
   esquecerCredencial,
   guardarCredencial,
   horaNaLoja,
-  juntarPaginasDoQuadro,
-  leituraFalhou,
-  leituraVoltou,
+  invalidarLeiturasPendentes,
   lerCredencial,
+  lerQuadroDaTv,
   chamamAgora,
   novoControleDeLeituras,
-  paginasDoQuadro,
-  pedirLeitura,
   tamanhosValidos,
   type AmostraDoRelogio,
   type CredencialTv,
@@ -142,51 +138,43 @@ export default function SenhasPage() {
   const ler = useCallback(async () => {
     const c = cred.current;
     if (!c) return;
-    // A resposta válida mais nova que já chegou entra, mesmo com outra leitura em voo; a mais velha que a da tela, não (V64;
-    // KDS-R2-08, rodadas 2 e 4).
-    const minha = pedirLeitura(leituras.current);
-    const enviado = Date.now();
-    try {
-      const r0 = (await api.quadroDaTelaSenhas(c.id, c.segredo)) as QuadroTv;
-      const recebido = Date.now(); // o relógio pela ida e volta da página 0 (a que traz a hora do servidor)
-      // As páginas seguintes do quadro (KDS-R1-13, rodada 4): a 501ª senha não tira a mais antiga da TV. A falha de qualquer
-      // página é a falha da leitura — meia lista faria a senha que faltou "chamar" de novo na leitura seguinte.
-      const paginas: QuadroTv[] = [r0];
-      for (let p = 1; p < paginasDoQuadro(r0); p++) paginas.push((await api.quadroDaTelaSenhas(c.id, c.segredo, p)) as QuadroTv);
-      const r = paginas.length > 1 ? juntarPaginasDoQuadro(paginas) : r0;
-      const usar = leituraVoltou(leituras.current, minha, { r, enviado, recebido });
-      if (usar) aplicar(usar);
-    } catch (e) {
-      const guardada = leituraFalhou(leituras.current, minha);
-      if (guardada) aplicar(guardada);
-      if (minha !== leituras.current.ultima) return; // uma leitura mais velha falhou: a mais nova ainda vem
-      const status = e instanceof ApiError ? e.status : 0;
-      const code = e instanceof ApiError ? e.code : undefined;
-      switch (depoisDaFalhaDaLeitura(status, code, temQuadro.current)) {
-        case 'esquecer':
-          esquecerCredencial();
-          cred.current = null;
-          prontoAntes.current = null;
-          temQuadro.current = false;
-          setQuadro(null);
-          setEstado({ tipo: 'parear', motivo: 'Esta TV foi desconectada no Regem. Gere um código novo em Configurações › Equipamentos.' });
-          break;
-        case 'desligado':
-          setEstado({ tipo: 'desligado', motivo: e instanceof Error ? e.message : 'A tela de senhas está desligada nesta loja.' });
-          break;
-        case 'reconectar':
-          // Sem lista ainda (a 1ª leitura falhou): a credencial FICA e a TV tenta de novo (KDS-R1-14) — antes ia para
-          // a tela de parear e parava de ler, pedindo um código novo a uma TV já pareada.
-          setSemConexao(true);
-          setEstado({
-            tipo: 'reconectando',
-            motivo: status === 401 ? 'Esta TV não foi reconhecida agora — tentando de novo.' : 'Sem conexão com o Regem — tentando de novo.',
-          });
-          break;
-        default:
-          // Com lista na tela: ela fica, com o aviso no pé; a próxima leitura tenta de novo.
-          setSemConexao(true);
-      }
+    // UMA leitura (`lerQuadroDaTv`): as páginas de um retrato só do quadro (KDS-R1-13, KDS-R5-01) e a decisão pela resposta
+    // ou pela falha. A resposta válida mais nova que já chegou entra, mesmo com outra leitura em voo; a mais velha que a da
+    // tela, não (V64; KDS-R2-08). E nada de antes de um BLOQUEIO pinta (KDS-R5-02): depois do 401 de revogada ou do 403 de
+    // KDS desligado, a resposta autorizada que ainda estava em trânsito não traz o quadro de volta. Aqui só se desenha.
+    const r = await lerQuadroDaTv(
+      leituras.current,
+      (p) => api.quadroDaTelaSenhas(c.id, c.segredo, p) as Promise<QuadroTv>,
+      (e) => (e instanceof ApiError ? { status: e.status, code: e.code } : { status: 0 }),
+      () => temQuadro.current,
+    );
+    if (r.acao === 'aplicar') return aplicar(r.leitura);
+    if (r.acao === 'ignorar') return;
+    if (r.guardada) aplicar(r.guardada);
+    switch (r.acao) {
+      case 'esquecer':
+        esquecerCredencial();
+        cred.current = null;
+        prontoAntes.current = null;
+        temQuadro.current = false;
+        setQuadro(null);
+        setEstado({ tipo: 'parear', motivo: 'Esta TV foi desconectada no Regem. Gere um código novo em Configurações › Equipamentos.' });
+        break;
+      case 'desligado':
+        setEstado({ tipo: 'desligado', motivo: r.erro instanceof Error ? r.erro.message : 'A tela de senhas está desligada nesta loja.' });
+        break;
+      case 'reconectar':
+        // Sem lista ainda (a 1ª leitura falhou): a credencial FICA e a TV tenta de novo (KDS-R1-14) — antes ia para
+        // a tela de parear e parava de ler, pedindo um código novo a uma TV já pareada.
+        setSemConexao(true);
+        setEstado({
+          tipo: 'reconectando',
+          motivo: r.status === 401 ? 'Esta TV não foi reconhecida agora — tentando de novo.' : 'Sem conexão com o Regem — tentando de novo.',
+        });
+        break;
+      default:
+        // Com lista na tela: ela fica, com o aviso no pé; a próxima leitura tenta de novo.
+        setSemConexao(true);
     }
   }, [aplicar]);
 
@@ -281,6 +269,8 @@ export default function SenhasPage() {
       const r: any = await api.parearTelaSenhas(codigo);
       const c = { id: String(r.terminalId), segredo: String(r.segredo), nome: r.nome ? String(r.nome) : undefined };
       guardarCredencial(c);
+      // Credencial nova = outra GERAÇÃO (KDS-R5-02): o que ainda estava em voo com a anterior não pinta nem apaga esta.
+      invalidarLeiturasPendentes(leituras.current);
       cred.current = c;
       prontoAntes.current = null;
       setEstado({ tipo: 'carregando' });
