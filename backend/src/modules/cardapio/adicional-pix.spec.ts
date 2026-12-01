@@ -1,6 +1,9 @@
 import {
   VALIDADE_DO_PIX_DO_ADICIONAL_MIN,
+  avisoDoPixNaConferencia,
   descricaoDoQueEntra,
+  doQueOPixPaga,
+  ehPixDaEntrega,
   textoDaLojaConfirmou,
   textoDoAlerta,
   textoDoCasoDoEstorno,
@@ -54,5 +57,49 @@ describe('Pix do item novo — os textos', () => {
   it('a descrição do que entra', () => {
     expect(descricaoDoQueEntra({ tipo: 'por', entra: { quantidade: 2, descricao: 'Coca lata' } })).toBe('2x Coca lata');
     expect(descricaoDoQueEntra({ tipo: 'tirar' })).toBe('o item');
+  });
+});
+
+// C9 (RE-2): o Pix só da TAXA DE ENTREGA da retirada já paga no Pix que vira entrega — os mesmos passos, os textos da entrega.
+describe('Pix da taxa de entrega (C9) — os textos', () => {
+  const virar = { tipo: 'endereco', virarEntrega: true, para: { rua: 'Rua Ipê', numero: '45' } };
+  const d = descricaoDoQueEntra(virar);
+
+  it('a descrição diz para onde vai — e é por ela que cada texto escolhe a versão da entrega (a do item começa pela quantidade)', () => {
+    expect(d).toBe('entrega na Rua Ipê, 45');
+    expect(descricaoDoQueEntra({ tipo: 'endereco', virarEntrega: true, para: {} })).toBe('entrega');
+    expect([ehPixDaEntrega(d), ehPixDaEntrega('1x Coca lata'), ehPixDaEntrega(null)]).toEqual([true, false, false]);
+    expect([doQueOPixPaga(d), doQueOPixPaga('1x Coca lata')]).toEqual(['da taxa de entrega', 'do item novo']);
+  });
+
+  it('a conferência, o código, o pago (na hora ou pela loja), o vencido e o que não entrou', () => {
+    expect(avisoDoPixNaConferencia(8, { entrega: true })).toBe(
+      'O pedido já foi pago no Pix. Para virar entrega, eu te mando um Pix da taxa de R$ 8,00.\n' +
+        'Ele vale 10 minutos: se não for pago a tempo, o código expira e o pedido continua para retirar.',
+    );
+    expect(textoDoPix('123', d, 8)).toBe(
+      [
+        'Aqui está o Pix de R$ 8,00 da entrega do pedido nº 123 👇',
+        'Vale por 10 minutos. Assim que o pagamento cair, o pedido vira entrega e eu te aviso aqui.',
+        'Se não for pago a tempo, o código expira e o pedido continua para retirar.',
+      ].join('\n'),
+    );
+    expect(textoDoPagoAplicado('123', d, 47)).toBe('✅ Pagamento recebido! O pedido nº 123 agora é entrega na Rua Ipê, 45.\nTotal: R$ 47,00.');
+    expect(textoDoPagoPedido('123', d)).toBe('✅ Pagamento recebido! Pedi à loja para o pedido nº 123 virar entrega na Rua Ipê, 45 ⏳ Te confirmo aqui em instantes.');
+    expect(textoDaLojaConfirmou('123', d, 47)).toBe('✅ A loja confirmou: o pedido nº 123 agora é entrega na Rua Ipê, 45.\nTotal: R$ 47,00.');
+    expect(textoDoVencido('123', d)).toBe(
+      'O Pix da entrega do pedido nº 123 expirou sem pagamento, e o pedido continua para retirar. Se ainda quiser a entrega, é só me dizer.',
+    );
+    expect(textoDoNaoEntrou('123', d, 8).split('\n')[0]).toBe('Recebi o Pix de R$ 8,00, mas não deu para o pedido nº 123 virar entrega agora.');
+  });
+
+  it('o alerta da Central e o caso do estorno dizem que é a taxa de entrega', () => {
+    expect(textoDoAlerta({ numero: '123', descricao: d, valor: 8, situacao: 'aguardando' })).toBe(
+      'Pedido #123: a retirada vai virar entrega na Rua Ipê, 45 e o robô espera o Pix da taxa (R$ 8,00). Segure o pedido: não libere até a conclusão.',
+    );
+    expect(textoDoAlerta({ numero: '123', descricao: d, valor: 8, situacao: 'pago' })).toContain('o Pix da taxa de entrega (R$ 8,00) foi pago');
+    expect(textoDoCasoDoEstorno({ numero: '123', descricao: d, valor: 8, gateway: 'mercadopago', motivo: 'x' })).toContain(
+      'O estorno do Pix da taxa de entrega do pedido #123 (entrega na Rua Ipê, 45, R$ 8,00) não saiu',
+    );
   });
 });

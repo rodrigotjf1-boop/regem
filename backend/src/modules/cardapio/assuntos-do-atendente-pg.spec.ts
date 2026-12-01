@@ -482,13 +482,17 @@ descrever('assuntos que não são pedido (Postgres)', () => {
     });
 
     it('erro ao ler os assuntos: as instruções de hoje (o robô não cai), com aviso no log', async () => {
-      const hoje = (await instrucoes(new RoboConsultasController(cardapioSvc))).texto;
+      // ERR-1017: a seção SITUAÇÃO DA LOJA AGORA traz a hora da loja (HH:MM) — as duas leituras podem cair em minutos
+      // diferentes. Compara-se o texto sem a hora, nos dois lados.
+      const semAHora = (t: string) => t.replace(/lida do sistema nesta mensagem: [^)]*\)/g, 'lida do sistema nesta mensagem: <hora>)');
+      const hoje = semAHora((await instrucoes(new RoboConsultasController(cardapioSvc))).texto);
       await gravarAssuntos({ vaga: { modo: 'recado' } });
       const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       try {
         const rotaQueFalha = new RoboConsultasController(new CardapioService(dbComAssuntosCaindo(), u, u, u, u, u, { emit: () => true } as any, u));
         const r = await instrucoes(rotaQueFalha);
-        expect(r.texto).toBe(hoje);
+        expect(r.texto).toContain('lida do sistema nesta mensagem: ');
+        expect(semAHora(r.texto)).toBe(hoje);
         expect(aviso.mock.calls.some((x) => String(x[0]).includes('assuntos do atendente (whatsapp) não lidos') && String(x[0]).includes('conexão caiu'))).toBe(true);
       } finally {
         aviso.mockRestore();

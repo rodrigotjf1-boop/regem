@@ -126,7 +126,7 @@ import {
   OPCOES_DA_CONFERENCIA_PELO_PIX,
   TEXTO_DA_PEDIDA,
   contaDaMudanca,
-  deltaDaMudanca,
+  diferencaDaMudanca,
   enderecoCurto,
   lerMudanca,
   linhasDaMudanca,
@@ -1765,7 +1765,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         via,
         nome: f.ped.clienteNome ?? null,
         mudanca: { ...m, via },
-        valor: deltaDaMudanca(m.op),
+        valor: diferencaDaMudanca(m.op), // os itens e a taxa (C9, RE-2: o Pix só da taxa da retirada que vira entrega)
         gatewayDoPedido: f.ped.gatewayProvider ?? null,
       });
     } catch (e: any) {
@@ -1799,7 +1799,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Pix do item novo do pedido ${m.pedidoId}: a mensagem não saiu (o robô manda) — ${e?.message ?? e}`);
       }
     }
-    const feito = `Pix de ${reais(pix.valor)} do item novo enviado: quando o pagamento cair, o Regem põe o item no pedido e avisa o cliente`;
+    const feito = trocaOTipo(m.op)
+      ? `Pix de ${reais(pix.valor)} da taxa de entrega enviado: quando o pagamento cair, o Regem muda o pedido para entrega e avisa o cliente`
+      : `Pix de ${reais(pix.valor)} do item novo enviado: quando o pagamento cair, o Regem põe o item no pedido e avisa o cliente`;
     return enviado
       ? { ok: true, feito, orientacao: 'O Regem JÁ MANDOU o Pix (o aviso e o código) ao cliente. Não repita o código: responda só algo curto, como "É só pagar por aí 👆".' }
       : {
