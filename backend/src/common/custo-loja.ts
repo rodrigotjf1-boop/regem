@@ -184,15 +184,31 @@ export async function ponderarCustoDaEntrada(
   // DESCONHECIDO (ERR-630 — a contagem sem custo) e a entrada leva o custo dela. Mas a unidade que entrou de GRAÇA (bonificação,
   // R$ 0 escrito na nota — EST-R2-03) tem custo conhecido: insumo sem custo, 10 un grátis e depois 10 a R$ 20 dava R$ 20, quando
   // o certo é R$ 10. Agora só a parte do saldo que veio de entrada grátis pesa como R$ 0; o resto segue desconhecido.
+  // SÓ A PARTE GRÁTIS QUE AINDA ESTÁ NO SALDO (EST-R2-03, reteste da rodada 4): a soma de TODAS as entradas grátis da história
+  // pesava como R$ 0 — 10 grátis que já tinham saído por completo, depois 10 contados sem preço e 10 a R$ 20 davam R$ 10 (os 10
+  // contados viravam "grátis"), quando o certo é R$ 20 (o saldo é de custo desconhecido). Agora as saídas consomem as entradas na
+  // ORDEM em que entraram (a mais antiga primeiro): o que resta de cada entrada é o acumulado até ela menos o total que saiu,
+  // entre zero e a quantidade dela; somam-se só os restos das entradas grátis. A distinção fica: "sem custo conhecido" (contagem,
+  // entrada sem preço) não é "bonificação a zero".
   if (!(atual > 0) && custo > 0 && Number(s?.saldo ?? 0) > 0) {
     const g = rows(
       await tx.execute(sql`
-        select coalesce(sum(quantidade), 0) as q
-          from movimento_estoque
-         where tenant_id = ${tenantId} and item_id = ${itemId} and tipo = 'entrada' and custo_unitario = 0
-           and ref_tipo in ('compra_item', 'recebimento_item', 'producao')
-           and id not in (${sql.join([movimentoId, ...aindaNaoContam].map((x) => sql`${x}::uuid`), sql`, `)})
-           ${loja ? sql`and unidade_id = ${loja}` : sql`and (unidade_id is null or unidade_id in (select u.id from unidade u where u.tenant_id = ${tenantId} and u.deleted_at is null))`}`),
+        with mov as (
+          select id, data, created_at,
+                 case tipo when 'entrada' then quantidade when 'saida' then -quantidade else quantidade end as q,
+                 (tipo = 'entrada' and custo_unitario = 0 and ref_tipo in ('compra_item', 'recebimento_item', 'producao')) as gratis
+            from movimento_estoque
+           where tenant_id = ${tenantId} and item_id = ${itemId}
+             and id not in (${sql.join([movimentoId, ...aindaNaoContam].map((x) => sql`${x}::uuid`), sql`, `)})
+             ${loja ? sql`and unidade_id = ${loja}` : sql`and (unidade_id is null or unidade_id in (select u.id from unidade u where u.tenant_id = ${tenantId} and u.deleted_at is null))`}
+        ), entradas as (
+          select q, gratis, sum(q) over (order by data, created_at, id rows unbounded preceding) as acumulado
+            from mov where q > 0
+        ), saiu as (
+          select coalesce(-sum(q), 0) as total from mov where q < 0
+        )
+        select coalesce(sum(greatest(0, least(e.q, e.acumulado - saiu.total))) filter (where e.gratis), 0) as q
+          from entradas e cross join saiu`),
     )[0];
     const gratis = Math.min(Number(s?.saldo ?? 0), Number(g?.q ?? 0));
     if (gratis > 0) novo = (qtd * custo) / (gratis + qtd);

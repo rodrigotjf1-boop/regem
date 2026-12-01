@@ -36,6 +36,14 @@ export class RecebimentoController {
     return this.service.findAll(user.tenantId, atual, periodoDaConsulta(inicio, fim));
   }
 
+  // O dia de hoje NA LOJA (o fuso gravado dela — EST-R4-10): a data que a gaveta da nota mostra enquanto ninguém a escolhe.
+  // ANTES de `:id`. A gaveta não manda essa data: sem a escolhida, o servidor grava o dia da loja na hora de gravar.
+  @Get('hoje')
+  @RequirePerm('estoque', 'ver')
+  hoje(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.hoje(user.tenantId, atual).then((hoje) => ({ hoje }));
+  }
+
   @Get(':id')
   @RequirePerm('estoque', 'ver')
   findOne(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string) {

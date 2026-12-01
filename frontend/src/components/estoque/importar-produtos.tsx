@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { classificarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
+import { avisoDaImportacao, classificarNaSelecao, contarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -87,6 +87,14 @@ export function ImportarProdutos({
   // Ao trocar de passo o foco vai para o topo do diálogo. Sem isso ele ficaria no botão do
   // rodapé, que o React reaproveita: o Enter de "Conferir" cairia em "Importar" sem conferência.
   const topo = useRef<HTMLOListElement>(null);
+  // Se a resposta do envio chegar com o diálogo já fechado (EST-R4-08), o erro vira aviso.
+  const montado = useRef(true);
+  useEffect(() => {
+    montado.current = true;
+    return () => {
+      montado.current = false;
+    };
+  }, []);
   const passoAnterior = useRef(passo);
   useEffect(() => {
     // Só quando o passo MUDA (não na abertura, em que o foco é do campo do arquivo).
@@ -159,28 +167,31 @@ export function ImportarProdutos({
           quantidade: trazerSaldo ? (l.quantidade ?? undefined) : undefined,
         })),
       });
-      const fora = r?.jaExistiam?.length ?? 0;
-      toast.success(
-        `${r?.criados ?? 0} produto(s) importado(s).${fora ? ` ${fora} já existia(m) e ficou(aram) de fora.` : ''}${
-          r?.categoriasCriadas?.length ? ` ${r.categoriasCriadas.length} categoria(s) criada(s).` : ''
-        }`,
-      );
+      // O aviso diz a PLANILHA (EST-R4-08): a resposta pode chegar com o diálogo fechado e outra importação aberta.
+      toast.success(avisoDaImportacao(previa.arquivo, r));
       aoImportar();
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao importar');
+      const msg = e instanceof Error ? e.message : 'Erro ao importar';
+      // Com o diálogo já fechado, o erro não teria onde aparecer: vira aviso, com o nome da planilha.
+      if (!montado.current) toast.error(`Planilha "${previa.arquivo || 'sem nome'}": ${msg}`);
+      setErro(msg);
       setEnviando(false);
     }
   }
 
   const r = previa?.resumo;
+  // As contagens do resumo e dos filtros pela seleção DE AGORA (EST-R2-14, rodada 4) — a mesma régua da tabela; o resumo da
+  // prévia só dá o total e as linhas sem nome.
+  const conta = contarNaSelecao(previa?.linhas ?? [], marcados);
   const visiveis = (previa?.linhas ?? []).filter((l) => ver === 'todos' || situacaoDe(l) === ver);
   const FILTROS: { v: 'todos' | Situacao; rotulo: string; n: number }[] = r
     ? [
         { v: 'todos', rotulo: 'Todos', n: r.total },
-        { v: 'novo', rotulo: 'Novos', n: r.novos },
-        { v: 'parecido', rotulo: 'Parecidos', n: r.parecidos },
-        { v: 'igual', rotulo: 'Já existem', n: r.iguais },
-        ...(r.repetidos ? [{ v: 'repetido' as const, rotulo: 'Repetidos no arquivo', n: r.repetidos }] : []),
+        { v: 'novo', rotulo: 'Novos', n: conta.novos },
+        { v: 'parecido', rotulo: 'Parecidos', n: conta.parecidos },
+        { v: 'igual', rotulo: 'Já existem', n: conta.iguais },
+        // O filtro escolhido não some quando a contagem dele zera (a lista vazia diz o porquê pelo próprio filtro).
+        ...(conta.repetidos || ver === 'repetido' ? [{ v: 'repetido' as const, rotulo: 'Repetidos no arquivo', n: conta.repetidos }] : []),
       ]
     : [];
 
@@ -334,9 +345,9 @@ export function ImportarProdutos({
         {passo === 3 && previa && r && (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-full px-2.5 py-0.5 font-bold ${SELO.novo.cls}`}>{r.novos} novo(s)</span>
-              <span className={`rounded-full px-2.5 py-0.5 font-bold ${SELO.parecido.cls}`}>{r.parecidos} parecido(s) — você decide</span>
-              <span className={`rounded-full px-2.5 py-0.5 font-bold ${SELO.igual.cls}`}>{r.iguais + r.repetidos} já existe(m) — fica(m) de fora</span>
+              <span className={`rounded-full px-2.5 py-0.5 font-bold ${SELO.novo.cls}`}>{conta.novos} novo(s)</span>
+              <span className={`rounded-full px-2.5 py-0.5 font-bold ${SELO.parecido.cls}`}>{conta.parecidos} parecido(s) — você decide</span>
+              <span className={`rounded-full px-2.5 py-0.5 font-bold ${SELO.igual.cls}`}>{conta.iguais + conta.repetidos} já existe(m) — fica(m) de fora</span>
             </div>
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Mostrar">
               {FILTROS.map((f) => (
@@ -345,7 +356,7 @@ export function ImportarProdutos({
                   {f.rotulo} <span className="font-mono">{f.n}</span>
                 </button>
               ))}
-              {r.parecidos > 0 && (
+              {conta.parecidos > 0 && (
                 <>
                   <Button type="button" variant="outline" size="sm" onClick={() => marcarParecidos(true)}>Marcar os parecidos</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => marcarParecidos(false)}>Desmarcar os parecidos</Button>

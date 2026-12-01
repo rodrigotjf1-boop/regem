@@ -61,6 +61,44 @@ export function classificarNaSelecao(linhas: LinhaDaPrevia[], marcados: Readonly
   return out;
 }
 
+export type ContagemNaSelecao = { novos: number; parecidos: number; iguais: number; repetidos: number };
+
+/**
+ * Quantas linhas há em cada situação NA SELEÇÃO DE AGORA (EST-R2-14, reteste da rodada 4): a tabela já mostrava a situação de
+ * agora, mas o resumo e os filtros contavam pelo resumo da PRÉVIA — duas linhas com o mesmo nome comercial, desmarcada a 1ª, a
+ * tabela dizia 2 novos e 0 repetidos e o resumo "1 novo, 1 repetido". Uma régua só: `classificarNaSelecao`.
+ */
+export function contarNaSelecao(linhas: LinhaDaPrevia[], marcados: ReadonlySet<number>): ContagemNaSelecao {
+  const classes = classificarNaSelecao(linhas, marcados);
+  const n: ContagemNaSelecao = { novos: 0, parecidos: 0, iguais: 0, repetidos: 0 };
+  for (const l of linhas) {
+    const s = classes.get(l.linha)?.situacao ?? l.situacao;
+    if (s === 'novo') n.novos++;
+    else if (s === 'parecido') n.parecidos++;
+    else if (s === 'igual') n.iguais++;
+    else n.repetidos++;
+  }
+  return n;
+}
+
+/**
+ * A importação aberta depois da resposta de um envio (EST-R4-08, rodada 4): cada abertura do diálogo tem um número, e a resposta
+ * só fecha o diálogo que a enviou — `atual` é o aberto agora, `doEnvio` o que mandou a planilha. Antes, confirmar a Farinha,
+ * fechar e abrir a Cenoura: a resposta da Farinha fechava a conferência da Cenoura.
+ */
+export function fecharSeForADoEnvio(atual: number | null, doEnvio: number): number | null {
+  return atual === doEnvio ? null : atual;
+}
+
+/** O aviso do resultado de uma planilha — com o NOME do arquivo: a resposta pode chegar com outra importação aberta. */
+export function avisoDaImportacao(arquivo: string | null | undefined, r: { criados?: number; jaExistiam?: unknown[]; categoriasCriadas?: unknown[] } | null | undefined): string {
+  const fora = r?.jaExistiam?.length ?? 0;
+  const de = arquivo ? `Planilha "${arquivo}": ` : '';
+  return `${de}${r?.criados ?? 0} produto(s) importado(s).${fora ? ` ${fora} já existia(m) e ficou(aram) de fora.` : ''}${
+    r?.categoriasCriadas?.length ? ` ${r.categoriasCriadas.length} categoria(s) criada(s).` : ''
+  }`;
+}
+
 /** As linhas que vão entrar: importáveis AGORA e marcadas — exatamente as que a gravação cria. */
 export function linhasEscolhidas<T extends LinhaDaPrevia>(linhas: T[], marcados: ReadonlySet<number>): T[] {
   const classes = classificarNaSelecao(linhas, marcados);

@@ -51,6 +51,14 @@ export class DesperdicioController {
     return { motivos: [...MOTIVOS_DESPERDICIO] };
   }
 
+  // O dia de hoje NA LOJA (o fuso gravado dela — EST-R4-10): a data que a gaveta mostra enquanto ninguém a escolhe. Mesma
+  // permissão do registro. A gaveta não manda essa data: sem a escolhida, o servidor grava o dia da loja na hora de gravar.
+  @Get('hoje')
+  @RequirePerm('desperdicio')
+  hoje(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.service.hoje(user.tenantId, atual).then((hoje) => ({ hoje }));
+  }
+
   // `?inicio=AAAA-MM-DD&fim=AAAA-MM-DD` limita pela data do desperdício; sem eles, tudo.
   // O custo (base do valor da perda em R$) só sai para quem tem "ver valores em R$" — a mesma
   // regra da lista de produtos. Antes saía para qualquer um com a tela de estoque.

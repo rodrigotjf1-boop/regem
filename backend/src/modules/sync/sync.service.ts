@@ -177,6 +177,36 @@ export async function ponderarEntradasQueSubiram(
   return aPonderar.size;
 }
 
+/**
+ * O REENVIO DO CADASTRO NOVO COM AS ENTRADAS (EST-R2-01, reteste da rodada 4). O daemon manda o cadastro nascido na loja e as
+ * entradas dele na MESMA requisição, em vários lotes — e a nuvem grava cada lote na sua transação. Se o cadastro gravou e um lote
+ * de entradas falhou, o daemon manda a página de novo: o cadastro já existe aqui (não é "novo") e as entradas que faltavam
+ * ponderariam DE NOVO sobre o custo da loja, que já as inclui.
+ *
+ * Exato quando a nuvem ainda NÃO tem movimento nenhum do insumo (nada aqui mexeu no custo dele) e o envio traz entradas dele: o
+ * custo da loja, desta fotografia, vale — e o insumo conta como novo neste envio (as entradas dele não ponderam). Só na empresa
+ * de UMA loja (com duas o custo é da linha por loja, que nasce aqui sem custo). Devolve os ids retomados.
+ */
+export async function retomarCustoDaLoja(
+  tx: any,
+  tenantId: string,
+  linhas: any[],
+  comEntradaNoEnvio: Set<string>,
+  jaNovos: Set<string>,
+): Promise<string[]> {
+  const candidatos = (linhas ?? []).filter(
+    (l) => l?.id && comEntradaNoEnvio.has(String(l.id)) && !jaNovos.has(String(l.id)) && l.custo_medio != null && Number.isFinite(Number(l.custo_medio)),
+  );
+  if (!candidatos.length || (await contarLojas(tx, tenantId)) > 1) return [];
+  const r: any = await tx.execute(sql`
+    update item_estoque i set custo_medio = v.c
+      from (values ${sql.join(candidatos.map((l) => sql`(${String(l.id)}::uuid, ${String(l.custo_medio)}::numeric)`), sql`, `)}) as v(id, c)
+     where i.id = v.id and i.tenant_id = ${tenantId}
+       and not exists (select 1 from movimento_estoque m where m.tenant_id = ${tenantId} and m.item_id = i.id)
+    returning i.id::text as id`);
+  return (r.rows ?? r).map((x: any) => String(x.id));
+}
+
 @Injectable()
 export class SyncService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
@@ -890,6 +920,14 @@ export class SyncService {
     // delas, o valor sumia do SQL (`values ($1, , $2)`) — o lote inteiro caía com erro de sintaxe e voltava a cada ciclo.
     // Pôr NULL na falta apagaria, no `do update`, o valor que já existe aqui. O lote normal (`select *`) fica inteiro.
     const itensNovosDoEnvio = new Set<string>(); // EST-R2-01: o cadastro de estoque que nasceu aqui neste envio
+    // Os insumos com ENTRADA neste mesmo envio (EST-R2-01, rodada 4): o daemon manda o cadastro novo e as entradas dele juntos.
+    const itensComEntradaNoEnvio = new Set<string>(
+      lotes
+        .filter((l: any) => l?.tabela === 'movimento_estoque')
+        .flatMap((l: any) => (Array.isArray(l.linhas) ? l.linhas : []))
+        .filter((m: any) => m?.tipo === 'entrada' && m?.item_id)
+        .map((m: any) => String(m.item_id)),
+    );
     for (const lote of lotes.flatMap(dividirPorColunas)) {
       const modo = modoPush(lote.tabela);
       if (!modo) {
@@ -1256,6 +1294,8 @@ export class SyncService {
           // EST-R2-01: o cadastro que NASCEU aqui pelo push traz o custo da loja já com as entradas dela; as entradas do mesmo
           // envio não ponderam de novo. As outras entradas novas que subiram ponderam o custo daqui, na MESMA transação.
           if (lote.tabela === 'item_estoque') for (const x of entrou) if (x.novo) itensNovosDoEnvio.add(String(x.id));
+          if (lote.tabela === 'item_estoque')
+            for (const id of await retomarCustoDaLoja(tx, tenantId, linhas, itensComEntradaNoEnvio, itensNovosDoEnvio)) itensNovosDoEnvio.add(id);
           if (lote.tabela === 'movimento_estoque' && entrou.length)
             await ponderarEntradasQueSubiram(tx, tenantId, entrou, itensNovosDoEnvio);
         });

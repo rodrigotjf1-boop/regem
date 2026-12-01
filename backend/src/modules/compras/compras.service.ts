@@ -27,7 +27,8 @@ import {
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { centavosDaLinha } from '../../common/total-da-venda';
 import type { Periodo } from '../../common/periodo';
 import { acharMarca, limparNome } from '../estoque/produto-nome';
 import { CreateCompraListaDto } from './dto/create-compra-lista.dto';
@@ -194,7 +195,8 @@ export class ComprasService {
             n: sql<number>`count(*)`,
             // Antes de receber: pedido × valor informado (estimativa). Depois: o que CHEGOU × o valor
             // da nota — pedir 10 e receber 5 não deixa o pedido valendo 10.
-            valor: sql<string>`coalesce(sum(coalesce(${compraItem.qtdRecebida}, ${compraItem.quantidade}) * ${compraItem.custoUnitario}), 0)`,
+            // Cada linha arredondada a centavos (meio-para-cima, o `round` do numeric), como a conta a pagar (EST-R4-01).
+            valor: sql<string>`coalesce(sum(round(coalesce(${compraItem.qtdRecebida}, ${compraItem.quantidade}) * ${compraItem.custoUnitario}, 2)), 0)`,
             semCusto: sql<number>`count(*) filter (where ${compraItem.custoUnitario} is null)`,
             // Veio menos do que o pedido (uma parte, ou nada): é a falta que a tela mostra na lista recebida.
             comFalta: sql<number>`count(*) filter (where ${compraItem.qtdRecebida} is not null and ${compraItem.qtdRecebida} < ${compraItem.quantidade})`,
@@ -431,7 +433,9 @@ export class ComprasService {
         .select()
         .from(compraItem)
         .where(and(eq(compraItem.listaId, id), eq(compraItem.tenantId, tenantId)));
-      const data = lista.dataRecebimento ?? hojeISO();
+      // A data marcada no pedido fica; sem ela, o DIA DA LOJA do pedido (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
+      // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
+      const data = lista.dataRecebimento ?? (await diaDaLojaDoEstoque(tx, tenantId, lista.unidadeId ?? atual));
 
       // A conferência é OBRIGATÓRIA e tem de cobrir a lista inteira. Aceitar parcial
       // deixaria linha entrando pela quantidade pedida — exatamente o que este
@@ -559,10 +563,14 @@ export class ComprasService {
           codigo: c.loteCodigo?.trim() || null,
           divergencia: c.divergencia ?? this.divergenciaDe(pedida, qtd),
         });
-        if (custo != null) valorConferido += qtd * custo;
+        // EM CENTAVOS (EST-R4-01, auditoria do Estoque, rodada 4): a soma em ponto flutuante com `toFixed(2)` no fim dava R$ 9,99
+        // para 0,500 kg a R$ 19,99/kg (9,995 é 9,99499… no float); o fornecedor cobra R$ 10,00. Cada linha é a conta exata em
+        // decimal, meio-para-cima (`centavosDaLinha`, a mesma regra da nota avulsa, da venda e do valor do item da nota fiscal).
+        const centavos = custo != null ? centavosDaLinha(custo, qtd) : 0;
+        if (custo != null) valorConferido += centavos;
         const deOnde = c.fornecedorId ?? lista.fornecedorId ?? null;
         if (deOnde && custo != null) {
-          valorPorFornecedor.set(deOnde, (valorPorFornecedor.get(deOnde) ?? 0) + qtd * custo);
+          valorPorFornecedor.set(deOnde, (valorPorFornecedor.get(deOnde) ?? 0) + centavos);
           itensPorFornecedor.set(deOnde, (itensPorFornecedor.get(deOnde) ?? 0) + 1);
         }
       }
@@ -686,7 +694,7 @@ export class ComprasService {
           descricao: `Compra: ${lista.nome}${contas.length > 1 ? ` (${itensPorFornecedor.get(fornecedorDaConta)} ${itensPorFornecedor.get(fornecedorDaConta) === 1 ? 'item' : 'itens'})` : ''}${notaRef ? ` · nota ${notaRef}` : ''}`,
           categoria: 'fornecedor',
           fornecedorId: fornecedorDaConta,
-          valor: String(valorDaConta.toFixed(2)),
+          valor: (valorDaConta / 100).toFixed(2), // centavos inteiros → o texto exato
           vencimento: vencimento ?? undefined,
           origem: 'compra',
           origemId: id,
@@ -698,7 +706,7 @@ export class ComprasService {
         .update(compraLista)
         .set({ status: 'recebida', recebidaEm: new Date(), notaRef })
         .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId)));
-      return { ...lista, itens: itens.length, comFalta, contas: contas.length, valorConferido };
+      return { ...lista, itens: itens.length, comFalta, contas: contas.length, valorConferido: valorConferido / 100 };
     });
 
     // Mexeu em saldo e em custo — tem de deixar rastro (regra do projeto).

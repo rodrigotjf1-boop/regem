@@ -11,6 +11,7 @@ import { Select } from '@/components/ui/select';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, brl, num, texto2 } from '@/components/ui/lista';
 import { marcasDe, nomeDeApoio, nomeDeCompra, quantoFaltou, textoDaMarcaPedida } from '@/lib/produto-compra';
+import { centavosDaLinha } from '@/lib/total-da-venda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Conferência: o que de fato chegou, por linha da compra. `recebido` é o MARCADOR — sem ele o
@@ -81,7 +82,8 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
   const comFalta = marcados.filter((it) => conf[it.id].qtdRecebida !== '' && quantoFaltou(it.quantidade, conf[it.id].qtdRecebida) > 0).length;
   const todos = marcados.length === itens.length;
   // O que a nota soma, pelos valores que estão na tela (o servidor refaz a conta com o que gravar).
-  const totalConferido = Math.round(marcados.reduce((s, it) => s + (Number(conf[it.id].qtdRecebida) || 0) * (Number(conf[it.id].custoUnitario) || 0), 0) * 100) / 100;
+  // Em centavos, linha a linha, como o servidor grava a conta (EST-R4-01): 0,500 kg a R$ 19,99 = R$ 10,00, não R$ 9,99.
+  const totalConferido = marcados.reduce((s, it) => s + centavosDaLinha(Number(conf[it.id].custoUnitario) || 0, Number(conf[it.id].qtdRecebida) || 0), 0) / 100;
   const marcarTodos = (v: boolean) => setConf((c) => Object.fromEntries(Object.entries(c).map(([id, x]) => [id, { ...x, recebido: v }])));
   const nomeDoFornecedor = (id: string) => forns.find((f) => f.id === id)?.nome ?? 'Fornecedor';
   // As contas a pagar que o recebimento vai gerar: uma por fornecedor dos itens marcados (o servidor só gera a que tem valor).
