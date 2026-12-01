@@ -88,6 +88,30 @@ function Backup-DoBanco($pgdumpExe, $pgrestoreExe, $conn, $arquivo, [int]$prazoM
   return ''
 }
 
+# EDGE-R4-02 (auditoria do edge, rodada 4): a reversao escolhia o backup pelo NOME (a data do relogio) - com o relogio
+# recuado entre duas atualizacoes (a v1 guardada as 02h, a v2 a 01h), "voltar uma versao" a partir da v3 carregava a v1.
+# Agora o backup grava QUAL instalacao o produziu - instalacao.json: de (a versao guardada), para (a versao que entra) e um
+# numero de ordem que nao depende do relogio (1 + o maior dos backups que existem) - e o reverter.ps1 escolhe o da versao
+# ATIVA por essa associacao. O nome da pasta e exclusivo (o relogio recuado pode repetir o segundo de um backup antigo).
+function Novo-BackupDaVersao($raiz, $de, $para) {
+  $seq = [int64]0
+  foreach ($b in @(Get-ChildItem -LiteralPath $raiz -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue)) {
+    try {
+      $o = [System.IO.File]::ReadAllText((Join-Path $b.FullName 'instalacao.json')) | ConvertFrom-Json
+      $n = [int64]0
+      if ([int64]::TryParse("$($o.seq)", [ref]$n) -and $n -gt $seq) { $seq = $n }
+    } catch { }
+  }
+  $base = Join-Path $raiz ("backup-{0}" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
+  $dir = $base
+  for ($i = 1; Test-Path -LiteralPath $dir; $i++) { $dir = "$base.$i" }
+  [void][System.IO.Directory]::CreateDirectory($dir)
+  [System.IO.File]::WriteAllText((Join-Path $dir 'versao.txt'), "$de", $script:Utf8SemBom)
+  $origem = @{ de = "$de"; para = "$para"; seq = $seq + 1; em = (Get-Date -Format o) } | ConvertTo-Json -Compress
+  [System.IO.File]::WriteAllText((Join-Path $dir 'instalacao.json'), $origem, $script:Utf8SemBom)
+  return $dir
+}
+
 # ---- trava: uma atualizacao/reversao por vez ----
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
 if (-not $trava) {
@@ -224,9 +248,8 @@ try {
 
   # ---- backup do banco (cifrado, com prazo, nao-fatal) ----
   Prog "backup" 25
-  $bakDir = Join-Path $Raiz ("backup-{0}" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
-  New-Item -ItemType Directory -Force $bakDir | Out-Null
-  [System.IO.File]::WriteAllText((Join-Path $bakDir 'versao.txt'), $versaoAtual, $script:Utf8SemBom)
+  # O backup leva a ASSOCIACAO com a instalacao que o produziu (EDGE-R4-02): a reversao escolhe por ela, nao pelo relogio.
+  $bakDir = Novo-BackupDaVersao $Raiz $versaoAtual $script:versaoNova
   $pgdump = Get-Command pg_dump -ErrorAction SilentlyContinue
   if ($pgdump -and $cfg.EDGE_DATABASE_URL) {
     Diga "Backup do banco (prazo 120 s)..."
@@ -420,7 +443,9 @@ try {
   Prog "ok" 100 'ok'
   Diga "OK! Atualizado para $($script:versaoNova). Versao anterior guardada em $bakDir."
   Apagar-Pasta $stage
-  Podar $Raiz 'backup-*' 2
+  # O backup DESTA atualizacao (o da versao que acabou de sair) nunca e podado - com o relogio recuado, o nome dele e "mais
+  # velho" que o de um backup antigo (EDGE-R4-02, rodada 4).
+  Podar $Raiz 'backup-*' 2 $bakDir
   Podar $Raiz 'falhou-*' 1
 }
 catch {
