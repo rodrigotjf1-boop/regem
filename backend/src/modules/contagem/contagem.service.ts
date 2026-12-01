@@ -631,7 +631,12 @@ export class ContagemService {
         if (!daContagem.length || daContagem.some((it) => jaLido.get(it.itemId) !== 'igual'))
           throw new BadRequestException('Contagem já concluída — o ajuste não é lançado duas vezes.');
         const faltamJa = atuais.filter((a) => a.contado == null).length;
-        return { repetida: true as const, contados: 0, ajustados: 0, listaId: exec.listaId, suspeitos: [], recontar: [], concluida: true, faltam: faltamJa };
+        // O COMPROVANTE ORIGINAL (EST-R5-02 da auditoria do Estoque, rodada 5): a leitura que a 1ª gravação guardou SEM ajustar e
+        // mandou recontar devolve o mesmo produto com o mesmo motivo — antes o reenvio dizia "salva e ajustada" com zero ajustes.
+        const recontarJa = daContagem
+          .filter((it) => linhaDe.get(it.itemId)?.recontarMotivo)
+          .map((it) => ({ itemId: it.itemId, motivo: linhaDe.get(it.itemId)!.recontarMotivo as MotivoDaRecontagem }));
+        return { repetida: true as const, contados: 0, ajustados: 0, listaId: exec.listaId, suspeitos: [], recontar: recontarJa, concluida: true, faltam: faltamJa };
       }
       // Quais itens se moveram DURANTE a contagem. O ajuste segue sendo lançado contra o
       // snapshot da abertura (é a base que o operador viu na tela), mas o que se moveu
@@ -668,7 +673,11 @@ export class ContagemService {
         const linha = linhaDe.get(it.itemId);
         if (!linha) continue;
         const ja = jaLido.get(it.itemId);
-        if (ja === 'igual') continue; // já guardada nesta contagem: nada a gravar nem a ajustar
+        if (ja === 'igual') {
+          // Já guardada nesta contagem: nada a gravar nem a ajustar — mas a que pediu recontagem devolve o motivo (EST-R5-02).
+          if (linha.recontarMotivo) recontar.push({ itemId: it.itemId, motivo: linha.recontarMotivo as MotivoDaRecontagem });
+          continue;
+        }
         if (ja === 'diferente') {
           recontar.push({ itemId: it.itemId, motivo: 'ja_contado' });
           continue;
@@ -727,6 +736,15 @@ export class ContagemService {
         }
       }
 
+      // A LEITURA NOVA QUE PEDE RECONTAGEM guarda o motivo na própria linha (EST-R5-02, mig 538), na mesma transação que a
+      // grava: o reenvio (a resposta perdida) devolve o mesmo aviso. `ja_contado` não entra — essa leitura não foi guardada.
+      const motivosNovos = recontar.filter((r) => !jaLido.has(r.itemId));
+      if (motivosNovos.length)
+        await tx.execute(sql`
+          update contagem_item ci set recontar_motivo = x.motivo
+            from (values ${sql.join(motivosNovos.map((r) => sql`(${r.itemId}::uuid, ${r.motivo}::text)`), sql`, `)}) as x(item_id, motivo)
+           where ci.execucao_id = ${execId} and ci.tenant_id = ${tenantId} and ci.item_id = x.item_id`);
+
       // CONCLUI SÓ COM TODOS LIDOS (EST-R4-07): antes concluía a cada gravação — o 1º aparelho salvava 1 de 2, a contagem
       // fechava, o 2º recebia "Contagem já concluída" (o saldo dele não ajustava), o histórico dizia "tudo conferiu" e a lista
       // saía das pendentes. Agora a que ainda tem produto sem leitura segue ABERTA (o progresso fica gravado); fecha a gravação que
@@ -743,9 +761,10 @@ export class ContagemService {
           .where(and(eq(contagemExecucao.id, execId), eq(contagemExecucao.tenantId, tenantId)));
       return { repetida: false as const, contados, ajustados, listaId: exec.listaId, suspeitos, recontar, concluida, faltam };
     });
-    // O reenvio da gravação que já concluiu: o mesmo de antes, sem auditoria, aviso nem recálculo (nada mudou).
+    // O reenvio da gravação que já concluiu: o mesmo de antes, sem auditoria, aviso nem recálculo (nada mudou) — com o que a 1ª
+    // mandou recontar (EST-R5-02).
     if (resumo.repetida)
-      return { ok: true, contados: 0, ajustados: 0, itensComMovimento: 0, suspeitos: [], recontar: [], concluida: true, faltam: resumo.faltam, repetida: true };
+      return { ok: true, contados: 0, ajustados: 0, itensComMovimento: 0, suspeitos: [], recontar: resumo.recontar, concluida: true, faltam: resumo.faltam, repetida: true };
 
     // Ajuste de saldo SEM rastro era o pior da contagem: o `atorId` chegava aqui e era
     // ignorado, então ninguém sabia quem mudou o estoque nem em quanto.
