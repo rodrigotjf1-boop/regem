@@ -30,6 +30,8 @@ import {
   TENTATIVAS_DO_ESTORNO_DO_ADICIONAL,
   VALIDADE_DO_PIX_DO_ADICIONAL_MIN,
   descricaoDoQueEntra,
+  doQueOPixPaga,
+  ehPixDaEntrega,
   textoDaLojaConfirmou,
   textoDoCasoDoEstorno,
   textoDoNaoEntrou,
@@ -116,7 +118,7 @@ export class AdicionalPixService {
     try {
       const pix = await this.cardapio.cobrarPixAvulso(a.tenantId, {
         valor,
-        descricao: `Pedido #${a.mudanca.numero ?? ''} · item novo`,
+        descricao: `Pedido #${a.mudanca.numero ?? ''} · ${ehPixDaEntrega(descricao) ? 'taxa de entrega' : 'item novo'}`,
         nome: a.nome,
         telefone: a.telefone,
         referencia: `adic-${a.mudanca.id}`,
@@ -287,21 +289,40 @@ export class AdicionalPixService {
    */
   private async aplicar(row: any): Promise<'aplicado' | 'pedido' | 'devolvendo' | 'depois'> {
     const m = lerMudanca(row.mudanca);
-    if (!m || m.op.tipo !== 'por') return this.paraDevolver(row, 'a mudança guardada não é de pôr item');
-    const op = m.op;
+    const op = m?.op;
+    // O que o Pix paga: pôr um item (mig 373) ou, na C9 (RE-2), a taxa da retirada que vira entrega — o endereço e a taxa
+    // que o cliente conferiu, e o tipo, pela MESMA alteração.
+    const virarEntrega = op?.tipo === 'endereco' && op.virarEntrega === true && !!op.para;
+    if (!m || !op || (op.tipo !== 'por' && !virarEntrega)) return this.paraDevolver(row, 'a mudança guardada não é de pôr item nem de virar entrega');
     const dto = {
       idAlteracao: String(row.id),
-      adicionar: [
-        {
-          produtoId: op.entra.produtoId,
-          variacaoId: op.entra.variacaoId,
-          complementos: op.entra.complementos,
-          quantidade: op.entra.quantidade,
-          observacao: op.entra.observacao ?? undefined,
-          precoUnitario: op.entra.precoUnitario,
-        },
-      ],
+      adicionar:
+        op.tipo === 'por'
+          ? [
+              {
+                produtoId: op.entra.produtoId,
+                variacaoId: op.entra.variacaoId,
+                complementos: op.entra.complementos,
+                quantidade: op.entra.quantidade,
+                observacao: op.entra.observacao ?? undefined,
+                precoUnitario: op.entra.precoUnitario,
+              },
+            ]
+          : [],
       remover: [],
+      ...(op.tipo === 'endereco' && op.para
+        ? {
+            tipo: 'entrega' as const,
+            endereco: {
+              rua: op.para.rua ?? undefined,
+              numero: op.para.numero ?? undefined,
+              bairro: op.para.bairro ?? undefined,
+              bairroId: op.para.bairroId ?? undefined,
+              referencia: op.para.referencia ?? '',
+              taxa: op.taxaNova,
+            },
+          }
+        : {}),
       origem: 'robo' as const,
       pedidoDoCliente: linhasDaMudanca(op).join(' / '),
     };
@@ -588,7 +609,7 @@ export class AdicionalPixService {
     const dias = x.protocolo_em ? (Date.now() - new Date(x.protocolo_em).getTime()) / 86_400_000 : 0;
     if (dias > PRAZO_DO_DESFECHO_DIAS) {
       const mensagem = mensagemSemDesfecho(
-        `do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${Number(x.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`,
+        `do Pix ${doQueOPixPaga(x.descricao)} do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${Number(x.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`,
         String(x.gateway_provider),
         String(x.estorno_id),
       );
@@ -658,7 +679,7 @@ export class AdicionalPixService {
           const art = String(x.gateway_provider) === 'rede' ? { o: 'a', do: 'da' } : { o: 'o', do: 'do' };
           const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
           const mensagem =
-            `O estorno do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}) saiu, mas ${art.o} ${nome} devolveu ${brl(devolvido)} dos ` +
+            `O estorno do Pix ${doQueOPixPaga(x.descricao)} do pedido #${this.numero(x) ?? ''} (${x.descricao}) saiu, mas ${art.o} ${nome} devolveu ${brl(devolvido)} dos ` +
             `${brl(Number(x.valor))} pagos: a diferença de ${brl(sobra)} (a tarifa ${art.do} ${nome}) não voltou ao cliente. Se quiser, devolva a ` +
             `diferença pelo app ${art.do} ${nome}.`;
           const [c] = linhasDe(
@@ -728,7 +749,7 @@ export class AdicionalPixService {
 
   /** "do Pix do item novo do pedido #57 (1x Batata, R$ 12,00)" — o que os casos do estorno dizem. */
   private doQue(x: any): string {
-    return `do Pix do item novo do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${emReais(Number(x.valor))})`;
+    return `do Pix ${doQueOPixPaga(x.descricao)} do pedido #${this.numero(x) ?? ''} (${x.descricao}, ${emReais(Number(x.valor))})`;
   }
 
   /**

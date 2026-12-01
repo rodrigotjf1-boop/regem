@@ -331,6 +331,8 @@ export class DeliveryController {
       endereco: dto?.endereco && typeof dto.endereco === 'object' ? dto.endereco : undefined,
       // C9: a troca entre retirada e entrega (o serviço confere o valor: só "entrega" ou "retirada").
       ...(dto && dto.tipo != null ? { tipo: dto.tipo } : {}),
+      // C9 (RE-7): a observação para o entregador (o serviço confere o tamanho).
+      ...(dto && dto.observacao != null ? { observacao: dto.observacao } : {}),
       // Ausente = mantém o troco; número = troco para; null/0 = sem troco.
       trocoPara: dto && 'trocoPara' in dto ? (dto.trocoPara == null ? null : Number(dto.trocoPara)) : undefined,
       origem: 'equipe',

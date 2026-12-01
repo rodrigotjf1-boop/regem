@@ -83,11 +83,23 @@ export function textoDoPedidoCanceladoAoEntregador(numero: unknown, temOutraEntr
   return `${COMECO_PEDIDO_CANCELADO}${n ? ` #${n}` : ''}: desconsidere este pedido e ${temOutraEntrega ? 'siga para a próxima entrega' : 'volte à loja'}.`;
 }
 
-/** O rótulo dos dois avisos acima (app e Atendimento); outro texto = null (vale o rótulo do motivo). */
+const COMECO_RECADO_DO_CLIENTE = 'Recado do cliente';
+
+/**
+ * C9 (RE-7, protótipo `mockups/regem-retirada-entrega.html`): a observação que o cliente pede DEPOIS que o pedido saiu vai ao
+ * app do entregador como recado — "Recado do cliente do pedido #57: não buzinar".
+ */
+export function textoDoRecadoDoCliente(numero: unknown, recado: string): string {
+  const n = String(numero ?? '').replace(/^#/, '').trim();
+  return `${COMECO_RECADO_DO_CLIENTE}${n ? ` do pedido #${n}` : ''}: ${recado}`;
+}
+
+/** O rótulo dos avisos acima (app e Atendimento); outro texto = null (vale o rótulo do motivo). */
 export function rotuloDoAvisoPeloTexto(texto: unknown): string | null {
   const t = String(texto ?? '');
   if (t.startsWith(COMECO_NAO_VAI_RECEBER)) return 'Cliente não vai receber';
   if (t.startsWith(COMECO_PEDIDO_CANCELADO)) return 'Pedido cancelado';
+  if (t.startsWith(COMECO_RECADO_DO_CLIENTE)) return 'Recado do cliente';
   return null;
 }
 

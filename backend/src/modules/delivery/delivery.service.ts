@@ -141,7 +141,9 @@ import {
   valoresDepois,
   VERSAO_QUE_APLICA_ALTERACAO,
   VERSAO_QUE_TROCA_O_TIPO,
+  lerObservacaoDaAlteracao,
   lerTipoDaAlteracao,
+  observacaoDepois,
   type Mudanca,
 } from '../pedido-alterado/pedido-alterado';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -3546,6 +3548,8 @@ export class DeliveryService {
       // C9 (retirada ↔ entrega): o tipo novo — ausente = não muda. Virar entrega pede o endereço; virar retirada tira o
       // endereço e a taxa de entrega.
       tipo?: 'entrega' | 'retirada' | null;
+      // C9 (RE-7): a observação para o entregador dita depois de pedir — soma à do pedido (a de antes fica).
+      observacao?: string | null;
       trocoPara?: number | null; // ausente = mantém o troco; null/0 = sem troco
       origem?: 'equipe' | 'robo';
       pedidoDoCliente?: string | null;
@@ -3595,6 +3599,9 @@ export class DeliveryService {
         throw new BadRequestException('Para virar entrega, informe o endereço (rua, número e bairro).');
     }
     if (opts.depoisQueSaiu && tipoPedido !== undefined) throw new BadRequestException('Depois que o pedido saiu, o tipo não muda.');
+    // C9 (RE-7): a observação para o entregador (depois que saiu, ela vai como recado ao app dele — o robô, não aqui).
+    const obsNova = lerObservacaoDaAlteracao(dto.observacao);
+    if (opts.depoisQueSaiu && obsNova !== undefined) throw new BadRequestException('Depois que o pedido saiu, o recado vai ao app do entregador.');
 
     // O preço que veio de fora só vale com `precoInformado` (o robô); da tela, sai — a conta é a da loja.
     const adicionar = (dto.adicionar ?? [])
@@ -3637,6 +3644,7 @@ export class DeliveryService {
     const nadaMuda = (base: any) =>
       !mexeItens &&
       !trocaTipo(base) &&
+      obsNova === undefined &&
       !(enderecoPedido && enderecoDepois(base, camposEnd).mudanca) &&
       !(trocoPedido !== undefined && trocoPedido !== trocoDe(base));
     if (nadaMuda(ped)) throw new BadRequestException('Nenhuma mudança para salvar.');
@@ -3655,6 +3663,7 @@ export class DeliveryService {
           remover,
           endereco: enderecoPedido,
           ...(tipoPedido !== undefined ? { tipo: tipoPedido } : {}),
+          ...(obsNova !== undefined ? { observacao: obsNova } : {}),
           trocoPara: dto.trocoPara,
           // O que a nuvem decidiu viaja na pedida (o servidor da loja aplica igual): o preço e a taxa informados (já
           // filtrados aqui) e o "depois que saiu" (com o caso).
@@ -3737,6 +3746,7 @@ export class DeliveryService {
         .set({
           ...(end.mudanca || virouRetirada ? end.patch : {}),
           ...(mudaTipo ? { tipo: tipoPedido } : {}),
+          ...(obsNova !== undefined ? { observacao: observacaoDepois(atual.observacao, obsNova) } : {}),
           ...(lista ? { itens: lista.itens } : {}),
           total: v.valores.total,
           valorBruto: v.valores.valorBruto,
@@ -3793,6 +3803,10 @@ export class DeliveryService {
         taxa: Number(v.valores.taxaEntrega) !== Number(atual.taxaEntrega ?? 0) ? { de: Number(atual.taxaEntrega ?? 0), para: Number(v.valores.taxaEntrega) } : null,
         troco: (v.valores.trocoPara != null ? Number(v.valores.trocoPara) : null) !== trocoAntes ? { de: trocoAntes, para: v.valores.trocoPara != null ? Number(v.valores.trocoPara) : null } : null,
         tipo: mudaTipo ? { de: atual.tipo as 'entrega' | 'retirada', para: tipoPedido as 'entrega' | 'retirada' } : null,
+        observacao:
+          obsNova !== undefined
+            ? { de: (String(atual.observacao ?? '').trim() || null) as string | null, nova: obsNova, para: observacaoDepois(atual.observacao, obsNova) }
+            : null,
       };
       const historico = {
         mudanca,
@@ -3833,6 +3847,7 @@ export class DeliveryService {
                 remover,
                 endereco: enderecoPedido ?? null,
                 ...(tipoPedido !== undefined ? { tipo: tipoPedido } : {}),
+                ...(obsNova !== undefined ? { observacao: obsNova } : {}),
                 trocoPara: dto.trocoPara,
                 ...(pagoNaHora != null ? { pagoNaHora } : {}),
                 ...marcaDoSaiu,
@@ -3905,6 +3920,7 @@ export class DeliveryService {
       remover: unknown[];
       endereco?: unknown;
       tipo?: 'entrega' | 'retirada';
+      observacao?: string;
       trocoPara?: number | null;
       precoInformado?: boolean;
       pagoNaHora?: number;
@@ -3931,6 +3947,14 @@ export class DeliveryService {
         statusCode: 409,
         code: 'LOJA_COM_SERVIDOR',
         message: 'O servidor desta loja ainda não troca o pedido entre retirada e entrega pela nuvem: atualize o servidor da loja.',
+      });
+    }
+    // C9 (RE-7): a observação nova também pede a versão que a conhece (a mesma release).
+    if (pedido.observacao && !versaoQueAplica(versao, VERSAO_QUE_TROCA_O_TIPO)) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'LOJA_COM_SERVIDOR',
+        message: 'O servidor desta loja ainda não recebe a observação nova pela nuvem: atualize o servidor da loja.',
       });
     }
     const linha = {
@@ -4054,6 +4078,7 @@ export class DeliveryService {
           endereco: p.endereco && typeof p.endereco === 'object' ? p.endereco : undefined,
           // C9: a troca de tipo que a nuvem pediu (o `alterar` confere o valor).
           ...(p.tipo !== undefined ? { tipo: p.tipo } : {}),
+          ...(p.observacao !== undefined ? { observacao: p.observacao } : {}),
           ...('trocoPara' in p ? { trocoPara: p.trocoPara } : {}),
           origem: a.origem === 'robo' ? 'robo' : 'equipe',
           pedidoDoCliente: a.pedidoDoCliente,

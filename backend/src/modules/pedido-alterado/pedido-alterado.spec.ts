@@ -4,6 +4,8 @@ import {
   itensDoPedidoDepois,
   lerAjusteAlterado,
   lerTipoDaAlteracao,
+  lerObservacaoDaAlteracao,
+  observacaoDepois,
   origemDoCartaoPeloTipo,
   VERSAO_QUE_TROCA_O_TIPO,
   LINHAS_DO_DESCARTE,
@@ -235,6 +237,19 @@ describe('pedido alterado — a via e o resumo', () => {
     expect(resumoDaMudanca(virouEntrega)).toBe('agora é entrega · endereço novo: Rua Ipê, 45 · Jardim América');
     expect(resumoDaMudanca(m({ tipo: { de: 'entrega', para: 'retirada' }, troco: { de: 50, para: null } }))).toBe('agora é retirada');
     expect(mudaACozinha(virouEntrega)).toBe(false);
+  });
+
+  it('C9 (RE-7): a observação para o entregador — o texto numa linha, até 140 letras; soma à de antes; na via e no resumo', () => {
+    expect(lerObservacaoDaAlteracao(undefined)).toBeUndefined();
+    expect(lerObservacaoDaAlteracao('  não\n buzinar ')).toBe('não buzinar');
+    expect(() => lerObservacaoDaAlteracao('   ')).toThrow('Escreva a observação');
+    expect(() => lerObservacaoDaAlteracao('x'.repeat(141))).toThrow('até 140 letras');
+    expect(observacaoDepois(null, 'não buzinar')).toBe('não buzinar');
+    expect(observacaoDepois('troco em notas pequenas', 'não buzinar')).toBe('troco em notas pequenas · não buzinar');
+    const comObs = m({ observacao: { de: null, nova: 'não buzinar', para: 'não buzinar' } });
+    expect(linhasDoAlteradoNoEntregador(comObs, '19:50')).toContain('@B OBS PARA O ENTREGADOR:\n@B não buzinar\n');
+    expect(resumoDaMudanca(comObs)).toBe('para o entregador: não buzinar');
+    expect(mudaACozinha(comObs)).toBe(false);
   });
 
   it('C9: o tipo da alteração — só "entrega" ou "retirada"; ausente não muda; a origem do cartão pela regra do aceite', () => {

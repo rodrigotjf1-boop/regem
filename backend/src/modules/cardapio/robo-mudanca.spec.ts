@@ -25,6 +25,8 @@ import {
   textoDoFeitoDoTipo,
   tipoNovoDaOperacao,
   trocaOTipo,
+  diferencaDaMudanca,
+  textoDaObservacaoAnotada,
   visaoDoPedidoFeito,
 } from './robo-mudanca';
 
@@ -467,6 +469,27 @@ describe('C9: o robô troca o pedido entre retirada e entrega (protótipo aprova
     expect(contaDaMudanca(linha(), virarRetirada)).toEqual({ ok: true, total: 39, aReceber: 39, troco: 50 });
   });
 
+  it('RE-2: a conta e a conferência pelo Pix só da taxa (a mesma conta da gravação com a taxa paga na hora — V74)', () => {
+    const pagaNoPix = linha({ total: '39.00', taxaEntrega: '0.00', valorPagoCliente: '39.00', pagamentos: [{ rotulo: 'Pix', valor: 39, prepago: true }], trocoPara: null });
+    expect(contaDaMudanca(pagaNoPix, virarEntrega, null, { peloPix: true })).toEqual({ ok: true, total: 47, aReceber: 0, troco: null });
+    // Sem o Pix (a diferença não paga), a gravação recusaria o pedido pago que muda de valor.
+    expect(contaDaMudanca(pagaNoPix, virarEntrega, null)).toMatchObject({ ok: false, code: 'PAGO_ONLINE' });
+    expect(textoDaConferenciaPeloPix('123', virarEntrega, 39, 47)).toBe(
+      [
+        'Mudança no pedido nº 123',
+        '🏪 Retirada → 🛵 Entrega',
+        '📍 Rua Ipê, 45 · Jardim América (casa azul, portão de ferro)',
+        'Entrega: + R$ 8,00',
+        'Total: R$ 39,00 → R$ 47,00',
+        '',
+        'O pedido já foi pago no Pix. Para virar entrega, eu te mando um Pix da taxa de R$ 8,00.',
+        'Ele vale 10 minutos: se não for pago a tempo, o código expira e o pedido continua para retirar.',
+        '',
+        'Mando o Pix? 👇',
+      ].join('\n'),
+    );
+  });
+
   it('as linhas da conferência e os textos do "Pronto" e da loja que confirmou', () => {
     expect(linhasDaMudanca(virarEntrega)).toEqual(['🏪 Retirada → 🛵 Entrega', '📍 Rua Ipê, 45 · Jardim América (casa azul, portão de ferro)', 'Entrega: + R$ 8,00']);
     expect(linhasDaMudanca({ ...virarEntrega, taxaNova: 0 } as OperacaoDoRobo)).toContain('Entrega: grátis');
@@ -500,10 +523,37 @@ describe('C9: o robô troca o pedido entre retirada e entrega (protótipo aprova
       chamaEquipe: true,
     });
     expect(motivoParaNaoMudar(pedido({ pagoAntes: true, taxaEntrega: 0 }), virarRetirada)).toBeNull();
-    // RE-2 (o Pix só da taxa) vem na R1b: até lá, a retirada paga que vira entrega vai à equipe — também no Pix do cardápio.
-    expect(motivoParaNaoMudar(retirada({ pagoAntes: true, pagoNoPix: true, cobraNoPix: true }), virarEntrega)).toMatchObject({ motivo: 'pago', chamaEquipe: true });
+    // RE-2 (R1b): a retirada paga no Pix do cardápio, com "O robô cobra no Pix" ligado, vira entrega pelo Pix só da taxa;
+    // pelo link (sem o Pix do cardápio) ou com o ajuste desligado, a equipe; com outro Pix esperando, espera.
+    const pagaNoPix = retirada({ pagoAntes: true, pagoNoPix: true, cobraNoPix: true });
+    expect(motivoParaNaoMudar(pagaNoPix, virarEntrega)).toBeNull();
+    expect([vaiPeloPix(pagaNoPix, virarEntrega), diferencaDaMudanca(virarEntrega)]).toEqual([true, 8]);
+    expect(vaiPeloPix(pagaNoPix, { ...virarEntrega, taxaNova: 0 } as OperacaoDoRobo)).toBe(false); // frete grátis: direto
+    expect(vaiPeloPix(retirada(), virarEntrega)).toBe(false); // paga na retirada: a conferência de sempre
+    expect(motivoParaNaoMudar(retirada({ pagoAntes: true, pagoNoPix: true, cobraNoPix: false }), virarEntrega)).toMatchObject({ motivo: 'pago', chamaEquipe: true });
+    expect(motivoParaNaoMudar(retirada({ pagoAntes: true, pagoNoPix: false, cobraNoPix: true }), virarEntrega)).toMatchObject({ motivo: 'pago', chamaEquipe: true });
+    expect(motivoParaNaoMudar({ ...pagaNoPix, pixDoAdicionalAberto: true }, virarEntrega)).toMatchObject({ motivo: 'pix_aberto', chamaEquipe: false });
     expect(motivoParaNaoMudar(pedido({ comNota: true }), virarRetirada)).toMatchObject({ motivo: 'nota' });
     expect(motivoParaNaoMudar(pedido({ desligado: true }), virarRetirada)).toMatchObject({ motivo: 'desligado' });
+  });
+
+  it('RE-7: a observação para o entregador — não mexe no valor (pago e nota não barram); retirada e servidor antigo, não', () => {
+    const obs: OperacaoDoRobo = { tipo: 'obs', texto: 'não buzinar' };
+    expect(linhasDaMudanca(obs)).toEqual(['📝 Para o entregador: não buzinar']);
+    expect([deltaDaMudanca(obs), diferencaDaMudanca(obs), vaiPeloPix(pedido({ pagoAntes: true, pagoNoPix: true, cobraNoPix: true }), obs)]).toEqual([0, 0, false]);
+    expect(contaDaMudanca(linha(), obs)).toEqual({ ok: true, total: 45, aReceber: 45, troco: 50 });
+    expect(motivoParaNaoMudar(pedido(), obs)).toBeNull();
+    for (const o of [{ pagoAntes: true }, { comNota: true }, { jaMudouPeloRobo: true }, { jaMudouEnderecoPeloRobo: true }, { jaTrocouTipoPeloRobo: true }])
+      expect(motivoParaNaoMudar(pedido(o), obs)).toBeNull();
+    expect(motivoParaNaoMudar(retirada(), obs)).toMatchObject({ motivo: 'retirada', chamaEquipe: false });
+    expect(motivoParaNaoMudar(pedido({ lojaSemVersaoDoTipo: true }), obs)).toMatchObject({ motivo: 'loja_sem_versao', chamaEquipe: true });
+    expect(motivoParaNaoMudar(pedido({ desligado: true }), obs)).toMatchObject({ motivo: 'desligado' });
+    expect(textoDaObservacaoAnotada('57', 'não buzinar')).toBe('✅ Pronto! Anotei no pedido nº 57 para o entregador: "não buzinar".');
+    expect(textoDaDecisao('57', 'aplicada', { op: obs })).toBe('✅ A loja confirmou: anotei no pedido nº 57 para o entregador: "não buzinar".');
+    // A visão diz como pôr a observação (na loja e já na rua); na retirada, não.
+    expect((visaoDoPedidoFeito(pedido(), 'em produção', null) as any).comoPorObservacao).toContain('acao = pedido_observacao');
+    expect((visaoDoPedidoFeito(pedido({ status: 'despachado' }), 'saiu', null) as any).comoPorObservacao).toContain('acao = pedido_observacao');
+    expect((visaoDoPedidoFeito(retirada(), 'em produção', null) as any).comoPorObservacao).toBeUndefined();
   });
 
   it('o robô vê se dá para trocar o tipo e a troca aberta esperando o endereço', () => {
