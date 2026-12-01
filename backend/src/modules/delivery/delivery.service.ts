@@ -39,6 +39,7 @@ import { exigirBooleano } from '../../common/exigir';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { acrescentarNasRegras, conferirRegras, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
 import { logisticaDosPedidos } from './logistica-canal';
+import { destinosDaAlteracao, gravarJuntoComOCaixa } from './destinos-da-alteracao';
 import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
 import { modoEntrega } from '../entregador/modo-entrega';
@@ -4097,13 +4098,10 @@ export class DeliveryService {
     // A impressora que FALHOU a via original não recebe a alteração (IMP-R1-30 da auditoria da Impressão, 28/11/2026, regra 5A
     // do mockup: "cada impressora que já imprimiu"): antes o histórico com A = impresso e B = erro mandava a via nova a A e B.
     // A que ainda vai imprimir (pendente, enviando) continua — a via antiga ainda sai lá. Sem nenhuma, vale a regra de sempre.
-    const r: any = await this.db.execute(sql`
-      select distinct equipamento_id::text as equipamento, via
-        from impressao_job
-       where tenant_id = ${tenantId} and comanda_id = ${comandaId} and equipamento_id is not null
-         and via in ('producao', 'cliente') and status <> 'erro' and criado_em < ${agora.toISOString()}::timestamptz`);
-    const antes = (r.rows ?? r) as { equipamento: string; via: string }[];
+    // Rodada 4 (IMP-R1-30): também fora a que o operador DESCARTOU na fila antiga (`destinos-da-alteracao.ts`).
+    const antes = await destinosDaAlteracao(this.db, tenantId, comandaId, agora);
     const saiu: { impressora: string; via: string }[] = [];
+    const junto: (typeof impressaoJob.$inferInsert)[] = [];
     if (mudouCozinha && mudaACozinha(m)) {
       const jaImprimiu = new Set(antes.filter((x) => x.via === 'producao').map((x) => x.equipamento));
       const destaque = linhasDoAlteradoNaCozinha(m, hora);
@@ -4128,10 +4126,7 @@ export class DeliveryService {
           conteudo: `${destaque}@CBD PEDIDO ${ped.numero ?? ''}\n@C Nada deste pedido para esta impressora agora.`,
         });
       }
-      if (daCozinha.length) {
-        await this.db.insert(impressaoJob).values(daCozinha);
-        for (const j of daCozinha) saiu.push({ impressora: j.equipamentoId as string, via: 'producao' });
-      }
+      junto.push(...daCozinha); // IMP-R1-31 (rodada 4): grava junto com a via do caixa (`gravarJuntoComOCaixa`)
     }
     const cabecalho = linhasDoAlteradoNoEntregador(m, hora);
     const qrData = await this.qrDespacho(tenantId, ped).catch(() => null);
@@ -4140,8 +4135,9 @@ export class DeliveryService {
     // nenhuma anterior, a regra de sempre (que também grava todas de uma vez).
     const doCaixa = [...new Set(antes.filter((x) => x.via === 'cliente').map((x) => x.equipamento))];
     const res = await this.vendas.materializarCupomCaixa(tenantId, comandaId, qrData, this.documentoDoPedido(ped), {
-      cabecalho, novos, alvo: doCaixa.length ? doCaixa : null,
+      cabecalho, novos, alvo: doCaixa.length ? doCaixa : null, junto,
     });
+    saiu.push(...(await gravarJuntoComOCaixa(this.db, impressaoJob, junto, res)));
     if ((res?.enfileirados ?? 0) > 0) {
       // As que entraram de fato (a que saiu de uso fica de fora); sem a lista (servidor que não a devolve), as pedidas.
       const entraram: string[] = (res as any)?.equipamentos ?? doCaixa;
