@@ -70,7 +70,7 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   uma conversa avaliada, o catálogo em código, como a nota sai e as decisões AV-1 a AV-7 (a recomendada primeiro). Levantado no
   código: a avaliação do Mister dá o formato (a tabela da rodada, o botão da Diretoria, uma rodada por vez, o custo medido, a
   comparação "sem errada nova"); falta o catálogo em código, o cliente simulado, a juíza e um canal que monte o pedido de verdade
-  sem enviar nada (o `teste:` de hoje não monta pedido e o telefone manda ao cliente). Fases A1 (o motor, mig 539 só nuvem), A2
+  sem enviar nada (o `teste:` de hoje não monta pedido e o telefone manda ao cliente). Fases A1 (o motor, 1 migration só nuvem — a próxima livre), A2
   (o cliente simulado e a juíza) e A3 (a tela e o portão).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
