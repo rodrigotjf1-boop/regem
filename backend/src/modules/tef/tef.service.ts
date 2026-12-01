@@ -298,10 +298,15 @@ export class TefService {
     return this.db.transaction(async (tx: any) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('pagamento-tef-lote'), hashtext(${`${tenantId}:${unidadeId ?? ''}:${lote}`}))`);
       // As que este lote já tinha (a repetição depois da resposta perdida) — lidas DEPOIS da trava, ANTES de reservar as novas.
+      // Só as da LOJA do agente (FIN-R4-03, condição vizinha — rodada 8): o lote é do disco do agente, e o estado recuperado no
+      // PC de OUTRA filial (a cópia do disco, a restauração) pedia o mesmo lote — a filial B recebia a cobrança reservada da A e
+      // a mandava ao pinpad dela. O mesmo filtro da 1ª reserva vale na releitura e na confirmação.
       const jaDoLote: any[] = await tx
         .select()
         .from(pagamentoTef)
-        .where(and(eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'processando'), eq(pagamentoTef.reservaLote, lote!)))
+        .where(
+          sql`${pagamentoTef.tenantId} = ${tenantId} and ${pagamentoTef.status} = 'processando' and ${pagamentoTef.reservaLote} = ${lote} ${daLoja}`,
+        )
         .orderBy(pagamentoTef.criadoEm);
       // A REPETIÇÃO do lote devolve o lote ORIGINAL, do mesmo tamanho (FIN-R3-02, reteste da rodada 6): antes, cada repetição
       // (a resposta perdida) reservava mais 20 — com 120 cobranças e as 5 primeiras respostas perdidas, o lote chegou a 120, a
@@ -314,11 +319,13 @@ export class TefService {
   /**
    * O agente recebeu o lote (FIN-R3-02): marca a confirmação das cobranças DESTE lote que ainda estão reservadas para ele e
    * devolve quais ficaram confirmadas — só essas vão ao pinpad (a que venceu voltou para a fila e pode estar com outro).
+   * Só as da LOJA do agente (FIN-R4-03, rodada 8): o mesmo lote vindo de outra filial não confirma a cobrança desta.
    */
-  async confirmarRecebimento(tenantId: string, lote: string, ids: unknown) {
+  async confirmarRecebimento(tenantId: string, unidadeId: string | null, lote: string, ids: unknown) {
     if (!loteDoAgente(lote)) throw new BadRequestException('Lote inválido.');
     const lista = (Array.isArray(ids) ? ids : []).filter((i) => typeof i === 'string' && /^[0-9a-f-]{36}$/i.test(i)).slice(0, 100);
     if (!lista.length) return { confirmadas: [] as string[] };
+    const daLoja = await this.filtroDaLojaDoAgente(tenantId, unidadeId);
     const r: any[] = await this.db
       .update(pagamentoTef)
       .set({ reservaConfirmadaEm: sql`coalesce(${pagamentoTef.reservaConfirmadaEm}, now())` })
@@ -328,6 +335,7 @@ export class TefService {
           eq(pagamentoTef.reservaLote, lote),
           eq(pagamentoTef.status, 'processando'),
           inArray(pagamentoTef.id, lista),
+          sql`true ${daLoja}`,
         ),
       )
       .returning({ id: pagamentoTef.id });

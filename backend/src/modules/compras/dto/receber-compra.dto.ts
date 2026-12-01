@@ -16,7 +16,7 @@ import {
 
 // Conferência de UMA linha da compra: o que de fato chegou.
 export class ConferenciaItemDto {
-  @IsUUID()
+  @IsUUID('loose')
   compraItemId!: string;
 
   // 0 é válido — é o "não veio": é o que a tela manda para o item que ficou SEM o marcador de
@@ -46,7 +46,7 @@ export class ConferenciaItemDto {
   // "De onde veio" (P2 de "Pedidos e recebimento", mig 505): o fornecedor ou o mercado desta linha, do cadastro. Ausente = o
   // fornecedor do pedido. Cada fornecedor recebe a sua conta a pagar.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   fornecedorId?: string;
 
   // Código do lote do fabricante — é o que permite separar mercadoria numa troca

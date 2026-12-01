@@ -43,7 +43,7 @@ const CPF_CRU = '123.456.789-00';
 const CONTA_CRUA = '98765-4';
 
 // `h` = a hora do DTPOSTED (HHMMSS); vazio = só o dia (FIN-R6-04, rodada 7). Sem `h`, meio-dia, como sempre.
-type L = { d: string; v: string; f?: string; m: string; h?: string };
+type L = { d: string; v: string; f?: string; m: string; h?: string; z?: string }; // `z` = o fuso do DTPOSTED (rodada 8: UTC e BRT no mesmo arquivo)
 const sgml = (linhas: L[], o: { conta?: string; banco?: string; de?: string; ate?: string; saldo?: string; asof?: string; agencia?: string } = {}) =>
   Buffer.from(
     `OFXHEADER:100
@@ -55,7 +55,7 @@ CHARSET:1252
 <OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL
 <BANKACCTFROM><BANKID>${o.banco ?? '0341'}${o.agencia === "" ? "" : `<BRANCHID>${o.agencia ?? "1234"}`}<ACCTID>${o.conta ?? CONTA_CRUA}<ACCTTYPE>CHECKING</BANKACCTFROM>
 <BANKTRANLIST><DTSTART>${o.de ?? '20261101'}[-3:BRT]<DTEND>${o.ate ?? '20261110'}235959[-3:BRT]
-${linhas.map((l) => `<STMTTRN><TRNTYPE>OTHER<DTPOSTED>${l.d}${l.h ?? '120000'}[-3:BRT]<TRNAMT>${l.v}<FITID>${l.f ?? ''}<MEMO>${l.m}</STMTTRN>`).join('\n')}
+${linhas.map((l) => `<STMTTRN><TRNTYPE>OTHER<DTPOSTED>${l.d}${l.h ?? '120000'}${l.z ?? '[-3:BRT]'}<TRNAMT>${l.v}<FITID>${l.f ?? ''}<MEMO>${l.m}</STMTTRN>`).join('\n')}
 </BANKTRANLIST><LEDGERBAL><BALAMT>${o.saldo ?? '1000,00'}<DTASOF>${o.asof ?? o.ate ?? '20261110'}</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`,
     'latin1',
   );
@@ -717,6 +717,110 @@ descrever('Banco e repasses (Postgres)', () => {
     expect(await svc.conferir(noLimite.t, null, doDia11('90,00'))).toMatchObject({ fecha: null });
   });
 
+  // ── rodada 8 da auditoria do Financeiro (01/12/2026) ──────────────────────────────────────────────────────────────────
+  it('FIN-R8-01: a prévia lê a conta num RETRATO só — a importação que entra no meio dela não conta o +R$ 5 duas vezes', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261110', v: '1,00', f: 'RT-0', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110' }));
+    const cinco: L = { d: '20261111', v: '5,00', f: 'RT-5', m: 'PIX A' };
+    const arq = sgml([cinco, { d: '20261111', v: '10,00', f: 'RT-10', m: 'PIX B' }], { de: '20261111', ate: '20261111', saldo: '115,00', asof: '20261111' });
+    // Entre "o que já está na conta" e "os movimentos entre os saldos" da prévia, OUTRO envio grava o +R$ 5 (e confirma).
+    const original = { query: pool.query.bind(pool), connect: pool.connect.bind(pool) };
+    let ativo = true;
+    let intercalou = false;
+    const intercalar = async (texto: string) => {
+      if (ativo && !intercalou && texto.includes('fim_instante_ms')) {
+        intercalou = true;
+        await svc.importar(user, null, semSaldo(sgml([cinco], { de: '20261111', ate: '20261111' })));
+      }
+    };
+    const textoDe = (x: any) => (typeof x === 'string' ? x : String(x?.text ?? ''));
+    (pool as any).query = async (...a: any[]) => {
+      if (typeof a[a.length - 1] !== 'function') await intercalar(textoDe(a[0]));
+      return (original.query as any)(...a);
+    };
+    (pool as any).connect = async (...a: any[]) => {
+      if (typeof a[0] === 'function') return (original.connect as any)(...a);
+      const c: any = await (original.connect as any)();
+      if (!c.__intercala) {
+        c.__intercala = true;
+        const q0 = c.query.bind(c);
+        c.query = async (...b: any[]) => {
+          if (typeof b[b.length - 1] !== 'function') await intercalar(textoDe(b[0]));
+          return q0(...b);
+        };
+      }
+      return c;
+    };
+    let previa: any;
+    try {
+      previa = await svc.conferir(t, null, arq);
+    } finally {
+      ativo = false;
+      (pool as any).query = original.query;
+      (pool as any).connect = original.connect;
+    }
+    expect(intercalou).toBe(true);
+    // O retrato de ANTES da outra gravação: as duas linhas novas, R$ 15, e a conta fecha nos R$ 115 (antes: R$ 20 e "não fecha").
+    expect(previa).toMatchObject({ novos: 2, entradasNovas: 1500, fecha: true, contaDoSaldo: { anterior: 10000, entradas: 1500, saidas: 0, final: 11500 } });
+    // E a gravação, agora: só o +R$ 10 é novo, e cada lançamento uma vez.
+    expect(await svc.importar(user, null, arq)).toMatchObject({ novos: 1 });
+    expect((await linhas(t)).map((l: any) => Number(l.valor_centavos))).toEqual([100, 500, 1000]);
+  });
+
+  it('FIN-R6-04 (rodada 8): UTC e BRT no MESMO arquivo — a faixa e a ordem pelo INSTANTE, inclusive a data de uma correção', async () => {
+    const arquivo2 = (saldo: string) =>
+      Buffer.from(
+        sgml(
+          [
+            { d: '20261111', h: '010000', z: '[0:GMT]', v: '5,00', f: 'TZ-5', m: 'PIX A' }, // 01h UTC de 11/11 = 22h de 10/11 em Brasília
+            { d: '20261110', h: '224500', v: '10,00', f: 'TZ-10', m: 'PIX B' }, // 22h45 de Brasília
+            { d: '20261111', h: '005000', z: '[0:GMT]', v: '6,00', f: 'TZ-6', m: 'PIX' }, // a troca dos R$ 7 às 00h50 UTC (21h50 de Brasília)
+          ],
+          { de: '20261110', ate: '20261111', saldo, asof: '20261110232000[-3:BRT]' }, // o saldo às 23h20 de Brasília (02h20 UTC)
+        )
+          .toString('latin1')
+          .replace('<FITID>TZ-6<', '<FITID>TZ-6<CORRECTFITID>TZ-O<CORRECTACTION>REPLACE<'),
+        'latin1',
+      );
+    // A abertura às 21h30 de Brasília (escrita em Brasília e em UTC): R$ 107, com o original de R$ 7 das 20h.
+    for (const asof of ['20261110213000[-3:BRT]', '20261111003000[0:GMT]']) {
+      const { t, user } = await novaEmpresa();
+      await svc.importar(user, null, sgml([{ d: '20261110', h: '200000', v: '7,00', f: 'TZ-O', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '107,00', asof }));
+      // 107 − 7 + 6 + 5 + 10 = R$ 121 (antes: os R$ 5 e a troca de "11/11" ficavam fora — R$ 117 "fechava").
+      expect([asof, await svc.conferir(t, null, arquivo2('121,00'))]).toMatchObject([
+        asof,
+        { saldoAnterior: 10700, fecha: true, contaDoSaldo: { anterior: 10700, entradas: 2100, saidas: 0, retificacao: -700, final: 12100 } },
+      ]);
+      expect([asof, ((await svc.conferir(t, null, arquivo2('117,00'))) as any).fecha]).toEqual([asof, false]);
+    }
+    // Os R$ 5 das 01h UTC JÁ gravados (num extrato sem saldo): a busca pela faixa de instantes os acha (o dia escrito é 11/11).
+    const g = await novaEmpresa();
+    await svc.importar(g.user, null, sgml([{ d: '20261110', h: '200000', v: '1,00', f: 'TG-0', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110213000[-3:BRT]' }));
+    await svc.importar(g.user, null, semSaldo(sgml([{ d: '20261111', h: '010000', z: '[0:GMT]', v: '5,00', f: 'TG-5', m: 'PIX A' }], { de: '20261111', ate: '20261111' })));
+    const fechamento = sgml([{ d: '20261110', h: '224500', v: '10,00', f: 'TG-10', m: 'PIX B' }], { de: '20261110', ate: '20261110', saldo: '115,00', asof: '20261110232000[-3:BRT]' });
+    expect(await svc.conferir(g.t, null, fechamento)).toMatchObject({ fecha: true, contaDoSaldo: { anterior: 10000, entradas: 1500, final: 11500 } });
+  });
+
+  it('FIN-R7-01 (rodada 8): o OFX só com o SALDO (o dia sem movimento) passa — a posição nova grava, o reenvio é um registro, o conflito é dito', async () => {
+    const { t, user } = await novaEmpresa();
+    await svc.importar(user, null, sgml([{ d: '20261110', v: '1,00', f: 'VZ-0', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110' }));
+    const soSaldo = (saldo: string) => sgml([], { de: '20261111', ate: '20261111', saldo, asof: '20261111' });
+    // Antes: "Ele não traz nenhum lançamento" (e importar = 400).
+    expect(await svc.conferir(t, null, soSaldo('100,00'))).toMatchObject({ caso: 'ok', total: 0, novos: 0, saldoFinal: 10000, saldoARegistrar: true });
+    expect(await svc.importar(user, null, soSaldo('100,00'))).toMatchObject({ novos: 0, saldo: true });
+    expect(await posicoesDoSaldo(t)).toEqual([{ s: 10000 }, { s: 10000 }]);
+    // O reenvio da mesma posição e valor: um registro.
+    expect(await svc.conferir(t, null, soSaldo('100,00'))).toMatchObject({ caso: 'repetido', saldoARegistrar: false });
+    expect(await svc.importar(user, null, soSaldo('100,00'))).toMatchObject({ saldo: false });
+    expect(await posicoesDoSaldo(t)).toHaveLength(2);
+    // Outro valor na mesma posição: conflito explícito, nada gravado.
+    expect(await svc.conferir(t, null, soSaldo('90,00'))).toMatchObject({ caso: 'repetido', saldoConflito: { gravado: 10000, arquivo: 9000 } });
+    expect(await svc.importar(user, null, soSaldo('90,00'))).toMatchObject({ saldo: false, saldoConflito: { gravado: 10000, arquivo: 9000 } });
+    expect(await posicoesDoSaldo(t)).toHaveLength(2);
+    // Sem saldo, sem movimento e sem correção: continua recusado.
+    expect((await svc.conferir(t, null, semSaldo(soSaldo('100,00')))).caso).toBe('nao_abre');
+  });
+
   // ── rodada 4 da auditoria do Financeiro (29/11/2026) ──────────────────────────────────────────────────────────────────
 
   it('FIN-R3-09 (rodada 4): a mesma instituição e o mesmo número com OUTRA agência é outra conta; a conta de antes (sem agência) é fixada na dela', async () => {
@@ -958,11 +1062,12 @@ descrever('Banco e repasses (Postgres)', () => {
     expect(await q(`select 1 from banco_conta where tenant_id = $1`, [t])).toHaveLength(0);
   });
 
-  it('arquivo sem nenhum lançamento aproveitável: não diz "repetido" e não grava', async () => {
+  it('arquivo sem nenhum lançamento aproveitável e SEM saldo: não diz "repetido" e não grava', async () => {
     const { t, user } = await novaEmpresa();
-    const soSaldo = sgml([{ d: '20261101', v: '500,00', f: 'S1', m: 'SALDO DO DIA' }]);
+    // SEM o saldo do banco (rodada 8: o arquivo com o saldo válido passa — FIN-R7-01).
+    const soSaldo = semSaldo(sgml([{ d: '20261101', v: '500,00', f: 'S1', m: 'SALDO DO DIA' }]));
     expect(await svc.conferir(t, null, soSaldo)).toEqual({ caso: 'nao_abre', motivo: 'Ele não traz nenhum lançamento.' });
-    const ilegivel = sgml([{ d: '20261101', v: 'abc', f: 'S2', m: 'PIX' }, { d: '20261102', v: 'xyz', f: 'S3', m: 'PIX' }]);
+    const ilegivel = semSaldo(sgml([{ d: '20261101', v: 'abc', f: 'S2', m: 'PIX' }, { d: '20261102', v: 'xyz', f: 'S3', m: 'PIX' }]));
     expect(await svc.conferir(t, null, ilegivel)).toEqual({ caso: 'nao_abre', motivo: 'As 2 linhas dele têm valor ou data que não dá para ler.' });
     await expect(svc.importar(user, null, soSaldo)).rejects.toThrow('Nada foi gravado');
     expect(await q(`select 1 from banco_conta where tenant_id = $1`, [t])).toHaveLength(0);

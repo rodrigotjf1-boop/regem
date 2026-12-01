@@ -8,7 +8,7 @@ import {
 } from 'class-validator';
 
 export class AplicarWizardDto {
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId!: string;
 
   @IsString()

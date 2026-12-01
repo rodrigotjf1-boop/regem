@@ -659,11 +659,12 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     await robo.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
     expect(await alteracoes(p.id)).toHaveLength(0);
 
-    // O pedido de retirada não tem endereço: a equipe.
+    // O pedido de retirada não tem endereço para mudar: desde a C9 (01/12) ele VIRA ENTREGA por este caminho (antes, a equipe).
     await q(`update pedido_externo set status = 'concluido' where id = $1`, [p.id]);
     await pedidoAceito(l, { tipo: 'retirada', numero: '58', troco: 100 });
     r = await robo.mexerNosItens(c, { acao: 'pedido_endereco' });
-    expect(r).toMatchObject({ ok: false, motivo: 'retirada', chamaEquipe: true });
+    expect(r).toMatchObject({ ok: true, proximo: { campo: 'endereco_da_mudanca' } });
+    expect(r.feito).toContain('vai virar entrega');
   });
 
   it('endereço: o frete grátis que o pedido ganhou continua no endereço novo — a taxa conferida é a gravada (V74)', async () => {
@@ -1255,6 +1256,203 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await situacao(p.id)).toBe('pronto');
       const r: any = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Sim, cancelar' });
       expect(r).toMatchObject({ ok: true, pausado: true });
+    });
+  });
+
+  // ── C9 (01/12/2026): RETIRADA ↔ ENTREGA DEPOIS DO PEDIDO FEITO — protótipo aprovado (`mockups/regem-retirada-entrega.html`).
+  //    A troca vai pela MESMA alteração (o tipo, o endereço, a taxa e o total numa gravação só); os cartões abertos mudam de
+  //    KDS na mesma gravação (RE-8, pela origem que a fila de cada tela filtra); a via de quem leva diz o tipo novo (RE-6).
+  describe('C9: retirada ↔ entrega depois do pedido feito', () => {
+    const origens = async (comandaId: string) =>
+      (await q(`select distinct origem from producao_pedido where comanda_id = $1 and status <> 'cancelado' order by 1`, [comandaId])).map((x: any) => x.origem);
+    const naFila = async (l: Loja, comandaId: string, canal: 'balcao' | 'delivery') =>
+      ((await producao.filaKds(l.t, { unidadeId: l.u, canal })) as any).pedidos.some((x: any) => x.comandaId === comandaId);
+    const viasDoCaixa = (comandaId: string, texto: string) =>
+      q(`select count(*)::int as n from impressao_job where comanda_id = $1 and via = 'cliente' and conteudo like $2`, [comandaId, `%${texto}%`]).then((r) => r[0].n);
+
+    it('retirada → entrega: o endereço com a referência, a taxa da área, "Pode alterar" troca tudo; o cartão sai do balcão e entra no delivery', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l, { tipo: 'retirada', troco: 100 });
+      expect(await origens(p.comandaId)).toEqual(['balcao']);
+      const c = await l.ctx();
+      const visto: any = ((await robo.ver(c)) as any).pedidoFeito;
+      expect(visto).toMatchObject({ retirada: true, podeTrocarOTipo: true });
+      expect(visto.comoTrocarOTipo).toContain('acao = pedido_virar_entrega');
+
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_virar_entrega' });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'endereco_da_mudanca' } });
+      // Sem a referência, o Regem pergunta antes da conferência (regra do dono).
+      r = await robo.definirEntrega(c, { rua: 'Rua Ipê', numero: '45', bairro: 'jardim america' });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'referencia_da_mudanca' } });
+      expect(l.doCliente()).toEqual([]);
+      r = await robo.definirEntrega(c, { referencia: 'casa azul, portão de ferro' });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca', opcoes: ['Pode alterar', 'Mudar o troco', 'Deixar como estava'] } });
+      expect(ultimo().texto).toBe(
+        [
+          'Mudança no pedido nº 57',
+          '🏪 Retirada → 🛵 Entrega',
+          '📍 Rua Ipê, 45 · Jardim América (casa azul, portão de ferro)',
+          'Entrega: + R$ 8,00',
+          'Total: R$ 39,00 → R$ 47,00',
+          'Troco para R$ 100,00 (continua)',
+          '',
+          'Confere a mudança 👇',
+        ].join('\n'),
+      );
+      r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'mudança feita no pedido' });
+      expect(ultimo().texto).toBe('✅ Pronto! O pedido nº 57 agora é entrega na Rua Ipê, 45.\nTotal: R$ 47,00 · troco para R$ 100,00.');
+
+      const [ped] = await q(
+        `select tipo, endereco_rua, endereco_numero, endereco_bairro, endereco_referencia, taxa_entrega::float8 as taxa, total::float8 as total
+           from pedido_externo where id = $1`,
+        [p.id],
+      );
+      expect(ped).toEqual({ tipo: 'entrega', endereco_rua: 'Rua Ipê', endereco_numero: '45', endereco_bairro: 'Jardim América', endereco_referencia: 'casa azul, portão de ferro', taxa: 8, total: 47 });
+      const [a] = await alteracoes(p.id);
+      expect(a).toMatchObject({ origem: 'robo', situacao: 'aplicada', pedido: { tipo: 'entrega' }, mudanca: { tipo: { de: 'retirada', para: 'entrega' }, itens: [] } });
+      expect(a.mudanca.endereco).toMatchObject({ de: null, para: 'Rua Ipê, 45 · Jardim América' });
+      expect(a).toMatchObject({ antes: { tipo: 'retirada' }, depois: { tipo: 'entrega', cozinha: true } });
+      // RE-8: o cartão mudou de KDS na mesma gravação, com o aviso de alterado; a TV/balcão não o tem mais.
+      expect(await origens(p.comandaId)).toEqual(['delivery']);
+      expect(await naFila(l, p.comandaId, 'delivery')).toBe(true);
+      expect(await naFila(l, p.comandaId, 'balcao')).toBe(false);
+      expect((await q(`select count(*)::int as n from producao_pedido where comanda_id = $1 and obs = 'ALTERADO' and alterado_em is not null`, [p.comandaId]))[0].n).toBeGreaterThan(0);
+      // RE-6: a cozinha sem via nova; a via de quem leva com "AGORA E ENTREGA" e "ENTREGAR EM".
+      expect((await q(`select count(*)::int as n from impressao_job where comanda_id = $1 and via = 'producao' and conteudo like '%@CBD4 ALTERADO%'`, [p.comandaId]))[0].n).toBe(0);
+      expect(await viasDoCaixa(p.comandaId, '@CBD AGORA E ENTREGA')).toBeGreaterThan(0);
+      expect(await viasDoCaixa(p.comandaId, '@B ENTREGAR EM:')).toBeGreaterThan(0);
+
+      // RE-5: uma troca de tipo por pedido; mudar o endereço depois é a mudança de endereço (uma) — e ela ainda vale.
+      r = await robo.mexerNosItens(c, { acao: 'pedido_virar_retirada' });
+      expect(r).toMatchObject({ ok: false, motivo: 'ja_trocou_tipo', chamaEquipe: true });
+      r = await robo.mexerNosItens(c, { acao: 'pedido_endereco' });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'endereco_da_mudanca' } });
+    });
+
+    it('entrega → retirada: a conferência sem a taxa e com o endereço da loja; "Pode alterar" tira o endereço e a taxa; o cartão vai ao balcão', async () => {
+      const l = await loja();
+      await q(`update cardapio_config set end_rua = 'Rua Central', end_numero = '10' where tenant_id = $1`, [l.t]);
+      const p = await pedidoAceito(l);
+      expect(await origens(p.comandaId)).toEqual(['delivery']);
+      const c = await l.ctx();
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_virar_retirada' });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca' } });
+      expect(ultimo().texto).toBe(
+        [
+          'Mudança no pedido nº 57',
+          '🛵 Entrega → 🏪 Retirada na loja (Rua Central, 10)',
+          'Sem a taxa de entrega: − R$ 6,00',
+          'Total: R$ 45,00 → R$ 39,00',
+          'Troco para R$ 50,00 (continua)',
+          '',
+          'Confere a mudança 👇',
+        ].join('\n'),
+      );
+      r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'mudança feita no pedido' });
+      expect(ultimo().texto).toBe('✅ Pronto! O pedido nº 57 agora é para retirar aqui na loja (Rua Central, 10).\nTotal: R$ 39,00 · troco para R$ 50,00.');
+      expect((await q(`select tipo, endereco, endereco_rua, endereco_bairro, taxa_entrega::float8 as taxa, total::float8 as total from pedido_externo where id = $1`, [p.id]))[0]).toEqual({
+        tipo: 'retirada',
+        endereco: null,
+        endereco_rua: null,
+        endereco_bairro: null,
+        taxa: 0,
+        total: 39,
+      });
+      expect((await alteracoes(p.id))[0].mudanca).toMatchObject({ tipo: { de: 'entrega', para: 'retirada' }, endereco: null, taxa: { de: 6, para: 0 } });
+      expect(await origens(p.comandaId)).toEqual(['balcao']);
+      expect(await naFila(l, p.comandaId, 'balcao')).toBe(true);
+      expect(await naFila(l, p.comandaId, 'delivery')).toBe(false);
+      expect(await viasDoCaixa(p.comandaId, '@CBD AGORA E RETIRADA')).toBeGreaterThan(0);
+    });
+
+    it('o que vai para a equipe: a entrega paga com taxa (RE-3), a retirada paga (até o Pix da taxa) e o agendado; fora da área a retirada segue', async () => {
+      const l = await loja();
+      const pago = await pedidoAceito(l, { pagamentos: [{ rotulo: 'Pix', valor: 45, prepago: true }], troco: null, forma: 'pix' });
+      const c = await l.ctx();
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_virar_retirada' });
+      expect(r).toMatchObject({ ok: false, motivo: 'pago_taxa', chamaEquipe: true, opcoes: ['Sim, quero ajuda', 'Não, obrigado'] });
+      expect(r.mensagem).toBe('A entrega do pedido nº 57 já foi paga: para virar retirada, a equipe da loja muda o pedido e devolve os R$ 6,00 da taxa.');
+      await q(`update pedido_externo set status = 'concluido' where id = $1`, [pago.id]);
+
+      const retPaga = await pedidoAceito(l, { tipo: 'retirada', numero: '58', pagamentos: [{ rotulo: 'Pix', valor: 39, prepago: true }], troco: null, forma: 'pix' });
+      r = await robo.mexerNosItens(c, { acao: 'pedido_virar_entrega' });
+      expect(r).toMatchObject({ ok: false, motivo: 'pago', chamaEquipe: true });
+      await q(`update pedido_externo set status = 'concluido' where id = $1`, [retPaga.id]);
+
+      const ret = await pedidoAceito(l, { tipo: 'retirada', numero: '59', troco: 100 });
+      await q(`update pedido_externo set retirada_tipo = 'agendado' where id = $1`, [ret.id]);
+      expect(((await robo.ver(c)) as any).pedidoFeito).toMatchObject({ podeTrocarOTipo: false, motivoTipo: 'agendado' });
+      await q(`update pedido_externo set retirada_tipo = null where id = $1`, [ret.id]);
+
+      // Fora da área (RE-4): a retirada continua; a mudança segue aberta para outro endereço.
+      await robo.mexerNosItens(c, { acao: 'pedido_virar_entrega' });
+      r = await robo.definirEntrega(c, { rua: 'Rua Longe', numero: '9', bairro: 'Barra da Tijuca', referencia: 'sem referência' });
+      expect(r).toMatchObject({ ok: false, motivo: 'fora_da_area', chamaEquipe: true });
+      expect(r.mensagem).toContain('continua para retirar aqui na loja');
+      // O cliente desistiu no meio ("vou buscar mesmo"): nada muda e a mudança fecha.
+      r = await robo.definirEntrega(c, { tipo: 'retirada' });
+      expect(r).toMatchObject({ ok: true });
+      expect(r.feito).toContain('continua para retirar na loja');
+      expect(((await robo.ver(c)) as any).pedidoFeito.mudancaEmConferencia).toBeUndefined();
+      expect(await alteracoes(ret.id)).toHaveLength(0);
+      expect((await q(`select tipo from pedido_externo where id = $1`, [ret.id]))[0].tipo).toBe('retirada');
+    });
+
+    it('loja com servidor: na versão sem a troca, a equipe ANTES da conferência (e a gravação recusa); na que troca, vai como pedida e o servidor aplica', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.16')`, [l.t, l.u]);
+      const c = await l.ctx();
+      expect(((await robo.ver(c)) as any).pedidoFeito).toMatchObject({ podeTrocarOTipo: false, motivoTipo: 'loja_sem_versao', podeMudar: true });
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_virar_retirada' });
+      expect(r).toMatchObject({ ok: false, motivo: 'loja_sem_versao', chamaEquipe: true });
+      expect(l.doCliente()).toEqual([]);
+      // A gravação recusa pela MESMA regra (V74): o servidor antigo aplicaria só a taxa.
+      await expect(delivery.alterar({ tenantId: l.t, colaboradorId: l.gestor }, p.id, { tipo: 'retirada' })).rejects.toMatchObject({
+        response: { code: 'LOJA_COM_SERVIDOR' },
+      });
+
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [l.t, l.u]);
+      r = await robo.mexerNosItens(c, { acao: 'pedido_virar_retirada' });
+      expect(r.proximo.campo).toBe('confirmar_mudanca');
+      r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'mudança pedida ao servidor da loja (a decisão chega ao cliente por aqui)' });
+      const [a] = await alteracoes(p.id);
+      expect(a).toMatchObject({ situacao: 'pedida', pedido: { tipo: 'retirada' } });
+      const [cmd] = await q(`select dados from edge_comando where tenant_id = $1 and comando = 'alterar_pedido'`, [l.t]);
+      expect(cmd.dados.pedido).toMatchObject({ tipo: 'retirada' });
+      // O servidor da loja aplica a pedida: o tipo, a taxa e o KDS trocam lá.
+      expect(
+        await delivery.aplicarAlteracaoPedida({
+          id: a.id, tenantId: l.t, pedidoId: p.id, porId: null, porNome: a.por_nome, origem: 'robo', pedido: a.pedido, pedidoDoCliente: a.pedido_do_cliente, createdAt: new Date(),
+        }),
+      ).toEqual({ aplicada: true, motivo: null });
+      expect((await q(`select tipo, taxa_entrega::float8 as taxa from pedido_externo where id = $1`, [p.id]))[0]).toEqual({ tipo: 'retirada', taxa: 0 });
+      expect(await origens(p.comandaId)).toEqual(['balcao']);
+      enviados.length = 0;
+      await robo.avisarDecisoesDasMudancas();
+      expect(l.doCliente()).toEqual([{ para: l.celular, texto: '✅ A loja confirmou: o pedido nº 57 agora é para retirar aqui na loja.\nTotal: R$ 39,00 · troco para R$ 50,00.' }]);
+    });
+
+    it('a equipe pela alteração: o tipo só "entrega" ou "retirada"; virar entrega pede o endereço e usa a taxa do bairro do cadastro', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l, { tipo: 'retirada', troco: 100 });
+      const equipe = { tenantId: l.t, colaboradorId: l.gestor };
+      await expect(delivery.alterar(equipe, p.id, { tipo: 'local' as any })).rejects.toThrow('Tipo do pedido');
+      await expect(delivery.alterar(equipe, p.id, { tipo: 'entrega' })).rejects.toThrow('Para virar entrega, informe o endereço');
+      await expect(delivery.alterar(equipe, p.id, { endereco: { rua: 'Rua Ipê', numero: '45', bairroId: l.jardim } })).rejects.toThrow('Pedido de retirada não tem endereço');
+      const r: any = await delivery.alterar(equipe, p.id, { tipo: 'entrega', endereco: { rua: 'Rua Ipê', numero: '45', bairroId: l.jardim, referencia: 'portão azul' } });
+      expect(r).toMatchObject({ tipo: 'entrega', repetida: false });
+      expect((await q(`select taxa_entrega::float8 as taxa, total::float8 as total, endereco_bairro from pedido_externo where id = $1`, [p.id]))[0]).toEqual({
+        taxa: 8,
+        total: 47,
+        endereco_bairro: 'Jardim América',
+      });
+      expect(await origens(p.comandaId)).toEqual(['delivery']);
+      // O mesmo tipo de novo não é mudança.
+      await expect(delivery.alterar(equipe, p.id, { tipo: 'entrega' })).rejects.toThrow('Nenhuma mudança para salvar');
     });
   });
 });

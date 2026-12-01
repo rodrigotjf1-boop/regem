@@ -9,16 +9,16 @@ import {
 } from 'class-validator';
 
 export class CreateTarefaDefDto {
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   // Função-alvo da tarefa (obrigatória no cadastro manual pelo card/Meu Dia).
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   funcaoId?: string;
 
   @IsOptional()
@@ -49,11 +49,11 @@ export class CreateTarefaDefDto {
   descricao?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   etiquetaId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorOverrideId?: string;
 
   @IsOptional()

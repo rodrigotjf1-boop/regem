@@ -51,8 +51,14 @@ import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-e
 const soDigitos = (v: unknown) => String(v ?? '').replace(/\D/g, '');
 // Pedido ALTERADO (mig 362): o id da alteração vem de quem pede (a mesma alteração mandada duas vezes entra uma vez).
 const UUID_ALTERACAO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** O servidor da loja nesta versão aplica a alteração pedida pela nuvem? Uma regra só: o `alterar` e o "quem aplica". */
-const versaoQueAplica = (versao: string | null) => !!versao && compararVersao(versao, VERSAO_QUE_APLICA_ALTERACAO) >= 0;
+/**
+ * O servidor da loja nesta versão aplica a alteração pedida pela nuvem? Uma regra só: o `alterar` e o "quem aplica". A troca
+ * de tipo (C9) pede a versão que a conhece (`VERSAO_QUE_TROCA_O_TIPO`).
+ */
+const versaoQueAplica = (versao: string | null, minima: string = VERSAO_QUE_APLICA_ALTERACAO) =>
+  !!versao && compararVersao(versao, minima) >= 0;
+// O endereço que sai quando a entrega vira retirada (C9): o pedido de retirada não tem endereço de entrega.
+const SEM_ENDERECO_DE_ENTREGA = { endereco: null, enderecoRua: null, enderecoNumero: null, enderecoBairro: null, enderecoReferencia: null };
 const ROTULO_DO_CANAL: Record<string, string> = { ifood: 'iFood', '99food': '99', keeta: 'Keeta', rappi: 'Rappi' };
 // O endereço do pedido depois da alteração (sobre a linha `base`): os campos a gravar — com o texto combinado — e a
 // mudança para o histórico (null quando nada muda de fato: o mesmo endereço mandado de novo não é alteração).
@@ -134,6 +140,8 @@ import {
   VALIDADE_DA_PEDIDA_MIN,
   valoresDepois,
   VERSAO_QUE_APLICA_ALTERACAO,
+  VERSAO_QUE_TROCA_O_TIPO,
+  lerTipoDaAlteracao,
   type Mudanca,
 } from '../pedido-alterado/pedido-alterado';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -3534,6 +3542,9 @@ export class DeliveryService {
         referencia?: string;
         taxa?: number | null; // só vale com `opts.precoInformado` (o robô — a taxa da área nova pela conta do cardápio)
       };
+      // C9 (retirada ↔ entrega): o tipo novo — ausente = não muda. Virar entrega pede o endereço; virar retirada tira o
+      // endereço e a taxa de entrega.
+      tipo?: 'entrega' | 'retirada' | null;
       trocoPara?: number | null; // ausente = mantém o troco; null/0 = sem troco
       origem?: 'equipe' | 'robo';
       pedidoDoCliente?: string | null;
@@ -3569,8 +3580,20 @@ export class DeliveryService {
     if (!podeNoStatus(ped.status))
       throw new BadRequestException('Só dá para alterar um pedido aceito e ainda na loja. Se já saiu, fale com o entregador.');
     if (!ped.comandaId) throw new BadRequestException('Pedido sem venda vinculada.');
-    if (dto.endereco && ped.tipo === 'retirada')
-      throw new BadRequestException('Pedido de retirada não tem endereço. Trocar entre retirada e entrega: cancele e refaça o pedido.');
+    // C9 (protótipo `mockups/regem-retirada-entrega.html`, aprovado em 30/11/2026): a troca entre retirada e entrega vai pela
+    // MESMA alteração — o tipo, o endereço, a taxa e o total numa gravação só, e os cartões abertos mudam de KDS (RE-8).
+    const tipoPedido = lerTipoDaAlteracao(dto.tipo);
+    const trocaTipo = (base: any) => tipoPedido !== undefined && tipoPedido !== base?.tipo;
+    if (tipoPedido !== undefined && !['entrega', 'retirada'].includes(String(ped.tipo)))
+      throw new BadRequestException('Só o pedido de entrega ou de retirada troca de tipo.');
+    if (dto.endereco && (tipoPedido ?? ped.tipo) === 'retirada')
+      throw new BadRequestException('Pedido de retirada não tem endereço. Para entregar, troque o tipo para entrega com o endereço.');
+    if (trocaTipo(ped) && tipoPedido === 'entrega') {
+      const e: any = dto.endereco ?? {};
+      if (!String(e.rua ?? '').trim() || !String(e.numero ?? '').trim() || !(String(e.bairro ?? '').trim() || e.bairroId))
+        throw new BadRequestException('Para virar entrega, informe o endereço (rua, número e bairro).');
+    }
+    if (opts.depoisQueSaiu && tipoPedido !== undefined) throw new BadRequestException('Depois que o pedido saiu, o tipo não muda.');
 
     // O preço que veio de fora só vale com `precoInformado` (o robô); da tela, sai — a conta é a da loja.
     const adicionar = (dto.adicionar ?? [])
@@ -3611,7 +3634,10 @@ export class DeliveryService {
     const trocoPedido = dto.trocoPara === undefined ? undefined : dto.trocoPara == null || !(Number(dto.trocoPara) > 0) ? null : Number(dto.trocoPara);
     const trocoDe = (p: any) => (p?.trocoPara != null ? Number(p.trocoPara) : null);
     const nadaMuda = (base: any) =>
-      !mexeItens && !(enderecoPedido && enderecoDepois(base, camposEnd).mudanca) && !(trocoPedido !== undefined && trocoPedido !== trocoDe(base));
+      !mexeItens &&
+      !trocaTipo(base) &&
+      !(enderecoPedido && enderecoDepois(base, camposEnd).mudanca) &&
+      !(trocoPedido !== undefined && trocoPedido !== trocoDe(base));
     if (nadaMuda(ped)) throw new BadRequestException('Nenhuma mudança para salvar.');
 
     const agora = new Date();
@@ -3627,6 +3653,7 @@ export class DeliveryService {
           adicionar,
           remover,
           endereco: enderecoPedido,
+          ...(tipoPedido !== undefined ? { tipo: tipoPedido } : {}),
           trocoPara: dto.trocoPara,
           // O que a nuvem decidiu viaja na pedida (o servidor da loja aplica igual): o preço e a taxa informados (já
           // filtrados aqui) e o "depois que saiu" (com o caso).
@@ -3654,9 +3681,17 @@ export class DeliveryService {
       if (jaDentro && !(opts.aplicandoPedida && jaDentro.situacao === 'pedida')) return null;
       if (opts.aplicandoPedida && !jaDentro) return null; // a "pedida" sumiu (o pedido foi apagado): nada a aplicar
       if (nadaMuda(atual)) throw new BadRequestException('Nenhuma mudança para salvar: o pedido já está assim.');
-      // Pela linha presa: o endereço de antes → o novo, a taxa que fica (a da área nova ou a de agora) e o troco de antes.
-      const end = enderecoPedido ? enderecoDepois(atual, camposEnd) : { patch: {}, mudanca: null as Mudanca['endereco'] };
-      const taxaNova = taxaDoBairro ?? Number(atual.taxaEntrega ?? 0);
+      // C9: o tipo muda pela linha presa (a outra alteração que trocou antes desta deixa o tipo já igual: nada de tipo aqui).
+      const mudaTipo = trocaTipo(atual);
+      const virouRetirada = mudaTipo && tipoPedido === 'retirada';
+      // Pela linha presa: o endereço de antes → o novo, a taxa que fica (a da área nova ou a de agora) e o troco de antes. A
+      // entrega que virou retirada fica sem endereço e sem taxa de entrega.
+      const end = enderecoPedido
+        ? enderecoDepois(atual, camposEnd)
+        : virouRetirada
+          ? { patch: SEM_ENDERECO_DE_ENTREGA, mudanca: null as Mudanca['endereco'] }
+          : { patch: {}, mudanca: null as Mudanca['endereco'] };
+      const taxaNova = virouRetirada ? 0 : (taxaDoBairro ?? Number(atual.taxaEntrega ?? 0));
       const trocoAntes = trocoDe(atual);
 
       const itensDaVenda = mexeItens
@@ -3699,7 +3734,8 @@ export class DeliveryService {
       const [row] = await tx
         .update(pedidoExterno)
         .set({
-          ...(end.mudanca ? end.patch : {}),
+          ...(end.mudanca || virouRetirada ? end.patch : {}),
+          ...(mudaTipo ? { tipo: tipoPedido } : {}),
           ...(lista ? { itens: lista.itens } : {}),
           total: v.valores.total,
           valorBruto: v.valores.valorBruto,
@@ -3724,7 +3760,19 @@ export class DeliveryService {
             tirados: tirados.map((t) => t.comandaItemId),
             agora,
           })
-        : { eventos: [], cartoes: [] };
+        : { eventos: [] as any[], cartoes: [] as string[] };
+      // RE-8: o pedido que trocou de tipo troca de KDS (balcão ↔ delivery) — DEPOIS dos itens: o cartão que um item novo
+      // abriu agora também muda.
+      if (mudaTipo) {
+        const daOrigem = await this.producao.trocarOrigemDaVenda(tx, {
+          tenantId,
+          comandaId: atual.comandaId as string,
+          tipo: tipoPedido as 'entrega' | 'retirada',
+          agora,
+        });
+        for (const e of daOrigem.eventos) if (!cozinha.eventos.some((x: any) => x.pedidoId === e.pedidoId)) cozinha.eventos.push(e);
+        cozinha.cartoes = [...new Set([...cozinha.cartoes, ...daOrigem.cartoes])];
+      }
 
       const cashback = (await this.cashback.ajustarPedidoAlterado(tx, tenantId, {
         pedidoId: id,
@@ -3743,11 +3791,13 @@ export class DeliveryService {
         endereco: end.mudanca,
         taxa: Number(v.valores.taxaEntrega) !== Number(atual.taxaEntrega ?? 0) ? { de: Number(atual.taxaEntrega ?? 0), para: Number(v.valores.taxaEntrega) } : null,
         troco: (v.valores.trocoPara != null ? Number(v.valores.trocoPara) : null) !== trocoAntes ? { de: trocoAntes, para: v.valores.trocoPara != null ? Number(v.valores.trocoPara) : null } : null,
+        tipo: mudaTipo ? { de: atual.tipo as 'entrega' | 'retirada', para: tipoPedido as 'entrega' | 'retirada' } : null,
       };
       const historico = {
         mudanca,
-        antes: { total: Number(atual.total), taxaEntrega: Number(atual.taxaEntrega ?? 0), trocoPara: trocoAntes, cashback: cashback.antes, aReceber: null, status: atual.status },
+        antes: { total: Number(atual.total), taxaEntrega: Number(atual.taxaEntrega ?? 0), trocoPara: trocoAntes, cashback: cashback.antes, aReceber: null, status: atual.status, tipo: atual.tipo },
         depois: {
+          tipo: row.tipo,
           total: Number(v.valores.total),
           taxaEntrega: Number(v.valores.taxaEntrega),
           trocoPara: v.valores.trocoPara != null ? Number(v.valores.trocoPara) : null,
@@ -3781,6 +3831,7 @@ export class DeliveryService {
                 adicionar,
                 remover,
                 endereco: enderecoPedido ?? null,
+                ...(tipoPedido !== undefined ? { tipo: tipoPedido } : {}),
                 trocoPara: dto.trocoPara,
                 ...(pagoNaHora != null ? { pagoNaHora } : {}),
                 ...marcaDoSaiu,
@@ -3852,6 +3903,7 @@ export class DeliveryService {
       adicionar: unknown[];
       remover: unknown[];
       endereco?: unknown;
+      tipo?: 'entrega' | 'retirada';
       trocoPara?: number | null;
       precoInformado?: boolean;
       pagoNaHora?: number;
@@ -3869,6 +3921,15 @@ export class DeliveryService {
         message:
           'O servidor desta loja ainda não aplica a alteração feita na nuvem: faça pelo painel no computador da loja ' +
           '(é ele que imprime as vias e avisa a cozinha) ou atualize o servidor da loja.',
+      });
+    }
+    // C9: o servidor que ainda não conhece a troca de tipo aplicaria só o endereço e a taxa — recusa com o motivo (o robô
+    // confere a mesma regra antes da conferência — V74).
+    if (pedido.tipo && !versaoQueAplica(versao, VERSAO_QUE_TROCA_O_TIPO)) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'LOJA_COM_SERVIDOR',
+        message: 'O servidor desta loja ainda não troca o pedido entre retirada e entrega pela nuvem: atualize o servidor da loja.',
       });
     }
     const linha = {
@@ -3912,9 +3973,15 @@ export class DeliveryService {
    * ligado numa versão que aplica: vai como "pedida") ou 'servidor_antigo' (servidor numa versão que ainda não aplica:
    * o `alterar` recusa com `LOJA_COM_SERVIDOR`).
    */
-  async quemAplicaAlteracao(tenantId: string, unidadeId: string | null): Promise<'nuvem' | 'servidor' | 'servidor_antigo'> {
+  async quemAplicaAlteracao(
+    tenantId: string,
+    unidadeId: string | null,
+    o: { trocaOTipo?: boolean } = {},
+  ): Promise<'nuvem' | 'servidor' | 'servidor_antigo'> {
     if (!(await edgeAtivo(this.db, tenantId, unidadeId))) return 'nuvem';
-    return versaoQueAplica(await this.versaoDoServidorDaLoja(tenantId, unidadeId)) ? 'servidor' : 'servidor_antigo';
+    // C9: a troca de tipo pede a versão que a conhece (a MESMA regra do `pedirAoServidorDaLoja`).
+    const minima = o.trocaOTipo ? VERSAO_QUE_TROCA_O_TIPO : VERSAO_QUE_APLICA_ALTERACAO;
+    return versaoQueAplica(await this.versaoDoServidorDaLoja(tenantId, unidadeId), minima) ? 'servidor' : 'servidor_antigo';
   }
 
   /**
@@ -3984,6 +4051,8 @@ export class DeliveryService {
           adicionar: Array.isArray(p.adicionar) ? p.adicionar : [],
           remover: Array.isArray(p.remover) ? p.remover : [],
           endereco: p.endereco && typeof p.endereco === 'object' ? p.endereco : undefined,
+          // C9: a troca de tipo que a nuvem pediu (o `alterar` confere o valor).
+          ...(p.tipo !== undefined ? { tipo: p.tipo } : {}),
           ...('trocoPara' in p ? { trocoPara: p.trocoPara } : {}),
           origem: a.origem === 'robo' ? 'robo' : 'equipe',
           pedidoDoCliente: a.pedidoDoCliente,
@@ -4133,7 +4202,9 @@ export class DeliveryService {
     // O caixa e o entregador que já imprimiram recebem a via nova NUMA gravação só (IMP-R1-31, auditoria da Impressão, rodada 3):
     // antes uma chamada por impressora — a falha da 2ª deixava só o caixa com o endereço novo e o entregador com o antigo. Sem
     // nenhuma anterior, a regra de sempre (que também grava todas de uma vez).
-    const doCaixa = [...new Set(antes.filter((x) => x.via === 'cliente').map((x) => x.equipamento))];
+    // C9 (RE-6): o pedido que trocou de tipo troca também de documento (a via da retirada × a do delivery): a via nova sai
+    // pela regra de sempre do documento NOVO — a impressora de quem leva —, não nas que imprimiram o documento de antes.
+    const doCaixa = m.tipo ? [] : [...new Set(antes.filter((x) => x.via === 'cliente').map((x) => x.equipamento))];
     const res = await this.vendas.materializarCupomCaixa(tenantId, comandaId, qrData, this.documentoDoPedido(ped), {
       cabecalho, novos, alvo: doCaixa.length ? doCaixa : null, junto,
     });

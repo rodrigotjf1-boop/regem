@@ -95,9 +95,18 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   trocada, pelo preço já pago, com a trava, a via e o KDS. Falta a observação do PEDIDO para o entregador ("não buzinar"),
   que entra como a RE-7 do protótipo da C9.
 - **Retirada ↔ entrega depois do pedido feito** (quem escolheu retirada por engano) — operação nova: o endereço (com a
-  referência), a taxa e a diferença no pagamento (Pix da diferença como na mudança de hoje). **Protótipo APROVADO (30/11, versão 2 com o detalhe dos dois KDS — RE-8):
-  `mockups/regem-retirada-entrega.html`** — muda a decisão 8 de 03/11 ("trocar entre retirada e entrega é com a equipe");
-  decisões RE-1 a RE-7 e as fases R1 (servidor) e R2 (telas).
+  referência), a taxa e a diferença no pagamento (Pix da diferença como na mudança de hoje). **Protótipo APROVADO (30/11, v2
+  com o detalhe do dono — o cartão muda de KDS, RE-8): `mockups/regem-retirada-entrega.html`** — muda a decisão 8 de 03/11
+  ("trocar entre retirada e entrega é com a equipe"); decisões RE-1 a RE-8 e as fases R1 (servidor) e R2 (telas). A R1 foi
+  dividida para o PR ficar revisável: **R1a (01/12, sem migration, instruções .f47)** — `pedido_virar_entrega` (o endereço
+  pelo `definir_entrega`, com a referência e a área conferida) e `pedido_virar_retirada`, pela MESMA alteração da equipe
+  (`DeliveryService.alterar` com `tipo`: o tipo, o endereço, a taxa e o total numa gravação só); os cartões abertos trocam
+  de origem balcão ↔ delivery na mesma gravação (RE-8, `ProducaoPedidoService.trocarOrigemDaVenda`); a via de quem leva sai
+  pela regra do documento NOVO com "AGORA E ENTREGA/RETIRADA" (RE-6, a cozinha sem via); uma troca por pedido (RE-5); a
+  entrega paga com taxa vai à equipe (RE-3); o servidor da loja precisa da 1.30.17 para trocar o tipo (`VERSAO_QUE_TROCA_O_TIPO`
+  — mais antigo, a equipe, e a gravação recusa). **R1b (a fazer):** o Pix só da taxa na retirada paga que vira entrega (RE-2;
+  até lá, a equipe) e a observação para o entregador (RE-7). **R2 (a fazer):** o aviso "AGORA É ENTREGA/RETIRADA" no cartão
+  do KDS e o "O que mudou" do painel com o tipo.
 - **Cancelamento por imprevisto** — sozinho quando o preparo **ainda não começou**, pelo MESMO serviço do painel, com o estorno
   automático do Pix que já existe; com o preparo começado, oferece o que dá e passa à equipe com o nível 🟡 (decisão Q-5).
 - **Reclamação de demora** — a previsão REAL (rastreio + OSRM quando saiu; o tempo da loja quando em preparo), o pedido de

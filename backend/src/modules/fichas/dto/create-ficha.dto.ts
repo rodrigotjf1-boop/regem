@@ -61,15 +61,15 @@ export class CreateFichaDto {
   margemPerda?: number | null;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   popId?: string;
 
   // Conversões do RENDIMENTO (mig 319): "1 saco = 1,5 kg", "1 saco = 10 porção". Outra ficha que usa

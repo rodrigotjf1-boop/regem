@@ -37,11 +37,11 @@ export class CreateTituloDto {
   recorrencia?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   fornecedorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()
