@@ -60,6 +60,7 @@ import { edgeAtivo } from '../../common/edge-ativo';
 import { alvosDoDocumento, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
+import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
@@ -2599,6 +2600,10 @@ export class ProducaoPedidoService {
       impressoEm: impressaoJob.impressoEm,
       impressora: equipamento.nome,
       versao: VERSAO_DO_TRABALHO,
+      // IMP-R5-01 (rodada 5): a impressora e o DOCUMENTO de cada trabalho — o "Reimprimir" da tela só oferece as impressoras
+      // que o imprimem (a mesma regra do servidor, `documento-da-impressora.ts`). `inicio` sai da resposta (vira `documento`).
+      equipamentoId: impressaoJob.equipamentoId,
+      inicio: sql<string>`left(${impressaoJob.conteudo}, 9)`,
     };
     const daLoja = and(
       eq(impressaoJob.tenantId, tenantId),
@@ -2612,15 +2617,21 @@ export class ProducaoPedidoService {
         .where(and(daLoja, situacao))
         .orderBy(desc(impressaoJob.criadoEm))
         .limit(quantas);
+    // IMP-R4-12 (auditoria da Impressão, rodada 5, 01/12/2026): as que FALHARAM têm o teto DELAS. Na fila e com erro dividiam as
+    // 300 vagas: 300 pendentes mais novos ocupavam todas e o cupom com erro (o único que pede "Reimprimir") sumia da lista — o
+    // título dizia "1 falhou" (o total real) e a lista não trazia nenhuma. Agora cada uma tem a sua consulta e o seu teto; a
+    // situação "falhou" é a MESMA do total (`totaisDaFila`: nem impressa, nem descartada, nem na fila).
     const HISTORICO = ['impresso', 'descartado'];
-    const [vivas, impressas, descartadas] = await Promise.all([
-      ler(notInArray(impressaoJob.status, HISTORICO), LIMITE_VIVAS),
+    const NA_FILA = ['pendente', 'enviando'];
+    const [naFila, falharam, impressas, descartadas] = await Promise.all([
+      ler(inArray(impressaoJob.status, NA_FILA), LIMITE_VIVAS),
+      ler(notInArray(impressaoJob.status, [...HISTORICO, ...NA_FILA]), LIMITE_VIVAS),
       ler(eq(impressaoJob.status, 'impresso'), limite),
       ler(eq(impressaoJob.status, 'descartado'), limite),
     ]);
-    return [...vivas, ...impressas, ...descartadas].sort(
-      (a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime(),
-    );
+    return [...naFila, ...falharam, ...impressas, ...descartadas]
+      .sort((a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime())
+      .map(({ inicio, ...j }) => ({ ...j, documento: documentoDoTrabalho(inicio, j.via) }));
   }
 
   /** Os totais REAIS de cada situação da fila (IMP-R4-12), com o mesmo filtro de loja do painel — uma consulta só. */
@@ -2814,7 +2825,13 @@ export class ProducaoPedidoService {
     // A loja do trabalho vem PRIMEIRO (IMP-R1-11 da auditoria da Impressão, 28/11/2026): a pergunta "a empresa tem servidor
     // ativo?" fazia o servidor da filial A barrar a reimpressão da filial B, que imprime pela nuvem.
     const [jobLoja] = await this.db
-      .select({ unidadeId: impressaoJob.unidadeId })
+      .select({
+        unidadeId: impressaoJob.unidadeId,
+        // O documento e a impressora de agora (IMP-R5-01): a reimpressão confere se o destino imprime este documento.
+        via: impressaoJob.via,
+        equipamentoId: impressaoJob.equipamentoId,
+        inicio: sql<string>`left(${impressaoJob.conteudo}, 9)`,
+      })
       .from(impressaoJob)
       .where(and(eq(impressaoJob.id, jobId), eq(impressaoJob.tenantId, tenantId)));
     // F10 — com o servidor da LOJA DO TRABALHO ativo, a reimpressão é feita por ele (evita job órfão).
@@ -2837,9 +2854,17 @@ export class ProducaoPedidoService {
       // primeira falha, ia direto para 'erro' sem as novas tentativas com espera.
       tentativas: 0,
     };
+    let escolhida: { nome: string | null; linguagemEtiqueta: string | null } | null = null;
     if (equipamentoId) {
       const [imp] = await this.db
-        .select({ id: equipamento.id, conexao: equipamento.conexao, host: equipamento.host, dispositivo: equipamento.dispositivo })
+        .select({
+          id: equipamento.id,
+          nome: equipamento.nome,
+          conexao: equipamento.conexao,
+          host: equipamento.host,
+          dispositivo: equipamento.dispositivo,
+          linguagemEtiqueta: equipamento.linguagemEtiqueta,
+        })
         .from(equipamento)
         .where(
           and(
@@ -2855,6 +2880,29 @@ export class ProducaoPedidoService {
       // "Imprimir em…" só para impressora da loja do job.
       await garantirImpressoraDaLoja(this.db, tenantId, imp.id, jobLoja?.unidadeId ?? null);
       set.equipamentoId = imp.id;
+      escolhida = imp;
+    }
+    // IMP-R5-01 (auditoria da Impressão, rodada 5, 01/12/2026): o destino tem de IMPRIMIR este documento. O servidor conferia
+    // atividade, endereço e loja, mas não o formato: o cupom com erro ia para a etiquetadora ZPL/EPL escolhida, o PC gerava
+    // ESC/POS (ESC @ …) e a Zebra/Argox não imprimia nada — com o painel dizendo "reenviado". Agora a MESMA regra da tela
+    // (`documento-da-impressora.ts`): incompatível → 409 e o trabalho segue com erro. Vale também para "a mesma impressora" (o
+    // cupom que já tinha ido parar na etiquetadora). Só para quem enxerga o trabalho (o de outra loja continua 404, abaixo).
+    if (jobLoja && (!unidadeId || !jobLoja.unidadeId || jobLoja.unidadeId === unidadeId)) {
+      const documento = documentoDoTrabalho(jobLoja.inicio, jobLoja.via);
+      const [atual] =
+        escolhida || !jobLoja.equipamentoId
+          ? []
+          : await this.db
+              .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+              .from(equipamento)
+              .where(and(eq(equipamento.id, jobLoja.equipamentoId), eq(equipamento.tenantId, tenantId)));
+      const destino = escolhida ?? atual ?? null;
+      if (destino && !impressoraServeAoDocumento(documento, destino.linguagemEtiqueta))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'IMPRESSORA_NAO_SERVE',
+          message: motivoDaImpressoraQueNaoServe(documento, destino.nome, destino.linguagemEtiqueta),
+        });
     }
     const daLoja = and(
       eq(impressaoJob.id, jobId),
