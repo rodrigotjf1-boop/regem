@@ -913,6 +913,72 @@ descrever('fila de impressão (Postgres real)', () => {
       await q(edge.SQL_ESTADO, [IMP_A, 'pronta', null]);
     });
   });
+
+  // Auditoria da Impressão, rodada 4 (30/11/2026) — o comando "testar impressora" da nuvem no servidor da loja, de verdade no
+  // Postgres (edge/comando-imprimir.mjs › enfileirarTesteDoComando, pelo comando-teste-pg.cenarios.mjs).
+  describe('comando "testar impressora" da nuvem (IMP-R4-08 e IMP-R4-09)', () => {
+    const LOJA_T = randomUUID();
+    const LOJA_OUTRA = randomUUID();
+    const LOJA_SO_DESATIVADA = randomUUID();
+    const ATIVA_1 = randomUUID();
+    const ATIVA_2 = randomUUID();
+    const INATIVA = randomUUID();
+    const DA_OUTRA = randomUUID();
+    const DESATIVADA_SO = randomUUID();
+    let r: any;
+
+    beforeAll(async () => {
+      await q(
+        `insert into equipamento (id, tenant_id, unidade_id, nome, tipo, host, ativo) values
+           ($1,$6,$7,'caixa','impressora','10.0.9.1',true), ($2,$6,$7,'cozinha','impressora','10.0.9.2',true),
+           ($3,$6,$7,'velha','impressora','10.0.9.3',false), ($4,$6,$8,'filial','impressora','10.0.9.4',true),
+           ($5,$6,$9,'parada','impressora','10.0.9.5',false)`,
+        [ATIVA_1, ATIVA_2, INATIVA, DA_OUTRA, DESATIVADA_SO, T, LOJA_T, LOJA_OUTRA, LOJA_SO_DESATIVADA],
+      );
+      const p = spawnSync(process.execPath, [join(__dirname, 'comando-teste-pg.cenarios.mjs')], {
+        encoding: 'utf8',
+        timeout: 60_000,
+        env: {
+          ...process.env,
+          CENARIO_PG: JSON.stringify({
+            schema, loja: LOJA_T, ativa1: ATIVA_1, inativa: INATIVA, outraLoja: DA_OUTRA,
+            lojaSoDesativada: LOJA_SO_DESATIVADA, lojaVazia: randomUUID(),
+          }),
+        },
+      });
+      if (p.status !== 0) throw new Error(`cenários falharam: ${p.stderr || p.error}`);
+      r = JSON.parse(p.stdout.trim().split('\n').pop()!);
+    });
+    afterAll(() => q(`delete from equipamento where id = any($1::uuid[])`, [[ATIVA_1, ATIVA_2, INATIVA, DA_OUTRA, DESATIVADA_SO]]));
+
+    // O auditor: a confirmação à nuvem se perdeu, outra instância releu o MESMO comando e gravou outra via com outro UUID.
+    it('IMP-R4-08: o mesmo comando relido não grava outra via de teste — individual e de todas as impressoras', () => {
+      expect(r.umPrimeira).toEqual({ ok: true, resultado: 'teste enfileirado em 1 impressora(s)' });
+      expect(r.umDeNovo.ok).toBe(true);
+      expect(r.umDeNovo.resultado).toMatch(/^1 já estava na fila \(o mesmo comando, repetido\)/);
+      expect(r.depoisDoUm).toEqual([{ imp: ATIVA_1, n: 1 }]);
+      expect(r.outroComando).toEqual({ ok: true, resultado: 'teste enfileirado em 1 impressora(s)' }); // outro clique = outra via
+      expect(r.depoisDoOutro).toEqual([{ imp: ATIVA_1, n: 2 }]);
+      // Todas: as duas ativas desta loja; a desativada fica de fora (dito no resultado); a da outra loja não entra.
+      expect(r.todasPrimeira.ok).toBe(true);
+      expect(r.todasPrimeira.resultado).toBe('teste enfileirado em 2 impressora(s); 1 desativada ficou de fora (velha)');
+      expect(r.todasDeNovo.resultado).toMatch(/^2 já estavam na fila \(o mesmo comando, repetido\)/);
+      expect(r.depoisDeTodas).toEqual([{ imp: ATIVA_1, n: 1 }, { imp: ATIVA_2, n: 1 }].sort((a, b) => a.imp.localeCompare(b.imp)));
+      expect(r.comRecibo).toEqual({ ok: true, resultado: expect.stringMatching(/já tratado por este servidor/) });
+      expect(r.depoisDoRecibo).toEqual(r.depoisDeTodas);
+    });
+
+    // O auditor: "teste enfileirado em 0 impressora(s)" e "sem impressora de cupom nesta loja" viravam "executado".
+    it('IMP-R4-09: sem destino é ERRO com o motivo; a impressora que ainda não desceu espera (20 min) e só então é erro', () => {
+      expect(r.desativada).toEqual({ ok: false, resultado: expect.stringMatching(/^não impresso: a impressora velha está desativada — ative/) });
+      expect(r.outraLoja).toEqual({ ok: false, resultado: expect.stringMatching(/não é da loja deste servidor/) });
+      expect(r.naoDesceu).toEqual({ esperar: true });
+      expect(r.naoDesceuNoPrazo).toEqual({ ok: false, resultado: expect.stringMatching(/não chegou a este servidor em 20 min/) });
+      expect(r.lojaSoDesativada).toEqual({ ok: false, resultado: expect.stringMatching(/^não impresso: nenhuma impressora ativa nesta loja \(1 desativada\)/) });
+      expect(r.lojaSemImpressora).toEqual({ ok: false, resultado: expect.stringMatching(/^não impresso: nenhuma impressora cadastrada/) });
+      expect(r.depoisDosSemDestino).toEqual([]); // nenhuma via gravada
+    });
+  });
 });
 
 // Sem banco: as regras puras do impressao-fila.mjs que a estação usa (IMP-R1-17 e IMP-R1-23).

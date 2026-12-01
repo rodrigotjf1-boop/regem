@@ -10,6 +10,7 @@
 //    com o motivo, até ela chegar. Enquanto espera, a impressora vai na lista `impressorasQueEsperam` à nuvem, que deixa os
 //    comandos dela de fora — pendentes, ocupariam a vez dos outros (a nuvem manda 10 por vez — V84).
 import { createHash, randomUUID } from 'node:crypto';
+import { SQL_TESTE_ALVOS, SQL_TESTE_INSERIR, SQL_IMPRESSORA_EXISTE } from './impressao-fila.mjs';
 
 //
 // Rodada 2 (29/11/2026):
@@ -29,6 +30,19 @@ import { createHash, randomUUID } from 'node:crypto';
 //    qualquer idade; o de mais de 48 h SEM recibo responde ERRO com o motivo ("confira e mande de novo"), nunca "feito" sem
 //    imprimir (`antesDeGravarOComando`).
 //  • IMP-R2-13 — o laço das páginas saiu do sync-daemon para cá (`percorrerPaginasDeComandos`), com teste.
+//
+// Rodada 4 (30/11/2026):
+//  • IMP-R1-05 — as 48 h eram contadas pelo relógio DESTE PC: com ele 90 s adiantado, o comando de 47h59 era recusado; 90 s
+//    atrasado, o de 48h01 imprimia. Agora a conta é pela hora da NUVEM (`agoraDaNuvem`: o desvio que o recebimento mede a cada
+//    ciclo pelo cabeçalho `Date`, guardado em `relogio_desvio_s`). O recibo continua sendo a 1ª conferência.
+//  • IMP-R4-08 — o "Imprimir teste" gravava cada via com um id NOVO: a confirmação à nuvem se perdia, o comando voltava e saía
+//    outra via de teste. Agora o id de cada via é tirado do COMANDO e da IMPRESSORA (`idDoJobDoComando`, como no "imprimir") e
+//    a repetição não grava outra (`enfileirarTesteDoComando`).
+//  • IMP-R4-09 — o comando sem destino era confirmado "executado": "teste enfileirado em 0 impressora(s)", "sem impressora de
+//    cupom nesta loja", e reativar a impressora não adiantava (o comando já tinha acabado). Agora a falta de destino é ERRO com
+//    o motivo (`respostaDoTeste`, `respostaDaDanfe`, `faltaNoComandoImprimir`); a impressora que ainda não desceu espera como no
+//    "imprimir" (20 min); a DANFE — que não tem como ser pedida de novo na tela — espera 20 min por uma impressora de cupom
+//    ativa antes do erro.
 
 /** Prazo para a impressora do comando chegar a este servidor antes de os comandos dela virarem erro. */
 export const PRAZO_IMPRESSORA_DESCER_MS = 20 * 60 * 1000;
@@ -37,10 +51,20 @@ export const PRAZO_COMANDO_IMPRIMIR_MS = 48 * 60 * 60 * 1000;
 /** Quantas páginas seguidas o servidor pede quando a anterior inteira ficou esperando. */
 export const MAX_PAGINAS_DE_COMANDOS = 5;
 
-/** O comando tem mais de 48 h (sem data: não é velho — vale o de sempre). */
+/** O comando tem mais de 48 h (sem data: não é velho — vale o de sempre). `agora` = a hora da NUVEM (`agoraDaNuvem`). */
 export function comandoVelho(criadoEm, agora, prazoMs = PRAZO_COMANDO_IMPRIMIR_MS) {
   const t = criadoEm ? new Date(criadoEm).getTime() : NaN;
   return Number.isFinite(t) && agora - t > prazoMs;
+}
+
+/**
+ * A hora da NUVEM vista deste PC (IMP-R1-05, rodada 4): `criadoEm` do comando é da nuvem; comparar com o relógio daqui errava
+ * pelo desvio dele. `desvioS` = o `relogio_desvio_s` que o recebimento mede a cada ciclo (+ = este PC adiantado, − = atrasado).
+ * Sem medida (vazio, texto ruim): o relógio daqui, como antes.
+ */
+export function agoraDaNuvem(agoraLocal, desvioS) {
+  const d = Number(desvioS);
+  return Number.isFinite(d) ? agoraLocal - d * 1000 : agoraLocal;
 }
 
 /** A espera por impressora (Map id → desde, ms) em texto, para gravar. */
@@ -234,4 +258,122 @@ export async function impressorasQueEsperam({ vistoSemImpressora, agora, existe,
     if (agora - desde < prazoMs && lista.length < MAX_IMPRESSORAS_ESPERANDO) lista.push(id);
   }
   return lista;
+}
+
+/**
+ * O comando "imprimir" sem impressora ou sem texto (IMP-R4-09, rodada 4): era confirmado "executado" ("sem impressora ou sem
+ * conteúdo") — a nuvem dava por feito e nada saía. Agora é ERRO com o motivo; com os dois, null (segue para gravar).
+ */
+export function faltaNoComandoImprimir(d) {
+  if (d?.equipamentoId && d?.conteudo) return null;
+  return { ok: false, resultado: `não impresso: o comando veio sem ${d?.equipamentoId ? 'o texto' : 'a impressora'} — confira e mande de novo` };
+}
+
+const nomeDe = (a) => String(a?.nome ?? '').trim() || '(sem nome)';
+const plural = (n, um, varios) => (n === 1 ? um : varios);
+
+/**
+ * A resposta do comando "testar impressora" (IMP-R4-09, rodada 4) depois de gravar as vias:
+ *  • gravou alguma (ou ela já estava na fila — o mesmo comando, repetido) → ok, dizendo quantas e as desativadas que ficaram de
+ *    fora;
+ *  • a impressora pedida está aqui e DESATIVADA → erro: "ative e mande de novo" (o botão manda outro comando);
+ *  • a impressora pedida existe aqui mas é de OUTRA loja → erro (este servidor só testa as da loja dele);
+ *  • a impressora pedida ainda não desceu para este servidor → espera, como o "imprimir" (`respostaDoComandoImprimir`, 20 min);
+ *  • "testar todas" e nenhuma ativa da loja → erro com o motivo.
+ * `alvos` = as linhas de `SQL_TESTE_ALVOS` (com `ativo`); `existeForaDaLoja` só importa quando a pedida não veio nos alvos.
+ */
+export function respostaDoTeste({ soEsta, alvos, gravadas, jaNaFila, existeForaDaLoja, agora, vistoSemImpressora, prazoMs = PRAZO_IMPRESSORA_DESCER_MS }) {
+  const lista = Array.isArray(alvos) ? alvos : [];
+  const desativadas = lista.filter((a) => a?.ativo === false);
+  if (gravadas + jaNaFila > 0) {
+    if (soEsta) vistoSemImpressora?.delete(soEsta);
+    const partes = [];
+    if (gravadas) partes.push(`teste enfileirado em ${gravadas} impressora(s)`);
+    if (jaNaFila) partes.push(`${jaNaFila} ${plural(jaNaFila, 'já estava', 'já estavam')} na fila (o mesmo comando, repetido): não imprime de novo`);
+    if (desativadas.length) {
+      partes.push(`${desativadas.length} ${plural(desativadas.length, 'desativada ficou', 'desativadas ficaram')} de fora (${desativadas.slice(0, 3).map(nomeDe).join(', ')})`);
+    }
+    return { ok: true, resultado: partes.join('; ') };
+  }
+  if (soEsta) {
+    if (lista.length) {
+      vistoSemImpressora?.delete(soEsta);
+      return { ok: false, resultado: `não impresso: a impressora ${nomeDe(lista[0])} está desativada — ative em Equipamentos e mande o teste de novo` };
+    }
+    if (existeForaDaLoja) {
+      vistoSemImpressora?.delete(soEsta);
+      return { ok: false, resultado: 'não impresso: a impressora não é da loja deste servidor — mande o teste pela loja dela' };
+    }
+    return respostaDoComandoImprimir({ gravou: false, impressoraExiste: false, equipamentoId: soEsta, agora, vistoSemImpressora, prazoMs });
+  }
+  if (desativadas.length) {
+    return { ok: false, resultado: `não impresso: nenhuma impressora ativa nesta loja (${desativadas.length} ${plural(desativadas.length, 'desativada', 'desativadas')}) — ative em Equipamentos e mande o teste de novo` };
+  }
+  return { ok: false, resultado: 'não impresso: nenhuma impressora cadastrada para a loja deste servidor — confira Equipamentos e mande o teste de novo' };
+}
+
+/** O texto da via de teste mandada pela nuvem (o mesmo de antes). */
+export function conteudoDoTeste(p, quando = new Date()) {
+  const linha = '-'.repeat(Number(p?.largura) === 58 ? 32 : 48);
+  return [
+    '*** TESTE REGEM (via nuvem) ***',
+    linha,
+    `Impressora: ${p?.nome ?? '(sem nome)'}`,
+    `Destino: ${p?.host ? `${p.host}:${p.porta ?? 9100}` : '(impressora do Windows)'}`,
+    quando.toLocaleString('pt-BR'),
+    linha,
+    'Se leu isto, a impressora esta OK.',
+  ].join('\n');
+}
+
+/**
+ * O COMANDO "TESTAR IMPRESSORA" NO SERVIDOR DA LOJA (IMP-R4-08 e IMP-R4-09, rodada 4, 30/11/2026). Só as impressoras DESTA loja
+ * (e as sem loja) — as de outra loja descem para cá pela config da rede e, aqui, o IP delas é outro aparelho. O id de cada via
+ * vem do comando e da impressora (`idDoJobDoComando`): o comando que volta (a confirmação se perdeu) não grava outra via. O
+ * comando com recibo (já tratado aqui) não grava nada; o de mais de 48 h (pela hora da nuvem) sem recibo vira erro.
+ * `query(sql, params)` → { rows, rowCount } (o pool do servidor). Devolve { ok, resultado } ou { esperar: true }.
+ */
+export async function enfileirarTesteDoComando({ query, minha, soEsta, comandoId, criadoEm, agora, recibos, vistoSemImpressora, quando = new Date() }) {
+  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora, recibos });
+  if (antes) return antes;
+  const { rows } = await query(SQL_TESTE_ALVOS, [minha ?? null, soEsta ?? null]);
+  let gravadas = 0;
+  let jaNaFila = 0;
+  for (const p of rows) {
+    if (p.ativo === false) continue;
+    const r = await query(SQL_TESTE_INSERIR, [idDoJobDoComando(comandoId, p.id), p.tenant_id, p.unidade_id ?? null, p.id, conteudoDoTeste(p, quando)]);
+    if (r.rowCount) gravadas++;
+    else jaNaFila++;
+  }
+  const existeForaDaLoja = soEsta && !rows.length ? (await query(SQL_IMPRESSORA_EXISTE, [soEsta])).rowCount > 0 : false;
+  return respostaDoTeste({ soEsta, alvos: rows, gravadas, jaNaFila, existeForaDaLoja, agora, vistoSemImpressora });
+}
+
+/**
+ * A resposta do comando "imprimir DANFE" (IMP-R4-09, rodada 4). A DANFE não tem como ser pedida de novo na tela (a nota sai
+ * uma vez, pela emissão): sem impressora de cupom ATIVA na loja, o comando ESPERA (sem confirmar) até 20 min — ativar ou cadastrar
+ * a impressora nesse tempo resolve —, contados por COMANDO (`semDestinoDesde`, Map id → ms); depois, erro com o motivo.
+ *  • sem o texto → erro (não há o que esperar);
+ *  • `jaNaFila` (a DANFE desta venda, ou deste comando, já está aqui) → ok, sem gravar outra;
+ *  • gravou → ok.
+ */
+export function respostaDaDanfe({ temConteudo, alvo, gravou, jaNaFila, comandoId, agora, semDestinoDesde, prazoMs = PRAZO_IMPRESSORA_DESCER_MS }) {
+  const chave = String(comandoId ?? '');
+  if (!temConteudo) return { ok: false, resultado: 'não impresso: o comando da DANFE veio sem o texto' };
+  if (jaNaFila) {
+    semDestinoDesde?.delete(chave);
+    return { ok: true, resultado: 'DANFE já estava na fila' };
+  }
+  if (alvo) {
+    semDestinoDesde?.delete(chave);
+    return gravou ? { ok: true, resultado: 'DANFE enfileirada' } : { ok: true, resultado: 'DANFE já estava na fila' };
+  }
+  if (!semDestinoDesde?.has(chave)) semDestinoDesde?.set(chave, agora);
+  const desde = semDestinoDesde?.get(chave) ?? agora;
+  if (agora - desde < prazoMs) return { esperar: true };
+  semDestinoDesde?.delete(chave);
+  return {
+    ok: false,
+    resultado: `não impresso: nenhuma impressora de cupom ativa nesta loja em ${Math.round(prazoMs / 60000)} min — ative ou cadastre uma em Equipamentos (a DANFE desta nota não sai sozinha depois)`,
+  };
 }
