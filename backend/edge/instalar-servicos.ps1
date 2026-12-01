@@ -73,6 +73,24 @@ function Servicos-QueNaoSubiram($nomes, $codigos, [int]$tentativas, [int]$espera
   return $falhas
 }
 
+# EDGE-R5-09 (auditoria do edge, rodada 5, 01/12/2026): numa reinstalacao com o RegemEdgeSync ja registrado como MANUAL, o
+# Windows aceitou deixa-lo rodando, mas recusou a mudanca para automatico (a gravacao devolveu 5): os quatro apareciam
+# rodando e o fim dizia "ativos e no boot" com o Sync manual - depois de reiniciar o computador ele nao subia. Agora o fim
+# LE o modo de inicio efetivo de cada servico no Windows; os que nao estao automaticos voltam com o nome, o modo lido e o
+# codigo da gravacao. Lista vazia = todos com inicio automatico (o "atraso" do Windows tambem e lido como automatico).
+function Servicos-ForaDoBoot($nomes, $codigos) {
+  $fora = @()
+  foreach ($s in $nomes) {
+    $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
+    $modo = if (-not $svc) { 'nao registrado' } elseif ("$($svc.StartType)") { [string]$svc.StartType } else { 'inicio nao lido' }
+    if ($modo -ne 'Automatic') {
+      $rc = if ($codigos -and $codigos.ContainsKey($s)) { " - gravacao do inicio automatico rc=$($codigos[$s])" } else { '' }
+      $fora += "$s ($modo$rc)"
+    }
+  }
+  return $fora
+}
+
 # NAO usar $args como nome de parametro: e variavel automatica do PowerShell e
 # nao recebe o valor posicional (o servico subiria node.exe SEM script -> REPL).
 function Svc($nome, $appArgs, $cwd) {
@@ -87,7 +105,12 @@ function Svc($nome, $appArgs, $cwd) {
   # leitura em dist/edge/node/certs e escrita em logs\ — e teste em instalacao real.
   # Por ora fica no DEFAULT do NSSM (LocalSystem), que funciona; a conta de baixo
   # privilegio entra na rodada testada junto com LE-5/LE-2/LE-3. Ver docs/seguranca-remediacao.
-  & $Nssm set $nome Start SERVICE_AUTO_START | Out-Null
+  # EDGE-R5-09 (auditoria do edge, rodada 5): o codigo de saida da gravacao do inicio automatico e guardado - o Windows pode
+  # recusar (rc=5) e o servico seguir MANUAL; o fim le o modo efetivo antes de dizer "no boot" (Servicos-ForaDoBoot).
+  if ($null -eq $script:inicioRc) { $script:inicioRc = @{} }
+  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { & $Nssm set $nome Start SERVICE_AUTO_START 2>&1 | Out-Null; $script:inicioRc[$nome] = $LASTEXITCODE }
+  catch { $script:inicioRc[$nome] = -1 } finally { $ErrorActionPreference = $ea }
   # Recuperacao (E1: reinicio controlado, 5 s de janela + 3 s de espera) e logs com rotacao ONLINE (corta a 10 MB com o
   # servico rodando - senao o log crescia sem parar, ex.: 111 MB): a mesma politica que a atualizacao aplica nas lojas
   # antigas (servicos-do-windows.ps1, EDGE-R2-18).
@@ -188,6 +211,8 @@ try {
 } catch { Write-Warning "Não consegui registrar a tarefa de rollback: $_" }
 
 $naoSubiram = @(Servicos-QueNaoSubiram $script:ServicosNode $script:partida 15 2)
+# EDGE-R5-09: o "no boot" so com o inicio automatico LIDO do Windows em cada servico.
+$foraDoBoot = @(Servicos-ForaDoBoot $script:ServicosNode $script:inicioRc)
 if ($naoSubiram.Count -gt 0) {
   $lista = $naoSubiram -join ', '
   Write-Warning "Servicos registrados, mas NAO estao rodando: $lista. Veja os .err.log em $Raiz\logs."
@@ -195,7 +220,17 @@ if ($naoSubiram.Count -gt 0) {
   if (Get-Command Avisar-Dono -ErrorAction SilentlyContinue) {
     Avisar-Dono ("Os servicos do Regem neste servidor nao subiram todos ($lista). Reinicie o computador; se continuar, mande esta mensagem ao suporte do Regem.")
   }
-} else {
+}
+if ($foraDoBoot.Count -gt 0) {
+  $listaBoot = $foraDoBoot -join ', '
+  Write-Warning "Servicos que NAO vao subir sozinhos quando o computador ligar (o Windows nao ficou com o inicio automatico): $listaBoot."
+  if (Get-Command Avisar-Dono -ErrorAction SilentlyContinue) {
+    Avisar-Dono ("Servicos do Regem neste servidor sem o inicio automatico ($listaBoot): depois de reiniciar o computador eles nao sobem sozinhos. Mande esta mensagem ao suporte do Regem.")
+  }
+}
+if ($naoSubiram.Count -eq 0 -and $foraDoBoot.Count -eq 0) {
   Write-Host "`nPronto. Serviços RegemEdgeApi + RegemEdgeSync + RegemEdgeImpressao + RegemEdgeWeb ativos e no boot."
+} elseif ($naoSubiram.Count -eq 0) {
+  Write-Host "`nServicos rodando agora, mas fora do boot: $listaBoot."
 }
 Write-Host "App:  https://localhost:$PortaWeb    API: https://localhost:$PortaApi/api/v1/ping"
