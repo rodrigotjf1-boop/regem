@@ -10,6 +10,7 @@ import '../modelo.dart';
 import '../tema.dart';
 import 'botao_copiloto.dart';
 import 'conversa_do_canal.dart';
+import 'mudar_o_nivel.dart';
 
 /// UM CASO (protótipo, telas 4 e 5). O resumo do robô vem primeiro; no WhatsApp, a conversa com as respostas prontas
 /// (vão para o campo, nunca saem sozinhas). Disputa do iFood e pedido da 99: o relógio, o que o cliente pede e — só para
@@ -239,6 +240,33 @@ class _TelaCasoState extends State<TelaCaso> {
     await _fazer(() => Api.passar(_c.id, para == 'fila' ? null : para), para == 'fila' ? 'O caso voltou para a fila.' : 'Caso passado.', sai: true);
   }
 
+  // ===================== Mudar o nível (a triagem, TR-5) =====================
+
+  /// O nível novo e o motivo numa folha; vai junto o nível que a pessoa viu (`visto`). Se o caso mudou no meio, o servidor
+  /// recusa (409 `NIVEL_MUDOU`, nada gravado) e o app relê; descer abaixo dos sinais o servidor só deixa a gerente e o
+  /// presidente — a folha só avisa antes.
+  Future<void> _mudarNivel() async {
+    final visto = _c.nivel;
+    final escolha = await showModalBottomSheet<({int nivel, String motivo})>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => MudarONivel(agora: visto, minimo: _c.minimoDosSinais, decide: _eu.decide),
+    );
+    if (escolha == null || !mounted || _fazendo) return;
+    setState(() => _fazendo = true);
+    try {
+      await Api.mudarNivel(_c.id, escolha.nivel, escolha.motivo, visto);
+      if (mounted) avisar(context, 'Nível mudado para ${nomeDoNivel[escolha.nivel]}. Ficou na auditoria com o motivo.');
+    } on ApiErro catch (e) {
+      // NIVEL_MUDOU: o caso mudou de nível enquanto a folha estava aberta — o servidor não gravou; o app relê.
+      if (mounted) avisar(context, e.mensagem, erro: true);
+    } finally {
+      if (mounted) setState(() => _fazendo = false);
+      await _reler();
+    }
+  }
+
   Future<void> _resolver() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -296,6 +324,13 @@ class _TelaCasoState extends State<TelaCaso> {
             const SizedBox(height: 4),
             Text('Por que ${nomeDoNivel[_c.nivel]}: ${_c.porque}', style: const TextStyle(color: kTinta2)),
           ],
+          // "Mudar o nível" (o protótipo da triagem, "O caso no app"): a mesma escolha do computador, com o motivo obrigatório.
+          // Fica aqui, junto do "por que" — a barra de baixo já tem Pegar, Passar, Aguardar e Resolver.
+          if (_c.aberto && _c.triagem != null && !_c.daPlataforma)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(onPressed: _fazendo ? null : _mudarNivel, child: const Text('Mudar o nível')),
+            ),
           const SizedBox(height: 10),
           if (_c.tipo == 'disputa') _Disputa(caso: _c, agora: _agora, decide: _eu.decide, aoResponder: _reler),
           if (_c.tipo == 'cancelamento_99' || _c.tipo == 'reembolso_99') _Pedido99(caso: _c, agora: _agora, decide: _eu.decide, aoResponder: _reler),

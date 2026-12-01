@@ -64,6 +64,16 @@ class Caso {
   /// O caso Imediato aberto: o aviso forte do app (toca na hora — o protótipo da triagem).
   bool get imediato => aberto && nivel == 1;
 
+  /// O nível mais urgente que os sinais conferidos pedem (`null` sem sinal) — o "Mudar o nível" avisa antes de descer abaixo
+  /// dele (quem decide é o servidor: só gerente e presidente descem).
+  int? get minimoDosSinais {
+    final s = triagem?['sinais'];
+    if (s is! List) return null;
+    final ns = s.whereType<Map>().map((x) => (x['nivel'] as num?)?.toInt()).whereType<int>().where((n) => n >= 1 && n <= 5).toList();
+    if (ns.isEmpty) return null;
+    return ns.reduce((a, b) => a < b ? a : b);
+  }
+
   String get id => '${bruto['id']}';
   String get tipo => '${bruto['tipo'] ?? 'outro'}';
   String? get canal => bruto['canal'] as String?;
