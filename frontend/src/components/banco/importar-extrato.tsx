@@ -16,6 +16,7 @@ import {
   correcoesDoArquivo,
   diaCurto,
   periodoCurto,
+  textoDoConflitoDoSaldo,
   type ConferenciaDoArquivo,
 } from '@/lib/banco-repasses';
 
@@ -99,8 +100,9 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
     setOcupado(true);
     try {
       const r = await api.bancoImportarExtrato(arquivo);
-      // O que entrou, inclusive só a correção do banco registrada (FIN-R3-08, rodada 6).
+      // O que entrou, inclusive só a correção do banco ou só o saldo registrados (FIN-R3-08, rodada 6; FIN-R7-01, rodada 7).
       toast.success(avisoDaImportacao(r));
+      if (r.saldoConflito) toast.info(textoDoConflitoDoSaldo(r.saldoConflito), 8000);
       aoImportar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui importar. Nada foi gravado.');
@@ -259,6 +261,7 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
               {plural(c.jaEstavam, 'lançamento dele já está aqui', 'lançamentos dele já estão aqui')}, e nada vai duplicar.
             </FaixaTexto>
             <Pares linhas={[['Conta', contaTxt], ['Período', periodoCurto(c.periodo.de, c.periodo.ate)], ['Lançamentos no arquivo', String(c.total)], ['Novos', '0'], ['Saldo final', saldoTxt]]} />
+            {c.saldoConflito && <FaixaTexto tom="aviso">{textoDoConflitoDoSaldo(c.saldoConflito)}</FaixaTexto>}
           </>
         )}
 
@@ -287,11 +290,17 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
                 {plural(dados.recusados, 'linha ficou', 'linhas ficaram')} de fora: o valor ou a data não dá para ler.
               </FaixaTexto>
             )}
+            {dados.saldoConflito && <FaixaTexto tom="aviso">{textoDoConflitoDoSaldo(dados.saldoConflito)}</FaixaTexto>}
             {dados.caso === 'buraco' ? (
               <p className={texto2}>Você pode importar o que veio. O Regem marca o buraco e não usa esse período na conta do caixa até o arquivo completo chegar.</p>
-            ) : dados.novos === 0 ? (
+            ) : dados.novos === 0 && correcoesDoArquivo(dados) ? (
               <FaixaTexto tom="info">
                 Nenhum lançamento novo na conta: o arquivo traz correções do banco (ou lançamentos que o banco já corrigiu). Importe para ficarem registradas — o lançamento corrigido sai da conta, mesmo se chegar depois.
+              </FaixaTexto>
+            ) : dados.novos === 0 ? (
+              // Só o SALDO é novo (FIN-R7-01, rodada 7): antes o arquivo era "repetido" e o saldo nunca ficava.
+              <FaixaTexto tom="info">
+                Nenhum lançamento novo: o arquivo traz o saldo do banco ({saldoTxt}). Importe para ele ficar registrado — a próxima conferência compara com ele.
               </FaixaTexto>
             ) : (
               <div>
@@ -334,7 +343,8 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
                   ? ([['Correções do banco', plural(correcoesDoArquivo(dados), 'fica registrada', 'ficam registradas')]] as [string, string][])
                   : []),
                 ['Vai ficar de fora', plural(dados.jaEstavam, 'repetido', 'repetidos')],
-                ['Saldo final', saldoTxt],
+                // O saldo do arquivo: fica registrado quando a posição dele é nova; no conflito, não (FIN-R7-01, rodada 7).
+                ['Saldo final', dados.saldoConflito ? `${saldoTxt} (não fica: conflito)` : dados.saldoARegistrar ? `${saldoTxt} (fica registrado)` : saldoTxt],
               ]}
             />
             {dados.buraco && <FaixaTexto tom="aviso">O período de {diaCurto(dados.buraco.de)} a {diaCurto(dados.buraco.ate)} fica marcado como incompleto.</FaixaTexto>}
