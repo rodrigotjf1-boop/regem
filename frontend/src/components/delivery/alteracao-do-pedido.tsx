@@ -12,6 +12,7 @@ import {
   quemAlterou,
   resumoDaMudanca,
   textoDasVias,
+  textoDaTrocaDeTipo,
   type HistoricoDaAlteracao,
 } from '@/lib/pedido-alterado';
 
@@ -76,10 +77,16 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
       </p>
       {ultima.pedidoDoCliente && <p className="mt-1 break-words text-xs text-muted-foreground">O cliente pediu: “{ultima.pedidoDoCliente}”</p>}
 
-      {(itens.length > 0 || m.endereco) && (
+      {(itens.length > 0 || m.endereco || m.tipo || m.observacao) && (
         <div className="mt-2">
           <p className="text-xs font-semibold">O que mudou</p>
           <ul className="mt-1 space-y-0.5">
+            {/* C9: a troca entre retirada e entrega (protótipo `regem-retirada-entrega.html`, vista "Painel"). */}
+            {m.tipo && (
+              <li className="font-semibold" data-alteracao-tipo={m.tipo.para}>
+                {textoDaTrocaDeTipo(m.tipo)}
+              </li>
+            )}
             {itens.map((l, i) => (
               <li key={i} className="flex flex-wrap justify-between gap-x-2">
                 <span className={l.sinal === '+' ? 'font-semibold text-ok' : 'font-semibold text-destructive'}>
@@ -93,6 +100,12 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
                 📍 {m.endereco.de ? `${m.endereco.de} → ` : ''}
                 <strong>{m.endereco.para}</strong>
                 {m.endereco.referencia ? ` (${m.endereco.referencia})` : ''}
+              </li>
+            )}
+            {/* C9 (RE-7): a observação para o entregador dita depois de pedir. */}
+            {m.observacao && (
+              <li className="break-words" data-alteracao-observacao>
+                📝 Para o entregador: <strong>{m.observacao.nova}</strong>
               </li>
             )}
           </ul>

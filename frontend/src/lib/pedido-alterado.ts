@@ -9,7 +9,14 @@ export type Mudanca = {
   endereco: { de: string | null; para: string; referencia: string | null } | null;
   taxa: { de: number; para: number } | null;
   troco: { de: number | null; para: number | null } | null;
+  // C9: a troca entre retirada e entrega e a observação para o entregador (ausentes nas alterações de antes).
+  tipo?: { de: 'entrega' | 'retirada'; para: 'entrega' | 'retirada' } | null;
+  observacao?: { de: string | null; nova: string; para: string } | null;
 };
+
+/** "🏪 Retirada → 🛵 Entrega" (C9) — a troca de tipo no "O que mudou". */
+export const textoDaTrocaDeTipo = (t: Mudanca['tipo']) =>
+  !t ? '' : t.para === 'entrega' ? '🏪 Retirada → 🛵 Entrega' : '🛵 Entrega → 🏪 Retirada';
 export type Valores = {
   total: number;
   taxaEntrega: number;
@@ -65,6 +72,7 @@ export function resumoDaMudanca(m: Mudanca | null | undefined): string {
   const tirados = m.itens.filter((i) => i.acao === 'tirar');
   const q = (n: number) => String(Number(n) || 1);
   const partes: string[] = [];
+  if (m.tipo) partes.push(m.tipo.para === 'entrega' ? 'agora é entrega' : 'agora é retirada');
   if (postos.length === 1 && tirados.length === 1) {
     partes.push(`troca de ${q(tirados[0].quantidade)} ${tirados[0].descricao} por ${q(postos[0].quantidade)} ${postos[0].descricao}`);
   } else {
@@ -72,7 +80,9 @@ export function resumoDaMudanca(m: Mudanca | null | undefined): string {
     for (const t of tirados) partes.push(`tirar ${q(t.quantidade)} ${t.descricao}`);
   }
   if (m.endereco) partes.push(`endereço novo: ${m.endereco.para}`);
-  if (m.troco && !m.itens.length && !m.endereco) partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
+  if (m.observacao) partes.push(`para o entregador: ${m.observacao.nova}`);
+  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao)
+    partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
   return partes.join(' · ') || 'alteração';
 }
 

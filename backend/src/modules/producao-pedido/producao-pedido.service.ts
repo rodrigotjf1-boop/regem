@@ -3123,6 +3123,14 @@ export class ProducaoPedidoService {
       new Logger('KDS').warn(`endereço mudou no KDS: ${e?.message ?? e}`);
       return new Map<string, string>();
     });
+    // C9: a troca de tipo (retirada ↔ entrega) — "AGORA É ENTREGA/RETIRADA" no aviso. Informação a mais: nunca derruba a fila.
+    const tipos = await this.tipoMudouNasComandas(
+      tenantId,
+      pedidos.map((p) => p.comandaId).filter((c): c is string => !!c),
+    ).catch((e: any) => {
+      new Logger('KDS').warn(`troca de tipo no KDS: ${e?.message ?? e}`);
+      return new Map<string, { para: string; em: string }>();
+    });
     const encomendas = await this.encomendaDasComandas(
       tenantId,
       pedidos.map((p) => p.comandaId).filter((c): c is string => !!c),
@@ -3148,6 +3156,7 @@ export class ProducaoPedidoService {
         travaQuer: trava?.quer ?? null,
         alteracaoNaoVista: alteracaoNaoVista(p),
         enderecoMudouEm: (p.comandaId && enderecos.get(p.comandaId)) || null,
+        tipoMudou: (p.comandaId && tipos.get(p.comandaId)) || null,
         encomendaPara: (p.comandaId && encomendas.get(p.comandaId)?.para) || null,
         // Pedido agendado (mig 455, G3/G4): o começo do preparo (tempo de entrega/retirada antes do horário) e a etiqueta.
         encomendaComeca: (p.comandaId && encomendas.get(p.comandaId)?.comeca) || null,
@@ -3262,6 +3271,26 @@ export class ProducaoPedidoService {
          and jsonb_typeof(mudanca -> 'endereco') = 'object'
        group by comanda_id`);
     return new Map(((r.rows ?? r) as any[]).map((x) => [String(x.comanda), new Date(x.em).toISOString()]));
+  }
+
+  /**
+   * C9 (RE-6/RE-8, protótipo `mockups/regem-retirada-entrega.html`): a última troca de tipo aplicada (por comanda) — o cartão
+   * mostra "AGORA É ENTREGA" ou "AGORA É RETIRADA" no aviso do pedido alterado até o "Visto".
+   */
+  private async tipoMudouNasComandas(tenantId: string, comandaIds: string[]): Promise<Map<string, { para: string; em: string }>> {
+    if (!comandaIds.length) return new Map();
+    const r: any = await this.db.execute(sql`
+      select distinct on (comanda_id) comanda_id::text as comanda, mudanca -> 'tipo' ->> 'para' as para, created_at as em
+        from pedido_alteracao
+       where tenant_id = ${tenantId} and situacao = 'aplicada'
+         and comanda_id in (${sql.join([...new Set(comandaIds)].map((c) => sql`${c}::uuid`), sql`, `)})
+         and jsonb_typeof(mudanca -> 'tipo') = 'object'
+       order by comanda_id, created_at desc`);
+    return new Map(
+      ((r.rows ?? r) as any[])
+        .filter((x) => x.para === 'entrega' || x.para === 'retirada')
+        .map((x) => [String(x.comanda), { para: String(x.para), em: new Date(x.em).toISOString() }]),
+    );
   }
 
   /** O som do KDS no pedido alterado: o da loja, senão o da empresa, senão o padrão (1 minuto) — V59. */
