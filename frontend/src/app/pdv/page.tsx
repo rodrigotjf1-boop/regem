@@ -659,6 +659,9 @@ export default function PdvPage() {
             15000,
           );
       }
+      // FIN-R10-01: a venda já foi registrada por OUTRA aba com a mesma chave (a aba duplicada traz o mesmo pedido em espera) — o
+      // servidor não abriu cobrança nova; o pedido sai desta tela (e da sessão da aba), para não ser retomado de novo.
+      if (code === 'VENDA_JA_REGISTRADA') limparPedido();
       // FIN-R5-01: o preço mudou durante o pagamento — os itens ficam com o preço de agora (o que o servidor devolveu, na ordem
       // do pedido) e a aprovação continua no pedido, para receber a diferença em outra forma ou ser estornada.
       if (code === 'VENDA_VALOR_MUDOU') {

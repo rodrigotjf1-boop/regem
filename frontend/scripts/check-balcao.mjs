@@ -577,6 +577,31 @@ try {
     assert.match(pagina, /tef: tefRef\.current, fora: foraRef\.current \}\);/, 'o pedido guardado (F8) não leva as marcas');
   });
 
+  // Rodada 10 — FIN-R10-01: duas cópias da aba restauram a mesma venda em "Em espera" (a aba duplicada copia a sessão). A reserva da
+  // cobrança é do SERVIDOR, por venda e parcela, lidas da chave da cobrança — o formato abaixo é o contrato com `parcelaDaChave`
+  // (`backend/src/modules/tef/tef.service.ts`, os mesmos casos em `parcela-da-chave.spec.ts`). A aba que chega depois de a venda
+  // fechar recebe 409 VENDA_JA_REGISTRADA e tira o pedido da tela (e da sessão da aba): não fica retomável de novo.
+  caso('FIN-R10-01: a chave da cobrança leva a venda e a parcela; a venda já registrada em outra aba sai desta tela', () => {
+    const venda = '3f1c9a2e-7b4d-4c1a-9e8f-0a1b2c3d4e5f';
+    const formatoDoServidor = /^(.{8,100}):p(\d{1,2}):[A-Za-z0-9_-]{1,40}$/; // o de `parcelaDaChave`
+    for (const [parte, sufixo] of [[0, 'a1b2c3d4'], [1, 'abaDois2'], [9, '0f0f0f0f']]) {
+      const m = formatoDoServidor.exec(b.chaveDaCobranca(venda, parte, sufixo));
+      assert.ok(m, `a chave da parte ${parte} não tem o formato que o servidor lê`);
+      assert.equal(m[1], venda);
+      assert.equal(Number(m[2]), parte);
+    }
+    // Duas tentativas (duas abas) da mesma parcela: a mesma venda e a mesma parcela, chaves diferentes — o servidor junta pela parcela.
+    const [um, dois] = [b.chaveDaCobranca(venda, 1, 'abaUm001'), b.chaveDaCobranca(venda, 1, 'abaDois02')];
+    assert.notEqual(um, dois);
+    assert.deepEqual(formatoDoServidor.exec(um).slice(1, 3), formatoDoServidor.exec(dois).slice(1, 3));
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    assert.match(fin, /if \(code === 'VENDA_JA_REGISTRADA'\) limparPedido\(\);/, 'a venda registrada em outra aba fica na tela para ser retomada de novo');
+    // A cobrança usa a chave FIXADA da venda (a mesma das duas abas) — nunca uma chave nova por aba.
+    assert.match(fin, /cobrarTef\(fixo\.chave, i,/, 'a cobrança não usa a chave da venda');
+  });
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
