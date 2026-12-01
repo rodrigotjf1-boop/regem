@@ -13,6 +13,13 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 11 — num PR único (01/12; sem migration — as colunas da 535 bastam; ERR-1093,
+  reincidência de ERR-1079, LIC-733).** TEF: a cobrança é identificada pela venda e pela parcela em TODOS os caminhos, não
+  só na criação — recuperar (`porChave` devolve a cobrança da parcela, marcada `reaproveitada`), fechar (aprovação desta
+  venda fora do recebimento → 409 `TEF_APROVACAO_SEM_VINCULO`; cobrança ainda na maquininha → 409 `TEF_COBRANCA_EM_CURSO`;
+  aprovação de OUTRA venda → recusada, nada gravado) e a cobrança anterior à 535 (409 `TEF_CONFERIR_ANTERIOR`; o PDV
+  pergunta "É desta venda — usar" / "É de outra venda — cobrar"). A trava da venda é a mesma na criação e no fechamento.
+  **Vai no `.zip`** (API e PDV); o `tef-worker.mjs` não mudou; nada pede `.exe`.
 - **A triagem — T2, as telas (01/12; Q2 do atendente; sem migration).** A Central com o nível de cada caso, o tempo até o alvo,
   o "Por que", o histórico da cor e o "Mudar o nível"; os ajustes da triagem; o alerta e o sino pelo nível. **`.zip`** (as telas
   e a fila do servidor da loja). **APK do app de atendimento** (o selo, o "por quê" e os avisos pelo nível — `flutter test` 37/37

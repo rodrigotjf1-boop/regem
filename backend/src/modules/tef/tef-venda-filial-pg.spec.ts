@@ -88,9 +88,10 @@ descrever('a aprovação da maquininha, a venda e a filial (Postgres)', () => {
     );
 
   it('FIN-R4-01: a 2ª venda com a MESMA aprovação (o pedido guardado durante a espera) é recusada — uma venda, uma aprovação', async () => {
-    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito', chave: `${randomUUID()}:p0:aaaa1111` });
-    await aprovar(pag.id, '4001');
+    // A venda fecha com a MESMA chave com que cobrou (o PDV — rodada 11: a aprovação é da venda da chave dela).
     const chave1 = randomUUID();
+    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito', chave: `${chave1}:p0:aaaa1111` });
+    await aprovar(pag.id, '4001');
     const r1: any = await venda(chave1, [pag.id]);
     expect(r1.comandaId).toBeTruthy();
     // A repetição da MESMA venda (mesma chave, a resposta se perdeu) segue idempotente.
@@ -105,7 +106,8 @@ descrever('a aprovação da maquininha, a venda e a filial (Postgres)', () => {
   });
 
   it('FIN-R4-01: o vínculo depois da venda não move uma aprovação já ligada a outra venda (409); ligar de novo à mesma vale', async () => {
-    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito', chave: `${randomUUID()}:p0:bbbb2222` });
+    // O PDV antigo (antes da chave da cobrança): cobra SEM chave e liga a aprovação DEPOIS da venda.
+    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito' });
     await aprovar(pag.id, '4002');
     const r1: any = await venda(randomUUID()); // servidor da loja antigo: a venda não leva as aprovações
     const r2: any = await venda(randomUUID());
