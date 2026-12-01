@@ -39,6 +39,6 @@ export class ConferirEnvioDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(CONFERENCIA_MAX_IDS)
-  @IsUUID('all', { each: true })
+  @IsUUID('loose', { each: true })
   alvoIds?: string[];
 }
