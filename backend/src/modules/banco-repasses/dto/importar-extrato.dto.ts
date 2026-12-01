@@ -6,7 +6,7 @@ import { IsOptional, IsUUID, Matches } from 'class-validator';
 // formulário multipart: o `whitelist` da API descarta o que não estiver aqui (V100).
 export class ImportarExtratoDto {
   @IsOptional()
-  @IsUUID('all', { message: 'A loja da conferência não veio certa. Confira o arquivo de novo.' })
+  @IsUUID('loose', { message: 'A loja da conferência não veio certa. Confira o arquivo de novo.' })
   loja?: string;
 
   @IsOptional()
