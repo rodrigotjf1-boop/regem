@@ -394,7 +394,9 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     await q(`update pedido_externo set status = 'cancelado', cancelado_em = now() where id = $1`, [p.id]);
     await adicional.volta();
     expect(await pixDe(pix.id)).toMatchObject({ situacao: 'estornado', estorno_id: `est-${pix.gateway_payment_id}` });
-    await new EstornoPixService(db, cardapio as any).enfileirar();
+    // Só a empresa deste teste: no CI os arquivos dividem o banco — sem o escopo, os 20 do lote podem ser de outra spec e o pedido
+    // que outra apaga no meio derruba a gravação (V72/V84).
+    await new EstornoPixService(db, cardapio as any).enfileirar(l.t);
     expect((await q(`select valor from pedido_estorno where pedido_id = $1`, [p.id]))[0]).toEqual({ valor: '45.00' });
   });
 
