@@ -48,9 +48,6 @@ const pedido = (o: Partial<PedidoFeito> = {}): PedidoFeito => ({
   cobraNoPix: false,
   pixDoAdicionalAberto: false,
   comNota: false,
-  jaMudouPeloRobo: false,
-  jaMudouEnderecoPeloRobo: false,
-  jaTrocouTipoPeloRobo: false,
   agendado: false,
   lojaSemVersaoDoTipo: false,
   endereco: { rua: 'Rua das Flores', numero: '120', bairro: 'Centro', referencia: null },
@@ -113,11 +110,14 @@ describe('quando o robô muda o pedido', () => {
     expect(m('qualquer_outra')).toMatchObject({ motivo: 'situacao', chamaEquipe: true });
   });
 
-  it('desligado na loja, dois pedidos em andamento, uma mudança com a loja e a segunda mudança: a equipe (ou esperar)', () => {
+  it('desligado na loja e dois pedidos em andamento: a equipe; uma mudança com a loja: esperar (C15: sem limite por pedido)', () => {
     expect(motivoParaNaoMudar(pedido({ desligado: true }))).toMatchObject({ motivo: 'desligado', chamaEquipe: true });
     expect(motivoParaNaoMudar(pedido({ outroEmAndamento: true }))).toMatchObject({ motivo: 'dois_pedidos', chamaEquipe: true });
     expect(motivoParaNaoMudar(pedido({ mudancaPendente: true }))).toMatchObject({ motivo: 'uma_por_vez', chamaEquipe: false });
-    expect(motivoParaNaoMudar(pedido({ jaMudouPeloRobo: true }))).toMatchObject({ motivo: 'ja_mudou', chamaEquipe: true });
+    // C15 (01/12/2026): a segunda, a terceira… mudança passam — quem já mudou não é motivo (o pedido não traz mais a marca).
+    expect(motivoParaNaoMudar(pedido())).toBeNull();
+    expect(motivoParaNaoMudar(pedido({ mudancaPendente: true }), paraOJardim)).toMatchObject({ motivo: 'uma_por_vez' });
+    expect(motivoParaNaoMudar(pedido({ mudancaPendente: true }), null, 'tipo')).toMatchObject({ motivo: 'uma_por_vez' });
   });
 
   it('o servidor da loja numa versão que ainda não aplica: a equipe, ANTES da conferência (a gravação recusaria)', () => {
@@ -313,11 +313,9 @@ describe('a mudança de endereço com o pedido em produção (PR 3b, decisão 8)
     );
   });
 
-  it('uma mudança de endereço e uma de item por pedido, cada uma por si; retirada não tem endereço (vira entrega — C9)', () => {
+  it('o endereço muda quantas vezes o cliente pedir (C15); retirada não tem endereço (vira entrega — C9)', () => {
     expect(motivoParaNaoMudar(pedido(), paraOJardim)).toBeNull();
-    expect(motivoParaNaoMudar(pedido({ jaMudouPeloRobo: true }), paraOJardim)).toBeNull();
-    expect(motivoParaNaoMudar(pedido({ jaMudouEnderecoPeloRobo: true }), paraOJardim)).toMatchObject({ motivo: 'ja_mudou_endereco', chamaEquipe: true });
-    expect(motivoParaNaoMudar(pedido({ jaMudouEnderecoPeloRobo: true }), por)).toBeNull();
+    expect(motivoParaNaoMudar(pedido(), null, 'endereco')).toBeNull();
     expect(motivoParaNaoMudar(pedido({ tipo: 'retirada' }), null, 'endereco')).toEqual({
       motivo: 'retirada',
       mensagem: 'O pedido nº 57 é para retirar na loja: para receber em casa, ele vira entrega.',
@@ -353,11 +351,11 @@ describe('a mudança de endereço com o pedido em produção (PR 3b, decisão 8)
 });
 
 describe('o endereço do pedido que JÁ SAIU (PR 3b-2, decisão 8): o robô leva à equipe como urgente', () => {
-  it('leva: o pedido de entrega na rua — mesmo pago pelo link, com nota, numa loja de servidor antigo ou já mudado uma vez', () => {
+  it('leva: o pedido de entrega na rua — mesmo pago pelo link, com nota ou numa loja de servidor antigo', () => {
     const saiu = (o: Partial<PedidoFeito> = {}) => pedido({ status: 'despachado', ...o });
     expect(motivoDoEnderecoDepoisQueSaiu(saiu())).toBeNull();
     // A equipe decide o que o robô não muda: o pago pelo link e a nota não barram o aviso ao entregador.
-    for (const o of [{ pagoAntes: true }, { comNota: true }, { lojaSemVersao: true }, { jaMudouEnderecoPeloRobo: true }, { jaMudouPeloRobo: true }])
+    for (const o of [{ pagoAntes: true }, { comNota: true }, { lojaSemVersao: true }])
       expect(motivoDoEnderecoDepoisQueSaiu(saiu(o))).toBeNull();
     // Na regra de sempre, o pedido na rua não muda pelo robô (a oferta da equipe).
     expect(motivoParaNaoMudar(saiu(), null, 'endereco')?.motivo).toBe('saiu');
@@ -502,16 +500,15 @@ describe('C9: o robô troca o pedido entre retirada e entrega (protótipo aprova
     );
   });
 
-  it('quando troca: até sair ou ser retirado (RE-1), uma vez por pedido (RE-5); agendado, servidor antigo e pago com taxa vão à equipe', () => {
+  it('quando troca: até sair ou ser retirado (RE-1), quantas vezes o cliente pedir (C15); agendado, servidor antigo e pago com taxa vão à equipe', () => {
     expect(motivoParaNaoMudar(retirada(), virarEntrega)).toBeNull();
     expect(motivoParaNaoMudar(pedido(), virarRetirada)).toBeNull();
     expect(motivoParaNaoMudar(retirada({ status: 'pronto' }), null, 'tipo')).toBeNull();
     expect(motivoParaNaoMudar(pedido({ status: 'despachado' }), virarRetirada)).toMatchObject({ motivo: 'saiu' });
     expect(motivoParaNaoMudar(pedido({ tipo: 'local' }), null, 'tipo')).toMatchObject({ motivo: 'tipo' });
-    expect(motivoParaNaoMudar(retirada({ jaTrocouTipoPeloRobo: true }), null, 'tipo')).toMatchObject({ motivo: 'ja_trocou_tipo', chamaEquipe: true });
-    // A troca é por si: não conta como a mudança de item nem como a de endereço (e o contrário).
-    expect(motivoParaNaoMudar(retirada({ jaMudouPeloRobo: true, jaMudouEnderecoPeloRobo: true }), null, 'tipo')).toBeNull();
-    expect(motivoParaNaoMudar(pedido({ jaTrocouTipoPeloRobo: true }), paraOJardim)).toBeNull();
+    // C15: a troca de novo passa (a RE-5 a limitava a uma por pedido); só a mudança ainda com a loja espera.
+    expect(motivoParaNaoMudar(retirada(), null, 'tipo')).toBeNull();
+    expect(motivoParaNaoMudar(retirada({ mudancaPendente: true }), null, 'tipo')).toMatchObject({ motivo: 'uma_por_vez', chamaEquipe: false });
     expect(motivoParaNaoMudar(retirada({ agendado: true }), null, 'tipo')).toMatchObject({ motivo: 'agendado', chamaEquipe: true });
     expect(motivoParaNaoMudar(retirada({ lojaSemVersaoDoTipo: true }), null, 'tipo')).toMatchObject({ motivo: 'loja_sem_versao', chamaEquipe: true });
     // O servidor que ainda não troca o tipo não barra as outras mudanças.
@@ -543,7 +540,7 @@ describe('C9: o robô troca o pedido entre retirada e entrega (protótipo aprova
     expect([deltaDaMudanca(obs), diferencaDaMudanca(obs), vaiPeloPix(pedido({ pagoAntes: true, pagoNoPix: true, cobraNoPix: true }), obs)]).toEqual([0, 0, false]);
     expect(contaDaMudanca(linha(), obs)).toEqual({ ok: true, total: 45, aReceber: 45, troco: 50 });
     expect(motivoParaNaoMudar(pedido(), obs)).toBeNull();
-    for (const o of [{ pagoAntes: true }, { comNota: true }, { jaMudouPeloRobo: true }, { jaMudouEnderecoPeloRobo: true }, { jaTrocouTipoPeloRobo: true }])
+    for (const o of [{ pagoAntes: true }, { comNota: true }])
       expect(motivoParaNaoMudar(pedido(o), obs)).toBeNull();
     expect(motivoParaNaoMudar(retirada(), obs)).toMatchObject({ motivo: 'retirada', chamaEquipe: false });
     expect(motivoParaNaoMudar(pedido({ lojaSemVersaoDoTipo: true }), obs)).toMatchObject({ motivo: 'loja_sem_versao', chamaEquipe: true });

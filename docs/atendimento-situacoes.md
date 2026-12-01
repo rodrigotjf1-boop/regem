@@ -68,7 +68,7 @@ cliente aqui).
 | C12 | Cancelar por imprevisto | "CANCELAR UM PEDIDO JÁ FEITO" (.f46, 30/11; fluxo do dono — o "iniciar" do KDS quase nunca é marcado): `mexer_no_pedido` acao `cancelar_pedido_feito`, sempre com o "Sim, cancelar"; em análise ou em produção com o ajuste ligado (de fábrica), cancela pelo sistema (estorno do Pix); pronto ou desligado, a cozinha segura e o caso vai urgente; em rota, "não vou receber" avisa o entregador (aguardar a loja) e vai urgente (`common/cancelamento-pelo-cliente.ts`, mig 529) | cancela sozinho; o resto vai já triado para a equipe | — (Q3, 30/11; as telas na K2) |
 | C13 | Cancelar com o preparo começado | idem | oferece o que dá; equipe 🟡 | Q2/Q3 |
 | C14 | Mudar a forma de pagamento | "MUDAR UM PEDIDO JÁ FEITO": com a equipe (pergunta antes) | [decidir] | Q3 |
-| C15 | Mudar mais de um item de uma vez | uma mudança por vez; mais de uma → equipe | resolve uma após a outra | Q3 |
+| C15 | Mudar mais de um item de uma vez | desde 01/12 (.f50, decisão do dono): "MAIS DE UMA MUDANÇA" — uma de cada vez, cada uma com a conferência e o "Pode alterar", sem limite por pedido (caíram a 3A, a "um endereço" da decisão 8 e a RE-5); só espera a anterior que ainda está com a loja (`uma_por_vez`) | resolve uma após a outra ✅ | Q3 |
 | C16 | Quer o contato do entregador | o nome só com "compartilhar contato"; o telefone não vai | o contato, se o entregador liberou | Q6 |
 
 ## D. Problemas
