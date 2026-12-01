@@ -1792,6 +1792,10 @@ export class DeliveryService {
     // cliente, impressa no totem — a do caixa sobrava; o de dinheiro tem a via "PAGO NO CAIXA" na hora do pagamento, no
     // servidor que cobrou. Marca o pedido mesmo sem papel de produção (loja só com KDS): não há mais o que esperar.
     if (DeliveryService.grupoCanal(ped.canal ?? '') === 'totem') {
+      // IMP-R2-02 (auditoria da Impressão, rodada 4, 30/11/2026): o cartão da cozinha ainda não tinha descido — o 1º ciclo marcava
+      // o pedido do totem com ZERO vias e a cozinha nunca recebia (o canal de entrega já esperava desde a rodada 3). Agora espera
+      // como ele; "sem papel" (loja só com KDS) só se conclui com o cartão aqui.
+      if (await this.producao.cozinhaEsperaOCartao(tenantId, ped.comandaId)) return { enfileirados: 0, aviso: null, esperaCartao: true };
       const producao = await this.producao.materializarProducaoLocal(tenantId, ped.comandaId);
       await this.marcarImpressoNoServidor(ped.id);
       return { enfileirados: producao, aviso: null };
