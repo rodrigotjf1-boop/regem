@@ -31,7 +31,11 @@ jest.mock('child_process', () => {
 });
 
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as regraDoProgresso from './progresso-atualizacao';
 import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { ConflictException } from '@nestjs/common';
@@ -197,6 +201,241 @@ descrever('a atualização pelo servidor da loja (EDGE-R5-02, R5-04, R5-06, R5-0
       expect(r.nula).toEqual({ passo: 'operacao_indeterminada', disparos: 0, horarioFica: true }); // antes: disparado
       expect(r.caixaAberto).toEqual({ passo: 'em_operacao', disparos: 0, horarioFica: true });
       expect(r.livre).toMatchObject({ passo: 'disparado', disparos: 1, horarioFica: true });
+    });
+  });
+
+  // ===== apoio da agenda: o sync-daemon num processo à parte, parado num gancho, e a API de verdade agindo nesse instante =====
+  const vencida = () => new Date(Date.now() - 60_000).toISOString();
+  async function gravar(linhas: Record<string, string>) {
+    for (const [k, v] of Object.entries(linhas))
+      await pool.query(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [k, v]);
+  }
+  async function prepararAgenda(para: string, extra: Record<string, string> = {}) {
+    await gravar({ update_agendado_para: para, update_agendado_versao: '9.9.9', update_agendado_revisao: 'r1', ...extra });
+  }
+  function pastaDaLoja(): string {
+    const p = mkdtempSync(join(tmpdir(), 'r5-agenda-'));
+    mkdirSync(join(p, 'logs'), { recursive: true });
+    return p;
+  }
+  async function esperarSinal(nome: string) {
+    const ini = Date.now();
+    while ((await estado('teste_sinal')) !== nome) {
+      if (Date.now() - ini > 30_000) throw new Error(`o cenário não chegou ao gancho ${nome}`);
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  }
+  const seguir = (nome: string) => gravar({ teste_sinal: `seguir:${nome}` });
+  // A chamada da API terminou, ou ficou presa numa trava do banco (esperando o daemon)? (V72: pela espera de trava no banco)
+  async function terminouOuPresa(p: Promise<unknown>): Promise<'terminou' | 'presa' | 'nada'> {
+    let terminou = false;
+    p.then(
+      () => (terminou = true),
+      () => (terminou = true),
+    );
+    const ini = Date.now();
+    while (Date.now() - ini < 8_000) {
+      if (terminou) return 'terminou';
+      const r = await pool.query(
+        `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      if (r.rows[0].n > 0) return 'presa';
+      await new Promise((ok) => setTimeout(ok, 25));
+    }
+    return terminou ? 'terminou' : 'nada';
+  }
+
+  describe('EDGE-R5-04: cancelar ou remarcar enquanto o sync-daemon decide a partida agendada', () => {
+    it('o cenário do auditor — cancelar enquanto o daemon mede o movimento da loja: a API confirma e nada parte', async () => {
+      const para = vencida();
+      await prepararAgenda(para);
+      const filho = cenarioAssincrono('agenda', { pasta: pastaDaLoja(), ganchoOperacao: 'operacao' });
+      await esperarSinal('operacao');
+      expect(await servico().aplicarAtualizacao({ agendarPara: null })).toEqual({ agendadaPara: null });
+      await seguir('operacao');
+      const d = await filho;
+      expect(d).toMatchObject({ passo: 'cancelado', disparos: 0, reserva: '' });
+      expect(await estado('update_agendado_para')).toBe('');
+    });
+
+    it('o cenário do auditor — remarcar para 2 h depois enquanto o daemon mede o movimento: nada parte e o horário novo fica', async () => {
+      await prepararAgenda(vencida());
+      const filho = cenarioAssincrono('agenda', { pasta: pastaDaLoja(), ganchoOperacao: 'operacao' });
+      await esperarSinal('operacao');
+      const novo = new Date(Date.now() + 2 * 3600_000).toISOString();
+      const r: any = await servico().aplicarAtualizacao({ agendarPara: novo });
+      expect(r.agendadaPara).toBe(novo);
+      await seguir('operacao');
+      const d = await filho;
+      expect(d).toMatchObject({ passo: 'cancelado', disparos: 0 });
+      expect(await estado('update_agendado_para')).toBe(novo);
+    });
+
+    it('cancelar no instante em que o daemon registra a tentativa: a API só confirma o que vai acontecer', async () => {
+      const para = vencida();
+      await prepararAgenda(para);
+      const filho = cenarioAssincrono('agenda', {
+        pasta: pastaDaLoja(),
+        ganchoSet: { chave: 'update_agendado_tentativa', valor: 'json', nome: 'tentativa' },
+      });
+      await esperarSinal('tentativa');
+      const api = servico().aplicarAtualizacao({ agendarPara: null });
+      const comoFicou = await terminouOuPresa(api);
+      await seguir('tentativa');
+      const d = await filho;
+      const resp: any = await api.then(
+        (ok) => ({ ok }),
+        (erro) => ({ erro }),
+      );
+      // A regra: "cancelado" confirmado ⇒ nenhuma partida. Antes: a API confirmava e a tarefa partia no horário antigo.
+      if (resp.ok) expect(d.disparos).toBe(0);
+      expect(comoFicou).toBe('presa'); // a API esperou a trava que o daemon segurava
+      expect(resp.erro).toBeInstanceOf(ConflictException);
+      expect((resp.erro.getResponse() as any).details).toMatchObject({ emCurso: true, tentativa: d.pedido.tentativa });
+      expect(d).toMatchObject({ passo: 'disparado', disparos: 1 });
+      expect(await estado('update_agendado_para')).toBe(para); // sai só com a partida confirmada (EDGE-R4-08)
+    });
+
+    it('remarcar no instante em que o daemon confirma a partida das 08h: a confirmação não apaga o horário novo', async () => {
+      const para = new Date(Date.now() - 30 * 60_000).toISOString();
+      const T = randomUUID();
+      const em = new Date(Date.now() - 29 * 60_000).toISOString();
+      await prepararAgenda(para, {
+        update_agendado_tentativa: JSON.stringify({ tentativa: T, em, para, revisao: 'r1' }),
+        update_reserva: JSON.stringify({ tentativa: T, em, tipo: 'instalar', origem: 'agendada' }),
+      });
+      const pasta = pastaDaLoja();
+      // O atualizador desta tentativa terminou (a vez dela não vale mais: a API pode remarcar).
+      progresso = { fase: 'ok', estagio: 'ok', pct: 100, ts: new Date(Date.now() - 5 * 60_000).toISOString(), tentativa: T };
+      writeFileSync(join(pasta, 'logs', 'update-status.json'), '﻿' + JSON.stringify(progresso));
+      const filho = cenarioAssincrono('agenda', { pasta, ganchoSet: { chave: 'update_agendado_para', valor: '', nome: 'limpar' } });
+      await esperarSinal('limpar');
+      const novo = new Date(Date.now() + 2 * 3600_000).toISOString();
+      const api = servico().aplicarAtualizacao({ agendarPara: novo });
+      await terminouOuPresa(api);
+      await seguir('limpar');
+      const d = await filho;
+      const r: any = await api;
+      expect(d.passo).toBe('partiu');
+      expect(r.agendadaPara).toBe(novo);
+      expect(await estado('update_agendado_para')).toBe(novo); // antes: '' — a confirmação da partida apagava a remarcação
+      expect(await estado('update_agendado_versao')).toBe('9.9.9');
+    });
+  });
+
+  describe('EDGE-R5-06: a versão revertida não se agenda sem a confirmação dela', () => {
+    it('agendar a revertida sem confirmar: 409 como o "Instalar agora"; outra versão confirmada não vale; a dela agenda', async () => {
+      revertida = '9.9.9';
+      const quando = new Date(Date.now() + 3600_000).toISOString();
+      const e = await servico().aplicarAtualizacao({ agendarPara: quando }).catch((x) => x);
+      expect(e).toBeInstanceOf(ConflictException); // antes: { agendadaPara, versao: '9.9.9' }
+      expect((e.getResponse() as any).details).toEqual({ revertida: true, versao: '9.9.9' });
+      expect(await estado('update_agendado_para')).toBeNull();
+      const agora = await servico().aplicarAtualizacao({}).catch((x) => x); // a mesma regra do imediato
+      expect((agora.getResponse() as any).details).toEqual({ revertida: true, versao: '9.9.9' });
+      const outra = await servico().aplicarAtualizacao({ agendarPara: quando, versaoConfirmada: '9.9.8' }).catch((x) => x);
+      expect(outra).toBeInstanceOf(ConflictException);
+      expect((outra.getResponse() as any).details).toMatchObject({ versaoMudou: true, versao: '9.9.9' });
+      const r: any = await servico().aplicarAtualizacao({ agendarPara: quando, versaoConfirmada: '9.9.9' });
+      expect(r).toMatchObject({ agendadaPara: quando, versao: '9.9.9' });
+      expect(await estado('update_agendado_confirmada')).toBe('9.9.9');
+      expect(disparos()).toEqual([]);
+    });
+
+    it('no sync-daemon: a agenda da revertida sem a confirmação não parte (e sai, com o motivo); com ela, parte', async () => {
+      const pasta = pastaDaLoja();
+      writeFileSync(join(pasta, 'logs', 'update-revertida.txt'), '﻿9.9.9\r\n');
+      await prepararAgenda(vencida());
+      const sem = await cenarioAssincrono('agenda', { pasta });
+      expect(sem).toMatchObject({ passo: 'versao_revertida', disparos: 0, telemetria: ['agenda_versao_revertida'] }); // antes: disparado
+      expect(await estado('update_agendado_para')).toBe('');
+      await prepararAgenda(vencida(), { update_agendado_confirmada: '9.9.9' });
+      const com = await cenarioAssincrono('agenda', { pasta });
+      expect(com).toMatchObject({ passo: 'disparado', disparos: 1 });
+    });
+  });
+
+  describe('EDGE-R5-07: o relógio voltou e o progresso parado ficou com o carimbo no futuro', () => {
+    const baixando = (ts: number) => ({
+      fase: 'baixando', estagio: 'baixando', pct: 40, versao: '9.9.9', baixadoMb: 10, totalMb: 50,
+      erro: null, acaoFinal: null, ts: new Date(ts).toISOString(), tentativa: null,
+    });
+    const consultasAoAgendador = () => mockExec.chamadas.filter((c) => c[0] === 'powershell').length;
+
+    it('controle (08h30): o registro parado das 08h vira "interrompida" e a reversão pode ser pedida', async () => {
+      progresso = baixando(Date.now() - 30 * 60_000);
+      const st: any = await servico().statusAtualizacao();
+      expect(st.progresso.fase).toBe('interrompida');
+      expect((await servico().reverterAtualizacao() as any).iniciada).toBe(true);
+      expect(consultasAoAgendador()).toBe(0); // carimbo no passado: nada a consultar
+    });
+
+    it('o registro de AMANHÃ 08h (o relógio voltou um dia) com a tarefa parada: "interrompida" e a reversão pode ser pedida', async () => {
+      progresso = baixando(Date.now() + 23.5 * 3600_000);
+      mockExec.tarefas = 'RegemEdgeUpdate=Ready\r\nRegemEdgeRollback=Ready\r\n';
+      const st: any = await servico().statusAtualizacao();
+      expect(st.progresso).toMatchObject({ fase: 'interrompida', relogioAdiantado: true, tarefaAtiva: false }); // antes: baixando
+      const r: any = await servico().reverterAtualizacao(); // antes: 409 até amanhã 08h20
+      expect(r.iniciada).toBe(true);
+      expect(disparos()).toEqual(['RegemEdgeRollback']);
+    });
+
+    it('com a tarefa do atualizador rodando de verdade: continua em curso — nada disputa com ela', async () => {
+      progresso = baixando(Date.now() + 23.5 * 3600_000);
+      mockExec.tarefas = 'RegemEdgeUpdate=Running\r\nRegemEdgeRollback=Ready\r\n';
+      const st: any = await servico().statusAtualizacao();
+      expect(st.progresso).toMatchObject({ fase: 'baixando', relogioAdiantado: true, tarefaAtiva: true });
+      const e = await servico().reverterAtualizacao().catch((x) => x);
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(disparos()).toEqual([]);
+    });
+
+    it('sem resposta do Agendador: não se sabe — segue em curso (não disputar) e a tela vê o relógio adiantado', async () => {
+      progresso = baixando(Date.now() + 23.5 * 3600_000);
+      mockExec.falharPowershell = true;
+      const st: any = await servico().statusAtualizacao();
+      expect(st.progresso).toMatchObject({ fase: 'baixando', relogioAdiantado: true, tarefaAtiva: null });
+      await expect(servico().reverterAtualizacao()).rejects.toBeInstanceOf(ConflictException);
+      expect(avisos.join('\n')).toMatch(/sinal de vida do atualizador/);
+    });
+
+    it('a regra é a MESMA na API e no sync-daemon (V74)', () => {
+      const agora = Date.parse('2026-12-01T11:30:00Z');
+      const casos = [
+        { p: { fase: 'baixando', ts: '2026-12-01T11:00:00Z' }, agora }, // parou há 30 min
+        { p: { fase: 'baixando', ts: '2026-12-01T11:25:00Z' }, agora }, // andando
+        { p: { fase: 'baixando', ts: '2026-12-01T11:31:00Z' }, agora }, // 1 min à frente: dentro da margem
+        { p: { fase: 'baixando', ts: '2026-12-02T11:00:00Z' }, agora }, // amanhã, sem sinal: não disputar
+        { p: { fase: 'baixando', ts: '2026-12-02T11:00:00Z', tarefaAtiva: false }, agora },
+        { p: { fase: 'baixando', ts: '2026-12-02T11:00:00Z', tarefaAtiva: true }, agora },
+        { p: { fase: 'baixando', ts: '2026-12-02T11:00:00Z', tarefaAtiva: null }, agora },
+        { p: { fase: 'ok', ts: '2026-12-02T11:00:00Z', tarefaAtiva: true }, agora },
+        { p: { fase: 'baixando', ts: null }, agora },
+      ];
+      const textos = [
+        'RegemEdgeUpdate=Ready\r\nRegemEdgeRollback=Ready',
+        'RegemEdgeUpdate=Running',
+        'RegemEdgeRollback=Queued\nRegemEdgeUpdate=Ready',
+        '',
+        'Get-ScheduledTask : Acesso negado.',
+        'RegemEdgeUpdate=Disabled',
+      ];
+      const emCurso = casos.map((c) => regraDoProgresso.progressoEmCurso(c.p as any, c.agora));
+      const ler = (regraDoProgresso as any).tarefasEmExecucao;
+      const tarefas = textos.map((t) => (typeof ler === 'function' ? ler(t) : 'ausente'));
+      expect(emCurso).toEqual([false, true, true, true, false, true, true, false, false]);
+      expect(tarefas).toEqual([false, true, true, null, null, false]);
+      expect(cenario('regra', [JSON.stringify({ casos, textos })])).toEqual({ emCurso, tarefas });
+    });
+
+    it('no sync-daemon: a agenda não espera o carimbo de amanhã com a tarefa parada; com ela rodando, espera', async () => {
+      const pasta = pastaDaLoja();
+      writeFileSync(join(pasta, 'logs', 'update-status.json'), '﻿' + JSON.stringify(baixando(Date.now() + 23.5 * 3600_000)));
+      await prepararAgenda(vencida());
+      const rodando = await cenarioAssincrono('agenda', { pasta, tarefas: 'RegemEdgeUpdate=Running' });
+      expect(rodando).toMatchObject({ passo: 'em_curso', disparos: 0 });
+      const parada = await cenarioAssincrono('agenda', { pasta, tarefas: 'RegemEdgeUpdate=Ready\r\nRegemEdgeRollback=Ready' });
+      expect(parada).toMatchObject({ passo: 'disparado', disparos: 1 }); // antes: em_curso por um dia (e a agenda vencia)
     });
   });
 });

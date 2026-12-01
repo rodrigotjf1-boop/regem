@@ -82,7 +82,7 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
-import { passoDoAgendamento, reservarVez, liberarVez, gravarPedido, apagarPedidoDe, dispararTarefa } from './reserva-atualizacao.mjs';
+import { passoDoAgendamento, reservarVez, liberarVez, gravarPedido, apagarPedidoDe, dispararTarefa, travaDaAgenda, sinalDeVidaDoAtualizador } from './reserva-atualizacao.mjs';
 import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo, lotesDasEntradas, paginaMenor, TETO_ENTRADAS_POR_ENVIO } from './custo-da-nuvem.mjs';
 import { sqlCancelarCartoesSemItens, sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
 import {
@@ -2202,6 +2202,10 @@ async function atualizacaoAgendada() {
       log: console,
       telemetria: (tipo, msg) => reportarTelemetria('update', tipo, msg),
       agora: () => Date.now(),
+      // A trava da agenda, a MESMA da API (EDGE-R5-04): adquirir a tentativa e limpar a agenda só com ela.
+      comATrava: travaDaAgenda(pool),
+      // O sinal de vida do atualizador quando o carimbo do progresso está no futuro (EDGE-R5-07).
+      sinalDeVida: () => sinalDeVidaDoAtualizador(pExecFile),
       // A loja está operando? (a mesma regra da API — `EdgeService.operacaoEmAndamento`; o atualizacao-edge.spec confere o SQL)
       operacao: async () => {
         const r = await pool.query(

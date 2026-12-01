@@ -38,7 +38,8 @@ function deps(pasta, o = {}) {
   const d = {
     getState: get,
     setState: async (k, v) => {
-      if (ganchoSet && !ganchoFeito && k === ganchoSet.chave && (ganchoSet.valor === 'qualquer' || v === ganchoSet.valor)) {
+      const casa = ganchoSet && (ganchoSet.valor === 'json' ? String(v).startsWith('{') : v === ganchoSet.valor);
+      if (ganchoSet && !ganchoFeito && k === ganchoSet.chave && casa) {
         ganchoFeito = true;
         await avisarEEsperar(ganchoSet.nome);
       }
@@ -127,6 +128,14 @@ async function agenda(cfg) {
 try {
   if (acao === 'operacao') saida(await operacao());
   else if (acao === 'agenda') saida(await agenda(JSON.parse(arg)));
+  else if (acao === 'regra') {
+    // V74: a regra do "em curso" e a leitura do sinal de vida do lado do daemon, na mesma tabela de casos da API.
+    const { casos, textos } = JSON.parse(arg);
+    saida({
+      emCurso: casos.map((c) => modulo.progressoEmCurso(c.p, c.agora)),
+      tarefas: textos.map((t) => (typeof modulo.tarefasEmExecucao === 'function' ? modulo.tarefasEmExecucao(t) : 'ausente')),
+    });
+  }
   else throw new Error(`ação desconhecida: ${acao}`);
 } finally {
   await pool.end();
