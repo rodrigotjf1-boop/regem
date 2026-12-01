@@ -95,7 +95,7 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   trocada, pelo preço já pago, com a trava, a via e o KDS. Falta a observação do PEDIDO para o entregador ("não buzinar"),
   que entra como a RE-7 do protótipo da C9.
 - **Retirada ↔ entrega depois do pedido feito** (quem escolheu retirada por engano) — operação nova: o endereço (com a
-  referência), a taxa e a diferença no pagamento (Pix da diferença como na mudança de hoje). **Protótipo A APROVAR (30/11):
+  referência), a taxa e a diferença no pagamento (Pix da diferença como na mudança de hoje). **Protótipo APROVADO (30/11, versão 2 com o detalhe dos dois KDS — RE-8):
   `mockups/regem-retirada-entrega.html`** — muda a decisão 8 de 03/11 ("trocar entre retirada e entrega é com a equipe");
   decisões RE-1 a RE-7 e as fases R1 (servidor) e R2 (telas).
 - **Cancelamento por imprevisto** — sozinho quando o preparo **ainda não começou**, pelo MESMO serviço do painel, com o estorno
