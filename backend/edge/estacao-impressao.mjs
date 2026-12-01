@@ -297,6 +297,9 @@ const conexao = {
   busca: null, // a última busca: { em, motivo, duracaoMs, achou, como, passos }
   hosts: null, // a linha do Regem no hosts deste PC: { ip, em }
   hostsErro: null,
+  // EDGE-R4-05: o endereço confirmado que NÃO ficou gravado no .env.local ({ endereco, motivo, em }) — vale só até o serviço
+  // reiniciar; o ícone avisa e oferece tentar de novo. Some quando a gravação dá certo (ou um pareamento regrava o arquivo).
+  naoSalvo: null,
 };
 let portaApi = process.env.REGEM_PORTA_API || '3002';
 let ultimoIp = null; // o último IP que respondeu (fica em conexao.json: a busca começa por ele)
@@ -565,11 +568,19 @@ async function trocarServidor(endereco, usar) {
   }
   conexao.configurado = host;
   await usarServidor(host, 'digitado', t);
-  gravarEnderecoNoEnv(host);
-  return { ...t, endereco: host, usado: true, agora: conexao.alvo, hosts: conexao.hosts, hostsErro: conexao.hostsErro };
+  // EDGE-R4-05 (auditoria do edge, rodada 4): a troca devolvia `usado: true` mesmo quando o Windows recusava gravar o
+  // endereço no .env.local — a estação usava o novo em memória, a partida seguinte voltava ao antigo, só o log avisava e o
+  // ícone fechava a janela como sucesso. Agora o resultado da GRAVAÇÃO vai na resposta (`salvo`, `salvoErro`) e no estado do
+  // painel (`conexao.naoSalvo`): o ícone diz "vale só até o serviço reiniciar" e oferece tentar de novo.
+  const gravado = gravarEnderecoNoEnv(host);
+  return {
+    ...t, endereco: host, usado: true, salvo: gravado.ok, ...(gravado.ok ? {} : { salvoErro: gravado.motivo }),
+    agora: conexao.alvo, hosts: conexao.hosts, hostsErro: conexao.hostsErro,
+  };
 }
 
-// O endereço digitado vira o REGEM_API do `.env.local` (só esta linha muda; o segredo cifrado fica).
+// O endereço digitado vira o REGEM_API do `.env.local` (só esta linha muda; o segredo cifrado fica). Devolve { ok } ou
+// { ok: false, motivo } — sem gravar, o endereço vale só até o serviço reiniciar (EDGE-R4-05).
 function gravarEnderecoNoEnv(host) {
   try {
     const nova = `REGEM_API=https://${host}:${portaApi}/api/v1`;
@@ -580,8 +591,18 @@ function gravarEnderecoNoEnv(host) {
     writeFileSync(ENV_ARQ, linhas.join('\r\n'));
     process.env.REGEM_API = nova.slice('REGEM_API='.length);
     conexao.configurado = host;
+    conexao.naoSalvo = null;
+    return { ok: true };
   } catch (e) {
+    const c = String(e?.code || '');
+    const motivo = c === 'EPERM' || c === 'EACCES'
+      ? 'o Windows não deixou gravar a configuração deste PC (sem permissão no arquivo .env.local)'
+      : c === 'EBUSY'
+        ? 'o arquivo de configuração deste PC (.env.local) estava em uso'
+        : String(e?.message ?? e).slice(0, 160);
+    conexao.naoSalvo = { endereco: host, motivo, em: new Date().toISOString() };
     console.error(`  não consegui gravar o endereço novo em ${ENV_ARQ} (${e?.message ?? e}) — vale até reiniciar`);
+    return { ok: false, motivo };
   }
 }
 
@@ -1010,6 +1031,7 @@ async function parearPeloPainel(codigo, endereco) {
   // Lê o .env.local novo no lugar do antigo (as variáveis do arquivo anterior saem antes).
   for (const k of ['REGEM_API', 'REGEM_CA', 'ESTACAO_ID', 'ESTACAO_SEGREDO', 'ESTACAO_NOME']) delete process.env[k];
   carregarEnvArquivo(ENV_ARQ);
+  conexao.naoSalvo = null; // o pareamento regravou o .env.local com o endereço dele (EDGE-R4-05)
   geracaoDaConexao++; // o endereço do pareamento novo vence a busca que estava em curso (EDGE-R3-05)
   if (aplicarConfig()) {
     iniciarConexao();
