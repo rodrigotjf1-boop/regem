@@ -31,6 +31,14 @@ const k = await import(pathToFileURL(join(tmp, 'kds-fila.mjs')).href);
 const o = await import(pathToFileURL(join(tmp, 'origem-api.mjs')).href);
 const tema = await import(pathToFileURL(join(tmp, 'kds-tema.mjs')).href);
 const servidor = await import(pathToFileURL(join(tmp, 'adicionais-servidor.mjs')).href);
+// O Visto por evento (mig 533): a regra do servidor e a cópia da tela (`vistoCobreAlteracao`), comparadas nos mesmos casos.
+writeFileSync(
+  join(tmp, 'visto-servidor.mjs'),
+  ts.transpileModule(readFileSync(join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'visto-do-kds.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+  }).outputText,
+);
+const visto = await import(pathToFileURL(join(tmp, 'visto-servidor.mjs')).href);
 // Os avisos de cada KDS (mig 408): a regra do servidor e a cópia da tela, comparadas nos mesmos casos.
 writeFileSync(
   join(tmp, 'avisos-servidor.mjs'),
@@ -130,6 +138,43 @@ try {
     assert.equal(k.trocaDeTipoNaoVista({ ...base, alteracaoNaoVista: false }), null);
     assert.equal(k.trocaDeTipoNaoVista({ ...base, tipoMudou: null }), null);
     assert.equal(k.trocaDeTipoNaoVista({ ...base, tipoMudou: { para: 'local', em: base.tipoMudou.em } }), null);
+    // KDS-R5-03 (o cenário do auditor, relógios divergentes): a cozinha viu a alteração das 19h14 (recibo por evento, mig 533)
+    // e o relógio da loja carimbou o toque às 19h19; a nuvem trocou o tipo às 19h17 — revisão POSTERIOR à vista. O servidor diz
+    // "alteração sem Visto"; antes a tela comparava a troca com a HORA do toque (19h19) e caía no rótulo genérico.
+    const r5 = (para, visto) => ({
+      alteracaoNaoVista: true,
+      alteradoEm: '2026-12-01T22:17:00.000Z',
+      tipoMudou: { para, em: '2026-12-01T22:17:00.000Z' },
+      ...visto,
+    });
+    const viuAs1914 = { vistoEm: '2026-12-01T22:19:00.000Z', vistoEvento: 'alteracao', vistoRevisao: '2026-12-01T22:14:00.000Z' };
+    assert.equal(k.trocaDeTipoNaoVista(r5('entrega', viuAs1914)), 'entrega');
+    assert.equal(k.trocaDeTipoNaoVista(r5('retirada', viuAs1914)), 'retirada');
+    // Controle: o Visto às 19h15 (pela hora, recibo antigo) — os dois rótulos específicos.
+    assert.equal(k.trocaDeTipoNaoVista(r5('entrega', { vistoEm: '2026-12-01T22:15:00.000Z' })), 'entrega');
+    assert.equal(k.trocaDeTipoNaoVista(r5('retirada', { vistoEm: '2026-12-01T22:15:00.000Z' })), 'retirada');
+    // Controle: a revisão DA TROCA confirmada (Visto dela, mesmo com o relógio da loja atrás) — sem o aviso da troca, mesmo que
+    // sobre outra alteração mais nova (um item) por ver.
+    const viuATroca = { vistoEm: '2026-12-01T22:16:00.000Z', vistoEvento: 'alteracao', vistoRevisao: '2026-12-01T22:17:00.000Z' };
+    assert.equal(k.trocaDeTipoNaoVista(r5('entrega', viuATroca)), null);
+    assert.equal(k.trocaDeTipoNaoVista({ ...r5('entrega', viuATroca), alteradoEm: '2026-12-01T22:18:00.000Z' }), null);
+    // O Ciente do cancelamento cobre (o cartão cancelado não mostra alteração); evento desconhecido não cobre (o lado seguro).
+    assert.equal(k.trocaDeTipoNaoVista(r5('entrega', { vistoEm: '2026-12-01T22:10:00.000Z', vistoEvento: 'cancelado' })), null);
+    assert.equal(k.trocaDeTipoNaoVista(r5('entrega', { vistoEm: '2026-12-01T22:30:00.000Z', vistoEvento: 'outro' })), 'entrega');
+    // A cópia da tela (`vistoCobreAlteracao`) e a regra do servidor (`common/visto-do-kds.ts`) dizem o mesmo nos mesmos casos.
+    const em = '2026-12-01T22:17:00.000Z';
+    for (const v of [
+      {},
+      viuAs1914,
+      viuATroca,
+      { vistoEm: '2026-12-01T22:15:00.000Z' },
+      { vistoEm: '2026-12-01T22:17:00.000Z' },
+      { vistoEm: '2026-12-01T22:10:00.000Z', vistoEvento: 'cancelado' },
+      { vistoEm: '2026-12-01T22:30:00.000Z', vistoEvento: 'outro' },
+      { vistoEm: '2026-12-01T22:30:00.000Z', vistoEvento: 'alteracao', vistoRevisao: null },
+      { vistoEm: '2026-12-01T22:30:00.000Z', vistoEvento: '' },
+    ])
+      assert.equal(k.vistoCobreAlteracao(v, em), visto.vistoCobreAlteracao(v, em), JSON.stringify(v));
     // O cartão mostra o título novo e a linha da embalagem só com a troca.
     const cartao = readFileSync(join(raiz, '..', 'components', 'kds', 'kds-cartao-pedido.tsx'), 'utf8');
     assert.match(cartao, /'AGORA É ENTREGA' : trocaDeTipo === 'retirada' \? 'AGORA É RETIRADA' : 'Pedido alterado'/);

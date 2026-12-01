@@ -608,14 +608,40 @@ export function textoDaAlteracao(p: any): string {
 /**
  * C9 (RE-6, protótipo `mockups/regem-retirada-entrega.html`): o pedido trocou de tipo (retirada ↔ entrega) e a cozinha ainda
  * não tocou em "Visto" — o aviso do pedido alterado diz "AGORA É ENTREGA" ou "AGORA É RETIRADA" (a embalagem e o destino
- * mudam). Vale a troca feita depois do último Visto; `tipoMudou` vem da fila (`filaKds`, a última troca aplicada).
+ * mudam). Vale a troca que o Visto gravado NÃO cobre; `tipoMudou` vem da fila (`filaKds`, a última troca aplicada, com `em` =
+ * a revisão dela no cartão). KDS-R5-03: a decisão é pelo recibo do Visto (o evento e a revisão confirmada, mig 533), nunca pela
+ * hora do toque — a loja carimbava 19h19 no Visto da alteração das 19h14 e a troca das 19h17 da nuvem perdia o rótulo.
  */
 export function trocaDeTipoNaoVista(p: any): 'entrega' | 'retirada' | null {
   const t = p?.tipoMudou;
   if (!p?.alteracaoNaoVista || !t || (t.para !== 'entrega' && t.para !== 'retirada')) return null;
-  const em = new Date(t.em).getTime();
-  const visto = p?.vistoEm ? new Date(p.vistoEm).getTime() : 0;
-  return Number.isFinite(em) && em > visto ? t.para : null;
+  if (msDoVisto(t.em) == null) return null;
+  return vistoCobreAlteracao(p, t.em) ? null : t.para;
+}
+
+const msDoVisto = (d: unknown): number | null => {
+  if (d == null || d === '') return null;
+  const t = new Date(d as any).getTime();
+  return Number.isNaN(t) ? null : t;
+};
+
+/**
+ * O Visto gravado no cartão cobre a alteração de `em`? A CÓPIA da regra do servidor (`backend/src/common/visto-do-kds.ts` ›
+ * `vistoCobreAlteracao`, mig 533 — o `check:kds` compara as duas nos mesmos casos): o recibo de uma alteração cobre a de
+ * revisão igual ou mais velha (até o milissegundo); o do cancelamento cobre; evento desconhecido não cobre (o lado seguro); o
+ * Visto sem evento (servidor da loja no pacote de antes da 533) vale pela hora, como antes.
+ */
+export function vistoCobreAlteracao(p: any, em: unknown): boolean {
+  const e = msDoVisto(em);
+  if (e == null) return true;
+  if (p?.vistoEvento === 'cancelado') return true;
+  if (p?.vistoEvento === 'alteracao') {
+    const r = msDoVisto(p?.vistoRevisao);
+    return r != null && r >= e;
+  }
+  if (p?.vistoEvento != null && p.vistoEvento !== '') return false;
+  const v = msDoVisto(p?.vistoEm);
+  return v != null && v >= e;
 }
 
 // O pedido leva o item destacado no resumo? (só conta o que ainda se produz)

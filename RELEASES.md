@@ -86,6 +86,12 @@
   o `sw.js` (o quiosque guarda a tela na 1ª visita) e o terminal de ponto (API fora ≠ "PIN inválido") na web da loja. **Só
   nuvem (no merge):** o vigia lê `conexoesNuvem` (abre "rede instável") e a API da atualização (consulta de caixa que falha =
   "não consegui conferir"; a agenda muda sob a trava `update_reserva` — protege também o daemon antigo até o `.exe`).
+- **Auditoria do KDS, rodada 5 — num PR único (01/12; sem migration; ERR-1108 a ERR-1111).** **Vai no `.zip`** (sem `.exe`):
+  a TV de senhas só junta páginas do mesmo quadro (a entrega no meio da leitura não faz a senha chamar de novo) e não volta ao
+  quadro pela resposta atrasada depois de revogada/desligada; o KDS mantém "AGORA É ENTREGA/RETIRADA" até o Visto da troca
+  (a troca grava a revisão em `pedido_alteracao.mudanca.tipo.em` — campo aditivo no jsonb que já sincroniza; troca antiga segue
+  pelo `created_at`); o alerta condicional não conta pedido excluído. O recibo legado do Visto (KDS-R1-02) some com o `.exe`
+  da 1.30.17 (a loja passa a mandar o recibo por evento).
 - **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
   e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
   valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409

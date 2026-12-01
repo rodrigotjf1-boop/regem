@@ -147,11 +147,38 @@ export function montarQuadro(
 /** Até quantas páginas do quadro a TV lê numa leitura (teto de segurança: 20 × 500 senhas por coluna). */
 export const MAX_PAGINAS_DO_QUADRO = 20;
 
+/** Resumo curto de um texto (cyrb53, 53 bits): sem import de propósito — o check da tela transpila este arquivo sozinho. */
+function resumoDoTexto(texto: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < texto.length; i++) {
+    const ch = texto.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+/**
+ * A REVISÃO do quadro inteiro (auditoria do KDS, rodada 5, KDS-R5-01): o retrato das duas colunas, na ordem, com o pronto e
+ * a saída de cada senha. Duas páginas com a mesma revisão vêm do MESMO quadro; se o quadro mudou entre a página 0 e a 1
+ * (o balcão entregou a B-501), a revisão muda e a TV refaz a leitura inteira — antes ela juntava a página 0 do quadro velho
+ * com a 1 do recalculado: guardava a B-501 entregue, perdia a B-1 ainda pronta e, na leitura seguinte, a B-1 "chamava" de novo.
+ */
+export function revisaoDoQuadro(q: { preparando: readonly SenhaNaTela[]; pronto: readonly SenhaPronta[] }, prontoMin: number): string {
+  const prep = q.preparando.map((s) => s.id).join(',');
+  const pront = q.pronto.map((s) => `${s.id}@${s.prontoEm}@${s.saiEm ?? ''}`).join(',');
+  return resumoDoTexto(`${prontoMin}|${prep}|${pront}`);
+}
+
 /**
  * Uma PÁGINA do quadro (auditoria do KDS, rodada 4, KDS-R1-13): com "Até o balcão entregar", 500 senhas prontas e a 501ª
  * entrando, o corte de 500 tirava a mais antiga (B-1, ainda pronta) de todas as páginas da TV. Agora o servidor também
  * pagina: cada resposta leva até `limite` de cada coluna (o teto de segurança do tamanho) e diz quantas páginas há; a TV lê
  * as seguintes na mesma leitura e junta (`juntarPaginasDoQuadro`, na tela). A página 0 é a de sempre (a TV antiga lê só ela).
+ * Cada página leva a `revisao` do quadro inteiro (rodada 5, KDS-R5-01): a TV só junta páginas da MESMA revisão.
  */
 export function paginaDoQuadro(
   cartoes: CartaoDaTela[],
@@ -159,15 +186,17 @@ export function paginaDoQuadro(
   prontoMin: number,
   pagina = 0,
   limite = LIMITE_POR_COLUNA,
-): { preparando: SenhaNaTela[]; pronto: SenhaPronta[]; pagina: number; paginas: number } {
+): { preparando: SenhaNaTela[]; pronto: SenhaPronta[]; pagina: number; paginas: number; revisao: string } {
   const tudo = montarQuadro(cartoes, agora, prontoMin, Number.POSITIVE_INFINITY);
   const paginas = Math.max(1, Math.ceil(tudo.preparando.length / limite), Math.ceil(tudo.pronto.length / limite));
-  // Página além da última (o quadro encolheu entre as leituras da TV): colunas vazias — a TV junta o que já leu.
+  // Página além da última (o quadro encolheu entre as leituras da TV): colunas vazias — e a revisão diferente faz a TV
+  // refazer a leitura.
   const p = Number.isInteger(pagina) && pagina > 0 ? pagina : 0;
   return {
     preparando: tudo.preparando.slice(p * limite, (p + 1) * limite),
     pronto: tudo.pronto.slice(p * limite, (p + 1) * limite),
     pagina: p,
     paginas,
+    revisao: revisaoDoQuadro(tudo, prontoMin),
   };
 }

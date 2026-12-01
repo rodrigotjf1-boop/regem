@@ -483,6 +483,7 @@ export class KdsAlertaService {
         from unidade u
         left join pedido_externo pe
           on pe.tenant_id = u.tenant_id and pe.unidade_id = u.id
+         and pe.deleted_at is null -- o pedido excluído (contrato do sync) não conta, nem com o estado em andamento (rodada 5)
          and pe.status in ('confirmado', 'pronto')
          and pe.criado_em > now() - interval '12 hours'
          and (pe.agendamento is null or pe.agendamento <= now() + interval '1 hour')
