@@ -39,7 +39,10 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
   const flash = { flashProdutos: async () => undefined, flashPausas: async () => undefined, flashPedidos: () => undefined } as any;
   const u = undefined as any;
   const ator = { colaboradorId: undefined, categoria: 'gerente' } as any;
-  const log = { warn: () => undefined, log: () => undefined, error: () => undefined, debug: () => undefined };
+  // Os avisos do recálculo ficam guardados: o EST-R2-08 os põe no `expect`, e a falha mostra o MOTIVO no diff (no CI de 01/12
+  // só se via `[false, true]` — o logger era mudo).
+  const avisos: string[] = [];
+  const log = { warn: (m: any) => avisos.push(String(m)), log: () => undefined, error: (m: any) => avisos.push(String(m)), debug: () => undefined };
   const sfx = randomUUID().replace(/-/g, '').slice(0, 10);
   const gatilhos: { tabela: string; nome: string }[] = [];
   const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -353,6 +356,7 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
   });
 
   it('EST-R2-08: o recálculo antigo, terminando por último, não pausa de novo o produto já reposto', async () => {
+    avisos.length = 0;
     const { t, loja, estoque, lata, cardapio, pausado } = await revenda('recalculo antigo', 1);
     await cardapio.sincronizarEsgotados(t);
     expect(await pausado()).toBe(false);
@@ -363,8 +367,45 @@ descrever('estoque, rodada 2: corridas e falhas no meio (Postgres real)', () => 
     await dormir(400);
     await estoque.createMovimento(t, { itemId: lata, tipo: 'entrada', quantidade: 5 } as any, loja, ator); // saldo 5
     const b = cardapio.recalcularPausa(t);
-    expect(await Promise.all([a, b])).toEqual([true, true]);
+    // Com os avisos junto: se um recálculo cair, o diff diz por quê.
+    expect({ resultado: await Promise.all([a, b]), avisos }).toEqual({ resultado: [true, true], avisos: expect.any(Array) });
     expect(await pausado()).toBe(false); // antes: pausado com 5 latas no estoque
+  });
+
+  // 01/12/2026: o EST-R2-08 caiu no CI com `[false, true]` — o recálculo A derrubado. O banco do CI é dividido e outras specs
+  // reaplicam migrations: quem trava as mesmas tabelas na ordem contrária fecha um IMPASSE, e o Postgres derruba uma das
+  // transações (40P01). Aqui o impasse é montado só com travas da empresa do teste (nada da tabela inteira): outra conexão trava
+  // o alerta aberto da loja ANTES; o recálculo lê, grava a pausa e para no alerta, esperando a outra; a outra pede a vez da
+  // empresa (que o recálculo segura) e fecha o ciclo. Quem esperou primeiro — o recálculo — é derrubado. Antes: `false`, e a
+  // nova tentativa só em 30 s (a loja ficava esse tempo vendendo o produto esgotado); agora repete na hora (V93).
+  it('EST-R2-08: o recálculo derrubado num impasse repete na hora, sem esperar a nova tentativa de 30 s', async () => {
+    avisos.length = 0;
+    const { t, loja, estoque, lata, cardapio, pausado } = await revenda('recalculo impasse', 1);
+    await cardapio.sincronizarEsgotados(t);
+    await estoque.createMovimento(t, { itemId: lata, tipo: 'saida', quantidade: 1 } as any, loja, ator); // saldo 0
+    await inserir('alerta_estoque', { tenant_id: t, unidade_id: loja, tipo: 'produto_esgotado', titulo: 'aberto antes', prioridade: 'alta' });
+    const outra = await pool.connect();
+    try {
+      await outra.query('begin');
+      const pidOutra = (await outra.query('select pg_backend_pid() as p')).rows[0].p;
+      await outra.query(`select id from alerta_estoque where tenant_id = $1 and tipo = 'produto_esgotado' for update`, [t]);
+      const a = cardapio.recalcularPausa(t);
+      // Fecha o ciclo só com o recálculo JÁ preso atrás da outra (V72): ele esperou primeiro, a checagem dele roda primeiro e
+      // é ele quem cai — e bem antes de 1 s (o `deadlock_timeout`), senão a checagem dele passa sem ciclo e cai a outra.
+      let preso = false;
+      for (let i = 0; i < 100 && !preso; i++) {
+        preso = (await q(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pidOutra])).length > 0;
+        if (!preso) await dormir(20);
+      }
+      expect(preso).toBe(true);
+      await outra.query(`select pg_advisory_xact_lock(hashtext($1), 0)`, [`pausa-estoque:${t}`]);
+      await outra.query('commit');
+      expect({ resultado: await a, avisos }).toEqual({ resultado: true, avisos: [expect.stringContaining('impasse na tentativa 1')] });
+    } finally {
+      await outra.query('rollback').catch(() => undefined);
+      outra.release();
+    }
+    expect(await pausado()).toBe(true); // o saldo é 0: a pausa gravada pela tentativa que repetiu
   });
 
   // DP-07 da conferência da R2 (30/11/2026): a transação do recálculo segura uma conexão enquanto espera a vez e lia as lojas, o
