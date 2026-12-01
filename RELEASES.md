@@ -159,6 +159,9 @@
   a vez do adicional por versão; o saldo do OFX pelo instante mais recente; Banco e repasses lido num estado só; a agência na
   identidade da conta; o período por resposta; a lacuna do extrato no fuso da loja; a retificação do banco (REPLACE/DELETE)
   aplicada uma vez, com histórico, e a linha trocada fora das somas (526). **Só nuvem** (sem `.zip` nem `.exe`).
+- **Retirada ↔ entrega — R2, as telas (01/12; C9 do atendente; sem migration).** O KDS diz "AGORA É ENTREGA/RETIRADA" no aviso
+  do pedido alterado; o painel mostra a troca e a observação no "O que mudou". **`.zip`** (o KDS, o painel e a fila do KDS do
+  servidor da loja); sem `.exe`.
 - **A observação para o entregador depois de pedir — R1c (01/12; C9 RE-7 do atendente; sem migration).** Com o pedido na loja,
   a observação entra no pedido pela mesma alteração e sai na via de quem leva; já saiu, vai como recado ao app do entregador.
   **`.zip`** (o `alterar` do servidor da loja recebe a observação na "pedida" — por isso também pede a 1.30.17); sem `.exe`.

@@ -121,6 +121,21 @@ try {
     assert.equal(k.identPedido({}), 'Balcão');
   });
 
+  caso('C9 (RE-6): a troca de tipo ainda não vista diz "AGORA É ENTREGA/RETIRADA"; depois do Visto, não', () => {
+    const base = { alteracaoNaoVista: true, alteradoEm: '2026-12-01T22:49:00Z', tipoMudou: { para: 'entrega', em: '2026-12-01T22:49:00Z' } };
+    assert.equal(k.trocaDeTipoNaoVista(base), 'entrega');
+    assert.equal(k.trocaDeTipoNaoVista({ ...base, tipoMudou: { para: 'retirada', em: base.tipoMudou.em } }), 'retirada');
+    // O Visto depois da troca: o aviso que sobrar é de outra alteração (um item), não da troca.
+    assert.equal(k.trocaDeTipoNaoVista({ ...base, vistoEm: '2026-12-01T22:50:00Z' }), null);
+    assert.equal(k.trocaDeTipoNaoVista({ ...base, alteracaoNaoVista: false }), null);
+    assert.equal(k.trocaDeTipoNaoVista({ ...base, tipoMudou: null }), null);
+    assert.equal(k.trocaDeTipoNaoVista({ ...base, tipoMudou: { para: 'local', em: base.tipoMudou.em } }), null);
+    // O cartão mostra o título novo e a linha da embalagem só com a troca.
+    const cartao = readFileSync(join(raiz, '..', 'components', 'kds', 'kds-cartao-pedido.tsx'), 'utf8');
+    assert.match(cartao, /'AGORA É ENTREGA' : trocaDeTipo === 'retirada' \? 'AGORA É RETIRADA' : 'Pedido alterado'/);
+    assert.match(cartao, /data-kds-troca-de-tipo=\{trocaDeTipo\}>A embalagem e o destino mudaram\./);
+  });
+
   caso('cartão da foto (12/11): a senha grande sem "Senha", as etiquetas do lugar e o prazo do preparo', () => {
     assert.equal(k.senhaDoCartao(FILA[0]), '41');
     assert.equal(k.senhaDoCartao(FILA[1]), 'D-12');

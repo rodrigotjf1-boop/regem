@@ -18,6 +18,7 @@ import {
   rotuloEtapa,
   senhaDoCartao,
   travadoAgora,
+  trocaDeTipoNaoVista,
   type EtapasDaLoja,
   type LimitesTempo,
 } from '@/lib/kds-fila';
@@ -84,6 +85,8 @@ export function KdsCartaoPedido({
   const alterado = p.obs === 'ALTERADO';
   // Pedido ALTERADO que a cozinha ainda não viu (mig 362): o aviso grande com a exclamação e o "Visto" (decisão 6A).
   const naoVisto = !!p.alteracaoNaoVista && !cancelado;
+  // C9 (RE-6/RE-8): a troca entre retirada e entrega ainda não vista — "AGORA É ENTREGA/RETIRADA" no aviso.
+  const trocaDeTipo = naoVisto ? trocaDeTipoNaoVista(p) : null;
   // CLIENTE ALTERANDO (mig 517, TR-2): a faixa invertida com a hora e o que ele quer; o "Pronto" final espera o cliente
   // ("Aguarde o cliente") — o "Iniciar" e a passagem para a próxima estação seguem (a mesma regra do servidor).
   const travado = travadoAgora(p, agoraMs);
@@ -167,8 +170,10 @@ export function KdsCartaoPedido({
               !
             </span>
             <span className="tx">
-              <b>Pedido alterado</b>
+              {/* C9 (RE-6): a troca de tipo diz o tipo novo — a embalagem e o destino mudam; os itens são os mesmos. */}
+              <b>{trocaDeTipo === 'entrega' ? 'AGORA É ENTREGA' : trocaDeTipo === 'retirada' ? 'AGORA É RETIRADA' : 'Pedido alterado'}</b>
               {p.alteradoEm && <span>{hm(new Date(p.alteradoEm).getTime())}</span>}
+              {trocaDeTipo && <span data-kds-troca-de-tipo={trocaDeTipo}>A embalagem e o destino mudaram.</span>}
             </span>
             {onVisto && (
               <button type="button" onClick={() => onVisto(p.id)} data-kds-visto>

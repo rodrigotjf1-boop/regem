@@ -581,6 +581,19 @@ export function textoDaAlteracao(p: any): string {
   return partes.join(' · ') || 'o pedido mudou';
 }
 
+/**
+ * C9 (RE-6, protótipo `mockups/regem-retirada-entrega.html`): o pedido trocou de tipo (retirada ↔ entrega) e a cozinha ainda
+ * não tocou em "Visto" — o aviso do pedido alterado diz "AGORA É ENTREGA" ou "AGORA É RETIRADA" (a embalagem e o destino
+ * mudam). Vale a troca feita depois do último Visto; `tipoMudou` vem da fila (`filaKds`, a última troca aplicada).
+ */
+export function trocaDeTipoNaoVista(p: any): 'entrega' | 'retirada' | null {
+  const t = p?.tipoMudou;
+  if (!p?.alteracaoNaoVista || !t || (t.para !== 'entrega' && t.para !== 'retirada')) return null;
+  const em = new Date(t.em).getTime();
+  const visto = p?.vistoEm ? new Date(p.vistoEm).getTime() : 0;
+  return Number.isFinite(em) && em > visto ? t.para : null;
+}
+
 // O pedido leva o item destacado no resumo? (só conta o que ainda se produz)
 export function pedidoTemItem(p: any, descricao: string): boolean {
   return aProduzir(p) && (p.itens ?? []).some((it: any) => !itemTirado(it) && String(it.descricao ?? '').trim() === descricao);

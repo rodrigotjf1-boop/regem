@@ -618,6 +618,11 @@
 .k-alt .tx span {
   font: 700 calc(14px * var(--esc)) var(--fm);
 }
+/* C9 (RE-6): "A embalagem e o destino mudaram." na linha de baixo do "AGORA É ENTREGA/RETIRADA". */
+.k-alt .tx span[data-kds-troca-de-tipo] {
+  display: block;
+  font-family: var(--fb);
+}
 .k-alt button {
   flex: 1 1 100%;
   min-height: max(48px, calc(48px * var(--esc)));

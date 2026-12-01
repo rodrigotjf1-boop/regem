@@ -1320,6 +1320,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await naFila(l, p.comandaId, 'delivery')).toBe(true);
       expect(await naFila(l, p.comandaId, 'balcao')).toBe(false);
       expect((await q(`select count(*)::int as n from producao_pedido where comanda_id = $1 and obs = 'ALTERADO' and alterado_em is not null`, [p.comandaId]))[0].n).toBeGreaterThan(0);
+      // R2: a fila do KDS diz a troca (o cartão mostra "AGORA É ENTREGA" até o Visto).
+      const noKds = ((await producao.filaKds(l.t, { unidadeId: l.u, canal: 'delivery' })) as any).pedidos.find((x: any) => x.comandaId === p.comandaId);
+      expect(noKds).toMatchObject({ alteracaoNaoVista: true, tipoMudou: { para: 'entrega' } });
       // RE-6: a cozinha sem via nova; a via de quem leva com "AGORA E ENTREGA" e "ENTREGAR EM".
       expect((await q(`select count(*)::int as n from impressao_job where comanda_id = $1 and via = 'producao' and conteudo like '%@CBD4 ALTERADO%'`, [p.comandaId]))[0].n).toBe(0);
       expect(await viasDoCaixa(p.comandaId, '@CBD AGORA E ENTREGA')).toBeGreaterThan(0);
