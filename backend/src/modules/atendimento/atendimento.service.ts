@@ -319,6 +319,8 @@ export class AtendimentoService {
       casos,
       contagens,
       limite: LIMITE_DA_FILA,
+      // A TRIAGEM (T2): os tempos-alvo e a subida que valem para a loja em uso — a tela escreve "alvo: 5 min" e "sobe até".
+      triagem: { alvos: ajustes.alvos, subir: ajustes.subir, teto: ajustes.teto },
       eu: user.colaboradorId ?? null,
       equipe: {
         modo: equipe.modo,

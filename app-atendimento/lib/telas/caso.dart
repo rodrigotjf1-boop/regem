@@ -280,8 +280,9 @@ class _TelaCasoState extends State<TelaCaso> {
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [
           Wrap(spacing: 6, runSpacing: 4, children: [
+            // A triagem: o nível (o nome sempre escrito) — no lugar do "🚨 Urgente" de antes.
+            if (_c.aberto) Selo(_c.seloDoNivel, cor: corDoNivel(_c.nivel)),
             Selo(_c.rotuloCanal, cor: corDoCanal(_c.canal), cheio: true),
-            if (_c.urgente) const Selo('🚨 Urgente', cor: kPerigo),
             Selo(_c.rotulo),
             if (_c.situacao == 'aguardando') const Selo('Aguardando o cliente', cor: kTinta2),
             if (_c.escalado != null) const Selo('⏰ Gerente avisado', cor: kAviso),
@@ -290,6 +291,11 @@ class _TelaCasoState extends State<TelaCaso> {
           const SizedBox(height: 8),
           Text(_c.titulo, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           if ((_c.telefone ?? '').isNotEmpty) Text(_c.telefone!, style: const TextStyle(color: kTinta2)),
+          // O "por que" do nível, antes da conversa (o protótipo da triagem, "O caso no app").
+          if (_c.aberto && _c.porque != null) ...[
+            const SizedBox(height: 4),
+            Text('Por que ${nomeDoNivel[_c.nivel]}: ${_c.porque}', style: const TextStyle(color: kTinta2)),
+          ],
           const SizedBox(height: 10),
           if (_c.tipo == 'disputa') _Disputa(caso: _c, agora: _agora, decide: _eu.decide, aoResponder: _reler),
           if (_c.tipo == 'cancelamento_99' || _c.tipo == 'reembolso_99') _Pedido99(caso: _c, agora: _agora, decide: _eu.decide, aoResponder: _reler),

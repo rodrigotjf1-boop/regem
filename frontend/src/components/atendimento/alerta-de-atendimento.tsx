@@ -17,7 +17,9 @@ import {
   useFilaDeAtendimento,
   type CasoDaFila,
 } from '@/lib/atendimento';
+import { EMOJI_DO_NIVEL, NOME_DO_NIVEL, nivelDoCaso } from '@/lib/triagem';
 import { ChipDoCanal } from './chip-do-canal';
+import { SeloDoNivel } from './selo-do-nivel';
 
 // O ALERTA DA CENTRAL DE ATENDIMENTO, em TODAS as telas (protótipo aprovado em 02/11/2026; antes só no painel do
 // Delivery). Montado pelo Shell para quem pode atender. Relê a fila a cada 15 s e na hora pelo tempo real (nuvem); no
@@ -154,20 +156,23 @@ export function AlertaDeAtendimento({ ativo }: { ativo: boolean }) {
     };
   }, [ativo]);
 
-  // Caso novo ou que virou urgente desde a leitura anterior → aviso e som.
+  // Caso novo ou que ficou IMEDIATO desde a leitura anterior → aviso e som. A TRIAGEM (Q2, protótipo aprovado em 01/12/2026):
+  // o aviso forte é o do nível — "toca na hora no Imediato; no Muito urgente, quando passa do alvo" (o aviso ao gerente, abaixo).
   useEffect(() => {
     if (!ativo || !lida) return;
     const ids = new Set(casos.map((c) => c.id));
-    const urgentes = new Set(casos.filter((c) => c.prioridade === 'urgente').map((c) => c.id));
-    const escalados = new Set(casos.filter((c) => escaladoDe(c)).map((c) => c.id));
+    const urgentes = new Set(casos.filter((c) => c.situacao !== 'resolvido' && nivelDoCaso(c) === 1).map((c) => c.id));
+    // O aviso ao gerente é um por NÍVEL (mig 538): o caso que sobe depois de avisado avisa de novo.
+    const escalados = new Set(casos.map((c) => [c.id, escaladoDe(c)] as const).filter(([, e]) => e).map(([id, e]) => `${id}:${e!.nivel ?? ''}`));
     const ant = antes.current;
     antes.current = { ids, urgentes, escalados };
     if (!ant) return; // primeira leitura: o que já estava aberto não é novidade
     const novosUrgentes = casos.filter((c) => urgentes.has(c.id) && !ant.urgentes.has(c.id));
     if (novosUrgentes.length) {
       const c = novosUrgentes[0];
+      const porque = c.triagem?.porque ? ` — ${c.triagem.porque}` : '';
       toast.error(
-        `🚨 Atendimento URGENTE — cliente chateado: ${tituloDoCaso(c)}${resumo(c)}${novosUrgentes.length > 1 ? ` (+${novosUrgentes.length - 1})` : ''}`,
+        `🔴 Atendimento IMEDIATO${porque}: ${tituloDoCaso(c)}${resumo(c)}${novosUrgentes.length > 1 ? ` (+${novosUrgentes.length - 1})` : ''}`,
         15000,
       );
       tocar('urgente');
@@ -199,16 +204,18 @@ export function AlertaDeAtendimento({ ativo }: { ativo: boolean }) {
         return;
       }
     }
-    // Ninguém pegou no tempo do ajuste "Fila e avisos" (mig 353): o aviso sobe para o gerente — aqui e no app.
-    const novosEscalados = gestor ? casos.filter((c) => escalados.has(c.id) && !ant.escalados.has(c.id)) : [];
+    // O aviso ao gerente pela TRIAGEM (mig 538): o nível do caso pediu — na hora ou ao passar do alvo, pelos ajustes da loja.
+    const chave = (c: CasoDaFila) => `${c.id}:${escaladoDe(c)?.nivel ?? ''}`;
+    const novosEscalados = gestor ? casos.filter((c) => escaladoDe(c) && escalados.has(chave(c)) && !ant.escalados.has(chave(c))) : [];
     if (novosEscalados.length) {
       const c = novosEscalados[0];
-      const min = escaladoDe(c)?.minutos;
+      const e = escaladoDe(c);
+      const nivel = e?.nivel ? `${EMOJI_DO_NIVEL[e.nivel]} ${NOME_DO_NIVEL[e.nivel]} · ` : '';
       toast.error(
-        `⏰ Ninguém pegou${min ? ` em ${min} min` : ''}: ${tituloDoCaso(c)}${resumo(c)}${novosEscalados.length > 1 ? ` (+${novosEscalados.length - 1})` : ''}`,
+        `⏰ ${nivel}Ninguém pegou${e?.minutos ? ` em ${e.minutos} min` : ''}: ${tituloDoCaso(c)}${resumo(c)}${novosEscalados.length > 1 ? ` (+${novosEscalados.length - 1})` : ''}`,
         15000,
       );
-      tocar('escalado');
+      tocar(e?.nivel === 1 ? 'urgente' : 'escalado');
       return;
     }
     // O recado para o responsável (mig 381) que alguém pegou não é novidade da fila: não toca.
@@ -256,7 +263,8 @@ export function SinoDoAtendimento() {
     };
   }, [aberto]);
   const total = contagens?.abertos ?? casos.length;
-  const urgentes = casos.filter((c) => c.prioridade === 'urgente').length;
+  // A triagem: o sino fica vermelho com caso Imediato (a fila já vem na ordem do nível).
+  const urgentes = casos.filter((c) => c.situacao !== 'resolvido' && nivelDoCaso(c) === 1).length;
   const primeiros = casos.slice(0, 3);
   return (
     <div ref={caixa} className="relative">
@@ -264,7 +272,7 @@ export function SinoDoAtendimento() {
         type="button"
         aria-expanded={aberto}
         aria-controls="sino-do-atendimento"
-        aria-label={`Atendimento: ${total} ${total === 1 ? 'caso aberto' : 'casos abertos'}${urgentes ? `, ${urgentes} urgente${urgentes > 1 ? 's' : ''}` : ''}`}
+        aria-label={`Atendimento: ${total} ${total === 1 ? 'caso aberto' : 'casos abertos'}${urgentes ? `, ${urgentes} Imediato` : ''}`}
         onClick={() => setAberto((v) => !v)}
         className={`relative grid h-9 w-9 place-items-center rounded-md border text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
           urgentes ? 'border-destructive bg-destructive text-white motion-safe:animate-pulse' : 'border-border bg-card hover:border-secondary-foreground'
@@ -297,11 +305,14 @@ export function SinoDoAtendimento() {
               >
                 <ChipDoCanal canal={c.canal} />
                 <span className="min-w-0">
+                  <span className="mb-0.5 block">
+                    <SeloDoNivel nivel={nivelDoCaso(c)} tamanho="mini" />
+                  </span>
                   <b className="block break-words">{tituloDoCaso(c)}</b>
                   <span className="text-xs text-secondary-foreground">
                     {c.prazoEm
                       ? `vence em ${agora ? tempoAte(c.prazoEm, agora) : '…'}`
-                      : `${c.prioridade === 'urgente' ? 'urgente · ' : ''}esperando há ${agora ? tempoDesde(c.criadoEm, agora) : '…'}`}
+                      : `esperando há ${agora ? tempoDesde(c.criadoEm, agora) : '…'}`}
                   </span>
                 </span>
               </Link>

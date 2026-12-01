@@ -134,7 +134,24 @@ fora da janela de 24 h. **TR-13:** quando alguém pega o caso, quem recebeu o av
 protótipo escreve "O Bruno… da Joana" — o artigo obrigaria a adivinhar o gênero pelo nome). **Fica para a T2:** a trilha da cor
 (TR-11 — a mudança à mão já está na auditoria; a subida pela espera é calculada), o ajuste "Avisar o gerente se ninguém pegar
 em N min" sai da tela (troca pelo grupo "Triagem · avisar o gerente") e o app de atendimento avisa de novo quando o nível
-sobe (hoje avisa uma vez por caso). **T2:** as telas (Central, ajustes, app de atendimento).
+sobe (hoje avisa uma vez por caso). **T1b-2 MESCLADA (#1575, `bc9efa08`; mig 538 aplicada antes).**
+
+**T2 (as telas; sem migration):** a Central passa a mostrar a triagem — em cada cartão o selo do nível (o nome sempre escrito,
+o emoji escondido do leitor de tela), o tempo até o alvo ("faltam 3 min", "passou 5 min do alvo", "no dia"), o "Por quê" curto
+e a faixa da cor na borda; a fila em grupos por nível com o alvo de cada um; as situações viram os níveis (com a contagem na
+cor) e "Passou do alvo" ("Com prazo" e "Na fila" saem — o prazo virou sinal); o resumo do topo ("N pedem atenção agora…"). No
+caso: o bloco "Por que <nível>" (o alvo, o que a IA propôs, os sinais com o nível mínimo de cada um, a subida pela espera, a
+mudança à mão e "vale o maior"), o histórico da cor e "Mudar o nível" em diálogo (o motivo obrigatório, a nota de "só gerente
+e presidente" abaixo dos sinais, o `visto` com o 409 que fecha e relê) e "Como a cor é decidida" em gaveta, com os tempos da
+loja. Os ajustes ganham os quatro grupos do protótipo (tempos-alvo, subir com a espera, avisar o gerente, sinais), salvos pela
+mesma rota e conferidos antes de gravar qualquer grupo; o "Avisar o gerente se ninguém pegar em N min" sai da tela. O alerta e o
+sino: o vermelho é o Imediato; o "ninguém pegou" avisa de novo a cada nível, com o nível no texto. O app de atendimento: o selo
+do nível na lista e no caso, o "por quê" e os avisos pelo nível (de novo a cada nível). Roteiro de tela `triagem` (291
+conferências, 16 larguras com o caso, o diálogo e a gaveta abertos).
+**Divergências do protótipo:** (1) o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
+nível, cada subida pela espera com a hora e o aviso ao gerente —, não por cada sinal que chegou (a mudança à mão também está na
+auditoria); (2) no app, "Mudar o nível" ainda não existe (só no computador); (3) nos ajustes, o "Imediato: já", o prazo da
+plataforma e o "sempre vale" vão como notas dos grupos, não como linhas fixas.
 
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
 

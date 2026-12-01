@@ -35,9 +35,34 @@ const rotuloDoCanal = <String, String>{
   'messenger': 'Messenger',
 };
 
+// A TRIAGEM DA CENTRAL (Q2; protótipo `mockups/regem-triagem-atendimento.html`, aprovado em 01/12/2026): os 5 níveis. O
+// nível vem decidido do servidor (`caso.triagem`); o nome vai SEMPRE escrito junto da cor (TR-1).
+const nomeDoNivel = {1: 'Imediato', 2: 'Muito urgente', 3: 'Urgente', 4: 'Pouco urgente', 5: 'Não urgente'};
+const emojiDoNivel = {1: '🔴', 2: '🟠', 3: '🟡', 4: '🟢', 5: '🔵'};
+
 class Caso {
   final Map<String, dynamic> bruto;
   Caso(this.bruto);
+
+  /// A triagem do caso (mig 534): o nível de agora, o porquê. O servidor antigo não manda — vale a prioridade de antes.
+  Map<String, dynamic>? get triagem => bruto['triagem'] is Map ? Map<String, dynamic>.from(bruto['triagem'] as Map) : null;
+  int get nivel {
+    final n = (triagem?['nivel'] as num?)?.toInt();
+    if (n != null && n >= 1 && n <= 5) return n;
+    return urgente ? 2 : 4;
+  }
+
+  /// "🔴 Imediato" — o selo do nível (o emoji e o nome).
+  String get seloDoNivel => '${emojiDoNivel[nivel]} ${nomeDoNivel[nivel]}';
+
+  /// O "por quê" curto do nível (o sinal mais urgente, a subida pela espera ou o que a IA disse).
+  String? get porque {
+    final p = (triagem?['porque'] as String?)?.trim();
+    return (p == null || p.isEmpty) ? null : p;
+  }
+
+  /// O caso Imediato aberto: o aviso forte do app (toca na hora — o protótipo da triagem).
+  bool get imediato => aberto && nivel == 1;
 
   String get id => '${bruto['id']}';
   String get tipo => '${bruto['tipo'] ?? 'outro'}';
@@ -84,13 +109,14 @@ class Caso {
     return (m == null || m.isEmpty) ? null : m;
   }
 
-  /// O aviso ao gerente (mig 353): ninguém pegou no tempo do ajuste. Só vale enquanto o caso está na fila.
-  ({DateTime em, int minutos})? get escalado {
+  /// O aviso ao gerente (mig 353; pela triagem desde a mig 538 — um por NÍVEL, `nivel`). Só vale enquanto o caso está na fila.
+  ({DateTime em, int minutos, int? nivel})? get escalado {
     final e = detalhe['escalado'];
     if (situacao != 'fila' || e is! Map) return null;
     final em = _data(e['em']);
     if (em == null) return null;
-    return (em: em, minutos: (e['minutos'] as num?)?.toInt() ?? 0);
+    final n = (e['nivel'] as num?)?.toInt();
+    return (em: em, minutos: (e['minutos'] as num?)?.toInt() ?? 0, nivel: (n != null && n >= 1 && n <= 5) ? n : null);
   }
 
   /// O endereço novo do pedido que JÁ SAIU (PR 3b-2): o que o robô anotou no caso "Mudança no pedido".

@@ -36,6 +36,21 @@ import type { ListaDeComentarios } from '@/lib/comentarios-do-instagram';
 import { enderecoDoCaso } from '@/lib/endereco-do-caso';
 import { CartaoDoCliente } from '@/components/atendimento/cartao-do-cliente';
 import { PremioDeDesculpas } from '@/components/atendimento/premio-de-desculpas';
+import { SeloDoNivel } from '@/components/atendimento/selo-do-nivel';
+import { PorQueDoNivel } from '@/components/atendimento/por-que-do-nivel';
+import { HistoricoDaCor } from '@/components/atendimento/historico-da-cor';
+import {
+  CORES_DO_NIVEL,
+  EMOJI_DO_NIVEL,
+  NIVEIS,
+  NOME_DO_NIVEL,
+  alvoTexto,
+  nivelDoCaso,
+  passouDoAlvo,
+  tempoDoAlvo,
+  type Nivel,
+  type TriagemDaLoja,
+} from '@/lib/triagem';
 import {
   CASO_DA_PLATAFORMA,
   ROTULO_DO_CANAL,
@@ -68,11 +83,15 @@ import {
 // a ponte ligada (na nuvem; no servidor da loja a situação da ponte não vem).
 // "Para a abertura" (mig 379, protótipo v10): os recados que o robô deixou fora do horário da equipe — só aparece quando há.
 // "📋 Recados" (mig 381, protótipo v12): os recados para o responsável — o servidor só os manda a gerente e presidente.
-type Sit = 'abertos' | 'prazo' | 'fila' | 'comigo' | 'aguardando' | 'conversas' | 'abertura' | 'responsavel' | 'resolvidos';
-const SITUACOES: { k: Sit; rotulo: string; critico?: boolean }[] = [
+// A TRIAGEM (Q2, protótipo `mockups/regem-triagem-atendimento.html`, aprovado em 01/12/2026): as situações passam a ser os
+// NÍVEIS (com a contagem de cada um) e "Passou do alvo"; o prazo da plataforma virou sinal da triagem (TR-2) — "Com prazo" e
+// "Na fila" saem. A cor vem decidida do servidor (`caso.triagem`).
+type Sit = 'abertos' | 'n1' | 'n2' | 'n3' | 'n4' | 'n5' | 'alvo' | 'comigo' | 'aguardando' | 'conversas' | 'abertura' | 'responsavel' | 'resolvidos';
+const SIT_DO_NIVEL: Record<Nivel, Sit> = { 1: 'n1', 2: 'n2', 3: 'n3', 4: 'n4', 5: 'n5' };
+const SITUACOES: { k: Sit; rotulo: string; critico?: boolean; nivel?: Nivel }[] = [
   { k: 'abertos', rotulo: 'Abertos' },
-  { k: 'prazo', rotulo: 'Com prazo', critico: true },
-  { k: 'fila', rotulo: 'Na fila' },
+  ...NIVEIS.map((n) => ({ k: SIT_DO_NIVEL[n], rotulo: NOME_DO_NIVEL[n], nivel: n })),
+  { k: 'alvo', rotulo: 'Passou do alvo', critico: true },
   { k: 'comigo', rotulo: 'Comigo' },
   { k: 'aguardando', rotulo: 'Aguardando o cliente' },
   { k: 'conversas', rotulo: 'Conversas agora' },
@@ -85,7 +104,7 @@ const GESTAO = ['presidente', 'gerente', 'supervisao'];
 
 export default function AtendimentoPage() {
   // `eu` vem do servidor com a fila: marca "Comigo" e "você" (o servidor confere tudo de novo em cada ação).
-  const { casos, contagens, lida, erro, eu, ponte, adicionaisPix, recados, paraOResponsavel, equipe } = useFilaDeAtendimento();
+  const { casos, contagens, lida, erro, eu, ponte, adicionaisPix, recados, paraOResponsavel, equipe, triagem } = useFilaDeAtendimento();
   const [sit, setSit] = useState<Sit>('abertos');
   // O perfil só depois de montar (V35): o botão dos Números é de gerente e presidente.
   const [categoria, setCategoria] = useState<string | null>(null);
@@ -233,19 +252,21 @@ export default function AtendimentoPage() {
       if (tipo && c.tipo !== tipo) return false;
       if (quem === '-' && c.responsavelId) return false;
       if (quem && quem !== '-' && c.responsavelId !== quem) return false;
-      if (sit === 'prazo') return !!c.prazoEm;
-      if (sit === 'fila') return c.situacao === 'fila' && !c.prazoEm;
+      const doNivel = NIVEIS.find((n) => SIT_DO_NIVEL[n] === sit);
+      if (doNivel) return nivelDoCaso(c) === doNivel;
+      if (sit === 'alvo') return agora != null && passouDoAlvo(c, agora);
       if (sit === 'comigo') return !!eu && c.responsavelId === eu;
       if (sit === 'aguardando') return c.situacao === 'aguardando';
       return true;
     });
-  }, [base, busca, canal, tipo, quem, sit, eu]);
+  }, [base, busca, canal, tipo, quem, sit, eu, agora]);
 
   const contagemDe = (k: Sit): number => {
     if (k === 'resolvidos') return contagens?.resolvidosHoje ?? 0;
     if (k === 'abertos') return casos.length;
-    if (k === 'prazo') return casos.filter((c) => c.prazoEm).length;
-    if (k === 'fila') return casos.filter((c) => c.situacao === 'fila' && !c.prazoEm).length;
+    const doNivel = NIVEIS.find((n) => SIT_DO_NIVEL[n] === k);
+    if (doNivel) return casos.filter((c) => nivelDoCaso(c) === doNivel).length;
+    if (k === 'alvo') return agora == null ? 0 : casos.filter((c) => passouDoAlvo(c, agora)).length;
     if (k === 'comigo') return casos.filter((c) => eu && c.responsavelId === eu).length;
     if (k === 'conversas') return conversas?.length ?? 0;
     if (k === 'abertura') return recados.length;
@@ -410,7 +431,8 @@ export default function AtendimentoPage() {
             {total} {total === 1 ? 'caso aberto' : 'casos abertos'}
           </h2>
           <p className="min-w-0 flex-1 basis-72 text-sm text-secondary-foreground" role="status" aria-live="polite">
-            {contagens ? `${contagens.comPrazo} com prazo · ${contagens.naFila} na fila · ` : ''}
+            {/* A triagem: o que pede atenção agora (Imediato e Muito urgente), o que passou do alvo e quem não tem ninguém. */}
+            {lida ? `${resumoDaTriagem(casos, agora)} · ` : ''}
             {whatsapp ? 'a conversa inteira do WhatsApp fica em ' : 'o que o robô atende sozinho no WhatsApp fica em '}
             <Link href="/whatsapp" className="whitespace-nowrap font-semibold text-foreground underline underline-offset-2">
               Delivery › WhatsApp
@@ -451,10 +473,17 @@ export default function AtendimentoPage() {
                   ligada ? 'border-foreground bg-foreground text-background' : 'border-input bg-card text-secondary-foreground hover:text-foreground'
                 }`}
               >
+                {s.nivel ? <span aria-hidden="true">{EMOJI_DO_NIVEL[s.nivel]}</span> : null}
                 {s.rotulo}
                 <span
                   className={`rounded-full px-2 py-px font-mono text-xs ${
-                    ligada ? 'bg-background/20 text-background' : s.critico && contagemDe(s.k) ? 'bg-destructive/15 text-foreground' : 'bg-secondary text-foreground'
+                    ligada
+                      ? 'bg-background/20 text-background'
+                      : s.nivel
+                        ? CORES_DO_NIVEL[s.nivel].contagem
+                        : s.critico && contagemDe(s.k)
+                          ? 'bg-destructive/15 text-foreground'
+                          : 'bg-secondary text-foreground'
                   }`}
                 >
                   {/* "Conversas agora" antes da 1ª leitura: "…", nunca 0 — não ter lido não é não ter conversa (V37). */}
@@ -514,7 +543,7 @@ export default function AtendimentoPage() {
                 </span>
               ) : (
                 sit !== 'resolvidos' && (
-                  <span className="text-xs text-secondary-foreground">Ordem: prazo vencendo, depois urgente, depois quem espera há mais tempo</span>
+                  <span className="text-xs text-secondary-foreground">Ordem: o nível e, dentro dele, quem espera há mais tempo</span>
                 )
               )}
             </div>
@@ -545,6 +574,8 @@ export default function AtendimentoPage() {
                 eu={eu}
                 aoAbrir={abrir}
                 aoLimpar={limpar}
+                agrupar={sit !== 'resolvidos' && sit !== 'abertura' && sit !== 'responsavel'}
+                triagemDaLoja={triagem}
               />
             )}
           </section>
@@ -615,6 +646,8 @@ function ListaDaFila({
   eu,
   aoAbrir,
   aoLimpar,
+  agrupar = false,
+  triagemDaLoja,
 }: {
   casos: CasoDaFila[];
   lida: boolean;
@@ -625,6 +658,9 @@ function ListaDaFila({
   eu: string | null;
   aoAbrir: (id: string) => void;
   aoLimpar: () => void;
+  /** A triagem: a fila em grupos por nível (o cabeçalho com o alvo e quantos) — a ordem é a do servidor. */
+  agrupar?: boolean;
+  triagemDaLoja: TriagemDaLoja;
 }) {
   if (erro && !casos.length) {
     return (
@@ -654,28 +690,38 @@ function ListaDaFila({
       </div>
     );
   }
-  return (
-    <ul className="space-y-2" aria-label="Casos">
-      {erro && <li className="text-xs text-destructive">Não consegui atualizar agora; mostrando a última leitura.</li>}
-      {casos.map((c) => {
+  const item = (c: CasoDaFila) => {
         const atual = selecionado === c.id;
         const prazo = c.prazoEm && agora ? tempoAte(c.prazoEm, agora) : '';
         const quem = c.responsavelId ? `com ${c.responsavelId === eu ? 'você' : c.responsavelNome ?? 'alguém'}` : 'ninguém pegou';
+        const nivel = nivelDoCaso(c);
+        const tempo = agora ? tempoDoAlvo(c, agora) : null;
         return (
           <li key={c.id}>
             <button
               type="button"
               aria-current={atual ? 'true' : undefined}
               onClick={() => aoAbrir(c.id)}
-              className={`block w-full rounded-lg border bg-card p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                c.prioridade === 'urgente' ? 'border-destructive/40 bg-destructive/[0.03]' : 'border-border'
-              } ${atual ? 'shadow-[inset_4px_0_0_hsl(var(--primary))] ring-1 ring-primary' : 'hover:border-secondary-foreground'}`}
+              className={`block w-full rounded-lg border border-l-4 border-border bg-card p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                CORES_DO_NIVEL[nivel].faixa
+              } ${atual ? 'ring-1 ring-primary' : 'hover:border-secondary-foreground'}`}
             >
+              {/* A triagem: o nível (o nome sempre escrito) e o tempo até o alvo na primeira linha (TR-1). */}
+              {c.situacao !== 'resolvido' && (
+                <span className="mb-1 flex flex-wrap items-center gap-1.5">
+                  <SeloDoNivel nivel={nivel} />
+                  {tempo && (
+                    <span
+                      className={`font-mono text-xs font-bold ${tempo.tom === 'passou' ? 'text-destructive' : tempo.tom === 'perto' ? 'text-warn' : 'text-secondary-foreground'}`}
+                      data-tempo-alvo
+                    >
+                      {tempo.texto}
+                    </span>
+                  )}
+                </span>
+              )}
               <span className="flex flex-wrap items-center gap-1.5">
                 <ChipDoCanal canal={c.canal} />
-                {c.prioridade === 'urgente' && (
-                  <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-bold text-destructive">🚨 Urgente</span>
-                )}
                 <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-bold text-secondary-foreground">
                   {ROTULO_DO_TIPO[c.tipo] ?? 'Atendimento'}
                 </span>
@@ -719,12 +765,55 @@ function ListaDaFila({
                 </span>
                 {c.situacao !== 'resolvido' && c.situacao !== 'abertura' && c.situacao !== 'responsavel' && agora && <span>esperando há {tempoDesde(c.criadoEm, agora)}</span>}
               </span>
+              {/* O "por quê" curto do nível (o sinal mais urgente, a subida pela espera ou o que a IA disse). */}
+              {c.situacao !== 'resolvido' && c.triagem?.porque && (
+                <span className="mt-1 block break-words text-xs text-secondary-foreground">
+                  <b className="text-foreground">Por quê:</b> {c.triagem.porque}
+                </span>
+              )}
             </button>
           </li>
         );
-      })}
-    </ul>
+  };
+  const aviso = erro ? <p className="text-xs text-destructive">Não consegui atualizar agora; mostrando a última leitura.</p> : null;
+  if (!agrupar) {
+    return (
+      <div className="space-y-2">
+        {aviso}
+        <ul className="space-y-2" aria-label="Casos">
+          {casos.map(item)}
+        </ul>
+      </div>
+    );
+  }
+  // Em grupos por nível, na ordem do servidor (o nível e, dentro dele, quem espera há mais tempo).
+  const grupos = NIVEIS.map((n) => [n, casos.filter((c) => nivelDoCaso(c) === n)] as const).filter(([, l]) => l.length);
+  return (
+    <div className="space-y-3">
+      {aviso}
+      {grupos.map(([n, lista]) => (
+        <section key={`grupo-${n}`} aria-labelledby={`grupo-nivel-${n}`} className="space-y-2">
+          <h4 id={`grupo-nivel-${n}`} className="flex flex-wrap items-center gap-2 px-0.5 text-xs text-secondary-foreground">
+            <SeloDoNivel nivel={n} />
+            <span>
+              alvo: {alvoTexto(n, triagemDaLoja)} · {lista.length} {lista.length === 1 ? 'caso' : 'casos'}
+            </span>
+          </h4>
+          <ul className="space-y-2" aria-label={`Casos ${NOME_DO_NIVEL[n]}`}>
+            {lista.map(item)}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
+}
+
+/** O resumo do topo pela triagem: o que pede atenção agora (Imediato e Muito urgente), o que passou do alvo e sem ninguém. */
+function resumoDaTriagem(casos: CasoDaFila[], agora: number | null): string {
+  const pedem = casos.filter((c) => nivelDoCaso(c) <= 2).length;
+  const passaram = agora == null ? 0 : casos.filter((c) => passouDoAlvo(c, agora)).length;
+  const sem = casos.filter((c) => c.situacao === 'fila').length;
+  return `${pedem} ${pedem === 1 ? 'pede' : 'pedem'} atenção agora (Imediato e Muito urgente) · ${passaram} ${passaram === 1 ? 'passou' : 'passaram'} do alvo · ${sem} sem ninguém`;
 }
 
 function Caso({
@@ -759,7 +848,7 @@ function Caso({
   const meu = !!eu && c.responsavelId === eu;
   // O chat do iFood e da 99 pela ponte (Etapa 2): no caso "Mensagem no chat" sempre; na disputa e no pedido da 99, com a
   // ponte ligada (a conversa do mesmo pedido). Na fila do servidor da loja a situação da ponte não vem — só o caso do chat.
-  const { ponte } = useFilaDeAtendimento();
+  const { ponte, triagem } = useFilaDeAtendimento();
   const daPlataforma = c.canal === 'ifood' || c.canal === '99food';
   const comChat = daPlataforma && (c.tipo === 'chat' || (CASO_DA_PLATAFORMA.has(c.tipo) && ponte?.ligada === true));
 
@@ -784,8 +873,8 @@ function Caso({
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4">
         <div className="min-w-0 flex-1 basis-64">
           <div className="flex flex-wrap items-center gap-1.5">
+            {aberto && <SeloDoNivel nivel={nivelDoCaso(c)} />}
             <ChipDoCanal canal={c.canal} />
-            {c.prioridade === 'urgente' && <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-bold text-destructive">🚨 Urgente</span>}
             <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-bold text-secondary-foreground">{ROTULO_DO_TIPO[c.tipo] ?? 'Atendimento'}</span>
           </div>
           {!semTitulo && <h3 className="mt-1 break-words font-display text-lg font-bold">{tituloDoCaso(c)}</h3>}
@@ -832,6 +921,9 @@ function Caso({
       </header>
 
       <div className="space-y-4 p-4">
+        {/* A TRIAGEM (Q2): por que este nível — a IA, os sinais, a espera, a mudança à mão — com "Mudar o nível". */}
+        {c.triagem && <PorQueDoNivel key={`por-que-${c.id}`} caso={c} agora={agora} triagemDaLoja={triagem} aoMudar={aoMudar} />}
+
         {c.tipo === 'disputa' && c.detalhe?.disputa ? (
           <DisputaIfood caso={c} agora={agora} aoMudar={aoMudar} />
         ) : c.tipo === 'avaliacao' && c.detalhe?.avaliacao ? (
@@ -945,6 +1037,9 @@ function Caso({
             <p className="mt-1 text-xs text-secondary-foreground">{fraseDoRoboNoCaso(c)}</p>
           </section>
         )}
+
+        {/* O histórico da cor (TR-11): a chegada, a mudança de nível, a subida pela espera, o aviso ao gerente. */}
+        {c.triagem?.historico?.length ? <HistoricoDaCor key={`cor-${c.id}`} historico={c.triagem.historico} /> : null}
 
         <section className="text-sm">
           <h4 className="mb-1 font-display text-sm font-bold">Histórico do caso</h4>
