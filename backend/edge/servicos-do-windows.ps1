@@ -93,28 +93,84 @@ function Pg-SemRotacaoGravada {
   return -not (("$($p.AppRotateOnline)" -eq '1') -and ("$($p.AppRotateBytes)" -eq "$($script:LogMaxBytes)"))
 }
 
+# EDGE-R2-18 (auditoria do edge, rodada 4): com a politica gravada, a PARADA do Postgres foi recusada - o processo antigo
+# seguiu "Running", o pg_isready respondeu, e o Reiniciar-PgParaOLog devolvia '' (como se tivesse reiniciado): a atualizacao
+# dizia "Postgres reiniciado", e a seguinte, vendo a politica no registro, nao repetia - o log seguia sem limite ate o Windows
+# reiniciar. Agora o codigo de saida da parada e da partida e conferido, a TRANSICAO do servico tambem (o processo dele mudou)
+# e a necessidade de reiniciar fica anotada num marcador (logs\pg-rotacao-pendente.txt) ate o reinicio efetivo.
+
+# O processo do servico (o NSSM que segura o Postgres): muda a cada partida. $null se nao deu para ler.
+function Pid-DoServico($nome) {
+  try {
+    $s = Get-CimInstance -ClassName Win32_Service -Filter ("Name='{0}'" -f $nome) -ErrorAction Stop
+    if ($s -and [int]$s.ProcessId -gt 0) { return [int]$s.ProcessId }
+  } catch { }
+  return $null
+}
+
+# O marcador da pendencia: o informado, ou o logs\ da atualizacao que carregou este arquivo ($script:logDir do atualizar.ps1 -
+# assim tambem o atualizar.ps1 da versao anterior, que chama sem o marcador, deixa a pendencia anotada).
+function Marcador-DoReinicioDoPg($marcador) {
+  if ($marcador) { return [string]$marcador }
+  $ld = Get-Variable -Name logDir -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+  if ($ld) { return (Join-Path $ld 'pg-rotacao-pendente.txt') }
+  return $null
+}
+
+# Reiniciar o Postgres agora? Sim quando a rotacao ainda nao esta gravada (Pg-SemRotacaoGravada) ou quando um reinicio
+# anterior nao se confirmou (o marcador ficou). Ler ANTES do Ajustar-ServicoPg, como o Pg-SemRotacaoGravada.
+function Pg-PrecisaReiniciar($marcador) {
+  if (-not (Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue)) { return $false }
+  $m = Marcador-DoReinicioDoPg $marcador
+  if ($m -and (Test-Path -LiteralPath $m)) { return $true }
+  return [bool](Pg-SemRotacaoGravada)
+}
+
 # Reinicia o RegemEdgePg para a rotacao do log valer agora e espera o Postgres aceitar conexao (pg_isready, ate $prazoS).
-# Chamar SO com os servicos node parados e SO quando Pg-SemRotacaoGravada disse $true. Devolve '' (no ar) ou o motivo -
-# quem chama so avisa: a saude da atualizacao decide depois (e a partida dos servicos node sobe o Postgres, de que dependem).
-function Reiniciar-PgParaOLog($nssmExe, $pgIsReady, $conn, [int]$prazoS = 60) {
+# Chamar SO com os servicos node parados e SO quando Pg-PrecisaReiniciar (ou Pg-SemRotacaoGravada) disse $true. Devolve ''
+# so com o reinicio CONFIRMADO (o processo do servico mudou; sem ler o processo, a parada e a partida aceitas) e o Postgres no
+# ar - e entao tira o marcador. Senao, o motivo, e o marcador fica: a proxima atualizacao tenta de novo. Quem chama so avisa:
+# a saude da atualizacao decide depois (e a partida dos servicos node sobe o Postgres, de que dependem).
+function Reiniciar-PgParaOLog($nssmExe, $pgIsReady, $conn, [int]$prazoS = 60, $marcador = $null) {
+  $m = Marcador-DoReinicioDoPg $marcador
+  # Anotado ANTES de tentar: a tentativa interrompida no meio tambem fica pendente.
+  if ($m) {
+    try { [System.IO.File]::WriteAllText($m, ("a rotacao do log do Postgres espera um reinicio confirmado (anotado em {0})" -f (Get-Date -Format o))) } catch { }
+  }
+  $pidAntes = Pid-DoServico 'RegemEdgePg'
+  $rcParar = $null; $rcSubir = $null
   $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
   try {
     & $nssmExe stop RegemEdgePg 2>&1 | Out-Null
+    $rcParar = $LASTEXITCODE
     & $nssmExe start RegemEdgePg 2>&1 | Out-Null
+    $rcSubir = $LASTEXITCODE
   } catch { } finally { $ErrorActionPreference = $ea }
+  $noAr = $false
   $ate = (Get-Date).AddSeconds($prazoS)
   do {
     $svc = Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue
     if ($svc -and [string]$svc.Status -eq 'Running') {
-      if (-not $pgIsReady) { return '' }
+      if (-not $pgIsReady) { $noAr = $true; break }
       $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
       & $pgIsReady -d $conn -t 2 2>&1 | Out-Null
       $rc = $LASTEXITCODE; $ErrorActionPreference = $ea
-      if ($rc -eq 0) { return '' }
+      if ($rc -eq 0) { $noAr = $true; break }
     }
     Start-Sleep -Seconds 1
   } while ((Get-Date) -lt $ate)
-  return "o Postgres nao voltou em $prazoS s depois do reinicio"
+  $codigos = "parada rc=$rcParar, partida rc=$rcSubir"
+  if (-not $noAr) { return "o Postgres nao voltou em $prazoS s depois do reinicio ($codigos) - a rotacao do log dele fica pendente" }
+  $pidDepois = Pid-DoServico 'RegemEdgePg'
+  $trocou = if ($pidAntes -and $pidDepois) { $pidAntes -ne $pidDepois } else { ($rcParar -eq 0) -and ($rcSubir -eq 0) }
+  if (-not $trocou) {
+    if ($pidAntes -and $pidDepois) {
+      return "o Postgres NAO reiniciou ($codigos): o mesmo processo segue no ar - a rotacao do log dele fica pendente para a proxima atualizacao (ou o proximo reinicio do Windows)"
+    }
+    return "nao deu para confirmar o reinicio do Postgres ($codigos) - a rotacao do log dele fica pendente para a proxima atualizacao (ou o proximo reinicio do Windows)"
+  }
+  if ($m) { try { [System.IO.File]::Delete($m) } catch { } }
+  return ''
 }
 
 # Os 4 servicos node + o Postgres + as dependencias, de uma vez (a atualizacao e a reinstalacao). So mexe no que existe.

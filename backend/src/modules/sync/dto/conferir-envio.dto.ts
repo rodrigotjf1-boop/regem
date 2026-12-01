@@ -25,4 +25,20 @@ export class ConferirEnvioDto {
   @IsArray()
   @ArrayMaxSize(CONFERENCIA_MAX_IDS)
   versoes?: (string | null)[];
+
+  // EDGE-R3-01 (auditoria do edge, rodada 4): na conferência das EXCLUSÕES da loja (`tabela` = 'sync_exclusao'), a linha que cada
+  // uma apagou — a tabela e o id, listas paralelas a `ids`. Com elas, a nuvem decide pela linha alvo (a exclusão que não está
+  // aqui e cuja linha ainda existe falta; a linha que já não existe não pede reenvio).
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(CONFERENCIA_MAX_IDS)
+  @IsString({ each: true })
+  @Matches(/^[a-z_][a-z0-9_]*$/, { each: true })
+  alvoTabelas?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(CONFERENCIA_MAX_IDS)
+  @IsUUID('loose', { each: true })
+  alvoIds?: string[];
 }

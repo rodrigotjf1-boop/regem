@@ -38,6 +38,12 @@ const CASOS_MAIS_VELHA: [string, string, string][] = [
   ['recebido', 'preparo', 'recebido'], // fila × fila: a mais velha não sobrescreve
   ['preparo', 'entregue', 'preparo'], // entregue mais velho: o LWW de sempre (o fechamento não ganha precedência)
 ];
+// AUDITORIA DO KDS, RODADA 4 (KDS-R4-02): com as passagens e o destino nas duas cópias (a tabela da nuvem tem), na MESMA estação
+// a etapa só anda — o "em preparo" da loja vence mesmo mais velho o "recebido" daqui (a cópia daqui ficou mais nova por um
+// Visto). Sem essas colunas (a tabela mínima do pull abaixo), o LWW de antes.
+const CASOS_MAIS_VELHA_NA_NUVEM: [string, string, string][] = CASOS_MAIS_VELHA.map(([a, b, c]) =>
+  a === 'recebido' && b === 'preparo' ? [a, b, 'preparo'] : [a, b, c],
+);
 
 // PEDIDO DE CANAL — PRECEDÊNCIA DOS ESTADOS FINAIS (auditoria do KDS, 11/11/2026, O3): concluido > cancelado > os demais,
 // IGNORANDO a data, nos dois sentidos. Cada caso: situação deste lado → a outra ponta manda (mais nova | mais velha) → fica.
@@ -96,7 +102,7 @@ descrever('cartão do KDS em estado final — a nuvem recebendo da loja (push)',
     expect((await q('select status from producao_pedido where id = $1', [id]))[0].status).toBe(fica);
   });
 
-  it.each(CASOS_MAIS_VELHA)('nuvem "%s", a loja manda "%s" MAIS VELHA → fica "%s"', async (aqui, daLoja, fica) => {
+  it.each(CASOS_MAIS_VELHA_NA_NUVEM)('nuvem "%s", a loja manda "%s" MAIS VELHA → fica "%s"', async (aqui, daLoja, fica) => {
     const id = randomUUID();
     await q(
       `insert into producao_pedido (id, tenant_id, destino_tipo, origem, status) values ($1,$2,'kds','delivery',$3)`,

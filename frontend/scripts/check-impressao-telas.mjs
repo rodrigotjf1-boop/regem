@@ -103,7 +103,7 @@ try {
   caso('IMP-R3-09: a leitura da fila em Equipamentos passa pelo "só a mais nova vale"', () => {
     const tela = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
     assert.match(tela, /const lerFilaUma = useRef\(soAMaisNova\(\)\)\.current/);
-    assert.match(tela, /lerFilaUma\(\s*\(\) => api\.impressaoFila\(\)/);
+    assert.match(tela, /lerFilaUma\(\s*\(\) => api\.impressaoFila\((true)?\)/);
     assert.doesNotMatch(tela, /setFila\(\(\(await api\.impressaoFila\(\)\)/);
   });
   {
@@ -137,10 +137,64 @@ try {
   // manda o erro que mostrava (as tentativas) e, no 409, fecha e relê a fila.
   caso('IMP-R3-01: "Reimprimir" manda o que a tela via e trata o 409 relendo a fila', () => {
     const tela = readFileSync(join(src, 'components', 'equipamentos', 'fila-impressao.tsx'), 'utf8');
-    assert.match(tela, /api\.reimprimir\(job\.id, destino \|\| null, \{ tentativas: Number\(job\.tentativas\) \}\)/);
+    // Rodada 4: além das tentativas, a VERSÃO do trabalho que o diálogo mostrava (o erro novo com o mesmo contador é outro).
+    assert.match(tela, /const visto = \{ tentativas: Number\(job\.tentativas\), \.\.\.\(typeof job\.versao === 'string' \? \{ versao: job\.versao \} : \{\}\) \};/);
+    assert.match(tela, /api\.reimprimir\(job\.id, destino \|\| null, visto\)/);
     assert.match(tela, /e instanceof ApiError && e\.status === 409/);
     const apiTs = readFileSync(join(src, 'lib', 'api.ts'), 'utf8');
-    assert.match(apiTs, /reimprimir: \(id: string, equipamentoId\?: string \| null, visto\?: \{ tentativas\?: number \}\) =>/);
+    assert.match(apiTs, /reimprimir: \(id: string, equipamentoId\?: string \| null, visto\?: \{ tentativas\?: number; versao\?: string \}\) =>/);
+  });
+
+  // ===== Rodada 4 (30/11/2026) =====
+  // IMP-R4-12: 300 descartes mais recentes escondiam o cupom com erro — o painel dizia "nenhuma falha". A tela pede os TOTAIS
+  // reais e o título conta a falha pelo servidor; com o que pede ação além do que veio, diz quantos mostra.
+  const { resumoDaFila } = await carregar(join(src, 'lib', 'resumo-da-fila.ts'), 'resumo-da-fila.mjs');
+  caso('IMP-R4-12: o título conta a falha e o total pelos totais do servidor, não pela lista carregada', () => {
+    const lista = [{ status: 'erro' }, ...Array.from({ length: 40 }, () => ({ status: 'descartado' })), { status: 'impresso' }];
+    const r = resumoDaFila(lista, { naFila: 0, falharam: 1, descartadas: 300, impressas: 3 });
+    assert.equal(r.total, 304);
+    assert.match(r.extra, /^1 falhou · das impressas e descartadas, só as mais recentes$/);
+    // o que pede ação além do que veio
+    const cortada = resumoDaFila([{ status: 'erro' }, { status: 'pendente' }], { naFila: 400, falharam: 2, descartadas: 0, impressas: 0 });
+    assert.match(cortada.extra, /^2 falharam · mostrando 2 de 402 que pedem ação · das impressas, só as mais recentes$/);
+    // o servidor antigo (sem totais): conta a lista, como antes
+    assert.deepEqual(resumoDaFila([{ status: 'impresso' }], null), { total: 1, extra: 'nenhuma falha · das impressas, só as mais recentes' });
+  });
+  caso('IMP-R4-12: Equipamentos pede a fila com os totais e aceita a lista do servidor antigo', () => {
+    const tela = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
+    assert.match(tela, /\(\) => api\.impressaoFila\(true\)/);
+    assert.match(tela, /setFila\(Array\.isArray\(r\) \? r : \(r\?\.itens \?\? \[\]\)\)/);
+    assert.match(tela, /<FilaDeImpressao fila=\{fila\} totais=\{totaisFila\}/);
+    const fila = readFileSync(join(src, 'components', 'equipamentos', 'fila-impressao.tsx'), 'utf8');
+    assert.match(fila, /const resumo = resumoDaFila\(lista, totais\);/);
+    assert.doesNotMatch(fila, /total=\{lista\.length\}/);
+  });
+  // IMP-R4-11: a etiquetadora recebe uma ETIQUETA de teste — o aviso diz que foi a etiqueta.
+  caso('IMP-R4-11: "Imprimir teste" avisa quando saiu a etiqueta de teste', () => {
+    const tela = readFileSync(join(src, 'app', 'equipamentos', 'page.tsx'), 'utf8');
+    assert.match(tela, /r\?\.etiqueta\s*\?\s*'Etiqueta de teste enviada\.'/);
+  });
+
+  // Rodada 4 (30/11/2026) — o assistente "Novo PC com impressora".
+  const { estacaoDaTentativa, lojaDaTentativa } = await carregar(join(src, 'lib', 'estacao-da-tentativa.ts'), 'estacao-da-tentativa.mjs');
+  const assistente = readFileSync(join(src, 'components', 'equipamentos', 'novo-pc-impressora.tsx'), 'utf8');
+
+  caso('IMP-R1-27: depois de uma falha na loja A, trocar para B não reusa a estação de A; voltar para A reusa a dela', () => {
+    const deA = { id: 'est-a', nome: 'PC do delivery' };
+    const criadas = { [lojaDaTentativa('loja-a')]: deA };
+    assert.equal(estacaoDaTentativa(criadas, 'loja-b', 'PC do delivery', []), null); // antes: a de A
+    assert.equal(estacaoDaTentativa(criadas, 'loja-a', ' PC do delivery ', []), deA);
+    assert.equal(estacaoDaTentativa(criadas, 'loja-a', 'Outro nome', []), null);
+    assert.equal(estacaoDaTentativa(criadas, 'loja-a', 'PC do delivery', [{ id: 'est-a' }]), null); // já é uma das existentes
+    assert.equal(estacaoDaTentativa({ '': deA }, null, 'PC do delivery', []), deA); // sem loja = a rede
+    assert.match(assistente, /estacaoDaTentativa\(criadasPorLoja, unidadeId, nome, existentes\)/);
+    assert.match(assistente, /setUnidadeId\(e\.target\.value\);\s*setEscolha\('nova'\);\s*setEstacao\(null\);/);
+  });
+
+  caso('IMP-R4-02: o assistente manda só o que ACRESCENTA (o servidor une por id) — nada de ler a regra e mandar a lista', () => {
+    assert.match(assistente, /api\.setDeliveryConfig\(\{ impressaoAcrescentar: acrescentar \}, escopo\)/);
+    assert.doesNotMatch(assistente, /impressaoRegras: enviar/);
+    assert.doesNotMatch(assistente, /api\.deliveryConfig\(escopo\)/);
   });
 
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);

@@ -428,4 +428,42 @@ descrever('pedido de canal aceito pela nuvem com o servidor da loja ligado (ERR-
     expect(await vias()).toEqual(['cliente', 'producao']);
     expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(1);
   });
+
+  // IMP-R2-02 (rodada 4, 30/11/2026): o TOTEM com o cartão da cozinha atrasado — o 1º ciclo marcava o pedido como impresso com
+  // ZERO vias; o cartão chegava antes do 2º ciclo, mas depois de 3 ciclos a produção continuava vazia (no canal de entrega, acima,
+  // já esperava). Agora o totem espera como ele; a via do caixa continua fora (o totem tem a dele).
+  it('IMP-R2-02 (totem): o cartão atrasado é espera — o ciclo depois dele imprime a produção; o pedido só é marcado com ela', async () => {
+    delete process.env.EDGE_MODE;
+    const l = await loja();
+    const p = await pedidoNovo(l.t, l.u, 'totem');
+    await delivery.aceitar(l.t, null, p.id);
+    const comanda = (await pedido(p.id)).comanda_id as string;
+    expect(comanda).toBeTruthy();
+    await q('delete from impressao_job where comanda_id = $1', [comanda]);
+    await q('delete from impressao_edge_feito where comanda_id in ($1, $2)', [p.id, comanda]);
+    await q(`update pedido_externo set confirmado_em = now() - interval '1 minute' where id = $1`, [p.id]);
+    const [guarda] = await q(
+      `insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1,$2,'fechada',0, now()) returning id`,
+      [l.t, l.u],
+    );
+    const cartoes = (await q(`select id from producao_pedido where comanda_id = $1`, [comanda])).map((c: any) => c.id);
+    expect(cartoes.length).toBeGreaterThan(0);
+    await q(`update producao_pedido set comanda_id = $2 where id = any($1::uuid[])`, [cartoes, guarda.id]);
+    process.env.EDGE_MODE = 'true';
+    process.env.EDGE_UNIDADE_ID = l.u;
+    const proc = new EdgePedidosProcessor(db, delivery);
+    const vias = async () => (await q('select via from impressao_job where comanda_id = $1 order by via', [comanda])).map((x: any) => x.via);
+    const marcado = () => contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id]);
+    await proc.processar();
+    expect(await vias()).toEqual([]);
+    expect(await marcado()).toBe(0); // antes: marcado com zero vias, e a cozinha nunca recebia
+    (proc as any).aceitoFalhouAte.clear();
+    await proc.processar(); // ainda sem o cartão: segue esperando
+    expect(await marcado()).toBe(0);
+    await q(`update producao_pedido set comanda_id = $2 where id = any($1::uuid[])`, [cartoes, comanda]); // o cartão desce
+    (proc as any).aceitoFalhouAte.clear();
+    await proc.processar();
+    expect(await vias()).toEqual(['producao']); // só a produção: a via do cliente é a do totem
+    expect(await marcado()).toBe(1);
+  });
 });

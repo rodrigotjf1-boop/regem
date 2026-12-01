@@ -12,7 +12,7 @@ import { spawn } from 'child_process';
 import { readFileSync, existsSync } from 'fs';
 import { hostname } from 'os';
 import { fileURLToPath } from 'url';
-import { renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, viasDaRetomada, relogioMonotono, MARCA_DE_REIMPRESSAO, depoisDoCupom, reservaConferida, corpoDoAvisoDoAgente, avisoAceito, daTentativa, enviarTcpComEntrega } from './escpos.mjs';
+import { renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, retomadaDoCupom, relogioMonotono, depoisDoCupom, reservaConferida, corpoDoAvisoDoAgente, avisoAceito, daTentativa, enviarTcpComEntrega, SEM_RECIBO_NO_DISCO } from './escpos.mjs';
 
 // Serviço do Windows não exporta envs: carrega o .env ao lado, se houver.
 const _envFile = fileURLToPath(new URL('./.env', import.meta.url));
@@ -108,9 +108,11 @@ async function atualizarDispositivos() {
 const MEMORIA = fileURLToPath(new URL('./.impressos.log', import.meta.url));
 // IMP-R2-07 e IMP-R1-07 (auditoria de Impressão, rodada 2): a memória compartilhada (escpos.mjs) — a compactação não tira o
 // que ainda pode voltar (as 48 h inteiras) e guarda quantas vias saíram quando o resto falha.
+// Rodada 4 (IMP-R4-06, IMP-R2-07, IMP-R1-07): o recibo guarda a entrega incerta, cada via é anotada ANTES de sair (sem a anotação
+// no disco, a via não sai) e o reinício no meio da série não repete a via interrompida — ver `retomadaDoCupom`.
 const memoria = memoriaDeImpressos(MEMORIA);
-function lembrarImpresso(id) {
-  memoria.lembrar(id);
+function lembrarImpresso(id, incerta = null) {
+  memoria.lembrar(id, { incerta });
 }
 
 // --- API da nuvem ---
@@ -170,7 +172,9 @@ const RESERVA_UTIL_MS = 100 * 1000;
 // Devolve 'ok' | 'travou' (saiu incerto: o Windows não terminou no prazo — DP-2) | 'config' (erro de cadastro) | 'falha' (a
 // impressora não recebeu) | 'pulado' (a reserva não é mais deste agente).
 async function imprimirJob(job, recebidoEm) {
-  if (memoria.tem(job.id)) { await confirmarImpresso(job); return 'ok'; }
+  // Já saiu (as confirmações se perderam): só confirma — com a incerteza guardada no recibo, se a entrega foi incerta
+  // (IMP-R4-06: sem ela, a nuvem voltava a impressora a "pronta").
+  if (memoria.tem(job.id)) { await confirmarImpresso(job, memoria.incerta(job.id)); return 'ok'; }
   // IMP-R2-10: a reserva conferida na nuvem (`reservaConferida`); sem a rota, o tempo de espera pelo relógio que só anda para a
   // frente — o Windows ajustando a hora para trás fazia 125 s de espera virarem 35 s.
   const reservaMinha = reservaConferida({ renovar: () => renovarReserva(job), recebidoEm, compat: compatDaReserva, utilMs: RESERVA_UTIL_MS });
@@ -186,24 +190,35 @@ async function imprimirJob(job, recebidoEm) {
     return 'falha';
   }
   // IMP-R1-07: parte das vias já saiu numa vez anterior e os avisos à nuvem se perderam (o cupom voltou SEM a marca de
-  // reimpressão) — sai só o que faltava. Com a marca, a nuvem soube e o conjunto volta marcado (decisão do dono).
-  const jaSairam = memoria.parcial(job.id);
-  const vias = viasDaRetomada(job.conteudo, job.vias, jaSairam);
+  // reimpressão) — sai só o que faltava. Com a marca, a nuvem soube e o conjunto volta marcado (decisão do dono). Rodada 4: a via
+  // que começou e não se sabe se saiu (o programa parou no meio) conta como saída incerta — não se repete (`retomadaDoCupom`).
+  const ret = retomadaDoCupom({ conteudo: job.conteudo, vias: job.vias, jaSairam: memoria.parcial(job.id), interrompida: memoria.interrompida(job.id) });
+  const vias = ret.vias;
   const buffer = renderEscpos(job.conteudo, job.largura || 80, job.linguagem, job.codepage);
   const enviar = local ? () => enviarWindows(job.dispositivo, buffer) : () => enviarTcp(job.host, job.porta, buffer);
   let ultimoErro = null;
   let enviadas = 0; // via-a-via: uma via que já saiu NÃO é reimpressa no retry
   let travou = false; // DP-2: o Windows não terminou o envio no prazo (a via conta como saída incerta)
-  let incerta = null; // IMP-R3-03: a via foi entregue e a impressora (ou o Windows) não confirmou — saiu, mas "confira a via"
+  let incerta = ret.incerta; // IMP-R3-03: a via foi entregue e a impressora (ou o Windows) não confirmou — saiu, mas "confira a via"
   let perdeu = false; // IMP-R2-10: a reserva passou a outro no meio das vias
-  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !perdeu; t++) {
+  let semRecibo = false; // IMP-R2-07 (rodada 4): a anotação da via não ficou no disco — a via não sai
+  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !perdeu && !semRecibo; t++) {
     try {
       while (enviadas < vias) {
         if (!(await reservaMinha())) { perdeu = true; break; }
-        const w = await enviar();
+        // Rodada 4 (IMP-R1-07/IMP-R2-07): a via só sai com a anotação "começou" NO DISCO; depois dela, o progresso.
+        if (!memoria.comecarVia(job.id, ret.base + enviadas + 1)) { semRecibo = true; break; }
+        let w;
+        try {
+          w = await enviar();
+        } catch (e) {
+          memoria.lembrarParcial(job.id, ret.base + enviadas); // não foi entregue: a via que "começou" não saiu
+          throw e;
+        }
         if (w?.travou) travou = true;
         if (w?.incerta) incerta = w.detalhe || 'entrega sem confirmação — confira a via';
         enviadas++;
+        memoria.lembrarParcial(job.id, ret.base + enviadas);
       }
     } catch (e) {
       ultimoErro = e.message;
@@ -212,20 +227,21 @@ async function imprimirJob(job, recebidoEm) {
   }
   if (perdeu) {
     // Não é mais deste agente: não confirma nem dá erro (o dono da reserva cuida). As vias que já saíram ficam anotadas.
-    if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
+    if (enviadas > 0) memoria.lembrarParcial(job.id, ret.base + enviadas);
     console.error(`  ? ${String(job.id).slice(0, 8)}: a reserva passou a outro no meio (${enviadas}/${vias} vias) — não confirmo`);
     return 'pulado';
   }
   if (enviadas >= vias) {
-    lembrarImpresso(job.id); // ANTES do ACK: se o ACK falhar, a volta do job não imprime de novo
+    lembrarImpresso(job.id, incerta); // ANTES do ACK: se o ACK falhar, a volta do job não imprime de novo (e repete a incerteza)
     // Entrega incerta (IMP-R3-03): confirma como saída (não repete) e diz à nuvem — o painel mostra "confira a via".
     await confirmarImpresso(job, incerta);
     console.log(`  ✓ ${String(job.id).slice(0, 8)} -> ${local ? 'win:' + job.dispositivo : (job.impressora || job.host)}` + (vias > 1 ? ` (${vias} vias)` : ''));
     return travou ? 'travou' : 'ok';
   }
+  if (semRecibo) ultimoErro = SEM_RECIBO_NO_DISCO;
   // Parte das vias saiu (IMP-R1-07): ANTES do aviso, anota quantas (somando as de uma volta anterior) — se o aviso se perder,
   // a volta imprime só o resto.
-  if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
+  if (enviadas > 0) memoria.lembrarParcial(job.id, ret.base + enviadas);
   await marcar(job, false, ultimoErro, false, enviadas > 0); // parte das vias saiu: volta marcado (IMP-R1-07)
   console.error(`  ✗ ${String(job.id).slice(0, 8)} falhou (${enviadas}/${vias} vias): ${ultimoErro}`);
   return 'falha';

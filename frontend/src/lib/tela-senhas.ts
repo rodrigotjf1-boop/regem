@@ -65,6 +65,31 @@ export function depoisDeSalvar(
 }
 
 /**
+ * O que a gaveta MOSTRA depois de salvar (rodada 4, KDS-R4-08): salvou Pronto 10→15 e, com a resposta a caminho, desmarcou o
+ * som — o retorno religava o som, desligava o Salvar e dizia "salvos" (só o tempo tinha ido). Agora, campo a campo: o que a
+ * pessoa mudou DEPOIS do clique fica como ela deixou (e segue "ainda não salvo"); o resto passa a ser o gravado. A base da
+ * comparação é sempre o gravado (`depoisDeSalvar`). O mesmo padrão da Impressão (`edicao-durante-gravacao.ts`).
+ */
+export function gavetaDepoisDaGravacao(
+  naHora: AjustesDaGaveta,
+  agora: AjustesDaGaveta,
+  gravado: AjustesDaGaveta,
+): { mostrar: AjustesDaGaveta; mudouDurante: boolean } {
+  const tamanhos = { ...gravado.tamanhos };
+  let mudouDurante = false;
+  for (const c of CAMPOS_TAMANHO) {
+    if (agora.tamanhos[c] !== naHora.tamanhos[c]) {
+      tamanhos[c] = agora.tamanhos[c];
+      mudouDurante = true;
+    }
+  }
+  const prontoMin = agora.prontoMin !== naHora.prontoMin ? agora.prontoMin : gravado.prontoMin;
+  const som = agora.som !== naHora.som ? agora.som : gravado.som;
+  if (agora.prontoMin !== naHora.prontoMin || agora.som !== naHora.som) mudouDurante = true;
+  return { mostrar: { tamanhos, prontoMin, som }, mudouDurante };
+}
+
+/**
  * As cores da TV: sempre fundo branco (decisão do dono, 21/10). O verde de Pronto é escuro o bastante para o texto
  * branco da senha que acabou de ficar pronta, e o cinza de Preparando se lê sobre o chip (medidos no check:tela-senhas).
  */
@@ -101,6 +126,31 @@ export interface QuadroTv {
   ajustes: { tamanhos: Tamanhos; prontoMin: number; som: boolean };
   preparando: SenhaTv[];
   pronto: SenhaProntaTv[];
+  /** Quantas páginas o quadro tem no servidor (rodada 4, KDS-R1-13); servidor antigo: ausente = uma. */
+  paginas?: number;
+  pagina?: number;
+}
+
+/** Até quantas páginas a TV lê numa leitura (o mesmo teto do servidor, `MAX_PAGINAS_DO_QUADRO`). */
+export const MAX_PAGINAS_DO_QUADRO = 20;
+/** Quantas páginas do quadro a TV ainda precisa ler depois da 0 (servidor antigo, sem `paginas`: nenhuma). */
+export function paginasDoQuadro(r: { paginas?: unknown } | null | undefined): number {
+  const n = Number(r?.paginas);
+  return Number.isInteger(n) && n > 1 ? Math.min(n, MAX_PAGINAS_DO_QUADRO) : 1;
+}
+/**
+ * As páginas do quadro numa leitura só (rodada 4, KDS-R1-13): a 0 manda o resto (a hora, a loja, os ajustes) e as colunas
+ * se juntam na ordem das páginas, sem repetir senha (o quadro pode ter mudado entre uma página e a outra).
+ */
+export function juntarPaginasDoQuadro(paginas: readonly QuadroTv[]): QuadroTv {
+  const [primeira, ...resto] = paginas;
+  const prep = new Map<string, SenhaTv>();
+  const pront = new Map<string, SenhaProntaTv>();
+  for (const p of [primeira, ...resto]) {
+    for (const s of p.preparando ?? []) if (!prep.has(s.id)) prep.set(s.id, s);
+    for (const s of p.pronto ?? []) if (!pront.has(s.id)) pront.set(s.id, s);
+  }
+  return { ...primeira, preparando: [...prep.values()], pronto: [...pront.values()] };
 }
 
 /** A diferença entre o relógio do servidor e o da TV, em ms: a TV tira a senha na hora certa mesmo com o relógio dela errado. */
@@ -146,8 +196,10 @@ export function desvioPelasAmostras(amostras: readonly AmostraDoRelogio[], agora
 
 // ── Duas leituras sobrepostas (auditoria do KDS, rodada 2, KDS-R2-08). A TV descartava a resposta VÁLIDA de uma leitura
 // porque outra, pedida depois, já tinha saído — e se essa outra falhava, nada era aplicado: a senha que ficou pronta
-// naquele intervalo sumia sem nunca aparecer nem tocar. Agora a resposta válida mais nova fica guardada e entra se a
-// leitura que veio depois falhar; a que é ultrapassada por uma resposta válida mais nova continua descartada (V64). ──
+// naquele intervalo sumia sem nunca aparecer nem tocar. Rodada 4 (KDS-R2-08 parcial): com leituras CONTÍNUAS, cada resposta
+// voltando enquanto a seguinte já estava em voo, nenhuma entrava (as dez primeiras ficavam guardadas e só a 11ª, a do fim
+// do fluxo, aparecia). Agora a resposta válida mais nova que já CHEGOU entra na hora, mesmo com leitura mais nova pendente;
+// a resposta de uma leitura mais velha que a já aplicada continua descartada (V64 — comparar com a ÚLTIMA APLICADA). ──
 
 export interface ControleDeLeituras<T> {
   ultima: number; // o número da leitura mais nova pedida
@@ -164,16 +216,14 @@ export function pedirLeitura<T>(c: ControleDeLeituras<T>): number {
   c.ultimaFalhou = false;
   return c.ultima;
 }
-/** A leitura `seq` voltou com `valor`: o que aplicar na tela agora (ou null — guardado ou ultrapassado). */
+/** A leitura `seq` voltou com `valor`: o que aplicar na tela agora (ou null — ultrapassada por uma já aplicada). */
 export function leituraVoltou<T>(c: ControleDeLeituras<T>, seq: number, valor: T): T | null {
   if (seq <= c.aplicada) return null; // a tela já mostra uma resposta mais nova
-  if (seq === c.ultima || c.ultimaFalhou) {
-    c.aplicada = seq;
-    if (c.reserva && c.reserva.seq <= seq) c.reserva = null;
-    return valor;
-  }
-  if (!c.reserva || c.reserva.seq < seq) c.reserva = { seq, valor };
-  return null;
+  // Mais nova que a da tela: entra JÁ, mesmo com uma leitura mais nova ainda em voo (KDS-R2-08, rodada 4) — a que voltar
+  // depois substitui esta se for mais nova; se for mais velha, é descartada pela linha de cima.
+  c.aplicada = seq;
+  if (c.reserva && c.reserva.seq <= seq) c.reserva = null;
+  return valor;
 }
 /** A leitura `seq` falhou: a resposta guardada a aplicar agora (ou null). */
 export function leituraFalhou<T>(c: ControleDeLeituras<T>, seq: number): T | null {

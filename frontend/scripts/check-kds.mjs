@@ -830,14 +830,47 @@ try {
         { situacao: 'parado', motivo: 'A entrega é concluída no KDS de entrega.' },
       ],
     });
-    assert.equal(misto.texto, '3 pedidos finalizados · 2 seguiram para a próxima estação · 2 ficaram na tela: A entrega é concluída no KDS de entrega');
+    assert.equal(
+      misto.texto,
+      '2 pedidos finalizados · 1 pedido estava cancelado (saiu da tela) · 2 seguiram para a próxima estação · 2 ficaram na tela: A entrega é concluída no KDS de entrega',
+    );
     assert.equal(misto.erro, false);
+    // rodada 4: o canal cancelou antes do 1º avanço — zero concluídos, um cancelado: NÃO diz "1 pedido finalizado"
+    assert.deepEqual(k.avisoDoFinalizar({ avancados: 0, concluidos: 0, cancelados: 1, encaminhados: 0, parados: 0, resultados: [] }), {
+      texto: '1 pedido estava cancelado (saiu da tela)',
+      erro: false,
+    });
+    // cancelado e travado no mesmo lote: o cancelado saiu da tela, então não é "nada saiu"
+    assert.equal(
+      k.avisoDoFinalizar({ concluidos: 0, cancelados: 1, encaminhados: 0, parados: 1, resultados: [{ situacao: 'parado', motivo: 'Travado.' }] }).erro,
+      false,
+    );
     // resposta sem as contagens (servidor antigo): não inventa número pelas etapas
     assert.doesNotMatch(k.avisoDoFinalizar({ ok: true, avancados: 3 }).texto, /3/);
     // a tela usa a regra (e não volta ao `avancados`)
     const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
     assert.match(tela, /avisoDoFinalizar\(r\)/);
     assert.doesNotMatch(tela, /r\?\.avancados/);
+  });
+
+  caso('KDS-R4-01: o despacho soma pela linha da venda — o Burger em duas estações é 1×, duas Cocas distintas 2×', () => {
+    const itens = [
+      { comandaItemId: 'l1', descricao: 'Burger', quantidade: 1, status: 'ok' }, // cópia da Chapa
+      { comandaItemId: 'l2', descricao: 'Coca', quantidade: 1, status: 'ok' },
+      { comandaItemId: 'l3', descricao: 'Coca', quantidade: 1, status: 'ok' },
+      { comandaItemId: 'l1', descricao: 'Burger', quantidade: 1, status: 'ok' }, // cópia da Montagem
+    ];
+    const soma = (nome) => k.agregarItens(itens).filter((i) => i.descricao === nome).reduce((s, i) => s + Number(i.quantidade), 0);
+    assert.equal(soma('Burger'), 1); // antes: 2
+    assert.equal(soma('Coca'), 2);
+    // sem a linha da venda (cartão antigo), não junta; entre as cópias, o "Tirar" vence
+    assert.equal(k.consolidarCopias([{ descricao: 'X', quantidade: 1 }, { descricao: 'X', quantidade: 1 }]).length, 2);
+    const tirado = k.consolidarCopias([
+      { comandaItemId: 'l9', descricao: 'Burger', quantidade: 1, status: 'ok' },
+      { comandaItemId: 'l9', descricao: 'Burger', quantidade: 1, status: 'removido' },
+    ]);
+    assert.equal(tirado.length, 1);
+    assert.equal(tirado[0].status, 'removido');
   });
 
   caso('KDS-R3-05: 51 urgentes guardados e a leitura de 50 — o Ciente confirmado relê e o 51º aparece', () => {
@@ -859,8 +892,11 @@ try {
     const i = tela.indexOf('async function ciente(');
     const corpo = tela.slice(i, tela.indexOf('\n  }\n', i));
     const iConf = corpo.indexOf('marcarConfirmado(a.id)');
-    assert.ok(iConf > 0 && corpo.indexOf('pendentesNoLimiteRef.current', iConf) > iConf, 'depois do Ciente confirmado, confere a leitura cheia');
-    assert.ok(corpo.indexOf('recuperarPendentes()', iConf) > iConf, 'e relê os pendentes');
+    // rodada 4: a conferência da leitura cheia e a releitura moram em `reporPendentes` (a mesma do Ciente de outra tela)
+    assert.ok(iConf > 0 && corpo.indexOf('reporPendentes()', iConf) > iConf, 'depois do Ciente confirmado, repõe pela leitura cheia');
+    const iRepor = tela.indexOf('const reporPendentes = useCallback(');
+    const repor = tela.slice(iRepor, tela.indexOf('\n  }, [', iRepor));
+    assert.ok(iRepor > 0 && repor.includes('pendentesNoLimiteRef.current') && repor.includes('recuperarPendentes()'), 'confere a leitura cheia e relê os pendentes');
   });
 
   caso('KDS-R1-11 (rodada 3): o alerta só da Fritadeira que chega ANTES de o aparelho saber qual KDS é espera — não toca na Chapa', () => {

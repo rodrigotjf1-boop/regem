@@ -46,8 +46,9 @@ import { join, dirname } from 'node:path';
 import { X509Certificate, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, viasDaRetomada, relogioMonotono,
-  MARCA_DE_REIMPRESSAO, alvoDaReimpressaoOuRecusa, depoisDoCupom, reservaConferida, avisoAceito, daTentativa,
+  renderEscpos, LISTAR_IMPRESSORAS_PS, nomesDasImpressoras, enviarRawWindows, memoriaDeImpressos, retomadaDoCupom, relogioMonotono,
+  alvoDaReimpressaoOuRecusa, depoisDoCupom, reservaConferida, avisoAceito, daTentativa, SEM_RECIBO_NO_DISCO, leituraMaisNova,
+  idsDaDecisaoDaFilaAntiga,
 } from './escpos.mjs';
 import { imprimirRedeComEstado, estadoParaAnotar } from './impressora-estado.mjs';
 import { carregarEnvArquivo } from './decifrar-env.mjs';
@@ -233,8 +234,9 @@ let memoria = null;
 function carregarMemoria() {
   memoria = memoriaDeImpressos(MEMORIA);
 }
-function lembrarImpresso(id) {
-  memoria.lembrar(id);
+// Rodada 4 (IMP-R4-06, IMP-R2-07, IMP-R1-07): o recibo guarda a entrega incerta; cada via é anotada antes de sair.
+function lembrarImpresso(id, incerta = null) {
+  memoria.lembrar(id, { incerta });
 }
 // O "impresso" aceito pelo servidor: a memória dá o id por confirmado (sai com 48 h; o sem confirmação fica 35 dias — IMP-R2-07).
 // Os avisos levam a marca da TENTATIVA (`daTentativa(job)` — IMP-R3-02, rodada 3): o aviso repetido ou atrasado de uma reserva
@@ -297,6 +299,9 @@ const conexao = {
   busca: null, // a última busca: { em, motivo, duracaoMs, achou, como, passos }
   hosts: null, // a linha do Regem no hosts deste PC: { ip, em }
   hostsErro: null,
+  // EDGE-R4-05: o endereço confirmado que NÃO ficou gravado no .env.local ({ endereco, motivo, em }) — vale só até o serviço
+  // reiniciar; o ícone avisa e oferece tentar de novo. Some quando a gravação dá certo (ou um pareamento regrava o arquivo).
+  naoSalvo: null,
 };
 let portaApi = process.env.REGEM_PORTA_API || '3002';
 let ultimoIp = null; // o último IP que respondeu (fica em conexao.json: a busca começa por ele)
@@ -565,11 +570,19 @@ async function trocarServidor(endereco, usar) {
   }
   conexao.configurado = host;
   await usarServidor(host, 'digitado', t);
-  gravarEnderecoNoEnv(host);
-  return { ...t, endereco: host, usado: true, agora: conexao.alvo, hosts: conexao.hosts, hostsErro: conexao.hostsErro };
+  // EDGE-R4-05 (auditoria do edge, rodada 4): a troca devolvia `usado: true` mesmo quando o Windows recusava gravar o
+  // endereço no .env.local — a estação usava o novo em memória, a partida seguinte voltava ao antigo, só o log avisava e o
+  // ícone fechava a janela como sucesso. Agora o resultado da GRAVAÇÃO vai na resposta (`salvo`, `salvoErro`) e no estado do
+  // painel (`conexao.naoSalvo`): o ícone diz "vale só até o serviço reiniciar" e oferece tentar de novo.
+  const gravado = gravarEnderecoNoEnv(host);
+  return {
+    ...t, endereco: host, usado: true, salvo: gravado.ok, ...(gravado.ok ? {} : { salvoErro: gravado.motivo }),
+    agora: conexao.alvo, hosts: conexao.hosts, hostsErro: conexao.hostsErro,
+  };
 }
 
-// O endereço digitado vira o REGEM_API do `.env.local` (só esta linha muda; o segredo cifrado fica).
+// O endereço digitado vira o REGEM_API do `.env.local` (só esta linha muda; o segredo cifrado fica). Devolve { ok } ou
+// { ok: false, motivo } — sem gravar, o endereço vale só até o serviço reiniciar (EDGE-R4-05).
 function gravarEnderecoNoEnv(host) {
   try {
     const nova = `REGEM_API=https://${host}:${portaApi}/api/v1`;
@@ -580,8 +593,18 @@ function gravarEnderecoNoEnv(host) {
     writeFileSync(ENV_ARQ, linhas.join('\r\n'));
     process.env.REGEM_API = nova.slice('REGEM_API='.length);
     conexao.configurado = host;
+    conexao.naoSalvo = null;
+    return { ok: true };
   } catch (e) {
+    const c = String(e?.code || '');
+    const motivo = c === 'EPERM' || c === 'EACCES'
+      ? 'o Windows não deixou gravar a configuração deste PC (sem permissão no arquivo .env.local)'
+      : c === 'EBUSY'
+        ? 'o arquivo de configuração deste PC (.env.local) estava em uso'
+        : String(e?.message ?? e).slice(0, 160);
+    conexao.naoSalvo = { endereco: host, motivo, em: new Date().toISOString() };
     console.error(`  não consegui gravar o endereço novo em ${ENV_ARQ} (${e?.message ?? e}) — vale até reiniciar`);
+    return { ok: false, motivo };
   }
 }
 
@@ -618,7 +641,14 @@ async function renovarReserva(job) {
 // Devolve 'ok' | 'travou' (saiu incerto: o Windows não terminou no prazo — DP-2) | 'config' | 'falha' (não recebeu) |
 // 'parada' (respondeu: sem papel, tampa…) | 'pulado' (a reserva não é mais desta estação).
 async function imprimirJob(job, recebidoEm) {
-  if (memoria.tem(job.id)) { await confirmarImpresso(job); return 'ok'; }
+  if (memoria.tem(job.id)) {
+    // Já saiu (as confirmações se perderam): só confirma. A entrega incerta guardada no recibo volta ao estado da impressora
+    // (IMP-R4-06, rodada 4) — o reinício esvaziava o estado e a batida não dizia mais "confira a via".
+    const jaIncerta = memoria.incerta(job.id);
+    if (jaIncerta) anotar(job.equipamentoId, 'sem_resposta', jaIncerta);
+    await confirmarImpresso(job);
+    return 'ok';
+  }
   // IMP-R2-10: a reserva conferida no servidor (`reservaConferida`); sem a rota, o tempo de espera pelo relógio que só anda para
   // a frente — o ajuste da hora do Windows não alonga a reserva.
   const reservaMinha = reservaConferida({ renovar: () => renovarReserva(job), recebidoEm, compat: compatDaReserva, utilMs: RESERVA_UTIL_MS });
@@ -635,33 +665,44 @@ async function imprimirJob(job, recebidoEm) {
     return 'falha';
   }
   // IMP-R1-07: parte das vias já saiu numa vez anterior e os avisos ao servidor se perderam (o cupom voltou SEM a marca de
-  // reimpressão) — sai só o que faltava. Com a marca, o servidor soube e o conjunto volta marcado (decisão do dono).
-  const jaSairam = memoria.parcial(job.id);
-  const vias = viasDaRetomada(job.conteudo, job.vias, jaSairam);
+  // reimpressão) — sai só o que faltava. Com a marca, o servidor soube e o conjunto volta marcado (decisão do dono). Rodada 4: a
+  // via que começou e não se sabe se saiu (o programa parou no meio) conta como saída incerta — não se repete (`retomadaDoCupom`).
+  const ret = retomadaDoCupom({ conteudo: job.conteudo, vias: job.vias, jaSairam: memoria.parcial(job.id), interrompida: memoria.interrompida(job.id) });
+  const vias = ret.vias;
   const buffer = renderEscpos(job.conteudo, job.largura || 80, job.linguagem, job.codepage);
   let enviadas = 0;
   let ultimoErro = null;
   let parada = null;
-  let incerta = null; // IMP-R1-08: o Windows recebeu a via e não confirmou o fim — saiu, mas "confira a via"
+  let incerta = ret.incerta; // IMP-R1-08: o Windows recebeu a via e não confirmou o fim — saiu, mas "confira a via"
   let travou = false; // DP-2: o Windows não terminou o envio no prazo (a via conta como saída incerta)
   let perdeu = false; // IMP-R2-10: a reserva passou a outro no meio das vias
-  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada && !perdeu; t++) {
+  let semRecibo = false; // IMP-R2-07 (rodada 4): a anotação da via não ficou no disco — a via não sai
+  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada && !perdeu && !semRecibo; t++) {
     try {
       while (enviadas < vias) {
         if (!(await reservaMinha())) { perdeu = true; break; }
-        if (local) {
-          const w = await enviarWindows(job.dispositivo, buffer);
-          if (w?.incerta) incerta = w.detalhe;
-          if (w?.travou) travou = true;
-        } else {
-          const r = await imprimirRedeComEstado({ host: job.host, porta: job.porta || 9100, buffer });
-          // IMP-R2-14: a via "pronta" depois de uma incerta não apaga o aviso de conferir a primeira.
-          const anotarComo = estadoParaAnotar(!!incerta, r);
-          if (anotarComo) anotar(job.equipamentoId, anotarComo, r.detalhe);
-          if (r.incerta) incerta = r.detalhe;
-          if (!r.saiu) { parada = r; break; }
+        // Rodada 4 (IMP-R1-07/IMP-R2-07): a via só sai com a anotação "começou" NO DISCO; depois dela, o progresso de CADA via
+        // (antes só no fim da série ou na falha — o programa morto entre a 1ª e a 2ª imprimia as duas de novo).
+        if (!memoria.comecarVia(job.id, ret.base + enviadas + 1)) { semRecibo = true; break; }
+        try {
+          if (local) {
+            const w = await enviarWindows(job.dispositivo, buffer);
+            if (w?.incerta) incerta = w.detalhe;
+            if (w?.travou) travou = true;
+          } else {
+            const r = await imprimirRedeComEstado({ host: job.host, porta: job.porta || 9100, buffer });
+            // IMP-R2-14: a via "pronta" depois de uma incerta não apaga o aviso de conferir a primeira.
+            const anotarComo = estadoParaAnotar(!!incerta, r);
+            if (anotarComo) anotar(job.equipamentoId, anotarComo, r.detalhe);
+            if (r.incerta) incerta = r.detalhe;
+            if (!r.saiu) { parada = r; memoria.lembrarParcial(job.id, ret.base + enviadas); break; } // esta via não saiu
+          }
+        } catch (e) {
+          memoria.lembrarParcial(job.id, ret.base + enviadas); // não foi entregue: a via que "começou" não saiu
+          throw e;
         }
         enviadas++;
+        memoria.lembrarParcial(job.id, ret.base + enviadas);
       }
     } catch (e) {
       ultimoErro = e.message;
@@ -670,7 +711,7 @@ async function imprimirJob(job, recebidoEm) {
   }
   if (perdeu) {
     // Não é mais desta estação: não confirma nem dá erro (o dono da reserva cuida). As vias que já saíram ficam anotadas.
-    if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
+    if (enviadas > 0) memoria.lembrarParcial(job.id, ret.base + enviadas);
     console.error(`  ? ${String(job.id).slice(0, 8)}: a reserva passou a outro no meio (${enviadas}/${vias} vias) — não confirmo`);
     return 'pulado';
   }
@@ -680,7 +721,7 @@ async function imprimirJob(job, recebidoEm) {
       // a memória ficava sem as vias que já tinham saído: a volta sem a marca imprimia o conjunto inteiro de novo como original.
       // Agora, ANTES do aviso, este PC anota as vias que saíram (como no caminho do erro, mais abaixo); com a marca, o conjunto
       // sai de novo, marcado (decisão do dono — `viasDaRetomada`).
-      if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
+      if (enviadas > 0) memoria.lembrarParcial(job.id, ret.base + enviadas);
       await avisar(`/impressao/${job.id}/interrompido`, { motivo: parada.detalhe || parada.estado, ...daTentativa(job) });
       console.error(`  ⏸ ${String(job.id).slice(0, 8)} interrompido (${parada.detalhe}) — volta inteiro, marcado`);
       registrar(job, 'interrompido');
@@ -691,11 +732,14 @@ async function imprimirJob(job, recebidoEm) {
     return 'parada';
   }
   if (enviadas >= vias) {
-    lembrarImpresso(job.id); // ANTES da confirmação
+    lembrarImpresso(job.id, incerta); // ANTES da confirmação (com a incerteza — IMP-R4-06)
     await confirmarImpresso(job);
-    if (local) anotar(job.equipamentoId, incerta ? 'sem_resposta' : 'pronta', incerta);
-    if (incerta) console.error(`  ? ${String(job.id).slice(0, 8)} -> usb:${job.dispositivo}: ${incerta}`);
-    registrar(job, 'impresso');
+    // A via interrompida no meio (rodada 4) é incerta também na impressora de rede (a de agora pode ter saído "pronta").
+    if (local || ret.incerta) anotar(job.equipamentoId, incerta ? 'sem_resposta' : 'pronta', incerta);
+    if (incerta) console.error(`  ? ${String(job.id).slice(0, 8)} -> ${local ? 'usb:' + job.dispositivo : job.impressora || job.host}: ${incerta}`);
+    // IMP-R4-07 (rodada 4): o histórico do cupom AUTOMÁTICO dizia "impresso" com a própria estação pedindo conferência (o manual
+    // já dizia "incerto" — IMP-R3-07): agora a entrega incerta chega ao histórico e ao ícone ("confira a via").
+    registrar(job, incerta ? 'incerto' : 'impresso');
     if (job.equipamentoId) {
       ultimoDe.set(job.equipamentoId, {
         conteudo: job.conteudo, largura: job.largura, linguagem: job.linguagem, codepage: job.codepage,
@@ -707,9 +751,10 @@ async function imprimirJob(job, recebidoEm) {
   }
   // Parte das vias saiu e o resto falhou (IMP-R1-07): a fila devolve com a marca de reimpressão. ANTES do aviso, este PC
   // anota quantas saíram (somando as de uma volta anterior): se o aviso se perder, a volta imprime só o resto.
-  if (enviadas > 0) memoria.lembrarParcial(job.id, jaSairam && !String(job.conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO) ? jaSairam + enviadas : enviadas);
+  if (semRecibo) ultimoErro = SEM_RECIBO_NO_DISCO; // rodada 4: nada saiu por falta do recibo — a impressora não tem culpa
+  if (enviadas > 0) memoria.lembrarParcial(job.id, ret.base + enviadas);
   await avisar(`/impressao/${job.id}/erro`, { erro: ultimoErro, ...(enviadas > 0 ? { parcial: true } : {}), ...daTentativa(job) });
-  anotar(job.equipamentoId, local ? 'erro' : 'sem_resposta', ultimoErro);
+  if (!semRecibo) anotar(job.equipamentoId, local ? 'erro' : 'sem_resposta', ultimoErro);
   registrar(job, 'falhou');
   console.error(`  ✗ ${String(job.id).slice(0, 8)} não saiu (${enviadas}/${vias} vias): ${ultimoErro}`);
   return 'falha';
@@ -765,11 +810,15 @@ async function rodarFila(chave) {
 // ===== BATIDA (a cada minuto) =====
 // Devolve true quando trouxe a lista de impressoras desta estação (IMP-R2-08: o "Reimprimir o último" bate antes e confere).
 let impressorasEm = null; // quando a lista veio (relógio monotônico)
+// IMP-R2-08 (rodada 4): a batida do "Reimprimir o último" e a de minuto em minuto correm juntas — só a resposta da leitura pedida
+// por ÚLTIMO vale (`leituraMaisNova`); a lista antiga que chega depois não substitui a mais nova.
+const ordemDaLista = leituraMaisNova();
 async function bater() {
   await atualizarImpressorasWindows();
   const lista = [...estados].map(([equipamentoId, e]) => ({ equipamentoId, ...e }));
   try {
     const inicio = Date.now();
+    const vez = ordemDaLista.comecar(); // a vez é de quando a leitura SAI para o servidor
     const r = await api('POST', '/impressao/estacao/batida', { versao: VERSAO, maquina: MAQUINA, impressoras: impressorasDoWindows, estados: lista }, 15000);
     if (r.status === 401) {
       marcarRecusa(r);
@@ -778,8 +827,11 @@ async function bater() {
     if (r.status < 500) marcarResposta({ ip: r.ip, ms: Date.now() - inicio }); // o tempo de resposta que o ícone mostra
     // As impressoras ligadas nesta estação (o painel mostra cada uma, mesmo antes do primeiro cupom).
     if (r.status < 300 && Array.isArray(r.json?.impressoras)) {
-      impressorasDaEstacao = r.json.impressoras;
-      impressorasEm = relogioMonotono();
+      // A lista de uma leitura pedida DEPOIS já foi aplicada: ela é a mais nova (true — a lista que vale está em uso).
+      if (ordemDaLista.aplicar(vez)) {
+        impressorasDaEstacao = r.json.impressoras;
+        impressorasEm = relogioMonotono();
+      }
       return true;
     }
   } catch { /* rede: a próxima batida tenta */ }
@@ -982,8 +1034,11 @@ async function decidirFilaAntiga(corpo) {
   if (!API) throw new Error('A estação ainda não foi pareada.');
   const acao = corpo?.acao;
   if (acao !== 'imprimir' && acao !== 'descartar') throw new Error('Ação inválida: imprimir ou descartar.');
-  const ids = Array.isArray(corpo?.ids) ? corpo.ids.filter((x) => typeof x === 'string').slice(0, 200) : undefined;
-  const r = await api('POST', '/impressao/estacao/retidos', { acao, ...(ids ? { ids } : {}) }, 15000);
+  // IMP-R2-04 (rodada 4): sempre com os ids que o diálogo mostrou — sem eles, recusa sem fazer nada (o servidor decidia pela
+  // última lista que esta estação LEU, trocada pela leitura de 30 em 30 s com a confirmação aberta).
+  const escolha = idsDaDecisaoDaFilaAntiga(corpo?.ids);
+  if (escolha.recusa) throw new Error(escolha.recusa);
+  const r = await api('POST', '/impressao/estacao/retidos', { acao, ids: escolha.ids }, 15000);
   if (r.status >= 400) throw new Error(r.json?.message || `o servidor recusou (HTTP ${r.status})`);
   await lerRetidos();
   return { ok: true, feitos: r.json?.feitos ?? 0 };
@@ -1010,6 +1065,7 @@ async function parearPeloPainel(codigo, endereco) {
   // Lê o .env.local novo no lugar do antigo (as variáveis do arquivo anterior saem antes).
   for (const k of ['REGEM_API', 'REGEM_CA', 'ESTACAO_ID', 'ESTACAO_SEGREDO', 'ESTACAO_NOME']) delete process.env[k];
   carregarEnvArquivo(ENV_ARQ);
+  conexao.naoSalvo = null; // o pareamento regravou o .env.local com o endereço dele (EDGE-R4-05)
   geracaoDaConexao++; // o endereço do pareamento novo vence a busca que estava em curso (EDGE-R3-05)
   if (aplicarConfig()) {
     iniciarConexao();

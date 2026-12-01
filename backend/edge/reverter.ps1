@@ -218,6 +218,67 @@ function Restaurar-WebDoTar($webTar, $raiz, $desfeito, $diario, $tarExe) {
   Mover $extraido $webAtual
 }
 
+# A versao "X.Y.Z" como texto comparavel (cada parte com 6 digitos); $null se nao e uma versao.
+function Chave-DaVersao($v) {
+  if ("$v".Trim() -notmatch '^(\d+)\.(\d+)\.(\d+)$') { return $null }
+  return ('{0:D6}.{1:D6}.{2:D6}' -f [int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+}
+
+# EDGE-R4-02 (auditoria do edge, rodada 4): o backup era escolhido pelo NOME da pasta (a data do relogio). Com o relogio
+# recuado entre duas atualizacoes - a v1 guardada as 02h, a v2 a 01h -, "voltar uma versao" a partir da v3 carregava a v1
+# (dist, site e APP_VERSION 1.0.0) e terminava "ok". Agora a escolha segue a ASSOCIACAO que o atualizar.ps1 grava no backup
+# (instalacao.json: de, para e um numero de ordem que nao depende do relogio): vale o backup produzido pela instalacao da
+# versao ATIVA (para = APP_VERSION; o maior numero de ordem, se a mesma versao foi instalada de novo). Backup com a associacao
+# de OUTRA instalacao nunca vale (o .exe que trocou a versao nao deixa backup: nada a voltar).
+# Copias LEGADAS (de um atualizar.ps1 anterior a esta regra, sem a associacao): a maior versao guardada (versao.txt) ABAIXO
+# da ativa - a ordem das versoes, nunca a do relogio. Sem versao.txt (ate a 1.29.x) nao ha outra informacao: o nome, como antes.
+# Devolve a pasta (DirectoryInfo) ou $null; $script:ComoEscolheu diz por qual regra, $script:SemBackupMotivo o porque de nao ter.
+function Escolher-BackupDaReversao($raiz, $versaoAtual) {
+  $script:ComoEscolheu = $null
+  $script:SemBackupMotivo = $null
+  $associados = @(); $legados = @(); $outros = 0
+  foreach ($b in @(Get-ChildItem -LiteralPath $raiz -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue |
+      Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'dist') })) {
+    $arq = Join-Path $b.FullName 'instalacao.json'
+    if (Test-Path -LiteralPath $arq) {
+      $o = $null
+      try { $o = [System.IO.File]::ReadAllText($arq) | ConvertFrom-Json } catch { }
+      $seq = [int64]0
+      if ($o -and [int64]::TryParse("$($o.seq)", [ref]$seq) -and "$($o.para)".Trim() -eq "$versaoAtual".Trim()) {
+        $associados += , @{ pasta = $b; seq = $seq }
+      } else { $outros++ }
+      continue
+    }
+    $legados += $b
+  }
+  if ($associados.Count) {
+    $script:ComoEscolheu = "o backup que a instalacao da versao $versaoAtual produziu"
+    return ($associados | Sort-Object -Property @{ Expression = { $_.seq } } -Descending | Select-Object -First 1).pasta
+  }
+  $chaveAtual = Chave-DaVersao $versaoAtual
+  $comVersao = @(); $semVersao = @()
+  foreach ($b in $legados) {
+    $v = $null
+    try { $v = ([System.IO.File]::ReadAllText((Join-Path $b.FullName 'versao.txt'))).Trim() } catch { }
+    $k = Chave-DaVersao $v
+    if ($k) {
+      if (-not $chaveAtual -or [string]::CompareOrdinal($k, $chaveAtual) -lt 0) { $comVersao += , @{ pasta = $b; k = $k } }
+    } else { $semVersao += $b }
+  }
+  if ($comVersao.Count) {
+    $script:ComoEscolheu = 'copia legada: a maior versao guardada abaixo da ativa'
+    return ($comVersao | Sort-Object -Property @{ Expression = { $_.k } } -Descending | Select-Object -First 1).pasta
+  }
+  if ($semVersao.Count) {
+    $script:ComoEscolheu = 'copia legada sem versao.txt: pelo nome da pasta'
+    return ($semVersao | Sort-Object Name -Descending | Select-Object -First 1)
+  }
+  $script:SemBackupMotivo = if ($outros -or $legados.Count) {
+    "Nenhum backup da versao ativa ($versaoAtual) em $raiz - os guardados sao de outras instalacoes. Nada para reverter."
+  } else { "Nenhum backup com versao anterior em $raiz. Nada para reverter." }
+  return $null
+}
+
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
 if (-not $trava) { Diga "Uma atualizacao ou reversao ja esta rodando - saindo sem mexer em nada."; exit 1 }
 
@@ -241,11 +302,11 @@ try {
   $cloud = "$($cfg.CLOUD_API)".TrimEnd("/")
   $porta = if ($cfg.PORT) { $cfg.PORT } else { "3001" }
 
-  # Backup mais recente que tem codigo para voltar (os "falhou-*" da atualizacao ficam de fora).
-  $bak = Get-ChildItem -LiteralPath $Raiz -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue |
-    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'dist') } |
-    Sort-Object Name -Descending | Select-Object -First 1
-  if (-not $bak) { throw "Nenhum backup com versao anterior em $Raiz. Nada para reverter." }
+  # O backup da versao ATIVA, pela associacao gravada na atualizacao - nunca pela data do nome (EDGE-R4-02). Os "falhou-*" da
+  # atualizacao ficam de fora.
+  $bak = Escolher-BackupDaReversao $Raiz $versaoAtual
+  if (-not $bak) { throw $script:SemBackupMotivo }
+  Diga "Backup escolhido: $($bak.Name) ($($script:ComoEscolheu))."
   $vArq = Join-Path $bak.FullName 'versao.txt'
   $script:alvo = if (Test-Path $vArq) { ([System.IO.File]::ReadAllText($vArq)).Trim() } else { $null }
   if (-not $script:alvo) {
@@ -260,7 +321,8 @@ try {
   Prog "revertendo" 20
 
   Parar-Servicos
-  $desfeito = Join-Path $Raiz ("revertido-{0}" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
+  # Nome exclusivo: com o relogio recuado, a data pode repetir a de uma reversao anterior (EDGE-R3-03, rodada 4).
+  $desfeito = Destino-Exclusivo (Join-Path $Raiz ("revertido-{0}" -f (Get-Date -Format "yyyyMMdd-HHmmss")))
   New-Item -ItemType Directory -Force $desfeito | Out-Null
 
   foreach ($it in $script:ItensDaVersao) {
@@ -315,7 +377,14 @@ try {
   $motivo = if ($script:alvo) { Checar-Saude $porta $script:alvo 150 } else { Checar-Saude $porta '' 150 }
   # O backup foi consumido: o que sobrou dele (dump, scripts) vai junto com a versao afastada (DP-5: so apaga a pasta vazia).
   $copiaGuardada = Guardar-SobrasDoBackup $bak.FullName $desfeito $nomeDoDump
-  Podar $Raiz 'revertido-*' 1
+  # EDGE-R3-03 (rodada 4): a pasta DESTA reversao (onde a copia do banco acabou de ser guardada) nunca e podada - com o
+  # relogio recuado, uma reversao anterior tinha nome "mais novo" e a poda levava a unica copia do banco.
+  Podar $Raiz 'revertido-*' 1 $desfeito
+  # E o caminho e conferido DE NOVO antes de informar: a orientacao so diz "guardada" com o arquivo la.
+  if ($copiaGuardada -and -not (Test-Path -LiteralPath $copiaGuardada)) {
+    Diga "(aviso) a copia do banco nao esta mais em $copiaGuardada."
+    $copiaGuardada = $null
+  }
   if ($falhaDoBanco) {
     # O programa voltou, o banco NAO: nunca "restaurada". A copia do banco (quando havia) ficou junto da versao afastada
     # (revertido-*) ou, se nao se moveu, na pasta do backup - a orientacao so diz "guardada" com o arquivo conferido (EDGE-R2-13).

@@ -11,13 +11,14 @@ import {
 } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
 import {
   adicionaisDoCanalPorItem,
   escolhasDoCanalQueFaltam,
+  escolhasDoTexto,
   linhasDasEscolhas,
   SEPARADOR_ESCOLHAS,
   separarEscolhas,
@@ -62,7 +63,10 @@ import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
-import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
+import { type JobImpressao } from '../../common/impressao-destino';
+import { fichaNaoGravada, gravarFichasDaEtapa } from './fichas-da-etapa';
+import { VERSAO_DO_TRABALHO, ehDeEtiqueta, etiquetaDeTeste, listaDeFilasDoWindows, versaoVista } from './fila-impressao-regras';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { dataHoraNoFuso, hojeISO } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { FUSO_SQL, instanteDe } from '../../common/fuso-sql';
@@ -92,6 +96,8 @@ import {
   tirarVaiDoKdsDaRede,
 } from '../../common/vai-da-loja';
 import { ACOES_KDS, type AtorKds } from './kds-auditoria';
+import { sqlVistoCobreAlteracao, sqlVistoCobreCancelado, vistoCobreAlteracao } from '../../common/visto-do-kds';
+import { consolidarCopiasDaLinha } from './itens-do-despacho';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -126,16 +132,20 @@ export interface ItemProducao {
 /** A marca do item que entrou numa alteração, no fim da linha da via (cozinha e entregador). */
 const MARCA_NOVO = ' << NOVO';
 
-/** O cartão alterado (mig 362) que a cozinha ainda não viu: o aviso grande e o som ficam até o "Visto". */
-export const alteracaoNaoVista = (p: { alteradoEm?: Date | string | null; vistoEm?: Date | string | null }) =>
-  p.alteradoEm != null && (p.vistoEm == null || new Date(p.vistoEm).getTime() < new Date(p.alteradoEm).getTime());
+/**
+ * O cartão alterado (mig 362) que a cozinha ainda não viu: o aviso grande e o som ficam até o "Visto" DESTA alteração (o Visto
+ * de uma alteração mais velha, dado depois pelo relógio, não cobre a nova — KDS-R1-02, mig 536: `common/visto-do-kds.ts`).
+ */
+export const alteracaoNaoVista = (p: {
+  alteradoEm?: Date | string | null;
+  vistoEm?: Date | string | null;
+  vistoEvento?: string | null;
+  vistoRevisao?: Date | string | null;
+}) => p.alteradoEm != null && !vistoCobreAlteracao(p, p.alteradoEm);
 
-/** O item tirado numa alteração que a cozinha ainda não viu: fica no cartão, riscado, até o "Visto". */
+/** O item tirado numa alteração que a cozinha ainda não viu: fica no cartão, riscado, até o "Visto" daquela alteração. */
 const tiradoAindaNaoVisto = (p: any, i: any) =>
-  i.status === 'removido' &&
-  i.mudouEm != null &&
-  p.alteradoEm != null &&
-  (p.vistoEm == null || new Date(i.mudouEm).getTime() > new Date(p.vistoEm).getTime());
+  i.status === 'removido' && i.mudouEm != null && p.alteradoEm != null && !vistoCobreAlteracao(p, i.mudouEm);
 
 
 // Item da venda que NÃO vai para a produção (a lata, o item sem produto ligado): a via completa o lista em letra pequena,
@@ -848,6 +858,8 @@ export class ProducaoPedidoService {
           quantidade: String(it.quantidade),
           complementosTexto: it.complementosTexto ?? null,
           observacao: it.observacao ?? null,
+          // O tempo do item ao entrar (mig 536, KDS-R4-05): a alteração recalcula o prazo do cartão sem o catálogo de depois.
+          tempoPreparoMin: Number(it.produto?.tempoPreparoMin) || null,
         })),
       );
       cartoes.push(cartao);
@@ -1051,7 +1063,7 @@ export class ProducaoPedidoService {
       const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps);
       if (faltam) {
         compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
-        if (comps.length) escolhas = [...escolhas, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+        if (comps.length) escolhas = [...escolhas, ...escolhasDoTexto(faltam)];
       }
       daProducao.push({
         produto: p ?? produtoDoCanalSemCadastro(ci.descricao),
@@ -1666,8 +1678,10 @@ export class ProducaoPedidoService {
     alvoPreferido?: string | string[] | null,
     via: string = 'cliente',
     impressorasPerfil?: string[] | null, // S5 — impressoras direcionadas ao perfil deste cupom
-    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null } = {},
-  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[] }> {
+    // `junto`: outras vias que entram na MESMA gravação (a cozinha do pedido alterado — IMP-R1-31, rodada 4); `juntoGravado` diz
+    // que entraram (nas saídas antes da gravação, não entram: quem pediu grava sozinho).
+    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; junto?: (typeof impressaoJob.$inferInsert)[] } = {},
+  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[]; juntoGravado?: boolean }> {
     // Loja com servidor local ATIVO: a impressora está na rede dela e quem imprime é o worker
     // do servidor (a venda feita na nuvem desce e o EdgeImpressaoProcessor gera o cupom lá).
     // O job da nuvem ficava 'pendente' até o expurgo de 2 dias sem ninguém consumir — e, se a
@@ -1764,6 +1778,23 @@ export class ProducaoPedidoService {
       }
     }
 
+    // IMP-R4-05 (auditoria da Impressão, rodada 4, 30/11/2026): a via ALTERADA vai às impressoras que já tinham a via (a LISTA —
+    // o destino), e a quantidade de cada uma se resolve à parte: a da regra do documento; a que não está mais na regra, a que a
+    // via original levou. Antes, com a lista, a regra nem era lida e a via saía com as da impressora — o caixa com 2 na regra
+    // recebia 1.
+    if (Array.isArray(alvoPreferido) && printers.length && opcoes.documento && !opcoes.reimpressao) {
+      for (const a of alvosDoDocumento(await regrasDaLoja(this.db, tenantId, unidadeId), opcoes.documento, null) ?? []) viasDaRegra.set(a.id, a.vias);
+      const semRegra = printers.filter((p) => !viasDaRegra.has(p.id)).map((p) => p.id);
+      if (semRegra.length && comandaId) {
+        const antes = await this.db
+          .select({ equipamentoId: impressaoJob.equipamentoId, vias: impressaoJob.vias })
+          .from(impressaoJob)
+          .where(and(eq(impressaoJob.tenantId, tenantId), eq(impressaoJob.comandaId, comandaId), eq(impressaoJob.via, via), inArray(impressaoJob.equipamentoId, semRegra), isNotNull(impressaoJob.vias)))
+          .orderBy(desc(impressaoJob.criadoEm), desc(impressaoJob.id));
+        for (const x of antes) if (x.equipamentoId && !viasDaRegra.has(x.equipamentoId)) viasDaRegra.set(x.equipamentoId, Number(x.vias));
+      }
+    }
+
     // (0.5) impressoras DIRECIONADAS ao perfil deste cupom (S5). Quando o perfil tem
     // impressoras associadas, elas mandam — o fallback abaixo (terminal/faz_cupom) só
     // entra se nenhuma for válida (config trocada). Vias saem de cada impressora.
@@ -1849,9 +1880,11 @@ export class ProducaoPedidoService {
       aviso = `Reimpressão enviada só para a ${validos[0].nome}. Para sair na impressora deste PC, pareie o PC como terminal de PDV e escolha a impressora de cupom dele.`;
     }
 
-    // Um comando para todas (a regra pode ter várias impressoras).
-    await this.db.insert(impressaoJob).values(
-      validos.map((p) => ({
+    // Um comando para todas (a regra pode ter várias impressoras) — e, na via do pedido ALTERADO, também as da cozinha (`junto`,
+    // IMP-R1-31 da rodada 4): a falha da via do caixa não deixa mais a produção alterada sem nenhuma via do cliente.
+    await this.db.insert(impressaoJob).values([
+      ...(opcoes.junto ?? []),
+      ...validos.map((p) => ({
         tenantId,
         unidadeId,
         equipamentoId: p.id,
@@ -1861,8 +1894,14 @@ export class ProducaoPedidoService {
         conteudo,
         vias: viasDaRegra.get(p.id) ?? null, // as da regra; vazio = as da impressora
       })),
-    );
-    return { enfileirados: validos.length, aviso, impressoras: validos.map((p) => p.nome), equipamentos: validos.map((p) => p.id) };
+    ]);
+    return {
+      enfileirados: validos.length,
+      aviso,
+      impressoras: validos.map((p) => p.nome),
+      equipamentos: validos.map((p) => p.id),
+      ...(opcoes.junto?.length ? { juntoGravado: true } : {}),
+    };
   }
 
   // ===== Fila de impressão (worker do edge; auth por token servidor_local) =====
@@ -1908,12 +1947,14 @@ export class ProducaoPedidoService {
             and (j.criado_em >= now() - make_interval(mins => ${MINUTOS_FILA_ANTIGA}) or j.liberado_em is not null)`
       : sql`and e.estacao_id is null`;
     const maquina = estacaoId ? `estacao:${estacaoId}` : agente.maquina?.trim() || null;
-    const dispositivos = Array.isArray(agente.dispositivos)
-      ? agente.dispositivos.map((d) => String(d)).filter(Boolean).slice(0, 100)
-      : null;
+    // IMP-R4-04 (rodada 4, 30/11/2026): a lista era cortada nas 100 primeiras — o PC com 101 filas do Windows e a impressora USB
+    // recém-cadastrada na 101ª nunca recebia o trabalho dela (duas consultas devolviam zero). Agora vale a lista inteira, sem
+    // repetidos, até `MAX_FILAS_DO_WINDOWS`, num parâmetro só (o tamanho não muda a consulta — um jsonb; o drizzle abre a lista
+    // do JS em um parâmetro por item).
+    const dispositivos = listaDeFilasDoWindows(agente.dispositivos);
     // Nome instalado no Windows do agente (Get-Printer). Lista vazia = nenhuma USB aqui.
     const instalada = dispositivos?.length
-      ? sql`e.dispositivo in (${sql.join(dispositivos.map((d) => sql`${d}`), sql`, `)})`
+      ? sql`e.dispositivo in (select jsonb_array_elements_text(${JSON.stringify(dispositivos)}::jsonb))`
       : sql`false`;
     const filtroMaquina = !maquina || estacaoId
       ? sql``
@@ -1995,7 +2036,8 @@ export class ProducaoPedidoService {
     if (!m || !Array.isArray(dispositivos)) return;
     let porMaquina = this.agentesVistos.get(tenantId);
     if (!porMaquina) this.agentesVistos.set(tenantId, (porMaquina = new Map()));
-    porMaquina.set(m, { dispositivos: dispositivos.map(String).slice(0, 100), em: Date.now() });
+    // A MESMA lista que a fila usa (IMP-R4-04): o nome repetido na 101ª fila de outro caixa também impede fixar a máquina errada.
+    porMaquina.set(m, { dispositivos: listaDeFilasDoWindows(dispositivos) ?? [], em: Date.now() });
     if (this.agentesVistos.size > 20_000) {
       const corte = Date.now() - 10 * 60_000;
       for (const [t, mm] of this.agentesVistos) {
@@ -2014,6 +2056,10 @@ export class ProducaoPedidoService {
   }
 
   async marcarImpresso(tenantId: string, jobId: string, maquina?: string | null, estacaoId?: string | null, incerta?: unknown) {
+    // IMP-R4-03 (auditoria da Impressão, rodada 4, 30/11/2026): a confirmação REPETIDA de um cupom já impresso (a resposta da 1ª
+    // se perdeu e o agente reenviou) gravava de novo e passava pela saúde da impressora — zerava as falhas e tirava o aviso que a
+    // falha de OUTRO cupom tinha posto nela (e trocava "sem resposta" por "pronta"). Agora só a 1ª confirmação (a TRANSIÇÃO para
+    // impresso, na gravação) mexe na saúde; a repetição responde `repetido` (o recibo segue idempotente para o PC).
     const [job] = await this.db
       .update(impressaoJob)
       .set({ status: 'impresso', impressoEm: new Date(), claimPor: null, claimAte: null })
@@ -2021,10 +2067,18 @@ export class ProducaoPedidoService {
         and(
           eq(impressaoJob.id, jobId),
           eq(impressaoJob.tenantId, tenantId),
+          ne(impressaoJob.status, 'impresso'),
           estacaoId ? daEstacao(estacaoId, tenantId) : undefined,
         ),
       )
       .returning({ equipamentoId: impressaoJob.equipamentoId });
+    if (!job) {
+      const [ja] = await this.db
+        .select({ status: impressaoJob.status })
+        .from(impressaoJob)
+        .where(and(eq(impressaoJob.id, jobId), eq(impressaoJob.tenantId, tenantId), estacaoId ? daEstacao(estacaoId, tenantId) : undefined));
+      if (ja?.status === 'impresso') return { ok: true, repetido: true };
+    }
     if (estacaoId && !job) throw new NotFoundException('Impressão não encontrada nas impressoras desta estação.');
     // Aprende a máquina dona da impressora USB na primeira impressão CONFIRMADA (mig 267) —
     // a loja não configura nada. Não aprende quando outra máquina tem o mesmo nome instalado.
@@ -2089,7 +2143,12 @@ export class ProducaoPedidoService {
     // mesma tentativa é reconhecida ("repetido") sem contar outra vez.
     const quem = estacaoId ? `estacao:${estacaoId}` : maquina?.trim() || null;
     const tentativa = quem ? tentativaDoAviso(tentativaDoPc) : null;
-    const daTentativa = quem ? sql` and status = 'enviando' and ${daReserva(quem, tentativa)}` : sql` and status = 'enviando'`;
+    // IMP-R1-04 (rodada 4, 30/11/2026 — instalação mista): o aviso no formato ANTIGO (sem a máquina) valia para qualquer reserva
+    // em curso e soltava a de um agente IDENTIFICADO (B) no meio da impressão. Agora ele só vale para a reserva feita também sem
+    // identificação (a do agente antigo, `cloud#…`, ou a anterior à marca, sem `claim_por`); a do identificado vence no prazo dela.
+    const daTentativa = quem
+      ? sql` and status = 'enviando' and ${daReserva(quem, tentativa)}`
+      : sql` and status = 'enviando' and (claim_por is null or split_part(claim_por, '#', 1) = 'cloud')`;
     let r: any;
     if (definitivo) {
       r = await this.db.execute(sql`
@@ -2278,7 +2337,7 @@ export class ProducaoPedidoService {
     return lista;
   }
 
-  /** `imprimir` libera (sai na hora); `descartar` tira da fila (situação `descartado`). Sem `ids`: os 100 da lista da estação. */
+  /** `imprimir` libera (sai na hora); `descartar` tira da fila (situação `descartado`). Sem `ids`: imprimir = os 100 da lista lida; descartar = 409. */
   async decidirRetidos(tenantId: string, estacaoId: string, dto: any) {
     const acao = dto?.acao;
     if (acao !== 'imprimir' && acao !== 'descartar') throw new BadRequestException('Ação inválida: imprimir ou descartar.');
@@ -2293,6 +2352,13 @@ export class ProducaoPedidoService {
     // Rodada 3 (IMP-R2-04, 30/11/2026): "a lista que a estação mostra" é a que ela LEU por último (`listaLidaDaEstacao`), não uma
     // releitura na hora — com uma liberação no meio, a releitura trazia o 101º que ninguém viu. Sem a lista lida (o servidor
     // reiniciou, passou de 15 min): recusa e pede para abrir a lista de novo.
+    // Rodada 4 (IMP-R2-04, 30/11/2026): nem a lista LIDA basta para DESCARTAR — a estação relê a cada 30 s e, com a confirmação
+    // aberta, a releitura trocava a lista: o descarte sem ids levava o 101º que o diálogo não mostrava. Descartar (o que não
+    // volta) só com os ids que o diálogo mostrou; a estação antiga (sem ids) recebe a recusa que pede para atualizar.
+    if (!ids && acao === 'descartar')
+      throw new ConflictException(
+        'Para descartar, este PC precisa mandar os cupons que a lista mostrou: atualize a estação de impressão (ou descarte um a um).',
+      );
     if (!ids) {
       const lida = this.listasLidas.get(`${tenantId}:${estacaoId}`);
       if (!lida || Date.now() - lida.em > 15 * 60_000)
@@ -2467,9 +2533,24 @@ export class ProducaoPedidoService {
         select saude from edge_status
          where tenant_id = ${tenantId} and recebido_em >= now() - interval '10 minutes'
            ${unidadeId ? sql`and (unidade_id = ${unidadeId} or unidade_id is null)` : sql``}`);
-      saudes = (r.rows ?? r).map((x: any) => (typeof x.saude === 'string' ? JSON.parse(x.saude) : x.saude)).filter(Boolean);
-    } catch {
-      /* sem edge_status: fica só com o que a nuvem sabe */
+      // Uma saúde ilegível (texto que não é JSON) fica de fora sozinha — não vira "não li" da tela inteira.
+      const lida = (s: any) => {
+        try {
+          return typeof s === 'string' ? JSON.parse(s) : s;
+        } catch {
+          return null;
+        }
+      };
+      saudes = (r.rows ?? r).map((x: any) => lida(x.saude)).filter(Boolean);
+    } catch (e: any) {
+      // IMP-R1-25 (rodada 4, 30/11/2026): QUALQUER falha aqui era "sem servidor da loja" — presa atrás de uma trava de 100 ms, a
+      // leitura da saúde estourava o prazo e a resposta saía 200 SEM o alerta da impressora (com → sem → com, a cada leitura).
+      // Só a base sem a tabela/coluna (42P01/42703 — a que não guarda a saúde) fica com o que a nuvem sabe; o resto é "não li"
+      // (503, com log — V37/V11): a tela guarda a última leitura boa.
+      if (e?.code !== '42P01' && e?.code !== '42703') {
+        logImpressao.warn(`estado das impressoras: a saúde do servidor da loja não foi lida (${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e})`);
+        throw new ServiceUnavailableException('Não consegui ler o estado das impressoras agora. Tente de novo em instantes.');
+      }
     }
     if (!saudes.length) return base;
     const porId = new Map(base.map((x) => [x.id, x]));
@@ -2498,6 +2579,13 @@ export class ProducaoPedidoService {
   // falharam (o expurgo já as limita no tempo; teto de segurança de `LIMITE_VIVAS`), mais as
   // `limite` impressas mais recentes. Eram "as 40 mais recentes de qualquer situação": num dia de
   // movimento, a que falhou saía do painel atrás de 40 impressões e não dava mais para reimprimir.
+  //
+  // IMP-R4-12 (auditoria da Impressão, rodada 4, 30/11/2026): "o que pede ação" eram as 300 mais recentes que NÃO estavam
+  // impressas — os DESCARTADOS da fila antiga da estação entravam nelas; 300 descartes recentes tiravam o cupom com erro do
+  // painel ("nenhuma falha", nenhum "Reimprimir"). Agora pede ação = na fila (pendente/enviando) ou com erro; os descartados vão
+  // ao histórico, como as impressas (os `limite` mais recentes). Os totais REAIS de cada situação vêm de `totaisDaFila` (a tela
+  // diz "mostrando N de M" quando o que pede ação passa do teto). `versao` (IMP-R3-01, rodada 4): a versão de cada trabalho, que o
+  // "Reimprimir" devolve.
   async filaRecente(tenantId: string, unidadeId: string | null = null, limite = 40) {
     const LIMITE_VIVAS = 300;
     const campos = {
@@ -2510,6 +2598,7 @@ export class ProducaoPedidoService {
       criadoEm: impressaoJob.criadoEm,
       impressoEm: impressaoJob.impressoEm,
       impressora: equipamento.nome,
+      versao: VERSAO_DO_TRABALHO,
     };
     const daLoja = and(
       eq(impressaoJob.tenantId, tenantId),
@@ -2523,11 +2612,38 @@ export class ProducaoPedidoService {
         .where(and(daLoja, situacao))
         .orderBy(desc(impressaoJob.criadoEm))
         .limit(quantas);
-    const [vivas, impressas] = await Promise.all([
-      ler(ne(impressaoJob.status, 'impresso'), LIMITE_VIVAS),
+    const HISTORICO = ['impresso', 'descartado'];
+    const [vivas, impressas, descartadas] = await Promise.all([
+      ler(notInArray(impressaoJob.status, HISTORICO), LIMITE_VIVAS),
       ler(eq(impressaoJob.status, 'impresso'), limite),
+      ler(eq(impressaoJob.status, 'descartado'), limite),
     ]);
-    return [...vivas, ...impressas].sort((a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime());
+    return [...vivas, ...impressas, ...descartadas].sort(
+      (a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime(),
+    );
+  }
+
+  /** Os totais REAIS de cada situação da fila (IMP-R4-12), com o mesmo filtro de loja do painel — uma consulta só. */
+  async totaisDaFila(tenantId: string, unidadeId: string | null = null) {
+    const daLoja = and(
+      eq(impressaoJob.tenantId, tenantId),
+      unidadeId ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId)) : undefined,
+    );
+    const [t] = await this.db
+      .select({
+        naFila: sql<number>`(count(*) filter (where ${impressaoJob.status} in ('pendente', 'enviando')))::int`,
+        falharam: sql<number>`(count(*) filter (where ${notInArray(impressaoJob.status, ['impresso', 'descartado', 'pendente', 'enviando'])}))::int`,
+        descartadas: sql<number>`(count(*) filter (where ${impressaoJob.status} = 'descartado'))::int`,
+        impressas: sql<number>`(count(*) filter (where ${impressaoJob.status} = 'impresso'))::int`,
+      })
+      .from(impressaoJob)
+      .where(daLoja);
+    return {
+      naFila: Number(t?.naFila ?? 0),
+      falharam: Number(t?.falharam ?? 0),
+      descartadas: Number(t?.descartadas ?? 0),
+      impressas: Number(t?.impressas ?? 0),
+    };
   }
 
   // P4 — expurgo da fila de impressão (não cresce pra sempre). Roda no backend da NUVEM E no do
@@ -2562,6 +2678,20 @@ export class ProducaoPedidoService {
     }
   }
 
+  // O modelo da etiqueta da empresa (o padrão) — o tamanho que a etiquetadora usa. Sem modelo salvo, ou numa base sem a tabela, o
+  // padrão do montador (40x40). Só leitura.
+  private async modeloDaEtiqueta(tenantId: string): Promise<any | null> {
+    try {
+      const r: any = await this.db.execute(sql`
+        select tamanho, campos, codigo_tipo as "codigoTipo", modelo
+          from etiqueta_template where tenant_id = ${tenantId} and padrao limit 1`);
+      return (r.rows ?? r)[0] ?? null;
+    } catch (e: any) {
+      if (e?.code === '42P01' || e?.code === '42703') return null;
+      throw e;
+    }
+  }
+
   // Enfileira uma página de teste para a impressora (botão do painel). O worker
   // do edge converte o texto em ESC/POS e imprime — valida IP/porta/papel na hora.
   async enfileirarTeste(tenantId: string, equipamentoId: string) {
@@ -2573,10 +2703,36 @@ export class ProducaoPedidoService {
     // edge; a nuvem não tem os ids dele) — testa todas, que é o que valida "imprime?".
     // A loja da impressora clicada vem primeiro (IMP-R1-11): o servidor ativo de OUTRA filial não desvia o teste desta.
     const [clicada] = await this.db
-      .select({ unidadeId: equipamento.unidadeId })
+      .select({
+        unidadeId: equipamento.unidadeId,
+        tipo: equipamento.tipo,
+        nome: equipamento.nome,
+        fazEtiqueta: equipamento.fazEtiqueta,
+        fazCupom: equipamento.fazCupom,
+        fazProducao: equipamento.fazProducao,
+        linguagemEtiqueta: equipamento.linguagemEtiqueta,
+      })
       .from(equipamento)
       .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, equipamentoId)));
+    // IMP-R4-11 (rodada 4): a impressora DEDICADA a etiquetas (ZPL/EPL, ou a de bobina que só faz etiqueta) recebe uma ETIQUETA de
+    // teste — antes ia o texto de cupom em ESC/POS e a resposta dizia "enviado" (`fila-impressao-regras.ts`).
+    const etiqueta = clicada?.tipo === 'impressora' && ehDeEtiqueta(clicada) ? etiquetaDeTeste(await this.modeloDaEtiqueta(tenantId), clicada, hojeISO()) : null;
     if (await edgeAtivo(this.db, tenantId, clicada?.unidadeId ?? null)) {
+      if (etiqueta) {
+        // Para o servidor da loja, pelo comando "imprimir" (o mesmo da etiqueta de validade feita na nuvem): ele grava o trabalho na
+        // fila dele e o worker imprime pela linguagem da impressora. O "testar_impressora" monta o teste de cupom lá.
+        await enfileirarComandoEdge(this.db, tenantId, 'imprimir', {
+          unidadeId: clicada?.unidadeId ?? null,
+          solicitadoPor: 'nuvem',
+          dados: { equipamentoId, via: 'teste', conteudo: etiqueta, comandaId: null, pedidoId: null },
+        });
+        return {
+          ok: true,
+          edge: true,
+          etiqueta: true,
+          aviso: 'Servidor local ativo — enviei uma etiqueta de teste desta impressora para ele. Ela sai em alguns segundos.',
+        };
+      }
       // Vai para o servidor da LOJA da impressora clicada (mig 269) — antes ia para a empresa e
       // quem buscava primeiro testava (numa rede com duas lojas, podia ser a outra).
       await enfileirarComandoEdge(this.db, tenantId, 'testar_impressora', {
@@ -2593,7 +2749,13 @@ export class ProducaoPedidoService {
       };
     }
     const [imp] = await this.db
-      .select()
+      .select({
+        unidadeId: equipamento.unidadeId,
+        nome: equipamento.nome,
+        host: equipamento.host,
+        porta: equipamento.porta,
+        largura: equipamento.largura,
+      })
       .from(equipamento)
       .where(
         and(
@@ -2603,6 +2765,13 @@ export class ProducaoPedidoService {
         ),
       );
     if (!imp) throw new NotFoundException('Impressora não encontrada');
+    if (etiqueta) {
+      const [jobEtq] = await this.db
+        .insert(impressaoJob)
+        .values({ tenantId, unidadeId: imp.unidadeId ?? null, equipamentoId, pedidoId: null, via: 'teste', conteudo: etiqueta })
+        .returning({ id: impressaoJob.id });
+      return { ok: true, jobId: jobEtq.id, etiqueta: true };
+    }
     const linha = '-'.repeat(Number(imp.largura) === 58 ? 32 : 48);
     const conteudo = [
       '*** TESTE REGEM ***',
@@ -2640,7 +2809,7 @@ export class ProducaoPedidoService {
     jobId: string,
     equipamentoId?: string | null,
     unidadeId: string | null = null,
-    visto: { tentativas?: unknown } | null = null,
+    visto: { tentativas?: unknown; versao?: unknown } | null = null,
   ) {
     // A loja do trabalho vem PRIMEIRO (IMP-R1-11 da auditoria da Impressão, 28/11/2026): a pergunta "a empresa tem servidor
     // ativo?" fazia o servidor da filial A barrar a reimpressão da filial B, que imprime pela nuvem.
@@ -2694,6 +2863,10 @@ export class ProducaoPedidoService {
       unidadeId ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId)) : undefined,
     );
     const tentativasVistas = Number.isInteger(visto?.tentativas) ? Number(visto!.tentativas) : null;
+    // A VERSÃO do trabalho que o diálogo mostrava (IMP-R3-01, rodada 4): a reimpressão que terminou em OUTRO erro definitivo com o
+    // MESMO contador (zera e volta a 1) passava pela conferência das tentativas — a confirmação antiga reabria o cupom e um
+    // terceiro o reservava. A versão muda a cada gravação da linha (`fila-impressao-regras.ts`); a tela antiga manda só as tentativas.
+    const versao = versaoVista(visto?.versao);
     const [feito] = await this.db
       .update(impressaoJob)
       .set(set)
@@ -2703,6 +2876,7 @@ export class ProducaoPedidoService {
           // Só o erro que a pessoa viu (IMP-R3-01): na mesma gravação, para dois "Reimprimir" juntos valer um só.
           eq(impressaoJob.status, 'erro'),
           tentativasVistas !== null ? eq(impressaoJob.tentativas, tentativasVistas) : undefined,
+          versao !== null ? sql`${VERSAO_DO_TRABALHO} = ${versao}` : undefined,
         ),
       )
       .returning({ id: impressaoJob.id });
@@ -3464,15 +3638,34 @@ export class ProducaoPedidoService {
             observacao: it.observacao ?? null,
             status: 'novo',
             mudouEm: a.agora,
+            tempoPreparoMin: Number(it.produto?.tempoPreparoMin) || null,
           })),
         );
       }
     }
+    // O PRAZO DO CARTÃO MEXIDO (auditoria do KDS, rodada 4 — KDS-R4-05): o chá de 5 min com o prato de 25 acrescentado por
+    // alteração ficava com "Preparo 5 min / passou 5" e entrava nos atrasados (o tempo só se calculava ao nascer). Na MESMA
+    // transação, cada cartão mexido que segue vivo grava o MAIOR tempo dos itens vivos (acréscimo e retirada), pela mesma conta
+    // de quando nasce; o tempo de cada item é o gravado nele (o item de antes da 536, sem ele: o do produto).
+    if (tocados.size) await this.recalcularPrazoDosCartoes(tx, a.tenantId, [...tocados]);
     for (const id of tocados) {
       const c = cartoes.find((x) => x.id === id);
       if (c && !eventos.some((e) => e.pedidoId === id)) aviso(c, 'atualizado');
     }
     return { eventos, cartoes: [...new Set([...tocados, ...eventos.map((e) => e.pedidoId)])] };
+  }
+
+  /** KDS-R4-05: o prazo dos cartões = o MAIOR tempo dos itens vivos (o do item; sem ele, o do produto), como ao nascer. */
+  private async recalcularPrazoDosCartoes(tx: any, tenantId: string, ids: string[]): Promise<void> {
+    await tx.execute(sql`
+      update producao_pedido p
+         set tempo_preparo_min = (
+               select nullif(max(coalesce(i.tempo_preparo_min, pr.tempo_preparo_min, 0)), 0)
+                 from producao_pedido_item i
+                 left join comanda_item ci on ci.id = i.comanda_item_id and ci.tenant_id = i.tenant_id
+                 left join produto pr on pr.id = ci.produto_id and pr.tenant_id = i.tenant_id
+                where i.pedido_id = p.id and i.status <> 'removido')
+       where p.tenant_id = ${tenantId} and p.id in ${ids} and p.status <> 'cancelado'`);
   }
 
   /**
@@ -3608,13 +3801,27 @@ export class ProducaoPedidoService {
         coalesce(${producaoPedido.alteradoEm}, '-infinity'::timestamptz),
         case when ${producaoPedido.status} = 'cancelado'
              then coalesce(${producaoPedido.canceladoEm}, ${producaoPedido.criadoEm}) else '-infinity'::timestamptz end)`;
-    const aindaNaoVisto = sql`(${producaoPedido.vistoEm} is null or ${producaoPedido.vistoEm} < ${eventoAtual})`;
+    // O Visto vale para o EVENTO que confirmou (auditoria do KDS, rodada 4 — KDS-R1-02, mig 536): grava o tipo ('cancelado' no
+    // cartão cancelado, 'alteracao' no vivo) e a revisão (a hora da alteração de AGORA — a que a tela viu, conferida acima — ou
+    // a do cancelamento). Antes era só a hora: o Visto das 21h19 (relógio da loja sem conexão) de uma alteração das 21h14
+    // "cobria" a alteração ou o cancelamento das 21h17 da nuvem ao reconectar. "Ainda não visto" = o Visto gravado não é o deste
+    // evento (`common/visto-do-kds.ts`, a mesma regra da fila e da mescla do sync).
+    const cancelado = sql.raw(`producao_pedido.status = 'cancelado'`);
+    const aindaNaoVisto = sql.raw(
+      `(case when producao_pedido.status = 'cancelado' then not ${sqlVistoCobreCancelado('producao_pedido')}
+             else not ${sqlVistoCobreAlteracao('producao_pedido', 'producao_pedido.alterado_em')} end)`,
+    );
     // O "Visto" NUNCA fica antes do evento que ele confirma (de passagem DP-K1): o cancelamento/a alteração chegam com a hora
     // do relógio de QUEM os gravou (a nuvem 1 min adiantada, pelo sync), e o "agora" daqui ficava "antes" — o cancelado não
     // saía da fila (a tela dizia que saiu e ele voltava) e cada toque trocava o autor. Vale o maior dos dois.
     const [c] = await this.db
       .update(producaoPedido)
-      .set({ vistoEm: sql`greatest(clock_timestamp(), ${eventoAtual})`, vistoPor: quem.nome ?? null })
+      .set({
+        vistoEm: sql`greatest(clock_timestamp(), ${eventoAtual})`,
+        vistoPor: quem.nome ?? null,
+        vistoEvento: sql`case when ${cancelado} then 'cancelado' else 'alteracao' end`,
+        vistoRevisao: sql`case when ${cancelado} then coalesce(${producaoPedido.canceladoEm}, ${producaoPedido.criadoEm}) else ${producaoPedido.alteradoEm} end`,
+      })
       .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.id, cartaoId), doEvento, aindaNaoVisto))
       .returning();
     if (!c) {
@@ -3813,18 +4020,35 @@ export class ProducaoPedidoService {
     // no Delivery recusaria calado e ninguém tentaria de novo quando a trava acabasse. A conferência e a gravação vão na
     // MESMA transação, com o pedido do canal travado para leitura (`for share`) — o `travar` trava a mesma linha para
     // gravar: a trava criada entre a leitura e a gravação não deixa mais o cartão "pronto" com o pedido travado (KDS-R2-05).
-    const feito =
-      novo === 'pronto' && p.comandaId
-        ? await this.db.transaction(async (tx: any) => {
-            await this.exigirPedidoSemTrava(tenantId, p.comandaId, tx);
-            return tx.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
-          })
-        : await this.db.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
-    if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
     // Impressão guiada por etapa (mig 129): se o KDS deste pedido está configurado
     // para imprimir ao chegar nesta etapa, o ticket sai agora (e não no PDV). `equipamentoId` = o KDS que tocou: o cartão
     // sem destino nem setor (o comum, sem estações) não tinha como achar o KDS e o ticket nunca saía (R1).
-    await this.imprimirNaEtapa(tenantId, p, novo, undefined, equipamentoId).catch((e) => this.falhaNaImpressaoDaEtapa(p, novo, e));
+    // IMP-R4-01 (auditoria da Impressão, rodada 4, 30/11/2026): as fichas eram gravadas DEPOIS do avanço e a falha de uma só ia
+    // ao log — com duas impressoras, a 2ª ficha falhava, o cartão ficava pronto com uma e o toque repetido recebia 409. Agora as
+    // fichas são preparadas aqui e gravadas NA MESMA TRANSAÇÃO da etapa nova: ou o cartão avança com todas, ou nada muda (503,
+    // "toque de novo") e o toque seguinte grava todas (`fichas-da-etapa.ts`).
+    const fichas = await this.fichasDaEtapa(tenantId, p, novo, undefined, equipamentoId).catch((e) => {
+      throw fichaNaoGravada(p, novo, e);
+    });
+    let gravandoFichas = false;
+    const feito =
+      (novo === 'pronto' && p.comandaId) || fichas.length
+        ? await repetirNoImpasse(() =>
+            this.db.transaction(async (tx: any) => {
+              gravandoFichas = false;
+              if (novo === 'pronto' && p.comandaId) await this.exigirPedidoSemTrava(tenantId, p.comandaId, tx);
+              const r = await tx.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
+              if (r.length && fichas.length) {
+                gravandoFichas = true;
+                await gravarFichasDaEtapa(tx, fichas);
+              }
+              return r;
+            }),
+          ).catch((e: any) => {
+            throw gravandoFichas ? fichaNaoGravada(p, novo, e) : e;
+          })
+        : await this.db.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
+    if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
     this.events?.emit('producao.evento', {
       tenantId,
       unidadeId: p.unidadeId,
@@ -3948,6 +4172,12 @@ export class ProducaoPedidoService {
   // painel de delivery — o aviso de pronto sai quando o pedido termina (no último KDS ou no despacho).
   private async passarAdiante(tenantId: string, p: any, estacao: string, proximoLido: string) {
     const passagens = [...lerEstacoes(p.estacoes), { kds: estacao, pronto: new Date().toISOString() }];
+    // A estação imprime ao marcar pronto, se o ajuste DELA pede (a etapa é dela). IMP-R4-01 (rodada 4): a ficha é preparada aqui e
+    // gravada NA transação da passagem — antes ela era gravada depois e a falha deixava o cartão na estação seguinte sem a ficha.
+    const fichas = await this.fichasDaEtapa(tenantId, { ...p, destinoEquipamentoId: estacao }, 'pronto').catch((e) => {
+      throw fichaNaoGravada(p, 'pronto', e);
+    });
+    let gravandoFichas = false;
     // O destino ainda LIGADO na gravação (de passagem DP-K3): o "Pronto" calculava o próximo KDS e gravava depois — se o
     // `revogar` dele confirmasse no meio, o cartão parava no KDS desligado, fora de todas as filas (o sintoma do R1-05).
     // O destino fica preso para leitura (`for share`, que conflita com o UPDATE do `revogar`): ou a passagem grava antes
@@ -3976,12 +4206,14 @@ export class ProducaoPedidoService {
         )
         .returning({ id: producaoPedido.id });
       if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
+      if (fichas.length) {
+        gravandoFichas = true;
+        await gravarFichasDaEtapa(tx, fichas);
+      }
       return destino;
+    }).catch((e: any) => {
+      throw gravandoFichas ? fichaNaoGravada(p, 'pronto', e) : e;
     });
-    // A estação imprime ao marcar pronto, se o ajuste DELA pede (a etapa é dela).
-    await this.imprimirNaEtapa(tenantId, { ...p, destinoEquipamentoId: estacao }, 'pronto').catch((e) =>
-      this.falhaNaImpressaoDaEtapa(p, 'pronto', e),
-    );
     // Para o KDS seguinte é um cartão novo: ele apita (cada tela confere se o cartão é dela).
     this.events?.emit('producao.evento', {
       tenantId,
@@ -4076,6 +4308,8 @@ export class ProducaoPedidoService {
           cards: ativos.length,
           avancos: avancados,
           concluidos: quantos('concluido'),
+          // KDS-R3-04, rodada 4: o cancelado no meio do lote é contado à parte (não é um "finalizado").
+          cancelados: quantos('cancelado'),
           encaminhados: quantos('encaminhado'),
           parados: quantos('parado'),
           canal: opts.canal ?? 'todos',
@@ -4125,6 +4359,19 @@ export class ProducaoPedidoService {
   // qualquer KDS ativo do mesmo setor com a regra ligada. `cartoes`: os cartões cujos itens vão no ticket (o despacho
   // imprime o pedido inteiro num ticket só); sem ele, só os do próprio cartão.
   private async imprimirNaEtapa(tenantId: string, p: any, novoStatus: string, cartoes?: string[], kdsQueTocou?: string | null) {
+    await gravarFichasDaEtapa(this.db, await this.fichasDaEtapa(tenantId, p, novoStatus, cartoes, kdsQueTocou));
+  }
+
+  // As fichas da etapa PREPARADAS (o texto e a impressora de cada uma), sem gravar: o avanço do KDS as grava na MESMA transação
+  // da etapa nova (IMP-R4-01, `fichas-da-etapa.ts`); o despacho grava pelo `imprimirNaEtapa`.
+  private async fichasDaEtapa(
+    tenantId: string,
+    p: any,
+    novoStatus: string,
+    cartoes?: string[],
+    kdsQueTocou?: string | null,
+  ): Promise<JobImpressao[]> {
+    const fichas: JobImpressao[] = [];
     const cond = [
       eq(equipamento.tenantId, tenantId),
       eq(equipamento.tipo, 'kds'),
@@ -4149,7 +4396,7 @@ export class ProducaoPedidoService {
       const doToque = kdsQueTocou ? kdss.find((k: any) => k.id === kdsQueTocou) : undefined;
       kdss = doToque ? [doToque] : kdss.slice(0, 1);
     }
-    if (!kdss.length) return;
+    if (!kdss.length) return fichas;
 
     // O item tirado da comanda não sai no ticket (como já não aparece no cartão — ERR-260).
     const itens = await this.db
@@ -4161,7 +4408,7 @@ export class ProducaoPedidoService {
           ne(producaoPedidoItem.status, 'removido'),
         ),
       );
-    if (!itens.length) return;
+    if (!itens.length) return fichas;
     const ctx: any = {
       tenantId,
       unidadeId: p.unidadeId,
@@ -4225,8 +4472,8 @@ export class ProducaoPedidoService {
       }
       if (!alvo || jaGravadas.has(alvo)) continue;
       jaGravadas.add(alvo);
-      // KDS avançado pela nuvem numa loja com servidor local: vai por comando para ele.
-      await gravarOuEncaminharImpressao(this.db, {
+      // KDS avançado pela nuvem numa loja com servidor local: vai por comando para ele (na gravação — `gravarOuEncaminharImpressao`).
+      fichas.push({
         tenantId,
         unidadeId: p.unidadeId ?? null,
         equipamentoId: alvo,
@@ -4236,6 +4483,7 @@ export class ProducaoPedidoService {
         conteudo,
       });
     }
+    return fichas;
   }
 
   // PDV (atendente) cancela o pedido em produção e avisa o KDS. Respeita a janela.
@@ -4414,8 +4662,11 @@ export class ProducaoPedidoService {
            set status = 'entregue', entregue_em = coalesce(pp.entregue_em, now()), updated_at = now()
          where pp.id in (
                  select c.id from producao_pedido c
-                  where c.status in ('recebido', 'preparo', 'pronto') and c.comanda_id is not null
-                    and c.criado_em > now() - interval '3 days' ${filtro}
+                  -- Pela SITUAÇÃO, sem janela de tempo (auditoria do KDS, rodada 4 — KDS-R1-04): a janela de 3 dias deixava o cartão
+                  -- de 80 h (a loja que ficou dias sem conexão e devolveu o cartão em preparo de um pedido que já saiu) em preparo
+                  -- para sempre. A pendência real é o filtro (V84): só o cartão em andamento de um pedido que já saiu; o lote segue
+                  -- limitado a 500 e o próximo minuto pega o resto.
+                  where c.status in ('recebido', 'preparo', 'pronto') and c.comanda_id is not null ${filtro}
                     and exists (select 1 from pedido_externo pe
                                  where pe.tenant_id = c.tenant_id and pe.comanda_id = c.comanda_id
                                    and pe.canal is distinct from 'totem' and pe.canal is distinct from 'gogem'
@@ -4882,18 +5133,18 @@ export class ProducaoPedidoService {
             `A rota mudou em outra tela depois que você a abriu (${dif.join('; ')}). Nada foi gravado: abra a rota de novo e refaça a sua mudança.`,
           );
       } else if (guardada) {
-        // A TELA ANTERIOR AO KDS-R2-09 (sem a leitura que ela abriu — rodada 3): duas abas antigas, a 1ª mudou o "vai para" e
-        // a 2ª só renomeou a etapa mandando a rota inteira que tinha lido — a rota voltava, calada. Sem a base, a rota JÁ
-        // GUARDADA só aceita renomear (a mesma ordem e o mesmo "vai para" de agora: a mudança parcial, sem desfazer nada);
-        // mudar a ordem ou o "vai para" pede a tela atualizada.
+        // A TELA ANTERIOR AO KDS-R2-09 (sem a leitura que ela abriu): duas abas antigas, a 1ª mudou o "vai para" e a 2ª só
+        // renomeou a etapa mandando a rota inteira que tinha lido — a rota voltava, calada (rodada 3). E SÓ RENOMEAR também
+        // perdia (rodada 4): [Chapa, Final] → [Grelha, Final] numa aba e → [Chapa, Expedição] na outra; a 2ª gravação trocava a
+        // lista inteira e o "Grelha" sumia — sem a leitura, não há como saber qual etapa a tela mudou. Com a rota JÁ guardada,
+        // a tela sem a leitura não grava: 409 com a rota gravada, para recarregar e refazer (a 1ª configuração, sem nada
+        // guardado, segue valendo). V149.
         const kdsAgora = await this.kdsDaRota(tenantId, loja, tx);
-        const atual = rotaDaLoja(guardada, kdsAgora);
-        const mesmaOrdem = JSON.stringify(conf.etapas.map((e) => e.kds)) === JSON.stringify(atual.map((e) => e.kds));
-        const mesmoVai = kdsAgora.every((k) => (conf.vai[k.id] ?? null) === (k.proximoKdsId ?? null));
-        if (!mesmaOrdem || !mesmoVai)
-          throw new ConflictException(
+        throw new ConflictException({
+          message:
             'Esta tela da Rota da cozinha está desatualizada (é de antes da última atualização do Regem). Nada foi gravado: recarregue a página (F5) e refaça a mudança.',
-          );
+          gravada: { etapas: rotaDaLoja(guardada, kdsAgora), vai: Object.fromEntries(kdsAgora.map((k) => [k.id, k.proximoKdsId ?? null])) },
+        });
       }
       const vaiDaLoja: Record<string, string | null> = {};
       // A empresa que VOLTOU a ter uma loja só (de passagem P-02): a Rota grava no cadastro, mas o `vai:<loja>` antigo do
@@ -5151,13 +5402,13 @@ export class ProducaoPedidoService {
   }
 
   // Cartão que a fila do KDS mostra: os abertos das últimas 12 horas (a encomenda cujo horário ainda não passou fica) e os
-  // cancelados recentes (riscados por um tempo) — até alguém dar "Ciente" neles (o "Visto" DEPOIS do cancelamento; o de uma
-  // alteração anterior não conta). A MESMA janela na fila de cada KDS e na do despacho.
+  // cancelados recentes (riscados por um tempo) — até alguém dar "Ciente" neles (o Visto DO CANCELAMENTO; o de uma alteração
+  // não conta, nem dado depois pelo relógio — KDS-R1-02, mig 536). A MESMA janela na fila de cada KDS e na do despacho.
   private janelaDaFila(): SQL {
     return sql`(${this.ativosNaJanela()}
            or (status = 'cancelado'
                and coalesce(cancelado_em, criado_em) > now() - interval '${sql.raw(String(JANELA_ACAO_MIN))} minutes'
-               and (producao_pedido.visto_em is null or producao_pedido.visto_em < coalesce(cancelado_em, criado_em))))`;
+               and not ${sql.raw(sqlVistoCobreCancelado('producao_pedido'))}))`;
   }
 
   // Os cartões EM ANDAMENTO que ainda contam: das últimas 12 h (ou a encomenda cujo horário ainda não passou). A mesma
@@ -5186,9 +5437,14 @@ export class ProducaoPedidoService {
       .from(equipamento)
       .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'kds')));
     const nomes = new Map<string, string>(telas.map((t) => [t.id, t.nome]));
-    // O caminho pelo "vai para" DESTA loja: o KDS da rede segue o ajuste da loja (KDS-R2-02).
+    // O caminho pelo "vai para" DESTA loja: o KDS da rede segue o ajuste da loja (KDS-R2-02). O "termina aqui" (vazio) da
+    // corrente da loja VALE — antes o `??` caía no cadastro da rede e o despacho da filial que escolheu "termina aqui" ainda
+    // listava a Chapa (auditoria do KDS, rodada 4 — KDS-R4-04). O cadastro só vale para a estação que a corrente não tem.
     const caminhoAte = (corrente: Map<string, TelaDaCorrente>) => [
-      ...kdsQueChegamA(k.id, new Map(telas.map((t) => [t.id, corrente.get(t.id)?.proximoKdsId ?? t.proximoKdsId ?? null]))),
+      ...kdsQueChegamA(
+        k.id,
+        new Map(telas.map((t) => [t.id, corrente.has(t.id) ? (corrente.get(t.id)!.proximoKdsId ?? null) : (t.proximoKdsId ?? null)])),
+      ),
     ];
     const corrente = await this.correnteDosKds(tenantId, unidadeId);
     const rota = caminhoAte(corrente);
@@ -5330,12 +5586,13 @@ export class ProducaoPedidoService {
       situacao,
       estacoes,
       falta: estacoes.filter((e) => e.estado !== 'feito').map((e) => e.nome),
-      // No cancelado, os itens ficam (riscados na tela): é o que diz ao despacho o que não pôr na sacola.
-      itens: [
+      // No cancelado, os itens ficam (riscados na tela): é o que diz ao despacho o que não pôr na sacola. A MESMA linha da venda
+      // em dois cartões (o item que vai a duas estações) entra UMA vez (KDS-R4-01, `consolidarCopiasDaLinha`).
+      itens: consolidarCopiasDaLinha([
         ...(vivos.length ? vivos : ordem).flatMap((c) => c.itens ?? []),
         // Os itens só de papel (KDS-R1-07): marcados, para a tela poder mostrar que não passaram por KDS nenhum.
         ...(vivos.length ? papel : []).flatMap((c) => (c.itens ?? []).map((i: any) => ({ ...i, soPapel: true }))),
-      ],
+      ]),
       cartoes: ordem.map((c) => ({ id: c.id, status: c.status, destinoEquipamentoId: c.destinoEquipamentoId })),
     };
   }

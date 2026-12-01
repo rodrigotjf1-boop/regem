@@ -253,6 +253,59 @@ descrever('o vigia do servidor da loja (Postgres)', () => {
     expect(await episodios(kds)).toEqual([]);
   });
 
+  // EDGE-R4-09 (auditoria do edge, rodada 4, 30/11/2026): o cenário do auditor — duas filiais; a API parada e 300 MB livres na
+  // 1ª; na coleta seguinte o Windows não informa serviços nem disco e a batida continua. Antes: os dois episódios fechavam como
+  // "recuperado" e a leitura seguinte (API parada e 300 MB de novo) abria dois episódios NOVOS.
+  it('EDGE-R4-09: a batida sem serviços e sem disco NÃO fecha "API parada" e "disco baixo"; a leitura seguinte soma no MESMO episódio', async () => {
+    const filial1 = await servidor();
+    const filial2 = await servidor();
+    const apiParada = { servicos: { pg: 'Running', api: 'Stopped', web: 'Running', sync: 'Running', impressao: 'Running' } };
+    const resumo = async (s: string) =>
+      (await episodios(s)).map((x) => [x.regra, x.chave, x.situacao, x.vezes]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    await sinal(filial1, apiParada, { discoMb: 300 });
+    await volta();
+    const disco = chaveDoServidor(filial1);
+    const api = chaveDoServidor(filial1, 'servico', 'api');
+    expect(await resumo(filial1)).toEqual([
+      ['disco_baixo', disco, 'aberto', 1],
+      ['servico_parado', api, 'aberto', 1],
+    ]);
+    // A coleta seguinte: o Windows não informou serviços nem disco; a batida continuou (o servidor tem sinal).
+    await sinal(filial1, { servicos: null }, { discoMb: null });
+    await volta();
+    expect(await resumo(filial1)).toEqual([
+      ['disco_baixo', disco, 'aberto', 1], // antes: 'recuperado' — nem fecha, nem soma
+      ['servico_parado', api, 'aberto', 1],
+    ]);
+    expect((await episodios(filial1)).every((x) => x.fechado_em === null)).toBe(true);
+    // A leitura seguinte repete API parada e 300 MB: os MESMOS episódios somam (antes: dois episódios novos).
+    await sinal(filial1, apiParada, { discoMb: 300 });
+    await volta();
+    expect(await resumo(filial1)).toEqual([
+      ['disco_baixo', disco, 'aberto', 2],
+      ['servico_parado', api, 'aberto', 2],
+    ]);
+    expect(await episodios(filial2)).toEqual([]); // a outra filial, saudável, segue sem nada
+    // Controle: com a leitura que mostra a recuperação, fecham.
+    await sinal(filial1);
+    await volta();
+    expect(await resumo(filial1)).toEqual([
+      ['disco_baixo', disco, 'recuperado', 2],
+      ['servico_parado', api, 'recuperado', 2],
+    ]);
+  });
+
+  it('EDGE-R4-09: o serviço que veio sem estado (só ele) segura o episódio dele; o que veio "Running" fecha', async () => {
+    const s = await servidor();
+    await sinal(s, { servicos: { pg: 'Stopped', api: 'Stopped', web: 'Running', sync: 'Running', impressao: 'Running' } });
+    await volta();
+    // pg sem estado nesta batida; api voltou
+    await sinal(s, { servicos: { api: 'Running', web: 'Running', sync: 'Running', impressao: 'Running' } });
+    await volta();
+    const porServico = Object.fromEntries((await episodios(s)).map((x) => [x.evidencia.servico, x.situacao]));
+    expect(porServico).toEqual({ pg: 'aberto', api: 'recuperado' });
+  });
+
   it('a volta limitada às empresas do teste não toca a empresa de fora (nem abre, nem fecha)', async () => {
     const deFora = await servidor({ tenant: FORA });
     await sinal(deFora, parado, { tenant: FORA });

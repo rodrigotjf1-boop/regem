@@ -1,0 +1,482 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer, Server } from 'node:http';
+import { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import 'reflect-metadata';
+import { Client, Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { SyncService } from './sync.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// AUDITORIA DO EDGE, RODADA 4 (30/11/2026) — FRENTE A (sincronização), no daemon de verdade.
+//  • EDGE-R4-01: o pagamento de R$ 17 chega ANTES do pedido e vai para a fila de órfãos; a página seguinte traz a EXCLUSÃO dele
+//    (zero linhas apagadas: ele não estava na tabela) e a cópia continuava na fila; quando o pedido chegava, a loja INSERIA o
+//    pagamento já excluído. Agora a exclusão tira da fila a cópia pendente (pela ordem dos eventos: a recriação posterior fica).
+//  • EDGE-R3-01 (parcial da rodada 3): a conferência final POR ID da descarga só perguntava pelas exclusões da loja de até 25
+//    dias. A exclusão de 26 dias que o cursor do envio pulou ficava de fora: a descarga saía 0 com a linha ainda na nuvem. Agora
+//    todas, pela linha alvo (a nuvem de verdade: `SyncService.conferirEnvio`).
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('edge-r4-sync.spec: sem TEST_PG_URL — PULADO');
+
+jest.setTimeout(180_000);
+
+// SYNC_DAEMON_DO_TESTE: outra cópia do daemon NA MESMA pasta (ex.: a versão antiga, para provar que o teste reprova nela).
+const DAEMON = process.env.SYNC_DAEMON_DO_TESTE || join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs');
+const FUTURO = '2999-01-01T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff';
+
+// O BANCO DA LOJA deste arquivo: um banco novo com as migrations do instalador. O daemon mexe no `sync_state` e na `sync_fila`
+// (sem empresa): no banco DIVIDIDO do CI, outra spec apagaria e regravaria o mesmo estado ao mesmo tempo (ERR-329/ERR-451/ERR-990).
+const APLICAR = join(__dirname, '..', '..', '..', 'scripts', 'apply-all-local.mjs');
+const NOME_LOJA = `regem_edge_r4_${process.pid}_${Date.now()}`;
+const URL_LOJA = URL_PG
+  ? (() => {
+      const u = new URL(URL_PG);
+      u.pathname = `/${NOME_LOJA}`;
+      return u.toString();
+    })()
+  : '';
+let lojaCriada = false;
+
+async function noBancoGeral(sql: string) {
+  const c = new Client({ connectionString: URL_PG });
+  await c.connect();
+  try {
+    await c.query(sql);
+  } finally {
+    await c.end();
+  }
+}
+
+if (URL_PG) {
+  beforeAll(async () => {
+    await noBancoGeral(`create database "${NOME_LOJA}"`);
+    lojaCriada = true;
+    const mig = await new Promise<{ codigo: number; saida: string }>((resolve) => {
+      const p = spawn(process.execPath, [APLICAR], {
+        env: { ...process.env, DATABASE_URL: URL_LOJA, EDGE_MODE: 'true' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let saida = '';
+      p.stdout.on('data', (d) => (saida += d));
+      p.stderr.on('data', (d) => (saida += d));
+      p.on('close', (codigo) => resolve({ codigo: codigo ?? -1, saida }));
+    });
+    if (mig.codigo !== 0) throw new Error(`as migrations do banco da loja falharam:\n${mig.saida.slice(-2000)}`);
+  }, 300_000);
+
+  afterAll(async () => {
+    if (lojaCriada) await noBancoGeral(`drop database if exists "${NOME_LOJA}" with (force)`).catch(() => undefined);
+  });
+}
+
+function rodarDaemon(modo: '--descarregar' | '--um-ciclo', cloud: string, extra: Record<string, string> = {}): Promise<{ codigo: number; saida: string }> {
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, [DAEMON, modo], {
+      env: {
+        ...process.env,
+        EDGE_DATABASE_URL: URL_LOJA,
+        DATABASE_URL: URL_LOJA,
+        CLOUD_API: cloud,
+        SYNC_TOKEN: 'token-do-servidor',
+        SYNC_FETCH_RETRIES: '1',
+        SYNC_PUSH_LIMITE_MS: '1500',
+        EDGE_UNIDADE_ID: '',
+        ...extra,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let saida = '';
+    p.stdout.on('data', (d) => (saida += d));
+    p.stderr.on('data', (d) => (saida += d));
+    const prazo = setTimeout(() => p.kill(), 150_000);
+    p.on('close', (codigo) => {
+      clearTimeout(prazo);
+      resolve({ codigo: codigo ?? -1, saida });
+    });
+  });
+}
+
+/** Nuvem falsa do recebimento: cada `GET /sync/pull` entrega a próxima página da lista (depois da última, nada). */
+async function nuvemDePaginas(paginas: any[]): Promise<{ srv: Server; url: string; entregues: () => number }> {
+  let i = 0;
+  const srv = createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+      const json = (status: number, corpo: any) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(corpo));
+      };
+      if (caminho === '/sync/pull') return json(200, i < paginas.length ? paginas[i++] : { tabelas: {}, cursores: {} });
+      if (caminho === '/sync/push') return json(201, { serverTime: new Date().toISOString(), resultado: {} });
+      if (caminho.startsWith('/edge/comandos')) return json(200, []);
+      return json(200, {});
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+  return { srv, url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`, entregues: () => i };
+}
+
+descrever('EDGE-R4-01: a exclusão vinda da nuvem tira da fila a cópia que esperava o pai', () => {
+  const pool = new Pool({ connectionString: URL_LOJA });
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  let empresa = '';
+
+  beforeAll(async () => {
+    empresa = (await q(`insert into empresa (nome) values ('Teste EDGE-R4-01') returning id`))[0].id;
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    await q(`delete from sync_state where chave in ('reconciliacao', 'pull_cursores')`);
+    await q(`insert into sync_state (chave, valor) values ('reconciliacao_pos_1_29_v1', 'feito') on conflict (chave) do update set valor = excluded.valor`);
+    // O envio não é o assunto: todas as tabelas com o cursor no fim (nada sobe).
+    const tabelas = (await q(`select distinct table_name from information_schema.columns
+                               where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, FUTURO]);
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+  });
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  const pagamento = (pedido: string, criadoEm: string) => ({
+    id: randomUUID(), tenant_id: empresa, pedido_externo_id: pedido, forma: 'dinheiro', forma_pagamento_id: null, valor: '17.00', created_at: criadoEm,
+  });
+  const pedidoDe = (id: string, em: string) => ({
+    id, tenant_id: empresa, canal: 'ifood', tipo: 'entrega', status: 'concluido', total: '17.00', itens: [], criado_em: em, updated_at: em,
+  });
+  const exclusao = (registro: string, em: string) => ({
+    id: randomUUID(), tenant_id: empresa, tabela: 'pedido_externo_pagamento', registro_id: registro, created_at: em,
+  });
+  const naFila = async (id: string) =>
+    (await q(`select tipo from sync_fila where registro_id = $1 order by tipo`, [id])).map((x: any) => x.tipo as string);
+  const pagamentoGravado = async (id: string) =>
+    (await q(`select valor::float8 as v from pedido_externo_pagamento where id = $1`, [id])).map((x: any) => x.v as number);
+  const cursores = async () => JSON.parse((await q(`select valor from sync_state where chave = 'pull_cursores'`))[0]?.valor ?? '{}');
+
+  it('o pagamento excluído enquanto esperava o pedido NÃO reaparece quando o pedido chega (o1 → o2 → o3)', async () => {
+    const pedido = randomUUID();
+    const pag = pagamento(pedido, '2026-11-30T15:00:00.000Z');
+    const paginas = [
+      { tabelas: { pedido_externo_pagamento: [pag] }, cursores: { pedido_externo_pagamento: `2026-11-30T15:00:00.000Z|${pag.id}` } },
+      { tabelas: { sync_exclusao: [exclusao(pag.id, '2026-11-30T15:01:00.000Z')] }, cursores: { sync_exclusao: `2026-11-30T15:01:00.000Z|o2-${pag.id}` } },
+      { tabelas: { pedido_externo: [pedidoDe(pedido, '2026-11-30T15:02:00.000Z')] }, cursores: { pedido_externo: `2026-11-30T15:02:00.000Z|${pedido}` } },
+    ];
+    const nuvem = await nuvemDePaginas(paginas);
+    try {
+      const o1 = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(o1.codigo).toBe(0);
+      expect(await naFila(pag.id)).toEqual(['orfao']); // chegou antes do pedido: espera o pai
+      const o2 = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(o2.codigo).toBe(0);
+      expect((await cursores()).sync_exclusao).toBe(paginas[1].cursores.sync_exclusao);
+      expect(await naFila(pag.id)).toEqual([]); // antes: a cópia continuava na fila ('orfao')
+      const o3 = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(o3.codigo).toBe(0);
+      expect(nuvem.entregues()).toBe(3);
+      expect(await q(`select 1 from pedido_externo where id = $1`, [pedido])).toHaveLength(1); // o pedido chegou
+      expect(await pagamentoGravado(pag.id)).toEqual([]); // antes: [17] — o pagamento excluído entrava
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('controle: o pagamento JÁ gravado some ao receber a exclusão', async () => {
+    const pedido = randomUUID();
+    const pag = pagamento(pedido, '2026-11-30T16:00:00.000Z');
+    const nuvem = await nuvemDePaginas([
+      {
+        tabelas: { pedido_externo: [pedidoDe(pedido, '2026-11-30T16:00:00.000Z')], pedido_externo_pagamento: [pag] },
+        cursores: { pedido_externo: `2026-11-30T16:00:00.000Z|${pedido}`, pedido_externo_pagamento: `2026-11-30T16:00:00.000Z|${pag.id}` },
+      },
+      { tabelas: { sync_exclusao: [exclusao(pag.id, '2026-11-30T16:01:00.000Z')] }, cursores: { sync_exclusao: `2026-11-30T16:01:00.000Z|c-${pag.id}` } },
+    ]);
+    try {
+      await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(await pagamentoGravado(pag.id)).toEqual([17]);
+      await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(await pagamentoGravado(pag.id)).toEqual([]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('a recriação POSTERIOR à exclusão (versão mais nova) continua na fila e entra quando o pedido chega', async () => {
+    const pedido = randomUUID();
+    // A cópia que espera é de DEPOIS da exclusão (a linha voltou a existir na nuvem): a exclusão mais velha não a apaga.
+    const pag = pagamento(pedido, '2026-11-30T17:05:00.000Z');
+    const nuvem = await nuvemDePaginas([
+      { tabelas: { pedido_externo_pagamento: [pag] }, cursores: { pedido_externo_pagamento: `2026-11-30T17:05:00.000Z|${pag.id}` } },
+      { tabelas: { sync_exclusao: [exclusao(pag.id, '2026-11-30T17:00:00.000Z')] }, cursores: { sync_exclusao: `2026-11-30T17:00:00.000Z|r-${pag.id}` } },
+      { tabelas: { pedido_externo: [pedidoDe(pedido, '2026-11-30T17:06:00.000Z')] }, cursores: { pedido_externo: `2026-11-30T17:06:00.000Z|${pedido}` } },
+    ]);
+    try {
+      await rodarDaemon('--um-ciclo', nuvem.url);
+      await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(await naFila(pag.id)).toEqual(['orfao']);
+      await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(await pagamentoGravado(pag.id)).toEqual([17]);
+    } finally {
+      nuvem.srv.close();
+    }
+  });
+
+  it('retomada depois de uma queda no meio da página da exclusão: nada pela metade, e a exclusão volta a valer', async () => {
+    const pedido = randomUUID();
+    const pag = pagamento(pedido, '2026-11-30T18:00:00.000Z');
+    const ex = exclusao(pag.id, '2026-11-30T18:01:00.000Z');
+    const paginaDaExclusao = (cursor: string) => ({ tabelas: { sync_exclusao: [ex] }, cursores: { sync_exclusao: cursor } });
+    // A "queda": a gravação do cursor desta página falha DEPOIS de a exclusão ter sido aplicada na transação.
+    await q(`create or replace function zz_queda_r401() returns trigger language plpgsql as $$
+             begin
+               if new.chave = 'pull_cursores' and new.valor like '%QUEDA-R401%' then
+                 raise exception 'queda simulada no meio da página (EDGE-R4-01)' using errcode = '57P01';
+               end if;
+               return new;
+             end $$`);
+    await q(`drop trigger if exists zz_queda_r401 on sync_state`);
+    await q(`create trigger zz_queda_r401 before insert or update on sync_state for each row execute function zz_queda_r401()`);
+    const nuvem = await nuvemDePaginas([
+      { tabelas: { pedido_externo_pagamento: [pag] }, cursores: { pedido_externo_pagamento: `2026-11-30T18:00:00.000Z|${pag.id}` } },
+      paginaDaExclusao(`2026-11-30T18:01:00.000Z|QUEDA-R401`),
+      paginaDaExclusao(`2026-11-30T18:01:00.000Z|${ex.id}`),
+      { tabelas: { pedido_externo: [pedidoDe(pedido, '2026-11-30T18:02:00.000Z')] }, cursores: { pedido_externo: `2026-11-30T18:02:00.000Z|${pedido}` } },
+    ]);
+    try {
+      await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(await naFila(pag.id)).toEqual(['orfao']);
+      const caiu = await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(caiu.codigo).toBe(1);
+      expect(caiu.saida).toMatch(/queda simulada/);
+      expect(await naFila(pag.id)).toEqual(['orfao']); // a transação voltou inteira: a cópia segue lá, o cursor não andou
+      expect((await cursores()).sync_exclusao ?? '').not.toMatch(/QUEDA-R401/);
+      await q(`drop trigger if exists zz_queda_r401 on sync_state`);
+      await rodarDaemon('--um-ciclo', nuvem.url); // a mesma exclusão de novo, agora sem queda
+      expect(await naFila(pag.id)).toEqual([]);
+      await rodarDaemon('--um-ciclo', nuvem.url);
+      expect(await q(`select 1 from pedido_externo where id = $1`, [pedido])).toHaveLength(1);
+      expect(await pagamentoGravado(pag.id)).toEqual([]);
+    } finally {
+      await q(`drop trigger if exists zz_queda_r401 on sync_state`).catch(() => undefined);
+      nuvem.srv.close();
+    }
+  });
+});
+
+// ── EDGE-R3-01: a conferência final da descarga e as EXCLUSÕES da loja de mais de 25 dias ─────────────────────────────────────
+// A nuvem é o SyncService DE VERDADE sobre o banco do teste (como no `reinstalacao-simulada.spec`); a loja é o banco próprio
+// deste arquivo. O cenário do auditor: duas exclusões a 67 ms uma da outra (04/11 19:46:36.004688 e .071688, UTC−3); a mais
+// nova subiu primeiro e o cursor do envio parou nela; a mais velha confirmou depois — ficou ATRÁS do cursor e nunca subiu.
+descrever('EDGE-R3-01: a descarga confere as exclusões da loja pela linha alvo, de qualquer idade', () => {
+  const nuvem = new Pool({ connectionString: URL_PG });
+  const loja = new Pool({ connectionString: URL_LOJA });
+  const svc = new SyncService(drizzle(nuvem, { schema }) as any);
+  const qn = (s: string, p: any[] = []) => nuvem.query(s, p).then((r) => r.rows);
+  const ql = (s: string, p: any[] = []) => loja.query(s, p).then((r) => r.rows);
+  const T = randomUUID();
+  const SERVIDOR = randomUUID();
+  const TOKEN = `tok-e4a-${randomUUID()}`;
+  const ctx = { tenantId: T, unidadeId: null, equipamentoId: SERVIDOR, token: TOKEN };
+  const exclusoesEnviadas: string[] = [];
+  const errosDaNuvem: string[] = [];
+  let srv: Server;
+  let cloud = '';
+
+  beforeAll(async () => {
+    // A loja limpa (o que os casos de cima deixaram fica fora — sem disparar o registro de exclusão: TRUNCATE).
+    await ql(`truncate empresa, sync_exclusao, sync_fila cascade`);
+    await ql(`create table if not exists sync_state (chave text primary key, valor text)`); // rodando só este bloco (-t)
+    await ql(`delete from sync_state`);
+    await ql(`insert into sync_state (chave, valor) values ('reconciliacao_pos_1_29_v1', 'feito')`);
+    await ql(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R3-01 r4')`, [T]);
+    await qn(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R3-01 r4')`, [T]);
+    await qn(`insert into equipamento (id, tenant_id, tipo, nome, token) values ($1, $2, 'servidor_local', 'Servidor', $3)`, [SERVIDOR, T, TOKEN]);
+    srv = createServer(async (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://x');
+      const caminho = url.pathname.replace(/^\/api\/v1/, '');
+      let corpo = '';
+      for await (const c of req) corpo += c;
+      const json = (status: number, o: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(o ?? {}));
+      };
+      const h = (n: string) => (req.headers[n] as string | undefined) ?? undefined;
+      try {
+        if (caminho.startsWith('/sync/') && h('x-sync-token') !== TOKEN) return json(401, { message: 'Token de sync inválido.' });
+        if (req.method === 'POST' && caminho === '/sync/push') {
+          const lotes = JSON.parse(corpo || '{}').lotes ?? [];
+          for (const l of lotes) if (l.tabela === 'sync_exclusao') for (const x of l.linhas ?? []) exclusoesEnviadas.push(String(x.id));
+          return json(201, await svc.push(ctx as any, lotes, { seq: h('x-sync-seq'), ts: h('x-sync-ts'), sig: h('x-sync-sig') }));
+        }
+        if (req.method === 'POST' && caminho === '/sync/conferir-envio') return json(200, await svc.conferirEnvio(T, JSON.parse(corpo || '{}')));
+        if (caminho === '/sync/pull') return json(200, { tabelas: {}, cursores: {} });
+        if (caminho.startsWith('/edge/')) return json(200, caminho.startsWith('/edge/comandos') ? [] : {});
+        return json(200, {});
+      } catch (e: any) {
+        const status = typeof e?.getStatus === 'function' ? e.getStatus() : 500;
+        if (status >= 500) errosDaNuvem.push(String(e?.stack ?? e));
+        return json(status, typeof e?.getResponse === 'function' ? e.getResponse() : { message: String(e?.message ?? e) });
+      }
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    cloud = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+  });
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    try {
+      await qn(`delete from categoria_produto where tenant_id = $1`, [T]);
+      await qn(`delete from sync_exclusao where tenant_id = $1`, [T]);
+      await qn(`delete from sync_push_lock where equipamento_id = $1`, [SERVIDOR]).catch(() => undefined);
+      await qn(`delete from equipamento where tenant_id = $1`, [T]);
+      await qn(`delete from empresa where id = $1`, [T]);
+    } finally {
+      await nuvem.end();
+      await loja.end();
+    }
+  });
+
+  // O envio não é o assunto: todas as tabelas com o cursor no fim; o caso posiciona o das exclusões.
+  beforeEach(async () => {
+    exclusoesEnviadas.length = 0;
+    await ql(`delete from sync_state where chave like 'push\\_%' or chave in ('sync_falhando_desde', 'relogio_desvio_s', 'reconciliacao')`);
+    const tabelas = (await ql(`select distinct table_name from information_schema.columns
+                                where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await ql(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, FUTURO]);
+      await ql(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+  });
+
+  /** Uma categoria nos dois lados, criada há `diasAtras` dias. */
+  const categoria = async (nome: string, diasAtras: number) => {
+    const id = randomUUID();
+    for (const q1 of [qn, ql]) {
+      await q1(
+        `insert into categoria_produto (id, tenant_id, nome, created_at, updated_at)
+         values ($1, $2, $3, now() - make_interval(days => $4), now() - make_interval(days => $4))`,
+        [id, T, nome, diasAtras],
+      );
+    }
+    return id;
+  };
+  /** Apaga na LOJA (o gatilho grava a exclusão) e põe a exclusão no instante pedido: `dias` atrás, + `micro` microssegundos. */
+  const apagarNaLoja = async (id: string, dias: number, micro: number) => {
+    await ql(`delete from categoria_produto where id = $1`, [id]);
+    const [e] = await ql(
+      `update sync_exclusao set created_at = date_trunc('second', now() - make_interval(days => $2)) + make_interval(secs => $3::float8 / 1e6)
+        where registro_id = $1 returning id::text as id, created_at, created_at::text as texto`,
+      [id, dias, micro],
+    );
+    // `cursor`: como o envio grava a posição dele (`<coluna>::text|<id>`, com o microssegundo).
+    return { id: e.id as string, em: new Date(e.created_at).toISOString(), cursor: `${e.texto}|${e.id}` };
+  };
+  /** A exclusão que CHEGOU à nuvem: registrada lá e a linha apagada lá (pelo sync — sem eco). */
+  const chegouANuvem = async (ex: { id: string; em: string }, registro: string) => {
+    const c = await nuvem.connect();
+    try {
+      await c.query('begin');
+      await c.query(`select set_config('regem.sync', 'on', true)`);
+      await c.query(`insert into sync_exclusao (id, tenant_id, tabela, registro_id, created_at) values ($1, $2, 'categoria_produto', $3, $4)`, [ex.id, T, registro, ex.em]);
+      await c.query(`delete from categoria_produto where id = $1 and tenant_id = $2`, [registro, T]);
+      await c.query('commit');
+    } catch (e) {
+      await c.query('rollback');
+      throw e;
+    } finally {
+      c.release();
+    }
+  };
+  const naNuvem = async (id: string) => (await qn(`select 1 from categoria_produto where id = $1 and tenant_id = $2`, [id, T])).length === 1;
+  const exclusoesNaNuvem = async (id: string) => (await qn(`select count(*)::int as n from sync_exclusao where id = $1`, [id]))[0].n as number;
+  const descarregar = (url: string = cloud) => rodarDaemon('--descarregar', url, { SYNC_TOKEN: TOKEN });
+
+  it.each([24, 26, 27])('aos %i dias: a exclusão que o cursor pulou chega à nuvem; a que já chegou não volta', async (dias) => {
+    await ql(`delete from sync_exclusao`); // só as deste caso (a tabela não tem o gatilho de exclusão)
+    const a = await categoria(`A ${dias}d`, dias + 1);
+    const b = await categoria(`B ${dias}d`, dias + 1);
+    const exA = await apagarNaLoja(a, dias, 4688); // a mais VELHA (confirmou depois)
+    const exB = await apagarNaLoja(b, dias, 71688); // a mais nova: subiu primeiro
+    await chegouANuvem(exB, b);
+    // O cursor do envio parou na mais nova (gravado pelo próprio envio): a mais velha ficou atrás dele.
+    await ql(`update sync_state set valor = $1 where chave = 'push_sync_exclusao'`, [exB.cursor]);
+    expect(await naNuvem(a)).toBe(true);
+    const d = await descarregar();
+    expect(errosDaNuvem).toEqual([]);
+    expect(d.saida).not.toMatch(/descarregar FALHOU/);
+    expect(d.codigo).toBe(0);
+    expect(await naNuvem(a)).toBe(false); // antes (26 e 27 dias): a linha continuava na nuvem e a descarga saía 0
+    expect(await exclusoesNaNuvem(exA.id)).toBe(1);
+    expect(exclusoesEnviadas).toEqual([exA.id]); // a que já estava lá não foi reenviada (nunca aplicada duas vezes)
+    expect(await exclusoesNaNuvem(exB.id)).toBe(1);
+  });
+
+  it('na virada dos 30 dias: a que chegou e saiu pela retenção não volta; a que nunca chegou volta; a linha recriada depois fica', async () => {
+    await ql(`delete from sync_exclusao`);
+    // (1) chegou e foi aplicada; a nuvem já tirou o registro pela retenção (a linha não existe lá)
+    const c = await categoria('C 31d', 32);
+    const exC = await apagarNaLoja(c, 31, 1000);
+    await chegouANuvem(exC, c);
+    await qn(`delete from sync_exclusao where id = $1`, [exC.id]);
+    // (2) nunca chegou (a linha continua lá)
+    const d = await categoria('D 31d', 32);
+    const exD = await apagarNaLoja(d, 31, 2000);
+    // (3) chegou, saiu pela retenção, e a mesma linha foi RECRIADA lá depois (criada agora)
+    const e = await categoria('E 31d', 32);
+    const exE = await apagarNaLoja(e, 31, 3000);
+    await chegouANuvem(exE, e);
+    await qn(`delete from sync_exclusao where id = $1`, [exE.id]);
+    await qn(`insert into categoria_produto (id, tenant_id, nome, created_at, updated_at) values ($1, $2, 'E recriada', now(), now())`, [e, T]);
+    // (4) 29 dias, chegou (a nuvem ainda tem o registro)
+    const f = await categoria('F 29d', 30);
+    const exF = await apagarNaLoja(f, 29, 4000);
+    await chegouANuvem(exF, f);
+    const r = await descarregar();
+    expect(errosDaNuvem).toEqual([]);
+    expect(r.codigo).toBe(0);
+    expect(await naNuvem(d)).toBe(false); // antes: a de 31 dias que nunca chegou ficava de fora — a linha continuava lá
+    expect(exclusoesEnviadas).toEqual([exD.id]); // nem a (1), nem a (3), nem a (4)
+    expect(await naNuvem(e)).toBe(true); // a recriação posterior não é apagada pela exclusão velha
+    expect(await exclusoesNaNuvem(exC.id)).toBe(0);
+    expect(await exclusoesNaNuvem(exF.id)).toBe(1);
+  });
+
+  it('a nuvem antiga (sem o "porAlvo"): a exclusão de mais de 25 dias que ela diz faltar não se prova — a descarga sai 1', async () => {
+    await ql(`delete from sync_exclusao`); // só a deste caso (a tabela não tem o gatilho de exclusão)
+    const g = await categoria('G 26d', 27);
+    const exG = await apagarNaLoja(g, 26, 5000);
+    // Uma nuvem que só sabe conferir pelo id (a da rodada 3): descarta os campos novos.
+    const velha = createServer(async (req, res) => {
+      const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+      let corpo = '';
+      for await (const ch of req) corpo += ch;
+      res.writeHead(caminho === '/sync/push' ? 201 : 200, { 'content-type': 'application/json; charset=utf-8' });
+      if (caminho === '/sync/conferir-envio') {
+        const pelaRodada3 = JSON.parse(corpo || '{}');
+        delete pelaRodada3.alvoTabelas;
+        delete pelaRodada3.alvoIds;
+        return res.end(JSON.stringify(await svc.conferirEnvio(T, pelaRodada3)));
+      }
+      if (caminho === '/sync/push') return res.end(JSON.stringify({ serverTime: new Date().toISOString(), resultado: {} }));
+      if (caminho.startsWith('/edge/comandos')) return res.end('[]');
+      return res.end('{}');
+    });
+    await new Promise<void>((ok) => velha.listen(0, '127.0.0.1', () => ok()));
+    try {
+      const r = await descarregar(`http://127.0.0.1:${(velha.address() as AddressInfo).port}/api/v1`);
+      expect(r.codigo).toBe(1);
+      expect(r.saida).toMatch(/a nuvem ainda não confere as exclusões pela linha alvo/);
+      expect(await naNuvem(g)).toBe(true); // nada liberado nem reenviado às cegas
+      expect(await exclusoesNaNuvem(exG.id)).toBe(0);
+    } finally {
+      velha.close();
+      await ql(`delete from sync_exclusao where id = $1`, [exG.id]); // não fica para os outros casos
+    }
+  });
+});

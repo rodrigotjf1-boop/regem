@@ -971,6 +971,20 @@ namespace Regem.Estacao
             if (ok && usou)
             {
                 string agora = E.Txt(r, "agora") != "" ? E.Txt(r, "agora") : E.Txt(r, "endereco");
+                // EDGE-R4-05 (auditoria do edge, rodada 4): o endereco vale agora, mas o Windows NAO deixou grava-lo neste PC -
+                // depois que o servico reiniciar, ele volta ao antigo. Antes a janela fechava como sucesso e so o log sabia.
+                // Agora ela fica aberta, com o aviso e o "Usar este endereco" para tentar de novo. (Servico antigo, sem o
+                // campo "salvo": como antes.)
+                if (r != null && r.ContainsKey("salvo") && !E.Sim(r, "salvo"))
+                {
+                    testado = endereco;
+                    usar.Enabled = campo.Text.Trim() == testado;
+                    Faixa("Este PC ja fala com o servidor em " + agora + ", mas o endereco NAO ficou salvo neste PC" +
+                        (E.Txt(r, "salvoErro") != "" ? " (" + E.Txt(r, "salvoErro") + ")" : "") +
+                        ". Vale so ate o servico do Regem neste PC reiniciar - depois ele volta ao endereco antigo. " +
+                        "Clique de novo em \"Usar este endereco\" para tentar salvar; se continuar, fale com o suporte.", 3);
+                    return;
+                }
                 dona.Balao("Endereco do servidor trocado", "Este PC fala com o servidor em " + agora +
                     (E.Txt(r, "hostsErro") != "" ? ". Nao consegui anotar o nome regem.local neste PC: " + E.Txt(r, "hostsErro") : "."), ToolTipIcon.Info);
                 DialogResult = DialogResult.OK;
@@ -990,12 +1004,12 @@ namespace Regem.Estacao
             Faixa(erro != null ? erro : string.Format("Nao deu certo em {0}: {1}. Confira o numero.", E.Txt(r, "endereco"), E.Txt(r, "motivo")), 2);
         }
 
-        // 0 = neutro, 1 = verde, 2 = vermelho
+        // 0 = neutro, 1 = verde, 2 = vermelho, 3 = amarelo (atencao)
         void Faixa(string texto, int tipo)
         {
             resultado.Text = texto;
             resultado.Visible = true;
-            Montar.Pintar(resultado, tipo == 1 ? 3 : tipo == 2 ? 2 : 0);
+            Montar.Pintar(resultado, tipo == 1 ? 3 : tipo == 2 ? 2 : tipo == 3 ? 1 : 0);
         }
     }
 
@@ -1216,6 +1230,11 @@ namespace Regem.Estacao
                 if (bx != null && !E.Sim(cx, "buscando") && E.Txt(bx, "duracaoMs") != "" && E.Txt(bx, "achou") == "")
                     avisos.Add("O que fazer: ligue o PC servidor ou confira o cabo de rede dele. Se voce sabe o IP do servidor (Configuracoes > Servidor local, tambem pelo celular), use \"Trocar endereco...\".");
             }
+            // EDGE-R4-05: o endereco em uso que nao ficou gravado neste PC volta ao antigo quando o servico reiniciar.
+            Dictionary<string, object> naoSalvo = E.Obj(C.Conexao(est), "naoSalvo");
+            if (naoSalvo != null)
+                avisos.Add("O endereco do servidor (" + E.Txt(naoSalvo, "endereco") + ") NAO ficou salvo neste PC (" + E.Txt(naoSalvo, "motivo") +
+                    "): vale so ate o servico do Regem neste PC reiniciar. Use \"Trocar endereco...\" com o mesmo endereco para tentar salvar de novo; se continuar, fale com o suporte.");
             foreach (Dictionary<string, object> i in E.Lista(est, "impressoras"))
             {
                 if (E.Critico(i)) { avisos.Add(string.Format("{0}: {1}. Resolva na impressora - a fila volta sozinha em alguns segundos; o cupom que parou no meio sai de novo inteiro, marcado.", E.Txt(i, "nome"), E.Estado(i))); vermelho = true; }

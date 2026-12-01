@@ -5,6 +5,11 @@
 // - EDGE-R2-15: leitura que falhou não vira "Nenhum servidor local instalado" (V37: "não li" ≠ "não há");
 // - EDGE-R2-16: "Testar agora" durante uma medição em curso recebe o resultado DELA (`umaPorVez`), não a resposta passada;
 // - EDGE-R2-17: "Continuar tentando o local" dispensa só aquela queda (`avisoDeQuedaVisivel`); a seguinte avisa de novo.
+// Rodada 4 (30/11/2026):
+// - EDGE-R4-04: o service worker do quiosque (public/sw.js) só guarda resposta válida; o 502 do reinício do Next não troca a
+//   cópia offline (navegação nem revalidação) e a cópia ruim gravada antes sai ao ativar;
+// - EDGE-R4-10: sem rede, a cópia é só a da MESMA tela (o Ponto nunca abre o KDS); sem ela, a página neutra diz qual tela;
+// - EDGE-R4-07 / EDGE-R2-10 (parcial): ver os casos abaixo.
 // Uso: npm run check:servidor-local
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -67,9 +72,10 @@ try {
     assert.equal(S.situacaoDaTentativa({ fase: 'ok', ts: '2026-11-29T10:03:00-03:00' }, S.ACOMPANHAR_A_QUE_RODA), 'ok');
     // A tela usa a regra no acompanhamento e nos botões (o `ok` antigo não destrava "Instalar agora").
     const pagina = fonte('app', 'servidor', 'page.tsx');
-    assert.match(pagina, /situacaoDaTentativa\(s\.progresso, acompRef\.current\)/);
+    assert.match(pagina, /situacaoDaTentativa\(s\.progresso, acompRef\.current, s\.atual\)/);
     assert.match(pagina, /const ocupado = monitorando && sitAtual !== 'ok' && sitAtual !== 'erro';/);
-    assert.match(pagina, /setAcomp\(doPedido\(r, antes\)\)/);
+    assert.match(pagina, /setAcomp\(doPedido\(r, antes, 'instalar'\)\)/);
+    assert.match(pagina, /setAcomp\(doPedido\(r, antes, 'reverter'\)\)/);
   });
 
   // EDGE-R2-10 (rodada 3): (a) o `ok` da anterior gravado 1,5 s ANTES do pedido (dentro da folga de 2 s) e (b) o `ok` de um dia
@@ -98,6 +104,57 @@ try {
     const pagina = fonte('app', 'servidor', 'page.tsx');
     assert.match(pagina, /if \(sit === 'em_curso' && !acompRef\.current\.viuEmCurso\) setAcomp\(\{ \.\.\.acompRef\.current, viuEmCurso: true \}\)/);
     assert.match(pagina, /const antes = status\?\.progresso \?\? null;/);
+  });
+
+  // EDGE-R2-10 (parcial da rodada 3, corrigido na 4): o atualizador LEGADO (sem id) e uma queda de 60 s durante a instalação; ao
+  // reconectar o servidor já dizia o desfecho NOVO; sem ter visto a fase do meio, a tela anunciava "não começou" em 90 s.
+  await caso('EDGE-R2-10 (rodada 4): o desfecho novo visto só depois da queda vale (pela versão e pela hora); senão, indeterminado', () => {
+    const pedidoEm = '2026-11-30T13:00:00.000Z';
+    const pedida = { tentativa: 'T-1', pedidoEm, antes: { fase: 'ok', ts: '2026-11-29T10:00:00-03:00' }, viuEmCurso: false, versaoAntes: '1.30.16', tipo: 'instalar' };
+    const okNovo = { fase: 'ok', ts: '2026-11-30T10:01:10.1234567-03:00' }; // gravado DEPOIS do pedido, sem o id (script antigo)
+    assert.equal(S.situacaoDaTentativa(okNovo, pedida, '1.30.17'), 'ok'); // antes: 'aguardando' → "não começou" em 90 s
+    assert.equal(S.situacaoDaTentativa(okNovo, pedida), 'ok'); // só pela hora (gravado depois do pedido)
+    assert.equal(S.situacaoDaTentativa({ fase: 'erro', ts: '2026-11-30T10:01:10-03:00' }, pedida), 'erro');
+    // Só pela versão (servidor que não devolve a hora): a versão mudou = começou e terminou.
+    const semHora = { ...pedida, pedidoEm: null, tentativa: null };
+    assert.equal(S.situacaoDaTentativa(okNovo, semHora, '1.30.17'), 'ok');
+    assert.equal(S.situacaoDaTentativa(okNovo, semHora, '1.30.16'), 'aguardando'); // sem versão nova nem hora: a transição
+    // O que a rodada 3 barrava continua barrado: o `ok` da anterior 1,5 s ANTES do pedido, com a versão igual.
+    assert.equal(S.situacaoDaTentativa({ fase: 'ok', ts: '2026-11-30T09:59:58.5-03:00' }, { ...pedida, antes: null }, '1.30.16'), 'aguardando');
+    // A reversão: a versão voltou.
+    assert.equal(S.situacaoDaTentativa(null, { ...pedida, tipo: 'reverter' }, '1.30.15'), 'ok');
+    // Sem sinal conclusivo: com a conexão caída durante a espera, indeterminado; sem queda, "não começou".
+    assert.match(S.mensagemSemSinal(pedida, true), /^Não deu para confirmar como terminou a atualização/);
+    assert.match(S.mensagemSemSinal({ ...pedida, tipo: 'reverter' }, false), /^A reversão não começou/);
+    assert.match(S.mensagemSemSinal(S.ACOMPANHAR_A_QUE_RODA, false), /^A atualização não começou/);
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /caiuNaEsperaRef\.current = true;/);
+    assert.match(pagina, /setMsg\(mensagemSemSinal\(acompRef\.current, caiuNaEsperaRef\.current\)\)/);
+    assert.ok(!pagina.includes("setMsg('A atualização não começou"), 'a mensagem fixa de "não começou" voltou');
+    assert.match(pagina, /versaoAntes: typeof status\?\.atual === 'string' \? status\.atual : null/);
+    assert.match(pagina, /situacaoDaTentativa\(progresso, acomp, status\?\.atual\)/);
+  });
+
+  // EDGE-R4-03: o 409 de "outra acabou de ser pedida" traz a tentativa dela — a tela acompanha ESSA (não o `ok` da anterior).
+  await caso('EDGE-R4-03: o 409 de outra instalação/reversão recém-pedida acompanha a tentativa dela (instalar e reverter)', () => {
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /setAcomp\(d\?\.tentativa \? doPedido\(d, antes, d\?\.tipo === 'reverter' \? 'reverter' : 'instalar'\) : ACOMPANHAR_A_QUE_RODA\)/);
+    assert.equal((pagina.match(/acompanharAOutra\(d, antes\)/g) ?? []).length, 2);
+  });
+
+  // EDGE-R4-07: a distribuição retirou a versão agendada; o horário ficava e outra versão era instalada por ele.
+  await caso('EDGE-R4-07: a versão agendada que saiu do canal é avisada; o cancelar não depende de versão disponível', () => {
+    assert.equal(S.avisoDoAgendamento(null), null);
+    assert.equal(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: '1.0.1', disponivel: true, ultima: '1.0.1' }), null);
+    assert.match(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: '1.0.1', disponivel: false, ultima: null }), /A versão 1\.0\.1 não está mais disponível/);
+    assert.match(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: '1.0.1', disponivel: true, ultima: '1.0.2' }), /a disponível agora é a 1\.0\.2/);
+    assert.equal(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: null, disponivel: false }), null); // agendamento antigo
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    // O botão fica com o agendamento, haja ou não versão disponível (o servidor processa o cancelamento antes de exigir versão).
+    assert.match(pagina, /\{status\?\.agendadaPara && \(/);
+    assert.match(pagina, /api\.edgeAplicarAtualizacao\(\{ agendarPara: null \}\)/);
+    assert.match(pagina, /const avisoAgenda = avisoDoAgendamento\(status\);/);
+    assert.match(pagina, /\{avisoAgenda && \(/);
   });
 
   // EDGE-R3-07: o agendamento lido e mostrado no fuso DA LOJA (Manaus), não no do navegador (São Paulo).
@@ -202,6 +259,110 @@ try {
     assert.ok(!dist.includes('Number(l?.discoLivreMb)'));
     const pagina = fonte('app', 'servidor', 'page.tsx');
     assert.ok(!pagina.includes('Number(srv.discoLivreMb)'));
+  });
+
+  // ===== O SERVICE WORKER DO QUIOSQUE (public/sw.js) — auditoria do edge, rodada 4 =====
+  // Roda o sw.js de verdade em Node com CacheStorage e fetch falsos (scripts/sw-quiosque-falso.mjs). `SW_DO_TESTE` = outro
+  // sw.js (ex.: o antigo, para provar que reprova nele).
+  const SWF = await import(pathToFileURL(join(aqui, 'sw-quiosque-falso.mjs')).href);
+  const fonteSW = readFileSync(process.env.SW_DO_TESTE || join(aqui, '..', 'public', 'sw.js'), 'utf8');
+  const semRede = () => {
+    throw new TypeError('Failed to fetch');
+  };
+
+  await caso('EDGE-R4-04: o 502 do reinício do Next não troca a cópia offline do KDS (nem a navegação, nem o revalidador)', async () => {
+    const kds = SWF.pedido('/kds', { navegacao: true });
+    const app = SWF.pedido('/_next/static/chunks/app-kds.js', { destino: 'script' });
+    // 1) O KDS aberto com o servidor no ar: o HTML e o JS ficam guardados.
+    const sw = SWF.carregarSW(fonteSW, (req) => (req.url.endsWith('.js') ? SWF.js('js v1') : SWF.html('KDS v1')));
+    assert.match(await SWF.texto(await SWF.buscar(sw, kds)), /KDS v1/);
+    assert.equal(await SWF.texto(await SWF.buscar(sw, app)), 'js v1');
+    // 2) Reinício breve do Next: o proxy da loja aceita e responde 502 "App iniciando…".
+    sw.rede = () => SWF.proxy502();
+    const navNoReinicio = await SWF.buscar(sw, kds);
+    assert.equal(navNoReinicio.status, 200, 'a navegação entregou o 502 em vez da cópia boa');
+    assert.match(await SWF.texto(navNoReinicio), /KDS v1/);
+    assert.equal(await SWF.texto(await SWF.buscar(sw, app)), 'js v1'); // e o revalidador recebeu o 502 em segundo plano
+    // 3) A queda seguinte (sem rede): as DUAS leituras ainda são as cópias boas (antes: as duas devolviam o 502).
+    sw.rede = semRede;
+    const navSemRede = await SWF.buscar(sw, kds);
+    assert.equal(navSemRede.status, 200);
+    assert.match(await SWF.texto(navSemRede), /KDS v1/);
+    const jsSemRede = await SWF.buscar(sw, app);
+    assert.equal(jsSemRede.status, 200);
+    assert.equal(await SWF.texto(jsSemRede), 'js v1');
+    // 4) De volta no ar com a versão nova: a rede primeiro, e a cópia acompanha.
+    sw.rede = (req) => (req.url.endsWith('.js') ? SWF.js('js v2') : SWF.html('KDS v2'));
+    assert.match(await SWF.texto(await SWF.buscar(sw, kds)), /KDS v2/);
+    await SWF.buscar(sw, app); // revalida em segundo plano
+    sw.rede = semRede;
+    assert.match(await SWF.texto(await SWF.buscar(sw, kds)), /KDS v2/);
+    assert.equal(await SWF.texto(await SWF.buscar(sw, app)), 'js v2');
+  });
+
+  await caso('EDGE-R4-04: só resposta válida vira cópia; a ruim que a versão anterior gravou sai ao ativar', async () => {
+    // 404 da navegação: a resposta de verdade, sem guardar; o estático sem cópia com 502 também não fica guardado.
+    const sw = SWF.carregarSW(fonteSW, (req) => (req.url.endsWith('.js') ? SWF.proxy502() : SWF.html('Não encontrada', 404)));
+    const r404 = await SWF.buscar(sw, SWF.pedido('/kds/nada', { navegacao: true }));
+    assert.equal(r404.status, 404);
+    assert.equal((await SWF.buscar(sw, SWF.pedido('/_next/static/x.js', { destino: 'script' }))).status, 502);
+    const guardados = [...(sw.armazem.get('regem-shell-v1')?.keys() ?? [])];
+    assert.deepEqual(guardados, [], `guardou resposta ruim: ${guardados.join(', ')}`);
+    // Uma página no lugar de um script (200 text/html) não vira a cópia do script.
+    sw.rede = () => SWF.html('página de erro');
+    await SWF.buscar(sw, SWF.pedido('/_next/static/y.js', { destino: 'script' }));
+    assert.equal(sw.armazem.get('regem-shell-v1')?.size ?? 0, 0);
+    // O cache envenenado pela versão anterior (o 502 gravado no lugar do HTML e do JS): sai na ativação; a cópia boa fica.
+    const armazem = new Map([
+      [
+        'regem-shell-v1',
+        new Map([
+          [`${SWF.ORIGEM}/kds`, { req: SWF.pedido('/kds', { navegacao: true }), res: SWF.proxy502() }],
+          [`${SWF.ORIGEM}/_next/static/a.js`, { req: SWF.pedido('/_next/static/a.js', { destino: 'script' }), res: SWF.proxy502() }],
+          [`${SWF.ORIGEM}/terminal/ponto`, { req: SWF.pedido('/terminal/ponto', { navegacao: true }), res: SWF.html('Ponto v1') }],
+        ]),
+      ],
+    ]);
+    const novo = SWF.carregarSW(fonteSW, semRede, armazem);
+    await SWF.ativar(novo);
+    assert.deepEqual([...armazem.get('regem-shell-v1').keys()], [`${SWF.ORIGEM}/terminal/ponto`]);
+  });
+
+  await caso('EDGE-R4-10: sem rede, o Ponto nunca abre o KDS (nem o inverso); sem cópia da tela, a página neutra diz qual', async () => {
+    // Só o KDS guardado: o Ponto sem rede não é o HTML do KDS.
+    const soKds = SWF.carregarSW(fonteSW, () => SWF.html('KDS v1'));
+    await SWF.buscar(soKds, SWF.pedido('/kds', { navegacao: true }));
+    soKds.rede = semRede;
+    const ponto = await SWF.buscar(soKds, SWF.pedido('/terminal/ponto', { navegacao: true }));
+    const tPonto = await SWF.texto(ponto);
+    assert.ok(!/KDS v1/.test(tPonto), 'abrir o Ponto sem rede mostrou o KDS');
+    assert.equal(ponto.status, 503);
+    assert.match(ponto.headers.get('content-type'), /text\/html/);
+    assert.match(tPonto, /Este aparelho está sem conexão com o servidor da loja/);
+    assert.match(tPonto, /Não há cópia de o terminal de ponto guardada/);
+    assert.match(tPonto, /location\.reload\(\)/); // fica no mesmo endereço e tenta de novo
+    // A página neutra nunca vira cópia offline.
+    assert.deepEqual([...soKds.armazem.get('regem-shell-v1').keys()], [`${SWF.ORIGEM}/kds`]);
+    // O KDS de alertas (outra tela) também não abre o KDS da cozinha.
+    assert.ok(!/KDS v1/.test(await SWF.texto(await SWF.buscar(soKds, SWF.pedido('/kds/alertas', { navegacao: true })))));
+    // A MESMA tela com outro parâmetro abre a cópia dela.
+    assert.match(await SWF.texto(await SWF.buscar(soKds, SWF.pedido('/kds?estacao=chapa', { navegacao: true }))), /KDS v1/);
+    // O inverso: só o Ponto guardado, o KDS sem rede não é o Ponto.
+    const soPonto = SWF.carregarSW(fonteSW, () => SWF.html('Ponto v1'));
+    await SWF.buscar(soPonto, SWF.pedido('/terminal/ponto', { navegacao: true }));
+    soPonto.rede = semRede;
+    const kds = await SWF.buscar(soPonto, SWF.pedido('/kds', { navegacao: true }));
+    const tKds = await SWF.texto(kds);
+    assert.ok(!/Ponto v1/.test(tKds), 'abrir o KDS sem rede mostrou o Ponto');
+    assert.match(tKds, /Não há cópia de o KDS da cozinha guardada/);
+    // Servidor reiniciando (502) sem cópia: a página neutra diz isso (com a nova tentativa), não o texto cru do proxy.
+    soPonto.rede = () => SWF.proxy502();
+    const reiniciando = await SWF.texto(await SWF.buscar(soPonto, SWF.pedido('/kds', { navegacao: true })));
+    assert.match(reiniciando, /O servidor da loja está reiniciando o app/);
+    // O caminho entra escapado na página.
+    soPonto.rede = semRede;
+    const estranho = await SWF.texto(await SWF.buscar(soPonto, SWF.pedido('/x"><img src=y>', { navegacao: true })));
+    assert.ok(!estranho.includes('<img src=y>'));
   });
 
   console.log(`check:servidor-local — ${n} casos OK`);

@@ -46,12 +46,16 @@ import { carregarEnvLocal } from './decifrar-env.mjs';
 import { lerStatusDoBackup } from './marcador-backup.mjs';
 import { criarReconciliacao } from './sync-reconciliacao.mjs';
 import {
-  SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_DANFE_INSERIR, SQL_JOB_DO_COMANDO,
-  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE,
+  SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_JOB_DO_COMANDO,
+  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE, SQL_DANFE_DO_COMANDO,
 } from './impressao-fila.mjs';
 import {
+  agoraDaNuvem,
   antesDeGravarOComando,
   ehFalhaPassageira,
+  enfileirarTesteDoComando,
+  faltaNoComandoImprimir,
+  respostaDaDanfe,
   esperaDoTexto,
   esperaParaTexto,
   gravarSeMudou,
@@ -78,8 +82,9 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
+import { passoDoAgendamento, reservarVez, liberarVez, gravarPedido, apagarPedidoDe, dispararTarefa } from './reserva-atualizacao.mjs';
 import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo, lotesDasEntradas, paginaMenor, TETO_ENTRADAS_POR_ENVIO } from './custo-da-nuvem.mjs';
-import { sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
+import { sqlCancelarCartoesSemItens, sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
@@ -534,6 +539,16 @@ function condicaoSobrescrever(tabela, cols) {
   // Quantas passagens por estação o cartão tem (`producao_pedido.estacoes`, mig 334) — vazio ou torto conta zero. Aqui dentro
   // porque a função é avaliada sozinha pelos testes.
   const nPassagens = (expr) => `jsonb_array_length(case when jsonb_typeof(${expr}) = 'array' then ${expr} else '[]'::jsonb end)`;
+  // `a` está numa etapa MAIS ADIANTADA que `b` na MESMA estação — as mesmas passagens e o mesmo destino, as duas em andamento
+  // (KDS-R4-02). Aqui dentro pelo mesmo motivo do `nPassagens`. O MESMO texto no envio (sync.service).
+  const etapaNaMesmaEstacao = (a, b) => {
+    const etapa = (t) => `(case ${t}.status when 'recebido' then 1 when 'preparo' then 2 when 'pronto' then 3 else 0 end)`;
+    return (
+      `${a}.status in ('recebido','preparo','pronto') and ${b}.status in ('recebido','preparo','pronto')` +
+      ` and ${nPassagens(`${a}.estacoes`)} = ${nPassagens(`${b}.estacoes`)}` +
+      ` and ${a}.destino_equipamento_id is not distinct from ${b}.destino_equipamento_id and ${etapa(a)} > ${etapa(b)}`
+    );
+  };
   const revogacao = tabela === 'equipamento' && cols.has('revogado_em');
   // CADASTRO DA LOJA (fase 3B): o que a NUVEM excluiu (`deleted_at`) ou bloqueou/desligou (colaborador) vale AQUI mesmo
   // com a cópia local "mais nova" — a loja pode ter mexido na pessoa antes de o bloqueio descer. A nuvem recusa a cópia
@@ -585,6 +600,13 @@ function condicaoSobrescrever(tabela, cols) {
         vence.push(
           `(excluded.updated_at = ${q(tabela)}.updated_at and ${nPassagens('excluded.estacoes')} = ${nPassagens(`${q(tabela)}.estacoes`)} and ${ordemDoCartao('excluded')} > ${ordemDoCartao(q(tabela))})`,
         );
+        // NA MESMA ESTAÇÃO, A ETAPA SÓ ANDA (auditoria do KDS, rodada 4 — KDS-R4-02): a Chapa daqui deu o Visto e iniciou o preparo;
+        // a cópia da nuvem, ainda "recebido", ganhou um Visto depois (a data dela ficou mais nova) e descia pela data — o cartão
+        // voltava de "em preparo" para "recebido" nas duas pontas. Com as MESMAS passagens e a MESMA estação, a etapa mais
+        // adiantada (recebido < em preparo < pronto) vence mesmo mais velha; a menos adiantada não desfaz a daqui (abaixo). O
+        // Visto, a alteração e o começo do preparo se mesclam à parte (`mescla-do-kds.mjs`). O MESMO texto no envio
+        // (sync.service, `etapaAdianteVence`).
+        vence.push(`(${etapaNaMesmaEstacao('excluded', q(tabela))})`);
       }
     }
     // O ITEM TIRADO DO PEDIDO NÃO VOLTA À PRODUÇÃO (KDS-R1-03): o "removido" da nuvem vence mesmo mais velho. Nenhum caminho
@@ -665,6 +687,9 @@ function condicaoSobrescrever(tabela, cols) {
   // estado final (entregue/cancelado, regra própria abaixo). Mesma regra no envio (sync.service, `naoVoltaEstacao`).
   if (tabela === 'producao_pedido' && cols.has('status') && cols.has('estacoes')) {
     cond.push(`not (${nPassagens(`${q(tabela)}.estacoes`)} > ${nPassagens('excluded.estacoes')} and excluded.status not in ('entregue','cancelado'))`);
+    // E a etapa dada AQUI na mesma estação não volta por uma cópia menos adiantada (KDS-R4-02). Mesma regra no envio
+    // (sync.service, `naoVoltaEtapa`).
+    if (cols.has('destino_equipamento_id')) cond.push(`not (${etapaNaMesmaEstacao(q(tabela), 'excluded')})`);
   }
   // E o item que a loja tirou ("removido") não volta por uma cópia da nuvem sem a remoção (KDS-R1-03).
   if (tabela === 'producao_pedido_item' && cols.has('status')) {
@@ -685,10 +710,23 @@ function condicaoSobrescrever(tabela, cols) {
 // por cima, soltava a venda e o cartão daqui do pedido — ninguém mais os achava para desfazer. Nenhum caminho do app
 // esvazia o `comanda_id` de um pedido (a reserva do aceite só volta com ele vazio): vazio na nuvem = "lá não sei", não
 // "desfiz o vínculo".
-function valorDaNuvem(tabela, k) {
+function valorDaNuvem(tabela, k, cols) {
   if (tabela === 'pedido_externo' && k === 'comanda_id') return `coalesce(excluded.${q(k)}, ${q(tabela)}.${q(k)})`;
-  // O Visto do cartão e o "Ciente" do aviso se mesclam coluna a coluna (KDS-R1-18/R1-28, `mescla-do-kds.mjs`).
-  return valorMescladoDoKds(tabela, k) ?? `excluded.${q(k)}`;
+  // O Visto do cartão e o "Ciente" do aviso se mesclam coluna a coluna (KDS-R1-18/R1-28, `mescla-do-kds.mjs`). `cols` = as
+  // colunas daqui: o recibo do Visto por evento (mig 536, KDS-R1-02) e o tempo da alteração entram só se a tabela os tem.
+  return valorMescladoDoKds(tabela, k, cols) ?? `excluded.${q(k)}`;
+}
+
+// O cartão que a mescla deixou sem nenhum item vivo é cancelado na MESMA transação (KDS-R4-03, `sqlCancelarCartoesSemItens`):
+// os cartões dos itens (ou os cartões) que acabaram de chegar. A fila do KDS daqui relê a cada 30 s.
+async function cancelarCartoesSemItens(tabela, rows, exec, cols) {
+  if (tabela !== 'producao_pedido_item' && tabela !== 'producao_pedido') return;
+  if (tabela === 'producao_pedido_item' && !cols.has('pedido_id')) return;
+  const ids = rows.map((r) => (tabela === 'producao_pedido' ? r?.id : r?.pedido_id)).filter((x) => x != null);
+  const cancelar = sqlCancelarCartoesSemItens(ids);
+  if (!cancelar) return;
+  const r = await exec.query(cancelar.text, cancelar.values);
+  if (r?.rowCount) console.log(`Sync: ${r.rowCount} cartão(ões) do KDS sem item vivo depois da mescla — cancelado(s) (KDS-R4-03).`);
 }
 
 // exec = executor da query: `pool` no pull/restore normal; um CLIENT de transação no
@@ -711,7 +749,7 @@ async function upsertLocal(tabela, row, exec = pool, condicaoExtra = null) {
     );
     return;
   }
-  const setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k)}`).join(',')}`;
+  const setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k, cols)}`).join(',')}`;
   // LWW no PULL: só sobrescreve o local se a linha da nuvem for ESTRITAMENTE mais
   // nova (updated_at). Antes o update era incondicional → uma linha velha da nuvem
   // apagava um estado mais recente do edge (causa do dashboard/espelho inconsistente).
@@ -727,8 +765,9 @@ async function upsertLocal(tabela, row, exec = pool, condicaoExtra = null) {
   const custo = sqlCustoDaNuvem(tabela, [row]);
   if (custo) await exec.query(custo.text, custo.values);
   // O Visto e o "Ciente" da cópia mais velha da nuvem entram só nessas colunas (KDS-R1-18/R1-28, `mescla-do-kds.mjs`).
-  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, [row]) : null;
+  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, [row], cols) : null;
   if (mescla) await exec.query(mescla.text, mescla.values);
+  await cancelarCartoesSemItens(tabela, [row], exec, cols);
   return r?.rowCount ?? 0; // 0 = a cópia daqui era mais nova (ou terminal): nada mudou
 }
 
@@ -768,7 +807,7 @@ async function upsertLote(tabela, rows, exec = pool) {
   if (!setCols.length) {
     setSql = 'do nothing';
   } else {
-    setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k)}`).join(',')}${condicaoSobrescrever(tabela, cols)}`;
+    setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k, cols)}`).join(',')}${condicaoSobrescrever(tabela, cols)}`;
   }
   await exec.query(
     `insert into ${q(tabela)} (${keys.map(q).join(',')}) values ${ph.join(',')} on conflict (id) ${setSql}`,
@@ -777,8 +816,9 @@ async function upsertLote(tabela, rows, exec = pool) {
   // O custo médio da nuvem vale mesmo com a linha daqui mais nova (EST-R2-01, `custo-da-nuvem.mjs`).
   const custo = sqlCustoDaNuvem(tabela, rows);
   if (custo) await exec.query(custo.text, custo.values);
-  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, rows) : null;
+  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, rows, cols) : null;
   if (mescla) await exec.query(mescla.text, mescla.values);
+  await cancelarCartoesSemItens(tabela, rows, exec, cols);
   return rows.length;
 }
 
@@ -1267,7 +1307,8 @@ async function aplicarPull(data, cursores, cli) {
   try {
     await aplicarExclusoes(data.tabelas?.sync_exclusao ?? [], cli);
   } catch (e) {
-    if (ehErroDeRecurso(e) || e?.leituraDaFila) throw e; // a fila não lida derruba a página (EDGE-R2-05): nada some
+    // a fila não lida derruba a página (EDGE-R2-05): nada some; a cópia pendente não tirada também (EDGE-R4-01)
+    if (ehErroDeRecurso(e) || e?.leituraDaFila || e?.copiasPendentes) throw e;
     console.warn(`  exclusões não aplicadas (tenta no próximo ciclo): ${e.message}`);
   }
   // RESILIÊNCIA: um registro "veneno" (coluna/tipo/valor que o edge não aceita — ex.:
@@ -1337,8 +1378,9 @@ async function aplicarPull(data, cursores, cli) {
 // fila é gravada na MESMA transação que grava o cursor.
 async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool) {
   // EDGE-R2-05 (rodada 3): pela conexão da transação, e só a ausência da tabela vale como fila vazia (ver `lerFilaNaTransacao`).
-  const fila = (await lerFilaNaTransacao(exec, 'exclusao', 'tabela, registro_id::text as registro_id, tentativas', emTransacao)).map(
-    (x) => ({ tabela: x.tabela, id: x.registro_id, tenant: null, n: x.tentativas }),
+  // EDGE-R4-01: o `conteudo` guarda também QUANDO a exclusão aconteceu (`em`) — a ordem contra a cópia pendente (abaixo).
+  const fila = (await lerFilaNaTransacao(exec, 'exclusao', 'tabela, registro_id::text as registro_id, conteudo, tentativas', emTransacao)).map(
+    (x) => ({ tabela: x.tabela, id: x.registro_id, tenant: x.conteudo?.tenant ?? null, em: x.conteudo?.em ?? null, n: x.tentativas }),
   );
   // Uma linha só por (tabela, id): a `sync_exclusao` da nuvem não tem índice único (apagar, recriar e apagar de novo grava
   // duas) — a mesma exclusão vinha da fila E da página, ou duas vezes na página. Bloqueadas as duas, entravam duas vezes no
@@ -1346,18 +1388,21 @@ async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool)
   // abortava, o cursor dava 25P02 e o recebimento parava em todo ciclo (regressão do EDGE-R2-04/05). Fica a de mais
   // tentativas e o tenant de quem o trouxe.
   const porLinha = new Map();
-  for (const x of [...fila, ...novas.map((x) => ({ tabela: x.tabela, id: x.registro_id, tenant: x.tenant_id, n: 0 }))]) {
+  for (const x of [...fila, ...novas.map((x) => ({ tabela: x.tabela, id: x.registro_id, tenant: x.tenant_id, em: quandoTexto(x.created_at), n: 0 }))]) {
     const k = `${x.tabela}|${String(x.id).toLowerCase()}`;
     const antes = porLinha.get(k);
-    porLinha.set(k, antes ? { ...antes, tenant: antes.tenant ?? x.tenant, n: Math.max(antes.n ?? 0, x.n ?? 0) } : x);
+    // A exclusão MAIS NOVA da linha (apagar, recriar e apagar de novo): a cópia pendente de antes dela não vale.
+    porLinha.set(k, antes ? { ...antes, tenant: antes.tenant ?? x.tenant, em: maisNovo(antes.em, x.em), n: Math.max(antes.n ?? 0, x.n ?? 0) } : x);
   }
   const todas = [...porLinha.values()];
   if (!todas.length) return;
   const resta = [];
+  const aplicadas = []; // as exclusões tratadas agora: as cópias pendentes delas saem da fila (EDGE-R4-01)
   for (const x of todas) {
     if (!x?.tabela || !x?.id || x.tabela === 'sync_exclusao' || x.tabela === 'sync_state') continue;
     const cols = await colunas(x.tabela);
     if (!cols.has('tenant_id')) continue;
+    aplicadas.push(x);
     if (emTransacao) await exec.query('savepoint sp_exclusao');
     try {
       // Sem o tenant (fila relida da tabela), apaga pelo id — que é único e veio da nuvem.
@@ -1379,9 +1424,85 @@ async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool)
     // Todas (sem o teto de 5.000 — EDGE-R2-05) e pela conexão da transação: o cursor só anda com a fila gravada. Saem só as
     // que foram LIDAS acima (rodada 3) — as que continuam bloqueadas voltam abaixo, com a tentativa contada.
     await tirarDaFila(exec, 'exclusao', fila);
-    await gravarNaFila(exec, 'exclusao', resta.map((x) => ({ tabela: x.tabela, id: x.id, conteudo: { tenant: x.tenant ?? null }, tentativas: x.n ?? 0 })),
-      `on conflict (tipo, tabela, registro_id) do update set tentativas = excluded.tentativas, atualizado_em = now()`);
+    await gravarNaFila(exec, 'exclusao', resta.map((x) => ({ tabela: x.tabela, id: x.id, conteudo: { tenant: x.tenant ?? null, em: x.em ?? null }, tentativas: x.n ?? 0 })),
+      `on conflict (tipo, tabela, registro_id) do update set conteudo = excluded.conteudo, tentativas = excluded.tentativas, atualizado_em = now()`);
   }
+  // EDGE-R4-01: as cópias da mesma linha que ESPERAM o pai (órfãs) ou foram guardadas sem ele (descartadas), na MESMA transação
+  // que apagou a linha e grava o cursor.
+  try {
+    await tirarCopiasPendentes(exec, aplicadas);
+  } catch (e) {
+    e.copiasPendentes = true; // não engolir: a cópia que ficasse na fila entraria quando o pai chegasse (a página volta inteira)
+    throw e;
+  }
+}
+
+// EDGE-R4-01 (auditoria do edge, rodada 4, 30/11/2026): um pagamento excluído na nuvem REAPARECIA na loja. O pagamento de R$ 17
+// chegou antes do pedido e foi para a fila de órfãos (`sync_fila` 'orfao'); a página seguinte trouxe a EXCLUSÃO dele — o
+// `aplicarExclusoes` apagava só na tabela de destino (zero linhas: ele não estava lá) e a cópia continuava na fila; quando o
+// pedido chegou, a fila tentou de novo e a loja INSERIU o pagamento já excluído. Agora a exclusão tira da fila, pelo id, pela
+// tabela e pela empresa, as cópias que ainda esperam ('orfao') e as guardadas sem o pai ('descartado'), na transação do cursor
+// (uma queda antes do commit desfaz tudo: a página volta inteira e a exclusão chega de novo). A ORDEM DOS EVENTOS vale: a cópia
+// com a versão MAIS NOVA que a exclusão é uma recriação posterior (a linha voltou a existir na nuvem depois de apagada) e fica;
+// a de versão igual ou anterior, ou sem versão legível, sai ("a exclusão vence", como na nuvem). A exclusão da fila de
+// bloqueadas sem a data (gravada por um daemon anterior) também vence.
+const COLUNAS_DA_VERSAO_DA_COPIA = ['updated_at', 'atualizado_em', 'created_at', 'criado_em'];
+const UUID_DA_FILA = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function quandoTexto(v) {
+  if (v == null || v === '') return null;
+  const t = v instanceof Date ? v.getTime() : Date.parse(String(v));
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+function maisNovo(a, b) {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+// A última mudança da cópia que espera: a maior das datas de versão que ela traz (ms), ou null.
+function versaoDaCopia(conteudo) {
+  let v = null;
+  for (const c of COLUNAS_DA_VERSAO_DA_COPIA) {
+    const t = conteudo && conteudo[c] != null ? Date.parse(String(conteudo[c])) : NaN;
+    if (Number.isFinite(t) && (v == null || t > v)) v = t;
+  }
+  return v;
+}
+async function tirarCopiasPendentes(exec, exclusoes) {
+  const porLinha = new Map();
+  for (const x of exclusoes ?? []) {
+    if (!x?.tabela || !UUID_DA_FILA.test(String(x.id ?? ''))) continue;
+    porLinha.set(`${x.tabela}|${String(x.id).toLowerCase()}`, x);
+  }
+  if (!porLinha.size) return 0;
+  const lista = [...porLinha.values()];
+  const tirar = { orfao: [], descartado: [] };
+  const BLOCO = 1000;
+  for (let i = 0; i < lista.length; i += BLOCO) {
+    const b = lista.slice(i, i + BLOCO);
+    const r = await exec.query(
+      `select f.tipo, f.tabela, f.registro_id::text as registro_id, f.conteudo
+         from sync_fila f
+         join unnest($1::text[], $2::uuid[]) as x(tabela, registro_id) on f.tabela = x.tabela and f.registro_id = x.registro_id
+        where f.tipo in ('orfao', 'descartado')`,
+      [b.map((x) => String(x.tabela)), b.map((x) => String(x.id))],
+    );
+    for (const c of r.rows) {
+      const x = porLinha.get(`${c.tabela}|${String(c.registro_id).toLowerCase()}`);
+      if (!x) continue;
+      const daCopia = c.conteudo?.tenant_id;
+      // Outra empresa com o mesmo id não é a mesma linha.
+      if (x.tenant && daCopia && String(daCopia).toLowerCase() !== String(x.tenant).toLowerCase()) continue;
+      const em = x.em ? Date.parse(x.em) : NaN;
+      const versao = versaoDaCopia(c.conteudo);
+      if (Number.isFinite(em) && versao != null && versao > em) continue; // recriada depois da exclusão: fica
+      tirar[c.tipo]?.push({ tabela: c.tabela, id: c.registro_id });
+    }
+  }
+  await tirarDaFila(exec, 'orfao', tirar.orfao);
+  await tirarDaFila(exec, 'descartado', tirar.descartado);
+  const n = tirar.orfao.length + tirar.descartado.length;
+  if (n) console.log(`  ${n} cópia(s) pendente(s) de linha(s) excluída(s) na nuvem saíram da fila (EDGE-R4-01)`);
+  return n;
 }
 
 // Envia UM request de push (assina + POST). Isolado p/ o push mandar em páginas
@@ -2064,46 +2185,60 @@ async function updateCheck(jaRecebido) {
 // tarefa RegemEdgeUpdate — mas só com a loja PARADA (sem caixa aberto nas últimas 16 h nem
 // pedido em produção nas últimas 3 h; a mesma regra da API). Ocupada: espera e tenta de novo
 // a cada ciclo, por até 12 h depois do horário; aí desiste e registra (o gestor reagenda).
+// Auditoria do edge, rodada 4 (o passo inteiro em `reserva-atualizacao.mjs › passoDoAgendamento`, com teste): a VEZ reservada
+// com a tela antes do disparo (EDGE-R4-03); a versão agendada — outra não é instalada pelo horário antigo (EDGE-R4-07); o
+// horário só sai com a PARTIDA confirmada e a recusa do Agendador o preserva para o próximo ciclo (EDGE-R4-08).
 const AGENDA_TOLERANCIA_MS = 12 * 3600 * 1000;
 async function atualizacaoAgendada() {
   try {
-    const ag = await getState('update_agendado_para', '');
-    if (!ag) return;
-    const hora = Date.parse(ag);
-    if (!Number.isFinite(hora)) { await setState('update_agendado_para', ''); return; }
-    if (Date.now() < hora) return;
-    if (!(await getState('update_disponivel', ''))) { await setState('update_agendado_para', ''); return; }
-    if (Date.now() - hora > AGENDA_TOLERANCIA_MS) {
-      await setState('update_agendado_para', '');
-      console.warn('  ⏰ atualização agendada NÃO instalada: a loja ficou em operação por 12 h depois do horário. Reagende.');
-      await reportarTelemetria('update', 'agenda_expirada', `agendada para ${ag}; loja em operação`);
-      return;
-    }
-    // Já há uma instalação rodando (status recente e não terminado)? Não dispara outra.
-    try {
-      const st = JSON.parse(readFileSync(join(process.cwd(), 'logs', 'update-status.json'), 'utf8').replace(/^\uFEFF/, ''));
-      const ts = Date.parse(st.ts ?? '');
-      if (st.fase !== 'ok' && st.fase !== 'erro' && Number.isFinite(ts) && Date.now() - ts < 20 * 60 * 1000) return;
-    } catch { /* sem status: segue */ }
     const loja = process.env.EDGE_UNIDADE_ID || null;
-    const r = await pool.query(
-      `select
-         (select count(*)::int from caixa_sessao
-           where status = 'aberta' and aberta_em > now() - interval '16 hours'
-             and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as caixas,
-         (select count(*)::int from producao_pedido
-           where status in ('recebido', 'preparo') and created_at > now() - interval '3 hours'
-             and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as pedidos`,
-      [loja],
-    );
-    const { caixas, pedidos } = r.rows[0] ?? {};
-    if (caixas || pedidos) return; // ainda operando: tenta no próximo ciclo
-    await setState('update_agendado_para', '');
-    await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeUpdate']);
-    console.log(`  ⬆️ atualização agendada (${ag}) iniciada — loja sem operação.`);
+    await passoDoAgendamento({
+      getState,
+      setState,
+      consulta: (texto, params) => pool.query(texto, params),
+      pastaLogs: join(process.cwd(), 'logs'),
+      exec: pExecFile,
+      toleranciaMs: AGENDA_TOLERANCIA_MS,
+      log: console,
+      telemetria: (tipo, msg) => reportarTelemetria('update', tipo, msg),
+      agora: () => Date.now(),
+      // A loja está operando? (a mesma regra da API — `EdgeService.operacaoEmAndamento`; o atualizacao-edge.spec confere o SQL)
+      operacao: async () => {
+        const r = await pool.query(
+          `select
+             (select count(*)::int from caixa_sessao
+               where status = 'aberta' and aberta_em > now() - interval '16 hours'
+                 and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as caixas,
+             (select count(*)::int from producao_pedido
+               where status in ('recebido', 'preparo') and created_at > now() - interval '3 hours'
+                 and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as pedidos`,
+          [loja],
+        );
+        return r.rows[0] ?? {};
+      },
+    });
   } catch (e) {
     console.warn(`  atualizacaoAgendada: ${e?.message ?? e}`);
   }
+}
+
+// O comando remoto "rollback" da distribuição (EDGE-R4-03): a mesma vez da tela e do agendamento — antes disparava a tarefa sem
+// consultar nada, junto com uma instalação pedida no mesmo instante. Sem a vez ou com a recusa do Agendador: erro com o motivo
+// (a nuvem mostra no console); sem resposta do Agendador: pedido, sem a confirmação.
+async function reverterPeloComando() {
+  const pastaLogs = join(process.cwd(), 'logs');
+  const consulta = (texto, params) => pool.query(texto, params);
+  const r = await reservarVez(consulta, 'reverter', 'comando', { pastaLogs });
+  if (!r.ok) throw new Error(`uma ${r.reserva?.tipo === 'reverter' ? 'reversão' : 'atualização'} já foi pedida neste servidor e está começando — não disparei outra`);
+  const { tentativa, em } = r.reserva;
+  gravarPedido(pastaLogs, { tentativa, em, tipo: 'reverter' });
+  const res = await dispararTarefa(pExecFile, 'RegemEdgeRollback');
+  if (res.situacao === 'recusado') {
+    await liberarVez(consulta, tentativa);
+    apagarPedidoDe(pastaLogs, tentativa);
+    throw new Error(`o Agendador do Windows recusou o disparo: ${res.erro}`);
+  }
+  return res.situacao === 'ok' ? 'rollback disparado' : 'rollback pedido (o Agendador não respondeu no prazo)';
 }
 
 // Fingerprint é estável por instalação → cacheia (evita reg query a cada heartbeat).
@@ -2473,20 +2608,25 @@ async function reportarTelemetria(origem, tipo, mensagem) {
 // desta loja, mas a impressora está aqui. A nuvem manda o texto pronto; aqui escolhemos a
 // impressora com a MESMA regra da nuvem: a que imprimiu o cupom desta venda; senão uma de cupom
 // da loja (a padrão primeiro). Não duplica: se a comanda já tem DANFE na fila local, não repete.
-async function imprimirDanfeLocal(dados) {
+// Rodada 4 (IMP-R4-08/09): o id do trabalho vem do comando e da impressora (o comando que volta não grava outra DANFE, mesmo sem
+// comanda); sem impressora de cupom ativa o comando ESPERA até 20 min e depois vira erro com o motivo — antes era "executado"
+// ("sem impressora de cupom nesta loja") e a DANFE nunca saía, nem com a impressora reativada. Devolve { ok, resultado } ou
+// { esperar: true } (`respostaDaDanfe`).
+const danfeSemDestinoDesde = new Map();
+async function imprimirDanfeLocal(dados, comandoId) {
   const conteudo = dados?.conteudo;
-  if (!conteudo) return 'sem conteúdo';
+  const agora = Date.now();
+  if (!conteudo) return respostaDaDanfe({ temConteudo: false, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
   const comandaId = dados?.comandaId ?? null;
   const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
   if (comandaId) {
     const ja = await pool.query(SQL_DANFE_JA_NA_FILA, [comandaId]);
-    if (ja.rowCount) return 'DANFE já estava na fila';
+    if (ja.rowCount) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
   }
   const r = await pool.query(SQL_DANFE_ALVO, [comandaId, minha]);
-  const alvo = r.rows[0]?.id;
-  if (!alvo) return 'sem impressora de cupom nesta loja';
-  await pool.query(SQL_DANFE_INSERIR, [alvo, minha, comandaId, conteudo]);
-  return 'DANFE enfileirada';
+  const alvo = r.rows[0]?.id ?? null;
+  const gravou = alvo ? (await pool.query(SQL_DANFE_DO_COMANDO, [alvo, minha, comandaId, conteudo, idDoJobDoComando(comandoId, alvo)])).rowCount > 0 : false;
+  return respostaDaDanfe({ temConteudo: true, alvo, gravou, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
 }
 
 // Comando 'testar_impressora' (nuvem→edge): a impressora vive na LAN (a nuvem não a
@@ -2553,12 +2693,21 @@ async function gravarRecibos() {
     console.error(`  ! não gravei o recibo dos comandos de impressão (${e?.message ?? e}) — vale na memória até gravar`);
   }
 }
+// A hora da NUVEM para as 48 h do comando (IMP-R1-05, rodada 4): o relógio daqui corrigido pelo desvio que o recebimento mede a
+// cada ciclo (`verificarRelogio`, cabeçalho `Date`). Sem o banco ou sem medida: o relógio daqui, como antes.
+async function agoraNaNuvem() {
+  let desvio = '';
+  try { desvio = await getState('relogio_desvio_s', ''); } catch { /* sem banco: o relógio daqui */ }
+  return agoraDaNuvem(Date.now(), desvio === '' ? NaN : desvio);
+}
 async function imprimirDaNuvem(d, comandoId, criadoEm) {
-  if (!d?.equipamentoId || !d?.conteudo) return { ok: true, resultado: 'sem impressora ou sem conteúdo' };
+  // Sem impressora ou sem texto: ERRO com o motivo (IMP-R4-09) — era "executado" sem nada sair.
+  const falta = faltaNoComandoImprimir(d);
+  if (falta) return falta;
   // O comando repetido (com recibo) não imprime de novo; o de mais de 48 h SEM recibo volta como ERRO, com o motivo — nunca
-  // "executado" sem imprimir (IMP-R1-05, conferência da rodada 2).
+  // "executado" sem imprimir (IMP-R1-05, conferência da rodada 2). As 48 h pela hora da nuvem (rodada 4).
   await carregarRecibos();
-  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora: Date.now(), recibos: recibosDeComandos });
+  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora: await agoraNaNuvem(), recibos: recibosDeComandos });
   if (antes) return antes;
   const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
   const r = await pool.query(SQL_JOB_DO_COMANDO, [
@@ -2586,36 +2735,28 @@ async function gravarAlteracaoPedida(d) {
   return r.rowCount ? 'alteração recebida: o servidor aplica' : 'a alteração já estava aqui';
 }
 
-async function enfileirarTesteLocal(soEsta = null) {
-  // Só as impressoras DESTA loja (e as sem loja). As de todas as lojas descem para cá (config
-  // da rede): testar as da outra loja mandava papel para um IP que aqui é outro aparelho — e o
-  // job ficava pendente para sempre, inflando `impressaoPendentes` na saúde do servidor.
-  const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
-  const { rows } = await pool.query(
-    `select id, tenant_id, unidade_id, nome, host, porta, largura from equipamento
-      where tipo='impressora' and ativo is not false
-        and ($1::uuid is null or unidade_id is null or unidade_id = $1::uuid)
-        and ($2::uuid is null or id = $2::uuid)`, // só a impressora clicada no painel, se veio
-    [minha, soEsta],
-  );
-  for (const p of rows) {
-    const linha = '-'.repeat(Number(p.largura) === 58 ? 32 : 48);
-    const conteudo = [
-      '*** TESTE REGEM (via nuvem) ***',
-      linha,
-      `Impressora: ${p.nome ?? '(sem nome)'}`,
-      `Destino: ${p.host ? `${p.host}:${p.porta ?? 9100}` : '(impressora do Windows)'}`,
-      new Date().toLocaleString('pt-BR'),
-      linha,
-      'Se leu isto, a impressora esta OK.',
-    ].join('\n');
-    await pool.query(
-      `insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo)
-       values ($1, $2, $3, 'teste', $4)`,
-      [p.tenant_id, p.unidade_id ?? null, p.id, conteudo],
-    );
+// Só as impressoras DESTA loja (e as sem loja). As de todas as lojas descem para cá (config da rede): testar as da outra loja
+// mandava papel para um IP que aqui é outro aparelho — e o job ficava pendente para sempre, inflando `impressaoPendentes` na saúde
+// do servidor. Rodada 4 (IMP-R4-08/09, `enfileirarTesteDoComando` em comando-imprimir.mjs): o id de cada via vem do comando e da
+// impressora (o comando que volta não imprime outra via); sem destino é ERRO com o motivo (ou espera a impressora que ainda não
+// desceu, como o "imprimir"); recibo e 48 h pela hora da nuvem como no "imprimir". Devolve { ok, resultado } ou { esperar: true }.
+async function enfileirarTesteLocal(soEsta, comandoId, criadoEm) {
+  await carregarRecibos();
+  const resposta = await enfileirarTesteDoComando({
+    query: (s, p) => pool.query(s, p),
+    minha: (process.env.EDGE_UNIDADE_ID || '').trim() || null,
+    soEsta: soEsta ?? null, // só a impressora clicada no painel, se veio
+    comandoId,
+    criadoEm,
+    agora: await agoraNaNuvem(),
+    recibos: recibosDeComandos,
+    vistoSemImpressora: impressoraFaltandoDesde,
+  });
+  if (resposta.ok && comandoId) {
+    recibosDeComandos.set(String(comandoId), Date.now());
+    await gravarRecibos();
   }
-  return rows.length;
+  return resposta;
 }
 
 // Comandos remotos (Fase 4): a distribuição enfileira (ex.: rollback); o edge busca
@@ -2653,6 +2794,8 @@ async function verificarComandos(jaRecebidos) {
   } catch { /* sem rede — tenta no próximo ciclo */ }
 }
 
+// Os comandos que gravam trabalho na fila de impressão (id do trabalho tirado do comando — a repetição não duplica).
+const COMANDOS_QUE_IMPRIMEM = new Set(['imprimir', 'testar_impressora', 'imprimir_danfe']);
 // Trata uma página de comandos; devolve quantos ficaram esperando (sem confirmar).
 async function tratarPaginaDeComandos(cmds) {
   let esperaram = 0;
@@ -2661,13 +2804,22 @@ async function tratarPaginaDeComandos(cmds) {
       let ok = true, resultado = '';
       try {
         if (c.comando === 'rollback') {
-          await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeRollback']);
-          resultado = 'rollback disparado';
-        } else if (c.comando === 'testar_impressora') {
-          const n = await enfileirarTesteLocal(c.dados?.equipamentoId ?? null);
-          resultado = `teste enfileirado em ${n} impressora(s)`;
-        } else if (c.comando === 'imprimir_danfe') {
-          resultado = await imprimirDanfeLocal(c.dados);
+          resultado = await reverterPeloComando(); // com a vez reservada (EDGE-R4-03)
+        } else if (c.comando === 'testar_impressora' || c.comando === 'imprimir_danfe') {
+          // IMP-R4-08/09 (rodada 4): o id de cada via vem do comando (a repetição não imprime outra); sem destino é ERRO com o
+          // motivo ou ESPERA (sem confirmar) — nunca "executado" com zero vias. A gravação se repete na falha passageira.
+          const r = await repetirSePassageira(() =>
+            c.comando === 'testar_impressora'
+              ? enfileirarTesteLocal(c.dados?.equipamentoId ?? null, c.id, c.criadoEm)
+              : imprimirDanfeLocal(c.dados, c.id),
+          );
+          if (r.esperar) {
+            console.log(`comando ${c.comando} ${String(c.id).slice(0, 8)} espera a impressora (sem confirmar) — volta no próximo ciclo`);
+            esperaram++;
+            continue;
+          }
+          ok = r.ok;
+          resultado = r.resultado;
         } else if (c.comando === 'imprimir') {
           // IMP-R3-05 (rodada 3): o conflito passageiro do banco (40001, impasse, conexão) na gravação do trabalho virava ERRO
           // confirmado à nuvem. Agora a gravação se repete (o id do trabalho vem do comando: não duplica) e, se ainda falhar
@@ -2690,9 +2842,10 @@ async function tratarPaginaDeComandos(cmds) {
           resultado = 'ignorado';
         }
       } catch (e) {
-        // A falha passageira do comando "imprimir" não é a resposta dele (IMP-R3-05): sem confirmar, com a causa no log.
-        if (c.comando === 'imprimir' && ehFalhaPassageira(e)) {
-          console.error(`comando imprimir ${String(c.id).slice(0, 8)}: falha passageira do banco (${e?.code ?? ''} ${String(e?.message ?? e).slice(0, 120)}) — fica para o próximo ciclo`);
+        // A falha passageira do comando "imprimir" não é a resposta dele (IMP-R3-05): sem confirmar, com a causa no log. Rodada 4:
+        // também o teste e a DANFE (o id do trabalho vem do comando — repetir não duplica).
+        if (COMANDOS_QUE_IMPRIMEM.has(c.comando) && ehFalhaPassageira(e)) {
+          console.error(`comando ${c.comando} ${String(c.id).slice(0, 8)}: falha passageira do banco (${e?.code ?? ''} ${String(e?.message ?? e).slice(0, 120)}) — fica para o próximo ciclo`);
           esperaram++;
           continue;
         }
@@ -2702,8 +2855,8 @@ async function tratarPaginaDeComandos(cmds) {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
         body: JSON.stringify({ ok, resultado }),
       }).catch(() => null);
-      // A nuvem aceitou a confirmação: o comando não volta mais — o recibo dele sai (IMP-R1-05).
-      if (c.comando === 'imprimir' && ack?.ok && recibosDeComandos.delete(String(c.id))) await gravarRecibos();
+      // A nuvem aceitou a confirmação: o comando não volta mais — o recibo dele sai (IMP-R1-05; o teste também, rodada 4).
+      if (COMANDOS_QUE_IMPRIMEM.has(c.comando) && ack?.ok && recibosDeComandos.delete(String(c.id))) await gravarRecibos();
       console.log(`comando ${c.comando} -> ${ok ? 'ok' : 'erro'}: ${resultado}`);
     }
   }
@@ -3432,20 +3585,31 @@ const FORA_DO_ENVIO_SEGURO = {
 // duas travam a limpeza. Tabela que espera a reconciliação não sobe: faltando linha nela, a descarga trava. Sem migration:
 // o mesmo vale para os bancos já instalados.
 const CONFERENCIA_POR_PAGINA = Math.max(1, Math.min(2000, Number(process.env.SYNC_CONFERENCIA_POR_PAGINA || 2000)));
-// `sync_exclusao`: a nuvem guarda as exclusões só 30 dias (mig 265) — a mais velha "faltaria" para sempre e voltaria a apagar.
-const CONFERENCIA_SO_RECENTES = { sync_exclusao: "created_at > now() - interval '25 days'" };
+// `sync_exclusao` (EDGE-R3-01, rodada 4): a rodada 3 conferia só as exclusões de até 25 dias — a nuvem as guarda 30 (mig 265) e a
+// mais velha "faltaria" para sempre (e o reenvio voltaria a apagar). A de 26 dias que o cursor pulou nunca era perguntada: a
+// descarga saía 0 com a linha ainda na nuvem. Agora TODAS vão, com a linha alvo de cada uma (a tabela e o id): a nuvem decide
+// pelo alvo (`conferirExclusoesPeloAlvo`) — a que está lá não volta (nunca aplicada duas vezes); a que não está volta só se a
+// linha ainda existe lá (nunca perdida); a linha recriada depois da exclusão fica. A nuvem ANTIGA (sem o `porAlvo` na resposta)
+// só decide pelo id: a de até 25 dias segue como antes; a mais velha que ela diz faltar não se prova (pode ter saído pela
+// retenção) — a descarga para (sai 1) em vez de reenviar ou liberar.
+const CONFERENCIA_EXCLUSAO_PELO_ID_ATE_DIAS = 25;
+const CONFERENCIA_EXTRAS = { sync_exclusao: ', tabela as alvo_tabela, registro_id::text as alvo_id' }; // constantes
 
 // A versão como o envio a manda (o `Date` do pg vira texto pelo JSON: milissegundo) — a mesma que a nuvem gravou.
 const versaoDoEnvio = (v) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 
 // Uma página: os ids que a nuvem não tem ou tem mais velhos. É só leitura: o 429 (o limite por IP da nuvem) espera e tenta de
 // novo; 404 = nuvem sem a conferência — trava (não dá para provar que está tudo lá); 401 sobe com o status (sai 4).
-async function perguntarOQueFalta(tabela, coluna, ids, versoes) {
+async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null) {
+  // EDGE-R3-01 (rodada 4): nas exclusões, a linha alvo de cada uma (listas paralelas a `ids`).
+  const corpo = alvos
+    ? { tabela, coluna, ids, versoes, alvoTabelas: alvos.map((a) => a.tabela), alvoIds: alvos.map((a) => a.id) }
+    : { tabela, coluna, ids, versoes };
   for (let tent = 1; ; tent++) {
     const res = await fetchT(`${CLOUD}/sync/conferir-envio`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
-      body: JSON.stringify({ tabela, coluna, ids, versoes }),
+      body: JSON.stringify(corpo),
     }, CONFERENCIA_TIMEOUT_MS);
     if (res.status === 429 && tent < 8) {
       await res.text().catch(() => '');
@@ -3465,7 +3629,24 @@ async function perguntarOQueFalta(tabela, coluna, ids, versoes) {
     const j = await lerRespostaDoEnvio(res); // corpo interrompido/incompleto = sem resposta (EDGE-R3-02)
     if (!Array.isArray(j?.faltam)) throw new Error(`conferência de ${tabela}: a nuvem respondeu sem a lista do que falta`);
     const daPagina = new Set(ids);
-    return j.faltam.map(String).filter((id) => daPagina.has(id));
+    const faltam = j.faltam.map(String).filter((id) => daPagina.has(id));
+    if (alvos && j.porAlvo !== true) {
+      // Nuvem antiga: decidiu só pelo id. A exclusão mais velha que ela diz faltar pode ter saído pela retenção dela (chegou e
+      // foi aplicada) — reenviar seria aplicar duas vezes; liberar perderia a que nunca chegou. Não se prova: para aqui.
+      const limite = Date.now() - CONFERENCIA_EXCLUSAO_PELO_ID_ATE_DIAS * 86400000;
+      const velhas = faltam.filter((id) => {
+        const i = ids.indexOf(id);
+        const t = Date.parse(String(versoes?.[i] ?? ''));
+        return !Number.isFinite(t) || t <= limite;
+      });
+      if (velhas.length) {
+        throw new Error(
+          `a nuvem ainda não confere as exclusões pela linha alvo (/sync/conferir-envio) — ${velhas.length} exclusão(ões) com mais de ` +
+            `${CONFERENCIA_EXCLUSAO_PELO_ID_ATE_DIAS} dias não se provam (EDGE-R3-01)`,
+        );
+      }
+    }
+    return faltam;
   }
 }
 
@@ -3537,21 +3718,24 @@ async function conferirEnvioPorId(fila) {
     if (!locais.size || !locais.has('id')) continue;
     const modo = await recon.modoPush(t.tabela, fila);
     const coluna = locais.has(t.cursor) ? t.cursor : null; // sem a coluna (banco antigo): confere só se existe
-    const filtros = [t.filtro, CONFERENCIA_SO_RECENTES[t.tabela]].filter(Boolean).map((f) => ` and (${f})`).join(''); // constantes
+    const filtros = [t.filtro].filter(Boolean).map((f) => ` and (${f})`).join(''); // constantes
+    // As exclusões vão com a linha alvo de cada uma (EDGE-R3-01, rodada 4) — todas, sem o corte de 25 dias.
+    const extras = CONFERENCIA_EXTRAS[t.tabela] && locais.has('tabela') && locais.has('registro_id') ? CONFERENCIA_EXTRAS[t.tabela] : '';
     const faltam = [];
     let depoisDe = null;
     for (;;) {
       // Pelo texto do id em ordem binária (`collate "C"`): a mesma ordem na comparação e no `order by`, qualquer que seja o
       // tipo da coluna.
       const r = await pool.query(
-        `select ${q('id')}::text as id${coluna ? `, ${q(coluna)} as v` : ''} from ${q(t.tabela)}
+        `select ${q('id')}::text as id${coluna ? `, ${q(coluna)} as v` : ''}${extras} from ${q(t.tabela)}
           where ($1::text is null or ${q('id')}::text collate "C" > $1::text collate "C")${filtros}
           order by ${q('id')}::text collate "C" limit $2`,
         [depoisDe, CONFERENCIA_POR_PAGINA],
       );
       if (!r.rows.length) break;
       const ids = r.rows.map((x) => x.id);
-      faltam.push(...(await perguntarOQueFalta(t.tabela, coluna, ids, coluna ? r.rows.map((x) => versaoDoEnvio(x.v)) : null)));
+      const alvos = extras ? r.rows.map((x) => ({ tabela: x.alvo_tabela, id: x.alvo_id })) : null;
+      faltam.push(...(await perguntarOQueFalta(t.tabela, coluna, ids, coluna ? r.rows.map((x) => versaoDoEnvio(x.v)) : null, alvos)));
       resultado.conferidas += ids.length;
       depoisDe = ids[ids.length - 1];
       if (r.rows.length < CONFERENCIA_POR_PAGINA) break;

@@ -13,6 +13,17 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria da rodada 4 — Edge, KDS e Impressão (01/12; um PR só; mig 533, nos DOIS lados; ERR-1020 a ERR-1078; V151 a
+  V156).** **PEDE `.exe`:** `sync-daemon.mjs`, `mescla-do-kds.mjs`, `reserva-atualizacao.mjs` (novo), `comando-imprimir.mjs`,
+  `impressao-fila.mjs`, `escpos.mjs`, `print-agent.mjs`, `estacao-impressao.mjs`, `bandeja/RegemEstacao.cs` e os scripts
+  `atualizar.ps1`, `reverter.ps1`, `atualizacao-comum.ps1`, `servicos-do-windows.ps1`, `instalar-tudo.ps1`; o resto (API,
+  telas, o `sw.js` do quiosque) vai no `.zip`, que também leva a mig 533 à loja. **Ordem:** a NUVEM primeiro (o merge já
+  sobe a conferência das exclusões pela linha alvo, `conferir-envio` com `alvoTabelas`/`alvoIds`) e só depois o `.exe` — o
+  daemon novo com a nuvem antiga faz a descarga sair 1 quando falta uma exclusão de mais de 25 dias. **O agente de impressão
+  das lojas em modo nuvem** precisa da cópia nova de `print-agent.mjs` + `escpos.mjs`. Os passos novos do `atualizar.ps1`
+  (o backup ligado à instalação, a volta conferida, o marcador da rotação do log do Postgres) só valem na atualização
+  SEGUINTE à que entrega o script (ERR-253); o `reverter.ps1` e o `servicos-do-windows.ps1` valem logo. Até o `.exe` chegar,
+  a estação de impressão ANTIGA recebe 409 no "Descartar todos" da fila antiga sem os ids (o ícone atual já manda os ids).
 - **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
   e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
   valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409

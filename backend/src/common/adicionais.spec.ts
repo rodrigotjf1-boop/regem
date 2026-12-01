@@ -2,6 +2,7 @@ import {
   adicionaisDoCanalPorItem,
   agruparEscolhas,
   escolhasDoCanalQueFaltam,
+  escolhasDoTexto,
   PREFIXO_CONFERIR,
   descricaoTrazEscolhas,
   linhasDasEscolhas,
@@ -184,6 +185,36 @@ describe('adicionais — repetição e texto das escolhas', () => {
       expect(escolhasDoCanalQueFaltam('2x Bacon', [bacon])).toBe('Bacon'); // uma vez ficou sem vínculo
       expect(escolhasDoCanalQueFaltam('3x Bacon · Queijo', [bacon])).toBe('2x Bacon · Queijo');
       expect(escolhasDoCanalQueFaltam('Bacon · 2x Cebola', [])).toBe('Bacon · 2x Cebola'); // nada gravado: como o canal escreveu
+    });
+
+    // IMP-R2-06 + IMP-R1-13 (rodada 4, 30/11/2026): as opções "Sem cebola" (sem código) e "Cebola" (com código, gravada) — o "sem"
+    // saía antes de comparar e o "Sem cebola" consumia a "Cebola" gravada: a via refeita saía "+ 2x Cebola". O sentido entra na chave.
+    it('IMP-R4 (R2-06/R1-13): "Sem cebola" não cobre a "Cebola" gravada — nas duas ordens; e o tirar gravado cobre o "sem" do canal', () => {
+      const cebola = { tipo: 'adicionar', nome: 'Cebola' };
+      expect(escolhasDoCanalQueFaltam('Sem cebola · Cebola', [cebola])).toBe('Sem cebola');
+      expect(escolhasDoCanalQueFaltam('Cebola · Sem cebola', [cebola])).toBe('Sem cebola');
+      expect(escolhasDoCanalQueFaltam('Sem cebola · Cebola', [{ tipo: 'remover', nome: 'Cebola' }])).toBe('Cebola');
+      // A opção do catálogo chamada "Sem cebola" (gravada como escolha) cobre o "Sem cebola" do canal, não a "Cebola".
+      expect(escolhasDoCanalQueFaltam('Sem cebola · Cebola', [{ tipo: 'adicionar', nome: 'Sem cebola' }])).toBe('Cebola');
+      expect(escolhasDoCanalQueFaltam('- Cebola · Cebola', [cebola, { tipo: 'remover', nome: 'cebola' }])).toBeNull();
+      // "Semente" não é "sem".
+      expect(escolhasDoCanalQueFaltam('Semente de gergelim', [{ tipo: 'adicionar', nome: 'Semente de gergelim' }])).toBeNull();
+    });
+
+    it('IMP-R4 (R2-06/R1-13): o que falta vira escolha com o sentido — "Sem cebola" é tirar, nunca "+ Sem cebola"', () => {
+      expect(escolhasDoTexto('Sem cebola · Queijo extra · 2x Bacon · - Tomate')).toEqual([
+        { tipo: 'remover', nome: 'cebola' },
+        { tipo: 'adicionar', nome: 'Queijo extra' },
+        { tipo: 'adicionar', nome: '2x Bacon' },
+        { tipo: 'remover', nome: 'Tomate' },
+      ]);
+      expect(escolhasDoTexto(null)).toEqual([]);
+      // Juntas às gravadas, a via sai com um de cada (antes: "+ 2x Cebola").
+      const gravadas = [{ tipo: 'adicionar', nome: 'Cebola' }];
+      for (const canal of ['Sem cebola · Cebola', 'Cebola · Sem cebola']) {
+        const todas = [...gravadas, ...escolhasDoTexto(escolhasDoCanalQueFaltam(canal, gravadas))];
+        expect(textoDasEscolhas(todas)).toBe('+ Cebola · sem cebola');
+      }
     });
   });
 

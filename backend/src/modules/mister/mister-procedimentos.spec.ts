@@ -12,6 +12,7 @@ import {
   nomeCurtoDoCliente,
   botoesDaProposta,
   caminhoDoLink,
+  desfechoDoTeste,
   ehCodigoDoLink,
   ehPinValido,
   estadoDoLink,
@@ -130,6 +131,30 @@ describe('o catálogo das propostas do Mister', () => {
     expect(resultadoDaConsulta({}).feita).toBe(false);
     expect(textoDoDesfecho(true, 'A SEFAZ autorizou a nota nº 12.', '21:03')).toBe('✅ Feito às 21:03. A SEFAZ autorizou a nota nº 12.');
     expect(textoDoDesfecho(false, 'a SEFAZ continua sem responder.', '21:03')).toBe('Não deu: a SEFAZ continua sem responder.');
+  });
+
+  it('IMP-R4-09: o teste com ERRO do servidor da loja repassa o motivo na hora — nunca "não pegou o pedido"', () => {
+    const agora = Date.parse('2026-12-01T12:00:00Z');
+    const noPrazo = '2026-12-01T12:05:00Z';
+    const vencido = '2026-12-01T11:55:00Z';
+    // O servidor da loja devolveu erro com o motivo (a impressora desativada): "não deu" já, mesmo dentro do prazo.
+    expect(
+      desfechoDoTeste(
+        { executado: false, erroDoTeste: 'não impresso: a impressora Cozinha está desativada — ative em Equipamentos e mande o teste de novo', conferirAte: noPrazo },
+        agora,
+      ),
+    ).toEqual({
+      feita: false,
+      texto: 'o servidor da loja não imprimiu a via de teste: a impressora Cozinha está desativada — ative em Equipamentos e mande o teste de novo.',
+    });
+    // Executado e o aviso fechou: feito.
+    expect(desfechoDoTeste({ executado: true, aviso: 'resolvido', conferirAte: noPrazo }, agora)?.feita).toBe(true);
+    // Ainda esperando: nada.
+    expect(desfechoDoTeste({ executado: false, conferirAte: noPrazo }, agora)).toBeNull();
+    expect(desfechoDoTeste({ executado: true, aviso: 'aberto', conferirAte: noPrazo }, agora)).toBeNull();
+    // Vencido sem erro: o servidor não pegou; executado sem o aviso fechar: a impressora não responde.
+    expect(desfechoDoTeste({ executado: false, conferirAte: vencido }, agora)?.texto).toBe(TEXTOS_DO_REINICIO.servidorNaoPegou);
+    expect(desfechoDoTeste({ executado: true, aviso: 'aberto', conferirAte: vencido }, agora)?.texto).toContain('a impressora ainda não responde');
   });
 });
 

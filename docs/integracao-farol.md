@@ -320,6 +320,11 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   do toque fica `recebido` e nada vira `entregue`; e o despacho desligado no meio do "Pronto" não deixa o pedido `pronto`
   na estação para onde o desligar o mandou. A passagem de estação feita sem internet não apaga mais o aviso de "pedido
   alterado" gravado do outro lado (o `alterado` segue até o "Visto"). O formato do retrato não muda.
+- **Loja e nuvem trocando cópias** (desde 01/12/2026, auditoria do KDS, rodada 4, mig 533): o pedido da cozinha em `preparo`
+  não volta a `recebido` quando loja e nuvem trocam cópias (na mesma estação a etapa só anda); o pedido cujos itens foram
+  todos retirados (um de cada lado) passa a `cancelado` depois do sincronismo; depois de uma alteração, o
+  `tempo_preparo_min` é o do maior item que ficou; e o "Visto" de uma alteração antiga não cobre mais a alteração ou o
+  cancelamento novos da outra ponta. O formato do retrato não muda.
 - **Primeiro item de cozinha numa venda que só tinha bebida** (desde 29/11/2026): o pedido que nasce pela alteração traz a
   `origem` e a senha da venda (a retirada vem `balcao`, não mais `delivery`).
 - **Retirada ↔ entrega depois do pedido feito** (desde 01/12/2026, C9 do atendente): o pedido de canal que troca de tipo

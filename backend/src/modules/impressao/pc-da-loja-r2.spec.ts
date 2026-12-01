@@ -141,7 +141,8 @@ describe('PC da loja — auditoria de Impressão, rodada 2', () => {
     for (const arq of ['estacao-impressao.mjs', 'print-agent.mjs']) {
       const s = fonte(arq);
       expect(s).toMatch(/memoriaDeImpressos\(MEMORIA\)/);
-      expect(s).toMatch(/viasDaRetomada\(job\.conteudo, job\.vias, jaSairam\)/);
+      // Rodada 4 (IMP-R1-07): a retomada pela regra comum (`retomadaDoCupom`, que usa `viasDaRetomada`), com a via interrompida.
+      expect(s).toMatch(/retomadaDoCupom\(\{ conteudo: job\.conteudo, vias: job\.vias, jaSairam: memoria\.parcial\(job\.id\), interrompida: memoria\.interrompida\(job\.id\) \}\)/);
       expect(s).toMatch(/memoria\.lembrarParcial\(job\.id/);
       expect(s).toMatch(/const recebidoEm = relogioMonotono\(\);/);
       expect(s).toMatch(/enviarRawWindows\(\{ ps1: RAW_PS1, dispositivo, buffer \}\)/);
@@ -154,7 +155,8 @@ describe('PC da loja — auditoria de Impressão, rodada 2', () => {
       expect(s).toMatch(/\/impressao\/\$\{job\.id\}\/renovar/);
       // IMP-R2-07: o "impresso" aceito confirma a memória.
       expect(s).toMatch(/memoria\.confirmado\(job\.id\)/);
-      expect(s).toMatch(/if \(memoria\.tem\(job\.id\)\) \{ await confirmarImpresso\(job\); return 'ok'; \}/);
+      // Rodada 4 (IMP-R4-06): a confirmação do que já saiu repete a incerteza guardada no recibo.
+      expect(s).toMatch(/if \(memoria\.tem\(job\.id\)\) \{[\s\S]{0,400}?await confirmarImpresso\(job(, memoria\.incerta\(job\.id\))?\);\s*return 'ok';/);
     }
     // DP-2: os três programas devolvem 'travou' e decidem a pausa por `depoisDoCupom` (o 'travou' não fecha a pausa).
     for (const arq of ['estacao-impressao.mjs', 'print-agent.mjs', 'impressao-daemon.mjs']) {

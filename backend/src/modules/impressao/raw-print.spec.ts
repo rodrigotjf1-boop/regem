@@ -173,7 +173,8 @@ describe('quem chama o raw-print.ps1 lê o código 3 como "saiu, confira a via" 
   it('estação: a via incerta conta como saída e anota "sem resposta" em vez de "pronta" (fila e teste do ícone)', () => {
     const s = ler('estacao-impressao.mjs');
     expect(s).toMatch(/enviarRawWindows\(\{ ps1: RAW_PS1, dispositivo, buffer \}\)/);
-    expect(s).toMatch(/if \(local\) anotar\(job\.equipamentoId, incerta \? 'sem_resposta' : 'pronta', incerta\);/);
+    // Rodada 4 (IMP-R1-07): também a via interrompida no meio (`ret.incerta`) anota "sem resposta", na USB e na rede.
+    expect(s).toMatch(/if \(local \|\| ret\.incerta\) anotar\(job\.equipamentoId, incerta \? 'sem_resposta' : 'pronta', incerta\);/);
     expect(s).toMatch(/anotar\(equipamentoId, w\?\.incerta \? 'sem_resposta' : 'pronta', w\?\.incerta \? w\.detalhe : null\)/);
   });
   it('agente: a via incerta conta como saída, com o aviso no log — e continua só com escpos.mjs e raw-print.ps1 ao lado', () => {

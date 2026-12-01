@@ -7,7 +7,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { TelaSenhasPublicoController } from './tela-senhas.controller';
 import { TelaSenhasGuard } from './tela-senhas.guard';
 import { TelaSenhasService } from './tela-senhas.service';
-import { CartaoDaTela, erroDosTamanhos, montarQuadro, tamanhosDaTela, tempoProntoValido } from './tela-senhas.regras';
+import { CartaoDaTela, erroDosTamanhos, montarQuadro, paginaDoQuadro, tamanhosDaTela, tempoProntoValido } from './tela-senhas.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -66,6 +66,29 @@ describe('tela de senhas — regras', () => {
     expect(q.preparando.map((s) => s.senha)).toEqual([1, 3]);
     expect(q.pronto.map((s) => s.senha)).toEqual([11, 10]);
     expect(montarQuadro([c('a', 'preparo'), c('b', 'preparo'), c('d', 'preparo')], T0, 10, 2).preparando).toHaveLength(2);
+  });
+
+  // Auditoria do KDS, rodada 4, KDS-R1-13: "Até o balcão entregar", 500 senhas prontas e a 501ª entrando — o corte de 500 tirava
+  // a B-1 (a mais antiga, ainda pronta) de todas as páginas da TV. Agora o servidor pagina: a B-1 vem na página seguinte.
+  it('KDS-R1-13 (rodada 4): 501 prontas — a página 0 traz 500, a 1 traz a B-1; juntas, todas', () => {
+    const pront = Array.from({ length: 501 }, (_, i) =>
+      c(`r${i + 1}`, 'pronto', { senha: i + 1, prontoEm: em(-600 + i) }), // a B-1 ficou pronta primeiro
+    );
+    const p0 = paginaDoQuadro([...pront, c('x', 'preparo', { senha: 900 })], T0, 0);
+    expect(p0.paginas).toBe(2);
+    expect(p0.pronto).toHaveLength(500);
+    expect(p0.pronto[0].senha).toBe(501); // a mais recente primeiro
+    expect(p0.pronto.some((s) => s.senha === 1)).toBe(false);
+    expect(p0.preparando.map((s) => s.senha)).toEqual([900]);
+    const p1 = paginaDoQuadro(pront, T0, 0, 1);
+    expect(p1.pronto.map((s) => s.senha)).toEqual([1]);
+    expect(p1.preparando).toEqual([]);
+    const todas = new Set([...p0.pronto, ...p1.pronto].map((s) => s.senha));
+    expect(todas.size).toBe(501);
+    // página além da última (o quadro encolheu entre as leituras): vazia, nunca a primeira de novo
+    expect(paginaDoQuadro(pront, T0, 0, 5).pronto).toEqual([]);
+    // 500 exatas: uma página só (a TV não lê mais nada)
+    expect(paginaDoQuadro(pront.slice(1), T0, 0).paginas).toBe(1);
   });
 
   // Auditoria do KDS, rodada 2, KDS-R1-13: o servidor cortava cada coluna em 60 — a 61ª de Preparando (quem espera há mais
@@ -232,6 +255,31 @@ descrever('tela de senhas — serviço (Postgres real)', () => {
     expect(r.pronto.map((p) => [p.senha, p.prefixo])).toEqual([[7, 'D'], [44, 'B'], [30, 'B']]);
     expect(r.ajustes).toEqual({ tamanhos: { pronto: 100, preparando: 100, titulos: 100 }, prontoMin: 10, som: true });
     expect(new Date(r.agora).getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  // KDS-R1-13 (rodada 4) no serviço: "Até o balcão entregar" (0) e 501 senhas prontas. Antes a resposta parava nas 500 mais
+  // recentes e a B-1 sumia de todas as páginas; agora a TV lê a página 1 e a acha.
+  it('KDS-R1-13 (rodada 4): 501 senhas prontas com "Até o balcão entregar" — a B-1 chega na página seguinte', async () => {
+    const s = await cenario();
+    await q(`insert into kds_cor_config (tenant_id, unidade_id, tela_pronto_min) values ($1, null, 0)`, [s.t]);
+    await q(
+      `with c as (
+         insert into comanda (id, tenant_id, unidade_id, status, total)
+         select gen_random_uuid(), $1, $2, 'fechada', 10 from generate_series(1, 501) returning id)
+       insert into producao_pedido (tenant_id, unidade_id, comanda_id, destino_tipo, status, senha, senha_prefixo, criado_em, pronto_em)
+       select $1, $2, x.id, 'kds', 'pronto', x.n, 'B', now() - interval '11 hours', now() - interval '10 hours' + x.n * interval '1 minute'
+         from (select id, row_number() over (order by id) as n from c) x`,
+      [s.t, s.u],
+    );
+    // a senha 1 é a que ficou pronta primeiro (a mais antiga)
+    const tela = await telaDe(s.t, s.tv);
+    const p0: any = await svc.quadro(tela);
+    expect(p0.pronto).toHaveLength(500);
+    expect(p0.pronto.some((x: any) => x.senha === 1)).toBe(false);
+    expect(p0.paginas).toBe(2);
+    const p1: any = await svc.quadro(tela, 1);
+    expect(p1.pronto.map((x: any) => x.senha)).toEqual([1]);
+    expect(new Set([...p0.pronto, ...p1.pronto].map((x: any) => x.senha)).size).toBe(501);
   });
 
   it('logo e nome: os da loja, senão os da empresa, campo a campo; sem nome público, o nome da unidade', async () => {

@@ -112,14 +112,16 @@ describe('o comando "imprimir" da nuvem no servidor da loja (IMP-R1-05 e 06)', (
     expect(s).not.toMatch(/setState\(CHAVE_ESPERA_IMPRESSORA, texto\)\.catch\(\(\) => \{\}\)/);
     expect(s).toMatch(/await gravarEspera\(\); \/\/ a gravação que falhou no ciclo anterior se repete/);
     expect(s).toMatch(/const r = await repetirSePassageira\(\(\) => imprimirDaNuvem\(c\.dados, c\.id, c\.criadoEm\)\);/);
-    expect(s).toMatch(/if \(c\.comando === 'imprimir' && ehFalhaPassageira\(e\)\) \{[\s\S]{0,300}esperaram\+\+;\s*continue;/);
+    // Rodada 4: a regra vale também para o teste e a DANFE (`COMANDOS_QUE_IMPRIMEM`).
+    expect(s).toMatch(/if \(COMANDOS_QUE_IMPRIMEM\.has\(c\.comando\) && ehFalhaPassageira\(e\)\) \{[\s\S]{0,300}esperaram\+\+;\s*continue;/);
   });
 
   it('o sync-daemon usa as peças (recibo antes de gravar, recibo tirado com a confirmação aceita, o laço das páginas)', () => {
     const s = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs'), 'utf8');
-    expect(s).toMatch(/const antes = antesDeGravarOComando\(\{ comandoId, criadoEm, agora: Date\.now\(\), recibos: recibosDeComandos \}\);\s*if \(antes\) return antes;/);
+    // Rodada 4 (IMP-R1-05): as 48 h pela hora da nuvem (`agoraNaNuvem`); o recibo sai também do teste (`COMANDOS_QUE_IMPRIMEM`).
+    expect(s).toMatch(/const antes = antesDeGravarOComando\(\{ comandoId, criadoEm, agora: await agoraNaNuvem\(\), recibos: recibosDeComandos \}\);\s*if \(antes\) return antes;/);
     expect(s).toMatch(/if \(resposta\.ok && comandoId\) \{\s*recibosDeComandos\.set\(String\(comandoId\), Date\.now\(\)\);\s*await gravarRecibos\(\);/);
-    expect(s).toMatch(/if \(c\.comando === 'imprimir' && ack\?\.ok && recibosDeComandos\.delete\(String\(c\.id\)\)\) await gravarRecibos\(\);/);
+    expect(s).toMatch(/if \(COMANDOS_QUE_IMPRIMEM\.has\(c\.comando\) && ack\?\.ok && recibosDeComandos\.delete\(String\(c\.id\)\)\) await gravarRecibos\(\);/);
     expect(s).toMatch(/await percorrerPaginasDeComandos\(\{/);
     expect(s).not.toMatch(/comandoVelho\(criadoEm, Date\.now\(\)\)\) return \{ ok: true/);
   });

@@ -5,8 +5,10 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { timingSafeEqual } from 'node:crypto';
 import { createGzip } from 'node:zlib';
 import type { Response } from 'express';
@@ -60,60 +62,106 @@ export const COLUNA_CUSTO_DA_NUVEM = new Set(['item_estoque', 'item_estoque_unid
 //    etiqueta, seja qual for a cópia que venceu a linha;
 //  • A DATA DA LINHA (rodada 3, V66): a cópia que vence pela regra (passagem, cancelado) mesmo mais velha não leva a data daqui
 //    para trás — fica a MAIOR, e o pull da loja traz a linha mesclada (a data dela passa do cursor da loja).
+//  • RODADA 4 (30/11/2026): o recibo do Visto POR EVENTO (KDS-R1-02, mig 536 — `visto_evento` e `visto_revisao` andam com o
+//    Visto; vence o recibo do evento mais novo: o do cancelamento sobre o de uma alteração, entre alterações a revisão mais nova);
+//    o tempo de preparo anda com a alteração (KDS-R4-05); o começo do preparo é o MAIS CEDO (KDS-R4-02); e o cartão que a mescla
+//    deixou sem nenhum item vivo é cancelado (KDS-R4-03, `sqlCancelarCartoesSemItens`). O MESMO texto no `mescla-do-kds.mjs`.
 const GRUPOS_DO_KDS: Record<string, string[][]> = {
   alerta_kds: [['ciente_em', 'ciente_por_id', 'ciente_por_nome', 'ciente_kds_id']],
   producao_pedido: [
     ['visto_em', 'visto_por'],
     ['alterado_em', 'obs'],
+    ['iniciado_em'],
   ],
+};
+// As colunas que entram no grupo quando a tabela as tem (rodada 4): sem elas, o grupo e a regra de antes.
+const EXTRAS_DO_KDS: Record<string, string[]> = { visto_em: ['visto_evento', 'visto_revisao'], alterado_em: ['tempo_preparo_min'] };
+const extrasDoGrupo = (g: string[], colunas?: Set<string>) => {
+  const ex = EXTRAS_DO_KDS[g[0]] ?? [];
+  return colunas && ex.length && ex.every((c) => colunas.has(c)) ? ex : [];
 };
 const msDe = (e: string) => `date_trunc('milliseconds', ${e})`;
 const chaveDoCiente = (t: string) => `(concat_ws('|', ${t}.ciente_por_id::text, ${t}.ciente_por_nome, ${t}.ciente_kds_id::text) collate "C")`;
 const chaveDoVisto = (t: string) => `(coalesce(${t}.visto_por, '') collate "C")`;
+/** O recibo do Visto (rodada 4): o evento (cancelado > alteração), a revisão (a do Visto de antes da 536 é a hora dele), a hora, quem. */
+const reciboDoVisto = (t: string) =>
+  `(case ${t}.visto_evento when 'cancelado' then 2 else 1 end, ${msDe(`coalesce(${t}.visto_revisao, ${t}.visto_em)`)}, ${msDe(`${t}.visto_em`)}, ${chaveDoVisto(t)})`;
 /** `a` (com a marca) fica no lugar de `b`? O primeiro Ciente; na mesma hora, a menor chave. */
 const cienteDeAVence = (a: string, b: string) =>
   `(${a}.ciente_em is not null and (${b}.ciente_em is null or ${msDe(`${a}.ciente_em`)} < ${msDe(`${b}.ciente_em`)}` +
   ` or (${msDe(`${a}.ciente_em`)} = ${msDe(`${b}.ciente_em`)} and ${chaveDoCiente(a)} < ${chaveDoCiente(b)})))`;
-/** O Visto mais novo; na mesma hora, a maior chave. */
-const vistoDeAVence = (a: string, b: string) =>
-  `(${a}.visto_em is not null and (${b}.visto_em is null or ${msDe(`${a}.visto_em`)} > ${msDe(`${b}.visto_em`)}` +
-  ` or (${msDe(`${a}.visto_em`)} = ${msDe(`${b}.visto_em`)} and ${chaveDoVisto(a)} > ${chaveDoVisto(b)})))`;
+/** O Visto mais novo; na mesma hora, a maior chave. Com o evento (mig 536), o recibo do evento mais novo. */
+const vistoDeAVence = (a: string, b: string, comEvento = false) =>
+  comEvento
+    ? `(${a}.visto_em is not null and (${b}.visto_em is null or ${reciboDoVisto(a)} > ${reciboDoVisto(b)}))`
+    : `(${a}.visto_em is not null and (${b}.visto_em is null or ${msDe(`${a}.visto_em`)} > ${msDe(`${b}.visto_em`)}` +
+      ` or (${msDe(`${a}.visto_em`)} = ${msDe(`${b}.visto_em`)} and ${chaveDoVisto(a)} > ${chaveDoVisto(b)})))`;
 /** A alteração mais nova (a mesma hora é a mesma alteração). */
 const alteracaoDeAVence = (a: string, b: string) =>
   `(${a}.alterado_em is not null and (${b}.alterado_em is null or ${a}.alterado_em > ${b}.alterado_em))`;
-export function valorMescladoDoKds(tabela: string, c: string): SQL | null {
+/** O começo do preparo mais cedo (até o milissegundo). */
+const inicioDeAVence = (a: string, b: string) =>
+  `(${a}.iniciado_em is not null and (${b}.iniciado_em is null or ${msDe(`${a}.iniciado_em`)} < ${msDe(`${b}.iniciado_em`)}))`;
+/** `colunas` = as colunas da tabela daqui: as extras da rodada 4 entram só se ela as tem. */
+export function valorMescladoDoKds(tabela: string, c: string, colunas?: Set<string>): SQL | null {
   if (tabela === 'producao_pedido' && c === 'updated_at') return sql.raw(`greatest(producao_pedido.updated_at, excluded.updated_at)`);
-  const grupo = (GRUPOS_DO_KDS[tabela] ?? []).find((g) => g.includes(c));
+  const grupo = (GRUPOS_DO_KDS[tabela] ?? []).find((g) => g.includes(c) || extrasDoGrupo(g, colunas).includes(c));
   if (!grupo) return null;
   const t = tabela; // `alerta_kds` ou `producao_pedido` — nomes fixos daqui
   const col = `"${c}"`;
   if (tabela === 'alerta_kds')
     return sql.raw(`case when not ${cienteDeAVence('excluded', t)} and ${t}.ciente_em is not null then ${t}.${col} else excluded.${col} end`);
-  if (grupo[0] === 'visto_em')
-    return sql.raw(`case when not ${vistoDeAVence('excluded', t)} and ${t}.visto_em is not null then ${t}.${col} else excluded.${col} end`);
-  // A alteração: a hora mais nova; a etiqueta "ALTERADO" daqui não some pela cópia sem etiqueta (o motivo do cancelamento,
-  // que também mora em `obs`, vem na cópia que venceu e fica).
-  if (c === 'alterado_em') return sql.raw(`case when ${alteracaoDeAVence(t, 'excluded')} then ${t}.${col} else excluded.${col} end`);
+  if (grupo[0] === 'visto_em') {
+    const comEvento = extrasDoGrupo(grupo, colunas).length > 0;
+    return sql.raw(`case when not ${vistoDeAVence('excluded', t, comEvento)} and ${t}.visto_em is not null then ${t}.${col} else excluded.${col} end`);
+  }
+  // O começo do preparo: o mais cedo das duas cópias.
+  if (grupo[0] === 'iniciado_em') return sql.raw(`case when ${inicioDeAVence(t, 'excluded')} then ${t}.${col} else excluded.${col} end`);
+  // A alteração: a hora mais nova (e o tempo de preparo que ela calculou); a etiqueta "ALTERADO" daqui não some pela cópia sem
+  // etiqueta (o motivo do cancelamento, que também mora em `obs`, vem na cópia que venceu e fica).
+  if (c !== 'obs') return sql.raw(`case when ${alteracaoDeAVence(t, 'excluded')} then ${t}.${col} else excluded.${col} end`);
   return sql.raw(`case when excluded.${col} is null and ${t}.${col} = 'ALTERADO' then ${t}.${col} else excluded.${col} end`);
 }
+/**
+ * As colunas EXTRAS da mescla que a tabela daqui tem e o lote da loja NÃO trouxe (o servidor da loja ainda no pacote de antes da
+ * 536): entram no SET do upsert pela mesma regra — a cópia da loja que vence leva o Visto SEM o evento (o de antes da 536, que
+ * vale pela hora), em vez de deixar o evento de um Visto antigo daqui ao lado da hora nova.
+ */
+export function extrasDoKdsAusentes(tabela: string, colunas: Set<string>, cols: string[]): string[] {
+  // Só as do Visto: o tempo de preparo que a loja não mandou fica o daqui (não vira vazio).
+  return (GRUPOS_DO_KDS[tabela] ?? [])
+    .filter((g) => g[0] === 'visto_em' && g.every((c) => cols.includes(c)))
+    .flatMap((g) => extrasDoGrupo(g, colunas))
+    .filter((c) => !cols.includes(c));
+}
 /** Grava só as marcas do KDS que vencem, nas linhas que o upsert não regravou (a cópia que perdeu). Sem o que fazer, nada. */
-export async function mesclarMarcasDoKds(tx: any, tabela: string, tenantId: string, linhas: any[]): Promise<void> {
+export async function mesclarMarcasDoKds(tx: any, tabela: string, tenantId: string, linhas: any[], colunas?: Set<string>): Promise<void> {
   const tem = (l: any, c: string) => Object.prototype.hasOwnProperty.call(l, c);
   const vivas = linhas.filter((l) => l?.id);
-  const grupos = (GRUPOS_DO_KDS[tabela] ?? []).filter((g) => vivas.length && vivas.every((l) => g.every((c) => tem(l, c))));
+  const grupos = (GRUPOS_DO_KDS[tabela] ?? [])
+    .filter((g) => (!colunas || g.every((c) => colunas.has(c))) && vivas.length && vivas.every((l) => g.every((c) => tem(l, c))))
+    // As extras do Visto entram mesmo sem vir na linha (o Visto de antes da 536 = sem o evento); as outras, só se vieram.
+    .map((g) => [...g, ...extrasDoGrupo(g, colunas).filter((c) => g[0] === 'visto_em' || vivas.every((l) => tem(l, c)))]);
   if (!grupos.length) return;
   const com = vivas.filter((l) => grupos.some((g) => l[g[0]] != null));
   if (!com.length) return;
   const cols = grupos.flat();
   const tipo: Record<string, string> = {
     ciente_em: 'timestamptz', ciente_por_id: 'uuid', ciente_kds_id: 'uuid', visto_em: 'timestamptz', alterado_em: 'timestamptz',
+    visto_revisao: 'timestamptz', iniciado_em: 'timestamptz', tempo_preparo_min: 'integer',
   };
   const tuplas = com.map(
     (l) => sql`(${sql.join([sql`${String(l.id)}::uuid`, ...cols.map((c) => sql`${l[c] ?? null}::${sql.raw(tipo[c] ?? 'text')}`)], sql`, `)})`,
   );
   const t = sql.identifier(tabela);
   const vence = (g: string[]) =>
-    g[0] === 'ciente_em' ? cienteDeAVence('v', 'x') : g[0] === 'visto_em' ? vistoDeAVence('v', 'x') : alteracaoDeAVence('v', 'x');
+    g[0] === 'ciente_em'
+      ? cienteDeAVence('v', 'x')
+      : g[0] === 'visto_em'
+        ? vistoDeAVence('v', 'x', g.includes('visto_evento'))
+        : g[0] === 'iniciado_em'
+          ? inicioDeAVence('v', 'x')
+          : alteracaoDeAVence('v', 'x');
   const sets = grupos.flatMap((g) =>
     g.map((c) =>
       c === 'obs'
@@ -125,6 +173,32 @@ export async function mesclarMarcasDoKds(tx: any, tabela: string, tenantId: stri
     update ${t} as x set ${sql.raw(sets.join(', '))}
       from (values ${sql.join(tuplas, sql`, `)}) as v(id, ${sql.join(cols.map((c) => sql.identifier(c)), sql`, `)})
      where x.id = v.id and x.tenant_id = ${tenantId} and (${sql.raw(grupos.map(vence).join(' or '))})`);
+}
+/**
+ * O CARTÃO QUE A MESCLA DEIXOU SEM NENHUM ITEM VIVO É CANCELADO (auditoria do KDS, rodada 4 — KDS-R4-03): a loja sem internet
+ * tirou o 1º item e a nuvem o 2º; cada alteração viu um item vivo e só marcou "Alterado" — depois do sync o cartão seguia em
+ * preparo com os dois "removido". Na MESMA transação que gravou os itens (ou os cartões) que subiram, cada cartão afetado passa
+ * pela regra da cozinha: em andamento, com itens aqui, nenhum vivo, e as linhas do cartão chegaram (a alteração mais nova do
+ * cartão é a do item mudado mais tarde — a alteração marca os dois com a MESMA hora; com o cabeçalho e os itens em envios
+ * diferentes, as horas só batem quando os dois chegaram). Grava UMA vez (a repetição não acha mais o cartão em andamento), com
+ * a hora da última retirada (a mesma nas duas pontas) e a data de mudança de agora (o cancelamento desce também — V66). Devolve
+ * os cartões cancelados (o aviso às telas sai DEPOIS do commit). O MESMO texto no pull (`mescla-do-kds.mjs`).
+ */
+export async function cancelarCartoesSemItens(tx: any, tenantId: string, ids: string[]): Promise<any[]> {
+  const lista = [...new Set(ids.filter((x) => x != null).map(String))];
+  if (!lista.length) return [];
+  const r: any = await tx.execute(sql`
+    update producao_pedido p
+       set status = 'cancelado', cancelado_em = coalesce(p.alterado_em, clock_timestamp()),
+           updated_at = greatest(p.updated_at, clock_timestamp())
+     where p.id in ${lista} and p.tenant_id = ${tenantId}
+       and p.status in ('recebido', 'preparo', 'pronto')
+       and exists (select 1 from producao_pedido_item i where i.pedido_id = p.id)
+       and not exists (select 1 from producao_pedido_item i where i.pedido_id = p.id and i.status <> 'removido')
+       and date_trunc('milliseconds', p.alterado_em) is not distinct from
+           (select date_trunc('milliseconds', max(i.mudou_em)) from producao_pedido_item i where i.pedido_id = p.id)
+    returning p.id, p.tenant_id, p.unidade_id, p.setor_id, p.destino_equipamento_id, p.destino_tipo`);
+  return (r.rows ?? r) as any[];
 }
 // As entradas que ponderam o custo onde nascem (compra, nota avulsa, produção — `ponderarCustoDaEntrada`). A devolução, o estorno
 // e o ajuste não ponderam lá; aqui também não.
@@ -209,7 +283,11 @@ export async function retomarCustoDaLoja(
 
 @Injectable()
 export class SyncService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    // O aviso às telas do KDS quando a mescla cancela um cartão (KDS-R4-03). Opcional: os testes montam sem ele.
+    @Optional() private readonly events?: EventEmitter2,
+  ) {}
   private readonly logger = new Logger('Sync');
   private colunasCache = new Map<string, Set<string>>();
 
@@ -445,8 +523,15 @@ export class SyncService {
   // empresa do token; tabela fora do envio é recusada; a coluna da versão só entra se existe aqui e é uma das do cursor.
   async conferirEnvio(
     tenantId: string,
-    dto: { tabela: string; coluna?: string | null; ids: string[]; versoes?: (string | null)[] | null },
-  ): Promise<{ faltam: string[] }> {
+    dto: {
+      tabela: string;
+      coluna?: string | null;
+      ids: string[];
+      versoes?: (string | null)[] | null;
+      alvoTabelas?: string[] | null;
+      alvoIds?: string[] | null;
+    },
+  ): Promise<{ faltam: string[]; porAlvo?: true }> {
     const tabela = String(dto?.tabela ?? '');
     if (!/^[a-z_][a-z0-9_]*$/.test(tabela) || !modoPush(tabela)) {
       throw new BadRequestException(`Tabela não permitida na conferência: ${tabela}`);
@@ -457,6 +542,9 @@ export class SyncService {
     }
     const ids = (Array.isArray(dto.ids) ? dto.ids : []).map(String);
     if (ids.some((x) => !UUID.test(x))) throw new BadRequestException('Id inválido na conferência.');
+    if (tabela === 'sync_exclusao' && Array.isArray(dto.alvoTabelas) && Array.isArray(dto.alvoIds)) {
+      return this.conferirExclusoesPeloAlvo(tenantId, ids, dto.versoes ?? [], dto.alvoTabelas, dto.alvoIds);
+    }
     if (!ids.length) return { faltam: [] };
     const coluna =
       dto.coluna && COLUNAS_DE_VERSAO.has(String(dto.coluna)) && colunas.has(String(dto.coluna)) ? String(dto.coluna) : null;
@@ -480,6 +568,72 @@ export class SyncService {
               and not exists (select 1 from sync_exclusao e
                                where e.tenant_id = ${tenantId} and e.tabela = ${tabela} and e.registro_id = x.id))${maisVelha}`);
     return { faltam: (r.rows ?? r).map((x: any) => String(x.id)) };
+  }
+
+  // EDGE-R3-01 (auditoria do edge, rodada 4, 30/11/2026): as EXCLUSÕES da loja que o cursor do envio pulou. A rodada 3 conferia
+  // só as de até 25 dias (a nuvem guarda as exclusões 30 dias — mig 265 — e a mais velha "faltaria" para sempre): duas exclusões
+  // de 04/11 a 67 ms uma da outra, a mais nova subiu primeiro e a mais velha confirmou depois do cursor — na descarga de 30/11
+  // (26 dias) ninguém perguntou por ela, a descarga saiu 0 e a linha continuou na nuvem. Agora todas são conferidas, e PELA LINHA
+  // ALVO (a tabela e o id que cada uma apagou):
+  //  • a exclusão que está aqui (pelo id) não falta — reenviar seria aplicá-la duas vezes;
+  //  • a que não está aqui (nunca chegou, ou chegou e já saiu pela retenção): falta só se a linha alvo AINDA EXISTE aqui — a
+  //    linha que já não existe dispensa o reenvio (o efeito está feito);
+  //  • a linha alvo CRIADA DEPOIS da exclusão é uma recriação posterior (a ordem dos eventos): a exclusão velha não a apaga;
+  //  • alvo em tabela que a loja não pode apagar (`TABELAS_EXCLUIVEIS_PELA_LOJA`): o envio seria recusado — não falta.
+  // Só a empresa do token. `porAlvo` avisa o servidor da loja de que a conferência foi feita assim (a nuvem antiga não manda).
+  private async conferirExclusoesPeloAlvo(
+    tenantId: string,
+    ids: string[],
+    versoes: (string | null)[],
+    alvoTabelas: string[],
+    alvoIds: string[],
+  ): Promise<{ faltam: string[]; porAlvo: true }> {
+    if (alvoTabelas.length !== ids.length || alvoIds.length !== ids.length) {
+      throw new BadRequestException('A conferência das exclusões precisa da linha alvo de cada uma.');
+    }
+    if (alvoIds.some((x) => !UUID.test(String(x)))) throw new BadRequestException('Id inválido na conferência.');
+    if (!ids.length) return { faltam: [], porAlvo: true };
+    const rows = (r: any): any[] => r.rows ?? r;
+    // 1. As que não estão aqui.
+    const aqui = new Set(
+      rows(
+        await this.db.execute(sql`
+          select e.id::text as id from sync_exclusao e
+           where e.tenant_id = ${tenantId} and e.id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`),
+      ).map((x) => String(x.id)),
+    );
+    const quando = (i: number): string | null => {
+      const v = versoes[i];
+      return typeof v === 'string' && v && Number.isFinite(Date.parse(v)) ? v : null;
+    };
+    const porTabela = new Map<string, { ev: string; alvo: string; em: string | null }[]>();
+    ids.forEach((ev, i) => {
+      if (aqui.has(ev)) return;
+      const alvo = String(alvoTabelas[i] ?? '');
+      if (!/^[a-z_][a-z0-9_]*$/.test(alvo) || !TABELAS_EXCLUIVEIS_PELA_LOJA.has(alvo)) return;
+      const lista = porTabela.get(alvo) ?? [];
+      lista.push({ ev, alvo: String(alvoIds[i]), em: quando(i) });
+      porTabela.set(alvo, lista);
+    });
+    // 2. Das que não estão aqui, as de linha alvo que ainda existe (e não foi criada depois da exclusão).
+    const faltam: string[] = [];
+    for (const [alvo, lista] of porTabela) {
+      const cols = await this.colunasDe(alvo);
+      if (!cols.has('id') || !cols.has('tenant_id')) continue;
+      const t = sql.identifier(alvo);
+      const valores = sql.join(lista.map((x) => sql`(${x.ev}::uuid, ${x.alvo}::uuid, ${x.em}::timestamptz)`), sql`, `);
+      const recriada = cols.has('created_at') ? sql` and not (x.em is not null and t.created_at > x.em)` : sql``;
+      faltam.push(
+        ...rows(
+          await this.db.execute(sql`
+            select x.ev::text as id
+              from (values ${valores}) as x(ev, alvo, em)
+              join ${t} t on t.id = x.alvo and t.tenant_id = ${tenantId}
+             where true${recriada}`),
+        ).map((x) => String(x.id)),
+      );
+    }
+    return { faltam, porAlvo: true };
   }
 
   // RESTAURAÇÃO (nuvem → edge, sob demanda): deltas das tabelas TRANSACIONAIS.
@@ -1061,6 +1215,24 @@ export class SyncService {
                        and ${nPassagens(sql`excluded.estacoes`)} = ${nPassagens(sql`producao_pedido.estacoes`)}
                        and ${ordemDoCartao('excluded')} > ${ordemDoCartao('producao_pedido')})`
             : sql``;
+        // NA MESMA ESTAÇÃO, A ETAPA SÓ ANDA (auditoria do KDS, rodada 4 — KDS-R4-02): a Chapa daqui deu o Visto e iniciou o preparo;
+        // a cópia da loja, ainda "recebido", ganhou um Visto depois (a data dela ficou mais nova) e subia pela data — o cartão
+        // voltava de "em preparo" para "recebido" nas duas pontas. Com as MESMAS passagens e a MESMA estação, a etapa mais
+        // adiantada (recebido < em preparo < pronto) vence mesmo mais velha, e a menos adiantada não desfaz a daqui. O Visto, a
+        // alteração e o começo do preparo se mesclam à parte (`valorMescladoDoKds`). O MESMO texto no pull (sync-daemon,
+        // `etapaNaMesmaEstacao`).
+        const etapaNaMesmaEstacao = (a: string, b: string) => {
+          const etapa = (t: string) => `(case ${t}.status when 'recebido' then 1 when 'preparo' then 2 when 'pronto' then 3 else 0 end)`;
+          const n = (e: string) => `jsonb_array_length(case when jsonb_typeof(${e}) = 'array' then ${e} else '[]'::jsonb end)`;
+          return sql.raw(
+            `${a}.status in ('recebido','preparo','pronto') and ${b}.status in ('recebido','preparo','pronto')` +
+              ` and ${n(`${a}.estacoes`)} = ${n(`${b}.estacoes`)}` +
+              ` and ${a}.destino_equipamento_id is not distinct from ${b}.destino_equipamento_id and ${etapa(a)} > ${etapa(b)}`,
+          );
+        };
+        const comEtapa = comPassagens && colunas.has('destino_equipamento_id') && cols.includes('destino_equipamento_id');
+        const etapaAdianteVence = comEtapa ? sql` or (${etapaNaMesmaEstacao('excluded', 'producao_pedido')})` : sql``;
+        const naoVoltaEtapa = comEtapa ? sql` and not (${etapaNaMesmaEstacao('producao_pedido', 'excluded')})` : sql``;
         // O ITEM TIRADO DO PEDIDO NÃO VOLTA À PRODUÇÃO (KDS-R1-03): a loja marcou "removido" às 10h01 e a cópia da nuvem, "ok"
         // às 10h02, voltava pela data — o item reaparecia no cartão e na seleção da cozinha. Nenhum caminho tira um item de
         // "removido": a cópia removida vence mesmo mais velha, e a não removida não desfaz a daqui. Mesma regra no pull.
@@ -1114,7 +1286,7 @@ export class SyncService {
           // loja recebe o custo da nuvem no pull (`edge/custo-da-nuvem.mjs`).
           if (COLUNA_CUSTO_DA_NUVEM.has(lote.tabela) && c === 'custo_medio') return sql`${sql.identifier(lote.tabela)}.custo_medio`;
           // O "Visto" e o "Ciente" do KDS se MESCLAM, coluna a coluna (KDS-R1-18, KDS-R1-28): ver `valorMescladoDoKds`.
-          const mesclado = valorMescladoDoKds(lote.tabela, c);
+          const mesclado = valorMescladoDoKds(lote.tabela, c, colunas);
           if (mesclado) return mesclado;
           if (!aceiteDaLoja) return daLoja;
           const daqui = sql`pedido_externo.${sql.identifier(c)}`;
@@ -1206,11 +1378,12 @@ export class SyncService {
         const conflito =
           (modo === 'lww' || colunas.has('updated_at')) && setCols.length && colunas.has(lwwCol)
             ? sql`on conflict (id) do update set ${sql.join(
-                setCols.map((c) => sql`${sql.identifier(c)} = ${valorDoPush(c)}`),
+                // + as colunas do recibo do Visto que a loja de antes da 536 não manda (`extrasDoKdsAusentes`).
+                [...setCols, ...extrasDoKdsAusentes(lote.tabela, colunas, cols)].map((c) => sql`${sql.identifier(c)} = ${valorDoPush(c)}`),
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaItem}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(lwwCol)} < excluded.${sql.identifier(lwwCol)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${etapaAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaEtapa}${naoVoltaItem}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo
@@ -1229,6 +1402,7 @@ export class SyncService {
               ? sql` returning id, item_id, tipo, quantidade, custo_unitario, ref_tipo, created_at`
               : sql``;
         const entrou: any[] = [];
+        const cartoesCancelados: any[] = []; // KDS-R4-03: os cancelados pela mescla, para o aviso depois do commit
         const anotar = (r: any) => {
           for (const x of r?.rows ?? []) entrou.push(x);
         };
@@ -1290,7 +1464,17 @@ export class SyncService {
           if (lote.tabela === 'sync_exclusao') await this.aplicarExclusoes(tx, tenantId, linhas);
           // KDS-R1-18/R1-28: o Visto e o "Ciente" da cópia mais velha (o upsert não regravou a linha) entram só nessas colunas.
           if ((lote.tabela === 'producao_pedido' && colunas.has('visto_em')) || (lote.tabela === 'alerta_kds' && colunas.has('ciente_em')))
-            await mesclarMarcasDoKds(tx, lote.tabela, tenantId, linhas);
+            await mesclarMarcasDoKds(tx, lote.tabela, tenantId, linhas, colunas);
+          // KDS-R4-03: o cartão que a mescla deixou sem nenhum item vivo é cancelado aqui, na mesma transação; o aviso às telas
+          // sai depois do commit.
+          if ((lote.tabela === 'producao_pedido_item' && colunas.has('pedido_id')) || lote.tabela === 'producao_pedido')
+            cartoesCancelados.push(
+              ...(await cancelarCartoesSemItens(
+                tx,
+                tenantId,
+                linhas.map((l: any) => (lote.tabela === 'producao_pedido' ? l.id : l.pedido_id)).filter((x: any) => x != null),
+              )),
+            );
           // EST-R2-01: o cadastro que NASCEU aqui pelo push traz o custo da loja já com as entradas dela; as entradas do mesmo
           // envio não ponderam de novo. As outras entradas novas que subiram ponderam o custo daqui, na MESMA transação.
           if (lote.tabela === 'item_estoque') for (const x of entrou) if (x.novo) itensNovosDoEnvio.add(String(x.id));
@@ -1299,6 +1483,17 @@ export class SyncService {
           if (lote.tabela === 'movimento_estoque' && entrou.length)
             await ponderarEntradasQueSubiram(tx, tenantId, entrou, itensNovosDoEnvio);
         });
+        // KDS-R4-03: depois do commit, as telas relêem o cartão cancelado pela mescla (uma vez: a repetição não cancela de novo).
+        for (const c of cartoesCancelados.splice(0))
+          this.events?.emit('producao.evento', {
+            tenantId,
+            unidadeId: c.unidade_id ?? null,
+            setorId: c.setor_id ?? null,
+            destinoEquipamentoId: c.destino_equipamento_id ?? null,
+            destinoTipo: c.destino_tipo ?? null,
+            pedidoId: c.id,
+            tipo: 'cancelado',
+          });
       }
       // Soma: a mesma tabela pode vir em mais de um sublote (ou em dois lotes).
       const ja = resultado[lote.tabela];

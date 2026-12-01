@@ -143,3 +143,31 @@ export function montarQuadro(
     pronto: pronto.slice(0, limite).map(({ quando: _q, ...r }) => r),
   };
 }
+
+/** Até quantas páginas do quadro a TV lê numa leitura (teto de segurança: 20 × 500 senhas por coluna). */
+export const MAX_PAGINAS_DO_QUADRO = 20;
+
+/**
+ * Uma PÁGINA do quadro (auditoria do KDS, rodada 4, KDS-R1-13): com "Até o balcão entregar", 500 senhas prontas e a 501ª
+ * entrando, o corte de 500 tirava a mais antiga (B-1, ainda pronta) de todas as páginas da TV. Agora o servidor também
+ * pagina: cada resposta leva até `limite` de cada coluna (o teto de segurança do tamanho) e diz quantas páginas há; a TV lê
+ * as seguintes na mesma leitura e junta (`juntarPaginasDoQuadro`, na tela). A página 0 é a de sempre (a TV antiga lê só ela).
+ */
+export function paginaDoQuadro(
+  cartoes: CartaoDaTela[],
+  agora: Date,
+  prontoMin: number,
+  pagina = 0,
+  limite = LIMITE_POR_COLUNA,
+): { preparando: SenhaNaTela[]; pronto: SenhaPronta[]; pagina: number; paginas: number } {
+  const tudo = montarQuadro(cartoes, agora, prontoMin, Number.POSITIVE_INFINITY);
+  const paginas = Math.max(1, Math.ceil(tudo.preparando.length / limite), Math.ceil(tudo.pronto.length / limite));
+  // Página além da última (o quadro encolheu entre as leituras da TV): colunas vazias — a TV junta o que já leu.
+  const p = Number.isInteger(pagina) && pagina > 0 ? pagina : 0;
+  return {
+    preparando: tudo.preparando.slice(p * limite, (p + 1) * limite),
+    pronto: tudo.pronto.slice(p * limite, (p + 1) * limite),
+    pagina: p,
+    paginas,
+  };
+}

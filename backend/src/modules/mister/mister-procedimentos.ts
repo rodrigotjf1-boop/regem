@@ -171,6 +171,30 @@ export const TEXTOS_DO_REINICIO = {
   servidorNaoPegou: 'o servidor da loja não pegou o pedido. Confira se o computador do servidor está ligado e com internet.',
 };
 
+/**
+ * O desfecho da via de teste pedida pelo Mister (`imprimir_teste`). Rodada 4 da Impressão (IMP-R4-09): o servidor da loja
+ * passou a devolver ERRO com o motivo quando não há destino (impressora desativada, de outra loja, nenhuma ativa) — antes
+ * dizia "executado" com zero vias. Com o erro, o servidor PEGOU o pedido: repassa o motivo na hora (nunca "não pegou").
+ * Devolve `null` enquanto ainda espera.
+ */
+export function desfechoDoTeste(
+  p: { executado?: boolean | null; aviso?: string | null; erroDoTeste?: string | null; conferirAte: Date | string },
+  agora = Date.now(),
+): { feita: boolean; texto: string } | null {
+  if (p.executado && p.aviso === 'resolvido') return { feita: true, texto: 'A impressora recebeu a via de teste e voltou a responder.' };
+  if (!p.executado && p.erroDoTeste) {
+    const porque = String(p.erroDoTeste).replace(/^não impresso:\s*/i, '').replace(/[.\s]+$/, '').slice(0, 200);
+    return { feita: false, texto: `o servidor da loja não imprimiu a via de teste: ${porque}.` };
+  }
+  if (new Date(p.conferirAte).getTime() > agora) return null;
+  return {
+    feita: false,
+    texto: p.executado
+      ? 'o servidor da loja mandou a via de teste, mas a impressora ainda não responde. Confira se ela está ligada, com papel e no cabo ou na rede.'
+      : TEXTOS_DO_REINICIO.servidorNaoPegou,
+  };
+}
+
 /** O que a SEFAZ respondeu, em português, a partir da situação da nota depois da consulta. */
 export function resultadoDaConsulta(r: { status?: string | null; motivo?: string | null; numero?: number | string | null }): { feita: boolean; texto: string } {
   const nota = r.numero != null ? `a nota nº ${r.numero}` : 'a nota';

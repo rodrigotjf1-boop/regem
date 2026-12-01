@@ -12,7 +12,9 @@ jest.mock('child_process', () => {
   return { ...real, execFile: jest.fn((_cmd: string, _args: string[], cb: (e: any, out: string, err: string) => void) => cb(null, '', '')) };
 });
 
+import { randomUUID } from 'crypto';
 import { EdgeService } from './edge.service';
+import { novaReserva } from './reserva-atualizacao';
 import { ehRelogioSemFuso, fusoValido, instanteDoRelogio } from '../../common/relogio-no-fuso';
 
 function servico(o: { fuso?: string; anota?: boolean } = {}) {
@@ -32,6 +34,9 @@ function servico(o: { fuso?: string; anota?: boolean } = {}) {
     pedidos.push({ tentativa, pedidoEm, tipo });
     return o.anota !== false;
   };
+  // A vez (EDGE-R4-03, rodada 4) é reservada no banco — aqui sempre livre; a reserva de verdade: reserva-atualizacao-r4.spec.ts.
+  s.reservarVez = async (tipo: any, origem: any) => ({ ok: true, reserva: novaReserva(randomUUID(), tipo, origem) });
+  s.liberarVez = async () => undefined;
   return { svc, estado, pedidos };
 }
 

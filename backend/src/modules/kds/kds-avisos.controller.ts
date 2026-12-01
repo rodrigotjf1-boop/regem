@@ -30,10 +30,25 @@ export class KdsAvisosController {
     });
   }
 
+  // Rodada 4, KDS-R4-10: `kds` e `tipos` (a régua desta tela), `situacao` (o filtro) e `antes` (a próxima página) valem ANTES
+  // da página; a contagem de cada filtro vem junto. Sem eles, o que valia (a tela antiga).
   @Get('historico')
   @RequireModulo('kds')
-  historico(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query('horas') horas?: string) {
-    return this.avisos.historico(user.tenantId, unidade, horas);
+  historico(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() unidade: string | null,
+    @Query('horas') horas?: string,
+    @Query('kds') kds?: string,
+    @Query('tipos') tipos?: string,
+    @Query('situacao') situacao?: string,
+    @Query('antes') antes?: string,
+  ) {
+    return this.avisos.historico(user.tenantId, unidade, horas, {
+      kdsId: kds,
+      tipos: typeof tipos === 'string' ? tipos.split(',').map((t) => t.trim()) : undefined,
+      situacao,
+      antes,
+    });
   }
 
   @Post(':id/ciente')

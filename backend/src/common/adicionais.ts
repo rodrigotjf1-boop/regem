@@ -85,14 +85,36 @@ export function linhasDasEscolhas(texto: string | null | undefined): string[] {
     .map((s) => (/^(\+|-|sem\b)/i.test(s) ? s : `+ ${s}`));
 }
 
-const chaveDaEscolha = (s: string) =>
-  s
+// IMP-R2-06 + IMP-R1-13 (auditoria da Impressão, rodada 4, 30/11/2026): a chave tirava o "sem" ANTES de comparar — com as opções
+// "Sem cebola" (sem código) e "Cebola" (com código, gravada), o "Sem cebola" do canal consumia a "Cebola" gravada, e o "Cebola"
+// do canal sobrava: a via refeita, a do caixa e a reimpressão saíam "+ 2x Cebola" (o aceite tinha "SEM CEBOLA" e "+ CEBOLA").
+// Agora a chave é o SENTIDO (pôr × tirar) e o nome: a escolha gravada só cobre a ocorrência do canal de mesmo sentido.
+const TIRAR = /^(-|sem\b)\s*/i;
+const chaveDaEscolha = (s: string, tipo?: string | null) => {
+  const t = s
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
-    .replace(/^(\+|-|sem\b)\s*/i, '')
-    .replace(/^\d+\s*x\s+/i, '')
     .trim()
-    .toLowerCase();
+    .replace(/^\+\s*/, '')
+    .replace(/^\d+\s*x\s+/i, '');
+  const sentido = tipo === 'remover' || TIRAR.test(t) ? 'remover' : 'adicionar';
+  return `${sentido}\u0000${t.replace(TIRAR, '').trim().toLowerCase()}`;
+};
+
+/**
+ * As escolhas do texto do canal que FALTAM (`escolhasDoCanalQueFaltam`), para juntar às gravadas na via — cada uma com o seu
+ * sentido: "Sem cebola" é TIRAR a cebola (sai "sem cebola"), nunca "+ Sem cebola" (IMP-R2-06/IMP-R1-13, rodada 4).
+ */
+export function escolhasDoTexto(texto: string | null | undefined): { tipo: string; nome: string }[] {
+  return String(texto ?? '')
+    .split(SEPARADOR_ESCOLHAS)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((parte) => {
+      const m = /^(?:-|sem\b)\s*(.+)$/i.exec(parte);
+      return m ? { tipo: 'remover', nome: m[1].trim() } : { tipo: 'adicionar', nome: parte.replace(/^\+\s*/, '') };
+    });
+}
 
 /**
  * O que o texto do CANAL tem e as escolhas gravadas na venda não (IMP-R1-13 da auditoria da Impressão, 28/11/2026): o adicional
@@ -106,7 +128,7 @@ const chaveDaEscolha = (s: string) =>
 // gravada (uma linha por vez — `linhasPorVez`) cobre UMA vez do canal; "2x Bacon" no canal são duas vezes; o que sobra falta.
 export function escolhasDoCanalQueFaltam(textoDoCanal: string | null | undefined, gravadas: Escolha[]): string | null {
   const sobram = new Map<string, number>();
-  for (const c of gravadas) sobram.set(chaveDaEscolha(c.nome), (sobram.get(chaveDaEscolha(c.nome)) ?? 0) + 1);
+  for (const c of gravadas) sobram.set(chaveDaEscolha(c.nome, c.tipo), (sobram.get(chaveDaEscolha(c.nome, c.tipo)) ?? 0) + 1);
   const faltam: string[] = [];
   for (const parte of String(textoDoCanal ?? '').split(SEPARADOR_ESCOLHAS.trim()).map((s) => s.trim())) {
     if (!parte) continue;

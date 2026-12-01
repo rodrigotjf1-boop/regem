@@ -72,6 +72,7 @@ import {
   type FormaUso,
   type PrioridadeKds,
 } from '@/lib/kds-fila';
+import { agendarReposicao, escopoDaFila, filaNaTela } from '@/lib/kds-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -148,8 +149,8 @@ const agoraCom = (relogio: { current: AmostraDoRelogio | null }) => new Date(Dat
 // Quantos avisos guardados a leitura dos pendentes devolve no máximo (o `limit 50` de `AlertaKdsService.pendentes`): a lista
 // cheia pode estar cortada, e aí a falta de um aviso não prova que ele levou "Ciente" (KDS-R1-23).
 const LIMITE_DOS_PENDENTES = 50;
-// Depois do último "Ciente" de uma sequência, a releitura dos pendentes que repõe o rodapé (KDS-R3-05) — uma leitura só.
-const ESPERA_DA_REPOSICAO_MS = 800;
+// Depois do último "Ciente" de uma sequência, a releitura dos pendentes que repõe o rodapé (KDS-R3-05) — uma leitura só:
+// `agendarReposicao` em `lib/kds-tela.ts` (o Ciente desta tela e o que chega de outra pelo tempo real — rodada 4).
 // O token do KDS físico (`/kds?token=…`): lido na hora, do endereço — o mesmo que o tempo real usa (`connectAsDevice`).
 const tokenDoAparelho = (): string | null =>
   typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('token') || null;
@@ -209,8 +210,13 @@ export default function KdsPage() {
     amareloAteMin: 10,
   });
   // A última leitura da fila falhou (a tela mostra a faixa) e se alguma leitura já deu certo (só então "nenhum pedido").
-  const [falhaFila, setFalhaFila] = useState<{ em: Date; motivo: string } | null>(null);
+  // `escopo`: a estação/canal/setor da leitura que falhou (KDS-R4-07, rodada 4).
+  const [falhaFila, setFalhaFila] = useState<{ em: Date; motivo: string; escopo: string } | null>(null);
   const [filaLida, setFilaLida] = useState(false);
+  // O ESCOPO da fila que está na memória (KDS-R4-07): a lista só se desenha sob o escopo que a leu — trocar de estação com
+  // a 1ª leitura falhando mostrava os cartões da anterior sob o nome da nova. `modoAparelho`: o KDS físico (`?token=`).
+  const [escopoLido, setEscopoLido] = useState<string | null>(null);
+  const [modoAparelho, setModoAparelho] = useState(false);
   // KDS aberto pela internet numa loja com o servidor ligado (R15): a via da etapa ficaria sem quem imprima.
   const [nuvemComServidor, setNuvemComServidor] = useState(false);
   // KDS pelo token do aparelho (TV box — 17/11/2026, pedido do dono): o nome do cadastro e o IP que o servidor vê, no
@@ -661,6 +667,21 @@ export default function KdsPage() {
     }
   }, []);
 
+  // Um "Ciente" abriu lugar numa leitura CHEIA dos pendentes (51 guardados, 50 lidos): relê UMA vez depois da sequência de
+  // toques e o 51º aparece. Vale para o Ciente desta tela e para o que chega de OUTRA tela pelo tempo real (rodada 4,
+  // KDS-R3-05: 50 Cientes vindos da outra tela tiravam todos daqui e nenhuma releitura era feita).
+  const reporPendentes = useCallback(() => {
+    reposicaoRef.current = agendarReposicao(pendentesNoLimiteRef.current, reposicaoRef.current, {
+      agendar: (fn, ms) =>
+        setTimeout(() => {
+          reposicaoRef.current = null;
+          fn();
+        }, ms),
+      cancelar: (h) => clearTimeout(h),
+      reler: () => void recuperarPendentes(),
+    });
+  }, [recuperarPendentes]);
+
   const carregarFila = useCallback(async (): Promise<any[] | null> => {
     // O KDS físico (`?token=`, TV box da cozinha — 16/11/2026) lê pela rota do APARELHO: a empresa, a loja e o KDS saem do
     // token no servidor. Antes a fila exigia pessoa logada e a tela com o token ficava "online" e vazia para sempre.
@@ -668,6 +689,8 @@ export default function KdsPage() {
     if (!getToken() && !aparelho) return null;
     const seq = ++filaSeq.current;
     const despacho = !aparelho && despachoRef.current && !!kdsRef.current;
+    // De QUAL escopo é esta leitura (KDS-R4-07): o mesmo cálculo que a tela usa para decidir se a lista vale.
+    const escopo = escopoDaFila({ aparelho: !!aparelho, despacho, kds: kdsRef.current, setor: setorRef.current, canal: canalRef.current });
     try {
       const enviadoEm = Date.now();
       // O despacho lê o pedido inteiro, com o andamento de cada estação; os outros KDS, os cartões deles.
@@ -684,6 +707,7 @@ export default function KdsPage() {
       const lista = r.pedidos ?? [];
       if (despacho) setPedidosDespacho(lista);
       else setPedidos(lista);
+      setEscopoLido(escopo);
       if (r.cores) setCores(r.cores);
       setNuvemComServidor(r?.nuvemComServidor === true);
       if (aparelho) {
@@ -722,7 +746,7 @@ export default function KdsPage() {
       // Mantém a fila atual, mas a cozinha FICA SABENDO que ela pode estar velha (erro, limite de chamadas, módulo
       // desligado, rede): antes a falha sumia e a tela vazia dizia "Nenhum pedido" com o "online" aceso (auditoria do
       // KDS, 11/11/2026; V37: a tela separa "vazio" de "não li"). A releitura de 30 s tenta de novo.
-      if (seq === filaSeq.current) setFalhaFila({ em: agoraCom(relogioRef), motivo: String(e?.message ?? '').slice(0, 120) });
+      if (seq === filaSeq.current) setFalhaFila({ em: agoraCom(relogioRef), motivo: String(e?.message ?? '').slice(0, 120), escopo });
       return null;
     }
   }, [avisarChegadas, avisarAlteracoes, avisarTravas, bip]);
@@ -857,8 +881,18 @@ export default function KdsPage() {
   const modoEntrega = kdsAtual?.escopo === 'entrega'; // Fase E3 — board só-senha
   const modoDespacho = kdsAtual?.escopo === 'despacho'; // o pedido inteiro, com o andamento das estações
   despachoRef.current = modoDespacho;
-  // A lista desta tela: no despacho, os pedidos inteiros; nos outros KDS, os cartões.
-  const lista = modoDespacho ? pedidosDespacho : pedidos;
+  // A lista desta tela: no despacho, os pedidos inteiros; nos outros KDS, os cartões — só a lida PARA a estação, o canal e o
+  // setor de agora (KDS-R4-07, rodada 4): trocou a seleção, "carregando" até a 1ª resposta boa, ou o erro DESTE escopo.
+  const escopoAtual = escopoDaFila({
+    aparelho: modoAparelho,
+    despacho: !modoAparelho && modoDespacho && !!kdsSel,
+    kds: kdsSel,
+    setor: setorSel,
+    canal,
+  });
+  const fila = filaNaTela(modoDespacho ? pedidosDespacho : pedidos, escopoLido, escopoAtual, falhaFila);
+  const lista = fila.lista;
+  const falhaDaFila = falhaFila && falhaFila.escopo === escopoAtual ? falhaFila : null;
   pedidosRef.current = lista;
   // No fluxo entre KDS: o botão diz para onde o cartão vai ("Pronto → Montagem") e o cartão, de onde veio.
   const nomeKds = (id?: string | null) => (id ? kdsList.find((k) => k.id === id)?.nome ?? null : null);
@@ -896,6 +930,7 @@ export default function KdsPage() {
       return;
     }
     setTemSessao(true);
+    setModoAparelho(!getToken() && !!deviceToken); // o mesmo critério da leitura (`carregarFila`)
     void carregarFila();
     void recuperarPendentes();
     const socket = deviceToken
@@ -906,8 +941,14 @@ export default function KdsPage() {
     socket.on('connect', () => setConectado(true));
     socket.on('disconnect', () => setConectado(false));
 
-    // A tela que conecta (ou reconecta depois de uma queda) recupera o urgente que ainda espera o "Ciente" (mig 412).
-    socket.on('connect', () => void recuperarPendentes());
+    // A tela que conecta (ou reconecta depois de uma queda) recupera o urgente que ainda espera o "Ciente" (mig 412) E relê
+    // a fila desta estação (rodada 4, KDS-R4-06): o que mudou durante a queda (o 71 saiu, o 72 entrou) não manda evento de
+    // novo — antes o "online" voltava com os cartões de antes até o próximo evento ou a releitura de 30 s. A leitura passa
+    // pelo controle de sequência de sempre (só a mais nova vale).
+    socket.on('connect', () => {
+      void recuperarPendentes();
+      void carregarFila();
+    });
 
     // Aviso para o rodapé (alertas cadastrados, estoque, gestão, Farol), já guardado no servidor (mig 412).
     const receberAlerta = (a: any) => {
@@ -940,6 +981,8 @@ export default function KdsPage() {
       if (!p?.id) return;
       marcarConfirmado(String(p.id));
       setAlertas((prev) => prev.filter((x) => x.id !== String(p.id)));
+      // O Ciente de outra tela também abre lugar na leitura cheia: a mesma reposição (uma por sequência — KDS-R3-05).
+      reporPendentes();
     });
 
     // Nudge de produção → refaz o GET (fonte da verdade). Novo pedido = som. O evento vem para a empresa inteira: só
@@ -995,7 +1038,7 @@ export default function KdsPage() {
       socket.close();
       socketRef.current = null;
     };
-  }, [bip, carregarFila, relerTelas, recuperarPendentes, marcarConfirmado]);
+  }, [bip, carregarFila, relerTelas, recuperarPendentes, marcarConfirmado, reporPendentes]);
 
   // Sem conexão: avisa em faixa (a fila na tela pode estar velha). Espera 4 s para não piscar na abertura nem numa queda
   // momentânea.
@@ -1066,13 +1109,7 @@ export default function KdsPage() {
       marcarConfirmado(a.id);
       // A leitura veio cheia (51 guardados, 50 lidos): cada Ciente confirmado abre lugar — relê os pendentes (uma vez depois
       // da sequência de toques), e o 51º aparece. Antes o rodapé ficava vazio com um urgente sem Ciente (KDS-R3-05).
-      if (pendentesNoLimiteRef.current) {
-        if (reposicaoRef.current) clearTimeout(reposicaoRef.current);
-        reposicaoRef.current = setTimeout(() => {
-          reposicaoRef.current = null;
-          void recuperarPendentes();
-        }, ESPERA_DA_REPOSICAO_MS);
-      }
+      reporPendentes();
     }
     setAlertas((prev) => prev.filter((x) => x.id !== a.id));
     mostrarToque(`Ciente: ${nome}`);
@@ -1647,14 +1684,14 @@ export default function KdsPage() {
             </span>
           </div>
         )}
-        {!semConexao && falhaFila && (
+        {!semConexao && falhaDaFila && (
           <div className="k-faixa" role="alert">
             <span className="k-ic" aria-hidden="true">
               ⚠
             </span>
             <span>
-              <b>Não consegui ler a fila às {hm(falhaFila.em)}.</b> Tentando de novo… Os pedidos abaixo podem estar desatualizados.
-              {falhaFila.motivo ? ` (${falhaFila.motivo})` : ''}
+              <b>Não consegui ler a fila às {hm(falhaDaFila.em)}.</b> Tentando de novo… Os pedidos abaixo podem estar desatualizados.
+              {falhaDaFila.motivo ? ` (${falhaDaFila.motivo})` : ''}
             </span>
             <button
               type="button"
@@ -1728,13 +1765,13 @@ export default function KdsPage() {
               agoraMs={nowMs}
               T={T}
               esc={esc}
-              carregando={temSessao === null}
+              carregando={temSessao === null || fila.situacao === 'carregando'}
               onAcao={acaoDespacho}
               onDialogo={setDialogoDespacho}
             />
           ) : modoEntrega ? (
             <EntregaBoard pedidos={pedidosOrigem} onEntregar={avancar} T={T} esc={esc} />
-          ) : temSessao === null ? (
+          ) : temSessao === null || fila.situacao === 'carregando' ? (
             <div className="k-grade">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="k-esq" aria-hidden="true">
@@ -1749,9 +1786,10 @@ export default function KdsPage() {
             </div>
           ) : (ver === 'item' ? grupos.length === 0 : pedidosVisiveis.length === 0) ? (
             /* "Nenhum pedido" só depois de uma leitura que deu certo: a que falhou não é fila vazia (V37). */
-            !filaLida && falhaFila ? (
+            /* KDS-R4-07: o erro é o DESTE escopo (estação, canal, setor) — o da estação anterior não vale aqui. */
+            (fila.situacao === 'erro' || !filaLida) && falhaDaFila ? (
               <div className="k-vazio erro">
-                <b>Não consegui ler a fila às {hm(falhaFila.em)}</b>
+                <b>Não consegui ler a fila às {hm(falhaDaFila.em)}</b>
                 Tentando de novo. Não é fila vazia: confira a internet ou o servidor da loja se demorar.
               </div>
             ) : pedidosOrigem.length > 0 && etapaSel !== 'todos' ? (

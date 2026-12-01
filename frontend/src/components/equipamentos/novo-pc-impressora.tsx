@@ -10,6 +10,7 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { cn } from '@/lib/utils';
+import { estacaoDaTentativa, lojaDaTentativa } from '@/lib/estacao-da-tentativa';
 import { podeReativar } from './equipamento';
 import type { CodigoGerado } from './equipamento-dialogos';
 
@@ -60,6 +61,8 @@ export function NovoPcComImpressora({
   );
   const impressorasDe = (id: string) => todos.filter((p) => p.tipo === 'impressora' && p.estacaoId === id && p.ativo !== false);
   const [estacao, setEstacao] = useState<any>(null);
+  // A estação criada em cada tentativa, POR LOJA (IMP-R1-27, rodada 4): a nova tentativa reusa a da mesma loja.
+  const [criadasPorLoja, setCriadasPorLoja] = useState<Record<string, any>>({});
   // O pareamento de ANTES do código: o passo 2 só avança quando ele muda (a estação que já existe já está "pareada").
   const [pareadoAntes, setPareadoAntes] = useState<string | null>(null);
   const [codigo, setCodigo] = useState<CodigoGerado | null>(null);
@@ -103,9 +106,11 @@ export function NovoPcComImpressora({
         setCodigo({ codigo: String(c.codigo), expiraEm: c.expiraEm, onde: c.onde ?? null });
       } else {
         // A estação já criada numa tentativa anterior (o código falhou depois do cadastro) é a MESMA: a nova tentativa só gera o
-        // código — antes, repetir criava outra estação com o mesmo nome (IMP-R1-27 da auditoria da Impressão, 28/11/2026).
-        const jaCriada = estacao && estacao.nome === nome.trim() && !existentes.some((e) => e.id === estacao.id) ? estacao : null;
+        // código — antes, repetir criava outra estação com o mesmo nome (IMP-R1-27 da auditoria da Impressão, 28/11/2026). Rodada 4:
+        // a tentativa é da LOJA escolhida (`estacaoDaTentativa`) — trocar de A para B não reusa mais a estação de A.
+        const jaCriada = estacaoDaTentativa(criadasPorLoja, unidadeId, nome, existentes);
         const nova: any = jaCriada ?? (await api.criarEquipamento({ tipo: 'estacao_impressao', nome: nome.trim(), unidadeId: unidadeId || null }));
+        setCriadasPorLoja((m) => ({ ...m, [lojaDaTentativa(unidadeId)]: nova }));
         setEstacao(nova);
         setPareadoAntes(nova.pareadoEm ?? null);
         const c: any = await api.gerarCodigoTerminal(nova.id);
@@ -186,28 +191,20 @@ export function NovoPcComImpressora({
         criadas.push({ id: salva.id, dispositivo, uso });
         feitas.push(`${dispositivo}: ligada ao ${estacao.nome}`);
       }
-      // 2) A regra do documento (Onde cada documento sai): soma às impressoras que já estão lá — lida e gravada no escopo da LOJA
-      // DO PC (IMP-R1-10 da auditoria da Impressão, 28/11/2026): com o seletor em "todas as lojas", a regra ia para a rede e a
-      // loja, que tinha regra própria, continuava imprimindo pela antiga. Sem loja no PC, a rede ('todas').
+      // 2) A regra do documento (Onde cada documento sai): soma às impressoras que já estão lá — no escopo da LOJA DO PC (IMP-R1-10
+      // da auditoria da Impressão, 28/11/2026): com o seletor em "todas as lojas", a regra ia para a rede e a loja, que tinha regra
+      // própria, continuava imprimindo pela antiga. Sem loja no PC, a rede ('todas').
+      // IMP-R4-02 (rodada 4, 30/11/2026): a tela lia a regra, somava e mandava a lista INTEIRA — dois assistentes ao mesmo tempo
+      // (regra vazia na leitura dos dois) deixavam uma impressora só. Agora manda só o que ACRESCENTA, e o servidor une por id
+      // sobre a regra vigente (a que já está fica com as vias dela).
       const escopo = unidadeId || 'todas';
-      const cfg: any = await api.deliveryConfig(escopo);
-      const regras = cfg?.impressaoRegras ?? {};
-      const soma = (lista: any[] | undefined, id: string) => [...(lista ?? []).filter((a: any) => a.id !== id), { id, vias: 1 }];
-      const enviar: Record<string, unknown> = {};
+      const acrescentar: Partial<Record<'delivery' | 'retirada' | 'balcao', string[]>> = {};
       for (const c of criadas) {
-        if (c.uso === 'delivery') enviar.delivery = { impressoras: soma((enviar.delivery as any)?.impressoras ?? regras.delivery?.impressoras, c.id) };
-        // Retirada: passa a ter a lista própria (deixa de ser "nas mesmas do delivery").
-        if (c.uso === 'retirada') {
-          const antes = (enviar.retirada as any)?.impressoras ?? (regras.retirada?.mesmasDoDelivery === false ? regras.retirada?.impressoras : []);
-          enviar.retirada = { mesmasDoDelivery: false, impressoras: soma(antes, c.id) };
-        }
-        if (c.uso === 'balcao') {
-          const base: any = enviar.balcao ?? regras.balcao ?? { pdv: true, pdvVias: 1, impressoras: [] };
-          enviar.balcao = { ...base, impressoras: soma(base.impressoras, c.id) };
-        }
+        // Retirada: passa a ter a lista própria (deixa de ser "nas mesmas do delivery") — o servidor faz.
+        if (c.uso !== 'producao') acrescentar[c.uso] = [...(acrescentar[c.uso] ?? []), c.id];
       }
-      if (Object.keys(enviar).length) {
-        await api.setDeliveryConfig({ impressaoRegras: enviar }, escopo);
+      if (Object.keys(acrescentar).length) {
+        await api.setDeliveryConfig({ impressaoAcrescentar: acrescentar }, escopo);
         feitas.push('regra de onde cada documento sai: atualizada');
       }
       // 3) A página de teste em cada uma (sai no PC, pela estação). A que a fila recusa aparece como NÃO enviada, com uma nova
@@ -322,7 +319,18 @@ export function NovoPcComImpressora({
             {unidades.length > 1 && (
               <div className="space-y-1.5">
                 <Label htmlFor="pc-unidade">Loja</Label>
-                <Select id="pc-unidade" value={unidadeId} onChange={(e) => setUnidadeId(e.target.value)}>
+                <Select
+                  id="pc-unidade"
+                  value={unidadeId}
+                  onChange={(e) => {
+                    // Outra loja: a estação pendente da tentativa anterior (e a escolha de uma estação da outra loja) não vale
+                    // mais aqui — a dela continua guardada para quando voltar a ela (IMP-R1-27, rodada 4).
+                    setUnidadeId(e.target.value);
+                    setEscolha('nova');
+                    setEstacao(null);
+                    setErro('');
+                  }}
+                >
                   {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
                 </Select>
               </div>
