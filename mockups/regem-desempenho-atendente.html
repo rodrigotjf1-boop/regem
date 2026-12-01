@@ -11,7 +11,8 @@
    todos os dados para análise do funcionamento do atendente"), para o dono aprovar ANTES do código. Os números são exemplos
    inventados; nada aqui fala com o Regem. Estilo dos protótipos aprovados do atendente (regem-retirada-entrega.html), montado
    por montar-ds.mjs. Vistas: (1) Na loja · Números › Atendente virtual (com as gavetas); (2) Console da DMS; (3) De onde vem
-   cada número; (4) Plano e decisões (DS-1 a DS-6). */
+   cada número; (4) Plano e decisões (DS-1 a DS-7). Versão 2 (01/12, pedido do dono): o período "Personalizar" com o dia e a
+   hora de início e de fim. */
 :root{
   --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
   --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
@@ -238,6 +239,16 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 .ds-periodo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 14px}
 .ds-sit{min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-weight:600;font-size:14px}
 .ds-sit[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.ds-pers{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:-6px 0 14px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end}
+.ds-pers fieldset{border:0;margin:0;padding:0;min-width:0}
+.ds-pers legend{font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);padding:0;margin-bottom:4px}
+.ds-pers-campos{display:flex;flex-wrap:wrap;gap:8px}
+.ds-pers-campos div{display:grid;gap:2px;min-width:0}
+.ds-pers label{font-size:12.5px;color:var(--ink-2)}
+.ds-pers input{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);max-width:100%}
+.ds-pers-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1 1 220px;min-width:0}
+.ds-pers-erro{flex-basis:100%;margin:0;color:var(--crit);font-weight:600}
+.ds-pers-resumo{flex-basis:100%;margin:0;color:var(--ink-2)}
 .ds-aviso{border:1px solid #EBC7B0;background:var(--warn-bg);color:#6F3410;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:14px}
 .ds-vazio{border:1px dashed var(--line-2);border-radius:12px;padding:22px 14px;text-align:center;color:var(--ink-2);background:var(--card)}
 .ds-link{color:var(--info);font-weight:600}
@@ -308,7 +319,7 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
 <body>
 <header class="proto">
   <strong>Protótipo · desempenho do atendente virtual</strong>
-  <span class="obs">versão 1 · A APROVAR · pedido do dono de 01/12 · os números são exemplos inventados · nada aqui fala com o Regem</span>
+  <span class="obs">versão 2 · A APROVAR · pedido do dono de 01/12 (+ o período personalizado) · os números são exemplos inventados · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="loja">Na loja · Números › Atendente virtual</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="console">Console da DMS</button>
@@ -340,8 +351,31 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
     <button type="button" class="ds-sit" data-grupo="per" data-valor="30">Últimos 30 dias</button>
     <button type="button" class="ds-sit" data-grupo="per" data-valor="mes">Este mês</button>
     <button type="button" class="ds-sit" data-grupo="per" data-valor="ant">Mês passado</button>
+    <button type="button" class="ds-sit" data-grupo="per" data-valor="pers" data-teste="bt-personalizar">Personalizar</button>
     <span class="mini">Loja Centro · o presidente pode somar as lojas</span>
   </div>
+  <form class="ds-pers" data-mostra="per:pers" data-teste="personalizar" id="ds-pers" novalidate>
+    <fieldset>
+      <legend>Início</legend>
+      <div class="ds-pers-campos">
+        <div><label for="pers-ini-dia">Dia</label><input type="date" id="pers-ini-dia" value="2026-11-29"></div>
+        <div><label for="pers-ini-hora">Hora</label><input type="time" id="pers-ini-hora" value="19:00"></div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Fim</legend>
+      <div class="ds-pers-campos">
+        <div><label for="pers-fim-dia">Dia</label><input type="date" id="pers-fim-dia" value="2026-11-30"></div>
+        <div><label for="pers-fim-hora">Hora</label><input type="time" id="pers-fim-hora" value="02:00"></div>
+      </div>
+    </fieldset>
+    <div class="ds-pers-acoes">
+      <button type="submit" class="bt-a pri" data-teste="aplicar">Aplicar</button>
+      <span class="mini">Na hora da loja (Brasília). O fim pode ser no dia seguinte — o turno que passa da meia-noite.</span>
+    </div>
+    <p class="ds-pers-erro" role="alert" data-teste="pers-erro" hidden>O fim tem de ser depois do início.</p>
+    <p class="ds-pers-resumo" role="status" data-teste="pers-resumo">De <b>dom 29/11, 19:00</b> até <b>seg 30/11, 02:00</b> (7 h).</p>
+  </form>
 
   <div data-mostra="sit:longo" class="ds-aviso" role="status" data-teste="aviso-30">Os tempos de resposta, as falhas e os clientes atendidos guardam só os últimos 30 dias (até a fase D2). Neste período, eles mostram os 30 dias mais recentes; os pedidos, as mudanças e os casos valem o período inteiro.</div>
   <div data-mostra="sit:desligado" class="ds-vazio" data-teste="desligado">O atendente virtual está desligado nesta loja. Os números aparecem a partir do dia em que ele começar a responder. <a href="#" class="ds-link">Delivery › Configurações › Atendimento</a></div>
@@ -422,15 +456,15 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
       <h2>Por dia</h2>
       <p class="mini">Cada barra: as conversas que o atendente resolveu sozinho (cheia) e as que passaram à equipe (clara). O número fica escrito.</p>
       <ol class="ds-dias" aria-label="Conversas por dia">
-        <li><span class="d">seg 25</span><span class="b"><span class="s" style="height:62%"></span><span class="e" style="height:18%"></span></span><span class="t">48 · 14</span></li>
-        <li><span class="d">ter 26</span><span class="b"><span class="s" style="height:50%"></span><span class="e" style="height:15%"></span></span><span class="t">39 · 12</span></li>
-        <li><span class="d">qua 27</span><span class="b"><span class="s" style="height:55%"></span><span class="e" style="height:13%"></span></span><span class="t">43 · 10</span></li>
-        <li><span class="d">qui 28</span><span class="b"><span class="s" style="height:58%"></span><span class="e" style="height:17%"></span></span><span class="t">45 · 13</span></li>
-        <li><span class="d">sex 29</span><span class="b"><span class="s" style="height:80%"></span><span class="e" style="height:20%"></span></span><span class="t">62 · 16</span></li>
-        <li><span class="d">sáb 30</span><span class="b"><span class="s" style="height:76%"></span><span class="e" style="height:22%"></span></span><span class="t">59 · 17</span></li>
-        <li><span class="d">dom 1</span><span class="b"><span class="s" style="height:22%"></span><span class="e" style="height:22%"></span></span><span class="t">17 · 17</span></li>
+        <li><span class="d">qua 25</span><span class="b"><span class="s" style="height:62%"></span><span class="e" style="height:18%"></span></span><span class="t">48 · 14</span></li>
+        <li><span class="d">qui 26</span><span class="b"><span class="s" style="height:50%"></span><span class="e" style="height:15%"></span></span><span class="t">39 · 12</span></li>
+        <li><span class="d">sex 27</span><span class="b"><span class="s" style="height:55%"></span><span class="e" style="height:13%"></span></span><span class="t">43 · 10</span></li>
+        <li><span class="d">sáb 28</span><span class="b"><span class="s" style="height:58%"></span><span class="e" style="height:17%"></span></span><span class="t">45 · 13</span></li>
+        <li><span class="d">dom 29</span><span class="b"><span class="s" style="height:80%"></span><span class="e" style="height:20%"></span></span><span class="t">62 · 16</span></li>
+        <li><span class="d">seg 30</span><span class="b"><span class="s" style="height:76%"></span><span class="e" style="height:22%"></span></span><span class="t">59 · 17</span></li>
+        <li><span class="d">ter 1</span><span class="b"><span class="s" style="height:22%"></span><span class="e" style="height:22%"></span></span><span class="t">17 · 17</span></li>
       </ol>
-      <p class="mini">O pico do período: <b>sexta, entre 20h e 21h</b> (31 conversas nessa hora).</p>
+      <p class="mini">O pico do período: <b>domingo, entre 20h e 21h</b> (31 conversas nessa hora).</p>
     </div>
   </div>
 </section>
@@ -441,9 +475,9 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
   <div class="ds-g-cab"><h2 id="gav-equipe-t">Passou à equipe · 99</h2><button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button></div>
   <div class="ds-g-corpo">
     <ul class="ds-lista">
-      <li><b>Joana R. · pedido 1176</b><span>Item faltando ou errado · <span class="nv n2">🟠 Muito urgente</span></span><span class="mini">sáb 30 · 20:14 · a Ana pegou em 2 min · resolvido</span><a href="#" class="ds-link">Abrir o caso</a></li>
-      <li><b>Carlos M. · pedido 1181</b><span>Mudança que não pôde fazer: pago pelo link · <span class="nv n3">🟡 Urgente</span></span><span class="mini">sáb 30 · 20:41 · o Bruno pegou em 6 min · resolvido</span><a href="#" class="ds-link">Abrir o caso</a></li>
-      <li><b>Bia S.</b><span>O cliente pediu uma pessoa · <span class="nv n4">🟢 Pouco urgente</span></span><span class="mini">dom 1 · 19:02 · ainda na fila</span><a href="#" class="ds-link">Abrir o caso</a></li>
+      <li><b>Joana R. · pedido 1176</b><span>Item faltando ou errado · <span class="nv n2">🟠 Muito urgente</span></span><span class="mini">seg 30 · 20:14 · a Ana pegou em 2 min · resolvido</span><a href="#" class="ds-link">Abrir o caso</a></li>
+      <li><b>Carlos M. · pedido 1181</b><span>Mudança que não pôde fazer: pago pelo link · <span class="nv n3">🟡 Urgente</span></span><span class="mini">seg 30 · 20:41 · o Bruno pegou em 6 min · resolvido</span><a href="#" class="ds-link">Abrir o caso</a></li>
+      <li><b>Bia S.</b><span>O cliente pediu uma pessoa · <span class="nv n4">🟢 Pouco urgente</span></span><span class="mini">ter 1 · 19:02 · ainda na fila</span><a href="#" class="ds-link">Abrir o caso</a></li>
     </ul>
     <p class="mini">A lista segue o mesmo período e a mesma loja. O texto da conversa fica no caso, com o acesso de sempre.</p>
   </div>
@@ -453,9 +487,9 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
   <div class="ds-g-cab"><h2 id="gav-mudancas-t">O que o atendente mudou · 83</h2><button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button></div>
   <div class="ds-g-corpo">
     <ul class="ds-lista">
-      <li><b>Pedido 1179</b><span>Itens: ➕ 1 Batata — R$ 12,00</span><span class="mini">sex 29 · 20:22 · aplicada</span><a href="#" class="ds-link">Abrir o pedido</a></li>
-      <li><b>Pedido 1183</b><span>Retirada → entrega (Rua Ipê, 45)</span><span class="mini">sex 29 · 21:05 · aplicada</span><a href="#" class="ds-link">Abrir o pedido</a></li>
-      <li><b>Pedido 1190</b><span>Cancelado pelo cliente — estorno do Pix feito</span><span class="mini">sáb 30 · 19:48</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+      <li><b>Pedido 1179</b><span>Itens: ➕ 1 Batata — R$ 12,00</span><span class="mini">dom 29 · 20:22 · aplicada</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+      <li><b>Pedido 1183</b><span>Retirada → entrega (Rua Ipê, 45)</span><span class="mini">dom 29 · 21:05 · aplicada</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+      <li><b>Pedido 1190</b><span>Cancelado pelo cliente — estorno do Pix feito</span><span class="mini">seg 30 · 19:48</span><a href="#" class="ds-link">Abrir o pedido</a></li>
     </ul>
   </div>
   <div class="ds-g-rodape"><button type="button" class="bt-a" data-fecha>Fechar</button></div>
@@ -470,7 +504,7 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
       <li><span>Valor dos registrados</span><b class="mono">R$ 4.280,00</b></li>
     </ul>
     <ul class="ds-lista" style="margin-top:12px">
-      <li><b>Pedido 1172</b><span>R$ 53,00 · entrega · Pix</span><span class="mini">sex 29 · 19:31</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+      <li><b>Pedido 1172</b><span>R$ 53,00 · entrega · Pix</span><span class="mini">dom 29 · 19:31</span><a href="#" class="ds-link">Abrir o pedido</a></li>
     </ul>
   </div>
   <div class="ds-g-rodape"><button type="button" class="bt-a" data-fecha>Fechar</button></div>
@@ -544,6 +578,9 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
     <div class="dec"><h3>DS-2 · O que é uma conversa</h3><ol>
       <li>Um cliente num dia em que o atendente respondeu; "resolveu sozinho" é a conversa do dia em que ele não abriu caso para a equipe <span class="rec">recomendada</span></li>
       <li>Cada sequência de mensagens com até 30 min de intervalo.</li></ol></div>
+    <div class="dec"><h3>DS-7 · O período personalizado (pedido do dono, 01/12)</h3><ol>
+      <li>"Personalizar" com o dia e a hora de início e de fim, pelos seletores do sistema (sem digitar); na hora da loja; o fim pode ser no dia seguinte (o turno que passa da meia-noite); o fim depois do início; os números de negócio valem a hora exata; os tempos e os clientes, os últimos 30 dias até a D2 <span class="rec">recomendada</span></li>
+      <li>Só o dia de início e o de fim (sem a hora).</li></ol></div>
     <div class="dec"><h3>DS-3 · Primeira fase sem migration</h3><ol>
       <li>Os números de negócio (pedidos, mudanças, cancelamentos, casos) em qualquer período e por loja; os tempos, as falhas e os clientes só dos últimos 30 dias e da empresa inteira, com o aviso na tela <span class="rec">recomendada</span></li></ol></div>
     <div class="dec"><h3>DS-4 · O histórico longo e a loja em tudo (fase D2)</h3><ol>
@@ -604,6 +641,24 @@ button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,4
     if (e.target.closest('a[href="#"]')) e.preventDefault();
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
+  // O período personalizado: o início e o fim pelos seletores do sistema; o fim depois do início.
+  const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const quando = (dia, hora) => (dia && hora ? new Date(`${dia}T${hora}:00`) : null);
+  const texto = (d) => `${DIAS[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  document.getElementById('ds-pers').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ini = quando(document.getElementById('pers-ini-dia').value, document.getElementById('pers-ini-hora').value);
+    const fim = quando(document.getElementById('pers-fim-dia').value, document.getElementById('pers-fim-hora').value);
+    const erro = document.querySelector('[data-teste="pers-erro"]');
+    const resumo = document.querySelector('[data-teste="pers-resumo"]');
+    const ok = ini && fim && fim > ini;
+    erro.hidden = !!ok;
+    resumo.hidden = !ok;
+    if (ok) {
+      const h = Math.round((fim - ini) / 36e5);
+      resumo.innerHTML = `De <b>${texto(ini)}</b> até <b>${texto(fim)}</b> (${h < 48 ? h + ' h' : Math.round(h / 24) + ' dias'}).`;
+    }
+  });
   aplicar();
 })();
 </script>

@@ -79,7 +79,8 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 (alterações do pedido, retiradas, alterações de pagamento, observações, registrou pedido no WhatsApp), quantas conversas
 conduziu, quantas repassou à equipe — todos os dados para análise do funcionamento do atendente." **Protótipo para aprovar:
 `mockups/regem-desempenho-atendente.html`** — a parte "Atendente virtual" nos Números do atendimento, o Console da DMS, de
-onde vem cada número e as decisões DS-1 a DS-6. Levantado no código (01/12): os números de negócio já são gravados em
+onde vem cada número e as decisões DS-1 a DS-7 (a versão 2, pedido do dono: o período "Personalizar" com o dia e a hora
+de início e de fim, pelos seletores do sistema — o turno que passa da meia-noite). Levantado no código (01/12): os números de negócio já são gravados em
 qualquer período e por loja (o pedido do robô pelo `client_ref` "robo-whatsapp-…"; as mudanças em `pedido_alteracao` com
 origem "robo"; a trava 517; o cancelamento pelo motivo; os casos em `atendimento_chamado`); os tempos, as falhas e os
 clientes guardam só 30 dias e sem loja (`atendente_resposta`, `whatsapp_do_robo`); o custo por empresa em `ia_uso_dia`.
