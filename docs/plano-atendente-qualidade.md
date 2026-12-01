@@ -120,9 +120,21 @@ entregador perto) a IA propõe pela conversa até o Regem ter como conferir cada
 
 **Decisão tomada pela recomendada (a regra do dono):** o aviso ao gerente POR NÍVEL (TR-13 e os ajustes "Triagem · avisar o
 gerente") **substitui** o "Avisar o gerente se ninguém pegar em N min" de hoje — o "não avisar" do Urgente e do Pouco urgente
-do protótipo só faz sentido se nada mais avisa. **T1b-2 (migration só da nuvem):** a rotina do aviso por nível no app e no
-WhatsApp do gerente (o tipo novo em `aviso_gestor_whatsapp`), a linha "Fulano pegou o caso" a quem recebeu o aviso (TR-13) e a
-trilha da cor (TR-11). **T2:** as telas (Central, ajustes, app de atendimento).
+do protótipo só faz sentido se nada mais avisa. **T1b-1 MESCLADA (#1572, `ab2c65a7`).**
+
+**T1b-2 (mig 538, só nuvem):** a rotina do aviso (`FilaEAvisosService.escalar`) passa a marcar o caso pelo NÍVEL de agora e
+os ajustes da triagem da loja — na hora, ou quando o alvo do nível vence sem ninguém pegar (`avisoDevido`) —, uma vez por
+nível: a marca `escalado` ganha o `nivel` (e segue com `em` e `minutos`, que a tela e o app leem). O caso que sobe depois de
+avisado avisa de novo no nível novo; o de mais de 12 h na fila não toca. A loja que tinha desligado o aviso de antes ("0")
+continua sem aviso até salvar os ajustes da triagem. O WhatsApp do gerente recebe um aviso por nível
+(`aviso_gestor_whatsapp.nivel`) com o emoji e o NOME do nível ("🔴 *IMEDIATO* · reação alérgica relatada"), também no modelo
+fora da janela de 24 h. **TR-13:** quando alguém pega o caso, quem recebeu o aviso ganha "✅ Bruno pegou o caso de Joana às
+20:17. Não precisa fazer nada." — uma linha por caso e gestor, nunca a quem pegou, marcada antes de mandar
+(`pegou_avisado_em`); fora da janela de 24 h da API oficial não vai. **Divergência anotada:** sem artigo antes dos nomes (o
+protótipo escreve "O Bruno… da Joana" — o artigo obrigaria a adivinhar o gênero pelo nome). **Fica para a T2:** a trilha da cor
+(TR-11 — a mudança à mão já está na auditoria; a subida pela espera é calculada), o ajuste "Avisar o gerente se ninguém pegar
+em N min" sai da tela (troca pelo grupo "Triagem · avisar o gerente") e o app de atendimento avisa de novo quando o nível
+sobe (hoje avisa uma vez por caso). **T2:** as telas (Central, ajustes, app de atendimento).
 
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
 

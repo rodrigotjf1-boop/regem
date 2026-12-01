@@ -211,7 +211,15 @@ descrever('gerente no WhatsApp (Postgres)', () => {
     db = drizzle(pool, { schema });
     // As tabelas só da nuvem (o banco do CI é o de uma loja — ERR-273): a caixa de conversas, o robo_config, a 353 (o
     // `avisar_gerente_min` que o teste do V82 confere — sem ela, a suíte só passava depois da suíte da fila) e a 375.
-    for (const m of ['215_whatsapp_mensagem.sql', '342_robo_pausa_e_config.sql', '353_app_atendimento.sql', '375_gestor_whatsapp.sql', '379_horario_da_equipe.sql'])
+    // A 538 (a triagem, T1b-2): o nível do aviso e a marca do "pegou o caso" na `aviso_gestor_whatsapp` (ERR-273).
+    for (const m of [
+      '215_whatsapp_mensagem.sql',
+      '342_robo_pausa_e_config.sql',
+      '353_app_atendimento.sql',
+      '375_gestor_whatsapp.sql',
+      '379_horario_da_equipe.sql',
+      '538_triagem_aviso_por_nivel.sql',
+    ])
       await aplicar(m);
     const aud = { registrar: auditar } as any;
     svc = new GestorWhatsappService(
@@ -400,6 +408,31 @@ descrever('gerente no WhatsApp (Postgres)', () => {
     await svc.enviarPendentes([T]);
     expect(await quemRecebeu(c6)).toEqual([]);
     await q(`update robo_config set gestor_wa_decisoes = true where tenant_id = $1`, [T]);
+  });
+
+  it('triagem (mig 538): um aviso por NÍVEL — o caso que sobe avisa de novo, com o nível escrito; TR-13: "pegou" uma vez a quem foi avisado, nunca a quem pegou', async () => {
+    const marca = (nivel: number) => ({ escalado: { em: new Date().toISOString(), minutos: 6, nivel } });
+    const c = await novoCaso({ tipo: 'humano', canal: 'whatsapp', prazo: null, detalhe: marca(2), cliente: 'Joana R.', pedido_numero: '1204' });
+    await svc.enviarPendentes([T]);
+    expect(enviados.find((e) => e.para === TEL.ana)?.texto).toMatch(/^🟠 \*MUITO URGENTE\*/);
+    const niveis = async () => (await q(`select nivel from aviso_gestor_whatsapp where chamado_id = $1 order by nivel`, [c])).map((x: any) => x.nivel);
+    expect(await niveis()).toEqual([2, 2]); // Ana (gerente da loja A) e Rodrigo (presidente)
+    await svc.enviarPendentes([T]);
+    expect(await niveis()).toEqual([2, 2]); // a volta seguinte não repete
+    // subiu para Imediato: avisa de novo, no nível novo
+    enviados.length = 0;
+    await q(`update atendimento_chamado set detalhe = $2::jsonb where id = $1`, [c, JSON.stringify(marca(1))]);
+    await svc.enviarPendentes([T]);
+    expect(await niveis()).toEqual([1, 1, 2, 2]);
+    expect(enviados.find((e) => e.para === TEL.rodrigo)?.texto).toMatch(/^🔴 \*IMEDIATO\*/);
+    // a Ana pega: o Rodrigo recebe UMA linha (foi avisado em dois níveis); a Ana, que pegou, nenhuma
+    enviados.length = 0;
+    await q(`update atendimento_chamado set responsavel_id = $2, pego_em = now() where id = $1`, [c, pessoa.ana]);
+    expect(await svc.avisarQuemPegou([T])).toBe(1);
+    expect(enviados.map((e) => [e.para, e.texto])).toEqual([[TEL.rodrigo, expect.stringMatching(/^✅ Ana pegou o caso de Joana às \d\d:\d\d\. Não precisa fazer nada\.$/)]]);
+    // de novo: já marcado — não manda outra vez
+    expect(await svc.avisarQuemPegou([T])).toBe(0);
+    expect((await q(`select count(*)::int as n from aviso_gestor_whatsapp where chamado_id = $1 and pegou_avisado_em is null`, [c]))[0].n).toBe(0);
   });
 
   it('o RECADO PARA O RESPONSÁVEL (mig 381: fornecedor, vaga, parceria) não avisa ninguém — nem com a marca de escalado', async () => {

@@ -1,6 +1,7 @@
 import { randomInt } from 'crypto';
 import { BadRequestException } from '@nestjs/common';
 import { horaNoFuso } from '../../common/data';
+import { NOME_DO_NIVEL, ehNivel, lerSinais, type Nivel } from '../../common/triagem';
 
 // GERENTE NO WHATSAPP (item 5 do checkpoint da Central, mig 375; protótipo `mockups/regem-central-atendimento.html`,
 // versão 4) — as regras puras: o código de ligar, as palavras que o gestor manda, os textos dos avisos e o ajuste.
@@ -115,7 +116,32 @@ export type CasoDoAviso = {
   prazoEm: Date | string | null;
   criadoEm: Date | string;
   detalhe: any;
+  /** A TRIAGEM (mig 538): o nível do aviso "ninguém pegou" (null = o aviso de antes da triagem) e o "por que" do caso. */
+  nivel?: number | null;
+  sinais?: unknown;
+  nivelIaMotivo?: string | null;
 };
+
+/** No WhatsApp não há cor de texto: vai o emoji e o NOME do nível em maiúsculas (o protótipo da triagem, "WhatsApp do gerente"). */
+const EMOJI_DO_NIVEL: Record<Nivel, string> = { 1: '🔴', 2: '🟠', 3: '🟡', 4: '🟢', 5: '🔵' };
+
+/** O "por que" curto do nível: o sinal mais urgente que o Regem conferiu, senão o que a IA disse, senão nada. */
+export function porqueDoNivel(c: Pick<CasoDoAviso, 'sinais' | 'nivelIaMotivo'>): string {
+  const s = [...lerSinais(c.sinais)].sort((a, b) => a.nivel - b.nivel)[0];
+  const t = umaLinha(s?.texto ?? c.nivelIaMotivo ?? '');
+  return t ? cortar(t.charAt(0).toLowerCase() + t.slice(1), 80) : '';
+}
+
+/**
+ * TR-13: a linha que vai a quem recebeu o aviso quando alguém pega o caso — o gerente não liga à toa. Sem artigo antes dos
+ * nomes ("Bruno pegou o caso de Joana"): o artigo obrigaria a adivinhar o gênero pelo nome (divergência anotada do protótipo,
+ * que escreve "O Bruno… da Joana").
+ */
+export function textoDeQuemPegou(quem: string | null, cliente: string | null, pegoEm: Date | string): string {
+  const pessoa = umaLinha(quem).split(' ')[0] || 'Alguém da equipe';
+  const doCliente = umaLinha(cliente).split(' ')[0];
+  return `✅ ${pessoa} pegou o caso ${doCliente ? `de ${doCliente}` : 'do cliente'} às ${hora(pegoEm)}. Não precisa fazer nada.`;
+}
 
 const hora = (d: Date | string | null) => (d ? horaNoFuso(new Date(d)) : '');
 const doPedido = (c: CasoDoAviso) => (c.pedidoNumero ? ` · pedido ${c.pedidoNumero}` : '');
@@ -171,6 +197,22 @@ function minutosDesde(d: Date | string, agora: Date): number {
  * com os botões (parte 5b) — o link fica de reserva.
  */
 export function textoDoAviso(c: CasoDoAviso, tipo: 'decisao' | 'ninguem_pegou', agora: Date = new Date(), comBotoes = false): string {
+  if (tipo === 'ninguem_pegou' && ehNivel(c.nivel)) {
+    // A TRIAGEM (mig 538): o emoji e o NOME do nível em maiúsculas, o porquê, quem e quanto espera, e o link.
+    const n = Number(c.nivel) as Nivel;
+    const porque = porqueDoNivel(c);
+    const partes = [
+      umaLinha(c.cliente) || 'Cliente',
+      ROTULO_DO_CANAL[String(c.canal ?? '')] ?? null,
+      c.pedidoNumero ? `pedido ${c.pedidoNumero}` : null,
+      ROTULO_DO_TIPO[c.tipo] ?? 'Atendimento',
+    ].filter(Boolean);
+    return [
+      `${EMOJI_DO_NIVEL[n]} *${NOME_DO_NIVEL[n].toUpperCase()}*${porque ? ` · ${porque}` : ''}`,
+      `${partes.join(' · ')}. Ninguém pegou ainda — esperando há ${minutosDesde(c.criadoEm, agora)} min.`,
+      `Abrir no Regem: ${linkDoCaso(c.id)}`,
+    ].join('\n');
+  }
   if (tipo === 'ninguem_pegou') {
     const partes = [
       umaLinha(c.cliente) || 'Cliente',
@@ -195,7 +237,10 @@ export function resumoDoModelo(c: CasoDoAviso, tipo: 'decisao' | 'ninguem_pegou'
   const ate = c.prazoEm ? `, responder até ${hora(c.prazoEm)}` : '';
   const num = c.pedidoNumero ? ` no pedido ${c.pedidoNumero}` : '';
   let t: string;
-  if (tipo === 'ninguem_pegou') t = `um caso de ${umaLinha(c.cliente) || 'cliente'} espera há ${minutosDesde(c.criadoEm, agora)} min sem ninguém`;
+  if (tipo === 'ninguem_pegou' && ehNivel(c.nivel)) {
+    const porque = porqueDoNivel(c);
+    t = `um caso ${NOME_DO_NIVEL[Number(c.nivel) as Nivel]} espera há ${minutosDesde(c.criadoEm, agora)} min sem ninguém${porque ? ` (${porque})` : ''}`;
+  } else if (tipo === 'ninguem_pegou') t = `um caso de ${umaLinha(c.cliente) || 'cliente'} espera há ${minutosDesde(c.criadoEm, agora)} min sem ninguém`;
   else if (c.tipo === 'disputa') t = `disputa do iFood${num}${ate}`;
   else if (c.tipo === 'cancelamento_99') t = `pedido de cancelamento na 99${num}${ate}`;
   else if (c.tipo === 'reembolso_99') t = `pedido de reembolso na 99${num}${ate}`;

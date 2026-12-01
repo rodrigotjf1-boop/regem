@@ -10,6 +10,7 @@ import {
   novoCodigo,
   resumoDoModelo,
   textoDeLigado,
+  textoDeQuemPegou,
   textoDoAviso,
 } from './gestor-whatsapp';
 
@@ -93,6 +94,39 @@ describe('gerente no WhatsApp — regras', () => {
   it('o caso que ninguém pegou: quem, canal, pedido, motivo e há quanto tempo espera', () => {
     const t = textoDoAviso(caso({ tipo: 'humano', canal: 'whatsapp', cliente: 'Carlos M.', pedidoNumero: '1180', prazoEm: null }), 'ninguem_pegou', new Date('2026-11-06T22:53:30Z'));
     expect(t.split('\n').slice(0, 2)).toEqual(['🔔 *Ninguém pegou um caso*', 'Carlos M. · WhatsApp · pedido 1180 · Quer falar com alguém. Esperando há 3 min.']);
+  });
+
+  it('triagem (mig 538): o aviso por nível — o emoji e o NOME em maiúsculas, o porquê, quem e quanto espera, o link', () => {
+    const c = caso({
+      tipo: 'humano',
+      canal: 'whatsapp',
+      cliente: 'Joana R.',
+      pedidoNumero: '1204',
+      prazoEm: null,
+      nivel: 1,
+      sinais: [{ codigo: 'cliente_irritado', nivel: 2 }, { codigo: 'reacao_alergica', nivel: 1 }],
+    });
+    const t = textoDoAviso(c, 'ninguem_pegou', new Date('2026-11-06T22:57:00Z'));
+    expect(t.split('\n')).toEqual([
+      '🔴 *IMEDIATO* · reação alérgica relatada',
+      'Joana R. · WhatsApp · pedido 1204 · Quer falar com alguém. Ninguém pegou ainda — esperando há 7 min.',
+      `Abrir no Regem: ${linkDoCaso('c-1')}`,
+    ]);
+    // sem sinal, o que a IA disse; sem nada, só o nível
+    expect(textoDoAviso(caso({ tipo: 'humano', prazoEm: null, nivel: 2, nivelIaMotivo: 'Pedido atrasado 20 min' }), 'ninguem_pegou').split('\n')[0]).toBe(
+      '🟠 *MUITO URGENTE* · pedido atrasado 20 min',
+    );
+    expect(textoDoAviso(caso({ tipo: 'humano', prazoEm: null, nivel: 3 }), 'ninguem_pegou').split('\n')[0]).toBe('🟡 *URGENTE*');
+    // o modelo fora da janela: uma linha, com o nível escrito
+    const r = resumoDoModelo(c, 'ninguem_pegou', new Date('2026-11-06T22:55:00Z'));
+    expect(r).toBe('um caso Imediato espera há 5 min sem ninguém (reação alérgica relatada)');
+    expect(r).not.toMatch(/[\n\t]/);
+  });
+
+  it('TR-13: quem pegou, sem artigo antes dos nomes (não adivinha o gênero), com a hora da loja', () => {
+    const quando = new Date('2026-11-06T23:17:00Z'); // 20:17 em São Paulo
+    expect(textoDeQuemPegou('Bruno Lima', 'Joana R.', quando)).toBe('✅ Bruno pegou o caso de Joana às 20:17. Não precisa fazer nada.');
+    expect(textoDeQuemPegou(null, null, quando)).toBe('✅ Alguém da equipe pegou o caso do cliente às 20:17. Não precisa fazer nada.');
   });
 
   it('a variável do modelo da Meta: uma linha, sem quebra, com o prazo', () => {

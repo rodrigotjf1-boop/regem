@@ -2,7 +2,9 @@ import {
   TRIAGEM_PADRAO,
   ajustesDaTriagem,
   ajustesGravadosDaLoja,
+  avisoDevido,
   baseDoCaso,
+  nivelDoEscalado,
   lerAjustesDaTriagem,
   lerSinais,
   nivelAgora,
@@ -124,6 +126,32 @@ describe('triagem — o nível de agora (a espera e o prazo)', () => {
   it('"pelaEspera" é o nível só da espera, sem o prazo — o que vira a base quando o caso volta para a fila (TR-4)', () => {
     const r = nivelAgora(caso({ nivel: 4, prazoEm: min(36) }), min(31), TRIAGEM_PADRAO);
     expect(r).toMatchObject({ nivel: 1, pelaEspera: 3, prazo: { codigo: 'prazo_5' } });
+  });
+});
+
+describe('triagem — o aviso ao gerente por nível (T1b-2)', () => {
+  const t = (nivel: 1 | 2 | 3 | 4 | 5, alvoEm: Date | null) => ({ nivel, alvoEm });
+  it('na hora no Imediato; no Muito urgente só quando o alvo vence; os outros não avisam (os padrões do protótipo)', () => {
+    expect(avisoDevido(t(1, min(0)), TRIAGEM_PADRAO, min(0), null)).toBe(1);
+    expect(avisoDevido(t(2, min(5)), TRIAGEM_PADRAO, min(4), null)).toBeNull();
+    expect(avisoDevido(t(2, min(5)), TRIAGEM_PADRAO, min(5), null)).toBe(2);
+    for (const n of [3, 4, 5] as const) expect(avisoDevido(t(n, min(-100)), TRIAGEM_PADRAO, min(0), null)).toBeNull();
+  });
+  it('uma vez por nível: já avisado neste ou num mais urgente, não; subiu depois do aviso, avisa no nível novo', () => {
+    expect(avisoDevido(t(1, min(0)), TRIAGEM_PADRAO, min(0), 1)).toBeNull();
+    expect(avisoDevido(t(2, min(0)), TRIAGEM_PADRAO, min(1), 1)).toBeNull();
+    expect(avisoDevido(t(1, min(0)), TRIAGEM_PADRAO, min(0), 2)).toBe(1);
+  });
+  it('os ajustes da loja mandam ("Imediato se passar do alvo" é na hora — não tem alvo)', () => {
+    const a = { ...TRIAGEM_PADRAO, avisar: { 1: 'alvo', 2: 'nao', 3: 'hora', 4: 'nao', 5: 'nao' } as const };
+    expect(avisoDevido(t(1, min(0)), a, min(0), null)).toBe(1);
+    expect(avisoDevido(t(2, min(-10)), a, min(0), null)).toBeNull();
+    expect(avisoDevido(t(3, min(15)), a, min(0), null)).toBe(3);
+  });
+  it('a marca do caso: o nível dela; a de antes da triagem não tinha', () => {
+    expect(nivelDoEscalado({ escalado: { em: 'x', minutos: 3, nivel: 2 } })).toBe(2);
+    expect(nivelDoEscalado({ escalado: { em: 'x', minutos: 3 } })).toBeNull();
+    expect(nivelDoEscalado(null)).toBeNull();
   });
 });
 
