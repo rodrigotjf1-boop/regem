@@ -7,9 +7,11 @@ import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
 import {
-  FILTROS_DAS_ETIQUETAS, donoDaTentativa, guardarTentativa, hojeNoFusoDaLoja, juntarPagina, paginaDasEtiquetas, sessaoDoNavegador,
-  tentativaDaLeitura, tentativaGuardada, type ContagensDasEtiquetas, type PaginaDeEtiquetas, type TentativaDeLeitura,
+  FILTROS_DAS_ETIQUETAS, TIPO_DA_LEITURA, avisoDaLeitura, estadoDaLista, guardarTentativa, hojeNoFusoDaLoja, juntarPagina,
+  paginaDasEtiquetas, sessaoDoNavegador, tentativaGuardada, type ContagensDasEtiquetas, type PaginaDeEtiquetas,
 } from '@/lib/leitura-da-etiqueta';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu } from '@/lib/intencao-pendente';
+import { ErroDeLeitura } from '@/components/relatorios/pecas';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,6 +41,8 @@ type PaginaVista = Omit<PaginaDeEtiquetas, 'etiquetas'>;
 // para gerar a segunda perda. O servidor já manda só as vivas, na ordem da validade; o filtro
 // e a ordem daqui valem para o servidor de loja de versão anterior, que ignora o pedido.
 const viva = (e: any) => e.status === 'fechado' || e.status === 'em_uso';
+/** A gaveta "Gerar etiqueta" no helper da intenção pendente (EST-R2-11, rodada 5). */
+const TIPO_DA_GERACAO = 'etiquetas-gerar';
 const SITUACOES: Situacao<any>[] = [
   { rotulo: 'Vencidas', filtro: (e) => !!e.vencida, tom: 'critico' },
   { rotulo: 'Vencem até amanhã', filtro: (e) => !e.vencida && Number(e.diasRestantes) <= 1, tom: 'aviso' },
@@ -89,17 +93,32 @@ export function EtiquetasSecao({
   }, [busca]);
   const filtroDaSituacao = sit >= 0 ? FILTROS_DAS_ETIQUETAS[sit] : undefined;
 
+  // A FALHA AO LER A LISTA (EST-R5-05 da auditoria do Estoque, rodada 5): o `catch` virava lista vazia e a tela dizia "Nenhuma
+  // etiqueta viva" com 37 no banco. O erro agora fica à parte: sem lista confirmada, a tela diz que não leu; com ela, conserva o
+  // que tinha e oferece "Tentar de novo" (`estadoDaLista`).
+  const [erroLista, setErroLista] = useState<string | null>(null);
+
   // `manter` = depois de uma ação (abrir, baixar, perda): relê o que já estava na tela; mudar a busca ou a situação recomeça.
   const reload = useCallback(async (manter = true) => {
     const n = ++leitura.current;
     const limite = manter ? Math.min(500, Math.max(POR_VEZ, carregadas.current)) : POR_VEZ;
-    const [f, l, t] = await Promise.all([
+    const [f, lida, t] = await Promise.all([
       api.etiquetaFontes().catch(() => SEM_FONTES),
-      api.etiquetasValidade(true, { busca: buscaFirme || undefined, filtro: filtroDaSituacao, limite }).catch(() => []),
+      api.etiquetasValidade(true, { busca: buscaFirme || undefined, filtro: filtroDaSituacao, limite }).then(
+        (r) => ({ ok: true as const, r }),
+        (err: any) => ({ ok: false as const, erro: String(err?.message || 'sem resposta do servidor') }),
+      ),
       api.etiquetaTemplate().catch(() => null),
     ]);
     if (n !== leitura.current) return; // outra busca ou situação já pediu uma leitura mais nova
     setFontes(f as any);
+    setTemplate((atual: any) => t ?? atual);
+    if (!lida.ok) {
+      setErroLista(lida.erro); // a lista que estava na tela fica (ou nenhuma, na 1ª leitura): "não li" ≠ "vazio"
+      return;
+    }
+    setErroLista(null);
+    const l = lida.r;
     const p = paginaDasEtiquetas(l);
     if (p) {
       setLista(p.etiquetas as any[]);
@@ -109,8 +128,17 @@ export function EtiquetasSecao({
       setLista(Array.isArray(l) ? l : []);
       setPagina(null);
     }
-    setTemplate(t);
   }, [buscaFirme, filtroDaSituacao]);
+  const [tentando, setTentando] = useState(false);
+  async function tentarDeNovo() {
+    if (tentando) return;
+    setTentando(true);
+    try {
+      await reload();
+    } finally {
+      setTentando(false);
+    }
+  }
   useEffect(() => { reload(false); }, [reload]);
   async function verMais() {
     if (!pagina?.proximo || lendoMais) return;
@@ -142,31 +170,37 @@ export function EtiquetasSecao({
     toast.error('Aberta — a validade encurtou, mas não há impressora de etiqueta cadastrada: a nova via não saiu. Cadastre uma em Configurações › Equipamentos.');
 
   // A tentativa de leitura (EST-R3-04): o reenvio do mesmo código depois de a resposta se perder leva a mesma chave e o servidor
-  // devolve o que a 1ª leitura fez — antes o 2º envio baixava o pote que o 1º tinha aberto.
-  const tentativa = useRef<TentativaDeLeitura | null>(null);
-  // A tentativa SEM RESPOSTA sobrevive ao recarregar (EST-R3-04, rodada 4): guardada na sessão desta aba, presa a quem lê e à loja,
-  // volta ao abrir a tela — o mesmo código lido de novo leva a mesma chave e o servidor devolve o que a 1ª leitura fez (antes a
-  // página recarregada gerava outra chave e o pote aberto virava consumido). Só a resposta libera uma leitura nova do código.
-  const dono = donoDaTentativa(getColaboradorDaSessao(), getUnidadeAtual());
+  // devolve o que a 1ª leitura fez — antes o 2º envio baixava o pote que o 1º tinha aberto. A tentativa SEM RESPOSTA fica na
+  // sessão desta aba, presa a quem lê e à loja, e sobrevive ao recarregar (rodada 4). UMA POR CÓDIGO (rodada 5): com duas leituras
+  // em voo, a resposta de A apagava a tentativa de B — agora só a resposta DE CADA leitura libera a dela.
+  const dono = donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual());
   useEffect(() => {
-    tentativa.current = tentativaGuardada(sessaoDoNavegador(), dono);
+    // A tentativa que a versão anterior desta tela guardou (uma só): passa para a lista por código, com a MESMA chave.
+    const armazem = sessaoDoNavegador();
+    const antiga = tentativaGuardada(armazem, dono);
+    if (!antiga) return;
+    chaveDaIntencao(armazem, TIPO_DA_LEITURA, dono, { codigo: antiga.codigo }, () => antiga.chave);
+    guardarTentativa(armazem, dono, null);
   }, [dono]);
   async function ler(e: React.FormEvent) {
     e.preventDefault();
-    if (!codigo.trim()) return;
-    tentativa.current = tentativaDaLeitura(tentativa.current, codigo, uuid);
-    guardarTentativa(sessaoDoNavegador(), dono, tentativa.current); // ANTES do envio: a resposta pode não voltar
+    const lido = codigo.trim();
+    if (!lido) return;
+    const armazem = sessaoDoNavegador();
+    // A chave da tentativa DESTE código, guardada ANTES do envio (a resposta pode não voltar).
+    const chave = chaveDaIntencao(armazem, TIPO_DA_LEITURA, dono, { codigo: lido }, uuid);
     try {
-      const r: any = await api.lerEtiqueta(codigo.trim(), tentativa.current.chave);
-      tentativa.current = null; // a resposta chegou: a próxima leitura é outra
-      guardarTentativa(sessaoDoNavegador(), dono, null);
-      if (r?.acao === 'aberto' && r?.reimpresso && r?.impressa === false) avisarSemVia();
-      // A leitura repetida logo depois de abrir (o servidor reconhece a mesma pessoa e não baixa — EST-R3-04, rodada 4).
-      else if (r?.confirmacao) toast.info('Esta etiqueta foi aberta por você agora há pouco: a leitura repetida não baixa. Se já usou tudo, toque em “Baixar (usei)” na lista.', 10000);
-      else toast.success(r?.acao === 'aberto' ? (r?.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Etiqueta aberta (em uso).') : 'Etiqueta baixada.');
-      setCodigo('');
+      const r: any = await api.lerEtiqueta(lido, chave);
+      liberarIntencao(armazem, TIPO_DA_LEITURA, chave); // a resposta DESTA leitura chegou: a próxima deste código é outra
+      // O aviso pelo que o servidor FEZ (EST-R5-04): "baixada" só com a baixa; a via substituída diz qual vale.
+      const aviso = avisoDaLeitura(r);
+      if (aviso.tipo === 'erro') toast.error(aviso.texto);
+      else if (aviso.tipo === 'info') toast.info(aviso.texto, 10000);
+      else toast.success(aviso.texto);
+      setCodigo((atual) => (atual.trim() === lido ? '' : atual));
       reload();
     } catch (err: any) {
+      if (respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_LEITURA, chave); // recusada: nada mudou
       toast.error(err?.message || 'Código não encontrado.');
     }
   }
@@ -201,6 +235,7 @@ export function EtiquetasSecao({
   const base = doServidor ? vivas : vivas.filter((e) => !b || semAcento(`${e.descricao} ${e.codigo}`).includes(b));
   const linhas = doServidor || sit < 0 ? base : base.filter(SITUACOES[sit].filtro);
   const totalVivas = pagina ? pagina.total : vivas.length;
+  const situacaoDaLista = estadoDaLista(lista, totalVivas, erroLista); // EST-R5-05: "não li" ≠ "vazio"
   const filtrando = !!(busca.trim() || sit >= 0);
   const limpar = () => { setBusca(''); setSit(-1); };
   // O servidor é quem autoriza; aqui só não se oferece o que ele recusaria. Gerar é da gestão
@@ -227,9 +262,18 @@ export function EtiquetasSecao({
 
       {aba === 'modelo' && (template ? <TemplateEditor template={template} onSaved={reload} /> : <SkeletonList rows={3} />)}
 
-      {aba === 'lista' && lista === null && <SkeletonList rows={4} />}
+      {aba === 'lista' && situacaoDaLista.estado === 'carregando' && <SkeletonList rows={4} />}
+      {aba === 'lista' && situacaoDaLista.estado === 'nao_li' && (
+        <ErroDeLeitura oQue="as etiquetas" motivo={`${erroLista} Nada foi apagado — confira a conexão e tente de novo.`} aoTentar={tentarDeNovo} ocupado={tentando} />
+      )}
       {aba === 'lista' && lista !== null && (
         <>
+          {situacaoDaLista.desatualizada && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1">Não consegui atualizar a lista ({erroLista}) — mostrando a última leitura.</span>
+              <Button type="button" variant="outline" size="sm" onClick={tentarDeNovo} disabled={tentando}>{tentando ? 'Tentando…' : 'Tentar de novo'}</Button>
+            </div>
+          )}
           {podeBaixar && (
             <Card className="p-3">
               <form onSubmit={ler} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
@@ -251,7 +295,11 @@ export function EtiquetasSecao({
           </Filtros>
 
           {totalVivas === 0 ? (
-            <Vazio>Nenhuma etiqueta viva. Gere a etiqueta de um produto, de uma ficha ou de um lote recebido.</Vazio>
+            situacaoDaLista.orientarGerar ? (
+              <Vazio>Nenhuma etiqueta viva. Gere a etiqueta de um produto, de uma ficha ou de um lote recebido.</Vazio>
+            ) : (
+              <Vazio>Nenhuma etiqueta viva na última leitura que deu certo.</Vazio>
+            )
           ) : linhas.length === 0 ? (
             <Vazio aoLimpar={limpar} />
           ) : (
@@ -356,7 +404,10 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
   const [erro, setErro] = useState('');
   // A intenção desta gaveta (EST-R2-11): o "Gerar" repetido depois de um erro leva a MESMA chave — se a 1ª vez chegou a
   // gravar, o servidor devolve o conjunto já gerado em vez de criar e imprimir outro. A gaveta fecha ao gerar.
-  const chave = useRef(uuid()).current;
+  // A intenção SEM RESPOSTA sobrevive ao RECARREGAR (EST-R2-11, rodada 5): fica na sessão da aba (`intencao-pendente.ts`), presa à
+  // pessoa e à loja — antes, recarregar e gerar de novo mandava outra chave e saía um 2º lote de etiquetas. O servidor compara o
+  // conteúdo (409 `ETIQUETAS_JA_GERADAS` com o gravado), então a pendente vale para qualquer conteúdo. Só a resposta a libera.
+  const dono = donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual());
 
   async function gerar(e: React.FormEvent) {
     e.preventDefault();
@@ -365,22 +416,26 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
     const [tipo, id] = fonteKey.split(':');
     setErro('');
     setBusy(true);
+    const corpo = {
+      produtoId: tipo === 'produto' ? id : undefined,
+      fichaId: tipo === 'ficha' ? id : undefined,
+      itemId: tipo === 'item' ? id : undefined,
+      loteId: tipo === 'lote' ? id : undefined,
+      tipoUso,
+      quantidade: Number(quantidade) || 1,
+      fabricacao,
+    };
+    const armazem = sessaoDoNavegador();
+    const chave = chaveDaIntencao(armazem, TIPO_DA_GERACAO, dono, corpo, uuid, { qualquerConteudo: true }); // ANTES do envio
     try {
-      const r: any = await api.criarEtiqueta({
-        produtoId: tipo === 'produto' ? id : undefined,
-        fichaId: tipo === 'ficha' ? id : undefined,
-        itemId: tipo === 'item' ? id : undefined,
-        loteId: tipo === 'lote' ? id : undefined,
-        tipoUso,
-        quantidade: Number(quantidade) || 1,
-        fabricacao,
-        chave,
-      });
+      const r: any = await api.criarEtiqueta({ ...corpo, chave });
+      liberarIntencao(armazem, TIPO_DA_GERACAO, chave);
       const aviso = avisoDaGeracao(r);
       if (aviso.tipo === 'sucesso') toast.success(aviso.texto);
       else toast.info(aviso.texto, 8000);
       aoGerar();
     } catch (err: any) {
+      if (respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_GERACAO, chave); // recusada ou 409 com o gravado
       setErro(err?.message || 'Falha ao gerar etiqueta.');
       setBusy(false);
     }

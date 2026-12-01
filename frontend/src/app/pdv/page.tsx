@@ -734,7 +734,7 @@ export default function PdvPage() {
     let cancel = false;
     (async () => {
       try {
-        const itens = carrinho.map((i) => ({ produtoId: i.produtoId, quantidade: i.qtd }));
+        const itens = carrinho.map((i) => ({ produtoId: i.produtoId, quantidade: i.qtd, variacaoId: i.variacaoId, complementos: i.complementos })); // a composição da linha (EST-R4-03, rodada 5)
         const r: any = await api.previewAtacado(itens);
         if (!cancel) setPreviewEnc(Array.isArray(r) ? r.filter((x: any) => x.encomenda > 0) : []);
       } catch {

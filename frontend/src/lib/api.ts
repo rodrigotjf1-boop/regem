@@ -1307,7 +1307,7 @@ export const api = {
   vendaBalcao: (body: Record<string, unknown>) =>
     req('/vendas/balcao', { method: 'POST', body: JSON.stringify(body) }),
   // Atacado (mig 185): preview do split imediato/encomenda por item.
-  previewAtacado: (itens: { produtoId: string; quantidade: number }[]) =>
+  previewAtacado: (itens: { produtoId: string; quantidade: number; variacaoId?: string; complementos?: string[] }[]) =>
     req('/vendas/atacado/preview', { method: 'POST', body: JSON.stringify({ itens }) }),
   produtoComplementos: (produtoId: string) =>
     req(`/produtos/${produtoId}/complementos`),

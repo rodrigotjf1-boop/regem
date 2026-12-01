@@ -33,6 +33,16 @@
   (o backup ligado à instalação, a volta conferida, o marcador da rotação do log do Postgres) só valem na atualização
   SEGUINTE à que entrega o script (ERR-253); o `reverter.ps1` e o `servicos-do-windows.ps1` valem logo. Até o `.exe` chegar,
   a estação de impressão ANTIGA recebe 409 no "Descartar todos" da fila antiga sem os ids (o ícone atual já manda os ids).
+- **Auditoria do Estoque, rodada 5 — num PR único (01/12; migs 536 e 537, nos DOIS lados; ERR-1080 a ERR-1090; V157).**
+  **Vai no `.zip`** (API e telas da loja), que também leva à loja a mig 536 (`comanda_item.consumo_registrado`: o que cada
+  linha levou na venda, gravado nos 4 caminhos — a perda do cancelamento parte dele) e a 537 (`contagem_item.recontar_motivo`:
+  o reenvio da contagem devolve o mesmo aviso de recontar); **sem `.exe`** (nada em `edge/` nem no sync). Até o `.zip`
+  chegar, a venda feita na loja vai à nuvem sem o registro por linha e a perda dessas vendas segue a regra antiga (com 409
+  `PERDA_AMBIGUA` no caso ambíguo, sem adivinhar). Também: o atacado conta as unidades sem o erro do ponto flutuante e pela
+  composição escolhida da linha (variação e escolhas), o dia da contagem e da ordem recorrente é o da loja, e as gavetas de
+  ordem, perda, etiquetas e nova lista guardam a intenção pendente na aba. **Fica para depois (EST-R2-01):** o custo médio
+  do insumo que tinha saldo antes da 1ª compra e mais de 8.000 entradas — pede tabela só-nuvem, migration e `.exe`; o
+  `custo-dos-novos-r5-pg.spec.ts` fixa o comportamento atual como "LIMITE CONHECIDO".
 - **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
   e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
   valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409

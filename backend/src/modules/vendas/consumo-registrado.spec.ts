@@ -1,4 +1,4 @@
-import { atribuirConsumoRegistrado, ratearConsumoRegistrado } from './consumo-registrado';
+import { atribuirConsumoRegistrado, consumoGravadoPorLinha, ratearConsumoRegistrado } from './consumo-registrado';
 
 // EST-R3-02 (auditoria do Estoque, rodada 3): a perda do cancelamento sai do que a venda BAIXOU, rateado entre os itens.
 describe('ratearConsumoRegistrado — o consumo registrado da venda por item', () => {
@@ -98,5 +98,44 @@ describe('atribuirConsumoRegistrado — o consumo de cada item e se a atribuiç�
       { id: 'b', quantidade: 1, teorico: m({ queijo: 0.2 }) },
     ]);
     expect(r.certo).toBe(true);
+  });
+});
+
+// EST-R3-02 (reteste da rodada 5): o consumo GRAVADO por linha na venda (mig 536) — sem adivinhar pela composição de agora.
+describe('consumoGravadoPorLinha — o que cada linha levou, gravado na venda', () => {
+  const m = (o: Record<string, number>) => new Map(Object.entries(o));
+  const obj = (x: Map<string, Map<string, number>> | null) => x && Object.fromEntries([...x].map(([k, v]) => [k, Object.fromEntries(v)]));
+
+  it('kit A (3 latas) e kit B (1 suco): cada linha com o seu, por mais que as composições tenham mudado depois', () => {
+    const r = consumoGravadoPorLinha(m({ lata: 3, suco: 1 }), [
+      { id: 'A', gravado: { lata: 3 } },
+      { id: 'B', gravado: { suco: 1 } },
+    ]);
+    expect(obj(r)).toEqual({ A: { lata: 3 }, B: { suco: 1 } });
+  });
+
+  it('linha sem registro (venda antiga ou loja com o pacote antigo): não serve — a regra de antes', () => {
+    expect(consumoGravadoPorLinha(m({ lata: 3, suco: 1 }), [{ id: 'A', gravado: { lata: 3 } }, { id: 'B', gravado: null }])).toBeNull();
+    expect(consumoGravadoPorLinha(m({ lata: 3 }), [])).toBeNull();
+  });
+
+  it('a soma das linhas diferente das saídas registradas: não serve (o que saiu do estoque manda)', () => {
+    expect(consumoGravadoPorLinha(m({ lata: 3 }), [{ id: 'A', gravado: { lata: 5 } }])).toBeNull();
+    expect(consumoGravadoPorLinha(m({ lata: 3, suco: 1 }), [{ id: 'A', gravado: { lata: 3 } }])).toBeNull(); // suco sem dono
+  });
+
+  it('valor que não é número, negativo ou lista: não serve', () => {
+    expect(consumoGravadoPorLinha(m({ lata: 3 }), [{ id: 'A', gravado: { lata: 'x' } }])).toBeNull();
+    expect(consumoGravadoPorLinha(m({ lata: 3 }), [{ id: 'A', gravado: { lata: -3 } }])).toBeNull();
+    expect(consumoGravadoPorLinha(m({ lata: 3 }), [{ id: 'A', gravado: [3] }])).toBeNull();
+  });
+
+  it('a linha que não levou nada ({}) e a fração de quilo com a folga do binário', () => {
+    const r = consumoGravadoPorLinha(m({ queijo: 0.30000000000000004 }), [
+      { id: 'a', gravado: { queijo: 0.1 } },
+      { id: 'b', gravado: { queijo: 0.2 } },
+      { id: 'agua', gravado: {} },
+    ]);
+    expect(obj(r)).toEqual({ a: { queijo: 0.1 }, b: { queijo: 0.2 }, agua: {} });
   });
 });
