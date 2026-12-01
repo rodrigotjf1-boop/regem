@@ -308,13 +308,21 @@ export const SQL_JOB_EXISTE = `select 1 from impressao_job where id = $1::uuid`;
 // O comando "testar impressora" (IMP-R4-08/09, rodada 4): as impressoras desta loja (e as sem loja) — TAMBÉM as desativadas,
 // para o servidor dizer à nuvem por que não saiu (antes ficavam de fora e o comando era "executado" com zero vias).
 //  $1 = loja deste servidor (ou null); $2 = só esta impressora (ou null = todas).
+// Rodada 5 (IMP-R4-11): com o papel e a linguagem de cada uma — a etiquetadora recebe a ETIQUETA de teste, como no painel.
 export const SQL_TESTE_ALVOS = `
-  select id, tenant_id, unidade_id, nome, host, porta, largura, (ativo is not false) as ativo
+  select id, tenant_id, unidade_id, nome, host, porta, largura, (ativo is not false) as ativo,
+         faz_etiqueta as "fazEtiqueta", faz_cupom as "fazCupom", faz_producao as "fazProducao",
+         linguagem_etiqueta as "linguagemEtiqueta"
     from equipamento
    where tipo = 'impressora'
      and ($1::uuid is null or unidade_id is null or unidade_id = $1::uuid)
      and ($2::uuid is null or id = $2::uuid)
    order by nome, id`;
+// O modelo da etiqueta da empresa (o padrão) — o tamanho e o desenho da etiqueta de teste (IMP-R4-11, rodada 5). A MESMA consulta
+// da API (`producao-pedido.service.ts › modeloDaEtiqueta`).  $1 = empresa.
+export const SQL_MODELO_ETIQUETA = `
+  select tamanho, campos, codigo_tipo as "codigoTipo", modelo
+    from etiqueta_template where tenant_id = $1::uuid and padrao limit 1`;
 // A via de teste com o id tirado do comando e da impressora: a mesma não entra duas vezes.
 //  $1 = id do trabalho; $2 = empresa; $3 = loja; $4 = impressora; $5 = texto.
 export const SQL_TESTE_INSERIR = `

@@ -3,13 +3,17 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { Pool } from 'pg';
+import { ehDeEtiqueta as ehDeEtiquetaNaApi, etiquetaDeTeste as etiquetaDeTesteNaApi } from '../producao-pedido/fila-impressao-regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // OS COMANDOS DE IMPRESSÃO DA NUVEM NO SERVIDOR DA LOJA — auditoria da Impressão, RODADA 5 (01/12/2026), contra um Postgres de
 // verdade (num schema descartável, com as migrations reais da fila — como `impressao-fila-r4.spec.ts`), pelo
 // `comando-imprimir-r5.cenarios.mjs` (o `edge/comando-imprimir.mjs` é ESM):
-//  • IMP-R4-08: a DANFE sem comanda não ganha a 2ª via quando a impressora padrão muda entre a entrega e a repetição.
+//  • IMP-R4-08: a DANFE sem comanda não ganha a 2ª via quando a impressora padrão muda entre a entrega e a repetição;
+//  • IMP-R4-09: o "imprimir" para a impressora desativada (ou de outra loja) é erro, e a espera da DANFE sem impressora não
+//    recomeça ao reiniciar o serviço nem quando a confirmação do erro se perde;
+//  • IMP-R4-11: o teste pelo comando (o que o Mister pede) numa etiquetadora ZPL/EPL sai como ETIQUETA, igual ao do painel.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -45,6 +49,7 @@ const INATIVA = randomUUID(); // etiquetadora DESATIVADA da loja
 const LOJA_OUTRA = randomUUID();
 const OUTRA = randomUUID(); // impressora de outra loja (desce para cá pela config da rede)
 const LOJA_VAZIA = randomUUID(); // loja sem impressora de cupom
+const EPL = randomUUID(); // etiquetadora EPL ativa da loja
 
 jest.setTimeout(120_000);
 
@@ -59,7 +64,7 @@ descrever('comandos de impressão da nuvem no servidor da loja — rodada 5 (Pos
       env: {
         ...process.env,
         CENARIO_PG: JSON.stringify({
-          schema, item, tenant: T, loja: LOJA, p1: P1, p2: P2, etq: ETQ, inativa: INATIVA, outraLoja: OUTRA, lojaVazia: LOJA_VAZIA,
+          schema, item, tenant: T, loja: LOJA, p1: P1, p2: P2, etq: ETQ, epl: EPL, inativa: INATIVA, outraLoja: OUTRA, lojaVazia: LOJA_VAZIA,
           novaCupom: randomUUID(), ...extra,
         }),
       },
@@ -90,8 +95,9 @@ descrever('comandos de impressão da nuvem no servidor da loja — rodada 5 (Pos
       `insert into equipamento (id, tenant_id, unidade_id, nome, tipo, host, faz_etiqueta, linguagem_etiqueta, ativo) values
          ($1,$4,$5,'Zebra','impressora','10.0.5.3',true,'zpl',true),
          ($2,$4,$5,'Argox velha','impressora','10.0.5.4',true,'epl',false),
-         ($3,$4,$6,'Caixa da filial','impressora','10.0.6.1',false,'escpos',true)`,
-      [ETQ, INATIVA, OUTRA, T, LOJA, LOJA_OUTRA],
+         ($3,$4,$6,'Caixa da filial','impressora','10.0.6.1',false,'escpos',true),
+         ($7,$4,$5,'Argox','impressora','10.0.5.5',true,'epl',true)`,
+      [ETQ, INATIVA, OUTRA, T, LOJA, LOJA_OUTRA, EPL],
     );
   });
 
@@ -169,5 +175,57 @@ descrever('comandos de impressão da nuvem no servidor da loja — rodada 5 (Pos
     expect(s).toMatch(/if \(c\.comando === 'imprimir_danfe' && ack\?\.ok && danfeSemDestinoDesde\.delete\(String\(c\.id\)\)\) await gravarEsperaDanfe\(\);/);
     const imprimir = s.slice(s.indexOf('async function imprimirDaNuvem('), s.indexOf("// Comando 'alterar_pedido'"));
     expect(imprimir).toMatch(/const resposta = await enfileirarImprimirDoComando\(\{/);
+  });
+
+  // ── IMP-R4-11 ──
+  // O auditor: com os mesmos cadastros, Equipamentos gera ^XA (ZPL) e N (EPL); o tratador de TESTE que o Mister chama no servidor
+  // da loja gerou 325 bytes iniciados por ESC @ nos dois destinos de etiqueta (a impressora de caixa ficou certa nos dois caminhos).
+  const HOJE = '2026-12-01';
+  const casos = [
+    { template: null, imp: { nome: 'Zebra', linguagemEtiqueta: 'zpl', fazEtiqueta: true } },
+    { template: { tamanho: '60x40', campos: null, codigoTipo: 'code128', modelo: 'classico' }, imp: { nome: 'Argox', linguagemEtiqueta: 'epl' } },
+    {
+      template: {
+        tamanho: '50x30', codigoTipo: 'qr', modelo: 'moderno',
+        campos: [{ campo: 'produto', visivel: true, negrito: true }, { campo: 'loja', visivel: false }, { campo: 'validade', visivel: true, negrito: true }],
+      },
+      imp: { nome: 'Bobina de etiqueta', linguagemEtiqueta: 'escpos', fazEtiqueta: true, fazCupom: false, fazProducao: false },
+    },
+    { template: { tamanho: '40x25', codigoTipo: 'nenhum', modelo: 'moderno', campos: [] }, imp: { nome: 'Etiquetadora com um nome muito comprido demais para caber', linguagemEtiqueta: 'ZPL' } },
+    { template: { tamanho: '60x40', codigoTipo: 'ean13', modelo: 'classico' }, imp: { nome: 'Caixa', linguagemEtiqueta: 'escpos', fazEtiqueta: true, fazCupom: true } },
+    { template: null, imp: { nome: 'Cozinha', linguagemEtiqueta: null, fazEtiqueta: true, fazProducao: true } },
+    { template: null, imp: { nome: null, linguagemEtiqueta: 'epl' } },
+  ];
+
+  let rodadaEtiqueta: any;
+  const etiqueta = () => (rodadaEtiqueta ??= cenario('teste-etiqueta', { casos, hojeFixo: HOJE }));
+
+  it('IMP-R4-11: o teste pelo comando ("testar_impressora", o do Mister) numa etiquetadora ZPL/EPL grava a ETIQUETA — a impressora recebe ZPL/EPL', () => {
+    const r = etiqueta();
+    // A base sem o modelo da etiqueta: o tamanho padrão.
+    expect(r.semModelo.resposta).toEqual({ ok: true, resultado: 'teste enfileirado em 1 impressora(s)' });
+    expect(r.semModelo.conteudo).toBe(etiquetaDeTesteNaApi(null, { nome: 'Zebra' }, r.hoje));
+    expect(r.semModelo.recebe).toMatchObject({ zpl: true, escposInit: false });
+    // Com o modelo da empresa: o MESMO texto do "Imprimir teste" de Equipamentos (a API), e ZPL/EPL na saída.
+    const modelo = { tamanho: '60x40', campos: null, codigoTipo: 'code128', modelo: 'classico' };
+    expect(r.zpl.conteudo).toBe(etiquetaDeTesteNaApi(modelo, { nome: 'Zebra' }, r.hoje));
+    expect(r.zpl.conteudo).toMatch(/^@ETIQUETA:60x40\n/);
+    expect(r.zpl.recebe).toMatchObject({ zpl: true, escposInit: false }); // antes: ESC @ (ESC/POS) na Zebra
+    expect(r.epl.conteudo).toBe(etiquetaDeTesteNaApi(modelo, { nome: 'Argox' }, r.hoje));
+    expect(r.epl.recebe).toMatchObject({ epl: true, escposInit: false }); // antes: ESC @ na Argox
+    // A impressora de caixa: o teste de texto de sempre, em ESC/POS.
+    expect(r.cupom.conteudo).toMatch(/^\*\*\* TESTE REGEM \(via nuvem\) \*\*\*/);
+    expect(r.cupom.recebe).toMatchObject({ escposInit: true });
+    // O "hoje" no fuso da operação (o `hojeISO()` da API).
+    expect(r.hoje).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('IMP-R4-11: a cópia da regra no servidor da loja é a MESMA da API (quem é etiquetadora e o texto da etiqueta), caso a caso', () => {
+    const r = etiqueta();
+    expect(r.copias).toHaveLength(casos.length);
+    casos.forEach(({ template, imp }, i) => {
+      expect(r.copias[i].eh).toBe(ehDeEtiquetaNaApi(imp as any));
+      expect(r.copias[i].texto).toBe(etiquetaDeTesteNaApi(template as any, imp as any, HOJE));
+    });
   });
 });

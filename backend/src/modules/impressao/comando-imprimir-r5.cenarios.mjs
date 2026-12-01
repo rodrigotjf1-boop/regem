@@ -107,6 +107,52 @@ try {
     r.danfes = await danfes();
     await query(`delete from equipamento where id = $1`, [c.novaCupom]);
   }
+
+  // ---- IMP-R4-11: o teste que o Mister pede ("testar_impressora") numa etiquetadora ZPL/EPL ----
+  if (c.item === 'teste-etiqueta') {
+    const { renderEscpos } = await import('../../../edge/escpos.mjs');
+    const quando = new Date(agora);
+    const rodar = (soEsta) =>
+      cmd.enfileirarTesteDoComando({
+        query, minha: c.loja, soEsta, comandoId: randomUUID(), criadoEm: new Date(agora - 60_000).toISOString(), agora,
+        recibos: new Map(), vistoSemImpressora: new Map(), quando,
+      });
+    const ultimo = async (imp) =>
+      (await query(`select conteudo from impressao_job where equipamento_id = $1 and via = 'teste' order by criado_em desc limit 1`, [imp])).rows[0]
+        ?.conteudo ?? null;
+    // O que a impressora RECEBE — pelo mesmo renderizador do servidor da loja (`edge/escpos.mjs`).
+    const recebe = (conteudo, linguagem) => {
+      const buf = renderEscpos(conteudo, 80, linguagem, null);
+      const t = buf.toString('latin1');
+      return {
+        escposInit: buf.includes(Buffer.from([0x1b, 0x40])),
+        zpl: t.startsWith('^XA') && t.includes('^XZ'),
+        epl: /^\r?\nN\r?\n|^N\r?\n/.test(t) && /\bP1\b/.test(t),
+        bytes: buf.length,
+      };
+    };
+    const testar = async (imp, linguagem) => {
+      const resposta = await rodar(imp);
+      const conteudo = await ultimo(imp);
+      return { resposta, conteudo, recebe: conteudo ? recebe(conteudo, linguagem) : null };
+    };
+    r.hoje = cmd.hojeNaOperacao(quando);
+    // A base sem a tabela do modelo (servidor antigo): o tamanho padrão do montador.
+    r.semModelo = await testar(c.etq, 'zpl');
+    // Com o modelo da empresa (60x40, clássico).
+    await query(`create table etiqueta_template (id uuid primary key default gen_random_uuid(), tenant_id uuid, padrao boolean,
+      tamanho text, campos jsonb, codigo_tipo text, modelo text)`);
+    await query(`insert into etiqueta_template (tenant_id, padrao, tamanho, campos, codigo_tipo, modelo) values ($1, true, '60x40', null, 'code128', 'classico')`, [
+      c.tenant,
+    ]);
+    r.zpl = await testar(c.etq, 'zpl');
+    r.epl = await testar(c.epl, 'epl');
+    r.cupom = await testar(c.p1, 'escpos'); // a impressora de caixa: o teste de texto de sempre
+    await query(`drop table etiqueta_template`);
+    await query(`delete from impressao_job where via = 'teste'`);
+    // A cópia da regra do painel, para o spec comparar com a da API, caso a caso.
+    r.copias = (c.casos ?? []).map(({ template, imp }) => ({ eh: cmd.ehDeEtiqueta(imp), texto: cmd.etiquetaDeTeste(template, imp, c.hojeFixo) }));
+  }
 } finally {
   await pool.end();
 }
