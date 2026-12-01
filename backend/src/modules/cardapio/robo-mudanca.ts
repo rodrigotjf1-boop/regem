@@ -217,9 +217,27 @@ export function podePorPeloPix(p: PedidoFeito, quer: 'itens' | 'endereco', op?: 
   return !op || op.tipo === 'por';
 }
 
+/**
+ * A diferença total da mudança (os itens e a taxa de entrega), em reais — o que o Pix do adicional cobra e o que a gravação
+ * confere centavo a centavo (`pagoNaHora`, `valoresDepois`).
+ */
+export function diferencaDaMudanca(op: OperacaoDoRobo): number {
+  if (op.tipo === 'endereco') return r2(op.taxaNova - op.taxaAntes);
+  if (op.tipo === 'retirada') return r2(-op.taxaAntes);
+  return deltaDaMudanca(op);
+}
+
+/**
+ * C9 (RE-2): a retirada JÁ PAGA no Pix do cardápio que vira entrega paga a taxa num Pix (o mesmo do item novo, com o ajuste
+ * `cobraNoPix` ligado); sem taxa (frete grátis), muda direto.
+ */
+function vaiPeloPixDaTaxa(p: PedidoFeito, op: OperacaoDoRobo): boolean {
+  return op.tipo === 'endereco' && op.virarEntrega === true && p.pagoAntes && p.pagoNoPix && p.cobraNoPix && diferencaDaMudanca(op) > 0;
+}
+
 /** A mudança vai pelo Pix do adicional: pôr item com valor, no pedido pago (a de valor zero entra direto, sem Pix). */
 export function vaiPeloPix(p: PedidoFeito, op: OperacaoDoRobo): boolean {
-  return podePorPeloPix(p, 'itens', op) && deltaDaMudanca(op) > 0;
+  return (podePorPeloPix(p, 'itens', op) && deltaDaMudanca(op) > 0) || vaiPeloPixDaTaxa(p, op);
 }
 
 /**
@@ -254,12 +272,17 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
       return nao('ja_trocou_tipo', `Por aqui dá para trocar entre retirada e entrega uma vez por pedido, e o ${n} já foi trocado.`);
     if (p.lojaSemVersaoDoTipo) return nao('loja_sem_versao', `A troca do ${n} entre retirada e entrega é feita pela equipe da loja.`);
     // Já pago (C9): a entrega paga que vira retirada vai para a equipe, que muda e devolve a taxa (RE-3 — a devolução parcial
-    // automática não existe); a retirada paga que vira entrega também, até o Pix só da taxa (RE-2, a fase R1b). A entrega
-    // paga sem taxa (frete grátis) muda sozinha: nada a devolver.
+    // automática não existe); a entrega paga sem taxa (frete grátis) muda sozinha: nada a devolver. A retirada paga que vira
+    // entrega: no Pix do cardápio, com "O robô cobra no Pix" ligado, a taxa vai num Pix (RE-2); pelo link ou com o ajuste
+    // desligado, a equipe cobra a taxa.
     if (p.pagoAntes) {
       if (p.tipo === 'entrega' && r2(p.taxaEntrega) > 0)
         return nao('pago_taxa', `A entrega do ${n} já foi paga: para virar retirada, a equipe da loja muda o pedido e devolve os ${valor(p.taxaEntrega)} da taxa.`);
-      if (p.tipo === 'retirada') return nao('pago', `O ${n} já foi pago: para virar entrega, alguém da equipe cobra a taxa de entrega.`);
+      if (p.tipo === 'retirada') {
+        if (!p.pagoNoPix || !p.cobraNoPix) return nao('pago', `O ${n} já foi pago: para virar entrega, alguém da equipe cobra a taxa de entrega.`);
+        if (p.pixDoAdicionalAberto)
+          return nao('pix_aberto', `O Pix do ${n} está esperando o pagamento: assim que cair, a mudança entra no pedido.`, false);
+      }
     }
   } else if (querQue === 'endereco') {
     // O pedido de retirada não tem endereço: virar entrega é a troca de tipo (C9 — antes, a decisão 8 mandava à equipe).
@@ -319,7 +342,7 @@ export type ContaDaMudanca =
 export function contaDaMudanca(ped: any, op: OperacaoDoRobo, trocoPara?: number | null, o: { peloPix?: boolean } = {}): ContaDaMudanca {
   // A entrega que vira retirada (C9) fica sem taxa de entrega — a mesma conta da gravação.
   const taxaNova = op.tipo === 'endereco' ? op.taxaNova : op.tipo === 'retirada' ? 0 : Number(ped?.taxaEntrega ?? 0);
-  const v = valoresDepois(ped, { deltaItens: deltaDaMudanca(op), taxaNova, trocoPara, pagoNaHora: o.peloPix ? deltaDaMudanca(op) : null });
+  const v = valoresDepois(ped, { deltaItens: deltaDaMudanca(op), taxaNova, trocoPara, pagoNaHora: o.peloPix ? diferencaDaMudanca(op) : null });
   if (!v.ok) return { ok: false, code: v.recusa.code, message: v.recusa.message };
   return {
     ok: true,
@@ -414,7 +437,13 @@ export const opcoesDaConferencia = (trocoPossivel: boolean) =>
  * do Pix da diferença (`VALIDADE_DO_PIX_DO_ADICIONAL_MIN`; sem pagar, o pedido pode sair sem o item). Sem troco: o pedido está pago.
  */
 export function textoDaConferenciaPeloPix(numero: string | null, op: OperacaoDoRobo, totalAntes: number, totalDepois: number): string {
-  return [...cabecalho(numero, op, totalAntes, totalDepois), '', avisoDoPixNaConferencia(deltaDaMudanca(op)), '', 'Mando o Pix? 👇'].join('\n');
+  return [
+    ...cabecalho(numero, op, totalAntes, totalDepois),
+    '',
+    avisoDoPixNaConferencia(diferencaDaMudanca(op), { entrega: trocaOTipo(op) }),
+    '',
+    'Mando o Pix? 👇',
+  ].join('\n');
 }
 export const OPCOES_DA_CONFERENCIA_PELO_PIX = [OPCAO_MANDAR_PIX, OPCAO_DEIXAR];
 
@@ -529,7 +558,7 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
         ? {
             // Pago no Pix (mig 373): só pôr — o Regem manda a conferência com o Pix da diferença.
             soPor: true,
-            comoMudar: `O pedido já foi pago no Pix: dá só para PÔR item — mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação). O Regem manda ao cliente a conferência com o valor do Pix da diferença, que vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos. Tirar ou trocar item deste pedido é com a equipe.`,
+            comoMudar: `O pedido já foi pago no Pix: dá só para PÔR item — mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação). O Regem manda ao cliente a conferência com o valor do Pix da diferença, que vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos. Tirar ou trocar item deste pedido é com a equipe. Trocar entre retirada e entrega: veja podeTrocarOTipo.`,
           }
         : {
             comoMudar:

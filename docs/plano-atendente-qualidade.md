@@ -104,9 +104,13 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   de origem balcão ↔ delivery na mesma gravação (RE-8, `ProducaoPedidoService.trocarOrigemDaVenda`); a via de quem leva sai
   pela regra do documento NOVO com "AGORA E ENTREGA/RETIRADA" (RE-6, a cozinha sem via); uma troca por pedido (RE-5); a
   entrega paga com taxa vai à equipe (RE-3); o servidor da loja precisa da 1.30.17 para trocar o tipo (`VERSAO_QUE_TROCA_O_TIPO`
-  — mais antigo, a equipe, e a gravação recusa). **R1b (a fazer):** o Pix só da taxa na retirada paga que vira entrega (RE-2;
-  até lá, a equipe) e a observação para o entregador (RE-7). **R2 (a fazer):** o aviso "AGORA É ENTREGA/RETIRADA" no cartão
-  do KDS e o "O que mudou" do painel com o tipo.
+  — mais antigo, a equipe, e a gravação recusa). **R1b (01/12, sem migration):** o Pix só da taxa na retirada paga no Pix do
+  cardápio que vira entrega (RE-2) — o mesmo Pix do item novo (mig 373, `AdicionalPixService`, 10 minutos, o ajuste "O robô
+  cobra no Pix" ligado), a conferência "Para virar entrega, eu te mando um Pix da taxa", e, pago, a rotina aplica a troca
+  pela MESMA alteração (o tipo, o endereço e a taxa paga na hora, `pagoNaHora`) com o KDS; os textos (o código, o pago, o
+  vencido, o alerta da Central, o caso do estorno) dizem "entrega" pela descrição do Pix (`ehPixDaEntrega`). Pelo link ou
+  com o ajuste desligado, a equipe. **R1c (a fazer):** a observação para o entregador (RE-7). **R2 (a fazer):** o aviso
+  "AGORA É ENTREGA/RETIRADA" no cartão do KDS e o "O que mudou" do painel com o tipo.
 - **Cancelamento por imprevisto** — sozinho quando o preparo **ainda não começou**, pelo MESMO serviço do painel, com o estorno
   automático do Pix que já existe; com o preparo começado, oferece o que dá e passa à equipe com o nível 🟡 (decisão Q-5).
 - **Reclamação de demora** — a previsão REAL (rastreio + OSRM quando saiu; o tempo da loja quando em preparo), o pedido de

@@ -159,6 +159,10 @@
   a vez do adicional por versão; o saldo do OFX pelo instante mais recente; Banco e repasses lido num estado só; a agência na
   identidade da conta; o período por resposta; a lacuna do extrato no fuso da loja; a retificação do banco (REPLACE/DELETE)
   aplicada uma vez, com histórico, e a linha trocada fora das somas (526). **Só nuvem** (sem `.zip` nem `.exe`).
+- **Retirada ↔ entrega — R1b, o Pix só da taxa (01/12; C9 do atendente; sem migration).** A retirada paga no Pix do cardápio
+  que vira entrega paga a taxa num Pix (o mesmo do item novo, com "O robô cobra no Pix" ligado); pago, a troca entra pela
+  mesma alteração. **Só nuvem** (o Pix e a rotina são da nuvem; na loja com servidor a troca vai como "pedida", que a R1a já
+  leva no `.zip`) — sem `.zip` próprio nem `.exe`.
 - **Retirada ↔ entrega depois do pedido feito — R1a, o servidor (01/12; C9 do atendente; sem migration).** O atendente troca
   o pedido entre retirada e entrega pela mesma alteração da equipe (o tipo, o endereço, a taxa e o total), e os cartões
   abertos mudam de KDS (balcão ↔ delivery) na mesma gravação; a via de quem leva sai com "AGORA E ENTREGA/RETIRADA".

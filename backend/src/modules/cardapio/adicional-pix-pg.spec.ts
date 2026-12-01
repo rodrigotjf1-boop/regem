@@ -398,6 +398,71 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     expect((await q(`select valor from pedido_estorno where pedido_id = $1`, [p.id]))[0]).toEqual({ valor: '45.00' });
   });
 
+  it('C9 (RE-2): a retirada paga no Pix vira entrega pelo Pix só da taxa — pago, o tipo, o endereço, a taxa e o KDS mudam numa gravação', async () => {
+    const l = await loja();
+    await q(`insert into cardapio_bairro (tenant_id, unidade_id, nome, taxa) values ($1,$2,'Jardim América',8)`, [l.t, l.u]);
+    const itens = [
+      { produtoId: l.xbacon, descricao: 'X-Bacon de teste', quantidade: 1, precoUnitario: 32, opcaoIds: [] },
+      { produtoId: l.suco, descricao: 'Suco de teste', quantidade: 1, precoUnitario: 7, opcaoIds: [] },
+    ];
+    const ped: any = await delivery.ingest(
+      l.t,
+      l.u,
+      'cardapio',
+      { cliente: 'Marina de teste', clienteTelefone: l.celular.slice(2), displayId: '57', tipo: 'retirada', formaPagamento: 'pix', total: 39, itens, valorBruto: 39, valorPagoCliente: 39 } as any,
+      { clientRef: randomUUID(), taxaEntrega: 0, repetidoConferido: true } as any,
+    );
+    await q(
+      `update pedido_externo set pago = true, status_pagamento = 'aprovado', gateway_provider = 'mercadopago', gateway_payment_id = $2 where id = $1`,
+      [ped.id, `pay-${randomUUID().slice(0, 8)}`],
+    );
+    const p = { id: ped.id as string, comandaId: ((await delivery.aceitar(l.t, l.gestor, ped.id)) as any).comandaId as string };
+    const origens = async () =>
+      (await q(`select distinct origem from producao_pedido where comanda_id = $1 and status <> 'cancelado' order by 1`, [p.comandaId])).map((x: any) => x.origem);
+    expect(await origens()).toEqual(['balcao']);
+    const c = await l.ctx();
+
+    let r: any = await robo.mexerNosItens(c, { acao: 'pedido_virar_entrega' });
+    expect(r).toMatchObject({ ok: true, proximo: { campo: 'endereco_da_mudanca' } });
+    r = await robo.definirEntrega(c, { rua: 'Rua Ipê', numero: '45', bairro: 'Jardim América', referencia: 'portão azul' });
+    expect(r).toMatchObject({ ok: true, feito: 'conferência da mudança (com o Pix da diferença) enviada', proximo: { campo: 'confirmar_mudanca' } });
+    const conferencia = enviados[enviados.length - 1];
+    expect(conferencia.opcoes).toEqual(['Mandar o Pix', 'Deixar como estava']);
+    expect(conferencia.texto).toContain('🏪 Retirada → 🛵 Entrega\n📍 Rua Ipê, 45 · Jardim América (portão azul)\nEntrega: + R$ 8,00\nTotal: R$ 39,00 → R$ 47,00');
+    expect(conferencia.texto).toContain('Para virar entrega, eu te mando um Pix da taxa de R$ 8,00.');
+
+    // "Mandar o Pix": o Pix só da taxa, pelo gateway do pedido; o pedido ainda é de retirada.
+    r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+    expect(r.feito).toMatch(/^Pix de R\$\s?8,00 da taxa de entrega enviado/);
+    expect(gw.criados[gw.criados.length - 1]).toMatchObject({ valor: 8, preferido: 'mercadopago', descricao: 'Pedido #57 · taxa de entrega' });
+    expect(l.doCliente()).toContain(
+      [
+        'Aqui está o Pix de R$ 8,00 da entrega do pedido nº 57 👇',
+        'Vale por 10 minutos. Assim que o pagamento cair, o pedido vira entrega e eu te aviso aqui.',
+        'Se não for pago a tempo, o código expira e o pedido continua para retirar.',
+      ].join('\n'),
+    );
+    const [pix] = await q(`select * from pedido_adicional_pix where tenant_id = $1`, [l.t]);
+    expect(pix).toMatchObject({ situacao: 'aguardando', valor: '8.00', descricao: 'entrega na Rua Ipê, 45' });
+    expect((await alertasDoAdicionalPix(db, l.t, l.u))[0].texto).toContain('a retirada vai virar entrega na Rua Ipê, 45 e o robô espera o Pix da taxa (R$ 8,00)');
+    expect((await q(`select tipo from pedido_externo where id = $1`, [p.id]))[0].tipo).toBe('retirada');
+
+    // O cliente paga: a rotina muda o pedido pela MESMA alteração (o tipo, o endereço, a taxa paga na hora) e o KDS.
+    enviados.length = 0;
+    gw.pagos.add(pix.gateway_payment_id);
+    expect((await adicional.volta()).aplicados).toBe(1);
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'aplicado' });
+    expect(
+      (await q(`select tipo, taxa_entrega::float8 as taxa, total::float8 as total, endereco_rua, endereco_referencia from pedido_externo where id = $1`, [p.id]))[0],
+    ).toEqual({ tipo: 'entrega', taxa: 8, total: 47, endereco_rua: 'Rua Ipê', endereco_referencia: 'portão azul' });
+    const [alt] = await q(`select * from pedido_alteracao where pedido_id = $1`, [p.id]);
+    expect(alt).toMatchObject({ origem: 'robo', situacao: 'aplicada', id: pix.id, pedido: { tipo: 'entrega', pagoNaHora: 8 } });
+    expect(alt.mudanca).toMatchObject({ tipo: { de: 'retirada', para: 'entrega' }, taxa: { de: 0, para: 8 } });
+    expect(alt.depois).toMatchObject({ total: 47, aReceber: 0 });
+    expect(await origens()).toEqual(['delivery']);
+    expect(l.doCliente()).toEqual(['✅ Pagamento recebido! O pedido nº 57 agora é entrega na Rua Ipê, 45.\nTotal: R$ 47,00.']);
+  });
+
   it('o Pix que vence sem pagamento: cancela no gateway, avisa e o pedido segue como estava; pago depois de vencido, volta', async () => {
     const l = await loja();
     const p = await pedidoPagoNoPix(l);

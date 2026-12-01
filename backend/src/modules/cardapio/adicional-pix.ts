@@ -55,10 +55,27 @@ const maiusculo = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const OPCAO_MANDAR_PIX = 'Mandar o Pix';
 
 /**
- * A conferência da mudança no pedido já pago: as linhas da mudança (o cabeçalho de sempre) e o aviso do Pix — o valor, os
- * 5 minutos e o que acontece se não pagar ("o pedido pode sair sem o item", palavras do dono).
+ * C9 (RE-2, protótipo `mockups/regem-retirada-entrega.html`): o Pix da TAXA DE ENTREGA da retirada já paga no Pix que vira
+ * entrega. A descrição dele é "entrega na Rua Ipê, 45" — a do item sempre começa pela quantidade ("1x Coca lata",
+ * `descricaoDoQueEntra`) —, e é por ela que cada texto (a conferência, o código, o pago, o vencido, o alerta, o estorno)
+ * escolhe a versão da entrega.
  */
-export function avisoDoPixNaConferencia(diferenca: number): string {
+export const ehPixDaEntrega = (descricao: unknown) => String(descricao ?? '').startsWith('entrega');
+
+/** "do item novo" ou "da taxa de entrega" — o que os casos do estorno e o gateway dizem do Pix. */
+export const doQueOPixPaga = (descricao: unknown) => (ehPixDaEntrega(descricao) ? 'da taxa de entrega' : 'do item novo');
+
+/**
+ * A conferência da mudança no pedido já pago: as linhas da mudança (o cabeçalho de sempre) e o aviso do Pix — o valor, os
+ * 5 minutos e o que acontece se não pagar ("o pedido pode sair sem o item", palavras do dono). Na entrega (C9): sem
+ * pagar, o pedido continua para retirar.
+ */
+export function avisoDoPixNaConferencia(diferenca: number, o: { entrega?: boolean } = {}): string {
+  if (o.entrega)
+    return [
+      `O pedido já foi pago no Pix. Para virar entrega, eu te mando um Pix da taxa de ${valor(diferenca)}.`,
+      `Ele vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos: se não for pago a tempo, o código expira e o pedido continua para retirar.`,
+    ].join('\n');
   return [
     `Este pedido já foi pago no Pix. Para pôr o item, eu te mando um Pix de ${valor(diferenca)}.`,
     `Ele vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos: se não for pago a tempo, o código expira e o pedido pode sair sem o item.`,
@@ -67,6 +84,12 @@ export function avisoDoPixNaConferencia(diferenca: number): string {
 
 /** A mensagem que vai com o código (o código vai SOZINHO na mensagem seguinte, para copiar com um toque). */
 export function textoDoPix(numero: string | null, descricao: string, diferenca: number): string {
+  if (ehPixDaEntrega(descricao))
+    return [
+      `Aqui está o Pix de ${valor(diferenca)} da entrega do ${noPedido(numero)} 👇`,
+      `Vale por ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos. Assim que o pagamento cair, o pedido vira entrega e eu te aviso aqui.`,
+      'Se não for pago a tempo, o código expira e o pedido continua para retirar.',
+    ].join('\n');
   return [
     `Aqui está o Pix de ${valor(diferenca)} para pôr ${descricao} no ${noPedido(numero)} 👇`,
     `Vale por ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos. Assim que o pagamento cair, o item entra no pedido e eu te aviso aqui.`,
@@ -76,21 +99,27 @@ export function textoDoPix(numero: string | null, descricao: string, diferenca: 
 
 /** Pago e a mudança entrou (loja sem servidor ligado: a nuvem aplicou). */
 export function textoDoPagoAplicado(numero: string | null, descricao: string, total: number): string {
+  if (ehPixDaEntrega(descricao)) return `✅ Pagamento recebido! O ${noPedido(numero)} agora é ${descricao}.\nTotal: ${valor(total)}.`;
   return `✅ Pagamento recebido! ${maiusculo(descricao)} entrou no ${noPedido(numero)}.\nTotal: ${valor(total)}.`;
 }
 
 /** Pago e a mudança foi ao servidor da loja (ele aplica; a confirmação vem depois). */
 export function textoDoPagoPedido(numero: string | null, descricao: string): string {
+  if (ehPixDaEntrega(descricao)) return `✅ Pagamento recebido! Pedi à loja para o ${noPedido(numero)} virar ${descricao} ⏳ Te confirmo aqui em instantes.`;
   return `✅ Pagamento recebido! Pedi à loja para pôr ${descricao} no ${noPedido(numero)} ⏳ Te confirmo aqui em instantes.`;
 }
 
 /** O servidor da loja confirmou a mudança paga. */
 export function textoDaLojaConfirmou(numero: string | null, descricao: string, total: number | null): string {
-  return `✅ A loja confirmou: ${descricao} entrou no ${noPedido(numero)}.${total != null ? `\nTotal: ${valor(total)}.` : ''}`;
+  const totalNovo = total != null ? `\nTotal: ${valor(total)}.` : '';
+  if (ehPixDaEntrega(descricao)) return `✅ A loja confirmou: o ${noPedido(numero)} agora é ${descricao}.${totalNovo}`;
+  return `✅ A loja confirmou: ${descricao} entrou no ${noPedido(numero)}.${totalNovo}`;
 }
 
 /** O Pix venceu sem pagamento: o pedido segue como estava. */
 export function textoDoVencido(numero: string | null, descricao: string): string {
+  if (ehPixDaEntrega(descricao))
+    return `O Pix da entrega do ${noPedido(numero)} expirou sem pagamento, e o pedido continua para retirar. Se ainda quiser a entrega, é só me dizer.`;
   return `O Pix para pôr ${descricao} no ${noPedido(numero)} expirou sem pagamento, e o pedido segue como estava. Se ainda quiser o item, é só me dizer.`;
 }
 
@@ -100,7 +129,9 @@ export function textoDoVencido(numero: string | null, descricao: string): string
  */
 export function textoDoNaoEntrou(numero: string | null, descricao: string, diferenca: number): string {
   return [
-    `Recebi o Pix de ${valor(diferenca)}, mas não deu para pôr ${descricao} no ${noPedido(numero)} (o pedido já estava saindo).`,
+    ehPixDaEntrega(descricao)
+      ? `Recebi o Pix de ${valor(diferenca)}, mas não deu para o ${noPedido(numero)} virar entrega agora.`
+      : `Recebi o Pix de ${valor(diferenca)}, mas não deu para pôr ${descricao} no ${noPedido(numero)} (o pedido já estava saindo).`,
     'O valor será devolvido automaticamente para a mesma conta, pela instituição financeira — costuma cair em poucos minutos.',
   ].join('\n');
 }
@@ -108,6 +139,10 @@ export function textoDoNaoEntrou(numero: string | null, descricao: string, difer
 /** O alerta da Central (fora da fila): o que a equipe lê enquanto o Pix do adicional está aberto. */
 export function textoDoAlerta(a: { numero: string | null; descricao: string; valor: number; situacao: string }): string {
   const n = a.numero ? `#${a.numero}` : '';
+  if (ehPixDaEntrega(a.descricao))
+    return a.situacao === 'aguardando'
+      ? `Pedido ${n}: a retirada vai virar ${a.descricao} e o robô espera o Pix da taxa (${valor(a.valor)}). Segure o pedido: não libere até a conclusão.`
+      : `Pedido ${n}: o Pix da taxa de entrega (${valor(a.valor)}) foi pago — a mudança está entrando. Segure o pedido até a via "PEDIDO ALTERADO" sair.`;
   if (a.situacao === 'aguardando')
     return `Pedido ${n}: o robô está pondo ${a.descricao} (${valor(a.valor)}) e espera o Pix do cliente. Segure o pedido: não libere até a conclusão.`;
   return `Pedido ${n}: o Pix de ${a.descricao} (${valor(a.valor)}) foi pago — a mudança está entrando. Segure o pedido até a via "PEDIDO ALTERADO" sair.`;
@@ -116,14 +151,20 @@ export function textoDoAlerta(a: { numero: string | null; descricao: string; val
 /** O caso URGENTE quando o estorno do adicional não sai (a loja devolve à mão). */
 export function textoDoCasoDoEstorno(a: { numero: string | null; descricao: string; valor: number; gateway: string; motivo: string }): string {
   const nome = ({ mercadopago: 'Mercado Pago', pagseguro: 'PagBank', rede: 'Rede' } as Record<string, string>)[a.gateway] ?? a.gateway;
+  const doQue = ehPixDaEntrega(a.descricao) ? 'da taxa de entrega' : 'do item novo';
   return (
-    `O estorno do Pix do item novo do pedido #${a.numero ?? ''} (${a.descricao}, ${valor(a.valor)}) não saiu: devolva o valor ao ` +
+    `O estorno do Pix ${doQue} do pedido #${a.numero ?? ''} (${a.descricao}, ${valor(a.valor)}) não saiu: devolva o valor ao ` +
     `cliente pelo app do ${nome}. Motivo do ${nome}: ${a.motivo}`
   );
 }
 
 /** A descrição curta do que entra ("1x Coca lata"), para o alerta e as mensagens. */
 export function descricaoDoQueEntra(op: any): string {
+  // C9 (RE-2): a retirada que vira entrega — "entrega na Rua Ipê, 45" (`ehPixDaEntrega`).
+  if (op?.tipo === 'endereco' && op?.virarEntrega === true) {
+    const onde = [op?.para?.rua, op?.para?.numero].filter((x: unknown) => x && String(x).trim()).join(', ');
+    return onde ? `entrega na ${onde}` : 'entrega';
+  }
   const e = op?.entra;
   if (!e) return 'o item';
   const q = String(Number(e.quantidade) || 1).replace('.', ',');
