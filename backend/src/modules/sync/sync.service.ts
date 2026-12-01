@@ -445,8 +445,15 @@ export class SyncService {
   // empresa do token; tabela fora do envio é recusada; a coluna da versão só entra se existe aqui e é uma das do cursor.
   async conferirEnvio(
     tenantId: string,
-    dto: { tabela: string; coluna?: string | null; ids: string[]; versoes?: (string | null)[] | null },
-  ): Promise<{ faltam: string[] }> {
+    dto: {
+      tabela: string;
+      coluna?: string | null;
+      ids: string[];
+      versoes?: (string | null)[] | null;
+      alvoTabelas?: string[] | null;
+      alvoIds?: string[] | null;
+    },
+  ): Promise<{ faltam: string[]; porAlvo?: true }> {
     const tabela = String(dto?.tabela ?? '');
     if (!/^[a-z_][a-z0-9_]*$/.test(tabela) || !modoPush(tabela)) {
       throw new BadRequestException(`Tabela não permitida na conferência: ${tabela}`);
@@ -457,6 +464,9 @@ export class SyncService {
     }
     const ids = (Array.isArray(dto.ids) ? dto.ids : []).map(String);
     if (ids.some((x) => !UUID.test(x))) throw new BadRequestException('Id inválido na conferência.');
+    if (tabela === 'sync_exclusao' && Array.isArray(dto.alvoTabelas) && Array.isArray(dto.alvoIds)) {
+      return this.conferirExclusoesPeloAlvo(tenantId, ids, dto.versoes ?? [], dto.alvoTabelas, dto.alvoIds);
+    }
     if (!ids.length) return { faltam: [] };
     const coluna =
       dto.coluna && COLUNAS_DE_VERSAO.has(String(dto.coluna)) && colunas.has(String(dto.coluna)) ? String(dto.coluna) : null;
@@ -480,6 +490,72 @@ export class SyncService {
               and not exists (select 1 from sync_exclusao e
                                where e.tenant_id = ${tenantId} and e.tabela = ${tabela} and e.registro_id = x.id))${maisVelha}`);
     return { faltam: (r.rows ?? r).map((x: any) => String(x.id)) };
+  }
+
+  // EDGE-R3-01 (auditoria do edge, rodada 4, 30/11/2026): as EXCLUSÕES da loja que o cursor do envio pulou. A rodada 3 conferia
+  // só as de até 25 dias (a nuvem guarda as exclusões 30 dias — mig 265 — e a mais velha "faltaria" para sempre): duas exclusões
+  // de 04/11 a 67 ms uma da outra, a mais nova subiu primeiro e a mais velha confirmou depois do cursor — na descarga de 30/11
+  // (26 dias) ninguém perguntou por ela, a descarga saiu 0 e a linha continuou na nuvem. Agora todas são conferidas, e PELA LINHA
+  // ALVO (a tabela e o id que cada uma apagou):
+  //  • a exclusão que está aqui (pelo id) não falta — reenviar seria aplicá-la duas vezes;
+  //  • a que não está aqui (nunca chegou, ou chegou e já saiu pela retenção): falta só se a linha alvo AINDA EXISTE aqui — a
+  //    linha que já não existe dispensa o reenvio (o efeito está feito);
+  //  • a linha alvo CRIADA DEPOIS da exclusão é uma recriação posterior (a ordem dos eventos): a exclusão velha não a apaga;
+  //  • alvo em tabela que a loja não pode apagar (`TABELAS_EXCLUIVEIS_PELA_LOJA`): o envio seria recusado — não falta.
+  // Só a empresa do token. `porAlvo` avisa o servidor da loja de que a conferência foi feita assim (a nuvem antiga não manda).
+  private async conferirExclusoesPeloAlvo(
+    tenantId: string,
+    ids: string[],
+    versoes: (string | null)[],
+    alvoTabelas: string[],
+    alvoIds: string[],
+  ): Promise<{ faltam: string[]; porAlvo: true }> {
+    if (alvoTabelas.length !== ids.length || alvoIds.length !== ids.length) {
+      throw new BadRequestException('A conferência das exclusões precisa da linha alvo de cada uma.');
+    }
+    if (alvoIds.some((x) => !UUID.test(String(x)))) throw new BadRequestException('Id inválido na conferência.');
+    if (!ids.length) return { faltam: [], porAlvo: true };
+    const rows = (r: any): any[] => r.rows ?? r;
+    // 1. As que não estão aqui.
+    const aqui = new Set(
+      rows(
+        await this.db.execute(sql`
+          select e.id::text as id from sync_exclusao e
+           where e.tenant_id = ${tenantId} and e.id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`),
+      ).map((x) => String(x.id)),
+    );
+    const quando = (i: number): string | null => {
+      const v = versoes[i];
+      return typeof v === 'string' && v && Number.isFinite(Date.parse(v)) ? v : null;
+    };
+    const porTabela = new Map<string, { ev: string; alvo: string; em: string | null }[]>();
+    ids.forEach((ev, i) => {
+      if (aqui.has(ev)) return;
+      const alvo = String(alvoTabelas[i] ?? '');
+      if (!/^[a-z_][a-z0-9_]*$/.test(alvo) || !TABELAS_EXCLUIVEIS_PELA_LOJA.has(alvo)) return;
+      const lista = porTabela.get(alvo) ?? [];
+      lista.push({ ev, alvo: String(alvoIds[i]), em: quando(i) });
+      porTabela.set(alvo, lista);
+    });
+    // 2. Das que não estão aqui, as de linha alvo que ainda existe (e não foi criada depois da exclusão).
+    const faltam: string[] = [];
+    for (const [alvo, lista] of porTabela) {
+      const cols = await this.colunasDe(alvo);
+      if (!cols.has('id') || !cols.has('tenant_id')) continue;
+      const t = sql.identifier(alvo);
+      const valores = sql.join(lista.map((x) => sql`(${x.ev}::uuid, ${x.alvo}::uuid, ${x.em}::timestamptz)`), sql`, `);
+      const recriada = cols.has('created_at') ? sql` and not (x.em is not null and t.created_at > x.em)` : sql``;
+      faltam.push(
+        ...rows(
+          await this.db.execute(sql`
+            select x.ev::text as id
+              from (values ${valores}) as x(ev, alvo, em)
+              join ${t} t on t.id = x.alvo and t.tenant_id = ${tenantId}
+             where true${recriada}`),
+        ).map((x) => String(x.id)),
+      );
+    }
+    return { faltam, porAlvo: true };
   }
 
   // RESTAURAÇÃO (nuvem → edge, sob demanda): deltas das tabelas TRANSACIONAIS.

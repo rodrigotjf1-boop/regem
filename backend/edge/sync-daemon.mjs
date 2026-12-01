@@ -3513,20 +3513,31 @@ const FORA_DO_ENVIO_SEGURO = {
 // duas travam a limpeza. Tabela que espera a reconciliação não sobe: faltando linha nela, a descarga trava. Sem migration:
 // o mesmo vale para os bancos já instalados.
 const CONFERENCIA_POR_PAGINA = Math.max(1, Math.min(2000, Number(process.env.SYNC_CONFERENCIA_POR_PAGINA || 2000)));
-// `sync_exclusao`: a nuvem guarda as exclusões só 30 dias (mig 265) — a mais velha "faltaria" para sempre e voltaria a apagar.
-const CONFERENCIA_SO_RECENTES = { sync_exclusao: "created_at > now() - interval '25 days'" };
+// `sync_exclusao` (EDGE-R3-01, rodada 4): a rodada 3 conferia só as exclusões de até 25 dias — a nuvem as guarda 30 (mig 265) e a
+// mais velha "faltaria" para sempre (e o reenvio voltaria a apagar). A de 26 dias que o cursor pulou nunca era perguntada: a
+// descarga saía 0 com a linha ainda na nuvem. Agora TODAS vão, com a linha alvo de cada uma (a tabela e o id): a nuvem decide
+// pelo alvo (`conferirExclusoesPeloAlvo`) — a que está lá não volta (nunca aplicada duas vezes); a que não está volta só se a
+// linha ainda existe lá (nunca perdida); a linha recriada depois da exclusão fica. A nuvem ANTIGA (sem o `porAlvo` na resposta)
+// só decide pelo id: a de até 25 dias segue como antes; a mais velha que ela diz faltar não se prova (pode ter saído pela
+// retenção) — a descarga para (sai 1) em vez de reenviar ou liberar.
+const CONFERENCIA_EXCLUSAO_PELO_ID_ATE_DIAS = 25;
+const CONFERENCIA_EXTRAS = { sync_exclusao: ', tabela as alvo_tabela, registro_id::text as alvo_id' }; // constantes
 
 // A versão como o envio a manda (o `Date` do pg vira texto pelo JSON: milissegundo) — a mesma que a nuvem gravou.
 const versaoDoEnvio = (v) => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 
 // Uma página: os ids que a nuvem não tem ou tem mais velhos. É só leitura: o 429 (o limite por IP da nuvem) espera e tenta de
 // novo; 404 = nuvem sem a conferência — trava (não dá para provar que está tudo lá); 401 sobe com o status (sai 4).
-async function perguntarOQueFalta(tabela, coluna, ids, versoes) {
+async function perguntarOQueFalta(tabela, coluna, ids, versoes, alvos = null) {
+  // EDGE-R3-01 (rodada 4): nas exclusões, a linha alvo de cada uma (listas paralelas a `ids`).
+  const corpo = alvos
+    ? { tabela, coluna, ids, versoes, alvoTabelas: alvos.map((a) => a.tabela), alvoIds: alvos.map((a) => a.id) }
+    : { tabela, coluna, ids, versoes };
   for (let tent = 1; ; tent++) {
     const res = await fetchT(`${CLOUD}/sync/conferir-envio`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
-      body: JSON.stringify({ tabela, coluna, ids, versoes }),
+      body: JSON.stringify(corpo),
     }, CONFERENCIA_TIMEOUT_MS);
     if (res.status === 429 && tent < 8) {
       await res.text().catch(() => '');
@@ -3546,7 +3557,24 @@ async function perguntarOQueFalta(tabela, coluna, ids, versoes) {
     const j = await lerRespostaDoEnvio(res); // corpo interrompido/incompleto = sem resposta (EDGE-R3-02)
     if (!Array.isArray(j?.faltam)) throw new Error(`conferência de ${tabela}: a nuvem respondeu sem a lista do que falta`);
     const daPagina = new Set(ids);
-    return j.faltam.map(String).filter((id) => daPagina.has(id));
+    const faltam = j.faltam.map(String).filter((id) => daPagina.has(id));
+    if (alvos && j.porAlvo !== true) {
+      // Nuvem antiga: decidiu só pelo id. A exclusão mais velha que ela diz faltar pode ter saído pela retenção dela (chegou e
+      // foi aplicada) — reenviar seria aplicar duas vezes; liberar perderia a que nunca chegou. Não se prova: para aqui.
+      const limite = Date.now() - CONFERENCIA_EXCLUSAO_PELO_ID_ATE_DIAS * 86400000;
+      const velhas = faltam.filter((id) => {
+        const i = ids.indexOf(id);
+        const t = Date.parse(String(versoes?.[i] ?? ''));
+        return !Number.isFinite(t) || t <= limite;
+      });
+      if (velhas.length) {
+        throw new Error(
+          `a nuvem ainda não confere as exclusões pela linha alvo (/sync/conferir-envio) — ${velhas.length} exclusão(ões) com mais de ` +
+            `${CONFERENCIA_EXCLUSAO_PELO_ID_ATE_DIAS} dias não se provam (EDGE-R3-01)`,
+        );
+      }
+    }
+    return faltam;
   }
 }
 
@@ -3618,21 +3646,24 @@ async function conferirEnvioPorId(fila) {
     if (!locais.size || !locais.has('id')) continue;
     const modo = await recon.modoPush(t.tabela, fila);
     const coluna = locais.has(t.cursor) ? t.cursor : null; // sem a coluna (banco antigo): confere só se existe
-    const filtros = [t.filtro, CONFERENCIA_SO_RECENTES[t.tabela]].filter(Boolean).map((f) => ` and (${f})`).join(''); // constantes
+    const filtros = [t.filtro].filter(Boolean).map((f) => ` and (${f})`).join(''); // constantes
+    // As exclusões vão com a linha alvo de cada uma (EDGE-R3-01, rodada 4) — todas, sem o corte de 25 dias.
+    const extras = CONFERENCIA_EXTRAS[t.tabela] && locais.has('tabela') && locais.has('registro_id') ? CONFERENCIA_EXTRAS[t.tabela] : '';
     const faltam = [];
     let depoisDe = null;
     for (;;) {
       // Pelo texto do id em ordem binária (`collate "C"`): a mesma ordem na comparação e no `order by`, qualquer que seja o
       // tipo da coluna.
       const r = await pool.query(
-        `select ${q('id')}::text as id${coluna ? `, ${q(coluna)} as v` : ''} from ${q(t.tabela)}
+        `select ${q('id')}::text as id${coluna ? `, ${q(coluna)} as v` : ''}${extras} from ${q(t.tabela)}
           where ($1::text is null or ${q('id')}::text collate "C" > $1::text collate "C")${filtros}
           order by ${q('id')}::text collate "C" limit $2`,
         [depoisDe, CONFERENCIA_POR_PAGINA],
       );
       if (!r.rows.length) break;
       const ids = r.rows.map((x) => x.id);
-      faltam.push(...(await perguntarOQueFalta(t.tabela, coluna, ids, coluna ? r.rows.map((x) => versaoDoEnvio(x.v)) : null)));
+      const alvos = extras ? r.rows.map((x) => ({ tabela: x.alvo_tabela, id: x.alvo_id })) : null;
+      faltam.push(...(await perguntarOQueFalta(t.tabela, coluna, ids, coluna ? r.rows.map((x) => versaoDoEnvio(x.v)) : null, alvos)));
       resultado.conferidas += ids.length;
       depoisDe = ids[ids.length - 1];
       if (r.rows.length < CONFERENCIA_POR_PAGINA) break;
