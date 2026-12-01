@@ -271,7 +271,12 @@ describe('as ferramentas', () => {
     const c = { instancia: 'inst', phoneNumberId: '', de: '5521999990000', nome: 'Ana', cardapioToken: 'tok', ficha: 'f' };
     expect(pedidoDaFerramenta('chamar_atendente', { tipo: 'erro', urgente: 'true', telefone: '5500000000000' }, c)).toEqual({
       rota: 'atendimento',
-      corpo: { tipo: 'erro', pedidoNumero: '', mensagem: '', urgente: true, telefone: c.de, cliente: 'Ana' },
+      // triagem (mig 534): sem o nível, 0 = "não sabe" (o padrão do tipo vale) e o porquê vazio
+      corpo: { tipo: 'erro', pedidoNumero: '', mensagem: '', urgente: true, telefone: c.de, cliente: 'Ana', nivel: 0, porque: '' },
+    });
+    expect(pedidoDaFerramenta('chamar_atendente', { tipo: 'humano', nivel: '2', porque: 'pedido atrasado 20 min' }, c)).toMatchObject({
+      rota: 'atendimento',
+      corpo: { tipo: 'humano', nivel: 2, porque: 'pedido atrasado 20 min', telefone: c.de },
     });
     expect(pedidoDaFerramenta('mexer_no_pedido', { acao: 'adicionar', produto: 'x-bacon', quantidade: '2' }, c)).toMatchObject({
       rota: 'itens',

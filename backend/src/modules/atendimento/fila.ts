@@ -2,8 +2,9 @@
 // pelo dono em 02/11/2026). Regras puras, sem banco: os testes conferem cada uma sozinha.
 //
 // O caso tem um ciclo: na fila → com alguém → aguardando o cliente → resolvido. A ORDEM da fila é uma só, a mesma no
-// computador, no app e no que o robô diz ao cliente: o que tem PRAZO vencendo (disputa do iFood, pedido da 99), depois o
-// URGENTE (cliente irritado), depois quem espera HÁ MAIS TEMPO.
+// computador, no app e no que o robô diz ao cliente. Desde a TRIAGEM (mig 534, 01/12/2026): o NÍVEL de agora (Imediato a
+// Não urgente — o prazo da plataforma, o cliente irritado e a espera pesam nele; `common/triagem.ts`), depois quem espera
+// HÁ MAIS TEMPO. Antes era prazo vencendo → urgente → espera.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,21 +56,22 @@ export function situacaoDo(
 
 const ms = (d: unknown) => (d ? new Date(d as any).getTime() : NaN);
 
-/** A ordem da fila (a mesma do SQL de `AtendimentoService.fila`): prazo mais curto, urgente, mais antigo. */
-export function compararNaFila(
-  a: { prazoEm?: unknown; prioridade?: string | null; criadoEm?: unknown },
-  b: { prazoEm?: unknown; prioridade?: string | null; criadoEm?: unknown },
-): number {
-  const pa = ms(a.prazoEm);
-  const pb = ms(b.prazoEm);
-  const temA = !Number.isNaN(pa);
-  const temB = !Number.isNaN(pb);
-  if (temA !== temB) return temA ? -1 : 1;
-  if (temA && temB && pa !== pb) return pa - pb;
-  const ua = a.prioridade === 'urgente';
-  const ub = b.prioridade === 'urgente';
-  if (ua !== ub) return ua ? -1 : 1;
-  return ms(a.criadoEm) - ms(b.criadoEm);
+type NaFila = { id?: string | null; criadoEm?: unknown; triagem?: { nivel?: number | null } | null };
+
+/**
+ * A ordem da fila (a mesma do SQL de `AtendimentoService.fila` — a TRIAGEM, mig 534, Q2 aprovada em 01/12/2026): o nível de
+ * AGORA (`triagem.nivel`, de `triagemParaATela`; o número menor é o mais urgente — o prazo da plataforma e o cliente irritado
+ * já pesam nele), depois quem espera há mais tempo (Q-3), depois o id (o desempate do SQL).
+ */
+export function compararNaFila(a: NaFila, b: NaFila): number {
+  const na = Number(a.triagem?.nivel ?? 5);
+  const nb = Number(b.triagem?.nivel ?? 5);
+  if (na !== nb) return na - nb;
+  const t = ms(a.criadoEm) - ms(b.criadoEm);
+  if (t) return t;
+  const ia = String(a.id ?? '');
+  const ib = String(b.id ?? '');
+  return ia < ib ? -1 : ia > ib ? 1 : 0;
 }
 
 /**
