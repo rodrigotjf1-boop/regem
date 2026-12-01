@@ -85,6 +85,19 @@ const idDaProxima = (anteriorId: string) => uuidDeChave('titulo-recorrente-proxi
  * pessoa (origem de sempre) fica como está. O cancelamento continua na trilha da auditoria.
  */
 const ORIGEM_DESLIGADA = 'recorrencia_desligada';
+/**
+ * O lançamento `l` que NÃO faz par de estorno (FIN-R5-05, parcial da rodada 7): nem é o inverso de outro, nem foi desfeito. Nas
+ * leituras do que AINDA vai acontecer (a baixa com data futura que a versão anterior gravou), a baixa futura desfeita e o inverso
+ * dela nunca tiveram efeito — sem isto, o "a pagar" contava o título reaberto E a baixa futura (dois R$ 100 até o dia dela).
+ */
+const FORA_DE_PAR_DE_ESTORNO = sql`(l.estorno_de is null and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id))`;
+/**
+ * O inverso (`l`) de uma baixa com data depois de `hoje` (FIN-R5-05, parcial da rodada 7): a baixa ainda não aconteceu, então o
+ * inverso também não — fica fora do saldo de hoje. Vale para o inverso que a versão anterior gravou com a data de HOJE; o de agora
+ * já nasce no dia da baixa (`estornar`). Passado o dia da baixa, os dois entram juntos e se anulam.
+ */
+const inversoDeBaixaFutura = (hoje: string) =>
+  sql`(l.estorno_de is not null and exists (select 1 from lancamento_caixa o where o.tenant_id = l.tenant_id and o.id = l.estorno_de and o.data > ${hoje}::date))`;
 /** Quantas próximas livres o reagendamento move de uma vez; além disso, recusa explícita (FIN-R3-07, parcial da rodada 5). */
 const SERIE_MAX = 1000;
 /** O id das próximas criadas antes da correção (pela data da anterior) — a série antiga continua sendo achada. */
@@ -799,7 +812,7 @@ export class FinanceiroService {
 
       // A data da baixa vai no máximo até HOJE na loja da conta (FIN-R5-05 da auditoria de 30/11/2026): a baixa com data de
       // daqui a um mês quitava a conta na hora e punha o dinheiro no saldo de hoje — 30 dias antes de ele entrar.
-      const hojeNaLoja = await this.dataNaLoja(tenantId, t.unidadeId ?? null);
+      const hojeNaLoja = await this.dataNaLoja(tenantId, t.unidadeId ?? null, tx);
       if (dto.data && dto.data.slice(0, 10) > hojeNaLoja)
         throw new BadRequestException(
           `A data do pagamento não pode ser depois de hoje (${hojeNaLoja.split('-').reverse().join('/')}). Para um pagamento futuro, deixe a conta em aberto e dê a baixa quando ele acontecer.`,
@@ -936,7 +949,7 @@ export class FinanceiroService {
       if (t.status !== 'pago' && t.status !== 'aberto') throw new BadRequestException('Esta conta está cancelada: não há o que estornar.');
       const tipoBaixa = t.tipo === 'pagar' ? 'saida' : 'entrada';
       const r: any = await tx.execute(sql`
-        select l.id, l.unidade_id as "unidadeId", l.valor::text as valor, l.categoria, l.forma, l.descricao,
+        select l.id, l.unidade_id as "unidadeId", l.valor::text as valor, l.categoria, l.forma, l.descricao, l.data::text as data,
                exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id) as "jaEstornada"
           from lancamento_caixa l
          where l.tenant_id = ${tenantId} and l.titulo_id = ${t.id} and l.tipo = ${tipoBaixa} and l.estorno_de is null
@@ -950,6 +963,12 @@ export class FinanceiroService {
       // A baixa escolhida já tem o inverso: o estorno pedido já foi feito — devolve o resultado, sem lançar outro.
       if (lanc.jaEstornada) return { ok: true, repetido: true };
 
+      // O dia de hoje na loja da baixa (FIN-R4-09/R5-05): o fuso de São Paulo punha o estorno de Manaus às 23h30 no dia seguinte.
+      const hojeNaLoja = await this.dataNaLoja(tenantId, lanc.unidadeId ?? null, tx);
+      // A baixa com data FUTURA (gravada pela versão anterior) ainda não teve efeito (FIN-R5-05, parcial da rodada 7): o inverso vale
+      // no MESMO dia dela — o par nunca mexe no caixa. Antes, o inverso de hoje punha no caixa os R$ 100 que nunca saíram, e o "a
+      // pagar" contava o título reaberto E a baixa futura. A baixa de hoje ou de antes (o dinheiro que já se moveu) volta hoje.
+      const diaDoInverso = lanc.data && lanc.data > hojeNaLoja ? String(lanc.data) : hojeNaLoja;
       await tx.insert(lancamentoCaixa).values({
         ...(idInverso ? { id: idInverso } : {}),
         tenantId,
@@ -957,8 +976,7 @@ export class FinanceiroService {
         tituloId: t.id,
         tipo: tipoBaixa === 'saida' ? 'entrada' : 'saida',
         valor: lanc.valor,
-        // O dia de hoje na loja da baixa (FIN-R4-09/R5-05): o fuso de São Paulo punha o estorno de Manaus às 23h30 no dia seguinte.
-        data: await this.dataNaLoja(tenantId, lanc.unidadeId ?? null),
+        data: diaDoInverso,
         categoria: lanc.categoria,
         forma: lanc.forma,
         descricao: `Estorno · ${lanc.descricao ?? ''}`,
@@ -1004,21 +1022,25 @@ export class FinanceiroService {
     const { r, c } = await this.db.transaction(
       async (tx: any) => ({
         // A baixa com data FUTURA que versões antigas gravaram (FIN-R5-05, parcial da rodada 6) ainda é obrigação: entra no
-        // "a pagar/receber" até o dia dela, e fora do saldo de hoje.
+        // "a pagar/receber" até o dia dela, e fora do saldo de hoje. Desfeita, ela e o inverso nunca valeram (rodada 7): o título
+        // reaberto já conta o saldo dele.
         r: await tx.execute(sql`
           select
             coalesce(sum(case when t.tipo='pagar' then ${SALDO_DEVIDO} else 0 end),0)
               + (select coalesce(sum(l.valor), 0) from lancamento_caixa l
-                  where l.tenant_id=${tenantId} and l.titulo_id is not null and l.tipo='saida' and l.data > ${hoje}::date ${sqlUnidade('l.unidade_id', atual)}) as "aPagar",
+                  where l.tenant_id=${tenantId} and l.titulo_id is not null and l.tipo='saida' and l.data > ${hoje}::date
+                    and ${FORA_DE_PAR_DE_ESTORNO} ${sqlUnidade('l.unidade_id', atual)}) as "aPagar",
             coalesce(sum(case when t.tipo='receber' then ${SALDO_DEVIDO} else 0 end),0)
               + (select coalesce(sum(l.valor), 0) from lancamento_caixa l
-                  where l.tenant_id=${tenantId} and l.titulo_id is not null and l.tipo='entrada' and l.data > ${hoje}::date ${sqlUnidade('l.unidade_id', atual)}) as "aReceber"
+                  where l.tenant_id=${tenantId} and l.titulo_id is not null and l.tipo='entrada' and l.data > ${hoje}::date
+                    and ${FORA_DE_PAR_DE_ESTORNO} ${sqlUnidade('l.unidade_id', atual)}) as "aReceber"
           from titulo_financeiro t where t.tenant_id=${tenantId} and t.status='aberto' ${sqlUnidade('t.unidade_id', atual)}
         `),
-        // O saldo de HOJE: só o que entrou e saiu até o dia da loja.
+        // O saldo de HOJE: só o que entrou e saiu até o dia da loja — sem o inverso de uma baixa que ainda não aconteceu.
         c: await tx.execute(sql`
-          select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as "saldoCaixa"
-          from lancamento_caixa where tenant_id=${tenantId} and data <= ${hoje}::date ${sqlUnidade('unidade_id', atual)}
+          select coalesce(sum(case when l.tipo='entrada' then l.valor else -l.valor end),0) as "saldoCaixa"
+          from lancamento_caixa l where l.tenant_id=${tenantId} and l.data <= ${hoje}::date and not ${inversoDeBaixaFutura(hoje)}
+            ${sqlUnidade('l.unidade_id', atual)}
         `),
       }),
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
@@ -1048,17 +1070,21 @@ export class FinanceiroService {
       async (tx: any) => {
         // O saldo de HOJE só com o que já aconteceu (FIN-R5-05, parcial da rodada 6): a baixa com data futura que a versão
         // anterior gravou punha +R$ 120 no saldo de hoje. Ela entra na projeção, no dia dela (`futuros`).
+        // E sem o inverso de uma baixa que ainda não aconteceu (rodada 7): desfazer a baixa futura não põe nada no caixa de hoje.
         const c: any = await tx.execute(sql`
-          select coalesce(sum(case when tipo='entrada' then valor else -valor end),0) as saldo
-          from lancamento_caixa where tenant_id=${tenantId} and data <= ${hoje}::date ${sqlUnidade('unidade_id', atual)}
+          select coalesce(sum(case when l.tipo='entrada' then l.valor else -l.valor end),0) as saldo
+          from lancamento_caixa l where l.tenant_id=${tenantId} and l.data <= ${hoje}::date and not ${inversoDeBaixaFutura(hoje)}
+            ${sqlUnidade('l.unidade_id', atual)}
         `);
+        // O futuro sem o par desfeito (a baixa futura e o inverso dela nunca valeram).
         const f: any = await tx.execute(sql`
-          select data::text as data,
-                 coalesce(sum(valor) filter (where tipo = 'entrada'), 0)::text as entradas,
-                 coalesce(sum(valor) filter (where tipo = 'saida'), 0)::text as saidas
-            from lancamento_caixa
-           where tenant_id=${tenantId} and data > ${hoje}::date and data <= ${limite}::date ${sqlUnidade('unidade_id', atual)}
-           group by data`);
+          select l.data::text as data,
+                 coalesce(sum(l.valor) filter (where l.tipo = 'entrada'), 0)::text as entradas,
+                 coalesce(sum(l.valor) filter (where l.tipo = 'saida'), 0)::text as saidas
+            from lancamento_caixa l
+           where l.tenant_id=${tenantId} and l.data > ${hoje}::date and l.data <= ${limite}::date and ${FORA_DE_PAR_DE_ESTORNO}
+             ${sqlUnidade('l.unidade_id', atual)}
+           group by l.data`);
         const t: any = await tx.execute(sql`
           select t.vencimento::text as data, t.tipo, coalesce(sum(${SALDO_DEVIDO}),0)::text as valor
           from titulo_financeiro t
@@ -1802,9 +1828,10 @@ export class FinanceiroService {
   }
 
   /** A data de agora no fuso gravado da loja (FIN-R4-09); sem loja (ou loja de outra empresa), o fuso da operação. */
-  private async dataNaLoja(tenantId: string, unidadeId: string | null): Promise<string> {
+  private async dataNaLoja(tenantId: string, unidadeId: string | null, db: any = this.db): Promise<string> {
     if (!unidadeId) return hojeISO();
-    const [u] = await this.db
+    // Dentro de uma transação, pelo `tx` dela (V136): o pool não é pedido de novo com a conexão da transação presa.
+    const [u] = await db
       .select({ timezone: unidade.timezone })
       .from(unidade)
       .where(and(eq(unidade.id, unidadeId), eq(unidade.tenantId, tenantId)));
