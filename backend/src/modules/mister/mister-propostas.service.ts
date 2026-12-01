@@ -35,6 +35,7 @@ import {
   nomeCurtoDoCliente,
   botoesDaProposta,
   caminhoDoLink,
+  desfechoDoTeste,
   ehCodigoDoLink,
   ehPinValido,
   estadoDoLink,
@@ -730,6 +731,12 @@ export class MisterPropostasService implements OnModuleInit {
                exists (select 1 from edge_comando c
                         where c.tenant_id = p.tenant_id and c.comando = ${COMANDO_DA_IMPRESSORA.imprimir_teste} and c.status = 'executado'
                           and c.dados ->> 'propostaId' = p.id::text) as executado,
+               -- Rodada 4 da Impressão (IMP-R4-09): o servidor da loja agora devolve ERRO com o motivo quando não há destino
+               -- (impressora desativada, de outra loja, nenhuma ativa) — antes dizia "executado" com zero vias.
+               (select c.resultado from edge_comando c
+                 where c.tenant_id = p.tenant_id and c.comando = ${COMANDO_DA_IMPRESSORA.imprimir_teste} and c.status = 'erro'
+                   and c.dados ->> 'propostaId' = p.id::text
+                 order by c.executado_em desc nulls last limit 1) as "erroDoTeste",
                -- F4.4: o retorno do reinício (o do servidor que respondeu por último).
                r.status as "statusDoReinicio", r.resultado as "retornoDoReinicio"
           from mister_proposta p
@@ -748,14 +755,8 @@ export class MisterPropostasService implements OnModuleInit {
         if (await this.conferirReinicio(p)) n++;
         continue;
       }
-      if (p.executado && p.aviso === 'resolvido') {
-        if (await this.concluir(p, true, 'A impressora recebeu a via de teste e voltou a responder.')) n++;
-      } else if (new Date(p.conferirAte).getTime() <= Date.now()) {
-        const motivo = p.executado
-          ? 'o servidor da loja mandou a via de teste, mas a impressora ainda não responde. Confira se ela está ligada, com papel e no cabo ou na rede.'
-          : 'o servidor da loja não pegou o pedido. Confira se o computador do servidor está ligado e com internet.';
-        if (await this.concluir(p, false, motivo)) n++;
-      }
+      const desfecho = desfechoDoTeste(p);
+      if (desfecho && (await this.concluir(p, desfecho.feita, desfecho.texto))) n++;
     }
     // F4.2b: os cancelamentos que esperam o estorno do Pix.
     const cancelamentos = linhas(
