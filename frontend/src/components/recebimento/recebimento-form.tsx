@@ -1,8 +1,10 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { dataParaEnviar, diaDoServidor } from '@/lib/dia-da-gaveta';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -68,12 +70,21 @@ export function RecebimentoForm({
   onCreated: () => void;
   onCancel: () => void;
 }) {
-  // Data de hoje no fuso de SP (toISOString daria UTC — à noite viraria amanhã).
-  const hoje = new Date().toLocaleDateString('en-CA', {
-    timeZone: 'America/Sao_Paulo',
-  });
   const [fornecedorId, setFornecedorId] = useState('');
-  const [data, setData] = useState(hoje);
+  // A data da nota (EST-R4-10): o campo mostra o dia DA LOJA que o servidor devolve (o fuso gravado dela; o `hojeNaLoja` do
+  // navegador é só o de antes da resposta) e só vai ao servidor se a pessoa a ESCOLHEU — sem escolha, ele grava o dia da loja.
+  // Antes era o dia de São Paulo, sempre mandado: às 23h30 de 31/12 em Manaus a nota entrava em 01/01.
+  const [data, setData] = useState(() => hojeNaLoja());
+  const dataEscolhida = useRef(false);
+  useEffect(() => {
+    api
+      .get('/recebimentos/hoje')
+      .then((r: unknown) => {
+        const dia = diaDoServidor(r);
+        if (dia && !dataEscolhida.current) setData(dia);
+      })
+      .catch(() => {});
+  }, []);
   const [vencimento, setVencimento] = useState('');
   const [notaRef, setNotaRef] = useState('');
   const [notaFotoRef, setNotaFotoRef] = useState('');
@@ -97,7 +108,7 @@ export function RecebimentoForm({
       if (validas.length === 0) throw new Error('Adicione ao menos um item.');
       await api.criarRecebimento({
         fornecedorId: fornecedorId || undefined,
-        data,
+        data: dataParaEnviar(data, dataEscolhida.current),
         vencimento: vencimento || undefined,
         notaRef: notaRef || undefined,
         notaFotoRef: notaFotoRef || undefined,
@@ -159,7 +170,10 @@ export function RecebimentoForm({
               id="dt"
               type="date"
               value={data}
-              onChange={(e) => setData(e.target.value)}
+              onChange={(e) => {
+                dataEscolhida.current = true;
+                setData(e.target.value);
+              }}
             />
           </div>
           <div className="space-y-1.5">

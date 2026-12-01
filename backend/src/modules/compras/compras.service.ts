@@ -27,7 +27,7 @@ import {
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import type { Periodo } from '../../common/periodo';
 import { acharMarca, limparNome } from '../estoque/produto-nome';
@@ -433,7 +433,9 @@ export class ComprasService {
         .select()
         .from(compraItem)
         .where(and(eq(compraItem.listaId, id), eq(compraItem.tenantId, tenantId)));
-      const data = lista.dataRecebimento ?? hojeISO();
+      // A data marcada no pedido fica; sem ela, o DIA DA LOJA do pedido (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
+      // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
+      const data = lista.dataRecebimento ?? (await diaDaLojaDoEstoque(tx, tenantId, lista.unidadeId ?? atual));
 
       // A conferência é OBRIGATÓRIA e tem de cobrir a lista inteira. Aceitar parcial
       // deixaria linha entrando pela quantidade pedida — exatamente o que este

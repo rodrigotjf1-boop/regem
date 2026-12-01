@@ -140,6 +140,30 @@ try {
     assert.doesNotMatch(tela, /r\.(novos|parecidos|iguais|repetidos)\b/);
   });
 
+  // EST-R4-10: Manaus às 23h30 de 31/12 (o Rio já em 01/01) — a gaveta da nota e a do desperdício mostravam e MANDAVAM o dia de
+  // São Paulo (01/01). Agora o campo mostra o dia da loja que o servidor devolve e só a data ESCOLHIDA vai ao servidor.
+  await caso('EST-R4-10: a gaveta mostra o dia da loja (o do servidor) e só manda a data escolhida', async () => {
+    const D = await carregar(join(src, 'lib', 'dia-da-gaveta.ts'), 'dia-da-gaveta.mjs');
+    assert.equal(D.diaDoServidor({ hoje: '2026-12-31' }), '2026-12-31'); // Manaus
+    assert.equal(D.diaDoServidor({ hoje: '2027-01-01' }), '2027-01-01'); // Rio
+    for (const ruim of [null, undefined, {}, { hoje: '31/12/2026' }, { hoje: 20261231 }, 'x']) assert.equal(D.diaDoServidor(ruim), null);
+    assert.equal(D.dataParaEnviar('2027-01-01', false), undefined); // não escolhida: o servidor grava o dia da loja
+    assert.equal(D.dataParaEnviar('2026-12-30', true), '2026-12-30'); // escolhida: fica
+    assert.equal(D.dataParaEnviar('', true), undefined);
+    for (const [arq, rota] of [
+      [join('components', 'recebimento', 'recebimento-form.tsx'), '/recebimentos/hoje'],
+      [join('components', 'estoque', 'desperdicio-secao.tsx'), '/desperdicios/hoje'],
+    ]) {
+      const tela = ler(arq);
+      assert.ok(tela.replace(/\s+/g, '').includes(`api.get('${rota}')`), `${arq} lê ${rota}`);
+      assert.match(tela, /if \(dia && !dataEscolhida\.current\) setData\(dia\)/);
+      assert.match(tela, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
+      assert.match(tela, /dataEscolhida\.current = true;/);
+    }
+    // A gaveta da nota calculava o próprio "hoje" de São Paulo (e o mandava sempre).
+    assert.doesNotMatch(ler(join('components', 'recebimento', 'recebimento-form.tsx')), /timeZone: 'America\/Sao_Paulo'/);
+  });
+
   await caso('EST-R2-18: sem impressora, o aviso diz que NÃO foram impressas (nunca "enviada à impressão")', async () => {
     const a = E.avisoDaGeracao({ criadas: 2, vias: 0, semImpressora: true });
     assert.equal(a.tipo, 'atencao');

@@ -20,7 +20,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import { sqlUnidade, condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import type { Periodo } from '../../common/periodo';
@@ -112,6 +112,11 @@ export class RecebimentoService {
     });
   }
 
+  /** O dia de hoje na loja em uso (EST-R4-10): a data padrão da gaveta da nota — a mesma régua da nota sem data. */
+  hoje(tenantId: string, atual: string | null = null): Promise<string> {
+    return diaDaLojaDoEstoque(this.db, tenantId, atual);
+  }
+
   // Cria o recebimento como rascunho (status 'aberto') — ainda NÃO mexe no estoque.
   async create(tenantId: string, dto: CreateRecebimentoDto, atual: string | null = null) {
     // Usuário preso a uma loja recebe SEMPRE na dele; a rede informa e nós conferimos.
@@ -126,6 +131,9 @@ export class RecebimentoService {
     }
     await this.conferirDonos(tenantId, dto, unidadeIdRec);
     const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
+    // A data escolhida na tela fica; sem ela, o DIA DA LOJA da nota (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
+    // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
+    const dia = dto.data ?? (await diaDaLojaDoEstoque(this.db, tenantId, unidadeIdRec));
 
     return this.db.transaction(async (tx) => {
       const [rec] = await tx
@@ -134,7 +142,7 @@ export class RecebimentoService {
           tenantId,
           unidadeId: unidadeIdRec ?? undefined,
           fornecedorId: dto.fornecedorId,
-          data: dto.data ?? hojeISO(),
+          data: dia,
           vencimento: dto.vencimento ?? undefined,
           notaRef: dto.notaRef,
           notaFotoRef: dto.notaFotoRef,

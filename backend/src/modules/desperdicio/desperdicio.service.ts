@@ -13,7 +13,7 @@ import { consumirLotes } from '../../common/lotes';
 import { colaborador, desperdicio, equipamento, itemEstoque, movimentoEstoque } from '../../db/schema';
 import { AuthUser } from '../../auth/auth-user';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import type { Periodo } from '../../common/periodo';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
@@ -67,6 +67,9 @@ export class DesperdicioService {
       equipamentoId: dto.equipamentoId ?? null,
       registradoPorId: atorId ?? null,
     };
+    // A data escolhida na tela fica; sem ela, o DIA DA LOJA do registro (EST-R4-10, auditoria do Estoque, rodada 4): o
+    // `hojeISO()` é o de São Paulo — às 23h30 de 31/12 em Manaus a perda e a saída do estoque iam para janeiro.
+    const dia: string = dto.data ?? (await diaDaLojaDoEstoque(db, tenantId, unidadeRegistro));
     // A MESMA perda repetida (EST-R2-10 da auditoria do Estoque, 29/11/2026): a tela manda a chave da intenção (uma por
     // gaveta aberta) e o registro nasce com o id dela. A resposta que se perdeu e volta pelo "Registrar" de novo devolve a
     // primeira perda — antes, os 3 kg do lote B reenviados viravam outra baixa de 3 kg, que o FEFO tirava do lote A. O id
@@ -79,10 +82,22 @@ export class DesperdicioService {
     // devolvia a perda de 3 com a tela dizendo que deu certo. Mudou o produto ou a quantidade: 409, sem baixar nada.
     // A intenção inteira (EST-R2-10, reteste da rodada 3): também a LOJA e o LOTE — a mesma gaveta reenviada com a loja do topo
     // trocada, ou com outro lote, devolvia a perda anterior como sucesso.
+    // E os campos que a gaveta EDITA (EST-R2-10, reteste da rodada 4): a mesma chave com só a descrição e o motivo trocados
+    // ("Validade" → "Quebra") devolvia sucesso com o motivo ANTIGO. Agora a descrição, o motivo (pela lista: "quebra" e "Queda"
+    // são o mesmo), a foto e a DATA — esta só quando a tela a escolheu: sem ela, o dia é o do servidor, e o reenvio depois da
+    // meia-noite é a mesma perda.
+    const texto = (v: unknown) => (typeof v === 'string' ? v.trim() : '') || null;
+    const motivoDe = (v: unknown) => normalizarMotivo(v) ?? texto(v);
     const aPrimeira = async (x: any) => {
       const [p] = await x.select().from(desperdicio).where(and(eq(desperdicio.id, idDaPerda!), eq(desperdicio.tenantId, tenantId)));
       const mesmaQuantidade = (p?.quantidade == null ? null : Number(p.quantidade)) === (dto.quantidade == null ? null : Number(dto.quantidade));
       const mesmaLoja = (p?.unidadeId ?? null) === ((atual ?? dto.unidadeId) ?? null);
+      const mesmoConteudo =
+        !p ||
+        (texto(p.descricao) === texto(dto.descricao) &&
+          motivoDe(p.motivo) === motivoDe(dto.motivo) &&
+          texto(p.fotoRef) === texto(dto.fotoRef) &&
+          (!dto.data || String(p.data).slice(0, 10) === String(dto.data).slice(0, 10)));
       let mesmoLote = true;
       if (p && dto.loteId) {
         const r: any = await x.execute(sql`
@@ -93,6 +108,10 @@ export class DesperdicioService {
       }
       if (p && ((p.itemId ?? null) !== (dto.itemId ?? null) || !mesmaQuantidade || !mesmaLoja || !mesmoLote))
         throw new ConflictException('Esta perda já foi registrada com outro produto, lote, loja ou quantidade. Feche a gaveta, confira e registre de novo.');
+      if (!mesmoConteudo)
+        throw new ConflictException(
+          `Esta perda já foi registrada em ${String(p.data).slice(8, 10)}/${String(p.data).slice(5, 7)} com a descrição "${texto(p.descricao) ?? ''}"${p.motivo ? ` e o motivo "${motivoDe(p.motivo)}"` : ' e sem motivo'}. Feche a gaveta, confira na lista e registre de novo se for outra perda.`,
+        );
       return p;
     };
     // Desperdício vinculado a item baixa o estoque de verdade (movimento saída
@@ -113,7 +132,7 @@ export class DesperdicioService {
           unidadeMedida: dto.unidadeMedida,
           motivo: dto.motivo,
           fotoRef: dto.fotoRef,
-          data: dto.data ?? hojeISO(),
+          data: dia,
           ...rastro,
         })
         .onConflictDoNothing({ target: desperdicio.id })
@@ -164,7 +183,7 @@ export class DesperdicioService {
           unidadeMedida: dto.unidadeMedida ?? item.unidadeMedida,
           motivo: dto.motivo,
           fotoRef: dto.fotoRef,
-          data: dto.data ?? hojeISO(),
+          data: dia,
           ...rastro,
         })
         .onConflictDoNothing({ target: desperdicio.id })
@@ -186,7 +205,7 @@ export class DesperdicioService {
           motivo: 'desperdicio',
           refTipo: 'desperdicio',
           refId: row.id,
-          data: dto.data ?? hojeISO(),
+          data: dia,
         })
         .returning({ id: movimentoEstoque.id });
       // PVPS/FEFO (mig 248): tira do lote que vence primeiro. Sobra sem lote não
@@ -199,6 +218,11 @@ export class DesperdicioService {
     // A perda baixou o estoque → o cardápio recalcula a pausa (EST-R1-02); na transação da etiqueta, roda depois do commit dela.
     if (!repetida) this.events?.emit('estoque.baixado', { tenantId });
     return gravado;
+  }
+
+  /** O dia de hoje na loja em uso (EST-R4-10): a data padrão da gaveta — a mesma régua do registro sem data. */
+  hoje(tenantId: string, atual: string | null = null): Promise<string> {
+    return diaDaLojaDoEstoque(this.db, tenantId, atual);
   }
 
   // Escopo RBAC: supervisor vê só o próprio setor; demais perfis veem tudo do tenant.
