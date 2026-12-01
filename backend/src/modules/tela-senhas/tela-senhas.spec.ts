@@ -91,6 +91,27 @@ describe('tela de senhas — regras', () => {
     expect(paginaDoQuadro(pront.slice(1), T0, 0).paginas).toBe(1);
   });
 
+  // Auditoria do KDS, rodada 5, KDS-R5-01: a B-501 entregue entre a página 0 e a 1 — a 1 vinha do quadro recalculado (vazia) e
+  // a TV perdia a B-1. Agora cada página leva a revisão do quadro INTEIRO: a TV só junta páginas da mesma.
+  it('KDS-R5-01: a revisão é a do quadro inteiro — igual nas páginas do mesmo quadro, outra quando ele muda', () => {
+    const pront = Array.from({ length: 501 }, (_, i) => c(`r${i + 1}`, 'pronto', { senha: i + 1, prontoEm: em(-600 + i) }));
+    const p0 = paginaDoQuadro(pront, T0, 0);
+    expect(p0.revisao).toEqual(paginaDoQuadro(pront, T0, 0, 1).revisao);
+    expect(p0.revisao).toEqual(paginaDoQuadro([...pront].reverse(), T0, 0).revisao); // a ordem da consulta não muda o quadro
+    const entregue = pront.map((x) => (x.comandaId === 'r501' ? { ...x, status: 'entregue' } : x));
+    const depois = paginaDoQuadro(entregue, T0, 0, 1);
+    expect(depois.pronto).toEqual([]); // o defeito: a página 1 do recalculado não traz a B-1
+    expect(depois.revisao).not.toEqual(p0.revisao); // ...mas a revisão denuncia a troca
+    expect(paginaDoQuadro(entregue, T0, 0).pronto.some((s) => s.senha === 1)).toBe(true); // refeita, a B-1 está
+    // o tempo em Pronto, a hora do pronto e a saída por tempo também mudam a revisão
+    expect(paginaDoQuadro(pront, T0, 10).revisao).not.toEqual(paginaDoQuadro(pront, T0, 15).revisao);
+    const umPronto = [c('a', 'pronto', { prontoEm: em(-5) })];
+    expect(paginaDoQuadro(umPronto, T0, 10).revisao).not.toEqual(paginaDoQuadro([c('a', 'pronto', { prontoEm: em(-4) })], T0, 10).revisao);
+    expect(paginaDoQuadro(umPronto, T0, 10).revisao).not.toEqual(paginaDoQuadro(umPronto, em(6), 10).revisao); // saiu por tempo
+    // Preparando também
+    expect(paginaDoQuadro([c('x', 'preparo')], T0, 10).revisao).not.toEqual(paginaDoQuadro([c('y', 'preparo')], T0, 10).revisao);
+  });
+
   // Auditoria do KDS, rodada 2, KDS-R1-13: o servidor cortava cada coluna em 60 — a 61ª de Preparando (quem espera há mais
   // tempo) e a 1ª pronta nunca chegavam à TV, em página nenhuma. A TV pagina; o servidor manda todas.
   it('KDS-R1-13: sem corte em 60 — a 61ª de Preparando e a pronta mais antiga chegam à TV', () => {
@@ -280,6 +301,19 @@ descrever('tela de senhas — serviço (Postgres real)', () => {
     const p1: any = await svc.quadro(tela, 1);
     expect(p1.pronto.map((x: any) => x.senha)).toEqual([1]);
     expect(new Set([...p0.pronto, ...p1.pronto].map((x: any) => x.senha)).size).toBe(501);
+    expect(p1.revisao).toEqual(p0.revisao); // o mesmo quadro nas duas páginas
+
+    // KDS-R5-01 (rodada 5): o balcão entrega a B-501 depois de a TV ler a página 0 e antes da 1
+    await q(`update producao_pedido set status = 'entregue' where tenant_id = $1 and senha = 501`, [s.t]);
+    const p1Depois: any = await svc.quadro(tela, 1);
+    expect(p1Depois.pronto).toEqual([]); // a página 1 do quadro recalculado: a B-1 subiu para a 0
+    expect(p1Depois.revisao).not.toEqual(p0.revisao); // a TV vê a troca e refaz a leitura inteira
+    const refeita: any = await svc.quadro(tela);
+    expect(refeita.paginas).toBe(1);
+    expect(refeita.pronto).toHaveLength(500);
+    expect(refeita.pronto.some((x: any) => x.senha === 1)).toBe(true);
+    expect(refeita.pronto.some((x: any) => x.senha === 501)).toBe(false);
+    expect(refeita.revisao).toEqual(p1Depois.revisao);
   });
 
   it('logo e nome: os da loja, senão os da empresa, campo a campo; sem nome público, o nome da unidade', async () => {

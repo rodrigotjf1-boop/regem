@@ -29,6 +29,11 @@ const caso = (nome, fn) => {
   n++;
   console.log('  ✓', nome);
 };
+const casoAssincrono = async (nome, fn) => {
+  await fn();
+  n++;
+  console.log('  ✓', nome);
+};
 const lum = (hex) => {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -332,6 +337,102 @@ try {
     const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
     assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, Date\.now\(\), desvio\.current\)/);
     assert.doesNotMatch(pagina, /novasProntas\(/);
+  });
+
+  // Rodada 5 (KDS-R5-01): 501 senhas prontas com "Até o balcão entregar"; o balcão entrega a B-501 depois de a TV ler a
+  // página 0 e antes da 1. A 2ª página vinha do quadro RECALCULADO: a TV mostrava 500, guardava a B-501 (entregue) e perdia
+  // a B-1 (ainda pronta) — que "chamava" de novo na leitura seguinte. O servidor falso é a função REAL do servidor.
+  await casoAssincrono('KDS-R5-01: entrega entre as páginas — a TV refaz a leitura; a B-1 fica e só a passagem REAL a Pronto chama', async () => {
+    const T0 = new Date('2026-12-01T20:00:00Z');
+    const em = (min) => new Date(T0.getTime() + min * 60_000);
+    const pronta = (i) => ({ comandaId: `b-${i}`, senha: i, senhaPrefixo: 'B', status: 'pronto', criadoEm: em(-700), prontoEm: em(-600 + i) });
+    const original = Array.from({ length: 501 }, (_, i) => pronta(i + 1)); // a B-1 ficou pronta primeiro
+    let cartoes = original;
+    const base = { agora: T0.toISOString(), tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: { tamanhos: {}, prontoMin: 0, som: true } };
+    let lidas = [];
+    let depoisDaPagina0 = null; // o que o balcão faz depois de a TV ler a página 0 (uma vez)
+    const servidorFalso = async (p) => {
+      lidas.push(p);
+      const r = { ...base, ...servidor.paginaDoQuadro(cartoes, T0, 0, p) };
+      if (p === 0 && depoisDaPagina0) {
+        const f = depoisDaPagina0;
+        depoisDaPagina0 = null;
+        f();
+      }
+      return r;
+    };
+    const entregar = (id) => (cartoes = cartoes.map((c) => (c.comandaId === id ? { ...c, status: 'entregue' } : c)));
+    const ids = (q) => new Set(q.pronto.map((s) => s.id));
+
+    // controle: quadro estável — as 501, páginas 0 e 1 com a MESMA revisão
+    const estavel = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.equal(estavel.r.pronto.length, 501);
+    assert.deepEqual(lidas, [0, 1]);
+    assert.equal(servidor.paginaDoQuadro(cartoes, T0, 0, 0).revisao, servidor.paginaDoQuadro(cartoes, T0, 0, 1).revisao);
+
+    // o defeito (o jeito antigo: juntar as páginas sem olhar a revisão), com os números do auditor
+    const p0 = await servidorFalso(0);
+    entregar('b-501');
+    const p1 = await servidorFalso(1);
+    const antigo = tela.juntarPaginasDoQuadro([p0, p1]);
+    assert.equal(antigo.pronto.length, 500);
+    assert.ok(ids(antigo).has('b-501') && !ids(antigo).has('b-1'), 'o defeito: guardava a entregue e perdia a B-1');
+    assert.notEqual(p0.revisao, p1.revisao, 'a revisão denuncia o quadro que mudou');
+
+    // agora: a mesma entrega no meio da leitura — a página 1 de outra revisão faz a leitura recomeçar da 0
+    cartoes = original;
+    lidas = [];
+    depoisDaPagina0 = () => entregar('b-501');
+    const lida = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.deepEqual(lidas, [0, 1, 0], 'refez a leitura inteira (o quadro novo cabe numa página)');
+    assert.equal(lida.r.pronto.length, 500);
+    assert.ok(ids(lida.r).has('b-1') && !ids(lida.r).has('b-501'), 'a B-1 (pronta) fica; a B-501 (entregue) sai');
+
+    // a leitura seguinte, com o quadro parado: ninguém chama (antes a B-1 chamava de novo)
+    const seguinte = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.deepEqual(tela.chamamAgora(lida.r.pronto, seguinte.r.pronto, T0.getTime(), 0), []);
+    assert.deepEqual(tela.chamamAgora(antigo.pronto, seguinte.r.pronto, T0.getTime(), 0), ['b-1'], 'o jeito antigo: a B-1 chamava de novo');
+    // só a passagem REAL a Pronto chama
+    cartoes = [...cartoes, pronta(502)];
+    const comNova = await tela.lerRetratoDoQuadro(servidorFalso);
+    assert.deepEqual(tela.chamamAgora(seguinte.r.pronto, comNova.r.pronto, T0.getTime(), 0), ['b-502']);
+
+    // o quadro que muda a CADA leitura: depois das tentativas, null (a tela fica como está), sem ler para sempre
+    cartoes = original;
+    lidas = [];
+    let proxima = 600;
+    const sempreMuda = async (p) => {
+      lidas.push(p);
+      const r = { ...base, ...servidor.paginaDoQuadro(cartoes, T0, 0, p) };
+      if (p === 0) cartoes = [...cartoes, pronta(proxima++)];
+      return r;
+    };
+    assert.equal(await tela.lerRetratoDoQuadro(sempreMuda), null);
+    assert.equal(lidas.filter((p) => p === 0).length, tela.TENTATIVAS_DO_RETRATO);
+    // a leitura que deixou de valer no meio para de ler as páginas
+    lidas = [];
+    cartoes = original;
+    assert.equal(await tela.lerRetratoDoQuadro(servidorFalso, Date.now, () => lidas.length === 0), null);
+    assert.deepEqual(lidas, [0]);
+    // servidor antigo (sem revisão): junta como antes
+    const antigoServidor = async (p) => {
+      const { revisao: _r, ...r } = { ...base, ...servidor.paginaDoQuadro(original, T0, 0, p) };
+      return r;
+    };
+    assert.equal((await tela.lerRetratoDoQuadro(antigoServidor)).r.pronto.length, 501);
+    // o relógio sai da ida e volta da página 0 da leitura que valeu
+    let relogio = 1000;
+    cartoes = original;
+    depoisDaPagina0 = () => entregar('b-501');
+    const comRelogio = await tela.lerRetratoDoQuadro(async (p) => {
+      relogio += 10;
+      return servidorFalso(p);
+    }, () => relogio);
+    assert.deepEqual([comRelogio.enviado, comRelogio.recebido], [1020, 1030], 'o envio e a chegada da página 0 que valeu');
+    // a página usa a leitura de um retrato só
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /lerRetratoDoQuadro\(\(p\) => api\.quadroDaTelaSenhas\(c\.id, c\.segredo, p\)/);
+    assert.doesNotMatch(pagina, /juntarPaginasDoQuadro\(/);
   });
 
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);

@@ -129,6 +129,8 @@ export interface QuadroTv {
   /** Quantas páginas o quadro tem no servidor (rodada 4, KDS-R1-13); servidor antigo: ausente = uma. */
   paginas?: number;
   pagina?: number;
+  /** A revisão do quadro INTEIRO (rodada 5, KDS-R5-01): só se juntam páginas da mesma. Servidor antigo: ausente. */
+  revisao?: string;
 }
 
 /** Até quantas páginas a TV lê numa leitura (o mesmo teto do servidor, `MAX_PAGINAS_DO_QUADRO`). */
@@ -151,6 +153,49 @@ export function juntarPaginasDoQuadro(paginas: readonly QuadroTv[]): QuadroTv {
     for (const s of p.pronto ?? []) if (!pront.has(s.id)) pront.set(s.id, s);
   }
   return { ...primeira, preparando: [...prep.values()], pronto: [...pront.values()] };
+}
+
+/** Quantas vezes a TV refaz a leitura inteira quando o quadro muda entre as páginas (KDS-R5-01). */
+export const TENTATIVAS_DO_RETRATO = 3;
+/** Uma leitura do quadro inteiro, com os instantes de envio e chegada da página 0 (o relógio sai deles, KDS-R2-11). */
+export interface RetratoDoQuadro {
+  r: QuadroTv;
+  enviado: number;
+  recebido: number;
+}
+/**
+ * Lê as páginas de UM retrato do quadro (auditoria do KDS, rodada 5, KDS-R5-01). Com 501 senhas prontas, o balcão entregava a
+ * B-501 entre a página 0 e a 1: a TV juntava a 0 do quadro velho (com a B-501) e a 1 do recalculado (vazia, a B-1 tinha
+ * subido para a 0) — mostrava a entregue, perdia a B-1 ainda pronta e, na leitura seguinte, a B-1 "chamava" de novo (som e
+ * destaque). Agora cada página traz a `revisao` do quadro inteiro; página de outra revisão = o quadro mudou → refaz a leitura
+ * desde a página 0. Mudou em todas as `TENTATIVAS_DO_RETRATO` (ou a leitura deixou de valer, `continuar`): null — a tela
+ * fica como está, sem "sem conexão"; a própria mudança avisa a TV ("senhas:mudou") e traz outra leitura. Servidor antigo
+ * (sem `revisao`): junta como antes. A falha de qualquer página é a falha da leitura (sobe a exceção).
+ */
+export async function lerRetratoDoQuadro(
+  lerPagina: (pagina: number) => Promise<QuadroTv>,
+  relogio: () => number = Date.now,
+  continuar: () => boolean = () => true,
+): Promise<RetratoDoQuadro | null> {
+  for (let tentativa = 0; tentativa < TENTATIVAS_DO_RETRATO; tentativa++) {
+    if (!continuar()) return null;
+    const enviado = relogio();
+    const r0 = await lerPagina(0);
+    const recebido = relogio();
+    const paginas: QuadroTv[] = [r0];
+    let mudou = false;
+    for (let p = 1; p < paginasDoQuadro(r0); p++) {
+      if (!continuar()) return null;
+      const rp = await lerPagina(p);
+      if (rp?.revisao !== r0.revisao) {
+        mudou = true;
+        break;
+      }
+      paginas.push(rp);
+    }
+    if (!mudou) return { r: paginas.length > 1 ? juntarPaginasDoQuadro(paginas) : r0, enviado, recebido };
+  }
+  return null;
 }
 
 /** A diferença entre o relógio do servidor e o da TV, em ms: a TV tira a senha na hora certa mesmo com o relógio dela errado. */

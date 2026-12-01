@@ -12,13 +12,12 @@ import {
   esquecerCredencial,
   guardarCredencial,
   horaNaLoja,
-  juntarPaginasDoQuadro,
   leituraFalhou,
   leituraVoltou,
   lerCredencial,
+  lerRetratoDoQuadro,
   chamamAgora,
   novoControleDeLeituras,
-  paginasDoQuadro,
   pedirLeitura,
   tamanhosValidos,
   type AmostraDoRelogio,
@@ -145,16 +144,14 @@ export default function SenhasPage() {
     // A resposta válida mais nova que já chegou entra, mesmo com outra leitura em voo; a mais velha que a da tela, não (V64;
     // KDS-R2-08, rodadas 2 e 4).
     const minha = pedirLeitura(leituras.current);
-    const enviado = Date.now();
     try {
-      const r0 = (await api.quadroDaTelaSenhas(c.id, c.segredo)) as QuadroTv;
-      const recebido = Date.now(); // o relógio pela ida e volta da página 0 (a que traz a hora do servidor)
-      // As páginas seguintes do quadro (KDS-R1-13, rodada 4): a 501ª senha não tira a mais antiga da TV. A falha de qualquer
-      // página é a falha da leitura — meia lista faria a senha que faltou "chamar" de novo na leitura seguinte.
-      const paginas: QuadroTv[] = [r0];
-      for (let p = 1; p < paginasDoQuadro(r0); p++) paginas.push((await api.quadroDaTelaSenhas(c.id, c.segredo, p)) as QuadroTv);
-      const r = paginas.length > 1 ? juntarPaginasDoQuadro(paginas) : r0;
-      const usar = leituraVoltou(leituras.current, minha, { r, enviado, recebido });
+      // As páginas do quadro (KDS-R1-13, rodada 4) de UM retrato só (KDS-R5-01, rodada 5): página de outra revisão = o
+      // quadro mudou no meio → a leitura recomeça da página 0. A falha de qualquer página é a falha da leitura — meia lista
+      // faria a senha que faltou "chamar" de novo na leitura seguinte. O relógio sai da ida e volta da página 0.
+      const lida = await lerRetratoDoQuadro((p) => api.quadroDaTelaSenhas(c.id, c.segredo, p) as Promise<QuadroTv>);
+      // O quadro mudou em todas as tentativas: a tela fica como está; a mudança avisa a TV e traz outra leitura.
+      if (!lida) return;
+      const usar = leituraVoltou(leituras.current, minha, lida);
       if (usar) aplicar(usar);
     } catch (e) {
       const guardada = leituraFalhou(leituras.current, minha);
