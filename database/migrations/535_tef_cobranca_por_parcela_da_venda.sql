@@ -1,5 +1,5 @@
 -- 535 — A COBRANÇA DA MAQUININHA RESERVADA POR PARCELA DA VENDA (auditoria do Financeiro, rodada 10, 01/12/2026 — FIN-R10-01).
--- Número PROVISÓRIO (533 é da regen-d7, 534 da regen-f3): renumerar ao mesclar se outra migration entrar antes.
+-- Número final (533 da regen-d7, 534 da regen-f3/regen-40), conferido na origin/main antes de aplicar.
 --
 -- FIN-R10-01: a venda de R$ 45,90 com R$ 20,00 já aprovados e a 2ª parcela em aberto voltava em DUAS abas (a aba duplicada copia a
 -- sessão do navegador). Retomada nas duas, cada aba mandava a 2ª parcela com uma chave de cobrança diferente (a chave leva um
@@ -19,3 +19,12 @@ alter table pagamento_tef add column if not exists chave_venda text;
 alter table pagamento_tef add column if not exists parcela integer;
 create index if not exists idx_pagamento_tef_parcela_da_venda
   on pagamento_tef (tenant_id, chave_venda, parcela) where chave_venda is not null;
+
+-- Conferência (no mesmo Run): as duas colunas e o índice.
+select 'coluna' as o_que, c.column_name || ' ' || c.data_type as nome
+  from information_schema.columns c
+ where c.table_schema = current_schema() and c.table_name = 'pagamento_tef' and c.column_name in ('chave_venda', 'parcela')
+union all
+select 'indice', i.indexname
+  from pg_indexes i
+ where i.schemaname = current_schema() and i.indexname = 'idx_pagamento_tef_parcela_da_venda';
