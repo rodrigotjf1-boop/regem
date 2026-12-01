@@ -132,6 +132,64 @@ descrever('reimpressão: num lugar só', () => {
     expect([...semTerminal.impressoras].sort()).toEqual(['Caixa Regem', 'Caixa deliv', 'Caixa delivery', 'Etiquetas'].sort());
   });
 
+  // IMP-R5-01 (auditoria da Impressão, rodada 5): o cupom é texto ESC/POS — a etiquetadora ZPL/EPL não o imprime.
+  const etiquetadora = (l: { t: string; u: string }, nome: string, lingua: string, fazCupom = false) =>
+    um(
+      `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, conexao, dispositivo, faz_etiqueta, faz_cupom, linguagem_etiqueta)
+       values ($1, $2, 'impressora', $3, $4, 'local', $5, true, $6, $7) returning id`,
+      [l.t, l.u, nome, `tok-${randomUUID()}`, `${nome} USB`, fazCupom, lingua],
+    );
+
+  it('IMP-R5-01: "Imprimir em…" numa etiquetadora ZPL/EPL é recusado (409) e nada entra na fila; a de cupom sai', async () => {
+    const l = await loja();
+    for (const [nome, lingua] of [['Zebra', 'zpl'], ['Argox', 'EPL']]) {
+      const etq = await etiquetadora(l, nome, lingua);
+      // Antes: a reimpressão aceitava, o cupom ia pendente para a etiquetadora e o PC mandava ESC @ … para ela.
+      await expect(vendas.reimprimirViasExterno(l.t, randomUUID(), l.comanda, etq, null, l.pdvDelivery)).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'IMPRESSORA_NAO_SERVE', message: expect.stringContaining(`A ${nome} é etiquetadora`) }),
+      });
+    }
+    expect(await jobs(l.comanda)).toHaveLength(0);
+    const certa: any = await vendas.reimprimirViasExterno(l.t, randomUUID(), l.comanda, l.imp.servidor, null, l.pdvDelivery);
+    expect(certa.impressoras).toEqual(['Caixa Regem']);
+  });
+
+  it('IMP-R5-01: a etiquetadora fica fora da via do pedido alterado, das "de cupom", do terminal e do último recurso', async () => {
+    const l = await loja();
+    const zebra = await etiquetadora(l, 'Zebra', 'zpl', true); // cadastro errado: marcada "faz cupom"
+    // A LISTA (a via do pedido alterado vai às que já tinham a via): só a de cupom.
+    const alterada = await producao.enfileirarViaCliente(l.t, l.u, l.comanda, 'venda', null, [zebra, l.imp.servidor]);
+    expect(alterada.impressoras).toEqual(['Caixa Regem']);
+    // As de cupom (venda sem terminal): a Zebra marcada "faz cupom" não recebe.
+    const semTerminal = await producao.enfileirarViaCliente(l.t, l.u, l.comanda, 'venda', null);
+    expect([...semTerminal.impressoras].sort()).toEqual(['Caixa Regem', 'Caixa deliv', 'Caixa delivery', 'Etiquetas'].sort());
+    // O terminal cuja impressora de cupom é a etiquetadora: cai nas de cupom.
+    const pdvNaZebra = await um(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, impressora_padrao_id) values ($1, $2, 'pdv', 'PDV na Zebra', $3, $4) returning id`, [
+      l.t, l.u, `tok-${randomUUID()}`, zebra,
+    ]);
+    const doTerminal = await producao.enfileirarViaCliente(l.t, l.u, l.comanda, 'venda', pdvNaZebra);
+    expect(doTerminal.impressoras).not.toContain('Zebra');
+
+    // O ÚLTIMO RECURSO (nenhuma de cupom): a loja só com a etiquetadora e a da cozinha — antes ia para a Zebra (ela não é "só de
+    // produção" e vinha na frente); agora vai para a da cozinha, com o aviso de produção.
+    const t = await um(`insert into empresa (nome) values ('teste reimpressão — último recurso') returning id`);
+    empresas.push(t);
+    const u = await um(`insert into unidade (tenant_id, nome) values ($1, 'Loja') returning id`, [t]);
+    await etiquetadora({ t, u }, 'Zebra', 'zpl');
+    await etiquetadora({ t, u }, 'Argox', 'epl');
+    const soEtiquetas = await producao.enfileirarViaCliente(t, u, null, 'venda', null);
+    expect(soEtiquetas).toMatchObject({ enfileirados: 0, impressoras: [] });
+    expect(soEtiquetas.aviso).toMatch(/^Nenhuma impressora com alvo válido/);
+    await um(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, conexao, dispositivo, faz_producao) values ($1, $2, 'impressora', 'Cozinha', $3, 'local', 'Cozinha USB', true) returning id`, [
+      t, u, `tok-${randomUUID()}`,
+    ]);
+    const ultimo = await producao.enfileirarViaCliente(t, u, null, 'venda', null);
+    expect(ultimo.impressoras).toEqual(['Cozinha']);
+    expect(ultimo.aviso).toMatch(/usei uma impressora de PRODUÇÃO/);
+    expect((await q(`select count(*)::int as n from impressao_job j join equipamento e on e.id = j.equipamento_id where j.tenant_id = $1 and e.nome in ('Zebra', 'Argox')`, [t]))[0].n).toBe(0);
+  });
+
   it('terminal de OUTRA empresa não serve de atalho', async () => {
     const a = await loja();
     const b = await loja();

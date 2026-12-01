@@ -143,6 +143,20 @@ descrever('onde cada documento sai (regras por documento)', () => {
     expect(await saiu(l.comanda)).toEqual(['Caixa deliv', 'Etiquetas']); // as de cupom que sobraram
   });
 
+  // IMP-R5-01 (auditoria da Impressão, rodada 5): a regra do documento que aponta a etiquetadora ZPL (a "Etiquetas" virou Zebra)
+  // não manda o cupom ESC/POS para ela — sai só nas outras escolhidas; sem nenhuma que sirva, o caminho de sempre.
+  it('IMP-R5-01: a etiquetadora ZPL escolhida na regra do documento fica de fora da via do cupom', async () => {
+    const l = await loja();
+    await q(`update equipamento set linguagem_etiqueta = 'zpl', faz_etiqueta = true where id = $1`, [l.imp.etiquetas]);
+    await regras(l, { delivery: { impressoras: [{ id: l.imp.etiquetas, vias: 1 }, { id: l.imp.servidor, vias: 2 }] } });
+    await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+    expect(await saiu(l.comanda)).toEqual(['Caixa Regem ×2']); // antes: a Etiquetas (ZPL) também
+    await limpar(l);
+    await regras(l, { delivery: { impressoras: [{ id: l.imp.etiquetas, vias: 1 }] } });
+    await vendas.materializarCupomCaixa(l.t, l.comanda, null, 'delivery');
+    expect((await saiu(l.comanda)).some((s: string) => s.startsWith('Etiquetas'))).toBe(false); // as de cupom, sem a Zebra
+  });
+
   // IMP-R1-13 (auditoria da Impressão, 28/11/2026): o pedido do canal com "Queijo extra" SEM vínculo de código PDV — o adicional
   // não vira escolha gravada na venda, e a via do caixa (remontada da venda) o perdia; a comanda do entregador (do texto do pedido)
   // o mostrava. Provado pelo conteúdo do trabalho gravado (V67).

@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/lista';
 import { alvoValido, daLoja } from './equipamento';
 import { resumoDaFila, type TotaisDaFila } from '@/lib/resumo-da-fila';
+import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe, nomeDoDocumento } from '@/lib/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ID_TITULO = 'fila-titulo';
@@ -117,13 +118,23 @@ export function FilaDeImpressao({
 
 function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impressoras: any[]; aoFechar: () => void; aoEnviar: () => void }) {
   const idSel = useId();
-  const [destino, setDestino] = useState('');
+  // Só impressoras ativas, com para onde imprimir e da loja do job (o servidor recusa a de outra loja) — e que imprimem ESTE
+  // documento (IMP-R5-01): a etiquetadora ZPL/EPL não imprime o cupom nem a produção. A regra é a MESMA do servidor
+  // (`lib/documento-da-impressora.ts`). Servidor antigo (sem `documento`): não filtra — o servidor confere.
+  const doc: string | null = typeof job.documento === 'string' ? job.documento : null;
+  const serve = (e: any) => !doc || impressoraServeAoDocumento(doc, e.linguagemEtiqueta);
+  const daLojaAtivas = impressoras.filter((e) => e.ativo && alvoValido(e) && daLoja(job.unidadeId)(e));
+  const opcoes = daLojaAtivas.filter(serve);
+  const foraPeloFormato = daLojaAtivas.length - opcoes.length;
+  // A impressora em que falhou também pode não servir (o cupom foi parar na etiquetadora): "a mesma" fica de fora.
+  const atual = job.equipamentoId ? impressoras.find((e) => e.id === job.equipamentoId) : null;
+  const atualNaoServe = !!atual && !serve(atual);
+  const [destino, setDestino] = useState(() => (atualNaoServe ? opcoes[0]?.id ?? '' : ''));
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
-  // Só impressoras ativas, com para onde imprimir e da loja do job (o servidor recusa a de outra loja).
-  const opcoes = impressoras.filter((e) => e.ativo && alvoValido(e) && daLoja(job.unidadeId)(e));
+  const semDestino = atualNaoServe && !opcoes.length;
   async function confirmar() {
-    if (enviando) return;
+    if (enviando || semDestino) return;
     setErro('');
     setEnviando(true);
     try {
@@ -136,6 +147,12 @@ function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impres
       else toast.success('Reenviado para a impressora.');
       aoEnviar();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.code === 'IMPRESSORA_NAO_SERVE') {
+        // A impressora não imprime este documento (IMP-R5-01): o trabalho segue com erro; o diálogo fica aberto para escolher outra.
+        setErro(e.message);
+        setEnviando(false);
+        return;
+      }
       if (e instanceof ApiError && e.status === 409) {
         // Outro operador retomou: fecha e relê a fila (a linha mostra a situação de agora).
         toast.info(e.message || 'Outro operador já retomou esta impressão. A fila foi atualizada.');
@@ -151,17 +168,23 @@ function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impres
       rodape={
         <>
           <Button type="button" variant="outline" onClick={aoFechar} disabled={enviando}>Cancelar</Button>
-          <Button type="button" onClick={confirmar} disabled={enviando}>{enviando ? 'Enviando…' : 'Reimprimir'}</Button>
+          <Button type="button" onClick={confirmar} disabled={enviando || semDestino}>{enviando ? 'Enviando…' : 'Reimprimir'}</Button>
         </>
       }>
       <div className="space-y-3 text-sm">
         <p>Via de <b>{job.via}</b>, de {quando(job.criadoEm)}, que falhou na <b>{impressoraDe(job)}</b>.</p>
+        {atualNaoServe && <p role="note" className="rounded-md bg-muted px-3 py-2">{motivoDaImpressoraQueNaoServe(doc, atual.nome, atual.linguagemEtiqueta)}</p>}
         <div className="space-y-1.5">
           <Label htmlFor={idSel}>Enviar para</Label>
-          <Select id={idSel} data-foco-inicial value={destino} onChange={(e) => setDestino(e.target.value)}>
-            <option value="">A mesma impressora</option>
+          <Select id={idSel} data-foco-inicial value={destino} onChange={(e) => setDestino(e.target.value)} disabled={semDestino}>
+            <option value="" disabled={atualNaoServe}>A mesma impressora</option>
             {opcoes.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
           </Select>
+          {semDestino ? (
+            <p className={texto2}>Nenhuma impressora ativa desta loja imprime {nomeDoDocumento(doc)}. Cadastre uma impressora de cupom (ESC/POS) em “Novo equipamento”.</p>
+          ) : foraPeloFormato > 0 && (
+            <p className={texto2}>Só aparecem as que imprimem {nomeDoDocumento(doc)}: {foraPeloFormato === 1 ? 'a etiquetadora (ZPL/EPL) desta loja fica' : `${foraPeloFormato} etiquetadoras (ZPL/EPL) desta loja ficam`} de fora.</p>
+          )}
         </div>
         {erro && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 font-medium">{erro}</p>}
       </div>

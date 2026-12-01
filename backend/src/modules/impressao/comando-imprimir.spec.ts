@@ -119,7 +119,10 @@ describe('o comando "imprimir" da nuvem no servidor da loja (IMP-R1-05 e 06)', (
   it('o sync-daemon usa as peças (recibo antes de gravar, recibo tirado com a confirmação aceita, o laço das páginas)', () => {
     const s = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'sync-daemon.mjs'), 'utf8');
     // Rodada 4 (IMP-R1-05): as 48 h pela hora da nuvem (`agoraNaNuvem`); o recibo sai também do teste (`COMANDOS_QUE_IMPRIMEM`).
-    expect(s).toMatch(/const antes = antesDeGravarOComando\(\{ comandoId, criadoEm, agora: await agoraNaNuvem\(\), recibos: recibosDeComandos \}\);\s*if \(antes\) return antes;/);
+    // Rodada 5: a decisão saiu para `enfileirarImprimirDoComando` (comando-imprimir.mjs, com teste no Postgres); o daemon passa a
+    // hora da nuvem e os recibos.
+    const imprimir = s.slice(s.indexOf('async function imprimirDaNuvem('), s.indexOf("// Comando 'alterar_pedido'"));
+    expect(imprimir).toMatch(/const resposta = await enfileirarImprimirDoComando\(\{[\s\S]{0,400}agora: await agoraNaNuvem\(\),[\s\S]{0,200}recibos: recibosDeComandos,/);
     expect(s).toMatch(/if \(resposta\.ok && comandoId\) \{\s*recibosDeComandos\.set\(String\(comandoId\), Date\.now\(\)\);\s*await gravarRecibos\(\);/);
     expect(s).toMatch(/if \(COMANDOS_QUE_IMPRIMEM\.has\(c\.comando\) && ack\?\.ok && recibosDeComandos\.delete\(String\(c\.id\)\)\) await gravarRecibos\(\);/);
     expect(s).toMatch(/await percorrerPaginasDeComandos\(\{/);

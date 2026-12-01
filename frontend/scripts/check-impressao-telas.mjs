@@ -197,6 +197,54 @@ try {
     assert.doesNotMatch(assistente, /api\.deliveryConfig\(escopo\)/);
   });
 
+  // ===== Rodada 5 (01/12/2026) =====
+  // IMP-R5-01: o "Reimprimir" oferecia a etiquetadora ZPL/EPL para o CUPOM (o servidor aceitava e o PC mandava ESC/POS à Zebra).
+  // A regra documento × linguagem é UMA: o MESMO texto na tela e no servidor (V74) — qualquer diferença reprova.
+  const regraTela = join(src, 'lib', 'documento-da-impressora.ts');
+  const regraServidor = join(aqui, '..', '..', 'backend', 'src', 'modules', 'producao-pedido', 'documento-da-impressora.ts');
+  const textoSemCr = (f) => readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+  caso('IMP-R5-01: a regra documento × impressora da tela é o MESMO texto da do servidor', () => {
+    let servidor = null;
+    try {
+      servidor = textoSemCr(regraServidor);
+    } catch {
+      // Imagem só do frontend (Docker): o arquivo do servidor não está aqui; o CI (repositório inteiro) confere.
+    }
+    if (servidor !== null) assert.equal(textoSemCr(regraTela), servidor, 'documento-da-impressora.ts difere entre a tela e o servidor');
+  });
+  const docImp = await carregar(regraTela, 'documento-da-impressora.mjs');
+  caso('IMP-R5-01: cupom e produção só em ESC/POS; a etiqueta em ZPL, EPL ou ESC/POS (como o renderizador escolhe)', () => {
+    const { impressoraServeAoDocumento: serve, documentoDoTrabalho: doc, linguagemDaImpressora: lingua } = docImp;
+    // o documento pelo que o renderizador lê: o cabeçalho @ETIQUETA; senão a via
+    assert.equal(doc('@ETIQUETA:60x40;v=2;d=x', 'etiqueta'), 'etiqueta');
+    assert.equal(doc('@ETIQUETA:40x40', 'teste'), 'etiqueta'); // o teste da etiquetadora (IMP-R4-11) é etiqueta
+    assert.equal(doc('@CB *** REIMPRESS', 'cliente'), 'cupom');
+    assert.equal(doc('PEDIDO 12', 'producao'), 'producao');
+    assert.equal(doc('PEDIDO 12', 'entregador'), 'cupom');
+    assert.equal(doc(null, null), 'cupom');
+    // a linguagem como `renderEscpos`: zpl/epl (sem caixa); o resto (vazio, desconhecido) é ESC/POS
+    assert.equal(lingua('ZPL'), 'zpl');
+    assert.equal(lingua('epl'), 'epl');
+    assert.equal(lingua(null), 'escpos');
+    assert.equal(lingua('tspl'), 'escpos');
+    for (const [documento, aceitas] of [['cupom', ['escpos']], ['producao', ['escpos']], ['etiqueta', ['zpl', 'epl', 'escpos']]]) {
+      for (const l of ['escpos', 'zpl', 'epl', 'ZPL', null]) {
+        const esperado = aceitas.includes(String(l || 'escpos').toLowerCase());
+        assert.equal(serve(documento, l), esperado, `${documento} × ${l}`);
+      }
+    }
+    assert.equal(serve('desconhecido', 'zpl'), false); // documento desconhecido = texto ESC/POS
+    assert.match(docImp.motivoDaImpressoraQueNaoServe('cupom', 'Zebra', 'zpl'), /^A Zebra é etiquetadora \(ZPL\) e não imprime o cupom\. Escolha uma impressora de cupom \(ESC\/POS\) da loja\.$/);
+  });
+  caso('IMP-R5-01: o "Reimprimir" só oferece as que servem, tira "a mesma" que não serve e trata a recusa sem fechar', () => {
+    const tela = readFileSync(join(src, 'components', 'equipamentos', 'fila-impressao.tsx'), 'utf8');
+    assert.match(tela, /from '@\/lib\/documento-da-impressora'/);
+    assert.match(tela, /const serve = \(e: any\) => !doc \|\| impressoraServeAoDocumento\(doc, e\.linguagemEtiqueta\);/);
+    assert.match(tela, /const opcoes = daLojaAtivas\.filter\(serve\);/);
+    assert.match(tela, /<option value="" disabled=\{atualNaoServe\}>A mesma impressora<\/option>/);
+    assert.match(tela, /e\.status === 409 && e\.code === 'IMPRESSORA_NAO_SERVE'/);
+  });
+
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

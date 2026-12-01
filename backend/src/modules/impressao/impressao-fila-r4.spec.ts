@@ -206,6 +206,84 @@ descrever('fila de impressão da nuvem — rodada 4 (Postgres real)', () => {
     expect(Array.isArray(await controller.fila({ tenantId: T, unidadeId: LOJA } as any))).toBe(true);
   });
 
+  // ── IMP-R4-12 (rodada 5) ── o cenário do auditor: 1 com erro, depois 300 pendentes (com 299 aparecia; o 300º a tirava).
+  it('IMP-R4-12 (rodada 5): 300 pendentes mais novos não escondem o cupom com erro — e a outra filial mantém a falha dela', async () => {
+    const LOJA_B = randomUUID();
+    const comErro = await job(IMP, 'falhou', 3600, 'erro');
+    const daOutra = (
+      await q(
+        `insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo, status, criado_em)
+         values ($1,$2,$3,'cliente','falhou na B','erro', now() - interval '2 hours') returning id`,
+        [T, LOJA_B, IMP],
+      )
+    ).rows[0].id as string;
+    await q(
+      `insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo, status, criado_em)
+       select $1, $2, $3, 'cliente', 'esperando', 'pendente', now() - make_interval(secs => g) from generate_series(1, 300) g`,
+      [T, LOJA, IMP],
+    );
+    const r: any = await controller.fila({ tenantId: T, unidadeId: LOJA } as any, '1');
+    expect(r.totais).toEqual({ naFila: 300, falharam: 1, descartadas: 0, impressas: 0 });
+    // Antes: a lista trazia os 300 pendentes e ZERO em erro — o título dizia "1 falhou" e não havia "Reimprimir".
+    expect(r.itens.filter((j: any) => j.status === 'erro').map((j: any) => j.id)).toEqual([comErro]);
+    expect(r.itens.filter((j: any) => j.status === 'pendente')).toHaveLength(300);
+    // A outra filial: a falha dela continua lá, e uma não vê a da outra.
+    const daB: any[] = await servico.filaRecente(T, LOJA_B);
+    expect(daB.filter((j: any) => j.status === 'erro').map((j: any) => j.id)).toEqual([daOutra]);
+    expect(r.itens.map((j: any) => j.id)).not.toContain(daOutra);
+    expect(await servico.totaisDaFila(T, LOJA_B)).toEqual({ naFila: 0, falharam: 1, descartadas: 0, impressas: 0 });
+  });
+
+  // ── IMP-R5-01 ── o cenário do auditor: a via com erro reimpressa numa etiquetadora ZPL/EPL ativa da própria loja.
+  it('IMP-R5-01: "Reimprimir" o cupom (ou a produção) numa etiquetadora ZPL/EPL é recusado com 409 e o trabalho fica em erro', async () => {
+    const gestor: any = { tenantId: T, unidadeId: LOJA };
+    const comVia = async (via: string, conteudo: string, equip = IMP) =>
+      (
+        await q(
+          `insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo, status, tentativas, erro)
+           values ($1,$2,$3,$4,$5,'erro',5,'sem resposta') returning id`,
+          [T, LOJA, equip, via, conteudo],
+        )
+      ).rows[0].id as string;
+    const linha = async (id: string) => (await q(`select status, equipamento_id from impressao_job where id = $1`, [id])).rows[0];
+    // O CUPOM (caixa) e a PRODUÇÃO: só ESC/POS. Antes o servidor aceitava e punha o cupom pendente na Zebra/Argox.
+    for (const [via, nome] of [['cliente', 'o cupom'], ['producao', 'a via de produção']] as const) {
+      for (const etq of [ZPL, EPL]) {
+        const id = await comVia(via, `${via.toUpperCase()} 12\nX-BURGER`);
+        await expect(controller.reimprimir(gestor, id, { equipamentoId: etq })).rejects.toMatchObject({
+          status: 409,
+          response: expect.objectContaining({ code: 'IMPRESSORA_NAO_SERVE', message: expect.stringContaining(`não imprime ${nome}`) }),
+        });
+        expect(await linha(id)).toEqual({ status: 'erro', equipamento_id: IMP }); // segue com erro, na impressora de antes
+      }
+      // A impressora de cupom (ESC/POS) da loja serve — e a bobina, mesmo a dedicada a etiquetas, fala ESC/POS.
+      for (const boa of [IMP, BOBINA_ETQ]) {
+        const id = await comVia(via, `${via.toUpperCase()} 13`);
+        expect(await controller.reimprimir(gestor, id, { equipamentoId: boa })).toEqual({ ok: true });
+        expect(await linha(id)).toEqual({ status: 'pendente', equipamento_id: boa });
+      }
+    }
+    // A ETIQUETA sai em qualquer linguagem (ZPL, EPL ou a bobina em ESC/POS).
+    for (const etq of [ZPL, EPL, BOBINA_ETQ]) {
+      const id = await comVia('etiqueta', '@ETIQUETA:40x40\n@BALFACE\nVal 02/12', BOBINA_ETQ);
+      expect(await controller.reimprimir(gestor, id, { equipamentoId: etq })).toEqual({ ok: true });
+      expect(await linha(id)).toEqual({ status: 'pendente', equipamento_id: etq });
+    }
+    // O cupom que já tinha ido parar na etiquetadora: "a mesma impressora" também é recusada; para a de cupom, sai.
+    const naZebra = await comVia('cliente', 'CUPOM 14', ZPL);
+    await expect(controller.reimprimir(gestor, naZebra, {})).rejects.toMatchObject({ status: 409 });
+    expect(await linha(naZebra)).toEqual({ status: 'erro', equipamento_id: ZPL });
+    expect(await controller.reimprimir(gestor, naZebra, { equipamentoId: IMP })).toEqual({ ok: true });
+    // A fila diz à tela o documento e a impressora de cada trabalho (a tela aplica a MESMA regra no seletor).
+    const fila: any[] = await servico.filaRecente(T, LOJA);
+    expect(fila.find((j) => j.id === naZebra)).toMatchObject({ documento: 'cupom', equipamentoId: IMP });
+    const etiqueta = await comVia('etiqueta', '@ETIQUETA:40x40\nX', ZPL);
+    expect((await servico.filaRecente(T, LOJA)).find((j: any) => j.id === etiqueta)).toMatchObject({ documento: 'etiqueta', equipamentoId: ZPL });
+    // A recusa não vaza para outra loja: o gerente da loja B recebe 404 (não vê o trabalho), não a frase da impressora.
+    const outraZebra = await comVia('cliente', 'CUPOM 15', ZPL);
+    await expect(controller.reimprimir({ tenantId: T, unidadeId: randomUUID() } as any, outraZebra, {})).rejects.toMatchObject({ status: 404 });
+  });
+
   // ── IMP-R3-01 ──
   it('IMP-R3-01: a reimpressão terminou em OUTRO erro definitivo com o mesmo contador 1 — a confirmação antiga recebe 409', async () => {
     process.env.EDGE_MODE = 'true'; // a reimpressão do próprio servidor (sem perguntar pelo servidor da loja)
