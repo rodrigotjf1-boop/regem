@@ -104,7 +104,7 @@ import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 import { vincularTefNaVenda } from '../tef/vincular-na-venda';
-import { planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
+import { conferirCobrancasNoFechamento, planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
 import { configTefEfetiva } from '../tef/config-efetiva';
 import { dataDaLoja } from '../../common/data-da-loja';
 
@@ -1450,6 +1450,8 @@ export class VendasService {
           precosDosItens,
           totalCentavosDaTela: Number.isInteger((dto as any).totalCentavosDaTela) ? (dto as any).totalCentavosDaTela : null,
           senhaGestor: typeof (dto as any).senhaGestor === 'string' ? (dto as any).senhaGestor : null,
+          // As cobranças gravadas com a chave desta venda são conferidas no fechamento (FIN-R11-01): nenhuma aprovada fica solta.
+          chaveDaVenda: dto.idempotencyKey ?? null,
         });
         liberacaoFora.por = plano.foraAutorizadoPor;
         const partes = plano.centavos;
@@ -1488,6 +1490,9 @@ export class VendasService {
             message: 'A maquininha (TEF) está ligada nesta loja: o cartão passa por ela. Atualize a página (F5) e receba de novo.',
             code: 'TEF_EXIGE_MAQUININHA',
           });
+        // As cobranças da venda também aqui (FIN-R11-01): nenhuma aprovada da venda fica solta, nenhuma na maquininha passa.
+        if (dto.idempotencyKey)
+          await conferirCobrancasNoFechamento(tx, { tenantId, chaveDaVenda: dto.idempotencyKey, ligadas: dto.tefPagamentoIds ?? [] });
         tefVinculados = await vincularTefNaVenda(tx, tenantId, dto.tefPagamentoIds, cmd.id);
         await tx.insert(lancamentoCaixa).values({
           tenantId,

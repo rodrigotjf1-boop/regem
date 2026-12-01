@@ -55,8 +55,9 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
   const usuario = () => ({ tenantId: T, colaboradorId: ator, categoria: P }) as any;
   const vendasDe = async () => Number((await q(`select count(*)::int as n from comanda where tenant_id = $1`, [T]))[0].n);
   const situacao = async (id: string) => (await q(`select status, comanda_id from pagamento_tef where id = $1`, [id]))[0];
-  const aprovada = async (valor: number, sufixo: string) => {
-    const pag: any = await ctrl.criar(usuario(), caixaA, { valor, forma: 'debito', chave: `${randomUUID()}:p0:${sufixo}` });
+  // A aprovação de uma parte de uma venda (a chave da cobrança leva a venda e a parte, como o PDV manda).
+  const aprovada = async (valor: number, sufixo: string, vendaDaCobranca: string = randomUUID(), parte = 0) => {
+    const pag: any = await ctrl.criar(usuario(), caixaA, { valor, forma: 'debito', chave: `${vendaDaCobranca}:p${parte}:${sufixo}` });
     await tef.resultado(T, pag.id, { status: 'aprovado', nsu: sufixo });
     return pag.id as string;
   };
@@ -122,10 +123,12 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
   });
 
   it('FIN-R4-01 (reteste): a aba da versão anterior — a 1ª venda usa a aprovação dela; a 2ª, sem aprovação, é recusada', async () => {
-    const id = await aprovada(45.9, '5001');
+    // A aba da versão anterior cobra com a chave da venda (`<venda>:p0:…`, desde a rodada 3) e fecha com a mesma chave.
+    const vendaDaAba = randomUUID();
+    const id = await aprovada(45.9, '5001', vendaDaAba);
     const antes = await vendasDe();
     // A aba antiga não manda a aprovação na venda (ela ligava DEPOIS).
-    const r1: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito }]);
+    const r1: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito }], { idempotencyKey: vendaDaAba });
     expect((await situacao(id)).comanda_id).toBe(r1.comandaId);
     // O pedido guardado durante a espera e retomado: a mesma aprovação não vira uma segunda venda.
     const erro: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito }]).catch((e: any) => e);
@@ -369,8 +372,10 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       await bcrypt.hash('senha-do-gestor-9', 4),
     ]);
     const vinte = await aprovada(20, '9001');
-    // Uma aprovação LIVRE de R$ 25,90 do mesmo operador (outra tentativa): a parte recebida por fora não pode pegá-la.
-    const outra = await aprovada(25.9, '9002');
+    // Uma aprovação LIVRE de R$ 25,90 do mesmo operador (outra tentativa, de outra venda — a do controle no fim): a parte recebida por
+    // fora não pode pegá-la.
+    const vendaDoControle = randomUUID();
+    const outra = await aprovada(25.9, '9002', vendaDoControle, 1);
     const parcelas = [
       { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte },
       { forma: 'Débito', valor: 25.9, formaPagamentoId: debito, recebidoForaDaMaquininha: true },
@@ -401,14 +406,14 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       const venda = registrosDaAuditoria.find((x) => x.acao === 'venda_balcao' && x.entidadeId === r.comandaId);
       expect(venda?.detalhe?.recebidoForaDaMaquininhaLiberadoPor).toEqual({ id: gerente, nome: 'Gil' });
       expect(JSON.stringify(registrosDaAuditoria)).not.toContain('senha-do-gestor-9');
-      // Controle: as partes SEM a marca (o "Receber" da aba antiga) usam as aprovações livres do operador — como sempre.
-      await aprovada(20, '9003');
-      const r2: any = await vender(
-        await pelaApi([
-          { forma: 'Débito', valor: 20, formaPagamentoId: debito },
-          { forma: 'Débito', valor: 25.9, formaPagamentoId: debito },
-        ]),
-      );
+      // Controle: as partes SEM a marca (o "Receber" da aba antiga) usam as aprovações livres do operador DESTA venda — como sempre.
+      await aprovada(20, '9003', vendaDoControle, 0);
+      const doControle: any = await pelaApi([
+        { forma: 'Débito', valor: 20, formaPagamentoId: debito },
+        { forma: 'Débito', valor: 25.9, formaPagamentoId: debito },
+      ]);
+      doControle.idempotencyKey = vendaDoControle;
+      const r2: any = await vender(doControle);
       expect(await situacao(outra)).toEqual({ status: 'aprovado', comanda_id: r2.comandaId });
       expect(Number((await q(`select count(*)::int as n from pagamento_tef where comanda_id = $1`, [r2.comandaId]))[0].n)).toBe(2);
     } finally {
@@ -527,6 +532,217 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       expect(antiga.id).toBeTruthy();
       await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [antiga.id]);
     } finally {
+      await cancelarDaVenda(venda);
+    }
+  });
+
+  // RODADA 11 — A CLASSE (FIN-R11-01 e FIN-R10-01 parcial): a cobrança é da VENDA e da PARCELA em TODOS os caminhos — a recuperação da
+  // resposta perdida, o fechamento da venda e a cobrança de antes da mig 535 —, não só na criação. Matriz {1 aba, 2 abas} × {resposta
+  // perdida, reaproveitamento, cobrança anterior à 535, troca de cartão para dinheiro, venda já fechada, recusa confirmada}; os invariantes:
+  // no máximo UMA cobrança apta por (venda, parcela); nenhuma aprovação da venda solta depois de um fechamento aceito; nada cobrado duas vezes.
+  const aptasPorParcela = async (venda: string) =>
+    (await q(
+      `select parcela, count(*)::int as n from pagamento_tef where tenant_id = $1 and chave_venda = $2
+         and status in ('pendente','processando','aprovado') group by parcela`,
+      [T, venda],
+    )) as { parcela: number; n: number }[];
+  const soltasDaVenda = async (venda: string) =>
+    Number((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1 and chave_venda = $2 and status = 'aprovado' and comanda_id is null`, [T, venda]))[0].n);
+  const aprovar = (id: string, nsu: string) => tef.resultado(T, id, { status: 'aprovado', nsu });
+  const vendaDividida = (venda: string, partes: any[]) =>
+    vendas.vendaBalcao(T, ator, P, { itens: [{ produtoId: lanche, quantidade: 1 }], pagamentos: partes, idempotencyKey: venda, totalCentavosDaTela: 4590 } as any, caixaA);
+
+  it('FIN-R11-01 (matriz — resposta perdida): 1 aba acha a própria; 2 abas: a consulta pela tentativa da 2ª acha a cobrança DA PARCELA (nunca vazio)', async () => {
+    const venda = randomUUID();
+    try {
+      // 1 aba: a criação chegou e a resposta se perdeu — a consulta pela própria chave a devolve (como antes).
+      const a: any = await cobrar(`${venda}:p1:abaUm001`);
+      expect((await ctrl.porChave(usuario(), `${venda}:p1:abaUm001`)).cobranca).toMatchObject({ id: a.id });
+      await aprovar(a.id, '11001');
+      // 2 abas: a 2ª pede a MESMA parcela com outro sufixo; o servidor devolve a da 1ª; a resposta se perde — pela chave DESTA tentativa,
+      // a consulta acha a cobrança da parcela, marcada como reaproveitada (antes: vazio → a tela a tirava e a aprovação ficava solta).
+      expect(((await cobrar(`${venda}:p1:abaDois02`)) as any).id).toBe(a.id);
+      const r: any = await ctrl.porChave(usuario(), `${venda}:p1:abaDois02`);
+      expect(r.cobranca).toMatchObject({ id: a.id, status: 'aprovado', reaproveitada: true });
+      // Uma tentativa que NUNCA chegou ao servidor também acha a da parcela (a tela segue essa, não cobra outra).
+      expect((await ctrl.porChave(usuario(), `${venda}:p1:nuncaChegou`)).cobranca).toMatchObject({ id: a.id, reaproveitada: true });
+      // A parcela sem cobrança nenhuma: vazio (a criação não chegou — pode cobrar).
+      expect((await ctrl.porChave(usuario(), `${venda}:p0:nuncaChegou`)).cobranca).toBeNull();
+      // Recusa confirmada: a parcela com a negada devolve a negada (o desfecho) — a tela a tira e a nova cobrança é aceita.
+      const p0: any = await cobrar(`${venda}:p0:abaUm003`, 20);
+      await tef.resultado(T, p0.id, { status: 'negado', nsu: '11002' });
+      expect((await ctrl.porChave(usuario(), `${venda}:p0:abaDois04`)).cobranca).toMatchObject({ id: p0.id, status: 'negado' });
+      expect(((await cobrar(`${venda}:p0:abaDois05`, 20)) as any).id).not.toBe(p0.id);
+      expect((await aptasPorParcela(venda)).every((x) => x.n === 1)).toBe(true);
+    } finally {
+      await cancelarDaVenda(venda);
+    }
+  });
+
+  it.each([
+    ['1 aba', 'abaUm'],
+    ['2 abas (a parcela de R$ 25,90 aprovada pela outra)', 'abaDois'],
+  ])('FIN-R11-01 (matriz — troca de cartão para dinheiro, %s): o fechamento com a aprovação da venda fora do recebimento é recusado; ninguém fica solto', async (_n, quem) => {
+    const venda = randomUUID();
+    try {
+      const vinte: any = await cobrar(`${venda}:p0:abaUm001`, 20);
+      await aprovar(vinte.id, `1101${quem.length}`);
+      const resto: any = await cobrar(`${venda}:p1:${quem}002`);
+      await aprovar(resto.id, `1102${quem.length}`);
+      const antes = await vendasDe();
+      // A parte de R$ 25,90 trocada para DINHEIRO (a tela perdeu a cobrança): 409 com a lista, nada gravado.
+      const erro: any = await vendaDividida(venda, [
+        { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte.id },
+        { forma: 'Dinheiro', valor: 25.9, formaPagamentoId: dinheiro },
+      ]).catch((e: any) => e);
+      expect(erro?.getStatus?.()).toBe(409);
+      expect(erro.getResponse()).toMatchObject({ code: 'TEF_APROVACAO_SEM_VINCULO', details: { cobrancas: [{ id: resto.id, parcela: 1, valor: 25.9 }] } });
+      // O cliente antigo (forma única, sem a lista) também não fecha com a aprovação solta.
+      const antigo: any = await vendas
+        .vendaBalcao(T, ator, P, { itens: [{ produtoId: lanche, quantidade: 1 }], forma: 'dinheiro', idempotencyKey: venda } as any, caixaA)
+        .catch((e: any) => e);
+      expect(antigo?.getResponse?.()).toMatchObject({ code: 'TEF_APROVACAO_SEM_VINCULO' });
+      expect(await vendasDe()).toBe(antes);
+      expect(await situacao(resto.id)).toEqual({ status: 'aprovado', comanda_id: null });
+      // Com a aprovação na MESMA parte, entra — e nenhuma aprovação da venda fica solta.
+      const r: any = await vendaDividida(venda, [
+        { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte.id },
+        { forma: 'Débito', valor: 25.9, formaPagamentoId: debito, tefPagamentoId: resto.id },
+      ]);
+      expect((await situacao(resto.id)).comanda_id).toBe(r.comandaId);
+      expect(await soltasDaVenda(venda)).toBe(0);
+    } finally {
+      await cancelarDaVenda(venda);
+    }
+  });
+
+  it('FIN-R11 (a aba antiga, sem a aprovação na venda): só pega a aprovação livre DESTA venda — nunca a de outra venda aberta', async () => {
+    const vendaB = randomUUID(); // a outra venda (outra aba), aprovada e ainda aberta
+    const daB = await aprovada(45.9, '11041', vendaB);
+    try {
+      const erro: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito }]).catch((e: any) => e);
+      expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_EXIGE_MAQUININHA' });
+      expect(await situacao(daB)).toEqual({ status: 'aprovado', comanda_id: null });
+      // A venda B fecha com a dela.
+      const rB: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: daB }], { idempotencyKey: vendaB });
+      expect((await situacao(daB)).comanda_id).toBe(rB.comandaId);
+    } finally {
+      await cancelarDaVenda(vendaB);
+    }
+  });
+
+  it('FIN-R11-01 (matriz): a cobrança AINDA na maquininha (pendente) bloqueia trocar aquela parte para outro meio', async () => {
+    const venda = randomUUID();
+    try {
+      const vinte: any = await cobrar(`${venda}:p0:abaUm001`, 20);
+      await aprovar(vinte.id, '11031');
+      const resto: any = await cobrar(`${venda}:p1:abaDois02`); // a outra aba cobrando — sem resposta ainda
+      const erro: any = await vendaDividida(venda, [
+        { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte.id },
+        { forma: 'Dinheiro', valor: 25.9, formaPagamentoId: dinheiro },
+      ]).catch((e: any) => e);
+      expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_COBRANCA_EM_CURSO', details: { cobrancas: [{ id: resto.id, status: 'pendente' }] } });
+      expect(await situacao(vinte.id)).toEqual({ status: 'aprovado', comanda_id: null });
+    } finally {
+      await cancelarDaVenda(venda);
+    }
+  });
+
+  it('FIN-R10-01 parcial (matriz — cobrança anterior à 535): a apta SEM venda gravada pede conferência; "é desta venda" a usa, "é de outra" cobra', async () => {
+    const venda = randomUUID();
+    const legado = async (valor: number, horas = 1) =>
+      (await q(
+        `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, criado_por_id, criado_em)
+         values ($1, $2, $3, 'debito', 'aprovado', $4, now() - make_interval(hours => $5)) returning id`,
+        [T, lojaA, valor, ator, horas],
+      ))[0].id as string;
+    const antiga = await legado(25.9);
+    const velha = await legado(25.9, 13); // fora da janela de 12 h: não pede conferência
+    const outroValor = await legado(31.5); // outro valor: não é candidata
+    try {
+      // A 2ª aba (outro sufixo), depois da atualização: 409 com a candidata — nada cobrado de novo.
+      const erro: any = await cobrar(`${venda}:p1:abaDois01`).catch((e: any) => e);
+      expect(erro?.getStatus?.()).toBe(409);
+      expect(erro.getResponse()).toMatchObject({ code: 'TEF_CONFERIR_ANTERIOR', details: { parte: 1, cobrancas: [{ id: antiga, valor: 25.9 }] } });
+      expect(erro.getResponse().details.cobrancas.map((c: any) => c.id)).not.toContain(velha);
+      expect(await daVenda(venda)).toHaveLength(0);
+      // "É desta venda — usar": passa a ser DESTA parcela (reaproveitada) e a outra aba a acha pela parcela, sem cobrar de novo.
+      const usada: any = await ctrl.criar(usuario(), caixaA, { valor: 25.9, forma: 'debito', chave: `${venda}:p1:abaDois02`, usarAnterior: antiga });
+      expect(usada).toMatchObject({ id: antiga, reaproveitada: true, status: 'aprovado' });
+      expect((await q(`select chave_venda, parcela from pagamento_tef where id = $1`, [antiga]))[0]).toEqual({ chave_venda: venda, parcela: 1 });
+      expect(((await cobrar(`${venda}:p1:abaUm03`)) as any).id).toBe(antiga);
+      // "É de outra venda — cobrar" (outra venda, o mesmo valor): segue, e só a conferida não pede de novo.
+      const outra = randomUUID();
+      const candidata = await legado(25.9);
+      const e2: any = await cobrar(`${outra}:p0:abaUm001`).catch((e: any) => e);
+      expect(e2?.getResponse?.()).toMatchObject({ code: 'TEF_CONFERIR_ANTERIOR' });
+      const nova: any = await ctrl.criar(usuario(), caixaA, { valor: 25.9, forma: 'debito', chave: `${outra}:p0:abaUm002`, anterioresConferidas: [candidata] });
+      expect(nova.id).not.toBe(candidata);
+      expect(nova.status).toBe('pendente');
+      await cancelarDaVenda(outra);
+      await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [candidata]);
+      expect((await aptasPorParcela(venda)).every((x) => x.n === 1)).toBe(true);
+    } finally {
+      await cancelarDaVenda(venda);
+      await q(`update pagamento_tef set status = 'cancelado' where id = any($1::uuid[])`, [[antiga, velha, outroValor]]);
+    }
+  });
+
+  it('FIN-R11 (matriz — venda fechando JUNTO de uma cobrança nova da 2ª aba): nunca as duas passam (V72)', async () => {
+    const venda = randomUUID();
+    const original = (Client.prototype as any).query;
+    try {
+      const vinte: any = await cobrar(`${venda}:p0:abaUm001`, 20);
+      await aprovar(vinte.id, '11051');
+      const resto: any = await cobrar(`${venda}:p1:abaUm002`);
+      await aprovar(resto.id, '11052');
+      // A barreira segura o fechamento DEPOIS da conferência das cobranças (na gravação das partes): a 2ª aba pede a parcela 1 com
+      // outro valor (outra divisão) nesse meio. Solta quando a cobrança terminou (o defeito: ela não espera) ou ficou PRESA atrás da
+      // conexão do fechamento (a correção — pela `pg_blocking_pids` dela).
+      const naBarreira: number[] = [];
+      let soltar!: () => void;
+      const solta = new Promise<void>((r) => (soltar = r));
+      (Client.prototype as any).query = function (this: any, ...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+        if (!/^\s*insert\s+into\s+"comanda_pagamento"/i.test(texto) || naBarreira.length) return original.apply(this, args);
+        naBarreira.push(this.processID);
+        const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+        const p = solta.then(() => original.apply(this, args));
+        if (!cb) return p;
+        p.then((r: any) => cb(null, r), (e: any) => cb(e));
+        return undefined;
+      };
+      let fechamento!: Promise<any>;
+      let cobranca!: Promise<any>;
+      try {
+        fechamento = vendaDividida(venda, [
+          { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte.id },
+          { forma: 'Débito', valor: 25.9, formaPagamentoId: debito, tefPagamentoId: resto.id },
+        ]);
+        fechamento.catch(() => undefined);
+        for (let i = 0; i < 400 && !naBarreira.length; i++) await new Promise((r) => setTimeout(r, 25));
+        expect(naBarreira.length).toBe(1);
+        let terminou = false;
+        cobranca = cobrar(`${venda}:p2:abaDois03`, 5);
+        cobranca.then(() => (terminou = true), () => (terminou = true));
+        let atras = 0;
+        for (let i = 0; i < 400 && !terminou && atras < 1; i++) {
+          await new Promise((r) => setTimeout(r, 25));
+          atras = (await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [naBarreira[0]]))[0].n;
+        }
+        expect(terminou || atras >= 1).toBe(true);
+      } finally {
+        soltar();
+        (Client.prototype as any).query = original;
+      }
+      const [f, c] = await Promise.allSettled([fechamento, cobranca]);
+      // Uma das duas passou; a outra foi recusada — nunca a venda fechada COM uma cobrança nova dela na maquininha.
+      expect([f.status, c.status].sort()).toEqual(['fulfilled', 'rejected']);
+      if (f.status === 'fulfilled') expect((c as PromiseRejectedResult).reason?.getResponse?.()).toMatchObject({ code: 'VENDA_JA_REGISTRADA' });
+      expect(await soltasDaVenda(venda)).toBe(0);
+      expect((await aptasPorParcela(venda)).filter((x) => x.parcela === 2)).toHaveLength(f.status === 'fulfilled' ? 0 : 1);
+    } finally {
+      (Client.prototype as any).query = original;
       await cancelarDaVenda(venda);
     }
   });
