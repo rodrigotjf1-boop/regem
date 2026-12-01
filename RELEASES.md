@@ -13,6 +13,12 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 12 — num PR único (01/12; sem migration; reincidência de ERR-1093, LIC-735).** TEF: a
+  cobrança SEM VENDA GRAVADA (de antes da 535 — medido na nuvem: zero cobranças) não se adivinha mais. Nada cria cobrança sem
+  a venda e a parcela (aba do PDV antigo → 409 `TEF_TELA_ANTIGA`); ela nunca entra em venda nenhuma (sai o "É desta venda —
+  usar"); enquanto existir uma apta na loja, criar cobrança e fechar venda param (409 `TEF_COBRANCA_SEM_VENDA`, com todas)
+  até o gestor marcá-la cancelada em Financeiro › TEF / maquininha, que passa a listá-las no topo; o vínculo confere a venda
+  na própria gravação. **Vai no `.zip`** (API, PDV e painel TEF); o `tef-worker.mjs` não mudou; nada pede `.exe`.
 - **Auditoria do Financeiro, rodada 11 — num PR único (01/12; sem migration — as colunas da 535 bastam; ERR-1093,
   reincidência de ERR-1079, LIC-733).** TEF: a cobrança é identificada pela venda e pela parcela em TODOS os caminhos, não
   só na criação — recuperar (`porChave` devolve a cobrança da parcela, marcada `reaproveitada`), fechar (aprovação desta

@@ -8,6 +8,7 @@ import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Dialogo } from '@/components/ui/sobreposto';
 import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -15,6 +16,12 @@ const brl = (n: number) =>
   Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 // A hora da transação no fuso da LOJA, não no do computador (FIN-R2-35).
 const hora = (d?: string) => dataHoraNaLoja(d, { hour: '2-digit', minute: '2-digit' });
+
+// A cobrança SEM VENDA LIGADA (FIN-R12, rodada 12): ainda apta, sem a chave da venda e sem comanda — de antes da atualização do
+// sistema. O servidor não adivinha de qual venda ela é: enquanto houver uma na loja, o PDV não cobra nem fecha venda
+// (`TEF_COBRANCA_SEM_VENDA`) e o gestor confere aqui. A mesma regra do servidor (`cobranca-sem-venda.ts`).
+const SITUACOES_APTAS = ['pendente', 'processando', 'aprovado'];
+const semVendaLigada = (p: any) => !p?.chaveVenda && !p?.comandaId && SITUACOES_APTAS.includes(p?.status);
 
 const COR: Record<string, string> = {
   aprovado: 'bg-ok/10 text-ok',
@@ -119,6 +126,26 @@ export default function TefPage() {
     }
   }
 
+  // Marcar cancelada (o caminho manual do gestor, `POST /tef/pagamentos/:id/cancelar`): o estorno de verdade é feito NA
+  // maquininha; aqui só se registra. O servidor grava só se a situação ainda é a lida (a que mudou no meio volta com o motivo).
+  const [cancelando, setCancelando] = useState<any | null>(null);
+  const [marcando, setMarcando] = useState(false);
+  async function marcarCancelada(p: any) {
+    if (marcando) return;
+    setMarcando(true);
+    try {
+      await api.tefCancelar(p.id, {});
+      toast.success('Cobrança marcada como cancelada.');
+      setCancelando(null);
+      await lerTransacoes();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não deu para marcar como cancelada.');
+    } finally {
+      setMarcando(false);
+    }
+  }
+  const semVenda = (pagamentos ?? []).filter(semVendaLigada);
+
   async function simular(p: any, status: string) {
     try {
       await api.tefSimular(p.id, status);
@@ -133,6 +160,39 @@ export default function TefPage() {
     <Shell eyebrow="Pagamentos · TEF" title="TEF / Maquininha">
       <div className="max-w-3xl space-y-4">
         {/* O erro da lista mora no cartão das transações (FIN-R6-09). */}
+
+        {semVenda.length > 0 && (
+          <Card className="border-warn/60 p-4" role="region" aria-labelledby="tef-sem-venda-titulo">
+            <h2 id="tef-sem-venda-titulo" className="font-display text-base font-bold">
+              Cobrança na maquininha sem venda ligada ({semVenda.length})
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {semVenda.length === 1 ? 'Esta cobrança é' : 'Estas cobranças são'} de antes da atualização do sistema e não têm venda
+              ligada. Enquanto houver uma delas, o PDV desta loja não cobra na maquininha nem fecha venda. Confira cada uma na
+              maquininha: se foi aprovada, estorne lá; depois marque aqui como cancelada.
+            </p>
+            <ul className="mt-3 space-y-2">
+              {semVenda.map((p) => (
+                <li key={`sem-venda-${p.id}`} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3">
+                  <span className="font-mono text-sm font-bold">{brl(Number(p.valor))}</span>
+                  <span className="text-xs capitalize text-muted-foreground">{p.forma}</span>
+                  <span className={`rounded px-1.5 py-0.5 text-xs ${COR[p.status] ?? ''}`}>{p.status}</span>
+                  {p.nsu && <span className="font-mono text-[11px] text-muted-foreground">NSU {p.nsu}</span>}
+                  <span className="ml-auto text-xs text-muted-foreground">{dataHoraNaLoja(p.criadoEm)}</span>
+                  <div className="flex w-full flex-wrap items-center gap-2 pt-1">
+                    {isGestor ? (
+                      <Button type="button" size="sm" variant="outline" onClick={() => setCancelando(p)}>
+                        Marcar cancelada
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Só um gestor marca como cancelada.</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
 
         {isGestor && (
           <Card className="p-4">
@@ -189,6 +249,9 @@ export default function TefPage() {
                 <span className={`rounded px-1.5 py-0.5 text-xs ${COR[p.status] ?? ''}`}>{p.status}</span>
                 {p.nsu && <span className="font-mono text-[11px] text-muted-foreground">NSU {p.nsu}</span>}
                 {p.bandeira && <span className="text-[11px] text-muted-foreground">{p.bandeira}</span>}
+                {semVendaLigada(p) && (
+                  <span className="rounded bg-warn/10 px-1.5 py-0.5 text-xs text-warn">Sem venda ligada</span>
+                )}
                 <span className="ml-auto text-xs text-muted-foreground">{hora(p.criadoEm)}</span>
                 {(p.status === 'pendente' || p.status === 'processando') && isGestor && (
                   <div className="flex w-full gap-2 pt-1">
@@ -201,6 +264,36 @@ export default function TefPage() {
           </div>
         </Card>
       </div>
+
+      {cancelando && (
+        <Dialogo
+          titulo="Marcar a cobrança como cancelada?"
+          alerta
+          aoFechar={() => {
+            if (!marcando) setCancelando(null);
+          }}
+          rodape={
+            <>
+              <Button type="button" variant="outline" disabled={marcando} onClick={() => setCancelando(null)}>
+                Voltar
+              </Button>
+              <Button type="button" disabled={marcando} onClick={() => marcarCancelada(cancelando)}>
+                {marcando ? 'Marcando…' : 'Marcar cancelada'}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm">
+            <span className="font-mono font-bold">{brl(Number(cancelando.valor))}</span> · {cancelando.forma} ·{' '}
+            {dataHoraNaLoja(cancelando.criadoEm)}
+            {cancelando.nsu ? ` · NSU ${cancelando.nsu}` : ''}
+          </p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Confira na maquininha antes: se esta cobrança foi aprovada, estorne lá. Aqui o Regem só registra que ela foi cancelada —
+            nenhum estorno sai daqui.
+          </p>
+        </Dialogo>
+      )}
     </Shell>
   );
 }
