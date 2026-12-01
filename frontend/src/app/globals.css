@@ -33,6 +33,14 @@
   --warn: 17 73% 56%;  /* #E06A3C atenção (NÃO é mais o âmbar) */
   --info: 202 71% 58%; /* #4AA8E0 informativo */
   --dado: 36 78% 59%;  /* barras de gráfico: no escuro o âmbar da marca já tem contraste */
+
+  /* A TRIAGEM DA CENTRAL (os 5 níveis — protótipo `mockups/regem-triagem-atendimento.html`, aprovado em 01/12/2026, com o
+     contraste medido nele): o fundo e a tinta do selo, e a faixa da borda do cartão. O nome do nível vai SEMPRE escrito. */
+  --n1-bg: #FBE3E3; --n1-ink: #8C1C1C; --n1-faixa: #C42B2B; /* Imediato */
+  --n2-bg: #FDE6D3; --n2-ink: #863708; --n2-faixa: #C95A12; /* Muito urgente */
+  --n3-bg: #FAF0C2; --n3-ink: #634800; --n3-faixa: #A07800; /* Urgente */
+  --n4-bg: #DCF1E3; --n4-ink: #135733; --n4-faixa: #2B8551; /* Pouco urgente */
+  --n5-bg: #E1ECF8; --n5-ink: #1C4B7C; --n5-faixa: #3874BD; /* Não urgente */
 }
 
 /* Tema claro do app (modelo: tela de Cadastros) — escopado no Shell */

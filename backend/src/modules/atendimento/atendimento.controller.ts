@@ -54,6 +54,7 @@ import { InstagramService } from '../instagram/instagram.service';
 import { MessengerService } from '../messenger/messenger.service';
 import { PausaDoCanalService } from '../delivery/pausa-do-canal.service';
 import { lerAjusteGestorWa } from './gestor-whatsapp';
+import { LIMITES_DA_TRIAGEM, TRIAGEM_PADRAO, lerAjustesDaTriagem } from '../../common/triagem';
 import { FRASE_FORA_PADRAO, MINUTOS_ANTES_DA_EQUIPE, MINUTOS_DEPOIS_DA_EQUIPE, TEXTO_FORA_MAX, lerAjusteDaEquipe } from './horario-da-equipe';
 import { CANAIS_DO_PERFIL, JEITO_MAX, PERFIS_DO_ATENDENTE, PERFIS_FORA_DO_HORARIO, ROTULO_DO_CANAL, lerPerfisDoAtendente } from '../cardapio/perfis-do-atendente';
 import {
@@ -357,6 +358,9 @@ export class AtendimentoController {
     ]);
     // "O cliente cancela pelo atendente" (mig 529, C12): no grupo "Pedido alterado"; da empresa; nasce ligado.
     const clienteCancela = await this.filaEAvisos.roboClienteCancela(user.tenantId);
+    // A TRIAGEM (mig 534, T2): os tempos-alvo, a subida, o aviso ao gerente por nível e os sinais — os da loja em uso.
+    // (a leitura nunca falha — sem ajuste, os padrões; o `?.` é para os testes que montam a rota sem o serviço)
+    const triagem = (await this.service.ajustesDaTriagem?.(user, unidade))?.triagem ?? null;
     const alterado = { som, sons: SONS_DO_ALTERADO, roboMuda, roboCobraPix, clienteCancela };
     return {
       ...da99,
@@ -390,6 +394,8 @@ export class AtendimentoController {
       messenger,
       pausa,
       fotos,
+      triagem,
+      triagemOpcoes: { limites: LIMITES_DA_TRIAGEM, padrao: TRIAGEM_PADRAO },
     };
   }
 
@@ -430,6 +436,9 @@ export class AtendimentoController {
     if (dto?.ponte !== undefined) await this.ponte.conferir(user, unidade, dto.ponte);
     // "Pausa dos pedidos" (F2, mig 393): o aviso antes de reabrir e o som — conferidos antes de gravar qualquer grupo (V86).
     const pausa = dto?.pausa !== undefined && this.pausa ? this.pausa.conferirAjustes(dto.pausa) : null;
+    // A TRIAGEM (mig 534, T2): os tempos em ordem e nos limites, a subida, o aviso por nível e os sinais — conferidos sobre os
+    // de agora ANTES de gravar qualquer grupo (V86); o que não veio fica (V16).
+    if (dto?.triagem !== undefined) lerAjustesDaTriagem(dto.triagem, (await this.service.ajustesDaTriagem(user, unidade)).triagem);
     if (dto?.ajuste99 !== undefined) await this.pedido99.salvarAjustes(user, dto);
     if (dto?.ponte !== undefined) await this.ponte.salvar(user, unidade, dto.ponte);
     if (dto?.fila !== undefined) await this.filaEAvisos.salvar(user, dto.fila);
@@ -450,6 +459,7 @@ export class AtendimentoController {
     if (instagram) await this.instagram?.salvarAjuste(user, instagram);
     if (messenger) await this.messenger?.salvarAjuste(user, messenger);
     if (pausa) await this.pausa?.salvarAjustes(user, unidade, pausa);
+    if (dto?.triagem !== undefined) await this.service.salvarTriagem(user, unidade, dto.triagem);
     return this.ajustes(user, unidade);
   }
 

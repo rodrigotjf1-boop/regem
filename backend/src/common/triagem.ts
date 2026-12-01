@@ -283,6 +283,8 @@ export type NivelAgora = {
   subiuPelaEspera: number;
   /** O nível só pela espera, sem o prazo da plataforma — o que vira a base quando o caso volta para a fila (TR-4). */
   pelaEspera: Nivel;
+  /** Cada subida pela espera, com a hora em que o alvo venceu (o histórico da cor — TR-11). */
+  subidas: { em: Date; de: Nivel; para: Nivel; alvoMin: number }[];
   /** O sinal do prazo da plataforma de agora, quando pesa. */
   prazo: Sinal | null;
   /** Até quando alguém deve PEGAR o caso no nível de agora (null = "no dia", ou o caso já está com alguém). */
@@ -314,11 +316,13 @@ export function nivelAgora(c: CasoNaTriagem, agora: Date, a: AjustesDaTriagem): 
   let n: Nivel = base;
   let t = desde.getTime();
   let subiu = 0;
+  const subidas: NivelAgora['subidas'] = [];
   if (a.subir) {
     while (n > a.teto) {
       const alvo = alvoEmMinutos(n, a);
       if (alvo == null || ate.getTime() < t + alvo * 60_000) break;
       t += alvo * 60_000;
+      subidas.push({ em: new Date(t), de: n, para: (n - 1) as Nivel, alvoMin: alvo });
       n = (n - 1) as Nivel;
       subiu++;
     }
@@ -333,6 +337,7 @@ export function nivelAgora(c: CasoNaTriagem, agora: Date, a: AjustesDaTriagem): 
     base,
     subiuPelaEspera: subiu,
     pelaEspera: n,
+    subidas,
     prazo,
     alvoEm: comAlguem || alvo == null ? null : new Date((nivel === n ? t : agora.getTime()) + alvo * 60_000),
   };
@@ -401,28 +406,93 @@ export function casoDaLinha(c: LinhaDaTriagem): CasoNaTriagem {
   };
 }
 
+/** Uma linha do HISTÓRICO DA COR (TR-11) — o que se sabe pelo próprio caso: a chegada, a mudança à mão, a subida pela espera, o aviso. */
+export type MarcoDaCor = {
+  em: string;
+  tipo: 'chegou' | 'nivel' | 'manual' | 'espera' | 'aviso';
+  de: Nivel | null;
+  para: Nivel | null;
+  texto: string;
+};
+
 export function triagemParaATela(c: LinhaDaTriagem, agora: Date, a: AjustesDaTriagem) {
-  const r = nivelAgora(casoDaLinha(c), agora, a);
+  const caso = casoDaLinha(c);
+  const r = nivelAgora(caso, agora, a);
   const sinais = lerSinais([...(Array.isArray(c.sinais) ? (c.sinais as unknown[]) : []), ...sinaisDaPrioridade(c.prioridade), ...(r.prazo ? [r.prazo] : [])]);
   const m = c.nivelManual && typeof c.nivelManual === 'object' ? c.nivelManual : null;
+  const manual = m
+    ? {
+        de: ehNivel(m.de) ? (Number(m.de) as Nivel) : null,
+        para: ehNivel(m.para) ? (Number(m.para) as Nivel) : null,
+        motivo: typeof m.motivo === 'string' ? m.motivo : null,
+        porNome: typeof m.porNome === 'string' ? m.porNome : null,
+        em: typeof m.em === 'string' ? m.em : null,
+      }
+    : null;
+  const ia = ehNivel(c.nivelIa) ? { nivel: Number(c.nivelIa) as Nivel, motivo: typeof c.nivelIaMotivo === 'string' ? c.nivelIaMotivo : null } : null;
   return {
     nivel: r.nivel,
     nome: NOME_DO_NIVEL[r.nivel],
     base: r.base,
-    ia: ehNivel(c.nivelIa) ? { nivel: Number(c.nivelIa) as Nivel, motivo: typeof c.nivelIaMotivo === 'string' ? c.nivelIaMotivo : null } : null,
+    ia,
     sinais,
     subiuPelaEspera: r.subiuPelaEspera,
     alvoEm: r.alvoEm ? r.alvoEm.toISOString() : null,
-    manual: m
-      ? {
-          de: ehNivel(m.de) ? Number(m.de) : null,
-          para: ehNivel(m.para) ? Number(m.para) : null,
-          motivo: typeof m.motivo === 'string' ? m.motivo : null,
-          porNome: typeof m.porNome === 'string' ? m.porNome : null,
-          em: typeof m.em === 'string' ? m.em : null,
-        }
-      : null,
+    manual,
+    // O "por quê" curto da lista: o sinal novo que define o nível, a subida pela espera, a mudança à mão ou o que a IA disse.
+    porque: porqueCurto(sinais, r, manual, Array.isArray(m?.sinais) ? (m!.sinais as unknown[]).map(String) : [], ia),
+    historico: historicoDaCor(c, caso, r, manual),
   };
+}
+
+function porqueCurto(
+  sinais: Sinal[],
+  r: NivelAgora,
+  manual: { porNome: string | null; motivo: string | null; para: Nivel | null } | null,
+  vistosAMao: string[],
+  ia: { motivo: string | null } | null,
+): string {
+  const doNivel = sinais.filter((s) => s.nivel === r.nivel);
+  // 1. Um sinal que a pessoa NÃO viu ao mudar à mão e que define o nível de agora (o prazo que apertou, um sinal novo).
+  const novo = doNivel.find((s) => !vistosAMao.includes(s.codigo));
+  if (novo) return novo.texto;
+  // 2. A espera subiu o nível.
+  const ultima = r.subidas[r.subidas.length - 1];
+  if (ultima) return `subiu: passou do alvo do ${NOME_DO_NIVEL[ultima.de]}`;
+  // 3. A pessoa mudou à mão (os sinais que ela viu não desfazem a decisão — TR-5).
+  if (manual?.para && manual.motivo) return `mudado à mão${manual.porNome ? ` por ${manual.porNome}` : ''}: ${manual.motivo}`;
+  // 4. O sinal que pesa, o que a IA disse, o primeiro sinal.
+  if (doNivel[0]) return doNivel[0].texto;
+  if (ia?.motivo) return ia.motivo;
+  return sinais[0]?.texto ?? '';
+}
+
+/**
+ * O HISTÓRICO DA COR (TR-11) pelo que o próprio caso guarda — sem tabela nova: a chegada (com o nível, se ele não mudou depois),
+ * a última vez que o nível mudou (um sinal novo, a volta para a fila ou a mudança à mão, com quem e o motivo), cada subida pela
+ * espera com a hora em que o alvo venceu e o aviso ao gerente. A mudança à mão também fica na auditoria imutável.
+ */
+function historicoDaCor(c: LinhaDaTriagem, caso: CasoNaTriagem, r: NivelAgora, manual: { de: Nivel | null; para: Nivel | null; motivo: string | null; porNome: string | null; em: string | null } | null): MarcoDaCor[] {
+  const iso = (d: unknown) => {
+    const x = d instanceof Date ? d : new Date(String(d ?? ''));
+    return Number.isFinite(x.getTime()) ? x.toISOString() : null;
+  };
+  const h: MarcoDaCor[] = [];
+  const chegou = iso(caso.criadoEm);
+  const mudou = iso(caso.nivelDesde);
+  if (chegou) h.push({ em: chegou, tipo: 'chegou', de: null, para: mudou ? null : r.base, texto: mudou ? 'Chegou na fila' : 'Entrou na fila' });
+  const manualEm = iso(manual?.em);
+  if (manual && manualEm && manual.para)
+    h.push({ em: manualEm, tipo: 'manual', de: manual.de, para: manual.para, texto: `${manual.porNome ?? 'Alguém da equipe'} mudou à mão — motivo: "${manual.motivo ?? ''}"` });
+  // O relógio recomeçou sem ser a mudança à mão (um sinal novo subiu o caso, ou ele voltou para a fila).
+  if (mudou && (!manualEm || Math.abs(new Date(manualEm).getTime() - new Date(mudou).getTime()) > 2000))
+    h.push({ em: mudou, tipo: 'nivel', de: null, para: r.base, texto: 'Mudou de nível: um sinal novo, ou o caso voltou para a fila' });
+  for (const s of r.subidas)
+    h.push({ em: s.em.toISOString(), tipo: 'espera', de: s.de, para: s.para, texto: `passou do tempo-alvo (${s.alvoMin} min) sem ninguém pegar` });
+  const e = c.detalhe?.escalado;
+  const avisoEm = iso(e?.em);
+  if (avisoEm && ehNivel(e?.nivel)) h.push({ em: avisoEm, tipo: 'aviso', de: null, para: Number(e.nivel) as Nivel, texto: 'O gerente foi avisado' });
+  return h.sort((x, y) => x.em.localeCompare(y.em));
 }
 
 const APELIDO = /^[a-z_][a-z0-9_]*$/i;

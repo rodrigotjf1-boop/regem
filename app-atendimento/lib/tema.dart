@@ -9,6 +9,15 @@ const kTinta2 = Color(0xFF48586A); // texto secundário
 const kPerigo = Color(0xFFB42318);
 const kAviso = Color(0xFF9A5B00);
 
+/// A cor de cada NÍVEL da triagem (a tinta do selo do protótipo `regem-triagem-atendimento.html` — o nome vai escrito).
+Color corDoNivel(int nivel) => switch (nivel) {
+      1 => const Color(0xFF8C1C1C),
+      2 => const Color(0xFF863708),
+      3 => const Color(0xFF634800),
+      4 => const Color(0xFF135733),
+      _ => const Color(0xFF1C4B7C),
+    };
+
 /// A cor de cada canal no "chip" do caso (o nome vai escrito — a cor só ajuda a achar).
 Color corDoCanal(String? canal) => switch (canal) {
       'whatsapp' => kVerde,

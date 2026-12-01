@@ -182,8 +182,11 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
     final agora = DateTime.now();
     for (final c in casos) {
       final novo = !vistos.contains(c.id);
-      final ficouUrgente = c.urgente && !_urgentesVistos.contains(c.id);
-      final escalou = c.escalado != null && !_escaladosVistos.contains(c.id);
+      // A TRIAGEM (Q2, mig 534/538): o aviso forte é o do nível — "toca na hora no Imediato; no Muito urgente, quando passa
+      // do alvo" (o aviso ao gerente, um por nível: o caso que sobe avisa de novo).
+      final ficouUrgente = c.imediato && !_urgentesVistos.contains(c.id);
+      final chaveDoAviso = '${c.id}:${c.escalado?.nivel ?? ''}';
+      final escalou = c.escalado != null && !_escaladosVistos.contains(chaveDoAviso);
       if (!primeira && c.daPlataforma) {
         if (_eu.decide && c.aberto) {
           final prazo = c.prazoEm != null ? ' · vence em ${tempoAte(c.prazoEm, agora)}' : '';
@@ -199,18 +202,21 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
         }
       } else if (!primeira) {
         if (escalou && _eu.decide) {
-          Avisos.mostrar('⏰ Ninguém pegou em ${c.escalado!.minutos} min', c.titulo, urgente: true);
+          final n = c.escalado!.nivel;
+          final nivel = n != null ? '${emojiDoNivel[n]} ${nomeDoNivel[n]} · ' : '';
+          Avisos.mostrar('⏰ ${nivel}Ninguém pegou em ${c.escalado!.minutos} min', '${c.titulo}${c.porque != null ? ' — ${c.porque}' : ''}', urgente: true);
         } else if (novo && c.aberto && c.responsavelId == null) {
-          if (_estado == 'disponivel' || c.prazoEm != null) {
-            Avisos.mostrar(c.urgente ? '🚨 Atendimento urgente' : '🔔 ${c.rotulo}', '${c.titulo}${c.linhaCurta != null ? ' — ${c.linhaCurta}' : ''}', urgente: c.urgente);
+          // O título do aviso começa pelo nível escrito (o protótipo da triagem, "Avisos com o celular bloqueado").
+          if (_estado == 'disponivel' || c.prazoEm != null || c.imediato) {
+            Avisos.mostrar('${c.seloDoNivel} · ${c.rotulo}', '${c.titulo}${(c.porque ?? c.linhaCurta) != null ? ' — ${c.porque ?? c.linhaCurta}' : ''}', urgente: c.imediato);
           }
         } else if (ficouUrgente && c.responsavelId == null) {
-          Avisos.mostrar('🚨 Cliente chateado', c.titulo, urgente: true);
+          Avisos.mostrar('${c.seloDoNivel}${c.porque != null ? ' · ${c.porque}' : ''}', c.titulo, urgente: true);
         }
       }
       vistos.add(c.id);
-      if (c.urgente) _urgentesVistos.add(c.id);
-      if (c.escalado != null) _escaladosVistos.add(c.id);
+      if (c.imediato) _urgentesVistos.add(c.id);
+      if (c.escalado != null) _escaladosVistos.add(chaveDoAviso);
     }
     _vistos = vistos;
   }
@@ -437,7 +443,7 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
     final meu = c.responsavelId == _eu.colaboradorId;
     final daFila = c.situacao == 'fila';
     return Card(
-      color: c.urgente ? const Color(0xFFFFF5F5) : Colors.white,
+      color: c.imediato ? const Color(0xFFFFF5F5) : Colors.white,
       child: InkWell(
         onTap: () => _abrir(c),
         child: Padding(
@@ -448,8 +454,9 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(
                   child: Wrap(spacing: 6, runSpacing: 4, children: [
+                    // A triagem: o nível (o nome sempre escrito) — no lugar do "🚨 Urgente" de antes.
+                    if (c.aberto) Selo(c.seloDoNivel, cor: corDoNivel(c.nivel)),
                     Selo(c.rotuloCanal, cor: corDoCanal(c.canal), cheio: true),
-                    if (c.urgente) const Selo('🚨 Urgente', cor: kPerigo),
                     Selo(c.rotulo),
                     if (c.situacao == 'aguardando') const Selo('Aguardando o cliente', cor: kTinta2),
                     if (c.escalado != null) const Selo('⏰ Gerente avisado', cor: kAviso),
@@ -465,6 +472,10 @@ class _TelaInicioState extends State<TelaInicio> with WidgetsBindingObserver {
               if (c.linhaCurta != null) ...[
                 const SizedBox(height: 2),
                 Text(c.linhaCurta!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTinta2)),
+              ],
+              if (c.aberto && c.porque != null) ...[
+                const SizedBox(height: 2),
+                Text('Por quê: ${c.porque}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kTinta2, fontSize: 13)),
               ],
               const SizedBox(height: 4),
               Text(

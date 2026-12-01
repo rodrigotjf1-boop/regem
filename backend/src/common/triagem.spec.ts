@@ -13,6 +13,7 @@ import {
   nivelPadraoDoTipo,
   sinal,
   sinalDoPrazo,
+  triagemParaATela,
   type CasoNaTriagem,
 } from './triagem';
 
@@ -152,6 +153,47 @@ describe('triagem — o aviso ao gerente por nível (T1b-2)', () => {
     expect(nivelDoEscalado({ escalado: { em: 'x', minutos: 3, nivel: 2 } })).toBe(2);
     expect(nivelDoEscalado({ escalado: { em: 'x', minutos: 3 } })).toBeNull();
     expect(nivelDoEscalado(null)).toBeNull();
+  });
+});
+
+describe('triagem — o que a tela recebe (T2): o "por quê" curto e o histórico da cor', () => {
+  it('subiu pela espera: o histórico tem a chegada, a hora em que o alvo venceu e o aviso; o porquê diz que subiu', () => {
+    const linha = {
+      nivel: 3,
+      nivelIa: 3,
+      nivelIaMotivo: 'Faltou o refrigerante',
+      tipo: 'erro',
+      prioridade: 'normal',
+      sinais: [],
+      nivelDesde: null,
+      criadoEm: t0,
+      detalhe: { escalado: { em: min(20).toISOString(), minutos: 20, nivel: 2 } },
+    };
+    const t = triagemParaATela(linha, min(20), TRIAGEM_PADRAO);
+    expect(t).toMatchObject({ nivel: 2, base: 3, subiuPelaEspera: 1, porque: 'subiu: passou do alvo do Urgente' });
+    expect(t.historico.map((h) => [h.tipo, h.de, h.para, h.em])).toEqual([
+      ['chegou', null, 3, t0.toISOString()],
+      ['espera', 3, 2, min(15).toISOString()],
+      ['aviso', null, 2, min(20).toISOString()],
+    ]);
+  });
+  it('mudado à mão: a linha com quem e o motivo; o sinal que pesa vira o porquê', () => {
+    const linha = {
+      nivel: 4,
+      tipo: 'humano',
+      prioridade: 'normal',
+      sinais: [sinal('cliente_irritado')],
+      nivelDesde: min(5),
+      criadoEm: t0,
+      nivelManual: { de: 2, para: 4, motivo: 'era dúvida', porNome: 'Ana', em: min(5).toISOString(), sinais: ['cliente_irritado'] },
+    };
+    const t = triagemParaATela(linha, min(6), TRIAGEM_PADRAO);
+    expect(t.nivel).toBe(4);
+    expect(t.porque).toBe('mudado à mão por Ana: era dúvida');
+    expect(t.historico.map((h) => h.tipo)).toEqual(['chegou', 'manual']);
+    expect(t.historico[1]).toMatchObject({ de: 2, para: 4, texto: 'Ana mudou à mão — motivo: "era dúvida"' });
+    // o sinal mais urgente que ainda pesa vira o porquê
+    expect(triagemParaATela({ ...linha, nivel: 2, nivelManual: null }, min(6), TRIAGEM_PADRAO).porque).toBe('Cliente irritado');
   });
 });
 

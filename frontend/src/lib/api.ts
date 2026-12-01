@@ -1550,6 +1550,12 @@ export const api = {
     req(`/atendimento/${id}/passar`, { method: 'POST', body: JSON.stringify({ para }) }),
   atendimentoAguardar: (id: string, aguardando: boolean) =>
     req(`/atendimento/${id}/aguardar`, { method: 'POST', body: JSON.stringify({ aguardando }) }),
+  // A TRIAGEM (mig 534): "Mudar o nível" com o motivo e o nível que o diálogo mostrou (`visto` — mudou no meio, 409
+  // `NIVEL_MUDOU`); os ajustes da loja em uso (gerente e presidente — o servidor confere).
+  atendimentoMudarNivel: (id: string, nivel: number, motivo: string, visto: number) =>
+    req(`/atendimento/${id}/nivel`, { method: 'POST', body: JSON.stringify({ nivel, motivo, visto }) }),
+  atendimentoTriagem: () => req('/atendimento/triagem'),
+  salvarAtendimentoTriagem: (dto: Record<string, unknown>) => req('/atendimento/triagem', { method: 'PUT', body: JSON.stringify(dto) }),
   // "Conversas agora" (ponte do chat): as conversas que o robô atende, e "Assumir a conversa" (o caso nasce com quem assumiu).
   atendimentoConversasAgora: () => req('/atendimento/conversas-agora'),
   // No WhatsApp vai junto o nome do perfil (o caso nasce com ele).
