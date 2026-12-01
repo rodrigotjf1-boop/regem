@@ -120,3 +120,52 @@ export function alvosDoDocumento(regras: RegrasDeImpressao, documento: Documento
   const todos = lista([...(b.pdv && impressoraDoPdv ? [{ id: impressoraDoPdv, vias: b.pdvVias }] : []), ...b.impressoras]);
   return todos.length ? todos : null;
 }
+
+// ACRESCENTAR impressoras a um documento (assistente "Novo PC com impressora"). IMP-R4-02 (auditoria da Impressão, rodada 4,
+// 30/11/2026): o assistente lia a regra, somava a impressora dele e mandava a LISTA inteira — dois assistentes ao mesmo tempo
+// (regra vazia na leitura dos dois) gravavam cada um a sua lista e só uma impressora ficava. Agora o assistente manda só o que
+// ACRESCENTA (`impressaoAcrescentar`), e o servidor une por id sobre a regra vigente, lida com a linha travada. A edição manual
+// da lista (`impressaoRegras`) continua substituindo o documento.
+export type DocumentoDoAcrescimo = 'delivery' | 'retirada' | 'balcao';
+export type AcrescimoDeImpressao = Partial<Record<DocumentoDoAcrescimo, string[]>>;
+const DOCUMENTOS_DO_ACRESCIMO: DocumentoDoAcrescimo[] = ['delivery', 'retirada', 'balcao'];
+
+/** O pedido de acrescentar, conferido na forma: `{ delivery?: ids, retirada?: ids, balcao?: ids }` (ids sem repetir). */
+export function lerAcrescimo(bruto: unknown): AcrescimoDeImpressao {
+  const r = objeto(bruto);
+  if (!r) throw new BadRequestException('Impressoras a acrescentar inválidas.');
+  const saida: AcrescimoDeImpressao = {};
+  for (const [doc, v] of Object.entries(r)) {
+    if (!DOCUMENTOS_DO_ACRESCIMO.includes(doc as DocumentoDoAcrescimo) || !Array.isArray(v) || v.some((x) => typeof x !== 'string' || !UUID.test(x)))
+      throw new BadRequestException('Impressoras a acrescentar inválidas.');
+    if (v.length) saida[doc as DocumentoDoAcrescimo] = [...new Set(v as string[])];
+  }
+  return saida;
+}
+
+/** Todos os ids do acréscimo, para conferir (impressora desta empresa e em uso) com `conferirRegras`. */
+export function regrasDoAcrescimo(acrescimo: AcrescimoDeImpressao): RegrasDeImpressao {
+  const ids = [...new Set(DOCUMENTOS_DO_ACRESCIMO.flatMap((d) => acrescimo[d] ?? []))];
+  return ids.length ? { delivery: { impressoras: ids.map((id) => ({ id, vias: 1 })) } } : {};
+}
+
+/**
+ * Os documentos que mudam com o acréscimo, sobre a regra VIGENTE: a união por id — a impressora que já está fica como estava
+ * (com as vias dela, na mesma posição); a nova entra no fim com 1 via. Retirada que saía "nas mesmas do delivery" passa a ter
+ * a lista própria (o que o assistente sempre fez); balcão sem regra nasce com a impressora do PDV, 1 via.
+ */
+export function acrescentarNasRegras(vigente: unknown, acrescimo: AcrescimoDeImpressao): RegrasDeImpressao {
+  const regras = normalizarRegras(vigente);
+  const unir = (atual: AlvoDaRegra[], ids: string[]) => [...atual, ...ids.filter((id) => !atual.some((a) => a.id === id)).map((id) => ({ id, vias: 1 }))];
+  const saida: RegrasDeImpressao = {};
+  if (acrescimo.delivery?.length) saida.delivery = { impressoras: unir(regras.delivery?.impressoras ?? [], acrescimo.delivery) };
+  if (acrescimo.retirada?.length) {
+    const antes = regras.retirada && !regras.retirada.mesmasDoDelivery ? regras.retirada.impressoras : [];
+    saida.retirada = { mesmasDoDelivery: false, impressoras: unir(antes, acrescimo.retirada) };
+  }
+  if (acrescimo.balcao?.length) {
+    const base = regras.balcao ?? { pdv: true, pdvVias: 1, impressoras: [] };
+    saida.balcao = { ...base, impressoras: unir(base.impressoras, acrescimo.balcao) };
+  }
+  return saida;
+}

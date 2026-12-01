@@ -37,7 +37,7 @@ import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { linhasDaViaPagaNoCaixa, nomeDaForma } from '../../common/via-paga-no-caixa';
 import { exigirBooleano } from '../../common/exigir';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
-import { conferirRegras, DocumentoImpressao } from '../../common/regras-impressao';
+import { acrescentarNasRegras, conferirRegras, DocumentoImpressao, lerAcrescimo, regrasDoAcrescimo } from '../../common/regras-impressao';
 import { logisticaDosPedidos } from './logistica-canal';
 import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
@@ -5990,8 +5990,73 @@ export class DeliveryService {
     finalizado: true,
   };
 
+  // IMP-R4-10 e IMP-R4-02 (auditoria da Impressão, rodada 4, 30/11/2026): os campos que não vieram, o cabeçalho/rodapé
+  // (`cupomLayout`) e os perfis eram mesclados sobre a cópia LIDA antes da gravação — o rodapé "Volte sempre!" salvo numa tela e o
+  // cabeçalho "Loja Penha" salvo na outra ao mesmo tempo deixavam o rodapé ANTIGO. Agora toda recusa acontece antes (V86), e a
+  // gravação relê a linha TRAVADA (`for update`) na transação e mescla sobre ela (V82); a linha que nasce agora entra pela chave
+  // e, se outro salvamento a criou junto, a gravação segue pela linha travada.
   async setConfig(tenantId: string, unidadeId: string | null, dto: any) {
+    // Onde cada documento sai (mig 327): ausente mantém (V16); mescla por documento; `null` num documento volta a "sem regra". As
+    // impressoras são conferidas (desta empresa, em uso) — antes de qualquer gravação.
+    let regrasEnviadas: { removidas: string[]; conferidas: Record<string, unknown> } | null = null;
+    if (dto.impressaoRegras !== undefined) {
+      const enviadas = dto.impressaoRegras;
+      if (!enviadas || typeof enviadas !== 'object' || Array.isArray(enviadas))
+        throw new BadRequestException('Regras de impressão inválidas.');
+      const removidas: string[] = [];
+      const postas: Record<string, unknown> = {};
+      for (const [doc, regra] of Object.entries(enviadas)) {
+        if (regra === null) removidas.push(doc);
+        else postas[doc] = regra;
+      }
+      regrasEnviadas = { removidas, conferidas: await conferirRegras(this.db, tenantId, postas) };
+    }
+    // O assistente "Novo PC com impressora" manda só o que ACRESCENTA (IMP-R4-02): a união por id é feita sobre a regra travada.
+    const acrescimo = dto.impressaoAcrescentar !== undefined ? lerAcrescimo(dto.impressaoAcrescentar) : null;
+    if (acrescimo) await conferirRegras(this.db, tenantId, regrasDoAcrescimo(acrescimo));
     const row = await this.configRaw(tenantId, unidadeId);
+    // IMP-R1-10 (rodada 3): a loja SEM linha própria herda a da rede — a linha da rede só muda na escolha da rede; para a loja,
+    // nasce a linha DELA, com a herdada por base (os campos que não vieram ficam como ela via) — V59.
+    const herdada = !!row && unidadeId != null && row.unidadeId !== unidadeId;
+    await this.db.transaction(async (tx: any) => {
+      if (!row || herdada) {
+        const base: any = {};
+        if (herdada) {
+          const { id: _id, tenantId: _t, unidadeId: _u, createdAt: _c, updatedAt: _a, ...daRede } = row as any;
+          Object.assign(base, daRede);
+        }
+        // id pela chave (mig 339): a linha que a nuvem e o servidor da loja criam é a MESMA. Outro salvamento pode criá-la ao
+        // mesmo tempo (dois únicos — ERR-391): "não faz nada" e segue para a gravação sobre a linha travada.
+        const criada = await tx
+          .insert(deliveryConfig)
+          .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...base, ...this.valoresDaConfig(row, dto, regrasEnviadas, acrescimo) })
+          .onConflictDoNothing()
+          .returning({ id: deliveryConfig.id });
+        if (criada.length) return;
+      }
+      const [atual] = await tx
+        .select()
+        .from(deliveryConfig)
+        .where(and(eq(deliveryConfig.tenantId, tenantId), unidadeId ? eq(deliveryConfig.unidadeId, unidadeId) : isNull(deliveryConfig.unidadeId)))
+        .orderBy(deliveryConfig.createdAt, deliveryConfig.id)
+        .limit(1)
+        .for('update');
+      if (!atual) throw new ConflictException('A configuração mudou durante a gravação. Atualize a tela e tente de novo.');
+      await tx
+        .update(deliveryConfig)
+        .set({ ...this.valoresDaConfig(atual, dto, regrasEnviadas, acrescimo), updatedAt: new Date() })
+        .where(eq(deliveryConfig.id, atual.id));
+    });
+    return this.getConfig(tenantId, unidadeId);
+  }
+
+  /** Os valores a gravar: o que veio sobre a linha `row` (a travada; na linha que nasce, a herdada). Sem efeito — só a conta. */
+  private valoresDaConfig(
+    row: any,
+    dto: any,
+    regrasEnviadas: { removidas: string[]; conferidas: Record<string, unknown> } | null,
+    acrescimo: ReturnType<typeof lerAcrescimo> | null,
+  ) {
     // Colunas: mescla o que veio com o atual (ou o padrão), só chaves conhecidas.
     const colunasAtuais: any =
       (row?.colunas as any) ?? DeliveryService.COLUNAS_PADRAO;
@@ -6044,60 +6109,17 @@ export class DeliveryService {
     if (dto.cupomPerfis && typeof dto.cupomPerfis === 'object') {
       vals.cupomPerfis = { ...((row?.cupomPerfis as any) ?? {}), ...dto.cupomPerfis };
     }
-    // Onde cada documento sai (mig 327): ausente mantém (V16); mescla por documento; `null` num
-    // documento volta a "sem regra". As impressoras são conferidas (desta empresa, em uso).
-    // IMP-R3-06 (auditoria da Impressão, rodada 3, 30/11/2026): a mescla era sobre a cópia LIDA — dois salvamentos de documentos
-    // diferentes ao mesmo tempo (um o balcão, outro o delivery): o 2º gravava por cima e só restava o dele. Agora a gravação
-    // mescla NO BANCO, sobre o valor vigente (V82): tira os documentos com `null` e põe só os enviados (`mesclaDasRegras`).
-    let mesclaDasRegras: SQL | null = null;
-    if (dto.impressaoRegras !== undefined) {
-      const enviadas = dto.impressaoRegras;
-      if (!enviadas || typeof enviadas !== 'object' || Array.isArray(enviadas))
-        throw new BadRequestException('Regras de impressão inválidas.');
-      const removidas: string[] = [];
-      const postas: Record<string, unknown> = {};
-      for (const [doc, regra] of Object.entries(enviadas)) {
-        if (regra === null) removidas.push(doc);
-        else postas[doc] = regra;
-      }
-      const conferidas = await conferirRegras(this.db, tenantId, postas);
-      // O valor inteiro, para a linha que nasce agora (sobre a regra vigente: a própria ou a herdada da rede).
+    // Onde cada documento sai: tira os documentos com `null` e põe só os enviados, sobre a regra da linha (IMP-R3-06: dois
+    // salvamentos de documentos diferentes ao mesmo tempo ficam os dois — a linha é a travada); depois, o acréscimo (IMP-R4-02).
+    if (regrasEnviadas || acrescimo) {
       const juntas: Record<string, unknown> = { ...((row?.impressaoRegras as any) ?? {}) };
-      for (const doc of removidas) delete juntas[doc];
-      vals.impressaoRegras = { ...juntas, ...conferidas };
-      let expr: SQL = sql`coalesce(${deliveryConfig.impressaoRegras}, '{}'::jsonb)`;
-      for (const doc of removidas) expr = sql`(${expr} - ${doc}::text)`;
-      mesclaDasRegras = sql`(${expr} || ${JSON.stringify(conferidas)}::jsonb)`;
-    }
-    const naLinha = (v: any) => (mesclaDasRegras ? { ...v, impressaoRegras: mesclaDasRegras } : v);
-    // IMP-R1-10 (rodada 3): a loja SEM linha própria herda a da rede — e salvar para ela gravava na linha da REDE: a outra loja
-    // que herdava passava a receber a regra nova. Agora a linha da rede só muda na escolha da rede; para a loja, nasce a linha
-    // DELA, com a herdada por base (os campos que não vieram ficam como ela via) — V59.
-    const herdada = !!row && unidadeId != null && row.unidadeId !== unidadeId;
-    if (row && !herdada) {
-      await this.db
-        .update(deliveryConfig)
-        .set(naLinha({ ...vals, updatedAt: new Date() }))
-        .where(eq(deliveryConfig.id, row.id));
-    } else {
-      const base: any = {};
-      if (herdada) {
-        const { id: _id, tenantId: _t, unidadeId: _u, createdAt: _c, updatedAt: _a, ...daRede } = row as any;
-        Object.assign(base, daRede);
+      if (regrasEnviadas) {
+        for (const doc of regrasEnviadas.removidas) delete juntas[doc];
+        Object.assign(juntas, regrasEnviadas.conferidas);
       }
-      // id pela chave (mig 339): a linha que a nuvem e o servidor da loja criam é a MESMA. Outro salvamento pode criá-la
-      // ao mesmo tempo (dois únicos — ERR-391): "não faz nada" e grava por cima pela chave (mesclando as regras no banco).
-      const criada = await this.db
-        .insert(deliveryConfig)
-        .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...base, ...vals })
-        .onConflictDoNothing()
-        .returning({ id: deliveryConfig.id });
-      if (!criada.length)
-        await this.db
-          .update(deliveryConfig)
-          .set(naLinha({ ...vals, updatedAt: new Date() }))
-          .where(and(eq(deliveryConfig.tenantId, tenantId), unidadeId ? eq(deliveryConfig.unidadeId, unidadeId) : isNull(deliveryConfig.unidadeId)));
+      if (acrescimo) Object.assign(juntas, acrescentarNasRegras(juntas, acrescimo));
+      vals.impressaoRegras = juntas;
     }
-    return this.getConfig(tenantId, unidadeId);
+    return vals;
   }
 }
