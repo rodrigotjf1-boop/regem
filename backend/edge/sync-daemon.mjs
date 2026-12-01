@@ -75,7 +75,7 @@ import {
 // A conexão com a nuvem (1.30.16): UM agente do undici para todas as chamadas — keep-alive de 60 s e abertura de 3 s
 // com nova tentativa na hora. As regras ficam em rede-regras.mjs (testadas); o fetch do pacote usa o agente explícito.
 import { Agent as AgenteDoUndici, fetch as fetchDoUndici, buildConnector as conectorDoUndici } from 'undici';
-import { opcoesDoAgente, ehFalhaDeAbertura, pausaAntesDeTentarDeNovo, resumoDaJanela } from './rede-regras.mjs';
+import { opcoesDoAgente, ehFalhaDeAbertura, pausaAntesDeTentarDeNovo, anotarBatidaDaRede, relogioDaMedida } from './rede-regras.mjs';
 // ERR-616 (1.30.16): na tabela com chave de negócio, a loja adota o id da nuvem em vez de pular a linha (23505).
 import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // Os contadores TCP do Windows (1.30.16): vão na batida só como INFORMAÇÃO — são do PC inteiro (a rede local entra junto);
@@ -1369,8 +1369,9 @@ async function aplicarPull(data, cursores, cli) {
 
 // Aplica exclusões recebidas. Só em tabela que existe aqui e tem tenant_id; a nuvem só gera
 // registro para tabela sincronizada. Apagar o pai antes do filho sem cascata dá 23503 (ex.:
-// cliente "esquecido" cujo pedido ainda não chegou desvinculado): fica numa fila em sync_state
-// e é retentado nos próximos ciclos, até 50 vezes.
+// cliente "esquecido" cujo pedido ainda não chegou desvinculado): fica na `sync_fila` ('exclusao')
+// e é retentado nos próximos ciclos até o vínculo sumir (EDGE-R5-01: antes, até 50 vezes).
+const EXCLUSAO_AVISO_CICLOS = 50;
 // EDGE-R2-04 (auditoria do edge, rodada 2, 29/11/2026): `exec` é a conexão da TRANSAÇÃO do recebimento. A exclusão recusada
 // por um filho (23503) abortava a transação inteira: a exclusão seguinte, independente, dava 25P02 (e era "descartada" no
 // log), a gravação do cursor também — a página voltava inteira e, no ciclo seguinte, o mesmo bloqueio de novo: o recebimento
@@ -1416,8 +1417,17 @@ async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool)
     } catch (e) {
       if (emTransacao) await exec.query('rollback to savepoint sp_exclusao');
       if (ehErroDeRecurso(e)) throw e; // o banco, não a linha: derruba o ciclo (ERR-132)
-      if (e.code === '23503' && (x.n ?? 0) < 50) resta.push({ ...x, n: (x.n ?? 0) + 1 });
-      else console.warn(`  exclusão ${x.tabela}/${x.id} descartada: ${e.code || ''} ${e.message}`);
+      // EDGE-R5-01 (auditoria do edge, rodada 5, 01/12/2026): no 51º ciclo a exclusão bloqueada por um vínculo SAÍA da fila
+      // ("descartada") — liberado o vínculo depois disso, a linha excluída na nuvem ficava aqui para sempre. Agora a
+      // bloqueada por vínculo (23503) fica na fila até o desfecho (V147), sem teto de tentativas: entra no ciclo em que o
+      // vínculo sumir. Ao passar de `EXCLUSAO_AVISO_CICLOS` ela é sinalizada no log e na saúde da batida
+      // (`exclusoesBloqueadas`), para a distribuição ver o impedimento.
+      if (e.code === '23503') {
+        const n = (x.n ?? 0) + 1;
+        if (n % EXCLUSAO_AVISO_CICLOS === 0)
+          console.warn(`  exclusão ${x.tabela}/${x.id} bloqueada há ${n} ciclos por um vínculo (${e.constraint || e.message}) — continua na fila e entra quando o vínculo sumir`);
+        resta.push({ ...x, n });
+      } else console.warn(`  exclusão ${x.tabela}/${x.id} descartada: ${e.code || ''} ${e.message}`);
     }
   }
   if (resta.length || fila.length) {
@@ -2296,18 +2306,13 @@ async function coletarSaude() {
   // A rede (1.30.16). (1) conexoesNuvem — o que o PRÓPRIO sync viu da nuvem nos últimos 30 min (aberturas, falhas de
   // abertura e novas tentativas, contadas no agente): é o que o vigia usa (regra rede_instavel) e o selo "rede" do console.
   // (2) tcp — os contadores TCP do Windows, só como INFORMAÇÃO: são do PC inteiro e a rede local entra junto (rede-regras.mjs).
+  // EDGE-R5-12: a idade das batidas pelo relógio MONOTÔNICO — acertar o relógio do Windows não apaga o tráfego recente.
   try {
-    const agora = Date.now();
-    historicoNuvem.push({ em: agora, ...contagemNuvem });
-    contagemNuvem.aberturas = 0;
-    contagemNuvem.falhas = 0;
-    contagemNuvem.novasTentativas = 0;
-    while (historicoNuvem.length > 120) historicoNuvem.shift();
-    saude.conexoesNuvem = resumoDaJanela(historicoNuvem, agora);
+    saude.conexoesNuvem = anotarBatidaDaRede(historicoNuvem, contagemNuvem, relogioDaMedida());
   } catch { /* */ }
   try {
     if (sd.tcp) {
-      const agora = Date.now();
+      const agora = relogioDaMedida(); // o intervalo entre duas leituras, também sem o salto do relógio (EDGE-R5-12)
       saude.tcp = taxasTcp(tcpAnterior?.contadores, sd.tcp, tcpAnterior ? agora - tcpAnterior.em : 0);
       tcpAnterior = { contadores: sd.tcp, em: agora };
     }
@@ -2415,6 +2420,12 @@ async function coletarSaude() {
       saude.filaPresa = presas.reduce((acc, p) => ({ ...acc, [p.tipo]: (acc[p.tipo] ?? 0) + p.n }), {});
     }
   } catch { /* best-effort */ }
+  // EDGE-R5-01: as exclusões recebidas da nuvem que um vínculo daqui segura há mais de `EXCLUSAO_AVISO_CICLOS` ciclos (continuam
+  // na fila até o vínculo sumir) — o impedimento chega à distribuição.
+  try {
+    const r = await pool.query(`select count(*)::int as n from sync_fila where tipo = 'exclusao' and tentativas >= $1`, [EXCLUSAO_AVISO_CICLOS]);
+    if (r.rows[0]?.n) saude.exclusoesBloqueadas = r.rows[0].n;
+  } catch { /* best-effort (sem a fila: banco anterior à mig 264) */ }
   return { saude, discoLivreMb: sd.discoLivreMb };
 }
 
@@ -3662,22 +3673,37 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     return c;
   };
   let reenviadas = 0;
-  // Insumos em partes pequenas: as entradas deles vão juntas e têm teto por requisição (`TETO_ENTRADAS_DOS_NOVOS`).
+  // Insumos em partes pequenas: as entradas deles vão juntas e têm teto por requisição (`TETO_ENTRADAS_POR_ENVIO`).
   const PARTE = tabela === 'item_estoque' ? 20 : 1000;
-  for (let i = 0; i < ids.length; i += PARTE) {
-    const parte = ids.slice(i, i + PARTE);
+  const partes = [];
+  for (let i = 0; i < ids.length; i += PARTE) partes.push(ids.slice(i, i + PARTE));
+  while (partes.length) {
+    const parte = partes.shift();
     let linhas;
     let entradas = [];
     if (tabela === 'item_estoque') {
       const foto = await abrirFotografia(pool); // a falha da leitura já devolve a conexão
       linhas = (await foto.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
-      entradas = entradasNoModo(await foto.entradasDosNovos(linhas, '1970-01-01T00:00:00Z'), await recon.modoPush('movimento_estoque', fila));
+      // EDGE-R5-05 (auditoria do edge, rodada 5, 01/12/2026): o MESMO agrupamento do envio normal. Acima do teto por requisição
+      // a parte se divide ao meio (um insumo sozinho acima dele sobe sem as entradas, com aviso, como no envio normal).
+      const lidas = await foto.lerEntradasDosNovos(linhas, '1970-01-01T00:00:00Z');
+      if (lidas.excedeu && parte.length > 1) {
+        const meio = Math.ceil(parte.length / 2);
+        partes.unshift(parte.slice(0, meio), parte.slice(meio));
+        continue;
+      }
+      if (lidas.excedeu)
+        console.warn(`  conferência: item_estoque ${parte[0]} — as entradas do insumo passam de ${TETO_ENTRADAS_POR_ENVIO}; o cadastro sobe sem elas`);
+      entradas = entradasNoModo(lidas.linhas, await recon.modoPush('movimento_estoque', fila));
     } else {
       linhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
     }
+    // EDGE-R5-05: as entradas em lotes internos de `TETO_ENTRADAS_DOS_NOVOS` na MESMA requisição do cadastro (`lotesDasEntradas`,
+    // como o envio normal). Antes iam num lote ÚNICO: com 5.001 entradas a nuvem recusava (no máximo 5.000 linhas por lote —
+    // `sync/dto/push.dto.ts`), o reparo isolava a linha, recusava de novo e marcava o cadastro válido como 'recusada'.
     const enviar = async (bloco, comEntradas) => {
       const resposta = comEntradas.length
-        ? await enviarLotes([{ tabela, linhas: bloco.map(sem) }, { tabela: 'movimento_estoque', linhas: comEntradas }])
+        ? await enviarLotes([{ tabela, linhas: bloco.map(sem) }, ...lotesDasEntradas(comEntradas)])
         : await enviarLote({ tabela, linhas: bloco.map(sem) });
       await guardarPendentes(tabela, resposta);
       if (comEntradas.length) await guardarPendentes('movimento_estoque', resposta);
