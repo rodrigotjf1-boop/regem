@@ -64,7 +64,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { MOTIVO_PERDA_CANCELAMENTO } from '../desperdicio/motivos';
 import { lerItensDaPerda, type ItemDaPerda } from './itens-da-perda';
-import { atribuirConsumoRegistrado, ratearConsumoRegistrado, type ItemDaVenda } from './consumo-registrado';
+import { atribuirConsumoRegistrado, consumoGravadoPorLinha, ratearConsumoRegistrado, type ItemDaVenda } from './consumo-registrado';
 export type { ItemDaPerda } from './itens-da-perda';
 import {
   adicionaisDoCanalPorItem,
@@ -138,6 +138,24 @@ export function quantidadeDaLinha(q: unknown): number {
 export function unidadesQueCabem(saldo: number, porUnidade: number): number {
   const q = saldo / porUnidade;
   return Math.floor(q + Math.max(1e-9, Math.abs(q) * 1e-12));
+}
+
+/** Soma o consumo de uma linha ao da comanda (insumo → quantidade). */
+function somarConsumo(total: Map<string, number>, daLinha: ReadonlyMap<string, number>): void {
+  for (const [insumo, q] of daLinha) total.set(insumo, (total.get(insumo) ?? 0) + q);
+}
+
+// A coluna do consumo por linha (mig 536) existe neste banco? Guardado só o SIM (a coluna não some depois de criada): o servidor
+// da loja que ainda não aplicou a mig 536 pergunta de novo a cada venda e, sem ela, a venda segue sem gravar o consumo por linha
+// — uma instrução que falhasse dentro da transação desfaria a venda inteira.
+let temColunaDoConsumoPorLinha = false;
+async function temConsumoPorLinha(tx: any): Promise<boolean> {
+  if (temColunaDoConsumoPorLinha) return true;
+  const r: any = await tx.execute(sql`
+    select 1 from information_schema.columns
+     where table_schema = current_schema() and table_name = 'comanda_item' and column_name = 'consumo_registrado'`);
+  temColunaDoConsumoPorLinha = (r.rows ?? r).length > 0;
+  return temColunaDoConsumoPorLinha;
 }
 
 @Injectable()
@@ -718,14 +736,21 @@ export class VendasService {
   }
 
   // Insere um movimento de saída por item agregado (ref = venda/comanda → reversível).
+  // `linhas` = o consumo de CADA linha da comanda (EST-R3-02, reteste da rodada 5): gravado em `comanda_item.consumo_registrado`
+  // (mig 536) quando ESTA chamada gravou todas as saídas — a baixa repetida (o índice recusa) não regrava, e a perda do
+  // cancelamento parte do que cada linha levou, não da composição de agora.
   private async lancarSaidas(
     tx: any,
     tenantId: string,
     consumo: Map<string, number>,
     comandaId: string,
+    linhas: { id: string; consumo: Map<string, number> }[] = [],
   ) {
+    let tentadas = 0;
+    let novas = 0;
     for (const [itemId, bruto] of consumo) {
       if (bruto <= 0) continue;
+      tentadas++;
       // Sem o ruído do binário (EST-R5-01, rodada 5): 3 × 0,100 kg somava 0,30000000000000004 e o saldo do insumo ficava em
       // −4e-17 depois de vender exatamente o que havia. 12 algarismos significativos guardam qualquer medida real.
       const qtd = Number(bruto.toPrecision(12));
@@ -767,12 +792,33 @@ export class VendasService {
       // PVPS/FEFO (mig 248). `mov` vazio = a baixa JÁ existia (o índice acima
       // recusou a segunda): o consumo do lote herda essa idempotência de graça, em
       // vez de consumir duas vezes o mesmo lote no delivery concluído em dobro.
-      if (mov) await consumirLotes(tx, tenantId, itemId, qtd, mov.id);
+      if (mov) {
+        novas++;
+        await consumirLotes(tx, tenantId, itemId, qtd, mov.id);
+      }
     }
+    if (tentadas > 0 && novas === tentadas) await this.gravarConsumoDasLinhas(tx, tenantId, linhas);
     // Avisa o cardápio para recomputar esgotados (auto-pausa por estoque). O
     // listener recomputa do ledger; se rodar antes do commit, o próximo movimento
     // ou o render do menu (que também computa) corrige — sem estado inconsistente.
     if (consumo.size) this.events.emit('estoque.baixado', { tenantId });
+  }
+
+  /**
+   * Grava o consumo de cada linha (`comanda_item.consumo_registrado`, mig 536 — EST-R3-02): insumo → quantidade para a
+   * quantidade inteira da linha. Uma instrução para a comanda inteira; só onde ainda está vazio (a primeira baixa vale). Banco
+   * sem a coluna (servidor da loja ainda sem a mig 536): não grava — o cancelamento segue a regra de antes.
+   */
+  private async gravarConsumoDasLinhas(tx: any, tenantId: string, linhas: { id: string; consumo: Map<string, number> }[]) {
+    if (!linhas.length || !(await temConsumoPorLinha(tx))) return;
+    const dados = linhas.map((l) => ({
+      id: l.id,
+      c: Object.fromEntries([...l.consumo].filter(([, q]) => q > 0).map(([insumo, q]) => [insumo, Number(q.toPrecision(12))])),
+    }));
+    await tx.execute(sql`
+      update comanda_item ci set consumo_registrado = x.c
+        from jsonb_to_recordset(${JSON.stringify(dados)}::jsonb) as x(id uuid, c jsonb)
+       where ci.tenant_id = ${tenantId} and ci.id = x.id and ci.consumo_registrado is null`);
   }
 
   // Item escolhido pelo OPERADOR no seletor compartilhado (pedido manual do delivery, item
@@ -1223,6 +1269,7 @@ export class VendasService {
       const foraDaProducao: ItemForaDaProducao[] = []; // o resto da venda — só na via completa da produção
       const viaClienteItens: any[] = []; // p/ cupom do cliente
       const consumo = new Map<string, number>(); // baixa agregada por item
+      const consumoDasLinhas: { id: string; consumo: Map<string, number> }[] = []; // o de cada linha (EST-R3-02, mig 536)
       const vendaDaFicha = await this.vendaDeBalcao(tx, tenantId); // embalagem do balcão
 
       for (const it of dto.itens) {
@@ -1324,7 +1371,10 @@ export class VendasService {
           });
         }
 
-        await this.acumularProduto(tx, tenantId, p, fatorFicha, qtdVenda, snapshots, consumo, vendaDaFicha);
+        const daLinha = new Map<string, number>();
+        await this.acumularProduto(tx, tenantId, p, fatorFicha, qtdVenda, snapshots, daLinha, vendaDaFicha);
+        somarConsumo(consumo, daLinha);
+        consumoDasLinhas.push({ id: ci.id, consumo: daLinha });
 
         const compTexto = textoDasEscolhas(snapshots);
         viaClienteItens.push({
@@ -1346,7 +1396,7 @@ export class VendasService {
         else foraDaProducao.push({ quantidade: qtdVenda, descricao });
       }
 
-      await this.lancarSaidas(tx, tenantId, consumo, cmd.id);
+      await this.lancarSaidas(tx, tenantId, consumo, cmd.id, consumoDasLinhas);
 
       // Pedidos de produção duráveis (um por destino) — roteados por produto.
       const producaoPayloads = await this.producao.criarPedidos(
@@ -2175,6 +2225,7 @@ export class VendasService {
         const itensProducao: ItemProducao[] = [];
         const foraDaProducao: ItemForaDaProducao[] = []; // o resto da venda — só na via completa da produção
         const consumo = new Map<string, number>(); // baixa agregada por item
+        const consumoDasLinhas: { id: string; consumo: Map<string, number> }[] = []; // o de cada linha (EST-R3-02, mig 536)
         const vendaDaFicha = await this.vendaDeBalcao(tx, tenantId); // embalagem do balcão
 
         for (const it of itensTotem) {
@@ -2210,7 +2261,10 @@ export class VendasService {
               produtoRefId: sn.produtoRefId,
               quantidade: String(sn.quantidade),
             });
-          await this.acumularProduto(tx, tenantId, p, 1, qtd, it.escolhas, consumo, vendaDaFicha);
+          const daLinha = new Map<string, number>();
+          await this.acumularProduto(tx, tenantId, p, 1, qtd, it.escolhas, daLinha, vendaDaFicha);
+          somarConsumo(consumo, daLinha);
+          consumoDasLinhas.push({ id: ci.id, consumo: daLinha });
           if (p.vaiParaProducao)
             itensProducao.push({
               produto: p,
@@ -2225,7 +2279,7 @@ export class VendasService {
         }
 
         // Totem: venda concluída e paga → baixa estoque IMEDIATA (difere do delivery).
-        await this.lancarSaidas(tx, tenantId, consumo, cmd.id);
+        await this.lancarSaidas(tx, tenantId, consumo, cmd.id, consumoDasLinhas);
 
         const producaoPayloads = comNfce
           ? [] // a produção sai em `liberarProducaoTotem`, depois da nota
@@ -2733,12 +2787,14 @@ export class VendasService {
           ),
         );
       const consumo = new Map<string, number>();
+      const consumoDasLinhas: { id: string; consumo: Map<string, number> }[] = []; // o de cada linha (EST-R3-02, mig 536)
       for (const it of itens) {
         // pedido externo → baixa também a embalagem do delivery
         const doItem = await this.consumoDoItem(tx, tenantId, it, comEmbalagem ? PEDIDO_EXTERNO : SO_INGREDIENTES);
-        for (const [insumo, q] of doItem) consumo.set(insumo, (consumo.get(insumo) ?? 0) + q);
+        somarConsumo(consumo, doItem);
+        consumoDasLinhas.push({ id: it.id, consumo: doItem });
       }
-      await this.lancarSaidas(tx, tenantId, consumo, comandaId);
+      await this.lancarSaidas(tx, tenantId, consumo, comandaId, consumoDasLinhas);
       return 'baixou';
     };
     if (txDeQuemChama) return baixar(txDeQuemChama);
@@ -2924,6 +2980,19 @@ export class VendasService {
        group by item_id`);
     const registrado = new Map<string, number>((saidas.rows ?? saidas).map((x: any) => [String(x.itemId), Number(x.q) || 0]));
     if (!registrado.size) return null;
+    // O consumo GRAVADO POR LINHA na venda (EST-R3-02, reteste da rodada 5 — mig 536): o kit A (3 latas) e o kit B (1 suco), com
+    // as duas composições trocadas depois da venda, batiam com o total e a perda só de A lançava 1 suco "certo". Com o registro de
+    // todas as linhas, e a soma delas igual às saídas, a perda parte do que cada linha levou. Sem isso (venda antiga), a regra de
+    // antes. `to_jsonb(ci)`: o banco ainda sem a coluna devolve nulo em vez de derrubar a transação de quem chama.
+    const gravado: any = await db.execute(sql`
+      select ci.id::text as id, to_jsonb(ci) -> 'consumo_registrado' as gravado
+        from comanda_item ci
+       where ci.tenant_id = ${tenantId} and ci.comanda_id = ${comandaId}`);
+    const porLinha = consumoGravadoPorLinha(
+      registrado,
+      (gravado.rows ?? gravado).map((x: any) => ({ id: String(x.id), gravado: x.gravado })),
+    );
+    if (porLinha) return porLinha;
     const todos = await db
       .select()
       .from(comandaItem)
@@ -3844,8 +3913,11 @@ export class VendasService {
         throw new BadRequestException('Comanda sem itens');
 
       const consumo = new Map<string, number>();
+      const consumoDasLinhas: { id: string; consumo: Map<string, number> }[] = []; // o de cada linha (EST-R3-02, mig 536)
       const vendaDaFicha = await this.vendaDeBalcao(tx, tenantId); // comanda/mesa: embalagem do balcão
       for (const it of itens) {
+        const daLinha = new Map<string, number>();
+        consumoDasLinhas.push({ id: it.id, consumo: daLinha });
         const [p] = await tx
           .select()
           .from(produto)
@@ -3870,12 +3942,13 @@ export class VendasService {
             fator,
             Number(it.quantidade),
             comps,
-            consumo,
+            daLinha,
             vendaDaFicha,
           );
+          somarConsumo(consumo, daLinha);
         }
       }
-      await this.lancarSaidas(tx, tenantId, consumo, comandaId);
+      await this.lancarSaidas(tx, tenantId, consumo, comandaId, consumoDasLinhas);
 
       const taxa =
         dto.taxaServicoPct != null
