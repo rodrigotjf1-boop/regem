@@ -20,6 +20,10 @@
   aprovação de OUTRA venda → recusada, nada gravado) e a cobrança anterior à 535 (409 `TEF_CONFERIR_ANTERIOR`; o PDV
   pergunta "É desta venda — usar" / "É de outra venda — cobrar"). A trava da venda é a mesma na criação e no fechamento.
   **Vai no `.zip`** (API e PDV); o `tef-worker.mjs` não mudou; nada pede `.exe`.
+- **A triagem — o histórico da cor com cada sinal (01/12; Q2; sem migration).** A hora de cada sinal que chega com o caso
+  aberto e a linha "Sinal: …" no histórico. O servidor é **só nuvem** (as somas moram nela); a tela vai no próximo **`.zip`**.
+- **App de atendimento 1.2.0+3** (01/12): a versão do APK desta sessão — o selo, o "por quê" e os avisos pelo nível (T2) e o
+  "Mudar o nível" no caso. O APK é gerado da `origin/main` depois deste merge (o registro com o SHA-256 vem a seguir).
 - **C15 — o atendente muda o pedido quantas vezes o cliente pedir (01/12; Q3; sem migration; instruções .f50).** Caem os
   limites de uma mudança de item, um endereço e uma troca de tipo por pedido; fica a "uma por vez". **Só nuvem** (o robô e as
   instruções moram nela; o `alterar` do servidor da loja não muda) — o texto do ajuste "O robô faz mudanças simples" vai no

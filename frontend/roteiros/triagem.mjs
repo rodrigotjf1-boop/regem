@@ -53,6 +53,7 @@ const CASOS = [
       historico: [
         { em: em(-3), tipo: 'chegou', de: null, para: 1, texto: 'Entrou na fila' },
         { em: em(-3), tipo: 'aviso', de: null, para: 1, texto: 'O gerente foi avisado' },
+        { em: em(-1), tipo: 'sinal', de: null, para: 2, texto: '3 mensagens seguidas sem resposta' },
       ],
     },
   }),
@@ -205,6 +206,7 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
     const c = await texto(page, '[data-por-que]');
     ok(c.includes('Por que') && c.includes('A IA propôs') && c.includes('O Regem conferiu') && c.includes('Vale o maior') && c.includes('Alergia citada'), `${w}px · o bloco "Por que" com a IA, os sinais e "vale o maior"`);
     ok((await page.locator('text=Histórico da cor').count()) > 0, `${w}px · o histórico da cor`);
+    ok((await page.locator('text=Sinal: 3 mensagens seguidas sem resposta').count()) > 0, `${w}px · o histórico mostra o sinal que chegou com o caso aberto`);
     achados = await medir(page);
     ok(achados.length === 0, `${w}px · caso aberto: sem barra para o lado${achados.length ? ` (${umaLinha(achados.join(' | '))})` : ''}`);
     const antes = await dialogos(page);

@@ -533,6 +533,8 @@ descrever('fila da central de atendimento (Postgres)', () => {
     const [c] = await q(`select nivel, sinais from atendimento_chamado where id = $1`, [r.id]);
     expect(c.nivel).toBe(2);
     expect(c.sinais.map((s: any) => s.codigo)).toEqual(['mensagens_seguidas']);
+    // o histórico da cor: o sinal que chegou com o caso aberto guarda a hora
+    expect(Math.abs(new Date(c.sinais[0].em).getTime() - Date.now())).toBeLessThan(60_000);
     // de novo: o sinal já está no caso — não relê a conversa nem sobe outra vez
     expect(await conferirMensagensSeguidas(db, emitir, T, tel, ler, agora)).toBe(false);
     expect(leu).toBe(1);

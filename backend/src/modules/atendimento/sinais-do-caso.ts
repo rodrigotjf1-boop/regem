@@ -7,7 +7,7 @@ import type { MensagemDaConversa } from '../whatsapp/robo-do-outro-lado';
 import { recadoAtivoSql } from './horario-da-equipe';
 import { paraOResponsavelSql } from '../cardapio/assuntos-do-atendente';
 import { ajustesDaTriagemDaLoja } from './triagem-da-loja';
-import { baseDoCaso, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type Nivel, type Sinal } from '../../common/triagem';
+import { baseDoCaso, comAHora, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type Nivel, type Sinal } from '../../common/triagem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -124,7 +124,7 @@ export async function somarSinaisAoCaso(db: any, emitir: Emitir, tenantId: strin
   const antes = lerSinais(caso.sinais);
   const novos = sinais.filter((s) => !antes.some((x) => x.codigo === s.codigo));
   if (!novos.length) return false;
-  const juntos = lerSinais([...antes, ...novos]);
+  const juntos = lerSinais([...antes, ...comAHora(novos)]); // os novos com a hora (o histórico da cor)
   const subido = nivelDaSoma({
     base: baseDoCaso(caso),
     nivelManual: caso.nivelManual,
