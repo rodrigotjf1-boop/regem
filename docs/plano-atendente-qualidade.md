@@ -167,7 +167,10 @@ mesma rota e conferidos antes de gravar qualquer grupo; o "Avisar o gerente se n
 sino: o vermelho é o Imediato; o "ninguém pegou" avisa de novo a cada nível, com o nível no texto. O app de atendimento: o selo
 do nível na lista e no caso, o "por quê" e os avisos pelo nível (de novo a cada nível). Roteiro de tela `triagem` (291
 conferências, 16 larguras com o caso, o diálogo e a gaveta abertos).
-**Divergências do protótipo:** (1) o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
+**Divergências do protótipo:** (1) ~~o histórico da cor não lista cada sinal~~ — **feito em 01/12 (sem migration)**: o sinal
+que chega com o caso já aberto guarda a hora (`em` no jsonb dos sinais — as duas somas, a do robô e a do Regem, `comAHora`) e o
+histórico ganha a linha "Sinal: … — pede no mínimo <nível>"; o sinal de antes desta versão (sem hora) segue na linha genérica;
+antes: o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
 nível, cada subida pela espera com a hora e o aviso ao gerente —, não por cada sinal que chegou (a mudança à mão também está na
 auditoria); (2) no app, "Mudar o nível" ~~ainda não existe~~ — **feito em 01/12** (sem migration): o botão junto do "Por que" (a barra de
 baixo já tem Pegar, Passar, Aguardar e Resolver) abre a folha com os 5 níveis, o aviso de descer abaixo dos sinais e o motivo
