@@ -8,6 +8,8 @@ import { decifrar } from '../../common/cifra-segredo';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../common/data';
 import { ClienteDeIa, IaEmpresaService } from './ia-empresa.service';
+import { custoEstimadoUsd, MODELO_MAIS_CARO } from './ia.regras';
+import { custoDoAtendente } from '../atendimento/desempenho-do-atendente';
 import { testesDoMisterComPostgres } from '../mister/mister-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -339,6 +341,31 @@ descrever('a IA da empresa (Postgres)', () => {
     // só o dia de hoje
     expect((await svc.uso(T, hoje, hoje)).itens[0]).toMatchObject({ recurso: 'copiloto', chamadas: 2 });
     await expect(svc.uso(T, '2026-13-01', hoje)).rejects.toThrow('A data inicial não é uma data válida.');
+  });
+
+  // O DESEMPENHO DO ATENDENTE (D1): o custo da IA do atendente é o medidor (`ia_uso_dia`) do recurso "atendente" no período,
+  // pela MESMA tabela de preços; o modelo sem preço entra pelo mais caro (o painel nunca mostra menos do que custou).
+  it('desempenho do atendente: o custo da IA só do recurso "atendente", no período, e de quem é a chave', async () => {
+    const hoje = hojeISO();
+    const linha = (tenant: string, dia: string, recurso: string, modelo: string, origem: string, entrada: number, saida: number, chamadas = 1) =>
+      q(
+        `insert into ia_uso_dia (tenant_id, dia, recurso, provedor, modelo, origem, chamadas, tokens_entrada, tokens_saida)
+         values ($1, $2, $3, 'anthropic', $4, $5, $6, $7, $8)
+         on conflict (tenant_id, dia, recurso, provedor, modelo, origem) do update set chamadas = excluded.chamadas, tokens_entrada = excluded.tokens_entrada, tokens_saida = excluded.tokens_saida`,
+        [tenant, dia, recurso, modelo, origem, chamadas, entrada, saida],
+      );
+    await linha(T, hoje, 'atendente', 'claude-haiku-5-5', 'distribuicao', 1_000_000, 1_000_000, 3); // US$ 0,60 (como o medidor acima)
+    await linha(T, hoje, 'atendente', 'modelo-novo', 'lojista', 1_000_000, 0, 2); // sem preço: pelo mais caro
+    await linha(T, hoje, 'copiloto', 'claude-haiku-5-5', 'distribuicao', 9_000_000, 0, 9); // outro recurso: fora
+    await linha(T, somarDias(hoje, -40), 'atendente', 'claude-haiku-5-5', 'distribuicao', 9_000_000, 0, 9); // fora do período
+    await linha(FORA, hoje, 'atendente', 'claude-haiku-5-5', 'distribuicao', 9_000_000, 0, 9); // outra empresa
+    const caro = custoEstimadoUsd(MODELO_MAIS_CARO, { entrada: 1_000_000, cacheEscrita: 0, cacheLeitura: 0, saida: 0 })!;
+    expect(caro).toBeGreaterThan(0);
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    const r = await custoDoAtendente(db, T, j);
+    expect(r).toEqual({ usd: Math.round((0.6 + caro) * 10_000) / 10_000, chamadas: 5, origens: ['distribuicao', 'lojista'] });
+    const antes = { de: new Date(Date.now() - 50 * 86400_000).toISOString(), ate: new Date(Date.now() - 45 * 86400_000).toISOString() };
+    expect(await custoDoAtendente(db, T, antes)).toEqual({ usd: 0, chamadas: 0, origens: [] });
   });
 
   it('no servidor da loja não há IA nem leitura da chave', async () => {

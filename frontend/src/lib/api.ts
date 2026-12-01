@@ -399,6 +399,15 @@ export function handleApiError(e: unknown, fallback = 'Não foi possível conclu
 // Relatório pedindo o TOTAL de todas as lojas em vez da loja em uso (a opção "Somar todas as
 // lojas"). Só vale para quem vê a rede: o servidor ignora o cabeçalho para quem é de uma loja.
 const daRede = (todas?: boolean): RequestInit => (todas ? { headers: { 'X-Unidade-Id': 'todas' } } : {});
+/** O período do desempenho do atendente na consulta: o atalho, ou "pers" com o início e o fim. */
+const consultaDoDesempenho = (p: { periodo: string; de?: string; ate?: string }) => {
+  const c = new URLSearchParams({ periodo: p.periodo });
+  if (p.periodo === 'pers' && p.de && p.ate) {
+    c.set('de', p.de);
+    c.set('ate', p.ate);
+  }
+  return c;
+};
 
 /** O KDS aberto pelo token do aparelho: o nome do cadastro e o IP com que ele chegou ao servidor (`null` se não deu). */
 export type AparelhoDoKds = { nome: string; ip: string | null };
@@ -1564,6 +1573,15 @@ export const api = {
   // NÚMEROS DO ATENDIMENTO (item 8): o placar, as reclamações por motivo e produto e quanto custou (gerente e presidente;
   // `todas` = o presidente somando as lojas); os casos atrás de um número; e o "O que aconteceu?" do caso.
   atendimentoNumeros: (periodo: string, todas?: boolean) => req(`/atendimento/numeros?periodo=${encodeURIComponent(periodo)}`, daRede(todas)),
+  // O DESEMPENHO DO ATENDENTE VIRTUAL (fase D1, `regem-desempenho-atendente.html`): a parte "Atendente virtual" dos Números
+  // e a lista de cada gaveta. `de`/`ate` só no "Personalizar" (dia e hora na hora da loja, "2026-11-29T19:00").
+  atendimentoDesempenho: (p: { periodo: string; de?: string; ate?: string }, todas?: boolean) =>
+    req(`/atendimento/numeros/atendente?${consultaDoDesempenho(p).toString()}`, daRede(todas)),
+  atendimentoDesempenhoLista: (qual: 'equipe' | 'mudancas' | 'pedidos', p: { periodo: string; de?: string; ate?: string }, todas?: boolean) => {
+    const c = consultaDoDesempenho(p);
+    c.set('qual', qual);
+    return req(`/atendimento/numeros/atendente/lista?${c.toString()}`, daRede(todas));
+  },
   atendimentoNumerosCasos: (periodo: string, filtro: { motivo?: string; produto?: string }, todas?: boolean) => {
     const p = new URLSearchParams({ periodo });
     if (filtro.motivo) p.set('motivo', filtro.motivo);

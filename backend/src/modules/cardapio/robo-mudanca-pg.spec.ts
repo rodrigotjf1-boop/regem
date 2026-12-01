@@ -19,6 +19,7 @@ import { RoboPedidoService } from './robo-pedido.service';
 import * as bcrypt from 'bcryptjs';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { horaDaTrava, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
+import { carrinhosDoAtendente, listaDoAtendente, negocioDoAtendente } from '../atendimento/desempenho-do-atendente';
 import { vistoCobreAlteracao } from '../../common/visto-do-kds';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -356,6 +357,54 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     expect((await q(`select total::float8 as total, troco_para::float8 as troco from pedido_externo where id = $1`, [p.id]))[0]).toEqual({ total: 50, troco: 100 });
     expect((await daVenda(p.comandaId)).map((x: any) => x.descricao).sort()).toEqual(['Batata de teste', 'X-Bacon de teste']);
     expect((await alteracoes(p.id)).filter((x: any) => x.situacao === 'aplicada')).toHaveLength(2);
+  });
+
+  // O DESEMPENHO DO ATENDENTE (fase D1 — protótipo `regem-desempenho-atendente.html`): os números de negócio por loja saem do
+  // que esta spec já grava de verdade (a mudança pelo robô, a trava da conferência, o pedido e o carrinho do robô).
+  it('desempenho do atendente (D1): os pedidos do robô, as mudanças por tipo, o cancelamento pelo cliente e o funil — por loja', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l);
+    const c = await l.ctx();
+    await roboComTrava.mexerNosItens(c, { acao: 'pedido_por', produto: 'batata' });
+    await roboComTrava.definirPagamento(c, { troco: 'R$ 100' });
+    expect(await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' })).toMatchObject({ ok: true, feito: 'mudança feita no pedido' });
+    // o pedido que o robô registrou (a marca do registro) e outro, cancelado pelo cliente pelo atendente
+    await q(`update pedido_externo set client_ref = 'robo-whatsapp-' || gen_random_uuid()::text where id = $1`, [p.id]);
+    const outro = await pedidoAceito(l, { numero: '58' });
+    await q(`update pedido_externo set status = 'cancelado', cancelado_em = now(), motivo_cancelamento = 'Cancelado pelo cliente (WhatsApp): imprevisto' where id = $1`, [outro.id]);
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    const n = await negocioDoAtendente(db, l.t, l.u, j);
+    expect(n.pedidos).toEqual({ quantos: 1, centavos: 5700 }); // o total depois da batata (R$ 57,00)
+    expect(n.mudancas).toEqual({ total: 1, itens: 1, troco: 1, endereco: 0, observacao: 0, tipo: 0 });
+    expect(n.cancelamentos).toBe(1);
+    const travas = await q(`select situacao from pedido_trava where tenant_id = $1`, [l.t]);
+    expect(n.funil).toEqual({
+      enviadas: travas.length,
+      confirmadas: travas.filter((x: any) => x.situacao === 'confirmada').length,
+      desistiu: 0,
+      venceu: 0,
+      liberadas: 0,
+    });
+    expect(n.funil.enviadas).toBeGreaterThan(0);
+    // de outra loja (V4): nada; de toda a empresa (o presidente em "todas"): o mesmo desta loja
+    const outraLoja = (await q(`insert into unidade (tenant_id, nome) values ($1,'Outra loja') returning id`, [l.t]))[0].id as string;
+    expect(await negocioDoAtendente(db, l.t, outraLoja, j)).toMatchObject({ pedidos: { quantos: 0 }, mudancas: { total: 0 }, cancelamentos: 0, funil: { enviadas: 0 } });
+    expect(await negocioDoAtendente(db, l.t, null, j)).toEqual(n);
+    // fora do período: nada
+    const antes = { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() };
+    expect((await negocioDoAtendente(db, l.t, l.u, antes)).mudancas.total).toBe(0);
+    // as listas das gavetas: o MESMO conjunto do número (a mudança e o cancelamento; o pedido do robô, nunca o cancelado)
+    const mud: any = await listaDoAtendente(db, l.t, l.u, j, 'mudancas');
+    expect(mud.total).toBe(n.mudancas.total + n.cancelamentos);
+    expect(mud.itens.map((i: any) => i.tipo).sort()).toEqual(['cancelamento', 'mudanca']);
+    expect(mud.itens.find((i: any) => i.tipo === 'mudanca').mudanca).toMatchObject({ itens: expect.any(Array), troco: expect.any(Object) });
+    expect(mud.itens.find((i: any) => i.tipo === 'cancelamento')).toMatchObject({ id: outro.id, pedidoNumero: expect.any(String) });
+    const ped: any = await listaDoAtendente(db, l.t, l.u, j, 'pedidos');
+    expect(ped).toMatchObject({ total: 1, itens: [{ tipo: 'pedido', id: p.id, centavos: 5700 }] });
+    expect((await listaDoAtendente(db, l.t, outraLoja, j, 'pedidos')).total).toBe(0);
+    // os carrinhos do robô (da empresa): a mesma contagem da tabela
+    const [car] = await q(`select count(*)::int as n, count(*) filter (where status = 'registrado')::int as r from robo_carrinho where tenant_id = $1`, [l.t]);
+    expect(await carrinhosDoAtendente(db, l.t, j)).toMatchObject({ comecados: car.n, registrados: car.r });
   });
 
   it('os itens do pedido feito vêm na ordem do resumo do cliente (não na do id); o pedido de OUTRO cliente nunca aparece', async () => {
