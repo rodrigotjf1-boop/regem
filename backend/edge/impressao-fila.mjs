@@ -270,17 +270,24 @@ export const SQL_DANFE_INSERIR = `
 // bancos) e montou o texto. O id do job vem do COMANDO e da impressora ($7, `idDoJobDoComando`): o mesmo
 // comando executado de novo (o servidor caiu entre gravar e confirmar) não repete, e dois comandos de
 // texto igual são dois trabalhos (IMP-R1-05 — antes a conferência era pelo texto, em 10 min).
-// Sem a impressora neste banco não grava nada (0 linhas): quem chama confere `SQL_IMPRESSORA_EXISTE`.
+// Sem a impressora neste banco não grava nada (0 linhas): quem chama confere `SQL_IMPRESSORA_DO_COMANDO`.
+// Rodada 5 (IMP-R4-09): a impressora DESATIVADA ou de OUTRA loja também não grava — o comando (a etiqueta de validade feita na
+// nuvem) respondia "enfileirado" e o trabalho ficava na fila de um equipamento desativado; o teste já recusava o mesmo destino.
 //  $1 = impressora; $2 = loja; $3 = pedido; $4 = comanda; $5 = via; $6 = texto; $7 = id do job.
 export const SQL_JOB_DO_COMANDO = `
   insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, pedido_id, comanda_id, via, conteudo)
   select $7::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, $4::uuid, $5, $6
     from equipamento e
    where e.id = $1::uuid
+     and e.ativo is not false
+     and ($2::uuid is null or e.unidade_id is null or e.unidade_id = $2::uuid)
   on conflict (id) do nothing
   returning id`;
 //  $1 = impressora.
 export const SQL_IMPRESSORA_EXISTE = `select 1 from equipamento where id = $1::uuid`;
+// Por que o trabalho do comando não gravou (IMP-R4-09, rodada 5): a impressora existe aqui? ativa? de que loja?  $1 = impressora.
+export const SQL_IMPRESSORA_DO_COMANDO = `
+  select nome, unidade_id, (ativo is not false) as ativo from equipamento where id = $1::uuid`;
 
 // DANFE de um comando da nuvem (IMP-R4-08/09, rodada 4): o id do trabalho vem do COMANDO — o comando que volta (a confirmação
 // se perdeu) não grava outra DANFE nem quando a venda não tem comanda (a conferência por comanda não pega).

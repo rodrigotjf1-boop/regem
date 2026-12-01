@@ -54,6 +54,59 @@ try {
     await query(`delete from impressao_job where via = 'fiscal'`);
     await padrao(c.p1);
   }
+
+  // ---- IMP-R4-09 (1): o comando "imprimir" (a etiqueta de validade feita na nuvem) para um equipamento DESATIVADO ----
+  if (c.item === 'imprimir-destino') {
+    const criadoEm = new Date(agora - 60_000).toISOString();
+    const rodar = (equipamentoId, comandoId = randomUUID(), extra = {}) =>
+      cmd.enfileirarImprimirDoComando({
+        query, minha: c.loja, dados: { equipamentoId, via: 'etiqueta', conteudo: '@ETIQUETA:40x40\n@BPRODUTO X' }, comandoId, criadoEm,
+        agora, agoraLocal: agora, recibos: new Map(), vistoSemImpressora: new Map(), ...extra,
+      });
+    const etiquetas = async () =>
+      (await query(`select equipamento_id::text as imp, count(*)::int as n from impressao_job where via = 'etiqueta' group by 1 order by 1`)).rows;
+    r.desativada = await rodar(c.inativa);
+    r.outraLoja = await rodar(c.outraLoja);
+    r.naoDesceu = await rodar(randomUUID());
+    const um = randomUUID();
+    r.ativa = await rodar(c.etq, um);
+    r.ativaDeNovo = await rodar(c.etq, um);
+    // O trabalho gravado ANTES de desativarem: a repetição do mesmo comando segue "já estava na fila" (não vira erro).
+    await query(`update equipamento set ativo = false where id = $1`, [c.etq]);
+    r.desativadaDepois = await rodar(c.etq, um);
+    r.outroComandoDesativada = await rodar(c.etq);
+    await query(`update equipamento set ativo = true where id = $1`, [c.etq]);
+    r.trabalhos = await etiquetas();
+    await query(`delete from impressao_job where via = 'etiqueta'`);
+  }
+
+  // ---- IMP-R4-09 (2): a DANFE sem impressora de cupom — o serviço reiniciado no minuto 19 e a confirmação do erro perdida ----
+  if (c.item === 'danfe-espera') {
+    const min = 60_000;
+    const comandoId = randomUUID();
+    const rodar = (t, mapa) =>
+      cmd.enfileirarDanfeDoComando({
+        query, minha: c.lojaVazia, dados: { conteudo: 'DANFE 456', comandaId: null }, comandoId, agora: agora + t * min,
+        semDestinoDesde: mapa, recibos: new Map(),
+      });
+    const antes = new Map();
+    r.t0 = await rodar(0, antes);
+    // O que o sync-daemon grava no sync_state (`danfe_esperando`) e lê de volta ao subir de novo.
+    const gravado = cmd.recibosParaTexto(antes, agora);
+    const depois = cmd.recibosDoTexto(gravado); // reiniciado no minuto 19
+    r.t19 = await rodar(19, depois);
+    r.t21 = await rodar(21, depois); // o processo contínuo devolveria erro aqui — o reiniciado também
+    r.t22 = await rodar(22, depois); // a confirmação do erro se perdeu: o comando volta — e o erro se repete
+    // A impressora de cupom cadastrada DEPOIS do prazo: a resposta já dada não muda (até a nuvem aceitar a confirmação).
+    await query(
+      `insert into equipamento (id, tenant_id, unidade_id, nome, tipo, host, faz_cupom) values ($1, $2, $3, 'Nova', 'impressora', '10.0.5.9', true)`,
+      [c.novaCupom, c.tenant, c.lojaVazia],
+    );
+    r.t23 = await rodar(23, depois);
+    r.anotado = depois.has(comandoId);
+    r.danfes = await danfes();
+    await query(`delete from equipamento where id = $1`, [c.novaCupom]);
+  }
 } finally {
   await pool.end();
 }
