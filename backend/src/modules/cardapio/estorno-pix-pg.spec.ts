@@ -136,7 +136,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it('o gateway devolveu MENOS que o pago (ficou com a tarifa — ERR-472): o estorno fica feito e a loja recebe um caso normal com a diferença', async () => {
     const p = await pedido({ total: 65 });
     devolvidoPor.set(p.pagamento!, 64.54);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', erro: null });
     const casos = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
     expect(casos).toHaveLength(1);
@@ -148,7 +148,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const cheio = await pedido({ total: 40 });
     devolvidoPor.set(cheio.pagamento!, 40);
     const semDizer = await pedido({ total: 30 });
-    await svc.volta();
+    await svc.volta(T);
     expect(await q(`select 1 from atendimento_chamado where pedido_id = any($1::uuid[])`, [[cheio.id, semDizer.id]])).toHaveLength(0);
     expect(await estorno(cheio.id)).toMatchObject({ situacao: 'feito' });
   });
@@ -162,7 +162,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const naEntrega = await pedido({ pago: true, statusPagamento: 'na_entrega', provedor: null, pagamento: null });
     const encomenda = await pedido({ sinal: 'pago' });
     const outroMeio = await pedido({ provedor: 'gogem' });
-    await svc.volta();
+    await svc.volta(T);
     const meus = chamadas.filter((c) => c.tenantId === T).map((c) => [c.provedor, c.pagamento]).sort();
     expect(meus).toEqual([['mercadopago', mp.pagamento], ['pagseguro', pb.pagamento], ['rede', rede.pagamento]].sort());
     for (const p of [mp, pb, rede]) expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', estorno_id: `est-${p.pagamento}`, tentativas: 1, valor: '34.00' });
@@ -176,7 +176,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const muitoTardio = await pedido({ diasAtras: 119, pagoHaDias: 120 });
     // O controle: cancelado há 29 dias.
     const controle = await pedido({ diasAtras: 29, pagoHaDias: 30 });
-    for (let i = 0; i < 3; i++) await svc.volta();
+    for (let i = 0; i < 3; i++) await svc.volta(T);
     expect(chamadas.filter((c) => c.pagamento === tardio.pagamento)).toHaveLength(1);
     expect(await estorno(tardio.id)).toMatchObject({ situacao: 'feito', tentativas: 1 });
     expect(chamadas.filter((c) => c.pagamento === controle.pagamento)).toHaveLength(1);
@@ -188,7 +188,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
 
   it('FIN-R2-20: a resposta ATRASADA da réplica que perdeu a vez não reabre o estorno que a outra já fez (nem pede de novo)', async () => {
     const p = await pedido();
-    await svc.enfileirar();
+    await svc.enfileirar(T);
     const outra = new EstornoPixService(db, gateway as any);
     // Enquanto o gateway responde à 1ª réplica: a vez dela vence (5 min) e a 2ª pega, estorna e grava "feito". Aí a 1ª volta
     // com erro de transporte.
@@ -198,14 +198,14 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
       if (pg !== p.pagamento) return;
       duranteAChamada = null;
       await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
-      await outra.volta();
+      await outra.volta(T);
       falhar = (x) => x === p.pagamento; // a resposta da 1ª chega como falha
     };
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', tentativas: 1, erro: null });
     falhar = () => false;
-    await svc.volta();
-    await svc.volta();
+    await svc.volta(T);
+    await svc.volta(T);
     // 2 chamadas: a da 1ª réplica (atrasada) e a da 2ª. Antes, a 1ª devolvia a "pendente" e a volta seguinte pedia de novo (3ª).
     expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(2);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'feito' });
@@ -213,12 +213,12 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
 
   it('UM estorno por pedido: outra volta não chama de novo; duas réplicas ao mesmo tempo, uma chamada só', async () => {
     const p = await pedido();
-    await svc.volta();
-    await svc.volta();
+    await svc.volta(T);
+    await svc.volta(T);
     expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1);
     const outro = new EstornoPixService(db, gateway as any);
     const juntos = await pedido();
-    await Promise.all([svc.volta(), outro.volta(), svc.volta()]);
+    await Promise.all([svc.volta(T), outro.volta(T), svc.volta(T)]);
     expect(chamadas.filter((c) => c.pagamento === juntos.pagamento)).toHaveLength(1);
     expect(await estorno(juntos.id)).toMatchObject({ situacao: 'feito', tentativas: 1 });
   });
@@ -226,19 +226,19 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it(`a falha tenta de novo; na ${TENTATIVAS_DO_ESTORNO}ª vira caso URGENTE no Atendimento (devolver à mão) — e não tenta mais`, async () => {
     const p = await pedido({ total: 57.5 });
     falhar = (pg) => pg === p.pagamento;
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', tentativas: 1, erro: 'Mercado Pago refund 400: saldo insuficiente' });
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', tentativas: 2 });
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'falhou', tentativas: 3 });
     const [caso] = await q(`select tipo, prioridade, mensagem, pedido_numero, cliente, telefone, unidade_id from atendimento_chamado where pedido_id = $1`, [p.id]);
     expect(caso).toMatchObject({ tipo: 'atendimento', prioridade: 'urgente', cliente: 'Cliente Teste', telefone: '21900000000', unidade_id: loja });
     expect(caso.mensagem).toMatch(/^O estorno do Pix do pedido #\d+ \(R\$\s?57,50\) não saiu: devolva o valor ao cliente pelo app do Mercado Pago\. Motivo do Mercado Pago: Mercado Pago refund 400: saldo insuficiente$/);
     expect(eventos.map((e) => e.n)).toContain('atendimento.novo');
     // falhou: não tenta mais, nem abre outro caso
-    await svc.volta();
+    await svc.volta(T);
     expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(3);
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(1);
   });
@@ -246,7 +246,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it('pago há mais de 90 dias (o Pix não devolve mais): nem chama o gateway — caso URGENTE com o motivo do prazo', async () => {
     const p = await pedido({ pagoHaDias: 91 });
     const dentro = await pedido({ pagoHaDias: 89 });
-    await svc.volta();
+    await svc.volta(T);
     expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(0);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'falhou', erro: 'o Pix só aceita devolução até 90 dias depois do pagamento (regra do Banco Central)' });
     const [caso] = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
@@ -279,12 +279,12 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     expect(antes).toMatchObject({ quantos: 2, valor: 54, adicionaisQueFalharam: 0 });
     expect(antes.exemplos.map((x: any) => x.situacao)).toEqual(['sem_pedido_de_estorno', 'sem_pedido_de_estorno']);
     // A rotina enfileira exatamente os mesmos (os dois da conciliação e o recente, que ela pega na hora).
-    await svc.enfileirar();
+    await svc.enfileirar(T);
     const enfileirados = (await q(`select pedido_id from pedido_estorno where pedido_id in (select id from pedido_externo where unidade_id = $1)`, [loja2])).map((x) => x.pedido_id).sort();
     expect(enfileirados).toEqual([mp.id, pb.id, recente.id].sort());
     // Feito: some da conciliação. O que falhou volta, com a situação.
     falhar = (pg) => pg === pb.pagamento;
-    for (let i = 0; i < TENTATIVAS_DO_ESTORNO; i++) await svc.volta();
+    for (let i = 0; i < TENTATIVAS_DO_ESTORNO; i++) await svc.volta(T);
     const depois = await pixSemEstorno(db, escopo);
     expect(depois).toMatchObject({ quantos: 1, valor: 20 });
     expect(depois.exemplos.map((x: any) => x.situacao)).toEqual(['estorno_falhou']);
@@ -293,10 +293,10 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it('a réplica que caiu no meio ("processando" há mais de 5 min) devolve a vez; a que está trabalhando agora, não', async () => {
     const preso = await pedido();
     const agora = await pedido();
-    await svc.enfileirar();
+    await svc.enfileirar(T);
     await q(`update pedido_estorno set situacao = 'processando', atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [preso.id]);
     await q(`update pedido_estorno set situacao = 'processando', atualizado_em = now() where pedido_id = $1`, [agora.id]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(preso.id)).toMatchObject({ situacao: 'feito' });
     expect(await estorno(agora.id)).toMatchObject({ situacao: 'processando' });
     expect(chamadas.filter((c) => c.pagamento === agora.pagamento)).toHaveLength(0);
@@ -307,16 +307,16 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it('FIN-R2-20 (lote): a vez de B vence enquanto o gateway responde por A e outra réplica estorna B — esta volta NÃO pede o 2º estorno de B', async () => {
     const a = await pedido();
     const b = await pedido();
-    await svc.enfileirar();
+    await svc.enfileirar(T);
     const outra = new EstornoPixService(db, gateway as any);
     duranteAChamada = async (pg) => {
       if (pg !== a.pagamento && pg !== b.pagamento) return;
       duranteAChamada = null;
       const o = pg === a.pagamento ? b : a; // o OUTRO do lote: a vez dele vence e a outra réplica o estorna
       await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [o.id]);
-      await outra.volta();
+      await outra.volta(T);
     };
-    await svc.volta();
+    await svc.volta(T);
     for (const p of [a, b]) {
       expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1);
       expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', tentativas: 1 });
@@ -326,13 +326,13 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it('FIN-R3-05: a 3ª falha com o caso que NÃO grava não fecha o estorno calado — ele volta e, na vez seguinte, fecha COM o caso', async () => {
     const p = await pedido({ total: 19.9 });
     falhar = (pg) => pg === p.pagamento;
-    await svc.volta();
-    await svc.volta();
+    await svc.volta(T);
+    await svc.volta(T);
     // O caso do Atendimento é recusado pelo banco na 3ª falha (gatilho só desta empresa).
     await q(`create or replace function teste_recusa_caso_fin3c() returns trigger language plpgsql as $f$ begin raise exception 'caso recusado (teste)'; end $f$`);
     await q(`create trigger teste_recusa_caso_fin3c before insert on atendimento_chamado for each row when (new.tenant_id = '${T}'::uuid) execute function teste_recusa_caso_fin3c()`);
     try {
-      await svc.volta().catch(() => undefined);
+      await svc.volta(T).catch(() => undefined);
     } finally {
       await q(`drop trigger if exists teste_recusa_caso_fin3c on atendimento_chamado`);
       await q(`drop function if exists teste_recusa_caso_fin3c()`);
@@ -341,7 +341,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     expect((await estorno(p.id)).situacao).not.toBe('falhou');
     // A vez vence (5 min) e a volta seguinte tenta de novo: a falha agora fecha JUNTO com o caso.
     await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'falhou' });
     expect(await q(`select prioridade from atendimento_chamado where pedido_id = $1`, [p.id])).toEqual([{ prioridade: 'urgente' }]);
   });
@@ -354,14 +354,14 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const p = await pedido({ total: 10 });
     falhar = (pg) => pg === p.pagamento;
     jaFeitoPor.set(p.pagamento!, { feito: true, devolvido: 10 });
-    for (let i = 0; i < 3; i++) await svc.volta();
+    for (let i = 0; i < 3; i++) await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: '10.00' });
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
     // A consulta que não responde (informação ambígua): não manda devolver à mão — a vez volta.
     const q2 = await pedido({ total: 10 });
     falhar = (pg) => pg === q2.pagamento;
     jaFeitoPor.set(q2.pagamento!, new Error('PagBank order 503'));
-    for (let i = 0; i < 3; i++) await svc.volta();
+    for (let i = 0; i < 3; i++) await svc.volta(T);
     expect((await estorno(q2.id)).situacao).toBe('pendente');
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [q2.id])).toHaveLength(0);
   });
@@ -371,14 +371,14 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const semValor = await pedido({ total: 10 });
     valorLidoPor.set(p.pagamento!, [new Error('Mercado Pago status 503'), { informa: true, devolvido: 9.5 }]);
     valorLidoPor.set(semValor.pagamento!, [{ informa: false, devolvido: null }]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: null });
     const atrasar = () => q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = any($1::uuid[])`, [[p.id, semValor.id]]);
     await atrasar();
-    await svc.volta(); // a leitura falha: nada muda
+    await svc.volta(T); // a leitura falha: nada muda
     expect(await estorno(p.id)).toMatchObject({ devolvido: null, diferenca_avisada_em: null });
     await atrasar();
-    await svc.volta(); // a leitura volta: 9,50 de 10 → o caso da diferença
+    await svc.volta(T); // a leitura volta: 9,50 de 10 → o caso da diferença
     expect(await estorno(p.id)).toMatchObject({ devolvido: '9.50' });
     expect(await q(`select prioridade from atendimento_chamado where pedido_id = $1`, [p.id])).toEqual([{ prioridade: 'normal' }]);
     expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1); // o estorno não se repetiu
@@ -386,7 +386,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     expect((await estorno(semValor.id)).diferenca_avisada_em).not.toBeNull();
     const lidas = leiturasDoValor.filter((x) => x === semValor.pagamento).length;
     await atrasar();
-    await svc.volta();
+    await svc.volta(T);
     expect(leiturasDoValor.filter((x) => x === semValor.pagamento)).toHaveLength(lidas);
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [semValor.id])).toHaveLength(0);
   });
@@ -394,9 +394,9 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it('FIN-R4-06 (rodada 5): o protocolo de ANTES da 524 (sem protocolo_em) não vence na 1ª conferência — a janela começa nela e fica gravada', async () => {
     const p = await pedido({ provedor: 'rede', total: 15 });
     situacaoDoPedido.set(p.pagamento!, 'processando');
-    await svc.volta();
+    await svc.volta(T);
     await q(`update pedido_estorno set protocolo_em = null, criado_em = now() - interval '5 days', atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [p.id]);
-    await svc.volta();
+    await svc.volta(T);
     const e = await estorno(p.id);
     expect(e).toMatchObject({ situacao: 'pendente' });
     expect(e.protocolo_em).not.toBeNull(); // o marco gravado
@@ -407,20 +407,20 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const parcial = await pedido({ provedor: 'rede', total: 10 });
     const integral = await pedido({ provedor: 'rede', total: 10 });
     for (const p of [parcial, integral]) situacaoDoPedido.set(p.pagamento!, 'processando');
-    await svc.volta();
+    await svc.volta(T);
     desfecho.set(`est-${parcial.pagamento}`, 'feito');
     devolvidoNoDesfecho.set(`est-${parcial.pagamento}`, 9.5);
     desfecho.set(`est-${integral.pagamento}`, 'feito');
     devolvidoNoDesfecho.set(`est-${integral.pagamento}`, 10);
     await q(`update pedido_estorno set atualizado_em = now() - interval '31 minutes' where pedido_id = any($1::uuid[])`, [[parcial.id, integral.id]]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(parcial.id)).toMatchObject({ situacao: 'feito', devolvido: '9.50' });
     const casos = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [parcial.id]);
     expect(casos).toHaveLength(1);
     expect(casos[0].prioridade).toBe('normal');
     expect(casos[0].mensagem).toMatch(/^O estorno do Pix do pedido #\d+ saiu, mas a Rede devolveu R\$\s?9,50 dos R\$\s?10,00 pagos: a diferença de R\$\s?0,50 \(a tarifa da Rede\)/);
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [integral.id])).toHaveLength(0);
-    await svc.volta();
+    await svc.volta(T);
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [parcial.id])).toHaveLength(1); // um só
   });
 
@@ -430,15 +430,15 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     await q(`create or replace function teste_recusa_caso_fin4c() returns trigger language plpgsql as $f$ begin raise exception 'caso recusado (teste)'; end $f$`);
     await q(`create trigger teste_recusa_caso_fin4c before insert on atendimento_chamado for each row when (new.tenant_id = '${T}'::uuid) execute function teste_recusa_caso_fin4c()`);
     try {
-      await svc.volta().catch(() => undefined);
+      await svc.volta(T).catch(() => undefined);
     } finally {
       await q(`drop trigger if exists teste_recusa_caso_fin4c on atendimento_chamado`);
       await q(`drop function if exists teste_recusa_caso_fin4c()`);
     }
     expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: '9.50', diferenca_avisada_em: null });
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
-    await svc.volta();
-    await svc.volta();
+    await svc.volta(T);
+    await svc.volta(T);
     expect(await q(`select prioridade from atendimento_chamado where pedido_id = $1`, [p.id])).toEqual([{ prioridade: 'normal' }]);
     expect((await estorno(p.id)).diferenca_avisada_em).not.toBeNull();
     expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1); // e o estorno não foi pedido de novo
@@ -447,15 +447,15 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   it('FIN-R4-06: os 3 dias contam do RECEBIMENTO do protocolo — a fila antiga com o protocolo de agora espera; o protocolo de 4 dias vira caso', async () => {
     const p = await pedido({ provedor: 'rede', total: 15 });
     situacaoDoPedido.set(p.pagamento!, 'processando');
-    await svc.volta();
+    await svc.volta(T);
     // A linha da fila nasceu há 5 dias (ficou falhando), mas o protocolo chegou AGORA: a 1ª conferência não vence.
     await q(`update pedido_estorno set criado_em = now() - interval '5 days', atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [p.id]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', estorno_id: `est-${p.pagamento}` });
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
     // O protocolo de verdade antigo (4 dias): caso urgente.
     await q(`update pedido_estorno set protocolo_em = now() - interval '4 days', atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [p.id]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'falhou' });
     expect(await q(`select prioridade from atendimento_chamado where pedido_id = $1`, [p.id])).toEqual([{ prioridade: 'urgente' }]);
   });
@@ -466,21 +466,21 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     it('não vira "feito": guarda o protocolo, confere depois (a cada 30 min, sem pedir de novo) e só fecha com o desfecho', async () => {
       const p = await pedido({ provedor: 'rede', total: 42 });
       situacaoDoPedido.set(p.pagamento!, 'processando');
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', estorno_id: `est-${p.pagamento}`, feito_em: null });
       // logo depois: nem pede de novo nem confere
-      await svc.volta();
+      await svc.volta(T);
       expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1);
       expect(conferidos).toEqual([]);
       // 30 min depois: confere pelo protocolo — ainda em processamento, segue esperando
       await daqui30min(p.id);
-      await svc.volta();
+      await svc.volta(T);
       expect(conferidos).toEqual([`est-${p.pagamento}`]);
       expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', estorno_id: `est-${p.pagamento}` });
       // o desfecho chega: feito, sem um 2º pedido de estorno e sem caso
       desfecho.set(`est-${p.pagamento}`, 'feito');
       await daqui30min(p.id);
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', estorno_id: `est-${p.pagamento}` });
       expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1);
       expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
@@ -489,21 +489,21 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     it('a devolução NEGADA volta à fila sem o protocolo e pede de novo; a que fica sem desfecho por 3 dias vira caso URGENTE com o protocolo', async () => {
       const negada = await pedido({ provedor: 'rede' });
       situacaoDoPedido.set(negada.pagamento!, 'processando');
-      await svc.volta();
+      await svc.volta(T);
       desfecho.set(`est-${negada.pagamento}`, 'negado');
       situacaoDoPedido.delete(negada.pagamento!); // o 2º pedido sai de vez
       await daqui30min(negada.id);
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(negada.id)).toMatchObject({ situacao: 'pendente', estorno_id: null });
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(negada.id)).toMatchObject({ situacao: 'feito', tentativas: 2 });
       expect(chamadas.filter((c) => c.pagamento === negada.pagamento)).toHaveLength(2);
 
       const semDesfecho = await pedido({ provedor: 'rede', total: 25 });
       situacaoDoPedido.set(semDesfecho.pagamento!, 'processando');
-      await svc.volta();
+      await svc.volta(T);
       await q(`update pedido_estorno set protocolo_em = now() - interval '4 days', atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [semDesfecho.id]);
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(semDesfecho.id)).toMatchObject({ situacao: 'falhou' });
       const casos = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [semDesfecho.id]);
       expect(casos).toHaveLength(1);
@@ -571,7 +571,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
       expect(await q(`select situacao, valor, provedor from pedido_estorno where pedido_id = $1`, [r.id])).toEqual([{ situacao: 'pendente', valor: '30.00', provedor: 'mercadopago' }]);
       // A fila devolve — o pedido direto ao Mercado Pago nem existe mais (era o que se perdia se o processo caísse ali).
       expect(pedidosAoMp).toEqual([]);
-      await svc.volta();
+      await svc.volta(T);
       expect(chamadas.filter((c) => c.pagamento === pagamento)).toHaveLength(1);
       expect(await estorno(r.id)).toMatchObject({ situacao: 'feito' });
       expect(await gravado()).toEqual({ pago: false, status_pagamento: 'sinal_pago', sinal_status: 'reembolsado' });
@@ -602,7 +602,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
       expect(await q(`select situacao, valor, provedor from pedido_estorno where pedido_id = $1`, [r.id])).toEqual([{ situacao: 'pendente', valor: '40.00', provedor: 'mercadopago' }]);
       // O evento da loja que cancelou (ou um 2º pedido) não pede de novo: a fila já tem a linha.
       expect(await comDelivery.reembolsarSinal(T, r.id)).toEqual({ ok: false });
-      await svc.volta();
+      await svc.volta(T);
       expect(chamadas.filter((c) => c.pagamento === pagamento)).toHaveLength(1);
       expect((await q(`select sinal_status from pedido_externo where id = $1`, [r.id]))[0]).toEqual({ sinal_status: 'reembolsado' });
     });
@@ -636,12 +636,12 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
   // ── rodada 6 da auditoria do Financeiro (30/11/2026) ──
   it('FIN-R6-01 (a fila do estorno): a falha do enfileirar (o pedido apagado no meio — a chave estrangeira) não para a volta: a fila anda', async () => {
     const p = await pedido({ total: 15 });
-    await svc.enfileirar();
+    await svc.enfileirar(T);
     (svc as any).enfileirar = async () => {
       throw new Error('inserção em "pedido_estorno" viola a chave estrangeira "pedido_estorno_pedido_id_fkey" (teste)');
     };
     try {
-      expect(await svc.volta()).toMatchObject({ enfileirados: 0 });
+      expect(await svc.volta(T)).toMatchObject({ enfileirados: 0 });
     } finally {
       delete (svc as any).enfileirar; // volta o do serviço
     }
@@ -655,7 +655,7 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     // O PagBank aceitou o cancelamento mas a resposta se perdeu; daí em diante, nem o pedido nem a consulta respondem.
     falhar = (pg) => pg === p.pagamento;
     jaFeitoPor.set(p.pagamento!, new Error('PagBank order 503'));
-    for (let i = 0; i < 5; i++) await svc.volta();
+    for (let i = 0; i < 5; i++) await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', tentativas: 5 });
     const casos = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
     expect(casos).toHaveLength(1);
@@ -671,10 +671,10 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const pedidos = chamadas.filter((c) => c.pagamento === p.pagamento).length;
     expect(pedidos).toBe(5);
     // Antes dos 5 min, nada; depois, SÓ a leitura — e o PagBank respondeu: já devolvido.
-    await svc.volta();
+    await svc.volta(T);
     jaFeitoPor.set(p.pagamento!, { feito: true, devolvido: 10 });
     await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: '10.00' });
     expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(pedidos); // nunca pediu de novo
     const normais = await q(`select mensagem from atendimento_chamado where pedido_id = $1 and prioridade = 'normal'`, [p.id]);
@@ -687,11 +687,11 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     const r = await pedido({ total: 10, provedor: 'rede' });
     falhar = (pg) => pg === r.pagamento;
     jaFeitoPor.set(r.pagamento!, new Error('Rede status 503'));
-    for (let i = 0; i < 5; i++) await svc.volta();
+    for (let i = 0; i < 5; i++) await svc.volta(T);
     expect(await estorno(r.id)).toMatchObject({ situacao: 'pendente', tentativas: 5 });
     jaFeitoPor.set(r.pagamento!, { feito: false, devolvido: null });
     await q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [r.id]);
-    await svc.volta();
+    await svc.volta(T);
     expect(await estorno(r.id)).toMatchObject({ situacao: 'falhou' });
     const daRede = await q(`select prioridade, mensagem from atendimento_chamado where pedido_id = $1 order by criado_em`, [r.id]);
     expect(daRede.map((c: any) => c.prioridade)).toEqual(['urgente', 'urgente']);
@@ -720,31 +720,78 @@ descrever('estorno do Pix no cancelamento (Postgres)', () => {
     (gateway as any).valorDevolvido = (...a: any[]) => (a[2] === p.pagamento ? real.valorDevolvido(...a) : (lerAntes as any)(...a));
     try {
       situacaoDoPedido.set(p.pagamento!, 'processando'); // o reembolso fica em processamento: o protocolo
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', estorno_id: `est-${p.pagamento}` });
       // A conferência do protocolo (30 min depois): aprovado de R$ 10, mas o pagamento ainda diz 0.
       await q(`update pedido_estorno set atualizado_em = now() - interval '31 minutes' where pedido_id = $1`, [p.id]);
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', devolvido: null });
       expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
       // A leitura de 5 em 5 min: o pagamento ainda em zero — continua sem valor e sem caso.
       const atrasar = () => q(`update pedido_estorno set atualizado_em = now() - interval '6 minutes' where pedido_id = $1`, [p.id]);
       await atrasar();
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(p.id)).toMatchObject({ devolvido: null, diferenca_avisada_em: null });
       expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
       // O Mercado Pago atualizou o pagamento: R$ 10 — gravado, e nenhum caso de diferença.
       devolvidoNoPagamento = 10;
       await atrasar();
-      await svc.volta();
+      await svc.volta(T);
       expect(await estorno(p.id)).toMatchObject({ devolvido: '10.00' });
-      await svc.volta();
+      await svc.volta(T);
       expect(await q(`select 1 from atendimento_chamado where pedido_id = $1`, [p.id])).toHaveLength(0);
       expect(chamadas.filter((c) => c.pagamento === p.pagamento)).toHaveLength(1); // o estorno não se repetiu
     } finally {
       global.fetch = fetchAntes;
       (gateway as any).conferirEstorno = conferirAntes;
       (gateway as any).valorDevolvido = lerAntes;
+    }
+  });
+
+  // O BANCO DIVIDIDO DO CI (V72/V84): os arquivos de teste rodam juntos no MESMO banco, e a rotina varre todas as empresas em lotes
+  // de 20 (o cancelamento mais antigo, a atualização mais antiga). Três falhas no CI de 01/12, cada vez num teste: a volta pegava as
+  // linhas de outra spec, os 20 do lote eram todos dela, e o pedido que ela apagava no meio derrubava o `enfileirar` (a chave
+  // estrangeira). Aqui a outra spec é simulada: as linhas dela NA FRENTE da fila e o pedido dela apagado na hora da gravação.
+  it('banco dividido (V72/V84): as linhas de OUTRA empresa na frente da fila e o pedido dela apagado no meio não tiram a vez desta', async () => {
+    const O = randomUUID();
+    const fn = `teste_apaga_no_meio_${O.replace(/-/g, '').slice(0, 12)}`;
+    await q(`insert into empresa (id, nome) values ($1, 'outra spec do estorno')`, [O]);
+    const [{ id: lojaO }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja da outra spec') returning id`, [O]);
+    try {
+      // 50 cancelados pagos da outra empresa, de ontem (mais antigos que o deste teste): 25 já na fila, pendentes e mais velhos que
+      // qualquer um daqui (a vez é dos 20 com a atualização mais antiga); 25 ainda fora dela (o lote do enfileirar é dos 20 com o
+      // cancelamento mais antigo).
+      await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, pago, status_pagamento, gateway_provider,
+                                     gateway_payment_id, display_id, cliente_nome, cliente_telefone, cancelado_em, criado_em)
+         select $1, $2, 'cardapio', 'entrega', '[]', 10, 'cancelado', true, 'aprovado', 'mercadopago',
+                'outra-' || $3 || '-' || g, (2000 + g)::text, 'Outra spec', '21900000000', now() - interval '1 day', now() - interval '1 day'
+           from generate_series(1, 50) g`,
+        [O, lojaO, O.slice(0, 8)],
+      );
+      await q(
+        `insert into pedido_estorno (tenant_id, pedido_id, provedor, valor, atualizado_em)
+         select tenant_id, id, gateway_provider, total, now() - interval '2 hours' from pedido_externo where tenant_id = $1 order by id limit 25`,
+        [O],
+      );
+      // A outra spec apaga o pedido dela ENQUANTO esta grava a fila: um gatilho só deste teste (só nas linhas da outra empresa).
+      await q(`create function ${fn}() returns trigger language plpgsql as $f$ begin delete from pedido_externo where id = new.pedido_id; return new; end $f$`);
+      await q(`create trigger ${fn} before insert on pedido_estorno for each row when (new.tenant_id = '${O}'::uuid) execute function ${fn}()`);
+
+      const p = await pedido({ total: 21 });
+      // O `enfileirar` desta empresa não toca no pedido da outra (antes: a chave estrangeira derrubava a gravação inteira).
+      await svc.enfileirar(T);
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'pendente', valor: '21.00' });
+      // A volta desta empresa estorna o seu, sem chamar o gateway pela outra (antes: os 20 da vez eram todos dela).
+      await svc.volta(T);
+      expect(await estorno(p.id)).toMatchObject({ situacao: 'feito', estorno_id: `est-${p.pagamento}` });
+      expect(chamadas.filter((c) => c.tenantId === O)).toEqual([]);
+      expect(await q(`select count(*)::int as n from pedido_estorno where tenant_id = $1 and situacao = 'pendente'`, [O])).toEqual([{ n: 25 }]);
+    } finally {
+      await q(`drop trigger if exists ${fn} on pedido_estorno`).catch(() => {});
+      await q(`drop function if exists ${fn}()`).catch(() => {});
+      for (const t of ['pedido_estorno', 'pedido_externo', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [O]).catch(() => {});
+      await q(`delete from empresa where id = $1`, [O]).catch(() => {});
     }
   });
 });

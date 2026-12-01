@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import {
   GATEWAYS_DO_PIX,
@@ -62,6 +62,8 @@ const nomeDo = (provedor: string) => NOME_DO_PROVEDOR[provedor] ?? provedor;
 /** "o Mercado Pago" / "a Rede": o artigo segue o gateway. */
 export const artigoDo = (provedor: string) => (provedor === 'rede' ? { o: 'a', do: 'da' } : { o: 'o', do: 'do' });
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+/** O filtro de empresa das leituras da volta: só nos testes (`soDaEmpresa`); vazio = todas as empresas, como a rotina roda. */
+const daEmpresa = (coluna: SQL, tenantId?: string) => (tenantId ? sql`and ${coluna} = ${tenantId}::uuid` : sql``);
 
 @Injectable()
 export class EstornoPixService {
@@ -78,8 +80,13 @@ export class EstornoPixService {
     return (r?.rows ?? r) as any[];
   }
 
-  /** Os cancelados pagos online sem linha de estorno ganham uma (`pendente`). Devolve quantas entraram. */
-  async enfileirar(): Promise<number> {
+  /**
+   * Os cancelados pagos online sem linha de estorno ganham uma (`pendente`). Devolve quantas entraram.
+   * `soDaEmpresa` (aqui e em `volta`, `conferirValores` e `avisarDiferencas`) existe SÓ para os testes: no CI os arquivos de teste
+   * dividem o banco (V72) — sem ele, a volta de uma spec pega as linhas das outras, os 20 do lote podem ser todos de outra empresa
+   * (V84) e o pedido que outra spec apaga no meio derruba o `enfileirar` (a chave estrangeira). A rotina chama sem ele: todas as empresas.
+   */
+  async enfileirar(soDaEmpresa?: string): Promise<number> {
     const r = this.linhas(
       await this.db.execute(sql`
         insert into pedido_estorno (tenant_id, pedido_id, provedor, valor)
@@ -93,6 +100,7 @@ export class EstornoPixService {
            and pe.gateway_provider in (${sql.join(GATEWAYS_DO_PIX.map((g) => sql`${g}`), sql`, `)})
            and pe.sinal_status is null
            and not exists (select 1 from pedido_estorno e where e.pedido_id = pe.id)
+           ${daEmpresa(sql`pe.tenant_id`, soDaEmpresa)}
          order by pe.cancelado_em
          limit ${POR_VOLTA}
         on conflict (pedido_id) do nothing
@@ -105,17 +113,18 @@ export class EstornoPixService {
    * Pega a vez de até POR_VOLTA estornos: os pendentes (o que espera o desfecho do provedor só a cada 30 min — a condição do
    * pulo no `where`, V84) e os "processando" de uma réplica que caiu há 5 min+.
    */
-  private async pegar(): Promise<any[]> {
+  private async pegar(soDaEmpresa?: string): Promise<any[]> {
     return this.linhas(
       await this.db.execute(sql`
         with alvo as (
           select e.id from pedido_estorno e
-           where (e.situacao = 'pendente'
-                  and ((e.estorno_id is null and e.tentativas < ${A_CONFIRMAR})
-                       -- o estorno A CONFIRMAR (FIN-R5-04): só a leitura, a cada RELER_A_CONFIRMACAO_MIN
-                       or (e.estorno_id is null and e.atualizado_em < now() - make_interval(mins => ${RELER_A_CONFIRMACAO_MIN}))
-                       or e.atualizado_em < now() - interval '30 minutes'))
-              or (e.situacao = 'processando' and e.atualizado_em < now() - interval '5 minutes')
+           where ((e.situacao = 'pendente'
+                   and ((e.estorno_id is null and e.tentativas < ${A_CONFIRMAR})
+                        -- o estorno A CONFIRMAR (FIN-R5-04): só a leitura, a cada RELER_A_CONFIRMACAO_MIN
+                        or (e.estorno_id is null and e.atualizado_em < now() - make_interval(mins => ${RELER_A_CONFIRMACAO_MIN}))
+                        or e.atualizado_em < now() - interval '30 minutes'))
+               or (e.situacao = 'processando' and e.atualizado_em < now() - interval '5 minutes'))
+             ${daEmpresa(sql`e.tenant_id`, soDaEmpresa)}
            order by e.atualizado_em
            limit ${POR_VOLTA}
            for update skip locked
@@ -281,15 +290,15 @@ export class EstornoPixService {
   }
 
   /** Uma volta: enfileira e trata a vez. Devolve o que aconteceu (a rotina anota; o teste confere). */
-  async volta(): Promise<{ enfileirados: number; feitos: number; falhas: number; desistiu: number; emProcessamento: number; aConfirmar: number }> {
+  async volta(soDaEmpresa?: string): Promise<{ enfileirados: number; feitos: number; falhas: number; desistiu: number; emProcessamento: number; aConfirmar: number }> {
     // A falha do enfileirar (o pedido apagado entre a leitura e a gravação — a chave estrangeira; o banco ocupado) não para a volta:
     // a fila que já existe anda, e o que faltou entra na próxima (V84 — a família do FIN-R6-01).
-    const enfileirados = await this.enfileirar().catch((err: any) => {
+    const enfileirados = await this.enfileirar(soDaEmpresa).catch((err: any) => {
       this.logger.warn(`estorno do Pix: enfileirar falhou — tenta na próxima volta (${err?.message ?? err})`);
       return 0;
     });
     const placar = { feitos: 0, falhas: 0, desistiu: 0, emProcessamento: 0, aConfirmar: 0 };
-    for (const e of await this.pegar()) {
+    for (const e of await this.pegar(soDaEmpresa)) {
       try {
         await this.tratar(e, placar);
       } catch (err: any) {
@@ -297,8 +306,8 @@ export class EstornoPixService {
         this.logger.error(`estorno do pedido ${e.pedidoId}: ${err?.message ?? err}`);
       }
     }
-    await this.conferirValores().catch((err: any) => this.logger.error(`conferência do valor devolvido: ${err?.message ?? err}`));
-    await this.avisarDiferencas().catch((err: any) => this.logger.error(`aviso das diferenças do estorno: ${err?.message ?? err}`));
+    await this.conferirValores(soDaEmpresa).catch((err: any) => this.logger.error(`conferência do valor devolvido: ${err?.message ?? err}`));
+    await this.avisarDiferencas(soDaEmpresa).catch((err: any) => this.logger.error(`aviso das diferenças do estorno: ${err?.message ?? err}`));
     return { enfileirados, ...placar };
   }
 
@@ -474,13 +483,14 @@ export class EstornoPixService {
    * a diferença; o provedor que não informa fecha a conferência (`diferenca_avisada_em`, nada a avisar); fora do ar, a leitura volta
    * em 5 min. Até 90 dias do "feito" (o prazo do Pix).
    */
-  async conferirValores(): Promise<void> {
+  async conferirValores(soDaEmpresa?: string): Promise<void> {
     const faltam = this.linhas(
       await this.db.execute(sql`
         select e.id, e.tenant_id as "tenantId", e.provedor, e.estorno_id as "protocolo", e.feito_em as "feitoEm", pe.gateway_payment_id as "pagamento"
           from pedido_estorno e join pedido_externo pe on pe.id = e.pedido_id
          where e.situacao = 'feito' and e.devolvido is null and e.diferenca_avisada_em is null
            and e.feito_em > now() - interval '90 days' and e.atualizado_em < now() - interval '5 minutes'
+           ${daEmpresa(sql`e.tenant_id`, soDaEmpresa)}
          order by e.atualizado_em
          limit ${POR_VOLTA}`),
     );
@@ -505,13 +515,14 @@ export class EstornoPixService {
    * estorno, o caso nasce com o id pela chave do estorno (`uuidDeChave` — um só, mesmo repetido) e `diferenca_avisada_em` marca
    * que saiu. O caso que não grava fica para a volta seguinte.
    */
-  async avisarDiferencas(): Promise<number> {
+  async avisarDiferencas(soDaEmpresa?: string): Promise<number> {
     const pendentes = this.linhas(
       await this.db.execute(sql`
         select e.id, e.tenant_id as "tenantId", e.pedido_id as "pedidoId", e.provedor, e.valor, e.devolvido,
                pe.unidade_id as "unidadeId", pe.display_id as "numero", pe.cliente_nome as "cliente", pe.cliente_telefone as "telefone"
           from pedido_estorno e join pedido_externo pe on pe.id = e.pedido_id
          where e.situacao = 'feito' and e.devolvido is not null and e.diferenca_avisada_em is null
+           ${daEmpresa(sql`e.tenant_id`, soDaEmpresa)}
          order by e.atualizado_em
          limit ${POR_VOLTA}`),
     );
