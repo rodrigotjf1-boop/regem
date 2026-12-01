@@ -409,6 +409,37 @@ try {
     console.log('  ✓ Rodada 6: total da tela na venda; TEF desligado relê; a espera mostra o valor da parcela');
   }
 
+  // Rodada 7 — FIN-R5-03 (reteste): R$ 20,00 aprovados na 1ª parcela e o TEF DESLIGADO antes de criar a 2ª (R$ 25,90). A releitura
+  // marcava as duas partes como não eletrônicas e o plano recusava até a parcela aprovada; repetir igual seguia recusado. A
+  // ELEGIBILIDADE da aprovação que existe (a MESMA parte, forma e valor) não depende da política de agora; a parte SEM cobrança
+  // segue a política de agora (TEF desligado: sem a maquininha; ligado: cobrança nova). O que a página faz com o plano, parte a parte:
+  caso('FIN-R5-03 (rodada 7): a parcela aprovada vale nas duas transições do TEF; a outra segue a política de agora', () => {
+    const aprovada = { id: 'tef-20', parte: 0, centavos: 2000, formaId: 'f-debito', situacao: 'aprovado' };
+    const partes = (tefLigado) => [
+      { formaId: 'f-debito', centavos: 2000, eletronica: tefLigado },
+      { formaId: 'f-credito', centavos: 2590, eletronica: tefLigado },
+    ];
+    const comoAPagina = (plano, ps) =>
+      plano.tipo === 'bloquear' ? plano.tipo : ps.map((p, i) => (plano.usar[i] ? plano.usar[i].id : p.eletronica ? 'cobrar-na-maquininha' : 'sem-maquininha'));
+    // Ligado → DESLIGADO depois da 1ª aprovação: a 1ª vai com a aprovação; a 2ª, sem a maquininha (antes: 'bloquear').
+    assert.deepEqual(comoAPagina(b.planoDaMaquininha([aprovada], partes(false)), partes(false)), ['tef-20', 'sem-maquininha']);
+    // Desligado → LIGADO (de novo) com a mesma aprovação: a 1ª reusa; a 2ª abre a cobrança dela.
+    assert.deepEqual(comoAPagina(b.planoDaMaquininha([aprovada], partes(true)), partes(true)), ['tef-20', 'cobrar-na-maquininha']);
+    // A elegibilidade continua presa à MESMA parte: outra forma, outro valor ou outra posição param a venda (ligado ou desligado).
+    for (const ligado of [false, true]) {
+      assert.equal(b.planoDaMaquininha([aprovada], [{ ...partes(ligado)[0], formaId: 'f-dinheiro' }, partes(ligado)[1]]).tipo, 'bloquear');
+      assert.equal(b.planoDaMaquininha([aprovada], [{ ...partes(ligado)[0], centavos: 2590 }, partes(ligado)[1]]).tipo, 'bloquear');
+      assert.equal(b.planoDaMaquininha([{ ...aprovada, parte: 1 }], partes(ligado)).tipo, 'bloquear');
+      assert.equal(b.planoDaMaquininha([{ ...aprovada, situacao: 'desconhecida' }], partes(ligado)).tipo, 'bloquear');
+    }
+    // E a página usa a aprovação ANTES de olhar se a parte vai à maquininha (a ordem que faz a parcela aprovada valer desligado).
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    const usa = fin.indexOf('const ja = plano.usar[i];');
+    assert.ok(usa >= 0 && usa < fin.indexOf('if (!parte.eletronica) continue;'), 'a parte aprovada não é usada antes da política de agora (FIN-R5-03)');
+  });
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

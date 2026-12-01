@@ -208,6 +208,10 @@ export type ParteDoPagamento = { formaId: string; centavos: number; eletronica: 
  *    dividir a conta, mudar o carrinho — para a venda até a pessoa receber igual ou estornar o pagamento (antes, trocar para
  *    dinheiro registrava a venda e o débito aprovado ficava sem venda);
  *  • o resto: a parte eletrônica sem cobrança é cobrada; a outra não passa pela maquininha.
+ * A ELEGIBILIDADE da aprovação que já existe não depende de a parte ir à maquininha AGORA (FIN-R5-03, reteste da rodada 7): com
+ * R$ 20,00 aprovados na 1ª parcela e o TEF desligado antes da 2ª, a releitura marcava todas as partes como não eletrônicas e o
+ * plano recusava até a parcela aprovada — repetir com a mesma forma e o mesmo valor seguia recusado. A aprovação vale para a MESMA
+ * parte (posição, forma e valor); `eletronica` decide só se a parte SEM cobrança abre uma nova (a política de agora).
  * `usar[i]` é a cobrança aprovada da parte i (ou null).
  */
 export function planoDaMaquininha(
@@ -224,7 +228,7 @@ export function planoDaMaquininha(
   const usar: (CobrancaDaMaquininha | null)[] = partes.map(() => null);
   for (const c of cobrancas) {
     const p = partes[c.parte];
-    if (!p || !p.eletronica || p.formaId !== c.formaId || p.centavos !== c.centavos || usar[c.parte])
+    if (!p || p.formaId !== c.formaId || p.centavos !== c.centavos || usar[c.parte])
       return {
         tipo: 'bloquear',
         motivo: `Já há um pagamento APROVADO na maquininha para esta venda (${brl(c.centavos)}). Receba com a mesma forma e o mesmo valor, ou estorne esse pagamento na maquininha e marque-o cancelado no painel TEF.`,
