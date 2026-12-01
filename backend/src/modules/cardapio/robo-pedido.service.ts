@@ -143,6 +143,9 @@ import {
   textoDaPerguntaDoTroco,
   textoDaRecusaDaGravacao,
   textoDoFeito,
+  textoDoFeitoDoTipo,
+  tipoNovoDaOperacao,
+  trocaOTipo,
   vaiPeloPix,
   visaoDoPedidoFeito,
 } from './robo-mudanca';
@@ -1080,6 +1083,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (ACOES_DA_MUDANCA.trocar.includes(acao)) return this.mudarPedidoFeito(ctx, menu, 'trocar', dto, produtos);
     if (ACOES_DA_MUDANCA.troco.includes(acao)) return this.trocoDaMudanca(ctx, [dto?.observacao, dto?.quantidade].map((v) => String(v ?? '').trim()).find(Boolean) ?? '');
     if (ACOES_DA_MUDANCA.endereco.includes(acao)) return this.abrirMudancaDeEndereco(ctx);
+    // C9: retirada ↔ entrega depois do pedido feito.
+    if (ACOES_DA_MUDANCA.entrega.includes(acao)) return this.abrirMudancaDeEndereco(ctx, { virarEntrega: true });
+    if (ACOES_DA_MUDANCA.retirada.includes(acao)) return this.virarRetirada(ctx, menu);
     if (ACOES_DA_MUDANCA.confirmar.includes(acao)) return this.confirmarMudanca(ctx);
     if (ACOES_DA_MUDANCA.desistir.includes(acao)) return this.desistirDaMudanca(ctx);
 
@@ -1245,7 +1251,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       .limit(2);
     const ped: any = pedidos[0];
     if (!ped) return null;
-    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto] = await Promise.all([
+    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo] = await Promise.all([
       ped.comandaId ? this.itensDoPedidoFeito(tenantId, ped.comandaId, ped.itens) : Promise.resolve([] as ItemDoPedidoFeito[]),
       this.db
         .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca })
@@ -1258,6 +1264,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // O Pix do item novo no pedido já pago (mig 373): o ajuste e o Pix que já está aberto.
       this.adicionalPix ? this.cobraAdicionalNoPix(tenantId) : Promise.resolve(false),
       this.adicionalPix ? this.temPixDoAdicionalAberto(tenantId, ped.id) : Promise.resolve(false),
+      // C9: quem aplicaria a TROCA DE TIPO agora (o servidor da loja precisa da versão que a conhece).
+      this.delivery ? this.delivery.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null, { trocaOTipo: true }) : Promise.resolve('nuvem' as const),
     ]);
     const p: PedidoFeito = {
       id: ped.id,
@@ -1275,7 +1283,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       comNota,
       // Uma mudança de item e uma de endereço por pedido (3A e 8): cada uma pela sua parte da mudança aplicada.
       jaMudouPeloRobo: alteracoes.some((a) => a.situacao === 'aplicada' && ((a.mudanca as any)?.itens?.length ?? 0) > 0),
-      jaMudouEnderecoPeloRobo: alteracoes.some((a) => a.situacao === 'aplicada' && !!(a.mudanca as any)?.endereco),
+      // A troca de tipo também traz o endereço (virar entrega), mas conta como a troca (RE-5): mudar o endereço depois é a
+      // mudança de endereço do pedido.
+      jaMudouEnderecoPeloRobo: alteracoes.some((a) => a.situacao === 'aplicada' && !!(a.mudanca as any)?.endereco && !(a.mudanca as any)?.tipo),
+      jaTrocouTipoPeloRobo: alteracoes.some((a) => a.situacao === 'aplicada' && !!(a.mudanca as any)?.tipo),
+      agendado: ped.retiradaTipo === 'agendado' || ped.retiradaTipo === 'encomenda' || ped.agendamento != null,
       endereco: {
         rua: ped.enderecoRua ?? null,
         numero: ped.enderecoNumero ?? null,
@@ -1287,6 +1299,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       desligado,
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
+      lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',
       itens,
     };
     return { p, ped };
@@ -1902,6 +1915,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             },
           }
         : {}),
+      // C9: a troca entre retirada e entrega — a gravação troca o tipo, a taxa e os cartões de KDS (RE-8).
+      ...(tipoNovoDaOperacao(op) ? { tipo: tipoNovoDaOperacao(op) as 'entrega' | 'retirada' } : {}),
       ...(m.trocoPara !== undefined ? { trocoPara: m.trocoPara } : {}),
       origem: 'robo' as const,
       pedidoDoCliente: linhasDaMudanca(op).join(' / '),
@@ -1932,7 +1947,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return { ok: true, feito: pedida ? 'mudança já pedida à loja' : 'mudança já feita', jaFeita: true, orientacao: 'O cliente já recebeu a mensagem: diga só algo curto.' };
     const troco = r?.trocoPara != null && Number(r.trocoPara) > 0 ? Number(r.trocoPara) : null;
     const enderecoNovo = op.tipo === 'endereco' ? op.para : null;
-    const texto = pedida ? TEXTO_DA_PEDIDA : textoDoFeito(m.numero, Number(r?.total ?? 0), troco, enderecoNovo);
+    const texto = pedida
+      ? TEXTO_DA_PEDIDA
+      : trocaOTipo(op)
+        ? textoDoFeitoDoTipo(m.numero, op, Number(r?.total ?? 0), troco)
+        : textoDoFeito(m.numero, Number(r?.total ?? 0), troco, enderecoNovo);
     // O endereço novo vai para o cadastro do cliente (sem repetir o que ele já tem): o próximo pedido já o oferece.
     if (enderecoNovo) await this.guardarEndereco(ctx, f.ped, enderecoNovo);
     const enviado = await this.enviarAoCliente(ctx, texto, null);
@@ -1950,15 +1969,22 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * `definir_entrega` (a ferramenta que tem os campos), conferido pela área de entrega como no pedido; a taxa é a da área
    * nova. Uma por pedido, à parte da mudança de item; pedido de retirada, fora da área e o que o robô não muda: a equipe.
    */
-  private async abrirMudancaDeEndereco(ctx: Contexto) {
+  private async abrirMudancaDeEndereco(ctx: Contexto, o: { virarEntrega?: boolean } = {}) {
     if (!this.delivery)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
     if (!f)
       return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    // C9: o pedido de RETIRADA que o cliente quer receber em casa vira entrega — também quando a IA pediu "mudar o endereço"
+    // (a retirada não tem endereço para mudar). O pedido que já é de entrega, pela ação de virar entrega: nada a trocar.
+    if (o.virarEntrega && f.p.tipo === 'entrega')
+      return recusa('ja_e_entrega', `O ${noPedido(f.p.numero)} já é de entrega. Para outro endereço, use acao = pedido_endereco.`);
+    const virarEntrega = f.p.tipo === 'retirada';
     // O pedido JÁ SAIU (PR 3b-2, decisão 8): o robô pega o endereço novo e chama a equipe como urgente — não muda.
-    const depoisQueSaiu = f.p.status === 'despachado';
-    const motivo = depoisQueSaiu ? motivoDoEnderecoDepoisQueSaiu(f.p) : motivoParaNaoMudar(f.p, null, 'endereco');
+    const depoisQueSaiu = !virarEntrega && f.p.status === 'despachado';
+    const motivo = depoisQueSaiu
+      ? motivoDoEnderecoDepoisQueSaiu(f.p)
+      : motivoParaNaoMudar(f.p, null, virarEntrega ? 'tipo' : 'endereco');
     if (motivo) return this.naoMuda(motivo);
     if (depoisQueSaiu && !this.atendimento)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: `O ${noPedido(f.p.numero)} já saiu para a entrega: a mudança precisa de alguém da equipe.`, chamaEquipe: true });
@@ -1966,7 +1992,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       id: randomUUID(),
       pedidoId: f.p.id,
       numero: f.p.numero,
-      op: { tipo: 'endereco', de: f.p.endereco, para: null, taxaAntes: f.p.taxaEntrega, taxaNova: f.p.taxaEntrega },
+      op: {
+        tipo: 'endereco',
+        de: f.p.endereco,
+        para: null,
+        taxaAntes: f.p.taxaEntrega,
+        taxaNova: f.p.taxaEntrega,
+        ...(virarEntrega ? { virarEntrega: true } : {}),
+      },
       aguardaEndereco: true,
       enderecoParcial: null,
       via: (ctx.cfg.provedor ?? 'evolution') === 'cloud' ? 'cloud' : 'evolution',
@@ -1991,6 +2024,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             'definir_entrega com rua, numero e bairro (e referencia, se o cliente disse); um endereço salvo pelo número (endereco) ou a localização do WhatsApp (localizacao) também valem',
         },
       };
+    if (virarEntrega)
+      return {
+        ok: true,
+        feito: `o ${noPedido(f.p.numero)} vai virar entrega: falta o endereço`,
+        proximo: {
+          campo: 'endereco_da_mudanca',
+          pergunta: `Peça o endereço da entrega do ${noPedido(f.p.numero)} (rua, número e bairro — ou a localização) e o complemento ou ponto de referência (apto, bloco, casa, perto de quê). Se o cliente já disse, mande direto. O Regem confere a área e manda a conferência com a taxa.`,
+          comoResponder: 'definir_entrega com rua, numero, bairro e referencia (ou "sem referência"); um endereço salvo pelo número (endereco) ou a localização do WhatsApp (localizacao) também valem',
+        },
+      };
     return {
       ok: true,
       feito: `mudança de endereço do ${noPedido(f.p.numero)} aberta: falta o endereço novo`,
@@ -2000,6 +2043,33 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         comoResponder: 'definir_entrega com rua, numero, bairro e referencia (ou "sem referência"); um endereço salvo pelo número (endereco) ou a localização do WhatsApp (localizacao) também valem',
       },
     };
+  }
+
+  /**
+   * A ENTREGA QUE VIRA RETIRADA (C9 — protótipo `mockups/regem-retirada-entrega.html`, aprovado pelo dono em 30/11/2026): sem
+   * endereço, a conferência vai direto ("🛵 Entrega → 🏪 Retirada na loja", sem a taxa de entrega, o total novo), com a cozinha
+   * segurando o pedido (mig 517) e o mesmo "Pode alterar" das outras mudanças. Pago com taxa (RE-3), agendado, uma vez por
+   * pedido e o servidor da loja antigo: a equipe (`motivoParaNaoMudar`, 'tipo').
+   */
+  private async virarRetirada(ctx: Contexto, menu: any) {
+    if (!this.delivery)
+      return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
+    const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
+    if (!f)
+      return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    if (f.p.tipo === 'retirada') return recusa('ja_e_retirada', `O ${noPedido(f.p.numero)} já é para retirar na loja.`);
+    const motivo = motivoParaNaoMudar(f.p, null, 'tipo');
+    if (motivo) return this.naoMuda(motivo);
+    const enderecoDaLoja = String(menu?.loja?.endereco?.texto ?? '').trim() || null;
+    const m: MudancaDoRobo = {
+      id: randomUUID(),
+      pedidoId: f.p.id,
+      numero: f.p.numero,
+      op: { tipo: 'retirada', de: f.p.endereco, taxaAntes: f.p.taxaEntrega, enderecoDaLoja },
+      via: (ctx.cfg.provedor ?? 'evolution') === 'cloud' ? 'cloud' : 'evolution',
+      criadaEm: new Date().toISOString(),
+    };
+    return this.seguirMudanca(ctx, f, m, { nova: true });
   }
 
   /**
@@ -2016,17 +2086,32 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
       return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: `O ${noPedido(m.numero)} não está mais em andamento.`, chamaEquipe: true });
     }
+    // C9: a retirada que vira entrega (o mesmo caminho do endereço). O pedido que deixou de ser retirada no meio (outra
+    // mudança): esta não vale mais.
+    const virarEntrega = m.op.tipo === 'endereco' && m.op.virarEntrega === true;
+    if (virarEntrega && f.p.tipo !== 'retirada') {
+      await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+      await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
+      return this.naoMuda({ motivo: 'mudanca_mudou', mensagem: `O ${noPedido(m.numero)} já não é de retirada: pergunte de novo o que o cliente quer.`, chamaEquipe: false });
+    }
     // O pedido já saiu (quando o cliente pediu, ou enquanto ele dizia o endereço): o caso urgente para a equipe.
-    if (m.depoisQueSaiu || f.p.status === 'despachado') return this.enderecoDepoisQueSaiu(ctx, menu, dto, m, f, cli);
-    const motivo = motivoParaNaoMudar(f.p, null, 'endereco');
+    if (!virarEntrega && (m.depoisQueSaiu || f.p.status === 'despachado')) return this.enderecoDepoisQueSaiu(ctx, menu, dto, m, f, cli);
+    const motivo = motivoParaNaoMudar(f.p, null, virarEntrega ? 'tipo' : 'endereco');
     if (motivo) {
       await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
       await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
       return this.naoMuda(motivo);
     }
-    // Trocar a entrega por retirada é com a equipe (decisão 8).
-    if (/retir|buscar|balcao|pegar/.test(normalizar(dto?.tipo)))
-      return this.naoMuda({ motivo: 'virar_retirada', mensagem: `Trocar a entrega do ${noPedido(m.numero)} por retirada é com a equipe.`, chamaEquipe: true });
+    if (/retir|buscar|balcao|pegar/.test(normalizar(dto?.tipo))) {
+      // C9: o cliente desistiu da entrega no meio — o pedido continua para retirar (nada mudou).
+      if (virarEntrega) {
+        await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+        await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
+        return { ok: true, feito: `o ${noPedido(m.numero)} continua para retirar na loja (nada mudou)`, orientacao: 'Diga que o pedido continua para retirar na loja.' };
+      }
+      // A entrega que vira retirada é outra ação (C9): pedido_virar_retirada.
+      return recusa('virar_retirada', `Para o ${noPedido(m.numero)} virar retirada, use acao = pedido_virar_retirada (sem endereço).`);
+    }
     const { oferecidos, abertos } = this.tipos(menu);
     const antes = m.enderecoParcial ? { tipo: 'entrega', ...m.enderecoParcial, enderecoId: null } : null;
     const conferido = await this.enderecoConferido(ctx, menu, dto, antes, cli, oferecidos, abertos);
@@ -2035,7 +2120,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (conferido.motivo === 'fora_da_area')
         return this.naoMuda({
           motivo: 'fora_da_area',
-          mensagem: `O endereço novo fica fora da nossa área de entrega: para o ${noPedido(m.numero)}, alguém da equipe confere com você.`,
+          // C9 (RE-4): fora da área, a retirada segue como estava — e a equipe, se o cliente quiser.
+          mensagem: virarEntrega
+            ? `O endereço fica fora da nossa área de entrega: o ${noPedido(m.numero)} continua para retirar aqui na loja. Se quiser, alguém da equipe vê uma solução.`
+            : `O endereço novo fica fora da nossa área de entrega: para o ${noPedido(m.numero)}, alguém da equipe confere com você.`,
           chamaEquipe: true,
         });
       return conferido;
@@ -2072,7 +2160,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       subtotal,
     );
     const freteGratisNoPedido = Array.isArray(f.ped.descontos) && f.ped.descontos.some((d: any) => d?.origem === 'frete');
-    const op: OperacaoDoRobo = { tipo: 'endereco', de: f.p.endereco, para: novo, taxaAntes: f.p.taxaEntrega, taxaNova: freteGratisNoPedido ? 0 : r2(t.taxa) };
+    const op: OperacaoDoRobo = {
+      tipo: 'endereco',
+      de: f.p.endereco,
+      para: novo,
+      taxaAntes: f.p.taxaEntrega,
+      taxaNova: freteGratisNoPedido ? 0 : r2(t.taxa),
+      ...(virarEntrega ? { virarEntrega: true } : {}),
+    };
     return this.seguirMudanca(ctx, f, { ...m, op, aguardaEndereco: false, enderecoParcial: null });
   }
 
@@ -2272,6 +2367,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           total: depois.total != null ? Number(depois.total) : null,
           troco: depois.trocoPara != null && Number(depois.trocoPara) > 0 ? Number(depois.trocoPara) : null,
           endereco: m.op.tipo === 'endereco' ? m.op.para : null,
+          op: m.op, // C9: a troca de tipo confirmada diz o tipo novo
         });
         await this.enviarDaRotina(tenantId, String(x.telefone), texto, situacao === 'recusada' ? OPCOES_DE_AJUDA : null, m.via ?? null);
         n++;

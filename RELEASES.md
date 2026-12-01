@@ -147,6 +147,12 @@
   a vez do adicional por versão; o saldo do OFX pelo instante mais recente; Banco e repasses lido num estado só; a agência na
   identidade da conta; o período por resposta; a lacuna do extrato no fuso da loja; a retificação do banco (REPLACE/DELETE)
   aplicada uma vez, com histórico, e a linha trocada fora das somas (526). **Só nuvem** (sem `.zip` nem `.exe`).
+- **Retirada ↔ entrega depois do pedido feito — R1a, o servidor (01/12; C9 do atendente; sem migration).** O atendente troca
+  o pedido entre retirada e entrega pela mesma alteração da equipe (o tipo, o endereço, a taxa e o total), e os cartões
+  abertos mudam de KDS (balcão ↔ delivery) na mesma gravação; a via de quem leva sai com "AGORA E ENTREGA/RETIRADA".
+  **`.zip`** (o `alterar` e a cozinha do servidor da loja); sem `.exe` (nada no sincronismo nem no edge). **Esta release
+  precisa sair como 1.30.17:** a nuvem só manda a troca de tipo ao servidor da loja a partir da 1.30.17
+  (`VERSAO_QUE_TROCA_O_TIPO`) — a loja piloto, na 1.30.16, segue com a troca pela equipe até atualizar.
 - **O cliente cancela pelo atendente — K2, as telas (30/11; sem migration).** O KDS diz só "Não preparar este pedido" no
   cancelado (e "Cancelado pelo cliente" quando foi ele) e mostra a pausa "Cliente quer cancelar" sem hora; o painel tem
   "Cancelar o pedido" e "Seguir com o pedido" com a mensagem ao cliente; o ajuste na tela. **`.zip`** (o KDS e o painel do
