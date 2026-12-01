@@ -13,6 +13,19 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Estoque, rodada 4 (30/11; um PR só; mig 531, nos DOIS lados; ERR-992 a ERR-1013; V146 a V150).** **No servidor
+  da loja:** a tabela nova `estoque_baixa_pendente` (mig 531) guarda a baixa que falhou na conclusão até o desfecho — a loja
+  aplica com o `.zip`; ela fica na `FILA_DE_SAIDA` do `sync-daemon` (não sincroniza; a pendência aberta trava a reinstalação); o
+  insumo nascido na loja sobe com TODAS as entradas, em lotes na mesma requisição (`custo-da-nuvem.mjs`). Rotina nova nos dois
+  lados: `reconciliarAutoPausaMudada` (1 min, pela versão do ajuste da pausa automática). **Na nuvem (deploy):** a baixa refeita
+  relê o cupom com a trava do cancelamento; atacado desconta o insumo já prometido às linhas anteriores; perda do cancelamento por
+  linha (atribuição incerta = 409); ordem de produção com chave da intenção e quadro paginado; cardápio da rede loja por loja;
+  desligar a pausa automática desfaz e ligar recalcula; conta a pagar da compra em centavos (0,500 kg × R$ 19,99 = R$ 10,00);
+  bonificação só enquanto está no saldo; o dia da loja (fuso dela) na nota, no pedido, na perda, na planilha, na etiqueta e no
+  aviso de contagem (rotas novas `GET /recebimentos/hoje` e `GET /desperdicios/hoje`); repetições pela chave comparam todo campo;
+  contagem dividida entre aparelhos; etiquetas vivas com busca e página no servidor. **PEDE `.exe`** (`sync-daemon.mjs`,
+  `custo-da-nuvem.mjs`); o resto vai no `.zip`. Adiados: EST-R1-04, EST-R1-08, EST-R3-13 (telas) e a edição posterior da
+  validade da nota avulsa.
 - **Auditoria da rodada 3 — KDS, Impressão, Edge e Estoque (30/11; #1541, um PR só; mig 530, nos DOIS lados; ERR-947 a ERR-961,
   ERR-964 a ERR-990, LIC-726; V139 a V144).** **No servidor da loja:** a descarga antes de reinstalar só libera apagar o banco
   depois da conferência POR ID com a nuvem (`POST /sync/conferir-envio` — **a NUVEM sobe antes do `.exe`**; com a nuvem sem a
