@@ -1,4 +1,4 @@
--- 536 — o "VISTO" DO CARTÃO DIZ QUAL EVENTO A TELA CONFIRMOU, e o ITEM guarda o tempo de preparo dele (auditoria do KDS,
+-- 533 — o "VISTO" DO CARTÃO DIZ QUAL EVENTO A TELA CONFIRMOU, e o ITEM guarda o tempo de preparo dele (auditoria do KDS,
 -- rodada 4, 30/11/2026 — KDS-R1-02 e KDS-R4-05).
 --
 -- producao_pedido.visto_evento / visto_revisao — KDS-R1-02 (loja sem conexão): Ana viu na loja a alteração das 21h14 e deu o
