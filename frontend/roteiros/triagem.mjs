@@ -275,6 +275,16 @@ export default async function roteiroTriagem({ nav, base, ok, foto: arquivoFoto,
         salvos.length === 1 && JSON.stringify(salvos[0]) === JSON.stringify({ triagem: { alvos: { 2: 4 } } }),
         `${w}px · salvar manda só o tempo que mudou, no grupo da triagem (${umaLinha(JSON.stringify(salvos[0] ?? {}))})`,
       );
+      // Q7: "Responder em áudio ao cliente impaciente" nasce desligado (a voz gasta a franquia); ligar manda só ele.
+      const audio = page.getByRole('switch', { name: /Responder em áudio ao cliente impaciente/ });
+      ok((await audio.count()) === 1 && (await audio.getAttribute('aria-checked')) === 'false', `${w}px · Q7: o áudio ao impaciente nasce desligado`);
+      await audio.click();
+      await page.getByRole('button', { name: /Salvar/ }).first().click();
+      await page.waitForTimeout(400);
+      ok(
+        salvos.length === 2 && JSON.stringify(salvos[1]) === JSON.stringify({ triagem: { impacienteEmAudio: true } }),
+        `${w}px · Q7: ligar o áudio ao impaciente manda só ele (${umaLinha(JSON.stringify(salvos[1] ?? {}))})`,
+      );
     }
     ok(erros.length === 0, `${w}px · ajustes: nenhum erro de script${erros.length ? ` (${umaLinha(erros.join(' | '))})` : ''}`);
     await ctx.close();

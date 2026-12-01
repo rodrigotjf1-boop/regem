@@ -15,6 +15,7 @@ import { portaoDaRespostaAoSemContato, registrarConfirmacao } from './resposta-a
 import { ChegadaService } from '../chegada/chegada.service';
 import { clienteRespondeu } from '../atendimento/abrir-chamado';
 import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
+import { impacienteNaEntrada } from '../atendimento/impaciente';
 import { avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -355,6 +356,10 @@ export class EvolutionEntradaService {
       this.logger.warn(`robô do outro lado não conferido para ${mascarar(de)} (o robô responde): ${e?.message ?? e}`);
     }
 
+    // Q7 — o cliente IMPACIENTE (a régua da TR-12, pelos ajustes da loja), pela conversa na memória: o atendente responde
+    // curto (e em áudio, com o ajuste ligado). Nunca rejeita.
+    const impaciente = await impacienteNaEntrada(this.db, cfg.tenantId, cfg.unidadeId ?? null, conversaNaMemoria(chaveDaConversa));
+
     const msg: MsgNormalizada = {
       provedor: 'evolution',
       tenantId: cfg.tenantId,
@@ -377,6 +382,7 @@ export class EvolutionEntradaService {
       roboPrompt: cfg.roboPrompt ?? null,
       roboMensagens: Array.isArray(cfg.roboMensagens) ? (cfg.roboMensagens as any[]) : [],
       conversa: assinarConversa(cfg.tenantId, de),
+      ...(impaciente ? { impaciente } : {}),
     };
     // "Digitando…" enquanto o robô pensa, RENOVADO até a resposta sair (Q7, 30/11/2026: antes eram 10 s e nada mais, com a
     // resposta levando de 12 a 25 s) — `renovarNaEvolution`. Dispara e segue.

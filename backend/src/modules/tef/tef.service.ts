@@ -12,7 +12,8 @@ import { comanda, equipamento, tefConfig, pagamentoTef } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
 import { configTefEfetiva } from './config-efetiva';
-import { HORAS_DA_COBRANCA_SEM_VENDA, SITUACOES_APTAS, travarVendaDaCobranca } from './reserva-da-venda';
+import { SITUACOES_APTAS, travarVendaDaCobranca } from './reserva-da-venda';
+import { CAMINHO_DO_PAINEL_TEF, exigirSemCobrancaSemVenda, telaAntiga } from './cobranca-sem-venda';
 
 /** A chave que o PDV gera para cada cobrança (venda + parte + tentativa), antes da primeira requisição (FIN-R3-01). */
 const chaveDaCobranca = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,120}$/.test(chave);
@@ -25,8 +26,6 @@ export function parcelaDaChave(chave: unknown): { venda: string; parte: number }
   const m = /^(.{8,100}):p(\d{1,2}):[A-Za-z0-9_-]{1,40}$/.exec(chave);
   return m ? { venda: m[1], parte: Number(m[2]) } : null;
 }
-/** O id de uma cobrança mandado pela tela (a resolução explícita da cobrança sem venda — FIN-R11). */
-const idDeCobranca = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v);
 /** O lote que o agente TEF grava no disco antes de pedir as pendentes (FIN-R3-02). */
 const loteDoAgente = (lote: unknown): lote is string => typeof lote === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(lote);
 
@@ -54,9 +53,6 @@ export class TefService {
       comandaId?: string;
       unidadeId?: string | null;
       chave?: string | null;
-      /** A resolução explícita da cobrança sem venda gravada (FIN-R11): "é desta venda" (o id) ou "é de outra venda" (os ids). */
-      usarAnterior?: unknown;
-      anterioresConferidas?: unknown;
     },
     terminalId?: string | null,
   ) {
@@ -71,6 +67,11 @@ export class TefService {
       const ja = await this.get(tenantId, id);
       if (ja) return this.mesmaCobranca(ja, valor, forma);
     }
+    // NADA CRIA COBRANÇA SEM VENDA (I1 — rodada 12): a chave sem a venda e a parcela (ou sem chave) é a da aba do PDV antigo — a única
+    // que criava cobrança sem venda gravada. O PDV de agora sempre manda `<venda>:p<parte>:<tentativa>`, e nenhum outro caminho cria
+    // cobrança (nem com `comandaId`): 409, nada gravado. A repetição de uma chave que JÁ existe segue acima (a mesma cobrança).
+    const parcela = parcelaDaChave(dto.chave);
+    if (!parcela || !id) throw telaAntiga();
     // A FILIAL DA COBRANÇA SAI DO TERMINAL DO PDV (FIN-R4-03, auditoria do Financeiro, rodada 4), como a venda já faz: antes a
     // cobrança nascia sem loja e a maquininha de OUTRA filial a pegava primeiro (o cliente da filial A pagava no pinpad da B).
     const unidadeId = await this.lojaDaCobranca(tenantId, terminalId ?? null, dto.unidadeId ?? null);
@@ -80,47 +81,14 @@ export class TefService {
     // tela vive na memória de cada aba; a reserva é do SERVIDOR, na transação, por empresa, venda e parcela: a venda já registrada
     // não recebe cobrança nova; a cobrança em curso ou aprovada da parcela é reaproveitada (com o mesmo valor e a mesma forma);
     // outra só depois da recusa confirmada (negada ou cancelada — a "sem resposta" fica até o gestor resolver no painel TEF).
-    const parcela = parcelaDaChave(dto.chave);
-    if (parcela && id) return this.criarNaParcela(tenantId, atorId, dto, { id, unidadeId, valor, forma, parcela });
-    // O provedor que VALE para a loja da cobrança: o da loja, senão o da rede (FIN-R5-02 — antes, a filial sem linha própria
-    // gravava `mock` com o SiTef na rede).
-    const cfg = await configTefEfetiva(this.db, tenantId, unidadeId);
-    // A maquininha DESLIGADA para a loja não recebe cobrança NOVA (FIN-R5-03, reteste da rodada 6): a aba do PDV aberta antes de
-    // desligarem o TEF ainda mandava o débito ao pinpad. A repetição de uma cobrança que já existe (a mesma chave, acima) segue
-    // valendo — o PDV confere as anteriores pelo mesmo identificador. O PDV relê a configuração ao receber este 409.
-    if (!cfg.ativo)
-      throw new ConflictException({
-        message: 'A maquininha (TEF) está desligada nesta loja. A tela vai reler a configuração: receba de novo, sem a maquininha.',
-        code: 'TEF_DESLIGADO',
-      });
-    const criada = await this.db
-      .insert(pagamentoTef)
-      .values({
-        ...(id ? { id } : {}),
-        tenantId,
-        unidadeId,
-        comandaId: dto.comandaId ?? null,
-        valor,
-        forma,
-        parcelas: Number(dto.parcelas) || 1,
-        provedor: cfg.provedor,
-        status: 'pendente',
-        criadoPorId: atorId,
-      })
-      .onConflictDoNothing({ target: pagamentoTef.id })
-      .returning();
-    if (criada[0]) return criada[0];
-    // A repetição chegou junto da primeira (as duas leram "não existe"): a outra gravou — devolve a dela.
-    const outra = id ? await this.get(tenantId, id) : null;
-    if (!outra) throw new ConflictException('Esta cobrança já existe em outro lugar. Receba de novo.');
-    return this.mesmaCobranca(outra, valor, forma);
+    return this.criarNaParcela(tenantId, atorId, dto, { id, unidadeId, valor, forma, parcela });
   }
 
   /** A criação com a reserva da parcela (FIN-R10-01) — tudo pelo `tx`, em sequência (V136), com a trava da TRANSAÇÃO (V10). */
   private criarNaParcela(
     tenantId: string,
     atorId: string,
-    dto: { parcelas?: number; comandaId?: string; usarAnterior?: unknown; anterioresConferidas?: unknown },
+    dto: { parcelas?: number; comandaId?: string },
     c: { id: string; unidadeId: string | null; valor: string; forma: string; parcela: { venda: string; parte: number } },
   ): Promise<any> {
     return this.db.transaction(async (tx: any) => {
@@ -153,57 +121,9 @@ export class TefService {
         .orderBy(pagamentoTef.criadoEm)
         .limit(1);
       if (apta) return this.mesmaCobranca(apta, c.valor, c.forma);
-      // A COBRANÇA SEM VENDA GRAVADA (FIN-R10-01 parcial, rodada 11): a aprovada antes da mig 535 (ou pedida pelo PDV sem chave) não tem
-      // venda nem parcela — a outra aba, com outro sufixo, abria uma 2ª cobrança da mesma parcela. A apta da mesma loja, do mesmo valor e
-      // forma, sem venda ligada e recente é um VÍNCULO INCERTO: antes de cobrar de novo, o operador confere — "é desta venda" (`usarAnterior`:
-      // passa a ser desta parcela) ou "é de outra venda" (`anterioresConferidas`: segue, e só ela não pede de novo).
-      const candidatas: any[] = await tx
-        .select()
-        .from(pagamentoTef)
-        .where(
-          and(
-            eq(pagamentoTef.tenantId, tenantId),
-            // do MESMO operador: a aba duplicada leva o mesmo login; a cobrança de outro caixa da loja não pede conferência aqui
-            eq(pagamentoTef.criadoPorId, atorId),
-            isNull(pagamentoTef.chaveVenda),
-            isNull(pagamentoTef.comandaId),
-            inArray(pagamentoTef.status, SITUACOES_APTAS),
-            c.unidadeId ? eq(pagamentoTef.unidadeId, c.unidadeId) : isNull(pagamentoTef.unidadeId),
-            eq(pagamentoTef.forma, c.forma),
-            sql`round(${pagamentoTef.valor} * 100)::int = ${Math.round(Number(c.valor) * 100)}`,
-            sql`${pagamentoTef.criadoEm} > now() - make_interval(hours => ${HORAS_DA_COBRANCA_SEM_VENDA})`,
-          ),
-        )
-        .orderBy(pagamentoTef.criadoEm)
-        .limit(10);
-      if (dto.usarAnterior !== undefined) {
-        const escolhida = idDeCobranca(dto.usarAnterior) ? candidatas.find((x) => x.id === dto.usarAnterior) : undefined;
-        if (!escolhida)
-          throw new ConflictException({
-            message: 'A cobrança anterior escolhida não está mais disponível para esta venda (já foi usada, recusada ou cancelada). Receba de novo.',
-            code: 'TEF_ANTERIOR_INDISPONIVEL',
-          });
-        // Passa a ser DESTA venda e parcela — a gravação condicional confere de novo (V43), na trava da venda.
-        const [usada] = await tx
-          .update(pagamentoTef)
-          .set({ chaveVenda: c.parcela.venda, parcela: c.parcela.parte })
-          .where(and(eq(pagamentoTef.id, escolhida.id), eq(pagamentoTef.tenantId, tenantId), isNull(pagamentoTef.chaveVenda), isNull(pagamentoTef.comandaId)))
-          .returning();
-        if (!usada) throw new ConflictException({ message: 'A cobrança anterior acabou de ser usada em outro lugar. Receba de novo.', code: 'TEF_ANTERIOR_INDISPONIVEL' });
-        return { ...usada, reaproveitada: true };
-      }
-      const conferidas = new Set(Array.isArray(dto.anterioresConferidas) ? dto.anterioresConferidas.filter(idDeCobranca).slice(0, 10) : []);
-      const aConferir = candidatas.filter((x) => !conferidas.has(x.id));
-      if (aConferir.length)
-        throw new ConflictException({
-          message:
-            'Há uma cobrança na maquininha do mesmo valor, de antes da atualização do sistema, sem venda ligada. Confira se ela é desta venda antes de cobrar de novo.',
-          code: 'TEF_CONFERIR_ANTERIOR',
-          details: {
-            parte: c.parcela.parte,
-            cobrancas: aConferir.map((x) => ({ id: x.id, valor: Number(x.valor), forma: x.forma, status: x.status, criadoEm: x.criadoEm })),
-          },
-        });
+      // A COBRANÇA SEM VENDA GRAVADA DA LOJA (I3 — rodada 12): não se adivinha de qual venda ela é (pelo valor, pelo operador, por uma
+      // janela de tempo); enquanto existir uma apta, nada é cobrado de novo — um gestor confere no painel TEF antes.
+      await exigirSemCobrancaSemVenda(tx, { tenantId, unidadeId: c.unidadeId });
       const cfg = await configTefEfetiva(tx, tenantId, c.unidadeId);
       if (!cfg.ativo)
         throw new ConflictException({
@@ -292,13 +212,30 @@ export class TefService {
       .then((r) => r[0] ?? null);
   }
 
-  listar(tenantId: string, limite = 50) {
-    return this.db
+  async listar(tenantId: string, limite = 50) {
+    const recentes: any[] = await this.db
       .select()
       .from(pagamentoTef)
       .where(eq(pagamentoTef.tenantId, tenantId))
       .orderBy(desc(pagamentoTef.criadoEm))
       .limit(limite);
+    // A cobrança SEM VENDA ainda apta aparece SEMPRE, mesmo fora das 50 mais novas (FIN-R12, rodada 12): ela para a cobrança e o
+    // fechamento da loja (`exigirSemCobrancaSemVenda`) e só o gestor a confere e marca cancelada AQUI — com o `limit` sozinho, a
+    // antiga sumia da lista e a loja ficava parada sem ter onde conferir (V39).
+    const semVenda: any[] = await this.db
+      .select()
+      .from(pagamentoTef)
+      .where(
+        and(
+          eq(pagamentoTef.tenantId, tenantId),
+          isNull(pagamentoTef.chaveVenda),
+          isNull(pagamentoTef.comandaId),
+          inArray(pagamentoTef.status, [...SITUACOES_APTAS]),
+        ),
+      )
+      .orderBy(desc(pagamentoTef.criadoEm));
+    const vistos = new Set(recentes.map((p) => p.id));
+    return [...recentes, ...semVenda.filter((p) => !vistos.has(p.id))];
   }
 
   // Antes: corpo vazio → `update ... set {}` → 500 ("No values to set"); comanda de OUTRA empresa
@@ -311,31 +248,40 @@ export class TefService {
       .from(comanda)
       .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
     if (!c) throw new NotFoundException('Comanda não encontrada.');
-    // A aprovação de OUTRA venda não se liga a esta (rodada 11): a gravada com a chave de uma venda só vai à venda dessa chave; a sem
-    // venda gravada (anterior à mig 535, ou do PDV sem chave) segue como antes.
-    const alvo = await this.get(tenantId, id);
-    if (alvo?.chaveVenda && alvo.chaveVenda !== c.chave)
-      throw new ConflictException({
-        message: 'Este pagamento da maquininha é de OUTRA venda. Confira no painel TEF.',
-        code: 'TEF_DE_OUTRA_VENDA',
-        details: { cobranca: { id: alvo.id, valor: Number(alvo.valor), forma: alvo.forma, status: alvo.status } },
-      });
-    // A aprovação já ligada a OUTRA venda não muda de dono (FIN-R4-01, auditoria do Financeiro, rodada 4): o pedido guardado
-    // (F8) durante a espera da maquininha virava uma segunda venda com a MESMA aprovação, e o vínculo da segunda apagava o da
-    // primeira — R$ 91,80 em duas comandas com um cartão de R$ 45,90. Ligar de novo à mesma venda segue valendo (repetição).
-    const [p] = await this.db
-      .update(pagamentoTef)
-      .set({ comandaId })
-      .where(
-        and(
-          eq(pagamentoTef.id, id),
-          eq(pagamentoTef.tenantId, tenantId),
-          sql`(${pagamentoTef.comandaId} is null or ${pagamentoTef.comandaId} = ${comandaId})`,
-        ),
-      )
-      .returning({ id: pagamentoTef.id });
+    // O VÍNCULO CONFERE A VENDA NA PRÓPRIA INSTRUÇÃO (I4 — rodada 12, FIN-R12-02): antes ele lia a linha, outra aba a adotava para a
+    // venda A no meio, e o UPDATE (que só testava `comanda_id`) gravava a comanda de B — a chave de A e a comanda de B na mesma linha.
+    // Agora só liga a cobrança da chave DESTA venda (a sem venda gravada nunca entra — I2) e livre ou já desta comanda; zero linhas →
+    // relê para dizer o motivo. A aprovação já ligada a OUTRA venda não muda de dono (FIN-R4-01): ligar de novo à mesma vale.
+    const [p] = c.chave
+      ? await this.db
+          .update(pagamentoTef)
+          .set({ comandaId })
+          .where(
+            and(
+              eq(pagamentoTef.id, id),
+              eq(pagamentoTef.tenantId, tenantId),
+              eq(pagamentoTef.chaveVenda, c.chave),
+              sql`(${pagamentoTef.comandaId} is null or ${pagamentoTef.comandaId} = ${comandaId})`,
+            ),
+          )
+          .returning({ id: pagamentoTef.id })
+      : [];
     if (!p) {
-      if (!(await this.get(tenantId, id))) throw new NotFoundException('Pagamento não encontrado');
+      const agora = await this.get(tenantId, id);
+      if (!agora) throw new NotFoundException('Pagamento não encontrado');
+      const cobranca = { id: agora.id, valor: Number(agora.valor), forma: agora.forma, status: agora.status };
+      if (agora.chaveVenda == null)
+        throw new ConflictException({
+          message: `Este pagamento da maquininha não tem venda ligada (de antes da atualização do sistema). Um gestor confere em ${CAMINHO_DO_PAINEL_TEF}.`,
+          code: 'TEF_COBRANCA_SEM_VENDA',
+          details: { cobrancas: [cobranca], painel: CAMINHO_DO_PAINEL_TEF },
+        });
+      if (agora.chaveVenda !== c.chave)
+        throw new ConflictException({
+          message: 'Este pagamento da maquininha é de OUTRA venda. Confira no painel TEF.',
+          code: 'TEF_DE_OUTRA_VENDA',
+          details: { cobranca },
+        });
       throw new ConflictException({
         message: 'Este pagamento da maquininha já está ligado a outra venda. Confira no painel TEF antes de receber de novo.',
         code: 'TEF_JA_VINCULADO',

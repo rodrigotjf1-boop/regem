@@ -9,6 +9,7 @@ import { eq, sql } from 'drizzle-orm';
 import { AtendimentoService } from './atendimento.service';
 import { abrirChamadoPeloRobo, clienteRespondeu, posicaoDeUmCaso, posicaoNaFila } from './abrir-chamado';
 import { conferirMensagensSeguidas, sinaisConferidosPeloRegem } from './sinais-do-caso';
+import { impacienteNaEntrada } from './impaciente';
 import { compararNaFila } from './fila';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { TRIAGEM_PADRAO, casoDaLinha, nivelAgora, nivelAgoraSql, sinal, type AjustesDaTriagem } from '../../common/triagem';
@@ -105,6 +106,7 @@ descrever('fila da central de atendimento (Postgres)', () => {
     await q(`delete from atendimento_chamado where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from delivery_config where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from pedido_externo where tenant_id = $1`, [T]).catch(() => {});
+    await q(`delete from pedido_repetido_ok where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from colaborador where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from unidade where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
@@ -514,6 +516,65 @@ descrever('fila da central de atendimento (Postgres)', () => {
     expect((await sinaisConferidosPeloRegem(db, T, { comEndereco: true, textos: [] })).map((s) => s.codigo)).toEqual(['endereco_na_rua']);
     // pedido que não existe / de outra empresa: nada (e nunca rejeita)
     expect(await sinaisConferidosPeloRegem(db, randomUUID(), { pedidoId: naCozinha, textos: ['alergia'] })).toEqual([]);
+  });
+
+  it('Q7 — o impaciente pela régua da TR-12 com os ajustes DA LOJA; o áudio só na loja que ligou (salvo na linha da empresa)', async () => {
+    await q(`delete from delivery_config where tenant_id = $1`, [T]);
+    const agora = new Date();
+    const em = (s: number) => new Date(agora.getTime() + s * 1000);
+    const conversa = [
+      { direcao: 'entrada' as const, texto: 'oi', em: em(-50) },
+      { direcao: 'entrada' as const, texto: '??', em: em(-20) },
+    ];
+    // padrão (3 em 2 min, sem áudio): duas não bastam
+    expect(await impacienteNaEntrada(db, T, lojaA, conversa, agora)).toBeNull();
+    // a loja A pede 2 e liga o áudio; a B fica no padrão (V59: a da loja vence a da empresa)
+    await svc.salvarTriagem(gerente(), lojaA, { mensagensSeguidas: 2, impacienteEmAudio: true });
+    expect(await impacienteNaEntrada(db, T, lojaA, conversa, agora)).toEqual({ seguidas: 2, audio: true });
+    expect(await impacienteNaEntrada(db, T, lojaB, conversa, agora)).toBeNull();
+    expect((await svc.ajustesDaTriagem(gerente(), lojaA)).triagem.impacienteEmAudio).toBe(true);
+    expect((await svc.ajustesDaTriagem(gerente(), lojaB)).triagem.impacienteEmAudio).toBe(false);
+    // V15: só verdadeiro ou falso
+    await expect(svc.salvarTriagem(gerente(), lojaA, { impacienteEmAudio: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
+    await q(`delete from delivery_config where tenant_id = $1`, [T]);
+  });
+
+  it('triagem T1c — cobrança em dobro: o pedido e o seu repetido, os dois pagos antes, sem "São dois pedidos" — a marca da mig 360', async () => {
+    const pago = async (repetidoDe: string | null, o: { status?: string; pagoOnline?: boolean } = {}) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, display_id, pago_online, status_pagamento, repetido_de)
+           values ($1, $2, 'ifood', 'entrega', '[]', 50, $3, '88', $4, 'na_entrega', $5) returning id`,
+          [T, lojaA, o.status ?? 'confirmado', o.pagoOnline ?? true, repetidoDe],
+        )
+      )[0].id as string;
+    const codigos = async (pedidoId: string) => (await sinaisConferidosPeloRegem(db, T, { pedidoId, textos: [] })).map((s) => s.codigo);
+    const primeiro = await pago(null);
+    const segundo = await pago(primeiro);
+    // pelos dois lados da marca
+    expect(await codigos(segundo)).toEqual(['cobranca_em_dobro']);
+    expect(await codigos(primeiro)).toEqual(['cobranca_em_dobro']);
+    // o Pix aprovado (pagos_online falso) também é pago antes
+    await q(`update pedido_externo set pago_online = false, status_pagamento = 'aprovado' where id = $1`, [primeiro]);
+    expect(await codigos(segundo)).toEqual(['cobranca_em_dobro']);
+    // a equipe confirmou "São dois pedidos": nada
+    await q(`insert into pedido_repetido_ok (id, tenant_id, pedido_id) values (gen_random_uuid(), $1, $2)`, [T, segundo]);
+    expect(await codigos(segundo)).toEqual([]);
+    expect(await codigos(primeiro)).toEqual([]);
+    // um cancelado, ou um que paga na entrega: nada
+    const terceiro = await pago(null);
+    const cancelado = await pago(terceiro, { status: 'cancelado' });
+    const naEntrega = await pago(terceiro, { pagoOnline: false });
+    expect(await codigos(cancelado)).toEqual([]);
+    expect(await codigos(naEntrega)).toEqual([]);
+    expect(await codigos(terceiro)).toEqual([]);
+    // o caso aberto pelo robô com o pedido em dobro nasce Imediato
+    const quarto = await pago(null);
+    const quinto = await pago(quarto);
+    const r: any = await svc.abrirPeloRobo(T, lojaA, { tipo: 'humano', telefone: '21977773333', pedidoId: quinto, nivel: 4, mensagem: 'Motivo: cobraram duas vezes' } as any);
+    const [c] = await q(`select nivel, sinais from atendimento_chamado where id = $1`, [r.id]);
+    expect(c.nivel).toBe(1);
+    expect(c.sinais.map((s: any) => s.codigo)).toEqual(['cobranca_em_dobro']);
   });
 
   it('triagem T1b — mensagens seguidas sem resposta (TR-12) com o caso aberto sobem para Muito urgente, uma vez; sem caso, nada', async () => {

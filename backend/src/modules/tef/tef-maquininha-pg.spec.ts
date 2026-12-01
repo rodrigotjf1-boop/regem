@@ -31,8 +31,12 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
   const ctx = { tenantId: T, unidadeId: null, equipamentoId: randomUUID(), token: 'x' } as any;
   const caixa = { tenantId: T, colaboradorId: randomUUID(), categoria: 'execucao' } as any;
   const gerente = { tenantId: T, colaboradorId: randomUUID(), categoria: 'gerente' } as any;
+  // A cobrança de agora nasce com a venda e a parcela (mig 535; a sem venda para a loja — rodada 12): a da fila do agente também.
   const nova = async (status = 'pendente') =>
-    (await q(`insert into pagamento_tef (tenant_id, valor, forma, status) values ($1, 45.90, 'debito', $2) returning id`, [T, status]))[0].id as string;
+    (await q(
+      `insert into pagamento_tef (tenant_id, valor, forma, status, chave_venda, parcela) values ($1, 45.90, 'debito', $2, gen_random_uuid()::text, 0) returning id`,
+      [T, status],
+    ))[0].id as string;
   const situacao = async (id: string) => (await q(`select status, nsu from pagamento_tef where id = $1`, [id]))[0];
 
   beforeAll(async () => {

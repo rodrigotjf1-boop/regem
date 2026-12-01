@@ -1594,16 +1594,23 @@ descrever('a descarga não libera apagar o banco com linha fora da nuvem — rod
           expect(ids.filter((id) => !subiram.has(id))).toEqual([]); // antes (10.001): a última ficava aqui e a descarga saía 0
           expect(r.saida).not.toMatch(/descarregar FALHOU/);
           if (/o envio parou antes do fim/.test(r.saida)) {
-            // No CI as specs dividem o banco: outra spec pode gravar `categoria_produto` (de OUTRA empresa) enquanto este envio
-            // de 10 mil páginas anda — aí "parou antes do fim" é a resposta CERTA (há linha local depois do cursor). Só vale com
-            // essa linha de fora gravada durante o envio; sem ela, o aviso seria do nosso lote e o teste reprova.
+            // No CI as specs dividem o banco, e o daemon confere TODAS as tabelas que sobem (`linhasDepoisDoCursor`): outra spec
+            // pode gravar em qualquer uma (e apagar na limpeza dela) enquanto este envio de 10 mil páginas anda — aí "parou
+            // antes do fim" é a resposta CERTA, e é de fora. O que este teste garante é que o aviso NÃO é do nosso lote:
+            // nenhuma das nossas linhas ficou depois do cursor do envio (a mesma comparação do daemon). Antes a prova
+            // procurava, depois do fim, uma linha de fora em `categoria_produto` — e ela podia estar noutra tabela ou já ter
+            // sido apagada pela limpeza da outra spec (caiu 2× no CI de 01/12, runs 46736981989 e 46743280851).
+            const [{ valor }] = await q(`select valor from sync_state where chave = 'push_categoria_produto'`);
+            const cursor = String(valor ?? '');
+            const corte = cursor.indexOf('|');
+            expect(corte).toBeGreaterThan(0);
             const [{ n }] = await q(
               `select count(*)::int as n from categoria_produto
-                where not (id = any($1::uuid[]))
-                  and updated_at > (select max(updated_at) from categoria_produto where id = any($1::uuid[]))`,
-              [ids],
+                where id = any($1::uuid[])
+                  and (updated_at > $2::timestamptz or (updated_at = $2::timestamptz and id > $3::uuid))`,
+              [ids, cursor.slice(0, corte), cursor.slice(corte + 1)],
             );
-            expect(n).toBeGreaterThan(0);
+            expect(n).toBe(0); // antes (10.001): a última ficava depois do cursor e o aviso era do nosso lote
           }
         } finally {
           nuvem.srv.close();

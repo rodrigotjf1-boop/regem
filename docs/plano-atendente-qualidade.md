@@ -169,8 +169,20 @@ do nível na lista e no caso, o "por quê" e os avisos pelo nível (de novo a ca
 conferências, 16 larguras com o caso, o diálogo e a gaveta abertos).
 **Divergências do protótipo:** (1) o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
 nível, cada subida pela espera com a hora e o aviso ao gerente —, não por cada sinal que chegou (a mudança à mão também está na
-auditoria); (2) no app, "Mudar o nível" ainda não existe (só no computador); (3) nos ajustes, o "Imediato: já", o prazo da
+auditoria); (2) no app, "Mudar o nível" ~~ainda não existe~~ — **feito em 01/12** (sem migration): o botão junto do "Por que" (a barra de
+baixo já tem Pegar, Passar, Aguardar e Resolver) abre a folha com os 5 níveis, o aviso de descer abaixo dos sinais e o motivo
+obrigatório, pela MESMA rota do computador (com o `visto` e o 409 `NIVEL_MUDOU`); acumula para o próximo APK; (3) nos ajustes, o "Imediato: já", o prazo da
 plataforma e o "sempre vale" vão como notas dos grupos, não como linhas fixas.
+
+**T1c (01/12; sem migration; só nuvem) — os quatro sinais que a IA ainda propunha sozinha, agora conferidos pelo Regem**
+(`atendimento/sinais-do-caso.ts`): **Pix pago e o pedido não confirmado** (Imediato) — o porteiro do comprovante soma o sinal
+em todo caminho em que chama a equipe (o Pix que segue sem confirmar, o pedido cancelado sem o pagamento, o pedido para pagar
+na entrega, nenhum pedido do número); **cobrança em dobro** (Imediato) — o pedido e o seu possível repetido (a marca
+`repetido_de` da mig 360, a MESMA do painel e do KDS), os dois pagos antes, nenhum cancelado e sem "São dois pedidos";
+**entregador na porta** (Imediato) — o pedido na rua e a posição do entregador de até 3 min atrás a até 150 m do endereço
+(o endereço geocodificado da cerca de chegada); **item faltando com o entregador perto** (Muito urgente) — entregue há até 15
+min, o entregador perto pelo ajuste "Entregador perto" da loja (padrão 500 m) e a conversa falando de item faltando ou errado (só a palavra, como a alergia). A posição é da
+nuvem: no servidor da loja essa parte não roda (V1).
 
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
 
@@ -302,6 +314,15 @@ plataforma e o "sempre vale" vão como notas dos grupos, não como linhas fixas.
   10 s, depois do "pausado" da anterior; antes eram 10 s e nada mais); e **"gravando…" enquanto a voz do atendente é gerada**
   (`RoboRespostaService.mostrarGravando`, chamado pelo `atendente.service` antes da voz) — sem somar espera nenhuma. Falta:
   o "nunca instantâneo" (depois da VPS) e o impaciente (com a triagem).
+- **Q7b feita em 01/12/2026 (sem migration) — o cliente impaciente.** A régua é a MESMA da triagem (TR-12): N mensagens
+  seguidas sem resposta numa janela, pelos ajustes "Triagem · sinais" da loja (3 em 2 min no padrão; a junção de 3 s conta
+  como uma). Com o caso aberto, ele já subia para Muito urgente (T1b-1); agora, quando o ROBÔ atende, a entrada (API oficial e
+  Evolution) conta pela conversa que o portão do "robô do outro lado" já lê (`atendimento/impaciente.ts`) e o atendente recebe
+  no bloco da conversa "O cliente está IMPACIENTE… responda CURTO — no máximo duas frases" (sem custo). **O áudio**: o ajuste
+  novo "Responder em áudio ao cliente impaciente" (Triagem · sinais) — a voz gasta a franquia de áudios do DMS Graph, então
+  **nasce desligado** (a regra do custo mínimo do dono, 20/11); quem pediu por escrito recebe por escrito. Decisão tomada pela
+  recomendada: o ajuste do áudio da pausa ("quando o cliente insistir") NÃO foi reaproveitado — ele é da pausa e diz isso na
+  tela. Falta da Q7: o "nunca instantâneo" (depois da troca da VPS).
 
 ### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`) — POR ÚLTIMO (o dono, 29/11: "deixando a ligação para o fim")
 

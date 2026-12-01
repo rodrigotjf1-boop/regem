@@ -3450,20 +3450,28 @@ export class ProducaoPedidoService {
   /**
    * C9 (RE-6/RE-8, protótipo `mockups/regem-retirada-entrega.html`): a última troca de tipo aplicada (por comanda) — o cartão
    * mostra "AGORA É ENTREGA" ou "AGORA É RETIRADA" no aviso do pedido alterado até o "Visto".
+   * `em` = a REVISÃO da troca no cartão (KDS-R5-03): o `alterado_em` que ela gravou (`mudanca.tipo.em`, o mesmo `agora`), que a
+   * tela compara com o recibo do Visto (`visto_revisao`, mig 533). O `created_at` da linha é outro relógio (o começo da transação,
+   * ou a hora do pedido feito pela nuvem): só vale para a troca gravada antes desta rodada, sem a revisão.
    */
   private async tipoMudouNasComandas(tenantId: string, comandaIds: string[]): Promise<Map<string, { para: string; em: string }>> {
     if (!comandaIds.length) return new Map();
     const r: any = await this.db.execute(sql`
-      select distinct on (comanda_id) comanda_id::text as comanda, mudanca -> 'tipo' ->> 'para' as para, created_at as em
+      select distinct on (comanda_id) comanda_id::text as comanda, mudanca -> 'tipo' ->> 'para' as para,
+             mudanca -> 'tipo' ->> 'em' as revisao, created_at as em
         from pedido_alteracao
        where tenant_id = ${tenantId} and situacao = 'aplicada'
          and comanda_id in (${sql.join([...new Set(comandaIds)].map((c) => sql`${c}::uuid`), sql`, `)})
          and jsonb_typeof(mudanca -> 'tipo') = 'object'
        order by comanda_id, created_at desc`);
+    const revisaoDa = (x: any): string => {
+      const rev = typeof x.revisao === 'string' ? new Date(x.revisao) : null;
+      return rev && !Number.isNaN(rev.getTime()) ? rev.toISOString() : new Date(x.em).toISOString();
+    };
     return new Map(
       ((r.rows ?? r) as any[])
         .filter((x) => x.para === 'entrega' || x.para === 'retirada')
-        .map((x) => [String(x.comanda), { para: String(x.para), em: new Date(x.em).toISOString() }]),
+        .map((x) => [String(x.comanda), { para: String(x.para), em: revisaoDa(x) }]),
     );
   }
 
