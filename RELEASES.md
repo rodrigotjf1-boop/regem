@@ -13,6 +13,18 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 8 — TEF e PDV (01/12; #1554, #1555; sem migration; ERR-1015 e reincidências de ERR-885
+  e 897).** Com parte da venda aprovada na maquininha e o TEF desligado antes da outra, o servidor só grava a parte sem
+  cobrança com a marca `recebidoForaDaMaquininha` (409 `TEF_PARTE_SEM_COBRANCA` sem ela) e o PDV não finaliza mais sozinho:
+  abre "Receber o restante sem a maquininha?" (só "Recebi por outro meio" segue); a releitura e a confirmação do lote do
+  agente ficam na filial certa. **Vai no `.zip`** (API e PDV da loja); o `tef-worker.mjs` não mudou.
+- **Validação de identificadores (01/12; #1559; sem migration; ERR-1015 ampliado, LIC-730).** Os ids gerados por chave
+  (`uuidDeChave`) eram recusados pelo `@IsUUID()` estrito em ~7 de cada 8 casos; 117 decoradores em 46 DTOs viraram
+  `@IsUUID('loose')` e o `uuid-da-chave-nos-dtos.spec` reprova a volta do estrito. Nenhum id muda. **Vai no `.zip`**.
+- **Auditoria do Financeiro, rodada 8 — extrato (01/12; #1556; sem migration; ERR-1014 e reincidências de ERR-963 e 991).**
+  A prévia lê tudo num retrato só do banco (repeatable read); com hora nas posições e no movimento, a ordem vem do instante
+  antes do dia escrito; o OFX só com saldo (dia sem movimento) grava a posição. **Só nuvem** (sem `.zip` nem `.exe`).
+- _(#1557, conserto do `clube-pg.spec` na virada do mês — ERR-1016 —, é só teste: nada a distribuir.)_
 - **Auditoria do Financeiro, rodada 7 — TEF e PDV (30/11; #1545, #1546; sem migration; reincidências de ERR-863, 895 e
   897).** A aba antiga do PDV (sem o total da tela) com aprovação da maquininha recusa qualquer diferença de centavos (409
   `VENDA_VALOR_MUDOU`) em vez de jogá-la no dinheiro; duas primeiras leituras do mesmo lote do agente devolvem as mesmas 20
