@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { comanda, equipamento, tefConfig, pagamentoTef } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -212,13 +212,30 @@ export class TefService {
       .then((r) => r[0] ?? null);
   }
 
-  listar(tenantId: string, limite = 50) {
-    return this.db
+  async listar(tenantId: string, limite = 50) {
+    const recentes: any[] = await this.db
       .select()
       .from(pagamentoTef)
       .where(eq(pagamentoTef.tenantId, tenantId))
       .orderBy(desc(pagamentoTef.criadoEm))
       .limit(limite);
+    // A cobrança SEM VENDA ainda apta aparece SEMPRE, mesmo fora das 50 mais novas (FIN-R12, rodada 12): ela para a cobrança e o
+    // fechamento da loja (`exigirSemCobrancaSemVenda`) e só o gestor a confere e marca cancelada AQUI — com o `limit` sozinho, a
+    // antiga sumia da lista e a loja ficava parada sem ter onde conferir (V39).
+    const semVenda: any[] = await this.db
+      .select()
+      .from(pagamentoTef)
+      .where(
+        and(
+          eq(pagamentoTef.tenantId, tenantId),
+          isNull(pagamentoTef.chaveVenda),
+          isNull(pagamentoTef.comandaId),
+          inArray(pagamentoTef.status, [...SITUACOES_APTAS]),
+        ),
+      )
+      .orderBy(desc(pagamentoTef.criadoEm));
+    const vistos = new Set(recentes.map((p) => p.id));
+    return [...recentes, ...semVenda.filter((p) => !vistos.has(p.id))];
   }
 
   // Antes: corpo vazio → `update ... set {}` → 500 ("No values to set"); comanda de OUTRA empresa

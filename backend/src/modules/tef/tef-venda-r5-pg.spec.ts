@@ -11,6 +11,7 @@ import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.servic
 import { VendasService } from '../vendas/vendas.service';
 import { VendaBalcaoDto } from '../vendas/dto/venda-balcao.dto';
 import { TefService } from './tef.service';
+import { uuidDeChave } from '../../common/id-deterministico';
 import { TefController } from './tef.controller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -540,10 +541,9 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       expect(await daVenda(venda)).toHaveLength(2);
       // E a venda repetida com a mesma chave devolve a mesma (idempotente) — uma venda, R$ 45,90.
       expect(((await vendas.vendaBalcao(T, ator, P, corpo(), caixaA)) as any).comandaId).toBe(r.comandaId);
-      // Controle: a cobrança de chave SEM parcela (PDV antigo) segue como antes — a chave inteira deduplica.
-      const antiga: any = await cobrar(`chave-antiga-${randomUUID().slice(0, 8)}`);
-      expect(antiga.id).toBeTruthy();
-      await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [antiga.id]);
+      // Controle (rodada 12): a cobrança de chave SEM parcela (PDV antigo) não nasce mais — 409 TEF_TELA_ANTIGA, nada gravado.
+      const antiga: any = await cobrar(`chave-antiga-${randomUUID().slice(0, 8)}`).catch((e: any) => e);
+      expect(antiga?.getResponse?.()).toMatchObject({ code: 'TEF_TELA_ANTIGA' });
     } finally {
       await cancelarDaVenda(venda);
     }
@@ -681,23 +681,240 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
     }
   });
 
-  it('FIN-R11 (o que restava): a aprovação SEM venda gravada (anterior à 535) só entra pela regra da cobrança anterior', async () => {
-    const semVenda = async (por: string) =>
-      (await q(
-        `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, criado_por_id) values ($1, $2, 45.9, 'debito', 'aprovado', $3) returning id`,
-        [T, lojaA, por],
-      ))[0].id as string;
-    const deOutroOperador = await semVenda(randomUUID());
-    const doOperador = await semVenda(ator);
+  // RODADA 12 — A COBRANÇA SEM VENDA GRAVADA NÃO SE ADIVINHA (FIN-R10-01 parcial, FIN-R12-01, FIN-R12-02; `cobranca-sem-venda.ts`). A de
+  // antes da mig 535 (na nuvem: zero linhas) nunca entra em venda nenhuma; enquanto existir uma APTA da loja (da loja OU sem loja), de
+  // qualquer operador e idade, criar cobrança e fechar venda param até o gestor conferir; nada cria cobrança sem venda.
+  const semVenda = async (o: { valor?: number; status?: string; por?: string; loja?: string | null; horas?: number } = {}) =>
+    (await q(
+      `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, criado_por_id, criado_em, nsu)
+       values ($1, $2, $3, 'debito', $4, $5, now() - make_interval(hours => $6), $7) returning id`,
+      [T, o.loja === undefined ? lojaA : o.loja, o.valor ?? 25.9, o.status ?? 'aprovado', o.por ?? ator, o.horas ?? 1, `R12-${randomUUID().slice(0, 6)}`],
+    ))[0].id as string;
+  const largarSemVenda = (ids: string[]) =>
+    q(`update pagamento_tef set status = 'cancelado' where id = any($1::uuid[]) and comanda_id is null`, [ids]);
+  const comandasDa = async (chave: string) => Number((await q(`select count(*)::int as n from comanda where tenant_id = $1 and idempotency_key = $2`, [T, chave]))[0].n);
+  const venda_ = (partes: any[], chave: string) => vendaDividida(chave, partes);
+
+  it('FIN-R10-01 (rodada 12): a aprovação antiga sem venda + a 2ª aba fechando em dinheiro → 409 TEF_COBRANCA_SEM_VENDA, nada gravado, nos dois caminhos', async () => {
+    const venda = randomUUID();
+    const vinte: any = await cobrar(`${venda}:p0:abaUm001`, 20); // a 1ª parcela, antes de aparecer a antiga
+    await aprovar(vinte.id, '12001');
+    const antiga = await semVenda();
     try {
-      const erro: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: deOutroOperador }]).catch((e: any) => e);
-      expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA' });
-      // A do mesmo operador, da mesma loja, recente: a aba antiga a usa (como antes da 535).
-      const r: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: doOperador }]);
-      expect((await situacao(doOperador)).comanda_id).toBe(r.comandaId);
+      const antes = await vendasDe();
+      const casos: [string, any][] = [
+        ['20 no cartão + 25,90 em dinheiro', () => vendaDividida(venda, [
+          { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte.id },
+          { forma: 'Dinheiro', valor: 25.9, formaPagamentoId: dinheiro },
+        ])],
+        ['30,00 + 15,90 em dinheiro', () => vendaDividida(randomUUID(), [
+          { forma: 'Dinheiro', valor: 30, formaPagamentoId: dinheiro },
+          { forma: 'Dinheiro', valor: 15.9, formaPagamentoId: dinheiro },
+        ])],
+        ['só dinheiro', () => vendaDividida(randomUUID(), [{ forma: 'Dinheiro', valor: 45.9, formaPagamentoId: dinheiro }])],
+        ['a forma única (cliente antigo)', () =>
+          vendas.vendaBalcao(T, ator, P, { itens: [{ produtoId: lanche, quantidade: 1 }], forma: 'dinheiro', idempotencyKey: randomUUID() } as any, caixaA)],
+      ];
+      for (const [, fechar] of casos) {
+        const erro: any = await fechar().catch((e: any) => e);
+        expect(erro?.getStatus?.()).toBe(409);
+        expect(erro.getResponse()).toMatchObject({
+          code: 'TEF_COBRANCA_SEM_VENDA',
+          details: { cobrancas: [{ id: antiga, valor: 25.9, forma: 'debito', status: 'aprovado' }], painel: 'Financeiro › TEF / maquininha' },
+        });
+        expect(erro.getResponse().details.cobrancas[0].nsu).toMatch(/^R12-/);
+      }
+      expect(await vendasDe()).toBe(antes);
+      expect(await comandasDa(venda)).toBe(0);
+      expect(await situacao(antiga)).toEqual({ status: 'aprovado', comanda_id: null });
+      // E a criação de cobrança nova também para.
+      const criar: any = await cobrar(`${venda}:p1:abaDois02`).catch((e: any) => e);
+      expect(criar?.getResponse?.()).toMatchObject({ code: 'TEF_COBRANCA_SEM_VENDA' });
+      expect(await daVenda(venda)).toHaveLength(1);
+      // Depois de o gestor marcar a antiga cancelada (no painel TEF — o caminho manual que já existe), o fechamento passa.
+      await expect(ctrl.cancelar(usuario(), antiga, {})).resolves.toMatchObject({ status: 'cancelado' });
+      const r: any = await vendaDividida(venda, [
+        { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte.id },
+        { forma: 'Dinheiro', valor: 25.9, formaPagamentoId: dinheiro },
+      ]);
+      expect((await situacao(vinte.id)).comanda_id).toBe(r.comandaId);
     } finally {
-      await q(`update pagamento_tef set status = 'cancelado' where id = any($1::uuid[]) and comanda_id is null`, [[deOutroOperador, doOperador]]);
+      await largarSemVenda([antiga]);
+      await cancelarDaVenda(venda);
     }
+  });
+
+  it('FIN-R10-01 (rodada 12): de OUTRO operador e da mesma loja bloqueia; sem loja bloqueia; com 13 h bloqueia; de outra loja não', async () => {
+    const casos: [string, Parameters<typeof semVenda>[0], boolean][] = [
+      ['outro operador, a mesma loja', { por: randomUUID() }, true],
+      ['sem loja', { loja: null }, true],
+      ['há 13 horas', { horas: 13 }, true],
+      ['pendente (ainda na maquininha)', { status: 'pendente' }, true],
+      ['processando', { status: 'processando' }, true],
+      ['de outra loja', { loja: lojaRio }, false],
+      ['cancelada (o gestor já conferiu)', { status: 'cancelado' }, false],
+      ['negada', { status: 'negado' }, false],
+    ];
+    for (const [nome, o, bloqueia] of casos) {
+      const id = await semVenda(o);
+      const venda = randomUUID();
+      try {
+        const r: any = await cobrar(`${venda}:p0:${nome.replace(/[^a-z]/gi, '').slice(0, 8) || 'caso'}`).catch((e: any) => e);
+        if (bloqueia) expect([nome, r?.getResponse?.()?.code]).toEqual([nome, 'TEF_COBRANCA_SEM_VENDA']);
+        else expect([nome, r?.status]).toEqual([nome, 'pendente']);
+      } finally {
+        await largarSemVenda([id]);
+        await cancelarDaVenda(venda);
+      }
+    }
+  });
+
+  it('FIN-R12-01: 2 e 11 cobranças sem venda iguais → o 409 traz TODAS, nenhuma é usada e nenhuma cobrança nova nasce', async () => {
+    for (const quantas of [2, 11]) {
+      const ids: string[] = [];
+      for (let i = 0; i < quantas; i++) ids.push(await semVenda());
+      const venda = randomUUID();
+      try {
+        const erro: any = await cobrar(`${venda}:p1:abaDois01`).catch((e: any) => e);
+        expect(erro?.getResponse?.()?.code).toBe('TEF_COBRANCA_SEM_VENDA');
+        expect(erro.getResponse().details.cobrancas.map((c: any) => c.id).sort()).toEqual([...ids].sort());
+        const fechar: any = await vendaDividida(venda, [{ forma: 'Dinheiro', valor: 45.9, formaPagamentoId: dinheiro }]).catch((e: any) => e);
+        expect(fechar.getResponse().details.cobrancas).toHaveLength(quantas);
+        expect(await daVenda(venda)).toHaveLength(0);
+        const intocadas = await q(`select count(*)::int as n from pagamento_tef where id = any($1::uuid[]) and chave_venda is null and comanda_id is null`, [ids]);
+        expect(intocadas[0].n).toBe(quantas);
+      } finally {
+        await largarSemVenda(ids);
+        await cancelarDaVenda(venda);
+      }
+    }
+  });
+
+  it('FIN-R12 (I5): o painel TEF lista a cobrança sem venda mesmo fora das 50 mais novas — o gestor sempre tem onde conferir', async () => {
+    const antiga = await semVenda({ horas: 30 });
+    // 60 cobranças mais novas, já com venda e canceladas (não param nada): sozinho, o `limit 50` do painel escondia a antiga.
+    const novas = await q(
+      `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, chave_venda, parcela, criado_em)
+       select $1, $2, 1, 'debito', 'cancelado', gen_random_uuid()::text, 0, now() - make_interval(mins => g) from generate_series(1, 60) g
+       returning id`,
+      [T, lojaA],
+    );
+    try {
+      const lista: any[] = await ctrl.listar(usuario());
+      expect(lista.filter((p) => p.id === antiga)).toEqual([expect.objectContaining({ status: 'aprovado', chaveVenda: null, comandaId: null })]);
+      expect(new Set(lista.map((p) => p.id)).size).toBe(lista.length); // nenhuma repetida
+      // Marcada cancelada pelo gestor, sai da conferência (volta a aparecer só se estiver entre as 50 mais novas).
+      await ctrl.cancelar(usuario(), antiga, {});
+      expect((await ctrl.listar(usuario())).some((p: any) => p.id === antiga)).toBe(false);
+    } finally {
+      await largarSemVenda([antiga]);
+      await q(`delete from pagamento_tef where id = any($1::uuid[])`, [novas.map((n: any) => n.id)]);
+    }
+  });
+
+  it('FIN-R12 (I1): a aba do PDV antigo — chave sem parcela, sem chave ou só a comanda → 409 TEF_TELA_ANTIGA, nada criado; a chave que JÁ existe devolve a mesma', async () => {
+    const antes = Number((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1`, [T]))[0].n);
+    for (const corpo of [
+      { valor: 25.9, forma: 'debito', chave: `chave-antiga-${randomUUID().slice(0, 8)}` },
+      { valor: 25.9, forma: 'debito' },
+      { valor: 25.9, forma: 'debito', comandaId: randomUUID() },
+    ]) {
+      const erro: any = await ctrl.criar(usuario(), caixaA, corpo).catch((e: any) => e);
+      expect(erro?.getStatus?.()).toBe(409);
+      expect(erro.getResponse()).toMatchObject({ code: 'TEF_TELA_ANTIGA' });
+    }
+    expect(Number((await q(`select count(*)::int as n from pagamento_tef where tenant_id = $1`, [T]))[0].n)).toBe(antes);
+    // A repetição da chave de uma cobrança que já existe (criada antes) devolve a mesma, como sempre.
+    const chave = `chave-antiga-${randomUUID().slice(0, 8)}`;
+    const id = uuidDeChave('pagamento-tef', T, chave);
+    await q(`insert into pagamento_tef (id, tenant_id, unidade_id, valor, forma, status) values ($1, $2, $3, 25.9, 'debito', 'cancelado')`, [id, T, lojaA]);
+    await expect(ctrl.criar(usuario(), caixaA, { valor: 25.9, forma: 'debito', chave })).resolves.toMatchObject({ id, repetida: true });
+  });
+
+  it('FIN-R12 (I2): a sem venda nunca entra — nem pela aba antiga (auto-vínculo), nem mandada, nem pelo vínculo depois', async () => {
+    // De OUTRA loja (para não parar a loja A pelo I3): a regra I2 sozinha.
+    const doRio = await semVenda({ loja: lojaRio, valor: 45.9 });
+    const venda = randomUUID();
+    try {
+      // A aba antiga (sem a aprovação na venda): a do mesmo valor não é pega — cai no TEF_EXIGE_MAQUININHA.
+      const auto: any = await venda_([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito }], venda).catch((e: any) => e);
+      expect(auto?.getResponse?.()).toMatchObject({ code: 'TEF_EXIGE_MAQUININHA' });
+      // Mandada explicitamente: 409, nada gravado.
+      const mandada: any = await venda_([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: doRio }], venda).catch((e: any) => e);
+      expect(mandada?.getResponse?.()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA', details: { cobranca: { id: doRio } } });
+      // Pelo vínculo depois da venda: 409 com o motivo.
+      const rDinheiro: any = await venda_([{ forma: 'Dinheiro', valor: 45.9, formaPagamentoId: dinheiro }], venda);
+      const vinculo: any = await ctrl.vincular(usuario(), doRio, { comandaId: rDinheiro.comandaId }).catch((e: any) => e);
+      expect(vinculo?.getResponse?.()).toMatchObject({ code: 'TEF_COBRANCA_SEM_VENDA' });
+      expect(await situacao(doRio)).toEqual({ status: 'aprovado', comanda_id: null });
+    } finally {
+      await largarSemVenda([doRio]);
+    }
+  });
+
+  it('FIN-R12-02: o vínculo depois da venda com a chave mudando no meio (duas conexões, V72) → 409; a linha nunca fica com a chave de uma venda e a comanda de outra', async () => {
+    const vendaB = randomUUID();
+    const rB: any = await venda_([{ forma: 'Dinheiro', valor: 45.9, formaPagamentoId: dinheiro }], vendaB);
+    const [{ id: c }] = await q(
+      `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, criado_por_id, chave_venda, parcela) values ($1, $2, 45.9, 'debito', 'aprovado', $3, $4, 0) returning id`,
+      [T, lojaA, ator, vendaB],
+    );
+    const vendaA = randomUUID();
+    const conexao = await pool.connect();
+    try {
+      // A outra conexão muda a venda da linha e segura a mudança (o "adotar" que a rodada 11 ainda tinha).
+      await conexao.query('begin');
+      await conexao.query(`update pagamento_tef set chave_venda = $1 where id = $2`, [vendaA, c]);
+      const eu = (await conexao.query('select pg_backend_pid() as pid')).rows[0].pid;
+      const vinculo = ctrl.vincular(usuario(), c, { comandaId: rB.comandaId });
+      vinculo.catch(() => undefined);
+      let presas = 0;
+      for (let i = 0; i < 400 && presas < 1; i++) {
+        presas = (await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [eu]))[0].n;
+        if (presas < 1) await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(presas).toBeGreaterThanOrEqual(1); // o vínculo está preso atrás da mudança
+      await conexao.query('commit');
+      const erro: any = await vinculo.catch((e: any) => e);
+      expect(erro?.getStatus?.()).toBe(409);
+      expect(erro.getResponse()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA' });
+    } finally {
+      await conexao.query('rollback').catch(() => undefined);
+      conexao.release();
+    }
+    expect((await q(`select chave_venda, comanda_id from pagamento_tef where id = $1`, [c]))[0]).toEqual({ chave_venda: vendaA, comanda_id: null });
+    await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [c]);
+  });
+
+  it('FIN-R12-02: o vínculo NA venda com a chave mudando no meio (duas conexões, V72) → 409, nada gravado; nunca chave de uma e comanda de outra', async () => {
+    const vendaA = randomUUID();
+    const daA = await aprovada(45.9, '12021', vendaA);
+    const vendaX = randomUUID();
+    const conexao = await pool.connect();
+    let fechamento!: Promise<any>;
+    try {
+      await conexao.query('begin');
+      await conexao.query(`update pagamento_tef set chave_venda = $1 where id = $2`, [vendaX, daA]);
+      const eu = (await conexao.query('select pg_backend_pid() as pid')).rows[0].pid;
+      fechamento = venda_([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: daA }], vendaA);
+      fechamento.catch(() => undefined);
+      let presas = 0;
+      for (let i = 0; i < 400 && presas < 1; i++) {
+        presas = (await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [eu]))[0].n;
+        if (presas < 1) await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(presas).toBeGreaterThanOrEqual(1); // a venda está presa atrás da mudança, na trava da linha
+      await conexao.query('commit');
+    } finally {
+      await conexao.query('rollback').catch(() => undefined);
+      conexao.release();
+    }
+    const erro: any = await fechamento.catch((e: any) => e);
+    expect(erro?.getStatus?.()).toBe(409);
+    expect(erro.getResponse()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA' });
+    expect(await comandasDa(vendaA)).toBe(0);
+    expect((await q(`select chave_venda, comanda_id from pagamento_tef where id = $1`, [daA]))[0]).toEqual({ chave_venda: vendaX, comanda_id: null });
+    await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [daA]);
   });
 
   it('FIN-R11-01 (matriz): a cobrança AINDA na maquininha (pendente) bloqueia trocar aquela parte para outro meio', async () => {
@@ -714,46 +931,6 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       expect(await situacao(vinte.id)).toEqual({ status: 'aprovado', comanda_id: null });
     } finally {
       await cancelarDaVenda(venda);
-    }
-  });
-
-  it('FIN-R10-01 parcial (matriz — cobrança anterior à 535): a apta SEM venda gravada pede conferência; "é desta venda" a usa, "é de outra" cobra', async () => {
-    const venda = randomUUID();
-    const legado = async (valor: number, horas = 1) =>
-      (await q(
-        `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, criado_por_id, criado_em)
-         values ($1, $2, $3, 'debito', 'aprovado', $4, now() - make_interval(hours => $5)) returning id`,
-        [T, lojaA, valor, ator, horas],
-      ))[0].id as string;
-    const antiga = await legado(25.9);
-    const velha = await legado(25.9, 13); // fora da janela de 12 h: não pede conferência
-    const outroValor = await legado(31.5); // outro valor: não é candidata
-    try {
-      // A 2ª aba (outro sufixo), depois da atualização: 409 com a candidata — nada cobrado de novo.
-      const erro: any = await cobrar(`${venda}:p1:abaDois01`).catch((e: any) => e);
-      expect(erro?.getStatus?.()).toBe(409);
-      expect(erro.getResponse()).toMatchObject({ code: 'TEF_CONFERIR_ANTERIOR', details: { parte: 1, cobrancas: [{ id: antiga, valor: 25.9 }] } });
-      expect(erro.getResponse().details.cobrancas.map((c: any) => c.id)).not.toContain(velha);
-      expect(await daVenda(venda)).toHaveLength(0);
-      // "É desta venda — usar": passa a ser DESTA parcela (reaproveitada) e a outra aba a acha pela parcela, sem cobrar de novo.
-      const usada: any = await ctrl.criar(usuario(), caixaA, { valor: 25.9, forma: 'debito', chave: `${venda}:p1:abaDois02`, usarAnterior: antiga });
-      expect(usada).toMatchObject({ id: antiga, reaproveitada: true, status: 'aprovado' });
-      expect((await q(`select chave_venda, parcela from pagamento_tef where id = $1`, [antiga]))[0]).toEqual({ chave_venda: venda, parcela: 1 });
-      expect(((await cobrar(`${venda}:p1:abaUm03`)) as any).id).toBe(antiga);
-      // "É de outra venda — cobrar" (outra venda, o mesmo valor): segue, e só a conferida não pede de novo.
-      const outra = randomUUID();
-      const candidata = await legado(25.9);
-      const e2: any = await cobrar(`${outra}:p0:abaUm001`).catch((e: any) => e);
-      expect(e2?.getResponse?.()).toMatchObject({ code: 'TEF_CONFERIR_ANTERIOR' });
-      const nova: any = await ctrl.criar(usuario(), caixaA, { valor: 25.9, forma: 'debito', chave: `${outra}:p0:abaUm002`, anterioresConferidas: [candidata] });
-      expect(nova.id).not.toBe(candidata);
-      expect(nova.status).toBe('pendente');
-      await cancelarDaVenda(outra);
-      await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [candidata]);
-      expect((await aptasPorParcela(venda)).every((x) => x.n === 1)).toBe(true);
-    } finally {
-      await cancelarDaVenda(venda);
-      await q(`update pagamento_tef set status = 'cancelado' where id = any($1::uuid[])`, [[antiga, velha, outroValor]]);
     }
   });
 
