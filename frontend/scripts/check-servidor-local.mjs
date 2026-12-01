@@ -365,6 +365,160 @@ try {
     assert.ok(!estranho.includes('<img src=y>'));
   });
 
+  // ===== EDGE-R5-13 (rodada 5): a primeira visita guarda a tela e os recursos dela =====
+  const G = await carregar(join(src, 'components', 'pwa', 'guardar-tela-offline.ts'), 'guardar-tela-offline.mjs');
+  const paginaKds =
+    '<!doctype html><html><head><link rel="stylesheet" href="/_next/static/css/kds.css">' +
+    '<link rel="manifest" href="/kds.webmanifest"><script src="/_next/static/chunks/app-kds.js?dpl=v1&amp;x=1" async></script>' +
+    '</head><body>KDS v1 <a href="/painel">painel</a></body></html>';
+  const css = (t) => new Response(t, { status: 200, headers: { 'content-type': 'text/css' } });
+  const redeDoKds = (falhaJs = false) => (req) => {
+    const u = new URL(req.url);
+    if (u.pathname.endsWith('.js')) return falhaJs ? SWF.proxy502() : SWF.js(`js ${u.pathname}${u.search}`);
+    if (u.pathname.endsWith('.css')) return css('body{}');
+    if (u.pathname.endsWith('.webmanifest')) return new Response('{}', { status: 200, headers: { 'content-type': 'application/manifest+json' } });
+    return new Response(paginaKds, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  };
+  // O que a página carregou (a medição de recursos do navegador): um bloco do Next carregado depois e a API (outra origem).
+  const medicao = {
+    getEntriesByType: () => [
+      { name: `${SWF.ORIGEM}/_next/static/chunks/webpack-carregado-depois.js` },
+      { name: 'https://api.dmsregem.com/api/v1/kds/fila' },
+      { name: `${SWF.ORIGEM}/api/v1/qualquer.js` },
+    ],
+  };
+
+  await caso('EDGE-R5-13: perfil limpo — a 1ª visita (antes do worker) fica guardada; sem rede, o KDS abre com os scripts dele', async () => {
+    const sw = SWF.carregarSW(fonteSW, redeDoKds());
+    // O navegador baixou o HTML e o JS ANTES de o worker existir: nada passou por ele. Agora ele ativa (cache vazio).
+    await SWF.ativar(sw);
+    assert.equal(sw.armazem.get('regem-shell-v1')?.size ?? 0, 0);
+    // A tela, já com o worker ativo, pede que ele guarde a página aberta e os recursos dela.
+    const recursos = G.recursosDaPagina(null, medicao, SWF.ORIGEM);
+    assert.deepEqual(recursos, ['/_next/static/chunks/webpack-carregado-depois.js']); // nunca a API (nem a de outra origem)
+    const r = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}/kds#topo`, recursos, 2000);
+    await sw.esperas;
+    // Sem LAN e sem cache HTTP (antes: o cache do worker estava VAZIO e a abertura falhava).
+    sw.rede = semRede;
+    const nav = await SWF.buscar(sw, SWF.pedido('/kds', { navegacao: true }));
+    assert.equal(nav.status, 200, 'sem rede, a primeira visita não abriu offline');
+    assert.match(await SWF.texto(nav), /KDS v1/);
+    const js = await SWF.buscar(sw, SWF.pedido('/_next/static/chunks/app-kds.js?dpl=v1&x=1', { destino: 'script' }));
+    assert.equal(await SWF.texto(js), 'js /_next/static/chunks/app-kds.js?dpl=v1&x=1');
+    assert.equal(await SWF.texto(await SWF.buscar(sw, SWF.pedido('/_next/static/css/kds.css', { destino: 'style' }))), 'body{}');
+    assert.match(await SWF.texto(await SWF.buscar(sw, SWF.pedido('/_next/static/chunks/webpack-carregado-depois.js', { destino: 'script' }))), /webpack/);
+    // "Offline disponível" só com o conjunto conferido.
+    assert.equal(r.ok, true);
+    assert.equal(r.tela, '/kds');
+    assert.deepEqual(r.faltam, []);
+    // O worker nunca foi à API nem guardou link de outra tela.
+    assert.ok(!sw.buscas.some((u) => u.includes('/api/')), `foi à API: ${sw.buscas.join(', ')}`);
+    assert.ok(![...sw.armazem.get('regem-shell-v1').keys()].some((k) => k.endsWith('/painel')));
+  });
+
+  await caso('EDGE-R5-13: o que falhou na 1ª vez fica em "faltam" (sem guardar o erro) e o pedido seguinte completa o conjunto', async () => {
+    const sw = SWF.carregarSW(fonteSW, redeDoKds(true)); // o Next reiniciando: o JS responde 502
+    await SWF.ativar(sw);
+    const r1 = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}/kds`, [], 2000);
+    await sw.esperas;
+    assert.equal(r1.ok, false);
+    assert.deepEqual(r1.faltam, ['/_next/static/chunks/app-kds.js?dpl=v1&x=1']);
+    assert.ok(![...sw.armazem.get('regem-shell-v1').keys()].some((k) => k.includes('app-kds.js')), 'guardou o 502 no lugar do JS');
+    // A nova tentativa (o componente repete) com o servidor de volta: só o que faltava volta à rede.
+    sw.rede = redeDoKds();
+    const antes = sw.buscas.length;
+    const r2 = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}/kds`, [], 2000);
+    await sw.esperas;
+    assert.equal(r2.ok, true);
+    assert.deepEqual(sw.buscas.slice(antes), [`${SWF.ORIGEM}/_next/static/chunks/app-kds.js?dpl=v1&x=1`]);
+    sw.rede = semRede;
+    assert.equal(await SWF.texto(await SWF.buscar(sw, SWF.pedido('/_next/static/chunks/app-kds.js?dpl=v1&x=1', { destino: 'script' }))), 'js /_next/static/chunks/app-kds.js?dpl=v1&x=1');
+    // Página que não é HTML válido (erro da origem) nunca vira a cópia da tela.
+    const ruim = SWF.carregarSW(fonteSW, () => SWF.proxy502());
+    await SWF.ativar(ruim);
+    const r3 = await G.guardarTelaOffline(SWF.navegadorFalso(ruim), `${SWF.ORIGEM}/terminal/ponto`, [], 2000);
+    await ruim.esperas;
+    assert.equal(r3.ok, false);
+    assert.equal(ruim.armazem.get('regem-shell-v1')?.size ?? 0, 0);
+    // O registro do quiosque pede isso depois de registrar o worker.
+    const reg = fonte('components', 'pwa', 'register-sw.tsx');
+    assert.match(reg, /guardarTelaOffline\(/);
+    assert.match(reg, /dataset\.offline = 'pronto'/);
+  });
+
+  // ===== Terminal de ponto (rodada 5 do edge): API fora ≠ "PIN inválido" e ≠ "Servidor online" =====
+  // `PONTO_DO_TESTE` = outra page.tsx do Ponto (ex.: a antiga, para provar que reprova nela).
+  const PP = await carregar(join(src, 'app', 'terminal', 'ponto', 'pin-do-ponto.ts'), 'pin-do-ponto.mjs');
+  const paginaPonto = readFileSync(process.env.PONTO_DO_TESTE || join(src, 'app', 'terminal', 'ponto', 'page.tsx'), 'utf8');
+  const BASE = 'https://regem.local:3002/api/v1';
+  const LOJA = '11111111-1111-4111-8111-111111111111';
+  const jsonR = (status, corpo) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
+
+  await caso('Ponto: com a API fora (sem resposta, 5xx, proxy, sem sessão no corpo) a tela NÃO diz "PIN inválido" nem "Servidor online"', async () => {
+    // A tela do Ponto confere o PIN pela função que separa "não conferido" de "recusado" (antes: catch → "PIN inválido.").
+    assert.ok(!paginaPonto.includes('api.pinLogin('), 'a tela ainda confere o PIN pelo req (todo erro vira "PIN inválido" e o 401 leva ao /entrar)');
+    assert.ok(!/setErro\('PIN inválido\.'\)/.test(paginaPonto), 'a tela ainda escreve "PIN inválido." para qualquer falha');
+    assert.match(paginaPonto, /conferirPin\(apiBase\(\), cfg!\.unidadeId, pin\)/);
+    // O indicador do topo vem da MEDIÇÃO da API, não só de navigator.onLine.
+    assert.ok(!/online \? 'Servidor online' : 'Servidor offline'/.test(paginaPonto), 'o topo ainda lê só navigator.onLine');
+    assert.match(paginaPonto, /estadoDoServidor\(online, servidor\)/);
+    assert.match(paginaPonto, /medirServidor\(\)/);
+    const semResposta = [
+      ['sem rede/recusa da conexão', async () => { throw new TypeError('Failed to fetch'); }],
+      ['proxy da loja reiniciando (502 texto)', async () => new Response('App iniciando, tente de novo em instantes.', { status: 502 })],
+      ['API com erro interno (500)', async () => jsonR(500, { message: 'Internal server error' })],
+      ['indisponível (503)', async () => jsonR(503, { message: 'Service Unavailable' })],
+      ['200 sem a sessão (página de um portal)', async () => new Response('<html>login do Wi-Fi</html>', { status: 200, headers: { 'content-type': 'text/html' } })],
+      // (o relógio do AbortSignal.timeout não segura o Node aberto: o setTimeout segura até o prazo vencer)
+      ['sem resposta no prazo', (_u, o) => new Promise((_ok, erro) => {
+        const segura = setTimeout(() => undefined, 5000);
+        o.signal.addEventListener('abort', () => { clearTimeout(segura); erro(o.signal.reason); });
+      })],
+    ];
+    for (const [nome, rede] of semResposta) {
+      const r = await PP.conferirPin(BASE, LOJA, '1234', rede, 50);
+      assert.equal(r.ok, false, nome);
+      assert.equal(r.falha.tipo, 'servidor', nome);
+      assert.ok(!/PIN inválido/.test(r.falha.mensagem), `${nome}: disse "PIN inválido"`);
+      assert.match(r.falha.mensagem, /não foi conferido/, nome);
+      // A tela anota "não respondeu" → o topo vira offline e o rodapé avisa.
+      assert.deepEqual(PP.estadoDoServidor(true, false), { texto: 'Servidor offline', ok: false, semConexao: true });
+    }
+    // Antes da primeira medição, o topo não afirma "online" (V153: não medido ≠ ok).
+    assert.deepEqual(PP.estadoDoServidor(true, null), { texto: 'Conferindo o servidor…', ok: false, semConexao: false });
+    assert.deepEqual(PP.estadoDoServidor(false, true), { texto: 'Servidor offline', ok: false, semConexao: true });
+    // A marcação que não chegou (rede/5xx) derruba o "online"; a recusa do servidor (4xx) não.
+    assert.equal(PP.falhaDoServidor({ status: 0, message: 'Sem conexão com o servidor. Verifique a internet.' }), true);
+    assert.equal(PP.falhaDoServidor({ status: 503 }), true);
+    assert.equal(PP.falhaDoServidor(new Error('Sem conexão com o servidor. Verifique a internet.')), true);
+    assert.equal(PP.falhaDoServidor({ status: 409, message: 'Marcação repetida' }), false);
+  });
+
+  await caso('Ponto (controle): com a API no ar, o PIN certo avança e a recusa do servidor diz o motivo dele', async () => {
+    const pedidos = [];
+    const certo = await PP.conferirPin(BASE, LOJA, '4321', async (u, o) => {
+      pedidos.push({ u, o });
+      return jsonR(201, { access_token: 'jwt-do-ponto', nome: 'Ana', matricula: '7' });
+    });
+    assert.equal(certo.ok, true);
+    assert.equal(certo.sessao.nome, 'Ana');
+    assert.equal(pedidos[0].u, `${BASE}/auth/pin`);
+    assert.equal(pedidos[0].o.method, 'POST');
+    assert.equal(pedidos[0].o.credentials, 'omit');
+    assert.deepEqual(JSON.parse(pedidos[0].o.body), { unidadeId: LOJA, pin: '4321' });
+    assert.equal(PP.estadoDoServidor(true, true).texto, 'Servidor online');
+    // PIN errado: o servidor conferiu e recusou (401) — "PIN inválido." e o servidor está no ar.
+    const errado = await PP.conferirPin(BASE, LOJA, '0000', async () => jsonR(401, { message: 'PIN inválido', statusCode: 401 }));
+    assert.deepEqual(errado, { ok: false, falha: { tipo: 'recusado', mensagem: 'PIN inválido.' } });
+    // Bloqueio por tentativas (403): o texto do servidor.
+    const bloqueio = await PP.conferirPin(BASE, LOJA, '0000', async () => jsonR(403, { message: 'Muitas tentativas de PIN. Tente novamente em 15 minutos.' }));
+    assert.deepEqual(bloqueio, { ok: false, falha: { tipo: 'recusado', mensagem: 'Muitas tentativas de PIN. Tente novamente em 15 minutos.' } });
+    // Limite de chamadas (429): nunca o texto cru do Throttler (ERR-514).
+    const limite = await PP.conferirPin(BASE, LOJA, '0000', async () => jsonR(429, { message: 'ThrottlerException: Too Many Requests' }));
+    assert.equal(limite.falha.tipo, 'limite');
+    assert.ok(!/Throttler/.test(limite.falha.mensagem));
+  });
+
   console.log(`check:servidor-local — ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

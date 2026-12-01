@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api,
+  apiBase,
   clearToken,
+  medirServidor,
   setToken,
 } from '@/lib/api';
+import { conferirPin, estadoDoServidor, falhaDoServidor } from './pin-do-ponto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const CFG_KEY = 'regen_terminal';
@@ -49,6 +52,14 @@ export default function TerminalPontoPage() {
   const [ready, setReady] = useState(false);
   const [now, setNow] = useState(new Date());
   const [online, setOnline] = useState(true);
+  // A API respondeu na última medição? null = ainda não medida (não é "online" — V37/V153). Só a leitura mais nova pinta
+  // (`vezDoServidor`): um ping antigo que volta depois da resposta do PIN não desfaz o que ela mostrou.
+  const [servidor, setServidor] = useState<boolean | null>(null);
+  const vezDoServidor = useRef(0);
+  const anotarServidor = useCallback((respondeu: boolean) => {
+    vezDoServidor.current++;
+    setServidor(respondeu);
+  }, []);
 
   const [step, setStep] = useState<'pin' | 'emp' | 'receipt'>('pin');
   const [pin, setPin] = useState('');
@@ -88,16 +99,31 @@ export default function TerminalPontoPage() {
     return () => clearInterval(t);
   }, []);
 
+  // A medição do servidor: o ping da API ao abrir, a cada 30 s e quando a rede volta (a rede do navegador não diz se a API
+  // está no ar).
   useEffect(() => {
-    const upd = () => setOnline(navigator.onLine);
+    let vivo = true;
+    const medir = async () => {
+      const vez = ++vezDoServidor.current;
+      const r = await medirServidor();
+      if (vivo && vez === vezDoServidor.current) setServidor(r.ok);
+    };
+    const upd = () => {
+      setOnline(navigator.onLine);
+      void medir();
+    };
     upd();
+    const t = setInterval(() => void medir(), 30_000);
     window.addEventListener('online', upd);
     window.addEventListener('offline', upd);
     return () => {
+      vivo = false;
+      clearInterval(t);
       window.removeEventListener('online', upd);
       window.removeEventListener('offline', upd);
     };
   }, []);
+  const conexao = estadoDoServidor(online, servidor);
 
   const voltarPin = useCallback(() => {
     if (cdRef.current) clearInterval(cdRef.current);
@@ -188,20 +214,25 @@ export default function TerminalPontoPage() {
       setErro('PIN de 4 a 6 dígitos.');
       return;
     }
-    try {
-      const res: any = await api.pinLogin(cfg!.unidadeId, pin);
-      setToken(res.access_token);
-      setColab({
-        nome: res.nome ?? 'Colaborador',
-        matricula: res.matricula,
-        colaboradorId: res.user?.colaboradorId,
-      });
-      setStep('emp');
+    // Sem resposta, 5xx ou resposta sem a sessão: "não consegui falar com o servidor" e o indicador vira offline — não
+    // "PIN inválido" (defeito do Ponto, rodada 5 do edge). O 401 não passa pelo `req` (que o trata como sessão expirada).
+    const r = await conferirPin(apiBase(), cfg!.unidadeId, pin);
+    if (!r.ok) {
+      anotarServidor(r.falha.tipo !== 'servidor');
+      setErro(r.falha.mensagem);
       setPin('');
-    } catch {
-      setErro('PIN inválido.');
-      setPin('');
+      return;
     }
+    anotarServidor(true);
+    const res = r.sessao;
+    setToken(res.access_token);
+    setColab({
+      nome: res.nome ?? 'Colaborador',
+      matricula: res.matricula,
+      colaboradorId: res.user?.colaboradorId,
+    });
+    setStep('emp');
+    setPin('');
   }
 
   // Captura um frame do vídeo, envia ao storage e devolve a URL pública.
@@ -259,6 +290,7 @@ export default function TerminalPontoPage() {
         });
       }, 1000);
     } catch (err) {
+      if (falhaDoServidor(err)) anotarServidor(false); // a marcação não chegou: o topo não segue "online"
       setErro(err instanceof Error ? err.message : 'Erro ao marcar');
     }
   }
@@ -369,13 +401,14 @@ export default function TerminalPontoPage() {
         <div className="ml-auto flex items-center gap-2">
           <span
             className="flex items-center gap-2 rounded-lg border border-[#2A495C] bg-[#16303F] px-3 py-1.5 text-xs font-semibold"
-            style={{ color: online ? '#19C08F' : '#FFB13D' }}
+            style={{ color: conexao.ok ? '#19C08F' : '#FFB13D' }}
+            role="status"
           >
             <span
               className="h-2 w-2 rounded-full"
-              style={{ background: online ? '#19C08F' : '#FFB13D' }}
+              style={{ background: conexao.ok ? '#19C08F' : '#FFB13D' }}
             />
-            {online ? 'Servidor online' : 'Servidor offline'}
+            {conexao.texto}
           </span>
           <button
             type="button"
@@ -595,7 +628,7 @@ export default function TerminalPontoPage() {
               ))}
             </div>
           )}
-          {!online && (
+          {conexao.semConexao && (
             <p className="mt-4 rounded-lg border border-[#FFB13D]/40 bg-[#FFB13D]/10 p-3 text-xs text-[#FFB13D]">
               ⚠️ Sem conexão — reconecte para registrar marcações.
             </p>

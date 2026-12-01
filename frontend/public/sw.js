@@ -11,6 +11,9 @@
  *  • EDGE-R4-10 — sem rede, abrir o Ponto mostrava o KDS (e o inverso): a cópia offline era "a do pedido, senão /kds, senão
  *    /terminal/ponto". Agora é só a da MESMA tela (o mesmo caminho, com qualquer parâmetro); sem ela, uma página neutra diz qual
  *    tela não está disponível, fica no mesmo endereço e tenta de novo sozinha.
+ * Rodada 5 (01/12/2026):
+ *  • EDGE-R5-13 — a primeira visita não guardava nada (a tela chegou antes do worker): o componente pede "guardar-tela" e o
+ *    worker guarda a página e os recursos dela, respondendo `ok` só com o conjunto conferido (ver `guardarTela`).
  * As regras são provadas em Node pelo `npm run check:servidor-local` (CacheStorage e fetch falsos).
  */
 const CACHE = 'regem-shell-v1';
@@ -88,14 +91,121 @@ function paginaSemCopia(url, motivo) {
   });
 }
 
-/** Guarda a cópia válida (falha do CacheStorage não derruba a resposta). */
+/** Guarda a cópia válida (falha do CacheStorage não derruba a resposta). Devolve se GUARDOU. */
 async function guardar(req, copia) {
   try {
     const c = await caches.open(CACHE);
     await c.put(req, copia);
+    return true;
   } catch {
-    /* sem espaço ou cache indisponível: segue sem a cópia */
+    return false; /* sem espaço ou cache indisponível: segue sem a cópia */
   }
+}
+
+/*
+ * EDGE-R5-13 (auditoria do edge, rodada 5): na PRIMEIRA visita (perfil limpo), o HTML e os scripts da tela chegam ANTES de o
+ * componente registrar e ativar este worker — nada passava por ele e o cache ficava VAZIO: sem rede, o quiosque não abria
+ * (só a segunda navegação com rede guardava a tela). Agora, depois de ativo, o componente (`guardar-tela-offline.ts`) pede
+ * "guardar-tela": o worker guarda a página atual e os recursos DELA — os que o HTML referencia e os que a página carregou —
+ * com as mesmas regras da cópia válida, e só responde `ok` com o CONJUNTO conferido (o que faltou vai em `faltam` e o
+ * componente tenta de novo mais tarde). O que já está guardado não volta à rede.
+ */
+const MAX_RECURSOS = 300;
+
+/** Recurso do "shell" da tela (o build do Next e os arquivos estáticos dela) — nunca a API nem dado. */
+function recursoDoShell(pathname) {
+  if (pathname.startsWith('/api/') || pathname.startsWith('/_next/data/') || pathname.startsWith('/_next/image')) return false;
+  if (pathname.startsWith('/_next/static/')) return true;
+  return /\.(?:js|mjs|css|woff2?|ttf|otf|png|jpe?g|svg|ico|webp|gif|mp3|wav|ogg|webmanifest)$/i.test(pathname);
+}
+
+/** O tipo que o navegador daria ao recurso (o `respostaGuardavel` recusa uma página no lugar de um script). */
+function destinoPeloCaminho(pathname) {
+  if (/\.m?js$/i.test(pathname)) return 'script';
+  if (/\.css$/i.test(pathname)) return 'style';
+  if (/\.(?:woff2?|ttf|otf)$/i.test(pathname)) return 'font';
+  if (/\.(?:png|jpe?g|svg|ico|webp|gif)$/i.test(pathname)) return 'image';
+  return '';
+}
+
+/** Os recursos do shell que o HTML da tela referencia (`src`/`href`), da própria origem. */
+function recursosDoHtml(html) {
+  const achados = [];
+  const re = /(?:src|href)\s*=\s*["']([^"'<>\s]+)["']/gi;
+  let m;
+  while ((m = re.exec(html)) && achados.length < MAX_RECURSOS) achados.push(m[1].replace(/&amp;/g, '&'));
+  return achados;
+}
+
+/** A URL da própria origem e do shell (sem o `#`), ou null. */
+function urlDoShell(u) {
+  try {
+    const url = new URL(String(u), self.location.origin);
+    if (url.origin !== self.location.origin || !recursoDoShell(url.pathname)) return null;
+    url.hash = '';
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+async function guardarTela(pagina, recursos) {
+  let url;
+  try {
+    url = new URL(String(pagina), self.location.origin);
+  } catch {
+    return { tipo: 'tela-guardada', ok: false, tela: null, guardados: 0, faltam: [String(pagina).slice(0, 200)] };
+  }
+  if (url.origin !== self.location.origin) return { tipo: 'tela-guardada', ok: false, tela: null, guardados: 0, faltam: [] };
+  url.hash = '';
+  const tela = caminhoDaTela(url.pathname);
+  const faltam = [];
+  let guardados = 0;
+  // 1) A página: a cópia que já existe (a navegação mantém a mais nova) ou a rede agora.
+  let html = null;
+  const ja = await caches.match(url.href);
+  if (ja && respostaGuardavel(ja, true, 'document')) {
+    html = await ja.text();
+    guardados++;
+  } else {
+    let res = null;
+    try {
+      res = await fetch(url.href, { credentials: 'same-origin' });
+    } catch {
+      res = null;
+    }
+    if (res && respostaGuardavel(res, true, 'document')) {
+      html = await res.clone().text();
+      if (await guardar(url.href, res)) guardados++;
+      else faltam.push(url.pathname);
+    } else faltam.push(url.pathname);
+  }
+  // 2) Os recursos DA MESMA versão: os que este HTML referencia + os que a página carregou (blocos carregados depois).
+  const lista = new Map();
+  for (const u of [...(html ? recursosDoHtml(html) : []), ...(Array.isArray(recursos) ? recursos.slice(0, MAX_RECURSOS) : [])]) {
+    const r = urlDoShell(u);
+    if (r && !lista.has(r.href) && lista.size < MAX_RECURSOS) lista.set(r.href, r);
+  }
+  const itens = [...lista.values()];
+  for (let i = 0; i < itens.length; i += 6) {
+    await Promise.all(
+      itens.slice(i, i + 6).map(async (r) => {
+        if (await caches.match(r.href)) {
+          guardados++;
+          return;
+        }
+        let res = null;
+        try {
+          res = await fetch(r.href, { credentials: 'same-origin' });
+        } catch {
+          res = null;
+        }
+        if (res && respostaGuardavel(res, false, destinoPeloCaminho(r.pathname)) && (await guardar(r.href, res))) guardados++;
+        else faltam.push(r.pathname + r.search);
+      }),
+    );
+  }
+  return { tipo: 'tela-guardada', ok: html !== null && faltam.length === 0, tela, guardados, faltam: faltam.slice(0, 20) };
 }
 
 /** Navegação: a rede primeiro (o mais novo online); sem rede ou com erro da origem, a cópia boa DESTA tela. */
@@ -162,6 +272,25 @@ self.addEventListener('activate', (e) => {
       await self.clients.claim();
     })(),
   );
+});
+
+// EDGE-R5-13: o componente pede para guardar a tela aberta (a primeira visita não passou por este worker). A resposta vai pela
+// porta da mensagem (MessageChannel) — sem ela, para quem mandou.
+self.addEventListener('message', (e) => {
+  const d = e.data;
+  if (!d || d.tipo !== 'guardar-tela') return;
+  const porta = e.ports && e.ports[0];
+  const feito = guardarTela(d.pagina, d.recursos)
+    .catch(() => ({ tipo: 'tela-guardada', ok: false, tela: null, guardados: 0, faltam: [] }))
+    .then((r) => {
+      try {
+        if (porta) porta.postMessage(r);
+        else if (e.source) e.source.postMessage(r);
+      } catch {
+        /* a página fechou: a próxima abertura pede de novo */
+      }
+    });
+  if (e.waitUntil) e.waitUntil(feito);
 });
 
 self.addEventListener('fetch', (e) => {

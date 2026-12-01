@@ -352,7 +352,10 @@ const ESTAGIO_LABEL: Record<string, string> = {
 
 type Bloqueio =
   | { tipo: 'operacao'; caixasAbertos: number; pedidosEmProducao: number; mensagem: string }
-  | { tipo: 'revertida'; mensagem: string };
+  // EDGE-R5-02: a consulta do caixa/pedidos falhou — não se sabe se a loja está operando (nunca "livre").
+  | { tipo: 'nao_medida'; mensagem: string }
+  // EDGE-R5-06: a confirmação leva a VERSÃO revertida; `agendarPara` = veio do "Agendar" (confirma agendando).
+  | { tipo: 'revertida'; mensagem: string; versao: string | null; agendarPara?: string };
 
 function AtualizacaoServidor() {
   const [status, setStatus] = useState<any>(null);
@@ -464,13 +467,16 @@ function AtualizacaoServidor() {
   }
 
   // `forcar` = "mesmo assim" (loja em operação ou versão revertida): já veio de um aviso, não pergunta de novo.
-  async function instalar(forcar: boolean) {
+  // `versaoConfirmada` = a versão revertida que o gestor confirmou (EDGE-R5-06).
+  async function instalar(forcar: boolean, versaoConfirmada?: string | null) {
     setPedindo(null);
     setAplicando(true);
     setMsg('');
     const antes = status?.progresso ?? null; // a leitura que a tela tinha ao pedir (EDGE-R2-10)
     try {
-      const r: any = await api.edgeAplicarAtualizacao({ forcar });
+      const r: any = versaoConfirmada
+        ? await api.edgeAplicarAtualizacaoConfirmando({ forcar, versaoConfirmada })
+        : await api.edgeAplicarAtualizacao({ forcar });
       setBloqueio(null);
       setAcomp(doPedido(r, antes, 'instalar')); // servidor antigo, sem o id nem a hora: a leitura de antes e a transição nova decidem
       setMonitorando(true); // acompanha a barra de progresso + reconexão
@@ -478,8 +484,10 @@ function AtualizacaoServidor() {
       const d: any = e instanceof ApiError ? e.details : null;
       if (d?.emOperacao) {
         setBloqueio({ tipo: 'operacao', ...d.emOperacao, mensagem: handleApiError(e) });
+      } else if (d?.operacaoNaoMedida) {
+        setBloqueio({ tipo: 'nao_medida', mensagem: handleApiError(e) });
       } else if (d?.revertida) {
-        setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e) });
+        setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e), versao: typeof d.versao === 'string' ? d.versao : null });
       } else if (d?.emCurso) {
         setMsg(handleApiError(e));
         acompanharAOutra(d, antes); // a que já está rodando, ou a que acabou de ser pedida (EDGE-R4-03)
@@ -491,11 +499,13 @@ function AtualizacaoServidor() {
     }
   }
 
-  async function agendar() {
+  async function agendar(versaoConfirmada?: string | null) {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(horaAgenda)) return setMsg('Escolha data e hora.');
     try {
       // O horário de parede da LOJA (sem fuso): o servidor o lê no fuso cadastrado dela (EDGE-R3-07).
-      const r: any = await api.edgeAplicarAtualizacao({ agendarPara: horaAgenda });
+      const r: any = versaoConfirmada
+        ? await api.edgeAplicarAtualizacaoConfirmando({ agendarPara: horaAgenda, versaoConfirmada })
+        : await api.edgeAplicarAtualizacao({ agendarPara: horaAgenda });
       setAgendarAberto(false);
       setBloqueio(null);
       const f = fusoDaTela(r?.fuso ?? status?.fuso);
@@ -504,7 +514,14 @@ function AtualizacaoServidor() {
       );
       await carregar();
     } catch (e) {
-      setMsg(handleApiError(e, 'Não consegui agendar.'));
+      const d: any = e instanceof ApiError ? e.details : null;
+      // EDGE-R5-06: a versão revertida pede a confirmação dela também para agendar (a mesma do "Instalar agora").
+      if (d?.revertida && !d?.versaoMudou) {
+        setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e), versao: typeof d.versao === 'string' ? d.versao : null, agendarPara: horaAgenda });
+      } else {
+        setMsg(handleApiError(e, 'Não consegui agendar.'));
+        if (d?.versaoMudou) await carregar();
+      }
     }
   }
 
@@ -632,7 +649,7 @@ function AtualizacaoServidor() {
               aria-describedby="hora-agenda-fuso"
             />
           </div>
-          <Button type="button" onClick={agendar}>Confirmar agendamento</Button>
+          <Button type="button" onClick={() => void agendar()}>Confirmar agendamento</Button>
           <p id="hora-agenda-fuso" className="w-full text-xs text-secondary-foreground">
             O horário é o da loja ({fuso}), qualquer que seja o relógio deste computador. No horário, a instalação espera não haver caixa aberto nem pedido em produção (por até 12 h).
           </p>
@@ -648,14 +665,30 @@ function AtualizacaoServidor() {
             </p>
           )}
           <div className="mt-2 flex flex-wrap gap-2">
-            {bloqueio.tipo === 'operacao' && (
+            {bloqueio.tipo === 'nao_medida' && (
+              <Button type="button" variant="outline" onClick={() => void instalar(false)} disabled={aplicando}>
+                Consultar de novo
+              </Button>
+            )}
+            {(bloqueio.tipo === 'operacao' || bloqueio.tipo === 'nao_medida') && (
               <Button type="button" variant="outline" onClick={() => { setBloqueio(null); setAgendarAberto(true); }}>
                 Agendar para depois do fechamento
               </Button>
             )}
-            <Button type="button" variant="outline" onClick={() => instalar(true)} disabled={aplicando}>
-              {bloqueio.tipo === 'revertida' ? 'Instalar de novo mesmo assim' : 'Instalar agora mesmo assim'}
-            </Button>
+            {bloqueio.tipo === 'revertida' && bloqueio.agendarPara ? (
+              <Button type="button" variant="outline" onClick={() => void agendar(bloqueio.versao)}>
+                Agendar mesmo assim
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => instalar(true, bloqueio.tipo === 'revertida' ? bloqueio.versao : null)}
+                disabled={aplicando}
+              >
+                {bloqueio.tipo === 'revertida' ? 'Instalar de novo mesmo assim' : 'Instalar agora mesmo assim'}
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -703,6 +736,12 @@ function AtualizacaoServidor() {
             Ela ficou em “{ESTAGIO_LABEL[progresso.estagio] ?? progresso.estagio}”
             {progresso.ts ? ` (${horaNaLoja(progresso.ts, fuso)})` : ''}. Você pode instalar de novo.
           </p>
+          {/* EDGE-R5-07: o carimbo está à frente do relógio (o relógio foi acertado depois) e o Agendador diz que parou. */}
+          {progresso.relogioAdiantado && (
+            <p className="mt-1 text-xs text-secondary-foreground">
+              O horário desse registro está à frente do relógio do servidor (o relógio foi acertado depois), e o atualizador não está rodando.
+            </p>
+          )}
         </div>
       )}
 

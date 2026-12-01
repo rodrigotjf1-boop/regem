@@ -117,6 +117,8 @@ descrever('atualização do servidor local (Postgres com todas as migrations)', 
       const qt = (s: string, p: any[] = []) => c.query(s, p);
       const daemon = async (loja: string | null) => (await qt(sqlDoDaemon(), [loja])).rows[0];
       const base = await svcT.operacaoEmAndamento();
+      // A medida é de verdade (EDGE-R5-02: a falha da consulta seria `indeterminada`, contagens null).
+      expect(base.situacao).not.toBe('indeterminada');
       const baseD = await daemon(LOJA);
       expect(baseD.caixas).toBe(base.caixasAbertos);
       expect(baseD.pedidos).toBe(base.pedidosEmProducao);
@@ -132,8 +134,9 @@ descrever('atualização do servidor local (Postgres com todas as migrations)', 
       await qt(`insert into producao_pedido (tenant_id, unidade_id, status) values ($1,$2,'preparo')`, [T, LOJA]);
       await qt(`insert into producao_pedido (tenant_id, unidade_id, status) values ($1,$2,'pronto')`, [T, LOJA]);
       const api = await svcT.operacaoEmAndamento();
-      expect(api.caixasAbertos).toBe(base.caixasAbertos + 1);
-      expect(api.pedidosEmProducao).toBe(base.pedidosEmProducao + 1);
+      expect(api.caixasAbertos).toBe(Number(base.caixasAbertos) + 1);
+      expect(api.pedidosEmProducao).toBe(Number(base.pedidosEmProducao) + 1);
+      expect(api.situacao).toBe('ocupada');
       const d = await daemon(LOJA);
       expect(d.caixas).toBe(api.caixasAbertos);
       expect(d.pedidos).toBe(api.pedidosEmProducao);

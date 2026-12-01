@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { chaveDoServidor } from './vigia.regras';
 import { VigiaService } from './vigia.service';
+import { LicencaService } from '../licenca/licenca.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -93,7 +94,7 @@ descrever('o vigia do servidor da loja (Postgres)', () => {
     [{ id: loja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [T]);
   });
   afterAll(async () => {
-    for (const t of ['vigia_incidente', 'edge_status', 'equipamento', 'unidade'])
+    for (const t of ['vigia_incidente', 'edge_status', 'edge_heartbeat', 'equipamento', 'unidade'])
       await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[T, FORA]]).catch(() => {});
     await q(`delete from empresa where id = any($1::uuid[])`, [[T, FORA]]).catch(() => {});
     await pool.end();
@@ -304,6 +305,50 @@ descrever('o vigia do servidor da loja (Postgres)', () => {
     await volta();
     const porServico = Object.fromEntries((await episodios(s)).map((x) => [x.evidencia.servico, x.situacao]));
     expect(porServico).toEqual({ pg: 'aberto', api: 'recuperado' });
+  });
+
+  // EDGE-R5-11 (auditoria do edge, rodada 5, 01/12/2026): o caminho inteiro, da batida (a `LicencaService` de verdade grava a
+  // `edge_status`) ao episódio. A batida de uma filial trazia 40 falhas em 100 aberturas; o registro de saúde guardava 100/40,
+  // mas a CONSULTA do vigia não lia `conexoesNuvem`: 4 voltas e nenhum episódio. A outra filial é o controle (19 aberturas; depois
+  // exatamente 5% — abaixo do critério).
+  it('EDGE-R5-11: a batida com 40 falhas em 100 aberturas ABRE "rede instável" (4 voltas, um episódio); o controle não; a recuperação fecha', async () => {
+    // A batida grava o histórico amostrado na `edge_heartbeat`, só da nuvem (ausente no banco do CI): as colunas que ela grava.
+    await q(`create table if not exists edge_heartbeat (id uuid primary key default gen_random_uuid(), recebido_em timestamptz not null default now())`);
+    for (const [col, tipo] of [
+      ['id', 'uuid default gen_random_uuid()'], ['ativacao_id', 'uuid'], ['tenant_id', 'uuid'], ['unidade_id', 'uuid'], ['versao', 'text'],
+      ['estado', 'text'], ['ultimo_sync', 'timestamptz'], ['disco_livre_mb', 'integer'], ['clientes', 'integer'], ['fingerprint', 'text'],
+      ['saude', 'jsonb'], ['erro', 'text'], ['recebido_em', 'timestamptz not null default now()'],
+    ])
+      await q(`alter table edge_heartbeat add column if not exists ${col} ${tipo}`);
+    const licenca = new LicencaService(db, {} as any, {} as any);
+    const [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [T]);
+    const a = await servidor();
+    const b = await servidor();
+    await q(`update equipamento set unidade_id = $2 where id = $1`, [b, lojaB]);
+    const rede = (aberturas: number, falhas: number) => ({
+      aberturas, falhas, falhasPct: Math.round((falhas / aberturas) * 1000) / 10, novasTentativas: falhas, janelaMin: 30,
+    });
+    const batida = (eq: string, unidade: string, conexoesNuvem: any) =>
+      licenca.heartbeat(T, unidade, { versao: '1.30.17', estado: 'sync_ok', comSaude: true, discoLivreMb: 50_000, saude: { ...saudeBoa(), conexoesNuvem } }, eq);
+    const deRede = async (eq: string) =>
+      (await episodios(eq)).filter((x) => x.regra === 'rede_instavel').map((x) => ({ situacao: x.situacao, vezes: x.vezes, falhasPct: x.evidencia?.falhasPct }));
+
+    await batida(a, loja, rede(100, 40));
+    await batida(b, lojaB, rede(19, 8)); // 42% com pouco movimento: abaixo do critério (20 aberturas)
+    // o registro de saúde guarda a medida da batida
+    expect((await q(`select saude -> 'conexoesNuvem' as r from edge_status where equipamento_id = $1`, [a]))[0].r).toMatchObject({ aberturas: 100, falhas: 40 });
+    await volta(new Date());
+    await volta(new Date());
+    await batida(b, lojaB, rede(100, 5)); // exatamente 5%: abaixo do critério (mais de 5%)
+    await volta(new Date());
+    await volta(new Date());
+    expect(await deRede(a)).toEqual([{ situacao: 'aberto', vezes: 4, falhasPct: 40 }]); // antes: [] — a consulta não lia a rede
+    expect(await deRede(b)).toEqual([]);
+    // a recuperação encerra o episódio
+    await batida(a, loja, rede(120, 0));
+    await volta(new Date());
+    expect(await deRede(a)).toEqual([{ situacao: 'recuperado', vezes: 4, falhasPct: 40 }]);
+    expect(await deRede(b)).toEqual([]);
   });
 
   it('a volta limitada às empresas do teste não toca a empresa de fora (nem abre, nem fecha)', async () => {

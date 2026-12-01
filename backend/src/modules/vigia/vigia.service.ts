@@ -80,7 +80,10 @@ export class VigiaService {
                  'relogioDesvioS', es.saude -> 'relogioDesvioS',
                  'syncFalhandoDesde', es.saude -> 'syncFalhandoDesde',
                  'impressorasSemResponder', es.saude -> 'impressorasSemResponder',
-                 'impressorasComAviso', es.saude -> 'impressorasComAviso') end as saude
+                 'impressorasComAviso', es.saude -> 'impressorasComAviso',
+                 -- EDGE-R5-11 (auditoria do edge, rodada 5, 01/12/2026): a medida de rede da batida (regra rede_instavel). Sem
+                 -- ela a regra nunca via a rede: 40% de falhas gravados e nenhum episódio — e o aberto nunca fechava.
+                 'conexoesNuvem', es.saude -> 'conexoesNuvem') end as saude
           from edge_status es
           join equipamento e on e.id = es.equipamento_id and e.tenant_id = es.tenant_id
          where e.tipo = 'servidor_local' and e.ativo and e.integrador is null

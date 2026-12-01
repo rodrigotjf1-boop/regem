@@ -37,6 +37,8 @@ function servico(o: { fuso?: string; anota?: boolean } = {}) {
   // A vez (EDGE-R4-03, rodada 4) é reservada no banco — aqui sempre livre; a reserva de verdade: reserva-atualizacao-r4.spec.ts.
   s.reservarVez = async (tipo: any, origem: any) => ({ ok: true, reserva: novaReserva(randomUUID(), tipo, origem) });
   s.liberarVez = async () => undefined;
+  // A agenda muda sob a trava, numa transação (EDGE-R5-04) — aqui na memória; a trava de verdade: atualizacao-r5.spec.ts.
+  s.mudarAgenda = async (v: Record<string, string>) => void Object.assign(estado, v);
   return { svc, estado, pedidos };
 }
 

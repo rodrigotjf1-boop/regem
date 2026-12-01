@@ -21,14 +21,94 @@ export const VALIDADE_DO_PROGRESSO_MS = 20 * 60 * 1000;
 /** O schtasks /run que não responde neste prazo: disparo INCERTO. */
 export const PRAZO_DO_AGENDADOR_MS = 30_000;
 export const CHAVE_DA_RESERVA = 'update_reserva';
+/** EDGE-R5-07: carimbo mais à frente que isto do relógio = o relógio voltou depois da gravação (a mesma da API). */
+export const MARGEM_DO_FUTURO_MS = 2 * 60 * 1000;
+/** O sinal de vida: as tarefas do atualizador e o estado de cada uma (o nome do estado não muda com o idioma). */
+export const COMANDO_DAS_TAREFAS =
+  "Get-ScheduledTask -TaskName 'RegemEdgeUpdate','RegemEdgeRollback' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName + '=' + $_.State }";
 
 const TERMINAL = new Set(['ok', 'erro']);
 
-/** Uma instalação/reversão está rodando AGORA? (não terminou e mudou nos últimos 20 min). */
+/** O carimbo de um progresso não terminado está à frente do relógio além da margem? (EDGE-R5-07) */
+export function carimboNoFuturo(p, agora = Date.now()) {
+  if (!p || TERMINAL.has(p.fase)) return false;
+  const ts = p.ts ? Date.parse(p.ts) : NaN;
+  return Number.isFinite(ts) && ts - agora > MARGEM_DO_FUTURO_MS;
+}
+
+/**
+ * Uma instalação/reversão está rodando AGORA? (não terminou e mudou nos últimos 20 min).
+ * EDGE-R5-07: com o carimbo no FUTURO decide o sinal de vida (`tarefaAtiva`): parada → não; rodando ou sem resposta → sim.
+ */
 export function progressoEmCurso(p, agora = Date.now()) {
   if (!p || TERMINAL.has(p.fase)) return false;
   const ts = p.ts ? Date.parse(p.ts) : NaN;
-  return Number.isFinite(ts) && agora - ts < VALIDADE_DO_PROGRESSO_MS;
+  if (!Number.isFinite(ts)) return false;
+  if (ts - agora > MARGEM_DO_FUTURO_MS) return p.tarefaAtiva !== false;
+  return agora - ts < VALIDADE_DO_PROGRESSO_MS;
+}
+
+/** A saída do `COMANDO_DAS_TAREFAS`: alguma rodando (ou na fila)? Nenhuma linha reconhecida = não sei (null). */
+export function tarefasEmExecucao(texto) {
+  const linhas = String(texto ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^RegemEdge(Update|Rollback)=/.test(l));
+  if (!linhas.length) return null;
+  return linhas.some((l) => /=(Running|Queued)$/i.test(l));
+}
+
+/** O sinal de vida do atualizador (EDGE-R5-07): true rodando, false parado, null sem resposta. Nunca lança. */
+export async function sinalDeVidaDoAtualizador(exec, prazoMs = 20_000) {
+  try {
+    const r = await exec('powershell', ['-NoProfile', '-NonInteractive', '-Command', COMANDO_DAS_TAREFAS], { timeout: prazoMs, windowsHide: true });
+    return tarefasEmExecucao(typeof r === 'string' ? r : r?.stdout);
+  } catch {
+    return null;
+  }
+}
+
+/** O progresso com o sinal de vida anotado quando o carimbo está no futuro (`sinalDeVida` = () => Promise<boolean|null>). */
+export async function lerProgressoComSinal(pastaLogs, sinalDeVida, agora = Date.now()) {
+  const p = lerProgresso(pastaLogs);
+  if (!carimboNoFuturo(p, agora)) return p;
+  return { ...p, relogioAdiantado: true, tarefaAtiva: sinalDeVida ? await sinalDeVida() : null };
+}
+
+/** A versão que o gestor reverteu por último (o reverter.ps1 grava logs/update-revertida.txt; a mesma leitura da API). */
+export function lerVersaoRevertida(pastaLogs) {
+  try {
+    const f = join(pastaLogs, 'update-revertida.txt');
+    return existsSync(f) ? readFileSync(f, 'utf8').replace(/^﻿/, '').trim() || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * EDGE-R5-04 (rodada 5): a TRAVA DA AGENDA — a linha da vez (`sync_state.update_reserva`) presa com `for update` numa transação.
+ * A API muda a agenda (agendar, remarcar, cancelar, limpar depois do "Instalar agora") sob a MESMA trava; o daemon a segura para
+ * adquirir a tentativa agendada e para limpar a agenda. `fn(q)` recebe a consulta da transação (a reserva se grava por ela — outra
+ * conexão esperaria a própria trava). As leituras e gravações das outras chaves podem ir por outra conexão: a API só grava a
+ * agenda depois de pegar a trava.
+ */
+export function travaDaAgenda(pool) {
+  return async (fn) => {
+    const c = await pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`insert into sync_state (chave, valor) values ($1, '') on conflict (chave) do nothing`, [CHAVE_DA_RESERVA]);
+      await c.query(`select valor from sync_state where chave = $1 for update`, [CHAVE_DA_RESERVA]);
+      const r = await fn((texto, params) => c.query(texto, params));
+      await c.query('commit');
+      return r;
+    } catch (e) {
+      try { await c.query('rollback'); } catch { /* a conexão caiu: o banco desfaz */ }
+      throw e;
+    } finally {
+      c.release();
+    }
+  };
 }
 
 /** A reserva gravada (texto do `sync_state`); vazia ou ilegível = nenhuma. */
@@ -114,8 +194,9 @@ export function apagarPedidoDe(pastaLogs, tentativa) {
 /**
  * Reserva a vez: lê a reserva; se ainda vale, devolve-a sem gravar; senão grava a nova SÓ se a linha ainda for a lida.
  * `consulta(texto, params)` = `pool.query`. Erro do banco sobe: sem a reserva, nada é disparado.
+ * `progresso` (opcional, EDGE-R5-07): o progresso já lido com o sinal de vida; sem ele, lê o arquivo.
  */
-export async function reservarVez(consulta, tipo, origem, { pastaLogs, agora = Date.now() } = {}) {
+export async function reservarVez(consulta, tipo, origem, { pastaLogs, agora = Date.now(), progresso } = {}) {
   const nova = novaReserva(randomUUID(), tipo, origem, agora);
   const texto = JSON.stringify(nova);
   let atual = null;
@@ -123,7 +204,8 @@ export async function reservarVez(consulta, tipo, origem, { pastaLogs, agora = D
     const r = await consulta(`select valor from sync_state where chave = $1`, [CHAVE_DA_RESERVA]);
     const visto = r.rows[0] ? (r.rows[0].valor ?? null) : null;
     atual = reservaDe(visto);
-    if (reservaVale(atual, pastaLogs ? lerProgresso(pastaLogs) : null, agora)) return { ok: false, reserva: atual };
+    const p = progresso !== undefined ? progresso : pastaLogs ? lerProgresso(pastaLogs) : null;
+    if (reservaVale(atual, p, agora)) return { ok: false, reserva: atual };
     const g = await consulta(
       `insert into sync_state (chave, valor) values ($1, $2)
        on conflict (chave) do update set valor = excluded.valor
@@ -195,17 +277,34 @@ export function tentativaDoAgendamento(texto) {
 /**
  * Um passo da instalação AGENDADA (chamado a cada ciclo do sync-daemon). Devolve o que aconteceu (para o log e o teste).
  * d = { getState, setState, consulta, pastaLogs, exec, operacao: () => ({ caixas, pedidos }), toleranciaMs,
- *       log: { log, warn }, telemetria: (tipo, msg) => Promise, agora: () => ms }
+ *       log: { log, warn }, telemetria: (tipo, msg) => Promise, agora: () => ms,
+ *       comATrava?: travaDaAgenda(pool) (EDGE-R5-04), sinalDeVida?: () => Promise<boolean|null> (EDGE-R5-07) }
  */
 export async function passoDoAgendamento(d) {
+  // EDGE-R5-04 (rodada 5): a trava da agenda, a MESMA da API. Sem ela (teste antigo, só memória), roda direto.
+  const comATrava = d.comATrava ?? (async (fn) => fn(d.consulta));
   const ag = await d.getState('update_agendado_para', '');
+  // A revisão da agenda lida por este passo: a API grava uma nova a cada agendar, remarcar e cancelar (EDGE-R5-04).
+  const rev = await d.getState('update_agendado_revisao', '');
   const tent = tentativaDoAgendamento(await d.getState('update_agendado_tentativa', ''));
-  const limpar = async () => {
+  const limparTudo = async () => {
     await d.setState('update_agendado_para', '');
     await d.setState('update_agendado_versao', '');
+    await d.setState('update_agendado_confirmada', '');
     await d.setState('update_agendado_tentativa', '');
     await d.setState('update_agendado_falha', '');
   };
+  // A agenda ainda é a que este passo leu? (horário e revisão)
+  const mesmaAgenda = async () =>
+    (await d.getState('update_agendado_para', '')) === ag && (await d.getState('update_agendado_revisao', '')) === rev;
+  // EDGE-R5-04: limpa SÓ a agenda que este passo leu, sob a trava. O gestor que remarcou no meio fica com o horário novo — antes,
+  // a confirmação da partida das 08h apagava a remarcação das 10h que a API já tinha confirmado.
+  const limpar = async () =>
+    comATrava(async () => {
+      if (!(await mesmaAgenda())) return false;
+      await limparTudo();
+      return true;
+    });
   if (!ag) {
     if (tent) await d.setState('update_agendado_tentativa', ''); // o gestor cancelou depois do disparo: o registro sai
     return 'sem_agendamento';
@@ -222,11 +321,16 @@ export async function passoDoAgendamento(d) {
       return 'partiu';
     }
     if (sit === 'incerta') return 'aguardando_partida';
-    // Não partiu em 15 min: a vez volta, o pedido sai; o horário FICA e o disparo se repete abaixo.
-    await liberarVez(d.consulta, tent.tentativa);
+    // Não partiu em 15 min: a vez volta, o pedido sai; o horário FICA e o disparo se repete abaixo. A falha só se anota na agenda
+    // que este passo leu (sob a trava — EDGE-R5-04), e a vez volta por último.
     apagarPedidoDe(d.pastaLogs, tent.tentativa);
-    await d.setState('update_agendado_tentativa', '');
-    await d.setState('update_agendado_falha', `${new Date(d.agora()).toISOString()}: a tarefa foi pedida e o atualizador não deu sinal em 15 min`);
+    await comATrava(async (q) => {
+      if (await mesmaAgenda()) {
+        await d.setState('update_agendado_tentativa', '');
+        await d.setState('update_agendado_falha', `${new Date(d.agora()).toISOString()}: a tarefa foi pedida e o atualizador não deu sinal em 15 min`);
+      }
+      await liberarVez(q, tent.tentativa);
+    });
   } else if (tent) {
     await d.setState('update_agendado_tentativa', ''); // de outro horário: não serve a este
   }
@@ -243,6 +347,16 @@ export async function passoDoAgendamento(d) {
     await d.telemetria('agenda_versao_trocada', `agendada a ${versao} para ${ag}; disponível agora a ${disp}`);
     return 'versao_trocada';
   }
+  // EDGE-R5-06 (rodada 5): a versão que o gestor REVERTEU só parte com a confirmação DELA gravada com a agenda (a mesma regra do
+  // "Instalar agora"). Antes, a agenda aceitava a versão revertida sem confirmar e o daemon pedia a partida ao vencer.
+  const revertida = lerVersaoRevertida(d.pastaLogs);
+  if (revertida && revertida === disp && (await d.getState('update_agendado_confirmada', '')) !== disp) {
+    if (await limpar()) {
+      d.log.warn(`  ⏰ atualização agendada NÃO instalada: o gestor reverteu a versão ${disp} e a agenda não tem a confirmação dela. Agende de novo, confirmando.`);
+      await d.telemetria('agenda_versao_revertida', `agendada a ${disp} para ${ag} sem a confirmação da versão revertida`);
+    }
+    return 'versao_revertida';
+  }
   if (agora - hora > d.toleranciaMs) {
     const falha = await d.getState('update_agendado_falha', '');
     await limpar();
@@ -250,36 +364,59 @@ export async function passoDoAgendamento(d) {
     await d.telemetria('agenda_expirada', `agendada para ${ag}; ${falha ? `disparo falhou: ${falha}` : 'loja em operação'}`);
     return 'expirada';
   }
-  // Já há uma instalação rodando (status recente e não terminado)? Não dispara outra.
-  if (progressoEmCurso(lerProgresso(d.pastaLogs), agora)) return 'em_curso';
-  const op = (await d.operacao()) ?? {};
-  if (op.caixas || op.pedidos) return 'em_operacao'; // ainda operando: tenta no próximo ciclo
-
-  // 2) A vez (EDGE-R4-03) — a mesma reserva da tela: nunca junto com uma instalação/reversão pedida agora por ela.
-  const r = await reservarVez(d.consulta, 'instalar', 'agendada', { pastaLogs: d.pastaLogs, agora });
-  if (!r.ok) return 'outra_operacao';
-  const { tentativa, em } = r.reserva;
-  // O gestor cancelou (ou mudou) o horário enquanto a vez era reservada: não dispara.
-  if ((await d.getState('update_agendado_para', '')) !== ag) {
-    await liberarVez(d.consulta, tentativa);
-    return 'cancelado';
+  // Já há uma instalação rodando (status recente e não terminado)? Não dispara outra. Carimbo no futuro: o sinal de vida decide
+  // (EDGE-R5-07).
+  const prog = await lerProgressoComSinal(d.pastaLogs, d.sinalDeVida, agora);
+  if (progressoEmCurso(prog, agora)) return 'em_curso';
+  // EDGE-R5-02 (rodada 5): a medida em TRÊS situações. A falha da consulta (ou a resposta sem as contagens) é "não medido" —
+  // nunca "loja parada": não dispara e tenta no próximo ciclo (V37/V153). Antes, `?? {}` fazia da resposta vazia uma loja livre.
+  let op;
+  try {
+    op = await d.operacao();
+  } catch (e) {
+    d.log.warn(`  ⏰ atualização agendada (${ag}): não consegui conferir se a loja está em operação (${e?.message ?? e}) — não disparo; tento no próximo ciclo.`);
+    return 'operacao_indeterminada';
   }
-  // 3) A tentativa fica REGISTRADA antes do disparo (V147): uma queda no meio deixa o registro para a confirmação.
-  await d.setState('update_agendado_tentativa', JSON.stringify({ tentativa, em, para: ag }));
+  const caixas = Number(op?.caixas);
+  const pedidos = Number(op?.pedidos);
+  if (!op || !Number.isFinite(caixas) || !Number.isFinite(pedidos)) return 'operacao_indeterminada';
+  if (caixas || pedidos) return 'em_operacao'; // ainda operando: tenta no próximo ciclo
+
+  // 2) A vez (EDGE-R4-03) e a AGENDA conferida, as duas sob a trava (EDGE-R5-04): a tentativa só é adquirida se horário, versão
+  // e revisão ainda forem os lidos DEPOIS da medida da operação. Antes, o gestor cancelava/remarcava enquanto o daemon media o
+  // movimento ou registrava a tentativa, a API confirmava e a partida saía no horário antigo. Agora quem chega primeiro vence:
+  // a API que mudou antes → `cancelado` aqui; a tentativa adquirida antes → a API responde 409 ("já está começando").
+  const aq = await comATrava(async (q) => {
+    const r = await reservarVez(q, 'instalar', 'agendada', { pastaLogs: d.pastaLogs, agora, progresso: prog });
+    if (!r.ok) return { passo: 'outra_operacao' };
+    const mudou = !(await mesmaAgenda()) || (await d.getState('update_agendado_versao', '')) !== versao;
+    if (mudou) {
+      await liberarVez(q, r.reserva.tentativa);
+      return { passo: 'cancelado' };
+    }
+    // 3) A tentativa fica REGISTRADA antes do disparo (V147), ainda sob a trava: uma queda no meio deixa o registro para a
+    // confirmação.
+    await d.setState('update_agendado_tentativa', JSON.stringify({ tentativa: r.reserva.tentativa, em: r.reserva.em, para: ag, revisao: rev }));
+    return { reserva: r.reserva };
+  });
+  if (aq.passo) return aq.passo;
+  const { tentativa, em } = aq.reserva;
   if (!gravarPedido(d.pastaLogs, { tentativa, em, tipo: 'instalar' })) {
-    // Sem o pedido não há como confirmar a partida: não dispara; tenta no próximo ciclo.
-    await liberarVez(d.consulta, tentativa);
+    // Sem o pedido não há como confirmar a partida: não dispara; tenta no próximo ciclo. A vez volta por último (enquanto ela
+    // vale, a API não muda a agenda — a falha anotada é desta agenda).
     await d.setState('update_agendado_tentativa', '');
     await d.setState('update_agendado_falha', `${new Date(agora).toISOString()}: não gravei o pedido em logs`);
+    await liberarVez(d.consulta, tentativa);
     return 'sem_pedido';
   }
   const res = await dispararTarefa(d.exec, 'RegemEdgeUpdate');
   if (res.situacao === 'recusado') {
-    // O Agendador recusou: a tarefa NÃO partiu. A vez volta, o pedido sai, o HORÁRIO FICA — o próximo ciclo tenta de novo.
-    await liberarVez(d.consulta, tentativa);
+    // O Agendador recusou: a tarefa NÃO partiu. O pedido sai, o HORÁRIO FICA, a vez volta por último — o próximo ciclo tenta
+    // de novo.
     apagarPedidoDe(d.pastaLogs, tentativa);
     await d.setState('update_agendado_tentativa', '');
     await d.setState('update_agendado_falha', `${new Date(agora).toISOString()}: ${res.erro}`);
+    await liberarVez(d.consulta, tentativa);
     d.log.warn(`  ⏰ atualização agendada (${ag}): o Agendador do Windows recusou o disparo (${res.erro}) — tento de novo no próximo ciclo.`);
     return 'recusado';
   }
