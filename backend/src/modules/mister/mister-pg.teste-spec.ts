@@ -1443,6 +1443,43 @@ export function testesDoMisterComPostgres(): void {
       ]);
     });
 
+    // ERR-1092: a pega escolhia a conversa pelo retrato do INÍCIO da instrução e só depois a travava. Se outra pega terminasse no
+    // meio (gravou "respondendo" depois do retrato, já sem a trava do vínculo), o `skip locked` não pulava, o `update` reavaliado
+    // não achava nada e a pega voltava VAZIA com outra conversa esperando — o teste de cima caía de vez em quando no CI (1 lote em
+    // vez de 2) e, em produção, a conversa esperava a próxima volta. Aqui o cruzamento é forçado: a outra pega (X) segura as
+    // perguntas da Ana sem gravar; a pega escolhe a Ana, para atrás de X (V72: pelo `pg_blocking_pids` a partir de X) e X grava.
+    it('a pega que escolheu uma conversa já tomada por outra (gravada depois do retrato dela) segue para a próxima — não volta vazia', async () => {
+      const telAna = telefone();
+      const telCarlos = telefone();
+      await ligar('ana', telAna);
+      await ligar('carlos', telCarlos, A, 'gerente');
+      await perguntar(telAna, 'quanto vendi hoje?');
+      await perguntar(telCarlos, 'tem pedido parado?');
+      const x = await pool.connect();
+      let gravou = false;
+      try {
+        await x.query('begin');
+        await x.query(`update mister_pergunta set situacao = 'respondendo', pega_em = now() where colaborador_id = $1 and situacao = 'na_fila'`, [pessoa.ana]);
+        const [{ pid }] = (await x.query('select pg_backend_pid() as pid')).rows;
+        const pega = fila.pegar();
+        let presa = false;
+        for (let i = 0; i < 200 && !presa; i++) {
+          presa = (await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]))[0].n > 0;
+          if (!presa) await new Promise((r) => setTimeout(r, 25));
+        }
+        expect(presa).toBe(true);
+        await x.query('commit');
+        gravou = true;
+        const lote = await pega;
+        // Antes: null (a conversa do Carlos ficava para a próxima volta).
+        expect(lote?.map((p) => [p.colaboradorId, p.pergunta])).toEqual([[pessoa.carlos, 'tem pedido parado?']]);
+        expect(await fila.pegar()).toBeNull();
+      } finally {
+        if (!gravou) await x.query('rollback').catch(() => undefined);
+        x.release();
+      }
+    });
+
     it('a pega vence: a pergunta volta para a fila uma vez e, na segunda, é encerrada como interrompida — e a pessoa é avisada', async () => {
       const tel = telefone();
       await ligar('ana', tel);

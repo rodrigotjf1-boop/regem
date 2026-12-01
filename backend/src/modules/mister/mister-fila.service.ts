@@ -69,6 +69,11 @@ const COLUNAS = sql`q.id, q.tenant_id as "tenantId", q.colaborador_id as "colabo
  * passava inteira para a fila e para uma pega só (um `concluir` com dezenas de milhares de ids estourava o banco).
  */
 export const PENDENTES_POR_PESSOA = 20;
+/**
+ * ERR-1092: quantas vezes a pega escolhe de novo quando a conversa escolhida foi levada por outra pega no meio. Cada volta só
+ * acontece depois de uma conversa pega por outra execução — sem disputa, a primeira escolha já rende (ou não há nada).
+ */
+const VOLTAS_DA_PEGA = 5;
 
 @Injectable()
 export class MisterFilaService {
@@ -125,33 +130,53 @@ export class MisterFilaService {
                select 1 from mister_vinculo v
                 where v.tenant_id = q.tenant_id and v.colaborador_id = q.colaborador_id
                   and v.telefone = q.telefone and v.ligado_em is not null and q.criado_em >= v.ligado_em)`);
-    const pegas = linhas(
-      await this.db.execute(sql`
-        with conversa as (
-          select v.tenant_id, v.colaborador_id
-            from mister_vinculo v
-            join lateral (
-              select min(p.criado_em) as desde
-                from mister_pergunta p
-               where p.tenant_id = v.tenant_id and p.colaborador_id = v.colaborador_id and p.situacao = 'na_fila'
-            ) fila on fila.desde is not null
-           where not exists (
-                   select 1 from mister_pergunta r
-                    where r.tenant_id = v.tenant_id and r.colaborador_id = v.colaborador_id and r.situacao = 'respondendo')
-           order by fila.desde
-           limit 1
-           for update of v skip locked
-        )
-        update mister_pergunta q
-           set situacao = 'respondendo', pega_em = now(), tentativas = q.tentativas + 1, atualizado_em = now()
-          from conversa
-         where q.tenant_id = conversa.tenant_id and q.colaborador_id = conversa.colaborador_id and q.situacao = 'na_fila'
-           -- MIS-H-03: no máximo PENDENTES_POR_PESSOA por pega (as mais antigas); o resto espera a próxima.
-           and q.id in (select p.id from mister_pergunta p
-                         where p.tenant_id = conversa.tenant_id and p.colaborador_id = conversa.colaborador_id and p.situacao = 'na_fila'
-                         order by p.criado_em, p.id limit ${PENDENTES_POR_PESSOA})
-        returning ${COLUNAS}, q.criado_em as "criadoEm"`),
-    ) as (PerguntaNaFila & { criadoEm: unknown })[];
+    // ERR-1092: a ESCOLHA da conversa (com a trava do vínculo) e a PEGA das perguntas dela são duas instruções numa transação, e
+    // a escolha se refaz quando a conversa escolhida não rende nenhuma pergunta. Antes era uma instrução só: ela escolhia pelo
+    // retrato do início e travava o vínculo depois — se outra pega gravasse "respondendo" no meio (e soltasse o vínculo), o
+    // `skip locked` não pulava, o `update` reavaliado não achava nada e a pega voltava VAZIA com outra conversa esperando (o
+    // teste das duas pegas caía no CI de vez em quando; em produção, a conversa esperava a próxima volta). A escolha seguinte
+    // é uma instrução nova, com retrato novo: a conversa que outra pega levou sai pelo "respondendo".
+    let pegas: (PerguntaNaFila & { criadoEm: unknown })[] = [];
+    for (let volta = 0; volta < VOLTAS_DA_PEGA && !pegas.length; volta++) {
+      const r = await this.db.transaction(async (tx: any) => {
+        const [conversa] = linhas(
+          await tx.execute(sql`
+            select v.tenant_id::text as "tenantId", v.colaborador_id::text as "colaboradorId"
+              from mister_vinculo v
+              join lateral (
+                select min(p.criado_em) as desde
+                  from mister_pergunta p
+                 where p.tenant_id = v.tenant_id and p.colaborador_id = v.colaborador_id and p.situacao = 'na_fila'
+              ) fila on fila.desde is not null
+             where not exists (
+                     select 1 from mister_pergunta r
+                      where r.tenant_id = v.tenant_id and r.colaborador_id = v.colaborador_id and r.situacao = 'respondendo')
+             order by fila.desde
+             limit 1
+             for update of v skip locked`),
+        );
+        if (!conversa) return null; // nada esperando (ou o que espera está com outra pega agora)
+        // A ordem sai do banco (criado_em com os microssegundos, e o id no empate): a ordenação de baixo, pelo `Date` do
+        // JavaScript, só tem milissegundos — perguntas da mesma rajada empatam e ficariam na ordem em que o `update` as achou.
+        return linhas(
+          await tx.execute(sql`
+            with pegas as (
+              update mister_pergunta q
+                 set situacao = 'respondendo', pega_em = now(), tentativas = q.tentativas + 1, atualizado_em = now()
+               where q.tenant_id = ${conversa.tenantId}::uuid and q.colaborador_id = ${conversa.colaboradorId}::uuid and q.situacao = 'na_fila'
+                 -- MIS-H-03: no máximo PENDENTES_POR_PESSOA por pega (as mais antigas); o resto espera a próxima.
+                 and q.id in (select p.id from mister_pergunta p
+                               where p.tenant_id = ${conversa.tenantId}::uuid and p.colaborador_id = ${conversa.colaboradorId}::uuid
+                                 and p.situacao = 'na_fila'
+                               order by p.criado_em, p.id limit ${PENDENTES_POR_PESSOA})
+              returning ${COLUNAS}, q.criado_em as "criadoEm"
+            )
+            select * from pegas order by "criadoEm", id`),
+        ) as (PerguntaNaFila & { criadoEm: unknown })[];
+      });
+      if (r === null) return null;
+      pegas = r;
+    }
     if (!pegas.length) return null;
     return pegas
       .sort((a, b) => new Date(a.criadoEm as any).getTime() - new Date(b.criadoEm as any).getTime())

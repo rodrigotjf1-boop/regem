@@ -183,6 +183,7 @@ import { cardapioDoChat, chamarAtendenteNoChat, conversaDaChave } from '../ponte
 import { MessengerService } from '../messenger/messenger.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { MODULO_VAGAS, PaginaParaORobo, paginaParaORobo } from '../vagas/pagina-para-o-robo';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // O tema que a tela mandou, sem a chave dos eventos sazonais (ela não se grava pela rota geral).
@@ -381,14 +382,28 @@ export class CardapioService {
   //  - a pausa, o alerta do painel e o campo antigo do produto gravam JUNTOS: antes, a falha ao gravar o alerta deixava a
   //    pausa gravada e a nova tentativa já não via "virou esgotado" — o painel ficava sem o alerta. Agora a falha desfaz
   //    tudo e a nova tentativa refaz tudo. O aviso ao vivo (KDS) e o envio imediato saem só DEPOIS de gravar.
+  //  - o IMPASSE repete na hora (V93; o EST-R2-08 caía no CI, 01/12/2026): a transação lê o produto e grava a pausa ANTES de
+  //    tocar o alerta e o produto — quem pega essas travas na ordem contrária (uma migration reaplicada, outra rotina que
+  //    trava o alerta e depois espera a vez da empresa) fecha o ciclo e o Postgres derruba uma das duas (40P01). A que caiu
+  //    volta inteira e é idempotente (upsert por chave): repete em vez de esperar a nova tentativa de 30 s. Os efeitos para
+  //    fora (`depois`) são só os da tentativa que gravou.
   async sincronizarEsgotados(tenantId: string) {
     if (!(await this.autoPausaConfig(tenantId)).ativo) return;
-    const depois: (() => void)[] = [];
-    await this.db.transaction(async (tx: any) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
-      this.invalidarEstoque(tenantId); // na vez: o saldo de agora, não o lido por um recálculo anterior
-      await this.sincronizarEsgotadosNaVez(tx, tenantId, depois);
-    });
+    const depois = await repetirNoImpasse(
+      async () => {
+        const efeitos: (() => void)[] = [];
+        await this.db.transaction(async (tx: any) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+          this.invalidarEstoque(tenantId); // na vez: o saldo de agora, não o lido por um recálculo anterior
+          await this.sincronizarEsgotadosNaVez(tx, tenantId, efeitos);
+        });
+        return efeitos;
+      },
+      {
+        aoRepetir: (n, e: any) =>
+          this.logger.warn(`pausa por estoque: impasse na tentativa ${n} (empresa ${tenantId}, ${e?.code ?? 'sem código'}) — repete`),
+      },
+    );
     for (const f of depois) f();
   }
 

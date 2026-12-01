@@ -54,6 +54,9 @@
   ordem, perda, etiquetas e nova lista guardam a intenção pendente na aba. **Fica para depois (EST-R2-01):** o custo médio
   do insumo que tinha saldo antes da 1ª compra e mais de 8.000 entradas — pede tabela só-nuvem, migration e `.exe`; o
   `custo-dos-novos-r5-pg.spec.ts` fixa o comportamento atual como "LIMITE CONHECIDO".
+- **Recálculo da pausa por estoque repete no impasse (01/12; sem migration; ERR-1091, V93).** O recálculo derrubado pelo
+  Postgres num impasse (40P01) repete na hora em vez de esperar a nova tentativa de 30 s (que deixava o cardápio vendendo o
+  produto esgotado); os avisos ao KDS saem só da tentativa que gravou. **Vai no `.zip`** (o recálculo roda no servidor da loja).
 - **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
   e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
   valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409
