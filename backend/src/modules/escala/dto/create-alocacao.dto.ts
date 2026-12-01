@@ -4,14 +4,14 @@ export class CreateAlocacaoDto {
   @IsDateString()
   data!: string;
 
-  @IsUUID()
+  @IsUUID('loose')
   turnoId!: string;
 
-  @IsUUID()
+  @IsUUID('loose')
   etiquetaId!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId?: string;
 
   @IsOptional()

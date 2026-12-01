@@ -19,11 +19,11 @@ export class MarcarPontoDto {
 
   // Para terminal/gestor marcar por outro colaborador; ausente = o próprio.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()

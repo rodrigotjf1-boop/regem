@@ -14,7 +14,7 @@ import {
 } from 'class-validator';
 
 export class CompraItemDto {
-  @IsUUID()
+  @IsUUID('loose')
   itemId!: string;
 
   @IsNumber()
@@ -44,13 +44,13 @@ export class CreateCompraListaDto {
   nome!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   fornecedorId?: string;
 
   // Só usado por quem é REDE (sem unidade no JWT); o usuário de loja tem a dele
   // imposta pelo servidor.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()
@@ -64,7 +64,7 @@ export class CreateCompraListaDto {
   vencimento?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   delegadoId?: string;
 
   @IsOptional()

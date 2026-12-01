@@ -58,11 +58,11 @@ export class UpdateGuiaDto {
   estado?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   funcaoId?: string;
 
   // Se enviado, SUBSTITUI todos os passos (replace-all).

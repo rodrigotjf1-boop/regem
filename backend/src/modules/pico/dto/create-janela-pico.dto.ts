@@ -10,7 +10,7 @@ import {
 } from 'class-validator';
 
 export class CreateJanelaPicoDto {
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId!: string;
 
   @IsString()

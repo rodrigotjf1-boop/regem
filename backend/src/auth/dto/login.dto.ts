@@ -20,6 +20,6 @@ export class LoginDto {
   // Escopo do workspace: com ele o usuário é procurado só nesta empresa — é o
   // que permite um "joao" em cada loja sem colidir.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   tenantId?: string;
 }
