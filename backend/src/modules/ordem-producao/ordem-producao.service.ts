@@ -23,7 +23,7 @@ import {
 } from '../../db/schema';
 import { ProducaoService } from '../producao/producao.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { dataNoFuso, hojeISO } from '../../common/data';
+import { dataNoFuso, dataNoFusoDaLoja, hojeISO, somarDias } from '../../common/data';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
 import { ehServidorLocal } from '../../common/modo';
@@ -649,15 +649,20 @@ export class OrdemProducaoService {
         horario: dto?.horaInicio ?? null,
       })
       .returning();
-    // Já gera a de hoje se se aplicar.
-    // Data no fuso da loja: às 21h em SP o UTC já é amanhã e a ordem de hoje não nascia.
-    await this.gerarRecorrentes(tenantId, hojeISO()).catch(() => {});
+    // Já gera a de hoje se se aplicar — o "hoje" de CADA loja (EST-R5-03): sem a data, `gerarRecorrentes` usa o fuso gravado da
+    // loja de cada definição.
+    await this.gerarRecorrentes(tenantId).catch(() => {});
     return def;
   }
 
   // Materializa as ordens recorrentes de uma data (chamado pelo job diário).
-  async gerarRecorrentes(tenantId: string, data: string) {
-    const diaSemana = new Date(data + 'T12:00:00').getDay();
+  //
+  // Sem `data` = o dia de HOJE de cada loja (EST-R5-03 da auditoria do Estoque, rodada 5): às 23h30 de 31/12 em Manaus o dia de
+  // São Paulo (`hojeISO`) já é 01/01 — a ordem recorrente criada na loja de Manaus nascia para 01/01 (e o dia da semana conferido
+  // era a sexta, não a quinta). Agora cada definição usa o dia do fuso gravado da SUA loja (`unidade.timezone`), inclusive para
+  // conferir o dia da semana; a filial de São Paulo da mesma empresa segue com o dela. Com `data` (o teste, uma data escolhida):
+  // essa data para todas.
+  async gerarRecorrentes(tenantId: string, data?: string | null, agora: Date = new Date()) {
     const defs = await this.db
       .select()
       .from(tarefaDef)
@@ -668,25 +673,38 @@ export class OrdemProducaoService {
           isNull(tarefaDef.deletedAt),
         ),
       );
+    // O fuso gravado de cada loja das definições (uma leitura para todas).
+    const lojas = data ? [] : [...new Set(defs.map((d) => d.unidadeId).filter((u): u is string => !!u))];
+    const fusoDe = new Map<string, string | null>();
+    if (lojas.length) {
+      const fusos = await this.db
+        .select({ id: unidade.id, timezone: unidade.timezone })
+        .from(unidade)
+        .where(and(eq(unidade.tenantId, tenantId), inArray(unidade.id, lojas)));
+      for (const u of fusos) fusoDe.set(u.id, u.timezone ?? null);
+    }
+    const diaDa = (unidadeId: string | null) => data ?? dataNoFusoDaLoja(agora, unidadeId ? (fusoDe.get(unidadeId) ?? null) : null);
     let criadas = 0;
     for (const d of defs) {
       const cfg: any = d.recorrenciaConfig;
       const op = cfg?.ordemProducao;
       if (!op?.fichaId) continue; // não é uma def de produção
+      const dia = diaDa(d.unidadeId);
+      const diaSemana = new Date(dia + 'T12:00:00Z').getUTCDay();
       if (Array.isArray(cfg?.dias) && cfg.dias.length && !cfg.dias.includes(diaSemana)) continue;
       try {
         // O id sai da chave de negócio (a definição + o dia): esta rotina roda na nuvem E no
         // servidor da loja, e o sincronismo casa linha por id. Com id aleatório cada lado criava
         // a SUA ordem do dia — e a segunda a chegar batia no índice único (tenant, def, data).
         await this.db.insert(ordemProducao).values({
-          id: idOrdemRecorrente(d.id, data),
+          id: idOrdemRecorrente(d.id, dia),
           tenantId,
           unidadeId: d.unidadeId,
           fichaId: op.fichaId,
           itemSaidaId: op.itemSaidaId ?? null,
           quantidadePlanejada: String(op.quantidade ?? 1),
           unidade: normalizarUnidade(op.unidade) ?? op.unidade ?? 'unidade',
-          dataProducao: data,
+          dataProducao: dia,
           horaInicio: op.horaInicio ?? null,
           setorId: op.setorId ?? d.setorId ?? null,
           funcaoId: op.funcaoId ?? d.funcaoId ?? null,
@@ -702,8 +720,8 @@ export class OrdemProducaoService {
     }
     // A via em papel das de hoje (quem pediu "Impressão"): não espera a próxima passada da rotina.
     // Se falhar aqui a ordem fica criada e a rotina de 10 em 10 minutos tenta de novo.
-    if (data === hojeISO())
-      await this.imprimirRecorrentesDoDia(tenantId).catch((e: any) =>
+    if (!data || data === hojeISO())
+      await this.imprimirRecorrentesDoDia(tenantId, agora).catch((e: any) =>
         this.log.warn(`via da ordem recorrente não gravada agora (a rotina tenta de novo): ${e?.message ?? e}`),
       );
     return criadas;
@@ -721,16 +739,21 @@ export class OrdemProducaoService {
   //    a loja que tem servidor é ele quem imprime, quando estiver ligado.
   // Só entram as ordens criadas pela recorrência (o id delas diz): a ordem avulsa imprime na
   // criação, pelo `despacharCanais`. Devolve quantas vias gravou.
-  async imprimirRecorrentesDoDia(soTenant?: string): Promise<number> {
-    const hoje = hojeISO();
+  //  • "HOJE" é o de cada loja (EST-R5-03): a ordem de 31/12 da loja de Manaus, criada às 23h30 dela (01/01 em São Paulo), ainda é
+  //    a de hoje ali. A consulta pega a véspera, o dia e o seguinte de São Paulo (os fusos do Brasil cabem nisso) e o filtro
+  //    final compara com o dia do fuso gravado da loja da ordem.
+  async imprimirRecorrentesDoDia(soTenant?: string, agora: Date = new Date()): Promise<number> {
+    const hoje = dataNoFuso(agora);
     const r: any = await this.db.execute(sql`
       select o.id, o.tenant_id as "tenantId", o.unidade_id as "unidadeId", o.impressora_id as "impressoraId",
              o.quantidade_planejada::text as "quantidadePlanejada", o.unidade,
-             o.data_producao::text as "dataProducao", o.hora_inicio::text as "horaInicio", f.nome as "fichaNome"
+             o.data_producao::text as "dataProducao", o.hora_inicio::text as "horaInicio", f.nome as "fichaNome",
+             u.timezone as "fuso"
         from ordem_producao o
         join equipamento e on e.id = o.impressora_id and e.tenant_id = o.tenant_id and e.tipo = 'impressora' and e.ativo
         left join ficha_tecnica f on f.id = o.ficha_id
-       where o.data_producao = ${hoje}::date
+        left join unidade u on u.id = o.unidade_id and u.tenant_id = o.tenant_id
+       where o.data_producao between ${somarDias(hoje, -1)}::date and ${somarDias(hoje, 1)}::date
          and o.tarefa_def_id is not null
          and o.id = md5(o.tarefa_def_id::text || o.data_producao::text)::uuid
          and o.canais @> '["impressao"]'::jsonb
@@ -746,7 +769,7 @@ export class OrdemProducaoService {
                         and (o.unidade_id is null or s.unidade_id is null or s.unidade_id = o.unidade_id))`
          }
          and not exists (select 1 from impressao_job j where j.id = md5(o.id::text || 'impressao')::uuid)`);
-    const ordens = (r.rows ?? r) as any[];
+    const ordens = ((r.rows ?? r) as any[]).filter((o) => String(o.dataProducao).slice(0, 10) === dataNoFusoDaLoja(agora, o.fuso));
     if (!ordens.length) return 0;
     // Uma gravação para todas as vias (o texto é montado aqui; o id repetido não entra de novo).
     const vias = ordens.map(

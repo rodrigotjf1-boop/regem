@@ -169,13 +169,13 @@ export class JobsService {
 
   // Gera as ordens de produção RECORRENTES do dia (a partir de tarefa_def). Mig 130.
   // ONDE RODA: nos DOIS lados (ERR-075) — o id da ordem é da chave de negócio (`uuidDeChave(def, dia)`) e há índice único
-  // por definição e dia: os dois lados geram a MESMA linha. O dia é o da operação (V46), não o do relógio UTC.
+  // por definição e dia: os dois lados geram a MESMA linha. O dia é o de HOJE no fuso gravado da loja de cada definição
+  // (EST-R5-03; V46), não o do relógio UTC nem o de São Paulo.
   @Cron('30 5 * * *') // 05:30 todos os dias
   async gerarOrdensRecorrentes() {
-    const hoje = hojeISO();
     for (const tid of await this.tenantsAtivos()) {
       try {
-        const n = await this.ordemProducao.gerarRecorrentes(tid, hoje);
+        const n = await this.ordemProducao.gerarRecorrentes(tid);
         if (n) this.log.log(`ordens recorrentes geradas (${tid}): ${n}`);
       } catch (e: any) {
         this.log.error(`gerarOrdensRecorrentes[${tid}]: ${e?.message ?? e}`);

@@ -58,7 +58,8 @@ export class VendasController {
   previewAtacado(
     @CurrentUser() user: AuthUser,
     @UnidadeAtual() atual: string | null,
-    @Body() dto: { itens: { produtoId: string; quantidade: number }[] },
+    // A variação e as escolhas de cada linha (EST-R4-03, rodada 5): a reserva usa a MESMA composição da baixa.
+    @Body() dto: { itens: { produtoId: string; quantidade: number; variacaoId?: string; complementos?: string[] }[] },
   ) {
     // Pela loja da sessão (mig 253). O escopo que existia antes filtrava uma coluna que
     // ainda não existia em `movimento_estoque` e foi removido (#514); agora a coluna existe

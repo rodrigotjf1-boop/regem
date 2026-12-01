@@ -60,6 +60,39 @@ export function atribuirConsumoRegistrado(
   return { porItem, certo };
 }
 
+/**
+ * O consumo GRAVADO POR LINHA no ato da venda (mig 536, EST-R3-02 da auditoria do Estoque, reteste da rodada 5). A atribuição
+ * acima ainda adivinha pela composição de AGORA: o kit A (3 latas) e o kit B (1 suco), com as duas composições trocadas depois
+ * da venda (A com 1 suco, B com 3 latas), batiam com o total do cupom e a perda só de A lançava 1 suco "certo". Com o registro
+ * de cada linha não há o que adivinhar: a perda parte do que a linha levou (V143).
+ * `null` = o registro não serve e quem chama usa a regra de antes: alguma linha sem registro (venda de antes da mig 536, ou de
+ * uma loja com o pacote antigo), valor que não é número, ou a SOMA das linhas diferente das saídas registradas (o que saiu do
+ * estoque manda).
+ */
+export function consumoGravadoPorLinha(
+  registrado: Map<string, number>,
+  linhas: { id: string; gravado: unknown }[],
+): Map<string, Map<string, number>> | null {
+  if (!linhas.length) return null;
+  const porItem = new Map<string, Map<string, number>>();
+  const soma = new Map<string, number>();
+  for (const l of linhas) {
+    if (l.gravado == null || typeof l.gravado !== 'object' || Array.isArray(l.gravado)) return null;
+    const m = new Map<string, number>();
+    for (const [insumo, v] of Object.entries(l.gravado as Record<string, unknown>)) {
+      const q = Number(v);
+      if (!Number.isFinite(q) || q < 0) return null;
+      if (q === 0) continue;
+      m.set(insumo, q);
+      soma.set(insumo, (soma.get(insumo) ?? 0) + q);
+    }
+    porItem.set(l.id, m);
+  }
+  const insumos = new Set<string>([...soma.keys(), ...[...registrado].filter(([, q]) => q > 0).map(([k]) => k)]);
+  for (const insumo of insumos) if (!quase(soma.get(insumo) ?? 0, registrado.get(insumo) ?? 0)) return null;
+  return porItem;
+}
+
 export function ratearConsumoRegistrado(registrado: Map<string, number>, itens: ItemDaVenda[]): Map<string, Map<string, number>> {
   const fora = new Map<string, Map<string, number>>(itens.map((i) => [i.id, new Map<string, number>()]));
   if (!itens.length) return fora;

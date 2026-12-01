@@ -54,6 +54,43 @@ export function guardarTentativa(armazem: Armazem | null, dono: string, t: Tenta
   }
 }
 
+// UMA TENTATIVA POR CÓDIGO (EST-R3-04 da auditoria do Estoque, rodada 5): a tela guardava UMA tentativa só — com duas leituras
+// em voo (A e B; B abriu e a resposta se perdeu), a resposta de A apagava a chave de B, e B lido de novo aos 3 min ia com outra
+// chave e baixava o pote como consumido. Agora cada código tem a sua tentativa (o helper comum `intencao-pendente.ts`, com o
+// código como conteúdo) e só a resposta DAQUELA leitura a libera.
+export const TIPO_DA_LEITURA = 'etiqueta-leitura';
+
+export type AvisoDaLeitura = { tipo: 'sucesso' | 'info' | 'erro'; texto: string };
+
+/**
+ * O que dizer depois da leitura, pelo que o SERVIDOR fez (EST-R5-04 da auditoria do Estoque, rodada 5): a via substituída, a já
+ * baixada e a vencida voltam com `acao: 'informativo'` (nada mudou) — antes a tela dizia "Etiqueta baixada." a toda resposta que
+ * não fosse "aberto". "Baixada" só com `acao: 'baixado'`; a via substituída diz qual é a via que vale.
+ */
+export function avisoDaLeitura(r: unknown): AvisoDaLeitura {
+  const x = (r ?? {}) as { acao?: string; reimpresso?: boolean; impressa?: boolean; confirmacao?: boolean; status?: string; substituta?: { codigo?: string; status?: string } | null };
+  if (x.acao === 'aberto' && x.reimpresso && x.impressa === false)
+    return { tipo: 'erro', texto: 'Aberta — a validade encurtou, mas não há impressora de etiqueta cadastrada: a nova via não saiu. Cadastre uma em Configurações › Equipamentos.' };
+  if (x.acao === 'aberto' && x.confirmacao)
+    return { tipo: 'info', texto: 'Esta etiqueta foi aberta por você agora há pouco: a leitura repetida não baixa. Se já usou tudo, toque em “Baixar (usei)” na lista.' };
+  if (x.acao === 'aberto') return { tipo: 'sucesso', texto: x.reimpresso ? 'Aberta — nova via impressa (validade encurtou).' : 'Etiqueta aberta (em uso).' };
+  if (x.acao === 'baixado') return { tipo: 'sucesso', texto: 'Etiqueta baixada.' };
+  if (x.acao === 'informativo' && x.status === 'substituida') {
+    const cod = x.substituta?.codigo ? String(x.substituta.codigo) : '';
+    const viva = x.substituta?.status === 'fechado' || x.substituta?.status === 'em_uso';
+    if (!cod) return { tipo: 'info', texto: 'Esta via foi trocada por outra quando a embalagem foi aberta — nada mudou. Leia a via nova.' };
+    return {
+      tipo: 'info',
+      texto: viva
+        ? `Esta via foi trocada quando a embalagem foi aberta — nada mudou. A etiqueta que vale é a #${cod}: leia a via nova.`
+        : `Esta via foi trocada quando a embalagem foi aberta — nada mudou. A via nova (#${cod}) também já saiu da lista.`,
+    };
+  }
+  if (x.acao === 'informativo' && x.status === 'baixado') return { tipo: 'info', texto: 'Esta etiqueta já tinha sido baixada — nada mudou.' };
+  if (x.acao === 'informativo' && x.status === 'vencido') return { tipo: 'info', texto: 'Esta etiqueta já foi lançada como perda (vencida) — nada mudou.' };
+  return { tipo: 'info', texto: 'A leitura não mudou esta etiqueta.' };
+}
+
 /**
  * O dia de hoje NA LOJA da etiqueta (EST-R1-09 da auditoria do Estoque, rodada 4): o fuso cadastrado da loja (`fontes.fuso`, que
  * o servidor manda); sem ele (servidor antigo) ou inválido, o da operação. Às 23h30 de 31/12 em Manaus a gaveta abria com 01/01
@@ -90,6 +127,24 @@ export function paginaDasEtiquetas(r: unknown): PaginaDeEtiquetas | null {
     contagens: p.contagens,
     proximo: typeof p.proximo === 'string' && p.proximo ? p.proximo : null,
   };
+}
+
+/**
+ * O que a lista das vivas mostra (EST-R5-05 da auditoria do Estoque, rodada 5 — V37: "não li" ≠ "vazio"): a falha ao RELER a lista
+ * virava lista vazia ("Nenhuma etiqueta viva… gere uma etiqueta") com 37 vivas no banco. Agora:
+ *  - `carregando`: a 1ª leitura ainda não voltou;
+ *  - `nao_li`: a 1ª leitura falhou (nada a mostrar) — o erro e "Tentar de novo", sem a orientação de gerar;
+ *  - `vazia` / `com_etiquetas`: a última resposta VÁLIDA; `desatualizada` = a releitura seguinte falhou e a tela conserva o que
+ *    tinha, com "Tentar de novo". A orientação de gerar só com a resposta vazia válida e sem erro depois dela (`orientarGerar`).
+ */
+export function estadoDaLista(
+  lista: unknown[] | null,
+  total: number,
+  erro: string | null,
+): { estado: 'carregando' | 'nao_li' | 'vazia' | 'com_etiquetas'; desatualizada: boolean; orientarGerar: boolean } {
+  if (lista === null) return { estado: erro ? 'nao_li' : 'carregando', desatualizada: false, orientarGerar: false };
+  const vazia = !(total > 0);
+  return { estado: vazia ? 'vazia' : 'com_etiquetas', desatualizada: !!erro, orientarGerar: vazia && !erro };
 }
 
 /** Junta a página seguinte à lista já mostrada, sem repetir a etiqueta que veio nas duas (a lista mudou entre as leituras). */
