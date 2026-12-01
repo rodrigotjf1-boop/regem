@@ -17,6 +17,7 @@ import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-orig
 import {
   adicionaisDoCanalPorItem,
   escolhasDoCanalQueFaltam,
+  escolhasDoTexto,
   linhasDasEscolhas,
   SEPARADOR_ESCOLHAS,
   separarEscolhas,
@@ -1053,7 +1054,7 @@ export class ProducaoPedidoService {
       const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps);
       if (faltam) {
         compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
-        if (comps.length) escolhas = [...escolhas, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+        if (comps.length) escolhas = [...escolhas, ...escolhasDoTexto(faltam)];
       }
       daProducao.push({
         produto: p ?? produtoDoCanalSemCadastro(ci.descricao),
@@ -1668,8 +1669,10 @@ export class ProducaoPedidoService {
     alvoPreferido?: string | string[] | null,
     via: string = 'cliente',
     impressorasPerfil?: string[] | null, // S5 — impressoras direcionadas ao perfil deste cupom
-    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null } = {},
-  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[] }> {
+    // `junto`: outras vias que entram na MESMA gravação (a cozinha do pedido alterado — IMP-R1-31, rodada 4); `juntoGravado` diz
+    // que entraram (nas saídas antes da gravação, não entram: quem pediu grava sozinho).
+    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; junto?: (typeof impressaoJob.$inferInsert)[] } = {},
+  ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[]; juntoGravado?: boolean }> {
     // Loja com servidor local ATIVO: a impressora está na rede dela e quem imprime é o worker
     // do servidor (a venda feita na nuvem desce e o EdgeImpressaoProcessor gera o cupom lá).
     // O job da nuvem ficava 'pendente' até o expurgo de 2 dias sem ninguém consumir — e, se a
@@ -1766,6 +1769,23 @@ export class ProducaoPedidoService {
       }
     }
 
+    // IMP-R4-05 (auditoria da Impressão, rodada 4, 30/11/2026): a via ALTERADA vai às impressoras que já tinham a via (a LISTA —
+    // o destino), e a quantidade de cada uma se resolve à parte: a da regra do documento; a que não está mais na regra, a que a
+    // via original levou. Antes, com a lista, a regra nem era lida e a via saía com as da impressora — o caixa com 2 na regra
+    // recebia 1.
+    if (Array.isArray(alvoPreferido) && printers.length && opcoes.documento && !opcoes.reimpressao) {
+      for (const a of alvosDoDocumento(await regrasDaLoja(this.db, tenantId, unidadeId), opcoes.documento, null) ?? []) viasDaRegra.set(a.id, a.vias);
+      const semRegra = printers.filter((p) => !viasDaRegra.has(p.id)).map((p) => p.id);
+      if (semRegra.length && comandaId) {
+        const antes = await this.db
+          .select({ equipamentoId: impressaoJob.equipamentoId, vias: impressaoJob.vias })
+          .from(impressaoJob)
+          .where(and(eq(impressaoJob.tenantId, tenantId), eq(impressaoJob.comandaId, comandaId), eq(impressaoJob.via, via), inArray(impressaoJob.equipamentoId, semRegra), isNotNull(impressaoJob.vias)))
+          .orderBy(desc(impressaoJob.criadoEm), desc(impressaoJob.id));
+        for (const x of antes) if (x.equipamentoId && !viasDaRegra.has(x.equipamentoId)) viasDaRegra.set(x.equipamentoId, Number(x.vias));
+      }
+    }
+
     // (0.5) impressoras DIRECIONADAS ao perfil deste cupom (S5). Quando o perfil tem
     // impressoras associadas, elas mandam — o fallback abaixo (terminal/faz_cupom) só
     // entra se nenhuma for válida (config trocada). Vias saem de cada impressora.
@@ -1851,9 +1871,11 @@ export class ProducaoPedidoService {
       aviso = `Reimpressão enviada só para a ${validos[0].nome}. Para sair na impressora deste PC, pareie o PC como terminal de PDV e escolha a impressora de cupom dele.`;
     }
 
-    // Um comando para todas (a regra pode ter várias impressoras).
-    await this.db.insert(impressaoJob).values(
-      validos.map((p) => ({
+    // Um comando para todas (a regra pode ter várias impressoras) — e, na via do pedido ALTERADO, também as da cozinha (`junto`,
+    // IMP-R1-31 da rodada 4): a falha da via do caixa não deixa mais a produção alterada sem nenhuma via do cliente.
+    await this.db.insert(impressaoJob).values([
+      ...(opcoes.junto ?? []),
+      ...validos.map((p) => ({
         tenantId,
         unidadeId,
         equipamentoId: p.id,
@@ -1863,8 +1885,14 @@ export class ProducaoPedidoService {
         conteudo,
         vias: viasDaRegra.get(p.id) ?? null, // as da regra; vazio = as da impressora
       })),
-    );
-    return { enfileirados: validos.length, aviso, impressoras: validos.map((p) => p.nome), equipamentos: validos.map((p) => p.id) };
+    ]);
+    return {
+      enfileirados: validos.length,
+      aviso,
+      impressoras: validos.map((p) => p.nome),
+      equipamentos: validos.map((p) => p.id),
+      ...(opcoes.junto?.length ? { juntoGravado: true } : {}),
+    };
   }
 
   // ===== Fila de impressão (worker do edge; auth por token servidor_local) =====

@@ -70,6 +70,7 @@ import {
   adicionaisDoCanalPorItem,
   agruparEscolhas,
   escolhasDoCanalQueFaltam,
+  escolhasDoTexto,
   REGRA_COM_REPETICAO,
   SEPARADOR_ESCOLHAS,
   rotuloDaEscolha,
@@ -1541,7 +1542,7 @@ export class VendasService {
     alvoPreferido?: string | string[] | null, // a lista: a via do pedido alterado numa gravação só (IMP-R1-31, rodada 3)
     qrData?: string | null,
     // `cabecalho`: texto pronto que vai no ALTO da via (o destaque do pedido alterado, mig 362).
-    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; cabecalho?: string } = {},
+    opcoes: { reimpressao?: boolean; documento?: DocumentoImpressao; terminalDoPdv?: string | null; cabecalho?: string; junto?: any[] } = {},
     // O pedido de CANAL da venda (`pedidoDeCanalDaComanda`): com ele, sai a via do DELIVERY — o perfil "Cliente —
     // delivery", com os dados do pedido —, não a do balcão.
     pedidoDeCanal?: any | null,
@@ -1698,7 +1699,8 @@ export class VendasService {
     // imprimido a via (sem ela, a regra de sempre escolhe).
     // `forma`: a que sai na via no lugar da gravada na venda (o totem cobrado no balcão, "PAGO NO CAIXA" — 16/11/2026).
     // `alvo` pode ser a LISTA das impressoras que já imprimiram a via (IMP-R1-31, rodada 3): uma gravação só para todas.
-    alterado?: { cabecalho: string; novos?: Set<string>; alvo?: string | string[] | null; forma?: string },
+    // `junto`: as vias da cozinha do pedido alterado, na MESMA gravação da via do caixa (IMP-R1-31, rodada 4).
+    alterado?: { cabecalho: string; novos?: Set<string>; alvo?: string | string[] | null; forma?: string; junto?: any[] },
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const [c] = await this.db
       .select()
@@ -1723,7 +1725,8 @@ export class VendasService {
       null,
       alterado?.alvo ?? null,
       qrData,
-      { documento: alterado?.alvo ? undefined : documento, cabecalho: alterado?.cabecalho },
+      // Com a lista das que já imprimiram (o destino), o documento ainda dá a QUANTIDADE de vias de cada uma (IMP-R4-05, rodada 4).
+      { documento, cabecalho: alterado?.cabecalho, junto: alterado?.junto },
       pedCanal,
     );
   }
@@ -1757,7 +1760,7 @@ export class VendasService {
       const faltam = escolhasDoCanalQueFaltam(doCanal[i], comps);
       if (faltam) {
         compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
-        if (comps.length) escolhas = [...comps, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+        if (comps.length) escolhas = [...comps, ...escolhasDoTexto(faltam)];
       }
       return {
         itemId: it.id,

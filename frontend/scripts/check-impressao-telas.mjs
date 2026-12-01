@@ -175,6 +175,28 @@ try {
     assert.match(tela, /r\?\.etiqueta\s*\?\s*'Etiqueta de teste enviada\.'/);
   });
 
+  // Rodada 4 (30/11/2026) — o assistente "Novo PC com impressora".
+  const { estacaoDaTentativa, lojaDaTentativa } = await carregar(join(src, 'lib', 'estacao-da-tentativa.ts'), 'estacao-da-tentativa.mjs');
+  const assistente = readFileSync(join(src, 'components', 'equipamentos', 'novo-pc-impressora.tsx'), 'utf8');
+
+  caso('IMP-R1-27: depois de uma falha na loja A, trocar para B não reusa a estação de A; voltar para A reusa a dela', () => {
+    const deA = { id: 'est-a', nome: 'PC do delivery' };
+    const criadas = { [lojaDaTentativa('loja-a')]: deA };
+    assert.equal(estacaoDaTentativa(criadas, 'loja-b', 'PC do delivery', []), null); // antes: a de A
+    assert.equal(estacaoDaTentativa(criadas, 'loja-a', ' PC do delivery ', []), deA);
+    assert.equal(estacaoDaTentativa(criadas, 'loja-a', 'Outro nome', []), null);
+    assert.equal(estacaoDaTentativa(criadas, 'loja-a', 'PC do delivery', [{ id: 'est-a' }]), null); // já é uma das existentes
+    assert.equal(estacaoDaTentativa({ '': deA }, null, 'PC do delivery', []), deA); // sem loja = a rede
+    assert.match(assistente, /estacaoDaTentativa\(criadasPorLoja, unidadeId, nome, existentes\)/);
+    assert.match(assistente, /setUnidadeId\(e\.target\.value\);\s*setEscolha\('nova'\);\s*setEstacao\(null\);/);
+  });
+
+  caso('IMP-R4-02: o assistente manda só o que ACRESCENTA (o servidor une por id) — nada de ler a regra e mandar a lista', () => {
+    assert.match(assistente, /api\.setDeliveryConfig\(\{ impressaoAcrescentar: acrescentar \}, escopo\)/);
+    assert.doesNotMatch(assistente, /impressaoRegras: enviar/);
+    assert.doesNotMatch(assistente, /api\.deliveryConfig\(escopo\)/);
+  });
+
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

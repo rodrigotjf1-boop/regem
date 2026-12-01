@@ -581,7 +581,9 @@ export class DeliveryController {
       });
     }
     // Onde cada documento sai (mig 327): mudar para onde a via vai muda o que sai em cada PC.
-    if (dto?.impressaoRegras !== undefined && JSON.stringify(antes?.impressaoRegras ?? {}) !== JSON.stringify(depois?.impressaoRegras ?? {})) {
+    // O acréscimo do assistente "Novo PC com impressora" (IMP-R4-02) também muda a regra.
+    const mexeuNasRegras = dto?.impressaoRegras !== undefined || dto?.impressaoAcrescentar !== undefined;
+    if (mexeuNasRegras && JSON.stringify(antes?.impressaoRegras ?? {}) !== JSON.stringify(depois?.impressaoRegras ?? {})) {
       await this.auditoria.registrar({
         tenantId: user.tenantId,
         atorId: user.colaboradorId,
