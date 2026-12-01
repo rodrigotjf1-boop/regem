@@ -15,10 +15,12 @@ import { join } from 'node:path';
 //   havia cópia. Agora a pasta desta reversão nunca é podada e o caminho é conferido de novo antes do resultado.
 // As funções saem do próprio script pela árvore do analisador do PowerShell e rodam com SUBSTITUTOS numa pasta de teste — nada
 // toca o Windows de verdade.
-const EDGE = join(__dirname, '..', '..', '..', 'edge');
+// EDGE_DO_TESTE: outra pasta com os mesmos scripts (ex.: os da versão antiga, para provar que o teste reprova neles).
+const EDGE = process.env.EDGE_DO_TESTE || join(__dirname, '..', '..', '..', 'edge');
 const REVERTER = join(EDGE, 'reverter.ps1');
 const ATUALIZAR = join(EDGE, 'atualizar.ps1');
 const COMUM = join(EDGE, 'atualizacao-comum.ps1');
+const SERVICOS_DO_WINDOWS = join(EDGE, 'servicos-do-windows.ps1');
 jest.setTimeout(180_000);
 
 const PS = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
@@ -158,6 +160,75 @@ describe('EDGE-R4-02: a reversão escolhe o backup da versão ATIVA, não o de n
     expect(atu).toMatch(/\$bakDir = Novo-BackupDaVersao \$Raiz \$versaoAtual \$script:versaoNova/);
     expect(atu).toMatch(/Podar \$Raiz 'backup-\*' 2 \$bakDir/);
     for (const f of [REVERTER, ATUALIZAR, COMUM]) expect([...readFileSync(f, 'utf8')].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
+  });
+});
+
+// EDGE-R1-04 (parcial) — a volta da troca no atualizar.ps1: interromper a cópia do 2º script deixava a volta devolver os dois à
+// v2 (ok); mas com uma SEGUNDA falha ao devolver o 1º, ficavam um script v3, um v2 e o arquivo novo — e a atualização anotava
+// só um aviso e subia os serviços. Agora cada falha é anotada, o CONJUNTO é conferido e, fora do lugar, os serviços não sobem.
+describe('EDGE-R1-04 (rodada 4): a volta da troca confere o conjunto dos scripts e não sobe os serviços com ele misturado', () => {
+  // O estado do auditor: a cópia dos scripts novos foi interrompida no 2º (b-dois ficou na v2), o 1º (a-um) e o novo (1-novo)
+  // já estavam na v3; a pasta dist já tinha sido trocada.
+  const montar = (nome: string) => {
+    const raiz = join(pasta, `r104-${nome}`);
+    const bakDir = join(raiz, 'backup-20261130-010000');
+    const stage = join(raiz, 'stage');
+    const edge = join(raiz, 'edge');
+    for (const d of [join(bakDir, 'edge'), join(bakDir, 'dist'), join(raiz, 'dist'), edge, stage]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(bakDir, 'dist', 'main.js'), 'v2');
+    writeFileSync(join(raiz, 'dist', 'main.js'), 'v3');
+    writeFileSync(join(bakDir, 'edge', 'a-um.ps1'), 'v2 um');
+    writeFileSync(join(bakDir, 'edge', 'b-dois.ps1'), 'v2 dois');
+    writeFileSync(join(edge, 'a-um.ps1'), 'v3 um');
+    writeFileSync(join(edge, 'b-dois.ps1'), 'v2 dois');
+    writeFileSync(join(edge, '1-novo.ps1'), 'v3 novo');
+    return { raiz, bakDir, stage, edge };
+  };
+  const desfazer = (nome: string, m: ReturnType<typeof montar>, travar: boolean) =>
+    rodar(`r104-${nome}`, [
+      'function Diga($m) { }',
+      'function Start-Sleep { param($Seconds) }',
+      'function Grava-AppVersion($a, $b) { }',
+      carregar(COMUM, 'Mover'),
+      carregar(ATUALIZAR, 'Conferir-ScriptsDoEdge'),
+      carregar(ATUALIZAR, 'Desfazer-Troca'),
+      '$diario = New-Object System.Collections.Generic.List[object]',
+      "$diario.Add(@{ item = 'dist'; acao = 'guardado' })",
+      "$diario.Add(@{ item = 'dist'; acao = 'instalado' })",
+      "$diario.Add(@{ item = 'edge'; acao = 'sobreposto'; novos = @('1-novo.ps1') })",
+      // a SEGUNDA falha: o 1º script preso (lê-se, não se grava) na hora de devolvê-lo
+      travar ? `$trava = [IO.File]::Open(${aspas(join(m.edge, 'a-um.ps1'))}, 'Open', 'Read', 'Read')` : '',
+      `$fora = @(Desfazer-Troca $diario ${aspas(m.raiz)} ${aspas(m.bakDir)} ${aspas(m.stage)} ${aspas(m.edge)} 'C:\\nao-existe\\.env.local' '2.0.0')`,
+      travar ? '$trava.Close()' : '',
+      `$e = ${aspas(m.edge)}`,
+      '$o = @{ fora = @($fora); um = [IO.File]::ReadAllText((Join-Path $e "a-um.ps1")); dois = [IO.File]::ReadAllText((Join-Path $e "b-dois.ps1"))',
+      `  novo = (Test-Path -LiteralPath (Join-Path $e "1-novo.ps1")); dist = [IO.File]::ReadAllText(${aspas(join(m.raiz, 'dist', 'main.js'))}) }`,
+      "Write-Output ('RESULTADO=' + ($o | ConvertTo-Json -Compress))",
+    ]);
+
+  comPs('a 2ª falha (o 1º script preso na volta) → a lista diz qual; o resto volta inteiro (o novo sai, a dist volta)', () => {
+    const r = desfazer('preso', montar('preso'), true);
+    // antes: a cópia parava no 1º, o novo ficava e a volta não devolvia nada para quem chama (os serviços subiam)
+    expect(r.fora).toEqual(['edge\\a-um.ps1']);
+    expect(r.um).toBe('v3 um');
+    expect(r.dois).toBe('v2 dois');
+    expect(r.novo).toBe(false);
+    expect(r.dist).toBe('v2');
+  });
+
+  comPs('controle: sem a 2ª falha → lista vazia e o conjunto inteiro na v2', () => {
+    const r = desfazer('ok', montar('ok'), false);
+    expect(r).toEqual({ fora: [], um: 'v2 um', dois: 'v2 dois', novo: false, dist: 'v2' });
+  });
+
+  it('o catch do atualizar.ps1 só sobe os serviços com o conjunto de volta inteiro (roda no CI)', () => {
+    const s = readFileSync(ATUALIZAR, 'utf8');
+    const ini = s.indexOf('Diga "Voltando a versao anterior (conjunto inteiro)..."');
+    const bloco = s.slice(ini, s.indexOf('Prog "erro" 100', ini));
+    expect(ini).toBeGreaterThan(-1);
+    expect(bloco).toMatch(/\$naoDesfeitos = @\(Desfazer-Troca \$diario \$Raiz \$bakDir \$stage \$edgeAtual \$envFile \$versaoAtual\)/);
+    expect(bloco).toMatch(/if \(\$naoDesfeitos\.Count\) \{[\s\S]*PARADOS[\s\S]*\} else \{\s*Subir-Servicos/);
+    expect(bloco.match(/Subir-Servicos/g)).toHaveLength(1);
   });
 });
 

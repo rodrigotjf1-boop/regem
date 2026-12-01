@@ -112,6 +112,64 @@ function Novo-BackupDaVersao($raiz, $de, $para) {
   return $dir
 }
 
+# Os scripts do edge iguais aos guardados (SHA-256) e os que so a versao nova trouxe fora. Devolve os nomes fora do lugar.
+function Conferir-ScriptsDoEdge($edgeBak, $edgeAqui, $novos) {
+  $fora = @()
+  foreach ($f in @(Get-ChildItem -LiteralPath $edgeBak -File -ErrorAction SilentlyContinue)) {
+    $aqui = Join-Path $edgeAqui $f.Name
+    $igual = $false
+    try {
+      $igual = (Test-Path -LiteralPath $aqui) -and
+        ((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $aqui -Algorithm SHA256).Hash)
+    } catch { $igual = $false }
+    if (-not $igual) { $fora += $f.Name }
+  }
+  foreach ($n in @($novos)) { if ($n -and (Test-Path -LiteralPath (Join-Path $edgeAqui $n))) { $fora += $n } }
+  return $fora
+}
+
+# A VOLTA da troca que falhou, do ultimo passo para o primeiro. EDGE-R1-04 (auditoria do edge, rodada 4): a devolucao dos
+# scripts do edge copiava todos num so bloco - a SEGUNDA falha (o 1o script preso ao ser devolvido) parava a copia no meio, o
+# arquivo novo ficava, e a volta so anotava "(aviso) nao desfiz edge": os servicos SUBIAM com um script da v3, um da v2 e o
+# novo. Agora cada falha e anotada e o resto segue sendo devolvido; no fim, o CONJUNTO dos scripts e conferido (cada um igual
+# ao guardado, os novos fora). Devolve o que ficou fora do lugar - com algo na lista, quem chama NAO sobe os servicos (V19: o
+# conjunto inteiro ou nada).
+function Desfazer-Troca($diario, $raiz, $bakDir, $stage, $edgeAtual, $envFile, $versaoAtual) {
+  $falhas = @()
+  for ($i = $diario.Count - 1; $i -ge 0; $i--) {
+    $d = $diario[$i]
+    switch ($d.acao) {
+      'instalado' {
+        try { Mover (Join-Path $raiz $d.item) (Join-Path $stage ('falhou-' + $d.item)) }
+        catch { $falhas += [string]$d.item; Diga "  (aviso) nao desfiz $($d.item): $($_.Exception.Message)" }
+      }
+      'guardado' {
+        try { Mover (Join-Path $bakDir $d.item) (Join-Path $raiz $d.item) }
+        catch { $falhas += [string]$d.item; Diga "  (aviso) nao desfiz $($d.item): $($_.Exception.Message)" }
+      }
+      'sobreposto' {
+        $edgeBak = Join-Path $bakDir 'edge'
+        foreach ($f in @(Get-ChildItem -LiteralPath $edgeBak -File -ErrorAction SilentlyContinue)) {
+          try { Copy-Item -LiteralPath $f.FullName (Join-Path $edgeAtual $f.Name) -Force -ErrorAction Stop }
+          catch { Diga "  (aviso) nao devolvi o script $($f.Name): $($_.Exception.Message)" }
+        }
+        foreach ($n in @($d.novos)) {
+          if (-not $n) { continue }
+          # [IO.File]::Delete: nao reclama do que ja nao existe e aceita o caminho curto do Windows (USURIO~2).
+          try { [System.IO.File]::Delete((Join-Path $edgeAtual $n)) }
+          catch { Diga "  (aviso) nao tirei o script novo $($n): $($_.Exception.Message)" }
+        }
+        foreach ($x in @(Conferir-ScriptsDoEdge $edgeBak $edgeAtual @($d.novos))) { $falhas += "edge\$x" }
+      }
+      'gravado' {
+        try { Grava-AppVersion $envFile $versaoAtual }
+        catch { $falhas += 'APP_VERSION'; Diga "  (aviso) nao desfiz APP_VERSION: $($_.Exception.Message)" }
+      }
+    }
+  }
+  return $falhas
+}
+
 # ---- trava: uma atualizacao/reversao por vez ----
 $trava = Obter-Trava (Join-Path $script:logDir 'atualizacao.lock')
 if (-not $trava) {
@@ -455,32 +513,22 @@ catch {
   if ($trocou) {
     Diga "Voltando a versao anterior (conjunto inteiro)..."
     Parar-Servicos
-    for ($i = $diario.Count - 1; $i -ge 0; $i--) {
-      $d = $diario[$i]
-      try {
-        switch ($d.acao) {
-          'instalado' { Mover (Join-Path $Raiz $d.item) (Join-Path $stage ('falhou-' + $d.item)) }
-          'guardado'  { Mover (Join-Path $bakDir $d.item) (Join-Path $Raiz $d.item) }
-          'sobreposto' {
-            Get-ChildItem -LiteralPath (Join-Path $bakDir 'edge') -File | ForEach-Object {
-              Copy-Item $_.FullName (Join-Path $edgeAtual $_.Name) -Force
-            }
-            foreach ($n in @($d.novos)) {
-              if ($n) { Remove-Item -LiteralPath (Join-Path $edgeAtual $n) -Force -ErrorAction SilentlyContinue }
-            }
-          }
-          'gravado' { Grava-AppVersion $envFile $versaoAtual }
-        }
-      } catch { Diga "  (aviso) nao desfiz $($d.item): $($_.Exception.Message)" }
-    }
-    Subir-Servicos
-    $motivoVolta = Checar-Saude $porta $versaoAtual 150
-    if ($motivoVolta) {
-      Diga "ATENCAO: a versao anterior voltou, mas a saude reprovou: $motivoVolta"
-      $script:acaoFinal = "A atualizacao falhou e a versao anterior foi restaurada, mas o servidor nao respondeu como esperado. Reinicie o computador; se persistir, fale com o suporte."
+    $naoDesfeitos = @(Desfazer-Troca $diario $Raiz $bakDir $stage $edgeAtual $envFile $versaoAtual)
+    if ($naoDesfeitos.Count) {
+      # EDGE-R1-04 (rodada 4): o conjunto NAO voltou inteiro - os servicos nao sobem com partes de duas versoes (o mesmo da
+      # reversao, EDGE-R3-04). Ficam parados, e a tela diz isso.
+      Diga "(aviso) os servicos ficam PARADOS: a versao anterior nao voltou inteira ($($naoDesfeitos -join ', '))."
+      $script:acaoFinal = ("A atualizacao falhou e NAO consegui desfazer tudo ({0}): o servidor ficou com partes de duas versoes e os servicos foram deixados PARADOS para nao rodar assim. Fale com o suporte antes de usar o sistema." -f ($naoDesfeitos -join ', '))
     } else {
-      Diga "Versao anterior ($versaoAtual) de volta e saudavel."
-      $script:acaoFinal = "A atualizacao falhou e foi desfeita automaticamente: o servidor voltou para a versao $versaoAtual e esta funcionando. Nada a fazer."
+      Subir-Servicos
+      $motivoVolta = Checar-Saude $porta $versaoAtual 150
+      if ($motivoVolta) {
+        Diga "ATENCAO: a versao anterior voltou, mas a saude reprovou: $motivoVolta"
+        $script:acaoFinal = "A atualizacao falhou e a versao anterior foi restaurada, mas o servidor nao respondeu como esperado. Reinicie o computador; se persistir, fale com o suporte."
+      } else {
+        Diga "Versao anterior ($versaoAtual) de volta e saudavel."
+        $script:acaoFinal = "A atualizacao falhou e foi desfeita automaticamente: o servidor voltou para a versao $versaoAtual e esta funcionando. Nada a fazer."
+      }
     }
     # O backup desta tentativa esta incompleto (as pastas voltaram para o lugar): nao pode ser
     # escolhido pelo reverter.ps1.
