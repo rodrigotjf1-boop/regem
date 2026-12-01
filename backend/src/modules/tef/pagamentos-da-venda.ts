@@ -6,7 +6,28 @@ import { sql } from 'drizzle-orm';
 /** As formas (o `tipo` do cadastro) que passam pela maquininha com o TEF ligado — as mesmas do PDV (`vaiAMaquininha`). */
 export const TIPOS_DA_MAQUININHA = ['credito', 'debito', 'pix'];
 
-export type ParteDoPagamento = { forma: string; valor: number; formaPagamentoId?: string | null; tefPagamentoId?: string | null };
+export type ParteDoPagamento = {
+  forma: string;
+  valor: number;
+  formaPagamentoId?: string | null;
+  tefPagamentoId?: string | null;
+  /** A parte de cartão/Pix recebida FORA da maquininha numa venda com outra parte aprovada nela — o operador confirmou (FIN-R5-03, r8). */
+  recebidoForaDaMaquininha?: boolean | null;
+};
+
+/**
+ * As partes de cartão/Pix que vão SEM aprovação da maquininha numa venda que já tem OUTRA parte aprovada nela (FIN-R5-03, rodada
+ * 8): só entram com a confirmação explícita do operador de que recebeu por outro meio. A MESMA regra do PDV
+ * (`partesSemMaquininhaParaConfirmar` em `frontend/src/lib/balcao.ts` — V74). Devolve os índices dessas partes.
+ */
+export function partesSemMaquininhaSemConfirmacao(
+  pagamentos: ParteDoPagamento[],
+  eletronica: boolean[],
+  aprovacoes: (string | null)[],
+): number[] {
+  if (!aprovacoes.some(Boolean)) return [];
+  return pagamentos.map((_, i) => i).filter((i) => eletronica[i] && !aprovacoes[i] && pagamentos[i].recebidoForaDaMaquininha !== true);
+}
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -98,6 +119,20 @@ export async function planoDosPagamentosDaVenda(
         code: 'TEF_EXIGE_MAQUININHA',
       });
   }
+
+  // FIN-R5-03, reteste da rodada 8: R$ 20,00 aprovados na maquininha e o TEF DESLIGADO antes do crédito de R$ 25,90 — a aba relia
+  // a configuração e repetia a finalização sozinha: a venda entrava com a 2ª parte SEM aprovação e sem ninguém ter recebido. Numa
+  // venda com parte aprovada na maquininha, a parte de cartão/Pix sem aprovação só entra com a confirmação do operador de que
+  // recebeu por outro meio; sem ela, 409 e nada gravado (a aprovação fica livre, no pedido da tela).
+  const semConfirmacao = partesSemMaquininhaSemConfirmacao(o.pagamentos, eletronica, aprovacoes);
+  if (semConfirmacao.length)
+    throw new ConflictException({
+      message: `Esta venda tem pagamento aprovado na maquininha, e ${semConfirmacao
+        .map((i) => `${brl(centavos[i])} em ${o.pagamentos[i].forma}`)
+        .join(' e ')} não passou por ela. Confirme na tela que recebeu esse valor por outro meio, ou religue a maquininha e receba de novo. Se a tela não pedir a confirmação, atualize a página (F5) — os itens continuam na tela até você atualizar.`,
+      code: 'TEF_PARTE_SEM_COBRANCA',
+      details: { partes: semConfirmacao },
+    });
 
   // A parte com aprovação grava o valor APROVADO (FIN-R5-01).
   for (const [i, id] of aprovacoes.entries()) {
