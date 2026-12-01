@@ -201,6 +201,23 @@ export async function conferirCobrancasDaVenda(
 export type ParteDoPagamento = { formaId: string; centavos: number; eletronica: boolean };
 
 /**
+ * As partes de cartão/Pix que vão SEM a maquininha numa venda que já tem OUTRA parte aprovada nela (FIN-R5-03, rodada 8): R$ 20,00
+ * aprovados e o TEF desligado antes do crédito de R$ 25,90 — a aba relia a configuração e repetia a finalização sozinha, e a venda
+ * entrava com a 2ª parte sem aprovação e sem ninguém ter recebido. Essas partes só seguem com a confirmação explícita do operador
+ * ("Recebi por outro meio"); o servidor recusa a mesma combinação sem ela (`partesSemMaquininhaSemConfirmacao` em
+ * `backend/src/modules/tef/pagamentos-da-venda.ts` — a MESMA regra dos dois lados, V74). `usar` é o do `planoDaMaquininha`;
+ * `tipos[i]` é o tipo da forma da parte i no cadastro. Devolve os índices.
+ */
+export function partesSemMaquininhaParaConfirmar(
+  usar: (CobrancaDaMaquininha | null)[],
+  partes: ParteDoPagamento[],
+  tipos: (string | null | undefined)[],
+): number[] {
+  if (!usar.some(Boolean)) return [];
+  return partes.map((_, i) => i).filter((i) => !usar[i] && !partes[i].eletronica && vaiAMaquininha(tipos[i]));
+}
+
+/**
  * O que fazer na maquininha ao receber (FIN-R1-04, FIN-R2-09/10/25). As cobranças que já existem para ESTA venda (conferidas
  * na API logo antes) nunca ficam soltas:
  *  • a de resultado desconhecido para tudo — confira a maquininha antes de cobrar de novo;

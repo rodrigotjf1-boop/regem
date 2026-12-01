@@ -401,7 +401,7 @@ try {
     const fin = corpo('async function finalizar(');
     assert.match(fin, /const fixo = \{ chave: chaveRef\.current, itens: carrinho, totalCent: conta\.totalCentavos \}/, 'o total da tela não é fixado (FIN-R5-01)');
     assert.match(corpo('async function enviarVenda('), /totalCentavosDaTela: fixo\.totalCent/, 'a venda não manda o total da tela (FIN-R5-01)');
-    assert.match(fin, /code === 'TEF_DESLIGADO' && !jaRepetiuPelaMaquininha\.current/, 'o TEF desligado não relê (FIN-R5-03)');
+    assert.match(fin, /code === 'TEF_DESLIGADO'\) \{\s*const ativo = await api\.tefConfigDoPdv\(\)/, 'o TEF desligado não relê (FIN-R5-03)');
     assert.match(corpo('async function cobrarTef('), /setTefStatus\(\{ centavos: centavosDaParte \}\)/, 'a espera não guarda o valor da parcela (FIN-R6-03)');
     assert.match(pagina, /\{brl\(tefStatus\.centavos \/ 100\)\}/, 'a espera mostra o total da venda, não o da parcela (FIN-R6-03)');
     assert.doesNotMatch(pagina, /setTefStatus\('aguardando'\)/);
@@ -438,6 +438,51 @@ try {
     const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
     const usa = fin.indexOf('const ja = plano.usar[i];');
     assert.ok(usa >= 0 && usa < fin.indexOf('if (!parte.eletronica) continue;'), 'a parte aprovada não é usada antes da política de agora (FIN-R5-03)');
+  });
+
+  // Rodada 8 — FIN-R5-03 (reteste): R$ 20,00 aprovados e o TEF desligado antes do crédito de R$ 25,90. Depois do 409 TEF_DESLIGADO,
+  // a aba relia a configuração e o TEMPORIZADOR repetia a finalização: a 2ª parte pulava a cobrança e a venda era gravada com
+  // R$ 25,90 sem aprovação ("Venda registrada"). Agora a mudança que RETIRA a cobrança não finaliza sozinha; com parte aprovada, a
+  // parte de cartão/Pix sem a maquininha só segue com a confirmação do operador — a MESMA regra do servidor (V74): os mesmos casos
+  // estão em `backend/src/modules/tef/partes-sem-maquininha.spec.ts`.
+  caso('FIN-R5-03 (rodada 8): a parte que o TEF desligado deixou sem a maquininha só segue com a confirmação do operador', () => {
+    const aprovada = { id: 'tef-20', parte: 0, centavos: 2000, formaId: 'f-debito', situacao: 'aprovado' };
+    const partes = (ligado) => [
+      { formaId: 'f-debito', centavos: 2000, eletronica: ligado },
+      { formaId: 'f-credito', centavos: 2590, eletronica: ligado },
+    ];
+    const tipos = ['debito', 'credito'];
+    // Ligado → DESLIGADO depois da 1ª aprovação: a 2ª (crédito) pede a confirmação.
+    assert.deepEqual(b.partesSemMaquininhaParaConfirmar([aprovada, null], partes(false), tipos), [1]);
+    // Ligado (de novo): a 2ª vai à maquininha — nada a confirmar.
+    assert.deepEqual(b.partesSemMaquininhaParaConfirmar([aprovada, null], partes(true), tipos), []);
+    // Sem parte aprovada (a loja sem TEF, ou nada cobrado ainda): o cartão sem maquininha é o recebimento de sempre.
+    assert.deepEqual(b.partesSemMaquininhaParaConfirmar([null, null], partes(false), tipos), []);
+    // O dinheiro (e o vale) nunca pede: não passaria pela maquininha de qualquer jeito.
+    assert.deepEqual(b.partesSemMaquininhaParaConfirmar([aprovada, null], partes(false), ['debito', 'dinheiro']), []);
+    // As duas partes aprovadas: nada a confirmar; o Pix sem maquininha numa venda com aprovação também pede.
+    assert.deepEqual(b.partesSemMaquininhaParaConfirmar([aprovada, { ...aprovada, id: 'tef-25', parte: 1 }], partes(false), tipos), []);
+    assert.deepEqual(b.partesSemMaquininhaParaConfirmar([aprovada, null, null], [...partes(false), { formaId: 'f-pix', centavos: 100, eletronica: false }], [...tipos, 'pix']), [1, 2]);
+
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    // O 409 TEF_DESLIGADO relê a configuração e NÃO repete a finalização (o temporizador gravava a parte sem cobrança).
+    const desligado = fin.slice(fin.indexOf("if (code === 'TEF_DESLIGADO')"), fin.indexOf("if (code === 'VENDA_VALOR_MUDOU')"));
+    assert.ok(desligado.length > 0, 'pdv/page.tsx: não achei o tratamento do TEF_DESLIGADO');
+    assert.doesNotMatch(desligado, /finalizar\(/, 'o TEF desligado ainda repete a finalização sozinho (FIN-R5-03, rodada 8)');
+    assert.match(desligado, /api\.tefConfigDoPdv\(\)/, 'o TEF desligado não relê a configuração');
+    // A confirmação vem ANTES de qualquer cobrança e de enviar; relê o TEF antes de perguntar (se voltou, cobra).
+    const pede = fin.indexOf('partesSemMaquininhaParaConfirmar(plano.usar, partes, tipos)');
+    assert.ok(pede >= 0 && pede < fin.indexOf('for (const [i, parte] of partes.entries())'), 'a confirmação não vem antes da cobrança');
+    assert.match(fin, /if \(semMaquininha\.length && !opcoes\?\.recebidoFora\) \{\s*const ativo = await api\.tefConfigDoPdv\(\)/, 'não relê o TEF antes de pedir a confirmação');
+    assert.match(fin, /setForaDaMaquininha\(\{/, 'não abre o diálogo da confirmação');
+    // Só a parte confirmada leva a marca; a repetição pelo TEF ligado não vale para quem confirmou "recebi por outro meio".
+    assert.match(fin, /semMaquininha\.includes\(i\) && !idsPorParte\[i\] \? \{ recebidoForaDaMaquininha: true \}/, 'a marca não vai só na parte confirmada');
+    assert.match(fin, /code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiuPelaMaquininha\.current && !opcoes\?\.recebidoFora/, 'a confirmação vira cobrança sozinha');
+    // O diálogo: "Recebi por outro meio" é a única porta para a marca.
+    assert.match(pagina, /void finalizar\(pags, \{ recebidoFora: true \}\)/, 'o diálogo não manda a confirmação');
+    assert.equal((pagina.match(/recebidoFora: true/g) ?? []).length, 1, 'a confirmação sai de outro lugar além do diálogo');
   });
 
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
