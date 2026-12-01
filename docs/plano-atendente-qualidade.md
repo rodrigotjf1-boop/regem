@@ -87,6 +87,31 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   continuação do `mockups/regem-central-atendimento.html`.
 - **Migration**: o nível, os sinais e quando mudou no `atendimento_chamado`.
 
+**Situação (01/12/2026): protótipo APROVADO pelo dono** (`mockups/regem-triagem-atendimento.html`, "PROTOTIPO APROVADO", com
+todas as recomendadas — Q-2 a Q-4, TR-1 a TR-13). **T1 (servidor, mig 534, instruções .f49):**
+
+- `atendimento_chamado` ganha o nível de base (`nivel`), a proposta da IA (`nivel_ia`, `nivel_ia_motivo`), os sinais conferidos
+  (`sinais`), desde quando o relógio do alvo conta (`nivel_desde`) e a última mudança à mão (`nivel_manual`); `delivery_config`
+  ganha os ajustes (`triagem`) — **só na linha da empresa**, os de cada loja em `lojas.<loja>` (a herança do `delivery_config` é
+  por linha: criar a linha da loja só para isto tiraria dela os ajustes de entrega da empresa — ERR-450).
+- As regras em `backend/src/common/triagem.ts`: o nível de base (a IA propõe no `chamar_atendente` — `nivel` e `porque` —, os
+  sinais e o padrão do tipo; vale o maior — Q-4, TR-9); o nível de AGORA calculado NA LEITURA (a subida pela espera, um nível por
+  alvo vencido até o teto — TR-3; o relógio para no "Pegar" e no "Aguardando" — TR-4; o prazo da plataforma — TR-2; o recado
+  conta da abertura — TR-7), em TS e em SQL, comparados em 320 casos e cinco jeitos de ajustar (V74). Nada regrava a linha a
+  cada minuto (ela sincroniza nos dois sentidos — V139).
+- A fila da Central por nível e, dentro do nível, quem espera há mais tempo (Q-3), em SQL antes do `limit`; a posição dita ao
+  cliente pela mesma conta. Cada caso traz `triagem` (o nível com o nome, a base, a proposta da IA, os sinais, a subida, o alvo
+  e a última mudança à mão) para a T2 desenhar.
+- **"Mudar o nível"** (`POST /atendimento/:id/nivel`): motivo sempre; qualquer pessoa sobe; descer abaixo do que os sinais pedem
+  só gerente e presidente (no servidor); o diálogo manda o nível que mostrou (`visto`) — mudou no meio, 409 `NIVEL_MUDOU`.
+  Depois de descer, só um sinal NOVO ou a espera sobem de novo (TR-5) — também na soma do robô. Na auditoria, subiu/desceu.
+- De volta para a fila (Passar sem pessoa, deixar de aguardar), o nível que a ESPERA alcançou vira a base e o relógio recomeça.
+- Os ajustes (`GET`/`PUT /atendimento/triagem`, gerente e presidente): os tempos-alvo em ordem, a subida e o teto, o aviso ao
+  gerente por nível e os sinais ajustáveis; o que não vem fica (V16).
+- **Falta (T1b):** a rotina do aviso ao gerente (TR-13) e os detectores dos sinais que o robô ainda não manda (mensagens
+  seguidas, pedido atrasado, endereço com o pedido na rua, item faltando perto, alergia citada), e a simulação do teste do
+  atendente com o nível. **T2:** as telas (Central, ajustes, app de atendimento).
+
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
 
 - **Observação no pedido já feito** ("tira a cebola" depois de pedir) — uma operação nova na mudança do pedido feito, com a
@@ -220,6 +245,10 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 
 ### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`) — POR ÚLTIMO (o dono, 29/11: "deixando a ligação para o fim")
 
+**FORA DO PLANO (o dono, 01/12/2026):** "Q8 NÃO TEM A POSSIBILIDADE DE NÃO USARMOS A COEXISTÊNCIA. SE SÓ DESSA FORMA
+CONSEGUIRÍAMOS USAR AS LIGAÇÕES, ENTÃO NÃO TEREMOS O TRATAMENTO DESSE RECURSO" — o número em coexistência não recebe ligação pela
+API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registro.
+
 - **F1** (a primeira das ligações): detectar e contar a ligação, responder por áudio no WhatsApp ("vi que você ligou…") e subir a
   prioridade. Na oficial pede o número **fora da coexistência**, limite ≥ 2.000 e o recurso ligado na Meta; na Evolution, o evento
   `CALL`. **[confirmar]** o número da loja (coexistência e limite) antes de começar.
@@ -243,6 +272,15 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
    instantâneo".
 2. **A leitura do banco de produção** pediu login de novo (`/mcp`) — o catálogo sai das conversas e chamados reais.
 3. **O número da loja**: em coexistência com o app do celular? qual o limite de mensagens? (decide a Q8 F1).
-4. Aprovar o protótipo da triagem (Q2) quando ele estiver pronto.
-5. **Uma chave da Anthropic para a avaliação** (Q1), de preferência num workspace só de avaliação, com limite de gasto — o dono
-   põe no `backend/.env.local` do PC de desenvolvimento (`ANTHROPIC_API_KEY=…`); nunca pelo chat.
+4. ~~Aprovar o protótipo da triagem (Q2)~~ — **APROVADO em 01/12/2026** (ver a Q2).
+5. ~~Uma chave da Anthropic para a avaliação (Q1)~~ — **decidido em 01/12/2026:** a avaliação usa a chave que já temos, a da
+   distribuição, pelo Console (como a avaliação de regressão do Mister), nunca a da loja.
+
+### Decisões do dono em 01/12/2026
+
+- **C14** (mudar a forma de pagamento) e **E4** (CPF na nota): "é coisa que o atendente virtual resolve".
+- **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
+  atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
+  endereço e de uma troca de tipo.
+- **Q7:** a troca da VPS ficou para a noite de 02/12; o "nunca instantâneo" se calibra depois dela.
+- **Q8:** fora do plano (acima).

@@ -31,6 +31,8 @@ import {
   resumoComORecado,
 } from '../cardapio/assuntos-do-atendente';
 import { fraseForaDoHorarioNoChat } from '../ponte-chat/robo-do-chat';
+import { baseDoCaso, ehNivel, lerSinais, nivelAgoraSql, nivelDaSoma, nivelDoCaso, sinaisDaPrioridade, type Sinal } from '../../common/triagem';
+import { ajustesDaTriagemDaLoja } from './triagem-da-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -67,7 +69,28 @@ export type DadosDoChamado = {
    * `detalhe.foto` (a gaveta do caso mostra). Só a descrição em texto (F1). Quem põe é o Regem, nunca o robô.
    */
   foto?: FotoNoCaso | null;
+  /**
+   * A TRIAGEM (mig 534, Q-4): o nível que a IA propõe no chamar_atendente (1 Imediato … 5 Não urgente) e o porquê dela, e os
+   * sinais que o Regem conferiu (quem chama põe — o robô sabe o que aconteceu na conversa). Vale o maior; sem a proposta, o
+   * padrão do tipo (TR-9).
+   */
+  nivel?: unknown;
+  nivelMotivo?: unknown;
+  sinais?: Sinal[] | null;
 };
+
+/** O nível do caso novo pela regra da triagem (Q-4): a proposta da IA, os sinais de quem chama e a prioridade (o irritado). */
+function triagemDoCasoNovo(dto: DadosDoChamado, tipo: string | undefined) {
+  const sinais = lerSinais([...(dto.sinais ?? []), ...sinaisDaPrioridade(dto.prioridade)]);
+  const nivelIa = ehNivel(dto.nivel) ? Number(dto.nivel) : null;
+  const motivo = typeof dto.nivelMotivo === 'string' ? dto.nivelMotivo.trim().slice(0, 300) || null : null;
+  return {
+    nivel: nivelDoCaso({ ia: nivelIa, sinais, tipo }),
+    nivelIa,
+    nivelIaMotivo: nivelIa != null ? motivo : null,
+    sinais: sinais.length ? sinais : null,
+  };
+}
 
 /**
  * O que o chamado guarda em `detalhe` do que chegou: o resumo do robô, o endereço do pedido que já saiu, a foto e o recado. No
@@ -164,6 +187,8 @@ export async function abrirChamado(
       prioridade: dto.prioridade === 'urgente' ? 'urgente' : 'normal',
       canal: canalValido(dto.canal),
       ...(detalhe ? { detalhe } : {}),
+      // A triagem (mig 534): o nível de base; o relógio do alvo conta do `criado_em` (ou da abertura, no recado — TR-7).
+      ...triagemDoCasoNovo(dto, tipo),
     })
     .returning();
   emitir('atendimento.novo', { tenantId, chamado: row });
@@ -203,27 +228,31 @@ async function abrirRecadoParaOResponsavel(
 }
 
 /**
- * A POSIÇÃO do caso na fila (Onda 1, PR 4): quantos casos esperam uma pessoa antes dele, na ordem da fila (urgente
- * primeiro, depois o mais antigo — `compararNaFila`), entre os que a loja dele vê (a loja e os sem loja; caso sem loja =
- * a empresa toda). Só conta quem está NA FILA: sem responsável, sem aguardar o cliente, sem prazo de plataforma e sem
- * recado esperando a equipe (mig 379 — o recado não está na fila de agora: nem tem posição, nem passa na frente) e sem
- * recado para o responsável (mig 381 — nunca está na fila da equipe).
+ * A POSIÇÃO do caso na fila (Onda 1, PR 4): quantos casos esperam uma pessoa antes dele, na ordem da fila — a da TRIAGEM
+ * (mig 534): o nível de agora e, dentro do nível, quem espera há mais tempo (Q-3) — a MESMA conta da fila da Central
+ * (`nivelAgoraSql`, V74) —, entre os que a loja dele vê (a loja e os sem loja; caso sem loja = a empresa toda). Só conta
+ * quem está NA FILA: sem responsável, sem aguardar o cliente, sem prazo de plataforma e sem recado esperando a equipe
+ * (mig 379 — o recado não está na fila de agora: nem tem posição, nem passa na frente) e sem recado para o responsável
+ * (mig 381 — nunca está na fila da equipe).
  * `comAlguem` = já tem uma pessoa no caso (o robô diz isso no lugar da posição). Nunca rejeita: sem posição, null.
  */
 export async function posicaoNaFila(db: any, tenantId: string, id: string): Promise<{ posicao: number | null; comAlguem: boolean }> {
   try {
+    const u: any = await db.execute(sql`select unidade_id from atendimento_chamado where tenant_id = ${tenantId} and id = ${id}`);
+    const unidadeId = ((u?.rows ?? u ?? [])[0]?.unidade_id as string | null) ?? null;
+    const ajustes = await ajustesDaTriagemDaLoja(db, tenantId, unidadeId);
+    const agora = new Date();
+    const nivelDoC = nivelAgoraSql('c', agora, ajustes);
+    const nivelDoO = nivelAgoraSql('o', agora, ajustes);
     const r: any = await db.execute(sql`
-      with c as (
-        select id, unidade_id, prioridade, criado_em, responsavel_id, aguardando_desde, prazo_em, status, detalhe
-          from atendimento_chamado where tenant_id = ${tenantId} and id = ${id}
-      )
+      with c as (select * from atendimento_chamado where tenant_id = ${tenantId} and id = ${id})
       select c.responsavel_id is not null as "comAlguem",
              case when ${naFilaDaEquipeSql('c')} then
                (select count(*)::int + 1 from atendimento_chamado o
                  where o.tenant_id = ${tenantId} and o.id <> c.id and ${naFilaDaEquipeSql('o')}
                    and (c.unidade_id is null or o.unidade_id = c.unidade_id or o.unidade_id is null)
-                   and ((o.prioridade = 'urgente' and c.prioridade <> 'urgente')
-                        or (o.prioridade = c.prioridade and (o.criado_em, o.id) < (c.criado_em, c.id))))
+                   and ((${nivelDoO}) < (${nivelDoC})
+                        or ((${nivelDoO}) = (${nivelDoC}) and (o.criado_em, o.id) < (c.criado_em, c.id))))
              end as posicao
         from c`);
     const row = (r?.rows ?? r ?? [])[0];
@@ -477,10 +506,27 @@ export async function abrirChamadoPeloRobo(
   const precisaDoProprio = (tipoNovo === 'cancelamento' || tipoNovo === 'mudanca') && !!dto.pedidoId && aberto?.tipo !== tipoNovo;
   if (!aberto || precisaDoProprio) return abrirChamado(db, emitir, tenantId, unidadeId, dto, null);
 
-  const subiu = dto.prioridade === 'urgente' && aberto.prioridade !== 'urgente';
+  const subiuPrioridade = dto.prioridade === 'urgente' && aberto.prioridade !== 'urgente';
   const mensagem = juntarMensagem(aberto.mensagem, dto.mensagem);
   const patch: Record<string, unknown> = {};
-  if (subiu) patch.prioridade = 'urgente';
+  if (subiuPrioridade) patch.prioridade = 'urgente';
+  // A TRIAGEM (mig 534): o que chega soma — a proposta nova da IA e os sinais novos. Vale o maior; só SOBE (nunca baixa o que
+  // já estava), e o relógio do alvo conta da subida. Depois de uma mudança à mão, só um sinal NOVO sobe (TR-5, `nivelDaSoma`).
+  const novo = triagemDoCasoNovo(dto, aberto.tipo);
+  const baseAntes = baseDoCaso(aberto);
+  const sinaisJuntos = lerSinais([...(Array.isArray(aberto.sinais) ? aberto.sinais : []), ...(novo.sinais ?? [])]);
+  const nivelSubido = nivelDaSoma({ base: baseAntes, nivelManual: aberto.nivelManual, novoNivel: novo.nivel, novosSinais: novo.sinais ?? [] });
+  const subiuNivel = nivelSubido != null;
+  if (nivelSubido != null) {
+    patch.nivel = nivelSubido;
+    patch.nivelDesde = sql`now()`;
+    if (novo.nivelIa != null && !aberto.nivelManual) {
+      patch.nivelIa = novo.nivelIa;
+      patch.nivelIaMotivo = novo.nivelIaMotivo;
+    }
+  }
+  if (sinaisJuntos.length > lerSinais(aberto.sinais).length) patch.sinais = sinaisJuntos;
+  const subiu = subiuPrioridade || subiuNivel;
   if (mensagem !== (aberto.mensagem ?? null)) patch.mensagem = mensagem;
   if (!aberto.pedidoId && dto.pedidoId) {
     patch.pedidoId = dto.pedidoId;

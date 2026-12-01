@@ -4,10 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { eq, sql } from 'drizzle-orm';
 import { AtendimentoService } from './atendimento.service';
-import { abrirChamadoPeloRobo, clienteRespondeu } from './abrir-chamado';
+import { abrirChamadoPeloRobo, clienteRespondeu, posicaoNaFila } from './abrir-chamado';
 import { compararNaFila } from './fila';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { TRIAGEM_PADRAO, casoDaLinha, nivelAgora, nivelAgoraSql, sinal, type AjustesDaTriagem } from '../../common/triagem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -54,12 +57,15 @@ descrever('fila da central de atendimento (Postgres)', () => {
       status: 'aberto',
       ...extra,
     } as any;
+    const js = (v: unknown) => (v == null ? null : JSON.stringify(v));
     const [{ id }] = await q(
       `insert into atendimento_chamado (tenant_id, unidade_id, tipo, telefone, prioridade, criado_em, prazo_em,
-                                        responsavel_id, aguardando_desde, canal, status, resolvido_em)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
+                                        responsavel_id, aguardando_desde, canal, status, resolvido_em,
+                                        nivel, nivel_ia, sinais, nivel_desde, nivel_manual, pego_em, detalhe)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) returning id`,
       [T, c.unidade_id, c.tipo, c.telefone, c.prioridade, c.criado_em, c.prazo_em, c.responsavel_id, c.aguardando_desde,
-        c.canal, c.status, c.resolvido_em ?? null],
+        c.canal, c.status, c.resolvido_em ?? null, c.nivel ?? null, c.nivel_ia ?? null, js(c.sinais), c.nivel_desde ?? null,
+        js(c.nivel_manual), c.pego_em ?? null, js(c.detalhe)],
     );
     return id as string;
   };
@@ -96,6 +102,7 @@ descrever('fila da central de atendimento (Postgres)', () => {
   afterAll(async () => {
     if (!pool) return;
     await q(`delete from atendimento_chamado where tenant_id = $1`, [T]).catch(() => {});
+    await q(`delete from delivery_config where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from pedido_externo where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from colaborador where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from unidade where tenant_id = $1`, [T]).catch(() => {});
@@ -106,9 +113,10 @@ descrever('fila da central de atendimento (Postgres)', () => {
     avisos.length = 0;
     auditoria.length = 0;
     await q(`delete from atendimento_chamado where tenant_id = $1`, [T]);
+    await q(`delete from delivery_config where tenant_id = $1`, [T]);
   });
 
-  it('a ordem do banco é a da regra: prazo, urgente, quem espera há mais tempo — e a posição de quem espera alguém', async () => {
+  it('a ordem do banco é a da regra (triagem: o prazo e o urgente pesam no nível; dentro dele, quem espera há mais tempo) — e a posição', async () => {
     const agora = Date.now();
     const novo = await chamado({ criado_em: new Date(agora - 60_000) });
     const velho = await chamado({ criado_em: new Date(agora - 900_000) });
@@ -283,5 +291,202 @@ descrever('fila da central de atendimento (Postgres)', () => {
     await q(`update atendimento_chamado set pedido_id = $2 where id = $1`, [antigo, ped]);
     const caso = (await svc.fila(gerente(), null)).casos.find((c: any) => c.id === antigo);
     expect(caso).toMatchObject({ canal: 'ifood', pedidoNaPlataforma: '4521', pedidoStatus: 'confirmado' });
+  });
+
+  // ── A TRIAGEM (mig 534; Q2 aprovada pelo dono em 01/12/2026) ──────────────────────────────────────────────────────────
+  const comNome = (u: any, nome: string) => ({ ...u, nome });
+  const supervisao = () => ({ tenantId: T, colaboradorId: bruno, categoria: 'supervisao', nome: 'Bruno' }) as any;
+
+  it('triagem (V74): o nível de agora em SQL é o MESMO do TS em centenas de casos e cinco jeitos de ajustar', async () => {
+    const agora = new Date(Math.floor(Date.now() / 60_000) * 60_000); // minuto exato: os limites caem em cima do alvo
+    const em = (m: number) => new Date(agora.getTime() + m * 60_000);
+    let semente = 20261201;
+    const sorte = <V>(l: V[]): V => {
+      semente = (semente * 1103515245 + 12345) % 2147483648;
+      return l[(semente >>> 8) % l.length];
+    };
+    const SINAIS_GRAVADOS = [
+      null,
+      null,
+      [{ codigo: 'cliente_irritado', nivel: 2, texto: 'Cliente irritado' }],
+      [{ codigo: 'inventado', nivel: 1 }], // código que não existe: não pesa
+      [{ codigo: 'problema_depois_da_entrega', nivel: 1 }], // o número gravado errado: vale o do catálogo (3)
+      { x: 1 }, // não é lista
+      [{ codigo: 'reacao_alergica', nivel: 1 }, { codigo: 'cliente_irritado', nivel: 2 }],
+    ];
+    for (let i = 0; i < 320; i++) {
+      const criado = -sorte([0, 1, 5, 14, 15, 16, 29, 30, 31, 44, 45, 46, 60, 120, 121, 239, 240, 241, 600]);
+      const desde = sorte<number | null>([null, null, Math.min(0, criado + 3), Math.min(0, criado + 10)]);
+      const inicio = desde ?? criado;
+      const estado = sorte(['fila', 'fila', 'pego', 'pego_antes', 'aguardando', 'com_alguem_sem_marca', 'aguardando_com_alguem']);
+      const marca = em(Math.min(0, inicio + sorte([1, 10, 31, 50])));
+      await chamado({
+        tipo: sorte(['humano', 'mudanca', 'avaliacao', 'erro', 'outro', 'vaga']),
+        prioridade: sorte(['normal', 'normal', 'urgente']),
+        nivel: sorte([null, null, 1, 2, 3, 4, 5]),
+        sinais: sorte(SINAIS_GRAVADOS),
+        criado_em: em(criado),
+        nivel_desde: desde == null ? null : em(desde),
+        prazo_em: sorte([null, null, null, 3, 5, 10, 15, 16, 30, -2].map((m) => (m == null ? null : em(m)))),
+        responsavel_id: ['pego', 'com_alguem_sem_marca', 'aguardando_com_alguem'].includes(estado) ? ana : null,
+        pego_em: estado === 'pego' ? marca : estado === 'pego_antes' ? em(inicio - 1) : null,
+        aguardando_desde: estado === 'aguardando' || estado === 'aguardando_com_alguem' ? marca : null,
+        nivel_manual: sorte([null, null, { sinais: ['prazo_15'] }, { sinais: ['prazo_5'] }, { sinais: 'x' }]),
+        detalhe: sorte([null, null, { recado: { ate: em(criado + 20).toISOString() } }, { recado: { ate: em(30).toISOString() } }, { recado: { ate: 'ontem' } }]),
+      });
+    }
+    const linhas = await db.select().from(schema.atendimentoChamado).where(eq(schema.atendimentoChamado.tenantId, T));
+    expect(linhas).toHaveLength(320);
+    const AJUSTES: AjustesDaTriagem[] = [
+      TRIAGEM_PADRAO,
+      { ...TRIAGEM_PADRAO, teto: 1 },
+      { ...TRIAGEM_PADRAO, subir: false },
+      { ...TRIAGEM_PADRAO, alvos: { 2: 3, 3: 10, 4: 20, 5: 120 } },
+      { ...TRIAGEM_PADRAO, teto: 1, alvos: { 2: 15, 3: 60, 4: 180, 5: 240 } },
+    ];
+    for (const a of AJUSTES) {
+      const r: any = await db.execute(sql`select c.id, ${nivelAgoraSql('c', agora, a)} as n from atendimento_chamado c where c.tenant_id = ${T}`);
+      const doSql = Object.fromEntries((r.rows ?? r).map((x: any) => [x.id, Number(x.n)]));
+      const doTs = Object.fromEntries(linhas.map((l: any) => [l.id, nivelAgora(casoDaLinha(l), agora, a).nivel]));
+      expect(doSql).toEqual(doTs);
+      // a amostra passa pelos cinco níveis (o teste não compara só casos parados)
+      expect(new Set(Object.values(doTs)).size).toBe(5);
+    }
+  });
+
+  it('triagem: a fila pelo nível de agora e, dentro dele, quem espera há mais tempo (Q-3); a posição dita ao cliente é a mesma', async () => {
+    const agora = Date.now();
+    const min = (m: number) => new Date(agora + m * 60_000);
+    const avaliacao = await chamado({ tipo: 'avaliacao', criado_em: min(-300) }); // Não urgente "no dia": não sobe
+    const mudanca = await chamado({ tipo: 'mudanca', criado_em: min(-2) }); // Urgente pelo tipo
+    const esperou = await chamado({ tipo: 'humano', criado_em: min(-40) }); // Pouco urgente → Urgente depois de 30 min
+    const irritado = await chamado({ prioridade: 'urgente', criado_em: min(-1) }); // Muito urgente
+    const disputa = await chamado({ canal: 'ifood', prazo_em: min(3), criado_em: min(-1) }); // Imediato pelo prazo
+    const novo = await chamado({ tipo: 'humano', criado_em: min(-1) }); // Pouco urgente
+
+    const { casos } = await svc.fila(gerente(), lojaA);
+    expect(casos.map((c: any) => c.id)).toEqual([disputa, irritado, esperou, mudanca, novo, avaliacao]);
+    expect(casos.map((c: any) => [c.triagem.nivel, c.triagem.nome])).toEqual([
+      [1, 'Imediato'],
+      [2, 'Muito urgente'],
+      [3, 'Urgente'],
+      [3, 'Urgente'],
+      [4, 'Pouco urgente'],
+      [5, 'Não urgente'],
+    ]);
+    expect(casos.find((c: any) => c.id === esperou).triagem).toMatchObject({ base: 4, subiuPelaEspera: 1, ia: null });
+    expect(casos.find((c: any) => c.id === disputa).triagem.sinais.map((s: any) => s.codigo)).toEqual(['prazo_5']);
+    expect([...casos].sort(compararNaFila).map((c: any) => c.id)).toEqual(casos.map((c: any) => c.id));
+    // a posição: quem espera uma pessoa (a disputa tem o relógio dela); a mesma conta na tela e no que o robô diz
+    const pos = Object.fromEntries(casos.map((c: any) => [c.id, c.posicao]));
+    expect(pos).toEqual({ [disputa]: null, [irritado]: 1, [esperou]: 2, [mudanca]: 3, [novo]: 4, [avaliacao]: 5 });
+    for (const id of [irritado, esperou, mudanca, novo, avaliacao]) expect((await posicaoNaFila(db, T, id)).posicao).toBe(pos[id]);
+  });
+
+  it('triagem: o robô propõe o nível e o porquê; vale o maior com os sinais; a soma só sobe', async () => {
+    const tel = '21955554444';
+    const r: any = await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: tel, nivel: 4, nivelMotivo: 'quer saber do troco' } as any);
+    expect((await q(`select nivel, nivel_ia, nivel_ia_motivo, sinais from atendimento_chamado where id = $1`, [r.id]))[0]).toEqual({
+      nivel: 4, nivel_ia: 4, nivel_ia_motivo: 'quer saber do troco', sinais: null,
+    });
+    // a IA calma não baixa o sinal: o cliente irritado pede Muito urgente
+    avisos.length = 0;
+    await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: tel, prioridade: 'urgente', nivel: 5 } as any);
+    const [depois] = await q(`select nivel, nivel_ia, sinais from atendimento_chamado where id = $1`, [r.id]);
+    expect(depois.nivel).toBe(2);
+    expect(depois.sinais.map((s: any) => s.codigo)).toEqual(['cliente_irritado']);
+    expect(avisos.map((a) => a.ev)).toContain('atendimento.novo'); // subiu: a tela é avisada de novo
+    // a soma nunca baixa
+    await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: tel, nivel: 5 } as any);
+    expect((await q(`select nivel from atendimento_chamado where id = $1`, [r.id]))[0].nivel).toBe(2);
+  });
+
+  it('triagem — mudar o nível (TR-5): motivo sempre; sobe qualquer um; descer abaixo dos sinais só gerente e presidente; 409 se mudou no meio', async () => {
+    const tel = '21966663333';
+    const r: any = await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: tel, prioridade: 'urgente' } as any);
+    const id = r.id as string;
+    await expect(svc.mudarNivel(supervisao(), id, { nivel: 4, motivo: '' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.mudarNivel(supervisao(), id, { nivel: 2, motivo: 'já está' })).rejects.toBeInstanceOf(BadRequestException);
+    // a supervisão não desce abaixo do que os sinais pedem (Muito urgente): no SERVIDOR
+    await expect(svc.mudarNivel(supervisao(), id, { nivel: 4, motivo: 'cliente se acalmou' })).rejects.toBeInstanceOf(ForbiddenException);
+    expect((await q(`select nivel, nivel_manual from atendimento_chamado where id = $1`, [id]))[0]).toEqual({ nivel: 2, nivel_manual: null });
+    // o diálogo mostrou outro nível: 409 com o de agora
+    await expect(svc.mudarNivel(comNome(gerente(), 'Ana'), id, { nivel: 4, motivo: 'x', visto: 3 })).rejects.toMatchObject({
+      response: { code: 'NIVEL_MUDOU', triagem: { nivel: 2 } },
+    });
+    // a execução SOBE
+    const subiu: any = await svc.mudarNivel({ ...atendente(), nome: 'Bruno' }, id, { nivel: 1, motivo: 'falou de alergia', visto: 2 });
+    expect(subiu.triagem).toMatchObject({ nivel: 1, manual: { de: 2, para: 1, motivo: 'falou de alergia', porNome: 'Bruno' } });
+    expect(auditoria.at(-1)).toMatchObject({ acao: 'subiu_nivel_do_caso', entidadeId: id, detalhe: { de: 2, para: 1 } });
+    // o gerente DESCE abaixo dos sinais; a marca guarda os sinais que ele viu
+    const desceu: any = await svc.mudarNivel(comNome(gerente(), 'Ana'), id, { nivel: 4, motivo: 'era dúvida do cardápio', visto: 1 });
+    expect(desceu.triagem.nivel).toBe(4);
+    expect((await q(`select nivel, nivel_manual -> 'sinais' as s from atendimento_chamado where id = $1`, [id]))[0]).toEqual({
+      nivel: 4, s: ['cliente_irritado'],
+    });
+    expect(auditoria.at(-1)).toMatchObject({ acao: 'desceu_nivel_do_caso', detalhe: { de: 1, para: 4, sinais: ['cliente_irritado'] } });
+    // o mesmo sinal que chega de novo não sobe; a proposta da IA também não; um sinal NOVO sobe
+    await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: tel, prioridade: 'urgente', nivel: 1 } as any);
+    expect((await q(`select nivel from atendimento_chamado where id = $1`, [id]))[0].nivel).toBe(4);
+    await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: tel, sinais: [sinal('reacao_alergica')] } as any);
+    expect((await q(`select nivel from atendimento_chamado where id = $1`, [id]))[0].nivel).toBe(1);
+    // resolvido não muda
+    await svc.resolver(T, id, ana);
+    await expect(svc.mudarNivel(comNome(gerente(), 'Ana'), id, { nivel: 3, motivo: 'x' })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('triagem — de volta para a fila (TR-4): o nível que a espera alcançou até o "Pegar" vira a base e o relógio recomeça', async () => {
+    const agora = Date.now();
+    const min = (m: number) => new Date(agora + m * 60_000);
+    // esperou 35 min (Pouco urgente → Urgente aos 30) e foi pego; está com a Ana há 5 min — o relógio parou no "Pegar"
+    const pegoTarde = await chamado({ criado_em: min(-40), responsavel_id: ana, pego_em: min(-5) });
+    const pegoCedo = await chamado({ criado_em: min(-40), responsavel_id: ana, pego_em: min(-30) }); // pego aos 10 min
+    const antes = (await svc.fila(gerente(), lojaA)).casos;
+    expect(antes.find((c: any) => c.id === pegoTarde).triagem).toMatchObject({ nivel: 3, alvoEm: null });
+    expect(antes.find((c: any) => c.id === pegoCedo).triagem).toMatchObject({ nivel: 4, alvoEm: null });
+    await svc.passar(gerente(), pegoTarde, { para: null });
+    await svc.passar(gerente(), pegoCedo, { para: null });
+    const lidos = await q(`select id, nivel, nivel_desde > now() - interval '1 minute' as recomecou from atendimento_chamado where id = any($1)`, [[pegoTarde, pegoCedo]]);
+    expect(Object.fromEntries(lidos.map((l: any) => [l.id, [l.nivel, l.recomecou]]))).toEqual({ [pegoTarde]: [3, true], [pegoCedo]: [4, true] });
+    const depois = (await svc.fila(gerente(), lojaA)).casos;
+    expect(depois.find((c: any) => c.id === pegoTarde).triagem).toMatchObject({ nivel: 3, base: 3, subiuPelaEspera: 0 });
+  });
+
+  it('triagem — os ajustes moram SÓ na linha da empresa (ERR-450): a da loja vence, a loja não ganha linha própria, a fila usa os da loja', async () => {
+    // a empresa já tem o Delivery ajustado (a linha sem loja)
+    await q(`insert into delivery_config (id, tenant_id, unidade_id, ativo, prep_delivery_min) values (gen_random_uuid(), $1, null, true, 33)`, [T]);
+    await svc.salvarTriagem(gerente(), lojaA, { alvos: { 2: 3, 3: 5, 4: 10 } });
+    const linhas = async () => q(`select unidade_id, ativo, prep_delivery_min, triagem from delivery_config where tenant_id = $1`, [T]);
+    let l = await linhas();
+    expect(l).toHaveLength(1); // nenhuma linha da loja nasceu
+    expect(l[0]).toMatchObject({ unidade_id: null, ativo: true, prep_delivery_min: 33 });
+    expect(l[0].triagem.lojas[lojaA].alvos).toEqual({ 2: 3, 3: 5, 4: 10, 5: 'dia' });
+    expect((await svc.ajustesDaTriagem(gerente(), lojaA)).triagem.alvos[2]).toBe(3);
+    expect((await svc.ajustesDaTriagem(gerente(), lojaB)).triagem.alvos[2]).toBe(5);
+    // os da empresa: valem para a loja sem os seus; a loja com os seus continua com eles
+    await svc.salvarTriagem(gerente(), null, { alvos: { 2: 4 }, subir: true });
+    expect((await svc.ajustesDaTriagem(gerente(), lojaB)).triagem.alvos[2]).toBe(4);
+    expect((await svc.ajustesDaTriagem(gerente(), lojaA)).triagem.alvos[2]).toBe(3);
+    // recusa antes de gravar: nada muda
+    await expect(svc.salvarTriagem(gerente(), lojaA, { alvos: { 3: 2 } })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.salvarTriagem(gerente(), lojaA, { subir: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
+    expect((await svc.ajustesDaTriagem(gerente(), lojaA)).triagem.alvos).toEqual({ 2: 3, 3: 5, 4: 10, 5: 'dia' });
+    expect(auditoria.filter((a) => a.acao === 'mudou_ajustes_da_triagem')).toHaveLength(2);
+    // a fila de cada loja usa os tempos dela: 12 min de espera é Urgente na loja A (alvo 10) e Pouco urgente na B (alvo 30)
+    const naA = await chamado({ unidade_id: lojaA, criado_em: new Date(Date.now() - 12 * 60_000) });
+    const naB = await chamado({ unidade_id: lojaB, criado_em: new Date(Date.now() - 12 * 60_000) });
+    expect((await svc.fila(gerente(), lojaA)).casos.find((c: any) => c.id === naA).triagem.nivel).toBe(3);
+    expect((await svc.fila(gerente(), lojaB)).casos.find((c: any) => c.id === naB).triagem.nivel).toBe(4);
+    // a linha da loja que o Delivery cria copia a da empresa (com a triagem junto): o leitor a ignora
+    await q(`insert into delivery_config (id, tenant_id, unidade_id, triagem) values (gen_random_uuid(), $1, $2, $3)`, [
+      T, lojaA, JSON.stringify({ alvos: { 2: 15, 3: 60, 4: 180 } }),
+    ]);
+    expect((await svc.ajustesDaTriagem(gerente(), lojaA)).triagem.alvos[2]).toBe(3);
+    // sem linha nenhuma: nasce só a da empresa (neutra), nunca a da loja
+    await q(`delete from delivery_config where tenant_id = $1`, [T]);
+    await svc.salvarTriagem(gerente(), lojaB, { alvos: { 2: 2 } });
+    l = await linhas();
+    expect(l.map((x: any) => x.unidade_id)).toEqual([null]);
+    expect((await svc.ajustesDaTriagem(gerente(), lojaB)).triagem.alvos[2]).toBe(2);
   });
 });

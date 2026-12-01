@@ -47,6 +47,8 @@ import {
   simularChamadoPeloRobo,
 } from './abrir-chamado';
 import { canalDoCaso, posicoes, situacaoDo } from './fila';
+import { NOME_DO_NIVEL, TRIAGEM_PADRAO, casoDaLinha, ehNivel, nivelAgora, nivelAgoraSql, triagemParaATela, type Nivel } from '../../common/triagem';
+import { ajustesDaTriagemDaLoja, salvarAjustesDaTriagem } from './triagem-da-loja';
 import { lerRecado, recadoAtivoSql, situacaoDaEquipe } from './horario-da-equipe';
 import { lerResponsavel, responsavelNaEsperaSql, soDaGestaoSql } from '../cardapio/assuntos-do-atendente';
 import { ehGestor } from '../../auth/niveis';
@@ -264,11 +266,18 @@ export class AtendimentoService {
   async fila(user: AuthUser, unidadeAtual: string | null, opcoes: { comRecados?: boolean } = {}) {
     const loja = sqlUnidadeOuRede('c.unidade_id', unidadeAtual);
     const recadosDoResponsavel = !!opcoes.comRecados && ehGestor(user.categoria);
+    // A TRIAGEM (mig 534; Q2 aprovada em 01/12/2026): a fila vai pelo nível de AGORA (a espera e o prazo da plataforma, com
+    // os tempos da loja) e, dentro do nível, quem espera há mais tempo (Q-3) — em SQL, ANTES do `limit` (V39); o "por que"
+    // de cada caso sai da mesma conta em TS (`nivelAgora`, V74).
+    const ajustes = await ajustesDaTriagemDaLoja(this.db, user.tenantId, unidadeAtual);
+    const agora = new Date();
     const r: any = await this.db.execute(sql`
       select c.id, c.tipo, c.canal, c.cliente, c.telefone, c.mensagem, c.prioridade, c.status, c.decisao,
              c.pedido_id as "pedidoId", c.pedido_numero as "pedidoNumero", c.unidade_id as "unidadeId",
              c.responsavel_id as "responsavelId", c.pego_em as "pegoEm", c.aguardando_desde as "aguardandoDesde",
              c.prazo_em as "prazoEm", c.criado_em as "criadoEm", c.detalhe, c.externo_id as "externoId",
+             c.nivel, c.nivel_ia as "nivelIa", c.nivel_ia_motivo as "nivelIaMotivo", c.sinais, c.nivel_desde as "nivelDesde",
+             c.nivel_manual as "nivelManual",
              r.nome as "responsavelNome",
              p.canal as "pedidoCanal", p.status as "pedidoStatus", p.display_id as "pedidoNaPlataforma",
              p.cliente_nome as "pedidoCliente", ${COLUNAS_DA_MUDANCA_DO_ENDERECO},
@@ -281,7 +290,7 @@ export class AtendimentoService {
              ${opcoes.comRecados ? sql`` : sql`and not ${RECADO_NA_ESPERA}`}
              ${recadosDoResponsavel ? sql`` : sql`and not ${RESPONSAVEL_NA_ESPERA}`}
              ${foraDoPerfil(user)}
-       order by (c.prazo_em is null), c.prazo_em, (c.prioridade = 'urgente') desc, c.criado_em
+       order by (${nivelAgoraSql('c', agora, ajustes)}), c.criado_em, c.id
        limit ${LIMITE_DA_FILA}`);
     const casos = posicoes((r.rows ?? r) as any[]).map(({ recadoAtivo, ...c }) => ({
       ...comAMudancaDoEndereco(c),
@@ -289,6 +298,7 @@ export class AtendimentoService {
       situacao: situacaoDo({ ...c, recadoAtivo }),
       recado: lerRecado(c.detalhe),
       responsavel: lerResponsavel(c.detalhe),
+      triagem: triagemParaATela(c, agora, ajustes),
     }));
     const [contagens, equipe] = await Promise.all([this.contagens(user, loja), situacaoDaEquipe(this.db, user.tenantId, { unidadeId: unidadeAtual })]);
     // `eu`: quem pediu a fila — a tela marca "Comigo" e "você" sem ler o token (na nuvem a sessão é um cookie httpOnly).
@@ -449,9 +459,11 @@ export class AtendimentoService {
          where id = ${para} and tenant_id = ${user.tenantId} and status = 'ativo' and deleted_at is null`);
       if (!(ok.rows ?? ok).length) throw new BadRequestException('Essa pessoa não está ativa na equipe.');
     }
+    // TRIAGEM (TR-4): de volta para a fila, o caso fica no nível que já tinha alcançado e o relógio do alvo recomeça dali.
+    const triagem = para || !caso.responsavelId ? {} : { nivel: await this.nivelAlcancado(caso), nivelDesde: sql`now()` };
     const [row] = await this.db
       .update(atendimentoChamado)
-      .set({ responsavelId: para, pegoEm: para ? new Date() : null })
+      .set({ responsavelId: para, pegoEm: para ? new Date() : null, ...triagem } as any)
       .where(
         and(
           eq(atendimentoChamado.tenantId, user.tenantId),
@@ -486,13 +498,22 @@ export class AtendimentoService {
     const aguardando = exigirBooleano(dto?.aguardando, 'aguardando');
     if (!UUID_RE.test(String(id))) throw new NotFoundException('Caso não encontrado.');
     const eu = user.colaboradorId ?? null;
+    // TRIAGEM (TR-4): parando de esperar o cliente, o caso fica no nível que já tinha alcançado e o relógio recomeça dali.
+    let triagem: Record<string, unknown> = {};
+    if (!aguardando) {
+      const [caso] = await this.db
+        .select()
+        .from(atendimentoChamado)
+        .where(and(eq(atendimentoChamado.tenantId, user.tenantId), eq(atendimentoChamado.id, id)));
+      if (caso?.aguardandoDesde) triagem = { nivel: await this.nivelAlcancado(caso), nivelDesde: sql`now()` };
+    }
     const set: Record<string, unknown> = aguardando
       ? {
           aguardandoDesde: new Date(),
           responsavelId: sql`coalesce(${atendimentoChamado.responsavelId}, ${eu}::uuid)`,
           pegoEm: sql`coalesce(${atendimentoChamado.pegoEm}, now())`,
         }
-      : { aguardandoDesde: null };
+      : { aguardandoDesde: null, ...triagem };
     const [row] = await this.db
       .update(atendimentoChamado)
       .set(set as any)
@@ -501,6 +522,128 @@ export class AtendimentoService {
     if (!row) throw await this.motivoDeNaoMexer(user.tenantId, id);
     this.avisar(user.tenantId, id, aguardando ? 'aguardando' : 'voltou_para_fila');
     return { ok: true, id, aguardando };
+  }
+
+  /** Os ajustes da triagem que valem para a loja em uso (a da loja, senão a da empresa, senão os padrões). */
+  async ajustesDaTriagem(user: AuthUser, unidadeAtual: string | null) {
+    return { triagem: await ajustesDaTriagemDaLoja(this.db, user.tenantId, unidadeAtual), padrao: TRIAGEM_PADRAO };
+  }
+
+  /** Salva os ajustes da triagem da loja em uso (sem loja, os da empresa) — o que não vem fica; audita o antes e o depois. */
+  async salvarTriagem(user: AuthUser, unidadeAtual: string | null, dto: unknown) {
+    const { antes, depois } = await salvarAjustesDaTriagem(this.db, user.tenantId, unidadeAtual, dto);
+    await this.auditoria?.registrar({
+      tenantId: user.tenantId,
+      unidadeId: unidadeAtual,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'atendimento',
+      acao: 'mudou_ajustes_da_triagem',
+      entidadeTipo: 'delivery_config',
+      entidadeId: null as any,
+      detalhe: { antes, depois },
+      origem: 'web',
+    });
+    this.events.emit('atendimento.mudou', { tenantId: user.tenantId, id: null, motivo: 'ajustes_da_triagem' });
+    return { ok: true, triagem: depois };
+  }
+
+  /**
+   * O nível que a ESPERA alcançou (a linha como o Drizzle lê, com os ajustes da loja dele — a mesma conta da fila): vira a base
+   * quando o caso volta para a fila (TR-4). Sem o prazo da plataforma — ele continua pesando na leitura enquanto existir.
+   */
+  private async nivelAlcancado(caso: any): Promise<number> {
+    const ajustes = await ajustesDaTriagemDaLoja(this.db, caso.tenantId, caso.unidadeId ?? null);
+    return nivelAgora(casoDaLinha(caso), new Date(), ajustes).pelaEspera;
+  }
+
+  /**
+   * "MUDAR O NÍVEL" à mão (TR-5 da triagem, mig 534): o motivo é sempre obrigatório e fica na auditoria. Qualquer pessoa da
+   * equipe SOBE; descer abaixo do que os SINAIS pedem (os conferidos, a prioridade de antes e o prazo de agora) só gerente e
+   * presidente — conferido aqui, no servidor (o RBAC nunca só na tela). A mudança grava os sinais que pesavam: depois de
+   * descer, o Regem só sobe de novo por um sinal novo ou pela espera (o relógio recomeça agora).
+   * `visto` (V141): o nível que o diálogo mostrou — se o caso mudou de nível no meio (um sinal, a espera, outra pessoa), 409
+   * com o de agora, para a pessoa decidir de novo. A gravação é condicional ao que foi lido (o nível e o relógio gravados).
+   */
+  async mudarNivel(user: AuthUser, id: string, dto: { nivel?: unknown; motivo?: unknown; visto?: unknown } | null | undefined) {
+    if (!UUID_RE.test(String(id))) throw new NotFoundException('Caso não encontrado.');
+    if (!ehNivel(dto?.nivel)) throw new BadRequestException('Escolha o nível: Imediato, Muito urgente, Urgente, Pouco urgente ou Não urgente.');
+    const para = Number(dto!.nivel) as Nivel;
+    const motivo = String(dto?.motivo ?? '').replace(/\s+/g, ' ').trim();
+    if (!motivo) throw new BadRequestException('Escreva o motivo da mudança do nível.');
+    if (motivo.length > 300) throw new BadRequestException('O motivo tem até 300 letras.');
+    const [caso] = await this.db
+      .select()
+      .from(atendimentoChamado)
+      .where(and(eq(atendimentoChamado.tenantId, user.tenantId), eq(atendimentoChamado.id, id)));
+    if (!caso) throw new NotFoundException('Caso não encontrado.');
+    if (caso.status !== 'aberto') throw new ConflictException('Este caso já foi resolvido.');
+    const ajustes = await ajustesDaTriagemDaLoja(this.db, user.tenantId, caso.unidadeId ?? null);
+    const antes = triagemParaATela(caso as any, new Date(), ajustes);
+    const mudouNoMeio = (t: ReturnType<typeof triagemParaATela>) =>
+      new ConflictException({
+        message: `O nível deste caso mudou agora há pouco: está em ${NOME_DO_NIVEL[t.nivel]}. Confira antes de mudar.`,
+        code: 'NIVEL_MUDOU',
+        triagem: t,
+      });
+    if (dto?.visto !== undefined && dto?.visto !== null && Number(dto.visto) !== antes.nivel) throw mudouNoMeio(antes);
+    if (para === antes.nivel) throw new BadRequestException(`O caso já está em ${NOME_DO_NIVEL[para]}.`);
+    const doSinais = antes.sinais.length ? (Math.min(...antes.sinais.map((s) => s.nivel)) as Nivel) : null;
+    if (doSinais != null && para > doSinais && user.categoria !== 'gerente' && user.categoria !== 'presidente')
+      throw new ForbiddenException(
+        `Os sinais deste caso pedem ${NOME_DO_NIVEL[doSinais]} no mínimo: descer abaixo disso é com o gerente ou o presidente.`,
+      );
+    const porNome = user.nome ?? null;
+    const manual = {
+      de: antes.nivel,
+      para,
+      motivo,
+      por: user.colaboradorId ?? null,
+      porNome,
+      em: new Date().toISOString(),
+      sinais: antes.sinais.map((s) => s.codigo),
+    };
+    const [row] = await this.db
+      .update(atendimentoChamado)
+      .set({ nivel: para, nivelDesde: sql`now()`, nivelManual: manual } as any)
+      .where(
+        and(
+          eq(atendimentoChamado.tenantId, user.tenantId),
+          eq(atendimentoChamado.id, id),
+          eq(atendimentoChamado.status, 'aberto'),
+          // o que decidiu o nível lido não mudou no meio (outra pessoa, um sinal novo que o robô somou, a volta para a fila).
+          // O relógio com 1 ms de folga: o banco guarda microssegundos e o Date do JS, milissegundos.
+          sql`${atendimentoChamado.nivel} is not distinct from ${caso.nivel ?? null}::smallint`,
+          caso.nivelDesde
+            ? sql`abs(extract(epoch from (${atendimentoChamado.nivelDesde} - ${new Date(caso.nivelDesde as any).toISOString()}::timestamptz))) < 0.001`
+            : sql`${atendimentoChamado.nivelDesde} is null`,
+          sql`coalesce(${atendimentoChamado.sinais}, 'null'::jsonb) = coalesce(${caso.sinais == null ? null : JSON.stringify(caso.sinais)}::jsonb, 'null'::jsonb)`,
+          sql`coalesce(${atendimentoChamado.nivelManual}, 'null'::jsonb) = coalesce(${caso.nivelManual == null ? null : JSON.stringify(caso.nivelManual)}::jsonb, 'null'::jsonb)`,
+        ),
+      )
+      .returning();
+    if (!row) {
+      const [atual] = await this.db
+        .select()
+        .from(atendimentoChamado)
+        .where(and(eq(atendimentoChamado.tenantId, user.tenantId), eq(atendimentoChamado.id, id)));
+      if (atual?.status === 'aberto') throw mudouNoMeio(triagemParaATela(atual as any, new Date(), ajustes));
+      throw await this.motivoDeNaoMexer(user.tenantId, id);
+    }
+    await this.auditoria?.registrar({
+      tenantId: user.tenantId,
+      unidadeId: caso.unidadeId ?? null,
+      atorId: user.colaboradorId,
+      atorPerfil: user.categoria,
+      tipo: 'atendimento',
+      acao: para < antes.nivel ? 'subiu_nivel_do_caso' : 'desceu_nivel_do_caso',
+      entidadeTipo: 'atendimento_chamado',
+      entidadeId: id,
+      detalhe: { de: antes.nivel, para, motivo, sinais: manual.sinais },
+      origem: 'web',
+    });
+    this.avisar(user.tenantId, id, 'nivel');
+    return { ok: true, id, triagem: triagemParaATela(row as any, new Date(), ajustes) };
   }
 
   // Veredito do cancelamento pedido pelo cliente. `aceita` cancela o pedido de

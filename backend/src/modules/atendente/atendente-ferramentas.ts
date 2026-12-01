@@ -47,6 +47,13 @@ export const FERRAMENTAS_DO_ATENDENTE = [
       ['pedidoNumero', 'O número do pedido que o cliente citou, ou vazio', 'string'],
       ['mensagem', 'Resumo curto do que o cliente quer, para o atendente', 'string'],
       ['urgente', 'true SÓ se o cliente está chateado, irritado ou reclamando com raiva; nos outros casos, false', 'boolean'],
+      // A TRIAGEM (mig 534, Q-4): a IA propõe o nível; o Regem confere os sinais e vale o maior. 0 = não propôs (TR-9).
+      [
+        'nivel',
+        'A urgência que você propõe, pela TRIAGEM das instruções: 1 Imediato, 2 Muito urgente, 3 Urgente, 4 Pouco urgente, 5 Não urgente; 0 se não souber',
+        'number',
+      ],
+      ['porque', 'Em poucas palavras, por que esse nível (vazio quando nivel = 0)', 'string'],
     ],
   ),
   ferramenta(
@@ -182,7 +189,16 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
     case 'chamar_atendente':
       return {
         rota: 'atendimento',
-        corpo: { tipo: texto(i.tipo), pedidoNumero: texto(i.pedidoNumero), mensagem: texto(i.mensagem), urgente: booleano(i.urgente), telefone: c.de, cliente: c.nome || '' },
+        corpo: {
+          tipo: texto(i.tipo),
+          pedidoNumero: texto(i.pedidoNumero),
+          mensagem: texto(i.mensagem),
+          urgente: booleano(i.urgente),
+          nivel: numero(i.nivel),
+          porque: texto(i.porque),
+          telefone: c.de,
+          cliente: c.nome || '',
+        },
       };
     case 'ver_pedido':
       return { rota: 'ver_pedido', query: { ...loja, motivo: texto(i.motivo) } };
