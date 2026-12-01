@@ -218,6 +218,118 @@ export function partesSemMaquininhaParaConfirmar(
 }
 
 /**
+ * Uma parte da venda que o operador confirmou ter RECEBIDO POR FORA da maquininha (FIN-R5-03, rodada 9) — presa à chave da venda,
+ * à posição da parte, à forma e ao valor. Enquanto existe, essa parte NÃO vai à maquininha: o TEF religado antes de a venda fechar
+ * fazia o "Receber" seguinte cobrar R$ 25,90 de novo (o cliente pagava R$ 71,80 por R$ 45,90). Só sai por decisão explícita
+ * ("Não recebi — cobrar na maquininha" ou "desfazer") ou com a venda gravada.
+ */
+export type RecebidoFora = { chave: string; parte: number; formaId: string; centavos: number };
+
+/**
+ * As partes recebidas por fora (`marcas`, desta venda) contra o pagamento de agora: cada marca vale só para a MESMA parte (posição,
+ * forma e valor). Outra arrumação — dividir diferente, trocar a forma, mudar o valor — para a venda até o operador receber igual
+ * ou desfazer a marca (nunca a cobra por engano). `fora[i]`: a parte i foi recebida por fora.
+ */
+export function planoDoRecebidoFora(
+  marcas: RecebidoFora[],
+  partes: ParteDoPagamento[],
+): { tipo: 'bloquear'; motivo: string; divergentes: RecebidoFora[] } | { tipo: 'seguir'; fora: boolean[] } {
+  const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const divergentes = marcas.filter((m) => {
+    const p = partes[m.parte];
+    return !p || p.formaId !== m.formaId || p.centavos !== m.centavos;
+  });
+  if (divergentes.length)
+    return {
+      tipo: 'bloquear',
+      motivo: `${divergentes.map((m) => brl(m.centavos)).join(' e ')} desta venda já ${divergentes.length > 1 ? 'foram recebidos' : 'foi recebido'} por fora da maquininha, e o pagamento mudou. Receba com a mesma divisão; se esse valor NÃO foi recebido, desfaça a marca.`,
+      divergentes,
+    };
+  return { tipo: 'seguir', fora: partes.map((_, i) => marcas.some((m) => m.parte === i)) };
+}
+
+/**
+ * As partes recebidas por fora que, com o TEF LIGADO (ele voltou antes de a venda fechar), só seguem com a senha de um gestor
+ * (FIN-R5-03, rodada 9) — nunca voltam à maquininha. A MESMA regra do servidor (`partesForaQuePedemGestor` em
+ * `backend/src/modules/tef/pagamentos-da-venda.ts` — V74). `fora` é o do `planoDoRecebidoFora`; `usar`, o do `planoDaMaquininha`.
+ */
+export function partesForaQuePedemGestor(
+  fora: boolean[],
+  tipos: (string | null | undefined)[],
+  usar: (CobrancaDaMaquininha | null)[],
+  tefLigado: boolean,
+): number[] {
+  if (!tefLigado) return [];
+  return fora.map((_, i) => i).filter((i) => fora[i] && !usar[i] && vaiAMaquininha(tipos[i]));
+}
+
+/**
+ * O PEDIDO EM RECEBIMENTO guardado na sessão desta aba (FIN-R5-03, rodada 9 — V149): a chave da venda, os itens, as cobranças da
+ * maquininha e as partes recebidas por fora. Recarregar a página perdia tudo isso — a aprovação ficava solta e a parte recebida por
+ * fora era cobrada de novo no pedido refeito. Preso à pessoa e à loja (`donoDoRecebimento`); vale 12 h; volta para "Em espera".
+ */
+export type PedidoEmRecebimento<I = unknown> = {
+  chave: string;
+  carrinho: I[];
+  taxa: boolean;
+  naMesa: boolean;
+  mesa: string;
+  viagem: boolean;
+  tef: CobrancaDaMaquininha[];
+  fora: RecebidoFora[];
+};
+export type ArmazemDaAba = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+export const CHAVE_DOS_RECEBIMENTOS = 'regem:pdv:recebimentos';
+export const VALIDADE_DO_RECEBIMENTO_MS = 12 * 60 * 60 * 1000;
+
+export const donoDoRecebimento = (colaboradorId: string | null | undefined, unidadeId: string | null | undefined) =>
+  `${colaboradorId ?? ''}|${unidadeId ?? ''}`;
+
+// Um registro por dono (pessoa|loja): quem entra depois na mesma aba não apaga o pedido em recebimento de quem saiu.
+function lerTodos(armazem: ArmazemDaAba): Record<string, { em: number; pedidos: unknown[] }> {
+  try {
+    const g = JSON.parse(armazem.getItem(CHAVE_DOS_RECEBIMENTOS) || 'null');
+    return g && typeof g === 'object' && !Array.isArray(g) ? g : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Os pedidos em recebimento guardados para este dono, se ainda valem; os de outro dono (outra pessoa, outra loja) não voltam. */
+export function recebimentosGuardados<I = unknown>(armazem: ArmazemDaAba | null, dono: string, agora: number = Date.now()): PedidoEmRecebimento<I>[] {
+  if (!armazem) return [];
+  const g = lerTodos(armazem)[dono];
+  if (!g || !(agora - Number(g.em) < VALIDADE_DO_RECEBIMENTO_MS) || !Array.isArray(g.pedidos)) return [];
+  return g.pedidos.filter(
+    (p: any) => p && typeof p.chave === 'string' && Array.isArray(p.carrinho) && Array.isArray(p.tef) && Array.isArray(p.fora) && (p.tef.length || p.fora.length),
+  ) as PedidoEmRecebimento<I>[];
+}
+
+/** Guarda os pedidos deste dono que têm cobrança na maquininha ou parte recebida por fora; sem nenhum, tira só os dele. */
+export function guardarRecebimentos(armazem: ArmazemDaAba | null, dono: string, pedidos: PedidoEmRecebimento[], agora: number = Date.now()): void {
+  if (!armazem) return;
+  try {
+    const todos = lerTodos(armazem);
+    const valem = pedidos.filter((p) => p.chave && (p.tef.length || p.fora.length));
+    if (valem.length) todos[dono] = { em: agora, pedidos: valem };
+    else delete todos[dono];
+    if (Object.keys(todos).length) armazem.setItem(CHAVE_DOS_RECEBIMENTOS, JSON.stringify(todos));
+    else armazem.removeItem(CHAVE_DOS_RECEBIMENTOS);
+  } catch {
+    /* sessão cheia ou bloqueada: o PDV segue sem a proteção do recarregar */
+  }
+}
+
+/** A sessão do navegador (só desta aba), ou `null` fora dele / bloqueada. */
+export function sessaoDaAba(): ArmazemDaAba | null {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * O que fazer na maquininha ao receber (FIN-R1-04, FIN-R2-09/10/25). As cobranças que já existem para ESTA venda (conferidas
  * na API logo antes) nunca ficam soltas:
  *  • a de resultado desconhecido para tudo — confira a maquininha antes de cobrar de novo;
