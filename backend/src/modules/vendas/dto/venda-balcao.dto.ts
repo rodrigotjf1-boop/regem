@@ -10,6 +10,7 @@ import {
   IsString,
   IsUUID,
   Matches,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -111,6 +112,13 @@ export class VendaBalcaoDto {
   @IsOptional()
   @IsInt()
   totalCentavosDaTela?: number;
+
+  // A senha do gestor que libera a parte recebida POR FORA da maquininha quando o TEF voltou a ficar ligado antes de a venda fechar
+  // (FIN-R5-03, rodada 9). Digitada no diálogo do PDV (`useSenhaSemSalvar`, V54); conferida na transação da venda; nunca vai a log.
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  senhaGestor?: string;
 
   // Encomenda de atacado (mig 185): data combinada de entrega/retirada (YYYY-MM-DD).
   // Presente = itens de atacado que passam do estoque disponível têm o excedente

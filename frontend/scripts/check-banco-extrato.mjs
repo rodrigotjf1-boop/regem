@@ -74,7 +74,18 @@ try {
   assert.match(tela, /textoDoConflitoDoSaldo\(c\.saldoConflito\)/, 'o arquivo repetido também mostra o conflito do saldo');
   assert.match(tela, /o arquivo traz o saldo do banco/, 'a prévia diz quando só o saldo é novo');
   console.log('  ✓ o saldo novo importa e o conflito do saldo aparece');
-  console.log('check:banco-extrato ok (8)');
+
+  // ── rodada 9 ──
+  // FIN-R9-01: a gravação leva a loja e o vínculo DA PRÉVIA (nunca só o seletor, que é um para todas as abas), a confirmação diz a
+  // loja, e o 409 oferece conferir de novo.
+  assert.match(tela, /api\.bancoImportarExtrato\(arquivo, previa\)/, 'a gravação manda a loja e o vínculo da prévia');
+  assert.match(tela, /loja: conf\.loja\?\.id, vinculo: conf\.vinculo/, 'a loja e o vínculo saem da prévia que a tela mostrou');
+  assert.match(tela, /\['Loja', lojaTxt\]/, 'a prévia e a confirmação mostram a loja');
+  assert.match(tela, /Conferir de novo/, 'a gravação recusada oferece conferir de novo');
+  const api = readFileSync(join(src, 'lib', 'api.ts'), 'utf8');
+  assert.match(api, /bancoImportarExtrato: \(file: File, previa\?: \{ loja\?: string; vinculo\?: string \}\)/, 'a API do extrato recebe o vínculo');
+  console.log('  ✓ a gravação vai para a loja da prévia (e a confirmação diz qual)');
+  console.log('check:banco-extrato ok (9)');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

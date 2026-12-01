@@ -13,6 +13,13 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
+  e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
+  valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409
+  `TEF_FORA_PEDE_GESTOR`; a auditoria grava quem liberou) — o diálogo ganhou os modos "A maquininha voltou…" e "Esta venda
+  tem valor recebido por fora". **Vai no `.zip`** (API e PDV da loja); o `tef-worker.mjs` não mudou. Extrato: a gravação vai
+  para a loja que a prévia conferiu (outra aba com outra loja → 409 pedindo nova conferência) e o OFX só com saldo de
+  período longo volta a avisar o período sem lançamento com venda. **Só nuvem**.
 - **Auditoria do Financeiro, rodada 8 — TEF e PDV (01/12; #1554, #1555; sem migration; ERR-1015 e reincidências de ERR-885
   e 897).** Com parte da venda aprovada na maquininha e o TEF desligado antes da outra, o servidor só grava a parte sem
   cobrança com a marca `recebidoForaDaMaquininha` (409 `TEF_PARTE_SEM_COBRANCA` sem ela) e o PDV não finaliza mais sozinho:

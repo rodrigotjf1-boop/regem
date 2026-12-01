@@ -924,6 +924,38 @@ descrever('Banco e repasses (Postgres)', () => {
     expect(await svc.conferir(sp.t, null, arq)).toMatchObject({ caso: 'ok', buraco: null });
   });
 
+  it('FIN-R9-02: o OFX só com o SALDO e o período de movimentos DITO — o período inteiro vazio com venda avisa (Manaus perto da meia-noite); curto ou sem venda, não', async () => {
+    const soSaldo = (de: string, ate: string) => sgml([], { de, ate, saldo: '100,00', asof: ate });
+    const lojaDeManaus = async () => {
+      const e = await novaEmpresa();
+      await admin.query(`update unidade set timezone = 'America/Manaus' where id = $1`, [e.lojas[0]]);
+      return e;
+    };
+    const vendeu = (e: { t: string; lojas: string[] }, quando: string) =>
+      admin.query(`insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', 50, $3)`, [e.t, e.lojas[0], quando]);
+    // A venda das 22h de 14/11 em Manaus (02h UTC de 15/11): o arquivo de 09/11 a 17/11 sem NENHUM movimento avisa o período inteiro.
+    const m = await lojaDeManaus();
+    await vendeu(m, '2026-11-15T02:00:00Z');
+    expect(await svc.conferir(m.t, null, soSaldo('20261109', '20261117'))).toMatchObject({ caso: 'buraco', saldoFinal: 10000, buraco: { de: '2026-11-09', ate: '2026-11-17' } });
+    // Com 1 linha em 09/11, como antes: avisa 10/11 a 17/11.
+    const umaLinha = sgml([{ d: '20261109', v: '1,00', f: 'R9-1', m: 'PIX' }], { de: '20261109', ate: '20261117', saldo: '100,00', asof: '20261117' });
+    expect(await svc.conferir(m.t, null, umaLinha)).toMatchObject({ caso: 'buraco', buraco: { de: '2026-11-10', ate: '2026-11-17' } });
+    // O saldo isolado (o período curto, de um dia): nada a avisar.
+    expect(await svc.conferir(m.t, null, soSaldo('20261114', '20261114'))).toMatchObject({ caso: 'ok', buraco: null });
+    // O período longo SEM venda: nada a avisar.
+    const semVenda = await lojaDeManaus();
+    expect(await svc.conferir(semVenda.t, null, soSaldo('20261109', '20261117'))).toMatchObject({ caso: 'ok', buraco: null });
+    // Perto da meia-noite de Manaus: 00h30 de 18/11 (04h30 UTC) já é depois do período; 23h30 de 17/11 (03h30 UTC de 18/11), dentro.
+    const meiaNoite = await lojaDeManaus();
+    await vendeu(meiaNoite, '2026-11-18T04:30:00Z');
+    expect(await svc.conferir(meiaNoite.t, null, soSaldo('20261109', '20261117'))).toMatchObject({ caso: 'ok', buraco: null });
+    await vendeu(meiaNoite, '2026-11-18T03:30:00Z');
+    expect(await svc.conferir(meiaNoite.t, null, soSaldo('20261109', '20261117'))).toMatchObject({ caso: 'buraco', buraco: { de: '2026-11-09', ate: '2026-11-17' } });
+    // Importar o do aviso: o saldo fica e o trecho fica marcado.
+    expect(await svc.importar(meiaNoite.user, null, soSaldo('20261109', '20261117'))).toMatchObject({ novos: 0, saldo: true, buraco: { de: '2026-11-09', ate: '2026-11-17' } });
+    expect(await q(`select buraco_de::text as de, buraco_ate::text as ate from banco_importacao where tenant_id = $1`, [meiaNoite.t])).toEqual([{ de: '2026-11-09', ate: '2026-11-17' }]);
+  });
+
   // FIN-R3-14 (rodada 3): o arquivo com dois meses da mesma conta. "Último extrato" abria o mês ANTERIOR (o período e o saldo eram
   // os da 1ª resposta do arquivo).
   it('FIN-R3-14: arquivo com outubro e novembro da mesma conta — a tela abre em novembro e o saldo gravado é o de novembro', async () => {
@@ -1332,6 +1364,47 @@ descrever('Banco e repasses (Postgres)', () => {
       expect((await pdf.json()).message).toContain('Ele veio em PDF');
       const conf = await enviar('importar/conferir', Buffer.from('%PDF-1.7'), user);
       expect(await conf.json()).toMatchObject({ caso: 'nao_abre' });
+    });
+
+    // FIN-R9-01 (rodada 9): o seletor de loja é UM para todas as abas — a aba que conferiu na loja A grava depois de outra aba
+    // trocar para B. O envio leva a loja e o vínculo da prévia; o cabeçalho (o seletor de agora) não manda mais na gravação.
+    const enviarCom = (rota: string, arq: Buffer, u: any, loja: string, campos: Record<string, string> = {}) => {
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(arq)]), 'extrato.ofx');
+      for (const [k, v] of Object.entries(campos)) form.append(k, v);
+      return fetch(`${url}/banco-repasses/${rota}`, { method: 'POST', headers: { ...como(u), 'x-unidade-id': loja }, body: form });
+    };
+
+    it('FIN-R9-01: duas abas — a confirmação da prévia da loja A grava em A com o seletor em B; outra loja ou conta = 409; nada em B', async () => {
+      const { t, user, lojas } = await novaEmpresa(3);
+      const [A, B, C] = lojas;
+      const contaDe = (loja: string) => q(`select id from banco_conta where tenant_id = $1 and unidade_id = $2`, [t, loja]);
+      // A e C já têm a conta (C com outra, final 7306); B não tem.
+      await enviarCom('importar', sgml([{ d: '20261110', v: '1,00', f: 'AB-0', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110' }), user, A);
+      await enviarCom('importar', sgml([{ d: '20261110', v: '2,00', f: 'CB-0', m: 'PIX' }], { conta: '55555-7306' }), user, C);
+      const arq = sgml([{ d: '20261111', v: '5,00', f: 'AB-5', m: 'PIX A' }], { de: '20261111', ate: '20261111', saldo: '105,00', asof: '20261111' });
+      // Aba 1: a prévia na loja A — devolve a loja e o vínculo.
+      const previa: any = await (await enviarCom('importar/conferir', arq, user, A)).json();
+      expect(previa).toMatchObject({ caso: 'ok', novos: 1, loja: { id: A, nome: 'Loja 1' } });
+      expect(previa.vinculo).toMatch(/^[0-9a-f]{64}$/);
+      // A aba 2 trocou o seletor para B; a aba 1 confirma: grava em A (antes: em B, criando a conta de B).
+      const r = await enviarCom('importar', arq, user, B, { loja: A, vinculo: previa.vinculo });
+      expect(r.status).toBe(201);
+      expect(await r.json()).toMatchObject({ novos: 1, saldo: true });
+      expect((await q(`select l.valor_centavos::int as v from banco_lancamento l join banco_conta c on c.id = l.conta_id where c.unidade_id = $1 order by 1`, [A])).map((x) => x.v)).toEqual([100, 500]);
+      expect(await contaDe(B)).toHaveLength(0);
+      // O vínculo de A levado a outra loja (C, com outra conta; B, sem conta): 409 pedindo nova conferência — nada gravado.
+      for (const outra of [C, B]) {
+        const r409 = await enviarCom('importar', arq, user, outra, { loja: outra, vinculo: previa.vinculo });
+        expect(r409.status).toBe(409);
+        expect((await r409.json()).message).toContain('Confira o arquivo de novo');
+      }
+      expect(await contaDe(B)).toHaveLength(0);
+      expect(await q(`select 1 from banco_lancamento l join banco_conta c on c.id = l.conta_id where c.unidade_id = $1`, [C])).toHaveLength(1);
+      // Outro arquivo com o vínculo desta prévia: 409. O vínculo fora do formato: 400.
+      const outroArq = sgml([{ d: '20261111', v: '6,00', f: 'AB-6', m: 'PIX' }], { de: '20261111', ate: '20261111' });
+      expect((await enviarCom('importar', outroArq, user, A, { loja: A, vinculo: previa.vinculo })).status).toBe(409);
+      expect((await enviarCom('importar', arq, user, A, { loja: A, vinculo: 'x' })).status).toBe(400);
     });
 
     it('arquivo de outra conta na gravação: 409 com a frase', async () => {
