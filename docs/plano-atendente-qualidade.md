@@ -150,7 +150,9 @@ do nível na lista e no caso, o "por quê" e os avisos pelo nível (de novo a ca
 conferências, 16 larguras com o caso, o diálogo e a gaveta abertos).
 **Divergências do protótipo:** (1) o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
 nível, cada subida pela espera com a hora e o aviso ao gerente —, não por cada sinal que chegou (a mudança à mão também está na
-auditoria); (2) no app, "Mudar o nível" ainda não existe (só no computador); (3) nos ajustes, o "Imediato: já", o prazo da
+auditoria); (2) no app, "Mudar o nível" ~~ainda não existe~~ — **feito em 01/12** (sem migration): o botão junto do "Por que" (a barra de
+baixo já tem Pegar, Passar, Aguardar e Resolver) abre a folha com os 5 níveis, o aviso de descer abaixo dos sinais e o motivo
+obrigatório, pela MESMA rota do computador (com o `visto` e o 409 `NIVEL_MUDOU`); acumula para o próximo APK; (3) nos ajustes, o "Imediato: já", o prazo da
 plataforma e o "sempre vale" vão como notas dos grupos, não como linhas fixas.
 
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
@@ -322,6 +324,8 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
 - **C14** (mudar a forma de pagamento) e **E4** (CPF na nota): "é coisa que o atendente virtual resolve".
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
-  endereço e de uma troca de tipo.
+  endereço e de uma troca de tipo. **Feita em 01/12 (sem migration; instruções .f50):** saíram as marcas "já mudou os itens"
+  (3A), "já mudou o endereço" (decisão 8) e "já trocou o tipo" (RE-5) de `robo-mudanca.ts`/`robo-pedido.service.ts`; fica só a
+  "uma por vez" (a mudança anterior ainda com a loja). Os testes com banco provam a segunda mudança de item, de endereço e de tipo.
 - **Q7:** a troca da VPS ficou para a noite de 02/12; o "nunca instantâneo" se calibra depois dela.
 - **Q8:** fora do plano (acima).

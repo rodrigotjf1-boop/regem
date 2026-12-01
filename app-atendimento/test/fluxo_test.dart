@@ -10,6 +10,7 @@ import 'package:regem_atendimento/api.dart';
 import 'package:regem_atendimento/avisos.dart';
 import 'package:regem_atendimento/main.dart';
 import 'package:regem_atendimento/telas/botao_copiloto.dart';
+import 'package:regem_atendimento/telas/mudar_o_nivel.dart';
 
 // O FLUXO DO APP contra um servidor FALSO que confere o que o app manda como o servidor de verdade confere: o pareamento
 // pelo código (com `tipo: atendimento`), a entrada com o PIN levando os cabeçalhos do celular, a fila com o token E os
@@ -117,6 +118,23 @@ class ServidorFalso {
           return _json({'ok': true}, 201);
         case 'resolver':
           casos.remove(c);
+          return _json({'ok': true}, 201);
+        // "Mudar o nível" (a triagem, TR-5), como o servidor de verdade: o motivo obrigatório; o `visto` diferente do nível de
+        // agora → 409 NIVEL_MUDOU (nada gravado); descer abaixo dos sinais só gerente e presidente (403).
+        case 'nivel':
+          final tri = c['triagem'] as Map;
+          final motivo = '${corpo['motivo'] ?? ''}'.trim();
+          if (motivo.isEmpty) return _json({'message': 'Escreva o motivo da mudança do nível.'}, 400);
+          if (corpo['visto'] != tri['nivel']) {
+            return _json({'message': 'O nível deste caso mudou agora há pouco. Confira antes de mudar.', 'code': 'NIVEL_MUDOU'}, 409);
+          }
+          final niveis = ((tri['sinais'] as List?) ?? const []).map((s) => (s as Map)['nivel'] as int).toList();
+          final minimo = niveis.isEmpty ? null : niveis.reduce((a, b) => a < b ? a : b);
+          if (minimo != null && (corpo['nivel'] as int) > minimo && categoria != 'gerente' && categoria != 'presidente') {
+            return _json({'message': 'Descer abaixo dos sinais é com o gerente ou o presidente.'}, 403);
+          }
+          tri['nivel'] = corpo['nivel'];
+          tri['porque'] = 'mudado à mão por Ana Gerente: $motivo';
           return _json({'ok': true}, 201);
         case 'disputa':
           (c['detalhe'] as Map)['resposta'] = {'acao': corpo['acao'], 'motivo': corpo['motivo'], 'por': 'Ana Gerente'};
@@ -372,6 +390,66 @@ void main() {
     await esperar(t, 10);
     expect(servidor.pedidos.any((r) => r.url.path.endsWith('/atendimento/c1/resolver')), isTrue);
     expect(find.text('Carlos'), findsNothing);
+    await fechar(t);
+  });
+
+  testWidgets('"Mudar o nível": sem nível nem motivo não manda; com eles, o servidor recebe o nível, o motivo e o que a pessoa viu', (t) async {
+    celular(t);
+    servidor.casos.add({
+      ...casoDoWhatsapp(),
+      'triagem': {
+        'nivel': 2,
+        'porque': 'Item faltando depois da entrega',
+        'sinais': [
+          {'codigo': 'item_faltando', 'nivel': 3, 'texto': 'Item faltando'},
+        ],
+      },
+    });
+    await parearEEntrar(t);
+    await t.tap(find.text('Pegar'));
+    await esperar(t, 10);
+    expect(find.text('Por que Muito urgente: Item faltando depois da entrega'), findsOneWidget);
+    await t.tap(find.widgetWithText(TextButton, 'Mudar o nível'));
+    await esperar(t);
+    expect(find.text('🟠 Muito urgente (o de agora)'), findsOneWidget);
+    // Sem escolher nem escrever: os dois avisos e nada sai.
+    await t.tap(find.widgetWithText(FilledButton, 'Mudar o nível'));
+    await esperar(t);
+    expect(find.text('Escolha o nível novo.'), findsOneWidget);
+    expect(find.text('Escreva o motivo: ele fica na auditoria.'), findsOneWidget);
+    expect(servidor.pedidos.any((r) => r.url.path.endsWith('/atendimento/c1/nivel')), isFalse);
+    // Descer abaixo dos sinais (Pouco urgente < Urgente): o aviso antes; a gerente pode (o servidor confere).
+    await t.tap(find.text('🟢 Pouco urgente'));
+    await esperar(t);
+    expect(find.textContaining('Abaixo do que os sinais pedem (Urgente)'), findsOneWidget);
+    await t.tap(find.text('🟡 Urgente'));
+    await esperar(t);
+    expect(find.textContaining('Abaixo do que os sinais pedem'), findsNothing);
+    await t.enterText(find.descendant(of: find.byType(MudarONivel), matching: find.byType(TextField)), 'falei com o cliente, ele espera');
+    await t.tap(find.widgetWithText(FilledButton, 'Mudar o nível'));
+    await esperar(t, 10);
+    final pedido = servidor.pedidos.lastWhere((r) => r.url.path.endsWith('/atendimento/c1/nivel'));
+    expect(jsonDecode(pedido.body), {'nivel': 3, 'motivo': 'falei com o cliente, ele espera', 'visto': 2});
+    expect(find.text('Nível mudado para Urgente. Ficou na auditoria com o motivo.'), findsOneWidget);
+    await fechar(t);
+  });
+
+  testWidgets('"Mudar o nível" com o caso mudado no meio: o servidor recusa (NIVEL_MUDOU), o app avisa e relê', (t) async {
+    celular(t);
+    servidor.casos.add({...casoDoWhatsapp(), 'triagem': {'nivel': 3, 'porque': 'Atraso', 'sinais': []}});
+    await parearEEntrar(t);
+    await t.tap(find.text('Pegar'));
+    await esperar(t, 10);
+    await t.tap(find.widgetWithText(TextButton, 'Mudar o nível'));
+    await esperar(t);
+    // Enquanto a folha está aberta, o caso subiu pela espera (outra pessoa, um sinal, o relógio).
+    (servidor.casos.first['triagem'] as Map)['nivel'] = 2;
+    await t.tap(find.text('🔴 Imediato'));
+    await t.enterText(find.descendant(of: find.byType(MudarONivel), matching: find.byType(TextField)), 'cliente passou mal');
+    await t.tap(find.widgetWithText(FilledButton, 'Mudar o nível'));
+    await esperar(t, 10);
+    expect(find.text('O nível deste caso mudou agora há pouco. Confira antes de mudar.'), findsOneWidget);
+    expect((servidor.casos.first['triagem'] as Map)['nivel'], 2);
     await fechar(t);
   });
 

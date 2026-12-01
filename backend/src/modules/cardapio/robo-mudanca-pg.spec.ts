@@ -343,10 +343,19 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     expect(enviados).toHaveLength(n);
     expect(await alteracoes(p.id)).toHaveLength(1);
 
-    // Uma mudança por pedido (3A): a segunda vai para a equipe, com a pergunta antes.
-    r = await robo.mexerNosItens(c, { acao: 'pedido_tirar', linha: 2 });
-    expect(r).toMatchObject({ ok: false, motivo: 'ja_mudou', chamaEquipe: true, opcoes: ['Sim, quero ajuda', 'Não, obrigado'] });
-    expect(((await robo.ver(c)) as any).pedidoFeito).toMatchObject({ podeMudar: false, motivo: 'ja_mudou' });
+    // C15 (decisão do dono, 01/12/2026): sem limite por pedido — a segunda mudança passa pela conferência de novo e grava
+    // a segunda alteração (antes, a 3A de 03/11 mandava a segunda para a equipe).
+    const depois: any = ((await robo.ver(c)) as any).pedidoFeito;
+    expect(depois).toMatchObject({ podeMudar: true, total: 'R$ 57,00' });
+    const suco = depois.itens.find((i: any) => String(i.item).includes('Suco')).linha;
+    r = await robo.mexerNosItens(c, { acao: 'pedido_tirar', linha: suco });
+    expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca' } });
+    expect(await alteracoes(p.id)).toHaveLength(1);
+    r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+    expect(r).toMatchObject({ ok: true, feito: 'mudança feita no pedido' });
+    expect((await q(`select total::float8 as total, troco_para::float8 as troco from pedido_externo where id = $1`, [p.id]))[0]).toEqual({ total: 50, troco: 100 });
+    expect((await daVenda(p.comandaId)).map((x: any) => x.descricao).sort()).toEqual(['Batata de teste', 'X-Bacon de teste']);
+    expect((await alteracoes(p.id)).filter((x: any) => x.situacao === 'aplicada')).toHaveLength(2);
   });
 
   it('os itens do pedido feito vêm na ordem do resumo do cliente (não na do id); o pedido de OUTRO cliente nunca aparece', async () => {
@@ -640,9 +649,18 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     // O endereço novo entrou no cadastro do cliente (o próximo pedido já o oferece).
     expect((await q(`select logradouro, numero from cliente_endereco where cliente_id = $1`, [ped.cliente_id])).map((x: any) => `${x.logradouro}, ${x.numero}`)).toContain('Rua Ipê, 45');
 
-    // Uma mudança de endereço por pedido; a de item continua valendo (cada uma por si).
+    // C15 (01/12/2026): o endereço muda de novo (o cliente errou outra vez) — a conferência de novo, sem limite por pedido.
     r = await robo.mexerNosItens(c, { acao: 'pedido_endereco' });
-    expect(r).toMatchObject({ ok: false, motivo: 'ja_mudou_endereco', chamaEquipe: true });
+    expect(r).toMatchObject({ ok: true, proximo: { campo: 'endereco_da_mudanca' } });
+    r = await robo.definirEntrega(c, { rua: 'Rua das Flores', numero: '120', bairro: 'centro' });
+    expect(r).toMatchObject({ ok: true, proximo: { campo: 'referencia_da_mudanca' } });
+    r = await robo.definirEntrega(c, { referencia: 'Sem referência' });
+    expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca' } });
+    r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+    expect(r).toMatchObject({ ok: true, feito: 'mudança feita no pedido' });
+    expect((await q(`select endereco_rua, taxa_entrega::float8 as taxa, total::float8 as total from pedido_externo where id = $1`, [p.id]))[0]).toEqual({ endereco_rua: 'Rua das Flores', taxa: 6, total: 45 });
+    expect((await alteracoes(p.id)).filter((x: any) => x.situacao === 'aplicada')).toHaveLength(2);
+    // E a de item, depois das duas de endereço.
     r = await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' });
     expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca' } });
   });
@@ -1339,9 +1357,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await viasDoCaixa(p.comandaId, '@CBD AGORA E ENTREGA')).toBeGreaterThan(0);
       expect(await viasDoCaixa(p.comandaId, '@B ENTREGAR EM:')).toBeGreaterThan(0);
 
-      // RE-5: uma troca de tipo por pedido; mudar o endereço depois é a mudança de endereço (uma) — e ela ainda vale.
+      // C15 (01/12/2026): a troca de tipo de novo (a RE-5 limitava a uma por pedido) chega à conferência; e o endereço também.
       r = await robo.mexerNosItens(c, { acao: 'pedido_virar_retirada' });
-      expect(r).toMatchObject({ ok: false, motivo: 'ja_trocou_tipo', chamaEquipe: true });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca' } });
       r = await robo.mexerNosItens(c, { acao: 'pedido_endereco' });
       expect(r).toMatchObject({ ok: true, proximo: { campo: 'endereco_da_mudanca' } });
     });

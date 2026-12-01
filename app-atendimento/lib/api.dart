@@ -257,6 +257,12 @@ class Api {
   static Future<void> aguardar(String id, bool aguardando) => _chamar('POST', '/atendimento/$id/aguardar', corpo: {'aguardando': aguardando});
   static Future<void> resolver(String id) => _chamar('POST', '/atendimento/$id/resolver');
 
+  /// "Mudar o nível" (a triagem, TR-5): o nível novo, o motivo (obrigatório, fica na auditoria) e o nível que a pessoa viu
+  /// (`visto`) — se o caso mudou no meio, o servidor recusa com 409 `NIVEL_MUDOU`; descer abaixo dos sinais só gerente e
+  /// presidente (o servidor confere).
+  static Future<void> mudarNivel(String id, int nivel, String motivo, int visto) =>
+      _chamar('POST', '/atendimento/$id/nivel', corpo: {'nivel': nivel, 'motivo': motivo, 'visto': visto});
+
   /// Disputa do iFood: `corpo` com `acao` (aceitar | recusar | propor), o motivo, a proposta e o `pin` de quem decide.
   static Future<Map<String, dynamic>> responderDisputa(String id, Map<String, dynamic> corpo) async =>
       await _chamar('POST', '/atendimento/$id/disputa', corpo: corpo) as Map<String, dynamic>;
