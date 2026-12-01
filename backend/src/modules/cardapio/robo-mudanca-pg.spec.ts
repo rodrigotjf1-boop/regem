@@ -125,6 +125,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     for (const m of DO_ROBO) await aplicar(m);
     // "O cliente cancela pelo atendente" (mig 529, C12): a coluna da robo_config (só nuvem; o banco do CI é de loja — V44).
     await aplicar('529_cliente_cancela_pelo_atendente.sql');
+    // Os avisos ao app do entregador (mig 391, só nuvem): o recado do cliente com o pedido na rua (C9, RE-7) — ERR-273.
+    await aplicar('391_avisos_ao_entregador.sql');
     // "Servidor da loja ligado" (V53) e a versão dele: tabelas da nuvem (o banco do CI é de loja — V44).
     for (const t of ['edge_status', 'edge_heartbeat'])
       await pool
@@ -158,7 +160,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     if (antes.edge !== undefined) process.env.EDGE_MODE = antes.edge;
     if (antes.osrm !== undefined) process.env.OSRM_URL = antes.osrm;
     if (empresas.length) {
-      for (const t of ['atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
+      for (const t of ['entregador_aviso', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
         'cashback_movimento', 'cashback_saldo', 'cashback_plano', 'pedido_externo', 'lancamento_caixa', 'comanda', 'cliente_endereco', 'cliente',
         'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config', 'produto', 'categoria_produto', 'equipamento', 'edge_heartbeat', 'edge_comando',
         'colaborador', 'funcao', 'unidade'])
@@ -1434,6 +1436,61 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       enviados.length = 0;
       await robo.avisarDecisoesDasMudancas();
       expect(l.doCliente()).toEqual([{ para: l.celular, texto: '✅ A loja confirmou: o pedido nº 57 agora é para retirar aqui na loja.\nTotal: R$ 39,00 · troco para R$ 50,00.' }]);
+    });
+
+    it('RE-7: a observação com o pedido na loja — a conferência sem troco e sem trava; "Pode alterar" soma à observação e a via de quem leva sai com ela', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      expect(((await roboComTrava.ver(c)) as any).pedidoFeito.comoPorObservacao).toContain('acao = pedido_observacao');
+      let r: any = await roboComTrava.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar, bebê dormindo' });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca', opcoes: ['Pode alterar', 'Deixar como estava'] } });
+      expect(ultimo().texto).toBe(
+        ['Mudança no pedido nº 57', '📝 Para o entregador: não buzinar, bebê dormindo', 'Total: R$ 45,00 (não muda)', '', 'Confere a mudança 👇'].join('\n'),
+      );
+      // A cozinha não é segurada por uma observação para o entregador.
+      expect((await q(`select count(*)::int as n from pedido_trava where pedido_id = $1`, [p.id]))[0].n).toBe(0);
+      r = await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'mudança feita no pedido' });
+      expect(ultimo().texto).toBe('✅ Pronto! Anotei no pedido nº 57 para o entregador: "não buzinar, bebê dormindo".');
+      expect((await q(`select observacao, total::float8 as total from pedido_externo where id = $1`, [p.id]))[0]).toEqual({ observacao: 'não buzinar, bebê dormindo', total: 45 });
+      const [a] = await alteracoes(p.id);
+      expect(a).toMatchObject({ origem: 'robo', situacao: 'aplicada', pedido: { observacao: 'não buzinar, bebê dormindo' } });
+      expect(a.mudanca.observacao).toEqual({ de: null, nova: 'não buzinar, bebê dormindo', para: 'não buzinar, bebê dormindo' });
+      // A via de quem leva com a observação; a cozinha sem via nem aviso.
+      expect(await viasDoCaixa(p.comandaId, '@B OBS PARA O ENTREGADOR:')).toBeGreaterThan(0);
+      expect((await q(`select count(*)::int as n from impressao_job where comanda_id = $1 and via = 'producao' and conteudo like '%@CBD4 ALTERADO%'`, [p.comandaId]))[0].n).toBe(0);
+      expect((await q(`select count(*)::int as n from producao_pedido where comanda_id = $1 and alterado_em is not null`, [p.comandaId]))[0].n).toBe(0);
+      // Outra observação soma à de antes (a primeira nunca some).
+      await roboComTrava.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'interfone 302' });
+      await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect((await q(`select observacao from pedido_externo where id = $1`, [p.id]))[0].observacao).toBe('não buzinar, bebê dormindo · interfone 302');
+    });
+
+    it('RE-7: o pedido já saiu — o recado vai ao app do entregador da loja; sem entregador, a equipe; a gravação da loja antiga recusa', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      await q(`update pedido_externo set status = 'despachado' where id = $1`, [p.id]);
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar' });
+      expect(r).toMatchObject({ ok: false, motivo: 'sem_app', chamaEquipe: true });
+      await q(`update pedido_externo set entregador_id = $2 where id = $1`, [p.id, l.gestor]);
+      r = await robo.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar' });
+      expect(r).toMatchObject({ ok: true });
+      expect(r.feito).toContain('recado mandado ao app do entregador');
+      expect(await q(`select origem, motivo, texto from entregador_aviso where pedido_id = $1`, [p.id])).toEqual([
+        { origem: 'atendimento', motivo: 'outro', texto: 'Recado do cliente do pedido #57: não buzinar' },
+      ]);
+      expect(l.doCliente()).toEqual([]); // o robô diz com as palavras dele; nada de conferência
+      // Na loja com o servidor antes da 1.30.17, a observação nova vai para a equipe (e a gravação recusa — V74).
+      const l2 = await loja();
+      const p2 = await pedidoAceito(l2);
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.16')`, [l2.t, l2.u]);
+      r = await robo.mexerNosItens(await l2.ctx(), { acao: 'pedido_observacao', observacao: 'não buzinar' });
+      expect(r).toMatchObject({ ok: false, motivo: 'loja_sem_versao', chamaEquipe: true });
+      await expect(delivery.alterar({ tenantId: l2.t, colaboradorId: l2.gestor }, p2.id, { observacao: 'não buzinar' })).rejects.toMatchObject({
+        response: { code: 'LOJA_COM_SERVIDOR' },
+      });
     });
 
     it('a equipe pela alteração: o tipo só "entrega" ou "retirada"; virar entrega pede o endereço e usa a taxa do bairro do cadastro', async () => {

@@ -26,6 +26,7 @@ import {
   tipoNovoDaOperacao,
   trocaOTipo,
   diferencaDaMudanca,
+  textoDaObservacaoAnotada,
   visaoDoPedidoFeito,
 } from './robo-mudanca';
 
@@ -534,6 +535,25 @@ describe('C9: o robô troca o pedido entre retirada e entrega (protótipo aprova
     expect(motivoParaNaoMudar({ ...pagaNoPix, pixDoAdicionalAberto: true }, virarEntrega)).toMatchObject({ motivo: 'pix_aberto', chamaEquipe: false });
     expect(motivoParaNaoMudar(pedido({ comNota: true }), virarRetirada)).toMatchObject({ motivo: 'nota' });
     expect(motivoParaNaoMudar(pedido({ desligado: true }), virarRetirada)).toMatchObject({ motivo: 'desligado' });
+  });
+
+  it('RE-7: a observação para o entregador — não mexe no valor (pago e nota não barram); retirada e servidor antigo, não', () => {
+    const obs: OperacaoDoRobo = { tipo: 'obs', texto: 'não buzinar' };
+    expect(linhasDaMudanca(obs)).toEqual(['📝 Para o entregador: não buzinar']);
+    expect([deltaDaMudanca(obs), diferencaDaMudanca(obs), vaiPeloPix(pedido({ pagoAntes: true, pagoNoPix: true, cobraNoPix: true }), obs)]).toEqual([0, 0, false]);
+    expect(contaDaMudanca(linha(), obs)).toEqual({ ok: true, total: 45, aReceber: 45, troco: 50 });
+    expect(motivoParaNaoMudar(pedido(), obs)).toBeNull();
+    for (const o of [{ pagoAntes: true }, { comNota: true }, { jaMudouPeloRobo: true }, { jaMudouEnderecoPeloRobo: true }, { jaTrocouTipoPeloRobo: true }])
+      expect(motivoParaNaoMudar(pedido(o), obs)).toBeNull();
+    expect(motivoParaNaoMudar(retirada(), obs)).toMatchObject({ motivo: 'retirada', chamaEquipe: false });
+    expect(motivoParaNaoMudar(pedido({ lojaSemVersaoDoTipo: true }), obs)).toMatchObject({ motivo: 'loja_sem_versao', chamaEquipe: true });
+    expect(motivoParaNaoMudar(pedido({ desligado: true }), obs)).toMatchObject({ motivo: 'desligado' });
+    expect(textoDaObservacaoAnotada('57', 'não buzinar')).toBe('✅ Pronto! Anotei no pedido nº 57 para o entregador: "não buzinar".');
+    expect(textoDaDecisao('57', 'aplicada', { op: obs })).toBe('✅ A loja confirmou: anotei no pedido nº 57 para o entregador: "não buzinar".');
+    // A visão diz como pôr a observação (na loja e já na rua); na retirada, não.
+    expect((visaoDoPedidoFeito(pedido(), 'em produção', null) as any).comoPorObservacao).toContain('acao = pedido_observacao');
+    expect((visaoDoPedidoFeito(pedido({ status: 'despachado' }), 'saiu', null) as any).comoPorObservacao).toContain('acao = pedido_observacao');
+    expect((visaoDoPedidoFeito(retirada(), 'em produção', null) as any).comoPorObservacao).toBeUndefined();
   });
 
   it('o robô vê se dá para trocar o tipo e a troca aberta esperando o endereço', () => {

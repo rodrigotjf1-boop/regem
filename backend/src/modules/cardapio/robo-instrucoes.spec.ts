@@ -26,6 +26,18 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f48 (01/12/2026) — C9 RE-7: a observação para o entregador depois de pedir.
+  it('.f48: a observação para o entregador pela ação própria no fluxo 2 (na loja, a conferência; saiu, o recado ao app)', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-01.f48').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('OBSERVAÇÃO PARA O ENTREGADOR depois de pedir');
+    expect(f2).toContain('acao = pedido_observacao com observacao = o texto como o cliente disse');
+    expect(f2).toContain('nunca diga que o entregador já leu');
+    expect(f2).toContain('pedido_virar_retirada, pedido_observacao, troco_da_mudanca');
+    expect(ACOES_DA_MUDANCA.obs).toContain('pedido_observacao');
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('pedido_observacao');
+  });
+
   // .f47 (01/12/2026) — C9: retirada ↔ entrega depois do pedido feito (protótipo aprovado pelo dono em 30/11).
   it('.f47: trocar entre retirada e entrega pelas ações próprias no fluxo 2 (não é mais "com a equipe"); o fluxo 1 não muda', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-01.f47').toBe(true);
@@ -35,7 +47,7 @@ describe('instruções do robô', () => {
     expect(f2).toContain('acao = pedido_virar_retirada (sem endereço)');
     expect(f2).toContain('Fora da área, o pedido continua para retirar');
     expect(f2).not.toContain('trocar entre entrega e retirada ou mudar mais de um item');
-    expect(f2).toContain('pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, troco_da_mudanca');
+    expect(f2).toContain('pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, ');
     // As ações que as instruções citam são as que o Regem entende.
     expect(ACOES_DA_MUDANCA.entrega).toContain('pedido_virar_entrega');
     expect(ACOES_DA_MUDANCA.retirada).toContain('pedido_virar_retirada');
@@ -788,8 +800,8 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
       'pedido_por', 'pedido_tirar', 'pedido_trocar', 'pedido_endereco', 'troco_da_mudanca', 'confirmar_mudanca', 'desistir_da_mudanca',
       // O cancelamento do pedido já feito (.f46, C12): a ação e os motivos da resposta.
       'cancelar_pedido_feito', 'confirmar_cancelamento', 'em_rota', 'sem_pedido',
-      // A troca entre retirada e entrega (.f47, C9): as duas ações do mexer_no_pedido.
-      'pedido_virar_entrega', 'pedido_virar_retirada',
+      // A troca entre retirada e entrega (.f47, C9): as duas ações do mexer_no_pedido; a observação para o entregador (.f48).
+      'pedido_virar_entrega', 'pedido_virar_retirada', 'pedido_observacao',
     ];
     for (const nome of citadas) if (!motivos.includes(nome)) expect(doFluxo2).toContain(nome);
     for (const nome of doFluxo2) expect(citadas.has(nome)).toBe(true);
