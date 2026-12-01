@@ -1703,6 +1703,7 @@ export class ProducaoPedidoService {
       dispositivo: equipamento.dispositivo,
       fazProducao: equipamento.fazProducao, // P3 — não jogar cupom do cliente na cozinha
       fazCupom: equipamento.fazCupom,
+      linguagemEtiqueta: equipamento.linguagemEtiqueta, // IMP-R5-01: a etiquetadora ZPL/EPL não imprime o cupom
     };
     type Imp = {
       id: string;
@@ -1712,15 +1713,24 @@ export class ProducaoPedidoService {
       dispositivo: string | null;
       fazProducao?: boolean | null;
       fazCupom?: boolean | null;
+      linguagemEtiqueta?: string | null;
     };
+    // IMP-R5-01 (auditoria da Impressão, rodada 5, 01/12/2026): o cupom (texto ESC/POS) nunca vai para uma etiquetadora ZPL/EPL —
+    // a Zebra/Argox não imprime nada e o painel dizia "enviado". A MESMA regra do "Reimprimir" da fila (`documento-da-impressora.ts`)
+    // vale em TODA escolha daqui: a impressora escolhida no "Imprimir em…" (recusa com 409, nada enfileirado), a lista da via do
+    // pedido alterado, a onde saiu antes, a do terminal, a da regra do documento, as do perfil, as de cupom e o último recurso
+    // (pula as que não servem; sem nenhuma, o aviso de sempre).
+    const documento = documentoDoTrabalho(String(conteudo ?? '').slice(0, 9), via);
+    const serve = (p: Imp) => impressoraServeAoDocumento(documento, p.linguagemEtiqueta);
     let printers: Imp[] = [];
-    // Uma impressora desta empresa, ativa (as listas abaixo são do mesmo jeito).
+    // Uma impressora desta empresa, ativa e que imprime o documento (as listas abaixo são do mesmo jeito).
     const impressoraAtiva = async (id: string | null | undefined): Promise<Imp[]> => {
       if (!id) return [];
-      return this.db
+      const achadas: Imp[] = await this.db
         .select(cols)
         .from(equipamento)
         .where(and(eq(equipamento.id, id), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)));
+      return achadas.filter(serve);
     };
 
     // (0) alvo preferido explícito (override do reimprimir) — ou a lista, na ordem dada (as fora de uso ficam de fora).
@@ -1732,8 +1742,23 @@ export class ProducaoPedidoService {
             .from(equipamento)
             .where(and(inArray(equipamento.id, ids), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)))
         : [];
-      printers = ids.map((id) => achadas.find((p) => p.id === id)).filter((p): p is Imp => !!p);
-    } else if (alvoPreferido) printers = await impressoraAtiva(alvoPreferido);
+      // A via do pedido alterado vai às que já tinham a via — menos a etiquetadora (a via de antes também não saiu nela).
+      printers = ids.map((id) => achadas.find((p) => p.id === id)).filter((p): p is Imp => !!p && serve(p));
+    } else if (alvoPreferido) {
+      // A impressora que a pessoa ESCOLHEU ("Imprimir em…") não imprime o cupom: recusa (409), nada enfileirado — como o
+      // "Reimprimir" da fila. Cair em outra impressora calado sairia num lugar que ninguém pediu.
+      const [escolhida]: Imp[] = await this.db
+        .select(cols)
+        .from(equipamento)
+        .where(and(eq(equipamento.id, alvoPreferido), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)));
+      if (escolhida && !serve(escolhida))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'IMPRESSORA_NAO_SERVE',
+          message: motivoDaImpressoraQueNaoServe(documento, escolhida.nome, escolhida.linguagemEtiqueta),
+        });
+      printers = escolhida ? [escolhida] : [];
+    }
 
     // A impressora de cupom do terminal de PDV (impressora_padrao_id), se ele é desta empresa e ativo.
     const doTerminal = async (id: string | null | undefined = terminalId): Promise<Imp[]> => {
@@ -1774,7 +1799,7 @@ export class ProducaoPedidoService {
           .from(equipamento)
           .where(and(inArray(equipamento.id, alvos.map((a) => a.id)), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)));
         // Na ordem da regra; a que saiu de uso depois de escolhida fica de fora.
-        printers = alvos.map((a) => achadas.find((p) => p.id === a.id)).filter((p): p is Imp => !!p);
+        printers = alvos.map((a) => achadas.find((p) => p.id === a.id)).filter((p): p is Imp => !!p && serve(p));
         for (const a of alvos) viasDaRegra.set(a.id, a.vias);
       }
     }
@@ -1800,7 +1825,7 @@ export class ProducaoPedidoService {
     // impressoras associadas, elas mandam — o fallback abaixo (terminal/faz_cupom) só
     // entra se nenhuma for válida (config trocada). Vias saem de cada impressora.
     if (!printers.length && impressorasPerfil?.length) {
-      printers = await this.db
+      printers = (await this.db
         .select(cols)
         .from(equipamento)
         .where(
@@ -1811,7 +1836,7 @@ export class ProducaoPedidoService {
             eq(equipamento.ativo, true),
             lojaOuRede(unidadeId), // perfil da REDE pode listar impressoras das duas lojas
           ),
-        );
+        )).filter(serve);
     }
 
     // (1) impressora do terminal, se configurada e válida.
@@ -1829,7 +1854,8 @@ export class ProducaoPedidoService {
         conds.push(
           or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId))!,
         );
-      printers = await this.db.select(cols).from(equipamento).where(and(...conds));
+      // A etiquetadora marcada "faz cupom" (cadastro errado — a loja do dono tinha a de etiquetas marcada) fica de fora.
+      printers = ((await this.db.select(cols).from(equipamento).where(and(...conds))) as Imp[]).filter(serve);
     }
 
     // Só as com alvo imprimível.
@@ -1852,7 +1878,8 @@ export class ProducaoPedidoService {
       const todas: Imp[] = await this.db.select(cols).from(equipamento).where(and(...conds));
       // P3 — prefere impressora que NÃO seja só de produção (evita cupom do cliente na cozinha);
       // depois local/USB. Se sobrar só produção, usa mesmo assim, mas com aviso mais forte.
-      const disponiveis = todas.filter((p) => this.alvoValido(p)).sort((a, b) => {
+      // IMP-R5-01: o último recurso pula a etiquetadora ZPL/EPL (sem nenhuma que sirva, o aviso de "sem impressora").
+      const disponiveis = todas.filter((p) => this.alvoValido(p) && serve(p)).sort((a, b) => {
         const soProdA = a.fazProducao && !a.fazCupom ? 1 : 0;
         const soProdB = b.fazProducao && !b.fazCupom ? 1 : 0;
         if (soProdA !== soProdB) return soProdA - soProdB;
