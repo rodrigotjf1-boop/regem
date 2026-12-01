@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
@@ -11,6 +11,9 @@ import { ChipDoCanal } from '@/components/atendimento/chip-do-canal';
 import { OQueAconteceu, type MarcaDoCaso } from '@/components/atendimento/o-que-aconteceu';
 import { useEscopoDeLoja } from '@/components/relatorios/escopo';
 import { brl } from '@/components/ui/lista';
+import { DesempenhoDoAtendente } from '@/components/atendimento/desempenho/desempenho-do-atendente';
+import { PeriodoPersonalizado } from '@/components/atendimento/desempenho/periodo-personalizado';
+import { diaEHora, type Personalizado } from '@/lib/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -81,12 +84,27 @@ function useLargura<T extends HTMLElement>(): [React.RefObject<T | null>, number
   return [ref, l];
 }
 
+type Parte = 'canais' | 'atendente';
+const botao = (ligado: boolean) =>
+  `inline-flex min-h-10 items-center whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+    ligado ? 'border-foreground bg-foreground text-background' : 'border-input bg-card text-secondary-foreground hover:text-foreground'
+  }`;
+
 export default function NumerosDoAtendimentoPage() {
   const [categoria, setCategoria] = useState<string | null | undefined>(undefined);
   useEffect(() => setCategoria(getCategoria()), []); // V35: o perfil só depois de montar
   const gestao = categoria === 'presidente' || categoria === 'gerente';
   const loja = useEscopoDeLoja();
+  // As duas partes dos Números (o desempenho do atendente virtual, fase D1 — protótipo `regem-desempenho-atendente.html`
+  // aprovado em 01/12/2026): o mesmo período e a mesma loja; o "Personalizar" (dia e hora) só no atendente.
+  const [parte, setParte] = useState<Parte>('canais');
+  const [pers, setPers] = useState<Personalizado | null>(null);
+  const [persAberto, setPersAberto] = useState(false);
   const [periodo, setPeriodo] = useState<Periodo>('30');
+  const consultaDoAtendente = useMemo(
+    () => (pers ? { periodo: 'pers', de: pers.de, ate: pers.ate } : { periodo }),
+    [pers, periodo],
+  );
   const [dados, setDados] = useState<Numeros | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
@@ -119,10 +137,12 @@ export default function NumerosDoAtendimentoPage() {
   }, [periodo, loja.total]);
 
   useEffect(() => {
-    if (gestao) void ler();
-  }, [gestao, ler]);
+    if (gestao && parte === 'canais') void ler();
+  }, [gestao, ler, parte]);
 
-  const texto = PERIODOS.find((p) => p.k === periodo)!.texto;
+  const textoDoAtalho = PERIODOS.find((p) => p.k === periodo)!.texto;
+  const noAtendente = parte === 'atendente';
+  const texto = noAtendente && pers ? `de ${diaEHora(pers.de)} até ${diaEHora(pers.ate)}` : textoDoAtalho;
   const kpis = largura >= 900 ? 'grid-cols-4' : largura >= 420 ? 'grid-cols-2' : 'grid-cols-1';
   const doisLados = largura >= 1000;
 
@@ -137,8 +157,10 @@ export default function NumerosDoAtendimentoPage() {
           <>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <p className="min-w-0 text-sm text-secondary-foreground" role="status" aria-live="polite">
-                {loja.texto[0].toUpperCase() + loja.texto.slice(1)} · {texto} · o chat do iFood e da 99 só entra com a ponte do chat ligada
-                {dados?.parcial ? ' · contando os 5.000 casos mais recentes' : ''}
+                {loja.texto[0].toUpperCase() + loja.texto.slice(1)} · {texto}
+                {noAtendente
+                  ? ' · o que o atendente virtual fez sozinho e o que passou à equipe'
+                  : ` · o chat do iFood e da 99 só entra com a ponte do chat ligada${dados?.parcial ? ' · contando os 5.000 casos mais recentes' : ''}`}
               </p>
               <Link
                 href="/atendimento"
@@ -148,38 +170,58 @@ export default function NumerosDoAtendimentoPage() {
               </Link>
             </div>
 
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Partes dos Números">
+              <button type="button" aria-pressed={!noAtendente} onClick={() => setParte('canais')} className={botao(!noAtendente)}>
+                Canais e reclamações
+              </button>
+              <button type="button" aria-pressed={noAtendente} onClick={() => setParte('atendente')} className={botao(noAtendente)}>
+                Atendente virtual
+              </button>
+            </div>
+
             <div className="flex flex-wrap gap-2" role="group" aria-label="Período">
               {PERIODOS.map((p) => {
-                const ligada = periodo === p.k;
+                const ligada = periodo === p.k && !(noAtendente && pers);
                 return (
                   <button
                     key={p.k}
                     type="button"
                     aria-pressed={ligada}
-                    onClick={() => setPeriodo(p.k)}
-                    className={`inline-flex min-h-10 items-center whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                      ligada ? 'border-foreground bg-foreground text-background' : 'border-input bg-card text-secondary-foreground hover:text-foreground'
-                    }`}
+                    onClick={() => {
+                      setPeriodo(p.k);
+                      setPers(null);
+                      setPersAberto(false);
+                    }}
+                    className={botao(ligada)}
                   >
                     {p.rotulo}
                   </button>
                 );
               })}
-              {loja.opcao && (
+              {noAtendente && (
                 <button
                   type="button"
-                  aria-pressed={loja.opcao.ligado}
-                  onClick={() => loja.opcao!.aoMudar(!loja.opcao!.ligado)}
-                  className={`inline-flex min-h-10 items-center whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    loja.opcao.ligado ? 'border-foreground bg-foreground text-background' : 'border-input bg-card text-secondary-foreground hover:text-foreground'
-                  }`}
+                  aria-pressed={!!pers}
+                  aria-expanded={persAberto}
+                  onClick={() => setPersAberto((a) => !a)}
+                  className={`${botao(!!pers)} ${persAberto && !pers ? "ring-2 ring-primary/50" : ""}`}
                 >
+                  Personalizar
+                </button>
+              )}
+              {loja.opcao && (
+                <button type="button" aria-pressed={loja.opcao.ligado} onClick={() => loja.opcao!.aoMudar(!loja.opcao!.ligado)} className={botao(loja.opcao.ligado)}>
                   Somar todas as lojas
                 </button>
               )}
             </div>
 
-            {erro ? (
+            {noAtendente ? (
+              <>
+                {persAberto && <PeriodoPersonalizado valor={pers} aoAplicar={setPers} />}
+                <DesempenhoDoAtendente consulta={consultaDoAtendente} texto={texto} todas={loja.total} largura={largura} />
+              </>
+            ) : erro ? (
               <div className="rounded-md border border-dashed border-input bg-card px-4 py-6 text-center">
                 <p className="text-sm">{erro}</p>
                 <Button type="button" className="mt-3" onClick={() => void ler()} disabled={carregando}>

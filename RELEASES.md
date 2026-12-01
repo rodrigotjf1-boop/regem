@@ -13,6 +13,13 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Desempenho do atendente virtual, fase D1 (01/12; sem migration; protótipo `regem-desempenho-atendente.html` v2 aprovado
+  em 01/12).** Relatórios › Atendimento ganha a parte "Atendente virtual": conversas, resolveu sozinho, passou à equipe (por
+  tipo e pelo nível), pedidos registrados e carrinhos, mudanças por tipo, o funil da conferência, áudio e foto, o custo da IA,
+  por dia e o pico, as gavetas com as listas e o período "Personalizar" com dia e hora. Rotas novas
+  `GET /atendimento/numeros/atendente` e `…/atendente/lista`; no servidor da loja, a conta inteira vem da nuvem (rotas
+  `numeros-da-loja/atendente` e `…/lista`, só nuvem). **Vai no `.zip`** (a API e a tela do servidor da loja pedem à nuvem);
+  nada pede `.exe` (não tocou `edge/` nem o sync).
 - **Auditoria do Financeiro, rodada 12 — num PR único (01/12; sem migration; reincidência de ERR-1093, LIC-735).** TEF: a
   cobrança SEM VENDA GRAVADA (de antes da 535 — medido na nuvem: zero cobranças) não se adivinha mais. Nada cria cobrança sem
   a venda e a parcela (aba do PDV antigo → 409 `TEF_TELA_ANTIGA`); ela nunca entra em venda nenhuma (sai o "É desta venda —
