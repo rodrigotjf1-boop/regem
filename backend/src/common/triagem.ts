@@ -338,6 +338,28 @@ export function nivelAgora(c: CasoNaTriagem, agora: Date, a: AjustesDaTriagem): 
   };
 }
 
+/**
+ * O AVISO AO GERENTE POR NÍVEL (T1b-2; o grupo "Triagem · avisar o gerente" do protótipo): o caso na fila, no nível de agora,
+ * pede o aviso? "Na hora" avisa ao chegar no nível; "se passar do alvo" avisa quando o alvo do nível vence sem ninguém pegar
+ * (o Imediato não tem alvo: é na hora); "não avisar" não avisa. Uma vez por nível: o caso já avisado neste nível ou num mais
+ * urgente (`jaAvisado`, a marca `escalado` do caso) não avisa de novo; se SOBE depois, avisa no nível novo. Devolve o nível do
+ * aviso, ou null.
+ */
+export function avisoDevido(t: Pick<NivelAgora, 'nivel' | 'alvoEm'>, a: AjustesDaTriagem, agora: Date, jaAvisado: number | null): Nivel | null {
+  const n = t.nivel;
+  if (jaAvisado != null && jaAvisado <= n) return null;
+  const modo = a.avisar[n];
+  if (modo === 'hora') return n;
+  if (modo === 'alvo' && (n === 1 || (t.alvoEm != null && t.alvoEm.getTime() <= agora.getTime()))) return n;
+  return null;
+}
+
+/** O nível gravado na marca `escalado` do caso (null = sem marca, ou a marca de antes da triagem, que não tinha nível). */
+export function nivelDoEscalado(detalhe: unknown): number | null {
+  const e = (detalhe as any)?.escalado;
+  return e && typeof e === 'object' && ehNivel(e.nivel) ? Number(e.nivel) : null;
+}
+
 /** A linha do chamado como a fila lê (os nomes da consulta da Central). */
 export type LinhaDaTriagem = {
   nivel?: unknown;

@@ -13,6 +13,10 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **A triagem — T1b-2, o aviso ao gerente por nível e o "pegou o caso" (01/12; Q2 do atendente; mig 538, SÓ NUVEM — aplicada
+  antes do merge).** O aviso segue o nível da triagem (Imediato na hora, Muito urgente ao passar do alvo, no padrão), um por
+  nível, no app e no WhatsApp do gerente; "Fulano pegou o caso" a quem foi avisado. **Só nuvem** (a rotina, o WhatsApp do
+  gestor e a tabela `aviso_gestor_whatsapp` moram nela) — sem `.zip` próprio nem `.exe`.
 - **A triagem — T1b-1, os sinais que o Regem confere (01/12; Q2 do atendente; sem migration).** O pedido atrasado, o endereço
   com o pedido na rua, a alergia citada com o pedido na cozinha e as mensagens seguidas sem resposta sobem o nível do caso.
   **Só nuvem** (o robô, a entrada do WhatsApp e o teste do atendente rodam na nuvem) — sem `.zip` próprio nem `.exe`.

@@ -205,16 +205,22 @@ descrever('horário da equipe (Postgres)', () => {
     expect((await detalhe(r2.id))?.recado).toBeUndefined();
   });
 
-  it('o aviso ao gerente ignora o recado até o `ate` e conta o tempo da volta da equipe (não da criação)', async () => {
-    const esperando = await chamado({ criado_em: new Date(Date.now() - 2 * 3_600_000), detalhe: recado(3_600_000) });
-    const voltouAgora = await chamado({ criado_em: new Date(Date.now() - 2 * 3_600_000), detalhe: recado(-60_000) });
-    const voltouHa5 = await chamado({ criado_em: new Date(Date.now() - 2 * 3_600_000), detalhe: recado(-5 * 60_000) });
-    expect(await fila.escalar([T])).toBe(1); // o padrão: 3 min
+  // A TRIAGEM (T1b-2, mig 538): o aviso segue o nível — aqui, Muito urgente (o alvo de 5 min, "avisa se passar do alvo").
+  it('o aviso ao gerente ignora o recado até o `ate` e conta o tempo da volta da equipe (não da criação) — TR-7', async () => {
+    const muitoUrgente = async (d: Record<string, unknown>) => {
+      const id = await chamado({ criado_em: new Date(Date.now() - 2 * 3_600_000), detalhe: d });
+      await q(`update atendimento_chamado set nivel = 2 where id = $1`, [id]);
+      return id;
+    };
+    const esperando = await muitoUrgente(recado(3_600_000));
+    const voltouAgora = await muitoUrgente(recado(-60_000));
+    const voltouHa6 = await muitoUrgente(recado(-6 * 60_000));
+    expect(await fila.escalar([T])).toBe(1);
     expect((await detalhe(esperando)).escalado).toBeUndefined();
-    expect((await detalhe(voltouAgora)).escalado).toBeUndefined();
-    expect((await detalhe(voltouHa5)).escalado).toMatchObject({ minutos: 3 });
+    expect((await detalhe(voltouAgora)).escalado).toBeUndefined(); // 1 min desde a volta: o alvo ainda não venceu
+    expect((await detalhe(voltouHa6)).escalado).toMatchObject({ nivel: 2, minutos: 6 }); // a espera conta da volta, não das 2 h
     // a marca do escalado é mesclada: o recado fica (o selo continua)
-    expect((await detalhe(voltouHa5)).recado).toBeTruthy();
+    expect((await detalhe(voltouHa6)).recado).toBeTruthy();
   });
 
   it('a fila: o recado só com comRecados, na situação "abertura", sem posição; as contagens sem ele + paraAbertura; a faixa da equipe', async () => {

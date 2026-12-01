@@ -38,6 +38,7 @@ import {
   linkParaLigar,
   novoCodigo,
   resumoDoModelo,
+  textoDeQuemPegou,
   textoDoAviso,
 } from './gestor-whatsapp';
 import {
@@ -332,6 +333,8 @@ export class GestorWhatsappService {
     this.rodando = true;
     try {
       await this.enviarPendentes();
+      // TR-13 (mig 538): de reserva — o caso pego entre um evento e outro também ganha a linha.
+      await this.avisarQuemPegou();
     } catch (e: any) {
       if (!semColuna(e)) this.logger.warn(`avisos ao gestor no WhatsApp: ${e?.message ?? e}`);
     } finally {
@@ -348,6 +351,9 @@ export class GestorWhatsappService {
   @OnEvent('atendimento.mudou')
   aoCasoMudar(p: { tenantId?: string; motivo?: string }) {
     if (p?.motivo === 'escalou') this.agora(p.tenantId);
+    // TR-13: alguém ficou com o caso (pegou, recebeu pelo "Passar" ou marcou "Aguardando") — a linha a quem foi avisado, na hora.
+    else if (p?.tenantId && !ehServidorLocal() && (p.motivo === 'pegou' || p.motivo === 'passou' || p.motivo === 'aguardando'))
+      void this.avisarQuemPegou([p.tenantId]);
   }
 
   private agora(tenantId?: string) {
@@ -371,12 +377,16 @@ export class GestorWhatsappService {
     const novos = linhas(
       await this.db.execute(sql`
         with alvo as (
-          select ch.id as chamado_id, ch.tenant_id, ch.unidade_id, g.colaborador_id, g.telefone, t.tipo
+          select ch.id as chamado_id, ch.tenant_id, ch.unidade_id, g.colaborador_id, g.telefone, t.tipo, t.nivel
             from atendimento_chamado ch
             join robo_config rc on rc.tenant_id = ch.tenant_id and rc.gestor_wa_ligado
             join empresa emp on emp.id = ch.tenant_id and emp.deleted_at is null
+            -- A TRIAGEM (mig 538): o "ninguém pegou" leva o nível da marca — um aviso por nível (o caso que sobe avisa de novo).
             cross join lateral (
-              select case when ch.tipo in (${tiposDeDecisao}) then 'decisao' else 'ninguem_pegou' end as tipo) t
+              select case when ch.tipo in (${tiposDeDecisao}) then 'decisao' else 'ninguem_pegou' end as tipo,
+                     case when ch.tipo in (${tiposDeDecisao}) then null::smallint
+                          when (ch.detalhe -> 'escalado' ->> 'nivel') ~ '^[1-5]$' then (ch.detalhe -> 'escalado' ->> 'nivel')::smallint
+                     end as nivel) t
             join gestor_whatsapp g on g.tenant_id = ch.tenant_id and g.ligado_em is not null and g.telefone is not null
                                   and g.pausado_em is null
             join colaborador c on c.id = g.colaborador_id and c.deleted_at is null and c.status = 'ativo'
@@ -404,14 +414,15 @@ export class GestorWhatsappService {
                      and (ch.detalhe -> 'escalado' ->> 'em')::timestamptz > now() - make_interval(mins => ${NINGUEM_PEGOU_ATE_MIN}))
              )
              and not exists (select 1 from aviso_gestor_whatsapp a
-                              where a.chamado_id = ch.id and a.colaborador_id = g.colaborador_id and a.tipo = t.tipo)
+                              where a.chamado_id = ch.id and a.colaborador_id = g.colaborador_id and a.tipo = t.tipo
+                                and a.nivel is not distinct from t.nivel)
              ${empresas}
            order by ch.prazo_em nulls last, ch.criado_em
            limit ${limite}
         )
-        insert into aviso_gestor_whatsapp (id, tenant_id, unidade_id, chamado_id, colaborador_id, telefone, tipo)
-        select md5(chamado_id::text || ':' || colaborador_id::text || ':' || tipo)::uuid, tenant_id, unidade_id, chamado_id,
-               colaborador_id, telefone, tipo
+        insert into aviso_gestor_whatsapp (id, tenant_id, unidade_id, chamado_id, colaborador_id, telefone, tipo, nivel)
+        select md5(chamado_id::text || ':' || colaborador_id::text || ':' || tipo || coalesce(':' || nivel::text, ''))::uuid,
+               tenant_id, unidade_id, chamado_id, colaborador_id, telefone, tipo, nivel
           from alvo
         on conflict (id) do nothing
         returning id`),
@@ -438,13 +449,82 @@ export class GestorWhatsappService {
     return saiu;
   }
 
+  /**
+   * TR-13 da triagem (mig 538): quando alguém PEGA um caso de que o gestor foi avisado ("ninguém pegou", enviado ou em modelo),
+   * uma linha no mesmo canal — "Bruno pegou o caso de Joana às 20:17. Não precisa fazer nada." — para o gerente não ligar à
+   * toa. Vai só a quem recebeu o aviso daquele caso, ainda ligado e sem PARAR AVISOS, e nunca a quem pegou. MARCA antes de
+   * mandar (`pegou_avisado_em`, gravação condicional — a réplica que marcou é a que manda; uma linha só por aviso). Fora da
+   * janela de 24 h da API oficial só sai modelo: a marca fica e a linha não vai (o gestor vê no Regem). Informativa: a falha
+   * fica no log, sem nova tentativa. Devolve quantas saíram. Nunca rejeita.
+   */
+  async avisarQuemPegou(soEmpresas?: string[], limite: number = AVISOS_POR_VOLTA): Promise<number> {
+    try {
+      const empresas = soEmpresas?.length ? sql`and a2.tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
+      const marcados = linhas(
+        await this.db.execute(sql`
+          update aviso_gestor_whatsapp a set pegou_avisado_em = now(), atualizado_em = now()
+           where a.id in (
+             select a2.id from aviso_gestor_whatsapp a2
+               join atendimento_chamado c2 on c2.id = a2.chamado_id and c2.tenant_id = a2.tenant_id
+              where a2.tipo = 'ninguem_pegou' and a2.pegou_avisado_em is null and a2.situacao in ('enviado', 'modelo')
+                and c2.responsavel_id is not null and c2.pego_em is not null
+                and a2.enviado_em > now() - make_interval(hours => 12)
+                ${empresas}
+              order by a2.enviado_em
+              limit ${limite})
+             and a.pegou_avisado_em is null
+          returning a.id`),
+      );
+      if (!marcados.length) return 0;
+      const ids = marcados.map((m) => sql`${m.id}::uuid`);
+      const prontos = linhas(
+        await this.db.execute(sql`
+          select a.id, a.tenant_id as "tenantId", a.telefone, a.chamado_id as "chamadoId", a.colaborador_id as "colaboradorId",
+                 ch.cliente, ch.pego_em as "pegoEm",
+                 (select r.nome from colaborador r where r.id = ch.responsavel_id and r.tenant_id = ch.tenant_id) as quem,
+                 (g.telefone = a.telefone and g.pausado_em is null and g.ligado_em is not null
+                   and a.colaborador_id <> ch.responsavel_id and coalesce(rc.gestor_wa_ligado, false)) as vale,
+                 (g.ultima_entrada_em > now() - make_interval(mins => ${Math.round(JANELA_HORAS * 60)})
+                   or exists (select 1 from whatsapp_mensagem wm
+                               where wm.tenant_id = a.tenant_id and wm.telefone = a.telefone and wm.direcao = 'entrada'
+                                 and wm.criado_em > now() - make_interval(mins => ${Math.round(JANELA_HORAS * 60)}))) as "naJanela",
+                 ${PROVEDOR} as provedor
+            from aviso_gestor_whatsapp a
+            join atendimento_chamado ch on ch.id = a.chamado_id and ch.tenant_id = a.tenant_id
+            left join gestor_whatsapp g on g.tenant_id = a.tenant_id and g.colaborador_id = a.colaborador_id
+            left join robo_config rc on rc.tenant_id = a.tenant_id
+           where a.id in (${sql.join(ids, sql`, `)})`),
+      );
+      let saiu = 0;
+      // O gestor avisado em mais de um nível do mesmo caso (o caso subiu) recebe UMA linha.
+      const vistos = new Set<string>();
+      for (const p of prontos) {
+        const par = `${p.chamadoId}:${p.colaboradorId}`;
+        if (vistos.has(par)) continue;
+        vistos.add(par);
+        if (p.vale !== true || (p.provedor === 'cloud' && p.naJanela !== true)) continue;
+        try {
+          await this.enviarTexto(p.tenantId, p.provedor, p.telefone, textoDeQuemPegou(p.quem ?? null, p.cliente ?? null, p.pegoEm));
+          saiu++;
+        } catch (e: any) {
+          this.logger.warn(`"pegou o caso" ao gestor (aviso ${p.id}) não saiu: ${String(e?.message ?? e).slice(0, 200)}`);
+        }
+      }
+      return saiu;
+    } catch (e: any) {
+      if (!semColuna(e)) this.logger.warn(`"pegou o caso" aos gestores: ${e?.message ?? e}`);
+      return 0;
+    }
+  }
+
   /** O aviso com o caso, o gestor e a via — e se ainda vale (o caso pode ter mudado entre gravar e mandar). */
   private async paraMandar(ids: string[]): Promise<any[]> {
     return linhas(
       await this.db.execute(sql`
-        select a.id, a.tenant_id as "tenantId", a.telefone, a.tipo as "tipoDoAviso",
+        select a.id, a.tenant_id as "tenantId", a.telefone, a.tipo as "tipoDoAviso", a.nivel,
                ch.id as "chamadoId", ch.tipo, ch.canal, ch.cliente, ch.pedido_numero as "pedidoNumero", ch.mensagem,
                ch.prazo_em as "prazoEm", ch.criado_em as "criadoEm", ch.detalhe,
+               ch.sinais, ch.nivel_ia_motivo as "nivelIaMotivo",
                (ch.status = 'aberto' and ch.decisao is null and (ch.prazo_em is null or ch.prazo_em > now())
                  and (a.tipo <> 'ninguem_pegou' or ch.responsavel_id is null)
                  and g.telefone = a.telefone and g.pausado_em is null) as vale,
@@ -521,6 +601,10 @@ export class GestorWhatsappService {
       criadoEm: a.criadoEm,
       detalhe: a.detalhe,
       totalCentavos: a.totalCentavos == null ? null : Number(a.totalCentavos),
+      // a triagem (mig 538): o "Ver por aqui" do aviso por nível manda o mesmo texto do aviso
+      nivel: a.nivelDoAviso ?? null,
+      sinais: a.sinais ?? null,
+      nivelIaMotivo: a.nivelIaMotivo ?? null,
     };
   }
 
@@ -580,6 +664,7 @@ export class GestorWhatsappService {
       await this.db.execute(sql`
         select a.id, a.tenant_id as "tenantId", a.telefone, a.tipo as "tipoDoAviso", a.situacao, a.codigo, a.escolha,
                a.decisao as "decisaoDoAviso", a.colaborador_id as "colaboradorId",
+               a.nivel as "nivelDoAviso", ch.sinais, ch.nivel_ia_motivo as "nivelIaMotivo",
                ch.id as "chamadoId", ch.tipo, ch.canal, ch.cliente, ch.pedido_numero as "pedidoNumero", ch.mensagem,
                ch.prazo_em as "prazoEm", ch.criado_em as "criadoEm", ch.detalhe, ch.status as "statusDoCaso",
                ch.decisao as "decisaoDoCaso", ch.resolvido_em as "resolvidoEm", ch.responsavel_id as "responsavelId",

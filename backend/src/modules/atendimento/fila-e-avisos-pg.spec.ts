@@ -98,12 +98,13 @@ descrever('fila e avisos (Postgres)', () => {
     empresas.push(id);
     return id as string;
   };
+  // `nivel` (a triagem, mig 534): o nível de base do caso; sem ele, o do tipo humano (Pouco urgente).
   const caso = async (t: string, minutosAtras: number, extra: Record<string, unknown> = {}) => {
-    const c = { responsavel_id: null, aguardando_desde: null, prazo_em: null, status: 'aberto', detalhe: null, ...extra } as any;
+    const c = { responsavel_id: null, aguardando_desde: null, prazo_em: null, status: 'aberto', detalhe: null, nivel: null, ...extra } as any;
     const [{ id }] = await q(
-      `insert into atendimento_chamado (tenant_id, tipo, canal, prioridade, criado_em, responsavel_id, aguardando_desde, prazo_em, status, detalhe)
-       values ($1, 'humano', 'whatsapp', 'normal', now() - make_interval(mins => $2), $3, $4, $5, $6, $7) returning id`,
-      [t, minutosAtras, c.responsavel_id, c.aguardando_desde, c.prazo_em, c.status, c.detalhe],
+      `insert into atendimento_chamado (tenant_id, tipo, canal, prioridade, criado_em, responsavel_id, aguardando_desde, prazo_em, status, detalhe, nivel)
+       values ($1, 'humano', 'whatsapp', 'normal', now() - make_interval(secs => $2 * 60), $3, $4, $5, $6, $7, $8) returning id`,
+      [t, minutosAtras, c.responsavel_id, c.aguardando_desde, c.prazo_em, c.status, c.detalhe, c.nivel],
     );
     return id as string;
   };
@@ -147,42 +148,53 @@ descrever('fila e avisos (Postgres)', () => {
   });
   afterAll(async () => {
     delete process.env.EDGE_MODE;
-    for (const t of ['atendimento_chamado', 'robo_foto_lida', 'robo_config', 'colaborador'])
+    for (const t of ['atendimento_chamado', 'robo_foto_lida', 'robo_config', 'delivery_config', 'colaborador'])
       await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
     await q(`delete from empresa where id = any($1::uuid[])`, [empresas]).catch(() => {});
     await pool.end();
   });
 
-  it('marca o caso que espera uma pessoa há mais que o ajuste (padrão 3 min) — e só ele', async () => {
-    const velho = await caso(A, 4);
-    const novo = await caso(A, 2);
-    const comAlguem = await caso(A, 30, { responsavel_id: gerente });
-    const aguardando = await caso(A, 30, { aguardando_desde: new Date() });
-    const comPrazo = await caso(A, 30, { prazo_em: new Date(Date.now() + 600_000) });
-    const resolvido = await caso(A, 30, { status: 'resolvido' });
-    const dezMin = await caso(B, 11);
-    const naoDez = await caso(B, 4);
-    const desligado = await caso(Z, 60);
-    const comOutraMarca = await caso(A, 5, { detalhe: JSON.stringify({ robo: { motivo: 'atraso' } }) });
+  // A TRIAGEM (T1b-2, mig 538 — decisão tomada pela recomendada em 01/12/2026): o aviso é pelo NÍVEL de agora e os ajustes da
+  // triagem da loja; substitui o "Avisar o gerente se ninguém pegar em N min" (que só vale como "0 = desligado" até a loja
+  // salvar os ajustes da triagem).
+  it('triagem: Imediato na hora; Muito urgente ao passar do alvo; Pouco urgente não avisa até subir pela espera (os padrões)', async () => {
+    const imediato = await caso(A, 1, { nivel: 1 });
+    const muitoNovo = await caso(A, 2, { nivel: 2 }); // o alvo do Muito urgente é 5 min
+    const muitoVelho = await caso(A, 6, { nivel: 2 });
+    const pouco = await caso(A, 20); // humano = Pouco urgente: "não avisar"
+    const subiu = await caso(A, 55); // 30 min → Urgente; 45 → Muito urgente; o alvo dele venceu aos 50
+    const comAlguem = await caso(A, 30, { responsavel_id: gerente, nivel: 1 });
+    const aguardando = await caso(A, 30, { aguardando_desde: new Date(), nivel: 1 });
+    const comPrazo = await caso(A, 30, { prazo_em: new Date(Date.now() + 600_000), nivel: 1 });
+    const resolvido = await caso(A, 30, { status: 'resolvido', nivel: 1 });
+    const daB = await caso(B, 1, { nivel: 1 }); // os "10 min" de antes não valem mais: o Imediato avisa na hora
+    const desligado = await caso(Z, 60, { nivel: 1 }); // a loja desligou ("0") e não salvou a triagem: continua sem aviso
+    const velhoDeOntem = await caso(A, 13 * 60, { nivel: 1 }); // mais de 12 h na fila: não toca hoje
+    const comOutraMarca = await caso(A, 2, { nivel: 1, detalhe: JSON.stringify({ robo: { motivo: 'alergia' } }) });
     await svc.escalar(empresas);
-    expect((await marca(velho)).e).toMatchObject({ minutos: 3 });
-    expect((await marca(dezMin)).e).toMatchObject({ minutos: 10 });
-    for (const id of [novo, comAlguem, aguardando, comPrazo, resolvido, naoDez, desligado]) expect((await marca(id)).e).toBeNull();
+    expect((await marca(imediato)).e).toMatchObject({ nivel: 1, minutos: 1 });
+    expect((await marca(muitoVelho)).e).toMatchObject({ nivel: 2, minutos: 6 });
+    expect((await marca(subiu)).e).toMatchObject({ nivel: 2, minutos: 55 });
+    expect((await marca(daB)).e).toMatchObject({ nivel: 1 });
+    for (const id of [muitoNovo, pouco, comAlguem, aguardando, comPrazo, resolvido, desligado, velhoDeOntem]) expect((await marca(id)).e).toBeNull();
     // mescla no banco: o resto do detalhe fica (V82)
-    const outra = await marca(comOutraMarca);
-    expect(outra.detalhe).toMatchObject({ robo: { motivo: 'atraso' }, escalado: { minutos: 3 } });
-    expect(meus().map((a) => a.p.id).sort()).toEqual([velho, dezMin, comOutraMarca].sort());
+    expect((await marca(comOutraMarca)).detalhe).toMatchObject({ robo: { motivo: 'alergia' }, escalado: { nivel: 1 } });
+    expect(meus().map((a) => a.p.id).sort()).toEqual([imediato, muitoVelho, subiu, daB, comOutraMarca].sort());
   });
 
-  it('UMA vez por caso: a volta seguinte não marca de novo; duas réplicas ao mesmo tempo, um aviso só', async () => {
-    const id = await caso(A, 6);
+  it('triagem: UMA vez por nível — a volta seguinte não marca de novo; o caso que SOBE avisa no nível novo; duas réplicas, uma marca', async () => {
+    const id = await caso(A, 6, { nivel: 2 });
     await svc.escalar(empresas);
     const primeira = (await marca(id)).e;
-    expect(primeira).not.toBeNull();
+    expect(primeira).toMatchObject({ nivel: 2 });
     await svc.escalar(empresas);
     expect((await marca(id)).e).toEqual(primeira); // o "em" não anda
-    expect(meus().filter((a) => a.p.id === id)).toHaveLength(1);
-    const ids = await Promise.all([1, 2, 3, 4, 5].map(() => caso(A, 7)));
+    // um sinal novo pôs o caso em Imediato: avisa de novo, agora no nível 1
+    await q(`update atendimento_chamado set nivel = 1, nivel_desde = now() where id = $1`, [id]);
+    await svc.escalar(empresas);
+    expect((await marca(id)).e).toMatchObject({ nivel: 1 });
+    expect(meus().filter((a) => a.p.id === id)).toHaveLength(2);
+    const ids = await Promise.all([1, 2, 3, 4, 5].map(() => caso(A, 1, { nivel: 1 })));
     avisos.length = 0;
     const outra = new FilaEAvisosService(db, eventos);
     await Promise.all([svc.escalar(empresas), outra.escalar(empresas), svc.escalar(empresas)]);
@@ -190,21 +202,40 @@ descrever('fila e avisos (Postgres)', () => {
     expect(deles.map((a) => a.p.id).sort()).toEqual([...ids].sort());
   });
 
-  it('a volta não emperra: o que não vale (já avisado, com alguém, resolvido) não ocupa o limite', async () => {
+  it('triagem: os ajustes da loja mandam — "não avisar" no Imediato cala; "na hora" no Pouco urgente avisa; quem desligou e salvou a triagem segue a triagem', async () => {
+    const G = await empresa('teste aviso pelos ajustes da triagem');
+    await q(`insert into delivery_config (id, tenant_id, unidade_id, triagem) values (gen_random_uuid(), $1, null, $2)`, [
+      G,
+      JSON.stringify({ avisar: { 1: 'nao', 2: 'nao', 3: 'nao', 4: 'hora', 5: 'nao' } }),
+    ]);
+    const imediato = await caso(G, 1, { nivel: 1 });
+    const pouco = await caso(G, 1);
+    await svc.escalar([G]);
+    expect((await marca(imediato)).e).toBeNull();
+    expect((await marca(pouco)).e).toMatchObject({ nivel: 4 });
+    // a empresa Z ("0 = não avisa" de antes) que salvou a triagem: vale a triagem (Imediato na hora, o padrão)
+    await q(`insert into delivery_config (id, tenant_id, unidade_id, triagem) values (gen_random_uuid(), $1, null, $2)`, [Z, JSON.stringify({ subir: true })]);
+    const deZ = await caso(Z, 1, { nivel: 1 });
+    await svc.escalar([Z]);
+    expect((await marca(deZ)).e).toMatchObject({ nivel: 1 });
+    await q(`delete from delivery_config where tenant_id = any($1::uuid[])`, [[G, Z]]);
+  });
+
+  it('a volta não emperra: o que não vale (já avisado no Imediato, com alguém, resolvido) não ocupa o limite', async () => {
     const F = await empresa('teste aviso não emperra');
     const [{ id: alguem }] = await q(`insert into colaborador (tenant_id, nome) values ($1, 'Alguém F') returning id`, [F]);
     // Os que NÃO valem são os mais antigos (a volta segue a ordem de chegada) — com o limite de 1, só a seleção certa
     // chega ao que vale.
-    await caso(F, 90, { detalhe: JSON.stringify({ escalado: { em: new Date().toISOString(), minutos: 3 } }) });
-    await caso(F, 80, { responsavel_id: alguem });
-    await caso(F, 70, { status: 'resolvido' });
-    const vale = await caso(F, 60);
+    await caso(F, 90, { nivel: 1, detalhe: JSON.stringify({ escalado: { em: new Date().toISOString(), minutos: 3, nivel: 1 } }) });
+    await caso(F, 80, { nivel: 1, responsavel_id: alguem });
+    await caso(F, 70, { nivel: 1, status: 'resolvido' });
+    const vale = await caso(F, 60, { nivel: 1 });
     expect(await svc.escalar([F], 1)).toBe(1);
-    expect((await marca(vale)).e).not.toBeNull();
+    expect((await marca(vale)).e).toMatchObject({ nivel: 1 });
   });
 
   it('a rotina só roda na nuvem (no servidor da loja não há robô nem app)', async () => {
-    const id = await caso(A, 9);
+    const id = await caso(A, 9, { nivel: 1 });
     process.env.EDGE_MODE = 'true';
     try {
       await svc.tick();

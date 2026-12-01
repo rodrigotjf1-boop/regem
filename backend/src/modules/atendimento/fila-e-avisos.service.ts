@@ -11,6 +11,7 @@ import { LIMITE_DE_FOTOS_POR_DIA, leituraLiberadaNaDistribuicao } from '../../co
 import { AJUSTE_DA_EQUIPE_PADRAO, type AjusteDaEquipe, ajusteDaLinha, inicioDoCasoSql, lerAjusteDaEquipe, recadoAtivoSql } from './horario-da-equipe';
 import { type PerfisDoAtendente, perfisDaEmpresa, salvarPerfisDoAtendente } from '../cardapio/perfis-do-atendente';
 import { type AssuntosDoAtendente, assuntosDaEmpresa, paraOResponsavelSql, salvarAssuntosDoAtendente } from '../cardapio/assuntos-do-atendente';
+import { ajustesGravadosDaLoja, avisoDevido, casoDaLinha, nivelAgora, nivelDoEscalado } from '../../common/triagem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -21,8 +22,14 @@ export const MINUTOS_DO_AVISO = [0, 2, 3, 5, 10] as const;
  * médio para resolver um caso VAZIO (mig 469 — o robô não fala de tempo, como sempre foi).
  */
 export const AJUSTE_DA_FILA_PADRAO = { avisarGerenteMin: 3, dizerPosicao: true, tempoMedioMin: null as number | null };
-/** Quantos casos a rotina marca por volta (os que sobram ficam para a volta seguinte, um minuto depois). */
-export const ESCALAR_POR_VOLTA = 500;
+/**
+ * Quantos casos da fila a rotina do aviso OLHA por volta (todas as lojas; os que sobram ficam para a volta seguinte, um minuto
+ * depois). Desde a triagem a decisão é pelo nível de agora, calculado em TS com os ajustes de cada loja: a seleção traz os casos
+ * na fila das últimas 12 h que ainda podem subir de aviso — o limite folgado cobre a fila de todas as lojas juntas.
+ */
+export const ESCALAR_POR_VOLTA = 2000;
+/** O caso que espera há mais que isto (desde que entrou na fila) não gera aviso novo — o de ontem não toca hoje. */
+export const JANELA_DO_AVISO_H = 12;
 /** "Tempo médio para resolver um caso" (mig 469): de 1 a 240 minutos — o mesmo `check` do banco. */
 export const TEMPO_MEDIO_MIN = 1;
 export const TEMPO_MEDIO_MAX = 240;
@@ -109,44 +116,69 @@ export class FilaEAvisosService {
   }
 
   /**
-   * Marca os casos que ninguém pegou no tempo do ajuste. Devolve quantos marcou nesta volta. `soEmpresas`: só para o
-   * teste — a rotina passa por todas, e no CI as specs dividem o banco (a de outra spec não pode ganhar a marca daqui).
-   * As condições do caso estão DENTRO da seleção (para o limite da volta só pegar quem vale — senão os casos antigos já
-   * avisados enchem o limite e os novos nunca são avisados) e DE NOVO na gravação (vale o caso como está na hora: alguém
-   * pode ter pegado entre a seleção e a gravação). `limite`: o teste do "não emperra" usa um pequeno.
-   * HORÁRIO DA EQUIPE (mig 379): o RECADO que ainda espera a equipe não é marcado (fora do horário ninguém é avisado —
-   * nem o gerente, nem o "Gerente no WhatsApp", que depende desta marca); depois do `ate`, o tempo conta DALI (a volta
-   * da equipe), não da criação — o recado das 02:14 não vira "ninguém pegou" no primeiro minuto da abertura. O
-   * `criado_em <= …` fica (o recado acaba sempre depois de criado): a volta usa o índice da criação como antes.
-   * ASSUNTOS QUE NÃO SÃO PEDIDO (mig 381): o RECADO PARA O RESPONSÁVEL nunca é marcado (não está na fila da equipe, não
-   * avisa ninguém). A condição vai DENTRO da seleção (V84: senão os recados, que nunca ganham a marca, enchem o limite) e
-   * de novo na gravação.
+   * O AVISO AO GERENTE POR NÍVEL (a TRIAGEM, T1b-2 — mig 538; decisão tomada pela recomendada em 01/12/2026: o aviso por nível
+   * SUBSTITUI o "Avisar o gerente se ninguém pegar em N min"). Marca o caso na fila cujo nível de AGORA pede o aviso pelos
+   * ajustes da triagem da loja — "na hora" ao chegar no nível, "se passar do alvo" quando o alvo vence sem ninguém pegar
+   * (`avisoDevido`) —, uma vez por nível: a marca `escalado` = { em, minutos (a espera), nivel }. Ela é o que a tela, o app de
+   * atendimento e o "Gerente no WhatsApp" (o aviso daquele nível) leem. A loja que DESLIGOU o aviso de antes ("0 = não avisa")
+   * e ainda não salvou os ajustes da triagem continua sem aviso. Devolve quantos marcou nesta volta.
+   * `soEmpresas`: só para o teste — a rotina passa por todas, e no CI as specs dividem o banco. As condições do caso estão
+   * DENTRO da seleção (V84: o limite só pega quem está na fila, nas últimas 12 h, e ainda pode subir de aviso) e DE NOVO na
+   * gravação (alguém pode ter pegado entre a seleção e a gravação; a outra réplica não marca o mesmo nível — a gravação só
+   * vale se o nível da marca é menos urgente que o novo).
+   * HORÁRIO DA EQUIPE (mig 379): o RECADO que ainda espera a equipe não é marcado (fora do horário ninguém é avisado — TR-7);
+   * depois do `ate`, a espera conta DALI. ASSUNTOS QUE NÃO SÃO PEDIDO (mig 381): o recado para o responsável nunca é marcado.
+   * O nível de agora é a MESMA conta da fila (`nivelAgora` — calculado na leitura; a linha não é regravada a cada minuto).
    */
   async escalar(soEmpresas?: string[], limite: number = ESCALAR_POR_VOLTA): Promise<number> {
     const empresas = soEmpresas?.length ? sql`and c2.tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
-    const prazo = sql`now() - make_interval(mins => coalesce(rc.avisar_gerente_min, ${AJUSTE_DA_FILA_PADRAO.avisarGerenteMin}))`;
+    const nivelDaMarca = (x: string) =>
+      sql.raw(`coalesce(case when (${x}.detalhe -> 'escalado' ->> 'nivel') ~ '^[1-5]$' then (${x}.detalhe -> 'escalado' ->> 'nivel')::int end, 9)`);
     const r: any = await this.db.execute(sql`
+      with triagem as (
+        select distinct on (d.tenant_id) d.tenant_id, d.triagem
+          from delivery_config d
+         where d.unidade_id is null and jsonb_typeof(d.triagem) = 'object'
+         order by d.tenant_id, d.updated_at desc, d.id)
+      select c2.id, c2.tenant_id as "tenantId", c2.unidade_id as "unidadeId", c2.nivel, c2.tipo, c2.prioridade, c2.sinais,
+             c2.nivel_desde as "nivelDesde", c2.criado_em as "criadoEm", c2.prazo_em as "prazoEm", c2.pego_em as "pegoEm",
+             c2.aguardando_desde as "aguardandoDesde", c2.responsavel_id as "responsavelId", c2.nivel_manual as "nivelManual",
+             c2.detalhe, t.triagem
+        from atendimento_chamado c2
+        left join robo_config rc on rc.tenant_id = c2.tenant_id
+        left join triagem t on t.tenant_id = c2.tenant_id
+       where c2.status = 'aberto' and c2.responsavel_id is null and c2.aguardando_desde is null and c2.prazo_em is null
+         and ${inicioDoCasoSql('c2')} > now() - make_interval(hours => ${JANELA_DO_AVISO_H})
+         and not ${recadoAtivoSql('c2')} and not ${paraOResponsavelSql('c2')}
+         and ${nivelDaMarca('c2')} > 1
+         and not (coalesce(rc.avisar_gerente_min, ${AJUSTE_DA_FILA_PADRAO.avisarGerenteMin}) = 0 and t.triagem is null)
+         ${empresas}
+       order by c2.criado_em
+       limit ${limite}`);
+    const agora = new Date();
+    const marcar: { id: string; nivel: number; minutos: number }[] = [];
+    for (const c of (r.rows ?? r) as any[]) {
+      const a = ajustesGravadosDaLoja(c.triagem ?? null, c.unidadeId ?? null);
+      const caso = casoDaLinha(c);
+      const nivel = avisoDevido(nivelAgora(caso, agora, a), a, agora, nivelDoEscalado(c.detalhe));
+      if (nivel == null) continue;
+      const recado = caso.recadoAte ? new Date(caso.recadoAte).getTime() : NaN;
+      const inicio = Math.max(new Date(caso.criadoEm).getTime(), Number.isFinite(recado) ? recado : 0);
+      marcar.push({ id: String(c.id), nivel, minutos: Math.max(0, Math.floor((agora.getTime() - inicio) / 60_000)) });
+    }
+    if (!marcar.length) return 0;
+    const g: any = await this.db.execute(sql`
       update atendimento_chamado c
          set detalhe = coalesce(c.detalhe, '{}'::jsonb)
-                       || jsonb_build_object('escalado', jsonb_build_object('em', now(), 'minutos', alvo.minutos))
-        from (
-          select c2.id, coalesce(rc.avisar_gerente_min, ${AJUSTE_DA_FILA_PADRAO.avisarGerenteMin}) as minutos
-            from atendimento_chamado c2
-            left join robo_config rc on rc.tenant_id = c2.tenant_id
-           where c2.status = 'aberto' and c2.responsavel_id is null and c2.aguardando_desde is null and c2.prazo_em is null
-             and coalesce(rc.avisar_gerente_min, ${AJUSTE_DA_FILA_PADRAO.avisarGerenteMin}) > 0
-             and c2.criado_em <= ${prazo}
-             and ${inicioDoCasoSql('c2')} <= ${prazo}
-             and c2.detalhe -> 'escalado' is null
-             and not ${paraOResponsavelSql('c2')}
-             ${empresas}
-           order by c2.criado_em
-           limit ${limite}
-        ) alvo
-       where c.id = alvo.id and c.status = 'aberto' and c.responsavel_id is null and c.detalhe -> 'escalado' is null
+                       || jsonb_build_object('escalado', jsonb_build_object('em', now(), 'minutos', v.minutos, 'nivel', v.nivel))
+        from unnest(string_to_array(${marcar.map((m) => m.id).join(',')}, ',')::uuid[],
+                    string_to_array(${marcar.map((m) => m.nivel).join(',')}, ',')::int[],
+                    string_to_array(${marcar.map((m) => m.minutos).join(',')}, ',')::int[]) as v(id, nivel, minutos)
+       where c.id = v.id and c.status = 'aberto' and c.responsavel_id is null and c.aguardando_desde is null
+         and ${nivelDaMarca('c')} > v.nivel
          and not ${recadoAtivoSql('c')} and not ${paraOResponsavelSql('c')}
       returning c.tenant_id as "tenantId", c.id`);
-    const linhas = (r.rows ?? r) as Array<{ tenantId: string; id: string }>;
+    const linhas = (g.rows ?? g) as Array<{ tenantId: string; id: string }>;
     for (const l of linhas) this.events.emit('atendimento.mudou', { tenantId: l.tenantId, id: l.id, motivo: 'escalou' });
     return linhas.length;
   }

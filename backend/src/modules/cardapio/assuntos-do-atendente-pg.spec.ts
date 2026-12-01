@@ -259,8 +259,10 @@ descrever('assuntos que não são pedido (Postgres)', () => {
     const recados: string[] = [];
     for (let i = 0; i < 3; i++) recados.push(await chamado({ tipo: 'vaga', criado_em: new Date(Date.now() - (3 + i) * 3_600_000), detalhe: marca() }));
     const comum = await chamado({ criado_em: new Date(Date.now() - 10 * 60_000) });
+    // a triagem (T1b-2, mig 538): o aviso segue o nível — o caso comum Imediato avisa na hora
+    await q(`update atendimento_chamado set nivel = 1 where id = $1`, [comum]);
     expect(await fila.escalar([T], 1)).toBe(1); // limite 1: os recados (mais velhos) não ocupam a vaga
-    expect((await caso(comum)).detalhe.escalado).toMatchObject({ minutos: 3 });
+    expect((await caso(comum)).detalhe.escalado).toMatchObject({ nivel: 1, minutos: 10 });
     for (const id of recados) expect((await caso(id)).detalhe.escalado).toBeUndefined();
     expect(await fila.escalar([T])).toBe(0);
   });
