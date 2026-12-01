@@ -15,6 +15,17 @@ import { configTefEfetiva } from './config-efetiva';
 
 /** A chave que o PDV gera para cada cobrança (venda + parte + tentativa), antes da primeira requisição (FIN-R3-01). */
 const chaveDaCobranca = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,120}$/.test(chave);
+/**
+ * A VENDA e a PARCELA que vêm na chave da cobrança (FIN-R10-01): o PDV monta `<chave da venda>:p<posição da parte>:<tentativa>`
+ * (`chaveDaCobranca` em `frontend/src/lib/balcao.ts`). Outra forma de chave (PDV antigo) não tem parcela: só a chave inteira vale.
+ */
+export function parcelaDaChave(chave: unknown): { venda: string; parte: number } | null {
+  if (!chaveDaCobranca(chave)) return null;
+  const m = /^(.{8,100}):p(\d{1,2}):[A-Za-z0-9_-]{1,40}$/.exec(chave);
+  return m ? { venda: m[1], parte: Number(m[2]) } : null;
+}
+/** As situações em que a cobrança da parcela está APTA (na maquininha ou aprovada): outra só depois da recusa confirmada. */
+const SITUACOES_APTAS = ['pendente', 'processando', 'aprovado'];
 /** O lote que o agente TEF grava no disco antes de pedir as pendentes (FIN-R3-02). */
 const loteDoAgente = (lote: unknown): lote is string => typeof lote === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(lote);
 
@@ -59,6 +70,14 @@ export class TefService {
     // A FILIAL DA COBRANÇA SAI DO TERMINAL DO PDV (FIN-R4-03, auditoria do Financeiro, rodada 4), como a venda já faz: antes a
     // cobrança nascia sem loja e a maquininha de OUTRA filial a pegava primeiro (o cliente da filial A pagava no pinpad da B).
     const unidadeId = await this.lojaDaCobranca(tenantId, terminalId ?? null, dto.unidadeId ?? null);
+    // UMA COBRANÇA APTA POR PARCELA DA VENDA (FIN-R10-01, auditoria do Financeiro, rodada 10): a venda com R$ 20,00 aprovados e a 2ª
+    // parcela em aberto voltava em DUAS abas (a aba duplicada copia a sessão); retomada nas duas, cada uma mandava a parcela com uma
+    // chave diferente (o sufixo é por tentativa) e as duas cobranças iam ao pinpad — R$ 71,80 numa venda de R$ 45,90. A trava da
+    // tela vive na memória de cada aba; a reserva é do SERVIDOR, na transação, por empresa, venda e parcela: a venda já registrada
+    // não recebe cobrança nova; a cobrança em curso ou aprovada da parcela é reaproveitada (com o mesmo valor e a mesma forma);
+    // outra só depois da recusa confirmada (negada ou cancelada — a "sem resposta" fica até o gestor resolver no painel TEF).
+    const parcela = parcelaDaChave(dto.chave);
+    if (parcela && id) return this.criarNaParcela(tenantId, atorId, dto, { id, unidadeId, valor, forma, parcela });
     // O provedor que VALE para a loja da cobrança: o da loja, senão o da rede (FIN-R5-02 — antes, a filial sem linha própria
     // gravava `mock` com o SiTef na rede).
     const cfg = await configTefEfetiva(this.db, tenantId, unidadeId);
@@ -91,6 +110,76 @@ export class TefService {
     const outra = id ? await this.get(tenantId, id) : null;
     if (!outra) throw new ConflictException('Esta cobrança já existe em outro lugar. Receba de novo.');
     return this.mesmaCobranca(outra, valor, forma);
+  }
+
+  /** A criação com a reserva da parcela (FIN-R10-01) — tudo pelo `tx`, em sequência (V136), com a trava da TRANSAÇÃO (V10). */
+  private criarNaParcela(
+    tenantId: string,
+    atorId: string,
+    dto: { parcelas?: number; comandaId?: string },
+    c: { id: string; unidadeId: string | null; valor: string; forma: string; parcela: { venda: string; parte: number } },
+  ): Promise<any> {
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('pagamento-tef-parcela'), hashtext(${`${tenantId}:${c.parcela.venda}:${c.parcela.parte}`}))`,
+      );
+      // A venda JÁ registrada (outra aba fechou com esta chave) não recebe cobrança nova.
+      const [vendida] = await tx
+        .select({ id: comanda.id })
+        .from(comanda)
+        .where(and(eq(comanda.tenantId, tenantId), eq(comanda.idempotencyKey, c.parcela.venda)))
+        .limit(1);
+      if (vendida)
+        throw new ConflictException({
+          message: 'Esta venda já foi registrada (em outra aba ou tela). Nada foi cobrado de novo — o pedido sai desta tela.',
+          code: 'VENDA_JA_REGISTRADA',
+          details: { comandaId: vendida.id },
+        });
+      // A cobrança apta desta parcela (de qualquer aba): reaproveitada — a mesma volta para a tela, que acompanha o resultado dela.
+      const [apta] = await tx
+        .select()
+        .from(pagamentoTef)
+        .where(
+          and(
+            eq(pagamentoTef.tenantId, tenantId),
+            eq(pagamentoTef.chaveVenda, c.parcela.venda),
+            eq(pagamentoTef.parcela, c.parcela.parte),
+            inArray(pagamentoTef.status, SITUACOES_APTAS),
+          ),
+        )
+        .orderBy(pagamentoTef.criadoEm)
+        .limit(1);
+      if (apta) return this.mesmaCobranca(apta, c.valor, c.forma);
+      const cfg = await configTefEfetiva(tx, tenantId, c.unidadeId);
+      if (!cfg.ativo)
+        throw new ConflictException({
+          message: 'A maquininha (TEF) está desligada nesta loja. A tela vai reler a configuração: receba de novo, sem a maquininha.',
+          code: 'TEF_DESLIGADO',
+        });
+      const [criada] = await tx
+        .insert(pagamentoTef)
+        .values({
+          id: c.id,
+          tenantId,
+          unidadeId: c.unidadeId,
+          comandaId: dto.comandaId ?? null,
+          valor: c.valor,
+          forma: c.forma,
+          parcelas: Number(dto.parcelas) || 1,
+          provedor: cfg.provedor,
+          status: 'pendente',
+          criadoPorId: atorId,
+          chaveVenda: c.parcela.venda,
+          parcela: c.parcela.parte,
+        })
+        .onConflictDoNothing({ target: pagamentoTef.id })
+        .returning();
+      if (criada) return criada;
+      // A mesma chave já tinha sido gravada (a repetição da criação que já passou): devolve a que existe.
+      const [mesma] = await tx.select().from(pagamentoTef).where(and(eq(pagamentoTef.id, c.id), eq(pagamentoTef.tenantId, tenantId)));
+      if (!mesma) throw new ConflictException('Esta cobrança já existe em outro lugar. Receba de novo.');
+      return this.mesmaCobranca(mesma, c.valor, c.forma);
+    });
   }
 
   /**

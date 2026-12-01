@@ -156,7 +156,7 @@ const arquivoDe = (nome = 'extrato.ofx') => ({ name: nome, mimeType: 'applicatio
 
 export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquivoFoto, larguras }) {
   async function abrir(w, h, o = {}) {
-    const estado = { linhas: o.vazio ? [] : novaBase(), consultas: [], patches: [], importou: 0, conferiu: 0, cenario: o.cenario ?? 'ok', falhar: !!o.falhar, chamadas: 0, corpoDaImportacao: '', recusarImportacao: false };
+    const estado = { linhas: o.vazio ? [] : novaBase(), consultas: [], patches: [], importou: 0, conferiu: 0, cenario: o.cenario ?? 'ok', falhar: !!o.falhar, chamadas: 0, corpoDaImportacao: '', recusarImportacao: false, telaAntiga: false };
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), o.token ?? PRESIDENTE);
     const page = await ctx.newPage();
@@ -182,6 +182,13 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
         estado.corpoDaImportacao = (route.request().postDataBuffer() ?? Buffer.alloc(0)).toString('latin1');
         if (estado.recusarImportacao)
           return responder(route, { message: 'A loja, a conta ou o arquivo mudou depois da conferência. Confira o arquivo de novo antes de importar. Nada foi gravado.' }, 409);
+        // Sem o vínculo da prévia (rodada 10): o servidor recusa com o código próprio — a tela pede recarregar a página.
+        if (estado.telaAntiga)
+          return responder(
+            route,
+            { statusCode: 409, code: 'EXTRATO_TELA_ANTIGA', message: 'Esta tela está desatualizada: recarregue a página e confira o extrato de novo. Nada foi gravado.' },
+            409,
+          );
         estado.importou++;
         // Só o saldo era novo (FIN-R7-01): nada entra na lista, o saldo fica registrado.
         if (estado.cenario === 'soSaldo') return responder(route, { novos: 0, repetidos: 1, recusados: 0, buraco: null, corrigidos: 0, exclusoes: 0, saldo: true, saldoConflito: null });
@@ -418,6 +425,26 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     await page.waitForFunction(() => /17 lançamentos/.test(document.querySelector('main')?.innerText ?? ''));
     ok(true, 'a lista é relida depois de importar');
+
+    // FIN-R9-01 (rodada 10): a gravação sem o vínculo da prévia (EXTRATO_TELA_ANTIGA) mostra a frase do servidor, só oferece
+    // "Recarregar a página" (no lugar de "Conferir de novo") e deixa o importar parado; o botão recarrega de verdade.
+    await irAoPasso2(page);
+    await g.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.waitForSelector('[role="dialog"] li[aria-current="step"]:has-text("Confirmar")');
+    estado.telaAntiga = true;
+    await g.getByRole('button', { name: 'Importar', exact: true }).click();
+    await page.waitForSelector('[role="dialog"] >> text=Esta tela está desatualizada');
+    ok(
+      estado.importou === 1 &&
+        (await g.getByRole('button', { name: 'Recarregar a página', exact: true }).count()) === 1 &&
+        (await g.getByRole('button', { name: 'Conferir de novo', exact: true }).count()) === 0 &&
+        (await g.getByRole('button', { name: 'Importar', exact: true }).isDisabled()),
+      'EXTRATO_TELA_ANTIGA: a frase, só "Recarregar a página" e o importar parado',
+    );
+    estado.telaAntiga = false;
+    await Promise.all([page.waitForEvent('load'), g.getByRole('button', { name: 'Recarregar a página', exact: true }).click()]);
+    await page.waitForSelector('text=Entrou no banco', { timeout: 30000 });
+    ok((await g.count()) === 0, '"Recarregar a página" recarrega (a gaveta some)');
 
     const caso = async (c) => {
       estado.cenario = c;

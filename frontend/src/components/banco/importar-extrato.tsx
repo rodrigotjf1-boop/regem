@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
 import { Gaveta } from '@/components/ui/sobreposto';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import {
   avisoDaImportacao,
@@ -58,6 +58,8 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
   const [conf, setConf] = useState<ConferenciaDoArquivo | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState('');
+  // O servidor recusou a gravação sem o vínculo da prévia (FIN-R9-01, rodada 10): a saída é recarregar a página.
+  const [telaAntiga, setTelaAntiga] = useState(false);
   const [arrastando, setArrastando] = useState(false);
   // Ao trocar de passo o foco vai para o topo: no botão do rodapé, o Enter de "Continuar" cairia em "Importar".
   const topo = useRef<HTMLOListElement>(null);
@@ -97,6 +99,7 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
   async function importar() {
     if (!arquivo || ocupado) return;
     setErro('');
+    setTelaAntiga(false);
     setOcupado(true);
     try {
       // A loja e o vínculo DESTA prévia (FIN-R9-01, rodada 9): o seletor de loja é um só para as abas — a gravação nunca vai para a
@@ -109,6 +112,7 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
       aoImportar();
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não consegui importar. Nada foi gravado.');
+      setTelaAntiga(e instanceof ApiError && e.code === 'EXTRATO_TELA_ANTIGA');
       setOcupado(false);
     }
   }
@@ -117,6 +121,7 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
     setConf(null);
     setArquivo(null);
     setErro('');
+    setTelaAntiga(false);
     setPasso(1);
   };
 
@@ -167,9 +172,11 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
     rodape = (
       <>
         <Button type="button" variant="outline" onClick={() => setPasso(2)} disabled={ocupado}>Voltar</Button>
-        {/* A gravação recusada (a conta, o arquivo ou a loja mudou depois da conferência — FIN-R9-01): confere de novo, na loja de agora. */}
-        {erro && <Button type="button" variant="outline" onClick={conferir} disabled={ocupado}>Conferir de novo</Button>}
-        <Button type="button" onClick={importar} disabled={ocupado}>{ocupado ? 'Importando…' : 'Importar'}</Button>
+        {/* A gravação recusada (a conta, o arquivo ou a loja mudou depois da conferência — FIN-R9-01): confere de novo, na loja de agora.
+            Sem o vínculo da prévia (rodada 10: EXTRATO_TELA_ANTIGA), a saída é recarregar a página — conferir de novo aqui não resolve. */}
+        {erro && telaAntiga && <Button type="button" variant="outline" onClick={() => window.location.reload()}>Recarregar a página</Button>}
+        {erro && !telaAntiga && <Button type="button" variant="outline" onClick={conferir} disabled={ocupado}>Conferir de novo</Button>}
+        <Button type="button" onClick={importar} disabled={ocupado || telaAntiga}>{ocupado ? 'Importando…' : 'Importar'}</Button>
       </>
     );
 
