@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../../db/schema';
 import { Food99Service } from './food99.service';
+import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -32,7 +33,10 @@ descrever('cancelamento parcial da 99 (Postgres)', () => {
   const avisos: any[] = [];
   const reflexos: any[][] = [];
   let detalheDa99: any = null;
-  const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
+  // A preparação apaga e grava `pedido_externo` (com os gatilhos do sync e do KDS) no banco que o CI divide entre as specs:
+  // outra spec pegando as mesmas travas na ordem contrária fecha um impasse (40P01 — caiu no #1582). Cada comando aqui é
+  // sozinho e volta inteiro quando cai: repetir é seguro (V93, `repetirNoImpasse`).
+  const q = async (s: string, p: any[] = []) => (await repetirNoImpasse(() => pool.query(s, p))).rows;
   const casos = () => q(`select * from atendimento_chamado where tenant_id = $1 order by criado_em`, [T]);
   const sign = process.env.FOOD99_REQUIRE_SIGN;
 

@@ -26,6 +26,9 @@
   aprovação de OUTRA venda → recusada, nada gravado) e a cobrança anterior à 535 (409 `TEF_CONFERIR_ANTERIOR`; o PDV
   pergunta "É desta venda — usar" / "É de outra venda — cobrar"). A trava da venda é a mesma na criação e no fechamento.
   **Vai no `.zip`** (API e PDV); o `tef-worker.mjs` não mudou; nada pede `.exe`.
+- **Q7b — o cliente impaciente (01/12; sem migration).** A resposta curta quando o cliente manda as mensagens seguidas sem
+  resposta, e o ajuste "Responder em áudio ao cliente impaciente" (desligado de fábrica) em "Triagem · sinais". O robô é **só
+  nuvem**; a tela de ajustes vai no próximo **`.zip`**; nada pede `.exe` nem APK.
 - **A triagem — T1c, os quatro sinais que faltavam (01/12; Q2 do atendente; sem migration).** Pix pago e não confirmado, cobrança
   em dobro, entregador na porta e item faltando com o entregador perto viram sinais conferidos pelo Regem. **Só nuvem** (o robô,
   o porteiro do comprovante e a posição do entregador moram nela) — sem `.zip` próprio nem `.exe`.

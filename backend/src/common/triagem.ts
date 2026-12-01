@@ -43,6 +43,11 @@ export type AjustesDaTriagem = {
   janelaMin: number;
   /** "Perto" no item faltando: a distância do entregador da loja (D1). */
   pertoM: number;
+  /**
+   * Q7 — o cliente IMPACIENTE (as mensagens seguidas acima, quando o robô atende) recebe a resposta curta também em ÁUDIO. A
+   * voz gasta a franquia de áudios do DMS Graph: nasce DESLIGADO (a regra do custo mínimo do dono, 20/11/2026).
+   */
+  impacienteEmAudio: boolean;
 };
 
 export const TRIAGEM_PADRAO: AjustesDaTriagem = {
@@ -53,6 +58,7 @@ export const TRIAGEM_PADRAO: AjustesDaTriagem = {
   mensagensSeguidas: 3,
   janelaMin: 2,
   pertoM: 500,
+  impacienteEmAudio: false,
 };
 
 /** Os limites de cada ajuste — os mesmos da tela (V74). */
@@ -100,6 +106,8 @@ export function ajustesDaTriagem(gravado: unknown): AjustesDaTriagem {
     mensagensSeguidas: inteiroEntre(g.mensagensSeguidas, LIMITES_DA_TRIAGEM.mensagensSeguidas) ?? TRIAGEM_PADRAO.mensagensSeguidas,
     janelaMin: inteiroEntre(g.janelaMin, LIMITES_DA_TRIAGEM.janelaMin) ?? TRIAGEM_PADRAO.janelaMin,
     pertoM: inteiroEntre(g.pertoM, LIMITES_DA_TRIAGEM.pertoM) ?? TRIAGEM_PADRAO.pertoM,
+    // só o verdadeiro liga (o que faltar ou vier torto = desligado, o padrão)
+    impacienteEmAudio: g.impacienteEmAudio === true,
   };
 }
 
@@ -155,6 +163,7 @@ export function lerAjustesDaTriagem(dto: unknown, atual: AjustesDaTriagem): Ajus
   if (d.mensagensSeguidas !== undefined) r.mensagensSeguidas = num(d.mensagensSeguidas, LIMITES_DA_TRIAGEM.mensagensSeguidas, 'Mensagens seguidas');
   if (d.janelaMin !== undefined) r.janelaMin = num(d.janelaMin, LIMITES_DA_TRIAGEM.janelaMin, 'A janela das mensagens seguidas');
   if (d.pertoM !== undefined) r.pertoM = num(d.pertoM, LIMITES_DA_TRIAGEM.pertoM, 'Entregador perto');
+  if (d.impacienteEmAudio !== undefined) r.impacienteEmAudio = exigirBooleano(d.impacienteEmAudio, 'Responder em áudio ao cliente impaciente');
   return r;
 }
 
