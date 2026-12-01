@@ -67,6 +67,51 @@ descrever('ordens de produção: lista por situação, totais do relatório e re
     expect(abertas.map((o: any) => o.id).sort()).toEqual([pendente, planejada, critica].sort());
   });
 
+  // EST-R4-09 (auditoria do Estoque, rodada 4): com MAIS de 500 abertas, a pendência crítica antiga ficava atrás das 500 mais
+  // recentes — e a tela filtra as pendências do que recebeu. Agora: pendências filtradas no servidor e páginas pelo cursor.
+  it('EST-R4-09: 501 abertas — a pendência crítica mais antiga vem na 2ª página (pelo cursor) e no filtro de pendências do servidor', async () => {
+    const c = await empresa();
+    const critica = await ordem(c, 'pendencia_critica', '2025-01-02'); // a mais antiga de todas
+    await muitas(c, 500, 'planejada', '2026-03-01'); // 500 abertas mais recentes, criadas no MESMO instante (o id desempata)
+    const p1: any[] = await svc.listar(c.t, { situacao: 'abertas' });
+    expect(p1).toHaveLength(500);
+    expect(p1.map((o) => o.id)).not.toContain(critica); // a 1ª página continua sendo as 500 mais recentes
+    const p2: any[] = await svc.listar(c.t, { situacao: 'abertas', apos: p1[p1.length - 1].cursor });
+    expect(p2.map((o) => o.id)).toEqual([critica]); // antes: o `apos` era ignorado e vinham as mesmas 500
+    expect((await svc.listar(c.t, { situacao: 'abertas', pendentes: true })).map((o: any) => o.id)).toEqual([critica]);
+  });
+
+  it('EST-R4-09: página a página (7 por vez), as 501 abertas vêm uma vez cada — com ordens mudando de situação entre as páginas', async () => {
+    const c = await empresa();
+    const critica = await ordem(c, 'pendencia_critica', '2025-01-02');
+    await muitas(c, 500, 'planejada', '2026-03-01');
+    const todas = new Set((await q(`select id::text from ordem_producao where tenant_id = $1`, [c.t])).map((r) => r.id));
+    const vistas: string[] = [];
+    let apos: string | undefined;
+    let concluida: string | null = null;
+    for (let i = 0; i < 200; i++) {
+      const pagina: any[] = await svc.listar(c.t, { situacao: 'abertas', limite: 7, apos });
+      vistas.push(...pagina.map((o) => o.id));
+      if (pagina.length < 7) break;
+      apos = pagina[pagina.length - 1].cursor;
+      if (i === 3) {
+        // Entre as páginas: uma já vista é concluída, e outra ainda NÃO vista também — esta sai da lista (encerrou).
+        await q(`update ordem_producao set status = 'concluida_total' where id = $1`, [pagina[0].id]);
+        const [r] = await q(
+          `select id::text from ordem_producao where tenant_id = $1 and status = 'planejada' and not (id = any($2::uuid[])) order by data_producao desc limit 1`,
+          [c.t, vistas],
+        );
+        concluida = r.id;
+        await q(`update ordem_producao set status = 'concluida_total' where id = $1`, [concluida]);
+      }
+    }
+    expect(new Set(vistas).size).toBe(vistas.length); // nenhuma repetida
+    expect(vistas).toContain(critica);
+    expect(vistas).not.toContain(concluida);
+    expect(vistas.length).toBe(todas.size - 1); // todas as abertas, menos a que encerrou antes de a página dela chegar
+    await expect(svc.listar(c.t, { situacao: 'abertas', apos: 'qualquer coisa' })).rejects.toThrow(/Página inválida/);
+  });
+
   it('`encerradas` traz só o que teve desfecho, dentro do período pedido', async () => {
     const c = await empresa();
     await ordem(c, 'em_producao', '2026-05-10');

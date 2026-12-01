@@ -115,6 +115,39 @@ descrever('a perda aberta na linha do lote sai do lote (Postgres real)', () => {
     expect(Number(igual.quantidade)).toBe(3);
   });
 
+  // EST-R2-10 (reteste da rodada 4): a mesma chave com SÓ a descrição e o motivo trocados ("Validade" → "Quebra") recebia sucesso
+  // com o motivo ANTIGO e sem 2ª baixa — a tela dizia que gravou o que a pessoa corrigiu. Agora os campos que a gaveta edita
+  // (descrição, motivo, foto e a data escolhida) também são da intenção: divergiu, 409 com o que já foi salvo.
+  it('a MESMA chave com outra descrição e outro motivo é recusada (409, dizendo o que foi salvo) e nada sai de novo', async () => {
+    const { item, a, b } = await bananaComDoisLotes();
+    const chave = randomUUID();
+    const base = { chave, itemId: item, quantidade: 3, loteId: b };
+    const primeira = await perdas.create(T, await pelaApi({ ...base, descricao: 'Banana vencida', motivo: 'Validade' }), loja);
+    await expect(
+      perdas.create(T, await pelaApi({ ...base, descricao: 'Banana amassada', motivo: 'Quebra' }), loja),
+    ).rejects.toMatchObject({ status: 409, message: expect.stringContaining('"Validade"') });
+    await expect(perdas.create(T, await pelaApi({ ...base, descricao: 'Banana vencida', motivo: 'Quebra' }), loja)).rejects.toMatchObject({ status: 409 });
+    await expect(perdas.create(T, await pelaApi({ ...base, descricao: 'Banana amassada', motivo: 'Validade' }), loja)).rejects.toMatchObject({ status: 409 });
+    expect([await saldoDoLote(a), await saldoDoLote(b)]).toEqual([5, 0]);
+    const [gravada] = await q(`select descricao, motivo from desperdicio where id = $1`, [primeira.id]);
+    expect(gravada).toEqual({ descricao: 'Banana vencida', motivo: 'Validade' });
+    // O MESMO motivo escrito de outro jeito ("vencido" é "Validade" na lista) e espaços a mais: a mesma perda.
+    const igual = await perdas.create(T, await pelaApi({ ...base, descricao: ' Banana vencida ', motivo: 'vencido' }), loja);
+    expect(igual.id).toBe(primeira.id);
+  });
+
+  it('a MESMA chave com outra DATA escolhida é recusada; sem a data (o servidor decide o dia), é a mesma perda', async () => {
+    const { item, b } = await bananaComDoisLotes();
+    const chave = randomUUID();
+    const base = { chave, descricao: 'Banana vencida', itemId: item, quantidade: 1, motivo: 'Validade', loteId: b };
+    const ontem = somarDias(hojeISO(), -1);
+    const primeira = await perdas.create(T, await pelaApi({ ...base, data: ontem }), loja);
+    expect(String(primeira.data).slice(0, 10)).toBe(ontem);
+    await expect(perdas.create(T, await pelaApi({ ...base, data: hojeISO() }), loja)).rejects.toMatchObject({ status: 409 });
+    expect((await perdas.create(T, await pelaApi({ ...base, data: ontem }), loja)).id).toBe(primeira.id);
+    expect((await perdas.create(T, await pelaApi(base), loja)).id).toBe(primeira.id);
+  });
+
   it('duas perdas de verdade e iguais (chaves diferentes) baixam as duas', async () => {
     const { item, a, b } = await bananaComDoisLotes();
     const corpo = { descricao: 'Banana vencida', itemId: item, quantidade: 3, motivo: 'Validade', loteId: b };

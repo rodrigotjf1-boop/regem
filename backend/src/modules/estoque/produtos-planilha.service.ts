@@ -4,7 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { categoriaItem, itemEstoque, movimentoEstoque } from '../../db/schema';
 import { condUnidadeOuRede } from '../../common/filtro-unidade';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { escreverCsv, escreverXlsx } from '../../common/escrever-planilha';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EstoqueService } from './estoque.service';
@@ -162,6 +162,10 @@ export class ProdutosPlanilhaService {
 
       // Saldo inicial: pelo NOME (a ordem do `returning` não é contrato do banco).
       const idDoNome = new Map(criados.map((c) => [c.nome, c.id]));
+      // O DIA da loja do saldo (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()` é o de São Paulo — às 23h30 de 31/12 em
+      // Manaus o saldo inicial entrava em 01/01 (no mês e no ano seguintes). O dia é o do fuso gravado da loja (`unidade.timezone`);
+      // sem loja (a empresa de uma loja só), o da única loja.
+      const diaDoSaldo = temSaldo ? await diaDaLojaDoEstoque(tx, tenantId, lojaDoSaldo) : null;
       const saldos = novos
         .filter((it) => (it.quantidade ?? 0) > 0 && idDoNome.has(it.nome))
         .map((it) => ({
@@ -173,7 +177,7 @@ export class ProdutosPlanilhaService {
           custoUnitario: it.custo != null ? String(it.custo) : null,
           motivo: 'Saldo inicial (importação de planilha)',
           refTipo: 'ajuste',
-          data: hojeISO(),
+          data: diaDoSaldo as string,
         }));
       if (saldos.length) await tx.insert(movimentoEstoque).values(saldos);
       return { criados: criados.length, jaExistiam, categoriasCriadas, comSaldo: saldos.length };
@@ -221,7 +225,7 @@ export class ProdutosPlanilhaService {
     const { linhas, larguras } = tabelaDeExportacao(itens, verFinanceiro);
     const arquivo = formato === 'xlsx' ? escreverXlsx(linhas, { planilha: 'Produtos', larguras }) : escreverCsv(linhas);
     return {
-      filename: `produtos-estoque-${hojeISO()}.${formato}`,
+      filename: `produtos-estoque-${await diaDaLojaDoEstoque(this.db, tenantId, atual)}.${formato}`,
       mime:
         formato === 'xlsx'
           ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

@@ -45,8 +45,30 @@ export function sqlCustoDaNuvem(tabela, rows) {
 // inclui exatamente as entradas lidas — uma entrada gravada no meio fica fora das duas) e vão juntas. O reenvio pelo cursor normal
 // cai no "já existe" da nuvem e não pondera.
 
-/** Teto das entradas que vão junto do cadastro: acima dele a requisição fica grande demais e o envio segue como antes. */
+// ATRAVESSANDO O TETO (EST-R2-01, reteste da rodada 4): com mais de 1.000 entradas na página do cadastro o leitor devolvia ZERO
+// (2 cadastros novos: 1.000 entradas subiam juntas; 1.001, nenhuma) — o cadastro subia sozinho com o custo da loja e as entradas,
+// chegando depois pelo cursor, ponderavam DE NOVO na nuvem (R$ 17,50 onde a loja tinha R$ 15). Agora as entradas vão TODAS na
+// mesma requisição do cadastro, em lotes de até `TETO_ENTRADAS_DOS_NOVOS` linhas (a requisição aceita até 50 lotes); acima de
+// `TETO_ENTRADAS_POR_ENVIO` (o corpo da requisição tem limite de 10 MB) o daemon lê a página do cadastro de novo, com a METADE dos
+// insumos, até caber. Só um insumo sozinho acima do teto (milhares de compras dele antes da 1ª subida) segue como antes.
+
+/** Linhas de entrada por LOTE dentro da requisição do cadastro. */
 export const TETO_ENTRADAS_DOS_NOVOS = 1000;
+/** Entradas por REQUISIÇÃO (≈ 5 MB, abaixo do limite de 10 MB do corpo na nuvem). */
+export const TETO_ENTRADAS_POR_ENVIO = 8000;
+
+/** As entradas em lotes de até `TETO_ENTRADAS_DOS_NOVOS` linhas, na ordem — cada um vira um lote da MESMA requisição. */
+export function lotesDasEntradas(linhas, porLote = TETO_ENTRADAS_DOS_NOVOS) {
+  const lotes = [];
+  for (let i = 0; i < (linhas ?? []).length; i += porLote) lotes.push({ tabela: 'movimento_estoque', linhas: linhas.slice(i, i + porLote) });
+  return lotes;
+}
+
+/** A página do cadastro passou do teto de entradas: a próxima leitura leva a metade dos insumos (`null` = não dá para dividir). */
+export function paginaMenor(insumosNaPagina) {
+  const n = Number(insumosNaPagina) || 0;
+  return n > 1 ? Math.floor(n / 2) : null;
+}
 
 /**
  * Abre uma fotografia do banco (repeatable read, só leitura) para ler a página do cadastro e as entradas dos insumos novos. A
@@ -82,25 +104,30 @@ export async function abrirFotografia(pool) {
       }
     },
     /**
-     * As entradas dos insumos da página que nasceram DEPOIS do cursor do cadastro (ainda não subiram), na mesma fotografia.
-     * Vazio sem insumo novo, sem cursor ou acima do teto. Sempre devolve a conexão.
+     * As entradas dos insumos da página que nasceram DEPOIS do cursor do cadastro (ainda não subiram), na mesma fotografia, até
+     * `TETO_ENTRADAS_POR_ENVIO`; `excedeu` = há mais (o daemon divide a página). Vazio sem insumo novo ou sem cursor. Sempre
+     * devolve a conexão.
      */
-    async entradasDosNovos(itens, desde) {
+    async lerEntradasDosNovos(itens, desde) {
       try {
         const ids = (itens ?? []).map((i) => i?.id).filter((x) => x != null).map(String);
-        if (!ids.length || !desde) return [];
+        if (!ids.length || !desde) return { linhas: [], excedeu: false };
         const r = await c.query(
           `select m.* from movimento_estoque m
              join item_estoque i on i.id = m.item_id
             where m.item_id = any($1::uuid[]) and i.created_at > $2::timestamptz and m.tipo = 'entrada'
             order by m.created_at, m.id
-            limit ${TETO_ENTRADAS_DOS_NOVOS + 1}`,
+            limit ${TETO_ENTRADAS_POR_ENVIO + 1}`,
           [ids, desde],
         );
-        return r.rows.length > TETO_ENTRADAS_DOS_NOVOS ? [] : r.rows;
+        return r.rows.length > TETO_ENTRADAS_POR_ENVIO ? { linhas: [], excedeu: true } : { linhas: r.rows, excedeu: false };
       } finally {
         await fechar(true);
       }
+    },
+    /** O mesmo, só as linhas (vazio acima do teto) — a forma de antes. */
+    async entradasDosNovos(itens, desde) {
+      return (await this.lerEntradasDosNovos(itens, desde)).linhas;
     },
     fechar: () => fechar(true),
   };

@@ -29,6 +29,27 @@ type Parte = 'ordens' | 'quadro' | 'relatorio';
 const ID_TITULO = 'ordens-titulo';
 /** O servidor devolve no máximo esta quantidade por pedido. */
 const LIMITE = 500;
+/** Teto das páginas de abertas: 40 × 500 = 20 mil ordens em aberto. */
+const TETO_DE_PAGINAS = 40;
+
+/**
+ * Todas as páginas de uma leitura, pelo `cursor` da última linha (EST-R4-09): o servidor ordena por data, criação e id, e a
+ * página seguinte começa logo depois da última recebida — nada se repete nem fica de fora, mesmo com ordens mudando de
+ * situação entre uma página e outra. `completo` = chegou ao fim (não parou no teto).
+ */
+async function lerTodasAsPaginas(filtro: string): Promise<{ linhas: any[]; completo: boolean }> {
+  const linhas: any[] = [];
+  let apos = '';
+  for (let pagina = 0; pagina < TETO_DE_PAGINAS; pagina++) {
+    const r: any = await api.ordensProducao(`${filtro}&limite=${LIMITE}${apos ? `&apos=${encodeURIComponent(apos)}` : ''}`);
+    const lote = Array.isArray(r) ? r : [];
+    linhas.push(...lote);
+    const ultimo = lote[lote.length - 1];
+    if (lote.length < LIMITE || !ultimo?.cursor) return { linhas, completo: true };
+    apos = String(ultimo.cursor);
+  }
+  return { linhas, completo: false };
+}
 const SITUACOES: Situacao<any>[] = [
   { rotulo: 'A fazer', filtro: (o) => grupoDe(o) === A_FAZER },
   { rotulo: 'Em produção', filtro: (o) => grupoDe(o) === EM_PRODUCAO },
@@ -47,6 +68,7 @@ export default function OrdensProducaoPage() {
   const [parte, setParte] = useState<Parte>('ordens');
   const [gestao, setGestao] = useState(false);
   const [abertas, setAbertas] = useState<any[] | null>(null);
+  const [abertasCompletas, setAbertasCompletas] = useState(true);
   const [encerradas, setEncerradas] = useState<any[] | null>(null);
   const [erroCarga, setErroCarga] = useState('');
   const [periodo, setPeriodo] = useState<string>(PERIODO_PADRAO);
@@ -62,14 +84,21 @@ export default function OrdensProducaoPage() {
 
   // Duas leituras: o que está ABERTO (sem período — uma pendência antiga não pode sumir) e o
   // que foi ENCERRADO no período. O corte é do servidor, antes do limite dele.
+  // As abertas vêm INTEIRAS, página a página pelo cursor do servidor (EST-R4-09): com mais de 500
+  // abertas, a pendência crítica antiga ficava atrás das 500 mais recentes. As pendências são pedidas
+  // primeiro, já filtradas no servidor; o resto completa sem repetir (a mesma ordem vem uma vez só).
   const carregar = useCallback(async (dias: string) => {
     setErroCarga('');
     try {
-      const [a, e]: any = await Promise.all([
-        api.ordensProducao('situacao=abertas'),
+      const [p, a, e]: any = await Promise.all([
+        lerTodasAsPaginas('situacao=abertas&pendentes=true'),
+        lerTodasAsPaginas('situacao=abertas'),
         api.ordensProducao(`situacao=encerradas${dias ? `&de=${diasAtras(Number(dias))}` : ''}`),
       ]);
-      setAbertas(Array.isArray(a) ? a : []);
+      const vistas = new Map<string, any>();
+      for (const o of [...p.linhas, ...a.linhas]) if (!vistas.has(o.id)) vistas.set(o.id, o);
+      setAbertas([...vistas.values()]);
+      setAbertasCompletas(p.completo && a.completo);
       setEncerradas(Array.isArray(e) ? e : []);
     } catch (e) {
       setErroCarga(e instanceof Error ? e.message : 'Erro ao carregar');
@@ -179,10 +208,11 @@ export default function OrdensProducaoPage() {
               <FiltroSelect id="ordens-responsavel" rotulo="Responsável" todos="Todas as pessoas" opcoes={distintos(ordens, respDe)} valor={filtroResp} aoMudar={setFiltroResp} />
               <FiltroSelect id="ordens-periodo" rotulo="Encerradas no período" opcoes={PERIODOS} valor={periodo} aoMudar={setPeriodo} />
             </Filtros>
-            {(abertas.length >= LIMITE || encerradas.length >= LIMITE) && (
+            {(!abertasCompletas || encerradas.length >= LIMITE) && (
               <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
-                A lista traz no máximo {LIMITE} ordens {abertas.length >= LIMITE ? 'em aberto' : 'encerradas'} (as mais recentes).
-                {encerradas.length >= LIMITE && abertas.length < LIMITE ? ' Escolha um período menor para ver todas as encerradas dele.' : ''}
+                {!abertasCompletas
+                  ? `A lista traz as ${abertas.length} ordens em aberto mais recentes (e todas as pendências).`
+                  : `A lista traz no máximo ${LIMITE} ordens encerradas (as mais recentes). Escolha um período menor para ver todas as encerradas dele.`}
               </p>
             )}
 

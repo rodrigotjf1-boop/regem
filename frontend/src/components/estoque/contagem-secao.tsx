@@ -11,7 +11,7 @@ import { Select } from '@/components/ui/select';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { ContarContagem, HistoricoDaContagem } from './contagem-contar';
-import { relogioDaContagem } from '@/lib/contagem-leitura';
+import { listaGravadaDoConflito, relogioDaContagem } from '@/lib/contagem-leitura';
 import { uuid } from '@/lib/uuid';
 import { EscolhaProdutos, type Escolha } from './escolha-produtos';
 import {
@@ -214,13 +214,16 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
   // A intenção desta gaveta (EST-R3-10): o reenvio depois de a resposta se perder leva a MESMA chave e o servidor devolve a lista
   // já criada, em vez de criar outra com o mesmo nome. A gaveta fecha ao salvar — a próxima lista abre com outra chave.
   const chave = useRef(uuid()).current;
+  // A lista que esta gaveta edita: a aberta para editar ou, depois do 409 da mesma chave com outro conteúdo (EST-R3-10, rodada 4),
+  // a que o servidor JÁ criou — a gaveta mostra o que ficou gravado e o próximo "Salvar" muda essa lista.
+  const [idDaLista, setIdDaLista] = useState<string | null>(lista?.id ?? null);
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (falta || salvando) return;
     setErro('');
     setSalvando(true);
     const body = {
-      ...(lista?.id ? {} : { chave }),
+      ...(idDaLista ? {} : { chave }),
       nome: nome.trim(),
       itemIds,
       recorrencia,
@@ -232,11 +235,25 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
       enviarDashboard,
     };
     try {
-      if (lista?.id) await api.atualizarContagemLista(lista.id, body);
+      if (idDaLista) await api.atualizarContagemLista(idDaLista, body);
       else await api.criarContagemLista(body);
-      toast.success(lista?.id ? 'Lista atualizada.' : 'Lista de contagem criada.');
+      toast.success(idDaLista ? 'Lista atualizada.' : 'Lista de contagem criada.');
       aoSalvar();
     } catch (err) {
+      const gravada = listaGravadaDoConflito(err);
+      if (gravada) {
+        // A lista já existe com o que ficou gravado: a gaveta mostra esses valores e passa a editá-la.
+        setIdDaLista(gravada.id);
+        setNome(gravada.nome);
+        setRecorrencia(gravada.recorrencia);
+        setDiaSemana(String(gravada.diaSemana ?? 1));
+        setDiaMes(String(gravada.diaMes ?? 1));
+        setHora(gravada.hora ?? '');
+        setDelegadoId(gravada.delegadoId ?? '');
+        setEnviarKds(gravada.enviarKds);
+        setEnviarDashboard(gravada.enviarDashboard);
+        setEscolha(Object.fromEntries(gravada.itemIds.map((id) => [id, { quantidade: '', custoUnitario: '' }])));
+      }
       setErro(err instanceof Error ? err.message : 'Erro ao salvar');
       setSalvando(false);
     }
@@ -244,12 +261,12 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
 
   return (
     <Gaveta
-      titulo={lista?.id ? 'Editar lista de contagem' : 'Nova lista de contagem'}
+      titulo={idDaLista ? 'Editar lista de contagem' : 'Nova lista de contagem'}
       aoFechar={aoFechar}
       rodape={
         <>
           <Button type="button" variant="outline" onClick={aoFechar}>Cancelar</Button>
-          <Button type="submit" form={formId} disabled={falta || salvando}>{salvando ? 'Salvando…' : lista?.id ? 'Salvar alterações' : 'Criar lista'}</Button>
+          <Button type="submit" form={formId} disabled={falta || salvando}>{salvando ? 'Salvando…' : idDaLista ? 'Salvar alterações' : 'Criar lista'}</Button>
         </>
       }
     >

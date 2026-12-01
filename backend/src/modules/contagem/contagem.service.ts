@@ -20,14 +20,17 @@ import {
   SalvarContagemDto,
 } from './dto/create-contagem-lista.dto';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
-import { dataNoFuso, hojeISO } from '../../common/data';
+import { FUSO_OPERACAO, dataNoFuso, dataNoFusoDaLoja, hojeISO } from '../../common/data';
 import { pendente, venceHoje } from './contagem-recorrencia';
 import { acharMarca } from '../estoque/produto-nome';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
 
-/** Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12, EST-R2-13 e EST-R3-07). */
-export type MotivoDaRecontagem = 'leitura_mais_nova' | 'movimento_entre_marcas' | 'movimento_na_hora';
+/**
+ * Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12, EST-R2-13 e EST-R3-07; rodada 4: `movimento_sem_hora`
+ * — a leitura sem a hora com movimento desde a abertura — e `ja_contado` — o produto que esta contagem já leu com outro número).
+ */
+export type MotivoDaRecontagem = 'leitura_mais_nova' | 'movimento_entre_marcas' | 'movimento_na_hora' | 'movimento_sem_hora' | 'ja_contado';
 
 /**
  * A margem do relógio da leitura (EST-R3-07): a tela que corrige a hora pelo servidor manda a incerteza dela; sem isso (a tela
@@ -35,6 +38,56 @@ export type MotivoDaRecontagem = 'leitura_mais_nova' | 'movimento_entre_marcas' 
  * descontava duas vezes (10 → 6 em vez de 8).
  */
 export const MARGEM_SEM_RELOGIO_MS = 60_000;
+
+/** A agenda de uma lista (gravada ou pedida) na forma que se compara: o dia só da recorrência dele, a hora em HH:MM. */
+export function agendaDaLista(x: {
+  recorrencia?: string | null;
+  diaSemana?: number | null;
+  diaMes?: number | null;
+  hora?: string | null;
+  delegadoId?: string | null;
+  enviarKds?: boolean | null;
+  enviarDashboard?: boolean | null;
+}) {
+  const recorrencia = x.recorrencia ?? 'semanal';
+  return {
+    recorrencia,
+    diaSemana: recorrencia === 'semanal' ? (x.diaSemana ?? null) : null,
+    diaMes: recorrencia === 'mensal' ? (x.diaMes ?? null) : null,
+    hora: x.hora ? String(x.hora).slice(0, 5) : null,
+    delegadoId: x.delegadoId ?? null,
+    enviarKds: x.enviarKds ?? true,
+    enviarDashboard: x.enviarDashboard ?? true,
+  };
+}
+const mesmaAgenda = (a: ReturnType<typeof agendaDaLista>, b: ReturnType<typeof agendaDaLista>) =>
+  (Object.keys(a) as (keyof typeof a)[]).every((k) => a[k] === b[k]);
+
+/** A leitura que a contagem já guardou é a MESMA que chega agora (o mesmo número e, por marca, o mesmo detalhe)? */
+function mesmaLeitura(
+  guardada: { contado: unknown; porMarca: unknown },
+  contado: unknown,
+  porMarca: Record<string, number> | null,
+): boolean {
+  if (Math.abs(Number(guardada.contado) - Number(contado)) > 1e-9) return false;
+  const antes = guardada.porMarca && typeof guardada.porMarca === 'object' ? (guardada.porMarca as Record<string, number>) : null;
+  if (!antes || !porMarca) return true; // o mesmo total e só um dos lados com o detalhe: o estoque é o mesmo — a mesma leitura
+  const marcas = new Set([...Object.keys(antes), ...Object.keys(porMarca)]);
+  return [...marcas].every((m) => Math.abs((Number(antes[m]) || 0) - (Number(porMarca[m]) || 0)) <= 1e-9);
+}
+
+/** Relógio de parede (dia AAAA-MM-DD e HH:MM) de um instante no fuso da loja; fuso inválido → o da operação. */
+function relogioDaLoja(d: Date, fuso: string | null): { dia: string; hhmm: string } {
+  const tz = fuso || FUSO_OPERACAO;
+  try {
+    return {
+      dia: d.toLocaleDateString('en-CA', { timeZone: tz }),
+      hhmm: d.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).slice(0, 5),
+    };
+  } catch {
+    return relogioDaLoja(d, FUSO_OPERACAO);
+  }
+}
 export function margemDaLeitura(margemRelogioMs: unknown): number {
   const m = Number(margemRelogioMs);
   if (margemRelogioMs == null || !Number.isFinite(m)) return MARGEM_SEM_RELOGIO_MS;
@@ -122,8 +175,22 @@ export class ContagemService {
         const itensJa = ja
           ? (await tx.select({ itemId: contagemListaItem.itemId }).from(contagemListaItem).where(eq(contagemListaItem.listaId, ja.id))).map((x) => x.itemId)
           : [];
-        const mesma = !!ja && ja.nome === dto.nome && itensJa.length === validos.length && validos.every((v) => itensJa.includes(v));
-        if (!mesma) throw new ConflictException('Esta lista já foi criada com outro nome ou outros produtos. Feche a gaveta e confira a lista.');
+        // A AGENDA também é a intenção (EST-R3-10 da auditoria do Estoque, rodada 4): a resposta se perdia, a pessoa mudava a
+        // diária das 15h com KDS para semanal às 18h30 sem KDS e mandava de novo — a repetição dizia "sucesso" com a agenda antiga.
+        // Agora o conteúdo diferente recusa com 409 e devolve o que ficou gravado (a gaveta mostra e passa a editar a lista).
+        const mesma =
+          !!ja &&
+          ja.nome === dto.nome &&
+          itensJa.length === validos.length &&
+          validos.every((v) => itensJa.includes(v)) &&
+          mesmaAgenda(agendaDaLista(ja), agendaDaLista(dto));
+        if (!mesma)
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'LISTA_JA_CRIADA',
+            message: 'Esta lista já foi criada com outros dados (nome, produtos ou agenda). A gaveta mostra o que ficou gravado: confira e salve as mudanças, se quiser.',
+            details: ja ? { lista: { id: ja.id, nome: ja.nome, ...agendaDaLista(ja), itemIds: itensJa } } : undefined,
+          });
         return { ...ja, itens: itensJa.length, repetida: true };
       }
       if (validos.length)
@@ -489,6 +556,13 @@ export class ContagemService {
       const n = Number(it?.contado);
       if (!Number.isFinite(n) || n < 0) throw new BadRequestException('O contado não pode ser negativo: informe 0 ou mais em cada produto.');
     }
+    // O MESMO produto duas vezes no mesmo envio: a 2ª linha tentava um 2º ajuste da mesma linha da contagem e o índice do ajuste
+    // por linha (mig 024) derrubava a gravação inteira com 500. Recusado antes de gravar qualquer coisa (V86).
+    const vistos = new Set<string>();
+    for (const it of dto.itens ?? []) {
+      if (vistos.has(it.itemId)) throw new BadRequestException('Um produto veio duas vezes nesta contagem: informe o contado dele uma vez só.');
+      vistos.add(it.itemId);
+    }
     // TUDO numa transação, com a execução TRAVADA. Antes cada update/insert ia solto:
     // (a) falha no meio do laço deixava metade dos ajustes aplicados com a contagem ainda
     // aberta; (b) sem guarda de status, reenviar o formulário lançava o MESMO ajuste de
@@ -501,8 +575,6 @@ export class ContagemService {
         .where(and(eq(contagemExecucao.id, execId), eq(contagemExecucao.tenantId, tenantId)))
         .for('update');
       if (!exec) throw new NotFoundException('Contagem não encontrada');
-      if (exec.status === 'concluida')
-        throw new BadRequestException('Contagem já concluída — o ajuste não é lançado duas vezes.');
 
       const atuais = await tx
         .select()
@@ -541,6 +613,26 @@ export class ContagemService {
           throw new BadRequestException(`"${produto?.nome}": a soma das marcas (${soma}) não bate com o total contado (${it.contado}).`);
         porMarcaDe.set(it.itemId, detalhe);
       }
+      // A LEITURA QUE ESTA CONTAGEM JÁ GUARDOU (EST-R4-07 da auditoria do Estoque, rodada 4): cada gravação é PROGRESSO — dois
+      // aparelhos dividem a lista e a contagem só conclui com todos os produtos lidos. Com a execução travada acima, a gravação do
+      // outro aparelho já terminou e aparece em `atuais`. O produto que já tem leitura nesta contagem não ajusta de novo (o
+      // índice do ajuste por linha recusaria e derrubaria tudo): a MESMA leitura (o reenvio, ou a tela reaberta com o progresso)
+      // passa sem efeito; outro número fica sem ajuste e pede conferência (`ja_contado`) — a 1ª leitura, a que ajustou, fica.
+      const jaLido = new Map<string, 'igual' | 'diferente'>();
+      for (const it of dto.itens) {
+        const linha = linhaDe.get(it.itemId);
+        if (!linha || linha.contado == null) continue;
+        jaLido.set(it.itemId, mesmaLeitura(linha, it.contado, porMarcaDe.get(it.itemId) ?? null) ? 'igual' : 'diferente');
+      }
+      if (exec.status === 'concluida') {
+        // O reenvio da gravação que CONCLUIU (a resposta se perdeu): as mesmas leituras devolvem ok, sem ajustar nem avisar de
+        // novo. Leitura nova numa contagem concluída continua recusada — o ajuste não é lançado duas vezes.
+        const daContagem = dto.itens.filter((it) => linhaDe.has(it.itemId));
+        if (!daContagem.length || daContagem.some((it) => jaLido.get(it.itemId) !== 'igual'))
+          throw new BadRequestException('Contagem já concluída — o ajuste não é lançado duas vezes.');
+        const faltamJa = atuais.filter((a) => a.contado == null).length;
+        return { repetida: true as const, contados: 0, ajustados: 0, listaId: exec.listaId, suspeitos: [], recontar: [], concluida: true, faltam: faltamJa };
+      }
       // Quais itens se moveram DURANTE a contagem. O ajuste segue sendo lançado contra o
       // snapshot da abertura (é a base que o operador viu na tela), mas o que se moveu
       // fica REGISTRADO: sem isso, um ajuste possivelmente errado some sem deixar pista.
@@ -554,7 +646,7 @@ export class ContagemService {
       const abertura = exec.createdAt;
       const instantes = new Map<string, Date>();
       for (const it of dto.itens) {
-        if (!linhaDe.has(it.itemId)) continue;
+        if (!linhaDe.has(it.itemId) || jaLido.has(it.itemId)) continue;
         const bruto = it.contadoEm ? new Date(it.contadoEm) : agora;
         const t = Number.isNaN(bruto.getTime()) ? agora : bruto;
         instantes.set(it.itemId, t < abertura ? abertura : t > agora ? agora : t);
@@ -575,6 +667,12 @@ export class ContagemService {
       for (const it of dto.itens) {
         const linha = linhaDe.get(it.itemId);
         if (!linha) continue;
+        const ja = jaLido.get(it.itemId);
+        if (ja === 'igual') continue; // já guardada nesta contagem: nada a gravar nem a ajustar
+        if (ja === 'diferente') {
+          recontar.push({ itemId: it.itemId, motivo: 'ja_contado' });
+          continue;
+        }
         const quando = instantes.get(it.itemId) ?? agora;
         await tx
           .update(contagemItem)
@@ -584,9 +682,9 @@ export class ContagemService {
           );
         contados++;
         const motivo = recontarDe.get(it.itemId);
-        // Venda/produção entre as marcas (EST-R2-13) ou na margem do relógio da leitura (EST-R3-07): nenhuma base serve, nem a
-        // diferença zero prova a leitura.
-        if (motivo === 'movimento_entre_marcas' || motivo === 'movimento_na_hora') {
+        // Venda/produção entre as marcas (EST-R2-13), na margem do relógio da leitura (EST-R3-07) ou desde a abertura numa leitura
+        // sem a hora (EST-R3-07, rodada 4): nenhuma base serve, nem a diferença zero prova a leitura.
+        if (motivo === 'movimento_entre_marcas' || motivo === 'movimento_na_hora' || motivo === 'movimento_sem_hora') {
           recontar.push({ itemId: it.itemId, motivo });
           continue;
         }
@@ -629,12 +727,25 @@ export class ContagemService {
         }
       }
 
-      await tx
-        .update(contagemExecucao)
-        .set({ status: 'concluida', concluidaEm: new Date() })
-        .where(and(eq(contagemExecucao.id, execId), eq(contagemExecucao.tenantId, tenantId)));
-      return { contados, ajustados, listaId: exec.listaId, suspeitos, recontar };
+      // CONCLUI SÓ COM TODOS LIDOS (EST-R4-07): antes concluía a cada gravação — o 1º aparelho salvava 1 de 2, a contagem
+      // fechava, o 2º recebia "Contagem já concluída" (o saldo dele não ajustava), o histórico dizia "tudo conferiu" e a lista
+      // saía das pendentes. Agora a que ainda tem produto sem leitura segue ABERTA (o progresso fica gravado); fecha a gravação que
+      // completa a lista — reconciliando o que os outros aparelhos já gravaram — ou o pedido explícito (`concluirComFaltantes`).
+      const resto: any = await tx.execute(
+        sql`select count(*) filter (where contado is null)::int as faltam from contagem_item where execucao_id = ${execId} and tenant_id = ${tenantId}`,
+      );
+      const faltam = Number((resto.rows ?? resto)[0]?.faltam) || 0;
+      const concluida = faltam === 0 || dto.concluirComFaltantes === true;
+      if (concluida)
+        await tx
+          .update(contagemExecucao)
+          .set({ status: 'concluida', concluidaEm: new Date() })
+          .where(and(eq(contagemExecucao.id, execId), eq(contagemExecucao.tenantId, tenantId)));
+      return { repetida: false as const, contados, ajustados, listaId: exec.listaId, suspeitos, recontar, concluida, faltam };
     });
+    // O reenvio da gravação que já concluiu: o mesmo de antes, sem auditoria, aviso nem recálculo (nada mudou).
+    if (resumo.repetida)
+      return { ok: true, contados: 0, ajustados: 0, itensComMovimento: 0, suspeitos: [], recontar: [], concluida: true, faltam: resumo.faltam, repetida: true };
 
     // Ajuste de saldo SEM rastro era o pior da contagem: o `atorId` chegava aqui e era
     // ignorado, então ninguém sabia quem mudou o estoque nem em quanto.
@@ -656,21 +767,27 @@ export class ContagemService {
     // Avisa dashboard/KDS que a contagem foi concluída. Item que se moveu durante a
     // contagem sobe a prioridade: é um ajuste que pode estar errado e alguém precisa ver.
     // Com a LOJA da lista (ERR-494): a contagem é de uma loja, e o aviso sem ela ia às telas de gestão de todas.
-    this.events.emit('kds.alerta.sistema', {
-      tenantId,
-      unidadeId: await this.lojaDaLista(tenantId, resumo.listaId),
-      titulo: nSusp || nRec ? 'Contagem concluída — confira' : 'Contagem concluída',
-      detalhe: [
-        nRec ? `${nRec} item(ns) ficaram sem ajuste e pedem nova contagem.` : '',
-        nSusp ? `${nSusp} item(ns) tiveram movimento durante a contagem; o ajuste desses pode estar errado.` : '',
-      ].filter(Boolean).join(' ') || (dto.aplicarAjuste ? 'Estoque ajustado pela contagem.' : 'Contagem registrada.'),
-      prioridade: nSusp || nRec ? 'media' : 'baixa',
-      tipo: 'gestao', // aviso de gestão: as telas de preparo não recebem por padrão (mig 408)
-    });
+    // A gravação PARCIAL (EST-R4-07) só avisa quando há o que conferir — o progresso de cada aparelho não enche as telas.
+    if (resumo.concluida || nSusp || nRec)
+      this.events.emit('kds.alerta.sistema', {
+        tenantId,
+        unidadeId: await this.lojaDaLista(tenantId, resumo.listaId),
+        titulo: resumo.concluida ? (nSusp || nRec ? 'Contagem concluída — confira' : 'Contagem concluída') : 'Contagem em andamento — confira',
+        detalhe: [
+          nRec ? `${nRec} item(ns) ficaram sem ajuste e pedem nova contagem.` : '',
+          nSusp ? `${nSusp} item(ns) tiveram movimento durante a contagem; o ajuste desses pode estar errado.` : '',
+          resumo.concluida && resumo.faltam ? `${resumo.faltam} item(ns) da lista ficaram sem contar.` : '',
+        ].filter(Boolean).join(' ') || (dto.aplicarAjuste ? 'Estoque ajustado pela contagem.' : 'Contagem registrada.'),
+        prioridade: nSusp || nRec ? 'media' : 'baixa',
+        tipo: 'gestao', // aviso de gestão: as telas de preparo não recebem por padrão (mig 408)
+      });
     return {
       ok: true,
       contados: resumo.contados,
       ajustados: resumo.ajustados,
+      // EST-R4-07: a contagem fechou? Se não, quantos produtos ainda faltam ler (a tela diz "a contagem continua aberta").
+      concluida: resumo.concluida,
+      faltam: resumo.faltam,
       // O front avisa quem acabou de contar — é o único momento em que dá para conferir
       // enquanto a informação ainda está fresca.
       itensComMovimento: nSusp,
@@ -795,6 +912,29 @@ export class ContagemService {
       `);
       for (const x of r.rows ?? r) motivos.set(x.itemId, 'movimento_na_hora');
     }
+    // A LEITURA SEM A HORA (EST-R3-07 da auditoria do Estoque, rodada 4): o app antigo não manda `contadoEm` — a leitura pode ter
+    // sido feita em qualquer momento entre a ABERTURA desta contagem e o ENVIO (`ate` = agora). O operador contou 10 antes da saída
+    // de 2 e o app mandou depois: a base virava a de agora (8) e o ajuste +2 devolvia a baixa (10, o certo 8). Venda, produção ou
+    // entrada do insumo na loja nesse intervalo: não se sabe de que lado a leitura caiu — fica no histórico e pede recontagem. Sem
+    // movimento no intervalo, a base é a mesma em qualquer ponto dele e o ajuste segue (o app antigo continua funcionando).
+    const semHora: any[] = [];
+    for (const [itemId, ate] of instantes) {
+      if (motivos.has(itemId) || comHora.has(itemId) || !(abertura < ate)) continue;
+      semHora.push(sql`(${itemId}::uuid, ${abertura.toISOString()}::timestamptz, ${ate.toISOString()}::timestamptz)`);
+    }
+    if (semHora.length) {
+      const r: any = await tx.execute(sql`
+        with alvo(item_id, desde, ate) as (values ${sql.join(semHora, sql`, `)})
+        select distinct a.item_id as "itemId"
+          from alvo a
+          join movimento_estoque m
+            on m.tenant_id = ${tenantId} and m.item_id = a.item_id
+           and m.created_at > a.desde and m.created_at <= a.ate
+           and coalesce(m.motivo, '') <> 'contagem'
+           ${lojaExec ? sql`and m.unidade_id = ${lojaExec}` : sql``}
+      `);
+      for (const x of r.rows ?? r) motivos.set(x.itemId, 'movimento_sem_hora');
+    }
     return motivos;
   }
 
@@ -819,26 +959,58 @@ export class ContagemService {
           isNull(contagemLista.deletedAt),
         ),
       );
-    const hhmm = (d: Date) => d.toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).slice(0, 5);
-    const ate = hhmm(agora);
-    const desde = hhmm(new Date(agora.getTime() - 30 * 60_000));
-    // A janela (desde, ate] em "HH:MM" do dia de hoje; perto da meia-noite ela não volta ao dia anterior (o aviso é do dia).
-    const naJanela = (h: string) => (desde < ate ? h > desde && h <= ate : h <= ate);
-    // EST-R2-20 e DP-02: a MESMA regra da tela (`pendente`, `contagem-recorrencia.ts`) — a lista que vence hoje e JÁ FOI
-    // CONCLUÍDA hoje não recebe o aviso. Uma consulta para a última concluída de cada lista.
-    const hoje = dataNoFuso(agora);
-    const daHora = listas.filter((l) => l.hora != null && naJanela(String(l.hora).slice(0, 5)) && venceHoje(l, hoje));
+    // NO RELÓGIO DA LOJA (EST-R3-11 da auditoria do Estoque, rodada 4): a hora e o dia eram os de São Paulo — a lista das 15h45 de
+    // Manaus era avisada às 14h45 de lá; e a janela (agora − 30 min, agora] não voltava à véspera — a lista das 23h59 nunca era
+    // avisada (às 00h00 e às 00h05 a janela era só "até 00h0x"). Agora cada lista usa o fuso da LOJA dela (`unidade.timezone`;
+    // sem loja, o da operação), a janela pode começar na véspera e o aviso é do dia LOCAL em que a lista venceu: é esse dia que
+    // decide se ela já foi concluída e que entra na chave do aviso (a volta das 00h05 não repete o das 00h00).
+    const lojas = [...new Set(listas.map((l) => l.unidadeId).filter((u): u is string => !!u))];
+    const fusoDe = new Map<string, string>();
+    if (lojas.length) {
+      const r: any = await this.db.execute(
+        sql`select id::text as id, timezone from unidade where id in (${sql.join(lojas.map((u) => sql`${u}::uuid`), sql`, `)})`,
+      );
+      for (const x of r.rows ?? r) if (x.timezone) fusoDe.set(String(x.id), String(x.timezone));
+    }
+    const fusoDaLista = (l: { unidadeId: string | null }) => (l.unidadeId ? (fusoDe.get(l.unidadeId) ?? null) : null);
+    const antes = new Date(agora.getTime() - 30 * 60_000);
+    /** O dia LOCAL em que a hora `h` da lista caiu dentro da janela (antes, agora]; `null` = fora da janela. */
+    const diaNaJanela = (h: string, fuso: string | null): string | null => {
+      const ini = relogioDaLoja(antes, fuso);
+      const fim = relogioDaLoja(agora, fuso);
+      if (ini.dia === fim.dia) return h > ini.hhmm && h <= fim.hhmm ? fim.dia : null;
+      if (h > ini.hhmm) return ini.dia; // o trecho da véspera (23h30 → 23h59)
+      return h <= fim.hhmm ? fim.dia : null;
+    };
+    const daHora: { l: (typeof listas)[number]; dia: string; fuso: string | null }[] = [];
+    for (const l of listas) {
+      if (l.hora == null) continue;
+      const fuso = fusoDaLista(l);
+      const dia = diaNaJanela(String(l.hora).slice(0, 5), fuso);
+      // EST-R2-20 e DP-02: a MESMA regra da tela (`venceHoje`/`pendente`, `contagem-recorrencia.ts`), com o dia local do vencimento.
+      if (dia && venceHoje(l, dia)) daHora.push({ l, dia, fuso });
+    }
+    // A última CONCLUÍDA de cada lista, no dia LOCAL da loja: pelo instante da conclusão (`concluida_em`) no fuso dela — a `data`
+    // da execução é a da operação, e a contagem concluída às 23h40 de Manaus (00h40 em São Paulo) contava para o dia seguinte.
     const ultimaConcluida = new Map<string, string>();
     if (daHora.length) {
       const r = await this.db
-        .select({ listaId: contagemExecucao.listaId, data: sql<string>`max(${contagemExecucao.data})::text` })
+        .select({
+          listaId: contagemExecucao.listaId,
+          em: sql<string | null>`max(${contagemExecucao.concluidaEm})`,
+          data: sql<string>`max(${contagemExecucao.data})::text`,
+        })
         .from(contagemExecucao)
-        .where(and(inArray(contagemExecucao.listaId, daHora.map((l) => l.id)), eq(contagemExecucao.status, 'concluida')))
+        .where(and(inArray(contagemExecucao.listaId, daHora.map((x) => x.l.id)), eq(contagemExecucao.status, 'concluida')))
         .groupBy(contagemExecucao.listaId);
-      for (const x of r) if (x.data) ultimaConcluida.set(x.listaId, String(x.data).slice(0, 10));
+      const fusoDaListaId = new Map(daHora.map((x) => [x.l.id, x.fuso]));
+      for (const x of r) {
+        const local = x.em ? dataNoFusoDaLoja(new Date(x.em), fusoDaListaId.get(x.listaId) ?? null) : x.data ? String(x.data).slice(0, 10) : null;
+        if (local) ultimaConcluida.set(x.listaId, local);
+      }
     }
     const lado = ehServidorLocal() ? 'loja' : 'nuvem';
-    for (const l of daHora) {
+    for (const { l, dia: hoje } of daHora) {
       if (!pendente(l, hoje, ultimaConcluida.get(l.id) ?? null, null)) continue;
       let alvo = '';
       if (l.delegadoId) {

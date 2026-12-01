@@ -1397,7 +1397,17 @@ export const api = {
     req('/etiquetas-validade/template', { method: 'PUT', body: JSON.stringify(body) }),
   etiquetaFontes: () => req('/etiquetas-validade/fontes'),
   // `soVivas` = só as fechadas e em uso, da que vence primeiro para a última (aba Etiquetas).
-  etiquetasValidade: (soVivas = false) => req('/etiquetas-validade' + (soVivas ? '?situacao=vivas' : '')),
+  // `pagina` (EST-R4-06): a busca, a situação e a página no SERVIDOR — a resposta vem com o total e as contagens. Sem ela, a de sempre.
+  etiquetasValidade: (soVivas = false, pagina?: { busca?: string; filtro?: string; limite?: number; apos?: string }) => {
+    const q = new URLSearchParams();
+    if (soVivas) q.set('situacao', 'vivas');
+    if (pagina?.busca) q.set('busca', pagina.busca);
+    if (pagina?.filtro) q.set('filtro', pagina.filtro);
+    if (pagina?.limite) q.set('limite', String(pagina.limite));
+    if (pagina?.apos) q.set('apos', pagina.apos);
+    const s = q.toString();
+    return req('/etiquetas-validade' + (s ? `?${s}` : ''));
+  },
   criarEtiqueta: (body: Record<string, unknown>) =>
     req('/etiquetas-validade', { method: 'POST', body: JSON.stringify(body) }),
   lerEtiqueta: (codigo: string, chave?: string) =>
@@ -2899,3 +2909,13 @@ export const api = {
   kdsAparelhoAvisoCiente: (tokenAparelho: string, id: string) =>
     reqAparelho(`/producao/aparelho/avisos/${encodeURIComponent(id)}/ciente`, tokenAparelho, { method: 'POST', body: '{}' }),
 };
+
+/**
+ * Quem está nesta sessão (o colaborador): o `sub` do token ou o `colaboradorId` do /auth/me. Só para prender à PESSOA o que a
+ * tela guarda entre recarregamentos (a tentativa pendente da leitura da etiqueta, EST-R3-04) — nunca para decidir acesso.
+ */
+export function getColaboradorDaSessao(): string | null {
+  const p = lerPayload();
+  const id = p?.sub ?? p?.colaboradorId ?? null;
+  return typeof id === 'string' && id ? id : null;
+}

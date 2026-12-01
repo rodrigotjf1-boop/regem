@@ -5,6 +5,7 @@ import { Eye, Plus } from 'lucide-react';
 import { api, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
+import { dataParaEnviar, diaDoServidor } from '@/lib/dia-da-gaveta';
 import { Button } from '@/components/ui/button';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { Input } from '@/components/ui/input';
@@ -172,11 +173,21 @@ export function DesperdicioForm({
   const [motivo, setMotivo] = useState(inicial?.motivo ?? '');
   const [fotoRef, setFotoRef] = useState('');
   const [data, setData] = useState(hojeIso);
+  // A data só vai ao servidor se a pessoa a ESCOLHEU (EST-R4-10): sem escolha, ele grava o dia da loja (o fuso dela). O campo
+  // mostra o dia da loja que o servidor devolve — o `hojeIso` (São Paulo) é só o de antes da resposta.
+  const dataEscolhida = useRef(false);
   const [motivos, setMotivos] = useState<string[]>([]);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   useEffect(() => {
     api.get('/desperdicios/motivos').then((r: any) => setMotivos(r?.motivos ?? [])).catch(() => {});
+    api
+      .get('/desperdicios/hoje')
+      .then((r: unknown) => {
+        const dia = diaDoServidor(r);
+        if (dia && !dataEscolhida.current) setData(dia);
+      })
+      .catch(() => {});
   }, []);
   const item = itens.find((i) => i.id === itemId);
   const un = item ? (item.unidadeLista ?? item.unidadeMedida) : '';
@@ -197,7 +208,7 @@ export function DesperdicioForm({
         quantidade: quantidade ? Number(quantidade) : undefined,
         motivo: motivo || undefined,
         fotoRef: fotoRef || undefined,
-        data: data || undefined,
+        data: dataParaEnviar(data, dataEscolhida.current),
       });
       toast.success(itemId ? 'Desperdício registrado e baixado do estoque.' : 'Desperdício registrado.');
       aoSalvar();
@@ -245,7 +256,7 @@ export function DesperdicioForm({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="desp-data">Data</Label>
-            <Input id="desp-data" type="date" value={data} onChange={(e) => setData(e.target.value)} />
+            <Input id="desp-data" type="date" value={data} onChange={(e) => { dataEscolhida.current = true; setData(e.target.value); }} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="desp-foto">Foto (opcional)</Label>

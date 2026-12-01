@@ -20,7 +20,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
-import { hojeISO } from '../../common/data';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { centavosDaLinha } from '../../common/total-da-venda';
 import { sqlUnidade, condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import type { Periodo } from '../../common/periodo';
 import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
@@ -111,6 +112,11 @@ export class RecebimentoService {
     });
   }
 
+  /** O dia de hoje na loja em uso (EST-R4-10): a data padrão da gaveta da nota — a mesma régua da nota sem data. */
+  hoje(tenantId: string, atual: string | null = null): Promise<string> {
+    return diaDaLojaDoEstoque(this.db, tenantId, atual);
+  }
+
   // Cria o recebimento como rascunho (status 'aberto') — ainda NÃO mexe no estoque.
   async create(tenantId: string, dto: CreateRecebimentoDto, atual: string | null = null) {
     // Usuário preso a uma loja recebe SEMPRE na dele; a rede informa e nós conferimos.
@@ -125,6 +131,9 @@ export class RecebimentoService {
     }
     await this.conferirDonos(tenantId, dto, unidadeIdRec);
     const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
+    // A data escolhida na tela fica; sem ela, o DIA DA LOJA da nota (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
+    // é o de São Paulo — às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (e para o mês e o ano seguintes).
+    const dia = dto.data ?? (await diaDaLojaDoEstoque(this.db, tenantId, unidadeIdRec));
 
     return this.db.transaction(async (tx) => {
       const [rec] = await tx
@@ -133,7 +142,7 @@ export class RecebimentoService {
           tenantId,
           unidadeId: unidadeIdRec ?? undefined,
           fornecedorId: dto.fornecedorId,
-          data: dto.data ?? hojeISO(),
+          data: dia,
           vencimento: dto.vencimento ?? undefined,
           notaRef: dto.notaRef,
           notaFotoRef: dto.notaFotoRef,
@@ -252,14 +261,18 @@ export class RecebimentoService {
       await travarInsumos(tx, tenantId, itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => it.itemId));
 
       let entradas = 0;
-      let valorTotal = 0;
+      // A CONTA A PAGAR EM CENTAVOS (EST-R4-01, auditoria do Estoque, rodada 4): somava `qtd × custo` em ponto flutuante e
+      // gravava `toFixed(2)` — 0,500 kg a R$ 19,99/kg = 9,995, que o float guarda como 9,99499… → R$ 9,99 (o fornecedor cobra
+      // R$ 10,00). Cada linha agora é a conta EXATA em decimal, arredondada a centavos meio-para-cima (`centavosDaLinha`, a regra
+      // única da venda e do valor do item da nota fiscal), com os TEXTOS do banco (sem passar por float); a conta soma as linhas.
+      let valorCentavos = 0;
       for (const [i, it] of itens.entries()) {
         const qtd = Number(it.qtdRecebida);
         const pendente = pendentes[i] === true;
         if (qtd > 0) {
           const custo =
             it.custoUnitario != null ? Number(it.custoUnitario) : null;
-          if (custo != null) valorTotal += qtd * custo;
+          if (custo != null) valorCentavos += centavosDaLinha(it.custoUnitario, it.qtdRecebida);
 
           // ref = a LINHA do recebimento, não o recebimento. O índice único da mig 024
           // é (tenant, ref_tipo, ref_id, item_id): usando o id do documento, duas linhas
@@ -308,7 +321,7 @@ export class RecebimentoService {
       }
 
       // Contas a pagar nascem do recebimento (fornecedor + valor).
-      if (!opcoes.semConta && rec.fornecedorId && valorTotal > 0) {
+      if (!opcoes.semConta && rec.fornecedorId && valorCentavos > 0) {
         await tx.insert(tituloFinanceiro).values({
           tenantId,
           unidadeId: rec.unidadeId,
@@ -316,7 +329,7 @@ export class RecebimentoService {
           descricao: `Recebimento ${rec.notaRef ? `NF ${rec.notaRef}` : rec.data}`,
           categoria: 'fornecedor',
           fornecedorId: rec.fornecedorId,
-          valor: String(valorTotal.toFixed(2)),
+          valor: (valorCentavos / 100).toFixed(2),
           vencimento: rec.vencimento ?? undefined,
           origem: 'recebimento',
           origemId: id,

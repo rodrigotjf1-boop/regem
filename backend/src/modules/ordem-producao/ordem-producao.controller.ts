@@ -20,6 +20,8 @@ export class OrdemProducaoController {
 
   @Get()
   @ApiQuery({ name: 'situacao', required: false, enum: ['abertas', 'encerradas'], description: 'abertas = o que ainda pede ação (sem período); encerradas = o que já teve desfecho.' })
+  @ApiQuery({ name: 'apos', required: false, description: 'Página seguinte: o `cursor` da última linha recebida (data|criação|id).' })
+  @ApiQuery({ name: 'limite', required: false, description: 'Linhas por página, de 1 a 1000 (500 sem ele).' })
   listar(
     @CurrentUser() user: AuthUser,
     @Query('status') status?: string,
@@ -28,10 +30,22 @@ export class OrdemProducaoController {
     @Query('ate') ate?: string,
     @Query('pendentes') pendentes?: string,
     @Query('situacao') situacao?: string,
+    @Query('apos') apos?: string,
+    @Query('limite') limite?: string,
   ) {
     return this.service.listar(
       user.tenantId,
-      { status, setorId, de, ate, pendentes: pendentes === 'true', situacao: situacao === 'abertas' || situacao === 'encerradas' ? situacao : undefined },
+      {
+        status,
+        setorId,
+        de,
+        ate,
+        pendentes: pendentes === 'true',
+        situacao: situacao === 'abertas' || situacao === 'encerradas' ? situacao : undefined,
+        // Página seguinte (EST-R4-09): o `cursor` da última linha recebida; sem ele, a 1ª página.
+        apos: apos || undefined,
+        limite: limite ? Number(limite) : undefined,
+      },
       user.unidadeId ?? null,
     );
   }

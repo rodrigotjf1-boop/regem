@@ -12,6 +12,54 @@
 
 export type ItemDaVenda = { id: string; quantidade: number; teorico: Map<string, number> };
 
+/** Folga da comparação de quantidades (frações de quilo, de litro): relativa ao maior número. */
+const quase = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+
+/**
+ * O consumo registrado ATRIBUÍDO a cada item, com a certeza (EST-R3-02, reteste da rodada 4). O rateio proporcional acima erra
+ * quando a composição de um item mudou e outro item, que não mudou, usa o mesmo insumo: um combo de 3 latas e UMA lata avulsa
+ * (4 latas registradas); o combo passou a ter 4 sucos; a perda só do combo dava as 4 latas à lata avulsa (a única que ainda usa
+ * lata) e ZERO ao combo — com "sucesso". Agora:
+ *  · um item só: tudo o que a venda baixou é dele (certo);
+ *  · os itens ESTÁVEIS (a composição de agora só tem insumo que a venda baixou) ficam com o teórico deles; o que SOBRA de cada
+ *    insumo é do item que MUDOU (o que tem insumo que a venda não baixou, ou nada) — certo só quando é UM item que mudou, ou
+ *    quando não sobra nada;
+ *  · sobra negativa (os estáveis pedem mais do que a venda baixou: alguém mudou a quantidade), ou sobra com nenhum ou com dois
+ *    ou mais itens que mudaram: INCERTO — quem chama não atribui a perda de um item sozinho (pede conferência).
+ */
+export function atribuirConsumoRegistrado(
+  registrado: Map<string, number>,
+  itens: ItemDaVenda[],
+): { porItem: Map<string, Map<string, number>>; certo: boolean } {
+  const porItem = new Map<string, Map<string, number>>(itens.map((i) => [i.id, new Map<string, number>()]));
+  if (!itens.length) return { porItem, certo: true };
+  const positivos = [...registrado].filter(([, q]) => q > 0);
+  if (itens.length === 1) {
+    for (const [insumo, q] of positivos) porItem.get(itens[0].id)!.set(insumo, q);
+    return { porItem, certo: true };
+  }
+  const usa = (i: ItemDaVenda) => [...i.teorico].filter(([, q]) => q > 0);
+  const estavel = (i: ItemDaVenda) => usa(i).length > 0 && usa(i).every(([insumo]) => (registrado.get(insumo) ?? 0) > 0);
+  const estaveis = itens.filter(estavel);
+  const mudaram = itens.filter((i) => !estavel(i));
+  const sobra = new Map<string, number>(positivos);
+  for (const i of estaveis)
+    for (const [insumo, q] of usa(i)) {
+      porItem.get(i.id)!.set(insumo, q);
+      sobra.set(insumo, (sobra.get(insumo) ?? 0) - q);
+    }
+  let certo = true;
+  for (const [insumo, q] of sobra) {
+    if (quase(q, 0)) continue;
+    if (q < 0 || mudaram.length !== 1) {
+      certo = false;
+      continue;
+    }
+    porItem.get(mudaram[0].id)!.set(insumo, q);
+  }
+  return { porItem, certo };
+}
+
 export function ratearConsumoRegistrado(registrado: Map<string, number>, itens: ItemDaVenda[]): Map<string, Map<string, number>> {
   const fora = new Map<string, Map<string, number>>(itens.map((i) => [i.id, new Map<string, number>()]));
   if (!itens.length) return fora;

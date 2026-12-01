@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -32,6 +33,11 @@ import { normalizarUnidade, unidadeOuPadrao } from '../estoque/unidades';
 
 /** A ordem do dia de uma recorrência: a definição + o dia (o mesmo id na nuvem e no servidor da loja). */
 export const idOrdemRecorrente = (tarefaDefId: string, data: string) => uuidDeChave(tarefaDefId, data);
+
+/** A chave da intenção de criar que a tela manda (um uuid por gaveta aberta) — o formato das outras chaves do Estoque. */
+const chaveDaOrdem = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
+/** O id da ordem criada com a chave (EST-R4-04): o mesmo na nuvem e no servidor da loja (V42 — a tabela sincroniza). */
+export const idOrdemDaChave = (tenantId: string, chave: string) => uuidDeChave('ordem-producao', tenantId, chave);
 
 // Ordem de produção: o PLANO (o que/quanto/quando/quem). A execução (baixa insumos
 // + entrada do produzido) é o `produzir()`, disparado na CONCLUSÃO com a qtd REAL.
@@ -145,34 +151,51 @@ export class OrdemProducaoService {
       : [];
     await garantirImpressoraDaLoja(this.db, tenantId, dto?.impressoraId ?? null, unidadeIdOrdem);
 
-    const [row] = await this.db
-      .insert(ordemProducao)
-      .values({
-        tenantId,
-        unidadeId: unidadeIdOrdem,
-        fichaId: dto.fichaId,
-        itemSaidaId: dto?.itemSaidaId ?? null,
-        quantidadePlanejada: String(qtd),
-        unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
-        dataProducao: dto.dataProducao,
-        horaInicio: dto?.horaInicio ?? null,
-        horaFim: dto?.horaFim ?? null,
-        setorId: dto?.setorId ?? null,
-        funcaoId: dto?.funcaoId ?? null,
-        colaboradorId: dto?.colaboradorId ?? null,
-        status: dto?.liberar ? 'liberada' : 'planejada',
-        canais,
-        kdsEquipamentoId: dto?.kdsEquipamentoId ?? null,
-        impressoraId: dto?.impressoraId ?? null,
-        tarefaDefId: dto?.tarefaDefId ?? null,
-        criadoPorId: atorId ?? null,
-        // Encomenda de atacado (mig 185): vínculo com a venda + data combinada.
-        comandaId: dto?.comandaId ?? null,
-        origem: dto?.origem ?? null,
-        dataEntrega: dto?.dataEntrega ?? null,
-        obs: dto?.obs ?? null,
-      })
-      .returning();
+    const valores = {
+      tenantId,
+      unidadeId: unidadeIdOrdem,
+      fichaId: dto.fichaId,
+      itemSaidaId: dto?.itemSaidaId ?? null,
+      quantidadePlanejada: String(qtd),
+      unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
+      dataProducao: dto.dataProducao,
+      horaInicio: dto?.horaInicio ?? null,
+      horaFim: dto?.horaFim ?? null,
+      setorId: dto?.setorId ?? null,
+      funcaoId: dto?.funcaoId ?? null,
+      colaboradorId: dto?.colaboradorId ?? null,
+      status: dto?.liberar ? 'liberada' : 'planejada',
+      canais,
+      kdsEquipamentoId: dto?.kdsEquipamentoId ?? null,
+      impressoraId: dto?.impressoraId ?? null,
+      tarefaDefId: dto?.tarefaDefId ?? null,
+      criadoPorId: atorId ?? null,
+      // Encomenda de atacado (mig 185): vínculo com a venda + data combinada.
+      comandaId: dto?.comandaId ?? null,
+      origem: dto?.origem ?? null,
+      dataEntrega: dto?.dataEntrega ?? null,
+      obs: dto?.obs ?? null,
+    };
+    // A MESMA ordem reenviada (EST-R4-04 da auditoria do Estoque, rodada 4): a resposta do "Criar ordem" se perdia, a pessoa
+    // tocava de novo e nasciam DUAS ordens (20 planejadas no lugar de 10). A gaveta manda a chave da intenção (uma por gaveta
+    // aberta, a mesma no reenvio) e a ordem nasce com o id dela — a tabela sincroniza, então o id sai da chave (V42), sem índice
+    // novo (V24). O reenvio igual devolve a ordem já criada, sem despachar os canais de novo (a via impressa, a tarefa); com
+    // outro conteúdo, 409 com o que foi gravado. Duas ordens iguais de verdade têm chaves diferentes (a gaveta fecha ao criar).
+    const idDaOrdem = chaveDaOrdem(dto?.chave) ? idOrdemDaChave(tenantId, String(dto.chave)) : null;
+    if (idDaOrdem) {
+      const ja = await this.ordemDaChave(tenantId, idDaOrdem);
+      if (ja) return this.mesmaOrdemOuConflito(ja, valores, ficha);
+    }
+    const insercao = this.db.insert(ordemProducao).values(idDaOrdem ? { id: idDaOrdem, ...valores } : valores);
+    const [row] = idDaOrdem
+      ? await insercao.onConflictDoNothing({ target: ordemProducao.id }).returning()
+      : await insercao.returning();
+    if (!row) {
+      // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
+      const ja = await this.ordemDaChave(tenantId, idDaOrdem!);
+      if (ja) return this.mesmaOrdemOuConflito(ja, valores, ficha);
+      throw new ConflictException('Esta ordem não pôde ser criada agora. Feche a gaveta, confira o quadro e crie de novo.');
+    }
     await this.despacharCanais(tenantId, row, ficha);
     await this.auditoria.registrar({
       tenantId,
@@ -184,6 +207,49 @@ export class OrdemProducaoService {
       origem: 'ordem-producao',
     });
     return row;
+  }
+
+  private async ordemDaChave(tenantId: string, id: string) {
+    const [o] = await this.db
+      .select()
+      .from(ordemProducao)
+      .where(and(eq(ordemProducao.id, id), eq(ordemProducao.tenantId, tenantId)));
+    return o ?? null;
+  }
+
+  /**
+   * A ordem já criada com a mesma chave: devolve se é a MESMA intenção (os campos que a pessoa escolhe — ficha, produto de saída,
+   * quantidade, unidade, data e horas, setor, função, pessoa, canais, KDS, impressora, loja); senão 409 com o que foi gravado.
+   * A situação não entra: a ordem pode ter andado (liberada → em produção) entre a 1ª resposta e o reenvio.
+   */
+  private mesmaOrdemOuConflito(ja: any, nova: Record<string, any>, ficha: any) {
+    const texto = (v: unknown) => (v == null || v === '' ? null : String(v));
+    const hora = (v: unknown) => (texto(v) ? String(v).slice(0, 5) : null); // o banco devolve 08:00:00; a tela manda 08:00
+    const lista = (v: unknown) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : '');
+    const iguais =
+      texto(ja.fichaId) === texto(nova.fichaId) &&
+      texto(ja.itemSaidaId) === texto(nova.itemSaidaId) &&
+      Number(ja.quantidadePlanejada) === Number(nova.quantidadePlanejada) &&
+      texto(ja.unidade) === texto(nova.unidade) &&
+      texto(ja.dataProducao)?.slice(0, 10) === texto(nova.dataProducao)?.slice(0, 10) &&
+      hora(ja.horaInicio) === hora(nova.horaInicio) &&
+      hora(ja.horaFim) === hora(nova.horaFim) &&
+      texto(ja.setorId) === texto(nova.setorId) &&
+      texto(ja.funcaoId) === texto(nova.funcaoId) &&
+      texto(ja.colaboradorId) === texto(nova.colaboradorId) &&
+      lista(ja.canais) === lista(nova.canais) &&
+      texto(ja.kdsEquipamentoId) === texto(nova.kdsEquipamentoId) &&
+      texto(ja.impressoraId) === texto(nova.impressoraId) &&
+      texto(ja.unidadeId) === texto(nova.unidadeId);
+    if (iguais) return ja;
+    const data = texto(ja.dataProducao)?.slice(0, 10).split('-').reverse().join('/');
+    throw new ConflictException({
+      code: 'ORDEM_JA_CRIADA',
+      message:
+        `Esta ordem já foi criada com outros dados: ${Number(ja.quantidadePlanejada)} ${ja.unidade} de ` +
+        `${ficha?.nome ?? 'a ficha escolhida'} para ${data}. Feche a gaveta e confira no quadro antes de criar outra.`,
+      ordem: ja,
+    });
   }
 
   // Fase 2 — canais escolhidos na ordem:
@@ -255,12 +321,33 @@ export class OrdemProducaoService {
   // em produção e as pendências de lançamento), sem período; 'encerradas' = o que já teve desfecho,
   // que a tela pede por período. Sem ele a lista são as 500 mais recentes de QUALQUER situação —
   // e uma pendência antiga some atrás de 500 ordens concluídas depois dela.
+  //
+  // PÁGINAS (EST-R4-09 da auditoria do Estoque, rodada 4): com mais de 500 abertas, a pendência crítica antiga ficava atrás das
+  // 500 mais recentes e a tela (que filtra as pendências do que recebeu) não a via. Agora a ordem é estável — data, criação e id
+  // — e `apos` (o `cursor` da última linha recebida) traz a página seguinte, sem repetir nem pular quem já veio, mesmo com ordens
+  // mudando de situação entre uma página e outra. `limite` vai de 1 a 1000 (500 sem ele). Sem os dois, a resposta de sempre.
   async listar(
     tenantId: string,
-    filtro: { status?: string; setorId?: string; de?: string; ate?: string; pendentes?: boolean; situacao?: 'abertas' | 'encerradas' } = {},
+    filtro: {
+      status?: string;
+      setorId?: string;
+      de?: string;
+      ate?: string;
+      pendentes?: boolean;
+      situacao?: 'abertas' | 'encerradas';
+      apos?: string;
+      limite?: number;
+    } = {},
     escopoUnidadeId: string | null = null,
   ) {
     const cond: any[] = [eq(ordemProducao.tenantId, tenantId), isNull(ordemProducao.deletedAt)];
+    if (filtro.apos) {
+      const [d, c, i] = String(filtro.apos).split('|');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d ?? '') || !c || Number.isNaN(Date.parse(c)) || !/^[0-9a-f-]{36}$/i.test(i ?? ''))
+        throw new BadRequestException('Página inválida: recarregue a lista.');
+      cond.push(sql`(${ordemProducao.dataProducao}, ${ordemProducao.createdAt}, ${ordemProducao.id}) < (${d}::date, ${c}::timestamptz, ${i}::uuid)`);
+    }
+    const limite = Math.min(1000, Math.max(1, Math.floor(Number(filtro.limite) || 500)));
     const esc = this.escopoUnidade(escopoUnidadeId);
     if (esc) cond.push(esc);
     if (filtro.situacao === 'encerradas') cond.push(inArray(ordemProducao.status, OrdemProducaoService.ENCERRADAS));
@@ -295,14 +382,18 @@ export class OrdemProducaoService {
         motivo: ordemProducao.motivo,
         obs: ordemProducao.obs,
         concluidaEm: ordemProducao.concluidaEm,
+        // A posição da linha para pedir a página seguinte (`apos`), com o instante em microssegundos (o `Date` do JSON
+        // cortaria em milissegundos e pularia a ordem criada no mesmo milissegundo).
+        cursor: sql<string>`${ordemProducao.dataProducao}::text || '|' ||
+          to_char(${ordemProducao.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || ${ordemProducao.id}::text`,
       })
       .from(ordemProducao)
       .leftJoin(fichaTecnica, eq(fichaTecnica.id, ordemProducao.fichaId))
       .leftJoin(setor, eq(setor.id, ordemProducao.setorId))
       .leftJoin(colaborador, eq(colaborador.id, ordemProducao.colaboradorId))
       .where(and(...cond))
-      .orderBy(desc(ordemProducao.dataProducao), desc(ordemProducao.createdAt))
-      .limit(500);
+      .orderBy(desc(ordemProducao.dataProducao), desc(ordemProducao.createdAt), desc(ordemProducao.id))
+      .limit(limite);
     return rows;
   }
 
