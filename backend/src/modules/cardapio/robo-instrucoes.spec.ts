@@ -26,6 +26,19 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f49 (01/12/2026) — Q2: a triagem da Central (protótipo aprovado pelo dono).
+  it('.f49: a seção TRIAGEM no fluxo 2 — a IA propõe o nível no chamar_atendente; a reação alérgica pede atendimento médico', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-01.f49').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    const secao = f2.slice(f2.indexOf('TRIAGEM (o nível'), f2.indexOf('\n\n', f2.indexOf('TRIAGEM (o nível')));
+    expect(secao).toContain('nivel e porque no chamar_atendente');
+    expect(secao).toContain('- 1 Imediato: alguém passou mal depois de comer');
+    expect(secao).toContain('em emergência, 192 — SAMU');
+    expect(secao).toContain('- 5 Não urgente:');
+    expect(secao).toContain('Nunca diga ao cliente o nível nem a cor.');
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('TRIAGEM (o nível');
+  });
+
   // .f48 (01/12/2026) — C9 RE-7: a observação para o entregador depois de pedir.
   it('.f48: a observação para o entregador pela ação própria no fluxo 2 (na loja, a conferência; saiu, o recado ao app)', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-01.f48').toBe(true);

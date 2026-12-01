@@ -2558,6 +2558,8 @@ export const deliveryConfig = pgTable('delivery_config', {
   prepDeliveryMin: integer('prep_delivery_min').notNull().default(45),
   prepDeliveryMax: integer('prep_delivery_max').notNull().default(55),
   setorId: uuid('setor_id'), // setor de produção do delivery (opcional)
+  // Os ajustes da TRIAGEM da Central (mig 534; `common/triagem.ts` › `ajustesDaTriagem`): null = os padrões do protótipo.
+  triagem: jsonb('triagem'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -3616,6 +3618,15 @@ export const atendimentoChamado = pgTable('atendimento_chamado', {
   // plataforma (único por empresa e canal — o mesmo evento não abre outro caso).
   detalhe: jsonb('detalhe'),
   externoId: text('externo_id'),
+  // A TRIAGEM (mig 534; `common/triagem.ts`): o nível de base (1 Imediato … 5 Não urgente — gravado ao abrir ou à mão; null =
+  // caso de antes), o que a IA propôs e por quê, os sinais conferidos, desde quando o relógio do alvo conta e a última
+  // mudança à mão. O nível de AGORA (a espera, o prazo) é calculado na leitura — nada regrava a linha a cada minuto.
+  nivel: smallint('nivel'),
+  nivelIa: smallint('nivel_ia'),
+  nivelIaMotivo: text('nivel_ia_motivo'),
+  sinais: jsonb('sinais'),
+  nivelDesde: timestamp('nivel_desde', { withTimezone: true }),
+  nivelManual: jsonb('nivel_manual'),
 });
 
 // ===== Banners do cardápio digital =====

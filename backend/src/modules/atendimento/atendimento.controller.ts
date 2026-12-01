@@ -514,6 +514,29 @@ export class AtendimentoController {
     return { ...fila, avisos, ponte, adicionaisPix };
   }
 
+  // A TRIAGEM (mig 534; Q2 aprovada em 01/12/2026): os ajustes da loja em uso — os tempos-alvo, a subida pela espera, o aviso
+  // ao gerente e os sinais ajustáveis. Gravam no `delivery_config` (sincroniza com o servidor da loja: a fila dos dois lados
+  // usa os mesmos tempos).
+  @Get('triagem')
+  @Roles('presidente', 'gerente')
+  triagem(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.service.ajustesDaTriagem(user, unidade);
+  }
+
+  @Put('triagem')
+  @Roles('presidente', 'gerente')
+  salvarTriagem(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.service.salvarTriagem(user, unidade, dto);
+  }
+
+  // "Mudar o nível" (TR-5): qualquer pessoa sobe; descer abaixo dos sinais só gerente e presidente — o serviço confere.
+  // `visto`: o nível que o diálogo mostrou (V141) — mudou no meio, 409 `NIVEL_MUDOU` com o de agora.
+  @Post(':id/nivel')
+  @Roles('presidente', 'gerente', 'supervisao', 'execucao')
+  mudarNivel(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: { nivel?: unknown; motivo?: unknown; visto?: unknown }) {
+    return this.service.mudarNivel(user, id, dto);
+  }
+
   // Os casos resolvidos hoje (a situação "Resolvidos hoje" da tela).
   @Get('fila/resolvidos')
   @Roles('presidente', 'gerente', 'supervisao', 'execucao')

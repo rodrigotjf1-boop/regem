@@ -663,6 +663,9 @@ export class CardapioService {
       prioridade,
       resumo: resumoDoRobo(dto, prioridade === 'urgente'),
       cardapioId: cfg.id,
+      // A TRIAGEM (mig 534, Q-4): o nível que a IA propôs e o porquê dela (0 ou vazio = não propôs — o padrão do tipo).
+      nivel: dto?.nivel,
+      nivelMotivo: dto?.porque ?? dto?.nivelMotivo,
     });
   }
 
