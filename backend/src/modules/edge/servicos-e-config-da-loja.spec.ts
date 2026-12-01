@@ -131,8 +131,9 @@ describe('as peças amarradas (EDGE-R1-05, 08, 09, 10)', () => {
     const pronto = s.indexOf('Pronto. Serviços RegemEdgeApi');
     expect(confere).toBeGreaterThan(-1);
     expect(pronto).toBeGreaterThan(confere);
-    // O trecho entre a conferência e o "Pronto." termina no `else {` (o "Pronto." é o ramo de quando nada falhou).
-    expect(s.slice(confere, pronto)).toMatch(/if \(\$naoSubiram\.Count -gt 0\) \{[\s\S]*\} else \{\s*Write-Host "`n$/);
+    // O trecho entre a conferência e o "Pronto." termina no ramo de quando nada falhou — nenhum parado e (EDGE-R5-09) nenhum
+    // fora do boot.
+    expect(s.slice(confere, pronto)).toMatch(/if \(\$naoSubiram\.Count -gt 0\) \{[\s\S]*\}\r?\nif \(\$naoSubiram\.Count -eq 0 -and \$foraDoBoot\.Count -eq 0\) \{\s*Write-Host "`n$/);
   });
 
   it('EDGE-R1-06: os quatro serviços Node (e a impressão regravada na atualização) com o script RELATIVO à raiz', () => {
