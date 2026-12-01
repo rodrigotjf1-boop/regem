@@ -178,7 +178,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // mudanças; o pedido pago com taxa, agendado ou já trocado uma vez vai para a equipe (o sistema diz o motivo).
 // .f48 (01/12, C9 RE-7 — a observação para o entregador depois de pedir): no fluxo 2, `pedido_observacao` com o texto como o
 // cliente disse — na loja, a conferência e o "Pode alterar"; já saiu, o recado vai ao app do entregador (o sistema diz).
-export const VERSAO_INSTRUCOES = '2026-12-01.f48';
+// .f49 (01/12, Q2 — a triagem da Central, aprovada pelo dono): no fluxo 2, a seção TRIAGEM — ao chamar a equipe, a IA propõe
+// o nível (nivel e porque no chamar_atendente; 0 = não sabe); o Regem confere os sinais e vale o mais urgente.
+export const VERSAO_INSTRUCOES = '2026-12-01.f49';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -525,6 +527,23 @@ function clienteChateado(): string {
   );
 }
 
+/**
+ * .f49 (01/12, Q2 — a triagem da Central, protótipo aprovado pelo dono): ao chamar a equipe, a IA PROPÕE o nível de urgência
+ * (o `nivel` e o `porque` do chamar_atendente); o Regem confere os sinais e vale o mais urgente (Q-4). Os exemplos são os do
+ * catálogo (`docs/atendimento-situacoes.md`, a tabela de sinais do protótipo). Na reação alérgica, o atendimento médico (TR-6).
+ */
+function triagemDoChamado(): string {
+  return linhas(
+    'TRIAGEM (o nível que você propõe ao chamar a equipe — nivel e porque no chamar_atendente)',
+    '- 1 Imediato: alguém passou mal depois de comer (alergia, inchaço, falta de ar) — diga para procurar atendimento médico agora (em emergência, 192 — SAMU) e não dê conselho de saúde; cobrança em dobro; o Pix pago que não aparece no pedido; o entregador e o cliente na porta sem se achar.',
+    '- 2 Muito urgente: o pedido passou da previsão; o pedido já saiu e o endereço está errado; o cliente irritado; várias mensagens seguidas sem resposta; faltou item com o entregador ainda perto; alergia com o pedido já na cozinha.',
+    '- 3 Urgente: item faltando, errado, frio ou derramado depois da entrega; uma mudança que você não pôde fazer; cancelar com o preparo começado.',
+    '- 4 Pouco urgente: uma dúvida que você não soube responder; "quero falar com uma pessoa"; nota fiscal depois da entrega; elogio ou sugestão que pede retorno.',
+    '- 5 Não urgente: nota baixa sem pedido aberto; fornecedor, parceria ou vaga.',
+    '- Não sabe: nivel = 0. O Regem confere o pedido e a conversa e vale o mais urgente. Nunca diga ao cliente o nível nem a cor.',
+  );
+}
+
 function quandoChamarUmaPessoa(): string {
   return linhas(
     'QUANDO CHAMAR UMA PESSOA',
@@ -734,6 +753,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
         // .f46 (C12): cancelar o pedido já feito vai pela ferramenta (CANCELAR UM PEDIDO JÁ FEITO) — sai do "pergunte antes".
         .replace('quer mudar ou cancelar um pedido; ', 'quer mudar um pedido e você não pode mudar (veja MUDAR UM PEDIDO JÁ FEITO); '),
       ...secaoDosAssuntos(dados),
+      triagemDoChamado(),
       ...secaoDoConhecimento(dados),
       ferramentasDoFluxo2(!!dados.ferramentas26),
       regrasDoFluxo2(!!dados.ferramentas26),

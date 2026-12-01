@@ -33,20 +33,27 @@ describe('ordem da fila', () => {
   const em = (seg: number) => new Date(agora + seg * 1000);
   const caso = (id: string, extra: Record<string, unknown>) => ({ id, prioridade: 'normal', criadoEm: em(-600), ...extra });
 
-  it('prazo mais curto primeiro, depois urgente, depois quem espera há mais tempo', () => {
+  it('triagem (mig 534): o nível de agora primeiro (o menor é o mais urgente), depois quem espera há mais tempo, depois o id', () => {
+    const n = (nivel: number) => ({ triagem: { nivel } });
     const lista = [
-      caso('normal-novo', { criadoEm: em(-60) }),
-      caso('urgente', { prioridade: 'urgente', criadoEm: em(-30) }),
-      caso('prazo-longo', { prazoEm: em(600) }),
-      caso('normal-velho', { criadoEm: em(-900) }),
-      caso('prazo-curto', { prazoEm: em(120) }),
+      caso('pouco-novo', { ...n(4), criadoEm: em(-60) }),
+      caso('muito', { ...n(2), criadoEm: em(-30) }),
+      caso('imediato', n(1)),
+      caso('pouco-velho', { ...n(4), criadoEm: em(-900) }),
+      caso('urgente', n(3)),
+      caso('b-empate', { ...n(5), criadoEm: em(-100) }),
+      caso('a-empate', { ...n(5), criadoEm: em(-100) }),
+      caso('sem-triagem', { criadoEm: em(-5000) }), // sem o nível = Não urgente (o padrão mais baixo)
     ];
     expect([...lista].sort(compararNaFila).map((c) => c.id)).toEqual([
-      'prazo-curto',
-      'prazo-longo',
+      'imediato',
+      'muito',
       'urgente',
-      'normal-velho',
-      'normal-novo',
+      'pouco-velho',
+      'pouco-novo',
+      'sem-triagem',
+      'a-empate',
+      'b-empate',
     ]);
   });
 

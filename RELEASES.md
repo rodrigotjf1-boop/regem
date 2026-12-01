@@ -20,6 +20,12 @@
   `.zip`** (API, PDV e a 535 na loja); o `tef-worker.mjs` não mudou. Extrato: a gravação sem o vínculo da prévia (aba com a
   tela anterior à rodada 9, que mandava a loja do cabeçalho — "cabeçalho B com prévia de A") é recusada com 409
   `EXTRATO_TELA_ANTIGA` e a tela pede recarregar. **Só nuvem**.
+- **A triagem da Central de Atendimento — T1, o servidor (01/12; Q2 do atendente; mig 534, nos DOIS lados — não é só-nuvem;
+  instruções .f49).** O nível de cada caso (Imediato a Não urgente), a fila por nível e espera, o "Mudar o nível" e os ajustes
+  da triagem. **`.zip`** (a fila e o "Mudar o nível" do servidor da loja, e a mig 534 no banco dela: as colunas novas do
+  `atendimento_chamado` e o `delivery_config.triagem`); sem `.exe` (nada no sincronismo — o daemon lê as colunas de cada lado:
+  até a loja receber a 534, as colunas novas que descem da nuvem são ignoradas lá, e o que a loja envia não apaga o nível
+  gravado na nuvem — a coluna que não vem fica como está, ERR-126).
 - **Auditoria da rodada 4 — Edge, KDS e Impressão (01/12; um PR só; mig 533, nos DOIS lados; ERR-1020 a ERR-1078; V151 a
   V156).** **PEDE `.exe`:** `sync-daemon.mjs`, `mescla-do-kds.mjs`, `reserva-atualizacao.mjs` (novo), `comando-imprimir.mjs`,
   `impressao-fila.mjs`, `escpos.mjs`, `print-agent.mjs`, `estacao-impressao.mjs`, `bandeja/RegemEstacao.cs` e os scripts
