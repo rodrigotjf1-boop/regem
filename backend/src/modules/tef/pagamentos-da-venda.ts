@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
-import { travarVendaDaCobranca } from './reserva-da-venda';
+import { HORAS_DA_COBRANCA_SEM_VENDA, travarVendaDaCobranca } from './reserva-da-venda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -48,6 +48,35 @@ export function partesForaQuePedemGestor(
 }
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+/**
+ * CADA APROVAÇÃO MANDADA É DESTA VENDA (FIN-R11, o que restava da classe — rodada 11): a venda B podia mandar o `tefPagamentoId(s)` da
+ * aprovação da venda A ainda aberta, e a B a levava (a A, depois, não fechava com ela). Vale a cobrança gravada com a chave DESTA venda
+ * (a criada por ela, ou a adotada por "é desta venda"); a sem venda gravada (anterior à mig 535, ou do PDV sem chave) só pela regra da
+ * cobrança anterior — do mesmo operador, da mesma loja, das últimas `HORAS_DA_COBRANCA_SEM_VENDA`; outra → 409 `TEF_DE_OUTRA_VENDA`
+ * com a cobrança, nada gravado. A já ligada a uma venda fica para `vincularTefNaVenda` (409 `TEF_JA_VINCULADO`).
+ */
+export async function conferirAprovacoesDaVenda(
+  tx: any,
+  o: { tenantId: string; unidadeId: string | null; atorId: string; chaveDaVenda: string | null; ids: string[] },
+): Promise<void> {
+  const ids = [...new Set(o.ids.filter((i) => typeof i === 'string' && /^[0-9a-f-]{36}$/i.test(i)))];
+  if (!ids.length) return;
+  const r: any = await tx.execute(sql`
+    select id::text as id, chave_venda, round(valor * 100)::int as c, forma, status, criado_por_id::text as por, unidade_id::text as loja,
+           criado_em > now() - make_interval(hours => ${HORAS_DA_COBRANCA_SEM_VENDA}) as recente
+      from pagamento_tef
+     where tenant_id = ${o.tenantId} and comanda_id is null and id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+  for (const x of r.rows ?? r) {
+    if (o.chaveDaVenda && x.chave_venda === o.chaveDaVenda) continue;
+    if (x.chave_venda == null && x.por === o.atorId && (x.loja ?? null) === (o.unidadeId ?? null) && x.recente === true) continue;
+    throw new ConflictException({
+      message: `O pagamento da maquininha de ${brl(Number(x.c))} é de OUTRA venda. Receba esta venda com os pagamentos dela; o daquela venda fica para ela.`,
+      code: 'TEF_DE_OUTRA_VENDA',
+      details: { cobranca: { id: x.id, valor: Number(x.c) / 100, forma: x.forma, status: x.status } },
+    });
+  }
+}
 
 /**
  * TODA COBRANÇA DA VENDA FICA LIGADA A ELA (FIN-R11-01, rodada 11) — a conferência do FECHAMENTO, nos dois caminhos da venda do balcão
@@ -144,6 +173,8 @@ export async function planoDosPagamentosDaVenda(
       select id::text as id, round(valor * 100)::int as c from pagamento_tef
        where tenant_id = ${o.tenantId} and id in (${sql.join(todas.map((i) => sql`${i}::uuid`), sql`, `)})`);
     for (const a of r.rows ?? r) valorDe.set(a.id, Number(a.c));
+    // Cada aprovação mandada é DESTA venda (rodada 11): a de outra venda ainda aberta não entra aqui.
+    await conferirAprovacoesDaVenda(tx, { tenantId: o.tenantId, unidadeId: o.unidadeId, atorId: o.atorId, chaveDaVenda: o.chaveDaVenda ?? null, ids: todas });
   }
   for (const id of daLista) {
     const i = o.pagamentos.findIndex((_, k) => eletronica[k] && !aprovacoes[k] && centavos[k] === valorDe.get(id));

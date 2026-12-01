@@ -104,7 +104,7 @@ import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 import { vincularTefNaVenda } from '../tef/vincular-na-venda';
-import { conferirCobrancasNoFechamento, planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
+import { conferirAprovacoesDaVenda, conferirCobrancasNoFechamento, planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
 import { configTefEfetiva } from '../tef/config-efetiva';
 import { dataDaLoja } from '../../common/data-da-loja';
 
@@ -1493,6 +1493,14 @@ export class VendasService {
         // As cobranças da venda também aqui (FIN-R11-01): nenhuma aprovada da venda fica solta, nenhuma na maquininha passa.
         if (dto.idempotencyKey)
           await conferirCobrancasNoFechamento(tx, { tenantId, chaveDaVenda: dto.idempotencyKey, ligadas: dto.tefPagamentoIds ?? [] });
+        // E cada aprovação mandada é DESTA venda (nunca a de outra venda aberta).
+        await conferirAprovacoesDaVenda(tx, {
+          tenantId,
+          unidadeId: dto.unidadeId ?? null,
+          atorId,
+          chaveDaVenda: dto.idempotencyKey ?? null,
+          ids: dto.tefPagamentoIds ?? [],
+        });
         tefVinculados = await vincularTefNaVenda(tx, tenantId, dto.tefPagamentoIds, cmd.id);
         await tx.insert(lancamentoCaixa).values({
           tenantId,

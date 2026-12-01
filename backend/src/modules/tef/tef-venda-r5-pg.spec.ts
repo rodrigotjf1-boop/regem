@@ -56,13 +56,26 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
   const vendasDe = async () => Number((await q(`select count(*)::int as n from comanda where tenant_id = $1`, [T]))[0].n);
   const situacao = async (id: string) => (await q(`select status, comanda_id from pagamento_tef where id = $1`, [id]))[0];
   // A aprovação de uma parte de uma venda (a chave da cobrança leva a venda e a parte, como o PDV manda).
+  const vendaDaAprovacao = new Map<string, string>(); // id da aprovação → a chave da venda dela
   const aprovada = async (valor: number, sufixo: string, vendaDaCobranca: string = randomUUID(), parte = 0) => {
     const pag: any = await ctrl.criar(usuario(), caixaA, { valor, forma: 'debito', chave: `${vendaDaCobranca}:p${parte}:${sufixo}` });
     await tef.resultado(T, pag.id, { status: 'aprovado', nsu: sufixo });
+    vendaDaAprovacao.set(pag.id, vendaDaCobranca);
     return pag.id as string;
   };
+  // A chave da venda é a MESMA das cobranças dela (o PDV fecha com a chave com que cobrou — rodada 11): a da 1ª aprovação mandada.
+  const chaveDaVendaDe = (pagamentos: any[], lista?: string[]) => {
+    const id = pagamentos.find((p) => p?.tefPagamentoId)?.tefPagamentoId ?? lista?.[0];
+    return (id && vendaDaAprovacao.get(id)) || randomUUID();
+  };
   const venda = (pagamentos: any[], extra: any = {}) =>
-    vendas.vendaBalcao(T, ator, P, { itens: [{ produtoId: lanche, quantidade: 1 }], pagamentos, idempotencyKey: randomUUID(), ...extra } as any, caixaA);
+    vendas.vendaBalcao(
+      T,
+      ator,
+      P,
+      { itens: [{ produtoId: lanche, quantidade: 1 }], pagamentos, idempotencyKey: chaveDaVendaDe(pagamentos, extra.tefPagamentoIds), ...extra } as any,
+      caixaA,
+    );
   const precoDoLanche = (v: number) => q(`update produto set preco_venda = $2 where id = $1`, [lanche, v]);
 
   beforeAll(async () => {
@@ -295,7 +308,7 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
     const pipe = new ValidationPipe({ whitelist: true, transform: true });
     const pelaApi = (pagamentos: any[]) =>
       pipe.transform(
-        { itens: [{ produtoId: lanche, quantidade: 1 }], pagamentos, idempotencyKey: randomUUID(), totalCentavosDaTela: 4590 },
+        { itens: [{ produtoId: lanche, quantidade: 1 }], pagamentos, idempotencyKey: chaveDaVendaDe(pagamentos), totalCentavosDaTela: 4590 },
         { type: 'body', metatype: VendaBalcaoDto, data: '' },
       );
     const vender = (dto: any) => vendas.vendaBalcao(T, ator, P, dto, caixaA);
@@ -358,7 +371,7 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
         {
           itens: [{ produtoId: lanche, quantidade: 1 }],
           pagamentos,
-          idempotencyKey: randomUUID(),
+          idempotencyKey: chaveDaVendaDe(pagamentos),
           totalCentavosDaTela: 4590,
           ...(senhaGestor !== undefined ? { senhaGestor } : {}),
         },
@@ -628,6 +641,62 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       expect((await situacao(daB)).comanda_id).toBe(rB.comandaId);
     } finally {
       await cancelarDaVenda(vendaB);
+    }
+  });
+
+  it('FIN-R11 (o que restava): a venda B mandando a aprovação da venda A ainda aberta → 409, nada gravado; A depois fecha com ela', async () => {
+    const vendaA = randomUUID();
+    const vendaB = randomUUID();
+    const daA = await aprovada(45.9, '11061', vendaA);
+    try {
+      const antes = await vendasDe();
+      // Pela parte (o PDV novo) e pela lista da venda (o PDV da rodada 4): as duas recusadas.
+      for (const [pags, extra] of [
+        [[{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: daA }], {}],
+        [[{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito }], { tefPagamentoIds: [daA] }],
+      ] as const) {
+        const erro: any = await venda(pags as any, { ...extra, idempotencyKey: vendaB }).catch((e: any) => e);
+        expect(erro?.getStatus?.()).toBe(409);
+        expect(erro.getResponse()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA', details: { cobranca: { id: daA, valor: 45.9 } } });
+      }
+      // O cliente antigo (forma única, a aprovação na lista) também.
+      const antigo: any = await vendas
+        .vendaBalcao(T, ator, P, { itens: [{ produtoId: lanche, quantidade: 1 }], forma: 'cartao', idempotencyKey: vendaB, tefPagamentoIds: [daA] } as any, caixaA)
+        .catch((e: any) => e);
+      expect(antigo?.getResponse?.()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA' });
+      expect(await vendasDe()).toBe(antes);
+      expect(await situacao(daA)).toEqual({ status: 'aprovado', comanda_id: null });
+      // A venda A fecha normal com a dela.
+      const rA: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: daA }], { idempotencyKey: vendaA });
+      expect((await situacao(daA)).comanda_id).toBe(rA.comandaId);
+      // O vínculo DEPOIS da venda (o servidor antigo) também não liga a aprovação de uma venda a outra.
+      const daC = await aprovada(45.9, '11062', randomUUID());
+      const erroVinculo: any = await ctrl.vincular(usuario(), daC, { comandaId: rA.comandaId }).catch((e: any) => e);
+      expect(erroVinculo?.getResponse?.()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA' });
+      expect(await situacao(daC)).toEqual({ status: 'aprovado', comanda_id: null });
+      await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [daC]);
+    } finally {
+      await cancelarDaVenda(vendaA);
+      await cancelarDaVenda(vendaB);
+    }
+  });
+
+  it('FIN-R11 (o que restava): a aprovação SEM venda gravada (anterior à 535) só entra pela regra da cobrança anterior', async () => {
+    const semVenda = async (por: string) =>
+      (await q(
+        `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, criado_por_id) values ($1, $2, 45.9, 'debito', 'aprovado', $3) returning id`,
+        [T, lojaA, por],
+      ))[0].id as string;
+    const deOutroOperador = await semVenda(randomUUID());
+    const doOperador = await semVenda(ator);
+    try {
+      const erro: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: deOutroOperador }]).catch((e: any) => e);
+      expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_DE_OUTRA_VENDA' });
+      // A do mesmo operador, da mesma loja, recente: a aba antiga a usa (como antes da 535).
+      const r: any = await venda([{ forma: 'Débito', valor: 45.9, formaPagamentoId: debito, tefPagamentoId: doOperador }]);
+      expect((await situacao(doOperador)).comanda_id).toBe(r.comandaId);
+    } finally {
+      await q(`update pagamento_tef set status = 'cancelado' where id = any($1::uuid[]) and comanda_id is null`, [[deOutroOperador, doOperador]]);
     }
   });
 

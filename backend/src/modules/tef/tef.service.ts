@@ -307,10 +307,19 @@ export class TefService {
     if (!comandaId || !/^[0-9a-f-]{36}$/i.test(String(comandaId)))
       throw new BadRequestException('Informe a comanda (comandaId).');
     const [c] = await this.db
-      .select({ id: comanda.id })
+      .select({ id: comanda.id, chave: comanda.idempotencyKey })
       .from(comanda)
       .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)));
     if (!c) throw new NotFoundException('Comanda não encontrada.');
+    // A aprovação de OUTRA venda não se liga a esta (rodada 11): a gravada com a chave de uma venda só vai à venda dessa chave; a sem
+    // venda gravada (anterior à mig 535, ou do PDV sem chave) segue como antes.
+    const alvo = await this.get(tenantId, id);
+    if (alvo?.chaveVenda && alvo.chaveVenda !== c.chave)
+      throw new ConflictException({
+        message: 'Este pagamento da maquininha é de OUTRA venda. Confira no painel TEF.',
+        code: 'TEF_DE_OUTRA_VENDA',
+        details: { cobranca: { id: alvo.id, valor: Number(alvo.valor), forma: alvo.forma, status: alvo.status } },
+      });
     // A aprovação já ligada a OUTRA venda não muda de dono (FIN-R4-01, auditoria do Financeiro, rodada 4): o pedido guardado
     // (F8) durante a espera da maquininha virava uma segunda venda com a MESMA aprovação, e o vínculo da segunda apagava o da
     // primeira — R$ 91,80 em duas comandas com um cartão de R$ 45,90. Ligar de novo à mesma venda segue valendo (repetição).
