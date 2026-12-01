@@ -90,9 +90,14 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
 
 - **Observação no pedido já feito** ("tira a cebola" depois de pedir) — uma operação nova na mudança do pedido feito, com a
-  mesma trava, a via "PEDIDO ALTERADO" e o KDS (o desenho do `mockups/regem-alteracao-pedido.html`).
+  mesma trava, a via "PEDIDO ALTERADO" e o KDS (o desenho do `mockups/regem-alteracao-pedido.html`). **Conferido em
+  30/11/2026: a do ITEM já funciona** — `pedido_trocar` com a linha e a observação nova repete o item com a observação
+  trocada, pelo preço já pago, com a trava, a via e o KDS. Falta a observação do PEDIDO para o entregador ("não buzinar"),
+  que entra como a RE-7 do protótipo da C9.
 - **Retirada ↔ entrega depois do pedido feito** (quem escolheu retirada por engano) — operação nova: o endereço (com a
-  referência), a taxa e a diferença no pagamento (Pix da diferença como na mudança de hoje).
+  referência), a taxa e a diferença no pagamento (Pix da diferença como na mudança de hoje). **Protótipo APROVADO (30/11, versão 2 com o detalhe dos dois KDS — RE-8):
+  `mockups/regem-retirada-entrega.html`** — muda a decisão 8 de 03/11 ("trocar entre retirada e entrega é com a equipe");
+  decisões RE-1 a RE-7 e as fases R1 (servidor) e R2 (telas).
 - **Cancelamento por imprevisto** — sozinho quando o preparo **ainda não começou**, pelo MESMO serviço do painel, com o estorno
   automático do Pix que já existe; com o preparo começado, oferece o que dá e passa à equipe com o nível 🟡 (decisão Q-5).
 - **Reclamação de demora** — a previsão REAL (rastreio + OSRM quando saiu; o tempo da loja quando em preparo), o pedido de

@@ -282,6 +282,33 @@ export const SQL_JOB_DO_COMANDO = `
 //  $1 = impressora.
 export const SQL_IMPRESSORA_EXISTE = `select 1 from equipamento where id = $1::uuid`;
 
+// DANFE de um comando da nuvem (IMP-R4-08/09, rodada 4): o id do trabalho vem do COMANDO e da impressora — o comando que volta
+// (a confirmação se perdeu) não grava outra DANFE nem quando a venda não tem comanda (a conferência por comanda não pega).
+//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho.
+export const SQL_DANFE_DO_COMANDO = `
+  insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo)
+  select $5::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e where e.id = $1::uuid
+  on conflict (id) do nothing
+  returning id`;
+
+// O comando "testar impressora" (IMP-R4-08/09, rodada 4): as impressoras desta loja (e as sem loja) — TAMBÉM as desativadas,
+// para o servidor dizer à nuvem por que não saiu (antes ficavam de fora e o comando era "executado" com zero vias).
+//  $1 = loja deste servidor (ou null); $2 = só esta impressora (ou null = todas).
+export const SQL_TESTE_ALVOS = `
+  select id, tenant_id, unidade_id, nome, host, porta, largura, (ativo is not false) as ativo
+    from equipamento
+   where tipo = 'impressora'
+     and ($1::uuid is null or unidade_id is null or unidade_id = $1::uuid)
+     and ($2::uuid is null or id = $2::uuid)
+   order by nome, id`;
+// A via de teste com o id tirado do comando e da impressora: a mesma não entra duas vezes.
+//  $1 = id do trabalho; $2 = empresa; $3 = loja; $4 = impressora; $5 = texto.
+export const SQL_TESTE_INSERIR = `
+  insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, via, conteudo)
+  values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'teste', $5)
+  on conflict (id) do nothing
+  returning id`;
+
 // Fila parada por impressora (para a saúde enviada à nuvem): quantos tickets esperam e desde
 // quando. Mostra o que o estado da impressora não mostra — ex.: disjuntor aberto há 20 min, ou a
 // impressora que ninguém tentou (máquina desligada).  $1 = loja deste servidor (ou null).

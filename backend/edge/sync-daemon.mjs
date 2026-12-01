@@ -46,12 +46,16 @@ import { carregarEnvLocal } from './decifrar-env.mjs';
 import { lerStatusDoBackup } from './marcador-backup.mjs';
 import { criarReconciliacao } from './sync-reconciliacao.mjs';
 import {
-  SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_DANFE_INSERIR, SQL_JOB_DO_COMANDO,
-  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE,
+  SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_JOB_DO_COMANDO,
+  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE, SQL_DANFE_DO_COMANDO,
 } from './impressao-fila.mjs';
 import {
+  agoraDaNuvem,
   antesDeGravarOComando,
   ehFalhaPassageira,
+  enfileirarTesteDoComando,
+  faltaNoComandoImprimir,
+  respostaDaDanfe,
   esperaDoTexto,
   esperaParaTexto,
   gravarSeMudou,
@@ -2569,20 +2573,25 @@ async function reportarTelemetria(origem, tipo, mensagem) {
 // desta loja, mas a impressora está aqui. A nuvem manda o texto pronto; aqui escolhemos a
 // impressora com a MESMA regra da nuvem: a que imprimiu o cupom desta venda; senão uma de cupom
 // da loja (a padrão primeiro). Não duplica: se a comanda já tem DANFE na fila local, não repete.
-async function imprimirDanfeLocal(dados) {
+// Rodada 4 (IMP-R4-08/09): o id do trabalho vem do comando e da impressora (o comando que volta não grava outra DANFE, mesmo sem
+// comanda); sem impressora de cupom ativa o comando ESPERA até 20 min e depois vira erro com o motivo — antes era "executado"
+// ("sem impressora de cupom nesta loja") e a DANFE nunca saía, nem com a impressora reativada. Devolve { ok, resultado } ou
+// { esperar: true } (`respostaDaDanfe`).
+const danfeSemDestinoDesde = new Map();
+async function imprimirDanfeLocal(dados, comandoId) {
   const conteudo = dados?.conteudo;
-  if (!conteudo) return 'sem conteúdo';
+  const agora = Date.now();
+  if (!conteudo) return respostaDaDanfe({ temConteudo: false, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
   const comandaId = dados?.comandaId ?? null;
   const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
   if (comandaId) {
     const ja = await pool.query(SQL_DANFE_JA_NA_FILA, [comandaId]);
-    if (ja.rowCount) return 'DANFE já estava na fila';
+    if (ja.rowCount) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
   }
   const r = await pool.query(SQL_DANFE_ALVO, [comandaId, minha]);
-  const alvo = r.rows[0]?.id;
-  if (!alvo) return 'sem impressora de cupom nesta loja';
-  await pool.query(SQL_DANFE_INSERIR, [alvo, minha, comandaId, conteudo]);
-  return 'DANFE enfileirada';
+  const alvo = r.rows[0]?.id ?? null;
+  const gravou = alvo ? (await pool.query(SQL_DANFE_DO_COMANDO, [alvo, minha, comandaId, conteudo, idDoJobDoComando(comandoId, alvo)])).rowCount > 0 : false;
+  return respostaDaDanfe({ temConteudo: true, alvo, gravou, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
 }
 
 // Comando 'testar_impressora' (nuvem→edge): a impressora vive na LAN (a nuvem não a
@@ -2649,12 +2658,21 @@ async function gravarRecibos() {
     console.error(`  ! não gravei o recibo dos comandos de impressão (${e?.message ?? e}) — vale na memória até gravar`);
   }
 }
+// A hora da NUVEM para as 48 h do comando (IMP-R1-05, rodada 4): o relógio daqui corrigido pelo desvio que o recebimento mede a
+// cada ciclo (`verificarRelogio`, cabeçalho `Date`). Sem o banco ou sem medida: o relógio daqui, como antes.
+async function agoraNaNuvem() {
+  let desvio = '';
+  try { desvio = await getState('relogio_desvio_s', ''); } catch { /* sem banco: o relógio daqui */ }
+  return agoraDaNuvem(Date.now(), desvio === '' ? NaN : desvio);
+}
 async function imprimirDaNuvem(d, comandoId, criadoEm) {
-  if (!d?.equipamentoId || !d?.conteudo) return { ok: true, resultado: 'sem impressora ou sem conteúdo' };
+  // Sem impressora ou sem texto: ERRO com o motivo (IMP-R4-09) — era "executado" sem nada sair.
+  const falta = faltaNoComandoImprimir(d);
+  if (falta) return falta;
   // O comando repetido (com recibo) não imprime de novo; o de mais de 48 h SEM recibo volta como ERRO, com o motivo — nunca
-  // "executado" sem imprimir (IMP-R1-05, conferência da rodada 2).
+  // "executado" sem imprimir (IMP-R1-05, conferência da rodada 2). As 48 h pela hora da nuvem (rodada 4).
   await carregarRecibos();
-  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora: Date.now(), recibos: recibosDeComandos });
+  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora: await agoraNaNuvem(), recibos: recibosDeComandos });
   if (antes) return antes;
   const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
   const r = await pool.query(SQL_JOB_DO_COMANDO, [
@@ -2682,36 +2700,28 @@ async function gravarAlteracaoPedida(d) {
   return r.rowCount ? 'alteração recebida: o servidor aplica' : 'a alteração já estava aqui';
 }
 
-async function enfileirarTesteLocal(soEsta = null) {
-  // Só as impressoras DESTA loja (e as sem loja). As de todas as lojas descem para cá (config
-  // da rede): testar as da outra loja mandava papel para um IP que aqui é outro aparelho — e o
-  // job ficava pendente para sempre, inflando `impressaoPendentes` na saúde do servidor.
-  const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
-  const { rows } = await pool.query(
-    `select id, tenant_id, unidade_id, nome, host, porta, largura from equipamento
-      where tipo='impressora' and ativo is not false
-        and ($1::uuid is null or unidade_id is null or unidade_id = $1::uuid)
-        and ($2::uuid is null or id = $2::uuid)`, // só a impressora clicada no painel, se veio
-    [minha, soEsta],
-  );
-  for (const p of rows) {
-    const linha = '-'.repeat(Number(p.largura) === 58 ? 32 : 48);
-    const conteudo = [
-      '*** TESTE REGEM (via nuvem) ***',
-      linha,
-      `Impressora: ${p.nome ?? '(sem nome)'}`,
-      `Destino: ${p.host ? `${p.host}:${p.porta ?? 9100}` : '(impressora do Windows)'}`,
-      new Date().toLocaleString('pt-BR'),
-      linha,
-      'Se leu isto, a impressora esta OK.',
-    ].join('\n');
-    await pool.query(
-      `insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo)
-       values ($1, $2, $3, 'teste', $4)`,
-      [p.tenant_id, p.unidade_id ?? null, p.id, conteudo],
-    );
+// Só as impressoras DESTA loja (e as sem loja). As de todas as lojas descem para cá (config da rede): testar as da outra loja
+// mandava papel para um IP que aqui é outro aparelho — e o job ficava pendente para sempre, inflando `impressaoPendentes` na saúde
+// do servidor. Rodada 4 (IMP-R4-08/09, `enfileirarTesteDoComando` em comando-imprimir.mjs): o id de cada via vem do comando e da
+// impressora (o comando que volta não imprime outra via); sem destino é ERRO com o motivo (ou espera a impressora que ainda não
+// desceu, como o "imprimir"); recibo e 48 h pela hora da nuvem como no "imprimir". Devolve { ok, resultado } ou { esperar: true }.
+async function enfileirarTesteLocal(soEsta, comandoId, criadoEm) {
+  await carregarRecibos();
+  const resposta = await enfileirarTesteDoComando({
+    query: (s, p) => pool.query(s, p),
+    minha: (process.env.EDGE_UNIDADE_ID || '').trim() || null,
+    soEsta: soEsta ?? null, // só a impressora clicada no painel, se veio
+    comandoId,
+    criadoEm,
+    agora: await agoraNaNuvem(),
+    recibos: recibosDeComandos,
+    vistoSemImpressora: impressoraFaltandoDesde,
+  });
+  if (resposta.ok && comandoId) {
+    recibosDeComandos.set(String(comandoId), Date.now());
+    await gravarRecibos();
   }
-  return rows.length;
+  return resposta;
 }
 
 // Comandos remotos (Fase 4): a distribuição enfileira (ex.: rollback); o edge busca
@@ -2749,6 +2759,8 @@ async function verificarComandos(jaRecebidos) {
   } catch { /* sem rede — tenta no próximo ciclo */ }
 }
 
+// Os comandos que gravam trabalho na fila de impressão (id do trabalho tirado do comando — a repetição não duplica).
+const COMANDOS_QUE_IMPRIMEM = new Set(['imprimir', 'testar_impressora', 'imprimir_danfe']);
 // Trata uma página de comandos; devolve quantos ficaram esperando (sem confirmar).
 async function tratarPaginaDeComandos(cmds) {
   let esperaram = 0;
@@ -2758,11 +2770,21 @@ async function tratarPaginaDeComandos(cmds) {
       try {
         if (c.comando === 'rollback') {
           resultado = await reverterPeloComando(); // com a vez reservada (EDGE-R4-03)
-        } else if (c.comando === 'testar_impressora') {
-          const n = await enfileirarTesteLocal(c.dados?.equipamentoId ?? null);
-          resultado = `teste enfileirado em ${n} impressora(s)`;
-        } else if (c.comando === 'imprimir_danfe') {
-          resultado = await imprimirDanfeLocal(c.dados);
+        } else if (c.comando === 'testar_impressora' || c.comando === 'imprimir_danfe') {
+          // IMP-R4-08/09 (rodada 4): o id de cada via vem do comando (a repetição não imprime outra); sem destino é ERRO com o
+          // motivo ou ESPERA (sem confirmar) — nunca "executado" com zero vias. A gravação se repete na falha passageira.
+          const r = await repetirSePassageira(() =>
+            c.comando === 'testar_impressora'
+              ? enfileirarTesteLocal(c.dados?.equipamentoId ?? null, c.id, c.criadoEm)
+              : imprimirDanfeLocal(c.dados, c.id),
+          );
+          if (r.esperar) {
+            console.log(`comando ${c.comando} ${String(c.id).slice(0, 8)} espera a impressora (sem confirmar) — volta no próximo ciclo`);
+            esperaram++;
+            continue;
+          }
+          ok = r.ok;
+          resultado = r.resultado;
         } else if (c.comando === 'imprimir') {
           // IMP-R3-05 (rodada 3): o conflito passageiro do banco (40001, impasse, conexão) na gravação do trabalho virava ERRO
           // confirmado à nuvem. Agora a gravação se repete (o id do trabalho vem do comando: não duplica) e, se ainda falhar
@@ -2785,9 +2807,10 @@ async function tratarPaginaDeComandos(cmds) {
           resultado = 'ignorado';
         }
       } catch (e) {
-        // A falha passageira do comando "imprimir" não é a resposta dele (IMP-R3-05): sem confirmar, com a causa no log.
-        if (c.comando === 'imprimir' && ehFalhaPassageira(e)) {
-          console.error(`comando imprimir ${String(c.id).slice(0, 8)}: falha passageira do banco (${e?.code ?? ''} ${String(e?.message ?? e).slice(0, 120)}) — fica para o próximo ciclo`);
+        // A falha passageira do comando "imprimir" não é a resposta dele (IMP-R3-05): sem confirmar, com a causa no log. Rodada 4:
+        // também o teste e a DANFE (o id do trabalho vem do comando — repetir não duplica).
+        if (COMANDOS_QUE_IMPRIMEM.has(c.comando) && ehFalhaPassageira(e)) {
+          console.error(`comando ${c.comando} ${String(c.id).slice(0, 8)}: falha passageira do banco (${e?.code ?? ''} ${String(e?.message ?? e).slice(0, 120)}) — fica para o próximo ciclo`);
           esperaram++;
           continue;
         }
@@ -2797,8 +2820,8 @@ async function tratarPaginaDeComandos(cmds) {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
         body: JSON.stringify({ ok, resultado }),
       }).catch(() => null);
-      // A nuvem aceitou a confirmação: o comando não volta mais — o recibo dele sai (IMP-R1-05).
-      if (c.comando === 'imprimir' && ack?.ok && recibosDeComandos.delete(String(c.id))) await gravarRecibos();
+      // A nuvem aceitou a confirmação: o comando não volta mais — o recibo dele sai (IMP-R1-05; o teste também, rodada 4).
+      if (COMANDOS_QUE_IMPRIMEM.has(c.comando) && ack?.ok && recibosDeComandos.delete(String(c.id))) await gravarRecibos();
       console.log(`comando ${c.comando} -> ${ok ? 'ok' : 'erro'}: ${resultado}`);
     }
   }
