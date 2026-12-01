@@ -5,6 +5,11 @@
 // - EDGE-R2-15: leitura que falhou não vira "Nenhum servidor local instalado" (V37: "não li" ≠ "não há");
 // - EDGE-R2-16: "Testar agora" durante uma medição em curso recebe o resultado DELA (`umaPorVez`), não a resposta passada;
 // - EDGE-R2-17: "Continuar tentando o local" dispensa só aquela queda (`avisoDeQuedaVisivel`); a seguinte avisa de novo.
+// Rodada 4 (30/11/2026):
+// - EDGE-R4-04: o service worker do quiosque (public/sw.js) só guarda resposta válida; o 502 do reinício do Next não troca a
+//   cópia offline (navegação nem revalidação) e a cópia ruim gravada antes sai ao ativar;
+// - EDGE-R4-10: sem rede, a cópia é só a da MESMA tela (o Ponto nunca abre o KDS); sem ela, a página neutra diz qual tela;
+// - EDGE-R4-07 / EDGE-R2-10 (parcial): ver os casos abaixo.
 // Uso: npm run check:servidor-local
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -202,6 +207,110 @@ try {
     assert.ok(!dist.includes('Number(l?.discoLivreMb)'));
     const pagina = fonte('app', 'servidor', 'page.tsx');
     assert.ok(!pagina.includes('Number(srv.discoLivreMb)'));
+  });
+
+  // ===== O SERVICE WORKER DO QUIOSQUE (public/sw.js) — auditoria do edge, rodada 4 =====
+  // Roda o sw.js de verdade em Node com CacheStorage e fetch falsos (scripts/sw-quiosque-falso.mjs). `SW_DO_TESTE` = outro
+  // sw.js (ex.: o antigo, para provar que reprova nele).
+  const SWF = await import(pathToFileURL(join(aqui, 'sw-quiosque-falso.mjs')).href);
+  const fonteSW = readFileSync(process.env.SW_DO_TESTE || join(aqui, '..', 'public', 'sw.js'), 'utf8');
+  const semRede = () => {
+    throw new TypeError('Failed to fetch');
+  };
+
+  await caso('EDGE-R4-04: o 502 do reinício do Next não troca a cópia offline do KDS (nem a navegação, nem o revalidador)', async () => {
+    const kds = SWF.pedido('/kds', { navegacao: true });
+    const app = SWF.pedido('/_next/static/chunks/app-kds.js', { destino: 'script' });
+    // 1) O KDS aberto com o servidor no ar: o HTML e o JS ficam guardados.
+    const sw = SWF.carregarSW(fonteSW, (req) => (req.url.endsWith('.js') ? SWF.js('js v1') : SWF.html('KDS v1')));
+    assert.match(await SWF.texto(await SWF.buscar(sw, kds)), /KDS v1/);
+    assert.equal(await SWF.texto(await SWF.buscar(sw, app)), 'js v1');
+    // 2) Reinício breve do Next: o proxy da loja aceita e responde 502 "App iniciando…".
+    sw.rede = () => SWF.proxy502();
+    const navNoReinicio = await SWF.buscar(sw, kds);
+    assert.equal(navNoReinicio.status, 200, 'a navegação entregou o 502 em vez da cópia boa');
+    assert.match(await SWF.texto(navNoReinicio), /KDS v1/);
+    assert.equal(await SWF.texto(await SWF.buscar(sw, app)), 'js v1'); // e o revalidador recebeu o 502 em segundo plano
+    // 3) A queda seguinte (sem rede): as DUAS leituras ainda são as cópias boas (antes: as duas devolviam o 502).
+    sw.rede = semRede;
+    const navSemRede = await SWF.buscar(sw, kds);
+    assert.equal(navSemRede.status, 200);
+    assert.match(await SWF.texto(navSemRede), /KDS v1/);
+    const jsSemRede = await SWF.buscar(sw, app);
+    assert.equal(jsSemRede.status, 200);
+    assert.equal(await SWF.texto(jsSemRede), 'js v1');
+    // 4) De volta no ar com a versão nova: a rede primeiro, e a cópia acompanha.
+    sw.rede = (req) => (req.url.endsWith('.js') ? SWF.js('js v2') : SWF.html('KDS v2'));
+    assert.match(await SWF.texto(await SWF.buscar(sw, kds)), /KDS v2/);
+    await SWF.buscar(sw, app); // revalida em segundo plano
+    sw.rede = semRede;
+    assert.match(await SWF.texto(await SWF.buscar(sw, kds)), /KDS v2/);
+    assert.equal(await SWF.texto(await SWF.buscar(sw, app)), 'js v2');
+  });
+
+  await caso('EDGE-R4-04: só resposta válida vira cópia; a ruim que a versão anterior gravou sai ao ativar', async () => {
+    // 404 da navegação: a resposta de verdade, sem guardar; o estático sem cópia com 502 também não fica guardado.
+    const sw = SWF.carregarSW(fonteSW, (req) => (req.url.endsWith('.js') ? SWF.proxy502() : SWF.html('Não encontrada', 404)));
+    const r404 = await SWF.buscar(sw, SWF.pedido('/kds/nada', { navegacao: true }));
+    assert.equal(r404.status, 404);
+    assert.equal((await SWF.buscar(sw, SWF.pedido('/_next/static/x.js', { destino: 'script' }))).status, 502);
+    const guardados = [...(sw.armazem.get('regem-shell-v1')?.keys() ?? [])];
+    assert.deepEqual(guardados, [], `guardou resposta ruim: ${guardados.join(', ')}`);
+    // Uma página no lugar de um script (200 text/html) não vira a cópia do script.
+    sw.rede = () => SWF.html('página de erro');
+    await SWF.buscar(sw, SWF.pedido('/_next/static/y.js', { destino: 'script' }));
+    assert.equal(sw.armazem.get('regem-shell-v1')?.size ?? 0, 0);
+    // O cache envenenado pela versão anterior (o 502 gravado no lugar do HTML e do JS): sai na ativação; a cópia boa fica.
+    const armazem = new Map([
+      [
+        'regem-shell-v1',
+        new Map([
+          [`${SWF.ORIGEM}/kds`, { req: SWF.pedido('/kds', { navegacao: true }), res: SWF.proxy502() }],
+          [`${SWF.ORIGEM}/_next/static/a.js`, { req: SWF.pedido('/_next/static/a.js', { destino: 'script' }), res: SWF.proxy502() }],
+          [`${SWF.ORIGEM}/terminal/ponto`, { req: SWF.pedido('/terminal/ponto', { navegacao: true }), res: SWF.html('Ponto v1') }],
+        ]),
+      ],
+    ]);
+    const novo = SWF.carregarSW(fonteSW, semRede, armazem);
+    await SWF.ativar(novo);
+    assert.deepEqual([...armazem.get('regem-shell-v1').keys()], [`${SWF.ORIGEM}/terminal/ponto`]);
+  });
+
+  await caso('EDGE-R4-10: sem rede, o Ponto nunca abre o KDS (nem o inverso); sem cópia da tela, a página neutra diz qual', async () => {
+    // Só o KDS guardado: o Ponto sem rede não é o HTML do KDS.
+    const soKds = SWF.carregarSW(fonteSW, () => SWF.html('KDS v1'));
+    await SWF.buscar(soKds, SWF.pedido('/kds', { navegacao: true }));
+    soKds.rede = semRede;
+    const ponto = await SWF.buscar(soKds, SWF.pedido('/terminal/ponto', { navegacao: true }));
+    const tPonto = await SWF.texto(ponto);
+    assert.ok(!/KDS v1/.test(tPonto), 'abrir o Ponto sem rede mostrou o KDS');
+    assert.equal(ponto.status, 503);
+    assert.match(ponto.headers.get('content-type'), /text\/html/);
+    assert.match(tPonto, /Este aparelho está sem conexão com o servidor da loja/);
+    assert.match(tPonto, /Não há cópia de o terminal de ponto guardada/);
+    assert.match(tPonto, /location\.reload\(\)/); // fica no mesmo endereço e tenta de novo
+    // A página neutra nunca vira cópia offline.
+    assert.deepEqual([...soKds.armazem.get('regem-shell-v1').keys()], [`${SWF.ORIGEM}/kds`]);
+    // O KDS de alertas (outra tela) também não abre o KDS da cozinha.
+    assert.ok(!/KDS v1/.test(await SWF.texto(await SWF.buscar(soKds, SWF.pedido('/kds/alertas', { navegacao: true })))));
+    // A MESMA tela com outro parâmetro abre a cópia dela.
+    assert.match(await SWF.texto(await SWF.buscar(soKds, SWF.pedido('/kds?estacao=chapa', { navegacao: true }))), /KDS v1/);
+    // O inverso: só o Ponto guardado, o KDS sem rede não é o Ponto.
+    const soPonto = SWF.carregarSW(fonteSW, () => SWF.html('Ponto v1'));
+    await SWF.buscar(soPonto, SWF.pedido('/terminal/ponto', { navegacao: true }));
+    soPonto.rede = semRede;
+    const kds = await SWF.buscar(soPonto, SWF.pedido('/kds', { navegacao: true }));
+    const tKds = await SWF.texto(kds);
+    assert.ok(!/Ponto v1/.test(tKds), 'abrir o KDS sem rede mostrou o Ponto');
+    assert.match(tKds, /Não há cópia de o KDS da cozinha guardada/);
+    // Servidor reiniciando (502) sem cópia: a página neutra diz isso (com a nova tentativa), não o texto cru do proxy.
+    soPonto.rede = () => SWF.proxy502();
+    const reiniciando = await SWF.texto(await SWF.buscar(soPonto, SWF.pedido('/kds', { navegacao: true })));
+    assert.match(reiniciando, /O servidor da loja está reiniciando o app/);
+    // O caminho entra escapado na página.
+    soPonto.rede = semRede;
+    const estranho = await SWF.texto(await SWF.buscar(soPonto, SWF.pedido('/x"><img src=y>', { navegacao: true })));
+    assert.ok(!estranho.includes('<img src=y>'));
   });
 
   console.log(`check:servidor-local — ${n} casos OK`);
