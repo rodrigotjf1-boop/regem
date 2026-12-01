@@ -221,12 +221,18 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 .pd span:last-child{white-space:nowrap}
 .pcorte{margin-top:14px;text-align:center;font-family:var(--body);font-size:11px;color:#8A97A3;border-top:1px dashed #B9C3CC;padding-top:4px}
 .papel-box .kds{width:100%}
+/* os dois KDS (detalhe do dono, versão 2) */
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.dois-kds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;align-items:start}
+.kds-tela{min-width:0}
+.kds-tela h3{font-family:var(--display);font-size:14px;margin:0 0 6px;color:var(--ink-2)}
+.vazio-kds{padding:22px 14px;border:2px dashed var(--k-line);border-radius:12px;color:var(--k-muted);font-weight:700;font-size:14px;text-align:center}
 </style>
 </head>
 <body>
 <header class="proto">
   <strong>Protótipo · retirada ↔ entrega depois do pedido feito</strong>
-  <span class="obs">30/11/2026 · para o dono aprovar · nada aqui fala com o Regem</span>
+  <span class="obs">versão 2 · APROVADA pelo dono em 30/11/2026 (com o detalhe dos dois KDS) · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="robo">No WhatsApp</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="vias">Vias e KDS</button>
@@ -298,6 +304,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <section class="vista" id="v-vias" aria-labelledby="t-vias" hidden>
   <h1 id="t-vias">Vias e KDS</h1>
   <p class="intro">A cozinha <b>não recebe via nova</b> — os itens não mudam —, mas o cartão do KDS ganha o aviso "PEDIDO ALTERADO" com a troca ("Agora é entrega"), porque a embalagem e o destino mudam. Quem leva recebe a via: virou entrega, sai a <b>via do entregador</b> com o endereço, a referência, a taxa e o troco; virou retirada, sai a <b>via da retirada</b> (no balcão).</p>
+  <p class="intro"><b>Os dois KDS (detalhe do dono, 30/11):</b> na loja que tem um KDS para o balcão (onde a retirada aparece) e outro para o delivery, o cartão <b>muda de KDS</b> junto com o tipo — virou entrega, sai do KDS do balcão (e da TV de senhas) e aparece no do delivery com o aviso; virou retirada, o contrário. Na loja com um KDS só, ele fica onde está, com o aviso.</p>
   <div class="ctls">
     <div class="ctl"><span>Ver:</span>
       <button type="button" data-grupo="dirv" data-valor="entrega">virou entrega</button>
@@ -353,9 +360,40 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
           </article>
         </div>
       </div>
-      <p class="mini">O mesmo "Visto" do pedido alterado de sempre. A TV de senhas não muda.</p>
+      <p class="mini">O mesmo "Visto" do pedido alterado de sempre.</p>
     </div>
   </div>
+
+  <h2 class="sub-h">Os dois KDS: o cartão muda de tela</h2>
+  <div class="dois-kds" data-teste="dois-kds">
+    <div class="kds-tela">
+      <h3 data-mostra="dirv:entrega">KDS do balcão — <b>sai</b></h3>
+      <h3 data-mostra="dirv:retirada">KDS do balcão — <b>entra</b></h3>
+      <div class="kds" data-tema="escuro">
+        <div class="k-grade">
+          <article class="kc t-ok" data-mostra="dirv:retirada" aria-label="Senha 123 entra no balcão">
+            <div class="cab"><span class="ident">Senha 123</span><span class="tempo">6<small>min</small></span><span class="sub"><span>Em preparo · <b>Retirada</b></span><span class="ktag">Alterado</span></span></div>
+            <div class="cc"><div class="faixa-pausa"><span class="pausa-ic" aria-hidden="true">!</span><b>AGORA É RETIRADA</b><small>Veio do KDS do delivery.</small></div><button type="button" class="avancar">Visto</button></div>
+          </article>
+          <div class="vazio-kds" data-mostra="dirv:entrega">A Senha 123 saiu daqui (e da TV de senhas): agora é entrega.</div>
+        </div>
+      </div>
+    </div>
+    <div class="kds-tela">
+      <h3 data-mostra="dirv:entrega">KDS do delivery — <b>entra</b></h3>
+      <h3 data-mostra="dirv:retirada">KDS do delivery — <b>sai</b></h3>
+      <div class="kds" data-tema="escuro">
+        <div class="k-grade">
+          <article class="kc t-ok" data-mostra="dirv:entrega" aria-label="Senha 123 entra no delivery">
+            <div class="cab"><span class="ident">Senha 123</span><span class="tempo">6<small>min</small></span><span class="sub"><span>Em preparo · <b>Entrega</b></span><span class="ktag">Alterado</span></span></div>
+            <div class="cc"><div class="faixa-pausa"><span class="pausa-ic" aria-hidden="true">!</span><b>AGORA É ENTREGA</b><small>Veio do KDS do balcão.</small></div><button type="button" class="avancar">Visto</button></div>
+          </article>
+          <div class="vazio-kds" data-mostra="dirv:retirada">A Senha 123 saiu daqui: agora é retirada.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="mini">Como hoje: o KDS do balcão mostra a retirada e o consumo local; o do delivery, as entregas. O cartão é o mesmo (o tempo continua contando); muda o lugar dele. O som do "PEDIDO ALTERADO" toca uma vez na tela onde ele entra.</p>
 </section>
 
 <!-- ═════════════ 3. PAINEL ═════════════ -->
@@ -380,6 +418,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
   <h1 id="t-notas">Plano e decisões</h1>
   <div class="notas">
+    <p><b>APROVADO pelo dono em 30/11/2026</b> ("ele já está aprovado"), com um detalhe que esta versão 2 acrescenta: na loja com um KDS para o balcão e outro para o delivery, o cartão <b>muda de KDS</b> junto com o tipo (RE-8, na vista "Vias e KDS"). As outras decisões valem como recomendadas.</p>
     <p>C9 da Q3 do <code>docs/plano-atendente-qualidade.md</code> ("pediu retirada por engano"). Muda a <b>decisão 8</b> do protótipo aprovado em 03/11 (<code>regem-alteracao-pedido.html</code>: "trocar entre retirada e entrega é com a equipe"), por isso volta para aprovação. Tudo o mais é o que já existe: a mudança do pedido feito, a trava da cozinha (mig 517), o Pix do item novo (mig 373) e a via "PEDIDO ALTERADO".</p>
     <p><b>C6 (observação depois de pedir) já funciona:</b> a observação de um item ("sem cebola no X-Bacon") é a troca do item com a observação nova (<code>pedido_trocar</code>), pelo preço já pago, com a via e o KDS de sempre. O que falta é a observação do pedido para o entregador ("não buzinar") — decisão RE-7.</p>
 
@@ -400,6 +439,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="dec"><h3>RE-6 · A cozinha</h3><ol>
       <li>Sem via nova; o cartão ganha "PEDIDO ALTERADO — Agora é entrega/retirada" com o Visto (a embalagem muda) <span class="rec">recomendada</span></li>
       <li>Nada na cozinha (só a via de quem leva).</li></ol></div>
+    <div class="dec"><h3>RE-8 · Os dois KDS (do dono)</h3><ol>
+      <li>O cartão muda de KDS junto com o tipo: virou entrega, sai do balcão (e da TV de senhas) e entra no delivery; virou retirada, o contrário — na mesma gravação da alteração, onde ela for aplicada (nuvem ou servidor da loja) <span class="dono">do dono</span></li></ol></div>
     <div class="dec"><h3>RE-7 · Observação para o entregador depois de pedir (C6)</h3><ol>
       <li>Entra na observação do pedido; já saiu, vai também ao app do entregador como recado <span class="rec">recomendada</span></li>
       <li>Sempre com a equipe.</li></ol></div>
@@ -407,6 +448,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <h2>O plano</h2>
     <div class="pr"><h3>R1 · O servidor</h3><ul>
       <li>A operação nova "trocar o tipo" na mudança do pedido feito (a conferência, a trava, o Pix da taxa, o "Pode alterar"), pela MESMA alteração da equipe — o tipo, o endereço, a taxa e o total.</li>
+      <li>RE-8: na mesma gravação, a origem dos cartões abertos da venda troca (balcão ↔ delivery) — é ela que separa o KDS do balcão do KDS do delivery (e a TV de senhas) — e as telas são avisadas.</li>
       <li>A observação para o entregador (RE-7). As instruções do atendente.</li></ul>
       <span class="zip">sem migration [confirmar ao implementar] · .zip</span></div>
     <div class="pr"><h3>R2 · As telas</h3><ul>
