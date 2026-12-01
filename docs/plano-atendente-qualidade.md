@@ -66,6 +66,25 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   situações — **[confirmar]**). Roda com a chave da distribuição, nunca a da loja.
 - **Portão**: toda mudança nas instruções ou nas ferramentas passa pela avaliação sem piorar caso nenhum (como a do Mister —
   `docs/plano-mister.md`).
+- **Protótipo para aprovar (01/12): `mockups/regem-avaliacao-atendente.html`** — a aba "Atendente" no Console da distribuição,
+  uma conversa avaliada, o catálogo em código, como a nota sai e as decisões AV-1 a AV-7 (a recomendada primeiro). Levantado no
+  código: a avaliação do Mister dá o formato (a tabela da rodada, o botão da Diretoria, uma rodada por vez, o custo medido, a
+  comparação "sem errada nova"); falta o catálogo em código, o cliente simulado, a juíza e um canal que monte o pedido de verdade
+  sem enviar nada (o `teste:` de hoje não monta pedido e o telefone manda ao cliente). Fases A1 (o motor, 1 migration só nuvem — a próxima livre), A2
+  (o cliente simulado e a juíza) e A3 (a tela e o portão).
+
+### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
+
+"Um console do atendente virtual no Regem, onde temos os dados de quantos clientes atendeu, quantos casos resolveu
+(alterações do pedido, retiradas, alterações de pagamento, observações, registrou pedido no WhatsApp), quantas conversas
+conduziu, quantas repassou à equipe — todos os dados para análise do funcionamento do atendente." **Protótipo para aprovar:
+`mockups/regem-desempenho-atendente.html`** — a parte "Atendente virtual" nos Números do atendimento, o Console da DMS, de
+onde vem cada número e as decisões DS-1 a DS-7 (a versão 2, pedido do dono: o período "Personalizar" com o dia e a hora
+de início e de fim, pelos seletores do sistema — o turno que passa da meia-noite). Levantado no código (01/12): os números de negócio já são gravados em
+qualquer período e por loja (o pedido do robô pelo `client_ref` "robo-whatsapp-…"; as mudanças em `pedido_alteracao` com
+origem "robo"; a trava 517; o cancelamento pelo motivo; os casos em `atendimento_chamado`); os tempos, as falhas e os
+clientes guardam só 30 dias e sem loja (`atendente_resposta`, `whatsapp_do_robo`); o custo por empresa em `ia_uso_dia`.
+Fases: D1 (sem migration), D2 (um contador diário só da nuvem e a marca "pelo atendente"), D3 (o Console).
 
 ### Q2 — Triagem como no pronto-socorro (protótipo para aprovar + migration)
 
@@ -148,7 +167,10 @@ mesma rota e conferidos antes de gravar qualquer grupo; o "Avisar o gerente se n
 sino: o vermelho é o Imediato; o "ninguém pegou" avisa de novo a cada nível, com o nível no texto. O app de atendimento: o selo
 do nível na lista e no caso, o "por quê" e os avisos pelo nível (de novo a cada nível). Roteiro de tela `triagem` (291
 conferências, 16 larguras com o caso, o diálogo e a gaveta abertos).
-**Divergências do protótipo:** (1) o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
+**Divergências do protótipo:** (1) ~~o histórico da cor não lista cada sinal~~ — **feito em 01/12 (sem migration)**: o sinal
+que chega com o caso já aberto guarda a hora (`em` no jsonb dos sinais — as duas somas, a do robô e a do Regem, `comAHora`) e o
+histórico ganha a linha "Sinal: … — pede no mínimo <nível>"; o sinal de antes desta versão (sem hora) segue na linha genérica;
+antes: o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
 nível, cada subida pela espera com a hora e o aviso ao gerente —, não por cada sinal que chegou (a mudança à mão também está na
 auditoria); (2) no app, "Mudar o nível" ~~ainda não existe~~ — **feito em 01/12** (sem migration): o botão junto do "Por que" (a barra de
 baixo já tem Pegar, Passar, Aguardar e Resolver) abre a folha com os 5 níveis, o aviso de descer abaixo dos sinais e o motivo
@@ -340,7 +362,12 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
 
 ### Decisões do dono em 01/12/2026
 
-- **C14** (mudar a forma de pagamento) e **E4** (CPF na nota): "é coisa que o atendente virtual resolve".
+- **C14** (mudar a forma de pagamento) e **E4** (CPF na nota): "é coisa que o atendente virtual resolve". **Protótipo para
+  aprovar (01/12): `mockups/regem-forma-pagamento-cpf.html`** — a conversa de cada caminho, a via e o app do entregador, o
+  painel, os dois ajustes e as decisões FP-1 a FP-7 e CPF-1 a CPF-5 (a recomendada primeiro). **Versão 2 (01/12, perguntas do
+  dono):** a troca com o pedido na rua muda também no pedido (não só o aviso ao entregador) e "pagar em duas formas" (FP-7 —
+  dividir na entrega e parte no Pix agora; a divisão já existe na conclusão da entrega e nas parcelas do pedido, mig 241); as fases P1 (servidor) e P2
+  (telas), sem migration [confirmar ao implementar].
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
   endereço e de uma troca de tipo. **Feita em 01/12 (sem migration; instruções .f50):** saíram as marcas "já mudou os itens"

@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Forma de pagamento e CPF na nota pelo atendente (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (01/12/2026) — FORMA DE PAGAMENTO E CPF NA NOTA PELO ATENDENTE (C14 e E4 da Q3 do docs/plano-atendente-qualidade.md;
+   o dono, 01/12: "é coisa que o atendente virtual resolve"), para o dono aprovar ANTES do código. Nada aqui fala com o Regem;
+   a loja ("Burger da Praça"), o cliente, o CPF e os números são inventados. O estilo é o do protótipo aprovado da C9
+   (regem-retirada-entrega.html), montado por montar-c14.mjs. Vistas: (1) Forma de pagamento; (2) CPF na nota; (3) Via,
+   entregador e painel; (4) Ajustes; (5) Plano e decisões (FP-1 a FP-7, CPF-1 a CPF-5). Versão 2 (01/12, perguntas do dono):
+   a troca com o pedido na rua muda TAMBÉM no pedido (além do aviso ao entregador) e o caminho "pagar em duas formas" (FP-7). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+
+/* ── celulares ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.wa-topo,.app-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.app-topo{background:var(--navy)}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.app-topo .av{background:var(--gold);color:var(--on-gold)}
+.wa-topo b,.app-topo b{display:block;font-size:15px} .wa-topo small,.app-topo small{font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 6px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.wa-bts{display:flex;flex-direction:column;gap:2px;width:88%;max-width:88%}
+.wa-bts span{background:#fff;border-radius:10px;text-align:center;color:#00719F;font-weight:600;font-size:14px;padding:8px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.wa-escrever{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px;align-items:center}
+.wa-escrever span{flex:1;background:#fff;border-radius:999px;padding:9px 14px;color:#54656F;font-size:14px}
+
+/* ── KDS (tokens do mockups/regem-kds-producao.html) ── */
+.kds{--s-ok:#0E7C66;--on-ok:#FFFFFF;--s-warn:#F5C842;--on-warn:#0F2230;--s-late:#D92D20;--on-late:#FFFFFF;
+  background:var(--k-bg);color:var(--k-ink);border-radius:16px;border:1px solid var(--line-2);overflow:hidden}
+.kds[data-tema="claro"]{--k-bg:#EDF0F4;--k-panel:#FFFFFF;--k-panel-2:#F1F4F7;--k-line:#D5DCE4;--k-ink:#0F2230;--k-muted:#4F6476}
+.kds[data-tema="escuro"]{--k-bg:#0B1117;--k-panel:#151E27;--k-panel-2:#1D2833;--k-line:#2C3A47;--k-ink:#F1F5F8;--k-muted:#A3B1BD}
+.k-topo{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 16px;background:var(--k-panel);border-bottom:1px solid var(--k-line)}
+.k-logo{width:38px;height:38px;flex:none;border-radius:10px;display:grid;place-items:center;background:#0F2230;color:#E2A340;font-family:var(--display);font-weight:800;font-size:17px}
+.k-marca b{display:block;font-family:var(--display);font-weight:800;font-size:16px}
+.k-marca span{display:block;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--k-muted)}
+.k-esp{flex:1 1 0;min-width:0}
+.k-relogio{font-family:var(--mono);font-size:24px;font-weight:700}
+.k-grade{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));padding:14px;align-items:start}
+.kc{--inv-bg:var(--k-ink);--inv-fg:var(--k-panel);display:flex;flex-direction:column;overflow:hidden;background:var(--k-panel);color:var(--k-ink);border:1px solid var(--k-line);border-radius:12px}
+.kc.t-ok{--c:var(--s-ok);--on:var(--on-ok)} .kc.t-warn{--c:var(--s-warn);--on:var(--on-warn)} .kc.t-late{--c:var(--s-late);--on:var(--on-late)}
+.kc .cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:11px 14px;background:var(--c);color:var(--on)}
+.kc .ident{font-family:var(--display);font-weight:800;font-size:27px;line-height:1.05;white-space:nowrap}
+.kc .tempo{font-family:var(--mono);font-weight:700;font-size:24px;white-space:nowrap}
+.kc .tempo small{font-family:var(--body);font-size:13.5px;font-weight:700;margin-left:3px}
+.kc .sub{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13.5px;font-weight:700}
+.ktag{display:inline-block;border:1.5px solid currentColor;border-radius:5px;padding:0 6px;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.5}
+.ktag.cheia{background:var(--inv-bg);color:var(--inv-fg);border-color:var(--inv-bg)}
+.kc .cc{display:flex;flex-direction:column;flex:1;padding:12px 14px 14px}
+.faixa-pausa{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 12px;padding:10px 12px;border-radius:9px;background:var(--inv-bg);color:var(--inv-fg)}
+.faixa-pausa .pausa-ic{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--inv-fg);color:var(--inv-bg);font-weight:800;font-size:17px;flex:none}
+.faixa-pausa b{font-family:var(--display);font-weight:800;font-size:21px;letter-spacing:.03em;line-height:1.1;flex:1 1 12ch;min-width:0}
+.faixa-pausa small{flex-basis:100%;font-weight:700;font-size:14.5px}
+.kc .itens{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px;flex:1}
+.kc .itens li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;font-size:16px;line-height:1.3}
+.kc .q{font-family:var(--mono);font-weight:700;min-width:2.2ch;text-align:right}
+.kc .d{font-weight:700}
+.kc .obs{margin-top:4px;font-size:13.5px;font-weight:800}
+.kc .itens.riscado .d,.kc .itens.riscado .q{text-decoration:line-through;text-decoration-thickness:2px}
+.kc .avancar{width:100%;min-height:48px;border-radius:9px;border:0;background:var(--c);color:var(--on);font-family:var(--display);font-weight:800;font-size:14.5px;letter-spacing:.08em;text-transform:uppercase}
+.kc .avancar[aria-disabled="true"]{background:var(--k-panel-2);color:var(--k-muted);border:2px dashed var(--k-line);cursor:not-allowed}
+.kc .muda{margin:0 0 10px;padding:8px 10px;border:1.5px solid var(--k-line);border-radius:8px;font-size:14px;font-weight:700}
+.kc .muda span{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--k-muted);margin-bottom:2px}
+.k-alerta{display:flex;align-items:stretch;min-height:56px;color:#fff;background:#B42318}
+.k-alerta.pausa{background:#3D4A55}
+.k-alerta .lado{display:grid;place-items:center;padding:0 14px;background:rgba(0,0,0,.22);font-weight:800;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+.k-alerta .txt{flex:1;min-width:0;display:flex;align-items:center;padding:8px 14px;font-family:var(--display);font-weight:800;font-size:18px;overflow-wrap:anywhere}
+.k-alerta .ciente{margin:8px;min-height:40px;padding:0 16px;border:0;border-radius:8px;background:#fff;color:#B42318;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+
+/* ── painel da loja e Atendimento ── */
+.gav{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.08);max-width:660px;margin:0 auto}
+.gav-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.gav-cab h2{font-family:var(--display);font-size:20px;margin:0;flex:1 1 auto}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)}
+.gav-sec{padding:14px 18px;border-bottom:1px solid var(--line)}
+.gav-sec:last-child{border-bottom:0}
+.gav-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px;font-family:var(--display)}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.perigo{color:var(--crit);border-color:#E7B8B8}
+.travado{display:flex;flex-direction:column;gap:6px;background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;font-weight:600}
+.travado b{font-size:15px}
+.cancelado{display:flex;flex-direction:column;gap:6px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.cancelado b{font-size:15px}
+.dlg-fixo{position:relative;background:rgba(15,34,48,.08);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:460px;box-shadow:0 10px 30px rgba(15,34,48,.25)}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:6px}
+.linha-tempo{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.linha-tempo li{display:grid;grid-template-columns:4.5ch minmax(0,1fr);gap:10px;font-size:14px}
+.linha-tempo time{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
+.resumo{font-family:var(--body);font-size:14px;background:var(--bg);border-radius:10px;padding:10px 12px;margin:0}
+.resumo b{display:inline-block;min-width:6ch}
+.conv{display:grid;gap:6px;font-size:14px}
+.conv p{margin:0;padding:6px 10px;border-radius:9px;background:var(--bg);max-width:92%}
+.conv p.cli{justify-self:end;background:#E7F6E1}
+.conv time{font-family:var(--mono);font-size:12px;color:var(--ink-2);margin-right:6px}
+
+/* ── app do entregador ── */
+.app-corpo{padding:14px;background:#F6F7F9;display:flex;flex-direction:column;gap:10px}
+.cartao-av{background:#fff;border:1px solid var(--line);border-left:5px solid var(--crit);border-radius:12px;padding:12px}
+.cartao-av h3{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.cartao-av p{margin:0 0 8px;font-size:14px}
+.cartao-pd{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:14px}
+.cartao-pd b{font-family:var(--display)}
+.app-bts{display:flex;flex-wrap:wrap;gap:8px}
+.app-bts button{flex:1 1 140px;min-height:46px;border-radius:10px;font-weight:800;border:1.5px solid var(--line-2);background:#fff}
+.app-bts button.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── ajustes ── */
+.aj{max-width:880px;margin:0 auto}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 4px}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 10px;overflow:hidden}
+.g-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:12px 16px;font-family:var(--display);font-weight:800}
+.g-cab .cont{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);font-weight:700}
+.novo-tag{font-family:var(--body);font-size:11px;background:var(--ouro-bg);color:var(--ouro);border-radius:999px;padding:2px 8px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:2px}
+.aj-linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.aj-linha p{margin:2px 0 0;font-size:13px;color:var(--ink-2)}
+.aj-linha b{font-weight:700}
+@media (max-width:560px){.aj-linha{grid-template-columns:minmax(0,1fr)}}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--line-2);border:0;position:relative;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{left:25px}
+.sel{min-height:42px;border:1px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-weight:600;max-width:100%}
+
+/* ── plano e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.dono{display:inline-block;background:var(--ouro-bg);color:var(--ouro);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.tabela-fluxo{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.tabela-fluxo th,.tabela-fluxo td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tabela-fluxo th{background:var(--bg);font-family:var(--display);font-size:13px}
+.rolavel{overflow-x:auto}
+@media (max-width:640px){
+  .tabela-fluxo thead{display:none}
+  .tabela-fluxo tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela-fluxo td{border-top:0;padding:3px 12px}
+  .tabela-fluxo td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── vias impressas (papel térmico) — as do regem-pedido-em-alteracao.html ── */
+.papeis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:22px;align-items:start}
+.papel-box{width:100%;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.papel-box h2{font-size:14px;font-family:var(--display);margin:0;color:var(--ink-2);text-align:center}
+.papel{width:100%;max-width:330px;background:#FFFEFA;color:#111;font-family:var(--mono);font-size:10.5px;line-height:1.35;padding:16px 12px 14px;box-shadow:0 8px 24px rgba(15,34,48,.16);border-radius:3px}
+.pl{overflow-wrap:anywhere}
+.pc{text-align:center}
+.pb{font-weight:700}
+.p2{font-size:2em;line-height:1.15}
+.p4{font-size:3.6em;line-height:1.05}
+.psep{border-top:1px dashed #111;margin:7px 0}
+.psep2{border-top:4px double #111;margin:8px 0}
+.pd{display:flex;justify-content:space-between;gap:8px}
+.pd span:first-child{min-width:0;overflow-wrap:anywhere}
+.pd span:last-child{white-space:nowrap}
+.pcorte{margin-top:14px;text-align:center;font-family:var(--body);font-size:11px;color:#8A97A3;border-top:1px dashed #B9C3CC;padding-top:4px}
+.papel-box .kds{width:100%}
+/* os dois KDS (detalhe do dono, versão 2) */
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.dois-kds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;align-items:start}
+.kds-tela{min-width:0}
+.kds-tela h3{font-family:var(--display);font-size:14px;margin:0 0 6px;color:var(--ink-2)}
+.vazio-kds{padding:22px 14px;border:2px dashed var(--k-line);border-radius:12px;color:var(--k-muted);font-weight:700;font-size:14px;text-align:center}
+.mono{font-family:var(--mono)}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · forma de pagamento e CPF na nota pelo atendente</strong>
+  <span class="obs">versão 2 · A APROVAR · C14 e E4 da Q3 (+ duas formas, pedido do dono 01/12) · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="forma">Forma de pagamento</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="cpf">CPF na nota</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="via">Via, entregador e painel</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Plano e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. FORMA DE PAGAMENTO ═════════════ -->
+<section class="vista" id="v-forma" aria-labelledby="t-forma">
+  <h1 id="t-forma">Forma de pagamento (C14)</h1>
+  <p class="intro">Hoje, "quero pagar de outro jeito" vai para a equipe. O dono decidiu em 01/12/2026 que <b>o atendente resolve</b>. Ele usa a <b>mesma mudança do pedido já feito</b>: a conferência com os botões, a cozinha segurando o pedido enquanto o cliente confere (mig 517) e o "Pronto" só depois de gravar. O Pix usa o mesmo Pix de hoje para o item novo (10 minutos). O que já foi pago não se cobra de novo.</p>
+  <div class="ctls">
+    <div class="ctl"><span>O cliente quer:</span>
+      <button type="button" data-grupo="quer" data-valor="cartao">dinheiro → cartão na entrega</button>
+      <button type="button" data-grupo="quer" data-valor="pix">na entrega → Pix agora</button>
+      <button type="button" data-grupo="quer" data-valor="napix">Pix não pago → na entrega</button>
+      <button type="button" data-grupo="quer" data-valor="pago">já pagou → outro jeito</button>
+      <button type="button" data-grupo="quer" data-valor="duas">pagar em duas formas</button></div>
+    <div class="ctl" data-mostra="quer:duas"><span>Como divide:</span>
+      <button type="button" data-grupo="divide" data-valor="porta">cartão + dinheiro na entrega</button>
+      <button type="button" data-grupo="divide" data-valor="pixporta">parte no Pix agora + resto na entrega</button></div>
+    <div class="ctl" data-mostra="quer:pix"><span>O Pix:</span>
+      <button type="button" data-grupo="pagou" data-valor="sim">pago em 10 min</button>
+      <button type="button" data-grupo="pagou" data-valor="nao">não pago</button></div>
+    <div class="ctl" data-mostra="quer:cartao|pix"><span>O pedido:</span>
+      <button type="button" data-grupo="onde" data-valor="loja">ainda na loja</button>
+      <button type="button" data-grupo="onde" data-valor="rua">saiu para a entrega</button></div>
+  </div>
+
+  <div class="fones">
+    <article class="caso">
+      <h2><span class="n">1</span> A conversa</h2>
+      <div class="fone"><div class="vidro">
+        <div class="wa-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>conta comercial</small></div></div>
+        <div class="wa">
+          <span class="wa-dia">Hoje</span>
+          <div class="bolha" data-mostra="quer:cartao|pix|duas"><p>✅ <b>Pedido nº 123 registrado!</b> 1 X-Bacon e 1 Coca-Cola lata — R$ 53,00 com a entrega · <b>dinheiro na entrega, troco para R$ 100</b>.</p><small>19:42</small></div>
+          <div class="bolha" data-mostra="quer:napix"><p>✅ <b>Pedido nº 123 registrado!</b> R$ 53,00 com a entrega · <b>Pix</b>. Aqui está o código 👇 Vale por 10 minutos.</p><small>19:42</small></div>
+          <div class="bolha" data-mostra="quer:pago"><p>✅ <b>Pagamento recebido!</b> Pedido nº 123 — R$ 53,00 · <b>pago no Pix</b>. Já está com a cozinha.</p><small>19:44</small></div>
+
+          <!-- dinheiro → cartão -->
+          <div class="bolha eu" data-mostra="quer:cartao"><p>Vou pagar no cartão em vez de dinheiro, pode ser?</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:cartao onde:loja" data-teste="conf-cartao"><p><b>Mudança no pedido nº 123</b><br>💳 Dinheiro (troco para R$ 100) → <b>Cartão na entrega</b><br>Total: R$ 53,00 (não muda)</p><p>O entregador leva a maquininha.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="quer:cartao onde:loja"><span>Pode alterar</span><span>Deixar como estava</span></div>
+          <div class="bolha eu" data-mostra="quer:cartao onde:loja"><p>Pode alterar</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:cartao onde:loja" data-teste="fim-cartao"><p>✅ Pronto! O pedido nº 123 vai ser pago no <b>cartão na entrega</b>. Total: R$ 53,00.</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="quer:cartao onde:rua" data-teste="rua-cartao"><p>Pode sim! Mudei no pedido nº 123: ele vai ser pago no <b>cartão</b>. Como já está a caminho, também avisei o entregador pelo app — ele leva a maquininha. Total: R$ 53,00.</p><small>19:52</small></div>
+
+          <!-- na entrega → Pix agora -->
+          <div class="bolha eu" data-mostra="quer:pix"><p>Prefiro pagar no Pix agora, me manda?</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:pix onde:loja" data-teste="conf-pix"><p><b>Mudança no pedido nº 123</b><br>💳 Dinheiro na entrega → <b>Pix agora</b><br>Valor: R$ 53,00</p><p>Eu te mando o Pix de R$ 53,00. Ele vale 10 minutos; sem pagar, o pedido continua com dinheiro na entrega.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="quer:pix onde:loja"><span>Mandar o Pix</span><span>Deixar como estava</span></div>
+          <div class="bolha eu" data-mostra="quer:pix onde:loja"><p>Mandar o Pix</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:pix onde:loja"><p>Aqui está o Pix de R$ 53,00 do pedido nº 123 👇 Vale por 10 minutos.</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:pix onde:loja pagou:sim" data-teste="fim-pix"><p>✅ Pagamento recebido! O pedido nº 123 está <b>pago no Pix</b> — o entregador não cobra nada na entrega.</p><small>19:50</small></div>
+          <div class="bolha" data-mostra="quer:pix onde:loja pagou:nao" data-teste="pix-venceu"><p>O Pix do pedido nº 123 venceu sem o pagamento. Tudo bem: o pedido continua com <b>dinheiro na entrega</b> (troco para R$ 100). Se quiser outro Pix, é só pedir.</p><small>19:58</small></div>
+          <div class="bolha" data-mostra="quer:pix onde:rua" data-teste="rua-pix"><p>O pedido nº 123 já saiu e está a caminho: agora o pagamento fica com o entregador, na porta. Ele recebe em dinheiro ou no cartão.</p><small>19:52</small></div>
+
+          <!-- Pix não pago → na entrega -->
+          <div class="bolha eu" data-mostra="quer:napix"><p>Não tô conseguindo pagar o Pix, posso pagar quando chegar?</p><small>19:46</small></div>
+          <div class="bolha" data-mostra="quer:napix" data-teste="conf-napix"><p><b>Mudança no pedido nº 123</b><br>💳 Pix → <b>Na entrega</b> (dinheiro ou cartão)<br>Total: R$ 53,00</p><p>Vai pagar em dinheiro? Se sim, troco para quanto?</p><small>19:46</small></div>
+          <div class="wa-bts" data-mostra="quer:napix"><span>Cartão na entrega</span><span>Dinheiro sem troco</span><span>Dinheiro com troco</span></div>
+          <div class="bolha eu" data-mostra="quer:napix"><p>Cartão na entrega</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:napix" data-teste="fim-napix"><p>✅ Pronto! O pedido nº 123 vai ser pago no <b>cartão na entrega</b> e já seguiu para a loja. Pode deixar o Pix de lado — se ele cair mesmo assim, vale como pago e o entregador não cobra.</p><small>19:47</small></div>
+
+          <!-- já pago -->
+          <div class="bolha eu" data-mostra="quer:pago"><p>Na verdade queria pagar em dinheiro</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="quer:pago" data-teste="ja-pago"><p>O pedido nº 123 <b>já está pago</b> no Pix: não precisa pagar nada na entrega 😉 Se quiser pagar em dinheiro e receber o Pix de volta, a devolução é com a equipe da loja — quer que eu chame?</p><small>19:48</small></div>
+          <div class="wa-bts" data-mostra="quer:pago"><span>Sim, quero ajuda</span><span>Não, obrigado</span></div>
+
+          <!-- duas formas: cartão + dinheiro na entrega -->
+          <div class="bolha eu" data-mostra="quer:duas divide:porta"><p>Dá pra pagar 30 no cartão e o resto em dinheiro? Troco pra 50</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:porta" data-teste="conf-duas"><p><b>Mudança no pedido nº 123</b><br>💳 Cartão na entrega: <b>R$ 30,00</b><br>💵 Dinheiro: <b>R$ 23,00</b> · troco para R$ 50,00<br>Total: R$ 53,00 (não muda)</p><p>O entregador leva a maquininha e o troco.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="quer:duas divide:porta"><span>Pode alterar</span><span>Deixar como estava</span></div>
+          <div class="bolha eu" data-mostra="quer:duas divide:porta"><p>Pode alterar</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:porta" data-teste="fim-duas"><p>✅ Pronto! O pedido nº 123 vai ser pago em duas partes na entrega: <b>R$ 30,00 no cartão</b> e <b>R$ 23,00 em dinheiro</b> (troco para R$ 50,00).</p><small>19:48</small></div>
+
+          <!-- duas formas: parte no Pix agora + resto na entrega -->
+          <div class="bolha eu" data-mostra="quer:duas divide:pixporta"><p>Consigo pagar 20 no Pix agora e o resto na entrega?</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:pixporta" data-teste="conf-pixporta"><p><b>Mudança no pedido nº 123</b><br>💠 Pix agora: <b>R$ 20,00</b><br>💵 Na entrega: <b>R$ 33,00</b> (dinheiro, troco para R$ 100,00)<br>Total: R$ 53,00 (não muda)</p><p>Eu te mando o Pix de R$ 20,00. Ele vale 10 minutos; sem pagar, continua tudo na entrega.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="quer:duas divide:pixporta"><span>Mandar o Pix</span><span>Mudar o troco</span><span>Deixar como estava</span></div>
+          <div class="bolha eu" data-mostra="quer:duas divide:pixporta"><p>Mandar o Pix</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:pixporta" data-teste="fim-pixporta"><p>✅ Pagamento de R$ 20,00 recebido! Na entrega faltam só <b>R$ 33,00</b> — o entregador cobra esse valor (troco para R$ 100,00).</p><small>19:50</small></div>
+        </div>
+        <div class="wa-escrever"><span>Mensagem</span></div>
+      </div></div>
+      <p class="leg">Com o ajuste "O cliente muda a forma de pagamento pelo atendente" desligado, nada muda: vai para a equipe, como hoje. Na loja com o servidor ligado, a mudança vai como "pedida" e o servidor da loja decide, como as outras mudanças.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ═════════════ 2. CPF NA NOTA ═════════════ -->
+<section class="vista" id="v-cpf" aria-labelledby="t-cpf" hidden>
+  <h1 id="t-cpf">CPF na nota (E4)</h1>
+  <p class="intro">Hoje o atendente não aceita CPF: só o checkout do cardápio pergunta, e só quando a loja emite nota. A nota do delivery sai <b>no aceite</b> e lê o CPF do pedido <b>naquela hora</b>. Antes disso, basta gravar o CPF. Depois, a nota só muda se for cancelada (até <b>30 minutos</b>) e emitida de novo. O CPF é conferido pelos dígitos e volta ao cliente sempre escondido.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Quando o cliente pede:</span>
+      <button type="button" data-grupo="quando" data-valor="montando">montando o pedido</button>
+      <button type="button" data-grupo="quando" data-valor="feito">pedido feito, nota ainda não saiu</button>
+      <button type="button" data-grupo="quando" data-valor="n10">nota emitida há 10 min</button>
+      <button type="button" data-grupo="quando" data-valor="n40">nota emitida há 40 min</button>
+      <button type="button" data-grupo="quando" data-valor="errado">CPF com dígito errado</button></div>
+  </div>
+  <div class="fones">
+    <article class="caso">
+      <h2><span class="n">2</span> A conversa</h2>
+      <div class="fone"><div class="vidro">
+        <div class="wa-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>conta comercial</small></div></div>
+        <div class="wa">
+          <span class="wa-dia">Hoje</span>
+          <div class="bolha" data-mostra="quando:montando|errado"><p><b>Confere o seu pedido</b><br>🍔 1 X-Bacon — R$ 32,00<br>🥤 1 Coca-Cola lata — R$ 7,00<br>🛵 Entrega — R$ 8,00<br>💰 Total: <b>R$ 47,00</b> · Pix</p><small>19:40</small></div>
+          <div class="wa-bts" data-mostra="quando:montando|errado"><span>Pode registrar</span><span>Pôr observação</span><span>Quero mudar algo</span></div>
+          <div class="bolha" data-mostra="quando:feito|n10|n40"><p>✅ <b>Pedido nº 123 registrado!</b> R$ 47,00 · Pix<span data-mostra="quando:n10|n40"> · pago</span>.</p><small data-mostra="quando:feito">19:42</small><small data-mostra="quando:n10">19:32</small><small data-mostra="quando:n40">19:02</small></div>
+
+          <div class="bolha eu" data-mostra="quando:montando"><p>Coloca CPF na nota: 123.456.789-09</p><small>19:41</small></div>
+          <div class="bolha" data-mostra="quando:montando" data-teste="cpf-montando"><p>Anotado! CPF na nota: <b class="mono">***.456.789-**</b> ✅</p><p>Confere o pedido aí em cima e toque em "Pode registrar".</p><small>19:41</small></div>
+
+          <div class="bolha eu" data-mostra="quando:errado"><p>CPF na nota 123.456.789-00</p><small>19:41</small></div>
+          <div class="bolha" data-mostra="quando:errado" data-teste="cpf-errado"><p>Esse CPF não confere 🤔 Pode mandar os 11 números de novo?</p><small>19:41</small></div>
+
+          <div class="bolha eu" data-mostra="quando:feito|n10|n40"><p>Esqueci de pedir CPF na nota: 123.456.789-09</p><small>19:42</small></div>
+          <div class="bolha" data-mostra="quando:feito" data-teste="cpf-feito"><p>Pronto! A nota do pedido nº 123 vai sair com o CPF <b class="mono">***.456.789-**</b> ✅</p><small>19:43</small></div>
+          <div class="bolha" data-mostra="quando:n10" data-teste="cpf-reemitida"><p>A nota do pedido nº 123 já tinha saído sem o CPF. Cancelei e emiti de novo com o CPF <b class="mono">***.456.789-**</b> ✅ A nota nova está aqui 👇</p><small>19:43</small></div>
+          <div class="bolha" data-mostra="quando:n10"><p>📄 <b>NFC-e do pedido nº 123</b> — consultar pelo link da Sefaz</p><small>19:43</small></div>
+          <div class="bolha" data-mostra="quando:n40" data-teste="cpf-prazo"><p>A nota do pedido nº 123 saiu às 19:02 sem o CPF. A nota só pode ser trocada até 30 minutos depois de emitida, e esse prazo passou 😕 Anotei o seu CPF no cadastro: no próximo pedido ele já vai na nota.</p><small>19:42</small></div>
+        </div>
+        <div class="wa-escrever"><span>Mensagem</span></div>
+      </div></div>
+      <p class="leg">O CPF entra no pedido e no cadastro do cliente, como no checkout do cardápio. A troca da nota (cancelar e emitir de novo) só vale para a nota que o Regem emitiu e com o ajuste "O atendente troca a nota para pôr o CPF" ligado. Se a Sefaz recusar ou não responder, o pedido vai para a equipe e nada fica pela metade.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ═════════════ 3. VIA, ENTREGADOR E PAINEL ═════════════ -->
+<section class="vista" id="v-via" aria-labelledby="t-via" hidden>
+  <h1 id="t-via">Via, entregador e painel</h1>
+  <p class="intro">Quem leva precisa saber se cobra e como. A via de quem leva sai de novo com "PEDIDO ALTERADO" pela regra de hoje. A cozinha não recebe via, porque nada muda para ela. Se o pedido já saiu, o recado vai ao app do entregador.</p>
+  <div class="ctls">
+    <div class="ctl"><span>A mudança:</span>
+      <button type="button" data-grupo="viaq" data-valor="cartao">dinheiro → cartão</button>
+      <button type="button" data-grupo="viaq" data-valor="pix">na entrega → Pix pago</button>
+      <button type="button" data-grupo="viaq" data-valor="duas">duas formas</button></div>
+  </div>
+  <div class="papeis">
+    <div class="papel-box">
+      <h2>Via do entregador (impressora do despacho)</h2>
+      <div class="papel" data-teste="via">
+        <div class="pl pc pb p2">PEDIDO ALTERADO</div>
+        <div class="pl pc">Descarte TODAS as vias anteriores</div>
+        <div class="psep2"></div>
+        <div class="pl pc pb p4">#123</div>
+        <div class="psep"></div>
+        <div class="pd"><span>1 X-Bacon</span><span>32,00</span></div>
+        <div class="pd"><span>1 Coca-Cola lata</span><span>7,00</span></div>
+        <div class="pd"><span>Entrega</span><span>8,00</span></div>
+        <div class="pd pb"><span>TOTAL</span><span>53,00</span></div>
+        <div class="psep2"></div>
+        <div data-mostra="viaq:cartao"><div class="pl pc pb p2">CARTAO NA ENTREGA</div><div class="pl pc pb">LEVAR A MAQUININHA</div><div class="pl pc">(era: dinheiro, troco p/ 100,00)</div></div>
+        <div data-mostra="viaq:pix"><div class="pl pc pb p2">PAGO NO PIX</div><div class="pl pc pb">NAO COBRAR NA ENTREGA</div><div class="pl pc">(era: dinheiro, troco p/ 100,00)</div></div>
+        <div data-mostra="viaq:duas"><div class="pl pc pb p2">2 FORMAS</div><div class="pd pb"><span>CARTAO</span><span>30,00</span></div><div class="pl pc pb">LEVAR A MAQUININHA</div><div class="pd pb"><span>DINHEIRO</span><span>23,00</span></div><div class="pl pc">troco p/ 50,00 = 27,00</div></div>
+        <div class="psep"></div>
+        <div class="pl">Rua Ipe, 45 - Jardim America</div>
+        <div class="pcorte">corte</div>
+      </div>
+    </div>
+    <div class="papel-box">
+      <h2>App do entregador · pedido na rua</h2>
+      <div class="fone"><div class="vidro">
+        <div class="app-topo"><span class="av">E</span><div><b>Entregas</b><small>Regem</small></div></div>
+        <div class="app-corpo">
+          <div class="cartao-av" data-teste="app-recado"><h3>Recado do cliente · pedido #123</h3>
+            <p data-mostra="viaq:cartao">Vai pagar no <b>cartão</b>, não em dinheiro. Leve a maquininha.</p>
+            <p data-mostra="viaq:pix">O pedido está <b>pago no Pix</b>. Não cobre nada na entrega.</p>
+            <p data-mostra="viaq:duas">Vai pagar em <b>duas formas</b>: R$ 30,00 no cartão e R$ 23,00 em dinheiro (troco para R$ 50,00 = R$ 27,00). Leve a maquininha.</p>
+            <div class="app-bts"><button type="button" class="pri">Ciente</button></div></div>
+          <div class="cartao-pd"><b>#123</b> · Rua Ipê, 45<br>Total R$ 53,00 · <span data-mostra="viaq:cartao">cartão na entrega</span><span data-mostra="viaq:pix">pago</span><span data-mostra="viaq:duas">cartão R$ 30,00 + dinheiro R$ 23,00</span></div>
+        </div>
+      </div></div>
+    </div>
+  </div>
+
+  <h2 class="sub-h">Painel · o pedido</h2>
+  <div class="gav">
+    <div class="gav-cab"><h2>Pedido 123</h2><span class="chip">Em produção</span><span class="chip warn">Alterado pelo cliente</span><span class="chip ok" data-mostra="viaq:pix">Pago</span></div>
+    <div class="gav-sec"><h3>O que mudou (pelo atendente, 19:47)</h3>
+      <p class="resumo" data-mostra="viaq:cartao" data-teste="painel-cartao"><b>Forma</b> Dinheiro (troco p/ R$ 100,00) → <strong>Cartão na entrega</strong><br><b>Total</b> R$ 53,00 (não mudou)</p>
+      <p class="resumo" data-mostra="viaq:pix" data-teste="painel-pix"><b>Forma</b> Dinheiro na entrega → <strong>Pix</strong>, pago às 19:50 (R$ 53,00)<br><b>Total</b> R$ 53,00 (não mudou)</p>
+      <p class="resumo" data-mostra="viaq:duas" data-teste="painel-duas"><b>Forma</b> Dinheiro (troco p/ R$ 100,00) → <strong>Cartão R$ 30,00 + Dinheiro R$ 23,00</strong> (troco p/ R$ 50,00)<br><b>Total</b> R$ 53,00 (não mudou)</p></div>
+    <div class="gav-sec"><h3>Nota fiscal</h3><p class="resumo">NFC-e nº 4.512 · CPF <span class="mono">***.456.789-**</span> · <span data-teste="painel-nota">trocada pelo atendente às 19:43 (a nº 4.511 cancelada: o cliente pediu o CPF)</span></p></div>
+  </div>
+</section>
+
+<!-- ═════════════ 4. AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" aria-labelledby="t-ajustes" hidden>
+  <h1 id="t-ajustes">Ajustes</h1>
+  <div class="aj">
+    <p class="migalha">Delivery › Configurações › Atendimento</p>
+    <div class="grupo">
+      <div class="g-cab"><span>Pedido alterado</span><span class="cont">5 ajustes</span></div>
+      <div class="aj-linha"><div><b>O robô faz mudanças simples</b><p>Pôr, tirar ou trocar um produto e mudar o endereço — quantas vezes o cliente pedir, uma de cada vez.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O robô faz mudanças simples"></button></div>
+      <div class="aj-linha"><div><b>O cliente cancela pelo atendente</b><p>Em análise ou em produção, o atendente cancela pelo serviço do painel, com o estorno do Pix.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O cliente cancela pelo atendente"></button></div>
+      <div class="aj-linha" data-teste="aj-forma"><div><b>O cliente muda a forma de pagamento pelo atendente <span class="novo-tag">novo</span></b><p>Troca entre dinheiro, cartão e VR na entrega, passa para o Pix agora (pelo Pix de 10 minutos) e tira o Pix não pago para pagar na entrega. O que já foi pago vai para a equipe.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O cliente muda a forma de pagamento pelo atendente"></button></div>
+      <div class="aj-linha" data-teste="aj-cpf"><div><b>O atendente troca a nota para pôr o CPF <span class="novo-tag">novo</span></b><p>Com a nota já emitida sem o CPF, até 30 minutos depois: cancela e emite de novo com o CPF. Desligado, vai para a equipe.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O atendente troca a nota para pôr o CPF"></button></div>
+      <div class="aj-linha"><div><b>O robô cobra no Pix</b><p>O item novo, a taxa de entrega e o Pix agora saem por um Pix de 10 minutos.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="O robô cobra no Pix"></button></div>
+    </div>
+    <p class="mini">Os dois novos nascem ligados, como o "O cliente cancela pelo atendente" (o dono: "é coisa que o atendente virtual resolve"). Nenhum tem custo novo: o Pix é o do gateway de sempre e a nota é a da loja.</p>
+  </div>
+</section>
+
+<!-- ═════════════ 5. PLANO E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <h1 id="t-notas">Plano e decisões</h1>
+  <div class="notas">
+    <p>C14 ("mudar a forma de pagamento") e E4 ("CPF na nota") da Q3 do <code>docs/plano-atendente-qualidade.md</code>. O dono decidiu em 01/12/2026 que os dois são "coisa que o atendente virtual resolve". Este protótipo mostra <b>como</b> ficaria; as decisões estão abaixo, com a recomendada primeiro.</p>
+    <h2>O que existe hoje (conferido no código)</h2>
+    <ul>
+      <li>A forma fica no pedido (<code>pedido_externo.forma_pagamento</code>, <code>pagamentos</code>, <code>troco_para</code> e <code>status_pagamento</code>). Para a loja, dinheiro e cartão na entrega são a mesma forma ("entrega"); o que separa os dois é o troco.</li>
+      <li>A mudança do pedido feito (<code>DeliveryService.alterar</code>) não muda a forma. O entregador grava a forma recebida ao concluir.</li>
+      <li><b>Pagar em duas formas já existe na ponta:</b> o pedido guarda as parcelas por forma, cada uma com o seu troco (<code>pedido_externo.pagamentos</code>, mig 241), o caixa lança uma entrada por forma, e a conclusão da entrega já aceita a divisão (<code>finalizar</code> com as parcelas). O que falta é o atendente e o checkout combinarem a divisão ANTES — hoje o entregador descobre na porta.</li>
+      <li>O Pix do item novo (mig 373) cobra a diferença de uma mudança em 10 minutos. Não existe Pix do total para um pedido já registrado. A rotina que cancela o Pix não pago olha o pedido "novo" pela hora em que ele entrou.</li>
+      <li>A nota do delivery sai no aceite e lê o CPF do pedido naquela hora (<code>documento_cliente</code>; sem ele, o do cadastro do cliente). Já emitida, só muda cancelando, em até 30 minutos (<code>PRAZO_CANCELAMENTO_MINUTOS</code>). O CPF é conferido pelos dígitos (<code>common/validadores-br.ts</code>).</li>
+    </ul>
+
+    <h2>Decisões (a recomendada primeiro)</h2>
+    <div class="dec"><h3>FP-1 · Entre as formas na entrega (dinheiro, cartão, VR, as da loja)</h3><ol>
+      <li>Sozinho, com a conferência, e <b>gravado no pedido</b> (a forma, o troco, as parcelas e a forma da venda) — também com o pedido já na rua, porque não mexe no valor. Dinheiro pergunta o troco. Cartão e VR mandam "leve a maquininha" na via. Se o pedido já saiu, além de gravar, o recado vai ao app do entregador, como a observação para o entregador (RE-7) <span class="rec">recomendada</span></li>
+      <li>Só responder "pode pagar no cartão"; o entregador pergunta na porta.</li></ol></div>
+    <div class="dec"><h3>FP-2 · Da entrega para o Pix agora</h3><ol>
+      <li>Um Pix do que falta pagar (o total menos o já pago), pelo mesmo Pix de 10 minutos do item novo, só enquanto o pedido está na loja e com "O robô cobra no Pix" ligado. Pago: o pedido fica pago e a via diz "PAGO NO PIX — NÃO COBRAR". Sem pagar: continua como estava <span class="rec">recomendada</span></li>
+      <li>Também com o pedido na rua (o app do entregador mostra "pago").</li></ol></div>
+    <div class="dec"><h3>FP-3 · Do Pix ainda não pago para a entrega</h3><ol>
+      <li>Vira pagamento na entrega (se a loja aceita), pergunta dinheiro ou cartão e o troco, e o pedido segue para a loja aceitar. O Pix antigo, se for pago depois, vale como pago e o entregador não cobra — conferido com o pedido travado, como a confirmação tardia de hoje <span class="rec">recomendada</span></li>
+      <li>Vai para a equipe.</li></ol></div>
+    <div class="dec"><h3>FP-4 · Já pago (Pix ou cartão pelo link) e quer outro jeito</h3><ol>
+      <li>Diz que já está pago e não precisa pagar de novo. Se o cliente quer pagar de outro jeito e receber de volta, a devolução é com a equipe (pergunta antes) <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>FP-5 · A nota já emitida</h3><ol>
+      <li>Como hoje no pedido pago na entrega: a nota sai no aceite e não é emitida de novo quando o pagamento muda (o entregador também grava a forma recebida sem trocar a nota) <span class="rec">recomendada</span> [confirmar ao implementar: o meio de pagamento que a nota do pedido "na entrega" leva]</li>
+      <li>Trocar a nota (cancelar e emitir) quando o meio da nota muda, até 30 minutos.</li></ol></div>
+    <div class="dec"><h3>FP-6 · Loja com o servidor ligado</h3><ol>
+      <li>A mudança vai como "pedida" e o servidor da loja decide. O servidor que ainda não sabe mudar a forma recusa, e o pedido vai para a equipe, como a troca de tipo <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>FP-7 · Pagar em duas formas (pedido do dono, 01/12)</h3><ol>
+      <li>Dividir na entrega (cartão + dinheiro, dinheiro + VR…): o atendente pergunta quanto vai em cada uma, confere que a soma dá o total e grava as duas parcelas no pedido, com o troco só no dinheiro; a via e o app do entregador mostram as duas; no fim o entregador confirma (a conclusão já aceita a divisão) <span class="rec">recomendada</span></li>
+      <li>E parte no Pix agora + o resto na entrega: o Pix de 10 minutos do valor que o cliente escolher; pago, vira a parcela paga e o entregador cobra só o resto; sem pagar, continua tudo na entrega <span class="rec">recomendada, junto com a 1</span></li>
+      <li>Só anotar a divisão no recado ao entregador, sem gravar as parcelas (o troco e o caixa só sabem no fim).</li>
+      <li>Vai para a equipe.</li></ol>
+      <p class="mini">O mesmo vale no checkout do cardápio ("Pagar em duas formas"), numa fase depois desta.</p></div>
+    <div class="dec"><h3>CPF-1 · Quando o atendente pede o CPF</h3><ol>
+      <li>Só quando o cliente pede. O CPF do cadastro (de um pedido anterior pelo cardápio) já vai na nota sozinho, como hoje <span class="rec">recomendada</span></li>
+      <li>Perguntar em todo pedido, antes do resumo (um passo a mais para todos).</li></ol></div>
+    <div class="dec"><h3>CPF-2 · O CPF na conversa</h3><ol>
+      <li>Conferido pelos dígitos. Volta ao cliente sempre escondido (***.456.789-**) e entra no pedido e no cadastro, como no cardápio <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>CPF-3 · A nota já emitida sem o CPF, até 30 minutos</h3><ol>
+      <li>O atendente cancela e emite de novo com o CPF, sozinho, com o registro "pelo atendente" na auditoria. A nota nova só é emitida depois de a Sefaz aceitar o cancelamento. Se a Sefaz recusar ou não responder, vai para a equipe <span class="rec">recomendada</span></li>
+      <li>Vai para a equipe (o gerente cancela e emite de novo).</li></ol></div>
+    <div class="dec"><h3>CPF-4 · Depois de 30 minutos</h3><ol>
+      <li>Explica que o prazo para trocar a nota passou e anota o CPF no cadastro para o próximo pedido; não chama a equipe <span class="rec">recomendada</span></li>
+      <li>Vai para a equipe.</li></ol></div>
+    <div class="dec"><h3>CPF-5 · A loja não emite nota pelo Regem</h3><ol>
+      <li>Anota o CPF no pedido e avisa a equipe (caso Não urgente) <span class="rec">recomendada</span></li></ol></div>
+
+    <h2>O plano</h2>
+    <div class="pr"><h3>P1 · O servidor</h3><ul>
+      <li>A operação nova "forma" na mudança do pedido feito, pela MESMA alteração da equipe. Ela grava a forma, o troco, as parcelas e a forma da venda (a comanda e o lançamento sem turno). Não mexe no total.</li>
+      <li>O Pix agora, pelo Pix do item novo, com o valor que falta. Pago, entra como parcela paga pela mesma alteração (<code>pagoNaHora</code>).</li>
+      <li>As duas formas (FP-7): as parcelas na porta, a soma conferida contra o total, o troco só no dinheiro; e o Pix de uma parte.</li>
+      <li>O Pix não pago que vira entrega, sem a rotina de 10 minutos cancelar o pedido, e o pagamento tardio aceito como pago.</li>
+      <li>O CPF na montagem e no pedido feito, e a troca da nota com o CPF (cancelar e emitir pelo serviço fiscal, na mesma regra do gerente).</li>
+      <li>As instruções do atendente e os dois ajustes.</li></ul>
+      <span class="zip">sem migration [confirmar ao implementar] · .zip (a alteração no servidor da loja)</span></div>
+    <div class="pr"><h3>P2 · As telas</h3><ul>
+      <li>A via de quem leva com "CARTÃO NA ENTREGA" e "PAGO NO PIX". O recado no app do entregador. O "O que mudou" e a troca da nota no painel. Os dois ajustes.</li></ul>
+      <span class="zip">.zip</span></div>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'forma', quer: 'cartao', pagou: 'sim', onde: 'loja', divide: 'porta', quando: 'montando', viaq: 'cartao' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>

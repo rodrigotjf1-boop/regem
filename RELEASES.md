@@ -26,6 +26,16 @@
   aprovação de OUTRA venda → recusada, nada gravado) e a cobrança anterior à 535 (409 `TEF_CONFERIR_ANTERIOR`; o PDV
   pergunta "É desta venda — usar" / "É de outra venda — cobrar"). A trava da venda é a mesma na criação e no fechamento.
   **Vai no `.zip`** (API e PDV); o `tef-worker.mjs` não mudou; nada pede `.exe`.
+- **A triagem — o histórico da cor com cada sinal (01/12; Q2; sem migration).** A hora de cada sinal que chega com o caso
+  aberto e a linha "Sinal: …" no histórico. O servidor é **só nuvem** (as somas moram nela); a tela vai no próximo **`.zip`**.
+- **APK "Regem Atendimento" 1.2.0+3 — GERADO em 01/12 19:35 por pedido do dono** ("vamos atualizar ao término das alterações
+  desta sessão"), da `origin/main` `402ce6c1` (o app igual ao da main, conferido pelo `git diff`): `flutter test` 40/40 (+1 pulado de
+  propósito) e `flutter analyze` sem aviso antes do build; 52.404.677 bytes (50,0 MB); SHA-256
+  `5464465c02e94fcfe880aa333fc29f2b65b152e651a79b1bdc3fb774b3984386`. Leva a T2 da triagem no app (o selo do nível com o nome, o
+  "por quê" e os avisos pelo nível — de novo a cada nível) e o "Mudar o nível" no caso (#1581). Mesmo pacote
+  (`com.dmsregem.regem_atendimento`, versionCode 3) e mesma assinatura (a de debug do PC, SHA-256 `5a:88:c9:…:88:e4`) da 1.1.0 —
+  instala por cima, sem parear de novo. Caminho: `C:\Regen\app-atendimento\build\app\outputs\flutter-apk\app-release.apk`
+  (substituiu o 1.1.0+2 de 10/11, registrado abaixo com o SHA-256 dele).
 - **Q7b — o cliente impaciente (01/12; sem migration).** A resposta curta quando o cliente manda as mensagens seguidas sem
   resposta, e o ajuste "Responder em áudio ao cliente impaciente" (desligado de fábrica) em "Triagem · sinais". O robô é **só
   nuvem**; a tela de ajustes vai no próximo **`.zip`**; nada pede `.exe` nem APK.
@@ -39,7 +49,7 @@
 - **A triagem — T2, as telas (01/12; Q2 do atendente; sem migration).** A Central com o nível de cada caso, o tempo até o alvo,
   o "Por que", o histórico da cor e o "Mudar o nível"; os ajustes da triagem; o alerta e o sino pelo nível. **`.zip`** (as telas
   e a fila do servidor da loja). **APK do app de atendimento** (o selo, o "por quê" e os avisos pelo nível — `flutter test` 37/37
-  e `flutter analyze` sem aviso): acumula para o próximo APK, só depois dos testes no celular. **+ "Mudar o nível" no app**
+  e `flutter analyze` sem aviso): saiu no APK 1.2.0+3 de 01/12 (acima). **+ "Mudar o nível" no app**
   (01/12; a folha com os níveis e o motivo, pela rota do computador; `flutter test` 40/40) — no mesmo APK; sem `.zip`.
 - **A triagem — T1b-2, o aviso ao gerente por nível e o "pegou o caso" (01/12; Q2 do atendente; mig 538, SÓ NUVEM — aplicada
   antes do merge).** O aviso segue o nível da triagem (Imediato na hora, Muito urgente ao passar do alvo, no padrão), um por

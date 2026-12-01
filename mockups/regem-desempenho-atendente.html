@@ -1,0 +1,666 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Desempenho do atendente virtual (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (01/12/2026) — DESEMPENHO DO ATENDENTE VIRTUAL (pedido do dono de 01/12: "um console do atendente virtual no Regem…
+   todos os dados para análise do funcionamento do atendente"), para o dono aprovar ANTES do código. Os números são exemplos
+   inventados; nada aqui fala com o Regem. Estilo dos protótipos aprovados do atendente (regem-retirada-entrega.html), montado
+   por montar-ds.mjs. Vistas: (1) Na loja · Números › Atendente virtual (com as gavetas); (2) Console da DMS; (3) De onde vem
+   cada número; (4) Plano e decisões (DS-1 a DS-7). Versão 2 (01/12, pedido do dono): o período "Personalizar" com o dia e a
+   hora de início e de fim. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+
+/* ── celulares ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.wa-topo,.app-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.app-topo{background:var(--navy)}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.app-topo .av{background:var(--gold);color:var(--on-gold)}
+.wa-topo b,.app-topo b{display:block;font-size:15px} .wa-topo small,.app-topo small{font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 6px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.wa-bts{display:flex;flex-direction:column;gap:2px;width:88%;max-width:88%}
+.wa-bts span{background:#fff;border-radius:10px;text-align:center;color:#00719F;font-weight:600;font-size:14px;padding:8px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.wa-escrever{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px;align-items:center}
+.wa-escrever span{flex:1;background:#fff;border-radius:999px;padding:9px 14px;color:#54656F;font-size:14px}
+
+/* ── KDS (tokens do mockups/regem-kds-producao.html) ── */
+.kds{--s-ok:#0E7C66;--on-ok:#FFFFFF;--s-warn:#F5C842;--on-warn:#0F2230;--s-late:#D92D20;--on-late:#FFFFFF;
+  background:var(--k-bg);color:var(--k-ink);border-radius:16px;border:1px solid var(--line-2);overflow:hidden}
+.kds[data-tema="claro"]{--k-bg:#EDF0F4;--k-panel:#FFFFFF;--k-panel-2:#F1F4F7;--k-line:#D5DCE4;--k-ink:#0F2230;--k-muted:#4F6476}
+.kds[data-tema="escuro"]{--k-bg:#0B1117;--k-panel:#151E27;--k-panel-2:#1D2833;--k-line:#2C3A47;--k-ink:#F1F5F8;--k-muted:#A3B1BD}
+.k-topo{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 16px;background:var(--k-panel);border-bottom:1px solid var(--k-line)}
+.k-logo{width:38px;height:38px;flex:none;border-radius:10px;display:grid;place-items:center;background:#0F2230;color:#E2A340;font-family:var(--display);font-weight:800;font-size:17px}
+.k-marca b{display:block;font-family:var(--display);font-weight:800;font-size:16px}
+.k-marca span{display:block;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--k-muted)}
+.k-esp{flex:1 1 0;min-width:0}
+.k-relogio{font-family:var(--mono);font-size:24px;font-weight:700}
+.k-grade{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));padding:14px;align-items:start}
+.kc{--inv-bg:var(--k-ink);--inv-fg:var(--k-panel);display:flex;flex-direction:column;overflow:hidden;background:var(--k-panel);color:var(--k-ink);border:1px solid var(--k-line);border-radius:12px}
+.kc.t-ok{--c:var(--s-ok);--on:var(--on-ok)} .kc.t-warn{--c:var(--s-warn);--on:var(--on-warn)} .kc.t-late{--c:var(--s-late);--on:var(--on-late)}
+.kc .cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:11px 14px;background:var(--c);color:var(--on)}
+.kc .ident{font-family:var(--display);font-weight:800;font-size:27px;line-height:1.05;white-space:nowrap}
+.kc .tempo{font-family:var(--mono);font-weight:700;font-size:24px;white-space:nowrap}
+.kc .tempo small{font-family:var(--body);font-size:13.5px;font-weight:700;margin-left:3px}
+.kc .sub{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13.5px;font-weight:700}
+.ktag{display:inline-block;border:1.5px solid currentColor;border-radius:5px;padding:0 6px;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.5}
+.ktag.cheia{background:var(--inv-bg);color:var(--inv-fg);border-color:var(--inv-bg)}
+.kc .cc{display:flex;flex-direction:column;flex:1;padding:12px 14px 14px}
+.faixa-pausa{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 12px;padding:10px 12px;border-radius:9px;background:var(--inv-bg);color:var(--inv-fg)}
+.faixa-pausa .pausa-ic{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--inv-fg);color:var(--inv-bg);font-weight:800;font-size:17px;flex:none}
+.faixa-pausa b{font-family:var(--display);font-weight:800;font-size:21px;letter-spacing:.03em;line-height:1.1;flex:1 1 12ch;min-width:0}
+.faixa-pausa small{flex-basis:100%;font-weight:700;font-size:14.5px}
+.kc .itens{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px;flex:1}
+.kc .itens li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;font-size:16px;line-height:1.3}
+.kc .q{font-family:var(--mono);font-weight:700;min-width:2.2ch;text-align:right}
+.kc .d{font-weight:700}
+.kc .obs{margin-top:4px;font-size:13.5px;font-weight:800}
+.kc .itens.riscado .d,.kc .itens.riscado .q{text-decoration:line-through;text-decoration-thickness:2px}
+.kc .avancar{width:100%;min-height:48px;border-radius:9px;border:0;background:var(--c);color:var(--on);font-family:var(--display);font-weight:800;font-size:14.5px;letter-spacing:.08em;text-transform:uppercase}
+.kc .avancar[aria-disabled="true"]{background:var(--k-panel-2);color:var(--k-muted);border:2px dashed var(--k-line);cursor:not-allowed}
+.kc .muda{margin:0 0 10px;padding:8px 10px;border:1.5px solid var(--k-line);border-radius:8px;font-size:14px;font-weight:700}
+.kc .muda span{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--k-muted);margin-bottom:2px}
+.k-alerta{display:flex;align-items:stretch;min-height:56px;color:#fff;background:#B42318}
+.k-alerta.pausa{background:#3D4A55}
+.k-alerta .lado{display:grid;place-items:center;padding:0 14px;background:rgba(0,0,0,.22);font-weight:800;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+.k-alerta .txt{flex:1;min-width:0;display:flex;align-items:center;padding:8px 14px;font-family:var(--display);font-weight:800;font-size:18px;overflow-wrap:anywhere}
+.k-alerta .ciente{margin:8px;min-height:40px;padding:0 16px;border:0;border-radius:8px;background:#fff;color:#B42318;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+
+/* ── painel da loja e Atendimento ── */
+.gav{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.08);max-width:660px;margin:0 auto}
+.gav-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.gav-cab h2{font-family:var(--display);font-size:20px;margin:0;flex:1 1 auto}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)}
+.gav-sec{padding:14px 18px;border-bottom:1px solid var(--line)}
+.gav-sec:last-child{border-bottom:0}
+.gav-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px;font-family:var(--display)}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.perigo{color:var(--crit);border-color:#E7B8B8}
+.travado{display:flex;flex-direction:column;gap:6px;background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;font-weight:600}
+.travado b{font-size:15px}
+.cancelado{display:flex;flex-direction:column;gap:6px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.cancelado b{font-size:15px}
+.dlg-fixo{position:relative;background:rgba(15,34,48,.08);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:460px;box-shadow:0 10px 30px rgba(15,34,48,.25)}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:6px}
+.linha-tempo{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.linha-tempo li{display:grid;grid-template-columns:4.5ch minmax(0,1fr);gap:10px;font-size:14px}
+.linha-tempo time{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
+.resumo{font-family:var(--body);font-size:14px;background:var(--bg);border-radius:10px;padding:10px 12px;margin:0}
+.resumo b{display:inline-block;min-width:6ch}
+.conv{display:grid;gap:6px;font-size:14px}
+.conv p{margin:0;padding:6px 10px;border-radius:9px;background:var(--bg);max-width:92%}
+.conv p.cli{justify-self:end;background:#E7F6E1}
+.conv time{font-family:var(--mono);font-size:12px;color:var(--ink-2);margin-right:6px}
+
+/* ── app do entregador ── */
+.app-corpo{padding:14px;background:#F6F7F9;display:flex;flex-direction:column;gap:10px}
+.cartao-av{background:#fff;border:1px solid var(--line);border-left:5px solid var(--crit);border-radius:12px;padding:12px}
+.cartao-av h3{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.cartao-av p{margin:0 0 8px;font-size:14px}
+.cartao-pd{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:14px}
+.cartao-pd b{font-family:var(--display)}
+.app-bts{display:flex;flex-wrap:wrap;gap:8px}
+.app-bts button{flex:1 1 140px;min-height:46px;border-radius:10px;font-weight:800;border:1.5px solid var(--line-2);background:#fff}
+.app-bts button.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── ajustes ── */
+.aj{max-width:880px;margin:0 auto}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 4px}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 10px;overflow:hidden}
+.g-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:12px 16px;font-family:var(--display);font-weight:800}
+.g-cab .cont{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);font-weight:700}
+.novo-tag{font-family:var(--body);font-size:11px;background:var(--ouro-bg);color:var(--ouro);border-radius:999px;padding:2px 8px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:2px}
+.aj-linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.aj-linha p{margin:2px 0 0;font-size:13px;color:var(--ink-2)}
+.aj-linha b{font-weight:700}
+@media (max-width:560px){.aj-linha{grid-template-columns:minmax(0,1fr)}}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--line-2);border:0;position:relative;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{left:25px}
+.sel{min-height:42px;border:1px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-weight:600;max-width:100%}
+
+/* ── plano e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.dono{display:inline-block;background:var(--ouro-bg);color:var(--ouro);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.tabela-fluxo{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.tabela-fluxo th,.tabela-fluxo td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tabela-fluxo th{background:var(--bg);font-family:var(--display);font-size:13px}
+.rolavel{overflow-x:auto}
+@media (max-width:640px){
+  .tabela-fluxo thead{display:none}
+  .tabela-fluxo tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela-fluxo td{border-top:0;padding:3px 12px}
+  .tabela-fluxo td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── vias impressas (papel térmico) — as do regem-pedido-em-alteracao.html ── */
+.papeis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:22px;align-items:start}
+.papel-box{width:100%;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.papel-box h2{font-size:14px;font-family:var(--display);margin:0;color:var(--ink-2);text-align:center}
+.papel{width:100%;max-width:330px;background:#FFFEFA;color:#111;font-family:var(--mono);font-size:10.5px;line-height:1.35;padding:16px 12px 14px;box-shadow:0 8px 24px rgba(15,34,48,.16);border-radius:3px}
+.pl{overflow-wrap:anywhere}
+.pc{text-align:center}
+.pb{font-weight:700}
+.p2{font-size:2em;line-height:1.15}
+.p4{font-size:3.6em;line-height:1.05}
+.psep{border-top:1px dashed #111;margin:7px 0}
+.psep2{border-top:4px double #111;margin:8px 0}
+.pd{display:flex;justify-content:space-between;gap:8px}
+.pd span:first-child{min-width:0;overflow-wrap:anywhere}
+.pd span:last-child{white-space:nowrap}
+.pcorte{margin-top:14px;text-align:center;font-family:var(--body);font-size:11px;color:#8A97A3;border-top:1px dashed #B9C3CC;padding-top:4px}
+.papel-box .kds{width:100%}
+/* os dois KDS (detalhe do dono, versão 2) */
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.dois-kds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;align-items:start}
+.kds-tela{min-width:0}
+.kds-tela h3{font-family:var(--display);font-size:14px;margin:0 0 6px;color:var(--ink-2)}
+.vazio-kds{padding:22px 14px;border:2px dashed var(--k-line);border-radius:12px;color:var(--k-muted);font-weight:700;font-size:14px;text-align:center}
+
+/* desempenho do atendente */
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#v-loja{container-type:inline-size;container-name:loja}
+.ds-partes{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
+.ds-parte{min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-weight:600}
+.ds-parte.atual{background:var(--navy);border-color:var(--navy);color:#fff}
+.ds-periodo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 14px}
+.ds-sit{min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-weight:600;font-size:14px}
+.ds-sit[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.ds-pers{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:-6px 0 14px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end}
+.ds-pers fieldset{border:0;margin:0;padding:0;min-width:0}
+.ds-pers legend{font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);padding:0;margin-bottom:4px}
+.ds-pers-campos{display:flex;flex-wrap:wrap;gap:8px}
+.ds-pers-campos div{display:grid;gap:2px;min-width:0}
+.ds-pers label{font-size:12.5px;color:var(--ink-2)}
+.ds-pers input{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);max-width:100%}
+.ds-pers-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1 1 220px;min-width:0}
+.ds-pers-erro{flex-basis:100%;margin:0;color:var(--crit);font-weight:600}
+.ds-pers-resumo{flex-basis:100%;margin:0;color:var(--ink-2)}
+.ds-aviso{border:1px solid #EBC7B0;background:var(--warn-bg);color:#6F3410;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:14px}
+.ds-vazio{border:1px dashed var(--line-2);border-radius:12px;padding:22px 14px;text-align:center;color:var(--ink-2);background:var(--card)}
+.ds-link{color:var(--info);font-weight:600}
+.ds-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px;margin-bottom:12px}
+.ds-kpi{display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0;font:inherit;color:inherit}
+button.ds-kpi:hover{border-color:var(--line-2);box-shadow:0 2px 8px rgba(15,34,48,.08)}
+.ds-kpi .r{font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.ds-kpi .v{font:700 26px var(--mono);margin-top:2px}
+.ds-kpi .v.ok{color:var(--ok)}
+.ds-kpi .n{font-size:12.5px;color:var(--ink-2)}
+.ds-duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;align-items:start}
+.ds-cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;min-width:0}
+.ds-cartao h2{font-family:var(--display);font-size:16px;margin:0 0 10px}
+.ds-h3{font-family:var(--display);font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px}
+.ds-barras{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.ds-barras li > button,.ds-barras li:not(:has(button)){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;width:100%;text-align:left;background:transparent;border:0;padding:4px 2px;border-radius:8px;font:inherit;color:inherit}
+.ds-barras li > button:hover{background:var(--bg)}
+.ds-barras .nome{min-width:0;overflow-wrap:anywhere}
+.ds-barras .num{font-family:var(--mono);font-weight:700}
+.ds-barras .trilho{grid-column:1 / -1;height:8px;border-radius:4px;background:var(--bg);overflow:hidden}
+.ds-barras .trilho span{display:block;height:100%;background:var(--gold)}
+.ds-barras li.depois .num{color:var(--ink-2)}
+.ds-barras li.depois .mini{grid-column:1 / -1;margin:0}
+.ds-funil,.ds-pares,.ds-niveis{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.ds-funil li,.ds-pares li,.ds-niveis li{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:4px 0;min-width:0}
+.ds-funil li span,.ds-pares li span{min-width:0;overflow-wrap:anywhere}
+.ds-custo{margin:0}
+.nv{display:inline-block;border-radius:999px;padding:1px 8px;font-size:12.5px;font-weight:700}
+.nv.n1{background:#FDE7E7;color:#8F1D1D} .nv.n2{background:#FDEBDD;color:#8A3A0E} .nv.n3{background:#FDF3D3;color:#6B4D00}
+.nv.n4{background:#E2F3E8;color:#1E5B33} .nv.n5{background:#E4EEF8;color:#1F4E7A}
+.ds-dias{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;align-items:end}
+.ds-dias li{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.ds-dias .b{display:flex;flex-direction:column-reverse;width:100%;max-width:46px;height:120px;background:var(--bg);border-radius:6px;overflow:hidden}
+.ds-dias .s{display:block;background:var(--gold)} .ds-dias .e{display:block;background:#F3D9A8}
+.ds-dias .d{font-size:12px;color:var(--ink-2);white-space:nowrap}
+.ds-dias .t{font-family:var(--mono);font-size:11.5px;white-space:nowrap}
+@container loja (max-width: 420px){ .ds-dias{grid-template-columns:repeat(4,minmax(0,1fr))} }
+.ds-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:40;display:none}
+.ds-fundo.aberto{display:block}
+.ds-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:#fff;z-index:41;display:none;flex-direction:column;box-shadow:-8px 0 24px rgba(15,34,48,.25)}
+.ds-gaveta.aberto{display:flex}
+.ds-g-cab{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.ds-g-cab h2{font-family:var(--display);font-size:17px;margin:0;min-width:0}
+.ds-g-corpo{padding:14px 16px;overflow:auto;flex:1;min-height:0}
+.ds-g-rodape{padding:12px 16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
+.fechar{background:transparent;border:0;font-size:18px;min-width:40px;min-height:40px;border-radius:8px}
+.ds-lista{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.ds-lista li{display:grid;gap:2px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0;overflow-wrap:anywhere}
+.ds-console{background:#020617;color:#F1F5F9;border-radius:14px;padding:20px;container-type:inline-size;container-name:console}
+.ds-console .d-sobre{font:700 11.5px var(--display);letter-spacing:.12em;text-transform:uppercase;color:#F59E0B}
+.ds-console h1{font-family:var(--display);margin:4px 0}
+.ds-console .d-sub{color:#94A3B8;font-size:13px}
+.ds-tab{width:100%;border-collapse:collapse;border:1px solid #1E293B}
+.ds-tab th{background:#0F172A;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:#94A3B8;text-align:left;padding:8px 10px}
+.ds-tab td{padding:10px;border-top:1px solid #1E293B;overflow-wrap:anywhere}
+@container console (max-width: 700px){
+  .ds-tab{border:0}.ds-tab thead{display:none}
+  .ds-tab,.ds-tab tbody,.ds-tab tr,.ds-tab td{display:block;width:100%}
+  .ds-tab tr{border:1px solid #1E293B;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#0B1324}
+  .ds-tab td{border:0;padding:3px 0}
+  .ds-tab td[data-rot]::before{content:attr(data-rot);display:block;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:#94A3B8}
+}
+.ds-rolavel{min-width:0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · desempenho do atendente virtual</strong>
+  <span class="obs">versão 2 · A APROVAR · pedido do dono de 01/12 (+ o período personalizado) · os números são exemplos inventados · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="loja">Na loja · Números › Atendente virtual</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="console">Console da DMS</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="fonte">De onde vem cada número</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Plano e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. NA LOJA ═════════════ -->
+<section class="vista" id="v-loja" aria-labelledby="t-loja">
+  <p class="migalha">Atendimento › 📊 Números do atendimento</p>
+  <h1 id="t-loja">Números do atendimento</h1>
+  <div class="ds-partes" role="group" aria-label="Partes dos Números">
+    <button type="button" class="ds-parte">Canais e reclamações</button>
+    <button type="button" class="ds-parte atual" aria-current="page">Atendente virtual <span class="novo-tag">novo</span></button>
+  </div>
+  <div class="ctls">
+    <div class="ctl"><span>Situação do protótipo:</span>
+      <button type="button" data-grupo="sit" data-valor="dados">com números</button>
+      <button type="button" data-grupo="sit" data-valor="longo">período maior que 30 dias</button>
+      <button type="button" data-grupo="sit" data-valor="desligado">atendente desligado</button>
+      <button type="button" data-grupo="sit" data-valor="carregando">carregando</button>
+      <button type="button" data-grupo="sit" data-valor="erro">erro</button></div>
+  </div>
+  <div class="ds-periodo" role="group" aria-label="Período">
+    <button type="button" class="ds-sit" data-grupo="per" data-valor="7">Últimos 7 dias</button>
+    <button type="button" class="ds-sit" data-grupo="per" data-valor="30">Últimos 30 dias</button>
+    <button type="button" class="ds-sit" data-grupo="per" data-valor="mes">Este mês</button>
+    <button type="button" class="ds-sit" data-grupo="per" data-valor="ant">Mês passado</button>
+    <button type="button" class="ds-sit" data-grupo="per" data-valor="pers" data-teste="bt-personalizar">Personalizar</button>
+    <span class="mini">Loja Centro · o presidente pode somar as lojas</span>
+  </div>
+  <form class="ds-pers" data-mostra="per:pers" data-teste="personalizar" id="ds-pers" novalidate>
+    <fieldset>
+      <legend>Início</legend>
+      <div class="ds-pers-campos">
+        <div><label for="pers-ini-dia">Dia</label><input type="date" id="pers-ini-dia" value="2026-11-29"></div>
+        <div><label for="pers-ini-hora">Hora</label><input type="time" id="pers-ini-hora" value="19:00"></div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Fim</legend>
+      <div class="ds-pers-campos">
+        <div><label for="pers-fim-dia">Dia</label><input type="date" id="pers-fim-dia" value="2026-11-30"></div>
+        <div><label for="pers-fim-hora">Hora</label><input type="time" id="pers-fim-hora" value="02:00"></div>
+      </div>
+    </fieldset>
+    <div class="ds-pers-acoes">
+      <button type="submit" class="bt-a pri" data-teste="aplicar">Aplicar</button>
+      <span class="mini">Na hora da loja (Brasília). O fim pode ser no dia seguinte — o turno que passa da meia-noite.</span>
+    </div>
+    <p class="ds-pers-erro" role="alert" data-teste="pers-erro" hidden>O fim tem de ser depois do início.</p>
+    <p class="ds-pers-resumo" role="status" data-teste="pers-resumo">De <b>dom 29/11, 19:00</b> até <b>seg 30/11, 02:00</b> (7 h).</p>
+  </form>
+
+  <div data-mostra="sit:longo" class="ds-aviso" role="status" data-teste="aviso-30">Os tempos de resposta, as falhas e os clientes atendidos guardam só os últimos 30 dias (até a fase D2). Neste período, eles mostram os 30 dias mais recentes; os pedidos, as mudanças e os casos valem o período inteiro.</div>
+  <div data-mostra="sit:desligado" class="ds-vazio" data-teste="desligado">O atendente virtual está desligado nesta loja. Os números aparecem a partir do dia em que ele começar a responder. <a href="#" class="ds-link">Delivery › Configurações › Atendimento</a></div>
+  <div data-mostra="sit:carregando" class="ds-vazio" aria-busy="true" data-teste="carregando">Carregando os números do atendente…</div>
+  <div data-mostra="sit:erro" class="ds-vazio" role="alert" data-teste="erro">Não consegui carregar os números do atendente. <button type="button" class="bt-a">Tentar de novo</button></div>
+
+  <div data-mostra="sit:dados|longo">
+    <div class="ds-kpis" data-teste="kpis">
+      <button type="button" class="ds-kpi" data-abre="gav-conversas"><span class="r">Conversas atendidas</span><span class="v">412</span><span class="n">318 clientes · 1,3 por cliente</span></button>
+      <button type="button" class="ds-kpi" data-abre="gav-conversas"><span class="r">Resolveu sozinho</span><span class="v ok">76%</span><span class="n">313 conversas sem passar à equipe</span></button>
+      <button type="button" class="ds-kpi" data-abre="gav-equipe"><span class="r">Passou à equipe</span><span class="v">99</span><span class="n">24% · a equipe pegou em 3 min (mediana)</span></button>
+      <button type="button" class="ds-kpi" data-abre="gav-pedidos"><span class="r">Pedidos registrados</span><span class="v">87</span><span class="n">R$ 4.280,00 · 61% dos carrinhos</span></button>
+      <div class="ds-kpi"><span class="r">Tempo de resposta</span><span class="v">9 s</span><span class="n">metade em até 9 s · 90% em até 21 s</span></div>
+      <div class="ds-kpi"><span class="r">Falhas</span><span class="v">3</span><span class="n">0,4% das respostas · a equipe foi chamada</span></div>
+    </div>
+
+    <div class="ds-duas">
+      <div class="ds-cartao" data-teste="resolveu">
+        <h2>O que resolveu sozinho</h2>
+        <ul class="ds-barras">
+          <li><button type="button" data-abre="gav-pedidos"><span class="nome">Pedidos registrados no WhatsApp</span><span class="num">87</span><span class="trilho"><span style="width:100%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-mudancas"><span class="nome">Itens: pôr, tirar ou trocar</span><span class="num">34</span><span class="trilho"><span style="width:39%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-mudancas"><span class="nome">Troco</span><span class="num">15</span><span class="trilho"><span style="width:17%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-mudancas"><span class="nome">Endereço</span><span class="num">12</span><span class="trilho"><span style="width:14%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-mudancas"><span class="nome">Observação para o entregador</span><span class="num">9</span><span class="trilho"><span style="width:10%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-mudancas"><span class="nome">Cancelamentos pelo cliente</span><span class="num">7</span><span class="trilho"><span style="width:8%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-mudancas"><span class="nome">Retirada ↔ entrega</span><span class="num">6</span><span class="trilho"><span style="width:7%"></span></span></button></li>
+          <li class="depois"><span class="nome">Forma de pagamento e CPF na nota</span><span class="num">—</span><span class="mini">entram com a C14 e a E4</span></li>
+          <li><span class="nome">Só dúvidas (cardápio, horário, taxa, "cadê meu pedido?")</span><span class="num">151</span><span class="trilho"><span style="width:100%;opacity:.45"></span></span></li>
+        </ul>
+        <p class="mini">Cada mudança conta uma vez, quando a loja aplicou. As que ficaram com o servidor da loja ("pedida") entram quando ele aplica.</p>
+      </div>
+      <div class="ds-cartao" data-teste="funil">
+        <h2>As mudanças: da conferência ao "Pronto"</h2>
+        <ol class="ds-funil">
+          <li><span>Conferências enviadas ao cliente</span><b class="mono">74</b></li>
+          <li><span>O cliente confirmou ("Pode alterar")</span><b class="mono">61</b></li>
+          <li><span>Desistiu ("Deixar como estava")</span><b class="mono">8</b></li>
+          <li><span>Venceu sem resposta (10 min)</span><b class="mono">5</b></li>
+        </ol>
+        <h2 style="margin-top:14px">Áudio e foto</h2>
+        <ul class="ds-pares">
+          <li><span>Áudios recebidos</span><b class="mono">64</b></li>
+          <li><span>Respostas em áudio</span><b class="mono">58</b></li>
+          <li><span>Fotos lidas</span><b class="mono">19</b></li>
+        </ul>
+        <h2 style="margin-top:14px">Custo da IA do atendente</h2>
+        <p class="ds-custo"><b class="mono">US$ 4,12</b> no período · <b class="mono">US$ 0,010</b> por conversa · pela chave de IA da empresa</p>
+      </div>
+    </div>
+
+    <div class="ds-cartao" data-teste="equipe">
+      <h2>O que passou à equipe · 99</h2>
+      <div class="ds-duas">
+        <ul class="ds-barras">
+          <li><button type="button" data-abre="gav-equipe"><span class="nome">Item faltando ou errado</span><span class="num">31</span><span class="trilho"><span style="width:100%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-equipe"><span class="nome">Mudança que o atendente não pôde fazer (pago pelo link, nota, já saiu)</span><span class="num">22</span><span class="trilho"><span style="width:71%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-equipe"><span class="nome">O cliente pediu uma pessoa</span><span class="num">18</span><span class="trilho"><span style="width:58%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-equipe"><span class="nome">Reclamação ou cliente irritado</span><span class="num">14</span><span class="trilho"><span style="width:45%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-equipe"><span class="nome">Cancelamento com o preparo começado</span><span class="num">6</span><span class="trilho"><span style="width:19%"></span></span></button></li>
+          <li><button type="button" data-abre="gav-equipe"><span class="nome">Outros</span><span class="num">8</span><span class="trilho"><span style="width:26%"></span></span></button></li>
+        </ul>
+        <div>
+          <h3 class="ds-h3">Pelo nível da triagem</h3>
+          <ul class="ds-niveis">
+            <li><span class="nv n1">🔴 Imediato</span><b class="mono">3</b></li>
+            <li><span class="nv n2">🟠 Muito urgente</span><b class="mono">21</b></li>
+            <li><span class="nv n3">🟡 Urgente</span><b class="mono">44</b></li>
+            <li><span class="nv n4">🟢 Pouco urgente</span><b class="mono">28</b></li>
+            <li><span class="nv n5">🔵 Não urgente</span><b class="mono">3</b></li>
+          </ul>
+          <p class="mini">Passaram do tempo-alvo antes de alguém pegar: <b class="mono">7</b>.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-cartao" data-teste="por-dia">
+      <h2>Por dia</h2>
+      <p class="mini">Cada barra: as conversas que o atendente resolveu sozinho (cheia) e as que passaram à equipe (clara). O número fica escrito.</p>
+      <ol class="ds-dias" aria-label="Conversas por dia">
+        <li><span class="d">qua 25</span><span class="b"><span class="s" style="height:62%"></span><span class="e" style="height:18%"></span></span><span class="t">48 · 14</span></li>
+        <li><span class="d">qui 26</span><span class="b"><span class="s" style="height:50%"></span><span class="e" style="height:15%"></span></span><span class="t">39 · 12</span></li>
+        <li><span class="d">sex 27</span><span class="b"><span class="s" style="height:55%"></span><span class="e" style="height:13%"></span></span><span class="t">43 · 10</span></li>
+        <li><span class="d">sáb 28</span><span class="b"><span class="s" style="height:58%"></span><span class="e" style="height:17%"></span></span><span class="t">45 · 13</span></li>
+        <li><span class="d">dom 29</span><span class="b"><span class="s" style="height:80%"></span><span class="e" style="height:20%"></span></span><span class="t">62 · 16</span></li>
+        <li><span class="d">seg 30</span><span class="b"><span class="s" style="height:76%"></span><span class="e" style="height:22%"></span></span><span class="t">59 · 17</span></li>
+        <li><span class="d">ter 1</span><span class="b"><span class="s" style="height:22%"></span><span class="e" style="height:22%"></span></span><span class="t">17 · 17</span></li>
+      </ol>
+      <p class="mini">O pico do período: <b>domingo, entre 20h e 21h</b> (31 conversas nessa hora).</p>
+    </div>
+  </div>
+</section>
+
+<!-- gavetas -->
+<div class="ds-fundo" id="fundo"></div>
+<aside class="ds-gaveta" id="gav-equipe" role="dialog" aria-modal="true" aria-labelledby="gav-equipe-t" data-teste="gaveta">
+  <div class="ds-g-cab"><h2 id="gav-equipe-t">Passou à equipe · 99</h2><button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button></div>
+  <div class="ds-g-corpo">
+    <ul class="ds-lista">
+      <li><b>Joana R. · pedido 1176</b><span>Item faltando ou errado · <span class="nv n2">🟠 Muito urgente</span></span><span class="mini">seg 30 · 20:14 · a Ana pegou em 2 min · resolvido</span><a href="#" class="ds-link">Abrir o caso</a></li>
+      <li><b>Carlos M. · pedido 1181</b><span>Mudança que não pôde fazer: pago pelo link · <span class="nv n3">🟡 Urgente</span></span><span class="mini">seg 30 · 20:41 · o Bruno pegou em 6 min · resolvido</span><a href="#" class="ds-link">Abrir o caso</a></li>
+      <li><b>Bia S.</b><span>O cliente pediu uma pessoa · <span class="nv n4">🟢 Pouco urgente</span></span><span class="mini">ter 1 · 19:02 · ainda na fila</span><a href="#" class="ds-link">Abrir o caso</a></li>
+    </ul>
+    <p class="mini">A lista segue o mesmo período e a mesma loja. O texto da conversa fica no caso, com o acesso de sempre.</p>
+  </div>
+  <div class="ds-g-rodape"><button type="button" class="bt-a" data-fecha>Fechar</button></div>
+</aside>
+<aside class="ds-gaveta" id="gav-mudancas" role="dialog" aria-modal="true" aria-labelledby="gav-mudancas-t">
+  <div class="ds-g-cab"><h2 id="gav-mudancas-t">O que o atendente mudou · 83</h2><button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button></div>
+  <div class="ds-g-corpo">
+    <ul class="ds-lista">
+      <li><b>Pedido 1179</b><span>Itens: ➕ 1 Batata — R$ 12,00</span><span class="mini">dom 29 · 20:22 · aplicada</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+      <li><b>Pedido 1183</b><span>Retirada → entrega (Rua Ipê, 45)</span><span class="mini">dom 29 · 21:05 · aplicada</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+      <li><b>Pedido 1190</b><span>Cancelado pelo cliente — estorno do Pix feito</span><span class="mini">seg 30 · 19:48</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+    </ul>
+  </div>
+  <div class="ds-g-rodape"><button type="button" class="bt-a" data-fecha>Fechar</button></div>
+</aside>
+<aside class="ds-gaveta" id="gav-pedidos" role="dialog" aria-modal="true" aria-labelledby="gav-pedidos-t">
+  <div class="ds-g-cab"><h2 id="gav-pedidos-t">Pedidos registrados no WhatsApp · 87</h2><button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button></div>
+  <div class="ds-g-corpo">
+    <ul class="ds-pares">
+      <li><span>Carrinhos começados</span><b class="mono">143</b></li>
+      <li><span>Registrados</span><b class="mono">87</b></li>
+      <li><span>Abandonados (12 h sem fechar)</span><b class="mono">56</b></li>
+      <li><span>Valor dos registrados</span><b class="mono">R$ 4.280,00</b></li>
+    </ul>
+    <ul class="ds-lista" style="margin-top:12px">
+      <li><b>Pedido 1172</b><span>R$ 53,00 · entrega · Pix</span><span class="mini">dom 29 · 19:31</span><a href="#" class="ds-link">Abrir o pedido</a></li>
+    </ul>
+  </div>
+  <div class="ds-g-rodape"><button type="button" class="bt-a" data-fecha>Fechar</button></div>
+</aside>
+<aside class="ds-gaveta" id="gav-conversas" role="dialog" aria-modal="true" aria-labelledby="gav-conversas-t">
+  <div class="ds-g-cab"><h2 id="gav-conversas-t">Conversas atendidas · 412</h2><button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button></div>
+  <div class="ds-g-corpo">
+    <p>Uma conversa é um cliente num dia em que o atendente respondeu. "Resolveu sozinho" é a conversa do dia em que o atendente não abriu caso para a equipe.</p>
+    <ul class="ds-pares">
+      <li><span>Com pedido ou mudança</span><b class="mono">162</b></li>
+      <li><span>Só dúvidas</span><b class="mono">151</b></li>
+      <li><span>Passaram à equipe</span><b class="mono">99</b></li>
+    </ul>
+  </div>
+  <div class="ds-g-rodape"><button type="button" class="bt-a" data-fecha>Fechar</button></div>
+</aside>
+
+<!-- ═════════════ 2. CONSOLE DA DMS ═════════════ -->
+<section class="vista" id="v-console" aria-labelledby="t-console" hidden>
+  <div class="ds-console">
+    <div class="d-sobre">Console da distribuição</div>
+    <h1 id="t-console">Atendente virtual · uso</h1>
+    <p class="d-sub">Só os números de cada empresa, nunca o texto das conversas. Só a Diretoria.</p>
+    <div class="ds-rolavel">
+      <table class="ds-tab" data-teste="console">
+        <caption class="sr">Uso do atendente por empresa nos últimos 7 dias</caption>
+        <thead><tr><th>Empresa</th><th>Conversas</th><th>Resolveu sozinho</th><th>Falhas</th><th>Tempo (mediana)</th><th>Custo da IA</th></tr></thead>
+        <tbody>
+          <tr><td data-rot="Empresa">Burger da Praça</td><td data-rot="Conversas" class="mono">412</td><td data-rot="Resolveu sozinho" class="mono">76%</td><td data-rot="Falhas" class="mono">3</td><td data-rot="Tempo" class="mono">9 s</td><td data-rot="Custo da IA" class="mono">US$ 4,12</td></tr>
+          <tr><td data-rot="Empresa">Pizzaria do Porto</td><td data-rot="Conversas" class="mono">96</td><td data-rot="Resolveu sozinho" class="mono">58%</td><td data-rot="Falhas" class="mono">11</td><td data-rot="Tempo" class="mono">14 s</td><td data-rot="Custo da IA" class="mono">US$ 1,02</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 3. DE ONDE VEM CADA NÚMERO ═════════════ -->
+<section class="vista" id="v-fonte" aria-labelledby="t-fonte" hidden>
+  <div class="notas">
+    <h1 id="t-fonte">De onde vem cada número</h1>
+    <p>Levantado no código em 01/12/2026. Quase tudo já é gravado; o que falta entra na fase D2.</p>
+    <div class="ds-rolavel">
+      <table class="tabela-fluxo" data-teste="fonte">
+        <caption class="sr">A origem de cada número do painel</caption>
+        <thead><tr><th>Número</th><th>De onde vem</th><th>Na fase D1 (sem migration)</th></tr></thead>
+        <tbody>
+          <tr><td data-rotulo="Número">Pedidos registrados no WhatsApp</td><td data-rotulo="De onde vem">o pedido com a marca do robô (<code>client_ref</code> "robo-whatsapp-…") e os carrinhos do robô</td><td data-rotulo="Na fase D1">qualquer período, por loja</td></tr>
+          <tr><td data-rotulo="Número">Mudanças por tipo</td><td data-rotulo="De onde vem">as alterações do pedido feitas pelo robô (itens, endereço, tipo, observação, troco)</td><td data-rotulo="Na fase D1">qualquer período, por loja</td></tr>
+          <tr><td data-rotulo="Número">Da conferência ao "Pronto"</td><td data-rotulo="De onde vem">a trava do pedido em alteração (mig 517): confirmou, desistiu, venceu</td><td data-rotulo="Na fase D1">qualquer período, por loja</td></tr>
+          <tr><td data-rotulo="Número">Cancelamentos pelo cliente</td><td data-rotulo="De onde vem">o motivo "Cancelado pelo cliente (WhatsApp)"</td><td data-rotulo="Na fase D1">qualquer período, por loja (pelo texto — a D2 grava a marca)</td></tr>
+          <tr><td data-rotulo="Número">Passou à equipe</td><td data-rotulo="De onde vem">os casos que o atendente abriu, com o tipo, o motivo e o nível da triagem</td><td data-rotulo="Na fase D1">qualquer período, por loja (o atendente separado das outras rotinas pelo resumo do robô — a D2 grava a marca)</td></tr>
+          <tr><td data-rotulo="Número">Conversas e clientes</td><td data-rotulo="De onde vem">as mensagens que o atendente mandou (os dois provedores)</td><td data-rotulo="Na fase D1">últimos 30 dias, da empresa inteira</td></tr>
+          <tr><td data-rotulo="Número">Tempo de resposta e falhas</td><td data-rotulo="De onde vem">cada resposta do atendente no Regem</td><td data-rotulo="Na fase D1">últimos 30 dias, da empresa inteira</td></tr>
+          <tr><td data-rotulo="Número">Áudios e fotos</td><td data-rotulo="De onde vem">as respostas (áudio) e as fotos lidas</td><td data-rotulo="Na fase D1">áudios: 30 dias; fotos: 3 dias</td></tr>
+          <tr><td data-rotulo="Número">Custo da IA</td><td data-rotulo="De onde vem">o uso de IA por dia, recurso "atendente"</td><td data-rotulo="Na fase D1">qualquer período, da empresa (o DMS Graph — voz e foto — fica de fora)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 4. PLANO E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <div class="notas">
+    <h1 id="t-notas">Plano e decisões</h1>
+    <p>Pedido do dono (01/12/2026): "um console do atendente virtual no Regem, onde temos os dados de quantos clientes atendeu, quantos casos resolveu (alterações do pedido, retiradas, alterações de pagamento, observações, registrou pedido no WhatsApp), quantas conversas conduziu, quantas repassou à equipe — todos os dados para análise do funcionamento do atendente".</p>
+    <h2>Decisões (a recomendada primeiro)</h2>
+    <div class="dec"><h3>DS-1 · Onde fica</h3><ol>
+      <li>Na tela que já existe, Atendimento › 📊 Números do atendimento, numa parte nova "Atendente virtual", com o mesmo período e a mesma loja; presidente e gerente (o servidor confere) <span class="rec">recomendada</span></li>
+      <li>Um item novo no menu.</li></ol></div>
+    <div class="dec"><h3>DS-2 · O que é uma conversa</h3><ol>
+      <li>Um cliente num dia em que o atendente respondeu; "resolveu sozinho" é a conversa do dia em que ele não abriu caso para a equipe <span class="rec">recomendada</span></li>
+      <li>Cada sequência de mensagens com até 30 min de intervalo.</li></ol></div>
+    <div class="dec"><h3>DS-7 · O período personalizado (pedido do dono, 01/12)</h3><ol>
+      <li>"Personalizar" com o dia e a hora de início e de fim, pelos seletores do sistema (sem digitar); na hora da loja; o fim pode ser no dia seguinte (o turno que passa da meia-noite); o fim depois do início; os números de negócio valem a hora exata; os tempos e os clientes, os últimos 30 dias até a D2 <span class="rec">recomendada</span></li>
+      <li>Só o dia de início e o de fim (sem a hora).</li></ol></div>
+    <div class="dec"><h3>DS-3 · Primeira fase sem migration</h3><ol>
+      <li>Os números de negócio (pedidos, mudanças, cancelamentos, casos) em qualquer período e por loja; os tempos, as falhas e os clientes só dos últimos 30 dias e da empresa inteira, com o aviso na tela <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>DS-4 · O histórico longo e a loja em tudo (fase D2)</h3><ol>
+      <li>Uma migration só da nuvem: um contador por dia, por empresa, loja e canal (mensagens, clientes, respostas, falhas, tempos, áudios, fotos, tokens), sem texto de cliente, guardado 13 meses; e a marca "pelo atendente" onde hoje só há texto (o cancelamento e o caso aberto) <span class="rec">recomendada</span></li>
+      <li>Ficar só com os 30 dias.</li></ol></div>
+    <div class="dec"><h3>DS-5 · Console da DMS</h3><ol>
+      <li>Os totais por empresa (conversas, resolveu sozinho, falhas, tempo, custo), nunca o texto; só a Diretoria — fase D3 <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>DS-6 · Os números de tempo e custo</h3><ol>
+      <li>Só do motor do Regem (as empresas que ainda respondem pelo n8n mostram os números de negócio e "—" no tempo e no custo); o custo do DMS Graph (voz e foto) fica de fora até o Graph informar o uso por empresa <span class="rec">recomendada</span></li></ol></div>
+    <h2>As fases</h2>
+    <div class="pr"><h3>D1 · A parte "Atendente virtual" nos Números</h3><ul>
+      <li>Uma rota de leitura na nuvem (a loja pede à nuvem, como os Números de hoje), os blocos desta tela e as gavetas com a lista.</li></ul>
+      <span class="zip">sem migration · .zip (a tela)</span></div>
+    <div class="pr"><h3>D2 · O contador diário e as marcas</h3><ul>
+      <li>O contador por dia, loja e canal; a marca "pelo atendente" no cancelamento e no caso; os tempos e os clientes em qualquer período e por loja.</li></ul>
+      <span class="mig">1 migration só da nuvem (a próxima livre)</span></div>
+    <div class="pr"><h3>D3 · O Console da DMS</h3><ul><li>A aba "Atendente" do Console com os totais por empresa (junto com a avaliação da Q1).</li></ul></div>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'loja', sit: 'dados', per: '7' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  const fundo = document.getElementById('fundo');
+  let aberta = null;
+  let deOnde = null;
+  function fechar() {
+    if (!aberta) return;
+    aberta.classList.remove('aberto');
+    fundo.classList.remove('aberto');
+    aberta = null;
+    if (deOnde) deOnde.focus();
+  }
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { fechar(); estado[g.dataset.grupo] = g.dataset.valor; aplicar(); return; }
+    const ab = e.target.closest('[data-abre]');
+    if (ab) {
+      deOnde = ab;
+      aberta = document.getElementById(ab.dataset.abre);
+      aberta.classList.add('aberto');
+      fundo.classList.add('aberto');
+      aberta.querySelector('.fechar').focus();
+      return;
+    }
+    if (e.target.closest('[data-fecha]') || e.target === fundo) fechar();
+    if (e.target.closest('a[href="#"]')) e.preventDefault();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
+  // O período personalizado: o início e o fim pelos seletores do sistema; o fim depois do início.
+  const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const quando = (dia, hora) => (dia && hora ? new Date(`${dia}T${hora}:00`) : null);
+  const texto = (d) => `${DIAS[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  document.getElementById('ds-pers').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ini = quando(document.getElementById('pers-ini-dia').value, document.getElementById('pers-ini-hora').value);
+    const fim = quando(document.getElementById('pers-fim-dia').value, document.getElementById('pers-fim-hora').value);
+    const erro = document.querySelector('[data-teste="pers-erro"]');
+    const resumo = document.querySelector('[data-teste="pers-resumo"]');
+    const ok = ini && fim && fim > ini;
+    erro.hidden = !!ok;
+    resumo.hidden = !ok;
+    if (ok) {
+      const h = Math.round((fim - ini) / 36e5);
+      resumo.innerHTML = `De <b>${texto(ini)}</b> até <b>${texto(fim)}</b> (${h < 48 ? h + ' h' : Math.round(h / 24) + ' dias'}).`;
+    }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>
