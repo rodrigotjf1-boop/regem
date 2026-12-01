@@ -509,11 +509,35 @@ export function linhasDasEscolhas(texto: string | null | undefined): string[] {
 export const itemTirado = (it: any) => it?.status === 'removido';
 const marcaDoItem = (it: any) => (it?.status === 'removido' ? 'tirar' : it?.status === 'novo' ? 'novo' : '');
 
-// Dentro de UM pedido: agrega itens iguais (mesma descrição + complementos + obs) somando. O tirado e o novo ficam à parte
-// (a Coca que saiu não soma com a que fica).
+/**
+ * As CÓPIAS da mesma linha da venda viram uma (auditoria do KDS, rodada 4 — KDS-R4-01): no despacho, o hambúrguer que vai a duas
+ * estações está nos dois cartões com o MESMO `comandaItemId` e a soma dava "2× Burger" para 1 vendido. Duas linhas de verdade
+ * (ids diferentes) continuam duas; o item sem a linha da venda (cartão antigo) fica como está. Entre as cópias, o "Tirar" vence
+ * o "Novo", que vence o normal. A MESMA regra do servidor (`itens-do-despacho.ts`) — a tela se protege de um servidor antigo.
+ */
+export function consolidarCopias(itens: any[]): any[] {
+  const peso = (s: unknown) => (s === 'removido' ? 3 : s === 'novo' ? 2 : 0);
+  const porLinha = new Map<string, number>();
+  const saida: any[] = [];
+  for (const it of itens ?? []) {
+    const linha = it?.comandaItemId ? String(it.comandaItemId) : null;
+    const pos = linha ? porLinha.get(linha) : undefined;
+    if (!linha || pos === undefined) {
+      if (linha) porLinha.set(linha, saida.length);
+      saida.push(it);
+      continue;
+    }
+    const ja = saida[pos];
+    saida[pos] = { ...(peso(it?.status) > peso(ja?.status) ? it : ja), quantidade: Math.max(Number(ja?.quantidade) || 0, Number(it?.quantidade) || 0) };
+  }
+  return saida;
+}
+
+// Dentro de UM pedido: agrega itens iguais (mesma descrição + complementos + obs) somando — depois de juntar as cópias da mesma
+// linha da venda (`consolidarCopias`). O tirado e o novo ficam à parte (a Coca que saiu não soma com a que fica).
 export function agregarItens(itens: any[]): any[] {
   const mapa = new Map<string, any>();
-  for (const it of itens ?? []) {
+  for (const it of consolidarCopias(itens ?? [])) {
     const chave = `${it.descricao}|${it.complementosTexto ?? ''}|${it.observacao ?? ''}|${marcaDoItem(it)}`;
     const ex = mapa.get(chave);
     if (ex) ex.quantidade = Number(ex.quantidade) + Number(it.quantidade);
@@ -770,10 +794,14 @@ export function avisoDoFinalizar(r: any): { texto: string; erro: boolean } {
   const encaminhados = num(r?.encaminhados);
   const parados = num(r?.parados);
   if (concluidos === null || encaminhados === null || parados === null) return { texto: 'Pedidos enviados para finalizar.', erro: false };
-  const finalizados = concluidos + (num(r?.cancelados) ?? 0);
+  // Rodada 4 (KDS-R3-04): o cartão CANCELADO no meio do lote (o canal cancelou antes do 1º avanço) não é "finalizado" — tem o
+  // rótulo próprio. "Finalizados" são só os concluídos.
+  const cancelados = num(r?.cancelados) ?? 0;
+  const finalizados = concluidos;
   const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
   const partes: string[] = [];
   if (finalizados) partes.push(plural(finalizados, 'pedido finalizado', 'pedidos finalizados'));
+  if (cancelados) partes.push(plural(cancelados, 'pedido estava cancelado (saiu da tela)', 'pedidos estavam cancelados (saíram da tela)'));
   if (encaminhados) partes.push(plural(encaminhados, 'seguiu para a próxima estação', 'seguiram para a próxima estação'));
   if (parados) {
     const motivos = [
@@ -786,5 +814,5 @@ export function avisoDoFinalizar(r: any): { texto: string; erro: boolean } {
     partes.push(`${plural(parados, 'ficou na tela', 'ficaram na tela')}${motivos.length ? `: ${motivos.join('; ')}` : ''}`);
   }
   if (!partes.length) return { texto: 'Nenhum pedido para finalizar.', erro: false };
-  return { texto: partes.join(' · '), erro: parados > 0 && finalizados + encaminhados === 0 };
+  return { texto: partes.join(' · '), erro: parados > 0 && finalizados + cancelados + encaminhados === 0 };
 }
