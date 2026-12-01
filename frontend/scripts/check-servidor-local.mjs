@@ -72,9 +72,10 @@ try {
     assert.equal(S.situacaoDaTentativa({ fase: 'ok', ts: '2026-11-29T10:03:00-03:00' }, S.ACOMPANHAR_A_QUE_RODA), 'ok');
     // A tela usa a regra no acompanhamento e nos botões (o `ok` antigo não destrava "Instalar agora").
     const pagina = fonte('app', 'servidor', 'page.tsx');
-    assert.match(pagina, /situacaoDaTentativa\(s\.progresso, acompRef\.current\)/);
+    assert.match(pagina, /situacaoDaTentativa\(s\.progresso, acompRef\.current, s\.atual\)/);
     assert.match(pagina, /const ocupado = monitorando && sitAtual !== 'ok' && sitAtual !== 'erro';/);
-    assert.match(pagina, /setAcomp\(doPedido\(r, antes\)\)/);
+    assert.match(pagina, /setAcomp\(doPedido\(r, antes, 'instalar'\)\)/);
+    assert.match(pagina, /setAcomp\(doPedido\(r, antes, 'reverter'\)\)/);
   });
 
   // EDGE-R2-10 (rodada 3): (a) o `ok` da anterior gravado 1,5 s ANTES do pedido (dentro da folga de 2 s) e (b) o `ok` de um dia
@@ -103,6 +104,57 @@ try {
     const pagina = fonte('app', 'servidor', 'page.tsx');
     assert.match(pagina, /if \(sit === 'em_curso' && !acompRef\.current\.viuEmCurso\) setAcomp\(\{ \.\.\.acompRef\.current, viuEmCurso: true \}\)/);
     assert.match(pagina, /const antes = status\?\.progresso \?\? null;/);
+  });
+
+  // EDGE-R2-10 (parcial da rodada 3, corrigido na 4): o atualizador LEGADO (sem id) e uma queda de 60 s durante a instalação; ao
+  // reconectar o servidor já dizia o desfecho NOVO; sem ter visto a fase do meio, a tela anunciava "não começou" em 90 s.
+  await caso('EDGE-R2-10 (rodada 4): o desfecho novo visto só depois da queda vale (pela versão e pela hora); senão, indeterminado', () => {
+    const pedidoEm = '2026-11-30T13:00:00.000Z';
+    const pedida = { tentativa: 'T-1', pedidoEm, antes: { fase: 'ok', ts: '2026-11-29T10:00:00-03:00' }, viuEmCurso: false, versaoAntes: '1.30.16', tipo: 'instalar' };
+    const okNovo = { fase: 'ok', ts: '2026-11-30T10:01:10.1234567-03:00' }; // gravado DEPOIS do pedido, sem o id (script antigo)
+    assert.equal(S.situacaoDaTentativa(okNovo, pedida, '1.30.17'), 'ok'); // antes: 'aguardando' → "não começou" em 90 s
+    assert.equal(S.situacaoDaTentativa(okNovo, pedida), 'ok'); // só pela hora (gravado depois do pedido)
+    assert.equal(S.situacaoDaTentativa({ fase: 'erro', ts: '2026-11-30T10:01:10-03:00' }, pedida), 'erro');
+    // Só pela versão (servidor que não devolve a hora): a versão mudou = começou e terminou.
+    const semHora = { ...pedida, pedidoEm: null, tentativa: null };
+    assert.equal(S.situacaoDaTentativa(okNovo, semHora, '1.30.17'), 'ok');
+    assert.equal(S.situacaoDaTentativa(okNovo, semHora, '1.30.16'), 'aguardando'); // sem versão nova nem hora: a transição
+    // O que a rodada 3 barrava continua barrado: o `ok` da anterior 1,5 s ANTES do pedido, com a versão igual.
+    assert.equal(S.situacaoDaTentativa({ fase: 'ok', ts: '2026-11-30T09:59:58.5-03:00' }, { ...pedida, antes: null }, '1.30.16'), 'aguardando');
+    // A reversão: a versão voltou.
+    assert.equal(S.situacaoDaTentativa(null, { ...pedida, tipo: 'reverter' }, '1.30.15'), 'ok');
+    // Sem sinal conclusivo: com a conexão caída durante a espera, indeterminado; sem queda, "não começou".
+    assert.match(S.mensagemSemSinal(pedida, true), /^Não deu para confirmar como terminou a atualização/);
+    assert.match(S.mensagemSemSinal({ ...pedida, tipo: 'reverter' }, false), /^A reversão não começou/);
+    assert.match(S.mensagemSemSinal(S.ACOMPANHAR_A_QUE_RODA, false), /^A atualização não começou/);
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /caiuNaEsperaRef\.current = true;/);
+    assert.match(pagina, /setMsg\(mensagemSemSinal\(acompRef\.current, caiuNaEsperaRef\.current\)\)/);
+    assert.ok(!pagina.includes("setMsg('A atualização não começou"), 'a mensagem fixa de "não começou" voltou');
+    assert.match(pagina, /versaoAntes: typeof status\?\.atual === 'string' \? status\.atual : null/);
+    assert.match(pagina, /situacaoDaTentativa\(progresso, acomp, status\?\.atual\)/);
+  });
+
+  // EDGE-R4-03: o 409 de "outra acabou de ser pedida" traz a tentativa dela — a tela acompanha ESSA (não o `ok` da anterior).
+  await caso('EDGE-R4-03: o 409 de outra instalação/reversão recém-pedida acompanha a tentativa dela (instalar e reverter)', () => {
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    assert.match(pagina, /setAcomp\(d\?\.tentativa \? doPedido\(d, antes, d\?\.tipo === 'reverter' \? 'reverter' : 'instalar'\) : ACOMPANHAR_A_QUE_RODA\)/);
+    assert.equal((pagina.match(/acompanharAOutra\(d, antes\)/g) ?? []).length, 2);
+  });
+
+  // EDGE-R4-07: a distribuição retirou a versão agendada; o horário ficava e outra versão era instalada por ele.
+  await caso('EDGE-R4-07: a versão agendada que saiu do canal é avisada; o cancelar não depende de versão disponível', () => {
+    assert.equal(S.avisoDoAgendamento(null), null);
+    assert.equal(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: '1.0.1', disponivel: true, ultima: '1.0.1' }), null);
+    assert.match(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: '1.0.1', disponivel: false, ultima: null }), /A versão 1\.0\.1 não está mais disponível/);
+    assert.match(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: '1.0.1', disponivel: true, ultima: '1.0.2' }), /a disponível agora é a 1\.0\.2/);
+    assert.equal(S.avisoDoAgendamento({ agendadaPara: 'x', agendadaVersao: null, disponivel: false }), null); // agendamento antigo
+    const pagina = fonte('app', 'servidor', 'page.tsx');
+    // O botão fica com o agendamento, haja ou não versão disponível (o servidor processa o cancelamento antes de exigir versão).
+    assert.match(pagina, /\{status\?\.agendadaPara && \(/);
+    assert.match(pagina, /api\.edgeAplicarAtualizacao\(\{ agendarPara: null \}\)/);
+    assert.match(pagina, /const avisoAgenda = avisoDoAgendamento\(status\);/);
+    assert.match(pagina, /\{avisoAgenda && \(/);
   });
 
   // EDGE-R3-07: o agendamento lido e mostrado no fuso DA LOJA (Manaus), não no do navegador (São Paulo).

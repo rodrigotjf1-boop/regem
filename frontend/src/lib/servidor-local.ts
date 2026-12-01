@@ -40,6 +40,10 @@ export type Acompanhamento = {
   pedidoEm: string | null;
   antes: { fase?: string | null; ts?: string | null } | null;
   viuEmCurso: boolean;
+  /** A versão instalada quando a tela pediu (rodada 4): mudou = a troca aconteceu, mesmo sem a tela ter visto a fase do meio. */
+  versaoAntes?: string | null;
+  /** O que foi pedido (para a mensagem); null = acompanhando uma que já rodava. */
+  tipo?: 'instalar' | 'reverter' | null;
 };
 
 /** Acompanhando uma execução que JÁ estava rodando (outra aba, agendamento): o desfecho dela vale. */
@@ -47,6 +51,7 @@ export const ACOMPANHAR_A_QUE_RODA: Acompanhamento = { tentativa: null, pedidoEm
 
 const porFase = (fase: string): SituacaoDaTentativa =>
   fase === 'ok' || fase === 'erro' || fase === 'interrompida' ? fase : 'em_curso';
+const TERMINAIS = new Set<SituacaoDaTentativa>(['ok', 'erro']);
 
 /**
  * Em que pé está a tentativa que a tela acompanha. Com o id da tentativa dos dois lados, só o progresso DELA conta. Sem o id
@@ -56,18 +61,52 @@ const porFase = (fase: string): SituacaoDaTentativa =>
  * anterior gravado 1,5 s antes do pedido (dentro da folga) liberava "Instalar agora", e com um servidor que não devolve a
  * hora do pedido o `ok` de um dia antes encerrava a nova no primeiro segundo.
  */
-export function situacaoDaTentativa(p: ProgressoDaTela, a: Acompanhamento): SituacaoDaTentativa {
-  if (!p?.fase) return 'aguardando';
+export function situacaoDaTentativa(p: ProgressoDaTela, a: Acompanhamento, versaoAgora?: string | null): SituacaoDaTentativa {
+  // EDGE-R2-10 (parcial da rodada 3, corrigido na rodada 4): com o atualizador antigo (sem o id), a conexão caiu 60 s durante a
+  // instalação e, ao voltar, o servidor já informava o desfecho NOVO; sem a fase do meio, a tela esperava a "transição nova" e
+  // anunciava "a atualização não começou" depois de 90 s. Agora: a versão instalada mudou desde o pedido = a troca aconteceu;
+  // e o desfecho gravado DEPOIS da hora do pedido (o mesmo relógio do servidor) é desta tentativa, visto andando ou não.
+  const mudou = !!(a.versaoAntes && versaoAgora && versaoAgora !== a.versaoAntes);
+  if (!p?.fase) return mudou ? 'ok' : 'aguardando';
   if (a.tentativa && p.tentativa) return p.tentativa === a.tentativa ? porFase(p.fase) : 'aguardando';
-  if (a.antes?.fase && a.antes.fase === p.fase && (a.antes.ts ?? null) === (p.ts ?? null)) return 'aguardando';
+  const igualAoAntes = !!(a.antes?.fase && a.antes.fase === p.fase && (a.antes.ts ?? null) === (p.ts ?? null));
+  if (mudou) return igualAoAntes ? 'ok' : porFase(p.fase);
+  if (igualAoAntes) return 'aguardando';
+  const sit = porFase(p.fase);
   if (a.pedidoEm) {
     const desde = Date.parse(a.pedidoEm);
     const ts = p.ts ? Date.parse(p.ts) : NaN;
     if (Number.isFinite(desde) && (!Number.isFinite(ts) || ts < desde - FOLGA_MS)) return 'aguardando';
+    if (TERMINAIS.has(sit) && Number.isFinite(desde) && Number.isFinite(ts) && ts > desde) return sit;
   }
-  const sit = porFase(p.fase);
   if (sit !== 'em_curso' && !a.viuEmCurso) return 'aguardando';
   return sit;
+}
+
+/**
+ * Nenhum sinal conclusivo em 90 s. Se a conexão com o servidor CAIU durante a espera, o desfecho pode ter passado sem a tela
+ * ver: "não deu para confirmar" (indeterminado), nunca "não começou" (EDGE-R2-10, rodada 4).
+ */
+export function mensagemSemSinal(a: Acompanhamento, caiuNaEspera: boolean): string {
+  const oQue = a.tipo === 'reverter' ? 'a reversão' : 'a atualização';
+  if (caiuNaEspera)
+    return `Não deu para confirmar como terminou ${oQue}: a conexão com o servidor caiu enquanto ele trabalhava. Confira a versão instalada acima; se não mudou, tente de novo.`;
+  const Oque = oQue.charAt(0).toUpperCase() + oQue.slice(1);
+  return `${Oque} não começou (nenhum sinal em 90 segundos). Tente de novo; se repetir, fale com o suporte do Regem.`;
+}
+
+/**
+ * EDGE-R4-07: o agendamento é da versão agendada. Se a distribuição tirou essa versão (ou pôs outra no lugar), ele não vai
+ * instalar nada — a tela avisa e o "Cancelar agendamento" funciona sem versão disponível. null = sem aviso (ou agendamento
+ * antigo, sem a versão).
+ */
+export function avisoDoAgendamento(st: { agendadaPara?: unknown; agendadaVersao?: unknown; disponivel?: unknown; ultima?: unknown } | null | undefined): string | null {
+  if (!st?.agendadaPara || typeof st.agendadaVersao !== 'string' || !st.agendadaVersao) return null;
+  const v = st.agendadaVersao;
+  if (!st.disponivel) return `A versão ${v} não está mais disponível para esta loja: este agendamento não vai instalar nada. Cancele o agendamento.`;
+  if (typeof st.ultima === 'string' && st.ultima && st.ultima !== v)
+    return `A versão agendada (${v}) saiu; a disponível agora é a ${st.ultima}. Este agendamento não vai instalá-la: cancele e agende de novo.`;
+  return null;
 }
 
 // ===== O FUSO DA LOJA NO AGENDAMENTO (EDGE-R3-07) =====

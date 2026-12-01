@@ -15,10 +15,12 @@ import { Situacoes, type Situacao } from '@/components/ui/lista';
 import { EnderecoNaRede } from '@/components/servidor/endereco-na-rede';
 import {
   ACOMPANHAR_A_QUE_RODA,
+  avisoDoAgendamento,
   discoBaixo,
   discoMedido,
   fusoDaTela,
   horaNaLoja,
+  mensagemSemSinal,
   nomeDoFuso,
   proximoHorarioNaLoja,
   situacaoDaTentativa,
@@ -373,13 +375,23 @@ function AtualizacaoServidor() {
     acompRef.current = a;
     setAcompEstado(a);
   }, []);
-  /** O acompanhamento de um pedido feito agora por esta tela. */
-  const doPedido = (r: any, antes: any): Acompanhamento => ({
+  /** O acompanhamento de um pedido feito agora por esta tela (ou do que outro pedido acabou de reservar — 409 com a tentativa). */
+  const doPedido = (r: any, antes: any, tipo: 'instalar' | 'reverter'): Acompanhamento => ({
     tentativa: typeof r?.tentativa === 'string' ? r.tentativa : null,
     pedidoEm: r?.pedidoEm ?? null,
     antes: antes ? { fase: antes.fase ?? null, ts: antes.ts ?? null } : null,
     viuEmCurso: false,
+    // A versão instalada ao pedir (EDGE-R2-10, rodada 4): se ela mudar, a troca aconteceu — mesmo sem a tela ver a fase do meio.
+    versaoAntes: typeof status?.atual === 'string' ? status.atual : null,
+    tipo,
   });
+  /** A conexão com o servidor caiu durante a espera desta tentativa? (o desfecho pode ter passado sem a tela ver) */
+  const caiuNaEsperaRef = useRef(false);
+  /** 409 porque outra instalação/reversão acabou de ser pedida (EDGE-R4-03): acompanha ESSA tentativa, não a anterior. */
+  const acompanharAOutra = (d: any, antes: any) => {
+    setAcomp(d?.tentativa ? doPedido(d, antes, d?.tipo === 'reverter' ? 'reverter' : 'instalar') : ACOMPANHAR_A_QUE_RODA);
+    setMonitorando(true);
+  };
   const fuso = fusoDaTela(status?.fuso);
 
   const carregar = useCallback(async () => {
@@ -411,20 +423,25 @@ function AtualizacaoServidor() {
   useEffect(() => {
     if (!monitorando) return;
     const inicio = Date.now();
+    caiuNaEsperaRef.current = false;
     const id = setInterval(async () => {
       const s = await carregar();
-      if (!s) return; // reconectando (serviços reiniciando)
-      const sit = situacaoDaTentativa(s.progresso, acompRef.current);
+      if (!s) {
+        caiuNaEsperaRef.current = true; // reconectando (serviços reiniciando): o desfecho pode passar sem a tela ver
+        return;
+      }
+      // A versão instalada entra na conta (EDGE-R2-10, rodada 4): mudou = a troca aconteceu.
+      const sit = situacaoDaTentativa(s.progresso, acompRef.current, s.atual);
       // A transição nova (EDGE-R2-10): vista andando, o desfecho dela passa a valer.
       if (sit === 'em_curso' && !acompRef.current.viuEmCurso) setAcomp({ ...acompRef.current, viuEmCurso: true });
       if (sit === 'ok' || sit === 'erro') {
         setMonitorando(false);
         setMsg(s.progresso?.acaoFinal || (sit === 'ok' ? 'Concluído.' : `Falhou: ${s.progresso?.erro || 'erro desconhecido'}.`));
       } else if ((sit === 'aguardando' || sit === 'interrompida') && Date.now() - inicio > 90_000) {
-        // Nenhum sinal novo do atualizador em 90 s: não fica esperando para sempre com os botões
-        // desligados (ERR-322).
+        // Nenhum sinal conclusivo em 90 s: não fica esperando para sempre com os botões desligados (ERR-322). Com a conexão
+        // caída no meio da espera, "não deu para confirmar" — nunca "não começou" (EDGE-R2-10, rodada 4).
         setMonitorando(false);
-        setMsg('A atualização não começou (nenhum sinal em 90 segundos). Tente de novo; se repetir, fale com o suporte do Regem.');
+        setMsg(mensagemSemSinal(acompRef.current, caiuNaEsperaRef.current));
       }
     }, 2500);
     return () => clearInterval(id);
@@ -455,7 +472,7 @@ function AtualizacaoServidor() {
     try {
       const r: any = await api.edgeAplicarAtualizacao({ forcar });
       setBloqueio(null);
-      setAcomp(doPedido(r, antes)); // servidor antigo, sem o id nem a hora: a leitura de antes e a transição nova decidem
+      setAcomp(doPedido(r, antes, 'instalar')); // servidor antigo, sem o id nem a hora: a leitura de antes e a transição nova decidem
       setMonitorando(true); // acompanha a barra de progresso + reconexão
     } catch (e) {
       const d: any = e instanceof ApiError ? e.details : null;
@@ -464,8 +481,8 @@ function AtualizacaoServidor() {
       } else if (d?.revertida) {
         setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e) });
       } else if (d?.emCurso) {
-        setAcomp(ACOMPANHAR_A_QUE_RODA); // a que já está rodando
-        setMonitorando(true);
+        setMsg(handleApiError(e));
+        acompanharAOutra(d, antes); // a que já está rodando, ou a que acabou de ser pedida (EDGE-R4-03)
       } else {
         setMsg(handleApiError(e, 'Erro ao iniciar'));
       }
@@ -508,10 +525,12 @@ function AtualizacaoServidor() {
     const antes = status?.progresso ?? null;
     try {
       const r: any = await api.edgeReverterAtualizacao();
-      setAcomp(doPedido(r, antes));
+      setAcomp(doPedido(r, antes, 'reverter'));
       setMonitorando(true); // o reverter grava o mesmo progresso; a tela reconecta sozinha
     } catch (e) {
       setMsg(handleApiError(e, 'Erro ao reverter'));
+      const d: any = e instanceof ApiError ? e.details : null;
+      if (d?.emCurso) acompanharAOutra(d, antes); // outra instalação/reversão rodando ou recém-pedida (EDGE-R4-03)
     } finally {
       setRevertendo(false);
     }
@@ -521,7 +540,8 @@ function AtualizacaoServidor() {
   // Barra só com o atualizador dando sinal; botões travados também na espera logo depois do clique (o clique
   // duplo encerrava a instalação que acabava de começar — ERR-052). Parada (`interrompida`) não trava (ERR-322).
   // O progresso que conta é o DESTA tentativa: o resultado da anterior não libera os botões nem mostra a barra cheia.
-  const sitAtual = monitorando ? situacaoDaTentativa(progresso, acomp) : null;
+  const sitAtual = monitorando ? situacaoDaTentativa(progresso, acomp, status?.atual) : null;
+  const avisoAgenda = avisoDoAgendamento(status); // a versão agendada saiu do canal (EDGE-R4-07)
   const emAndamento = sitAtual === 'em_curso' && (progresso?.fase === 'baixando' || progresso?.fase === 'instalando');
   const ocupado = monitorando && sitAtual !== 'ok' && sitAtual !== 'erro';
 
@@ -587,11 +607,16 @@ function AtualizacaoServidor() {
       {status?.agendadaPara && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 p-3 text-sm">
           <span>
-            Instalação agendada para <strong className="font-mono">{horaNaLoja(status.agendadaPara, fuso)}</strong> ({nomeDoFuso(fuso)}) — começa só com a loja parada.
+            Instalação{status?.agendadaVersao ? <> da versão <strong className="font-mono">{status.agendadaVersao}</strong></> : null} agendada para <strong className="font-mono">{horaNaLoja(status.agendadaPara, fuso)}</strong> ({nomeDoFuso(fuso)}) — começa só com a loja parada.
           </span>
           <Button type="button" variant="outline" onClick={cancelarAgenda}>
             Cancelar agendamento
           </Button>
+          {avisoAgenda && (
+            <p className="w-full text-sm font-semibold text-destructive" role="alert">
+              {avisoAgenda}
+            </p>
+          )}
         </div>
       )}
 
