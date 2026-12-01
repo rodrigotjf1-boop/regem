@@ -376,9 +376,12 @@ descrever('KDS — rodada 3 da auditoria (Postgres)', () => {
     const renomeada = [{ ...etapas[0], nome: 'Fogo' }, ...etapas.slice(1)];
     await expect(svc.salvarRotaDaCozinha(T9, ATOR as any, L9, { etapas: renomeada, vai: { [CH9]: MO9, [MO9]: DE9 } })).rejects.toMatchObject({ status: 409 });
     expect(await proximo(CH9)).toBe(DE9); // antes: voltava à Montagem
-    // a tela antiga que só renomeia, com o "vai para" de agora: passa (a mudança parcial)
-    await svc.salvarRotaDaCozinha(T9, ATOR as any, L9, { etapas: renomeada, vai: { [CH9]: DE9, [MO9]: DE9 } });
-    expect((await svc.rotaDaCozinha(T9, L9)).etapas[0].nome).toBe('Fogo');
+    // a tela antiga que só renomeia, com o "vai para" de agora: na rodada 3 passava; na rodada 4 (KDS-R2-09, duas abas antigas
+    // renomeando etapas diferentes — a 2ª apagava o nome da 1ª) a rota JÁ guardada não aceita a tela sem a leitura: 409
+    await expect(svc.salvarRotaDaCozinha(T9, ATOR as any, L9, { etapas: renomeada, vai: { [CH9]: DE9, [MO9]: DE9 } })).rejects.toMatchObject({
+      status: 409,
+    });
+    expect((await svc.rotaDaCozinha(T9, L9)).etapas[0].nome).toBe('Chapa');
     expect(await proximo(CH9)).toBe(DE9);
     // e a tela antiga que muda a ordem: pede a tela atualizada
     await expect(

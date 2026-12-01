@@ -2028,6 +2028,10 @@ export const producaoPedido = pgTable('producao_pedido', {
   alteradoEm: timestamp('alterado_em', { withTimezone: true }),
   vistoEm: timestamp('visto_em', { withTimezone: true }),
   vistoPor: text('visto_por'),
+  // O QUE o Visto confirmou (mig 536, auditoria do KDS, rodada 4 — KDS-R1-02): 'alteracao' (com a hora da alteração vista em
+  // `vistoRevisao`) ou 'cancelado'. Vazio = Visto de antes da 536, que vale pela hora (`common/visto-do-kds.ts`).
+  vistoEvento: text('visto_evento'),
+  vistoRevisao: timestamp('visto_revisao', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), // sync v2 (LWW)
 });
@@ -2049,6 +2053,9 @@ export const producaoPedidoItem = pgTable('producao_pedido_item', {
   // Quando o item entrou (NOVO) ou saiu (TIRAR) por uma alteração do pedido (mig 362): o tirado fica no cartão, riscado,
   // até o "Visto".
   mudouEm: timestamp('mudou_em', { withTimezone: true }),
+  // O tempo de preparo do item quando ele entrou no cartão (mig 536, KDS-R4-05): a alteração recalcula o prazo do cartão pelo
+  // MAIOR dos itens vivos sem depender do catálogo de depois. Vazio = item de antes da 536 (vale o do produto).
+  tempoPreparoMin: integer('tempo_preparo_min'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), // LWW sync (mig 121; gatilho mig 095)
 });
 

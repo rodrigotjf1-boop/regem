@@ -156,6 +156,7 @@ import { ligarItemDoCanal, variacoesPorCodigo } from './ligacao-do-item';
 import { guardarBaixaPendente } from './baixa-pendente';
 import { observarChamadasExternas } from '../../common/chamadas-externas';
 import { botoesDaPortaria, pedidoJaPago } from '../../common/aviso-da-portaria';
+import { sqlVistoCobreAlteracao } from '../../common/visto-do-kds';
 import {
   ACOES_DO_CANAL,
   enviadoHaPouco,
@@ -4030,7 +4031,7 @@ export class DeliveryService {
     let cozinha: { pendente: boolean; vistoEm: string | null; vistoPor: string | null } = { pendente: false, vistoEm: null, vistoPor: null };
     if (ped.comandaId) {
       const r: any = await this.db.execute(sql`
-        select bool_or(alterado_em is not null and (visto_em is null or visto_em < alterado_em)) as pendente,
+        select bool_or(alterado_em is not null and not ${sql.raw(sqlVistoCobreAlteracao('producao_pedido', 'producao_pedido.alterado_em'))}) as pendente,
                max(visto_em) as visto_em,
                (array_agg(visto_por order by visto_em desc nulls last))[1] as visto_por
           from producao_pedido
