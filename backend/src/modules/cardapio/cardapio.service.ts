@@ -145,7 +145,7 @@ import { decidirPrazoPixDoProvedor } from './prazo-pix-provedor';
 import { parcelasDoCheckout, sinalCobreOTotal, valorDoSinal } from './parcelas-do-checkout';
 import { GatewayError } from '../../common/gateway-erro';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
-import { Cron } from '@nestjs/schedule';
+import { Cron, Interval } from '@nestjs/schedule';
 import { VendasService } from '../vendas/vendas.service';
 import { DeliveryService } from '../delivery/delivery.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
@@ -290,9 +290,77 @@ export class CardapioService {
     return { ativo: e ? e.ativo : true }; // sem registro = ligado
   }
 
+  // LIGAR E DESLIGAR RECONCILIAM AS PAUSAS (EST-R4-05 da auditoria do Estoque, rodada 4; V122): o produto esgotado em B, a
+  // pausa automática desligada, 4 repostos e a pausa religada — a pausa antiga seguia gravada (com a pausa desligada, nenhum
+  // recálculo roda) e o checkout recusava o produto abastecido. Agora:
+  //  · DESLIGAR desfaz, na MESMA gravação e com a vez do recálculo, toda pausa AUTOMÁTICA da empresa (todas as lojas, com
+  //    `updated_at` — a loja com servidor recebe pelo sync): sem a regra, não há quem a tire depois;
+  //  · LIGAR recalcula na hora as lojas que ESTE lado calcula (`sincronizarEsgotados`: a nuvem, as lojas sem servidor; o
+  //    servidor, a dele); o outro lado reconcilia as dele quando o ajuste chega (`reconciliarAutoPausaMudada`).
+  // A pausa MANUAL (`disponivel_cardapio`, os canais) não é mexida.
   async setAutoPausa(tenantId: string, ativo: boolean) {
-    await gravarEntitlement(this.db, tenantId, 'cardapio_auto_pausa', ativo); // dois salvamentos juntos: ERR-391
+    if (!ativo) {
+      let pausas: string[] = [];
+      let produtos: string[] = [];
+      await this.db.transaction(async (tx: any) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+        await gravarEntitlement(tx, tenantId, 'cardapio_auto_pausa', false); // dois salvamentos juntos: ERR-391
+        const r: any = await tx.execute(sql`
+          update produto_pausa_estoque set pausado = false, motivo = null, updated_at = now()
+           where tenant_id = ${tenantId} and pausado and deleted_at is null
+          returning id`);
+        pausas = (r.rows ?? r).map((x: any) => String(x.id));
+        const p = await tx
+          .update(produto)
+          .set({ pausadoEstoque: false, pausaMotivo: null, updatedAt: new Date() })
+          .where(and(eq(produto.tenantId, tenantId), eq(produto.pausadoEstoque, true)))
+          .returning({ id: produto.id });
+        produtos = p.map((x: any) => String(x.id));
+      });
+      this.invalidarEstoque(tenantId);
+      if (produtos.length) void this.flash.flashProdutos(produtos);
+      if (pausas.length) void this.flash.flashPausas(pausas);
+      return { ativo };
+    }
+    await gravarEntitlement(this.db, tenantId, 'cardapio_auto_pausa', true); // dois salvamentos juntos: ERR-391
+    await this.recalcularPausa(tenantId); // nunca rejeita (V3): a falha vai ao log e tenta de novo
     return { ativo };
+  }
+
+  /** A versão (`updated_at`) do ajuste LIGADO de cada empresa que este processo já viu; `null` = ainda não olhou. */
+  private autoPausaVista: Map<string, number> | null = null;
+
+  /**
+   * O ajuste da pausa automática LIGADO do OUTRO lado (EST-R4-05): ligado na nuvem, o servidor da loja precisa recalcular a loja
+   * dele (é quem tem o ledger em dia — V53); ligado no servidor, a nuvem recalcula as lojas sem servidor. O ajuste chega pelo
+   * sync, às vezes bem depois de gravado — por isso a volta compara a VERSÃO de cada empresa com a última vista (V66: não um
+   * cursor de data, que perderia a linha que chega atrasada). Na primeira volta do processo, só o que mudou nos últimos 10 min.
+   * Só o lado que calcula cada loja grava. `soEmpresas`: só para o teste.
+   */
+  // ONDE RODA: nos dois lados — cada um recalcula só as lojas que ele calcula (`sincronizarEsgotados`).
+  @Interval(60_000)
+  async reconciliarAutoPausaMudada(soEmpresas?: string[]): Promise<number> {
+    try {
+      const r: any = await this.db.execute(sql`
+        select tenant_id::text as t, extract(epoch from updated_at)::float8 as v from entitlement
+         where modulo = 'cardapio_auto_pausa' and ativo
+           ${Array.isArray(soEmpresas) && soEmpresas.length ? sql`and tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}`);
+      const primeira = this.autoPausaVista == null;
+      const vista = this.autoPausaVista ?? new Map<string, number>();
+      const recente = Date.now() / 1000 - 10 * 60;
+      const mudaram: string[] = [];
+      for (const x of (r.rows ?? r) as { t: string; v: number }[]) {
+        const v = Number(x.v);
+        if (primeira ? v >= recente : vista.get(x.t) !== v) mudaram.push(x.t);
+        vista.set(x.t, v);
+      }
+      this.autoPausaVista = vista;
+      for (const t of mudaram) await this.recalcularPausa(t); // nunca rejeita (V3)
+      return mudaram.length;
+    } catch (e: any) {
+      this.logger.warn(`pausa automática religada: a reconciliação não rodou — ${e?.message ?? e}`);
+      return 0;
+    }
   }
 
   // Recalcula o esgotado por estoque e sincroniza a pausa — POR LOJA (mig 260):
@@ -1841,6 +1909,12 @@ export class CardapioService {
   // (decisoes-design: "bloqueia só quando esgotado em TODAS"): cada loja pela conta dela, nenhum saldo negativo compensa o positivo
   // da outra. A soma só vale para a empresa sem nenhuma loja cadastrada. Loja com servidor ligado (ou o próprio servidor de uma
   // loja): não se decide aqui — vale a pausa gravada.
+  //
+  // REDE HÍBRIDA (EST-R3-03, reteste da rodada 4): a loja A com o servidor ligado já pausada e a loja B (sem servidor) que acabou
+  // de vender as últimas 9 — a loja A fazia a conta da rede inteira desistir ("não se decide aqui") e o pedido da rede passava até
+  // o recálculo da pausa de B. Agora cada loja responde pelo que vale para ELA: a loja com servidor, pela pausa que ele publicou
+  // (o ledger da nuvem pode estar atrasado); a loja sem servidor, pelo saldo de AGORA (a baixa que a pausa ainda não gravou). Só
+  // bloqueia quando TODAS recusam.
   private async esgotadosAgora(tenantId: string, loja: string | null, prods: any[]): Promise<Set<string>> {
     if (!prods.some((p) => p.controlaEstoque && !p.permiteNegativo)) return new Set();
     if (!(await this.autoPausaConfig(tenantId)).ativo) return new Set();
@@ -1850,8 +1924,9 @@ export class CardapioService {
         if (ehServidorLocal()) return new Set();
         let emTodas: Set<string> | null = null;
         for (const l of lojas) {
-          if (await edgeAtivo(this.db, tenantId, l)) return new Set();
-          const daLoja = await this.computeEsgotados(tenantId, prods, l, { saldoAgora: true });
+          const daLoja = (await edgeAtivo(this.db, tenantId, l))
+            ? await pausadosNaLoja(this.db, tenantId, l, prods.map((p) => p.id))
+            : await this.computeEsgotados(tenantId, prods, l, { saldoAgora: true });
           emTodas = emTodas ? new Set([...emTodas].filter((id) => daLoja.has(id))) : daLoja;
           if (!emTodas.size) break;
         }
