@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { VigiaProcessor } from './vigia.processor';
-import { LIMITES_DO_VIGIA, REGRAS_DO_VIGIA, ServidorVigiado, acharProblemas, chaveDoServidor, semSinal } from './vigia.regras';
+import { LIMITES_DO_VIGIA, REGRAS_DO_VIGIA, ServidorVigiado, acharProblemas, chaveDoServidor, leiturasAusentes, semSinal } from './vigia.regras';
 import { vigiaLigado } from './vigia.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -54,6 +54,35 @@ describe('o vigia do servidor da loja — as regras', () => {
     expect(achados).toHaveLength(1);
     expect(achados[0]).toMatchObject({ regra: 'servidor_sem_sinal', chave: chaveDoServidor(E), gravidade: 'critico', publico: 'ambos' });
     expect(achados[0].evidencia).toEqual({ ultimoSinalEm: haMin(45).toISOString(), minutosSemSinal: 45 });
+  });
+
+  // EDGE-R4-09 (auditoria do edge, rodada 4): a leitura que FALTA não é recuperação — a volta não fecha o episódio da regra e do
+  // alvo que a última batida não mediu.
+  it('EDGE-R4-09: lista o que a batida não mediu — o disco, CADA serviço sem estado, e tudo da saúde rica quando ela falta', () => {
+    expect(leiturasAusentes(servidor(), AGORA)).toEqual([]);
+    // o Windows não informou serviços nem disco (a batida continuou)
+    expect(leiturasAusentes(servidor({ discoLivreMb: null }, { servicos: null }), AGORA)).toEqual([
+      { regra: 'disco_baixo', chave: chaveDoServidor(E) },
+      ...['pg', 'api', 'web', 'sync', 'impressao'].map((n) => ({ regra: 'servico_parado', chave: chaveDoServidor(E, 'servico', n) })),
+    ]);
+    // um serviço sem estado: só ele (o "ausente" que o daemon manda é leitura: serviço que não existe = parado)
+    expect(
+      leiturasAusentes(servidor({}, { servicos: { pg: 'Running', api: 'Stopped', web: 'ausente', sync: 'Running' } }), AGORA),
+    ).toEqual([{ regra: 'servico_parado', chave: chaveDoServidor(E, 'servico', 'impressao') }]);
+    // sem a saúde rica: nada do que mora nela foi medido (o disco vem na raiz da batida)
+    const semSaude = leiturasAusentes(servidor({}, null), AGORA);
+    expect([...new Set(semSaude.map((x) => x.regra))].sort()).toEqual(
+      ['backup_atrasado', 'banco_em_risco', 'impressora_parada', 'rede_instavel', 'relogio_desviado', 'servico_parado', 'sync_falhando'],
+    );
+    expect(semSaude).toContainEqual({ regra: 'impressora_parada', chave: chaveDoServidor(E, 'impressora', ''), prefixo: true });
+    // campos da saúde rica que faltam
+    expect(
+      leiturasAusentes(servidor({}, { bancoFalhasChecksum: null, bancoPctTransacoes: null, relogioDesvioS: null, conexoesNuvem: null }), AGORA).map((x) => x.regra),
+    ).toEqual(['banco_em_risco', 'relogio_desviado', 'rede_instavel']);
+    // a medida "zero" é leitura (EDGE-R2-14): o disco 0 e o banco 0 não entram
+    expect(leiturasAusentes(servidor({ discoLivreMb: 0 }, { bancoFalhasChecksum: 0, bancoPctTransacoes: null }), AGORA)).toEqual([]);
+    // sem sinal: nada (a volta já não fecha nada dele)
+    expect(leiturasAusentes(servidor({ recebidoEm: haMin(45), discoLivreMb: null }, { servicos: null }), AGORA)).toEqual([]);
   });
 
   it('quem nunca deu sinal não está "sem sinal" (não houve sinal para perder); a data como texto também vale', () => {

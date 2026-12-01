@@ -97,6 +97,45 @@ const curto = (v: unknown, n = 120): string | null => (v === null || v === undef
 /** A chave do servidor (e de algo dentro dele) na empresa. */
 export const chaveDoServidor = (equipamentoId: string, ...resto: string[]) => ['srv', equipamentoId, ...resto].join(':');
 
+/**
+ * Uma leitura que NÃO veio na última batida de um servidor COM sinal (EDGE-R4-09). `prefixo`: vale para todos os alvos cuja
+ * chave começa por `chave` (as impressoras do servidor).
+ */
+export type SemLeitura = { regra: RegraDoVigia; chave: string; prefixo?: boolean };
+
+/**
+ * O que a última batida NÃO mediu (EDGE-R4-09, auditoria do edge, rodada 4, 30/11/2026). O vigia fechava como "recuperado" o
+ * episódio cuja regra não achou problema — e a regra não acha problema quando a leitura falta: a API parada e 300 MB livres
+ * numa filial; na coleta seguinte o Windows não informou serviços nem disco (a batida continuou) e os dois episódios fecharam;
+ * a leitura seguinte repetiu API parada e 300 MB e abriu dois episódios NOVOS. "Medição indisponível" não é "recuperação": o
+ * episódio aberto da regra e do alvo listados aqui fica como está (nem soma, nem fecha) até uma leitura que decida. Mesmo
+ * padrão do EDGE-R2-14 ("ausente" não é zero no disco). Servidor sem sinal: lista vazia (a volta já não fecha nada dele).
+ */
+export function leiturasAusentes(s: ServidorVigiado, agora: Date, limites: LimitesDoVigia = LIMITES_DO_VIGIA): SemLeitura[] {
+  if (semSinal(s, agora, limites)) return [];
+  const fora: SemLeitura[] = [];
+  const servidor = chaveDoServidor(s.equipamentoId);
+  const impressoras: SemLeitura = { regra: 'impressora_parada', chave: chaveDoServidor(s.equipamentoId, 'impressora', ''), prefixo: true };
+  if (num(s.discoLivreMb) === null) fora.push({ regra: 'disco_baixo', chave: servidor });
+  const saude = s.saude && typeof s.saude === 'object' && !Array.isArray(s.saude) ? s.saude : null;
+  const servicos = saude?.servicos && typeof saude.servicos === 'object' && !Array.isArray(saude.servicos) ? saude.servicos : null;
+  // Cada serviço pela própria leitura: o que veio sem estado (ou a lista inteira que não veio) não diz que voltou.
+  for (const nome of SERVICOS)
+    if (typeof servicos?.[nome] !== 'string') fora.push({ regra: 'servico_parado', chave: chaveDoServidor(s.equipamentoId, 'servico', nome) });
+  if (!saude) {
+    // Sem a saúde rica, nada do que mora nela foi medido.
+    for (const regra of ['backup_atrasado', 'banco_em_risco', 'relogio_desviado', 'sync_falhando', 'rede_instavel'] as const)
+      fora.push({ regra, chave: servidor });
+    fora.push(impressoras);
+    return fora;
+  }
+  if (num(saude.bancoFalhasChecksum) === null && num(saude.bancoPctTransacoes) === null) fora.push({ regra: 'banco_em_risco', chave: servidor });
+  if (num(saude.relogioDesvioS) === null) fora.push({ regra: 'relogio_desviado', chave: servidor });
+  if (!(saude.conexoesNuvem && typeof saude.conexoesNuvem === 'object')) fora.push({ regra: 'rede_instavel', chave: servidor });
+  if (!Array.isArray(saude.impressorasSemResponder) && !Array.isArray(saude.impressorasComAviso)) fora.push(impressoras);
+  return fora;
+}
+
 /** O servidor está sem sinal? (sem batida nenhuma registrada não é "sem sinal": nunca houve sinal para perder) */
 export function semSinal(s: Pick<ServidorVigiado, 'recebidoEm'>, agora: Date, limites: LimitesDoVigia = LIMITES_DO_VIGIA): boolean {
   const ultima = quando(s.recebidoEm);
