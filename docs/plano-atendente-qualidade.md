@@ -73,6 +73,18 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   sem enviar nada (o `teste:` de hoje não monta pedido e o telefone manda ao cliente). Fases A1 (o motor, mig 539 só nuvem), A2
   (o cliente simulado e a juíza) e A3 (a tela e o portão).
 
+### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
+
+"Um console do atendente virtual no Regem, onde temos os dados de quantos clientes atendeu, quantos casos resolveu
+(alterações do pedido, retiradas, alterações de pagamento, observações, registrou pedido no WhatsApp), quantas conversas
+conduziu, quantas repassou à equipe — todos os dados para análise do funcionamento do atendente." **Protótipo para aprovar:
+`mockups/regem-desempenho-atendente.html`** — a parte "Atendente virtual" nos Números do atendimento, o Console da DMS, de
+onde vem cada número e as decisões DS-1 a DS-6. Levantado no código (01/12): os números de negócio já são gravados em
+qualquer período e por loja (o pedido do robô pelo `client_ref` "robo-whatsapp-…"; as mudanças em `pedido_alteracao` com
+origem "robo"; a trava 517; o cancelamento pelo motivo; os casos em `atendimento_chamado`); os tempos, as falhas e os
+clientes guardam só 30 dias e sem loja (`atendente_resposta`, `whatsapp_do_robo`); o custo por empresa em `ia_uso_dia`.
+Fases: D1 (sem migration), D2 (um contador diário só da nuvem e a marca "pelo atendente"), D3 (o Console).
+
 ### Q2 — Triagem como no pronto-socorro (protótipo para aprovar + migration)
 
 - **Níveis** (proposta — a decisão é do dono; inspirada na classificação de risco dos hospitais, adaptada ao delivery):
