@@ -47,7 +47,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { definirAnotadorDaConfirmacao } from '../whatsapp/juntar-mensagens';
 import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
-import { pagoAntes, pedidaVencida, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
+import { pagoAntes, pedidaVencida, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { ratearCentavos } from '../../common/rateio';
 import { textoDaRecusa } from '../../common/pausa-do-canal';
@@ -144,6 +144,7 @@ import {
   textoDaRecusaDaGravacao,
   textoDoFeito,
   textoDoFeitoDoTipo,
+  textoDaObservacaoAnotada,
   tipoNovoDaOperacao,
   trocaOTipo,
   vaiPeloPix,
@@ -166,6 +167,7 @@ import {
   caminhoDoCancelamento,
   motivoDoCancelamentoPeloCliente,
   textoDoNaoVaiReceber,
+  textoDoRecadoDoCliente,
   textoDoSeguirComOPedido,
 } from '../../common/cancelamento-pelo-cliente';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
@@ -1086,6 +1088,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // C9: retirada ↔ entrega depois do pedido feito.
     if (ACOES_DA_MUDANCA.entrega.includes(acao)) return this.abrirMudancaDeEndereco(ctx, { virarEntrega: true });
     if (ACOES_DA_MUDANCA.retirada.includes(acao)) return this.virarRetirada(ctx, menu);
+    if (ACOES_DA_MUDANCA.obs.includes(acao)) return this.observacaoDoPedidoFeito(ctx, dto?.observacao);
     if (ACOES_DA_MUDANCA.confirmar.includes(acao)) return this.confirmarMudanca(ctx);
     if (ACOES_DA_MUDANCA.desistir.includes(acao)) return this.desistirDaMudanca(ctx);
 
@@ -1636,7 +1639,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * loja e o cliente ainda não soube a decisão.
    */
   private async seguirMudanca(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo, o: { perguntarTroco?: boolean; nova?: boolean } = {}) {
-    const { p, ped } = f;
+    const { ped } = f;
+    // C9 (RE-7): a observação para o entregador não muda o valor — a conferência sai sem o troco e sem "Mudar o troco".
+    const p = m.op.tipo === 'obs' ? { ...f.p, trocoPossivel: false } : f.p;
     if (vaiPeloPix(p, m.op)) return this.conferenciaPeloPix(ctx, f, m, o);
     const semTroco = contaDaMudanca(ped, m.op, null);
     if (!semTroco.ok) return this.naoMuda(textoDaRecusaDaGravacao(p.numero, semTroco.code));
@@ -1683,7 +1688,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
       );
     // TR-1: a cozinha segura o pedido enquanto o cliente confere (mig 517). TR-8: a IA não promete mais do que isso.
-    const linhaDaTrava = await this.travarPedido(ctx, f, m);
+    // C9 (RE-7): a observação para o entregador não muda nada para a cozinha — sem trava.
+    const linhaDaTrava = m.op.tipo === 'obs' ? '' : await this.travarPedido(ctx, f, m);
     texto += linhaDaTrava;
     if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
@@ -1919,6 +1925,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         : {}),
       // C9: a troca entre retirada e entrega — a gravação troca o tipo, a taxa e os cartões de KDS (RE-8).
       ...(tipoNovoDaOperacao(op) ? { tipo: tipoNovoDaOperacao(op) as 'entrega' | 'retirada' } : {}),
+      // C9 (RE-7): a observação para o entregador soma à do pedido.
+      ...(op.tipo === 'obs' ? { observacao: op.texto } : {}),
       ...(m.trocoPara !== undefined ? { trocoPara: m.trocoPara } : {}),
       origem: 'robo' as const,
       pedidoDoCliente: linhasDaMudanca(op).join(' / '),
@@ -1951,9 +1959,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const enderecoNovo = op.tipo === 'endereco' ? op.para : null;
     const texto = pedida
       ? TEXTO_DA_PEDIDA
-      : trocaOTipo(op)
-        ? textoDoFeitoDoTipo(m.numero, op, Number(r?.total ?? 0), troco)
-        : textoDoFeito(m.numero, Number(r?.total ?? 0), troco, enderecoNovo);
+      : op.tipo === 'obs'
+        ? textoDaObservacaoAnotada(m.numero, op.texto)
+        : trocaOTipo(op)
+          ? textoDoFeitoDoTipo(m.numero, op, Number(r?.total ?? 0), troco)
+          : textoDoFeito(m.numero, Number(r?.total ?? 0), troco, enderecoNovo);
     // O endereço novo vai para o cadastro do cliente (sem repetir o que ele já tem): o próximo pedido já o oferece.
     if (enderecoNovo) await this.guardarEndereco(ctx, f.ped, enderecoNovo);
     const enviado = await this.enviarAoCliente(ctx, texto, null);
@@ -2045,6 +2055,63 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         comoResponder: 'definir_entrega com rua, numero, bairro e referencia (ou "sem referência"); um endereço salvo pelo número (endereco) ou a localização do WhatsApp (localizacao) também valem',
       },
     };
+  }
+
+  /**
+   * A OBSERVAÇÃO PARA O ENTREGADOR DEPOIS DE PEDIR (C9, RE-7 — protótipo `mockups/regem-retirada-entrega.html`, recomendada e
+   * aprovada): com o pedido ainda na loja, entra na observação do pedido pela MESMA alteração (a conferência e o "Pode
+   * alterar"; a via de quem leva com "OBS PARA O ENTREGADOR"; a cozinha nem a trava são chamadas — não muda nada para ela).
+   * Já saiu: vai como recado ao app do entregador da loja; sem o app (entregador da plataforma, sem entregador), a equipe.
+   */
+  private async observacaoDoPedidoFeito(ctx: Contexto, dito: unknown) {
+    const texto = String(dito ?? '').replace(/\s+/g, ' ').trim();
+    if (!texto) return recusa('observacao', 'Diga a observação para o entregador em observacao, como o cliente disse (ex.: "não buzinar").');
+    if (texto.length > TAMANHO_DA_OBSERVACAO_NOVA)
+      return recusa('observacao', `A observação tem até ${TAMANHO_DA_OBSERVACAO_NOVA} letras: resuma o que o cliente pediu.`);
+    if (!this.delivery)
+      return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
+    const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
+    if (!f)
+      return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    const n = noPedido(f.p.numero);
+    if (f.p.status === 'despachado') {
+      if (f.p.desligado) return this.naoMuda({ motivo: 'desligado', mensagem: `A mudança no ${n} é feita pela equipe da loja.`, chamaEquipe: true });
+      if (f.p.outroEmAndamento)
+        return this.naoMuda({
+          motivo: 'dois_pedidos',
+          mensagem: 'Há mais de um pedido em andamento deste número: para não mandar o recado ao entregador errado, alguém da equipe confere com você.',
+          chamaEquipe: true,
+        });
+      const aviso = await avisarEntregador(this.db, {
+        tenantId: ctx.cfg.tenantId,
+        pedidoId: f.p.id,
+        origem: 'atendimento',
+        motivo: 'outro',
+        texto: textoDoRecadoDoCliente(f.p.numero, texto),
+      }).catch((e: any) => {
+        this.logger.warn(`recado do cliente ao entregador do pedido ${f.p.id}: ${e?.message ?? e}`);
+        return { estado: 'fora' as const };
+      });
+      if (aviso.estado !== 'avisado')
+        return this.naoMuda({ motivo: 'sem_app', mensagem: `O ${n} já saiu e não consigo mandar o recado pelo app do entregador: alguém da equipe avisa.`, chamaEquipe: true });
+      return {
+        ok: true,
+        feito: `recado mandado ao app do entregador do ${n}: "${texto}"`,
+        orientacao: 'Diga que mandou o recado ao entregador pelo app. Não prometa que ele já leu.',
+      };
+    }
+    const op: OperacaoDoRobo = { tipo: 'obs', texto };
+    const motivo = motivoParaNaoMudar(f.p, op);
+    if (motivo) return this.naoMuda(motivo);
+    const m: MudancaDoRobo = {
+      id: randomUUID(),
+      pedidoId: f.p.id,
+      numero: f.p.numero,
+      op,
+      via: (ctx.cfg.provedor ?? 'evolution') === 'cloud' ? 'cloud' : 'evolution',
+      criadaEm: new Date().toISOString(),
+    };
+    return this.seguirMudanca(ctx, f, m, { nova: true });
   }
 
   /**

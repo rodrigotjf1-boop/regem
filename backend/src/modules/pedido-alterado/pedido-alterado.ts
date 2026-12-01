@@ -33,7 +33,8 @@ export const VERSAO_QUE_APLICA_ALTERACAO = '1.30.13';
 /**
  * A versão do servidor da loja que aplica a TROCA DE TIPO (retirada ↔ entrega — C9, protótipo
  * `mockups/regem-retirada-entrega.html`, aprovado pelo dono em 30/11/2026): a mais antiga aplicaria só o endereço e a taxa
- * e deixaria o tipo como estava. Mais antigo: a troca vai para a equipe (o robô diz antes — V74) e a gravação recusa.
+ * e deixaria o tipo como estava. Mais antigo: a troca vai para a equipe (o robô diz antes — V74) e a gravação recusa. Vale
+ * também para a OBSERVAÇÃO NOVA (RE-7, a mesma release): a mais antiga não a conhece e não mudaria nada.
  */
 export const VERSAO_QUE_TROCA_O_TIPO = '1.30.17';
 
@@ -101,7 +102,29 @@ export interface Mudanca {
   troco: { de: number | null; para: number | null } | null;
   /** C9: o pedido trocou de tipo (retirada ↔ entrega). Ausente nas alterações de antes. */
   tipo?: { de: TipoDoPedido; para: TipoDoPedido } | null;
+  /** C9 (RE-7): a observação para o entregador dita depois de pedir — `nova` é o que entrou; `para`, a observação inteira. */
+  observacao?: { de: string | null; nova: string; para: string } | null;
 }
+
+/** O tamanho da observação nova (a mesma régua da observação do pedido em montagem, 140 letras). */
+export const TAMANHO_DA_OBSERVACAO_NOVA = 140;
+
+/**
+ * A observação que a alteração pede (C9, RE-7): ausente = não muda; texto vazio ou maior que a régua, recusa. O texto só como
+ * veio (sem linha nova: vai à via numa linha).
+ */
+export function lerObservacaoDaAlteracao(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  const t = String(v).replace(/\s+/g, ' ').trim();
+  if (!t) throw new BadRequestException('Escreva a observação para o entregador.');
+  if (t.length > TAMANHO_DA_OBSERVACAO_NOVA)
+    throw new BadRequestException(`A observação para o entregador tem até ${TAMANHO_DA_OBSERVACAO_NOVA} letras.`);
+  return t;
+}
+
+/** A observação do pedido depois da nova: a de antes e a nova, nesta ordem (a de antes nunca some). */
+export const observacaoDepois = (antes: unknown, nova: string) =>
+  [String(antes ?? '').trim(), nova].filter(Boolean).join(' · ');
 
 export const mudancaVazia = (): Mudanca => ({ itens: [], endereco: null, taxa: null, troco: null, tipo: null });
 
@@ -283,7 +306,8 @@ export function resumoDaMudanca(m: Mudanca): string {
     for (const t of tirados) partes.push(`tirar ${qtd(t.quantidade)} ${t.descricao}`);
   }
   if (m.endereco) partes.push(`endereço novo: ${m.endereco.para}`);
-  if (m.troco && !m.itens.length && !m.endereco && !m.tipo) partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
+  if (m.observacao) partes.push(`para o entregador: ${m.observacao.nova}`);
+  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao) partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
   return partes.join(' · ');
 }
 
@@ -333,6 +357,11 @@ export function linhasDoAlteradoNoEntregador(m: Mudanca, hora: string): string {
     l.push(`@B ${textoNaVia(m.endereco.para)}`);
     if (m.endereco.referencia) l.push(`Ref.: ${textoNaVia(m.endereco.referencia)}`);
     if (m.endereco.de) l.push(`(era ${textoNaVia(m.endereco.de)})`);
+  }
+  // C9 (RE-7): a observação que o cliente pediu depois — o entregador lê na via.
+  if (m.observacao) {
+    l.push('@B OBS PARA O ENTREGADOR:');
+    l.push(`@B ${textoNaVia(m.observacao.nova)}`);
   }
   if (m.taxa && m.taxa.de !== m.taxa.para) l.push(`@B Entrega: de ${valorNaVia(m.taxa.de)} para ${valorNaVia(m.taxa.para)}`);
   if (m.troco && m.troco.de !== m.troco.para) {
