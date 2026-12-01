@@ -1432,9 +1432,46 @@ foreach ($i in 1..15) {
   if ($resPing -eq 'tcp') { $soTcp = $true; break }
 }
 Diga (Mensagem-DoPing $okPing $soTcp $script:StatusDoPing $Porta $logDir)
-$okWeb = $false
-foreach ($i in 1..10) { if (Testa-Porta $PortaWeb) { $okWeb = $true; break }; Start-Sleep -Seconds 2 }
-if ($okWeb) { Diga "OK - app no ar (porta $PortaWeb)." } else { Diga "AVISO: app (porta $PortaWeb) ainda nao subiu; veja o log RegemEdgeWeb.err.log em $logDir." }
+# EDGE-R4-06 (auditoria do edge, rodada 4): o fim do instalador dizia "OK - app no ar" so porque a PORTA do app aceitava
+# conexao - com a pagina respondendo HTTP 200 e com ela respondendo 500 a frase era a mesma. Agora consulta uma PAGINA da
+# interface (/entrar, a do atalho "Regem (servidor local)") pelo MESMO endereco que a loja usa (https://localhost:<porta>,
+# com a conferencia do certificado local do Confiar-NoLocal), com espera delimitada: "app no ar" so com o 200 e a pagina com
+# conteudo; a porta aberta sem pagina tem frase propria (como o /ping da API, EDGE-R3-06). Devolve 'ok', 'vazia' (200 sem
+# conteudo), 'falha' (respondeu outro status - fica em $script:StatusDoApp), 'tcp' (sem resposta HTTP, porta aberta) ou
+# 'fechada'.
+$script:StatusDoApp = $null
+function Testa-App($porta) {
+  $script:StatusDoApp = $null
+  try {
+    $r = Invoke-WebRequest -Uri ("https://localhost:{0}/entrar" -f $porta) -TimeoutSec 10 -UseBasicParsing
+    $script:StatusDoApp = [int]$r.StatusCode
+    if ($script:StatusDoApp -ne 200) { return 'falha' }
+    if ("$($r.Content)".Trim().Length -eq 0) { return 'vazia' }
+    return 'ok'
+  } catch {
+    $resp = $_.Exception.Response
+    if ($resp) { $script:StatusDoApp = [int]$resp.StatusCode; return 'falha' }
+  }
+  if (Testa-Porta $porta) { return 'tcp' }
+  return 'fechada'
+}
+# A frase do fim do teste do app (EDGE-R4-06): "no ar" so com a pagina; cada falha diz o que se viu.
+function Mensagem-DoApp($res, $status, $porta, $pastaLog) {
+  if ($res -eq 'ok') { return ("OK - app no ar (porta {0}): a pagina de entrada respondeu." -f $porta) }
+  if ($res -eq 'vazia') { return ("AVISO: a porta {0} do app responde, mas a pagina de entrada veio VAZIA; veja o log RegemEdgeWeb.err.log em {1}." -f $porta, $pastaLog) }
+  if ($res -eq 'falha') { return ("AVISO: o app (porta {0}) respondeu HTTP {1} na pagina de entrada (o esperado e 200); veja o log RegemEdgeWeb.err.log em {2}." -f $porta, $status, $pastaLog) }
+  if ($res -eq 'tcp') { return ("AVISO: a porta {0} do app aceita conexao, mas a pagina de entrada nao respondeu por HTTPS daqui - confira o app pelo navegador; veja o log RegemEdgeWeb.err.log em {1}." -f $porta, $pastaLog) }
+  return ("AVISO: app (porta {0}) ainda nao subiu; veja o log RegemEdgeWeb.err.log em {1}." -f $porta, $pastaLog)
+}
+# O app (Next) pode levar um tempo para subir atras do proxy (502 "App iniciando"): tenta ate 60 s, para no primeiro 'ok'.
+$resApp = 'fechada'
+$fimApp = (Get-Date).AddSeconds(60)
+do {
+  $resApp = Testa-App $PortaWeb
+  if ($resApp -eq 'ok') { break }
+  Start-Sleep -Seconds 3
+} while ((Get-Date) -lt $fimApp)
+Diga (Mensagem-DoApp $resApp $script:StatusDoApp $PortaWeb $logDir)
 
 # ---- 6) (opcional) ativar a licenca via token manual (self-service ja ativou) ----
 if ($AtivacaoToken -and -not ($Email -and $Senha)) {
