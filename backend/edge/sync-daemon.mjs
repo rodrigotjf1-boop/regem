@@ -46,26 +46,23 @@ import { carregarEnvLocal } from './decifrar-env.mjs';
 import { lerStatusDoBackup } from './marcador-backup.mjs';
 import { criarReconciliacao } from './sync-reconciliacao.mjs';
 import {
-  SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_JOB_DO_COMANDO,
-  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE, SQL_DANFE_DO_COMANDO,
+  SQL_SEM_RESPONDER,
+  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE,
 } from './impressao-fila.mjs';
 import {
   agoraDaNuvem,
-  antesDeGravarOComando,
   ehFalhaPassageira,
+  enfileirarDanfeDoComando,
+  enfileirarImprimirDoComando,
   enfileirarTesteDoComando,
-  faltaNoComandoImprimir,
-  respostaDaDanfe,
   esperaDoTexto,
   esperaParaTexto,
   gravarSeMudou,
-  idDoJobDoComando,
   impressorasQueEsperam,
   percorrerPaginasDeComandos,
   recibosDoTexto,
   recibosParaTexto,
   repetirSePassageira,
-  respostaDoComandoImprimir,
 } from './comando-imprimir.mjs';
 import { SQL_ALTERACAO_PEDIDA, paramsDaAlteracaoPedida } from './alteracao-pedida.mjs';
 import { reiniciarServicoDeImpressao } from './comando-reiniciar-impressao.mjs';
@@ -2627,21 +2624,47 @@ async function reportarTelemetria(origem, tipo, mensagem) {
 // comanda); sem impressora de cupom ativa o comando ESPERA até 20 min e depois vira erro com o motivo — antes era "executado"
 // ("sem impressora de cupom nesta loja") e a DANFE nunca saía, nem com a impressora reativada. Devolve { ok, resultado } ou
 // { esperar: true } (`respostaDaDanfe`).
+// Rodada 5 (IMP-R4-08): o id do trabalho é só do COMANDO (`idDaDanfeDoComando`) — trocar a impressora padrão entre a 1ª entrega
+// e a repetição não grava outra DANFE —, e o comando tratado deixa RECIBO, como o teste e o "imprimir" (`enfileirarDanfeDoComando`).
 const danfeSemDestinoDesde = new Map();
+// Rodada 5 (IMP-R4-09): o início da espera de cada DANFE sem impressora fica GRAVADO (o reinício do serviço no minuto 19 recomeçava
+// os 20 min) e, passado o prazo, a anotação fica — o erro se repete a cada entrega — até a nuvem aceitar a confirmação (a que se
+// perdia fazia o comando voltar a esperar). Só a confirmação aceita tira a anotação (`tratarPaginaDeComandos`).
+const CHAVE_ESPERA_DANFE = 'danfe_esperando';
+let esperaDanfeCarregada = false;
+let esperaDanfeGravada = '{}';
+async function carregarEsperaDanfe() {
+  if (esperaDanfeCarregada) return;
+  for (const [id, desde] of recibosDoTexto(await getState(CHAVE_ESPERA_DANFE, '{}'))) if (!danfeSemDestinoDesde.has(id)) danfeSemDestinoDesde.set(id, desde);
+  esperaDanfeGravada = recibosParaTexto(danfeSemDestinoDesde, Date.now());
+  esperaDanfeCarregada = true;
+}
+async function gravarEsperaDanfe() {
+  esperaDanfeGravada = await gravarSeMudou({
+    texto: recibosParaTexto(danfeSemDestinoDesde, Date.now()),
+    gravado: esperaDanfeGravada,
+    gravar: (t) => setState(CHAVE_ESPERA_DANFE, t),
+    aoFalhar: (e) => console.error(`  ! não gravei a espera das DANFEs (${e?.message ?? e}) — tento de novo no próximo ciclo`),
+  });
+}
 async function imprimirDanfeLocal(dados, comandoId) {
-  const conteudo = dados?.conteudo;
-  const agora = Date.now();
-  if (!conteudo) return respostaDaDanfe({ temConteudo: false, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
-  const comandaId = dados?.comandaId ?? null;
-  const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
-  if (comandaId) {
-    const ja = await pool.query(SQL_DANFE_JA_NA_FILA, [comandaId]);
-    if (ja.rowCount) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
+  await carregarRecibos();
+  await carregarEsperaDanfe();
+  const resposta = await enfileirarDanfeDoComando({
+    query: (s, p) => pool.query(s, p),
+    minha: (process.env.EDGE_UNIDADE_ID || '').trim() || null,
+    dados,
+    comandoId,
+    agora: Date.now(),
+    semDestinoDesde: danfeSemDestinoDesde,
+    recibos: recibosDeComandos,
+  });
+  await gravarEsperaDanfe(); // o início (ou o desfecho) gravado ANTES de responder à nuvem
+  if (resposta.ok && comandoId) {
+    recibosDeComandos.set(String(comandoId), Date.now());
+    await gravarRecibos();
   }
-  const r = await pool.query(SQL_DANFE_ALVO, [comandaId, minha]);
-  const alvo = r.rows[0]?.id ?? null;
-  const gravou = alvo ? (await pool.query(SQL_DANFE_DO_COMANDO, [alvo, minha, comandaId, conteudo, idDoJobDoComando(comandoId, alvo)])).rowCount > 0 : false;
-  return respostaDaDanfe({ temConteudo: true, alvo, gravou, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
+  return resposta;
 }
 
 // Comando 'testar_impressora' (nuvem→edge): a impressora vive na LAN (a nuvem não a
@@ -2716,22 +2739,21 @@ async function agoraNaNuvem() {
   return agoraDaNuvem(Date.now(), desvio === '' ? NaN : desvio);
 }
 async function imprimirDaNuvem(d, comandoId, criadoEm) {
-  // Sem impressora ou sem texto: ERRO com o motivo (IMP-R4-09) — era "executado" sem nada sair.
-  const falta = faltaNoComandoImprimir(d);
-  if (falta) return falta;
-  // O comando repetido (com recibo) não imprime de novo; o de mais de 48 h SEM recibo volta como ERRO, com o motivo — nunca
-  // "executado" sem imprimir (IMP-R1-05, conferência da rodada 2). As 48 h pela hora da nuvem (rodada 4).
+  // Sem impressora ou sem texto: ERRO com o motivo (IMP-R4-09) — era "executado" sem nada sair. O comando repetido (com recibo)
+  // não imprime de novo; o de mais de 48 h SEM recibo volta como ERRO (IMP-R1-05; as 48 h pela hora da nuvem, rodada 4).
+  // Rodada 5 (IMP-R4-09): a impressora desativada ou de outra loja é ERRO com o motivo — antes o trabalho ficava na fila dela e o
+  // comando, "enfileirado" (`enfileirarImprimirDoComando`, comando-imprimir.mjs, com teste).
   await carregarRecibos();
-  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora: await agoraNaNuvem(), recibos: recibosDeComandos });
-  if (antes) return antes;
-  const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
-  const r = await pool.query(SQL_JOB_DO_COMANDO, [
-    d.equipamentoId, minha, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo),
-    idDoJobDoComando(comandoId, d.equipamentoId),
-  ]);
-  const impressoraExiste = r.rowCount ? true : (await pool.query(SQL_IMPRESSORA_EXISTE, [d.equipamentoId])).rowCount > 0;
-  const resposta = respostaDoComandoImprimir({
-    gravou: r.rowCount > 0, impressoraExiste, equipamentoId: d.equipamentoId, agora: Date.now(), vistoSemImpressora: impressoraFaltandoDesde,
+  const resposta = await enfileirarImprimirDoComando({
+    query: (s, p) => pool.query(s, p),
+    minha: (process.env.EDGE_UNIDADE_ID || '').trim() || null,
+    dados: d,
+    comandoId,
+    criadoEm,
+    agora: await agoraNaNuvem(),
+    agoraLocal: Date.now(),
+    recibos: recibosDeComandos,
+    vistoSemImpressora: impressoraFaltandoDesde,
   });
   if (resposta.ok && comandoId) {
     recibosDeComandos.set(String(comandoId), Date.now());
@@ -2794,6 +2816,8 @@ async function verificarComandos(jaRecebidos) {
   try {
     await carregarEsperaGravada();
     await gravarEspera(); // a gravação que falhou no ciclo anterior se repete mesmo sem comando (IMP-R1-06)
+    await carregarEsperaDanfe();
+    await gravarEsperaDanfe(); // idem para a espera das DANFEs (IMP-R4-09, rodada 5)
     // A página inteira ficou esperando (impressoras ausentes além das 50 da lista): a próxima, depois do último (IMP-R2-13) —
     // o laço em `percorrerPaginasDeComandos` (comando-imprimir.mjs, com teste).
     await percorrerPaginasDeComandos({
@@ -2872,6 +2896,8 @@ async function tratarPaginaDeComandos(cmds) {
       }).catch(() => null);
       // A nuvem aceitou a confirmação: o comando não volta mais — o recibo dele sai (IMP-R1-05; o teste também, rodada 4).
       if (COMANDOS_QUE_IMPRIMEM.has(c.comando) && ack?.ok && recibosDeComandos.delete(String(c.id))) await gravarRecibos();
+      // A espera/desfecho da DANFE sai só quando a nuvem aceita a confirmação (IMP-R4-09, rodada 5).
+      if (c.comando === 'imprimir_danfe' && ack?.ok && danfeSemDestinoDesde.delete(String(c.id))) await gravarEsperaDanfe();
       console.log(`comando ${c.comando} -> ${ok ? 'ok' : 'erro'}: ${resultado}`);
     }
   }

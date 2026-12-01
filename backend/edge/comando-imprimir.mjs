@@ -10,7 +10,10 @@
 //    com o motivo, até ela chegar. Enquanto espera, a impressora vai na lista `impressorasQueEsperam` à nuvem, que deixa os
 //    comandos dela de fora — pendentes, ocupariam a vez dos outros (a nuvem manda 10 por vez — V84).
 import { createHash, randomUUID } from 'node:crypto';
-import { SQL_TESTE_ALVOS, SQL_TESTE_INSERIR, SQL_IMPRESSORA_EXISTE } from './impressao-fila.mjs';
+import {
+  SQL_TESTE_ALVOS, SQL_TESTE_INSERIR, SQL_IMPRESSORA_EXISTE, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_DANFE_DO_COMANDO, SQL_JOB_EXISTE,
+  SQL_JOB_DO_COMANDO, SQL_IMPRESSORA_DO_COMANDO, SQL_MODELO_ETIQUETA,
+} from './impressao-fila.mjs';
 
 //
 // Rodada 2 (29/11/2026):
@@ -312,6 +315,103 @@ export function respostaDoTeste({ soEsta, alvos, gravadas, jaNaFila, existeForaD
   return { ok: false, resultado: 'não impresso: nenhuma impressora cadastrada para a loja deste servidor — confira Equipamentos e mande o teste de novo' };
 }
 
+// ===== "Imprimir teste" numa etiquetadora pelo COMANDO da nuvem (IMP-R4-11, rodada 5) =====
+// O teste que o Mister pede (`testar_impressora`) gravava sempre o texto de cupom: a Zebra (ZPL) e a Argox (EPL) recebiam 325 bytes
+// começando com ESC @, enquanto o "Imprimir teste" de Equipamentos já mandava a etiqueta. Agora a MESMA escolha do painel —
+// `ehDeEtiqueta` e `etiquetaDeTeste` de `producao-pedido/fila-impressao-regras.ts`, com `montarConteudoEtiqueta` de
+// `etiqueta-validade/etiqueta-conteudo.ts` — roda aqui. O servidor da loja não carrega o TypeScript da API, então a regra está
+// copiada, e o `comando-imprimir-r5.spec.ts` compara as duas, texto a texto, nos modelos clássico e moderno (V74/V154): mudou lá,
+// o teste reprova até mudar aqui.
+
+const CAMPOS_PADRAO_ETIQUETA = [
+  { campo: 'loja', visivel: true, negrito: false },
+  { campo: 'produto', visivel: true, negrito: true },
+  { campo: 'unidade', visivel: true, negrito: false },
+  { campo: 'fabricacao', visivel: true, negrito: false },
+  { campo: 'compra', visivel: false, negrito: false },
+  { campo: 'status', visivel: true, negrito: false },
+  { campo: 'validade', visivel: true, negrito: true },
+  { campo: 'responsavel', visivel: false, negrito: false },
+];
+
+/** A impressora é dedicada a etiquetas? ZPL/EPL só imprimem etiqueta; a de bobina, quando só faz etiqueta (nem cupom nem produção). */
+export function ehDeEtiqueta(imp) {
+  const lingua = String(imp?.linguagemEtiqueta ?? 'escpos').toLowerCase();
+  if (lingua === 'zpl' || lingua === 'epl') return true;
+  return !!imp?.fazEtiqueta && !imp?.fazCupom && !imp?.fazProducao;
+}
+
+const dataBrEtq = (iso) => {
+  if (!iso) return '—';
+  const [y, m, d] = String(iso).slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+};
+const limpoEtq = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const camposDaEtiqueta = (t) => (Array.isArray(t?.campos) && t.campos.length ? t.campos : CAMPOS_PADRAO_ETIQUETA);
+function campoVisivel(campos, campo) {
+  const c = campos.find((x) => x.campo === campo) ?? CAMPOS_PADRAO_ETIQUETA.find((x) => x.campo === campo);
+  return c ? c.visivel !== false : false;
+}
+
+/** O texto da etiqueta de teste — o mesmo da API (`etiquetaDeTeste` → `montarConteudoEtiqueta`), com o modelo da empresa. */
+export function etiquetaDeTeste(template, imp, hoje) {
+  const t = template ?? null;
+  const descricao = `TESTE REGEM - ${String(imp?.nome ?? 'etiquetadora').slice(0, 40)}`;
+  const codigo = '123456789012';
+  const campos = camposDaEtiqueta(t);
+  const val = {
+    loja: 'TESTE DE IMPRESSAO',
+    produto: descricao,
+    unidade: '',
+    fabricacao: `Fabricacao: ${dataBrEtq(hoje)}`,
+    compra: '',
+    status: 'Status: TESTE',
+    validade: `VALIDADE: ${dataBrEtq(hoje)}`,
+    responsavel: '',
+  };
+  let cabecalho = `@ETIQUETA:${t?.tamanho ?? '40x40'}`;
+  if (t?.modelo === 'moderno') {
+    const carga = {
+      m: 'moderno',
+      produto: limpoEtq(descricao, 60),
+      manip: hoje ? dataBrEtq(hoje) : '',
+      validade: dataBrEtq(hoje),
+      codigo: limpoEtq(codigo, 40),
+      cod: t?.codigoTipo === 'nenhum' ? 'nenhum' : 'qr',
+    };
+    if (campoVisivel(campos, 'loja')) carga.loja = limpoEtq(val.loja, 40);
+    if (campoVisivel(campos, 'status')) carga.status = limpoEtq('TESTE', 12);
+    cabecalho += `;v=2;d=${Buffer.from(JSON.stringify(carga), 'utf8').toString('base64url')}`;
+  }
+  const linhas = [cabecalho];
+  for (const c of campos) {
+    if (c.visivel === false) continue;
+    const texto = val[c.campo];
+    if (!texto) continue;
+    linhas.push(c.negrito ? `@B${texto}` : texto);
+  }
+  const tipo = t?.codigoTipo ?? 'code128';
+  if (tipo === 'qr') linhas.push(`@QR:${codigo}`);
+  else if (tipo && tipo !== 'nenhum') linhas.push(`@BARCODE:${tipo}:${codigo}`);
+  else linhas.push(codigo);
+  return linhas.join('\n');
+}
+
+/** Hoje (AAAA-MM-DD) no fuso da operação — o `hojeISO()` da API (V46/V144). */
+export function hojeNaOperacao(quando = new Date()) {
+  return quando.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+}
+
+/** O modelo da etiqueta da empresa neste banco (sem a tabela ou a coluna — base antiga —: o padrão do montador, 40x40). */
+export async function modeloDaEtiqueta(query, tenantId) {
+  try {
+    return (await query(SQL_MODELO_ETIQUETA, [tenantId])).rows[0] ?? null;
+  } catch (e) {
+    if (e?.code === '42P01' || e?.code === '42703') return null;
+    throw e;
+  }
+}
+
 /** O texto da via de teste mandada pela nuvem (o mesmo de antes). */
 export function conteudoDoTeste(p, quando = new Date()) {
   const linha = '-'.repeat(Number(p?.largura) === 58 ? 32 : 48);
@@ -339,9 +439,16 @@ export async function enfileirarTesteDoComando({ query, minha, soEsta, comandoId
   const { rows } = await query(SQL_TESTE_ALVOS, [minha ?? null, soEsta ?? null]);
   let gravadas = 0;
   let jaNaFila = 0;
+  // A etiquetadora recebe a ETIQUETA de teste com o modelo da empresa (IMP-R4-11, rodada 5) — lido uma vez por empresa.
+  const modelos = new Map();
+  const modeloDe = async (tenantId) => {
+    if (!modelos.has(tenantId)) modelos.set(tenantId, await modeloDaEtiqueta(query, tenantId));
+    return modelos.get(tenantId);
+  };
   for (const p of rows) {
     if (p.ativo === false) continue;
-    const r = await query(SQL_TESTE_INSERIR, [idDoJobDoComando(comandoId, p.id), p.tenant_id, p.unidade_id ?? null, p.id, conteudoDoTeste(p, quando)]);
+    const conteudo = ehDeEtiqueta(p) ? etiquetaDeTeste(await modeloDe(p.tenant_id), p, hojeNaOperacao(quando)) : conteudoDoTeste(p, quando);
+    const r = await query(SQL_TESTE_INSERIR, [idDoJobDoComando(comandoId, p.id), p.tenant_id, p.unidade_id ?? null, p.id, conteudo]);
     if (r.rowCount) gravadas++;
     else jaNaFila++;
   }
@@ -357,6 +464,12 @@ export async function enfileirarTesteDoComando({ query, minha, soEsta, comandoId
  *  • `jaNaFila` (a DANFE desta venda, ou deste comando, já está aqui) → ok, sem gravar outra;
  *  • gravou → ok.
  */
+//
+// Rodada 5 (IMP-R4-09): o início da espera ficava só na MEMÓRIA e saía no erro — o serviço reiniciado no minuto 19 recomeçava os
+// 20 min, e a confirmação do erro que se perdia fazia o comando voltar a esperar. Agora o início fica GRAVADO (o `sync-daemon`
+// guarda `semDestinoDesde` no sync_state, `danfe_esperando`) e, passado o prazo, o desfecho é FIXO: o erro se repete a cada
+// entrega até a nuvem aceitar a confirmação (só então o `sync-daemon` tira a anotação) — nem a impressora ativada depois do
+// prazo muda a resposta já dada.
 export function respostaDaDanfe({ temConteudo, alvo, gravou, jaNaFila, comandoId, agora, semDestinoDesde, prazoMs = PRAZO_IMPRESSORA_DESCER_MS }) {
   const chave = String(comandoId ?? '');
   if (!temConteudo) return { ok: false, resultado: 'não impresso: o comando da DANFE veio sem o texto' };
@@ -364,16 +477,90 @@ export function respostaDaDanfe({ temConteudo, alvo, gravou, jaNaFila, comandoId
     semDestinoDesde?.delete(chave);
     return { ok: true, resultado: 'DANFE já estava na fila' };
   }
+  const erro = {
+    ok: false,
+    resultado: `não impresso: nenhuma impressora de cupom ativa nesta loja em ${Math.round(prazoMs / 60000)} min — ative ou cadastre uma em Equipamentos (a DANFE desta nota não sai sozinha depois)`,
+  };
+  const anotado = semDestinoDesde?.get(chave);
+  if (Number.isFinite(anotado) && agora - anotado >= prazoMs) return erro; // o desfecho já decidido (fica até a nuvem confirmar)
   if (alvo) {
     semDestinoDesde?.delete(chave);
     return gravou ? { ok: true, resultado: 'DANFE enfileirada' } : { ok: true, resultado: 'DANFE já estava na fila' };
   }
-  if (!semDestinoDesde?.has(chave)) semDestinoDesde?.set(chave, agora);
+  if (!Number.isFinite(anotado)) semDestinoDesde?.set(chave, agora);
   const desde = semDestinoDesde?.get(chave) ?? agora;
   if (agora - desde < prazoMs) return { esperar: true };
-  semDestinoDesde?.delete(chave);
-  return {
-    ok: false,
-    resultado: `não impresso: nenhuma impressora de cupom ativa nesta loja em ${Math.round(prazoMs / 60000)} min — ative ou cadastre uma em Equipamentos (a DANFE desta nota não sai sozinha depois)`,
-  };
+  return erro;
+}
+
+/**
+ * O COMANDO "IMPRIMIR" NO SERVIDOR DA LOJA (etiqueta de validade, ordem de produção, via de etapa do KDS e o teste de etiquetadora
+ * feitos na nuvem) — saiu do `sync-daemon.mjs` para ter teste (rodada 5). Antes de gravar: sem impressora/texto é erro; recibo e
+ * 48 h (`antesDeGravarOComando`). Rodada 5 (IMP-R4-09): a impressora DESATIVADA ou de OUTRA loja não recebe o trabalho — o comando
+ * respondia "enfileirado" e o trabalho ficava na fila de um equipamento desativado; agora é ERRO com o motivo (o teste já recusava
+ * o mesmo destino). O trabalho DESTE comando já na fila (gravado antes de desativarem) segue "já estava na fila".
+ * `agora` = a hora da NUVEM (as 48 h); `agoraLocal` = a deste PC (a espera da impressora que ainda não desceu).
+ */
+export async function enfileirarImprimirDoComando({ query, minha, dados, comandoId, criadoEm, agora, agoraLocal = Date.now(), recibos, vistoSemImpressora }) {
+  const d = dados;
+  const falta = faltaNoComandoImprimir(d);
+  if (falta) return falta;
+  const antes = antesDeGravarOComando({ comandoId, criadoEm, agora, recibos });
+  if (antes) return antes;
+  const id = idDoJobDoComando(comandoId, d.equipamentoId);
+  const r = await query(SQL_JOB_DO_COMANDO, [
+    d.equipamentoId, minha ?? null, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo), id,
+  ]);
+  const base = { equipamentoId: d.equipamentoId, agora: agoraLocal, vistoSemImpressora };
+  if (r.rowCount) return respostaDoComandoImprimir({ ...base, gravou: true, impressoraExiste: true });
+  if ((await query(SQL_JOB_EXISTE, [id])).rowCount) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: true });
+  const imp = (await query(SQL_IMPRESSORA_DO_COMANDO, [d.equipamentoId])).rows[0];
+  if (!imp) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: false });
+  const daLoja = !minha || imp.unidade_id == null || String(imp.unidade_id) === String(minha);
+  if (imp.ativo !== false && daLoja) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: true }); // gravado por outro no meio
+  vistoSemImpressora?.delete(d.equipamentoId);
+  if (imp.ativo === false) {
+    return { ok: false, resultado: `não impresso: a impressora ${nomeDe(imp)} está desativada — ative em Equipamentos (ou escolha outra) e mande de novo` };
+  }
+  return { ok: false, resultado: `não impresso: a impressora ${nomeDe(imp)} não é da loja deste servidor — mande pela loja dela` };
+}
+
+/**
+ * O id do trabalho da DANFE de um comando (IMP-R4-08, rodada 5): só o COMANDO — nunca a impressora de agora. A DANFE sem comanda
+ * vai para a impressora de cupom PADRÃO; com o id "comando + impressora", trocar a padrão entre a 1ª entrega e a repetição (a
+ * confirmação à nuvem se perdeu) dava outro id e outra DANFE. Com o id só do comando, o destino fica o do 1º aceite.
+ */
+export function idDaDanfeDoComando(comandoId) {
+  return idDoJobDoComando(comandoId, 'danfe');
+}
+
+/**
+ * O COMANDO "IMPRIMIR DANFE" NO SERVIDOR DA LOJA (saiu do `sync-daemon.mjs` para ter teste — rodada 5). A impressora: a que
+ * imprimiu o cupom desta venda; senão uma de cupom da loja (a padrão primeiro) — `SQL_DANFE_ALVO`. Não grava outra DANFE quando:
+ *  • o comando tem RECIBO (este servidor já o tratou; a confirmação à nuvem se perdeu);
+ *  • a comanda já tem DANFE na fila;
+ *  • o trabalho DESTE comando já está na fila (id só do comando — IMP-R4-08), impresso ou não, mesmo com a padrão trocada.
+ * `query(sql, params)` → { rows, rowCount }. Devolve { ok, resultado } ou { esperar: true } (`respostaDaDanfe`).
+ */
+export async function enfileirarDanfeDoComando({ query, minha, dados, comandoId, agora, semDestinoDesde, recibos }) {
+  const conteudo = dados?.conteudo;
+  if (!conteudo) return respostaDaDanfe({ temConteudo: false, comandoId, agora, semDestinoDesde });
+  if (comandoId && recibos?.has(String(comandoId))) {
+    semDestinoDesde?.delete(String(comandoId));
+    return { ok: true, resultado: 'já tratado por este servidor (o mesmo comando, repetido): não imprime de novo' };
+  }
+  const comandaId = dados?.comandaId ?? null;
+  const jaNaFila = (await query(SQL_JOB_EXISTE, [idDaDanfeDoComando(comandoId)])).rowCount > 0
+    || (comandaId ? (await query(SQL_DANFE_JA_NA_FILA, [comandaId])).rowCount > 0 : false);
+  if (jaNaFila) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde });
+  // Passado o prazo, o desfecho (erro) já foi dado: nada se grava — nem com a impressora que apareceu depois (IMP-R4-09, rodada 5).
+  const anotado = semDestinoDesde?.get(String(comandoId));
+  if (Number.isFinite(anotado) && agora - anotado >= PRAZO_IMPRESSORA_DESCER_MS) {
+    return respostaDaDanfe({ temConteudo: true, alvo: null, comandoId, agora, semDestinoDesde });
+  }
+  const alvo = (await query(SQL_DANFE_ALVO, [comandaId, minha ?? null])).rows[0]?.id ?? null;
+  const gravou = alvo
+    ? (await query(SQL_DANFE_DO_COMANDO, [alvo, minha ?? null, comandaId, conteudo, idDaDanfeDoComando(comandoId), idDoJobDoComando(comandoId, alvo)])).rowCount > 0
+    : false;
+  return respostaDaDanfe({ temConteudo: true, alvo, gravou, comandoId, agora, semDestinoDesde });
 }
