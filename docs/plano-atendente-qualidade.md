@@ -66,6 +66,12 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   situações — **[confirmar]**). Roda com a chave da distribuição, nunca a da loja.
 - **Portão**: toda mudança nas instruções ou nas ferramentas passa pela avaliação sem piorar caso nenhum (como a do Mister —
   `docs/plano-mister.md`).
+- **Protótipo para aprovar (01/12): `mockups/regem-avaliacao-atendente.html`** — a aba "Atendente" no Console da distribuição,
+  uma conversa avaliada, o catálogo em código, como a nota sai e as decisões AV-1 a AV-7 (a recomendada primeiro). Levantado no
+  código: a avaliação do Mister dá o formato (a tabela da rodada, o botão da Diretoria, uma rodada por vez, o custo medido, a
+  comparação "sem errada nova"); falta o catálogo em código, o cliente simulado, a juíza e um canal que monte o pedido de verdade
+  sem enviar nada (o `teste:` de hoje não monta pedido e o telefone manda ao cliente). Fases A1 (o motor, mig 539 só nuvem), A2
+  (o cliente simulado e a juíza) e A3 (a tela e o portão).
 
 ### Q2 — Triagem como no pronto-socorro (protótipo para aprovar + migration)
 

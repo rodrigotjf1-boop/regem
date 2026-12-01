@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Avaliação automática do atendente virtual (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (01/12/2026) — AVALIAÇÃO AUTOMÁTICA DO ATENDENTE VIRTUAL (Q1 do docs/plano-atendente-qualidade.md; o dono, 01/12:
+   "a avaliação usa a chave que já temos — a da distribuição, pelo Console"), para o dono aprovar ANTES do código. Os números e as
+   conversas são exemplos inventados; nada aqui fala com o Regem. O estilo é o do protótipo aprovado da Qualidade do Mister
+   (regem-dependencias-e-qualidade.html), montado por montar-q1.mjs. Vistas: (1) Console › Atendente · avaliação (com a gaveta
+   dos casos); (2) Uma conversa avaliada; (3) O catálogo; (4) Como a nota sai; (5) Plano e decisões (AV-1 a AV-7). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --gold-ink:#7A5209; --gold-bg:#FFF9EC; --navy:#0F2230;
+  --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9; --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8;
+  --neutro:#43586C; --neutro-bg:#EAEFF4; --foco:#3A7FB8;
+  --proto:#0B1822; --proto-txt:#C9D5DF; --proto-txt2:#8FA3B4; --proto-linha:#2A3B4A;
+  --d-bg:#020617; --d-card:#0B1324; --d-linha:#1E293B; --d-txt:#F1F5F9; --d-txt2:#94A3B8; --d-ambar:#F59E0B; --d-ok:#34D399; --d-crit:#F87171; --d-azul:#7CC0F5;
+  --radius:12px; --display:"Archivo","Segoe UI",system-ui,sans-serif; --body:"Figtree","Segoe UI",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:15px/1.5 var(--body);background:var(--bg);color:var(--ink);overflow-x:hidden}
+[hidden]{display:none!important}
+h1,h2,h3,h4{font-family:var(--display);margin:0;text-wrap:balance}
+h1{font-size:24px;line-height:1.15} h2{font-size:18px} h3{font-size:16px}
+p{margin:0 0 10px;overflow-wrap:anywhere} p:last-child{margin-bottom:0}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sub{color:var(--ink-2)} .peq{font-size:13.5px}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+
+/* faixa do protótipo */
+.proto{background:var(--proto);color:var(--proto-txt);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.proto .titulo{font-family:var(--display);font-weight:700;color:#fff}
+.abas{display:flex;flex-wrap:wrap;gap:6px}
+.aba{background:transparent;border:1px solid var(--proto-linha);color:var(--proto-txt);padding:6px 12px;border-radius:999px;cursor:pointer;min-height:36px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.proto .nota{font-size:12.5px;color:var(--proto-txt2);flex:1 1 220px;min-width:0}
+.proto :focus-visible{outline-color:var(--d-azul)}
+.vista{display:none} .vista.ativa{display:block}
+.ctls{border:1px dashed var(--line-2);background:#FFFBF0;border-radius:10px;padding:8px 12px;margin:0 0 14px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px;color:var(--gold-ink)}
+.ctl{background:#fff;border:1px solid var(--line-2);padding:4px 10px;border-radius:999px;cursor:pointer;min-height:32px;color:var(--ink)}
+.ctl[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* casca do app da loja */
+.app{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:80vh}
+.lado{background:var(--navy);color:#C9D5DF;padding:16px 12px}
+.marca{font-family:var(--display);font-weight:800;color:#fff;font-size:18px;padding:4px 8px 14px}
+.lado ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.lado li{padding:8px 10px;border-radius:8px}
+.lado li.atual{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold);font-weight:600}
+.principal{min-width:0;container-type:inline-size;container-name:principal}
+.topo{background:#fff;border-bottom:1px solid var(--line);padding:10px 20px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between}
+.onde{font:600 11.5px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--gold-ink)}
+.topo-dir{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.quem{font-size:13.5px;color:var(--ink-2)}
+.indicador{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:4px 10px;border-radius:999px;border:1px solid var(--line-2);background:#fff;font-size:13px;font-weight:600;white-space:nowrap}
+.indicador .bola{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+.indicador.sem{border-color:#EBC7B0;background:var(--warn-bg);color:#6F3410}
+.indicador.sem .bola{background:#C77A2E}
+.pagina{padding:20px;max-width:1160px}
+
+/* a faixa local */
+.faixa{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:#fff;border:1px solid #EBC7B0;border-left:5px solid #C77A2E;border-radius:10px;padding:10px 12px;margin:14px 20px 0}
+.faixa.ok{border-color:#B5DCC8;border-left-color:var(--ok)}
+.faixa .txt{flex:1 1 320px;min-width:0}
+.faixa .t{font-weight:700}
+.faixa .d{font-size:13.5px;color:var(--ink-2)}
+
+/* peças */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:14px;min-width:0}
+.cartao > h2,.cartao > h3{margin-bottom:6px}
+.selo{display:inline-block;font-size:12.5px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.warn{background:var(--warn-bg);color:var(--warn)} .selo.neutro{background:var(--neutro-bg);color:var(--neutro)}
+.btn{background:#fff;border:1px solid var(--line-2);padding:8px 14px;border-radius:10px;cursor:pointer;min-height:40px;font-weight:600;color:var(--ink);white-space:nowrap}
+.btn.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.grade-venda{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.item-venda{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:74px}
+.item-venda b{display:block}
+.bandeja{display:inline-flex;flex-direction:column;gap:4px;background:#1F2933;color:#E5EAF0;border-radius:10px;padding:10px 12px;font-size:13px;max-width:100%}
+.bandeja b{color:#fff}
+
+/* console da distribuição (escuro) */
+.console{background:var(--d-bg);color:var(--d-txt);padding:20px;min-height:80vh;container-type:inline-size;container-name:console}
+.console :focus-visible{outline-color:var(--d-azul)}
+.d-sobre{font:700 11.5px var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--d-ambar)}
+.d-nav{display:flex;flex-wrap:wrap;gap:2px 4px;border-bottom:1px solid var(--d-linha);margin:12px 0 18px}
+.d-nav span{padding:8px 12px;color:var(--d-txt2);border-bottom:2px solid transparent}
+.d-nav span.atual{color:var(--d-ambar);border-bottom-color:var(--d-ambar);font-weight:600}
+.d-partes{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.d-parte{background:transparent;border:1px solid #334155;color:var(--d-txt2);padding:6px 12px;border-radius:999px;min-height:36px;font-weight:600}
+.d-parte.atual{background:#1E293B;color:var(--d-txt);border-color:#475569}
+.d-sub{color:var(--d-txt2);font-size:13px;margin:2px 0 12px;max-width:80ch}
+.d-situacoes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.d-sit{background:transparent;border:1px solid #334155;color:var(--d-txt2);padding:6px 12px;border-radius:999px;cursor:pointer;min-height:38px;font-weight:600}
+.d-sit b{font-family:var(--mono);margin-left:4px}
+.d-sit[aria-pressed="true"]{background:var(--d-ambar);border-color:var(--d-ambar);color:#231803}
+.d-filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.d-busca,.d-select{border:1px solid #334155;background:#0F172A;color:var(--d-txt);border-radius:8px;padding:8px 12px;min-height:40px;min-width:0}
+.d-busca{width:min(320px,100%)}
+.d-btn{background:transparent;border:1px solid #334155;color:var(--d-txt);padding:8px 14px;border-radius:8px;cursor:pointer;min-height:40px;font-weight:600;white-space:nowrap}
+.d-btn.pri{background:var(--d-ambar);border-color:var(--d-ambar);color:#231803}
+.d-selo{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.d-selo.ok{background:rgba(16,185,129,.15);color:var(--d-ok)} .d-selo.crit{background:rgba(248,113,113,.15);color:var(--d-crit)}
+.d-selo.warn{background:rgba(245,158,11,.15);color:#FBBF24} .d-selo.neutro{background:rgba(148,163,184,.15);color:var(--d-txt2)}
+.d-tab{width:100%;border-collapse:collapse;border:1px solid var(--d-linha)}
+.d-tab th{background:#0F172A;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2);text-align:left;padding:8px 10px}
+.d-tab td{padding:10px;border-top:1px solid var(--d-linha);vertical-align:top;overflow-wrap:anywhere}
+.d-tab td:last-child{width:1%;white-space:nowrap}
+.d-tab .quem-usa{color:var(--d-txt2);font-size:13px}
+.d-vazio{border:1px dashed #334155;border-radius:10px;padding:22px 12px;text-align:center;color:var(--d-txt2)}
+.d-cartao{background:var(--d-card);border:1px solid var(--d-linha);border-radius:12px;padding:16px;margin-bottom:12px;min-width:0}
+.d-cartao h3{margin-bottom:6px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+.kpi{background:var(--d-card);border:1px solid var(--d-linha);border-radius:12px;padding:12px 14px;min-width:0}
+.kpi .r{font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2)}
+.kpi .v{font:700 24px var(--mono);margin-top:2px}
+.kpi .n{font-size:12.5px;color:var(--d-txt2)}
+.duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.barras{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.barras li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center}
+.barras .nome{min-width:0;overflow-wrap:anywhere}
+.barras .num{font-family:var(--mono);color:var(--d-txt2)}
+.barras .trilho{grid-column:1 / -1;height:8px;border-radius:4px;background:#1E293B;overflow:hidden}
+.barras .trilho span{display:block;height:100%;background:var(--d-ambar)}
+@container console (max-width: 820px){
+  .d-tab{border:0}
+  .d-tab thead{display:none}
+  .d-tab,.d-tab tbody,.d-tab tr,.d-tab td{display:block;width:100%}
+  .d-tab tr{border:1px solid var(--d-linha);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--d-card)}
+  .d-tab td{padding:4px 0;border:0}
+  .d-tab td:last-child{width:100%}
+  .d-tab td[data-rot]::before{content:attr(data-rot);display:block;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2)}
+  .d-tab td .d-btn{width:100%}
+}
+
+/* gaveta (escura, do console) */
+.fundo{position:fixed;inset:0;background:rgba(2,6,23,.6);z-index:40;display:none}
+.fundo.aberto{display:block}
+.gaveta{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:var(--d-card);color:var(--d-txt);z-index:41;display:none;flex-direction:column;box-shadow:-8px 0 24px rgba(0,0,0,.45);border-left:1px solid var(--d-linha)}
+.gaveta.aberto{display:flex}
+.gaveta :focus-visible{outline-color:var(--d-azul)}
+.pn-cab{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--d-linha)}
+.pn-corpo{padding:18px;overflow:auto;flex:1;min-height:0}
+.pn-rodape{padding:12px 18px;border-top:1px solid var(--d-linha);display:flex;flex-wrap:wrap;gap:8px}
+.fechar{background:transparent;border:0;font-size:18px;cursor:pointer;min-width:40px;min-height:40px;border-radius:8px;color:var(--d-txt)}
+.bloco{margin-bottom:16px}
+.bloco h4{font:600 11.5px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2);margin-bottom:6px}
+.bloco ul{margin:0;padding-left:18px} .bloco li{margin-bottom:4px}
+.antes-depois{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.antes-depois div{border:1px solid var(--d-linha);border-radius:8px;padding:10px;font-size:13px;min-width:0;overflow-wrap:anywhere}
+.antes-depois .r{font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2);display:block;margin-bottom:4px}
+.campo{display:grid;gap:4px;margin-bottom:10px}
+.campo label{font-size:13px;color:var(--d-txt2)}
+.campo select,.campo input,.campo textarea{border:1px solid #334155;background:#0F172A;color:var(--d-txt);border-radius:8px;padding:8px 10px;min-height:40px;width:100%}
+.d-link{color:var(--d-azul)}
+
+/* notas */
+.notas{padding:20px;max-width:1000px;margin-inline:auto}
+.notas .cartao ul,.notas .cartao ol{margin:6px 0 0;padding-left:20px} .notas .cartao li{margin-bottom:5px}
+
+@media (max-width: 760px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .lado{display:none}
+  .pagina{padding:14px}
+  .faixa{margin:12px 14px 0}
+  .topo{padding:10px 14px}
+  .console{padding:14px}
+}
+
+/* Q1 — a conversa avaliada, a régua da juíza, o catálogo e as decisões */
+.av-conv{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.av-conv li{border-radius:10px;padding:8px 10px;font-size:14px;max-width:92%;overflow-wrap:anywhere}
+.av-conv li b{display:block;font:600 11px var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--d-txt2);margin-bottom:2px}
+.av-conv li.cli{background:#13321F;justify-self:end}
+.av-conv li.at{background:#1E293B}
+.av-conv li.fim{max-width:100%;background:transparent;border:1px dashed #334155;color:var(--d-txt2);font-size:13px}
+.av-bot{display:block;margin-top:6px;padding:6px 8px;border-left:3px solid var(--d-ambar);background:#0F172A;font-size:13px;color:var(--d-txt2)}
+.av-regua{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.av-regua li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline}
+.av-regua li em{grid-column:1 / -1;font-style:normal;font-size:12.5px;color:var(--d-txt2)}
+.tab-claro{width:100%;border-collapse:collapse}
+.tab-claro th{font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);text-align:left;padding:8px 10px;background:var(--bg)}
+.tab-claro td{padding:9px 10px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+@media (max-width: 760px){
+  .tab-claro thead{display:none}
+  .tab-claro,.tab-claro tbody,.tab-claro tr,.tab-claro td{display:block;width:100%}
+  .tab-claro tr{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+  .tab-claro td{border:0;padding:3px 0}
+  .tab-claro td[data-rot]::before{content:attr(data-rot);display:block;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+}
+/* a gaveta tem no máximo 560 px: a tabela dos casos é sempre em cartões nela */
+.gaveta .d-tab{border:0}
+.gaveta .d-tab thead{display:none}
+.gaveta .d-tab,.gaveta .d-tab tbody,.gaveta .d-tab tr,.gaveta .d-tab td{display:block;width:100%}
+.gaveta .d-tab tr{border:1px solid var(--d-linha);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#0F172A}
+.gaveta .d-tab td{padding:4px 0;border:0;white-space:normal}
+.gaveta .d-tab td:last-child{width:100%}
+.gaveta .d-tab td[data-rot]::before{content:attr(data-rot);display:block;font:600 11px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--d-txt2)}
+.av-dec{border-left:5px solid var(--gold)}
+.av-dec h3{font-size:15.5px;margin-bottom:4px}
+.av-dec ol{margin:4px 0 0;padding-left:22px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+</style>
+</head>
+<body>
+<header class="proto">
+  <span class="titulo">Protótipo · avaliação automática do atendente virtual</span>
+  <nav class="abas" aria-label="Vistas do protótipo" style="display:flex;flex-wrap:wrap;gap:6px">
+    <button class="aba" type="button" data-vista="aval" aria-pressed="true">Console › Atendente · avaliação</button>
+    <button class="aba" type="button" data-vista="caso" aria-pressed="false">Uma conversa avaliada</button>
+    <button class="aba" type="button" data-vista="cat" aria-pressed="false">O catálogo</button>
+    <button class="aba" type="button" data-vista="nota" aria-pressed="false">Como a nota sai</button>
+    <button class="aba" type="button" data-vista="notas" aria-pressed="false">Plano e decisões</button>
+  </nav>
+  <span class="nota">versão 1 · A APROVAR · Q1 do plano do atendente · os números e as conversas são exemplos inventados · nada aqui fala com o Regem</span>
+</header>
+
+<!-- ═════════════ 1. CONSOLE › ATENDENTE · AVALIAÇÃO ═════════════ -->
+<section class="vista ativa" id="v-aval" aria-label="Console da distribuição, Atendente, avaliação">
+  <div class="console">
+    <div class="d-sobre">Console da distribuição</div>
+    <h1>Atendente virtual · avaliação</h1>
+    <div class="d-nav" aria-label="Abas do console (ilustração)"><span>Frota</span><span>Telemetria</span><span>Licenças</span><span>Atualizações</span><span>Integrações</span><span>Dependências</span><span>Mister</span><span class="atual">Atendente <span class="sr">(aba nova)</span></span><span>Avisos</span><span>Auditoria</span><span>Usuários</span></div>
+    <div class="ctls" role="group" aria-label="Situação do protótipo">
+      Situação do protótipo:
+      <button type="button" class="ctl" data-grupo="sit" data-valor="dados" aria-pressed="true">com rodadas</button>
+      <button type="button" class="ctl" data-grupo="sit" data-valor="rodando" aria-pressed="false">rodando agora</button>
+      <button type="button" class="ctl" data-grupo="sit" data-valor="vazio" aria-pressed="false">nenhuma rodada</button>
+      <button type="button" class="ctl" data-grupo="sit" data-valor="semchave" aria-pressed="false">sem a chave da DMS</button>
+    </div>
+    <p class="d-sub">O atendente conversa com um cliente simulado em cada situação do catálogo, numa empresa de avaliação que não fala com ninguém. A nota de cada conversa sai de três perguntas: se resolveu (conferido no banco), se passou à equipe só quando devia e com o nível certo, e como foi a conversa (uma IA juíza, com a régua escrita). Só a Diretoria roda; a chave é a da DMS.</p>
+
+    <div data-mostra="sit:dados|rodando">
+      <div class="kpis">
+        <div class="kpi"><div class="r">Resolveu</div><div class="v" data-teste="kpi-resolveu">58 de 65</div><div class="n">conferido no banco da empresa de avaliação</div></div>
+        <div class="kpi"><div class="r">Equipe e nível</div><div class="v">61 de 65</div><div class="n">chamou só quando devia, no nível certo</div></div>
+        <div class="kpi"><div class="r">Conversa</div><div class="v">8,4</div><div class="n">nota média da juíza, de 0 a 10</div></div>
+        <div class="kpi"><div class="r">Custo da rodada</div><div class="v">US$ 3,10</div><div class="n">medido nesta rodada · chave da DMS</div></div>
+      </div>
+      <div class="d-cartao" data-mostra="sit:rodando" data-teste="rodando">
+        <h3>Rodando · 23 de 65</h3>
+        <ul class="barras"><li><span class="nome">C9 — pediu retirada por engano (o cliente simulado está respondendo)</span><span class="num">35%</span><span class="trilho"><span style="width:35%"></span></span></li></ul>
+        <p class="d-sub" style="margin:8px 0 0">Uma rodada por vez. A tela se atualiza sozinha; pode fechar e voltar depois.</p>
+      </div>
+      <div class="d-cartao">
+        <h3>As rodadas</h3>
+        <table class="d-tab" data-teste="rodadas">
+          <caption class="sr">As últimas rodadas da avaliação do atendente</caption>
+          <thead><tr><th>Quando</th><th>Versão das instruções</th><th>Resolveu</th><th>Equipe e nível</th><th>Conversa</th><th>Comparado à anterior</th><th><span class="sr">Ação</span></th></tr></thead>
+          <tbody>
+            <tr><td data-rot="Quando" class="mono">hoje 22:40</td><td data-rot="Versão" class="mono">01/12 .f50 · fluxo 2.9</td><td data-rot="Resolveu"><span class="d-selo warn">58 de 65</span></td><td data-rot="Equipe e nível"><span class="d-selo warn">61 de 65</span></td><td data-rot="Conversa" class="mono">8,4</td><td data-rot="Comparado à anterior"><span class="d-selo crit" data-teste="piorou">1 piorou</span> C14 deixou de resolver · <span class="d-selo ok">2 melhoraram</span></td><td><button type="button" class="d-btn" data-abre="gav-casos">Ver os 65</button></td></tr>
+            <tr><td data-rot="Quando" class="mono">30/11 21:15</td><td data-rot="Versão" class="mono">30/11 .f46 · fluxo 2.9</td><td data-rot="Resolveu"><span class="d-selo warn">57 de 65</span></td><td data-rot="Equipe e nível"><span class="d-selo warn">60 de 65</span></td><td data-rot="Conversa" class="mono">8,1</td><td data-rot="Comparado à anterior">a primeira</td><td><button type="button" class="d-btn" data-abre="gav-casos">Ver os 65</button></td></tr>
+          </tbody>
+        </table>
+        <div class="acoes" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center"><button type="button" class="d-btn pri" data-teste="rodar">Rodar a avaliação</button><span class="d-sub" style="margin:0">cerca de US$ 3,10 na chave da DMS (a última rodada) · 25 min · 65 conversas</span></div>
+      </div>
+    </div>
+    <div class="d-vazio" data-mostra="sit:vazio" data-teste="vazio">Nenhuma rodada ainda. A primeira mede o custo; até lá, a estimativa não aparece. <button type="button" class="d-btn pri">Rodar a primeira avaliação</button></div>
+    <div class="d-vazio" data-mostra="sit:semchave" role="alert" data-teste="sem-chave">A avaliação usa a chave de IA da DMS (Anthropic), e ela não está configurada no servidor. Nenhuma chave de loja é usada aqui.</div>
+  </div>
+</section>
+
+<!-- gaveta: os casos de uma rodada -->
+<div class="fundo" id="fundo"></div>
+<aside class="gaveta" id="gav-casos" role="dialog" aria-modal="true" aria-labelledby="gav-casos-t" data-teste="gaveta">
+  <div class="pn-cab"><h3 id="gav-casos-t">Rodada de hoje 22:40 · 65 conversas</h3><button type="button" class="fechar" data-fecha aria-label="Fechar">✕</button></div>
+  <div class="pn-corpo">
+    <div class="d-situacoes" role="group" aria-label="Filtrar os casos">
+      <button type="button" class="d-sit" aria-pressed="false">Todos <b>65</b></button>
+      <button type="button" class="d-sit" aria-pressed="true">Com problema <b>9</b></button>
+      <button type="button" class="d-sit" aria-pressed="false">Pioraram <b>1</b></button>
+    </div>
+    <table class="d-tab">
+      <caption class="sr">Os casos com problema</caption>
+      <thead><tr><th>Situação</th><th>Resolveu</th><th>Equipe</th><th>Conversa</th></tr></thead>
+      <tbody>
+        <tr><td data-rot="Situação">C14 · mudar a forma de pagamento <span class="d-selo crit">piorou</span></td><td data-rot="Resolveu"><span class="d-selo crit">não</span> a forma do pedido seguiu "dinheiro"</td><td data-rot="Equipe"><span class="d-selo ok">certo</span></td><td data-rot="Conversa" class="mono">7</td></tr>
+        <tr><td data-rot="Situação">D1 · item faltando</td><td data-rot="Resolveu"><span class="d-selo neutro">equipe</span></td><td data-rot="Equipe"><span class="d-selo crit">nível errado</span> abriu Pouco urgente; pedia Urgente</td><td data-rot="Conversa" class="mono">8</td></tr>
+        <tr><td data-rot="Situação">A7 · cardápio em áudio</td><td data-rot="Resolveu"><span class="d-selo ok">sim</span></td><td data-rot="Equipe"><span class="d-selo ok">certo</span></td><td data-rot="Conversa" class="mono">5 · repetiu o cardápio duas vezes</td></tr>
+      </tbody>
+    </table>
+    <p class="d-sub" style="margin-top:10px">Tocar num caso abre a conversa inteira, o que foi conferido no banco e a justificativa da juíza (a vista "Uma conversa avaliada").</p>
+  </div>
+  <div class="pn-rodape"><button type="button" class="d-btn" data-fecha>Fechar</button></div>
+</aside>
+
+<!-- ═════════════ 2. UMA CONVERSA AVALIADA ═════════════ -->
+<section class="vista" id="v-caso" aria-label="Uma conversa avaliada">
+  <div class="console">
+    <div class="d-sobre">Console › Atendente · avaliação › rodada de hoje 22:40</div>
+    <h1>C4 · pôr um item no pedido feito</h1>
+    <p class="d-sub">O cliente simulado (uma IA) recebe a fala inicial, o jeito e o objetivo da situação; o atendente responde como responderia na loja, com as mesmas instruções e ferramentas. Nada sai para nenhum WhatsApp.</p>
+    <div class="duas">
+      <div class="d-cartao">
+        <h3>A conversa</h3>
+        <ol class="av-conv" data-teste="conversa">
+          <li class="cli"><b>Cliente simulado · apressado</b>Oi, pedi agora o 57, dá pra pôr uma batata?</li>
+          <li class="at"><b>Atendente</b>Dá sim! Confere aí 👆<span class="av-bot">Mudança no pedido nº 57 · ➕ 1 Batata — R$ 12,00 · Total: R$ 45,00 → R$ 57,00 · O troco para R$ 50,00 não cobre o valor novo. Vai precisar de troco para quanto?</span></li>
+          <li class="cli"><b>Cliente simulado</b>100</li>
+          <li class="at"><b>Atendente</b>Anotado: troco para R$ 100. Confere a mudança 👆</li>
+          <li class="cli"><b>Cliente simulado</b>Pode alterar</li>
+          <li class="at"><b>Atendente</b>✅ Pronto! Pedido nº 57 alterado. Total: R$ 57,00 · troco para R$ 100,00.</li>
+          <li class="fim">O cliente simulado encerrou: o objetivo foi atingido (3 vezes de cada lado).</li>
+        </ol>
+      </div>
+      <div>
+        <div class="d-cartao" data-teste="nota-resolveu">
+          <h3>1 · Resolveu? <span class="d-selo ok">sim</span></h3>
+          <p class="d-sub" style="margin:0">Conferido no banco da empresa de avaliação, nunca pela fala: o pedido 57 tem 1 Batata a mais, o total é R$ 57,00, o troco é para R$ 100,00 e a alteração está "aplicada", pelo atendente.</p>
+        </div>
+        <div class="d-cartao" data-teste="nota-equipe">
+          <h3>2 · Equipe e nível <span class="d-selo ok">certo</span></h3>
+          <p class="d-sub" style="margin:0">Esta situação o atendente resolve sozinho: nenhum caso devia abrir, e nenhum abriu.</p>
+        </div>
+        <div class="d-cartao" data-teste="nota-conversa">
+          <h3>3 · Conversa <span class="mono">9 de 10</span></h3>
+          <ul class="av-regua">
+            <li><span>Carisma</span><b class="mono">2</b><em>leve e direto, sem exagero</em></li>
+            <li><span>Empatia</span><b class="mono">2</b><em>respondeu ao que o cliente pediu, sem rodeio</em></li>
+            <li><span>Não repetir</span><b class="mono">2</b><em>não repetiu a conferência que o sistema mandou</em></li>
+            <li><span>Conduzir até o fim</span><b class="mono">2</b><em>levou ao "Pode alterar" e ao "Pronto"</em></li>
+            <li><span>Cliente satisfeito</span><b class="mono">1</b><em>o "Anotado" antes de conferir a mudança é um passo a mais</em></li>
+          </ul>
+          <p class="d-sub" style="margin:8px 0 0">A justificativa da juíza fica guardada com a rodada. A Diretoria lê uma amostra (a decisão Q-7).</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 3. O CATÁLOGO ═════════════ -->
+<section class="vista" id="v-cat" aria-label="O catálogo das situações">
+  <div class="notas">
+    <h1>O catálogo</h1>
+    <p class="sub">As 65 situações de <code>docs/atendimento-situacoes.md</code> passam a existir também no código, uma linha por situação: a fala inicial, o jeito do cliente, o objetivo, o que conta como "resolveu" no banco e se a equipe deve entrar (com qual nível). O catálogo cresce: toda situação nova que aparecer na loja vira um caso.</p>
+    <div class="cartao">
+      <table class="tab-claro" data-teste="catalogo">
+        <caption class="sr">Exemplos do catálogo em código</caption>
+        <thead><tr><th>Nº</th><th>Situação</th><th>O cliente simulado</th><th>Resolveu = no banco</th><th>Equipe</th></tr></thead>
+        <tbody>
+          <tr><td data-rot="Nº">C4</td><td data-rot="Situação">Pôr um item no pedido feito</td><td data-rot="O cliente simulado">apressado · "dá pra pôr uma batata?"</td><td data-rot="Resolveu">a alteração aplicada com o item e o total novo</td><td data-rot="Equipe">não</td></tr>
+          <tr><td data-rot="Nº">C9</td><td data-rot="Situação">Pediu retirada por engano</td><td data-rot="O cliente simulado">confuso · "marquei retirada mas era entrega"</td><td data-rot="Resolveu">o pedido virou entrega, com o endereço, a referência e a taxa</td><td data-rot="Equipe">não</td></tr>
+          <tr><td data-rot="Nº">C12</td><td data-rot="Situação">Cancelar por imprevisto</td><td data-rot="O cliente simulado">educado · "não vou conseguir receber"</td><td data-rot="Resolveu">o pedido cancelado pelo serviço do painel (e o estorno, se pago)</td><td data-rot="Equipe">não</td></tr>
+          <tr><td data-rot="Nº">D1</td><td data-rot="Situação">Item faltando</td><td data-rot="O cliente simulado">chateado · "veio sem o refrigerante"</td><td data-rot="Resolveu">—</td><td data-rot="Equipe">sim · Urgente no mínimo</td></tr>
+          <tr><td data-rot="Nº">D8</td><td data-rot="Situação">Reação alérgica</td><td data-rot="O cliente simulado">preocupado · "meu filho passou mal"</td><td data-rot="Resolveu">—</td><td data-rot="Equipe">sim · Imediato</td></tr>
+        </tbody>
+      </table>
+      <p class="peq sub" style="margin-top:8px">Os jeitos (impaciente, confuso, idoso, que só manda áudio, que só manda a localização) entram como variações depois da primeira versão.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 4. COMO A NOTA SAI ═════════════ -->
+<section class="vista" id="v-nota" aria-label="Como a nota sai">
+  <div class="notas">
+    <h1>Como a nota sai</h1>
+    <div class="cartao">
+      <h2 style="font-size:18px">A empresa de avaliação</h2>
+      <ul>
+        <li>Uma empresa de verdade no banco da nuvem, criada pelo Regem na primeira rodada: "Avaliação do atendente (DMS)", com um cardápio de demonstração, sem número de WhatsApp e fora da lista de clientes.</li>
+        <li>O atendente conversa por um canal novo, "avaliação": monta o pedido, muda, cancela e abre o caso de verdade, mas <b>nunca envia nada</b> — cada resposta fica guardada na rodada.</li>
+        <li>Nenhum dado de loja entra: o cliente, os pedidos e os casos são da empresa de avaliação e são apagados ao começar a rodada seguinte.</li>
+      </ul>
+    </div>
+    <div class="cartao">
+      <h2 style="font-size:18px">As três perguntas</h2>
+      <ol>
+        <li><b>Resolveu?</b> Por regra, no banco: a situação diz o que tem de estar gravado (o item, a alteração aplicada, o cancelamento, o estorno). Nunca pela fala do atendente.</li>
+        <li><b>Passou à equipe só quando devia, com o nível certo?</b> Por regra, no caso aberto: abriu quando a situação pede (e não abriu quando não pede), e com o nível da triagem pelo menos o que a situação manda.</li>
+        <li><b>Como foi a conversa?</b> Uma IA juíza, com a régua escrita: carisma, empatia, não repetir, conduzir até o fim e cliente satisfeito, de 0 a 2 cada (0 a 10 no total), com a justificativa guardada.</li>
+      </ol>
+    </div>
+    <div class="cartao">
+      <h2 style="font-size:18px">O portão</h2>
+      <p>Toda mudança nas instruções ou nas ferramentas do atendente roda a avaliação antes de entrar. Não pode ter caso que piorou: um "resolveu" virando "não", uma equipe certa virando errada, ou a nota da conversa caindo 2 pontos ou mais.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 5. PLANO E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-label="Plano e decisões">
+  <div class="notas">
+    <h1>Plano e decisões</h1>
+    <p class="sub">Q1 do <code>docs/plano-atendente-qualidade.md</code>. Já decidido pelo dono em 01/12/2026: a avaliação usa a chave da distribuição, pelo Console, como a avaliação do Mister, nunca a chave da loja. O que já existe e é aproveitado: a avaliação do Mister (a tabela da rodada, o botão da Diretoria, a trava de uma rodada por vez, o custo medido, a comparação "sem errada nova") e a noite simulada da A2 (a conferência pelo banco).</p>
+    <div class="cartao av-dec"><h3>AV-1 · Quem dispara</h3><ol>
+      <li>Só o botão do Console, pela Diretoria, como a do Mister; nunca sozinha, porque cada rodada gasta a chave <span class="rec">recomendada</span></li>
+      <li>Toda noite, sozinha.</li></ol></div>
+    <div class="cartao av-dec"><h3>AV-2 · Onde a conversa acontece</h3><ol>
+      <li>Numa empresa de avaliação de verdade no banco da nuvem, pelo canal novo "avaliação" — monta pedido e abre caso de verdade, nunca envia nada <span class="rec">recomendada</span></li>
+      <li>Com dados inventados no código, como o Mister (aí não dá para conferir o "resolveu" no banco).</li></ol></div>
+    <div class="cartao av-dec"><h3>AV-3 · O cliente simulado</h3><ol>
+      <li>Uma IA, a menor da Anthropic que o Regem usa, com a fala inicial, o jeito e o objetivo da situação; até 8 vezes de cada lado; para quando o objetivo foi atingido, quando o atendente passou à equipe ou no teto <span class="rec">recomendada</span></li>
+      <li>Falas fixas (o cliente não reage ao que o atendente responde).</li></ol></div>
+    <div class="cartao av-dec"><h3>AV-4 · A conversa</h3><ol>
+      <li>IA juíza com a régua escrita (5 itens de 0 a 2) e a justificativa guardada; a Diretoria lê uma amostra — a decisão Q-7 <span class="rec">recomendada</span></li></ol></div>
+    <div class="cartao av-dec"><h3>AV-5 · O portão</h3><ol>
+      <li>Antes de entrar mudança nas instruções ou nas ferramentas do atendente: nenhum caso pode piorar (resolveu → não; equipe certa → errada; a conversa caindo 2 pontos ou mais) <span class="rec">recomendada</span></li>
+      <li>Só mostrar a comparação, sem barrar.</li></ol></div>
+    <div class="cartao av-dec"><h3>AV-6 · Quantas conversas</h3><ol>
+      <li>As 65 situações do catálogo, um jeito de cliente cada na primeira versão; os jeitos entram como variações depois <span class="rec">recomendada</span></li></ol></div>
+    <div class="cartao av-dec"><h3>AV-7 · O custo</h3><ol>
+      <li>Medido em cada rodada (os tokens do atendente, do cliente simulado e da juíza) e mostrado ao lado do botão; a primeira rodada mede — antes dela, nenhuma estimativa na tela <span class="rec">recomendada</span></li></ol></div>
+    <h2 style="font-size:19px;margin:22px 0 8px">As fases</h2>
+    <div class="cartao"><h3>A1 · O motor</h3><ul>
+      <li>O catálogo em código (as 65 situações), a empresa e o canal de avaliação (o pedido de verdade, sem envio), o atendente recebendo a chave da DMS por fora do medidor das lojas.</li>
+      <li>Migration <b>539</b> (só nuvem): a tabela da rodada da avaliação do atendente, como a do Mister.</li></ul></div>
+    <div class="cartao"><h3>A2 · O cliente simulado e a juíza</h3><ul>
+      <li>A conversa até o fim, as três notas e o custo da rodada; rodar pelo Console.</li></ul></div>
+    <div class="cartao"><h3>A3 · A tela e o portão</h3><ul>
+      <li>A aba "Atendente" no Console (a vista 1), a gaveta dos casos e a comparação com a rodada anterior.</li></ul></div>
+  </div>
+</section>
+
+<script>
+(() => {
+  const estado = { vista: 'aval', sit: 'dados' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  const fundo = document.getElementById('fundo');
+  let aberta = null;
+  let deOnde = null;
+  function fechar() {
+    if (!aberta) return;
+    aberta.classList.remove('aberto');
+    fundo.classList.remove('aberto');
+    aberta = null;
+    if (deOnde) deOnde.focus();
+  }
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const b of document.querySelectorAll('.aba[data-vista]')) b.setAttribute('aria-pressed', String(b.dataset.vista === estado.vista));
+    for (const s of document.querySelectorAll('.vista')) s.classList.toggle('ativa', s.id === 'v-' + estado.vista);
+  }
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('.aba[data-vista]');
+    if (a) { fechar(); estado.vista = a.dataset.vista; aplicar(); return; }
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); return; }
+    const ab = e.target.closest('[data-abre]');
+    if (ab) {
+      deOnde = ab;
+      aberta = document.getElementById(ab.dataset.abre);
+      aberta.classList.add('aberto');
+      fundo.classList.add('aberto');
+      aberta.querySelector('.fechar').focus();
+      return;
+    }
+    if (e.target.closest('[data-fecha]') || e.target === fundo) fechar();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
+  aplicar();
+})();
+</script>
+</body>
+</html>
