@@ -270,37 +270,59 @@ export const SQL_DANFE_INSERIR = `
 // bancos) e montou o texto. O id do job vem do COMANDO e da impressora ($7, `idDoJobDoComando`): o mesmo
 // comando executado de novo (o servidor caiu entre gravar e confirmar) não repete, e dois comandos de
 // texto igual são dois trabalhos (IMP-R1-05 — antes a conferência era pelo texto, em 10 min).
-// Sem a impressora neste banco não grava nada (0 linhas): quem chama confere `SQL_IMPRESSORA_EXISTE`.
+// Sem a impressora neste banco não grava nada (0 linhas): quem chama confere `SQL_IMPRESSORA_DO_COMANDO`.
+// Rodada 5 (IMP-R4-09): a impressora DESATIVADA ou de OUTRA loja também não grava — o comando (a etiqueta de validade feita na
+// nuvem) respondia "enfileirado" e o trabalho ficava na fila de um equipamento desativado; o teste já recusava o mesmo destino.
 //  $1 = impressora; $2 = loja; $3 = pedido; $4 = comanda; $5 = via; $6 = texto; $7 = id do job.
 export const SQL_JOB_DO_COMANDO = `
   insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, pedido_id, comanda_id, via, conteudo)
   select $7::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, $4::uuid, $5, $6
     from equipamento e
    where e.id = $1::uuid
+     and e.ativo is not false
+     and ($2::uuid is null or e.unidade_id is null or e.unidade_id = $2::uuid)
   on conflict (id) do nothing
   returning id`;
 //  $1 = impressora.
 export const SQL_IMPRESSORA_EXISTE = `select 1 from equipamento where id = $1::uuid`;
+// Por que o trabalho do comando não gravou (IMP-R4-09, rodada 5): a impressora existe aqui? ativa? de que loja?  $1 = impressora.
+export const SQL_IMPRESSORA_DO_COMANDO = `
+  select nome, unidade_id, (ativo is not false) as ativo from equipamento where id = $1::uuid`;
 
-// DANFE de um comando da nuvem (IMP-R4-08/09, rodada 4): o id do trabalho vem do COMANDO e da impressora — o comando que volta
-// (a confirmação se perdeu) não grava outra DANFE nem quando a venda não tem comanda (a conferência por comanda não pega).
-//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho.
+// DANFE de um comando da nuvem (IMP-R4-08/09, rodada 4): o id do trabalho vem do COMANDO — o comando que volta (a confirmação
+// se perdeu) não grava outra DANFE nem quando a venda não tem comanda (a conferência por comanda não pega).
+// Rodada 5 (IMP-R4-08): o id era comando + impressora, e a impressora da DANFE sem comanda é a PADRÃO DE AGORA: trocada a padrão
+// entre a 1ª entrega e a repetição, saíam duas DANFEs. Agora o id é só do comando (`idDaDanfeDoComando`) — o destino fica o do
+// 1º aceite. $6 = o id antigo (comando + esta impressora): a DANFE gravada pela versão anterior também segura a repetição.
+//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho; $6 = id antigo.
 export const SQL_DANFE_DO_COMANDO = `
   insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo)
-  select $5::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e where e.id = $1::uuid
+  select $5::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e
+   where e.id = $1::uuid
+     and not exists (select 1 from impressao_job j where j.id = $6::uuid)
   on conflict (id) do nothing
   returning id`;
+// O trabalho deste id já está na fila (impresso ou não)?  $1 = id do trabalho.
+export const SQL_JOB_EXISTE = `select 1 from impressao_job where id = $1::uuid`;
 
 // O comando "testar impressora" (IMP-R4-08/09, rodada 4): as impressoras desta loja (e as sem loja) — TAMBÉM as desativadas,
 // para o servidor dizer à nuvem por que não saiu (antes ficavam de fora e o comando era "executado" com zero vias).
 //  $1 = loja deste servidor (ou null); $2 = só esta impressora (ou null = todas).
+// Rodada 5 (IMP-R4-11): com o papel e a linguagem de cada uma — a etiquetadora recebe a ETIQUETA de teste, como no painel.
 export const SQL_TESTE_ALVOS = `
-  select id, tenant_id, unidade_id, nome, host, porta, largura, (ativo is not false) as ativo
+  select id, tenant_id, unidade_id, nome, host, porta, largura, (ativo is not false) as ativo,
+         faz_etiqueta as "fazEtiqueta", faz_cupom as "fazCupom", faz_producao as "fazProducao",
+         linguagem_etiqueta as "linguagemEtiqueta"
     from equipamento
    where tipo = 'impressora'
      and ($1::uuid is null or unidade_id is null or unidade_id = $1::uuid)
      and ($2::uuid is null or id = $2::uuid)
    order by nome, id`;
+// O modelo da etiqueta da empresa (o padrão) — o tamanho e o desenho da etiqueta de teste (IMP-R4-11, rodada 5). A MESMA consulta
+// da API (`producao-pedido.service.ts › modeloDaEtiqueta`).  $1 = empresa.
+export const SQL_MODELO_ETIQUETA = `
+  select tamanho, campos, codigo_tipo as "codigoTipo", modelo
+    from etiqueta_template where tenant_id = $1::uuid and padrao limit 1`;
 // A via de teste com o id tirado do comando e da impressora: a mesma não entra duas vezes.
 //  $1 = id do trabalho; $2 = empresa; $3 = loja; $4 = impressora; $5 = texto.
 export const SQL_TESTE_INSERIR = `

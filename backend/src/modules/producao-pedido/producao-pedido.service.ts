@@ -60,6 +60,7 @@ import { edgeAtivo } from '../../common/edge-ativo';
 import { alvosDoDocumento, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
+import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
@@ -1702,6 +1703,7 @@ export class ProducaoPedidoService {
       dispositivo: equipamento.dispositivo,
       fazProducao: equipamento.fazProducao, // P3 — não jogar cupom do cliente na cozinha
       fazCupom: equipamento.fazCupom,
+      linguagemEtiqueta: equipamento.linguagemEtiqueta, // IMP-R5-01: a etiquetadora ZPL/EPL não imprime o cupom
     };
     type Imp = {
       id: string;
@@ -1711,15 +1713,24 @@ export class ProducaoPedidoService {
       dispositivo: string | null;
       fazProducao?: boolean | null;
       fazCupom?: boolean | null;
+      linguagemEtiqueta?: string | null;
     };
+    // IMP-R5-01 (auditoria da Impressão, rodada 5, 01/12/2026): o cupom (texto ESC/POS) nunca vai para uma etiquetadora ZPL/EPL —
+    // a Zebra/Argox não imprime nada e o painel dizia "enviado". A MESMA regra do "Reimprimir" da fila (`documento-da-impressora.ts`)
+    // vale em TODA escolha daqui: a impressora escolhida no "Imprimir em…" (recusa com 409, nada enfileirado), a lista da via do
+    // pedido alterado, a onde saiu antes, a do terminal, a da regra do documento, as do perfil, as de cupom e o último recurso
+    // (pula as que não servem; sem nenhuma, o aviso de sempre).
+    const documento = documentoDoTrabalho(String(conteudo ?? '').slice(0, 9), via);
+    const serve = (p: Imp) => impressoraServeAoDocumento(documento, p.linguagemEtiqueta);
     let printers: Imp[] = [];
-    // Uma impressora desta empresa, ativa (as listas abaixo são do mesmo jeito).
+    // Uma impressora desta empresa, ativa e que imprime o documento (as listas abaixo são do mesmo jeito).
     const impressoraAtiva = async (id: string | null | undefined): Promise<Imp[]> => {
       if (!id) return [];
-      return this.db
+      const achadas: Imp[] = await this.db
         .select(cols)
         .from(equipamento)
         .where(and(eq(equipamento.id, id), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)));
+      return achadas.filter(serve);
     };
 
     // (0) alvo preferido explícito (override do reimprimir) — ou a lista, na ordem dada (as fora de uso ficam de fora).
@@ -1731,8 +1742,23 @@ export class ProducaoPedidoService {
             .from(equipamento)
             .where(and(inArray(equipamento.id, ids), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)))
         : [];
-      printers = ids.map((id) => achadas.find((p) => p.id === id)).filter((p): p is Imp => !!p);
-    } else if (alvoPreferido) printers = await impressoraAtiva(alvoPreferido);
+      // A via do pedido alterado vai às que já tinham a via — menos a etiquetadora (a via de antes também não saiu nela).
+      printers = ids.map((id) => achadas.find((p) => p.id === id)).filter((p): p is Imp => !!p && serve(p));
+    } else if (alvoPreferido) {
+      // A impressora que a pessoa ESCOLHEU ("Imprimir em…") não imprime o cupom: recusa (409), nada enfileirado — como o
+      // "Reimprimir" da fila. Cair em outra impressora calado sairia num lugar que ninguém pediu.
+      const [escolhida]: Imp[] = await this.db
+        .select(cols)
+        .from(equipamento)
+        .where(and(eq(equipamento.id, alvoPreferido), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)));
+      if (escolhida && !serve(escolhida))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'IMPRESSORA_NAO_SERVE',
+          message: motivoDaImpressoraQueNaoServe(documento, escolhida.nome, escolhida.linguagemEtiqueta),
+        });
+      printers = escolhida ? [escolhida] : [];
+    }
 
     // A impressora de cupom do terminal de PDV (impressora_padrao_id), se ele é desta empresa e ativo.
     const doTerminal = async (id: string | null | undefined = terminalId): Promise<Imp[]> => {
@@ -1773,7 +1799,7 @@ export class ProducaoPedidoService {
           .from(equipamento)
           .where(and(inArray(equipamento.id, alvos.map((a) => a.id)), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'impressora'), eq(equipamento.ativo, true)));
         // Na ordem da regra; a que saiu de uso depois de escolhida fica de fora.
-        printers = alvos.map((a) => achadas.find((p) => p.id === a.id)).filter((p): p is Imp => !!p);
+        printers = alvos.map((a) => achadas.find((p) => p.id === a.id)).filter((p): p is Imp => !!p && serve(p));
         for (const a of alvos) viasDaRegra.set(a.id, a.vias);
       }
     }
@@ -1799,7 +1825,7 @@ export class ProducaoPedidoService {
     // impressoras associadas, elas mandam — o fallback abaixo (terminal/faz_cupom) só
     // entra se nenhuma for válida (config trocada). Vias saem de cada impressora.
     if (!printers.length && impressorasPerfil?.length) {
-      printers = await this.db
+      printers = (await this.db
         .select(cols)
         .from(equipamento)
         .where(
@@ -1810,7 +1836,7 @@ export class ProducaoPedidoService {
             eq(equipamento.ativo, true),
             lojaOuRede(unidadeId), // perfil da REDE pode listar impressoras das duas lojas
           ),
-        );
+        )).filter(serve);
     }
 
     // (1) impressora do terminal, se configurada e válida.
@@ -1828,7 +1854,8 @@ export class ProducaoPedidoService {
         conds.push(
           or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId))!,
         );
-      printers = await this.db.select(cols).from(equipamento).where(and(...conds));
+      // A etiquetadora marcada "faz cupom" (cadastro errado — a loja do dono tinha a de etiquetas marcada) fica de fora.
+      printers = ((await this.db.select(cols).from(equipamento).where(and(...conds))) as Imp[]).filter(serve);
     }
 
     // Só as com alvo imprimível.
@@ -1851,7 +1878,8 @@ export class ProducaoPedidoService {
       const todas: Imp[] = await this.db.select(cols).from(equipamento).where(and(...conds));
       // P3 — prefere impressora que NÃO seja só de produção (evita cupom do cliente na cozinha);
       // depois local/USB. Se sobrar só produção, usa mesmo assim, mas com aviso mais forte.
-      const disponiveis = todas.filter((p) => this.alvoValido(p)).sort((a, b) => {
+      // IMP-R5-01: o último recurso pula a etiquetadora ZPL/EPL (sem nenhuma que sirva, o aviso de "sem impressora").
+      const disponiveis = todas.filter((p) => this.alvoValido(p) && serve(p)).sort((a, b) => {
         const soProdA = a.fazProducao && !a.fazCupom ? 1 : 0;
         const soProdB = b.fazProducao && !b.fazCupom ? 1 : 0;
         if (soProdA !== soProdB) return soProdA - soProdB;
@@ -2599,6 +2627,10 @@ export class ProducaoPedidoService {
       impressoEm: impressaoJob.impressoEm,
       impressora: equipamento.nome,
       versao: VERSAO_DO_TRABALHO,
+      // IMP-R5-01 (rodada 5): a impressora e o DOCUMENTO de cada trabalho — o "Reimprimir" da tela só oferece as impressoras
+      // que o imprimem (a mesma regra do servidor, `documento-da-impressora.ts`). `inicio` sai da resposta (vira `documento`).
+      equipamentoId: impressaoJob.equipamentoId,
+      inicio: sql<string>`left(${impressaoJob.conteudo}, 9)`,
     };
     const daLoja = and(
       eq(impressaoJob.tenantId, tenantId),
@@ -2612,15 +2644,21 @@ export class ProducaoPedidoService {
         .where(and(daLoja, situacao))
         .orderBy(desc(impressaoJob.criadoEm))
         .limit(quantas);
+    // IMP-R4-12 (auditoria da Impressão, rodada 5, 01/12/2026): as que FALHARAM têm o teto DELAS. Na fila e com erro dividiam as
+    // 300 vagas: 300 pendentes mais novos ocupavam todas e o cupom com erro (o único que pede "Reimprimir") sumia da lista — o
+    // título dizia "1 falhou" (o total real) e a lista não trazia nenhuma. Agora cada uma tem a sua consulta e o seu teto; a
+    // situação "falhou" é a MESMA do total (`totaisDaFila`: nem impressa, nem descartada, nem na fila).
     const HISTORICO = ['impresso', 'descartado'];
-    const [vivas, impressas, descartadas] = await Promise.all([
-      ler(notInArray(impressaoJob.status, HISTORICO), LIMITE_VIVAS),
+    const NA_FILA = ['pendente', 'enviando'];
+    const [naFila, falharam, impressas, descartadas] = await Promise.all([
+      ler(inArray(impressaoJob.status, NA_FILA), LIMITE_VIVAS),
+      ler(notInArray(impressaoJob.status, [...HISTORICO, ...NA_FILA]), LIMITE_VIVAS),
       ler(eq(impressaoJob.status, 'impresso'), limite),
       ler(eq(impressaoJob.status, 'descartado'), limite),
     ]);
-    return [...vivas, ...impressas, ...descartadas].sort(
-      (a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime(),
-    );
+    return [...naFila, ...falharam, ...impressas, ...descartadas]
+      .sort((a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime())
+      .map(({ inicio, ...j }) => ({ ...j, documento: documentoDoTrabalho(inicio, j.via) }));
   }
 
   /** Os totais REAIS de cada situação da fila (IMP-R4-12), com o mesmo filtro de loja do painel — uma consulta só. */
@@ -2814,7 +2852,13 @@ export class ProducaoPedidoService {
     // A loja do trabalho vem PRIMEIRO (IMP-R1-11 da auditoria da Impressão, 28/11/2026): a pergunta "a empresa tem servidor
     // ativo?" fazia o servidor da filial A barrar a reimpressão da filial B, que imprime pela nuvem.
     const [jobLoja] = await this.db
-      .select({ unidadeId: impressaoJob.unidadeId })
+      .select({
+        unidadeId: impressaoJob.unidadeId,
+        // O documento e a impressora de agora (IMP-R5-01): a reimpressão confere se o destino imprime este documento.
+        via: impressaoJob.via,
+        equipamentoId: impressaoJob.equipamentoId,
+        inicio: sql<string>`left(${impressaoJob.conteudo}, 9)`,
+      })
       .from(impressaoJob)
       .where(and(eq(impressaoJob.id, jobId), eq(impressaoJob.tenantId, tenantId)));
     // F10 — com o servidor da LOJA DO TRABALHO ativo, a reimpressão é feita por ele (evita job órfão).
@@ -2837,9 +2881,17 @@ export class ProducaoPedidoService {
       // primeira falha, ia direto para 'erro' sem as novas tentativas com espera.
       tentativas: 0,
     };
+    let escolhida: { nome: string | null; linguagemEtiqueta: string | null } | null = null;
     if (equipamentoId) {
       const [imp] = await this.db
-        .select({ id: equipamento.id, conexao: equipamento.conexao, host: equipamento.host, dispositivo: equipamento.dispositivo })
+        .select({
+          id: equipamento.id,
+          nome: equipamento.nome,
+          conexao: equipamento.conexao,
+          host: equipamento.host,
+          dispositivo: equipamento.dispositivo,
+          linguagemEtiqueta: equipamento.linguagemEtiqueta,
+        })
         .from(equipamento)
         .where(
           and(
@@ -2855,6 +2907,29 @@ export class ProducaoPedidoService {
       // "Imprimir em…" só para impressora da loja do job.
       await garantirImpressoraDaLoja(this.db, tenantId, imp.id, jobLoja?.unidadeId ?? null);
       set.equipamentoId = imp.id;
+      escolhida = imp;
+    }
+    // IMP-R5-01 (auditoria da Impressão, rodada 5, 01/12/2026): o destino tem de IMPRIMIR este documento. O servidor conferia
+    // atividade, endereço e loja, mas não o formato: o cupom com erro ia para a etiquetadora ZPL/EPL escolhida, o PC gerava
+    // ESC/POS (ESC @ …) e a Zebra/Argox não imprimia nada — com o painel dizendo "reenviado". Agora a MESMA regra da tela
+    // (`documento-da-impressora.ts`): incompatível → 409 e o trabalho segue com erro. Vale também para "a mesma impressora" (o
+    // cupom que já tinha ido parar na etiquetadora). Só para quem enxerga o trabalho (o de outra loja continua 404, abaixo).
+    if (jobLoja && (!unidadeId || !jobLoja.unidadeId || jobLoja.unidadeId === unidadeId)) {
+      const documento = documentoDoTrabalho(jobLoja.inicio, jobLoja.via);
+      const [atual] =
+        escolhida || !jobLoja.equipamentoId
+          ? []
+          : await this.db
+              .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+              .from(equipamento)
+              .where(and(eq(equipamento.id, jobLoja.equipamentoId), eq(equipamento.tenantId, tenantId)));
+      const destino = escolhida ?? atual ?? null;
+      if (destino && !impressoraServeAoDocumento(documento, destino.linguagemEtiqueta))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'IMPRESSORA_NAO_SERVE',
+          message: motivoDaImpressoraQueNaoServe(documento, destino.nome, destino.linguagemEtiqueta),
+        });
     }
     const daLoja = and(
       eq(impressaoJob.id, jobId),
@@ -4152,11 +4227,6 @@ export class ProducaoPedidoService {
     return k?.escopo === 'entrega';
   }
 
-  // A impressão da etapa nunca derruba o avanço, mas a falha não some calada (V11): fica no log com o motivo.
-  private falhaNaImpressaoDaEtapa(p: any, etapa: string, e: any) {
-    new Logger('KDS').warn(`ticket da etapa '${etapa}' do cartão ${p?.id ?? '?'} não saiu: ${e?.message ?? e}`);
-  }
-
   // A impressora é uma impressora LIGADA desta empresa, da loja do pedido ou da rede?
   private async impressoraServe(tenantId: string, impressoraId: string, unidadeId: string | null): Promise<boolean> {
     if (!UUID_RE.test(String(impressoraId))) return false;
@@ -4370,8 +4440,8 @@ export class ProducaoPedidoService {
     await gravarFichasDaEtapa(this.db, await this.fichasDaEtapa(tenantId, p, novoStatus, cartoes, kdsQueTocou));
   }
 
-  // As fichas da etapa PREPARADAS (o texto e a impressora de cada uma), sem gravar: o avanço do KDS as grava na MESMA transação
-  // da etapa nova (IMP-R4-01, `fichas-da-etapa.ts`); o despacho grava pelo `imprimirNaEtapa`.
+  // As fichas da etapa PREPARADAS (o texto e a impressora de cada uma), sem gravar: o avanço do KDS, a passagem entre estações e
+  // as duas ações do despacho as gravam na MESMA transação da etapa nova (IMP-R4-01 — o despacho na rodada 5; `fichas-da-etapa.ts`).
   private async fichasDaEtapa(
     tenantId: string,
     p: any,
@@ -5640,36 +5710,57 @@ export class ProducaoPedidoService {
       if (vivos.some(aberto)) throw new ConflictException('Despache o pedido antes de entregar.');
       const lidos = vivos.filter((c) => c.status === 'pronto');
       if (!lidos.length) throw new ConflictException('O pedido já foi entregue.');
+      // O despacho com "imprimir ao despachar/entregar" (etapa 'entregue') imprime aqui — o pedido inteiro num ticket só.
+      // Antes a ação "Entregue" não chamava a impressão e o ajuste nunca tinha efeito (auditoria do KDS, 11/11/2026, R5).
+      // IMP-R4-01 no despacho (auditoria da Impressão, rodada 5, 01/12/2026): a ficha era gravada DEPOIS da transação e a falha
+      // só ia ao log — com a fila recusando, o "Entregue" respondia sucesso, o pedido saía sem a ficha e o toque repetido
+      // recebia 409. Agora a ficha é preparada aqui e gravada NA transação da entrega (`fichas-da-etapa.ts`, o MESMO do avanço
+      // comum): ou o pedido sai com ela, ou nada muda (503, "toque de novo").
+      const naViaDaEntrega = await this.cartoesDaConferencia(tenantId, comandaId, lidos.map((c) => c.id), []);
+      const fichasDaEntrega = await this.fichasDaEtapa(tenantId, { ...lidos[0], destinoEquipamentoId: k.id }, 'entregue', naViaDaEntrega).catch(
+        (e) => {
+          throw fichaNaoGravada(lidos[0], 'entregue', e);
+        },
+      );
+      let gravandoFichas = false;
       // NA TRANSAÇÃO, o conjunto de cartões de AGORA (auditoria do KDS, rodada 3, KDS-R3-01): a leitura acima viu o hambúrguer
       // pronto; antes da gravação a alteração do pedido pôs o suco no Bar — e o "Entregue" confirmava um cartão e deixava o
       // outro "recebido" na mesma comanda. Agora: o pedido do canal e a comanda travados (a MESMA ordem do "Pronto" e da
       // alteração), o despacho conferido ligado e os cartões RELIDOS; só entrega se TODOS os vivos estão prontos.
-      const prontos = await this.db.transaction(async (tx: any) => {
-        const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
-        const vivosAgora = agoraNaComanda.filter((c) => c.status !== 'cancelado' && daqui(c));
-        const abertos = vivosAgora.filter(aberto);
-        if (abertos.length) {
-          const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(abertos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
-          throw new ConflictException(`O pedido mudou enquanto você entregava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
-        }
-        const aEntregar = vivosAgora.filter((c) => c.status === 'pronto');
-        if (!aEntregar.length) throw new ConflictException('O pedido já foi entregue.');
-        for (const c of aEntregar) {
-          const r = await tx
-            .update(producaoPedido)
-            .set({ status: 'entregue', entregueEm: agora })
-            .where(and(eq(producaoPedido.id, c.id), eq(producaoPedido.status, 'pronto')))
-            .returning({ id: producaoPedido.id });
-          if (!r.length) throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
-        }
-        return aEntregar;
+      const prontos = await repetirNoImpasse(() =>
+        this.db.transaction(async (tx: any) => {
+          gravandoFichas = false;
+          const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
+          const vivosAgora = agoraNaComanda.filter((c) => c.status !== 'cancelado' && daqui(c));
+          const abertos = vivosAgora.filter(aberto);
+          if (abertos.length) {
+            const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(abertos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
+            throw new ConflictException(`O pedido mudou enquanto você entregava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
+          }
+          const aEntregar = vivosAgora.filter((c) => c.status === 'pronto');
+          if (!aEntregar.length) throw new ConflictException('O pedido já foi entregue.');
+          // A ficha preparada leva os cartões LIDOS: se o conjunto mudou até aqui (um entregue por outra tela, um cancelado),
+          // ela não é a deste pedido — nada muda e a tela relê (o toque seguinte prepara a ficha certa).
+          const lidosIds = new Set(lidos.map((c) => c.id));
+          if (fichasDaEntrega.length && (aEntregar.length !== lidosIds.size || aEntregar.some((c) => !lidosIds.has(c.id))))
+            throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
+          for (const c of aEntregar) {
+            const r = await tx
+              .update(producaoPedido)
+              .set({ status: 'entregue', entregueEm: agora })
+              .where(and(eq(producaoPedido.id, c.id), eq(producaoPedido.status, 'pronto')))
+              .returning({ id: producaoPedido.id });
+            if (!r.length) throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
+          }
+          if (fichasDaEntrega.length) {
+            gravandoFichas = true;
+            await gravarFichasDaEtapa(tx, fichasDaEntrega);
+          }
+          return aEntregar;
+        }),
+      ).catch((e: any) => {
+        throw gravandoFichas ? fichaNaoGravada(lidos[0], 'entregue', e) : e;
       });
-      // O despacho com "imprimir ao despachar/entregar" (etapa 'entregue') imprime aqui — o pedido inteiro num ticket só.
-      // Antes a ação "Entregue" não chamava a impressão e o ajuste nunca tinha efeito (auditoria do KDS, 11/11/2026, R5).
-      const naViaDaEntrega = await this.cartoesDaConferencia(tenantId, comandaId, prontos.map((c) => c.id), []);
-      await this.imprimirNaEtapa(tenantId, { ...prontos[0], destinoEquipamentoId: k.id }, 'entregue', naViaDaEntrega).catch((e) =>
-        this.falhaNaImpressaoDaEtapa(prontos[0], 'entregue', e),
-      );
       for (const c of prontos) {
         this.events?.emit('producao.evento', {
           tenantId, unidadeId: c.unidadeId, setorId: c.setorId, destinoEquipamentoId: c.destinoEquipamentoId, pedidoId: c.id, tipo: 'status', status: 'entregue',
@@ -5692,51 +5783,66 @@ export class ProducaoPedidoService {
       liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, dto?.senha);
     }
     const mover = [...esperando, ...pendentes];
-    await this.db.transaction(async (tx: any) => {
-      // O pedido do canal travado para leitura (a trava do cliente não nasce agora — KDS-R2-05) e a comanda travada para
-      // gravar, NESTA ordem (a alteração do pedido trava o pedido e depois a comanda): a alteração confirmada que pôs um
-      // cartão novo na comanda depois da leitura acima espera ou já entrou — e aqui os cartões são relidos. Antes o despacho
-      // confirmava "pronto" com a batata nova em preparo na Chapa (auditoria do KDS, rodada 2, KDS-R2-03).
-      await this.exigirPedidoSemTrava(tenantId, comandaId, tx);
-      const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
-      const conhecidos = new Set(mover.map((c) => c.id));
-      const novos = agoraNaComanda.filter((c) => aberto(c) && !conhecidos.has(c.id) && daqui(c));
-      if (novos.length) {
-        const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(novos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
-        throw new ConflictException(`O pedido mudou enquanto você despachava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
-      }
-      for (const c of mover) {
-        const set: any = { status: 'pronto', prontoEm: agora };
-        if (c.destinoEquipamentoId !== k.id) {
-          // Forçado: o cartão que estava numa estação vem para o despacho, e a passagem fica marcada como forçada.
-          set.destinoEquipamentoId = k.id;
-          set.estacoes = c.destinoEquipamentoId
-            ? [...lerEstacoes(c.estacoes), { kds: c.destinoEquipamentoId, pronto: agora.toISOString(), forcado: true }]
-            : lerEstacoes(c.estacoes);
-        }
-        // A situação E a estação que a leitura viu (KDS-R2-03, rodada 3): o cartão que um desligar mandou a outra estação
-        // entre a leitura e aqui não fica "pronto" lá.
-        const r = await tx
-          .update(producaoPedido)
-          .set(set)
-          .where(
-            and(
-              eq(producaoPedido.id, c.id),
-              eq(producaoPedido.status, c.status),
-              sql`${producaoPedido.destinoEquipamentoId} is not distinct from ${c.destinoEquipamentoId ?? null}::uuid`,
-            ),
-          )
-          .returning({ id: producaoPedido.id });
-        if (!r.length) throw new ConflictException('O pedido mudou enquanto você despachava. A tela vai atualizar.');
-      }
-    });
     // O despacho imprime ao ficar pronto, se o ajuste dele pede — o pedido INTEIRO num ticket só: os cartões que vieram
     // agora, os que já estavam prontos noutra estação (o suco que o Bar terminou) e os de papel (o que nenhum KDS mostra).
     // Antes iam só os cartões movidos agora e a conferência saía sem a bebida (auditoria do KDS, rodada 2, KDS-R1-06/07).
+    // IMP-R4-01 no despacho (auditoria da Impressão, rodada 5, 01/12/2026): a ficha era gravada DEPOIS da transação e a falha
+    // só ia ao log — com a fila recusando, o "Despachar" respondia sucesso, o pedido ficava pronto sem a ficha e o toque
+    // repetido recebia 409. Agora a ficha é preparada aqui e gravada NA transação do despacho (`fichas-da-etapa.ts`, o MESMO
+    // do avanço comum): ou o pedido fica pronto com ela, ou nada muda (503, "toque de novo"). O conjunto movido é o lido — a
+    // transação recusa cartão novo e cada gravação confere a situação e a estação lidas.
     const naVia = await this.cartoesDaConferencia(tenantId, comandaId, mover.map((c) => c.id), vivos.filter((c) => c.status === 'pronto').map((c) => c.id));
-    await this.imprimirNaEtapa(tenantId, { ...mover[0], destinoEquipamentoId: k.id }, 'pronto', naVia).catch((e) =>
-      this.falhaNaImpressaoDaEtapa(mover[0], 'pronto', e),
-    );
+    const fichasDoDespacho = await this.fichasDaEtapa(tenantId, { ...mover[0], destinoEquipamentoId: k.id }, 'pronto', naVia).catch((e) => {
+      throw fichaNaoGravada(mover[0], 'pronto', e);
+    });
+    let gravandoFichas = false;
+    await repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        gravandoFichas = false;
+        // O pedido do canal travado para leitura (a trava do cliente não nasce agora — KDS-R2-05) e a comanda travada para
+        // gravar, NESTA ordem (a alteração do pedido trava o pedido e depois a comanda): a alteração confirmada que pôs um
+        // cartão novo na comanda depois da leitura acima espera ou já entrou — e aqui os cartões são relidos. Antes o despacho
+        // confirmava "pronto" com a batata nova em preparo na Chapa (auditoria do KDS, rodada 2, KDS-R2-03).
+        await this.exigirPedidoSemTrava(tenantId, comandaId, tx);
+        const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
+        const conhecidos = new Set(mover.map((c) => c.id));
+        const novos = agoraNaComanda.filter((c) => aberto(c) && !conhecidos.has(c.id) && daqui(c));
+        if (novos.length) {
+          const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(novos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
+          throw new ConflictException(`O pedido mudou enquanto você despachava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
+        }
+        for (const c of mover) {
+          const set: any = { status: 'pronto', prontoEm: agora };
+          if (c.destinoEquipamentoId !== k.id) {
+            // Forçado: o cartão que estava numa estação vem para o despacho, e a passagem fica marcada como forçada.
+            set.destinoEquipamentoId = k.id;
+            set.estacoes = c.destinoEquipamentoId
+              ? [...lerEstacoes(c.estacoes), { kds: c.destinoEquipamentoId, pronto: agora.toISOString(), forcado: true }]
+              : lerEstacoes(c.estacoes);
+          }
+          // A situação E a estação que a leitura viu (KDS-R2-03, rodada 3): o cartão que um desligar mandou a outra estação
+          // entre a leitura e aqui não fica "pronto" lá.
+          const r = await tx
+            .update(producaoPedido)
+            .set(set)
+            .where(
+              and(
+                eq(producaoPedido.id, c.id),
+                eq(producaoPedido.status, c.status),
+                sql`${producaoPedido.destinoEquipamentoId} is not distinct from ${c.destinoEquipamentoId ?? null}::uuid`,
+              ),
+            )
+            .returning({ id: producaoPedido.id });
+          if (!r.length) throw new ConflictException('O pedido mudou enquanto você despachava. A tela vai atualizar.');
+        }
+        if (fichasDoDespacho.length) {
+          gravandoFichas = true;
+          await gravarFichasDaEtapa(tx, fichasDoDespacho);
+        }
+      }),
+    ).catch((e: any) => {
+      throw gravandoFichas ? fichaNaoGravada(mover[0], 'pronto', e) : e;
+    });
     for (const c of mover) {
       this.events?.emit('producao.evento', {
         tenantId, unidadeId: c.unidadeId, setorId: c.setorId, destinoEquipamentoId: k.id, pedidoId: c.id, tipo: 'status', status: 'pronto',
