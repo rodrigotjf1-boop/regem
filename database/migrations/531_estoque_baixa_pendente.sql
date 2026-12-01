@@ -40,3 +40,7 @@ create unique index if not exists uq_estoque_baixa_pendente_comanda
 create index if not exists idx_estoque_baixa_pendente_fila
   on estoque_baixa_pendente (proxima_tentativa_em)
   where status = 'pendente';
+
+-- Como as tabelas novas (517, 522): RLS ligado — no Supabase a tabela sem RLS fica exposta pela API pública; a API do Regem
+-- conecta com o dono e não é afetada.
+alter table estoque_baixa_pendente enable row level security;
