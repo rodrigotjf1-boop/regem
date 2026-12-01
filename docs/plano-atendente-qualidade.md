@@ -321,7 +321,9 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
 
 - **C14** (mudar a forma de pagamento) e **E4** (CPF na nota): "é coisa que o atendente virtual resolve". **Protótipo para
   aprovar (01/12): `mockups/regem-forma-pagamento-cpf.html`** — a conversa de cada caminho, a via e o app do entregador, o
-  painel, os dois ajustes e as decisões FP-1 a FP-6 e CPF-1 a CPF-5 (a recomendada primeiro); as fases P1 (servidor) e P2
+  painel, os dois ajustes e as decisões FP-1 a FP-7 e CPF-1 a CPF-5 (a recomendada primeiro). **Versão 2 (01/12, perguntas do
+  dono):** a troca com o pedido na rua muda também no pedido (não só o aviso ao entregador) e "pagar em duas formas" (FP-7 —
+  dividir na entrega e parte no Pix agora; a divisão já existe na conclusão da entrega e nas parcelas do pedido, mig 241); as fases P1 (servidor) e P2
   (telas), sem migration [confirmar ao implementar].
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um

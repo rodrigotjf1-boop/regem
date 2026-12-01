@@ -11,7 +11,8 @@
    o dono, 01/12: "é coisa que o atendente virtual resolve"), para o dono aprovar ANTES do código. Nada aqui fala com o Regem;
    a loja ("Burger da Praça"), o cliente, o CPF e os números são inventados. O estilo é o do protótipo aprovado da C9
    (regem-retirada-entrega.html), montado por montar-c14.mjs. Vistas: (1) Forma de pagamento; (2) CPF na nota; (3) Via,
-   entregador e painel; (4) Ajustes; (5) Plano e decisões (FP-1 a FP-6, CPF-1 a CPF-5). */
+   entregador e painel; (4) Ajustes; (5) Plano e decisões (FP-1 a FP-7, CPF-1 a CPF-5). Versão 2 (01/12, perguntas do dono):
+   a troca com o pedido na rua muda TAMBÉM no pedido (além do aviso ao entregador) e o caminho "pagar em duas formas" (FP-7). */
 :root{
   --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
   --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
@@ -233,7 +234,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 <body>
 <header class="proto">
   <strong>Protótipo · forma de pagamento e CPF na nota pelo atendente</strong>
-  <span class="obs">versão 1 · A APROVAR · C14 e E4 da Q3 · nada aqui fala com o Regem</span>
+  <span class="obs">versão 2 · A APROVAR · C14 e E4 da Q3 (+ duas formas, pedido do dono 01/12) · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="forma">Forma de pagamento</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="cpf">CPF na nota</button>
@@ -254,7 +255,11 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <button type="button" data-grupo="quer" data-valor="cartao">dinheiro → cartão na entrega</button>
       <button type="button" data-grupo="quer" data-valor="pix">na entrega → Pix agora</button>
       <button type="button" data-grupo="quer" data-valor="napix">Pix não pago → na entrega</button>
-      <button type="button" data-grupo="quer" data-valor="pago">já pagou → outro jeito</button></div>
+      <button type="button" data-grupo="quer" data-valor="pago">já pagou → outro jeito</button>
+      <button type="button" data-grupo="quer" data-valor="duas">pagar em duas formas</button></div>
+    <div class="ctl" data-mostra="quer:duas"><span>Como divide:</span>
+      <button type="button" data-grupo="divide" data-valor="porta">cartão + dinheiro na entrega</button>
+      <button type="button" data-grupo="divide" data-valor="pixporta">parte no Pix agora + resto na entrega</button></div>
     <div class="ctl" data-mostra="quer:pix"><span>O Pix:</span>
       <button type="button" data-grupo="pagou" data-valor="sim">pago em 10 min</button>
       <button type="button" data-grupo="pagou" data-valor="nao">não pago</button></div>
@@ -270,7 +275,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <div class="wa-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>conta comercial</small></div></div>
         <div class="wa">
           <span class="wa-dia">Hoje</span>
-          <div class="bolha" data-mostra="quer:cartao|pix"><p>✅ <b>Pedido nº 123 registrado!</b> 1 X-Bacon e 1 Coca-Cola lata — R$ 53,00 com a entrega · <b>dinheiro na entrega, troco para R$ 100</b>.</p><small>19:42</small></div>
+          <div class="bolha" data-mostra="quer:cartao|pix|duas"><p>✅ <b>Pedido nº 123 registrado!</b> 1 X-Bacon e 1 Coca-Cola lata — R$ 53,00 com a entrega · <b>dinheiro na entrega, troco para R$ 100</b>.</p><small>19:42</small></div>
           <div class="bolha" data-mostra="quer:napix"><p>✅ <b>Pedido nº 123 registrado!</b> R$ 53,00 com a entrega · <b>Pix</b>. Aqui está o código 👇 Vale por 10 minutos.</p><small>19:42</small></div>
           <div class="bolha" data-mostra="quer:pago"><p>✅ <b>Pagamento recebido!</b> Pedido nº 123 — R$ 53,00 · <b>pago no Pix</b>. Já está com a cozinha.</p><small>19:44</small></div>
 
@@ -280,7 +285,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
           <div class="wa-bts" data-mostra="quer:cartao onde:loja"><span>Pode alterar</span><span>Deixar como estava</span></div>
           <div class="bolha eu" data-mostra="quer:cartao onde:loja"><p>Pode alterar</p><small>19:47</small></div>
           <div class="bolha" data-mostra="quer:cartao onde:loja" data-teste="fim-cartao"><p>✅ Pronto! O pedido nº 123 vai ser pago no <b>cartão na entrega</b>. Total: R$ 53,00.</p><small>19:48</small></div>
-          <div class="bolha" data-mostra="quer:cartao onde:rua" data-teste="rua-cartao"><p>Pode sim! O pedido nº 123 já está a caminho: avisei o entregador pelo app que você vai pagar no <b>cartão</b> — ele leva a maquininha. Total: R$ 53,00.</p><small>19:52</small></div>
+          <div class="bolha" data-mostra="quer:cartao onde:rua" data-teste="rua-cartao"><p>Pode sim! Mudei no pedido nº 123: ele vai ser pago no <b>cartão</b>. Como já está a caminho, também avisei o entregador pelo app — ele leva a maquininha. Total: R$ 53,00.</p><small>19:52</small></div>
 
           <!-- na entrega → Pix agora -->
           <div class="bolha eu" data-mostra="quer:pix"><p>Prefiro pagar no Pix agora, me manda?</p><small>19:47</small></div>
@@ -303,6 +308,20 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
           <div class="bolha eu" data-mostra="quer:pago"><p>Na verdade queria pagar em dinheiro</p><small>19:48</small></div>
           <div class="bolha" data-mostra="quer:pago" data-teste="ja-pago"><p>O pedido nº 123 <b>já está pago</b> no Pix: não precisa pagar nada na entrega 😉 Se quiser pagar em dinheiro e receber o Pix de volta, a devolução é com a equipe da loja — quer que eu chame?</p><small>19:48</small></div>
           <div class="wa-bts" data-mostra="quer:pago"><span>Sim, quero ajuda</span><span>Não, obrigado</span></div>
+
+          <!-- duas formas: cartão + dinheiro na entrega -->
+          <div class="bolha eu" data-mostra="quer:duas divide:porta"><p>Dá pra pagar 30 no cartão e o resto em dinheiro? Troco pra 50</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:porta" data-teste="conf-duas"><p><b>Mudança no pedido nº 123</b><br>💳 Cartão na entrega: <b>R$ 30,00</b><br>💵 Dinheiro: <b>R$ 23,00</b> · troco para R$ 50,00<br>Total: R$ 53,00 (não muda)</p><p>O entregador leva a maquininha e o troco.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="quer:duas divide:porta"><span>Pode alterar</span><span>Deixar como estava</span></div>
+          <div class="bolha eu" data-mostra="quer:duas divide:porta"><p>Pode alterar</p><small>19:48</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:porta" data-teste="fim-duas"><p>✅ Pronto! O pedido nº 123 vai ser pago em duas partes na entrega: <b>R$ 30,00 no cartão</b> e <b>R$ 23,00 em dinheiro</b> (troco para R$ 50,00).</p><small>19:48</small></div>
+
+          <!-- duas formas: parte no Pix agora + resto na entrega -->
+          <div class="bolha eu" data-mostra="quer:duas divide:pixporta"><p>Consigo pagar 20 no Pix agora e o resto na entrega?</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:pixporta" data-teste="conf-pixporta"><p><b>Mudança no pedido nº 123</b><br>💠 Pix agora: <b>R$ 20,00</b><br>💵 Na entrega: <b>R$ 33,00</b> (dinheiro, troco para R$ 100,00)<br>Total: R$ 53,00 (não muda)</p><p>Eu te mando o Pix de R$ 20,00. Ele vale 10 minutos; sem pagar, continua tudo na entrega.</p><small>19:47</small></div>
+          <div class="wa-bts" data-mostra="quer:duas divide:pixporta"><span>Mandar o Pix</span><span>Mudar o troco</span><span>Deixar como estava</span></div>
+          <div class="bolha eu" data-mostra="quer:duas divide:pixporta"><p>Mandar o Pix</p><small>19:47</small></div>
+          <div class="bolha" data-mostra="quer:duas divide:pixporta" data-teste="fim-pixporta"><p>✅ Pagamento de R$ 20,00 recebido! Na entrega faltam só <b>R$ 33,00</b> — o entregador cobra esse valor (troco para R$ 100,00).</p><small>19:50</small></div>
         </div>
         <div class="wa-escrever"><span>Mensagem</span></div>
       </div></div>
@@ -360,7 +379,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
   <div class="ctls">
     <div class="ctl"><span>A mudança:</span>
       <button type="button" data-grupo="viaq" data-valor="cartao">dinheiro → cartão</button>
-      <button type="button" data-grupo="viaq" data-valor="pix">na entrega → Pix pago</button></div>
+      <button type="button" data-grupo="viaq" data-valor="pix">na entrega → Pix pago</button>
+      <button type="button" data-grupo="viaq" data-valor="duas">duas formas</button></div>
   </div>
   <div class="papeis">
     <div class="papel-box">
@@ -378,6 +398,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <div class="psep2"></div>
         <div data-mostra="viaq:cartao"><div class="pl pc pb p2">CARTAO NA ENTREGA</div><div class="pl pc pb">LEVAR A MAQUININHA</div><div class="pl pc">(era: dinheiro, troco p/ 100,00)</div></div>
         <div data-mostra="viaq:pix"><div class="pl pc pb p2">PAGO NO PIX</div><div class="pl pc pb">NAO COBRAR NA ENTREGA</div><div class="pl pc">(era: dinheiro, troco p/ 100,00)</div></div>
+        <div data-mostra="viaq:duas"><div class="pl pc pb p2">2 FORMAS</div><div class="pd pb"><span>CARTAO</span><span>30,00</span></div><div class="pl pc pb">LEVAR A MAQUININHA</div><div class="pd pb"><span>DINHEIRO</span><span>23,00</span></div><div class="pl pc">troco p/ 50,00 = 27,00</div></div>
         <div class="psep"></div>
         <div class="pl">Rua Ipe, 45 - Jardim America</div>
         <div class="pcorte">corte</div>
@@ -391,8 +412,9 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
           <div class="cartao-av" data-teste="app-recado"><h3>Recado do cliente · pedido #123</h3>
             <p data-mostra="viaq:cartao">Vai pagar no <b>cartão</b>, não em dinheiro. Leve a maquininha.</p>
             <p data-mostra="viaq:pix">O pedido está <b>pago no Pix</b>. Não cobre nada na entrega.</p>
+            <p data-mostra="viaq:duas">Vai pagar em <b>duas formas</b>: R$ 30,00 no cartão e R$ 23,00 em dinheiro (troco para R$ 50,00 = R$ 27,00). Leve a maquininha.</p>
             <div class="app-bts"><button type="button" class="pri">Ciente</button></div></div>
-          <div class="cartao-pd"><b>#123</b> · Rua Ipê, 45<br>Total R$ 53,00 · <span data-mostra="viaq:cartao">cartão na entrega</span><span data-mostra="viaq:pix">pago</span></div>
+          <div class="cartao-pd"><b>#123</b> · Rua Ipê, 45<br>Total R$ 53,00 · <span data-mostra="viaq:cartao">cartão na entrega</span><span data-mostra="viaq:pix">pago</span><span data-mostra="viaq:duas">cartão R$ 30,00 + dinheiro R$ 23,00</span></div>
         </div>
       </div></div>
     </div>
@@ -403,7 +425,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="gav-cab"><h2>Pedido 123</h2><span class="chip">Em produção</span><span class="chip warn">Alterado pelo cliente</span><span class="chip ok" data-mostra="viaq:pix">Pago</span></div>
     <div class="gav-sec"><h3>O que mudou (pelo atendente, 19:47)</h3>
       <p class="resumo" data-mostra="viaq:cartao" data-teste="painel-cartao"><b>Forma</b> Dinheiro (troco p/ R$ 100,00) → <strong>Cartão na entrega</strong><br><b>Total</b> R$ 53,00 (não mudou)</p>
-      <p class="resumo" data-mostra="viaq:pix" data-teste="painel-pix"><b>Forma</b> Dinheiro na entrega → <strong>Pix</strong>, pago às 19:50 (R$ 53,00)<br><b>Total</b> R$ 53,00 (não mudou)</p></div>
+      <p class="resumo" data-mostra="viaq:pix" data-teste="painel-pix"><b>Forma</b> Dinheiro na entrega → <strong>Pix</strong>, pago às 19:50 (R$ 53,00)<br><b>Total</b> R$ 53,00 (não mudou)</p>
+      <p class="resumo" data-mostra="viaq:duas" data-teste="painel-duas"><b>Forma</b> Dinheiro (troco p/ R$ 100,00) → <strong>Cartão R$ 30,00 + Dinheiro R$ 23,00</strong> (troco p/ R$ 50,00)<br><b>Total</b> R$ 53,00 (não mudou)</p></div>
     <div class="gav-sec"><h3>Nota fiscal</h3><p class="resumo">NFC-e nº 4.512 · CPF <span class="mono">***.456.789-**</span> · <span data-teste="painel-nota">trocada pelo atendente às 19:43 (a nº 4.511 cancelada: o cliente pediu o CPF)</span></p></div>
   </div>
 </section>
@@ -434,13 +457,14 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <ul>
       <li>A forma fica no pedido (<code>pedido_externo.forma_pagamento</code>, <code>pagamentos</code>, <code>troco_para</code> e <code>status_pagamento</code>). Para a loja, dinheiro e cartão na entrega são a mesma forma ("entrega"); o que separa os dois é o troco.</li>
       <li>A mudança do pedido feito (<code>DeliveryService.alterar</code>) não muda a forma. O entregador grava a forma recebida ao concluir.</li>
+      <li><b>Pagar em duas formas já existe na ponta:</b> o pedido guarda as parcelas por forma, cada uma com o seu troco (<code>pedido_externo.pagamentos</code>, mig 241), o caixa lança uma entrada por forma, e a conclusão da entrega já aceita a divisão (<code>finalizar</code> com as parcelas). O que falta é o atendente e o checkout combinarem a divisão ANTES — hoje o entregador descobre na porta.</li>
       <li>O Pix do item novo (mig 373) cobra a diferença de uma mudança em 10 minutos. Não existe Pix do total para um pedido já registrado. A rotina que cancela o Pix não pago olha o pedido "novo" pela hora em que ele entrou.</li>
       <li>A nota do delivery sai no aceite e lê o CPF do pedido naquela hora (<code>documento_cliente</code>; sem ele, o do cadastro do cliente). Já emitida, só muda cancelando, em até 30 minutos (<code>PRAZO_CANCELAMENTO_MINUTOS</code>). O CPF é conferido pelos dígitos (<code>common/validadores-br.ts</code>).</li>
     </ul>
 
     <h2>Decisões (a recomendada primeiro)</h2>
     <div class="dec"><h3>FP-1 · Entre as formas na entrega (dinheiro, cartão, VR, as da loja)</h3><ol>
-      <li>Sozinho, com a conferência. Dinheiro pergunta o troco. Cartão e VR mandam "leve a maquininha" na via. Se o pedido já saiu, o recado vai ao app do entregador, como a observação para o entregador (RE-7) <span class="rec">recomendada</span></li>
+      <li>Sozinho, com a conferência, e <b>gravado no pedido</b> (a forma, o troco, as parcelas e a forma da venda) — também com o pedido já na rua, porque não mexe no valor. Dinheiro pergunta o troco. Cartão e VR mandam "leve a maquininha" na via. Se o pedido já saiu, além de gravar, o recado vai ao app do entregador, como a observação para o entregador (RE-7) <span class="rec">recomendada</span></li>
       <li>Só responder "pode pagar no cartão"; o entregador pergunta na porta.</li></ol></div>
     <div class="dec"><h3>FP-2 · Da entrega para o Pix agora</h3><ol>
       <li>Um Pix do que falta pagar (o total menos o já pago), pelo mesmo Pix de 10 minutos do item novo, só enquanto o pedido está na loja e com "O robô cobra no Pix" ligado. Pago: o pedido fica pago e a via diz "PAGO NO PIX — NÃO COBRAR". Sem pagar: continua como estava <span class="rec">recomendada</span></li>
@@ -455,6 +479,12 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <li>Trocar a nota (cancelar e emitir) quando o meio da nota muda, até 30 minutos.</li></ol></div>
     <div class="dec"><h3>FP-6 · Loja com o servidor ligado</h3><ol>
       <li>A mudança vai como "pedida" e o servidor da loja decide. O servidor que ainda não sabe mudar a forma recusa, e o pedido vai para a equipe, como a troca de tipo <span class="rec">recomendada</span></li></ol></div>
+    <div class="dec"><h3>FP-7 · Pagar em duas formas (pedido do dono, 01/12)</h3><ol>
+      <li>Dividir na entrega (cartão + dinheiro, dinheiro + VR…): o atendente pergunta quanto vai em cada uma, confere que a soma dá o total e grava as duas parcelas no pedido, com o troco só no dinheiro; a via e o app do entregador mostram as duas; no fim o entregador confirma (a conclusão já aceita a divisão) <span class="rec">recomendada</span></li>
+      <li>E parte no Pix agora + o resto na entrega: o Pix de 10 minutos do valor que o cliente escolher; pago, vira a parcela paga e o entregador cobra só o resto; sem pagar, continua tudo na entrega <span class="rec">recomendada, junto com a 1</span></li>
+      <li>Só anotar a divisão no recado ao entregador, sem gravar as parcelas (o troco e o caixa só sabem no fim).</li>
+      <li>Vai para a equipe.</li></ol>
+      <p class="mini">O mesmo vale no checkout do cardápio ("Pagar em duas formas"), numa fase depois desta.</p></div>
     <div class="dec"><h3>CPF-1 · Quando o atendente pede o CPF</h3><ol>
       <li>Só quando o cliente pede. O CPF do cadastro (de um pedido anterior pelo cardápio) já vai na nota sozinho, como hoje <span class="rec">recomendada</span></li>
       <li>Perguntar em todo pedido, antes do resumo (um passo a mais para todos).</li></ol></div>
@@ -473,6 +503,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="pr"><h3>P1 · O servidor</h3><ul>
       <li>A operação nova "forma" na mudança do pedido feito, pela MESMA alteração da equipe. Ela grava a forma, o troco, as parcelas e a forma da venda (a comanda e o lançamento sem turno). Não mexe no total.</li>
       <li>O Pix agora, pelo Pix do item novo, com o valor que falta. Pago, entra como parcela paga pela mesma alteração (<code>pagoNaHora</code>).</li>
+      <li>As duas formas (FP-7): as parcelas na porta, a soma conferida contra o total, o troco só no dinheiro; e o Pix de uma parte.</li>
       <li>O Pix não pago que vira entrega, sem a rotina de 10 minutos cancelar o pedido, e o pagamento tardio aceito como pago.</li>
       <li>O CPF na montagem e no pedido feito, e a troca da nota com o CPF (cancelar e emitir pelo serviço fiscal, na mesma regra do gerente).</li>
       <li>As instruções do atendente e os dois ajustes.</li></ul>
@@ -487,7 +518,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 
 <script>
 (() => {
-  const estado = { vista: 'forma', quer: 'cartao', pagou: 'sim', onde: 'loja', quando: 'montando', viaq: 'cartao' };
+  const estado = { vista: 'forma', quer: 'cartao', pagou: 'sim', onde: 'loja', divide: 'porta', quando: 'montando', viaq: 'cartao' };
   const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
     const [g, v] = c.split(':');
     return v.split('|').includes(estado[g]);
