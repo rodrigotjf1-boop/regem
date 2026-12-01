@@ -9,6 +9,7 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 import * as geocodeMod from '../../common/geocode';
 import { portaoDaPortaria } from '../../common/aviso-da-portaria';
 import { rotuloDoAviso } from '../../common/aviso-ao-entregador';
+import { sinaisConferidosPeloRegem } from '../atendimento/sinais-do-caso';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -125,6 +126,43 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
     lista = await svc.pedidos(eu());
     expect(lista.find((p: any) => p.id === n99).whatsappCliente).toBe(true);
     expect(lista.find((p: any) => p.id === ifood).whatsappCliente).toBe(false);
+  });
+
+  // A TRIAGEM, T1c (Q2 do atendente): a posição do entregador e o endereço geocodificado pela cerca de chegada viram sinal do
+  // caso — aqui porque esta spec já monta as tabelas da nuvem (201 e 222; ERR-451).
+  it('triagem T1c — o entregador na porta (Imediato) e o item faltando com ele ainda perto (Muito urgente); no servidor da loja, nada', async () => {
+    const id = await pedido({ canal: 'cardapio', tel: '21987650001', raw: {}, rua: 'Rua A', numero: '10' });
+    await q(`insert into entregador_chegada (tenant_id, pedido_id, lat, lng) values ($1, $2, -22.83, -43.28)`, [T, id]);
+    const posicao = (lat: number, segAtras = 20) =>
+      q(
+        `insert into entregador_posicao (colaborador_id, tenant_id, lat, lng, atualizado_em) values ($1, $2, $3, -43.28, now() - make_interval(secs => $4))
+         on conflict (colaborador_id) do update set lat = excluded.lat, lng = excluded.lng, atualizado_em = excluded.atualizado_em`,
+        [carlos, T, lat, segAtras],
+      );
+    const codigos = async (textos: string[] = []) => (await sinaisConferidosPeloRegem(db, T, { pedidoId: id, textos })).map((s) => s.codigo);
+    // ~100 m do endereço, há 20 s, com o pedido na rua: na porta
+    await posicao(-22.8291);
+    expect(await codigos()).toEqual(['entregador_na_porta']);
+    // a posição de 4 min atrás não vale; longe (~500 m), também não
+    await posicao(-22.8291, 240);
+    expect(await codigos()).toEqual([]);
+    await posicao(-22.8255);
+    expect(await codigos()).toEqual([]);
+    // entregue há 5 min, o entregador a ~500 m e a conversa fala do item faltando: ainda perto
+    await q(`update pedido_externo set status = 'concluido', concluido_em = now() - interval '5 minutes' where id = $1`, [id]);
+    expect(await codigos(['Motivo: veio faltando a batata'])).toEqual(['item_faltando_perto']);
+    expect(await codigos(['Motivo: quer a nota fiscal'])).toEqual([]);
+    // no servidor da loja (V1 — a cerca de chegada é só da nuvem): nenhuma leitura da posição
+    process.env.EDGE_MODE = 'true';
+    try {
+      expect(await codigos(['Motivo: veio faltando a batata'])).toEqual([]);
+    } finally {
+      delete process.env.EDGE_MODE;
+    }
+    // de outra empresa: nada
+    expect(await sinaisConferidosPeloRegem(db, randomUUID(), { pedidoId: id, textos: ['faltou'] })).toEqual([]);
+    // a posição sai: o "sem nenhuma, recusa" do compartilhar conta com o entregador sem posição
+    await q(`delete from entregador_posicao where tenant_id = $1`, [T]);
   });
 
   it('compartilhar minha posição: a do toque; sem ela, a última do GPS; sem nenhuma, recusa; pedido de outro, recusa', async () => {
