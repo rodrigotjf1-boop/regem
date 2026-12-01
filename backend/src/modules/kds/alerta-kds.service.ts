@@ -2,7 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException } fr
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { alertaKds } from '../../db/schema';
 import { ehServidorLocal } from '../../common/modo';
@@ -27,6 +27,11 @@ const ORIGEM_DO_TIPO: Record<string, string> = {
 /** Quantas horas o histórico olha por padrão, e o máximo (os 90 dias guardados). */
 export const HORAS_DO_HISTORICO = 24;
 export const DIAS_GUARDADOS = 90;
+/** Quantos avisos cada página do histórico traz (rodada 4, KDS-R4-10: a página vem DEPOIS do filtro, e há a seguinte). */
+export const POR_PAGINA_DO_HISTORICO = 300;
+/** Os filtros do histórico, os mesmos da tela (Todos, Urgentes, Sem ciente, Não mostrados). */
+export const SITUACOES_DO_HISTORICO = ['todos', 'urg', 'sem', 'nao'] as const;
+export type SituacaoDoHistorico = (typeof SITUACOES_DO_HISTORICO)[number];
 /** O urgente que espera o "Ciente" volta à tela recarregada por até 12 horas (a janela da fila do KDS). */
 export const HORAS_DO_PENDENTE = 12;
 /** O servidor da loja mostra o aviso da nuvem que desceu há até 3 minutos (depois disso, só o pendente, pela tela). */
@@ -216,20 +221,66 @@ export class AlertaKdsService {
     return (r.rows ?? r).map(avisoDaLinha);
   }
 
-  /** O histórico do lado desta tela: as últimas `horas` (24 por padrão, até os 90 dias guardados), no máximo 300. */
-  async historico(tenantId: string, unidadeId: string | null, horas?: unknown) {
+  /**
+   * O histórico do lado desta tela: as últimas `horas` (24 por padrão, até os 90 dias guardados), 300 por página.
+   * Rodada 4, KDS-R4-10: o filtro da tela (`situacao`: urgentes, sem Ciente, não mostrados) e as contagens vêm ANTES da
+   * página, com a régua da tela (o KDS dela e os tipos que ela recebe — a mesma da `situacaoDoAviso` e dos `pendentes`).
+   * Antes a página dos 300 mais novos vinha primeiro e a tela filtrava depois: 300 informativos mais novos zeravam o "sem
+   * Ciente" com um urgente esperando. `antes` = o id do último aviso da página anterior (ordem estável: hora e id).
+   * Sem `kdsId`/`tipos` (tela antiga), todo aviso conta como mostrado — o que valia.
+   */
+  async historico(
+    tenantId: string,
+    unidadeId: string | null,
+    horas?: unknown,
+    o: { kdsId?: unknown; tipos?: unknown; situacao?: unknown; antes?: unknown } = {},
+  ) {
     const h = Math.max(1, Math.min(DIAS_GUARDADOS * 24, Math.round(Number(horas) || HORAS_DO_HISTORICO)));
-    const r: any = await this.db.execute(sql`
-      select a.* from alerta_kds a
-       where a.tenant_id = ${tenantId}::uuid
+    const kds = typeof o.kdsId === 'string' && UUID_RE.test(o.kdsId) ? o.kdsId : null;
+    const tipos = Array.isArray(o.tipos) ? [...new Set(o.tipos.filter((t) => ehTipoDeAviso(t)))] : null;
+    const situacao: SituacaoDoHistorico = (SITUACOES_DO_HISTORICO as readonly unknown[]).includes(o.situacao)
+      ? (o.situacao as SituacaoDoHistorico)
+      : 'todos';
+    const antes = typeof o.antes === 'string' && UUID_RE.test(o.antes) ? o.antes : null;
+    // O aviso que ESTA tela mostra: o tipo que ela recebe e o KDS dela (sem lista de KDS = todos).
+    const recebe = tipos ? (tipos.length ? sql`a.tipo in (${sql.join(tipos.map((t) => sql`${t}`), sql`, `)})` : sql`false`) : sql`true`;
+    const doKds = kds ? sql`(a.kds_ids is null or cardinality(a.kds_ids) = 0 or ${kds}::uuid = any(a.kds_ids))` : sql`true`;
+    const mostrado = sql`(${recebe} and ${doKds})`;
+    const filtroDa: Record<SituacaoDoHistorico, SQL> = {
+      todos: sql`true`,
+      urg: sql`(a.prioridade = 'danger' or a.fica)`,
+      sem: sql`(${mostrado} and a.fica and a.ciente_em is null)`,
+      nao: sql`not ${mostrado}`,
+    };
+    const base = sql`a.tenant_id = ${tenantId}::uuid
          ${unidadeId ? sql`and (a.unidade_id = ${unidadeId}::uuid or a.unidade_id is null)` : sql``}
          and a.criado_em > now() - make_interval(hours => ${h})
-         and ${this.doLado()}
-       order by a.criado_em desc
-       limit 300`);
+         and ${this.doLado()}`;
+    const [c, r]: any[] = await Promise.all([
+      this.db.execute(sql`
+        select count(*)::int as todos,
+               count(*) filter (where ${filtroDa.urg})::int as urg,
+               count(*) filter (where ${filtroDa.sem})::int as sem,
+               count(*) filter (where ${filtroDa.nao})::int as nao
+          from alerta_kds a
+         where ${base}`),
+      this.db.execute(sql`
+        select a.* from alerta_kds a
+         where ${base} and ${filtroDa[situacao]}
+           ${antes ? sql`and (a.criado_em, a.id) < (select b.criado_em, b.id from alerta_kds b where b.id = ${antes}::uuid and b.tenant_id = ${tenantId}::uuid)` : sql``}
+         order by a.criado_em desc, a.id desc
+         limit ${POR_PAGINA_DO_HISTORICO + 1}`),
+    ]);
+    const linhas: any[] = r.rows ?? r;
+    const pagina = linhas.slice(0, POR_PAGINA_DO_HISTORICO);
+    const contagem = (c.rows ?? c)[0] ?? {};
     return {
       horas: h,
-      avisos: (r.rows ?? r).map((x: any) => ({
+      situacao,
+      contagem: { todos: Number(contagem.todos) || 0, urg: Number(contagem.urg) || 0, sem: Number(contagem.sem) || 0, nao: Number(contagem.nao) || 0 },
+      // A próxima página: o id do último desta (null = acabou).
+      proximo: linhas.length > POR_PAGINA_DO_HISTORICO ? String(pagina[pagina.length - 1].id) : null,
+      avisos: pagina.map((x: any) => ({
         ...avisoDaLinha(x),
         ciente: x.ciente_em ? { em: new Date(x.ciente_em).toISOString(), por: x.ciente_por_nome ?? null, kdsId: x.ciente_kds_id ?? null } : null,
       })),
