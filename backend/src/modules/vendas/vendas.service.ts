@@ -1124,6 +1124,8 @@ export class VendasService {
     // Encomendas de atacado a criar APÓS o commit (evita ordem órfã se a venda
     // falhar/rolar back). Preenchido no loop de itens quando há split.
     const encomendas: any[] = [];
+    // Quem liberou com a senha a parte recebida por fora da maquininha com o TEF ligado (FIN-R5-03, rodada 9) — vai à auditoria.
+    const liberacaoFora: { por: { id: string; nome: string } | null } = { por: null };
     let res: any;
     try {
       res = await this.db.transaction(async (tx) => {
@@ -1365,7 +1367,9 @@ export class VendasService {
           tefAtivo,
           precosDosItens,
           totalCentavosDaTela: Number.isInteger((dto as any).totalCentavosDaTela) ? (dto as any).totalCentavosDaTela : null,
+          senhaGestor: typeof (dto as any).senhaGestor === 'string' ? (dto as any).senhaGestor : null,
         });
+        liberacaoFora.por = plano.foraAutorizadoPor;
         const partes = plano.centavos;
         // As aprovações de cada parte e as da lista da venda (o PDV da rodada 4 manda só a lista) — todas ligadas a esta venda.
         const ids = [...new Set([...(plano.aprovacoes.filter(Boolean) as string[]), ...(dto.tefPagamentoIds ?? [])])];
@@ -1456,7 +1460,12 @@ export class VendasService {
       acao: 'venda_balcao',
       entidadeTipo: 'comanda',
       entidadeId: res.comandaId,
-      detalhe: { total: res.total, itens: dto.itens.length },
+      detalhe: {
+        total: res.total,
+        itens: dto.itens.length,
+        // A parte recebida por fora da maquininha com o TEF ligado, liberada pela senha deste gestor (FIN-R5-03, rodada 9).
+        ...(liberacaoFora.por ? { recebidoForaDaMaquininhaLiberadoPor: { id: liberacaoFora.por.id, nome: liberacaoFora.por.nome } } : {}),
+      },
     });
 
     // Encomendas de atacado (mig 185): cria as ordens de produção do excedente
