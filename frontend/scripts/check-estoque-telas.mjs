@@ -485,6 +485,56 @@ try {
     assert.doesNotMatch(snap, /carregar\(inicio, fim\)/);
   });
 
+  // ── Auditoria do Estoque, RODADA 5, frente B (produção e o helper comum da intenção pendente) ─────────────────────────────
+  const P = await carregar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente.mjs');
+  const armazemDeTeste = () => {
+    const mem = new Map();
+    return { mem, getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  };
+
+  await caso('intencao-pendente: a intenção sem resposta sobrevive ao recarregar — mesmo conteúdo, mesma chave; a resposta libera', async () => {
+    const a = armazemDeTeste();
+    const dono = P.donoDaIntencao('ana', 'loja1');
+    let n = 0;
+    const nova = () => `k${++n}`;
+    const corpo = { fichaId: 'f1', quantidadePlanejada: 10, dataProducao: '2026-12-05', canais: ['linha_tempo'], setorId: undefined };
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 }), 'k1');
+    // RECARREGOU: a gaveta nova monta o mesmo corpo (outra ordem das chaves, `undefined` a mais) → a MESMA chave.
+    const igual = { canais: ['linha_tempo'], dataProducao: '2026-12-05', quantidadePlanejada: 10, fichaId: 'f1', horaInicio: undefined };
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, igual, nova, { agora: 2_000 }), 'k1');
+    // Outro conteúdo, sem a opção: outra intenção (chave nova) — e as duas ficam guardadas até a resposta de cada uma.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 12 }, nova, { agora: 2_000 }), 'k2');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 2_500 }), 'k1');
+    // A resposta da k2 não libera a k1.
+    P.liberarIntencao(a, 'ordem-producao', 'k2');
+    assert.deepEqual(P.intencoesPendentes(a, 'ordem-producao', dono, 3_000).map((x) => x.chave), ['k1']);
+    // Com `qualquerConteudo` (o servidor compara e responde 409): a pendente vale para qualquer conteúdo.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 99 }, nova, { qualquerConteudo: true, agora: 3_000 }), 'k1');
+    // Outra pessoa, outra loja, outra gaveta, vencida: chave nova.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', P.donoDaIntencao('bia', 'loja1'), corpo, nova, { agora: 3_000 }), 'k3');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', P.donoDaIntencao('ana', 'loja2'), corpo, nova, { agora: 3_000 }), 'k4');
+    assert.equal(P.chaveDaIntencao(a, 'perda-lote', dono, corpo, nova, { agora: 3_000 }), 'k5');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 + P.VALIDADE_DA_INTENCAO_MS }), 'k6');
+    // A resposta chegou: a próxima intenção igual (de propósito) é outra.
+    P.liberarIntencao(a, 'ordem-producao', 'k6');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 + P.VALIDADE_DA_INTENCAO_MS }), 'k7');
+    // Só a resposta que decidiu libera: 4xx sim; rede (status 0), 5xx e erro sem status, não.
+    assert.equal(P.respostaDecidiu({ status: 409 }), true);
+    assert.equal(P.respostaDecidiu({ status: 400 }), true);
+    assert.equal(P.respostaDecidiu({ status: 0 }), false);
+    assert.equal(P.respostaDecidiu({ status: 503 }), false);
+    assert.equal(P.respostaDecidiu(new Error('rede')), false);
+    // Armazém quebrado ou ausente: o envio segue (chave nova a cada vez, como antes).
+    const quebrado = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => { throw new Error('cheio'); }, removeItem: () => { throw new Error('x'); } };
+    assert.equal(P.chaveDaIntencao(quebrado, 'ordem-producao', dono, corpo, () => 'z1'), 'z1');
+    P.liberarIntencao(quebrado, 'ordem-producao', 'z1');
+    assert.equal(P.chaveDaIntencao(null, 'ordem-producao', dono, corpo, () => 'z2'), 'z2');
+    // No máximo MAXIMO_DE_INTENCOES por gaveta (as mais antigas saem).
+    const b = armazemDeTeste();
+    for (let i = 0; i < P.MAXIMO_DE_INTENCOES + 3; i++) P.chaveDaIntencao(b, 't', dono, { i }, () => `c${i}`, { agora: 1_000 });
+    assert.equal(P.intencoesPendentes(b, 't', dono, 1_000).length, P.MAXIMO_DE_INTENCOES);
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
