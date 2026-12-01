@@ -39,9 +39,12 @@ const BASE = [
 
 const novaBase = () => BASE.map((l) => ({ ...l }));
 
+// A loja que a prévia conferiu e o vínculo dela (FIN-R9-01, rodada 9): a tela mostra a loja e manda os dois na gravação.
+const DA_LOJA = { loja: { id: '11111111-1111-4111-8111-111111111111', nome: 'Loja Centro' }, vinculo: 'a'.repeat(64) };
+
 const CONFERENCIAS = {
   ok: {
-    caso: 'ok', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 37, jaEstavam: 35, novos: 2, recusados: 1, informativas: 0,
+    caso: 'ok', conta: { banco: '341', final: '4821' }, ...DA_LOJA, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 37, jaEstavam: 35, novos: 2, recusados: 1, informativas: 0,
     saldoFinal: 3925030, saldoAnterior: 3842000, fecha: true, entradasNovas: 124030, saidasNovas: 41000, buraco: null, jaEntrouEm: null,
     // A conta entre os dois saldos vem pronta do servidor (`contaEntreSaldos`, #1531/#1539): a tela não a monta com os "novos".
     contaDoSaldo: { anterior: 3842000, entradas: 124030, saidas: 41000, retificacao: 0, final: 3925030 },
@@ -51,13 +54,13 @@ const CONFERENCIAS = {
     ],
   },
   repetido: {
-    caso: 'repetido', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-01', ate: '2026-11-22' }, total: 35, jaEstavam: 35, novos: 0, recusados: 0, informativas: 0,
+    caso: 'repetido', conta: { banco: '341', final: '4821' }, ...DA_LOJA, periodo: { de: '2026-11-01', ate: '2026-11-22' }, total: 35, jaEstavam: 35, novos: 0, recusados: 0, informativas: 0,
     saldoFinal: 3842000, saldoAnterior: 3842000, fecha: null, entradasNovas: 0, saidasNovas: 0, buraco: null, jaEntrouEm: '2026-11-22T15:00:00.000Z', novosLista: [],
   },
   // A conta que NÃO fecha (FIN-R6-04): soma TODOS os lançamentos entre os dois saldos — os R$ 5,00 que já estavam aqui (de um
   // extrato sem saldo) entram — e o arquivo traz uma correção do banco (FIN-R3-08).
   naofecha: {
-    caso: 'ok', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 37, jaEstavam: 35, novos: 2, recusados: 0, informativas: 0,
+    caso: 'ok', conta: { banco: '341', final: '4821' }, ...DA_LOJA, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 37, jaEstavam: 35, novos: 2, recusados: 0, informativas: 0,
     saldoFinal: 3930030, saldoAnterior: 3842000, fecha: false, entradasNovas: 124030, saidasNovas: 41000, buraco: null, jaEntrouEm: null, corrigidos: 1,
     contaDoSaldo: { anterior: 3842000, entradas: 124530, saidas: 41000, retificacao: 0, final: 3930030 },
     novosLista: [
@@ -67,20 +70,20 @@ const CONFERENCIAS = {
   },
   // Só o SALDO é novo (FIN-R7-01, rodada 7): o crédito já entrou por um extrato sem saldo; antes era "repetido" e o saldo não ficava.
   soSaldo: {
-    caso: 'ok', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-11', ate: '2026-11-11' }, total: 1, jaEstavam: 1, novos: 0, recusados: 0, informativas: 0,
+    caso: 'ok', conta: { banco: '341', final: '4821' }, ...DA_LOJA, periodo: { de: '2026-11-11', ate: '2026-11-11' }, total: 1, jaEstavam: 1, novos: 0, recusados: 0, informativas: 0,
     saldoFinal: 10500, saldoAnterior: null, fecha: null, entradasNovas: 0, saidasNovas: 0, buraco: null, jaEntrouEm: null, novosLista: [],
     saldoARegistrar: true, saldoConflito: null,
   },
   // A mesma posição com OUTRO saldo (FIN-R7-01): conflito explícito — o primeiro vale e o do arquivo não fica.
   conflito: {
-    caso: 'repetido', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-11', ate: '2026-11-11' }, total: 1, jaEstavam: 1, novos: 0, recusados: 0, informativas: 0,
+    caso: 'repetido', conta: { banco: '341', final: '4821' }, ...DA_LOJA, periodo: { de: '2026-11-11', ate: '2026-11-11' }, total: 1, jaEstavam: 1, novos: 0, recusados: 0, informativas: 0,
     saldoFinal: 11000, saldoAnterior: null, fecha: null, entradasNovas: 0, saidasNovas: 0, buraco: null, jaEntrouEm: null, novosLista: [],
     saldoARegistrar: false, saldoConflito: { gravado: 10500, arquivo: 11000 },
   },
   outra: { caso: 'outra_conta', conta: { banco: '341', final: '7306' }, contaDaLoja: { banco: '341', final: '4821' } },
   naoabre: { caso: 'nao_abre', motivo: 'Ele veio em PDF, e o Regem lê o extrato em OFX.' },
   buraco: {
-    caso: 'buraco', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 23, jaEstavam: 21, novos: 2, recusados: 0, informativas: 0,
+    caso: 'buraco', conta: { banco: '341', final: '4821' }, ...DA_LOJA, periodo: { de: '2026-11-01', ate: '2026-11-23' }, total: 23, jaEstavam: 21, novos: 2, recusados: 0, informativas: 0,
     saldoFinal: 3925030, saldoAnterior: null, fecha: null, entradasNovas: 124030, saidasNovas: 41000, buraco: { de: '2026-11-09', ate: '2026-11-15' }, jaEntrouEm: null, novosLista: [],
   },
 };
@@ -153,7 +156,7 @@ const arquivoDe = (nome = 'extrato.ofx') => ({ name: nome, mimeType: 'applicatio
 
 export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquivoFoto, larguras }) {
   async function abrir(w, h, o = {}) {
-    const estado = { linhas: o.vazio ? [] : novaBase(), consultas: [], patches: [], importou: 0, conferiu: 0, cenario: o.cenario ?? 'ok', falhar: !!o.falhar, chamadas: 0 };
+    const estado = { linhas: o.vazio ? [] : novaBase(), consultas: [], patches: [], importou: 0, conferiu: 0, cenario: o.cenario ?? 'ok', falhar: !!o.falhar, chamadas: 0, corpoDaImportacao: '', recusarImportacao: false };
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), o.token ?? PRESIDENTE);
     const page = await ctx.newPage();
@@ -175,6 +178,10 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
         return responder(route, CONFERENCIAS[estado.cenario]);
       }
       if (p === '/banco-repasses/importar' && m === 'POST') {
+        // O corpo da gravação (FIN-R9-01): a loja e o vínculo da prévia vão junto, nos campos do formulário.
+        estado.corpoDaImportacao = (route.request().postDataBuffer() ?? Buffer.alloc(0)).toString('latin1');
+        if (estado.recusarImportacao)
+          return responder(route, { message: 'A loja, a conta ou o arquivo mudou depois da conferência. Confira o arquivo de novo antes de importar. Nada foi gravado.' }, 409);
         estado.importou++;
         // Só o saldo era novo (FIN-R7-01): nada entra na lista, o saldo fica registrado.
         if (estado.cenario === 'soSaldo') return responder(route, { novos: 0, repetidos: 1, recusados: 0, buraco: null, corrigidos: 0, exclusoes: 0, saldo: true, saldoConflito: null });
@@ -389,9 +396,25 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     ok(/Vai entrar 2 lançamentos novos/.test(t) && /Vai ficar de fora 35 repetidos/.test(t), 'passo 3: o que entra e o que fica de fora');
     ok(!t.includes('casar'), 'passo 3: não promete casar com os repasses, que ainda não existe');
     ok(estado.importou === 0, 'passo 3: ainda nada gravado');
+    // FIN-R9-01 (rodada 9): a confirmação diz a LOJA da prévia; a gravação recusada (409) oferece conferir de novo.
+    ok(/Loja Loja Centro/.test(t), 'passo 3: a loja em que vai gravar');
+    estado.recusarImportacao = true;
+    await g.getByRole('button', { name: 'Importar', exact: true }).click();
+    await page.waitForSelector('[role="dialog"] >> text=Confira o arquivo de novo antes de importar');
+    ok(estado.importou === 0 && (await g.getByRole('button', { name: 'Conferir de novo', exact: true }).count()) === 1, '409: a frase e o "Conferir de novo"');
+    estado.recusarImportacao = false;
+    await g.getByRole('button', { name: 'Conferir de novo', exact: true }).click();
+    await page.waitForSelector('[role="dialog"] li[aria-current="step"]:has-text("Conferir")');
+    ok(true, '"Conferir de novo" volta ao passo 2 com a prévia lida de novo');
+    await g.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.waitForSelector('[role="dialog"] li[aria-current="step"]:has-text("Confirmar")');
     await g.getByRole('button', { name: 'Importar', exact: true }).click();
     await page.waitForSelector('text=Importado: 2 lançamentos novos');
     ok(estado.importou === 1, 'importar grava uma vez');
+    ok(
+      /name="loja"\r?\n\r?\n11111111-1111-4111-8111-111111111111/.test(estado.corpoDaImportacao) && /name="vinculo"\r?\n\r?\na{64}/.test(estado.corpoDaImportacao),
+      'a gravação leva a loja e o vínculo da prévia',
+    );
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     await page.waitForFunction(() => /17 lançamentos/.test(document.querySelector('main')?.innerText ?? ''));
     ok(true, 'a lista é relida depois de importar');

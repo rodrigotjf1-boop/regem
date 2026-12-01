@@ -99,7 +99,10 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
     setErro('');
     setOcupado(true);
     try {
-      const r = await api.bancoImportarExtrato(arquivo);
+      // A loja e o vínculo DESTA prévia (FIN-R9-01, rodada 9): o seletor de loja é um só para as abas — a gravação nunca vai para a
+      // loja que outra aba escolheu depois; se a conta ou o arquivo mudaram, o servidor pede nova conferência (409).
+      const previa = conf && 'vinculo' in conf ? { loja: conf.loja?.id, vinculo: conf.vinculo } : undefined;
+      const r = await api.bancoImportarExtrato(arquivo, previa);
       // O que entrou, inclusive só a correção do banco ou só o saldo registrados (FIN-R3-08, rodada 6; FIN-R7-01, rodada 7).
       toast.success(avisoDaImportacao(r));
       if (r.saldoConflito) toast.info(textoDoConflitoDoSaldo(r.saldoConflito), 8000);
@@ -120,6 +123,8 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
   const c = conf;
   const dados = c && (c.caso === 'ok' || c.caso === 'repetido' || c.caso === 'buraco') ? c : null;
   const contaTxt = c && 'conta' in c ? `final ${c.conta.final}` : '';
+  // A loja que a prévia conferiu (FIN-R9-01, rodada 9): a confirmação diz ONDE vai gravar.
+  const lojaTxt = c && 'loja' in c && c.loja?.nome ? c.loja.nome : '';
   const saldoTxt = dados?.saldoFinal != null ? brlDeCentavos(dados.saldoFinal) : 'Não veio no arquivo';
 
   let rodape: React.ReactNode;
@@ -162,6 +167,8 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
     rodape = (
       <>
         <Button type="button" variant="outline" onClick={() => setPasso(2)} disabled={ocupado}>Voltar</Button>
+        {/* A gravação recusada (a conta, o arquivo ou a loja mudou depois da conferência — FIN-R9-01): confere de novo, na loja de agora. */}
+        {erro && <Button type="button" variant="outline" onClick={conferir} disabled={ocupado}>Conferir de novo</Button>}
         <Button type="button" onClick={importar} disabled={ocupado}>{ocupado ? 'Importando…' : 'Importar'}</Button>
       </>
     );
@@ -260,7 +267,7 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
               {c.jaEntrouEm ? <b>Esse arquivo já entrou em {new Date(c.jaEntrouEm).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })}.</b> : <b>Esses lançamentos já entraram.</b>}{' '}
               {plural(c.jaEstavam, 'lançamento dele já está aqui', 'lançamentos dele já estão aqui')}, e nada vai duplicar.
             </FaixaTexto>
-            <Pares linhas={[['Conta', contaTxt], ['Período', periodoCurto(c.periodo.de, c.periodo.ate)], ['Lançamentos no arquivo', String(c.total)], ['Novos', '0'], ['Saldo final', saldoTxt]]} />
+            <Pares linhas={[...(lojaTxt ? ([['Loja', lojaTxt]] as [string, string][]) : []), ['Conta', contaTxt], ['Período', periodoCurto(c.periodo.de, c.periodo.ate)], ['Lançamentos no arquivo', String(c.total)], ['Novos', '0'], ['Saldo final', saldoTxt]]} />
             {c.saldoConflito && <FaixaTexto tom="aviso">{textoDoConflitoDoSaldo(c.saldoConflito)}</FaixaTexto>}
           </>
         )}
@@ -274,6 +281,7 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
             )}
             <Pares
               linhas={[
+                ...(lojaTxt ? ([['Loja', lojaTxt]] as [string, string][]) : []),
                 ['Conta', contaTxt],
                 ['Período', periodoCurto(dados.periodo.de, dados.periodo.ate)],
                 ['Lançamentos no arquivo', String(dados.total)],
@@ -337,6 +345,7 @@ export function ImportarExtrato({ aoFechar, aoImportar }: { aoFechar: () => void
           <>
             <Pares
               linhas={[
+                ...(lojaTxt ? ([['Loja', lojaTxt]] as [string, string][]) : []),
                 ['Conta', contaTxt],
                 ['Vai entrar', plural(dados.novos, 'lançamento novo', 'lançamentos novos')],
                 ...(correcoesDoArquivo(dados)
