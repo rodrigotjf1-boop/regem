@@ -18,6 +18,7 @@ import {
 import { CodigoDePareamento, ReativarEquipamento, RevogarEquipamento, TokenDoEquipamento } from '@/components/equipamentos/equipamento-dialogos';
 import { EquipamentoForm } from '@/components/equipamentos/equipamento-form';
 import { FilaDeImpressao } from '@/components/equipamentos/fila-impressao';
+import type { TotaisDaFila } from '@/lib/resumo-da-fila';
 import { HistoricoEquipamentos } from '@/components/equipamentos/historico-equipamentos';
 import { NovoPcComImpressora } from '@/components/equipamentos/novo-pc-impressora';
 import { EquipamentosPorPc } from '@/components/equipamentos/por-pc';
@@ -51,6 +52,8 @@ export default function EquipamentosPage() {
   const [avisosRota, setAvisosRota] = useState<any[]>([]);
   const [peloServidorLocal, setPeloServidorLocal] = useState(false);
   const [fila, setFila] = useState<any[] | null>(null);
+  // Os totais REAIS da fila (IMP-R4-12): a lista traz o que pede ação inteiro e só o mais recente do histórico.
+  const [totaisFila, setTotaisFila] = useState<TotaisDaFila | null>(null);
   const [erroFila, setErroFila] = useState('');
 
   const [busca, setBusca] = useState('');
@@ -89,8 +92,12 @@ export default function EquipamentosPage() {
   const lerFila = useCallback(async () => {
     setErroFila('');
     await lerFilaUma(
-      () => api.impressaoFila(),
-      (r: any) => setFila(((r as any[]) ?? [])),
+      () => api.impressaoFila(true),
+      (r: any) => {
+        // O servidor antigo (sem os totais) devolve a lista.
+        setFila(Array.isArray(r) ? r : (r?.itens ?? []));
+        setTotaisFila(Array.isArray(r) ? null : (r?.totais ?? null));
+      },
       (e) => setErroFila(motivo(e, 'Não foi possível carregar a fila de impressão.')),
     );
   }, [lerFilaUma]);
@@ -145,7 +152,14 @@ export default function EquipamentosPage() {
     try {
       const r: any = await api.impressoraTeste(e.id);
       // Com servidor local ativo, quem imprime é ele — e a resposta diz isso.
-      toast.success(r?.edge ? r.aviso || 'Impressão gerenciada pelo servidor local.' : 'Página de teste enviada. Se o servidor local estiver ativo, sai em segundos.');
+      // A etiquetadora recebe uma ETIQUETA de teste (IMP-R4-11) — o aviso diz qual saiu.
+      toast.success(
+        r?.edge
+          ? r.aviso || 'Impressão gerenciada pelo servidor local.'
+          : r?.etiqueta
+            ? 'Etiqueta de teste enviada.'
+            : 'Página de teste enviada. Se o servidor local estiver ativo, sai em segundos.',
+      );
       lerEstado();
       void lerFila();
     } catch (err) {
@@ -365,7 +379,7 @@ export default function EquipamentosPage() {
         )}
 
         {parte === 'fila' && (
-          <FilaDeImpressao fila={fila} erro={erroFila} impressoras={lista.filter((e) => e.tipo === 'impressora')} podeReimprimir recarregar={lerFila} />
+          <FilaDeImpressao fila={fila} totais={totaisFila} erro={erroFila} impressoras={lista.filter((e) => e.tipo === 'impressora')} podeReimprimir recarregar={lerFila} />
         )}
         {parte === 'historico' && <HistoricoEquipamentos />}
       </div>

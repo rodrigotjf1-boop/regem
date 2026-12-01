@@ -13,6 +13,7 @@ import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao, type Tom,
 } from '@/components/ui/lista';
 import { alvoValido, daLoja } from './equipamento';
+import { resumoDaFila, type TotaisDaFila } from '@/lib/resumo-da-fila';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ID_TITULO = 'fila-titulo';
@@ -29,12 +30,14 @@ const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-
 
 // Equipamentos → Fila de impressão: o que está esperando, o que falhou (com "Reimprimir", na mesma
 // impressora ou em outra da loja) e as impressas mais recentes. O servidor manda TODAS as que
-// esperam e as que falharam; das impressas, só as últimas.
+// esperam e as que falharam; das impressas e das descartadas, só as últimas (com os totais reais).
 export function FilaDeImpressao({
-  fila, erro, impressoras, podeReimprimir, recarregar,
+  fila, totais = null, erro, impressoras, podeReimprimir, recarregar,
 }: {
   /** `null` = carregando. */
   fila: any[] | null;
+  /** Os totais reais de cada situação (o servidor antigo não manda: `null`). */
+  totais?: TotaisDaFila | null;
   /** Motivo de a fila não ter vindo (leitura que falha não vira "nenhuma impressão"). */
   erro: string;
   impressoras: any[];
@@ -66,12 +69,12 @@ export function FilaDeImpressao({
   const linhas = sit < 0 ? base : base.filter(SITUACOES[sit].filtro);
   const filtrando = !!(busca.trim() || filtroImp || sit >= 0);
   const limpar = () => { setBusca(''); setFiltroImp(''); setSit(-1); };
-  const falharam = lista.filter((j) => j.status === 'erro').length;
+  const resumo = resumoDaFila(lista, totais);
 
   return (
     <section className="space-y-3" aria-labelledby={ID_TITULO}>
-      <TituloLista id={ID_TITULO} titulo="Fila de impressão" total={lista.length} mostrando={linhas.length} um="impressão" varios="impressões"
-        extra={`${falharam ? `${falharam} ${falharam === 1 ? 'falhou' : 'falharam'}` : 'nenhuma falha'} · das impressas, só as mais recentes`}>
+      <TituloLista id={ID_TITULO} titulo="Fila de impressão" total={resumo.total} mostrando={linhas.length} um="impressão" varios="impressões"
+        extra={resumo.extra}>
         <Button type="button" variant="outline" onClick={() => void atualizar()} disabled={atualizando}>
           <RefreshCw className="h-4 w-4" aria-hidden="true" /> {atualizando ? 'Atualizando…' : 'Atualizar'}
         </Button>
@@ -124,8 +127,10 @@ function Reimprimir({ job, impressoras, aoFechar, aoEnviar }: { job: any; impres
     setErro('');
     setEnviando(true);
     try {
-      // Só o erro que este diálogo mostra (IMP-R3-01): se outro operador já retomou o cupom, o servidor recusa (409).
-      const r: any = await api.reimprimir(job.id, destino || null, { tentativas: Number(job.tentativas) });
+      // Só o erro que este diálogo mostra (IMP-R3-01): se outro operador já retomou o cupom, o servidor recusa (409). A VERSÃO do
+      // trabalho (rodada 4) separa o erro novo com o mesmo número de tentativas (a reimpressão zera e a falha seguinte conta 1).
+      const visto = { tentativas: Number(job.tentativas), ...(typeof job.versao === 'string' ? { versao: job.versao } : {}) };
+      const r: any = await api.reimprimir(job.id, destino || null, visto);
       // Com servidor local, quem reimprime é ele — e a resposta diz isso.
       if (r?.edge) toast.info(r.aviso || 'Reimpressão feita no servidor local.');
       else toast.success('Reenviado para a impressora.');
