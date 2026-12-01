@@ -12,7 +12,7 @@ import {
   TEMPO_PRONTO_PADRAO,
   Tamanhos,
   erroDosTamanhos,
-  montarQuadro,
+  paginaDoQuadro,
   tamanhosDaTela,
   tempoProntoValido,
 } from './tela-senhas.regras';
@@ -60,7 +60,7 @@ export class TelaSenhasService {
    * relógio por ela) e `fuso` o da loja (`unidade.timezone`): a hora do cabeçalho sai no fuso da LOJA, não no do
    * aparelho (auditoria do KDS, rodada 2, KDS-R1-34 — a TV em UTC mostrava 02:30 às 23:30 da loja).
    */
-  async quadro(tela: TelaDoQuadro) {
+  async quadro(tela: TelaDoQuadro, pagina = 0) {
     const agora = new Date();
     const [ajustes, loja, cartoes, fuso] = await Promise.all([
       this.ajustesDaLoja(tela.tenantId, tela.unidadeId),
@@ -74,7 +74,8 @@ export class TelaSenhasService {
       tela: { id: tela.id, nome: tela.nome },
       loja,
       ajustes: { tamanhos: tamanhosDaTela(tela.telaTamanhos), prontoMin: ajustes.prontoMin, som: ajustes.som },
-      ...montarQuadro(cartoes, agora, ajustes.prontoMin),
+      // Paginado também no servidor (rodada 4, KDS-R1-13): a 501ª senha não tira a mais antiga da TV.
+      ...paginaDoQuadro(cartoes, agora, ajustes.prontoMin, pagina),
     };
   }
 

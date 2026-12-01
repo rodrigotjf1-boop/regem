@@ -146,8 +146,9 @@ try {
     const c = tela.novoControleDeLeituras();
     const l1 = tela.pedirLeitura(c);
     const l2 = tela.pedirLeitura(c); // 850 ms depois
-    assert.equal(tela.leituraVoltou(c, l1, 'B-17'), null, 'a mais nova ainda vem: guarda');
-    assert.equal(tela.leituraFalhou(c, l2), 'B-17', 'a mais nova falhou: entra a que estava guardada');
+    // rodada 4: a válida que chegou entra JÁ (antes ficava guardada esperando a mais nova)
+    assert.equal(tela.leituraVoltou(c, l1, 'B-17'), 'B-17', 'chegou e é mais nova que a da tela: entra');
+    assert.equal(tela.leituraFalhou(c, l2), null, 'a mais nova falhou: a tela já mostra a B-17');
     assert.equal(c.aplicada, l1);
     // Na ordem inversa: a mais nova falha primeiro, a mais velha chega depois — entra.
     const d = tela.novoControleDeLeituras();
@@ -166,6 +167,65 @@ try {
     assert.equal(tela.leituraFalhou(c, l1), null, 'a falha de uma leitura velha não mexe em nada');
     const l3 = tela.pedirLeitura(c);
     assert.equal(tela.leituraFalhou(c, l3), null, 'sem nada guardado: a tela fica como está');
+  });
+
+  // Rodada 4 (KDS-R2-08 parcial): onze leituras com respostas válidas contínuas, cada uma voltando enquanto a seguinte já
+  // estava em voo — antes as dez primeiras voltavam null e só a 11ª (a do fim do fluxo) atualizava a TV.
+  caso('KDS-R2-08 (rodada 4): leituras contínuas — cada resposta válida que chega entra, com a seguinte em voo', () => {
+    const c = tela.novoControleDeLeituras();
+    let emVoo = tela.pedirLeitura(c);
+    const aplicadas = [];
+    for (let i = 1; i <= 11; i++) {
+      const seguinte = i < 11 ? tela.pedirLeitura(c) : null; // a próxima sai antes de esta voltar
+      const r = tela.leituraVoltou(c, emVoo, `quadro ${i}`);
+      if (r) aplicadas.push(r);
+      if (seguinte) emVoo = seguinte;
+    }
+    assert.equal(aplicadas.length, 11, 'as onze entram, uma a uma');
+    assert.equal(aplicadas[0], 'quadro 1');
+    // e a mais velha que chega atrasada, depois de uma mais nova aplicada, continua fora
+    const d = tela.novoControleDeLeituras();
+    const a = tela.pedirLeitura(d);
+    const b = tela.pedirLeitura(d);
+    assert.equal(tela.leituraVoltou(d, b, 'novo'), 'novo');
+    assert.equal(tela.leituraVoltou(d, a, 'velho'), null);
+  });
+
+  // KDS-R1-13 (rodada 4): o servidor pagina o quadro; a TV junta as páginas numa leitura, sem repetir senha.
+  caso('KDS-R1-13 (rodada 4): a TV lê as páginas do quadro e junta — a B-1 da página 1 aparece', () => {
+    const p = (id, senha) => ({ id, senha, prefixo: 'B', prontoEm: '', saiEm: null });
+    const base = { agora: '2026-11-30T22:00:00Z', tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: {} };
+    const p0 = { ...base, preparando: [{ id: 'x', senha: 900, prefixo: 'B' }], pronto: Array.from({ length: 500 }, (_, i) => p(`r${501 - i}`, 501 - i)), paginas: 2, pagina: 0 };
+    const p1 = { ...base, agora: '2026-11-30T22:00:01Z', preparando: [], pronto: [p('r2', 2), p('r1', 1)], paginas: 2, pagina: 1 };
+    assert.equal(tela.paginasDoQuadro(p0), 2);
+    assert.equal(tela.paginasDoQuadro({}), 1, 'servidor antigo (sem páginas): só a 0');
+    assert.equal(tela.paginasDoQuadro({ paginas: 999 }), tela.MAX_PAGINAS_DO_QUADRO, 'teto de páginas');
+    const j = tela.juntarPaginasDoQuadro([p0, p1]);
+    assert.equal(j.pronto.length, 501, 'a r2 repetida (mudou de página no meio) conta uma vez');
+    assert.equal(j.pronto[500].senha, 1, 'a B-1 (a mais antiga) no fim de Pronto');
+    assert.equal(j.agora, p0.agora, 'a hora e o resto vêm da página 0');
+    // o teto do servidor e o da tela são o mesmo
+    assert.equal(tela.MAX_PAGINAS_DO_QUADRO, servidor.MAX_PAGINAS_DO_QUADRO);
+    assert.equal(servidor.paginaDoQuadro([], new Date(), 0).paginas, 1);
+  });
+
+  // KDS-R4-08 (rodada 4): salvou Pronto 10→15 e, antes da resposta, desmarcou o som — a resposta religava o som.
+  caso('KDS-R4-08: a edição feita enquanto salva fica como a pessoa deixou (e segue "não salvo")', () => {
+    const tam = { pronto: 100, preparando: 100, titulos: 100 };
+    const naHora = { tamanhos: tam, prontoMin: 15, som: true };
+    const agora = { tamanhos: { ...tam, titulos: 120 }, prontoMin: 15, som: false }; // mexeu no som e num tamanho depois do clique
+    const gravado = tela.depoisDeSalvar({ prontoMin: 15, som: true, tamanhos: tam }, naHora);
+    const { mostrar, mudouDurante } = tela.gavetaDepoisDaGravacao(naHora, agora, gravado);
+    assert.equal(mostrar.som, false, 'o som desmarcado durante a gravação fica desmarcado');
+    assert.equal(mostrar.tamanhos.titulos, 120);
+    assert.equal(mostrar.prontoMin, 15);
+    assert.equal(mudouDurante, true);
+    // a base (o gravado) × o que a gaveta mostra: o Salvar segue ligado só pelo que não foi
+    assert.deepEqual(tela.soOQueMudou(gravado, mostrar), { tamanhos: { titulos: 120 }, som: false });
+    // sem mexer durante a gravação: mostra o gravado (inclusive o que outra aba salvou) e nada fica pendente
+    const outra = tela.gavetaDepoisDaGravacao(naHora, naHora, { ...gravado, som: false });
+    assert.equal(outra.mostrar.som, false);
+    assert.equal(outra.mudouDurante, false);
   });
 
   caso('KDS-R1-14: falha de rede na 1ª leitura reconecta (a credencial fica); só "revogada" esquece (V70)', () => {
@@ -213,8 +273,10 @@ try {
     // a gaveta usa a regra (e não só a base da comparação)
     const gaveta = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components', 'senhas', 'tela-senhas-gaveta.tsx'), 'utf8');
     assert.match(gaveta, /depoisDeSalvar\(/);
-    assert.match(gaveta, /setProntoMin\(agora\.prontoMin\)/);
-    assert.match(gaveta, /setSom\(agora\.som\)/);
+    // rodada 4 (KDS-R4-08): o que a gaveta mostra passa pela edição feita durante a gravação
+    assert.match(gaveta, /gavetaDepoisDaGravacao\(naHora, valoresRef\.current,/);
+    assert.match(gaveta, /setProntoMin\(mostrar\.prontoMin\)/);
+    assert.match(gaveta, /setSom\(mostrar\.som\)/);
   });
 
   // Rodada 3 (KDS-R1-13): com uma senha nova a cada 4 s a coluna voltava à página 1 (e a nova medição zerava a página e o
