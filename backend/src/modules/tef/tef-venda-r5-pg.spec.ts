@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 import { ValidationPipe } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { FinanceiroService } from '../financeiro/financeiro.service';
@@ -413,6 +413,121 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       expect(Number((await q(`select count(*)::int as n from pagamento_tef where comanda_id = $1`, [r2.comandaId]))[0].n)).toBe(2);
     } finally {
       await q(`update colaborador set status = 'desligado' where id = $1`, [gerente]);
+    }
+  });
+
+  // RODADA 10 — FIN-R10-01: a venda com R$ 20,00 aprovados e a 2ª parcela em aberto volta em DUAS abas (a aba duplicada copia a sessão
+  // do navegador). Retomada nas duas, cada aba mandava a parcela com uma chave diferente (o sufixo é por tentativa) e o servidor, que
+  // deduplicava só a chave inteira, aceitava as duas — R$ 71,80 ligados a uma venda de R$ 45,90. A reserva é do servidor, por empresa,
+  // venda e parcela: uma cobrança APTA (em curso ou aprovada) por parcela; outra só depois da recusa confirmada; venda já registrada
+  // não recebe cobrança nova.
+  const cobrar = (chave: string, valor = 25.9) => ctrl.criar(usuario(), caixaA, { valor, forma: 'debito', chave });
+  const daVenda = async (venda: string) =>
+    q(`select id, status, parcela from pagamento_tef where tenant_id = $1 and chave_venda = $2 order by criado_em`, [T, venda]);
+  const cancelarDaVenda = (venda: string) => q(`update pagamento_tef set status = 'cancelado' where tenant_id = $1 and chave_venda = $2`, [T, venda]);
+
+  it('FIN-R10-01: duas abas pedem a MESMA parcela ao mesmo tempo (chaves diferentes) — uma cobrança só, a mesma nas duas', async () => {
+    const venda = randomUUID();
+    const original = (Client.prototype as any).query;
+    // A barreira na gravação (`insert into "pagamento_tef"`, venha do pool ou da conexão da transação): espera as duas chegarem a ela —
+    // ou a segunda ficar PRESA no banco atrás da conexão da primeira (V72: pela `pg_blocking_pids` dela).
+    const naBarreira: number[] = [];
+    let soltar!: () => void;
+    const solta = new Promise<void>((r) => (soltar = r));
+    (Client.prototype as any).query = function (this: any, ...args: any[]) {
+      const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+      if (!/^\s*insert\s+into\s+"pagamento_tef"/i.test(texto)) return original.apply(this, args);
+      naBarreira.push(this.processID);
+      const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+      const p = solta.then(() => original.apply(this, args));
+      if (!cb) return p;
+      p.then((r: any) => cb(null, r), (e: any) => cb(e));
+      return undefined;
+    };
+    let respostas: Promise<any>[] = [];
+    try {
+      let atras = 0;
+      try {
+        respostas = [cobrar(`${venda}:p1:abaUm001`), cobrar(`${venda}:p1:abaDois02`)];
+        respostas.forEach((r) => r.catch(() => undefined));
+        for (let i = 0; i < 400 && naBarreira.length < 2 && atras < 1; i++) {
+          await new Promise((r) => setTimeout(r, 25));
+          if (naBarreira.length === 1)
+            atras = (await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [naBarreira[0]]))[0].n;
+        }
+        // Ou as duas chegaram à gravação (o defeito), ou a segunda ficou presa atrás da primeira (a correção).
+        expect(naBarreira.length === 2 || atras >= 1).toBe(true);
+      } finally {
+        soltar();
+        (Client.prototype as any).query = original;
+      }
+      const [a, b] = await Promise.all(respostas);
+      expect(b.id).toBe(a.id); // a 2ª aba acompanha a MESMA cobrança
+      expect(await daVenda(venda)).toHaveLength(1);
+    } finally {
+      (Client.prototype as any).query = original;
+      await cancelarDaVenda(venda);
+    }
+  });
+
+  it('FIN-R10-01: a parcela em curso ou aprovada é reaproveitada pela outra aba; outra só depois da recusa confirmada', async () => {
+    const venda = randomUUID();
+    try {
+      const a: any = await cobrar(`${venda}:p1:abaUm001`);
+      expect(((await cobrar(`${venda}:p1:abaDois02`)) as any).id).toBe(a.id); // em curso
+      await tef.resultado(T, a.id, { status: 'aprovado', nsu: '10011' });
+      expect(((await cobrar(`${venda}:p1:abaDois03`)) as any).id).toBe(a.id); // aprovada
+      // Outro valor na mesma parcela: 409 com a cobrança que existe (a tela confere antes de cobrar).
+      const divergente: any = await cobrar(`${venda}:p1:abaDois04`, 30).catch((e: any) => e);
+      expect(divergente?.getResponse?.()).toMatchObject({ code: 'TEF_CHAVE_DIVERGENTE', details: { cobranca: { id: a.id } } });
+      // A outra parcela da mesma venda é outra cobrança; a recusa CONFIRMADA (negada, cancelada) libera uma nova.
+      const p0: any = await cobrar(`${venda}:p0:abaUm005`, 20);
+      expect(p0.id).not.toBe(a.id);
+      await tef.resultado(T, p0.id, { status: 'negado', nsu: '10012' });
+      const p0b: any = await cobrar(`${venda}:p0:abaUm006`, 20);
+      expect(p0b.id).not.toBe(p0.id);
+      expect(((await cobrar(`${venda}:p0:abaDois07`, 20)) as any).id).toBe(p0b.id);
+      await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [p0b.id]);
+      const p0c: any = await cobrar(`${venda}:p0:abaUm008`, 20);
+      expect([p0.id, p0b.id]).not.toContain(p0c.id);
+      const aptas = (await daVenda(venda)).filter((x: any) => ['pendente', 'processando', 'aprovado'].includes(x.status));
+      expect(aptas.map((x: any) => x.parcela).sort()).toEqual([0, 1]); // uma apta por parcela
+    } finally {
+      await cancelarDaVenda(venda);
+    }
+  });
+
+  it('FIN-R10-01: a aba que retoma DEPOIS de a 1ª fechar a venda não abre cobrança nova (409); a venda repetida é a mesma', async () => {
+    const venda = randomUUID();
+    try {
+      const vinte: any = await cobrar(`${venda}:p0:abaUm001`, 20);
+      await tef.resultado(T, vinte.id, { status: 'aprovado', nsu: '10021' });
+      const resto: any = await cobrar(`${venda}:p1:abaUm002`);
+      await tef.resultado(T, resto.id, { status: 'aprovado', nsu: '10022' });
+      const corpo = () =>
+        ({
+          itens: [{ produtoId: lanche, quantidade: 1 }],
+          pagamentos: [
+            { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte.id },
+            { forma: 'Débito', valor: 25.9, formaPagamentoId: debito, tefPagamentoId: resto.id },
+          ],
+          idempotencyKey: venda,
+          totalCentavosDaTela: 4590,
+        }) as any;
+      const r: any = await vendas.vendaBalcao(T, ator, P, corpo(), caixaA); // a 1ª aba fecha a venda
+      // A 2ª aba (o mesmo pedido, restaurado em "Em espera") tenta a parcela de novo: nada de cobrança nova.
+      const erro: any = await cobrar(`${venda}:p1:abaDois03`).catch((e: any) => e);
+      expect(erro?.getStatus?.()).toBe(409);
+      expect(erro.getResponse()).toMatchObject({ code: 'VENDA_JA_REGISTRADA', details: { comandaId: r.comandaId } });
+      expect(await daVenda(venda)).toHaveLength(2);
+      // E a venda repetida com a mesma chave devolve a mesma (idempotente) — uma venda, R$ 45,90.
+      expect(((await vendas.vendaBalcao(T, ator, P, corpo(), caixaA)) as any).comandaId).toBe(r.comandaId);
+      // Controle: a cobrança de chave SEM parcela (PDV antigo) segue como antes — a chave inteira deduplica.
+      const antiga: any = await cobrar(`chave-antiga-${randomUUID().slice(0, 8)}`);
+      expect(antiga.id).toBeTruthy();
+      await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [antiga.id]);
+    } finally {
+      await cancelarDaVenda(venda);
     }
   });
 

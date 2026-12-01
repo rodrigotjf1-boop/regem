@@ -13,6 +13,13 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 10 — num PR único (01/12; migration 535, nos dois lados, aplicada na nuvem em 01/12;
+  ERR-1079, reincidência de ERR-1018, LIC-733, LIC-734).** TEF: cada parcela da venda tem no máximo uma cobrança em curso
+  ou aprovada — a aba duplicada reaproveita a cobrança da outra, nova cobrança só depois da recusa confirmada e venda já
+  registrada recusa cobrança nova (409 `VENDA_JA_REGISTRADA`; `pagamento_tef.chave_venda` + `parcela`, 535). **Vai no
+  `.zip`** (API, PDV e a 535 na loja); o `tef-worker.mjs` não mudou. Extrato: a gravação sem o vínculo da prévia (aba com a
+  tela anterior à rodada 9, que mandava a loja do cabeçalho — "cabeçalho B com prévia de A") é recusada com 409
+  `EXTRATO_TELA_ANTIGA` e a tela pede recarregar. **Só nuvem**.
 - **A triagem da Central de Atendimento — T1, o servidor (01/12; Q2 do atendente; mig 534, nos DOIS lados — não é só-nuvem;
   instruções .f49).** O nível de cada caso (Imediato a Não urgente), a fila por nível e espera, o "Mudar o nível" e os ajustes
   da triagem. **`.zip`** (a fila e o "Mudar o nível" do servidor da loja, e a mig 534 no banco dela: as colunas novas do

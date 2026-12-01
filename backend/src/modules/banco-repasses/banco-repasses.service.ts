@@ -43,7 +43,6 @@ import {
 // enquanto a importação roda.
 
 const rows = (r: any): any[] => r?.rows ?? r ?? [];
-/** O instante ISO em ms (para comparar instantes — FIN-R6-04, rodada 7); sem ele, `null`. */
 /**
  * O VÍNCULO da prévia (FIN-R9-01, rodada 9): o resumo da loja, da conta que ela tinha e do arquivo conferidos. A gravação recalcula e
  * confere — sem estado guardado: a loja de OUTRA aba (o seletor é um só para as abas) nunca recebe o extrato conferido numa.
@@ -52,7 +51,11 @@ export const vinculoDaPrevia = (tenantId: string, unidadeId: string, contaId: st
   createHash('sha256')
     .update(`banco-previa|${tenantId}|${unidadeId}|${contaId ?? 'sem-conta'}|${createHash('sha256').update(buf).digest('hex')}`)
     .digest('hex');
-const ms = (iso: string | null | undefined): number | null => {
+/** A gravação sem o vínculo da prévia (rodada 10): só a tela ANTERIOR à rodada 9 manda assim — ela é recarregada. */
+export const MSG_EXTRATO_TELA_ANTIGA =
+  'Esta tela está desatualizada: recarregue a página e confira o extrato de novo. Nada foi gravado.';
+/** O instante ISO em ms (para comparar instantes — FIN-R6-04, rodada 7); sem ele, `null`. */
+const ms =(iso: string | null | undefined): number | null => {
   if (!iso) return null;
   const t = Date.parse(iso);
   return Number.isFinite(t) ? t : null;
@@ -562,22 +565,23 @@ export class BancoRepassesService {
 
   // ── passo 3: gravar tudo numa transação ──────────────────────────────────────────────────────────────────────────
 
-  async importar(user: AuthUser, atual: string | null, buf: Buffer, previa: { loja?: string; vinculo?: string } = {}) {
+  async importar(user: AuthUser, atual: string | null, buf: Buffer, previa: { loja?: string; vinculo?: string }) {
     const tenantId = user.tenantId;
     const lido = this.lerArquivo(buf);
     if ('recusa' in lido) throw new BadRequestException(`Não consegui abrir esse arquivo. ${lido.recusa} Nada foi gravado.`);
     const { extrato } = lido;
-    // A LOJA DA PRÉVIA (FIN-R9-01, rodada 9): o seletor de loja é um só para todas as abas — a aba que conferiu na loja A e grava
-    // depois de outra aba trocar para B mandava B no cabeçalho, e o extrato de A entrava em B (criando o vínculo bancário de B).
-    // Com a loja que a prévia conferiu, é ELA (conferida na empresa); sem ela (cliente antigo), a do cabeçalho, como antes.
+    // O VÍNCULO DA PRÉVIA É OBRIGATÓRIO (FIN-R9-01, rodadas 9 e 10): sem ele a gravação voltava à loja do cabeçalho — o seletor é um
+    // só para as abas, e a aba com a TELA ANTERIOR (que não manda a loja nem o vínculo) ainda aberta gravava o extrato da loja A na B
+    // (o crédito, o saldo e a conta de B). Faltando, 409 com código próprio, sem gravar nada: a tela antiga é recarregada.
+    if (!previa?.vinculo)
+      throw new ConflictException({ statusCode: 409, code: 'EXTRATO_TELA_ANTIGA', message: MSG_EXTRATO_TELA_ANTIGA });
+    // A LOJA DA PRÉVIA (rodada 9): a que a prévia conferiu (conferida na empresa), nunca a do seletor de outra aba.
     const unidadeId = await this.lojaDoExtrato(tenantId, previa.loja ?? atual);
-    if (previa.vinculo) {
-      // O VÍNCULO: a loja, a conta que ela tinha e o arquivo de agora × os da prévia. Diferente = 409 e nova conferência.
-      const contaAntes = (rows(await this.db.execute(sql`select id from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0]?.id ??
-        null) as string | null;
-      if (vinculoDaPrevia(tenantId, unidadeId, contaAntes, buf) !== previa.vinculo)
-        throw new ConflictException('A loja, a conta ou o arquivo mudou depois da conferência. Confira o arquivo de novo antes de importar. Nada foi gravado.');
-    }
+    // O VÍNCULO: a loja, a conta que ela tinha e o arquivo de agora × os da prévia. Diferente = 409 e nova conferência.
+    const contaAntes = (rows(await this.db.execute(sql`select id from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0]?.id ??
+      null) as string | null;
+    if (vinculoDaPrevia(tenantId, unidadeId, contaAntes, buf) !== previa.vinculo)
+      throw new ConflictException('A loja, a conta ou o arquivo mudou depois da conferência. Confira o arquivo de novo antes de importar. Nada foi gravado.');
 
     // Ler o que depende do banco ANTES da transação: o trecho sem lançamento consulta as vendas, que não precisam de trava.
     const buraco = await this.buracoComVenda(tenantId, unidadeId, extrato);
