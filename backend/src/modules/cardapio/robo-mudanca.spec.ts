@@ -22,6 +22,9 @@ import {
   textoDaPerguntaDoTroco,
   textoDaRecusaDaGravacao,
   textoDoFeito,
+  textoDoFeitoDoTipo,
+  tipoNovoDaOperacao,
+  trocaOTipo,
   visaoDoPedidoFeito,
 } from './robo-mudanca';
 
@@ -45,6 +48,9 @@ const pedido = (o: Partial<PedidoFeito> = {}): PedidoFeito => ({
   comNota: false,
   jaMudouPeloRobo: false,
   jaMudouEnderecoPeloRobo: false,
+  jaTrocouTipoPeloRobo: false,
+  agendado: false,
+  lojaSemVersaoDoTipo: false,
   endereco: { rua: 'Rua das Flores', numero: '120', bairro: 'Centro', referencia: null },
   taxaEntrega: 6,
   mudancaPendente: false,
@@ -305,15 +311,15 @@ describe('a mudança de endereço com o pedido em produção (PR 3b, decisão 8)
     );
   });
 
-  it('uma mudança de endereço e uma de item por pedido, cada uma por si; retirada não tem endereço (a equipe)', () => {
+  it('uma mudança de endereço e uma de item por pedido, cada uma por si; retirada não tem endereço (vira entrega — C9)', () => {
     expect(motivoParaNaoMudar(pedido(), paraOJardim)).toBeNull();
     expect(motivoParaNaoMudar(pedido({ jaMudouPeloRobo: true }), paraOJardim)).toBeNull();
     expect(motivoParaNaoMudar(pedido({ jaMudouEnderecoPeloRobo: true }), paraOJardim)).toMatchObject({ motivo: 'ja_mudou_endereco', chamaEquipe: true });
     expect(motivoParaNaoMudar(pedido({ jaMudouEnderecoPeloRobo: true }), por)).toBeNull();
     expect(motivoParaNaoMudar(pedido({ tipo: 'retirada' }), null, 'endereco')).toEqual({
       motivo: 'retirada',
-      mensagem: 'O pedido nº 57 é de retirada na loja: para virar entrega, alguém da equipe ajuda.',
-      chamaEquipe: true,
+      mensagem: 'O pedido nº 57 é para retirar na loja: para receber em casa, ele vira entrega.',
+      chamaEquipe: false,
     });
     // As regras de sempre valem também para o endereço: já saiu (o PR 3b-2 leva ao caso urgente), pago, nota.
     expect(motivoParaNaoMudar(pedido({ status: 'despachado' }), null, 'endereco')).toMatchObject({ motivo: 'saiu' });
@@ -334,7 +340,10 @@ describe('a mudança de endereço com o pedido em produção (PR 3b, decisão 8)
     expect(v).toMatchObject({ endereco: 'Rua das Flores, 120 · Centro', podeMudar: true, podeMudarEndereco: true });
     expect(v.comoMudarEndereco).toContain('acao = pedido_endereco');
     const ret: any = visaoDoPedidoFeito(pedido({ tipo: 'retirada' }), 'em produção', null);
-    expect(ret).toMatchObject({ retirada: true, podeMudar: true, podeMudarEndereco: false, motivoEndereco: 'retirada' });
+    expect(ret).toMatchObject({ retirada: true, podeMudar: true, podeMudarEndereco: false, motivoEndereco: 'retirada', podeTrocarOTipo: true });
+    expect(ret.comoTrocarOTipo).toContain('acao = pedido_virar_entrega');
+    expect(v).toMatchObject({ podeTrocarOTipo: true });
+    expect(v.comoTrocarOTipo).toContain('acao = pedido_virar_retirada');
     // A mudança de endereço aberta, esperando o endereço novo.
     const m = { id: 'm1', pedidoId: 'p1', numero: '57', op: { ...paraOJardim, para: null } as any, aguardaEndereco: true, criadaEm: 'agora' };
     expect((visaoDoPedidoFeito(pedido(), 'em produção', m) as any).mudancaEmConferencia).toEqual({ mudanca: ['📍 esperando o endereço novo'], esperandoOEndereco: true });
@@ -424,5 +433,87 @@ describe('a mudança guardada e o que o robô vê', () => {
     // A de outro pedido, ou a que já foi aplicada, não aparece.
     expect((visaoDoPedidoFeito(pedido(), 'em produção', { ...m, pedidoId: 'outro' }) as any).mudancaEmConferencia).toBeUndefined();
     expect((visaoDoPedidoFeito(pedido(), 'em produção', { ...m, situacao: 'aplicada' }) as any).mudancaEmConferencia).toBeUndefined();
+  });
+});
+
+describe('C9: o robô troca o pedido entre retirada e entrega (protótipo aprovado em 30/11/2026)', () => {
+  const semEndereco = { rua: null, numero: null, bairro: null, referencia: null };
+  const retirada = (o: Partial<PedidoFeito> = {}) => pedido({ tipo: 'retirada', taxaEntrega: 0, total: 39, endereco: semEndereco, ...o });
+  const virarEntrega: OperacaoDoRobo = {
+    tipo: 'endereco',
+    virarEntrega: true,
+    de: semEndereco,
+    para: { rua: 'Rua Ipê', numero: '45', bairro: 'Jardim América', referencia: 'casa azul, portão de ferro', bairroId: 'b2', lat: null, lng: null },
+    taxaAntes: 0,
+    taxaNova: 8,
+  };
+  const virarRetirada: OperacaoDoRobo = {
+    tipo: 'retirada',
+    de: { rua: 'Rua das Flores', numero: '120', bairro: 'Centro', referencia: null },
+    taxaAntes: 6,
+    enderecoDaLoja: 'Rua Central, 10',
+  };
+
+  it('as duas operações trocam o tipo; a mudança de endereço comum, não', () => {
+    expect([trocaOTipo(virarEntrega), tipoNovoDaOperacao(virarEntrega)]).toEqual([true, 'entrega']);
+    expect([trocaOTipo(virarRetirada), tipoNovoDaOperacao(virarRetirada)]).toEqual([true, 'retirada']);
+    expect([trocaOTipo(paraOJardim), tipoNovoDaOperacao(paraOJardim)]).toEqual([false, null]);
+    expect(deltaDaMudanca(virarRetirada)).toBe(0);
+  });
+
+  it('a conta: virar entrega soma a taxa da área nova; virar retirada tira a taxa — a mesma conta da gravação (V74)', () => {
+    const daRetirada = linha({ total: '39.00', taxaEntrega: '0.00', valorPagoCliente: '39.00', pagamentos: [{ rotulo: 'Dinheiro', valor: 39, prepago: false, troco: 50 }] });
+    expect(contaDaMudanca(daRetirada, virarEntrega)).toEqual({ ok: true, total: 47, aReceber: 47, troco: 50 });
+    expect(contaDaMudanca(linha(), virarRetirada)).toEqual({ ok: true, total: 39, aReceber: 39, troco: 50 });
+  });
+
+  it('as linhas da conferência e os textos do "Pronto" e da loja que confirmou', () => {
+    expect(linhasDaMudanca(virarEntrega)).toEqual(['🏪 Retirada → 🛵 Entrega', '📍 Rua Ipê, 45 · Jardim América (casa azul, portão de ferro)', 'Entrega: + R$ 8,00']);
+    expect(linhasDaMudanca({ ...virarEntrega, taxaNova: 0 } as OperacaoDoRobo)).toContain('Entrega: grátis');
+    expect(linhasDaMudanca(virarRetirada)).toEqual(['🛵 Entrega → 🏪 Retirada na loja (Rua Central, 10)', 'Sem a taxa de entrega: − R$ 6,00']);
+    expect(linhasDaMudanca({ ...virarRetirada, enderecoDaLoja: null, taxaAntes: 0 } as OperacaoDoRobo)).toEqual(['🛵 Entrega → 🏪 Retirada na loja']);
+    expect(textoDoFeitoDoTipo('123', virarEntrega, 53, 100)).toBe('✅ Pronto! O pedido nº 123 agora é entrega na Rua Ipê, 45.\nTotal: R$ 53,00 · troco para R$ 100,00.');
+    expect(textoDoFeitoDoTipo('123', virarRetirada, 45, null)).toBe('✅ Pronto! O pedido nº 123 agora é para retirar aqui na loja (Rua Central, 10).\nTotal: R$ 45,00.');
+    expect(textoDaDecisao('123', 'aplicada', { total: 45, op: virarRetirada })).toBe(
+      '✅ A loja confirmou: o pedido nº 123 agora é para retirar aqui na loja (Rua Central, 10).\nTotal: R$ 45,00.',
+    );
+  });
+
+  it('quando troca: até sair ou ser retirado (RE-1), uma vez por pedido (RE-5); agendado, servidor antigo e pago com taxa vão à equipe', () => {
+    expect(motivoParaNaoMudar(retirada(), virarEntrega)).toBeNull();
+    expect(motivoParaNaoMudar(pedido(), virarRetirada)).toBeNull();
+    expect(motivoParaNaoMudar(retirada({ status: 'pronto' }), null, 'tipo')).toBeNull();
+    expect(motivoParaNaoMudar(pedido({ status: 'despachado' }), virarRetirada)).toMatchObject({ motivo: 'saiu' });
+    expect(motivoParaNaoMudar(pedido({ tipo: 'local' }), null, 'tipo')).toMatchObject({ motivo: 'tipo' });
+    expect(motivoParaNaoMudar(retirada({ jaTrocouTipoPeloRobo: true }), null, 'tipo')).toMatchObject({ motivo: 'ja_trocou_tipo', chamaEquipe: true });
+    // A troca é por si: não conta como a mudança de item nem como a de endereço (e o contrário).
+    expect(motivoParaNaoMudar(retirada({ jaMudouPeloRobo: true, jaMudouEnderecoPeloRobo: true }), null, 'tipo')).toBeNull();
+    expect(motivoParaNaoMudar(pedido({ jaTrocouTipoPeloRobo: true }), paraOJardim)).toBeNull();
+    expect(motivoParaNaoMudar(retirada({ agendado: true }), null, 'tipo')).toMatchObject({ motivo: 'agendado', chamaEquipe: true });
+    expect(motivoParaNaoMudar(retirada({ lojaSemVersaoDoTipo: true }), null, 'tipo')).toMatchObject({ motivo: 'loja_sem_versao', chamaEquipe: true });
+    // O servidor que ainda não troca o tipo não barra as outras mudanças.
+    expect(motivoParaNaoMudar(pedido({ lojaSemVersaoDoTipo: true }), por)).toBeNull();
+    // RE-3: a entrega paga com taxa vira retirada pela equipe (que devolve a taxa); sem taxa (frete grátis), sozinha.
+    expect(motivoParaNaoMudar(pedido({ pagoAntes: true }), virarRetirada)).toEqual({
+      motivo: 'pago_taxa',
+      mensagem: 'A entrega do pedido nº 57 já foi paga: para virar retirada, a equipe da loja muda o pedido e devolve os R$ 6,00 da taxa.',
+      chamaEquipe: true,
+    });
+    expect(motivoParaNaoMudar(pedido({ pagoAntes: true, taxaEntrega: 0 }), virarRetirada)).toBeNull();
+    // RE-2 (o Pix só da taxa) vem na R1b: até lá, a retirada paga que vira entrega vai à equipe — também no Pix do cardápio.
+    expect(motivoParaNaoMudar(retirada({ pagoAntes: true, pagoNoPix: true, cobraNoPix: true }), virarEntrega)).toMatchObject({ motivo: 'pago', chamaEquipe: true });
+    expect(motivoParaNaoMudar(pedido({ comNota: true }), virarRetirada)).toMatchObject({ motivo: 'nota' });
+    expect(motivoParaNaoMudar(pedido({ desligado: true }), virarRetirada)).toMatchObject({ motivo: 'desligado' });
+  });
+
+  it('o robô vê se dá para trocar o tipo e a troca aberta esperando o endereço', () => {
+    const naoDa: any = visaoDoPedidoFeito(retirada({ agendado: true }), 'em produção', null);
+    expect(naoDa).toMatchObject({ podeTrocarOTipo: false, motivoTipo: 'agendado' });
+    expect(naoDa.comoTrocarOTipo).toBeUndefined();
+    const m = { id: 'm1', pedidoId: 'p1', numero: '57', op: { ...virarEntrega, para: null } as any, aguardaEndereco: true, criadaEm: 'agora' };
+    expect((visaoDoPedidoFeito(retirada(), 'em produção', m) as any).mudancaEmConferencia).toEqual({
+      mudanca: ['🛵 virar entrega: esperando o endereço'],
+      esperandoOEndereco: true,
+    });
   });
 });

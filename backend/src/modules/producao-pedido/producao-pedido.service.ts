@@ -12,6 +12,7 @@ import {
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
 import {
@@ -3443,6 +3444,45 @@ export class ProducaoPedidoService {
       if (c && !eventos.some((e) => e.pedidoId === id)) aviso(c, 'atualizado');
     }
     return { eventos, cartoes: [...new Set([...tocados, ...eventos.map((e) => e.pedidoId)])] };
+  }
+
+  /**
+   * O PEDIDO QUE TROCOU DE TIPO TROCA DE KDS (RE-8 da C9 — retirada ↔ entrega; o dono, 30/11/2026: "quando uma retirada virar
+   * entrega, o pedido também tem que mudar de KDS, e vice-versa"). Quem separa o KDS do balcão (e a TV de senhas) do KDS do
+   * delivery é a ORIGEM do cartão (`filaKds`, o canal da tela): os cartões ainda abertos da venda passam de balcão para
+   * delivery (ou o contrário), com o aviso de alterado (`obs`, `alterado_em`) — chegam na outra tela com o destaque e o som até
+   * o "Visto". Na MESMA gravação da alteração (o `tx` dela), onde ela for aplicada (nuvem ou servidor da loja). Só balcão ↔
+   * delivery: mesa e totem ficam. O pronto que ainda não saiu também muda (a retirada pronta que virou entrega espera o
+   * entregador no delivery). Os avisos às telas vão depois do commit (`emitirNovos`): cada KDS relê a sua fila.
+   */
+  async trocarOrigemDaVenda(
+    tx: any,
+    a: { tenantId: string; comandaId: string; tipo: 'entrega' | 'retirada'; agora: Date },
+  ): Promise<{ eventos: any[]; cartoes: string[] }> {
+    const para = origemDoCartaoPeloTipo(a.tipo);
+    const de = para === 'balcao' ? 'delivery' : 'balcao';
+    const mudados: any[] = await tx
+      .update(producaoPedido)
+      .set({ origem: para, obs: 'ALTERADO', alteradoEm: a.agora })
+      .where(
+        and(
+          eq(producaoPedido.tenantId, a.tenantId),
+          eq(producaoPedido.comandaId, a.comandaId),
+          eq(producaoPedido.origem, de),
+          sql`${producaoPedido.status} not in ('entregue', 'cancelado')`,
+        ),
+      )
+      .returning();
+    const eventos = mudados.map((c) => ({
+      tenantId: a.tenantId,
+      unidadeId: c.unidadeId,
+      setorId: c.setorId,
+      destinoEquipamentoId: c.destinoEquipamentoId,
+      destinoTipo: c.destinoTipo,
+      pedidoId: c.id,
+      tipo: 'atualizado',
+    }));
+    return { eventos, cartoes: mudados.map((c) => c.id as string) };
   }
 
   /**

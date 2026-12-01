@@ -30,6 +30,28 @@ export const podeAlterarNoCanal = (canal: unknown) => !CANAIS_SEM_ALTERACAO.incl
 /** A versão do servidor da loja que aplica a alteração vinda da nuvem. Mais antigo: a tela da nuvem recusa com o motivo. */
 export const VERSAO_QUE_APLICA_ALTERACAO = '1.30.13';
 
+/**
+ * A versão do servidor da loja que aplica a TROCA DE TIPO (retirada ↔ entrega — C9, protótipo
+ * `mockups/regem-retirada-entrega.html`, aprovado pelo dono em 30/11/2026): a mais antiga aplicaria só o endereço e a taxa
+ * e deixaria o tipo como estava. Mais antigo: a troca vai para a equipe (o robô diz antes — V74) e a gravação recusa.
+ */
+export const VERSAO_QUE_TROCA_O_TIPO = '1.30.17';
+
+export type TipoDoPedido = 'entrega' | 'retirada';
+
+/**
+ * O tipo que a alteração pede (C9): ausente = não muda. Só "entrega" ou "retirada" — o pedido no local (mesa) e o resto não
+ * trocam por aqui.
+ */
+export function lerTipoDaAlteracao(v: unknown): TipoDoPedido | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  if (v !== 'entrega' && v !== 'retirada') throw new BadRequestException('Tipo do pedido: "entrega" ou "retirada".');
+  return v;
+}
+
+/** A origem do cartão da cozinha pelo tipo do pedido de canal (a regra do aceite): retirada → balcão; entrega → delivery. */
+export const origemDoCartaoPeloTipo = (tipo: TipoDoPedido) => (tipo === 'retirada' ? 'balcao' : 'delivery');
+
 /** A "pedida" tem validade: o servidor da loja que a recebe depois disso recusa ("chegou tarde") — a mesma regra que a
  *  tela usa para mostrar "a loja não respondeu" (V80: a regra é UMA). */
 export const VALIDADE_DA_PEDIDA_MIN = 5;
@@ -77,9 +99,11 @@ export interface Mudanca {
   endereco: { de: string | null; para: string; referencia: string | null } | null;
   taxa: { de: number; para: number } | null;
   troco: { de: number | null; para: number | null } | null;
+  /** C9: o pedido trocou de tipo (retirada ↔ entrega). Ausente nas alterações de antes. */
+  tipo?: { de: TipoDoPedido; para: TipoDoPedido } | null;
 }
 
-export const mudancaVazia = (): Mudanca => ({ itens: [], endereco: null, taxa: null, troco: null });
+export const mudancaVazia = (): Mudanca => ({ itens: [], endereco: null, taxa: null, troco: null, tipo: null });
 
 /** A cozinha recebe aviso (via, KDS, som) só quando os ITENS mudam — endereço e troco não mudam nada para ela. */
 export const mudaACozinha = (m: Mudanca) => m.itens.length > 0;
@@ -251,6 +275,7 @@ export function resumoDaMudanca(m: Mudanca): string {
   const postos = m.itens.filter((i) => i.acao === 'por');
   const tirados = m.itens.filter((i) => i.acao === 'tirar');
   const partes: string[] = [];
+  if (m.tipo) partes.push(m.tipo.para === 'entrega' ? 'agora é entrega' : 'agora é retirada');
   if (postos.length === 1 && tirados.length === 1) {
     partes.push(`troca de ${qtd(tirados[0].quantidade)} ${tirados[0].descricao} por ${qtd(postos[0].quantidade)} ${postos[0].descricao}`);
   } else {
@@ -258,7 +283,7 @@ export function resumoDaMudanca(m: Mudanca): string {
     for (const t of tirados) partes.push(`tirar ${qtd(t.quantidade)} ${t.descricao}`);
   }
   if (m.endereco) partes.push(`endereço novo: ${m.endereco.para}`);
-  if (m.troco && !m.itens.length && !m.endereco) partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
+  if (m.troco && !m.itens.length && !m.endereco && !m.tipo) partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
   return partes.join(' · ');
 }
 
@@ -289,9 +314,14 @@ export function linhasDoAlteradoNaCozinha(m: Mudanca, hora: string): string {
   return l.join('\n') + '\n';
 }
 
-/** O mesmo destaque na via do CAIXA e do ENTREGADOR, com os valores, o endereço novo e a taxa. */
+/**
+ * O mesmo destaque na via do CAIXA e do ENTREGADOR, com os valores, o endereço novo e a taxa. C9 (RE-6): a troca de tipo
+ * vem logo abaixo, em 2× ("AGORA E ENTREGA" e "AGORA E RETIRADA" cabem nas 16 letras do papel de 58 mm), e o endereço da
+ * retirada que virou entrega sai como "ENTREGAR EM".
+ */
 export function linhasDoAlteradoNoEntregador(m: Mudanca, hora: string): string {
   const l = [...DESTAQUE_DO_ALTERADO, SEPARADOR, `@CB O QUE MUDOU - ${hora}`];
+  if (m.tipo) l.push(m.tipo.para === 'entrega' ? '@CBD AGORA E ENTREGA' : '@CBD AGORA E RETIRADA');
   for (const i of m.itens) {
     const sinal = i.acao === 'por' ? '+' : '-';
     // A barra separa as duas colunas da linha: na descrição ela vira "/".
@@ -299,7 +329,7 @@ export function linhasDoAlteradoNoEntregador(m: Mudanca, hora: string): string {
     l.push(`@LR${sinal} ${qtd(i.quantidade)} ${desc}|${i.acao === 'por' ? '' : '-'}${valorNaVia(i.valor)}`);
   }
   if (m.endereco) {
-    l.push('@B ENDERECO NOVO:');
+    l.push(m.tipo?.para === 'entrega' ? '@B ENTREGAR EM:' : '@B ENDERECO NOVO:');
     l.push(`@B ${textoNaVia(m.endereco.para)}`);
     if (m.endereco.referencia) l.push(`Ref.: ${textoNaVia(m.endereco.referencia)}`);
     if (m.endereco.de) l.push(`(era ${textoNaVia(m.endereco.de)})`);

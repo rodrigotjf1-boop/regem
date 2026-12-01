@@ -26,6 +26,22 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f47 (01/12/2026) — C9: retirada ↔ entrega depois do pedido feito (protótipo aprovado pelo dono em 30/11).
+  it('.f47: trocar entre retirada e entrega pelas ações próprias no fluxo 2 (não é mais "com a equipe"); o fluxo 1 não muda', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-01.f47').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('TROCAR ENTRE RETIRADA E ENTREGA (podeTrocarOTipo = true');
+    expect(f2).toContain('acao = pedido_virar_entrega e o endereço em definir_entrega, com o complemento ou ponto de referência');
+    expect(f2).toContain('acao = pedido_virar_retirada (sem endereço)');
+    expect(f2).toContain('Fora da área, o pedido continua para retirar');
+    expect(f2).not.toContain('trocar entre entrega e retirada ou mudar mais de um item');
+    expect(f2).toContain('pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, troco_da_mudanca');
+    // As ações que as instruções citam são as que o Regem entende.
+    expect(ACOES_DA_MUDANCA.entrega).toContain('pedido_virar_entrega');
+    expect(ACOES_DA_MUDANCA.retirada).toContain('pedido_virar_retirada');
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('pedido_virar_entrega');
+  });
+
   // .f46 (30/11/2026) — C12: o cliente cancela pelo atendente (protótipo aprovado pelo dono).
   it('.f46: cancelar o pedido já feito pela ação própria no fluxo 2 — confirmar, cancelado, pausa, em rota; o fluxo 1 não muda', () => {
     expect(VERSAO_INSTRUCOES >= '2026-11-30.f46').toBe(true);
@@ -671,15 +687,16 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
   });
 
   // .f14 (PR 3b-1): o endereço do pedido em produção — abre pelo mexer_no_pedido, o endereço vai pelo definir_entrega.
-  it('muda o ENDEREÇO do pedido em produção: pedido_endereco abre, o endereço novo vai pelo definir_entrega; fora da área e retirada, a equipe', () => {
+  it('muda o ENDEREÇO do pedido em produção: pedido_endereco abre, o endereço novo vai pelo definir_entrega; fora da área, a equipe (a retirada vira entrega — .f47)', () => {
     expect(texto).toContain('Mudar o ENDEREÇO (podeMudarEndereco = true');
     expect(texto).toContain('acao = pedido_endereco; depois mande o endereço novo em definir_entrega');
     expect(texto).toContain('o complemento ou ponto de referência (ou "sem referência")');
-    expect(texto).toContain('Fora da área de entrega, pedido de retirada ou podeMudarEndereco = false: a equipe');
+    // .f47 (C9): o pedido de retirada não vai mais para a equipe — vira entrega pela troca de tipo.
+    expect(texto).toContain('Fora da área de entrega ou podeMudarEndereco = false: a equipe');
     expect(texto).toContain('Depois de pedido_endereco, é o endereço novo do pedido já feito.');
-    // O endereço saiu da lista do que é "com a equipe"; trocar entre entrega e retirada entrou.
+    // O endereço saiu da lista do que é "com a equipe"; a troca entre entrega e retirada também saiu (.f47, C9).
     expect(texto).not.toContain('Mudar o endereço, a forma de pagamento');
-    expect(texto).toContain('trocar entre entrega e retirada');
+    expect(texto).toContain('Mudar a forma de pagamento ou mudar mais de um item de uma vez é com a equipe');
   });
 
   // .f15 (PR 3b-2): o pedido que JÁ SAIU — o mesmo caminho, e o Regem chama a equipe como urgente e manda o "já chamei".
@@ -771,6 +788,8 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
       'pedido_por', 'pedido_tirar', 'pedido_trocar', 'pedido_endereco', 'troco_da_mudanca', 'confirmar_mudanca', 'desistir_da_mudanca',
       // O cancelamento do pedido já feito (.f46, C12): a ação e os motivos da resposta.
       'cancelar_pedido_feito', 'confirmar_cancelamento', 'em_rota', 'sem_pedido',
+      // A troca entre retirada e entrega (.f47, C9): as duas ações do mexer_no_pedido.
+      'pedido_virar_entrega', 'pedido_virar_retirada',
     ];
     for (const nome of citadas) if (!motivos.includes(nome)) expect(doFluxo2).toContain(nome);
     for (const nome of doFluxo2) expect(citadas.has(nome)).toBe(true);

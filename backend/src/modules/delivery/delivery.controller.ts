@@ -329,6 +329,8 @@ export class DeliveryController {
       adicionar: Array.isArray(dto?.adicionar) ? dto.adicionar : [],
       remover: Array.isArray(dto?.remover) ? dto.remover : [],
       endereco: dto?.endereco && typeof dto.endereco === 'object' ? dto.endereco : undefined,
+      // C9: a troca entre retirada e entrega (o serviço confere o valor: só "entrega" ou "retirada").
+      ...(dto && dto.tipo != null ? { tipo: dto.tipo } : {}),
       // Ausente = mantém o troco; número = troco para; null/0 = sem troco.
       trocoPara: dto && 'trocoPara' in dto ? (dto.trocoPara == null ? null : Number(dto.trocoPara)) : undefined,
       origem: 'equipe',

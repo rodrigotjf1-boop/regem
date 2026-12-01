@@ -3,6 +3,9 @@ import {
   enderecoEmLinha,
   itensDoPedidoDepois,
   lerAjusteAlterado,
+  lerTipoDaAlteracao,
+  origemDoCartaoPeloTipo,
+  VERSAO_QUE_TROCA_O_TIPO,
   LINHAS_DO_DESCARTE,
   linhasDoAlteradoNaCozinha,
   linhasDoAlteradoNoEntregador,
@@ -212,6 +215,38 @@ describe('pedido alterado — a via e o resumo', () => {
   it('o endereço numa linha: rua e número, depois o bairro; sem os campos, o texto combinado', () => {
     expect(enderecoEmLinha({ rua: 'Rua Ipê', numero: '45', bairro: 'Jardim América' })).toBe('Rua Ipê, 45 · Jardim América');
     expect(enderecoEmLinha({ endereco: 'Av. Brasil, 455' })).toBe('Av. Brasil, 455');
+  });
+
+  it('C9: a troca de tipo na via de quem leva ("AGORA E ENTREGA" em 2×, "ENTREGAR EM") e no resumo; a cozinha não é chamada', () => {
+    const virouEntrega = m({
+      tipo: { de: 'retirada', para: 'entrega' },
+      endereco: { de: null, para: 'Rua Ipê, 45 · Jardim América', referencia: 'casa azul' },
+      taxa: { de: 0, para: 8 },
+    });
+    const v = linhasDoAlteradoNoEntregador(virouEntrega, '19:49');
+    expect(v).toContain('@CBD AGORA E ENTREGA\n');
+    expect(v).toContain('@B ENTREGAR EM:\n@B Rua Ipê, 45 · Jardim América\nRef.: casa azul');
+    expect(v).not.toContain('ENDERECO NOVO');
+    expect(v).toContain('@B Entrega: de 0,00 para 8,00');
+    // Cabe nas 16 letras do 2× no papel de 58 mm.
+    for (const l of ['AGORA E ENTREGA', 'AGORA E RETIRADA']) expect(l.length).toBeLessThanOrEqual(16);
+    const virouRetirada = m({ tipo: { de: 'entrega', para: 'retirada' }, taxa: { de: 8, para: 0 } });
+    expect(linhasDoAlteradoNoEntregador(virouRetirada, '19:48')).toContain('@CBD AGORA E RETIRADA\n');
+    expect(resumoDaMudanca(virouEntrega)).toBe('agora é entrega · endereço novo: Rua Ipê, 45 · Jardim América');
+    expect(resumoDaMudanca(m({ tipo: { de: 'entrega', para: 'retirada' }, troco: { de: 50, para: null } }))).toBe('agora é retirada');
+    expect(mudaACozinha(virouEntrega)).toBe(false);
+  });
+
+  it('C9: o tipo da alteração — só "entrega" ou "retirada"; ausente não muda; a origem do cartão pela regra do aceite', () => {
+    expect(lerTipoDaAlteracao(undefined)).toBeUndefined();
+    expect(lerTipoDaAlteracao(null)).toBeUndefined();
+    expect(lerTipoDaAlteracao('entrega')).toBe('entrega');
+    expect(lerTipoDaAlteracao('retirada')).toBe('retirada');
+    expect(() => lerTipoDaAlteracao('local')).toThrow('Tipo do pedido');
+    expect(origemDoCartaoPeloTipo('retirada')).toBe('balcao');
+    expect(origemDoCartaoPeloTipo('entrega')).toBe('delivery');
+    // A troca de tipo pede a versão do servidor da loja que a conhece (mais nova que a da alteração).
+    expect(VERSAO_QUE_TROCA_O_TIPO > VERSAO_QUE_APLICA_ALTERACAO).toBe(true);
   });
 });
 
