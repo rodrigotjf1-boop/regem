@@ -129,6 +129,17 @@ export function quantidadeDaLinha(q: unknown): number {
   return n;
 }
 
+/**
+ * Quantas unidades inteiras cabem no saldo (EST-R5-01 da auditoria do Estoque, rodada 5). A divisão no binário erra para baixo
+ * no múltiplo exato: 0,300 kg ÷ 0,100 kg = 2,9999999999999996 e o `Math.floor` dava 2 — a 3ª porção, que cabia no saldo, ia para
+ * a encomenda. As quantidades gravadas são decimais (`numeric`); o erro do binário é de poucas casas no fim do número, então o
+ * quociente ganha uma folga de 1e-9 (ou 1e-12 dele, se for maior) antes do piso: 0,299 ÷ 0,100 continua 2.
+ */
+export function unidadesQueCabem(saldo: number, porUnidade: number): number {
+  const q = saldo / porUnidade;
+  return Math.floor(q + Math.max(1e-9, Math.abs(q) * 1e-12));
+}
+
 @Injectable()
 export class VendasService {
   private readonly logger = new Logger('Vendas');
@@ -219,6 +230,9 @@ export class VendasService {
    * antes (na venda, o próprio consumo acumulado da baixa). `porUnidade` = o consumo de 1 unidade (só os ingredientes), para
    * quem precisa acumular. `disponivel: null` = ilimitado (sem controle de estoque ou sem insumo). Só lê, pelo `db` de quem
    * chama (V136: dentro da venda, a transação dela).
+   * `fatorFicha` e `complementos` = a composição ESCOLHIDA na linha (a variação e as escolhas), a mesma que a baixa usa
+   * (EST-R4-03, reteste da rodada 5): a porção dupla (fator 2) reservava 1 pão por unidade e a baixa levava 2 — com 6 pães e
+   * pedido de 5, a prévia prometia 5 imediatas e a venda baixava 10.
    */
   private async disponivelNoPedido(
     db: any,
@@ -226,16 +240,18 @@ export class VendasService {
     p: any,
     unidadeId: string | null,
     prometido: ReadonlyMap<string, number>,
+    fatorFicha = 1,
+    complementos: any[] = [],
   ): Promise<{ disponivel: number | null; porUnidade: Map<string, number> }> {
     const porUnidade = new Map<string, number>();
     if (!p.controlaEstoque) return { disponivel: null, porUnidade };
-    await this.acumularProduto(db, tenantId, p, 1, 1, [], porUnidade);
+    await this.acumularProduto(db, tenantId, p, fatorFicha, 1, complementos, porUnidade);
     if (porUnidade.size === 0) return { disponivel: null, porUnidade };
     let disp = Infinity;
     for (const [itemId, porUn] of porUnidade) {
       if (!(porUn > 0)) continue;
       const saldo = (await this.saldoItem(tenantId, itemId, unidadeId, db)) - (prometido.get(itemId) ?? 0);
-      disp = Math.min(disp, Math.floor(saldo / porUn));
+      disp = Math.min(disp, unidadesQueCabem(saldo, porUn)); // EST-R5-01: 0,3 ÷ 0,1 = 3, não 2
     }
     return { disponivel: Number.isFinite(disp) ? Math.max(disp, 0) : null, porUnidade };
   }
@@ -287,11 +303,12 @@ export class VendasService {
   // encomenda, dado o estoque disponível. Somente leitura (não vende nem baixa).
   async preverEncomendaAtacado(
     tenantId: string,
-    itens: { produtoId: string; quantidade: number }[],
+    itens: { produtoId: string; quantidade: number; variacaoId?: string | null; complementos?: string[] | null }[],
     unidadeId: string | null = null,
   ) {
     // A MESMA conta da venda (`vendaBalcao`, EST-R4-03): o disponível de cada linha desconta o que as linhas de ANTES já
-    // prometeram (dois produtos com o mesmo insumo não prometem o mesmo pão duas vezes), tudo num retrato só.
+    // prometeram (dois produtos com o mesmo insumo não prometem o mesmo pão duas vezes), tudo num retrato só. E com a
+    // composição escolhida da linha — a variação (fator de ficha) e as escolhas —, como a venda (reteste da rodada 5).
     return this.db.transaction(
       async (tx) => {
         const out: any[] = [];
@@ -303,7 +320,11 @@ export class VendasService {
             .from(produto)
             .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
           if (!p) continue;
-          const { disponivel, porUnidade } = await this.disponivelNoPedido(tx, tenantId, p, unidadeId, prometido);
+          const v = await this.variacaoDoProduto(tx, tenantId, p.id, it.variacaoId);
+          const fatorFicha = v ? Number(v.fatorFicha) || 1 : 1;
+          const opcoes = Array.isArray(it.complementos) ? it.complementos.filter(Boolean).map(String) : [];
+          const { snapshots } = await this.resolverComplementos(tx, tenantId, p.id, opcoes);
+          const { disponivel, porUnidade } = await this.disponivelNoPedido(tx, tenantId, p, unidadeId, prometido, fatorFicha, snapshots);
           const divide = VendasService.divideEncomenda(p);
           // Ilimitado (disponivel null) → tudo imediato, sem encomenda.
           const imediato = disponivel == null ? qtd : Math.min(qtd, Math.max(disponivel, 0));
@@ -703,8 +724,11 @@ export class VendasService {
     consumo: Map<string, number>,
     comandaId: string,
   ) {
-    for (const [itemId, qtd] of consumo) {
-      if (qtd <= 0) continue;
+    for (const [itemId, bruto] of consumo) {
+      if (bruto <= 0) continue;
+      // Sem o ruído do binário (EST-R5-01, rodada 5): 3 × 0,100 kg somava 0,30000000000000004 e o saldo do insumo ficava em
+      // −4e-17 depois de vender exatamente o que havia. 12 algarismos significativos guardam qualquer medida real.
+      const qtd = Number(bruto.toPrecision(12));
       // Custo médio DA LOJA da comanda (mig 257), pela mesma função que o gatilho usa para
       // gravar a loja do movimento — o custo e a loja gravados nunca divergem.
       const custoMedio = await custoMedioDaSaida(tx, tenantId, itemId, null, 'venda', comandaId);
@@ -1145,7 +1169,9 @@ export class VendasService {
             .where(and(eq(produto.id, it.produtoId), eq(produto.tenantId, tenantId)));
           if (!p || !VendasService.divideEncomenda(p) || !p.controlaEstoque) continue;
           const porUnidade = new Map<string, number>();
-          await this.acumularProduto(tx, tenantId, p, 1, 1, [], porUnidade);
+          // Com as escolhas da linha: a reserva lê também o insumo delas (EST-R4-03, rodada 5) — travado antes, como o resto.
+          const { snapshots } = await this.resolverComplementos(tx, tenantId, p.id, (it as any).complementos ?? []);
+          await this.acumularProduto(tx, tenantId, p, 1, 1, snapshots, porUnidade);
           insumos.push(...porUnidade.keys());
         }
         await travarInsumos(tx, tenantId, insumos);
@@ -1207,32 +1233,8 @@ export class VendasService {
         if (!p) throw new BadRequestException('Produto inválido');
         const qtd = quantidadeDaLinha(it.quantidade);
 
-        // Atacado + encomenda (mig 185): com data de entrega e item de atacado
-        // produzível (tem ficha), o que passa do estoque disponível AGORA vira
-        // ordem de produção agendada; vende só o disponível no ato.
-        let qtdVenda = qtd;
-        if (dto.encomendaDataEntrega && VendasService.divideEncomenda(p)) {
-          const { disponivel } = await this.disponivelNoPedido(tx, tenantId, p, dto.unidadeId ?? null, consumo);
-          if (disponivel != null && qtd > disponivel) {
-            qtdVenda = Math.max(disponivel, 0);
-            const encQtd = qtd - qtdVenda;
-            if (encQtd > 0)
-              encomendas.push({
-                produtoId: p.id,
-                fichaId: p.fichaId,
-                itemSaidaId: p.itemId ?? null,
-                unidade: p.unidadeMedida ?? 'un',
-                quantidade: encQtd,
-                descricao: p.nome,
-              });
-          }
-        }
-        // Tudo virou encomenda → nada a vender/baixar agora nesta linha.
-        if (qtdVenda <= 0) {
-          precosDosItens.push(null);
-          continue;
-        }
-
+        // A composição ESCOLHIDA da linha (a variação e as escolhas), lida ANTES da divisão do atacado: a reserva usa a mesma
+        // da baixa (EST-R4-03, reteste da rodada 5 — a porção dupla reservava 1 pão por unidade e a baixa levava 2).
         let preco = Number(p.precoVenda);
         let descricao = p.nome;
         let fatorFicha = 1;
@@ -1250,6 +1252,35 @@ export class VendasService {
           p.id,
           (it as any).complementos ?? [],
         );
+
+        // Atacado + encomenda (mig 185): com data de entrega e item de atacado
+        // produzível (tem ficha), o que passa do estoque disponível AGORA vira
+        // ordem de produção agendada; vende só o disponível no ato.
+        let qtdVenda = qtd;
+        if (dto.encomendaDataEntrega && VendasService.divideEncomenda(p)) {
+          const { disponivel } = await this.disponivelNoPedido(tx, tenantId, p, dto.unidadeId ?? null, consumo, fatorFicha, snapshots);
+          if (disponivel != null && qtd > disponivel) {
+            qtdVenda = Math.max(disponivel, 0);
+            const encQtd = qtd - qtdVenda;
+            if (encQtd > 0)
+              encomendas.push({
+                produtoId: p.id,
+                fichaId: p.fichaId,
+                itemSaidaId: p.itemId ?? null,
+                unidade: p.unidadeMedida ?? 'un',
+                quantidade: encQtd,
+                // A ordem produz a FICHA: a porção dupla (fator 2) pede 2 fichas por unidade encomendada.
+                quantidadeDaFicha: encQtd * fatorFicha,
+                descricao,
+              });
+          }
+        }
+        // Tudo virou encomenda → nada a vender/baixar agora nesta linha.
+        if (qtdVenda <= 0) {
+          precosDosItens.push(null);
+          continue;
+        }
+
         preco += precoDelta;
         // Atacado por volume (mig 184): desconto por quantidade sobre o preço
         // unitário da linha (grava já descontado; o subtotal segue a soma).
@@ -1477,7 +1508,7 @@ export class VendasService {
       try {
         const ordem = await this.ordemProducao.criar(tenantId, atorId, {
           fichaId: e.fichaId,
-          quantidadePlanejada: e.quantidade,
+          quantidadePlanejada: e.quantidadeDaFicha ?? e.quantidade,
           unidade: e.unidade,
           unidadeId: res.unidadeId ?? null,
           dataProducao: (dto as any).encomendaDataEntrega,
