@@ -80,6 +80,24 @@ descrever('Alertas do KDS — motor por loja (Postgres)', () => {
     expect(m.get(C)).toEqual({ balcao: 0, delivery: 0, total: 0 });
   });
 
+  // Auditoria do KDS, rodada 5 ("a confirmar"): o pedido EXCLUÍDO (`deleted_at`, o contrato do sync) com o estado ainda em
+  // andamento não conta — nem no "mais de N", nem tira a loja do "menos de N".
+  it('o pedido excluído (deleted_at) não entra na contagem, mesmo confirmado ou pronto', async () => {
+    const antes = (await svc.contarPedidos([T])).get(T)!.get(C);
+    expect(antes).toEqual({ balcao: 0, delivery: 0, total: 0 });
+    await pedido(C, { tipo: 'entrega', status: 'confirmado' });
+    await pedido(C, { tipo: 'retirada', status: 'pronto' });
+    try {
+      await q(`update pedido_externo set deleted_at = now() where tenant_id = $1 and unidade_id = $2`, [T, C]);
+      expect((await svc.contarPedidos([T])).get(T)!.get(C)).toEqual({ balcao: 0, delivery: 0, total: 0 });
+      // Controle: o mesmo pedido sem a exclusão conta.
+      await q(`update pedido_externo set deleted_at = null where tenant_id = $1 and unidade_id = $2`, [T, C]);
+      expect((await svc.contarPedidos([T])).get(T)!.get(C)).toEqual({ balcao: 1, delivery: 1, total: 2 });
+    } finally {
+      await q(`delete from pedido_externo where tenant_id = $1 and unidade_id = $2`, [T, C]);
+    }
+  });
+
   it('o condicional da EMPRESA avisa só a loja que passou do limite, na sala dela, com o número dela', async () => {
     await svc.criar(T, null, { titulo: 'Muitos pedidos', tipo: 'condicional', condicao: { fonte: 'pedidos_total', operador: '>=', limiar: 3 }, duracaoSeg: 30 });
     await (svc as any).umaVolta();

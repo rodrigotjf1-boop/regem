@@ -3802,7 +3802,8 @@ export class DeliveryService {
         endereco: end.mudanca,
         taxa: Number(v.valores.taxaEntrega) !== Number(atual.taxaEntrega ?? 0) ? { de: Number(atual.taxaEntrega ?? 0), para: Number(v.valores.taxaEntrega) } : null,
         troco: (v.valores.trocoPara != null ? Number(v.valores.trocoPara) : null) !== trocoAntes ? { de: trocoAntes, para: v.valores.trocoPara != null ? Number(v.valores.trocoPara) : null } : null,
-        tipo: mudaTipo ? { de: atual.tipo as 'entrega' | 'retirada', para: tipoPedido as 'entrega' | 'retirada' } : null,
+        // `em`: a revisão da troca nos cartões (o `alterado_em` que `trocarOrigemDaVenda` gravou) — KDS-R5-03.
+        tipo: mudaTipo ? { de: atual.tipo as 'entrega' | 'retirada', para: tipoPedido as 'entrega' | 'retirada', em: agora.toISOString() } : null,
         observacao:
           obsNova !== undefined
             ? { de: (String(atual.observacao ?? '').trim() || null) as string | null, nova: obsNova, para: observacaoDepois(atual.observacao, obsNova) }

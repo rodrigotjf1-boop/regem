@@ -101,7 +101,8 @@ export interface Mudanca {
   taxa: { de: number; para: number } | null;
   troco: { de: number | null; para: number | null } | null;
   /** C9: o pedido trocou de tipo (retirada ↔ entrega). Ausente nas alterações de antes. */
-  tipo?: { de: TipoDoPedido; para: TipoDoPedido } | null;
+  // `em` (KDS-R5-03): a revisão da troca nos cartões do KDS (o `alterado_em` gravado nela) — ausente nas trocas de antes.
+  tipo?: { de: TipoDoPedido; para: TipoDoPedido; em?: string } | null;
   /** C9 (RE-7): a observação para o entregador dita depois de pedir — `nova` é o que entrou; `para`, a observação inteira. */
   observacao?: { de: string | null; nova: string; para: string } | null;
 }
