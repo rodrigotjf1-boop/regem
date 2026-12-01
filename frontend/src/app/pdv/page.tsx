@@ -7,7 +7,7 @@ import { api, getToken } from '@/lib/api';
 import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, conferirCobrancasDaVenda, formaDaMaquininha, notasSugeridas, planoDaMaquininha, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, conferirCobrancasDaVenda, formaDaMaquininha, notasSugeridas, partesSemMaquininhaParaConfirmar, planoDaMaquininha, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -86,6 +86,13 @@ export default function PdvPage() {
   const [viagem, setViagem] = useState(false);
   const [espera, setEspera] = useState<PedidoGuardado[]>([]);
   const [descartando, setDescartando] = useState(false);
+  // A confirmação de que o restante foi recebido por outro meio (FIN-R5-03, rodada 8): a venda tem parte aprovada na maquininha
+  // e o TEF desligado deixou outra parte de cartão/Pix sem ela. Guarda os pagamentos da tentativa e o resumo para o diálogo.
+  const [foraDaMaquininha, setForaDaMaquininha] = useState<{
+    pagamentos?: PagamentoDaVenda[];
+    aprovadas: { forma: string; centavos: number }[];
+    semMaquininha: { forma: string; centavos: number }[];
+  } | null>(null);
   const buscaRef = useRef<HTMLInputElement>(null);
   const mesaRef = useRef<HTMLInputElement>(null);
 
@@ -355,6 +362,7 @@ export default function PdvPage() {
     chaveRef.current = null;
     jaRepetiuPelaMaquininha.current = false;
     tefRef.current = [];
+    setForaDaMaquininha(null);
   }
 
   // O vínculo do pagamento da maquininha com a venda (FIN-R1-06): antes a falha era descartada e a tela dizia "Venda registrada"
@@ -409,8 +417,9 @@ export default function PdvPage() {
     else toast.success(r?.idempotente ? 'Venda já registrada.' : 'Venda registrada.');
   }
 
-  // Recebe: sem argumento, a forma única escolhida na tela; com `pagamentos`, a conta dividida.
-  async function finalizar(pagamentos?: PagamentoDaVenda[]) {
+  // Recebe: sem argumento, a forma única escolhida na tela; com `pagamentos`, a conta dividida. `recebidoFora`: o operador
+  // confirmou, no diálogo, que recebeu por outro meio as partes de cartão/Pix que ficaram sem a maquininha (FIN-R5-03, rodada 8).
+  async function finalizar(pagamentos?: PagamentoDaVenda[], opcoes?: { recebidoFora?: boolean }) {
     const impede = pagamentos ? motivoBase : motivo;
     if (impede) {
       toast.error(impede);
@@ -439,13 +448,35 @@ export default function PdvPage() {
       }
       // Cada parte do pagamento (a forma única é a parte 0). Com o TEF ligado, TODO cartão/Pix passa pela maquininha — também
       // na conta dividida, cada um com a sua cobrança (decisão do dono, "TEF na venda dividida").
-      const partes = pags.map((p) => ({ formaId: p.formaPagamentoId ?? '', centavos: centavos(p.valor), eletronica: !!tef && vaiAMaquininha(tipoDe(p)) }));
+      const montarPartes = (ligado: boolean | null) =>
+        pags.map((p) => ({ formaId: p.formaPagamentoId ?? '', centavos: centavos(p.valor), eletronica: !!ligado && vaiAMaquininha(tipoDe(p)) }));
+      let partes = montarPartes(tef);
       // FIN-R1-04, FIN-R2-09/10/25: as cobranças que já existem para esta venda são conferidas e nunca ficam soltas — a
       // aprovada é reusada na MESMA parte; trocar a forma, dividir ou mudar o valor para a venda até resolver.
       const plano = planoDaMaquininha(tefRef.current.length ? await conferirCobrancas() : [], partes);
       if (plano.tipo === 'bloquear') {
         toast.error(plano.motivo, 12000);
         return;
+      }
+      // FIN-R5-03, reteste da rodada 8: numa venda com parte JÁ aprovada na maquininha, a parte de cartão/Pix que ficaria sem ela
+      // (o TEF desligado no meio) não segue sozinha — o operador confirma que recebeu por outro meio. Antes, relê o TEF: se voltou,
+      // a parte é cobrada na maquininha e não há o que confirmar. A mesma regra do servidor (TEF_PARTE_SEM_COBRANCA — V74).
+      const tipos = pags.map((p) => tipoDe(p));
+      let semMaquininha = partesSemMaquininhaParaConfirmar(plano.usar, partes, tipos);
+      if (semMaquininha.length && !opcoes?.recebidoFora) {
+        const ativo = await api.tefConfigDoPdv().then((c: any) => !!c?.ativo).catch(() => null);
+        if (ativo === true) {
+          setTefAtivo(true);
+          partes = montarPartes(true);
+          semMaquininha = [];
+        } else {
+          setForaDaMaquininha({
+            pagamentos,
+            aprovadas: partes.flatMap((p, i) => (plano.usar[i] ? [{ forma: pags[i].forma, centavos: p.centavos }] : [])),
+            semMaquininha: semMaquininha.map((i) => ({ forma: pags[i].forma, centavos: partes[i].centavos })),
+          });
+          return;
+        }
       }
       const tefIds: string[] = [];
       // A aprovação de CADA parte (FIN-R5-01): o servidor confere a parte contra ela e grava o valor aprovado.
@@ -469,7 +500,13 @@ export default function PdvPage() {
         idsPorParte[i] = r.id;
       }
       await enviarVenda(
-        pags.map((p, i) => ({ ...p, valor: centavos(p.valor) / 100, ...(idsPorParte[i] ? { tefPagamentoId: idsPorParte[i] as string } : {}) })),
+        pags.map((p, i) => ({
+          ...p,
+          valor: centavos(p.valor) / 100,
+          ...(idsPorParte[i] ? { tefPagamentoId: idsPorParte[i] as string } : {}),
+          // Só as partes que o operador confirmou no diálogo (recebidas por outro meio — FIN-R5-03, rodada 8).
+          ...(semMaquininha.includes(i) && !idsPorParte[i] ? { recebidoForaDaMaquininha: true } : {}),
+        })),
         tefIds,
         fixo,
       );
@@ -480,7 +517,8 @@ export default function PdvPage() {
       const code = (e as any)?.code;
       // FIN-R5-03: a maquininha foi ligada para esta loja depois de a tela abrir — relê a configuração e, ligada, recebe de novo
       // pela maquininha (uma vez), com o mesmo pedido.
-      if (code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiuPelaMaquininha.current) {
+      // A confirmação de "recebi por outro meio" (rodada 8) não vira cobrança sozinha: com o TEF ligado de novo, o operador decide.
+      if (code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiuPelaMaquininha.current && !opcoes?.recebidoFora) {
         const ativo = await api.tefConfigDoPdv().then((c: any) => !!c?.ativo).catch(() => null);
         setTefAtivo(ativo);
         if (ativo) {
@@ -489,14 +527,18 @@ export default function PdvPage() {
         }
       }
       // FIN-R5-03, reteste da rodada 6 (o inverso): a maquininha foi DESLIGADA depois de a tela abrir — o servidor recusou a
-      // cobrança nova; relê a configuração e, desligada, recebe de novo sem a maquininha (uma vez), com o mesmo pedido.
-      if (code === 'TEF_DESLIGADO' && !jaRepetiuPelaMaquininha.current) {
+      // cobrança nova; a tela relê a configuração. Reteste da rodada 8: a finalização NÃO se repete sozinha — a repetição
+      // automática gravava a parte que a maquininha não cobrou como paga, sem ninguém ter recebido. O que já foi aprovado fica
+      // no pedido; o operador recebe o restante por outro meio e clica Receber de novo (com parte aprovada, a tela pede a
+      // confirmação), ou religa a maquininha e ela cobra.
+      if (code === 'TEF_DESLIGADO') {
         const ativo = await api.tefConfigDoPdv().then((c: any) => !!c?.ativo).catch(() => null);
         setTefAtivo(ativo);
-        if (ativo === false) {
-          jaRepetiuPelaMaquininha.current = true;
-          setTimeout(() => void acoes.current.finalizar(pagamentos), 150); // depois de a tela redesenhar com o TEF desligado
-        }
+        if (ativo === false)
+          toast.error(
+            'A maquininha (TEF) foi desligada nesta loja e não cobrou o restante. O que ela já aprovou continua no pedido. Receba o restante por outro meio e clique Receber de novo, ou religue a maquininha.',
+            15000,
+          );
       }
       // FIN-R5-01: o preço mudou durante o pagamento — os itens ficam com o preço de agora (o que o servidor devolveu, na ordem
       // do pedido) e a aprovação continua no pedido, para receber a diferença em outra forma ou ser estornada.
@@ -1059,6 +1101,54 @@ export default function PdvPage() {
           }
         >
           <p className="text-sm text-muted-foreground">{itensTxt(pecas)} saem da tela. Nada foi cobrado.</p>
+        </Dialogo>
+      )}
+
+      {/* O restante sem a maquininha (FIN-R5-03, rodada 8): só segue com a confirmação de quem recebeu por outro meio. */}
+      {foraDaMaquininha && (
+        <Dialogo
+          titulo="Receber o restante sem a maquininha?"
+          aoFechar={() => setForaDaMaquininha(null)}
+          largura="sm"
+          alerta
+          voltarPara="busca-balcao"
+          rodape={
+            <>
+              <Button type="button" variant="outline" onClick={() => setForaDaMaquininha(null)}>Voltar</Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const pags = foraDaMaquininha.pagamentos;
+                  setForaDaMaquininha(null);
+                  void finalizar(pags, { recebidoFora: true });
+                }}
+              >
+                Recebi por outro meio
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-2 text-sm">
+            <p>A maquininha (TEF) está desligada nesta loja e não cobrou o restante desta venda.</p>
+            <ul className="space-y-1">
+              {foraDaMaquininha.aprovadas.map((p, i) => (
+                <li key={`aprovada-${i}`} className="flex flex-wrap justify-between gap-2">
+                  <span>Aprovado na maquininha · {p.forma}</span>
+                  <span className="font-mono">{brl(p.centavos / 100)}</span>
+                </li>
+              ))}
+              {foraDaMaquininha.semMaquininha.map((p, i) => (
+                <li key={`sem-maquininha-${i}`} className="flex flex-wrap justify-between gap-2 font-semibold">
+                  <span>Sem a maquininha · {p.forma}</span>
+                  <span className="font-mono">{brl(p.centavos / 100)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              Confirme só se você já recebeu esse valor por outro meio. Se a maquininha voltar, clique Voltar e receba de novo: ela
+              cobra o restante.
+            </p>
+          </div>
         </Dialogo>
       )}
 
