@@ -55,6 +55,22 @@ export interface LinhaOfx {
    * (`<CORRECTACTION>`): REPLACE (esta linha a substitui) ou DELETE (a original deixa de existir; esta linha não é lançamento).
    */
   correcao?: { de: string; acao: 'REPLACE' | 'DELETE' };
+  /**
+   * O INSTANTE do lançamento (ms, UTC) quando o DTPOSTED traz a HORA (FIN-R6-04, rodada 7): a conta entre dois saldos compara por ele
+   * no dia de um saldo com hora. Meia-noite em ponto (`000000`) ou sem hora = só o dia (`null`): muitos bancos põem 00:00 em todo
+   * lançamento, e isso não diz quando ele aconteceu.
+   */
+  instante?: number | null;
+}
+
+/** O instante de um DTPOSTED com HORA (não meia-noite em ponto); sem hora ou 00:00:00 = `null` (só o dia). */
+export function instanteDoLancamento(bruto: string): number | null {
+  const t = (bruto ?? '').trim();
+  const hora = t.slice(8, 14);
+  if (hora.length < 4 || ![...hora.slice(0, 4)].every(ehDigito)) return null;
+  const hhmmss = hora.length === 6 && [...hora].every(ehDigito) ? hora : `${hora.slice(0, 4)}00`;
+  if (hhmmss === '000000') return null;
+  return instanteDoOfx(t);
 }
 
 export interface ExtratoOfx {
@@ -386,6 +402,7 @@ export function lerOfx(buf: Buffer): ExtratoOfx {
       memo: campos.MEMO ?? '',
       nome: campos.NAME ?? '',
       numeroDoCheque: (campos.CHECKNUM ?? '').trim().slice(0, 32),
+      instante: instanteDoLancamento(campos.DTPOSTED ?? ''),
       ...(correcao ? { correcao } : {}),
     });
   };

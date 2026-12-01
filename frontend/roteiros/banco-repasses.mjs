@@ -65,6 +65,18 @@ const CONFERENCIAS = {
       { data: '2026-11-23', descricao: 'BOLETO · DISTRIBUIDORA *** LTDA · CNPJ **.***.678/0001-** COM UM NOME BEM COMPRIDO', valor: -41000 },
     ],
   },
+  // Só o SALDO é novo (FIN-R7-01, rodada 7): o crédito já entrou por um extrato sem saldo; antes era "repetido" e o saldo não ficava.
+  soSaldo: {
+    caso: 'ok', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-11', ate: '2026-11-11' }, total: 1, jaEstavam: 1, novos: 0, recusados: 0, informativas: 0,
+    saldoFinal: 10500, saldoAnterior: null, fecha: null, entradasNovas: 0, saidasNovas: 0, buraco: null, jaEntrouEm: null, novosLista: [],
+    saldoARegistrar: true, saldoConflito: null,
+  },
+  // A mesma posição com OUTRO saldo (FIN-R7-01): conflito explícito — o primeiro vale e o do arquivo não fica.
+  conflito: {
+    caso: 'repetido', conta: { banco: '341', final: '4821' }, periodo: { de: '2026-11-11', ate: '2026-11-11' }, total: 1, jaEstavam: 1, novos: 0, recusados: 0, informativas: 0,
+    saldoFinal: 11000, saldoAnterior: null, fecha: null, entradasNovas: 0, saidasNovas: 0, buraco: null, jaEntrouEm: null, novosLista: [],
+    saldoARegistrar: false, saldoConflito: { gravado: 10500, arquivo: 11000 },
+  },
   outra: { caso: 'outra_conta', conta: { banco: '341', final: '7306' }, contaDaLoja: { banco: '341', final: '4821' } },
   naoabre: { caso: 'nao_abre', motivo: 'Ele veio em PDF, e o Regem lê o extrato em OFX.' },
   buraco: {
@@ -164,6 +176,8 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
       }
       if (p === '/banco-repasses/importar' && m === 'POST') {
         estado.importou++;
+        // Só o saldo era novo (FIN-R7-01): nada entra na lista, o saldo fica registrado.
+        if (estado.cenario === 'soSaldo') return responder(route, { novos: 0, repetidos: 1, recusados: 0, buraco: null, corrigidos: 0, exclusoes: 0, saldo: true, saldoConflito: null });
         estado.linhas.unshift({ id: 'ffffffff-0000-4000-8000-000000000000', data: '2026-11-22', valor: 124030, descricao: 'CRED MAQUININHA LOTE 1123', fonte: 'maquininha', situacao: 'a_conferir', tipo: null });
         return responder(route, { novos: 2, repetidos: 35, recusados: 0, buraco: null });
       }
@@ -227,14 +241,14 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     ok(a.length === 0, `${w}px: importar, passo 1${a.length ? ` (${umaLinha(a.join(' | '))})` : ''}`);
     await page.keyboard.press('Escape');
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
-    for (const c of ['ok', 'naofecha', 'repetido', 'outra', 'naoabre', 'buraco']) {
+    for (const c of ['ok', 'naofecha', 'repetido', 'soSaldo', 'conflito', 'outra', 'naoabre', 'buraco']) {
       estado.cenario = c;
       await irAoPasso2(page);
       a = await medir(page);
       ok(a.length === 0, `${w}px: importar, passo 2 (${c})${a.length ? ` (${umaLinha(a.join(' | '))})` : ''}`);
       if ((w === 390 || w === 1440) && c === 'ok') await page.locator('[role="dialog"]').screenshot({ path: arquivoFoto(`${w}-passo2.png`) });
-      if (c === 'ok' || c === 'buraco') {
-        await page.locator('[role="dialog"]').getByRole('button', { name: c === 'ok' ? 'Continuar' : 'Importar o que veio', exact: true }).click();
+      if (c === 'ok' || c === 'buraco' || c === 'soSaldo') {
+        await page.locator('[role="dialog"]').getByRole('button', { name: c === 'buraco' ? 'Importar o que veio' : 'Continuar', exact: true }).click();
         await page.waitForSelector('[role="dialog"] li[aria-current="step"]:has-text("Confirmar")');
         a = await medir(page);
         ok(a.length === 0, `${w}px: importar, passo 3 (${c})${a.length ? ` (${umaLinha(a.join(' | '))})` : ''}`);
@@ -400,6 +414,25 @@ export default async function roteiroBancoRepasses({ nav, base, ok, foto: arquiv
     ok(t.includes('Esse arquivo já entrou em 22/11.') && t.includes('35 lançamentos dele já estão aqui, e nada vai duplicar'), 'arquivo repetido: a frase do protótipo');
     ok((await g.getByRole('button', { name: 'Importar', exact: true }).count()) === 0, 'arquivo repetido: sem botão de importar');
     await page.keyboard.press('Escape');
+    // FIN-R7-01 (rodada 7): o saldo do conflito na mesma posição — explícito, e o arquivo segue "repetido".
+    t = await caso('conflito');
+    ok(
+      t.includes('O banco já informou o saldo de R$ 105,00 para esse mesmo momento, e este arquivo diz R$ 110,00.') && t.includes('o primeiro continua valendo'),
+      `saldo em conflito: a tela diz os dois valores (${umaLinha(t.slice(t.indexOf('O banco'), t.indexOf('O banco') + 160))})`,
+    );
+    await page.keyboard.press('Escape');
+    // FIN-R7-01: só o SALDO é novo — o arquivo não é "repetido": importa, e o saldo fica registrado.
+    t = await caso('soSaldo');
+    ok(t.includes('Nenhum lançamento novo: o arquivo traz o saldo do banco (R$ 105,00).') && t.includes('a próxima conferência compara com ele'), 'só o saldo é novo: a frase');
+    await g.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.waitForSelector('[role="dialog"] li[aria-current="step"]:has-text("Confirmar")');
+    t = (await g.innerText()).replace(/\s+/g, ' ');
+    ok(t.includes('R$ 105,00 (fica registrado)'), 'só o saldo é novo: o passo 3 diz que o saldo fica registrado');
+    const antesDeImportar = estado.importou;
+    await g.getByRole('button', { name: 'Importar', exact: true }).click();
+    await page.waitForSelector('text=Importado: o saldo do banco ficou registrado para a próxima conferência.');
+    ok(estado.importou === antesDeImportar + 1, 'só o saldo é novo: importa (antes, só "Fechar")');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     t = await caso('outra');
     ok(t.includes('Esse arquivo é de outra conta.') && t.includes('conta final 7306') && t.includes('conta final 4821') && t.includes('Nada foi gravado.'), 'outra conta: a frase do protótipo');
     await page.keyboard.press('Escape');

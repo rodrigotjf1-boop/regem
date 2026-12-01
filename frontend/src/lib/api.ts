@@ -1803,6 +1803,9 @@ export const api = {
       /** As correções do banco aplicadas e as exclusões registradas (FIN-R3-08, rodada 6). */
       corrigidos?: number;
       exclusoes?: number;
+      /** O saldo do arquivo ficou gravado, ou conflitou com o já gravado na mesma posição (FIN-R7-01, rodada 7). */
+      saldo?: boolean;
+      saldoConflito?: { gravado: number; arquivo: number | null } | null;
     }>,
   bancoClassificar: (id: string, body: { tipo?: string | null; lembrar?: boolean }) =>
     req(`/banco-repasses/lancamentos/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),

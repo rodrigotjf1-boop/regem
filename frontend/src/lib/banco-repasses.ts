@@ -58,7 +58,23 @@ export type ConferenciaDoArquivo =
       chegamCorrigidos?: number;
       /** As exclusões do banco que ficam registradas mesmo sem o original na conta (FIN-R3-08, rodada 6). */
       exclusoesARegistrar?: number;
+      /** O saldo do arquivo fica gravado (a posição dele é nova na conta) — FIN-R7-01, rodada 7. */
+      saldoARegistrar?: boolean;
+      /** O banco já deu OUTRO saldo para o mesmo momento: o do arquivo não fica (FIN-R7-01). Em centavos. */
+      saldoConflito?: { gravado: number; arquivo: number | null } | null;
     };
+
+/**
+ * O CONFLITO do saldo (FIN-R7-01, rodada 7): o banco deu dois valores para o mesmo momento — o primeiro continua valendo e o deste
+ * arquivo não é gravado.
+ */
+export function textoDoConflitoDoSaldo(c: { gravado: number; arquivo: number | null }): string {
+  return (
+    `O banco já informou o saldo de ${brlDeCentavos(c.gravado)} para esse mesmo momento, e este arquivo diz ` +
+    `${c.arquivo != null ? brlDeCentavos(c.arquivo) : 'outro valor'}. O saldo deste arquivo não vai ser gravado: o primeiro continua valendo. ` +
+    'Confira no banco qual é o certo.'
+  );
+}
 
 /**
  * As correções do banco que o arquivo traz e que vão ficar gravadas (FIN-R3-08, rodada 6): as trocas e exclusões aplicadas, as que
@@ -70,10 +86,12 @@ export function correcoesDoArquivo(c: { corrigidos?: number; chegamCorrigidos?: 
 }
 
 /** O aviso depois de importar: o que entrou — lançamentos novos, ou só a correção do banco registrada (FIN-R3-08, rodada 6). */
-export function avisoDaImportacao(r: { novos: number; corrigidos?: number; exclusoes?: number }): string {
+export function avisoDaImportacao(r: { novos: number; corrigidos?: number; exclusoes?: number; saldo?: boolean }): string {
   const correcoes = (r.corrigidos ?? 0) + (r.exclusoes ?? 0);
   if (r.novos) return `Importado: ${r.novos} ${r.novos === 1 ? 'lançamento novo' : 'lançamentos novos'}${correcoes ? ` e ${correcoes === 1 ? 'a correção do banco' : `${correcoes} correções do banco`}` : ''}.`;
   if (correcoes) return correcoes === 1 ? 'Importado: a correção do banco ficou registrada.' : `Importado: ${correcoes} correções do banco ficaram registradas.`;
+  // Só o saldo era novo (FIN-R7-01, rodada 7): ele fica para a próxima conferência.
+  if (r.saldo) return 'Importado: o saldo do banco ficou registrado para a próxima conferência.';
   return 'Nada novo: esses lançamentos já estavam aqui.';
 }
 

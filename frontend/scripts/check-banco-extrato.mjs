@@ -61,7 +61,20 @@ try {
   assert.equal(B.avisoDaImportacao({ novos: 2, corrigidos: 1 }), 'Importado: 2 lançamentos novos e a correção do banco.');
   assert.match(tela, /toast\.success\(avisoDaImportacao\(r\)\)/, 'o aviso depois de importar diz a correção registrada');
   console.log('  ✓ a exclusão sem o original aparece, importa e o aviso diz que ficou registrada');
-  console.log('check:banco-extrato ok (7)');
+
+  // ── rodada 7 ──
+  // FIN-R7-01: só o saldo novo importa e o aviso diz; o conflito do saldo na mesma posição é explícito.
+  assert.equal(B.avisoDaImportacao({ novos: 0, corrigidos: 0, exclusoes: 0, saldo: true }), 'Importado: o saldo do banco ficou registrado para a próxima conferência.');
+  assert.equal(typeof B.textoDoConflitoDoSaldo, 'function', 'textoDoConflitoDoSaldo existe');
+  assert.equal(
+    nbsp(B.textoDoConflitoDoSaldo({ gravado: 10500, arquivo: 11000 })),
+    'O banco já informou o saldo de R$ 105,00 para esse mesmo momento, e este arquivo diz R$ 110,00. O saldo deste arquivo não vai ser gravado: o primeiro continua valendo. Confira no banco qual é o certo.',
+  );
+  assert.match(tela, /textoDoConflitoDoSaldo\(dados\.saldoConflito\)/, 'a prévia mostra o conflito do saldo');
+  assert.match(tela, /textoDoConflitoDoSaldo\(c\.saldoConflito\)/, 'o arquivo repetido também mostra o conflito do saldo');
+  assert.match(tela, /o arquivo traz o saldo do banco/, 'a prévia diz quando só o saldo é novo');
+  console.log('  ✓ o saldo novo importa e o conflito do saldo aparece');
+  console.log('check:banco-extrato ok (8)');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

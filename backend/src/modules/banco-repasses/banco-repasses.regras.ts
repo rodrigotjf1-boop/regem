@@ -79,6 +79,8 @@ export interface LancamentoPreparado {
   fitidResumo: string | null;
   /** A linha de CORREÇÃO do banco: o resumo do FITID que ela corrige e a ação (FIN-R3-08, rodada 5 — fica gravado na conta). */
   corrige?: { de: string; acao: 'REPLACE' | 'DELETE' };
+  /** O instante (ISO) quando o DTPOSTED traz a hora; `null` = só o dia (FIN-R6-04, rodada 7). */
+  instante?: string | null;
 }
 
 /**
@@ -90,6 +92,34 @@ export interface CorrecaoPreparada {
   acao: 'REPLACE' | 'DELETE';
   dia: string;
   indice?: number;
+  /** A chave da linha que CORRIGE (a substituta, ou a marca da exclusão) — quem é a correção (FIN-R3-08, rodada 7). */
+  chave?: string;
+  /** O instante da correção (ISO) quando o DTPOSTED traz a hora (FIN-R6-04, rodada 7). */
+  instante?: string | null;
+}
+
+/**
+ * As retificações DENTRO do próprio arquivo (FIN-R3-08, rodada 7): o original de R$ 100 e os dois ajustes (→ R$ 80 → R$ 60) no MESMO
+ * OFX deixavam as DUAS substitutas valendo (R$ 140 no 1º envio): a linha de R$ 80 é ela mesma corrigida pela de R$ 60, e só se
+ * procurava a correção nas linhas já gravadas. Aqui, cada lançamento do arquivo cujo FITID outra linha do arquivo corrige entra JÁ
+ * corrigido — por quem (`porIndice`, a substituta; `null` na exclusão), a ação e o dia/instante do efeito. A correção que aponta o
+ * PRÓPRIO FITID (o banco que repete o FITID na substituta) não conta. Duas correções DIFERENTES para o mesmo FITID = `ambigua`.
+ */
+export function retificacoesDoArquivo(
+  lancamentos: LancamentoPreparado[],
+  correcoes: CorrecaoPreparada[],
+): { ambigua: boolean; corrigidos: Map<number, { acao: 'REPLACE' | 'DELETE'; porIndice: number | null; chave: string | null; dia: string; instante: string | null }> } {
+  const corrigidos = new Map<number, { acao: 'REPLACE' | 'DELETE'; porIndice: number | null; chave: string | null; dia: string; instante: string | null }>();
+  for (let i = 0; i < lancamentos.length; i++) {
+    const r = lancamentos[i].fitidResumo;
+    if (!r) continue;
+    const delas = correcoes.filter((c) => c.de === r && c.indice !== i);
+    const quem = new Set(delas.map((c) => c.chave ?? `${c.acao}|${c.indice ?? ''}`));
+    if (quem.size > 1) return { ambigua: true, corrigidos: new Map() };
+    if (delas.length)
+      corrigidos.set(i, { acao: delas[0].acao, porIndice: delas[0].indice ?? null, chave: delas[0].chave ?? null, dia: delas[0].dia, instante: delas[0].instante ?? null });
+  }
+  return { ambigua: false, corrigidos };
 }
 
 /** O resumo do FITID (o identificador da linha no banco) — o mesmo na gravação e na procura da correção. */
@@ -252,20 +282,22 @@ export const diasComLancamento = (extrato: Pick<ExtratoOfx, 'linhas'>): string[]
 export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>): LinhasPreparadas {
   const reais: { l: LinhaOfx; cru: string }[] = [];
   let informativas = 0;
-  // As retificações (FIN-R3-08): a linha DELETE não é lançamento; a linha ORIGINAL que o próprio arquivo corrige também não entra
-  // (a correção vale por ela).
+  // As retificações (FIN-R3-08): a linha DELETE não é lançamento (vira a linha-marca). A linha ORIGINAL que o próprio arquivo corrige
+  // ENTRA, já corrigida (`retificacoesDoArquivo` — rodada 7: antes ela ficava de fora, e a substituta que o mesmo arquivo corrige de
+  // novo ficava valendo).
   const correcoes: CorrecaoPreparada[] = [];
   const marcas: LancamentoPreparado[] = [];
-  const corrigidasNoArquivo = new Set(extrato.linhas.filter((l) => l.correcao).map((l) => resumoDoFitid(sal, l.correcao!.de)));
+  const iso = (ms: number | null | undefined) => (ms != null && Number.isFinite(ms) ? new Date(ms).toISOString() : null);
   for (const l of extrato.linhas) {
     if (l.correcao?.acao === 'DELETE') {
       const de = resumoDoFitid(sal, l.correcao.de);
-      correcoes.push({ de, acao: 'DELETE', dia: l.data });
       // A linha-marca da exclusão (chave própria, `d|…`): guarda na conta a referência ao FITID excluído (FIN-R3-08, rodada 5).
       const cru = descricaoCrua(l.nome, l.memo);
       const fonte = origemDaDescricao(cru, l.valorCentavos);
+      const chave = resumoComSal(sal, `d|${l.fitid}|${l.data}|${l.valorCentavos}|${l.correcao.de}`);
+      correcoes.push({ de, acao: 'DELETE', dia: l.data, chave, instante: iso(l.instante) });
       marcas.push({
-        chave: resumoComSal(sal, `d|${l.fitid}|${l.data}|${l.valorCentavos}|${l.correcao.de}`),
+        chave,
         data: l.data,
         valor: l.valorCentavos,
         descricao: mascararDescricao(cru),
@@ -274,10 +306,10 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
         situacao: situacaoPelaFonte(fonte),
         fitidResumo: l.fitid ? resumoDoFitid(sal, l.fitid) : null,
         corrige: { de, acao: 'DELETE' },
+        instante: iso(l.instante),
       });
       continue;
     }
-    if (!l.correcao && l.fitid && corrigidasNoArquivo.has(resumoDoFitid(sal, l.fitid))) continue;
     if (ehInformativa(l)) informativas++;
     else reais.push({ l, cru: descricaoCrua(l.nome, l.memo) });
   }
@@ -330,10 +362,12 @@ export function prepararLinhas(sal: string, extrato: Pick<ExtratoOfx, 'linhas'>)
       ...(grupo ? { grupo } : {}),
       fitidResumo: l.fitid ? resumoDoFitid(sal, l.fitid) : null,
       ...(l.correcao?.acao === 'REPLACE' ? { corrige: { de: resumoDoFitid(sal, l.correcao.de), acao: 'REPLACE' as const } } : {}),
+      instante: iso(l.instante),
     };
   });
   reais.forEach(({ l }, indice) => {
-    if (l.correcao?.acao === 'REPLACE') correcoes.push({ de: resumoDoFitid(sal, l.correcao.de), acao: 'REPLACE', dia: l.data, indice });
+    if (l.correcao?.acao === 'REPLACE')
+      correcoes.push({ de: resumoDoFitid(sal, l.correcao.de), acao: 'REPLACE', dia: l.data, indice, chave: lancamentos[indice].chave, instante: iso(l.instante) });
   });
   return { lancamentos, informativas, correcoes, marcas };
 }
@@ -360,12 +394,33 @@ export interface MovimentoDoSaldo {
   fim?: string | null;
   novo?: boolean;
   fimDesconhecido?: boolean;
+  /** O INSTANTE (ms) do lançamento e o da correção que o tira, quando o OFX deu a hora (FIN-R6-04, rodada 7); `null` = só o dia. */
+  instante?: number | null;
+  fimInstante?: number | null;
 }
 
-/** Uma posição de saldo: o dia e se a hora é do meio do dia (aí a ordem dentro dele não se sabe). */
+/**
+ * Uma posição de saldo: o dia e se a hora é do meio do dia — com o `instante` (ms), compara-se pelo instante; sem ele, a ordem dentro
+ * do dia não se sabe.
+ */
 export interface PosicaoDoSaldo {
   dia: string;
   comHora: boolean;
+  instante?: number | null;
+}
+
+/**
+ * O acontecimento (o dia e, se o OFX deu, o instante) é ATÉ a posição do saldo? `null` = não se sabe: o mesmo dia de um saldo com hora
+ * sem o instante de um dos dois, ou o mesmo instante (FIN-R6-04, rodada 7 — antes a busca só olhava o dia e jogava o movimento das 12h
+ * para antes do saldo das 08h do mesmo dia).
+ */
+export function ateAPosicao(dia: string, instante: number | null | undefined, p: PosicaoDoSaldo): boolean | null {
+  if (dia < p.dia) return true;
+  if (dia > p.dia) return false;
+  if (!p.comHora) return true; // o saldo sem hora (ou às 23h59) vale o FIM do dia
+  if (instante == null || p.instante == null) return null;
+  if (instante === p.instante) return null;
+  return instante < p.instante;
 }
 
 /**
@@ -389,32 +444,34 @@ export function contaEntreSaldos(
 ): { fecha: boolean | null; conta: ContaDoSaldo | null } {
   const nada = { fecha: null, conta: null };
   if (!anterior || !final || indeterminado) return nada;
-  const A = anterior.dia;
-  const S = final.dia;
-  if (S < A) return nada;
+  if (final.dia < anterior.dia) return nada;
   let entradas = 0;
   let saidas = 0;
   let retificacao = 0;
   let tocou = false;
   for (const m of movimentos) {
-    if (m.fimDesconhecido) return nada;
     const fim = m.fim ?? null;
-    const noIntervalo = (d: string | null) => d != null && d > A && d <= S;
-    if (!noIntervalo(m.data) && !noIntervalo(fim)) continue;
-    tocou = true;
-    if (final.comHora && (m.data === S || fim === S)) return nada;
-    if (anterior.comHora && fim === A) return nada;
-    const vale = (t: string) => m.data <= t && !(fim != null && fim <= t);
-    const noAnterior = vale(A);
-    const noFinal = vale(S);
-    if (noAnterior === noFinal) continue;
-    if (noFinal) {
+    // Fora de alcance pelo DIA: começou depois do saldo do arquivo, ou a correção o tirou antes do dia do anterior.
+    if (m.data > final.dia) continue;
+    if (fim != null && fim < anterior.dia) continue;
+    if (m.fimDesconhecido) return nada;
+    // Pelo INSTANTE quando o OFX deu a hora (rodada 7); no mesmo dia de um saldo com hora, sem o instante: não se sabe.
+    const comecouA = ateAPosicao(m.data, m.instante, anterior);
+    const comecouS = ateAPosicao(m.data, m.instante, final);
+    const acabouA = fim == null ? false : ateAPosicao(fim, m.fimInstante, anterior);
+    const acabouS = fim == null ? false : ateAPosicao(fim, m.fimInstante, final);
+    if (comecouA === null || comecouS === null || acabouA === null || acabouS === null) return nada;
+    // O movimento NOVO que já valia no saldo anterior (data de antes dele): o banco pode não tê-lo contado — não se sabe.
+    if (m.novo && comecouA && !acabouA) return nada;
+    const valeA = comecouA && !acabouA;
+    const valeS = comecouS && !acabouS;
+    if ((comecouS && !comecouA) || (acabouS && !acabouA)) tocou = true;
+    if (valeA === valeS) continue;
+    if (valeS) {
       if (m.valor > 0) entradas += m.valor;
       else saidas -= m.valor;
     } else retificacao -= m.valor;
   }
-  // O movimento novo com data de antes do saldo anterior, mesmo fora do intervalo (FIN-R5-06, a regra de antes): não se sabe.
-  if (movimentos.some((m) => m.novo && m.data <= A && !(m.fim != null && m.fim <= A))) return nada;
   if (!tocou) return nada;
   const conta: ContaDoSaldo = { anterior: anterior.centavos, entradas, saidas: saidas || 0, retificacao: retificacao || 0, final: final.centavos };
   return { fecha: conta.anterior + conta.entradas - conta.saidas + conta.retificacao === conta.final, conta };
