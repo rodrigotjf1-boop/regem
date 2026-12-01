@@ -2935,6 +2935,9 @@ export const api = {
     reqAparelho(`/producao/aparelho/avisos/pendentes${tipos ? `?tipos=${encodeURIComponent(tipos.join(','))}` : ''}`, tokenAparelho),
   kdsAparelhoAvisoCiente: (tokenAparelho: string, id: string) =>
     reqAparelho(`/producao/aparelho/avisos/${encodeURIComponent(id)}/ciente`, tokenAparelho, { method: 'POST', body: '{}' }),
+  // EDGE-R5-06: instalar ou agendar confirmando a VERSÃO revertida (a confirmação diz a versão a que se aplica).
+  edgeAplicarAtualizacaoConfirmando: (opts: { forcar?: boolean; agendarPara?: string; versaoConfirmada: string }) =>
+    req('/edge/atualizacao/aplicar', { method: 'POST', body: JSON.stringify(opts) }),
 };
 
 /**

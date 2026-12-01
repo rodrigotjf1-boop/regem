@@ -35,7 +35,14 @@ import {
   versaoRecolhida,
 } from './release-selecao';
 import { situacaoDaNuvem } from './conexao-nuvem';
-import { ProgressoAtualizacao, progressoEmCurso, progressoParaTela } from './progresso-atualizacao';
+import {
+  COMANDO_DAS_TAREFAS,
+  ProgressoAtualizacao,
+  carimboNoFuturo,
+  progressoEmCurso,
+  progressoParaTela,
+  tarefasEmExecucao,
+} from './progresso-atualizacao';
 import { CHAVE_DA_RESERVA, ReservaAtualizacao, novaReserva, reservaDe, reservaVale } from './reserva-atualizacao';
 
 const pExecFile = promisify(execFile);
@@ -142,6 +149,45 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  // EDGE-R5-07 (auditoria do edge, rodada 5): o relógio da loja voltou (um dia) depois de o script gravar "baixando" e parar: o
+  // carimbo ficou no FUTURO e a régua dos 20 min o tratava como recente — "baixando" e a reversão recusada por um dia. Com o
+  // carimbo no futuro, quem decide é o SINAL DE VIDA: a tarefa do atualizador (RegemEdgeUpdate/RegemEdgeRollback) está rodando?
+  // Consultado só nesse caso, no começo de cada pedido que decide (status, instalar, reverter, mudar a agenda), e guardado por
+  // 10 s pelo relógio MONOTÔNICO (a tela consulta o status a cada 2,5 s). Sem resposta = null = em curso (nunca disputar com uma
+  // execução de verdade); a tela recebe `relogioAdiantado` e `tarefaAtiva` para mostrar o que se sabe.
+  private sinalDeVida: { chave: string; ativa: boolean | null; em: number } | null = null;
+
+  private chaveDoProgresso(p: ProgressoAtualizacao): string {
+    return `${p.ts}|${p.fase}|${p.estagio}|${p.tentativa ?? ''}`;
+  }
+
+  /** O progresso como as decisões o usam: com o sinal de vida anotado quando o carimbo está no futuro. */
+  private progressoAgora(): ProgressoAtualizacao | null {
+    const p = this.lerProgresso();
+    if (!p || !carimboNoFuturo(p)) return p;
+    const s = this.sinalDeVida;
+    return { ...p, relogioAdiantado: true, tarefaAtiva: s && s.chave === this.chaveDoProgresso(p) ? s.ativa : null };
+  }
+
+  /** Consulta o Agendador do Windows (só com o carimbo no futuro) antes das decisões deste pedido. Nunca lança. */
+  private async conferirSinalDeVida(): Promise<void> {
+    const p = this.lerProgresso();
+    if (!p || !carimboNoFuturo(p)) return;
+    const chave = this.chaveDoProgresso(p);
+    if (this.sinalDeVida?.chave === chave && performance.now() - this.sinalDeVida.em < 10_000) return;
+    let ativa: boolean | null = null;
+    try {
+      const r: any = await pExecFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', COMANDO_DAS_TAREFAS], {
+        timeout: 20_000,
+        windowsHide: true,
+      });
+      ativa = tarefasEmExecucao(typeof r === 'string' ? r : r?.stdout);
+    } catch (e: any) {
+      this.logger.warn(`sinal de vida do atualizador: ${e?.message ?? e} — sem a resposta, trato a execução como em curso`);
+    }
+    this.sinalDeVida = { chave, ativa, em: performance.now() };
+  }
+
   // EDGE-R2-10 (auditoria do edge, rodada 3): o pedido de instalar/reverter ganha um ID de TENTATIVA, gravado em
   // logs/update-pedido.json logo antes de disparar a tarefa; o atualizar.ps1/reverter.ps1 o lê no começo (e apaga) e o põe
   // em cada progresso — a tela aceita só o progresso DESTA tentativa (a hora do pedido com 2 s de folga ainda deixava passar o
@@ -174,7 +220,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       const linha = (r.rows ?? r)[0];
       const visto: string | null = linha ? (linha.valor ?? null) : null;
       atual = reservaDe(visto);
-      if (reservaVale(atual, this.lerProgresso())) return { ok: false, reserva: atual };
+      if (reservaVale(atual, this.progressoAgora())) return { ok: false, reserva: atual };
       const g: any = await this.db.execute(sql`
         insert into sync_state (chave, valor) values (${CHAVE_DA_RESERVA}, ${texto})
         on conflict (chave) do update set valor = excluded.valor
@@ -198,12 +244,40 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  // O agendamento inteiro sai: o horário primeiro (o sync-daemon só age com ele), depois a versão e o registro do disparo.
+  // EDGE-R5-04 (auditoria do edge, rodada 5): a agenda muda SÓ sob a trava da linha da vez (`sync_state.update_reserva`, `for
+  // update`), numa transação — a MESMA trava que o sync-daemon segura para adquirir a tentativa agendada e para limpar a agenda
+  // (`reserva-atualizacao.mjs › travaDaAgenda`). Antes, o gestor cancelava/remarcava enquanto o daemon consultava o movimento ou
+  // disparava: a API confirmava e a instalação partia no horário antigo — e a confirmação da partida apagava o horário novo.
+  // Agora: a tentativa agendada já adquirida (a vez dela ainda vale) → 409, nada muda (a tela acompanha essa tentativa); senão a
+  // agenda inteira é gravada de uma vez, com uma REVISÃO nova — o daemon só parte/limpa se a revisão ainda for a que ele leu.
+  private async mudarAgenda(valores: Record<string, string>): Promise<void> {
+    await this.conferirSinalDeVida();
+    const progresso = this.progressoAgora();
+    await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`insert into sync_state (chave, valor) values (${CHAVE_DA_RESERVA}, '') on conflict (chave) do nothing`);
+      const r: any = await tx.execute(sql`select valor from sync_state where chave = ${CHAVE_DA_RESERVA} for update`);
+      const reserva = reservaDe((r.rows ?? r)[0]?.valor ?? null);
+      if (reserva?.origem === 'agendada' && reservaVale(reserva, progresso))
+        throw new ConflictException({
+          message: 'A instalação agendada já está começando: não dá mais para mudar nem cancelar este horário. Acompanhe o progresso.',
+          details: { emCurso: true, tentativa: reserva.tentativa, pedidoEm: reserva.em, tipo: reserva.tipo },
+        });
+      const tudo = { ...valores, update_agendado_revisao: randomUUID() };
+      for (const [chave, valor] of Object.entries(tudo))
+        await tx.execute(sql`insert into sync_state (chave, valor) values (${chave}, ${valor})
+                             on conflict (chave) do update set valor = excluded.valor`);
+    });
+  }
+
+  // O agendamento inteiro sai (o horário, a versão, a confirmação e o registro do disparo), sob a trava da agenda.
   private async limparAgendamento(): Promise<void> {
-    await this.setState('update_agendado_para', '');
-    await this.setState('update_agendado_versao', '');
-    await this.setState('update_agendado_tentativa', '');
-    await this.setState('update_agendado_falha', '');
+    await this.mudarAgenda({
+      update_agendado_para: '',
+      update_agendado_versao: '',
+      update_agendado_confirmada: '',
+      update_agendado_tentativa: '',
+      update_agendado_falha: '',
+    });
   }
 
   // A vez para disparar, ou 409 com a tentativa que já a tem (a tela passa a acompanhar ESSA tentativa).
@@ -252,6 +326,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // precisa para decidir (agendada? versão revertida/recolhida? loja em operação?).
   async statusAtualizacao() {
     this.garanteEdge();
+    await this.conferirSinalDeVida(); // EDGE-R5-07
     const disp = await this.getState('update_disponivel');
     const revertida = this.versaoRevertida();
     return {
@@ -270,7 +345,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       versaoAtualRecolhida: (await this.getState('update_atual_recolhida')) === '1',
       emOperacao: await this.operacaoEmAndamento(),
       // Parado há mais de 20 min sem terminar → `interrompida` (a tela libera os botões — ERR-322).
-      progresso: progressoParaTela(this.lerProgresso()),
+      progresso: progressoParaTela(this.progressoAgora()),
     };
   }
 
@@ -278,7 +353,14 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // 3 h, desta loja ou "da rede"). Instalar reinicia os serviços por 1–2 min — como as travas
   // de atualização do balena (updates.lock), a instalação espera a operação terminar; o gestor
   // pode forçar ou agendar. Caixa esquecido aberto há dias NÃO trava para sempre (janela de 16 h).
-  async operacaoEmAndamento(): Promise<{ caixasAbertos: number; pedidosEmProducao: number }> {
+  // EDGE-R5-02 (auditoria do edge, rodada 5): TRÊS situações. A falha da consulta devolvia 0 e 0 — "loja livre" — e o "Instalar
+  // agora" sem confirmação disparava com o caixa aberto. Agora a falha é `indeterminada` (contagens null): não medido ≠ livre
+  // (V37/V153).
+  async operacaoEmAndamento(): Promise<{
+    caixasAbertos: number | null;
+    pedidosEmProducao: number | null;
+    situacao: 'ocupada' | 'livre' | 'indeterminada';
+  }> {
     const loja = process.env.EDGE_UNIDADE_ID || null;
     try {
       const r: any = await this.db.execute(sql`
@@ -289,11 +371,16 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
           (select count(*)::int from producao_pedido
             where status in ('recebido', 'preparo') and created_at > now() - interval '3 hours'
               and (${loja}::uuid is null or unidade_id = ${loja}::uuid or unidade_id is null)) as pedidos`);
-      const row = (r.rows ?? r)[0] ?? {};
-      return { caixasAbertos: Number(row.caixas ?? 0), pedidosEmProducao: Number(row.pedidos ?? 0) };
+      const row = (r.rows ?? r)[0];
+      const caixas = Number(row?.caixas);
+      const pedidos = Number(row?.pedidos);
+      // Sem a linha ou com contagem ilegível: não medido (nunca 0).
+      if (!row || !Number.isFinite(caixas) || !Number.isFinite(pedidos))
+        return { caixasAbertos: null, pedidosEmProducao: null, situacao: 'indeterminada' };
+      return { caixasAbertos: caixas, pedidosEmProducao: pedidos, situacao: caixas || pedidos ? 'ocupada' : 'livre' };
     } catch (e: any) {
-      this.logger.warn(`operacaoEmAndamento: ${e?.message ?? e}`);
-      return { caixasAbertos: 0, pedidosEmProducao: 0 };
+      this.logger.warn(`operacaoEmAndamento: ${e?.message ?? e} — sem a medida, a loja NÃO é tratada como parada`);
+      return { caixasAbertos: null, pedidosEmProducao: null, situacao: 'indeterminada' };
     }
   }
 
@@ -311,7 +398,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // Uma instalação/reversão está rodando AGORA? (status gravado pelo atualizar.ps1 nos
   // últimos 20 min e ainda não terminou). Evita o clique duplo matar a execução em curso.
   private atualizacaoEmCurso(): boolean {
-    return progressoEmCurso(this.lerProgresso());
+    return progressoEmCurso(this.progressoAgora());
   }
 
   // Disponibilidade do instalador (.exe). Roda na NUVEM: faz um HEAD no
@@ -425,6 +512,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   //   • instalar agora: RESERVA a vez antes de disparar (EDGE-R4-03) — o segundo pedido no meio recebe 409.
   async aplicarAtualizacao(dto: any = {}) {
     this.garanteEdge();
+    await this.conferirSinalDeVida(); // EDGE-R5-07: carimbo no futuro → o sinal de vida decide "em curso"
     // EDGE-R4-07 (auditoria do edge, rodada 4): o cancelamento vem ANTES de exigir versão disponível. A distribuição retirou a
     // versão agendada e o "Cancelar agendamento" respondia "não há atualização disponível" — o horário ficava, e a versão
     // seguinte era instalada por ele.
@@ -439,6 +527,22 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       throw new ConflictException({ message: 'Uma atualização já está em andamento. Acompanhe o progresso.', details: { emCurso: true } });
 
     const forcar = dto?.forcar === undefined ? false : exigirBooleano(dto.forcar, 'forcar');
+    // EDGE-R5-06 (rodada 5): a confirmação da versão REVERTIDA diz a VERSÃO a que se aplica (`versaoConfirmada`). Confirmar outra
+    // versão (o canal mudou entre o aviso e o clique) não vale.
+    const versaoConfirmada =
+      dto?.versaoConfirmada === undefined || dto?.versaoConfirmada === null ? null : String(dto.versaoConfirmada).trim() || null;
+    const revertida = this.versaoRevertida();
+    const ehRevertida = !!revertida && revertida === disp;
+    const conflitoRevertida = (acao: 'instalar' | 'agendar') =>
+      new ConflictException({
+        message: `Você reverteu a versão ${disp} antes. Confirme para ${acao === 'agendar' ? 'agendar' : 'instalar'} de novo.`,
+        details: { revertida: true, versao: disp },
+      });
+    if (versaoConfirmada && versaoConfirmada !== disp)
+      throw new ConflictException({
+        message: `A versão disponível mudou (agora ${disp}; você confirmou a ${versaoConfirmada}). Confira e confirme de novo.`,
+        details: { versaoMudou: true, versao: disp, ...(ehRevertida ? { revertida: true } : {}) },
+      });
     if (dto?.agendarPara !== undefined) {
       // EDGE-R3-07: o horário de parede (sem fuso, o do campo da tela) é lido no fuso da LOJA; o instante com fuso (tela
       // antiga) vale como veio.
@@ -450,27 +554,36 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       if (!Number.isFinite(t) || t < agora - 60_000 || t > agora + 7 * 86400_000)
         throw new BadRequestException('Escolha um horário entre agora e os próximos 7 dias.');
       const iso = new Date(t).toISOString();
-      // A versão primeiro, o horário depois: o sync-daemon só age com o horário gravado (EDGE-R4-07). O registro de um disparo
-      // de outro agendamento (EDGE-R4-08) e a falha dele não servem ao novo.
-      await this.setState('update_agendado_tentativa', '');
-      await this.setState('update_agendado_falha', '');
-      await this.setState('update_agendado_versao', disp);
-      await this.setState('update_agendado_para', iso);
+      // EDGE-R5-06: a MESMA regra do "Instalar agora" — a versão que o gestor reverteu só se agenda com a confirmação DELA; a
+      // confirmação fica gravada com a agenda e o sync-daemon a confere na partida.
+      if (ehRevertida && versaoConfirmada !== disp) throw conflitoRevertida('agendar');
+      // A agenda inteira de uma vez, sob a trava (EDGE-R5-04): a versão (EDGE-R4-07), a confirmação (EDGE-R5-06), o horário; o
+      // registro de um disparo de outro agendamento (EDGE-R4-08) e a falha dele não servem ao novo.
+      await this.mudarAgenda({
+        update_agendado_tentativa: '',
+        update_agendado_falha: '',
+        update_agendado_versao: disp,
+        update_agendado_confirmada: ehRevertida ? disp : '',
+        update_agendado_para: iso,
+      });
       return { agendadaPara: iso, versao: disp, fuso };
     }
 
     if (!forcar) {
-      const revertida = this.versaoRevertida();
-      if (revertida && revertida === disp)
-        throw new ConflictException({
-          message: `Você reverteu a versão ${disp} antes. Confirme para instalar de novo.`,
-          details: { revertida: true, versao: disp },
-        });
+      // A revertida com a confirmação DELA passa por aqui, mas a operação da loja ainda é conferida.
+      if (ehRevertida && versaoConfirmada !== disp) throw conflitoRevertida('instalar');
       const op = await this.operacaoEmAndamento();
-      if (op.caixasAbertos || op.pedidosEmProducao)
+      // EDGE-R5-02: a consulta falhou — não se sabe se há caixa aberto. Nada dispara; a tela oferece consultar de novo, agendar
+      // ou confirmar (forcar). Tratamento antigo de "ocupada" (as contagens) mantido para a tela antiga.
+      if (op.situacao !== 'livre' && op.situacao !== 'ocupada')
+        throw new ConflictException({
+          message: 'Não consegui conferir se a loja está em operação (caixa aberto ou pedido em produção). Consulte de novo, agende para depois do fechamento ou confirme para instalar agora.',
+          details: { operacaoNaoMedida: true },
+        });
+      if (op.situacao === 'ocupada')
         throw new ConflictException({
           message: 'A loja está em operação: a instalação reinicia os serviços por 1–2 minutos. Agende para depois do fechamento ou confirme para instalar agora.',
-          details: { emOperacao: op },
+          details: { emOperacao: { caixasAbertos: op.caixasAbertos, pedidosEmProducao: op.pedidosEmProducao } },
         });
     }
     // A vez ANTES de tocar no Agendador (EDGE-R4-03): dois pedidos no meio — instalar e reverter, ou dois instalar — antes do
@@ -513,6 +626,7 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // (a reserva da vez, EDGE-R4-03).
   async reverterAtualizacao() {
     this.garanteEdge();
+    await this.conferirSinalDeVida(); // EDGE-R5-07
     if (this.atualizacaoEmCurso())
       throw new ConflictException({ message: 'Uma atualização está em andamento. Aguarde terminar para reverter.', details: { emCurso: true } });
     const reserva = await this.pegarVez('reverter');
