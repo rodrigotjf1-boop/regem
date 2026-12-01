@@ -303,11 +303,11 @@ try {
     assert.equal(R.tentativaDaLeitura(t1, '123456789012', nova).chave, 'k1'); // a resposta se perdeu: a mesma tentativa
     assert.equal(R.tentativaDaLeitura(t1, '999999999999', nova).chave, 'k2');
     assert.equal(R.tentativaDaLeitura(null, '123456789012', nova).chave, 'k3'); // a resposta chegou (null): leitura nova
+    // A tela (rodada 5): uma tentativa POR CÓDIGO pelo helper comum — ver o caso EST-R3-04 (rodada 5) abaixo.
     const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
     const corpo = tela.slice(tela.indexOf('async function ler('), tela.indexOf('async function abrir('));
-    assert.match(corpo, /tentativa\.current = tentativaDaLeitura\(tentativa\.current, codigo, uuid\)/);
-    assert.match(corpo, /api\.lerEtiqueta\(codigo\.trim\(\), tentativa\.current\.chave\)/);
-    assert.ok(corpo.indexOf('tentativa.current = null') > corpo.indexOf('api.lerEtiqueta('), 'a tentativa só acaba com a resposta');
+    assert.match(corpo, /api\.lerEtiqueta\(lido, chave\)/);
+    assert.ok(corpo.indexOf('liberarIntencao(armazem, TIPO_DA_LEITURA, chave)') > corpo.indexOf('api.lerEtiqueta('), 'a tentativa só acaba com a resposta');
   });
 
   await caso('EST-R3-06: o contado negativo é erro no campo (zero e vazio valem) e trava o salvar', async () => {
@@ -358,9 +358,10 @@ try {
   });
 
   await caso('EST-R3-10: a gaveta "Nova lista" de contagem manda a chave da intenção (só na criação)', async () => {
+    // Rodada 5: a chave vem do helper da intenção pendente (sobrevive ao recarregar) — ver o caso EST-R2-10/R2-11/R3-10 abaixo.
     const secao = ler(join('components', 'estoque', 'contagem-secao.tsx'));
-    assert.match(secao, /const chave = useRef\(uuid\(\)\)\.current/);
-    assert.match(secao, /\.\.\.\(idDaLista \? \{\} : \{ chave \}\)/);
+    assert.match(secao, /const chave = idDaLista \? null : chaveDaIntencao\(armazem, TIPO_DA_LISTA, dono, conteudo, uuid, \{ qualquerConteudo: true \}\)/);
+    assert.match(secao, /\.\.\.\(chave \? \{ chave \} : \{\}\)/);
   });
 
   // ── Auditoria do Estoque, RODADA 4, frente C (contagem) ─────────────────────────────────────────────────────────────────
@@ -437,13 +438,17 @@ try {
     const quebrado = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => { throw new Error('cheio'); }, removeItem: () => {} };
     assert.equal(R.tentativaGuardada(quebrado, dono), null);
     R.guardarTentativa(quebrado, dono, t); // não derruba a leitura
+    // A tela (rodada 5): a tentativa por código vai ao helper comum ANTES do envio e só a resposta a libera; a tentativa única
+    // guardada pela versão anterior passa para a lista com a MESMA chave.
     const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
     const corpo = tela.slice(tela.indexOf('async function ler('), tela.indexOf('async function abrir('));
-    assert.ok(corpo.indexOf('guardarTentativa(sessaoDoNavegador(), dono, tentativa.current)') < corpo.indexOf('api.lerEtiqueta('), 'guarda ANTES do envio');
-    assert.ok(corpo.indexOf('guardarTentativa(sessaoDoNavegador(), dono, null)') > corpo.indexOf('api.lerEtiqueta('), 'apaga só com a resposta');
-    assert.match(tela, /tentativa\.current = tentativaGuardada\(sessaoDoNavegador\(\), dono\)/);
-    assert.match(tela, /donoDaTentativa\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
-    assert.match(corpo, /r\?\.confirmacao/);
+    assert.ok(corpo.indexOf('chaveDaIntencao(armazem, TIPO_DA_LEITURA, dono, { codigo: lido }, uuid)') >= 0, 'a chave por código');
+    assert.ok(corpo.indexOf('chaveDaIntencao(') < corpo.indexOf('api.lerEtiqueta('), 'guarda ANTES do envio');
+    assert.ok(corpo.indexOf('liberarIntencao(armazem, TIPO_DA_LEITURA, chave)') > corpo.indexOf('api.lerEtiqueta('), 'apaga só com a resposta');
+    assert.match(tela, /const antiga = tentativaGuardada\(armazem, dono\)/);
+    assert.match(tela, /chaveDaIntencao\(armazem, TIPO_DA_LEITURA, dono, \{ codigo: antiga\.codigo \}, \(\) => antiga\.chave\)/);
+    assert.match(tela, /donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    assert.match(corpo, /avisoDaLeitura\(r\)/);
   });
 
   await caso('EST-R1-09 (rodada 4): às 23h30 de 31/12 em Manaus a gaveta abre com 31/12 (não o dia de São Paulo)', async () => {
@@ -483,6 +488,300 @@ try {
     const snap = pagina.slice(pagina.indexOf('async function bootstrapSnapshot'), pagina.indexOf('async function resolverAlerta'));
     assert.match(snap, /const agora = periodoDaTela\(periodo\);\s*await carregar\(agora\.inicio, agora\.fim\)/);
     assert.doesNotMatch(snap, /carregar\(inicio, fim\)/);
+  });
+
+  // ── Auditoria do Estoque, RODADA 5, frente C ────────────────────────────────────────────────────────────────────────────
+  await caso('EST-R5-02: o reenvio diz o que recontar e "já estava salva"; "estoque ajustado" só com ajuste lançado agora', async () => {
+    const lata = () => 'Lata';
+    // O reenvio (resposta perdida) com a leitura que pediu recontagem: o produto e o motivo, sem "estoque ajustado".
+    const r = C.avisoDaContagem({ ok: true, repetida: true, contados: 0, ajustados: 0, recontar: [{ itemId: 'l', motivo: 'movimento_sem_hora' }], concluida: true, faltam: 0 }, true, lata);
+    assert.equal(r.tipo, 'atencao');
+    assert.match(r.texto, /^Esta contagem já estava salva, mas este produto ficou sem ajuste — conte de novo: Lata \(houve venda ou produção depois/);
+    assert.doesNotMatch(r.texto, /estoque ajustado/);
+    // O reenvio sem nada a recontar: já salva, nada lançado de novo.
+    assert.deepEqual(C.avisoDaContagem({ repetida: true, contados: 0, ajustados: 0, recontar: [], concluida: true, faltam: 0 }, true, lata), {
+      tipo: 'sucesso',
+      texto: 'Esta contagem já estava salva — nada foi lançado de novo.',
+    });
+    // Gravado sem diferença: não diz "estoque ajustado".
+    assert.deepEqual(C.avisoDaContagem({ contados: 1, ajustados: 0, recontar: [], concluida: true, faltam: 0 }, true, lata), {
+      tipo: 'sucesso',
+      texto: 'Contagem salva — o saldo já batia, nada a ajustar.',
+    });
+    assert.deepEqual(C.avisoDaContagem({ contados: 1, ajustados: 1, recontar: [], concluida: true, faltam: 0 }, true, lata), {
+      tipo: 'sucesso',
+      texto: 'Contagem salva e estoque ajustado.',
+    });
+    // A contagem AINDA ABERTA reenviada (contados 0) com a que pede recontagem: "já estava salva" + o produto.
+    assert.match(
+      C.avisoDaContagem({ contados: 0, ajustados: 0, recontar: [{ itemId: 'l', motivo: 'movimento_sem_hora' }], concluida: false, faltam: 1 }, true, lata).texto,
+      /^Esta contagem já estava salva, mas este produto ficou sem ajuste — conte de novo: Lata .* Faltam 1 produto/,
+    );
+    // Outro número de outro aparelho (`ja_contado`) não é reenvio.
+    assert.match(C.avisoDaContagem({ contados: 0, ajustados: 0, recontar: [{ itemId: 'l', motivo: 'ja_contado' }] }, true, lata).texto, /^Contagem salva, mas/);
+  });
+
+  await caso('EST-R5-04: "Etiqueta baixada." só com a baixa; a via substituída diz qual vale; o reenvio da abertura diz "aberta"', async () => {
+    // Via substituída: o servidor não baixou nada (antes: "Etiqueta baixada.").
+    const sub = R.avisoDaLeitura({ acao: 'informativo', status: 'substituida', substituta: { codigo: '200000000017', status: 'em_uso' } });
+    assert.equal(sub.tipo, 'info');
+    assert.match(sub.texto, /nada mudou\. A etiqueta que vale é a #200000000017: leia a via nova\./);
+    assert.doesNotMatch(sub.texto, /baixada/);
+    assert.match(R.avisoDaLeitura({ acao: 'informativo', status: 'substituida', substituta: { codigo: '2', status: 'baixado' } }).texto, /A via nova \(#2\) também já saiu da lista/);
+    assert.match(R.avisoDaLeitura({ acao: 'informativo', status: 'substituida' }).texto, /Leia a via nova/);
+    // Baixa confirmada pelo servidor.
+    assert.deepEqual(R.avisoDaLeitura({ acao: 'baixado' }), { tipo: 'sucesso', texto: 'Etiqueta baixada.' });
+    // O reenvio da abertura (mesma chave): "aberta", nunca "baixada".
+    assert.deepEqual(R.avisoDaLeitura({ acao: 'aberto', reimpresso: false, repetida: true }), { tipo: 'sucesso', texto: 'Etiqueta aberta (em uso).' });
+    assert.deepEqual(R.avisoDaLeitura({ acao: 'aberto', reimpresso: true, impressa: true, repetida: true }), { tipo: 'sucesso', texto: 'Aberta — nova via impressa (validade encurtou).' });
+    assert.equal(R.avisoDaLeitura({ acao: 'aberto', reimpresso: true, impressa: false }).tipo, 'erro');
+    assert.equal(R.avisoDaLeitura({ acao: 'aberto', confirmacao: true, repetida: true }).tipo, 'info');
+    // Já baixada, vencida, ou uma ação que a tela não conhece: nada mudou, nunca "baixada".
+    assert.equal(R.avisoDaLeitura({ acao: 'informativo', status: 'baixado' }).texto, 'Esta etiqueta já tinha sido baixada — nada mudou.');
+    assert.match(R.avisoDaLeitura({ acao: 'informativo', status: 'vencido' }).texto, /perda \(vencida\) — nada mudou/);
+    assert.deepEqual(R.avisoDaLeitura({ acao: 'outra' }), { tipo: 'info', texto: 'A leitura não mudou esta etiqueta.' });
+    assert.equal(R.avisoDaLeitura(null).tipo, 'info');
+  });
+
+  await caso('EST-R5-05: falha ao ler a lista não vira "Nenhuma etiqueta viva" — 1º acesso, depois de abrir, vazia de verdade, recuperação', async () => {
+    const vivas37 = Array.from({ length: 37 }, (_, i) => ({ id: `e${i}` }));
+    // 1º acesso sem rede: não leu (nada a mostrar, sem a orientação de gerar).
+    assert.deepEqual(R.estadoDaLista(null, 0, 'Failed to fetch'), { estado: 'nao_li', desatualizada: false, orientarGerar: false });
+    assert.deepEqual(R.estadoDaLista(null, 0, null), { estado: 'carregando', desatualizada: false, orientarGerar: false });
+    // 37 vivas; depois de abrir uma embalagem só a releitura da lista falha (503): as 37 ficam, com "Tentar de novo".
+    assert.deepEqual(R.estadoDaLista(vivas37, 37, 'Serviço indisponível'), { estado: 'com_etiquetas', desatualizada: true, orientarGerar: false });
+    // Lista vazia legítima (resposta válida): a orientação de gerar.
+    assert.deepEqual(R.estadoDaLista([], 0, null), { estado: 'vazia', desatualizada: false, orientarGerar: true });
+    assert.equal(R.estadoDaLista([], 0, 'x').orientarGerar, false); // a vazia antiga com erro depois: não orienta
+    // Recuperação com a busca ativa: a resposta boa limpa o erro.
+    assert.deepEqual(R.estadoDaLista([{ id: 'e36' }], 37, null), { estado: 'com_etiquetas', desatualizada: false, orientarGerar: false });
+    // A tela: o erro não vira lista vazia; a lista da tela só muda com a resposta boa; "gere" só com `orientarGerar`.
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const rel = tela.slice(tela.indexOf('const reload = useCallback('), tela.indexOf('async function tentarDeNovo('));
+    assert.doesNotMatch(rel, /etiquetasValidade\([^)]*\)\)?\.catch\(\(\) => \[\]\)/);
+    assert.ok(rel.indexOf('setErroLista(lida.erro)') < rel.indexOf('setLista('), 'o erro sai antes de mexer na lista');
+    assert.match(tela, /situacaoDaLista\.orientarGerar \? \(\s*<Vazio>Nenhuma etiqueta viva\. Gere/);
+    assert.match(tela, /situacaoDaLista\.estado === 'nao_li'[\s\S]{0,80}<ErroDeLeitura/);
+    assert.match(tela, /situacaoDaLista\.desatualizada &&/);
+  });
+
+  const PC = await carregar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente-c.mjs');
+  const armazemC = () => {
+    const mem = new Map();
+    return { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  };
+
+  await caso('EST-R3-04 (rodada 5): duas leituras em voo — a resposta de A não apaga a tentativa de B; B de novo leva a MESMA chave', async () => {
+    const a = armazemC();
+    const dono = PC.donoDaIntencao('ana', 'loja1');
+    let n = 0;
+    const nova = () => `k${++n}`;
+    const chaveDe = (codigo, agora) => PC.chaveDaIntencao(a, R.TIPO_DA_LEITURA, dono, { codigo }, nova, { agora });
+    const kA = chaveDe('111111111111', 1_000); // envia A
+    const kB = chaveDe('222222222222', 1_100); // envia B (abre; a resposta se perde)
+    assert.notEqual(kA, kB);
+    PC.liberarIntencao(a, R.TIPO_DA_LEITURA, kA); // A confirma depois
+    // B lido de novo aos 3 min: a MESMA chave (antes: outra chave → o servidor baixava o pote aberto como consumido).
+    assert.equal(chaveDe('222222222222', 1_100 + 3 * 60_000), kB);
+    // Só a resposta de B libera a de B; depois, a leitura deliberada seguinte de B é outra.
+    PC.liberarIntencao(a, R.TIPO_DA_LEITURA, kB);
+    assert.notEqual(chaveDe('222222222222', 1_100 + 4 * 60_000), kB);
+    // A tentativa única da versão anterior (rodada 4) entra na lista com a mesma chave.
+    const b = armazemC();
+    R.guardarTentativa(b, dono, { codigo: '333333333333', chave: 'velha' }, 1_000);
+    const antiga = R.tentativaGuardada(b, dono, 2_000);
+    PC.chaveDaIntencao(b, R.TIPO_DA_LEITURA, dono, { codigo: antiga.codigo }, () => antiga.chave, { agora: 2_000 });
+    R.guardarTentativa(b, dono, null);
+    assert.equal(PC.chaveDaIntencao(b, R.TIPO_DA_LEITURA, dono, { codigo: '333333333333' }, () => 'nova', { agora: 3_000 }), 'velha');
+    // O dono da leitura é o mesmo texto nos dois helpers (pessoa|loja).
+    assert.equal(PC.donoDaIntencao('ana', 'loja1'), R.donoDaTentativa('ana', 'loja1'));
+  });
+
+  await caso('EST-R2-10 / R2-11 / R3-10 (rodada 5): perda, geração de etiquetas e lista de contagem — recarregar e redigitar reusa a chave', async () => {
+    // O cenário: envia, a resposta se perde, RECARREGA (a gaveta nova) e redigita a mesma coisa → a MESMA chave.
+    for (const tipo of ['perda-lote', 'etiquetas-gerar', 'contagem-lista']) {
+      const a = armazemC();
+      const dono = PC.donoDaIntencao('ana', 'loja1');
+      let k = 0;
+      const nova = () => `${tipo}-${++k}`;
+      const corpo = { descricao: 'Molho vencido', itemId: 'i1', quantidade: 2, nome: 'Tarde', itemIds: ['a', 'b'] };
+      const primeira = PC.chaveDaIntencao(a, tipo, dono, corpo, nova, { qualquerConteudo: true, agora: 1_000 });
+      assert.equal(PC.chaveDaIntencao(a, tipo, dono, { ...corpo }, nova, { qualquerConteudo: true, agora: 60_000 }), primeira, tipo);
+      // Mudou o conteúdo antes da resposta: a mesma chave — o servidor decide (409 com o gravado, nunca um 2º lote).
+      assert.equal(PC.chaveDaIntencao(a, tipo, dono, { ...corpo, quantidade: 3 }, nova, { qualquerConteudo: true, agora: 60_000 }), primeira, tipo);
+      PC.liberarIntencao(a, tipo, primeira); // só a resposta (ou a recusa 4xx) libera
+      assert.notEqual(PC.chaveDaIntencao(a, tipo, dono, corpo, nova, { qualquerConteudo: true, agora: 61_000 }), primeira, tipo);
+    }
+    // As três gavetas: a chave pelo helper ANTES do envio, presa à pessoa e à loja; liberada só depois da resposta ou na recusa.
+    const telas = [
+      [join('components', 'estoque', 'desperdicio-secao.tsx'), 'TIPO_DA_PERDA', "api.post('/desperdicios'"],
+      [join('components', 'estoque', 'etiquetas-secao.tsx'), 'TIPO_DA_GERACAO', 'api.criarEtiqueta('],
+      [join('components', 'estoque', 'contagem-secao.tsx'), 'TIPO_DA_LISTA', 'api.criarContagemLista('],
+    ];
+    for (const [arq, tipo, envio] of telas) {
+      const tela = ler(arq);
+      assert.doesNotMatch(tela, /const chave = useRef\(uuid\(\)\)\.current/, `${arq}: a chave só na memória da gaveta`);
+      assert.match(tela, /donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/, arq);
+      const iChave = tela.indexOf(`chaveDaIntencao(armazem, ${tipo}, dono,`);
+      const iEnvio = tela.indexOf(envio);
+      const iLibera = tela.indexOf(`liberarIntencao(armazem, ${tipo}, chave)`);
+      assert.ok(iChave >= 0 && iChave < iEnvio, `${arq}: a chave é guardada ANTES do envio`);
+      assert.ok(iLibera > iEnvio, `${arq}: só a resposta libera`);
+      assert.ok(tela.includes(`respostaDecidiu(err)) liberarIntencao(armazem, ${tipo}, chave)`), `${arq}: a recusa (4xx) libera`);
+    }
+  });
+
+  // ── Auditoria do Estoque, RODADA 5, frente B (produção e o helper comum da intenção pendente) ─────────────────────────────
+  const P = await carregar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente.mjs');
+  const armazemDeTeste = () => {
+    const mem = new Map();
+    return { mem, getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  };
+
+  await caso('intencao-pendente: a intenção sem resposta sobrevive ao recarregar — mesmo conteúdo, mesma chave; a resposta libera', async () => {
+    const a = armazemDeTeste();
+    const dono = P.donoDaIntencao('ana', 'loja1');
+    let n = 0;
+    const nova = () => `k${++n}`;
+    const corpo = { fichaId: 'f1', quantidadePlanejada: 10, dataProducao: '2026-12-05', canais: ['linha_tempo'], setorId: undefined };
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 }), 'k1');
+    // RECARREGOU: a gaveta nova monta o mesmo corpo (outra ordem das chaves, `undefined` a mais) → a MESMA chave.
+    const igual = { canais: ['linha_tempo'], dataProducao: '2026-12-05', quantidadePlanejada: 10, fichaId: 'f1', horaInicio: undefined };
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, igual, nova, { agora: 2_000 }), 'k1');
+    // Outro conteúdo, sem a opção: outra intenção (chave nova) — e as duas ficam guardadas até a resposta de cada uma.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 12 }, nova, { agora: 2_000 }), 'k2');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 2_500 }), 'k1');
+    // A resposta da k2 não libera a k1.
+    P.liberarIntencao(a, 'ordem-producao', 'k2');
+    assert.deepEqual(P.intencoesPendentes(a, 'ordem-producao', dono, 3_000).map((x) => x.chave), ['k1']);
+    // Com `qualquerConteudo` (o servidor compara e responde 409): a pendente vale para qualquer conteúdo.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 99 }, nova, { qualquerConteudo: true, agora: 3_000 }), 'k1');
+    // Outra pessoa, outra loja, outra gaveta, vencida: chave nova.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', P.donoDaIntencao('bia', 'loja1'), corpo, nova, { agora: 3_000 }), 'k3');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', P.donoDaIntencao('ana', 'loja2'), corpo, nova, { agora: 3_000 }), 'k4');
+    assert.equal(P.chaveDaIntencao(a, 'perda-lote', dono, corpo, nova, { agora: 3_000 }), 'k5');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 + P.VALIDADE_DA_INTENCAO_MS }), 'k6');
+    // A resposta chegou: a próxima intenção igual (de propósito) é outra.
+    P.liberarIntencao(a, 'ordem-producao', 'k6');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 + P.VALIDADE_DA_INTENCAO_MS }), 'k7');
+    // Só a resposta que decidiu libera: 4xx sim; rede (status 0), 5xx e erro sem status, não.
+    assert.equal(P.respostaDecidiu({ status: 409 }), true);
+    assert.equal(P.respostaDecidiu({ status: 400 }), true);
+    assert.equal(P.respostaDecidiu({ status: 0 }), false);
+    assert.equal(P.respostaDecidiu({ status: 503 }), false);
+    assert.equal(P.respostaDecidiu(new Error('rede')), false);
+    // Armazém quebrado ou ausente: o envio segue (chave nova a cada vez, como antes).
+    const quebrado = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => { throw new Error('cheio'); }, removeItem: () => { throw new Error('x'); } };
+    assert.equal(P.chaveDaIntencao(quebrado, 'ordem-producao', dono, corpo, () => 'z1'), 'z1');
+    P.liberarIntencao(quebrado, 'ordem-producao', 'z1');
+    assert.equal(P.chaveDaIntencao(null, 'ordem-producao', dono, corpo, () => 'z2'), 'z2');
+    // No máximo MAXIMO_DE_INTENCOES por gaveta (as mais antigas saem).
+    const b = armazemDeTeste();
+    for (let i = 0; i < P.MAXIMO_DE_INTENCOES + 3; i++) P.chaveDaIntencao(b, 't', dono, { i }, () => `c${i}`, { agora: 1_000 });
+    assert.equal(P.intencoesPendentes(b, 't', dono, 1_000).length, P.MAXIMO_DE_INTENCOES);
+  });
+
+  await caso('EST-R4-04 (rodada 5): nova ordem — perder a resposta, RECARREGAR a gaveta e redigitar a mesma ordem leva a MESMA chave', async () => {
+    // O cenário do auditor: a 1ª gaveta manda a ordem e a resposta se perde; a página recarrega (outra gaveta, outro `useRef`)
+    // e a pessoa redigita a mesma ordem. A chave sai da sessão da aba — a mesma —, e o servidor devolve a ordem já criada.
+    const a = armazemDeTeste();
+    const dono = P.donoDaIntencao('ana', 'loja1');
+    const corpo = { fichaId: 'f1', quantidadePlanejada: 10, unidade: 'unidade', dataProducao: '2026-12-05', horaInicio: '08:00', canais: ['linha_tempo'], liberar: true, titulo: 'Massa de pão', unidadeId: 'loja1' };
+    const primeira = P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, () => 'gaveta-1', { qualquerConteudo: true, agora: 1_000 });
+    const depoisDeRecarregar = P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo }, () => 'gaveta-2', { qualquerConteudo: true, agora: 60_000 });
+    assert.equal(depoisDeRecarregar, primeira); // antes: 'gaveta-2' — duas ordens
+    // Mudou a quantidade depois de recarregar: a MESMA chave, e o servidor responde 409 ORDEM_JA_CRIADA (ele compara).
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 12 }, () => 'gaveta-3', { qualquerConteudo: true, agora: 60_000 }), primeira);
+    const tela = ler(join('components', 'ordens', 'ordem-form.tsx'));
+    const salvar = tela.slice(tela.indexOf('async function salvar('), tela.indexOf('const semLista'));
+    assert.doesNotMatch(tela, /useRef\(uuid\(\)\)/); // a chave da memória da gaveta morria ao recarregar
+    assert.match(salvar, /chave = chaveDaIntencao\(sessao, 'ordem-producao', donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\), corpo, uuid, \{ qualquerConteudo: true \}\)/);
+    assert.ok(salvar.indexOf('chaveDaIntencao(') < salvar.indexOf('api.criarOrdemProducao('), 'guarda ANTES do envio');
+    assert.ok(salvar.indexOf("liberarIntencao(sessao, 'ordem-producao', chave); // só a resposta libera") > salvar.indexOf('api.criarOrdemProducao('), 'libera só com a resposta');
+    assert.match(salvar, /if \(chave && respostaDecidiu\(err\)\) liberarIntencao\(sessao, 'ordem-producao', chave\)/);
+  });
+
+  const OP = await carregar(join(src, 'components', 'ordens', 'leitura-das-ordens.ts'), 'leitura-das-ordens.mjs');
+  const paginaDasOrdens = ler(join('app', 'ordens-producao', 'page.tsx'));
+
+  await caso('EST-R4-09 (rodada 5): 20.001 pendências — chegam 20.000, o aviso NÃO diz "todas" e o "Mostrar mais" traz a que faltou', async () => {
+    // O servidor simulado: 20.001 pendências em ordem (as mais recentes primeiro), páginas de 500 pelo cursor.
+    const total = 20_001;
+    const pend = Array.from({ length: total }, (_, i) => ({ id: `p${i}`, status: 'pendencia_critica', cursor: `c${i}` }));
+    let chamadas = 0;
+    const buscar = async (consulta) => {
+      chamadas++;
+      const u = new URLSearchParams(consulta);
+      const limite = Number(u.get('limite'));
+      const apos = u.get('apos');
+      const de = apos ? pend.findIndex((o) => o.cursor === apos) + 1 : 0;
+      return pend.slice(de, de + limite);
+    };
+    const p = await OP.lerPaginas(buscar, 'situacao=abertas&pendentes=true');
+    assert.equal(p.linhas.length, 20_000);
+    assert.equal(p.completo, false);
+    assert.equal(chamadas, OP.TETO_DE_PAGINAS);
+    const continuar = OP.continuacaoDe(p, { linhas: p.linhas, completo: true, apos: '' });
+    assert.equal(OP.temMais(continuar), true);
+    const aviso = OP.avisoDaLista({ continuar, abertas: 20_000, pendencias: 20_000, encerradas: 0 });
+    assert.doesNotMatch(aviso, /todas/i); // antes: "(e todas as pendências)"
+    assert.match(aviso, /20\.000 pendências/);
+    assert.match(aviso, /HÁ MAIS pendências/);
+    assert.match(aviso, /Mostrar mais/);
+    // "Mostrar mais": continua de onde parou e traz só a que faltou — sem repetir.
+    const mais = await OP.lerPaginas(buscar, 'situacao=abertas&pendentes=true', continuar.pendencias);
+    assert.deepEqual(mais.linhas.map((o) => o.id), ['p20000']);
+    assert.equal(mais.completo, true);
+    const juntas = OP.juntarSemRepetir(p.linhas, p.linhas.slice(0, 3), mais.linhas);
+    assert.equal(juntas.length, total);
+    assert.equal(OP.temMais(OP.continuacaoDe(mais, null)), false);
+    assert.equal(OP.avisoDaLista({ continuar: OP.continuacaoDe(mais, null), abertas: total, pendencias: total, encerradas: 0 }), null);
+    // Só as abertas paradas no teto: aí sim "todas as pendências" (a leitura delas chegou ao fim).
+    assert.match(OP.avisoDaLista({ continuar: { pendencias: '', abertas: 'cX' }, abertas: 20_000, pendencias: 7, encerradas: 0 }), /todas as 7 pendências, mas há mais ordens em aberto/);
+    assert.match(OP.avisoDaLista({ continuar: { pendencias: '', abertas: '' }, abertas: 3, pendencias: 0, encerradas: OP.LIMITE }), /no máximo 500 ordens encerradas/);
+    // A página: o aviso vem do `avisoDaLista` e o botão "Mostrar mais" chama a continuação.
+    assert.doesNotMatch(paginaDasOrdens, /\(e todas as pendências\)/);
+    assert.match(paginaDasOrdens, /const aviso = avisoDaLista\(\{ continuar, abertas: abertas\.length, pendencias, encerradas: encerradas\.length \}\)/);
+    assert.match(paginaDasOrdens, /onClick=\{\(\) => void mostrarMais\(\)\}/);
+    assert.match(paginaDasOrdens, /c\.pendencias \? lerPaginas\(buscarOrdens, PENDENTES, c\.pendencias\)/);
+  });
+
+  await caso('EST-R5-06: 30 dias e logo 7 — a resposta de 30 chegando DEPOIS não pinta, e o rótulo é o do período que a tela mostra', async () => {
+    // O cenário do auditor com o mesmo `soAMaisNova` da página: a de 7 volta primeiro ([5 dias]); a de 30 ([5, 20 dias]) depois.
+    const lerOrdens = L.soAMaisNova();
+    const tela = { encerradas: null, periodoLido: null, erro: '' };
+    const aplicar = (dias) => (e) => { tela.encerradas = e; tela.periodoLido = dias; };
+    const de30 = adiada();
+    const de7 = adiada();
+    const r30 = lerOrdens(() => de30.p, aplicar('30'), (e) => (tela.erro = String(e)));
+    const r7 = lerOrdens(() => de7.p, aplicar('7'), (e) => (tela.erro = String(e)));
+    de7.ok(['5 dias']);
+    await r7;
+    de30.ok(['5 dias', '20 dias']);
+    assert.equal(await r30, false);
+    assert.deepEqual(tela, { encerradas: ['5 dias'], periodoLido: '7', erro: '' }); // antes: as de 30 sob o rótulo "7 dias"
+    // O caminho de erro também: a de 30 falhando depois não troca a lista boa de 7 por "erro".
+    const de30b = adiada();
+    const de7b = adiada();
+    const e30 = lerOrdens(() => de30b.p, aplicar('30'), (e) => (tela.erro = String(e)));
+    const e7 = lerOrdens(() => de7b.p, aplicar('7'), (e) => (tela.erro = String(e)));
+    de7b.ok(['5 dias']);
+    await e7;
+    de30b.falha(new Error('503'));
+    await e30;
+    assert.equal(tela.erro, '');
+    // A página: as TRÊS leituras numa vez só de `ler`; o rótulo pelo período lido; a releitura depois da ação pelo período de AGORA.
+    assert.match(paginaDasOrdens, /const ler = useRef\(soAMaisNova\(\)\)\.current;/);
+    const carga = paginaDasOrdens.slice(paginaDasOrdens.indexOf('const carregar = useCallback('), paginaDasOrdens.indexOf('async function mostrarMais('));
+    assert.match(carga, /return ler\(/);
+    assert.match(carga, /lerPaginas\(buscarOrdens, PENDENTES\)/);
+    assert.match(carga, /situacao=encerradas/);
+    assert.match(carga, /setPeriodoLido\(dias\);/);
+    assert.match(carga, /\(e\) => setErroCarga\(/);
+    assert.doesNotMatch(carga, /try \{/);
+    assert.match(paginaDasOrdens, /const rotuloPeriodo = PERIODOS\.find\(\(p\) => p\.v === periodoLido\)/);
+    assert.match(paginaDasOrdens, /const recarregar = \(\) => carregar\(periodoDaTela\(periodoAgora\)\);/);
+    assert.doesNotMatch(paginaDasOrdens, /periodo \? rotuloPeriodo/);
   });
 
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);

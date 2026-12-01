@@ -67,10 +67,28 @@ export function margemDoRelogio(relogio: RelogioDaContagem | null | undefined): 
  * hora em que quem contou ainda pode recontar. Sem nada a recontar, o aviso de sempre (movimento durante a contagem).
  */
 export function avisoDaContagem(
-  r: { recontar?: ItemParaRecontar[]; itensComMovimento?: number; concluida?: boolean; faltam?: number } | null | undefined,
+  r:
+    | { recontar?: ItemParaRecontar[]; itensComMovimento?: number; concluida?: boolean; faltam?: number; ajustados?: number; contados?: number; repetida?: boolean }
+    | null
+    | undefined,
   ajuste: boolean,
   nomeDe: (itemId: string) => string,
 ): { tipo: 'sucesso' | 'atencao'; texto: string } {
+  // GRAVADO × AJUSTE APLICADO (EST-R5-02 da auditoria do Estoque, rodada 5): o reenvio de uma contagem já guardada (a resposta
+  // se perdeu) dizia "Contagem salva e estoque ajustado" com zero ajustes. "Estoque ajustado" só com ajuste lançado AGORA; o
+  // reenvio diz que já estava salva; sem diferença, que o saldo já batia. Servidor antigo (sem `ajustados`): o texto de sempre.
+  // A leitura DIFERENTE da já guardada (`ja_contado`, outro aparelho) não é reenvio: essa não diz "já estava salva".
+  const outraLeitura = Array.isArray(r?.recontar) && r!.recontar!.some((x) => x.motivo === 'ja_contado');
+  const jaSalva = r?.repetida === true || (r?.contados != null && Number(r.contados) === 0 && r?.ajustados != null && !outraLeitura);
+  const ajustouAgora = r?.ajustados == null ? ajuste : Number(r.ajustados) > 0;
+  const salva = jaSalva ? 'Esta contagem já estava salva' : 'Contagem salva';
+  const salvaPonto = jaSalva
+    ? 'Esta contagem já estava salva — nada foi lançado de novo.'
+    : !ajuste
+      ? 'Contagem salva.'
+      : ajustouAgora
+        ? 'Contagem salva e estoque ajustado.'
+        : 'Contagem salva — o saldo já batia, nada a ajustar.';
   // A CONTAGEM QUE CONTINUA ABERTA (EST-R4-07 da auditoria do Estoque, rodada 4): o servidor guarda cada leitura como progresso e
   // só conclui com todos os produtos contados — dois aparelhos dividem a lista. Antes a 1ª gravação (1 de 2) já concluía e o 2º
   // aparelho recebia "Contagem já concluída". Servidor antigo (sem `concluida`): o aviso de sempre.
@@ -91,17 +109,17 @@ export function avisoDaContagem(
     const partes = recontar.map((x) => `${nomeDe(x.itemId)} (${porque(x.motivo)})`);
     return {
       tipo: 'atencao',
-      texto: `Contagem salva, mas ${recontar.length === 1 ? 'este produto ficou' : `${recontar.length} produtos ficaram`} sem ajuste — conte de novo: ${partes.join('; ')}.${aberta}`,
+      texto: `${salva}, mas ${recontar.length === 1 ? 'este produto ficou' : `${recontar.length} produtos ficaram`} sem ajuste — conte de novo: ${partes.join('; ')}.${aberta}`,
     };
   }
   const moveram = Number(r?.itensComMovimento) || 0;
   if (ajuste && moveram > 0)
     return {
       tipo: 'atencao',
-      texto: `Contagem salva, mas ${moveram} item(ns) tiveram venda ou produção durante a contagem. O ajuste desses pode estar errado — confira o saldo.${aberta}`,
+      texto: `${salva}, mas ${moveram} item(ns) tiveram venda ou produção durante a contagem. O ajuste desses pode estar errado — confira o saldo.${aberta}`,
     };
-  if (aberta) return { tipo: 'atencao', texto: `${ajuste ? 'Contagem salva e estoque ajustado.' : 'Contagem salva.'}${aberta}` };
-  return { tipo: 'sucesso', texto: ajuste ? 'Contagem salva e estoque ajustado.' : 'Contagem salva.' };
+  if (aberta) return { tipo: 'atencao', texto: `${salvaPonto}${aberta}` };
+  return { tipo: 'sucesso', texto: salvaPonto };
 }
 
 export type ListaGravada = {

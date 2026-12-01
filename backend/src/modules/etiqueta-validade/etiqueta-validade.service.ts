@@ -1014,7 +1014,15 @@ export class EtiquetaValidadeService {
           .returning();
         return { acao: 'baixado', etiqueta: row };
       }
-      // substituida / baixado / vencido → não muta; informa (o QR já não vale).
+      // substituida / baixado / vencido → não muta; informa (o QR já não vale). A via SUBSTITUÍDA diz qual é a via que vale
+      // (EST-R5-04 da auditoria do Estoque, rodada 5): a tela dizia "Etiqueta baixada." sem o servidor ter baixado nada.
+      if (e.status === 'substituida' && e.substituidaPorId) {
+        const [substituta] = await tx
+          .select({ id: etiquetaValidade.id, codigo: etiquetaValidade.codigo, validade: etiquetaValidade.validade, status: etiquetaValidade.status })
+          .from(etiquetaValidade)
+          .where(and(eq(etiquetaValidade.id, e.substituidaPorId), eq(etiquetaValidade.tenantId, tenantId)));
+        return { acao: 'informativo', status: e.status, etiqueta: e, substituta: substituta ?? null };
+      }
       return { acao: 'informativo', status: e.status, etiqueta: e };
     });
   }
