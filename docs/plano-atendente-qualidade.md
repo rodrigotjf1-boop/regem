@@ -114,7 +114,10 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   segurar a cozinha) e o "Pode alterar" pela MESMA alteração (`observacao`, somada à de antes; a via de quem leva com "OBS
   PARA O ENTREGADOR"; a cozinha sem via); não mexe no valor, então o pago e a nota não barram; já saiu, o recado vai ao app
   do entregador da loja ("Recado do cliente do pedido #57: …") — sem o app, a equipe; o servidor da loja precisa da 1.30.17.
-  **R2 (a fazer):** o aviso "AGORA É ENTREGA/RETIRADA" no cartão do KDS e o "O que mudou" do painel com o tipo.
+  **R2 (01/12, sem migration):** o aviso do pedido alterado no KDS diz "AGORA É ENTREGA" ou "AGORA É RETIRADA" e "A embalagem
+  e o destino mudaram." até o "Visto" (`tipoMudou` na fila do KDS, `trocaDeTipoNaoVista`); o "O que mudou" da gaveta do pedido
+  mostra a troca e a observação para o entregador. **A C9 está completa.** Divergência do protótipo: o KDS diz uma frase só —
+  o "Veio do KDS do balcão/delivery" da loja com dois KDS fica para depois (o cartão não sabe em qual tela está).
 - **Cancelamento por imprevisto** — sozinho quando o preparo **ainda não começou**, pelo MESMO serviço do painel, com o estorno
   automático do Pix que já existe; com o preparo começado, oferece o que dá e passa à equipe com o nível 🟡 (decisão Q-5).
 - **Reclamação de demora** — a previsão REAL (rastreio + OSRM quando saiu; o tempo da loja quando em preparo), o pedido de
