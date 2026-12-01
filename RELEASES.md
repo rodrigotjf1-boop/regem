@@ -120,6 +120,16 @@
   a vez do adicional por versão; o saldo do OFX pelo instante mais recente; Banco e repasses lido num estado só; a agência na
   identidade da conta; o período por resposta; a lacuna do extrato no fuso da loja; a retificação do banco (REPLACE/DELETE)
   aplicada uma vez, com histórico, e a linha trocada fora das somas (526). **Só nuvem** (sem `.zip` nem `.exe`).
+- **O cliente cancela pelo atendente — K2, as telas (30/11; sem migration).** O KDS diz só "Não preparar este pedido" no
+  cancelado (e "Cancelado pelo cliente" quando foi ele) e mostra a pausa "Cliente quer cancelar" sem hora; o painel tem
+  "Cancelar o pedido" e "Seguir com o pedido" com a mensagem ao cliente; o ajuste na tela. **`.zip`** (o KDS e o painel do
+  servidor da loja); sem `.exe`.
+- **O cliente cancela pelo atendente — K1, o servidor (30/11; migration 529, SÓ NUVEM — aplicada antes do merge, #1544).** Em análise
+  ou em produção, o atendente cancela pelo cancelamento do sistema (o estorno do Pix pela rotina de sempre); pronto ou com o
+  ajuste desligado, a cozinha segura (a trava da 517 com "Cancelar o pedido") e o caso vai urgente para a equipe; em rota, o
+  "não vou receber" avisa o entregador e abre o caso; cancelado com ele na rua, "desconsidere e siga para a próxima" ou "volte
+  à loja". **`.zip`** (no servidor da loja: a pausa acaba em qualquer cancelamento e o aviso do KDS leva a marca "pelo
+  cliente"); sem `.exe` (nada no sincronismo nem no edge). As telas (o texto do KDS, a faixa, o painel, o ajuste) vêm na K2.
 - **O aviso da portaria (30/11; migration 527, SÓ NUVEM — aplicar antes do merge).** O cliente de apartamento ou condomínio é
   avisado minutos antes do entregador chegar e responde se pode aguardar na portaria; a resposta vai ao app do entregador. Nasce
   desligado (Delivery › Entregadores). **Só nuvem** (as tabelas são `@cloud-only`; o servidor da loja não usa; sem `.exe`).

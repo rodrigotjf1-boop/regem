@@ -350,6 +350,8 @@ export class RealtimeGateway
     pedidoId?: string;
     tipo: 'novo' | 'status' | 'cancelado';
     status?: string;
+    /** C12: o cancelado veio do cliente (o KDS diz "Cancelado pelo cliente"). */
+    peloCliente?: boolean;
   }) {
     if (!this.server) return;
     this.server.to(`tenant:${p.tenantId}`).emit('producao:atualizado', {

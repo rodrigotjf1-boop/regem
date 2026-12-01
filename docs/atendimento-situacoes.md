@@ -65,7 +65,7 @@ cliente aqui).
 | C9 | Pediu retirada por engano (era entrega) | "MUDAR UM PEDIDO JÁ FEITO": trocar entre entrega e retirada é com a equipe (pergunta antes) | resolve (operação nova: endereço, referência, taxa, diferença) | Q3 |
 | C10 | Mudar o troco | `troco_da_mudanca` | resolve | — |
 | C11 | Mudar o horário do agendado | `pedido_horario` | resolve | — |
-| C12 | Cancelar por imprevisto (preparo não começou) | "QUANDO CHAMAR UMA PESSOA": cancelar → PERGUNTA ANTES | cancela sozinho pelo serviço do painel, estorno automático do Pix | Q3 |
+| C12 | Cancelar por imprevisto | "CANCELAR UM PEDIDO JÁ FEITO" (.f46, 30/11; fluxo do dono — o "iniciar" do KDS quase nunca é marcado): `mexer_no_pedido` acao `cancelar_pedido_feito`, sempre com o "Sim, cancelar"; em análise ou em produção com o ajuste ligado (de fábrica), cancela pelo sistema (estorno do Pix); pronto ou desligado, a cozinha segura e o caso vai urgente; em rota, "não vou receber" avisa o entregador (aguardar a loja) e vai urgente (`common/cancelamento-pelo-cliente.ts`, mig 529) | cancela sozinho; o resto vai já triado para a equipe | — (Q3, 30/11; as telas na K2) |
 | C13 | Cancelar com o preparo começado | idem | oferece o que dá; equipe 🟡 | Q2/Q3 |
 | C14 | Mudar a forma de pagamento | "MUDAR UM PEDIDO JÁ FEITO": com a equipe (pergunta antes) | [decidir] | Q3 |
 | C15 | Mudar mais de um item de uma vez | uma mudança por vez; mais de uma → equipe | resolve uma após a outra | Q3 |

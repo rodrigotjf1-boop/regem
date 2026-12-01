@@ -275,33 +275,40 @@ export class TefService {
            and reserva_lote is not null and reserva_lote <> ${lote}
            and reserva_confirmada_em is null and reservado_em < now() - interval '2 minutes'`);
     }
-    // As que este lote já tinha (a repetição depois da resposta perdida) — lidas ANTES de reservar as novas.
-    const jaDoLote: any[] = comLote
-      ? await this.db
-          .select()
-          .from(pagamentoTef)
-          .where(and(eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'processando'), eq(pagamentoTef.reservaLote, lote!)))
-          .orderBy(pagamentoTef.criadoEm)
-      : [];
-    // A REPETIÇÃO do lote devolve o lote ORIGINAL, do mesmo tamanho (FIN-R3-02, reteste da rodada 6): antes, cada repetição
-    // (a resposta perdida) reservava mais 20 — com 120 cobranças e as 5 primeiras respostas perdidas, o lote chegou a 120, a
-    // confirmação parou em 100 e 20 ficaram "processando" sem ninguém até vencer. O lote que ainda tem cobranças não cresce.
-    if (jaDoLote.length) return jaDoLote;
-    const novas: any[] = await this.db
-      .update(pagamentoTef)
-      .set(comLote ? { status: 'processando', reservaLote: lote!, reservadoEm: new Date() } : { status: 'processando' })
-      .where(
-        sql`${pagamentoTef.id} in (
-          select id from pagamento_tef
-           where tenant_id = ${tenantId} and status = 'pendente'
-             ${daLoja}
-           order by criado_em
-           limit ${limite}
-           for update skip locked)`,
-      )
-      .returning();
-    const vistas = new Set(novas.map((p) => p.id));
-    return [...jaDoLote.filter((p) => !vistas.has(p.id)), ...novas];
+    const reservar = (exec: any) =>
+      exec
+        .update(pagamentoTef)
+        .set(comLote ? { status: 'processando', reservaLote: lote!, reservadoEm: new Date() } : { status: 'processando' })
+        .where(
+          sql`${pagamentoTef.id} in (
+            select id from pagamento_tef
+             where tenant_id = ${tenantId} and status = 'pendente'
+               ${daLoja}
+             order by criado_em
+             limit ${limite}
+             for update skip locked)`,
+        )
+        .returning() as Promise<any[]>;
+    // O agente antigo (sem lote): a reserva é só a gravação — duas leituras juntas pegam conjuntos diferentes, cada um uma vez.
+    if (!comLote) return reservar(this.db);
+    // A DECISÃO ("este lote já tem cobranças?") e a RESERVA são uma operação só por empresa, loja e lote (FIN-R3-02, reteste da
+    // rodada 7): as duas PRIMEIRAS leituras do mesmo lote juntas (a do agente e a repetição dela) viam o lote vazio e cada uma
+    // reservava 20 — o `skip locked` dava conjuntos diferentes e a repetição seguinte devolvia 40. A trava é da TRANSAÇÃO (nunca
+    // de sessão, com o pool — V10): a segunda espera a primeira gravar e devolve o MESMO conjunto; o próximo lote recebe o resto.
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('pagamento-tef-lote'), hashtext(${`${tenantId}:${unidadeId ?? ''}:${lote}`}))`);
+      // As que este lote já tinha (a repetição depois da resposta perdida) — lidas DEPOIS da trava, ANTES de reservar as novas.
+      const jaDoLote: any[] = await tx
+        .select()
+        .from(pagamentoTef)
+        .where(and(eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'processando'), eq(pagamentoTef.reservaLote, lote!)))
+        .orderBy(pagamentoTef.criadoEm);
+      // A REPETIÇÃO do lote devolve o lote ORIGINAL, do mesmo tamanho (FIN-R3-02, reteste da rodada 6): antes, cada repetição
+      // (a resposta perdida) reservava mais 20 — com 120 cobranças e as 5 primeiras respostas perdidas, o lote chegou a 120, a
+      // confirmação parou em 100 e 20 ficaram "processando" sem ninguém até vencer. O lote que ainda tem cobranças não cresce.
+      if (jaDoLote.length) return jaDoLote;
+      return reservar(tx);
+    });
   }
 
   /**

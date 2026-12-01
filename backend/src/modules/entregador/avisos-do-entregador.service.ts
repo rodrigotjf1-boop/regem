@@ -71,7 +71,7 @@ export class AvisosDoEntregadorService {
           id: String(a.id),
           origem: a.origem as 'robo' | 'atendimento',
           motivo: a.motivo as string,
-          rotulo: rotuloDoAviso(a.origem, a.motivo),
+          rotulo: rotuloDoAviso(a.origem, a.motivo, a.texto),
           texto: a.texto ?? null,
           enviadoPor: a.enviado_por ?? null,
           em: new Date(a.criado_em).toISOString(),

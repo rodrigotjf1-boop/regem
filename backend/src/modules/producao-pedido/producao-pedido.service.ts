@@ -25,6 +25,7 @@ import {
 } from '../../common/adicionais';
 import { ehDoTotem, linhaDoPedido, pedidoNoCanal, perfilDeProducao, tipoDoPedido, tipoNaProducao } from '../../common/via-do-pedido';
 import { inicioDoPreparo, preparoDoTipo } from '../../common/pedido-agendado';
+import { ehCanceladoPeloCliente } from '../../common/cancelamento-pelo-cliente';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
 import {
@@ -4227,6 +4228,8 @@ export class ProducaoPedidoService {
       destinoEquipamentoId: p.destinoEquipamentoId,
       pedidoId,
       tipo: 'cancelado',
+      // C12: o KDS diz "Cancelado pelo cliente" — só a marca, nunca o texto do cliente (o aviso vai à sala da empresa).
+      peloCliente: ehCanceladoPeloCliente(motivo),
     });
     return { ok: true };
   }
@@ -4410,6 +4413,7 @@ export class ProducaoPedidoService {
         destinoEquipamentoId: p.destinoEquipamentoId,
         pedidoId: p.id,
         tipo: 'cancelado',
+        peloCliente: ehCanceladoPeloCliente(motivo), // C12: só a marca, nunca o texto do cliente
       });
     }
     return { cancelados: pedidos.filter((p) => p.status !== 'cancelado').length };

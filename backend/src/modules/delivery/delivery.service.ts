@@ -3168,7 +3168,12 @@ export class DeliveryService {
      * pagamento AINDA espera, conferido na própria gravação: o aviso do provedor que aprova entre a consulta do prazo e o
      * cancelamento vence — antes, o pedido pago no prazo era cancelado e o dinheiro ia para a fila de estorno.
      */
-    opcoes: { soComPagamentoAguardando?: boolean } = {},
+    /**
+     * `soNasSituacoes`: o cancelamento PELO CLIENTE no atendente (C12, `common/cancelamento-pelo-cliente.ts`) só vale em
+     * análise ou em produção — conferido na própria gravação: o "Pronto" que chega entre a leitura do atendente e o
+     * cancelamento vence (o pedido segue para a pausa e a equipe).
+     */
+    opcoes: { soComPagamentoAguardando?: boolean; soNasSituacoes?: readonly string[] } = {},
   ) {
     const [ped] = await this.db
       .select({ status: pedidoExterno.status })
@@ -3187,6 +3192,7 @@ export class DeliveryService {
             ...(opcoes.soComPagamentoAguardando
               ? [eq(pedidoExterno.statusPagamento, 'aguardando'), eq(pedidoExterno.pago, false)]
               : []),
+            ...(opcoes.soNasSituacoes?.length ? [inArray(pedidoExterno.status, [...opcoes.soNasSituacoes])] : []),
           ),
         )
         .returning();

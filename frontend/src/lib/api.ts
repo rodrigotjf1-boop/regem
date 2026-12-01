@@ -1648,7 +1648,7 @@ export const api = {
     cheguei?: Record<string, unknown>;
     repetido?: Record<string, unknown>; // pedido igual em até 30 min (mig 360)
     // o som do KDS (mig 362), "O robô faz mudanças simples" (mig 363) e "O robô cobra no Pix o item posto…" (mig 373)
-    alterado?: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean };
+    alterado?: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean };
     // "Gerente no WhatsApp" (mig 375): os liga/desliga do grupo.
     gestorWa?: { ligado?: boolean; decisoes?: boolean; ninguemPegou?: boolean; limiteCentavos?: number | null };
     // "Copiloto" (mig 376): sugerir resposta no caso.

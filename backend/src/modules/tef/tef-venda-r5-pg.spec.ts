@@ -234,6 +234,81 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
     }
   });
 
+  // RODADA 7 — FIN-R5-01 (reteste): a aba ANTERIOR do PDV (sem `totalCentavosDaTela`) com R$ 35,90 aprovados no débito + R$ 10,00 em
+  // dinheiro, catálogo em R$ 45,93: a tolerância de 5 centavos gravava R$ 10,03 em dinheiro que ninguém recebeu. Com aprovação e sem
+  // o total da tela, qualquer diferença pede a conferência explícita; a retomada com a MESMA aprovação e a soma certa entra.
+  it('FIN-R5-01 (rodada 7): a aba ANTERIOR (sem o total da tela) com aprovação e reajuste de 3 centavos — 409, nada gravado; a retomada entra', async () => {
+    const id = await aprovada(35.9, '7001');
+    await precoDoLanche(45.93);
+    try {
+      const antes = await vendasDe();
+      const partes = (dinheiroValor: number, comId = true) => [
+        { forma: 'Débito', valor: 35.9, formaPagamentoId: debito, ...(comId ? { tefPagamentoId: id } : {}) },
+        { forma: 'Dinheiro', valor: dinheiroValor, formaPagamentoId: dinheiro },
+      ];
+      // A revisão da rodada 5 (a aprovação na parte) e a da rodada 4 (a aprovação na lista da venda): as duas param.
+      for (const [pags, extra] of [
+        [partes(10), {}],
+        [partes(10, false), { tefPagamentoIds: [id] }],
+      ] as const) {
+        const erro: any = await venda(pags as any, extra).catch((e: any) => e);
+        expect(erro?.getStatus?.()).toBe(409);
+        expect(erro.getResponse()).toMatchObject({ code: 'VENDA_VALOR_MUDOU', details: { total: 45.93, pago: 45.9, precos: [45.93] } });
+      }
+      expect(await vendasDe()).toBe(antes);
+      expect(await situacao(id)).toEqual({ status: 'aprovado', comanda_id: null });
+      // A retomada (a aba anterior atualizou os preços com o 409): a MESMA aprovação e a diferença recebida.
+      const r: any = await venda(partes(10.03));
+      const gravadas = await q(`select forma, valor::text as v from comanda_pagamento where comanda_id = $1 order by valor desc`, [r.comandaId]);
+      expect(gravadas).toEqual([
+        { forma: 'Débito', v: '35.90' },
+        { forma: 'Dinheiro', v: '10.03' },
+      ]);
+      expect((await situacao(id)).comanda_id).toBe(r.comandaId);
+    } finally {
+      await precoDoLanche(45.9);
+    }
+  });
+
+  it('FIN-R5-01 (rodada 7): SEM aprovação, a aba anterior segue ajustando o arredondamento de centavos', async () => {
+    const r: any = await venda([
+      { forma: 'Dinheiro', valor: 22.95, formaPagamentoId: dinheiro },
+      { forma: 'Dinheiro', valor: 22.94, formaPagamentoId: dinheiro },
+    ]);
+    const soma = await q(`select sum(valor)::text as v from comanda_pagamento where comanda_id = $1`, [r.comandaId]);
+    expect(soma).toEqual([{ v: '45.90' }]);
+  });
+
+  // RODADA 7 — FIN-R5-03 (reteste): R$ 20,00 aprovados na 1ª parcela e o TEF DESLIGADO antes da 2ª (R$ 25,90). A tela agora usa a
+  // aprovação que existe (a elegibilidade não depende da política de agora) e manda a 2ª sem a maquininha: o servidor aceita e liga
+  // a aprovação; com o TEF ligado, a 2ª sem cobrança segue exigindo a maquininha (a política de agora) e a aprovação fica livre.
+  it('FIN-R5-03 (rodada 7): a parcela aprovada entra com o TEF desligado depois; ligado, a 2ª sem cobrança segue exigindo a maquininha', async () => {
+    const vinte = await aprovada(20, '7002');
+    const parcelas = [
+      { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte },
+      { forma: 'Débito', valor: 25.9, formaPagamentoId: debito },
+    ];
+    // Ligado: a 2ª sem cobrança é recusada (nenhuma aprovação livre de R$ 25,90 deste operador) — nada gravado, a 1ª fica livre.
+    const antes = await vendasDe();
+    const erro: any = await venda(parcelas, { totalCentavosDaTela: 4590 }).catch((e: any) => e);
+    expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_EXIGE_MAQUININHA' });
+    expect(await vendasDe()).toBe(antes);
+    expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: null });
+    // Desligado: a 1ª com a aprovação, a 2ª sem a maquininha — a venda entra e a aprovação fica ligada a ela.
+    await q(`update tef_config set ativo = false where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+    try {
+      const r: any = await venda(parcelas, { totalCentavosDaTela: 4590 });
+      const gravadas = await q(`select forma, valor::text as v from comanda_pagamento where comanda_id = $1 order by valor desc`, [r.comandaId]);
+      expect(gravadas).toEqual([
+        { forma: 'Débito', v: '25.90' },
+        { forma: 'Débito', v: '20.00' },
+      ]);
+      expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: r.comandaId });
+    } finally {
+      await q(`update tef_config set ativo = true where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+    }
+  });
+
   it.each([
     ['virada do ano', '2027-01-01T03:30:00Z', '2026-12-31', '2027-01-01'],
     ['virada do mês', '2026-12-01T03:30:00Z', '2026-11-30', '2026-12-01'],

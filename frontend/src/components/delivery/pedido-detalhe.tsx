@@ -19,6 +19,7 @@ import { horaCurta, textoDoOutroPedido } from '@/lib/pedido-repetido';
 import { ItensDaPerda, type MarcaDaPerda } from './itens-da-perda';
 import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
+import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 
 // Os canais em que quem manda no pedido é a plataforma: o Regem não altera (a mesma lista do servidor,
 // `CANAIS_SEM_ALTERACAO` em `backend/src/modules/pedido-alterado/pedido-alterado.ts`).
@@ -66,6 +67,9 @@ export function PedidoDetalhe({
   // A gaveta abre por um clique (sem desenho no servidor), então ler o relógio aqui não muda o primeiro render (V35).
   const travado =
     !!p.travadoAte && ['confirmado', 'pronto'].includes(p.status) && new Date(p.travadoAte).getTime() > Date.now();
+  // C12: a pausa do cancelamento pedido pelo cliente (`mockups/regem-cancelamento-pelo-cliente.html`): a equipe cancela ou
+  // segue com o pedido — o "Liberar" vira "Seguir com o pedido" e o motivo é a mensagem que o cliente recebe.
+  const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
   const [modo, setModo] = useState<'view' | 'cancelar' | 'alterar' | 'perda' | 'liberar'>(
     modoInicial === 'alterar' && editavel ? 'alterar' : modoInicial === 'liberar' && travado ? 'liberar' : 'view',
   );
@@ -136,7 +140,12 @@ export function PedidoDetalhe({
     setBusy(true);
     try {
       const r = await api.liberarAlteracaoDelivery(p.id, { senha, motivo: motivo.trim() });
-      if (r.liberadas > 0) toast.success(`Pedido liberado${r.liberadoPor ? ` por ${r.liberadoPor}` : ''}: segue como estava.`);
+      if (r.liberadas > 0)
+        toast.success(
+          pausaDeCancelar
+            ? 'O pedido segue: o cliente recebe a sua mensagem pelo WhatsApp.'
+            : `Pedido liberado${r.liberadoPor ? ` por ${r.liberadoPor}` : ''}: segue como estava.`,
+        );
       else toast.info(r.mensagem || 'O pedido já não estava travado.');
       setSenha('');
       setMotivo('');
@@ -315,7 +324,32 @@ export function PedidoDetalhe({
           <>
             {/* CLIENTE ALTERANDO (mig 517, TR-2/TR-4): a cozinha segura o pedido até o cliente responder; quem precisa
                 seguir (o entregador chegou, o cliente sumiu) libera com a senha e o motivo. */}
-            {travado && (
+            {pausaDeCancelar && (
+              <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-pedido-travado data-pausa-de-cancelar>
+                <p className="font-bold text-warn">⏸ O cliente pediu para cancelar este pedido pelo WhatsApp</p>
+                <p className="text-foreground">
+                  A cozinha está segurando o pedido. Decida: cancelar (o Pix pago volta sozinho) ou seguir com o pedido (o cliente recebe a sua mensagem).
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => {
+                      setMotivo('pedido do cliente');
+                      setModo('cancelar');
+                    }}
+                    disabled={busy}
+                  >
+                    Cancelar o pedido
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setModo('liberar')} disabled={busy}>
+                    Seguir com o pedido
+                  </Button>
+                </div>
+              </div>
+            )}
+            {travado && !pausaDeCancelar && (
               <div role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm" data-pedido-travado>
                 <p className="font-bold text-warn">⏸ O cliente está alterando este pedido pelo WhatsApp</p>
                 <p className="text-foreground">
@@ -458,14 +492,30 @@ export function PedidoDetalhe({
         {/* ===== LIBERAR O PEDIDO (mig 517, TR-4) ===== */}
         {modo === 'liberar' && (
           <div className="mt-3" data-liberar-pedido>
-            <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">
-              O pedido segue <strong>como estava</strong>, sem a mudança. A mudança é descartada, o Pix do item é cancelado se houver um aberto
-              (nada é cobrado) e o cliente recebe o aviso de que a loja seguiu com o pedido como estava.
-            </p>
+            {pausaDeCancelar ? (
+              <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">
+                A pausa acaba e o pedido segue <strong>como estava</strong>. O cliente recebe pelo WhatsApp a mensagem que você escrever — diga
+                por que o pedido não foi cancelado.
+              </p>
+            ) : (
+              <p className="rounded-lg bg-warn/10 px-3 py-2 text-sm font-medium text-foreground">
+                O pedido segue <strong>como estava</strong>, sem a mudança. A mudança é descartada, o Pix do item é cancelado se houver um aberto
+                (nada é cobrado) e o cliente recebe o aviso de que a loja seguiu com o pedido como estava.
+              </p>
+            )}
             <div className="mt-3 space-y-3">
               <div className="space-y-1">
-                <Label htmlFor="pedido-liberar-motivo" className="text-xs">Motivo (vai para o histórico)</Label>
-                <Input id="pedido-liberar-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: o entregador já está aqui" autoFocus />
+                <Label htmlFor="pedido-liberar-motivo" className="text-xs">
+                  {pausaDeCancelar ? 'Mensagem ao cliente (vai também para o histórico)' : 'Motivo (vai para o histórico)'}
+                </Label>
+                <Input
+                  id="pedido-liberar-motivo"
+                  value={motivo}
+                  onChange={(e) => setMotivo(e.target.value)}
+                  maxLength={200}
+                  placeholder={pausaDeCancelar ? 'Ex.: o seu pedido já estava saindo e não conseguimos cancelar' : 'Ex.: o entregador já está aqui'}
+                  autoFocus
+                />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="pedido-liberar-senha" className="text-xs">Senha de quem libera (presidente, gerente ou supervisão)</Label>
@@ -477,7 +527,7 @@ export function PedidoDetalhe({
                 Voltar
               </Button>
               <Button type="button" variant="destructive" className="flex-1" onClick={liberar} disabled={busy || !motivo.trim() || !senha}>
-                Liberar o pedido
+                {pausaDeCancelar ? 'Seguir com o pedido' : 'Liberar o pedido'}
               </Button>
             </div>
           </div>

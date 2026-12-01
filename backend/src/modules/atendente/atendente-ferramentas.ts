@@ -60,7 +60,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
     [
       [
         'acao',
-        'A ação, como as instruções e o proximo.comoResponder dizem: adicionar, escolher, concluir, fechar, alterar, remover, observacao_do_pedido, repetir, trocar_pelo_trio, usar_cashback, guardar_cashback, usar_premio, guardar_premio, usar_cupom, tirar_cupom, agendar (o dia e a hora em observacao) ou limpar; no pedido já feito: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca, pedido_horario (o novo dia e hora do agendado em observacao) ou cancelar_agendado',
+        'A ação, como as instruções e o proximo.comoResponder dizem: adicionar, escolher, concluir, fechar, alterar, remover, observacao_do_pedido, repetir, trocar_pelo_trio, usar_cashback, guardar_cashback, usar_premio, guardar_premio, usar_cupom, tirar_cupom, agendar (o dia e a hora em observacao) ou limpar; no pedido já feito: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca, pedido_horario (o novo dia e hora do agendado em observacao), cancelar_agendado ou cancelar_pedido_feito (o pedido já feito: "Sim, cancelar" ou "Não vou receber" em observacao)',
         'string',
       ],
       ['produto', 'adicionar: o nome do produto como o cliente disse ou como veio da busca (ex.: x-bacon, trio x-bacon). Vazio nas outras ações', 'string'],
