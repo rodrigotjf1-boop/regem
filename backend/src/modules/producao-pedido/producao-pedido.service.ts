@@ -61,7 +61,9 @@ import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
-import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
+import { type JobImpressao } from '../../common/impressao-destino';
+import { fichaNaoGravada, gravarFichasDaEtapa } from './fichas-da-etapa';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { dataHoraNoFuso, hojeISO } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { FUSO_SQL, instanteDe } from '../../common/fuso-sql';
@@ -3744,18 +3746,35 @@ export class ProducaoPedidoService {
     // no Delivery recusaria calado e ninguém tentaria de novo quando a trava acabasse. A conferência e a gravação vão na
     // MESMA transação, com o pedido do canal travado para leitura (`for share`) — o `travar` trava a mesma linha para
     // gravar: a trava criada entre a leitura e a gravação não deixa mais o cartão "pronto" com o pedido travado (KDS-R2-05).
-    const feito =
-      novo === 'pronto' && p.comandaId
-        ? await this.db.transaction(async (tx: any) => {
-            await this.exigirPedidoSemTrava(tenantId, p.comandaId, tx);
-            return tx.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
-          })
-        : await this.db.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
-    if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
     // Impressão guiada por etapa (mig 129): se o KDS deste pedido está configurado
     // para imprimir ao chegar nesta etapa, o ticket sai agora (e não no PDV). `equipamentoId` = o KDS que tocou: o cartão
     // sem destino nem setor (o comum, sem estações) não tinha como achar o KDS e o ticket nunca saía (R1).
-    await this.imprimirNaEtapa(tenantId, p, novo, undefined, equipamentoId).catch((e) => this.falhaNaImpressaoDaEtapa(p, novo, e));
+    // IMP-R4-01 (auditoria da Impressão, rodada 4, 30/11/2026): as fichas eram gravadas DEPOIS do avanço e a falha de uma só ia
+    // ao log — com duas impressoras, a 2ª ficha falhava, o cartão ficava pronto com uma e o toque repetido recebia 409. Agora as
+    // fichas são preparadas aqui e gravadas NA MESMA TRANSAÇÃO da etapa nova: ou o cartão avança com todas, ou nada muda (503,
+    // "toque de novo") e o toque seguinte grava todas (`fichas-da-etapa.ts`).
+    const fichas = await this.fichasDaEtapa(tenantId, p, novo, undefined, equipamentoId).catch((e) => {
+      throw fichaNaoGravada(p, novo, e);
+    });
+    let gravandoFichas = false;
+    const feito =
+      (novo === 'pronto' && p.comandaId) || fichas.length
+        ? await repetirNoImpasse(() =>
+            this.db.transaction(async (tx: any) => {
+              gravandoFichas = false;
+              if (novo === 'pronto' && p.comandaId) await this.exigirPedidoSemTrava(tenantId, p.comandaId, tx);
+              const r = await tx.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
+              if (r.length && fichas.length) {
+                gravandoFichas = true;
+                await gravarFichasDaEtapa(tx, fichas);
+              }
+              return r;
+            }),
+          ).catch((e: any) => {
+            throw gravandoFichas ? fichaNaoGravada(p, novo, e) : e;
+          })
+        : await this.db.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
+    if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
     this.events?.emit('producao.evento', {
       tenantId,
       unidadeId: p.unidadeId,
@@ -3879,6 +3898,12 @@ export class ProducaoPedidoService {
   // painel de delivery — o aviso de pronto sai quando o pedido termina (no último KDS ou no despacho).
   private async passarAdiante(tenantId: string, p: any, estacao: string, proximoLido: string) {
     const passagens = [...lerEstacoes(p.estacoes), { kds: estacao, pronto: new Date().toISOString() }];
+    // A estação imprime ao marcar pronto, se o ajuste DELA pede (a etapa é dela). IMP-R4-01 (rodada 4): a ficha é preparada aqui e
+    // gravada NA transação da passagem — antes ela era gravada depois e a falha deixava o cartão na estação seguinte sem a ficha.
+    const fichas = await this.fichasDaEtapa(tenantId, { ...p, destinoEquipamentoId: estacao }, 'pronto').catch((e) => {
+      throw fichaNaoGravada(p, 'pronto', e);
+    });
+    let gravandoFichas = false;
     // O destino ainda LIGADO na gravação (de passagem DP-K3): o "Pronto" calculava o próximo KDS e gravava depois — se o
     // `revogar` dele confirmasse no meio, o cartão parava no KDS desligado, fora de todas as filas (o sintoma do R1-05).
     // O destino fica preso para leitura (`for share`, que conflita com o UPDATE do `revogar`): ou a passagem grava antes
@@ -3907,12 +3932,14 @@ export class ProducaoPedidoService {
         )
         .returning({ id: producaoPedido.id });
       if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
+      if (fichas.length) {
+        gravandoFichas = true;
+        await gravarFichasDaEtapa(tx, fichas);
+      }
       return destino;
+    }).catch((e: any) => {
+      throw gravandoFichas ? fichaNaoGravada(p, 'pronto', e) : e;
     });
-    // A estação imprime ao marcar pronto, se o ajuste DELA pede (a etapa é dela).
-    await this.imprimirNaEtapa(tenantId, { ...p, destinoEquipamentoId: estacao }, 'pronto').catch((e) =>
-      this.falhaNaImpressaoDaEtapa(p, 'pronto', e),
-    );
     // Para o KDS seguinte é um cartão novo: ele apita (cada tela confere se o cartão é dela).
     this.events?.emit('producao.evento', {
       tenantId,
@@ -4056,6 +4083,19 @@ export class ProducaoPedidoService {
   // qualquer KDS ativo do mesmo setor com a regra ligada. `cartoes`: os cartões cujos itens vão no ticket (o despacho
   // imprime o pedido inteiro num ticket só); sem ele, só os do próprio cartão.
   private async imprimirNaEtapa(tenantId: string, p: any, novoStatus: string, cartoes?: string[], kdsQueTocou?: string | null) {
+    await gravarFichasDaEtapa(this.db, await this.fichasDaEtapa(tenantId, p, novoStatus, cartoes, kdsQueTocou));
+  }
+
+  // As fichas da etapa PREPARADAS (o texto e a impressora de cada uma), sem gravar: o avanço do KDS as grava na MESMA transação
+  // da etapa nova (IMP-R4-01, `fichas-da-etapa.ts`); o despacho grava pelo `imprimirNaEtapa`.
+  private async fichasDaEtapa(
+    tenantId: string,
+    p: any,
+    novoStatus: string,
+    cartoes?: string[],
+    kdsQueTocou?: string | null,
+  ): Promise<JobImpressao[]> {
+    const fichas: JobImpressao[] = [];
     const cond = [
       eq(equipamento.tenantId, tenantId),
       eq(equipamento.tipo, 'kds'),
@@ -4080,7 +4120,7 @@ export class ProducaoPedidoService {
       const doToque = kdsQueTocou ? kdss.find((k: any) => k.id === kdsQueTocou) : undefined;
       kdss = doToque ? [doToque] : kdss.slice(0, 1);
     }
-    if (!kdss.length) return;
+    if (!kdss.length) return fichas;
 
     // O item tirado da comanda não sai no ticket (como já não aparece no cartão — ERR-260).
     const itens = await this.db
@@ -4092,7 +4132,7 @@ export class ProducaoPedidoService {
           ne(producaoPedidoItem.status, 'removido'),
         ),
       );
-    if (!itens.length) return;
+    if (!itens.length) return fichas;
     const ctx: any = {
       tenantId,
       unidadeId: p.unidadeId,
@@ -4156,8 +4196,8 @@ export class ProducaoPedidoService {
       }
       if (!alvo || jaGravadas.has(alvo)) continue;
       jaGravadas.add(alvo);
-      // KDS avançado pela nuvem numa loja com servidor local: vai por comando para ele.
-      await gravarOuEncaminharImpressao(this.db, {
+      // KDS avançado pela nuvem numa loja com servidor local: vai por comando para ele (na gravação — `gravarOuEncaminharImpressao`).
+      fichas.push({
         tenantId,
         unidadeId: p.unidadeId ?? null,
         equipamentoId: alvo,
@@ -4167,6 +4207,7 @@ export class ProducaoPedidoService {
         conteudo,
       });
     }
+    return fichas;
   }
 
   // PDV (atendente) cancela o pedido em produção e avisa o KDS. Respeita a janela.
