@@ -150,7 +150,9 @@ do nível na lista e no caso, o "por quê" e os avisos pelo nível (de novo a ca
 conferências, 16 larguras com o caso, o diálogo e a gaveta abertos).
 **Divergências do protótipo:** (1) o histórico da cor é montado pelo que o próprio caso guarda — a chegada, a última mudança de
 nível, cada subida pela espera com a hora e o aviso ao gerente —, não por cada sinal que chegou (a mudança à mão também está na
-auditoria); (2) no app, "Mudar o nível" ainda não existe (só no computador); (3) nos ajustes, o "Imediato: já", o prazo da
+auditoria); (2) no app, "Mudar o nível" ~~ainda não existe~~ — **feito em 01/12** (sem migration): o botão junto do "Por que" (a barra de
+baixo já tem Pegar, Passar, Aguardar e Resolver) abre a folha com os 5 níveis, o aviso de descer abaixo dos sinais e o motivo
+obrigatório, pela MESMA rota do computador (com o `visto` e o 409 `NIVEL_MUDOU`); acumula para o próximo APK; (3) nos ajustes, o "Imediato: já", o prazo da
 plataforma e o "sempre vale" vão como notas dos grupos, não como linhas fixas.
 
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
