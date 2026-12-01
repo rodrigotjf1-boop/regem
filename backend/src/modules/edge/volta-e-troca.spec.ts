@@ -44,8 +44,9 @@ describe('a volta e a troca da atualização — as peças', () => {
     const copia = s.indexOf("Get-ChildItem -LiteralPath (Join-Path $novo 'edge') -File -ErrorAction SilentlyContinue | ForEach-Object {");
     expect(entrada).toBeGreaterThan(-1);
     expect(copia).toBeGreaterThan(entrada);
-    // A volta tira os arquivos que só a versão nova trouxe.
-    expect(s).toMatch(/foreach \(\$n in @\(\$d\.novos\)\) \{\s+if \(\$n\) \{ Remove-Item -LiteralPath \(Join-Path \$edgeAtual \$n\)/);
+    // A volta tira os arquivos que só a versão nova trouxe (rodada 4: um por um, a falha anotada e o conjunto conferido no fim
+    // — scripts-do-edge-r4.spec.ts, EDGE-R1-04).
+    expect(s).toMatch(/foreach \(\$n in @\(\$d\.novos\)\) \{[\s\S]{0,200}\[System\.IO\.File\]::Delete\(\(Join-Path \$edgeAtual \$n\)\)/);
   });
 
   it('os dois scripts seguem em ASCII (o PowerShell 5.1 lê sem BOM)', () => {

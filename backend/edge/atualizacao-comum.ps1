@@ -145,9 +145,17 @@ function Apagar-Pasta($p) {
 }
 
 # Mantem as N pastas mais novas que casam com o filtro (backup-*, revertido-*, falhou-*).
-function Podar($raiz, $filtro, $manter) {
-  Get-ChildItem -LiteralPath $raiz -Directory -Filter $filtro -ErrorAction SilentlyContinue |
-    Sort-Object Name -Descending | Select-Object -Skip $manter |
+# EDGE-R3-03 e EDGE-R4-02 (auditoria do edge, rodada 4): "mais nova" e pelo NOME, que e a data do relogio - com o relogio
+# recuado, a pasta que ESTA operacao acabou de criar (o backup da versao que saiu; a pasta da reversao, com a copia do banco)
+# fica "mais velha" que uma antiga e era podada logo em seguida. `$preservar` (o caminho da pasta desta operacao) nunca e
+# podada e conta entre as N que ficam.
+function Podar($raiz, $filtro, $manter, $preservar = $null) {
+  $fica = if ($preservar) { Split-Path -Leaf ([string]$preservar).TrimEnd('\') } else { $null }
+  $outras = @(Get-ChildItem -LiteralPath $raiz -Directory -Filter $filtro -ErrorAction SilentlyContinue |
+    Where-Object { -not $fica -or $_.Name -ne $fica })
+  $restam = [int]$manter
+  if ($fica -and (Test-Path -LiteralPath (Join-Path $raiz $fica))) { $restam = [Math]::Max(0, $restam - 1) }
+  $outras | Sort-Object Name -Descending | Select-Object -Skip $restam |
     ForEach-Object { Diga "Limpando $($_.Name)"; Apagar-Pasta $_.FullName }
 }
 

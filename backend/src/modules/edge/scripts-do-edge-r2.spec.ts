@@ -432,6 +432,8 @@ describe('EDGE-R2-18: Ajustar-TodosOsServicos (servicos-do-windows.ps1)', () => 
     const r = rodar(`servicos-18-${nome}`, [
       'function Get-Service { param([string]$Name, $ErrorAction) return [pscustomobject]@{ Name = $Name; Status = "Running" } }',
       'function Start-Sleep { param($Seconds) }',
+      // o processo do serviço não se lê aqui (rodada 4: sem ele, vale o código de saída da parada e da partida)
+      'function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) return $null }',
       registro,
       `. ${aspas(SERVICOS_DO_WINDOWS)}`,
       // a ordem do atualizar.ps1: lê ANTES de gravar, grava, e só então reinicia
