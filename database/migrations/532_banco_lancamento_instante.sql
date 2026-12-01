@@ -1,5 +1,5 @@
 -- @cloud-only
--- 534 (PROVISÓRIA — o coordenador confere a numeração e aplica) — o EXTRATO DO BANCO, rodada 7 da auditoria do Financeiro (30/11/2026).
+-- 532 — o EXTRATO DO BANCO, rodada 7 da auditoria do Financeiro (30/11/2026).
 --
 -- banco_lancamento.instante — FIN-R6-04 (parcial, rodada 7): o INSTANTE do lançamento quando o OFX dá a hora no DTPOSTED (data, hora e
 --   fuso). O saldo anterior de R$ 100 às 08h de 10/11 e um extrato SEM saldo que gravou +R$ 5 às 12h do MESMO dia: com só o dia, a

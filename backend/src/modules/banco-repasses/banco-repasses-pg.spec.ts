@@ -33,7 +33,7 @@ const MIG = join(__dirname, '../../../../database/migrations/499_banco_e_repasse
 const MIG_IDENTIDADE = join(__dirname, '../../../../database/migrations/520_banco_conta_identidade.sql');
 const MIG_RETIFICACAO = join(__dirname, '../../../../database/migrations/526_banco_retificacao.sql');
 const MIG_RODADA5 = join(__dirname, '../../../../database/migrations/528_banco_saldo_instante_e_correcao.sql');
-const MIG_RODADA7 = join(__dirname, '../../../../database/migrations/534_banco_lancamento_instante.sql');
+const MIG_RODADA7 = join(__dirname, '../../../../database/migrations/532_banco_lancamento_instante.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
 const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
@@ -118,7 +118,7 @@ descrever('Banco e repasses (Postgres)', () => {
         await c.query(readFileSync(MIG_RETIFICACAO, 'utf8'));
         // O instante do saldo e a referência da correção que chega antes do original (mig 528, rodada 5).
         await c.query(readFileSync(MIG_RODADA5, 'utf8'));
-        // O instante do lançamento (mig 534 provisória, rodada 7).
+        // O instante do lançamento (mig 532, rodada 7).
         await c.query(readFileSync(MIG_RODADA7, 'utf8'));
         await c.query('commit');
       } catch (e) {
@@ -687,7 +687,7 @@ descrever('Banco e repasses (Postgres)', () => {
     await svc.importar(b.user, null, sgml([{ d: '20261110', h: '070000', v: '1,00', f: 'IS-0', m: 'PIX' }], { de: '20261110', ate: '20261110', saldo: '100,00', asof: '20261110080000[-3:BRT]' }));
     await svc.importar(b.user, null, semSaldo(sgml([{ d: '20261110', h: '000000', v: '5,00', f: 'IS-1', m: 'PIX A' }], { de: '20261110', ate: '20261110' })));
     expect(await svc.conferir(b.t, null, doDia11('115,00'))).toMatchObject({ fecha: null });
-    // O lançamento de antes da 534 (sem o instante gravado): o mesmo.
+    // O lançamento de antes da 532 (sem o instante gravado): o mesmo.
     await q(`update banco_lancamento set instante = null where tenant_id = $1`, [a.t]);
     expect(await svc.conferir(a.t, null, doDia11('115,00'))).toMatchObject({ fecha: null });
     // O saldo de FIM de dia (sem hora): o lançamento das 12h já estava nele — R$ 110 fecha.
