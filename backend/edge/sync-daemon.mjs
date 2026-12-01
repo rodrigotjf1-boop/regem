@@ -1369,8 +1369,9 @@ async function aplicarPull(data, cursores, cli) {
 
 // Aplica exclusões recebidas. Só em tabela que existe aqui e tem tenant_id; a nuvem só gera
 // registro para tabela sincronizada. Apagar o pai antes do filho sem cascata dá 23503 (ex.:
-// cliente "esquecido" cujo pedido ainda não chegou desvinculado): fica numa fila em sync_state
-// e é retentado nos próximos ciclos, até 50 vezes.
+// cliente "esquecido" cujo pedido ainda não chegou desvinculado): fica na `sync_fila` ('exclusao')
+// e é retentado nos próximos ciclos até o vínculo sumir (EDGE-R5-01: antes, até 50 vezes).
+const EXCLUSAO_AVISO_CICLOS = 50;
 // EDGE-R2-04 (auditoria do edge, rodada 2, 29/11/2026): `exec` é a conexão da TRANSAÇÃO do recebimento. A exclusão recusada
 // por um filho (23503) abortava a transação inteira: a exclusão seguinte, independente, dava 25P02 (e era "descartada" no
 // log), a gravação do cursor também — a página voltava inteira e, no ciclo seguinte, o mesmo bloqueio de novo: o recebimento
@@ -1416,8 +1417,17 @@ async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool)
     } catch (e) {
       if (emTransacao) await exec.query('rollback to savepoint sp_exclusao');
       if (ehErroDeRecurso(e)) throw e; // o banco, não a linha: derruba o ciclo (ERR-132)
-      if (e.code === '23503' && (x.n ?? 0) < 50) resta.push({ ...x, n: (x.n ?? 0) + 1 });
-      else console.warn(`  exclusão ${x.tabela}/${x.id} descartada: ${e.code || ''} ${e.message}`);
+      // EDGE-R5-01 (auditoria do edge, rodada 5, 01/12/2026): no 51º ciclo a exclusão bloqueada por um vínculo SAÍA da fila
+      // ("descartada") — liberado o vínculo depois disso, a linha excluída na nuvem ficava aqui para sempre. Agora a
+      // bloqueada por vínculo (23503) fica na fila até o desfecho (V147), sem teto de tentativas: entra no ciclo em que o
+      // vínculo sumir. Ao passar de `EXCLUSAO_AVISO_CICLOS` ela é sinalizada no log e na saúde da batida
+      // (`exclusoesBloqueadas`), para a distribuição ver o impedimento.
+      if (e.code === '23503') {
+        const n = (x.n ?? 0) + 1;
+        if (n % EXCLUSAO_AVISO_CICLOS === 0)
+          console.warn(`  exclusão ${x.tabela}/${x.id} bloqueada há ${n} ciclos por um vínculo (${e.constraint || e.message}) — continua na fila e entra quando o vínculo sumir`);
+        resta.push({ ...x, n });
+      } else console.warn(`  exclusão ${x.tabela}/${x.id} descartada: ${e.code || ''} ${e.message}`);
     }
   }
   if (resta.length || fila.length) {
@@ -2410,6 +2420,12 @@ async function coletarSaude() {
       saude.filaPresa = presas.reduce((acc, p) => ({ ...acc, [p.tipo]: (acc[p.tipo] ?? 0) + p.n }), {});
     }
   } catch { /* best-effort */ }
+  // EDGE-R5-01: as exclusões recebidas da nuvem que um vínculo daqui segura há mais de `EXCLUSAO_AVISO_CICLOS` ciclos (continuam
+  // na fila até o vínculo sumir) — o impedimento chega à distribuição.
+  try {
+    const r = await pool.query(`select count(*)::int as n from sync_fila where tipo = 'exclusao' and tentativas >= $1`, [EXCLUSAO_AVISO_CICLOS]);
+    if (r.rows[0]?.n) saude.exclusoesBloqueadas = r.rows[0].n;
+  } catch { /* best-effort (sem a fila: banco anterior à mig 264) */ }
   return { saude, discoLivreMb: sd.discoLivreMb };
 }
 

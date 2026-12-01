@@ -11,6 +11,10 @@ import { SyncService } from './sync.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+// RODADA 5 (01/12/2026), no fim deste arquivo (o mesmo banco da loja, sem montar outro):
+//  • EDGE-R5-01: a exclusão recebida que um vínculo daqui segura SAÍA da fila no 51º ciclo — liberado o vínculo depois, a linha
+//    excluída na nuvem ficava aqui para sempre. Agora fica na fila até o desfecho e a batida sinaliza (`exclusoesBloqueadas`).
+
 // AUDITORIA DO EDGE, RODADA 4 (30/11/2026) — FRENTE A (sincronização), no daemon de verdade.
 //  • EDGE-R4-01: o pagamento de R$ 17 chega ANTES do pedido e vai para a fila de órfãos; a página seguinte traz a EXCLUSÃO dele
 //    (zero linhas apagadas: ele não estava na tabela) e a cópia continuava na fila; quando o pedido chegava, a loja INSERIA o
@@ -480,3 +484,112 @@ descrever('EDGE-R3-01: a descarga confere as exclusões da loja pela linha alvo,
     }
   });
 });
+
+// ── EDGE-R5-01: a exclusão bloqueada por um vínculo fica na fila até o vínculo sumir ─────────────────────────────────────────
+// O cenário do auditor: a nuvem exclui um cliente que um pedido DAQUI ainda referencia (23503). O mesmo ID nos ciclos 50, 51 e
+// 52 (os ciclos 2 a 49 só somam a tentativa: a fila é posta em 49). Controle: o vínculo liberado no 4º ciclo conclui a exclusão.
+descrever('EDGE-R5-01: a exclusão bloqueada por um vínculo fica na fila até o vínculo sumir', () => {
+  const pool = new Pool({ connectionString: URL_LOJA });
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  let empresa = '';
+  const batidas: any[] = [];
+  let pagina: any = null; // a página que a próxima leitura entrega (depois, vazia)
+  let srv: Server;
+  let cloud = '';
+
+  beforeAll(async () => {
+    empresa = (await q(`insert into empresa (nome) values ('Teste EDGE-R5-01') returning id`))[0].id;
+    await q(`create table if not exists sync_state (chave text primary key, valor text)`);
+    await q(`delete from sync_state where chave in ('reconciliacao', 'pull_cursores')`);
+    await q(`insert into sync_state (chave, valor) values ('reconciliacao_pos_1_29_v1', 'feito') on conflict (chave) do update set valor = excluded.valor`);
+    const tabelas = (await q(`select distinct table_name from information_schema.columns
+                               where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, FUTURO]);
+      await q(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+    srv = createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => {
+        const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+        const json = (status: number, corpo: any) => {
+          res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(corpo));
+        };
+        if (caminho === '/sync/pull') {
+          const p = pagina ?? { tabelas: {}, cursores: {} };
+          pagina = null;
+          return json(200, p);
+        }
+        if (caminho === '/sync/push') return json(201, { serverTime: new Date().toISOString(), resultado: {} });
+        if (caminho === '/edge/heartbeat') {
+          try {
+            batidas.push(JSON.parse(b || '{}'));
+          } catch { /* corpo torto não é o assunto */ }
+          return json(200, { ok: true });
+        }
+        if (caminho.startsWith('/edge/comandos')) return json(200, []);
+        return json(200, {});
+      });
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    cloud = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+  });
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    await pool.end();
+  });
+
+  /** Um cliente daqui com um pedido daqui que o referencia (o vínculo). */
+  const clienteComPedido = async () => {
+    const [{ id: cliente }] = await q(`insert into cliente (tenant_id, nome) values ($1, 'Cliente R5-01') returning id`, [empresa]);
+    const [{ id: pedido }] = await q(`insert into pedido_externo (tenant_id, cliente_id) values ($1, $2) returning id`, [empresa, cliente]);
+    return { cliente: cliente as string, pedido: pedido as string };
+  };
+  const exclusaoDoCliente = (registro: string, em: string) => ({
+    id: randomUUID(), tenant_id: empresa, tabela: 'cliente', registro_id: registro, created_at: em,
+  });
+  const naFila = async (id: string) =>
+    (await q(`select tentativas from sync_fila where tipo = 'exclusao' and registro_id = $1`, [id])).map((x: any) => Number(x.tentativas));
+  const existe = async (id: string) => (await q(`select 1 from cliente where id = $1`, [id])).length === 1;
+  const ciclo = async () => {
+    const r = await rodarDaemon('--um-ciclo', cloud);
+    expect([r.codigo, r.saida.match(/exclusões não aplicadas.*/)?.[0] ?? null]).toEqual([0, null]);
+    return r;
+  };
+
+  it('ciclos 50, 51 e 52 com o mesmo ID: a exclusão não sai da fila; liberado o vínculo, o registro sai — e o controle no 4º ciclo', async () => {
+    const a = await clienteComPedido(); // o do auditor
+    const c = await clienteComPedido(); // o controle
+    pagina = {
+      tabelas: { sync_exclusao: [exclusaoDoCliente(a.cliente, '2026-12-01T10:00:00.000Z'), exclusaoDoCliente(c.cliente, '2026-12-01T10:00:00.001Z')] },
+      cursores: { sync_exclusao: `2026-12-01T10:00:00.001Z|r501-${a.cliente}` },
+    };
+    await ciclo(); // 1º ciclo: as duas bloqueadas pelo pedido daqui
+    expect([await naFila(a.cliente), await naFila(c.cliente)]).toEqual([[1], [1]]);
+    // os ciclos 2 a 49 do cliente do auditor (só somam a tentativa)
+    await q(`update sync_fila set tentativas = 49 where tipo = 'exclusao' and registro_id = $1`, [a.cliente]);
+
+    const c50 = await ciclo(); // ciclo 50 (controle: 2º)
+    expect([await naFila(a.cliente), await existe(a.cliente)]).toEqual([[50], true]);
+
+    batidas.length = 0;
+    const c51 = await ciclo(); // ciclo 51 (controle: 3º)
+    // antes: [] — a exclusão era "descartada" no 51º ciclo e o registro ficava aqui
+    expect([await naFila(a.cliente), await existe(a.cliente)]).toEqual([[51], true]);
+    expect(c51.saida).not.toMatch(new RegExp(`exclusão cliente/${a.cliente} descartada`));
+    expect(await naFila(c.cliente)).toEqual([3]);
+    // o impedimento é sinalizado: no log (a cada 50 ciclos) e na batida do fim do ciclo, para a distribuição
+    expect(c50.saida).toMatch(new RegExp(`exclusão cliente/${a.cliente} bloqueada há 50 ciclos por um vínculo`));
+    expect(batidas.filter((x) => x.comSaude).map((x) => x.saude?.exclusoesBloqueadas)).toEqual([1]);
+
+    // o vínculo some (o pedido daqui deixa de apontar o cliente) — os dois
+    await q(`update pedido_externo set cliente_id = null where id = any($1::uuid[])`, [[a.pedido, c.pedido]]);
+    await ciclo(); // ciclo 52 (controle: 4º)
+    expect([await existe(a.cliente), await naFila(a.cliente)]).toEqual([false, []]); // antes: o registro ficava para sempre
+    expect([await existe(c.cliente), await naFila(c.cliente)]).toEqual([false, []]);
+  });
+});
+
