@@ -14,6 +14,7 @@ import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
 import { configTefEfetiva } from './config-efetiva';
 import { SITUACOES_APTAS, travarVendaDaCobranca } from './reserva-da-venda';
 import { CAMINHO_DO_PAINEL_TEF, exigirSemCobrancaSemVenda, telaAntiga } from './cobranca-sem-venda';
+import { LIMITE_MAXIMO_DA_RESERVA, corpoDaCriacao, loteDoAgente, resultadoDaMaquininha } from './porta-do-tef';
 
 /** A chave que o PDV gera para cada cobrança (venda + parte + tentativa), antes da primeira requisição (FIN-R3-01). */
 const chaveDaCobranca = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,120}$/.test(chave);
@@ -26,8 +27,6 @@ export function parcelaDaChave(chave: unknown): { venda: string; parte: number }
   const m = /^(.{8,100}):p(\d{1,2}):[A-Za-z0-9_-]{1,40}$/.exec(chave);
   return m ? { venda: m[1], parte: Number(m[2]) } : null;
 }
-/** O lote que o agente TEF grava no disco antes de pedir as pendentes (FIN-R3-02). */
-const loteDoAgente = (lote: unknown): lote is string => typeof lote === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(lote);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
@@ -43,25 +42,14 @@ export class TefService {
   // servidor sem o PDV saber dela; a nova tentativa criava OUTRA, e o agente mandava as duas ao pinpad — duas aprovações para
   // uma venda. Agora o id nasce da chave (empresa + chave): a repetição devolve a MESMA cobrança, com a situação de agora; a
   // chave usada para outro valor ou outra forma é recusada (409) com a cobrança que existe, para o PDV conferir.
-  async criar(
-    tenantId: string,
-    atorId: string,
-    dto: {
-      valor: number;
-      forma?: string;
-      parcelas?: number;
-      comandaId?: string;
-      unidadeId?: string | null;
-      chave?: string | null;
-    },
-    terminalId?: string | null,
-  ) {
-    if (!(Number(dto.valor) > 0))
-      throw new BadRequestException('Valor inválido.');
-    const forma = ['credito', 'debito', 'pix'].includes(dto.forma ?? '')
-      ? dto.forma!
-      : 'credito';
-    const valor = String(Number(dto.valor).toFixed(2));
+  async criar(tenantId: string, atorId: string, corpo: unknown, terminalId?: string | null) {
+    // O CORPO PELA PORTA DO TEF (rodada 13): só valor, forma e chave (o que o PDV manda), mais parcelas e loja com a regra exata. A
+    // comanda junto da chave da parcela é 409 (FIN-R13-02); forma, valor e parcelas fora da regra são 400 — antes viravam crédito, o
+    // valor arredondado e `Number(x) || 1` (aceitava -3 e 999), calados.
+    const dto = corpoDaCriacao(corpo, telaAntiga, (chave) => parcelaDaChave(chave) != null);
+    const { valor, forma } = dto;
+    // A loja informada (sem terminal) é uma loja viva DESTA empresa (V86) — conferida antes de qualquer resposta.
+    if (dto.unidadeId) await this.exigirLojaDaEmpresa(tenantId, dto.unidadeId);
     const id = chaveDaCobranca(dto.chave) ? uuidDeChave('pagamento-tef', tenantId, String(dto.chave)) : null;
     if (id) {
       const ja = await this.get(tenantId, id);
@@ -74,7 +62,10 @@ export class TefService {
     if (!parcela || !id) throw telaAntiga();
     // A FILIAL DA COBRANÇA SAI DO TERMINAL DO PDV (FIN-R4-03, auditoria do Financeiro, rodada 4), como a venda já faz: antes a
     // cobrança nascia sem loja e a maquininha de OUTRA filial a pegava primeiro (o cliente da filial A pagava no pinpad da B).
-    const unidadeId = await this.lojaDaCobranca(tenantId, terminalId ?? null, dto.unidadeId ?? null);
+    const unidadeId = await this.lojaDaCobranca(tenantId, terminalId ?? null, dto.unidadeId);
+    // A loja da cobrança é a do terminal (FIN-R4-03): outra informada junto é recusada (rodada 13), nunca trocada em silêncio.
+    if (dto.unidadeId && unidadeId !== dto.unidadeId)
+      throw new BadRequestException({ message: 'A loja informada não é a do terminal deste PDV.', code: 'TEF_LOJA_INVALIDA' });
     // UMA COBRANÇA APTA POR PARCELA DA VENDA (FIN-R10-01, auditoria do Financeiro, rodada 10): a venda com R$ 20,00 aprovados e a 2ª
     // parcela em aberto voltava em DUAS abas (a aba duplicada copia a sessão); retomada nas duas, cada uma mandava a parcela com uma
     // chave diferente (o sufixo é por tentativa) e as duas cobranças iam ao pinpad — R$ 71,80 numa venda de R$ 45,90. A trava da
@@ -88,7 +79,7 @@ export class TefService {
   private criarNaParcela(
     tenantId: string,
     atorId: string,
-    dto: { parcelas?: number; comandaId?: string },
+    dto: { parcelas: number },
     c: { id: string; unidadeId: string | null; valor: string; forma: string; parcela: { venda: string; parte: number } },
   ): Promise<any> {
     return this.db.transaction(async (tx: any) => {
@@ -136,10 +127,12 @@ export class TefService {
           id: c.id,
           tenantId,
           unidadeId: c.unidadeId,
-          comandaId: dto.comandaId ?? null,
+          // A cobrança nasce SEM comanda, sempre (FIN-R13-02): a venda se liga depois, pelo vínculo condicional à chave da venda
+          // (`vincularTefNaVenda`, `vincularComanda`) — a primeira gravação nunca junta a chave de uma venda à comanda de outra.
+          comandaId: null,
           valor: c.valor,
           forma: c.forma,
-          parcelas: Number(dto.parcelas) || 1,
+          parcelas: dto.parcelas,
           provedor: cfg.provedor,
           status: 'pendente',
           criadoPorId: atorId,
@@ -168,6 +161,15 @@ export class TefService {
       .where(and(eq(equipamento.id, terminalId), eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'pdv'), eq(equipamento.ativo, true)));
     if (!t) throw new BadRequestException('Terminal de PDV inválido ou inativo.');
     return t.unidadeId ?? informada;
+  }
+
+  /** A loja informada no corpo (sem terminal, na configuração): viva e DESTA empresa (V86) — senão 400, nada gravado. */
+  async exigirLojaDaEmpresa(tenantId: string, unidadeId: string): Promise<void> {
+    const r: any = await this.db.execute(
+      sql`select 1 from unidade where id = ${unidadeId} and tenant_id = ${tenantId} and deleted_at is null limit 1`,
+    );
+    if (!(r.rows ?? r).length)
+      throw new BadRequestException({ message: 'Loja inválida: não é uma loja ativa desta empresa.', code: 'TEF_LOJA_INVALIDA' });
   }
 
   /** A cobrança que já existe com esta chave vale para a repetição só com o mesmo valor e a mesma forma (FIN-R3-01). */
@@ -306,13 +308,25 @@ export class TefService {
   ) {
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
+    // A COBRANÇA SEM VENDA (chave da venda e comanda nulas — de antes da mig 535) SÓ O GESTOR CANCELA, em qualquer situação (FIN-R13-01,
+    // rodada 13): ela para a loja inteira (`exigirSemCobrancaSemVenda`) até alguém conferir NA MAQUININHA. Antes a pendente saía por
+    // dois caminhos sem gestor — o tempo esgotado do PDV (a repetição de uma chave antiga devolvia a pendente antiga, e o PDV a
+    // cancelava com o perfil de execução) e o cancelamento manual de quem não é gestor (a regra só pedia gestor fora de "pendente").
+    // A regra vai na PRÓPRIA instrução (V43): a gravação de quem não é gestor só pega a cobrança COM venda.
+    const comVenda = sql`(${pagamentoTef.chaveVenda} is not null or ${pagamentoTef.comandaId} is not null)`;
+    const semVenda = p.chaveVenda == null && p.comandaId == null;
     if (opcoes.soPendente) {
+      // A pendente MODERNA (com a venda) continua saindo pelo tempo esgotado do PDV; a sem venda volta com a situação, sem gravar.
       const [cancelada] = await this.db
         .update(pagamentoTef)
         .set({ status: 'cancelado', canceladoEm: new Date() })
-        .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'pendente')))
+        .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, 'pendente'), comVenda))
         .returning();
-      if (!cancelada) return { ...((await this.get(tenantId, id)) ?? p), cancelado: false };
+      if (!cancelada) {
+        const agora = (await this.get(tenantId, id)) ?? p;
+        const aindaSemVenda = agora.chaveVenda == null && agora.comandaId == null;
+        return { ...agora, cancelado: false, ...(aindaSemVenda ? { semVenda: true, painel: CAMINHO_DO_PAINEL_TEF } : {}) };
+      }
       await this.auditoria.registrar({
         tenantId,
         atorId,
@@ -327,6 +341,10 @@ export class TefService {
     }
     if (p.status === 'cancelado')
       throw new BadRequestException('Pagamento já cancelado.');
+    if (semVenda && !opcoes.gestor)
+      throw new ForbiddenException(
+        `Esta cobrança não tem venda ligada (de antes da atualização do sistema). Só o gestor a marca como cancelada, depois de conferir (ou estornar) na maquininha, em ${CAMINHO_DO_PAINEL_TEF}.`,
+      );
     if (p.status !== 'pendente' && !opcoes.gestor)
       throw new ForbiddenException(
         'Esta cobrança já foi para a maquininha. Só o gestor a marca como cancelada, depois de conferir (ou estornar) na maquininha.',
@@ -334,8 +352,16 @@ export class TefService {
     const [row] = await this.db
       .update(pagamentoTef)
       .set({ status: 'cancelado', canceladoEm: new Date() })
-      // Gravação condicional: a situação lida é a que se cancela (o resultado da maquininha que chegou no meio não some).
-      .where(and(eq(pagamentoTef.id, id), eq(pagamentoTef.tenantId, tenantId), eq(pagamentoTef.status, p.status)))
+      // Gravação condicional: a situação lida é a que se cancela (o resultado da maquininha que chegou no meio não some). Quem não é
+      // gestor só cancela a pendente COM venda — a regra na instrução (V43), não só no `if` de cima.
+      .where(
+        and(
+          eq(pagamentoTef.id, id),
+          eq(pagamentoTef.tenantId, tenantId),
+          eq(pagamentoTef.status, p.status),
+          opcoes.gestor ? sql`true` : and(eq(pagamentoTef.status, 'pendente'), comVenda),
+        ),
+      )
       .returning();
     if (!row) throw new BadRequestException('A situação deste pagamento mudou agora. Atualize e confira antes de cancelar.');
     await this.auditoria.registrar({
@@ -379,6 +405,8 @@ export class TefService {
   // confirma o recebimento (`confirmarRecebimento`) antes do pinpad; a reserva de lote que ninguém confirmou em 2 minutos
   // (o agente perdeu a resposta e o disco) volta para a fila.
   async reservarPendentes(tenantId: string, unidadeId: string | null, limite = 20, lote?: string | null) {
+    // O teto da reserva (rodada 13): o agente nunca leva mais que `LIMITE_MAXIMO_DA_RESERVA` por leitura, venha o que vier.
+    limite = Math.min(Math.max(Math.trunc(Number(limite)) || 1, 1), LIMITE_MAXIMO_DA_RESERVA);
     const daLoja = await this.filtroDaLojaDoAgente(tenantId, unidadeId);
     const comLote = loteDoAgente(lote);
     if (comLote) {
@@ -393,9 +421,12 @@ export class TefService {
         .update(pagamentoTef)
         .set(comLote ? { status: 'processando', reservaLote: lote!, reservadoEm: new Date() } : { status: 'processando' })
         .where(
+          // A SEM VENDA NUNCA VAI À MAQUININHA (FIN-R13-01, rodada 13): a pendente sem a chave da venda é a de antes da mig 535 — o
+          // agente a reservava, o "negado" a tirava das aptas e a loja se liberava sem o gestor. Fica para o gestor, no painel TEF.
+          // A condição no `where` da reserva (V84): a sem venda não ocupa o lugar das outras no `limit`.
           sql`${pagamentoTef.id} in (
             select id from pagamento_tef
-             where tenant_id = ${tenantId} and status = 'pendente'
+             where tenant_id = ${tenantId} and status = 'pendente' and chave_venda is not null
                ${daLoja}
              order by criado_em
              limit ${limite}
@@ -456,24 +487,22 @@ export class TefService {
   }
 
   // Resultado da maquininha reportado pelo agente do edge.
-  async resultado(
-    tenantId: string,
-    id: string,
-    dto: {
-      status: 'aprovado' | 'negado';
-      nsu?: string;
-      autorizacao?: string;
-      bandeira?: string;
-      mensagem?: string;
-    },
-  ) {
+  async resultado(tenantId: string, id: string, corpo: unknown) {
+    // O resultado pela porta do TEF (rodada 13 — V20): situação EXATA aprovado/negado (antes, qualquer outra virava "negado" calada e
+    // tirava a cobrança das aptas), a aprovação com o NSU, os textos com tamanho limitado. O simulador passa pela mesma regra.
+    const dto = resultadoDaMaquininha(corpo);
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
-    const status = dto.status === 'aprovado' ? 'aprovado' : 'negado';
+    const status = dto.status;
     // A MESMA resposta repetida (FIN-R2-26): o agente manda de novo quando a primeira resposta se perdeu na rede. Ela já
     // está gravada — devolve a linha, sem erro; antes vinha "não está pendente" e o agente não sabia se tinha chegado.
     const mesma = (x: any) => x.status === status && (x.nsu ?? null) === (dto.nsu ?? null);
     if (mesma(p)) return p;
+    // A SEM VENDA AINDA PENDENTE não recebe resultado (FIN-R13-01, rodada 13): ninguém a mandou ao pinpad (a reserva não a pega mais) —
+    // um "negado" a tirava das aptas e liberava a loja sem o gestor. A sem venda já `processando` (reservada antes da atualização)
+    // segue recebendo o resultado real da maquininha. A regra também na gravação (V43).
+    const semVendaPendente = (x: any) => x.chaveVenda == null && x.comandaId == null && x.status === 'pendente';
+    if (semVendaPendente(p)) throw this.resultadoSemVenda(p);
     if (p.status !== 'pendente' && p.status !== 'processando')
       throw new BadRequestException('Pagamento não está pendente.');
     const [row] = await this.db
@@ -493,6 +522,7 @@ export class TefService {
           eq(pagamentoTef.id, id),
           eq(pagamentoTef.tenantId, tenantId),
           inArray(pagamentoTef.status, ['pendente', 'processando']),
+          sql`not (${pagamentoTef.chaveVenda} is null and ${pagamentoTef.comandaId} is null and ${pagamentoTef.status} = 'pendente')`,
         ),
       )
       .returning();
@@ -500,9 +530,44 @@ export class TefService {
       // Perdeu a corrida para a MESMA resposta (o reenvio chegou junto da primeira): já está gravada, não é erro.
       const atual = await this.get(tenantId, id);
       if (atual && mesma(atual)) return atual;
+      if (atual && semVendaPendente(atual)) throw this.resultadoSemVenda(atual);
       throw new BadRequestException('Pagamento não está pendente.');
     }
     return row;
+  }
+
+  /**
+   * O simulador do painel (gestor): aprova ou nega como se fosse o pinpad — SÓ a cobrança do provedor de TESTE (`mock`), rodada 13. Antes
+   * qualquer gestor "aprovava" a cobrança de um provedor de verdade sem cartão nenhum (e qualquer situação virava "aprovado"). Passa pela
+   * MESMA regra do resultado do agente (a sem venda pendente é recusada).
+   */
+  async simular(tenantId: string, id: string, status: 'aprovado' | 'negado') {
+    const p = await this.get(tenantId, id);
+    if (!p) throw new NotFoundException('Pagamento não encontrado');
+    if (p.provedor !== 'mock')
+      throw new ConflictException({
+        message: 'O simulador só vale para a maquininha de teste. Esta cobrança é de uma maquininha de verdade: o resultado vem dela.',
+        code: 'TEF_SIMULADOR_SO_TESTE',
+      });
+    return this.resultado(tenantId, id, {
+      status,
+      nsu: String(Date.now()).slice(-9),
+      autorizacao: '123456',
+      bandeira: 'VISA',
+      mensagem: 'Simulado',
+    });
+  }
+
+  /** 409 do resultado para a sem venda ainda pendente (FIN-R13-01): ninguém a mandou à maquininha; o gestor confere no painel. */
+  private resultadoSemVenda(p: any): ConflictException {
+    return new ConflictException({
+      message: `Esta cobrança não tem venda ligada e não foi mandada à maquininha: nenhum resultado vale para ela. Um gestor confere em ${CAMINHO_DO_PAINEL_TEF}.`,
+      code: 'TEF_COBRANCA_SEM_VENDA',
+      details: {
+        cobrancas: [{ id: p.id, valor: Number(p.valor), forma: p.forma, status: p.status, criadoEm: p.criadoEm, nsu: p.nsu ?? null }],
+        painel: CAMINHO_DO_PAINEL_TEF,
+      },
+    });
   }
 
   // ===== Config =====

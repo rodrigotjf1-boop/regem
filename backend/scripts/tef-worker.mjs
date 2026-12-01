@@ -26,6 +26,24 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+/**
+ * Os campos do resultado que vão à API (rodada 13 — a porta do TEF, `backend/src/modules/tef/porta-do-tef.ts` › `CAMPOS_DA_PORTA.resultado`):
+ * a situação, o NSU, a autorização, a bandeira e a mensagem. O resto do que o provedor devolver não sai daqui.
+ */
+export function camposDoResultado(r) {
+  const corpo = {};
+  for (const k of ['status', 'nsu', 'autorizacao', 'bandeira', 'mensagem']) {
+    let v = r?.[k];
+    if (v === undefined) continue;
+    // O provedor pode devolver o NSU ou a autorização em número: a API recebe texto (a recusa viraria conflito de uma aprovação real).
+    if (typeof v === 'number' && k !== 'status') v = String(v);
+    // A mensagem de erro do provedor pode ser longa: vai o começo (a API recusa acima de 1.000 caracteres).
+    if (k === 'mensagem' && typeof v === 'string' && v.length > 1000) v = v.slice(0, 1000);
+    corpo[k] = v;
+  }
+  return corpo;
+}
+
 /** Erro de HTTP da API, com o código (4xx = a API recusou de vez; o resto = repetir). */
 export class ErroDaApi extends Error {
   constructor(caminho, status) {
@@ -113,7 +131,9 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console, gerarLo
 
   async function entregar(id, r) {
     try {
-      await api(`/tef/${id}/resultado`, { method: 'POST', body: r });
+      // Só os campos que a API aceita no resultado (rodada 13 — a porta do TEF recusa campo de fora com 400): o que mais o provedor
+      // devolver fica no arquivo, não vai à API.
+      await api(`/tef/${id}/resultado`, { method: 'POST', body: camposDoResultado(r) });
       resultados.tirar(id);
       return 'entregue';
     } catch (e) {

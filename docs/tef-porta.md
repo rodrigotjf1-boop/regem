@@ -1,0 +1,74 @@
+# A porta do TEF — o que cada rota aceita
+
+Rodada 13 da auditoria do Financeiro (01/12/2026), achados FIN-R13-01 e FIN-R13-02 e a varredura da classe: **a API aceitava o que a
+tela e o agente nunca mandam**. Cada rota do TEF lê o corpo (e a consulta) por `backend/src/modules/tef/porta-do-tef.ts`: só os campos
+que quem chama manda de fato, cada um com a regra exata; o resto é recusado **antes de qualquer gravação**, com o código e o motivo.
+
+Quem manda:
+
+- **PDV**: `frontend/src/app/pdv/page.tsx` pelo `frontend/src/lib/api.ts`.
+- **Painel**: `frontend/src/app/tef/page.tsx`, em Financeiro › TEF / maquininha.
+- **Agente**: `backend/scripts/tef-worker.mjs`, no servidor da loja.
+
+Os testes estão em `backend/src/modules/tef/tef-porta-pg.spec.ts`, salvo onde outro arquivo é indicado.
+
+## `POST /tef/pagamentos` — criar a cobrança
+
+O PDV manda `{ valor, forma, chave }`.
+
+| Campo | Quem manda | Regra da API | Recusa | Teste |
+|---|---|---|---|---|
+| `valor` | PDV: número `centavos / 100` | Número finito, maior que zero, até R$ 999.999,99, com no máximo 2 casas. Nada é arredondado calado. | 400 `TEF_VALOR_INVALIDO` | "criar" › valor negativo, zero, em texto, com 3 casas, acima do teto |
+| `forma` | PDV: `credito`, `debito` ou `pix` (`formaDaMaquininha`) | Exata. Antes, a inválida ou ausente virava crédito sem aviso. | 400 `TEF_FORMA_INVALIDA` | "criar" › forma inválida, forma ausente |
+| `chave` | PDV: `<venda>:p<parte>:<tentativa>` | Sem a parcela (ou sem chave): a tela antiga. A chave que já existe devolve a mesma cobrança. | 409 `TEF_TELA_ANTIGA` | `tef-venda-r5-pg.spec.ts` › "FIN-R12 (I1)" |
+| `parcelas` | ninguém | Ausente vale 1. No crédito, inteiro de 1 a `PARCELAS_MAXIMAS_NO_CREDITO`, que é 1 porque o PDV não parcela (a mesma regra dos dois lados, V74). Débito e Pix: só 1. Antes, `Number(x) \|\| 1` aceitava -3 e 999. | 400 `TEF_PARCELAS_INVALIDAS` | "criar" › -3, 999, 1,5, em texto, crédito em 2, débito em 2 |
+| `unidadeId` | ninguém (a loja sai do terminal) | Uuid de uma loja viva desta empresa (V86). Com terminal, tem de ser a loja dele. | 400 `TEF_LOJA_INVALIDA` | "criar" › não é uuid, de outra empresa, apagada, diferente da do terminal |
+| `comandaId` | ninguém (só o PDV antigo mandava) | Com a chave da parcela, a linha nasceria com a venda A e a comanda B (**FIN-R13-02**). Sem a chave da parcela, é a tela antiga. A inserção grava `comanda_id` nulo sempre; a venda se liga depois, pelo vínculo condicional. | 409 `TEF_COMANDA_NA_CRIACAO` ou 409 `TEF_TELA_ANTIGA` | "FIN-R13-02" (comanda que existe e que não existe) |
+| `usarAnterior`, `anterioresConferidas` | a aba da rodada 11 | A tela antiga. | 409 `TEF_TELA_ANTIGA` | "criar" › a resposta do operador da aba antiga |
+| qualquer outro campo | ninguém | — | 400 `TEF_CAMPO_NAO_ACEITO` | "criar" › campo de fora |
+| corpo que não é objeto | ninguém | — | 400 `TEF_CORPO_INVALIDO` | "criar" › corpo que não é objeto |
+
+## As outras rotas
+
+| Rota | Campo | Quem manda | Regra da API | Recusa | Teste |
+|---|---|---|---|---|---|
+| `GET /tef/pagamentos` | — | painel | Sem parâmetros. A cobrança sem venda apta vem sempre (rodada 12). | — | `tef-venda-r5-pg.spec.ts` › "FIN-R12 (I5)" |
+| `GET /tef/pagamentos/chave/:chave` | `:chave` | PDV | O formato da chave da cobrança. | 400 | `tef-maquininha-pg.spec.ts` › "FIN-R3-01" |
+| `GET /tef/pagamentos/:id` | `:id` | PDV | Uuid. Antes, um texto chegava ao banco e voltava 500. | 400 `TEF_ID_INVALIDO` | "consulta: id que não é uuid" |
+| `POST /tef/pagamentos/:id/vincular` | `comandaId` | PDV: `{ comandaId }` | Uuid de uma comanda desta empresa. O vínculo é condicional à chave da venda (rodada 12). | 400 / 404 / 409 | `tef-venda-filial-pg.spec.ts`; "vincular" |
+| | outro campo, `:id` | ninguém | — | 400 `TEF_CAMPO_NAO_ACEITO` / `TEF_ID_INVALIDO` | "vincular: campo de fora", "id que não é uuid" |
+| `POST /tef/pagamentos/:id/cancelar` | `soPendente` | PDV: `true` (tempo esgotado); painel: `{}` | Booleano de verdade. Antes, "true" em texto caía no cancelamento MANUAL. | 400 `TEF_CAMPO_INVALIDO` | "cancelar: soPendente em texto" |
+| | (a cobrança sem venda) | — | **FIN-R13-01**: só o gestor cancela. Com `soPendente`, volta `cancelado: false` e `semVenda: true`, sem gravar. O manual de quem não é gestor é 403. A regra também na instrução (V43). A pendente moderna segue saindo pelo tempo esgotado e pelo operador. | 403 | "FIN-R13-01 (a)", "(b)", "(controle)" |
+| | outro campo, `:id` | ninguém | — | 400 | "cancelar: campo de fora", "id" |
+| `POST /tef/pagamentos/:id/simular` | `status` | painel (gestor): `aprovado` ou `negado` | Exato. Antes, qualquer outro virava "aprovado". | 400 `TEF_STATUS_INVALIDO` | "simular: situação desconhecida", "sem situação" |
+| | (o provedor da cobrança) | — | Só a cobrança do provedor de teste (`mock`). A de verdade só recebe o resultado da maquininha. | 409 `TEF_SIMULADOR_SO_TESTE` | "simular" › provedor de verdade |
+| | `nsu` e outros campos | ninguém | Antes, o NSU vinha do corpo. | 400 `TEF_CAMPO_NAO_ACEITO` | "simular: NSU no corpo" |
+| `GET /tef/config/pdv`, `GET /tef/config` | — | PDV e painel | Sem corpo. | — | — |
+| `PUT /tef/config` | `ativo` | painel: `{ ativo }` | Booleano (V15), obrigatório. | 400 | "configuração" › sem ativo, ativo que não é booleano |
+| | `unidadeId` | ninguém | Loja viva desta empresa (V86). | 400 `TEF_LOJA_INVALIDA` | "configuração" › loja de outra empresa, apagada |
+| | `provedor`, `terminalId` | ninguém: são da DISTRIBUIÇÃO | Antes, o provedor era ignorado e o terminal era GRAVADO. | 400 `TEF_CONFIG_DA_DISTRIBUICAO` | "configuração" › provedor, terminal; `tef-maquininha-pg.spec.ts` › "FIN-R2-30" |
+| | outro campo | ninguém | — | 400 `TEF_CAMPO_NAO_ACEITO` | "configuração" › campo de fora |
+| `GET /tef/pendentes` | `lote` | agente novo: `randomUUID()`; o antigo não manda | Formato `[A-Za-z0-9_-]{8,64}`. Antes, o inválido caía calado no caminho do agente antigo. | 400 `TEF_LOTE_INVALIDO` | "agente" › lote curto, lote com caractere de fora |
+| | outra chave na consulta | ninguém | — | 400 `TEF_CAMPO_NAO_ACEITO` | "agente" › campo de fora na consulta |
+| | (a reserva) | — | **FIN-R13-01**: nunca pega a sem venda (`chave_venda is not null` no `where`, V84) e nunca mais de 50 por leitura. | — | "FIN-R13-01 (c)", "agente" › o teto |
+| `POST /tef/lote/:lote/recebido` | `ids` | agente: os ids da reserva | Lista de uuids, até 100. Antes, o inválido era tirado calado e a lista cortada. | 400 `TEF_CAMPO_INVALIDO` / `TEF_ID_INVALIDO` | "agente" › não é lista, id que não é uuid, mais de 100 |
+| | outro campo | ninguém | — | 400 `TEF_CAMPO_NAO_ACEITO` | "agente" › campo de fora |
+| `POST /tef/:id/resultado` | `status` | agente: `aprovado` ou `negado` | Exato (V20). Antes, qualquer outro virava "negado" e liberava. | 400 `TEF_STATUS_INVALIDO` | "agente" › situação desconhecida, em maiúsculas, sem situação |
+| | `nsu` | agente: texto | Texto de até 64 caracteres, obrigatório na aprovação. O agente converte o número do provedor em texto. | 400 `TEF_NSU_AUSENTE` / `TEF_CAMPO_INVALIDO` | "agente" › aprovado sem NSU, NSU em número |
+| | `autorizacao`, `bandeira` | agente: texto | Texto de até 64 caracteres. | 400 | — |
+| | `mensagem` | agente: texto | Texto de até 1.000 caracteres. O agente manda só o começo da mensagem longa. | 400 `TEF_CAMPO_INVALIDO` | "agente" › mensagem longa |
+| | outro campo | ninguém: o agente separa só os 5 (`camposDoResultado`) | — | 400 `TEF_CAMPO_NAO_ACEITO` | "agente" › campo de fora; "o fluxo do agente passa" |
+| | (a sem venda pendente) | — | **FIN-R13-01**: ninguém a mandou ao pinpad. Vale também na instrução. A sem venda já `processando` recebe o resultado real. | 409 `TEF_COBRANCA_SEM_VENDA` | "FIN-R13-01 (c)" |
+| | `:id` | agente | Uuid. | 400 `TEF_ID_INVALIDO` | "agente" › id que não é uuid |
+
+## Os fluxos que têm de passar
+
+Rodam no mesmo spec, como controle:
+
+- **PDV e painel**: criar, repetir, consultar por id e por chave, receber o resultado, ligar a comanda, cancelar pela espera, listar, ligar o TEF e cancelar pelo gestor.
+- **Agente**: os corpos que o próprio `tef-worker.mjs` monta, inclusive com o provedor devolvendo o NSU em número e campos a mais, entram na API.
+
+Os dois passam no código antigo e no novo.
+
+O `frontend/scripts/check-balcao.mjs` › "FIN-R13" confere o outro lado (V74): o corpo da criação no PDV tem só os campos que a porta
+aceita, sem `parcelas` nem `comandaId`.
