@@ -49,6 +49,7 @@ import {
 import { canalDoCaso, posicoes, situacaoDo } from './fila';
 import { NOME_DO_NIVEL, TRIAGEM_PADRAO, casoDaLinha, ehNivel, nivelAgora, nivelAgoraSql, triagemParaATela, type Nivel } from '../../common/triagem';
 import { ajustesDaTriagemDaLoja, salvarAjustesDaTriagem } from './triagem-da-loja';
+import { sinaisConferidosPeloRegem } from './sinais-do-caso';
 import { lerRecado, recadoAtivoSql, situacaoDaEquipe } from './horario-da-equipe';
 import { lerResponsavel, responsavelNaEsperaSql, soDaGestaoSql } from '../cardapio/assuntos-do-atendente';
 import { ehGestor } from '../../auth/niveis';
@@ -176,7 +177,19 @@ export class AtendimentoService {
           return null;
         })
       : null;
-    const r = await abrirChamadoPeloRobo(this.db, (ev, p) => this.events.emit(ev, p), tenantId, unidadeId, { ...dto, foto });
+    // A TRIAGEM (T1b): o Regem confere os sinais objetivos — o pedido atrasado, o endereço com o pedido na rua, a alergia
+    // citada com o pedido na cozinha — e soma aos que vieram; vale o maior com a proposta da IA. Nunca rejeita.
+    const doRegem = await sinaisConferidosPeloRegem(this.db, tenantId, {
+      pedidoId: dto.pedidoId,
+      comEndereco: !!dto.endereco,
+      textos: [dto.mensagem, dto.resumo?.motivo, dto.resumo?.quer],
+    });
+    const sinais = [...(dto.sinais ?? []), ...doRegem];
+    const r = await abrirChamadoPeloRobo(this.db, (ev, p) => this.events.emit(ev, p), tenantId, unidadeId, {
+      ...dto,
+      foto,
+      ...(sinais.length ? { sinais } : {}),
+    });
     return this.comAPosicaoDoAjuste(tenantId, r);
   }
 

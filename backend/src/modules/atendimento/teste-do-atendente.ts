@@ -406,6 +406,8 @@ export async function casosSimuladosDoTeste(db: any, testeId: string): Promise<C
       prioridade: s.prioridade,
       recado,
       criadoEm: s.criadoEm,
+      // a triagem (mig 534): o nível de base que o caso simulado teria — a linha de antes dela não tem (vale a prioridade)
+      ...(typeof s.nivel === 'number' && s.nivel >= 1 && s.nivel <= 5 ? { nivel: s.nivel } : {}),
     });
   }
   return casos;
@@ -420,7 +422,15 @@ const ordinal = (n: number) => `${n}º`;
  */
 export function linhaDaSimulacao(sim: Simulacao, nao: AssuntoDoAtendente | null, canal?: CanalDoTeste): { texto: string; simulado: Record<string, unknown> } {
   const r: any = sim.resposta;
-  const caso = { casoId: sim.caso.id, fila: sim.caso.fila, assunto: sim.caso.assunto ?? null, prioridade: sim.caso.prioridade, recado: sim.caso.recado ?? null, criadoEm: sim.caso.criadoEm };
+  const caso = {
+    casoId: sim.caso.id,
+    fila: sim.caso.fila,
+    assunto: sim.caso.assunto ?? null,
+    prioridade: sim.caso.prioridade,
+    recado: sim.caso.recado ?? null,
+    criadoEm: sim.caso.criadoEm,
+    ...(sim.caso.nivel != null ? { nivel: sim.caso.nivel } : {}),
+  };
   const ninguem = 'Ninguém foi avisado: é um teste.';
   if (sim.resultado === 'responsavel') {
     const assunto = sim.caso.assunto as AssuntoDoAtendente;

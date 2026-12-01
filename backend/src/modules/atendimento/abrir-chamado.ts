@@ -31,7 +31,18 @@ import {
   resumoComORecado,
 } from '../cardapio/assuntos-do-atendente';
 import { fraseForaDoHorarioNoChat } from '../ponte-chat/robo-do-chat';
-import { baseDoCaso, ehNivel, lerSinais, nivelAgoraSql, nivelDaSoma, nivelDoCaso, sinaisDaPrioridade, type Sinal } from '../../common/triagem';
+import {
+  baseDoCaso,
+  ehNivel,
+  lerSinais,
+  nivelAgora,
+  nivelAgoraSql,
+  nivelDaSoma,
+  nivelDoCaso,
+  sinaisDaPrioridade,
+  type Nivel,
+  type Sinal,
+} from '../../common/triagem';
 import { ajustesDaTriagemDaLoja } from './triagem-da-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -277,25 +288,32 @@ export function naFilaDaEquipeSql(a: string): SQL {
 
 /**
  * A POSIÇÃO que um caso NA FILA teria (o teste do atendente, F4 — mig 382 —, sem gravar caso nenhum): a conta de
- * `posicaoNaFila` para um caso da loja `unidadeId` (null = a empresa toda), com a `prioridade` e criado em `criadoEm` —
- * quantos casos da fila vêm antes dele (urgente primeiro, depois o mais antigo), +1. `criadoEm` null = um caso NOVO, mais
- * novo que todos (sem comparar o relógio do servidor com o do banco). Nunca rejeita: sem posição, null.
+ * `posicaoNaFila` para um caso da loja `unidadeId` (null = a empresa toda), com o nível de base `nivel` (a TRIAGEM, mig 534) e
+ * criado em `criadoEm` — quantos casos da fila vêm antes dele (o nível de agora, depois quem espera há mais tempo), +1.
+ * `criadoEm` null = um caso NOVO, mais novo que todos (sem comparar o relógio do servidor com o do banco). Nunca rejeita: sem
+ * posição, null.
  */
 export async function posicaoDeUmCaso(
   db: any,
   tenantId: string,
   unidadeId: string | null,
-  prioridade: Prioridade,
+  nivel: Nivel,
   criadoEm: Date | null,
 ): Promise<{ posicao: number | null; comAlguem: false }> {
   try {
+    const ajustes = await ajustesDaTriagemDaLoja(db, tenantId, unidadeId);
+    const agora = new Date();
+    // O caso simulado também sobe pela espera, como os de verdade (desde que "abriu").
+    const meu = criadoEm
+      ? nivelAgora({ nivel, tipo: null, prioridade: null, sinais: null, nivelDesde: criadoEm, criadoEm }, agora, ajustes).nivel
+      : nivel;
+    const doO = nivelAgoraSql('o', agora, ajustes);
     const antes = criadoEm ? sql`o.criado_em <= ${criadoEm.toISOString()}::timestamptz` : sql`true`;
     const r: any = await db.execute(sql`
       select count(*)::int + 1 as posicao from atendimento_chamado o
        where o.tenant_id = ${tenantId} and ${naFilaDaEquipeSql('o')}
          and (${unidadeId}::uuid is null or o.unidade_id = ${unidadeId}::uuid or o.unidade_id is null)
-         and ((o.prioridade = 'urgente' and ${prioridade}::text <> 'urgente')
-              or (o.prioridade = ${prioridade}::text and ${antes}))`);
+         and ((${doO}) < ${meu}::int or ((${doO}) = ${meu}::int and ${antes}))`);
     const row = (r?.rows ?? r ?? [])[0];
     return { posicao: row?.posicao ?? null, comAlguem: false };
   } catch {
@@ -320,6 +338,8 @@ export type CasoSimulado = {
   recado?: Recado | null;
   /** ISO. */
   criadoEm: string;
+  /** A TRIAGEM (mig 534): o nível de base que o caso teria (a proposta da IA, os sinais e o tipo). Sem ele, pela prioridade. */
+  nivel?: number;
 };
 
 export type Simulacao = {
@@ -387,9 +407,15 @@ export async function simularChamadoPeloRobo(
   }
   const tipoDoChamado = TIPOS_DO_CHAMADO.includes(dados.tipo ?? '') ? (dados.tipo as string) : 'humano';
   const urgente = dados.prioridade === 'urgente';
+  // A TRIAGEM (mig 534): o nível que o caso teria — a mesma regra do caminho de verdade (a proposta da IA, os sinais, o tipo).
+  const novo = triagemDoCasoNovo(dados, tipoDoChamado);
 
   if (anterior) {
-    const caso: CasoSimulado = { ...anterior, prioridade: urgente ? 'urgente' : anterior.prioridade };
+    const baseAntes: Nivel = ehNivel(anterior.nivel)
+      ? (Number(anterior.nivel) as Nivel)
+      : baseDoCaso({ nivel: null, tipo: tipoDoChamado, prioridade: anterior.prioridade, sinais: null });
+    const nivel = nivelDaSoma({ base: baseAntes, nivelManual: null, novoNivel: novo.nivel, novosSinais: novo.sinais ?? [] }) ?? baseAntes;
+    const caso: CasoSimulado = { ...anterior, prioridade: urgente ? 'urgente' : anterior.prioridade, nivel };
     // O WhatsApp diz `jaAberto`; o Direct responde sem ele (como o caminho de cada um).
     const base = { ok: true as const, id: caso.id, prioridade: caso.prioridade, ...(opcoes.canal === 'whatsapp' ? { jaAberto: true as const } : {}) };
     const recado = caso.recado && new Date(caso.recado.ate).getTime() > agora.getTime() ? caso.recado : null;
@@ -404,13 +430,21 @@ export async function simularChamadoPeloRobo(
         situacao,
       };
     }
-    const pos = await posicaoDeUmCaso(db, tenantId, unidadeId, caso.prioridade, new Date(caso.criadoEm));
+    const pos = await posicaoDeUmCaso(db, tenantId, unidadeId, nivel, new Date(caso.criadoEm));
     return { resposta: { ...base, ...pos }, resultado: 'equipe', caso, somou: true, tipoDoChamado, situacao: null };
   }
 
   const situacao = await situacaoAgora();
   const recado = recadoDaSituacao(situacao, agora);
-  const caso: CasoSimulado = { id: novoId(), fila: 'equipe', assunto: null, prioridade: urgente ? 'urgente' : 'normal', recado, criadoEm: agora.toISOString() };
+  const caso: CasoSimulado = {
+    id: novoId(),
+    fila: 'equipe',
+    assunto: null,
+    prioridade: urgente ? 'urgente' : 'normal',
+    recado,
+    criadoEm: agora.toISOString(),
+    nivel: novo.nivel,
+  };
   if (recado)
     return {
       resposta: { ok: true, id: caso.id, prioridade: caso.prioridade, comAlguem: false, ...doRecado(recado, situacao) },
@@ -420,7 +454,7 @@ export async function simularChamadoPeloRobo(
       tipoDoChamado,
       situacao,
     };
-  const pos = await posicaoDeUmCaso(db, tenantId, unidadeId, caso.prioridade, null);
+  const pos = await posicaoDeUmCaso(db, tenantId, unidadeId, novo.nivel, null);
   return { resposta: { ok: true, id: caso.id, prioridade: caso.prioridade, ...pos }, resultado: 'equipe', caso, somou: false, tipoDoChamado, situacao };
 }
 

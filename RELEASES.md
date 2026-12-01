@@ -13,6 +13,9 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **A triagem — T1b-1, os sinais que o Regem confere (01/12; Q2 do atendente; sem migration).** O pedido atrasado, o endereço
+  com o pedido na rua, a alergia citada com o pedido na cozinha e as mensagens seguidas sem resposta sobem o nível do caso.
+  **Só nuvem** (o robô, a entrada do WhatsApp e o teste do atendente rodam na nuvem) — sem `.zip` próprio nem `.exe`.
 - **A triagem da Central de Atendimento — T1, o servidor (01/12; Q2 do atendente; mig 534, nos DOIS lados — não é só-nuvem;
   instruções .f49).** O nível de cada caso (Imediato a Não urgente), a fila por nível e espera, o "Mudar o nível" e os ajustes
   da triagem. **`.zip`** (a fila e o "Mudar o nível" do servidor da loja, e a mig 534 no banco dela: as colunas novas do

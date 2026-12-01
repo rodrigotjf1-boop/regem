@@ -7,7 +7,8 @@ import * as schema from '../../db/schema';
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { AtendimentoService } from './atendimento.service';
-import { abrirChamadoPeloRobo, clienteRespondeu, posicaoNaFila } from './abrir-chamado';
+import { abrirChamadoPeloRobo, clienteRespondeu, posicaoDeUmCaso, posicaoNaFila } from './abrir-chamado';
+import { conferirMensagensSeguidas, sinaisConferidosPeloRegem } from './sinais-do-caso';
 import { compararNaFila } from './fila';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { TRIAGEM_PADRAO, casoDaLinha, nivelAgora, nivelAgoraSql, sinal, type AjustesDaTriagem } from '../../common/triagem';
@@ -488,5 +489,68 @@ descrever('fila da central de atendimento (Postgres)', () => {
     l = await linhas();
     expect(l.map((x: any) => x.unidade_id)).toEqual([null]);
     expect((await svc.ajustesDaTriagem(gerente(), lojaB)).triagem.alvos[2]).toBe(2);
+  });
+
+  it('triagem T1b — o Regem confere os sinais ao abrir: a alergia citada com o pedido na cozinha sobe; o pedido que saiu, não', async () => {
+    const pedido = async (status: string) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, itens, total, status, display_id)
+           values ($1, $2, 'cardapio', 'entrega', '[]', 10, $3, '77') returning id`,
+          [T, lojaA, status],
+        )
+      )[0].id as string;
+    const naCozinha = await pedido('confirmado');
+    const saiu = await pedido('despachado');
+    const abrir = (telefone: string, pedidoId: string) =>
+      svc.abrirPeloRobo(T, lojaA, { tipo: 'humano', telefone, pedidoId, nivel: 4, mensagem: 'Motivo: o filho tem alergia a camarão' } as any);
+    const a: any = await abrir('21977771111', naCozinha);
+    const b: any = await abrir('21977772222', saiu);
+    const lidos = Object.fromEntries((await q(`select id, nivel, sinais from atendimento_chamado where id = any($1)`, [[a.id, b.id]])).map((x: any) => [x.id, x]));
+    expect(lidos[a.id].nivel).toBe(2); // a IA propôs Pouco urgente; o sinal pede Muito urgente — vale o maior
+    expect(lidos[a.id].sinais.map((s: any) => s.codigo)).toEqual(['alergia_com_pedido']);
+    expect(lidos[b.id]).toMatchObject({ nivel: 4, sinais: null });
+    // o endereço novo de um pedido que já saiu (o caso nasce com o endereço)
+    expect((await sinaisConferidosPeloRegem(db, T, { comEndereco: true, textos: [] })).map((s) => s.codigo)).toEqual(['endereco_na_rua']);
+    // pedido que não existe / de outra empresa: nada (e nunca rejeita)
+    expect(await sinaisConferidosPeloRegem(db, randomUUID(), { pedidoId: naCozinha, textos: ['alergia'] })).toEqual([]);
+  });
+
+  it('triagem T1b — mensagens seguidas sem resposta (TR-12) com o caso aberto sobem para Muito urgente, uma vez; sem caso, nada', async () => {
+    const tel = '21988883333';
+    const r: any = await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: tel, nivel: 4 } as any);
+    const agora = new Date();
+    const em = (s: number) => new Date(agora.getTime() + s * 1000);
+    const tres = [
+      { direcao: 'saida' as const, texto: 'Chamei a equipe', em: em(-100) },
+      { direcao: 'entrada' as const, texto: 'oi?', em: em(-60) },
+      { direcao: 'entrada' as const, texto: '??', em: em(-30) },
+      { direcao: 'entrada' as const, texto: 'alguém?', em: em(-1) },
+    ];
+    let leu = 0;
+    const ler = () => (leu++, tres);
+    expect(await conferirMensagensSeguidas(db, emitir, T, '5521988883333', ler, agora)).toBe(true); // a chave do telefone
+    const [c] = await q(`select nivel, sinais from atendimento_chamado where id = $1`, [r.id]);
+    expect(c.nivel).toBe(2);
+    expect(c.sinais.map((s: any) => s.codigo)).toEqual(['mensagens_seguidas']);
+    // de novo: o sinal já está no caso — não relê a conversa nem sobe outra vez
+    expect(await conferirMensagensSeguidas(db, emitir, T, tel, ler, agora)).toBe(false);
+    expect(leu).toBe(1);
+    // duas mensagens não bastam; sem caso aberto, nem lê a conversa
+    const outro: any = await abrirChamadoPeloRobo(db, emitir, T, lojaA, { tipo: 'humano', telefone: '21988884444', nivel: 4 } as any);
+    expect(await conferirMensagensSeguidas(db, emitir, T, '21988884444', () => tres.slice(0, 3), agora)).toBe(false);
+    expect((await q(`select nivel from atendimento_chamado where id = $1`, [outro.id]))[0].nivel).toBe(4);
+    let leuSemCaso = false;
+    const lerSemCaso = () => ((leuSemCaso = true), tres);
+    expect(await conferirMensagensSeguidas(db, emitir, T, '21900000000', lerSemCaso, agora)).toBe(false);
+    expect(leuSemCaso).toBe(false);
+  });
+
+  it('triagem T1b — a posição simulada do teste do atendente conta pelo nível (o mesmo da fila)', async () => {
+    await chamado({ prioridade: 'urgente', criado_em: new Date(Date.now() - 60_000) }); // Muito urgente
+    await chamado({ tipo: 'humano', criado_em: new Date(Date.now() - 120_000) }); // Pouco urgente
+    expect((await posicaoDeUmCaso(db, T, lojaA, 3, null)).posicao).toBe(2); // Urgente: depois do Muito urgente
+    expect((await posicaoDeUmCaso(db, T, lojaA, 4, null)).posicao).toBe(3); // Pouco urgente novo: depois dos dois
+    expect((await posicaoDeUmCaso(db, T, lojaA, 1, null)).posicao).toBe(1);
   });
 });
