@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Header, Param, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, Param, Put, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -9,6 +9,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { ModuloService } from '../modulo/modulo.service';
 import { TelaSenhasService } from './tela-senhas.service';
 import { TelaAtual, TelaSenhasGuard } from './tela-senhas.guard';
+import { MAX_PAGINAS_DO_QUADRO } from './tela-senhas.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -29,16 +30,21 @@ export class TelaSenhasPublicoController {
   @Get()
   @UseGuards(TelaSenhasGuard)
   @Header('Cache-Control', 'no-store')
-  async quadro(@TelaAtual() tela: any) {
+  async quadro(@TelaAtual() tela: any, @Query('pagina') pagina?: string) {
     if (!(await this.modulos.ativo(tela.tenantId, tela.unidadeId ?? null, 'kds')))
       throw new ForbiddenException('O KDS está desligado nesta loja: a tela de senhas volta quando ele for ligado.');
-    return this.service.quadro({
-      id: tela.id,
-      tenantId: tela.tenantId,
-      unidadeId: tela.unidadeId ?? null,
-      nome: tela.nome,
-      telaTamanhos: tela.telaTamanhos,
-    });
+    // `pagina` (rodada 4, KDS-R1-13): as páginas seguintes do quadro, quando uma coluna passa do teto de uma resposta.
+    const p = Number(pagina);
+    return this.service.quadro(
+      {
+        id: tela.id,
+        tenantId: tela.tenantId,
+        unidadeId: tela.unidadeId ?? null,
+        nome: tela.nome,
+        telaTamanhos: tela.telaTamanhos,
+      },
+      Number.isInteger(p) && p > 0 && p < MAX_PAGINAS_DO_QUADRO ? p : 0,
+    );
   }
 }
 

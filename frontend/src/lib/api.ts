@@ -1245,7 +1245,20 @@ export const api = {
   },
   kdsAvisoCiente: (id: string, kdsId?: string | null) =>
     req(`/kds/avisos/${id}/ciente`, { method: 'POST', body: JSON.stringify(kdsId ? { kdsId } : {}) }),
-  kdsAvisosHistorico: (horas?: number) => req(`/kds/avisos/historico${horas ? `?horas=${horas}` : ''}`),
+  // Rodada 4, KDS-R4-10: o filtro e a régua da tela (o KDS e os tipos que ela recebe) vão ANTES da página; `antes` = a seguinte.
+  kdsAvisosHistorico: (
+    horas?: number,
+    o: { kds?: string | null; tipos?: string[]; situacao?: string; antes?: string | null } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (horas) qs.set('horas', String(horas));
+    if (o.kds) qs.set('kds', o.kds);
+    if (o.tipos) qs.set('tipos', o.tipos.join(','));
+    if (o.situacao) qs.set('situacao', o.situacao);
+    if (o.antes) qs.set('antes', o.antes);
+    const s = qs.toString();
+    return req(`/kds/avisos/historico${s ? `?${s}` : ''}`);
+  },
   // Fase E — roteamento: define o próximo KDS da cadeia (ao avançar o card migra).
   setProximoKds: (id: string, proximoKdsId: string | null) =>
     req(`/equipamento/${id}/proximo-kds`, { method: 'PATCH', body: JSON.stringify({ proximoKdsId }) }),
@@ -2764,8 +2777,12 @@ export const api = {
   parearTelaSenhas: (codigo: string) =>
     pub('/publico/terminal/parear', { method: 'POST', body: JSON.stringify({ codigo, tipo: 'tela_senhas' }) }),
   // O quadro da TV (só números), com o id e o segredo do pareamento; nada de sessão, cookie ou redirecionar no 401.
-  quadroDaTelaSenhas: (id: string, segredo: string) =>
-    pub('/publico/senhas', { cache: 'no-store', credentials: 'omit', headers: { 'X-Tela-Id': id, 'X-Tela-Segredo': segredo } }),
+  quadroDaTelaSenhas: (id: string, segredo: string, pagina?: number) =>
+    pub(`/publico/senhas${pagina ? `?pagina=${pagina}` : ''}`, {
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { 'X-Tela-Id': id, 'X-Tela-Segredo': segredo },
+    }),
   // Os ajustes de uma TV, na gaveta de Configurações › Equipamentos (tamanhos desta TV; tempo e aviso de todas).
   ajustesDaTelaSenhas: (id: string) => req(`/tela-senhas/${id}/ajustes`),
   salvarAjustesDaTelaSenhas: (id: string, body: { tamanhos?: Record<string, number>; prontoMin?: number; som?: boolean }) =>

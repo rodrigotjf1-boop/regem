@@ -844,8 +844,11 @@ try {
     const i = tela.indexOf('async function ciente(');
     const corpo = tela.slice(i, tela.indexOf('\n  }\n', i));
     const iConf = corpo.indexOf('marcarConfirmado(a.id)');
-    assert.ok(iConf > 0 && corpo.indexOf('pendentesNoLimiteRef.current', iConf) > iConf, 'depois do Ciente confirmado, confere a leitura cheia');
-    assert.ok(corpo.indexOf('recuperarPendentes()', iConf) > iConf, 'e relê os pendentes');
+    // rodada 4: a conferência da leitura cheia e a releitura moram em `reporPendentes` (a mesma do Ciente de outra tela)
+    assert.ok(iConf > 0 && corpo.indexOf('reporPendentes()', iConf) > iConf, 'depois do Ciente confirmado, repõe pela leitura cheia');
+    const iRepor = tela.indexOf('const reporPendentes = useCallback(');
+    const repor = tela.slice(iRepor, tela.indexOf('\n  }, [', iRepor));
+    assert.ok(iRepor > 0 && repor.includes('pendentesNoLimiteRef.current') && repor.includes('recuperarPendentes()'), 'confere a leitura cheia e relê os pendentes');
   });
 
   caso('KDS-R1-11 (rodada 3): o alerta só da Fritadeira que chega ANTES de o aparelho saber qual KDS é espera — não toca na Chapa', () => {

@@ -71,6 +71,22 @@ const kdsLigadoNaLoja = (u: string) =>
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** A referência dos avisos AUTOMÁTICOS de uma regra (o agendado e o condicional) e a do ensaio dela ("Testar"). */
+export const refDaRegra = (id: string) => `alerta:${id}`;
+export const refDoTeste = (id: string) => `teste:${id}`;
+/** Como o histórico mostra o ensaio. Antes da rodada 4 o ensaio ia com a referência da regra: a origem o separa. */
+export const ORIGEM_DO_TESTE = 'Alertas da loja · teste';
+
+/**
+ * O id do aviso condicional (rodada 4, KDS-R1-27): a regra, a loja, o LADO e o último aviso desta regra que a volta leu. Dois
+ * agendadores do mesmo lado que leram o MESMO estado (nada no ar; o mesmo último aviso) chegam ao mesmo id — a gravação
+ * (`on conflict do nothing`) reserva a emissão e só quem gravou mostra (`soNovo`). Depois de um aviso gravado, o último
+ * muda e o próximo aviso tem outro id.
+ */
+export function idDoCondicional(lado: 'loja' | 'nuvem', regraId: string, loja: string, ultimo: string | null): string {
+  return uuidDeChave('kds-condicional:', `${lado}|${regraId}|${loja}|${ultimo ?? '-'}`);
+}
+
 /** Os pedidos em andamento de uma loja (o condicional olha cada loja). */
 export type ContagemDaLoja = { balcao: number; delivery: number; total: number };
 
@@ -258,7 +274,9 @@ export class KdsAlertaService {
       .where(and(eq(kdsAlertaConfig.id, id), eq(kdsAlertaConfig.tenantId, tenantId)));
     if (!c) throw new BadRequestException('Alerta não encontrado.');
     // Feito no app pela nuvem, o teste chega também ao KDS do servidor da loja (A3; mig 412: a linha guardada desce).
-    this.emitir(tenantId, c, '', c.unidadeId ?? null, { origem: 'Alertas da loja · teste', naLoja: true });
+    // O ensaio tem IDENTIDADE PRÓPRIA (`teste:<regra>`, rodada 4, KDS-R4-09): com a referência da regra, o teste que esperava o
+    // Ciente era achado pelo `aindaNoAr` como se a regra já tivesse avisado — o primeiro pedido da loja não avisava.
+    this.emitir(tenantId, c, '', c.unidadeId ?? null, { origem: ORIGEM_DO_TESTE, naLoja: true, ref: refDoTeste(c.id) });
     await this.auditar(tenantId, ator, 'disparou_alerta_kds', c, { teste: true, kds: c.kdsIds ?? 'todos' });
     return { ok: true, kds: Array.isArray(c.kdsIds) && c.kdsIds.length ? c.kdsIds : null };
   }
@@ -407,38 +425,48 @@ export class KdsAlertaService {
       // servidor da loja, e o condicional de 90 s que pede "Ciente" criava OUTRA linha logo depois — duas pendentes de
       // Ciente. O que este lado já mostrou desta regra para esta loja dentro do intervalo, ou que ainda espera o PRIMEIRO
       // Ciente, segura o novo.
-      const noAr = await this.aindaNoAr(c, loja, cooldown);
-      if (noAr !== null) {
-        this.disparados.set(chave, noAr);
+      const lido = await this.aindaNoAr(c, loja, cooldown);
+      if (lido.noAr !== null) {
+        this.disparados.set(chave, lido.noAr);
         continue;
       }
       this.disparados.set(chave, Date.now());
-      this.emitir(c.tenantId, c, ` (${valor})`, loja, { origem: 'Alertas da loja · condicional' });
+      // KDS-R1-27 (rodada 4): o id sai do estado lido — dois agendadores que leram antes da 1ª gravação gravam a MESMA linha, e
+      // só o que gravou mostra (antes: dois ids, duas linhas esperando o Ciente).
+      const lado = ehServidorLocal() ? 'loja' : 'nuvem';
+      const id = idDoCondicional(lado, String(c.id), loja, lido.ultimo);
+      this.emitir(c.tenantId, c, ` (${valor})`, loja, { origem: 'Alertas da loja · condicional', id, soNovo: true });
     }
   }
 
   /**
    * O aviso desta regra para esta loja que ainda está no ar NESTE lado (guardado na `alerta_kds`, mig 412): o que nasceu dentro
    * do intervalo (devolve quando nasceu) ou o que fica até o "Ciente" e ainda não o teve (devolve agora — confere de novo
-   * depois de um intervalo). Sem nada no ar, `null`. Falha ao ler = no ar (não duplica; tenta de novo no próximo intervalo).
+   * depois de um intervalo). Sem nada no ar, `noAr: null`. Falha ao ler = no ar (não duplica; tenta de novo no próximo
+   * intervalo). `ultimo` = o aviso mais novo desta regra nesta loja e neste lado (qualquer idade): a chave da próxima emissão.
+   * Só os avisos AUTOMÁTICOS da regra contam (rodada 4, KDS-R4-09): o ensaio ("Testar") tem a referência dele, e o gravado
+   * antes disso com a referência da regra se reconhece pela origem.
    */
-  private async aindaNoAr(c: any, loja: string, cooldownMs: number): Promise<number | null> {
+  private async aindaNoAr(c: any, loja: string, cooldownMs: number): Promise<{ noAr: number | null; ultimo: string | null }> {
     try {
       const lado = ehServidorLocal() ? 'loja' : 'nuvem';
+      const daRegra = sql`tenant_id = ${c.tenantId}::uuid and lado = ${lado} and ref = ${refDaRegra(String(c.id))}
+           and unidade_id is not distinct from ${loja}::uuid and origem is distinct from ${ORIGEM_DO_TESTE}`;
       const r: any = await this.db.execute(sql`
         select max(case when criado_em > now() - make_interval(secs => ${Math.ceil(cooldownMs / 1000)}) then criado_em end) as recente,
-               bool_or(fica and ciente_em is null) as espera_ciente
+               bool_or(fica and ciente_em is null) as espera_ciente,
+               (select u.id from alerta_kds u where ${daRegra} order by u.criado_em desc, u.id desc limit 1) as ultimo
           from alerta_kds
-         where tenant_id = ${c.tenantId}::uuid and lado = ${lado} and ref = ${`alerta:${c.id}`}
-           and unidade_id is not distinct from ${loja}::uuid
+         where ${daRegra}
            and criado_em > now() - interval '12 hours'`);
       const x = (r?.rows ?? r)[0];
-      if (x?.recente) return new Date(x.recente).getTime();
-      if (x?.espera_ciente === true) return Date.now();
-      return null;
+      const ultimo = x?.ultimo ? String(x.ultimo) : null;
+      if (x?.recente) return { noAr: new Date(x.recente).getTime(), ultimo };
+      if (x?.espera_ciente === true) return { noAr: Date.now(), ultimo };
+      return { noAr: null, ultimo };
     } catch (e: any) {
       this.logger.warn(`alerta ${c.id}: não li se o aviso ainda está no ar (espera o próximo intervalo) — ${e?.message ?? e}`);
-      return Date.now();
+      return { noAr: Date.now(), ultimo: null };
     }
   }
 
@@ -481,14 +509,14 @@ export class KdsAlertaService {
     c: any,
     sufixo = '',
     unidadeId: string | null = null,
-    extra: { origem?: string; naLoja?: boolean; id?: string; soNovo?: boolean } = {},
+    extra: { origem?: string; naLoja?: boolean; id?: string; soNovo?: boolean; ref?: string } = {},
   ) {
     this.events.emit('kds.alerta.sistema', {
       ...(extra.origem ? { origem: extra.origem } : {}),
       ...(extra.naLoja ? { naLoja: true } : {}),
       ...(extra.id ? { id: extra.id } : {}),
       ...(extra.soNovo ? { soNovo: true } : {}),
-      ...(c?.id ? { ref: `alerta:${c.id}` } : {}),
+      ...(extra.ref ? { ref: extra.ref } : c?.id ? { ref: refDaRegra(String(c.id)) } : {}),
       tenantId,
       ...(unidadeId ? { unidadeId } : {}),
       titulo: String(c.titulo ?? 'Alerta') + sufixo,

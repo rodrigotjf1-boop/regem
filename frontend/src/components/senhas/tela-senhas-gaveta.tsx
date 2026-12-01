@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import {
   TEMPOS_PRONTO_MIN,
   TEMPO_PRONTO_PADRAO,
   depoisDeSalvar,
+  gavetaDepoisDaGravacao,
   rotuloTempo,
   soOQueMudou,
   tamanhosValidos,
@@ -70,6 +71,9 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
   const [prontoMin, setProntoMin] = useState<number>(TEMPO_PRONTO_PADRAO);
   const [som, setSom] = useState<boolean>(SOM_PADRAO);
   const [salvando, setSalvando] = useState(false);
+  // Os valores da gaveta AGORA (lidos quando a resposta do salvar chega — KDS-R4-08).
+  const valoresRef = useRef({ tamanhos, prontoMin, som });
+  valoresRef.current = { tamanhos, prontoMin, som };
 
   useEffect(() => {
     let vivo = true;
@@ -114,15 +118,18 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
     setErro('');
     try {
       if (!carregado) return;
-      const corpo = soOQueMudou(carregado, { tamanhos, prontoMin, som });
+      const naHora = { tamanhos, prontoMin, som };
+      const corpo = soOQueMudou(carregado, naHora);
       const r: any = await api.salvarAjustesDaTelaSenhas(equipamento.id, corpo);
       // O que o servidor devolveu (o que as TVs usam agora, com o que outra aba salvou no meio-tempo) vira a base E o que a
-      // gaveta mostra (KDS-R1-32: só a base mudava — o 2º salvar da mesma gaveta devolvia o tempo antigo).
-      const agora = depoisDeSalvar(r, { tamanhos, prontoMin, som });
+      // gaveta mostra (KDS-R1-32: só a base mudava — o 2º salvar da mesma gaveta devolvia o tempo antigo). O que a pessoa
+      // mudou DEPOIS do clique, com a resposta a caminho, fica como ela deixou e segue "não salvo" (KDS-R4-08, rodada 4).
+      const agora = depoisDeSalvar(r, naHora);
       const t = tamanhosValidos(agora.tamanhos);
-      setTamanhos(t);
-      setProntoMin(agora.prontoMin);
-      setSom(agora.som);
+      const { mostrar, mudouDurante } = gavetaDepoisDaGravacao(naHora, valoresRef.current, { ...agora, tamanhos: t });
+      setTamanhos(mostrar.tamanhos);
+      setProntoMin(mostrar.prontoMin);
+      setSom(mostrar.som);
       // O padrão salvo vira ajuste da rede (o servidor grava na linha da empresa); o da loja continua da loja.
       const virouRede = (o: Origem, mudou: boolean): Origem => (mudou && o === 'padrao' ? 'rede' : o);
       setCarregado((c) =>
@@ -136,7 +143,11 @@ export function TelaSenhasGaveta({ equipamento, voltarPara, aoFechar, aoSalvar }
             }
           : c,
       );
-      toast.success('Ajustes da tela salvos — as TVs já mostram assim.');
+      toast.success(
+        mudouDurante
+          ? 'Ajustes da tela salvos. O que você mudou enquanto salvava ainda não foi salvo — toque em Salvar de novo.'
+          : 'Ajustes da tela salvos — as TVs já mostram assim.',
+      );
       aoSalvar?.();
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Não consegui salvar os ajustes.';
