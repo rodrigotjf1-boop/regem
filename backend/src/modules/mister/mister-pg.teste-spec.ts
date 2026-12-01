@@ -8371,6 +8371,92 @@ export function testesDoMisterComPostgres(): void {
         expect((await docs()).find((x) => x.id === d2.id)).toMatchObject({ situacao: 'lancado', titulo_id: criada.id });
       });
 
+      it('FIN-R6-02 (rodada 7 do Financeiro): dois toques ao mesmo tempo e uma falha no meio — o documento termina "lancado" COM a conta, e a volta de um nunca desfaz o outro', async () => {
+        await q(`delete from mister_documento where tenant_id = $1`, [A]);
+        const paraConfirmar = async () => {
+          ia.roteiro = [leitura({ linhaDigitavel: LINHA_DO_BOLETO, beneficiario: 'Distribuidora Carne Boa', cnpj: '11222333000181', valor: '1.284,90', vencimento: '2026-11-25' })];
+          expect(await foto(telAna, novaMidia())).toBe('documento');
+          return (await docs()).slice(-1)[0];
+        };
+        // A porta de cada toque: o teste decide quando ele segue (antes ou depois de a conta nascer) e quando cai como a rede.
+        const porta = () => {
+          let avisar!: () => void;
+          let abrir!: () => void;
+          const chegou = new Promise<void>((r) => (avisar = r));
+          const aberta = new Promise<void>((r) => (abrir = r));
+          return { chegou, avisar, aberta, abrir };
+        };
+        const criarDeVerdade = financeiro.criar.bind(financeiro);
+        const naTela = async (id: string) => (await documentos.listar(A)).documentos.find((x: any) => x.id === id);
+        try {
+          // 1) A cria a conta e espera antes de ligá-la; B (a retomada) cai antes da conta e volta para "confirmar"; A liga.
+          const d1 = await paraConfirmar();
+          const pA = porta();
+          let chamada = 0;
+          (financeiro as any).criar = async (...args: any[]) => {
+            chamada += 1;
+            if (chamada === 1) {
+              const t = await (criarDeVerdade as any)(...args);
+              pA.avisar();
+              await pA.aberta;
+              return t;
+            }
+            throw new Error('a conexão com o banco caiu');
+          };
+          const toqueA = tocar(telAna, `doc:lancar:${d1.id}`);
+          await pA.chegou;
+          await tocar(telAna, `doc:lancar:${d1.id}`);
+          pA.abrir();
+          await toqueA;
+          let ts = await titulos();
+          expect(ts).toHaveLength(1);
+          // Antes: a linha terminava COM a conta e em "confirmar" (a volta de B depois da passagem de A).
+          expect((await docs()).find((x) => x.id === d1.id)).toMatchObject({ situacao: 'lancado', titulo_id: ts[0].id });
+          expect(await naTela(d1.id)).toMatchObject({ situacao: 'lancado', tituloId: ts[0].id });
+
+          // 2) A espera ANTES de criar e depois cai; B (a retomada) cria e espera antes de ligar. A volta de A não pode
+          //    desfazer a tentativa de B, que ainda está no meio.
+          await q(`delete from titulo_financeiro where tenant_id = $1`, [A]);
+          await q(`delete from mister_documento where tenant_id = $1`, [A]);
+          const d2 = await paraConfirmar();
+          const pA2 = porta();
+          const pB2 = porta();
+          chamada = 0;
+          (financeiro as any).criar = async (...args: any[]) => {
+            chamada += 1;
+            if (chamada === 1) {
+              pA2.avisar();
+              await pA2.aberta;
+              throw new Error('a conexão com o banco caiu');
+            }
+            const t = await (criarDeVerdade as any)(...args);
+            pB2.avisar();
+            await pB2.aberta;
+            return t;
+          };
+          const toqueA2 = tocar(telAna, `doc:lancar:${d2.id}`);
+          await pA2.chegou;
+          const toqueB2 = tocar(telAna, `doc:lancar:${d2.id}`);
+          await pB2.chegou;
+          pA2.abrir();
+          await toqueA2;
+          // B segue no meio: a linha continua "lancado" (antes, a volta de A a punha em "confirmar" por baixo de B). Guardado
+          // aqui e conferido depois de B seguir (a conferência que falha não deixa B preso na porta).
+          const noMeio = (await docs()).find((x) => x.id === d2.id);
+          numero.pedidos.length = 0;
+          pB2.abrir();
+          await toqueB2;
+          expect(noMeio).toMatchObject({ situacao: 'lancado', titulo_id: null });
+          ts = await titulos();
+          expect(ts).toHaveLength(1);
+          expect((await docs()).find((x) => x.id === d2.id)).toMatchObject({ situacao: 'lancado', titulo_id: ts[0].id });
+          expect(await naTela(d2.id)).toMatchObject({ situacao: 'lancado', tituloId: ts[0].id });
+          expect(numero.enviadas.map((m) => m.texto)).toEqual(['Lancei nas contas a pagar, para 25/11.']);
+        } finally {
+          delete (financeiro as any).criar;
+        }
+      });
+
       // 27/11/2026 (pedido do dono): a foto do boleto fica guardada na conta a pagar que o Mister lança. Sem a mídia, a conta
       // entra sem a foto, como antes.
       it('a foto do boleto vai para a conta a pagar (foto_ref); sem a mídia, a conta entra sem a foto', async () => {
