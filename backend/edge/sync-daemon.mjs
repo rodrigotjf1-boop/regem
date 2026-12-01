@@ -78,6 +78,7 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
+import { passoDoAgendamento, reservarVez, liberarVez, gravarPedido, apagarPedidoDe, dispararTarefa } from './reserva-atualizacao.mjs';
 import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo, lotesDasEntradas, paginaMenor, TETO_ENTRADAS_POR_ENVIO } from './custo-da-nuvem.mjs';
 import { sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
 import {
@@ -2064,46 +2065,60 @@ async function updateCheck(jaRecebido) {
 // tarefa RegemEdgeUpdate — mas só com a loja PARADA (sem caixa aberto nas últimas 16 h nem
 // pedido em produção nas últimas 3 h; a mesma regra da API). Ocupada: espera e tenta de novo
 // a cada ciclo, por até 12 h depois do horário; aí desiste e registra (o gestor reagenda).
+// Auditoria do edge, rodada 4 (o passo inteiro em `reserva-atualizacao.mjs › passoDoAgendamento`, com teste): a VEZ reservada
+// com a tela antes do disparo (EDGE-R4-03); a versão agendada — outra não é instalada pelo horário antigo (EDGE-R4-07); o
+// horário só sai com a PARTIDA confirmada e a recusa do Agendador o preserva para o próximo ciclo (EDGE-R4-08).
 const AGENDA_TOLERANCIA_MS = 12 * 3600 * 1000;
 async function atualizacaoAgendada() {
   try {
-    const ag = await getState('update_agendado_para', '');
-    if (!ag) return;
-    const hora = Date.parse(ag);
-    if (!Number.isFinite(hora)) { await setState('update_agendado_para', ''); return; }
-    if (Date.now() < hora) return;
-    if (!(await getState('update_disponivel', ''))) { await setState('update_agendado_para', ''); return; }
-    if (Date.now() - hora > AGENDA_TOLERANCIA_MS) {
-      await setState('update_agendado_para', '');
-      console.warn('  ⏰ atualização agendada NÃO instalada: a loja ficou em operação por 12 h depois do horário. Reagende.');
-      await reportarTelemetria('update', 'agenda_expirada', `agendada para ${ag}; loja em operação`);
-      return;
-    }
-    // Já há uma instalação rodando (status recente e não terminado)? Não dispara outra.
-    try {
-      const st = JSON.parse(readFileSync(join(process.cwd(), 'logs', 'update-status.json'), 'utf8').replace(/^\uFEFF/, ''));
-      const ts = Date.parse(st.ts ?? '');
-      if (st.fase !== 'ok' && st.fase !== 'erro' && Number.isFinite(ts) && Date.now() - ts < 20 * 60 * 1000) return;
-    } catch { /* sem status: segue */ }
     const loja = process.env.EDGE_UNIDADE_ID || null;
-    const r = await pool.query(
-      `select
-         (select count(*)::int from caixa_sessao
-           where status = 'aberta' and aberta_em > now() - interval '16 hours'
-             and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as caixas,
-         (select count(*)::int from producao_pedido
-           where status in ('recebido', 'preparo') and created_at > now() - interval '3 hours'
-             and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as pedidos`,
-      [loja],
-    );
-    const { caixas, pedidos } = r.rows[0] ?? {};
-    if (caixas || pedidos) return; // ainda operando: tenta no próximo ciclo
-    await setState('update_agendado_para', '');
-    await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeUpdate']);
-    console.log(`  ⬆️ atualização agendada (${ag}) iniciada — loja sem operação.`);
+    await passoDoAgendamento({
+      getState,
+      setState,
+      consulta: (texto, params) => pool.query(texto, params),
+      pastaLogs: join(process.cwd(), 'logs'),
+      exec: pExecFile,
+      toleranciaMs: AGENDA_TOLERANCIA_MS,
+      log: console,
+      telemetria: (tipo, msg) => reportarTelemetria('update', tipo, msg),
+      agora: () => Date.now(),
+      // A loja está operando? (a mesma regra da API — `EdgeService.operacaoEmAndamento`; o atualizacao-edge.spec confere o SQL)
+      operacao: async () => {
+        const r = await pool.query(
+          `select
+             (select count(*)::int from caixa_sessao
+               where status = 'aberta' and aberta_em > now() - interval '16 hours'
+                 and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as caixas,
+             (select count(*)::int from producao_pedido
+               where status in ('recebido', 'preparo') and created_at > now() - interval '3 hours'
+                 and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as pedidos`,
+          [loja],
+        );
+        return r.rows[0] ?? {};
+      },
+    });
   } catch (e) {
     console.warn(`  atualizacaoAgendada: ${e?.message ?? e}`);
   }
+}
+
+// O comando remoto "rollback" da distribuição (EDGE-R4-03): a mesma vez da tela e do agendamento — antes disparava a tarefa sem
+// consultar nada, junto com uma instalação pedida no mesmo instante. Sem a vez ou com a recusa do Agendador: erro com o motivo
+// (a nuvem mostra no console); sem resposta do Agendador: pedido, sem a confirmação.
+async function reverterPeloComando() {
+  const pastaLogs = join(process.cwd(), 'logs');
+  const consulta = (texto, params) => pool.query(texto, params);
+  const r = await reservarVez(consulta, 'reverter', 'comando', { pastaLogs });
+  if (!r.ok) throw new Error(`uma ${r.reserva?.tipo === 'reverter' ? 'reversão' : 'atualização'} já foi pedida neste servidor e está começando — não disparei outra`);
+  const { tentativa, em } = r.reserva;
+  gravarPedido(pastaLogs, { tentativa, em, tipo: 'reverter' });
+  const res = await dispararTarefa(pExecFile, 'RegemEdgeRollback');
+  if (res.situacao === 'recusado') {
+    await liberarVez(consulta, tentativa);
+    apagarPedidoDe(pastaLogs, tentativa);
+    throw new Error(`o Agendador do Windows recusou o disparo: ${res.erro}`);
+  }
+  return res.situacao === 'ok' ? 'rollback disparado' : 'rollback pedido (o Agendador não respondeu no prazo)';
 }
 
 // Fingerprint é estável por instalação → cacheia (evita reg query a cada heartbeat).
@@ -2661,8 +2676,7 @@ async function tratarPaginaDeComandos(cmds) {
       let ok = true, resultado = '';
       try {
         if (c.comando === 'rollback') {
-          await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeRollback']);
-          resultado = 'rollback disparado';
+          resultado = await reverterPeloComando(); // com a vez reservada (EDGE-R4-03)
         } else if (c.comando === 'testar_impressora') {
           const n = await enfileirarTesteLocal(c.dados?.equipamentoId ?? null);
           resultado = `teste enfileirado em ${n} impressora(s)`;

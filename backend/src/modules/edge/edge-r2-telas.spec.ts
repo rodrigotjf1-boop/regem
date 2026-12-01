@@ -12,7 +12,9 @@ jest.mock('child_process', () => {
 });
 
 import { execFile } from 'child_process';
+import { randomUUID } from 'crypto';
 import { EdgeService } from './edge.service';
+import { novaReserva } from './reserva-atualizacao';
 import { LicencaService } from '../licenca/licenca.service';
 
 function servico(): EdgeService {
@@ -26,6 +28,9 @@ function servico(): EdgeService {
   s.garanteEdge = () => undefined; // o modo servidor da loja (ehServidorLocal) é conferido noutros testes
   // O pedido da tentativa (EDGE-R2-10, rodada 3) não vai para logs/ da pasta do repositório.
   s.gravarPedidoDaTentativa = () => true;
+  // A vez (EDGE-R4-03, rodada 4) é reservada no banco — aqui sempre livre; a reserva de verdade: reserva-atualizacao-r4.spec.ts.
+  s.reservarVez = async (tipo: any, origem: any) => ({ ok: true, reserva: novaReserva(randomUUID(), tipo, origem) });
+  s.liberarVez = async () => undefined;
   return svc;
 }
 
