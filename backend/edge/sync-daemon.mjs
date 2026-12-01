@@ -78,7 +78,7 @@ import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // o alerta de rede usa o que o próprio sync viu da nuvem (conexoesNuvem, contado no agente).
 import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
-import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo } from './custo-da-nuvem.mjs';
+import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo, lotesDasEntradas, paginaMenor, TETO_ENTRADAS_POR_ENVIO } from './custo-da-nuvem.mjs';
 import { sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
@@ -1923,9 +1923,22 @@ async function push(limiteMs = null) {
           [ts, id, lim],
         );
       }
-      const entradasDosNovos = foto
-        ? entradasNoModo(await foto.entradasDosNovos(r.rows, parseCursorPush(cur).ts), await recon.modoPush('movimento_estoque', fila))
-        : [];
+      // As entradas dos insumos novos vão TODAS nesta requisição, em lotes (EST-R2-01, rodada 4 — `custo-da-nuvem.mjs`). Passou do
+      // teto por requisição: lê a página de novo com a metade dos insumos (a fotografia já soltou a conexão); um insumo sozinho
+      // acima do teto sobe como antes, com aviso.
+      let entradasDosNovos = [];
+      if (foto) {
+        const lidas = await foto.lerEntradasDosNovos(r.rows, parseCursorPush(cur).ts);
+        const menor = lidas.excedeu ? paginaMenor(r.rows.length) : null;
+        if (menor) {
+          loteDaTabela.set(t.tabela, menor);
+          pagina--;
+          continue;
+        }
+        if (lidas.excedeu)
+          console.warn(`  push: item_estoque — as entradas de um insumo novo passam de ${TETO_ENTRADAS_POR_ENVIO}; o cadastro sobe sem elas`);
+        entradasDosNovos = entradasNoModo(lidas.linhas, await recon.modoPush('movimento_estoque', fila));
+      }
       if (!r.rows.length) break;
       const enviadas = semColunas(r.rows);
       // 429 "em curso" ou o envio passou do tempo: o lote fica para o próximo ciclo, com o cursor parado — não é falha
@@ -1940,7 +1953,7 @@ async function push(limiteMs = null) {
       };
       try {
         const resposta = entradasDosNovos.length
-          ? await enviarLotes([{ tabela: t.tabela, linhas: enviadas }, { tabela: 'movimento_estoque', linhas: entradasDosNovos }])
+          ? await enviarLotes([{ tabela: t.tabela, linhas: enviadas }, ...lotesDasEntradas(entradasDosNovos)])
           : await enviarLote({ tabela: t.tabela, linhas: enviadas });
         // As linhas que a nuvem recusou por falta do pai vão para o reenvio ANTES de o cursor andar (CAR-F-03).
         await guardarPendentes(t.tabela, resposta);
