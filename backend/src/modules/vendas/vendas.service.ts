@@ -105,6 +105,7 @@ import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 import { vincularTefNaVenda } from '../tef/vincular-na-venda';
 import { conferirAprovacoesDaVenda, conferirCobrancasNoFechamento, planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
+import { exigirSemCobrancaSemVenda } from '../tef/cobranca-sem-venda';
 import { configTefEfetiva } from '../tef/config-efetiva';
 import { dataDaLoja } from '../../common/data-da-loja';
 
@@ -1457,7 +1458,7 @@ export class VendasService {
         const partes = plano.centavos;
         // As aprovações de cada parte e as da lista da venda (o PDV da rodada 4 manda só a lista) — todas ligadas a esta venda.
         const ids = [...new Set([...(plano.aprovacoes.filter(Boolean) as string[]), ...(dto.tefPagamentoIds ?? [])])];
-        tefVinculados = await vincularTefNaVenda(tx, tenantId, ids, cmd.id);
+        tefVinculados = await vincularTefNaVenda(tx, tenantId, ids, cmd.id, dto.idempotencyKey ?? null);
         for (const [i, p] of pagamentos.entries()) {
           const valorDaParte = (partes[i] / 100).toFixed(2);
           await tx.insert(comandaPagamento).values({
@@ -1483,6 +1484,8 @@ export class VendasService {
           });
         }
       } else {
+        // A cobrança sem venda gravada da loja para também este caminho (I3 — rodada 12; a mesma regra do da lista).
+        await exigirSemCobrancaSemVenda(tx, { tenantId, unidadeId: dto.unidadeId ?? null });
         // Forma única (cliente antigo, sem a lista): o cartão com o TEF ligado também só entra pela maquininha (FIN-R5-03) — este
         // caminho não traz a aprovação.
         if (tefAtivo && /cart[aã]o|cr[eé]dito|d[eé]bito/i.test(String(dto.forma ?? '')) && !dto.tefPagamentoIds?.length)
@@ -1494,14 +1497,8 @@ export class VendasService {
         if (dto.idempotencyKey)
           await conferirCobrancasNoFechamento(tx, { tenantId, chaveDaVenda: dto.idempotencyKey, ligadas: dto.tefPagamentoIds ?? [] });
         // E cada aprovação mandada é DESTA venda (nunca a de outra venda aberta).
-        await conferirAprovacoesDaVenda(tx, {
-          tenantId,
-          unidadeId: dto.unidadeId ?? null,
-          atorId,
-          chaveDaVenda: dto.idempotencyKey ?? null,
-          ids: dto.tefPagamentoIds ?? [],
-        });
-        tefVinculados = await vincularTefNaVenda(tx, tenantId, dto.tefPagamentoIds, cmd.id);
+        await conferirAprovacoesDaVenda(tx, { tenantId, chaveDaVenda: dto.idempotencyKey ?? null, ids: dto.tefPagamentoIds ?? [] });
+        tefVinculados = await vincularTefNaVenda(tx, tenantId, dto.tefPagamentoIds, cmd.id, dto.idempotencyKey ?? null);
         await tx.insert(lancamentoCaixa).values({
           tenantId,
           unidadeId: dto.unidadeId,

@@ -306,14 +306,15 @@ const MANUTENCAO = {
 // A etiqueta que o passo lê no ponto de baixa (`POST /etiquetas-validade/buscar`): fechada, então o modo "Perguntar" mostra
 // "Baixar (usei)" e "Abrir (em uso)".
 const ETIQUETA_LIDA = { id: 'et1', codigo: 'ETQ-1042', descricao: 'Molho da casa', validade: diaDaqui(2), status: 'fechado', unidadeMedida: 'pote 500 g' };
-// O TEF ligado e as cobranças (`/tef/pagamentos`): uma pendente (com "Simular aprovado"), duas aprovadas e uma negada.
+// O TEF ligado e as cobranças (`/tef/pagamentos`): uma pendente (com "Simular aprovado"), duas aprovadas e uma negada — todas com a
+// venda gravada, como o PDV de agora cria (rodada 12 do Financeiro: a apta SEM venda abre o bloco "sem venda ligada" no topo).
 const TEF = {
   '/tef/config': { ativo: true, provedor: 'mock' },
   '/tef/pagamentos': [
-    { id: 'tf1', valor: 42.8, forma: 'credito', status: 'pendente', criadoEm: haMin(1) },
-    { id: 'tf2', valor: 89.9, forma: 'debito', status: 'aprovado', nsu: '000122', bandeira: 'Mastercard', criadoEm: haMin(25) },
-    { id: 'tf3', valor: 35.9, forma: 'pix', status: 'aprovado', nsu: '000121', criadoEm: haMin(40) },
-    { id: 'tf4', valor: 27.5, forma: 'credito', status: 'negado', criadoEm: haMin(70) },
+    { id: 'tf1', valor: 42.8, forma: 'credito', status: 'pendente', chaveVenda: 'venda-1043', parcela: 0, comandaId: null, criadoEm: haMin(1) },
+    { id: 'tf2', valor: 89.9, forma: 'debito', status: 'aprovado', nsu: '000122', bandeira: 'Mastercard', chaveVenda: 'venda-1042', parcela: 0, comandaId: 'c-1042', criadoEm: haMin(25) },
+    { id: 'tf3', valor: 35.9, forma: 'pix', status: 'aprovado', nsu: '000121', chaveVenda: 'venda-1041', parcela: 0, comandaId: 'c-1041', criadoEm: haMin(40) },
+    { id: 'tf4', valor: 27.5, forma: 'credito', status: 'negado', chaveVenda: 'venda-1040', parcela: 0, comandaId: null, criadoEm: haMin(70) },
   ],
 };
 // O gerenciamento de ponto: quem bateu hoje (o `PONTO_DE_HOJE` do lote 1), o fechamento do mês passado já encaminhado (uma
