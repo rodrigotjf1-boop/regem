@@ -324,6 +324,8 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
 - **C14** (mudar a forma de pagamento) e **E4** (CPF na nota): "é coisa que o atendente virtual resolve".
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
-  endereço e de uma troca de tipo.
+  endereço e de uma troca de tipo. **Feita em 01/12 (sem migration; instruções .f50):** saíram as marcas "já mudou os itens"
+  (3A), "já mudou o endereço" (decisão 8) e "já trocou o tipo" (RE-5) de `robo-mudanca.ts`/`robo-pedido.service.ts`; fica só a
+  "uma por vez" (a mudança anterior ainda com a loja). Os testes com banco provam a segunda mudança de item, de endereço e de tipo.
 - **Q7:** a troca da VPS ficou para a noite de 02/12; o "nunca instantâneo" se calibra depois dela.
 - **Q8:** fora do plano (acima).

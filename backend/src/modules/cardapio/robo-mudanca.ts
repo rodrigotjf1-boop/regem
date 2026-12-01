@@ -10,7 +10,8 @@ import { OPCAO_MANDAR_PIX, VALIDADE_DO_PIX_DO_ADICIONAL_MIN, avisoDoPixNaConfere
 // o MESMO `DeliveryService.alterar` da equipe (origem "robo"); na loja com servidor ligado a alteração vai como "pedida"
 // e o servidor da loja decide — o cliente recebe "Pedi a mudança à loja ⏳" e, depois, a decisão.
 //
-// O que o robô muda sozinho (3A): UMA mudança por pedido — pôr, tirar ou trocar um item (a troca também muda a
+// O que o robô muda sozinho (3A; o limite de UMA por pedido caiu na C15, decisão do dono de 01/12/2026 — quantas vezes o
+// cliente pedir, uma de cada vez com a conferência): pôr, tirar ou trocar um item (a troca também muda a
 // quantidade, a versão, um adicional ou a observação de um item) —, com o pedido aceito e ainda na loja, e o item que
 // sai ainda não pronto na cozinha. Pedido pago pelo link ou com nota fiscal vai para a equipe (4A, 7), como o resto
 // ("Mudança no pedido" em Atendimento). As regras de status, de pago e de troco são as do
@@ -56,12 +57,9 @@ export type PedidoFeito = {
   pixDoAdicionalAberto: boolean;
   /** Tem nota fiscal emitida, enviada ou em contingência: mudar o valor vai para a equipe (decisão 7). */
   comNota: boolean;
-  /** O robô já mudou os ITENS deste pedido (uma mudança de item por pedido — 3A). */
-  jaMudouPeloRobo: boolean;
-  /** O robô já mudou o ENDEREÇO deste pedido (um por pedido, à parte da mudança de item — PR 3b, decisão 8). */
-  jaMudouEnderecoPeloRobo: boolean;
-  /** O robô já trocou este pedido entre retirada e entrega (C9, RE-5: uma troca de tipo por pedido). */
-  jaTrocouTipoPeloRobo: boolean;
+  // C15 (decisão do dono, 01/12/2026: "o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo"): o
+  // robô muda o pedido quantas vezes o cliente pedir — uma de cada vez, com a conferência. Saíram as marcas "já mudou os
+  // itens" (3A), "já mudou o endereço" (decisão 8) e "já trocou o tipo" (RE-5); a "uma por vez" (`mudancaPendente`) fica.
   /** Pedido agendado ou encomenda: trocar entre retirada e entrega é com a equipe (a hora de começar depende do tipo). */
   agendado: boolean;
   /**
@@ -244,8 +242,8 @@ export function vaiPeloPix(p: PedidoFeito, op: OperacaoDoRobo): boolean {
 
 /**
  * Por que o robô NÃO muda este pedido agora (null = muda). Com a operação, também o item pronto. `quer`: a mudança de
- * itens, a de endereço ou a troca de tipo (a da operação, quando vem) — cada uma uma vez por pedido; o endereço só no
- * pedido de entrega. A troca de tipo (C9, RE-1): retirada → entrega até o cliente retirar e entrega → retirada até o
+ * itens, a de endereço ou a troca de tipo (a da operação, quando vem) — quantas vezes o cliente pedir, uma de cada vez (C15,
+ * 01/12/2026); o endereço só no pedido de entrega. A troca de tipo (C9, RE-1): retirada → entrega até o cliente retirar e entrega → retirada até o
  * pedido sair — as situações que a alteração aceita (`STATUS_ALTERAVEL`).
  */
 export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, quer?: 'itens' | 'endereco' | 'tipo' | 'obs'): MotivoParaNaoMudar | null {
@@ -276,9 +274,6 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
   if (querQue === 'tipo') {
     if (p.tipo !== 'entrega' && p.tipo !== 'retirada') return nao('tipo', `O ${n} não troca entre retirada e entrega por aqui.`);
     if (p.agendado) return nao('agendado', `O ${n} é agendado: para trocar entre retirada e entrega, alguém da equipe ajuda.`);
-    // RE-5: uma troca de tipo por pedido (mudar o endereço depois conta como a mudança de endereço).
-    if (p.jaTrocouTipoPeloRobo)
-      return nao('ja_trocou_tipo', `Por aqui dá para trocar entre retirada e entrega uma vez por pedido, e o ${n} já foi trocado.`);
     if (p.lojaSemVersaoDoTipo) return nao('loja_sem_versao', `A troca do ${n} entre retirada e entrega é feita pela equipe da loja.`);
     // Já pago (C9): a entrega paga que vira retirada vai para a equipe, que muda e devolve a taxa (RE-3 — a devolução parcial
     // automática não existe); a entrega paga sem taxa (frete grátis) muda sozinha: nada a devolver. A retirada paga que vira
@@ -296,8 +291,7 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
   } else if (querQue === 'endereco') {
     // O pedido de retirada não tem endereço: virar entrega é a troca de tipo (C9 — antes, a decisão 8 mandava à equipe).
     if (p.tipo !== 'entrega') return nao('retirada', `O ${n} é para retirar na loja: para receber em casa, ele vira entrega.`, false);
-    if (p.jaMudouEnderecoPeloRobo) return nao('ja_mudou_endereco', `Por aqui dá para mudar o endereço uma vez por pedido, e o do ${n} já foi mudado.`);
-  } else if (p.jaMudouPeloRobo) return nao('ja_mudou', `Por aqui dá para fazer uma mudança por pedido, e o ${n} já foi mudado.`);
+  }
   // Decisões 4A e 7 (aprovadas em 03/11): o pedido pago pelo link e o pedido com nota fiscal vão para a equipe — qualquer
   // mudança, também a que não mexe no valor (o ajuste da tela diz "com o pedido em produção e pago na entrega"). A
   // exceção (mig 373, pedido do dono de 06/11): PÔR item no pedido pago no Pix do cardápio, com o ajuste ligado — o robô
@@ -585,7 +579,7 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
               'mexer_no_pedido com acao = pedido_por (produto, quantidade, versão, adicionais, observação), pedido_tirar (linha) ou pedido_trocar (linha e o que muda: produto, quantidade, versão, adicionais ou observação).',
           }),
     ...(p.pixDoAdicionalAberto ? { pixDoItemNovo: 'esperando o pagamento do Pix do item novo (quando cair, o item entra no pedido)' } : {}),
-    // O endereço tem a regra dele (uma vez por pedido, só na entrega): pode dar para mudar o endereço e não os itens.
+    // O endereço tem a regra dele (só na entrega): pode dar para mudar o endereço e não os itens.
     podeMudarEndereco: !motivoEnd,
     ...(enderecoPelaEquipe
       ? {

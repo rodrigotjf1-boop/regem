@@ -180,7 +180,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // cliente disse — na loja, a conferência e o "Pode alterar"; já saiu, o recado vai ao app do entregador (o sistema diz).
 // .f49 (01/12, Q2 — a triagem da Central, aprovada pelo dono): no fluxo 2, a seção TRIAGEM — ao chamar a equipe, a IA propõe
 // o nível (nivel e porque no chamar_atendente; 0 = não sabe); o Regem confere os sinais e vale o mais urgente.
-export const VERSAO_INSTRUCOES = '2026-12-01.f49';
+// .f50 (01/12, C15 — decisão do dono: "o contexto que importa é mudar o pedido, não importa a quantidade"): no fluxo 2, MAIS
+// DE UMA MUDANÇA uma de cada vez, sem limite por pedido (saiu o "mais de um item de uma vez é com a equipe").
+export const VERSAO_INSTRUCOES = '2026-12-01.f50';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -663,7 +665,8 @@ function mudarUmPedidoJaFeito(): string {
     '- O pedido JÁ SAIU para a entrega e o cliente quer outro endereço (enderecoPelaEquipe = true): acao = pedido_endereco e o endereço novo em definir_entrega, como acima (sem a referência, se ele não disse). O sistema chama a equipe como URGENTE (ela avisa o entregador e confere a distância) e manda sozinho ao cliente "já chamei" — não repita, não prometa a mudança e não pergunte se ele quer ajuda: responda só algo curto, como "Só um instante 🙏".',
     '- podeMudar = false, ou a ferramenta voltou ok = false: diga ao cliente o campo mensagem com as suas palavras. Se vier faltaEscolher, pergunte a escolha e chame de novo com ela em adicionais (ou a versão). Se vier chamaEquipe = true, pergunte se ele quer ajuda da equipe, terminando com OPCOES: Sim, quero ajuda | Não, obrigado. Se ele disser que sim, use chamar_atendente com tipo mudanca, o número do pedido e o resumo nas três linhas.',
     '- Se a resposta da loja chegar perguntando "Quer ajuda de alguém da equipe?" e o cliente tocar em "Sim, quero ajuda", use chamar_atendente com tipo mudanca e o número do pedido.',
-    '- Mudar a forma de pagamento ou mudar mais de um item de uma vez é com a equipe (pergunte antes, como acima). Nunca diga que mudou sem a resposta da ferramenta, nem prometa a mudança antes do "Pode alterar".',
+    '- MAIS DE UMA MUDANÇA ("tira a coca e põe uma batata", ou outra mudança depois do "Pronto"): não há limite de mudanças por pedido — faça UMA DE CADA VEZ: a primeira pela ferramenta, a conferência e o "Pode alterar"; com o "Pronto", a seguinte (avise o cliente que vai uma de cada vez). Se vier motivo = uma_por_vez, a mudança anterior ainda está com a loja: espere a resposta dela e então faça a seguinte.',
+    '- Mudar a forma de pagamento é com a equipe (pergunte antes, como acima). Nunca diga que mudou sem a resposta da ferramenta, nem prometa a mudança antes do "Pode alterar".',
   );
 }
 
