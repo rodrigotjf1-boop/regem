@@ -61,6 +61,16 @@
 - **Recálculo da pausa por estoque repete no impasse (01/12; sem migration; ERR-1091, V93).** O recálculo derrubado pelo
   Postgres num impasse (40P01) repete na hora em vez de esperar a nova tentativa de 30 s (que deixava o cardápio vendendo o
   produto esgotado); os avisos ao KDS saem só da tentativa que gravou. **Vai no `.zip`** (o recálculo roda no servidor da loja).
+- **Auditoria do Edge, rodada 5 — num PR único (01/12; sem migration; ERR-1094 a ERR-1107).** **PEDE `.exe`:**
+  `sync-daemon.mjs` (exclusão recebida presa por vínculo fica na fila sem teto; o reparo da descarga manda as entradas em lotes;
+  a medida de rede pelo relógio monotônico; a agenda da atualização sob a trava com revisão e a versão revertida conferida na
+  partida), `rede-regras.mjs`, `reserva-atualizacao.mjs`, `estacao-impressao.mjs` + `bandeja/RegemEstacao.cs` (o teste atrasado
+  do servidor antigo não troca o IP/latência mostrados) e `instalar-servicos.ps1` (só diz "no boot" com o início automático lido).
+  **Vai também no `.zip`:** `reverter.ps1` e `atualizacao-comum.ps1` (a saúde reprova o serviço ausente; a reversão sem versão
+  identificada para antes de trocar) — o `Checar-Saude` da ATUALIZAÇÃO só vale na atualização SEGUINTE à que o leva (ERR-253);
+  o `sw.js` (o quiosque guarda a tela na 1ª visita) e o terminal de ponto (API fora ≠ "PIN inválido") na web da loja. **Só
+  nuvem (no merge):** o vigia lê `conexoesNuvem` (abre "rede instável") e a API da atualização (consulta de caixa que falha =
+  "não consegui conferir"; a agenda muda sob a trava `update_reserva` — protege também o daemon antigo até o `.exe`).
 - **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
   e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
   valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409
