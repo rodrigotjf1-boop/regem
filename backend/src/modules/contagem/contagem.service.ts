@@ -25,6 +25,7 @@ import { pendente, venceHoje } from './contagem-recorrencia';
 import { acharMarca } from '../estoque/produto-nome';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
+import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 
 /**
  * Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12, EST-R2-13 e EST-R3-07; rodada 4: `movimento_sem_hora`
@@ -667,6 +668,7 @@ export class ContagemService {
 
       let ajustados = 0;
       let contados = 0;
+      let diaDoAjuste: string | null = null;
       const suspeitos: { itemId: string; movimento: number; diff: number; base: number }[] = [];
       const recontar: { itemId: string; motivo: MotivoDaRecontagem }[] = [];
       for (const it of dto.itens) {
@@ -720,7 +722,9 @@ export class ContagemService {
                 motivo: 'contagem',
                 refTipo: 'contagem_item', // ref por LINHA da contagem
                 refId: linha.id,
-                data: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }),
+                // O dia da LOJA da lista (EST-R5-03): às 23h30 de 31/12 em Manaus o dia de São Paulo já é 01/01 e o ajuste
+                // entrava no mês e no ano seguintes. Lido uma vez por gravação (`diaDaLojaDoEstoque`, a régua das entradas).
+                data: (diaDoAjuste ??= await diaDaLojaDoEstoque(tx, tenantId, lojaExec, agora)),
               })
               .returning({ id: movimentoEstoque.id });
             // Ajuste NEGATIVO (contou menos do que o sistema tinha) sai de lote em

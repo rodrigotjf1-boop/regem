@@ -631,6 +631,159 @@ try {
     }
   });
 
+  // ── Auditoria do Estoque, RODADA 5, frente B (produção e o helper comum da intenção pendente) ─────────────────────────────
+  const P = await carregar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente.mjs');
+  const armazemDeTeste = () => {
+    const mem = new Map();
+    return { mem, getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  };
+
+  await caso('intencao-pendente: a intenção sem resposta sobrevive ao recarregar — mesmo conteúdo, mesma chave; a resposta libera', async () => {
+    const a = armazemDeTeste();
+    const dono = P.donoDaIntencao('ana', 'loja1');
+    let n = 0;
+    const nova = () => `k${++n}`;
+    const corpo = { fichaId: 'f1', quantidadePlanejada: 10, dataProducao: '2026-12-05', canais: ['linha_tempo'], setorId: undefined };
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 }), 'k1');
+    // RECARREGOU: a gaveta nova monta o mesmo corpo (outra ordem das chaves, `undefined` a mais) → a MESMA chave.
+    const igual = { canais: ['linha_tempo'], dataProducao: '2026-12-05', quantidadePlanejada: 10, fichaId: 'f1', horaInicio: undefined };
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, igual, nova, { agora: 2_000 }), 'k1');
+    // Outro conteúdo, sem a opção: outra intenção (chave nova) — e as duas ficam guardadas até a resposta de cada uma.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 12 }, nova, { agora: 2_000 }), 'k2');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 2_500 }), 'k1');
+    // A resposta da k2 não libera a k1.
+    P.liberarIntencao(a, 'ordem-producao', 'k2');
+    assert.deepEqual(P.intencoesPendentes(a, 'ordem-producao', dono, 3_000).map((x) => x.chave), ['k1']);
+    // Com `qualquerConteudo` (o servidor compara e responde 409): a pendente vale para qualquer conteúdo.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 99 }, nova, { qualquerConteudo: true, agora: 3_000 }), 'k1');
+    // Outra pessoa, outra loja, outra gaveta, vencida: chave nova.
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', P.donoDaIntencao('bia', 'loja1'), corpo, nova, { agora: 3_000 }), 'k3');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', P.donoDaIntencao('ana', 'loja2'), corpo, nova, { agora: 3_000 }), 'k4');
+    assert.equal(P.chaveDaIntencao(a, 'perda-lote', dono, corpo, nova, { agora: 3_000 }), 'k5');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 + P.VALIDADE_DA_INTENCAO_MS }), 'k6');
+    // A resposta chegou: a próxima intenção igual (de propósito) é outra.
+    P.liberarIntencao(a, 'ordem-producao', 'k6');
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, nova, { agora: 1_000 + P.VALIDADE_DA_INTENCAO_MS }), 'k7');
+    // Só a resposta que decidiu libera: 4xx sim; rede (status 0), 5xx e erro sem status, não.
+    assert.equal(P.respostaDecidiu({ status: 409 }), true);
+    assert.equal(P.respostaDecidiu({ status: 400 }), true);
+    assert.equal(P.respostaDecidiu({ status: 0 }), false);
+    assert.equal(P.respostaDecidiu({ status: 503 }), false);
+    assert.equal(P.respostaDecidiu(new Error('rede')), false);
+    // Armazém quebrado ou ausente: o envio segue (chave nova a cada vez, como antes).
+    const quebrado = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => { throw new Error('cheio'); }, removeItem: () => { throw new Error('x'); } };
+    assert.equal(P.chaveDaIntencao(quebrado, 'ordem-producao', dono, corpo, () => 'z1'), 'z1');
+    P.liberarIntencao(quebrado, 'ordem-producao', 'z1');
+    assert.equal(P.chaveDaIntencao(null, 'ordem-producao', dono, corpo, () => 'z2'), 'z2');
+    // No máximo MAXIMO_DE_INTENCOES por gaveta (as mais antigas saem).
+    const b = armazemDeTeste();
+    for (let i = 0; i < P.MAXIMO_DE_INTENCOES + 3; i++) P.chaveDaIntencao(b, 't', dono, { i }, () => `c${i}`, { agora: 1_000 });
+    assert.equal(P.intencoesPendentes(b, 't', dono, 1_000).length, P.MAXIMO_DE_INTENCOES);
+  });
+
+  await caso('EST-R4-04 (rodada 5): nova ordem — perder a resposta, RECARREGAR a gaveta e redigitar a mesma ordem leva a MESMA chave', async () => {
+    // O cenário do auditor: a 1ª gaveta manda a ordem e a resposta se perde; a página recarrega (outra gaveta, outro `useRef`)
+    // e a pessoa redigita a mesma ordem. A chave sai da sessão da aba — a mesma —, e o servidor devolve a ordem já criada.
+    const a = armazemDeTeste();
+    const dono = P.donoDaIntencao('ana', 'loja1');
+    const corpo = { fichaId: 'f1', quantidadePlanejada: 10, unidade: 'unidade', dataProducao: '2026-12-05', horaInicio: '08:00', canais: ['linha_tempo'], liberar: true, titulo: 'Massa de pão', unidadeId: 'loja1' };
+    const primeira = P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, () => 'gaveta-1', { qualquerConteudo: true, agora: 1_000 });
+    const depoisDeRecarregar = P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo }, () => 'gaveta-2', { qualquerConteudo: true, agora: 60_000 });
+    assert.equal(depoisDeRecarregar, primeira); // antes: 'gaveta-2' — duas ordens
+    // Mudou a quantidade depois de recarregar: a MESMA chave, e o servidor responde 409 ORDEM_JA_CRIADA (ele compara).
+    assert.equal(P.chaveDaIntencao(a, 'ordem-producao', dono, { ...corpo, quantidadePlanejada: 12 }, () => 'gaveta-3', { qualquerConteudo: true, agora: 60_000 }), primeira);
+    const tela = ler(join('components', 'ordens', 'ordem-form.tsx'));
+    const salvar = tela.slice(tela.indexOf('async function salvar('), tela.indexOf('const semLista'));
+    assert.doesNotMatch(tela, /useRef\(uuid\(\)\)/); // a chave da memória da gaveta morria ao recarregar
+    assert.match(salvar, /chave = chaveDaIntencao\(sessao, 'ordem-producao', donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\), corpo, uuid, \{ qualquerConteudo: true \}\)/);
+    assert.ok(salvar.indexOf('chaveDaIntencao(') < salvar.indexOf('api.criarOrdemProducao('), 'guarda ANTES do envio');
+    assert.ok(salvar.indexOf("liberarIntencao(sessao, 'ordem-producao', chave); // só a resposta libera") > salvar.indexOf('api.criarOrdemProducao('), 'libera só com a resposta');
+    assert.match(salvar, /if \(chave && respostaDecidiu\(err\)\) liberarIntencao\(sessao, 'ordem-producao', chave\)/);
+  });
+
+  const OP = await carregar(join(src, 'components', 'ordens', 'leitura-das-ordens.ts'), 'leitura-das-ordens.mjs');
+  const paginaDasOrdens = ler(join('app', 'ordens-producao', 'page.tsx'));
+
+  await caso('EST-R4-09 (rodada 5): 20.001 pendências — chegam 20.000, o aviso NÃO diz "todas" e o "Mostrar mais" traz a que faltou', async () => {
+    // O servidor simulado: 20.001 pendências em ordem (as mais recentes primeiro), páginas de 500 pelo cursor.
+    const total = 20_001;
+    const pend = Array.from({ length: total }, (_, i) => ({ id: `p${i}`, status: 'pendencia_critica', cursor: `c${i}` }));
+    let chamadas = 0;
+    const buscar = async (consulta) => {
+      chamadas++;
+      const u = new URLSearchParams(consulta);
+      const limite = Number(u.get('limite'));
+      const apos = u.get('apos');
+      const de = apos ? pend.findIndex((o) => o.cursor === apos) + 1 : 0;
+      return pend.slice(de, de + limite);
+    };
+    const p = await OP.lerPaginas(buscar, 'situacao=abertas&pendentes=true');
+    assert.equal(p.linhas.length, 20_000);
+    assert.equal(p.completo, false);
+    assert.equal(chamadas, OP.TETO_DE_PAGINAS);
+    const continuar = OP.continuacaoDe(p, { linhas: p.linhas, completo: true, apos: '' });
+    assert.equal(OP.temMais(continuar), true);
+    const aviso = OP.avisoDaLista({ continuar, abertas: 20_000, pendencias: 20_000, encerradas: 0 });
+    assert.doesNotMatch(aviso, /todas/i); // antes: "(e todas as pendências)"
+    assert.match(aviso, /20\.000 pendências/);
+    assert.match(aviso, /HÁ MAIS pendências/);
+    assert.match(aviso, /Mostrar mais/);
+    // "Mostrar mais": continua de onde parou e traz só a que faltou — sem repetir.
+    const mais = await OP.lerPaginas(buscar, 'situacao=abertas&pendentes=true', continuar.pendencias);
+    assert.deepEqual(mais.linhas.map((o) => o.id), ['p20000']);
+    assert.equal(mais.completo, true);
+    const juntas = OP.juntarSemRepetir(p.linhas, p.linhas.slice(0, 3), mais.linhas);
+    assert.equal(juntas.length, total);
+    assert.equal(OP.temMais(OP.continuacaoDe(mais, null)), false);
+    assert.equal(OP.avisoDaLista({ continuar: OP.continuacaoDe(mais, null), abertas: total, pendencias: total, encerradas: 0 }), null);
+    // Só as abertas paradas no teto: aí sim "todas as pendências" (a leitura delas chegou ao fim).
+    assert.match(OP.avisoDaLista({ continuar: { pendencias: '', abertas: 'cX' }, abertas: 20_000, pendencias: 7, encerradas: 0 }), /todas as 7 pendências, mas há mais ordens em aberto/);
+    assert.match(OP.avisoDaLista({ continuar: { pendencias: '', abertas: '' }, abertas: 3, pendencias: 0, encerradas: OP.LIMITE }), /no máximo 500 ordens encerradas/);
+    // A página: o aviso vem do `avisoDaLista` e o botão "Mostrar mais" chama a continuação.
+    assert.doesNotMatch(paginaDasOrdens, /\(e todas as pendências\)/);
+    assert.match(paginaDasOrdens, /const aviso = avisoDaLista\(\{ continuar, abertas: abertas\.length, pendencias, encerradas: encerradas\.length \}\)/);
+    assert.match(paginaDasOrdens, /onClick=\{\(\) => void mostrarMais\(\)\}/);
+    assert.match(paginaDasOrdens, /c\.pendencias \? lerPaginas\(buscarOrdens, PENDENTES, c\.pendencias\)/);
+  });
+
+  await caso('EST-R5-06: 30 dias e logo 7 — a resposta de 30 chegando DEPOIS não pinta, e o rótulo é o do período que a tela mostra', async () => {
+    // O cenário do auditor com o mesmo `soAMaisNova` da página: a de 7 volta primeiro ([5 dias]); a de 30 ([5, 20 dias]) depois.
+    const lerOrdens = L.soAMaisNova();
+    const tela = { encerradas: null, periodoLido: null, erro: '' };
+    const aplicar = (dias) => (e) => { tela.encerradas = e; tela.periodoLido = dias; };
+    const de30 = adiada();
+    const de7 = adiada();
+    const r30 = lerOrdens(() => de30.p, aplicar('30'), (e) => (tela.erro = String(e)));
+    const r7 = lerOrdens(() => de7.p, aplicar('7'), (e) => (tela.erro = String(e)));
+    de7.ok(['5 dias']);
+    await r7;
+    de30.ok(['5 dias', '20 dias']);
+    assert.equal(await r30, false);
+    assert.deepEqual(tela, { encerradas: ['5 dias'], periodoLido: '7', erro: '' }); // antes: as de 30 sob o rótulo "7 dias"
+    // O caminho de erro também: a de 30 falhando depois não troca a lista boa de 7 por "erro".
+    const de30b = adiada();
+    const de7b = adiada();
+    const e30 = lerOrdens(() => de30b.p, aplicar('30'), (e) => (tela.erro = String(e)));
+    const e7 = lerOrdens(() => de7b.p, aplicar('7'), (e) => (tela.erro = String(e)));
+    de7b.ok(['5 dias']);
+    await e7;
+    de30b.falha(new Error('503'));
+    await e30;
+    assert.equal(tela.erro, '');
+    // A página: as TRÊS leituras numa vez só de `ler`; o rótulo pelo período lido; a releitura depois da ação pelo período de AGORA.
+    assert.match(paginaDasOrdens, /const ler = useRef\(soAMaisNova\(\)\)\.current;/);
+    const carga = paginaDasOrdens.slice(paginaDasOrdens.indexOf('const carregar = useCallback('), paginaDasOrdens.indexOf('async function mostrarMais('));
+    assert.match(carga, /return ler\(/);
+    assert.match(carga, /lerPaginas\(buscarOrdens, PENDENTES\)/);
+    assert.match(carga, /situacao=encerradas/);
+    assert.match(carga, /setPeriodoLido\(dias\);/);
+    assert.match(carga, /\(e\) => setErroCarga\(/);
+    assert.doesNotMatch(carga, /try \{/);
+    assert.match(paginaDasOrdens, /const rotuloPeriodo = PERIODOS\.find\(\(p\) => p\.v === periodoLido\)/);
+    assert.match(paginaDasOrdens, /const recarregar = \(\) => carregar\(periodoDaTela\(periodoAgora\)\);/);
+    assert.doesNotMatch(paginaDasOrdens, /periodo \? rotuloPeriodo/);
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { api, getUnidadeAtual } from '@/lib/api';
+import { useEffect, useId, useState } from 'react';
+import { api, getColaboradorDaSessao, getUnidadeAtual } from '@/lib/api';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import { uuid } from '@/lib/uuid';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -38,9 +39,6 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
   });
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  // A chave da intenção de criar (EST-R4-04): nasce ao abrir a gaveta e é a MESMA no reenvio — a resposta que se perdeu e
-  // o "Criar ordem" de novo devolvem a ordem já criada, em vez de criar a segunda. Outra gaveta, outra chave.
-  const chave = useRef(uuid()).current;
   const muda = (campos: Partial<typeof f>) => setF((x) => ({ ...x, ...campos }));
 
   useEffect(() => {
@@ -73,6 +71,12 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
     if (imprime && !f.impressoraId) return falta('Escolha a impressora da ordem (ou desmarque “Impressão”).', 'ordem-impressora');
     setErro('');
     setSalvando(true);
+    // A chave da intenção de criar (EST-R4-04): a MESMA no reenvio — a resposta que se perdeu e o "Criar ordem" de novo devolvem
+    // a ordem já criada, em vez de criar a segunda. Rodada 5: a intenção sem resposta fica na sessão da aba (presa à pessoa e à
+    // loja, 30 min) e sobrevive a RECARREGAR a gaveta — antes a gaveta nova gerava outra chave e nasciam duas ordens. O servidor
+    // compara o conteúdo da chave (outro = 409 ORDEM_JA_CRIADA com o gravado), então a pendente vale para qualquer conteúdo.
+    const sessao = sessaoDoNavegador();
+    let chave: string | null = null;
     try {
       const corpo = {
         fichaId: f.fichaId,
@@ -90,10 +94,17 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
         unidadeId: getUnidadeAtual() ?? undefined,
       };
       if (f.recorrente) await api.ordemRecorrencia(corpo);
-      else await api.criarOrdemProducao({ ...corpo, chave });
+      else {
+        chave = chaveDaIntencao(sessao, 'ordem-producao', donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()), corpo, uuid, { qualquerConteudo: true });
+        await api.criarOrdemProducao({ ...corpo, chave });
+        liberarIntencao(sessao, 'ordem-producao', chave); // só a resposta libera
+      }
       toast.success(f.recorrente ? 'Ordem recorrente criada.' : 'Ordem criada.');
       aoSalvar();
     } catch (err) {
+      // 4xx decidiu (recusou, ou a chave já criou outra coisa — 409): a próxima tentativa é outra intenção. Sem resposta ou 5xx:
+      // fica guardada e o reenvio (mesmo depois de recarregar) leva a mesma chave.
+      if (chave && respostaDecidiu(err)) liberarIntencao(sessao, 'ordem-producao', chave);
       setErro(err instanceof Error ? err.message : 'Erro ao salvar');
       setSalvando(false);
     }

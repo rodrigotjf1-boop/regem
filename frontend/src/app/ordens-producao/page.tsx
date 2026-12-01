@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Ban, Check, CheckCheck, Play, Plus } from 'lucide-react';
 import { api, getCategoria, getToken } from '@/lib/api';
+import { periodoDaTela, soAMaisNova } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,7 @@ import { ConcluirOrdem } from '@/components/ordens/ordem-concluir';
 import { NovaOrdem } from '@/components/ordens/ordem-form';
 import { QuadroOrdens } from '@/components/ordens/quadro';
 import { RelatorioOrdens } from '@/components/ordens/relatorio';
+import { avisoDaLista, continuacaoDe, juntarSemRepetir, lerPaginas, temMais, type Continuacao } from '@/components/ordens/leitura-das-ordens';
 import {
   A_FAZER, EM_PRODUCAO, ENCERRADA, PENDENCIA, STATUS_TOM, apoioDe, diasAtras, fichaDe, grupoDe, podeCancelar, podeConcluir, podeIniciar, podeLiberar, quandoDe, rotuloDe,
   situacaoDe,
@@ -27,29 +29,9 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Parte = 'ordens' | 'quadro' | 'relatorio';
 const ID_TITULO = 'ordens-titulo';
-/** O servidor devolve no máximo esta quantidade por pedido. */
-const LIMITE = 500;
-/** Teto das páginas de abertas: 40 × 500 = 20 mil ordens em aberto. */
-const TETO_DE_PAGINAS = 40;
-
-/**
- * Todas as páginas de uma leitura, pelo `cursor` da última linha (EST-R4-09): o servidor ordena por data, criação e id, e a
- * página seguinte começa logo depois da última recebida — nada se repete nem fica de fora, mesmo com ordens mudando de
- * situação entre uma página e outra. `completo` = chegou ao fim (não parou no teto).
- */
-async function lerTodasAsPaginas(filtro: string): Promise<{ linhas: any[]; completo: boolean }> {
-  const linhas: any[] = [];
-  let apos = '';
-  for (let pagina = 0; pagina < TETO_DE_PAGINAS; pagina++) {
-    const r: any = await api.ordensProducao(`${filtro}&limite=${LIMITE}${apos ? `&apos=${encodeURIComponent(apos)}` : ''}`);
-    const lote = Array.isArray(r) ? r : [];
-    linhas.push(...lote);
-    const ultimo = lote[lote.length - 1];
-    if (lote.length < LIMITE || !ultimo?.cursor) return { linhas, completo: true };
-    apos = String(ultimo.cursor);
-  }
-  return { linhas, completo: false };
-}
+const buscarOrdens = (consulta: string) => api.ordensProducao(consulta);
+const PENDENTES = 'situacao=abertas&pendentes=true';
+const ABERTAS = 'situacao=abertas';
 const SITUACOES: Situacao<any>[] = [
   { rotulo: 'A fazer', filtro: (o) => grupoDe(o) === A_FAZER },
   { rotulo: 'Em produção', filtro: (o) => grupoDe(o) === EM_PRODUCAO },
@@ -68,10 +50,17 @@ export default function OrdensProducaoPage() {
   const [parte, setParte] = useState<Parte>('ordens');
   const [gestao, setGestao] = useState(false);
   const [abertas, setAbertas] = useState<any[] | null>(null);
-  const [abertasCompletas, setAbertasCompletas] = useState(true);
+  const [continuar, setContinuar] = useState<Continuacao>({ pendencias: '', abertas: '' });
+  const [lendoMais, setLendoMais] = useState(false);
   const [encerradas, setEncerradas] = useState<any[] | null>(null);
   const [erroCarga, setErroCarga] = useState('');
   const [periodo, setPeriodo] = useState<string>(PERIODO_PADRAO);
+  // O período das encerradas que ESTÃO na tela (o da leitura que pintou), não o da seleção (EST-R5-06).
+  const [periodoLido, setPeriodoLido] = useState<string>(PERIODO_PADRAO);
+  const periodoAgora = useRef(periodo);
+  periodoAgora.current = periodo;
+  // Só a leitura mais nova pinta — a do período anterior, chegando depois, é descartada (inclusive o erro dela) (V64).
+  const ler = useRef(soAMaisNova()).current;
   const [busca, setBusca] = useState('');
   const [sit, setSit] = useState(-1);
   const [filtroSituacao, setFiltroSituacao] = useState('');
@@ -87,23 +76,48 @@ export default function OrdensProducaoPage() {
   // As abertas vêm INTEIRAS, página a página pelo cursor do servidor (EST-R4-09): com mais de 500
   // abertas, a pendência crítica antiga ficava atrás das 500 mais recentes. As pendências são pedidas
   // primeiro, já filtradas no servidor; o resto completa sem repetir (a mesma ordem vem uma vez só).
-  const carregar = useCallback(async (dias: string) => {
+  // As TRÊS leituras são UMA vez de `ler` (EST-R5-06, rodada 5): escolher 30 dias e trocar para 7 antes da resposta — a de 7
+  // voltava primeiro e a de 30 entrava depois, com as encerradas de 30 dias sob o rótulo "7 dias". Só a mais nova pinta (o erro
+  // também), e o rótulo é o do período que ela leu.
+  const carregar = useCallback((dias: string) => {
     setErroCarga('');
-    try {
-      const [p, a, e]: any = await Promise.all([
-        lerTodasAsPaginas('situacao=abertas&pendentes=true'),
-        lerTodasAsPaginas('situacao=abertas'),
-        api.ordensProducao(`situacao=encerradas${dias ? `&de=${diasAtras(Number(dias))}` : ''}`),
-      ]);
-      const vistas = new Map<string, any>();
-      for (const o of [...p.linhas, ...a.linhas]) if (!vistas.has(o.id)) vistas.set(o.id, o);
-      setAbertas([...vistas.values()]);
-      setAbertasCompletas(p.completo && a.completo);
-      setEncerradas(Array.isArray(e) ? e : []);
-    } catch (e) {
-      setErroCarga(e instanceof Error ? e.message : 'Erro ao carregar');
-    }
-  }, []);
+    return ler(
+      () =>
+        Promise.all([
+          lerPaginas(buscarOrdens, PENDENTES),
+          lerPaginas(buscarOrdens, ABERTAS),
+          api.ordensProducao(`situacao=encerradas${dias ? `&de=${diasAtras(Number(dias))}` : ''}`),
+        ]),
+      ([p, a, e]) => {
+        setAbertas(juntarSemRepetir(p.linhas, a.linhas));
+        setContinuar(continuacaoDe(p, a));
+        setEncerradas(Array.isArray(e) ? e : []);
+        setPeriodoLido(dias);
+      },
+      (e) => setErroCarga(e instanceof Error ? e.message : 'Erro ao carregar'),
+    );
+  }, [ler]);
+
+  // "Mostrar mais" (EST-R4-09, rodada 5): as leituras que pararam no teto continuam de onde pararam, sem repetir. É também uma
+  // vez de `ler`: uma troca de período no meio descarta o que chegar daqui.
+  async function mostrarMais() {
+    if (lendoMais || !temMais(continuar)) return;
+    setLendoMais(true);
+    const c = continuar;
+    await ler(
+      () =>
+        Promise.all([
+          c.pendencias ? lerPaginas(buscarOrdens, PENDENTES, c.pendencias) : Promise.resolve(null),
+          c.abertas ? lerPaginas(buscarOrdens, ABERTAS, c.abertas) : Promise.resolve(null),
+        ]),
+      ([p, a]) => {
+        setAbertas((antes) => juntarSemRepetir(antes ?? [], p?.linhas ?? [], a?.linhas ?? []));
+        setContinuar(continuacaoDe(p, a));
+      },
+      (e) => toast.error(e instanceof Error ? e.message : 'Não deu para trazer mais ordens. Tente de novo.'),
+    );
+    setLendoMais(false);
+  }
 
   useEffect(() => {
     if (!getToken()) {
@@ -117,7 +131,8 @@ export default function OrdensProducaoPage() {
     if (getToken()) void carregar(periodo);
   }, [carregar, periodo]);
 
-  const recarregar = () => carregar(periodo);
+  // Depois de uma ação (liberar, iniciar, concluir, cancelar, nova ordem): relê o período da tela de AGORA, não o do clique.
+  const recarregar = () => carregar(periodoDaTela(periodoAgora));
   async function agir(o: any, pedido: () => Promise<unknown>, feito: string) {
     if (agindo) return;
     setAgindo(o.id);
@@ -165,7 +180,9 @@ export default function OrdensProducaoPage() {
   const linhas = sit < 0 ? base : base.filter(SITUACOES[sit].filtro);
   const filtrando = !!(busca.trim() || filtroSituacao || filtroSetor || filtroResp || sit >= 0);
   const limpar = () => { setBusca(''); setFiltroSituacao(''); setFiltroSetor(''); setFiltroResp(''); setSit(-1); };
-  const rotuloPeriodo = PERIODOS.find((p) => p.v === periodo)?.rotulo.toLowerCase() ?? '';
+  // O rótulo das encerradas é o do período que a tela MOSTRA (o da leitura que pintou), não o da seleção ainda em leitura.
+  const rotuloPeriodo = PERIODOS.find((p) => p.v === periodoLido)?.rotulo.toLowerCase() ?? '';
+  const aviso = avisoDaLista({ continuar, abertas: abertas.length, pendencias, encerradas: encerradas.length });
   const ocupada = (o: any) => agindo === o.id;
   const acoesDe = (o: any): Acao<any>[] => [
     ...(podeLiberar(o) ? [{ rotulo: 'Liberar', icone: Check, aoClicar: liberar, ocupada }] : []),
@@ -191,7 +208,7 @@ export default function OrdensProducaoPage() {
         {parte === 'ordens' && (
           <section className="space-y-3" aria-labelledby={ID_TITULO}>
             <TituloLista id={ID_TITULO} titulo="Ordens de produção" total={ordens.length} mostrando={linhas.length} um="ordem" varios="ordens"
-              extra={`${pendencias ? `${plural(pendencias, 'pendência', 'pendências')} para lançar` : 'nenhuma pendência'} · encerradas: ${periodo ? rotuloPeriodo : 'todo o período'}`}>
+              extra={`${pendencias ? `${plural(pendencias, 'pendência', 'pendências')} para lançar` : 'nenhuma pendência'} · encerradas: ${periodoLido ? rotuloPeriodo : 'todo o período'}`}>
               <Button type="button" onClick={() => setNova(true)}><Plus className="h-4 w-4" aria-hidden="true" /> Nova ordem</Button>
             </TituloLista>
             {pendencias > 0 && (
@@ -208,12 +225,15 @@ export default function OrdensProducaoPage() {
               <FiltroSelect id="ordens-responsavel" rotulo="Responsável" todos="Todas as pessoas" opcoes={distintos(ordens, respDe)} valor={filtroResp} aoMudar={setFiltroResp} />
               <FiltroSelect id="ordens-periodo" rotulo="Encerradas no período" opcoes={PERIODOS} valor={periodo} aoMudar={setPeriodo} />
             </Filtros>
-            {(!abertasCompletas || encerradas.length >= LIMITE) && (
-              <p className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
-                {!abertasCompletas
-                  ? `A lista traz as ${abertas.length} ordens em aberto mais recentes (e todas as pendências).`
-                  : `A lista traz no máximo ${LIMITE} ordens encerradas (as mais recentes). Escolha um período menor para ver todas as encerradas dele.`}
-              </p>
+            {aviso && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm" role="status">
+                <span className="min-w-0 flex-1">{aviso}</span>
+                {temMais(continuar) && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => void mostrarMais()} disabled={lendoMais} aria-busy={lendoMais}>
+                    {lendoMais ? 'Trazendo…' : 'Mostrar mais'}
+                  </Button>
+                )}
+              </div>
             )}
 
             {ordens.length === 0 ? (
@@ -249,7 +269,7 @@ export default function OrdensProducaoPage() {
                 <h2 id="quadro-titulo" tabIndex={-1} className="font-display text-xl font-bold outline-none">Quadro</h2>
                 <p className={`text-sm ${texto2}`} role="status">
                   {abertas.filter((o) => grupoDe(o) === A_FAZER).length} a fazer · {abertas.filter((o) => grupoDe(o) === EM_PRODUCAO).length} em produção ·{' '}
-                  {encerradas.length} {encerradas.length === 1 ? 'encerrada' : 'encerradas'} ({periodo ? rotuloPeriodo : 'todo o período'})
+                  {encerradas.length} {encerradas.length === 1 ? 'encerrada' : 'encerradas'} ({periodoLido ? rotuloPeriodo : 'todo o período'})
                   {pendencias > 0 ? ` · ${plural(pendencias, 'pendência', 'pendências')} na lista` : ''}
                 </p>
               </div>
