@@ -4,6 +4,28 @@ import 'package:regem_atendimento/modelo.dart';
 // O app fala igual à tela do computador (`frontend/src/lib/atendimento.ts`): título do caso, tempos, o número do
 // WhatsApp e o aviso ao gerente.
 void main() {
+  test('a triagem (mig 534/538): o nível do servidor, o selo com o nome, o porquê e o aviso por nível', () {
+    final c = Caso({
+      'situacao': 'fila',
+      'triagem': {'nivel': 1, 'porque': 'Reação alérgica relatada'},
+      'detalhe': {
+        'escalado': {'em': '2026-12-01T22:00:00Z', 'minutos': 2, 'nivel': 1},
+      },
+    });
+    expect(c.nivel, 1);
+    expect(c.seloDoNivel, '🔴 Imediato');
+    expect(c.porque, 'Reação alérgica relatada');
+    expect(c.imediato, isTrue);
+    expect(c.escalado?.nivel, 1);
+    // o servidor antigo, sem a triagem: a prioridade de antes (urgente = Muito urgente; normal = Pouco urgente)
+    expect(Caso({'prioridade': 'urgente'}).seloDoNivel, '🟠 Muito urgente');
+    expect(Caso({'prioridade': 'normal'}).nivel, 4);
+    expect(Caso({'triagem': {'nivel': 9}, 'prioridade': 'normal'}).nivel, 4);
+    expect(Caso({'situacao': 'resolvido', 'triagem': {'nivel': 1}}).imediato, isFalse);
+    // a marca de antes da triagem não tinha nível
+    expect(Caso({'situacao': 'fila', 'detalhe': {'escalado': {'em': '2026-12-01T22:00:00Z', 'minutos': 3}}}).escalado?.nivel, isNull);
+  });
+
   test('o título: cliente + plataforma + número (o da plataforma quando há)', () {
     expect(Caso({'cliente': 'Ana P.', 'canal': 'ifood', 'pedidoNaPlataforma': '4521', 'pedidoNumero': '12'}).titulo, 'Ana P. · pedido iFood 4521');
     expect(Caso({'cliente': 'Carlos', 'canal': 'whatsapp', 'pedidoNumero': '1180'}).titulo, 'Carlos · pedido #1180');

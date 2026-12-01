@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { api } from './api';
+import { TRIAGEM_DA_LOJA_PADRAO, ehNivel, type Nivel, type TriagemDaLoja, type TriagemDoCaso } from './triagem';
 
 // CENTRAL DE ATENDIMENTO (Onda 1 — protótipo `mockups/regem-central-atendimento.html`, aprovado em 02/11/2026).
 // A fila é lida num lugar só: o ALERTA (montado no Shell, em todas as telas) relê a cada 15 s e no tempo real; a tela
@@ -43,6 +44,8 @@ export type CasoDaFila = {
   /** O que a plataforma mandou e o que a loja respondeu (mig 351): a disputa do iFood, o pedido da 99. */
   detalhe?: any;
   externoId?: string | null;
+  /** A TRIAGEM (mig 534): o nível de agora, o porquê e o histórico da cor — decididos no servidor (`lib/triagem.ts`). */
+  triagem?: TriagemDoCaso | null;
   /** A mudança de endereço feita pelo caso (PR 3b-2), pela alteração do pedido: a loja aplicou, recusou; o cliente soube. */
   mudancaDoEndereco?: {
     situacao: 'aplicada' | 'pedida' | 'recusada' | 'vencida';
@@ -55,9 +58,10 @@ export type CasoDaFila = {
  * O AVISO AO GERENTE (mig 353): o caso que ninguém pegou no tempo do ajuste ("Fila e avisos") ganha `detalhe.escalado`
  * na nuvem. Só conta enquanto o caso continua na fila — pegou, passou ou resolveu, o aviso deixa de valer.
  */
-export function escaladoDe(c: CasoDaFila): { em: string; minutos: number } | null {
+export function escaladoDe(c: CasoDaFila): { em: string; minutos: number; nivel: Nivel | null } | null {
   const e = c.detalhe?.escalado;
-  return c.situacao === 'fila' && e?.em ? { em: String(e.em), minutos: Number(e.minutos) || 0 } : null;
+  // a triagem (mig 538): a marca leva o nível do aviso (um por nível); a de antes não tinha
+  return c.situacao === 'fila' && e?.em ? { em: String(e.em), minutos: Number(e.minutos) || 0, nivel: ehNivel(e.nivel) ? Number(e.nivel) as Nivel : null } : null;
 }
 
 export type ContagensDaFila = {
@@ -100,6 +104,8 @@ export type EstadoDaFila = {
   paraOResponsavel: CasoDaFila[];
   /** O horário da equipe agora (mig 379), para a faixa do topo. `null` = não veio (servidor da loja, servidor antigo). */
   equipe: EquipeAgora | null;
+  /** A triagem (mig 534): os tempos-alvo e a subida da loja em uso — "alvo: 5 min", "sobe sozinho até". */
+  triagem: TriagemDaLoja;
 };
 export type EquipeAgora = { modo: 'sempre' | 'loja'; atendendo: boolean; voltaEm: string | null; voltaTexto: string | null };
 /** O recado da noite (mig 379): a hora em que chegou, para o selo "🌙 Recado das 02:14". */
@@ -155,6 +161,7 @@ let estado: EstadoDaFila = {
   recados: [],
   paraOResponsavel: [],
   equipe: null,
+  triagem: TRIAGEM_DA_LOJA_PADRAO,
 };
 const ouvintes = new Set<() => void>();
 const avisar = () => ouvintes.forEach((f) => f());
@@ -200,6 +207,8 @@ export function relerFila(): Promise<void> {
             : AVISOS_PADRAO,
         ponte: r?.ponte && typeof r.ponte.ligada === 'boolean' ? (r.ponte as SituacaoDaPonte) : null,
         adicionaisPix: Array.isArray(r?.adicionaisPix) ? (r.adicionaisPix as AlertaDoAdicionalPix[]) : null,
+        // A triagem (mig 534): os tempos da loja em uso; o servidor antigo não manda — valem os padrões do protótipo.
+        triagem: r?.triagem?.alvos ? (r.triagem as TriagemDaLoja) : TRIAGEM_DA_LOJA_PADRAO,
       };
     } catch {
       // A leitura falhou: o que já estava na tela fica, marcado como "não li agora" — nunca vira "fila vazia" (V37).

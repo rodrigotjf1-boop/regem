@@ -307,7 +307,7 @@ void main() {
     await parearEEntrar(t);
     expect(find.text('Loja Centro'), findsOneWidget);
     expect(find.text('Carlos'), findsOneWidget);
-    expect(find.text('🚨 Urgente'), findsOneWidget);
+    expect(find.text('🟠 Muito urgente'), findsOneWidget); // a triagem: o urgente de antes (servidor sem a triagem) é Muito urgente
     expect(find.text('atraso · saber quando chega'), findsOneWidget);
     final pareou = servidor.pedidos.firstWhere((r) => r.url.path.endsWith('/publico/terminal/parear'));
     expect(jsonDecode(pareou.body)['tipo'], 'atendimento');
@@ -478,7 +478,7 @@ void main() {
     await t.pump(const Duration(seconds: 11));
     await esperar(t);
     expect(avisados.where((a) => a.contains('Ana P.')), isEmpty);
-    expect(avisados.where((a) => a.startsWith('🔔 Problema no pedido|Carlos')), hasLength(1));
+    expect(avisados.where((a) => a.startsWith('🟢 Pouco urgente · Problema no pedido|Carlos')), hasLength(1));
     await fechar(t);
   });
 

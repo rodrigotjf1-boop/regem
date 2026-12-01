@@ -14,6 +14,7 @@ import { ContaDoMessenger, situacaoDoMessenger, useVoltaDoMessenger, type Estado
 import { TestarAtendente } from '@/components/atendimento/testar-atendente';
 import { CampoDaMensagemDaPausa } from '@/components/atendimento/mensagem-da-pausa';
 import { QuemLeAsFotos, quemLeAgora, useSituacaoDoGraph } from '@/components/integracoes/graph-clique';
+import { CHAVES_DA_TRIAGEM, gruposDaTriagem, triagemParaSalvar, valoresDaTriagem, type TriagemSalva } from '@/components/atendimento/ajustes-da-triagem';
 
 // AJUSTES DO ATENDIMENTO — Delivery › Configurações › Operação › Atendimento (protótipo
 // `mockups/regem-central-atendimento.html`, vista "ajustes"; o grupo do "Cheguei" é do `mockups/regem-relacionamento.html`).
@@ -48,7 +49,6 @@ import { QuemLeAsFotos, quemLeAgora, useSituacaoDoGraph } from '@/components/int
 // Tudo mora só na NUVEM: no servidor da loja a tela só explica. Só gerente e presidente mudam (o servidor confere).
 
 const HORAS_PADRAO = [1, 2, 4, 8, 12, 20];
-const MINUTOS_PADRAO = [0, 2, 3, 5, 10];
 const DE_NOVO_PADRAO = [1, 2, 3];
 const DE_NOVO_CHEGUEI_PADRAO = [3, 5, 10];
 /** As chaves do grupo "Fila e avisos", as do iFood e as do "Cheguei" (o resto é da 99). */
@@ -221,6 +221,8 @@ type AjusteDaPonte = {
 
 type Resposta = {
   conectado99: boolean;
+  // A TRIAGEM (mig 534, T2): os tempos-alvo, a subida, o aviso ao gerente por nível e os sinais da loja em uso.
+  triagem?: TriagemSalva | null;
   ajuste99: { decidirCancelamento: boolean; reembolsoRecusarEmHoras: number; reembolsoMotivo: string; reembolsoExplicacao: string } | null;
   horasPermitidas?: number[];
   // `tempoMedioMin` e `medido` (mig 469): o tempo médio definido pela loja (vazio = o robô não fala de tempo) e o medido.
@@ -265,6 +267,7 @@ type Resposta = {
 };
 
 const paraValores = (r: Resposta): Valores => ({
+  ...valoresDaTriagem(r.triagem),
   ...(r.copiloto ? { copilotoLigado: r.copiloto.ligado } : {}),
   ...(r.fotos ? { fotosLer: r.fotos.ler, fotosPrint: r.fotos.printAjuda === true } : {}),
   ...(r.instagram?.conta
@@ -431,7 +434,6 @@ export function AjustesDoAtendimento() {
   }, []);
 
   const horas = resp?.horasPermitidas?.length ? resp.horasPermitidas : HORAS_PADRAO;
-  const minutos = resp?.minutosDoAviso?.length ? resp.minutosDoAviso : MINUTOS_PADRAO;
   const motivoSalvo = String(salvos.reembolsoMotivo ?? '');
   const opcoesMotivo = Object.entries(MOTIVO_REEMBOLSO_99).map(([v, rotulo]) => ({ v, rotulo }));
   if (motivoSalvo && !opcoesMotivo.some((o) => o.v.toLowerCase() === motivoSalvo.toLowerCase())) opcoesMotivo.push({ v: motivoSalvo, rotulo: motivoSalvo });
@@ -440,16 +442,10 @@ export function AjustesDoAtendimento() {
     titulo: 'Fila e avisos',
     // O som é de cada computador (como o do pedido novo e o do KDS) — vale também com o servidor da loja.
     nota: 'O som do aviso é de cada computador: escolha no sino do topo da tela (Bipe curto, Campainha ou Sem som).',
+    // O "Avisar o gerente se ninguém pegar o caso em N min" saiu: o aviso ao gerente é pelo NÍVEL da triagem (o grupo
+    // "Triagem · avisar o gerente" — decisão tomada pela recomendada em 01/12/2026). O "0" de antes continua valendo (sem
+    // aviso) até a loja salvar os ajustes da triagem.
     itens: [
-      {
-        id: 'avisarGerenteMin',
-        rotulo: 'Avisar o gerente se ninguém pegar o caso em',
-        tipo: 'selecao',
-        opcoes: minutos.map((m) => ({ v: String(m), rotulo: m === 0 ? 'Não avisar' : `${m} min` })),
-        ajuda:
-          'O aviso vai para o app de atendimento de quem é gerente ou presidente. Vale para o caso que espera uma pessoa; disputa do iFood e pedido da 99 já chegam com o prazo da plataforma.',
-        palavras: 'aviso gerente tempo minutos fila ninguém pegou',
-      },
       {
         id: 'dizerPosicao',
         rotulo: 'Dizer ao cliente a posição na fila',
@@ -1031,7 +1027,7 @@ export function AjustesDoAtendimento() {
             id: 'gestorWaNinguemPegou',
             rotulo: 'Caso que ninguém pegou',
             tipo: 'chave',
-            ajuda: 'No tempo de "Avisar o gerente se ninguém pegar o caso em", do grupo Fila e avisos. Vai só o aviso, com o link do caso; não sai se alguém pegar antes.',
+            ajuda: 'Pelo nível do caso, como manda o grupo "Triagem · avisar o gerente" — com o nível escrito e o porquê. Vai só o aviso, com o link do caso; não sai se alguém pegar antes, e quem pegar avisa a quem foi avisado.',
             palavras: 'gerente whatsapp ninguém pegou fila espera',
           },
           {
@@ -1289,6 +1285,8 @@ export function AjustesDoAtendimento() {
     ...(resp?.assuntos ? [grupoDosAssuntos] : []),
     ...(resp?.cheguei?.temCardapio ? [grupoDoCheguei] : []),
     grupoDaFila,
+    // A triagem (mig 534): os quatro grupos do protótipo, logo depois de "Fila e avisos".
+    ...(resp?.triagem ? gruposDaTriagem() : []),
     ...(grupoDoGestor ? [grupoDoGestor] : []),
     ...(grupoDoCopiloto ? [grupoDoCopiloto] : []),
     ...(grupoDasFotos ? [grupoDasFotos] : []),
@@ -1346,8 +1344,11 @@ export function AjustesDoAtendimento() {
         ponte.reservaId = String(valores.ponteReserva ?? '') || null;
       }
     }
+    // A triagem (mig 534): só o que mudou, num grupo; o servidor confere a ordem dos tempos e os limites antes de gravar.
+    const triagem = triagemParaSalvar(chaves.filter((k) => CHAVES_DA_TRIAGEM.includes(k)), valores);
     for (const k of chaves) {
       if (DO_PAPEL_DA_PONTE.includes(k)) continue;
+      if (CHAVES_DA_TRIAGEM.includes(k)) continue;
       if (k === 'ponteLigada') {
         ponte.ligada = valores[k] === true;
         continue;
@@ -1495,6 +1496,7 @@ export function AjustesDoAtendimento() {
         ...(fotos ? { fotos } : {}),
         ...(instagram ? { instagram } : {}),
         ...(messenger ? { messenger } : {}),
+        ...(triagem ? { triagem } : {}),
       });
       setResp(r);
       setValores(paraValores(r));
