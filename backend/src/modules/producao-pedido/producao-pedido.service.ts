@@ -4152,11 +4152,6 @@ export class ProducaoPedidoService {
     return k?.escopo === 'entrega';
   }
 
-  // A impressão da etapa nunca derruba o avanço, mas a falha não some calada (V11): fica no log com o motivo.
-  private falhaNaImpressaoDaEtapa(p: any, etapa: string, e: any) {
-    new Logger('KDS').warn(`ticket da etapa '${etapa}' do cartão ${p?.id ?? '?'} não saiu: ${e?.message ?? e}`);
-  }
-
   // A impressora é uma impressora LIGADA desta empresa, da loja do pedido ou da rede?
   private async impressoraServe(tenantId: string, impressoraId: string, unidadeId: string | null): Promise<boolean> {
     if (!UUID_RE.test(String(impressoraId))) return false;
@@ -4370,8 +4365,8 @@ export class ProducaoPedidoService {
     await gravarFichasDaEtapa(this.db, await this.fichasDaEtapa(tenantId, p, novoStatus, cartoes, kdsQueTocou));
   }
 
-  // As fichas da etapa PREPARADAS (o texto e a impressora de cada uma), sem gravar: o avanço do KDS as grava na MESMA transação
-  // da etapa nova (IMP-R4-01, `fichas-da-etapa.ts`); o despacho grava pelo `imprimirNaEtapa`.
+  // As fichas da etapa PREPARADAS (o texto e a impressora de cada uma), sem gravar: o avanço do KDS, a passagem entre estações e
+  // as duas ações do despacho as gravam na MESMA transação da etapa nova (IMP-R4-01 — o despacho na rodada 5; `fichas-da-etapa.ts`).
   private async fichasDaEtapa(
     tenantId: string,
     p: any,
@@ -5640,36 +5635,57 @@ export class ProducaoPedidoService {
       if (vivos.some(aberto)) throw new ConflictException('Despache o pedido antes de entregar.');
       const lidos = vivos.filter((c) => c.status === 'pronto');
       if (!lidos.length) throw new ConflictException('O pedido já foi entregue.');
+      // O despacho com "imprimir ao despachar/entregar" (etapa 'entregue') imprime aqui — o pedido inteiro num ticket só.
+      // Antes a ação "Entregue" não chamava a impressão e o ajuste nunca tinha efeito (auditoria do KDS, 11/11/2026, R5).
+      // IMP-R4-01 no despacho (auditoria da Impressão, rodada 5, 01/12/2026): a ficha era gravada DEPOIS da transação e a falha
+      // só ia ao log — com a fila recusando, o "Entregue" respondia sucesso, o pedido saía sem a ficha e o toque repetido
+      // recebia 409. Agora a ficha é preparada aqui e gravada NA transação da entrega (`fichas-da-etapa.ts`, o MESMO do avanço
+      // comum): ou o pedido sai com ela, ou nada muda (503, "toque de novo").
+      const naViaDaEntrega = await this.cartoesDaConferencia(tenantId, comandaId, lidos.map((c) => c.id), []);
+      const fichasDaEntrega = await this.fichasDaEtapa(tenantId, { ...lidos[0], destinoEquipamentoId: k.id }, 'entregue', naViaDaEntrega).catch(
+        (e) => {
+          throw fichaNaoGravada(lidos[0], 'entregue', e);
+        },
+      );
+      let gravandoFichas = false;
       // NA TRANSAÇÃO, o conjunto de cartões de AGORA (auditoria do KDS, rodada 3, KDS-R3-01): a leitura acima viu o hambúrguer
       // pronto; antes da gravação a alteração do pedido pôs o suco no Bar — e o "Entregue" confirmava um cartão e deixava o
       // outro "recebido" na mesma comanda. Agora: o pedido do canal e a comanda travados (a MESMA ordem do "Pronto" e da
       // alteração), o despacho conferido ligado e os cartões RELIDOS; só entrega se TODOS os vivos estão prontos.
-      const prontos = await this.db.transaction(async (tx: any) => {
-        const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
-        const vivosAgora = agoraNaComanda.filter((c) => c.status !== 'cancelado' && daqui(c));
-        const abertos = vivosAgora.filter(aberto);
-        if (abertos.length) {
-          const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(abertos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
-          throw new ConflictException(`O pedido mudou enquanto você entregava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
-        }
-        const aEntregar = vivosAgora.filter((c) => c.status === 'pronto');
-        if (!aEntregar.length) throw new ConflictException('O pedido já foi entregue.');
-        for (const c of aEntregar) {
-          const r = await tx
-            .update(producaoPedido)
-            .set({ status: 'entregue', entregueEm: agora })
-            .where(and(eq(producaoPedido.id, c.id), eq(producaoPedido.status, 'pronto')))
-            .returning({ id: producaoPedido.id });
-          if (!r.length) throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
-        }
-        return aEntregar;
+      const prontos = await repetirNoImpasse(() =>
+        this.db.transaction(async (tx: any) => {
+          gravandoFichas = false;
+          const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
+          const vivosAgora = agoraNaComanda.filter((c) => c.status !== 'cancelado' && daqui(c));
+          const abertos = vivosAgora.filter(aberto);
+          if (abertos.length) {
+            const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(abertos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
+            throw new ConflictException(`O pedido mudou enquanto você entregava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
+          }
+          const aEntregar = vivosAgora.filter((c) => c.status === 'pronto');
+          if (!aEntregar.length) throw new ConflictException('O pedido já foi entregue.');
+          // A ficha preparada leva os cartões LIDOS: se o conjunto mudou até aqui (um entregue por outra tela, um cancelado),
+          // ela não é a deste pedido — nada muda e a tela relê (o toque seguinte prepara a ficha certa).
+          const lidosIds = new Set(lidos.map((c) => c.id));
+          if (fichasDaEntrega.length && (aEntregar.length !== lidosIds.size || aEntregar.some((c) => !lidosIds.has(c.id))))
+            throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
+          for (const c of aEntregar) {
+            const r = await tx
+              .update(producaoPedido)
+              .set({ status: 'entregue', entregueEm: agora })
+              .where(and(eq(producaoPedido.id, c.id), eq(producaoPedido.status, 'pronto')))
+              .returning({ id: producaoPedido.id });
+            if (!r.length) throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
+          }
+          if (fichasDaEntrega.length) {
+            gravandoFichas = true;
+            await gravarFichasDaEtapa(tx, fichasDaEntrega);
+          }
+          return aEntregar;
+        }),
+      ).catch((e: any) => {
+        throw gravandoFichas ? fichaNaoGravada(lidos[0], 'entregue', e) : e;
       });
-      // O despacho com "imprimir ao despachar/entregar" (etapa 'entregue') imprime aqui — o pedido inteiro num ticket só.
-      // Antes a ação "Entregue" não chamava a impressão e o ajuste nunca tinha efeito (auditoria do KDS, 11/11/2026, R5).
-      const naViaDaEntrega = await this.cartoesDaConferencia(tenantId, comandaId, prontos.map((c) => c.id), []);
-      await this.imprimirNaEtapa(tenantId, { ...prontos[0], destinoEquipamentoId: k.id }, 'entregue', naViaDaEntrega).catch((e) =>
-        this.falhaNaImpressaoDaEtapa(prontos[0], 'entregue', e),
-      );
       for (const c of prontos) {
         this.events?.emit('producao.evento', {
           tenantId, unidadeId: c.unidadeId, setorId: c.setorId, destinoEquipamentoId: c.destinoEquipamentoId, pedidoId: c.id, tipo: 'status', status: 'entregue',
@@ -5692,51 +5708,66 @@ export class ProducaoPedidoService {
       liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, dto?.senha);
     }
     const mover = [...esperando, ...pendentes];
-    await this.db.transaction(async (tx: any) => {
-      // O pedido do canal travado para leitura (a trava do cliente não nasce agora — KDS-R2-05) e a comanda travada para
-      // gravar, NESTA ordem (a alteração do pedido trava o pedido e depois a comanda): a alteração confirmada que pôs um
-      // cartão novo na comanda depois da leitura acima espera ou já entrou — e aqui os cartões são relidos. Antes o despacho
-      // confirmava "pronto" com a batata nova em preparo na Chapa (auditoria do KDS, rodada 2, KDS-R2-03).
-      await this.exigirPedidoSemTrava(tenantId, comandaId, tx);
-      const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
-      const conhecidos = new Set(mover.map((c) => c.id));
-      const novos = agoraNaComanda.filter((c) => aberto(c) && !conhecidos.has(c.id) && daqui(c));
-      if (novos.length) {
-        const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(novos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
-        throw new ConflictException(`O pedido mudou enquanto você despachava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
-      }
-      for (const c of mover) {
-        const set: any = { status: 'pronto', prontoEm: agora };
-        if (c.destinoEquipamentoId !== k.id) {
-          // Forçado: o cartão que estava numa estação vem para o despacho, e a passagem fica marcada como forçada.
-          set.destinoEquipamentoId = k.id;
-          set.estacoes = c.destinoEquipamentoId
-            ? [...lerEstacoes(c.estacoes), { kds: c.destinoEquipamentoId, pronto: agora.toISOString(), forcado: true }]
-            : lerEstacoes(c.estacoes);
-        }
-        // A situação E a estação que a leitura viu (KDS-R2-03, rodada 3): o cartão que um desligar mandou a outra estação
-        // entre a leitura e aqui não fica "pronto" lá.
-        const r = await tx
-          .update(producaoPedido)
-          .set(set)
-          .where(
-            and(
-              eq(producaoPedido.id, c.id),
-              eq(producaoPedido.status, c.status),
-              sql`${producaoPedido.destinoEquipamentoId} is not distinct from ${c.destinoEquipamentoId ?? null}::uuid`,
-            ),
-          )
-          .returning({ id: producaoPedido.id });
-        if (!r.length) throw new ConflictException('O pedido mudou enquanto você despachava. A tela vai atualizar.');
-      }
-    });
     // O despacho imprime ao ficar pronto, se o ajuste dele pede — o pedido INTEIRO num ticket só: os cartões que vieram
     // agora, os que já estavam prontos noutra estação (o suco que o Bar terminou) e os de papel (o que nenhum KDS mostra).
     // Antes iam só os cartões movidos agora e a conferência saía sem a bebida (auditoria do KDS, rodada 2, KDS-R1-06/07).
+    // IMP-R4-01 no despacho (auditoria da Impressão, rodada 5, 01/12/2026): a ficha era gravada DEPOIS da transação e a falha
+    // só ia ao log — com a fila recusando, o "Despachar" respondia sucesso, o pedido ficava pronto sem a ficha e o toque
+    // repetido recebia 409. Agora a ficha é preparada aqui e gravada NA transação do despacho (`fichas-da-etapa.ts`, o MESMO
+    // do avanço comum): ou o pedido fica pronto com ela, ou nada muda (503, "toque de novo"). O conjunto movido é o lido — a
+    // transação recusa cartão novo e cada gravação confere a situação e a estação lidas.
     const naVia = await this.cartoesDaConferencia(tenantId, comandaId, mover.map((c) => c.id), vivos.filter((c) => c.status === 'pronto').map((c) => c.id));
-    await this.imprimirNaEtapa(tenantId, { ...mover[0], destinoEquipamentoId: k.id }, 'pronto', naVia).catch((e) =>
-      this.falhaNaImpressaoDaEtapa(mover[0], 'pronto', e),
-    );
+    const fichasDoDespacho = await this.fichasDaEtapa(tenantId, { ...mover[0], destinoEquipamentoId: k.id }, 'pronto', naVia).catch((e) => {
+      throw fichaNaoGravada(mover[0], 'pronto', e);
+    });
+    let gravandoFichas = false;
+    await repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        gravandoFichas = false;
+        // O pedido do canal travado para leitura (a trava do cliente não nasce agora — KDS-R2-05) e a comanda travada para
+        // gravar, NESTA ordem (a alteração do pedido trava o pedido e depois a comanda): a alteração confirmada que pôs um
+        // cartão novo na comanda depois da leitura acima espera ou já entrou — e aqui os cartões são relidos. Antes o despacho
+        // confirmava "pronto" com a batata nova em preparo na Chapa (auditoria do KDS, rodada 2, KDS-R2-03).
+        await this.exigirPedidoSemTrava(tenantId, comandaId, tx);
+        const agoraNaComanda = await this.prenderODespacho(tx, tenantId, comandaId, k);
+        const conhecidos = new Set(mover.map((c) => c.id));
+        const novos = agoraNaComanda.filter((c) => aberto(c) && !conhecidos.has(c.id) && daqui(c));
+        if (novos.length) {
+          const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(novos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
+          throw new ConflictException(`O pedido mudou enquanto você despachava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
+        }
+        for (const c of mover) {
+          const set: any = { status: 'pronto', prontoEm: agora };
+          if (c.destinoEquipamentoId !== k.id) {
+            // Forçado: o cartão que estava numa estação vem para o despacho, e a passagem fica marcada como forçada.
+            set.destinoEquipamentoId = k.id;
+            set.estacoes = c.destinoEquipamentoId
+              ? [...lerEstacoes(c.estacoes), { kds: c.destinoEquipamentoId, pronto: agora.toISOString(), forcado: true }]
+              : lerEstacoes(c.estacoes);
+          }
+          // A situação E a estação que a leitura viu (KDS-R2-03, rodada 3): o cartão que um desligar mandou a outra estação
+          // entre a leitura e aqui não fica "pronto" lá.
+          const r = await tx
+            .update(producaoPedido)
+            .set(set)
+            .where(
+              and(
+                eq(producaoPedido.id, c.id),
+                eq(producaoPedido.status, c.status),
+                sql`${producaoPedido.destinoEquipamentoId} is not distinct from ${c.destinoEquipamentoId ?? null}::uuid`,
+              ),
+            )
+            .returning({ id: producaoPedido.id });
+          if (!r.length) throw new ConflictException('O pedido mudou enquanto você despachava. A tela vai atualizar.');
+        }
+        if (fichasDoDespacho.length) {
+          gravandoFichas = true;
+          await gravarFichasDaEtapa(tx, fichasDoDespacho);
+        }
+      }),
+    ).catch((e: any) => {
+      throw gravandoFichas ? fichaNaoGravada(mover[0], 'pronto', e) : e;
+    });
     for (const c of mover) {
       this.events?.emit('producao.evento', {
         tenantId, unidadeId: c.unidadeId, setorId: c.setorId, destinoEquipamentoId: k.id, pedidoId: c.id, tipo: 'status', status: 'pronto',
