@@ -160,7 +160,7 @@ na entrega, nenhum pedido do número); **cobrança em dobro** (Imediato) — o p
 `repetido_de` da mig 360, a MESMA do painel e do KDS), os dois pagos antes, nenhum cancelado e sem "São dois pedidos";
 **entregador na porta** (Imediato) — o pedido na rua e a posição do entregador de até 3 min atrás a até 150 m do endereço
 (o endereço geocodificado da cerca de chegada); **item faltando com o entregador perto** (Muito urgente) — entregue há até 15
-min, o entregador a até 1 km e a conversa falando de item faltando ou errado (só a palavra, como a alergia). A posição é da
+min, o entregador perto pelo ajuste "Entregador perto" da loja (padrão 500 m) e a conversa falando de item faltando ou errado (só a palavra, como a alergia). A posição é da
 nuvem: no servidor da loja essa parte não roda (V1).
 
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)

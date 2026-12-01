@@ -75,7 +75,7 @@ cliente aqui).
 
 | Nº | Situação | Hoje | Meta | Fase |
 |---|---|---|---|---|
-| D1 | Item faltando | "ITEM FALTANDO OU ERRADO": acolhe, chama a equipe urgente e pede a foto; desde 01/12 (T1c) o Regem confere "o entregador ainda perto" (entregue há até 15 min, a até 1 km) e o caso sobe para Muito urgente | equipe 🟡 (🟠 se o entregador ainda está perto) ✅ | Q2 |
+| D1 | Item faltando | "ITEM FALTANDO OU ERRADO": acolhe, chama a equipe urgente e pede a foto; desde 01/12 (T1c) o Regem confere "o entregador ainda perto" (entregue há até 15 min, a até o "Entregador perto" da loja — padrão 500 m) e o caso sobe para Muito urgente | equipe 🟡 (🟠 se o entregador ainda está perto) ✅ | Q2 |
 | D2 | Item errado | idem | equipe 🟡 | Q2 |
 | D3 | Frio, derramado | "FOTO… DO CLIENTE": acolhe e chama urgente | equipe 🟡 | Q2 |
 | D4 | Pagou o Pix e não confirmou (manda o comprovante) | o porteiro do comprovante confere e responde; não confirmou → a equipe com o sinal "Pix pago e o pedido não confirmado" (Imediato, T1c) | resolve; não bate → equipe 🔴 ✅ | Q2 |

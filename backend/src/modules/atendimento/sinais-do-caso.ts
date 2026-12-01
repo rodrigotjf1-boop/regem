@@ -8,7 +8,7 @@ import type { MensagemDaConversa } from '../whatsapp/robo-do-outro-lado';
 import { recadoAtivoSql } from './horario-da-equipe';
 import { paraOResponsavelSql } from '../cardapio/assuntos-do-atendente';
 import { ajustesDaTriagemDaLoja } from './triagem-da-loja';
-import { baseDoCaso, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type Nivel, type Sinal } from '../../common/triagem';
+import { TRIAGEM_PADRAO, baseDoCaso, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type Nivel, type Sinal } from '../../common/triagem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -33,7 +33,7 @@ import { baseDoCaso, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type 
 //    pedidos" (`pedido_repetido_ok`);
 //  • entregador_na_porta (Imediato): o pedido saiu e a posição do entregador, de até 3 min atrás, está a até 150 m do endereço
 //    (o dobro do raio do aviso de chegada) — o cliente chamando com o entregador ali é "não se acharam";
-//  • item_faltando_perto (Muito urgente): o pedido foi entregue há até 15 min, o entregador ainda está a até 1 km e a conversa
+//  • item_faltando_perto (Muito urgente): o pedido foi entregue há até 15 min, o entregador ainda está perto (o ajuste "Entregador perto" da loja, padrão 500 m) e a conversa
 //    fala de item faltando ou errado (só a PALAVRA, como a alergia).
 // A posição do entregador e o endereço geocodificado são da nuvem (`entregador_chegada` é só-nuvem): no servidor da loja essa
 // parte não roda (V1) e o caso abre com o resto.
@@ -57,8 +57,8 @@ const FALA_DE_ITEM = /falt|errad|trocad|n[aã]o veio|veio sem|esquec/i;
 /** "Na porta": a posição do entregador de até 3 min atrás, a até 150 m do endereço (o dobro do raio de 70 m do aviso de chegada). */
 export const NA_PORTA_M = 150;
 export const POSICAO_VALE_MS = 3 * 60_000;
-/** "Ainda perto" depois de entregar: até 15 min da entrega e a até 1 km do endereço. */
-export const PERTO_M = 1000;
+/** "Ainda perto" depois de entregar: até 15 min da entrega; a distância é o ajuste da loja "Entregador perto" (`pertoM`,
+ *  Triagem · sinais — padrão 500 m), o mesmo número que a tela mostra (V74). */
 export const PERTO_DEPOIS_MS = 15 * 60_000;
 
 export type Ponto = { lat: number; lng: number };
@@ -87,9 +87,10 @@ const instante = (v: unknown): number | null => {
  */
 export function sinaisDoEntregador(
   p: Record<string, unknown> | null,
-  o: { posicao: PosicaoDoEntregador; destino: Ponto | null; textos: readonly (string | null | undefined)[]; agora: Date },
+  o: { posicao: PosicaoDoEntregador; destino: Ponto | null; textos: readonly (string | null | undefined)[]; agora: Date; pertoM?: number },
 ): Sinal[] {
   if (!p || p.tipo === 'retirada' || !o.posicao || !o.destino) return [];
+  const pertoM = Number.isFinite(o.pertoM) && Number(o.pertoM) > 0 ? Number(o.pertoM) : TRIAGEM_PADRAO.pertoM;
   const agora = o.agora.getTime();
   const em = instante(o.posicao.em);
   if (em == null || agora - em > POSICAO_VALE_MS) return [];
@@ -102,7 +103,7 @@ export function sinaisDoEntregador(
     (status === 'entregue' || status === 'concluido') &&
     entregue != null &&
     agora - entregue <= PERTO_DEPOIS_MS &&
-    d <= PERTO_M &&
+    d <= pertoM &&
     o.textos.some((t) => typeof t === 'string' && FALA_DE_ITEM.test(t))
   )
     return [sinal('item_faltando_perto', `O entregador ainda está a ${Math.round(d)} m (entregou há ${Math.max(0, Math.round((agora - entregue) / 60_000))} min)`)];
@@ -177,7 +178,7 @@ export async function sinaisConferidosPeloRegem(
       select p.id::text as id, p.status, p.tipo, p.canal, p.raw, p.criado_em as "criadoEm", p.confirmado_em as "confirmadoEm",
              p.pronto_em as "prontoEm", p.despachado_em as "despachadoEm", p.agendamento, p.retirada_tipo as "retiradaTipo",
              p.rastreio_token as "rastreioToken", p.ordem_parada as "ordemParada", p.entregue_em as "entregueEm",
-             p.concluido_em as "concluidoEm", p.entregador_id::text as "entregadorId",
+             p.concluido_em as "concluidoEm", p.entregador_id::text as "entregadorId", p.unidade_id::text as "unidadeId",
              (p.status <> 'cancelado' and (p.pago_online or p.status_pagamento = 'aprovado')
               and exists (
                 select 1 from pedido_externo o
@@ -192,11 +193,13 @@ export async function sinaisConferidosPeloRegem(
     if (!p) return r;
     const prazo = (await prazoParaOAcompanhar(db, tenantId, [{ id }])).get(id) ?? null;
     const doEntregador = await posicaoParaOsSinais(db, tenantId, p);
+    // O "perto" é o ajuste da loja do pedido (lido só quando há posição para comparar).
+    const pertoM = doEntregador.posicao ? (await ajustesDaTriagemDaLoja(db, tenantId, p.unidadeId ?? null)).pertoM : TRIAGEM_PADRAO.pertoM;
     return [
       ...r,
       ...sinaisDoPedido(p, { prazo, textos: o.textos, agora }),
       ...sinaisDaCobranca(p),
-      ...sinaisDoEntregador(p, { ...doEntregador, textos: o.textos, agora }),
+      ...sinaisDoEntregador(p, { ...doEntregador, textos: o.textos, agora, pertoM }),
     ];
   } catch (e: any) {
     logger.warn(`sinais do pedido não conferidos (o caso abre com os da IA): ${String(e?.code ?? e?.message ?? e).slice(0, 160)}`);

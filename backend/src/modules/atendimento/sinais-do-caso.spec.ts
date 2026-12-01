@@ -82,7 +82,9 @@ describe('o pedido ligado ao caso', () => {
 
 describe('T1c — o entregador e a cobrança (os sinais que faltavam da tabela)', () => {
   const destino = { lat: -22.83, lng: -43.28 };
-  // ~100 m, ~500 m e ~2 km ao norte do endereço (0,0009° de latitude ≈ 100 m)
+  // ~100 m, ~400 m, ~500 m, ~1,5 km e ~2 km ao norte do endereço (0,0009° de latitude ≈ 100 m)
+  const a400 = { lat: -22.8264, lng: -43.28 };
+  const a1500 = { lat: -22.8165, lng: -43.28 };
   const a100 = { lat: -22.8291, lng: -43.28 };
   const a500 = { lat: -22.8255, lng: -43.28 };
   const a2km = { lat: -22.812, lng: -43.28 };
@@ -108,15 +110,19 @@ describe('T1c — o entregador e a cobrança (os sinais que faltavam da tabela)'
     expect(NA_PORTA_M).toBe(150);
   });
 
-  it('item faltando com o entregador ainda perto (Muito urgente): entregue há até 15 min, a até 1 km e a conversa fala do item', () => {
-    expect(sinaisDoEntregador(entregue(5), { posicao: pos(a500), destino, textos: falta, agora: t0 })).toEqual([
-      { codigo: 'item_faltando_perto', nivel: 2, texto: 'O entregador ainda está a 500 m (entregou há 5 min)' },
+  it('item faltando com o entregador ainda perto (Muito urgente): entregue há até 15 min, a até o "Entregador perto" da loja (padrão 500 m) e a conversa fala do item', () => {
+    expect(sinaisDoEntregador(entregue(5), { posicao: pos(a400), destino, textos: falta, agora: t0 })).toEqual([
+      { codigo: 'item_faltando_perto', nivel: 2, texto: 'O entregador ainda está a 400 m (entregou há 5 min)' },
     ]);
-    expect(sinaisDoEntregador({ ...entregue(5), status: 'entregue', entregueEm: new Date(t0.getTime() - 3 * 60_000) }, { posicao: pos(a500), destino, textos: ['o refri não veio'], agora: t0 }).map((s) => s.codigo)).toEqual(['item_faltando_perto']);
+    // o ajuste da loja manda: a ~500 m passa do padrão (500); com "Entregador perto" em 2.000 m, ~1,5 km ainda é perto
+    expect(sinaisDoEntregador(entregue(5), { posicao: pos(a500), destino, textos: falta, agora: t0 })).toEqual([]);
+    expect(sinaisDoEntregador(entregue(5), { posicao: pos(a1500), destino, textos: falta, agora: t0, pertoM: 2000 }).map((s) => s.codigo)).toEqual(['item_faltando_perto']);
+    expect(sinaisDoEntregador(entregue(5), { posicao: pos(a400), destino, textos: falta, agora: t0, pertoM: 300 })).toEqual([]);
+    expect(sinaisDoEntregador({ ...entregue(5), status: 'entregue', entregueEm: new Date(t0.getTime() - 3 * 60_000) }, { posicao: pos(a400), destino, textos: ['o refri não veio'], agora: t0 }).map((s) => s.codigo)).toEqual(['item_faltando_perto']);
     // longe, entregue há mais de 15 min, a conversa fala de outra coisa: nada
     expect(sinaisDoEntregador(entregue(5), { posicao: pos(a2km), destino, textos: falta, agora: t0 })).toEqual([]);
-    expect(sinaisDoEntregador(entregue(20), { posicao: pos(a500), destino, textos: falta, agora: t0 })).toEqual([]);
-    expect(sinaisDoEntregador(entregue(5), { posicao: pos(a500), destino, textos: ['estava ótimo, obrigado'], agora: t0 })).toEqual([]);
+    expect(sinaisDoEntregador(entregue(20), { posicao: pos(a400), destino, textos: falta, agora: t0 })).toEqual([]);
+    expect(sinaisDoEntregador(entregue(5), { posicao: pos(a400), destino, textos: ['estava ótimo, obrigado'], agora: t0 })).toEqual([]);
     // na rua e a conversa fala do item: é "na porta" (perto) ou nada (longe) — o item faltando é DEPOIS de entregar
     expect(sinaisDoEntregador(naRua, { posicao: pos(a500), destino, textos: falta, agora: t0 })).toEqual([]);
   });

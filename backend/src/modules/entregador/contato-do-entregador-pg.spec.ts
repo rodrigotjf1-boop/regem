@@ -148,8 +148,9 @@ descrever('o entregador e o cliente: ligação, chat, WhatsApp e posição (Post
     expect(await codigos()).toEqual([]);
     await posicao(-22.8255);
     expect(await codigos()).toEqual([]);
-    // entregue há 5 min, o entregador a ~500 m e a conversa fala do item faltando: ainda perto
+    // entregue há 5 min, o entregador a ~400 m (o "Entregador perto" padrão é 500 m) e a conversa fala do item faltando: ainda perto
     await q(`update pedido_externo set status = 'concluido', concluido_em = now() - interval '5 minutes' where id = $1`, [id]);
+    await posicao(-22.8264);
     expect(await codigos(['Motivo: veio faltando a batata'])).toEqual(['item_faltando_perto']);
     expect(await codigos(['Motivo: quer a nota fiscal'])).toEqual([]);
     // no servidor da loja (V1 — a cerca de chegada é só da nuvem): nenhuma leitura da posição
