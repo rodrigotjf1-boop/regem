@@ -81,6 +81,24 @@ export function contarNaSelecao(linhas: LinhaDaPrevia[], marcados: ReadonlySet<n
   return n;
 }
 
+/**
+ * A importação aberta depois da resposta de um envio (EST-R4-08, rodada 4): cada abertura do diálogo tem um número, e a resposta
+ * só fecha o diálogo que a enviou — `atual` é o aberto agora, `doEnvio` o que mandou a planilha. Antes, confirmar a Farinha,
+ * fechar e abrir a Cenoura: a resposta da Farinha fechava a conferência da Cenoura.
+ */
+export function fecharSeForADoEnvio(atual: number | null, doEnvio: number): number | null {
+  return atual === doEnvio ? null : atual;
+}
+
+/** O aviso do resultado de uma planilha — com o NOME do arquivo: a resposta pode chegar com outra importação aberta. */
+export function avisoDaImportacao(arquivo: string | null | undefined, r: { criados?: number; jaExistiam?: unknown[]; categoriasCriadas?: unknown[] } | null | undefined): string {
+  const fora = r?.jaExistiam?.length ?? 0;
+  const de = arquivo ? `Planilha "${arquivo}": ` : '';
+  return `${de}${r?.criados ?? 0} produto(s) importado(s).${fora ? ` ${fora} já existia(m) e ficou(aram) de fora.` : ''}${
+    r?.categoriasCriadas?.length ? ` ${r.categoriasCriadas.length} categoria(s) criada(s).` : ''
+  }`;
+}
+
 /** As linhas que vão entrar: importáveis AGORA e marcadas — exatamente as que a gravação cria. */
 export function linhasEscolhidas<T extends LinhaDaPrevia>(linhas: T[], marcados: ReadonlySet<number>): T[] {
   const classes = classificarNaSelecao(linhas, marcados);

@@ -15,6 +15,7 @@ import { copiaParaDuplicar, marcasConhecidas, marcasDe, nomeDeApoio, nomeDeCompr
 import type { ListaDeUnidades } from '@/lib/unidade-da-lista';
 import { ProdutoForm, equivalencia, type FichaDoProduto } from './produto-form';
 import { ImportarProdutos } from './importar-produtos';
+import { fecharSeForADoEnvio } from '@/lib/importar-planilha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Opt = { id: string; nome: string };
@@ -67,7 +68,11 @@ export function ProdutosSecao({
   const [form, setForm] = useState<{ item?: any; chave?: string } | null>(null);
   const [movimentar, setMovimentar] = useState<any>(null);
   const [excluir, setExcluir] = useState<any>(null);
-  const [importar, setImportar] = useState(false);
+  // A importação aberta tem um NÚMERO por abertura (EST-R4-08, auditoria do Estoque, rodada 4): a resposta de uma planilha
+  // enviada e fechada antes de responder fechava a conferência de OUTRA planilha aberta depois. Cada diálogo só fecha o dele.
+  const [importar, setImportar] = useState<number | null>(null);
+  const aberturasDaImportacao = useRef(0);
+  const fecharImportacao = (aberta: number) => setImportar((atual) => fecharSeForADoEnvio(atual, aberta));
   const [menuExportar, setMenuExportar] = useState(false);
   const [exportando, setExportando] = useState(false);
   // Tela larga = tabela; estreita = cartões. A aba só é desenhada no navegador, depois da
@@ -238,7 +243,7 @@ export function ProdutosSecao({
         </div>
         <div className="flex flex-wrap gap-2">
           {podeImportar && (
-            <Button type="button" variant="outline" onClick={() => setImportar(true)}>
+            <Button type="button" variant="outline" onClick={() => setImportar(++aberturasDaImportacao.current)}>
               <Upload className="h-4 w-4" aria-hidden="true" /> Importar
             </Button>
           )}
@@ -394,8 +399,18 @@ export function ProdutosSecao({
           }}
         />
       )}
-      {importar && (
-        <ImportarProdutos unidades={unidades} aoFechar={() => setImportar(false)} aoImportar={() => { setImportar(false); reload(); }} />
+      {importar != null && (
+        // A resposta que chega depois de o diálogo fechar atualiza a lista e avisa (o aviso diz a planilha), mas só fecha o
+        // diálogo DELA — a conferência de outra planilha aberta no meio continua.
+        <ImportarProdutos
+          key={importar}
+          unidades={unidades}
+          aoFechar={() => fecharImportacao(importar)}
+          aoImportar={() => {
+            fecharImportacao(importar);
+            reload();
+          }}
+        />
       )}
     </section>
   );

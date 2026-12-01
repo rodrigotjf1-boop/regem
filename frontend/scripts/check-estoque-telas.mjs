@@ -164,6 +164,30 @@ try {
     assert.doesNotMatch(ler(join('components', 'recebimento', 'recebimento-form.tsx')), /timeZone: 'America\/Sao_Paulo'/);
   });
 
+  // EST-R4-08: confirmar a Farinha, fechar o diálogo enquanto responde, abrir a Cenoura e chegar à conferência — a resposta da
+  // Farinha fechava a janela da Cenoura. Cada abertura tem um número e a resposta só fecha o diálogo que a enviou.
+  await caso('EST-R4-08: a resposta da planilha anterior não fecha a conferência de outra; o aviso diz a planilha', async () => {
+    // O passo a passo: aberta a 1 (Farinha) e enviada; fechada (null); aberta a 2 (Cenoura); chega a resposta da 1.
+    let aberta = 1;
+    aberta = I.fecharSeForADoEnvio(aberta, 1); // a pessoa fechou a Farinha durante o envio
+    assert.equal(aberta, null);
+    aberta = 2; // abriu a Cenoura
+    assert.equal(I.fecharSeForADoEnvio(aberta, 1), 2); // a resposta da Farinha chega: a Cenoura continua aberta
+    assert.equal(I.fecharSeForADoEnvio(2, 2), null); // a resposta da própria Cenoura fecha a Cenoura
+    assert.equal(I.fecharSeForADoEnvio(null, 1), null);
+    assert.equal(I.avisoDaImportacao('farinha.xlsx', { criados: 1, jaExistiam: [] }), 'Planilha "farinha.xlsx": 1 produto(s) importado(s).');
+    assert.equal(I.avisoDaImportacao('', { criados: 2, jaExistiam: ['x'], categoriasCriadas: ['c'] }), '2 produto(s) importado(s). 1 já existia(m) e ficou(aram) de fora. 1 categoria(s) criada(s).');
+    const secao = ler(join('components', 'estoque', 'produtos-secao.tsx'));
+    assert.match(secao, /setImportar\(\+\+aberturasDaImportacao\.current\)/);
+    assert.match(secao, /key=\{importar\}/);
+    assert.match(secao, /aoFechar=\{\(\) => fecharImportacao\(importar\)\}/);
+    assert.match(secao, /aoImportar=\{\(\) => \{\s*fecharImportacao\(importar\);\s*reload\(\);\s*\}\}/);
+    assert.doesNotMatch(secao, /setImportar\((true|false)\)/);
+    const dialogo = ler(join('components', 'estoque', 'importar-produtos.tsx'));
+    assert.match(dialogo, /toast\.success\(avisoDaImportacao\(previa\.arquivo, r\)\)/);
+    assert.match(dialogo, /if \(!montado\.current\) toast\.error\(/);
+  });
+
   await caso('EST-R2-18: sem impressora, o aviso diz que NÃO foram impressas (nunca "enviada à impressão")', async () => {
     const a = E.avisoDaGeracao({ criadas: 2, vias: 0, semImpressora: true });
     assert.equal(a.tipo, 'atencao');

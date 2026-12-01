@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { classificarNaSelecao, contarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
+import { avisoDaImportacao, classificarNaSelecao, contarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -87,6 +87,14 @@ export function ImportarProdutos({
   // Ao trocar de passo o foco vai para o topo do diálogo. Sem isso ele ficaria no botão do
   // rodapé, que o React reaproveita: o Enter de "Conferir" cairia em "Importar" sem conferência.
   const topo = useRef<HTMLOListElement>(null);
+  // Se a resposta do envio chegar com o diálogo já fechado (EST-R4-08), o erro vira aviso.
+  const montado = useRef(true);
+  useEffect(() => {
+    montado.current = true;
+    return () => {
+      montado.current = false;
+    };
+  }, []);
   const passoAnterior = useRef(passo);
   useEffect(() => {
     // Só quando o passo MUDA (não na abertura, em que o foco é do campo do arquivo).
@@ -159,15 +167,14 @@ export function ImportarProdutos({
           quantidade: trazerSaldo ? (l.quantidade ?? undefined) : undefined,
         })),
       });
-      const fora = r?.jaExistiam?.length ?? 0;
-      toast.success(
-        `${r?.criados ?? 0} produto(s) importado(s).${fora ? ` ${fora} já existia(m) e ficou(aram) de fora.` : ''}${
-          r?.categoriasCriadas?.length ? ` ${r.categoriasCriadas.length} categoria(s) criada(s).` : ''
-        }`,
-      );
+      // O aviso diz a PLANILHA (EST-R4-08): a resposta pode chegar com o diálogo fechado e outra importação aberta.
+      toast.success(avisoDaImportacao(previa.arquivo, r));
       aoImportar();
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao importar');
+      const msg = e instanceof Error ? e.message : 'Erro ao importar';
+      // Com o diálogo já fechado, o erro não teria onde aparecer: vira aviso, com o nome da planilha.
+      if (!montado.current) toast.error(`Planilha "${previa.arquivo || 'sem nome'}": ${msg}`);
+      setErro(msg);
       setEnviando(false);
     }
   }
