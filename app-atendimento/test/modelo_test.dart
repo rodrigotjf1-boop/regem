@@ -26,6 +26,24 @@ void main() {
     expect(Caso({'situacao': 'fila', 'detalhe': {'escalado': {'em': '2026-12-01T22:00:00Z', 'minutos': 3}}}).escalado?.nivel, isNull);
   });
 
+  test('"Mudar o nível": o mínimo que os sinais pedem (o mais urgente) — sem sinal, nenhum', () {
+    final c = Caso({
+      'situacao': 'fila',
+      'triagem': {
+        'nivel': 2,
+        'sinais': [
+          {'codigo': 'item_faltando', 'nivel': 3, 'texto': 'Item faltando'},
+          {'codigo': 'prazo', 'nivel': 2, 'texto': 'Prazo do iFood'},
+          {'codigo': 'lixo', 'nivel': 9, 'texto': 'fora da escala'},
+        ],
+      },
+    });
+    expect(c.minimoDosSinais, 2);
+    expect(Caso({'triagem': {'nivel': 4, 'sinais': []}}).minimoDosSinais, isNull);
+    expect(Caso({'triagem': {'nivel': 4}}).minimoDosSinais, isNull);
+    expect(Caso({'prioridade': 'normal'}).minimoDosSinais, isNull);
+  });
+
   test('o título: cliente + plataforma + número (o da plataforma quando há)', () {
     expect(Caso({'cliente': 'Ana P.', 'canal': 'ifood', 'pedidoNaPlataforma': '4521', 'pedidoNumero': '12'}).titulo, 'Ana P. · pedido iFood 4521');
     expect(Caso({'cliente': 'Carlos', 'canal': 'whatsapp', 'pedidoNumero': '1180'}).titulo, 'Carlos · pedido #1180');
