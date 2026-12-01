@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
+import { HORAS_DA_COBRANCA_SEM_VENDA, travarVendaDaCobranca } from './reserva-da-venda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -49,6 +50,69 @@ export function partesForaQuePedemGestor(
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 /**
+ * CADA APROVAÇÃO MANDADA É DESTA VENDA (FIN-R11, o que restava da classe — rodada 11): a venda B podia mandar o `tefPagamentoId(s)` da
+ * aprovação da venda A ainda aberta, e a B a levava (a A, depois, não fechava com ela). Vale a cobrança gravada com a chave DESTA venda
+ * (a criada por ela, ou a adotada por "é desta venda"); a sem venda gravada (anterior à mig 535, ou do PDV sem chave) só pela regra da
+ * cobrança anterior — do mesmo operador, da mesma loja, das últimas `HORAS_DA_COBRANCA_SEM_VENDA`; outra → 409 `TEF_DE_OUTRA_VENDA`
+ * com a cobrança, nada gravado. A já ligada a uma venda fica para `vincularTefNaVenda` (409 `TEF_JA_VINCULADO`).
+ */
+export async function conferirAprovacoesDaVenda(
+  tx: any,
+  o: { tenantId: string; unidadeId: string | null; atorId: string; chaveDaVenda: string | null; ids: string[] },
+): Promise<void> {
+  const ids = [...new Set(o.ids.filter((i) => typeof i === 'string' && /^[0-9a-f-]{36}$/i.test(i)))];
+  if (!ids.length) return;
+  const r: any = await tx.execute(sql`
+    select id::text as id, chave_venda, round(valor * 100)::int as c, forma, status, criado_por_id::text as por, unidade_id::text as loja,
+           criado_em > now() - make_interval(hours => ${HORAS_DA_COBRANCA_SEM_VENDA}) as recente
+      from pagamento_tef
+     where tenant_id = ${o.tenantId} and comanda_id is null and id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`);
+  for (const x of r.rows ?? r) {
+    if (o.chaveDaVenda && x.chave_venda === o.chaveDaVenda) continue;
+    if (x.chave_venda == null && x.por === o.atorId && (x.loja ?? null) === (o.unidadeId ?? null) && x.recente === true) continue;
+    throw new ConflictException({
+      message: `O pagamento da maquininha de ${brl(Number(x.c))} é de OUTRA venda. Receba esta venda com os pagamentos dela; o daquela venda fica para ela.`,
+      code: 'TEF_DE_OUTRA_VENDA',
+      details: { cobranca: { id: x.id, valor: Number(x.c) / 100, forma: x.forma, status: x.status } },
+    });
+  }
+}
+
+/**
+ * TODA COBRANÇA DA VENDA FICA LIGADA A ELA (FIN-R11-01, rodada 11) — a conferência do FECHAMENTO, nos dois caminhos da venda do balcão
+ * (a lista de pagamentos e a forma única do cliente antigo): as cobranças gravadas com a chave desta venda e ainda sem venda ligada.
+ * A ainda na maquininha → 409 `TEF_COBRANCA_EM_CURSO`; a aprovada fora de `ligadas` → 409 `TEF_APROVACAO_SEM_VINCULO`. Na transação
+ * da venda, com a trava da venda (a mesma da criação de cobrança) — `jaTravada` quando quem chama já a pegou.
+ */
+export async function conferirCobrancasNoFechamento(
+  tx: any,
+  o: { tenantId: string; chaveDaVenda: string; ligadas: string[]; jaTravada?: boolean },
+): Promise<void> {
+  if (!o.jaTravada) await travarVendaDaCobranca(tx, o.tenantId, o.chaveDaVenda);
+  const r: any = await tx.execute(sql`
+    select id::text as id, status, parcela, round(valor * 100)::int as c, forma from pagamento_tef
+     where tenant_id = ${o.tenantId} and chave_venda = ${o.chaveDaVenda} and comanda_id is null
+       and status in ('pendente', 'processando', 'aprovado')
+     order by parcela, criado_em`);
+  const daVenda: any[] = (r.rows ?? r).map((x: any) => ({ id: x.id, status: x.status, parcela: x.parcela, valor: Number(x.c) / 100, forma: x.forma }));
+  const ligadas = new Set(o.ligadas);
+  const emCurso = daVenda.filter((x) => x.status !== 'aprovado');
+  if (emCurso.length)
+    throw new ConflictException({
+      message: `Há cobrança na maquininha ainda sem resposta para esta venda (${emCurso.map((x) => brl(Math.round(x.valor * 100))).join(' e ')}). Confira a maquininha (e o painel TEF) antes de receber de novo ou trocar a forma dessa parte.`,
+      code: 'TEF_COBRANCA_EM_CURSO',
+      details: { cobrancas: emCurso },
+    });
+  const soltas = daVenda.filter((x) => x.status === 'aprovado' && !ligadas.has(x.id));
+  if (soltas.length)
+    throw new ConflictException({
+      message: `Há pagamento APROVADO na maquininha para esta venda que não está no recebimento (${soltas.map((x) => brl(Math.round(x.valor * 100))).join(' e ')}). Receba com ele na mesma parte, ou estorne-o na maquininha e marque-o cancelado no painel TEF.`,
+      code: 'TEF_APROVACAO_SEM_VINCULO',
+      details: { cobrancas: soltas },
+    });
+}
+
+/**
  * Os valores de cada parte do pagamento da venda do balcão e a aprovação da maquininha de cada parte eletrônica — conferidos no
  * SERVIDOR, na transação da venda (auditoria do Financeiro, rodada 5):
  *  • FIN-R5-03 e FIN-R4-01 (reteste): com o TEF LIGADO para a loja (a configuração que vale — loja → rede → padrão), a parte de
@@ -77,11 +141,16 @@ export async function planoDosPagamentosDaVenda(
     totalCentavosDaTela?: number | null;
     /** A senha do gestor que libera a parte recebida por fora com o TEF ligado (FIN-R5-03, rodada 9). Nunca vai a log. */
     senhaGestor?: string | null;
+    /** A chave da VENDA (a `idempotencyKey` do PDV — a mesma das cobranças dela): o fechamento confere as cobranças da venda (rodada 11). */
+    chaveDaVenda?: string | null;
   },
 ): Promise<{ centavos: number[]; aprovacoes: (string | null)[]; foraAutorizadoPor: { id: string; nome: string } | null }> {
   const centavos = o.pagamentos.map((p) => Math.round(Number(p.valor) * 100));
   if (centavos.some((c) => !Number.isFinite(c) || c <= 0))
     throw new BadRequestException('Cada forma de pagamento precisa de um valor maior que zero.');
+  // A trava da VENDA antes de ler as cobranças dela (rodada 11): a mesma da criação de cobrança — a cobrança criada junto deste
+  // fechamento ou espera a venda gravar (e vê a venda registrada) ou já está gravada quando este fechamento a lê (e ele para).
+  if (o.chaveDaVenda) await travarVendaDaCobranca(tx, o.tenantId, o.chaveDaVenda);
 
   // Que partes vão à maquininha: pelo tipo da forma no cadastro (o mesmo critério do PDV).
   const idsDeForma = [...new Set(o.pagamentos.map((p) => p.formaPagamentoId).filter(Boolean))] as string[];
@@ -104,13 +173,17 @@ export async function planoDosPagamentosDaVenda(
       select id::text as id, round(valor * 100)::int as c from pagamento_tef
        where tenant_id = ${o.tenantId} and id in (${sql.join(todas.map((i) => sql`${i}::uuid`), sql`, `)})`);
     for (const a of r.rows ?? r) valorDe.set(a.id, Number(a.c));
+    // Cada aprovação mandada é DESTA venda (rodada 11): a de outra venda ainda aberta não entra aqui.
+    await conferirAprovacoesDaVenda(tx, { tenantId: o.tenantId, unidadeId: o.unidadeId, atorId: o.atorId, chaveDaVenda: o.chaveDaVenda ?? null, ids: todas });
   }
   for (const id of daLista) {
     const i = o.pagamentos.findIndex((_, k) => eletronica[k] && !aprovacoes[k] && centavos[k] === valorDe.get(id));
     if (i >= 0) aprovacoes[i] = id;
   }
 
-  // A aba antiga (FIN-R4-01, reteste): a aprovação que ela tirou e ainda não ligou é usada aqui, ANTES de gravar a venda.
+  // A aba antiga (FIN-R4-01, reteste): a aprovação que ela tirou e ainda não ligou é usada aqui, ANTES de gravar a venda — nunca a de
+  // OUTRA venda (rodada 11): só a desta venda ou a sem venda gravada (o PDV antigo).
+  const daVendaOuSemVenda = o.chaveDaVenda ? sql`and (chave_venda is null or chave_venda = ${o.chaveDaVenda})` : sql`and chave_venda is null`;
   let foraAutorizadoPor: { id: string; nome: string } | null = null;
   if (o.tefAtivo) {
     for (const [i, c] of centavos.entries()) {
@@ -122,6 +195,7 @@ export async function planoDosPagamentosDaVenda(
          where tenant_id = ${o.tenantId} and status = 'aprovado' and comanda_id is null
            and criado_por_id = ${o.atorId} and criado_em > now() - interval '30 minutes'
            and round(valor * 100)::int = ${c}
+           ${daVendaOuSemVenda}
            ${o.unidadeId ? sql`and unidade_id = ${o.unidadeId}` : sql`and unidade_id is null`}
            ${usadas.length ? sql`and id not in (${sql.join(usadas.map((u) => sql`${u}::uuid`), sql`, `)})` : sql``}
          order by criado_em
@@ -169,6 +243,19 @@ export async function planoDosPagamentosDaVenda(
         .join(' e ')} não passou por ela. Confirme na tela que recebeu esse valor por outro meio, ou religue a maquininha e receba de novo. Se a tela não pedir a confirmação, atualize a página (F5) — os itens continuam na tela até você atualizar.`,
       code: 'TEF_PARTE_SEM_COBRANCA',
       details: { partes: semConfirmacao },
+    });
+
+  // TODA COBRANÇA DA VENDA FICA LIGADA A ELA (FIN-R11-01, auditoria do Financeiro, rodada 11): a 2ª aba perdeu a resposta da parcela de
+  // R$ 25,90 (que o servidor tinha devolvido aprovada, de outra aba), o operador trocou a parte para dinheiro e a venda gravou R$ 20,00
+  // no cartão + R$ 25,90 em dinheiro — a aprovação de R$ 25,90 ficou SEM venda. O fechamento confere as cobranças gravadas com a chave
+  // desta venda: a aprovada que não está entre as ligadas a ela → 409 `TEF_APROVACAO_SEM_VINCULO` (use-a na parte, ou cancele/estorne-a
+  // no painel TEF); a ainda na maquininha → 409 `TEF_COBRANCA_EM_CURSO` (confira antes de trocar a parte). Nada gravado nos dois casos.
+  if (o.chaveDaVenda)
+    await conferirCobrancasNoFechamento(tx, {
+      tenantId: o.tenantId,
+      chaveDaVenda: o.chaveDaVenda,
+      ligadas: [...(aprovacoes.filter(Boolean) as string[]), ...(o.tefPagamentoIds ?? [])],
+      jaTravada: true,
     });
 
   // A parte com aprovação grava o valor APROVADO (FIN-R5-01).

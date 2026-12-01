@@ -190,11 +190,43 @@ export async function conferirCobrancasDaVenda(
       at = await lerPorId(c.id).catch(() => null);
     }
     const id = at?.id || c.id;
+    // A recuperação pela PARCELA (FIN-R11-01): a tentativa desta aba pode voltar com a cobrança de outra tentativa da mesma parcela
+    // (`reaproveitada`) — a tela passa a acompanhar ESSA, uma vez só (duas tentativas da mesma parcela não viram duas cobranças).
+    if (id && lista.some((x) => x.id === id)) continue;
     if (at?.status === 'aprovado') lista.push({ ...c, id, situacao: 'aprovado' });
     else if (at && (at.status === 'negado' || at.status === 'cancelado')) continue;
     else lista.push({ ...c, id, situacao: 'desconhecida' });
   }
   return lista;
+}
+
+/**
+ * As cobranças que o SERVIDOR diz serem desta venda (FIN-R11-01): o 409 `TEF_APROVACAO_SEM_VINCULO` (aprovada que não estava no
+ * recebimento — a parte foi trocada para dinheiro) ou `TEF_COBRANCA_EM_CURSO` (ainda na maquininha) traz a lista. Elas entram na lista
+ * da venda da tela: a aprovada como aprovada (o plano exige receber com ela na MESMA parte, ou estorná-la), a na maquininha como "sem
+ * resposta conferida" (o plano para até conferir). As que a tela já tinha (pelo id) ficam como estão. `formaIdDa(parte, forma)`: a forma
+ * do cadastro desta parte que corresponde à forma da maquininha (`credito`, `debito`, `pix`).
+ */
+export function juntarCobrancasDoServidor(
+  atuais: CobrancaDaMaquininha[],
+  doServidor: { id?: unknown; parcela?: unknown; valor?: unknown; forma?: unknown; status?: unknown }[],
+  formaIdDa: (parte: number, forma: string) => string,
+): CobrancaDaMaquininha[] {
+  const ja = new Set(atuais.map((c) => c.id).filter(Boolean));
+  const novas: CobrancaDaMaquininha[] = [];
+  for (const c of doServidor) {
+    if (!c || typeof c.id !== 'string' || !c.id || ja.has(c.id)) continue;
+    ja.add(c.id);
+    const parte = Number.isInteger(c.parcela) ? Number(c.parcela) : 0;
+    novas.push({
+      id: c.id,
+      parte,
+      centavos: Math.round(Number(c.valor) * 100),
+      formaId: formaIdDa(parte, String(c.forma ?? '')),
+      situacao: c.status === 'aprovado' ? 'aprovado' : 'desconhecida',
+    });
+  }
+  return [...atuais, ...novas];
 }
 
 /** Uma parte do pagamento da venda: a forma (cadastro), o valor em centavos e se vai à maquininha. */

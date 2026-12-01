@@ -602,6 +602,65 @@ try {
     assert.match(fin, /cobrarTef\(fixo\.chave, i,/, 'a cobrança não usa a chave da venda');
   });
 
+  // Rodada 11 — FIN-R11-01: a 2ª aba pediu a 2ª parte com outro sufixo; o servidor devolveu a aprovação de R$ 25,90 da 1ª; a resposta se
+  // perdeu 3×; a aba consultava pelo PRÓPRIO id → vazio → tirava a cobrança, o operador trocava a parte para dinheiro e a aprovação ficava
+  // solta. Agora o servidor devolve, pela chave desta tentativa, a cobrança DA PARCELA (`reaproveitada`): a tela a segue (uma vez só), e o
+  // plano trava a troca para dinheiro. O 409 do fechamento (aprovada fora do recebimento / na maquininha) traz as cobranças da venda, que
+  // entram na lista. A cobrança de antes da atualização (sem venda) pede a conferência no diálogo.
+  await (async () => {
+    const vinte = { id: 't-20', chave: 'v:p0:um', parte: 0, centavos: 2000, formaId: 'f-debito', situacao: 'aprovado' };
+    const perdida = { id: '', chave: 'v:p1:dois', parte: 1, centavos: 2590, formaId: 'f-credito', situacao: 'desconhecida' };
+    const porId = async (id) => ({ id, status: 'aprovado' });
+    // A resposta se perdeu: a consulta pela chave DESTA tentativa devolve a cobrança da parcela (a da outra aba), reaproveitada.
+    const porChave = async () => ({ cobranca: { id: 't-2590', status: 'aprovado', reaproveitada: true } });
+    const lista = await b.conferirCobrancasDaVenda([vinte, perdida], porId, porChave);
+    assert.deepEqual(lista.map((c) => [c.id, c.parte, c.situacao]), [['t-20', 0, 'aprovado'], ['t-2590', 1, 'aprovado']]);
+    // Trocar a 2ª parte para dinheiro PARA a venda (a aprovação não fica solta); receber igual usa as duas — nada cobrado de novo.
+    const debito = { formaId: 'f-debito', centavos: 2000, eletronica: true };
+    assert.equal(b.planoDaMaquininha(lista, [debito, { formaId: 'f-dinheiro', centavos: 2590, eletronica: false }]).tipo, 'bloquear');
+    assert.deepEqual(
+      b.planoDaMaquininha(lista, [debito, { formaId: 'f-credito', centavos: 2590, eletronica: true }]),
+      { tipo: 'seguir', usar: [lista[0], lista[1]] },
+    );
+    // Duas tentativas da MESMA parcela (a desta aba e a recuperada) viram UMA cobrança na lista, nunca duas (o plano travaria).
+    const dupla = await b.conferirCobrancasDaVenda([{ ...perdida, id: 't-2590', situacao: 'aprovado' }, perdida], porId, porChave);
+    assert.equal(dupla.filter((c) => c.id === 't-2590').length, 1);
+    // O 409 do fechamento traz as cobranças da venda: a aprovada entra aprovada (na forma da parte), a na maquininha "sem resposta".
+    const juntas = b.juntarCobrancasDoServidor(
+      [vinte],
+      [
+        { id: 't-20', parcela: 0, valor: 20, forma: 'debito', status: 'aprovado' },
+        { id: 't-2590', parcela: 1, valor: 25.9, forma: 'credito', status: 'aprovado' },
+        { id: 't-5', parcela: 2, valor: 5, forma: 'debito', status: 'pendente' },
+        { parcela: 3, valor: 1 },
+      ],
+      (parte, forma) => `f-${forma}-${parte}`,
+    );
+    assert.deepEqual(juntas.map((c) => [c.id, c.parte, c.centavos, c.formaId, c.situacao]), [
+      ['t-20', 0, 2000, 'f-debito', 'aprovado'],
+      ['t-2590', 1, 2590, 'f-credito-1', 'aprovado'],
+      ['t-5', 2, 500, 'f-debito-2', 'desconhecida'],
+    ]);
+    assert.equal(b.planoDaMaquininha(juntas, [debito, { formaId: 'f-dinheiro', centavos: 2590, eletronica: false }]).tipo, 'bloquear');
+    n++;
+    console.log('  ✓ FIN-R11-01: a recuperação segue a cobrança DA PARCELA (uma vez), a troca para dinheiro para, o 409 do fechamento entra na lista');
+  })();
+  {
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    assert.match(fin, /\(code === 'TEF_APROVACAO_SEM_VINCULO' \|\| code === 'TEF_COBRANCA_EM_CURSO'\) && Array\.isArray\(detalhes\?\.cobrancas\)\) \{\s*const tipoDaParte[\s\S]{0,200}tefRef\.current = juntarCobrancasDoServidor\(/, 'o 409 do fechamento não entra na lista da venda');
+    assert.match(fin, /code === 'TEF_CONFERIR_ANTERIOR'[\s\S]{0,300}modo: 'anterior'/, 'a cobrança sem venda não abre a conferência');
+    // A resposta do operador vai SÓ na parte que pediu, no corpo da criação.
+    assert.match(fin, /const ant = opcoes\?\.anterior\?\.parte === i \? opcoes\.anterior : undefined;/);
+    assert.match(fin, /usarAnterior: ant\.usar[\s\S]{0,80}anterioresConferidas: ant\.conferidas/);
+    assert.match(pagina, /const corpo = \{[^}]*chave, \.\.\.\(extra \?\? \{\}\) \};/, 'a criação não leva a resposta do operador');
+    assert.match(pagina, /void finalizar\(d\.pagamentos, \{ anterior: \{ parte: a\.parte, conferidas: a\.ids \} \}\)/, '"é de outra venda" não manda a conferência');
+    assert.match(pagina, /void finalizar\(d\.pagamentos, \{ anterior: \{ parte: a\.parte, usar: a\.ids\[0\] \} \}\)/, '"é desta venda" não manda a escolhida');
+    n++;
+    console.log('  ✓ FIN-R11: o PDV junta as cobranças que o servidor aponta e pede a conferência da cobrança sem venda');
+  }
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
