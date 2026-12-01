@@ -1267,7 +1267,8 @@ async function aplicarPull(data, cursores, cli) {
   try {
     await aplicarExclusoes(data.tabelas?.sync_exclusao ?? [], cli);
   } catch (e) {
-    if (ehErroDeRecurso(e) || e?.leituraDaFila) throw e; // a fila não lida derruba a página (EDGE-R2-05): nada some
+    // a fila não lida derruba a página (EDGE-R2-05): nada some; a cópia pendente não tirada também (EDGE-R4-01)
+    if (ehErroDeRecurso(e) || e?.leituraDaFila || e?.copiasPendentes) throw e;
     console.warn(`  exclusões não aplicadas (tenta no próximo ciclo): ${e.message}`);
   }
   // RESILIÊNCIA: um registro "veneno" (coluna/tipo/valor que o edge não aceita — ex.:
@@ -1337,8 +1338,9 @@ async function aplicarPull(data, cursores, cli) {
 // fila é gravada na MESMA transação que grava o cursor.
 async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool) {
   // EDGE-R2-05 (rodada 3): pela conexão da transação, e só a ausência da tabela vale como fila vazia (ver `lerFilaNaTransacao`).
-  const fila = (await lerFilaNaTransacao(exec, 'exclusao', 'tabela, registro_id::text as registro_id, tentativas', emTransacao)).map(
-    (x) => ({ tabela: x.tabela, id: x.registro_id, tenant: null, n: x.tentativas }),
+  // EDGE-R4-01: o `conteudo` guarda também QUANDO a exclusão aconteceu (`em`) — a ordem contra a cópia pendente (abaixo).
+  const fila = (await lerFilaNaTransacao(exec, 'exclusao', 'tabela, registro_id::text as registro_id, conteudo, tentativas', emTransacao)).map(
+    (x) => ({ tabela: x.tabela, id: x.registro_id, tenant: x.conteudo?.tenant ?? null, em: x.conteudo?.em ?? null, n: x.tentativas }),
   );
   // Uma linha só por (tabela, id): a `sync_exclusao` da nuvem não tem índice único (apagar, recriar e apagar de novo grava
   // duas) — a mesma exclusão vinha da fila E da página, ou duas vezes na página. Bloqueadas as duas, entravam duas vezes no
@@ -1346,18 +1348,21 @@ async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool)
   // abortava, o cursor dava 25P02 e o recebimento parava em todo ciclo (regressão do EDGE-R2-04/05). Fica a de mais
   // tentativas e o tenant de quem o trouxe.
   const porLinha = new Map();
-  for (const x of [...fila, ...novas.map((x) => ({ tabela: x.tabela, id: x.registro_id, tenant: x.tenant_id, n: 0 }))]) {
+  for (const x of [...fila, ...novas.map((x) => ({ tabela: x.tabela, id: x.registro_id, tenant: x.tenant_id, em: quandoTexto(x.created_at), n: 0 }))]) {
     const k = `${x.tabela}|${String(x.id).toLowerCase()}`;
     const antes = porLinha.get(k);
-    porLinha.set(k, antes ? { ...antes, tenant: antes.tenant ?? x.tenant, n: Math.max(antes.n ?? 0, x.n ?? 0) } : x);
+    // A exclusão MAIS NOVA da linha (apagar, recriar e apagar de novo): a cópia pendente de antes dela não vale.
+    porLinha.set(k, antes ? { ...antes, tenant: antes.tenant ?? x.tenant, em: maisNovo(antes.em, x.em), n: Math.max(antes.n ?? 0, x.n ?? 0) } : x);
   }
   const todas = [...porLinha.values()];
   if (!todas.length) return;
   const resta = [];
+  const aplicadas = []; // as exclusões tratadas agora: as cópias pendentes delas saem da fila (EDGE-R4-01)
   for (const x of todas) {
     if (!x?.tabela || !x?.id || x.tabela === 'sync_exclusao' || x.tabela === 'sync_state') continue;
     const cols = await colunas(x.tabela);
     if (!cols.has('tenant_id')) continue;
+    aplicadas.push(x);
     if (emTransacao) await exec.query('savepoint sp_exclusao');
     try {
       // Sem o tenant (fila relida da tabela), apaga pelo id — que é único e veio da nuvem.
@@ -1379,9 +1384,85 @@ async function aplicarExclusoes(novas, exec = pool, emTransacao = exec !== pool)
     // Todas (sem o teto de 5.000 — EDGE-R2-05) e pela conexão da transação: o cursor só anda com a fila gravada. Saem só as
     // que foram LIDAS acima (rodada 3) — as que continuam bloqueadas voltam abaixo, com a tentativa contada.
     await tirarDaFila(exec, 'exclusao', fila);
-    await gravarNaFila(exec, 'exclusao', resta.map((x) => ({ tabela: x.tabela, id: x.id, conteudo: { tenant: x.tenant ?? null }, tentativas: x.n ?? 0 })),
-      `on conflict (tipo, tabela, registro_id) do update set tentativas = excluded.tentativas, atualizado_em = now()`);
+    await gravarNaFila(exec, 'exclusao', resta.map((x) => ({ tabela: x.tabela, id: x.id, conteudo: { tenant: x.tenant ?? null, em: x.em ?? null }, tentativas: x.n ?? 0 })),
+      `on conflict (tipo, tabela, registro_id) do update set conteudo = excluded.conteudo, tentativas = excluded.tentativas, atualizado_em = now()`);
   }
+  // EDGE-R4-01: as cópias da mesma linha que ESPERAM o pai (órfãs) ou foram guardadas sem ele (descartadas), na MESMA transação
+  // que apagou a linha e grava o cursor.
+  try {
+    await tirarCopiasPendentes(exec, aplicadas);
+  } catch (e) {
+    e.copiasPendentes = true; // não engolir: a cópia que ficasse na fila entraria quando o pai chegasse (a página volta inteira)
+    throw e;
+  }
+}
+
+// EDGE-R4-01 (auditoria do edge, rodada 4, 30/11/2026): um pagamento excluído na nuvem REAPARECIA na loja. O pagamento de R$ 17
+// chegou antes do pedido e foi para a fila de órfãos (`sync_fila` 'orfao'); a página seguinte trouxe a EXCLUSÃO dele — o
+// `aplicarExclusoes` apagava só na tabela de destino (zero linhas: ele não estava lá) e a cópia continuava na fila; quando o
+// pedido chegou, a fila tentou de novo e a loja INSERIU o pagamento já excluído. Agora a exclusão tira da fila, pelo id, pela
+// tabela e pela empresa, as cópias que ainda esperam ('orfao') e as guardadas sem o pai ('descartado'), na transação do cursor
+// (uma queda antes do commit desfaz tudo: a página volta inteira e a exclusão chega de novo). A ORDEM DOS EVENTOS vale: a cópia
+// com a versão MAIS NOVA que a exclusão é uma recriação posterior (a linha voltou a existir na nuvem depois de apagada) e fica;
+// a de versão igual ou anterior, ou sem versão legível, sai ("a exclusão vence", como na nuvem). A exclusão da fila de
+// bloqueadas sem a data (gravada por um daemon anterior) também vence.
+const COLUNAS_DA_VERSAO_DA_COPIA = ['updated_at', 'atualizado_em', 'created_at', 'criado_em'];
+const UUID_DA_FILA = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function quandoTexto(v) {
+  if (v == null || v === '') return null;
+  const t = v instanceof Date ? v.getTime() : Date.parse(String(v));
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+function maisNovo(a, b) {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+// A última mudança da cópia que espera: a maior das datas de versão que ela traz (ms), ou null.
+function versaoDaCopia(conteudo) {
+  let v = null;
+  for (const c of COLUNAS_DA_VERSAO_DA_COPIA) {
+    const t = conteudo && conteudo[c] != null ? Date.parse(String(conteudo[c])) : NaN;
+    if (Number.isFinite(t) && (v == null || t > v)) v = t;
+  }
+  return v;
+}
+async function tirarCopiasPendentes(exec, exclusoes) {
+  const porLinha = new Map();
+  for (const x of exclusoes ?? []) {
+    if (!x?.tabela || !UUID_DA_FILA.test(String(x.id ?? ''))) continue;
+    porLinha.set(`${x.tabela}|${String(x.id).toLowerCase()}`, x);
+  }
+  if (!porLinha.size) return 0;
+  const lista = [...porLinha.values()];
+  const tirar = { orfao: [], descartado: [] };
+  const BLOCO = 1000;
+  for (let i = 0; i < lista.length; i += BLOCO) {
+    const b = lista.slice(i, i + BLOCO);
+    const r = await exec.query(
+      `select f.tipo, f.tabela, f.registro_id::text as registro_id, f.conteudo
+         from sync_fila f
+         join unnest($1::text[], $2::uuid[]) as x(tabela, registro_id) on f.tabela = x.tabela and f.registro_id = x.registro_id
+        where f.tipo in ('orfao', 'descartado')`,
+      [b.map((x) => String(x.tabela)), b.map((x) => String(x.id))],
+    );
+    for (const c of r.rows) {
+      const x = porLinha.get(`${c.tabela}|${String(c.registro_id).toLowerCase()}`);
+      if (!x) continue;
+      const daCopia = c.conteudo?.tenant_id;
+      // Outra empresa com o mesmo id não é a mesma linha.
+      if (x.tenant && daCopia && String(daCopia).toLowerCase() !== String(x.tenant).toLowerCase()) continue;
+      const em = x.em ? Date.parse(x.em) : NaN;
+      const versao = versaoDaCopia(c.conteudo);
+      if (Number.isFinite(em) && versao != null && versao > em) continue; // recriada depois da exclusão: fica
+      tirar[c.tipo]?.push({ tabela: c.tabela, id: c.registro_id });
+    }
+  }
+  await tirarDaFila(exec, 'orfao', tirar.orfao);
+  await tirarDaFila(exec, 'descartado', tirar.descartado);
+  const n = tirar.orfao.length + tirar.descartado.length;
+  if (n) console.log(`  ${n} cópia(s) pendente(s) de linha(s) excluída(s) na nuvem saíram da fila (EDGE-R4-01)`);
+  return n;
 }
 
 // Envia UM request de push (assina + POST). Isolado p/ o push mandar em páginas
