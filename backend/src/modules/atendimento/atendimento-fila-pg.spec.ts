@@ -9,6 +9,7 @@ import { eq, sql } from 'drizzle-orm';
 import { AtendimentoService } from './atendimento.service';
 import { abrirChamadoPeloRobo, clienteRespondeu, posicaoDeUmCaso, posicaoNaFila } from './abrir-chamado';
 import { conferirMensagensSeguidas, sinaisConferidosPeloRegem } from './sinais-do-caso';
+import { impacienteNaEntrada } from './impaciente';
 import { compararNaFila } from './fila';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { TRIAGEM_PADRAO, casoDaLinha, nivelAgora, nivelAgoraSql, sinal, type AjustesDaTriagem } from '../../common/triagem';
@@ -514,6 +515,27 @@ descrever('fila da central de atendimento (Postgres)', () => {
     expect((await sinaisConferidosPeloRegem(db, T, { comEndereco: true, textos: [] })).map((s) => s.codigo)).toEqual(['endereco_na_rua']);
     // pedido que não existe / de outra empresa: nada (e nunca rejeita)
     expect(await sinaisConferidosPeloRegem(db, randomUUID(), { pedidoId: naCozinha, textos: ['alergia'] })).toEqual([]);
+  });
+
+  it('Q7 — o impaciente pela régua da TR-12 com os ajustes DA LOJA; o áudio só na loja que ligou (salvo na linha da empresa)', async () => {
+    await q(`delete from delivery_config where tenant_id = $1`, [T]);
+    const agora = new Date();
+    const em = (s: number) => new Date(agora.getTime() + s * 1000);
+    const conversa = [
+      { direcao: 'entrada' as const, texto: 'oi', em: em(-50) },
+      { direcao: 'entrada' as const, texto: '??', em: em(-20) },
+    ];
+    // padrão (3 em 2 min, sem áudio): duas não bastam
+    expect(await impacienteNaEntrada(db, T, lojaA, conversa, agora)).toBeNull();
+    // a loja A pede 2 e liga o áudio; a B fica no padrão (V59: a da loja vence a da empresa)
+    await svc.salvarTriagem(gerente(), lojaA, { mensagensSeguidas: 2, impacienteEmAudio: true });
+    expect(await impacienteNaEntrada(db, T, lojaA, conversa, agora)).toEqual({ seguidas: 2, audio: true });
+    expect(await impacienteNaEntrada(db, T, lojaB, conversa, agora)).toBeNull();
+    expect((await svc.ajustesDaTriagem(gerente(), lojaA)).triagem.impacienteEmAudio).toBe(true);
+    expect((await svc.ajustesDaTriagem(gerente(), lojaB)).triagem.impacienteEmAudio).toBe(false);
+    // V15: só verdadeiro ou falso
+    await expect(svc.salvarTriagem(gerente(), lojaA, { impacienteEmAudio: 'sim' })).rejects.toBeInstanceOf(BadRequestException);
+    await q(`delete from delivery_config where tenant_id = $1`, [T]);
   });
 
   it('triagem T1b — mensagens seguidas sem resposta (TR-12) com o caso aberto sobem para Muito urgente, uma vez; sem caso, nada', async () => {

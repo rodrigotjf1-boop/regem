@@ -20,6 +20,9 @@
   aprovação de OUTRA venda → recusada, nada gravado) e a cobrança anterior à 535 (409 `TEF_CONFERIR_ANTERIOR`; o PDV
   pergunta "É desta venda — usar" / "É de outra venda — cobrar"). A trava da venda é a mesma na criação e no fechamento.
   **Vai no `.zip`** (API e PDV); o `tef-worker.mjs` não mudou; nada pede `.exe`.
+- **Q7b — o cliente impaciente (01/12; sem migration).** A resposta curta quando o cliente manda as mensagens seguidas sem
+  resposta, e o ajuste "Responder em áudio ao cliente impaciente" (desligado de fábrica) em "Triagem · sinais". O robô é **só
+  nuvem**; a tela de ajustes vai no próximo **`.zip`**; nada pede `.exe` nem APK.
 - **C15 — o atendente muda o pedido quantas vezes o cliente pedir (01/12; Q3; sem migration; instruções .f50).** Caem os
   limites de uma mudança de item, um endereço e uma troca de tipo por pedido; fica a "uma por vez". **Só nuvem** (o robô e as
   instruções moram nela; o `alterar` do servidor da loja não muda) — o texto do ajuste "O robô faz mudanças simples" vai no

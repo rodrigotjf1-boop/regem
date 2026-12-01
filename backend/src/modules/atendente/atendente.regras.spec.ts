@@ -150,6 +150,19 @@ describe('o contexto e a mensagem do sistema', () => {
     expect(t).toContain('Agora: domingo, 29/11/2026 às 20:05 (horário de Brasília)');
     expect(t.endsWith('CONTEXTO')).toBe(true);
   });
+  it('Q7: o cliente impaciente (as mensagens seguidas que o Regem contou) pede a resposta curta; sem ele, o bloco não muda', () => {
+    const agora = new Date('2026-11-29T23:05:00Z');
+    const sem = sistemaDaConversa({ nome: 'Ana', veioDeAudio: false, agora, resumo: '' });
+    expect(sem).toBe(
+      ['O cliente se chama Ana.', 'Nesta mensagem o cliente escreveu.', `Agora: domingo, 29/11/2026 às 20:05 (horário de Brasília). Use só para cumprimentar certo (bom dia, boa tarde, boa noite) e entender "hoje", "amanhã" e "mais tarde"; se a loja está aberta continua sendo o consultar_loja.`, ''].join('\n'),
+    );
+    expect(sistemaDaConversa({ nome: 'Ana', veioDeAudio: false, agora, resumo: '', impaciente: null })).toBe(sem);
+    const com = sistemaDaConversa({ nome: 'Ana', veioDeAudio: false, agora, resumo: 'CONTEXTO', impaciente: { seguidas: 4 } });
+    expect(com.split('\n')[2]).toBe(
+      'O cliente está IMPACIENTE: mandou 4 mensagens seguidas sem resposta. Responda CURTO — no máximo duas frases, primeiro exatamente o que ele quer saber —, sem cumprimentar de novo e sem rodeio. Se precisar de mais de uma coisa dele, peça uma só.',
+    );
+    expect(com.endsWith('CONTEXTO')).toBe(true);
+  });
 });
 
 describe('A2: a situação de agora fora do trecho em cache', () => {
@@ -222,6 +235,13 @@ describe('o "Prepara a resposta"', () => {
     expect(p.responderA).toBe('b');
     const atraso = prepararResposta({ bruto: 'Seu pedido atrasou, já vou ver.', msg, pergunta: 'cadê?', tomDoCliente: 'animado' });
     expect(atraso.tomDaVoz).toBe('calma');
+  });
+  it('Q7: o impaciente vai em áudio só com o ajuste ligado e nunca quando pediu por escrito', () => {
+    const bruto = 'Seu pedido sai em 10 minutos.';
+    expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: true } }, pergunta: 'cadê??', tomDoCliente: '' }).falar).toBe(true);
+    expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: false } }, pergunta: 'cadê??', tomDoCliente: '' }).falar).toBe(false);
+    expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: true } }, pergunta: 'cadê? responde por escrito', tomDoCliente: '' }).falar).toBe(false);
+    expect(prepararResposta({ bruto, msg: { ...msgTexto, impaciente: { seguidas: 3, audio: true } }, pergunta: 'cadê??', tomDoCliente: '', responderEmAudio: false }).falar).toBe(false);
   });
   it('a fala longa é cortada no fim de uma frase e vai também por escrito', () => {
     const msg = { ...msgTexto, tipo: 'audio' };

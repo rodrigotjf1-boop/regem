@@ -285,6 +285,15 @@ plataforma e o "sempre vale" vão como notas dos grupos, não como linhas fixas.
   10 s, depois do "pausado" da anterior; antes eram 10 s e nada mais); e **"gravando…" enquanto a voz do atendente é gerada**
   (`RoboRespostaService.mostrarGravando`, chamado pelo `atendente.service` antes da voz) — sem somar espera nenhuma. Falta:
   o "nunca instantâneo" (depois da VPS) e o impaciente (com a triagem).
+- **Q7b feita em 01/12/2026 (sem migration) — o cliente impaciente.** A régua é a MESMA da triagem (TR-12): N mensagens
+  seguidas sem resposta numa janela, pelos ajustes "Triagem · sinais" da loja (3 em 2 min no padrão; a junção de 3 s conta
+  como uma). Com o caso aberto, ele já subia para Muito urgente (T1b-1); agora, quando o ROBÔ atende, a entrada (API oficial e
+  Evolution) conta pela conversa que o portão do "robô do outro lado" já lê (`atendimento/impaciente.ts`) e o atendente recebe
+  no bloco da conversa "O cliente está IMPACIENTE… responda CURTO — no máximo duas frases" (sem custo). **O áudio**: o ajuste
+  novo "Responder em áudio ao cliente impaciente" (Triagem · sinais) — a voz gasta a franquia de áudios do DMS Graph, então
+  **nasce desligado** (a regra do custo mínimo do dono, 20/11); quem pediu por escrito recebe por escrito. Decisão tomada pela
+  recomendada: o ajuste do áudio da pausa ("quando o cliente insistir") NÃO foi reaproveitado — ele é da pausa e diz isso na
+  tela. Falta da Q7: o "nunca instantâneo" (depois da troca da VPS).
 
 ### Q8 — Ligações (ver `docs/estudo-ligacoes-whatsapp.md`) — POR ÚLTIMO (o dono, 29/11: "deixando a ligação para o fim")
 
