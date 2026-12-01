@@ -19,6 +19,7 @@ import { RoboPedidoService } from './robo-pedido.service';
 import * as bcrypt from 'bcryptjs';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { horaDaTrava, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
+import { vistoCobreAlteracao } from '../../common/visto-do-kds';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1341,6 +1342,16 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       // R2: a fila do KDS diz a troca (o cartão mostra "AGORA É ENTREGA" até o Visto).
       const noKds = ((await producao.filaKds(l.t, { unidadeId: l.u, canal: 'delivery' })) as any).pedidos.find((x: any) => x.comandaId === p.comandaId);
       expect(noKds).toMatchObject({ alteracaoNaoVista: true, tipoMudou: { para: 'entrega' } });
+      // KDS-R5-03: a troca vem com a REVISÃO dela no cartão (o `alterado_em` que ela gravou), no relógio do recibo do Visto —
+      // nunca o `created_at` da linha (outro relógio: o começo da transação). A cozinha dá o Visto DA TROCA e chega outra
+      // alteração (um item): o aviso volta, mas a troca segue coberta pelo recibo — nada de "AGORA É ENTREGA" de novo.
+      expect(new Date(noKds.tipoMudou.em).getTime()).toBe(new Date(noKds.alteradoEm).getTime());
+      expect(await producao.marcarVisto(l.t, noKds.id, { nome: 'Ana' }, new Date(noKds.alteradoEm).toISOString())).toMatchObject({ ok: true });
+      await q(`update producao_pedido set alterado_em = alterado_em + interval '1 minute' where id = $1`, [noKds.id]);
+      const depois = ((await producao.filaKds(l.t, { unidadeId: l.u, canal: 'delivery' })) as any).pedidos.find((x: any) => x.id === noKds.id);
+      expect(depois).toMatchObject({ alteracaoNaoVista: true, vistoEvento: 'alteracao', tipoMudou: { para: 'entrega' } });
+      expect(vistoCobreAlteracao(depois, depois.tipoMudou.em)).toBe(true);
+      await q(`update producao_pedido set alterado_em = alterado_em - interval '1 minute' where id = $1`, [noKds.id]);
       // RE-6: a cozinha sem via nova; a via de quem leva com "AGORA E ENTREGA" e "ENTREGAR EM".
       expect((await q(`select count(*)::int as n from impressao_job where comanda_id = $1 and via = 'producao' and conteudo like '%@CBD4 ALTERADO%'`, [p.comandaId]))[0].n).toBe(0);
       expect(await viasDoCaixa(p.comandaId, '@CBD AGORA E ENTREGA')).toBeGreaterThan(0);

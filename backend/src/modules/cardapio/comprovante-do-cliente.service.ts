@@ -21,6 +21,7 @@ import {
 } from '../../common/comprovante-do-cliente';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { resumoDoRobo } from '../atendimento/resumo-do-robo';
+import { sinal } from '../../common/triagem';
 import { definirPorteiroDoComprovante } from '../whatsapp/juntar-mensagens';
 import { RoboRespostaService } from '../whatsapp/robo-resposta.service';
 import { CardapioService } from './cardapio.service';
@@ -275,6 +276,10 @@ export class ComprovanteDoClienteService implements OnModuleInit, OnModuleDestro
         prioridade: urgente ? 'urgente' : 'normal',
         resumo: resumoDoRobo({ mensagem }, urgente),
         cardapioId: cfg?.id ?? null,
+        // A TRIAGEM (T1c): o porteiro só chama a equipe quando o cliente mostrou o comprovante e o Regem NÃO confirma o
+        // pagamento (Pix que segue sem confirmar, pedido cancelado sem o pagamento, pedido para pagar na entrega, nenhum
+        // pedido deste número) — o sinal "Pix pago e o pedido não confirmado", Imediato (a tabela do protótipo da triagem).
+        sinais: [sinal('pix_nao_confirmado', 'O cliente mandou o comprovante e o Regem não confirma o pagamento')],
       });
       return { foraDoHorario: !!r?.foraDoHorario, paraOCliente: r?.paraOCliente ?? null, posicao: r?.posicao ?? null, comAlguem: !!r?.comAlguem };
     } catch (e: any) {
