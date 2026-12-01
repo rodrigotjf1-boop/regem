@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import * as bcrypt from 'bcryptjs';
 import { ValidationPipe } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Pool } from 'pg';
@@ -31,7 +32,8 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
   const pool = new Pool({ connectionString: URL_PG, max: 6 });
   const db = drizzle(pool, { schema }) as any;
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
-  const auditoria = { registrar: async () => undefined } as any;
+  const registrosDaAuditoria: any[] = []; // o que a venda manda à auditoria (rodada 9: quem liberou a parte recebida por fora)
+  const auditoria = { registrar: async (r: any) => void registrosDaAuditoria.push(r) } as any;
   const financeiro = new FinanceiroService(db, auditoria, { imprimirCupomCaixa: async () => ({ enfileirados: 0, aviso: null }) } as any);
   const eventos = new EventEmitter2();
   const producao = new ProducaoPedidoService(db, auditoria, eventos);
@@ -302,10 +304,14 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
     ];
     const antes = await vendasDe();
     const lancamentosAntes = await lancamentos();
-    // Ligado: a 2ª sem cobrança é recusada, com ou sem a confirmação — nada gravado, a 1ª fica livre.
-    for (const fora of [false, true]) {
+    // Ligado: a 2ª sem cobrança é recusada — sem a confirmação, exige a maquininha; com ela (rodada 9), pede a senha do gestor —
+    // nada gravado, a 1ª fica livre.
+    for (const [fora, code] of [
+      [false, 'TEF_EXIGE_MAQUININHA'],
+      [true, 'TEF_FORA_PEDE_GESTOR'],
+    ] as const) {
       const erro: any = await vender(await pelaApi(parcelas(fora))).catch((e: any) => e);
-      expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_EXIGE_MAQUININHA' });
+      expect(erro?.getResponse?.()).toMatchObject({ code });
     }
     expect(await vendasDe()).toBe(antes);
     expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: null });
@@ -335,6 +341,78 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
       await expect(pelaApi([parcelas(false)[0], { ...parcelas(false)[1], recebidoForaDaMaquininha: 'true' }])).rejects.toThrow();
     } finally {
       await q(`update tef_config set ativo = true where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
+    }
+  });
+
+  // RODADA 9 — FIN-R5-03 (reteste): R$ 20,00 aprovados, o TEF desligado, R$ 25,90 recebidos POR FORA — e o gerente RELIGOU o TEF antes
+  // de a venda fechar. A tela perdia a confirmação e o "Receber" seguinte cobrava R$ 25,90 de novo na maquininha (R$ 71,80 por R$ 45,90).
+  // A parte marcada como recebida por fora com o TEF ligado não volta à maquininha nem pega a aprovação livre de outra tentativa: só
+  // entra com a senha de um gestor (409 `TEF_FORA_PEDE_GESTOR` sem ela; 403 com a errada), e quem liberou vai à auditoria.
+  it('FIN-R5-03 (rodada 9): o TEF voltou depois do recebimento por fora — a parte não volta à maquininha e só entra com a senha do gestor', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const pelaApi = (pagamentos: any[], senhaGestor?: string) =>
+      pipe.transform(
+        {
+          itens: [{ produtoId: lanche, quantidade: 1 }],
+          pagamentos,
+          idempotencyKey: randomUUID(),
+          totalCentavosDaTela: 4590,
+          ...(senhaGestor !== undefined ? { senhaGestor } : {}),
+        },
+        { type: 'body', metatype: VendaBalcaoDto, data: '' },
+      );
+    const vender = (dto: any) => vendas.vendaBalcao(T, ator, P, dto, caixaA);
+    const [{ id: funcaoGerente }] = await q(`insert into funcao (tenant_id, nome, categoria) values ($1, 'Gerente', 'gerente') returning id`, [T]);
+    const [{ id: gerente }] = await q(`insert into colaborador (tenant_id, nome, funcao_id, senha_hash, status) values ($1, 'Gil', $2, $3, 'ativo') returning id`, [
+      T,
+      funcaoGerente,
+      await bcrypt.hash('senha-do-gestor-9', 4),
+    ]);
+    const vinte = await aprovada(20, '9001');
+    // Uma aprovação LIVRE de R$ 25,90 do mesmo operador (outra tentativa): a parte recebida por fora não pode pegá-la.
+    const outra = await aprovada(25.9, '9002');
+    const parcelas = [
+      { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte },
+      { forma: 'Débito', valor: 25.9, formaPagamentoId: debito, recebidoForaDaMaquininha: true },
+    ];
+    const antes = await vendasDe();
+    registrosDaAuditoria.length = 0;
+    try {
+      // Ligado, sem a senha: 409 com a parte, nada gravado, as duas aprovações livres.
+      const semSenha: any = await vender(await pelaApi(parcelas)).catch((e: any) => e);
+      expect(semSenha?.getStatus?.()).toBe(409);
+      expect(semSenha.getResponse()).toMatchObject({ code: 'TEF_FORA_PEDE_GESTOR', details: { partes: [1] } });
+      // A senha errada (e a do operador, que não libera): 403, nada gravado.
+      const errada: any = await vender(await pelaApi(parcelas, 'senha-errada')).catch((e: any) => e);
+      expect(errada?.getStatus?.()).toBe(403);
+      expect(await vendasDe()).toBe(antes);
+      expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: null });
+      expect(await situacao(outra)).toEqual({ status: 'aprovado', comanda_id: null });
+      // Com a senha do gestor (pelo ValidationPipe — V100): a venda entra, R$ 20,00 da maquininha + R$ 25,90 por fora, um lançamento por
+      // parte; a aprovação livre de R$ 25,90 NÃO é usada (nenhuma cobrança a mais) e quem liberou vai à auditoria.
+      const dto: any = await pelaApi(parcelas, 'senha-do-gestor-9');
+      expect(dto.senhaGestor).toBe('senha-do-gestor-9');
+      const r: any = await vender(dto);
+      const doCaixa = await q(`select valor::text as v from lancamento_caixa where comanda_id = $1 order by valor desc`, [r.comandaId]);
+      expect(doCaixa).toEqual([{ v: '25.90' }, { v: '20.00' }]);
+      expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: r.comandaId });
+      expect(await situacao(outra)).toEqual({ status: 'aprovado', comanda_id: null });
+      expect(await vendasDe()).toBe(antes + 1);
+      const venda = registrosDaAuditoria.find((x) => x.acao === 'venda_balcao' && x.entidadeId === r.comandaId);
+      expect(venda?.detalhe?.recebidoForaDaMaquininhaLiberadoPor).toEqual({ id: gerente, nome: 'Gil' });
+      expect(JSON.stringify(registrosDaAuditoria)).not.toContain('senha-do-gestor-9');
+      // Controle: as partes SEM a marca (o "Receber" da aba antiga) usam as aprovações livres do operador — como sempre.
+      await aprovada(20, '9003');
+      const r2: any = await vender(
+        await pelaApi([
+          { forma: 'Débito', valor: 20, formaPagamentoId: debito },
+          { forma: 'Débito', valor: 25.9, formaPagamentoId: debito },
+        ]),
+      );
+      expect(await situacao(outra)).toEqual({ status: 'aprovado', comanda_id: r2.comandaId });
+      expect(Number((await q(`select count(*)::int as n from pagamento_tef where comanda_id = $1`, [r2.comandaId]))[0].n)).toBe(2);
+    } finally {
+      await q(`update colaborador set status = 'desligado' where id = $1`, [gerente]);
     }
   });
 

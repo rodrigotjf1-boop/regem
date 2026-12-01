@@ -35,6 +35,9 @@ export type ConferenciaDoArquivo =
   | {
       caso: 'ok' | 'repetido' | 'buraco';
       conta: { banco: string; final: string };
+      /** A loja que a prévia conferiu e o vínculo dela (FIN-R9-01, rodada 9): a gravação manda os dois — nunca a loja de outra aba. */
+      loja?: { id: string; nome: string };
+      vinculo?: string;
       periodo: { de: string | null; ate: string | null };
       total: number;
       jaEstavam: number;

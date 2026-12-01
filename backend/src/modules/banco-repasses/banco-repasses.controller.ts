@@ -9,6 +9,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { BancoRepassesService } from './banco-repasses.service';
 import { ClassificarLancamentoDto } from './dto/classificar-lancamento.dto';
+import { ImportarExtratoDto } from './dto/importar-extrato.dto';
 import { LIMITE_DE_BYTES } from './ofx';
 
 const NO_ENVIO = { limits: { fileSize: LIMITE_DE_BYTES + 1, files: 1 } };
@@ -46,12 +47,20 @@ export class BancoRepassesController {
     return this.banco.conferir(user.tenantId, atual, file.buffer);
   }
 
-  /** Passo 3: grava numa transação. O mesmo arquivo de novo não cria nada. */
+  /**
+   * Passo 3: grava numa transação. O mesmo arquivo de novo não cria nada. Com o vínculo da prévia (FIN-R9-01): grava na loja que a
+   * prévia conferiu, e a conta ou o arquivo diferentes do conferido = 409 (nova conferência) — nunca em outra loja.
+   */
   @Post('importar')
   @UseInterceptors(FileInterceptor('file', NO_ENVIO))
-  importar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @UploadedFile() file?: { buffer?: Buffer }) {
+  importar(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Body() previa: ImportarExtratoDto,
+    @UploadedFile() file?: { buffer?: Buffer },
+  ) {
     if (!file?.buffer) throw new BadRequestException('Escolha o arquivo do extrato.');
-    return this.banco.importar(user, atual, file.buffer);
+    return this.banco.importar(user, atual, file.buffer, previa);
   }
 
   /** "Isso é o quê?" e "Lembrar para os próximos". */

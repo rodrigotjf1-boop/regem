@@ -511,7 +511,14 @@ export type Buraco = { de: string; ate: string; dias: number };
  * com a loja fechada escondiam 5 dias com venda noutro trecho, e o arquivo cortado pelo banco passava sem aviso.
  */
 export function buracos(datas: string[], de: string | null, ate: string | null, minimo = DIAS_PARA_BURACO): Buraco[] {
-  if (!datas.length) return [];
+  if (!datas.length) {
+    // O arquivo SEM lançamento (só o saldo — aceito desde a rodada 8) com o período de movimentos DITO (DTSTART/DTEND): o período
+    // inteiro é o trecho vazio (FIN-R9-02, rodada 9 — antes a função saía aqui e "09/11 a 17/11 sem nada" passava sem aviso). Sem o
+    // período dito, ou curto (o saldo isolado de um dia), nada a avisar.
+    if (!de || !ate || ate < de) return [];
+    const dias = Math.round((diaEmMs(ate) - diaEmMs(de)) / UM_DIA) + 1;
+    return dias >= minimo ? [{ de, ate, dias }] : [];
+  }
   const unicas = [...new Set(datas)].sort();
   const inicio = de && de < unicas[0] ? de : unicas[0];
   const fim = ate && ate > unicas[unicas.length - 1] ? ate : unicas[unicas.length - 1];

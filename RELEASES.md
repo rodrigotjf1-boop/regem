@@ -24,6 +24,13 @@
   (o backup ligado à instalação, a volta conferida, o marcador da rotação do log do Postgres) só valem na atualização
   SEGUINTE à que entrega o script (ERR-253); o `reverter.ps1` e o `servicos-do-windows.ps1` valem logo. Até o `.exe` chegar,
   a estação de impressão ANTIGA recebe 409 no "Descartar todos" da fila antiga sem os ids (o ícone atual já manda os ids).
+- **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
+  e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
+  valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409
+  `TEF_FORA_PEDE_GESTOR`; a auditoria grava quem liberou) — o diálogo ganhou os modos "A maquininha voltou…" e "Esta venda
+  tem valor recebido por fora". **Vai no `.zip`** (API e PDV da loja); o `tef-worker.mjs` não mudou. Extrato: a gravação vai
+  para a loja que a prévia conferiu (outra aba com outra loja → 409 pedindo nova conferência) e o OFX só com saldo de
+  período longo volta a avisar o período sem lançamento com venda. **Só nuvem**.
 - **Auditoria do Financeiro, rodada 8 — TEF e PDV (01/12; #1554, #1555; sem migration; ERR-1015 e reincidências de ERR-885
   e 897).** Com parte da venda aprovada na maquininha e o TEF desligado antes da outra, o servidor só grava a parte sem
   cobrança com a marca `recebidoForaDaMaquininha` (409 `TEF_PARTE_SEM_COBRANCA` sem ela) e o PDV não finaliza mais sozinho:

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -27,6 +28,22 @@ export function partesSemMaquininhaSemConfirmacao(
 ): number[] {
   if (!aprovacoes.some(Boolean)) return [];
   return pagamentos.map((_, i) => i).filter((i) => eletronica[i] && !aprovacoes[i] && pagamentos[i].recebidoForaDaMaquininha !== true);
+}
+
+/**
+ * As partes de cartão/Pix marcadas como RECEBIDAS POR FORA da maquininha com o TEF LIGADO (FIN-R5-03, rodada 9): o operador recebeu
+ * por outro meio com o TEF desligado e ele VOLTOU antes de a venda fechar. Elas não vão de novo à maquininha (o cliente pagaria duas
+ * vezes) e só entram com a senha de um gestor (`autorizarPorSenhaDeGestor`). A MESMA regra do PDV (`partesForaQuePedemGestor` em
+ * `frontend/src/lib/balcao.ts` — V74). Devolve os índices dessas partes.
+ */
+export function partesForaQuePedemGestor(
+  pagamentos: ParteDoPagamento[],
+  eletronica: boolean[],
+  aprovacoes: (string | null)[],
+  tefAtivo: boolean,
+): number[] {
+  if (!tefAtivo) return [];
+  return pagamentos.map((_, i) => i).filter((i) => eletronica[i] && !aprovacoes[i] && pagamentos[i].recebidoForaDaMaquininha === true);
 }
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -58,8 +75,10 @@ export async function planoDosPagamentosDaVenda(
     precosDosItens?: (number | null)[];
     /** O total que a TELA mostrou quando o recebimento começou (FIN-R5-01, rodada 6); sem ele (PDV antigo), só a tolerância. */
     totalCentavosDaTela?: number | null;
+    /** A senha do gestor que libera a parte recebida por fora com o TEF ligado (FIN-R5-03, rodada 9). Nunca vai a log. */
+    senhaGestor?: string | null;
   },
-): Promise<{ centavos: number[]; aprovacoes: (string | null)[] }> {
+): Promise<{ centavos: number[]; aprovacoes: (string | null)[]; foraAutorizadoPor: { id: string; nome: string } | null }> {
   const centavos = o.pagamentos.map((p) => Math.round(Number(p.valor) * 100));
   if (centavos.some((c) => !Number.isFinite(c) || c <= 0))
     throw new BadRequestException('Cada forma de pagamento precisa de um valor maior que zero.');
@@ -92,9 +111,11 @@ export async function planoDosPagamentosDaVenda(
   }
 
   // A aba antiga (FIN-R4-01, reteste): a aprovação que ela tirou e ainda não ligou é usada aqui, ANTES de gravar a venda.
+  let foraAutorizadoPor: { id: string; nome: string } | null = null;
   if (o.tefAtivo) {
     for (const [i, c] of centavos.entries()) {
-      if (!eletronica[i] || aprovacoes[i]) continue;
+      // A parte recebida POR FORA (rodada 9) não pega a aprovação livre de outra tentativa: ela não passou pela maquininha.
+      if (!eletronica[i] || aprovacoes[i] || o.pagamentos[i].recebidoForaDaMaquininha === true) continue;
       const usadas = aprovacoes.filter(Boolean) as string[];
       const r: any = await tx.execute(sql`
         select id::text as id from pagamento_tef
@@ -112,12 +133,28 @@ export async function planoDosPagamentosDaVenda(
         valorDe.set(achada.id, c);
       }
     }
-    if (o.pagamentos.some((_, i) => eletronica[i] && !aprovacoes[i]))
+    if (o.pagamentos.some((p, i) => eletronica[i] && !aprovacoes[i] && p.recebidoForaDaMaquininha !== true))
       throw new ConflictException({
         message:
           'A maquininha (TEF) está ligada nesta loja: o cartão e o Pix passam por ela. Se esta tela não cobrou na maquininha, atualize a página (F5) e receba de novo — os itens continuam na tela até você atualizar.',
         code: 'TEF_EXIGE_MAQUININHA',
       });
+    // FIN-R5-03, reteste da rodada 9: R$ 25,90 recebidos POR FORA com o TEF desligado e o gerente religou antes de a venda fechar —
+    // a tela perdia a confirmação e o "Receber" seguinte cobrava R$ 25,90 de novo na maquininha (o cliente pagava R$ 71,80 por
+    // R$ 45,90). A parte marcada como recebida por fora com o TEF ligado não volta à maquininha: entra só com a senha de um gestor
+    // (a mesma régua do PDV — V74); sem ela, 409 `TEF_FORA_PEDE_GESTOR` e nada gravado; senha errada, 403.
+    const pedemGestor = partesForaQuePedemGestor(o.pagamentos, eletronica, aprovacoes, o.tefAtivo);
+    if (pedemGestor.length) {
+      if (!o.senhaGestor)
+        throw new ConflictException({
+          message: `A maquininha (TEF) está ligada nesta loja. ${pedemGestor
+            .map((i) => `${brl(centavos[i])} em ${o.pagamentos[i].forma}`)
+            .join(' e ')} foi recebido por outro meio: confirme com a senha de um gestor (presidente, gerente ou supervisão), ou, se esse valor NÃO foi recebido, cobre na maquininha.`,
+          code: 'TEF_FORA_PEDE_GESTOR',
+          details: { partes: pedemGestor },
+        });
+      foraAutorizadoPor = await autorizarPorSenhaDeGestor(tx, o.tenantId, o.senhaGestor);
+    }
   }
 
   // FIN-R5-03, reteste da rodada 8: R$ 20,00 aprovados na maquininha e o TEF DESLIGADO antes do crédito de R$ 25,90 — a aba relia
@@ -179,5 +216,5 @@ export async function planoDosPagamentosDaVenda(
         `A soma dos pagamentos (${(soma / 100).toFixed(2)}) não bate com o total (${(o.totalCent / 100).toFixed(2)}).`,
       );
   }
-  return { centavos, aprovacoes };
+  return { centavos, aprovacoes, foraAutorizadoPor };
 }

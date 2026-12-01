@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -44,6 +44,14 @@ import {
 
 const rows = (r: any): any[] => r?.rows ?? r ?? [];
 /** O instante ISO em ms (para comparar instantes — FIN-R6-04, rodada 7); sem ele, `null`. */
+/**
+ * O VÍNCULO da prévia (FIN-R9-01, rodada 9): o resumo da loja, da conta que ela tinha e do arquivo conferidos. A gravação recalcula e
+ * confere — sem estado guardado: a loja de OUTRA aba (o seletor é um só para as abas) nunca recebe o extrato conferido numa.
+ */
+export const vinculoDaPrevia = (tenantId: string, unidadeId: string, contaId: string | null, buf: Buffer): string =>
+  createHash('sha256')
+    .update(`banco-previa|${tenantId}|${unidadeId}|${contaId ?? 'sem-conta'}|${createHash('sha256').update(buf).digest('hex')}`)
+    .digest('hex');
 const ms = (iso: string | null | undefined): number | null => {
   if (!iso) return null;
   const t = Date.parse(iso);
@@ -226,9 +234,13 @@ export class BancoRepassesService {
         : buraco
           ? 'buraco'
           : 'ok';
+    // A LOJA que esta prévia conferiu e o VÍNCULO dela (FIN-R9-01, rodada 9): a tela mostra a loja e manda os dois na gravação.
+    const nomeDaLoja = rows(await ex.execute(sql`select nome from unidade where id = ${unidadeId} and tenant_id = ${tenantId}`))[0]?.nome as string | undefined;
     return {
       caso,
       conta: contaDoArquivo,
+      loja: { id: unidadeId, nome: nomeDaLoja ?? '' },
+      vinculo: vinculoDaPrevia(tenantId, unidadeId, (conta?.id as string | undefined) ?? null, buf),
       periodo: { de: extrato.periodoDe, ate: extrato.periodoAte },
       total: lancamentos.length,
       // Os que JÁ estão na conta (rodada 7: antes era "o total menos os novos", e o que chega já corrigido contava como repetido).
@@ -550,12 +562,22 @@ export class BancoRepassesService {
 
   // ── passo 3: gravar tudo numa transação ──────────────────────────────────────────────────────────────────────────
 
-  async importar(user: AuthUser, atual: string | null, buf: Buffer) {
+  async importar(user: AuthUser, atual: string | null, buf: Buffer, previa: { loja?: string; vinculo?: string } = {}) {
     const tenantId = user.tenantId;
     const lido = this.lerArquivo(buf);
     if ('recusa' in lido) throw new BadRequestException(`Não consegui abrir esse arquivo. ${lido.recusa} Nada foi gravado.`);
     const { extrato } = lido;
-    const unidadeId = await this.lojaDoExtrato(tenantId, atual);
+    // A LOJA DA PRÉVIA (FIN-R9-01, rodada 9): o seletor de loja é um só para todas as abas — a aba que conferiu na loja A e grava
+    // depois de outra aba trocar para B mandava B no cabeçalho, e o extrato de A entrava em B (criando o vínculo bancário de B).
+    // Com a loja que a prévia conferiu, é ELA (conferida na empresa); sem ela (cliente antigo), a do cabeçalho, como antes.
+    const unidadeId = await this.lojaDoExtrato(tenantId, previa.loja ?? atual);
+    if (previa.vinculo) {
+      // O VÍNCULO: a loja, a conta que ela tinha e o arquivo de agora × os da prévia. Diferente = 409 e nova conferência.
+      const contaAntes = (rows(await this.db.execute(sql`select id from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0]?.id ??
+        null) as string | null;
+      if (vinculoDaPrevia(tenantId, unidadeId, contaAntes, buf) !== previa.vinculo)
+        throw new ConflictException('A loja, a conta ou o arquivo mudou depois da conferência. Confira o arquivo de novo antes de importar. Nada foi gravado.');
+    }
 
     // Ler o que depende do banco ANTES da transação: o trecho sem lançamento consulta as vendas, que não precisam de trava.
     const buraco = await this.buracoComVenda(tenantId, unidadeId, extrato);

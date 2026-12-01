@@ -356,7 +356,7 @@ try {
     assert.match(fin, /const fixo = \{ chave: chaveRef\.current, itens: carrinho[,}\s]/, 'a chave e os itens não são fixados no início');
     assert.match(fin, /finally \{\s*recebendoRef\.current = false;/, 'o fim do recebimento não destrava');
     assert.match(fin, /cobrarTef\(fixo\.chave,/, 'a cobrança não usa a chave fixada');
-    assert.match(fin, /enviarVenda\([\s\S]*?tefIds,\s*fixo,?\s*\)/, 'a venda não usa a chave e os itens fixados');
+    assert.match(fin, /enviarVenda\([\s\S]*?tefIds,\s*fixo,?\s*(opcoes\?\.senhaGestor,?\s*)?\)/, 'a venda não usa a chave e os itens fixados');
     // Guardar (o F8 chama `emEspera` pelo `acoes.current`), trocar e descartar começam pela trava.
     assert.match(corpo('function emEspera('), /^function emEspera\(\) \{\s*if \(recebimentoEmCurso\(\)\) return;/);
     assert.match(corpo('function voltarAo('), /^function voltarAo\(p: PedidoGuardado\) \{\s*if \(recebimentoEmCurso\(\)\) return;/);
@@ -475,14 +475,106 @@ try {
     // A confirmação vem ANTES de qualquer cobrança e de enviar; relê o TEF antes de perguntar (se voltou, cobra).
     const pede = fin.indexOf('partesSemMaquininhaParaConfirmar(plano.usar, partes, tipos)');
     assert.ok(pede >= 0 && pede < fin.indexOf('for (const [i, parte] of partes.entries())'), 'a confirmação não vem antes da cobrança');
-    assert.match(fin, /if \(semMaquininha\.length && !opcoes\?\.recebidoFora\) \{\s*const ativo = await api\.tefConfigDoPdv\(\)/, 'não relê o TEF antes de pedir a confirmação');
-    assert.match(fin, /setForaDaMaquininha\(\{/, 'não abre o diálogo da confirmação');
-    // Só a parte confirmada leva a marca; a repetição pelo TEF ligado não vale para quem confirmou "recebi por outro meio".
-    assert.match(fin, /semMaquininha\.includes\(i\) && !idsPorParte\[i\] \? \{ recebidoForaDaMaquininha: true \}/, 'a marca não vai só na parte confirmada');
-    assert.match(fin, /code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiuPelaMaquininha\.current && !opcoes\?\.recebidoFora/, 'a confirmação vira cobrança sozinha');
-    // O diálogo: "Recebi por outro meio" é a única porta para a marca.
-    assert.match(pagina, /void finalizar\(pags, \{ recebidoFora: true \}\)/, 'o diálogo não manda a confirmação');
-    assert.equal((pagina.match(/recebidoFora: true/g) ?? []).length, 1, 'a confirmação sai de outro lugar além do diálogo');
+    assert.match(fin, /if \(semMaquininha\.length\) \{\s*const ativo = await api\.tefConfigDoPdv\(\)/, 'não relê o TEF antes de pedir a confirmação');
+    assert.match(fin, /setForaDaMaquininha\(\{\s*modo: 'confirmar'/, 'não abre o diálogo da confirmação');
+    // Só a parte confirmada leva a marca (rodada 9: a marca guardada da venda); a repetição pelo TEF ligado não vale para ela.
+    assert.match(fin, /fora\[i\] && !idsPorParte\[i\] \? \{ recebidoForaDaMaquininha: true \}/, 'a marca não vai só na parte confirmada');
+    assert.match(fin, /code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiuPelaMaquininha\.current && !marcasNesta\.length/, 'a confirmação vira cobrança sozinha');
+    // O diálogo: "Recebi por outro meio" é a única porta que GRAVA a marca.
+    assert.equal((pagina.match(/\.\.\.d\.marcas\]/g) ?? []).length, 1, 'a marca nasce em outro lugar além do diálogo');
+  });
+
+  // Rodada 9 — FIN-R5-03 (reteste): R$ 20,00 aprovados, o TEF desligado, o operador recebe R$ 25,90 POR FORA e, com o diálogo aberto, o
+  // gerente RELIGA o TEF. O servidor recusava a confirmação (TEF_EXIGE_MAQUININHA), a tela fechava o diálogo e PERDIA a confirmação; o
+  // "Receber" seguinte relia o TEF ligado e cobrava R$ 25,90 DE NOVO na maquininha (R$ 71,80 por R$ 45,90). Agora a confirmação fica
+  // guardada (chave da venda, parte, forma e valor; na sessão da aba — V149), a parte fica BLOQUEADA para cobrança e só sai por decisão
+  // explícita: "Já recebi por fora" (senha do gestor, a mesma régua do servidor — V74) ou "Não recebi — cobrar na maquininha".
+  // Os casos de `partesForaQuePedemGestor` são os do servidor (`backend/src/modules/tef/partes-sem-maquininha.spec.ts`).
+  caso('FIN-R5-03 (rodada 9): a parte recebida por fora fica bloqueada para cobrança com o TEF religado; só sai por decisão explícita', () => {
+    const marca = { chave: 'venda-1', parte: 1, formaId: 'f-credito', centavos: 2590 };
+    const aprovada = { id: 'tef-20', parte: 0, centavos: 2000, formaId: 'f-debito', situacao: 'aprovado' };
+    const partes = (ligado) => [
+      { formaId: 'f-debito', centavos: 2000, eletronica: ligado },
+      { formaId: 'f-credito', centavos: 2590, eletronica: ligado },
+    ];
+    const tipos = ['debito', 'credito'];
+    // O que a página faz com o pagamento, parte a parte (a mesma ordem do `finalizar`).
+    const comoAPagina = (marcas, ligado, cobrancas = [aprovada]) => {
+      const pf = b.planoDoRecebidoFora(marcas, partes(ligado));
+      if (pf.tipo === 'bloquear') return 'desfazer-ou-receber-igual';
+      const ps = partes(ligado).map((p, i) => (pf.fora[i] ? { ...p, eletronica: false } : p));
+      const plano = b.planoDaMaquininha(cobrancas, ps);
+      if (plano.tipo === 'bloquear') return 'bloquear';
+      if (b.partesSemMaquininhaParaConfirmar(plano.usar, ps, tipos).filter((i) => !pf.fora[i]).length) return 'confirmar';
+      if (b.partesForaQuePedemGestor(pf.fora, tipos, plano.usar, ligado).length) return 'senha-do-gestor';
+      return ps.map((p, i) => (plano.usar[i] ? plano.usar[i].id : pf.fora[i] ? 'recebido-por-fora' : p.eletronica ? 'cobrar-na-maquininha' : 'sem-maquininha'));
+    };
+    // O aceite: religar o TEF DEPOIS do recebimento por fora e clicar Receber de novo — ZERO cobranças de R$ 25,90: a tela pede a senha.
+    assert.equal(comoAPagina([marca], true), 'senha-do-gestor');
+    // Controles: TEF desligado até o fim (R$ 20 na maquininha + R$ 25,90 por fora); TEF sempre ligado (as duas na maquininha); religar
+    // ANTES de receber por fora (sem marca: a 2ª vai à maquininha — R$ 45,90 no total).
+    assert.deepEqual(comoAPagina([marca], false), ['tef-20', 'recebido-por-fora']);
+    assert.deepEqual(comoAPagina([], true, []), ['cobrar-na-maquininha', 'cobrar-na-maquininha']);
+    assert.deepEqual(comoAPagina([], true), ['tef-20', 'cobrar-na-maquininha']);
+    assert.equal(comoAPagina([], false), 'confirmar');
+    // A marca vale só para a MESMA parte: outra divisão, outra forma ou outro valor param a venda até receber igual ou desfazer.
+    for (const outra of [{ ...marca, parte: 0 }, { ...marca, formaId: 'f-debito' }, { ...marca, centavos: 2593 }, { ...marca, parte: 5 }]) {
+      const r = b.planoDoRecebidoFora([outra], partes(true));
+      assert.equal(r.tipo, 'bloquear');
+      assert.match(r.motivo, /recebido por fora da maquininha/);
+    }
+    // `partesForaQuePedemGestor`: os mesmos casos do servidor.
+    assert.deepEqual(b.partesForaQuePedemGestor([false, true], tipos, [aprovada, null], true), [1]);
+    assert.deepEqual(b.partesForaQuePedemGestor([false, true], tipos, [aprovada, null], false), []);
+    assert.deepEqual(b.partesForaQuePedemGestor([false, false], tipos, [aprovada, null], true), []);
+    assert.deepEqual(b.partesForaQuePedemGestor([false, true], ['debito', 'dinheiro'], [aprovada, null], true), []);
+    assert.deepEqual(b.partesForaQuePedemGestor([true, false], tipos, [aprovada, null], true), []);
+
+    // A sessão da aba (V149): o pedido em recebimento volta só para a MESMA pessoa e loja, dentro da validade; quem entra depois na
+    // mesma aba não apaga o de quem saiu; sem cobrança nem marca, nada fica guardado.
+    const armazem = (() => {
+      const m = new Map();
+      return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), m };
+    })();
+    const ana = b.donoDoRecebimento('ana', 'loja-1');
+    const bia = b.donoDoRecebimento('bia', 'loja-1');
+    const pedido = { chave: 'venda-1', carrinho: [{ key: 'x' }], taxa: false, naMesa: false, mesa: '', viagem: false, tef: [aprovada], fora: [marca] };
+    b.guardarRecebimentos(armazem, ana, [pedido], 1000);
+    assert.deepEqual(b.recebimentosGuardados(armazem, ana, 2000), [pedido]);
+    assert.deepEqual(b.recebimentosGuardados(armazem, b.donoDoRecebimento('ana', 'loja-2'), 2000), []);
+    assert.deepEqual(b.recebimentosGuardados(armazem, ana, 1000 + b.VALIDADE_DO_RECEBIMENTO_MS), []);
+    b.guardarRecebimentos(armazem, bia, [], 3000); // a Bia entra na mesma aba, sem nada a guardar
+    assert.deepEqual(b.recebimentosGuardados(armazem, ana, 4000), [pedido]);
+    b.guardarRecebimentos(armazem, ana, [{ ...pedido, tef: [], fora: [] }], 5000); // a venda fechou: nada a guardar
+    assert.deepEqual(b.recebimentosGuardados(armazem, ana, 6000), []);
+    assert.equal(armazem.m.size, 0);
+    b.guardarRecebimentos(null, ana, [pedido]); // sem sessão (bloqueada): não quebra
+    armazem.setItem(b.CHAVE_DOS_RECEBIMENTOS, '{lixo');
+    assert.deepEqual(b.recebimentosGuardados(armazem, ana), []);
+
+    // A página: a marca é desta venda; o plano das marcas vem ANTES da maquininha e de qualquer cobrança; a parte marcada nunca é
+    // eletrônica; com o TEF ligado, a tela pede a senha ANTES de cobrar; a recusa do servidor depois do recebimento por fora abre o
+    // diálogo e NÃO tira a marca; só os botões explícitos tiram.
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    const laco = fin.indexOf('for (const [i, parte] of partes.entries())');
+    assert.match(fin, /const marcas = foraRef\.current\.filter\(\(m\) => m\.chave === fixo\.chave\)/, 'a marca não é presa à chave da venda');
+    const pf = fin.indexOf('planoDoRecebidoFora(marcas, montarPartes(tef))');
+    assert.ok(pf >= 0 && pf < fin.indexOf('planoDaMaquininha(') && pf < laco, 'as marcas não são conferidas antes da maquininha');
+    assert.equal((fin.match(/semAsDeFora\(montarPartes\(/g) ?? []).length, 2, 'a parte marcada pode virar eletrônica');
+    const gestor = fin.indexOf('partesForaQuePedemGestor(fora, tipos, plano.usar, ativo === true)');
+    assert.ok(gestor >= 0 && gestor < laco, 'a senha do gestor não é pedida antes de cobrar');
+    const recusa = fin.slice(fin.indexOf("if ((code === 'TEF_FORA_PEDE_GESTOR' || code === 'TEF_EXIGE_MAQUININHA') && marcasNesta.length)"), fin.indexOf("if (code === 'TEF_EXIGE_MAQUININHA' && !jaRepetiu"));
+    assert.ok(recusa.length > 0, 'a recusa depois do recebimento por fora não abre o diálogo');
+    assert.match(recusa, /modo: 'tef-voltou'/);
+    assert.doesNotMatch(recusa, /foraRef\.current =|tirarMarcas|finalizar\(/, 'a recusa tira a marca ou repete a finalização');
+    assert.equal((pagina.match(/tirarMarcas\(\);/g) ?? []).length, 2, 'a marca sai por outro caminho além de "Não recebi"');
+    assert.match(pagina, /onClick=\{\(\) => void finalizar\(d\.pagamentos, \{ senhaGestor: senhaFora \}\)\}/, '"Já recebi por fora" não manda a senha');
+    assert.match(pagina, /<label htmlFor="pdv-fora-senha"[\s\S]{0,200}<Input\s+id="pdv-fora-senha"\s+\{\.\.\.campoSenhaFora\}/, 'a senha não usa o campo sem salvar (V54)');
+    assert.match(pagina, /recebimentosGuardados<ItemDoPedido>\(sessaoDaAba\(\), donoRec\)/, 'o pedido em recebimento não volta do recarregar');
+    assert.match(pagina, /if \(!restaurado\) return;[\s\S]{0,900}guardarRecebimentos\(sessaoDaAba\(\), donoRec,/, 'grava antes de ler o que estava guardado');
+    assert.match(pagina, /tef: tefRef\.current, fora: foraRef\.current \}\);/, 'o pedido guardado (F8) não leva as marcas');
   });
 
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
