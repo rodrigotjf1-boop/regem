@@ -35,7 +35,7 @@ export class VariacaoDto {
 }
 
 export class ComboItemDto {
-  @IsUUID()
+  @IsUUID('loose')
   componenteProdutoId!: string;
 
   @IsOptional()
@@ -57,16 +57,16 @@ export class CreateProdutoDto {
   descricao?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   categoriaId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   fichaId?: string;
 
   // Item de estoque de revenda (industrializado): fonte de custo (custo médio).
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   itemId?: string;
 
   // Unidade em que cada venda baixa o item do estoque (mig 309): a do estoque (fardo) ou uma
@@ -117,7 +117,7 @@ export class CreateProdutoDto {
   vaiParaProducao?: boolean;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorProducaoId?: string;
 
   @IsOptional()
@@ -166,7 +166,7 @@ export class CreateProdutoDto {
   imagemRef?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()
@@ -184,6 +184,6 @@ export class CreateProdutoDto {
   // "Peça também": IDs de produtos sugeridos vinculados a este produto.
   @IsOptional()
   @IsArray()
-  @IsUUID('4', { each: true })
+  @IsUUID('loose', { each: true })
   sugestoes?: string[];
 }

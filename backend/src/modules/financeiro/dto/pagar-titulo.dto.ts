@@ -63,6 +63,6 @@ export class EstornarTituloDto {
 
   // A baixa escolhida: se ela já foi estornada, nada se lança de novo.
   @IsOptional()
-  @IsUUID('all', { message: 'Pagamento inválido.' })
+  @IsUUID('loose', { message: 'Pagamento inválido.' })
   lancamentoId?: string;
 }

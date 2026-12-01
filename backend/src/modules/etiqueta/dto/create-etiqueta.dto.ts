@@ -8,10 +8,10 @@ import {
 } from 'class-validator';
 
 export class CreateEtiquetaDto {
-  @IsUUID()
+  @IsUUID('loose')
   setorId!: string;
 
-  @IsUUID()
+  @IsUUID('loose')
   funcaoId!: string;
 
   @IsString()
@@ -32,6 +32,6 @@ export class CreateEtiquetaDto {
   icone?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   titularPadraoColaboradorId?: string;
 }

@@ -64,15 +64,15 @@ export class CreateGuiaDto {
   estado?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   funcaoId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()

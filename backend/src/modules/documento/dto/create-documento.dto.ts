@@ -9,7 +9,7 @@ export class CreateDocumentoDto {
   titulo!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()

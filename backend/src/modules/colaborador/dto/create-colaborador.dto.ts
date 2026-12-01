@@ -45,19 +45,19 @@ export class CreateColaboradorDto {
 
   // Função principal (compat). Se vazia, assume a 1ª de funcaoIds.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   funcaoId?: string;
 
   // Perfil de acesso (RBAC). Se vazio, resolve pelo nível da função principal.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   perfilAcessoId?: string;
 
   // Funções que o colaborador cobre (N:N). Uma ou mais.
   @IsOptional()
   @IsArray()
   @ArrayUnique()
-  @IsUUID('4', { each: true })
+  @IsUUID('loose', { each: true })
   funcaoIds?: string[];
 
   @IsOptional()
@@ -74,7 +74,7 @@ export class CreateColaboradorDto {
 
   // Loja do colaborador. Omitido = a loja em que o gestor está (ou a matriz).
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   // Apelido de login (mig 141) — para quem não tem e-mail. Único na empresa.

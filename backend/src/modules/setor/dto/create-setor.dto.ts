@@ -1,7 +1,7 @@
 import { IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 
 export class CreateSetorDto {
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId!: string;
 
   @IsString()

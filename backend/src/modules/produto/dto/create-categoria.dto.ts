@@ -6,7 +6,7 @@ export class CreateCategoriaDto {
   nome!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   parentId?: string;
 
   @IsOptional()

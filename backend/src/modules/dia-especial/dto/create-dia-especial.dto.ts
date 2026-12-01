@@ -28,10 +28,10 @@ export class CreateDiaEspecialDto {
   descricao?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId?: string;
 }
