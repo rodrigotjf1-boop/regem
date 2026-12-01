@@ -23,7 +23,8 @@
 - **A triagem — T2, as telas (01/12; Q2 do atendente; sem migration).** A Central com o nível de cada caso, o tempo até o alvo,
   o "Por que", o histórico da cor e o "Mudar o nível"; os ajustes da triagem; o alerta e o sino pelo nível. **`.zip`** (as telas
   e a fila do servidor da loja). **APK do app de atendimento** (o selo, o "por quê" e os avisos pelo nível — `flutter test` 37/37
-  e `flutter analyze` sem aviso): acumula para o próximo APK, só depois dos testes no celular.
+  e `flutter analyze` sem aviso): acumula para o próximo APK, só depois dos testes no celular. **+ "Mudar o nível" no app**
+  (01/12; a folha com os níveis e o motivo, pela rota do computador; `flutter test` 40/40) — no mesmo APK; sem `.zip`.
 - **A triagem — T1b-2, o aviso ao gerente por nível e o "pegou o caso" (01/12; Q2 do atendente; mig 538, SÓ NUVEM — aplicada
   antes do merge).** O aviso segue o nível da triagem (Imediato na hora, Muito urgente ao passar do alvo, no padrão), um por
   nível, no app e no WhatsApp do gerente; "Fulano pegou o caso" a quem foi avisado. **Só nuvem** (a rotina, o WhatsApp do
