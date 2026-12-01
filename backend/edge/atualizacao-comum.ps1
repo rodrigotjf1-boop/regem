@@ -193,6 +193,9 @@ function Decifrar-Arquivo($de, $para) {
 # Saude DEPOIS de subir (ERR-048): o /ping responde na versao ESPERADA e os 4 servicos estao
 # rodando - e continuam assim 30 s depois (um servico que cai em loop fica "Paused" no NSSM).
 # Devolve $null se ok, ou o motivo.
+# EDGE-R5-03 (auditoria do edge, rodada 5): o servico que o Windows NAO listava (Get-Service sem resposta para o
+# RegemEdgeSync) passava como saudavel - so o listado como parado reprovava. Agora cada servico obrigatorio tem de ESTAR na
+# lista e rodando; o que falta reprova pelo nome.
 function Checar-Saude($porta, $versao, $segundos = 120) {
   # Stop + stderr de nativo = erro fatal no PS 5.1 (licao do #457): aqui o codigo le o rc.
   $ErrorActionPreference = 'Continue'
@@ -209,7 +212,8 @@ function Checar-Saude($porta, $versao, $segundos = 120) {
   Start-Sleep -Seconds 30
   foreach ($s in $script:Servicos) {
     $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
-    if ($svc -and $svc.Status -ne 'Running') { return "o servico $s esta '$($svc.Status)'" }
+    if (-not $svc) { return "o servico obrigatorio $s nao foi encontrado no Windows (nao esta registrado ou nao deu para le-lo)" }
+    if ([string]$svc.Status -ne 'Running') { return "o servico $s esta '$($svc.Status)'" }
   }
   $null = (& $script:nodeExe $saude $porta $versao 2>$null)
   if ($LASTEXITCODE -ne 0) { return "a API parou de responder na versao $versao depois de subir" }
