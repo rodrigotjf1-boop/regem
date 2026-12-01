@@ -3320,6 +3320,10 @@ export const pagamentoTef = pgTable('pagamento_tef', {
   reservaLote: text('reserva_lote'),
   reservadoEm: timestamp('reservado_em', { withTimezone: true }),
   reservaConfirmadaEm: timestamp('reserva_confirmada_em', { withTimezone: true }),
+  // A PARCELA DA VENDA desta cobrança (FIN-R10-01, mig 535): a chave da venda e a posição da parte, lidas da chave da cobrança
+  // (`<venda>:p<parte>:<tentativa>`). Uma cobrança apta (em curso ou aprovada) por parcela — duas abas não cobram duas vezes.
+  chaveVenda: text('chave_venda'),
+  parcela: integer('parcela'),
 });
 
 // ===== Cardápio digital / QR (Fase J) =====
