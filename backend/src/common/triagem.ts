@@ -169,8 +169,11 @@ export function lerAjustesDaTriagem(dto: unknown, atual: AjustesDaTriagem): Ajus
 
 // ── os sinais ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Um sinal que o Regem conferiu e o nível mínimo que ele pede (a tabela "Sinal → nível mínimo" do protótipo). */
-export type Sinal = { codigo: CodigoDoSinal; nivel: Nivel; texto: string };
+/**
+ * Um sinal que o Regem conferiu e o nível mínimo que ele pede (a tabela "Sinal → nível mínimo" do protótipo). `em`: a hora em que
+ * ele chegou a um caso JÁ aberto (o histórico da cor mostra cada um — TR-11); o que veio na abertura chega com o caso.
+ */
+export type Sinal = { codigo: CodigoDoSinal; nivel: Nivel; texto: string; em?: string };
 
 export const SINAIS = {
   reacao_alergica: { nivel: 1, texto: 'Reação alérgica relatada' },
@@ -201,10 +204,16 @@ export function lerSinais(v: unknown): Sinal[] {
   for (const s of v) {
     if (!ehCodigoDoSinal(s?.codigo) || vistos.has(s.codigo)) continue;
     vistos.add(s.codigo);
-    r.push(sinal(s.codigo, typeof s.texto === 'string' && s.texto.trim() ? s.texto.trim().slice(0, 200) : undefined));
+    const x = sinal(s.codigo, typeof s.texto === 'string' && s.texto.trim() ? s.texto.trim().slice(0, 200) : undefined);
+    const em = typeof s.em === 'string' && Number.isFinite(Date.parse(s.em)) ? new Date(s.em).toISOString() : null;
+    r.push(em ? { ...x, em } : x);
   }
   return r;
 }
+
+/** Os sinais NOVOS que chegam a um caso já aberto, com a hora (o histórico da cor); o que já tinha hora fica com a dele. */
+export const comAHora = (sinais: readonly Sinal[], agora: Date = new Date()): Sinal[] =>
+  sinais.map((s) => (s.em ? s : { ...s, em: agora.toISOString() }));
 
 /**
  * O nível padrão do TIPO do caso quando a IA não propõe e nenhum sinal pesa (TR-9): mudança, erro e cancelamento — Urgente;
@@ -418,7 +427,7 @@ export function casoDaLinha(c: LinhaDaTriagem): CasoNaTriagem {
 /** Uma linha do HISTÓRICO DA COR (TR-11) — o que se sabe pelo próprio caso: a chegada, a mudança à mão, a subida pela espera, o aviso. */
 export type MarcoDaCor = {
   em: string;
-  tipo: 'chegou' | 'nivel' | 'manual' | 'espera' | 'aviso';
+  tipo: 'chegou' | 'nivel' | 'manual' | 'espera' | 'aviso' | 'sinal';
   de: Nivel | null;
   para: Nivel | null;
   texto: string;
@@ -493,8 +502,12 @@ function historicoDaCor(c: LinhaDaTriagem, caso: CasoNaTriagem, r: NivelAgora, m
   const manualEm = iso(manual?.em);
   if (manual && manualEm && manual.para)
     h.push({ em: manualEm, tipo: 'manual', de: manual.de, para: manual.para, texto: `${manual.porNome ?? 'Alguém da equipe'} mudou à mão — motivo: "${manual.motivo ?? ''}"` });
-  // O relógio recomeçou sem ser a mudança à mão (um sinal novo subiu o caso, ou ele voltou para a fila).
-  if (mudou && (!manualEm || Math.abs(new Date(manualEm).getTime() - new Date(mudou).getTime()) > 2000))
+  // Cada sinal que chegou com o caso já aberto, com a hora (a divergência (1) da T2 fechada): o nível mínimo que ele pede.
+  const comHora = lerSinais(c.sinais).filter((s) => !!s.em);
+  for (const s of comHora) h.push({ em: s.em!, tipo: 'sinal', de: null, para: s.nivel, texto: s.texto });
+  const perto = (a: string | null, b: string | null) => !!a && !!b && Math.abs(new Date(a).getTime() - new Date(b).getTime()) <= 2000;
+  // O relógio recomeçou sem ser a mudança à mão nem um sinal com hora (o caso voltou para a fila, ou um sinal de antes desta versão).
+  if (mudou && !perto(manualEm, mudou) && !comHora.some((s) => perto(s.em ?? null, mudou)))
     h.push({ em: mudou, tipo: 'nivel', de: null, para: r.base, texto: 'Mudou de nível: um sinal novo, ou o caso voltou para a fila' });
   for (const s of r.subidas)
     h.push({ em: s.em.toISOString(), tipo: 'espera', de: s.de, para: s.para, texto: `passou do tempo-alvo (${s.alvoMin} min) sem ninguém pegar` });

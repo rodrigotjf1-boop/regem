@@ -40,6 +40,7 @@ import {
   nivelDaSoma,
   nivelDoCaso,
   sinaisDaPrioridade,
+  comAHora,
   type Nivel,
   type Sinal,
 } from '../../common/triagem';
@@ -548,7 +549,7 @@ export async function abrirChamadoPeloRobo(
   // já estava), e o relógio do alvo conta da subida. Depois de uma mudança à mão, só um sinal NOVO sobe (TR-5, `nivelDaSoma`).
   const novo = triagemDoCasoNovo(dto, aberto.tipo);
   const baseAntes = baseDoCaso(aberto);
-  const sinaisJuntos = lerSinais([...(Array.isArray(aberto.sinais) ? aberto.sinais : []), ...(novo.sinais ?? [])]);
+  const sinaisJuntos = lerSinais([...(Array.isArray(aberto.sinais) ? aberto.sinais : []), ...comAHora(novo.sinais ?? [])]); // os novos com a hora (o histórico da cor)
   const nivelSubido = nivelDaSoma({ base: baseAntes, nivelManual: aberto.nivelManual, novoNivel: novo.nivel, novosSinais: novo.sinais ?? [] });
   const subiuNivel = nivelSubido != null;
   if (nivelSubido != null) {

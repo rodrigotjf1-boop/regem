@@ -27,10 +27,10 @@ export const CORES_DO_NIVEL: Record<Nivel, { selo: string; faixa: string; contag
   5: { selo: 'border-n5-faixa bg-n5-bg text-n5-ink', faixa: 'border-l-n5-faixa', contagem: 'bg-n5-bg text-n5-ink' },
 };
 
-export type SinalDoCaso = { codigo: string; nivel: Nivel; texto: string };
+export type SinalDoCaso = { codigo: string; nivel: Nivel; texto: string; em?: string };
 export type MarcoDaCor = {
   em: string;
-  tipo: 'chegou' | 'nivel' | 'manual' | 'espera' | 'aviso';
+  tipo: 'chegou' | 'nivel' | 'manual' | 'espera' | 'aviso' | 'sinal';
   de: Nivel | null;
   para: Nivel | null;
   texto: string;

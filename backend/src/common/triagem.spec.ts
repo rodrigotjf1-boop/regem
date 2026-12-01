@@ -7,6 +7,7 @@ import {
   nivelDoEscalado,
   lerAjustesDaTriagem,
   lerSinais,
+  comAHora,
   nivelAgora,
   nivelDaSoma,
   nivelDoCaso,
@@ -185,6 +186,27 @@ describe('triagem — o que a tela recebe (T2): o "por quê" curto e o históric
       ['espera', 3, 2, min(15).toISOString()],
       ['aviso', null, 2, min(20).toISOString()],
     ]);
+  });
+  it('o sinal que chegou com o caso aberto entra no histórico com a hora; o "mudou de nível" genérico não se repete', () => {
+    const linha = {
+      nivel: 2,
+      tipo: 'humano',
+      prioridade: 'normal',
+      // o da abertura (sem hora) e o que chegou depois (com hora — `comAHora`)
+      sinais: [sinal('alergia_com_pedido'), ...comAHora([sinal('mensagens_seguidas', '3 mensagens seguidas sem resposta')], min(4))],
+      nivelDesde: min(4),
+      criadoEm: t0,
+    };
+    const t = triagemParaATela(linha, min(5), TRIAGEM_PADRAO);
+    expect(t.historico.map((h) => [h.tipo, h.para, h.em, h.texto])).toEqual([
+      ['chegou', null, t0.toISOString(), 'Chegou na fila'],
+      ['sinal', 2, min(4).toISOString(), '3 mensagens seguidas sem resposta'],
+    ]);
+    // lerSinais guarda a hora válida e ignora a torta; o que já tinha hora fica com a dele
+    expect(lerSinais([{ codigo: 'cliente_irritado', em: 'ontem' }])).toEqual([sinal('cliente_irritado')]);
+    expect(comAHora([{ ...sinal('cliente_irritado'), em: t0.toISOString() }], min(9))[0].em).toBe(t0.toISOString());
+    // sem a hora do sinal (gravado antes desta versão), a linha genérica continua
+    expect(triagemParaATela({ ...linha, sinais: [sinal('mensagens_seguidas')] }, min(5), TRIAGEM_PADRAO).historico.map((h) => h.tipo)).toEqual(['chegou', 'nivel']);
   });
   it('mudado à mão: a linha com quem e o motivo; o sinal que pesa vira o porquê', () => {
     const linha = {
