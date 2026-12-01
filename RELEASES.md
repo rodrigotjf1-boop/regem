@@ -30,6 +30,9 @@
   aberto e a linha "Sinal: …" no histórico. O servidor é **só nuvem** (as somas moram nela); a tela vai no próximo **`.zip`**.
 - **App de atendimento 1.2.0+3** (01/12): a versão do APK desta sessão — o selo, o "por quê" e os avisos pelo nível (T2) e o
   "Mudar o nível" no caso. O APK é gerado da `origin/main` depois deste merge (o registro com o SHA-256 vem a seguir).
+- **Q7b — o cliente impaciente (01/12; sem migration).** A resposta curta quando o cliente manda as mensagens seguidas sem
+  resposta, e o ajuste "Responder em áudio ao cliente impaciente" (desligado de fábrica) em "Triagem · sinais". O robô é **só
+  nuvem**; a tela de ajustes vai no próximo **`.zip`**; nada pede `.exe` nem APK.
 - **A triagem — T1c, os quatro sinais que faltavam (01/12; Q2 do atendente; sem migration).** Pix pago e não confirmado, cobrança
   em dobro, entregador na porta e item faltando com o entregador perto viram sinais conferidos pelo Regem. **Só nuvem** (o robô,
   o porteiro do comprovante e a posição do entregador moram nela) — sem `.zip` próprio nem `.exe`.

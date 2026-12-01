@@ -53,6 +53,15 @@ describe('triagem — os ajustes da loja', () => {
     expect(() => lerAjustesDaTriagem({ avisar: { 3: 'sempre' } }, TRIAGEM_PADRAO)).toThrow('Avisar o gerente no Urgente');
     expect(lerAjustesDaTriagem({ teto: 1, avisar: { 3: 'alvo' } }, TRIAGEM_PADRAO)).toMatchObject({ teto: 1, avisar: { 3: 'alvo', 1: 'hora' } });
   });
+
+  it('Q7: "Responder em áudio ao cliente impaciente" nasce DESLIGADO (a voz gasta a franquia); só o verdadeiro liga', () => {
+    expect(TRIAGEM_PADRAO.impacienteEmAudio).toBe(false);
+    expect(ajustesDaTriagem({ impacienteEmAudio: true }).impacienteEmAudio).toBe(true);
+    expect(ajustesDaTriagem({ impacienteEmAudio: 'true' }).impacienteEmAudio).toBe(false);
+    expect(lerAjustesDaTriagem({ impacienteEmAudio: true }, TRIAGEM_PADRAO).impacienteEmAudio).toBe(true);
+    expect(lerAjustesDaTriagem({ alvos: { 2: 3 } }, { ...TRIAGEM_PADRAO, impacienteEmAudio: true }).impacienteEmAudio).toBe(true); // V16
+    expect(() => lerAjustesDaTriagem({ impacienteEmAudio: 'sim' }, TRIAGEM_PADRAO)).toThrow(); // V15
+  });
 });
 
 describe('triagem — o nível de base (a IA propõe, o Regem confere os sinais; vale o maior)', () => {

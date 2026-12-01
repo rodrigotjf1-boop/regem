@@ -16,6 +16,8 @@ export type TriagemSalva = {
   mensagensSeguidas: number;
   janelaMin: number;
   pertoM: number;
+  /** Q7: o cliente impaciente também em áudio (nasce desligado; o servidor antigo não manda — fica desligado). */
+  impacienteEmAudio?: boolean;
 };
 
 const rotulo = (n: Nivel) => `${EMOJI_DO_NIVEL[n]} ${NOME_DO_NIVEL[n]}`;
@@ -37,6 +39,7 @@ export const CHAVES_DA_TRIAGEM = [
   'triagemMsgs',
   'triagemJanela',
   'triagemPerto',
+  'triagemImpacienteAudio',
 ];
 
 export function valoresDaTriagem(t: TriagemSalva | null | undefined): Valores {
@@ -52,6 +55,7 @@ export function valoresDaTriagem(t: TriagemSalva | null | undefined): Valores {
     triagemMsgs: t.mensagensSeguidas,
     triagemJanela: t.janelaMin,
     triagemPerto: t.pertoM,
+    triagemImpacienteAudio: t.impacienteEmAudio === true,
   };
 }
 
@@ -136,6 +140,14 @@ export function gruposDaTriagem(): GrupoDeAjustes[] {
           ajuda: 'Pela posição do app do entregador da loja: perto, dá para voltar com o item. Entre 100 e 2.000 m.',
           palavras: 'entregador perto distância item faltando',
         },
+        {
+          id: 'triagemImpacienteAudio',
+          rotulo: 'Responder em áudio ao cliente impaciente',
+          tipo: 'chave',
+          ajuda:
+            'Quando o atendente virtual atende e o cliente manda as mensagens seguidas acima sem resposta, a resposta já sai curta; ligado, ela vai também em áudio, com a voz do atendimento. A voz usa a franquia de áudios do DMS Graph, por isso nasce desligado. Quem pediu por escrito recebe por escrito. No Direct e no Messenger segue em texto.',
+          palavras: 'impaciente audio áudio voz falar mensagens seguidas cliente pressa',
+        },
       ],
     },
   ];
@@ -156,6 +168,7 @@ export function triagemParaSalvar(chaves: string[], valores: Valores): Record<st
     else if (k === 'triagemMsgs') t.mensagensSeguidas = num(k);
     else if (k === 'triagemJanela') t.janelaMin = num(k);
     else if (k === 'triagemPerto') t.pertoM = num(k);
+    else if (k === 'triagemImpacienteAudio') t.impacienteEmAudio = valores[k] === true;
   }
   return Object.keys(t).length ? t : null;
 }

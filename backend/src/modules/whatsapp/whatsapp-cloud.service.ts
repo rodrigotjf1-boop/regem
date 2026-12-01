@@ -9,7 +9,7 @@ import { ecoDeAvisoAutomatico } from '../../common/avisos-automaticos';
 import { estadoDaPausa, pausaDaConversa, pausarPeloAtendente, pausasDaLojaOuVazio } from './robo-pausa';
 import { entregarJuntando } from './juntar-mensagens';
 import { renovarDigitando } from './digitando-renovado';
-import { conversaRecenteOficial, portaoDoRoboDoOutroLado } from './robo-do-outro-lado';
+import { conversaRecenteOficial, portaoDoRoboDoOutroLado, type MensagemDaConversa } from './robo-do-outro-lado';
 import { portaoDaRespostaAoSemContato, registrarConfirmacao } from './resposta-ao-sem-contato';
 import { portaoDaConferencia } from './conferir-entrega';
 import { conviteDaNota, portaoDaNotaPeloWhatsapp, registrarConvite } from '../avaliacao-pedido/nota-pelo-whatsapp';
@@ -24,6 +24,7 @@ import { limparMarcasDoRobo } from './mensagens-do-robo';
 import { ChegadaService } from '../chegada/chegada.service';
 import { clienteRespondeu } from '../atendimento/abrir-chamado';
 import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
+import { impacienteNaEntrada, type Impaciente } from '../atendimento/impaciente';
 import { avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
 import { portaoDaPortaria } from '../../common/aviso-da-portaria';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
@@ -412,6 +413,11 @@ export type MsgNormalizada = {
    * entendeu. O nó "Prepara a resposta" do n8n fala quando `tipo === 'audio'` OU isto vem `true` — a mesma voz.
    */
   responderFalado?: boolean;
+  /**
+   * Q7 — o cliente IMPACIENTE: N mensagens seguidas sem resposta (a régua da TR-12, pelos ajustes da loja). O atendente
+   * responde curto; com `audio` (o ajuste "Responder em áudio ao cliente impaciente", desligado de fábrica), também em áudio.
+   */
+  impaciente?: Impaciente;
 };
 
 @Injectable()
@@ -615,9 +621,11 @@ export class WhatsappCloudService {
 
   // Do outro lado parece um robô? (robo-do-outro-lado.ts). Pela conversa gravada dos últimos 30 minutos. Se a consulta
   // falhar, o robô responde — como antes — e o motivo vai para o log: o detector é melhoria, não pode calar a loja.
-  private async roboDoOutroLado(cfg: any, de: string, nome: string | null): Promise<boolean> {
+  // A conversa lida fica em `lida.conversa` (Q7: o impaciente se conta por ela, sem ler o banco de novo).
+  private async roboDoOutroLado(cfg: any, de: string, nome: string | null, lida: { conversa?: MensagemDaConversa[] } = {}): Promise<boolean> {
     try {
       const conversa = await conversaRecenteOficial(this.db, cfg.tenantId, de);
+      lida.conversa = conversa;
       const r = await portaoDoRoboDoOutroLado(this.db, (ev, p) => this.events?.emit(ev, p), {
         tenantId: cfg.tenantId,
         unidadeId: cfg.unidadeId ?? null,
@@ -1115,7 +1123,11 @@ export class WhatsappCloudService {
           }
 
           // PORTÃO 4 — do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): o robô cala e a equipe confere.
-          if (await this.roboDoOutroLado(cfg, de, nome)) continue;
+          const lida: { conversa?: MensagemDaConversa[] } = {};
+          if (await this.roboDoOutroLado(cfg, de, nome, lida)) continue;
+          // Q7 — o cliente IMPACIENTE (a régua da TR-12, pelos ajustes da loja): o atendente responde curto (e em áudio, com o
+          // ajuste ligado). Pela conversa que o portão acabou de ler. Nunca rejeita.
+          const impaciente = lida.conversa ? await impacienteNaEntrada(this.db, cfg.tenantId, cfg.unidadeId ?? null, lida.conversa) : null;
 
           const msg: MsgNormalizada = {
             provedor: 'cloud',
@@ -1137,6 +1149,7 @@ export class WhatsappCloudService {
             roboPrompt: cfg.roboPrompt ?? null,
             roboMensagens: Array.isArray(cfg.roboMensagens) ? (cfg.roboMensagens as any[]) : [],
             conversa: assinarConversa(cfg.tenantId, de),
+            ...(impaciente ? { impaciente } : {}),
           };
           await this.encaminhar(msg);
         }

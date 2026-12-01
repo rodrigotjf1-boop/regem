@@ -203,13 +203,27 @@ export function agoraEmBrasilia(agora: Date = new Date()): string {
  * O fim da "mensagem do sistema" do agente do n8n: quem é o cliente, como ele falou, a hora e o resumo. Fica DEPOIS da
  * marca de cache (muda a cada minuto e a cada cliente) — as instruções, que vêm antes, são as mesmas para todos.
  */
-export function sistemaDaConversa(d: { nome?: unknown; veioDeAudio: boolean; agora?: Date; resumo?: string }): string {
+export function sistemaDaConversa(d: {
+  nome?: unknown;
+  veioDeAudio: boolean;
+  agora?: Date;
+  resumo?: string;
+  /** Q7: as mensagens seguidas sem resposta (a régua da TR-12) — o cliente impaciente. */
+  impaciente?: { seguidas?: unknown } | null;
+}): string {
+  const seguidas = Number(d.impaciente?.seguidas);
   return [
     `O cliente se chama ${String(d.nome ?? '').trim() || '(sem nome)'}.`,
     d.veioDeAudio ? 'Nesta mensagem o cliente falou por ÁUDIO: escreva como quem fala.' : 'Nesta mensagem o cliente escreveu.',
+    // Q7 (o dono, 29/11/2026: "impaciente: resposta curta"): o que o Regem CONTOU, nunca uma leitura do tom pela IA.
+    Number.isInteger(seguidas) && seguidas > 0
+      ? `O cliente está IMPACIENTE: mandou ${seguidas} mensagens seguidas sem resposta. Responda CURTO — no máximo duas frases, primeiro exatamente o que ele quer saber —, sem cumprimentar de novo e sem rodeio. Se precisar de mais de uma coisa dele, peça uma só.`
+      : '',
     `Agora: ${agoraEmBrasilia(d.agora)} (horário de Brasília). Use só para cumprimentar certo (bom dia, boa tarde, boa noite) e entender "hoje", "amanhã" e "mais tarde"; se a loja está aberta continua sendo o consultar_loja.`,
     d.resumo ?? '',
-  ].join('\n');
+  ]
+    .filter((l, i) => l !== '' || i === 4)
+    .join('\n');
 }
 
 /** O começo do bloco "situação da loja agora" (`cardapio/situacao-agora.ts`), o último das instruções. */
@@ -404,7 +418,10 @@ export function prepararResposta(e: {
   const reacao = reacoes[0] || '';
   const texto = semControle ? (reacao ? `${semControle}\n${reacao}` : semControle) : reacao || 'Posso ajudar em mais alguma coisa?';
 
-  const falar = e.responderEmAudio !== false && (msg.tipo === 'audio' || msg.responderFalado === true) && !!semControle;
+  // Q7: o cliente impaciente recebe em áudio só com o ajuste da loja ligado (a voz gasta a franquia — nasce desligado) e nunca
+  // quando pediu por escrito ("sem áudio", "prefiro texto").
+  const impacienteFalado = msg.impaciente?.audio === true && !pediuEscrito;
+  const falar = e.responderEmAudio !== false && (msg.tipo === 'audio' || msg.responderFalado === true || impacienteFalado) && !!semControle;
   const url = (semControle.match(/https?:\/\/\S+/) || [''])[0].replace(/[).,!?;:*_]+$/, '');
 
   const frases: string[] = [];
