@@ -236,16 +236,16 @@ button,input,select,textarea{font:inherit;color:inherit}
       <button type="button" class="ctl" data-grupo="sit" data-valor="dados" aria-pressed="true">com rodadas</button>
       <button type="button" class="ctl" data-grupo="sit" data-valor="rodando" aria-pressed="false">rodando agora</button>
       <button type="button" class="ctl" data-grupo="sit" data-valor="vazio" aria-pressed="false">nenhuma rodada</button>
-      <button type="button" class="ctl" data-grupo="sit" data-valor="semchave" aria-pressed="false">sem a chave da DMS</button>
+      <button type="button" class="ctl" data-grupo="sit" data-valor="semchave" aria-pressed="false">sem a chave da Anthropic</button>
     </div>
-    <p class="d-sub">O atendente conversa com um cliente simulado em cada situação do catálogo, numa empresa de avaliação que não fala com ninguém. A nota de cada conversa sai de três perguntas: se resolveu (conferido no banco), se passou à equipe só quando devia e com o nível certo, e como foi a conversa (uma IA juíza, com a régua escrita). Só a Diretoria roda; a chave é a da DMS.</p>
+    <p class="d-sub">O atendente conversa com um cliente simulado em cada situação do catálogo, numa empresa de avaliação que não fala com ninguém. A nota de cada conversa sai de três perguntas: se resolveu (conferido no banco), se passou à equipe só quando devia e com o nível certo, e como foi a conversa (uma IA juíza, com a régua escrita). Só a Diretoria roda. As três IAs (o atendente, o cliente simulado e a juíza) são da Anthropic, pela chave da distribuição — a mesma da avaliação do Mister; o DMS Graph (Gemini) não entra.</p>
 
     <div data-mostra="sit:dados|rodando">
       <div class="kpis">
         <div class="kpi"><div class="r">Resolveu</div><div class="v" data-teste="kpi-resolveu">58 de 65</div><div class="n">conferido no banco da empresa de avaliação</div></div>
         <div class="kpi"><div class="r">Equipe e nível</div><div class="v">61 de 65</div><div class="n">chamou só quando devia, no nível certo</div></div>
         <div class="kpi"><div class="r">Conversa</div><div class="v">8,4</div><div class="n">nota média da juíza, de 0 a 10</div></div>
-        <div class="kpi"><div class="r">Custo da rodada</div><div class="v">US$ 3,10</div><div class="n">medido nesta rodada · chave da DMS</div></div>
+        <div class="kpi"><div class="r">Custo da rodada</div><div class="v">US$ 3,10</div><div class="n">medido nesta rodada · chave da Anthropic da DMS</div></div>
       </div>
       <div class="d-cartao" data-mostra="sit:rodando" data-teste="rodando">
         <h3>Rodando · 23 de 65</h3>
@@ -262,11 +262,11 @@ button,input,select,textarea{font:inherit;color:inherit}
             <tr><td data-rot="Quando" class="mono">30/11 21:15</td><td data-rot="Versão" class="mono">30/11 .f46 · fluxo 2.9</td><td data-rot="Resolveu"><span class="d-selo warn">57 de 65</span></td><td data-rot="Equipe e nível"><span class="d-selo warn">60 de 65</span></td><td data-rot="Conversa" class="mono">8,1</td><td data-rot="Comparado à anterior">a primeira</td><td><button type="button" class="d-btn" data-abre="gav-casos">Ver os 65</button></td></tr>
           </tbody>
         </table>
-        <div class="acoes" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center"><button type="button" class="d-btn pri" data-teste="rodar">Rodar a avaliação</button><span class="d-sub" style="margin:0">cerca de US$ 3,10 na chave da DMS (a última rodada) · 25 min · 65 conversas</span></div>
+        <div class="acoes" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center"><button type="button" class="d-btn pri" data-teste="rodar">Rodar a avaliação</button><span class="d-sub" style="margin:0">cerca de US$ 3,10 na chave da Anthropic da DMS (a última rodada) · 25 min · 65 conversas</span></div>
       </div>
     </div>
     <div class="d-vazio" data-mostra="sit:vazio" data-teste="vazio">Nenhuma rodada ainda. A primeira mede o custo; até lá, a estimativa não aparece. <button type="button" class="d-btn pri">Rodar a primeira avaliação</button></div>
-    <div class="d-vazio" data-mostra="sit:semchave" role="alert" data-teste="sem-chave">A avaliação usa a chave de IA da DMS (Anthropic), e ela não está configurada no servidor. Nenhuma chave de loja é usada aqui.</div>
+    <div class="d-vazio" data-mostra="sit:semchave" role="alert" data-teste="sem-chave">A avaliação usa a chave da Anthropic da distribuição (a do Console, ou a geral), e nenhuma das duas está configurada no servidor. Nenhuma chave de loja é usada aqui, e o DMS Graph não entra.</div>
   </div>
 </section>
 
@@ -370,6 +370,7 @@ button,input,select,textarea{font:inherit;color:inherit}
         <li>Uma empresa de verdade no banco da nuvem, criada pelo Regem na primeira rodada: "Avaliação do atendente (DMS)", com um cardápio de demonstração, sem número de WhatsApp e fora da lista de clientes.</li>
         <li>O atendente conversa por um canal novo, "avaliação": monta o pedido, muda, cancela e abre o caso de verdade, mas <b>nunca envia nada</b> — cada resposta fica guardada na rodada.</li>
         <li>Nenhum dado de loja entra: o cliente, os pedidos e os casos são da empresa de avaliação e são apagados ao começar a rodada seguinte.</li>
+        <li><b>As IAs:</b> o atendente, o cliente simulado e a juíza são da <b>Anthropic</b>, pela chave da distribuição (<code>ANTHROPIC_API_KEY_CONSOLE</code>, ou a <code>ANTHROPIC_API_KEY</code> geral), como a avaliação do Mister. O <b>DMS Graph (Gemini)</b> fica de fora: ele faz a voz e a leitura de foto na loja, e na avaliação a resposta em áudio fica escrita ("[o atendente mandaria um áudio]").</li>
       </ul>
     </div>
     <div class="cartao">
@@ -412,7 +413,7 @@ button,input,select,textarea{font:inherit;color:inherit}
       <li>Medido em cada rodada (os tokens do atendente, do cliente simulado e da juíza) e mostrado ao lado do botão; a primeira rodada mede — antes dela, nenhuma estimativa na tela <span class="rec">recomendada</span></li></ol></div>
     <h2 style="font-size:19px;margin:22px 0 8px">As fases</h2>
     <div class="cartao"><h3>A1 · O motor</h3><ul>
-      <li>O catálogo em código (as 65 situações), a empresa e o canal de avaliação (o pedido de verdade, sem envio), o atendente recebendo a chave da DMS por fora do medidor das lojas.</li>
+      <li>O catálogo em código (as 65 situações), a empresa e o canal de avaliação (o pedido de verdade, sem envio), o atendente recebendo a chave da Anthropic da distribuição por fora do medidor das lojas (e a conferência da chave aceitando só a do Console — hoje a do Mister exige a geral).</li>
       <li>Migration <b>539</b> (só nuvem): a tabela da rodada da avaliação do atendente, como a do Mister.</li></ul></div>
     <div class="cartao"><h3>A2 · O cliente simulado e a juíza</h3><ul>
       <li>A conversa até o fim, as três notas e o custo da rodada; rodar pelo Console.</li></ul></div>
