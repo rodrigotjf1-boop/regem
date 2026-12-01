@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ValidationPipe } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -7,6 +8,7 @@ import { FinanceiroService } from '../financeiro/financeiro.service';
 import { FiscalService } from '../fiscal/fiscal.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { VendasService } from '../vendas/vendas.service';
+import { VendaBalcaoDto } from '../vendas/dto/venda-balcao.dto';
 import { TefService } from './tef.service';
 import { TefController } from './tef.controller';
 
@@ -279,31 +281,58 @@ descrever('a venda com a maquininha e a data da loja — rodada 5 (Postgres)', (
     expect(soma).toEqual([{ v: '45.90' }]);
   });
 
-  // RODADA 7 — FIN-R5-03 (reteste): R$ 20,00 aprovados na 1ª parcela e o TEF DESLIGADO antes da 2ª (R$ 25,90). A tela agora usa a
-  // aprovação que existe (a elegibilidade não depende da política de agora) e manda a 2ª sem a maquininha: o servidor aceita e liga
-  // a aprovação; com o TEF ligado, a 2ª sem cobrança segue exigindo a maquininha (a política de agora) e a aprovação fica livre.
-  it('FIN-R5-03 (rodada 7): a parcela aprovada entra com o TEF desligado depois; ligado, a 2ª sem cobrança segue exigindo a maquininha', async () => {
-    const vinte = await aprovada(20, '7002');
-    const parcelas = [
+  // RODADAS 7 e 8 — FIN-R5-03 (reteste): R$ 20,00 aprovados na 1ª parcela e o TEF DESLIGADO antes da 2ª (R$ 25,90). Na rodada 7 a
+  // tela passou a usar a aprovação que existe; na 8, a aba relia a configuração e REPETIA a finalização sozinha — a venda entrava
+  // com a 2ª parte sem aprovação e sem ninguém ter recebido. Agora, numa venda com parte aprovada na maquininha, a parte de
+  // cartão/Pix sem aprovação só entra com a confirmação do operador (`recebidoForaDaMaquininha`, pelo MESMO ValidationPipe da API —
+  // V100); com o TEF ligado, nem com ela (o cartão passa pela maquininha). Uma linha e um lançamento por parte recebida.
+  it('FIN-R5-03 (rodadas 7 e 8): a 2ª parte sem a maquininha só entra com a confirmação do operador; ligado, segue exigindo a maquininha', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const pelaApi = (pagamentos: any[]) =>
+      pipe.transform(
+        { itens: [{ produtoId: lanche, quantidade: 1 }], pagamentos, idempotencyKey: randomUUID(), totalCentavosDaTela: 4590 },
+        { type: 'body', metatype: VendaBalcaoDto, data: '' },
+      );
+    const vender = (dto: any) => vendas.vendaBalcao(T, ator, P, dto, caixaA);
+    const lancamentos = async () => Number((await q(`select count(*)::int as n from lancamento_caixa where tenant_id = $1`, [T]))[0].n);
+    const vinte = await aprovada(20, '8001');
+    const parcelas = (fora: boolean) => [
       { forma: 'Débito', valor: 20, formaPagamentoId: debito, tefPagamentoId: vinte },
-      { forma: 'Débito', valor: 25.9, formaPagamentoId: debito },
+      { forma: 'Débito', valor: 25.9, formaPagamentoId: debito, ...(fora ? { recebidoForaDaMaquininha: true } : {}) },
     ];
-    // Ligado: a 2ª sem cobrança é recusada (nenhuma aprovação livre de R$ 25,90 deste operador) — nada gravado, a 1ª fica livre.
     const antes = await vendasDe();
-    const erro: any = await venda(parcelas, { totalCentavosDaTela: 4590 }).catch((e: any) => e);
-    expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_EXIGE_MAQUININHA' });
+    const lancamentosAntes = await lancamentos();
+    // Ligado: a 2ª sem cobrança é recusada, com ou sem a confirmação — nada gravado, a 1ª fica livre.
+    for (const fora of [false, true]) {
+      const erro: any = await vender(await pelaApi(parcelas(fora))).catch((e: any) => e);
+      expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_EXIGE_MAQUININHA' });
+    }
     expect(await vendasDe()).toBe(antes);
     expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: null });
-    // Desligado: a 1ª com a aprovação, a 2ª sem a maquininha — a venda entra e a aprovação fica ligada a ela.
     await q(`update tef_config set ativo = false where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
     try {
-      const r: any = await venda(parcelas, { totalCentavosDaTela: 4590 });
+      // Desligado, SEM a confirmação (a repetição automática da aba): 409, nada gravado, a aprovação segue livre.
+      const erro: any = await vender(await pelaApi(parcelas(false))).catch((e: any) => e);
+      expect(erro?.getStatus?.()).toBe(409);
+      expect(erro.getResponse()).toMatchObject({ code: 'TEF_PARTE_SEM_COBRANCA', details: { partes: [1] } });
+      expect(await vendasDe()).toBe(antes);
+      expect(await lancamentos()).toBe(lancamentosAntes);
+      expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: null });
+      // Desligado, COM a confirmação: a venda entra e a aprovação fica ligada a ela.
+      const dto: any = await pelaApi(parcelas(true));
+      expect(dto.pagamentos[1].recebidoForaDaMaquininha).toBe(true); // o campo passa pelo ValidationPipe (V100)
+      const r: any = await vender(dto);
       const gravadas = await q(`select forma, valor::text as v from comanda_pagamento where comanda_id = $1 order by valor desc`, [r.comandaId]);
       expect(gravadas).toEqual([
         { forma: 'Débito', v: '25.90' },
         { forma: 'Débito', v: '20.00' },
       ]);
+      const doCaixa = await q(`select valor::text as v from lancamento_caixa where comanda_id = $1 order by valor desc`, [r.comandaId]);
+      expect(doCaixa).toEqual([{ v: '25.90' }, { v: '20.00' }]);
       expect(await situacao(vinte)).toEqual({ status: 'aprovado', comanda_id: r.comandaId });
+      expect(await vendasDe()).toBe(antes + 1);
+      // A confirmação em TEXTO não passa (V15): o ValidationPipe recusa.
+      await expect(pelaApi([parcelas(false)[0], { ...parcelas(false)[1], recebidoForaDaMaquininha: 'true' }])).rejects.toThrow();
     } finally {
       await q(`update tef_config set ativo = true where tenant_id = $1 and unidade_id = $2`, [T, lojaA]);
     }

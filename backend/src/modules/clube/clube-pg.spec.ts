@@ -7,7 +7,7 @@ import * as schema from '../../db/schema';
 import { ROLES_KEY } from '../../auth/roles.decorator';
 import { CLOUD_ONLY as CLOUD_ONLY_KEY } from '../../common/cloud-only.decorator';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
-import { hojeISO, somarDias } from '../../common/data';
+import { FUSO_OPERACAO, hojeISO, somarDias } from '../../common/data';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { ClubeController, ClubePublicoController } from './clube.controller';
@@ -812,9 +812,15 @@ descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => 
     ]);
     // a campanha com prêmio: Ana e Bia receberam (o envio que falhou não conta); só a Ana voltou (o pedido da Bia foi cancelado)
     const [{ id: camp }] = await q(`insert into campanha (tenant_id, clube_premio_id) values ($1, $2) returning id`, [T, frete.id]);
+    // O ENVIO ancorado DENTRO do mês corrente no fuso da operação (V46): 2 h atrás — ou o começo do mês, se ele começou há menos de
+    // 2 h. Antes, `now() - 2 h` rodado entre 00h e 02h de Brasília do dia 1º caía no mês anterior e "este mês" vinha sem campanha.
+    const [{ envio }] = await q(
+      `select greatest(now() - interval '2 hours', date_trunc('month', now() at time zone $1) at time zone $1) as envio`,
+      [FUSO_OPERACAO],
+    );
     for (const [cli, tel, status] of [[ana, '21987668001', 'enviado'], [bia, '21987668002', 'enviado'], [caio, '21987668003', 'falha']])
-      await q(`insert into campanha_envio (campanha_id, tenant_id, cliente_id, telefone, status, enviado_em) values ($1, $2, $3, $4, $5, now() - interval '2 hours')`, [
-        camp, T, cli, tel, status,
+      await q(`insert into campanha_envio (campanha_id, tenant_id, cliente_id, telefone, status, enviado_em) values ($1, $2, $3, $4, $5, $6::timestamptz)`, [
+        camp, T, cli, tel, status, envio,
       ]);
     // os pedidos de antes do envio não contam como "voltou": os de cima nasceram agora, depois do envio
     expect(await resultados.resultados(T, 'mes')).toEqual({
@@ -830,16 +836,18 @@ descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => 
     const [{ id: semPremio }] = await q(`insert into campanha (tenant_id) values ($1) returning id`, [T]);
     for (const [c, cli, tel] of [[camp, eva, '21987668005'], [camp, fabio, '21987668006'], [camp, gil, '21987668007'], [semPremio, hugo, '21987668008']])
       await q(`insert into campanha_envio (campanha_id, tenant_id, cliente_id, telefone, status) values ($1, $2, $3, $4, 'controle')`, [c, T, cli, tel]);
-    const pedido = (cli: string, status: string, ha: string) =>
+    // Os pedidos pela MESMA âncora do envio (V46): "depois" = no meio do caminho entre o envio e agora; "antes" = 1 h antes do envio.
+    const pedido = (cli: string, status: string, quando: 'depois' | 'antes') =>
       q(
         `insert into pedido_externo (tenant_id, canal, tipo, itens, total, status, cliente_nome, cliente_telefone, client_ref, cliente_id, criado_em)
-         values ($1, 'cardapio', 'entrega', '[]'::jsonb, 30, $2, 'Cliente', '21987668000', $3, $4, now() - $5::interval)`,
-        [T, status, randomUUID(), cli, ha],
+         values ($1, 'cardapio', 'entrega', '[]'::jsonb, 30, $2, 'Cliente', '21987668000', $3, $4,
+                 case when $6 = 'depois' then $5::timestamptz + (now() - $5::timestamptz) / 2 else $5::timestamptz - interval '1 hour' end)`,
+        [T, status, randomUUID(), cli, envio, quando],
       );
-    await pedido(eva, 'concluido', '1 hour');
-    await pedido(fabio, 'concluido', '3 hours');
-    await pedido(gil, 'cancelado', '1 hour');
-    await pedido(hugo, 'concluido', '1 hour');
+    await pedido(eva, 'concluido', 'depois');
+    await pedido(fabio, 'concluido', 'antes');
+    await pedido(gil, 'cancelado', 'depois');
+    await pedido(hugo, 'concluido', 'depois');
     expect((await resultados.resultados(T, 'mes')).campanhas).toEqual({
       receberam: 2, voltaram: 1, dias: 15, controle: { base: 3, voltaram: 1, pouco: true },
     });
