@@ -365,6 +365,87 @@ try {
     assert.ok(!estranho.includes('<img src=y>'));
   });
 
+  // ===== EDGE-R5-13 (rodada 5): a primeira visita guarda a tela e os recursos dela =====
+  const G = await carregar(join(src, 'components', 'pwa', 'guardar-tela-offline.ts'), 'guardar-tela-offline.mjs');
+  const paginaKds =
+    '<!doctype html><html><head><link rel="stylesheet" href="/_next/static/css/kds.css">' +
+    '<link rel="manifest" href="/kds.webmanifest"><script src="/_next/static/chunks/app-kds.js?dpl=v1&amp;x=1" async></script>' +
+    '</head><body>KDS v1 <a href="/painel">painel</a></body></html>';
+  const css = (t) => new Response(t, { status: 200, headers: { 'content-type': 'text/css' } });
+  const redeDoKds = (falhaJs = false) => (req) => {
+    const u = new URL(req.url);
+    if (u.pathname.endsWith('.js')) return falhaJs ? SWF.proxy502() : SWF.js(`js ${u.pathname}${u.search}`);
+    if (u.pathname.endsWith('.css')) return css('body{}');
+    if (u.pathname.endsWith('.webmanifest')) return new Response('{}', { status: 200, headers: { 'content-type': 'application/manifest+json' } });
+    return new Response(paginaKds, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  };
+  // O que a página carregou (a medição de recursos do navegador): um bloco do Next carregado depois e a API (outra origem).
+  const medicao = {
+    getEntriesByType: () => [
+      { name: `${SWF.ORIGEM}/_next/static/chunks/webpack-carregado-depois.js` },
+      { name: 'https://api.dmsregem.com/api/v1/kds/fila' },
+      { name: `${SWF.ORIGEM}/api/v1/qualquer.js` },
+    ],
+  };
+
+  await caso('EDGE-R5-13: perfil limpo — a 1ª visita (antes do worker) fica guardada; sem rede, o KDS abre com os scripts dele', async () => {
+    const sw = SWF.carregarSW(fonteSW, redeDoKds());
+    // O navegador baixou o HTML e o JS ANTES de o worker existir: nada passou por ele. Agora ele ativa (cache vazio).
+    await SWF.ativar(sw);
+    assert.equal(sw.armazem.get('regem-shell-v1')?.size ?? 0, 0);
+    // A tela, já com o worker ativo, pede que ele guarde a página aberta e os recursos dela.
+    const recursos = G.recursosDaPagina(null, medicao, SWF.ORIGEM);
+    assert.deepEqual(recursos, ['/_next/static/chunks/webpack-carregado-depois.js']); // nunca a API (nem a de outra origem)
+    const r = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}/kds#topo`, recursos, 2000);
+    await sw.esperas;
+    // Sem LAN e sem cache HTTP (antes: o cache do worker estava VAZIO e a abertura falhava).
+    sw.rede = semRede;
+    const nav = await SWF.buscar(sw, SWF.pedido('/kds', { navegacao: true }));
+    assert.equal(nav.status, 200, 'sem rede, a primeira visita não abriu offline');
+    assert.match(await SWF.texto(nav), /KDS v1/);
+    const js = await SWF.buscar(sw, SWF.pedido('/_next/static/chunks/app-kds.js?dpl=v1&x=1', { destino: 'script' }));
+    assert.equal(await SWF.texto(js), 'js /_next/static/chunks/app-kds.js?dpl=v1&x=1');
+    assert.equal(await SWF.texto(await SWF.buscar(sw, SWF.pedido('/_next/static/css/kds.css', { destino: 'style' }))), 'body{}');
+    assert.match(await SWF.texto(await SWF.buscar(sw, SWF.pedido('/_next/static/chunks/webpack-carregado-depois.js', { destino: 'script' }))), /webpack/);
+    // "Offline disponível" só com o conjunto conferido.
+    assert.equal(r.ok, true);
+    assert.equal(r.tela, '/kds');
+    assert.deepEqual(r.faltam, []);
+    // O worker nunca foi à API nem guardou link de outra tela.
+    assert.ok(!sw.buscas.some((u) => u.includes('/api/')), `foi à API: ${sw.buscas.join(', ')}`);
+    assert.ok(![...sw.armazem.get('regem-shell-v1').keys()].some((k) => k.endsWith('/painel')));
+  });
+
+  await caso('EDGE-R5-13: o que falhou na 1ª vez fica em "faltam" (sem guardar o erro) e o pedido seguinte completa o conjunto', async () => {
+    const sw = SWF.carregarSW(fonteSW, redeDoKds(true)); // o Next reiniciando: o JS responde 502
+    await SWF.ativar(sw);
+    const r1 = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}/kds`, [], 2000);
+    await sw.esperas;
+    assert.equal(r1.ok, false);
+    assert.deepEqual(r1.faltam, ['/_next/static/chunks/app-kds.js?dpl=v1&x=1']);
+    assert.ok(![...sw.armazem.get('regem-shell-v1').keys()].some((k) => k.includes('app-kds.js')), 'guardou o 502 no lugar do JS');
+    // A nova tentativa (o componente repete) com o servidor de volta: só o que faltava volta à rede.
+    sw.rede = redeDoKds();
+    const antes = sw.buscas.length;
+    const r2 = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}/kds`, [], 2000);
+    await sw.esperas;
+    assert.equal(r2.ok, true);
+    assert.deepEqual(sw.buscas.slice(antes), [`${SWF.ORIGEM}/_next/static/chunks/app-kds.js?dpl=v1&x=1`]);
+    sw.rede = semRede;
+    assert.equal(await SWF.texto(await SWF.buscar(sw, SWF.pedido('/_next/static/chunks/app-kds.js?dpl=v1&x=1', { destino: 'script' }))), 'js /_next/static/chunks/app-kds.js?dpl=v1&x=1');
+    // Página que não é HTML válido (erro da origem) nunca vira a cópia da tela.
+    const ruim = SWF.carregarSW(fonteSW, () => SWF.proxy502());
+    await SWF.ativar(ruim);
+    const r3 = await G.guardarTelaOffline(SWF.navegadorFalso(ruim), `${SWF.ORIGEM}/terminal/ponto`, [], 2000);
+    await ruim.esperas;
+    assert.equal(r3.ok, false);
+    assert.equal(ruim.armazem.get('regem-shell-v1')?.size ?? 0, 0);
+    // O registro do quiosque pede isso depois de registrar o worker.
+    const reg = fonte('components', 'pwa', 'register-sw.tsx');
+    assert.match(reg, /guardarTelaOffline\(/);
+    assert.match(reg, /dataset\.offline = 'pronto'/);
+  });
+
   console.log(`check:servidor-local — ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

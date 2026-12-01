@@ -85,7 +85,8 @@ export function carregarSW(fonte, rede, armazem = new Map()) {
   };
   const fetchFalso = async (req) => {
     sw.buscas.push(chave(req));
-    return sw.rede(req);
+    // O worker também busca por endereço (EDGE-R5-13: guardar a tela): a rede falsa recebe sempre um pedido.
+    return sw.rede(typeof req === 'string' ? pedido(req) : req);
   };
   const ctx = vm.createContext({ self, caches, fetch: fetchFalso, Response, Headers, URL, console, setTimeout, Promise });
   vm.runInContext(fonte, ctx, { filename: 'sw.js' });
@@ -100,6 +101,24 @@ export async function buscar(sw, req) {
   const r = resposta ? await resposta : null;
   await Promise.all(espera);
   return r;
+}
+
+/**
+ * O `navigator.serviceWorker` da página com este worker já ativo (EDGE-R5-13): `ready.active.postMessage` dispara o evento
+ * `message` dele com as portas do MessageChannel. Worker sem ouvinte de mensagem (o antigo): a mensagem se perde, como no
+ * navegador. `sw.esperas` = o que ele pediu para esperar.
+ */
+export function navegadorFalso(sw) {
+  const active = {
+    postMessage(dados, portas = []) {
+      const fn = sw.ouvintes.message;
+      if (!fn) return;
+      const espera = [];
+      fn({ data: dados, ports: portas, source: null, waitUntil: (p) => void espera.push(p) });
+      sw.esperas = Promise.all(espera);
+    },
+  };
+  return { ready: Promise.resolve({ active }) };
 }
 
 export async function ativar(sw) {
