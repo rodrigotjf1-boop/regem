@@ -558,6 +558,23 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     ok(/X-Bacon/.test(novo) && /Novo/i.test(novo) && /X-Burger/.test(tirar) && /Tirar/i.test(tirar), `NOVO e TIRAR nos itens ("${umaLinha(novo, 40)}" · "${umaLinha(tirar, 40)}")`);
     ok(!/Pedido alterado/i.test(await page.locator('.k-pe').innerText()), 'na 1ª leitura o rodapé não repete o alterado');
 
+    // C9 (RE-6/RE-8): o pedido que trocou de tipo — o aviso diz "AGORA É RETIRADA" e que a embalagem e o destino mudaram;
+    // sem a troca, volta o "Pedido alterado" de sempre.
+    const b15Dado = S.pedidos.find((p) => p.id === 'b15');
+    b15Dado.tipoMudou = { para: 'retirada', em: b15Dado.alteradoEm };
+    S.fila.push(['producao:atualizado', { tipo: 'atualizado', pedidoId: 'b15' }]);
+    await page.waitForFunction(() => /AGORA É RETIRADA/.test(document.querySelector('[data-kds-cartao="b15"] [data-kds-alterado]')?.textContent || ''), null, { timeout: 15000 });
+    const troca = await b15.locator('[data-kds-alterado]').innerText();
+    ok(
+      (await b15.locator('[data-kds-troca-de-tipo="retirada"]').count()) === 1 && /A embalagem e o destino mudaram/.test(troca) && !/Pedido alterado/i.test(troca),
+      `troca de tipo: "AGORA É RETIRADA" no aviso ("${umaLinha(troca, 80)}")`,
+    );
+    await b15.screenshot({ path: foto('1280-agora-e-retirada.png') });
+    delete b15Dado.tipoMudou;
+    S.fila.push(['producao:atualizado', { tipo: 'atualizado', pedidoId: 'b15' }]);
+    await page.waitForFunction(() => /Pedido alterado/i.test(document.querySelector('[data-kds-cartao="b15"] [data-kds-alterado]')?.textContent || ''), null, { timeout: 15000 });
+    ok((await b15.locator('[data-kds-troca-de-tipo]').count()) === 0, 'sem a troca de tipo, o aviso volta a "Pedido alterado"');
+
     // o pedido muda enquanto a tela está aberta: o rodapé avisa (urgente, com o que mudou) até o "Visto"
     const quando = new Date().toISOString();
     const d244 = S.pedidos.find((p) => p.id === 'd244');
