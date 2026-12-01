@@ -10,9 +10,6 @@ import { sql } from 'drizzle-orm';
 /** As situações em que a cobrança está APTA (na maquininha ou aprovada): outra da mesma parcela só depois da recusa confirmada. */
 export const SITUACOES_APTAS = ['pendente', 'processando', 'aprovado'];
 
-/** A janela em que uma cobrança apta SEM venda gravada (anterior à mig 535, ou do PDV sem chave) pede conferência antes de outra. */
-export const HORAS_DA_COBRANCA_SEM_VENDA = 12;
-
 /**
  * A trava da VENDA (da transação — nunca de sessão, com o pool: V10): a criação de cobrança (`criarNaParcela`) e o fechamento da venda
  * (`planoDosPagamentosDaVenda`) a pegam pela mesma chave. Assim, a cobrança criada junto do fechamento ou espera a venda gravar (e vê a

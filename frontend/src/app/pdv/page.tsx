@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ListX, PauseCircle, Search, Users } from 'lucide-react';
 import { api, getColaboradorDaSessao, getToken, getUnidadeAtual } from '@/lib/api';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
-import { hojeNaLoja } from '@/lib/hoje-na-loja';
+import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
 import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, conferirCobrancasDaVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
@@ -16,7 +16,7 @@ import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { ServidorStatus } from '@/components/ui/servidor-status';
 import { TotemAPagarIcone } from '@/components/pdv/totem-a-pagar-icone';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { InputMoeda } from '@/components/ui/input-moeda';
 import { Dialogo } from '@/components/ui/sobreposto';
@@ -94,16 +94,18 @@ export default function PdvPage() {
   // Rodada 9, o mesmo diálogo em mais dois momentos: `tef-voltou` — a parte já foi recebida por fora e o TEF voltou a ficar ligado
   // (só segue com a senha do gestor, ou o operador diz que NÃO recebeu e cobra na maquininha); `divergente` — o pagamento mudou
   // depois da marca (receba igual, ou desfaça a marca). `marcas`: as partes que a confirmação grava, ou as já gravadas.
-  // Rodada 11 (FIN-R10-01 parcial): `anterior` — a cobrança da maquininha de antes da atualização, sem venda ligada, do mesmo valor;
-  // o operador diz se é desta venda (usa) ou de outra (cobra esta parte) antes de cobrar de novo.
+  // Rodada 12 (FIN-R10-01, FIN-R12-01/02): `sem-venda` — há cobrança na maquininha de antes da atualização, sem venda ligada. Ninguém
+  // adivinha de qual venda ela é: o aviso lista as cobranças e manda ao painel TEF (o gestor confere); nada vai à maquininha, o pedido
+  // fica na tela. (O "é desta venda / é de outra venda" da rodada 11 saiu.)
   const [foraDaMaquininha, setForaDaMaquininha] = useState<{
-    modo: 'confirmar' | 'tef-voltou' | 'divergente' | 'anterior';
+    modo: 'confirmar' | 'tef-voltou' | 'divergente' | 'sem-venda';
     pagamentos?: PagamentoDaVenda[];
     aprovadas: { forma: string; centavos: number }[];
     semMaquininha: { forma: string; centavos: number }[];
     marcas: RecebidoFora[];
     motivo?: string;
-    anterior?: { parte: number; ids: string[] };
+    /** As cobranças sem venda que o servidor listou (`TEF_COBRANCA_SEM_VENDA`): hora, valor, forma e NSU para o gestor conferir. */
+    semVenda?: { id: string; valor: number; forma: string; status: string; criadoEm?: string; nsu?: string | null }[];
   } | null>(null);
   const [senhaFora, setSenhaFora] = useState(''); // a senha do gestor no diálogo `tef-voltou` — nunca guardada
   const campoSenhaFora = useSenhaSemSalvar(); // o navegador não oferece guardar a senha do gestor (PC da loja — V54)
@@ -301,8 +303,6 @@ export default function PdvPage() {
     centavosDaParte: number,
     formaId: string,
     tipo?: string,
-    // A resolução explícita da cobrança sem venda gravada (FIN-R11): `usarAnterior` ou `anterioresConferidas`, no corpo da criação.
-    extra?: Record<string, unknown>,
   ): Promise<{ r: 'aprovado'; id: string } | { r: 'recusado' } | { r: 'desconhecida' }> {
     // A chave da venda vem FIXADA do início do recebimento (FIN-R4-01): nada que mude a tela no meio a troca.
     const chave = chaveDaCobranca(chaveDaVenda, parte, uuid().slice(0, 8));
@@ -312,7 +312,7 @@ export default function PdvPage() {
     };
     tefRef.current = [...tefRef.current, { id: '', chave, parte, centavos: centavosDaParte, formaId, situacao: 'desconhecida' }];
     mexeuNoRecebimento(); // a cobrança vai à sessão da aba ANTES da 1ª requisição (rodada 9: recarregar não a perde)
-    const corpo = { valor: centavosDaParte / 100, forma: formaDaMaquininha(tipo) /* FIN-R1-05: o débito ia como crédito */, chave, ...(extra ?? {}) };
+    const corpo = { valor: centavosDaParte / 100, forma: formaDaMaquininha(tipo) /* FIN-R1-05: o débito ia como crédito */, chave };
     let pag: any = null;
     for (let tentativa = 0; ; tentativa++) {
       try {
@@ -486,14 +486,9 @@ export default function PdvPage() {
     else toast.success(r?.idempotente ? 'Venda já registrada.' : 'Venda registrada.');
   }
 
-  // Recebe: sem argumento, a forma única escolhida na tela; com `pagamentos`, a conta dividida. `recebidoFora`: o operador
-  // confirmou, no diálogo, que recebeu por outro meio as partes de cartão/Pix que ficaram sem a maquininha (FIN-R5-03, rodada 8).
-  // `anterior` (rodada 11): a resposta do operador sobre a cobrança sem venda gravada, para a parte `parte` — "é desta venda" (`usar`)
-  // ou "é de outra venda" (`conferidas`).
-  async function finalizar(
-    pagamentos?: PagamentoDaVenda[],
-    opcoes?: { senhaGestor?: string; anterior?: { parte: number; usar?: string; conferidas?: string[] } },
-  ) {
+  // Recebe: sem argumento, a forma única escolhida na tela; com `pagamentos`, a conta dividida. `senhaGestor`: a parte recebida por
+  // fora com o TEF religado (FIN-R5-03, rodada 9).
+  async function finalizar(pagamentos?: PagamentoDaVenda[], opcoes?: { senhaGestor?: string }) {
     const impede = pagamentos ? motivoBase : motivo;
     if (impede) {
       toast.error(impede);
@@ -605,10 +600,7 @@ export default function PdvPage() {
         }
         if (!parte.eletronica) continue;
         // A cobrança entra na lista da venda dentro de `cobrarTef` (antes da 1ª requisição — FIN-R3-01).
-        // A resposta do operador sobre a cobrança sem venda gravada vai SÓ na parte que ela pediu (rodada 11).
-        const ant = opcoes?.anterior?.parte === i ? opcoes.anterior : undefined;
-        const extra = ant ? (ant.usar ? { usarAnterior: ant.usar } : { anterioresConferidas: ant.conferidas ?? [] }) : undefined;
-        const r = await cobrarTef(fixo.chave, i, parte.centavos, parte.formaId, tipoDe(pags[i]), extra);
+        const r = await cobrarTef(fixo.chave, i, parte.centavos, parte.formaId, tipoDe(pags[i]));
         if (r.r === 'recusado') return; // nada cobrado nesta parte → não finaliza; as já aprovadas ficam para a nova tentativa
         if (r.r === 'desconhecida') {
           toast.error('Não deu para confirmar o resultado na maquininha. Confira a maquininha: ao receber de novo, o sistema confere esse pagamento antes de cobrar outra vez.', 12000);
@@ -690,17 +682,25 @@ export default function PdvPage() {
         });
         mexeuNoRecebimento();
       }
-      // FIN-R10-01 parcial (rodada 11): a cobrança de antes da atualização do sistema, sem venda ligada, do mesmo valor — o operador
-      // confere no diálogo ("é desta venda" usa; "é de outra venda" cobra esta parte) antes de cobrar de novo.
-      if (code === 'TEF_CONFERIR_ANTERIOR' && Array.isArray(detalhes?.cobrancas) && detalhes.cobrancas.length) {
+      // A COBRANÇA SEM VENDA (rodada 12 — FIN-R10-01, FIN-R12-01/02): há cobrança na maquininha de antes da atualização do sistema,
+      // sem venda ligada; o servidor parou a criação ou o fechamento (TEF_COBRANCA_SEM_VENDA). Ninguém adivinha de qual venda ela é: o
+      // aviso lista todas (hora, valor, forma, NSU) e leva ao painel TEF, onde o gestor confere. Nada foi à maquininha; o pedido fica.
+      if (code === 'TEF_COBRANCA_SEM_VENDA' && Array.isArray(detalhes?.cobrancas)) {
         const nomeTef: Record<string, string> = { debito: 'Débito', credito: 'Crédito', pix: 'Pix' };
         setForaDaMaquininha({
-          modo: 'anterior',
+          modo: 'sem-venda',
           pagamentos,
           aprovadas: [],
           semMaquininha: detalhes.cobrancas.map((c: any) => ({ forma: nomeTef[c.forma] ?? 'Cartão', centavos: Math.round(Number(c.valor) * 100) })),
           marcas: [],
-          anterior: { parte: Number(detalhes.parte) || 0, ids: detalhes.cobrancas.map((c: any) => String(c.id)) },
+          semVenda: detalhes.cobrancas.map((c: any) => ({
+            id: String(c.id),
+            valor: Number(c.valor),
+            forma: nomeTef[c.forma] ?? 'Cartão',
+            status: String(c.status ?? ''),
+            criadoEm: c.criadoEm ?? undefined,
+            nsu: c.nsu ?? null,
+          })),
         });
       }
       // FIN-R5-01: o preço mudou durante o pagamento — os itens ficam com o preço de agora (o que o servidor devolveu, na ordem
@@ -1289,10 +1289,10 @@ export default function PdvPage() {
             ? `A maquininha voltou. Você já recebeu ${brl(somaFora / 100)} por outro meio?`
             : d.modo === 'divergente'
               ? 'Esta venda tem valor recebido por fora'
-              : d.modo === 'anterior'
-                ? 'Esta cobrança pode já ter sido feita'
+              : d.modo === 'sem-venda'
+                ? 'Há cobrança na maquininha sem venda ligada'
                 : 'Receber o restante sem a maquininha?';
-        const rotuloFora = d.modo === 'confirmar' ? 'Sem a maquininha' : d.modo === 'anterior' ? 'Na maquininha, sem venda' : 'Recebido por fora';
+        const rotuloFora = d.modo === 'confirmar' ? 'Sem a maquininha' : 'Recebido por fora';
         return (
           <Dialogo
             titulo={titulo}
@@ -1352,30 +1352,11 @@ export default function PdvPage() {
                     Não recebi — desfazer a marca
                   </Button>
                 )}
-                {d.modo === 'anterior' && d.anterior && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => {
-                        const a = d.anterior!;
-                        fechar();
-                        void finalizar(d.pagamentos, { anterior: { parte: a.parte, conferidas: a.ids } });
-                      }}
-                    >
-                      É de outra venda — cobrar
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        const a = d.anterior!;
-                        fechar();
-                        void finalizar(d.pagamentos, { anterior: { parte: a.parte, usar: a.ids[0] } });
-                      }}
-                    >
-                      É desta venda — usar
-                    </Button>
-                  </>
+                {/* Em OUTRA aba: o pedido desta tela (mesmo o só em dinheiro, que a sessão da aba não guarda) fica aqui. */}
+                {d.modo === 'sem-venda' && (
+                  <a href="/tef" target="_blank" rel="noopener noreferrer" className={buttonVariants()}>
+                    Abrir o painel TEF
+                  </a>
                 )}
               </>
             }
@@ -1384,9 +1365,30 @@ export default function PdvPage() {
               {d.modo === 'confirmar' && <p>A maquininha (TEF) está desligada nesta loja e não cobrou o restante desta venda.</p>}
               {d.modo === 'tef-voltou' && <p>A maquininha (TEF) voltou a ficar ligada nesta loja antes de a venda fechar.</p>}
               {d.modo === 'divergente' && d.motivo && <p>{d.motivo}</p>}
-              {d.modo === 'anterior' && (
-                <p>Há na maquininha uma cobrança do mesmo valor, de antes da atualização do sistema, sem venda ligada a ela.</p>
+              {d.modo === 'sem-venda' && (
+                <>
+                  <p>
+                    Há {d.semVenda && d.semVenda.length > 1 ? `${d.semVenda.length} cobranças` : 'cobrança'} na maquininha de antes da
+                    atualização do sistema, sem venda ligada. Nada foi cobrado agora e os itens continuam na tela.
+                  </p>
+                  <ul className="space-y-1">
+                    {(d.semVenda ?? []).map((c) => (
+                      <li key={`sem-venda-${c.id}`} className="flex flex-wrap justify-between gap-2 font-semibold">
+                        <span>
+                          {dataHoraNaLoja(c.criadoEm)} · {c.forma}
+                          {c.nsu ? <span className="font-mono font-normal text-muted-foreground"> · NSU {c.nsu}</span> : null}
+                        </span>
+                        <span className="font-mono">{brl(c.valor)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-muted-foreground">
+                    Um gestor confere em Financeiro › TEF / maquininha (abre em outra aba): estorna na maquininha e marca a cobrança
+                    como cancelada. Depois, receba de novo.
+                  </p>
+                </>
               )}
+              {d.modo !== 'sem-venda' && (
               <ul className="space-y-1">
                 {d.aprovadas.map((p, i) => (
                   <li key={`aprovada-${i}`} className="flex flex-wrap justify-between gap-2">
@@ -1401,15 +1403,11 @@ export default function PdvPage() {
                   </li>
                 ))}
               </ul>
+              )}
               {d.modo === 'confirmar' && (
                 <p className="text-muted-foreground">
                   Confirme só se você já recebeu esse valor por outro meio. Se a maquininha voltar, clique Voltar e receba de novo: ela
                   cobra o restante.
-                </p>
-              )}
-              {d.modo === 'anterior' && (
-                <p className="text-muted-foreground">
-                  Se ela é desta venda, use-a: nada é cobrado de novo. Se é de outra venda, cobre esta parte na maquininha.
                 </p>
               )}
               {d.modo === 'tef-voltou' && (

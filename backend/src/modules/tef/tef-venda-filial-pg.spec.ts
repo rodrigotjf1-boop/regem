@@ -106,10 +106,12 @@ descrever('a aprovação da maquininha, a venda e a filial (Postgres)', () => {
   });
 
   it('FIN-R4-01: o vínculo depois da venda não move uma aprovação já ligada a outra venda (409); ligar de novo à mesma vale', async () => {
-    // O PDV antigo (antes da chave da cobrança): cobra SEM chave e liga a aprovação DEPOIS da venda.
-    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito' });
+    // A cobrança nasce com a venda (rodada 12: sem a venda e a parcela na chave, nenhuma nasce); a venda a liga; o vínculo depois (o do
+    // servidor antigo, `POST …/vincular`) repetido na MESMA venda vale, em outra venda não.
+    const k1 = randomUUID();
+    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito', chave: `${k1}:p0:bbbb2222` });
     await aprovar(pag.id, '4002');
-    const r1: any = await venda(randomUUID()); // servidor da loja antigo: a venda não leva as aprovações
+    const r1: any = await venda(k1, [pag.id]);
     const r2: any = await venda(randomUUID());
     await expect(ctrl.vincular(usuario(), pag.id, { comandaId: r1.comandaId })).resolves.toEqual({ ok: true });
     await expect(ctrl.vincular(usuario(), pag.id, { comandaId: r1.comandaId })).resolves.toEqual({ ok: true });
@@ -131,13 +133,20 @@ descrever('a aprovação da maquininha, a venda e a filial (Postgres)', () => {
   });
 
   it('FIN-R4-03: a cobrança antiga SEM loja numa rede de várias lojas não vai a nenhuma maquininha (fica para conferência)', async () => {
-    const [{ id }] = await q(`insert into pagamento_tef (tenant_id, valor, forma, status) values ($1, 10, 'debito', 'pendente') returning id`, [T]);
+    // (com a venda gravada: o assunto aqui é a LOJA — a cobrança sem venda gravada para a loja, rodada 12, e tem o teste dela)
+    const [{ id }] = await q(
+      `insert into pagamento_tef (tenant_id, valor, forma, status, chave_venda, parcela) values ($1, 10, 'debito', 'pendente', gen_random_uuid()::text, 0) returning id`,
+      [T],
+    );
     for (const loja of [lojaB, lojaA, null]) expect(((await ctrl.pendentes(agente(T, loja))) as any[]).some((p) => p.id === id)).toBe(false);
     expect((await q(`select status from pagamento_tef where id = $1`, [id]))[0].status).toBe('pendente');
   });
 
   it('FIN-R4-03: na empresa de UMA loja, a cobrança antiga sem loja ainda vai ao agente dela', async () => {
-    const [{ id }] = await q(`insert into pagamento_tef (tenant_id, valor, forma, status) values ($1, 10, 'debito', 'pendente') returning id`, [U]);
+    const [{ id }] = await q(
+      `insert into pagamento_tef (tenant_id, valor, forma, status, chave_venda, parcela) values ($1, 10, 'debito', 'pendente', gen_random_uuid()::text, 0) returning id`,
+      [U],
+    );
     expect(((await ctrl.pendentes(agente(U, lojaU))) as any[]).some((p) => p.id === id)).toBe(true);
   });
 
