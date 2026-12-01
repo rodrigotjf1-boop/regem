@@ -429,10 +429,129 @@ try {
       return servidorFalso(p);
     }, () => relogio);
     assert.deepEqual([comRelogio.enviado, comRelogio.recebido], [1020, 1030], 'o envio e a chegada da página 0 que valeu');
-    // a página usa a leitura de um retrato só
+    // a página usa a leitura de um retrato só (pela `lerQuadroDaTv`, que chama a `lerRetratoDoQuadro` — rodada 5, KDS-R5-02)
     const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
-    assert.match(pagina, /lerRetratoDoQuadro\(\(p\) => api\.quadroDaTelaSenhas\(c\.id, c\.segredo, p\)/);
+    assert.match(pagina, /lerQuadroDaTv\(\s*leituras\.current,\s*\(p\) => api\.quadroDaTelaSenhas\(c\.id, c\.segredo, p\)/);
     assert.doesNotMatch(pagina, /juntarPaginasDoQuadro\(/);
+  });
+
+  // Rodada 5 (KDS-R5-02): uma leitura autorizada fica em trânsito; a POSTERIOR volta 401 TERMINAL_REVOGADO (a TV apaga a
+  // credencial e abre o pareamento) e a anterior chega DEPOIS — trazia o quadro de volta, com a credencial apagada, e a TV
+  // parava de ler. Com 403 (KDS desligado), o mesmo: voltava de "desligado" para o quadro. A `lerQuadroDaTv` é a leitura
+  // inteira da página; as respostas são promessas que o teste resolve na ordem do auditor.
+  await casoAssincrono('KDS-R5-02: depois do 401 de revogada ou do 403, a resposta autorizada atrasada não pinta; só uma leitura POSTERIOR', async () => {
+    const quadro = (id) => ({ agora: '2026-12-01T20:00:00Z', tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: {}, preparando: [], pronto: [{ id, senha: 1, prefixo: 'B', prontoEm: '', saiEm: null }] });
+    const erro = (status, code) => Object.assign(new Error(status === 403 ? 'O KDS está desligado nesta loja.' : 'recusada'), { status, code });
+    const motivo = (e) => ({ status: typeof e?.status === 'number' ? e.status : 0, code: e?.code });
+    // um "servidor" que só responde quando o teste manda
+    const pendentes = [];
+    const lerPagina = () => new Promise((ok, falha) => pendentes.push({ ok, falha }));
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const ler = (c, temQuadro = true) => tela.lerQuadroDaTv(c, lerPagina, motivo, () => temQuadro);
+
+    // 401 explícito: A (autorizada) em voo; B volta 401 TERMINAL_REVOGADO; A chega depois
+    let c = tela.novoControleDeLeituras();
+    let a = ler(c);
+    let b = ler(c);
+    await tick();
+    pendentes[1].falha(erro(401, 'TERMINAL_REVOGADO'));
+    assert.equal((await b).acao, 'esquecer', 'B: esquece e abre o pareamento');
+    pendentes[0].ok(quadro('B-7'));
+    assert.deepEqual(await a, { acao: 'ignorar' }, 'A (autorizada, atrasada) não traz o quadro de volta');
+    // o defeito, no controle antigo: a resposta de A seria aplicada
+    const velho = { ultima: 2, aplicada: 0, ultimaFalhou: true, reserva: null };
+    assert.equal(tela.leituraVoltou({ ...velho, barreira: 0 }, 1, 'quadro de A'), 'quadro de A', 'sem a barreira, A entrava (o defeito)');
+    // credencial nova (pareada de novo) → outra geração; a leitura nova consulta o servidor e pinta
+    tela.invalidarLeiturasPendentes(c);
+    const nova = ler(c);
+    await tick();
+    pendentes[2].ok(quadro('B-8'));
+    assert.equal((await nova).acao, 'aplicar');
+
+    // 403 (KDS desligado): A em voo; B volta 403; A chega depois — continua "desligado"; só a POSTERIOR (C) volta ao quadro
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[1].falha(erro(403));
+    const rb = await b;
+    assert.equal(rb.acao, 'desligado');
+    assert.match(rb.erro.message, /KDS está desligado/);
+    pendentes[0].ok(quadro('B-7'));
+    assert.deepEqual(await a, { acao: 'ignorar' }, 'A atrasada não tira a TV de "desligado"');
+    const posterior = ler(c);
+    await tick();
+    pendentes[2].ok(quadro('B-9'));
+    const rc = await posterior;
+    assert.equal(rc.acao, 'aplicar', 'a leitura POSTERIOR autorizada volta ao quadro');
+    assert.equal(rc.leitura.r.pronto[0].id, 'B-9');
+    // o 403 de uma leitura MAIS VELHA também bloqueia (a mais nova, já em voo, não pinta)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[0].falha(erro(403));
+    assert.equal((await a).acao, 'desligado');
+    pendentes[1].ok(quadro('B-7'));
+    assert.deepEqual(await b, { acao: 'ignorar' });
+
+    // falha de REDE: nada de barreira — A (válida) que chega depois da falha de B entra (KDS-R2-08 continua)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[1].falha(new TypeError('Failed to fetch'));
+    const rede = await b;
+    assert.equal(rede.acao, 'manter', 'com lista: ela fica, com o aviso');
+    assert.equal(rede.status, 0);
+    pendentes[0].ok(quadro('B-7'));
+    assert.equal((await a).acao, 'aplicar', 'a válida que chegou depois da falha de rede entra');
+    // sem lista: reconecta; 401 sem motivo (servidor antigo) também — nunca esquece (V70)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    const semLista = ler(c, false);
+    await tick();
+    pendentes[0].falha(erro(401, undefined));
+    assert.equal((await semLista).acao, 'reconectar');
+
+    // sucesso atrasado sem bloqueio: B (mais nova) pinta; A, mais velha, chega depois e fica fora (V64)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    b = ler(c);
+    await tick();
+    pendentes[1].ok(quadro('B-8'));
+    assert.equal((await b).acao, 'aplicar');
+    pendentes[0].ok(quadro('B-7'));
+    assert.deepEqual(await a, { acao: 'ignorar' });
+
+    // o 401 da credencial VELHA voltando depois do pareamento novo não apaga a nova
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    await tick();
+    tela.invalidarLeiturasPendentes(c); // pareou de novo
+    pendentes[0].falha(erro(401, 'TERMINAL_REVOGADO'));
+    assert.deepEqual(await a, { acao: 'ignorar' }, 'a falha da geração anterior não mexe na TV');
+
+    // a leitura que fica atrás da barreira no MEIO das páginas para de ler (não pede a página seguinte)
+    pendentes.length = 0;
+    c = tela.novoControleDeLeituras();
+    a = ler(c);
+    await tick();
+    tela.invalidarLeiturasPendentes(c);
+    pendentes[0].ok({ ...quadro('B-1'), paginas: 2, revisao: 'r1' });
+    assert.deepEqual(await a, { acao: 'ignorar' });
+    assert.equal(pendentes.length, 1, 'não leu a página 1');
+
+    // a página: a leitura pela `lerQuadroDaTv` (com o motivo do ApiError), e o pareamento invalida as leituras em voo
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /\(e\) => \(e instanceof ApiError \? \{ status: e\.status, code: e\.code \} : \{ status: 0 \}\)/);
+    assert.match(pagina, /guardarCredencial\(c\);\s*\/\/[^\n]*\n\s*invalidarLeiturasPendentes\(leituras\.current\);\s*cred\.current = c;/);
+    assert.doesNotMatch(pagina, /leituraVoltou\(|leituraFalhou\(|depoisDaFalhaDaLeitura\(/, 'a decisão fica só na lerQuadroDaTv');
   });
 
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);

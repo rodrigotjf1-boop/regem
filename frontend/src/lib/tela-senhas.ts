@@ -251,9 +251,14 @@ export interface ControleDeLeituras<T> {
   aplicada: number; // o número da leitura cuja resposta está na tela
   ultimaFalhou: boolean; // a leitura mais nova já voltou com erro
   reserva: { seq: number; valor: T } | null; // resposta válida de uma leitura mais velha, guardada
+  /**
+   * Leituras até este número não valem mais (rodada 5, KDS-R5-02): a credencial mudou de GERAÇÃO (revogada, pareada de
+   * novo) ou chegou um bloqueio (KDS desligado). Nem a resposta nem a falha delas mexem na tela.
+   */
+  barreira: number;
 }
 export function novoControleDeLeituras<T>(): ControleDeLeituras<T> {
-  return { ultima: 0, aplicada: 0, ultimaFalhou: false, reserva: null };
+  return { ultima: 0, aplicada: 0, ultimaFalhou: false, reserva: null, barreira: 0 };
 }
 /** Uma leitura vai sair: o número dela. */
 export function pedirLeitura<T>(c: ControleDeLeituras<T>): number {
@@ -261,8 +266,22 @@ export function pedirLeitura<T>(c: ControleDeLeituras<T>): number {
   c.ultimaFalhou = false;
   return c.ultima;
 }
+/**
+ * As leituras que já saíram deixam de valer (KDS-R5-02): a TV revogada abriu o pareamento, a TV foi pareada de novo (outra
+ * credencial) ou o KDS foi desligado. A resposta autorizada que ainda estava em trânsito chegava DEPOIS do 401/403 e trazia
+ * o quadro de volta — com a credencial já apagada, e a TV parava de ler. Só uma leitura que sair DEPOIS daqui pinta.
+ */
+export function invalidarLeiturasPendentes<T>(c: ControleDeLeituras<T>): void {
+  c.barreira = c.ultima;
+  c.reserva = null;
+}
+/** A leitura `seq` ainda vale (não ficou atrás de uma barreira)? */
+export function leituraAindaVale<T>(c: ControleDeLeituras<T>, seq: number): boolean {
+  return seq > c.barreira;
+}
 /** A leitura `seq` voltou com `valor`: o que aplicar na tela agora (ou null — ultrapassada por uma já aplicada). */
 export function leituraVoltou<T>(c: ControleDeLeituras<T>, seq: number, valor: T): T | null {
+  if (seq <= c.barreira) return null; // de antes de um bloqueio ou de outra credencial (KDS-R5-02)
   if (seq <= c.aplicada) return null; // a tela já mostra uma resposta mais nova
   // Mais nova que a da tela: entra JÁ, mesmo com uma leitura mais nova ainda em voo (KDS-R2-08, rodada 4) — a que voltar
   // depois substitui esta se for mais nova; se for mais velha, é descartada pela linha de cima.
@@ -272,6 +291,7 @@ export function leituraVoltou<T>(c: ControleDeLeituras<T>, seq: number, valor: T
 }
 /** A leitura `seq` falhou: a resposta guardada a aplicar agora (ou null). */
 export function leituraFalhou<T>(c: ControleDeLeituras<T>, seq: number): T | null {
+  if (seq <= c.barreira) return null; // de antes de um bloqueio ou de outra credencial (KDS-R5-02)
   if (seq !== c.ultima) return null; // uma leitura mais velha falhou: a mais nova ainda vem
   c.ultimaFalhou = true;
   const r = c.reserva;
@@ -297,6 +317,67 @@ export function depoisDaFalhaDaLeitura(status: number, code: string | undefined,
   if (status === 401 && code === 'TERMINAL_REVOGADO') return 'esquecer';
   if (status === 403) return 'desligado';
   return temQuadro ? 'manter' : 'reconectar';
+}
+
+/**
+ * O que a TV faz com a FALHA da leitura `seq` — a decisão inteira da página (auditoria do KDS, rodada 5, KDS-R5-02), aqui
+ * para o check provar as sequências (401 explícito, 403, falha de rede, sucesso atrasado):
+ *  · leitura atrás da barreira (de outra credencial, ou de antes de um bloqueio) → 'ignorar': o 401 da credencial velha,
+ *    voltando depois do pareamento novo, não apaga a credencial nova;
+ *  · 401 `TERMINAL_REVOGADO` ou 403 → BLOQUEIO: vale venha de qual leitura vier (a revogação é definitiva; o desligado só
+ *    sai com uma leitura POSTERIOR autorizada) e todas as leituras pendentes deixam de valer (`invalidarLeiturasPendentes`)
+ *    — a resposta autorizada que ainda estava em trânsito não traz o quadro de volta;
+ *  · outra falha → como antes (KDS-R2-08, V70): a guardada pode entrar; a falha de uma leitura mais velha não mexe na tela;
+ *    a da mais nova decide entre "reconectar" (sem lista) e "manter" (com lista).
+ */
+export function falhaDaLeitura<T>(
+  c: ControleDeLeituras<T>,
+  seq: number,
+  status: number,
+  code: string | undefined,
+  temQuadro: boolean,
+): { acao: 'ignorar' | DepoisDaFalha; aplicar: T | null } {
+  if (!leituraAindaVale(c, seq)) return { acao: 'ignorar', aplicar: null };
+  const bloqueio = depoisDaFalhaDaLeitura(status, code, temQuadro);
+  if (bloqueio === 'esquecer' || bloqueio === 'desligado') {
+    invalidarLeiturasPendentes(c);
+    return { acao: bloqueio, aplicar: null };
+  }
+  const aplicar = leituraFalhou(c, seq);
+  if (seq !== c.ultima) return { acao: 'ignorar', aplicar }; // uma leitura mais velha falhou: a mais nova ainda vem
+  return { acao: depoisDaFalhaDaLeitura(status, code, temQuadro || aplicar != null), aplicar };
+}
+
+/** O que a página faz com UMA leitura: pintar, nada, ou o caminho da falha (com a resposta guardada, se houver). */
+export type ResultadoDaLeitura =
+  | { acao: 'aplicar'; leitura: RetratoDoQuadro }
+  | { acao: 'ignorar' }
+  | { acao: DepoisDaFalha; erro: unknown; status: number; guardada: RetratoDoQuadro | null };
+
+/**
+ * UMA leitura da TV, inteira (auditoria do KDS, rodada 5, KDS-R5-02): pede o número, lê o retrato do quadro (KDS-R5-01) —
+ * parando se a leitura deixar de valer no meio — e decide pela resposta (`leituraVoltou`) ou pela falha (`falhaDaLeitura`).
+ * A página só desenha o resultado; o check prova as sequências (401 explícito, 403, rede, sucesso atrasado) nesta função.
+ * `motivoDoErro` tira o status e o `code` do erro (na página, do `ApiError`; o resto conta como falha de rede).
+ */
+export async function lerQuadroDaTv(
+  c: ControleDeLeituras<RetratoDoQuadro>,
+  lerPagina: (pagina: number) => Promise<QuadroTv>,
+  motivoDoErro: (e: unknown) => { status: number; code?: string },
+  temQuadro: () => boolean,
+  relogio: () => number = Date.now,
+): Promise<ResultadoDaLeitura> {
+  const minha = pedirLeitura(c);
+  try {
+    const lida = await lerRetratoDoQuadro(lerPagina, relogio, () => leituraAindaVale(c, minha));
+    const usar = lida ? leituraVoltou(c, minha, lida) : null;
+    return usar ? { acao: 'aplicar', leitura: usar } : { acao: 'ignorar' };
+  } catch (e) {
+    const { status, code } = motivoDoErro(e);
+    const f = falhaDaLeitura(c, minha, status, code, temQuadro());
+    if (f.acao === 'ignorar') return f.aplicar ? { acao: 'aplicar', leitura: f.aplicar } : { acao: 'ignorar' };
+    return { acao: f.acao, erro: e, status, guardada: f.aplicar };
+  }
 }
 
 /** "HH:MM" de um instante NO FUSO DA LOJA (KDS-R1-34): a TV com o relógio em UTC mostrava 02:30 às 23:30 da loja. */
