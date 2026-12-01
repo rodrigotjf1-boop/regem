@@ -133,7 +133,7 @@ export class TefController {
   @Post('lote/:lote/recebido')
   @UseGuards(SyncTokenGuard)
   recebido(@SyncCtx() ctx: SyncCtxData, @Param('lote') lote: string, @Body() dto: any) {
-    return this.service.confirmarRecebimento(ctx.tenantId, lote, dto?.ids);
+    return this.service.confirmarRecebimento(ctx.tenantId, ctx.unidadeId ?? null, lote, dto?.ids);
   }
 
   @Post(':id/resultado')

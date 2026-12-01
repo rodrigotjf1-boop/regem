@@ -138,4 +138,39 @@ descrever('a aprovação da maquininha, a venda e a filial (Postgres)', () => {
     const [{ id }] = await q(`insert into pagamento_tef (tenant_id, valor, forma, status) values ($1, 10, 'debito', 'pendente') returning id`, [U]);
     expect(((await ctrl.pendentes(agente(U, lojaU))) as any[]).some((p) => p.id === id)).toBe(true);
   });
+
+  // RODADA 8 — FIN-R4-03 (condição vizinha): o lote é do disco do agente. O estado recuperado no PC da filial B (a cópia do disco,
+  // a restauração) pede o MESMO lote: a releitura do lote filtrava só empresa, situação e lote — a B recebia a cobrança reservada
+  // da A e a confirmava para o pinpad dela. Agora a releitura e a confirmação levam o mesmo filtro da loja da 1ª reserva.
+  it('FIN-R4-03 (rodada 8): o estado do agente da filial A restaurado na B pede o mesmo lote — a B não recebe nem confirma a cobrança da A', async () => {
+    const pag: any = await ctrl.criar(usuario(), caixaA, { valor: 45.9, forma: 'debito', chave: `${randomUUID()}:p0:lote8aaa` });
+    const lote = `lote-${randomUUID()}`;
+    const daA: any[] = await ctrl.pendentes(agente(T, lojaA), lote); // a resposta à A se perdeu; o disco da A foi restaurado na B
+    expect(daA.map((p) => p.id)).toContain(pag.id);
+    const naB: any[] = await ctrl.pendentes(agente(T, lojaB), lote);
+    expect(naB.some((p) => p.id === pag.id)).toBe(false);
+    expect(await ctrl.recebido(agente(T, lojaB), lote, { ids: [pag.id] })).toEqual({ confirmadas: [] });
+    expect((await q(`select reserva_confirmada_em from pagamento_tef where id = $1`, [pag.id]))[0].reserva_confirmada_em).toBeNull();
+    // A filial A, com o mesmo lote, recebe a dela de novo e confirma.
+    expect(((await ctrl.pendentes(agente(T, lojaA), lote)) as any[]).map((p) => p.id)).toContain(pag.id);
+    expect(await ctrl.recebido(agente(T, lojaA), lote, { ids: [pag.id] })).toEqual({ confirmadas: [pag.id] });
+    await q(`update pagamento_tef set status = 'cancelado' where id = $1`, [pag.id]);
+  });
+
+  it('FIN-R4-03 (rodada 8): na empresa de UMA loja, a releitura do lote e a confirmação seguem valendo (com e sem a loja na cobrança)', async () => {
+    const [{ id: semLoja }] = await q(
+      `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em) values ($1, 10, 'debito', 'pendente', now() - interval '2 seconds') returning id`,
+      [U],
+    );
+    const [{ id: daLoja }] = await q(`insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status) values ($1, $2, 12, 'debito', 'pendente') returning id`, [
+      U,
+      lojaU,
+    ]);
+    const lote = `lote-${randomUUID()}`;
+    const ids = (l: any[]) => l.map((p) => p.id).sort();
+    const primeira: any[] = await ctrl.pendentes(agente(U, lojaU), lote);
+    expect(ids(primeira)).toEqual([semLoja, daLoja].sort());
+    expect(ids(await ctrl.pendentes(agente(U, lojaU), lote))).toEqual(ids(primeira)); // a repetição: as mesmas
+    expect((await ctrl.recebido(agente(U, lojaU), lote, { ids: [semLoja, daLoja] })).confirmadas.sort()).toEqual([semLoja, daLoja].sort());
+  });
 });

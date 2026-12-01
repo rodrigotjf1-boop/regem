@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNumber,
@@ -40,13 +41,22 @@ export class PagamentoDto {
   forma!: string; // rótulo/tipo da forma (livre — vem do cadastro)
   @IsNumber()
   valor!: number;
+  // Os ids que o Regem gera pela CHAVE (`uuidDeChave`: a cobrança da maquininha desde o FIN-R3-01, as formas padrão da empresa)
+  // são 32 hex sem os bits de versão e variante — o `@IsUUID()` (validator 13.15: versão 1–8 e variante 8/9/a/b) recusava 7 em
+  // cada 8 e a venda com a aprovação da maquininha voltava 400 "tefPagamentoId must be a UUID" (achado na rodada 8 do Financeiro,
+  // pela prova no ValidationPipe da API — V100). `loose` = o formato do uuid do Postgres.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   formaPagamentoId?: string;
   // A aprovação da maquininha DESTA parte (FIN-R5-01): a parte grava o valor aprovado e o servidor confere um contra o outro.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   tefPagamentoId?: string;
+  // A parte de cartão/Pix recebida FORA da maquininha numa venda com outra parte aprovada nela: o operador confirmou na tela
+  // (FIN-R5-03, rodada 8). Sem ela, o servidor recusa essa combinação (409 TEF_PARTE_SEM_COBRANCA).
+  @IsOptional()
+  @IsBoolean()
+  recebidoForaDaMaquininha?: boolean;
 }
 
 export class VendaBalcaoDto {
@@ -93,7 +103,7 @@ export class VendaBalcaoDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(10)
-  @IsUUID('all', { each: true })
+  @IsUUID('loose', { each: true }) // o id da cobrança sai da chave (`uuidDeChave`) — ver `PagamentoDto`
   tefPagamentoIds?: string[];
 
   // O total (em centavos) que a tela mostrou quando o recebimento começou (FIN-R5-01, rodada 6): separa o arredondamento da tela
