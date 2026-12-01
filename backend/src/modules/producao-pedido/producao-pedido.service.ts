@@ -96,6 +96,8 @@ import {
   tirarVaiDoKdsDaRede,
 } from '../../common/vai-da-loja';
 import { ACOES_KDS, type AtorKds } from './kds-auditoria';
+import { sqlVistoCobreAlteracao, sqlVistoCobreCancelado, vistoCobreAlteracao } from '../../common/visto-do-kds';
+import { consolidarCopiasDaLinha } from './itens-do-despacho';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -130,16 +132,20 @@ export interface ItemProducao {
 /** A marca do item que entrou numa alteração, no fim da linha da via (cozinha e entregador). */
 const MARCA_NOVO = ' << NOVO';
 
-/** O cartão alterado (mig 362) que a cozinha ainda não viu: o aviso grande e o som ficam até o "Visto". */
-export const alteracaoNaoVista = (p: { alteradoEm?: Date | string | null; vistoEm?: Date | string | null }) =>
-  p.alteradoEm != null && (p.vistoEm == null || new Date(p.vistoEm).getTime() < new Date(p.alteradoEm).getTime());
+/**
+ * O cartão alterado (mig 362) que a cozinha ainda não viu: o aviso grande e o som ficam até o "Visto" DESTA alteração (o Visto
+ * de uma alteração mais velha, dado depois pelo relógio, não cobre a nova — KDS-R1-02, mig 536: `common/visto-do-kds.ts`).
+ */
+export const alteracaoNaoVista = (p: {
+  alteradoEm?: Date | string | null;
+  vistoEm?: Date | string | null;
+  vistoEvento?: string | null;
+  vistoRevisao?: Date | string | null;
+}) => p.alteradoEm != null && !vistoCobreAlteracao(p, p.alteradoEm);
 
-/** O item tirado numa alteração que a cozinha ainda não viu: fica no cartão, riscado, até o "Visto". */
+/** O item tirado numa alteração que a cozinha ainda não viu: fica no cartão, riscado, até o "Visto" daquela alteração. */
 const tiradoAindaNaoVisto = (p: any, i: any) =>
-  i.status === 'removido' &&
-  i.mudouEm != null &&
-  p.alteradoEm != null &&
-  (p.vistoEm == null || new Date(i.mudouEm).getTime() > new Date(p.vistoEm).getTime());
+  i.status === 'removido' && i.mudouEm != null && p.alteradoEm != null && !vistoCobreAlteracao(p, i.mudouEm);
 
 
 // Item da venda que NÃO vai para a produção (a lata, o item sem produto ligado): a via completa o lista em letra pequena,
@@ -852,6 +858,8 @@ export class ProducaoPedidoService {
           quantidade: String(it.quantidade),
           complementosTexto: it.complementosTexto ?? null,
           observacao: it.observacao ?? null,
+          // O tempo do item ao entrar (mig 536, KDS-R4-05): a alteração recalcula o prazo do cartão sem o catálogo de depois.
+          tempoPreparoMin: Number(it.produto?.tempoPreparoMin) || null,
         })),
       );
       cartoes.push(cartao);
@@ -3601,15 +3609,34 @@ export class ProducaoPedidoService {
             observacao: it.observacao ?? null,
             status: 'novo',
             mudouEm: a.agora,
+            tempoPreparoMin: Number(it.produto?.tempoPreparoMin) || null,
           })),
         );
       }
     }
+    // O PRAZO DO CARTÃO MEXIDO (auditoria do KDS, rodada 4 — KDS-R4-05): o chá de 5 min com o prato de 25 acrescentado por
+    // alteração ficava com "Preparo 5 min / passou 5" e entrava nos atrasados (o tempo só se calculava ao nascer). Na MESMA
+    // transação, cada cartão mexido que segue vivo grava o MAIOR tempo dos itens vivos (acréscimo e retirada), pela mesma conta
+    // de quando nasce; o tempo de cada item é o gravado nele (o item de antes da 536, sem ele: o do produto).
+    if (tocados.size) await this.recalcularPrazoDosCartoes(tx, a.tenantId, [...tocados]);
     for (const id of tocados) {
       const c = cartoes.find((x) => x.id === id);
       if (c && !eventos.some((e) => e.pedidoId === id)) aviso(c, 'atualizado');
     }
     return { eventos, cartoes: [...new Set([...tocados, ...eventos.map((e) => e.pedidoId)])] };
+  }
+
+  /** KDS-R4-05: o prazo dos cartões = o MAIOR tempo dos itens vivos (o do item; sem ele, o do produto), como ao nascer. */
+  private async recalcularPrazoDosCartoes(tx: any, tenantId: string, ids: string[]): Promise<void> {
+    await tx.execute(sql`
+      update producao_pedido p
+         set tempo_preparo_min = (
+               select nullif(max(coalesce(i.tempo_preparo_min, pr.tempo_preparo_min, 0)), 0)
+                 from producao_pedido_item i
+                 left join comanda_item ci on ci.id = i.comanda_item_id and ci.tenant_id = i.tenant_id
+                 left join produto pr on pr.id = ci.produto_id and pr.tenant_id = i.tenant_id
+                where i.pedido_id = p.id and i.status <> 'removido')
+       where p.tenant_id = ${tenantId} and p.id in ${ids} and p.status <> 'cancelado'`);
   }
 
   /**
@@ -3745,13 +3772,27 @@ export class ProducaoPedidoService {
         coalesce(${producaoPedido.alteradoEm}, '-infinity'::timestamptz),
         case when ${producaoPedido.status} = 'cancelado'
              then coalesce(${producaoPedido.canceladoEm}, ${producaoPedido.criadoEm}) else '-infinity'::timestamptz end)`;
-    const aindaNaoVisto = sql`(${producaoPedido.vistoEm} is null or ${producaoPedido.vistoEm} < ${eventoAtual})`;
+    // O Visto vale para o EVENTO que confirmou (auditoria do KDS, rodada 4 — KDS-R1-02, mig 536): grava o tipo ('cancelado' no
+    // cartão cancelado, 'alteracao' no vivo) e a revisão (a hora da alteração de AGORA — a que a tela viu, conferida acima — ou
+    // a do cancelamento). Antes era só a hora: o Visto das 21h19 (relógio da loja sem conexão) de uma alteração das 21h14
+    // "cobria" a alteração ou o cancelamento das 21h17 da nuvem ao reconectar. "Ainda não visto" = o Visto gravado não é o deste
+    // evento (`common/visto-do-kds.ts`, a mesma regra da fila e da mescla do sync).
+    const cancelado = sql.raw(`producao_pedido.status = 'cancelado'`);
+    const aindaNaoVisto = sql.raw(
+      `(case when producao_pedido.status = 'cancelado' then not ${sqlVistoCobreCancelado('producao_pedido')}
+             else not ${sqlVistoCobreAlteracao('producao_pedido', 'producao_pedido.alterado_em')} end)`,
+    );
     // O "Visto" NUNCA fica antes do evento que ele confirma (de passagem DP-K1): o cancelamento/a alteração chegam com a hora
     // do relógio de QUEM os gravou (a nuvem 1 min adiantada, pelo sync), e o "agora" daqui ficava "antes" — o cancelado não
     // saía da fila (a tela dizia que saiu e ele voltava) e cada toque trocava o autor. Vale o maior dos dois.
     const [c] = await this.db
       .update(producaoPedido)
-      .set({ vistoEm: sql`greatest(clock_timestamp(), ${eventoAtual})`, vistoPor: quem.nome ?? null })
+      .set({
+        vistoEm: sql`greatest(clock_timestamp(), ${eventoAtual})`,
+        vistoPor: quem.nome ?? null,
+        vistoEvento: sql`case when ${cancelado} then 'cancelado' else 'alteracao' end`,
+        vistoRevisao: sql`case when ${cancelado} then coalesce(${producaoPedido.canceladoEm}, ${producaoPedido.criadoEm}) else ${producaoPedido.alteradoEm} end`,
+      })
       .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.id, cartaoId), doEvento, aindaNaoVisto))
       .returning();
     if (!c) {
@@ -4238,6 +4279,8 @@ export class ProducaoPedidoService {
           cards: ativos.length,
           avancos: avancados,
           concluidos: quantos('concluido'),
+          // KDS-R3-04, rodada 4: o cancelado no meio do lote é contado à parte (não é um "finalizado").
+          cancelados: quantos('cancelado'),
           encaminhados: quantos('encaminhado'),
           parados: quantos('parado'),
           canal: opts.canal ?? 'todos',
@@ -4590,8 +4633,11 @@ export class ProducaoPedidoService {
            set status = 'entregue', entregue_em = coalesce(pp.entregue_em, now()), updated_at = now()
          where pp.id in (
                  select c.id from producao_pedido c
-                  where c.status in ('recebido', 'preparo', 'pronto') and c.comanda_id is not null
-                    and c.criado_em > now() - interval '3 days' ${filtro}
+                  -- Pela SITUAÇÃO, sem janela de tempo (auditoria do KDS, rodada 4 — KDS-R1-04): a janela de 3 dias deixava o cartão
+                  -- de 80 h (a loja que ficou dias sem conexão e devolveu o cartão em preparo de um pedido que já saiu) em preparo
+                  -- para sempre. A pendência real é o filtro (V84): só o cartão em andamento de um pedido que já saiu; o lote segue
+                  -- limitado a 500 e o próximo minuto pega o resto.
+                  where c.status in ('recebido', 'preparo', 'pronto') and c.comanda_id is not null ${filtro}
                     and exists (select 1 from pedido_externo pe
                                  where pe.tenant_id = c.tenant_id and pe.comanda_id = c.comanda_id
                                    and pe.canal is distinct from 'totem' and pe.canal is distinct from 'gogem'
@@ -5058,18 +5104,18 @@ export class ProducaoPedidoService {
             `A rota mudou em outra tela depois que você a abriu (${dif.join('; ')}). Nada foi gravado: abra a rota de novo e refaça a sua mudança.`,
           );
       } else if (guardada) {
-        // A TELA ANTERIOR AO KDS-R2-09 (sem a leitura que ela abriu — rodada 3): duas abas antigas, a 1ª mudou o "vai para" e
-        // a 2ª só renomeou a etapa mandando a rota inteira que tinha lido — a rota voltava, calada. Sem a base, a rota JÁ
-        // GUARDADA só aceita renomear (a mesma ordem e o mesmo "vai para" de agora: a mudança parcial, sem desfazer nada);
-        // mudar a ordem ou o "vai para" pede a tela atualizada.
+        // A TELA ANTERIOR AO KDS-R2-09 (sem a leitura que ela abriu): duas abas antigas, a 1ª mudou o "vai para" e a 2ª só
+        // renomeou a etapa mandando a rota inteira que tinha lido — a rota voltava, calada (rodada 3). E SÓ RENOMEAR também
+        // perdia (rodada 4): [Chapa, Final] → [Grelha, Final] numa aba e → [Chapa, Expedição] na outra; a 2ª gravação trocava a
+        // lista inteira e o "Grelha" sumia — sem a leitura, não há como saber qual etapa a tela mudou. Com a rota JÁ guardada,
+        // a tela sem a leitura não grava: 409 com a rota gravada, para recarregar e refazer (a 1ª configuração, sem nada
+        // guardado, segue valendo). V149.
         const kdsAgora = await this.kdsDaRota(tenantId, loja, tx);
-        const atual = rotaDaLoja(guardada, kdsAgora);
-        const mesmaOrdem = JSON.stringify(conf.etapas.map((e) => e.kds)) === JSON.stringify(atual.map((e) => e.kds));
-        const mesmoVai = kdsAgora.every((k) => (conf.vai[k.id] ?? null) === (k.proximoKdsId ?? null));
-        if (!mesmaOrdem || !mesmoVai)
-          throw new ConflictException(
+        throw new ConflictException({
+          message:
             'Esta tela da Rota da cozinha está desatualizada (é de antes da última atualização do Regem). Nada foi gravado: recarregue a página (F5) e refaça a mudança.',
-          );
+          gravada: { etapas: rotaDaLoja(guardada, kdsAgora), vai: Object.fromEntries(kdsAgora.map((k) => [k.id, k.proximoKdsId ?? null])) },
+        });
       }
       const vaiDaLoja: Record<string, string | null> = {};
       // A empresa que VOLTOU a ter uma loja só (de passagem P-02): a Rota grava no cadastro, mas o `vai:<loja>` antigo do
@@ -5327,13 +5373,13 @@ export class ProducaoPedidoService {
   }
 
   // Cartão que a fila do KDS mostra: os abertos das últimas 12 horas (a encomenda cujo horário ainda não passou fica) e os
-  // cancelados recentes (riscados por um tempo) — até alguém dar "Ciente" neles (o "Visto" DEPOIS do cancelamento; o de uma
-  // alteração anterior não conta). A MESMA janela na fila de cada KDS e na do despacho.
+  // cancelados recentes (riscados por um tempo) — até alguém dar "Ciente" neles (o Visto DO CANCELAMENTO; o de uma alteração
+  // não conta, nem dado depois pelo relógio — KDS-R1-02, mig 536). A MESMA janela na fila de cada KDS e na do despacho.
   private janelaDaFila(): SQL {
     return sql`(${this.ativosNaJanela()}
            or (status = 'cancelado'
                and coalesce(cancelado_em, criado_em) > now() - interval '${sql.raw(String(JANELA_ACAO_MIN))} minutes'
-               and (producao_pedido.visto_em is null or producao_pedido.visto_em < coalesce(cancelado_em, criado_em))))`;
+               and not ${sql.raw(sqlVistoCobreCancelado('producao_pedido'))}))`;
   }
 
   // Os cartões EM ANDAMENTO que ainda contam: das últimas 12 h (ou a encomenda cujo horário ainda não passou). A mesma
@@ -5362,9 +5408,14 @@ export class ProducaoPedidoService {
       .from(equipamento)
       .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.tipo, 'kds')));
     const nomes = new Map<string, string>(telas.map((t) => [t.id, t.nome]));
-    // O caminho pelo "vai para" DESTA loja: o KDS da rede segue o ajuste da loja (KDS-R2-02).
+    // O caminho pelo "vai para" DESTA loja: o KDS da rede segue o ajuste da loja (KDS-R2-02). O "termina aqui" (vazio) da
+    // corrente da loja VALE — antes o `??` caía no cadastro da rede e o despacho da filial que escolheu "termina aqui" ainda
+    // listava a Chapa (auditoria do KDS, rodada 4 — KDS-R4-04). O cadastro só vale para a estação que a corrente não tem.
     const caminhoAte = (corrente: Map<string, TelaDaCorrente>) => [
-      ...kdsQueChegamA(k.id, new Map(telas.map((t) => [t.id, corrente.get(t.id)?.proximoKdsId ?? t.proximoKdsId ?? null]))),
+      ...kdsQueChegamA(
+        k.id,
+        new Map(telas.map((t) => [t.id, corrente.has(t.id) ? (corrente.get(t.id)!.proximoKdsId ?? null) : (t.proximoKdsId ?? null)])),
+      ),
     ];
     const corrente = await this.correnteDosKds(tenantId, unidadeId);
     const rota = caminhoAte(corrente);
@@ -5506,12 +5557,13 @@ export class ProducaoPedidoService {
       situacao,
       estacoes,
       falta: estacoes.filter((e) => e.estado !== 'feito').map((e) => e.nome),
-      // No cancelado, os itens ficam (riscados na tela): é o que diz ao despacho o que não pôr na sacola.
-      itens: [
+      // No cancelado, os itens ficam (riscados na tela): é o que diz ao despacho o que não pôr na sacola. A MESMA linha da venda
+      // em dois cartões (o item que vai a duas estações) entra UMA vez (KDS-R4-01, `consolidarCopiasDaLinha`).
+      itens: consolidarCopiasDaLinha([
         ...(vivos.length ? vivos : ordem).flatMap((c) => c.itens ?? []),
         // Os itens só de papel (KDS-R1-07): marcados, para a tela poder mostrar que não passaram por KDS nenhum.
         ...(vivos.length ? papel : []).flatMap((c) => (c.itens ?? []).map((i: any) => ({ ...i, soPapel: true }))),
-      ],
+      ]),
       cartoes: ordem.map((c) => ({ id: c.id, status: c.status, destinoEquipamentoId: c.destinoEquipamentoId })),
     };
   }

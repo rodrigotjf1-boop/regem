@@ -84,7 +84,7 @@ import { contadoresTcp, taxasTcp } from './tcp-taxas.mjs';
 import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
 import { passoDoAgendamento, reservarVez, liberarVez, gravarPedido, apagarPedidoDe, dispararTarefa } from './reserva-atualizacao.mjs';
 import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo, lotesDasEntradas, paginaMenor, TETO_ENTRADAS_POR_ENVIO } from './custo-da-nuvem.mjs';
-import { sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
+import { sqlCancelarCartoesSemItens, sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
@@ -539,6 +539,16 @@ function condicaoSobrescrever(tabela, cols) {
   // Quantas passagens por estação o cartão tem (`producao_pedido.estacoes`, mig 334) — vazio ou torto conta zero. Aqui dentro
   // porque a função é avaliada sozinha pelos testes.
   const nPassagens = (expr) => `jsonb_array_length(case when jsonb_typeof(${expr}) = 'array' then ${expr} else '[]'::jsonb end)`;
+  // `a` está numa etapa MAIS ADIANTADA que `b` na MESMA estação — as mesmas passagens e o mesmo destino, as duas em andamento
+  // (KDS-R4-02). Aqui dentro pelo mesmo motivo do `nPassagens`. O MESMO texto no envio (sync.service).
+  const etapaNaMesmaEstacao = (a, b) => {
+    const etapa = (t) => `(case ${t}.status when 'recebido' then 1 when 'preparo' then 2 when 'pronto' then 3 else 0 end)`;
+    return (
+      `${a}.status in ('recebido','preparo','pronto') and ${b}.status in ('recebido','preparo','pronto')` +
+      ` and ${nPassagens(`${a}.estacoes`)} = ${nPassagens(`${b}.estacoes`)}` +
+      ` and ${a}.destino_equipamento_id is not distinct from ${b}.destino_equipamento_id and ${etapa(a)} > ${etapa(b)}`
+    );
+  };
   const revogacao = tabela === 'equipamento' && cols.has('revogado_em');
   // CADASTRO DA LOJA (fase 3B): o que a NUVEM excluiu (`deleted_at`) ou bloqueou/desligou (colaborador) vale AQUI mesmo
   // com a cópia local "mais nova" — a loja pode ter mexido na pessoa antes de o bloqueio descer. A nuvem recusa a cópia
@@ -590,6 +600,13 @@ function condicaoSobrescrever(tabela, cols) {
         vence.push(
           `(excluded.updated_at = ${q(tabela)}.updated_at and ${nPassagens('excluded.estacoes')} = ${nPassagens(`${q(tabela)}.estacoes`)} and ${ordemDoCartao('excluded')} > ${ordemDoCartao(q(tabela))})`,
         );
+        // NA MESMA ESTAÇÃO, A ETAPA SÓ ANDA (auditoria do KDS, rodada 4 — KDS-R4-02): a Chapa daqui deu o Visto e iniciou o preparo;
+        // a cópia da nuvem, ainda "recebido", ganhou um Visto depois (a data dela ficou mais nova) e descia pela data — o cartão
+        // voltava de "em preparo" para "recebido" nas duas pontas. Com as MESMAS passagens e a MESMA estação, a etapa mais
+        // adiantada (recebido < em preparo < pronto) vence mesmo mais velha; a menos adiantada não desfaz a daqui (abaixo). O
+        // Visto, a alteração e o começo do preparo se mesclam à parte (`mescla-do-kds.mjs`). O MESMO texto no envio
+        // (sync.service, `etapaAdianteVence`).
+        vence.push(`(${etapaNaMesmaEstacao('excluded', q(tabela))})`);
       }
     }
     // O ITEM TIRADO DO PEDIDO NÃO VOLTA À PRODUÇÃO (KDS-R1-03): o "removido" da nuvem vence mesmo mais velho. Nenhum caminho
@@ -670,6 +687,9 @@ function condicaoSobrescrever(tabela, cols) {
   // estado final (entregue/cancelado, regra própria abaixo). Mesma regra no envio (sync.service, `naoVoltaEstacao`).
   if (tabela === 'producao_pedido' && cols.has('status') && cols.has('estacoes')) {
     cond.push(`not (${nPassagens(`${q(tabela)}.estacoes`)} > ${nPassagens('excluded.estacoes')} and excluded.status not in ('entregue','cancelado'))`);
+    // E a etapa dada AQUI na mesma estação não volta por uma cópia menos adiantada (KDS-R4-02). Mesma regra no envio
+    // (sync.service, `naoVoltaEtapa`).
+    if (cols.has('destino_equipamento_id')) cond.push(`not (${etapaNaMesmaEstacao(q(tabela), 'excluded')})`);
   }
   // E o item que a loja tirou ("removido") não volta por uma cópia da nuvem sem a remoção (KDS-R1-03).
   if (tabela === 'producao_pedido_item' && cols.has('status')) {
@@ -690,10 +710,23 @@ function condicaoSobrescrever(tabela, cols) {
 // por cima, soltava a venda e o cartão daqui do pedido — ninguém mais os achava para desfazer. Nenhum caminho do app
 // esvazia o `comanda_id` de um pedido (a reserva do aceite só volta com ele vazio): vazio na nuvem = "lá não sei", não
 // "desfiz o vínculo".
-function valorDaNuvem(tabela, k) {
+function valorDaNuvem(tabela, k, cols) {
   if (tabela === 'pedido_externo' && k === 'comanda_id') return `coalesce(excluded.${q(k)}, ${q(tabela)}.${q(k)})`;
-  // O Visto do cartão e o "Ciente" do aviso se mesclam coluna a coluna (KDS-R1-18/R1-28, `mescla-do-kds.mjs`).
-  return valorMescladoDoKds(tabela, k) ?? `excluded.${q(k)}`;
+  // O Visto do cartão e o "Ciente" do aviso se mesclam coluna a coluna (KDS-R1-18/R1-28, `mescla-do-kds.mjs`). `cols` = as
+  // colunas daqui: o recibo do Visto por evento (mig 536, KDS-R1-02) e o tempo da alteração entram só se a tabela os tem.
+  return valorMescladoDoKds(tabela, k, cols) ?? `excluded.${q(k)}`;
+}
+
+// O cartão que a mescla deixou sem nenhum item vivo é cancelado na MESMA transação (KDS-R4-03, `sqlCancelarCartoesSemItens`):
+// os cartões dos itens (ou os cartões) que acabaram de chegar. A fila do KDS daqui relê a cada 30 s.
+async function cancelarCartoesSemItens(tabela, rows, exec, cols) {
+  if (tabela !== 'producao_pedido_item' && tabela !== 'producao_pedido') return;
+  if (tabela === 'producao_pedido_item' && !cols.has('pedido_id')) return;
+  const ids = rows.map((r) => (tabela === 'producao_pedido' ? r?.id : r?.pedido_id)).filter((x) => x != null);
+  const cancelar = sqlCancelarCartoesSemItens(ids);
+  if (!cancelar) return;
+  const r = await exec.query(cancelar.text, cancelar.values);
+  if (r?.rowCount) console.log(`Sync: ${r.rowCount} cartão(ões) do KDS sem item vivo depois da mescla — cancelado(s) (KDS-R4-03).`);
 }
 
 // exec = executor da query: `pool` no pull/restore normal; um CLIENT de transação no
@@ -716,7 +749,7 @@ async function upsertLocal(tabela, row, exec = pool, condicaoExtra = null) {
     );
     return;
   }
-  const setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k)}`).join(',')}`;
+  const setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k, cols)}`).join(',')}`;
   // LWW no PULL: só sobrescreve o local se a linha da nuvem for ESTRITAMENTE mais
   // nova (updated_at). Antes o update era incondicional → uma linha velha da nuvem
   // apagava um estado mais recente do edge (causa do dashboard/espelho inconsistente).
@@ -732,8 +765,9 @@ async function upsertLocal(tabela, row, exec = pool, condicaoExtra = null) {
   const custo = sqlCustoDaNuvem(tabela, [row]);
   if (custo) await exec.query(custo.text, custo.values);
   // O Visto e o "Ciente" da cópia mais velha da nuvem entram só nessas colunas (KDS-R1-18/R1-28, `mescla-do-kds.mjs`).
-  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, [row]) : null;
+  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, [row], cols) : null;
   if (mescla) await exec.query(mescla.text, mescla.values);
+  await cancelarCartoesSemItens(tabela, [row], exec, cols);
   return r?.rowCount ?? 0; // 0 = a cópia daqui era mais nova (ou terminal): nada mudou
 }
 
@@ -773,7 +807,7 @@ async function upsertLote(tabela, rows, exec = pool) {
   if (!setCols.length) {
     setSql = 'do nothing';
   } else {
-    setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k)}`).join(',')}${condicaoSobrescrever(tabela, cols)}`;
+    setSql = `do update set ${setCols.map((k) => `${q(k)}=${valorDaNuvem(tabela, k, cols)}`).join(',')}${condicaoSobrescrever(tabela, cols)}`;
   }
   await exec.query(
     `insert into ${q(tabela)} (${keys.map(q).join(',')}) values ${ph.join(',')} on conflict (id) ${setSql}`,
@@ -782,8 +816,9 @@ async function upsertLote(tabela, rows, exec = pool) {
   // O custo médio da nuvem vale mesmo com a linha daqui mais nova (EST-R2-01, `custo-da-nuvem.mjs`).
   const custo = sqlCustoDaNuvem(tabela, rows);
   if (custo) await exec.query(custo.text, custo.values);
-  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, rows) : null;
+  const mescla = cols.has('visto_em') || cols.has('ciente_em') ? sqlMesclaDoKds(tabela, rows, cols) : null;
   if (mescla) await exec.query(mescla.text, mescla.values);
+  await cancelarCartoesSemItens(tabela, rows, exec, cols);
   return rows.length;
 }
 
