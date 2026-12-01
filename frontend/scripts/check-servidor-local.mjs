@@ -446,6 +446,79 @@ try {
     assert.match(reg, /dataset\.offline = 'pronto'/);
   });
 
+  // ===== Terminal de ponto (rodada 5 do edge): API fora ≠ "PIN inválido" e ≠ "Servidor online" =====
+  // `PONTO_DO_TESTE` = outra page.tsx do Ponto (ex.: a antiga, para provar que reprova nela).
+  const PP = await carregar(join(src, 'app', 'terminal', 'ponto', 'pin-do-ponto.ts'), 'pin-do-ponto.mjs');
+  const paginaPonto = readFileSync(process.env.PONTO_DO_TESTE || join(src, 'app', 'terminal', 'ponto', 'page.tsx'), 'utf8');
+  const BASE = 'https://regem.local:3002/api/v1';
+  const LOJA = '11111111-1111-4111-8111-111111111111';
+  const jsonR = (status, corpo) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
+
+  await caso('Ponto: com a API fora (sem resposta, 5xx, proxy, sem sessão no corpo) a tela NÃO diz "PIN inválido" nem "Servidor online"', async () => {
+    // A tela do Ponto confere o PIN pela função que separa "não conferido" de "recusado" (antes: catch → "PIN inválido.").
+    assert.ok(!paginaPonto.includes('api.pinLogin('), 'a tela ainda confere o PIN pelo req (todo erro vira "PIN inválido" e o 401 leva ao /entrar)');
+    assert.ok(!/setErro\('PIN inválido\.'\)/.test(paginaPonto), 'a tela ainda escreve "PIN inválido." para qualquer falha');
+    assert.match(paginaPonto, /conferirPin\(apiBase\(\), cfg!\.unidadeId, pin\)/);
+    // O indicador do topo vem da MEDIÇÃO da API, não só de navigator.onLine.
+    assert.ok(!/online \? 'Servidor online' : 'Servidor offline'/.test(paginaPonto), 'o topo ainda lê só navigator.onLine');
+    assert.match(paginaPonto, /estadoDoServidor\(online, servidor\)/);
+    assert.match(paginaPonto, /medirServidor\(\)/);
+    const semResposta = [
+      ['sem rede/recusa da conexão', async () => { throw new TypeError('Failed to fetch'); }],
+      ['proxy da loja reiniciando (502 texto)', async () => new Response('App iniciando, tente de novo em instantes.', { status: 502 })],
+      ['API com erro interno (500)', async () => jsonR(500, { message: 'Internal server error' })],
+      ['indisponível (503)', async () => jsonR(503, { message: 'Service Unavailable' })],
+      ['200 sem a sessão (página de um portal)', async () => new Response('<html>login do Wi-Fi</html>', { status: 200, headers: { 'content-type': 'text/html' } })],
+      // (o relógio do AbortSignal.timeout não segura o Node aberto: o setTimeout segura até o prazo vencer)
+      ['sem resposta no prazo', (_u, o) => new Promise((_ok, erro) => {
+        const segura = setTimeout(() => undefined, 5000);
+        o.signal.addEventListener('abort', () => { clearTimeout(segura); erro(o.signal.reason); });
+      })],
+    ];
+    for (const [nome, rede] of semResposta) {
+      const r = await PP.conferirPin(BASE, LOJA, '1234', rede, 50);
+      assert.equal(r.ok, false, nome);
+      assert.equal(r.falha.tipo, 'servidor', nome);
+      assert.ok(!/PIN inválido/.test(r.falha.mensagem), `${nome}: disse "PIN inválido"`);
+      assert.match(r.falha.mensagem, /não foi conferido/, nome);
+      // A tela anota "não respondeu" → o topo vira offline e o rodapé avisa.
+      assert.deepEqual(PP.estadoDoServidor(true, false), { texto: 'Servidor offline', ok: false, semConexao: true });
+    }
+    // Antes da primeira medição, o topo não afirma "online" (V153: não medido ≠ ok).
+    assert.deepEqual(PP.estadoDoServidor(true, null), { texto: 'Conferindo o servidor…', ok: false, semConexao: false });
+    assert.deepEqual(PP.estadoDoServidor(false, true), { texto: 'Servidor offline', ok: false, semConexao: true });
+    // A marcação que não chegou (rede/5xx) derruba o "online"; a recusa do servidor (4xx) não.
+    assert.equal(PP.falhaDoServidor({ status: 0, message: 'Sem conexão com o servidor. Verifique a internet.' }), true);
+    assert.equal(PP.falhaDoServidor({ status: 503 }), true);
+    assert.equal(PP.falhaDoServidor(new Error('Sem conexão com o servidor. Verifique a internet.')), true);
+    assert.equal(PP.falhaDoServidor({ status: 409, message: 'Marcação repetida' }), false);
+  });
+
+  await caso('Ponto (controle): com a API no ar, o PIN certo avança e a recusa do servidor diz o motivo dele', async () => {
+    const pedidos = [];
+    const certo = await PP.conferirPin(BASE, LOJA, '4321', async (u, o) => {
+      pedidos.push({ u, o });
+      return jsonR(201, { access_token: 'jwt-do-ponto', nome: 'Ana', matricula: '7' });
+    });
+    assert.equal(certo.ok, true);
+    assert.equal(certo.sessao.nome, 'Ana');
+    assert.equal(pedidos[0].u, `${BASE}/auth/pin`);
+    assert.equal(pedidos[0].o.method, 'POST');
+    assert.equal(pedidos[0].o.credentials, 'omit');
+    assert.deepEqual(JSON.parse(pedidos[0].o.body), { unidadeId: LOJA, pin: '4321' });
+    assert.equal(PP.estadoDoServidor(true, true).texto, 'Servidor online');
+    // PIN errado: o servidor conferiu e recusou (401) — "PIN inválido." e o servidor está no ar.
+    const errado = await PP.conferirPin(BASE, LOJA, '0000', async () => jsonR(401, { message: 'PIN inválido', statusCode: 401 }));
+    assert.deepEqual(errado, { ok: false, falha: { tipo: 'recusado', mensagem: 'PIN inválido.' } });
+    // Bloqueio por tentativas (403): o texto do servidor.
+    const bloqueio = await PP.conferirPin(BASE, LOJA, '0000', async () => jsonR(403, { message: 'Muitas tentativas de PIN. Tente novamente em 15 minutos.' }));
+    assert.deepEqual(bloqueio, { ok: false, falha: { tipo: 'recusado', mensagem: 'Muitas tentativas de PIN. Tente novamente em 15 minutos.' } });
+    // Limite de chamadas (429): nunca o texto cru do Throttler (ERR-514).
+    const limite = await PP.conferirPin(BASE, LOJA, '0000', async () => jsonR(429, { message: 'ThrottlerException: Too Many Requests' }));
+    assert.equal(limite.falha.tipo, 'limite');
+    assert.ok(!/Throttler/.test(limite.falha.mensagem));
+  });
+
   console.log(`check:servidor-local — ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
