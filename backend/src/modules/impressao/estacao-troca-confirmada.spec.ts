@@ -58,8 +58,9 @@ function certificadoDoServidor(ca: ReturnType<typeof autoridade>) {
   return { key: k.privadaPem, cert: forge.pki.certificateToPem(c) };
 }
 
-// O servidor da loja falso; `lento.ms` atrasa a resposta do /ping (o endereço antigo que demora a responder).
-function servidorDaLoja(tls: { key: string; cert: string }) {
+// O servidor da loja falso; `lento.ms` atrasa a resposta do /ping (o endereço antigo que demora a responder). `versao`: a que o
+// /ping devolve (EDGE-R5-10 separa a versão do antigo da do novo).
+function servidorDaLoja(tls: { key: string; cert: string }, versao = 'teste') {
   const lento = { ms: 0 };
   const pedidos: string[] = [];
   const srv = https.createServer(tls, async (req, res) => {
@@ -73,7 +74,7 @@ function servidorDaLoja(tls: { key: string; cert: string }) {
     };
     if (url.pathname === '/api/v1/ping') {
       if (lento.ms) await espera(lento.ms);
-      return json(200, { regem: true, edge: true, versao: 'teste', banco: true });
+      return json(200, { regem: true, edge: true, versao, banco: true });
     }
     if (url.pathname === '/api/v1/impressao/pendentes') {
       await espera(300);
@@ -222,6 +223,111 @@ describe('estação de impressão: a troca confirmada vence a busca em curso (ED
       const antes = novo.pedidos.filter((x) => x === '/api/v1/impressao/pendentes').length;
       await esperar('a fila no endereço novo', async () => novo.pedidos.filter((x) => x === '/api/v1/impressao/pendentes').length > antes);
       expect(log).toMatch(/chegou depois de uma troca confirmada — descartado/);
+    } catch (err) {
+      console.error(log);
+      throw err;
+    }
+  });
+});
+
+// EDGE-R5-10 (auditoria do edge, rodada 5, 01/12/2026): o "Testar conexão" do ícone começa no servidor .10 (lento); no meio,
+// quem está no PC confirma .12; a resposta do teste de .10 chega DEPOIS. O endereço em uso ficava .12, mas o painel passava a
+// mostrar o IP .10, a versão do .10 e a latência dele (sobrescrevendo a do .12) — e o ícone preenche o próximo "Trocar
+// endereço" com esse IP. Agora toda medição (teste do ícone, batida, fila, vigia) leva a GERAÇÃO da conexão em que saiu; a que
+// volta depois de uma troca confirmada é descartada antes de pintar IP, versão ou latência.
+describe('estação de impressão: o teste atrasado do endereço antigo não pinta o painel (EDGE-R5-10, processo real)', () => {
+  const caLoja = autoridade('Regem Edge CA');
+  const tls = certificadoDoServidor(caLoja);
+  let antigo: ReturnType<typeof servidorDaLoja>; // .10 da auditoria
+  let novo: ReturnType<typeof servidorDaLoja>; // .12 da auditoria
+  let P = 0;
+  const processos: ChildProcess[] = [];
+  const pastas: string[] = [];
+
+  beforeAll(async () => {
+    antigo = servidorDaLoja(tls, 'versao-do-10');
+    await ouvir(antigo.srv, 0, '127.0.0.10');
+    P = (antigo.srv.address() as net.AddressInfo).port;
+    novo = servidorDaLoja(tls, 'versao-do-12');
+    await ouvir(novo.srv, P, '127.0.0.12');
+  });
+
+  afterAll(async () => {
+    for (const p of processos) p.kill();
+    await espera(300);
+    for (const s of [antigo?.srv, novo?.srv]) if (s?.listening) await fechar(s);
+    for (const d of pastas) rmSync(d, { recursive: true, force: true });
+  });
+
+  it('o IP, a versão e a latência do painel ficam os do .12 confirmado; a resposta do teste diz que foi descartada', async () => {
+    const raiz = mkdtempSync(join(tmpdir(), 'regem-estacao-r510-'));
+    pastas.push(raiz);
+    mkdirSync(join(raiz, 'certs'));
+    const caArq = join(raiz, 'certs', 'servidor-ca.pem');
+    writeFileSync(caArq, caLoja.pem);
+    writeFileSync(
+      join(raiz, '.env.local'),
+      [`REGEM_API=https://127.0.0.10:${P}/api/v1`, `REGEM_CA=${caArq}`, `ESTACAO_ID=${randomUUID()}`, 'ESTACAO_SEGREDO=segredo-1', 'ESTACAO_NOME=estacao r5-10', ''].join('\r\n'),
+    );
+    writeFileSync(join(raiz, 'hosts'), '10.1.1.1 intranet.empresa\r\n', 'latin1');
+    const painel = await portaLivre();
+    const nuvemMorta = await portaLivre();
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const k of Object.keys(env)) if (/^(REGEM_|ESTACAO_|EDGE_)/.test(k)) delete env[k];
+    Object.assign(env, {
+      ESTACAO_RAIZ: raiz,
+      ESTACAO_PAINEL_PORTA: String(painel),
+      ESTACAO_HOSTS_ARQ: join(raiz, 'hosts'),
+      ESTACAO_API_NUVEM: `http://127.0.0.1:${nuvemMorta}/api/v1`,
+      ESTACAO_REDE_TESTE: '127.0.0.10,127.0.0.12',
+      ESTACAO_SEM_CIFRA: '1',
+      ESTACAO_BATIDA_MS: '600000', // só a batida da partida: a latência do painel vem do teste (como na auditoria)
+      REGEM_PORTA_API: String(P),
+      REGEM_PORTA_WEB: String(P),
+      APP_VERSION: 'teste-r5-10',
+      ESTACAO_CONFIAR_CA_ARQ: join(raiz, 'windows-confiou.pem'),
+    });
+    const p = spawn(process.execPath, [ESTACAO], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    processos.push(p);
+    let log = '';
+    p.stdout!.on('data', (d) => (log += d));
+    p.stderr!.on('data', (d) => (log += d));
+    try {
+      const chave = await esperar('a chave do painel', async () => existsSync(join(raiz, 'painel.key')) && readFileSync(join(raiz, 'painel.key'), 'utf8').trim(), 15_000);
+      const pedir = (metodo: string, caminho: string, corpo?: unknown) =>
+        new Promise<any>((ok, erro) => {
+          const dados = corpo === undefined ? null : Buffer.from(JSON.stringify(corpo));
+          const req = http.request(
+            { host: '127.0.0.1', port: painel, path: caminho, method: metodo, headers: { 'x-painel-chave': chave, ...(dados ? { 'content-type': 'application/json', 'content-length': dados.length } : {}) } },
+            (res) => {
+              let t = '';
+              res.on('data', (d) => (t += d));
+              res.on('end', () => ok({ status: res.statusCode, ...JSON.parse(t || '{}') }));
+            },
+          );
+          req.on('error', erro);
+          if (dados) req.write(dados);
+          req.end();
+        });
+      await esperar('a fila chegar ao .10', async () => antigo.pedidos.includes('/api/v1/impressao/pendentes'));
+      // "Testar conexão" no .10, que agora demora (a auditoria: 350 ms; aqui 1,5 s para a troca caber no meio com folga).
+      antigo.lento.ms = 1500;
+      const pingsAntes = antigo.pedidos.filter((x) => x === '/api/v1/ping').length;
+      const teste = pedir('POST', '/testar');
+      await esperar('o teste chegar ao .10', async () => antigo.pedidos.filter((x) => x === '/api/v1/ping').length > pingsAntes);
+      // No meio, quem está no PC confirma o .12 (rápido).
+      const troca = await pedir('POST', '/servidor', { endereco: '127.0.0.12', usar: true });
+      expect(troca).toMatchObject({ ok: true, usado: true, endereco: '127.0.0.12', versao: 'versao-do-12' });
+      // A resposta do teste do .10 chega depois da troca.
+      const r = await teste;
+      const s = await pedir('GET', '/estado');
+      // antes: alvo .12, mas ip .10, versaoServidor "versao-do-10" e latenciaMs ~1500 (a do teste antigo)
+      expect(s.conexao).toMatchObject({ alvo: '127.0.0.12', configurado: '127.0.0.12', ip: '127.0.0.12', versaoServidor: 'versao-do-12' });
+      expect(s.conexao.latenciaMs).toBeLessThan(1000);
+      expect(s.conexao.ultimoIp).toBe('127.0.0.12');
+      // O ícone recebe a medição do .10 marcada como descartada (e o endereço em uso agora), não um "ligado ao .10".
+      expect(r).toMatchObject({ ok: true, alvo: '127.0.0.10', descartado: true, agora: '127.0.0.12' });
+      expect(log).toMatch(/medição de 127\.0\.0\.10 chegou depois de uma troca confirmada — descartada/);
     } catch (err) {
       console.error(log);
       throw err;

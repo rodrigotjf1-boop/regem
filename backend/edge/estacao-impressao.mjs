@@ -386,7 +386,12 @@ async function testarHost(host, timeoutMs = 3000) {
   }
 }
 
-function marcarResposta(t) {
+// EDGE-R5-10 (auditoria do edge, rodada 5): `geracao` = a da conexão quando a medição SAIU. O "Testar conexão" do .10 que
+// respondia depois de o operador confirmar .12 pintava o IP, a versão e a latência do .10 no painel (o endereço em uso ficava
+// .12) — e o ícone preenche o próximo "Trocar endereço" com esse IP. Confirmada outra troca depois da saída, a medição não
+// pinta nada (devolve false); quem chama captura a geração ANTES de esperar a resposta.
+function marcarResposta(t, geracao) {
+  if (geracao !== geracaoDaConexao) return false;
   conexao.ultimaResposta = new Date().toISOString();
   if (t?.ip) {
     conexao.ip = t.ip;
@@ -394,6 +399,7 @@ function marcarResposta(t) {
   }
   if (Number.isFinite(t?.ms)) conexao.latenciaMs = t.ms;
   if (t?.versao) conexao.versaoServidor = t.versao;
+  return true;
 }
 
 // O IP do servidor que a nuvem conhece (o servidor manda a cada minuto). Precisa da credencial da
@@ -459,7 +465,7 @@ async function usarServidor(host, como, teste, geracao = geracaoDaConexao) {
   const antes = conexao.alvo;
   apontarPara(host);
   conexao.como = como;
-  marcarResposta(teste);
+  marcarResposta(teste, geracao);
   if (ehIpv4(host)) {
     // A busca só chega ao último IP, à nuvem ou à varredura depois de o nome falhar; quando o IP é o
     // configurado ou o digitado, o nome é testado agora (com o nome respondendo, o hosts fica como está).
@@ -470,7 +476,7 @@ async function usarServidor(host, como, teste, geracao = geracaoDaConexao) {
       if (!vale()) return descartar();
       if (deNovo.ok) {
         apontarPara(NOME_DO_SERVIDOR);
-        marcarResposta(deNovo);
+        marcarResposta(deNovo, geracao);
       }
     }
   }
@@ -532,9 +538,15 @@ function procurar(motivo, { forcar = false, peloIcone = false } = {}) {
 async function testarAgora() {
   const alvo = conexao.alvo;
   if (!alvo) return { ok: false, motivo: 'a estação não sabe o endereço do servidor — digite o endereço ou pareie com um código' };
+  const geracao = geracaoDaConexao; // EDGE-R5-10: a troca confirmada no meio do teste vence a resposta dele
   const t = await testarHost(alvo);
+  if (geracao !== geracaoDaConexao) {
+    // Nem pinta o painel nem procura: o endereço em uso é o confirmado. O ícone diz que o teste foi do endereço anterior.
+    console.warn(`  servidor da loja: a medição de ${alvo} chegou depois de uma troca confirmada — descartada`);
+    return { ...t, alvo, descartado: true, agora: conexao.alvo };
+  }
   if (t.ok) {
-    marcarResposta(t);
+    marcarResposta(t, geracao);
     return { ...t, alvo };
   }
   if (!CA) return { ...t, alvo };
@@ -819,12 +831,13 @@ async function bater() {
   try {
     const inicio = Date.now();
     const vez = ordemDaLista.comecar(); // a vez é de quando a leitura SAI para o servidor
+    const geracao = geracaoDaConexao; // EDGE-R5-10: a batida que saiu para o endereço anterior não pinta o painel
     const r = await api('POST', '/impressao/estacao/batida', { versao: VERSAO, maquina: MAQUINA, impressoras: impressorasDoWindows, estados: lista }, 15000);
     if (r.status === 401) {
       marcarRecusa(r);
       return false;
     }
-    if (r.status < 500) marcarResposta({ ip: r.ip, ms: Date.now() - inicio }); // o tempo de resposta que o ícone mostra
+    if (r.status < 500) marcarResposta({ ip: r.ip, ms: Date.now() - inicio }, geracao); // o tempo de resposta que o ícone mostra
     // As impressoras ligadas nesta estação (o painel mostra cada uma, mesmo antes do primeiro cupom).
     if (r.status < 300 && Array.isArray(r.json?.impressoras)) {
       // A lista de uma leitura pedida DEPOIS já foi aplicada: ela é a mais nova (true — a lista que vale está em uso).
@@ -863,6 +876,7 @@ function marcarRecusa(r) {
 let falhasSeguidas = 0;
 async function ciclo() {
   try {
+    const geracao = geracaoDaConexao; // EDGE-R5-10: a espera longa no endereço anterior não pinta o IP dele no painel
     const r = await api('POST', '/impressao/pendentes', { espera: 25, excluir: foraDaReserva() }, 45_000);
     if (r.status === 401) {
       marcarRecusa(r);
@@ -873,8 +887,7 @@ async function ciclo() {
     if (r.status >= 400) throw new Error(`fila HTTP ${r.status}`);
     Object.assign(contato, { ok: true, em: new Date().toISOString(), erro: null, recusada: false });
     const ipNovo = !!r.ip && r.ip !== ultimoIp;
-    marcarResposta({ ip: r.ip });
-    if (ipNovo) salvarConexao();
+    if (marcarResposta({ ip: r.ip }, geracao) && ipNovo) salvarConexao();
     const recebidoEm = relogioMonotono();
     for (const j of Array.isArray(r.json) ? r.json : []) {
       const chave = j.equipamentoId || '-';
@@ -1187,10 +1200,12 @@ subirPainel(); // antes do pareamento: é por ele que o ícone pareia quando o c
 let falhasSemPareamento = 0;
 async function vigiarSemPareamento() {
   if (API || !CA || !conexao.alvo || buscaEmAndamento) return;
+  const geracao = geracaoDaConexao; // EDGE-R5-10
   const t = await testarHost(conexao.alvo);
+  if (geracao !== geracaoDaConexao) return; // trocaram o endereço no meio: a medição era do anterior
   if (t.ok) {
     falhasSemPareamento = 0;
-    marcarResposta(t);
+    marcarResposta(t, geracao);
   } else if (++falhasSemPareamento >= 2) {
     void procurar('o servidor parou de responder');
   }
@@ -1210,8 +1225,10 @@ console.log(`Estação de impressão Regem ${VERSAO} — ${process.env.ESTACAO_N
 // O servidor responde no endereço configurado? Senão, procura antes de começar (o roteador pode ter
 // trocado o IP dele enquanto este PC estava desligado).
 if (modoLocal()) {
+  const geracao = geracaoDaConexao; // EDGE-R5-10: o painel já está de pé — uma troca no meio vence esta medição
   const t = await testarHost(conexao.alvo);
-  if (t.ok) marcarResposta(t);
+  if (geracao !== geracaoDaConexao) { /* o endereço confirmado no meio já vale */ }
+  else if (t.ok) marcarResposta(t, geracao);
   else await procurar('partida do serviço', { forcar: true });
 }
 await bater();

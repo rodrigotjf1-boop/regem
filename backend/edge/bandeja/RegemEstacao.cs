@@ -769,6 +769,14 @@ namespace Regem.Estacao
         {
             if (erro != null) { MessageBox.Show(erro, "Regem neste PC", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             Dictionary<string, object> cx = C.Conexao(estado);
+            // EDGE-R5-10: o teste saiu para o endereco anterior e voltou depois de uma troca confirmada - o servico nao pintou o
+            // painel com ele; aqui tambem nao vira "Ligado ao servidor" do endereco antigo.
+            if (E.Sim(r, "descartado"))
+            {
+                Balao("O endereco mudou durante o teste", string.Format("O teste de {0} terminou depois da troca para {1}: vale o endereco novo. Use \"Testar conexao\" de novo para medir o {1}.",
+                    E.Txt(r, "alvo"), E.Txt(r, "agora")), ToolTipIcon.Info);
+                return;
+            }
             if (E.Sim(r, "ok"))
             {
                 if (E.Sim(r, "nuvem"))
