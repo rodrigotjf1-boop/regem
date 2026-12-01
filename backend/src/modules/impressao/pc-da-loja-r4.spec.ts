@@ -61,7 +61,8 @@ describe('PC da loja e comandos da nuvem — auditoria de Impressão, rodada 4',
     // A gravação antiga do teste (id novo a cada execução) saiu.
     expect(s).not.toMatch(/insert into impressao_job \(tenant_id, unidade_id, equipamento_id, via, conteudo\)\s*values \(\$1, \$2, \$3, 'teste', \$4\)/);
     expect(s).toMatch(/const resposta = await enfileirarTesteDoComando\(\{/);
-    expect(s).toMatch(/SQL_DANFE_DO_COMANDO, \[alvo, minha, comandaId, conteudo, idDoJobDoComando\(comandoId, alvo\)\]/);
+    // Rodada 5 (IMP-R4-08): a DANFE pela função com teste (`enfileirarDanfeDoComando`), com o id só do comando.
+    expect(s).toMatch(/const resposta = await enfileirarDanfeDoComando\(\{/);
     expect(s).not.toMatch(/resultado = `teste enfileirado em \$\{n\} impressora\(s\)`/);
     const ramo = s.slice(s.indexOf("} else if (c.comando === 'testar_impressora' || c.comando === 'imprimir_danfe') {"), s.indexOf("} else if (c.comando === 'imprimir') {"));
     expect(ramo).toMatch(/if \(r\.esperar\) \{[\s\S]{0,300}esperaram\+\+;\s*continue;/);

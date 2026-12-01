@@ -46,16 +46,16 @@ import { carregarEnvLocal } from './decifrar-env.mjs';
 import { lerStatusDoBackup } from './marcador-backup.mjs';
 import { criarReconciliacao } from './sync-reconciliacao.mjs';
 import {
-  SQL_SEM_RESPONDER, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_JOB_DO_COMANDO,
-  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE, SQL_DANFE_DO_COMANDO,
+  SQL_SEM_RESPONDER, SQL_JOB_DO_COMANDO,
+  SQL_FILA_POR_IMPRESSORA, SQL_IMPRESSORAS_COM_AVISO, SQL_ESTACOES, SQL_IMPRESSORA_EXISTE,
 } from './impressao-fila.mjs';
 import {
   agoraDaNuvem,
   antesDeGravarOComando,
   ehFalhaPassageira,
+  enfileirarDanfeDoComando,
   enfileirarTesteDoComando,
   faltaNoComandoImprimir,
-  respostaDaDanfe,
   esperaDoTexto,
   esperaParaTexto,
   gravarSeMudou,
@@ -2627,21 +2627,25 @@ async function reportarTelemetria(origem, tipo, mensagem) {
 // comanda); sem impressora de cupom ativa o comando ESPERA até 20 min e depois vira erro com o motivo — antes era "executado"
 // ("sem impressora de cupom nesta loja") e a DANFE nunca saía, nem com a impressora reativada. Devolve { ok, resultado } ou
 // { esperar: true } (`respostaDaDanfe`).
+// Rodada 5 (IMP-R4-08): o id do trabalho é só do COMANDO (`idDaDanfeDoComando`) — trocar a impressora padrão entre a 1ª entrega
+// e a repetição não grava outra DANFE —, e o comando tratado deixa RECIBO, como o teste e o "imprimir" (`enfileirarDanfeDoComando`).
 const danfeSemDestinoDesde = new Map();
 async function imprimirDanfeLocal(dados, comandoId) {
-  const conteudo = dados?.conteudo;
-  const agora = Date.now();
-  if (!conteudo) return respostaDaDanfe({ temConteudo: false, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
-  const comandaId = dados?.comandaId ?? null;
-  const minha = (process.env.EDGE_UNIDADE_ID || '').trim() || null;
-  if (comandaId) {
-    const ja = await pool.query(SQL_DANFE_JA_NA_FILA, [comandaId]);
-    if (ja.rowCount) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
+  await carregarRecibos();
+  const resposta = await enfileirarDanfeDoComando({
+    query: (s, p) => pool.query(s, p),
+    minha: (process.env.EDGE_UNIDADE_ID || '').trim() || null,
+    dados,
+    comandoId,
+    agora: Date.now(),
+    semDestinoDesde: danfeSemDestinoDesde,
+    recibos: recibosDeComandos,
+  });
+  if (resposta.ok && comandoId) {
+    recibosDeComandos.set(String(comandoId), Date.now());
+    await gravarRecibos();
   }
-  const r = await pool.query(SQL_DANFE_ALVO, [comandaId, minha]);
-  const alvo = r.rows[0]?.id ?? null;
-  const gravou = alvo ? (await pool.query(SQL_DANFE_DO_COMANDO, [alvo, minha, comandaId, conteudo, idDoJobDoComando(comandoId, alvo)])).rowCount > 0 : false;
-  return respostaDaDanfe({ temConteudo: true, alvo, gravou, comandoId, agora, semDestinoDesde: danfeSemDestinoDesde });
+  return resposta;
 }
 
 // Comando 'testar_impressora' (nuvem→edge): a impressora vive na LAN (a nuvem não a

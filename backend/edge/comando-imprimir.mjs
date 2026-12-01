@@ -10,7 +10,9 @@
 //    com o motivo, até ela chegar. Enquanto espera, a impressora vai na lista `impressorasQueEsperam` à nuvem, que deixa os
 //    comandos dela de fora — pendentes, ocupariam a vez dos outros (a nuvem manda 10 por vez — V84).
 import { createHash, randomUUID } from 'node:crypto';
-import { SQL_TESTE_ALVOS, SQL_TESTE_INSERIR, SQL_IMPRESSORA_EXISTE } from './impressao-fila.mjs';
+import {
+  SQL_TESTE_ALVOS, SQL_TESTE_INSERIR, SQL_IMPRESSORA_EXISTE, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_DANFE_DO_COMANDO, SQL_JOB_EXISTE,
+} from './impressao-fila.mjs';
 
 //
 // Rodada 2 (29/11/2026):
@@ -376,4 +378,39 @@ export function respostaDaDanfe({ temConteudo, alvo, gravou, jaNaFila, comandoId
     ok: false,
     resultado: `não impresso: nenhuma impressora de cupom ativa nesta loja em ${Math.round(prazoMs / 60000)} min — ative ou cadastre uma em Equipamentos (a DANFE desta nota não sai sozinha depois)`,
   };
+}
+
+/**
+ * O id do trabalho da DANFE de um comando (IMP-R4-08, rodada 5): só o COMANDO — nunca a impressora de agora. A DANFE sem comanda
+ * vai para a impressora de cupom PADRÃO; com o id "comando + impressora", trocar a padrão entre a 1ª entrega e a repetição (a
+ * confirmação à nuvem se perdeu) dava outro id e outra DANFE. Com o id só do comando, o destino fica o do 1º aceite.
+ */
+export function idDaDanfeDoComando(comandoId) {
+  return idDoJobDoComando(comandoId, 'danfe');
+}
+
+/**
+ * O COMANDO "IMPRIMIR DANFE" NO SERVIDOR DA LOJA (saiu do `sync-daemon.mjs` para ter teste — rodada 5). A impressora: a que
+ * imprimiu o cupom desta venda; senão uma de cupom da loja (a padrão primeiro) — `SQL_DANFE_ALVO`. Não grava outra DANFE quando:
+ *  • o comando tem RECIBO (este servidor já o tratou; a confirmação à nuvem se perdeu);
+ *  • a comanda já tem DANFE na fila;
+ *  • o trabalho DESTE comando já está na fila (id só do comando — IMP-R4-08), impresso ou não, mesmo com a padrão trocada.
+ * `query(sql, params)` → { rows, rowCount }. Devolve { ok, resultado } ou { esperar: true } (`respostaDaDanfe`).
+ */
+export async function enfileirarDanfeDoComando({ query, minha, dados, comandoId, agora, semDestinoDesde, recibos }) {
+  const conteudo = dados?.conteudo;
+  if (!conteudo) return respostaDaDanfe({ temConteudo: false, comandoId, agora, semDestinoDesde });
+  if (comandoId && recibos?.has(String(comandoId))) {
+    semDestinoDesde?.delete(String(comandoId));
+    return { ok: true, resultado: 'já tratado por este servidor (o mesmo comando, repetido): não imprime de novo' };
+  }
+  const comandaId = dados?.comandaId ?? null;
+  const jaNaFila = (await query(SQL_JOB_EXISTE, [idDaDanfeDoComando(comandoId)])).rowCount > 0
+    || (comandaId ? (await query(SQL_DANFE_JA_NA_FILA, [comandaId])).rowCount > 0 : false);
+  if (jaNaFila) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde });
+  const alvo = (await query(SQL_DANFE_ALVO, [comandaId, minha ?? null])).rows[0]?.id ?? null;
+  const gravou = alvo
+    ? (await query(SQL_DANFE_DO_COMANDO, [alvo, minha ?? null, comandaId, conteudo, idDaDanfeDoComando(comandoId), idDoJobDoComando(comandoId, alvo)])).rowCount > 0
+    : false;
+  return respostaDaDanfe({ temConteudo: true, alvo, gravou, comandoId, agora, semDestinoDesde });
 }

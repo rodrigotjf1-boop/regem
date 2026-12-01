@@ -282,14 +282,21 @@ export const SQL_JOB_DO_COMANDO = `
 //  $1 = impressora.
 export const SQL_IMPRESSORA_EXISTE = `select 1 from equipamento where id = $1::uuid`;
 
-// DANFE de um comando da nuvem (IMP-R4-08/09, rodada 4): o id do trabalho vem do COMANDO e da impressora — o comando que volta
-// (a confirmação se perdeu) não grava outra DANFE nem quando a venda não tem comanda (a conferência por comanda não pega).
-//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho.
+// DANFE de um comando da nuvem (IMP-R4-08/09, rodada 4): o id do trabalho vem do COMANDO — o comando que volta (a confirmação
+// se perdeu) não grava outra DANFE nem quando a venda não tem comanda (a conferência por comanda não pega).
+// Rodada 5 (IMP-R4-08): o id era comando + impressora, e a impressora da DANFE sem comanda é a PADRÃO DE AGORA: trocada a padrão
+// entre a 1ª entrega e a repetição, saíam duas DANFEs. Agora o id é só do comando (`idDaDanfeDoComando`) — o destino fica o do
+// 1º aceite. $6 = o id antigo (comando + esta impressora): a DANFE gravada pela versão anterior também segura a repetição.
+//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho; $6 = id antigo.
 export const SQL_DANFE_DO_COMANDO = `
   insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo)
-  select $5::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e where e.id = $1::uuid
+  select $5::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e
+   where e.id = $1::uuid
+     and not exists (select 1 from impressao_job j where j.id = $6::uuid)
   on conflict (id) do nothing
   returning id`;
+// O trabalho deste id já está na fila (impresso ou não)?  $1 = id do trabalho.
+export const SQL_JOB_EXISTE = `select 1 from impressao_job where id = $1::uuid`;
 
 // O comando "testar impressora" (IMP-R4-08/09, rodada 4): as impressoras desta loja (e as sem loja) — TAMBÉM as desativadas,
 // para o servidor dizer à nuvem por que não saiu (antes ficavam de fora e o comando era "executado" com zero vias).
