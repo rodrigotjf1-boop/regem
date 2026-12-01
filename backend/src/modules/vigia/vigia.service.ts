@@ -1,7 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { Achado, LIMITES_DO_VIGIA, LimitesDoVigia, REGRAS_DO_VIGIA, ServidorVigiado, acharProblemas, semSinal } from './vigia.regras';
+import {
+  Achado, LIMITES_DO_VIGIA, LimitesDoVigia, REGRAS_DO_VIGIA, SemLeitura, ServidorVigiado, acharProblemas, leiturasAusentes, semSinal,
+} from './vigia.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -88,10 +90,14 @@ export class VigiaService {
     // 2. As regras. Um servidor com a linha torta não derruba a volta dos outros.
     const porChave = new Map<string, AchadoDoServidor>();
     const comSinal: string[] = [];
+    // EDGE-R4-09: o que a última batida não mediu — o episódio aberto dessa regra e alvo não fecha nesta volta.
+    const semLeitura: (SemLeitura & { tenantId: string })[] = [];
     let comErro = 0;
     for (const s of servidores) {
       try {
+        const ausentes = leiturasAusentes(s, agora, limites);
         if (!semSinal(s, agora, limites)) comSinal.push(s.equipamentoId);
+        for (const x of ausentes) semLeitura.push({ ...x, tenantId: s.tenantId });
         for (const a of acharProblemas(s, agora, limites))
           porChave.set(`${s.tenantId}|${a.regra}|${a.chave}`, { ...a, tenantId: s.tenantId, unidadeId: s.unidadeId ?? null, equipamentoId: s.equipamentoId });
       } catch (e: any) {
@@ -120,10 +126,14 @@ export class VigiaService {
       vistos = gravados.length - abertos;
     }
 
-    // 3b. Fecha o que sumiu — só dos servidores COM SINAL nesta volta (o sem sinal não diz nada sobre os outros problemas).
+    // 3b. Fecha o que sumiu — só dos servidores COM SINAL nesta volta (o sem sinal não diz nada sobre os outros problemas), e
+    //     só com a LEITURA da regra e do alvo nesta batida (EDGE-R4-09): o que não foi medido fica aberto, sem somar.
     let recuperados = 0;
     if (comSinal.length) {
-      const chaves = achados.map((a) => ({ tenantId: a.tenantId, regra: a.regra, chave: a.chave }));
+      const chaves = [
+        ...achados.map((a) => ({ tenantId: a.tenantId, regra: a.regra, chave: a.chave, prefixo: false })),
+        ...semLeitura.map((x) => ({ tenantId: x.tenantId, regra: x.regra, chave: x.chave, prefixo: !!x.prefixo })),
+      ];
       recuperados = this.linhas(
         await this.db.execute(sql`
           update vigia_incidente i
@@ -131,8 +141,9 @@ export class VigiaService {
            where i.situacao = 'aberto' and i.regra in (${regras})
              and i.equipamento_id in (select x::uuid from jsonb_array_elements_text(${JSON.stringify(comSinal)}::jsonb) as t(x))
              and not exists (
-               select 1 from jsonb_to_recordset(${JSON.stringify(chaves)}::jsonb) as a("tenantId" uuid, regra text, chave text)
-                where a."tenantId" = i.tenant_id and a.regra = i.regra and a.chave = i.chave)
+               select 1 from jsonb_to_recordset(${JSON.stringify(chaves)}::jsonb) as a("tenantId" uuid, regra text, chave text, prefixo boolean)
+                where a."tenantId" = i.tenant_id and a.regra = i.regra
+                  and (a.chave = i.chave or (a.prefixo and left(i.chave, length(a.chave)) = a.chave)))
              ${lista(sql`i.tenant_id`)}
           returning i.id`),
       ).length;

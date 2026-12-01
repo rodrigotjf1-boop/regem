@@ -43,8 +43,19 @@ página e a versão de cada um (a coluna do cursor, em milissegundo, como o envi
 tem mais velhos (a linha que ela apagou — exclusão registrada — não falta). O que falta sobe de novo pelo envio de sempre
 (o pai que falta vai para o reenvio, a recusa vai para a fila — os dois travam a limpeza); falta numa tabela que espera a
 reconciliação de colunas trava (código 2); a nuvem sem a rota, ou a resposta incompleta, sai 1 (o banco fica). As exclusões
-da loja (`sync_exclusao`) só entram com menos de 25 dias (a nuvem guarda 30). Guardado por
-`backend/src/modules/sync/descarga-r3.spec.ts` e, contra o `SyncService` de verdade, por `reinstalacao-simulada.spec.ts`.
+da loja (`sync_exclusao`) entram TODAS, com a linha alvo de cada uma (EDGE-R3-01, rodada 4, 30/11/2026 — a rodada 3 cortava
+em 25 dias e a de 26 dias que o cursor pulou ficava de fora): a nuvem decide pelo alvo — a exclusão que está lá não volta
+(nunca aplicada duas vezes); a que não está volta só se a linha ainda existe lá (nunca perdida, mesmo depois dos 30 dias da
+retenção); a linha criada lá DEPOIS da exclusão é uma recriação e fica. A nuvem antiga (sem `porAlvo` na resposta) só decide
+pelo id: a exclusão de mais de 25 dias que ela diz faltar não se prova e a descarga sai 1. Guardado por
+`backend/src/modules/sync/descarga-r3.spec.ts`, `edge-r4-sync.spec.ts` e, contra o `SyncService` de verdade, por
+`reinstalacao-simulada.spec.ts` e `edge-r4-sync.spec.ts`.
+
+**A exclusão que desce tira da fila a cópia que esperava o pai (EDGE-R4-01, rodada 4).** A linha que chega antes do pai fica
+na `sync_fila` ('orfao'; depois de 20 ciclos, 'descartado'). A exclusão dela que desce depois apagava só na tabela de destino
+(zero linhas) e a cópia continuava na fila: quando o pai chegava, a loja INSERIA a linha já excluída (o pagamento de R$ 17).
+Agora o `aplicarExclusoes` tira da fila, na mesma transação do cursor, as cópias da mesma linha (id, tabela, empresa) de versão
+igual ou anterior à exclusão; a mais nova (recriação posterior) fica. Guardado por `edge-r4-sync.spec.ts`.
 
 ## 2. Classificação
 
