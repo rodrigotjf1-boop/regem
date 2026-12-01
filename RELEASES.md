@@ -13,6 +13,9 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **A triagem — T1b-1, os sinais que o Regem confere (01/12; Q2 do atendente; sem migration).** O pedido atrasado, o endereço
+  com o pedido na rua, a alergia citada com o pedido na cozinha e as mensagens seguidas sem resposta sobem o nível do caso.
+  **Só nuvem** (o robô, a entrada do WhatsApp e o teste do atendente rodam na nuvem) — sem `.zip` próprio nem `.exe`.
 - **Auditoria do Financeiro, rodada 10 — num PR único (01/12; migration 535, nos dois lados, aplicada na nuvem em 01/12;
   ERR-1079, reincidência de ERR-1018, LIC-733, LIC-734).** TEF: cada parcela da venda tem no máximo uma cobrança em curso
   ou aprovada — a aba duplicada reaproveita a cobrança da outra, nova cobrança só depois da recusa confirmada e venda já

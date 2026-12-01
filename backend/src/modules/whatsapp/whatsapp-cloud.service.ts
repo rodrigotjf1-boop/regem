@@ -23,6 +23,7 @@ import {
 import { limparMarcasDoRobo } from './mensagens-do-robo';
 import { ChegadaService } from '../chegada/chegada.service';
 import { clienteRespondeu } from '../atendimento/abrir-chamado';
+import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
 import { avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
 import { portaoDaPortaria } from '../../common/aviso-da-portaria';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
@@ -1072,6 +1073,12 @@ export class WhatsappCloudService {
           // O cliente respondeu: o caso que esperava por ele volta para a fila da central (atendimento/abrir-chamado.ts).
           // Nunca rejeita — se falhar, a mensagem segue o caminho de sempre.
           await clienteRespondeu(this.db, (ev, p) => this.events?.emit(ev, p), cfg.tenantId, de);
+
+          // TRIAGEM (TR-12, mig 534): com o caso dele aberto, o cliente que manda mensagens seguidas sem resposta sobe para
+          // Muito urgente. Lê a conversa só se há caso aberto. Nunca rejeita.
+          await conferirMensagensSeguidas(this.db, (ev, p) => this.events?.emit(ev, p), cfg.tenantId, de, () =>
+            conversaRecenteOficial(this.db, cfg.tenantId, de),
+          );
 
           // O cliente perguntou pelo pedido ou reclamou de demora com o pedido a caminho: o entregador fica sabendo no
           // app (mig 391). Não tira a mensagem do robô. Nunca rejeita.

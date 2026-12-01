@@ -108,9 +108,21 @@ todas as recomendadas — Q-2 a Q-4, TR-1 a TR-13). **T1 (servidor, mig 534, ins
 - De volta para a fila (Passar sem pessoa, deixar de aguardar), o nível que a ESPERA alcançou vira a base e o relógio recomeça.
 - Os ajustes (`GET`/`PUT /atendimento/triagem`, gerente e presidente): os tempos-alvo em ordem, a subida e o teto, o aviso ao
   gerente por nível e os sinais ajustáveis; o que não vem fica (V16).
-- **Falta (T1b):** a rotina do aviso ao gerente (TR-13) e os detectores dos sinais que o robô ainda não manda (mensagens
-  seguidas, pedido atrasado, endereço com o pedido na rua, item faltando perto, alergia citada), e a simulação do teste do
-  atendente com o nível. **T2:** as telas (Central, ajustes, app de atendimento).
+- **T1 MESCLADA (#1570, `83dc7205`, 01/12) — mig 534 aplicada na nuvem antes do merge.**
+
+**T1b-1 (sem migration; só nuvem):** o Regem confere os sinais OBJETIVOS (`atendimento/sinais-do-caso.ts`) — ao abrir o caso
+pelo robô, o pedido atrasado (a mesma régua do aviso automático e do C3), o endereço novo com o pedido na rua e a alergia citada
+com o pedido ainda na cozinha (só a PALAVRA — nada interpreta a fala); na entrada da mensagem (API oficial e Evolution), com o
+caso aberto, as mensagens seguidas sem resposta (TR-12, pelos ajustes da loja; a junção de 3 s conta como uma). A soma segue a
+regra da T1 (vale o maior; depois da mudança à mão, só sinal novo). A posição simulada do teste do atendente conta pelo nível.
+Os outros sinais da tabela (Pix pago e o pedido não confirmado, cobrança em dobro, entregador na porta, item faltando com o
+entregador perto) a IA propõe pela conversa até o Regem ter como conferir cada um.
+
+**Decisão tomada pela recomendada (a regra do dono):** o aviso ao gerente POR NÍVEL (TR-13 e os ajustes "Triagem · avisar o
+gerente") **substitui** o "Avisar o gerente se ninguém pegar em N min" de hoje — o "não avisar" do Urgente e do Pouco urgente
+do protótipo só faz sentido se nada mais avisa. **T1b-2 (migration só da nuvem):** a rotina do aviso por nível no app e no
+WhatsApp do gerente (o tipo novo em `aviso_gestor_whatsapp`), a linha "Fulano pegou o caso" a quem recebeu o aviso (TR-13) e a
+trilha da cor (TR-11). **T2:** as telas (Central, ajustes, app de atendimento).
 
 ### Q3 — Resolver mais sozinho (um caso por vez, na ordem de frequência do catálogo)
 
