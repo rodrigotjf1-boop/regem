@@ -6,6 +6,7 @@ import {
   Optional,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -159,7 +160,8 @@ export class ImpressaoController {
   }
 
   // ESTAÇÃO: a fila ANTIGA (mig 326) — os cupons com mais de 10 min que esperam a decisão no painel
-  // do PC. GET lista; POST decide: { acao: 'imprimir' | 'descartar', ids?: [...] } (sem ids = os 100 da lista — DP-1/IMP-R2-04).
+  // do PC. GET lista; POST decide: { acao: 'imprimir' | 'descartar', ids?: [...] } (imprimir sem ids = os 100 da lista lida — DP-1;
+  // descartar sem ids = 409, só com os ids que o diálogo mostrou — IMP-R2-04, rodada 4).
   @Get('estacao/retidos')
   @UseGuards(FilaImpressaoGuard)
   retidos(@FilaCtx() ctx: FilaCtxData) {
@@ -192,8 +194,12 @@ export class ImpressaoController {
   @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
   @Roles('presidente', 'gerente', 'supervisao')
   @RequirePerm('producao_kds')
-  fila(@CurrentUser() user: AuthUser) {
-    return this.service.filaRecente(user.tenantId, user.unidadeId ?? null);
+  // `?totais=1` (IMP-R4-12, rodada 4): { itens, totais } — os totais REAIS de cada situação (o painel diz a falha que a lista não
+  // trouxe). Sem ele, a lista de sempre (a tela antiga).
+  async fila(@CurrentUser() user: AuthUser, @Query('totais') totais?: string) {
+    const itens = await this.service.filaRecente(user.tenantId, user.unidadeId ?? null);
+    if (totais !== '1') return itens;
+    return { itens, totais: await this.service.totaisDaFila(user.tenantId, user.unidadeId ?? null) };
   }
 
   // Estado de cada impressora (última impressão certa / falha / sem responder). Gestor logado;
@@ -237,7 +243,11 @@ export class ImpressaoController {
     @Body() dto: any,
   ) {
     // `tentativas` (IMP-R3-01, rodada 3): o número que a tela mostrava no erro — a confirmação de um diálogo antigo não reabre
-    // o cupom que outro operador já retomou (409).
-    return this.service.reimprimir(user.tenantId, id, dto?.equipamentoId ?? null, user.unidadeId ?? null, { tentativas: dto?.tentativas });
+    // o cupom que outro operador já retomou (409). `versao` (rodada 4): a versão do trabalho que o diálogo mostrava — separa o
+    // erro NOVO com o mesmo número de tentativas.
+    return this.service.reimprimir(user.tenantId, id, dto?.equipamentoId ?? null, user.unidadeId ?? null, {
+      tentativas: dto?.tentativas,
+      versao: dto?.versao,
+    });
   }
 }

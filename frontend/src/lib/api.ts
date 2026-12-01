@@ -2620,9 +2620,11 @@ export const api = {
       body: JSON.stringify({ ativo }),
     }),
   // `visto` (IMP-R3-01, rodada 3): o erro que a tela mostrava (as tentativas) — mudou (outro operador retomou) → 409.
-  reimprimir: (id: string, equipamentoId?: string | null, visto?: { tentativas?: number }) =>
+  // `versao` (IMP-R3-01, rodada 4): a versão do trabalho que o diálogo mostrava — muda a cada gravação, mesmo com as tentativas iguais.
+  reimprimir: (id: string, equipamentoId?: string | null, visto?: { tentativas?: number; versao?: string }) =>
     req(`/impressao/${id}/reimprimir`, { method: 'POST', body: JSON.stringify({ equipamentoId: equipamentoId ?? null, ...(visto ?? {}) }) }),
-  impressaoFila: () => req('/impressao/fila'),
+  // `comTotais` (IMP-R4-12, rodada 4): { itens, totais } — o que pede ação vem inteiro e os totais são os reais; sem ele, a lista.
+  impressaoFila: (comTotais?: boolean) => req(comTotais ? '/impressao/fila?totais=1' : '/impressao/fila'),
   // Estado de cada impressora (última impressão certa / falha / sem responder) — mig 269.
   impressorasEstado: () => req('/impressao/impressoras/estado'),
   // Produtos cujo setor não existe nesta loja (a via cai na impressora padrão).
