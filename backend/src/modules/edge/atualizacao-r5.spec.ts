@@ -32,7 +32,7 @@ jest.mock('child_process', () => {
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as regraDoProgresso from './progresso-atualizacao';
@@ -213,8 +213,13 @@ descrever('a atualização pelo servidor da loja (EDGE-R5-02, R5-04, R5-06, R5-0
   async function prepararAgenda(para: string, extra: Record<string, string> = {}) {
     await gravar({ update_agendado_para: para, update_agendado_versao: '9.9.9', update_agendado_revisao: 'r1', ...extra });
   }
+  const pastasCriadas: string[] = [];
+  afterAll(() => {
+    for (const p of pastasCriadas) rmSync(p, { recursive: true, force: true });
+  });
   function pastaDaLoja(): string {
     const p = mkdtempSync(join(tmpdir(), 'r5-agenda-'));
+    pastasCriadas.push(p);
     mkdirSync(join(p, 'logs'), { recursive: true });
     return p;
   }
