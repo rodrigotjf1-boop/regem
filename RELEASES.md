@@ -13,6 +13,20 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 7 — TEF e PDV (30/11; #1545, #1546; sem migration; reincidências de ERR-863, 895 e
+  897).** A aba antiga do PDV (sem o total da tela) com aprovação da maquininha recusa qualquer diferença de centavos (409
+  `VENDA_VALOR_MUDOU`) em vez de jogá-la no dinheiro; duas primeiras leituras do mesmo lote do agente devolvem as mesmas 20
+  cobranças (lote não passa de 20); a parcela já aprovada continua valendo quando o TEF é desligado antes da seguinte.
+  **Vai no `.zip`** (API e PDV da loja); o `tef-worker.mjs` não mudou.
+- **Auditoria do Financeiro, rodada 7 — contas e boleto do Mister (30/11; #1548; sem migration; reincidências de ERR-893 e
+  944).** Desfazer uma baixa ainda futura não mexe no caixa de hoje (o estorno vale no dia da baixa; resumo e projeção só
+  mostram o título); dois "Lançar" simultâneos do boleto, com falha de um, terminam lançados e com a conta ligada. **Vai no
+  `.zip`**.
+- **Auditoria do Financeiro, rodada 7 — extrato (30/11; #1549; migration 532, só nuvem, aplicada em 30/11; ERR-991 e
+  reincidências de ERR-880 e 963).** Arquivo que só traz saldo novo importa e grava a posição uma vez (conflito explícito
+  quando a mesma posição chega com outro saldo); a cadeia de correções no mesmo OFX dá o valor final já no 1º envio, com a
+  conta travada antes de ler; o horário do lançamento é gravado (`banco_lancamento.instante`, 532) e comparado com o do saldo
+  ("dados não bastam" sem ele). **Só nuvem** (sem `.zip` nem `.exe`).
 - **Auditoria do Estoque, rodada 4 (30/11; um PR só; mig 531, nos DOIS lados; ERR-992 a ERR-1013; V146 a V150).** **No servidor
   da loja:** a tabela nova `estoque_baixa_pendente` (mig 531) guarda a baixa que falhou na conclusão até o desfecho — a loja
   aplica com o `.zip`; ela fica na `FILA_DE_SAIDA` do `sync-daemon` (não sincroniza; a pendência aberta trava a reinstalação); o
