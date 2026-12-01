@@ -26,6 +26,17 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f50 (01/12/2026) — C15: sem limite de mudanças por pedido (decisão do dono).
+  it('.f50: mais de uma mudança no pedido já feito, uma de cada vez — não é mais "com a equipe"; a forma de pagamento continua', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-01.f50').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('MAIS DE UMA MUDANÇA');
+    expect(f2).toContain('não há limite de mudanças por pedido — faça UMA DE CADA VEZ');
+    expect(f2).toContain('Se vier motivo = uma_por_vez');
+    expect(f2).not.toContain('mudar mais de um item de uma vez é com a equipe');
+    expect(f2).toContain('- Mudar a forma de pagamento é com a equipe (pergunte antes, como acima).');
+  });
+
   // .f49 (01/12/2026) — Q2: a triagem da Central (protótipo aprovado pelo dono).
   it('.f49: a seção TRIAGEM no fluxo 2 — a IA propõe o nível no chamar_atendente; a reação alérgica pede atendimento médico', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-01.f49').toBe(true);
@@ -721,7 +732,7 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
     expect(texto).toContain('Depois de pedido_endereco, é o endereço novo do pedido já feito.');
     // O endereço saiu da lista do que é "com a equipe"; a troca entre entrega e retirada também saiu (.f47, C9).
     expect(texto).not.toContain('Mudar o endereço, a forma de pagamento');
-    expect(texto).toContain('Mudar a forma de pagamento ou mudar mais de um item de uma vez é com a equipe');
+    expect(texto).toContain('- Mudar a forma de pagamento é com a equipe (pergunte antes, como acima).'); // .f50 (C15): mais de uma mudança, uma de cada vez
   });
 
   // .f15 (PR 3b-2): o pedido que JÁ SAIU — o mesmo caminho, e o Regem chama a equipe como urgente e manda o "já chamei".
@@ -815,6 +826,8 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
       'cancelar_pedido_feito', 'confirmar_cancelamento', 'em_rota', 'sem_pedido',
       // A troca entre retirada e entrega (.f47, C9): as duas ações do mexer_no_pedido; a observação para o entregador (.f48).
       'pedido_virar_entrega', 'pedido_virar_retirada', 'pedido_observacao',
+      // O motivo da mudança anterior ainda com a loja (.f50, C15: uma de cada vez).
+      'uma_por_vez',
     ];
     for (const nome of citadas) if (!motivos.includes(nome)) expect(doFluxo2).toContain(nome);
     for (const nome of doFluxo2) expect(citadas.has(nome)).toBe(true);

@@ -1204,7 +1204,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * O pedido JÁ FEITO desta conversa: o mais recente do cardápio nas últimas 12 h, ainda não entregue nem cancelado —
    * SEMPRE do telefone da conversa (a ficha assinada, nunca um número que a IA mande — V79): pelo telefone do pedido ou
    * pelo cadastro achado. Vem com os itens da venda numerados (e se a cozinha já deixou cada um pronto), se foi pago antes,
-   * se tem nota, se o robô já mudou e se a loja deixa o robô mudar. Dois em andamento: a equipe confere qual.
+   * se tem nota, se há mudança ainda com a loja e se a loja deixa o robô mudar. Dois em andamento: a equipe confere qual.
    */
   /**
    * O ACOMPANHAMENTO do pedido feito (26/11 — "cadê meu pedido?" com a previsão real, `whatsapp/acompanhar-pedido.ts`): as
@@ -1284,12 +1284,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       cobraNoPix,
       pixDoAdicionalAberto,
       comNota,
-      // Uma mudança de item e uma de endereço por pedido (3A e 8): cada uma pela sua parte da mudança aplicada.
-      jaMudouPeloRobo: alteracoes.some((a) => a.situacao === 'aplicada' && ((a.mudanca as any)?.itens?.length ?? 0) > 0),
-      // A troca de tipo também traz o endereço (virar entrega), mas conta como a troca (RE-5): mudar o endereço depois é a
-      // mudança de endereço do pedido.
-      jaMudouEnderecoPeloRobo: alteracoes.some((a) => a.situacao === 'aplicada' && !!(a.mudanca as any)?.endereco && !(a.mudanca as any)?.tipo),
-      jaTrocouTipoPeloRobo: alteracoes.some((a) => a.situacao === 'aplicada' && !!(a.mudanca as any)?.tipo),
+      // C15 (01/12/2026): sem limite de mudanças por pedido — as marcas "já mudou" (3A, 8, RE-5) saíram.
       agendado: ped.retiradaTipo === 'agendado' || ped.retiradaTipo === 'encomenda' || ped.agendamento != null,
       endereco: {
         rua: ped.enderecoRua ?? null,
