@@ -449,6 +449,11 @@ export async function enfileirarDanfeDoComando({ query, minha, dados, comandoId,
   const jaNaFila = (await query(SQL_JOB_EXISTE, [idDaDanfeDoComando(comandoId)])).rowCount > 0
     || (comandaId ? (await query(SQL_DANFE_JA_NA_FILA, [comandaId])).rowCount > 0 : false);
   if (jaNaFila) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde });
+  // Passado o prazo, o desfecho (erro) já foi dado: nada se grava — nem com a impressora que apareceu depois (IMP-R4-09, rodada 5).
+  const anotado = semDestinoDesde?.get(String(comandoId));
+  if (Number.isFinite(anotado) && agora - anotado >= PRAZO_IMPRESSORA_DESCER_MS) {
+    return respostaDaDanfe({ temConteudo: true, alvo: null, comandoId, agora, semDestinoDesde });
+  }
   const alvo = (await query(SQL_DANFE_ALVO, [comandaId, minha ?? null])).rows[0]?.id ?? null;
   const gravou = alvo
     ? (await query(SQL_DANFE_DO_COMANDO, [alvo, minha ?? null, comandaId, conteudo, idDaDanfeDoComando(comandoId), idDoJobDoComando(comandoId, alvo)])).rowCount > 0
