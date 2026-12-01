@@ -39,24 +39,27 @@ try {
     const D0 = S; // aparelho certo na 1ª leitura
     const primeira = k.amostraDoRelogio(new Date(S + 4).toISOString(), D0, D0 + 8);
     assert.equal(primeira.incerteza, 4);
+    const agendado = {
+      status: 'recebido',
+      criadoEm: new Date(S - 60 * 60_000).toISOString(),
+      encomendaPara: new Date(S + 30 * 60_000).toISOString(),
+      encomendaComeca: new Date(S + 8 * 60_000).toISOString(), // 22:03 do servidor
+    };
     for (const ajuste of [6 * 60_000, -6 * 60_000]) {
-      // 6 min (de servidor) depois, já com o aparelho acertado em `ajuste`
-      const S2 = S + 6 * 60_000; // 22:01 do servidor
+      // 21:57 do servidor: o aparelho já foi acertado em `ajuste` e lê a fila de novo (80 ms) — dentro dos 10 min da antiga
+      const S2 = S + 2 * 60_000;
       const D2 = S2 + ajuste;
       const segunda = k.amostraDoRelogio(new Date(S2 + 40).toISOString(), D2, D2 + 80);
       const usada = k.melhorAmostra(primeira, segunda);
       assert.equal(usada, segunda, `ajuste ${ajuste / 60000} min: a amostra de agora vale`);
-      // o agendado previsto para começar às 22:03 (servidor) ainda aguarda às 22:01 do servidor
-      const agendado = {
-        status: 'recebido',
-        criadoEm: new Date(S - 60 * 60_000).toISOString(),
-        encomendaPara: new Date(S + 30 * 60_000).toISOString(),
-        encomendaComeca: new Date(S + 8 * 60_000).toISOString(), // 22:03
-      };
-      const agoraNoAparelho = D2 + 80;
-      assert.equal(k.encomendaAguarda(agendado, agoraNoAparelho + usada.desvio), true, '22h01 do servidor: ainda não começa');
-      // com a amostra antiga (o jeito de antes), +6 min liberava o preparo 2 min antes
-      if (ajuste > 0) assert.equal(k.encomendaAguarda(agendado, agoraNoAparelho + primeira.desvio), false, 'o defeito reproduzido');
+      const noAparelho = (servidor) => servidor + ajuste; // o relógio do aparelho naquele instante do servidor
+      const s2201 = S + 6 * 60_000;
+      const s2204 = S + 9 * 60_000;
+      assert.equal(k.encomendaAguarda(agendado, noAparelho(s2201) + usada.desvio), true, '22h01 do servidor: ainda não começa');
+      assert.equal(k.encomendaAguarda(agendado, noAparelho(s2204) + usada.desvio), false, '22h04 do servidor: já começou');
+      // com a amostra antiga (o jeito de antes): +6 min liberava 2 min antes; −6 min, segurava depois da hora
+      if (ajuste > 0) assert.equal(k.encomendaAguarda(agendado, noAparelho(s2201) + primeira.desvio), false, 'o defeito (+6) reproduzido');
+      else assert.equal(k.encomendaAguarda(agendado, noAparelho(s2204) + primeira.desvio), true, 'o defeito (−6) reproduzido');
     }
     // controle: sem acerto do relógio, a leitura lenta NÃO derruba a precisa (as faixas se cruzam)
     const S3 = S + 60_000;
