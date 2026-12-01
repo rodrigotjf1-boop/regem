@@ -21,11 +21,11 @@ export class CreateComunicadoDto {
   audiencia?: 'rede' | 'loja' | 'setor';
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()

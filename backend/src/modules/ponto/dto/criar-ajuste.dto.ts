@@ -10,7 +10,7 @@ import {
 } from 'class-validator';
 
 export class CriarAjusteDto {
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId!: string;
 
   @IsDateString()
@@ -21,7 +21,7 @@ export class CriarAjusteDto {
 
   // Para desconsideracao: a marcação a ignorar no espelho.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   marcacaoId?: string;
 
   // Crédito em minutos (abono/atestado). Ausente = abona a jornada esperada do dia.

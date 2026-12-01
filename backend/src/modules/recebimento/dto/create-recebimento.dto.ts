@@ -12,7 +12,7 @@ import {
 } from 'class-validator';
 
 export class RecebimentoItemDto {
-  @IsUUID()
+  @IsUUID('loose')
   itemId!: string;
 
   @IsOptional()
@@ -56,11 +56,11 @@ export class RecebimentoItemDto {
 
 export class CreateRecebimentoDto {
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   fornecedorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()

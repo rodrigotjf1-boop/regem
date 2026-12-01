@@ -19,6 +19,7 @@ import {
   chavesDaFolga,
   chavesParaProcurar,
   conciliarChaves,
+  ateAPosicao,
   contaConfere,
   contaEntreSaldos,
   diasComLancamento,
@@ -92,8 +93,8 @@ export class BancoRepassesService {
    * A loja do extrato. Com "todas as lojas" numa empresa de várias, recusa: a conta é de uma loja (V86). Numa empresa de uma
    * loja, a sessão chega sem loja e é ela. A loja do cabeçalho é conferida na empresa.
    */
-  private async lojaDoExtrato(tenantId: string, atual: string | null): Promise<string> {
-    const lojas = rows(await this.db.execute(sql`select id from unidade where tenant_id = ${tenantId} and deleted_at is null`));
+  private async lojaDoExtrato(tenantId: string, atual: string | null, ex: any = this.db): Promise<string> {
+    const lojas = rows(await ex.execute(sql`select id from unidade where tenant_id = ${tenantId} and deleted_at is null`));
     if (atual) {
       if (!lojas.some((l) => l.id === atual)) throw new BadRequestException('Essa loja não é da sua empresa.');
       return atual;
@@ -108,8 +109,11 @@ export class BancoRepassesService {
   private lerArquivo(buf: Buffer): { extrato: ExtratoOfx } | { recusa: string } {
     try {
       const extrato = lerOfx(buf);
-      // O arquivo só com a exclusão de um lançamento (a retificação DELETE do banco — FIN-R3-08) também vale.
-      if (!diasComLancamento(extrato).length && !extrato.linhas.some((l) => l.correcao)) return { recusa: fraseSemLancamento(extrato.recusadas) };
+      // O arquivo só com a exclusão de um lançamento (a retificação DELETE do banco — FIN-R3-08) também vale. E o que traz só o
+      // SALDO (o dia sem movimento — FIN-R7-01, rodada 8): passa pelo mesmo fluxo (a posição nova grava; o reenvio é um registro; o
+      // conflito na posição). Sem saldo, sem movimento e sem retificação, continua recusado.
+      if (!diasComLancamento(extrato).length && !extrato.linhas.some((l) => l.correcao) && extrato.saldoCentavos == null)
+        return { recusa: fraseSemLancamento(extrato.recusadas) };
       return { extrato };
     } catch (e) {
       if (e instanceof ArquivoRecusado) return { recusa: fraseDaRecusa(e.motivo) };
@@ -118,12 +122,12 @@ export class BancoRepassesService {
   }
 
   /** Os dias (no fuso da loja) em que a loja vendeu no período: é o que separa "o banco cortou o arquivo" de "a loja estava fechada". */
-  private async diasComVenda(tenantId: string, unidadeId: string, de: string, ate: string): Promise<string[]> {
+  private async diasComVenda(tenantId: string, unidadeId: string, de: string, ate: string, ex: any = this.db): Promise<string[]> {
     // No FUSO DA LOJA (`unidade.timezone`; FIN-R1-09, rodada 4): os limites da janela e o dia da venda. Antes era o da operação
     // (Brasília): a venda das 23h30 de Manaus caía no dia seguinte e o trecho sem lançamento passava como "loja fechada". Fuso
     // que o banco não conhece cai no da operação.
     const r = rows(
-      await this.db.execute(sql`
+      await ex.execute(sql`
         with z as (
           select coalesce((select u.timezone from unidade u join pg_timezone_names n on n.name = u.timezone
                             where u.id = ${unidadeId} and u.tenant_id = ${tenantId}), ${FUSO_SQL}) as fuso
@@ -143,12 +147,12 @@ export class BancoRepassesService {
    * O maior trecho sem lançamento EM QUE a loja vendeu — todos os trechos de 5 dias ou mais, não só o maior (FIN-R1-09), com uma
    * leitura só dos dias de venda do período. A mesma conta no passo 2 e no passo 3 (V74).
    */
-  private async buracoComVenda(tenantId: string, unidadeId: string, extrato: ExtratoOfx): Promise<{ de: string; ate: string } | null> {
+  private async buracoComVenda(tenantId: string, unidadeId: string, extrato: ExtratoOfx, ex: any = this.db): Promise<{ de: string; ate: string } | null> {
     const trechos = buracos(diasComLancamento(extrato), extrato.periodoDe, extrato.periodoAte);
     if (!trechos.length) return null;
     const de = trechos.reduce((m, b) => (b.de < m ? b.de : m), trechos[0].de);
     const ate = trechos.reduce((m, b) => (b.ate > m ? b.ate : m), trechos[0].ate);
-    const b = buracoComVendaEm(trechos, await this.diasComVenda(tenantId, unidadeId, de, ate));
+    const b = buracoComVendaEm(trechos, await this.diasComVenda(tenantId, unidadeId, de, ate, ex));
     return b ? { de: b.de, ate: b.ate } : null;
   }
 
@@ -158,12 +162,22 @@ export class BancoRepassesService {
     const lido = this.lerArquivo(buf);
     if ('recusa' in lido) return { caso: 'nao_abre' as CasoDoArquivo, motivo: lido.recusa };
     const { extrato } = lido;
-    const unidadeId = await this.lojaDoExtrato(tenantId, atual);
+    // TODAS as leituras da prévia num RETRATO só (FIN-R8-01, rodada 8): uma transação de leitura REPEATABLE READ, na mesma conexão
+    // (V136 — tudo pelo `tx`). Antes eram leituras soltas: uma importação que entrava entre "o que já está na conta" e "os
+    // movimentos entre os saldos" contava o +R$ 5 duas vezes (2 linhas novas, R$ 20, e a divergência nos R$ 115 certos).
+    return this.db.transaction((tx: any) => this.conferirNoRetrato(tx, tenantId, atual, buf, extrato), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+  }
 
-    const conta = rows(await this.db.execute(sql`select id, banco, final, identidade from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0];
+  private async conferirNoRetrato(ex: any, tenantId: string, atual: string | null, buf: Buffer, extrato: ExtratoOfx) {
+    const unidadeId = await this.lojaDoExtrato(tenantId, atual, ex);
+
+    const conta = rows(await ex.execute(sql`select id, banco, final, identidade from banco_conta where tenant_id = ${tenantId} and unidade_id = ${unidadeId}`))[0];
     const contaDoArquivo = { banco: extrato.banco, final: extrato.finalDaConta };
     // O sal só é criado ao gravar. Sem ele ainda não há lançamento nenhum: um sal de passagem basta para contar as linhas.
-    const salGravado = rows(await this.db.execute(sql`select sal from banco_empresa where tenant_id = ${tenantId}`))[0]?.sal as string | undefined;
+    const salGravado = rows(await ex.execute(sql`select sal from banco_empresa where tenant_id = ${tenantId}`))[0]?.sal as string | undefined;
     const contaDaLoja = conta ? { banco: conta.banco as string, final: conta.final as string } : null;
     if (conta && (conta.final !== extrato.finalDaConta || conta.banco !== extrato.banco)) {
       return { caso: 'outra_conta' as CasoDoArquivo, conta: contaDoArquivo, contaDaLoja };
@@ -176,11 +190,11 @@ export class BancoRepassesService {
     const sal = salGravado ?? randomBytes(32).toString('hex');
     const { lancamentos, informativas, correcoes, marcas } = prepararLinhas(sal, extrato);
     // As retificações do banco (FIN-R3-08): a mesma conta da gravação (V74).
-    const retificar = await this.retificacoes(this.db, (conta?.id as string | undefined) ?? null, correcoes, lancamentos);
+    const retificar = await this.retificacoes(ex, (conta?.id as string | undefined) ?? null, correcoes, lancamentos);
     if (retificar.recusa) return { caso: 'nao_abre' as CasoDoArquivo, motivo: fraseDaRecusa('retificacao') };
 
     // O que já está no banco: a MESMA conta da importação (V74) — pela chave e, no FITID repetido, pelo conteúdo (FIN-R2-34).
-    const existentes = conta ? await this.jaGravadas(this.db, conta.id as string, lancamentos) : new Map<string, string>();
+    const existentes = conta ? await this.jaGravadas(ex, conta.id as string, lancamentos) : new Map<string, string>();
     const conciliadosDaPrevia = conciliarChaves(lancamentos, existentes);
     // O original que chega DEPOIS da correção do banco não é novo: entra já fora da conta (FIN-R3-08, rodada 5).
     const novos = conciliadosDaPrevia
@@ -191,20 +205,20 @@ export class BancoRepassesService {
 
     const arquivoHash = salGravado ? resumoComSal(salGravado, buf) : null;
     const anterior = conta && arquivoHash
-      ? rows(await this.db.execute(sql`
+      ? rows(await ex.execute(sql`
           select min(criado_em) as em from banco_importacao where conta_id = ${conta.id} and arquivo_hash = ${arquivoHash}`))[0]?.em
       : null;
 
-    const buraco = await this.buracoComVenda(tenantId, unidadeId, extrato);
+    const buraco = await this.buracoComVenda(tenantId, unidadeId, extrato, ex);
 
     // A EXCLUSÃO do banco cujo original ainda não está na conta (FIN-R3-08, rodada 6): a marca dela não está gravada — o arquivo não
     // é "repetido" (antes a prévia dizia que era, a tela só oferecia fechar, e o original de R$ 100 importado depois ficava valendo).
-    const exclusoesARegistrar = conta && marcas.length ? marcas.length - (await this.jaGravadas(this.db, conta.id as string, marcas)).size : marcas.length;
+    const exclusoesARegistrar = conta && marcas.length ? marcas.length - (await this.jaGravadas(ex, conta.id as string, marcas)).size : marcas.length;
 
-    const saldoAnterior = conta ? await this.saldoAnterior(conta.id as string, extrato) : null;
-    const fechamento = await this.contaDoSaldo(conta ? (conta.id as string) : null, saldoAnterior, extrato, conciliadosDaPrevia, retificar);
+    const saldoAnterior = conta ? await this.saldoAnterior(conta.id as string, extrato, ex) : null;
+    const fechamento = await this.contaDoSaldo(ex, conta ? (conta.id as string) : null, saldoAnterior, extrato, conciliadosDaPrevia, retificar);
     // O SALDO do arquivo é novidade (FIN-R7-01, rodada 7): a posição dele ainda não tem saldo gravado — o arquivo não é "repetido".
-    const saldo = await this.saldoDoArquivo(this.db, (conta?.id as string | undefined) ?? null, extrato);
+    const saldo = await this.saldoDoArquivo(ex, (conta?.id as string | undefined) ?? null, extrato);
 
     const caso: CasoDoArquivo =
       novos.length === 0 && retificar.aplicar.length === 0 && chegamCorrigidos === 0 && exclusoesARegistrar === 0 && !saldo.novo
@@ -441,14 +455,17 @@ export class BancoRepassesService {
    * (o da substituta, ou o da marca da exclusão): os de data no intervalo e os corrigidos no intervalo. As linhas-marca não contam.
    */
   private async movimentosGravados(
+    ex: any,
     contaId: string,
     de: string,
     ate: string,
   ): Promise<{ id: string; data: string; instante: number | null; valor: number; fim: string | null; fimInstante: number | null; retificado: boolean }[]> {
-    // Desde o DIA do anterior, inclusive (FIN-R6-04, rodada 7): o lançamento das 12h no dia de um saldo das 08h conta — quem decide é
-    // `contaEntreSaldos`, pelo instante (e, sem ele, "os dados não bastam").
+    // A faixa vai de UM DIA antes do anterior a UM DIA depois do saldo do arquivo (FIN-R6-04, rodadas 7 e 8): o dia ESCRITO no OFX é o
+    // do fuso de cada linha — a linha das 01h UTC de 11/11 e o saldo das 23h20 de Brasília de 10/11 se cruzam (até 14 h de fuso cabem
+    // num dia). Quem decide a relação no tempo é
+    // `contaEntreSaldos`, pelo INSTANTE (e, só com o dia, pelo dia; sem a hora indispensável, "os dados não bastam").
     return rows(
-      await this.db.execute(sql`
+      await ex.execute(sql`
         select l.id, l.data::text as data, (extract(epoch from l.instante) * 1000)::float8 as instante_ms, l.valor_centavos::bigint as valor,
                l.retificado_em is not null as retificado, coalesce(s.data, m.data)::text as fim,
                (extract(epoch from (case when s.id is not null then s.instante else m.instante end)) * 1000)::float8 as fim_instante_ms
@@ -461,10 +478,10 @@ export class BancoRepassesService {
              limit 1) m on l.retificacao = 'DELETE' and l.fitid_resumo is not null
          where l.conta_id = ${contaId}
            and l.corrige_acao is distinct from 'DELETE'
-           and ((l.data >= ${de}::date and l.data <= ${ate}::date)
+           and ((l.data >= ${de}::date - 1 and l.data <= ${ate}::date + 1)
                 or (l.retificado_em is not null
-                    and ((coalesce(s.data, m.data) is null and l.data <= ${ate}::date)
-                         or (coalesce(s.data, m.data) >= ${de}::date and coalesce(s.data, m.data) <= ${ate}::date))))`),
+                    and ((coalesce(s.data, m.data) is null and l.data <= ${ate}::date + 1)
+                         or (coalesce(s.data, m.data) >= ${de}::date - 1 and coalesce(s.data, m.data) <= ${ate}::date + 1))))`),
     ).map((r: any) => ({
       id: String(r.id),
       data: String(r.data).slice(0, 10),
@@ -488,6 +505,7 @@ export class BancoRepassesService {
    * (`contaEntreSaldos`, a regra pura).
    */
   private async contaDoSaldo(
+    ex: any,
     contaId: string | null,
     anterior: { centavos: number; em: string; comHora: boolean; instante: number | null } | null,
     extrato: ExtratoOfx,
@@ -499,7 +517,7 @@ export class BancoRepassesService {
     const ate = extrato.saldoEm;
     // O que JÁ está na conta (FIN-R6-04: o +5 do extrato sem saldo contava fora) — cada um uma vez, pelo id.
     const porId = new Map<string, MovimentoDoSaldo>();
-    for (const g of await this.movimentosGravados(contaId, de, ate))
+    for (const g of await this.movimentosGravados(ex, contaId, de, ate))
       porId.set(g.id, { data: g.data, instante: g.instante, valor: g.valor, fim: g.fim, fimInstante: g.fimInstante, fimDesconhecido: g.retificado && !g.fim });
     // O que a correção DESTE arquivo tira da conta: o efeito é o dia da correção (FIN-R5-06, rodada 6 — a substituta do dia 12 não
     // tira o original da conta de um saldo do dia 11).
@@ -520,7 +538,8 @@ export class BancoRepassesService {
       });
     });
     // A correção cujo original não está na conta e vale depois do saldo anterior: o efeito até o saldo do arquivo não se sabe.
-    const indeterminado = retificar.semOriginal.some((c) => c.dia > de || (c.dia === de && anterior.comHora));
+    const posicaoAnterior = { dia: de, comHora: anterior.comHora, instante: anterior.instante };
+    const indeterminado = retificar.semOriginal.some((c) => ateAPosicao(c.dia, ms(c.instante), posicaoAnterior) !== true);
     return contaEntreSaldos(
       { centavos: anterior.centavos, dia: de, comHora: anterior.comHora, instante: anterior.instante },
       { centavos: extrato.saldoCentavos, dia: ate, comHora: extrato.saldoComHora, instante: ms(extrato.saldoInstante) },

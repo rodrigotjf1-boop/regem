@@ -15,10 +15,10 @@ const HORA = /^\d{2}:\d{2}(:\d{2})?$/;
 
 // Geração recorrente da escala: cria a regra e preenche o período.
 export class GerarEscalaDto {
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId!: string;
 
-  @IsUUID()
+  @IsUUID('loose')
   etiquetaId!: string;
 
   @IsString()

@@ -14,11 +14,11 @@ import {
 } from 'class-validator';
 
 export class VendaItemDto {
-  @IsUUID()
+  @IsUUID('loose')
   produtoId!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   variacaoId?: string;
 
   @IsNumber()
@@ -27,7 +27,7 @@ export class VendaItemDto {
   // Ids das opções de complemento escolhidas (opcionais/adicionais).
   @IsOptional()
   @IsArray()
-  @IsUUID('all', { each: true })
+  @IsUUID('loose', { each: true })
   complementos?: string[];
 
   // Observação livre do item ("sem sal", "bem passado").
@@ -90,7 +90,7 @@ export class VendaBalcaoDto {
   consumo?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   // Chave idempotente do cliente (offline-first): reenvio da mesma venda não duplica.

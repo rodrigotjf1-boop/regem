@@ -110,10 +110,18 @@ export function retificacoesDoArquivo(
   correcoes: CorrecaoPreparada[],
 ): { ambigua: boolean; corrigidos: Map<number, { acao: 'REPLACE' | 'DELETE'; porIndice: number | null; chave: string | null; dia: string; instante: string | null }> } {
   const corrigidos = new Map<number, { acao: 'REPLACE' | 'DELETE'; porIndice: number | null; chave: string | null; dia: string; instante: string | null }>();
+  // As correções indexadas pelo FITID que corrigem (rodada 8: antes a lista inteira era relida a cada lançamento — 8.000 linhas e
+  // 4.000 correções levavam 239 ms só nesta regra).
+  const porFitid = new Map<string, CorrecaoPreparada[]>();
+  for (const c of correcoes) {
+    const lista = porFitid.get(c.de);
+    if (lista) lista.push(c);
+    else porFitid.set(c.de, [c]);
+  }
   for (let i = 0; i < lancamentos.length; i++) {
     const r = lancamentos[i].fitidResumo;
     if (!r) continue;
-    const delas = correcoes.filter((c) => c.de === r && c.indice !== i);
+    const delas = (porFitid.get(r) ?? []).filter((c) => c.indice !== i);
     const quem = new Set(delas.map((c) => c.chave ?? `${c.acao}|${c.indice ?? ''}`));
     if (quem.size > 1) return { ambigua: true, corrigidos: new Map() };
     if (delas.length)
@@ -413,8 +421,14 @@ export interface PosicaoDoSaldo {
  * O acontecimento (o dia e, se o OFX deu, o instante) é ATÉ a posição do saldo? `null` = não se sabe: o mesmo dia de um saldo com hora
  * sem o instante de um dos dois, ou o mesmo instante (FIN-R6-04, rodada 7 — antes a busca só olhava o dia e jogava o movimento das 12h
  * para antes do saldo das 08h do mesmo dia).
+ * Com o INSTANTE dos dois, é ele que decide — ANTES do dia (FIN-R6-04, rodada 8): o dia escrito no OFX é o do fuso de cada linha, e a
+ * linha das 01h UTC de 11/11 vem ANTES do saldo das 23h20 de Brasília de 10/11 (02h20 UTC). Só com o dia, o dia.
  */
 export function ateAPosicao(dia: string, instante: number | null | undefined, p: PosicaoDoSaldo): boolean | null {
+  if (instante != null && p.instante != null) {
+    if (instante === p.instante) return null;
+    return instante < p.instante;
+  }
   if (dia < p.dia) return true;
   if (dia > p.dia) return false;
   if (!p.comHora) return true; // o saldo sem hora (ou às 23h59) vale o FIM do dia
@@ -444,21 +458,24 @@ export function contaEntreSaldos(
 ): { fecha: boolean | null; conta: ContaDoSaldo | null } {
   const nada = { fecha: null, conta: null };
   if (!anterior || !final || indeterminado) return nada;
-  if (final.dia < anterior.dia) return nada;
+  // O arquivo é DEPOIS do anterior — pelo instante dos dois, quando há (rodada 8: os dias podem estar em fusos diferentes).
+  if (anterior.instante != null && final.instante != null ? final.instante <= anterior.instante : final.dia < anterior.dia) return nada;
   let entradas = 0;
   let saidas = 0;
   let retificacao = 0;
   let tocou = false;
   for (const m of movimentos) {
     const fim = m.fim ?? null;
-    // Fora de alcance pelo DIA: começou depois do saldo do arquivo, ou a correção o tirou antes do dia do anterior.
-    if (m.data > final.dia) continue;
-    if (fim != null && fim < anterior.dia) continue;
+    // Fora de alcance: começou DEPOIS do saldo do arquivo, ou a correção o tirou ATÉ o anterior — pela relação no tempo (o instante,
+    // quando os dois têm; senão o dia), ANTES de qualquer corte (FIN-R6-04, rodada 8: o corte pelo dia escrito vinha antes e jogava
+    // fora a linha das 01h UTC de 11/11, que é anterior ao saldo das 23h20 de Brasília de 10/11).
+    const comecouS = ateAPosicao(m.data, m.instante, final);
+    if (comecouS === false) continue;
+    const acabouA = fim == null ? false : ateAPosicao(fim, m.fimInstante, anterior);
+    if (acabouA === true) continue;
     if (m.fimDesconhecido) return nada;
     // Pelo INSTANTE quando o OFX deu a hora (rodada 7); no mesmo dia de um saldo com hora, sem o instante: não se sabe.
     const comecouA = ateAPosicao(m.data, m.instante, anterior);
-    const comecouS = ateAPosicao(m.data, m.instante, final);
-    const acabouA = fim == null ? false : ateAPosicao(fim, m.fimInstante, anterior);
     const acabouS = fim == null ? false : ateAPosicao(fim, m.fimInstante, final);
     if (comecouA === null || comecouS === null || acabouA === null || acabouS === null) return nada;
     // O movimento NOVO que já valia no saldo anterior (data de antes dele): o banco pode não tê-lo contado — não se sabe.

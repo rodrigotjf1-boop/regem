@@ -45,7 +45,7 @@ export class CreateContagemListaDto {
   hora?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   delegadoId?: string;
 
   @IsOptional()
@@ -58,7 +58,7 @@ export class CreateContagemListaDto {
 
   @IsArray()
   @ArrayNotEmpty()
-  @IsUUID('4', { each: true })
+  @IsUUID('loose', { each: true })
   itemIds!: string[];
 
   // A intenção (uma por gaveta "Nova lista" — EST-R3-10): o reenvio depois de a resposta se perder devolve a mesma lista.
@@ -80,7 +80,7 @@ export class ContadoPorMarcaDto {
 }
 
 export class SalvarContagemItemDto {
-  @IsUUID()
+  @IsUUID('loose')
   itemId!: string;
 
   // Nunca negativo (EST-R3-06): zero vale (acabou); −2 levava o saldo de 10 a −2.

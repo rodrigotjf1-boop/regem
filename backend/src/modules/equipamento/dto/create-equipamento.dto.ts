@@ -21,7 +21,7 @@ export class CreateEquipamentoDto {
   nome!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()
@@ -46,7 +46,7 @@ export class CreateEquipamentoDto {
   fazProducao?: boolean;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   // Impressora: conexão 'rede' (IP:porta) ou 'local' (USB/instalada no Windows).
@@ -79,7 +79,7 @@ export class CreateEquipamentoDto {
 
   @IsOptional()
   @IsArray()
-  @IsUUID('all', { each: true })
+  @IsUUID('loose', { each: true })
   setoresAtendidos?: string[];
 
   // Marca esta impressora como a PADRÃO da unidade (fallback de produção).
@@ -94,7 +94,7 @@ export class CreateEquipamentoDto {
 
   // Terminal de PDV: impressora de cupom (via do cliente) amarrada a este terminal.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   impressoraPadraoId?: string;
 
   // KDS — impressão guiada por etapa (mig 129): o ticket só sai quando o pedido
@@ -108,17 +108,17 @@ export class CreateEquipamentoDto {
   imprimeNoStatus?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   impressoraDestinoId?: string;
 
   // Sub-PDV salão (mig 133): PDV main (caixa principal) a que o ponto se atrela.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   pdvMainId?: string;
 
   // Impressora: "Ligada em" (mig 324) — a estação de impressão do PC onde ela está. Vazio = o
   // servidor da loja.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   estacaoId?: string;
 }

@@ -20,7 +20,7 @@ export class CreateDesperdicioDto {
 
   // Ponto de registro: o equipamento `ponto_baixa` (leitor óptico) de onde veio a leitura.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   equipamentoId?: string;
 
   @IsString()
@@ -28,12 +28,12 @@ export class CreateDesperdicioDto {
   descricao!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   itemId?: string;
 
   /** Lote de onde a perda saiu, quando se sabe (a etiqueta do lote — EST-F-02). Sai dele primeiro; o resto em FEFO. */
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   loteId?: string;
 
   @IsOptional()
@@ -49,15 +49,15 @@ export class CreateDesperdicioDto {
   motivo?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId?: string;
 
   @IsOptional()

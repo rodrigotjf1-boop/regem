@@ -9,7 +9,7 @@ import {
 
 // Inclusão manual de marcação esquecida (gestor). Vira ponto_marcacao origem='ajuste'.
 export class IncluirMarcacaoDto {
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId!: string;
 
   @IsIn(['entrada', 'saida', 'intervalo_inicio', 'intervalo_fim'])
@@ -23,6 +23,6 @@ export class IncluirMarcacaoDto {
   justificativa!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 }

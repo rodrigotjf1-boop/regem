@@ -29,11 +29,11 @@ export class CreateIngredienteDto {
   custoUnitario?: number;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   itemId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   subFichaId?: string;
 
   @IsOptional()
