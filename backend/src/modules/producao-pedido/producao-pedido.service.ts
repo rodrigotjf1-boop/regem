@@ -17,6 +17,7 @@ import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-orig
 import {
   adicionaisDoCanalPorItem,
   escolhasDoCanalQueFaltam,
+  escolhasDoTexto,
   linhasDasEscolhas,
   SEPARADOR_ESCOLHAS,
   separarEscolhas,
@@ -1050,7 +1051,7 @@ export class ProducaoPedidoService {
       const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps);
       if (faltam) {
         compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
-        if (comps.length) escolhas = [...escolhas, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+        if (comps.length) escolhas = [...escolhas, ...escolhasDoTexto(faltam)];
       }
       daProducao.push({
         produto: p ?? produtoDoCanalSemCadastro(ci.descricao),

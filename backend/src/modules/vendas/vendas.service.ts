@@ -70,6 +70,7 @@ import {
   adicionaisDoCanalPorItem,
   agruparEscolhas,
   escolhasDoCanalQueFaltam,
+  escolhasDoTexto,
   REGRA_COM_REPETICAO,
   SEPARADOR_ESCOLHAS,
   rotuloDaEscolha,
@@ -1757,7 +1758,7 @@ export class VendasService {
       const faltam = escolhasDoCanalQueFaltam(doCanal[i], comps);
       if (faltam) {
         compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
-        if (comps.length) escolhas = [...comps, ...faltam.split(SEPARADOR_ESCOLHAS).map((nome) => ({ tipo: 'adicionar', nome }))];
+        if (comps.length) escolhas = [...comps, ...escolhasDoTexto(faltam)];
       }
       return {
         itemId: it.id,
