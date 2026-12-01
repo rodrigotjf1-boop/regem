@@ -77,7 +77,9 @@ export function avisoDaContagem(
   // GRAVADO × AJUSTE APLICADO (EST-R5-02 da auditoria do Estoque, rodada 5): o reenvio de uma contagem já guardada (a resposta
   // se perdeu) dizia "Contagem salva e estoque ajustado" com zero ajustes. "Estoque ajustado" só com ajuste lançado AGORA; o
   // reenvio diz que já estava salva; sem diferença, que o saldo já batia. Servidor antigo (sem `ajustados`): o texto de sempre.
-  const jaSalva = r?.repetida === true || (r?.contados != null && Number(r.contados) === 0 && r?.ajustados != null);
+  // A leitura DIFERENTE da já guardada (`ja_contado`, outro aparelho) não é reenvio: essa não diz "já estava salva".
+  const outraLeitura = Array.isArray(r?.recontar) && r!.recontar!.some((x) => x.motivo === 'ja_contado');
+  const jaSalva = r?.repetida === true || (r?.contados != null && Number(r.contados) === 0 && r?.ajustados != null && !outraLeitura);
   const ajustouAgora = r?.ajustados == null ? ajuste : Number(r.ajustados) > 0;
   const salva = jaSalva ? 'Esta contagem já estava salva' : 'Contagem salva';
   const salvaPonto = jaSalva

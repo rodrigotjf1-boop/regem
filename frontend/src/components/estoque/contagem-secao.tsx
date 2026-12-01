@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { ClipboardCheck, History, Pencil, Plus, Trash2 } from 'lucide-react';
-import { api, getCategoria, podePerm } from '@/lib/api';
+import { api, getCategoria, getColaboradorDaSessao, getUnidadeAtual, podePerm } from '@/lib/api';
+import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,6 +15,9 @@ import { ContarContagem, HistoricoDaContagem } from './contagem-contar';
 import { listaGravadaDoConflito, relogioDaContagem } from '@/lib/contagem-leitura';
 import { uuid } from '@/lib/uuid';
 import { EscolhaProdutos, type Escolha } from './escolha-produtos';
+
+/** A gaveta "Nova lista" de contagem no helper da intenção pendente (EST-R3-10, rodada 5). */
+const TIPO_DA_LISTA = 'contagem-lista';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio,
   dataBr, diasAte, distintos, semAcento, texto2, type Situacao,
@@ -213,7 +217,10 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
 
   // A intenção desta gaveta (EST-R3-10): o reenvio depois de a resposta se perder leva a MESMA chave e o servidor devolve a lista
   // já criada, em vez de criar outra com o mesmo nome. A gaveta fecha ao salvar — a próxima lista abre com outra chave.
-  const chave = useRef(uuid()).current;
+  // A intenção SEM RESPOSTA sobrevive ao RECARREGAR (EST-R3-10, rodada 5): fica na sessão da aba (`intencao-pendente.ts`), presa à
+  // pessoa e à loja — antes, recarregar e redigitar a mesma lista mandava outra chave e nasciam duas. O servidor compara o conteúdo
+  // (409 `LISTA_JA_CRIADA` no diferente), então a pendente vale para qualquer conteúdo. Só a resposta (ou a recusa) a libera.
+  const dono = donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual());
   // A lista que esta gaveta edita: a aberta para editar ou, depois do 409 da mesma chave com outro conteúdo (EST-R3-10, rodada 4),
   // a que o servidor JÁ criou — a gaveta mostra o que ficou gravado e o próximo "Salvar" muda essa lista.
   const [idDaLista, setIdDaLista] = useState<string | null>(lista?.id ?? null);
@@ -222,8 +229,7 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
     if (falta || salvando) return;
     setErro('');
     setSalvando(true);
-    const body = {
-      ...(idDaLista ? {} : { chave }),
+    const conteudo = {
       nome: nome.trim(),
       itemIds,
       recorrencia,
@@ -234,12 +240,18 @@ function ListaForm({ lista, itens, colabs, aoFechar, aoSalvar }: { lista?: any; 
       enviarKds,
       enviarDashboard,
     };
+    // Só a CRIAÇÃO leva a chave da intenção (guardada ANTES do envio); editar uma lista que existe, não.
+    const armazem = sessaoDoNavegador();
+    const chave = idDaLista ? null : chaveDaIntencao(armazem, TIPO_DA_LISTA, dono, conteudo, uuid, { qualquerConteudo: true });
+    const body = { ...(chave ? { chave } : {}), ...conteudo };
     try {
       if (idDaLista) await api.atualizarContagemLista(idDaLista, body);
       else await api.criarContagemLista(body);
+      if (chave) liberarIntencao(armazem, TIPO_DA_LISTA, chave);
       toast.success(idDaLista ? 'Lista atualizada.' : 'Lista de contagem criada.');
       aoSalvar();
     } catch (err) {
+      if (chave && respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DA_LISTA, chave); // recusada ou 409 com a gravada
       const gravada = listaGravadaDoConflito(err);
       if (gravada) {
         // A lista já existe com o que ficou gravado: a gaveta mostra esses valores e passa a editá-la.
