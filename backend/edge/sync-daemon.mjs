@@ -75,7 +75,7 @@ import {
 // A conexão com a nuvem (1.30.16): UM agente do undici para todas as chamadas — keep-alive de 60 s e abertura de 3 s
 // com nova tentativa na hora. As regras ficam em rede-regras.mjs (testadas); o fetch do pacote usa o agente explícito.
 import { Agent as AgenteDoUndici, fetch as fetchDoUndici, buildConnector as conectorDoUndici } from 'undici';
-import { opcoesDoAgente, ehFalhaDeAbertura, pausaAntesDeTentarDeNovo, resumoDaJanela } from './rede-regras.mjs';
+import { opcoesDoAgente, ehFalhaDeAbertura, pausaAntesDeTentarDeNovo, anotarBatidaDaRede, relogioDaMedida } from './rede-regras.mjs';
 // ERR-616 (1.30.16): na tabela com chave de negócio, a loja adota o id da nuvem em vez de pular a linha (23505).
 import { sqlAdotarIdDaNuvem } from './pull-chave-de-negocio.mjs';
 // Os contadores TCP do Windows (1.30.16): vão na batida só como INFORMAÇÃO — são do PC inteiro (a rede local entra junto);
@@ -2296,18 +2296,13 @@ async function coletarSaude() {
   // A rede (1.30.16). (1) conexoesNuvem — o que o PRÓPRIO sync viu da nuvem nos últimos 30 min (aberturas, falhas de
   // abertura e novas tentativas, contadas no agente): é o que o vigia usa (regra rede_instavel) e o selo "rede" do console.
   // (2) tcp — os contadores TCP do Windows, só como INFORMAÇÃO: são do PC inteiro e a rede local entra junto (rede-regras.mjs).
+  // EDGE-R5-12: a idade das batidas pelo relógio MONOTÔNICO — acertar o relógio do Windows não apaga o tráfego recente.
   try {
-    const agora = Date.now();
-    historicoNuvem.push({ em: agora, ...contagemNuvem });
-    contagemNuvem.aberturas = 0;
-    contagemNuvem.falhas = 0;
-    contagemNuvem.novasTentativas = 0;
-    while (historicoNuvem.length > 120) historicoNuvem.shift();
-    saude.conexoesNuvem = resumoDaJanela(historicoNuvem, agora);
+    saude.conexoesNuvem = anotarBatidaDaRede(historicoNuvem, contagemNuvem, relogioDaMedida());
   } catch { /* */ }
   try {
     if (sd.tcp) {
-      const agora = Date.now();
+      const agora = relogioDaMedida(); // o intervalo entre duas leituras, também sem o salto do relógio (EDGE-R5-12)
       saude.tcp = taxasTcp(tcpAnterior?.contadores, sd.tcp, tcpAnterior ? agora - tcpAnterior.em : 0);
       tcpAnterior = { contadores: sd.tcp, em: agora };
     }

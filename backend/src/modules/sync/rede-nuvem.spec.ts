@@ -54,8 +54,55 @@ describe('a conexão com a nuvem (edge/rede-regras.mjs)', () => {
     expect(daemon).toMatch(/contagemNuvem\.aberturas \+= 1;\s*conectarNaNuvem\(opcoes, \(erro, socket\) => \{\s*if \(erro\) contagemNuvem\.falhas \+= 1;/);
     expect(daemon).toMatch(/contagemNuvem\.novasTentativas \+= 1;/);
     expect(daemon).toMatch(/fetchDoUndici\(url, \{ \.\.\.opts, dispatcher: AGENTE_NUVEM, signal: AbortSignal\.timeout\(ms\) \}\)/);
-    expect(daemon).toMatch(/saude\.conexoesNuvem = resumoDaJanela\(historicoNuvem, agora\);/);
+    // EDGE-R5-12: a batida anota a contagem pelo relógio MONOTÔNICO (nunca pelo relógio do Windows)
+    expect(daemon).toMatch(/saude\.conexoesNuvem = anotarBatidaDaRede\(historicoNuvem, contagemNuvem, relogioDaMedida\(\)\);/);
+    expect(daemon).not.toMatch(/historicoNuvem\.push\(/);
     expect(daemon.match(/(?<![\w.$])fetch\(/g) ?? []).toEqual([]);
+  });
+
+  // EDGE-R5-12 (auditoria do edge, rodada 5, 01/12/2026): duas batidas separadas por 1 min real; entre elas o relógio do Windows
+  // avança ou recua 1 h. Na primeira, 100 aberturas com 40 falhas. Sem salto: 101 aberturas e 40 falhas — o aviso de 40%. Com o
+  // salto, a idade pelo relógio civil jogava a primeira para fora da janela: restava 1 abertura com 0 falhas e o aviso sumia.
+  it.each([
+    ['sem salto', 0],
+    ['o relógio avança 1 h', 3_600_000],
+    ['o relógio recua 1 h', -3_600_000],
+  ])('EDGE-R5-12 — %s entre duas batidas: 101 aberturas com 40 falhas (o aviso de 40%% continua)', (_nome, salto) => {
+    const historico: any[] = [];
+    const contagem = { aberturas: 100, falhas: 40, novasTentativas: 40 };
+    let civil = Date.parse('2026-12-01T08:00:00Z');
+    const espiao = jest.spyOn(Date, 'now').mockImplementation(() => civil);
+    try {
+      const m0 = r.relogioDaMedida();
+      const primeira = r.anotarBatidaDaRede(historico, contagem, m0);
+      expect(primeira).toMatchObject({ aberturas: 100, falhas: 40, falhasPct: 40 });
+      expect(contagem).toEqual({ aberturas: 0, falhas: 0, novasTentativas: 0 }); // zerada para a próxima batida
+      civil += 60_000 + (salto as number); // 1 min real e o acerto do relógio
+      contagem.aberturas = 1;
+      const m1 = r.relogioDaMedida();
+      // o relógio da medida não segue o salto do relógio do Windows
+      expect(Math.abs(m1 - m0)).toBeLessThan(5_000);
+      const segunda = r.anotarBatidaDaRede(historico, contagem, m0 + 60_000);
+      expect(segunda).toMatchObject({ aberturas: 101, falhas: 40, falhasPct: 39.6 });
+      // a mesma régua do console (`distribuicao/page.tsx`) e do vigia: 20 aberturas ou mais e mais de 5%
+      expect(segunda.aberturas >= 20 && segunda.falhasPct > 5).toBe(true);
+      // o que a batida antiga fazia (a idade pelo relógio civil) — o defeito: com o salto, só a segunda batida
+      const pelaHoraCivil = r.resumoDaJanela(
+        [{ em: Date.parse('2026-12-01T08:00:00Z'), aberturas: 100, falhas: 40, novasTentativas: 40 }, { em: civil, aberturas: 1, falhas: 0, novasTentativas: 0 }],
+        civil,
+      );
+      expect(pelaHoraCivil).toMatchObject(salto ? { aberturas: 1, falhas: 0 } : { aberturas: 101, falhas: 40 });
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
+  it('EDGE-R5-12: o histórico guarda no máximo 120 batidas e a contagem ausente vale zero', () => {
+    const historico: any[] = [];
+    for (let i = 0; i < 130; i++) r.anotarBatidaDaRede(historico, { aberturas: 1, falhas: 0, novasTentativas: 0 }, i * 1000);
+    expect(historico).toHaveLength(120);
+    expect(historico[0].em).toBe(10_000);
+    expect(r.anotarBatidaDaRede([], {}, 0)).toEqual({ aberturas: 0, falhas: 0, falhasPct: 0, novasTentativas: 0, janelaMin: 1 });
   });
 
   it('a janela de 30 min: soma as batidas dentro dela; a rede ruim (25/11) e a sã; sem batida, null', () => {

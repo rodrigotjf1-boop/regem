@@ -67,3 +67,34 @@ export function resumoDaJanela(historico, agora, janelaMs = JANELA_DA_REDE_MS) {
     janelaMin: Math.round((agora - Math.min(...dentro.map((h) => h.em))) / 60000) || 1,
   };
 }
+
+// EDGE-R5-12 (auditoria do edge, rodada 5, 01/12/2026): a idade das batidas era medida pelo relógio do Windows (`Date.now()`).
+// Acertar o relógio entre duas batidas (1 min real, o relógio pulando 1 h para frente ou para trás) jogava a batida anterior
+// para fora da janela: das 101 aberturas com 40 falhas restava 1 com 0 — o aviso de 40% sumia do console e o vigia não via.
+// Agora a idade é medida por um relógio MONOTÔNICO (`performance.now()`, não salta com o acerto). O histórico vive na memória
+// do processo: depois de um reinício a janela recomeça vazia (o `janelaMin` mostra quanto tempo ela cobre); o relógio civil
+// fica só para o horário mostrado.
+/** O relógio da medida de rede: milissegundos monotônicos desde o início do processo. */
+export function relogioDaMedida() {
+  return performance.now();
+}
+
+/**
+ * Anota a contagem desde a batida anterior no `historico` (no instante `agora`, do `relogioDaMedida`), zera a `contagem`,
+ * guarda no máximo `maximo` batidas e devolve o resumo da janela (o que vai em `saude.conexoesNuvem`).
+ */
+export function anotarBatidaDaRede(historico, contagem, agora, maximo = 120) {
+  historico.push({
+    em: agora,
+    aberturas: Number(contagem?.aberturas) || 0,
+    falhas: Number(contagem?.falhas) || 0,
+    novasTentativas: Number(contagem?.novasTentativas) || 0,
+  });
+  if (contagem) {
+    contagem.aberturas = 0;
+    contagem.falhas = 0;
+    contagem.novasTentativas = 0;
+  }
+  while (historico.length > maximo) historico.shift();
+  return resumoDaJanela(historico, agora);
+}
