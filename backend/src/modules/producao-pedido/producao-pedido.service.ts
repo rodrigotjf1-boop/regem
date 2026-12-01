@@ -2612,13 +2612,19 @@ export class ProducaoPedidoService {
         .where(and(daLoja, situacao))
         .orderBy(desc(impressaoJob.criadoEm))
         .limit(quantas);
+    // IMP-R4-12 (auditoria da Impressão, rodada 5, 01/12/2026): as que FALHARAM têm o teto DELAS. Na fila e com erro dividiam as
+    // 300 vagas: 300 pendentes mais novos ocupavam todas e o cupom com erro (o único que pede "Reimprimir") sumia da lista — o
+    // título dizia "1 falhou" (o total real) e a lista não trazia nenhuma. Agora cada uma tem a sua consulta e o seu teto; a
+    // situação "falhou" é a MESMA do total (`totaisDaFila`: nem impressa, nem descartada, nem na fila).
     const HISTORICO = ['impresso', 'descartado'];
-    const [vivas, impressas, descartadas] = await Promise.all([
-      ler(notInArray(impressaoJob.status, HISTORICO), LIMITE_VIVAS),
+    const NA_FILA = ['pendente', 'enviando'];
+    const [naFila, falharam, impressas, descartadas] = await Promise.all([
+      ler(inArray(impressaoJob.status, NA_FILA), LIMITE_VIVAS),
+      ler(notInArray(impressaoJob.status, [...HISTORICO, ...NA_FILA]), LIMITE_VIVAS),
       ler(eq(impressaoJob.status, 'impresso'), limite),
       ler(eq(impressaoJob.status, 'descartado'), limite),
     ]);
-    return [...vivas, ...impressas, ...descartadas].sort(
+    return [...naFila, ...falharam, ...impressas, ...descartadas].sort(
       (a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime(),
     );
   }

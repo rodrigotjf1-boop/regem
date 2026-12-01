@@ -206,6 +206,34 @@ descrever('fila de impressão da nuvem — rodada 4 (Postgres real)', () => {
     expect(Array.isArray(await controller.fila({ tenantId: T, unidadeId: LOJA } as any))).toBe(true);
   });
 
+  // ── IMP-R4-12 (rodada 5) ── o cenário do auditor: 1 com erro, depois 300 pendentes (com 299 aparecia; o 300º a tirava).
+  it('IMP-R4-12 (rodada 5): 300 pendentes mais novos não escondem o cupom com erro — e a outra filial mantém a falha dela', async () => {
+    const LOJA_B = randomUUID();
+    const comErro = await job(IMP, 'falhou', 3600, 'erro');
+    const daOutra = (
+      await q(
+        `insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo, status, criado_em)
+         values ($1,$2,$3,'cliente','falhou na B','erro', now() - interval '2 hours') returning id`,
+        [T, LOJA_B, IMP],
+      )
+    ).rows[0].id as string;
+    await q(
+      `insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo, status, criado_em)
+       select $1, $2, $3, 'cliente', 'esperando', 'pendente', now() - make_interval(secs => g) from generate_series(1, 300) g`,
+      [T, LOJA, IMP],
+    );
+    const r: any = await controller.fila({ tenantId: T, unidadeId: LOJA } as any, '1');
+    expect(r.totais).toEqual({ naFila: 300, falharam: 1, descartadas: 0, impressas: 0 });
+    // Antes: a lista trazia os 300 pendentes e ZERO em erro — o título dizia "1 falhou" e não havia "Reimprimir".
+    expect(r.itens.filter((j: any) => j.status === 'erro').map((j: any) => j.id)).toEqual([comErro]);
+    expect(r.itens.filter((j: any) => j.status === 'pendente')).toHaveLength(300);
+    // A outra filial: a falha dela continua lá, e uma não vê a da outra.
+    const daB: any[] = await servico.filaRecente(T, LOJA_B);
+    expect(daB.filter((j: any) => j.status === 'erro').map((j: any) => j.id)).toEqual([daOutra]);
+    expect(r.itens.map((j: any) => j.id)).not.toContain(daOutra);
+    expect(await servico.totaisDaFila(T, LOJA_B)).toEqual({ naFila: 0, falharam: 1, descartadas: 0, impressas: 0 });
+  });
+
   // ── IMP-R3-01 ──
   it('IMP-R3-01: a reimpressão terminou em OUTRO erro definitivo com o mesmo contador 1 — a confirmação antiga recebe 409', async () => {
     process.env.EDGE_MODE = 'true'; // a reimpressão do próprio servidor (sem perguntar pelo servidor da loja)
