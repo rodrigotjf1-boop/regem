@@ -7,13 +7,17 @@ import 'reflect-metadata';
 import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { SyncService } from './sync.service';
+import { SyncPushDto } from './dto/push.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // RODADA 5 (01/12/2026), no fim deste arquivo (o mesmo banco da loja, sem montar outro):
 //  • EDGE-R5-01: a exclusão recebida que um vínculo daqui segura SAÍA da fila no 51º ciclo — liberado o vínculo depois, a linha
 //    excluída na nuvem ficava aqui para sempre. Agora fica na fila até o desfecho e a batida sinaliza (`exclusoesBloqueadas`).
+//  • EDGE-R5-05: o reparo da descarga (conferência por id) mandava as entradas do insumo num lote ÚNICO — com 5.001 a nuvem
+//    recusava (5.000 por lote) e o cadastro válido virava 'recusada'. Agora o mesmo agrupamento do envio normal.
 
 // AUDITORIA DO EDGE, RODADA 4 (30/11/2026) — FRENTE A (sincronização), no daemon de verdade.
 //  • EDGE-R4-01: o pagamento de R$ 17 chega ANTES do pedido e vai para a fila de órfãos; a página seguinte traz a EXCLUSÃO dele
@@ -593,3 +597,136 @@ descrever('EDGE-R5-01: a exclusão bloqueada por um vínculo fica na fila até o
   });
 });
 
+// ── EDGE-R5-05: o reparo da descarga reenvia um insumo novo com 5.001 entradas ──────────────────────────────────────────────
+// A conferência por id acha um insumo que o cursor do envio já tinha passado e que não está na nuvem; o reparo reenvia o cadastro
+// com as entradas dele. A nuvem é o SyncService de verdade, atrás do MESMO ValidationPipe da API (`SyncPushDto`: no máximo 5.000
+// linhas por lote, 50 lotes por requisição). As duas direções do limite: 5.000 (já passava) e 5.001 (o cadastro virava 'recusada').
+descrever('EDGE-R5-05: o reparo da descarga usa o agrupamento do envio normal (5.000 e 5.001 entradas)', () => {
+  const nuvem = new Pool({ connectionString: URL_PG });
+  const loja = new Pool({ connectionString: URL_LOJA });
+  const svc = new SyncService(drizzle(nuvem, { schema }) as any);
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+  const qn = (s: string, p: any[] = []) => nuvem.query(s, p).then((r) => r.rows);
+  const ql = (s: string, p: any[] = []) => loja.query(s, p).then((r) => r.rows);
+  const T = randomUUID();
+  const SERVIDOR = randomUUID();
+  const UNIDADE = randomUUID();
+  const TOKEN = `tok-e5a-${randomUUID()}`;
+  const ctx = { tenantId: T, unidadeId: null, equipamentoId: SERVIDOR, token: TOKEN };
+  const requisicoes: { tabela: string; n: number }[][] = []; // cada envio aceito: os lotes com o tamanho
+  const recusas: string[] = [];
+  const errosDaNuvem: string[] = [];
+  let srv: Server;
+  let cloud = '';
+
+  beforeAll(async () => {
+    await ql(`truncate empresa, sync_exclusao, sync_fila cascade`);
+    await ql(`create table if not exists sync_state (chave text primary key, valor text)`);
+    await ql(`delete from sync_state`);
+    await ql(`insert into sync_state (chave, valor) values ('reconciliacao_pos_1_29_v1', 'feito')`);
+    for (const q1 of [qn, ql]) {
+      await q1(`insert into empresa (id, nome) values ($1, 'Teste EDGE-R5-05')`, [T]);
+      await q1(`insert into unidade (id, tenant_id, nome) values ($1, $2, 'Loja')`, [UNIDADE, T]);
+    }
+    await qn(`insert into equipamento (id, tenant_id, tipo, nome, token) values ($1, $2, 'servidor_local', 'Servidor', $3)`, [SERVIDOR, T, TOKEN]);
+    srv = createServer(async (req, res) => {
+      const caminho = new URL(req.url ?? '/', 'http://x').pathname.replace(/^\/api\/v1/, '');
+      let corpo = '';
+      for await (const c of req) corpo += c;
+      const json = (status: number, o: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(o ?? {}));
+      };
+      const h = (n: string) => (req.headers[n] as string | undefined) ?? undefined;
+      try {
+        if (caminho.startsWith('/sync/') && h('x-sync-token') !== TOKEN) return json(401, { message: 'Token de sync inválido.' });
+        if (req.method === 'POST' && caminho === '/sync/push') {
+          let dto: SyncPushDto;
+          try {
+            dto = await pipe.transform(JSON.parse(corpo || '{}'), { type: 'body', metatype: SyncPushDto });
+          } catch (e) {
+            if (e instanceof BadRequestException) {
+              recusas.push(JSON.stringify(e.getResponse()));
+              return json(400, e.getResponse());
+            }
+            throw e;
+          }
+          requisicoes.push(dto.lotes.map((l) => ({ tabela: l.tabela, n: l.linhas.length })));
+          return json(201, await svc.push(ctx as any, dto.lotes as any, { seq: h('x-sync-seq'), ts: h('x-sync-ts'), sig: h('x-sync-sig') }));
+        }
+        if (req.method === 'POST' && caminho === '/sync/conferir-envio') return json(200, await svc.conferirEnvio(T, JSON.parse(corpo || '{}')));
+        if (caminho === '/sync/pull') return json(200, { tabelas: {}, cursores: {} });
+        if (caminho.startsWith('/edge/')) return json(200, caminho.startsWith('/edge/comandos') ? [] : {});
+        return json(200, {});
+      } catch (e: any) {
+        const status = typeof e?.getStatus === 'function' ? e.getStatus() : 500;
+        if (status >= 500) errosDaNuvem.push(String(e?.stack ?? e));
+        return json(status, typeof e?.getResponse === 'function' ? e.getResponse() : { message: String(e?.message ?? e) });
+      }
+    });
+    await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', () => ok()));
+    cloud = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1`;
+  });
+
+  afterAll(async () => {
+    if (srv?.listening) await new Promise((ok) => srv.close(ok));
+    try {
+      for (const t of ['movimento_lote', 'lote', 'movimento_estoque', 'item_estoque_unidade', 'item_estoque', 'sync_exclusao', 'equipamento', 'unidade'])
+        await qn(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
+      await qn(`delete from sync_push_lock where equipamento_id = $1`, [SERVIDOR]).catch(() => undefined);
+      await qn(`delete from empresa where id = $1`, [T]).catch(() => undefined);
+    } finally {
+      await nuvem.end();
+      await loja.end();
+    }
+  });
+
+  // O envio normal não é o assunto: todas as tabelas com o cursor no fim (o insumo ficou ATRÁS do cursor e não está na nuvem).
+  beforeEach(async () => {
+    requisicoes.length = 0;
+    recusas.length = 0;
+    await ql(`delete from sync_state where chave like 'push\\_%' or chave in ('sync_falhando_desde', 'relogio_desvio_s', 'reconciliacao')`);
+    const tabelas = (await ql(`select distinct table_name from information_schema.columns
+                                where table_schema = current_schema() and column_name = 'tenant_id'`)).map((t: any) => t.table_name);
+    for (const t of tabelas) {
+      await ql(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}`, FUTURO]);
+      await ql(`insert into sync_state (chave, valor) values ($1, $2) on conflict (chave) do update set valor = excluded.valor`, [`push_${t}__id`, 'ffffffff-ffff-ffff-ffff-ffffffffffff']);
+    }
+  });
+
+  /** Um insumo nascido na loja (criado há 1 dia) com `n` entradas daqui. */
+  const insumoComEntradas = async (n: number) => {
+    const [{ id }] = await ql(
+      `insert into item_estoque (tenant_id, nome, unidade_medida, custo_medio, created_at, updated_at)
+       values ($1, $2, 'un', 15, now() - interval '1 day', now() - interval '1 day') returning id`,
+      [T, `Insumo ${n} ${randomUUID().slice(0, 6)}`],
+    );
+    await ql(
+      `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, custo_unitario, motivo, data)
+       select $1, $2, $3, 'entrada', 1, 20, 'compra', current_date from generate_series(1, $4::int)`,
+      [T, UNIDADE, id, n],
+    );
+    return id as string;
+  };
+  const naNuvem = async (item: string) => ({
+    cadastro: (await qn(`select count(*)::int as n from item_estoque where id = $1 and tenant_id = $2`, [item, T]))[0].n,
+    entradas: (await qn(`select count(*)::int as n from movimento_estoque where item_id = $1 and tenant_id = $2`, [item, T]))[0].n,
+  });
+  const recusadasNaLoja = async () => (await ql(`select tabela, registro_id::text as id from sync_fila where tipo = 'recusada'`));
+
+  it.each([5000, 5001])('%i entradas: o cadastro e as entradas chegam juntos, em lotes de até 1.000; nada é recusado', async (n) => {
+    const item = await insumoComEntradas(n);
+    const d = await rodarDaemon('--descarregar', cloud, { SYNC_TOKEN: TOKEN });
+    expect(errosDaNuvem).toEqual([]);
+    expect(recusas).toEqual([]); // antes (5.001): "each value in linhas must contain no more than 5000 elements" — duas vezes
+    expect(await recusadasNaLoja()).toEqual([]); // antes: o cadastro válido virava 'recusada' e travava a descarga
+    expect(d.saida).not.toMatch(/conferência dead-letter/);
+    expect(d.codigo).toBe(0);
+    expect(await naNuvem(item)).toEqual({ cadastro: 1, entradas: n });
+    // a requisição do reparo: o cadastro e as entradas dele na MESMA requisição, cada lote dentro do limite da API
+    const doReparo = requisicoes.find((r) => r.some((l) => l.tabela === 'item_estoque'))!;
+    expect(doReparo[0]).toEqual({ tabela: 'item_estoque', n: 1 });
+    expect(doReparo.slice(1).every((l) => l.tabela === 'movimento_estoque' && l.n <= 1000)).toBe(true);
+    expect(doReparo.slice(1).reduce((s, l) => s + l.n, 0)).toBe(n);
+  });
+});

@@ -3673,22 +3673,37 @@ async function reenviarOQueFalta(tabela, ids, tirar, fila) {
     return c;
   };
   let reenviadas = 0;
-  // Insumos em partes pequenas: as entradas deles vão juntas e têm teto por requisição (`TETO_ENTRADAS_DOS_NOVOS`).
+  // Insumos em partes pequenas: as entradas deles vão juntas e têm teto por requisição (`TETO_ENTRADAS_POR_ENVIO`).
   const PARTE = tabela === 'item_estoque' ? 20 : 1000;
-  for (let i = 0; i < ids.length; i += PARTE) {
-    const parte = ids.slice(i, i + PARTE);
+  const partes = [];
+  for (let i = 0; i < ids.length; i += PARTE) partes.push(ids.slice(i, i + PARTE));
+  while (partes.length) {
+    const parte = partes.shift();
     let linhas;
     let entradas = [];
     if (tabela === 'item_estoque') {
       const foto = await abrirFotografia(pool); // a falha da leitura já devolve a conexão
       linhas = (await foto.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
-      entradas = entradasNoModo(await foto.entradasDosNovos(linhas, '1970-01-01T00:00:00Z'), await recon.modoPush('movimento_estoque', fila));
+      // EDGE-R5-05 (auditoria do edge, rodada 5, 01/12/2026): o MESMO agrupamento do envio normal. Acima do teto por requisição
+      // a parte se divide ao meio (um insumo sozinho acima dele sobe sem as entradas, com aviso, como no envio normal).
+      const lidas = await foto.lerEntradasDosNovos(linhas, '1970-01-01T00:00:00Z');
+      if (lidas.excedeu && parte.length > 1) {
+        const meio = Math.ceil(parte.length / 2);
+        partes.unshift(parte.slice(0, meio), parte.slice(meio));
+        continue;
+      }
+      if (lidas.excedeu)
+        console.warn(`  conferência: item_estoque ${parte[0]} — as entradas do insumo passam de ${TETO_ENTRADAS_POR_ENVIO}; o cadastro sobe sem elas`);
+      entradas = entradasNoModo(lidas.linhas, await recon.modoPush('movimento_estoque', fila));
     } else {
       linhas = (await pool.query(`select * from ${q(tabela)} where ${q('id')}::text = any($1::text[])`, [parte])).rows;
     }
+    // EDGE-R5-05: as entradas em lotes internos de `TETO_ENTRADAS_DOS_NOVOS` na MESMA requisição do cadastro (`lotesDasEntradas`,
+    // como o envio normal). Antes iam num lote ÚNICO: com 5.001 entradas a nuvem recusava (no máximo 5.000 linhas por lote —
+    // `sync/dto/push.dto.ts`), o reparo isolava a linha, recusava de novo e marcava o cadastro válido como 'recusada'.
     const enviar = async (bloco, comEntradas) => {
       const resposta = comEntradas.length
-        ? await enviarLotes([{ tabela, linhas: bloco.map(sem) }, { tabela: 'movimento_estoque', linhas: comEntradas }])
+        ? await enviarLotes([{ tabela, linhas: bloco.map(sem) }, ...lotesDasEntradas(comEntradas)])
         : await enviarLote({ tabela, linhas: bloco.map(sem) });
       await guardarPendentes(tabela, resposta);
       if (comEntradas.length) await guardarPendentes('movimento_estoque', resposta);
