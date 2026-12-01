@@ -1,7 +1,7 @@
 import { IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class AplicarTemplateDto {
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId!: string;
 
   @IsOptional()

@@ -61,11 +61,11 @@ export class UpdateFichaDto {
   margemPerda?: number | null;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   popId?: string;
 
   @IsOptional()

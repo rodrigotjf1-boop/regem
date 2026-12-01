@@ -48,7 +48,7 @@ export class VendaExternaPdvPagamentoDto {
   autorizacao?: string; // TEF — código de autorização
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   formaPagamentoId?: string;
 }
 
@@ -84,7 +84,7 @@ export class VendaExternaPdvDto {
   consumo?: string; // 'local' (comer aqui) | 'viagem' — afeta cozinha/embalagem
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string; // override; padrão = unidade do dispositivo (sync token)
 
   @IsOptional()

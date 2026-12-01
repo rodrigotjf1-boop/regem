@@ -1,7 +1,7 @@
 import { IsDateString, IsOptional, IsUUID } from 'class-validator';
 
 export class InstanciarTarefaDto {
-  @IsUUID()
+  @IsUUID('loose')
   tarefaDefId!: string;
 
   @IsDateString()
@@ -10,6 +10,6 @@ export class InstanciarTarefaDto {
   // Responsável escolhido por quem cria: um escalado da função/setor, ou ausente
   // = "em aberto" (qualquer um da função executa).
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorResolvidoId?: string;
 }

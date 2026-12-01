@@ -1,11 +1,11 @@
 import { IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 
 export class CreateChecklistDto {
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsString()

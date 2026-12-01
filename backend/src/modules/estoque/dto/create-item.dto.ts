@@ -51,7 +51,7 @@ export class CreateItemDto {
   // FEITO NA LOJA (mig 314): a ficha técnica que produz este produto. `null` desfaz a ligação;
   // ausente mantém. A ficha tem de render na unidade principal do produto.
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   fichaId?: string | null;
 
   @IsOptional()
@@ -63,7 +63,7 @@ export class CreateItemDto {
   estoqueMinimo?: number;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId?: string;
 
   // Categoria como texto livre (compat) — a UI usa categoriaItemId.
@@ -72,29 +72,29 @@ export class CreateItemDto {
   categoria?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   fornecedorId?: string;
 
   // Múltiplos fornecedores (N:N). Quando enviado, substitui a lista; o 1º vira o principal.
   @IsOptional()
   @IsArray()
-  @IsUUID('4', { each: true })
+  @IsUUID('loose', { each: true })
   fornecedorIds?: string[];
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   categoriaItemId?: string;
 
   // Setor de estoque onde o insumo fica guardado (mig 178).
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   // Setores onde o produto fica guardado (mig 307). Quando enviado, substitui a lista; o 1º
   // vira o principal (`setor_id`), os demais vão para `setores_extras`.
   @IsOptional()
   @IsArray()
-  @IsUUID(undefined, { each: true })
+  @IsUUID('loose', { each: true })
   setorIds?: string[];
 
   // Data de validade opcional (ISO yyyy-mm-dd do seletor nativo).

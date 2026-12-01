@@ -1,10 +1,10 @@
 import { IsDateString, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class CreateOcorrenciaDto {
-  @IsUUID()
+  @IsUUID('loose')
   colaboradorId!: string;
 
-  @IsUUID()
+  @IsUUID('loose')
   tipoId!: string;
 
   @IsOptional()
@@ -16,7 +16,7 @@ export class CreateOcorrenciaDto {
   descricao?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsOptional()

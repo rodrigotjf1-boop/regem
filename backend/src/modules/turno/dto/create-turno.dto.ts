@@ -1,11 +1,11 @@
 import { IsOptional, IsString, IsUUID, Matches, MinLength } from 'class-validator';
 
 export class CreateTurnoDto {
-  @IsUUID()
+  @IsUUID('loose')
   unidadeId!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   setorId?: string;
 
   @IsString()

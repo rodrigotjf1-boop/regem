@@ -10,7 +10,7 @@ import {
 } from 'class-validator';
 
 export class CreateMovimentoDto {
-  @IsUUID()
+  @IsUUID('loose')
   itemId!: string;
 
   @IsIn(['entrada', 'saida', 'ajuste'])
