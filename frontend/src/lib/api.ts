@@ -1794,8 +1794,14 @@ export const api = {
   // Financeiro › Banco e repasses (R1 da versão 8 do Mister, mig 499): só o presidente (o servidor recusa os outros).
   bancoRepasses: (q: Record<string, string>) => req(`/banco-repasses?${new URLSearchParams(q).toString()}`),
   bancoConferirExtrato: (file: File) => uploadFile('/banco-repasses/importar/conferir', file) as unknown as Promise<unknown>,
-  bancoImportarExtrato: (file: File) =>
-    uploadFile('/banco-repasses/importar', file) as unknown as Promise<{
+  // A gravação leva a LOJA e o VÍNCULO da prévia (FIN-R9-01, rodada 9): o seletor de loja é um só para todas as abas, e a do
+  // cabeçalho podia ser a que outra aba escolheu depois — o servidor grava na loja da prévia ou devolve 409 (conferir de novo).
+  bancoImportarExtrato: (file: File, previa?: { loja?: string; vinculo?: string }) =>
+    uploadFile(
+      '/banco-repasses/importar',
+      file,
+      Object.fromEntries(Object.entries(previa ?? {}).filter((x): x is [string, string] => typeof x[1] === 'string' && !!x[1])),
+    ) as unknown as Promise<{
       novos: number;
       repetidos: number;
       recusados: number;

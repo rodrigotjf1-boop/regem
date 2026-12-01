@@ -247,10 +247,19 @@ describe('o período sem lançamento', () => {
     expect(maiorBuraco(['2026-11-01', '2026-11-02'], '2026-11-01', '2026-11-20')).toEqual({ de: '2026-11-03', ate: '2026-11-20', dias: 18 });
   });
 
-  it('trecho curto não é buraco; sem linha não há o que medir; atravessa o mês', () => {
+  it('trecho curto não é buraco; sem linha e sem período dito não há o que medir; atravessa o mês', () => {
     expect(maiorBuraco(['2026-11-01', '2026-11-05'], '2026-11-01', '2026-11-05')).toBeNull();
-    expect(maiorBuraco([], '2026-11-01', '2026-11-30')).toBeNull();
+    expect(maiorBuraco([], null, null)).toBeNull();
     expect(maiorBuraco(['2026-10-29', '2026-11-05'], null, null)).toEqual({ de: '2026-10-30', ate: '2026-11-04', dias: 6 });
+  });
+
+  // FIN-R9-02 (rodada 9): o arquivo só com o SALDO e o período de movimentos DITO — antes "sem linha" saía sem olhar o período.
+  it('FIN-R9-02: sem linha, o período dito inteiro é o trecho vazio — se tiver pelo menos 5 dias; o saldo isolado (curto) não', () => {
+    expect(maiorBuraco([], '2026-11-01', '2026-11-30')).toEqual({ de: '2026-11-01', ate: '2026-11-30', dias: 30 });
+    expect(maiorBuraco([], '2026-11-09', '2026-11-13')).toEqual({ de: '2026-11-09', ate: '2026-11-13', dias: 5 });
+    expect(maiorBuraco([], '2026-11-09', '2026-11-12')).toBeNull();
+    expect(maiorBuraco([], '2026-11-14', '2026-11-14')).toBeNull();
+    expect(maiorBuraco([], '2026-11-14', null)).toBeNull();
   });
 
   it('FIN-R1-09: todos os trechos, do maior para o menor; o que tem venda é o primeiro com algum dia de venda dentro', () => {
