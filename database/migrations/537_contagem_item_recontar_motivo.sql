@@ -1,4 +1,4 @@
--- 538 — O MOTIVO DA RECONTAGEM guardado na leitura (EST-R5-02 da auditoria do Estoque, rodada 5).
+-- 537 — O MOTIVO DA RECONTAGEM guardado na leitura (EST-R5-02 da auditoria do Estoque, rodada 5).
 --
 -- ⚠️ NÃO é @cloud-only: a contagem é salva no SERVIDOR DA LOJA e na nuvem; `contagem_item` sincroniza nos dois sentidos e o
 --    sync cruza as colunas pelo `information_schema` (a ponta ainda sem a coluna só não a recebe).

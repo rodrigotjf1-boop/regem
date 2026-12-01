@@ -740,7 +740,7 @@ export class ContagemService {
         }
       }
 
-      // A LEITURA NOVA QUE PEDE RECONTAGEM guarda o motivo na própria linha (EST-R5-02, mig 538), na mesma transação que a
+      // A LEITURA NOVA QUE PEDE RECONTAGEM guarda o motivo na própria linha (EST-R5-02, mig 537), na mesma transação que a
       // grava: o reenvio (a resposta perdida) devolve o mesmo aviso. `ja_contado` não entra — essa leitura não foi guardada.
       const motivosNovos = recontar.filter((r) => !jaLido.has(r.itemId));
       if (motivosNovos.length)
