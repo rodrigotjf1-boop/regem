@@ -106,7 +106,8 @@ descrever('KDS rodada 4 — nuvem e servidor da loja convergem (push e pull junt
     );
     const extra = mescla.sqlMesclaDoKds(tabela, rows, locais);
     if (extra) await ql(extra.text, extra.values);
-    const cancelar = mescla.sqlCancelarCartoesSemItens(rows.map((r: any) => (tabela === 'producao_pedido' ? r.id : r.pedido_id)));
+    // (`?.`: a prova no código antigo roda esta spec com a mescla de antes, que não tinha o cancelamento)
+    const cancelar = mescla.sqlCancelarCartoesSemItens?.(rows.map((r: any) => (tabela === 'producao_pedido' ? r.id : r.pedido_id)));
     if (cancelar) await ql(cancelar.text, cancelar.values);
   }
   // O PUSH: a cópia da loja (`select *` da tabela daqui) sobe num lote só, pelo SyncService.
