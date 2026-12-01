@@ -2214,7 +2214,7 @@ async function atualizacaoAgendada() {
                  and ($1::uuid is null or unidade_id = $1::uuid or unidade_id is null)) as pedidos`,
           [loja],
         );
-        return r.rows[0] ?? {};
+        return r.rows[0] ?? null; // sem a linha = não medido (EDGE-R5-02), nunca "loja livre"
       },
     });
   } catch (e) {

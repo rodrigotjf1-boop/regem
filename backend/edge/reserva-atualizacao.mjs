@@ -252,8 +252,19 @@ export async function passoDoAgendamento(d) {
   }
   // Já há uma instalação rodando (status recente e não terminado)? Não dispara outra.
   if (progressoEmCurso(lerProgresso(d.pastaLogs), agora)) return 'em_curso';
-  const op = (await d.operacao()) ?? {};
-  if (op.caixas || op.pedidos) return 'em_operacao'; // ainda operando: tenta no próximo ciclo
+  // EDGE-R5-02 (rodada 5): a medida em TRÊS situações. A falha da consulta (ou a resposta sem as contagens) é "não medido" —
+  // nunca "loja parada": não dispara e tenta no próximo ciclo (V37/V153). Antes, `?? {}` fazia da resposta vazia uma loja livre.
+  let op;
+  try {
+    op = await d.operacao();
+  } catch (e) {
+    d.log.warn(`  ⏰ atualização agendada (${ag}): não consegui conferir se a loja está em operação (${e?.message ?? e}) — não disparo; tento no próximo ciclo.`);
+    return 'operacao_indeterminada';
+  }
+  const caixas = Number(op?.caixas);
+  const pedidos = Number(op?.pedidos);
+  if (!op || !Number.isFinite(caixas) || !Number.isFinite(pedidos)) return 'operacao_indeterminada';
+  if (caixas || pedidos) return 'em_operacao'; // ainda operando: tenta no próximo ciclo
 
   // 2) A vez (EDGE-R4-03) — a mesma reserva da tela: nunca junto com uma instalação/reversão pedida agora por ela.
   const r = await reservarVez(d.consulta, 'instalar', 'agendada', { pastaLogs: d.pastaLogs, agora });

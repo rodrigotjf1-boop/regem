@@ -352,6 +352,8 @@ const ESTAGIO_LABEL: Record<string, string> = {
 
 type Bloqueio =
   | { tipo: 'operacao'; caixasAbertos: number; pedidosEmProducao: number; mensagem: string }
+  // EDGE-R5-02: a consulta do caixa/pedidos falhou — não se sabe se a loja está operando (nunca "livre").
+  | { tipo: 'nao_medida'; mensagem: string }
   | { tipo: 'revertida'; mensagem: string };
 
 function AtualizacaoServidor() {
@@ -478,6 +480,8 @@ function AtualizacaoServidor() {
       const d: any = e instanceof ApiError ? e.details : null;
       if (d?.emOperacao) {
         setBloqueio({ tipo: 'operacao', ...d.emOperacao, mensagem: handleApiError(e) });
+      } else if (d?.operacaoNaoMedida) {
+        setBloqueio({ tipo: 'nao_medida', mensagem: handleApiError(e) });
       } else if (d?.revertida) {
         setBloqueio({ tipo: 'revertida', mensagem: handleApiError(e) });
       } else if (d?.emCurso) {
@@ -648,7 +652,12 @@ function AtualizacaoServidor() {
             </p>
           )}
           <div className="mt-2 flex flex-wrap gap-2">
-            {bloqueio.tipo === 'operacao' && (
+            {bloqueio.tipo === 'nao_medida' && (
+              <Button type="button" variant="outline" onClick={() => void instalar(false)} disabled={aplicando}>
+                Consultar de novo
+              </Button>
+            )}
+            {(bloqueio.tipo === 'operacao' || bloqueio.tipo === 'nao_medida') && (
               <Button type="button" variant="outline" onClick={() => { setBloqueio(null); setAgendarAberto(true); }}>
                 Agendar para depois do fechamento
               </Button>

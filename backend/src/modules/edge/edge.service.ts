@@ -278,7 +278,14 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // 3 h, desta loja ou "da rede"). Instalar reinicia os serviços por 1–2 min — como as travas
   // de atualização do balena (updates.lock), a instalação espera a operação terminar; o gestor
   // pode forçar ou agendar. Caixa esquecido aberto há dias NÃO trava para sempre (janela de 16 h).
-  async operacaoEmAndamento(): Promise<{ caixasAbertos: number; pedidosEmProducao: number }> {
+  // EDGE-R5-02 (auditoria do edge, rodada 5): TRÊS situações. A falha da consulta devolvia 0 e 0 — "loja livre" — e o "Instalar
+  // agora" sem confirmação disparava com o caixa aberto. Agora a falha é `indeterminada` (contagens null): não medido ≠ livre
+  // (V37/V153).
+  async operacaoEmAndamento(): Promise<{
+    caixasAbertos: number | null;
+    pedidosEmProducao: number | null;
+    situacao: 'ocupada' | 'livre' | 'indeterminada';
+  }> {
     const loja = process.env.EDGE_UNIDADE_ID || null;
     try {
       const r: any = await this.db.execute(sql`
@@ -289,11 +296,16 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
           (select count(*)::int from producao_pedido
             where status in ('recebido', 'preparo') and created_at > now() - interval '3 hours'
               and (${loja}::uuid is null or unidade_id = ${loja}::uuid or unidade_id is null)) as pedidos`);
-      const row = (r.rows ?? r)[0] ?? {};
-      return { caixasAbertos: Number(row.caixas ?? 0), pedidosEmProducao: Number(row.pedidos ?? 0) };
+      const row = (r.rows ?? r)[0];
+      const caixas = Number(row?.caixas);
+      const pedidos = Number(row?.pedidos);
+      // Sem a linha ou com contagem ilegível: não medido (nunca 0).
+      if (!row || !Number.isFinite(caixas) || !Number.isFinite(pedidos))
+        return { caixasAbertos: null, pedidosEmProducao: null, situacao: 'indeterminada' };
+      return { caixasAbertos: caixas, pedidosEmProducao: pedidos, situacao: caixas || pedidos ? 'ocupada' : 'livre' };
     } catch (e: any) {
-      this.logger.warn(`operacaoEmAndamento: ${e?.message ?? e}`);
-      return { caixasAbertos: 0, pedidosEmProducao: 0 };
+      this.logger.warn(`operacaoEmAndamento: ${e?.message ?? e} — sem a medida, a loja NÃO é tratada como parada`);
+      return { caixasAbertos: null, pedidosEmProducao: null, situacao: 'indeterminada' };
     }
   }
 
@@ -467,10 +479,17 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
           details: { revertida: true, versao: disp },
         });
       const op = await this.operacaoEmAndamento();
-      if (op.caixasAbertos || op.pedidosEmProducao)
+      // EDGE-R5-02: a consulta falhou — não se sabe se há caixa aberto. Nada dispara; a tela oferece consultar de novo, agendar
+      // ou confirmar (forcar). Tratamento antigo de "ocupada" (as contagens) mantido para a tela antiga.
+      if (op.situacao !== 'livre' && op.situacao !== 'ocupada')
+        throw new ConflictException({
+          message: 'Não consegui conferir se a loja está em operação (caixa aberto ou pedido em produção). Consulte de novo, agende para depois do fechamento ou confirme para instalar agora.',
+          details: { operacaoNaoMedida: true },
+        });
+      if (op.situacao === 'ocupada')
         throw new ConflictException({
           message: 'A loja está em operação: a instalação reinicia os serviços por 1–2 minutos. Agende para depois do fechamento ou confirme para instalar agora.',
-          details: { emOperacao: op },
+          details: { emOperacao: { caixasAbertos: op.caixasAbertos, pedidosEmProducao: op.pedidosEmProducao } },
         });
     }
     // A vez ANTES de tocar no Agendador (EDGE-R4-03): dois pedidos no meio — instalar e reverter, ou dois instalar — antes do
