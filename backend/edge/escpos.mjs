@@ -755,8 +755,24 @@ export const MARCA_DE_REIMPRESSAO = '@CB *** REIMPRESSÃO ***';
  *    pendente sem estação só sai da fila na limpeza das 04:17 (~72 h). Agora a memória separa: o id cujo "impresso" o servidor
  *    ACEITOU (`confirmado`, linha `id\tquando\tok`) sai com 48 h — ele não volta; o que ficou SEM confirmação (a linha
  *    `id\tquando`, também o formato de antes) e o parcial ficam 35 dias, mais que a maior reentrega.
+ *
+ * Rodada 4 (30/11/2026):
+ *  - IMP-R4-06 — a entrega INCERTA (a impressora recebeu e não confirmou) não ficava no recibo: as três confirmações à nuvem
+ *    falhavam, o programa reiniciava e, ao reler o mesmo id, a única confirmação aceita ia SEM a incerteza — a nuvem voltava a
+ *    impressora a "pronta". Agora `lembrar(id, { incerta })` grava o detalhe (`id\tquando\tincerta:<detalhe>`) e `incerta(id)` o
+ *    devolve para repetir junto da confirmação.
+ *  - IMP-R2-07 — a gravação ORDINÁRIA (o acréscimo de cada linha) engolia a falha do disco: o id ficava só na memória do processo e,
+ *    com a confirmação também perdida, o reinício imprimia de novo. Agora toda gravação diz se ficou no disco (true/false), tenta
+ *    uma 2ª vez, e a linha depois de uma falha começa numa linha nova (o pedaço escrito pela metade não estraga a seguinte).
+ *  - IMP-R1-07 — o progresso só era gravado no fim da série ou na falha: o programa morto entre a 1ª e a 2ª via imprimia as duas de
+ *    novo. Agora, ANTES de cada via, `comecarVia(id, n)` grava `id\tquando\tenviando:n` (e quem chama NÃO envia se a gravação falhou)
+ *    e, depois dela, `lembrarParcial(id, n)`. Na volta, `interrompida(id)` diz a via que começou e não se sabe se saiu: ela conta
+ *    como saída INCERTA (não se repete — a regra da entrega incerta) — ver `retomadaDoCupom`.
+ *  Versão anterior lendo o arquivo novo (volta de versão): as linhas `incerta:`/`enviando:` contam como impressas (não repete).
  */
 export const JANELA_SEM_CONFIRMACAO_MS = 35 * 24 * 60 * 60 * 1000;
+/** O detalhe da entrega incerta numa linha do arquivo (sem tabulação nem quebra; até 200 caracteres). */
+const textoDaIncerta = (t) => String(t ?? '').replace(/[\t\r\n]+/g, ' ').trim().slice(0, 200) || 'entrega sem confirmação — confira a via';
 export function memoriaDeImpressos(
   arquivo,
   {
@@ -764,8 +780,8 @@ export function memoriaDeImpressos(
     fs = { appendFileSync, readFileSync, writeFileSync, renameSync, unlinkSync }, // o teste passa um disco que enche no meio
   } = {},
 ) {
-  const impressos = new Map(); // id → { em, ok } (ok = o servidor aceitou o "impresso")
-  const parciais = new Map(); // id → { vias, em }
+  const impressos = new Map(); // id → { em, ok, incerta } (ok = o servidor aceitou o "impresso"; incerta = o detalhe, ou null)
+  const parciais = new Map(); // id → { vias, em, enviando } (enviando = a via que começou e não se sabe se saiu; 0 = nenhuma)
   const vale = (em, ok) => agora() - em < (ok ? janelaMs : janelaSemConfirmacaoMs);
   let linhas = 0;
   let proximaCompactacao = limiteDoArquivo; // arquivo grande herdado: compacta no primeiro cupom
@@ -773,28 +789,48 @@ export function memoriaDeImpressos(
     for (const l of fs.readFileSync(arquivo, 'utf8').split('\n')) {
       if (!l) continue;
       linhas++;
-      const [id, em, extra] = l.split('\t');
+      const [id, em, extra, extra2] = l.split('\t');
       const quando = Number(em);
       if (!id || !Number.isFinite(quando)) continue;
       if (extra && extra.startsWith('parcial:')) {
-        if (vale(quando, false) && !impressos.has(id)) parciais.set(id, { vias: Math.max(0, Number(extra.slice(8)) || 0), em: quando });
+        if (vale(quando, false) && !impressos.has(id)) parciais.set(id, { vias: Math.max(0, Number(extra.slice(8)) || 0), em: quando, enviando: 0 });
+      } else if (extra && extra.startsWith('enviando:')) {
+        // A via N começou a sair (as anteriores da série já tinham saído); sem a linha seguinte, não se sabe se ela saiu.
+        const n = Math.max(1, Math.floor(Number(extra.slice(9))) || 1);
+        if (vale(quando, false) && !impressos.has(id)) parciais.set(id, { vias: n - 1, em: quando, enviando: n });
       } else if (extra === 'ok') {
         // A confirmação (sempre depois da linha do impresso): com 48 h, o id sai — o servidor já o tem como impresso.
+        const antes = impressos.get(id);
         parciais.delete(id);
-        if (vale(quando, true)) impressos.set(id, { em: quando, ok: true });
+        const incerta = antes?.incerta ?? (extra2 && extra2.startsWith('incerta:') ? textoDaIncerta(extra2.slice(8)) : null);
+        if (vale(quando, true)) impressos.set(id, { em: quando, ok: true, incerta });
         else impressos.delete(id);
       } else {
         parciais.delete(id);
-        if (vale(quando, false) && !impressos.get(id)?.ok) impressos.set(id, { em: quando, ok: false });
+        const incerta = extra && extra.startsWith('incerta:') ? textoDaIncerta(extra.slice(8)) : null;
+        if (vale(quando, false) && !impressos.get(id)?.ok) impressos.set(id, { em: quando, ok: false, incerta });
       }
     }
   } catch { /* primeira vez: começa vazia */ }
 
+  // Toda gravação diz se ficou no disco (IMP-R2-07, rodada 4). Depois de uma falha, a próxima linha começa com uma quebra: o
+  // pedaço que o disco cheio deixou pela metade vira uma linha à parte (o leitor a pula) em vez de estragar a seguinte.
+  let quebrarAntes = false;
   const acrescentar = (linha) => {
-    try {
-      fs.appendFileSync(arquivo, linha + '\n');
-      linhas++;
-    } catch { /* disco: segue com a memória em uso */ }
+    let erro = null;
+    for (let i = 0; i < 2; i++) {
+      try {
+        fs.appendFileSync(arquivo, (quebrarAntes ? '\n' : '') + linha + '\n');
+        quebrarAntes = false;
+        linhas++;
+        return true;
+      } catch (e) {
+        erro = e;
+        quebrarAntes = true;
+      }
+    }
+    console.error(`  ! não gravei a memória do que saiu (${erro?.code ?? erro?.message ?? erro}) — ${linha.split('\t')[0]}`);
+    return false;
   };
   // IMP-R2-07 (rodada 3, 30/11/2026): a compactação reescrevia o PRÓPRIO arquivo — com o disco cheio depois de 5 linhas
   // escritas, o arquivo ficava com 5 linhas; reiniciado o serviço, a memória lia 5 e o cupom J9999 saía de novo. Agora escreve num
@@ -803,9 +839,12 @@ export function memoriaDeImpressos(
   const compactar = () => {
     for (const [k, v] of impressos) if (!vale(v.em, v.ok)) impressos.delete(k);
     for (const [k, p] of parciais) if (!vale(p.em, false)) parciais.delete(k);
+    const comIncerta = (v) => (v.incerta ? `incerta:${textoDaIncerta(v.incerta)}` : '');
     const texto = [
-      ...[...impressos].map(([k, v]) => (v.ok ? `${k}\t${v.em}\tok` : `${k}\t${v.em}`)),
-      ...[...parciais].map(([k, p]) => `${k}\t${p.em}\tparcial:${p.vias}`),
+      ...[...impressos].map(([k, v]) =>
+        v.ok ? `${k}\t${v.em}\tok${v.incerta ? `\t${comIncerta(v)}` : ''}` : `${k}\t${v.em}${v.incerta ? `\t${comIncerta(v)}` : ''}`,
+      ),
+      ...[...parciais].map(([k, p]) => (p.enviando ? `${k}\t${p.em}\tenviando:${p.enviando}` : `${k}\t${p.em}\tparcial:${p.vias}`)),
     ].join('\n');
     const conteudo = texto ? texto + '\n' : '';
     const novo = `${arquivo}.novo`;
@@ -826,36 +865,76 @@ export function memoriaDeImpressos(
   const talvezCompactar = () => {
     if (linhas >= proximaCompactacao) compactar();
   };
+  // Cada gravação devolve true quando a linha ficou no DISCO (IMP-R2-07, rodada 4); a memória do processo muda sempre.
+  const gravar = (linha) => {
+    const ok = acrescentar(linha);
+    talvezCompactar();
+    return ok;
+  };
   return {
     tem: (id) => impressos.has(String(id)),
     /** Quantas vias deste cupom já saíram num envio que parou no meio (0 = nenhuma anotada). */
     parcial: (id) => parciais.get(String(id))?.vias ?? 0,
-    /** O papel saiu (ANTES de avisar o servidor): fica como "sem confirmação" — 35 dias — até `confirmado`. */
-    lembrar(id) {
+    /** A via que COMEÇOU a sair e não se sabe se saiu (o programa parou no meio) — 0 = nenhuma (IMP-R1-07, rodada 4). */
+    interrompida: (id) => parciais.get(String(id))?.enviando ?? 0,
+    /** O detalhe da entrega incerta guardado com o recibo (IMP-R4-06), ou null. */
+    incerta: (id) => impressos.get(String(id))?.incerta ?? null,
+    /** O papel saiu (ANTES de avisar o servidor): fica como "sem confirmação" — 35 dias — até `confirmado`. Com `incerta` (o
+     * detalhe da entrega sem confirmação da impressora), o recibo a guarda (IMP-R4-06). Devolve se ficou no disco. */
+    lembrar(id, { incerta = null } = {}) {
       const em = agora();
-      impressos.set(String(id), { em, ok: false });
+      const det = incerta ? textoDaIncerta(incerta) : null;
+      impressos.set(String(id), { em, ok: false, incerta: det });
       parciais.delete(String(id));
-      acrescentar(`${id}\t${em}`);
-      talvezCompactar();
+      return gravar(`${id}\t${em}${det ? `\tincerta:${det}` : ''}`);
     },
-    /** O servidor ACEITOU o "impresso" (IMP-R2-07): o id não volta mais — sai com a janela curta (48 h). */
+    /** O servidor ACEITOU o "impresso" (IMP-R2-07): o id não volta mais — sai com a janela curta (48 h). A incerteza fica. */
     confirmado(id) {
       const em = agora();
-      impressos.set(String(id), { em, ok: true });
+      const incerta = impressos.get(String(id))?.incerta ?? null;
+      impressos.set(String(id), { em, ok: true, incerta });
       parciais.delete(String(id));
-      acrescentar(`${id}\t${em}\tok`);
-      talvezCompactar();
+      return gravar(`${id}\t${em}\tok`);
     },
     /** Ainda sem a confirmação do servidor? (só para o teste e o log) */
     semConfirmacao: (id) => impressos.get(String(id))?.ok === false,
+    /** `vias` saíram (contagem da série; 0 = a via que começou NÃO saiu — desfaz o `comecarVia`). Devolve se ficou no disco. */
     lembrarParcial(id, vias) {
       const em = agora();
-      parciais.set(String(id), { vias, em });
-      acrescentar(`${id}\t${em}\tparcial:${vias}`);
-      talvezCompactar();
+      parciais.set(String(id), { vias, em, enviando: 0 });
+      return gravar(`${id}\t${em}\tparcial:${vias}`);
+    },
+    /** A via `n` vai começar a sair (IMP-R1-07/IMP-R2-07, rodada 4). false = não ficou no disco: quem chama NÃO envia. */
+    comecarVia(id, n) {
+      const em = agora();
+      const via = Math.max(1, Math.floor(Number(n)) || 1);
+      parciais.set(String(id), { vias: via - 1, em, enviando: via });
+      return gravar(`${id}\t${em}\tenviando:${via}`);
     },
     tamanho: () => impressos.size + parciais.size,
     compactar,
+  };
+}
+
+/** O motivo que vai ao servidor quando a via não saiu porque a anotação dela não ficou no disco (IMP-R2-07, rodada 4). */
+export const SEM_RECIBO_NO_DISCO =
+  'não imprimi: este PC não conseguiu gravar o recibo da via (disco cheio ou sem permissão na pasta do Regem) — sem ele, um reinício poderia imprimir de novo; libere espaço';
+
+/**
+ * A RETOMADA DE UM CUPOM que volta à fila deste PC (IMP-R1-07, rodada 4) — uma regra para a estação e o agente:
+ *  - com a MARCA de reimpressão (o servidor soube que parte saiu): o conjunto inteiro, marcado (decisão do dono) — base 0;
+ *  - sem a marca: o que faltava. A via que começou e não se sabe se saiu (`interrompida`, o programa parou no meio) conta como
+ *    SAÍDA INCERTA — não se repete (duas vias iguais são piores) — e o aviso "confira a via" vai junto da confirmação.
+ * Devolve `{ base, vias, incerta }`: `base` = quantas vias da série já contam como saídas (a contagem das anotações seguintes),
+ * `vias` = quantas imprimir agora (pode ser 0: tudo já saiu), `incerta` = o aviso, ou null.
+ */
+export function retomadaDoCupom({ conteudo, vias, jaSairam = 0, interrompida = 0 }) {
+  if (String(conteudo ?? '').startsWith(MARCA_DE_REIMPRESSAO)) return { base: 0, vias: viasDaRetomada(conteudo, vias, jaSairam), incerta: null };
+  const saidas = Math.max(Number(jaSairam) || 0, Number(interrompida) || 0);
+  return {
+    base: saidas,
+    vias: viasDaRetomada(conteudo, vias, saidas),
+    incerta: interrompida > jaSairam ? `a via ${interrompida} foi interrompida no meio do envio (o programa parou) — confira se ela saiu` : null,
   };
 }
 
@@ -975,6 +1054,43 @@ export function alvoDaReimpressaoOuRecusa(ultimo, lista, id, { batidaOk, listaEm
   const atual = (Array.isArray(lista) ? lista : []).find((i) => i?.id === id);
   if (!atual || atual.ativo === false) return { recusa: 'Esta impressora não está mais ligada nesta estação (ou foi desativada).' };
   return { alvo: alvoDaReimpressao(ultimo, atual) };
+}
+
+/**
+ * SÓ A LEITURA MAIS NOVA VALE (IMP-R2-08, rodada 4 — V64): o "Reimprimir o último" bate antes de reimprimir, e a batida de
+ * minuto em minuto corre ao mesmo tempo. A consulta manual que trouxe a lista ANTIGA (a USB-A ainda ligada) terminava depois de
+ * uma batida que já trazia a lista vazia e a repunha — a estação imprimia na USB-A. Cada leitura pega a sua vez ao COMEÇAR
+ * (`comecar()`); a resposta só é aplicada se nenhuma leitura pedida depois dela já foi aplicada (`aplicar(vez)`).
+ */
+export function leituraMaisNova() {
+  let pedidas = 0;
+  let aplicada = 0;
+  return {
+    comecar: () => ++pedidas,
+    aplicar(vez) {
+      if (!(vez > aplicada)) return false;
+      aplicada = vez;
+      return true;
+    },
+  };
+}
+
+/**
+ * Os ids de uma decisão da FILA ANTIGA pelo ícone (IMP-R2-04, rodada 4): a estação mandava a decisão SEM ids quando o ícone não
+ * os dava (o ícone antigo) — o servidor decidia pela última lista que a estação LEU, e a leitura de 30 em 30 s, com a confirmação
+ * aberta, trocava essa lista (o 101º, que ninguém viu, era descartado junto). Agora a estação só manda a decisão com os ids que o
+ * diálogo mostrou; sem eles, recusa sem fazer nada. Devolve `{ ids }` (sem repetidos, só ids válidos) ou `{ recusa }`.
+ */
+const ID_DE_CUPOM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function idsDaDecisaoDaFilaAntiga(ids) {
+  const lista = Array.isArray(ids) ? [...new Set(ids.filter((x) => typeof x === 'string' && ID_DE_CUPOM.test(x)))] : [];
+  if (!lista.length || lista.length > 200) {
+    return {
+      recusa:
+        'Nada foi feito: o ícone não disse quais cupons você viu. Marque os cupons na lista (ou use "Imprimir todos"/"Descartar todos") e, se continuar, atualize o Regem neste PC.',
+    };
+  }
+  return { ids: lista };
 }
 
 /**

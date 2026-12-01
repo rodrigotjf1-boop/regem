@@ -510,9 +510,10 @@ descrever('estação de impressão (Postgres)', () => {
       expect(botao('descartarTodos')).toMatch(/if \(ids\.Count > 0 && Confirmar\(ids\.Count\)\) dona\.Retidos\("descartar", ids\);/);
       expect(cs).toMatch(/static bool ConfirmarImprimir\(int n\)[\s\S]{0,300}MessageBoxDefaultButton\.Button2\) == DialogResult\.Yes;/);
       expect([...cs].filter((c) => c.charCodeAt(0) > 127)).toEqual([]); // o csc lê na página de código do Windows
-      // O serviço da estação repassa os ids do ícone (até 200).
+      // O serviço da estação repassa os ids do ícone (até 200). Rodada 4 (IMP-R2-04): SEMPRE com ids — sem eles, recusa
+      // (`idsDaDecisaoDaFilaAntiga`, pc-da-loja-r4.spec.ts).
       const js = readFileSync(join(__dirname, '..', '..', '..', 'edge', 'estacao-impressao.mjs'), 'utf8');
-      expect(js).toMatch(/api\('POST', '\/impressao\/estacao\/retidos', \{ acao, \.\.\.\(ids \? \{ ids \} : \{\}\) \}, 15000\)/);
+      expect(js).toMatch(/api\('POST', '\/impressao\/estacao\/retidos', \{ acao, ids: escolha\.ids \}, 15000\)/);
     });
 
     it('uma estação não decide a fila de outra; ação desconhecida é recusada', async () => {
