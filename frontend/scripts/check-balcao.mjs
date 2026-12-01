@@ -650,15 +650,45 @@ try {
     const i = pagina.indexOf('async function finalizar(');
     const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
     assert.match(fin, /\(code === 'TEF_APROVACAO_SEM_VINCULO' \|\| code === 'TEF_COBRANCA_EM_CURSO'\) && Array\.isArray\(detalhes\?\.cobrancas\)\) \{\s*const tipoDaParte[\s\S]{0,200}tefRef\.current = juntarCobrancasDoServidor\(/, 'o 409 do fechamento não entra na lista da venda');
-    assert.match(fin, /code === 'TEF_CONFERIR_ANTERIOR'[\s\S]{0,300}modo: 'anterior'/, 'a cobrança sem venda não abre a conferência');
-    // A resposta do operador vai SÓ na parte que pediu, no corpo da criação.
-    assert.match(fin, /const ant = opcoes\?\.anterior\?\.parte === i \? opcoes\.anterior : undefined;/);
-    assert.match(fin, /usarAnterior: ant\.usar[\s\S]{0,80}anterioresConferidas: ant\.conferidas/);
-    assert.match(pagina, /const corpo = \{[^}]*chave, \.\.\.\(extra \?\? \{\}\) \};/, 'a criação não leva a resposta do operador');
-    assert.match(pagina, /void finalizar\(d\.pagamentos, \{ anterior: \{ parte: a\.parte, conferidas: a\.ids \} \}\)/, '"é de outra venda" não manda a conferência');
-    assert.match(pagina, /void finalizar\(d\.pagamentos, \{ anterior: \{ parte: a\.parte, usar: a\.ids\[0\] \} \}\)/, '"é desta venda" não manda a escolhida');
     n++;
-    console.log('  ✓ FIN-R11: o PDV junta as cobranças que o servidor aponta e pede a conferência da cobrança sem venda');
+    console.log('  ✓ FIN-R11: o PDV junta as cobranças que o servidor aponta');
+  }
+
+  // Rodada 12 — FIN-R10-01, FIN-R12-01/02: a cobrança SEM VENDA (de antes da atualização) não se adivinha mais. O servidor para a criação e
+  // o fechamento com TEF_COBRANCA_SEM_VENDA e a lista de TODAS; o PDV mostra o aviso com a lista e o painel TEF (em outra aba: o pedido
+  // fica na tela, mesmo o só em dinheiro). A "conferência pelo operador" (usar a anterior / é de outra venda) saiu do PDV inteiro: ninguém
+  // no balcão decide de qual venda a cobrança é.
+  {
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    assert.match(
+      fin,
+      /if \(code === 'TEF_COBRANCA_SEM_VENDA' && Array\.isArray\(detalhes\?\.cobrancas\)\) \{[\s\S]{0,200}modo: 'sem-venda'[\s\S]{0,600}semVenda: detalhes\.cobrancas\.map\(/,
+      'o 409 da cobrança sem venda não abre o aviso com a lista',
+    );
+    // Nada do caminho antigo: nem a escolha do operador no corpo da criação, nem o modo do diálogo, nem a resposta extra.
+    for (const resto of ['usarAnterior', 'anterioresConferidas', 'TEF_CONFERIR_ANTERIOR', "modo: 'anterior'", 'opcoes?.anterior', '...(extra'])
+      assert.ok(!pagina.includes(resto), `o PDV ainda tem o caminho de adivinhar a venda: ${resto}`);
+    assert.match(pagina, /const corpo = \{ valor: centavosDaParte \/ 100, forma: formaDaMaquininha\(tipo\)[^}]*, chave \};/, 'a criação leva algo além do valor, da forma e da chave');
+    // O aviso leva ao painel TEF em OUTRA aba (o pedido fica) e o texto diz o caminho do menu (V65: Financeiro › TEF / maquininha).
+    assert.match(
+      pagina,
+      /d\.modo === 'sem-venda' && \(\s*<a href="\/tef" target="_blank" rel="noopener noreferrer"[^>]*>\s*Abrir o painel TEF\s*<\/a>/,
+      'o aviso não abre o painel TEF em outra aba',
+    );
+    assert.ok(!/router\.push\('\/tef'\)/.test(pagina), 'o aviso troca de tela e perde o pedido');
+    assert.match(pagina, /Um gestor confere em Financeiro › TEF \/ maquininha/, 'o aviso não diz onde o gestor confere');
+    const menu = lerSemCRLF(join(raiz, '..', 'components', 'app-shell', 'shell.tsx'));
+    assert.match(menu, /href: '\/tef'[^}]*label: 'TEF \/ maquininha'|label: 'TEF \/ maquininha'[^}]*href: '\/tef'/, 'o menu não tem mais "TEF / maquininha" em /tef');
+    // O painel TEF mostra a cobrança sem venda (mesma regra do servidor) e o gestor marca cancelada (o caminho manual de sempre).
+    const painel = lerSemCRLF(join(raiz, '..', 'app', 'tef', 'page.tsx'));
+    assert.match(painel, /const semVendaLigada = \(p: any\) => !p\?\.chaveVenda && !p\?\.comandaId && SITUACOES_APTAS\.includes\(p\?\.status\);/);
+    assert.match(painel, /const SITUACOES_APTAS = \['pendente', 'processando', 'aprovado'\];/);
+    assert.match(painel, /isGestor \? \(\s*<Button[^>]*onClick=\{\(\) => setCancelando\(p\)\}>\s*Marcar cancelada/, 'o gestor não tem "Marcar cancelada"');
+    assert.match(painel, /await api\.tefCancelar\(p\.id, \{\}\);/, '"Marcar cancelada" não usa o caminho do gestor');
+    n++;
+    console.log('  ✓ FIN-R12: a cobrança sem venda para o PDV com a lista e vai ao painel TEF (em outra aba); o gestor marca cancelada');
   }
 
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
