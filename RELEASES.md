@@ -13,6 +13,12 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 12 — num PR único (01/12; sem migration; reincidência de ERR-1093, LIC-735).** TEF: a
+  cobrança SEM VENDA GRAVADA (de antes da 535 — medido na nuvem: zero cobranças) não se adivinha mais. Nada cria cobrança sem
+  a venda e a parcela (aba do PDV antigo → 409 `TEF_TELA_ANTIGA`); ela nunca entra em venda nenhuma (sai o "É desta venda —
+  usar"); enquanto existir uma apta na loja, criar cobrança e fechar venda param (409 `TEF_COBRANCA_SEM_VENDA`, com todas)
+  até o gestor marcá-la cancelada em Financeiro › TEF / maquininha, que passa a listá-las no topo; o vínculo confere a venda
+  na própria gravação. **Vai no `.zip`** (API, PDV e painel TEF); o `tef-worker.mjs` não mudou; nada pede `.exe`.
 - **Auditoria do Financeiro, rodada 11 — num PR único (01/12; sem migration — as colunas da 535 bastam; ERR-1093,
   reincidência de ERR-1079, LIC-733).** TEF: a cobrança é identificada pela venda e pela parcela em TODOS os caminhos, não
   só na criação — recuperar (`porChave` devolve a cobrança da parcela, marcada `reaproveitada`), fechar (aprovação desta
@@ -24,6 +30,9 @@
   aberto e a linha "Sinal: …" no histórico. O servidor é **só nuvem** (as somas moram nela); a tela vai no próximo **`.zip`**.
 - **App de atendimento 1.2.0+3** (01/12): a versão do APK desta sessão — o selo, o "por quê" e os avisos pelo nível (T2) e o
   "Mudar o nível" no caso. O APK é gerado da `origin/main` depois deste merge (o registro com o SHA-256 vem a seguir).
+- **A triagem — T1c, os quatro sinais que faltavam (01/12; Q2 do atendente; sem migration).** Pix pago e não confirmado, cobrança
+  em dobro, entregador na porta e item faltando com o entregador perto viram sinais conferidos pelo Regem. **Só nuvem** (o robô,
+  o porteiro do comprovante e a posição do entregador moram nela) — sem `.zip` próprio nem `.exe`.
 - **C15 — o atendente muda o pedido quantas vezes o cliente pedir (01/12; Q3; sem migration; instruções .f50).** Caem os
   limites de uma mudança de item, um endereço e uma troca de tipo por pedido; fica a "uma por vez". **Só nuvem** (o robô e as
   instruções moram nela; o `alterar` do servidor da loja não muda) — o texto do ajuste "O robô faz mudanças simples" vai no
@@ -87,6 +96,12 @@
   o `sw.js` (o quiosque guarda a tela na 1ª visita) e o terminal de ponto (API fora ≠ "PIN inválido") na web da loja. **Só
   nuvem (no merge):** o vigia lê `conexoesNuvem` (abre "rede instável") e a API da atualização (consulta de caixa que falha =
   "não consegui conferir"; a agenda muda sob a trava `update_reserva` — protege também o daemon antigo até o `.exe`).
+- **Auditoria do KDS, rodada 5 — num PR único (01/12; sem migration; ERR-1108 a ERR-1111).** **Vai no `.zip`** (sem `.exe`):
+  a TV de senhas só junta páginas do mesmo quadro (a entrega no meio da leitura não faz a senha chamar de novo) e não volta ao
+  quadro pela resposta atrasada depois de revogada/desligada; o KDS mantém "AGORA É ENTREGA/RETIRADA" até o Visto da troca
+  (a troca grava a revisão em `pedido_alteracao.mudanca.tipo.em` — campo aditivo no jsonb que já sincroniza; troca antiga segue
+  pelo `created_at`); o alerta condicional não conta pedido excluído. O recibo legado do Visto (KDS-R1-02) some com o `.exe`
+  da 1.30.17 (a loja passa a mandar o recibo por evento).
 - **Auditoria do Financeiro, rodada 9 — num PR único (01/12; sem migration; ERR-1018, ERR-1019, reincidências de ERR-897
   e ERR-1015, LIC-732).** TEF e PDV: a parte recebida por fora da maquininha vira marca do pedido (chave, parte, forma,
   valor, guardada na aba) e nunca volta a ser cobrada; com o TEF religado, só entra com a senha do gestor (409

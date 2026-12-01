@@ -1,13 +1,14 @@
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import { ehServidorLocal } from '../../common/modo';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { acompanharPedido } from '../whatsapp/acompanhar-pedido';
 import type { MensagemDaConversa } from '../whatsapp/robo-do-outro-lado';
 import { recadoAtivoSql } from './horario-da-equipe';
 import { paraOResponsavelSql } from '../cardapio/assuntos-do-atendente';
 import { ajustesDaTriagemDaLoja } from './triagem-da-loja';
-import { baseDoCaso, comAHora, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type Nivel, type Sinal } from '../../common/triagem';
+import { TRIAGEM_PADRAO, baseDoCaso, comAHora, lerSinais, nivelDaSoma, sinal, type AjustesDaTriagem, type Nivel, type Sinal } from '../../common/triagem';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -24,8 +25,18 @@ import { baseDoCaso, comAHora, lerSinais, nivelDaSoma, sinal, type AjustesDaTria
 //  • mensagens_seguidas (Muito urgente, TR-12): o cliente mandou N mensagens em até X minutos sem ninguém responder no meio
 //    (os ajustes da loja; a junção de 3 s conta como uma) — conferido na ENTRADA da mensagem, com o caso aberto (o robô
 //    calado espera a equipe; é aí que a pessoa insiste).
-// Os outros sinais da tabela (Pix pago e o pedido não confirmado, cobrança em dobro, entregador na porta, item faltando com o
-// entregador perto) a IA propõe pela conversa até o Regem ter como conferir cada um.
+// T1c (01/12/2026 — os quatro que faltavam da tabela; sem migration):
+//  • pix_nao_confirmado (Imediato): o cliente mandou o comprovante e o Regem não confirma o pagamento — quem soma é o PORTEIRO
+//    do comprovante (`cardapio/comprovante-do-cliente.service.ts`), nos caminhos em que ele chama a equipe;
+//  • cobranca_em_dobro (Imediato): o pedido e o seu possível repetido (a marca `repetido_de` da mig 360 — a MESMA régua do
+//    painel e do KDS), os dois pagos antes (online ou no Pix aprovado), nenhum cancelado e ninguém confirmou "São dois
+//    pedidos" (`pedido_repetido_ok`);
+//  • entregador_na_porta (Imediato): o pedido saiu e a posição do entregador, de até 3 min atrás, está a até 150 m do endereço
+//    (o dobro do raio do aviso de chegada) — o cliente chamando com o entregador ali é "não se acharam";
+//  • item_faltando_perto (Muito urgente): o pedido foi entregue há até 15 min, o entregador ainda está perto (o ajuste "Entregador perto" da loja, padrão 500 m) e a conversa
+//    fala de item faltando ou errado (só a PALAVRA, como a alergia).
+// A posição do entregador e o endereço geocodificado são da nuvem (`entregador_chegada` é só-nuvem): no servidor da loja essa
+// parte não roda (V1) e o caso abre com o resto.
 
 const logger = new Logger('SinaisDoCaso');
 
@@ -39,6 +50,69 @@ const FALA_DE_ALERGIA = /al[eé]rg/i;
 
 /** O pedido ainda está na cozinha: aceito ou não, antes de ficar pronto (nem saiu, nem acabou). */
 const FORA_DA_COZINHA = new Set(['pronto', 'despachado', 'entregue', 'concluido', 'cancelado']);
+
+/** As palavras de item faltando ou errado (a régua da alergia: só a PALAVRA — nada interpreta o que aconteceu). */
+const FALA_DE_ITEM = /falt|errad|trocad|n[aã]o veio|veio sem|esquec/i;
+
+/** "Na porta": a posição do entregador de até 3 min atrás, a até 150 m do endereço (o dobro do raio de 70 m do aviso de chegada). */
+export const NA_PORTA_M = 150;
+export const POSICAO_VALE_MS = 3 * 60_000;
+/** "Ainda perto" depois de entregar: até 15 min da entrega; a distância é o ajuste da loja "Entregador perto" (`pertoM`,
+ *  Triagem · sinais — padrão 500 m), o mesmo número que a tela mostra (V74). */
+export const PERTO_DEPOIS_MS = 15 * 60_000;
+
+export type Ponto = { lat: number; lng: number };
+export type PosicaoDoEntregador = (Ponto & { em: Date }) | null;
+
+/** A distância em metros entre dois pontos (haversine — a mesma conta da cerca de chegada do app do entregador). */
+export function distanciaM(a: Ponto, b: Ponto): number {
+  const R = 6371000;
+  const rad = (g: number) => (g * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const instante = (v: unknown): number | null => {
+  if (v == null) return null;
+  const t = new Date(v as any).getTime();
+  return Number.isFinite(t) ? t : null;
+};
+
+/**
+ * O entregador e o endereço (T1c) — regra pura sobre o pedido, a última posição do entregador DESTE pedido e o endereço
+ * geocodificado: na porta com o pedido na rua, ou ainda perto logo depois de entregar com a conversa falando de item faltando.
+ * Posição velha (mais de 3 min) ou sem endereço: nada (não se adivinha).
+ */
+export function sinaisDoEntregador(
+  p: Record<string, unknown> | null,
+  o: { posicao: PosicaoDoEntregador; destino: Ponto | null; textos: readonly (string | null | undefined)[]; agora: Date; pertoM?: number },
+): Sinal[] {
+  if (!p || p.tipo === 'retirada' || !o.posicao || !o.destino) return [];
+  const pertoM = Number.isFinite(o.pertoM) && Number(o.pertoM) > 0 ? Number(o.pertoM) : TRIAGEM_PADRAO.pertoM;
+  const agora = o.agora.getTime();
+  const em = instante(o.posicao.em);
+  if (em == null || agora - em > POSICAO_VALE_MS) return [];
+  const d = distanciaM(o.posicao, o.destino);
+  if (!Number.isFinite(d)) return [];
+  const status = String(p.status ?? '');
+  if (status === 'despachado' && d <= NA_PORTA_M) return [sinal('entregador_na_porta', `O entregador está a ${Math.round(d)} m do endereço e o pedido não foi entregue`)];
+  const entregue = instante(p.entregueEm) ?? instante(p.concluidoEm);
+  if (
+    (status === 'entregue' || status === 'concluido') &&
+    entregue != null &&
+    agora - entregue <= PERTO_DEPOIS_MS &&
+    d <= pertoM &&
+    o.textos.some((t) => typeof t === 'string' && FALA_DE_ITEM.test(t))
+  )
+    return [sinal('item_faltando_perto', `O entregador ainda está a ${Math.round(d)} m (entregou há ${Math.max(0, Math.round((agora - entregue) / 60_000))} min)`)];
+  return [];
+}
+
+/** A cobrança em dobro (T1c): o pedido e o seu possível repetido, os dois pagos antes e nenhum confirmado como dois pedidos. */
+export const sinaisDaCobranca = (p: Record<string, unknown> | null): Sinal[] =>
+  p?.emDobro === true ? [sinal('cobranca_em_dobro', 'Dois pedidos iguais pagos antes, sem "São dois pedidos"')] : [];
 
 /**
  * TR-12: quantas mensagens o cliente mandou SEGUIDAS — depois da última que saiu para ele (o robô, a equipe), dentro da janela.
@@ -98,19 +172,68 @@ export async function sinaisConferidosPeloRegem(
   const id = String(o.pedidoId ?? '');
   if (!/^[0-9a-f-]{36}$/i.test(id)) return r;
   try {
+    // `emDobro` (T1c): a MESMA marca do possível repetido do painel (`repetido_de`, mig 360), nos dois sentidos, os dois pagos
+    // antes e sem a confirmação "São dois pedidos" de nenhum dos dois.
     const q: any = await db.execute(sql`
       select p.id::text as id, p.status, p.tipo, p.canal, p.raw, p.criado_em as "criadoEm", p.confirmado_em as "confirmadoEm",
              p.pronto_em as "prontoEm", p.despachado_em as "despachadoEm", p.agendamento, p.retirada_tipo as "retiradaTipo",
-             p.rastreio_token as "rastreioToken", p.ordem_parada as "ordemParada"
+             p.rastreio_token as "rastreioToken", p.ordem_parada as "ordemParada", p.entregue_em as "entregueEm",
+             p.concluido_em as "concluidoEm", p.entregador_id::text as "entregadorId", p.unidade_id::text as "unidadeId",
+             (p.status <> 'cancelado' and (p.pago_online or p.status_pagamento = 'aprovado')
+              and exists (
+                select 1 from pedido_externo o
+                 where o.tenant_id = p.tenant_id and o.id <> p.id
+                   and (o.id = p.repetido_de or o.repetido_de = p.id)
+                   and o.status <> 'cancelado' and (o.pago_online or o.status_pagamento = 'aprovado')
+                   and not exists (select 1 from pedido_repetido_ok k where k.tenant_id = p.tenant_id and k.pedido_id in (p.id, o.id))
+              )) as "emDobro"
         from pedido_externo p
        where p.tenant_id = ${tenantId}::uuid and p.id = ${id}::uuid`);
     const p = ((q?.rows ?? q) ?? [])[0] ?? null;
     if (!p) return r;
     const prazo = (await prazoParaOAcompanhar(db, tenantId, [{ id }])).get(id) ?? null;
-    return [...r, ...sinaisDoPedido(p, { prazo, textos: o.textos, agora })];
+    const doEntregador = await posicaoParaOsSinais(db, tenantId, p);
+    // O "perto" é o ajuste da loja do pedido (lido só quando há posição para comparar).
+    const pertoM = doEntregador.posicao ? (await ajustesDaTriagemDaLoja(db, tenantId, p.unidadeId ?? null)).pertoM : TRIAGEM_PADRAO.pertoM;
+    return [
+      ...r,
+      ...sinaisDoPedido(p, { prazo, textos: o.textos, agora }),
+      ...sinaisDaCobranca(p),
+      ...sinaisDoEntregador(p, { ...doEntregador, textos: o.textos, agora, pertoM }),
+    ];
   } catch (e: any) {
     logger.warn(`sinais do pedido não conferidos (o caso abre com os da IA): ${String(e?.code ?? e?.message ?? e).slice(0, 160)}`);
     return r;
+  }
+}
+
+/**
+ * A última posição do entregador DESTE pedido e o endereço geocodificado pela cerca de chegada (T1c). Só na nuvem (V1 — a
+ * `entregador_chegada` é só-nuvem; o app do entregador manda a posição para a nuvem) e só com o pedido na rua ou recém-entregue
+ * por um entregador da loja. Falhou a leitura: sem posição (os outros sinais seguem — nunca rejeita).
+ */
+export async function posicaoParaOsSinais(
+  db: any,
+  tenantId: string,
+  p: Record<string, unknown>,
+): Promise<{ posicao: PosicaoDoEntregador; destino: Ponto | null }> {
+  const nada = { posicao: null, destino: null };
+  const entregador = String(p.entregadorId ?? '');
+  if (ehServidorLocal() || !/^[0-9a-f-]{36}$/i.test(entregador) || !['despachado', 'entregue', 'concluido'].includes(String(p.status ?? '')))
+    return nada;
+  try {
+    const q: any = await db.execute(sql`
+      select ec.lat::float8 as "dLat", ec.lng::float8 as "dLng", ep.lat::float8 as lat, ep.lng::float8 as lng, ep.atualizado_em as em
+        from entregador_chegada ec
+        join entregador_posicao ep on ep.colaborador_id = ${entregador}::uuid and ep.tenant_id = ${tenantId}::uuid
+       where ec.tenant_id = ${tenantId}::uuid and ec.pedido_id = ${String(p.id)}::uuid
+         and ec.lat is not null and ec.lng is not null`);
+    const l = ((q?.rows ?? q) ?? [])[0];
+    if (!l) return nada;
+    return { posicao: { lat: Number(l.lat), lng: Number(l.lng), em: new Date(l.em) }, destino: { lat: Number(l.dLat), lng: Number(l.dLng) } };
+  } catch (e: any) {
+    logger.warn(`posição do entregador não conferida (o caso abre sem ela): ${String(e?.code ?? e?.message ?? e).slice(0, 160)}`);
+    return nada;
   }
 }
 
