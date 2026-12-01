@@ -46,6 +46,13 @@ describe('trava do pedido em alteração — regras', () => {
     });
   });
 
+  it('C12: a pausa do cancelamento pedido pelo cliente — a recusa diz que ele pediu para cancelar, sem a hora (prazo técnico)', () => {
+    const r = recusaDaTrava({ id: 't2', ate: new Date(agora + 12 * 3600_000).toISOString(), quer: 'Cancelar o pedido' });
+    expect(r.code).toBe(CODIGO_PEDIDO_EM_ALTERACAO);
+    expect(r.message).toBe('O cliente pediu para cancelar este pedido pelo WhatsApp. Cancele o pedido ou siga com ele (na gaveta do pedido).');
+    expect(r.trava.quer).toBe('Cancelar o pedido');
+  });
+
   it('TR-8: a conferência diz que o Regem PEDIU para a cozinha segurar — nunca que a cozinha parou', () => {
     const linha = linhaDaTravaNaConferencia(new Date(agora + 10 * 60_000));
     expect(linha).toBe('⏸ Pedi para a cozinha segurar o seu pedido enquanto você confere (até 20:00).');

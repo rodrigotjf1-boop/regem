@@ -12,6 +12,7 @@
 // - TR-7: só os pedidos que o atendente altera (WhatsApp e cardápio do Regem) — iFood e 99 não passam por aqui.
 // - TR-8: o atendente diz que PEDIU para a cozinha segurar — nunca que a cozinha parou.
 import { horaNoFuso } from '../../common/data';
+import { ehTravaDeCancelar } from '../../common/cancelamento-pelo-cliente';
 import { noPedido } from '../cardapio/robo-mudanca';
 
 /** TR-3: quanto a trava vale sem resposta (o mesmo prazo do Pix do item novo, `VALIDADE_DO_PIX_DO_ADICIONAL_MIN`). */
@@ -65,7 +66,10 @@ export function recusaDaTrava(t: Pick<TravaDoPedido, 'id' | 'ate' | 'quer'>) {
   return {
     statusCode: 409,
     code: CODIGO_PEDIDO_EM_ALTERACAO,
-    message: `O cliente está alterando este pedido pelo WhatsApp (até ${horaDaTrava(t.ate)}). Espere a resposta dele ou libere o pedido.`,
+    // C12: a pausa do cancelamento pedido pelo cliente não tem hora para acabar (o prazo é técnico) — a equipe decide.
+    message: ehTravaDeCancelar(t.quer)
+      ? 'O cliente pediu para cancelar este pedido pelo WhatsApp. Cancele o pedido ou siga com ele (na gaveta do pedido).'
+      : `O cliente está alterando este pedido pelo WhatsApp (até ${horaDaTrava(t.ate)}). Espere a resposta dele ou libere o pedido.`,
     trava: { id: t.id, ate: new Date(t.ate).toISOString(), quer: t.quer },
   };
 }

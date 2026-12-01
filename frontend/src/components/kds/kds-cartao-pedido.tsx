@@ -22,6 +22,7 @@ import {
   type LimitesTempo,
 } from '@/lib/kds-fila';
 import type { TemaKds } from '@/lib/kds-tema';
+import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { useMarcadosDoCartao } from './use-marcados-do-cartao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -86,6 +87,8 @@ export function KdsCartaoPedido({
   // CLIENTE ALTERANDO (mig 517, TR-2): a faixa invertida com a hora e o que ele quer; o "Pronto" final espera o cliente
   // ("Aguarde o cliente") — o "Iniciar" e a passagem para a próxima estação seguem (a mesma regra do servidor).
   const travado = travadoAgora(p, agoraMs);
+  // C12: a pausa do cancelamento pedido pelo cliente — a mesma faixa, "Cliente quer cancelar", sem a hora (prazo técnico).
+  const pausaDeCancelar = travado && ehPausaDeCancelar(p.travaQuer);
   const esperaCliente = prontoEsperaOCliente(p, agoraMs, proximoNome, etapas);
   const entregador = textoEntregadorDoCanal(p.logistica);
   const lugar = etiquetasDoLugar(p);
@@ -140,18 +143,18 @@ export function KdsCartaoPedido({
         {/* CLIENTE ALTERANDO (mig 517): o mesmo bloco invertido do "Pedido alterado", com a pausa e a hora em que a trava
             acaba sem resposta; embaixo, o que o cliente quer mudar. */}
         {travado && (
-          <div className="k-alt k-trava" role="status" data-kds-trava>
+          <div className="k-alt k-trava" role="status" data-kds-trava data-kds-trava-cancelar={pausaDeCancelar ? '' : undefined}>
             <span className="ex" aria-hidden="true">
               ⏸
             </span>
             <span className="tx">
-              <b>Cliente alterando</b>
-              <span>até {hm(new Date(p.travadoAte).getTime())}</span>
-              <small>Segure o pedido: não finalize nem despache.</small>
+              <b>{pausaDeCancelar ? 'Cliente quer cancelar' : 'Cliente alterando'}</b>
+              {!pausaDeCancelar && <span>até {hm(new Date(p.travadoAte).getTime())}</span>}
+              <small>{pausaDeCancelar ? 'Segure o pedido: a equipe está vendo com o cliente.' : 'Segure o pedido: não finalize nem despache.'}</small>
             </span>
           </div>
         )}
-        {travado && p.travaQuer && (
+        {travado && p.travaQuer && !pausaDeCancelar && (
           <p className="k-linha-inf" data-kds-trava-quer>
             <b>O cliente quer:</b> {p.travaQuer}
           </p>
@@ -287,8 +290,15 @@ export function KdsCartaoPedido({
         </span>
         {!cancelado && acao && esperaCliente && (
           // O cliente está conferindo a mudança: o "Pronto" espera (o servidor também recusa — mig 517).
-          <button type="button" className="k-avancar k-espera" disabled aria-disabled="true" data-kds-espera-cliente title="O cliente está alterando este pedido">
-            Aguarde o cliente
+          <button
+            type="button"
+            className="k-avancar k-espera"
+            disabled
+            aria-disabled="true"
+            data-kds-espera-cliente
+            title={pausaDeCancelar ? 'O cliente quer cancelar este pedido' : 'O cliente está alterando este pedido'}
+          >
+            {pausaDeCancelar ? 'Aguarde a equipe' : 'Aguarde o cliente'}
           </button>
         )}
         {!cancelado && acao && !esperaCliente && (

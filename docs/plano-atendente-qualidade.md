@@ -105,8 +105,11 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   `cancelar_pedido_feito` do atendente (instruções .f46), a pausa pela trava da 517 com o "quer" = "Cancelar o pedido" (sem
   coluna nova — o servidor da loja antigo segura igual), o "Seguir com o pedido" pelo "Liberar o pedido" com a mensagem da
   equipe (avisada uma vez, marcada no caso), os avisos ao entregador como `outro` (a 391 só aceita os cinco motivos) e a marca
-  "pelo cliente" no aviso do KDS. O nome do entregador ao cliente continua só com a permissão dele (ERR-623). **K2 (telas)
-  a seguir.** O que segue é o registro do pedido:
+  "pelo cliente" no aviso do KDS. O nome do entregador ao cliente continua só com a permissão dele (ERR-623). **K1 no ar
+  (#1544, mig 529 na nuvem). K2 (telas) feita:** o KDS ("Não preparar este pedido", "Cancelado pelo cliente", a faixa
+  "Cliente quer cancelar" sem hora e o "Aguarde a equipe"), o painel e a gaveta ("Cancelar o pedido" e "Seguir com o
+  pedido" com a mensagem ao cliente) e o ajuste em Delivery › Configurações › Atendimento. O que segue é o registro do
+  pedido:
   A regra Q-5 ("sozinho antes do preparo") esbarrou num dado: o Regem não sabe quando o preparo começa — o "iniciar" do KDS
   foi marcado em 3 de 3.356 cartões em 30 dias, e o aceite leva 19 s na mediana (10 pedidos do cardápio). O dono definiu:
   um ajuste "O cliente cancela pelo atendente", **ligado de fábrica**; em análise ou em produção, o atendente cancela sozinho

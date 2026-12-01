@@ -126,13 +126,19 @@ export async function planoDosPagamentosDaVenda(
   // FIN-R5-01, reteste da rodada 6: o arredondamento da TELA (a divisão que sobra um centavo) não é a mudança de PREÇO. O PDV manda
   // o total que mostrou: se o catálogo mudou durante a cobrança da maquininha, a diferença não cai calada no dinheiro (R$ 10,00
   // virava R$ 10,03 sem ninguém receber) — a venda para, com as parcelas confirmadas preservadas, até o operador receber a diferença.
-  if (o.totalCentavosDaTela != null && o.totalCentavosDaTela !== o.totalCent && aprovacoes.some(Boolean)) throw precoMudou();
+  const temAprovacao = aprovacoes.some(Boolean);
+  if (o.totalCentavosDaTela != null && o.totalCentavosDaTela !== o.totalCent && temAprovacao) throw precoMudou();
+  // FIN-R5-01, reteste da rodada 7: a aba ANTERIOR do PDV não manda o total da tela — sem ele, não há como separar o arredondamento
+  // da tela da mudança de preço. Com uma aprovação da maquininha na venda, QUALQUER diferença de centavos para e pede a conferência
+  // explícita (409 com os preços de agora): R$ 35,90 aprovados + R$ 10,00 em dinheiro com o catálogo em R$ 45,93 gravava R$ 10,03 em
+  // dinheiro que ninguém recebeu. Sem aprovação, o ajuste de até 5 centavos segue como sempre; a retomada que soma certo entra.
+  if (falta !== 0 && temAprovacao && o.totalCentavosDaTela == null) throw precoMudou();
   if (falta !== 0) {
     const livres = centavos.map((c, i) => ({ c, i })).filter(({ i }) => !aprovacoes[i]);
     const maior = livres.sort((a, b) => b.c - a.c)[0];
     const cabe = maior && Math.abs(falta) <= 5 && maior.c + falta > 0;
     if (cabe) centavos[maior.i] += falta;
-    else if (aprovacoes.some(Boolean)) throw precoMudou();
+    else if (temAprovacao) throw precoMudou();
     else
       throw new BadRequestException(
         `A soma dos pagamentos (${(soma / 100).toFixed(2)}) não bate com o total (${(o.totalCent / 100).toFixed(2)}).`,

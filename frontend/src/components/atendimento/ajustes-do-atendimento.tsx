@@ -239,7 +239,7 @@ type Resposta = {
   cheguei?: { ativo: boolean; perguntarOnde: boolean; todasTelas: boolean; deNovoMin: number; temCardapio: boolean };
   minutosDeNovoCheguei?: number[];
   repetido?: { ativo: boolean; minutos: number; temCardapio: boolean; janelas?: number[] };
-  alterado?: { som: string; sons?: string[]; roboMuda?: boolean; roboCobraPix?: boolean };
+  alterado?: { som: string; sons?: string[]; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean };
   ponte?: AjusteDaPonte | null;
   gestorWa?: GrupoDoWhatsapp | null;
   // O copiloto (mig 376): ligado na empresa; disponível = a distribuição ligou o modelo.
@@ -327,6 +327,7 @@ const paraValores = (r: Resposta): Valores => ({
   ...(r.alterado ? { alteradoSom: r.alterado.som } : {}),
   ...(typeof r.alterado?.roboMuda === 'boolean' ? { alteradoRobo: r.alterado.roboMuda } : {}),
   ...(typeof r.alterado?.roboCobraPix === 'boolean' ? { alteradoRoboPix: r.alterado.roboCobraPix } : {}),
+  ...(typeof r.alterado?.clienteCancela === 'boolean' ? { alteradoClienteCancela: r.alterado.clienteCancela } : {}),
   ...(r.cheguei?.temCardapio
     ? {
         chegueiAtivo: r.cheguei.ativo,
@@ -858,6 +859,19 @@ export function AjustesDoAtendimento() {
             },
           ]
         : []),
+      // C12 (mig 529; `mockups/regem-cancelamento-pelo-cliente.html`, aba "Ajuste"): nasce LIGADO, a pedido do dono.
+      ...(typeof resp?.alterado?.clienteCancela === 'boolean'
+        ? [
+            {
+              id: 'alteradoClienteCancela',
+              rotulo: 'O cliente cancela pelo atendente',
+              tipo: 'chave' as const,
+              ajuda:
+                'Ligado: com o pedido em análise ou em produção, o atendente cancela quando o cliente pede (e confirma), pelo mesmo cancelamento do sistema; o Pix pago volta sozinho e a cozinha recebe "Cancelado pelo cliente". Desligado: a cozinha segura o pedido e o cancelamento vai para a equipe (Atendimento). Pronto ou em rota: sempre com a equipe. Pedidos do iFood e da 99 não entram.',
+              palavras: 'cancelar cancelamento cliente atendente whatsapp robô desistiu imprevisto pix estorno pausa',
+            },
+          ]
+        : []),
       {
         id: 'alteradoSom',
         rotulo: 'Som do KDS no pedido alterado',
@@ -1303,7 +1317,7 @@ export function AjustesDoAtendimento() {
     const cheguei: Record<string, unknown> = {};
     const repetido: Record<string, unknown> = {};
     const pausa: { minutos?: number; som?: string; mensagem?: string | null; audio?: boolean } = {}; // "Pausa dos pedidos" (F2–F4, migs 393/394/396)
-    let alterado: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean } | null = null;
+    let alterado: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean } | null = null;
     const gestorWa: Record<string, boolean | number | null> = {};
     let copiloto: { ligado: boolean } | null = null;
     let fotos: { ler?: boolean; printAjuda?: boolean } | null = null;
@@ -1437,6 +1451,10 @@ export function AjustesDoAtendimento() {
       }
       if (k === 'alteradoRoboPix') {
         alterado = { ...(alterado ?? {}), roboCobraPix: valores[k] === true };
+        continue;
+      }
+      if (k === 'alteradoClienteCancela') {
+        alterado = { ...(alterado ?? {}), clienteCancela: valores[k] === true };
         continue;
       }
       if (DA_FILA.includes(k))

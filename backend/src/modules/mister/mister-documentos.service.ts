@@ -916,7 +916,8 @@ export class MisterDocumentosService implements OnModuleInit {
           update mister_documento set situacao = 'lancado', respondido_em = coalesce(respondido_em, now()), atualizado_em = clock_timestamp()
            where id = ${documentoId}::uuid and tenant_id = ${tenantId}::uuid
              and (situacao = 'confirmar' or (situacao = 'lancado' and titulo_id is null))
-          returning tipo, valor_centavos as "valorCentavos", vencimento::text as vencimento, beneficiario, fornecedor_id::text as "fornecedorId", dados ->> 'fotoRef' as "fotoRef"`),
+          returning tipo, valor_centavos as "valorCentavos", vencimento::text as vencimento, beneficiario, fornecedor_id::text as "fornecedorId", dados ->> 'fotoRef' as "fotoRef",
+                    atualizado_em::text as "minhaVez"`),
       );
     } catch (e: any) {
       // Rodada 7, MIS-F-08 (mig 518): o mesmo código de barras já está lançado nesta empresa — a cobrança chegou de novo em
@@ -957,12 +958,10 @@ export class MisterDocumentosService implements OnModuleInit {
         t = { id: ja };
       }
       criada = t.id;
-      // Quem LIGA a conta é quem lançou agora; o outro toque (ou a retomada de algo já ligado) não repete o "Lancei".
-      const [ligou] = linhas(
-        await this.db.execute(sql`
-          update mister_documento set titulo_id = ${t.id}::uuid, atualizado_em = clock_timestamp()
-           where id = ${documentoId}::uuid and titulo_id is null returning id`),
-      );
+      // Quem LIGA a conta é quem lançou agora; o outro toque (ou a retomada de algo já ligado) não repete o "Lancei". O vínculo e a
+      // situação final na MESMA gravação (FIN-R6-02, parcial da rodada 7): a volta de outro toque que caiu podia pôr a linha em
+      // "confirmar" entre a conta nascer e ser ligada — e ela terminava COM a conta e "confirmar".
+      const [ligou] = linhas(await this.db.execute(sql`${this.ligarConta(documentoId, t.id)} returning id`));
       if (!ligou) return JA_FEITO;
       await this.auditar(tenantId, colaboradorId, 'mister_documento_lancado', documentoId, { titulo: t.id, valor: Number(d.valorCentavos) / 100 });
       return t.id;
@@ -971,15 +970,29 @@ export class MisterDocumentosService implements OnModuleInit {
       // "Lançar" criar a segunda conta); a ligação é tentada mais uma vez e o erro fica no log.
       if (criada) {
         this.logger.error(`documento ${documentoId}: a conta ${criada} nasceu, mas a ligação ao documento falhou — ${e?.message ?? e}`, e?.stack);
-        await this.db
-          .execute(sql`update mister_documento set titulo_id = ${criada}::uuid, atualizado_em = clock_timestamp() where id = ${documentoId}::uuid and titulo_id is null`)
-          .catch(() => undefined);
+        await this.db.execute(this.ligarConta(documentoId, criada)).catch(() => undefined);
         return criada;
       }
       this.logger.warn(`documento ${documentoId}: a conta a pagar foi recusada — ${e?.message ?? e}`);
-      await this.db.execute(sql`update mister_documento set situacao = 'confirmar', respondido_em = null where id = ${documentoId}::uuid and situacao = 'lancado' and titulo_id is null`);
+      // A volta para "confirmar" só desfaz a PRÓPRIA tentativa (FIN-R6-02, parcial da rodada 7): sem conta ligada E com a linha como
+      // esta passagem a deixou (`atualizado_em`). Se outro toque retomou depois (e pode estar ligando a conta agora), a linha é
+      // dele — antes, a volta deste a punha em "confirmar" por baixo do outro.
+      await this.db.execute(sql`
+        update mister_documento set situacao = 'confirmar', respondido_em = null, atualizado_em = clock_timestamp()
+         where id = ${documentoId}::uuid and situacao = 'lancado' and titulo_id is null and atualizado_em = ${d.minhaVez}::timestamptz`);
       return null;
     }
+  }
+
+  /**
+   * Liga a conta ao documento, uma vez, e o deixa "lancado" na mesma gravação: a conta existe, então o documento está lançado,
+   * mesmo que outro toque tenha voltado a linha para "confirmar" no meio (FIN-R6-02, parcial da rodada 7).
+   */
+  private ligarConta(documentoId: string, tituloId: string) {
+    return sql`
+      update mister_documento set titulo_id = ${tituloId}::uuid, situacao = 'lancado', respondido_em = coalesce(respondido_em, now()),
+                                  atualizado_em = clock_timestamp()
+       where id = ${documentoId}::uuid and titulo_id is null`;
   }
 
   /** Grava o documento (uma vez por foto). Devolve o id, ou null quando a mesma foto já tinha sido lida. */

@@ -210,7 +210,7 @@ export function destinoDoAlertaAoVivo(
 
 /** A aba "Avisos" da gaveta ⚙: o que cada tipo traz e como aparece (protótipo, aba 3). */
 export const AVISOS_DA_TELA: { k: TipoDeAviso | 'cancelado' | 'alterado'; ic: string; nome: string; det: string; pri: string; trava?: boolean }[] = [
-  { k: 'cancelado', ic: '❌', nome: 'Pedido cancelado', det: 'Não preparar; descartar o que já saiu. Bipe forte.', pri: 'Urgente · fica até o Ciente', trava: true },
+  { k: 'cancelado', ic: '❌', nome: 'Pedido cancelado', det: 'Não preparar o pedido (o que já saiu pode ir para outro pedido). Diz quando foi o cliente que cancelou. Bipe forte.', pri: 'Urgente · fica até o Ciente', trava: true },
   { k: 'alterado', ic: '!', nome: 'Pedido alterado', det: 'O cartão mostra o que mudou até alguém tocar em "Visto".', pri: 'Urgente · fica até o Visto', trava: true },
   { k: 'loja', ic: '🔔', nome: 'Alertas da loja', det: 'Os cadastrados em Configurações › Alertas do KDS.', pri: 'Pela prioridade de cada um' },
   { k: 'farol', ic: '📹', nome: 'Alertas do Farol (câmeras)', det: 'Emergência e urgente ficam até o Ciente; os outros saem no tempo deles.', pri: 'Pela severidade do Farol' },
