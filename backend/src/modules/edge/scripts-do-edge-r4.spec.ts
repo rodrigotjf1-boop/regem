@@ -232,6 +232,105 @@ describe('EDGE-R1-04 (rodada 4): a volta da troca confere o conjunto dos scripts
   });
 });
 
+// EDGE-R2-18 (parcial) — no Postgres já ativo, a política do log foi gravada mas a PARADA foi recusada: o processo antigo
+// seguiu Running, o pg_isready respondeu, a função terminou sem aviso e a atualização deu a rotação por valendo; a seguinte,
+// vendo a política no registro, não repetiu. Agora a parada e a partida conferem o código de saída, o processo do serviço
+// tem de MUDAR e a necessidade de reiniciar fica num marcador até o reinício efetivo.
+describe('EDGE-R2-18 (rodada 4): o Postgres que não reiniciou de verdade fica pendente até reiniciar', () => {
+  comPs('três atualizações com o bloco do atualizar.ps1 de verdade: a parada recusada → pendente; a seguinte reinicia; a outra não', () => {
+    const d = join(pasta, 'r218');
+    const logs = join(d, 'logs');
+    const bin = join(d, 'bin');
+    mkdirSync(logs, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    const nssm = join(d, 'nssm.cmd');
+    // O NSSM falso: anota os argumentos; com recusar-parada.txt, a parada do Postgres sai 5 (o Windows recusou); sem ela, a
+    // partida troca o processo do serviço (pid.txt).
+    writeFileSync(
+      nssm,
+      [
+        `@>>"${join(d, 'nssm.log')}" echo %*`,
+        `@if exist "${join(d, 'recusar-parada.txt')}" if "%1 %2"=="stop RegemEdgePg" exit /b 5`,
+        `@if "%1 %2"=="start RegemEdgePg" if not exist "${join(d, 'recusar-parada.txt')}" >"${join(d, 'pid.txt')}" echo 2222`,
+        '@exit /b 0',
+      ].join('\r\n') + '\r\n',
+    );
+    writeFileSync(join(d, 'pid.txt'), '1111');
+    writeFileSync(join(d, 'recusar-parada.txt'), 'sim');
+    writeFileSync(join(bin, 'pg_isready.cmd'), '@exit /b 0\r\n');
+    const marcador = join(logs, 'pg-rotacao-pendente.txt');
+    const r = rodar('r218', [
+      '$script:ditos = @()',
+      'function Diga($m) { $script:ditos += "$m" }',
+      'function Start-Sleep { param($Seconds) }',
+      // os serviços existem e rodam; o processo do serviço vem do pid.txt; o registro diz se a política já estava gravada
+      'function Get-Service { param([string]$Name, $ErrorAction) return [pscustomobject]@{ Name = $Name; Status = "Running" } }',
+      `function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) return [pscustomobject]@{ ProcessId = [int]([IO.File]::ReadAllText(${aspas(join(d, 'pid.txt'))}).Trim()) } }`,
+      '$script:gravada = $false',
+      'function Get-ItemProperty { param($LiteralPath, $ErrorAction) if ($script:gravada) { return [pscustomobject]@{ AppRotateOnline = 1; AppRotateBytes = 10485760 } } return [pscustomobject]@{ AppStdout = "x" } }',
+      `$env:Path = ${aspas(bin)} + ';' + $env:Path`,
+      // o que o atualizar.ps1 tem no escopo quando chega a este passo
+      `$script:nssmExe = ${aspas(nssm)}; $script:logDir = ${aspas(logs)}; $Raiz = 'C:\\loja\\backend'; $edgeAtual = ${aspas(EDGE)}`,
+      "$cfg = @{ EDGE_DATABASE_URL = 'postgresql://x@127.0.0.1:1/x' }",
+      // o bloco do atualizar.ps1 que carrega o servicos-do-windows.ps1 (o try mais interno que o cita)
+      `$t = $null; $e = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile(${aspas(ATUALIZAR)}, [ref]$t, [ref]$e)`,
+      "$bloco = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $n.Extent.Text.Contains('servicos-do-windows.ps1') }, $true) | Sort-Object { $_.Extent.Text.Length })[0]",
+      '$passo = [ScriptBlock]::Create($bloco.Extent.Text)',
+      `$marca = ${aspas(marcador)}`,
+      `$nlog = ${aspas(join(d, 'nssm.log'))}`,
+      '$res = @()',
+      'foreach ($vez in 1..3) {',
+      '  $script:ditos = @()',
+      '  . $passo',
+      '  $res += , @{ ditos = @($script:ditos); marcador = (Test-Path -LiteralPath $marca); paradas = @([IO.File]::ReadAllLines($nlog) | Where-Object { $_.Trim() -eq "stop RegemEdgePg" }).Count }',
+      // depois da 1ª: a política ficou no registro; a parada passa a ser aceita (a 2ª atualização)
+      `  if ($vez -eq 1) { $script:gravada = $true; [IO.File]::Delete(${aspas(join(d, 'recusar-parada.txt'))}) }`,
+      '}',
+      "Write-Output ('RESULTADO=' + (ConvertTo-Json -InputObject @($res) -Compress -Depth 5))",
+    ]);
+    const [um, dois, tres] = r as Array<{ ditos: string[]; marcador: boolean; paradas: number }>;
+    // 1ª: a parada recusada (rc=5) e o mesmo processo no ar → aviso, nunca "reiniciado"; a pendência fica anotada
+    // antes: "Postgres reiniciado uma vez: a rotacao do log dele vale a partir de agora." e nada anotado
+    expect(um.paradas).toBe(1);
+    expect(um.ditos.join('\n')).toMatch(/\(aviso\) o Postgres NAO reiniciou \(parada rc=5, partida rc=0\): o mesmo processo segue no ar/);
+    expect(um.ditos.join('\n')).not.toMatch(/Postgres reiniciado uma vez/);
+    expect(um.marcador).toBe(true);
+    // 2ª: a política já está no registro, mas o reinício não se confirmou → reinicia de novo; o processo muda → confirmado
+    // antes: a política no registro bastava para não repetir — o log seguia sem limite
+    expect(dois.paradas).toBe(2);
+    expect(dois.ditos.join('\n')).toMatch(/Postgres reiniciado uma vez: a rotacao do log dele vale a partir de agora\./);
+    expect(dois.marcador).toBe(false);
+    // 3ª: nada pendente → não reinicia
+    expect(tres.paradas).toBe(2);
+    expect(tres.marcador).toBe(false);
+  });
+
+  comPs('o processo que não dá para ler: vale o código de saída — a parada recusada fica pendente, a aceita confirma', () => {
+    const d = join(pasta, 'r218-sem-pid');
+    mkdirSync(d, { recursive: true });
+    const pronto = join(d, 'pg_isready.cmd');
+    writeFileSync(pronto, '@exit /b 0\r\n');
+    const marcador = join(d, 'pg-rotacao-pendente.txt');
+    const caso = (nome: string, rcParada: number) => {
+      const nssm = join(d, `nssm-${nome}.cmd`);
+      writeFileSync(nssm, `@if "%1 %2"=="stop RegemEdgePg" exit /b ${rcParada}\r\n@exit /b 0\r\n`);
+      return rodar(`r218-sem-pid-${nome}`, [
+        'function Start-Sleep { param($Seconds) }',
+        'function Get-Service { param([string]$Name, $ErrorAction) return [pscustomobject]@{ Name = $Name; Status = "Running" } }',
+        'function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) throw "sem WMI" }',
+        `. ${aspas(SERVICOS_DO_WINDOWS)}`,
+        `$m = Reiniciar-PgParaOLog ${aspas(nssm)} ${aspas(pronto)} 'postgresql://x@127.0.0.1:1/x' 5 ${aspas(marcador)}`,
+        `Write-Output ('RESULTADO=' + (@{ m = $m; marcador = (Test-Path -LiteralPath ${aspas(marcador)}) } | ConvertTo-Json -Compress))`,
+      ]);
+    };
+    const recusada = caso('recusada', 5);
+    expect(recusada.m).toMatch(/^nao deu para confirmar o reinicio do Postgres \(parada rc=5, partida rc=0\)/);
+    expect(recusada.marcador).toBe(true);
+    const aceita = caso('aceita', 0);
+    expect(aceita).toEqual({ m: '', marcador: false });
+  });
+});
+
 describe('EDGE-R3-03 (rodada 4): a pasta desta reversão, com a cópia do banco, não é podada', () => {
   comPs('o cenário do auditor: a reversão das 03:04 (relógio recuado) com uma anterior das 04:04, -ComBanco e sem o pg_restore', () => {
     const raiz = join(pasta, 'r303');

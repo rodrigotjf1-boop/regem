@@ -415,7 +415,12 @@ try {
     $servicosDoWindows = Join-Path $edgeAtual 'servicos-do-windows.ps1'
     if (Test-Path -LiteralPath $servicosDoWindows) {
       . $servicosDoWindows
-      $pgReiniciar = [bool](Get-Command Pg-SemRotacaoGravada -ErrorAction SilentlyContinue) -and (Pg-SemRotacaoGravada)
+      # EDGE-R2-18 (rodada 4): reinicia tambem quando um reinicio anterior nao se confirmou (a parada recusada deixava o
+      # Postgres antigo no ar e a politica no registro - a atualizacao seguinte nao repetia). O marcador sai so com o
+      # reinicio confirmado.
+      $marcaPg = Join-Path $script:logDir 'pg-rotacao-pendente.txt'
+      $pgReiniciar = if (Get-Command Pg-PrecisaReiniciar -ErrorAction SilentlyContinue) { [bool](Pg-PrecisaReiniciar $marcaPg) }
+        else { [bool](Get-Command Pg-SemRotacaoGravada -ErrorAction SilentlyContinue) -and (Pg-SemRotacaoGravada) }
       Ajustar-TodosOsServicos $script:nssmExe $Raiz
       # EDGE-R2-18 (rodada 3): "conferidos" so com TODOS os parametros gravados; o que o Windows recusou vai na frase.
       $pendServicos = @()
@@ -429,8 +434,8 @@ try {
           Diga "(aviso) a rotacao do log do Postgres nao foi gravada - o Postgres NAO foi reiniciado agora."
         } else {
           $pgIsReady = Get-Command pg_isready -ErrorAction SilentlyContinue
-          $mPg = Reiniciar-PgParaOLog $script:nssmExe $(if ($pgIsReady) { $pgIsReady.Source } else { $null }) $cfg.EDGE_DATABASE_URL 60
-          if ($mPg) { Diga "(aviso) $mPg - a saude da atualizacao confere a seguir." }
+          $mPg = Reiniciar-PgParaOLog $script:nssmExe $(if ($pgIsReady) { $pgIsReady.Source } else { $null }) $cfg.EDGE_DATABASE_URL 60 $marcaPg
+          if ($mPg) { Diga "(aviso) $mPg. A saude da atualizacao confere a seguir." }
           else { Diga "Postgres reiniciado uma vez: a rotacao do log dele vale a partir de agora." }
         }
       }
