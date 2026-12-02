@@ -35,9 +35,9 @@ export function camposDoResultado(r) {
   for (const k of ['status', 'nsu', 'autorizacao', 'bandeira', 'mensagem']) {
     let v = r?.[k];
     if (v === undefined) continue;
-    // O provedor pode devolver o NSU ou a autorização em número: a API recebe texto (a recusa viraria conflito de uma aprovação real).
+    // O provedor pode devolver o NSU ou a autorização em número: vai como texto (a API também converte — o agente antigo manda cru).
     if (typeof v === 'number' && k !== 'status') v = String(v);
-    // A mensagem de erro do provedor pode ser longa: vai o começo (a API recusa acima de 1.000 caracteres).
+    // A mensagem de erro do provedor pode ser longa: vai o começo (a API guarda até 1.000 caracteres).
     if (k === 'mensagem' && typeof v === 'string' && v.length > 1000) v = v.slice(0, 1000);
     corpo[k] = v;
   }
@@ -131,8 +131,8 @@ export function criarAgenteTef({ api, cobrar, resultados, log = console, gerarLo
 
   async function entregar(id, r) {
     try {
-      // Só os campos que a API aceita no resultado (rodada 13 — a porta do TEF recusa campo de fora com 400): o que mais o provedor
-      // devolver fica no arquivo, não vai à API.
+      // Só os campos que a API grava no resultado (rodada 13 — a porta do TEF): o que mais o provedor devolver fica no arquivo, não
+      // vai à API. (A API ignora o campo a mais do agente ANTIGO, copiado à mão — mas este não depende disso.)
       await api(`/tef/${id}/resultado`, { method: 'POST', body: camposDoResultado(r) });
       resultados.tirar(id);
       return 'entregue';

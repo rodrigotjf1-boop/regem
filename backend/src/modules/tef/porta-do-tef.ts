@@ -44,7 +44,10 @@ export const CAMPOS_DA_PORTA = {
   pendentes: ['lote'],
   /** Agente: `{ ids }`. */
   recebido: ['ids'],
-  /** Agente: `{ status, nsu, autorizacao, bandeira, mensagem }` (o que o provedor devolve — o agente separa só estes). */
+  /**
+   * Agente: `{ status, nsu, autorizacao, bandeira, mensagem }` (o novo separa só estes — `camposDoResultado`). O ANTIGO manda o resultado
+   * cru do provedor: o campo a mais é ignorado (não recusado) — ver `resultadoDaMaquininha`.
+   */
   resultado: ['status', 'nsu', 'autorizacao', 'bandeira', 'mensagem'],
 } as const;
 
@@ -156,18 +159,32 @@ export function statusDoSimulador(dto: unknown): 'aprovado' | 'negado' {
   throw recusa('Situação do simulador inválida: aprovado ou negado.', 'TEF_STATUS_INVALIDO');
 }
 
-function textoCurto(v: unknown, campo: string, maximo: number): string | null {
+/**
+ * Um texto do resultado, TOLERANTE NA FORMA: o número vira texto (o provedor pode devolver o NSU ou a autorização em número), o longo é
+ * cortado, o que não é texto nem número fica de fora (e o nome vai ao log — `ignorados`). Nunca recusa: o resultado é de uma
+ * cobrança que JÁ aconteceu na maquininha.
+ */
+function textoDoResultado(v: unknown, campo: string, maximo: number, ignorados: string[]): string | null {
   if (v == null) return null;
-  if (typeof v !== 'string') throw recusa(`"${campo}" tem de ser texto.`, 'TEF_CAMPO_INVALIDO');
-  const t = v.trim();
-  if (t.length > maximo) throw recusa(`"${campo}" passa de ${maximo} caracteres.`, 'TEF_CAMPO_INVALIDO');
+  if (typeof v === 'number' && Number.isFinite(v)) v = String(v);
+  if (typeof v !== 'string') {
+    ignorados.push(campo);
+    return null;
+  }
+  const t = v.trim().slice(0, maximo);
   return t || null;
 }
 
 /**
- * O resultado da maquininha (`POST /tef/:id/resultado` e o simulador): situação EXATA aprovado/negado (V20 — antes qualquer outra
- * virava "negado" calada e tirava a cobrança das aptas); a aprovação traz o NSU (sem ele não há conciliação nem estorno); os textos
- * com tamanho limitado.
+ * O resultado da maquininha (`POST /tef/:id/resultado` e o simulador): EXATO NO SIGNIFICADO e TOLERANTE NA FORMA (rodada 13, ajuste do
+ * coordenador — V74: o fluxo legítimo inclui o agente ANTIGO).
+ *  • a situação é EXATA: só aprovado ou negado (V20 — antes qualquer outra virava "negado" calada e tirava a cobrança das aptas); o
+ *    resto é 400;
+ *  • o resto é tolerante, porque O AGENTE É COPIADO À MÃO no PC da loja (não vai no `.exe` nem no `.zip` — RELEASES.md) e TODA versão
+ *    dele vale: a que está na loja manda o resultado CRU do provedor (`body: r`), com campos a mais e talvez o NSU em número. Recusar
+ *    esse corpo recusava o registro de uma APROVAÇÃO REAL — a cobrança ficava "processando" e a loja parada em TEF_COBRANCA_EM_CURSO.
+ *    Então: campo a mais é IGNORADO (não grava; só os NOMES vão ao log local — `ignorados`), NSU e autorização em número viram texto,
+ *    texto longo é cortado, e o NSU NÃO é obrigatório na aprovação (aceitá-la sem NSU é melhor que perdê-la; o painel mostra sem NSU).
  */
 export function resultadoDaMaquininha(dto: unknown): {
   status: 'aprovado' | 'negado';
@@ -175,18 +192,22 @@ export function resultadoDaMaquininha(dto: unknown): {
   autorizacao: string | null;
   bandeira: string | null;
   mensagem: string | null;
+  ignorados: string[];
 } {
-  const d = soOsCamposDaRota(dto, 'resultado');
+  if (dto == null || typeof dto !== 'object' || Array.isArray(dto))
+    throw recusa('O resultado tem de ser um objeto com a situação (aprovado ou negado).', 'TEF_STATUS_INVALIDO');
+  const d = dto as Record<string, any>;
   if (d.status !== 'aprovado' && d.status !== 'negado')
     throw recusa('Situação do resultado inválida: aprovado ou negado.', 'TEF_STATUS_INVALIDO');
-  const nsu = textoCurto(d.nsu, 'nsu', 64);
-  if (d.status === 'aprovado' && !nsu) throw recusa('A aprovação tem de trazer o NSU.', 'TEF_NSU_AUSENTE');
+  const aceitos: readonly string[] = CAMPOS_DA_PORTA.resultado;
+  const ignorados = Object.keys(d).filter((k) => !aceitos.includes(k));
   return {
     status: d.status,
-    nsu,
-    autorizacao: textoCurto(d.autorizacao, 'autorizacao', 64),
-    bandeira: textoCurto(d.bandeira, 'bandeira', 64),
-    mensagem: textoCurto(d.mensagem, 'mensagem', 1000),
+    nsu: textoDoResultado(d.nsu, 'nsu', 64, ignorados),
+    autorizacao: textoDoResultado(d.autorizacao, 'autorizacao', 64, ignorados),
+    bandeira: textoDoResultado(d.bandeira, 'bandeira', 64, ignorados),
+    mensagem: textoDoResultado(d.mensagem, 'mensagem', 1000, ignorados),
+    ignorados,
   };
 }
 

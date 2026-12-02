@@ -53,20 +53,29 @@ O PDV manda `{ valor, forma, chave }`.
 | | (a reserva) | — | **FIN-R13-01**: nunca pega a sem venda (`chave_venda is not null` no `where`, V84) e nunca mais de 50 por leitura. | — | "FIN-R13-01 (c)", "agente" › o teto |
 | `POST /tef/lote/:lote/recebido` | `ids` | agente: os ids da reserva | Lista de uuids, até 100. Antes, o inválido era tirado calado e a lista cortada. | 400 `TEF_CAMPO_INVALIDO` / `TEF_ID_INVALIDO` | "agente" › não é lista, id que não é uuid, mais de 100 |
 | | outro campo | ninguém | — | 400 `TEF_CAMPO_NAO_ACEITO` | "agente" › campo de fora |
-| `POST /tef/:id/resultado` | `status` | agente: `aprovado` ou `negado` | Exato (V20). Antes, qualquer outro virava "negado" e liberava. | 400 `TEF_STATUS_INVALIDO` | "agente" › situação desconhecida, em maiúsculas, sem situação |
-| | `nsu` | agente: texto | Texto de até 64 caracteres, obrigatório na aprovação. O agente converte o número do provedor em texto. | 400 `TEF_NSU_AUSENTE` / `TEF_CAMPO_INVALIDO` | "agente" › aprovado sem NSU, NSU em número |
-| | `autorizacao`, `bandeira` | agente: texto | Texto de até 64 caracteres. | 400 | — |
-| | `mensagem` | agente: texto | Texto de até 1.000 caracteres. O agente manda só o começo da mensagem longa. | 400 `TEF_CAMPO_INVALIDO` | "agente" › mensagem longa |
-| | outro campo | ninguém: o agente separa só os 5 (`camposDoResultado`) | — | 400 `TEF_CAMPO_NAO_ACEITO` | "agente" › campo de fora; "o fluxo do agente passa" |
+| `POST /tef/:id/resultado` | `status` | agente: `aprovado` ou `negado` | **Exato no significado** (V20). Antes, qualquer outro virava "negado" e liberava. | 400 `TEF_STATUS_INVALIDO` | "agente" › situação desconhecida, em maiúsculas, sem situação, corpo que não é objeto; "agente ANTIGO" › `erro` |
+| | `nsu` | agente novo: texto; agente antigo: o que o provedor devolveu (talvez número) | **Tolerante na forma**: o número vira texto e o longo é cortado em 64. **Não é obrigatório** na aprovação: recusar o registro de uma aprovação real é pior que aceitá-la sem NSU (o painel mostra sem NSU). | — (nunca recusa) | "agente ANTIGO" › NSU em número, aprovação sem NSU |
+| | `autorizacao`, `bandeira` | agente: texto (o antigo: talvez número) | O número vira texto e o longo é cortado em 64. | — | "agente ANTIGO" › autorização em número |
+| | `mensagem` | agente: texto | Cortada em 1.000 caracteres, não recusada. O agente novo já manda só o começo. | — | "agente ANTIGO" › mensagem longa |
+| | outro campo | agente novo: nenhum (`camposDoResultado`); **agente ANTIGO: o resultado cru do provedor** | **Ignorado**: não grava e não dá 400. Só os NOMES vão ao log local (`TefService`). Motivo: o agente é copiado à mão no PC da loja (não vai no `.exe` nem no `.zip`) e toda versão dele vale. A loja que recebesse o `.zip` sem a cópia nova teria a aprovação real recusada e ficaria parada em `TEF_COBRANCA_EM_CURSO`. | — | "agente ANTIGO" › 2 campos a mais: só os 5 gravados, a aprovação liga normalmente; "o fluxo do agente passa" |
 | | (a sem venda pendente) | — | **FIN-R13-01**: ninguém a mandou ao pinpad. Vale também na instrução. A sem venda já `processando` recebe o resultado real. | 409 `TEF_COBRANCA_SEM_VENDA` | "FIN-R13-01 (c)" |
 | | `:id` | agente | Uuid. | 400 `TEF_ID_INVALIDO` | "agente" › id que não é uuid |
+
+As outras rotas do agente (`GET /tef/pendentes` e `POST /tef/lote/:lote/recebido`) foram conferidas contra TODAS as versões do
+`tef-worker.mjs` no histórico (a9378ec9, 75b4764d, e324c18f, 2f20319a, 8d07d14b e a da main):
+
+- `pendentes`: as antigas não mandam nada; as do lote mandam `?lote=<randomUUID()>`.
+- `recebido`: só as do lote chamam, sempre com `{ ids }` em uuids da própria reserva.
+
+As duas regras acima passam para todas as versões.
 
 ## Os fluxos que têm de passar
 
 Rodam no mesmo spec, como controle:
 
 - **PDV e painel**: criar, repetir, consultar por id e por chave, receber o resultado, ligar a comanda, cancelar pela espera, listar, ligar o TEF e cancelar pelo gestor.
-- **Agente**: os corpos que o próprio `tef-worker.mjs` monta, inclusive com o provedor devolvendo o NSU em número e campos a mais, entram na API.
+- **Agente novo**: os corpos que o próprio `tef-worker.mjs` monta, inclusive com o provedor devolvendo o NSU em número e campos a mais, entram na API.
+- **Agente ANTIGO**: o resultado cru do provedor (NSU e autorização em número e 2 campos a mais) é aceito, grava só os 5 campos e a aprovação liga à venda dela.
 
 Os dois passam no código antigo e no novo.
 

@@ -279,10 +279,7 @@ descrever('a porta do TEF aceita só o que a tela e o agente mandam — rodada 1
       ['resultado: situação desconhecida', () => ctrl.resultado(agente, id, { status: 'erro' }), 'TEF_STATUS_INVALIDO'],
       ['resultado: situação em maiúsculas', () => ctrl.resultado(agente, id, { status: 'APROVADO', nsu: '1' }), 'TEF_STATUS_INVALIDO'],
       ['resultado: sem situação', () => ctrl.resultado(agente, id, { nsu: '1' }), 'TEF_STATUS_INVALIDO'],
-      ['resultado: aprovado sem NSU', () => ctrl.resultado(agente, id, { status: 'aprovado' }), 'TEF_NSU_AUSENTE'],
-      ['resultado: NSU em número', () => ctrl.resultado(agente, id, { status: 'aprovado', nsu: 123 }), 'TEF_CAMPO_INVALIDO'],
-      ['resultado: mensagem longa', () => ctrl.resultado(agente, id, { status: 'negado', mensagem: 'x'.repeat(1001) }), 'TEF_CAMPO_INVALIDO'],
-      ['resultado: campo de fora', () => ctrl.resultado(agente, id, { status: 'negado', valor: 1 }), 'TEF_CAMPO_NAO_ACEITO'],
+      ['resultado: corpo que não é objeto', () => ctrl.resultado(agente, id, ['aprovado']), 'TEF_STATUS_INVALIDO'],
       ['resultado: id que não é uuid', () => ctrl.resultado(agente, 'abc', { status: 'negado' }), 'TEF_ID_INVALIDO'],
     ];
     for (const [nome, chamar, code] of casos) expect([nome, await recusa(chamar)]).toEqual([nome, { status: 400, code }]);
@@ -296,6 +293,46 @@ descrever('a porta do TEF aceita só o que a tela e o agente mandam — rodada 1
     const levadas: any[] = await svc.reservarPendentes(T, lojaA, 999, null);
     expect(levadas.length).toBe(50);
     await largar([id, ...muitas.map((m: any) => m.id)]);
+  });
+
+  it('o resultado do agente ANTIGO (copiado à mão na loja): o corpo cru do provedor é aceito — só os 5 campos gravados — e a aprovação liga normalmente', async () => {
+    // O agente que está na loja manda `body: r`: o resultado do provedor como veio (NSU e autorização em número, campos a mais).
+    const venda = randomUUID();
+    const [{ id }] = await q(
+      `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, provedor, chave_venda, parcela)
+       values ($1, $2, 45.90, 'debito', 'processando', 'mock', $3, 0) returning id`,
+      [T, lojaA, venda],
+    );
+    const antes = (await q(`select valor, forma, unidade_id, chave_venda, parcela, comanda_id, provedor from pagamento_tef where id = $1`, [id]))[0];
+    const corpoAntigo = { status: 'aprovado', nsu: 13300, autorizacao: 778899, bandeira: 'VISA', comprovante: 'VIA DO CLIENTE', rede: 'CIELO' };
+    await expect(ctrl.resultado(agente, id, corpoAntigo)).resolves.toMatchObject({ status: 'aprovado', nsu: '13300', autorizacao: '778899' });
+    // Só os 5 campos do resultado mudaram (o resto da linha é o de antes; os campos a mais não existem nem são gravados).
+    expect((await q(`select valor, forma, unidade_id, chave_venda, parcela, comanda_id, provedor from pagamento_tef where id = $1`, [id]))[0]).toEqual(antes);
+    expect((await q(`select status, nsu, autorizacao, bandeira, mensagem from pagamento_tef where id = $1`, [id]))[0]).toEqual({
+      status: 'aprovado',
+      nsu: '13300',
+      autorizacao: '778899',
+      bandeira: 'VISA',
+      mensagem: null,
+    });
+    // A repetição do mesmo corpo (a resposta se perdeu) devolve a mesma linha, sem erro (FIN-R2-26).
+    await expect(ctrl.resultado(agente, id, corpoAntigo)).resolves.toMatchObject({ status: 'aprovado', nsu: '13300' });
+    // A aprovação liga normalmente à venda dela.
+    const [{ id: comandaId }] = await q(`insert into comanda (tenant_id, unidade_id, idempotency_key) values ($1, $2, $3) returning id`, [T, lojaA, venda]);
+    await expect(ctrl.vincular(caixa, id, { comandaId })).resolves.toEqual({ ok: true });
+    expect((await situacao(id)).comanda_id).toBe(comandaId);
+    // A aprovação SEM NSU é aceita (recusar o registro de uma aprovação real é pior; o painel mostra sem NSU).
+    const semNsu = await moderna('processando');
+    await expect(ctrl.resultado(agente, semNsu, { status: 'aprovado' })).resolves.toMatchObject({ status: 'aprovado', nsu: null });
+    // A falha do provedor com a mensagem longa: cortada, não recusada.
+    const longa = await moderna('processando');
+    const negada: any = await ctrl.resultado(agente, longa, { status: 'negado', mensagem: 'x'.repeat(1500), codigo: 51 });
+    expect([negada.status, negada.mensagem.length]).toEqual(['negado', 1000]);
+    // E a situação continua EXATA: "erro" é 400 e nada muda.
+    const outra = await moderna('processando');
+    expect(await recusa(ctrl.resultado(agente, outra, { status: 'erro', nsu: 1 }))).toEqual({ status: 400, code: 'TEF_STATUS_INVALIDO' });
+    expect((await situacao(outra)).status).toBe('processando');
+    await largar([id, semNsu, longa, outra]);
   });
 
   // ===== Os fluxos legítimos =====

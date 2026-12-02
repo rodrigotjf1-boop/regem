@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -31,6 +32,7 @@ export function parcelaDaChave(chave: unknown): { venda: string; parte: number }
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
 export class TefService {
+  private readonly logger = new Logger(TefService.name);
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
@@ -488,9 +490,14 @@ export class TefService {
 
   // Resultado da maquininha reportado pelo agente do edge.
   async resultado(tenantId: string, id: string, corpo: unknown) {
-    // O resultado pela porta do TEF (rodada 13 — V20): situação EXATA aprovado/negado (antes, qualquer outra virava "negado" calada e
-    // tirava a cobrança das aptas), a aprovação com o NSU, os textos com tamanho limitado. O simulador passa pela mesma regra.
+    // O resultado pela porta do TEF (rodada 13 — V20): EXATO no significado (só aprovado ou negado — antes qualquer outra virava "negado"
+    // calada e tirava a cobrança das aptas) e TOLERANTE na forma (`resultadoDaMaquininha`: campo a mais ignorado, número em texto, texto
+    // longo cortado, NSU não obrigatório — o agente ANTIGO, copiado à mão, manda o resultado cru do provedor). O simulador passa por aqui.
     const dto = resultadoDaMaquininha(corpo);
+    // O agente é copiado à mão no PC da loja e toda versão dele vale: o campo a mais do resultado (o antigo manda o resultado cru do
+    // provedor) é ignorado, não recusado — só os NOMES vão ao log local, nunca os valores (podem ter dado do cartão).
+    if (dto.ignorados.length)
+      this.logger.warn(`TEF ${id}: resultado com campo(s) ignorado(s) (agente de outra versão): ${dto.ignorados.join(', ')}`);
     const p = await this.get(tenantId, id);
     if (!p) throw new NotFoundException('Pagamento não encontrado');
     const status = dto.status;
