@@ -235,6 +235,59 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null });
   });
 
+  it('INT-R4-07: a 99 recusa a REABERTURA (56101) — o painel mostra "reabrindo" antes da rotina e a recusa depois (antes: disponível, sem pausa, sem erro); o mesmo "Reabrir agora" tenta de novo', async () => {
+    // O cenário do auditor (rodada 4): o gestor pausa a loja, a 99 confirma e, antes do fim, o gestor reabre; a 99 recusa com
+    // o 56101. A rotina gravava o erro, mas o painel lia só as pausas vigentes: a resposta era igual à da reabertura que deu
+    // certo. Controle: a mesma recusa ao PAUSAR aparece no painel (`pausa.externo`).
+    const { t, gestor } = await loja({ com99: true });
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    await rodar(t);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: 'pause_time:3' });
+    resposta99 = (corpo) => (corpo.store_status === 1 ? { errno: 56101, errmsg: 'Incorrect store status' } : { errno: 0, errmsg: 'ok', data: {} });
+
+    // A resposta do painel ao reabrir (antes da rotina): sem pausa, com a reabertura PEDIDA ao canal.
+    const resposta = (await pausas.reabrir(gestor, null, 'food99')).canais.find((c) => c.canal === 'food99')!;
+    expect(resposta).toMatchObject({ disponivel: true, pausa: null, reabertura: { situacao: 'reabrindo', erro: null } });
+    await rodar(t);
+    expect(corpos99[corpos99.length - 1]).toEqual({ auth_token: 'tk99-da-loja', store_status: 1 });
+    expect(await linha(t, 'food99')).toMatchObject({ ate: null, externo_situacao: 'erro', externo_id: 'pause_time:3' });
+    // Depois da rotina: a recusa e a orientação (antes: `reabertura` ausente — igual à reabertura confirmada).
+    const depois = await canalNoEstado(t, 'food99');
+    expect(depois.pausa).toBeNull();
+    expect(depois.reabertura).toEqual({
+      situacao: 'erro',
+      erro: 'a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.',
+    });
+    expect(registros.map((r) => r.acao)).toContain('canal_recusou_a_pausa');
+    expect(await rodar(t)).toBe(0); // recusa de vez: a rotina não repete sozinha
+
+    // A loja abriu no app da 99: o mesmo "Reabrir agora" tenta de novo — e a confirmação aparece (só nos primeiros minutos).
+    resposta99 = () => ({ errno: 0, errmsg: 'ok', data: {} });
+    registros.length = 0;
+    const deNovo = (await pausas.reabrir(gestor, null, 'food99')).canais.find((c) => c.canal === 'food99')!;
+    expect(deNovo.reabertura).toEqual({ situacao: 'reabrindo', erro: null });
+    expect(registros.find((r) => r.acao === 'reabriu_canal')?.detalhe).toMatchObject({ canal: 'food99', eraAte: null, deNovoNoCanal: true });
+    await rodar(t);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null });
+    expect((await canalNoEstado(t, 'food99')).reabertura).toEqual({ situacao: 'reaberta', erro: null });
+    expect((await pausas.estado(t, null, new Date(Date.now() + 11 * 60_000))).canais.find((c) => c.canal === 'food99')!.reabertura).toBeUndefined();
+    // Reaberta: um novo clique não muda nada nem vai à auditoria.
+    registros.length = 0;
+    await pausas.reabrir(gestor, null, 'food99');
+    expect(registros).toEqual([]);
+
+    // Controle (a recusa ao PAUSAR já aparecia): a pausa recusada mostra o erro na própria pausa, sem reabertura.
+    resposta99 = () => ({ errno: 56101, errmsg: 'Incorrect store status' });
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
+    await rodar(t);
+    const recusada = await canalNoEstado(t, 'food99');
+    expect(recusada.pausa!.externo).toMatchObject({ situacao: 'erro' });
+    expect(recusada.reabertura).toBeUndefined();
+    // e, vencido o tempo da pausa que a 99 nunca aceitou, não há reabertura a mostrar (a 99 nunca foi pausada pelo Regem)
+    await q(`update pausa_canal set ate = now() - interval '1 second' where tenant_id = $1`, [t]);
+    expect((await canalNoEstado(t, 'food99')).reabertura).toBeUndefined();
+  });
+
   it('a 99: estender usa o tempo dela mais perto do fim pedido e leva de novo; até o fim do dia não estende', async () => {
     const { t, gestor } = await loja({ com99: true });
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });

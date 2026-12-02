@@ -34,6 +34,8 @@ import {
   MOTIVO_TEXTO_MAX,
   NOME_DO_CANAL,
   pausaDaLinha,
+  reaberturaDaLinha,
+  type ReaberturaNoCanal,
   TEMPOS_DO_CARDAPIO,
   type CanalDaPausa,
   type PausaVigente,
@@ -51,6 +53,11 @@ export type CanalNoPainel = {
   /** Por que não dá (quando a tela tem o que dizer: "escolha a loja", "sem conexão com a nuvem"). */
   motivo?: string | null;
   pausa: PausaVigente | null;
+  /**
+   * Só no iFood e na 99, sem pausa vigente (INT-R4-07): a reabertura no canal pedida, recusada ou recém-confirmada. Ausente =
+   * nada a dizer (o canal não tem pausa do Regem).
+   */
+  reabertura?: ReaberturaNoCanal;
 };
 
 /** Quanto tempo o servidor da loja guarda a resposta da nuvem sobre o iFood e a 99 (e a falha, menos). */
@@ -186,24 +193,44 @@ export class PausaDoCanalService {
        where tenant_id = ${tenantId}::uuid and ate > ${agora.toISOString()}::timestamptz
        order by ate desc`);
     const linhas: any[] = r.rows ?? r;
+    // As linhas do iFood e da 99 SEM pausa vigente: a reabertura no canal (INT-R4-07) — a pausa reaberta (`ate` apagado) ou
+    // vencida cuja volta o canal ainda não confirmou, ou recusou. Antes só as vigentes eram lidas e a recusa sumia do painel.
+    const rr: any = await this.db.execute(sql`
+      select canal, unidade_id, ate, updated_at, to_jsonb(p) ->> 'externo_situacao' as externo_situacao,
+             to_jsonb(p) ->> 'externo_erro' as externo_erro, to_jsonb(p) ->> 'externo_id' as externo_id
+        from pausa_canal p
+       where tenant_id = ${tenantId}::uuid and canal in ('ifood', 'food99')
+         and (ate is null or ate <= ${agora.toISOString()}::timestamptz)`);
+    const semPausa: any[] = rr.rows ?? rr;
     // A pausa que vale para a loja do canal: a dela ou a da empresa toda (a mesma regra de `pausaVigenteDoCanal`). A loja do
     // cardápio digital é a do cardápio; a do iFood e da 99, a da integração (sem ela, a loja em uso).
     const lojaDe = (canal: CanalDaPausa): string | null | undefined =>
       canal === 'cardapio' ? loja.unidadeId : externos[canal as 'ifood' | 'food99'].disponivel ? externos[canal as 'ifood' | 'food99'].unidadeId : unidadeAtual;
-    const daLoja = (canal: CanalDaPausa) => {
+    const daLojaDoCanal = (canal: CanalDaPausa) => (l: any) => {
       const u = lojaDe(canal);
-      return pausaDaLinha(
-        linhas.find((l) => l.canal === canal && (l.unidade_id == null || (u !== undefined && l.unidade_id === u))),
-        agora,
-      );
+      return l.canal === canal && (l.unidade_id == null || (u !== undefined && l.unidade_id === u));
     };
-    const canais: CanalNoPainel[] = CANAIS_DA_PAUSA.map((canal) => ({
-      canal,
-      nome: NOME_DO_CANAL[canal],
-      disponivel: canal === 'cardapio' ? loja.tem : externos[canal].disponivel,
-      ...(ehExterno(canal) && externos[canal].motivo ? { motivo: externos[canal].motivo } : {}),
-      pausa: daLoja(canal),
-    }));
+    const daLoja = (canal: CanalDaPausa) => pausaDaLinha(linhas.find(daLojaDoCanal(canal)), agora);
+    // A recusa vem antes da espera, e a espera antes da confirmação (a loja e a empresa toda podem ter linhas).
+    const PESO = { erro: 0, reabrindo: 1, reaberta: 2 } as const;
+    const reaberturaDe = (canal: CanalDaPausa): ReaberturaNoCanal | null =>
+      semPausa
+        .filter(daLojaDoCanal(canal))
+        .map((l) => reaberturaDaLinha(l, agora))
+        .filter((x): x is ReaberturaNoCanal => !!x)
+        .sort((a, b) => PESO[a.situacao] - PESO[b.situacao])[0] ?? null;
+    const canais: CanalNoPainel[] = CANAIS_DA_PAUSA.map((canal) => {
+      const pausa = daLoja(canal);
+      const reabertura = !pausa && ehExterno(canal) ? reaberturaDe(canal) : null;
+      return {
+        canal,
+        nome: NOME_DO_CANAL[canal],
+        disponivel: canal === 'cardapio' ? loja.tem : externos[canal].disponivel,
+        ...(ehExterno(canal) && externos[canal].motivo ? { motivo: externos[canal].motivo } : {}),
+        pausa,
+        ...(reabertura ? { reabertura } : {}),
+      };
+    });
     return {
       canais,
       // A frase pronta vai junto para a prévia do diálogo ("Outro" é o texto escrito: `frase` nula).
@@ -372,14 +399,17 @@ export class PausaDoCanalService {
     const id = idPausaDoCanal(user.tenantId, unidadeId, canal);
     // Gravação condicional: só a pausa que ainda vale é reaberta — duas pessoas no mesmo clique geram UM registro.
     // O `for update` espera quem está reabrindo junto e relê a linha depois: a segunda já a encontra aberta. No iFood e na
-    // 99, a situação no canal volta a "a fazer": a rotina reabre lá.
+    // 99, a situação no canal volta a "a fazer": a rotina reabre lá. A reabertura que o canal RECUSOU (INT-R4-07: a pausa do
+    // Regem continua lá, `externo_id`) também volta a "a fazer" — o mesmo "Reabrir agora" tenta de novo (a loja abriu no app).
     const r: any = await this.db.execute(sql`
       with antes as (
-        select id, ate, motivo, motivo_texto from pausa_canal
-         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and ate > ${agora.toISOString()}::timestamptz
+        select id, ate, motivo, motivo_texto, ate > ${agora.toISOString()}::timestamptz as vigente from pausa_canal
+         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid
+           and (ate > ${agora.toISOString()}::timestamptz
+                or (canal in ('ifood', 'food99') and externo_situacao = 'erro' and externo_id is not null))
          for update)
       update pausa_canal p set ate = null, externo_situacao = null, externo_erro = null from antes where p.id = antes.id
-      returning antes.ate as era_ate, antes.motivo, antes.motivo_texto`);
+      returning antes.ate as era_ate, antes.vigente, antes.motivo, antes.motivo_texto`);
     const antes = (r.rows ?? r)[0];
     if (antes) {
       await this.auditoria.registrar({
@@ -391,7 +421,13 @@ export class PausaDoCanalService {
         unidadeId,
         entidadeTipo: 'pausa_canal',
         entidadeId: id,
-        detalhe: { canal, eraAte: new Date(antes.era_ate).toISOString(), motivo: antes.motivo ?? null, motivoTexto: antes.motivo_texto ?? null },
+        detalhe: {
+          canal,
+          eraAte: antes.era_ate ? new Date(antes.era_ate).toISOString() : null,
+          motivo: antes.motivo ?? null,
+          motivoTexto: antes.motivo_texto ?? null,
+          ...(antes.vigente ? {} : { deNovoNoCanal: true }),
+        },
       });
       this.levarAosCanais([canal]);
     }

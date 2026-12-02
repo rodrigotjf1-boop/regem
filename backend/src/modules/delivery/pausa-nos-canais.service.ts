@@ -176,7 +176,10 @@ export class PausaNosCanaisService {
     const r = await this.food99.situacaoDaLoja(l.tenant_id, { reabrir: true });
     if (r.ok) return { situacao: 'reaberta', externoId: null, erro: null };
     const x = recusaDa99(r.errno, r.errmsg);
-    return { situacao: x.repetir ? null : 'erro', erro: x.erro };
+    // Na reabertura, o 56101 é a loja fechada à mão no app da 99 — pela regra da 99, só reabre por lá (a frase da pausa,
+    // "pause de novo", não serve aqui). O painel mostra este texto na faixa da reabertura (INT-R4-07).
+    const erro = r.errno === 56101 ? 'a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.' : x.erro;
+    return { situacao: x.repetir ? null : 'erro', erro };
   }
 
   // ── iFood (pelo Orzuni) ─────────────────────────────────────────────────────────────────────────────────────────

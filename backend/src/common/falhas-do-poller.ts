@@ -70,7 +70,7 @@ export function esperaPedidaPeloCanal(retryAfter: string | null | undefined, ago
 }
 
 type Registro = { error(m: string, stack?: string): void; warn(m: string): void; log(m: string): void };
-type Seguidas = { inicio: number; vezes: number; erroEm: number | null };
+type Seguidas = { inicio: number; vezes: number; erroEm: number | null; motivo: string };
 
 /**
  * O que o poller de um canal (iFood, 99Food, Anota AI…) faz com a falha de uma loja.
@@ -96,19 +96,46 @@ export class FalhasDoPoller {
       this.registro.error(`${prefixo}: ${mensagem}`, e?.stack);
       return;
     }
-    const s = this.seguidas.get(chave) ?? { inicio: agora, vezes: 0, erroEm: null };
-    s.vezes++;
-    this.seguidas.set(chave, s);
     const causa = causaDeRede(e);
-    const motivo = causa ? `${mensagem} (${causa})` : mensagem;
+    this.contar(chave, prefixo, causa ? `${mensagem} (${causa})` : mensagem, agora);
+  }
+
+  /**
+   * A volta que RODOU e não trouxe leitura válida, sem exceção a classificar (INT-R4-10, auditoria de Integrações, rodada 4):
+   * a lista do Anota Aí que veio pela metade, a conferência da 99 em que nenhum detalhe respondeu. Conta na MESMA sequência
+   * das falhas passageiras (o erro dos 5 min e a recuperação valem iguais).
+   */
+  semLeituraValida(chave: string, prefixo: string, motivo: string, agora = Date.now()): void {
+    this.contar(chave, prefixo, motivo, agora);
+  }
+
+  /**
+   * A volta em que a loja NÃO foi consultada porque o canal pediu para esperar (INT-R4-09, o `Retry-After` do 429): não é
+   * tentativa (não soma) nem resposta (não zera), mas o relógio da sequência segue. Antes só a consulta conferia a idade:
+   * com 300 s de espera pedidos aos 4 min de falhas, a próxima consulta era no 9º minuto e o erro dos 5 min não saía.
+   */
+  semConsultar(chave: string, prefixo: string, agora = Date.now()): void {
+    const s = this.seguidas.get(chave);
+    if (s) this.avisarSeDurou(s, prefixo, `esperando o tempo que o canal pediu; a última falha: ${s.motivo}`, agora);
+  }
+
+  private contar(chave: string, prefixo: string, motivo: string, agora: number): void {
+    const s = this.seguidas.get(chave) ?? { inicio: agora, vezes: 0, erroEm: null, motivo };
+    s.vezes++;
+    s.motivo = motivo;
+    this.seguidas.set(chave, s);
+    if (this.avisarSeDurou(s, prefixo, motivo, agora)) return;
+    this.registro.warn(`${prefixo}: falha passageira (${s.vezes}ª seguida; tenta de novo na próxima volta) — ${motivo}`);
+  }
+
+  /** O ERRO da sequência: aos 5 min da primeira falha, repetido a cada 30 min enquanto durar. Devolve se registrou. */
+  private avisarSeDurou(s: Seguidas, prefixo: string, motivo: string, agora: number): boolean {
     const durando = agora - s.inicio;
     const repetir = s.erroEm === null ? durando >= POLLER_ERRO_APOS_MS : agora - s.erroEm >= POLLER_REPETE_ERRO_MS;
-    if (repetir) {
-      s.erroEm = agora;
-      this.registro.error(`${prefixo}: sem resposta há ${Math.floor(durando / 60000)} min (${s.vezes} tentativas seguidas) — ${motivo}`);
-      return;
-    }
-    this.registro.warn(`${prefixo}: falha passageira (${s.vezes}ª seguida; tenta de novo na próxima volta) — ${motivo}`);
+    if (!repetir) return false;
+    s.erroEm = agora;
+    this.registro.error(`${prefixo}: sem resposta há ${Math.floor(durando / 60000)} min (${s.vezes} tentativas seguidas) — ${motivo}`);
+    return true;
   }
 
   funcionou(chave: string, prefixo: string, agora = Date.now()): void {

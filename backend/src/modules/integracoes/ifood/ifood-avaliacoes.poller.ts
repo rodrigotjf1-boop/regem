@@ -84,17 +84,21 @@ export class IfoodAvaliacoesPoller {
         // a outra não lê (antes as duas gravavam e as duas consultavam o iFood no mesmo minuto; o `rodando` é só deste
         // processo). A marca é a validade da reserva: quem reservou e caiu no meio libera a loja em 30 min, e a loja que o
         // iFood recusa (módulo não liberado) também espera 30 min. Só a chave dela, mesclada no banco (V82).
+        // A opção "Avaliações do iFood na fila" é conferida NA reserva (INT-R4-12): desligada entre a leitura da lista e aqui,
+        // a loja não é reservada nem lida — a decisão é pelo config de AGORA, não pela cópia do começo da volta.
         const marca = new Date(agora).toISOString();
         const reservado = await reservarNoConfigDaIntegracao(
           this.db,
           ig.id,
           { chave: 'avaliacoesUltimaVolta', esperado: ig.config?.avaliacoesUltimaVolta ?? null },
           { avaliacoesUltimaVolta: marca },
+          { exigir: [{ caminho: ['atendimentoIfood', 'avaliacoes'], valor: true }] },
         ).catch((e: any) => {
           this.logger.warn(`loja ${ig.tenantId}: a marca da leitura das avaliações não gravou (${e?.message ?? e}) — tenta na próxima volta`);
           return undefined;
         });
-        if (!reservado) continue; // `null`: outra instância reservou esta volta (ou a integração saiu) — ela lê
+        // `null`: outra instância reservou esta volta, a loja desligou a opção (INT-R4-12) ou a integração saiu — não lê.
+        if (!reservado || !avaliacoesLigadas(reservado)) continue;
         await this.daLoja({ ...ig, config: reservado }).catch((e: any) => this.logger.warn(`loja ${ig.tenantId}: avaliações não lidas agora (${e?.message ?? e})`));
       }
     } catch (e: any) {
@@ -130,7 +134,7 @@ export class IfoodAvaliacoesPoller {
       this.logger.warn(
         r.incompleto.motivo === 'teto'
           ? `loja ${ig.tenantId}: a leitura das avaliações bateu no teto (${r.itens.length} lidas, página ${r.incompleto.pagina - 1} cheia) — a janela continua na próxima volta, da página ${r.cursor?.pagina ?? '?'}`
-          : `loja ${ig.tenantId}: avaliações lidas só até a página ${r.incompleto.pagina - 1} (a ${r.incompleto.pagina} respondeu HTTP ${r.incompleto.status}) — a próxima volta continua da página ${r.cursor?.pagina ?? 1}`,
+          : `loja ${ig.tenantId}: avaliações lidas só até a página ${r.incompleto.pagina - 1} (a ${r.incompleto.pagina} ${r.incompleto.status ? `respondeu HTTP ${r.incompleto.status}` : `não respondeu: ${r.incompleto.erro ?? 'falha de rede'}`}) — a próxima volta continua da página ${r.cursor?.pagina ?? 1}`,
       );
     const emitir = (e: string, p: any) => this.events?.emit(e, p);
     let abertos = 0;
