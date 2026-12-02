@@ -17,6 +17,7 @@ import {
   lerQuadroDaTv,
   chamamAgora,
   novoControleDeLeituras,
+  relogioDaTv,
   tamanhosValidos,
   type AmostraDoRelogio,
   type CredencialTv,
@@ -124,7 +125,8 @@ export default function SenhasPage() {
       somLigado.current = q.ajustes.som !== false;
       // Só chama (som e destaque) a que ainda fica na tela pelo relógio estimado do servidor — a mesma validade da pintura:
       // a que venceu no trânsito não toca (KDS-R3-07).
-      const chamam = chamamAgora(prontoAntes.current, q.pronto, Date.now(), desvio.current);
+      // O "agora" pelo relógio monotônico da página (KDS-R6-07): a hora civil do aparelho pode ter pulado.
+      const chamam = chamamAgora(prontoAntes.current, q.pronto, relogioDaTv(), desvio.current);
       prontoAntes.current = q.pronto;
       if (chamam.length) {
         setNovas((antes) => new Set([...antes, ...chamam]));
@@ -152,6 +154,8 @@ export default function SenhasPage() {
       (p) => api.quadroDaTelaSenhas(c.id, c.segredo, p) as Promise<QuadroTv>,
       (e) => (e instanceof ApiError ? { status: e.status, code: e.code } : { status: 0 }),
       () => temQuadro.current,
+      // O envio e a chegada medidos pelo relógio monotônico (KDS-R6-07): a amostra do servidor recalibra o desvio nele.
+      relogioDaTv,
     );
     if (r.acao === 'aplicar') return aplicar(r.leitura);
     if (r.acao === 'ignorar') return;
@@ -191,7 +195,7 @@ export default function SenhasPage() {
 
   // Liga: credencial guardada → lê; sem ela → pede o código.
   useEffect(() => {
-    setAgora(Date.now());
+    setAgora(relogioDaTv());
     cred.current = lerCredencial();
     if (cred.current) void ler();
     else setEstado({ tipo: 'parear' });
@@ -243,7 +247,7 @@ export default function SenhasPage() {
 
   // O relógio e a saída das senhas de Pronto (pela hora do servidor), a cada segundo.
   useEffect(() => {
-    const t = setInterval(() => setAgora(Date.now()), 1000);
+    const t = setInterval(() => setAgora(relogioDaTv()), 1000);
     return () => clearInterval(t);
   }, []);
 
@@ -339,7 +343,8 @@ export default function SenhasPage() {
       </main>
     );
 
-  const agoraLocal = agora ?? Date.now();
+  // O relógio monotônico (KDS-R6-07): o tempo desde a última amostra do servidor, mesmo com a hora civil pulando.
+  const agoraLocal = agora ?? relogioDaTv();
   const pronto = quadro.pronto.filter((s) => aindaNaTela(s, agoraLocal, desvio.current));
   const aviso = semConexao
     ? 'Sem conexão com o Regem — tentando de novo'

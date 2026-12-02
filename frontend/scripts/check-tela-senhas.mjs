@@ -335,7 +335,8 @@ try {
     // na primeira leitura nenhuma chama (como antes)
     assert.deepEqual(tela.chamamAgora(null, recebidas, S, 0), []);
     const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
-    assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, Date\.now\(\), desvio\.current\)/);
+    // o "agora" pelo relógio monotônico da página (rodada 6, KDS-R6-07)
+    assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, relogioDaTv\(\), desvio\.current\)/);
     assert.doesNotMatch(pagina, /novasProntas\(/);
   });
 
@@ -603,6 +604,75 @@ try {
     assert.match(pagina, /if \(!reconectando && !abrindoInstavel\) return;\s*const t = setInterval\(\(\) => void ler\(\), RECONECTAR_MS\);/);
     assert.match(pagina, /const pareada = [^;]*\|\| abrindoInstavel;/, 'a TV que espera o 1º quadro ouve o "senhas:mudou"');
     assert.match(pagina, /setEsperandoQuadro\(false\);\s*setEstado\(\{ tipo: 'quadro' \}\);/, 'o quadro que chega encerra a espera');
+  });
+
+  // Rodada 6 (KDS-R6-07): a B-1 fica 2 min em Pronto; depois da 1ª leitura a rede cai e a hora CIVIL do aparelho pula 1 h para
+  // a frente (o tempo transcorrido e a validade do servidor continuam normais). A TV somava o desvio à hora civil nova e
+  // escondia a B-1 no 1º segundo; aos 30, 60 e 89 s o servidor ainda a mantinha; só voltava na reconexão (90 s).
+  await casoAssincrono('KDS-R6-07: a hora civil pula durante a queda — a senha válida fica até a hora do servidor (para a frente e para trás)', async () => {
+    const T0 = Date.parse('2026-12-01T20:00:00Z');
+    const b1 = { id: 'b-1', senha: 1, prefixo: 'B', prontoEm: new Date(T0).toISOString(), saiEm: new Date(T0 + 120_000).toISOString() };
+    let decorrido = 0; // ms desde a 1ª leitura (o tempo de verdade)
+    let salto = 0; // o pulo da hora civil do aparelho
+    const perfFalso = { timeOrigin: T0, now: () => decorrido }; // a página abriu na hora certa
+    const civil = () => T0 + decorrido + salto;
+    const monotonico = () => tela.relogioDaTv(perfFalso);
+    const quadro = (agoraServidor) => ({ agora: new Date(agoraServidor).toISOString(), tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: { prontoMin: 2 }, preparando: [], pronto: [b1] });
+    const motivo = () => ({ status: 0 });
+    // uma leitura como a página faz: o envio e a chegada pelo relógio dado; devolve o desvio pelas amostras
+    const ler = async (relogio, amostras) => {
+      const c = tela.novoControleDeLeituras();
+      const r = await tela.lerQuadroDaTv(c, async () => quadro(T0 + decorrido), motivo, () => true, relogio);
+      const a = tela.amostraDoRelogio(r.leitura.r.agora, r.leitura.enviado, r.leitura.recebido);
+      amostras.push(a);
+      return tela.desvioPelasAmostras(amostras, r.leitura.recebido);
+    };
+    const visivel = (relogio, desvio) => tela.aindaNaTela(b1, relogio(), desvio);
+
+    for (const pulo of [3_600_000, -3_600_000]) {
+      // AGORA: o relógio monotônico da página
+      decorrido = 0;
+      salto = 0;
+      const am = [];
+      let desvio = await ler(monotonico, am);
+      salto = pulo; // a rede cai e a hora civil pula
+      for (const s of [1, 30, 60, 89]) {
+        decorrido = s * 1000;
+        assert.equal(visivel(monotonico, desvio), true, `pulo ${pulo / 60_000} min: a B-1 segue aos ${s} s`);
+      }
+      decorrido = 90_000; // reconexão antes do vencimento: a amostra nova recalibra
+      desvio = await ler(monotonico, am);
+      decorrido = 119_000;
+      assert.equal(visivel(monotonico, desvio), true, 'aos 119 s ainda');
+      decorrido = 120_000;
+      assert.equal(visivel(monotonico, desvio), false, 'vence aos 120 s, a hora do servidor');
+      decorrido = 121_000; // sem reconexão depois do vencimento: sai do mesmo jeito
+      assert.equal(visivel(monotonico, desvio), false);
+      decorrido = 125_000; // reconexão depois do vencimento: continua fora
+      desvio = await ler(monotonico, am);
+      assert.equal(visivel(monotonico, desvio), false);
+
+      // O DEFEITO, pelo relógio civil (o jeito antigo da página)
+      decorrido = 0;
+      salto = 0;
+      const ac = [];
+      const dCivil = await ler(civil, ac);
+      salto = pulo;
+      decorrido = 1000;
+      if (pulo > 0) assert.equal(visivel(civil, dCivil), false, 'o defeito: a B-1 sumia no 1º segundo');
+      decorrido = 121_000;
+      if (pulo < 0) assert.equal(visivel(civil, dCivil), true, 'o defeito: para trás, a B-1 ficava depois de vencer (até a reconexão)');
+    }
+    // sem `performance` (navegador antigo): a hora civil, como antes
+    assert.equal(typeof tela.relogioDaTv(undefined), 'number');
+    assert.ok(Math.abs(tela.relogioDaTv({}) - Date.now()) < 1000);
+    // a página mede tudo pelo relógio monotônico: o envio e a chegada, o "agora" da pintura e quem chama
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /\(\) => temQuadro\.current,\s*\/\/[^\n]*\n\s*relogioDaTv,\s*\);/, 'lerQuadroDaTv com o relógio monotônico');
+    assert.match(pagina, /chamamAgora\(prontoAntes\.current, q\.pronto, relogioDaTv\(\), desvio\.current\)/);
+    assert.equal((pagina.match(/setAgora\(relogioDaTv\(\)\)/g) ?? []).length, 2, 'o relógio da tela a cada segundo');
+    assert.match(pagina, /const agoraLocal = agora \?\? relogioDaTv\(\);/);
+    assert.doesNotMatch(pagina, /Date\.now\(\)/, 'nada de hora civil na conta do tempo da TV');
   });
 
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);

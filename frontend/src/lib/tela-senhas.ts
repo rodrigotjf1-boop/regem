@@ -239,6 +239,25 @@ export function desvioPelasAmostras(amostras: readonly AmostraDoRelogio[], agora
   return piso <= teto ? piso : vivas[vivas.length - 1].min;
 }
 
+/**
+ * O relógio que MEDE o tempo na TV (auditoria do KDS, rodada 6 — KDS-R6-07): monotônico. A B-1 ficava 2 min em Pronto; a
+ * rede caiu depois da 1ª leitura e a hora civil do aparelho pulou 1 h para a frente (acerto do relógio, NTP, fuso): a TV
+ * somava o desvio da última amostra à hora civil nova e escondia a B-1 no 1º segundo — o servidor ainda a mantinha aos 30,
+ * 60 e 89 s; só voltava na reconexão. Agora o envio, a chegada, o "agora" da pintura e o "quem chama" saem do relógio da
+ * página (`performance.timeOrigin + performance.now()`): a hora civil pode pular para a frente ou para trás e o tempo
+ * transcorrido desde a última amostra do servidor continua certo; a amostra nova recalibra o desvio. Sem `performance`
+ * (navegador antigo), a hora civil, como antes.
+ */
+export function relogioDaTv(
+  perf: { timeOrigin?: number; now?: () => number } | undefined = typeof performance !== 'undefined' ? performance : undefined,
+): number {
+  if (perf && typeof perf.now === 'function' && typeof perf.timeOrigin === 'number' && Number.isFinite(perf.timeOrigin)) {
+    const t = perf.timeOrigin + perf.now();
+    if (Number.isFinite(t)) return t;
+  }
+  return Date.now();
+}
+
 // ── Duas leituras sobrepostas (auditoria do KDS, rodada 2, KDS-R2-08). A TV descartava a resposta VÁLIDA de uma leitura
 // porque outra, pedida depois, já tinha saído — e se essa outra falhava, nada era aplicado: a senha que ficou pronta
 // naquele intervalo sumia sem nunca aparecer nem tocar. Rodada 4 (KDS-R2-08 parcial): com leituras CONTÍNUAS, cada resposta
