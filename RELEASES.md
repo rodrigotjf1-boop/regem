@@ -13,6 +13,15 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditorias — rodada 6 de Estoque, Edge, KDS e Impressão + rodada 4 de Integrações, num PR único (02/12; mig 542, só nuvem;
+  ERR-1151 a ERR-1197; regras V162 e V163).** **PEDE `.exe`:** a atualização e a reversão do servidor da loja (`reverter.ps1`
+  restaura o banco numa transação única; `atualizar.ps1`/`atualizacao-comum.ps1` conferem a versão autorizada — vale a partir
+  da atualização SEGUINTE; `reserva-atualizacao.mjs` grava as etapas da agenda) e a impressão no servidor da loja
+  (`comando-imprimir.mjs`, `impressao-fila.mjs`, `impressao-daemon.mjs` — posse renovada a cada via, capacidade de agora antes de
+  reservar —, `estacao-impressao.mjs`, `escpos.mjs` e os comandos de impressão do `sync-daemon.mjs`). **Vai no `.zip`:** o resto
+  — Estoque (contagem pelo dia da loja, leitura mais nova, intenção pendente), KDS e TV de senhas, Fila de impressão e perfis de
+  cupom, o `sw.js` do quiosque, a pausa da 99 (a recusa da reabertura no painel) e o aceite automático dos canais (roda também no
+  servidor da loja). O resto de Integrações (Cardápio Web, iFood, Open Delivery, Anota Aí, 99, Orzuni, publicar) é da nuvem.
 - **Auditoria do Financeiro — ENCERRADA na rodada 15 (02/12); a pendência baixa FIN-R15-01 corrigida (sem migration; ERR-1150, LIC-740).**
   TEF: o NSU longo cujo corte em 64 caracteres terminava em espaço era gravado com o espaço, e o reenvio do mesmo comprovante (a
   1ª resposta perdida) dava 400 e ia à conciliação manual. Agora a normalização apara de novo depois do corte (idempotente).
