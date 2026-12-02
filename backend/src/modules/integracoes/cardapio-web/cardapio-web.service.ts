@@ -63,14 +63,64 @@ export function situacaoMaisNova(lista: any, detalhe: any): unknown {
 /** O pedido da lista que não foi tratado (o detalhe não veio, a gravação falhou) — vira pendência se o cursor passar dele. */
 type PedidoQueFalhou = { id: string; atualizadoEm: string | null; erro: string };
 
-/** O que o aviso (webhook) fez com o pedido — a resposta 200 só sai com ele aplicado, barrado ou guardado (INT-R3-01). */
-export type RespostaDoAviso = { ok: true; situacao: 'aplicado' | 'barrado' | 'pendente' };
+/**
+ * O que o aviso (webhook) fez com o pedido — a resposta 200 só sai com ele aplicado, barrado, guardado (INT-R3-01) ou
+ * IGNORADO: o Cardápio Web disse que o pedido não existe (definitivo — nada de pendência).
+ */
+export type RespostaDoAviso = { ok: true; situacao: 'aplicado' | 'barrado' | 'pendente' | 'ignorado' };
 
 /** Quantas pendências de detalhe cada ciclo retoma, no máximo (as mais antigas primeiro). */
 const PENDENCIAS_POR_CICLO = 20;
 /** Na 10ª tentativa (~1 h 15 min de espera somada: 30 s dobrando até 15 min) o log vira erro, uma vez. */
 const TENTATIVAS_ATE_O_ERRO = 10;
+/**
+ * O TETO de pendências guardadas por integração. Sem ele, o aviso forjado com `order_id` inventado (na rota pública, a 120 por
+ * minuto) enchia o `integracao.config` — e cada uma era tentada para sempre. No teto, a nova não entra: o aviso responde 503
+ * (o Cardápio Web repete; a consulta de 30 s também pega o pedido real) e a consulta não anda o cursor.
+ */
+export const TETO_DE_PENDENCIAS = 200;
 const erroCurto = (e: any): string => String(e?.message ?? e).slice(0, 160);
+
+/**
+ * O id do pedido do Cardápio Web: um número (docs.cardapioweb.com › Webhooks › Eventos: `order_id` number; Pedidos › Consultar
+ * detalhes do pedido: o `id` inteiro). Fora disso, null — e o texto nunca vai ao caminho da URL do detalhe (antes o
+ * `order_id` "../catalog" virava `GET /api/partner/v1/catalog`, que responde 200 com o cardápio).
+ */
+export const idDoPedidoCw = (v: unknown): string | null => {
+  const s = String(v ?? '').trim();
+  return /^\d{1,20}$/.test(s) ? s : null;
+};
+
+/**
+ * O DETALHE DISSE QUE O PEDIDO NÃO EXISTE — definitivo, nunca pendência. Contrato: `GET /api/partner/v1/orders/{order_id}`
+ * responde 404 `OrderNotFound` ("Pedido não encontrado", `code: 4041`) — docs.cardapioweb.com › Pedidos › Consultar detalhes
+ * do pedido, lido em 01/12/2026. O 410 (não existe mais) e o id que não é número valem o mesmo. Tempo esgotado, rede, 429,
+ * 5xx e 401/403 (credencial) são PASSAGEIROS: viram pendência.
+ */
+export class PedidoInexistenteNoCardapioWeb extends Error {
+  constructor(
+    readonly pedidoId: string,
+    readonly status: number,
+  ) {
+    super(`o Cardápio Web diz que o pedido ${pedidoId.slice(0, 24)} não existe${status ? ` (HTTP ${status})` : ' (id inválido)'}`);
+  }
+}
+const RESPOSTAS_DE_PEDIDO_INEXISTENTE = new Set([404, 410]);
+
+/** A integração já tem `TETO_DE_PENDENCIAS` pendências guardadas: a nova não entra. */
+export class TetoDePendenciasDoCardapioWeb extends Error {
+  constructor() {
+    super(`o teto de ${TETO_DE_PENDENCIAS} pendências do Cardápio Web foi atingido`);
+  }
+}
+
+/** Uma linha de log por chave a cada `intervaloMs`, no máximo (o mapa é do processo: some no reinício, de propósito). */
+function deVezEmQuando(mapa: Map<string, number>, chave: string, intervaloMs: number, agora = Date.now()): boolean {
+  const ultima = mapa.get(chave) ?? 0;
+  if (agora - ultima < intervaloMs) return false;
+  mapa.set(chave, agora);
+  return true;
+}
 
 type Ambiente = 'sandbox' | 'producao';
 
@@ -102,6 +152,9 @@ export interface IntegCW {
 @Injectable()
 export class CardapioWebService {
   private readonly logger = new Logger('CardapioWeb');
+  // As linhas de log com teto (por integração): o aviso aceito SEM o token (1 por hora) e o teto das pendências (1 por ciclo).
+  private readonly avisoSemToken = new Map<string, number>();
+  private readonly avisoDoTeto = new Map<string, number>();
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     // forwardRef dos dois lados: DeliveryService também injeta este serviço
@@ -304,10 +357,16 @@ export class CardapioWebService {
   }
 
   // ===== 4) Pedidos (F2 usa isto no webhook/poller) =====
+  // O detalhe do pedido. `null` = NÃO LEU agora (sem credencial, HTTP passageiro: 401/403, 429, 5xx); a falha de rede e o tempo
+  // esgotado lançam. O pedido que NÃO EXISTE (404/410 da documentação, ou o id que não é número) lança
+  // `PedidoInexistenteNoCardapioWeb` — definitivo, quem chama não guarda pendência dele.
   async pedido(tenantId: string, orderId: string): Promise<any | null> {
+    const id = idDoPedidoCw(orderId);
+    if (!id) throw new PedidoInexistenteNoCardapioWeb(String(orderId ?? ''), 0);
     const ig = await this.doTenant(tenantId);
     if (!this.autenticavel(ig)) return null;
-    const res = await this.req(ig, `/api/partner/v1/orders/${orderId}`, { method: 'GET' });
+    const res = await this.req(ig, `/api/partner/v1/orders/${id}`, { method: 'GET' });
+    if (RESPOSTAS_DE_PEDIDO_INEXISTENTE.has(res.status)) throw new PedidoInexistenteNoCardapioWeb(id, res.status);
     return res.ok ? res.json().catch(() => null) : null;
   }
 
@@ -567,6 +626,9 @@ export class CardapioWebService {
   // primeiro detalhe ficava fora da janela seguinte e nunca era gravado. Cada gravação mexe SÓ na entrada do pedido, no banco
   // (V82): a tentativa soma lá. Fica até dar certo (V147); a espera dobra de 30 s até 15 min.
 
+  // O TETO entra na MESMA gravação (V98): a pendência que já existe soma a tentativa sempre; a nova só com menos de
+  // `TETO_DE_PENDENCIAS` guardadas — o banco confere e grava de uma vez, e duas chamadas juntas no teto não passam as duas.
+  // Recusada pelo teto → `TetoDePendenciasDoCardapioWeb`.
   private async marcarPendente(integracaoId: string, orderId: string, dados: Record<string, unknown>): Promise<Record<string, any> | null> {
     const id = String(orderId);
     const r: any = await this.db.execute(sql`
@@ -582,10 +644,22 @@ export class CardapioWebService {
                                   power(2, least(coalesce((config -> 'pendentesDetalhe' -> ${id}::text ->> 'tentativas')::int, 0), 10))))
                                  * 1000)::bigint)))
        where id = ${integracaoId}::uuid
+         and (coalesce(config -> 'pendentesDetalhe', '{}'::jsonb) ? ${id}::text
+              or jsonb_array_length(jsonb_path_query_array(coalesce(config -> 'pendentesDetalhe', '{}'::jsonb), '$.*'))
+                 < ${TETO_DE_PENDENCIAS})
       returning config -> 'pendentesDetalhe' -> ${id}::text as pend`);
     const [l] = (r?.rows ?? r) as any[];
-    if (!l) throw new Error('integração do Cardápio Web não encontrada para guardar a pendência');
-    return (l.pend as Record<string, any>) ?? null;
+    if (l) return (l.pend as Record<string, any>) ?? null;
+    const existe: any = await this.db.execute(sql`select 1 from integracao where id = ${integracaoId}::uuid`);
+    if (((existe?.rows ?? existe) as any[]).length) throw new TetoDePendenciasDoCardapioWeb();
+    throw new Error('integração do Cardápio Web não encontrada para guardar a pendência');
+  }
+
+  /** O teto das pendências, no log: uma linha por integração a cada ciclo do poller (30 s), no máximo. */
+  private avisarDoTeto(integracaoId: string, tenantId: string, origem: string): void {
+    if (deVezEmQuando(this.avisoDoTeto, integracaoId, 30_000)) {
+      this.logger.error(`tenant ${tenantId}: ${TETO_DE_PENDENCIAS} pendências do Cardápio Web guardadas — a nova (${origem}) não entrou; conferir avisos forjados e o detalhe dos pedidos`);
+    }
   }
 
   private async tirarPendente(integracaoId: string, orderId: string): Promise<void> {
@@ -610,6 +684,12 @@ export class CardapioWebService {
         if ((await this.ingerirUm(ig.tenantId, unidadeId, { id })) === 'entrou') n++;
         seguidas = 0;
       } catch (e: any) {
+        // O Cardápio Web diz que o pedido NÃO existe: definitivo — a pendência sai (o aviso forjado não fica para sempre).
+        if (e instanceof PedidoInexistenteNoCardapioWeb) {
+          await this.tirarPendente(ig.id, id);
+          this.logger.warn(`pedido ${id.slice(0, 24)} pendente: ${e.message} — a pendência saiu`);
+          continue;
+        }
         seguidas++;
         // Não deu de novo: soma a tentativa (se nem isso grava, o ciclo falha e o poller conta).
         const pend = await this.marcarPendente(ig.id, id, { erro: erroCurto(e) });
@@ -707,7 +787,14 @@ export class CardapioWebService {
     }
     if (falhas) {
       for (const f of falharam) {
-        if (f.id) await this.marcarPendente(ig.id, f.id, { origem: 'consulta', atualizadoEm: f.atualizadoEm, erro: f.erro });
+        if (!idDoPedidoCw(f.id)) continue;
+        try {
+          await this.marcarPendente(ig.id, f.id, { origem: 'consulta', atualizadoEm: f.atualizadoEm, erro: f.erro });
+        } catch (e: any) {
+          // No teto: o cursor NÃO anda (lança) — a janela é relida até as pendências descerem.
+          if (e instanceof TetoDePendenciasDoCardapioWeb) this.avisarDoTeto(ig.id, tenantId, 'consulta');
+          throw e;
+        }
       }
       this.logger.error(
         `tenant ${tenantId}: ${falhas} pedido(s) do Cardápio Web falhando há 2 h — guardados como pendentes (retomados pelo id a cada ciclo); cursor avançado`,
@@ -731,36 +818,66 @@ export class CardapioWebService {
   //  · NÃO aplicado (detalhe indisponível, gravação que falhou) → o pedido vira PENDÊNCIA DURÁVEL (a mesma da consulta,
   //    retomada pelo id no ciclo seguinte do poller, ~30 s) e responde 200 — o aviso foi guardado; um pedido com defeito
   //    permanente não leva o Cardápio Web a pausar o webhook de todos os pedidos;
-  //  · nem a pendência grava → `ServiceUnavailableException` (503): o Cardápio Web repete;
-  //  · integração não reconhecida → `UnauthorizedException` (401).
+  //  · o Cardápio Web diz que o pedido NÃO existe (404 do detalhe) → `{ ok: true, situacao: 'ignorado' }` (200), SEM
+  //    pendência: o aviso forjado com `order_id` inventado não enche o `integracao.config` (2ª parte da rodada 3);
+  //  · nem a pendência grava, ou ela bate no `TETO_DE_PENDENCIAS` → `ServiceUnavailableException` (503): o Cardápio Web repete;
+  //  · `order_id` que não é número → 400; integração não reconhecida → `UnauthorizedException` (401).
   // A repetição do mesmo aviso é idempotente (o ingest por externalId, o reflexo só para a frente, o caso pelo índice único).
+  //
+  // A AUTENTICAÇÃO (docs.cardapioweb.com › Webhooks › Visão geral, lida em 01/12/2026): o único jeito oficial é o cabeçalho
+  // `X-Webhook-Token` — na integração legada (chave da API) o token é OPCIONAL e quem cadastra a URL no Portal o escolhe; no
+  // app da CW App Store ele é gerado pelo Cardápio Web e mandado pelo suporte com o `client_id`. Não há assinatura HMAC nem
+  // token na URL para os avisos de pedido (a HMAC é só dos avisos de cobrança). O Regem compara com `config.webhookToken`.
+  // O RETORNO SEM TOKEN ("só há uma loja ativa") fica só enquanto essa loja não tem o `webhookToken` gravado — é como a
+  // loja de produção recebe hoje. Cada aviso aceito assim deixa uma linha no log (uma por integração a cada hora). Quando a
+  // loja tiver o token, o retorno deixa de valer para ela sozinho (o token errado ou ausente vira 401); depois, o retorno sai.
   async processarWebhook(token: string | undefined, orderId: string): Promise<RespostaDoAviso> {
+    const id = idDoPedidoCw(orderId);
+    if (!id) throw new BadRequestException('Aviso do Cardápio Web com order_id inválido.');
     const rows = await this.db
       .select()
       .from(integracao)
       .where(and(eq(integracao.canal, CANAL), eq(integracao.ativo, true)));
     const ativos = rows.filter((r) => r.token);
-    let alvo = token ? ativos.find((r: any) => (r.config ?? {}).webhookToken === token) : undefined;
-    if (!alvo && ativos.length === 1) alvo = ativos[0];
+    let alvo = token ? ativos.find((r: any) => temValor((r.config ?? {}).webhookToken) && (r.config ?? {}).webhookToken === token) : undefined;
+    if (!alvo && ativos.length === 1 && !temValor((ativos[0].config as any)?.webhookToken)) {
+      alvo = ativos[0];
+      if (deVezEmQuando(this.avisoSemToken, alvo.id, 3_600_000)) {
+        this.logger.warn(
+          `webhook CW: aviso aceito SEM o token (a única integração ativa, tenant ${alvo.tenantId}, não tem webhookToken) — ` +
+            'configurar o token do webhook da loja; o retorno sem token sai quando ela tiver o token',
+        );
+      }
+    }
     if (!alvo) {
       this.logger.warn('webhook: tenant não resolvido (token inválido?)');
       throw new UnauthorizedException('Aviso do Cardápio Web sem integração reconhecida.');
     }
-    const id = String(orderId);
     const unidadeId = await this.unidadeDestino(alvo.tenantId, alvo.unidadeId ?? null);
+    const tinhaPendencia = !!(alvo.config as any)?.pendentesDetalhe?.[id];
     try {
       const r = await this.ingerirUm(alvo.tenantId, unidadeId, { id });
       // Tratado pelo aviso: a pendência que existia (de um aviso ou de uma consulta de antes) sai. Se a retirada falhar, o
       // ciclo seguinte trata de novo (idempotente) e tira.
-      if ((alvo.config as any)?.pendentesDetalhe?.[id]) {
+      if (tinhaPendencia) {
         await this.tirarPendente(alvo.id, id).catch((e: any) => this.logger.warn(`webhook CW pedido ${id}: pendência não saiu (${erroCurto(e)})`));
       }
       return { ok: true, situacao: r === 'barrado' ? 'barrado' : 'aplicado' };
     } catch (e: any) {
+      // NÃO EXISTE no Cardápio Web: definitivo. 200 (o canal não precisa repetir) e nada guardado.
+      if (e instanceof PedidoInexistenteNoCardapioWeb) {
+        this.logger.warn(`webhook CW: pedido ${id} não existe no Cardápio Web (HTTP ${e.status}) — aviso ignorado`);
+        if (tinhaPendencia) await this.tirarPendente(alvo.id, id).catch(() => undefined);
+        return { ok: true, situacao: 'ignorado' };
+      }
       try {
         await this.marcarPendente(alvo.id, id, { origem: 'aviso', erro: erroCurto(e) });
       } catch (e2: any) {
-        this.logger.error(`webhook CW pedido ${id}: não aplicado (${erroCurto(e)}) nem guardado (${erroCurto(e2)}) — 503, o Cardápio Web repete`);
+        if (e2 instanceof TetoDePendenciasDoCardapioWeb) {
+          this.avisarDoTeto(alvo.id, alvo.tenantId, `aviso do pedido ${id}`);
+        } else {
+          this.logger.error(`webhook CW pedido ${id}: não aplicado (${erroCurto(e)}) nem guardado (${erroCurto(e2)}) — 503, o Cardápio Web repete`);
+        }
         throw new ServiceUnavailableException('O aviso do Cardápio Web não foi gravado. Tente de novo.');
       }
       this.logger.warn(`webhook CW pedido ${id}: não aplicado agora (${erroCurto(e)}) — guardado como pendência; o próximo ciclo retoma`);
