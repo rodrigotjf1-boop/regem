@@ -185,3 +185,26 @@ export function selecaoDaExportacao99(produtos: ProdutoParaA99[], o: { comDireit
   }
   return { enviar, pausarLa: [...new Set(pausarLa)], semCodigo, foraDa99, indisponiveis };
 }
+
+/**
+ * A pausa do "Exportar catálogo" conciliada CÓDIGO A CÓDIGO com a resposta do `updateItemStatus` (INT-R2-06 e 10, auditoria
+ * de Integrações R2/R3): `pedidos` = quantos o Regem pediu para ficar indisponíveis lá; `confirmados` = na lista do que deu
+ * certo; `recusados` = na lista do que não deu (a 99 não tem o item) ou recusa que repetir não resolve; `pendentes` = sem o
+ * resultado do código (resposta sem ele, a 99 fora ou sem token) — ficam para a próxima tentativa. A mesma régua do envio
+ * item a item (`desfechoDaSituacao99`): só o código na lista do sucesso confirma.
+ */
+export type PausaDaExportacao99 = { pedidos: number; confirmados: string[]; recusados: string[]; pendentes: string[] };
+
+export function conciliarPausaDa99(
+  codigos: string[],
+  r: { errno: number; errmsg: string | null; sucesso: string[]; falha: string[] } | null,
+): PausaDaExportacao99 {
+  const out: PausaDaExportacao99 = { pedidos: codigos.length, confirmados: [], recusados: [], pendentes: [] };
+  for (const codigo of codigos) {
+    const d = r ? desfechoDaSituacao99(r, codigo, 2) : null;
+    if (d?.resultado === 'aplicado') out.confirmados.push(codigo);
+    else if (d && !d.repetir) out.recusados.push(codigo);
+    else out.pendentes.push(codigo);
+  }
+  return out;
+}
