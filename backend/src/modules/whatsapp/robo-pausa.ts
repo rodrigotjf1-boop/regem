@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import { naoCalaSql } from '../../common/caso-que-nao-cala';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +23,9 @@ import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 //    parceria) que espera alguém NÃO cala o robô: a conversa continua com ele. Quem pegar o caso e responder pela caixa
 //    cala pela pausa de sempre ('atendente'). Como o caso comum é o que manda na conversa, ele vem antes do recado na
 //    escolha do "chamado aberto do número".
+//  • O CASO QUE NÃO CALA (C14/E4, P1c — `common/caso-que-nao-cala.ts`): o aviso que o Regem abre para a equipe pôr o CPF na
+//    nota não conta aqui — nem como chamado aberto (o cliente segue com o atendente), nem como "resolvido" (resolvê-lo não
+//    encerra a pausa de quem respondeu pela caixa).
 //
 // O número é comparado pela CHAVE do telefone (com/sem 55, com/sem o nono dígito — ERR-134).
 
@@ -71,6 +75,8 @@ const responsavelDaLinha = (v: unknown): { paraOResponsavel?: true } => (v === t
  * escolha do "chamado aberto do número": o caso comum (o que manda na conversa) antes do recado; depois, o mais novo.
  */
 const RESPONSAVEL_ESPERANDO = sql.raw(`((a.detalhe -> 'responsavel') is not null and a.responsavel_id is null)`);
+/** O caso `a` é o aviso que não cala (P1c): fica de fora das três leituras. */
+const NAO_CALA = naoCalaSql('a');
 
 /**
  * A decisão, sem banco (testável caso a caso). `minutos` = robo_config.pausa_minutos (0 = sem prazo); `resolvidoEm` = a
@@ -142,10 +148,10 @@ export async function estadoDaPausa(db: any, tenantId: string, telefone: string)
          select a.id, a.tipo, a.pedido_numero, a.criado_em, a.prioridade, a.mensagem,
                 a.detalhe -> 'recado' ->> 'ate' as recado_ate, ${RESPONSAVEL_ESPERANDO} as para_o_responsavel
            from atendimento_chamado a
-          where a.tenant_id = ${tenantId}::uuid and a.status = 'aberto' and ${chaveDoChamado} = ${k}
+          where a.tenant_id = ${tenantId}::uuid and a.status = 'aberto' and ${chaveDoChamado} = ${k} and not ${NAO_CALA}
           order by ${RESPONSAVEL_ESPERANDO}, a.criado_em desc limit 1) c) as chamado,
       (select max(a.resolvido_em) from atendimento_chamado a
-        where a.tenant_id = ${tenantId}::uuid and a.status = 'resolvido' and ${chaveDoChamado} = ${k}) as resolvido_em,
+        where a.tenant_id = ${tenantId}::uuid and a.status = 'resolvido' and ${chaveDoChamado} = ${k} and not ${NAO_CALA}) as resolvido_em,
       coalesce((select pausa_minutos from robo_config where tenant_id = ${tenantId}::uuid), ${PAUSA_PADRAO_MINUTOS}) as minutos,
       now() as agora`);
   const l = linhas(r)[0];
@@ -186,11 +192,11 @@ export async function pausasDaLoja(db: any, tenantId: string): Promise<Map<strin
          select a.id, a.tipo, a.pedido_numero, a.criado_em, a.telefone, a.prioridade, a.mensagem,
                 a.detalhe -> 'recado' ->> 'ate' as recado_ate, ${RESPONSAVEL_ESPERANDO} as para_o_responsavel
            from atendimento_chamado a
-          where a.tenant_id = ${tenantId}::uuid and a.status = 'aberto' and a.telefone is not null
+          where a.tenant_id = ${tenantId}::uuid and a.status = 'aberto' and a.telefone is not null and not ${NAO_CALA}
           order by ${RESPONSAVEL_ESPERANDO}, a.criado_em desc limit 300) c), '[]'::json) as chamados,
       coalesce((select json_agg(x) from (
          select a.telefone, max(a.resolvido_em) as resolvido_em from atendimento_chamado a
-          where a.tenant_id = ${tenantId}::uuid and a.status = 'resolvido' and a.telefone is not null
+          where a.tenant_id = ${tenantId}::uuid and a.status = 'resolvido' and a.telefone is not null and not ${NAO_CALA}
             and a.resolvido_em > now() - interval '30 days'
           group by a.telefone) x), '[]'::json) as resolvidos,
       coalesce((select pausa_minutos from robo_config where tenant_id = ${tenantId}::uuid), ${PAUSA_PADRAO_MINUTOS}) as minutos,

@@ -22,6 +22,7 @@ import { chaveSql } from '../ponte-chat/casos-do-chat';
 import { WhatsappProvedorService } from '../whatsapp/whatsapp-provedor.service';
 import { pausarPeloAtendente } from '../whatsapp/robo-pausa';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import { naoCalaSql } from '../../common/caso-que-nao-cala';
 import { podeAcessar } from '../../auth/permissoes';
 // O alerta do Pix do adicional (mig 373): só a leitura da tabela — o Atendimento não importa o módulo do cardápio.
 import { type AlertaDoAdicional, alertasDoAdicionalPix } from '../cardapio/adicional-pix-alertas';
@@ -615,7 +616,8 @@ export class ChatDoCasoService {
   }
 
   /**
-   * "ASSUMIR A CONVERSA" DO WHATSAPP: quem atende a caixa do WhatsApp (`veOWhatsapp`). Com a trava da empresa (duas
+   * "ASSUMIR A CONVERSA" DO WHATSAPP: quem atende a caixa do WhatsApp (`veOWhatsapp`). O aviso que não cala (P1c, o CPF na
+   * nota) não é a conversa: fica de fora da escolha do caso aberto. Com a trava da empresa (duas
    * pessoas ao mesmo tempo: uma fica com ela, a outra recebe 409): o número já tem caso aberto — sem ninguém, fica com
    * quem assumiu; com outra pessoa, 409 com o nome —; senão nasce o caso "Quer falar com alguém" já com a pessoa. O caso
    * aberto cala o robô (robo-pausa.ts) e a pausa "atendente" segura pelo tempo da loja, como quando a equipe responde
@@ -636,6 +638,7 @@ export class ChatDoCasoService {
             left join colaborador col on col.id = c.responsavel_id and col.tenant_id = c.tenant_id
            where c.tenant_id = ${user.tenantId}::uuid and c.status = 'aberto'
              and ${sqlChaveTelefone(sql`c.telefone`)} = ${k}
+             and not ${naoCalaSql('c')}
            order by c.criado_em desc limit 1`),
       );
       if (aberto) {

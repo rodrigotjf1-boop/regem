@@ -163,6 +163,16 @@ import {
 } from './robo-mudanca';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
+import { type CpfNaNota, documentoDoTexto, documentoEscondido } from '../delivery/cpf-na-nota';
+import {
+  ACOES_DO_CPF,
+  casoDoCpf,
+  casoDoCpfNaMontagem,
+  textoDoCpfNaMontagem,
+  textoDoCpfNoPedido,
+  textoDoDocumentoRecusado,
+  textoDoLinkDaNota,
+} from './robo-cpf';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { linhaDaTravaNaConferencia, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
 import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
@@ -1112,6 +1122,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (ACOES_DA_MUDANCA.obs.includes(acao)) return this.observacaoDoPedidoFeito(ctx, dto?.observacao);
     // C14 (FP-1, FP-7): a forma de pagar na porta do pedido já feito.
     if (ACOES_DA_MUDANCA.forma.includes(acao)) return this.formaDoPedidoFeito(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
+    // C14/E4 (P1c): o CPF na nota — no pedido em montagem; no já feito com `pedido_cpf` (ou sem montagem).
+    if (ACOES_DO_CPF.includes(acao)) return this.cpfNaNota(ctx, menu, primeiroDito(dto?.observacao, dto?.produto), { doPedidoFeito: acao === 'pedido_cpf' });
     if (ACOES_DA_MUDANCA.confirmar.includes(acao)) return this.confirmarMudanca(ctx);
     if (ACOES_DA_MUDANCA.desistir.includes(acao)) return this.desistirDaMudanca(ctx);
 
@@ -1386,6 +1398,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     try {
       const [l] = linhasDe(await this.db.execute(sql`select muda_forma from robo_config where tenant_id = ${tenantId}::uuid`));
       return l ? l.muda_forma !== false : true;
+    } catch (e: any) {
+      if (e?.code === '42P01' || e?.code === '42703') return true;
+      throw e;
+    }
+  }
+
+  /** C14/E4 (CPF-3, mig 539): "O atendente troca a nota para pôr o CPF" — ligado de fábrica; banco sem a 539: ligado. */
+  private async trocaNotaCpfLigada(tenantId: string): Promise<boolean> {
+    try {
+      const [l] = linhasDe(await this.db.execute(sql`select troca_nota_cpf from robo_config where tenant_id = ${tenantId}::uuid`));
+      return l ? l.troca_nota_cpf !== false : true;
     } catch (e: any) {
       if (e?.code === '42P01' || e?.code === '42703') return true;
       throw e;
@@ -2262,6 +2285,130 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       criadaEm: new Date().toISOString(),
     };
     return this.seguirMudanca(ctx, f, m, { nova: true });
+  }
+
+  /**
+   * C14/E4, P1c — O CPF NA NOTA (CPF-1 a CPF-5 do `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): só
+   * quando o cliente pede, conferido pelos dígitos. Com o pedido em MONTAGEM, fica no carrinho (sem versão nova: o resumo que o
+   * cliente confere não muda) e vai no `receberPedido`, como o CPF do checkout do cardápio. Com o pedido JÁ FEITO (`pedido_cpf`,
+   * ou sem pedido em montagem), pelo `DeliveryService.cpfNaNota`. O Regem manda a resposta (o documento sempre escondido) e, quando
+   * a equipe precisa fazer algo, abre o aviso que NÃO cala o atendente (`common/caso-que-nao-cala.ts`).
+   */
+  private async cpfNaNota(ctx: Contexto, menu: any, dito: string, o: { doPedidoFeito: boolean }) {
+    const lido = documentoDoTexto(dito);
+    if (!lido.ok) return this.respostaDoCpf(ctx, textoDoDocumentoRecusado(lido.motivo), { ok: false, motivo: 'cpf', feito: 'o CPF dito não serve: pedido de novo' });
+    if (!o.doPedidoFeito) {
+      const c = await this.carrinhoAberto(ctx);
+      if (c && this.linhasDe(c).length) return this.cpfNoCarrinho(ctx, menu, c, lido.documento);
+    }
+    return this.cpfDoPedidoFeito(ctx, lido.documento);
+  }
+
+  /** A mensagem do CPF sai pelo Regem; não saindo (robô calado, falha do canal), a IA manda o texto como veio. */
+  private async respostaDoCpf(ctx: Contexto, texto: string, r: Record<string, unknown>, extra?: string | null) {
+    const enviado = await this.enviarAoCliente(ctx, texto, null);
+    if (enviado && extra) await this.enviarAoCliente(ctx, extra, null);
+    return {
+      ...r,
+      ...(enviado
+        ? { proximo: { campo: 'cpf_na_nota', pergunta: 'A MENSAGEM DO CPF JÁ FOI ENVIADA pelo Regem. Não repita e NUNCA escreva o CPF: siga a conversa.' } }
+        : { mensagemParaOCliente: extra ? `${texto}\n${extra}` : texto }),
+    };
+  }
+
+  /** O CPF no pedido em montagem: no `pagamento` do carrinho, sem subir a versão (o resumo que o cliente confere continua valendo). */
+  private async cpfNoCarrinho(ctx: Contexto, menu: any, c: Carrinho, documento: string) {
+    await this.db.execute(sql`
+      update robo_carrinho
+         set pagamento = coalesce(pagamento, ${JSON.stringify({ forma: '', trocoPara: null, semTroco: false })}::jsonb)
+                         || jsonb_build_object('cpf', ${documento}::text),
+             atualizado_em = now()
+       where id = ${c.id}::uuid and status = 'aberto'`);
+    const atual = await this.carrinhoAberto(ctx);
+    const calc = await this.calcular(ctx, menu, atual, await this.clienteDaConversa(ctx));
+    const resumoNaMao = !!atual && atual.resumoVersao === atual.versao && calc.podeRegistrar;
+    const texto = textoDoCpfNaMontagem(documento) + (resumoNaMao ? '\nConfere o pedido aí em cima e toque em "Pode registrar".' : '');
+    return this.respostaDoCpf(ctx, texto, {
+      ok: true,
+      feito: `CPF na nota anotado (${documentoEscondido(documento)}): vai com o pedido quando ele for registrado`,
+      pedido: calc.visao,
+    });
+  }
+
+  /**
+   * O pedido do cliente para a nota: o mais recente do cardápio nas últimas 12 h que não foi cancelado — também o já entregue (o
+   * prazo da troca é o da nota, 30 min, não o da entrega). O número é o que o cliente recebeu (a senha do cardápio).
+   */
+  private async pedidoDaNota(ctx: Contexto, cli: ClienteDaConversa): Promise<{ id: string; numero: string | null; unidadeId: string | null } | null> {
+    const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
+    const [ped] = await this.db
+      .select({ id: pedidoExterno.id, displayId: pedidoExterno.displayId, numero: pedidoExterno.numero, unidadeId: pedidoExterno.unidadeId })
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, ctx.cfg.tenantId),
+          eq(pedidoExterno.canal, 'cardapio'),
+          gte(pedidoExterno.criadoEm, sql`now() - interval '12 hours'`),
+          ne(pedidoExterno.status, 'cancelado'),
+          isNull(pedidoExterno.deletedAt),
+          cli?.id ? or(peloTelefone, eq(pedidoExterno.clienteId, cli.id)) : peloTelefone,
+        ),
+      )
+      .orderBy(desc(pedidoExterno.criadoEm))
+      .limit(1);
+    if (!ped) return null;
+    return { id: ped.id, numero: String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null, unidadeId: ped.unidadeId ?? null };
+  }
+
+  /** O CPF no pedido já feito: grava, troca a nota quando dá (CPF-3), explica o prazo (CPF-4) ou avisa a equipe (CPF-5). */
+  private async cpfDoPedidoFeito(ctx: Contexto, documento: string) {
+    if (!this.delivery)
+      return this.naoMuda({ motivo: 'indisponivel', mensagem: 'O CPF na nota do pedido feito não está disponível agora.', chamaEquipe: true });
+    const cli = await this.clienteDaConversa(ctx);
+    const f = await this.pedidoDaNota(ctx, cli);
+    if (!f)
+      return recusa(
+        'sem_pedido',
+        'Não há pedido em montagem nem pedido feito deste número nas últimas 12 horas: pergunte de qual pedido é a nota (ou anote o CPF quando ele montar o pedido).',
+      );
+    let r: CpfNaNota;
+    try {
+      r = await this.delivery.cpfNaNota(ctx.cfg.tenantId, f.id, {
+        documento,
+        trocarANota: await this.trocaNotaCpfLigada(ctx.cfg.tenantId),
+        origem: 'robo',
+      });
+    } catch (e: any) {
+      const code = (e?.getResponse?.() as any)?.code;
+      if (code === 'DOCUMENTO_INVALIDO') return this.respostaDoCpf(ctx, textoDoDocumentoRecusado('invalido'), { ok: false, motivo: 'cpf', feito: 'o CPF não confere' });
+      if (code === 'CANAL_SEM_ALTERACAO' || code === 'PEDIDO_CANCELADO')
+        return this.naoMuda({ motivo: 'cpf', mensagem: `A nota do ${noPedido(f.numero)} não é por aqui: ${e?.message ?? ''}`.trim(), chamaEquipe: true });
+      throw e;
+    }
+    r = { ...r, numero: f.numero }; // o número que o cliente conhece
+    const resposta = await this.respostaDoCpf(
+      ctx,
+      textoDoCpfNoPedido(r),
+      { ok: true, feito: `CPF na nota do ${noPedido(f.numero)}: ${r.situacao}${r.situacao === 'equipe' ? ` (${r.motivo})` : ''}` },
+      textoDoLinkDaNota(r),
+    );
+    const caso = casoDoCpf(r, documento);
+    if (caso && this.atendimento)
+      await this.atendimento
+        .abrirPeloRobo(ctx.cfg.tenantId, f.unidadeId ?? ctx.cfg.unidadeId ?? null, {
+          tipo: 'outro',
+          cliente: cli?.nome ?? undefined,
+          telefone: ctx.conversa.telefone,
+          pedidoId: f.id,
+          pedidoNumero: f.numero ?? undefined,
+          mensagem: caso.mensagem,
+          resumo: { ...caso.resumo, humor: null },
+          nivel: caso.nivel,
+          nivelMotivo: 'CPF na nota pedido pelo cliente',
+          naoCala: true,
+        } as any)
+        .catch((e: any) => this.logger.warn(`aviso do CPF na nota (pedido ${f.id}) não abriu: ${e?.message ?? e}`));
+    return resposta;
   }
 
   /**
@@ -3597,8 +3744,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     // As decisões dos benefícios valem as do carrinho travado (uma resposta do cashback ao mesmo tempo não se perde).
     const r = await this.mudar(ctx, (c) => {
-      const ben = (c.pagamento as PagamentoDoCarrinho | null)?.beneficios;
-      return { pagamento: ben ? { ...pg, beneficios: ben } : pg, ...this.fechaSeSoFaltaOMaisAlgo(c, menu) };
+      const antes = c.pagamento as PagamentoDoCarrinho | null;
+      const ben = antes?.beneficios;
+      // O CPF da nota (P1c) também fica: ele não é da forma.
+      return { pagamento: { ...pg, ...(ben ? { beneficios: ben } : {}), ...(antes?.cpf ? { cpf: antes.cpf } : {}) }, ...this.fechaSeSoFaltaOMaisAlgo(c, menu) };
     });
     return this.responder(ctx, menu, r, `pagamento: ${this.nomeDaForma(menu, tipo, pg)}`);
   }
@@ -4007,6 +4156,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           }
         : null,
       observacao: c?.observacao ?? null,
+      // C14/E4 (P1c): o CPF que o cliente pediu na nota — SEMPRE escondido (o documento inteiro nunca vai à IA de volta).
+      ...(pg?.cpf ? { cpfNaNota: documentoEscondido(pg.cpf) } : {}),
       ...(agendadoPara ? { agendadoPara } : {}),
       ...(descontos.length ? { descontos: descontos.map((d) => ({ rotulo: d.rotulo, valor: `−${reais(d.valor)}` })) } : {}),
       ...(ben.cupom ? { cupom: String(ben.cupom).toUpperCase() } : {}),
@@ -4180,6 +4331,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         lng: en.tipo === 'entrega' && en.lng != null ? Number(en.lng) : undefined,
         formaPagamento: pg.forma,
         trocoPara: pg.trocoPara ?? undefined,
+        // C14/E4 (P1c, CPF-2): o CPF que o cliente pediu na nota — o MESMO campo do checkout do cardápio (confere os dígitos e
+        // grava no pedido e no cadastro).
+        ...(pg.cpf ? { cpf: pg.cpf } : {}),
         // Os benefícios que o cliente escolheu na conversa (Bloco 1b): o total gravado sai da mesma conta do resumo que
         // ele confirmou (`descontosDoPedido`). Sem "usar", o saldo fica guardado.
         usarCashback: beneficiosDe(pg).usarCashback === true,
@@ -4247,6 +4401,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`pedido do robô ${ped?.id}: total gravado ${ped?.total} diferente do resumo ${calc.total}`);
     const enviado = await this.enviarResumo(ctx, resumo.texto);
     const pix = (c.pagamento as PagamentoDoCarrinho)?.forma === 'pix' ? await this.mandarPixDoPedido(ctx, ped) : null;
+    await this.avisarCpfSemNotaPeloRegem(ctx, ped, (c.pagamento as PagamentoDoCarrinho)?.cpf ?? null, cli);
     return {
       ok: true,
       numero: ped?.displayId ?? resultado.displayId ?? null,
@@ -4261,6 +4416,34 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? 'O resumo JÁ FOI ENVIADO ao cliente por escrito. Não repita o resumo: responda curto, agradecendo.'
           : 'Envie o resumo exatamente como veio.') + (pix?.orientacaoDoPix ? ` ${pix.orientacaoDoPix}` : ''),
     };
+  }
+
+  /**
+   * CPF-5 (C14/E4, P1c): o pedido registrado com o CPF na nota numa loja que NÃO emite a nota pelo Regem — o CPF já está no pedido
+   * e no cadastro; a equipe é avisada pelo aviso que não cala o atendente. A loja que emite: nada (a nota do aceite lê o pedido).
+   * Nunca derruba o registro.
+   */
+  private async avisarCpfSemNotaPeloRegem(ctx: Contexto, ped: any, cpf: string | null, cli: ClienteDaConversa) {
+    if (!cpf || !ped?.id || !this.atendimento || !this.delivery) return;
+    try {
+      if (await this.delivery.lojaEmiteNota(ctx.cfg.tenantId, ped.unidadeId ?? null)) return;
+      const numero = String(ped.displayId ?? ped.numero ?? '').replace(/^#/, '').trim() || null;
+      const caso = casoDoCpfNaMontagem(numero, cpf);
+      await this.atendimento.abrirPeloRobo(ctx.cfg.tenantId, ped.unidadeId ?? ctx.cfg.unidadeId ?? null, {
+        tipo: 'outro',
+        cliente: cli?.nome ?? ped.clienteNome ?? undefined,
+        telefone: ctx.conversa.telefone,
+        pedidoId: ped.id,
+        pedidoNumero: numero ?? undefined,
+        mensagem: caso.mensagem,
+        resumo: { ...caso.resumo, humor: null },
+        nivel: caso.nivel,
+        nivelMotivo: 'CPF na nota pedido pelo cliente',
+        naoCala: true,
+      } as any);
+    } catch (e: any) {
+      this.logger.warn(`aviso do CPF na nota (pedido ${ped.id}) não abriu: ${e?.message ?? e}`);
+    }
   }
 
   /**

@@ -1,5 +1,6 @@
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
+import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -390,7 +391,8 @@ export function prepararResposta(e: {
   opcoesComo?: string;
 }): RespostaPreparada {
   const msg = e.msg ?? {};
-  const bruto = String(e.bruto ?? '').trim();
+  // C14/E4 (P1c, CPF-2): o CPF/CNPJ que a IA escrevesse sai escondido — a instrução proíbe; o envio segura (V133).
+  const bruto = esconderDocumentosNoTexto(String(e.bruto ?? '')).trim();
   let opcoes: Array<{ titulo: string }> = [];
   const corpo: string[] = [];
   const reacoes: string[] = [];
