@@ -38,7 +38,10 @@ export class IfoodPoller {
       for (const ig of integs) {
         const espera = this.esperaAte.get(ig.id);
         if (espera != null && espera > agora) {
-          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo).
+          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo). Mas a idade da
+          // sequência de falhas é conferida (INT-R4-09): a espera de 300 s pedida aos 4 min de falhas calava o erro dos 5 min
+          // até a consulta do 9º minuto. Sem chamar o iFood antes da hora e sem contar tentativa.
+          this.falhas.semConsultar(ig.id, `poller iFood loja ${ig.tenantId}`, agora);
         } else {
           this.esperaAte.delete(ig.id);
           try {
