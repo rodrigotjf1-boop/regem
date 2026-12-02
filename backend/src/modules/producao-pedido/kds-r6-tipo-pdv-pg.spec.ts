@@ -160,4 +160,71 @@ descrever('KDS — rodada 6: tipo vigente e retirada do PDV (Postgres)', () => {
     await alterar(v.cmd, p.batata);
     expect(await origemDoNovo(v.cmd, FRIT)).toBe('delivery');
   });
+
+  // ── KDS-R6-04 ──
+  it('KDS-R6-04: entrega aplicada às 19h17 (criada 19h22 pela nuvem) e retirada às 19h18 — a faixa é a da retirada, com e sem o Visto da anterior', async () => {
+    const v = await vender([p.burger], 'balcao');
+    const id = cartao(v, CHAPA);
+    const t = (min: number) => new Date(Date.now() - 20 * 60_000 + min * 60_000); // "19h00" + min, dentro da janela
+    const [h17, h18, h22] = [t(17), t(18), t(22)];
+    // o cartão como a 2ª troca o deixou: retirada (balcão), alterado na revisão dela (19h18)
+    await q(`update producao_pedido set origem = 'balcao', obs = 'ALTERADO', alterado_em = $2 where id = $1`, [id, h18]);
+    const pedido = randomUUID();
+    const troca = (para: string, em: Date | null, criada: Date, idTroca = randomUUID()) =>
+      q(
+        `insert into pedido_alteracao (id, tenant_id, unidade_id, pedido_id, comanda_id, situacao, mudanca, created_at)
+         values ($1,$2,$3,$4,$5,'aplicada',$6::jsonb,$7)`,
+        [idTroca, T, U, pedido, v.cmd, JSON.stringify({ tipo: { de: para === 'entrega' ? 'retirada' : 'entrega', para, ...(em ? { em: em.toISOString() } : {}) } }), criada],
+      );
+    await troca('entrega', h17, h22); // a "pedida" pela nuvem: criada 19h22, aplicada na loja 19h17
+    await troca('retirada', h18, h18); // aplicada aqui às 19h18
+    const fila = async () =>
+      ((await svc.filaKds(T, { unidadeId: U, equipamentoId: CHAPA, canal: 'todos' })) as any).pedidos.find((c: any) => c.id === id);
+    let c = await fila();
+    expect(c.tipoMudou).toEqual({ para: 'retirada', em: h18.toISOString() }); // antes: { para: 'entrega', em: 19h17 }
+    expect(c.alteracaoNaoVista).toBe(true);
+    expect(vistoCobreAlteracao(c, c.tipoMudou.em)).toBe(false); // sem Visto: a faixa diz "AGORA É RETIRADA"
+    // com o Visto da revisão anterior (19h17): a faixa da retirada continua (antes ficava vazia)
+    await q(`update producao_pedido set visto_em = $2, visto_evento = 'alteracao', visto_revisao = $3 where id = $1`, [id, h17, h17]);
+    c = await fila();
+    expect(c.tipoMudou.para).toBe('retirada');
+    expect(c.alteracaoNaoVista).toBe(true);
+    expect(vistoCobreAlteracao(c, c.tipoMudou.em)).toBe(false);
+    // o Visto DESTA troca (19h18) cobre — a faixa sai
+    await q(`update producao_pedido set visto_em = $2, visto_evento = 'alteracao', visto_revisao = $2 where id = $1`, [id, h18]);
+    c = await fila();
+    expect(vistoCobreAlteracao(c, c.tipoMudou.em)).toBe(true);
+  });
+
+  it('KDS-R6-04: controle (criação e aplicação na mesma ordem) e o legado sem revisão — a ordem é a mesma em toda leitura', async () => {
+    const v = await vender([p.burger], 'balcao');
+    const id = cartao(v, CHAPA);
+    const t = (min: number) => new Date(Date.now() - 20 * 60_000 + min * 60_000);
+    const pedido = randomUUID();
+    const ins = (idTroca: string, para: string, em: Date | null, criada: Date) =>
+      q(
+        `insert into pedido_alteracao (id, tenant_id, unidade_id, pedido_id, comanda_id, situacao, mudanca, created_at)
+         values ($1,$2,$3,$4,$5,'aplicada',$6::jsonb,$7)`,
+        [idTroca, T, U, pedido, v.cmd, JSON.stringify({ tipo: { para, ...(em ? { em: em.toISOString() } : {}) } }), criada],
+      );
+    await ins(randomUUID(), 'entrega', t(17), t(17));
+    await ins(randomUUID(), 'retirada', t(18), t(18));
+    const fila = async () =>
+      ((await svc.filaKds(T, { unidadeId: U, equipamentoId: CHAPA, canal: 'todos' })) as any).pedidos.find((c: any) => c.id === id);
+    expect((await fila()).tipoMudou.para).toBe('retirada');
+    // o legado (sem a revisão): vale a criação; no empate da criação, o id — sempre a mesma
+    const v2 = await vender([p.burger], 'balcao');
+    const id2 = cartao(v2, CHAPA);
+    const [a, b] = [randomUUID(), randomUUID()]; // a = entrega, b = retirada, com a MESMA criação
+    const mesma = t(10);
+    await q(
+      `insert into pedido_alteracao (id, tenant_id, unidade_id, pedido_id, comanda_id, situacao, mudanca, created_at)
+       values ($1,$3,$4,$5,$6,'aplicada','{"tipo":{"para":"entrega"}}'::jsonb,$7), ($2,$3,$4,$5,$6,'aplicada','{"tipo":{"para":"retirada"}}'::jsonb,$7)`,
+      [a, b, T, U, randomUUID(), v2.cmd, mesma],
+    );
+    const leituras = new Set<string>();
+    for (let i = 0; i < 3; i++)
+      leituras.add(((await svc.filaKds(T, { unidadeId: U, equipamentoId: CHAPA, canal: 'todos' })) as any).pedidos.find((c: any) => c.id === id2).tipoMudou.para);
+    expect([...leituras]).toEqual([a > b ? 'entrega' : 'retirada']); // o maior id, em toda leitura
+  });
 });

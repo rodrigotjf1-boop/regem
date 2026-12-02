@@ -3533,6 +3533,10 @@ export class ProducaoPedidoService {
    */
   private async tipoMudouNasComandas(tenantId: string, comandaIds: string[]): Promise<Map<string, { para: string; em: string }>> {
     if (!comandaIds.length) return new Map();
+    // A ÚLTIMA troca APLICADA (auditoria do KDS, rodada 6 — KDS-R6-04): pela revisão que ela gravou no cartão (`mudanca.tipo.em`,
+    // o `agora` de quem a aplicou), não pela criação da linha — a "pedida" pela nuvem nasce com o relógio DELA: a entrega
+    // aplicada na loja às 19h17 com criação 19h22 vencia a retirada das 19h18, e a faixa dizia "entrega" (ou nada, com o
+    // Visto das 19h17). Sem a revisão (a troca de antes da rodada 5), vale a criação; no empate, a criação e o id.
     const r: any = await this.db.execute(sql`
       select distinct on (comanda_id) comanda_id::text as comanda, mudanca -> 'tipo' ->> 'para' as para,
              mudanca -> 'tipo' ->> 'em' as revisao, created_at as em
@@ -3540,7 +3544,10 @@ export class ProducaoPedidoService {
        where tenant_id = ${tenantId} and situacao = 'aplicada'
          and comanda_id in (${sql.join([...new Set(comandaIds)].map((c) => sql`${c}::uuid`), sql`, `)})
          and jsonb_typeof(mudanca -> 'tipo') = 'object'
-       order by comanda_id, created_at desc`);
+       order by comanda_id,
+                coalesce(case when mudanca -> 'tipo' ->> 'em' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+                              then (mudanca -> 'tipo' ->> 'em')::timestamptz end, created_at) desc,
+                created_at desc, id desc`);
     const revisaoDa = (x: any): string => {
       const rev = typeof x.revisao === 'string' ? new Date(x.revisao) : null;
       return rev && !Number.isNaN(rev.getTime()) ? rev.toISOString() : new Date(x.em).toISOString();
