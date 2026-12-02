@@ -47,7 +47,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { definirAnotadorDaConfirmacao } from '../whatsapp/juntar-mensagens';
 import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
-import { pagamentoNaPorta, pagoAntes, pedidaVencida, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
+import { pagamentoNaPorta, pagoAntes, pedidaVencida, quitadoNaPorta, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
 import { centavosDevidosNaPorta } from '../delivery/valor-na-porta';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { ratearCentavos } from '../../common/rateio';
@@ -153,6 +153,7 @@ import {
   visaoDoPedidoFeito,
   parteEmDinheiro,
   OPCAO_DEIXAR,
+  motivoDoPixAgora,
   OPCAO_PODE_ALTERAR,
   textoDaConferenciaDaForma,
   textoDaPerguntaDoTrocoDaForma,
@@ -1321,6 +1322,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       mudancaPendente: alteracoes.some((a) => a.situacao === 'pedida' && !pedidaVencida(a.createdAt)),
       desligado,
       mudaForma,
+      // FIN-R14-01: a quitação pelo SALDO reconciliado (o mesmo do recebimento), não pelas parcelas cruas.
+      quitado: quitadoNaPorta(ped, centavosDevidosNaPorta(ped.total, ped.pagamentos, ped)),
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
       lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',
@@ -1786,7 +1789,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   private async mandarPixDoAdicional(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo) {
     if (!this.adicionalPix)
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'O Pix do item novo não está disponível agora.', chamaEquipe: true });
-    const conta = contaDaMudanca(f.ped, m.op, null, { peloPix: true });
+    // A forma (C14 P1b) não muda o valor: a conta dela já foi conferida na conferência (`pagamentoNaPorta`).
+    const doPagamento = m.op.tipo === 'forma';
+    const conta = doPagamento ? ({ ok: true } as const) : contaDaMudanca(f.ped, m.op, null, { peloPix: true });
     if (!conta.ok) {
       await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
       await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
@@ -1803,7 +1808,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         via,
         nome: f.ped.clienteNome ?? null,
         mudanca: { ...m, via },
-        valor: diferencaDaMudanca(m.op), // os itens e a taxa (C9, RE-2: o Pix só da taxa da retirada que vira entrega)
+        // os itens e a taxa (C9, RE-2: o Pix só da taxa da retirada que vira entrega); na forma (C14 P1b), o Pix agora
+        valor: m.op.tipo === 'forma' ? Number(m.op.pix ?? 0) : diferencaDaMudanca(m.op),
         gatewayDoPedido: f.ped.gatewayProvider ?? null,
       });
     } catch (e: any) {
@@ -1837,9 +1843,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Pix do item novo do pedido ${m.pedidoId}: a mensagem não saiu (o robô manda) — ${e?.message ?? e}`);
       }
     }
-    const feito = trocaOTipo(m.op)
-      ? `Pix de ${reais(pix.valor)} da taxa de entrega enviado: quando o pagamento cair, o Regem muda o pedido para entrega e avisa o cliente`
-      : `Pix de ${reais(pix.valor)} do item novo enviado: quando o pagamento cair, o Regem põe o item no pedido e avisa o cliente`;
+    const feito = doPagamento
+      ? `Pix de ${reais(pix.valor)} do pagamento enviado: quando cair, o Regem registra o pagamento no pedido e avisa o cliente; sem pagar, o pedido continua para pagar na entrega`
+      : trocaOTipo(m.op)
+        ? `Pix de ${reais(pix.valor)} da taxa de entrega enviado: quando o pagamento cair, o Regem muda o pedido para entrega e avisa o cliente`
+        : `Pix de ${reais(pix.valor)} do item novo enviado: quando o pagamento cair, o Regem põe o item no pedido e avisa o cliente`;
     return enviado
       ? { ok: true, feito, orientacao: 'O Regem JÁ MANDOU o Pix (o aviso e o código) ao cliente. Não repita o código: responda só algo curto, como "É só pagar por aí 👆".' }
       : {
@@ -2027,6 +2035,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   private async confirmarForma(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo) {
     const op = m.op;
     if (op.tipo !== 'forma' || !this.delivery) return recusa('sem_mudanca', 'Não há mudança de forma de pagamento para confirmar.');
+    // P1b (FP-2, FP-7b): "Mandar o Pix" — o Pix de 10 minutos do item novo, do valor do Pix agora; a forma entra quando ele cair
+    // (a rotina do Pix aplica pela alteração com `pagoNaHora`). O pedido que saiu no meio paga na entrega, como estava.
+    if (Number(op.pix) > 0) {
+      const semPix = motivoDoPixAgora(f.p);
+      if (semPix) {
+        await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+        return this.naoMuda(semPix);
+      }
+      return this.mandarPixDoAdicional(ctx, f, m);
+    }
     const parcelas = op.partes.map((x) => ({
       forma: x.forma,
       meio: x.meio,
@@ -2056,36 +2074,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     await this.gravarMudanca(ctx, { ...m, situacao: pedida ? 'pedida' : 'aplicada', pedidaEm: pedida ? new Date().toISOString() : null, avisada: !pedida }, (a) => a?.id === m.id);
     if (r?.repetida)
       return { ok: true, feito: pedida ? 'mudança já pedida à loja' : 'mudança já feita', jaFeita: true, orientacao: 'O cliente já recebeu a mensagem: diga só algo curto.' };
-    // FP-1: com o pedido na rua, o entregador fica sabendo pelo app (a forma já está no pedido); sem o app, a equipe avisa.
-    let recado: 'foi' | 'nao_foi' | null = null;
-    if (m.depoisQueSaiu) {
-      const aviso = await avisarEntregador(this.db, {
-        tenantId: ctx.cfg.tenantId,
-        pedidoId: m.pedidoId,
-        origem: 'atendimento',
-        motivo: 'outro',
-        texto: textoDoRecadoDaForma(m.numero, op),
-      }).catch((e: any) => {
-        this.logger.warn(`recado da forma de pagamento ao entregador do pedido ${m.pedidoId}: ${e?.message ?? e}`);
-        return { estado: 'fora' as const };
-      });
-      recado = aviso.estado === 'avisado' ? 'foi' : 'nao_foi';
-    }
+    // FP-1: com o pedido na rua, o entregador fica sabendo pelo app; sem o app, a equipe avisa. FIN-R14-06 (auditoria do
+    // Financeiro, rodada 14): o recado só sai com a forma JÁ GRAVADA — "pedida" ao servidor da loja, ele espera a decisão
+    // (`avisarDecisoesDasMudancas`: aplicada → recado; recusada ou vencida → nenhum, a forma de antes continua).
+    const recado = m.depoisQueSaiu && !pedida ? await this.recadoDaFormaAoEntregador(ctx.cfg.tenantId, m) : null;
     const texto = pedida ? TEXTO_DA_PEDIDA : textoDoFeitoDaForma(m.numero, op, { recado });
     // O cliente fica sabendo ANTES do caso: o caso aberto cala o atendente nesta conversa.
     const enviado = await this.enviarAoCliente(ctx, texto, null);
-    if (recado === 'nao_foi' && this.atendimento) {
-      await this.atendimento
-        .abrirPeloRobo(ctx.cfg.tenantId, f.ped.unidadeId ?? null, {
-          tipo: 'mudanca',
-          telefone: ctx.conversa.chave,
-          pedidoId: m.pedidoId,
-          pedidoNumero: m.numero,
-          mensagem: `O ${noPedido(m.numero)} já saiu e o pagamento mudou para ${op.para}: avise o entregador (o app dele não recebeu o recado).`,
-          resumo: { motivo: 'O pagamento mudou com o pedido na rua', quer: `Avisar o entregador: ${op.para}`, jaFez: 'Mudei a forma no pedido', humor: null },
-        } as any)
-        .catch((e: any) => this.logger.warn(`caso do recado da forma de pagamento (pedido ${m.pedidoId}): ${e?.message ?? e}`));
-    }
+    if (recado === 'nao_foi') await this.casoDoRecadoDaForma(ctx.cfg.tenantId, f.ped.unidadeId ?? null, ctx.conversa.chave, m);
     return {
       ok: true,
       feito: pedida ? 'forma de pagamento pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'forma de pagamento mudada no pedido',
@@ -2093,6 +2089,41 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
     };
+  }
+
+  /**
+   * O recado da forma nova ao app do entregador (FP-1) — chamado SÓ com a forma gravada no pedido (FIN-R14-06). Nunca rejeita:
+   * 'nao_foi' (sem o app, sem entregador da loja, erro) leva ao caso da equipe.
+   */
+  private async recadoDaFormaAoEntregador(tenantId: string, m: MudancaDoRobo): Promise<'foi' | 'nao_foi'> {
+    if (m.op.tipo !== 'forma') return 'nao_foi';
+    const aviso = await avisarEntregador(this.db, {
+      tenantId,
+      pedidoId: m.pedidoId,
+      origem: 'atendimento',
+      motivo: 'outro',
+      texto: textoDoRecadoDaForma(m.numero, m.op),
+    }).catch((e: any) => {
+      this.logger.warn(`recado da forma de pagamento ao entregador do pedido ${m.pedidoId}: ${e?.message ?? e}`);
+      return { estado: 'fora' as const };
+    });
+    return aviso.estado === 'avisado' ? 'foi' : 'nao_foi';
+  }
+
+  /** O recado não chegou ao app do entregador: o caso para a equipe avisar (a forma já está gravada). Nunca rejeita. */
+  private async casoDoRecadoDaForma(tenantId: string, unidadeId: string | null, telefone: string, m: MudancaDoRobo): Promise<void> {
+    if (!this.atendimento || m.op.tipo !== 'forma') return;
+    const para = m.op.para;
+    await this.atendimento
+      .abrirPeloRobo(tenantId, unidadeId, {
+        tipo: 'mudanca',
+        telefone,
+        pedidoId: m.pedidoId,
+        pedidoNumero: m.numero,
+        mensagem: `O ${noPedido(m.numero)} já saiu e o pagamento mudou para ${para}: avise o entregador (o app dele não recebeu o recado).`,
+        resumo: { motivo: 'O pagamento mudou com o pedido na rua', quer: `Avisar o entregador: ${para}`, jaFez: 'Mudei a forma no pedido', humor: null },
+      } as any)
+      .catch((e: any) => this.logger.warn(`caso do recado da forma de pagamento (pedido ${m.pedidoId}): ${e?.message ?? e}`));
   }
 
   /**
@@ -2249,8 +2280,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
-    const lido = formaDitaNaPorta(menu, f.p.tipo === 'retirada' ? 'retirada' : 'entrega', dito);
-    if (!lido.ok) return recusa(lido.motivo === 'pix' ? 'pix_agora' : 'forma', lido.mensagem, { formas: lido.opcoes, ...(lido.motivo === 'pix' ? { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA } : {}) });
+    // P1b (FP-2, FP-7b): o Pix AGORA vale com o pedido na loja, "O robô cobra no Pix" ligado e o serviço do Pix do item novo.
+    const semPix = motivoDoPixAgora(f.p) ?? (this.adicionalPix ? null : { motivo: 'pix_agora', mensagem: `O Pix agora do ${noPedido(f.p.numero)} é com a equipe da loja.`, chamaEquipe: true });
+    const lido = formaDitaNaPorta(menu, f.p.tipo === 'retirada' ? 'retirada' : 'entrega', dito, { comPix: !semPix });
+    if (!lido.ok) {
+      // Pediu o Pix e ele não vale agora: o motivo dele (na rua, desligado, outro Pix esperando).
+      if (lido.motivo === 'pix' && semPix && /\bpix\b/i.test(dito)) return this.naoMuda(semPix);
+      return recusa(lido.motivo === 'pix' ? 'pix_agora' : 'forma', lido.mensagem, { formas: lido.opcoes, ...(lido.motivo === 'pix' ? { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA } : {}) });
+    }
     const devido = centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped);
     // Duas formas com o valor de uma só: a outra fica com o resto (o que falta pagar menos a dita).
     const partes = lido.partes.map((x) => ({ ...x }));
@@ -2261,7 +2298,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     if (partes.some((x) => x.valor != null && !(x.valor > 0)))
       return recusa('forma', `O que falta pagar no ${noPedido(f.p.numero)} é ${reais(devido / 100)}: a parte dita não pode passar disso. Pergunte de novo quanto vai em cada forma.`);
-    const conta = pagamentoNaPorta(f.ped, partes.map((x) => ({ ...x, valor: partes.length > 1 ? x.valor : null, troco: null })), devido);
+    // O Pix agora fica fora da porta (pré-pago ao cair); sem valor e sozinho, ele é tudo o que falta pagar.
+    const pixParte = partes.find((x) => x.forma === 'pix');
+    const porta = partes.filter((x) => x.forma !== 'pix');
+    const pixCent = pixParte ? (pixParte.valor != null ? Math.round(pixParte.valor * 100) : devido) : 0;
+    const conta = pagamentoNaPorta(
+      f.ped,
+      porta.map((x) => ({ ...x, valor: partes.length > 1 ? x.valor : null, troco: null })),
+      devido,
+      { pixCent },
+    );
     if (!conta.ok) return recusa('forma', textoDaRecusaDaForma(f.p.numero, conta.recusa.code, conta.recusa.message));
     const novas = conta.valores.pagamentos.filter((x: any) => !x.prepago);
     const op: OperacaoDoRobo = {
@@ -2271,6 +2317,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       para: conta.valores.mudanca.para,
       maquininha: conta.valores.mudanca.maquininha,
       aReceber: devido / 100,
+      ...(pixCent ? { pix: pixCent / 100 } : {}),
     };
     const m: MudancaDoRobo = {
       id: randomUUID(),
@@ -2315,6 +2362,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         f.ped,
         op.partes.map((x) => ({ ...x, valor: op.partes.length > 1 ? x.valor : null, troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null })),
         devido,
+        { pixCent: Math.round(Number(op.pix ?? 0) * 100) },
       );
       if (!conta.ok && conta.recusa.code === 'TROCO_INSUFICIENTE')
         return this.seguirForma(ctx, f, { ...m, trocoPara: undefined }, { ...o, naoCobre: m.trocoPara ?? null });
@@ -2325,14 +2373,18 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       }
       const opConferida: OperacaoDoRobo = { ...op, de: conta.valores.mudanca.de, para: conta.valores.mudanca.para };
       texto = textoDaConferenciaDaForma(m.numero, opConferida, f.p.total, { naRua: !!m.depoisQueSaiu });
-      opcoes = [OPCAO_PODE_ALTERAR, OPCAO_DEIXAR];
+      // P1b: com o Pix agora, o botão é "Mandar o Pix" (o código sai depois, como no item novo).
+      const comPix = Number(op.pix) > 0;
+      opcoes = comPix ? OPCOES_DA_CONFERENCIA_PELO_PIX : [OPCAO_PODE_ALTERAR, OPCAO_DEIXAR];
       novo = { ...m, op: opConferida, aguardaTroco: false, conferida: true };
       proximo = {
         campo: 'confirmar_mudanca',
         pergunta:
           'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
         opcoes,
-        comoResponder: '"Pode alterar": mexer_no_pedido com acao = confirmar_mudanca; "Deixar como estava": acao = desistir_da_mudanca.',
+        comoResponder: comPix
+          ? '"Mandar o Pix": mexer_no_pedido com acao = confirmar_mudanca (o Regem manda o código); "Deixar como estava": acao = desistir_da_mudanca.'
+          : '"Pode alterar": mexer_no_pedido com acao = confirmar_mudanca; "Deixar como estava": acao = desistir_da_mudanca.',
       };
     }
     const gravou = await this.gravarMudanca(ctx, novo, (atual) =>
@@ -2674,13 +2726,20 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         await this.fimDaTrava(tenantId, m.id, situacao === 'aplicada' ? 'confirmada' : situacao === 'recusada' ? 'descartada' : 'vencida');
         if (situacao === 'vencida') await this.chamarEquipeDaMudanca(tenantId, x, m);
         const depois = x.depois ?? {};
-        const texto = textoDaDecisao(m.numero, situacao, {
-          total: depois.total != null ? Number(depois.total) : null,
-          troco: depois.trocoPara != null && Number(depois.trocoPara) > 0 ? Number(depois.trocoPara) : null,
-          endereco: m.op.tipo === 'endereco' ? m.op.para : null,
-          op: m.op, // C9: a troca de tipo confirmada diz o tipo novo
-        });
+        // FIN-R14-06: a forma nova com o pedido NA RUA — o recado ao entregador só agora, com a forma APLICADA pela loja (a
+        // marca "avisada" acima, gravada antes, faz sair uma vez só); recusada ou vencida, nenhum recado.
+        const recado = situacao === 'aplicada' && m.op.tipo === 'forma' && m.depoisQueSaiu ? await this.recadoDaFormaAoEntregador(tenantId, m) : null;
+        const texto =
+          m.op.tipo === 'forma' && situacao === 'aplicada'
+            ? textoDoFeitoDaForma(m.numero, m.op, { confirmou: true, recado })
+            : textoDaDecisao(m.numero, situacao, {
+                total: depois.total != null ? Number(depois.total) : null,
+                troco: depois.trocoPara != null && Number(depois.trocoPara) > 0 ? Number(depois.trocoPara) : null,
+                endereco: m.op.tipo === 'endereco' ? m.op.para : null,
+                op: m.op, // C9: a troca de tipo confirmada diz o tipo novo
+              });
         await this.enviarDaRotina(tenantId, String(x.telefone), texto, situacao === 'recusada' ? OPCOES_DE_AJUDA : null, m.via ?? null);
+        if (recado === 'nao_foi') await this.casoDoRecadoDaForma(tenantId, x.unidade_id ?? null, String(x.telefone), m);
         n++;
       } catch (e: any) {
         this.logger.warn(`aviso da decisão da mudança (carrinho ${x?.carrinho_id}): não saiu — ${e?.message ?? e}`);

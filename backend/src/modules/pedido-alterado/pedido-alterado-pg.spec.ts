@@ -560,6 +560,25 @@ descrever('pedido alterado pela equipe (Postgres real)', () => {
     await expect(delivery.alterar(equipe(l), pago.id, { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao' }] } })).rejects.toEqual(recusa('PAGO_ONLINE'));
   });
 
+  // FIN-R14-01 (auditoria do Financeiro, rodada 14): a encomenda ANTIGA aberta, com o sinal numa parcela só do total (o formato
+  // antes da FIN-R1-01), não é "já pago": a forma dos R$ 30 que faltam troca; o sinal que cobre o total segue recusado.
+  it('FIN-R14-01: a encomenda antiga com sinal de R$ 15 em R$ 45 troca a forma do resto (R$ 30); com o sinal do total, "já pago"', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { pagamentos: [{ rotulo: 'pix', valor: 45, prepago: true, troco: null }] });
+    await q(`update pedido_externo set pago = false, status_pagamento = 'sinal_pago', sinal_valor = 15, sinal_status = 'pago', troco_para = null where id = $1`, [p.id]);
+    const r: any = await delivery.alterar(equipe(l), p.id, { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao' }] } });
+    expect(r.alteracao.mudanca.pagamento).toMatchObject({ para: 'Cartão (maquininha)' });
+    const [linha] = await q(`select pagamentos from pedido_externo where id = $1`, [p.id]);
+    expect(linha.pagamentos).toEqual([
+      { rotulo: 'pix', valor: 15, prepago: true, troco: null, sinal: true },
+      { rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 30, prepago: false, troco: null },
+    ]);
+    // o sinal que cobre o total: nada na porta — "já está pago"
+    const cheia = await pedidoAceito(l, { pagamentos: [{ rotulo: 'pix', valor: 45, prepago: true, troco: null }] });
+    await q(`update pedido_externo set pago = false, status_pagamento = 'sinal_pago', sinal_valor = 45, sinal_status = 'pago' where id = $1`, [cheia.id]);
+    await expect(delivery.alterar(equipe(l), cheia.id, { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao' }] } })).rejects.toEqual(recusa('PAGO_ONLINE'));
+  });
+
   it('C14: na loja com servidor, a forma vai na pedida — o servidor antigo (1.30.16) recusa; o 1.30.17 aplica pelo mesmo caminho', async () => {
     const l = await loja();
     const p = await pedidoAceito(l);

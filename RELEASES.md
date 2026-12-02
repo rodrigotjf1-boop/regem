@@ -13,6 +13,12 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **C14, fase P1b-1 — o Pix agora do pagamento pelo atendente (02/12; sem migration) + as correções FIN-R14-01 e FIN-R14-06
+  da auditoria do Financeiro na P1a.** O cliente que ia pagar na entrega paga tudo ou uma parte no Pix pela conversa (o mesmo
+  Pix de 10 minutos do item novo); pago, a parte vira pré-paga e a via "PEDIDO ALTERADO" diz "PAGO NO PIX" / "NAO COBRAR";
+  vencido, como estava. A encomenda antiga com o sinal numa parcela só deixa de ser "já paga" (ERR-1145); o recado ao
+  entregador da forma nova só sai com a loja tendo aplicado (ERR-1146). **Vai no `.zip`:** o servidor da loja aplica a forma
+  com o Pix pago (`pagoNaHora` na pedida) e a quitação pelo saldo reconciliado; nada pede `.exe`.
 - **C14, fase P1a — a forma de pagar na entrega pelo atendente (01/12; mig 539, só nuvem — aplicada antes do merge).** O
   cliente troca entre dinheiro, cartão na maquininha e vale-refeição, ou divide em duas formas, pela conversa (a conferência
   e o "Pode alterar"); a alteração grava as partes, o troco e a forma; a via "PEDIDO ALTERADO" do entregador sai com

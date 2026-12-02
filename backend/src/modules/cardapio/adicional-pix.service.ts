@@ -32,6 +32,7 @@ import {
   descricaoDoQueEntra,
   doQueOPixPaga,
   ehPixDaEntrega,
+  ehPixDoPagamento,
   textoDaLojaConfirmou,
   textoDoCasoDoEstorno,
   textoDoNaoEntrou,
@@ -118,7 +119,7 @@ export class AdicionalPixService {
     try {
       const pix = await this.cardapio.cobrarPixAvulso(a.tenantId, {
         valor,
-        descricao: `Pedido #${a.mudanca.numero ?? ''} · ${ehPixDaEntrega(descricao) ? 'taxa de entrega' : 'item novo'}`,
+        descricao: `Pedido #${a.mudanca.numero ?? ''} · ${ehPixDoPagamento(descricao) ? 'pagamento' : ehPixDaEntrega(descricao) ? 'taxa de entrega' : 'item novo'}`,
         nome: a.nome,
         telefone: a.telefone,
         referencia: `adic-${a.mudanca.id}`,
@@ -293,8 +294,25 @@ export class AdicionalPixService {
     // O que o Pix paga: pôr um item (mig 373) ou, na C9 (RE-2), a taxa da retirada que vira entrega — o endereço e a taxa
     // que o cliente conferiu, e o tipo, pela MESMA alteração.
     const virarEntrega = op?.tipo === 'endereco' && op.virarEntrega === true && !!op.para;
-    if (!m || !op || (op.tipo !== 'por' && !virarEntrega)) return this.paraDevolver(row, 'a mudança guardada não é de pôr item nem de virar entrega');
-    const dto = {
+    // C14 P1b (FP-2, FP-7b): o Pix AGORA do pagamento — a forma nova com a parte do Pix pré-paga (a porta com o resto).
+    const doPagamento = op?.tipo === 'forma' && Number((op as any).pix) > 0;
+    if (!m || !op || (op.tipo !== 'por' && !virarEntrega && !doPagamento))
+      return this.paraDevolver(row, 'a mudança guardada não é de pôr item, virar entrega ou pagar no Pix');
+    const dto = doPagamento && op.tipo === 'forma'
+      ? {
+          idAlteracao: String(row.id),
+          pagamento: {
+            parcelas: op.partes.map((x) => ({
+              forma: x.forma,
+              meio: x.meio,
+              valor: op.partes.length > 1 ? x.valor : null,
+              troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null,
+            })),
+          },
+          origem: 'robo' as const,
+          pedidoDoCliente: linhasDaMudanca(op).join(' / '),
+        }
+      : {
       idAlteracao: String(row.id),
       adicionar:
         op.tipo === 'por'

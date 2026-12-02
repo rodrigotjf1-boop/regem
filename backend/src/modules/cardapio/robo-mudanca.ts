@@ -76,6 +76,11 @@ export type PedidoFeito = {
   desligado: boolean;
   /** C14: "O cliente muda a forma de pagamento pelo atendente" (`robo_config.muda_forma`, mig 539; nasce ligado). */
   mudaForma: boolean;
+  /**
+   * FIN-R14-01: nada a pagar na porta pelo SALDO reconciliado (o mesmo do recebimento — `quitadoNaPorta`). A encomenda antiga
+   * com o sinal numa parcela só não é "já pago" (o resto está em aberto); para a forma vale isto, não o `pagoAntes`.
+   */
+  quitado: boolean;
   /** Há outro pedido em andamento deste número (o pedido igual, por exemplo): qual mudar, a equipe confere com o cliente. */
   outroEmAndamento: boolean;
   /**
@@ -116,7 +121,17 @@ export type OperacaoDoRobo =
   | { tipo: 'obs'; texto: string }
   // C14 (FP-1, FP-7): a FORMA DE PAGAR NA PORTA — uma ou duas partes com o valor de cada uma (a soma = o que falta pagar); o
   // troco da parte em dinheiro mora em `MudancaDoRobo.trocoPara`. `de`/`para`: os textos pela MESMA conta da gravação.
-  | { tipo: 'forma'; partes: { forma: string; meio: 'dinheiro' | 'cartao' | null; valor: number }[]; de: string; para: string; maquininha: boolean; aReceber: number };
+  // P1b (FP-2, FP-7b): `pix` = a parte paga AGORA no Pix (o Pix de 10 minutos do adicional); `partes` = a porta com o resto
+  // (vazia = tudo no Pix). Sem pagar, o pedido continua como estava.
+  | {
+      tipo: 'forma';
+      partes: { forma: string; meio: 'dinheiro' | 'cartao' | null; valor: number }[];
+      de: string;
+      para: string;
+      maquininha: boolean;
+      aReceber: number;
+      pix?: number;
+    };
 
 /** A operação troca o pedido entre retirada e entrega (C9)? */
 export const trocaOTipo = (op: OperacaoDoRobo | null | undefined): boolean =>
@@ -271,6 +286,9 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
     return nao('situacao', `O ${n} não dá para mudar por aqui agora.`);
   }
   if (p.mudancaPendente) return nao('uma_por_vez', `A mudança do ${n} ainda está com a loja: a confirmação chega aqui em instantes.`, false);
+  // C14 P1b: um Pix do pedido esperando o pagamento (o do pagamento agora, no pedido pago na entrega) — uma mudança por vez.
+  if (p.pixDoAdicionalAberto && !p.pagoAntes)
+    return nao('pix_aberto', `Um Pix do ${n} está esperando o pagamento: assim que cair (ou vencer), dá para mudar de novo.`, false);
   // C9 (RE-7): a observação para o entregador não mexe no valor — o pago, a nota e o "uma por pedido" não contam. A retirada
   // não tem entregador; o servidor da loja antes da 1.30.17 não a conhece.
   if (querQue === 'obs') {
@@ -339,11 +357,28 @@ function motivoParaNaoMudarAForma(p: PedidoFeito, n: string, nao: (motivo: strin
   }
   if (p.tipo !== 'entrega' && p.tipo !== 'retirada') return nao('forma', `A forma de pagamento do ${n} é com a equipe da loja.`);
   if (p.mudancaPendente) return nao('uma_por_vez', `A mudança do ${n} ainda está com a loja: a confirmação chega aqui em instantes.`, false);
-  if (p.pagoAntes)
+  if (p.pixDoAdicionalAberto)
+    return nao('pix_aberto', `Um Pix do ${n} está esperando o pagamento: assim que cair (ou vencer), dá para mudar de novo.`, false);
+  if (p.quitado)
     return nao(
       'ja_pago',
       `O ${n} já está pago: não precisa pagar de novo. Se quiser pagar de outro jeito e receber o valor de volta, alguém da equipe resolve.`,
     );
+  return null;
+}
+
+/**
+ * C14 P1b (FP-2): o Pix AGORA (de tudo ou de uma parte) só vale com o pedido ainda na loja, com "O robô cobra no Pix" ligado e
+ * sem outro Pix do pedido esperando — o mesmo Pix de 10 minutos do item novo (mig 373). Já na rua, paga na entrega.
+ */
+export function motivoDoPixAgora(p: PedidoFeito): MotivoParaNaoMudar | null {
+  const n = noPedido(p.numero);
+  if (p.status === 'despachado')
+    return { motivo: 'pix_na_rua', mensagem: `O ${n} já saiu para a entrega: o pagamento fica na entrega (dinheiro ou cartão).`, chamaEquipe: false };
+  if (!STATUS_ALTERAVEL.includes(p.status)) return { motivo: 'situacao', mensagem: `O ${n} não dá para mudar por aqui agora.`, chamaEquipe: true };
+  if (!p.cobraNoPix) return { motivo: 'pix_agora', mensagem: `O Pix agora do ${n} é com a equipe da loja.`, chamaEquipe: true };
+  if (p.pixDoAdicionalAberto)
+    return { motivo: 'pix_aberto', mensagem: `Um Pix do ${n} já está esperando o pagamento: assim que cair, eu te aviso aqui.`, chamaEquipe: false };
   return null;
 }
 
@@ -536,6 +571,15 @@ export function textoDaConferenciaDaForma(numero: string | null, op: OperacaoDoR
   const linhas = cabecalho(numero, op, total, total);
   if (op.tipo === 'forma' && op.maquininha) linhas.push('O entregador leva a maquininha.');
   if (o.naRua) linhas.push('O pedido já saiu: aviso o entregador pelo app.');
+  // P1b (FP-2): o Pix agora — o valor, os 10 minutos e o que acontece sem pagar; o botão é "Mandar o Pix".
+  if (op.tipo === 'forma' && Number(op.pix) > 0)
+    return [
+      ...linhas,
+      '',
+      `Eu te mando um Pix de ${valor(Number(op.pix))}. Ele vale ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos: se não for pago a tempo, o pedido continua como estava, para pagar na entrega.`,
+      '',
+      'Mando o Pix? 👇',
+    ].join('\n');
   return [...linhas, '', 'Confere a mudança 👇'].join('\n');
 }
 
@@ -699,8 +743,9 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
         ? { motivoPagamento: motivoForma.motivo, mensagemPagamento: motivoForma.mensagem }
         : {}
       : {
-          comoMudarPagamento:
-            'Forma de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição ou as da loja), ou em duas formas: mexer_no_pedido com acao = pedido_pagamento e observacao = a forma (ex.: "cartão", "dinheiro troco 100", "cartão 30 + dinheiro"). O Pix agora é com a equipe.',
+          comoMudarPagamento: motivoDoPixAgora(p)
+            ? 'Forma de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição ou as da loja), ou em duas formas: mexer_no_pedido com acao = pedido_pagamento e observacao = a forma (ex.: "cartão", "dinheiro troco 100", "cartão 30 + dinheiro"). O Pix agora é com a equipe.'
+            : 'Forma de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição ou as da loja), em duas formas, ou o PIX AGORA (de tudo ou de uma parte): mexer_no_pedido com acao = pedido_pagamento e observacao = a forma (ex.: "cartão", "dinheiro troco 100", "cartão 30 + dinheiro", "pix", "pix 20 + dinheiro"). O Pix agora: o Regem manda a conferência com "Mandar o Pix" e, depois, o código de 10 minutos.',
         }),
     // C9: trocar entre retirada e entrega (o pedido ainda na loja).
     podeTrocarOTipo: !motivoTipo,
