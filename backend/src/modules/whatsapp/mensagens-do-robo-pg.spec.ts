@@ -16,6 +16,7 @@ import { WhatsappCaixaController } from './whatsapp-caixa.controller';
 import { WhatsappDaLojaController } from './whatsapp-da-loja.controller';
 import { linkDoCardapioDaLoja } from './links-do-robo';
 import { comMarcaDoRobo, esquecerAvisoDaMarca, limparMarcasDoRobo, marcarDoRobo } from './mensagens-do-robo';
+import { conversasDoAtendente } from '../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -417,6 +418,47 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
       erros.mockRestore();
       await poolSem385.end();
       await q(`drop schema ${vazio} cascade`);
+    }
+  });
+
+  // O DESEMPENHO DO ATENDENTE (D1, `regem-desempenho-atendente.html`, DS-2): a conversa é um cliente num dia em que o
+  // atendente respondeu (as marcas desta tabela); passou à equipe = o mesmo cliente com um caso do atendente no mesmo dia;
+  // com ação = pedido do robô, mudança ou cancelamento pelo cliente no mesmo dia. O telefone casa pela chave (V85).
+  it('desempenho do atendente: conversas por cliente e dia, clientes, passou à equipe, com ação, por dia e o pico', async () => {
+    const A = '5521988880385';
+    const B = '5521977770385';
+    const C = '5521966660385';
+    await q(
+      `insert into whatsapp_do_robo (tenant_id, mensagem_id, telefone, criado_em) values
+         ($1, 'd1-a1', $2, clock_timestamp()), ($1, 'd1-a2', '+55 (21) 98888-0385', clock_timestamp()),
+         ($1, 'd1-b1', $3, clock_timestamp()), ($1, 'd1-c1', $4, clock_timestamp()),
+         ($1, 'd1-a3', $2, clock_timestamp() - interval '1 day'),
+         ($1, 'd1-velha', $2, clock_timestamp() - interval '31 days'),
+         ($5, 'd1-outra', $2, clock_timestamp())`,
+      [TC, A, B, C, T2],
+    );
+    // B passou à equipe hoje (o caso do atendente leva o resumo `robo`); o caso da EQUIPE (sem `robo`) não conta
+    await q(`insert into atendimento_chamado (tenant_id, telefone, tipo, detalhe) values ($1, '21977770385', 'humano', '{"robo": {"motivo": "quer falar"}}'::jsonb)`, [TC]);
+    await q(`insert into atendimento_chamado (tenant_id, telefone, tipo, detalhe) values ($1, $2, 'humano', '{}'::jsonb)`, [TC, C]);
+    // C fez um pedido pelo robô hoje (a ação); o de A ontem foi pelo cardápio (não é do robô)
+    await q(`insert into pedido_externo (tenant_id, cliente_telefone, client_ref) values ($1, $2, 'robo-whatsapp-d1c')`, [TC, C]);
+    await q(`insert into pedido_externo (tenant_id, cliente_telefone, client_ref, criado_em) values ($1, $2, 'cardapio-d1a', clock_timestamp() - interval '1 day')`, [TC, A]);
+    try {
+      const j = { de: new Date(Date.now() - 3 * 86400_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+      const r = await conversasDoAtendente(db, TC, j);
+      expect(r).toMatchObject({ conversas: 4, clientes: 3, passaram: 1, comAcao: 1 });
+      expect(r.porDia).toHaveLength(2);
+      expect(r.porDia[1]).toMatchObject({ conversas: 3, passaram: 1 });
+      expect(r.pico).toMatchObject({ conversas: 3 });
+      // o período pedido de 40 dias só lê os 30 que a nuvem guarda (a de 31 dias não entra)
+      const quarenta = { de: new Date(Date.now() - 40 * 86400_000).toISOString(), ate: j.ate };
+      expect((await conversasDoAtendente(db, TC, quarenta)).conversas).toBe(4);
+      // fora do período: nada, e o pico fica vazio
+      const antes = { de: new Date(Date.now() - 3 * 86400_000).toISOString(), ate: new Date(Date.now() - 2 * 86400_000).toISOString() };
+      expect(await conversasDoAtendente(db, TC, antes)).toEqual({ conversas: 0, clientes: 0, passaram: 0, comAcao: 0, porDia: [], pico: null });
+    } finally {
+      await q(`delete from atendimento_chamado where tenant_id = $1`, [TC]);
+      await q(`delete from pedido_externo where tenant_id = $1`, [TC]);
     }
   });
 

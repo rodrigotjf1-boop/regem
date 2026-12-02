@@ -22,6 +22,10 @@ const hora = (d?: string) => dataHoraNaLoja(d, { hour: '2-digit', minute: '2-dig
 // (`TEF_COBRANCA_SEM_VENDA`) e o gestor confere aqui. A mesma regra do servidor (`cobranca-sem-venda.ts`).
 const SITUACOES_APTAS = ['pendente', 'processando', 'aprovado'];
 const semVendaLigada = (p: any) => !p?.chaveVenda && !p?.comandaId && SITUACOES_APTAS.includes(p?.status);
+// O simulador (rodada 13 — a mesma regra do servidor, `TefService.simular`): só a cobrança da maquininha de TESTE ainda em curso; a
+// sem venda pendente não recebe resultado nenhum (o gestor a marca cancelada).
+const podeSimular = (p: any) =>
+  (p?.status === 'pendente' || p?.status === 'processando') && p?.provedor === 'mock' && !(semVendaLigada(p) && p?.status === 'pendente');
 
 const COR: Record<string, string> = {
   aprovado: 'bg-ok/10 text-ok',
@@ -253,7 +257,7 @@ export default function TefPage() {
                   <span className="rounded bg-warn/10 px-1.5 py-0.5 text-xs text-warn">Sem venda ligada</span>
                 )}
                 <span className="ml-auto text-xs text-muted-foreground">{hora(p.criadoEm)}</span>
-                {(p.status === 'pendente' || p.status === 'processando') && isGestor && (
+                {podeSimular(p) && isGestor && (
                   <div className="flex w-full gap-2 pt-1">
                     <Button type="button" size="sm" onClick={() => simular(p, 'aprovado')}>Simular aprovado</Button>
                     <Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={() => simular(p, 'negado')}>Simular negado</Button>

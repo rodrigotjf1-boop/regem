@@ -148,6 +148,21 @@ export class AtendimentoLojaController {
     return this.numeros.numeros(ctx.tenantId, unidadeDaConsulta(q?.unidade), q?.periodo);
   }
 
+  // O desempenho do atendente para a tela do servidor da loja (a mesma conferência de quem pediu, lá).
+  @Get('numeros-da-loja/atendente')
+  @CloudOnly()
+  @UseGuards(SyncTokenGuard)
+  desempenhoDaLoja(@SyncCtx() ctx: SyncCtxData, @Query() q: { periodo?: string; de?: string; ate?: string; unidade?: string }) {
+    return this.numeros.atendente(ctx.tenantId, unidadeDaConsulta(q?.unidade), q ?? {});
+  }
+
+  @Get('numeros-da-loja/atendente/lista')
+  @CloudOnly()
+  @UseGuards(SyncTokenGuard)
+  listaDoDesempenhoDaLoja(@SyncCtx() ctx: SyncCtxData, @Query() q: { periodo?: string; de?: string; ate?: string; unidade?: string; qual?: string }) {
+    return this.numeros.atendenteLista(ctx.tenantId, unidadeDaConsulta(q?.unidade), q ?? {});
+  }
+
   @Get('numeros-da-loja/casos')
   @CloudOnly()
   @UseGuards(SyncTokenGuard)

@@ -11,6 +11,8 @@ import { AJUSTE_DA_FILA_PADRAO, FilaEAvisosService, lerAjusteDaFila, tempoEstima
 import { AtendimentoService } from './atendimento.service';
 import { AtendimentoController } from './atendimento.controller';
 import { guardarDescricaoDaFoto, reservarLeituraDaFoto, ultimaFotoParaOCaso } from '../cardapio/foto-lida';
+import { hojeISO, somarDias } from '../../common/data';
+import { equipeDoAtendente, fotosLidas, listaDoAtendente } from './desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -507,6 +509,85 @@ descrever('fila e avisos (Postgres)', () => {
       const direct = await atendimento.abrirPeloRobo(F, null, { ...dados('21988880006'), canal: 'instagram' });
       expect((await detalhe(direct.id))?.foto).toBeUndefined();
     });
+  });
+
+  // O DESEMPENHO DO ATENDENTE (D1, `regem-desempenho-atendente.html`): o que passou à equipe são os casos que o ATENDENTE
+  // abriu (com o resumo do robô — a D2 grava a marca própria), por loja (V4: a loja em uso + os sem loja; todas = a empresa).
+  it('desempenho do atendente: o que passou à equipe por tipo, nível, tempo até pegar, gerente avisado e por dia — por loja', async () => {
+    const E = await empresa('teste desempenho equipe');
+    const [{ id: U1 }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja 1') returning id`, [E]);
+    const [{ id: U2 }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja 2') returning id`, [E]);
+    try {
+      const atendimento = new AtendimentoService(db, eventos, {} as any, undefined, svc);
+      const resumo = { motivo: 'quer falar com alguém', quer: null, jaFez: null, humor: null };
+      const pelo = (u: string | null, tel: string, tipo = 'humano') =>
+        atendimento.abrirPeloRobo(E, u, { tipo, telefone: tel, mensagem: 'quero falar com alguém', resumo } as any) as Promise<any>;
+      const a = await pelo(U1, '21911110001');
+      const b = await pelo(U1, '21911110002', 'mudanca');
+      const c = await pelo(null, '21911110003'); // sem loja: conta na loja em uso (V4)
+      const d = await pelo(U2, '21911110004'); // de outra loja
+      // o caso aberto pela EQUIPE (sem o resumo do robô) não é do atendente
+      await q(`insert into atendimento_chamado (tenant_id, unidade_id, tipo, telefone) values ($1, $2, 'humano', '21911110005')`, [E, U1]);
+      await q(
+        `update atendimento_chamado set nivel = 2, pego_em = criado_em + interval '60 seconds', detalhe = detalhe || '{"escalado": {"nivel": 2}}'::jsonb where id = $1`,
+        [a.id],
+      );
+      await q(`update atendimento_chamado set nivel = 3, pego_em = criado_em + interval '180 seconds' where id = $1`, [b.id]);
+      await q(`update atendimento_chamado set nivel = null where id = $1`, [c.id]);
+      await q(`update atendimento_chamado set nivel = 1 where id = $1`, [d.id]);
+      const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+      const r = await equipeDoAtendente(db, E, U1, j);
+      expect(r).toMatchObject({ total: 3, pegouEmSegMediana: 120, gerenteAvisado: 1 });
+      expect(r.porTipo).toEqual([{ tipo: 'humano', casos: 2 }, { tipo: 'mudanca', casos: 1 }]);
+      expect(r.porNivel).toEqual([
+        { nivel: 1, casos: 0 },
+        { nivel: 2, casos: 1 },
+        { nivel: 3, casos: 1 },
+        { nivel: 4, casos: 0 },
+        { nivel: 5, casos: 0 },
+        { nivel: null, casos: 1 },
+      ]);
+      expect(r.porDia).toHaveLength(1);
+      expect(r.porDia[0].casos).toBe(3);
+      expect((await equipeDoAtendente(db, E, U2, j)).total).toBe(2);
+      expect((await equipeDoAtendente(db, E, null, j)).total).toBe(4);
+      // fora do período: nada, e o tempo até pegar fica "sem medida"
+      const antes = { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() };
+      expect(await equipeDoAtendente(db, E, U1, antes)).toMatchObject({ total: 0, pegouEmSegMediana: null, porTipo: [], porDia: [] });
+      // a lista da gaveta: o MESMO conjunto do número, a mais nova primeiro, com quem pegou e o nível
+      const lista: any = await listaDoAtendente(db, E, U1, j, 'equipe');
+      expect(lista.total).toBe(3);
+      expect(lista.itens.map((i: any) => i.id).sort()).toEqual([a.id, b.id, c.id].sort());
+      expect(lista.itens.find((i: any) => i.id === a.id)).toMatchObject({ tipo: 'caso', tipoDoCaso: 'humano', nivel: 2, pegoEm: expect.any(String) });
+      // mais de 50: a gaveta mostra as 50 mais novas e o total conta TODOS (V39 — a contagem não sai da lista cortada)
+      await q(
+        `insert into atendimento_chamado (tenant_id, unidade_id, tipo, telefone, detalhe, criado_em)
+         select $1, $2, 'humano', '2192222' || lpad(g::text, 4, '0'), '{"robo": {"motivo": "teste"}}'::jsonb, now() - make_interval(secs => g)
+           from generate_series(1, 52) g`,
+        [E, U2],
+      );
+      const muitos: any = await listaDoAtendente(db, E, U2, j, 'equipe');
+      expect(muitos.total).toBe(54);
+      expect(muitos.itens).toHaveLength(50);
+      expect(muitos.itens[0].criadoEm >= muitos.itens[49].criadoEm).toBe(true);
+    } finally {
+      await q(`delete from atendimento_chamado where tenant_id = $1`, [E]);
+      await q(`delete from unidade where tenant_id = $1`, [E]);
+    }
+  });
+
+  it('desempenho do atendente: as fotos que a IA leu no período — da empresa, pelo dia da operação', async () => {
+    const F = await empresa('teste desempenho fotos');
+    const G = await empresa('teste desempenho fotos (outra)');
+    const hoje = hojeISO();
+    await q(
+      `insert into robo_foto_lida (tenant_id, telefone_chave, dia, lidas) values ($1, '21988880001', $3, 2), ($1, '21988880002', $3, 1),
+         ($1, '21988880001', $4, 4), ($2, '21988880001', $3, 5)`,
+      [F, G, hoje, somarDias(hoje, -5)],
+    );
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    expect(await fotosLidas(db, F, j)).toBe(3);
+    expect(await fotosLidas(db, F, { de: new Date(Date.now() - 6 * 86400_000).toISOString(), ate: j.ate })).toBe(7);
   });
 
   it('"Dizer ao cliente a posição na fila" desligado: o robô não recebe a posição (o "já tem alguém" segue)', async () => {

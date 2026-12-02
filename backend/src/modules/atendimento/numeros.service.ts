@@ -32,6 +32,25 @@ import {
   type OQueAconteceu,
   type Periodo,
 } from './numeros';
+import {
+  DIAS_DAS_CONVERSAS,
+  carrinhosDoAtendente,
+  conversasDoAtendente,
+  custoDoAtendente,
+  equipeDoAtendente,
+  fotosLidas,
+  LIMITE_DA_LISTA,
+  lerPeriodoDoAtendente,
+  lerQualLista,
+  limitesSql,
+  listaDoAtendente,
+  naoExiste,
+  negocioDoAtendente,
+  respostasDoAtendente,
+  respostasEmAudio,
+  type Janela,
+  type PeriodoDoAtendente,
+} from './desempenho-do-atendente';
 
 // NÚMEROS DO ATENDIMENTO (item 8 da Central; protótipo versão 6): placar por canal, reclamações por motivo e por produto,
 // quanto custou — da LOJA EM USO (o caso sem loja, do robô da empresa toda, entra em todas — V4); o presidente em "todas
@@ -262,6 +281,92 @@ export class NumerosDoAtendimentoService {
   }
 
   // ───────────────────────── servidor da loja → nuvem ─────────────────────────
+
+  /**
+   * O DESEMPENHO DO ATENDENTE VIRTUAL (fase D1, protótipo `mockups/regem-desempenho-atendente.html` aprovado em 01/12/2026):
+   * a parte "Atendente virtual" dos Números. O período pode ser o "Personalizar" com dia e hora (DS-7). Cada bloco à parte —
+   * o que não deu para ler vai em `naoMedido` e fica null (a tela mostra "—", nunca zero — V37). No servidor da loja, a conta
+   * inteira vem da nuvem (as conversas, as respostas e o custo moram lá).
+   */
+  async atendente(tenantId: string, unidade: string | null, q: { periodo?: unknown; de?: unknown; ate?: unknown }) {
+    const periodo = this.periodoDoAtendente(q);
+    if (ehServidorLocal()) return this.pelaNuvem(`numeros-da-loja/atendente?${this.consultaDoAtendente(periodo, unidade).toString()}`);
+    const { j, trinta } = await this.janelaDoAtendente(periodo);
+    const naoMedido: string[] = [];
+    const medir = async <T>(nome: string, fn: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await fn();
+      } catch (e: any) {
+        if (!naoExiste(e)) this.logger.warn(`desempenho do atendente: "${nome}" não foi lido (${String(e?.code ?? e?.message ?? e).slice(0, 160)})`);
+        naoMedido.push(nome);
+        return null;
+      }
+    };
+    const [negocio, equipe, conversas, respostas, emAudio, carrinhos, fotos, custo] = await Promise.all([
+      medir('negocio', () => negocioDoAtendente(this.db, tenantId, unidade, j)),
+      medir('equipe', () => equipeDoAtendente(this.db, tenantId, unidade, j)),
+      medir('conversas', () => conversasDoAtendente(this.db, tenantId, j)),
+      medir('respostas', () => respostasDoAtendente(this.db, tenantId, j)),
+      medir('emAudio', () => respostasEmAudio(this.db, tenantId, j)),
+      medir('carrinhos', () => carrinhosDoAtendente(this.db, tenantId, j)),
+      medir('fotos', () => fotosLidas(this.db, tenantId, j)),
+      medir('custo', () => custoDoAtendente(this.db, tenantId, j)),
+    ]);
+    return {
+      periodo: { ...periodo, de: j.de, ate: j.ate },
+      // O período começa antes do que a nuvem guarda das conversas: os tempos, as falhas e os clientes são só dos últimos 30 dias.
+      conversasSoDe30Dias: new Date(j.de).getTime() < new Date(trinta).getTime(),
+      negocio,
+      equipe,
+      conversas,
+      respostas: respostas ? { ...respostas, emAudio } : null,
+      carrinhos,
+      fotos,
+      custo,
+      naoMedido,
+    };
+  }
+
+  /**
+   * A LISTA de uma gaveta do desempenho (`qual` = equipe | mudancas | pedidos): as 50 mais recentes pelas mesmas condições do
+   * número e o total. Mesmo período, mesma loja e mesmo perfil da parte "Atendente virtual".
+   */
+  async atendenteLista(tenantId: string, unidade: string | null, q: { periodo?: unknown; de?: unknown; ate?: unknown; qual?: unknown }) {
+    const qual = lerQualLista(q?.qual);
+    if (!qual) throw new BadRequestException('Escolha a lista: equipe, mudancas ou pedidos.');
+    const periodo = this.periodoDoAtendente(q);
+    if (ehServidorLocal()) {
+      const c = this.consultaDoAtendente(periodo, unidade);
+      c.set('qual', qual);
+      return this.pelaNuvem(`numeros-da-loja/atendente/lista?${c.toString()}`);
+    }
+    const { j } = await this.janelaDoAtendente(periodo);
+    return { qual, limite: LIMITE_DA_LISTA, ...(await listaDoAtendente(this.db, tenantId, unidade, j, qual)) };
+  }
+
+  private periodoDoAtendente(q: { periodo?: unknown; de?: unknown; ate?: unknown }): PeriodoDoAtendente {
+    const periodo = lerPeriodoDoAtendente(q ?? {});
+    if ('erro' in periodo) throw new BadRequestException(periodo.erro);
+    return periodo;
+  }
+
+  private consultaDoAtendente(periodo: PeriodoDoAtendente, unidade: string | null) {
+    const c = new URLSearchParams({ periodo: periodo.tipo });
+    if (periodo.tipo === 'pers') {
+      c.set('de', periodo.de);
+      c.set('ate', periodo.ate);
+    }
+    if (unidade && UUID_RE.test(unidade)) c.set('unidade', unidade);
+    return c;
+  }
+
+  /** O início e o fim do período e o "30 dias atrás", pelo relógio do banco (um relógio só para todos os blocos). */
+  private async janelaDoAtendente(periodo: PeriodoDoAtendente): Promise<{ j: Janela; trinta: string }> {
+    const { de, ate } = limitesSql(periodo);
+    const r: any = await this.db.execute(sql`select ${de} as de, ${ate} as ate, now() - make_interval(days => ${DIAS_DAS_CONVERSAS}) as trinta`);
+    const l = (r.rows ?? r)[0];
+    return { j: { de: new Date(l.de).toISOString(), ate: new Date(l.ate).toISOString() }, trinta: new Date(l.trinta).toISOString() };
+  }
 
   private consulta(periodo: Periodo, unidade: string | null) {
     const q = new URLSearchParams({ periodo });

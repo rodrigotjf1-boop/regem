@@ -190,6 +190,26 @@ export class AtendimentoController {
     return this.exigirNumeros().numeros(user.tenantId, unidade, periodo);
   }
 
+  // O DESEMPENHO DO ATENDENTE VIRTUAL (fase D1, protótipo `regem-desempenho-atendente.html` aprovado em 01/12/2026): a parte
+  // "Atendente virtual" dos Números — da loja em uso (o presidente em "todas as lojas" vê a soma), com o período dos Números ou o
+  // "Personalizar" com dia e hora (`periodo=pers&de=AAAA-MM-DDTHH:MM&ate=…`, na hora da loja). Gerente e presidente: tem R$.
+  @Get('numeros/atendente')
+  @Roles('presidente', 'gerente')
+  desempenhoDoAtendente(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: { periodo?: string; de?: string; ate?: string }) {
+    return this.exigirNumeros().atendente(user.tenantId, unidade, q ?? {});
+  }
+
+  // A lista de uma gaveta do desempenho (`qual` = equipe | mudancas | pedidos), com o mesmo período, loja e perfil.
+  @Get('numeros/atendente/lista')
+  @Roles('presidente', 'gerente')
+  listaDoDesempenho(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() unidade: string | null,
+    @Query() q: { periodo?: string; de?: string; ate?: string; qual?: string },
+  ) {
+    return this.exigirNumeros().atendenteLista(user.tenantId, unidade, q ?? {});
+  }
+
   @Get('numeros/casos')
   @Roles('presidente', 'gerente')
   casosDoNumero(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: { periodo?: string; motivo?: string; produto?: string }) {

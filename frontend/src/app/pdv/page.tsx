@@ -8,7 +8,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, conferirCobrancasDaVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -325,6 +325,25 @@ export default function PdvPage() {
         await new Promise((r) => setTimeout(r, 800 * (tentativa + 1)));
       }
     }
+    // A COBRANÇA SEM VENDA (rodada 13 — FIN-R13-01): a que volta na criação (a repetição de uma chave antiga), na consulta ou no tempo
+    // esgotado (o servidor não a cancela: `cancelado: false`) não é desta venda e só o gestor a confere. O PDV para na hora com o aviso
+    // da rodada 12 ("sem venda → painel TEF"), tira a cobrança desta venda e não espera por ela (antes: 4 minutos e "sem resposta").
+    const pararSeSemVenda = (x: any) => {
+      if (!cobrancaSemVenda(x)) return;
+      mudar(null);
+      throw Object.assign(
+        new Error(
+          'Há cobrança na maquininha de antes da atualização do sistema, sem venda ligada. Um gestor confere em Financeiro › TEF / maquininha. Nada foi cobrado agora.',
+        ),
+        {
+          code: 'TEF_COBRANCA_SEM_VENDA',
+          details: {
+            cobrancas: [{ id: x.id, valor: Number(x.valor), forma: x.forma, status: x.status, criadoEm: x.criadoEm, nsu: x.nsu ?? null }],
+          },
+        },
+      );
+    };
+    pararSeSemVenda(pag);
     mudar({ id: pag.id });
     setTefStatus({ centavos: centavosDaParte });
     try {
@@ -332,6 +351,7 @@ export default function PdvPage() {
         // ~4min: aguarda o cliente inserir/aproximar o cartão
         await new Promise((r) => setTimeout(r, 2000));
         const at: any = await api.tefGet(pag.id).catch(() => null);
+        pararSeSemVenda(at);
         if (at && at.status !== 'pendente' && at.status !== 'processando') {
           if (at.status === 'aprovado') {
             mudar({ situacao: 'aprovado' });
@@ -343,6 +363,7 @@ export default function PdvPage() {
         }
       }
       const c: any = await api.tefCancelar(pag.id, { soPendente: true }).catch(() => null);
+      pararSeSemVenda(c && !c.cancelado ? c : null);
       if (c?.cancelado) {
         mudar(null);
         toast.error('Tempo esgotado na maquininha.');

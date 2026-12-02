@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AtendenteMemoriaService } from './atendente-memoria.service';
+import { respostasEmAudio } from '../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -95,6 +96,19 @@ descrever('a memória do atendente no Postgres (mig 519)', () => {
     await memoria.guardar(t, `${t}:5521944444444`, { pergunta: '  ', resposta: 'x', consultas: [] }, null);
     await memoria.guardar(t, `${t}:5521944444444`, { pergunta: 'x', resposta: '', consultas: [] }, null);
     expect(await memoria.ler(t, `${t}:5521944444444`)).toEqual([]);
+  });
+
+  // O DESEMPENHO DO ATENDENTE (D1): as respostas que saíram em ÁUDIO são as vezes com `trilha.falou` (o que o motor grava).
+  it('desempenho do atendente: as respostas em áudio pela trilha — da empresa e do período', async () => {
+    const t = await novaEmpresa('Áudio A');
+    const outra = await novaEmpresa('Áudio B');
+    await memoria.guardar(t, `${t}:1`, { pergunta: 'oi', resposta: 'olá', consultas: [] }, { ms: 100, audio: true, falou: true });
+    await memoria.guardar(t, `${t}:2`, { pergunta: 'cardápio?', resposta: 'aqui', consultas: [] }, { ms: 100, audio: false, falou: false });
+    await memoria.guardar(t, `${t}:3`, { pergunta: 'e a coca?', resposta: 'tem', consultas: [] }, { ms: 100, audio: true, falou: true });
+    await memoria.guardar(outra, `${outra}:1`, { pergunta: 'oi', resposta: 'olá', consultas: [] }, { ms: 100, falou: true });
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    expect(await respostasEmAudio(db, t, j)).toBe(2);
+    expect(await respostasEmAudio(db, t, { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() })).toBe(0);
   });
 
   it('a limpeza diária tira o que passou de 30 dias e deixa o resto', async () => {

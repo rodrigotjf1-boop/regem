@@ -143,6 +143,14 @@ export function formaDaMaquininha(tipo?: string | null): 'credito' | 'debito' | 
 export const vaiAMaquininha = (tipo?: string | null): boolean => tipo === 'credito' || tipo === 'debito' || tipo === 'pix';
 
 /**
+ * A cobrança SEM VENDA (de antes da atualização do sistema): sem a chave da venda e sem comanda — a MESMA regra do servidor
+ * (`backend/src/modules/tef/cobranca-sem-venda.ts`, V74). Rodada 13 (FIN-R13-01): a que volta na criação (a repetição de uma chave
+ * antiga) ou no tempo esgotado (`cancelado: false`) não é desta venda — o PDV para e mostra o aviso do painel TEF, nunca espera por ela.
+ */
+export const cobrancaSemVenda = (c: { chaveVenda?: string | null; comandaId?: string | null } | null | undefined): boolean =>
+  !!c && !c.chaveVenda && !c.comandaId;
+
+/**
  * Uma cobrança da maquininha que já existe para a venda em curso — uma por PARTE eletrônica do pagamento (a forma única é a
  * parte 0; na conta dividida, cada cartão/Pix tem a sua, decisão do dono "TEF na venda dividida", 29/11/2026).
  * `aprovado` = conferida na API; `desconhecida` = a espera acabou sem dar para conferir o resultado (rede): ninguém sabe se o

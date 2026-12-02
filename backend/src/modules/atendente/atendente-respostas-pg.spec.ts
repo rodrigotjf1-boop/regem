@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AtendenteRespostasService, conversaDoRegistro } from './atendente-respostas.service';
+import { respostasDoAtendente } from '../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -118,6 +119,27 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     const ids = [...a, ...b].filter((p) => p.msg.tenantId === t).map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.length).toBe(6);
+  });
+
+  // O DESEMPENHO DO ATENDENTE (D1, `regem-desempenho-atendente.html`): respondidas, falhas, o tempo até responder e os áudios.
+  it('desempenho do atendente: respondidas, falhas, o tempo (mediana e 90%) e os áudios — da empresa, só o período', async () => {
+    const t = await novaEmpresa('Respostas F');
+    const outra = await novaEmpresa('Respostas G');
+    const um = (await respostas.comecar(msgDe(t, '5521977770000', 'oi', 'f1'))) as any;
+    const dois = (await respostas.comecar({ ...msgDe(t, '5521977770001', '', 'f2'), tipo: 'audio' })) as any;
+    const tres = (await respostas.comecar(msgDe(t, '5521977770002', 'cadê?', 'f3'))) as any;
+    await respostas.terminar(um, 'respondida');
+    await respostas.terminar(dois, 'respondida');
+    await respostas.terminar(tres, 'falhou');
+    // os tempos medidos: 4 s e 10 s (a mediana de [4, 10] = 7; os 90% = 9,4 → 9)
+    await pool.query(`update atendente_resposta set respondida_em = criado_em + interval '4 seconds' where id = $1`, [um.id]);
+    await pool.query(`update atendente_resposta set respondida_em = criado_em + interval '10 seconds' where id = $1`, [dois.id]);
+    await respostas.comecar(msgDe(outra, '5521977770003', 'de outra empresa', 'g1'));
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    expect(await respostasDoAtendente(db, t, j)).toEqual({ respondidas: 2, falhas: 1, segMediana: 7, seg90: 9, audiosRecebidos: 1 });
+    // o período antes delas: nada (e o tempo fica "sem medida", nunca zero)
+    const antes = { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() };
+    expect(await respostasDoAtendente(db, t, antes)).toEqual({ respondidas: 0, falhas: 0, segMediana: null, seg90: null, audiosRecebidos: 0 });
   });
 
   it('a limpeza diária tira o que passou de 30 dias', async () => {

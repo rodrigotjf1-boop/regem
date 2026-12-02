@@ -21,7 +21,10 @@ descrever('o resultado do pinpad vale uma vez (Postgres)', () => {
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
   const T = randomUUID();
   const svc = new TefService(db, { registrar: async () => undefined } as any);
-  const pendente = async () => (await q(`insert into pagamento_tef (tenant_id, valor, forma) values ($1, 50, 'credito') returning id`, [T]))[0].id as string;
+  // A cobrança de agora nasce com a venda e a parcela (mig 535); a sem venda pendente não recebe resultado (rodada 13).
+  const pendente = async () =>
+    (await q(`insert into pagamento_tef (tenant_id, valor, forma, chave_venda, parcela) values ($1, 50, 'credito', gen_random_uuid()::text, 0) returning id`, [T]))[0]
+      .id as string;
 
   beforeAll(async () => {
     await q(`insert into empresa (id, nome) values ($1, 'teste resultado do pinpad')`, [T]);
