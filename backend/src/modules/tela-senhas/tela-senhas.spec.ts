@@ -7,6 +7,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { TelaSenhasPublicoController } from './tela-senhas.controller';
 import { TelaSenhasGuard } from './tela-senhas.guard';
 import { TelaSenhasService } from './tela-senhas.service';
+import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { CartaoDaTela, erroDosTamanhos, montarQuadro, paginaDoQuadro, tamanhosDaTela, tempoProntoValido } from './tela-senhas.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -43,6 +44,38 @@ describe('tela de senhas — regras', () => {
     expect(montarQuadro([c('a', 'pronto', { prontoEm: em(-300) })], T0, 0).pronto).toEqual([
       { id: 'a', senha: 7, prefixo: 'B', prontoEm: em(-300).toISOString(), saiEm: null },
     ]);
+  });
+
+  // Rodada 6 (KDS-R6-05): RE-8 na TV — a retirada que virou entrega sai da TV do balcão e volta quando vira retirada de novo.
+  // Pelo TIPO VIGENTE (a origem do cartão em andamento mais antigo), nunca pela letra da senha.
+  it('KDS-R6-05: a retirada convertida em entrega sai da TV (ida e volta); a sem conversão fica; séries diferentes pela origem', () => {
+    const b123 = (origemViva: string) => [
+      c('b123', 'cancelado', { senha: 123, origem: 'balcao', criadoEm: em(-30) }), // o cartão cancelado guarda a origem de antes
+      c('b123', 'preparo', { senha: 123, origem: origemViva, criadoEm: em(-29) }),
+    ];
+    const b124 = c('b124', 'preparo', { senha: 124, origem: 'balcao', criadoEm: em(-20) }); // o controle, sem conversão
+    // ida: virou entrega — antes as duas continuavam na TV
+    expect(montarQuadro([...b123('delivery'), b124], T0, 10).preparando.map((s) => s.senha)).toEqual([124]);
+    // volta: virou retirada de novo
+    expect(montarQuadro([...b123('balcao'), b124], T0, 10).preparando.map((s) => s.senha)).toEqual([123, 124]);
+    // pronto também: a entrega pronta espera o entregador, não o balcão
+    expect(montarQuadro([c('e', 'pronto', { senha: 9, origem: 'delivery', prontoEm: em(-1) })], T0, 10).pronto).toEqual([]);
+    // séries diferentes: a D-17 de RETIRADA do canal (origem balcão) é da TV; a D-18 de entrega, não; a B-200 que virou entrega, não
+    const q = montarQuadro(
+      [
+        c('d17', 'preparo', { senha: 17, senhaPrefixo: 'D', origem: 'balcao' }),
+        c('d18', 'preparo', { senha: 18, senhaPrefixo: 'D', origem: 'delivery' }),
+        c('b200', 'preparo', { senha: 200, senhaPrefixo: 'B', origem: 'delivery' }),
+        c('t5', 'preparo', { senha: 5, senhaPrefixo: 'B', origem: 'totem' }),
+      ],
+      T0,
+      10,
+    );
+    expect(q.preparando.map((s) => `${s.prefixo}-${s.senha}`).sort()).toEqual(['B-5', 'D-17']);
+    // a cozinha de uma estação só (sem conversão, origem do balcão): nada muda
+    expect(montarQuadro([c('a', 'preparo', { origem: 'balcao' })], T0, 10).preparando).toHaveLength(1);
+    // cartão sem a origem (o de antes desta rodada): continua na TV
+    expect(montarQuadro([c('a', 'preparo')], T0, 10).preparando).toHaveLength(1);
   });
 
   it('pedido sem senha (mesa, comanda) não aparece; cada senha leva só o número, a origem e os horários', () => {
@@ -276,6 +309,23 @@ descrever('tela de senhas — serviço (Postgres real)', () => {
     expect(r.pronto.map((p) => [p.senha, p.prefixo])).toEqual([[7, 'D'], [44, 'B'], [30, 'B']]);
     expect(r.ajustes).toEqual({ tamanhos: { pronto: 100, preparando: 100, titulos: 100 }, prontoMin: 10, som: true });
     expect(new Date(r.agora).getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  // KDS-R6-05 no serviço, com a troca de verdade (RE-8, `trocarOrigemDaVenda`, a mesma da alteração do pedido): a TV mostrava
+  // B-123 e B-124; converter a B-123 em entrega mudava a origem do cartão e avisava as telas, mas o quadro seguia com as duas.
+  it('KDS-R6-05: converter a B-123 em entrega tira a senha da TV; voltar a retirada a devolve; a B-124 (sem conversão) fica', async () => {
+    const s = await cenario();
+    const [a, b] = [randomUUID(), randomUUID()];
+    await cartao(s.t, { comanda: a, status: 'preparo', senha: 123, prefixo: 'B', unidade: s.u, criadoHa: 6 });
+    await cartao(s.t, { comanda: b, status: 'preparo', senha: 124, prefixo: 'B', unidade: s.u, criadoHa: 5 });
+    const producao = new ProducaoPedidoService(db, auditoria, { emit: () => true } as any);
+    const senhas = async () => (await svc.quadro(await telaDe(s.t, s.tv))).preparando.map((x) => x.senha);
+    expect(await senhas()).toEqual([123, 124]);
+    const ida = await db.transaction((tx: any) => producao.trocarOrigemDaVenda(tx, { tenantId: s.t, comandaId: a, tipo: 'entrega', agora: new Date() }));
+    expect(ida.eventos).toHaveLength(1); // o aviso às telas (e à TV, pelo "senhas:mudou")
+    expect(await senhas()).toEqual([124]); // antes: [123, 124]
+    await db.transaction((tx: any) => producao.trocarOrigemDaVenda(tx, { tenantId: s.t, comandaId: a, tipo: 'retirada', agora: new Date() }));
+    expect(await senhas()).toEqual([123, 124]);
   });
 
   // KDS-R1-13 (rodada 4) no serviço: "Até o balcão entregar" (0) e 501 senhas prontas. Antes a resposta parava nas 500 mais

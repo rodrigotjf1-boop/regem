@@ -90,13 +90,14 @@ export class TelaSenhasService {
   /**
    * Os cartões de KDS dos pedidos que a TV olha: os que têm cartão aberto ou pronto nas últimas 12 h (a janela da fila
    * do KDS, com a encomenda cujo horário ainda não passou), com TODOS os cartões de KDS de cada um (o entregue conta
-   * para saber se o pedido saiu). Da loja da TV ou sem loja (V4). Só o que a montagem usa — nada do cliente.
+   * para saber se o pedido saiu). Da loja da TV ou sem loja (V4). Só o que a montagem usa — nada do cliente. A ORIGEM de cada
+   * cartão vem junto (KDS-R6-05): o pedido que é de entrega agora (o tipo vigente) não entra na TV do balcão.
    */
   private async cartoes(tenantId: string, unidadeId: string | null): Promise<CartaoDaTela[]> {
     const daLoja = (a: string) => (unidadeId ? sql`and (${sql.raw(a)}.unidade_id = ${unidadeId}::uuid or ${sql.raw(a)}.unidade_id is null)` : sql``);
     const r: any = await this.db.execute(sql`
       select p.comanda_id::text as "comandaId", p.senha, p.senha_prefixo as "senhaPrefixo", p.status,
-             p.criado_em as "criadoEm", p.pronto_em as "prontoEm"
+             p.criado_em as "criadoEm", p.pronto_em as "prontoEm", p.origem
         from producao_pedido p
        where p.tenant_id = ${tenantId} and p.destino_tipo = 'kds' and p.comanda_id is not null ${daLoja('p')}
          and p.comanda_id in (
