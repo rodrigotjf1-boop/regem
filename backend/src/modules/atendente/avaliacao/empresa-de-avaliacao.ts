@@ -33,15 +33,17 @@ export const LOJA_DE_AVALIACAO = {
   endereco: { rua: 'Avenida das Palmeiras', numero: '500', bairro: 'Centro', cidade: 'Cidade de Avaliação', estado: 'RJ', referencia: 'em frente à praça' },
 } as const;
 
-type ProdutoDaLoja = { chave: string; codigo: string; nome: string; categoria: string; preco: number; cozinha: boolean };
+type ProdutoDaLoja = { chave: string; codigo: string; nome: string; categoria: string; preco: number; cozinha: boolean; descricao: string };
 export const CATEGORIAS_DA_LOJA = ['Lanches', 'Combos', 'Acompanhamentos', 'Bebidas'] as const;
+// A descrição de cada produto, como uma loja de verdade tem (a 2ª rodada, 02/12/2026 — B4 e A10: sem ela, "o X-Salada vem com o
+// quê?" e "dá para trocar o lanche do trio?" só tinham a equipe como resposta).
 export const PRODUTOS_DA_LOJA: readonly ProdutoDaLoja[] = [
-  { chave: 'x-bacon', codigo: 'AV-XB', nome: 'X-Bacon', categoria: 'Lanches', preco: 25.9, cozinha: true },
-  { chave: 'x-salada', codigo: 'AV-XS', nome: 'X-Salada', categoria: 'Lanches', preco: 22.9, cozinha: true },
-  { chave: 'trio', codigo: 'AV-TR', nome: 'Trio X-Bacon', categoria: 'Combos', preco: 34.9, cozinha: true },
-  { chave: 'batata', codigo: 'AV-BT', nome: 'Batata', categoria: 'Acompanhamentos', preco: 12, cozinha: true },
-  { chave: 'coca', codigo: 'AV-CC', nome: 'Coca lata', categoria: 'Bebidas', preco: 6, cozinha: false },
-  { chave: 'guarana', codigo: 'AV-GL', nome: 'Guaraná lata', categoria: 'Bebidas', preco: 6, cozinha: false },
+  { chave: 'x-bacon', codigo: 'AV-XB', nome: 'X-Bacon', categoria: 'Lanches', preco: 25.9, cozinha: true, descricao: 'Pão, hambúrguer de 150 g, queijo, bacon, alface, tomate e maionese da casa.' },
+  { chave: 'x-salada', codigo: 'AV-XS', nome: 'X-Salada', categoria: 'Lanches', preco: 22.9, cozinha: true, descricao: 'Pão, hambúrguer de 150 g, queijo, alface, tomate e maionese da casa.' },
+  { chave: 'trio', codigo: 'AV-TR', nome: 'Trio X-Bacon', categoria: 'Combos', preco: 34.9, cozinha: true, descricao: 'X-Bacon, batata e um refrigerante lata (Coca ou Guaraná). O lanche do trio é sempre o X-Bacon.' },
+  { chave: 'batata', codigo: 'AV-BT', nome: 'Batata', categoria: 'Acompanhamentos', preco: 12, cozinha: true, descricao: 'Porção de batata frita, 300 g.' },
+  { chave: 'coca', codigo: 'AV-CC', nome: 'Coca lata', categoria: 'Bebidas', preco: 6, cozinha: false, descricao: 'Lata de 350 ml.' },
+  { chave: 'guarana', codigo: 'AV-GL', nome: 'Guaraná lata', categoria: 'Bebidas', preco: 6, cozinha: false, descricao: 'Lata de 350 ml.' },
 ];
 export const BAIRROS_DA_LOJA = [
   { nome: 'Centro', taxa: 5 },
@@ -80,9 +82,9 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
       await tx.execute(sql`insert into categoria_produto (id, tenant_id, nome) values (${id('categoria', c)}::uuid, ${t}::uuid, ${c}) on conflict (id) do nothing`);
     for (const p of PRODUTOS_DA_LOJA)
       await tx.execute(sql`
-        insert into produto (id, tenant_id, codigo, nome, categoria_id, preco_venda, vai_para_producao, controla_estoque, disponivel_cardapio)
+        insert into produto (id, tenant_id, codigo, nome, categoria_id, preco_venda, vai_para_producao, controla_estoque, disponivel_cardapio, descricao)
         values (${idDoProduto(p.chave)}::uuid, ${t}::uuid, ${p.codigo}, ${p.nome}, ${id('categoria', p.categoria)}::uuid, ${p.preco.toFixed(2)}::numeric,
-                ${p.cozinha}, false, true)
+                ${p.cozinha}, false, true, ${p.descricao})
         on conflict (id) do nothing`);
     // Os grupos de opções: o refri OBRIGATÓRIO do trio (B3) e os adicionais do X-Bacon (B2).
     const grupos = [
@@ -120,6 +122,15 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
       values (${id('cupom', L.cupom)}::uuid, ${t}::uuid, ${L.cupom}, 'percentual', 10, true, 'Boas-vindas (avaliação)')
       on conflict (id) do nothing`);
   });
+  // A descrição vai sempre (os produtos criados antes dela — o `insert … on conflict do nothing` não a põe), numa instrução só.
+  const descricoes = sql.join(
+    PRODUTOS_DA_LOJA.map((p) => sql`(${idDoProduto(p.chave)}::uuid, ${p.descricao})`),
+    sql`, `,
+  );
+  await db.execute(sql`
+    update produto set descricao = v.descricao
+      from (values ${descricoes}) as v(id, descricao)
+     where produto.id = v.id and produto.tenant_id = ${t}::uuid and produto.descricao is distinct from v.descricao`);
   await definirHorarioDaLoja(db, 'aberta');
 }
 

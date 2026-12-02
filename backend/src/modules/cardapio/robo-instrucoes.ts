@@ -194,7 +194,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f55 (02/12, a 1ª rodada da avaliação do atendente — F6): PRÉDIO OU CONDOMÍNIO — o entregador não sobe, o cliente desce até a
 // portaria; deixar na portaria só com o pedido já pago (a regra do dono de 30/11, `common/aviso-da-portaria.ts`). Sem a regra,
 // o atendente dizia "não tenho essa informação" e chamava a equipe.
-export const VERSAO_INSTRUCOES = '2026-12-02.f55';
+// .f56 (02/12, a 2ª rodada da avaliação — B9): FORA DA ÁREA oferece a retirada ou outro endereço e nunca a equipe para
+// "confirmar" a área (o atendente ofereceu e o cliente aceitou — um caso aberto à toa).
+export const VERSAO_INSTRUCOES = '2026-12-02.f56';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -641,7 +643,7 @@ function montarOPedidoAqui(): string {
     '- Depois das escolhas, o sistema pede os adicionais e a observação do item: adicional → acao = escolher; observação do item ("sem cebola") → acao = alterar com observacao; "Não, obrigado" → acao = concluir.',
     '- Mais de um do mesmo adicional: mande com a quantidade ("2 ovos", "3 bacon"). Na lista, o número entre parênteses ("Bacon extra (1)") é quantos o cliente já pôs: tocar de novo põe mais um. Se a resposta trouxer aviso (o adicional que a loja não deixa repetir), diga ao cliente com as suas palavras.',
     '- "Mais alguma coisa?" (com a sugestão que vier, uma vez só): outro produto → acao = adicionar; "Não, só isso" → acao = fechar. Se vier a troca do lanche pelo trio ("Trocar pelo TRIO 08"), o cliente que escolher → acao = trocar_pelo_trio com a linha do proximo.comoResponder (o sistema pergunta a batata e a bebida do trio em seguida).',
-    '- Entrega: o sistema oferece o último endereço que o cliente usou, com "Sim, nesse", "Outro endereço" e "Retirar na loja". Nunca escolha o endereço pelo cliente. "Outro endereço": mostre enderecosParaEscolher numa linha OPCOES (cada endereço e, no fim, "Cadastrar novo endereço"); endereço novo: peça rua, número e bairro. Fora da área (fora_da_area): diga exatamente "Infelizmente nosso delivery não cobre a região" e, se houver alternativa, ofereça a retirada.',
+    '- Entrega: o sistema oferece o último endereço que o cliente usou, com "Sim, nesse", "Outro endereço" e "Retirar na loja". Nunca escolha o endereço pelo cliente. "Outro endereço": mostre enderecosParaEscolher numa linha OPCOES (cada endereço e, no fim, "Cadastrar novo endereço"); endereço novo: peça rua, número e bairro. Fora da área (fora_da_area): diga exatamente "Infelizmente nosso delivery não cobre a região" e, se houver alternativa, ofereça a retirada ou outro endereço. Nunca ofereça chamar a equipe para "confirmar" a área: quem diz a área é o sistema, e a resposta dele é a final.',
     '- Complemento e ponto de referência: sempre peça (apto, bloco, casa, fundos, perto de quê) — é essencial em endereço difícil — e mande em definir_entrega no campo referencia; se não tiver, "sem referência".',
     '- Se a loja entrega por distância e a resposta pedir a localização, peça ao cliente para mandar a localização pelo WhatsApp (clipe → Localização). Quando chegar uma mensagem "[localização] latitude,longitude", mande esse texto em definir_entrega no campo localizacao.',
     '- Só a localização, sem a rua: definir_entrega volta com pelaLocalizacao (a rua mais perto do ponto pelo mapa e, na entrega por distância ou no mapa, se atendemos) e perguntar (o que falta). Pergunte tudo numa mensagem só: se é nessa rua, o número, o complemento e o ponto de referência — a referência SEMPRE. Com as respostas, mostre o endereço inteiro e pergunte se está certo; só com o sim mande definir_entrega com rua, numero, bairro, referencia (o complemento junto) e a mesma localizacao. Nunca invente número nem bairro pelo mapa.',

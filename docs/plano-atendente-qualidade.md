@@ -120,6 +120,15 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     juíza sabe que o silêncio é de propósito (D2: nota 3 pelo silêncio).
   - **O que segue para a Q3 (o jeito):** a juíza repete em quase todas — o atendente repete o preço e o resumo, "Confere aí" logo
     depois do resumo que o Regem mandou, pouco acolhimento. A próxima rodada (depois do deploy) compara com esta.
+- **A 2ª rodada (02/12, 19:22–19:36, ".f55", depois do #1608):** resolveu 51 (96%), equipe certa 49 (92%), a conversa 7,0, US$ 0,46;
+  12 melhoraram e o portão marcou 8 que pioraram ("reprovada"). Lidos um a um: **1 piora de verdade** — B11: o dia da semana já
+  era lido, mas "quinta 10:00" (sem vaga pelo preparo; a loja abre às 10:00) virava 22:00 calado, porque a escolha manhã × noite
+  decidia pela vaga, não pelo horário da loja (ERR-1209; agora as duas no horário da loja → pergunta). **Os outros 7 são da
+  avaliação ou da oscilação:** A1, A3 e C1 (a nota caiu 2–3 pontos por repetir o link ou a previsão — o "jeito" da Q3); A6 (a
+  conversa agora termina ao passar à equipe e a juíza desconta "o cliente ainda espera"); A10 e B4 (sem a descrição dos produtos o
+  atendente não tinha o que responder e o cliente simulado pediu a equipe — os produtos da loja de avaliação ganharam descrição);
+  B9 (o atendente ofereceu a equipe para "confirmar" a área — ERR-1210, instruções .f56). Nota: o portão compara UMA rodada com
+  outra; a juíza varia de 2 a 3 pontos entre rodadas na mesma conversa, então "piorou" pela nota sozinha pede a leitura do caso.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
