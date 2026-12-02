@@ -45,6 +45,8 @@ descrever('99 — o entregador (Postgres)', () => {
     s.ultimaPosicao = new Map();
     s.authToken = async () => 'tk';
     s.integracaoDoTenant = async () => ig;
+    // O detalhe da 99 (`order/detail`): o 140 só despacha com ele dizendo que saiu (INT-R1-10, rodada 3).
+    s.pedido = async () => ({ status: 400 });
     s.postJson = async (caminho: string, tk: string, campos: string[]) => {
       chamadas.push({ caminho, corpo: `{${[`"auth_token":${JSON.stringify(tk)}`, ...campos].join(',')}}` });
       return resposta;

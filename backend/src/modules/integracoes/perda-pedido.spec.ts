@@ -22,6 +22,8 @@ describe('pedido de marketplace não se perde em falha passageira', () => {
       pedido: async () => (++tentativa === 1 ? null : { id: 'o1' }), // 1ª busca falha (rede)
       acknowledge: async (_ig: any, evs: any[]) => { acked.push(...evs.map((e) => e.id)); },
       reconciliarCancels: async () => 0,
+      // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CAN antecipado.
+      desfechosAntesDoPedido: () => ({ tem: async () => false, desfecho: async () => null, guardar: async () => true, tirar: async () => undefined }),
     };
     const ingeridos: string[] = [];
     const delivery: any = { ingest: async (_t: any, _u: any, _c: any, raw: any) => { ingeridos.push(raw.id); } };
@@ -88,6 +90,8 @@ describe('pedido de marketplace não se perde — 99Food, Open Delivery, Cardáp
       polling: async () => (acked.includes('e1') ? [] : [{ id: 'e1', eventType: 'CREATED', orderId: 'o1' }]),
       pedido: async () => ({ id: 'o1', total: {} }),
       confirmar: async () => {},
+      // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CANCELLED antecipado.
+      desfechosAntesDoPedido: () => ({ tem: async () => false, desfecho: async () => null, guardar: async () => true, tirar: async () => undefined }),
       acknowledge: async (_ig: any, evs: any[]) => { acked.push(...evs.map((e) => e.id)); },
     };
     const gravados: string[] = [];
@@ -111,6 +115,8 @@ describe('pedido de marketplace não se perde — 99Food, Open Delivery, Cardáp
   it('Cardápio Web: pedido falhou → o cursor não avança e o pedido entra no ciclo seguinte', async () => {
     const svc: any = Object.create(CardapioWebService.prototype);
     svc.logger = log;
+    // O banco só recebe o "fecha a solicitação de cancelamento" de cada situação aplicada (INT-R2-01) — nenhum caso aqui.
+    svc.db = { execute: async () => ({ rows: [] }) };
     const cfg: any = { lastPollAt: new Date(Date.now() - 5 * 60000).toISOString() };
     const cursorInicial = cfg.lastPollAt;
     svc.doTenant = async () => ({ id: 'ig', tenantId: 't1', unidadeId: null, token: 'x', config: cfg });

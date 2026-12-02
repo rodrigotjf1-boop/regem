@@ -86,10 +86,26 @@ export const DECISAO_DO_ENCERRAMENTO: Record<string, string> = {
 
 type Emitir = (evento: string, dados: any) => unknown;
 
+/** O pedido do Regem a que a disputa se liga (o número, o nome do cliente e a loja vêm dele). */
+async function pedidoDaDisputa(db: any, tenantId: string, pedidoExterno: string | null): Promise<any> {
+  if (!pedidoExterno) return null;
+  return ((
+    await db.execute(sql`
+      select id, unidade_id, numero, display_id, cliente_nome from pedido_externo
+       where tenant_id = ${tenantId} and canal = 'ifood' and external_id = ${pedidoExterno}
+       limit 1`)
+  ).rows ?? [])[0];
+}
+
 /**
  * Abre o CASO da disputa (canal ifood, tipo 'disputa', com o prazo do iFood). Idempotente: o mesmo evento repetido (o iFood
  * reenvia até a confirmação de leitura) não abre outro — índice único por empresa, canal e id da disputa (mig 351). Liga ao
  * pedido do Regem quando ele existe (o número, o nome do cliente e a loja vêm dele). Devolve se abriu agora.
+ *
+ * A ABERTURA QUE CHEGA DEPOIS DO ENCERRAMENTO (INT-R2-05, auditoria de Integrações, 30/11/2026): a gravação da abertura
+ * falhou, o encerramento (HSS) chegou antes da repetição dela. Agora o encerramento grava o caso JÁ resolvido
+ * (`registrarEncerramentoDaDisputa`), e a abertura tardia só junta o que o iFood mandou (a fala do cliente, os itens, as
+ * fotos) — o caso continua resolvido, sem prazo, e nada "abre" (antes abria um caso de uma disputa já encerrada).
  */
 export async function registrarDisputa(
   db: any,
@@ -99,31 +115,42 @@ export async function registrarDisputa(
 ): Promise<{ aberto: boolean; id: string | null }> {
   const d = lerDisputa(ev);
   if (!d) return { aberto: false, id: null };
-  const p: any = d.pedidoExterno
-    ? ((
-        await db.execute(sql`
-          select id, unidade_id, numero, display_id, cliente_nome from pedido_externo
-           where tenant_id = ${ig.tenantId} and canal = 'ifood' and external_id = ${d.pedidoExterno}
-           limit 1`)
-      ).rows ?? [])[0]
-    : null;
+  const p: any = await pedidoDaDisputa(db, ig.tenantId, d.pedidoExterno);
   const r: any = await db.execute(sql`
     insert into atendimento_chamado (tenant_id, unidade_id, tipo, canal, cliente, pedido_id, pedido_numero, mensagem,
                                      prioridade, prazo_em, externo_id, detalhe)
     values (${ig.tenantId}, ${p?.unidade_id ?? ig.unidadeId ?? null}, 'disputa', 'ifood', ${p?.cliente_nome ?? null},
             ${p?.id ?? null}, ${p?.numero != null ? String(p.numero) : null}, ${d.mensagem},
             'normal', ${d.expiraEm}, ${d.id}, ${JSON.stringify({ plataforma: 'ifood', disputa: d })}::jsonb)
-    on conflict (tenant_id, canal, externo_id) where externo_id is not null do nothing
-    returning *`);
+    on conflict (tenant_id, canal, externo_id) where externo_id is not null do update
+       set detalhe = coalesce(atendimento_chamado.detalhe, '{}'::jsonb) || jsonb_build_object('disputa', excluded.detalhe -> 'disputa'),
+           mensagem = coalesce(excluded.mensagem, atendimento_chamado.mensagem),
+           cliente = coalesce(atendimento_chamado.cliente, excluded.cliente),
+           pedido_id = coalesce(atendimento_chamado.pedido_id, excluded.pedido_id),
+           pedido_numero = coalesce(atendimento_chamado.pedido_numero, excluded.pedido_numero),
+           unidade_id = coalesce(atendimento_chamado.unidade_id, excluded.unidade_id)
+     where atendimento_chamado.status = 'resolvido'
+       and jsonb_exists(coalesce(atendimento_chamado.detalhe, '{}'::jsonb), 'encerramento')
+       and not jsonb_exists(coalesce(atendimento_chamado.detalhe, '{}'::jsonb), 'disputa')
+    returning *, (xmax = 0) as inserido`);
   const row = (r.rows ?? r)[0];
-  if (row) emitir('atendimento.novo', { tenantId: ig.tenantId, chamado: row });
+  if (row && !row.inserido) {
+    // A abertura tardia completou o caso que o encerramento gravou: nada abre, a tela atualiza.
+    emitir('atendimento.mudou', { tenantId: ig.tenantId, id: row.id, motivo: 'ifood_abertura_depois_do_encerramento' });
+    return { aberto: false, id: row.id };
+  }
+  if (row) {
+    delete row.inserido;
+    emitir('atendimento.novo', { tenantId: ig.tenantId, chamado: row });
+  }
   return { aberto: !!row, id: row?.id ?? null };
 }
 
 /**
  * O iFood ENCERROU a disputa (HSS): grava como terminou e resolve o caso que ainda estava aberto (o prazo venceu, ou a
  * loja respondeu pelo app do iFood). Caso já resolvido (a loja respondeu pela central) só ganha o resultado. Disputa que a
- * central nunca viu: nada a fazer.
+ * central nunca viu: nada a fazer AQUI — o poller usa `registrarEncerramentoDaDisputa`, que também grava o encerramento
+ * que chega sem a abertura (INT-R2-05).
  */
 export async function registrarEncerramento(db: any, emitir: Emitir, tenantId: string, ev: any): Promise<boolean> {
   const m = ev?.metadata ?? {};
@@ -155,4 +182,67 @@ export async function registrarEncerramento(db: any, emitir: Emitir, tenantId: s
   const row = (r.rows ?? r)[0];
   if (row) emitir('atendimento.mudou', { tenantId, id: row.id, motivo: 'ifood_encerrou' });
   return !!row;
+}
+
+const RESULTADO_EM_TEXTO: Record<string, string> = {
+  aceito: 'aceita',
+  recusado: 'recusada',
+  expirou: 'o prazo venceu',
+  proposta_aceita: 'a proposta foi aceita',
+};
+
+/**
+ * O ENCERRAMENTO da disputa (HSS) como o poller grava (INT-R2-05, auditoria de Integrações, 30/11/2026). Antes, sem o caso
+ * da abertura (a gravação do HSD tinha falhado e ele ainda ia voltar), `registrarEncerramento` não achava nada, devolvia
+ * falso e o HSS era confirmado mesmo assim — e a abertura repetida depois abria um caso de uma disputa já encerrada.
+ * Agora a MESMA gravação resolve o caso que existe ou cria o caso JÁ resolvido, correlacionado pelo id da disputa (o mesmo
+ * índice único da abertura), ligado ao pedido; a abertura tardia só o completa (`registrarDisputa`). Uma instrução só
+ * (insert … on conflict): o encerramento e a abertura chegando juntos não abrem nem perdem nada. `false` = o evento não
+ * traz o id da disputa (nada a correlacionar): quem chama grava a forma na telemetria antes de confirmar.
+ */
+export async function registrarEncerramentoDaDisputa(
+  db: any,
+  emitir: Emitir,
+  ig: { tenantId: string; unidadeId: string | null },
+  ev: any,
+): Promise<boolean> {
+  const m = ev?.metadata ?? {};
+  const disputa = texto(m.disputeId);
+  if (!disputa) return false;
+  const status = String(m.status ?? '');
+  const decisao = DECISAO_DO_ENCERRAMENTO[status] ?? null;
+  const encerramento = {
+    status,
+    motivo: texto(m.reason),
+    proposta: m.selectedDisputeAlternative
+      ? {
+          tipo: String(m.selectedDisputeAlternative.type ?? ''),
+          centavos: centavos(m.selectedDisputeAlternative.metadata?.amount),
+          minutos: Number(m.selectedDisputeAlternative.metadata?.additionalTimeInMinutes) || null,
+        }
+      : null,
+    em: texto(ev?.createdAt) ?? new Date().toISOString(),
+  };
+  const p: any = await pedidoDaDisputa(db, ig.tenantId, texto(ev?.orderId ?? m.orderId));
+  const resultado = decisao ? RESULTADO_EM_TEXTO[decisao] : null;
+  const mensagem = `O iFood encerrou uma disputa deste pedido${resultado ? ` (${resultado})` : ''} antes de o Regem receber a abertura dela.`;
+  const r: any = await db.execute(sql`
+    insert into atendimento_chamado (tenant_id, unidade_id, tipo, canal, cliente, pedido_id, pedido_numero, mensagem,
+                                     prioridade, externo_id, detalhe, status, decisao, resolvido_em)
+    values (${ig.tenantId}, ${p?.unidade_id ?? ig.unidadeId ?? null}, 'disputa', 'ifood', ${p?.cliente_nome ?? null},
+            ${p?.id ?? null}, ${p?.numero != null ? String(p.numero) : null}, ${mensagem}, 'normal', ${disputa},
+            jsonb_build_object('plataforma', 'ifood', 'encerramento', ${JSON.stringify(encerramento)}::jsonb),
+            'resolvido', ${decisao}, now())
+    on conflict (tenant_id, canal, externo_id) where externo_id is not null do update
+       set detalhe = coalesce(atendimento_chamado.detalhe, '{}'::jsonb) || jsonb_build_object('encerramento', ${JSON.stringify(encerramento)}::jsonb),
+           decisao = case when atendimento_chamado.status = 'aberto' then ${decisao} else atendimento_chamado.decisao end,
+           resolvido_em = case when atendimento_chamado.status = 'aberto' then now() else atendimento_chamado.resolvido_em end,
+           prazo_em = null,
+           aguardando_desde = null,
+           status = 'resolvido'
+    returning id, (xmax = 0) as inserido`);
+  const row = (r.rows ?? r)[0];
+  if (!row) throw new Error(`o encerramento da disputa ${disputa.slice(0, 12)} não foi gravado`);
+  emitir('atendimento.mudou', { tenantId: ig.tenantId, id: row.id, motivo: row.inserido ? 'ifood_encerrou_sem_abertura' : 'ifood_encerrou' });
+  return true;
 }

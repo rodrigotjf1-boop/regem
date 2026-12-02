@@ -13,6 +13,18 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria de Integrações, rodadas 2 e 3 — num PR único (01/12; mig 540; ERR-1124 a ERR-1144; regras V159 e V160).** A
+  rodada 2 nunca tinha sido tratada; a 3 traz os 11 achados dela, os 5 parciais da rodada 1 e 4 novos. Cardápio Web: o aviso
+  responde 200 só com o pedido gravado ou guardado como pendência (antes 201 e `{ok:true}` com a gravação falhando), o detalhe
+  vence a lista, `canceling` vira caso na central (canal novo "Cardápio Web") e só `canceled` cancela, o agendado grava a hora,
+  o pedido que falha no detalhe é retomado pelo id, o aviso forjado não vira pendência (teto 200). iFood e Open Delivery: o
+  cancelado/concluído que chega antes do pedido fica guardado e aplicado na entrada, o alterado sem itens vira "detalhe
+  incompleto", a disputa encerrada antes de aberta fica resolvida, o 429 não zera as falhas, as avaliações com reserva e
+  cursor. 99: o 501º pedido é perguntado, o empate do entregador pelo detalhe, o parcial de tudo antes do pedido, a pausa com a
+  modalidade gravada, a exportação que pausa o último produto, diz "1 de 4" e não devolve o preço antigo. Porta DMS: catálogo e
+  fichas num retrato só. **Vai no `.zip`:** a pausa da 99 (o servidor da loja pausa e estende com este código; a migration 540
+  — `pausa_canal.modalidade` e `modalidade_ate` — entra com o `atualizar.ps1`; o servidor ainda sem ela continua pausando pela
+  regra antiga) e a central de atendimento; o resto é da nuvem. Nada pede `.exe` (não tocou `edge/` nem o sync).
 - **C14, fase P1a — a forma de pagar na entrega pelo atendente (01/12; mig 539, só nuvem — aplicada antes do merge).** O
   cliente troca entre dinheiro, cartão na maquininha e vale-refeição, ou divide em duas formas, pela conversa (a conferência
   e o "Pode alterar"); a alteração grava as partes, o troco e a forma; a via "PEDIDO ALTERADO" do entregador sai com

@@ -2,9 +2,9 @@ import { Logger } from '@nestjs/common';
 import { IfoodService, SAUDE_REAFIRMA_MS } from './ifood.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// A saúde do canal do iFood (aviso do Mister "iFood ou 99 desconectado"). A resposta de erro da busca de pedidos (401, 403,
-// 500…) vira lista vazia para o poller — que então "funcionou" —, então é a PRÓPRIA busca que anota "sem resposta desde"
-// na integração. A gravação nunca pode parar a entrada de pedidos.
+// A saúde do canal do iFood (aviso do Mister "iFood ou 99 desconectado"). É a PRÓPRIA busca de pedidos que anota "sem
+// resposta desde" na integração — e a resposta de erro (401, 403, 429, 500…) lança para o poller contar na sequência de
+// falhas (INT-R3-03; antes virava lista vazia e o poller "funcionava"). A gravação nunca pode parar a entrada de pedidos.
 
 describe('iFood — a busca de pedidos anota a saúde do canal', () => {
   const ig: any = { id: 'ig-1', tenantId: 't', unidadeId: null, merchantId: 'm', clientId: 'c', clientSecret: 's', token: null, config: {} };
@@ -22,7 +22,7 @@ describe('iFood — a busca de pedidos anota a saúde do canal', () => {
   // O corpo como a resposta de verdade devolve (o polling lê o texto e confere a lista — INT-R1-28).
   const resposta = (status: number, corpo: unknown = []) => ({ status, ok: status >= 200 && status < 300, json: async () => corpo, text: async () => JSON.stringify(corpo) });
 
-  it('204 e 200 limpam; a resposta de erro marca com o código (e segue devolvendo lista vazia ao poller)', async () => {
+  it('204 e 200 limpam; a resposta de erro marca com o código e LANÇA (INT-R3-03: não é "voltou a responder" no poller)', async () => {
     req.mockResolvedValueOnce(resposta(204));
     expect(await servico.polling(ig)).toEqual([]);
     expect(anotar).toHaveBeenLastCalledWith('ig-1', false);
@@ -30,7 +30,7 @@ describe('iFood — a busca de pedidos anota a saúde do canal', () => {
     expect(await servico.polling(ig)).toEqual([{ id: 'e1' }]);
     expect(anotar).toHaveBeenLastCalledWith('ig-1', false);
     req.mockResolvedValueOnce(resposta(401));
-    expect(await servico.polling(ig)).toEqual([]);
+    await expect(servico.polling(ig)).rejects.toMatchObject({ name: 'RespostaRecusadaDoCanal', status: 401 });
     expect(anotar).toHaveBeenLastCalledWith('ig-1', true, 'http_401');
   });
 

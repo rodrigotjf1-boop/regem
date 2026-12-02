@@ -184,6 +184,70 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     expect((await situacao(saiu.id)).status).toBe('despachado');
   });
 
+  it('INT-R2-09: 501 na loja e os 500 mais antigos seguem abertos — o 501º é perguntado (36 voltas de 30 s, até 15 por volta, 1×/min)', async () => {
+    // O cenário do auditor (rodada 2 de Integrações): 501 pedidos de entrega da loja abertos, os 500 mais antigos a 99 nunca
+    // despacha. Antes, a leitura pegava os 500 mais antigos (`limit 500`) e só eles entravam na fila da volta: em 36 voltas,
+    // 540 perguntas e 500 pedidos distintos — o 501º nunca era perguntado e ficava "confirmado" com a saída feita na 99.
+    // Controles de isolamento: um pedido de OUTRA filial e um de OUTRA empresa, também abertos, nunca são perguntados.
+    const t = await loja();
+    const outra = await loja();
+    const [filialA, filialB] = (
+      await q(`insert into unidade (tenant_id, nome) values ($1, 'Filial A'), ($1, 'Filial B') returning id`, [t])
+    ).map((u: any) => u.id);
+    const base = 5764608647577700000n;
+    const linhas = await q(
+      `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, status, tipo, cliente_nome, itens, total, raw, criado_em)
+       select $1, case when g % 7 = 0 then null else $2::uuid end, '99food', ($3::numeric + g)::text, 'confirmado', 'entrega',
+              'Cliente', '[]'::jsonb, 10, '{"delivery_type":2,"fulfillment_mode":0}'::jsonb,
+              now() - interval '3 hours' + make_interval(secs => g)
+         from generate_series(1, 501) g
+       returning id, external_id`,
+      [t, filialA, String(base)],
+    );
+    const pedidos = linhas.sort((a: any, b: any) => (BigInt(a.external_id) < BigInt(b.external_id) ? -1 : 1));
+    expect(pedidos).toHaveLength(501);
+    const ultimo = pedidos[500];
+    const deOutraFilial = (
+      await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, status, tipo, cliente_nome, itens, total, raw, criado_em)
+         values ($1, $2, '99food', $3, 'confirmado', 'entrega', 'Cliente', '[]'::jsonb, 10, '{"delivery_type":2,"fulfillment_mode":0}'::jsonb,
+                 now() - interval '4 minutes') returning id, external_id`,
+        [t, filialB, String(base + 9001n)],
+      )
+    )[0];
+    const deOutraEmpresa = await pedido(outra, { status: 'confirmado', horasAtras: 0.05 });
+    estadoNa99 = Object.fromEntries(pedidos.slice(0, 500).map((p: any) => [p.external_id, 200]));
+    estadoNa99[ultimo.external_id] = 400;
+    estadoNa99[deOutraFilial.external_id] = 400;
+    estadoNa99[deOutraEmpresa.ext] = 400;
+    const { s, ig } = svc99(t);
+    const igDaFilial = { ...ig, unidadeId: filialA };
+    const quando = new Map<string, number[]>();
+    const inicio = Date.now();
+    let total = 0;
+    let andaram = 0;
+    for (let volta = 0; volta < 36; volta++) {
+      const agora = inicio + volta * 30_000;
+      perguntas = [];
+      andaram += await s.verificarSaidaPeloAppDa99(igDaFilial, agora);
+      expect(perguntas.length).toBeLessThanOrEqual(15); // o teto por volta segue
+      total += perguntas.length;
+      for (const ext of perguntas) quando.set(ext, [...(quando.get(ext) ?? []), agora]);
+    }
+    // ninguém é perguntado duas vezes no mesmo minuto
+    for (const vezes of quando.values()) for (let i = 1; i < vezes.length; i++) expect(vezes[i] - vezes[i - 1]).toBeGreaterThanOrEqual(60_000);
+    expect(quando.has(ultimo.external_id)).toBe(true); // antes: false — 540 perguntas, 500 pedidos distintos
+    expect(quando.size).toBe(501);
+    expect(total).toBeLessThanOrEqual(36 * 15);
+    expect(andaram).toBe(1);
+    expect((await situacao(ultimo.id)).status).toBe('despachado');
+    // isolamento: a outra filial e a outra empresa nunca entram
+    expect(quando.has(deOutraFilial.external_id)).toBe(false);
+    expect(quando.has(deOutraEmpresa.ext)).toBe(false);
+    expect((await situacao(deOutraFilial.id)).status).toBe('confirmado');
+    expect((await situacao(deOutraEmpresa.id)).status).toBe('confirmado');
+  });
+
   it('o reflexo só anda para a frente: o painel concluiu entre a leitura e a gravação → nada regride (V43)', async () => {
     const t = await loja();
     const p = await pedido(t, { status: 'pronto' });

@@ -231,6 +231,8 @@ export const ROTULO_DO_CANAL: Record<string, string> = {
   instagram: 'Instagram',
   // O Messenger da página do Facebook (mig 386).
   messenger: 'Messenger',
+  // O cancelamento em andamento no Cardápio Web (`canceling`, auditoria de Integrações R3).
+  cardapio_web: 'Cardápio Web',
 };
 
 /** Classes do chip do canal (cores de identificação do canal, com contraste conferido). */
@@ -244,6 +246,7 @@ export const COR_DO_CANAL: Record<string, string> = {
   messenger: 'bg-[#0866FF] text-white',
   cardapio: 'border border-[#E9CF9E] bg-[#FCF1DD] text-[#7A5209]',
   anotaai: 'bg-secondary text-foreground',
+  cardapio_web: 'bg-secondary text-foreground',
 };
 
 /** O motivo do caso, como a equipe fala. */

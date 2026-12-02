@@ -23,18 +23,31 @@ import { ConsultaComVersao, daLojaDoToken, responderComVersao } from './leitura-
 // DINHEIRO: nenhuma consulta daqui seleciona preço, custo, margem ou CMV (ERR-166). A ÚNICA exceção é o preço do
 // iFood (mig 369), e só para o acesso com `catalogo.ifood.ler` (Orzuni, mig 374): sem ela, a coluna nem entra no
 // `select` — o corte é no servidor, nunca "o cliente ignora".
+//
+// UM RETRATO SÓ (INT-R2-11, auditoria de Integrações R2/R3): as consultas do catálogo (e as das fichas) rodam numa
+// transação de leitura REPEATABLE READ — o mesmo instantâneo do banco para todas, e a versão sai dele. Antes eram comandos
+// soltos: outra conexão renomeava produto e variação na MESMA transação ("Combo pequeno"/"Pequena" → "Combo
+// grande"/"Grande") entre a leitura dos produtos e a das variações, e a porta entregava "Combo pequeno" com "Grande" — um
+// catálogo que nunca existiu, com uma terceira versão. O padrão da fila do Farol (INT-R1-33, `producao-integracao.service`).
+
+type Executor = { execute: (q: SQL) => Promise<unknown> };
+const RETRATO = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
 
 @Injectable()
 export class CatalogoIntegracaoService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  private async rows(q: SQL): Promise<any[]> {
-    const r: any = await this.db.execute(q);
+  private async rows(q: SQL, executor: Executor = this.db): Promise<any[]> {
+    const r: any = await executor.execute(q);
     return r?.rows ?? r ?? [];
   }
 
   /** `GET /integracao/catalogo`: categorias, setores, produtos, variações, combos e adicionais. */
   async catalogo(ctx: IntegracaoCtxData, q: ConsultaComVersao = {}) {
+    return this.db.transaction((tx) => this.lerCatalogo(ctx, q, tx), RETRATO);
+  }
+
+  private async lerCatalogo(ctx: IntegracaoCtxData, q: ConsultaComVersao, tx: Executor) {
     const tenant = sql`${ctx.tenantId}::uuid`;
     const produtoDaLoja = daLojaDoToken(sql`p.unidade_id`, ctx);
     // O preço do iFood em centavos, como todo dinheiro da porta (numeric(12,2) × 100 é exato; bigint: até 10^12).
@@ -53,14 +66,14 @@ export class CatalogoIntegracaoService {
       select c.id::text as id, c.nome, c.parent_id::text as categoria_pai_id, c.ordem, c.ativo
         from categoria_produto c
        where c.tenant_id = ${tenant} and c.deleted_at is null
-       order by c.ordem, c.nome, c.id`);
+       order by c.ordem, c.nome, c.id`, tx);
 
     const setores = await this.rows(sql`
       select s.id::text as id, s.nome
         from setor s
        where s.tenant_id = ${tenant} and s.deleted_at is null
          and ${ctx.unidadeId ? sql`s.unidade_id = ${ctx.unidadeId}::uuid` : sql`true`}
-       order by s.nome, s.id`);
+       order by s.nome, s.id`, tx);
 
     const produtos = await this.rows(sql`
       select p.id::text as id, p.codigo, p.nome, p.descricao, p.tipo, p.unidade_medida,
@@ -71,7 +84,7 @@ export class CatalogoIntegracaoService {
              ${disponibilidade ? sql`, p.pausado_estoque, ${pausadoNaLoja} as pausado_na_loja` : sql``}
         from produto p
        where p.tenant_id = ${tenant} and p.deleted_at is null and ${produtoDaLoja}
-       order by p.nome, p.id`);
+       order by p.nome, p.id`, tx);
 
     const variacoes = await this.rows(sql`
       select v.id::text as id, v.produto_id::text as produto_id, v.nome, v.codigo,
@@ -79,7 +92,7 @@ export class CatalogoIntegracaoService {
         from produto_variacao v
         join produto p on p.id = v.produto_id and p.tenant_id = v.tenant_id
        where v.tenant_id = ${tenant} and v.deleted_at is null and p.deleted_at is null and ${produtoDaLoja}
-       order by v.produto_id, v.nome, v.id`);
+       order by v.produto_id, v.nome, v.id`, tx);
 
     const combos = await this.rows(sql`
       select ci.combo_produto_id::text as produto_id, ci.componente_produto_id::text as componente_id,
@@ -87,7 +100,7 @@ export class CatalogoIntegracaoService {
         from produto_combo_item ci
         join produto p on p.id = ci.combo_produto_id and p.tenant_id = ci.tenant_id
        where ci.tenant_id = ${tenant} and ci.deleted_at is null and p.deleted_at is null and ${produtoDaLoja}
-       order by ci.combo_produto_id, ci.componente_produto_id, ci.id`);
+       order by ci.combo_produto_id, ci.componente_produto_id, ci.id`, tx);
 
     const grupos = await this.rows(sql`
       select g.id::text as id, g.produto_id::text as produto_id, g.nome, g.tipo, g.min, g.max, g.obrigatorio,
@@ -95,7 +108,7 @@ export class CatalogoIntegracaoService {
         from complemento_grupo g
         join produto p on p.id = g.produto_id and p.tenant_id = g.tenant_id
        where g.tenant_id = ${tenant} and g.deleted_at is null and p.deleted_at is null and ${produtoDaLoja}
-       order by g.produto_id, g.ordem, g.nome, g.id`);
+       order by g.produto_id, g.ordem, g.nome, g.id`, tx);
 
     // A opção com o que ela põe ou tira: o insumo (pelo item do estoque), a ficha (pela opção
     // reutilizável de onde foi materializada) ou o produto; e, no grupo de retirar, o ingrediente
@@ -121,7 +134,7 @@ export class CatalogoIntegracaoService {
         left join ficha_ingrediente fi on fi.id = o.ficha_ingrediente_id and fi.tenant_id = o.tenant_id
        where o.tenant_id = ${tenant} and o.deleted_at is null and g.deleted_at is null
          and p.deleted_at is null and ${produtoDaLoja}
-       order by o.grupo_id, o.ordem, o.nome, o.id`);
+       order by o.grupo_id, o.ordem, o.nome, o.id`, tx);
 
     return responderComVersao(
       montarCatalogo(ctx.unidadeId, { categorias, setores, produtos, variacoes, combos, grupos, opcoes }, { ifood, disponibilidade }),
@@ -129,8 +142,12 @@ export class CatalogoIntegracaoService {
     );
   }
 
-  /** `GET /integracao/fichas`: as fichas técnicas e os ingredientes de cada uma. */
+  /** `GET /integracao/fichas`: as fichas técnicas e os ingredientes de cada uma (num retrato só, como o catálogo). */
   async fichas(ctx: IntegracaoCtxData, q: ConsultaComVersao = {}) {
+    return this.db.transaction((tx) => this.lerFichas(ctx, q, tx), RETRATO);
+  }
+
+  private async lerFichas(ctx: IntegracaoCtxData, q: ConsultaComVersao, tx: Executor) {
     const tenant = sql`${ctx.tenantId}::uuid`;
     const fichaDaLoja = daLojaDoToken(sql`f.unidade_id`, ctx);
 
@@ -139,7 +156,7 @@ export class CatalogoIntegracaoService {
              f.porcao_tamanho::float8 as porcao_tamanho, f.porcao_unidade, f.setor_id::text as setor_id, f.ativo
         from ficha_tecnica f
        where f.tenant_id = ${tenant} and f.deleted_at is null and ${fichaDaLoja}
-       order by f.nome, f.id`);
+       order by f.nome, f.id`, tx);
 
     const ingredientes = await this.rows(sql`
       select fi.ficha_id::text as ficha_id, fi.item_id::text as item_id, fi.sub_ficha_id::text as sub_ficha_id,
@@ -153,7 +170,7 @@ export class CatalogoIntegracaoService {
         -- A sub-receita: em que unidade rende e as conversões dela (mig 319) — a linha é gravada nela.
         left join ficha_tecnica s on s.id = fi.sub_ficha_id and s.tenant_id = fi.tenant_id
        where fi.tenant_id = ${tenant} and fi.deleted_at is null and f.deleted_at is null and ${fichaDaLoja}
-       order by fi.ficha_id, fi.ordem, fi.insumo_nome, fi.id`);
+       order by fi.ficha_id, fi.ordem, fi.insumo_nome, fi.id`, tx);
 
     // As conversões de unidade dos insumos que aparecem nessas fichas (uma consulta para todos).
     const conversoes = await this.rows(sql`
@@ -167,12 +184,12 @@ export class CatalogoIntegracaoService {
              join ficha_tecnica f on f.id = fi.ficha_id and f.tenant_id = fi.tenant_id
             where fi.tenant_id = ${tenant} and fi.deleted_at is null and fi.item_id is not null
               and f.deleted_at is null and ${fichaDaLoja})
-       order by c.item_id, c.unidade_de, c.unidade_para, c.id`);
+       order by c.item_id, c.unidade_de, c.unidade_para, c.id`, tx);
 
     // A chave da empresa: com ela, a embalagem do delivery (`so_delivery`) vale também para o balcão.
     const [chave] = await this.rows(sql`
       select e.ativo from entitlement e
-       where e.tenant_id = ${tenant} and e.modulo = ${MODULO_MESMA_EMBALAGEM}`);
+       where e.tenant_id = ${tenant} and e.modulo = ${MODULO_MESMA_EMBALAGEM}`, tx);
     const mesmaEmbalagem = chave?.ativo === true;
     return responderComVersao(montarFichas(ctx.unidadeId, { fichas, ingredientes, conversoes, mesmaEmbalagem }), q);
   }

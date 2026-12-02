@@ -4,8 +4,14 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
 import { fetchExterno } from '../../../common/fetch-externo';
-import { registrarDisputa, registrarEncerramento } from './ifood-disputa';
-import { marcarCancelPendente as marcarCancelPendenteNoBanco, tirarCancelPendente } from '../cancel-pendente';
+import { registrarDisputa, registrarEncerramentoDaDisputa } from './ifood-disputa';
+import {
+  desfechosAntesDoPedido,
+  DesfechosAntesDoPedido,
+  marcarCancelPendente as marcarCancelPendenteNoBanco,
+  tirarCancelPendente,
+} from '../cancel-pendente';
+import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { anotarEventoNaoTratado } from './ifood-eventos';
 import { registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
@@ -50,9 +56,12 @@ export class IfoodService {
     return registrarDisputa(this.db, (e, p) => this.events?.emit(e, p), ig, ev);
   }
 
-  /** HSS: grava como a disputa terminou e resolve o caso. */
-  registrarEncerramento(ig: IntegIfood, ev: any) {
-    return registrarEncerramento(this.db, (e, p) => this.events?.emit(e, p), ig.tenantId, ev);
+  /**
+   * HSS: grava como a disputa terminou e resolve o caso — e, sem o caso da abertura, grava o caso JÁ resolvido (INT-R2-05).
+   * `false` = o evento não traz o id da disputa: o poller grava a forma na telemetria antes de confirmar.
+   */
+  registrarEncerramento(ig: IntegIfood, ev: any): Promise<boolean> {
+    return registrarEncerramentoDaDisputa(this.db, (e, p) => this.events?.emit(e, p), ig, ev);
   }
 
   /** O evento que o Regem ainda não trata vai à telemetria da distribuição — a forma, sem valores (ERR-421). Nunca rejeita. */
@@ -122,39 +131,57 @@ export class IfoodService {
   // A janela inteira, não só as 3 primeiras páginas (INT-R1-25): com 151 avaliações em 7 dias a 151ª nunca era lida, e a
   // falha na página 2 voltava como sucesso com 50. Agora lê até o fim da janela (teto de MAX_PAGINAS_AVALIACOES, 1.000
   // avaliações — muito acima de uma loja em 7 dias) e a falha depois da 1ª página volta como `incompleto` com a página que
-  // faltou: o que já foi lido é tratado (abrir caso é idempotente) e a volta seguinte relê a janela.
+  // faltou: o que já foi lido é tratado (abrir caso é idempotente) e a volta seguinte continua pelo cursor (abaixo).
+  // O TETO (INT-R1-25, rodada 3): com 1.001 avaliações, as 20 páginas cheias somavam mil e a leitura dizia "acabou". A página
+  // cheia no teto é "pode haver mais" (o total do iFood não é conferido): volta `incompleto` (`motivo: 'teto'`) com o
+  // `cursor` — a MESMA janela (dateFrom/dateTo fixos: as páginas não andam com as avaliações novas) e a página onde
+  // continuar —, que a rotina grava na integração e devolve aqui na volta seguinte, até uma página vir com menos de 50. A
+  // falha no meio também devolve o cursor (`motivo: 'falha'`). A continuação começa UMA página antes da primeira não lida:
+  // se a janela perdeu avaliações (descartadas), as páginas sobem e a sobreposição não deixa nenhuma para trás — ler de novo
+  // não abre caso repetido.
   async avaliacoes(
     ig: IntegIfood,
-    o: { desde: Date; paginas?: number },
-  ): Promise<{ ok: boolean; status: number; itens: any[]; incompleto?: { pagina: number; status: number } }> {
+    o: { desde: Date; paginas?: number; cursor?: { merchantId: string; dateFrom: string; dateTo: string; pagina: number } | null },
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    itens: any[];
+    incompleto?: { pagina: number; status: number; motivo: 'falha' | 'teto' };
+    cursor?: { merchantId: string; dateFrom: string; dateTo: string; pagina: number };
+  }> {
     const itens: any[] = [];
     const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-    for (let page = 1; page <= (o.paginas ?? MAX_PAGINAS_AVALIACOES); page++) {
+    const dateFrom = iso(o.cursor ? new Date(o.cursor.dateFrom) : o.desde);
+    const dateTo = iso(o.cursor ? new Date(o.cursor.dateTo) : new Date());
+    const inicio = o.cursor?.pagina ?? 1;
+    const fim = inicio + (o.paginas ?? MAX_PAGINAS_AVALIACOES);
+    const daqui = (naoLida: number) => ({ merchantId: ig.merchantId, dateFrom, dateTo, pagina: Math.max(1, naoLida - 1) });
+    for (let page = inicio; page < fim; page++) {
       const q = new URLSearchParams({
         page: String(page),
         pageSize: '50',
         addCount: 'true',
-        dateFrom: iso(o.desde),
-        dateTo: iso(new Date()),
+        dateFrom,
+        dateTo,
         sort: 'DESC',
         sortBy: 'CREATED_AT',
       });
       const res = await this.req(ig, `/review/v2.0/merchants/${encodeURIComponent(ig.merchantId)}/reviews?${q}`, { method: 'GET' });
       if (!res.ok) {
-        if (page === 1) return { ok: false, status: res.status, itens: [] };
-        return { ok: true, status: res.status, itens, incompleto: { pagina: page, status: res.status } };
+        if (page === inicio) return { ok: false, status: res.status, itens: [] };
+        return { ok: true, status: res.status, itens, incompleto: { pagina: page, status: res.status, motivo: 'falha' }, cursor: daqui(page) };
       }
       const j: any = await res.json().catch(() => null);
       const lote: any[] | null = Array.isArray(j) ? j : (j?.reviews ?? j?.items ?? j?.data ?? null);
       // Corpo ilegível na página seguinte: o mesmo que a falha (não é "acabou a janela").
       if (!Array.isArray(lote)) {
-        if (page === 1) return { ok: false, status: 502, itens: [] };
-        return { ok: true, status: 502, itens, incompleto: { pagina: page, status: 502 } };
+        if (page === inicio) return { ok: false, status: 502, itens: [] };
+        return { ok: true, status: 502, itens, incompleto: { pagina: page, status: 502, motivo: 'falha' }, cursor: daqui(page) };
       }
       itens.push(...lote);
-      if (lote.length < 50) break;
+      if (lote.length < 50) return { ok: true, status: 200, itens };
     }
-    return { ok: true, status: 200, itens };
+    return { ok: true, status: 200, itens, incompleto: { pagina: fim, status: 200, motivo: 'teto' }, cursor: daqui(fim) };
   }
 
   /**
@@ -382,8 +409,10 @@ export class IfoodService {
   }
 
   // Polling de eventos (filtra pela loja via x-polling-merchants). 204 = vazio.
-  // A saúde do canal sai DAQUI (aviso "iFood desconectado" do Mister): a resposta de erro (401, 403, 500…) vira lista vazia
-  // para o poller — que então "funcionou" —, e só esta função sabe que o iFood recusou ou não respondeu.
+  // A saúde do canal sai DAQUI (aviso "iFood desconectado" do Mister) e o resultado é EXPLÍCITO (INT-R3-03): a lista (ou o
+  // 204) é a leitura válida; o limite (429, com a espera do `Retry-After`) e a resposta recusada (401, 403, 5xx, 200 sem a
+  // lista) LANÇAM `RespostaRecusadaDoCanal`. Antes viravam lista vazia, o poller contava "voltou a responder" e o 429 no
+  // meio de tempos esgotados zerava a sequência — o erro dos 5 min só voltava na 13ª volta.
   async polling(ig: IntegIfood): Promise<any[]> {
     let res: Response;
     try {
@@ -401,12 +430,18 @@ export class IfoodService {
     }
     if (!res.ok) {
       await this.anotarSaude(ig.id, true, `http_${res.status}`);
-      this.logger.warn(`polling ${res.status}: ${(await res.text().catch(() => '')).slice(0, 150)}`);
-      return [];
+      const corpo = (await res.text().catch(() => '')).slice(0, 150);
+      if (res.status === 429) {
+        // O limite de requisições: a loja espera o que o iFood pediu (sem o cabeçalho, uma volta a mais); as outras seguem.
+        const esperaMs = esperaPedidaPeloCanal(res.headers?.get?.('retry-after') ?? null);
+        throw new RespostaRecusadaDoCanal(`polling HTTP 429 (limite de requisições; nova consulta em ${Math.round(esperaMs / 1000)} s)`, 429, esperaMs);
+      }
+      throw new RespostaRecusadaDoCanal(`polling HTTP ${res.status}${corpo ? `: ${corpo}` : ''}`, res.status);
     }
     // 200 com corpo ilegível ou sem a LISTA de eventos (INT-R1-28): não é "fila vazia e saudável" — antes caía no mesmo
-    // `[]` do 204 e limpava a marca de falha. Agora marca a saúde com o motivo e devolve vazio como o erro HTTP acima:
-    // nada foi lido, nada é confirmado, a próxima volta tenta de novo. O log diz a forma, nunca o conteúdo.
+    // `[]` do 204 e limpava a marca de falha. Agora marca a saúde com o motivo e LANÇA como o erro HTTP acima (INT-R3-03):
+    // nada foi lido, nada é confirmado, a próxima volta tenta de novo e a sequência de falhas não zera. O log diz a forma,
+    // nunca o conteúdo.
     const texto = await res.text().catch(() => null);
     let j: unknown;
     try {
@@ -417,8 +452,7 @@ export class IfoodService {
     if (!Array.isArray(j)) {
       await this.anotarSaude(ig.id, true, 'resposta_invalida');
       const forma = texto == null || texto === '' ? 'sem corpo' : j === undefined ? 'JSON ilegível' : `um ${typeof j} em vez da lista`;
-      this.logger.warn(`polling 200 sem a lista de eventos (${forma}) — tenta de novo na próxima volta`);
-      return [];
+      throw new RespostaRecusadaDoCanal(`polling 200 sem a lista de eventos (${forma}) — tenta de novo na próxima volta`, 200);
     }
     await this.anotarSaude(ig.id, false);
     return j;
@@ -600,6 +634,11 @@ export class IfoodService {
     if (ok) await this.limparCancelPendente(ig, orderId);
     else await this.marcarCancelPendente(ig, orderId, motivo);
     return ok;
+  }
+
+  /** O desfecho que o iFood mandou ANTES do pedido chegar (CAN ou CON antes do PLC, INT-R2-02): guardado por pedido (V82). */
+  desfechosAntesDoPedido(ig: IntegIfood): DesfechosAntesDoPedido {
+    return desfechosAntesDoPedido(this.db, ig.id);
   }
 
   // Só a entrada DESTE pedido, mesclada no banco (ERR-474): a cópia da config em memória apagava o pendente de outro

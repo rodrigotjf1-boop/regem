@@ -17,6 +17,14 @@ describe('canal do caso', () => {
     expect(canalDoCaso({ canal: null, pedidoCanal: null, telefone: '21987654321' })).toBe('whatsapp');
     expect(canalDoCaso({ canal: null, pedidoCanal: null, telefone: null })).toBeNull();
   });
+
+  it('o Cardápio Web é canal (o caso do cancelamento em andamento — `canceling`, auditoria de Integrações R3): com o telefone não vira WhatsApp', () => {
+    expect(canalValido('cardapio_web')).toBe('cardapio_web');
+    expect(canalDoCaso({ canal: 'cardapio_web', telefone: '11999990000' })).toBe('cardapio_web');
+    // Chamado antigo (sem canal) ligado a pedido do Cardápio Web: o do pedido, como os outros canais (na produção, 0 casos
+    // ligados a pedido do Cardápio Web em 01/12/2026 — nada muda para caso que já existe).
+    expect(canalDoCaso({ canal: null, pedidoCanal: 'cardapio_web', telefone: '11999990000' })).toBe('cardapio_web');
+  });
 });
 
 describe('situação do caso', () => {

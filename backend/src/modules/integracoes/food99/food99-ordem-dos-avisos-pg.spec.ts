@@ -152,13 +152,120 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
       expect((await lido()).status).toBe(170);
     });
 
-    it('controle: o 140 mais NOVO grava e despacha o pedido', async () => {
+    it('controle: o 140 mais NOVO grava e despacha o pedido (o detalhe da 99 confirma: 400)', async () => {
       await food99.processarWebhook(aviso('orderNew'));
       chamadas.length = 0;
       await food99.processarWebhook(logistica(130, T0));
+      detalheDa99 = { ...detalheDa99, status: 400 };
       expect(await food99.processarWebhook(logistica(140, T0 + 60))).toEqual(ok);
       expect(chamadas).toEqual(['refletir:despachado']);
       expect((await lido()).status).toBe(140);
+    });
+
+    // INT-R1-10 (rodada 3): o 170 e o 140 com o MESMO horário (até o segundo). Antes, quem chegasse por último vencia: 170→140
+    // terminava em 140 e despachava; 140→170 terminava em 170 — e o despacho saía do 140 aceito na hora. Agora o empate com
+    // situações diferentes se decide pelo detalhe vigente da 99 (400/500 = saiu), e o despacho só sai com o detalhe dizendo
+    // que saiu — as duas ordens terminam iguais.
+    const empate = async (ordem: [number, number], statusNoDetalhe: number) => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      detalheDa99 = { ...detalheDa99, status: statusNoDetalhe };
+      const respostas: { errno: number; errmsg: string }[] = [];
+      for (const st of ordem) respostas.push(await food99.processarWebhook(logistica(st, T0)));
+      // a 99 reenvia o que pediu reenvio (errno ≠ 0) — o reenvio do mesmo evento chega com o mesmo horário
+      for (let i = 0; i < ordem.length; i++) if (respostas[i].errno !== 0) respostas[i] = await food99.processarWebhook(logistica(ordem[i], T0));
+      return { respostas, logistica: (await lido()).status, despachos: chamadas.filter((c) => c === 'refletir:despachado').length };
+    };
+
+    it('mesmo segundo, a 99 diz que o pedido NÃO saiu (200): 170→140 e 140→170 terminam em 170, sem despachar', async () => {
+      const a = await empate([170, 140], 200);
+      await q(`delete from pedido_logistica where tenant_id = $1`, [T]);
+      await q(`delete from pedido_externo where tenant_id = $1`, [T]);
+      const b = await empate([140, 170], 200);
+      expect(a.logistica).toBe(170); // antes: 140 (o último a chegar vencia) e o pedido despachado
+      expect(b.logistica).toBe(170);
+      expect(a.despachos).toBe(0);
+      expect(b.despachos).toBe(0); // antes: 1 — o 140 que chegou primeiro despachava na hora
+      expect(a.respostas.map((r) => r.errno)).toEqual([0, 0]);
+      expect(b.respostas.map((r) => r.errno)).toEqual([0, 0]);
+    });
+
+    it('mesmo segundo, a 99 diz que SAIU (400): as duas ordens terminam em 140 e despacham', async () => {
+      const a = await empate([170, 140], 400);
+      await q(`delete from pedido_logistica where tenant_id = $1`, [T]);
+      await q(`delete from pedido_externo where tenant_id = $1`, [T]);
+      const b = await empate([140, 170], 400);
+      expect([a.logistica, b.logistica]).toEqual([140, 140]); // antes: 140→170 terminava em 170
+      // o reflexo é idempotente (o já despachado volta "ignorado"): vale o efeito, não quantas vezes foi pedido
+      expect([a.despachos > 0, b.despachos > 0]).toEqual([true, true]);
+      expect([a.respostas.map((r) => r.errno), b.respostas.map((r) => r.errno)]).toEqual([[0, 0], [0, 0]]);
+    });
+
+    it('o empate sem o detalhe da 99 agora: nada muda e a 99 reenvia; o 140 que a 99 ainda não confirma não despacha e pede reenvio', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      expect(await food99.processarWebhook(logistica(170, T0))).toEqual(ok);
+      detalheDa99 = null;
+      expect((await food99.processarWebhook(logistica(140, T0))).errno).not.toBe(0);
+      expect((await lido()).status).toBe(170);
+      expect(chamadas).toEqual([]);
+      // outro pedido: o 140 mais novo com o detalhe ainda em 200 grava a logística, não despacha e pede reenvio; o reenvio
+      // com o detalhe em 400 despacha.
+      await q(`delete from pedido_logistica where tenant_id = $1`, [T]);
+      detalheDa99 = { order_id: PEDIDO, status: 200, order_items: [{ mdu_id: 'A1', name: 'Marmita', amount: 1 }], price: {} };
+      expect((await food99.processarWebhook(logistica(140, T0 + 10))).errno).not.toBe(0);
+      expect((await lido()).status).toBe(140);
+      expect(chamadas).toEqual([]);
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      expect(await food99.processarWebhook(logistica(140, T0 + 10))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:despachado']);
+    });
+  });
+
+  describe('INT-R1-06 (rodada 3) — o parcial que tira TUDO chega antes do pedido', () => {
+    // O cenário do auditor: o `orderPartialCancel` chega antes do `orderNew`, com o detalhe em 200 e TODAS as unidades
+    // devolvidas. Antes: errno 0 sem pedido para cancelar; e o `orderNew` de depois (aceite manual) deixava o pedido "novo" —
+    // só o reenvio forçado do parcial o cancelava.
+    const tudoDevolvido = () => ({
+      order_id: PEDIDO,
+      status: 200,
+      order_items: [
+        { mdu_id: 'A1', name: 'Marmita', amount: 1, submit_refund_amount: 1 },
+        { mdu_id: 'B2', name: 'Suco', amount: 2, submit_refund_amount: 2 },
+      ],
+      price: { refund_price: 3500 },
+    });
+
+    it('o parcial de tudo antes do pedido: a 99 reenvia; o orderNew com tudo devolvido entra SEM aceite automático e cancelado', async () => {
+      detalheDa99 = tudoDevolvido();
+      const r1 = await food99.processarWebhook(aviso('orderPartialCancel'));
+      expect(r1.errno).not.toBe(0); // antes: errno 0 ("ok") sem pedido para cancelar
+      expect(chamadas).toEqual([]);
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest:sem-aceite-automatico', 'refletir:cancelado']); // antes: ['ingest'] — ficava "novo"
+      chamadas.length = 0;
+      // o reenvio do parcial acha o pedido e segue pelo cancelamento de sempre
+      expect(await food99.processarWebhook(aviso('orderPartialCancel'))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:cancelado']);
+      expect(await q(`select 1 from atendimento_chamado where tenant_id = $1`, [T])).toHaveLength(0);
+    });
+
+    it('controle: sobrou um suco (2, saiu 1) — o orderNew entra como sempre e o parcial abre o caso, sem cancelar', async () => {
+      detalheDa99 = tudoDevolvido();
+      detalheDa99.order_items[1].submit_refund_amount = 1;
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest']);
+      chamadas.length = 0;
+      expect(await food99.processarWebhook(aviso('orderPartialCancel'))).toEqual(ok);
+      expect(chamadas).toEqual([]);
+      expect(await q(`select 1 from atendimento_chamado where tenant_id = $1`, [T])).toHaveLength(1);
+    });
+
+    it('controle: tudo devolvido mas o detalhe sem a quantidade de um item (incompleto) — o orderNew NÃO cancela (INT-R1-23)', async () => {
+      detalheDa99 = tudoDevolvido();
+      delete detalheDa99.order_items[1].amount;
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest']);
     });
   });
 
