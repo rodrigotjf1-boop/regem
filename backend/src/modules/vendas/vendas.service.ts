@@ -3731,7 +3731,9 @@ export class VendasService {
     if (!it) throw new NotFoundException('Item não encontrado');
     // Com a comanda travada e ainda aberta (B-01): o item tirado enquanto outra pessoa fecha a conta não some de uma venda
     // já cobrada — ou a remoção vem antes do fechamento, ou é recusada depois dele.
-    await this.db.transaction(async (tx: any) => {
+    // E a cozinha NA MESMA transação (auditoria do KDS, rodada 6 — KDS-R6-02): a linha apagada da venda e gravada, com o cartão
+    // mexido depois, deixava a linha viva no KDS se algo caísse no meio — e repetir dava 404. Os avisos às telas vão depois.
+    const avisosDaCozinha = await this.db.transaction(async (tx: any) => {
       const [c] = await tx
         .select({ status: comanda.status })
         .from(comanda)
@@ -3748,10 +3750,10 @@ export class VendasService {
       await tx
         .delete(comandaItem)
         .where(and(eq(comandaItem.id, itemId), eq(comandaItem.tenantId, tenantId)));
+      // Marca o item nos pedidos de produção como removido (cancela o pedido se vazio) — na mesma gravação.
+      return this.producao.removerItemComanda(tenantId, itemId, tx);
     });
-
-    // Marca o item nos pedidos de produção como removido (cancela o pedido se vazio).
-    await this.producao.removerItemComanda(tenantId, itemId);
+    this.producao.emitirNovos(avisosDaCozinha);
 
     await this.auditoria.registrar({
       tenantId,

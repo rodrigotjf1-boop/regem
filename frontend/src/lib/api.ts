@@ -1200,7 +1200,8 @@ export const api = {
     req(`/producao/kds/${id}/fluxo`, { method: 'PUT', body: JSON.stringify(body) }),
   kdsDespacho: (id: string, canal?: string) =>
     req(`/producao/kds/${id}/despacho${canal && canal !== 'todos' ? `?canal=${encodeURIComponent(canal)}` : ''}`),
-  kdsDespachoAcao: (id: string, body: { comandaId: string; acao: 'pronto' | 'entregue'; forcar?: boolean; senha?: string }) =>
+  // `revisao` = a do pedido que a tela mostrava (a da fila do despacho — KDS-R6-01): o pedido alterado depois da leitura volta 409.
+  kdsDespachoAcao: (id: string, body: { comandaId: string; acao: 'pronto' | 'entregue'; forcar?: boolean; senha?: string; revisao?: string }) =>
     req(`/producao/kds/${id}/despacho`, { method: 'POST', body: JSON.stringify(body) }),
   // Produção (Fase F1)
   producaoFila: (setorId?: string, unidadeId?: string, canal?: string, equipamentoId?: string) => {
@@ -1215,10 +1216,12 @@ export const api = {
   // `de` = a etapa que a tela viu (o servidor só avança se o cartão ainda está nela). Se a tela é o KDS de entrega quem diz
   // é o cadastro do `equipamentoId`, não a tela (auditoria do KDS, 11/11/2026). `escopo` só vai quando o KDS escolhido é o
   // de entrega — o servidor novo ignora; o servidor da loja ainda sem o `.zip` precisa dele para concluir.
-  producaoAvancar: (id: string, equipamentoId?: string, de?: string, escopo?: 'entrega') =>
+  // `revisao` = o conteúdo que a tela mostrava (o `alteradoEm` do cartão; null = sem alteração — KDS-R6-01): o cartão alterado
+  // depois da leitura volta 409 e a tela relê.
+  producaoAvancar: (id: string, equipamentoId?: string, de?: string, escopo?: 'entrega', revisao?: string | null) =>
     req(`/producao/pedidos/${id}/avancar`, {
       method: 'POST',
-      body: JSON.stringify({ equipamentoId, de, escopo }),
+      body: JSON.stringify({ equipamentoId, de, escopo, ...(revisao !== undefined ? { revisao } : {}) }),
     }),
   // Pedido alterado (mig 362): "Visto" no cartão — o aviso grande e o som param, o item tirado sai do cartão.
   producaoVisto: (id: string, evento?: string) =>
@@ -1227,10 +1230,10 @@ export const api = {
   // traz também `aparelho` (17/11/2026): o nome do cadastro e o IP com que o aparelho chegou ao servidor (cabeçalho).
   kdsAparelhoFila: (tokenAparelho: string, canal?: string): Promise<{ pedidos?: any[]; cores?: any; aparelho?: AparelhoDaFila }> =>
     reqAparelho(`/producao/aparelho/fila${canal ? `?canal=${encodeURIComponent(canal)}` : ''}`, tokenAparelho),
-  kdsAparelhoAvancar: (tokenAparelho: string, id: string, de?: string) =>
+  kdsAparelhoAvancar: (tokenAparelho: string, id: string, de?: string, revisao?: string | null) =>
     reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/avancar`, tokenAparelho, {
       method: 'POST',
-      body: JSON.stringify({ de }),
+      body: JSON.stringify({ de, ...(revisao !== undefined ? { revisao } : {}) }),
     }),
   kdsAparelhoVisto: (tokenAparelho: string, id: string, evento?: string) =>
     reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/visto`, tokenAparelho, {
