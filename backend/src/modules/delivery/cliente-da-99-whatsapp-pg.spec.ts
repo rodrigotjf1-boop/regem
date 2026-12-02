@@ -121,6 +121,56 @@ descrever('o cliente da 99 pelo WhatsApp da loja e a posição do entregador (Po
     expect(DeliveryService.podeFalarPeloWhatsapp({ canal: '99food', tipo: 'retirada', raw: { delivery_type: 2 } }, true)).toBe(false);
     expect(DeliveryService.podeFalarPeloWhatsapp({ canal: 'ifood', raw: { delivery: { deliveredBy: 'MERCHANT' } } }, true)).toBe(false);
     expect(DeliveryService.podeFalarPeloWhatsapp({ canal: 'anotaai' }, true)).toBe(false);
+    // O dono, 02/12/2026: desde 01/12 a 99 manda no phone o número VIRTUAL — ele não é do cliente nem tem WhatsApp.
+    const virtual = { delivery_type: 2, receive_address: { calling_code: '+55', phone: '02133334444', virtual_phone_number: '02133334444', locator: '12345678' } };
+    expect(DeliveryService.podeFalarPeloWhatsapp({ canal: '99food', raw: virtual }, true)).toBe(false);
+    const celular = { delivery_type: 2, receive_address: { calling_code: '+55', phone: '21987654321', virtual_phone_number: '02133334444', locator: '12345678' } };
+    expect(DeliveryService.podeFalarPeloWhatsapp({ canal: '99food', raw: celular }, true)).toBe(true);
+  });
+
+  // O dono, 02/12/2026: com o número virtual no phone, cada pedido da 99 virava um cadastro novo (pelo número virtual) e o
+  // cliente de sempre perdia o histórico; a 99 reaproveita o número virtual, então clientes diferentes acabariam juntos.
+  it('o cliente da 99 sem o celular: pelo uid — o cadastro de antes do mesmo uid, ou um do canal; nunca pelo número virtual', async () => {
+    const t = await loja('evolution', false);
+    const resolver = (row: any) => svc.resolverCliente(t, row);
+    const virtual = (uid?: string) => ({
+      delivery_type: 2,
+      receive_address: { calling_code: '+55', phone: '02133334444', virtual_phone_number: '02133334444', locator: '12345678', ...(uid ? { uid } : {}) },
+    });
+    // O pedido de antes, com o celular, ligado ao cadastro por telefone.
+    const [{ id: antigo }] = await q(`insert into cliente (tenant_id, telefone, nome) values ($1, '21987654321', 'Suelen Teste') returning id`, [t]);
+    const comCelular = { delivery_type: 2, receive_address: { calling_code: '+55', phone: '21987654321', virtual_phone_number: '02155556666', uid: 'u-1' } };
+    const idAntes = await pedido(t, { raw: comCelular });
+    await q(`update pedido_externo set cliente_id = $2 where id = $1`, [idAntes, antigo]);
+    const linha = async (raw: any) => (await q(`select * from pedido_externo where id = $1`, [await pedido(t, { raw, tel: '+55 2133334444' })]))[0];
+    const camel = (r: any) => ({ id: r.id, canal: r.canal, raw: r.raw, clienteTelefone: r.cliente_telefone, clienteNome: r.cliente_nome });
+    // O mesmo uid agora sem o celular: o cadastro de antes.
+    expect(await resolver(camel(await linha(virtual('u-1'))))).toBe(antigo);
+    // Um uid novo: um cadastro do canal, sem telefone — e o mesmo na volta.
+    const novo = await resolver(camel(await linha(virtual('u-2'))));
+    expect(novo).not.toBe(antigo);
+    expect(await q(`select telefone, origem, origem_id from cliente where id = $1`, [novo])).toEqual([{ telefone: null, origem: '99food', origem_id: 'u-2' }]);
+    expect(await resolver(camel(await linha(virtual('u-2'))))).toBe(novo);
+    // O MESMO número virtual com outro uid: outro cliente (o número virtual não junta ninguém).
+    const outro = await resolver(camel(await linha(virtual('u-3'))));
+    expect([antigo, novo]).not.toContain(outro);
+    // Sem uid, não vincula; e nenhum cadastro nasceu com o número virtual.
+    expect(await resolver(camel(await linha(virtual())))).toBeNull();
+    expect(await q(`select count(*)::int as n from cliente where tenant_id = $1 and telefone like '%33334444%'`, [t])).toEqual([{ n: 0 }]);
+  });
+
+  it('o "saiu" da 99 só vai ao CELULAR: com o número virtual no phone, a rotina não pega nem o envio direto manda', async () => {
+    const t = await loja('evolution', true);
+    const virtual = { delivery_type: 2, receive_address: { calling_code: '+55', phone: '02133334444', virtual_phone_number: '02133334444', locator: '12345678' } };
+    const idVirtual = await pedido(t, { raw: virtual, tel: '+55 2133334444' });
+    const celular = { delivery_type: 2, receive_address: { calling_code: '+55', phone: '21987654321', virtual_phone_number: '02133334444', locator: '12345678' } };
+    const idCelular = await pedido(t, { raw: celular });
+    const pegos = (await rotina.pedidosQueSairam()).filter((p) => p.tenantId === t).map((p) => p.id);
+    expect(pegos).toEqual([idCelular]);
+    expect(await svc.avisarSaiuDa99(t, idVirtual)).toEqual({ saiu: false, motivo: 'a 99 não mandou o celular do cliente (só o número virtual)' });
+    expect(saidas.filter((s) => String(s.para).includes('2133334444'))).toEqual([]);
+    // Os pedidos deste caso saem da rua: a rotina dos casos seguintes não os pega.
+    await q(`update pedido_externo set status = 'concluido' where tenant_id = $1`, [t]);
   });
 
   it('o "saiu" da 99 na loja oficial: o cliente nunca falou com a loja → o modelo aprovado no celular da 99, uma vez só', async () => {

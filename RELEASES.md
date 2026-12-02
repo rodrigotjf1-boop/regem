@@ -13,6 +13,12 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **O telefone do cliente da 99 (02/12; sem migration; ERR-1148, V161).** Desde 01/12 a 99 manda o número VIRTUAL no lugar do
+  celular: o pedido guarda um "+" só (antes "++55"), sem o celular fica o número virtual com o localizador (tela, "Ligar" pela
+  central), e o cadastro, o WhatsApp da loja e o código sem internet só usam o celular. **Vai no `.zip`** (o adaptador, o
+  cadastro e as telas também rodam no servidor da loja). **APK do entregador (acumulado):** a janela "Ligar pela central"
+  diz "O 99 não passa o número do cliente" no pedido da 99 (o texto dizia sempre "iFood"); a ligação em si já vem certa do
+  servidor com o deploy.
 - **Auditoria do Financeiro, rodada 14 — num PR único (02/12; sem migration; reincidência de ERR-863 e ERR-1121, LIC-740).**
   TEF: a cobrança sem venda de um lote reservado antes da atualização não volta na releitura do lote nem é confirmada (409) —
   fica parada até o gestor; o resultado de uma operação que já aconteceu segue entrando. O reenvio do mesmo comprovante gravado

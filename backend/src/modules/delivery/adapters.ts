@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
+import { contatoDa99 } from '../../common/telefone-da-99';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -831,9 +832,12 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
   const addr = raw?.receive_address ?? {};
   const endereco =
     [addr.poi_address, addr.house_number, addr.city].filter(Boolean).join(', ') || undefined;
-  const tel = addr.phone
-    ? `${addr.calling_code ? '+' + addr.calling_code + ' ' : ''}${addr.phone}`
-    : undefined;
+  // O telefone do cliente (o dono, 02/12/2026): a 99 manda o `calling_code` JÁ com o "+" ("+55") e o pedido saía
+  // "++55 21…" desde agosto. E desde 01/12 o `phone` vem igual ao número virtual da 99 (`common/telefone-da-99.ts`): sem o
+  // celular, fica o número virtual (sem o 0 da frente) para a tela e a via — o localizador vai junto no `raw`, como a
+  // central do iFood. Quem precisa do CELULAR (cadastro, WhatsApp, código sem internet) usa `contatoDa99(raw).celular`.
+  const contato = contatoDa99(raw);
+  const tel = contato.celular ?? contato.virtual ?? undefined;
   const totalCents =
     Number(
       raw?.price?.customer_need_paying_money ??

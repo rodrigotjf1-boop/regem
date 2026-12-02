@@ -32,6 +32,7 @@ import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
 import { lerValorDigitado } from '@/lib/valor-digitado';
 import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
+import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -1400,7 +1401,7 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
                 : <span title={`${p.clientePedidosCount} pedidos deste cliente`} className="ml-1.5 rounded-full bg-primary/15 px-1.5 align-middle text-[10px] font-bold text-primary">{p.clientePedidosCount}× pedidos</span>
             )}
           </p>
-          {p.clienteTelefone && <p className="text-xs text-muted-foreground">{p.clienteTelefone}</p>}
+          {textoDoTelefone(p) && <p className="break-words text-xs text-muted-foreground">{textoDoTelefone(p)}</p>}
           <p className="mt-0.5 text-xs text-muted-foreground">{endereco}</p>
           {/* A observação GERAL do pedido (mig 346): o recado do cliente, em destaque. */}
           {p.observacao && (

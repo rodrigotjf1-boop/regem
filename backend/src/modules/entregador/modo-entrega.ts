@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { sql } from 'drizzle-orm';
+import { contatoDa99 } from '../../common/telefone-da-99';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -80,9 +81,14 @@ export function entrega99(raw: unknown): { localizador: string | null; pagina: s
  */
 export function codigoOffline99(p: { canal?: unknown; clienteTelefone?: unknown; raw?: unknown }): { hash: string } | null {
   if (String(p.canal ?? '') !== '99food') return null;
+  // Só o CELULAR do cliente (`common/telefone-da-99.ts`): desde 01/12/2026 a 99 pode mandar só o número VIRTUAL no
+  // `phone` — os 4 últimos dele não são o código do cliente, e o app recusaria o código certo sem sinal. Sem o celular,
+  // só online (o erro fica do lado seguro).
   const end = rawObj(p.raw)?.receive_address ?? {};
-  const bruto = end?.phone != null && String(end.phone).trim() ? String(end.phone) : String(p.clienteTelefone ?? '');
-  if (bruto.includes('*')) return null;
+  const semNumeroNoPedido = !String(end?.phone ?? '').trim() && !String(end?.virtual_phone_number ?? '').trim();
+  // O pedido sem número nenhum da 99 (como antes): o telefone gravado, se não for mascarado.
+  const bruto = contatoDa99(p.raw).celular ?? (semNumeroNoPedido ? String(p.clienteTelefone ?? '') : '');
+  if (!bruto || bruto.includes('*')) return null;
   const digitos = bruto.replace(/\D/g, '');
   if (digitos.length < 8) return null;
   return { hash: createHash('sha256').update(digitos.slice(-4)).digest('hex') };
