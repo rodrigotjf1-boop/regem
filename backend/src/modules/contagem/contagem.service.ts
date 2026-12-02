@@ -823,12 +823,16 @@ export class ContagemService {
   // As leituras desta contagem que NÃO podem ajustar o estoque (auditoria do Estoque, rodada 2, 29/11/2026). Roda dentro
   // da transação, DEPOIS de `travarInsumos`: a outra contagem do mesmo insumo que gravava junto já terminou e é vista aqui.
   //
-  // (EST-R2-12) Leitura mais nova já aplicada: outra contagem concluída leu o MESMO insumo DEPOIS desta (e salvou antes).
+  // (EST-R2-12) Leitura mais nova já aplicada: outra contagem leu o MESMO insumo DEPOIS desta (e salvou antes).
   // A base desta (saldo no instante + ajustes posteriores, EST-E-01) só zera a diferença quando as duas leituras batem;
   // quando não batem, a atrasada desfazia a mais nova — 10 → 7 pela leitura de 10h15, depois 7 → 9 pela de 10h salva às
   // 10h30, com uma perda física no meio. A mais nova vale; esta fica no histórico e o produto pede nova conferência.
-  // A busca parte das execuções concluídas DEPOIS da abertura desta (uma leitura mais nova só pode estar nelas) e chega
-  // aos itens pelo índice de `execucao_id` — nada de varrer `contagem_item` da empresa inteira.
+  // A LEITURA GRAVADA NA LINHA vale, com a outra contagem ABERTA ou concluída (EST-R6-01, auditoria do Estoque, rodada 6): desde o
+  // EST-R4-07 a gravação parcial ajusta e a contagem segue aberta até o último produto — a busca olhava só as concluídas, e a lista B
+  // aberta (8 às 10h10, −2 lançado) era desfeita pela leitura de 9 às 10h da lista A (+1, o saldo voltava a 9). A conferência sem
+  // ajuste e a leitura que pediu recontagem também são leituras mais novas (como já valia na concluída): a atrasada não ajusta.
+  // A busca parte das execuções ABERTAS e das concluídas DEPOIS da abertura desta (uma leitura mais nova só pode estar nelas) e
+  // chega aos itens pelo índice de `execucao_id` — nada de varrer `contagem_item` da empresa inteira.
   //
   // (EST-R2-13) Produto contado marca a marca com venda ou produção ENTRE a primeira e a última marca: a baixa não diz a
   // marca, então nenhuma hora única serve de base para a soma (A contada antes da venda, B depois). Pede a recontagem
@@ -862,8 +866,8 @@ export class ContagemService {
         join contagem_lista l on l.id = e.lista_id and l.tenant_id = ${tenantId}
         join contagem_item ci on ci.execucao_id = e.id and ci.tenant_id = ${tenantId}
         join alvo a on a.item_id = ci.item_id and ci.contado_em > a.ate
-       where e.tenant_id = ${tenantId} and e.status = 'concluida' and e.id <> ${execId}
-         and e.concluida_em > ${abertura.toISOString()}::timestamptz
+       where e.tenant_id = ${tenantId} and e.id <> ${execId}
+         and (e.status = 'aberta' or (e.status = 'concluida' and e.concluida_em > ${abertura.toISOString()}::timestamptz))
          and ci.contado is not null
          ${lojaExec ? sql`and (l.unidade_id = ${lojaExec} or l.unidade_id is null)` : sql``}
     `);
