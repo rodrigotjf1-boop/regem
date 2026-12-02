@@ -20,6 +20,7 @@ import { ItensDaPerda, type MarcaDaPerda } from './itens-da-perda';
 import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
+import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 
 // Os canais em que quem manda no pedido é a plataforma: o Regem não altera (a mesma lista do servidor,
 // `CANAIS_SEM_ALTERACAO` em `backend/src/modules/pedido-alterado/pedido-alterado.ts`).
@@ -407,7 +408,7 @@ export function PedidoDetalhe({
               </p>
               <p className="font-medium">
                 {p.clienteNome ?? 'Cliente'}
-                {p.clienteTelefone ? <span className="font-normal text-muted-foreground"> · 📞 {p.clienteTelefone}</span> : null}
+                {textoDoTelefone(p) ? <span className="font-normal text-muted-foreground"> · 📞 {textoDoTelefone(p)}</span> : null}
               </p>
               {enderecoFmt && <p className="text-muted-foreground">📍 {enderecoFmt}{p.enderecoReferencia ? ` (${p.enderecoReferencia})` : ''}</p>}
               {/* A observação GERAL do pedido (mig 346): o recado do cliente ("interfone ruim, ligar ao chegar"). */}

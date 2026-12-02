@@ -29,6 +29,9 @@ import { serieDaSenha } from './serie-da-senha';
 import { retidosVencidos } from './totem-retido.query';
 import { MINUTOS_ALERTA_TOTEM, totemDinheiroAPagar } from './totem-a-pagar.query';
 import { motivoVendaDesfeita } from '../fiscal/nfce-totem';
+import { FiscalService } from '../fiscal/fiscal.service';
+import { documentoUtilizavel } from '../fiscal/destinatario';
+import { type CpfNaNota, type MotivoDaEquipe, documentoEscondido, passoDaNota } from './cpf-na-nota';
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ehServidorLocal } from '../../common/modo';
@@ -44,6 +47,7 @@ import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
 import { modoEntrega } from '../entregador/modo-entrega';
 import { telefoneE164 } from '../../common/telefone-e164';
+import { semCelularDa99, sqlSemCelularDa99 } from '../../common/telefone-da-99';
 import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-entregador';
 
 // Documento do cliente: guardamos só os dígitos, como a NFC-e exige. Formato inválido não é
@@ -239,6 +243,9 @@ export class DeliveryService {
     // A trava do pedido enquanto o cliente altera (mig 517): "Pronto", "Despachar" e "Entregar" recusam com ela valendo.
     // Opcional: os testes que montam o serviço sem ela seguem como antes.
     @Optional() private readonly travas?: PedidoTravaService,
+    // C14/E4, P1c (o CPF na nota pelo atendente): a nota da venda e a troca dela. Opcional: sem ele, a loja conta como "não emite
+    // pelo Regem" (o CPF fica no pedido e a equipe é avisada).
+    @Optional() private readonly fiscal?: FiscalService,
   ) {}
 
   private chegadaLocal?: ChegadaService;
@@ -1318,6 +1325,12 @@ export class DeliveryService {
       }
       return c?.id ?? null;
     }
+    // 99 SEM o celular (desde 01/12/2026 a 99 manda o número VIRTUAL no lugar — `common/telefone-da-99.ts`): o número virtual
+    // não é do cliente e a 99 o reaproveita entre clientes — virar cadastro por ele criava um cliente novo a cada pedido e,
+    // na volta do número, juntava clientes diferentes. A identidade passa a ser o `uid` da 99 (estável: 725 uids × 727
+    // celulares em 1.026 pedidos): o cadastro que um pedido anterior do mesmo uid já usava (o da época do celular) ou o
+    // cadastro do canal por (origem, origem_id), como o iFood; sem uid, não vincula.
+    if (canal === '99food' && semCelularDa99(row.raw)) return this.clienteDa99PeloUid(tenantId, row);
     // Canais de número real: identidade por telefone.
     const tel = DeliveryService.normTel(row.clienteTelefone);
     if (tel.length < 10) return null;
@@ -1340,6 +1353,47 @@ export class DeliveryService {
       }
     }
     return c?.id ?? null;
+  }
+
+  /**
+   * O cliente da 99 pelo `uid` (o pedido sem o celular — ver `resolverCliente`): (1) o cadastro do canal por (origem
+   * '99food', origem_id = uid); (2) o cadastro que o pedido mais recente do MESMO uid já usava (os pedidos antigos, com o
+   * celular, estão ligados ao cadastro por telefone — o histórico continua num lugar só); (3) um cadastro novo do canal, sem
+   * telefone. O índice único (tenant, origem, origem_id) segura a corrida de dois pedidos do mesmo cliente.
+   */
+  private async clienteDa99PeloUid(tenantId: string, row: typeof pedidoExterno.$inferSelect): Promise<string | null> {
+    const uid = String((row.raw as any)?.receive_address?.uid ?? '').trim();
+    if (!uid) return null;
+    const pelaOrigem = async () =>
+      (
+        await this.db
+          .select({ id: cliente.id })
+          .from(cliente)
+          .where(and(eq(cliente.tenantId, tenantId), eq(cliente.origem, '99food'), eq(cliente.origemId, uid)))
+      )[0]?.id ?? null;
+    const daOrigem = await pelaOrigem();
+    if (daOrigem) return daOrigem;
+    const r: any = await this.db.execute(sql`
+      select p.cliente_id::text as id
+        from pedido_externo p
+       where p.tenant_id = ${tenantId}::uuid and p.canal = '99food' and p.id <> ${row.id}::uuid
+         and p.cliente_id is not null
+         and p.raw->'receive_address'->>'uid' = ${uid}
+         and not ${sqlSemCelularDa99(sql`p.raw`)}
+       order by p.criado_em desc
+       limit 1`);
+    const anterior = ((r?.rows ?? r ?? [])[0]?.id as string | undefined) ?? null;
+    if (anterior) return anterior;
+    try {
+      const [c] = await this.db
+        .insert(cliente)
+        .values({ tenantId, telefone: null, nome: row.clienteNome ?? null, origem: '99food', origemId: uid })
+        .returning({ id: cliente.id });
+      return c?.id ?? null;
+    } catch {
+      // Corrida: outro pedido do mesmo cliente criou o cadastro agora (índice único por origem) — rebusca.
+      return pelaOrigem();
+    }
   }
 
   private async vincularCliente(tenantId: string, row: typeof pedidoExterno.$inferSelect) {
@@ -2358,7 +2412,14 @@ export class DeliveryService {
    */
   static podeFalarPeloWhatsapp(ped: { canal?: unknown; tipo?: unknown; raw?: unknown }, cliente99Ligado: boolean): boolean {
     if (DeliveryService.podeAvisarPeloWhatsapp(ped?.canal)) return true;
-    return cliente99Ligado && String(ped?.canal ?? '') === '99food' && modoEntrega(ped ?? {}) === 'propria_canal';
+    // Só com o CELULAR do cliente (o dono, 02/12/2026): desde 01/12 a 99 pode mandar só o número virtual — ele não é do
+    // cliente nem tem WhatsApp, e o "saiu" ia para ele (`common/telefone-da-99.ts`). Sem o celular, o chat da 99.
+    return (
+      cliente99Ligado &&
+      String(ped?.canal ?? '') === '99food' &&
+      modoEntrega(ped ?? {}) === 'propria_canal' &&
+      !semCelularDa99(ped?.raw)
+    );
   }
 
   /**
@@ -4073,6 +4134,123 @@ export class DeliveryService {
     return !!versao && compararVersao(versao, VERSAO_MINIMA_DA_TRAVA) >= 0;
   }
 
+  /** Esta loja emite NFC-e pelo Regem agora? (CPF-5 — sem o serviço fiscal, não.) */
+  async lojaEmiteNota(tenantId: string, unidadeId: string | null): Promise<boolean> {
+    return this.fiscal ? this.fiscal.emiteNotaNaLoja(tenantId, unidadeId) : false;
+  }
+
+  /**
+   * C14/E4, P1c — O CPF NA NOTA do pedido já feito, pedido pelo cliente ao atendente (CPF-1 a CPF-5 do
+   * `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026; a regra sem banco em `cpf-na-nota.ts`):
+   *  • o cadastro do cliente recebe o documento sempre (o próximo pedido já leva — como o checkout do cardápio);
+   *  • a loja que não emite pelo Regem: o documento fica no pedido e a equipe é avisada (CPF-5 — quem avisa é quem chama);
+   *  • a venda ainda sem nota: o documento fica no pedido e a nota que sair o leva (a emissão lê o pedido NAQUELA hora). A nota
+   *    pode sair no meio (o aceite emite): confere de novo pela nota que vale depois de gravar;
+   *  • a nota autorizada sem ele, até 30 minutos e com `trocarANota` (o ajuste da loja): cancela e emite de novo
+   *    (`FiscalService.trocarNotaPeloCpf`); depois do prazo, fica como está (CPF-4); a SEFAZ recusou ou calou, a equipe;
+   *  • a loja com o servidor ligado (V53): a nota é emitida lá e a cópia do pedido daqui é sobrescrita pela dele — nada se grava
+   *    no pedido desta cópia; com nota pelo Regem, a troca fica com a equipe até a fase seguinte (a troca no servidor da loja).
+   * Nunca troca a nota de pedido cancelado nem de canal que tem a própria nota (iFood, 99). Auditoria com o documento escondido.
+   */
+  async cpfNaNota(
+    tenantId: string,
+    pedidoId: string,
+    dto: { documento: string; trocarANota: boolean; origem: 'robo' | 'equipe'; atorId?: string | null },
+  ): Promise<CpfNaNota> {
+    const documento = soDigitos(dto?.documento);
+    if (!documentoUtilizavel(documento))
+      throw new BadRequestException({ statusCode: 400, code: 'DOCUMENTO_INVALIDO', message: 'CPF ou CNPJ inválido: confira os números.' });
+    const ped = await this.carregar(tenantId, pedidoId);
+    if (!podeAlterarNoCanal(ped.canal))
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'CANAL_SEM_ALTERACAO',
+        message: `Pedido do ${ROTULO_DO_CANAL[String(ped.canal).toLowerCase()] ?? ped.canal}: a nota é com a plataforma.`,
+      });
+    if (ped.status === 'cancelado') throw new ConflictException({ statusCode: 409, code: 'PEDIDO_CANCELADO', message: 'O pedido foi cancelado: não tem nota.' });
+
+    const escondido = documentoEscondido(documento);
+    const base = { numero: ped.numero != null ? String(ped.numero) : null, escondido };
+    if (ped.clienteId)
+      await this.db.update(cliente).set({ cpf: documento }).where(and(eq(cliente.id, ped.clienteId), eq(cliente.tenantId, tenantId)));
+    const gravarNoPedido = () =>
+      this.db
+        .update(pedidoExterno)
+        .set({ documentoCliente: documento, updatedAt: new Date() })
+        .where(and(eq(pedidoExterno.id, ped.id), eq(pedidoExterno.tenantId, tenantId)));
+    const equipe = (motivo: MotivoDaEquipe, detalhe: string): CpfNaNota => ({ ...base, situacao: 'equipe', motivo, detalhe });
+
+    const emite = this.fiscal ? await this.fiscal.emiteNotaNaLoja(tenantId, ped.unidadeId ?? null) : false;
+    const comServidor = !ehServidorLocal() && (await edgeAtivo(this.db, tenantId, ped.unidadeId ?? null));
+    let r: CpfNaNota;
+    if (comServidor) {
+      r = emite
+        ? equipe('servidor', 'A nota é emitida pelo servidor da loja: até 30 minutos depois de emitida, cancele em Fiscal › Notas e emita de novo (o CPF já está no cadastro do cliente).')
+        : { ...base, situacao: 'sem_nota_regem' };
+    } else if (!emite || !this.fiscal) {
+      await gravarNoPedido();
+      r = { ...base, situacao: 'sem_nota_regem' };
+    } else {
+      const fiscal = this.fiscal;
+      const notaDe = async (comandaId: string | null) => (comandaId ? fiscal.notaVigenteDaVenda(tenantId, comandaId) : null);
+      const opts = { trocar: dto.trocarANota === true, agora: new Date() };
+      let comandaId: string | null = ped.comandaId ?? null;
+      let nota = await notaDe(comandaId);
+      let passo = passoDaNota(nota, documento, opts);
+      if (passo === 'gravar') {
+        await gravarNoPedido();
+        // A nota pode ter saído enquanto gravava (o aceite emite e lê o pedido): vale a que existe agora.
+        comandaId = comandaId ?? (await this.carregar(tenantId, ped.id)).comandaId ?? null;
+        nota = await notaDe(comandaId);
+        passo = passoDaNota(nota, documento, { ...opts, agora: new Date() });
+        if (passo === 'ja_estava') passo = 'gravar';
+      }
+      if (passo === 'gravar') r = { ...base, situacao: 'gravado' };
+      else if (passo === 'ja_estava') {
+        await gravarNoPedido();
+        r = { ...base, situacao: 'ja_estava' };
+      } else if (passo === 'prazo') r = { ...base, situacao: 'prazo', emitidaEm: (nota as any).emitidaEm.toISOString() };
+      else {
+        await gravarNoPedido();
+        if (passo === 'andamento')
+          r = equipe('nota_em_andamento', `A NFC-e nº ${nota!.numero} está ${nota!.status === 'contingencia' ? 'em contingência' : 'sem resposta da SEFAZ'}: confira em Fiscal › Notas antes de trocar.`);
+        else if (passo === 'desligada')
+          r = equipe('troca_desligada', `O atendente não troca a nota (ajuste desligado): até 30 minutos depois de emitida, cancele a NFC-e nº ${nota!.numero} em Fiscal › Notas e emita de novo.`);
+        else {
+          const t = await fiscal.trocarNotaPeloCpf(tenantId, dto.atorId ?? null, comandaId as string, nota!.id, { prazoMs: 20_000 });
+          if (t.situacao === 'trocada')
+            r = { ...base, situacao: 'trocada', cancelada: t.cancelada, nova: { numero: t.nova.numero, serie: t.nova.serie, qrcode: t.nova.qrcode } };
+          else if (t.situacao === 'sem_nota_nova')
+            r = equipe('sem_nota_nova', `A NFC-e nº ${t.cancelada.numero} foi cancelada e a nova não saiu (${t.motivo}): emita a nota de novo em Fiscal › Notas — a venda está sem nota.`);
+          else if (t.semResposta)
+            r = equipe('sefaz_sem_resposta', `A SEFAZ não respondeu ao cancelamento da NFC-e nº ${nota!.numero}: o sistema confere sozinho. Se ela ficar cancelada, emita a nota de novo em Fiscal › Notas.`);
+          else r = equipe('sefaz_recusou', `A SEFAZ não cancelou a NFC-e nº ${nota!.numero} (${t.motivo}): a nota de antes continua valendo.`);
+        }
+      }
+    }
+    await this.auditoria
+      ?.registrar({
+        tenantId,
+        unidadeId: ped.unidadeId ?? null,
+        atorId: dto.atorId ?? null,
+        atorPerfil: null,
+        tipo: 'delivery',
+        acao: 'cpf_na_nota',
+        entidadeTipo: 'pedido_externo',
+        entidadeId: ped.id,
+        detalhe: {
+          pedido: ped.numero ?? null,
+          documento: escondido,
+          situacao: r.situacao,
+          ...(r.situacao === 'equipe' ? { motivo: r.motivo } : {}),
+          ...(r.situacao === 'trocada' ? { notaCancelada: r.cancelada.numero, notaNova: r.nova.numero } : {}),
+        },
+        origem: dto.origem === 'robo' ? 'robo' : 'web',
+      })
+      .catch((e: any) => this.logger.warn(`auditoria do CPF na nota (pedido ${ped.id}): ${e?.message ?? e}`));
+    return r;
+  }
+
   /**
    * A versão do servidor desta loja que mandou sinal nos últimos minutos (o mesmo prazo do "servidor ligado"). Lê as DUAS
    * fontes do `edgeAtivo` (ERR-626): o estado AO VIVO (`edge_status`, uma linha por servidor, a cada batida) e o histórico
@@ -4993,6 +5171,8 @@ export class DeliveryService {
         .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
       if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
       if (ped.status !== 'despachado') return { saiu: false, motivo: 'o pedido já não está a caminho' };
+      // Só para o CELULAR do cliente: o número virtual da 99 não é dele nem tem WhatsApp (`common/telefone-da-99.ts`).
+      if (semCelularDa99(ped.raw)) return { saiu: false, motivo: 'a 99 não mandou o celular do cliente (só o número virtual)' };
       const p = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
       const link = ped.rastreioToken ? { url: `${this.basePublica()}/r/${ped.rastreioToken}`, rotulo: 'Acompanhar entrega' } : null;
       return await this.enviarPeloWhatsappDaLoja(tenantId, p, 'saiu_entrega', link);

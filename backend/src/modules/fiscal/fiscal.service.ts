@@ -102,6 +102,7 @@ import { assinarInutNFe, assinarEvento } from './assinatura';
 import { fiscalInutilizacao } from '../../db/schema';
 import { hojeISO } from '../../common/data';
 import { montarNfeProc } from './sefaz/autorizacao';
+import { JUSTIFICATIVA_DO_CPF, type NotaVigente, type TrocaDaNota, documentoDoDestinatario } from './troca-da-nota';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -2496,6 +2497,83 @@ export class FiscalService {
       .where(and(eq(notaFiscal.id, nota.id), eq(notaFiscal.status, 'autorizada')))
       .returning();
     return row;
+  }
+
+  // ===== C14/E4, P1c — O CPF NA NOTA PELO ATENDENTE (`mockups/regem-forma-pagamento-cpf.html`, CPF-3 a CPF-5) =====
+
+  /** Esta loja emite NFC-e pelo Regem agora? A configuração fiscal ativa — a mesma leitura do `emitirSeAtivo`. */
+  async emiteNotaNaLoja(tenantId: string, unidadeId: string | null): Promise<boolean> {
+    const cfg = await this.configRaw(tenantId, unidadeId ?? null);
+    return cfg?.ativo === true;
+  }
+
+  /**
+   * A nota que vale da venda — a MESMA escolha do `emitir` (a que tem documento antes da pendente) — com o documento do
+   * destinatário que foi à SEFAZ (do XML). `null` = a venda ainda não tem nota.
+   */
+  async notaVigenteDaVenda(tenantId: string, comandaId: string): Promise<NotaVigente | null> {
+    const [n] = await this.db
+      .select()
+      .from(notaFiscal)
+      .where(
+        and(
+          eq(notaFiscal.tenantId, tenantId),
+          eq(notaFiscal.comandaId, comandaId),
+          inArray(notaFiscal.status, ['autorizada', 'contingencia', 'pendente']),
+        ),
+      )
+      .orderBy(sql`(status = 'pendente')`, sql`created_at desc`)
+      .limit(1);
+    if (!n) return null;
+    return {
+      id: n.id,
+      numero: n.numero,
+      serie: n.serie,
+      status: n.status as NotaVigente['status'],
+      emitidaEm: new Date((n.emitidaEm ?? n.createdAt) as any),
+      documento: documentoDoDestinatario(n.xml),
+    };
+  }
+
+  /**
+   * CPF-3: cancela a nota autorizada da venda (dentro dos 30 minutos) e emite a NOVA, que lê o CPF que o pedido acabou de
+   * receber. A nova só depois de a SEFAZ REGISTRAR o cancelamento; sem impressão na loja (o DANFE em papel já saiu com o
+   * pedido — o cliente recebe o link da nota nova). Nunca lança: o resultado diz o que aconteceu (`TrocaDaNota`).
+   */
+  async trocarNotaPeloCpf(
+    tenantId: string,
+    atorId: string | null,
+    comandaId: string,
+    notaId: string,
+    opts: { prazoMs?: number } = {},
+  ): Promise<TrocaDaNota> {
+    let cancelada: any;
+    try {
+      cancelada = await this.cancelar(tenantId, atorId, notaId, JUSTIFICATIVA_DO_CPF, { prazoMs: opts.prazoMs });
+    } catch (e: any) {
+      return {
+        situacao: 'nao_cancelou',
+        motivo: String(e?.message ?? e).slice(0, 300),
+        semResposta: e instanceof ServiceUnavailableException,
+      };
+    }
+    // A gravação condicional do `cancelar` não acha a nota se outro caminho a mudou junto: vale o que está no banco.
+    const [noBanco] = await this.db.select().from(notaFiscal).where(and(eq(notaFiscal.id, notaId), eq(notaFiscal.tenantId, tenantId)));
+    if ((cancelada?.status ?? noBanco?.status) !== 'cancelada' || noBanco?.status !== 'cancelada')
+      return { situacao: 'nao_cancelou', motivo: 'A nota não ficou cancelada na SEFAZ.', semResposta: false };
+    const antes = { numero: noBanco.numero, serie: noBanco.serie };
+    try {
+      const nova: any = await this.emitir(tenantId, atorId, comandaId, { imprimirNaLoja: false, prazoAutorizacaoMs: opts.prazoMs });
+      if (nova?.status === 'autorizada' || nova?.status === 'contingencia')
+        return {
+          situacao: 'trocada',
+          cancelada: antes,
+          nova: { id: nova.id, numero: nova.numero, serie: nova.serie, status: nova.status, qrcode: nova.qrcode ?? null },
+        };
+      return { situacao: 'sem_nota_nova', cancelada: antes, motivo: `A nota nova ficou "${nova?.status ?? 'sem situação'}".` };
+    } catch (e: any) {
+      return { situacao: 'sem_nota_nova', cancelada: antes, motivo: String(e?.message ?? e).slice(0, 300) };
+    }
   }
 
   /** Nota simulada: cancela pelo transmissor simulado (só existe em homologação). */

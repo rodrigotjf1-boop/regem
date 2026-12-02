@@ -241,7 +241,7 @@ type Resposta = {
   cheguei?: { ativo: boolean; perguntarOnde: boolean; todasTelas: boolean; deNovoMin: number; temCardapio: boolean };
   minutosDeNovoCheguei?: number[];
   repetido?: { ativo: boolean; minutos: number; temCardapio: boolean; janelas?: number[] };
-  alterado?: { som: string; sons?: string[]; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean };
+  alterado?: { som: string; sons?: string[]; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean };
   ponte?: AjusteDaPonte | null;
   gestorWa?: GrupoDoWhatsapp | null;
   // O copiloto (mig 376): ligado na empresa; disponível = a distribuição ligou o modelo.
@@ -332,6 +332,7 @@ const paraValores = (r: Resposta): Valores => ({
   ...(typeof r.alterado?.roboCobraPix === 'boolean' ? { alteradoRoboPix: r.alterado.roboCobraPix } : {}),
   ...(typeof r.alterado?.clienteCancela === 'boolean' ? { alteradoClienteCancela: r.alterado.clienteCancela } : {}),
   ...(typeof r.alterado?.roboMudaForma === 'boolean' ? { alteradoMudaForma: r.alterado.roboMudaForma } : {}),
+  ...(typeof r.alterado?.roboTrocaNotaCpf === 'boolean' ? { alteradoTrocaNotaCpf: r.alterado.roboTrocaNotaCpf } : {}),
   ...(r.cheguei?.temCardapio
     ? {
         chegueiAtivo: r.cheguei.ativo,
@@ -882,6 +883,19 @@ export function AjustesDoAtendimento() {
             },
           ]
         : []),
+      // C14/E4, P1c (CPF-3; mig 539; `mockups/regem-forma-pagamento-cpf.html`, aba "Ajustes", aprovado em 01/12/2026): nasce LIGADO.
+      ...(typeof resp?.alterado?.roboTrocaNotaCpf === 'boolean'
+        ? [
+            {
+              id: 'alteradoTrocaNotaCpf',
+              rotulo: 'O atendente troca a nota para pôr o CPF',
+              tipo: 'chave' as const,
+              ajuda:
+                'Ligado: quando o cliente pede o CPF na nota de um pedido já feito e a nota emitida pelo Regem saiu sem ele há menos de 30 minutos, o atendente cancela a nota e emite de novo com o CPF. Desligado: o CPF fica no pedido e a troca da nota vai para a equipe (Atendimento). Antes de a nota sair, o CPF entra sempre no pedido; depois de 30 minutos, a nota não pode mais ser trocada.',
+              palavras: 'cpf nota fiscal nfc-e cupom fiscal cancelar emitir trocar documento cliente atendente whatsapp robô',
+            },
+          ]
+        : []),
       {
         id: 'alteradoSom',
         rotulo: 'Som do KDS no pedido alterado',
@@ -1329,7 +1343,7 @@ export function AjustesDoAtendimento() {
     const cheguei: Record<string, unknown> = {};
     const repetido: Record<string, unknown> = {};
     const pausa: { minutos?: number; som?: string; mensagem?: string | null; audio?: boolean } = {}; // "Pausa dos pedidos" (F2–F4, migs 393/394/396)
-    let alterado: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean } | null = null;
+    let alterado: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean } | null = null;
     const gestorWa: Record<string, boolean | number | null> = {};
     let copiloto: { ligado: boolean } | null = null;
     let fotos: { ler?: boolean; printAjuda?: boolean } | null = null;
@@ -1470,6 +1484,10 @@ export function AjustesDoAtendimento() {
       }
       if (k === 'alteradoMudaForma') {
         alterado = { ...(alterado ?? {}), roboMudaForma: valores[k] === true };
+        continue;
+      }
+      if (k === 'alteradoTrocaNotaCpf') {
+        alterado = { ...(alterado ?? {}), roboTrocaNotaCpf: valores[k] === true };
         continue;
       }
       if (k === 'alteradoClienteCancela') {

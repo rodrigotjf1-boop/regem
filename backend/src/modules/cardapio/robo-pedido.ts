@@ -53,7 +53,15 @@ export type Meio = 'dinheiro' | 'cartao';
  * Fica no jsonb do pagamento (sem coluna nova): a forma (`forma = ''`) pode ainda não ter sido escolhida.
  */
 export type BeneficiosDoCarrinho = { usarCashback?: boolean; cupom?: string | null; resgateId?: string | null; premioDecidido?: boolean };
-export type PagamentoDoCarrinho = { forma: string; trocoPara: number | null; semTroco: boolean; meio?: Meio | null; beneficios?: BeneficiosDoCarrinho };
+// `cpf` (C14/E4, P1c): o CPF ou CNPJ que o cliente pediu na nota (só dígitos, conferido) — vai no `receberPedido`.
+export type PagamentoDoCarrinho = {
+  forma: string;
+  trocoPara: number | null;
+  semTroco: boolean;
+  meio?: Meio | null;
+  beneficios?: BeneficiosDoCarrinho;
+  cpf?: string | null;
+};
 
 /** As decisões dos benefícios do carrinho (vazio quando nada foi dito). */
 export const beneficiosDe = (pg: unknown): BeneficiosDoCarrinho => {

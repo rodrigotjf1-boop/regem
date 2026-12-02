@@ -17,6 +17,7 @@ import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-
 import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv/clientes-esperando';
 import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
 import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-aguarda';
+import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -478,7 +479,7 @@ function PedidoCard({
           )}
           <p className="mt-1 truncate text-sm font-medium">{p.clienteNome || 'Cliente'}</p>
           {p.clienteTelefone && (
-            <p className="truncate text-xs text-muted-foreground">{p.clienteTelefone}</p>
+            <p className="break-words text-xs text-muted-foreground">{textoDoTelefone(p)}</p>
           )}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">

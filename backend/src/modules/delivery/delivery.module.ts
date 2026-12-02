@@ -12,6 +12,7 @@ import { SyncTokenGuard } from '../sync/sync-token.guard';
 import { CredencialDoTotemGuard } from '../integracao-api/credencial-totem.guard';
 import { EquipamentoModule } from '../equipamento/equipamento.module';
 import { VendasModule } from '../vendas/vendas.module';
+import { FiscalModule } from '../fiscal/fiscal.module';
 import { ProducaoPedidoModule } from '../producao-pedido/producao-pedido.module';
 import { CashbackModule } from '../cashback/cashback.module';
 import { FidelidadeModule } from '../fidelidade/fidelidade.module';
@@ -46,6 +47,7 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     ChegadaModule, // "Cheguei" na retirada (mig 354): a marca da Retirada e o botão no aviso de pronto
     OrzuniModule, // F5 da pausa: a pausa da loja no iFood pelo Orzuni (`OrzuniPausaService`)
     PedidoTravaModule, // a trava do pedido enquanto o cliente altera (mig 517): "Pronto"/"Despachar" recusam com ela
+    FiscalModule, // C14/E4, P1c: o CPF na nota pelo atendente — a nota da venda e a troca dela (`DeliveryService.cpfNaNota`)
   ],
   controllers: [DeliveryController, DespachoPublicoController, DeliveryLojaController,
     EntregadoresAoVivoController],
