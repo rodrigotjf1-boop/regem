@@ -808,6 +808,144 @@ try {
     assert.match(paginaDasOrdens, /c\.pendencias \? lerPaginas\(buscarOrdens, PENDENTES, c\.pendencias\)/);
   });
 
+  // EST-R6-04: a tela de mentira com os MESMOS callbacks da página (`carregar` e `mostrarMais`), ligada às leituras pelo helper que
+  // a PÁGINA usa (`const ler = useRef(<helper>()).current`) — com a página antiga (um `soAMaisNova` só), o cenário reproduz o defeito.
+  const quadroDeTeste = () => {
+    const fabrica = /const ler = useRef\((\w+)\(\)\)\.current;/.exec(paginaDasOrdens)?.[1];
+    assert.ok(fabrica && typeof L[fabrica] === 'function', 'a página cria as leituras por um helper de leitura-mais-nova');
+    const ler = L[fabrica]();
+    const carga = ler.carregar ?? ler;
+    const mais = ler.continuar ?? ler;
+    // A tela com 30 dias: 20 mil abertas (aqui 2), o cursor do "Mostrar mais" e as encerradas de 30 dias.
+    const tela = { abertas: ['a1', 'a2'], continuar: { pendencias: 'c30', abertas: '' }, encerradas: ['enc 5 dias', 'enc 20 dias'], periodoLido: '30', erro: '', toast: '' };
+    const carregar = (dias, d) => {
+      tela.erro = '';
+      return carga(() => d.p, ([abertas, continuar, encerradas]) => Object.assign(tela, { abertas, continuar, encerradas, periodoLido: dias }), (e) => (tela.erro = e.message));
+    };
+    const mostrarMais = (d) =>
+      mais(() => d.p, ([linhas, continuar]) => Object.assign(tela, { abertas: [...tela.abertas, ...linhas], continuar }), (e) => (tela.toast = e.message));
+    return { tela, carregar, mostrarMais };
+  };
+  const de7Dias = [['b1', 'b2'], { pendencias: 'c7', abertas: '' }, ['enc 5 dias']];
+  const paginaDaLista30 = [['a3'], { pendencias: '', abertas: '' }];
+
+  await caso('EST-R6-04: 30 dias com "Mostrar mais" disponível → escolher 7 e tocar "Mostrar mais" antes da resposta: 7 dias aparece nas DUAS ordens de resposta', async () => {
+    // (a) A página de abertas chega DEPOIS da carga de 7 dias (o caso do auditor): a carga pinta; a página da lista velha é descartada.
+    {
+      const { tela, carregar, mostrarMais } = quadroDeTeste();
+      const d7 = adiada();
+      const dm = adiada();
+      const r7 = carregar('7', d7);
+      const rm = mostrarMais(dm);
+      d7.ok(de7Dias);
+      await r7;
+      dm.ok(paginaDaLista30);
+      await rm;
+      assert.deepEqual(tela.encerradas, ['enc 5 dias'], 'as encerradas de 7 dias'); // antes: as de 30 dias
+      assert.equal(tela.periodoLido, '7'); // antes: '30' com o seletor em 7
+      assert.deepEqual(tela.abertas, ['b1', 'b2'], 'a página do cursor da lista de 30 não entra na lista nova');
+      assert.deepEqual(tela.continuar, { pendencias: 'c7', abertas: '' }, 'o cursor é o da lista que está na tela');
+    }
+    // (b) A página chega ANTES: entra na lista que ainda está na tela; a carga de 7 dias, depois, pinta por cima.
+    {
+      const { tela, carregar, mostrarMais } = quadroDeTeste();
+      const d7 = adiada();
+      const dm = adiada();
+      const r7 = carregar('7', d7);
+      const rm = mostrarMais(dm);
+      dm.ok(paginaDaLista30);
+      await rm;
+      assert.deepEqual(tela.abertas, ['a1', 'a2', 'a3']);
+      d7.ok(de7Dias);
+      await r7;
+      assert.deepEqual([tela.encerradas, tela.periodoLido, tela.abertas], [['enc 5 dias'], '7', ['b1', 'b2']]); // antes: 30 dias
+    }
+    // (c) A ordem inversa dos cliques ("Mostrar mais" e depois 7): 7 dias aparece nas duas ordens de resposta.
+    for (const paginaPrimeiro of [true, false]) {
+      const { tela, carregar, mostrarMais } = quadroDeTeste();
+      const d7 = adiada();
+      const dm = adiada();
+      const rm = mostrarMais(dm);
+      const r7 = carregar('7', d7);
+      if (paginaPrimeiro) { dm.ok(paginaDaLista30); await rm; d7.ok(de7Dias); await r7; } else { d7.ok(de7Dias); await r7; dm.ok(paginaDaLista30); await rm; }
+      assert.deepEqual([tela.encerradas, tela.periodoLido, tela.abertas], [['enc 5 dias'], '7', ['b1', 'b2']], `página primeiro: ${paginaPrimeiro}`);
+    }
+  });
+
+  await caso('EST-R6-04: o erro e a recarga — a falha da carga de 7 dias aparece; a falha da página da lista velha não; a recarga depois de uma ação também prende o cursor', async () => {
+    // A carga de 7 FALHA com a página em voo: o erro aparece (antes era descartado e a tela seguia em 30 dias, seletor em 7).
+    {
+      const { tela, carregar, mostrarMais } = quadroDeTeste();
+      const d7 = adiada();
+      const dm = adiada();
+      const r7 = carregar('7', d7);
+      const rm = mostrarMais(dm);
+      d7.falha(new Error('503 nas ordens'));
+      await r7;
+      assert.equal(tela.erro, '503 nas ordens');
+      dm.ok(paginaDaLista30);
+      await rm;
+    }
+    // A página da lista de 30 FALHA depois de a de 7 pintar: o erro dela não vira aviso (o cursor nem é mais o da tela).
+    {
+      const { tela, carregar, mostrarMais } = quadroDeTeste();
+      const d7 = adiada();
+      const dm = adiada();
+      const r7 = carregar('7', d7);
+      const rm = mostrarMais(dm);
+      d7.ok(de7Dias);
+      await r7;
+      dm.falha(new Error('sem rede'));
+      await rm;
+      assert.equal(tela.toast, '');
+      assert.equal(tela.periodoLido, '7');
+    }
+    // A página falha com a lista dela AINDA na tela: o aviso aparece.
+    {
+      const { tela, mostrarMais } = quadroDeTeste();
+      const dm = adiada();
+      const rm = mostrarMais(dm);
+      dm.falha(new Error('sem rede'));
+      await rm;
+      assert.equal(tela.toast, 'sem rede');
+    }
+    // A recarga depois de uma ação (`recarregar` = a mesma carga, no período de agora) com uma página em voo: a página velha sai.
+    {
+      const { tela, carregar, mostrarMais } = quadroDeTeste();
+      const dm = adiada();
+      const rm = mostrarMais(dm);
+      const dr = adiada();
+      const rr = carregar('30', dr);
+      dr.ok([['a1', 'a2', 'nova'], { pendencias: 'c30b', abertas: '' }, ['enc 5 dias', 'enc 20 dias']]);
+      await rr;
+      dm.ok(paginaDaLista30);
+      await rm;
+      assert.deepEqual(tela.abertas, ['a1', 'a2', 'nova']);
+      assert.deepEqual(tela.continuar, { pendencias: 'c30b', abertas: '' });
+    }
+    // A página: a carga e o "Mostrar mais" pelas duas filas do mesmo helper.
+    const carga = paginaDasOrdens.slice(paginaDasOrdens.indexOf('const carregar = useCallback('), paginaDasOrdens.indexOf('async function mostrarMais('));
+    const maisDaPagina = paginaDasOrdens.slice(paginaDasOrdens.indexOf('async function mostrarMais('), paginaDasOrdens.indexOf('useEffect('));
+    assert.match(paginaDasOrdens, /const ler = useRef\(cargaComContinuacao\(\)\)\.current;/);
+    assert.match(carga, /return ler\.carregar\(/);
+    assert.match(maisDaPagina, /await ler\.continuar\(/);
+  });
+
+  await caso('EST-R6-04 (contrato das páginas): 500 ordens e depois um OBJETO no lugar da página seguinte → erro, não "chegou ao fim com 500"', async () => {
+    const lote = Array.from({ length: OP.LIMITE }, (_, i) => ({ id: `o${i}`, cursor: `c${i}` }));
+    let vez = 0;
+    const buscar = async () => (vez++ === 0 ? lote : { mensagem: 'formato inesperado' });
+    await assert.rejects(() => OP.lerPaginas(buscar, 'situacao=abertas'), /formato inesperado/); // antes: { linhas: 500, completo: true }
+    // O controle: com a lista certa, as 501.
+    let v2 = 0;
+    const certo = async () => (v2++ === 0 ? lote : [{ id: 'o500', cursor: 'c500' }]);
+    const r = await OP.lerPaginas(certo, 'situacao=abertas');
+    assert.equal(r.linhas.length, OP.LIMITE + 1);
+    assert.equal(r.completo, true);
+    // As encerradas também passam pela régua da lista.
+    assert.match(paginaDasOrdens, /situacao=encerradas[^\n]*\.then\(listaDaResposta\)/);
+  });
+
   await caso('EST-R5-06: 30 dias e logo 7 — a resposta de 30 chegando DEPOIS não pinta, e o rótulo é o do período que a tela mostra', async () => {
     // O cenário do auditor com o mesmo `soAMaisNova` da página: a de 7 volta primeiro ([5 dias]); a de 30 ([5, 20 dias]) depois.
     const lerOrdens = L.soAMaisNova();
@@ -833,9 +971,10 @@ try {
     await e30;
     assert.equal(tela.erro, '');
     // A página: as TRÊS leituras numa vez só de `ler`; o rótulo pelo período lido; a releitura depois da ação pelo período de AGORA.
-    assert.match(paginaDasOrdens, /const ler = useRef\(soAMaisNova\(\)\)\.current;/);
+    // (Rodada 6, EST-R6-04: a fila da carga é a `ler.carregar` do `cargaComContinuacao`, um `soAMaisNova` só para as cargas.)
+    assert.match(paginaDasOrdens, /const ler = useRef\(cargaComContinuacao\(\)\)\.current;/);
     const carga = paginaDasOrdens.slice(paginaDasOrdens.indexOf('const carregar = useCallback('), paginaDasOrdens.indexOf('async function mostrarMais('));
-    assert.match(carga, /return ler\(/);
+    assert.match(carga, /return ler\.carregar\(/);
     assert.match(carga, /lerPaginas\(buscarOrdens, PENDENTES\)/);
     assert.match(carga, /situacao=encerradas/);
     assert.match(carga, /setPeriodoLido\(dias\);/);
