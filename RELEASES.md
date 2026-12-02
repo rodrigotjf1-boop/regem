@@ -14,8 +14,9 @@
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
 - **Atendente — as correções da 2ª rodada da avaliação (02/12; sem migration; instruções .f56; ERR-1209 e ERR-1210).** A escolha
-  manhã × noite do horário dito ao atendente decide pelo horário da loja (pergunta quando as duas cabem). Vai no `.zip` sem efeito
-  na loja (o atendente roda na nuvem). **Não pede `.exe` nem APK.**
+  manhã × noite do horário dito ao atendente decide pelo horário da loja (pergunta quando as duas cabem). E o uso por empresa no
+  Console (o contador reconta 30 dias na primeira volta; ERR-1211). Vai no `.zip` sem efeito na loja (o atendente e o contador
+  rodam na nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — as correções da 1ª rodada da avaliação (02/12; sem migration; instruções .f55; ERR-1204 a ERR-1208).** Vai no
   `.zip` sem efeito na loja: o atendente, a consulta de pedidos do robô e a avaliação rodam na nuvem. **Não pede `.exe` nem APK.**
 - **Auditoria do Edge, rodada 1 do prompt único (02/12; sem migration; ERR-1201 a ERR-1203, LIC-742 e LIC-743). PEDE `.exe`.**

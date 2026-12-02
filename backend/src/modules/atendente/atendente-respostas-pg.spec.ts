@@ -6,7 +6,7 @@ import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AtendenteRespostasService, conversaDoRegistro } from './atendente-respostas.service';
 import { respostasDoAtendente, usoDoAtendentePorEmpresa } from '../atendimento/desempenho-do-atendente';
-import { apagarContadorVelho, primeiroDiaRecalculado, recalcularContador } from '../atendimento/contador-do-atendente';
+import { ContadorDoAtendenteService, apagarContadorVelho, primeiroDiaRecalculado, recalcularContador } from '../atendimento/contador-do-atendente';
 import { dataNoFuso } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -254,6 +254,39 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
       ['Uso I', 9, 4, 5],
       ['Uso J (fica de fora)', 7, 0, 1],
     ]);
+
+    // ERR-1211: o caso de um dia SEM conversas no contador (3 dias atrás) não conta — antes somava contra as conversas de hoje.
+    await pool.query(
+      `insert into atendimento_chamado (tenant_id, tipo, telefone, detalhe, criado_em)
+       values ($1, 'humano', '5521944440003', '{"robo": {"resumo": "z"}}'::jsonb, now() - interval '3 days')`,
+      [t],
+    );
+    expect((await usoDoAtendentePorEmpresa(db, 7, [fora])).find((u) => u.tenantId === t)).toMatchObject({ conversas: 4, passaram: 1, resolveuSozinhoPct: 75 });
+  });
+
+  // ERR-1211: o contador nasceu sem os dias de antes — a PRIMEIRA volta do processo reconta os 30 dias das respostas; as seguintes,
+  // só hoje e ontem.
+  it('a primeira volta do contador reconta os 30 dias das respostas; as seguintes, só hoje e ontem', async () => {
+    const t = await novaEmpresa('Respostas K');
+    const r1 = (await respostas.comecar(msgDe(t, '5521955550001', 'oi', 'k1'))) as any;
+    await respostas.terminar(r1, 'respondida');
+    await pool.query(`update atendente_resposta set criado_em = now() - interval '20 days' where id = $1`, [r1.id]);
+    const linhasVelhas = async () =>
+      (await pool.query(`select coalesce(sum(conversas), 0)::int as n from atendente_dia where tenant_id = $1 and dia < (now() - interval '10 days')::date`, [t])).rows[0].n;
+
+    const contador = new ContadorDoAtendenteService(db as any);
+    await contador.volta(new Date(), { soDaEmpresa: t });
+    expect(await linhasVelhas()).toBe(1);
+
+    // Outra conversa 20 dias atrás: a segunda volta (hoje e ontem) não a vê — a linha velha fica como estava.
+    const r2 = (await respostas.comecar(msgDe(t, '5521955550002', 'oi', 'k2'))) as any;
+    await respostas.terminar(r2, 'respondida');
+    await pool.query(`update atendente_resposta set criado_em = now() - interval '20 days' where id = $1`, [r2.id]);
+    await contador.volta(new Date(), { soDaEmpresa: t });
+    expect(await linhasVelhas()).toBe(1);
+    // Um processo novo (o deploy) reconta de novo e a vê.
+    await new ContadorDoAtendenteService(db as any).volta(new Date(), { soDaEmpresa: t });
+    expect(await linhasVelhas()).toBe(2);
   });
 
   it('a limpeza diária tira o que passou de 30 dias', async () => {

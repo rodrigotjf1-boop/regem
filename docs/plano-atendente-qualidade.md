@@ -129,6 +129,10 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   atendente não tinha o que responder e o cliente simulado pediu a equipe — os produtos da loja de avaliação ganharam descrição);
   B9 (o atendente ofereceu a equipe para "confirmar" a área — ERR-1210, instruções .f56). Nota: o portão compara UMA rodada com
   outra; a juíza varia de 2 a 3 pontos entre rodadas na mesma conversa, então "piorou" pela nota sozinha pede a leitura do caso.
+- **O uso por empresa no Console (D3) corrigido (ERR-1211):** o print do dono mostrou "Mister Burguer: 6 conversas, resolveu
+  sozinho 0%". O contador (D2) nasceu em 02/12 e só recalculava hoje e ontem; os casos vinham da semana inteira. Agora a primeira
+  volta de cada processo reconta os 30 dias das respostas, e os casos só contam nos dias que o contador tem — o certo, medido, era
+  ~90% (21 conversas-dia desde 29/11, 2 casos nesses dias).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
