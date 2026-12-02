@@ -15,12 +15,20 @@ import { dataNoFuso } from '../../common/data';
 // texto e sem telefone de cliente.
 //  • Quem grava é ESTA rotina, na nuvem, a cada 5 minutos (V104: volta curta, não depende do deploy): RECALCULA hoje e ontem de
 //    todas as empresas num comando só (set-based) e regrava a linha (a chave única) — idempotente, duas rotinas ao mesmo tempo dão
-//    o mesmo resultado. O dia de ontem cobre a resposta que terminou depois da meia-noite.
+//    o mesmo resultado. O dia de ontem cobre a resposta que terminou depois da meia-noite. A primeira volta de cada processo
+//    reconta os 30 dias que as respostas guardam (`DIAS_DA_PRIMEIRA_VOLTA`).
 //  • A loja sai pelo cardápio da conversa (o token que a mensagem leva → `cardapio_config.unidade_id`); sem ele, sem loja.
 //  • 13 meses: a mesma volta apaga o que passou.
 
 /** Quantos dias para trás cada volta recalcula (hoje e ontem). */
 export const DIAS_RECALCULADOS = 2;
+/**
+ * A PRIMEIRA volta de cada processo recalcula tudo o que as respostas ainda guardam (30 dias). O contador nasceu em 02/12/2026 e
+ * só recalculava hoje e ontem: os dias de antes ficaram sem linha, e o uso por empresa no Console somava as conversas de 2 dias
+ * contra os casos da semana inteira ("resolveu sozinho 0%" — ERR-1211). Recontar na subida também cobre o dia que um processo
+ * parado perdeu.
+ */
+export const DIAS_DA_PRIMEIRA_VOLTA = 30;
 /** O que se guarda (DS-4). */
 export const MESES_GUARDADOS = 13;
 const SEM_LOJA = '00000000-0000-0000-0000-000000000000';
@@ -83,16 +91,20 @@ export async function apagarContadorVelho(db: DrizzleDB, hoje: string): Promise<
 export class ContadorDoAtendenteService {
   private readonly logger = new Logger('ContadorDoAtendente');
   private rodando = false;
+  /** Já houve uma volta completa neste processo (a primeira reconta 30 dias; as outras, hoje e ontem). */
+  private recontou = false;
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  /** A volta de 5 minutos (só na nuvem; uma por vez neste processo). Nunca lança. */
+  /** A volta de 5 minutos (só na nuvem; uma por vez neste processo). Nunca lança. `o.soDaEmpresa` só no teste (V32). */
   @Interval(5 * 60_000)
-  async volta(agora: Date = new Date()): Promise<number> {
+  async volta(agora: Date = new Date(), o: { soDaEmpresa?: string } = {}): Promise<number> {
     if (ehServidorLocal() || this.rodando) return 0;
     this.rodando = true;
     try {
-      const n = await recalcularContador(this.db, primeiroDiaRecalculado(agora));
+      const dias = this.recontou ? DIAS_RECALCULADOS : DIAS_DA_PRIMEIRA_VOLTA;
+      const n = await recalcularContador(this.db, primeiroDiaRecalculado(agora, dias), o);
+      this.recontou = true;
       await apagarContadorVelho(this.db, dataNoFuso(agora));
       return n;
     } catch (e: any) {

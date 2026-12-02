@@ -56,6 +56,14 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f56 (02/12/2026) — a 2ª rodada da avaliação (B9): fora da área nunca oferece a equipe para "confirmar" a área.
+  it('.f56: FORA DA ÁREA no fluxo 2 — a retirada ou outro endereço, nunca a equipe para confirmar a área', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-02.f56').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('ofereça a retirada ou outro endereço');
+    expect(f2).toContain('Nunca ofereça chamar a equipe para "confirmar" a área');
+  });
+
   // .f55 (02/12/2026) — a 1ª rodada da avaliação do atendente (F6): o prédio — o entregador não sobe, a portaria só pago.
   it('.f55: PRÉDIO OU CONDOMÍNIO nos dois fluxos — o entregador não sobe, sem chamar a equipe, a portaria só com o pedido pago', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-02.f55').toBe(true);

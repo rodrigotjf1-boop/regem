@@ -262,6 +262,19 @@ describe('pedido agendado: "8 horas" pelo horário de atendimento da loja (regra
     expect(escolher('amanhã 8 da noite', diaTodo)).toEqual({ valor: '2026-11-19T20:00', deOutroJeito: false });
   });
 
+  it('as duas no atendimento e só uma com vaga: PERGUNTA — nunca troca calado para 12 h depois (B11 da 2ª rodada, 02/12)', () => {
+    // Quinta 19/11 a loja abre às 10:00; com 40 min de preparo, as 10:00 não têm vaga (a cozinha começaria antes de abrir).
+    const quinta = [{ dia: 4, ativo: true, abre: '10:00', fecha: '23:59' }];
+    expect(conferir(quinta, '2026-11-19T10:00').ok).toBe(false);
+    expect(conferir(quinta, '2026-11-19T22:00').ok).toBe(true);
+    // Antes: ficava 22:00 ("o sistema não aceitou as 10:00, agendou para as 22:00"). Agora: "10 da manhã ou 22:00?".
+    expect(escolher('quinta 10:00', quinta)).toEqual({ duvida: ['2026-11-19T10:00', '2026-11-19T22:00'] });
+    // Respondida a dúvida, a manhã fica 10:00 — é dela a recusa, com os horários livres mais perto da manhã.
+    expect(escolher('Amanhã 10:00 da manhã', quinta)).toEqual({ valor: '2026-11-19T10:00', deOutroJeito: false });
+    const c = conferir(quinta, '2026-11-19T10:00');
+    expect(c.ok === false && c.sugestoes.map((j) => j.valor)[0]).toBe('2026-11-19T10:45');
+  });
+
   it('as 8 da manhã de HOJE já passaram (16:10): "8 horas" é 20:00, sem perguntar', () => {
     const diaTodo = [{ dia: 3, ativo: true, abre: '07:00', fecha: '23:00' }]; // quarta 18/11
     expect(escolher('8 horas', diaTodo)).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: true });

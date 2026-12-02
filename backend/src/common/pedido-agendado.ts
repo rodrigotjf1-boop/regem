@@ -440,10 +440,15 @@ export function lojaAtendeNoHorario(
 export type HorarioEscolhido = { valor: string; deOutroJeito: boolean } | { duvida: [string, string] };
 
 /**
- * Entre as leituras do horário dito, a do HORÁRIO DE ATENDIMENTO da loja (regra do dono, 28/11/2026): só uma serve (uma
- * janela que se pode escolher) → ela; as duas servem → a escrita com o zero ("08:00") ou, sem o zero, a DÚVIDA (o atendente
- * pergunta "8 da manhã ou 8 da noite?"); nenhuma serve → a que cai no atendimento da loja e ainda não passou (é dela a
- * recusa, com os horários livres mais perto). `deOutroJeito` = ficou a outra leitura (o atendente diz o horário entendido).
+ * Entre as leituras do horário dito, a do HORÁRIO DE ATENDIMENTO da loja (regra do dono, 28/11/2026: "entender que é dentro
+ * do horário de atendimento"). Decide-se pelo atendimento, não pela vaga (a 2ª rodada da avaliação, 02/12/2026 — B11: a loja
+ * abre às 10:00; "quinta 10:00" não tinha vaga pelo preparo e a leitura das 22:00, que tinha, vencia calada — o cliente queria
+ * a manhã e ouviu três vezes "só às 22:00"):
+ *  • as duas no atendimento e por vir → a escrita com o zero ("08:00") ou, sem o zero, a DÚVIDA (o atendente pergunta "10 da
+ *    manhã ou 22:00?") — tenham vaga as duas, uma ou nenhuma; escolhida, a recusa (se houver) traz os horários mais perto DELA;
+ *  • só uma no atendimento → ela (sem vaga, é dela a recusa, com os horários livres mais perto);
+ *  • nenhuma → a que serve (se alguma) ou a que cai no atendimento, a que não passou, a dita.
+ * `deOutroJeito` = ficou a outra leitura (o atendente diz o horário entendido).
  */
 export function escolherPeloAtendimento(p: {
   leituras: string[];
@@ -455,13 +460,13 @@ export function escolherPeloAtendimento(p: {
   const [primeira] = p.leituras;
   const um = (valor: string): HorarioEscolhido => ({ valor, deOutroJeito: valor !== primeira });
   if (p.leituras.length < 2) return um(primeira);
-  const servem = p.leituras.filter((v) => p.serve(v));
-  if (servem.length === 1) return um(servem[0]);
-  if (servem.length > 1) return p.preferePrimeira ? um(primeira) : { duvida: [p.leituras[0], p.leituras[1]] };
   const futuro = (v: string) => (instanteDeSaoPaulo(v)?.getTime() ?? 0) > p.agora.getTime();
-  return um(
-    p.leituras.find((v) => p.atende(v) && futuro(v)) ?? p.leituras.find((v) => p.atende(v)) ?? p.leituras.find(futuro) ?? primeira,
-  );
+  const dentro = p.leituras.filter((v) => p.atende(v) && futuro(v));
+  if (dentro.length > 1) return p.preferePrimeira ? um(primeira) : { duvida: [p.leituras[0], p.leituras[1]] };
+  if (dentro.length === 1) return um(dentro[0]);
+  const servem = p.leituras.filter((v) => p.serve(v));
+  if (servem.length) return um(servem[0]);
+  return um(p.leituras.find((v) => p.atende(v)) ?? p.leituras.find(futuro) ?? primeira);
 }
 
 /** Quando o preparo começa (G3): o horário menos o tempo de entrega (ou de retirada) da loja. */

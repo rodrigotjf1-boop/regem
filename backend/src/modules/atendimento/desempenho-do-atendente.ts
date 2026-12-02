@@ -398,11 +398,15 @@ export async function usoDoAtendentePorEmpresa(db: any, dias: number, fora: stri
         from atendente_dia d
        where d.dia >= ${desde}::date${semEssas}
        group by d.tenant_id`),
+    // Os casos só nos dias que o contador tem (ERR-1211): o caso de um dia sem conversas contadas (antes do atendente do Regem, ou
+    // antes de o contador existir) somava contra as conversas de outros dias e o "resolveu sozinho" ia a 0%.
     db.execute(sql`
-      select tenant_id::text as t, count(distinct (${sqlChaveTelefone(sql`telefone`)}, (criado_em at time zone ${FUSO_SQL})::date))::int as passaram
-        from atendimento_chamado
-       where detalhe ? 'robo' and telefone is not null and criado_em >= (${desde} at time zone ${FUSO_SQL})${semEssas}
-       group by tenant_id`),
+      select c.tenant_id::text as t, count(distinct (${sqlChaveTelefone(sql`c.telefone`)}, (c.criado_em at time zone ${FUSO_SQL})::date))::int as passaram
+        from atendimento_chamado c
+       where c.detalhe ? 'robo' and c.telefone is not null and c.criado_em >= (${desde} at time zone ${FUSO_SQL})${semEssas}
+         and exists (select 1 from atendente_dia d
+                      where d.tenant_id = c.tenant_id and d.dia = (c.criado_em at time zone ${FUSO_SQL})::date and d.conversas > 0)
+       group by c.tenant_id`),
     db.execute(sql`
       select tenant_id::text as t, modelo, sum(tokens_entrada)::float8 as entrada, sum(tokens_cache_escrita)::float8 as "cacheEscrita",
              sum(tokens_cache_leitura)::float8 as "cacheLeitura", sum(tokens_saida)::float8 as saida
