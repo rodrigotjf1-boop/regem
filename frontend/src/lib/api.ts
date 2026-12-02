@@ -256,6 +256,8 @@ export type LinhaIntegracao = {
   tom: 'ok' | 'atencao' | 'problema' | 'neutro';
   frase: string;
   detalhes?: string[];
+  /** Só na resposta do "Publicar": o que este clique fez naquele destino (INT-R4-13). */
+  publicacao?: 'feita' | 'falhou' | 'sem_confirmacao';
 };
 export type SituacaoIntegracoes = { linhas: LinhaIntegracao[]; podePublicar: boolean; semConexao: boolean };
 let suspensao: SuspensaoDoTerminal | null = null;
