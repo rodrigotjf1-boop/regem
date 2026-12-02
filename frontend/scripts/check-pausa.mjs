@@ -108,6 +108,20 @@ try {
     assert.deepEqual(p.situacaoNoCanal('ifood', { situacao: 'erro', erro: 'sem permissão' }), { texto: 'Não pausou no iFood: sem permissão', tom: 'erro' });
   });
 
+  caso('INT-R4-07: a reabertura no canal depois da pausa — pedindo, a recusa (a loja continua fechada lá); a confirmação não ganha faixa', () => {
+    assert.deepEqual(p.situacaoDaReabertura('food99', { situacao: 'reabrindo', erro: null }), { texto: 'Pedindo a reabertura à 99…', tom: 'espera' });
+    assert.deepEqual(p.situacaoDaReabertura('ifood', { situacao: 'reabrindo', erro: 'O Orzuni não respondeu agora.' }), {
+      texto: 'Pedindo a reabertura ao iFood… (O Orzuni não respondeu agora.)',
+      tom: 'espera',
+    });
+    assert.deepEqual(p.situacaoDaReabertura('food99', { situacao: 'erro', erro: 'a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.' }), {
+      texto: 'Não reabriu na 99: a loja está FECHADA no app da 99 e, pela regra da 99, só reabre por lá: abra a loja no app da 99.',
+      tom: 'erro',
+    });
+    assert.equal(p.situacaoDaReabertura('food99', { situacao: 'reaberta', erro: null }), null);
+    assert.equal(p.situacaoDaReabertura('food99', undefined), null);
+  });
+
   caso('F5: a 99 "até o fim do dia" não estende (mais de 35 min); o resto estende; a prévia do fim do dia é 23:59', () => {
     assert.equal(p.daPraEstender('food99', 30 * 60), true);
     assert.equal(p.daPraEstender('food99', 36 * 60), false);

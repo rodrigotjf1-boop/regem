@@ -13,6 +13,7 @@ import {
   naHoraDoAviso,
   relogioDaPausa,
   segundosAte,
+  situacaoDaReabertura,
   situacaoNoCanal,
   type EstadoDasPausas,
   type ExternoDaPausa,
@@ -63,6 +64,8 @@ export function FaixasDaPausa({
   const acabadas = useRef(new Set<string>());
   const pausados = (estado?.canais ?? []).filter((c) => c.pausa);
   const temPausa = pausados.length > 0;
+  // A pausa acabou mas o iFood ou a 99 ainda não reabriu, ou recusou reabrir (INT-R4-07): também ganha faixa.
+  const reabrindo = (estado?.canais ?? []).filter((c) => !c.pausa && situacaoDaReabertura(c.canal, c.reabertura));
 
   useEffect(() => {
     if (!temPausa) return;
@@ -86,7 +89,7 @@ export function FaixasDaPausa({
     }
   });
 
-  if (!temPausa) return null;
+  if (!temPausa && !reabrindo.length) return null;
 
   async function agir(canal: string, fn: () => Promise<unknown>, ok: string) {
     setOcupado(canal);
@@ -165,6 +168,41 @@ export function FaixasDaPausa({
                 {tocou ? ' — o painel tocou o aviso.' : '.'}
                 {podeReabrir ? ' Reabra ou estenda.' : ''}
               </p>
+            )}
+          </div>
+        );
+      })}
+      {/* A reabertura no iFood e na 99 depois que a pausa acabou (INT-R4-07): pedida ao canal, ou a recusa dele — a pausa
+          do Regem continua lá. Antes a faixa sumia junto com a pausa e o painel parecia aberto com a loja fechada no canal. */}
+      {reabrindo.map((c) => {
+        const s = situacaoDaReabertura(c.canal, c.reabertura)!;
+        return (
+          <div
+            key={`reabertura-${c.canal}`}
+            className={cn(
+              'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-4 py-2',
+              s.tom === 'erro' ? 'border-destructive bg-destructive/10' : 'border-warn/50 bg-warn/10',
+            )}
+          >
+            <div className="min-w-0 flex-1 basis-56">
+              <p className="text-sm font-bold">
+                <span className="mr-2 rounded bg-warn px-1.5 py-0.5 text-xs font-bold text-foreground">{c.nome}</span>
+                {s.tom === 'erro' ? 'Continua pausado no canal' : 'Reabrindo no canal'}
+              </p>
+              <p role={s.tom === 'erro' ? 'alert' : 'status'} className="mt-1 flex items-start gap-1.5 text-xs font-semibold">
+                <span aria-hidden="true" className={cn('mt-1 h-2 w-2 shrink-0 rounded-full', s.tom === 'erro' ? 'bg-destructive' : 'bg-warn')} />
+                <span className="min-w-0 break-words">{s.texto}</span>
+              </p>
+            </div>
+            {podeReabrir && s.tom === 'erro' && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={ocupado === c.canal}
+                onClick={() => agir(c.canal, () => api.deliveryReabrir(c.canal), 'Pedimos a reabertura ao canal de novo')}
+              >
+                {ocupado === c.canal ? 'Aguarde…' : 'Reabrir agora'}
+              </Button>
             )}
           </div>
         );

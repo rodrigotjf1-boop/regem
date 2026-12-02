@@ -22,8 +22,21 @@ export type PausaDoCanal = {
 
 export type ExternoDaPausa = { situacao: 'pausando' | 'aplicada' | 'erro'; erro: string | null };
 
+/**
+ * A reabertura no iFood e na 99 depois que a pausa acabou (INT-R4-07): pedida ao canal, recusada por ele (a pausa do Regem
+ * continua lá) ou recém-confirmada. Ausente = nada a dizer.
+ */
+export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'reaberta' | 'erro'; erro: string | null };
+
 /** `motivo`: por que não dá para pausar daqui agora (o iFood e a 99: "escolha a loja", "sem conexão com a nuvem"). */
-export type CanalNoPainel = { canal: string; nome: string; disponivel: boolean; motivo?: string | null; pausa: PausaDoCanal | null };
+export type CanalNoPainel = {
+  canal: string;
+  nome: string;
+  disponivel: boolean;
+  motivo?: string | null;
+  pausa: PausaDoCanal | null;
+  reabertura?: ReaberturaNoCanal;
+};
 
 export type EstadoDasPausas = {
   canais: CanalNoPainel[];
@@ -51,6 +64,18 @@ export function situacaoNoCanal(canal: string, e: ExternoDaPausa): { texto: stri
     return { texto: canal === 'food99' ? 'Pausada na 99 pelo Regem (a 99 confirma em instantes)' : 'Pausado no iFood pelo Regem', tom: 'ok' };
   if (e.situacao === 'erro') return { texto: `Não pausou ${no}: ${e.erro ?? 'o canal recusou.'}`, tom: 'erro' };
   return { texto: `Pedindo a pausa ${ao}…${e.erro ? ` (${e.erro})` : ''}`, tom: 'espera' };
+}
+
+/**
+ * A reabertura no canal (INT-R4-07), como a faixa diz depois que a pausa acabou: pedindo ao canal, ou a recusa dele (a loja
+ * continua fechada lá). A confirmação não ganha faixa (o canal voltou: some como a pausa). `null` = nada a mostrar.
+ */
+export function situacaoDaReabertura(canal: string, r: ReaberturaNoCanal | undefined): { texto: string; tom: 'espera' | 'erro' } | null {
+  if (!r || r.situacao === 'reaberta') return null;
+  const ao = canal === 'food99' ? 'à 99' : 'ao iFood';
+  const no = canal === 'food99' ? 'na 99' : 'no iFood';
+  if (r.situacao === 'erro') return { texto: `Não reabriu ${no}: ${r.erro ?? 'o canal recusou.'}`, tom: 'erro' };
+  return { texto: `Pedindo a reabertura ${ao}…${r.erro ? ` (${r.erro})` : ''}`, tom: 'espera' };
 }
 
 /**

@@ -386,6 +386,35 @@ export function externoDaLinha(row: any): ExternoDaPausa {
   return { situacao: 'pausando', erro };
 }
 
+/**
+ * A REABERTURA no canal (iFood e 99), depois que a pausa do painel acabou — reaberta à mão ou pelo fim do tempo (INT-R4-07,
+ * auditoria de Integrações, rodada 4): a linha com `ate` apagado sumia do painel, e a recusa da 99 ao reabrir (56101, a
+ * loja fechada no app) ficava só na linha — o painel dizia "disponível, sem pausa, sem erro" com a loja fechada lá.
+ *  • `reabrindo`: o canal ainda tem a pausa do Regem (`externo_id`) e a rotina vai pedir a reabertura (o erro, se veio, é de
+ *    uma tentativa que se repete);
+ *  • `erro`: o canal recusou a reabertura de vez — a pausa do Regem continua lá;
+ *  • `reaberta`: o canal confirmou (só nos primeiros minutos: depois é só "sem pausa").
+ * A pausa que o canal recusou (nunca pausou lá: sem `externo_id`) não tem reabertura a mostrar.
+ */
+export type ReaberturaNoCanal = { situacao: 'reabrindo' | 'reaberta' | 'erro'; erro: string | null };
+
+/** Por quanto tempo a confirmação da reabertura ainda aparece (o painel relê a cada 15 s). */
+export const CONFIRMACAO_DA_REABERTURA_MS = 10 * 60_000;
+
+export function reaberturaDaLinha(row: any, agora: Date = new Date()): ReaberturaNoCanal | null {
+  if (!row || (row.canal !== 'ifood' && row.canal !== 'food99') || linhaVigente(row, agora)) return null;
+  const s = row.externo_situacao ?? row.externoSituacao ?? null;
+  const id = row.externo_id ?? row.externoId ?? null;
+  const erro = row.externo_erro ?? row.externoErro ?? null;
+  if (s === 'reaberta') {
+    const em = new Date((row.updated_at ?? row.updatedAt ?? 0) as any).getTime();
+    return Number.isFinite(em) && agora.getTime() - em <= CONFIRMACAO_DA_REABERTURA_MS ? { situacao: 'reaberta', erro: null } : null;
+  }
+  if (!id) return null;
+  if (s === 'erro') return { situacao: 'erro', erro: erro ?? 'O canal não reabriu.' };
+  return { situacao: 'reabrindo', erro };
+}
+
 /** A pausa de um canal como a API devolve (só quando vale AGORA). */
 export type PausaVigente = {
   canal: CanalDaPausa;
