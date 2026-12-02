@@ -691,6 +691,60 @@ try {
     console.log('  ✓ FIN-R12: a cobrança sem venda para o PDV com a lista e vai ao painel TEF (em outra aba); o gestor marca cancelada');
   }
 
+  // Rodada 13 — FIN-R13-01 e a porta do TEF (`backend/src/modules/tef/porta-do-tef.ts`, `docs/tef-porta.md`). (1) A cobrança SEM VENDA que
+  // volta na criação (a repetição de uma chave antiga), na consulta ou no tempo esgotado (`cancelado: false`) para o PDV na hora com o
+  // aviso da rodada 12 — antes esperava 4 minutos e ficava "sem resposta". (2) V74: o que o PDV e o painel mandam cabe na porta — o
+  // corpo da criação só com valor, forma e chave (nem parcelas, nem comanda), a forma entre as da porta, o simulador só na maquininha
+  // de teste.
+  {
+    assert.equal(b.cobrancaSemVenda({ chaveVenda: null, comandaId: null }), true);
+    assert.equal(b.cobrancaSemVenda({ chaveVenda: 'v-1', comandaId: null }), false);
+    assert.equal(b.cobrancaSemVenda({ chaveVenda: null, comandaId: 'c-1' }), false);
+    assert.equal(b.cobrancaSemVenda(null), false);
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function cobrarTef(');
+    const cobrar = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    assert.match(cobrar, /pararSeSemVenda\(pag\);\s*mudar\(\{ id: pag\.id \}\);/, 'a sem venda que volta na criação não para o PDV');
+    assert.match(cobrar, /const at: any = await api\.tefGet\(pag\.id\)\.catch\(\(\) => null\);\s*pararSeSemVenda\(at\);/, 'a consulta não para na sem venda');
+    assert.match(
+      cobrar,
+      /api\.tefCancelar\(pag\.id, \{ soPendente: true \}\)\.catch\(\(\) => null\);\s*pararSeSemVenda\(c && !c\.cancelado \? c : null\);/,
+      'o tempo esgotado com `cancelado: false` numa sem venda vira espera',
+    );
+    assert.match(cobrar, /if \(!cobrancaSemVenda\(x\)\) return;\s*mudar\(null\);\s*throw Object\.assign\(/);
+    assert.match(cobrar, /code: 'TEF_COBRANCA_SEM_VENDA',\s*details: \{\s*cobrancas: \[\{ id: x\.id, valor: Number\(x\.valor\), forma: x\.forma, status: x\.status, criadoEm: x\.criadoEm, nsu: x\.nsu \?\? null \}\]/);
+    // V74 — o corpo da criação × o que a porta aceita.
+    const porta = lerSemCRLF(join(raiz, '..', '..', '..', 'backend', 'src', 'modules', 'tef', 'porta-do-tef.ts'));
+    const inicio = porta.indexOf('export const CAMPOS_DA_PORTA');
+    const blocoDosCampos = porta.slice(inicio, porta.indexOf('} as const;', inicio));
+    const camposDe = (rota) =>
+      [...blocoDosCampos.matchAll(/\n\s+(\w+): \[([^\]]*)\],/g)].find((m) => m[1] === rota)?.[2].match(/'(\w+)'/g)?.map((s) => s.slice(1, -1)) ?? [];
+    assert.deepEqual(camposDe('criar'), ['valor', 'forma', 'chave', 'parcelas', 'unidadeId'], 'não achei os campos da criação na porta');
+    const corpo = /const corpo = \{ (valor): centavosDaParte \/ 100, (forma): formaDaMaquininha\(tipo\)[^,]*, (chave) \};/.exec(cobrar);
+    assert.ok(corpo, 'o corpo da criação mudou: confira com a porta do TEF (docs/tef-porta.md)');
+    for (const campo of corpo.slice(1)) assert.ok(camposDe('criar').includes(campo), `a porta não aceita o campo que o PDV manda: ${campo}`);
+    assert.ok(!/parcelas|comandaId/.test(cobrar), 'o PDV passou a mandar parcelas ou comanda na criação: a porta recusa (FIN-R13-02)');
+    assert.match(porta, /export const PARCELAS_MAXIMAS_NO_CREDITO = 1;/, 'a porta aceita parcelas que o PDV não oferece');
+    const formas = /FORMAS_DA_MAQUININHA = \[([^\]]*)\]/.exec(porta)[1].match(/'(\w+)'/g).map((s) => s.slice(1, -1));
+    for (const tipo of [undefined, null, 'credito', 'debito', 'pix', 'dinheiro']) assert.ok(formas.includes(b.formaDaMaquininha(tipo)), `forma fora da porta: ${tipo}`);
+    // Os outros corpos do PDV e do painel (lib/api.ts) cabem nas rotas deles.
+    const cliente = lerSemCRLF(join(raiz, 'api.ts'));
+    assert.match(cliente, /tefCancelar: \(id: string, body: \{ soPendente\?: boolean \} = \{\}\) =>/);
+    assert.ok(camposDe('cancelar').includes('soPendente'));
+    assert.match(cliente, /tefVincular: \(id: string, comandaId: string\) =>[\s\S]{0,120}JSON\.stringify\(\{ comandaId \}\)/);
+    assert.deepEqual(camposDe('vincular'), ['comandaId']);
+    assert.match(cliente, /tefSimular: \(id: string, status\?: string\) =>[\s\S]{0,120}JSON\.stringify\(\{ status: status \?\? 'aprovado' \}\)/);
+    assert.deepEqual(camposDe('simular'), ['status']);
+    // O painel: o simulador só na maquininha de teste (o servidor recusa a de verdade) e nunca na sem venda pendente; liga com { ativo }.
+    const painel = lerSemCRLF(join(raiz, '..', 'app', 'tef', 'page.tsx'));
+    assert.match(painel, /const podeSimular = \(p: any\) =>\s*\(p\?\.status === 'pendente' \|\| p\?\.status === 'processando'\) && p\?\.provedor === 'mock' && !\(semVendaLigada\(p\) && p\?\.status === 'pendente'\);/);
+    assert.match(painel, /\{podeSimular\(p\) && isGestor && \(/);
+    assert.match(painel, /api\.setTefConfig\(\{ ativo \}\)/);
+    assert.ok(camposDe('config').includes('ativo'));
+    n++;
+    console.log('  ✓ FIN-R13: a sem venda para o PDV na criação, na consulta e no tempo esgotado; o que o PDV e o painel mandam cabe na porta do TEF');
+  }
+
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

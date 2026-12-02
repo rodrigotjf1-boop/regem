@@ -311,7 +311,8 @@ const ETIQUETA_LIDA = { id: 'et1', codigo: 'ETQ-1042', descricao: 'Molho da casa
 const TEF = {
   '/tef/config': { ativo: true, provedor: 'mock' },
   '/tef/pagamentos': [
-    { id: 'tf1', valor: 42.8, forma: 'credito', status: 'pendente', chaveVenda: 'venda-1043', parcela: 0, comandaId: null, criadoEm: haMin(1) },
+    // A pendente da maquininha de TESTE (`provedor: 'mock'`): só ela mostra "Simular aprovado" (rodada 13).
+    { id: 'tf1', valor: 42.8, forma: 'credito', status: 'pendente', provedor: 'mock', chaveVenda: 'venda-1043', parcela: 0, comandaId: null, criadoEm: haMin(1) },
     { id: 'tf2', valor: 89.9, forma: 'debito', status: 'aprovado', nsu: '000122', bandeira: 'Mastercard', chaveVenda: 'venda-1042', parcela: 0, comandaId: 'c-1042', criadoEm: haMin(25) },
     { id: 'tf3', valor: 35.9, forma: 'pix', status: 'aprovado', nsu: '000121', chaveVenda: 'venda-1041', parcela: 0, comandaId: 'c-1041', criadoEm: haMin(40) },
     { id: 'tf4', valor: 27.5, forma: 'credito', status: 'negado', chaveVenda: 'venda-1040', parcela: 0, comandaId: null, criadoEm: haMin(70) },

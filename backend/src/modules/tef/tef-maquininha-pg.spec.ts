@@ -51,7 +51,11 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
 
   it('FIN-R2-30: ligar o TEF pela tela não troca o provedor (configuração da distribuição) e "false" em texto não liga', async () => {
     await q(`insert into tef_config (tenant_id, unidade_id, ativo, provedor) values ($1, null, false, 'sitef')`, [T]);
-    await ctrl.setConfig(gerente, { ativo: true, provedor: 'mock' }); // o corpo que a tela mandava com a leitura falhando
+    // O corpo que a tela mandava com a leitura falhando: desde a rodada 13 é 400 (o provedor é da distribuição) e nada muda.
+    const erro: any = await ctrl.setConfig(gerente, { ativo: true, provedor: 'mock' }).catch((e: any) => e);
+    expect(erro?.getResponse?.()).toMatchObject({ code: 'TEF_CONFIG_DA_DISTRIBUICAO' });
+    expect((await q(`select ativo, provedor from tef_config where tenant_id = $1`, [T]))[0]).toEqual({ ativo: false, provedor: 'sitef' });
+    await ctrl.setConfig(gerente, { ativo: true }); // o corpo que o painel manda
     expect((await q(`select ativo, provedor from tef_config where tenant_id = $1`, [T]))[0]).toEqual({ ativo: true, provedor: 'sitef' });
     await ctrl.setConfig(gerente, { ativo: 'false' });
     expect((await q(`select ativo from tef_config where tenant_id = $1`, [T]))[0].ativo).toBe(false);
@@ -148,8 +152,8 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     await q(`insert into empresa (id, nome) values ($1, 'teste lote de 120')`, [T2]);
     try {
       await q(
-        `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em)
-         select $1, 10, 'debito', 'pendente', now() - (n || ' seconds')::interval from generate_series(1, 120) n`,
+        `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em, chave_venda, parcela)
+         select $1, 10, 'debito', 'pendente', now() - (n || ' seconds')::interval, gen_random_uuid()::text, 0 from generate_series(1, 120) n`,
         [T2],
       );
       const ctx2 = { tenantId: T2, unidadeId: null, equipamentoId: randomUUID(), token: 'x' } as any;
@@ -190,8 +194,8 @@ descrever('a cobrança da maquininha vai uma vez e o resultado não se perde (Po
     const original = (Client.prototype as any).query;
     try {
       await q(
-        `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em)
-         select $1, 10, 'debito', 'pendente', now() - (n || ' seconds')::interval from generate_series(1, 30) n`,
+        `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em, chave_venda, parcela)
+         select $1, 10, 'debito', 'pendente', now() - (n || ' seconds')::interval, gen_random_uuid()::text, 0 from generate_series(1, 30) n`,
         [T3],
       );
       const lote = `lote-${randomUUID()}`;
