@@ -59,6 +59,13 @@ const CANCEL_REASON_PADRAO = Number(process.env.FOOD99_CANCEL_REASON ?? 1010);
 const PERGUNTAR_99_MS = 60_000;
 const POR_VOLTA_99 = 15;
 
+/**
+ * Uma volta da conferência da saída pelo app da 99 (INT-R4-10): `perguntados` > 0 e `comResposta` 0 = a 99 não deu o
+ * detalhe de nenhum (a volta sem leitura válida, que o poller conta na sequência de falhas da loja); `perguntados` 0 = não
+ * havia a quem perguntar nesta volta (nem falha, nem recuperação).
+ */
+export type ConferenciaDaSaida99 = { saidas: number; perguntados: number; comResposta: number };
+
 export interface IntegFood99 {
   id: string;
   tenantId: string;
@@ -1083,10 +1090,12 @@ export class Food99Service {
    * era perguntado (36 voltas, 540 perguntas, 500 pedidos distintos). Agora o banco recebe quando cada pedido desta loja
    * foi perguntado, tira quem foi há menos de 1 min, põe o nunca perguntado na frente, depois o perguntado há mais tempo,
    * com o desempate estável por criação e id; o código da 99 que não é número também sai no `where` (não ocupa a vez).
-   * Devolve quantos pedidos andaram para "em rota".
+   * Devolve quantos pedidos andaram para "em rota" (`saidas`), quantos foram perguntados e quantos a 99 respondeu com o
+   * detalhe (INT-R4-10, rodada 4): antes só a contagem das saídas — a volta em que NENHUM detalhe respondeu (195 tempos
+   * esgotados em 13 voltas) era igual à volta sem nada a perguntar, e o poller nunca dava o erro dos 5 min nem a volta.
    */
-  async verificarSaidaPeloAppDa99(ig: IntegFood99, agora = Date.now()): Promise<number> {
-    if (ehServidorLocal()) return 0;
+  async verificarSaidaPeloAppDa99(ig: IntegFood99, agora = Date.now()): Promise<ConferenciaDaSaida99> {
+    if (ehServidorLocal()) return { saidas: 0, perguntados: 0, comResposta: 0 };
     let daLoja = this.perguntadoNa99.get(ig.id);
     if (!daLoja) this.perguntadoNa99.set(ig.id, (daLoja = new Map()));
     // A janela é de 4 h: o perguntado há mais de 6 h já saiu dela.
@@ -1109,10 +1118,12 @@ export class Food99Service {
        limit ${POR_VOLTA_99}`);
     const vez = (r.rows ?? r) as any[];
     let saidas = 0;
+    let comResposta = 0;
     for (const p of vez) {
       daLoja.set(p.id, agora);
       const ext = String(p.external_id);
       const d = await this.pedido(ig, ext);
+      if (d) comResposta++;
       if (!d || !saiuParaEntregaNa99(d.status)) continue;
       const lim = limitesDaEntrega(new Date(agora), d.expected_arrived_eta, new Date(agora));
       await this.db.execute(sql`
@@ -1131,7 +1142,7 @@ export class Food99Service {
         this.logger.log(`pedido ${ext.slice(-6)} saiu pelo app da 99 (status ${d.status}) → em rota no Regem`);
       }
     }
-    return saidas;
+    return { saidas, perguntados: vez.length, comResposta };
   }
 
   // Última posição mandada à 99 por pedido: o app manda a cada ~10 s, a 99 recebe a cada 30 s.

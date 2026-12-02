@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { BadRequestException, forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, forwardRef, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
@@ -7,6 +7,7 @@ import { integracao, pedidoExterno, atendimentoChamado } from '../../../db/schem
 import { DeliveryService } from '../../delivery/delivery.service';
 import { agendamentoAnotaAi } from '../../delivery/adapters';
 import { fetchExterno } from '../../../common/fetch-externo';
+import { ehFalhaPassageira, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { atrasoDoStatus } from './anotaai-atraso';
 
@@ -105,20 +106,31 @@ export class AnotaAiService {
 
   // PING - LIST ORDERS → [{ _id, check, from, ... }]. excludeIfood=1 (não traz
   // pedidos de origem iFood — esses vêm pelo conector iFood direto, evita duplicar).
-  async listar(ig: IntegAnota, paginas = 4): Promise<any[]> {
+  // INT-R4-10 (auditoria de Integrações, rodada 4): a página que falha (rede, HTTP não-2xx, 200 sem `info.docs`) fica em
+  // `leitura.falha` — antes era só um aviso e um `break`, a volta "dava certo" com a lista vazia e o poller nunca alertava.
+  // As páginas válidas antes dela seguem na lista (quem chama trata o que veio e depois informa a falha).
+  async listar(ig: IntegAnota, paginas = 4, leitura: { falha?: unknown } = {}): Promise<any[]> {
     // A LIST paginа (~25/página). Puxamos algumas páginas para reverificar também
     // os pedidos ATIVOS mais antigos (não só os 25 recentes) — assim, ao reabrir o
     // backend, o status de todo pedido ainda aberto na Anota Aí é reconciliado.
     const todos: any[] = [];
     const vistos = new Set<string>();
     for (let p = 1; p <= paginas; p++) {
-      const res = await this.req(ig, `${EP_LIST}?currentpage=${p}&excludeIfood=1`, { method: 'GET' }).catch(() => null);
+      const res = await this.req(ig, `${EP_LIST}?currentpage=${p}&excludeIfood=1`, { method: 'GET' }).catch((e) => {
+        leitura.falha = e;
+        return null;
+      });
       if (!res || !res.ok) {
         const body = res ? await res.text().catch(() => '') : '';
         this.logger.warn(`listar p${p} ${res?.status ?? 'ERR'}: ${body.slice(0, 150)}`);
+        if (res) leitura.falha = new RespostaRecusadaDoCanal(`a lista do Anota Aí (página ${p}) respondeu HTTP ${res.status}`, res.status);
         break;
       }
       const j: any = await res.json().catch(() => ({}));
+      if (!Array.isArray(j?.info?.docs)) {
+        leitura.falha = new RespostaRecusadaDoCanal(`a lista do Anota Aí (página ${p}) veio sem a lista de pedidos`, res.status);
+        break;
+      }
       const docs: any[] = j?.info?.docs ?? [];
       if (!docs.length) break; // acabaram as páginas
       for (const d of docs) {
@@ -167,7 +179,8 @@ export class AnotaAiService {
     const ig = await this.integracaoDoTenant(tenantId);
     if (!ig) return 0;
     const unidadeId = await this.unidadeDestino(tenantId, ig.unidadeId);
-    const docs = await this.listar(ig);
+    const leitura: { falha?: unknown } = {}; // INT-R4-10: a falha da lista sai no fim, depois de tratar as páginas válidas
+    const docs = await this.listar(ig, undefined, leitura);
     const seen: string[] = Array.isArray(ig.config?.seen) ? ig.config.seen : [];
     const seenSet = new Set(seen);
     let n = 0;
@@ -235,8 +248,12 @@ export class AnotaAiService {
     // Persiste os últimos 500 ids vistos.
     const novoSeen = Array.from(seenSet).slice(-500);
     // Só as chaves do ciclo: a cópia `ig` é do começo, e a distribuição pode ter concluído o pedido de integração no meio.
-    await this.gravarNoConfig(ig.id, { seen: novoSeen, lastPollAt: new Date().toISOString() });
+    // A "última consulta" só com a lista lida inteira (INT-R4-10); sem página válida nenhuma, nada a gravar.
+    if (docs.length || !leitura.falha)
+      await this.gravarNoConfig(ig.id, { seen: novoSeen, ...(leitura.falha ? {} : { lastPollAt: new Date().toISOString() }) });
     if (n) this.logger.log(`tenant ${tenantId}: ${n} pedido(s) novo(s)`);
+    // A volta sem leitura válida LANÇA (o poller conta na sequência e dá o erro dos 5 min; o "puxar agora" mostra a falha).
+    if (leitura.falha) throw leitura.falha;
     return n;
   }
 
@@ -328,7 +345,14 @@ export class AnotaAiService {
 
   // Puxa agora (botão de teste).
   async puxarAgora(tenantId: string): Promise<{ ingeridos: number }> {
-    return { ingeridos: await this.sincronizar(tenantId) };
+    try {
+      return { ingeridos: await this.sincronizar(tenantId) };
+    } catch (e) {
+      // "Não li" não vira "nenhum pedido" nem 500 (V37, INT-R4-10): a lista que não veio inteira diz isso na tela.
+      if (ehFalhaPassageira(e))
+        throw new ServiceUnavailableException('O Anota Aí não respondeu à consulta dos pedidos (o que veio foi gravado). Tente de novo em instantes.');
+      throw e;
+    }
   }
 
   // ===== Credenciais (tela do gestor) =====

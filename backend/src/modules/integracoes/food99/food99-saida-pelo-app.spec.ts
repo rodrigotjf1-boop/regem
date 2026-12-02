@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../../db/schema';
@@ -7,6 +8,7 @@ import { ProducaoPedidoService } from '../../producao-pedido/producao-pedido.ser
 import { VendasService } from '../../vendas/vendas.service';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { Food99Service } from './food99.service';
+import { Food99Poller } from './food99.poller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -83,6 +85,9 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     )[0].id;
     return { id, ext };
   }
+  /** A integração da 99 desta empresa no banco (a reserva por pedido da conferência mora no `config` dela — INT-R4-14). */
+  const integracao99 = async (t: string): Promise<string> =>
+    (await q(`insert into integracao (tenant_id, canal, ativo, config) values ($1, '99food', true, '{}'::jsonb) returning id`, [t]))[0].id;
   const situacao = async (id: string) => (await q(`select status, despachado_em from pedido_externo where id = $1`, [id]))[0];
   const logistica = async (id: string) => (await q(`select * from pedido_logistica where pedido_id = $1`, [id]))[0];
 
@@ -131,7 +136,7 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     const { s, ig } = svc99(t);
     const agora = Date.now();
 
-    expect(await s.verificarSaidaPeloAppDa99(ig, agora)).toBe(2);
+    expect((await s.verificarSaidaPeloAppDa99(ig, agora)).saidas).toBe(2);
     expect(perguntas.sort()).toEqual([saiu.ext, chegou.ext, naLoja.ext, falhou.ext].sort());
     for (const p of [saiu, chegou]) {
       const st = await situacao(p.id);
@@ -156,10 +161,10 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
 
     // no mesmo minuto ninguém é perguntado de novo; depois de 1 min, só os que seguem abertos
     perguntas = [];
-    expect(await s.verificarSaidaPeloAppDa99(ig, agora + 30_000)).toBe(0);
+    expect((await s.verificarSaidaPeloAppDa99(ig, agora + 30_000)).saidas).toBe(0);
     expect(perguntas).toEqual([]);
     estadoNa99[naLoja.ext] = 400;
-    expect(await s.verificarSaidaPeloAppDa99(ig, agora + 61_000)).toBe(1);
+    expect((await s.verificarSaidaPeloAppDa99(ig, agora + 61_000)).saidas).toBe(1);
     expect(perguntas.sort()).toEqual([naLoja.ext, falhou.ext].sort());
     expect((await situacao(naLoja.id)).status).toBe('despachado');
   });
@@ -174,11 +179,11 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     const { s, ig } = svc99(t);
     const agora = Date.now();
     perguntas = [];
-    expect(await s.verificarSaidaPeloAppDa99(ig, agora)).toBe(0);
+    expect((await s.verificarSaidaPeloAppDa99(ig, agora)).saidas).toBe(0);
     expect(perguntas).toHaveLength(15);
     expect(perguntas).not.toContain(saiu.ext);
     perguntas = [];
-    expect(await s.verificarSaidaPeloAppDa99(ig, agora + 61_000)).toBe(1);
+    expect((await s.verificarSaidaPeloAppDa99(ig, agora + 61_000)).saidas).toBe(1);
     expect(perguntas[0]).not.toBe(naLoja[0].ext); // os nunca perguntados vão primeiro
     expect(perguntas).toContain(saiu.ext);
     expect((await situacao(saiu.id)).status).toBe('despachado');
@@ -229,7 +234,7 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     for (let volta = 0; volta < 36; volta++) {
       const agora = inicio + volta * 30_000;
       perguntas = [];
-      andaram += await s.verificarSaidaPeloAppDa99(igDaFilial, agora);
+      andaram += (await s.verificarSaidaPeloAppDa99(igDaFilial, agora)).saidas;
       expect(perguntas.length).toBeLessThanOrEqual(15); // o teto por volta segue
       total += perguntas.length;
       for (const ext of perguntas) quando.set(ext, [...(quando.get(ext) ?? []), agora]);
@@ -246,6 +251,56 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     expect(quando.has(deOutraEmpresa.ext)).toBe(false);
     expect((await situacao(deOutraFilial.id)).status).toBe('confirmado');
     expect((await situacao(deOutraEmpresa.id)).status).toBe('confirmado');
+  });
+
+  it('INT-R4-10: 30 pedidos com o detalhe em tempo esgotado por 13 voltas — o erro sai aos 5 min (11ª volta) e a volta é registrada quando os 15 respondem; a outra loja segue saudável', async () => {
+    // O cenário do auditor (rodada 4): na conferência da saída, 30 pedidos de uma loja sujeitos a tempo esgotado por 13
+    // voltas — 195 chamadas sem resposta e ZERO alertas; voltaram 15 respostas válidas e a recuperação não foi registrada.
+    // Antes, o detalhe que não vinha era "não saiu" e a volta contava como sucesso da loja.
+    const tA = await loja();
+    const tB = await loja();
+    for (let i = 0; i < 30; i++) await pedido(tA, { status: 'confirmado', horasAtras: 1 });
+    for (let i = 0; i < 3; i++) await pedido(tB, { status: 'confirmado', horasAtras: 1 });
+    const { s, ig } = svc99(tA);
+    const igA = { ...ig, id: await integracao99(tA), tenantId: tA, appShopId: 'shop-a' };
+    const igB = { ...ig, id: await integracao99(tB), tenantId: tB, appShopId: 'shop-b' };
+    let volta = 0;
+    const chamadas = { a: 0, b: 0 };
+    s.pedido = async (daLoja: any) => {
+      if (daLoja.tenantId === tB) {
+        chamadas.b++;
+        return { status: 200, expected_arrived_eta: 0 };
+      }
+      chamadas.a++;
+      return volta <= 13 ? null : { status: 200, expected_arrived_eta: 0 }; // o tempo esgotado do `pedido` é `null`
+    };
+    s.integracoesAtivas = async () => [igA, igB];
+    s.reconciliarCancels = async () => 0;
+    s.reconciliarDespachos = async () => 0;
+    s.atualizarSituacaoSeVelha = async () => null;
+    const linhas: Array<{ volta: number; nivel: string; texto: string }> = [];
+    for (const nivel of ['log', 'warn', 'error'] as const)
+      jest.spyOn(Logger.prototype, nivel).mockImplementation((m: any) => void linhas.push({ volta, nivel, texto: String(m) }));
+    const T0 = Date.now();
+    const relogio = jest.spyOn(Date, 'now');
+    try {
+      const poller = new Food99Poller(s);
+      for (volta = 1; volta <= 14; volta++) {
+        relogio.mockReturnValue(T0 + (volta - 1) * 30_000);
+        await poller.tick();
+      }
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect(chamadas.a).toBe(13 * 15 + 15); // 195 sem resposta e as 15 da 14ª volta
+    const daSaidaA = linhas.filter((l) => l.texto.startsWith('poller 99food loja shop-a (saída pelo app da 99)'));
+    // Antes: nenhuma linha (nem erro, nem recuperação).
+    expect(daSaidaA.filter((l) => l.nivel === 'error').map((l) => l.volta)).toEqual([11]);
+    expect(daSaidaA.find((l) => l.nivel === 'error')?.texto).toMatch(/sem resposta há 5 min \(11 tentativas seguidas\).*nenhum dos 15 pedido/);
+    expect(daSaidaA.filter((l) => /voltou a responder depois de 13 falha/.test(l.texto)).map((l) => l.volta)).toEqual([14]);
+    // A outra loja (3 pedidos, a 99 respondendo) nunca entra em falha.
+    expect(chamadas.b).toBeGreaterThan(0);
+    expect(linhas.filter((l) => l.texto.includes('shop-b'))).toEqual([]);
   });
 
   it('o reflexo só anda para a frente: o painel concluiu entre a leitura e a gravação → nada regride (V43)', async () => {
