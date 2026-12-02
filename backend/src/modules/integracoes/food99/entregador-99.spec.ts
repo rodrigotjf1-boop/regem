@@ -1,4 +1,30 @@
-import { dadosDoEntregador, lerDeliveryStatus, limitesDaEntrega, saiuParaEntregaNa99, telefone99, unix } from './entregador-99';
+import {
+  dadosDoEntregador,
+  lerDeliveryStatus,
+  limitesDaEntrega,
+  saiuParaEntregaNa99,
+  telefone99,
+  unix,
+  vencedorNoEmpate99,
+} from './entregador-99';
+
+// INT-R1-10 (rodada 3): o empate de dois avisos no mesmo segundo se decide pelo detalhe da 99, igual nas duas ordens.
+describe('99 — o empate no horário do entregador', () => {
+  it('vale o que concorda com o detalhe (400/500 = saiu); os dois ou nenhum: o código maior; a ordem não muda nada', () => {
+    const casos: [number, number, boolean, number][] = [
+      [170, 140, false, 170], // não saiu: a entrega cancelada vale
+      [170, 140, true, 140], // saiu: o "saiu com o pedido" vale
+      [130, 140, false, 130],
+      [140, 150, true, 150], // os dois concordam: o maior
+      [120, 170, false, 170], // os dois concordam: o maior
+      [160, 180, true, 160],
+    ];
+    for (const [a, b, saiu, vence] of casos) {
+      expect(vencedorNoEmpate99(a, b, saiu)).toBe(vence);
+      expect(vencedorNoEmpate99(b, a, saiu)).toBe(vence); // simétrica: a ordem de chegada não decide
+    }
+  });
+});
 
 // A saída da entrega da loja pelo APP da 99: o estado do `order/detail` (doc "Get Order Details" + FAQ "Orders").
 describe('99 — saiu para entrega pelo app da 99', () => {
