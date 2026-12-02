@@ -1417,7 +1417,7 @@ export class DeliveryService {
    * (ERR-1200): o número virtual não é do cliente, a 99 o reaproveita entre clientes e ninguém entra no cardápio com ele —
    * o cashback ficava preso nele. Ali vale o celular do pedido mais recente do MESMO uid que ainda trazia o celular (o
    * mesmo cliente de `clienteDa99PeloUid`, com o telefone escrito como aquele pedido gravou — é a chave do extrato dele);
-   * sem pedido assim, o pedido não credita (um cliente sem telefone não teria como usar). A migration 543 passou o que
+   * sem pedido assim, o pedido não credita (um cliente sem telefone não teria como usar). A migration 546 passou o que
    * entrou no número virtual de 01/12 até aqui.
    */
   async telefoneDoCashback(tenantId: string, row: { id: string; canal?: string | null; raw?: unknown; clienteTelefone?: string | null }): Promise<string | null> {

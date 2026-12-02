@@ -8,25 +8,25 @@ import { DeliveryService } from './delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Migrations 543 e 544 — os pedidos da 99 de antes das correções (o dono, 02/12/2026: "3 corrigir"): a forma da maquininha gravada
+// Migrations 545 e 546 — os pedidos da 99 de antes das correções (o dono, 02/12/2026: "3 corrigir"): a forma da maquininha gravada
 // "Dinheiro" (ERR-1149), o cadastro criado pelo número virtual (ERR-1148) e o cashback que caiu nele (ERR-1200). E o aceite que
 // passa a creditar o cashback no celular do cliente (`telefoneDoCashback`). Contra o Postgres real (V6).
 // Como a spec da 500: o período e os números aprovados são trocados pelos do cenário (março, sem dado de outra spec), e as
 // migrations rodam numa transação DESFEITA no fim.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
-if (!URL_PG) console.warn('correcao-99-543-544-pg.spec: sem TEST_PG_URL — PULADO');
+if (!URL_PG) console.warn('correcao-99-545-546-pg.spec: sem TEST_PG_URL — PULADO');
 
 const MIG = (arq: string) => join(__dirname, '..', '..', '..', '..', 'database', 'migrations', arq);
-const TEXTO_543 = readFileSync(MIG('543_99_forma_e_cliente_de_antes.sql'), 'utf8');
-const TEXTO_544 = readFileSync(MIG('544_99_cashback_do_numero_virtual.sql'), 'utf8');
+const TEXTO_545 = readFileSync(MIG('545_99_forma_e_cliente_de_antes.sql'), 'utf8');
+const TEXTO_546 = readFileSync(MIG('546_99_cashback_do_numero_virtual.sql'), 'utf8');
 const trocar = (s: string, pares: [string, string][]) => pares.reduce((acc, [de, para]) => acc.split(de).join(para), s);
 
-describe('migrations 543 e 544 (arquivo)', () => {
-  it('a 543 é só da nuvem e a 544 roda nos dois lados; nenhuma leva id de pedido, de cliente ou telefone; a trava é a aprovada', () => {
-    expect(TEXTO_543.split('\n')[0].trim()).toBe('-- @cloud-only');
-    expect(TEXTO_544).not.toMatch(/^\s*--\s*@cloud-only\b/im);
-    for (const texto of [TEXTO_543, TEXTO_544]) {
+describe('migrations 545 e 546 (arquivo)', () => {
+  it('a 545 é só da nuvem e a 546 roda nos dois lados; nenhuma leva id de pedido, de cliente ou telefone; a trava é a aprovada', () => {
+    expect(TEXTO_545.split('\n')[0].trim()).toBe('-- @cloud-only');
+    expect(TEXTO_546).not.toMatch(/^\s*--\s*@cloud-only\b/im);
+    for (const texto of [TEXTO_545, TEXTO_546]) {
       expect(texto).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
       expect(texto).not.toMatch(/\b\d{10,13}\b/); // nenhum telefone
       expect(texto).not.toMatch(/\bdrop\b|\btruncate\b/i);
@@ -38,11 +38,11 @@ describe('migrations 543 e 544 (arquivo)', () => {
       'c_convertidos constant integer := 4;',
       'c_removidos constant integer := 6;',
     ])
-      expect(TEXTO_543).toContain(trava);
+      expect(TEXTO_545).toContain(trava);
   });
 });
 
-descrever('migrations 543 e 544 e o cashback do aceite (Postgres)', () => {
+descrever('migrations 545 e 546 e o cashback do aceite (Postgres)', () => {
   jest.setTimeout(120_000);
   const pool = new Pool({ connectionString: URL_PG });
   const db = drizzle(pool, { schema }) as any;
@@ -54,20 +54,20 @@ descrever('migrations 543 e 544 e o cashback do aceite (Postgres)', () => {
   const v: Record<string, string> = {};
 
   // O cenário: março. A trava aprovada vira a do cenário (3 pedidos da maquininha, R$ 100,10; 2 religados, 1 convertido, 1 tirado).
-  const DATAS_543 = trocar(TEXTO_543, [
+  const DATAS_545 = trocar(TEXTO_545, [
     ["'2026-08-01 00:00:00-03'", "'2026-03-01 00:00:00-03'"],
     ["'2026-12-02 12:00:00-03'", "'2026-03-20 00:00:00-03'"],
     ["'2026-12-01 00:00:00-03'", "'2026-03-10 00:00:00-03'"],
     ["'2026-12-02 06:00:00-03'", "'2026-03-11 06:00:00-03'"],
   ]);
-  const CENARIO_543 = trocar(DATAS_543, [
+  const CENARIO_545 = trocar(DATAS_545, [
     ['c_pedidos constant integer := 132;', 'c_pedidos constant integer := 3;'],
     ['c_soma constant numeric := 9122.32;', 'c_soma constant numeric := 100.10;'],
     ['c_religados constant integer := 7;', 'c_religados constant integer := 2;'],
     ['c_convertidos constant integer := 4;', 'c_convertidos constant integer := 1;'],
     ['c_removidos constant integer := 6;', 'c_removidos constant integer := 1;'],
   ]);
-  const CENARIO_544 = trocar(TEXTO_544, [["'2026-12-01 00:00:00-03'", "'2026-03-10 00:00:00-03'"]]);
+  const CENARIO_546 = trocar(TEXTO_546, [["'2026-12-01 00:00:00-03'", "'2026-03-10 00:00:00-03'"]]);
 
   const celular = (fone: string, virtual: string, uid: string) => ({ calling_code: '+55', phone: fone, virtual_phone_number: virtual, uid });
   const soVirtual = (virtual: string, uid?: string) => ({ calling_code: '+55', phone: virtual, virtual_phone_number: virtual, locator: '12345678', ...(uid ? { uid } : {}) });
@@ -118,13 +118,13 @@ descrever('migrations 543 e 544 e o cashback do aceite (Postgres)', () => {
   const dinheiro = (valor: number) => [{ codigo: 'pay_type_2', rotulo: 'Dinheiro', valor, prepago: false, troco: null }];
 
   beforeAll(async () => {
-    // A 543 só roda "como nuvem" (com `edge_status`); o banco do CI é o de uma loja.
+    // A 545 só roda "como nuvem" (com `edge_status`); o banco do CI é o de uma loja.
     await pool
       .query(`create table if not exists edge_status (id uuid primary key default gen_random_uuid(), tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now())`)
       .catch((e: any) => {
         if (!['23505', '42P07'].includes(e?.code)) throw e;
       });
-    t = (await q(`insert into empresa (nome) values ('teste migrations 543 e 544') returning id`))[0].id;
+    t = (await q(`insert into empresa (nome) values ('teste migrations 545 e 546') returning id`))[0].id;
 
     // ── A forma: 3 pedidos da maquininha gravados "Dinheiro" (5 de março) e 2 que não mudam ──
     const sessao = (await q(`insert into caixa_sessao (tenant_id, status, origem, valor_esperado, valor_informado, diferenca)
@@ -195,11 +195,11 @@ descrever('migrations 543 e 544 e o cashback do aceite (Postgres)', () => {
 
   it('a trava: com os números aprovados (não os do cenário), nada é gravado', async () => {
     await naTransacao(async (c) => {
-      await expect(c.query(DATAS_543)).rejects.toThrow('diferente do aprovado; nada foi gravado');
+      await expect(c.query(DATAS_545)).rejects.toThrow('diferente do aprovado; nada foi gravado');
     });
     // Só a parte do cliente fora do aprovado também recusa (a da forma bate).
     await naTransacao(async (c) => {
-      await expect(c.query(trocar(CENARIO_543, [['c_convertidos constant integer := 1;', 'c_convertidos constant integer := 2;']]))).rejects.toThrow(
+      await expect(c.query(trocar(CENARIO_545, [['c_convertidos constant integer := 1;', 'c_convertidos constant integer := 2;']]))).rejects.toThrow(
         'diferente do aprovado; nada foi gravado',
       );
     });
@@ -210,15 +210,15 @@ descrever('migrations 543 e 544 e o cashback do aceite (Postgres)', () => {
   it('o cadastro do número virtual com outra ligação (um endereço) não sai — e nada é gravado', async () => {
     await naTransacao(async (c) => {
       await c.query(`insert into cliente_endereco (tenant_id, cliente_id, logradouro) values ($1,$2,'Rua de teste')`, [t, v.ja]);
-      await expect(c.query(CENARIO_543)).rejects.toThrow('tem ligação em cliente_endereco; nada foi gravado');
+      await expect(c.query(CENARIO_545)).rejects.toThrow('tem ligação em cliente_endereco; nada foi gravado');
     });
   });
 
-  it('543 + 544: a forma no pedido, na venda e no caixa; o cliente religado, convertido ou tirado; o cashback no celular; a 2ª vez não muda nada', async () => {
+  it('545 + 546: a forma no pedido, na venda e no caixa; o cliente religado, convertido ou tirado; o cashback no celular; a 2ª vez não muda nada', async () => {
     await naTransacao(async (c) => {
       const ler = async (s: string, p: any[] = []) => (await c.query(s, p)).rows;
-      expect(ultimo(await c.query(CENARIO_543)).ok).toBe(true);
-      expect(ultimo(await c.query(CENARIO_544)).ok).toBe(true);
+      expect(ultimo(await c.query(CENARIO_545)).ok).toBe(true);
+      expect(ultimo(await c.query(CENARIO_546)).ok).toBe(true);
 
       // ── A forma ──
       const forma = async (id: string) =>
@@ -275,7 +275,7 @@ descrever('migrations 543 e 544 e o cashback do aceite (Postgres)', () => {
       // ── A auditoria: duas linhas, a cadeia confere ──
       const aud = await ler(`select acao, detalhe from audit_log where tenant_id = $1 order by seq`, [t]);
       expect(aud.map((a: any) => a.acao)).toEqual(['corrigiu_forma_da_99', 'corrigiu_cliente_da_99']);
-      expect(aud[0].detalhe).toMatchObject({ migration: '543', pedidos: 3 });
+      expect(aud[0].detalhe).toMatchObject({ migration: '543', pedidos: 3 }); // a marca com que a nuvem gravou (renumerada depois — ERR-526)
       expect(aud[1].detalhe).toMatchObject({ convertidos: [v.jc], removidos: [v.ja] });
       expect(await new AuditoriaService(drizzle(c, { schema }) as any).verificarCadeia(t)).toEqual({ ok: true, total: 2, quebras: [] });
 
@@ -290,8 +290,8 @@ descrever('migrations 543 e 544 e o cashback do aceite (Postgres)', () => {
           )
         )[0];
       const antes = await conta();
-      expect(ultimo(await c.query(CENARIO_543)).ok).toBe(true);
-      expect(ultimo(await c.query(CENARIO_544)).ok).toBe(true);
+      expect(ultimo(await c.query(CENARIO_545)).ok).toBe(true);
+      expect(ultimo(await c.query(CENARIO_546)).ok).toBe(true);
       expect(await conta()).toEqual(antes);
     });
   });

@@ -1,7 +1,9 @@
 -- @cloud-only
--- 543 — Corrige os pedidos da 99 gravados antes das correções da forma de pagamento (#1600, ERR-1149) e do telefone (#1599,
+-- 545 — Corrige os pedidos da 99 gravados antes das correções da forma de pagamento (#1600, ERR-1149) e do telefone (#1599,
 -- ERR-1148). O dono, 02/12/2026: "3 corrigir" — os pedidos da maquininha gravados "Dinheiro" e os cadastros criados pelo número
--- virtual. O cashback que esses pedidos creditaram no número virtual vai na 544 (ERR-1200), que roda também na loja.
+-- virtual. O cashback que esses pedidos creditaram no número virtual vai na 546 (ERR-1200), que roda também na loja.
+-- Aplicada na nuvem em 02/12/2026 com o nome `543_99_forma_e_cliente_de_antes.sql` (pelo SQL Editor) e renumerada depois: a
+-- 543 da main é a do atendente (#1607; ERR-526). A marca 'migration' = '543' da auditoria fica como a nuvem gravou.
 --
 -- 1) A FORMA DE PAGAMENTO (ERR-1149). A 99 marca o pagamento na maquininha da entrega com o `pay_type` 2 — o mesmo do dinheiro —
 --    e diz o meio no `pay_channel` (262 crédito, 263 débito, 264 vale-refeição; o `pay_type` é legado na doc "Get Order Details").
@@ -87,7 +89,7 @@ begin
 
   if v_n > 0 then
     if v_n <> c_pedidos or v_soma <> c_soma then
-      raise exception '543: % pedidos da maquininha (R$ %) — diferente do aprovado; nada foi gravado.', v_n, v_soma;
+      raise exception '545: % pedidos da maquininha (R$ %) — diferente do aprovado; nada foi gravado.', v_n, v_soma;
     end if;
     -- A venda.
     update comanda c
@@ -181,12 +183,12 @@ begin
 
   if v_religar + v_converter > 0 then
     if v_religar <> c_religados or v_converter <> c_convertidos or v_errados <> c_removidos then
-      raise exception '543: % pedidos a religar (% cadastros a tirar) e % cadastros a converter — diferente do aprovado; nada foi gravado.',
+      raise exception '545: % pedidos a religar (% cadastros a tirar) e % cadastros a converter — diferente do aprovado; nada foi gravado.',
         v_religar, v_errados, v_converter;
     end if;
     if exists (select 1 from jsonb_array_elements(v_cli) e where e->>'certo' is null
                 group by e->>'tenant', e->>'uid' having count(*) > 1) then
-      raise exception '543: dois cadastros do número virtual para o mesmo cliente novo; nada foi gravado.';
+      raise exception '545: dois cadastros do número virtual para o mesmo cliente novo; nada foi gravado.';
     end if;
 
     -- O cliente novo: o cadastro do número virtual vira o do canal (como o `clienteDa99PeloUid` cria hoje).
@@ -213,13 +215,13 @@ begin
        where e->>'certo' is not null and e->>'errado' is not null
     loop
       if exists (select 1 from pedido_externo x where x.cliente_id = r.id) then
-        raise exception '543: o cadastro % ainda tem pedido; nada foi gravado.', r.id;
+        raise exception '545: o cadastro % ainda tem pedido; nada foi gravado.', r.id;
       end if;
       foreach v_tab in array c_ligacoes loop
         if to_regclass(current_schema() || '.' || v_tab) is not null then
           execute format('select exists (select 1 from %I where cliente_id = $1)', v_tab) into v_tem using r.id;
           if v_tem then
-            raise exception '543: o cadastro % tem ligação em %; nada foi gravado.', r.id, v_tab;
+            raise exception '545: o cadastro % tem ligação em %; nada foi gravado.', r.id, v_tab;
           end if;
         end if;
       end loop;
@@ -227,7 +229,7 @@ begin
       v_removidos := v_removidos || jsonb_build_array(jsonb_build_object('id', r.id::text, 'tenant', r.tenant_id));
     end loop;
     if jsonb_array_length(v_removidos) <> c_removidos then
-      raise exception '543: % cadastros tirados — diferente do aprovado; nada foi gravado.', jsonb_array_length(v_removidos);
+      raise exception '545: % cadastros tirados — diferente do aprovado; nada foi gravado.', jsonb_array_length(v_removidos);
     end if;
 
     for r in

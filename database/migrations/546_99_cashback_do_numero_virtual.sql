@@ -1,5 +1,8 @@
--- 544 — O cashback dos pedidos da 99 sem o celular que entrou no NÚMERO VIRTUAL passa ao celular do cliente (ERR-1200; o dono,
+-- 546 — O cashback dos pedidos da 99 sem o celular que entrou no NÚMERO VIRTUAL passa ao celular do cliente (ERR-1200; o dono,
 -- 02/12/2026: "3 corrigir").
+-- Aplicada na nuvem em 02/12/2026 com o nome `544_99_cashback_do_numero_virtual.sql` e renumerada depois: a 544 da main é a do
+-- atendente (#1607; ERR-526). Os ids ('regem:544:saida:…', 'regem:544:entrada:…') NÃO mudam: são os que a nuvem gravou, e o
+-- servidor da loja, ao reaplicar, tem de gerar os mesmos (senão o sync traz o lançamento em dobro).
 --
 -- O extrato do cashback é por telefone, e o aceite creditava no telefone do pedido. Desde a noite de 01/12 a 99 manda o número
 -- virtual no lugar do celular (ERR-1148): o crédito caía num número que não é do cliente, que a 99 reaproveita entre clientes e
