@@ -30,6 +30,8 @@ import {
   ehFimDoDiaDa99,
   PAUSE_TIME_FIM_DO_DIA,
   recusaDa99,
+  modalidadeDaLinha99,
+  modalidadeDoTempo99,
 } from './pausa-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -254,6 +256,61 @@ describe('a 99: os tempos que ela aceita (doc 1949)', () => {
     expect(ateEstendidoDa99(vinte.ate, 10, new Date('2026-11-11T02:30:17Z')).ok).toBe(true);
     // A regra que reconhece: o fim gravado de 23:59:00 em ponto.
     expect([ehFimDoDiaDa99(fim.ate), ehFimDoDiaDa99(vinte.ate)]).toEqual([true, false]);
+  });
+
+  it('INT-R1-22 (rodada 3): a MODALIDADE escolhida vale, não o fim — 10 min às 23:49:00 em ponto é pausa curta e estende', () => {
+    // 23:49:00 em ponto no Rio = 02:49:00Z. Antes: o fim de 23:59:00 em ponto era lido como "até o fim do dia" — ia o
+    // código 4 e o "+10 min" era recusado; às 23:49:01 dava o código 1.
+    const clique = new Date('2026-11-11T02:49:00.000Z');
+    const dez = ateDa99({ minutos: 10 }, clique);
+    if (!dez.ok) throw new Error('10 min devia valer');
+    expect(dez.ate.toISOString()).toBe('2026-11-11T02:59:00.000Z'); // o mesmo fim do "até o fim do dia"
+    const linhaDez = { ate: dez.ate, modalidade: modalidadeDoTempo99({ minutos: 10 }), modalidade_ate: dez.ate };
+    expect(modalidadeDaLinha99(linhaDez)).toBe('duracao');
+    expect(pauseTimeDa99(dez.ate, clique, modalidadeDaLinha99(linhaDez))).toBe(1);
+    const mais10 = ateEstendidoDa99(dez.ate, 10, new Date('2026-11-11T02:50:00.000Z'), modalidadeDaLinha99(linhaDez));
+    expect(mais10).toEqual({ ok: true, ate: new Date('2026-11-11T03:10:00.000Z') }); // 9 + 10 = 19 → 20 min a partir de agora
+    // Os cliques em segundos exatos que terminam às 23:59:00: 20 min às 23:39:00 (código 2) e 30 min às 23:29:00 (3).
+    for (const [min, hora, codigo] of [[20, '02:39:00', 2], [30, '02:29:00', 3]] as const) {
+      const c = new Date(`2026-11-11T${hora}.000Z`);
+      const t = ateDa99({ minutos: min }, c);
+      if (!t.ok) throw new Error(`${min} min devia valer`);
+      expect(t.ate.toISOString()).toBe('2026-11-11T02:59:00.000Z');
+      expect(pauseTimeDa99(t.ate, c, modalidadeDaLinha99({ ate: t.ate, modalidade: 'duracao', modalidade_ate: t.ate }))).toBe(codigo);
+    }
+    // Controle: o mesmo clique às 23:49:01 dá 1 (com e sem a modalidade).
+    const umSegundo = ateDa99({ minutos: 10 }, new Date('2026-11-11T02:49:01.000Z'));
+    if (!umSegundo.ok) throw new Error('10 min devia valer');
+    expect(pauseTimeDa99(umSegundo.ate, new Date('2026-11-11T02:49:01.000Z'), 'duracao')).toBe(1);
+    expect(pauseTimeDa99(umSegundo.ate, new Date('2026-11-11T02:49:01.000Z'))).toBe(1);
+    // "Até o fim do dia" escolhido às 23:49:00 em ponto: código 4 e não estende.
+    const fim = ateDa99({ fimDoDia: true }, clique);
+    if (!fim.ok) throw new Error('o fim do dia devia valer às 23:49');
+    const linhaFim = { ate: fim.ate, modalidade: modalidadeDoTempo99({ fimDoDia: true }), modalidade_ate: fim.ate };
+    expect(modalidadeDaLinha99(linhaFim)).toBe('fim_do_dia');
+    expect(pauseTimeDa99(fim.ate, clique, 'fim_do_dia')).toBe(PAUSE_TIME_FIM_DO_DIA);
+    expect(ateEstendidoDa99(fim.ate, 10, clique, 'fim_do_dia')).toEqual({ ok: false, erro: 'A 99 já está pausada até o fim do dia.' });
+    // A pausa curta com a modalidade gravada nunca vira o código 4, nem com mais de 35 min (o máximo dela é 30).
+    expect(pauseTimeDa99(new Date(clique.getTime() + 40 * 60_000), clique, 'duracao')).toBe(3);
+  });
+
+  it('INT-R1-22 (rodada 3): o registro antigo (sem a modalidade) e a modalidade de OUTRO fim seguem a regra de antes', () => {
+    const clique = new Date('2026-11-11T02:49:00.000Z');
+    const fimDoDia = new Date('2026-11-11T02:59:00.000Z');
+    // Linha de antes da 540: sem a modalidade → o fim de 23:59:00 em ponto é o fim do dia (a regra do #1460).
+    expect(modalidadeDaLinha99({ ate: fimDoDia })).toBeNull();
+    expect(pauseTimeDa99(fimDoDia, clique, modalidadeDaLinha99({ ate: fimDoDia }))).toBe(PAUSE_TIME_FIM_DO_DIA);
+    // A linha mudada por um servidor de loja ainda sem a 540 (pelo sync): o `ate` novo, a modalidade de antes. Ela não vale:
+    // a pausa curta de 10 min não vira "até o fim do dia" por causa da modalidade velha.
+    const curta = new Date('2026-11-11T02:20:17.000Z');
+    const velha = { ate: curta, modalidade: 'fim_do_dia', modalidade_ate: fimDoDia };
+    expect(modalidadeDaLinha99(velha)).toBeNull();
+    expect(pauseTimeDa99(curta, new Date('2026-11-11T02:10:17.000Z'), modalidadeDaLinha99(velha))).toBe(1);
+    // Valor desconhecido (versão mais nova) ou sem o fim: não vale.
+    expect(modalidadeDaLinha99({ ate: curta, modalidade: 'outra', modalidade_ate: curta })).toBeNull();
+    expect(modalidadeDaLinha99({ ate: null, modalidade: 'duracao', modalidade_ate: curta })).toBeNull();
+    // Os nomes do Drizzle também (`modalidadeAte`).
+    expect(modalidadeDaLinha99({ ate: curta, modalidade: 'duracao', modalidadeAte: curta.toISOString() })).toBe('duracao');
   });
 
   it('estender: o tempo da 99 mais perto do fim pedido, a partir de agora; o fim do dia e o máximo de 30 min não estendem', () => {

@@ -54,6 +54,22 @@ function numeroDoCorpo(raw: string, campo: string): string | null {
   return m ? m[1] : null;
 }
 
+/** Os `delivery_status` que dizem que o pedido JÁ SAIU da loja: saiu com o pedido, chegou no cliente, entregou. */
+const JA_SAIU_DA_LOJA = new Set([140, 150, 160]);
+
+/**
+ * O EMPATE de dois `deliveryStatus` com o MESMO horário (até o segundo) e situações diferentes (INT-R1-10, rodada 3 de
+ * Integrações — 170 "entrega cancelada" e 140 "saiu com o pedido" juntos): vale o que concorda com o detalhe vigente da 99
+ * (`saiuNoDetalhe` = o `order/detail` diz 400/500). Os dois concordam (ou nenhum): o código maior — regra fixa. A resposta é
+ * a mesma em qualquer ordem de chegada (a função é simétrica), e é isso que tira o resultado da sorte.
+ */
+export function vencedorNoEmpate99(gravado: number, novo: number, saiuNoDetalhe: boolean): number {
+  const gravadoConcorda = JA_SAIU_DA_LOJA.has(gravado) === saiuNoDetalhe;
+  const novoConcorda = JA_SAIU_DA_LOJA.has(novo) === saiuNoDetalhe;
+  if (gravadoConcorda !== novoConcorda) return novoConcorda ? novo : gravado;
+  return Math.max(gravado, novo);
+}
+
 /** Lê o webhook `deliveryStatus` da 99. null = não é um status de entrega reconhecível. */
 export function lerDeliveryStatus(raw: string): LogisticaNoCanal | null {
   const status = Number(numeroDoCorpo(raw, 'delivery_status'));

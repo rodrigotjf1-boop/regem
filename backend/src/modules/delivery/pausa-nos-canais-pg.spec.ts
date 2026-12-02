@@ -263,6 +263,46 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     }
   });
 
+  it('INT-R1-22 (rodada 3): 10 min às 23:49:00 em ponto vai à 99 como 10 min (código 1) e estende; o fim do dia no mesmo clique vai 4', async () => {
+    // 23:49:00 em ponto no Rio. Antes: o fim (23:59:00 em ponto) era lido como "até o fim do dia" — ia o código 4 e o
+    // "+10 min" era recusado. Agora a modalidade escolhida fica gravada com o fim (mig 540) e é ela que vale.
+    const clique = new Date('2026-11-11T02:49:00.000Z');
+    const modalidade = async (t: string) =>
+      (await q(`select ate, modalidade, modalidade_ate from pausa_canal where tenant_id = $1 and canal = 'food99'`, [t]))[0];
+    const { t, gestor } = await loja({ com99: true });
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } }, clique);
+    // o fim é o mesmo do "até o fim do dia" (23:59:00 em ponto) — a modalidade gravada é o que separa
+    expect(new Date((await modalidade(t)).ate).toISOString()).toBe('2026-11-11T02:59:00.000Z');
+    await nosCanais.processar({ tenantIds: [t], agora: clique });
+    expect(corpos99).toEqual([{ auth_token: 'tk99-da-loja', store_status: 3, pause_reason_code: 1005, pause_time: 1 }]); // antes: 4
+    // "+10 min" às 23:50: 9 + 10 = 19 → 20 min a partir de agora (antes: "A 99 já está pausada até o fim do dia.")
+    const umMinuto = new Date(clique.getTime() + 60_000);
+    await pausas.estender(gestor, null, 'food99', 10, umMinuto);
+    const e = await modalidade(t);
+    expect(new Date(e.ate).toISOString()).toBe('2026-11-11T03:10:00.000Z');
+    expect(e.modalidade).toBe('duracao');
+    expect(new Date(e.modalidade_ate).getTime()).toBe(new Date(e.ate).getTime());
+    await nosCanais.processar({ tenantIds: [t], agora: umMinuto });
+    expect(corpos99[1]).toMatchObject({ store_status: 3, pause_time: 2 });
+
+    // "Até o fim do dia" no mesmo clique: código 4 e não estende.
+    corpos99 = [];
+    const fim = await loja({ com99: true });
+    await pausas.pausar(fim.gestor, null, { canais: ['food99'], motivo: 'fechando', tempo99: { fimDoDia: true } }, clique);
+    expect((await modalidade(fim.t)).modalidade).toBe('fim_do_dia');
+    await nosCanais.processar({ tenantIds: [fim.t], agora: clique });
+    expect(corpos99).toEqual([{ auth_token: 'tk99-da-loja', store_status: 3, pause_reason_code: 1004, pause_time: 4 }]);
+    await expect(pausas.estender(fim.gestor, null, 'food99', 10, umMinuto)).rejects.toThrow('A 99 já está pausada até o fim do dia.');
+
+    // A linha antiga (sem a modalidade) segue a regra de antes: o fim de 23:59:00 em ponto é o fim do dia.
+    corpos99 = [];
+    await q(`update pausa_canal set modalidade = null, modalidade_ate = null, externo_situacao = null where tenant_id = $1 and canal = 'food99'`, [t]);
+    await nosCanais.processar({ tenantIds: [t], agora: clique });
+    await q(`update pausa_canal set ate = '2026-11-11T02:59:00.000Z', externo_situacao = null where tenant_id = $1 and canal = 'food99'`, [t]);
+    await nosCanais.processar({ tenantIds: [t], agora: clique });
+    expect(corpos99.map((c) => c.pause_time)).toEqual([2, 4]);
+  });
+
   // ───────────────────────── o iFood (pelo Orzuni) ─────────────────────────
 
   it('iFood: disponível só com a ligação viva da loja, o direito e o ORZUNI_LIGADO; com várias lojas, pede a loja', async () => {

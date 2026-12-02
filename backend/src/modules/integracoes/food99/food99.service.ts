@@ -28,6 +28,7 @@ import {
   limitesDaEntrega,
   saiuParaEntregaNa99,
   unix,
+  vencedorNoEmpate99,
 } from './entregador-99';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1062,8 +1063,9 @@ export class Food99Service {
     return avisados;
   }
 
-  // Quando cada pedido de entrega da loja foi perguntado à 99 pela última vez (verificarSaidaPeloAppDa99).
-  private readonly perguntadoNa99 = new Map<string, number>();
+  // Quando cada pedido de entrega da loja foi perguntado à 99 pela última vez (verificarSaidaPeloAppDa99), por integração
+  // (loja da 99): a leitura de cada loja leva só os dela.
+  private readonly perguntadoNa99 = new Map<string, Map<string, number>>();
 
   /**
    * Verificador (chamado pelo poller, SÓ na nuvem): a ENTREGA DA LOJA despachada pelo APP/PORTAL da 99. A 99 não avisa
@@ -1076,30 +1078,39 @@ export class Food99Service {
    *  2. anda pelo MESMO reflexo dos avisos do canal (`refletirStatusExterno` → despachado — não regride, V43).
    * Cada pedido no máximo 1×/min (`PERGUNTAR_99_MS`), até `POR_VOLTA_99` por volta; quem foi perguntado há mais tempo
    * vai primeiro — o que a 99 ainda não despachou volta para o fim da fila e não toma a vez dos outros (V84).
+   * A ordem e o pulo ficam NO `where`/`order by`, antes do `limit` (INT-R2-09, rodada 3 de Integrações): antes a leitura
+   * pegava os 500 mais antigos e só eles entravam na fila — com 501 abertos e os 500 mais antigos sem sair, o 501º nunca
+   * era perguntado (36 voltas, 540 perguntas, 500 pedidos distintos). Agora o banco recebe quando cada pedido desta loja
+   * foi perguntado, tira quem foi há menos de 1 min, põe o nunca perguntado na frente, depois o perguntado há mais tempo,
+   * com o desempate estável por criação e id; o código da 99 que não é número também sai no `where` (não ocupa a vez).
    * Devolve quantos pedidos andaram para "em rota".
    */
   async verificarSaidaPeloAppDa99(ig: IntegFood99, agora = Date.now()): Promise<number> {
     if (ehServidorLocal()) return 0;
+    let daLoja = this.perguntadoNa99.get(ig.id);
+    if (!daLoja) this.perguntadoNa99.set(ig.id, (daLoja = new Map()));
+    // A janela é de 4 h: o perguntado há mais de 6 h já saiu dela.
+    for (const [k, v] of daLoja) if (agora - v > 6 * 3_600_000) daLoja.delete(k);
+    const ids = [...daLoja.keys()];
+    const quando = ids.map((k) => daLoja!.get(k)!);
     const r: any = await this.db.execute(sql`
       select p.id, p.external_id
         from pedido_externo p
+        left join unnest(${`{${ids.join(',')}}`}::uuid[], ${`{${quando.join(',')}}`}::bigint[]) as v(id, em) on v.id = p.id
        where p.tenant_id = ${ig.tenantId} and p.canal = ${CANAL} and p.status in ('confirmado', 'pronto')
          and p.criado_em > now() - interval '4 hours'
          and p.tipo <> 'retirada'
          and coalesce(p.raw->>'delivery_type', '') = '2'
          and coalesce(p.raw->>'fulfillment_mode', '') <> '1'
+         and p.external_id ~ '^[0-9]+$'
+         and (v.em is null or v.em <= ${agora - PERGUNTAR_99_MS})
          ${ig.unidadeId ? sql`and (p.unidade_id = ${ig.unidadeId} or p.unidade_id is null)` : sql``}
-       order by p.criado_em
-       limit 500`);
-    const abertos = ((r.rows ?? r) as any[]).filter((p) => /^\d+$/.test(String(p.external_id ?? '')));
-    const quando = (p: any) => this.perguntadoNa99.get(p.id) ?? 0;
-    const vez = abertos
-      .filter((p) => agora - quando(p) >= PERGUNTAR_99_MS)
-      .sort((a, b) => quando(a) - quando(b))
-      .slice(0, POR_VOLTA_99);
+       order by v.em asc nulls first, p.criado_em, p.id
+       limit ${POR_VOLTA_99}`);
+    const vez = (r.rows ?? r) as any[];
     let saidas = 0;
     for (const p of vez) {
-      this.perguntadoNa99.set(p.id, agora);
+      daLoja.set(p.id, agora);
       const ext = String(p.external_id);
       const d = await this.pedido(ig, ext);
       if (!d || !saiuParaEntregaNa99(d.status)) continue;
@@ -1119,9 +1130,6 @@ export class Food99Service {
         saidas++;
         this.logger.log(`pedido ${ext.slice(-6)} saiu pelo app da 99 (status ${d.status}) → em rota no Regem`);
       }
-    }
-    if (this.perguntadoNa99.size > 5000) {
-      for (const [k, v] of this.perguntadoNa99) if (agora - v > 6 * 3_600_000) this.perguntadoNa99.delete(k);
     }
     return saidas;
   }
@@ -1169,8 +1177,9 @@ export class Food99Service {
    * LOGÍSTICA DA 99: o webhook `deliveryStatus` (entregador designado, chegou na loja, saiu, …).
    * Grava em `pedido_logistica` (desce para o servidor da loja: painel e KDS mostram). Evento mais
    * velho que o já gravado é ignorado (webhooks chegam fora de ordem). Quando o entregador SAI com o
-   * pedido (140), o pedido anda para "em rota" no Regem. `false` = o pedido ainda não chegou ao
-   * Regem → o webhook pede reenvio (ERR-061).
+   * pedido (140) e o detalhe da 99 confirma a saída (400/500), o pedido anda para "em rota" no Regem.
+   * `false` = a 99 reenvia o aviso (ERR-061): o pedido ainda não chegou ao Regem, o detalhe da 99 não
+   * veio agora, ou ela ainda não confirma a saída do 140.
    */
   async registrarLogistica(ig: IntegFood99, orderId: string, raw: string): Promise<boolean> {
     const ev = lerDeliveryStatus(raw);
@@ -1201,16 +1210,69 @@ export class Food99Service {
         chegada_loja_prevista = coalesce(excluded.chegada_loja_prevista, pedido_logistica.chegada_loja_prevista),
         evento_em = coalesce(excluded.evento_em, pedido_logistica.evento_em)
       where pedido_logistica.evento_em is null
-         or (excluded.evento_em is not null and excluded.evento_em >= pedido_logistica.evento_em)
+         or (excluded.evento_em is not null
+             and (excluded.evento_em > pedido_logistica.evento_em
+                  or (excluded.evento_em = pedido_logistica.evento_em
+                      and excluded.status is not distinct from pedido_logistica.status)))
       returning status`);
     const gravou = !!(r.rows ?? r)[0];
     if (!gravou) {
-      this.logger.log(`deliveryStatus ${orderId}: ${ev.status} chegou depois de um evento mais novo — ignorado`);
+      // O EMPATE (INT-R1-10, rodada 3): o mesmo horário (até o segundo) com outra situação — 170 e 140 juntos. Antes o
+      // último a chegar vencia (170→140 terminava em 140 e despachava; 140→170 terminava em 170). Agora o detalhe vigente
+      // da 99 decide, igual nas duas ordens; sem ele agora, nada muda e a 99 reenvia.
+      const lr: any = await this.db.execute(sql`
+        select status, evento_em from pedido_logistica where pedido_id = ${ped.id}`);
+      const atual = (lr.rows ?? lr)[0];
+      const empate =
+        !!ev.eventoEm && atual?.evento_em != null && atual.status != null &&
+        new Date(atual.evento_em).getTime() === ev.eventoEm.getTime() && Number(atual.status) !== ev.status;
+      if (!empate) {
+        this.logger.log(`deliveryStatus ${orderId}: ${ev.status} chegou depois de um evento mais novo — ignorado`);
+        return true;
+      }
+      const d = await this.pedido(ig, orderId);
+      if (!d) {
+        this.logger.warn(`deliveryStatus ${orderId}: ${atual.status} e ${ev.status} no mesmo horário, sem o detalhe da 99 agora — pedindo reenvio`);
+        return false;
+      }
+      const saiu = saiuParaEntregaNa99((d?.order_info ?? d)?.status);
+      const vence = vencedorNoEmpate99(Number(atual.status), ev.status, saiu);
+      this.logger.log(`deliveryStatus ${orderId}: ${atual.status} e ${ev.status} no mesmo horário — o detalhe da 99 diz ${saiu ? 'saiu' : 'não saiu'}: vale ${vence}`);
+      if (vence === ev.status) {
+        // Condicional ao que foi lido: mudou no meio → a 99 reenvia e o empate se decide de novo.
+        const u: any = await this.db.execute(sql`
+          update pedido_logistica set
+            modo = 'logistica_canal',
+            status = ${ev.status},
+            entregador_nome = coalesce(${ev.entregadorNome}, entregador_nome),
+            entregador_telefone = coalesce(${ev.entregadorTelefone}, entregador_telefone),
+            chegada_loja_prevista = coalesce(${ev.chegadaLojaPrevista?.toISOString() ?? null}::timestamptz, chegada_loja_prevista)
+           where pedido_id = ${ped.id} and status = ${Number(atual.status)}
+             and evento_em = ${ev.eventoEm!.toISOString()}::timestamptz
+          returning status`);
+        if (!(u.rows ?? u)[0]) return false;
+      }
+      if (vence === 140 && saiu) await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
       return true;
     }
     this.logger.log(`deliveryStatus ${orderId}: ${ev.status} (${STATUS_ENTREGA_99[ev.status] ?? '?'})`);
-    // O efeito no pedido só com o evento ACEITO pela gravação condicional (V20, V43).
-    if (ev.status === 140) await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
+    // O efeito no pedido só com o evento ACEITO pela gravação condicional (V20, V43) — e, no 140, só com o detalhe da 99
+    // dizendo que saiu (400/500; INT-R1-10, rodada 3): o 170 do mesmo segundo pode chegar DEPOIS, e o despacho não se
+    // desfaz. Sem o detalhe agora ou ainda sem a saída lá: a logística fica gravada e a 99 reenvia o aviso; o pedido que a
+    // 99 já encerrou (600/9xx) recebe o fim pelo aviso próprio.
+    if (ev.status === 140) {
+      const d = await this.pedido(ig, orderId);
+      if (!d) {
+        this.logger.warn(`deliveryStatus ${orderId}: 140 sem o detalhe da 99 agora — pedindo reenvio`);
+        return false;
+      }
+      if (saiuParaEntregaNa99((d?.order_info ?? d)?.status)) {
+        await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
+      } else if (!situacaoFinal99(d)) {
+        this.logger.warn(`deliveryStatus ${orderId}: 140, mas o detalhe da 99 ainda diz ${(d?.order_info ?? d)?.status} — pedindo reenvio`);
+        return false;
+      }
+    }
     return true;
   }
 
@@ -1363,9 +1425,11 @@ export class Food99Service {
     }
     const c = lerCancelamentoParcial(detalhe);
     if (c.cancelado) {
+      // O parcial que tira TUDO é um cancelamento: vai pelo MESMO encerramento do `orderCancel` (INT-R1-06, rodada 3) — o
+      // pedido ainda fora do Regem pede o reenvio, e o "adiado" do servidor da loja também. Antes ia direto ao reflexo, que
+      // devolve "ignorado" sem o pedido: a 99 recebia errno 0 e o cancelamento se perdia.
       this.logger.log(`orderPartialCancel ${orderId}: a 99 cancelou o pedido inteiro (ou não sobrou item) — cancelando`);
-      await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'cancelado');
-      return true;
+      return this.refletirFimDoPedido(ig, orderId, 'cancelado');
     }
     if (c.incompleto) this.logger.warn(`orderPartialCancel ${orderId}: o detalhe veio sem a quantidade de algum item — o pedido segue ativo, caso na central`);
     const r = await registrarCancelamentoParcial(this.db, (e: string, d: any) => this.events?.emit(e, d), ig, orderId, c);
@@ -1392,7 +1456,10 @@ export class Food99Service {
     // cancelamento ou a conclusão chegou primeiro, ou o aviso do pedido novo veio atrasado. Antes o pedido entrava "novo"
     // e podia ser aceito (venda, cozinha, via) depois que a 99 já o tinha encerrado. Agora entra sem o aceite automático e
     // recebe o fim pelo caminho de sempre (o cancelado não vira venda; o concluído vira venda e conclui, como no iFood).
-    const fim = situacaoFinal99(order);
+    // O detalhe ainda em andamento (200) com TODAS as unidades devolvidas e as quantidades completas também é o fim
+    // (INT-R1-06, rodada 3): o parcial que tirou tudo chegou antes do pedido — sem isto, com o aceite manual, o pedido
+    // ficava "novo". A régua é a do aviso parcial (`lerCancelamentoParcial`): o detalhe incompleto nunca encerra (INT-R1-23).
+    const fim = situacaoFinal99(order) ?? (lerCancelamentoParcial(order).cancelado ? 'cancelado' : null);
     await this.delivery.ingest(
       ig.tenantId,
       unidadeId,
