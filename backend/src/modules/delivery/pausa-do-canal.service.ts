@@ -13,6 +13,9 @@ import {
   ateDoCardapio,
   ateEstendido,
   ateEstendidoDa99,
+  modalidadeDaLinha99,
+  modalidadeDoTempo99,
+  type ModalidadeDa99,
   TEMPOS_DA_99,
   AVISO_MINUTOS,
   avisoDaLinha,
@@ -307,12 +310,14 @@ export class PausaDoCanalService {
       ate99 = t.ate;
     }
     const externos = escolhidos.some(ehExterno) ? await this.canaisExternosDaLoja(user.tenantId, unidadeAtual) : undefined;
-    const alvos: { canal: CanalDaPausa; unidadeId: string | null; ate: Date; tempo: string }[] = [];
+    // A 99 guarda a MODALIDADE escolhida com o fim (mig 540; INT-R1-22): é ela que diz à rotina "10 min" × "até o fim do
+    // dia" — o fim sozinho não diz (10 min às 23:49:00 em ponto também termina às 23:59:00). Os outros canais: nula.
+    const alvos: { canal: CanalDaPausa; unidadeId: string | null; ate: Date; tempo: string; modalidade: ModalidadeDa99 | null }[] = [];
     for (const canal of CANAIS_DA_PAUSA.filter((c) => escolhidos.includes(c))) {
       if (canal === 'cardapio') {
         const loja = await this.lojaDoCardapio(user.tenantId, unidadeAtual);
         if (!loja.tem) throw new BadRequestException('Esta loja não tem cardápio digital.');
-        alvos.push({ canal, unidadeId: loja.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo) });
+        alvos.push({ canal, unidadeId: loja.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null });
         continue;
       }
       const e = (externos as CanaisExternos)[canal];
@@ -320,8 +325,8 @@ export class PausaDoCanalService {
         throw new BadRequestException(e.motivo ?? (canal === 'ifood' ? 'O iFood desta loja não está ligado para pausar pelo Regem.' : 'A 99 desta loja não está ligada para pausar pelo Regem.'));
       alvos.push(
         canal === 'food99'
-          ? { canal, unidadeId: e.unidadeId, ate: ate99 as Date, tempo: textoDoTempo99(dto?.tempo99) }
-          : { canal, unidadeId: e.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo) },
+          ? { canal, unidadeId: e.unidadeId, ate: ate99 as Date, tempo: textoDoTempo99(dto?.tempo99), modalidade: modalidadeDoTempo99(dto?.tempo99) }
+          : { canal, unidadeId: e.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null },
       );
     }
 
@@ -331,13 +336,16 @@ export class PausaDoCanalService {
     await this.db.transaction(async (tx) => {
       for (const a of alvos)
         await tx.execute(sql`
-          insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, motivo_texto, pausado_em, pausado_por, pausado_por_nome)
+          insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, motivo_texto, pausado_em, pausado_por, pausado_por_nome,
+                                   modalidade, modalidade_ate)
           values (${idPausaDoCanal(user.tenantId, a.unidadeId, a.canal)}::uuid, ${user.tenantId}::uuid, ${a.unidadeId}::uuid, ${a.canal},
                   ${a.ate.toISOString()}::timestamptz, ${m.motivo}, ${m.motivoTexto}, ${agora.toISOString()}::timestamptz,
-                  ${user.colaboradorId ?? null}::uuid, ${nome})
+                  ${user.colaboradorId ?? null}::uuid, ${nome},
+                  ${a.modalidade}, ${a.modalidade ? a.ate.toISOString() : null}::timestamptz)
           on conflict (id) do update set
             ate = excluded.ate, motivo = excluded.motivo, motivo_texto = excluded.motivo_texto, pausado_em = excluded.pausado_em,
             pausado_por = excluded.pausado_por, pausado_por_nome = excluded.pausado_por_nome,
+            modalidade = excluded.modalidade, modalidade_ate = excluded.modalidade_ate,
             externo_situacao = null, externo_erro = null`);
     });
     for (const a of alvos)
@@ -401,14 +409,21 @@ export class PausaDoCanalService {
     const id = idPausaDoCanal(user.tenantId, unidadeId, canal);
     const feito = await this.db.transaction(async (tx) => {
       const r: any = await tx.execute(sql`
-        select ate from pausa_canal where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid for update`);
-      const atual = (r.rows ?? r)[0]?.ate;
-      // A 99 só pausa por 10, 20 ou 30 min a partir de agora: vale o tempo dela mais perto do fim pedido (F5).
-      const e = canal === 'food99' ? ateEstendidoDa99(atual ? new Date(atual) : null, minutos, agora) : ateEstendido(atual ? new Date(atual) : null, minutos, agora);
+        select ate, modalidade, modalidade_ate from pausa_canal
+         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid for update`);
+      const linha = (r.rows ?? r)[0];
+      const atual = linha?.ate;
+      // A 99 só pausa por 10, 20 ou 30 min a partir de agora: vale o tempo dela mais perto do fim pedido (F5). O "até o fim
+      // do dia" não estende — pela MODALIDADE gravada (mig 540; INT-R1-22), não pelo fim; o fim novo é por duração.
+      const e = canal === 'food99'
+        ? ateEstendidoDa99(atual ? new Date(atual) : null, minutos, agora, modalidadeDaLinha99(linha))
+        : ateEstendido(atual ? new Date(atual) : null, minutos, agora);
       if (!e.ok) return e;
+      const modalidade: ModalidadeDa99 | null = canal === 'food99' ? 'duracao' : null;
       // No iFood e na 99, a situação no canal volta a "a fazer": a rotina leva o fim novo (no iFood, remove e cria).
       await tx.execute(sql`
-        update pausa_canal set ate = ${e.ate.toISOString()}::timestamptz, externo_situacao = null, externo_erro = null
+        update pausa_canal set ate = ${e.ate.toISOString()}::timestamptz, externo_situacao = null, externo_erro = null,
+               modalidade = ${modalidade}, modalidade_ate = ${modalidade ? e.ate.toISOString() : null}::timestamptz
          where id = ${id}::uuid`);
       return { ok: true as const, ate: e.ate, eraAte: new Date(atual) };
     });

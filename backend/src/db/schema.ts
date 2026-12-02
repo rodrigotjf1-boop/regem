@@ -2582,6 +2582,10 @@ export const pausaCanal = pgTable('pausa_canal', {
   externoSituacao: text('externo_situacao'),
   externoId: text('externo_id'),
   externoErro: text('externo_erro'),
+  // Só a 99 (mig 540; INT-R1-22): a modalidade escolhida ('duracao' | 'fim_do_dia') e o fim para o qual ela vale — diferente
+  // do `ate` = não vale (`common/pausa-do-canal.ts` › `modalidadeDaLinha99`).
+  modalidade: text('modalidade'),
+  modalidadeAte: timestamp('modalidade_ate', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

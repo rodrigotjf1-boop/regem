@@ -10,6 +10,7 @@ import {
   MOTIVOS_DA_PAUSA,
   descricaoNoIfood,
   ehPausaDoRegemNoIfood,
+  modalidadeDaLinha99,
   pauseTimeDa99,
   recusaDa99,
   voltaDaPausa,
@@ -31,6 +32,9 @@ type Linha = {
   externo_situacao: string | null;
   externo_id: string | null;
   externo_erro: string | null;
+  /** Só a 99 (mig 540): a modalidade escolhida e o fim para o qual ela vale (`modalidadeDaLinha99`). */
+  modalidade?: string | null;
+  modalidade_ate?: Date | null;
 };
 
 /**
@@ -121,7 +125,7 @@ export class PausaNosCanaisService {
     const escopo = o.tenantIds?.length ? sql`and p.tenant_id in (${sql.join(o.tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
     const r: any = await this.db.execute(sql`
       select p.id, p.tenant_id, p.unidade_id, p.canal, p.ate, p.motivo, p.motivo_texto, p.pausado_em,
-             p.externo_situacao, p.externo_id, p.externo_erro
+             p.externo_situacao, p.externo_id, p.externo_erro, p.modalidade, p.modalidade_ate
         from pausa_canal p
        where p.canal in ('ifood', 'food99') ${escopo}
          and ((p.externo_situacao is null
@@ -159,7 +163,8 @@ export class PausaNosCanaisService {
   private async na99(l: Linha, vigente: boolean, agora: Date): Promise<Feito> {
     if (!this.food99) return { situacao: 'erro', erro: 'A 99 não está disponível nesta instalação.' };
     if (vigente) {
-      const pauseTime = pauseTimeDa99(new Date(l.ate as Date), agora);
+      // "10 min" × "até o fim do dia" pela MODALIDADE gravada com o fim (mig 540; INT-R1-22) — sem ela, a regra de antes.
+      const pauseTime = pauseTimeDa99(new Date(l.ate as Date), agora, modalidadeDaLinha99(l));
       const motivo = MOTIVOS_DA_PAUSA[l.motivo as MotivoDaPausa]?.codigo99 ?? MOTIVOS_DA_PAUSA.outro.codigo99;
       const r = await this.food99.situacaoDaLoja(l.tenant_id, { pausar: { pauseTime, motivo } });
       if (r.ok) return { situacao: 'aplicada', externoId: MARCA_DA_99(pauseTime), erro: null };
