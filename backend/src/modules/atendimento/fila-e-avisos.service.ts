@@ -479,6 +479,55 @@ export class FilaEAvisosService {
     }
   }
 
+  /**
+   * C14/E4 (mig 539; `mockups/regem-forma-pagamento-cpf.html`, aprovado em 01/12/2026): "O cliente muda a forma de pagamento
+   * pelo atendente" (`muda_forma`) e "O atendente troca a nota para pôr o CPF" (`troca_nota_cpf`), no grupo "Pedido
+   * alterado". Nascem LIGADOS; sem linha (ou banco sem a 539), ligados. Da empresa toda.
+   */
+  async roboFormaECpf(tenantId: string): Promise<{ mudaForma: boolean; trocaNotaCpf: boolean }> {
+    try {
+      const r: any = await this.db.execute(sql`select muda_forma, troca_nota_cpf from robo_config where tenant_id = ${tenantId}::uuid`);
+      const l = (r.rows ?? r)[0];
+      return { mudaForma: l ? l.muda_forma !== false : true, trocaNotaCpf: l ? l.troca_nota_cpf !== false : true };
+    } catch (e: any) {
+      if (e?.code === '42703' || e?.code === '42P01') return { mudaForma: true, trocaNotaCpf: true }; // banco sem a 539
+      throw e;
+    }
+  }
+
+  /** Grava SÓ a coluna de cada ajuste que veio e mudou (V82, V16); cada mudança vai à auditoria. */
+  async salvarRoboFormaECpf(user: AuthUser, o: { mudaForma?: boolean; trocaNotaCpf?: boolean }): Promise<{ mudaForma: boolean; trocaNotaCpf: boolean }> {
+    const antes = await this.roboFormaECpf(user.tenantId);
+    const audita = (acao: string) =>
+      this.auditoria?.registrar({
+        tenantId: user.tenantId,
+        atorId: user.colaboradorId,
+        atorPerfil: user.categoria,
+        tipo: 'config',
+        acao,
+        entidadeTipo: 'robo_config',
+        entidadeId: user.tenantId,
+        detalhe: {},
+      });
+    if (o.mudaForma !== undefined && o.mudaForma !== antes.mudaForma) {
+      await this.db.execute(sql`
+        insert into robo_config (tenant_id, muda_forma, atualizado_por)
+        values (${user.tenantId}::uuid, ${o.mudaForma}, ${user.colaboradorId}::uuid)
+        on conflict (tenant_id) do update
+           set muda_forma = excluded.muda_forma, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+      await audita(o.mudaForma ? 'robo_muda_forma_ligado' : 'robo_muda_forma_desligado');
+    }
+    if (o.trocaNotaCpf !== undefined && o.trocaNotaCpf !== antes.trocaNotaCpf) {
+      await this.db.execute(sql`
+        insert into robo_config (tenant_id, troca_nota_cpf, atualizado_por)
+        values (${user.tenantId}::uuid, ${o.trocaNotaCpf}, ${user.colaboradorId}::uuid)
+        on conflict (tenant_id) do update
+           set troca_nota_cpf = excluded.troca_nota_cpf, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+      await audita(o.trocaNotaCpf ? 'robo_troca_nota_cpf_ligado' : 'robo_troca_nota_cpf_desligado');
+    }
+    return this.roboFormaECpf(user.tenantId);
+  }
+
   /** Grava SÓ a coluna dele (`cliente_cancela` — V82); a mudança vai à auditoria. */
   async salvarRoboClienteCancela(user: AuthUser, ligado: boolean): Promise<boolean> {
     const antes = await this.roboClienteCancela(user.tenantId);

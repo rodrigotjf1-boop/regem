@@ -2,6 +2,7 @@ import {
   EstadoDaConducao,
   acharBairro,
   acharForma,
+  formaDitaNaPorta,
   acharProduto,
   acharVariacao,
   adicionaisDoItem,
@@ -359,6 +360,37 @@ describe('o pagamento', () => {
     expect(formasDoRobo(m, 'entrega').find((f) => f.forma === 'Dinheiro')?.pedeTroco).toBe(true);
     expect(formasDoRobo(m, 'entrega').find((f) => f.forma === 'Pix')?.pedeTroco).toBe(false);
   });
+  // C14 (FP-1, FP-7): a forma de pagar na porta dita para o pedido JÁ FEITO, no formato das instruções.
+  it('C14: a forma na porta dita — uma forma, com troco, sem troco, duas formas com o resto; o Pix e o "pagar na entrega" sem meio não', () => {
+    const m: any = { loja: { pagamentos: ['pix', 'cartao', 'entrega', 'vr'] } };
+    expect(formaDitaNaPorta(m, 'entrega', 'cartão')).toEqual({ ok: true, partes: [{ forma: 'entrega', meio: 'cartao', valor: null }] });
+    expect(formaDitaNaPorta(m, 'entrega', 'dinheiro troco 100')).toEqual({ ok: true, partes: [{ forma: 'entrega', meio: 'dinheiro', valor: null }], troco: 100 });
+    expect(formaDitaNaPorta(m, 'entrega', 'dinheiro troco para R$ 50,00')).toMatchObject({ troco: 50 });
+    expect(formaDitaNaPorta(m, 'entrega', 'dinheiro sem troco')).toEqual({ ok: true, partes: [{ forma: 'entrega', meio: 'dinheiro', valor: null }], troco: null });
+    expect(formaDitaNaPorta(m, 'entrega', 'vale-refeição')).toEqual({ ok: true, partes: [{ forma: 'vr', meio: 'cartao', valor: null }] });
+    expect(formaDitaNaPorta(m, 'entrega', 'cartão 30 + dinheiro troco 50')).toEqual({
+      ok: true,
+      partes: [
+        { forma: 'entrega', meio: 'cartao', valor: 30 },
+        { forma: 'entrega', meio: 'dinheiro', valor: null },
+      ],
+      troco: 50,
+    });
+    expect(formaDitaNaPorta(m, 'entrega', 'R$ 25,50 no cartão + o resto em dinheiro')).toMatchObject({ ok: true, partes: [{ meio: 'cartao', valor: 25.5 }, { meio: 'dinheiro', valor: null }] });
+    expect(formaDitaNaPorta(m, 'entrega', 'pix')).toMatchObject({ ok: false, motivo: 'pix' });
+    expect(formaDitaNaPorta(m, 'entrega', 'pagar na entrega')).toMatchObject({ ok: false, motivo: 'meio' });
+    expect(formaDitaNaPorta(m, 'entrega', 'cartão + dinheiro')).toMatchObject({ ok: false, motivo: 'valor' });
+    expect(formaDitaNaPorta(m, 'entrega', 'cartão 10 + dinheiro 10 + vr 10')).toMatchObject({ ok: false, motivo: 'duas' });
+    expect(formaDitaNaPorta(m, 'entrega', 'cheque')).toMatchObject({ ok: false, motivo: 'nenhuma' });
+    expect(formaDitaNaPorta(m, 'entrega', '')).toMatchObject({ ok: false, motivo: 'nenhuma' });
+    // as opções oferecidas não têm o Pix (não é da porta)
+    expect((formaDitaNaPorta(m, 'entrega', 'cheque') as any).opcoes).toEqual(['Dinheiro', 'Cartão na entrega', 'Vale-refeição']);
+    // a forma da loja com nome de cartão vai na maquininha; o troco que não se lê fica como "não disse"
+    const loja: any = { loja: { pagamentos: ['Dinheiro', 'Cartão de débito', 'Pix'] } };
+    expect(formaDitaNaPorta(loja, 'entrega', 'débito')).toEqual({ ok: true, partes: [{ forma: 'Cartão de débito', meio: 'cartao', valor: null }] });
+    expect(formaDitaNaPorta(m, 'entrega', 'dinheiro troco xx')).not.toHaveProperty('troco');
+  });
+
   it('F5: troco só no dinheiro; "não preciso" em texto; "pagar na entrega" sem meio pergunta dinheiro ou cartão', () => {
     expect(precisaDeTroco({ forma: 'entrega', meio: 'dinheiro', trocoPara: null, semTroco: false })).toBe(true);
     expect(precisaDeTroco({ forma: 'entrega', meio: 'cartao', trocoPara: null, semTroco: false })).toBe(false);

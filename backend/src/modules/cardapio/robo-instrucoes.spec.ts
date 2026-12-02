@@ -34,7 +34,17 @@ describe('instruções do robô', () => {
     expect(f2).toContain('não há limite de mudanças por pedido — faça UMA DE CADA VEZ');
     expect(f2).toContain('Se vier motivo = uma_por_vez');
     expect(f2).not.toContain('mudar mais de um item de uma vez é com a equipe');
-    expect(f2).toContain('- Mudar a forma de pagamento é com a equipe (pergunte antes, como acima).');
+  });
+
+  // .f51 (01/12/2026) — C14: a forma de pagar na entrega pelo atendente (protótipo aprovado pelo dono).
+  it('.f51: mudar a forma de pagar na entrega sai do "com a equipe" e vai pela ação pedido_pagamento, no formato combinado', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-01.f51').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).not.toContain('- Mudar a forma de pagamento é com a equipe');
+    expect(f2).toContain('MUDAR A FORMA DE PAGAR NA ENTREGA (podeMudarPagamento = true — também com o pedido já na rua): acao = pedido_pagamento');
+    expect(f2).toContain('"cartão 30 + dinheiro troco 50"');
+    expect(f2).toContain('O Pix agora e devolver o que já foi pago são com a equipe');
+    expect(f2).toContain('pedido_pagamento (a forma de pagar na entrega em observacao');
   });
 
   // .f49 (01/12/2026) — Q2: a triagem da Central (protótipo aprovado pelo dono).
@@ -57,7 +67,7 @@ describe('instruções do robô', () => {
     expect(f2).toContain('OBSERVAÇÃO PARA O ENTREGADOR depois de pedir');
     expect(f2).toContain('acao = pedido_observacao com observacao = o texto como o cliente disse');
     expect(f2).toContain('nunca diga que o entregador já leu');
-    expect(f2).toContain('pedido_virar_retirada, pedido_observacao, troco_da_mudanca');
+    expect(f2).toContain('pedido_virar_retirada, pedido_observacao, pedido_pagamento');
     expect(ACOES_DA_MUDANCA.obs).toContain('pedido_observacao');
     expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('pedido_observacao');
   });
@@ -732,7 +742,9 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
     expect(texto).toContain('Depois de pedido_endereco, é o endereço novo do pedido já feito.');
     // O endereço saiu da lista do que é "com a equipe"; a troca entre entrega e retirada também saiu (.f47, C9).
     expect(texto).not.toContain('Mudar o endereço, a forma de pagamento');
-    expect(texto).toContain('- Mudar a forma de pagamento é com a equipe (pergunte antes, como acima).'); // .f50 (C15): mais de uma mudança, uma de cada vez
+    // .f51 (C14): a forma de pagar na entrega também saiu do "com a equipe" (vai pela ação pedido_pagamento).
+    expect(texto).not.toContain('- Mudar a forma de pagamento é com a equipe');
+    expect(texto).toContain('MUDAR A FORMA DE PAGAR NA ENTREGA');
   });
 
   // .f15 (PR 3b-2): o pedido que JÁ SAIU — o mesmo caminho, e o Regem chama a equipe como urgente e manda o "já chamei".
@@ -825,7 +837,7 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
       // O cancelamento do pedido já feito (.f46, C12): a ação e os motivos da resposta.
       'cancelar_pedido_feito', 'confirmar_cancelamento', 'em_rota', 'sem_pedido',
       // A troca entre retirada e entrega (.f47, C9): as duas ações do mexer_no_pedido; a observação para o entregador (.f48).
-      'pedido_virar_entrega', 'pedido_virar_retirada', 'pedido_observacao',
+      'pedido_virar_entrega', 'pedido_virar_retirada', 'pedido_observacao', 'pedido_pagamento',
       // O motivo da mudança anterior ainda com a loja (.f50, C15: uma de cada vez).
       'uma_por_vez',
     ];

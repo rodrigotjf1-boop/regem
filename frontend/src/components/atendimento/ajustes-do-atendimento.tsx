@@ -241,7 +241,7 @@ type Resposta = {
   cheguei?: { ativo: boolean; perguntarOnde: boolean; todasTelas: boolean; deNovoMin: number; temCardapio: boolean };
   minutosDeNovoCheguei?: number[];
   repetido?: { ativo: boolean; minutos: number; temCardapio: boolean; janelas?: number[] };
-  alterado?: { som: string; sons?: string[]; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean };
+  alterado?: { som: string; sons?: string[]; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean };
   ponte?: AjusteDaPonte | null;
   gestorWa?: GrupoDoWhatsapp | null;
   // O copiloto (mig 376): ligado na empresa; disponível = a distribuição ligou o modelo.
@@ -331,6 +331,7 @@ const paraValores = (r: Resposta): Valores => ({
   ...(typeof r.alterado?.roboMuda === 'boolean' ? { alteradoRobo: r.alterado.roboMuda } : {}),
   ...(typeof r.alterado?.roboCobraPix === 'boolean' ? { alteradoRoboPix: r.alterado.roboCobraPix } : {}),
   ...(typeof r.alterado?.clienteCancela === 'boolean' ? { alteradoClienteCancela: r.alterado.clienteCancela } : {}),
+  ...(typeof r.alterado?.roboMudaForma === 'boolean' ? { alteradoMudaForma: r.alterado.roboMudaForma } : {}),
   ...(r.cheguei?.temCardapio
     ? {
         chegueiAtivo: r.cheguei.ativo,
@@ -868,6 +869,19 @@ export function AjustesDoAtendimento() {
             },
           ]
         : []),
+      // C14 (mig 539; `mockups/regem-forma-pagamento-cpf.html`, aba "Ajustes", aprovado em 01/12/2026): nasce LIGADO.
+      ...(typeof resp?.alterado?.roboMudaForma === 'boolean'
+        ? [
+            {
+              id: 'alteradoMudaForma',
+              rotulo: 'O cliente muda a forma de pagamento pelo atendente',
+              tipo: 'chave' as const,
+              ajuda:
+                'Ligado: o atendente troca a forma de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição) ou divide em duas, com a conferência do cliente; o valor do pedido não muda, e com o pedido já na rua o entregador recebe o recado pelo app. O pedido já pago e o Pix agora vão para a equipe. Desligado: a mudança da forma vai para a equipe. Pedidos do iFood e da 99 não entram.',
+              palavras: 'forma pagamento pagar cartão dinheiro maquininha troco dividir duas formas vale refeição atendente whatsapp robô',
+            },
+          ]
+        : []),
       {
         id: 'alteradoSom',
         rotulo: 'Som do KDS no pedido alterado',
@@ -1315,7 +1329,7 @@ export function AjustesDoAtendimento() {
     const cheguei: Record<string, unknown> = {};
     const repetido: Record<string, unknown> = {};
     const pausa: { minutos?: number; som?: string; mensagem?: string | null; audio?: boolean } = {}; // "Pausa dos pedidos" (F2–F4, migs 393/394/396)
-    let alterado: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean } | null = null;
+    let alterado: { som?: string; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean } | null = null;
     const gestorWa: Record<string, boolean | number | null> = {};
     let copiloto: { ligado: boolean } | null = null;
     let fotos: { ler?: boolean; printAjuda?: boolean } | null = null;
@@ -1452,6 +1466,10 @@ export function AjustesDoAtendimento() {
       }
       if (k === 'alteradoRoboPix') {
         alterado = { ...(alterado ?? {}), roboCobraPix: valores[k] === true };
+        continue;
+      }
+      if (k === 'alteradoMudaForma') {
+        alterado = { ...(alterado ?? {}), roboMudaForma: valores[k] === true };
         continue;
       }
       if (k === 'alteradoClienteCancela') {

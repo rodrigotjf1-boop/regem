@@ -378,10 +378,20 @@ export class AtendimentoController {
     ]);
     // "O cliente cancela pelo atendente" (mig 529, C12): no grupo "Pedido alterado"; da empresa; nasce ligado.
     const clienteCancela = await this.filaEAvisos.roboClienteCancela(user.tenantId);
+    // C14/E4 (mig 539): a forma de pagamento e o CPF na nota pelo atendente; da empresa; nascem ligados.
+    const formaECpf = await this.filaEAvisos.roboFormaECpf(user.tenantId);
     // A TRIAGEM (mig 534, T2): os tempos-alvo, a subida, o aviso ao gerente por nível e os sinais — os da loja em uso.
     // (a leitura nunca falha — sem ajuste, os padrões; o `?.` é para os testes que montam a rota sem o serviço)
     const triagem = (await this.service.ajustesDaTriagem?.(user, unidade))?.triagem ?? null;
-    const alterado = { som, sons: SONS_DO_ALTERADO, roboMuda, roboCobraPix, clienteCancela };
+    const alterado = {
+      som,
+      sons: SONS_DO_ALTERADO,
+      roboMuda,
+      roboCobraPix,
+      clienteCancela,
+      roboMudaForma: formaECpf.mudaForma,
+      roboTrocaNotaCpf: formaECpf.trocaNotaCpf,
+    };
     return {
       ...da99,
       equipe,
@@ -473,6 +483,8 @@ export class AtendimentoController {
     if (alterado?.roboMuda !== undefined) await this.filaEAvisos.salvarRoboMudaPedido(user, alterado.roboMuda);
     if (alterado?.roboCobraPix !== undefined) await this.filaEAvisos.salvarRoboCobraAdicionalPix(user, alterado.roboCobraPix);
     if (alterado?.clienteCancela !== undefined) await this.filaEAvisos.salvarRoboClienteCancela(user, alterado.clienteCancela);
+    if (alterado?.roboMudaForma !== undefined || alterado?.roboTrocaNotaCpf !== undefined)
+      await this.filaEAvisos.salvarRoboFormaECpf(user, { mudaForma: alterado.roboMudaForma, trocaNotaCpf: alterado.roboTrocaNotaCpf });
     if (gestorWa) await this.gestorWa?.salvar(user, gestorWa);
     if (dto?.copiloto !== undefined) await this.copiloto?.salvar(user, dto.copiloto.ligado);
     if (dto?.fotos !== undefined) await this.filaEAvisos.salvarFotosDoCliente(user, dto.fotos);
