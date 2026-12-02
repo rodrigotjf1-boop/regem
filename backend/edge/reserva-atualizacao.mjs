@@ -439,7 +439,9 @@ export async function passoDoAgendamento(d) {
   if (aq.passo) return aq.passo;
   const { tentativa, em } = aq.reserva;
   const registro = { tentativa, em, para: ag, revisao: rev };
-  if (!gravarPedido(d.pastaLogs, { tentativa, em, tipo: 'instalar' })) {
+  // EDGE-R6-02 (rodada 6): o pedido leva a VERSÃO conferida acima (a agendada = a disponível) — o atualizar.ps1 só instala essa;
+  // se o canal passar a oferecer outra antes de o script começar, ele para antes de baixar, com o motivo.
+  if (!gravarPedido(d.pastaLogs, { tentativa, em, tipo: 'instalar', versao: disp })) {
     // Sem o pedido não há como confirmar a partida: não dispara; tenta no próximo ciclo. A vez volta por último (enquanto ela
     // vale, a API não muda a agenda — a falha anotada é desta agenda).
     await d.setState('update_agendado_tentativa', '');
