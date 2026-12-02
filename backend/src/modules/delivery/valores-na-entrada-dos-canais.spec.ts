@@ -102,6 +102,8 @@ describe('INT-R1-05 e INT-R1-12 — o poller do Open Delivery manda a taxa de en
       polling: async () => [{ eventId: 'e1', eventType: 'CREATED', orderId: raw.id }],
       pedido: async () => raw,
       confirmar: async () => undefined,
+      // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CANCELLED antecipado.
+      canceladosAntesDoPedido: () => ({ tem: async () => false, guardar: async () => true, tirar: async () => undefined }),
       acknowledge: async () => undefined,
     };
     const delivery: any = { ingest: async (_t: any, _u: any, _c: any, _raw: any, extra: any) => { extras.push(extra); return { displayId: '#1' }; } };

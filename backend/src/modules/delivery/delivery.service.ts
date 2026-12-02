@@ -517,12 +517,16 @@ export class DeliveryService {
   // aceita é o servidor (venda, cozinha e a via na impressora da loja); avançá-lo aqui o tirava de
   // 'novo' sem nunca virar venda (ERR-251). O poller com confirmação de leitura (iFood) não
   // confirma o evento, e ele volta no próximo polling; o que relê a lista (Anota Aí) aplica depois.
+  // Devolve 'nao-encontrado' quando o pedido ainda NÃO está no Regem (INT-R2-02, auditoria de Integrações, 30/11/2026): antes
+  // era o mesmo 'ignorado' de "já estava feito", e o cancelamento que o canal mandou ANTES da criação era confirmado sem
+  // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood e o Open Delivery guardam o cancelamento
+  // para o pedido que vai chegar; a 99 pede o reenvio).
   async refletirStatusExterno(
     tenantId: string,
     canal: string,
     externalId: string,
     novoStatus: 'pronto' | 'despachado' | 'concluido' | 'cancelado',
-  ): Promise<'aplicado' | 'adiado' | 'ignorado'> {
+  ): Promise<'aplicado' | 'adiado' | 'ignorado' | 'nao-encontrado'> {
     const [row] = await this.db
       .select()
       .from(pedidoExterno)
@@ -535,7 +539,7 @@ export class DeliveryService {
       );
     if (!row) {
       this.logger.warn(`reflexo ${canal} → ${novoStatus}: pedido ${externalId.slice(0, 10)} não encontrado (externalId?)`);
-      return 'ignorado';
+      return 'nao-encontrado';
     }
     if (row.status === 'novo' && novoStatus !== 'cancelado' && (await this.deferirParaEdge(tenantId, row.unidadeId ?? null))) {
       this.logger.debug(`reflexo ${canal} ${externalId.slice(0, 8)} → ${novoStatus} adiado: o servidor da loja ainda vai aceitar`);

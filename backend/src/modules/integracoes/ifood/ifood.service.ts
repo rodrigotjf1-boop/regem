@@ -5,7 +5,12 @@ import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { registrarDisputa, registrarEncerramentoDaDisputa } from './ifood-disputa';
-import { marcarCancelPendente as marcarCancelPendenteNoBanco, tirarCancelPendente } from '../cancel-pendente';
+import {
+  canceladosAntesDoPedido,
+  CanceladosAntesDoPedido,
+  marcarCancelPendente as marcarCancelPendenteNoBanco,
+  tirarCancelPendente,
+} from '../cancel-pendente';
 import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { anotarEventoNaoTratado } from './ifood-eventos';
@@ -611,6 +616,11 @@ export class IfoodService {
     if (ok) await this.limparCancelPendente(ig, orderId);
     else await this.marcarCancelPendente(ig, orderId, motivo);
     return ok;
+  }
+
+  /** O cancelamento que o iFood mandou ANTES do pedido chegar (CAN antes do PLC, INT-R2-02): guardado por pedido (V82). */
+  canceladosAntesDoPedido(ig: IntegIfood): CanceladosAntesDoPedido {
+    return canceladosAntesDoPedido(this.db, ig.id);
   }
 
   // Só a entrada DESTE pedido, mesclada no banco (ERR-474): a cópia da config em memória apagava o pendente de outro
