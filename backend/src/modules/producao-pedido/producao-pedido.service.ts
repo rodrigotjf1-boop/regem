@@ -4477,15 +4477,18 @@ export class ProducaoPedidoService {
     if (!kdss.length) return fichas;
 
     // O item tirado da comanda não sai no ticket (como já não aparece no cartão — ERR-260).
-    const itens = await this.db
-      .select()
-      .from(producaoPedidoItem)
-      .where(
-        and(
-          cartoes?.length ? inArray(producaoPedidoItem.pedidoId, cartoes) : eq(producaoPedidoItem.pedidoId, p.id),
-          ne(producaoPedidoItem.status, 'removido'),
-        ),
-      );
+    // IMP-R6-02 (auditoria da Impressão, rodada 6, 01/12/2026): a ficha do pedido INTEIRO (o despacho junta os cartões) somava as
+    // cópias da MESMA linha da venda — o hambúrguer que passa pela Chapa e pela Montagem está nos dois cartões, e a ficha mandava
+    // embalar "1x Burger" duas vezes enquanto a tela do despacho mostrava uma. Agora a MESMA regra da tela
+    // (`consolidarCopiasDaLinha`, KDS-R4-01): as cópias da linha (`comandaItemId`) viram uma; duas linhas de verdade continuam duas;
+    // o item sem a linha (legado) fica como está; e o "Tirar" de uma cópia vale para todas (por isso o removido é lido e sai
+    // depois de juntar). A ficha de UM cartão (a da estação) não muda: cada linha aparece nele uma vez.
+    const itens = consolidarCopiasDaLinha(
+      await this.db
+        .select()
+        .from(producaoPedidoItem)
+        .where(cartoes?.length ? inArray(producaoPedidoItem.pedidoId, cartoes) : eq(producaoPedidoItem.pedidoId, p.id)),
+    ).filter((i) => i.status !== 'removido');
     if (!itens.length) return fichas;
     const ctx: any = {
       tenantId,
