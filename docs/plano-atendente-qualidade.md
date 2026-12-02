@@ -106,6 +106,20 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   ou "reprovada" com os casos que pioraram. As instruções do atendente moram no código: a regra é rodar a avaliação logo depois do
   deploy de cada mudança nas instruções ou nas ferramentas, e nenhuma mudança nova entra com a versão no ar reprovada. Roteiro
   `frontend/roteiros/atendente-console.mjs` (16 larguras, a gaveta e a conversa, os estados).
+- **A 1ª rodada (02/12, 14:00–14:12, a versão ".f54 · fluxo 2.9", pedida pelo dono no Console) — a linha de base:** 53 conversas
+  (12 fora), resolveu 46 (87%), equipe certa 48 (91%), a conversa 6,5 de 10, US$ 0,43 (o atendente 0,22, a juíza 0,19, o
+  cliente simulado 0,02). Separado o que era do atendente do que era da avaliação:
+  - **do atendente (corrigidos, instruções .f55):** "1) Pode registrar" (a opção copiada inteira) não confirmava e o pedido
+    ficava em loop (B2, ERR-1204); "quinta 10:00" virava hoje e depois 22:30 — o dia da semana não era lido (B11, ERR-1205); o
+    agendado aceito aparecia "EM PRODUÇÃO" horas antes do preparo e o atendente recusava mudar o horário (C11, ERR-1206); o "2"
+    de "1) Batata 2) Não, só isso" virou uma segunda Coca (B10, ERR-1207) — agora o número sozinho vai à IA com a opção que ele
+    escolhe; "o entregador sobe no prédio?" ia à equipe — a regra da portaria entrou nas instruções (F6, ERR-1208). LIC-744.
+  - **da avaliação (ajustados):** o teto de 8 falas parava o pedido completo pelo menu (9 a 10 falas: B1, B4, F3, B10) — agora
+    12; a loja de avaliação ganhou endereço (A8: o atendente certo em não inventar); "você é robô?" com o cliente que EXIGE uma
+    pessoa aceita passar (A9, `tanto_faz`); a conversa que passou à equipe termina ali com a linha "o caso passou à equipe" e a
+    juíza sabe que o silêncio é de propósito (D2: nota 3 pelo silêncio).
+  - **O que segue para a Q3 (o jeito):** a juíza repete em quase todas — o atendente repete o preço e o resumo, "Confere aí" logo
+    depois do resumo que o Regem mandou, pouco acolhimento. A próxima rodada (depois do deploy) compara com esta.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

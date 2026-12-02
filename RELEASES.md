@@ -13,6 +13,8 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Atendente — as correções da 1ª rodada da avaliação (02/12; sem migration; instruções .f55; ERR-1204 a ERR-1208).** Vai no
+  `.zip` sem efeito na loja: o atendente, a consulta de pedidos do robô e a avaliação rodam na nuvem. **Não pede `.exe` nem APK.**
 - **Auditoria do Edge, rodada 1 do prompt único (02/12; sem migration; ERR-1201 a ERR-1203, LIC-742 e LIC-743). PEDE `.exe`.**
   Restauração por snapshot: os cursores saem das linhas que vieram da nuvem, e a linha que só existe na loja (um movimento
   de estoque sem venda) nunca fica atrás do cursor de envio. O "ã" partido entre dois blocos do arquivo não vira mais "�".

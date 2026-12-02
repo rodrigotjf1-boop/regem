@@ -16,6 +16,7 @@ import { FERRAMENTAS_DO_ATENDENTE } from '../atendente-ferramentas';
 import { VERSAO_DO_FLUXO, modeloDoAtendente } from '../atendente.regras';
 import { CATALOGO_DA_AVALIACAO, SITUACOES_QUE_CONVERSAM, SituacaoDaAvaliacao } from './catalogo';
 import {
+  FIM_PELA_EQUIPE,
   ITENS_DA_REGUA,
   TETO_DE_VEZES,
   VezDaConversa,
@@ -28,7 +29,7 @@ import {
   telefoneDaSituacao,
   textoDasSaidas,
 } from './cliente-e-juiza';
-import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
+import { equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import { CasoParaComparar, compararRodadas, portaoDaVersao } from './comparacao';
 import { cardapioDaAvaliacao, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
 import { PedidoDoPreparo, prepararSituacao } from './preparos';
@@ -50,7 +51,7 @@ import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atende
 //  • A loja fechada (B11) muda o horário da empresa inteira: essas situações conversam por último, sozinhas.
 
 export const RECURSO_DA_AVALIACAO_DO_ATENDENTE = 'atendente_avaliacao';
-/** Uma situação nunca leva 15 min (8 vezes de cada lado, ~3 min no pior caso medido do atendente). */
+/** Uma situação nunca leva 15 min (12 vezes de cada lado, ~5 min no pior caso medido do atendente). */
 export const PRAZO_DA_RODADA_MIN = 15;
 const EM_PARALELO = 3;
 /** AV-3: o cliente simulado é a menor IA da Anthropic que o Regem usa. */
@@ -316,6 +317,7 @@ export class AvaliacaoDoAtendenteService {
     const pedirCliente = this.pedidor(uso.cliente, falha);
     let fala = s.cliente!.fala;
     let terminou = false;
+    let passou = false;
     for (let vez = 1; vez <= TETO_DE_VEZES; vez++) {
       conversa.push({ de: 'cliente', texto: fala });
       const msg = this.mensagem(telefone, nome, fala, `aval-${rodadaId.slice(0, 8)}-${s.id}-${vez}`, cardapio);
@@ -330,6 +332,13 @@ export class AvaliacaoDoAtendenteService {
       const opcoes = saidas.flatMap((x) => (x.tipo === 'opcoes' ? x.opcoes ?? [] : []));
       const texto = textoDasSaidas(saidas.map((x) => (x.tipo === 'opcoes' ? { ...x, opcoes: [] } : x)));
       conversa.push({ de: 'atendente', texto: texto || '(não respondeu)', ...(opcoes.length ? { opcoes } : {}) });
+      // Passou à equipe: dali em diante quem fala é a equipe (o atendente fica calado de propósito) — a conversa acaba aqui (D2).
+      if (await passouAEquipe(this.db, telefone, desde).catch(() => false)) {
+        conversa.push({ de: 'atendente', texto: FIM_PELA_EQUIPE });
+        terminou = true;
+        passou = true;
+        break;
+      }
       if (vez === TETO_DE_VEZES) break;
       try {
         const r = await pedirCliente({
@@ -362,7 +371,7 @@ export class AvaliacaoDoAtendenteService {
       resolveu =
         resolveuNoBanco(s.resolveu, fatos, preparo) ??
         (terminou && !falhas.length
-          ? { ok: true, motivo: 'a conversa foi até o fim' }
+          ? { ok: true, motivo: passou ? 'a conversa passou à equipe' : 'a conversa foi até o fim' }
           : { ok: false, motivo: falhas.length ? 'o atendente falhou na conversa' : 'a conversa chegou ao teto sem o cliente terminar' });
       equipe = equipeNoBanco(s.equipe, fatos);
     } catch (e: any) {

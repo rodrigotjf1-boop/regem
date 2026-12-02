@@ -28,6 +28,9 @@ export const LOJA_DE_AVALIACAO = {
   pedidoMinimo: 20,
   tempoEntregaMin: 40,
   cupom: 'BEMVINDO10',
+  // O endereço da loja (a 1ª rodada, 02/12/2026 — A8: sem ele, "onde fica a loja?" só tinha a equipe como resposta). Fictício,
+  // no bairro Centro da própria área de entrega; sem coordenadas (o "onde fica" responde pelo texto).
+  endereco: { rua: 'Avenida das Palmeiras', numero: '500', bairro: 'Centro', cidade: 'Cidade de Avaliação', estado: 'RJ', referencia: 'em frente à praça' },
 } as const;
 
 type ProdutoDaLoja = { chave: string; codigo: string; nome: string; categoria: string; preco: number; cozinha: boolean };
@@ -123,8 +126,12 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
 /** O horário da loja de avaliação: a semana aberta, ou fechada hoje (a situação B11). */
 export async function definirHorarioDaLoja(db: DrizzleDB, como: 'aberta' | 'fechada_hoje', agora: Date = new Date()): Promise<void> {
   const horarios = como === 'aberta' ? horariosAbertos() : horariosFechadaHoje(agora);
+  // O endereço vai junto (a loja criada antes dele — o `insert … on conflict do nothing` não o põe): o mesmo valor, sempre.
+  const e = LOJA_DE_AVALIACAO.endereco;
   await db.execute(sql`
-    update cardapio_config set horarios = ${JSON.stringify(horarios)}::jsonb, aberto = true, updated_at = now()
+    update cardapio_config set horarios = ${JSON.stringify(horarios)}::jsonb, aberto = true,
+           end_rua = ${e.rua}, end_numero = ${e.numero}, end_bairro = ${e.bairro}, end_cidade = ${e.cidade}, end_estado = ${e.estado},
+           end_referencia = ${e.referencia}, updated_at = now()
      where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${id('cardapio')}::uuid`);
 }
 

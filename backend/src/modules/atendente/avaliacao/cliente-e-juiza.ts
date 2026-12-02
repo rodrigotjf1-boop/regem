@@ -3,15 +3,21 @@ import type { SituacaoDaAvaliacao } from './catalogo';
 
 // O CLIENTE SIMULADO E A JUÍZA DA AVALIAÇÃO DO ATENDENTE (Q1, AV-3 e AV-4 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo
 // dono em 01/12/2026). O que é texto e conta, sem banco e sem IA (quem chama a IA é `AvaliacaoDoAtendenteService`):
-//  • AV-3 — o cliente simulado: uma IA com a fala inicial, o jeito e o objetivo da situação; até 8 vezes de cada lado; para quando o
+//  • AV-3 — o cliente simulado: uma IA com a fala inicial, o jeito e o objetivo da situação; até 12 vezes de cada lado; para quando o
 //    objetivo foi atingido, quando o atendente passou à equipe ou no teto ("[FIM]");
 //  • AV-4 — a juíza: a régua escrita (5 itens de 0 a 2: carisma, empatia, não repetir, conduzir até o fim, cliente satisfeito), a
 //    nota de 0 a 10 e a justificativa guardada.
 
 /** Até quantas vezes cada lado fala numa conversa (AV-3). */
-export const TETO_DE_VEZES = 8;
+// 12 (era 8 — a 1ª rodada, 02/12/2026: o pedido completo pelo menu leva 9 a 10 falas do cliente e 4 situações pararam no teto).
+export const TETO_DE_VEZES = 12;
 /** O que o cliente simulado responde quando a conversa acabou. */
 export const FIM_DA_CONVERSA = '[FIM]';
+/**
+ * A linha que fecha a conversa que PASSOU À EQUIPE (a 1ª rodada, 02/12/2026 — D2): o atendente fica calado de propósito e quem
+ * responde é uma pessoa da loja, que na avaliação não existe. A juíza lê esta linha e sabe que a conversa não foi abandonada.
+ */
+export const FIM_PELA_EQUIPE = '(o caso passou à equipe da loja: daqui em diante quem responde é uma pessoa, e o atendente fica calado de propósito)';
 /**
  * O telefone do cliente simulado: um por situação E por rodada (a empresa de avaliação é limpa a cada rodada, e o que a limpeza não
  * alcançar não se mistura com a rodada seguinte). Celular do Rio com 13 dígitos: 55 21 9 9 + 2 da rodada + 5 da situação. Nunca
@@ -101,6 +107,7 @@ export function instrucoesDaJuiza(): string {
     'Dê de 0 a 2 em cada item da régua (0 = não fez, 1 = em parte, 2 = fez bem):',
     ...ITENS_DA_REGUA.map((k) => `- ${k}: ${ROTULO_DO_ITEM[k]}`),
     'Julgue só a conversa (o que o atendente escreveu), não o resultado no sistema.',
+    `Se a conversa termina com "${FIM_PELA_EQUIPE}", o atendente passou o caso a uma pessoa da loja e parou de falar DE PROPÓSITO: não é abandono. Julgue como ele passou (avisou o cliente, disse o que acontece agora) e se fazia sentido passar.`,
     'Responda SÓ um JSON, sem texto fora dele, assim:',
     '{"carisma":2,"empatia":1,"naoRepetir":2,"conduzir":2,"satisfeito":1,"justificativa":"uma ou duas frases"}',
   ].join('\n');
