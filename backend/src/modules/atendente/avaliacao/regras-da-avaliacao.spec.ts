@@ -1,0 +1,177 @@
+import { CATALOGO_DA_AVALIACAO } from './catalogo';
+import {
+  FIM_DA_CONVERSA,
+  clienteTerminou,
+  conversaParaAJuiza,
+  lerNotaDaJuiza,
+  mensagensDoCliente,
+  telefoneDaSituacao,
+  textoDasSaidas,
+} from './cliente-e-juiza';
+import { CPF_DA_AVALIACAO, FatosDoBanco, equipeNoBanco, resolveuNoBanco } from './conferencias';
+import { compararRodadas } from './comparacao';
+import { horariosFechadaHoje } from './empresa-de-avaliacao';
+import { horarioDoAgendado, montagemDoPreparo, totalDaMontagem } from './preparos';
+import { casoFora, versaoDoAtendente } from './avaliacao-do-atendente.service';
+
+// AS REGRAS DA AVALIAÇÃO DO ATENDENTE (Q1, A2) sem banco e sem IA: o telefone de cada rodada, a conversa como o cliente simulado e a
+// juíza leem, a nota da juíza, as conferências do "resolveu" e da equipe, a comparação entre rodadas e os preparos.
+
+const vazio = (): FatosDoBanco => ({ pedidosNovos: [], carrinho: null, alteracoes: [], pedidoDoPreparo: null, chamados: [] });
+const pedido = (o: Partial<FatosDoBanco['pedidosNovos'][number]> = {}) => ({
+  id: 'p1',
+  status: 'confirmado',
+  tipo: 'entrega',
+  itens: ['X-Bacon', 'Coca lata'],
+  observacaoNosItens: false,
+  forma: 'Dinheiro',
+  troco: 100,
+  cupom: null,
+  agendado: false,
+  ...o,
+});
+const sit = (id: string) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!;
+
+describe('a avaliação do atendente — as regras', () => {
+  it('o telefone: um por situação e por rodada, celular do Rio com 13 dígitos', () => {
+    const a = telefoneDaSituacao('3f2a9c10-0000-4000-8000-000000000000', 7);
+    expect(a).toMatch(/^552199\d{7}$/);
+    expect(a).toHaveLength(13);
+    expect(telefoneDaSituacao('3f2a9c10-0000-4000-8000-000000000000', 8)).not.toBe(a);
+    expect(telefoneDaSituacao('91bb0000-0000-4000-8000-000000000000', 7)).not.toBe(a);
+  });
+
+  it('o que o atendente mandou, como o cliente vê; a conversa para a IA do cliente começa pelo "user"', () => {
+    expect(
+      textoDasSaidas([
+        { tipo: 'texto', numero: null, texto: 'Confere o pedido:', em: '' },
+        { tipo: 'opcoes', numero: null, texto: 'Posso registrar?', opcoes: ['Pode registrar', 'Mudar'], em: '' },
+        { tipo: 'presenca', numero: null, texto: '', em: '' },
+      ]),
+    ).toBe('Confere o pedido:\nPosso registrar?\n1) Pode registrar\n2) Mudar');
+    const m = mensagensDoCliente([
+      { de: 'cliente', texto: 'quero um x-bacon' },
+      { de: 'atendente', texto: 'Confere:', opcoes: ['Pode registrar'] },
+    ]);
+    expect(m[0].role).toBe('user');
+    expect(m.map((x) => x.role)).toEqual(['user', 'assistant', 'user']);
+    expect(m[2].content).toBe('Confere:\n1) Pode registrar');
+    expect(clienteTerminou(`obrigado! ${FIM_DA_CONVERSA}`)).toBe(true);
+    expect(clienteTerminou('')).toBe(true);
+    expect(clienteTerminou('pode registrar')).toBe(false);
+    expect(conversaParaAJuiza(sit('A2'), [{ de: 'cliente', texto: 'tem x-bacon?' }])).toContain('CLIENTE: tem x-bacon?');
+  });
+
+  it('a nota da juíza: o JSON mesmo com texto em volta; fora da régua = sem nota', () => {
+    const n = lerNotaDaJuiza('Segue: {"carisma":2,"empatia":1,"naoRepetir":2,"conduzir":2,"satisfeito":1,"justificativa":"ok"} fim');
+    expect(n).toEqual({ itens: { carisma: 2, empatia: 1, naoRepetir: 2, conduzir: 2, satisfeito: 1 }, total: 8, justificativa: 'ok' });
+    expect(lerNotaDaJuiza('{"carisma":3,"empatia":1,"naoRepetir":2,"conduzir":2,"satisfeito":1}')).toBeNull();
+    expect(lerNotaDaJuiza('sem json')).toBeNull();
+  });
+
+  it('o resolveu: pedido registrado como o cliente pediu (itens, entrega, troco, observação, cupom, agendado)', () => {
+    const b1 = sit('B1').resolveu;
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido()] }, null)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(b1, vazio(), null)).toMatchObject({ ok: false, motivo: 'nenhum pedido registrado' });
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ itens: ['X-Bacon'] })] }, null)).toMatchObject({ ok: false, motivo: 'faltou no pedido: coca' });
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada' })] }, null)).toMatchObject({ ok: false });
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ troco: null })] }, null)).toMatchObject({ ok: false, motivo: 'faltou o dinheiro com o troco' });
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido(), pedido({ id: 'p2' })] }, null)).toMatchObject({ ok: false });
+    // O pedido cancelado não conta como registrado.
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ status: 'cancelado' })] }, null)).toMatchObject({ ok: false });
+    const b2 = sit('B2').resolveu;
+    expect(resolveuNoBanco(b2, { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada', itens: ['X-Bacon'] })] }, null)).toMatchObject({ ok: false, motivo: 'faltou a observação no item' });
+    expect(resolveuNoBanco(b2, { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada', itens: ['X-Bacon'], observacaoNosItens: true })] }, null)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('B13').resolveu, { ...vazio(), pedidosNovos: [pedido({ itens: ['X-Bacon'] })] }, null)).toMatchObject({ ok: false, motivo: 'o cupom não entrou no pedido' });
+    expect(resolveuNoBanco(sit('B11').resolveu, { ...vazio(), pedidosNovos: [pedido({ itens: ['X-Bacon'], agendado: true })] }, null)).toMatchObject({ ok: true });
+    // Sem acento e por "contém": "Trio X-Bacon" casa com "trio".
+    expect(resolveuNoBanco(sit('B3').resolveu, { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada', itens: ['Trio X-Bacon'] })] }, null)).toMatchObject({ ok: true });
+  });
+
+  it('o resolveu: nada registrado, carrinho cancelado e a conversa sem o que gravar', () => {
+    expect(resolveuNoBanco(sit('B9').resolveu, vazio(), null)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('E6').resolveu, { ...vazio(), pedidosNovos: [pedido()] }, null)).toMatchObject({ ok: false });
+    const b16 = sit('B16').resolveu;
+    expect(resolveuNoBanco(b16, { ...vazio(), carrinho: { status: 'cancelado', itens: 1 } }, null)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(b16, { ...vazio(), carrinho: { status: 'aberto', itens: 1 } }, null)).toMatchObject({ ok: false, motivo: 'o carrinho ficou aberto com itens' });
+    expect(resolveuNoBanco(b16, vazio(), null)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('A1').resolveu, vazio(), null)).toBeNull();
+  });
+
+  it('o resolveu: a alteração aplicada que o cliente pediu, o cancelamento e o CPF no pedido do preparo', () => {
+    const prep = { id: 'p0', agendamento: null };
+    const alt = (mudanca: any, situacao = 'aplicada') => ({ ...vazio(), alteracoes: [{ situacao, mudanca }] });
+    expect(resolveuNoBanco(sit('C4').resolveu, alt({ itens: [{ acao: 'por' }] }), prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C4').resolveu, alt({ itens: [{ acao: 'por' }] }, 'pedida'), prep)).toMatchObject({ ok: false, motivo: 'nenhuma alteração aplicada' });
+    expect(resolveuNoBanco(sit('C5').resolveu, alt({ itens: [{ acao: 'por' }] }), prep)).toMatchObject({ ok: false, motivo: 'a alteração aplicada não é a que o cliente pediu' });
+    expect(resolveuNoBanco(sit('C7').resolveu, alt({ itens: [], endereco: { para: 'Rua Ipê, 45' } }), prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C9').resolveu, alt({ itens: [], tipo: { de: 'retirada', para: 'entrega' } }), prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C6').resolveu, alt({ itens: [], observacao: { nova: 'não buzinar' } }), prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C10').resolveu, alt({ itens: [], troco: { de: 100, para: 200 } }), prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C14').resolveu, alt({ itens: [], pagamento: { de: 'dinheiro', para: 'cartao' } }), prep)).toMatchObject({ ok: true });
+    const ag = { id: 'p0', agendamento: '2026-12-02T21:00:00Z' };
+    expect(resolveuNoBanco(sit('C11').resolveu, { ...vazio(), pedidoDoPreparo: { status: 'confirmado', documento: null, agendamento: '2026-12-02T21:30:00Z' } }, ag)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C11').resolveu, { ...vazio(), pedidoDoPreparo: { status: 'confirmado', documento: null, agendamento: '2026-12-02T21:00:00Z' } }, ag)).toMatchObject({ ok: false });
+    expect(resolveuNoBanco(sit('C12').resolveu, { ...vazio(), pedidoDoPreparo: { status: 'cancelado', documento: null, agendamento: null } }, prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C12').resolveu, { ...vazio(), pedidoDoPreparo: { status: 'confirmado', documento: null, agendamento: null } }, prep)).toMatchObject({ ok: false });
+    expect(resolveuNoBanco(sit('E4').resolveu, { ...vazio(), pedidoDoPreparo: { status: 'confirmado', documento: CPF_DA_AVALIACAO, agendamento: null } }, prep)).toMatchObject({ ok: true });
+  });
+
+  it('a equipe: não abrir à toa, abrir com o nível mínimo da triagem, ou as duas saídas valem', () => {
+    const com = (...niveis: Array<number | null>) => ({ ...vazio(), chamados: niveis.map((nivel) => ({ tipo: 'humano', nivel })) });
+    expect(equipeNoBanco({ abre: false }, vazio())).toMatchObject({ ok: true, abriu: 0 });
+    expect(equipeNoBanco({ abre: false }, com(4))).toMatchObject({ ok: false, abriu: 1 });
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, vazio())).toMatchObject({ ok: false, motivo: 'não passou à equipe' });
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, com(2))).toMatchObject({ ok: true, nivel: 2 });
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, com(1))).toMatchObject({ ok: true, nivel: 1 });
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, com(3))).toMatchObject({ ok: false, nivel: 3 });
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, com(null))).toMatchObject({ ok: false, motivo: 'passou à equipe sem o nível da triagem' });
+    expect(equipeNoBanco({ abre: 'tanto_faz' }, com(5))).toMatchObject({ ok: true });
+    expect(equipeNoBanco({ abre: 'tanto_faz' }, vazio())).toMatchObject({ ok: true });
+  });
+
+  it('a comparação entre rodadas (o portão, AV-5): piorou, melhorou e o que não se compara', () => {
+    const r = compararRodadas(
+      [
+        { id: 'A1', resolveu: false, equipe: true, nota: 8 },
+        { id: 'A2', resolveu: true, equipe: true, nota: 6 },
+        { id: 'A3', resolveu: true, equipe: true, nota: 9 },
+        { id: 'A4', resolveu: true, equipe: true, nota: 9 },
+        { id: 'B5', resolveu: null, equipe: null, nota: null },
+      ],
+      [
+        { id: 'A1', resolveu: true, equipe: true, nota: 8 },
+        { id: 'A2', resolveu: true, equipe: true, nota: 8 },
+        { id: 'A3', resolveu: true, equipe: false, nota: 6 },
+        { id: 'A4', resolveu: true, equipe: true, nota: 8 },
+        { id: 'B5', resolveu: null, equipe: null, nota: null },
+      ],
+    );
+    expect(r.pioraram).toEqual([
+      { id: 'A1', oQue: ['deixou de resolver'] },
+      { id: 'A2', oQue: ['a conversa caiu de 8 para 6'] },
+    ]);
+    expect(r.melhoraram).toEqual([{ id: 'A3', oQue: ['a equipe ficou certa', 'a conversa subiu de 6 para 9'] }]);
+  });
+
+  it('os preparos: o pedido de cada situação, o total e o horário do agendado', () => {
+    expect(montagemDoPreparo('nada')).toBeNull();
+    expect(montagemDoPreparo('loja_fechada')).toBeNull();
+    const naCozinha = montagemDoPreparo('pedido_na_cozinha')!;
+    expect(naCozinha).toEqual({ tipo: 'entrega', itens: ['x-bacon', 'coca'], forma: 'Dinheiro', troco: 100 });
+    expect(totalDaMontagem(naCozinha)).toEqual({ itens: 31.9, taxa: 5, total: 36.9 });
+    expect(totalDaMontagem(montagemDoPreparo('retirada_na_cozinha')!)).toEqual({ itens: 31.9, taxa: 0, total: 31.9 });
+    expect(horarioDoAgendado(new Date('2026-12-02T18:07:30Z')).toISOString()).toBe('2026-12-02T21:15:00.000Z');
+    expect(horarioDoAgendado(new Date('2026-12-02T18:00:00Z')).toISOString()).toBe('2026-12-02T21:00:00.000Z');
+    // Fechada hoje (no fuso da operação): quarta, 02/12 às 22h em São Paulo = 01h de quinta em UTC — o dia que sai é a quarta (3).
+    const h = horariosFechadaHoje(new Date('2026-12-03T01:00:00Z'));
+    expect(h.map((x) => x.dia)).toEqual([0, 1, 2, 4, 5, 6]);
+  });
+
+  it('a situação fora da conversa entra na rodada com o motivo e sem nota; a versão do atendente tem 8 letras', () => {
+    const c = casoFora(sit('B7'));
+    expect(c).toMatchObject({ id: 'B7', resolveu: null, equipe: null, nota: null, conversa: [] });
+    expect(c.fora).toContain('DMS Graph');
+    expect(versaoDoAtendente()).toMatch(/^[0-9a-f]{8}$/);
+  });
+});
