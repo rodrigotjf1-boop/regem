@@ -969,6 +969,10 @@ export class DeliveryService {
       naoAutoAceitar?: boolean; // pula o aceite automático (ex.: totem "após pagamento")
       // Pedido IGUAL (mig 360): o cardápio online e o robô já perguntaram ao cliente — aqui não se marca.
       repetidoConferido?: boolean;
+      // O CANAL JÁ ENCERROU ESTE PEDIDO? (INT-R4-01, auditoria de Integrações, rodada 4.) Chamado só com o pedido RECÉM-GRAVADO,
+      // DEPOIS de gravar e ANTES do aceite automático; `true` = o desfecho guardado foi aplicado (o pedido não é aceito). Lança
+      // = o desfecho não foi aplicado agora: o pedido fica gravado e 'novo', sem aceite, e o evento volta ao canal.
+      antesDoAceite?: (row: typeof pedidoExterno.$inferSelect) => Promise<boolean>;
     },
   ) {
     const norm: PedidoNormalizado = adaptar(canal, raw);
@@ -1132,6 +1136,14 @@ export class DeliveryService {
     await this.vincularCliente(tenantId, row);
 
     if (extra?.naoAutoAceitar) return row;
+    // A conferência do desfecho do canal fica ENTRE a gravação e o aceite (INT-R4-01): o cancelamento que outra instância
+    // guardou e confirmou enquanto este pedido esperava o detalhe é visto aqui — antes a guarda era lida ANTES do detalhe,
+    // o aceite abria a venda e mandava à cozinha, e só depois o cancelamento a desfazia. O cancelamento que chega DEPOIS desta
+    // conferência acha o pedido gravado e cancela pelo caminho de sempre; o aceite reserva só o pedido ainda 'novo'.
+    if (extra?.antesDoAceite && (await extra.antesDoAceite(row))) {
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, row.id));
+      return agora ?? row;
+    }
     return this.aceitarSeAutomatico(tenantId, unidadeId, row);
   }
 
@@ -1151,13 +1163,16 @@ export class DeliveryService {
       return await this.aceitar(tenantId, null, row.id);
     } catch {
       // Aceite automático falhou (ex.: produto sem cadastro): mantém 'novo',
-      // mas sinaliza para aparecer em destaque na coluna Chegada.
+      // mas sinaliza para aparecer em destaque na coluna Chegada. Só o pedido AINDA 'novo' (INT-R4-01): o que o canal
+      // cancelou no meio do aceite perdeu a reserva e não é "aceite que falhou".
       const [flag] = await this.db
         .update(pedidoExterno)
         .set({ autoAceiteFalhou: true })
-        .where(eq(pedidoExterno.id, row.id))
+        .where(and(eq(pedidoExterno.id, row.id), eq(pedidoExterno.status, 'novo')))
         .returning();
-      return flag ?? row;
+      if (flag) return flag;
+      const [agora] = await this.db.select().from(pedidoExterno).where(eq(pedidoExterno.id, row.id));
+      return agora ?? row;
     }
   }
 
