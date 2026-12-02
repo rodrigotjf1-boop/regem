@@ -554,6 +554,57 @@ try {
     assert.doesNotMatch(pagina, /leituraVoltou\(|leituraFalhou\(|depoisDaFalhaDaLeitura\(/, 'a decisão fica só na lerQuadroDaTv');
   });
 
+  // Rodada 6 (KDS-R6-06): a TV abre com 501 senhas prontas e uma senha entra entre a página 0 e a 1 em cada uma das três
+  // tentativas; depois a fila fica estável com 504. A leitura voltava sem quadro e a TV, ainda sem lista, ficava em
+  // "Abrindo…" para sempre: zero senhas, zero leituras novas e zero tempo real (o descarte era o mesmo da credencial trocada).
+  await casoAssincrono('KDS-R6-06: quadro instável na 1ª leitura — a TV arma outra leitura (e ouve os avisos) e mostra as 504', async () => {
+    const T0 = new Date('2026-12-01T20:00:00Z');
+    const em = (s) => new Date(T0.getTime() + s * 1000);
+    const pronta = (i) => ({ comandaId: `b-${i}`, senha: i, senhaPrefixo: 'B', status: 'pronto', criadoEm: em(-3600), prontoEm: em(-3000 + i) });
+    let cartoes = Array.from({ length: 501 }, (_, i) => pronta(i + 1));
+    const base = { agora: T0.toISOString(), tela: { id: 't', nome: 'TV' }, loja: { nome: 'L', logoRef: null, logoEmoji: null }, ajustes: { tamanhos: {}, prontoMin: 0, som: true } };
+    const lidas = [];
+    let entram = 3; // uma senha entra logo depois da página 0 em cada uma das três tentativas
+    let aoLerPagina0 = null;
+    const servidorFalso = async (p) => {
+      lidas.push(p);
+      const r = { ...base, ...servidor.paginaDoQuadro(cartoes, T0, 0, p) };
+      if (p === 0 && entram > 0) {
+        entram--;
+        cartoes = [...cartoes, pronta(cartoes.length + 1)];
+      }
+      if (p === 0 && aoLerPagina0) aoLerPagina0();
+      return r;
+    };
+    const motivo = (e) => ({ status: typeof e?.status === 'number' ? e.status : 0, code: e?.code });
+    const c = tela.novoControleDeLeituras();
+    const primeira = await tela.lerQuadroDaTv(c, servidorFalso, motivo, () => false);
+    assert.deepEqual(primeira, { acao: 'instavel' }, 'a leitura que ainda vale e não firmou o quadro (antes: "ignorar", igual à da credencial trocada)');
+    assert.deepEqual(lidas, [0, 1, 0, 1, 0, 1], 'as três tentativas (o limite segue)');
+    assert.equal(tela.depoisDaLeituraInstavel(false), 'tentar_de_novo', 'sem lista: arma outra leitura');
+    assert.equal(tela.depoisDaLeituraInstavel(true), 'manter', 'com lista: fica como está (o aviso traz outra leitura)');
+    // a leitura armada: a fila já está estável — as 504 aparecem
+    const armada = await tela.lerQuadroDaTv(c, servidorFalso, motivo, () => false);
+    assert.equal(armada.acao, 'aplicar');
+    assert.equal(armada.leitura.r.pronto.length, 504);
+    // a barreira continua valendo: a leitura que fica atrás dela no meio é 'ignorar' (não arma nada)
+    const c2 = tela.novoControleDeLeituras();
+    aoLerPagina0 = () => tela.invalidarLeiturasPendentes(c2);
+    assert.deepEqual(await tela.lerQuadroDaTv(c2, servidorFalso, motivo, () => false), { acao: 'ignorar' });
+    aoLerPagina0 = null;
+    // controle: a falha de rede na 1ª leitura segue em "reconectar" (5 s)
+    const c3 = tela.novoControleDeLeituras();
+    const rede = await tela.lerQuadroDaTv(c3, async () => { throw new TypeError('Failed to fetch'); }, motivo, () => false);
+    assert.equal(rede.acao, 'reconectar');
+    // a página: 'instavel' sem lista → espera o quadro: lê a cada 5 s e entra no tempo real
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'senhas', 'page.tsx'), 'utf8');
+    assert.match(pagina, /if \(r\.acao === 'instavel'\) \{\s*if \(depoisDaLeituraInstavel\(temQuadro\.current\) === 'tentar_de_novo'\) setEsperandoQuadro\(true\);/);
+    assert.match(pagina, /const abrindoInstavel = estado\.tipo === 'carregando' && esperandoQuadro;/);
+    assert.match(pagina, /if \(!reconectando && !abrindoInstavel\) return;\s*const t = setInterval\(\(\) => void ler\(\), RECONECTAR_MS\);/);
+    assert.match(pagina, /const pareada = [^;]*\|\| abrindoInstavel;/, 'a TV que espera o 1º quadro ouve o "senhas:mudou"');
+    assert.match(pagina, /setEsperandoQuadro\(false\);\s*setEstado\(\{ tipo: 'quadro' \}\);/, 'o quadro que chega encerra a espera');
+  });
+
   console.log(`\ncheck:tela-senhas — ${n} conferências certas`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

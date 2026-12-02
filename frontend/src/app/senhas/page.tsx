@@ -7,6 +7,7 @@ import {
   TEMA_TV,
   aindaNaTela,
   amostraDoRelogio,
+  depoisDaLeituraInstavel,
   desvioPelasAmostras,
   esquecerCredencial,
   guardarCredencial,
@@ -54,6 +55,9 @@ export default function SenhasPage() {
   const [semConexao, setSemConexao] = useState(false);
   const [somPausado, setSomPausado] = useState(false);
   const [agora, setAgora] = useState<number | null>(null); // só depois de montar (V35: nada de hora no 1º render)
+  // A 1ª leitura voltou INSTÁVEL (o quadro mudou entre as páginas nas três tentativas — KDS-R6-06): sem lista ainda, a TV
+  // tenta de novo e ouve o tempo real até o primeiro quadro (antes ficava em "Abrindo…" para sempre).
+  const [esperandoQuadro, setEsperandoQuadro] = useState(false);
   const cred = useRef<CredencialTv | null>(null);
   const desvio = useRef(0);
   const amostras = useRef<AmostraDoRelogio[]>([]);
@@ -130,6 +134,7 @@ export default function SenhasPage() {
       temQuadro.current = true;
       setQuadro(q);
       setSemConexao(false);
+      setEsperandoQuadro(false);
       setEstado({ tipo: 'quadro' });
     },
     [tocar],
@@ -150,6 +155,11 @@ export default function SenhasPage() {
     );
     if (r.acao === 'aplicar') return aplicar(r.leitura);
     if (r.acao === 'ignorar') return;
+    // O quadro não parou de mudar nas tentativas (KDS-R6-06): com lista, fica como está; sem lista, arma outra leitura.
+    if (r.acao === 'instavel') {
+      if (depoisDaLeituraInstavel(temQuadro.current) === 'tentar_de_novo') setEsperandoQuadro(true);
+      return;
+    }
     if (r.guardada) aplicar(r.guardada);
     switch (r.acao) {
       case 'esquecer':
@@ -157,6 +167,7 @@ export default function SenhasPage() {
         cred.current = null;
         prontoAntes.current = null;
         temQuadro.current = false;
+        setEsperandoQuadro(false);
         setQuadro(null);
         setEstado({ tipo: 'parear', motivo: 'Esta TV foi desconectada no Regem. Gere um código novo em Configurações › Equipamentos.' });
         break;
@@ -186,17 +197,20 @@ export default function SenhasPage() {
     else setEstado({ tipo: 'parear' });
   }, [ler]);
 
-  // Sem lista e sem conexão: tenta de novo a cada 5 s (a leitura de segurança é de 30 s).
+  // Sem lista e sem conexão — ou sem lista com o quadro instável na abertura (KDS-R6-06): tenta de novo a cada 5 s (a leitura
+  // de segurança é de 30 s).
   const reconectando = estado.tipo === 'reconectando';
+  const abrindoInstavel = estado.tipo === 'carregando' && esperandoQuadro;
   useEffect(() => {
-    if (!reconectando) return;
+    if (!reconectando && !abrindoInstavel) return;
     const t = setInterval(() => void ler(), RECONECTAR_MS);
     return () => clearInterval(t);
-  }, [reconectando, ler]);
+  }, [reconectando, abrindoInstavel, ler]);
 
   // Tempo real (sala só da TV) + leitura de segurança; avisos em sequência viram uma leitura só. A TV que perdeu a
-  // conexão na 1ª leitura também (KDS-R1-14): ela está pareada, só não falou com o Regem ainda.
-  const pareada = estado.tipo === 'quadro' || estado.tipo === 'desligado' || estado.tipo === 'reconectando';
+  // conexão na 1ª leitura também (KDS-R1-14): ela está pareada, só não falou com o Regem ainda. E a que abriu com o quadro
+  // instável (KDS-R6-06): o próximo aviso traz a leitura.
+  const pareada = estado.tipo === 'quadro' || estado.tipo === 'desligado' || estado.tipo === 'reconectando' || abrindoInstavel;
   useEffect(() => {
     const c = cred.current;
     if (!pareada || !c) return;

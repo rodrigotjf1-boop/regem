@@ -348,11 +348,28 @@ export function falhaDaLeitura<T>(
   return { acao: depoisDaFalhaDaLeitura(status, code, temQuadro || aplicar != null), aplicar };
 }
 
-/** O que a página faz com UMA leitura: pintar, nada, ou o caminho da falha (com a resposta guardada, se houver). */
+/**
+ * O que a página faz com UMA leitura: pintar, nada, o caminho da falha (com a resposta guardada, se houver) ou 'instavel' —
+ * a leitura ainda valia, mas o quadro mudou entre as páginas em todas as tentativas (KDS-R6-06, `depoisDaLeituraInstavel`).
+ */
 export type ResultadoDaLeitura =
   | { acao: 'aplicar'; leitura: RetratoDoQuadro }
   | { acao: 'ignorar' }
+  | { acao: 'instavel' }
   | { acao: DepoisDaFalha; erro: unknown; status: number; guardada: RetratoDoQuadro | null };
+
+/**
+ * Depois de uma leitura INSTÁVEL (auditoria do KDS, rodada 6 — KDS-R6-06): a TV abria com 501 senhas prontas e uma senha
+ * entrava entre a página 0 e a 1 nas três tentativas; a leitura voltava sem quadro e a TV, ainda sem lista, ficava em
+ * "Abrindo a tela de senhas…" para sempre — sem nova leitura e sem ouvir o tempo real (o descarte era tratado como o da
+ * credencial trocada). Com quadro na tela, fica como está (o aviso "senhas:mudou" e a leitura de segurança trazem outro);
+ * SEM quadro, a TV arma outra leitura e passa a ouvir os avisos. Os limites seguem: 3 tentativas por leitura, uma leitura a
+ * cada `RECONECTAR_MS` da página; a leitura atrás de uma barreira (revogada, desligado, outra credencial) é 'ignorar', nunca
+ * 'instavel'.
+ */
+export function depoisDaLeituraInstavel(temQuadro: boolean): 'manter' | 'tentar_de_novo' {
+  return temQuadro ? 'manter' : 'tentar_de_novo';
+}
 
 /**
  * UMA leitura da TV, inteira (auditoria do KDS, rodada 5, KDS-R5-02): pede o número, lê o retrato do quadro (KDS-R5-01) —
@@ -370,7 +387,10 @@ export async function lerQuadroDaTv(
   const minha = pedirLeitura(c);
   try {
     const lida = await lerRetratoDoQuadro(lerPagina, relogio, () => leituraAindaVale(c, minha));
-    const usar = lida ? leituraVoltou(c, minha, lida) : null;
+    // Sem retrato: atrás de uma barreira (a leitura deixou de valer) → 'ignorar'; ainda valendo → o quadro não parou de mudar
+    // nas tentativas → 'instavel' (KDS-R6-06): a página decide se arma outra leitura.
+    if (!lida) return leituraAindaVale(c, minha) ? { acao: 'instavel' } : { acao: 'ignorar' };
+    const usar = leituraVoltou(c, minha, lida);
     return usar ? { acao: 'aplicar', leitura: usar } : { acao: 'ignorar' };
   } catch (e) {
     const { status, code } = motivoDoErro(e);
