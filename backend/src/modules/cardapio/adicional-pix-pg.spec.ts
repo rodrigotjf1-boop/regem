@@ -950,7 +950,8 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     // Pagou: a forma entra pela MESMA alteração da equipe — o Pix pré-pago, a porta com zero.
     enviados.length = 0;
     gw.pagos.add(pix.gateway_payment_id);
-    expect((await adicional.volta()).aplicados).toBe(1);
+    // pelo aviso do gateway (o webhook — a rotina divide o lote com os Pix que outras specs deixam esperando)
+    expect(await adicional.confirmarPeloAviso(pix.gateway_payment_id)).toMatchObject({ ok: true, adicional: true });
     expect(await pixDe(pix.id)).toMatchObject({ situacao: 'aplicado' });
     const porta = await daPorta(p.id);
     expect(porta).toMatchObject({ total: 45, trocoPara: null, forma_pagamento: 'pix' });
@@ -985,7 +986,7 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     expect(pix).toMatchObject({ valor: '20.00', descricao: 'pagamento: Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00)' });
     enviados.length = 0;
     gw.pagos.add(pix.gateway_payment_id);
-    expect((await adicional.volta()).aplicados).toBe(1);
+    expect(await adicional.confirmarPeloAviso(pix.gateway_payment_id)).toMatchObject({ ok: true, adicional: true });
     const porta = await daPorta(p.id);
     expect(porta.pagamentos.map((x: any) => [x.rotulo, x.valor, x.prepago, x.troco])).toEqual([
       ['Pix', 20, true, null],
@@ -1005,7 +1006,9 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     const [pix] = await q(`select * from pedido_adicional_pix where tenant_id = $1`, [l.t]);
     enviados.length = 0;
     await q(`update pedido_adicional_pix set expira_em = now() - interval '1 minute' where id = $1`, [pix.id]);
-    expect((await adicional.volta()).vencidos).toBe(1);
+    // a rotina divide o lote com os Pix que outras specs deixam esperando: roda até o nosso sair da fila (como o teste da V84)
+    for (let i = 0; i < 6 && (await pixDe(pix.id)).situacao === 'aguardando'; i++) await adicional.volta();
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'expirado' });
     expect(l.doCliente()).toEqual([
       'O Pix do pedido nº 57 expirou sem pagamento, e o pedido continua como estava, para pagar na entrega. Se ainda quiser pagar no Pix, é só me dizer.',
     ]);
