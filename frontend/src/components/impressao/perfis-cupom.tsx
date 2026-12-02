@@ -11,6 +11,7 @@ import { Select } from '@/components/ui/select';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { foraDeUso } from '@/components/equipamentos/equipamento';
 import { direitaVaiEmbaixo, juntarNaLinhaDeCima, type LinhaDaPrevia } from '@/lib/previa-agrupada';
+import { copiaDoPerfil } from '@/lib/copia-do-perfil';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
@@ -140,17 +141,19 @@ async function redefinirPadrao(p: any) {
 }
 
 // Grava UM perfil. O padrão tem a sua chave no servidor, que mescla por perfil — os outros não
-// são tocados. Os personalizados moram numa lista só (`_custom`): relê a lista do servidor na hora
-// e troca nela apenas este perfil, para não regravar por cima o que outra pessoa acabou de salvar.
+// são tocados. Os personalizados moram numa lista só (`_custom`): a tela manda só a OPERAÇÃO deste
+// perfil (salvar ou excluir, pelo id) e o servidor a aplica sobre a lista ATUAL, travada (IMP-R6-08,
+// rodada 6). Antes a tela relia a lista e mandava a lista inteira: duas abas devolviam o perfil da
+// outra como era, e a lista lida antes de uma exclusão recriava o perfil excluído. O perfil editado
+// que outra tela excluiu volta 409 (a gaveta fica aberta com o aviso).
 async function gravarPerfil(p: any, excluir = false) {
   if (!p.custom) {
     await api.setDeliveryConfig({ cupomPerfis: { [p.id]: padraoParaSalvar(p) } });
     return;
   }
-  const fresco: any = await api.cupomPerfis();
-  const atuais: any[] = (fresco?.perfis ?? []).filter((x: any) => x.custom);
-  const lista = excluir ? atuais.filter((x) => x.id !== p.id) : atuais.some((x) => x.id === p.id) ? atuais.map((x) => (x.id === p.id ? p : x)) : [...atuais, p];
-  await api.setDeliveryConfig({ cupomPerfis: { _custom: lista.map(customParaSalvar) } });
+  await api.setDeliveryConfig({
+    cupomPerfilPersonalizado: excluir ? { acao: 'excluir', id: p.id } : { acao: 'salvar', novo: !!p._novo, perfil: customParaSalvar(p) },
+  });
 }
 
 // Impressoras e cupons → Perfis de cupom (mockup `mockups/regem-configuracoes.html`): o que cada
@@ -196,7 +199,8 @@ export function PerfisCupom({
     if (duplicando) return;
     setDuplicando(p.id);
     try {
-      const copia = { id: novoId(), nome: `${p.nome} (cópia)`.slice(0, 40), descricao: p.descricao, grupo: p.grupo, custom: true, campos: p.campos.map((c: any) => ({ ...c, fixo: false })), impressoras: p.impressoras };
+      // A cópia leva os campos, as impressoras E o aumento do cupom inteiro (IMP-R6-09, `copia-do-perfil.ts`).
+      const copia = copiaDoPerfil(p, novoId());
       await gravarPerfil(copia);
       toast.success(`"${p.nome}" duplicado — abra a cópia para ajustar.`);
       await recarregar();

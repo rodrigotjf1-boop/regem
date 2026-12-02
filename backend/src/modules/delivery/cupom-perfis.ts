@@ -568,6 +568,52 @@ export function perfilCustom(def: any): PerfilCupom | null {
   };
 }
 
+// ── IMP-R6-08 (auditoria da Impressão, rodada 6, 01/12/2026): UM perfil personalizado por vez, pelo id ──────────────────
+// Os personalizados moram numa lista só (`_custom`). A tela relia a lista e mandava a lista INTEIRA de volta: duas abas, cada uma
+// editando um perfil, com a 2ª leitura feita antes da gravação da 1ª — a 2ª devolvia o perfil da 1ª como era (A antigo + B2);
+// e a lista lida antes de uma exclusão RECRIAVA o perfil excluído. Agora a tela manda a OPERAÇÃO (salvar este perfil / excluir
+// este id) e o servidor a aplica sobre a lista ATUAL, na linha travada (`for update` do `setConfig`): as outras ficam como estão.
+export type OperacaoNoPersonalizado =
+  | { acao: 'salvar'; novo: boolean; perfil: Record<string, unknown> }
+  | { acao: 'excluir'; id: string };
+
+const CHAVES_DO_PERSONALIZADO = new Set(['id', 'nome', 'descricao', 'grupo', 'campos', 'impressoras', 'aumento']);
+const ehIdDePersonalizado = (v: unknown): v is string => typeof v === 'string' && /^custom_\S{1,60}$/.test(v);
+
+/** A operação que a tela mandou, conferida (só os campos que a tela manda — V158). Devolve a operação ou o motivo da recusa. */
+export function lerOperacaoNoPersonalizado(v: unknown): OperacaoNoPersonalizado | { recusa: string } {
+  const o = v as any;
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return { recusa: 'Operação no perfil inválida.' };
+  if (o.acao === 'excluir') {
+    if (Object.keys(o).some((k) => k !== 'acao' && k !== 'id')) return { recusa: 'Operação no perfil inválida.' };
+    return ehIdDePersonalizado(o.id) ? { acao: 'excluir', id: o.id } : { recusa: 'Perfil personalizado inválido.' };
+  }
+  if (o.acao !== 'salvar' || Object.keys(o).some((k) => !['acao', 'novo', 'perfil'].includes(k)) || typeof o.novo !== 'boolean')
+    return { recusa: 'Operação no perfil inválida.' };
+  const p = o.perfil;
+  if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).some((k) => !CHAVES_DO_PERSONALIZADO.has(k)))
+    return { recusa: 'Perfil personalizado inválido.' };
+  if (!ehIdDePersonalizado(p.id) || !Array.isArray(p.campos) || p.campos.length > 200 || (p.impressoras !== undefined && !Array.isArray(p.impressoras)))
+    return { recusa: 'Perfil personalizado inválido.' };
+  if (JSON.stringify(p).length > 50_000) return { recusa: 'Perfil personalizado grande demais.' };
+  if (!perfilCustom(p)) return { recusa: 'Perfil personalizado inválido.' };
+  return { acao: 'salvar', novo: o.novo, perfil: p };
+}
+
+/**
+ * Aplica a operação sobre a lista ATUAL dos personalizados (a da linha travada). Salvar troca SÓ o perfil do id (o novo entra no
+ * fim; a repetição da mesma criação troca o que entrou); excluir tira só ele (o já excluído: nada a fazer). Salvar um perfil que
+ * NÃO é novo e não está mais na lista (outra tela o excluiu) → `{ conflito }` — nunca o recria.
+ */
+export function aplicarNoPersonalizado(atuais: unknown, op: OperacaoNoPersonalizado): { lista: any[] } | { conflito: string } {
+  const lista: any[] = Array.isArray(atuais) ? atuais.filter((x) => x && typeof x === 'object') : [];
+  if (op.acao === 'excluir') return { lista: lista.filter((x) => x.id !== op.id) };
+  const id = op.perfil.id;
+  if (lista.some((x) => x.id === id)) return { lista: lista.map((x) => (x.id === id ? op.perfil : x)) };
+  if (!op.novo) return { conflito: 'Este perfil foi excluído em outra tela — feche e confira a lista atualizada.' };
+  return { lista: [...lista, op.perfil] };
+}
+
 // Lista TODOS os perfis efetivos: padrão (com override) + custom da loja.
 export function listarPerfis(override?: Record<string, any> | null): PerfilCupom[] {
   const ov = (override ?? {}) as Record<string, any>;

@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
@@ -60,13 +60,14 @@ import { edgeAtivo } from '../../common/edge-ativo';
 import { alvosDoDocumento, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
-import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from './documento-da-impressora';
+import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe, type LinguagemDaImpressora } from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
 import { type JobImpressao } from '../../common/impressao-destino';
 import { fichaNaoGravada, gravarFichasDaEtapa } from './fichas-da-etapa';
 import { VERSAO_DO_TRABALHO, ehDeEtiqueta, etiquetaDeTeste, listaDeFilasDoWindows, versaoVista } from './fila-impressao-regras';
+import { RETRATO_DO_PAINEL, lerFilaRecente, lerTotaisDaFila } from './fila-do-painel';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { dataHoraNoFuso, hojeISO } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
@@ -224,6 +225,26 @@ function daEstacao(estacaoId: string, tenantId: string): SQL {
 function daReserva(quem: string, tentativa: string | null): SQL {
   return tentativa ? sql`claim_por = ${`${quem}#${tentativa}`}` : sql`split_part(claim_por, '#', 1) = ${quem}`;
 }
+
+// IMP-R6-03 (auditoria da Impressão, rodada 6, 01/12/2026): o trabalho na fila (`j`) que a impressora (`e`) NÃO imprime MAIS — o
+// cupom gravado para a bobina e a impressora que depois passou a ser etiquetadora ZPL/EPL. A MESMA matriz da reimpressão
+// (`documento-da-impressora.ts`): o documento pelo `@ETIQUETA`/via, a linguagem como o renderizador decide.
+const LINGUAGENS: LinguagemDaImpressora[] = ['escpos', 'zpl', 'epl'];
+const linguaNoSql = sql`(case when lower(coalesce(e.linguagem_etiqueta, '')) in ('zpl', 'epl') then lower(e.linguagem_etiqueta) else 'escpos' end)`;
+const naoServeAo = (doc: 'cupom' | 'producao') => {
+  const nao = LINGUAGENS.filter((l) => !impressoraServeAoDocumento(doc, l));
+  return nao.length ? sql`${linguaNoSql} in (${sql.join(nao.map((l) => sql`${l}`), sql`, `)})` : sql`false`;
+};
+const TRABALHO_QUE_NAO_SERVE = sql`(coalesce(j.conteudo, '') not like '@ETIQUETA%'
+  and (case when j.via = 'producao' then ${naoServeAo('producao')} else ${naoServeAo('cupom')} end))`;
+// O motivo, com o TEXTO da regra (`motivoDaImpressoraQueNaoServe`): o nome entra no lugar da marca.
+const motivoNoSql = (doc: 'cupom' | 'producao') => {
+  const um = (l: string) =>
+    sql`(case when coalesce(e.nome, '') = '' then ${motivoDaImpressoraQueNaoServe(doc, null, l)}::text
+              else replace(${motivoDaImpressoraQueNaoServe(doc, '\u0001', l)}::text, ${'\u0001'}::text, e.nome) end)`;
+  return sql`(case when ${linguaNoSql} = 'epl' then ${um('epl')} else ${um('zpl')} end)`;
+};
+const MOTIVO_DO_QUE_NAO_SERVE = sql`(case when j.via = 'producao' then ${motivoNoSql('producao')} else ${motivoNoSql('cupom')} end)`;
 
 // Status válidos, em ordem de avanço.
 const JANELA_ACAO_MIN = 30; // atendente pode agir até 30min após "pronto"
@@ -2004,6 +2025,25 @@ export class ProducaoPedidoService {
     const filtroExcluir = excluir.length
       ? sql`and (j.equipamento_id is null or j.equipamento_id not in (${sql.join(excluir.map((x) => sql`${x}::uuid`), sql`, `)}))`
       : sql``;
+    // IMP-R6-03 (auditoria da Impressão, rodada 6, 01/12/2026): o cupom gravado em ESC/POS para a bobina e a impressora que depois
+    // passou a ser etiquetadora ZPL/EPL — a reserva o entregava assim mesmo e o PC mandava ESC/POS à Zebra/Argox. A capacidade
+    // é conferida AGORA, antes de entregar: o que ela não imprime mais não é reservado e fica com ERRO e o motivo (o que fazer),
+    // para o "Reimprimir" do painel mandar a uma impressora que serve (o cupom continua recuperável).
+    const naoServe: any = await this.db.execute(sql`
+      update impressao_job j
+         set status = 'erro', claim_por = null, claim_ate = null, erro = ${MOTIVO_DO_QUE_NAO_SERVE}
+        from equipamento e
+       where e.id = j.equipamento_id
+         and j.tenant_id = ${tenantId}
+         and ((j.status = 'pendente' and (j.claim_ate is null or j.claim_ate < now()))
+              or (j.status = 'enviando' and j.claim_ate < now()))
+         and ${TRABALHO_QUE_NAO_SERVE}
+         ${filtro}
+         ${filtroEstacao}
+         ${filtroMaquina}
+      returning j.id`);
+    const encerrados = (naoServe.rows ?? naoServe).length;
+    if (encerrados) logImpressao.warn(`${encerrados} trabalho(s) numa impressora que não os imprime mais (etiquetadora) — com erro, para reimprimir em outra`);
     const r: any = await this.db.execute(sql`
       with alvo as (
         select j.id from impressao_job j
@@ -2011,6 +2051,7 @@ export class ProducaoPedidoService {
         where j.tenant_id = ${tenantId}
           and ((j.status = 'pendente' and (j.claim_ate is null or j.claim_ate < now()))
                or (j.status = 'enviando' and j.claim_ate < now()))
+          and not ${TRABALHO_QUE_NAO_SERVE}
           ${filtro}
           ${filtroEstacao}
           ${filtroMaquina}
@@ -2620,73 +2661,29 @@ export class ProducaoPedidoService {
   // diz "mostrando N de M" quando o que pede ação passa do teto). `versao` (IMP-R3-01, rodada 4): a versão de cada trabalho, que o
   // "Reimprimir" devolve.
   async filaRecente(tenantId: string, unidadeId: string | null = null, limite = 40) {
-    const LIMITE_VIVAS = 300;
-    const campos = {
-      id: impressaoJob.id,
-      unidadeId: impressaoJob.unidadeId, // o "Imprimir em…" do painel oferece só as da loja do job
-      via: impressaoJob.via,
-      status: impressaoJob.status,
-      tentativas: impressaoJob.tentativas,
-      erro: impressaoJob.erro,
-      criadoEm: impressaoJob.criadoEm,
-      impressoEm: impressaoJob.impressoEm,
-      impressora: equipamento.nome,
-      versao: VERSAO_DO_TRABALHO,
-      // IMP-R5-01 (rodada 5): a impressora e o DOCUMENTO de cada trabalho — o "Reimprimir" da tela só oferece as impressoras
-      // que o imprimem (a mesma regra do servidor, `documento-da-impressora.ts`). `inicio` sai da resposta (vira `documento`).
-      equipamentoId: impressaoJob.equipamentoId,
-      inicio: sql<string>`left(${impressaoJob.conteudo}, 9)`,
-    };
-    const daLoja = and(
-      eq(impressaoJob.tenantId, tenantId),
-      unidadeId ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId)) : undefined,
-    );
-    const ler = (situacao: SQL, quantas: number) =>
-      this.db
-        .select(campos)
-        .from(impressaoJob)
-        .leftJoin(equipamento, eq(equipamento.id, impressaoJob.equipamentoId))
-        .where(and(daLoja, situacao))
-        .orderBy(desc(impressaoJob.criadoEm))
-        .limit(quantas);
-    // IMP-R4-12 (auditoria da Impressão, rodada 5, 01/12/2026): as que FALHARAM têm o teto DELAS. Na fila e com erro dividiam as
-    // 300 vagas: 300 pendentes mais novos ocupavam todas e o cupom com erro (o único que pede "Reimprimir") sumia da lista — o
-    // título dizia "1 falhou" (o total real) e a lista não trazia nenhuma. Agora cada uma tem a sua consulta e o seu teto; a
-    // situação "falhou" é a MESMA do total (`totaisDaFila`: nem impressa, nem descartada, nem na fila).
-    const HISTORICO = ['impresso', 'descartado'];
-    const NA_FILA = ['pendente', 'enviando'];
-    const [naFila, falharam, impressas, descartadas] = await Promise.all([
-      ler(inArray(impressaoJob.status, NA_FILA), LIMITE_VIVAS),
-      ler(notInArray(impressaoJob.status, [...HISTORICO, ...NA_FILA]), LIMITE_VIVAS),
-      ler(eq(impressaoJob.status, 'impresso'), limite),
-      ler(eq(impressaoJob.status, 'descartado'), limite),
-    ]);
-    return [...naFila, ...falharam, ...impressas, ...descartadas]
-      .sort((a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime())
-      .map(({ inicio, ...j }) => ({ ...j, documento: documentoDoTrabalho(inicio, j.via) }));
+    // IMP-R6-11 (rodada 6): os grupos lidos no MESMO retrato do banco (`fila-do-painel.ts`) — nunca o mesmo id em dois grupos.
+    return this.db.transaction((tx: any) => lerFilaRecente(tx, tenantId, unidadeId, limite), RETRATO_DO_PAINEL);
   }
 
   /** Os totais REAIS de cada situação da fila (IMP-R4-12), com o mesmo filtro de loja do painel — uma consulta só. */
   async totaisDaFila(tenantId: string, unidadeId: string | null = null) {
-    const daLoja = and(
-      eq(impressaoJob.tenantId, tenantId),
-      unidadeId ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId)) : undefined,
+    return lerTotaisDaFila(this.db, tenantId, unidadeId);
+  }
+
+  /**
+   * A lista do painel E os totais no MESMO retrato do banco (IMP-R6-11, auditoria da Impressão, rodada 6, 01/12/2026): o painel
+   * lia os grupos em consultas separadas e os totais depois — um "Reimprimir" ou a falha que o PC informou entre duas leituras
+   * dava a lista vazia com "1 na fila" nos totais, ou o mesmo id como "enviando" e como "erro". Agora tudo numa transação
+   * `repeatable read` só de leitura; os tetos de cada situação e o filtro de loja continuam os mesmos.
+   */
+  async filaComTotais(tenantId: string, unidadeId: string | null = null, limite = 40) {
+    return this.db.transaction(
+      async (tx: any) => ({
+        itens: await lerFilaRecente(tx, tenantId, unidadeId, limite),
+        totais: await lerTotaisDaFila(tx, tenantId, unidadeId),
+      }),
+      RETRATO_DO_PAINEL,
     );
-    const [t] = await this.db
-      .select({
-        naFila: sql<number>`(count(*) filter (where ${impressaoJob.status} in ('pendente', 'enviando')))::int`,
-        falharam: sql<number>`(count(*) filter (where ${notInArray(impressaoJob.status, ['impresso', 'descartado', 'pendente', 'enviando'])}))::int`,
-        descartadas: sql<number>`(count(*) filter (where ${impressaoJob.status} = 'descartado'))::int`,
-        impressas: sql<number>`(count(*) filter (where ${impressaoJob.status} = 'impresso'))::int`,
-      })
-      .from(impressaoJob)
-      .where(daLoja);
-    return {
-      naFila: Number(t?.naFila ?? 0),
-      falharam: Number(t?.falharam ?? 0),
-      descartadas: Number(t?.descartadas ?? 0),
-      impressas: Number(t?.impressas ?? 0),
-    };
   }
 
   // P4 — expurgo da fila de impressão (não cresce pra sempre). Roda no backend da NUVEM E no do
@@ -4527,15 +4524,18 @@ export class ProducaoPedidoService {
     if (!kdss.length) return fichas;
 
     // O item tirado da comanda não sai no ticket (como já não aparece no cartão — ERR-260).
-    const itens = await this.db
-      .select()
-      .from(producaoPedidoItem)
-      .where(
-        and(
-          cartoes?.length ? inArray(producaoPedidoItem.pedidoId, cartoes) : eq(producaoPedidoItem.pedidoId, p.id),
-          ne(producaoPedidoItem.status, 'removido'),
-        ),
-      );
+    // IMP-R6-02 (auditoria da Impressão, rodada 6, 01/12/2026): a ficha do pedido INTEIRO (o despacho junta os cartões) somava as
+    // cópias da MESMA linha da venda — o hambúrguer que passa pela Chapa e pela Montagem está nos dois cartões, e a ficha mandava
+    // embalar "1x Burger" duas vezes enquanto a tela do despacho mostrava uma. Agora a MESMA regra da tela
+    // (`consolidarCopiasDaLinha`, KDS-R4-01): as cópias da linha (`comandaItemId`) viram uma; duas linhas de verdade continuam duas;
+    // o item sem a linha (legado) fica como está; e o "Tirar" de uma cópia vale para todas (por isso o removido é lido e sai
+    // depois de juntar). A ficha de UM cartão (a da estação) não muda: cada linha aparece nele uma vez.
+    const itens = consolidarCopiasDaLinha(
+      await this.db
+        .select()
+        .from(producaoPedidoItem)
+        .where(cartoes?.length ? inArray(producaoPedidoItem.pedidoId, cartoes) : eq(producaoPedidoItem.pedidoId, p.id)),
+    ).filter((i) => i.status !== 'removido');
     if (!itens.length) return fichas;
     const ctx: any = {
       tenantId,
@@ -4582,9 +4582,21 @@ export class ProducaoPedidoService {
         new Logger('KDS').warn(`ticket da etapa: a impressora escolhida no KDS ${k.id} não está ligada nesta loja — usando a do setor`);
         alvo = null;
       }
+      // IMP-R6-07 (auditoria da Impressão, rodada 6, 01/12/2026): a ficha de produção é texto ESC/POS. A impressora da etapa já
+      // configurada como etiquetadora ZPL/EPL recebia a ficha (o despacho confirmava a etapa e o PC mandava ESC/POS à Zebra). A
+      // reimpressão já conferia a matriz documento × linguagem; a criação da ficha não. Agora a escolhida que não serve RECUSA a
+      // etapa (409, nada muda — a ficha é preparada antes da transação) com o motivo e onde trocar; a padrão do setor é a 1ª
+      // que serve — só as que não servem, a mesma recusa.
+      if (alvo) {
+        const [escolhida] = await this.db
+          .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+          .from(equipamento)
+          .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, alvo)));
+        if (escolhida && !impressoraServeAoDocumento('producao', escolhida.linguagemEtiqueta)) throw this.fichaSemImpressoraQueServe(escolhida);
+      }
       if (!alvo && p.setorId) {
-        const [padrao] = await this.db
-          .select({ id: equipamento.id })
+        const doSetor = await this.db
+          .select({ id: equipamento.id, nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
           .from(equipamento)
           .where(
             and(
@@ -4595,8 +4607,11 @@ export class ProducaoPedidoService {
               lojaOuRede(p.unidadeId),
             ),
           )
-          .limit(1);
-        alvo = padrao?.id ?? null;
+          .orderBy(equipamento.createdAt, equipamento.id)
+          .limit(50);
+        const serve = doSetor.find((i) => impressoraServeAoDocumento('producao', i.linguagemEtiqueta));
+        if (!serve && doSetor.length) throw this.fichaSemImpressoraQueServe(doSetor[0]);
+        alvo = serve?.id ?? null;
       }
       if (!alvo || jaGravadas.has(alvo)) continue;
       jaGravadas.add(alvo);
@@ -4612,6 +4627,15 @@ export class ProducaoPedidoService {
       });
     }
     return fichas;
+  }
+
+  /** A recusa da etapa cuja ficha iria para uma etiquetadora (IMP-R6-07): 409 com o motivo e onde trocar; o cartão não anda. */
+  private fichaSemImpressoraQueServe(imp: { nome: string | null; linguagemEtiqueta: string | null }) {
+    return new ConflictException({
+      statusCode: 409,
+      code: 'IMPRESSORA_NAO_SERVE',
+      message: `${motivoDaImpressoraQueNaoServe('producao', imp.nome, imp.linguagemEtiqueta)} O cartão não avançou: troque a impressora de destino deste KDS em Equipamentos › Configurar.`,
+    });
   }
 
   // PDV (atendente) cancela o pedido em produção e avisa o KDS. Respeita a janela.

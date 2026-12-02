@@ -19,6 +19,7 @@ import { renderEscpos, enviarRawWindows, depoisDoCupom } from './escpos.mjs';
 import {
   SQL_RESERVAR, SQL_OUTRA_LOJA, SQL_RENOVAR, SQL_IMPRESSO, SQL_ERRO, SQL_ERRO_DEFINITIVO,
   SQL_DEVOLVER, SQL_STATUS, SQL_INTERROMPIDO, SQL_ESTADO, SQL_IMPRESSO_SEM_REGISTRO, SQL_LIMPAR_SEM_RESPOSTA,
+  SQL_NAO_SERVE,
 } from './impressao-fila.mjs';
 import { imprimirRedeComEstado, estadoParaAnotar } from './impressora-estado.mjs';
 import { registroLocal } from './impressos-sem-registro.mjs';
@@ -339,6 +340,9 @@ async function pendentes() {
     const r = await pool.query(SQL_OUTRA_LOJA, [EDGE_UNIDADE]);
     if (r.rowCount) console.error(`  ${r.rowCount} job(s) apontando para impressora de OUTRA loja — encerrados com erro (redirecione pelo painel)`);
   }
+  // IMP-R6-03 (rodada 6): a impressora que virou etiquetadora ZPL/EPL não recebe o cupom que já estava na fila — erro com o motivo.
+  const ns = await pool.query(SQL_NAO_SERVE, [EDGE_UNIDADE]);
+  if (ns.rowCount) console.error(`  ${ns.rowCount} job(s) numa impressora que não os imprime mais (etiquetadora) — encerrados com erro (reimprima em outra pelo painel)`);
   const r = await pool.query(SQL_RESERVAR, [WORKER_ID, EDGE_UNIDADE, foraDaReserva()]);
   return r.rows;
 }

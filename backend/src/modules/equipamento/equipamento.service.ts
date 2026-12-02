@@ -21,6 +21,7 @@ import { mesmoLugarDeParear, ondeDigitar } from '../../common/onde-digitar';
 import { CANAIS, VIVA_POR_MS, ehCanalDaPonte, quemResponde, type PonteCandidata } from '../ponte-chat/lideranca';
 import { instanteDe } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
+import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../producao-pedido/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -538,6 +539,14 @@ export class EquipamentoService {
       await garantirImpressoraDaLoja(this.db, tenantId, dto.impressoraPadraoId ?? null, dto.unidadeId ?? null);
     // "Ligada em" (mig 324): a mesma conferência do salvar impressora.
     if (dto.tipo === 'impressora' && dto.estacaoId) await this.conferirEstacao(tenantId, dto.estacaoId, dto.unidadeId ?? null);
+    // O KDS novo já com a impressora do ticket (IMP-R6-07): a etiquetadora ZPL/EPL não imprime a via de produção.
+    if (dto.tipo === 'kds' && dto.impressoraDestinoId) {
+      const [imp] = await this.db
+        .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+        .from(equipamento)
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, dto.impressoraDestinoId), eq(equipamento.tipo, 'impressora')));
+      if (imp) this.exigirQueImprimaAFicha(imp);
+    }
     const token = this.novoToken();
     const [row] = await this.db
       .insert(equipamento)
@@ -1323,12 +1332,13 @@ export class EquipamentoService {
         .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, id), eq(equipamento.tipo, 'kds')));
       if (!kds) throw new NotFoundException('KDS não encontrado.');
       const [imp] = await this.db
-        .select({ ativo: equipamento.ativo })
+        .select({ ativo: equipamento.ativo, nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
         .from(equipamento)
         .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, impressoraId), eq(equipamento.tipo, 'impressora')));
       if (!imp) throw new BadRequestException('Impressora não encontrada.');
       if (!imp.ativo) throw new BadRequestException('Esta impressora está desligada — escolha uma impressora ligada.');
       await garantirImpressoraDaLoja(this.db, tenantId, impressoraId, kds.unidadeId ?? null);
+      this.exigirQueImprimaAFicha(imp);
     }
     const [row] = await this.db
       .update(equipamento)
@@ -1353,6 +1363,21 @@ export class EquipamentoService {
       impressoraDestino: await this.nomeDe(tenantId, row.impressoraDestinoId),
     });
     return this.publico(row);
+  }
+
+  /**
+   * IMP-R6-07 (auditoria da Impressão, rodada 6, 01/12/2026): a impressora do ticket do KDS imprime a VIA DE PRODUÇÃO — texto em
+   * ESC/POS. O cadastro aceitava a etiquetadora ZPL ou EPL: o despacho confirmava a etapa, gravava a ficha nela e o PC mandava
+   * ESC/POS à Zebra/Argox (nada saía). Agora a MESMA matriz documento × linguagem da reimpressão (`documento-da-impressora.ts`):
+   * a que não serve é recusada aqui, com o motivo e o que escolher.
+   */
+  private exigirQueImprimaAFicha(imp: { nome: string | null; linguagemEtiqueta: string | null }) {
+    if (impressoraServeAoDocumento('producao', imp.linguagemEtiqueta)) return;
+    throw new BadRequestException({
+      statusCode: 400,
+      code: 'IMPRESSORA_NAO_SERVE',
+      message: motivoDaImpressoraQueNaoServe('producao', imp.nome, imp.linguagemEtiqueta),
+    });
   }
 
   // Fase E — próximo KDS da cadeia: quando o cartão fica PRONTO, passa para ele (Cozinha em estações, entrega 2). null =
