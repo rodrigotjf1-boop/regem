@@ -209,4 +209,88 @@ descrever('INT-R2-02 — o cancelamento que chega antes do pedido (Postgres, loj
     expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'cancelado', temVenda: false });
     expect(await guardados(ig.id)).toEqual({});
   });
+
+  // O CON (concluído) do iFood que chega ANTES do PLC — o aviso terminal (V20, ERR-746), resíduo do INT-R2-02 apontado na
+  // própria correção: antes era confirmado sem efeito e o pedido criado depois ficava "novo" para sempre. Agora o concluído fica
+  // guardado e o PLC entra concluído, com a venda (o caminho do CON de pedido "novo", INT-R1-02). O cancelado vence o concluído.
+  describe('iFood: o CON (concluído) antes do PLC', () => {
+    /** O poller do iFood com o canal de mentira; `volta(lote)` devolve os eventos confirmados naquela volta. */
+    function canalIfood(ig: any) {
+      const ifood: any = new IfoodService(db, eventos);
+      const confirmados: string[] = [];
+      let lote: any[] = [];
+      ifood.integracoesAtivas = async () => [ig];
+      ifood.polling = async () => lote;
+      ifood.pedido = async (_ig: any, id: string) => ({
+        id,
+        displayId: '4321',
+        orderType: 'DELIVERY',
+        customer: { name: 'Cliente de teste', phone: { number: '0800' } },
+        items: [{ id: 'i1', uniqueId: 'i1', name: 'X-Burger', quantity: 1, unitPrice: 30, totalPrice: 30 }],
+        total: { subTotal: 30, deliveryFee: 0, orderAmount: 30 },
+        payments: { prepaid: 30, pending: 0, methods: [{ value: 30, type: 'ONLINE', method: 'CREDIT' }] },
+      });
+      ifood.acknowledge = async (_ig: any, evs: any[]) => (confirmados.push(...evs.map((e) => e.id)), { confirmados: evs.length, pendentes: 0, falhas: [] });
+      ifood.reconciliarCancels = async () => 0;
+      const p = new IfoodPoller(ifood, delivery());
+      (p as any).logger = log;
+      return async (evs: any[]) => {
+        lote = evs;
+        confirmados.length = 0;
+        await p.tick();
+        return [...confirmados];
+      };
+    }
+    const vendasDoPedido = async (t: string, ext: string) =>
+      Number((await q(`select count(*) as n from comanda c join pedido_externo pe on pe.comanda_id = c.id where pe.tenant_id = $1 and pe.external_id = $2`, [t, ext]))[0].n);
+
+    it('no mesmo lote (CON e depois PLC): o pedido entra CONCLUÍDO com a venda (antes: "novo"), e a guarda é consumida', async () => {
+      const ig = await loja('ifood', false);
+      const ext = randomUUID();
+      const volta = canalIfood(ig);
+      expect(await volta([{ id: 'k1', code: 'CON', orderId: ext }, { id: 'p1', code: 'PLC', orderId: ext }])).toEqual(['k1', 'p1']);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'concluido', temVenda: true });
+      expect(await guardados(ig.id)).toEqual({});
+    });
+
+    it('em voltas separadas e com duplicata: o CON fica guardado, o PLC entra concluído e as repetições não fazem outra venda', async () => {
+      const ig = await loja('ifood', true);
+      const ext = randomUUID();
+      const volta = canalIfood(ig);
+      expect(await volta([{ id: 'k1', code: 'CON', orderId: ext }, { id: 'k1-de-novo', code: 'CON', orderId: ext }])).toEqual(['k1', 'k1-de-novo']);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toBeNull();
+      expect(await guardados(ig.id)).toMatchObject({ [ext]: { status: 'concluido' } });
+      expect(await volta([{ id: 'p1', code: 'PLC', orderId: ext }])).toEqual(['p1']);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'concluido', temVenda: true });
+      // O iFood repete tudo depois: nada muda e a venda é uma só.
+      expect(await volta([{ id: 'p1', code: 'PLC', orderId: ext }, { id: 'k1', code: 'CON', orderId: ext }])).toEqual(['p1', 'k1']);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'concluido', temVenda: true });
+      expect(await vendasDoPedido(ig.tenantId, ext)).toBe(1);
+      expect(await guardados(ig.id)).toEqual({});
+    });
+
+    it('o cancelado vence o concluído guardado, nas duas ordens: o PLC entra CANCELADO e sem venda', async () => {
+      const ig = await loja('ifood', false);
+      const volta = canalIfood(ig);
+      const a = randomUUID();
+      const b = randomUUID();
+      expect(await volta([{ id: 'ka', code: 'CON', orderId: a }, { id: 'ca', code: 'CAN', orderId: a }])).toEqual(['ka', 'ca']);
+      expect(await volta([{ id: 'cb', code: 'CAN', orderId: b }, { id: 'kb', code: 'CON', orderId: b }])).toEqual(['cb', 'kb']);
+      expect(await guardados(ig.id)).toMatchObject({ [a]: { status: 'cancelado' }, [b]: { status: 'cancelado' } });
+      expect(await volta([{ id: 'pa', code: 'PLC', orderId: a }, { id: 'pb', code: 'PLC', orderId: b }])).toEqual(['pa', 'pb']);
+      expect(await situacao(ig.tenantId, 'ifood', a)).toEqual({ status: 'cancelado', temVenda: false });
+      expect(await situacao(ig.tenantId, 'ifood', b)).toEqual({ status: 'cancelado', temVenda: false });
+    });
+
+    it('controle (ordem normal): PLC e depois CON → concluído com a venda, sem nada guardado', async () => {
+      const ig = await loja('ifood', false);
+      const ext = randomUUID();
+      const volta = canalIfood(ig);
+      expect(await volta([{ id: 'p1', code: 'PLC', orderId: ext }])).toEqual(['p1']);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'novo', temVenda: false });
+      expect(await volta([{ id: 'k1', code: 'CON', orderId: ext }])).toEqual(['k1']);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'concluido', temVenda: true });
+      expect(await guardados(ig.id)).toEqual({});
+    });
+  });
 });

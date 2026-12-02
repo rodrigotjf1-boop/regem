@@ -5,7 +5,7 @@ import { Interval } from '@nestjs/schedule';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { adaptarOpenDelivery, agendamentoOpenDelivery, taxaEntregaOpenDelivery } from '../../delivery/adapters';
 import { IntegOD, OpenDeliveryService } from './open-delivery.service';
-import { aplicarCanceladoAntesDoPedido, cancelamentoDoCanal } from '../cancel-pendente';
+import { aplicarDesfechoAntesDoPedido, desfechoDoCanal } from '../cancel-pendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Poller central (nuvem): a cada 30s consulta os eventos de cada integração
@@ -61,11 +61,12 @@ export class OpenDeliveryPoller {
       // antes da confirmação (não gravou → sem ACK, volta) e o ingresso do pedido o aplica.
       if (tipo === 'CANCELLED') {
         try {
-          const r = await cancelamentoDoCanal(
-            () => this.od.canceladosAntesDoPedido(ig),
-            (id) => this.delivery.refletirStatusExterno(ig.tenantId, ig.canal, id, 'cancelado'),
+          const r = await desfechoDoCanal(
+            () => this.od.desfechosAntesDoPedido(ig),
+            (id, desfecho) => this.delivery.refletirStatusExterno(ig.tenantId, ig.canal, id, desfecho),
             String(ev.orderId),
             ev.eventId != null ? String(ev.eventId) : null,
+            'cancelado',
           );
           if (r === 'guardado') this.logger.warn(`pedido ${ev.orderId}: cancelado pelo canal antes de chegar ao Regem — guardado para quando chegar`);
           processados.push(ev);
@@ -83,7 +84,7 @@ export class OpenDeliveryPoller {
         const orderId = String(ev.orderId);
         // O canal já cancelou este pedido (o CANCELLED chegou antes, INT-R2-02)? Entra SEM o aceite automático — nada de
         // venda, cozinha nem via de um pedido cancelado — e é cancelado logo depois de gravado.
-        const pendencias = this.od.canceladosAntesDoPedido(ig);
+        const pendencias = this.od.desfechosAntesDoPedido(ig);
         const jaCancelado = await pendencias.tem(orderId);
         const raw = await this.od.pedido(ig, ev.orderId);
         if (!raw) {
@@ -102,9 +103,10 @@ export class OpenDeliveryPoller {
         // A guarda conferida DEPOIS de gravar (o CANCELLED pode ter sido guardado no meio): cancela pelo caminho de sempre.
         // Não aplicou → lança: sem ACK, o CREATED volta e o ingresso (idempotente) tenta de novo. Pedido cancelado não se
         // confirma no canal.
-        const cancelado = await aplicarCanceladoAntesDoPedido(
+        // Só o cancelamento é guardado no Open Delivery (este poller não trata o concluído).
+        const cancelado = await aplicarDesfechoAntesDoPedido(
           pendencias,
-          (id) => this.delivery.refletirStatusExterno(ig.tenantId, ig.canal, id, 'cancelado'),
+          (id, desfecho) => this.delivery.refletirStatusExterno(ig.tenantId, ig.canal, id, desfecho),
           orderId,
         );
         if (cancelado || ped?.status === 'cancelado') {

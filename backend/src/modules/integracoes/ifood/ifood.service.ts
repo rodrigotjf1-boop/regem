@@ -6,8 +6,8 @@ import { integracao } from '../../../db/schema';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { registrarDisputa, registrarEncerramentoDaDisputa } from './ifood-disputa';
 import {
-  canceladosAntesDoPedido,
-  CanceladosAntesDoPedido,
+  desfechosAntesDoPedido,
+  DesfechosAntesDoPedido,
   marcarCancelPendente as marcarCancelPendenteNoBanco,
   tirarCancelPendente,
 } from '../cancel-pendente';
@@ -618,9 +618,9 @@ export class IfoodService {
     return ok;
   }
 
-  /** O cancelamento que o iFood mandou ANTES do pedido chegar (CAN antes do PLC, INT-R2-02): guardado por pedido (V82). */
-  canceladosAntesDoPedido(ig: IntegIfood): CanceladosAntesDoPedido {
-    return canceladosAntesDoPedido(this.db, ig.id);
+  /** O desfecho que o iFood mandou ANTES do pedido chegar (CAN ou CON antes do PLC, INT-R2-02): guardado por pedido (V82). */
+  desfechosAntesDoPedido(ig: IntegIfood): DesfechosAntesDoPedido {
+    return desfechosAntesDoPedido(this.db, ig.id);
   }
 
   // Só a entrada DESTE pedido, mesclada no banco (ERR-474): a cópia da config em memória apagava o pendente de outro

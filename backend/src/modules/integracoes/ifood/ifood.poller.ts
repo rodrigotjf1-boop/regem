@@ -6,7 +6,7 @@ import { DeliveryService } from '../../delivery/delivery.service';
 import { agendamentoIfood } from '../../delivery/adapters';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { lerDisputa } from './ifood-disputa';
-import { aplicarCanceladoAntesDoPedido, cancelamentoDoCanal } from '../cancel-pendente';
+import { aplicarDesfechoAntesDoPedido, DesfechoDoCanal, desfechoDoCanal } from '../cancel-pendente';
 import { deveAnotar } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -63,6 +63,20 @@ export class IfoodPoller {
     }
   }
 
+  /**
+   * O desfecho do iFood no pedido, pelo caminho de sempre: o concluído MATERIALIZA a venda antes (aceite feito fora do Regem —
+   * INT-R1-02: sem ela, a receita sumia); a venda que não nasceu lança (sem ACK, volta). Devolve o que o reflexo respondeu, e
+   * 'nao-encontrado' se o pedido ainda não está no Regem.
+   */
+  private async aplicarDesfecho(ig: IntegIfood, orderId: string, desfecho: DesfechoDoCanal): Promise<string> {
+    if (desfecho === 'concluido') {
+      const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', orderId);
+      if (m === 'nao-encontrado') return 'nao-encontrado';
+      if (m === 'falhou') throw new Error('a venda do pedido concluído não nasceu — sem ACK, volta');
+    }
+    return this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', orderId, desfecho);
+  }
+
   // Regra oficial do iFood: PERSISTIR antes do acknowledgment — evento reconhecido não volta.
   // Só entra no ACK o evento processado com sucesso (ou que não exige nada); o que falhou
   // (detalhe indisponível, erro ao gravar) fica sem ACK e volta no próximo polling (o iFood
@@ -82,11 +96,11 @@ export class IfoodPoller {
         if (code === 'PLC' || code === 'PLACED') {
           // Pedido novo: busca os detalhes e ingere (idempotente por externalId).
           // O confirm no iFood sai do fluxo do Regem (delivery.aceitar → statusBack).
-          // O iFood já cancelou este pedido (o CAN chegou antes do PLC, INT-R2-02)? Entra SEM o aceite automático e é
-          // cancelado logo depois de gravado, pelo caminho de sempre.
+          // O iFood já encerrou este pedido (o CAN ou o CON chegou antes do PLC, INT-R2-02)? Entra SEM o aceite automático e
+          // recebe o desfecho logo depois de gravado, pelo caminho de sempre (o concluído com a venda — INT-R1-02).
           const orderId = String(ev.orderId);
-          const pendencias = this.ifood.canceladosAntesDoPedido(ig);
-          const jaCancelado = await pendencias.tem(orderId);
+          const pendencias = this.ifood.desfechosAntesDoPedido(ig);
+          const jaEncerrado = await pendencias.tem(orderId);
           const raw = await this.ifood.pedido(ig, ev.orderId);
           if (!raw) {
             this.logger.warn(`pedido ${ev.orderId}: detalhe indisponível — sem ACK, volta no próximo polling`);
@@ -96,11 +110,11 @@ export class IfoodPoller {
             taxaEntrega: Number(raw?.total?.deliveryFee ?? raw?.deliveryFee) || 0,
             // Pedido agendado: guarda a janela p/ não despachar antes da hora.
             agendamento: agendamentoIfood(raw) ?? undefined,
-            ...(jaCancelado ? { naoAutoAceitar: true } : {}),
+            ...(jaEncerrado ? { naoAutoAceitar: true } : {}),
           });
-          // A guarda conferida DEPOIS de gravar (o CAN pode ter sido guardado no meio). Não aplicou → lança: sem ACK, volta.
-          if (await aplicarCanceladoAntesDoPedido(pendencias, (id) => this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', id, 'cancelado'), orderId))
-            this.logger.warn(`pedido ${orderId.slice(0, 8)}: o iFood já o tinha cancelado — gravado e cancelado no Regem`);
+          // A guarda conferida DEPOIS de gravar (o CAN/CON pode ter sido guardado no meio). Não aplicou → lança: sem ACK, volta.
+          if (await aplicarDesfechoAntesDoPedido(pendencias, (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho), orderId))
+            this.logger.warn(`pedido ${orderId.slice(0, 8)}: o iFood já o tinha encerrado — gravado e encerrado no Regem`);
         } else if (code === 'CFM' || code === 'CONFIRMED') {
           // iFood confirmou (aceite feito no app/tablet do iFood, fora do kanban do
           // Regem) → materializa localmente, senão o pedido não vira produção/KDS. Com o
@@ -118,19 +132,36 @@ export class IfoodPoller {
           // evento era confirmado, e na repetição o pedido já não era "novo" — ficava pronto sem venda para sempre. Agora o
           // reflexo só anda com a venda criada; sem ela, o evento volta e o aceite é tentado de novo.
           const alvo = code.startsWith('R') ? 'pronto' : code.startsWith('D') ? 'despachado' : 'concluido';
-          const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
-          if (m === 'falhou') continue;
-          const r = await this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', String(ev.orderId), alvo);
-          if (r === 'adiado') continue;
+          if (alvo === 'concluido') {
+            // O CON de pedido que ainda NÃO está no Regem (INT-R2-02, o aviso terminal — V20/ERR-746): antes era confirmado sem
+            // efeito e o PLC de depois deixava o pedido "novo" para sempre. Agora o concluído fica GUARDADO antes da
+            // confirmação e o PLC entra concluído (com a venda). O RTP/DSP de pedido ausente não é terminal: segue confirmado,
+            // e o CON/CAN de depois acerta o estado final.
+            const r = await desfechoDoCanal(
+              () => this.ifood.desfechosAntesDoPedido(ig),
+              (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho),
+              String(ev.orderId),
+              ev.id != null ? String(ev.id) : null,
+              'concluido',
+            );
+            if (r === 'adiado') continue;
+            if (r === 'guardado') this.logger.warn(`pedido ${String(ev.orderId).slice(0, 8)}: concluído pelo iFood antes de chegar ao Regem — guardado para quando chegar`);
+          } else {
+            const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
+            if (m === 'falhou') continue;
+            const r = await this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', String(ev.orderId), alvo);
+            if (r === 'adiado') continue;
+          }
         } else if (code === 'CAN' || code === 'CANCELLED') {
           // iFood cancelou o pedido → reflete localmente (sem status-back de volta). O pedido ainda fora do Regem (o CAN
           // antes do PLC, INT-R2-02): antes era "ignorado" e confirmado sem efeito; agora fica GUARDADO antes da confirmação
           // (não gravou → sem ACK, volta) e o PLC de depois entra cancelado.
-          const r = await cancelamentoDoCanal(
-            () => this.ifood.canceladosAntesDoPedido(ig),
-            (id) => this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', id, 'cancelado'),
+          const r = await desfechoDoCanal(
+            () => this.ifood.desfechosAntesDoPedido(ig),
+            (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho),
             String(ev.orderId),
             ev.id != null ? String(ev.id) : null,
+            'cancelado',
           );
           if (r === 'guardado') this.logger.warn(`pedido ${String(ev.orderId).slice(0, 8)}: cancelado pelo iFood antes de chegar ao Regem — guardado para quando chegar`);
         } else if (code === 'HSD' || code === 'HANDSHAKE_DISPUTE') {

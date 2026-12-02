@@ -5,7 +5,7 @@ import { integracao } from '../../../db/schema';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { fetchNoIpConferido, urlPublicaSegura } from '../../../common/ssrf-guard';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
-import { canceladosAntesDoPedido, CanceladosAntesDoPedido } from '../cancel-pendente';
+import { desfechosAntesDoPedido, DesfechosAntesDoPedido } from '../cancel-pendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da Open Delivery API (padrão Abrasel). Várias PLATAFORMAS expõem a mesma
@@ -162,9 +162,9 @@ export class OpenDeliveryService {
     return { confirmados, falharam };
   }
 
-  /** O cancelamento que o canal mandou ANTES do pedido chegar (INT-R2-02): guardado na integração, por pedido (V82). */
-  canceladosAntesDoPedido(ig: IntegOD): CanceladosAntesDoPedido {
-    return canceladosAntesDoPedido(this.db, ig.id);
+  /** O desfecho que o canal mandou ANTES do pedido chegar (o cancelamento, INT-R2-02): guardado na integração, por pedido (V82). */
+  desfechosAntesDoPedido(ig: IntegOD): DesfechosAntesDoPedido {
+    return desfechosAntesDoPedido(this.db, ig.id);
   }
 
   async pedido(ig: IntegOD, orderId: string): Promise<any | null> {
