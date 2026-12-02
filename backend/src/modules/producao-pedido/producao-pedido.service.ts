@@ -100,6 +100,7 @@ import { ACOES_KDS, type AtorKds } from './kds-auditoria';
 import { sqlVistoCobreAlteracao, sqlVistoCobreCancelado, vistoCobreAlteracao } from '../../common/visto-do-kds';
 import { consolidarCopiasDaLinha } from './itens-do-despacho';
 import { CARTAO_ALTERADO, lerRevisaoDoPedido, mesmaRevisao, revisaoDoPedido, sqlMesmaRevisao } from './revisao-do-cartao';
+import { cartaoDoTipoVigente, origemPeloTipoDoPedido } from './tipo-vigente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -3674,7 +3675,16 @@ export class ProducaoPedidoService {
       // O cabeçalho de todos os cartões da venda é o mesmo. Sem cartão nenhum (o PRIMEIRO item de cozinha entrou agora numa
       // venda que só tinha bebida), o cabeçalho vem da venda e do pedido — antes nascia "delivery", sem senha nem prefixo,
       // e a retirada D-17 sumia do balcão e da TV (auditoria do KDS, rodada 2, KDS-R1-08).
-      const modelo = cartoes[0] ?? (await this.cabecalhoDaVenda(tx, a.tenantId, a.comandaId));
+      // A ORIGEM é a do TIPO VIGENTE (auditoria do KDS, rodada 6 — KDS-R6-03): o cartão em andamento mais antigo. Era o mais
+      // antigo de todos — com um cancelado às 16h00 (que guarda a origem de antes da troca de tipo) e o vivo às 16h01, a
+      // retirada que virou entrega ganhava a batata nascendo "balcão". Sem cartão em andamento (todos cancelados ou
+      // entregues), a origem pelo tipo do pedido de agora.
+      const vigente = cartaoDoTipoVigente(cartoes);
+      let modelo: any = vigente ?? cartoes[0] ?? null;
+      if (!vigente) {
+        const venda = await this.cabecalhoDaVenda(tx, a.tenantId, a.comandaId);
+        modelo = modelo ? { ...modelo, origem: origemPeloTipoDoPedido(modelo.origem, venda?.tipo) } : venda;
+      }
       for (const g of grupos) {
         let alvo = [...cartoes]
           .reverse()
@@ -3823,6 +3833,7 @@ export class ProducaoPedidoService {
       senhaPlataforma: doCanal ? (v.display_id ?? null) : null,
       mesa: v.mesa ?? null,
       consumo: null,
+      tipo: v.tipo ?? null, // o tipo do pedido de canal agora (KDS-R6-03): a origem do cartão novo quando nenhum está em andamento
     };
   }
 
@@ -5607,6 +5618,9 @@ export class ProducaoPedidoService {
     for (const c of await this.comItens(tenantId, papel)) papelPorComanda.set(c.comandaId, [...(papelPorComanda.get(c.comandaId) ?? []), c]);
     const pedidos = [...porComanda.values()]
       .map((grupo) => this.pedidoDoDespacho(grupo, k.id, nomes, papelPorComanda.get(grupo[0].comandaId) ?? []))
+      // O canal do despacho pela origem do TIPO VIGENTE (KDS-R6-03): o cartão cancelado de antes da troca de tipo (ainda na
+      // janela) punha a retirada que virou entrega também no despacho do balcão — e a entrega que virou retirada no do delivery.
+      .filter((p) => (opts.canal === 'delivery' ? p.origem === 'delivery' : opts.canal === 'balcao' ? p.origem !== 'delivery' : true))
       .sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
     // Pedido da 99 com entregador da plataforma (mig 294): o despacho também mostra quem vem buscar. Nunca derruba a fila.
     const logistica = await logisticaDasComandas(
@@ -5643,6 +5657,10 @@ export class ProducaoPedidoService {
   private pedidoDoDespacho(cartoes: any[], despachoId: string, nomes: Map<string, string>, papel: any[] = []) {
     const ordem = [...cartoes].sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
     const ref = ordem[0];
+    // A origem do pedido é a do TIPO VIGENTE (KDS-R6-03, rodada 6 — a mesma regra do cartão novo do adicional): o cartão em
+    // andamento mais antigo. Era a do mais antigo de todos — o cancelado das 16h00 da retirada que virou entrega fazia o
+    // despacho dizer "Pronto: chame a senha no balcão".
+    const doTipo = cartaoDoTipoVigente(ordem) ?? ref;
     const vivos = ordem.filter((c) => c.status !== 'cancelado');
     const aberto = (c: any) => c.status === 'recebido' || c.status === 'preparo';
     const pendentes = vivos.filter((c) => c.destinoEquipamentoId !== despachoId && aberto(c));
@@ -5682,7 +5700,7 @@ export class ProducaoPedidoService {
       senha: ref.senha,
       senhaPrefixo: ref.senhaPrefixo,
       mesa: ref.mesa,
-      origem: ref.origem,
+      origem: doTipo.origem,
       plataforma: ref.plataforma,
       senhaPlataforma: ref.senhaPlataforma,
       consumo: ref.consumo,
