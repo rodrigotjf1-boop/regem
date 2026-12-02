@@ -13,6 +13,13 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Edge, rodada 1 do prompt único (02/12; sem migration; ERR-1201 a ERR-1203, LIC-742 e LIC-743). PEDE `.exe`.**
+  Restauração por snapshot: os cursores saem das linhas que vieram da nuvem, e a linha que só existe na loja (um movimento
+  de estoque sem venda) nunca fica atrás do cursor de envio. O "ã" partido entre dois blocos do arquivo não vira mais "�".
+  A faixa "sem conexão com a nuvem" e o ícone da bandeja contam a queda pelo relógio que não volta (o acerto da hora do
+  Windows não esconde a queda nem antecipa a faixa), e a falha de ENVIO com a batida em 200 não acende a faixa.
+  **O `sync-daemon.mjs` e os dois módulos novos (`edge/snapshot-carga.mjs`, `edge/contato-nuvem.mjs`) vão no `.exe`;** a regra
+  da faixa (API) vai no `.zip` e já lê a anotação do daemon de antes (com a guarda do instante no futuro).
 - **Auditorias — rodada 6 de Estoque, Edge, KDS e Impressão + rodada 4 de Integrações, num PR único (02/12; mig 542, só nuvem;
   ERR-1151 a ERR-1198; regras V162 e V163).** **PEDE `.exe`:** a atualização e a reversão do servidor da loja (`reverter.ps1`
   restaura o banco numa transação única; `atualizar.ps1`/`atualizacao-comum.ps1` conferem a versão autorizada — vale a partir

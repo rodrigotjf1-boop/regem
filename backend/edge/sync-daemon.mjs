@@ -84,6 +84,11 @@ import { unidadeDaInstalacao } from './disco-da-instalacao.mjs';
 import { passoDoAgendamento, reservarVez, liberarVez, gravarPedido, apagarPedidoDe, dispararTarefa, travaDaAgenda, sinalDeVidaDoAtualizador } from './reserva-atualizacao.mjs';
 import { sqlCustoDaNuvem, abrirFotografia, entradasNoModo, lotesDasEntradas, paginaMenor, TETO_ENTRADAS_POR_ENVIO } from './custo-da-nuvem.mjs';
 import { sqlCancelarCartoesSemItens, sqlMesclaDoKds, valorMescladoDoKds } from './mescla-do-kds.mjs';
+import { criarMemoriaDoContato, proximaAnotacao } from './contato-nuvem.mjs';
+import {
+  criarLeitorDeLinhas, SQL_MARCAS_DO_SNAPSHOT, SQL_MARCAR_LOTE, SQL_SEM_MARCAS, paramsDoLote, sqlCursorDoRecebimento,
+  sqlCursorDoEnvio,
+} from './snapshot-carga.mjs';
 import {
   PEDIDOS_INTERVALO_MS as PEDIDOS_INTERVALO_PADRAO_MS, PAUSA_SEM_ROTA_MS, LIMITE_POR_ID,
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
@@ -430,6 +435,10 @@ const SNAPSHOT_TABELAS = [
   ['lancamento_caixa', 'created_at'],
   ['movimento_estoque', 'created_at'],
 ];
+// A coluna do cursor de RECEBIMENTO de cada tabela do snapshot e a do ENVIO (a do PUSH_TABLES — pode ser outra: o
+// lancamento_caixa baixa por created_at e sobe por updated_at). EDGE-R1-32.
+const CURSOR_DO_RECEBIMENTO = new Map(SNAPSHOT_TABELAS);
+const COLUNA_DO_ENVIO = new Map(PUSH_TABLES.map((t) => [t.tabela, t.cursor]));
 
 // TIMEOUTS: sem isto, uma conexão/consulta ao Postgres local congestionado ou com
 // lock preso PENDURA o daemon PARA SEMPRE (ele empaca na 1ª query — ensureState — e
@@ -2459,7 +2468,9 @@ async function heartbeat(pullN, pushN, erro, comSaude) {
       headers: { 'content-type': 'application/json', 'x-sync-token': TOKEN },
       body: JSON.stringify(corpo),
     });
-    await anotarContatoNuvem(res.ok && !erro);
+    // O CONTATO é a batida respondida, não o ciclo de envio (EDGE-R1-34): com a batida em 200 e o recebimento andando, uma falha
+    // isolada de envio marcava "falhando" e a faixa dizia que a loja estava sem a nuvem enquanto os pedidos chegavam.
+    await anotarContatoNuvem(res.ok);
     // A nuvem manda comandos pendentes e aviso de atualização JUNTO (2 requisições a menos
     // por ciclo). Edge contra nuvem antiga não recebe nada e cai nos endpoints de sempre.
     if (res.ok) return await res.json().catch(() => null);
@@ -2472,14 +2483,14 @@ async function heartbeat(pullN, pushN, erro, comSaude) {
 
 // O ícone do servidor (bandeja.service.ts) mostra "nuvem sincronizada há N s" ou "sem sincronizar com a nuvem há N min":
 // a cada batida, o último contato bom e desde quando falha ficam em `sync_state.nuvem_contato`. Nunca rejeita (V3).
+// As durações vêm do relógio MONOTÔNICO deste processo (EDGE-R1-34, `contato-nuvem.mjs`): o acerto da hora do Windows não
+// esconde mais uma queda real nem antecipa a faixa.
+const memoriaDoContato = criarMemoriaDoContato();
 async function anotarContatoNuvem(ok) {
   try {
-    const agora = new Date().toISOString();
     let atual = {};
     try { atual = JSON.parse(await getState('nuvem_contato', '{}')) || {}; } catch { atual = {}; }
-    const v = ok
-      ? { okEm: agora, falhandoDesde: null }
-      : { okEm: atual.okEm ?? null, falhandoDesde: atual.falhandoDesde ?? (falhandoDesde ? falhandoDesde.toISOString() : agora) };
+    const v = proximaAnotacao({ ok, atual, agora: Date.now(), mono: performance.now(), memoria: memoriaDoContato });
     await setState('nuvem_contato', JSON.stringify(v));
   } catch { /* best-effort: sem o banco, o ícone diz "sem informação" */ }
 }
@@ -2505,23 +2516,24 @@ async function restaurarSnapshot() {
     // engolia, e o `for await` esperava para sempre — o servidor ficou mudo por 2 h (14/10/2026).
     pipeline(Readable.fromWeb(res.body), gunzip, () => { /* o erro sai pelo for await */ });
     const client = await pool.connect();
-    let total = 0, fimOk = false, tabelaAtual = null, fresco = false;
+    let total = 0, fimOk = false, tabelaAtual = null;
+    // As tabelas do snapshot VAZIAS antes da carga (EDGE-R1-32): só nelas o cursor de ENVIO é posicionado ao fim — nas outras ele
+    // fica como estava. Antes, a base contava como "vazia" só sem comanda e sem pedido externo, e uma entrada de estoque só da
+    // loja ficava atrás do cursor de envio. ANTES do `begin`: um erro aqui (tabela ausente) não pode envenenar a carga.
+    const vaziasAntes = new Set();
     try {
-      // Base VAZIA antes da carga = instalação -Limpar (banco recriado). Só aí é seguro
-      // posicionar TAMBÉM o cursor de PUSH ao fim (não há linha só-local a preservar); num
-      // restore pelo botão sobre base com dado, o push best-effort ao fim ainda precisa
-      // subir o operacional local pendente. ANTES do `begin`: um erro aqui (tabela ausente)
-      // não pode envenenar a transação de carga.
-      try {
-        const _c = await client.query(
-          'select not exists(select 1 from comanda) and not exists(select 1 from pedido_externo) as vazio',
-        );
-        fresco = _c.rows?.[0]?.vazio === true;
-      } catch { fresco = false; }
+      for (const [tb] of SNAPSHOT_TABELAS) {
+        try {
+          const _c = await client.query(`select not exists(select 1 from ${q(tb)}) as vazia`);
+          if (_c.rows?.[0]?.vazia === true) vaziasAntes.add(tb);
+        } catch { /* tabela ausente: não posiciona o envio dela */ }
+      }
       await client.query('begin');
       // FK/triggers OFF durante a carga (o postgres local é superuser). O arquivo entra em
       // qualquer ordem — acaba o "sem pai (FK)" e a dependência de ordem pai→filho.
       await client.query('set session_replication_role = replica');
+      // Quais linhas vieram do snapshot (EDGE-R1-32): os cursores do fim saem delas, não da maior linha do banco local.
+      await client.query(SQL_MARCAS_DO_SNAPSHOT);
       // Carga em LOTE: acumula linhas por tabela e grava em blocos (upsertLote) — 1 request
       // por bloco no lugar de 1 por linha (row-a-row levava ~10 min; lote leva segundos).
       const LOTE = 500;
@@ -2529,6 +2541,7 @@ async function restaurarSnapshot() {
       const flush = async () => {
         if (!tabelaAtual || !buf.length) return;
         total += await upsertLote(tabelaAtual, buf, client);
+        await client.query(SQL_MARCAR_LOTE, paramsDoLote(tabelaAtual, buf, CURSOR_DO_RECEBIMENTO.get(tabelaAtual)));
         buf = [];
         console.log(`  snapshot: ${total} linha(s)…`);
         try { await setState('restore_progresso', String(total)); } catch { /* best-effort */ }
@@ -2540,17 +2553,12 @@ async function restaurarSnapshot() {
         if (obj.__t) { await flush(); tabelaAtual = obj.__t; return; } // fecha a tabela anterior
         if (tabelaAtual) { buf.push(obj); if (buf.length >= LOTE) await flush(); }
       };
-      let buffer = '';
+      // O UTF-8 decodificado aos poucos (EDGE-R1-33): o "ã" partido entre dois blocos do gunzip virava dois U+FFFD.
+      const leitor = criarLeitorDeLinhas();
       for await (const chunk of gunzip) {
-        buffer += chunk.toString('utf8');
-        let nl;
-        while ((nl = buffer.indexOf('\n')) >= 0) {
-          const linha = buffer.slice(0, nl).trim();
-          buffer = buffer.slice(nl + 1);
-          await aplicar(linha);
-        }
+        for (const linha of leitor.empurrar(chunk)) await aplicar(linha);
       }
-      await aplicar(buffer.trim());
+      for (const linha of leitor.fim()) await aplicar(linha);
       await flush(); // último bloco
       if (!fimOk) throw new Error('snapshot incompleto (sem marcador __fim) — carga descartada');
       await client.query('commit');
@@ -2560,28 +2568,40 @@ async function restaurarSnapshot() {
       // SEED dos cursores (fecha a Solução A): o snapshot já trouxe TODO o transacional.
       // Sem posicionar, o -Limpar deixa o cursor em 1970 e o próximo ciclo RE-BAIXA/RE-ENVIA
       // os 60 dias que o snapshot carregou (crawl lento + backlog de push de 20s/ciclo) antes
-      // de chegar no pedido de HOJE. Marca-d'água REAL do banco local, no formato keyset da
-      // nuvem ("<cursor::text>|<id>"). Roda APÓS o commit (sem transação → um erro numa tabela
-      // não envenena nada) e usa o `client` só p/ ler. Falha aqui = segue no crawl normal.
+      // de chegar no pedido de HOJE. No formato keyset da nuvem ("<cursor::text>|<id>"). Roda APÓS o commit (sem transação → um
+      // erro numa tabela não envenena nada) e usa o `client` só p/ ler. Falha aqui = segue no crawl normal.
+      // EDGE-R1-32: os cursores saem das linhas DO SNAPSHOT (marcadas na carga), nunca da maior linha do banco local — esta podia
+      // ser uma linha só da loja (o envio a pulava para sempre) ou mais nova que uma mudança da nuvem (o recebimento a pulava):
+      //  • recebimento = a maior linha do snapshot (o ponto que a nuvem confirmou);
+      //  • envio (só nas tabelas vazias antes da carga) = a maior linha do snapshot ANTES da primeira que não veio dele.
       try {
         let _cur = {};
         try { _cur = JSON.parse(await getState('pull_cursores', '{}')) || {}; } catch { _cur = {}; }
-        let _n = 0;
-        for (const [tb, col] of SNAPSHOT_TABELAS) {
-          let hw;
+        let _n = 0, _envio = 0;
+        for (const [tb] of SNAPSHOT_TABELAS) {
+          let receb;
           try {
-            hw = await client.query(
-              `select ${q(col)}::text as kc, id::text as id from ${q(tb)}
-               where ${q(col)} is not null order by ${q(col)} desc, id desc limit 1`,
-            );
+            receb = await client.query(sqlCursorDoRecebimento(q(tb)), [tb]);
           } catch { continue; } // tabela/coluna ausente → deixa baixar pelo piso (seguro)
-          if (!hw.rows?.length) continue;
-          _cur[tb] = `${hw.rows[0].kc}|${hw.rows[0].id}`;
-          _n++;
-          if (fresco) await setState(`push_${tb}`, `${hw.rows[0].kc}|${hw.rows[0].id}`);
+          if (receb.rows?.length) {
+            _cur[tb] = `${receb.rows[0].kc}|${receb.rows[0].id}`;
+            _n++;
+          }
+          const colunaDoEnvio = COLUNA_DO_ENVIO.get(tb);
+          if (vaziasAntes.has(tb) && colunaDoEnvio) {
+            try {
+              const envio = await client.query(sqlCursorDoEnvio(q(tb), q(colunaDoEnvio)), [tb]);
+              // Sem linha segura (a primeira só da loja vem antes de tudo do snapshot): o cursor fica onde estava e o envio
+              // manda do começo — reenviar o que a nuvem já tem é inofensivo; pular o que só a loja tem, não.
+              if (envio.rows?.length) {
+                await setState(`push_${tb}`, `${envio.rows[0].kc}|${envio.rows[0].id}`);
+                _envio++;
+              }
+            } catch { /* banco sem a coluna do envio: o envio dela é por id e segue como estava */ }
+          }
         }
         await setState('pull_cursores', JSON.stringify(_cur));
-        console.log(`Restore: cursores posicionados (${_n} tabela(s), ${fresco ? 'pull+push' : 'só pull'}) — próximo ciclo baixa só o novo.`);
+        console.log(`Restore: cursores posicionados (recebimento em ${_n} tabela(s), envio em ${_envio}) — próximo ciclo baixa só o novo.`);
       } catch (e) {
         console.warn(`Restore: não posicionou cursores (segue no crawl normal): ${e.message}`);
       }
@@ -2590,6 +2610,7 @@ async function restaurarSnapshot() {
       throw e;
     } finally {
       try { await client.query('set session_replication_role = origin'); } catch { /* ignore */ }
+      try { await client.query(SQL_SEM_MARCAS); } catch { /* a conexão volta ao pool sem a tabela das marcas */ }
       client.release();
     }
     // Push do pendente por último — best-effort, NUNCA trava o download.
