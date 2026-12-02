@@ -81,6 +81,13 @@ export type PedidoFeito = {
    * com o sinal numa parcela só não é "já pago" (o resto está em aberto); para a forma vale isto, não o `pagoAntes`.
    */
   quitado: boolean;
+  /**
+   * C14 P1b-2 (FP-3): o pedido do cardápio no Pix AINDA NÃO PAGO (situação "novo", pagamento "aguardando", sem sinal): ele espera
+   * o Pix para ir à loja. `pixCancelavel`: o Pix pode ser cancelado no banco ANTES da troca (o Mercado Pago, ou nenhum Pix
+   * gerado ainda) — o PagBank e a Rede não deixam, e o Pix antigo pago depois cobraria em dobro: a troca fica com a equipe.
+   */
+  pixAguardando?: boolean;
+  pixCancelavel?: boolean;
   /** Há outro pedido em andamento deste número (o pedido igual, por exemplo): qual mudar, a equipe confere com o cliente. */
   outroEmAndamento: boolean;
   /**
@@ -131,6 +138,8 @@ export type OperacaoDoRobo =
       maquininha: boolean;
       aReceber: number;
       pix?: number;
+      // P1b-2 (FP-3): o Pix ainda não pago vira a porta — `doPix` = a troca cancela o Pix no banco e solta o pedido para a loja.
+      doPix?: true;
     };
 
 /** A operação troca o pedido entre retirada e entrega (C9)? */
@@ -280,6 +289,9 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
     return nao('dois_pedidos', 'Há mais de um pedido em andamento deste número: para não mudar o pedido errado, alguém da equipe confere com você.');
   if (!STATUS_ALTERAVEL.includes(p.status)) {
     if (p.status === 'cancelado') return nao('cancelado', `O ${n} foi cancelado.`, false);
+    // P1b-2: o pedido no Pix ainda não pago não está "chegando" — ele espera o pagamento para ir à loja.
+    if (p.status === 'novo' && p.pixAguardando)
+      return nao('pix_esperando', `O ${n} está esperando o pagamento do Pix: assim que ele cair, o pedido vai para a loja e dá para mudar por aqui.`, false);
     if (p.status === 'novo') return nao('chegando', `O ${n} está chegando à loja agora: em 1 minuto dá para mudar por aqui.`, false);
     if (p.status === 'despachado') return nao('saiu', `O ${n} já saiu para a entrega: não dá para mudar por aqui.`);
     if (p.status === 'concluido' || p.status === 'entregue') return nao('entregue', `O ${n} já foi entregue.`);
@@ -346,9 +358,16 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
  */
 function motivoParaNaoMudarAForma(p: PedidoFeito, n: string, nao: (motivo: string, mensagem: string, chamaEquipe?: boolean) => MotivoParaNaoMudar): MotivoParaNaoMudar | null {
   if (!p.mudaForma) return nao('forma_desligado', `A forma de pagamento do ${n} é mudada pela equipe da loja.`);
-  if (p.lojaSemVersao || p.lojaSemVersaoDoTipo) return nao('loja_sem_versao', `A forma de pagamento do ${n} é mudada pela equipe da loja.`);
   if (p.outroEmAndamento)
     return nao('dois_pedidos', 'Há mais de um pedido em andamento deste número: para não mudar o pedido errado, alguém da equipe confere com você.');
+  // P1b-2 (FP-3): o Pix AINDA NÃO PAGO vira pagamento na entrega — a troca cancela o Pix no banco antes (o pedido ainda não foi à
+  // loja: nada de alteração "pedida" ao servidor dela). O Pix que o banco não deixa cancelar fica com a equipe.
+  if (p.pixAguardando) {
+    if (p.tipo !== 'entrega' && p.tipo !== 'retirada') return nao('forma', `A forma de pagamento do ${n} é com a equipe da loja.`);
+    if (!p.pixCancelavel) return nao('pix_sem_cancelar', `O Pix do ${n} ainda não foi pago: para pagar na entrega, alguém da equipe troca a forma.`);
+    return null;
+  }
+  if (p.lojaSemVersao || p.lojaSemVersaoDoTipo) return nao('loja_sem_versao', `A forma de pagamento do ${n} é mudada pela equipe da loja.`);
   if (!STATUS_ALTERAVEL.includes(p.status) && p.status !== 'despachado') {
     if (p.status === 'cancelado') return nao('cancelado', `O ${n} foi cancelado.`, false);
     if (p.status === 'novo') return nao('chegando', `O ${n} está chegando à loja agora: em 1 minuto dá para mudar por aqui.`, false);
@@ -571,6 +590,8 @@ export function textoDaConferenciaDaForma(numero: string | null, op: OperacaoDoR
   const linhas = cabecalho(numero, op, total, total);
   if (op.tipo === 'forma' && op.maquininha) linhas.push('O entregador leva a maquininha.');
   if (o.naRua) linhas.push('O pedido já saiu: aviso o entregador pelo app.');
+  // P1b-2 (FP-3): o Pix ainda não pago vira a porta — ele é cancelado no banco (não dá mais para pagar por ele) e o pedido vai à loja.
+  if (op.tipo === 'forma' && op.doPix) linhas.push('O Pix do pedido fica cancelado (não dá mais para pagar por ele) e o pedido vai para a loja.');
   // P1b (FP-2): o Pix agora — o valor, os 10 minutos e o que acontece sem pagar; o botão é "Mandar o Pix".
   if (op.tipo === 'forma' && Number(op.pix) > 0)
     return [
@@ -611,11 +632,26 @@ export function textoDoRecadoDaForma(numero: string | null, op: OperacaoDoRobo):
 export function textoDoFeitoDaForma(numero: string | null, op: OperacaoDoRobo, o: { confirmou?: boolean; recado?: 'foi' | 'nao_foi' | null } = {}): string {
   const n = noPedido(numero);
   const para = op.tipo === 'forma' ? op.para : '';
+  // P1b-2 (FP-3): o Pix foi cancelado no banco e o pedido foi à loja.
+  if (op.tipo === 'forma' && op.doPix)
+    return `✅ Pronto! Cancelei o Pix do ${n}: o pagamento agora é ${para}, na entrega, e o pedido já foi para a loja.${op.maquininha ? ' O entregador leva a maquininha.' : ''}`;
   const inicio = o.confirmou ? `✅ A loja confirmou: o pagamento do ${n} agora é ${para}.` : `✅ Pronto! O pagamento do ${n} agora é ${para}.`;
   const maquininha = op.tipo === 'forma' && op.maquininha ? ' O entregador leva a maquininha.' : '';
   const recado =
     o.recado === 'foi' ? ' Avisei o entregador pelo app.' : o.recado === 'nao_foi' ? ' Não consegui avisar o entregador pelo app: a equipe avisa.' : '';
   return `${inicio}${maquininha}${recado}`;
+}
+
+/**
+ * P1b-2 (FP-3): o que o banco disse do Pix na hora da troca. `ja_pago`: ele caiu antes (o pedido segue pago, sem cobrança na
+ * porta); `cancelado`: o pedido foi cancelado antes (o Pix venceu); `sem_resposta`: o banco não confirmou o cancelamento — nada
+ * mudou e o Pix continua valendo.
+ */
+export function textoDoPixNaTroca(numero: string | null, situacao: 'ja_pago' | 'cancelado' | 'sem_resposta'): string {
+  const n = noPedido(numero);
+  if (situacao === 'ja_pago') return `O Pix do ${n} já caiu ✅ Não precisa pagar na entrega: o pedido já foi para a loja.`;
+  if (situacao === 'cancelado') return `O ${n} foi cancelado porque o Pix não foi pago a tempo. Se quiser, monto o pedido de novo por aqui, para pagar na entrega.`;
+  return `Não consegui confirmar com o banco o cancelamento do Pix do ${n} agora, então nada mudou: o Pix continua valendo. Já chamei alguém da equipe para trocar a forma.`;
 }
 
 /** Pedida ao servidor da loja (a decisão chega em instantes, pela rotina da nuvem). */
@@ -743,7 +779,9 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
         ? { motivoPagamento: motivoForma.motivo, mensagemPagamento: motivoForma.mensagem }
         : {}
       : {
-          comoMudarPagamento: motivoDoPixAgora(p)
+          comoMudarPagamento: p.pixAguardando
+            ? 'O Pix deste pedido ainda NÃO FOI PAGO (o pedido espera o Pix para ir à loja). Se o cliente quer pagar NA ENTREGA: mexer_no_pedido com acao = pedido_pagamento e observacao = a forma (ex.: "dinheiro troco 50", "cartão", "cartão 30 + dinheiro"). O Regem manda a conferência; no "Pode alterar", cancela o Pix no banco e o pedido vai para a loja.'
+            : motivoDoPixAgora(p)
             ? 'Forma de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição ou as da loja), ou em duas formas: mexer_no_pedido com acao = pedido_pagamento e observacao = a forma (ex.: "cartão", "dinheiro troco 100", "cartão 30 + dinheiro"). O Pix agora é com a equipe.'
             : 'Forma de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição ou as da loja), em duas formas, ou o PIX AGORA (de tudo ou de uma parte): mexer_no_pedido com acao = pedido_pagamento e observacao = a forma (ex.: "cartão", "dinheiro troco 100", "cartão 30 + dinheiro", "pix", "pix 20 + dinheiro"). O Pix agora: o Regem manda a conferência com "Mandar o Pix" e, depois, o código de 10 minutos.',
         }),
