@@ -12,7 +12,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   SQL_TESTE_ALVOS, SQL_TESTE_INSERIR, SQL_IMPRESSORA_EXISTE, SQL_DANFE_JA_NA_FILA, SQL_DANFE_ALVO, SQL_DANFE_DO_COMANDO, SQL_JOB_EXISTE,
-  SQL_JOB_DO_COMANDO, SQL_IMPRESSORA_DO_COMANDO, SQL_MODELO_ETIQUETA,
+  SQL_JOB_DO_COMANDO, SQL_IMPRESSORA_DO_COMANDO, SQL_MODELO_ETIQUETA, SQL_IMPRESSORAS_COM_DANFE, SQL_ALGUM_JOB_EXISTE,
 } from './impressao-fila.mjs';
 
 //
@@ -470,19 +470,38 @@ export async function enfileirarTesteDoComando({ query, minha, soEsta, comandoId
 // guarda `semDestinoDesde` no sync_state, `danfe_esperando`) e, passado o prazo, o desfecho é FIXO: o erro se repete a cada
 // entrega até a nuvem aceitar a confirmação (só então o `sync-daemon` tira a anotação) — nem a impressora ativada depois do
 // prazo muda a resposta já dada.
+//
+// Rodada 6 (IMP-R6-05, resíduo do IMP-R4-09): o desfecho era RECALCULADO a cada entrega pela hora deste PC — o erro dado aos 21
+// min, a confirmação perdida, uma impressora ativada e o relógio acertado para o minuto 10: a mesma ordem voltava como sucesso e
+// imprimia. Agora o erro dado fica ANOTADO com o comando (`chaveDoErroDaDanfe`, gravado no sync_state junto da espera) e vale por
+// estar anotado, não pela hora, até a nuvem aceitar a confirmação (`esquecerDanfeDoComando`).
+/** A chave do desfecho (erro) já dado à DANFE de um comando, no mesmo Map da espera (IMP-R6-05). */
+export const chaveDoErroDaDanfe = (comandoId) => `erro:${String(comandoId ?? '')}`;
+/** A nuvem aceitou a confirmação: tira a espera e o desfecho do comando. true = havia algo (o chamador grava). */
+export function esquecerDanfeDoComando(semDestinoDesde, comandoId) {
+  const espera = semDestinoDesde?.delete(String(comandoId ?? '')) ?? false;
+  const desfecho = semDestinoDesde?.delete(chaveDoErroDaDanfe(comandoId)) ?? false;
+  return espera || desfecho;
+}
 export function respostaDaDanfe({ temConteudo, alvo, gravou, jaNaFila, comandoId, agora, semDestinoDesde, prazoMs = PRAZO_IMPRESSORA_DESCER_MS }) {
   const chave = String(comandoId ?? '');
   if (!temConteudo) return { ok: false, resultado: 'não impresso: o comando da DANFE veio sem o texto' };
-  if (jaNaFila) {
-    semDestinoDesde?.delete(chave);
-    return { ok: true, resultado: 'DANFE já estava na fila' };
-  }
   const erro = {
     ok: false,
     resultado: `não impresso: nenhuma impressora de cupom ativa nesta loja em ${Math.round(prazoMs / 60000)} min — ative ou cadastre uma em Equipamentos (a DANFE desta nota não sai sozinha depois)`,
   };
+  // O erro já dado (IMP-R6-05): fica até a nuvem aceitar a confirmação, com qualquer hora no relógio deste PC.
+  const darErro = () => {
+    semDestinoDesde?.set(chaveDoErroDaDanfe(chave), agora);
+    return erro;
+  };
+  if (semDestinoDesde?.has(chaveDoErroDaDanfe(chave))) return erro;
+  if (jaNaFila) {
+    semDestinoDesde?.delete(chave);
+    return { ok: true, resultado: 'DANFE já estava na fila' };
+  }
   const anotado = semDestinoDesde?.get(chave);
-  if (Number.isFinite(anotado) && agora - anotado >= prazoMs) return erro; // o desfecho já decidido (fica até a nuvem confirmar)
+  if (Number.isFinite(anotado) && agora - anotado >= prazoMs) return darErro(); // o desfecho decidido (fica até a nuvem confirmar)
   if (alvo) {
     semDestinoDesde?.delete(chave);
     return gravou ? { ok: true, resultado: 'DANFE enfileirada' } : { ok: true, resultado: 'DANFE já estava na fila' };
@@ -490,7 +509,7 @@ export function respostaDaDanfe({ temConteudo, alvo, gravou, jaNaFila, comandoId
   if (!Number.isFinite(anotado)) semDestinoDesde?.set(chave, agora);
   const desde = semDestinoDesde?.get(chave) ?? agora;
   if (agora - desde < prazoMs) return { esperar: true };
-  return erro;
+  return darErro();
 }
 
 /**
@@ -501,6 +520,15 @@ export function respostaDaDanfe({ temConteudo, alvo, gravou, jaNaFila, comandoId
  * o mesmo destino). O trabalho DESTE comando já na fila (gravado antes de desativarem) segue "já estava na fila".
  * `agora` = a hora da NUVEM (as 48 h); `agoraLocal` = a deste PC (a espera da impressora que ainda não desceu).
  */
+//
+// Rodada 6 (IMP-R6-01, resíduo do IMP-R4-09): a gravação recusava a impressora DESATIVADA e, ANTES da consulta que explicava o
+// porquê, o cadastro a reativava: a explicação via "ativa e da loja" e respondia "já estava na fila (o mesmo comando)" — o recibo
+// guardava o comando como tratado, a nuvem dava por feito e a fila ficava VAZIA. Agora sucesso só com o trabalho NA FILA (gravado
+// agora ou achado pelo id do comando); a impressora que ficou ativa e da loja entre as duas instruções faz a gravação se repetir (o
+// id vem do comando: não duplica) e, se o cadastro mudar a cada volta, o comando fica SEM confirmar (`esperar`) — volta no ciclo
+// seguinte, nunca "feito" com a fila vazia.
+/** Quantas vezes a gravação do comando "imprimir" se repete quando o cadastro da impressora muda no meio (IMP-R6-01). */
+export const VOLTAS_DO_COMANDO_IMPRIMIR = 3;
 export async function enfileirarImprimirDoComando({ query, minha, dados, comandoId, criadoEm, agora, agoraLocal = Date.now(), recibos, vistoSemImpressora }) {
   const d = dados;
   const falta = faltaNoComandoImprimir(d);
@@ -508,21 +536,27 @@ export async function enfileirarImprimirDoComando({ query, minha, dados, comando
   const antes = antesDeGravarOComando({ comandoId, criadoEm, agora, recibos });
   if (antes) return antes;
   const id = idDoJobDoComando(comandoId, d.equipamentoId);
-  const r = await query(SQL_JOB_DO_COMANDO, [
-    d.equipamentoId, minha ?? null, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo), id,
-  ]);
   const base = { equipamentoId: d.equipamentoId, agora: agoraLocal, vistoSemImpressora };
-  if (r.rowCount) return respostaDoComandoImprimir({ ...base, gravou: true, impressoraExiste: true });
-  if ((await query(SQL_JOB_EXISTE, [id])).rowCount) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: true });
-  const imp = (await query(SQL_IMPRESSORA_DO_COMANDO, [d.equipamentoId])).rows[0];
-  if (!imp) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: false });
-  const daLoja = !minha || imp.unidade_id == null || String(imp.unidade_id) === String(minha);
-  if (imp.ativo !== false && daLoja) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: true }); // gravado por outro no meio
-  vistoSemImpressora?.delete(d.equipamentoId);
-  if (imp.ativo === false) {
-    return { ok: false, resultado: `não impresso: a impressora ${nomeDe(imp)} está desativada — ative em Equipamentos (ou escolha outra) e mande de novo` };
+  for (let volta = 1; volta <= VOLTAS_DO_COMANDO_IMPRIMIR; volta++) {
+    const r = await query(SQL_JOB_DO_COMANDO, [
+      d.equipamentoId, minha ?? null, d.pedidoId ?? null, d.comandaId ?? null, String(d.via || 'producao'), String(d.conteudo), id,
+    ]);
+    if (r.rowCount) return respostaDoComandoImprimir({ ...base, gravou: true, impressoraExiste: true });
+    // O trabalho DESTE comando já está na fila (a repetição, ou gravado por outro no meio): só aqui é "já estava na fila".
+    if ((await query(SQL_JOB_EXISTE, [id])).rowCount) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: true });
+    const imp = (await query(SQL_IMPRESSORA_DO_COMANDO, [d.equipamentoId])).rows[0];
+    if (!imp) return respostaDoComandoImprimir({ ...base, gravou: false, impressoraExiste: false });
+    const daLoja = !minha || imp.unidade_id == null || String(imp.unidade_id) === String(minha);
+    if (imp.ativo === false || !daLoja) {
+      vistoSemImpressora?.delete(d.equipamentoId);
+      if (imp.ativo === false) {
+        return { ok: false, resultado: `não impresso: a impressora ${nomeDe(imp)} está desativada — ative em Equipamentos (ou escolha outra) e mande de novo` };
+      }
+      return { ok: false, resultado: `não impresso: a impressora ${nomeDe(imp)} não é da loja deste servidor — mande pela loja dela` };
+    }
+    // Ativa e da loja AGORA, sem o trabalho na fila: o cadastro mudou entre a gravação e esta consulta — grava de novo.
   }
-  return { ok: false, resultado: `não impresso: a impressora ${nomeDe(imp)} não é da loja deste servidor — mande pela loja dela` };
+  return { esperar: true, motivo: 'o cadastro da impressora mudou durante a gravação — o comando volta no próximo ciclo' };
 }
 
 /**
@@ -542,6 +576,17 @@ export function idDaDanfeDoComando(comandoId) {
  *  • o trabalho DESTE comando já está na fila (id só do comando — IMP-R4-08), impresso ou não, mesmo com a padrão trocada.
  * `query(sql, params)` → { rows, rowCount }. Devolve { ok, resultado } ou { esperar: true } (`respostaDaDanfe`).
  */
+//
+// Rodada 6 (IMP-R6-04, resíduo do IMP-R4-08): a DANFE gravada pela versão ANTERIOR tinha o id "comando + impressora" e a
+// conferência dela usava a impressora de AGORA — impressa na Caixa 1, a confirmação perdida, o servidor atualizado e a padrão
+// trocada para a Caixa 2: a mesma ordem gravava a 2ª DANFE (pendente na Caixa 2). Agora o id antigo é conferido com CADA impressora
+// que já tem DANFE na fila deste servidor (`idsAntigosDaDanfe`) — a do 1º aceite, qualquer que seja a padrão de agora.
+/** Os ids que a versão anterior daria à DANFE deste comando: comando + cada impressora com DANFE na fila daqui (IMP-R6-04). */
+export async function idsAntigosDaDanfe(query, comandoId) {
+  if (!comandoId) return [];
+  const { rows } = await query(SQL_IMPRESSORAS_COM_DANFE, []);
+  return rows.map((r) => idDoJobDoComando(comandoId, r.id));
+}
 export async function enfileirarDanfeDoComando({ query, minha, dados, comandoId, agora, semDestinoDesde, recibos }) {
   const conteudo = dados?.conteudo;
   if (!conteudo) return respostaDaDanfe({ temConteudo: false, comandoId, agora, semDestinoDesde });
@@ -549,8 +594,12 @@ export async function enfileirarDanfeDoComando({ query, minha, dados, comandoId,
     semDestinoDesde?.delete(String(comandoId));
     return { ok: true, resultado: 'já tratado por este servidor (o mesmo comando, repetido): não imprime de novo' };
   }
+  // O erro já dado (IMP-R6-05): nada se consulta nem grava — vale até a nuvem aceitar a confirmação.
+  if (semDestinoDesde?.has(chaveDoErroDaDanfe(comandoId))) return respostaDaDanfe({ temConteudo: true, comandoId, agora, semDestinoDesde });
   const comandaId = dados?.comandaId ?? null;
+  const antigos = await idsAntigosDaDanfe(query, comandoId);
   const jaNaFila = (await query(SQL_JOB_EXISTE, [idDaDanfeDoComando(comandoId)])).rowCount > 0
+    || (antigos.length ? (await query(SQL_ALGUM_JOB_EXISTE, [antigos])).rowCount > 0 : false)
     || (comandaId ? (await query(SQL_DANFE_JA_NA_FILA, [comandaId])).rowCount > 0 : false);
   if (jaNaFila) return respostaDaDanfe({ temConteudo: true, jaNaFila: true, comandoId, agora, semDestinoDesde });
   // Passado o prazo, o desfecho (erro) já foi dado: nada se grava — nem com a impressora que apareceu depois (IMP-R4-09, rodada 5).
@@ -560,7 +609,7 @@ export async function enfileirarDanfeDoComando({ query, minha, dados, comandoId,
   }
   const alvo = (await query(SQL_DANFE_ALVO, [comandaId, minha ?? null])).rows[0]?.id ?? null;
   const gravou = alvo
-    ? (await query(SQL_DANFE_DO_COMANDO, [alvo, minha ?? null, comandaId, conteudo, idDaDanfeDoComando(comandoId), idDoJobDoComando(comandoId, alvo)])).rowCount > 0
+    ? (await query(SQL_DANFE_DO_COMANDO, [alvo, minha ?? null, comandaId, conteudo, idDaDanfeDoComando(comandoId), [...antigos, idDoJobDoComando(comandoId, alvo)]])).rowCount > 0
     : false;
   return respostaDaDanfe({ temConteudo: true, alvo, gravou, comandoId, agora, semDestinoDesde });
 }

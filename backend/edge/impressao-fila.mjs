@@ -294,16 +294,24 @@ export const SQL_IMPRESSORA_DO_COMANDO = `
 // Rodada 5 (IMP-R4-08): o id era comando + impressora, e a impressora da DANFE sem comanda é a PADRÃO DE AGORA: trocada a padrão
 // entre a 1ª entrega e a repetição, saíam duas DANFEs. Agora o id é só do comando (`idDaDanfeDoComando`) — o destino fica o do
 // 1º aceite. $6 = o id antigo (comando + esta impressora): a DANFE gravada pela versão anterior também segura a repetição.
-//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho; $6 = id antigo.
+// Rodada 6 (IMP-R6-04): $6 é a LISTA dos ids antigos — comando + cada impressora que já tem DANFE aqui (`idsAntigosDaDanfe`), não
+// só a de agora: a DANFE da versão anterior na Caixa 1 segura a repetição com a padrão trocada para a Caixa 2.
+//  $1 = impressora; $2 = loja; $3 = comanda; $4 = texto; $5 = id do trabalho; $6 = ids antigos (uuid[]).
 export const SQL_DANFE_DO_COMANDO = `
   insert into impressao_job (id, tenant_id, unidade_id, equipamento_id, comanda_id, via, conteudo)
   select $5::uuid, e.tenant_id, $2::uuid, e.id, $3::uuid, 'fiscal', $4 from equipamento e
    where e.id = $1::uuid
-     and not exists (select 1 from impressao_job j where j.id = $6::uuid)
+     and not exists (select 1 from impressao_job j where j.id = any($6::uuid[]))
   on conflict (id) do nothing
   returning id`;
 // O trabalho deste id já está na fila (impresso ou não)?  $1 = id do trabalho.
 export const SQL_JOB_EXISTE = `select 1 from impressao_job where id = $1::uuid`;
+// Algum destes ids já está na fila (impresso ou não)?  $1 = ids (uuid[]).
+export const SQL_ALGUM_JOB_EXISTE = `select 1 from impressao_job where id = any($1::uuid[]) limit 1`;
+// As impressoras que têm DANFE na fila deste servidor (IMP-R6-04): a versão anterior tirava o id da DANFE do comando + a impressora
+// (`impressao_job.equipamento_id` não tem chave estrangeira — fica o id mesmo da impressora apagada depois).
+export const SQL_IMPRESSORAS_COM_DANFE = `
+  select distinct equipamento_id::text as id from impressao_job where via = 'fiscal' and equipamento_id is not null`;
 
 // O comando "testar impressora" (IMP-R4-08/09, rodada 4): as impressoras desta loja (e as sem loja) — TAMBÉM as desativadas,
 // para o servidor dizer à nuvem por que não saiu (antes ficavam de fora e o comando era "executado" com zero vias).

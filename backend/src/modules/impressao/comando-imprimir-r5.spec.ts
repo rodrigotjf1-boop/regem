@@ -172,7 +172,8 @@ descrever('comandos de impressão da nuvem no servidor da loja — rodada 5 (Pos
     expect(s).toMatch(/gravar: \(t\) => setState\(CHAVE_ESPERA_DANFE, t\),/);
     const danfe = s.slice(s.indexOf('async function imprimirDanfeLocal('), s.indexOf("// Comando 'testar_impressora' (nuvem→edge)"));
     expect(danfe).toMatch(/await carregarEsperaDanfe\(\);[\s\S]*enfileirarDanfeDoComando\(\{[\s\S]*await gravarEsperaDanfe\(\);[\s\S]*return resposta;/);
-    expect(s).toMatch(/if \(c\.comando === 'imprimir_danfe' && ack\?\.ok && danfeSemDestinoDesde\.delete\(String\(c\.id\)\)\) await gravarEsperaDanfe\(\);/);
+    // Rodada 6 (IMP-R6-05): a confirmação aceita tira a espera E o desfecho anotado do comando.
+    expect(s).toMatch(/if \(c\.comando === 'imprimir_danfe' && ack\?\.ok && esquecerDanfeDoComando\(danfeSemDestinoDesde, c\.id\)\) await gravarEsperaDanfe\(\);/);
     const imprimir = s.slice(s.indexOf('async function imprimirDaNuvem('), s.indexOf("// Comando 'alterar_pedido'"));
     expect(imprimir).toMatch(/const resposta = await enfileirarImprimirDoComando\(\{/);
   });

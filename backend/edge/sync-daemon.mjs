@@ -51,12 +51,14 @@ import {
 } from './impressao-fila.mjs';
 import {
   agoraDaNuvem,
+  chaveDoErroDaDanfe,
   ehFalhaPassageira,
   enfileirarDanfeDoComando,
   enfileirarImprimirDoComando,
   enfileirarTesteDoComando,
   esperaDoTexto,
   esperaParaTexto,
+  esquecerDanfeDoComando,
   gravarSeMudou,
   impressorasQueEsperam,
   percorrerPaginasDeComandos,
@@ -2639,13 +2641,16 @@ async function carregarEsperaDanfe() {
   esperaDanfeGravada = recibosParaTexto(danfeSemDestinoDesde, Date.now());
   esperaDanfeCarregada = true;
 }
+// Devolve true quando o que está na memória ficou gravado (IMP-R6-05: o erro dado só vai à nuvem gravado).
 async function gravarEsperaDanfe() {
+  const texto = recibosParaTexto(danfeSemDestinoDesde, Date.now());
   esperaDanfeGravada = await gravarSeMudou({
-    texto: recibosParaTexto(danfeSemDestinoDesde, Date.now()),
+    texto,
     gravado: esperaDanfeGravada,
     gravar: (t) => setState(CHAVE_ESPERA_DANFE, t),
     aoFalhar: (e) => console.error(`  ! não gravei a espera das DANFEs (${e?.message ?? e}) — tento de novo no próximo ciclo`),
   });
+  return esperaDanfeGravada === texto;
 }
 async function imprimirDanfeLocal(dados, comandoId) {
   await carregarRecibos();
@@ -2659,7 +2664,12 @@ async function imprimirDanfeLocal(dados, comandoId) {
     semDestinoDesde: danfeSemDestinoDesde,
     recibos: recibosDeComandos,
   });
-  await gravarEsperaDanfe(); // o início (ou o desfecho) gravado ANTES de responder à nuvem
+  const gravada = await gravarEsperaDanfe(); // o início (ou o desfecho) gravado ANTES de responder à nuvem
+  // Rodada 6 (IMP-R6-05): o erro do prazo vale por estar ANOTADO com o comando (não pela hora deste PC). Sem a anotação no banco, a
+  // confirmação não sai: perdida a confirmação e reiniciado o serviço, o desfecho seria recalculado pela hora — volta no ciclo seguinte.
+  if (resposta.ok === false && danfeSemDestinoDesde.has(chaveDoErroDaDanfe(comandoId)) && !gravada) {
+    return { esperar: true, motivo: 'o erro da DANFE ainda não ficou gravado neste servidor' };
+  }
   if (resposta.ok && comandoId) {
     recibosDeComandos.set(String(comandoId), Date.now());
     await gravarRecibos();
@@ -2853,7 +2863,7 @@ async function tratarPaginaDeComandos(cmds) {
               : imprimirDanfeLocal(c.dados, c.id),
           );
           if (r.esperar) {
-            console.log(`comando ${c.comando} ${String(c.id).slice(0, 8)} espera a impressora (sem confirmar) — volta no próximo ciclo`);
+            console.log(`comando ${c.comando} ${String(c.id).slice(0, 8)} espera ${r.motivo ?? 'a impressora'} (sem confirmar) — volta no próximo ciclo`);
             esperaram++;
             continue;
           }
@@ -2865,8 +2875,9 @@ async function tratarPaginaDeComandos(cmds) {
           // assim, o comando fica sem confirmar (cai no `catch` abaixo e volta no próximo ciclo).
           const r = await repetirSePassageira(() => imprimirDaNuvem(c.dados, c.id, c.criadoEm));
           if (r.esperar) {
-            // A impressora ainda não desceu para este servidor (IMP-R1-06): sem confirmar — o comando volta no próximo ciclo.
-            console.log(`comando imprimir ${String(c.id).slice(0, 8)} espera a impressora ${String(c.dados?.equipamentoId).slice(0, 8)} chegar a este servidor`);
+            // A impressora ainda não desceu para este servidor (IMP-R1-06), ou o cadastro dela mudou no meio da gravação (IMP-R6-01):
+            // sem confirmar — o comando volta no próximo ciclo.
+            console.log(`comando imprimir ${String(c.id).slice(0, 8)} espera: ${r.motivo ?? `a impressora ${String(c.dados?.equipamentoId).slice(0, 8)} chegar a este servidor`}`);
             esperaram++;
             continue;
           }
@@ -2896,8 +2907,8 @@ async function tratarPaginaDeComandos(cmds) {
       }).catch(() => null);
       // A nuvem aceitou a confirmação: o comando não volta mais — o recibo dele sai (IMP-R1-05; o teste também, rodada 4).
       if (COMANDOS_QUE_IMPRIMEM.has(c.comando) && ack?.ok && recibosDeComandos.delete(String(c.id))) await gravarRecibos();
-      // A espera/desfecho da DANFE sai só quando a nuvem aceita a confirmação (IMP-R4-09, rodada 5).
-      if (c.comando === 'imprimir_danfe' && ack?.ok && danfeSemDestinoDesde.delete(String(c.id))) await gravarEsperaDanfe();
+      // A espera/desfecho da DANFE sai só quando a nuvem aceita a confirmação (IMP-R4-09, rodada 5; o desfecho anotado, IMP-R6-05).
+      if (c.comando === 'imprimir_danfe' && ack?.ok && esquecerDanfeDoComando(danfeSemDestinoDesde, c.id)) await gravarEsperaDanfe();
       console.log(`comando ${c.comando} -> ${ok ? 'ok' : 'erro'}: ${resultado}`);
     }
   }
