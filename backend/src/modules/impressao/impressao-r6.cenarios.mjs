@@ -76,6 +76,42 @@ try {
     for (const k of r.casos) Object.assign(k, await linha(k.id));
   }
 
+  // ---- IMP-R6-10: a DANFE da venda cuja impressora do cupom passou a ser só etiquetadora ZPL ----
+  if (c.item === 'danfe') {
+    const rodar = (loja, comandaId) =>
+      cmd.enfileirarDanfeDoComando({
+        query, minha: loja, dados: { conteudo: 'DANFE NFC-e 77', comandaId }, comandoId: randomUUID(), agora: Date.now(),
+        semDestinoDesde: new Map(), recibos: new Map(),
+      });
+    const danfeDa = async (comandaId) => (await query(`select equipamento_id::text as imp from impressao_job where via = 'fiscal' and comanda_id = $1`, [comandaId])).rows;
+    // O cenário do auditor: o cupom já impresso na "Caixa"; ela vira etiquetadora ZPL; a loja tem outra caixa ESC/POS ativa.
+    const loja = randomUUID();
+    const antiga = await impressora(loja, 'Caixa', 'escpos', { padrao: true, idadeSeg: 100 });
+    const outra = await impressora(loja, 'Caixa 2', 'escpos', { idadeSeg: 50 });
+    const venda = randomUUID();
+    await job(loja, antiga, 'cliente', 'CUPOM', { comanda: venda, status: 'impresso' });
+    await query(`update equipamento set linguagem_etiqueta = 'zpl', faz_etiqueta = true, faz_cupom = false, padrao = false where id = $1`, [antiga]);
+    r.mudou = await rodar(loja, venda);
+    r.mudouDanfe = await danfeDa(venda);
+    r.antiga = antiga;
+    r.outra = outra;
+    // Controle: a impressora do cupom continua de bobina → a DANFE vai nela (o histórico vale, mesmo não sendo a 1ª da reserva).
+    const terceira = await impressora(loja, 'Caixa 3', 'escpos');
+    r.terceira = terceira;
+    const venda2 = randomUUID();
+    await job(loja, terceira, 'cliente', 'CUPOM', { comanda: venda2, status: 'impresso' });
+    r.controle = await rodar(loja, venda2);
+    r.controleDanfe = await danfeDa(venda2);
+    // Sem nenhuma que sirva antes do 1º aceite (a loja só com a etiquetadora): espera, nada gravado.
+    const lojaSo = randomUUID();
+    const so = await impressora(lojaSo, 'Caixa única', 'escpos');
+    const venda3 = randomUUID();
+    await job(lojaSo, so, 'cliente', 'CUPOM', { comanda: venda3, status: 'impresso' });
+    await query(`update equipamento set linguagem_etiqueta = 'epl', faz_etiqueta = true, faz_cupom = false where id = $1`, [so]);
+    r.semDestino = await rodar(lojaSo, venda3);
+    r.semDestinoDanfe = await danfeDa(venda3);
+  }
+
   // ---- IMP-R6-03: o "Reimprimir o último" da estação (sem banco) ----
   if (c.item === 'estacao') {
     r.casos = [];

@@ -121,4 +121,18 @@ descrever('impressão no servidor da loja — rodada 6, frente E (Postgres real)
       else expect(k).toMatchObject({ status: 'erro', erro: motivoDaImpressoraQueNaoServe(documento, k.nome, k.lingua) });
     }
   });
+
+  // ── IMP-R6-10 ──
+  it('IMP-R6-10: a impressora do cupom da venda virou etiquetadora ZPL — a DANFE vai à caixa ESC/POS da loja; sem nenhuma que sirva, espera', () => {
+    const r = cenario('danfe');
+    // Antes: o histórico vencia — a DANFE era gravada (e reservada) para a ZPL, e o PC mandava ESC/POS.
+    expect(r.mudou).toEqual({ ok: true, resultado: 'DANFE enfileirada' });
+    expect(r.mudouDanfe).toEqual([{ imp: r.outra }]);
+    // Controle: a impressora do cupom continua de bobina → o histórico vale (não a 1ª da reserva).
+    expect(r.controleDanfe).toEqual([{ imp: r.terceira }]);
+    expect(r.controle).toEqual({ ok: true, resultado: 'DANFE enfileirada' });
+    // Sem destino compatível antes do 1º aceite: espera (a mesma espera de "sem impressora"), nada gravado.
+    expect(r.semDestino).toEqual({ esperar: true });
+    expect(r.semDestinoDanfe).toEqual([]);
+  });
 });

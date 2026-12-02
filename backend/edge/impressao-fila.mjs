@@ -249,15 +249,23 @@ export const SQL_ESTACOES = `
 // impressora: a que imprimiu o cupom desta venda; senão uma de cupom da loja (padrão primeiro).
 export const SQL_DANFE_JA_NA_FILA = `
   select 1 from impressao_job where comanda_id = $1 and via = 'fiscal' limit 1`;
+// IMP-R6-10 (auditoria da Impressão, rodada 6, 01/12/2026): a impressora que imprimiu o cupom da venda e DEPOIS passou a ser só
+// etiquetadora ZPL recebia a DANFE (o histórico vencia) e o PC mandava ESC/POS à Zebra. Agora vale a configuração de AGORA do
+// destino do cupom anterior — ativa, desta loja, que imprime cupom (nem ZPL/EPL, nem dedicada a etiquetas, como `ehDeEtiqueta`) —
+// e a reserva (a de cupom da loja) também não pode ser ZPL/EPL. Sem nenhuma que sirva, nenhuma (o comando espera, como sempre).
 //  $1 = comanda (ou null); $2 = loja deste servidor (ou null).
 export const SQL_DANFE_ALVO = `
   select coalesce(
     (select j.equipamento_id from impressao_job j
        join equipamento e on e.id = j.equipamento_id and e.ativo
       where j.comanda_id = $1::uuid and j.via = 'cliente'
+        and lower(coalesce(e.linguagem_etiqueta, '')) not in ('zpl', 'epl')
+        and not (coalesce(e.faz_etiqueta, false) and not coalesce(e.faz_cupom, false) and not coalesce(e.faz_producao, false))
+        and ($2::uuid is null or e.unidade_id = $2::uuid or e.unidade_id is null)
       order by j.criado_em desc limit 1),
     (select e.id from equipamento e
       where e.tipo = 'impressora' and e.ativo and e.faz_cupom
+        and lower(coalesce(e.linguagem_etiqueta, '')) not in ('zpl', 'epl')
         and ($2::uuid is null or e.unidade_id = $2::uuid or e.unidade_id is null)
       order by e.padrao desc, (e.unidade_id is null), e.created_at
       limit 1)) as id`;
