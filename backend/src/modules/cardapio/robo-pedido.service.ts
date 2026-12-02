@@ -159,6 +159,7 @@ import {
   textoDaPerguntaDoTrocoDaForma,
   textoDaRecusaDaForma,
   textoDoFeitoDaForma,
+  textoDoPixNaTroca,
   textoDoRecadoDaForma,
 } from './robo-mudanca';
 import { textoDoPix } from './adicional-pix';
@@ -1336,6 +1337,9 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       mudaForma,
       // FIN-R14-01: a quitação pelo SALDO reconciliado (o mesmo do recebimento), não pelas parcelas cruas.
       quitado: quitadoNaPorta(ped, centavosDevidosNaPorta(ped.total, ped.pagamentos, ped)),
+      // P1b-2 (FP-3): o Pix ainda não pago (o pedido espera o Pix para ir à loja) — a MESMA condição de `trocarPixPelaEntrega`.
+      pixAguardando: ped.status === 'novo' && ped.statusPagamento === 'aguardando' && !ped.pago && (!ped.sinalStatus || ped.sinalStatus === 'nao'),
+      pixCancelavel: !ped.gatewayPaymentId || ped.gatewayProvider === 'mercadopago',
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
       lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',
@@ -2068,6 +2072,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       }
       return this.mandarPixDoAdicional(ctx, f, m);
     }
+    // P1b-2 (FP-3): o Pix ainda não pago vira a porta — cancela o Pix no banco e solta o pedido para a loja.
+    if (op.doPix) return this.confirmarPixPelaEntrega(ctx, f, m);
     const parcelas = op.partes.map((x) => ({
       forma: x.forma,
       meio: x.meio,
@@ -2108,6 +2114,73 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     return {
       ok: true,
       feito: pedida ? 'forma de pagamento pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'forma de pagamento mudada no pedido',
+      ...(enviado
+        ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+        : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
+    };
+  }
+
+  /**
+   * P1b-2 (FP-3): o "Pode alterar" do Pix ainda não pago — `CardapioService.trocarPixPelaEntrega` cancela o Pix no banco, grava a
+   * forma da porta e solta o pedido para a loja. O Pix que caiu antes vale (o pedido segue pago); o pedido cancelado pelo prazo fica
+   * cancelado; o banco que não confirma o cancelamento deixa tudo como estava e chama a equipe.
+   */
+  private async confirmarPixPelaEntrega(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo) {
+    const op = m.op;
+    if (op.tipo !== 'forma') return recusa('sem_mudanca', 'Não há mudança de forma de pagamento para confirmar.');
+    const parcelas = op.partes.map((x) => ({
+      forma: x.forma,
+      meio: x.meio,
+      valor: op.partes.length > 1 ? x.valor : null,
+      troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null,
+    }));
+    let r: Awaited<ReturnType<CardapioService['trocarPixPelaEntrega']>>;
+    try {
+      r = await this.cardapio.trocarPixPelaEntrega(ctx.cfg.tenantId, m.pedidoId, { parcelas });
+    } catch (e: any) {
+      if (!(e instanceof HttpException)) throw e;
+      const code = (e.getResponse() as any)?.code ?? null;
+      if (code === 'TROCO_INSUFICIENTE') return this.seguirForma(ctx, f, { ...m, trocoPara: undefined, conferida: false });
+      this.logger.warn(`Pix trocado pela entrega ${m.id} do pedido ${m.pedidoId} recusado: ${e.message}`);
+      await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+      return this.naoMuda({ motivo: code === 'PIX_SEM_CANCELAR' ? 'pix_sem_cancelar' : 'nao_mudou', mensagem: textoDaRecusaDaForma(m.numero, code, e.message), chamaEquipe: true });
+    }
+    if (r.situacao === 'trocada') {
+      await this.gravarMudanca(ctx, { ...m, op: { ...op, de: r.de, para: r.para, maquininha: r.maquininha }, situacao: 'aplicada', pedidaEm: null, avisada: true }, (a) => a?.id === m.id);
+      const texto = textoDoFeitoDaForma(m.numero, { ...op, para: r.para, maquininha: r.maquininha });
+      const enviado = await this.enviarAoCliente(ctx, texto, null);
+      return {
+        ok: true,
+        feito: 'Pix cancelado no banco: o pagamento agora é na entrega e o pedido foi para a loja',
+        ...(enviado
+          ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+          : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
+      };
+    }
+    await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+    const texto = textoDoPixNaTroca(m.numero, r.situacao);
+    // O cliente fica sabendo ANTES do caso: o caso aberto cala o atendente nesta conversa.
+    const enviado = await this.enviarAoCliente(ctx, texto, null);
+    if (r.situacao === 'sem_resposta' && this.atendimento)
+      await this.atendimento
+        .abrirPeloRobo(ctx.cfg.tenantId, f.ped.unidadeId ?? ctx.cfg.unidadeId ?? null, {
+          tipo: 'mudanca',
+          telefone: ctx.conversa.telefone,
+          pedidoId: m.pedidoId,
+          pedidoNumero: m.numero ?? undefined,
+          mensagem: `O cliente quer pagar o ${noPedido(m.numero)} na entrega (${op.para}), mas o banco não confirmou o cancelamento do Pix: confira o Pix e troque a forma.`,
+          resumo: {
+            motivo: 'O Pix ainda não pago: o cliente quer pagar na entrega',
+            quer: `Pagar na entrega: ${op.para}`,
+            jaFez: 'Pedi o cancelamento do Pix ao banco; ele não confirmou (nada mudou no pedido)',
+            humor: null,
+          },
+        } as any)
+        .catch((e: any) => this.logger.warn(`caso do Pix trocado pela entrega (pedido ${m.pedidoId}): ${e?.message ?? e}`));
+    return {
+      ok: r.situacao !== 'sem_resposta',
+      motivo: r.situacao,
+      feito: r.situacao === 'ja_pago' ? 'o Pix já tinha caído: o pedido segue pago' : r.situacao === 'cancelado' ? 'o pedido já estava cancelado pelo prazo do Pix' : 'o banco não confirmou o cancelamento do Pix: nada mudou e a equipe foi chamada',
       ...(enviado
         ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
@@ -2428,14 +2501,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
     // P1b (FP-2, FP-7b): o Pix AGORA vale com o pedido na loja, "O robô cobra no Pix" ligado e o serviço do Pix do item novo.
-    const semPix = motivoDoPixAgora(f.p) ?? (this.adicionalPix ? null : { motivo: 'pix_agora', mensagem: `O Pix agora do ${noPedido(f.p.numero)} é com a equipe da loja.`, chamaEquipe: true });
+    // P1b-2: o pedido que ainda espera o Pix dele não ganha outro — o código que já saiu vale.
+    const semPix = f.p.pixAguardando
+      ? { motivo: 'pix_esperando', mensagem: `O Pix do ${noPedido(f.p.numero)} já está esperando o pagamento: o código que mandei vale 10 minutos.`, chamaEquipe: false }
+      : (motivoDoPixAgora(f.p) ?? (this.adicionalPix ? null : { motivo: 'pix_agora', mensagem: `O Pix agora do ${noPedido(f.p.numero)} é com a equipe da loja.`, chamaEquipe: true }));
     const lido = formaDitaNaPorta(menu, f.p.tipo === 'retirada' ? 'retirada' : 'entrega', dito, { comPix: !semPix });
     if (!lido.ok) {
       // Pediu o Pix e ele não vale agora: o motivo dele (na rua, desligado, outro Pix esperando).
       if (lido.motivo === 'pix' && semPix && /\bpix\b/i.test(dito)) return this.naoMuda(semPix);
       return recusa(lido.motivo === 'pix' ? 'pix_agora' : 'forma', lido.mensagem, { formas: lido.opcoes, ...(lido.motivo === 'pix' ? { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA } : {}) });
     }
-    const devido = centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped);
+    const { atual: base, devido } = this.baseDaPorta(f);
     // Duas formas com o valor de uma só: a outra fica com o resto (o que falta pagar menos a dita).
     const partes = lido.partes.map((x) => ({ ...x }));
     if (partes.length === 2) {
@@ -2450,7 +2526,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const porta = partes.filter((x) => x.forma !== 'pix');
     const pixCent = pixParte ? (pixParte.valor != null ? Math.round(pixParte.valor * 100) : devido) : 0;
     const conta = pagamentoNaPorta(
-      f.ped,
+      base,
       porta.map((x) => ({ ...x, valor: partes.length > 1 ? x.valor : null, troco: null })),
       devido,
       { pixCent },
@@ -2465,6 +2541,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       maquininha: conta.valores.mudanca.maquininha,
       aReceber: devido / 100,
       ...(pixCent ? { pix: pixCent / 100 } : {}),
+      // P1b-2 (FP-3): o Pix ainda não pago vira a porta (o "Pode alterar" cancela o Pix no banco e solta o pedido para a loja).
+      ...(f.p.pixAguardando ? { doPix: true as const } : {}),
     };
     const m: MudancaDoRobo = {
       id: randomUUID(),
@@ -2480,6 +2558,20 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * A base da conta da porta: o pedido como está (o que falta pagar pelo saldo reconciliado) ou, no Pix ainda NÃO PAGO (P1b-2), o
+   * pedido sem nada pago, contra o total inteiro — a MESMA base de `CardapioService.trocarPixPelaEntrega` (V74): lá a conferência
+   * e a gravação saem da mesma conta.
+   */
+  private baseDaPorta(f: { p: PedidoFeito; ped: any }): { atual: any; devido: number } {
+    if (f.p.pixAguardando)
+      return {
+        atual: { total: f.ped.total, pagamentos: [], pago: false, pagoOnline: false, statusPagamento: 'na_entrega', formaPagamento: 'pix', trocoPara: null },
+        devido: paraCentavos(Number(f.ped.total ?? 0)),
+      };
+    return { atual: f.ped, devido: centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped) };
+  }
+
+  /**
    * A forma depois de cada passo: a parte em dinheiro sem o troco dito → a pergunta do troco; senão a conferência, com os textos
    * pela MESMA conta da gravação (a parte em dinheiro com a nota). Grava a mudança da conversa e manda ao cliente.
    */
@@ -2487,7 +2579,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const op = m.op;
     if (op.tipo !== 'forma') return recusa('sem_mudanca', 'Não há mudança de forma de pagamento aberta.');
     const dinheiro = parteEmDinheiro(op);
-    const devido = centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped);
+    const { atual: base, devido } = this.baseDaPorta(f);
     let texto: string;
     let opcoes: string[];
     let novo: MudancaDoRobo;
@@ -2506,7 +2598,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     } else {
       // A conta com a nota: o texto "para" leva o troco; a recusa (a nota não cobre a parte) pergunta de novo.
       const conta = pagamentoNaPorta(
-        f.ped,
+        base,
         op.partes.map((x) => ({ ...x, valor: op.partes.length > 1 ? x.valor : null, troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null })),
         devido,
         { pixCent: Math.round(Number(op.pix ?? 0) * 100) },

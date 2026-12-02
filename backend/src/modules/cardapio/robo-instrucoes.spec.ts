@@ -57,6 +57,15 @@ describe('instruções do robô', () => {
   });
 
   // .f53 (02/12/2026) — C14/E4 P1c: o CPF na nota pelo atendente (só quando o cliente pede; o CPF nunca escrito pela IA).
+  // .f54 (02/12/2026) — C14 P1b-2 (FP-3): o Pix ainda não pago vira pagamento na entrega pela mesma ação.
+  it('.f54: o Pix ainda não pago vira pagamento na entrega pela pedido_pagamento; "cancelado" só depois da ferramenta', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-02.f54').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('O PIX AINDA NÃO PAGO (o comoMudarPagamento diz que o pedido espera o Pix)');
+    expect(f2).toContain('o sistema cancela o Pix no banco e o pedido vai para a loja');
+    expect(f2).toContain('nunca diga que o Pix foi cancelado antes da resposta da ferramenta');
+  });
+
   it('.f53: a seção CPF NA NOTA no fluxo 2 — cpf_na_nota (e pedido_cpf), só quando o cliente pede; o CPF nunca escrito', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-02.f53').toBe(true);
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;

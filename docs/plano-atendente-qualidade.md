@@ -400,9 +400,12 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
   avisam a equipe pelo **caso que não cala o atendente** (`detalhe.naoCala`, `common/caso-que-nao-cala.ts`). Na loja com o
   servidor ligado nada se grava na cópia do pedido da nuvem (o envio do servidor a sobrescreveria): com nota pelo Regem, a troca
   fica com a equipe até a **P1c-2** (a troca no servidor da loja, pela pedida). Hoje nenhuma loja emite NFC-e pelo Regem em
-  produção (a única configuração fiscal está desligada, em homologação) — o caso real é o CPF-5. **Falta:** P1b-2 (o Pix não
-  pago → entrega, FP-3 — o pedido "aguardando" sem venda e o Pix antigo pago depois pela Rede, sem aviso, pedem desenho contra
-  a cobrança em dobro), P1c-2 e P2 (o app do entregador e o painel com a forma nova e a nota trocada).
+  produção (a única configuração fiscal está desligada, em homologação) — o caso real é o CPF-5. **P1b-2 entregue (02/12, sem
+  migration; .f54):** o Pix ainda não pago vira pagamento na entrega (FP-3) pela mesma `pedido_pagamento` — o Pix é CANCELADO no
+  banco antes e a troca só segue com a consulta dizendo "cancelado" (sem cobrança em dobro); o Pix que caiu antes vale como pago;
+  o banco que não confirma chama a equipe; PagBank e Rede (não deixam cancelar) ficam com a equipe — em produção só há o Mercado
+  Pago (8 pedidos no Pix em 30 dias, 7 cancelados por não pagar). **Falta:** P1c-2 (a troca da nota no servidor da loja) e P2
+  (o app do entregador e o painel com a forma nova e a nota trocada).
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
   endereço e de uma troca de tipo. **Feita em 01/12 (sem migration; instruções .f50):** saíram as marcas "já mudou os itens"
