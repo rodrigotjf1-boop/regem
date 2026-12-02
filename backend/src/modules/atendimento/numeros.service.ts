@@ -306,7 +306,7 @@ export class NumerosDoAtendimentoService {
       medir('negocio', () => negocioDoAtendente(this.db, tenantId, unidade, j)),
       medir('equipe', () => equipeDoAtendente(this.db, tenantId, unidade, j)),
       medir('conversas', () => conversasDoAtendente(this.db, tenantId, j)),
-      medir('respostas', () => respostasDoAtendente(this.db, tenantId, j)),
+      medir('respostas', () => respostasDoAtendente(this.db, tenantId, unidade, j)),
       medir('emAudio', () => respostasEmAudio(this.db, tenantId, j)),
       medir('carrinhos', () => carrinhosDoAtendente(this.db, tenantId, j)),
       medir('fotos', () => fotosLidas(this.db, tenantId, j)),

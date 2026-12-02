@@ -1,3 +1,4 @@
+import { ContadorDoAtendenteService } from './contador-do-atendente';
 import { Module, forwardRef } from '@nestjs/common';
 import { PonteChatModule } from '../ponte-chat/ponte-chat.module';
 import { AtendimentoController } from './atendimento.controller';
@@ -54,6 +55,8 @@ import { TreinoDoAtendenteService } from './treino.service';
   // AvaliacaoIfoodService (06/11/2026): a resposta à avaliação do iFood pelo caso.
   providers: [
     AtendimentoService,
+    // O contador diário do atendente (D2, mig 544): a rotina da nuvem que recalcula hoje e ontem a cada 5 minutos.
+    ContadorDoAtendenteService,
     DisputaIfoodService,
     AvaliacaoIfoodService,
     Pedido99Service,

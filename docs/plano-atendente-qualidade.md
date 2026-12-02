@@ -83,6 +83,29 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   objetivo), o preparo, o "resolveu" no banco e a equipe esperada; 12 ficam fora da conversa por texto, com o motivo (áudio, foto,
   tempo entre mensagens, Pix sem gateway). **A2:** a empresa de avaliação (a loja de demonstração, os preparos), o cliente
   simulado, a juíza, a rodada pelo Console e a migration 543 (a tabela das rodadas, reservada com a sessão das auditorias).
+- **A2 entregue (02/12, mig 543 só nuvem):** a **empresa de avaliação** criada pelo Regem na primeira rodada, com ids fixos
+  (`atendente/avaliacao/empresa-de-avaliacao.ts`): o cardápio que o catálogo supõe (X-Bacon com adicionais, X-Salada, Trio X-Bacon
+  com o refri obrigatório, Batata, Coca e Guaraná lata; cupom BEMVINDO10; Centro e Jardim América; mínimo de R$ 20; na entrega ou
+  vale-refeição, sem Pix; o agendado ligado), sem número e fora das listas do Console; a cada rodada o movimento da anterior é
+  apagado (a auditoria é imutável — a empresa fica) e cada rodada usa telefones próprios. Os **preparos** pelo Delivery de verdade
+  (`preparos.ts`: na cozinha, pronto, na rua, atrasado, agendado, entregue, repetido, o cliente que já pediu), um de cada vez e
+  repetindo no impasse (ERR-1199). O **cliente simulado** (Haiku) conversa até o objetivo, a equipe ou 8 vezes; o atendente é o de
+  verdade (`AtendenteService.responder`), com o "Pode registrar" anotado antes, como a entrada faz. As **conferências no banco**
+  (`conferencias.ts`): o resolveu (o pedido como pedido, a alteração aplicada, o cancelamento, o CPF, o carrinho) e a equipe com o
+  nível da triagem. A **juíza** (Sonnet) com a régua de 5 itens. A **rodada** em segundo plano, uma de cada vez, vencendo pelo
+  último sinal de vida (15 min); a loja fechada (B11) conversa por último, sozinha, e a loja reabre; o custo de cada papel; a
+  comparação com a rodada anterior (piorou: resolveu → não, equipe certa → errada, conversa −2). As rotas da Diretoria no Console
+  (`GET/POST distribuicao/atendente/avaliacoes`, `GET …/:id`). **A3:** a aba "Atendente · avaliação" no Console e o portão.
+- **A3 entregue (02/12, sem migration):** a aba **"Atendente"** no Console (só a Diretoria; `components/distribuicao/avaliacao-do-atendente.tsx`):
+  os números da última rodada (resolveu, equipe e nível, a conversa, o custo medido), o andamento da rodada (relê a cada 5 s só
+  enquanto anda), as rodadas com a comparação à anterior ("1 piorou (C14 …)", "2 melhoraram", "a primeira"), "Rodar a avaliação"
+  com o custo da última rodada (antes da primeira, nenhuma estimativa — AV-7), os estados (sem a chave, nenhuma rodada, erro com
+  "Tentar de novo") e a gaveta dos casos (Todos, Com problema, Pioraram) com a conversa inteira, as três notas, a régua e a
+  justificativa da juíza. **O portão (AV-5)** vem decidido do servidor (`comparacao.ts › portaoDaVersao`): a versão do atendente no
+  ar (".f54 · fluxo 2.9 · impressão das ferramentas") contra a versão ANTERIOR — "não avaliada" (rode), "linha de base", "aprovada"
+  ou "reprovada" com os casos que pioraram. As instruções do atendente moram no código: a regra é rodar a avaliação logo depois do
+  deploy de cada mudança nas instruções ou nas ferramentas, e nenhuma mudança nova entra com a versão no ar reprovada. Roteiro
+  `frontend/roteiros/atendente-console.mjs` (16 larguras, a gaveta e a conversa, os estados).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
@@ -102,6 +125,20 @@ Fases: D1 (sem migration), D2 (um contador diário só da nuvem e a marca "pelo 
 D1, o atendente se separa das outras rotinas pelo resumo do robô no caso (`detalhe.robo`) — a D2 grava a marca própria. O
 pedido do delivery não abre por endereço: a gaveta mostra o número dele (o caso abre na Central). Roteiro
 `frontend/roteiros/desempenho-atendente.mjs`.
+**D2 entregue (02/12/2026, mig 544 só nuvem):** o **contador diário** `atendente_dia` (por empresa, LOJA, canal e dia no fuso da
+operação: as conversas, as respostas, as falhas, os áudios e o tempo de cada resposta — sem texto nem telefone), gravado pela rotina
+da nuvem `ContadorDoAtendenteService` a cada 5 min, que RECALCULA hoje e ontem num comando só (idempotente, a chave única) e apaga o
+que passou de 13 meses; a loja sai pelo cardápio da conversa. As **respostas** dos Números (respondidas, falhas, mediana e 90% do
+tempo, áudios) passam a valer em QUALQUER período e POR LOJA: a parte recente pela resposta (a hora exata), a de antes do corte de
+29 dias pelo contador (dias inteiros) — a mediana e os 90% exatos pela lista inteira dos tempos. Ficam como na D1: os clientes
+distintos, o "passou à equipe" por conversa e o pico (30 dias, da empresa) — contar cliente distinto num período longo pede guardar
+quem é o cliente, e a DS-4 pede "sem texto de cliente". **A marca "pelo atendente"** já existe sem coluna nova: o caso pelo
+`detalhe.robo` e o cancelamento pelo texto único de `common/cancelamento-pelo-cliente.ts`. Pede `.exe` (o `sync-daemon.mjs` conhece
+a tabela nova em `SO_NUVEM` — V21).
+**D3 entregue (02/12/2026, sem migration):** **"Atendente virtual · uso"** na aba Atendente do Console (`uso-do-atendente.tsx`, rota
+`GET distribuicao/atendente/uso?dias=7|30`, Diretoria): por empresa, só números — conversas (o contador), resolveu sozinho (as
+conversas do dia sem caso do atendente, DS-2), passou à equipe, falhas, tempo mediano e o custo da IA (o medidor, recurso
+"atendente"); a empresa de avaliação fica de fora.
 
 ### Q2 — Triagem como no pronto-socorro (protótipo para aprovar + migration)
 

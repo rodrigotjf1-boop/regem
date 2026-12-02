@@ -267,6 +267,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/dispositivos/heartbeat', marca: 'interna', frase: 'totem nuvem: repassar' },
   { rota: 'GET /api/v1/distribuicao/atendente/avaliacoes', marca: 'interna', frase: 'distribuicao: avaliacoes do atendente' },
   { rota: 'GET /api/v1/distribuicao/atendente/avaliacoes/{id}', marca: 'interna', frase: 'distribuicao: avaliacao do atendente detalhe' },
+  { rota: 'GET /api/v1/distribuicao/atendente/uso', marca: 'interna', frase: 'distribuicao: uso do atendente por empresa', consulta: ['dias'] },
   { rota: 'GET /api/v1/distribuicao/auditoria', marca: 'interna', frase: 'distribuicao: auditoria' },
   { rota: 'GET /api/v1/distribuicao/conferir-apps', marca: 'interna', frase: 'distribuicao: painel conferir apps' },
   { rota: 'GET /api/v1/distribuicao/dependencias', marca: 'interna', frase: 'distribuicao: dependencias no console' },

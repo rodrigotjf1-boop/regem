@@ -500,6 +500,14 @@ export class DistribuicaoController {
     return this.avaliacaoDoAtendente.lista();
   }
 
+  // O uso do atendente por empresa (D3 do desempenho, DS-5): os últimos 7 ou 30 dias, só números — nunca o texto. Só a Diretoria.
+  @Get('atendente/uso')
+  @UseGuards(DistribuicaoGuard, PerfilDistGuard)
+  @PerfilDist('diretoria')
+  usoDoAtendente(@Query('dias') dias?: string) {
+    return this.avaliacaoDoAtendente.usoPorEmpresa(dias);
+  }
+
   @Get('atendente/avaliacoes/:id')
   @UseGuards(DistribuicaoGuard, PerfilDistGuard)
   @PerfilDist('diretoria')

@@ -29,9 +29,10 @@ import {
   textoDasSaidas,
 } from './cliente-e-juiza';
 import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
-import { CasoParaComparar, compararRodadas } from './comparacao';
+import { CasoParaComparar, compararRodadas, portaoDaVersao } from './comparacao';
 import { cardapioDaAvaliacao, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
 import { PedidoDoPreparo, prepararSituacao } from './preparos';
+import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -78,9 +79,14 @@ const somarUso = (a: UsoDaChamada, b: UsoDaChamada) => {
   a.saida += b.saida;
 };
 
-/** A impressão do atendente avaliado: a versão do fluxo, a das instruções e as ferramentas (8 letras) — o portão compara por ela. */
+/**
+ * A versão do atendente avaliado, legível como o protótipo (".f54 · fluxo 2.9") e com a impressão das ferramentas (6 letras): a mudança
+ * nas instruções ou nas ferramentas muda a versão — o portão compara por ela.
+ */
 export function versaoDoAtendente(): string {
-  return createHash('sha256').update(`${VERSAO_DO_FLUXO}|${VERSAO_INSTRUCOES}|${JSON.stringify(FERRAMENTAS_DO_ATENDENTE)}`).digest('hex').slice(0, 8);
+  const ferramentas = createHash('sha256').update(JSON.stringify(FERRAMENTAS_DO_ATENDENTE)).digest('hex').slice(0, 6);
+  const instrucoes = VERSAO_INSTRUCOES.includes('.') ? `.${VERSAO_INSTRUCOES.split('.').pop()}` : VERSAO_INSTRUCOES;
+  return `${instrucoes} · fluxo ${VERSAO_DO_FLUXO} · ${ferramentas}`;
 }
 
 export type UsoPorPapel = { atendente: UsoDaChamada; cliente: UsoDaChamada; juiza: UsoDaChamada };
@@ -113,7 +119,7 @@ export class AvaliacaoDoAtendenteService {
   private readonly logger = new Logger('AvaliacaoDoAtendente');
   /**
    * Os preparos, um de cada vez (as conversas seguem em paralelo): dois aceites da mesma empresa ao mesmo tempo se travam na senha
-   * da cozinha e no marcador do sync (ERR-1149) — o preparo também repete no impasse, mas em fila a rodada não depende da sorte.
+   * da cozinha e no marcador do sync (ERR-1199) — o preparo também repete no impasse, mas em fila a rodada não depende da sorte.
    */
   private filaDoPreparo: Promise<unknown> = Promise.resolve();
 
@@ -480,12 +486,31 @@ export class AvaliacaoDoAtendenteService {
     return {
       ...base,
       disponivel: true,
+      // O portão (AV-5): a versão no ar contra a anterior — nenhum caso pode piorar.
+      portao: portaoDaVersao(
+        base.versaoAtual,
+        rodadas.map((r) => ({ id: String(r.id), situacao: String(r.situacao), versao: String(r.versao ?? ''), casos: paraComparar(r.resumo) })),
+      ),
       rodadas: rodadas.map((r, i) => {
         const anterior = rodadas.slice(i + 1).find((x) => x.situacao === 'terminou');
         const cmp = r.situacao === 'terminou' && anterior ? compararRodadas(paraComparar(r.resumo), paraComparar(anterior.resumo)) : null;
         return { ...rodadaDaLista(r), comparadaCom: cmp ? String(anterior.id) : null, pioraram: cmp?.pioraram ?? [], melhoraram: cmp?.melhoraram ?? [] };
       }),
     };
+  }
+
+  /**
+   * O uso do atendente por empresa (D3, DS-5): os últimos 7 ou 30 dias, só números, sem a empresa de avaliação. Fica aqui para a aba
+   * "Atendente" do Console ter UMA porta (a avaliação e o uso).
+   */
+  async usoPorEmpresa(dias: unknown) {
+    const d = Number(dias) === 30 ? 30 : 7;
+    try {
+      return { dias: d, disponivel: true, empresas: await usoDoAtendentePorEmpresa(this.db, d, [ID_DA_EMPRESA_DE_AVALIACAO]) };
+    } catch (e: any) {
+      if (semTabela(e)) return { dias: d, disponivel: false, empresas: [] };
+      throw e;
+    }
   }
 
   /** Uma rodada com os casos (as conversas, as notas e os motivos), para a gaveta. Na ordem do catálogo. */

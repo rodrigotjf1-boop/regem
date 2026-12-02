@@ -5,7 +5,9 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AtendenteRespostasService, conversaDoRegistro } from './atendente-respostas.service';
-import { respostasDoAtendente } from '../atendimento/desempenho-do-atendente';
+import { respostasDoAtendente, usoDoAtendentePorEmpresa } from '../atendimento/desempenho-do-atendente';
+import { apagarContadorVelho, primeiroDiaRecalculado, recalcularContador } from '../atendimento/contador-do-atendente';
+import { dataNoFuso } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -17,6 +19,11 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('atendente-respostas-pg.spec: sem TEST_PG_URL — PULADO');
 
 const MIGRATION_522 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '522_atendente_resposta.sql');
+// O contador diário (mig 544, D2, só nuvem): as respostas do desempenho leem dele a parte de antes do corte (ERR-273: a migration
+// nova entra em toda spec que lê a tabela).
+const MIGRATION_544 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '544_atendente_dia.sql');
+// O medidor de IA (mig 415, só nuvem): o custo do uso por empresa (D3) sai dele.
+const MIGRATION_415 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '415_ia_por_empresa.sql');
 
 descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => {
   jest.setTimeout(60_000);
@@ -48,6 +55,8 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     expect(conferencia.filter((l) => l.o_que === 'indice')).toHaveLength(5);
     expect(conferencia.find((l) => l.o_que === 'restricao')?.nome).toBe('ck_atendente_resposta_situacao');
     await aplicar(); // reaplicar não quebra (idempotente)
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_544, 'utf8'))));
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_415, 'utf8'))));
   });
 
   afterAll(async () => {
@@ -55,6 +64,7 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     else process.env.EDGE_MODE = envAntes;
     if (empresas.length) {
       await pool.query('delete from atendente_resposta where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
+      for (const t of ['atendente_dia', 'ia_uso_dia', 'atendimento_chamado', 'cardapio_config', 'unidade']) await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
     await pool.end();
@@ -136,10 +146,114 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
     await pool.query(`update atendente_resposta set respondida_em = criado_em + interval '10 seconds' where id = $1`, [dois.id]);
     await respostas.comecar(msgDe(outra, '5521977770003', 'de outra empresa', 'g1'));
     const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
-    expect(await respostasDoAtendente(db, t, j)).toEqual({ respondidas: 2, falhas: 1, segMediana: 7, seg90: 9, audiosRecebidos: 1 });
+    expect(await respostasDoAtendente(db, t, null, j)).toEqual({ respondidas: 2, falhas: 1, segMediana: 7, seg90: 9, audiosRecebidos: 1 });
     // o período antes delas: nada (e o tempo fica "sem medida", nunca zero)
     const antes = { de: new Date(Date.now() - 7200_000).toISOString(), ate: new Date(Date.now() - 3600_000).toISOString() };
-    expect(await respostasDoAtendente(db, t, antes)).toEqual({ respondidas: 0, falhas: 0, segMediana: null, seg90: null, audiosRecebidos: 0 });
+    expect(await respostasDoAtendente(db, t, null, antes)).toEqual({ respondidas: 0, falhas: 0, segMediana: null, seg90: null, audiosRecebidos: 0 });
+  });
+
+  // O CONTADOR DIÁRIO (D2, mig 544 — DS-4): a loja pelo cardápio da conversa, o canal, a volta que recalcula sem somar em cima, as
+  // respostas de antes do corte pelo contador (qualquer período) e os 13 meses.
+  it('o contador diário: por loja e canal, recalculado sem somar em cima; as respostas por loja e de antes do corte', async () => {
+    const t = await novaEmpresa('Respostas H');
+    const loja = async (nome: string) => (await pool.query(`insert into unidade (tenant_id, nome) values ($1, $2) returning id`, [t, nome])).rows[0].id as string;
+    const lojaA = await loja('Loja A');
+    const lojaB = await loja('Loja B');
+    const tok = (l: string) => `tk-contador-${l}-${t.slice(0, 8)}`;
+    await pool.query(`insert into cardapio_config (tenant_id, unidade_id, token) values ($1, $2, $3), ($1, $4, $5)`, [t, lojaA, tok('a'), lojaB, tok('b')]);
+    const resp = async (tel: string, id: string, extra: Record<string, unknown>, fim: 'respondida' | 'falhou', seg?: number) => {
+      const r = (await respostas.comecar({ ...msgDe(t, tel, 'oi', id), ...extra })) as any;
+      await respostas.terminar(r, fim);
+      if (seg != null) await pool.query(`update atendente_resposta set respondida_em = criado_em + make_interval(secs => $2) where id = $1`, [r.id, seg]);
+    };
+    await resp('5521933330001', 'h1', { cardapioToken: tok('a') }, 'respondida', 3);
+    await resp('5521933330002', 'h2', { cardapioToken: tok('a') }, 'respondida', 5);
+    await resp('5521933330003', 'h3', { cardapioToken: tok('a'), plataforma: 'ifood' }, 'respondida', 8);
+    await resp('5521933330004', 'h4', { cardapioToken: tok('b') }, 'falhou');
+
+    const agora = new Date();
+    const linhasDoContador = async () =>
+      (
+        await pool.query(
+          `select coalesce(u.nome, 'sem loja') as loja, d.canal, d.conversas, d.respondidas, d.falhas, d.segundos
+             from atendente_dia d left join unidade u on u.id = d.unidade_id where d.tenant_id = $1 order by 1, 2`,
+          [t],
+        )
+      ).rows;
+    expect(await recalcularContador(db, primeiroDiaRecalculado(agora), { soDaEmpresa: t })).toBe(3);
+    const esperado = [
+      { loja: 'Loja A', canal: 'ifood', conversas: 1, respondidas: 1, falhas: 0, segundos: [8] },
+      { loja: 'Loja A', canal: 'whatsapp', conversas: 2, respondidas: 2, falhas: 0, segundos: [3, 5] },
+      { loja: 'Loja B', canal: 'whatsapp', conversas: 1, respondidas: 0, falhas: 1, segundos: [] },
+    ];
+    expect(await linhasDoContador()).toEqual(esperado);
+    // A volta seguinte regrava a mesma linha — nunca soma em cima.
+    await recalcularContador(db, primeiroDiaRecalculado(agora), { soDaEmpresa: t });
+    expect(await linhasDoContador()).toEqual(esperado);
+
+    // As respostas por loja (a parte recente, pela resposta): "a da loja OU sem loja" (V4).
+    const j = { de: new Date(Date.now() - 3600_000).toISOString(), ate: new Date(Date.now() + 60_000).toISOString() };
+    // tempos [3, 5, 8]: a mediana 5; os 90% = 7,4 → 7
+    expect(await respostasDoAtendente(db, t, lojaA, j)).toEqual({ respondidas: 3, falhas: 0, segMediana: 5, seg90: 7, audiosRecebidos: 0 });
+    expect(await respostasDoAtendente(db, t, lojaB, j)).toEqual({ respondidas: 0, falhas: 1, segMediana: null, seg90: null, audiosRecebidos: 0 });
+
+    // Antes do corte (40 dias atrás), só o contador sabe: o período longo soma as duas fontes e os tempos saem da lista inteira.
+    const dia40 = dataNoFuso(new Date(Date.now() - 40 * 86_400_000));
+    await pool.query(
+      `insert into atendente_dia (tenant_id, unidade_id, canal, dia, conversas, respondidas, falhas, audios_recebidos, segundos)
+       values ($1, $2, 'whatsapp', $3::date, 9, 10, 2, 1, '{2,4,6}')`,
+      [t, lojaA, dia40],
+    );
+    const longo = { de: new Date(Date.now() - 45 * 86_400_000).toISOString(), ate: j.ate };
+    // tempos [2, 3, 4, 5, 6, 8]: a mediana 4,5 → 5 (arredonda); os 90% = 7
+    expect(await respostasDoAtendente(db, t, lojaA, longo)).toEqual({ respondidas: 13, falhas: 2, segMediana: 5, seg90: 7, audiosRecebidos: 1 });
+    expect(await respostasDoAtendente(db, t, lojaB, longo)).toMatchObject({ respondidas: 0, falhas: 1 });
+
+    // 13 meses: o que passou sai.
+    const dia14m = dataNoFuso(new Date(Date.now() - 425 * 86_400_000));
+    await pool.query(`insert into atendente_dia (tenant_id, unidade_id, canal, dia, conversas) values ($1, $2, 'whatsapp', $3::date, 1)`, [t, lojaA, dia14m]);
+    await apagarContadorVelho(db, dataNoFuso(agora));
+    expect((await pool.query(`select count(*)::int as n from atendente_dia where tenant_id = $1 and dia = $2::date`, [t, dia14m])).rows[0].n).toBe(0);
+    expect((await pool.query(`select count(*)::int as n from atendente_dia where tenant_id = $1 and dia = $2::date`, [t, dia40])).rows[0].n).toBe(1);
+  });
+
+  // O USO POR EMPRESA (D3, DS-5): só números, os últimos N dias, "resolveu sozinho" pelos casos do mesmo cliente no mesmo dia, o
+  // custo pelo medidor e a empresa que fica de fora (a de avaliação).
+  it('o uso do atendente por empresa (Console): conversas, resolveu sozinho, falhas, tempo, custo — e quem fica de fora', async () => {
+    const t = await novaEmpresa('Uso I');
+    const fora = await novaEmpresa('Uso J (fica de fora)');
+    const hoje = dataNoFuso(new Date());
+    const dia10 = dataNoFuso(new Date(Date.now() - 10 * 86_400_000));
+    await pool.query(
+      `insert into atendente_dia (tenant_id, unidade_id, canal, dia, conversas, respondidas, falhas, segundos)
+       values ($1, null, 'whatsapp', $2::date, 4, 6, 1, '{2,4,6}'), ($1, null, 'whatsapp', $3::date, 5, 5, 3, '{20}'),
+              ($4, null, 'whatsapp', $2::date, 7, 7, 0, '{1}')`,
+      [t, hoje, dia10, fora],
+    );
+    // Um cliente passou à equipe hoje (dois casos do mesmo cliente no mesmo dia contam uma conversa); um caso sem o robô não conta.
+    await pool.query(
+      `insert into atendimento_chamado (tenant_id, tipo, telefone, detalhe) values
+         ($1, 'humano', '5521944440001', '{"robo": {"resumo": "x"}}'::jsonb),
+         ($1, 'humano', '5521944440001', '{"robo": {"resumo": "y"}}'::jsonb),
+         ($1, 'humano', '5521944440002', '{}'::jsonb)`,
+      [t],
+    );
+    await pool.query(
+      `insert into ia_uso_dia (tenant_id, dia, recurso, provedor, modelo, origem, chamadas, tokens_entrada, tokens_saida)
+       values ($1, $2::date, 'atendente', 'anthropic', 'claude-haiku-5-5', 'distribuicao', 3, 1000000, 100000),
+              ($1, $2::date, 'copiloto', 'anthropic', 'claude-haiku-5-5', 'distribuicao', 9, 9000000, 0)`,
+      [t, hoje],
+    );
+    const sete = (await usoDoAtendentePorEmpresa(db, 7, [fora])).filter((u) => u.tenantId === t || u.tenantId === fora);
+    // Haiku: 1M de entrada × US$ 0,10 + 100 mil de saída × US$ 0,50 = US$ 0,15 (o copiloto não entra).
+    expect(sete).toEqual([
+      { tenantId: t, empresa: 'Uso I', conversas: 4, passaram: 1, resolveuSozinhoPct: 75, falhas: 1, segMediana: 4, custoUsd: 0.15 },
+    ]);
+    const trinta = (await usoDoAtendentePorEmpresa(db, 30, [])).filter((u) => u.tenantId === t || u.tenantId === fora);
+    expect(trinta.map((u) => [u.empresa, u.conversas, u.falhas, u.segMediana])).toEqual([
+      ['Uso I', 9, 4, 5],
+      ['Uso J (fica de fora)', 7, 0, 1],
+    ]);
   });
 
   it('a limpeza diária tira o que passou de 30 dias', async () => {

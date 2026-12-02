@@ -23,7 +23,7 @@ create table if not exists atendente_avaliacao (
   iniciada_em          timestamptz not null default clock_timestamp(),
   terminada_em         timestamptz,
   pedida_por           text,                                   -- o nome de quem pediu no console
-  versao               text not null,                          -- a impressão das instruções e das ferramentas (8 letras)
+  versao               text not null,                          -- a versão das instruções e do fluxo e a impressão das ferramentas
   modelo               text not null,                          -- o modelo do atendente
   modelo_cliente       text,                                   -- o do cliente simulado
   modelo_juiza         text,                                   -- o da juíza

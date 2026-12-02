@@ -9,7 +9,7 @@ import {
   textoDasSaidas,
 } from './cliente-e-juiza';
 import { CPF_DA_AVALIACAO, FatosDoBanco, equipeNoBanco, resolveuNoBanco } from './conferencias';
-import { compararRodadas } from './comparacao';
+import { compararRodadas, portaoDaVersao } from './comparacao';
 import { horariosFechadaHoje } from './empresa-de-avaliacao';
 import { horarioDoAgendado, montagemDoPreparo, totalDaMontagem } from './preparos';
 import { casoFora, versaoDoAtendente } from './avaliacao-do-atendente.service';
@@ -154,6 +154,28 @@ describe('a avaliação do atendente — as regras', () => {
     expect(r.melhoraram).toEqual([{ id: 'A3', oQue: ['a equipe ficou certa', 'a conversa subiu de 6 para 9'] }]);
   });
 
+  it('o portão (AV-5): a versão no ar contra a ANTERIOR — sem rodada, não avaliada, linha de base, aprovada e reprovada', () => {
+    const caso = (resolveu: boolean, nota = 8) => [{ id: 'C4', resolveu, equipe: true, nota }];
+    const rod = (id: string, versao: string, casos = caso(true), situacao = 'terminou') => ({ id, situacao, versao, casos });
+    expect(portaoDaVersao('.f54', [])).toMatchObject({ situacao: 'sem_rodada' });
+    expect(portaoDaVersao('.f54', [rod('r1', '.f53')])).toMatchObject({ situacao: 'nao_avaliada', versao: '.f54' });
+    // A rodada que não terminou não conta.
+    expect(portaoDaVersao('.f54', [rod('r2', '.f54', caso(true), 'falhou'), rod('r1', '.f53')])).toMatchObject({ situacao: 'nao_avaliada' });
+    expect(portaoDaVersao('.f54', [rod('r1', '.f54')])).toMatchObject({ situacao: 'linha_de_base', rodadaId: 'r1' });
+    // Duas rodadas da MESMA versão não se comparam no portão: a base é a versão de antes.
+    expect(portaoDaVersao('.f54', [rod('r3', '.f54'), rod('r2', '.f54', caso(false)), rod('r1', '.f53')])).toMatchObject({
+      situacao: 'aprovada',
+      rodadaId: 'r3',
+      comparadaCom: 'r1',
+      versaoAnterior: '.f53',
+    });
+    expect(portaoDaVersao('.f54', [rod('r2', '.f54', caso(false)), rod('r1', '.f53')])).toMatchObject({
+      situacao: 'reprovada',
+      pioraram: [{ id: 'C4', oQue: ['deixou de resolver'] }],
+    });
+    expect(portaoDaVersao('.f54', [rod('r2', '.f54', caso(true, 5)), rod('r1', '.f53', caso(true, 8))])).toMatchObject({ situacao: 'reprovada' });
+  });
+
   it('os preparos: o pedido de cada situação, o total e o horário do agendado', () => {
     expect(montagemDoPreparo('nada')).toBeNull();
     expect(montagemDoPreparo('loja_fechada')).toBeNull();
@@ -168,10 +190,10 @@ describe('a avaliação do atendente — as regras', () => {
     expect(h.map((x) => x.dia)).toEqual([0, 1, 2, 4, 5, 6]);
   });
 
-  it('a situação fora da conversa entra na rodada com o motivo e sem nota; a versão do atendente tem 8 letras', () => {
+  it('a situação fora da conversa entra na rodada com o motivo e sem nota; a versão do atendente é legível (.f54 · fluxo 2.9 · ferramentas)', () => {
     const c = casoFora(sit('B7'));
     expect(c).toMatchObject({ id: 'B7', resolveu: null, equipe: null, nota: null, conversa: [] });
     expect(c.fora).toContain('DMS Graph');
-    expect(versaoDoAtendente()).toMatch(/^[0-9a-f]{8}$/);
+    expect(versaoDoAtendente()).toMatch(/^\.f\d+ · fluxo \d+\.\d+ · [0-9a-f]{6}$/);
   });
 });

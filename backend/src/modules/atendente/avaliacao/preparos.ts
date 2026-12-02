@@ -110,7 +110,7 @@ export async function prepararSituacao(
   const pedidoId = String(ped?.id ?? '');
   if (!pedidoId) throw new Error('o Delivery não devolveu o pedido do preparo');
   // O aceite (a venda e a senha da cozinha) e os passos seguintes repetem no impasse (V93): dois aceites da mesma empresa ao mesmo
-  // tempo se travam na senha e no marcador do sync — a transação que cai volta inteira (ERR-1149).
+  // tempo se travam na senha e no marcador do sync — a transação que cai volta inteira (ERR-1199).
   const repetir = <R>(fn: () => Promise<R>) => repetirNoImpasse(fn, { tentativas: 4 });
   await repetir(() => portas.delivery.aceitar(t, null, pedidoId));
   let agendamento: string | null = null;
