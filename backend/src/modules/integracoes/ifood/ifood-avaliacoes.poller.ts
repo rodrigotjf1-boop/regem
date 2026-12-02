@@ -6,7 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { ehServidorLocal } from '../../../common/modo';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { atualizarAvaliacao, avaliacoesLigadas, lerAvaliacao, registrarAvaliacao } from './ifood-avaliacao';
-import { reservarNoConfigDaIntegracao } from '../config-da-integracao';
+import { mesclarNoConfigDaIntegracao, reservarNoConfigDaIntegracao } from '../config-da-integracao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -27,6 +27,30 @@ export const VOLTA_DAS_AVALIACOES_MS = 5 * 60 * 1000;
 export function avaliacoesVencidas(config: any, agora = Date.now()): boolean {
   const t = Date.parse(String(config?.avaliacoesUltimaVolta ?? ''));
   return !Number.isFinite(t) || agora - t >= INTERVALO_DAS_AVALIACOES_MS;
+}
+
+/** Onde a leitura de uma janela grande continua (INT-R1-25): a MESMA janela e a página — `integracao.config.avaliacoesCursor`. */
+export interface CursorAvaliacoes {
+  merchantId: string;
+  dateFrom: string;
+  dateTo: string;
+  pagina: number;
+}
+/**
+ * Teto da janela inteira por cursor: 200 páginas de 50 (10.000 avaliações em 7 dias). Além disso o cursor é descartado e a
+ * leitura recomeça da janela de agora — um iFood que devolvesse sempre a página cheia não prende a loja numa janela velha.
+ */
+export const MAX_PAGINAS_DA_JANELA = 200;
+
+/** O cursor gravado, se vale para ESTA loja (o mesmo merchant, datas legíveis, página no teto); senão `null`. */
+export function cursorDasAvaliacoes(config: any, merchantId: string): CursorAvaliacoes | null {
+  const c = config?.avaliacoesCursor;
+  if (!c || typeof c !== 'object' || c.merchantId !== merchantId) return null;
+  const de = Date.parse(String(c.dateFrom ?? ''));
+  const ate = Date.parse(String(c.dateTo ?? ''));
+  if (!Number.isFinite(de) || !Number.isFinite(ate) || de >= ate) return null;
+  if (!Number.isInteger(c.pagina) || c.pagina < 1 || c.pagina > MAX_PAGINAS_DA_JANELA) return null;
+  return { merchantId, dateFrom: String(c.dateFrom), dateTo: String(c.dateTo), pagina: c.pagina };
 }
 
 /**
@@ -82,8 +106,14 @@ export class IfoodAvaliacoesPoller {
 
   /** Uma loja: lê, abre os casos novos e resolve os que mudaram no iFood. Devolve as contagens (o teste confere). */
   async daLoja(ig: IntegIfood): Promise<{ lidas: number; abertos: number; resolvidos: number; recusado: number | null; incompleto?: boolean }> {
-    const r = await this.ifood.avaliacoes(ig, { desde: new Date(Date.now() - DIAS_DE_AVALIACOES * 86_400_000) });
+    // A janela que ficou pela metade (teto ou falha no meio) continua de onde parou (INT-R1-25); o cursor que não vale para
+    // esta loja (outro merchant, ilegível, além do teto da janela) é descartado e a leitura recomeça da janela de agora.
+    const cursor = cursorDasAvaliacoes(ig.config, ig.merchantId);
+    if (!cursor && ig.config?.avaliacoesCursor != null)
+      this.logger.warn(`loja ${ig.tenantId}: o cursor das avaliações não vale mais (outra loja do iFood, ilegível ou além de ${MAX_PAGINAS_DA_JANELA} páginas) — a leitura recomeça da janela de agora`);
+    const r = await this.ifood.avaliacoes(ig, { desde: new Date(Date.now() - DIAS_DE_AVALIACOES * 86_400_000), ...(cursor ? { cursor } : {}) });
     if (!r.ok) {
+      // Recusou/falhou na 1ª página: nada lido, o cursor fica como está — a próxima volta tenta de novo dele.
       const ultima = this.recusas.get(ig.id) ?? 0;
       if (Date.now() - ultima > AVISO_DE_RECUSA_MS) {
         this.recusas.set(ig.id, Date.now());
@@ -94,10 +124,13 @@ export class IfoodAvaliacoesPoller {
       }
       return { lidas: 0, abertos: 0, resolvidos: 0, recusado: r.status };
     }
-    // Uma página depois da 1ª falhou (INT-R1-25): o que veio é tratado; a falta vai ao log — a volta seguinte relê a janela.
+    // A leitura parou antes do fim da janela (INT-R1-25): o que veio é tratado e a falta vai ao log em TODA volta até a janela
+    // se esgotar — no teto (a página cheia: pode haver mais) ou numa página depois da 1ª que falhou.
     if (r.incompleto)
       this.logger.warn(
-        `loja ${ig.tenantId}: avaliações lidas só até a página ${r.incompleto.pagina - 1} (a ${r.incompleto.pagina} respondeu HTTP ${r.incompleto.status}) — relidas na próxima volta`,
+        r.incompleto.motivo === 'teto'
+          ? `loja ${ig.tenantId}: a leitura das avaliações bateu no teto (${r.itens.length} lidas, página ${r.incompleto.pagina - 1} cheia) — a janela continua na próxima volta, da página ${r.cursor?.pagina ?? '?'}`
+          : `loja ${ig.tenantId}: avaliações lidas só até a página ${r.incompleto.pagina - 1} (a ${r.incompleto.pagina} respondeu HTTP ${r.incompleto.status}) — a próxima volta continua da página ${r.cursor?.pagina ?? 1}`,
       );
     const emitir = (e: string, p: any) => this.events?.emit(e, p);
     let abertos = 0;
@@ -108,6 +141,29 @@ export class IfoodAvaliacoesPoller {
       if ((await registrarAvaliacao(this.db, emitir, ig, a)).aberto) abertos++;
       else if (await atualizarAvaliacao(this.db, emitir, ig.tenantId, a)) resolvidos++;
     }
+    // O cursor só DEPOIS de tratar o que veio (V147): caindo no meio, a volta seguinte relê do cursor de antes.
+    await this.guardarCursor(ig, r.cursor ?? null);
     return { lidas: r.itens.length, abertos, resolvidos, recusado: null, ...(r.incompleto ? { incompleto: true } : {}) };
+  }
+
+  /**
+   * Grava (ou tira, com a janela esgotada) o `avaliacoesCursor` — só a chave dele (V82). Pela RESERVA desta volta (INT-R2-08):
+   * se a marca no banco já não é a lida (a reserva venceu e outra instância leu), não mexe no cursor dela. Sem cursor antes nem
+   * agora, não grava nada. A falha só vai ao log: a volta seguinte relê do cursor de antes (abrir caso é idempotente).
+   */
+  private async guardarCursor(ig: IntegIfood, cursor: CursorAvaliacoes | null): Promise<void> {
+    if (!cursor && ig.config?.avaliacoesCursor === undefined) return;
+    const parcial = cursor ? { avaliacoesCursor: cursor } : {};
+    const tirar = cursor ? [] : ['avaliacoesCursor'];
+    const marca = ig.config?.avaliacoesUltimaVolta;
+    try {
+      const r =
+        marca === undefined
+          ? await mesclarNoConfigDaIntegracao(this.db, ig.id, parcial, { tirar })
+          : await reservarNoConfigDaIntegracao(this.db, ig.id, { chave: 'avaliacoesUltimaVolta', esperado: marca }, parcial, { tirar });
+      if (r === null) this.logger.warn(`loja ${ig.tenantId}: outra instância já assumiu a leitura das avaliações — o cursor desta volta não foi gravado`);
+    } catch (e: any) {
+      this.logger.warn(`loja ${ig.tenantId}: o cursor das avaliações não gravou (${e?.message ?? e}) — a próxima volta relê do anterior`);
+    }
   }
 }

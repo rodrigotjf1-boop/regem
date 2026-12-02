@@ -122,39 +122,57 @@ export class IfoodService {
   // A janela inteira, não só as 3 primeiras páginas (INT-R1-25): com 151 avaliações em 7 dias a 151ª nunca era lida, e a
   // falha na página 2 voltava como sucesso com 50. Agora lê até o fim da janela (teto de MAX_PAGINAS_AVALIACOES, 1.000
   // avaliações — muito acima de uma loja em 7 dias) e a falha depois da 1ª página volta como `incompleto` com a página que
-  // faltou: o que já foi lido é tratado (abrir caso é idempotente) e a volta seguinte relê a janela.
+  // faltou: o que já foi lido é tratado (abrir caso é idempotente) e a volta seguinte continua pelo cursor (abaixo).
+  // O TETO (INT-R1-25, rodada 3): com 1.001 avaliações, as 20 páginas cheias somavam mil e a leitura dizia "acabou". A página
+  // cheia no teto é "pode haver mais" (o total do iFood não é conferido): volta `incompleto` (`motivo: 'teto'`) com o
+  // `cursor` — a MESMA janela (dateFrom/dateTo fixos: as páginas não andam com as avaliações novas) e a página onde
+  // continuar —, que a rotina grava na integração e devolve aqui na volta seguinte, até uma página vir com menos de 50. A
+  // falha no meio também devolve o cursor (`motivo: 'falha'`). A continuação começa UMA página antes da primeira não lida:
+  // se a janela perdeu avaliações (descartadas), as páginas sobem e a sobreposição não deixa nenhuma para trás — ler de novo
+  // não abre caso repetido.
   async avaliacoes(
     ig: IntegIfood,
-    o: { desde: Date; paginas?: number },
-  ): Promise<{ ok: boolean; status: number; itens: any[]; incompleto?: { pagina: number; status: number } }> {
+    o: { desde: Date; paginas?: number; cursor?: { merchantId: string; dateFrom: string; dateTo: string; pagina: number } | null },
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    itens: any[];
+    incompleto?: { pagina: number; status: number; motivo: 'falha' | 'teto' };
+    cursor?: { merchantId: string; dateFrom: string; dateTo: string; pagina: number };
+  }> {
     const itens: any[] = [];
     const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-    for (let page = 1; page <= (o.paginas ?? MAX_PAGINAS_AVALIACOES); page++) {
+    const dateFrom = iso(o.cursor ? new Date(o.cursor.dateFrom) : o.desde);
+    const dateTo = iso(o.cursor ? new Date(o.cursor.dateTo) : new Date());
+    const inicio = o.cursor?.pagina ?? 1;
+    const fim = inicio + (o.paginas ?? MAX_PAGINAS_AVALIACOES);
+    const daqui = (naoLida: number) => ({ merchantId: ig.merchantId, dateFrom, dateTo, pagina: Math.max(1, naoLida - 1) });
+    for (let page = inicio; page < fim; page++) {
       const q = new URLSearchParams({
         page: String(page),
         pageSize: '50',
         addCount: 'true',
-        dateFrom: iso(o.desde),
-        dateTo: iso(new Date()),
+        dateFrom,
+        dateTo,
         sort: 'DESC',
         sortBy: 'CREATED_AT',
       });
       const res = await this.req(ig, `/review/v2.0/merchants/${encodeURIComponent(ig.merchantId)}/reviews?${q}`, { method: 'GET' });
       if (!res.ok) {
-        if (page === 1) return { ok: false, status: res.status, itens: [] };
-        return { ok: true, status: res.status, itens, incompleto: { pagina: page, status: res.status } };
+        if (page === inicio) return { ok: false, status: res.status, itens: [] };
+        return { ok: true, status: res.status, itens, incompleto: { pagina: page, status: res.status, motivo: 'falha' }, cursor: daqui(page) };
       }
       const j: any = await res.json().catch(() => null);
       const lote: any[] | null = Array.isArray(j) ? j : (j?.reviews ?? j?.items ?? j?.data ?? null);
       // Corpo ilegível na página seguinte: o mesmo que a falha (não é "acabou a janela").
       if (!Array.isArray(lote)) {
-        if (page === 1) return { ok: false, status: 502, itens: [] };
-        return { ok: true, status: 502, itens, incompleto: { pagina: page, status: 502 } };
+        if (page === inicio) return { ok: false, status: 502, itens: [] };
+        return { ok: true, status: 502, itens, incompleto: { pagina: page, status: 502, motivo: 'falha' }, cursor: daqui(page) };
       }
       itens.push(...lote);
-      if (lote.length < 50) break;
+      if (lote.length < 50) return { ok: true, status: 200, itens };
     }
-    return { ok: true, status: 200, itens };
+    return { ok: true, status: 200, itens, incompleto: { pagina: fim, status: 200, motivo: 'teto' }, cursor: daqui(fim) };
   }
 
   /**
