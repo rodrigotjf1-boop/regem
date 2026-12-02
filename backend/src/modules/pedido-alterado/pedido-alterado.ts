@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { exigirBooleano } from '../../common/exigir';
 import { textoNaVia } from '../../common/texto-na-via';
+import { parcelasReconciliadas } from '../delivery/valor-na-porta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -115,8 +116,11 @@ export interface Mudanca {
   tipo?: { de: TipoDoPedido; para: TipoDoPedido; em?: string } | null;
   /** C9 (RE-7): a observação para o entregador dita depois de pedir — `nova` é o que entrou; `para`, a observação inteira. */
   observacao?: { de: string | null; nova: string; para: string } | null;
-  /** C14 (FP-1, FP-7): a forma de pagar NA PORTA mudou — os textos de antes e de agora; `maquininha` = alguma parte no cartão. */
-  pagamento?: { de: string; para: string; maquininha: boolean } | null;
+  /**
+   * C14 (FP-1, FP-7): a forma de pagar NA PORTA mudou — os textos de antes e de agora; `maquininha` = alguma parte no cartão.
+   * P1b (FP-2, FP-7b): `pix` = o que foi pago agora no Pix; `nadaACobrar` = a porta ficou com zero.
+   */
+  pagamento?: { de: string; para: string; maquininha: boolean; pix?: number; nadaACobrar?: boolean } | null;
 }
 
 // ===== C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma NA PORTA =====
@@ -130,6 +134,8 @@ export interface Mudanca {
 export const VERSAO_QUE_MUDA_A_FORMA = '1.30.17';
 /** Quantas formas na porta (FP-7: "pagar em duas formas"). */
 export const MAX_FORMAS_NA_PORTA = 2;
+/** O nome da parte paga agora no Pix (P1b), no pedido, na via e no painel. */
+export const ROTULO_DO_PIX_AGORA = 'Pix';
 
 export type MeioNaPorta = 'dinheiro' | 'cartao';
 /** Uma parte do pagamento na porta como pedida: a forma da loja ("entrega", "vr", as dela), o meio, o valor e a nota do troco. */
@@ -161,8 +167,11 @@ const ehDinheiroNaForma = (forma: string) =>
  * A forma de pagamento que a alteração pede (C14): ausente = não muda. `{ parcelas: [{ forma, meio, valor, troco }] }` — uma
  * ou duas; com duas, cada uma com o valor; o troco só na parte em dinheiro. A forma é a da loja (quem chama confere a lista).
  */
-export function lerPagamentoDaAlteracao(v: unknown): ParcelaPedida[] | undefined {
+export function lerPagamentoDaAlteracao(v: unknown, o: { comPixNaHora?: boolean } = {}): ParcelaPedida[] | undefined {
   if (v === undefined || v === null) return undefined;
+  // P1b: com o Pix pago agora cobrindo tudo, a porta fica sem parte nenhuma (só por chamada interna — `pagoNaHora`).
+  if (o.comPixNaHora && Array.isArray((v as any)?.parcelas) && (v as any).parcelas.length === 0 && Object.keys(v as object).every((k) => CAMPOS_DO_PAGAMENTO.has(k)))
+    return [];
   if (typeof v !== 'object' || Array.isArray(v)) throw new BadRequestException('Forma de pagamento: mande { parcelas: [...] }.');
   const fora = Object.keys(v as object).filter((k) => !CAMPOS_DO_PAGAMENTO.has(k));
   if (fora.length) throw new BadRequestException(`Forma de pagamento: campo que não existe (${fora.join(', ')}).`);
@@ -215,9 +224,27 @@ export function textoDasParcelas(ps: { rotulo: string; valor: number; troco?: nu
   return `${partes}${troco != null ? ` (troco para ${brl(Number(troco))})` : ''}`;
 }
 
+/**
+ * As parcelas do pedido que valem para a porta (FIN-R14-01): as RECONCILIADAS do formato antigo com sinal (o sinal pago
+ * separado do resto — `parcelasReconciliadas`, a mesma regra do recebimento) ou as gravadas.
+ */
+export function parcelasQueValemNaPorta(atual: any): any[] {
+  const r = parcelasReconciliadas(atual?.total, atual?.pagamentos, atual);
+  return (r ?? (Array.isArray(atual?.pagamentos) ? atual.pagamentos : [])) as any[];
+}
+
+/**
+ * O pedido está quitado para a forma da porta? Pelo saldo (FIN-R14-01): pago (canal, caixa), aprovado ou nada a pagar na porta
+ * pelas parcelas reconciliadas — nunca "todas as parcelas pré-pagas" cru (a encomenda antiga com o sinal numa parcela só do
+ * total parecia paga, com o resto em aberto).
+ */
+export function quitadoNaPorta(atual: any, devidoCent: number): boolean {
+  return !!(atual?.pago || atual?.pagoOnline) || String(atual?.statusPagamento ?? '') === 'aprovado' || devidoCent <= 0;
+}
+
 /** As partes da porta como o pedido está AGORA (o que não é pré-pago), com o nome legível — o "de" da mudança. */
 function partesNaPortaDe(atual: any): { rotulo: string; forma: string; meio: MeioNaPorta | null; valor: number; troco: number | null }[] {
-  const ps: any[] = Array.isArray(atual?.pagamentos) ? atual.pagamentos : [];
+  const ps: any[] = parcelasQueValemNaPorta(atual);
   const naPorta = ps.filter((p) => p && !p.prepago);
   const troco = atual?.trocoPara != null && Number(atual.trocoPara) > 0 ? r2(Number(atual.trocoPara)) : null;
   if (!naPorta.length) {
@@ -228,13 +255,15 @@ function partesNaPortaDe(atual: any): { rotulo: string; forma: string; meio: Mei
     const forma = String(p.forma ?? p.rotulo ?? '');
     const meio: MeioNaPorta | null = p.meio === 'dinheiro' || p.meio === 'cartao' ? p.meio : null;
     const rotuloGravado = String(p.rotulo ?? forma);
+    // a nota mora na parte (o formato novo e o da Anota) ou, com uma parte só, no pedido
+    const trocoDaParte = p.troco != null && Number(p.troco) > 0 ? r2(Number(p.troco)) : naPorta.length === 1 ? troco : null;
     return {
-      rotulo: ROTULO_DA_FORMA_CRUA[rotuloGravado] ?? rotuloGravado,
+      // "pagar na entrega" com troco é dinheiro (o robô grava só "entrega" e o troco)
+      rotulo: rotuloGravado === 'entrega' && !meio && trocoDaParte != null ? 'Dinheiro' : (ROTULO_DA_FORMA_CRUA[rotuloGravado] ?? rotuloGravado),
       forma,
       meio,
       valor: r2(Number(p.valor) || 0),
-      // a nota mora na parte (o formato novo e o da Anota) ou, com uma parte só, no pedido
-      troco: p.troco != null && Number(p.troco) > 0 ? r2(Number(p.troco)) : naPorta.length === 1 ? troco : null,
+      troco: trocoDaParte,
     };
   });
 }
@@ -251,13 +280,18 @@ export type PagamentoNaPorta = {
  * O pedido com a forma nova NA PORTA (C14): a soma das partes tem de dar o que falta pagar (o total menos o pré-pago, em
  * centavos — V115); com uma forma só e sem valor, ela leva tudo; o troco é da parte em dinheiro e não pode ser menor que ela. O
  * pedido já pago inteiro não muda (FP-4: "já está pago" — devolver é com a equipe). `igual` = o pedido já está assim.
+ * `pixCent` (P1b — FP-2, FP-7b): a parte que o cliente ACABOU de pagar no Pix agora (o Pix do adicional, mig 373 — só por
+ * chamada interna, `pagoNaHora`): entra como parcela pré-paga e a porta fica com o resto (zero = "nada a cobrar").
  */
 export function pagamentoNaPorta(
   atual: any,
   pedidas: ParcelaPedida[],
   devidoCent: number,
+  o: { pixCent?: number | null } = {},
 ): { ok: true; igual: boolean; valores: PagamentoNaPorta } | { ok: false; recusa: RecusaDosValores } {
-  if (pagoAntes(atual) || devidoCent <= 0) {
+  // FIN-R14-01: quitado pelo SALDO reconciliado (o mesmo do recebimento — V74, V115): a encomenda antiga com o sinal numa
+  // parcela só não é "já pago" — o resto continua em aberto. O pedido com o sinal que cobre o total segue recusado.
+  if (quitadoNaPorta(atual, devidoCent)) {
     return {
       ok: false,
       recusa: {
@@ -266,14 +300,23 @@ export function pagamentoNaPorta(
       },
     };
   }
-  const partes = pedidas.map((p) => ({ ...p, valor: p.valor ?? (pedidas.length === 1 ? devidoCent / 100 : 0) }));
+  const pixCent = o.pixCent != null && o.pixCent > 0 ? Math.round(o.pixCent) : 0;
+  if (pixCent > devidoCent) {
+    return {
+      ok: false,
+      recusa: { code: 'SOMA_DAS_FORMAS', message: `O Pix (${brl(pixCent / 100)}) passa do que falta pagar (${brl(devidoCent / 100)}).` },
+    };
+  }
+  // A porta fica com o que sobra depois do Pix agora.
+  const portaCent = devidoCent - pixCent;
+  const partes = pedidas.map((p) => ({ ...p, valor: p.valor ?? (pedidas.length === 1 ? portaCent / 100 : 0) }));
   const somaCent = partes.reduce((s, p) => s + centavos(p.valor), 0);
-  if (somaCent !== devidoCent) {
+  if (somaCent !== portaCent) {
     return {
       ok: false,
       recusa: {
         code: 'SOMA_DAS_FORMAS',
-        message: `A soma das formas (${brl(somaCent / 100)}) não fecha com o que falta pagar (${brl(devidoCent / 100)}): confira os valores com o cliente.`,
+        message: `A soma das formas (${brl((somaCent + pixCent) / 100)}) não fecha com o que falta pagar (${brl(devidoCent / 100)}): confira os valores com o cliente.`,
       },
     };
   }
@@ -288,7 +331,7 @@ export function pagamentoNaPorta(
       };
     }
   }
-  const prepagas = (Array.isArray(atual?.pagamentos) ? atual.pagamentos : []).filter((p: any) => p && p.prepago);
+  const prepagas = parcelasQueValemNaPorta(atual).filter((p: any) => p && p.prepago);
   const novas = partes.map((p) => ({
     rotulo: rotuloDaParcela(p.forma, p.meio),
     forma: p.forma,
@@ -299,10 +342,15 @@ export function pagamentoNaPorta(
     troco: p.troco != null && centavos(p.troco) > centavos(p.valor) ? r2(p.troco) : null,
   }));
   const trocoDaParte = novas.find((p) => p.troco != null)?.troco ?? null;
+  // P1b: o Pix pago agora, pré-pago (fora da porta e do troco) — o mesmo jeito da parcela do Pix do adicional.
+  const doPix = pixCent
+    ? [{ rotulo: ROTULO_DO_PIX_AGORA, forma: 'pix', meio: null, valor: pixCent / 100, prepago: true, troco: null, adicional: true }]
+    : [];
   const de = textoDasParcelas(partesNaPortaDe(atual));
-  const para = textoDasParcelas(novas);
+  const para = textoDasParcelas([...doPix, ...novas]);
   const antes = partesNaPortaDe(atual);
   const igual =
+    !pixCent &&
     antes.length === novas.length &&
     antes.every(
       (a, i) =>
@@ -315,11 +363,16 @@ export function pagamentoNaPorta(
     ok: true,
     igual,
     valores: {
-      pagamentos: [...prepagas, ...novas],
+      pagamentos: [...prepagas, ...doPix, ...novas],
       trocoPara: trocoDaParte != null ? trocoDaParte.toFixed(2) : null,
-      formaPagamento: novas[0].forma,
-      aReceber: devidoCent / 100,
-      mudanca: { de, para, maquininha: novas.some((p) => p.meio === 'cartao' || p.forma === 'vr') },
+      formaPagamento: novas[0]?.forma ?? 'pix',
+      aReceber: portaCent / 100,
+      mudanca: {
+        de,
+        para,
+        maquininha: novas.some((p) => p.meio === 'cartao' || p.forma === 'vr'),
+        ...(pixCent ? { pix: pixCent / 100, nadaACobrar: portaCent === 0 } : {}),
+      },
     },
   };
 }
@@ -595,7 +648,10 @@ export function linhasDoAlteradoNoEntregador(m: Mudanca, hora: string): string {
   if (m.taxa && m.taxa.de !== m.taxa.para) l.push(`@B Entrega: de ${valorNaVia(m.taxa.de)} para ${valorNaVia(m.taxa.para)}`);
   // C14 (FP-1): a forma nova na porta — em 2× o "LEVE A MAQUININHA" quando alguma parte é no cartão (o protótipo).
   if (m.pagamento) {
-    l.push('@B PAGAMENTO NA ENTREGA:');
+    // P1b (FP-2): o Pix pago agora — tudo pago: "PAGO NO PIX / NAO COBRAR" em 2× (o protótipo).
+    if (m.pagamento.pix) l.push(`@B PAGO NO PIX: ${valorNaVia(m.pagamento.pix)}`);
+    if (m.pagamento.nadaACobrar) l.push('@CBD NAO COBRAR');
+    l.push(m.pagamento.nadaACobrar ? '@B PAGAMENTO:' : '@B PAGAMENTO NA ENTREGA:');
     l.push(`@B ${textoNaVia(m.pagamento.para)}`);
     l.push(`(era ${textoNaVia(m.pagamento.de)})`);
     // em 2× cabem 16 letras no papel de 58 mm: duas linhas

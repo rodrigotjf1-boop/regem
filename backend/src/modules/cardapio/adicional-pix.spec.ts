@@ -4,6 +4,7 @@ import {
   descricaoDoQueEntra,
   doQueOPixPaga,
   ehPixDaEntrega,
+  ehPixDoPagamento,
   textoDaLojaConfirmou,
   textoDoAlerta,
   textoDoCasoDoEstorno,
@@ -101,5 +102,44 @@ describe('Pix da taxa de entrega (C9) — os textos', () => {
     expect(textoDoCasoDoEstorno({ numero: '123', descricao: d, valor: 8, gateway: 'mercadopago', motivo: 'x' })).toContain(
       'O estorno do Pix da taxa de entrega do pedido #123 (entrega na Rua Ipê, 45, R$ 8,00) não saiu',
     );
+  });
+});
+
+// C14 P1b (FP-2, FP-7b — `mockups/regem-forma-pagamento-cpf.html`): o Pix AGORA do pagamento do pedido pago na entrega.
+describe('Pix do pagamento (C14 P1b) — os textos', () => {
+  const tudo = 'pagamento: tudo no Pix';
+  const parte = 'pagamento: Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00)';
+
+  it('a descrição vem da forma: "tudo no Pix" sem porta, ou a forma inteira', () => {
+    expect(descricaoDoQueEntra({ tipo: 'forma', partes: [], pix: 45, para: 'Pix' })).toBe(tudo);
+    expect(
+      descricaoDoQueEntra({ tipo: 'forma', partes: [{ forma: 'entrega', meio: 'dinheiro', valor: 25 }], pix: 20, para: 'Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00)' }),
+    ).toBe(parte);
+    expect(ehPixDoPagamento(tudo)).toBe(true);
+    expect(ehPixDoPagamento('1x Coca lata')).toBe(false);
+    expect(ehPixDaEntrega(tudo)).toBe(false);
+    expect(doQueOPixPaga(tudo)).toBe('do pagamento');
+  });
+
+  it('o código, o pago (tudo e parte), a loja confirmou, o vencido, o não entrou e o alerta', () => {
+    expect(textoDoPix('57', tudo, 45)).toBe(
+      [
+        'Aqui está o Pix de R$ 45,00 do pedido nº 57 👇',
+        `Vale por ${VALIDADE_DO_PIX_DO_ADICIONAL_MIN} minutos. Assim que o pagamento cair, eu te aviso aqui.`,
+        'Se não for pago a tempo, o código expira e o pedido continua como estava, para pagar na entrega.',
+      ].join('\n'),
+    );
+    expect(textoDoPagoAplicado('57', tudo, 45)).toBe('✅ Pix recebido! O pedido nº 57 está pago: o entregador não cobra nada.');
+    expect(textoDoPagoAplicado('57', parte, 45)).toBe('✅ Pix recebido! O pagamento do pedido nº 57 agora é Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00).');
+    expect(textoDoPagoPedido('57', tudo)).toContain('Pedi à loja para registrar o pagamento do pedido nº 57');
+    expect(textoDaLojaConfirmou('57', tudo, 45)).toBe('✅ A loja confirmou: o pedido nº 57 está pago, e o entregador não cobra nada.');
+    expect(textoDaLojaConfirmou('57', parte, 45)).toContain('o pagamento do pedido nº 57 agora é Pix R$ 20,00 + Dinheiro');
+    expect(textoDoVencido('57', tudo)).toBe(
+      'O Pix do pedido nº 57 expirou sem pagamento, e o pedido continua como estava, para pagar na entrega. Se ainda quiser pagar no Pix, é só me dizer.',
+    );
+    expect(textoDoNaoEntrou('57', tudo, 45)).toContain('não deu para registrar o pagamento do pedido nº 57 agora: ele segue para pagar na entrega, como estava.');
+    expect(textoDoAlerta({ numero: '57', descricao: tudo, valor: 45, situacao: 'aguardando' })).toContain('o cliente vai pagar R$ 45,00 no Pix agora');
+    expect(textoDoAlerta({ numero: '57', descricao: tudo, valor: 45, situacao: 'pago' })).toContain('o pagamento do pedido está mudando');
+    expect(textoDoCasoDoEstorno({ numero: '57', descricao: tudo, valor: 45, gateway: 'mercadopago', motivo: 'x' })).toContain('O estorno do Pix do pagamento do pedido #57');
   });
 });

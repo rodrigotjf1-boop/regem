@@ -1686,6 +1686,47 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(caso).toMatchObject({ tipo: 'mudanca', mensagem: expect.stringContaining('avise o entregador') });
     });
 
+
+    // FIN-R14-06 (auditoria do Financeiro, rodada 14): na loja COM servidor, o recado ao entregador só sai quando a loja APLICA a
+    // forma (a decisão gravada); recusada ou vencida, nenhum recado; a rotina de novo não repete.
+    it('FIN-R14-06: na loja com servidor e o pedido na rua, o recado ao entregador só depois de a loja aplicar — recusa e vencida, nenhum', async () => {
+      const recados = (pedidoId: string) => q(`select texto from entregador_aviso where pedido_id = $1`, [pedidoId]);
+      const naRuaComServidor = async () => {
+        const l = await loja();
+        const p = await pedidoAceito(l);
+        await q(`update pedido_externo set status = 'despachado', entregador_id = $2 where id = $1`, [p.id, l.gestor]);
+        await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [l.t, l.u]);
+        const c = await l.ctx();
+        await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+        const r: any = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+        expect(r).toMatchObject({ ok: true, feito: 'forma de pagamento pedida ao servidor da loja (a decisão chega ao cliente por aqui)' });
+        const [a] = await q(`select id from pedido_alteracao where pedido_id = $1`, [p.id]);
+        return { l, p, alteracao: a.id as string };
+      };
+      // A loja APLICA: o recado sai agora, uma vez só.
+      const um = await naRuaComServidor();
+      expect(await recados(um.p.id)).toEqual([]); // pedida: nada ao entregador ainda
+      await q(`update pedido_alteracao set situacao = 'aplicada' where id = $1`, [um.alteracao]);
+      await robo.avisarDecisoesDasMudancas();
+      expect(await recados(um.p.id)).toEqual([{ texto: 'O pagamento do pedido nº 57 mudou: Cartão (maquininha). Leve a maquininha.' }]);
+      expect(um.l.doCliente()[um.l.doCliente().length - 1].texto).toBe(
+        '✅ A loja confirmou: o pagamento do pedido nº 57 agora é Cartão (maquininha). O entregador leva a maquininha. Avisei o entregador pelo app.',
+      );
+      await robo.avisarDecisoesDasMudancas(); // de novo: nada repete
+      expect(await recados(um.p.id)).toHaveLength(1);
+      // A loja RECUSA: nenhum recado (a forma de antes continua).
+      const dois = await naRuaComServidor();
+      await q(`update pedido_alteracao set situacao = 'recusada' where id = $1`, [dois.alteracao]);
+      await robo.avisarDecisoesDasMudancas();
+      expect(await recados(dois.p.id)).toEqual([]);
+      expect(dois.l.doCliente()[dois.l.doCliente().length - 1].texto).toContain('A loja não conseguiu mudar o pedido nº 57 agora');
+      // Venceu sem resposta: nenhum recado.
+      const tres = await naRuaComServidor();
+      await q(`update pedido_alteracao set created_at = now() - interval '30 minutes' where id = $1`, [tres.alteracao]);
+      await robo.avisarDecisoesDasMudancas();
+      expect(await recados(tres.p.id)).toEqual([]);
+    });
+
     it('para a equipe: o pedido já pago (FP-4), o ajuste desligado, o Pix agora; a forma que não está no cardápio pede outra', async () => {
       const l = await loja();
       const c = await l.ctx();

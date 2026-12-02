@@ -628,6 +628,7 @@ export function formaDitaNaPorta(
   menu: any,
   tipo: 'entrega' | 'retirada' | null,
   dito: unknown,
+  o: { comPix?: boolean } = {},
 ): { ok: true; partes: ParteDita[]; troco?: number | null } | { ok: false; motivo: 'nenhuma' | 'pix' | 'duas' | 'valor' | 'meio'; mensagem: string; opcoes: string[] } {
   const opcoes = opcoesDePagamento(menu, tipo).map((o) => o.titulo).filter((t) => !/\bpix\b/i.test(t));
   const t = String(dito ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
@@ -653,9 +654,18 @@ export function formaDitaNaPorta(
   if (pedacos.length > 2) return nao('duas', 'Dá para pagar em até duas formas na entrega.');
   const partes: ParteDita[] = [];
   for (const p of pedacos) {
-    if (/\bpix\b/i.test(p)) return nao('pix', 'O Pix agora ainda é com a equipe: na entrega, as formas são as da lista.');
     const num = /(\d+(?:[.,]\d{1,2})?)/.exec(p.replace(/r\$\s*/gi, ''));
     const valor = num ? valorDoTroco(num[1]) : null;
+    if (/\bpix\b/i.test(p)) {
+      // P1b (FP-2, FP-7b): o Pix AGORA — só quando quem chama libera (o pedido na loja, "O robô cobra no Pix") e a loja cobra
+      // Pix; uma parte só.
+      if (!o.comPix) return nao('pix', 'O Pix agora ainda é com a equipe: na entrega, as formas são as da lista.');
+      const lista: unknown[] = Array.isArray(menu?.loja?.pagamentos) ? menu.loja.pagamentos : [];
+      if (!lista.includes('pix')) return nao('pix', 'A loja não está recebendo Pix agora. Ofereça as formas da lista.');
+      if (partes.some((x) => x.forma === 'pix')) return nao('duas', 'O Pix agora é uma parte só.');
+      partes.push({ forma: 'pix', meio: null, valor });
+      continue;
+    }
     // As palavras soltas saem pela lista (o `\b` do JavaScript não entende acento: cortava o "o" de "cartão").
     const nome = p
       .replace(/r\$\s*/gi, ' ')

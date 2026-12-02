@@ -22,6 +22,8 @@ import {
   VERSAO_QUE_MUDA_A_FORMA,
   lerPagamentoDaAlteracao,
   pagamentoNaPorta,
+  parcelasQueValemNaPorta,
+  quitadoNaPorta,
   rotuloDaParcela,
   textoDasParcelas,
   type Mudanca,
@@ -355,7 +357,7 @@ describe('pedido alterado — a forma de pagar na porta (C14)', () => {
     expect(v.pagamentos).toEqual([{ rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 50, prepago: false, troco: null }]);
     expect(v.trocoPara).toBeNull();
     expect(v.formaPagamento).toBe('entrega');
-    expect(v.mudanca).toEqual({ de: 'Na entrega (troco para R$ 100,00)', para: 'Cartão (maquininha)', maquininha: true });
+    expect(v.mudanca).toEqual({ de: 'Dinheiro (troco para R$ 100,00)', para: 'Cartão (maquininha)', maquininha: true });
   });
 
   it('duas formas (FP-7): cartão R$ 30 + dinheiro R$ 20 com troco para R$ 50 — a soma fecha, o troco é da parte em dinheiro', () => {
@@ -402,6 +404,51 @@ describe('pedido alterado — a forma de pagar na porta (C14)', () => {
     // o mesmo de novo: igual (a alteração não tem o que salvar)
     const depois = { ...misto, pagamentos: r.valores.pagamentos, trocoPara: r.valores.trocoPara };
     expect((pagamentoNaPorta(depois, [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: null }], 5000) as any).igual).toBe(true);
+  });
+
+  // C14 P1b (FP-2, FP-7b): a parte paga AGORA no Pix (o Pix do adicional) entra pré-paga; a porta fica com o resto.
+  it('P1b: o Pix agora — tudo (nada a cobrar), uma parte (a porta com o resto) e o Pix que passa do que falta', () => {
+    const tudo: any = pagamentoNaPorta(naEntrega(), [], 4500, { pixCent: 4500 });
+    expect(tudo.ok).toBe(true);
+    expect(tudo.igual).toBe(false);
+    expect(tudo.valores.pagamentos).toEqual([{ rotulo: 'Pix', forma: 'pix', meio: null, valor: 45, prepago: true, troco: null, adicional: true }]);
+    expect(tudo.valores).toMatchObject({ trocoPara: null, formaPagamento: 'pix', aReceber: 0 });
+    expect(tudo.valores.mudanca).toEqual({ de: 'Dinheiro (troco para R$ 100,00)', para: 'Pix', maquininha: false, pix: 45, nadaACobrar: true });
+    const parte: any = pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: 50 }], 4500, { pixCent: 2000 });
+    expect(parte.valores.pagamentos.map((p: any) => [p.rotulo, p.valor, p.prepago, p.troco])).toEqual([
+      ['Pix', 20, true, null],
+      ['Dinheiro', 25, false, 50],
+    ]);
+    expect(parte.valores.mudanca).toMatchObject({ para: 'Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00)', pix: 20, nadaACobrar: false });
+    expect(pagamentoNaPorta(naEntrega(), [], 4500, { pixCent: 5000 })).toMatchObject({ ok: false, recusa: { code: 'SOMA_DAS_FORMAS' } });
+    // o Pix de uma parte sem dizer o resto: a soma não fecha
+    expect(pagamentoNaPorta(naEntrega(), [], 4500, { pixCent: 2000 })).toMatchObject({ ok: false, recusa: { code: 'SOMA_DAS_FORMAS' } });
+    // a leitura aceita a porta vazia SÓ com o Pix na hora (chamada interna)
+    expect(lerPagamentoDaAlteracao({ parcelas: [] }, { comPixNaHora: true })).toEqual([]);
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [] })).toThrow('diga como o cliente vai pagar');
+    // a via: "PAGO NO PIX" e, com tudo pago, "NAO COBRAR" em 2×
+    const via = linhasDoAlteradoNoEntregador(m({ pagamento: tudo.valores.mudanca }), '20:14');
+    expect(via).toContain('@B PAGO NO PIX: 45,00');
+    expect(via).toContain('@CBD NAO COBRAR');
+    expect(via).toContain('@B PAGAMENTO:');
+    expect(linhasDoAlteradoNoEntregador(m({ pagamento: parte.valores.mudanca }), '20:14')).toContain('@B PAGAMENTO NA ENTREGA:');
+  });
+
+  // FIN-R14-01 (auditoria do Financeiro, rodada 14): a encomenda ANTIGA com o sinal numa parcela só (pré-paga, do total) não é
+  // "já pago" — vale o saldo reconciliado do recebimento; com o sinal que cobre o total, segue recusado.
+  it('FIN-R14-01: a encomenda antiga com sinal de R$ 30 em R$ 100 troca a forma dos R$ 70; o sinal do total inteiro, não', () => {
+    const antiga = { total: 100, sinalValor: 30, sinalStatus: 'pago', statusPagamento: 'sinal_pago', pago: false, pagamentos: [{ rotulo: 'pix', valor: 100, prepago: true, troco: null }] };
+    const r: any = pagamentoNaPorta(antiga, [{ forma: 'entrega', meio: 'cartao', valor: null, troco: null }], 7000);
+    expect(r.ok).toBe(true);
+    expect(r.valores.pagamentos).toEqual([
+      { rotulo: 'pix', valor: 30, prepago: true, troco: null, sinal: true },
+      { rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 70, prepago: false, troco: null },
+    ]);
+    expect(quitadoNaPorta(antiga, 7000)).toBe(false);
+    const cheia = { ...antiga, sinalValor: 100 };
+    expect(pagamentoNaPorta(cheia, [{ forma: 'entrega', meio: 'cartao', valor: null, troco: null }], 0)).toMatchObject({ ok: false, recusa: { code: 'PAGO_ONLINE' } });
+    expect(parcelasQueValemNaPorta(antiga)).toHaveLength(2);
+    expect(parcelasQueValemNaPorta({ pagamentos: [{ rotulo: 'entrega', valor: 45, prepago: false }] })).toEqual([{ rotulo: 'entrega', valor: 45, prepago: false }]);
   });
 
   it('pedido dividido (cartão + dinheiro) que ganha item: a diferença vai à 1ª parte; o troco fica e se confere na parte em dinheiro', () => {

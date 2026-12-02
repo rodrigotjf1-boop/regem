@@ -3614,14 +3614,19 @@ export class DeliveryService {
     // C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`): a forma de pagar na porta, numa alteração SÓ DELA (o valor
     // não muda; a conta das partes é contra o que falta pagar na linha presa). Vale também com o pedido na rua (o entregador
     // recebe o recado pelo app — quem manda é o robô).
-    const pagamentoPedido = lerPagamentoDaAlteracao(dto.pagamento);
+    // P1b (FP-2, FP-7b): com o Pix pago agora (`pagoNaHora`, o Pix do adicional), a forma leva a parte do Pix como pré-paga e a
+    // porta fica com o resto (zero = tudo pago); o valor do pedido não muda.
+    const pagamentoPedido = lerPagamentoDaAlteracao(dto.pagamento, { comPixNaHora: pagoNaHora != null });
+    const pixDaForma = pagamentoPedido && pagoNaHora != null ? Math.round(pagoNaHora * 100) : null;
     if (
       pagamentoPedido &&
       ((dto.adicionar ?? []).length || (dto.remover ?? []).length || tipoPedido !== undefined || dto.endereco || obsNova !== undefined || dto.trocoPara !== undefined)
     )
       throw new BadRequestException('A forma de pagamento muda numa alteração só dela (sem itens, endereço, tipo, observação ou troco).');
     const pagamentoDe = (base: any) =>
-      pagamentoPedido ? pagamentoNaPorta(base, pagamentoPedido, centavosDevidosNaPorta(base?.total, base?.pagamentos, base)) : null;
+      pagamentoPedido
+        ? pagamentoNaPorta(base, pagamentoPedido, centavosDevidosNaPorta(base?.total, base?.pagamentos, base), { pixCent: pixDaForma })
+        : null;
 
     // O preço que veio de fora só vale com `precoInformado` (o robô); da tela, sai — a conta é a da loja.
     const adicionar = (dto.adicionar ?? [])
@@ -3734,7 +3739,8 @@ export class DeliveryService {
       const valorDe = (p: { precoUnitario: number; quantidade: number }) => Math.round(Number(p.precoUnitario) * Number(p.quantidade) * 100) / 100;
       const deltaItens = Math.round((postos.reduce((s, p) => s + valorDe(p), 0) - tirados.reduce((s, t) => s + valorDe(t), 0)) * 100) / 100;
 
-      const v = valoresDepois(atual, { deltaItens, taxaNova, trocoPara: trocoPedido, pagoNaHora });
+      // P1b: o Pix da FORMA não é a diferença de valor (que é zero): ele entra pela forma, logo abaixo.
+      const v = valoresDepois(atual, { deltaItens, taxaNova, trocoPara: trocoPedido, pagoNaHora: pixDaForma != null ? null : pagoNaHora });
       if (!v.ok) throw new ConflictException({ statusCode: 409, code: v.recusa.code, message: v.recusa.message });
       // C14: a forma na porta pela linha PRESA (o que falta pagar agora — outra alteração pode ter mudado o total antes).
       const pg = pagamentoDe(atual);

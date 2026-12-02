@@ -377,9 +377,12 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
   **P1a entregue (01/12):** a forma de pagar NA ENTREGA (FP-1) e as duas formas na entrega (FP-7) — a alteração `pagamento`
   numa alteração só dela, a via com "LEVE A MAQUININHA", o atendente pela ação `pedido_pagamento` (a conferência sem trava, o
   troco da parte em dinheiro; na rua, o recado ao app do entregador ou o caso para a equipe), o ajuste `muda_forma` (mig 539)
-  e o troco do pagamento dividido pela parte em dinheiro (ERR-1123). **Falta:** P1b (o Pix agora do que falta, parte no Pix,
-  o Pix não pago → entrega), P1c (o CPF na nota — o ajuste `troca_nota_cpf` já existe) e P2 (o app do entregador e o painel
-  com a forma nova).
+  e o troco do pagamento dividido pela parte em dinheiro (ERR-1123). **P1b-1 entregue (02/12):** o Pix agora de tudo ou de
+  uma parte (FP-2, FP-7b) pelo Pix do item novo (pago → pré-pago e a porta com o resto; vencido → como estava), mais as
+  correções da auditoria do Financeiro R14 na P1a (FIN-R14-01 — a encomenda antiga com sinal não é "já paga", ERR-1145;
+  FIN-R14-06 — o recado ao entregador só depois de a loja aplicar, ERR-1146). **Falta:** P1b-2 (o Pix não pago → entrega,
+  FP-3 — o pedido "aguardando" sem venda e o Pix antigo pago depois pela Rede, sem aviso, pedem desenho contra a cobrança em
+  dobro), P1c (o CPF na nota — o ajuste `troca_nota_cpf` já existe) e P2 (o app do entregador e o painel com a forma nova).
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
   endereço e de uma troca de tipo. **Feita em 01/12 (sem migration; instruções .f50):** saíram as marcas "já mudou os itens"

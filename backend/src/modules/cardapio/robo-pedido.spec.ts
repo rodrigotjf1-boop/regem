@@ -391,6 +391,26 @@ describe('o pagamento', () => {
     expect(formaDitaNaPorta(m, 'entrega', 'dinheiro troco xx')).not.toHaveProperty('troco');
   });
 
+  it('C14 P1b: com o Pix agora liberado, "pix" e "pix 20 + dinheiro" viram a parte do Pix; a loja sem Pix e dois Pix, não', () => {
+    const m: any = { loja: { pagamentos: ['pix', 'entrega'] } };
+    expect(formaDitaNaPorta(m, 'entrega', 'pix', { comPix: true })).toEqual({ ok: true, partes: [{ forma: 'pix', meio: null, valor: null }] });
+    expect(formaDitaNaPorta(m, 'entrega', 'pix 20 + dinheiro troco 50', { comPix: true })).toEqual({
+      ok: true,
+      partes: [
+        { forma: 'pix', meio: null, valor: 20 },
+        { forma: 'entrega', meio: 'dinheiro', valor: null },
+      ],
+      troco: 50,
+    });
+    expect(formaDitaNaPorta(m, 'entrega', 'pix', { comPix: false })).toMatchObject({ ok: false, motivo: 'pix' });
+    expect(formaDitaNaPorta({ loja: { pagamentos: ['entrega'] } }, 'entrega', 'pix', { comPix: true })).toMatchObject({
+      ok: false,
+      motivo: 'pix',
+      mensagem: 'A loja não está recebendo Pix agora. Ofereça as formas da lista.',
+    });
+    expect(formaDitaNaPorta(m, 'entrega', 'pix 10 + pix', { comPix: true })).toMatchObject({ ok: false, motivo: 'duas' });
+  });
+
   it('F5: troco só no dinheiro; "não preciso" em texto; "pagar na entrega" sem meio pergunta dinheiro ou cartão', () => {
     expect(precisaDeTroco({ forma: 'entrega', meio: 'dinheiro', trocoPara: null, semTroco: false })).toBe(true);
     expect(precisaDeTroco({ forma: 'entrega', meio: 'cartao', trocoPara: null, semTroco: false })).toBe(false);

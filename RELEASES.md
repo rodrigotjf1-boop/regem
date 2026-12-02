@@ -13,6 +13,12 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **C14, fase P1b-1 — o Pix agora do pagamento pelo atendente (02/12; sem migration) + as correções FIN-R14-01 e FIN-R14-06
+  da auditoria do Financeiro na P1a.** O cliente que ia pagar na entrega paga tudo ou uma parte no Pix pela conversa (o mesmo
+  Pix de 10 minutos do item novo); pago, a parte vira pré-paga e a via "PEDIDO ALTERADO" diz "PAGO NO PIX" / "NAO COBRAR";
+  vencido, como estava. A encomenda antiga com o sinal numa parcela só deixa de ser "já paga" (ERR-1145); o recado ao
+  entregador da forma nova só sai com a loja tendo aplicado (ERR-1146). **Vai no `.zip`:** o servidor da loja aplica a forma
+  com o Pix pago (`pagoNaHora` na pedida) e a quitação pelo saldo reconciliado; nada pede `.exe`.
 - **Auditoria de Integrações, rodadas 2 e 3 — num PR único (01/12; mig 540; ERR-1124 a ERR-1144; regras V159 e V160).** A
   rodada 2 nunca tinha sido tratada; a 3 traz os 11 achados dela, os 5 parciais da rodada 1 e 4 novos. Cardápio Web: o aviso
   responde 200 só com o pedido gravado ou guardado como pendência (antes 201 e `{ok:true}` com a gravação falhando), o detalhe
