@@ -723,6 +723,12 @@ export const distApi = {
   misterAvaliacoes: () => distReq('/distribuicao/mister/avaliacoes'),
   misterAvaliacao: (id: string) => distReq(`/distribuicao/mister/avaliacoes/${encodeURIComponent(id)}`),
   rodarAvaliacaoDoMister: () => distReq('/distribuicao/mister/avaliacoes', { method: 'POST', body: '{}' }),
+  // A avaliação automática do atendente virtual (Q1; mig 543): as rodadas com o portão, uma com os casos e rodar (gasta a chave da DMS).
+  atendenteAvaliacoes: () => distReq('/distribuicao/atendente/avaliacoes'),
+  atendenteAvaliacao: (id: string) => distReq(`/distribuicao/atendente/avaliacoes/${encodeURIComponent(id)}`),
+  rodarAvaliacaoDoAtendente: () => distReq('/distribuicao/atendente/avaliacoes', { method: 'POST', body: '{}' }),
+  // O uso do atendente por empresa (D3 do desempenho): os últimos 7 ou 30 dias, só números.
+  usoDoAtendente: (dias: 7 | 30) => distReq(`/distribuicao/atendente/uso?dias=${dias}`),
   // M2b (mig 435): as instruções candidatas — o estado, pedir ao Mentor, a volta, avaliar, publicar e descartar.
   misterInstrucoes: () => distReq('/distribuicao/mister/instrucoes'),
   pedirCandidataAoMentor: () => distReq('/distribuicao/mister/instrucoes/candidata', { method: 'POST', body: '{}' }),

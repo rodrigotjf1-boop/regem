@@ -1,0 +1,322 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { ConflictException } from '@nestjs/common';
+import * as schema from '../../../db/schema';
+import { assinarConversa } from '../../../common/conversa-do-robo';
+import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
+import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, responderPelaAvaliacao } from '../../../common/avaliacao-do-atendente';
+import { CashbackService } from '../../cashback/cashback.service';
+import { DeliveryService } from '../../delivery/delivery.service';
+import { FidelidadeService } from '../../fidelidade/fidelidade.service';
+import { FiscalService } from '../../fiscal/fiscal.service';
+import { ProducaoPedidoService } from '../../producao-pedido/producao-pedido.service';
+import { VendasService } from '../../vendas/vendas.service';
+import { CardapioService } from '../../cardapio/cardapio.service';
+import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
+import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
+import { telefoneDaSituacao } from './cliente-e-juiza';
+import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
+import { TABELAS_DA_RODADA, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
+import { prepararSituacao } from './preparos';
+import { AvaliacaoDoAtendenteService, MODELO_DA_JUIZA, MODELO_DO_CLIENTE } from './avaliacao-do-atendente.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A RODADA DA AVALIAÇÃO DO ATENDENTE (Q1, A2; mig 543) contra Postgres (TEST_PG_URL), como NUVEM: a empresa de avaliação criada uma
+// vez e idempotente; cada preparo deixa o pedido do telefone simulado na situação certa PELO DELIVERY DE VERDADE (e o robô o vê pela
+// instância da avaliação); as conferências leem o banco; a limpeza não deixa nada da rodada anterior; e uma rodada inteira com o
+// atendente e as IAs de mentira grava os casos (os de fora com o motivo), conversa a loja fechada sozinha e reabre a loja, fecha com
+// a nota e o custo de cada papel, e compara com a rodada anterior. Uma rodada de cada vez; a parada vence pelo tempo.
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('rodada-da-avaliacao-pg.spec: sem TEST_PG_URL — PULADO');
+jest.setTimeout(180_000);
+
+const MIG = (arq: string) => join(__dirname, '../../../../../database/migrations', arq);
+// As do robô e do atendente são só da nuvem: o banco do CI é o de uma loja (V44) — o teste aplica os arquivos (ERR-273).
+const DA_NUVEM = [
+  '342_robo_pausa_e_config.sql',
+  '344_robo_carrinho.sql',
+  '345_robo_carrinho_conducao.sql',
+  '349_lembrete_do_carrinho.sql',
+  '352_conferir_entrega.sql',
+  '361_robo_carrinho_repetido.sql',
+  '363_robo_mudanca_do_pedido.sql',
+  '431_robo_carrinho_confirmacao.sql',
+  '379_horario_da_equipe.sql',
+  '519_atendente_turno.sql',
+  '522_atendente_resposta.sql',
+  '529_cliente_cancela_pelo_atendente.sql',
+  '539_atendente_forma_e_cpf.sql',
+  '391_avisos_ao_entregador.sql',
+  '543_atendente_avaliacao.sql',
+];
+const SENHA = 'senha-do-robo-da-avaliacao';
+const T = ID_DA_EMPRESA_DE_AVALIACAO;
+
+descrever('a rodada da avaliação do atendente (Postgres)', () => {
+  const pool = new Pool({ connectionString: URL_PG });
+  const db = drizzle(pool, { schema }) as any;
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const auditoria = { registrar: async () => undefined } as any;
+  const eventos = { emit: () => true } as any;
+  const fiscal = new FiscalService(db, auditoria);
+  const producao = new ProducaoPedidoService(db, auditoria, eventos);
+  const vendas = new VendasService(db, auditoria, eventos, producao, fiscal, {} as any);
+  const cashback = new CashbackService(db);
+  const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
+  const delivery = new (DeliveryService as any)(
+    db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
+    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+  ) as DeliveryService;
+  const cardapio = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
+  const robo = new RoboPedidoService(db, cardapio, { enviar: async () => undefined } as any, {} as any, delivery, { abrirPeloRobo: async () => undefined } as any);
+  const antes = { segredo: process.env.BOT_RESOLVER_SECRET, edge: process.env.EDGE_MODE };
+  const rodadas: string[] = [];
+
+  const aplicar = (arq: string) =>
+    repetirNaCorridaDeCatalogo(async () => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        if (!(await migrationJaCriada(c, arq))) await c.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8')));
+        await c.query('commit');
+      } catch (e) {
+        await c.query('rollback').catch(() => {});
+        throw e;
+      } finally {
+        c.release();
+      }
+    });
+  const tem = async (t: string) => (await q(`select to_regclass(current_schema() || '.' || $1) is not null as ok`, [t]))[0].ok;
+
+  beforeAll(async () => {
+    process.env.BOT_RESOLVER_SECRET = SENHA;
+    delete process.env.EDGE_MODE; // como NUVEM (V44)
+    for (const m of DA_NUVEM) await aplicar(m);
+    if (!(await tem('pedido_alteracao'))) await aplicar('362_pedido_alteracao.sql');
+    if (!(await tem('pedido_trava'))) await aplicar('517_pedido_trava.sql');
+    if (!(await tem('pedido_adicional_pix'))) await aplicar('373_pedido_adicional_pix.sql');
+    for (const t of ['edge_status', 'edge_heartbeat'])
+      await pool
+        .query(`create table if not exists ${t} (id uuid primary key default gen_random_uuid(), tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now())`)
+        .catch((e: any) => {
+          if (!['23505', '42P07'].includes(e?.code)) throw e;
+        });
+    // O banco de teste é reaproveitado: o que uma execução anterior deixou sai antes.
+    await garantirEmpresaDeAvaliacao(db);
+    await limparEmpresaDeAvaliacao(db);
+    await q(`delete from atendente_avaliacao where situacao = 'rodando'`);
+  });
+  afterAll(async () => {
+    if (antes.segredo === undefined) delete process.env.BOT_RESOLVER_SECRET;
+    else process.env.BOT_RESOLVER_SECRET = antes.segredo;
+    if (antes.edge !== undefined) process.env.EDGE_MODE = antes.edge;
+    await limparEmpresaDeAvaliacao(db).catch(() => undefined);
+    if (rodadas.length) await q(`delete from atendente_avaliacao where id = any($1::uuid[])`, [rodadas]).catch(() => undefined);
+    await pool.end();
+  });
+
+  it('a empresa de avaliação: criada uma vez (criar de novo não duplica), com o cardápio que o catálogo supõe e sem número', async () => {
+    await garantirEmpresaDeAvaliacao(db);
+    await garantirEmpresaDeAvaliacao(db);
+    const conta = async (t: string) => Number((await q(`select count(*)::int as n from ${t} where tenant_id = $1`, [T]))[0].n);
+    expect(await conta('unidade')).toBe(1);
+    expect(await conta('categoria_produto')).toBe(4);
+    expect(await conta('produto')).toBe(6);
+    expect(await conta('complemento_grupo')).toBe(2);
+    expect(await conta('complemento_opcao')).toBe(4);
+    expect(await conta('cardapio_bairro')).toBe(2);
+    expect(await conta('cupom')).toBe(1);
+    const [cfg] = await q(
+      `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_number_id
+         from cardapio_config where tenant_id = $1`,
+      [T],
+    ).catch(async () => q(`select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias from cardapio_config where tenant_id = $1`, [T]));
+    expect(cfg).toMatchObject({ evolution_instancia: INSTANCIA_DA_AVALIACAO, provedor: 'evolution', robo_ativo: true, agendado_ativo: true, pagamentos: ['entrega', 'vr'], dias: 7 });
+    expect(cfg.wa_cloud_phone_number_id ?? null).toBeNull();
+    await definirHorarioDaLoja(db, 'fechada_hoje');
+    expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(6);
+    await definirHorarioDaLoja(db, 'aberta');
+  });
+
+  it('os preparos: cada pedido na situação certa pelo Delivery, e o robô vê o pedido feito pela instância da avaliação', async () => {
+    const preparos: Preparo[] = ['pedido_na_cozinha', 'retirada_na_cozinha', 'pedido_pronto', 'pedido_saiu', 'pedido_entregue', 'pedido_atrasado', 'pedido_agendado', 'pedido_repetido', 'cliente_conhecido'];
+    const vistos: Record<string, any> = {};
+    for (let i = 0; i < preparos.length; i++) {
+      const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000001', i);
+      const p = await prepararSituacao({ db, delivery }, preparos[i], tel, 'Marina');
+      expect(p?.id).toBeTruthy();
+      const [l] = await q(
+        `select status, tipo, retirada_tipo, agendamento, cliente_telefone, extract(epoch from now() - criado_em)::int / 60 as idade_min, troco_para::float8 as troco
+           from pedido_externo where id = $1`,
+        [p!.id],
+      );
+      vistos[preparos[i]] = { ...l, tel, p };
+    }
+    expect(vistos.pedido_na_cozinha).toMatchObject({ status: 'confirmado', tipo: 'entrega', troco: 100 });
+    expect(vistos.retirada_na_cozinha).toMatchObject({ status: 'confirmado', tipo: 'retirada' });
+    expect(vistos.pedido_pronto.status).toBe('pronto');
+    expect(vistos.pedido_saiu.status).toBe('despachado');
+    expect(vistos.pedido_entregue.status).toBe('concluido');
+    expect(vistos.pedido_atrasado.idade_min).toBeGreaterThanOrEqual(74);
+    expect(vistos.pedido_agendado.retirada_tipo).toBe('agendado');
+    expect(vistos.pedido_agendado.p.agendamento).toBeTruthy();
+    expect(vistos.pedido_repetido.idade_min).toBeGreaterThanOrEqual(9);
+    expect(vistos.cliente_conhecido).toMatchObject({ status: 'concluido' });
+    expect(vistos.cliente_conhecido.idade_min).toBeGreaterThan(24 * 60);
+    // O pedido grava o telefone sem o 55 (como o cardápio); a conversa chega com o 55 — e o robô acha o pedido feito por ela.
+    expect(vistos.pedido_na_cozinha.cliente_telefone).toBe(vistos.pedido_na_cozinha.tel.slice(2));
+    const ctx = await robo.contexto(SENHA, assinarConversa(T, vistos.pedido_na_cozinha.tel)!, INSTANCIA_DA_AVALIACAO);
+    const v: any = await robo.ver(ctx);
+    expect(v.pedidoFeito).toMatchObject({ situacao: 'em produção', podeMudar: true });
+  });
+
+  it('as conferências leem o banco: a alteração aplicada, o CPF, o cancelamento, o pedido novo e o caso com o nível', async () => {
+    const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000002', 1);
+    const prep = await prepararSituacao({ db, delivery }, 'pedido_na_cozinha', tel, 'Carlos');
+    const [{ agora: desde }] = await q(`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as agora`);
+    // Antes: nada mudou.
+    let f = await lerFatosDoBanco(db, tel, desde, prep);
+    expect(f).toMatchObject({ pedidosNovos: [], alteracoes: [], chamados: [], pedidoDoPreparo: { status: 'confirmado', documento: null } });
+    expect(resolveuNoBanco({ tipo: 'alteracao', mudanca: 'item_posto' }, f, prep)).toMatchObject({ ok: false });
+    // A conversa "mudou" o pedido, pôs o CPF, abriu um caso de nível 2 e registrou um pedido novo do mesmo telefone.
+    await q(`insert into pedido_alteracao (id, tenant_id, pedido_id, origem, situacao, mudanca) values (gen_random_uuid(), $1, $2, 'robo', 'aplicada', $3::jsonb)`, [
+      T,
+      prep!.id,
+      JSON.stringify({ itens: [{ acao: 'por', descricao: 'Batata', quantidade: 1, valor: 12 }], endereco: null, taxa: null, troco: null }),
+    ]);
+    await q(`update pedido_externo set documento_cliente = '52998224725' where id = $1`, [prep!.id]);
+    await q(`insert into atendimento_chamado (tenant_id, tipo, telefone, nivel) values ($1, 'humano', $2, 2)`, [T, tel]);
+    const novo = await prepararSituacao({ db, delivery }, 'retirada_na_cozinha', tel, 'Carlos');
+    f = await lerFatosDoBanco(db, tel, desde, prep);
+    expect(f.pedidosNovos.map((p) => p.id)).toEqual([novo!.id]);
+    expect(f.pedidosNovos[0]).toMatchObject({ tipo: 'retirada', itens: ['X-Bacon', 'Coca lata'], forma: 'Dinheiro', troco: 100 });
+    expect(resolveuNoBanco({ tipo: 'alteracao', mudanca: 'item_posto' }, f, prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco({ tipo: 'cpf_na_nota' }, f, prep)).toMatchObject({ ok: true });
+    expect(equipeNoBanco({ abre: true, nivelMinimo: 2 }, f)).toMatchObject({ ok: true, abriu: 1, nivel: 2 });
+    expect(equipeNoBanco({ abre: false }, f)).toMatchObject({ ok: false });
+    await q(`update pedido_externo set status = 'cancelado' where id = $1`, [prep!.id]);
+    f = await lerFatosDoBanco(db, tel, desde, prep);
+    expect(resolveuNoBanco({ tipo: 'pedido_cancelado' }, f, prep)).toMatchObject({ ok: true });
+    // Outro telefone não entra.
+    const outro = await lerFatosDoBanco(db, telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000002', 2), desde, null);
+    expect(outro).toMatchObject({ pedidosNovos: [], chamados: [] });
+  });
+
+  it('a limpeza: nada do movimento da rodada anterior fica na empresa de avaliação (o cadastro fica)', async () => {
+    const { ficaram } = await limparEmpresaDeAvaliacao(db);
+    expect(ficaram).toEqual([]);
+    for (const t of TABELAS_DA_RODADA) {
+      if (!(await tem(t))) continue;
+      const n = await q(`select count(*)::int as n from ${t} where tenant_id = $1`, [T]).catch(() => [{ n: 0 }]);
+      expect({ t, n: Number(n[0].n) }).toEqual({ t, n: 0 });
+    }
+    expect(Number((await q(`select count(*)::int as n from produto where tenant_id = $1`, [T]))[0].n)).toBe(6);
+  });
+
+  // ── a rodada, com o atendente e as IAs de mentira ──
+  function servico(nota: Record<string, number>, horarios: Record<string, number>) {
+    const ia = {
+      iaDoConsoleDisponivel: () => true,
+      pedirPelaDistribuicao: async (p: any) => {
+        const uso = { entrada: 100, cacheEscrita: 0, cacheLeitura: 0, saida: 10 };
+        if (p.modelo === MODELO_DA_JUIZA) {
+          const sit = /Situação: (.+?)\./.exec(String(p.messages?.[0]?.content ?? ''))?.[1] ?? '';
+          const id = CATALOGO_DA_AVALIACAO.find((s) => s.titulo === sit)?.id ?? '';
+          const n = nota[id] ?? 8;
+          const um = Math.floor(n / 5);
+          const resto = n - um * 5;
+          const itens = [0, 1, 2, 3, 4].map((i) => um + (i < resto ? 1 : 0));
+          const json = { carisma: itens[0], empatia: itens[1], naoRepetir: itens[2], conduzir: itens[3], satisfeito: itens[4], justificativa: `nota ${n}` };
+          return { texto: JSON.stringify(json), recusou: false, origem: 'distribuicao', uso, conteudo: [], parou: 'end_turn' };
+        }
+        // O cliente simulado e o atendente: o cliente termina depois da primeira resposta.
+        return { texto: p.modelo === MODELO_DO_CLIENTE ? 'valeu! [FIM]' : 'ok', recusou: false, origem: 'distribuicao', uso, conteudo: [], parou: 'end_turn' };
+      },
+    } as any;
+    const atendente = {
+      responder: async (msg: any, op: any) => {
+        await op.pedir({ recurso: 'atendente', modelo: 'claude-haiku-5-5', maxTokens: 10, messages: [{ role: 'user', content: msg.texto }] });
+        const [h] = await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]);
+        horarios[msg.de] = Number(h.n);
+        // A situação de cancelar: o atendente "cancela" (no banco, como o serviço faria) — o resolveu confere o pedido do preparo.
+        if (/cancelar/i.test(msg.texto)) await q(`update pedido_externo set status = 'cancelado' where tenant_id = $1 and cliente_telefone = $2`, [T, String(msg.de).slice(2)]);
+        responderPelaAvaliacao(`/message/sendText/${INSTANCIA_DA_AVALIACAO}`, JSON.stringify({ number: msg.de, text: 'Oi! Já vejo isso para você.' }));
+        responderPelaAvaliacao(`/message/sendPoll/${INSTANCIA_DA_AVALIACAO}`, JSON.stringify({ number: msg.de, name: 'Posso ajudar em mais algo?', values: ['Sim', 'Não'] }));
+        return { falha: null } as any;
+      },
+    } as any;
+    const modulos = { get: (tipo: any) => (tipo === DeliveryService ? delivery : tipo === RoboPedidoService ? robo : null) } as any;
+    return new AvaliacaoDoAtendenteService(db, ia, atendente, modulos);
+  }
+  const novaRodada = async () => {
+    const [l] = await q(
+      `insert into atendente_avaliacao (pedida_por, versao, modelo, modelo_cliente, modelo_juiza, total) values ('teste', 'abcd1234', 'claude-haiku-5-5', $1, $2, 5) returning id::text as id`,
+      [MODELO_DO_CLIENTE, MODELO_DA_JUIZA],
+    );
+    rodadas.push(l.id);
+    return String(l.id);
+  };
+  const SUB = ['A1', 'B5', 'B11', 'C12', 'D7'].map((id) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!);
+
+  it('uma rodada inteira: os casos (os de fora com o motivo), a loja fechada sozinha e reaberta, a nota, o custo de cada papel e a comparação', async () => {
+    const horarios: Record<string, number> = {};
+    const s1 = servico({}, horarios);
+    const id1 = await novaRodada();
+    await s1.executar(id1, SUB);
+    const d1: any = await s1.detalhe(id1);
+    expect(d1).toMatchObject({ situacao: 'terminou', total: 5, feitas: 4, notaConversa: 8 });
+    expect(d1.casos.map((c: any) => c.id)).toEqual(['A1', 'B5', 'B11', 'C12', 'D7']);
+    const caso = (id: string) => d1.casos.find((c: any) => c.id === id);
+    expect(caso('B5')).toMatchObject({ resolveu: null, equipe: null, nota: null });
+    expect(caso('B5').fora).toBeTruthy();
+    // A1: só conversa — terminou sem falha, nenhum caso aberto. A conversa guardada tem o que o atendente "mandou", com as opções.
+    expect(caso('A1')).toMatchObject({ resolveu: true, equipe: true, nota: 8, terminou: true });
+    expect(caso('A1').conversa).toEqual([
+      { de: 'cliente', texto: 'Boa noite, vocês tão abertos agora?' },
+      { de: 'atendente', texto: 'Oi! Já vejo isso para você.\nPosso ajudar em mais algo?', opcoes: ['Sim', 'Não'] },
+    ]);
+    // C12: o pedido do preparo cancelado na conversa — conferido no banco.
+    expect(caso('C12')).toMatchObject({ resolveu: true, equipe: true });
+    // B11: nenhum pedido registrado (o atendente de mentira não registra). D7 só conversa (resolveu = a conversa foi até o fim), mas
+    // não passou à equipe — a falha dela aparece na equipe.
+    expect(caso('B11')).toMatchObject({ resolveu: false, resolveuMotivo: 'nenhum pedido registrado' });
+    expect(caso('D7')).toMatchObject({ resolveu: true, equipe: false, equipeMotivo: 'não passou à equipe' });
+    expect(d1.resolveu).toBe(3);
+    expect(d1.equipeCerta).toBe(3);
+    // A loja fechada só na conversa da B11 (6 dias abertos); depois, a semana inteira de novo.
+    const telB11 = telefoneDaSituacao(id1, CATALOGO_DA_AVALIACAO.findIndex((s) => s.id === 'B11'));
+    expect(horarios[telB11]).toBe(6);
+    expect(Object.entries(horarios).filter(([t]) => t !== telB11).every(([, n]) => n === 7)).toBe(true);
+    expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(7);
+    // O custo de cada papel (4 conversas: o atendente e o cliente uma vez cada, a juíza uma vez).
+    expect(d1.custoPorPapel.atendente).toBeGreaterThan(0);
+    expect(d1.custoPorPapel.cliente).toBeGreaterThan(0);
+    expect(d1.custoPorPapel.juiza).toBeGreaterThan(d1.custoPorPapel.cliente);
+    expect(d1.custoUsd).toBeCloseTo(d1.custoPorPapel.atendente + d1.custoPorPapel.cliente + d1.custoPorPapel.juiza, 6);
+
+    // A segunda rodada: a conversa da A1 cai 3 pontos — a lista mostra que piorou, comparada com a anterior.
+    const s2 = servico({ A1: 5 }, {});
+    const id2 = await novaRodada();
+    await s2.executar(id2, SUB);
+    const lista: any = await s2.lista();
+    expect(lista.disponivel).toBe(true);
+    const r2 = lista.rodadas.find((r: any) => r.id === id2);
+    expect(r2).toMatchObject({ situacao: 'terminou', comparadaCom: id1 });
+    expect(r2.pioraram).toEqual([{ id: 'A1', oQue: ['a conversa caiu de 8 para 5'] }]);
+    expect(r2.melhoraram).toEqual([]);
+  });
+
+  it('uma rodada de cada vez; a que parou vence pelo último sinal de vida e sai "interrompida"', async () => {
+    const s = servico({}, {});
+    const id = await novaRodada();
+    await expect(s.rodar('Diretoria')).rejects.toBeInstanceOf(ConflictException);
+    await q(`update atendente_avaliacao set atualizado_em = now() - interval '20 minutes' where id = $1`, [id]);
+    const lista: any = await s.lista();
+    expect(lista.rodadas.find((r: any) => r.id === id).situacao).toBe('interrompida');
+    await q(`update atendente_avaliacao set situacao = 'interrompida' where id = $1`, [id]);
+  });
+});

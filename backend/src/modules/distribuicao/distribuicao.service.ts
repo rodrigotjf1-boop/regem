@@ -19,6 +19,7 @@ import { assinaturaConfere, mensagemV1, mensagemV2 } from '../../common/update-a
 import { exigirBooleano } from '../../common/exigir';
 import { segredoDaDistribuicao } from './segredo-da-distribuicao';
 import { inserirAuditoriaDaDistribuicao } from './distribuicao-auditoria';
+import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../common/avaliacao-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -176,6 +177,8 @@ export class DistribuicaoService {
       left join lateral (
         select * from ativacao a2 where a2.tenant_id = e.id order by a2.criado_em desc limit 1
       ) av on true
+      -- A empresa de avaliação do atendente (Q1) é da distribuição, nunca um cliente: fica fora da lista.
+      where e.id <> ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid
       order by e.nome`);
     return r.rows ?? r;
   }
@@ -246,6 +249,7 @@ export class DistribuicaoService {
       left join lateral (
         select versao, recebido_em from edge_status hb where hb.tenant_id = e.id order by hb.recebido_em desc limit 1
       ) h on true
+      where e.id <> ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid
       order by e.nome`);
     return r.rows ?? r;
   }

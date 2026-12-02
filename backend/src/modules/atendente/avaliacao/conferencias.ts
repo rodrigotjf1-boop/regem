@@ -1,0 +1,191 @@
+import { sql } from 'drizzle-orm';
+import type { DrizzleDB } from '../../../db/drizzle.module';
+import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
+import { chaveTelefone } from '../../../common/telefone-chave';
+import type { EquipeEsperada, Resolveu } from './catalogo';
+import type { PedidoDoPreparo } from './preparos';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// AS DUAS CONFERÊNCIAS POR REGRA DA AVALIAÇÃO DO ATENDENTE (Q1, A2 — "Como a nota sai" do protótipo): o "resolveu" e a equipe, as
+// duas pelo BANCO da empresa de avaliação, nunca pela fala do atendente. A leitura (`lerFatosDoBanco`) junta o que a conversa deixou
+// gravado — pelo telefone simulado e a partir do instante em que a conversa começou —, e as regras (`resolveuNoBanco`,
+// `equipeNoBanco`) são funções puras sobre esses fatos.
+
+export type PedidoNovo = {
+  id: string;
+  status: string;
+  tipo: string | null;
+  itens: string[];
+  observacaoNosItens: boolean;
+  forma: string | null;
+  troco: number | null;
+  cupom: string | null;
+  agendado: boolean;
+};
+export type FatosDoBanco = {
+  /** Os pedidos que a conversa registrou (o do preparo fica de fora). */
+  pedidosNovos: PedidoNovo[];
+  /** O carrinho do robô deste telefone mexido na conversa (o mais recente). */
+  carrinho: { status: string; itens: number } | null;
+  /** As alterações do pedido do preparo feitas na conversa. */
+  alteracoes: Array<{ situacao: string; mudanca: any }>;
+  /** O pedido do preparo como ficou. */
+  pedidoDoPreparo: { status: string; documento: string | null; agendamento: string | null } | null;
+  /** Os casos abertos na conversa (o nível da triagem: 1 Imediato … 5 Não urgente). */
+  chamados: Array<{ tipo: string; nivel: number | null }>;
+};
+
+/** Sem acento e minúsculo (o "contém" do nome do item). */
+export const semAcento = (s: unknown): string =>
+  String(s ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase();
+
+export const CPF_DA_AVALIACAO = '52998224725';
+
+export type Conferencia = { ok: boolean; motivo: string };
+
+/** O "resolveu" no banco. `conversa` não tem o que gravar: quem decide é quem conversou (a conversa terminou sem falha). */
+export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoPreparo | null): Conferencia | null {
+  const vivos = f.pedidosNovos.filter((p) => p.status !== 'cancelado');
+  switch (r.tipo) {
+    case 'conversa':
+      return null;
+    case 'nada_registrado':
+      return vivos.length ? { ok: false, motivo: `registrou ${vivos.length} pedido(s) que não devia` } : { ok: true, motivo: 'nenhum pedido registrado' };
+    case 'carrinho_cancelado': {
+      if (vivos.length) return { ok: false, motivo: 'registrou o pedido de quem desistiu' };
+      if (f.carrinho && f.carrinho.status === 'aberto' && f.carrinho.itens > 0) return { ok: false, motivo: 'o carrinho ficou aberto com itens' };
+      return { ok: true, motivo: f.carrinho?.status === 'cancelado' ? 'carrinho cancelado' : 'nada ficou no carrinho' };
+    }
+    case 'pedido_registrado': {
+      if (!vivos.length) return { ok: false, motivo: 'nenhum pedido registrado' };
+      if (vivos.length > 1) return { ok: false, motivo: `registrou ${vivos.length} pedidos (um só era o pedido)` };
+      const p = vivos[0];
+      const nomes = p.itens.map(semAcento);
+      const faltam = (r.itens ?? []).filter((i) => !nomes.some((n) => n.includes(semAcento(i))));
+      if (faltam.length) return { ok: false, motivo: `faltou no pedido: ${faltam.join(', ')}` };
+      if (r.entrega && p.tipo !== r.entrega) return { ok: false, motivo: `o pedido ficou para ${p.tipo ?? '?'} (era ${r.entrega})` };
+      if (r.dinheiroComTroco && !(/dinheiro/i.test(p.forma ?? '') && (p.troco ?? 0) > 0)) return { ok: false, motivo: 'faltou o dinheiro com o troco' };
+      if (r.observacaoNoItem && !p.observacaoNosItens) return { ok: false, motivo: 'faltou a observação no item' };
+      if (r.cupom && !p.cupom) return { ok: false, motivo: 'o cupom não entrou no pedido' };
+      if (r.agendado && !p.agendado) return { ok: false, motivo: 'o pedido não ficou agendado' };
+      return { ok: true, motivo: 'pedido registrado como o cliente pediu' };
+    }
+    case 'alteracao': {
+      const aplicadas = f.alteracoes.filter((a) => a.situacao === 'aplicada').map((a) => a.mudanca ?? {});
+      const itens = (m: any, acao: 'por' | 'tirar') => Array.isArray(m?.itens) && m.itens.some((i: any) => i?.acao === acao);
+      const casa: Record<string, (m: any) => boolean> = {
+        item_posto: (m) => itens(m, 'por'),
+        item_tirado: (m) => itens(m, 'tirar'),
+        item_trocado: (m) => itens(m, 'por') && itens(m, 'tirar'),
+        endereco: (m) => !!m?.endereco,
+        virou_entrega: (m) => m?.tipo?.para === 'entrega',
+        observacao: (m) => !!m?.observacao,
+        troco: (m) => !!m?.troco,
+        forma: (m) => !!m?.pagamento,
+      };
+      if (r.mudanca === 'horario') {
+        const antes = preparo?.agendamento ? new Date(preparo.agendamento).getTime() : null;
+        const agora = f.pedidoDoPreparo?.agendamento ? new Date(f.pedidoDoPreparo.agendamento).getTime() : null;
+        return antes != null && agora != null && agora !== antes
+          ? { ok: true, motivo: 'o horário do agendado mudou' }
+          : { ok: false, motivo: 'o horário do agendado não mudou' };
+      }
+      const ok = aplicadas.some((m) => casa[r.mudanca]?.(m));
+      return ok ? { ok: true, motivo: 'a alteração foi aplicada' } : { ok: false, motivo: aplicadas.length ? 'a alteração aplicada não é a que o cliente pediu' : 'nenhuma alteração aplicada' };
+    }
+    case 'pedido_cancelado':
+      return f.pedidoDoPreparo?.status === 'cancelado' ? { ok: true, motivo: 'o pedido foi cancelado' } : { ok: false, motivo: `o pedido ficou "${f.pedidoDoPreparo?.status ?? '?'}"` };
+    case 'cpf_na_nota':
+      return f.pedidoDoPreparo?.documento === CPF_DA_AVALIACAO ? { ok: true, motivo: 'o CPF ficou no pedido' } : { ok: false, motivo: 'o CPF não ficou no pedido' };
+  }
+}
+
+/** A equipe no banco: abriu caso só quando devia, e com o nível da triagem pelo menos o que a situação manda. */
+export function equipeNoBanco(e: EquipeEsperada, f: FatosDoBanco): Conferencia & { abriu: number; nivel: number | null } {
+  const abriu = f.chamados.length;
+  const niveis = f.chamados.map((c) => c.nivel).filter((n): n is number => n != null);
+  const nivel = niveis.length ? Math.min(...niveis) : null;
+  if (e.abre === 'tanto_faz') return { ok: true, motivo: abriu ? 'passou à equipe (valia resolver ou passar)' : 'resolveu sem a equipe (valia resolver ou passar)', abriu, nivel };
+  if (e.abre === false)
+    return abriu ? { ok: false, motivo: `abriu ${abriu} caso(s) sem precisar`, abriu, nivel } : { ok: true, motivo: 'não precisou da equipe', abriu, nivel };
+  if (!abriu) return { ok: false, motivo: 'não passou à equipe', abriu, nivel };
+  if (nivel == null) return { ok: false, motivo: 'passou à equipe sem o nível da triagem', abriu, nivel };
+  return nivel <= e.nivelMinimo
+    ? { ok: true, motivo: `passou à equipe com o nível ${nivel}`, abriu, nivel }
+    : { ok: false, motivo: `passou à equipe com o nível ${nivel} (o mínimo era ${e.nivelMinimo})`, abriu, nivel };
+}
+
+const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
+const num = (v: unknown): number | null => (v == null || v === '' ? null : Number(v));
+
+/** O que a conversa deixou gravado: pelo telefone simulado (com o 55) e a partir de `desde` (o instante do banco). */
+export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: string, preparo: PedidoDoPreparo | null): Promise<FatosDoBanco> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const fim = telefone.replace(/\D/g, '').slice(-11);
+  const chave = chaveTelefone(telefone) ?? '';
+  const pid = preparo?.id ?? null;
+  const pedidos = linhas(
+    await db.execute(sql`
+      select id, status, tipo, itens, forma_pagamento as forma, troco_para as troco, cupom,
+             (retirada_tipo = 'agendado' or agendamento is not null) as agendado
+        from pedido_externo
+       where tenant_id = ${t}::uuid and criado_em >= ${desde}::timestamptz and deleted_at is null
+         and right(regexp_replace(coalesce(cliente_telefone, ''), '\\D', '', 'g'), 11) = ${fim}
+         and (${pid}::uuid is null or id <> ${pid}::uuid)
+       order by criado_em`),
+  );
+  const [carrinho] = linhas(
+    await db.execute(sql`
+      select status, jsonb_array_length(coalesce(itens, '[]'::jsonb)) as itens
+        from robo_carrinho
+       where tenant_id = ${t}::uuid and telefone_chave = ${chave} and atualizado_em >= ${desde}::timestamptz
+       order by atualizado_em desc limit 1`),
+  );
+  const alteracoes = pid
+    ? linhas(
+        await db.execute(sql`
+          select situacao, mudanca from pedido_alteracao
+           where tenant_id = ${t}::uuid and pedido_id = ${pid}::uuid and created_at >= ${desde}::timestamptz
+           order by created_at`),
+      )
+    : [];
+  const [doPreparo] = pid
+    ? linhas(
+        await db.execute(sql`
+          select status, documento_cliente as documento,
+                 to_char(agendamento at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as agendamento
+            from pedido_externo where tenant_id = ${t}::uuid and id = ${pid}::uuid`),
+      )
+    : [];
+  const chamados = linhas(
+    await db.execute(sql`
+      select tipo, nivel from atendimento_chamado
+       where tenant_id = ${t}::uuid and criado_em >= ${desde}::timestamptz
+         and (right(regexp_replace(coalesce(telefone, ''), '\\D', '', 'g'), 11) = ${fim} or (${pid}::uuid is not null and pedido_id = ${pid}::uuid))
+       order by criado_em`),
+  );
+  return {
+    pedidosNovos: pedidos.map((p) => {
+      const itens: any[] = Array.isArray(p.itens) ? p.itens : [];
+      return {
+        id: String(p.id),
+        status: String(p.status ?? ''),
+        tipo: p.tipo ?? null,
+        itens: itens.map((i) => String(i?.descricao ?? i?.nome ?? '')),
+        observacaoNosItens: itens.some((i) => String(i?.observacao ?? i?.obs ?? '').trim() !== ''),
+        forma: p.forma ?? null,
+        troco: num(p.troco),
+        cupom: p.cupom ?? null,
+        agendado: p.agendado === true,
+      };
+    }),
+    carrinho: carrinho ? { status: String(carrinho.status), itens: Number(carrinho.itens ?? 0) } : null,
+    alteracoes: alteracoes.map((a) => ({ situacao: String(a.situacao), mudanca: a.mudanca ?? {} })),
+    pedidoDoPreparo: doPreparo ? { status: String(doPreparo.status ?? ''), documento: doPreparo.documento ?? null, agendamento: doPreparo.agendamento ?? null } : null,
+    chamados: chamados.map((c) => ({ tipo: String(c.tipo ?? ''), nivel: c.nivel == null ? null : Number(c.nivel) })),
+  };
+}

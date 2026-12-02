@@ -2,6 +2,7 @@
 // quadro "O que mudou" da gaveta do pedido. O que mudou vem pronto do servidor (`pedido_alteracao`); a regra da
 // alteração está só lá (`backend/src/modules/pedido-alterado/pedido-alterado.ts`).
 import { hora } from '@/lib/atendimento';
+import { type FormaNaMudanca, resumoDaForma } from '@/lib/forma-na-alteracao';
 
 export type ItemDaMudanca = { acao: 'por' | 'tirar'; descricao: string; quantidade: number; valor: number };
 export type Mudanca = {
@@ -12,6 +13,8 @@ export type Mudanca = {
   // C9: a troca entre retirada e entrega e a observação para o entregador (ausentes nas alterações de antes).
   tipo?: { de: 'entrega' | 'retirada'; para: 'entrega' | 'retirada' } | null;
   observacao?: { de: string | null; nova: string; para: string } | null;
+  // C14: a forma de pagar na porta (o Pix agora, as duas formas) — ausente nas alterações de antes.
+  pagamento?: FormaNaMudanca | null;
 };
 
 /** "🏪 Retirada → 🛵 Entrega" (C9) — a troca de tipo no "O que mudou". */
@@ -81,7 +84,9 @@ export function resumoDaMudanca(m: Mudanca | null | undefined): string {
   }
   if (m.endereco) partes.push(`endereço novo: ${m.endereco.para}`);
   if (m.observacao) partes.push(`para o entregador: ${m.observacao.nova}`);
-  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao)
+  const forma = resumoDaForma(m.pagamento);
+  if (forma) partes.push(forma);
+  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao && !forma)
     partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
   return partes.join(' · ') || 'alteração';
 }

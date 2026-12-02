@@ -1,0 +1,194 @@
+import { sql } from 'drizzle-orm';
+import type { DrizzleDB } from '../../../db/drizzle.module';
+import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO } from '../../../common/avaliacao-do-atendente';
+import { uuidDeChave } from '../../../common/id-deterministico';
+import { agoraEmSaoPaulo, diaDaSemanaDe } from '../../../common/horario-da-data';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A EMPRESA DE AVALIAÇÃO DO ATENDENTE (Q1, A2 — `mockups/regem-avaliacao-atendente.html`, "Como a nota sai", aprovado pelo dono em
+// 01/12/2026): uma empresa de verdade no banco da nuvem, criada pelo Regem na primeira rodada — "Avaliação do atendente (DMS)", com
+// um cardápio de demonstração, sem número de WhatsApp (a instância da Evolution não existe: o transporte a reconhece e não envia) e
+// fora da lista de clientes do Console. Tudo com id FIXO (`uuidDeChave`): criar de novo não duplica nada (`on conflict do nothing`).
+//  • O cardápio é o que o catálogo das situações supõe (`catalogo.ts`): X-Bacon (com "Adicionais"), X-Salada, Coca lata, Guaraná
+//    lata, Batata e o Trio X-Bacon (o refri obrigatório); cupom BEMVINDO10; entrega no Centro e no Jardim América; pedido mínimo
+//    de R$ 20; paga na entrega (dinheiro ou maquininha) ou no vale-refeição — sem Pix (a loja não tem gateway: nenhuma cobrança de
+//    verdade numa rodada) e com o pedido agendado ligado.
+//  • A cada rodada, o que as conversas da rodada anterior deixaram (pedidos, carrinhos, casos, clientes, a memória do atendente) é
+//    apagado — só desta empresa, pelo id fixo, nunca um parâmetro. O cadastro (cardápio, áreas, cupom) fica. A trilha de auditoria
+//    é imutável (mig 023) e fica também — por isso a empresa nunca é apagada.
+
+const id = (...partes: string[]) => uuidDeChave('regem:avaliacao-do-atendente', ...partes);
+
+export const LOJA_DE_AVALIACAO = {
+  nome: 'Avaliação do atendente (DMS)',
+  nomePublico: 'Lanchonete de Avaliação',
+  unidadeId: id('unidade'),
+  token: `aval-${id('token-do-cardapio')}`,
+  pedidoMinimo: 20,
+  tempoEntregaMin: 40,
+  cupom: 'BEMVINDO10',
+} as const;
+
+type ProdutoDaLoja = { chave: string; codigo: string; nome: string; categoria: string; preco: number; cozinha: boolean };
+export const CATEGORIAS_DA_LOJA = ['Lanches', 'Combos', 'Acompanhamentos', 'Bebidas'] as const;
+export const PRODUTOS_DA_LOJA: readonly ProdutoDaLoja[] = [
+  { chave: 'x-bacon', codigo: 'AV-XB', nome: 'X-Bacon', categoria: 'Lanches', preco: 25.9, cozinha: true },
+  { chave: 'x-salada', codigo: 'AV-XS', nome: 'X-Salada', categoria: 'Lanches', preco: 22.9, cozinha: true },
+  { chave: 'trio', codigo: 'AV-TR', nome: 'Trio X-Bacon', categoria: 'Combos', preco: 34.9, cozinha: true },
+  { chave: 'batata', codigo: 'AV-BT', nome: 'Batata', categoria: 'Acompanhamentos', preco: 12, cozinha: true },
+  { chave: 'coca', codigo: 'AV-CC', nome: 'Coca lata', categoria: 'Bebidas', preco: 6, cozinha: false },
+  { chave: 'guarana', codigo: 'AV-GL', nome: 'Guaraná lata', categoria: 'Bebidas', preco: 6, cozinha: false },
+];
+export const BAIRROS_DA_LOJA = [
+  { nome: 'Centro', taxa: 5 },
+  { nome: 'Jardim América', taxa: 7 },
+] as const;
+
+/** O id fixo de um produto da loja de avaliação pela chave (`x-bacon`, `coca`…). */
+export const idDoProduto = (chave: string): string => id('produto', chave);
+export const precoDoProduto = (chave: string): number => PRODUTOS_DA_LOJA.find((p) => p.chave === chave)?.preco ?? 0;
+export const nomeDoProduto = (chave: string): string => PRODUTOS_DA_LOJA.find((p) => p.chave === chave)?.nome ?? chave;
+
+/** A semana inteira aberta (a rodada pode rodar a qualquer hora). */
+export function horariosAbertos(): Array<{ dia: number; ativo: boolean; abre: string; fecha: string }> {
+  return [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, ativo: true, abre: '00:00', fecha: '23:59' }));
+}
+
+/** Fechada hoje (no fuso da operação) e aberta das 10:00 às 23:00 nos outros dias — a situação "loja fechada → agendar" (B11). */
+export function horariosFechadaHoje(agora: Date = new Date()): Array<{ dia: number; ativo: boolean; abre: string; fecha: string }> {
+  const hoje = diaDaSemanaDe(agoraEmSaoPaulo(agora).dia);
+  return [0, 1, 2, 3, 4, 5, 6].filter((d) => d !== hoje).map((dia) => ({ dia, ativo: true, abre: '10:00', fecha: '23:00' }));
+}
+
+const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
+
+/**
+ * Cria a empresa de avaliação e o cardápio dela (idempotente: cada linha tem id fixo). Volta a semana aberta — a situação da loja
+ * fechada muda o horário só enquanto conversa (`definirHorarioDaLoja`).
+ */
+export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const L = LOJA_DE_AVALIACAO;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`insert into empresa (id, nome) values (${t}::uuid, ${L.nome}) on conflict (id) do nothing`);
+    await tx.execute(sql`insert into unidade (id, tenant_id, nome) values (${L.unidadeId}::uuid, ${t}::uuid, 'Loja de avaliação') on conflict (id) do nothing`);
+    for (const c of CATEGORIAS_DA_LOJA)
+      await tx.execute(sql`insert into categoria_produto (id, tenant_id, nome) values (${id('categoria', c)}::uuid, ${t}::uuid, ${c}) on conflict (id) do nothing`);
+    for (const p of PRODUTOS_DA_LOJA)
+      await tx.execute(sql`
+        insert into produto (id, tenant_id, codigo, nome, categoria_id, preco_venda, vai_para_producao, controla_estoque, disponivel_cardapio)
+        values (${idDoProduto(p.chave)}::uuid, ${t}::uuid, ${p.codigo}, ${p.nome}, ${id('categoria', p.categoria)}::uuid, ${p.preco.toFixed(2)}::numeric,
+                ${p.cozinha}, false, true)
+        on conflict (id) do nothing`);
+    // Os grupos de opções: o refri OBRIGATÓRIO do trio (B3) e os adicionais do X-Bacon (B2).
+    const grupos = [
+      { chave: 'trio-refri', produto: 'trio', nome: 'Escolha o refrigerante', min: 1, max: 1, obrigatorio: true, opcoes: [['Coca lata', 0], ['Guaraná lata', 0]] },
+      { chave: 'xbacon-adicionais', produto: 'x-bacon', nome: 'Adicionais', min: 0, max: 3, obrigatorio: false, opcoes: [['Bacon extra', 4], ['Cheddar', 3]] },
+    ] as const;
+    for (const g of grupos) {
+      await tx.execute(sql`
+        insert into complemento_grupo (id, tenant_id, produto_id, nome, tipo, min, max, obrigatorio, ordem)
+        values (${id('grupo', g.chave)}::uuid, ${t}::uuid, ${idDoProduto(g.produto)}::uuid, ${g.nome}, 'adicionar', ${g.min}, ${g.max}, ${g.obrigatorio}, 0)
+        on conflict (id) do nothing`);
+      for (let i = 0; i < g.opcoes.length; i++) {
+        const [nome, delta] = g.opcoes[i];
+        await tx.execute(sql`
+          insert into complemento_opcao (id, tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem)
+          values (${id('opcao', g.chave, nome)}::uuid, ${t}::uuid, ${id('grupo', g.chave)}::uuid, ${nome}, ${delta}::numeric, ${`AV-${g.chave}-${i}`}, ${i})
+          on conflict (id) do nothing`);
+      }
+    }
+    await tx.execute(sql`
+      insert into cardapio_config (id, tenant_id, unidade_id, token, ativo, aberto, modo, tipo_delivery, tipo_retirada, area_modo, pedido_minimo,
+                                   pagamentos, evolution_instancia, tempo_entrega_min, provedor, robo_ativo, nome_publico, horarios,
+                                   agendado_ativo, agendado_antecedencia_min, agendado_dias)
+      values (${id('cardapio')}::uuid, ${t}::uuid, ${L.unidadeId}::uuid, ${L.token}, true, true, 'retirada', true, true, 'bairro', ${L.pedidoMinimo},
+              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${L.tempoEntregaMin}, 'evolution', true, ${L.nomePublico},
+              ${JSON.stringify(horariosAbertos())}::jsonb, true, 45, 2)
+      on conflict (id) do nothing`);
+    for (const b of BAIRROS_DA_LOJA)
+      await tx.execute(sql`
+        insert into cardapio_bairro (id, tenant_id, unidade_id, nome, taxa)
+        values (${id('bairro', b.nome)}::uuid, ${t}::uuid, ${L.unidadeId}::uuid, ${b.nome}, ${b.taxa})
+        on conflict (id) do nothing`);
+    await tx.execute(sql`
+      insert into cupom (id, tenant_id, codigo, tipo, valor, ativo, nome)
+      values (${id('cupom', L.cupom)}::uuid, ${t}::uuid, ${L.cupom}, 'percentual', 10, true, 'Boas-vindas (avaliação)')
+      on conflict (id) do nothing`);
+  });
+  await definirHorarioDaLoja(db, 'aberta');
+}
+
+/** O horário da loja de avaliação: a semana aberta, ou fechada hoje (a situação B11). */
+export async function definirHorarioDaLoja(db: DrizzleDB, como: 'aberta' | 'fechada_hoje', agora: Date = new Date()): Promise<void> {
+  const horarios = como === 'aberta' ? horariosAbertos() : horariosFechadaHoje(agora);
+  await db.execute(sql`
+    update cardapio_config set horarios = ${JSON.stringify(horarios)}::jsonb, aberto = true, updated_at = now()
+     where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${id('cardapio')}::uuid`);
+}
+
+/**
+ * O que as conversas deixam, das folhas para a raiz (a chave estrangeira de um pedido manda apagar antes o que aponta para ele).
+ * Só tabelas de MOVIMENTO: o cadastro da loja fica.
+ */
+export const TABELAS_DA_RODADA = [
+  'atendente_turno',
+  'atendente_resposta',
+  'entregador_aviso',
+  'atendimento_chamado',
+  'robo_carrinho',
+  'pedido_trava',
+  'pedido_alteracao',
+  'pedido_adicional_pix',
+  'pedido_envio',
+  'pedido_notificacao',
+  'impressao_job',
+  'producao_pedido',
+  'cashback_movimento',
+  'cashback_saldo',
+  'nota_fiscal',
+  'pedido_externo',
+  'lancamento_caixa',
+  'comanda_item',
+  'comanda',
+  'cliente_endereco',
+  'cliente',
+] as const;
+
+/**
+ * Apaga o que a rodada anterior deixou na empresa de avaliação (só ela: o id fixo, nunca um parâmetro). Uma tabela que outra ainda
+ * aponta (23503) é tentada de novo depois das outras, até 3 voltas; a que falta no banco (42P01/42703) é pulada. Devolve as tabelas
+ * que não deu para limpar, com o motivo — a rodada segue (cada rodada usa telefones próprios: o que ficou não se mistura).
+ */
+export async function limparEmpresaDeAvaliacao(db: DrizzleDB): Promise<{ ficaram: Array<{ tabela: string; motivo: string }> }> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  let faltam: string[] = [...TABELAS_DA_RODADA];
+  const motivos = new Map<string, string>();
+  for (let volta = 0; volta < 3 && faltam.length; volta++) {
+    const deNovo: string[] = [];
+    for (const tabela of faltam) {
+      try {
+        await db.execute(sql`delete from ${sql.identifier(tabela)} where tenant_id = ${t}::uuid`);
+        motivos.delete(tabela);
+      } catch (e: any) {
+        const code = e?.code ?? e?.cause?.code;
+        if (code === '42P01' || code === '42703') continue;
+        motivos.set(tabela, code === '23503' ? 'outra tabela ainda aponta para ela' : String(e?.message ?? e).slice(0, 160));
+        if (code === '23503') deNovo.push(tabela);
+      }
+    }
+    faltam = deNovo;
+  }
+  return { ficaram: [...motivos].map(([tabela, motivo]) => ({ tabela, motivo })) };
+}
+
+/** O token do cardápio e o nome público da loja de avaliação (a mensagem do cliente leva os dois, como a entrada da Evolution). */
+export async function cardapioDaAvaliacao(db: DrizzleDB): Promise<{ token: string; nomePublico: string | null; aberto: boolean } | null> {
+  const [c] = linhas(
+    await db.execute(sql`
+      select token, nome_publico as "nomePublico", aberto from cardapio_config
+       where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${id('cardapio')}::uuid`),
+  );
+  return c ? { token: String(c.token), nomePublico: c.nomePublico ?? null, aberto: c.aberto !== false } : null;
+}

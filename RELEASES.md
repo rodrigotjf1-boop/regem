@@ -29,6 +29,9 @@
   — Estoque (contagem pelo dia da loja, leitura mais nova, intenção pendente), KDS e TV de senhas, Fila de impressão e perfis de
   cupom, o `sw.js` do quiosque, a pausa da 99 (a recusa da reabertura no painel) e o aceite automático dos canais (roda também no
   servidor da loja). O resto de Integrações (Cardápio Web, iFood, Open Delivery, Anota Aí, 99, Orzuni, publicar) é da nuvem.
+- **C14, fase P2 — a forma de pagar no "O que mudou" do painel (02/12; sem migration).** A gaveta do pedido mostra a forma
+  de antes e a de agora, a maquininha, o Pix pago e o "nada a cobrar". **Vai no `.zip`** (o painel servido pelo servidor da
+  loja); o app do entregador não muda (sem APK); nada pede `.exe`.
 - **C14, fase P1b-2 — o Pix ainda não pago vira pagamento na entrega pelo atendente (02/12; sem migration).** O cliente que
   não consegue pagar o Pix do pedido paga na entrega: o Pix é cancelado no banco antes (só com o banco confirmando) e o pedido vai
   para a loja; o Pix que caiu antes vale como pago. **Nada no `.zip`:** é só da nuvem (o servidor da loja recebe o pedido não
@@ -36,6 +39,17 @@
 - **Q1, fase A1 — o motor da avaliação automática do atendente (02/12; sem migration).** O canal que nunca envia (a empresa de
   avaliação no transporte da Evolution, no n8n do Delivery e no webhook do cliente), a IA da resposta injetável e o catálogo das
   65 situações. **Vai no `.zip` sem efeito na loja** (a trava só reconhece a empresa de avaliação, que é da nuvem); nada pede `.exe`.
+- **Q1, fase A2 — a rodada da avaliação do atendente pelo Console (02/12; mig 543, `@cloud-only`).** A empresa de avaliação de
+  verdade (o cardápio de demonstração, a limpeza a cada rodada), os preparos pelo Delivery, o cliente simulado e a juíza pela chave
+  da distribuição, as conferências no banco e as rotas da Diretoria. **Vai no `.zip` sem efeito na loja** (a rodada só roda na
+  nuvem e a 543 é pulada pelo servidor da loja); nada pede `.exe`.
+- **Q1, fase A3 — a aba "Atendente" no Console e o portão (02/12; sem migration).** A tela da avaliação (números, rodadas com a
+  comparação, a gaveta dos casos e a conversa) e o portão da versão no ar. Só o Console da distribuição: vai no `.zip` sem efeito
+  na loja; nada pede `.exe`.
+- **Desempenho do atendente, fases D2 e D3 — o contador diário e o uso por empresa no Console (02/12; mig 544, `@cloud-only`).**
+  As respostas dos Números do atendente (tempo, falhas, áudios) em qualquer período e por loja; o uso por empresa no Console.
+  **Pede `.exe`** só porque o `backend/edge/sync-daemon.mjs` passa a conhecer a tabela nova (`atendente_dia` em `SO_NUVEM`, V21);
+  o `.zip` leva o mesmo arquivo. Nada muda na loja: a tabela e a rotina são só da nuvem (a 544 é pulada pelo servidor da loja).
 - **Auditoria do Financeiro — ENCERRADA na rodada 15 (02/12); a pendência baixa FIN-R15-01 corrigida (sem migration; ERR-1150, LIC-740).**
   TEF: o NSU longo cujo corte em 64 caracteres terminava em espaço era gravado com o espaço, e o reenvio do mesmo comprovante (a
   1ª resposta perdida) dava 400 e ia à conciliação manual. Agora a normalização apara de novo depois do corte (idempotente).

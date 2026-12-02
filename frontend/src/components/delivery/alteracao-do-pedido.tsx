@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { linhaDaForma } from '@/lib/forma-na-alteracao';
 import {
   antesAgora,
   brl,
@@ -62,6 +63,8 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
   if (!ultima) return aviso;
   const m = ultima.mudanca;
   const itens = linhasDosItens(m);
+  // C14 P2: a forma de pagar na porta (o servidor manda o "de" e o "para" prontos).
+  const forma = linhaDaForma(m.pagamento);
   const vias = textoDasVias(ultima, dados.impressoras);
   const saiu = depoisQueSaiu(ultima);
   const a = ultima.antes;
@@ -77,7 +80,7 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
       </p>
       {ultima.pedidoDoCliente && <p className="mt-1 break-words text-xs text-muted-foreground">O cliente pediu: “{ultima.pedidoDoCliente}”</p>}
 
-      {(itens.length > 0 || m.endereco || m.tipo || m.observacao) && (
+      {(itens.length > 0 || m.endereco || m.tipo || m.observacao || forma) && (
         <div className="mt-2">
           <p className="text-xs font-semibold">O que mudou</p>
           <ul className="mt-1 space-y-0.5">
@@ -108,6 +111,13 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
                 📝 Para o entregador: <strong>{m.observacao.nova}</strong>
               </li>
             )}
+            {/* C14 P2 (protótipo `regem-forma-pagamento-cpf.html`, vista "Via, entregador e painel"): a forma de pagar. */}
+            {forma && (
+              <li className="break-words" data-alteracao-forma>
+                💳 Forma: {forma.de} → <strong>{forma.para}</strong>
+                {forma.detalhe ? <span className="block text-xs text-muted-foreground">{forma.detalhe}</span> : null}
+              </li>
+            )}
           </ul>
         </div>
       )}
@@ -136,7 +146,9 @@ export function AlteracaoDoPedido({ pedidoId, versao, silencioso }: { pedidoId: 
         <dt className="text-muted-foreground">Vias</dt>
         <dd>
           {saiu
-            ? 'nenhuma: o pedido já tinha saído (a equipe avisa o entregador pelo WhatsApp)'
+            ? forma
+              ? 'nenhuma: o pedido já tinha saído (o recado da forma vai ao app do entregador; sem o app, a equipe avisa)'
+              : 'nenhuma: o pedido já tinha saído (a equipe avisa o entregador pelo WhatsApp)'
             : vias
               ? `${vias} ✓`
               : 'nenhuma via saiu (confira as impressoras)'}
