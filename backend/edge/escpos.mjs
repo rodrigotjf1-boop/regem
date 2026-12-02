@@ -1057,8 +1057,12 @@ export function alvoDaReimpressaoOuRecusa(ultimo, lista, id, { batidaOk, listaEm
   // ZPL/EPL — a reimpressão mandava os bytes ESC/POS à Zebra/Argox e o histórico dizia "reimpresso". A capacidade de AGORA (a
   // linguagem da batida) é conferida: cupom e produção só em ESC/POS; a etiqueta (`@ETIQUETA`) em qualquer uma — a matriz da API
   // (`documento-da-impressora.ts`), comparada pelo `impressao-r6-edge.spec.ts`.
+  // Só vale para um documento GUARDADO (o "Reimprimir o último"): o "Testar" (IMP-R6-06) chama com `{}` só para escolher o destino
+  // e monta o conteúdo pela linguagem da impressora (`conteudoDoTesteDaEstacao`) — sem documento, não há o que recusar (a junção
+  // das frentes D e E da rodada 6 recusava o teste da etiquetadora com 400).
   const lingua = String(atual.linguagem ?? 'escpos').toLowerCase();
-  if (!String(ultimo?.conteudo ?? '').startsWith('@ETIQUETA') && (lingua === 'zpl' || lingua === 'epl')) {
+  const guardado = typeof ultimo?.conteudo === 'string' && ultimo.conteudo.length > 0;
+  if (guardado && !ultimo.conteudo.startsWith('@ETIQUETA') && (lingua === 'zpl' || lingua === 'epl')) {
     return {
       recusa: `${atual.nome ? `A ${atual.nome}` : 'Esta impressora'} agora é etiquetadora (${lingua.toUpperCase()}) e não imprime o cupom guardado. Reimprima a venda numa impressora de cupom (ESC/POS).`,
     };
