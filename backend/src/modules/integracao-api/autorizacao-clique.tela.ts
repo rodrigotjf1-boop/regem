@@ -41,6 +41,19 @@ export type PermissaoNaTela = {
   disponivel: boolean;
   /** O texto no lugar da frase, com a chave travada. */
   trava: string | null;
+  /**
+   * A permissão GRAVA no Regem (o resumo do marketing, D-PC-41): a frase do que a gravação faz. Nulo = só lê. Na tela nova
+   * ela vai no grupo "O que o <aplicativo> envia ao seu Regem"; no "pede mais", com o selo "Grava no Regem".
+   */
+  grava: string | null;
+  /** "O que vai e o que nunca vai", aberto ao tocar (nulo = a permissão não tem). */
+  oQueVai: { vai: string; nuncaVai: string } | null;
+  /**
+   * Só no "pede mais" (P49, D-PC-40, aprovada em 28/11/2026): a opcional que GRAVA no Regem vem sozinha em "O que muda", sem
+   * chave, e o botão que a nomeia ("Liberar o resumo") a libera — o clique é o consentimento. O servidor libera pela TELA (não
+   * pelo que a página mandou). As outras opcionais novas seguem com a chave, nascendo desligadas (#943). Falso no resto.
+   */
+  noBotao: boolean;
 };
 
 export type LojaNaTela = {
@@ -70,6 +83,11 @@ export type TelaDaAutorizacao = {
   necessarias: PermissaoNaTela[];
   opcionais: PermissaoNaTela[];
   dadosDosClientes: PermissaoNaTela[];
+  /**
+   * Na tela nova: as permissões que GRAVAM no Regem (o resumo do marketing do Liame), no grupo próprio "O que o <aplicativo>
+   * envia ao seu Regem · você decide" (D-PC-41), opcionais e desligadas (D-PC-40). Vazio no modo "mais" (vão em `novas`).
+   */
+  envia: PermissaoNaTela[];
   /** No modo "mais": as permissões novas (todas liberadas no clique) e o que já foi liberado. */
   novas: PermissaoNaTela[];
   jaLiberado: { desde: string; permissoes: { id: EscopoIntegracao; rotulo: string }[] } | null;
@@ -155,8 +173,14 @@ function permissao(app: AplicativoDoClique, id: EscopoIntegracao, o: { opcional:
     semEla: o.opcional ? (app.semElas[id] ?? null) : null,
     disponivel: !travada,
     trava: travada && id === 'custos.ler' ? (app.parceiro ? CUSTO_TRAVADO_PARCEIRO : CUSTO_TRAVADO) : null,
+    grava: app.gravam?.[id] ?? null,
+    oQueVai: app.oQueVai?.[id] ?? null,
+    noBotao: false,
   };
 }
+
+/** A permissão grava no Regem (o grupo "envia", D-PC-41)? */
+const grava = (app: AplicativoDoClique, id: EscopoIntegracao) => Boolean(app.gravam?.[id]);
 
 /** O resumo do que o presidente lê (sem o que muda sozinho, como as vagas): a página devolve, o servidor confere. */
 export function resumoDaTela(t: Omit<TelaDaAutorizacao, 'resumo'>): string {
@@ -167,6 +191,7 @@ export function resumoDaTela(t: Omit<TelaDaAutorizacao, 'resumo'>): string {
     necessarias: t.necessarias,
     opcionais: t.opcionais,
     dadosDosClientes: t.dadosDosClientes,
+    envia: t.envia,
     novas: t.novas,
     naoPode: t.naoPode,
     confirmacao: t.confirmacao,
@@ -249,10 +274,14 @@ export function montarTela(e: EntradaDaTela): TelaDaAutorizacao {
       : null,
   }));
 
-  const opcionais = e.pedido.opcionais.filter((o) => !app.dadoPessoal.includes(o));
-  const pessoais = e.pedido.opcionais.filter((o) => app.dadoPessoal.includes(o));
+  // O que grava no Regem vai no grupo próprio (D-PC-41), nunca junto das leituras.
+  const opcionais = e.pedido.opcionais.filter((o) => !app.dadoPessoal.includes(o) && !grava(app, o));
+  const pessoais = e.pedido.opcionais.filter((o) => app.dadoPessoal.includes(o) && !grava(app, o));
+  const enviaIds = e.pedido.opcionais.filter((o) => grava(app, o));
   const p = (id: EscopoIntegracao, opcional: boolean) => permissao(app, id, { opcional, verFinanceiro: e.verFinanceiro });
   const ehOpcional = (id: EscopoIntegracao) => e.pedido.opcionais.includes(id);
+  // No "pede mais" (P49, D-PC-40): a opcional que grava vem sem chave e o botão que a nomeia a libera. Só ela.
+  const liberaNoBotao = (id: EscopoIntegracao) => ehOpcional(id) && grava(app, id);
 
   let titulo: string;
   let abertura: string;
@@ -270,11 +299,18 @@ export function montarTela(e: EntradaDaTela): TelaDaAutorizacao {
     const desde = desdeMaisAntigo as Date;
     const fuso = e.lojas[0].fuso;
     const onde = uma ? `a ${e.lojas[0].nome}` : 'as suas lojas';
-    const novasNaFrase = listaNaFrase(novasIds.map((id) => frase(id)?.naFrase ?? id));
+    // "agora pede também o custo dos itens e para mandar ao Regem o resumo do marketing…": a que grava é uma ação (P49).
+    const novasNaFrase = listaNaFrase(novasIds.map((id) => `${grava(app, id) ? 'para ' : ''}${frase(id)?.naFrase ?? id}`));
     abertura = `O ${nome} já lê ${onde} desde ${dataNoFuso(desde, fuso)} e agora pede também ${novasNaFrase}. Se você disser não, ele continua com o que já tinha.`;
     const comuns = naOrdemDoCatalogo(e.lojas.reduce<string[]>((a, l) => a.filter((x) => l.jaLiberado.includes(x)), [...e.lojas[0].jaLiberado]));
     jaLiberado = { desde: desde.toISOString(), permissoes: comuns.map((id) => ({ id, rotulo: frase(id)?.rotulo ?? id })) };
-    autorizar = novasIds.length === 1 ? `Liberar ${frase(novasIds[0])?.curta ?? novasIds[0]}` : `Liberar ${novasIds.length} permissões`;
+    // P49 (D-PC-40): o que grava é liberado pelo botão, que o NOMEIA ("Liberar o resumo"); as outras novas, pela chave.
+    const peloBotao = novasIds.filter((id) => liberaNoBotao(id));
+    autorizar = peloBotao.length
+      ? `Liberar ${listaNaFrase(peloBotao.map((id) => frase(id)?.curta ?? id))}`
+      : novasIds.length === 1
+        ? `Liberar ${frase(novasIds[0])?.curta ?? novasIds[0]}`
+        : `Liberar ${novasIds.length} permissões`;
     cancelar = 'Agora não';
   } else if (parceiro) {
     // O "para que serve" é do parceiro (texto livre): vai entre aspas, nas palavras dele, sem a gramática do Regem.
@@ -289,8 +325,10 @@ export function montarTela(e: EntradaDaTela): TelaDaAutorizacao {
     // os clientes e as compras da empresa inteira.
     titulo = `O ${nome} quer ler ${app.oQueLe ?? 'as vendas'} ${daEmpresa ? 'da sua empresa' : uma ? 'da sua loja' : 'das suas lojas'}`;
     if (daEmpresa) autorizar = 'Autorizar a empresa';
+    // P49: o que ele pode MANDAR ao Regem também se anuncia na abertura, e a decisão fica no grupo próprio, abaixo.
+    const envia = enviaIds.length ? ` Agora ele também pode ${listaNaFrase(enviaIds.map((id) => frase(id)?.naFrase ?? id))}: você decide abaixo.` : '';
     abertura =
-      `O ${nome} ${app.faz}. ${app.soLe ?? 'Ele só lê o que estiver listado aqui; não muda pedido, preço nem cardápio.'} ` +
+      `O ${nome} ${app.faz}. ${app.soLe ?? 'Ele só lê o que estiver listado aqui; não muda pedido, preço nem cardápio.'}${envia} ` +
       `Você veio de ${hostDe(app.inicio)} e volta para lá ao terminar.`;
   }
 
@@ -368,7 +406,8 @@ export function montarTela(e: EntradaDaTela): TelaDaAutorizacao {
     necessarias: modo === 'mais' ? [] : e.pedido.necessarias.map((id) => p(id, false)),
     opcionais: modo === 'mais' ? [] : opcionais.map((id) => p(id, true)),
     dadosDosClientes: modo === 'mais' ? [] : pessoais.map((id) => p(id, true)),
-    novas: novasIds.map((id) => p(id, ehOpcional(id))),
+    envia: modo === 'mais' ? [] : enviaIds.map((id) => p(id, true)),
+    novas: novasIds.map((id) => ({ ...p(id, ehOpcional(id)), noBotao: liberaNoBotao(id) })),
     jaLiberado,
     naoPode: parceiro ? [...app.naoPode.map((n) => ({ ...n })), janela()] : app.naoPode.map((n) => ({ ...n })),
     confirmacao,
@@ -399,7 +438,9 @@ export function textoGuardado(
     lojas: tela.lojas.map((l) => ({ ...l, marcada: d.lojas.includes(l.id) })),
     opcionais: marcar(tela.opcionais),
     dadosDosClientes: marcar(tela.dadosDosClientes),
-    novas: tela.novas.map((x) => ({ ...x, ligada: !x.opcional || d.ligadas.includes(x.id) })),
+    envia: marcar(tela.envia),
+    // A liberada pelo botão que a nomeia (P49, D-PC-40) fica ligada pelo clique; as outras opcionais, pela chave.
+    novas: tela.novas.map((x) => ({ ...x, ligada: !x.opcional || x.noBotao || d.ligadas.includes(x.id) })),
     // A confirmação vale pela TELA (o parceiro a tem sempre; o produto da DMS, quando a conta é de outra empresa).
     confirmouOutraEmpresa: tela.confirmacao ? d.confirmouOutraEmpresa : null,
   };

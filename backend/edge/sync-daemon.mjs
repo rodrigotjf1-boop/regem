@@ -3471,6 +3471,9 @@ const SO_NUVEM = new Set([
   'atendente_turno',
   // As respostas em andamento do atendente (mig 522, @cloud-only): para retomar a que parou num reinício da API. Só nuvem.
   'atendente_resposta',
+  // O resumo do marketing que o Liame grava pela porta de integração (mig 541, PC11a, @cloud-only): quem recebe e quem o
+  // Mister lê é a nuvem — a loja não tem esta tabela.
+  'marketing_resumo',
   // Os avisos do Mister (mig 419, @cloud-only): para onde vai cada tipo e os episódios com a trilha. Quem avisa é a nuvem.
   'mister_aviso_regra',
   'mister_aviso',
