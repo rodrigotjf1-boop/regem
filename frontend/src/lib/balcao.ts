@@ -146,9 +146,35 @@ export const vaiAMaquininha = (tipo?: string | null): boolean => tipo === 'credi
  * A cobrança SEM VENDA (de antes da atualização do sistema): sem a chave da venda e sem comanda — a MESMA regra do servidor
  * (`backend/src/modules/tef/cobranca-sem-venda.ts`, V74). Rodada 13 (FIN-R13-01): a que volta na criação (a repetição de uma chave
  * antiga) ou no tempo esgotado (`cancelado: false`) não é desta venda — o PDV para e mostra o aviso do painel TEF, nunca espera por ela.
+ * Rodada 14 (FIN-R14-05): também a que volta na CONSULTA da sessão restaurada (`conferirCobrancasDaVenda`, por id e por chave). Só a
+ * linha que o servidor devolve (com o campo `chaveVenda`, mesmo nulo) — o objeto sem o campo não é a cobrança do servidor.
  */
 export const cobrancaSemVenda = (c: { chaveVenda?: string | null; comandaId?: string | null } | null | undefined): boolean =>
-  !!c && !c.chaveVenda && !c.comandaId;
+  !!c && typeof c === 'object' && 'chaveVenda' in c && !c.chaveVenda && !c.comandaId;
+
+/** O que o aviso "sem venda → painel TEF" mostra de uma cobrança sem venda (a mesma forma do `details.cobrancas` do servidor). */
+export type CobrancaSemVendaNaTela = { id: string; valor: number; forma: string; status: string; criadoEm?: string; nsu: string | null };
+export const resumoDaSemVenda = (x: any): CobrancaSemVendaNaTela => ({
+  id: String(x?.id ?? ''),
+  valor: Number(x?.valor),
+  forma: String(x?.forma ?? ''),
+  status: String(x?.status ?? ''),
+  criadoEm: x?.criadoEm ?? undefined,
+  nsu: x?.nsu ?? null,
+});
+
+/**
+ * O erro que a tela levanta quando ACHA uma cobrança sem venda (na criação, na consulta, no tempo esgotado ou na sessão restaurada): o
+ * mesmo formato do 409 `TEF_COBRANCA_SEM_VENDA` do servidor — o `catch` do recebimento abre o mesmo aviso do painel TEF.
+ */
+export function erroDaCobrancaSemVenda(cobrancas: CobrancaSemVendaNaTela[]): Error & { code: string; details: { cobrancas: CobrancaSemVendaNaTela[] } } {
+  return Object.assign(
+    new Error(
+      'Há cobrança na maquininha de antes da atualização do sistema, sem venda ligada. Um gestor confere em Financeiro › TEF / maquininha. Nada foi cobrado agora.',
+    ),
+    { code: 'TEF_COBRANCA_SEM_VENDA', details: { cobrancas } },
+  );
+}
 
 /**
  * Uma cobrança da maquininha que já existe para a venda em curso — uma por PARTE eletrônica do pagamento (a forma única é a
@@ -165,6 +191,11 @@ export type CobrancaDaMaquininha = {
   centavos: number;
   formaId: string;
   situacao: 'aprovado' | 'desconhecida';
+  /**
+   * A consulta achou uma cobrança SEM VENDA (FIN-R14-05): ela não é desta venda — a tela a tira da lista e abre o aviso do painel TEF
+   * (nunca o genérico "pagamento sem resposta"). Nunca vai à sessão da aba.
+   */
+  semVenda?: CobrancaSemVendaNaTela;
 };
 
 /** A chave de uma tentativa de cobrança: a da venda, a parte e um sufixo novo a cada tentativa (FIN-R3-01). */
@@ -179,12 +210,12 @@ export const chaveDaCobranca = (chaveDaVenda: string, parte: number, sufixo: str
  */
 export async function conferirCobrancasDaVenda(
   cobrancas: CobrancaDaMaquininha[],
-  lerPorId: (id: string) => Promise<{ id?: string; status?: string } | null>,
-  lerPorChave: (chave: string) => Promise<{ cobranca: { id: string; status?: string } | null }>,
+  lerPorId: (id: string) => Promise<{ id?: string; status?: string; [campo: string]: unknown } | null>,
+  lerPorChave: (chave: string) => Promise<{ cobranca: { id: string; status?: string; [campo: string]: unknown } | null }>,
 ): Promise<CobrancaDaMaquininha[]> {
   const lista: CobrancaDaMaquininha[] = [];
   for (const c of cobrancas) {
-    let at: { id?: string; status?: string } | null = null;
+    let at: { id?: string; status?: string; [campo: string]: unknown } | null = null;
     if (!c.id) {
       if (!c.chave) continue; // sem id nem chave não há o que conferir (não acontece)
       const r = await lerPorChave(c.chave).catch(() => undefined);
@@ -201,8 +232,12 @@ export async function conferirCobrancasDaVenda(
     // A recuperação pela PARCELA (FIN-R11-01): a tentativa desta aba pode voltar com a cobrança de outra tentativa da mesma parcela
     // (`reaproveitada`) — a tela passa a acompanhar ESSA, uma vez só (duas tentativas da mesma parcela não viram duas cobranças).
     if (id && lista.some((x) => x.id === id)) continue;
-    if (at?.status === 'aprovado') lista.push({ ...c, id, situacao: 'aprovado' });
-    else if (at && (at.status === 'negado' || at.status === 'cancelado')) continue;
+    if (at && (at.status === 'negado' || at.status === 'cancelado')) continue;
+    // A SEM VENDA (FIN-R14-05, rodada 14): a sessão restaurada consulta (por id ou pela chave) e o servidor devolve uma cobrança sem a
+    // chave da venda e sem comanda (pendente, processando ou aprovada). Ela não é desta venda: vai marcada, e a tela abre o aviso do
+    // painel TEF — a mesma regra da criação (`cobrancaSemVenda`), nunca o genérico "pagamento sem resposta".
+    else if (cobrancaSemVenda(at as any)) lista.push({ ...c, id, situacao: 'desconhecida', semVenda: resumoDaSemVenda(at) });
+    else if (at?.status === 'aprovado') lista.push({ ...c, id, situacao: 'aprovado' });
     else lista.push({ ...c, id, situacao: 'desconhecida' });
   }
   return lista;
