@@ -68,6 +68,13 @@ export const TEXTO_ESCOPO: Record<string, { rotulo: string; texto: string }> = {
     rotulo: 'Preço do iFood',
     texto: 'O preço do iFood de cada produto e adicional e se o produto está no cardápio do iFood, como cadastrados no Regem.',
   },
+  // Liame (mig 541, PC11a; P49, D-PC-40): a permissão que GRAVA no Regem o resumo do marketing, só para o Mister ler.
+  'marketing.resumo.enviar': {
+    rotulo: 'Resumo do marketing para o Mister',
+    texto:
+      'Mandar ao Regem o resumo do marketing: os números do plano de conteúdo, das postagens e das campanhas, as sugestões e os ' +
+      'avisos. Sem dado de cliente. O Liame só guarda este resumo para o Mister ler; não muda nada da loja.',
+  },
 };
 
 /** O que a página diz quando a chave do custo está travada (presidente sem "Ver valores em R$"). */
@@ -198,9 +205,12 @@ export const RESUMO_DA_PERMISSAO: Record<string, string> = {
   'totem.catalogo.ler': 'cardápio do totem',
   'totem.produtos.pausar': 'pausa de item no totem',
   'atendimento.canais.ler': 'canais da Central de atendimento',
-  // As duas que são AÇÃO aparecem na nota da linha (abaixo), não na lista do que recebe.
+  // As que são AÇÃO não entram na lista do que recebe: criar cupom e lançar a venda do totem vão na nota da linha (abaixo);
+  // o resumo do marketing que o Liame manda (PC11a) aparece na gaveta do acesso, e o bloco "Envia ao Regem" da linha vem na
+  // PC11c (protótipo P49).
   'cupons.criar': '',
   'totem.vendas.lancar': '',
+  'marketing.resumo.enviar': '',
 };
 
 /** O que um acesso recebe, em poucas palavras (coluna "Recebe" de Aplicativos conectados). */

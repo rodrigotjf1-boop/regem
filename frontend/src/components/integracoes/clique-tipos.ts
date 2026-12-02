@@ -18,6 +18,18 @@ export type PermissaoNaTela = {
   disponivel: boolean;
   /** O texto no lugar da frase, com a chave travada. */
   trava: string | null;
+  /**
+   * A permissão GRAVA no Regem (o resumo do marketing do Liame, PC11a): a frase do que a gravação faz. Nulo = só lê. Ausente
+   * na prova guardada antes da versão 2 do texto.
+   */
+  grava?: string | null;
+  /** "O que vai e o que nunca vai", aberto ao tocar. */
+  oQueVai?: { vai: string; nuncaVai: string } | null;
+  /**
+   * Só no "pede mais" (P49, D-PC-40): a opcional que grava vem sem chave e o botão que a nomeia ("Liberar o resumo") a
+   * libera. O servidor libera pela tela dele, não pelo que a página manda.
+   */
+  noBotao?: boolean;
 };
 
 export type LojaNaTela = {
@@ -43,6 +55,8 @@ export type TelaDaAutorizacao = {
   necessarias: PermissaoNaTela[];
   opcionais: PermissaoNaTela[];
   dadosDosClientes: PermissaoNaTela[];
+  /** Na tela nova: o que o aplicativo GRAVA no Regem (o resumo do marketing), no grupo "O que o <aplicativo> envia ao seu Regem". */
+  envia: PermissaoNaTela[];
   novas: PermissaoNaTela[];
   jaLiberado: { desde: string; permissoes: { id: string; rotulo: string }[] } | null;
   naoPode: { rotulo: string; frase: string }[];
@@ -89,9 +103,11 @@ export type SituacaoDaTela =
 export const ehParceiro = (cliente: string | null | undefined): boolean => /^parceiro_[0-9a-f]{24}$/.test(cliente ?? '');
 
 /** A prova (o texto guardado): a tela que o presidente viu, com a decisão dele. */
-export type TextoGuardado = Omit<TelaDaAutorizacao, 'opcionais' | 'dadosDosClientes' | 'novas'> & {
+export type TextoGuardado = Omit<TelaDaAutorizacao, 'opcionais' | 'dadosDosClientes' | 'envia' | 'novas'> & {
   opcionais: (PermissaoNaTela & { ligada: boolean })[];
   dadosDosClientes: (PermissaoNaTela & { ligada: boolean })[];
+  /** Ausente na prova guardada antes da versão 2 do texto (PC11a). */
+  envia?: (PermissaoNaTela & { ligada: boolean })[];
   novas: (PermissaoNaTela & { ligada: boolean })[];
   confirmouOutraEmpresa: boolean | null;
 };

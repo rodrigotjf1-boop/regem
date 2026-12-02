@@ -35,6 +35,7 @@ import {
   textoDaRecusaDaForma,
   textoDoFeitoDaForma,
   textoDoRecadoDaForma,
+  motivoDoPixAgora,
 } from './robo-mudanca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -62,6 +63,7 @@ const pedido = (o: Partial<PedidoFeito> = {}): PedidoFeito => ({
   mudancaPendente: false,
   desligado: false,
   mudaForma: true,
+  quitado: false,
   outroEmAndamento: false,
   lojaSemVersao: false,
   itens: [
@@ -590,8 +592,10 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     expect(motivoParaNaoMudar(pedido(), null, 'forma')).toBeNull();
     expect(motivoParaNaoMudar(pedido({ status: 'despachado' }), null, 'forma')).toBeNull(); // FP-1: também na rua
     expect(motivoParaNaoMudar(pedido({ comNota: true }), null, 'forma')).toBeNull(); // FP-5: a nota não muda com o pagamento
-    expect(motivoParaNaoMudar(pedido({ pagoAntes: true }), null, 'forma')).toMatchObject({ motivo: 'ja_pago', chamaEquipe: true });
-    expect(motivoParaNaoMudar(pedido({ pagoAntes: true }), null, 'forma')!.mensagem).toContain('não precisa pagar de novo');
+    expect(motivoParaNaoMudar(pedido({ pagoAntes: true, quitado: true }), null, 'forma')).toMatchObject({ motivo: 'ja_pago', chamaEquipe: true });
+    expect(motivoParaNaoMudar(pedido({ pagoAntes: true, quitado: true }), null, 'forma')!.mensagem).toContain('não precisa pagar de novo');
+    // FIN-R14-01: a encomenda antiga com o sinal numa parcela só (as parcelas cruas "pré-pagas") com o resto em aberto não é "já pago"
+    expect(motivoParaNaoMudar(pedido({ pagoAntes: true, quitado: false }), null, 'forma')).toBeNull();
     expect(motivoParaNaoMudar(pedido({ mudaForma: false }), null, 'forma')).toMatchObject({ motivo: 'forma_desligado', chamaEquipe: true });
     expect(motivoParaNaoMudar(pedido({ desligado: true }), null, 'forma')).toMatchObject({ motivo: 'desligado' });
     expect(motivoParaNaoMudar(pedido({ lojaSemVersaoDoTipo: true }), null, 'forma')).toMatchObject({ motivo: 'loja_sem_versao' });
@@ -609,7 +613,7 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     expect(v.podeMudarPagamento).toBe(true);
     expect(v.comoMudarPagamento).toContain('acao = pedido_pagamento');
     expect(v.comoMudarPagamento).toContain('"cartão 30 + dinheiro"');
-    const pago: any = visaoDoPedidoFeito(pedido({ pagoAntes: true }), 'em produção', null);
+    const pago: any = visaoDoPedidoFeito(pedido({ pagoAntes: true, quitado: true }), 'em produção', null);
     expect(pago.podeMudarPagamento).toBe(false);
     expect(pago.comoMudarPagamento).toBeUndefined();
   });
@@ -641,6 +645,23 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     expect(textoDoRecadoDaForma('57', forma())).toBe('O pagamento do pedido nº 57 mudou: Cartão (maquininha). Leve a maquininha.');
     expect(textoDaRecusaDaForma('57', 'PAGO_ONLINE', 'x')).toContain('não precisa pagar de novo');
     expect(textoDaRecusaDaForma('57', 'SOMA_DAS_FORMAS', 'A soma das formas (R$ 40,00) não fecha')).toBe('A soma das formas (R$ 40,00) não fecha');
+  });
+
+  it('P1b: o Pix agora — só na loja, com "O robô cobra no Pix" e sem outro Pix esperando; a conferência com "Mando o Pix?"', () => {
+    expect(motivoDoPixAgora(pedido({ cobraNoPix: true }))).toBeNull();
+    expect(motivoDoPixAgora(pedido({ cobraNoPix: false }))).toMatchObject({ motivo: 'pix_agora', chamaEquipe: true });
+    expect(motivoDoPixAgora(pedido({ cobraNoPix: true, status: 'despachado' }))).toMatchObject({ motivo: 'pix_na_rua', chamaEquipe: false });
+    expect(motivoDoPixAgora(pedido({ cobraNoPix: true, pixDoAdicionalAberto: true }))).toMatchObject({ motivo: 'pix_aberto' });
+    // um Pix esperando: nenhuma outra mudança (itens ou forma) entra no meio
+    expect(motivoParaNaoMudar(pedido({ pixDoAdicionalAberto: true }))).toMatchObject({ motivo: 'pix_aberto', chamaEquipe: false });
+    expect(motivoParaNaoMudar(pedido({ pixDoAdicionalAberto: true }), null, 'forma')).toMatchObject({ motivo: 'pix_aberto' });
+    const conf = textoDaConferenciaDaForma('57', forma({ partes: [], pix: 45, para: 'Pix', maquininha: false }), 45, { naRua: false });
+    expect(conf).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Pix');
+    expect(conf).toContain('Eu te mando um Pix de R$ 45,00. Ele vale 10 minutos: se não for pago a tempo, o pedido continua como estava, para pagar na entrega.');
+    expect(conf.endsWith('Mando o Pix? 👇')).toBe(true);
+    // o que a IA vê: com o Pix agora liberado, o jeito de pedir inclui o Pix
+    expect((visaoDoPedidoFeito(pedido({ cobraNoPix: true }), 'em produção', null) as any).comoMudarPagamento).toContain('o PIX AGORA');
+    expect((visaoDoPedidoFeito(pedido({ cobraNoPix: false }), 'em produção', null) as any).comoMudarPagamento).toContain('O Pix agora é com a equipe.');
   });
 
   it('a mudança da conversa com a forma (lerMudanca) volta como foi gravada', () => {

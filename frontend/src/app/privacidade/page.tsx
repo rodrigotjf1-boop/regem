@@ -13,7 +13,7 @@ const ENDERECO = 'R. Visconde de Pirajá, 414, sala 718 — Rio de Janeiro/RJ, C
 // simplesmente não renderiza — melhor omitir do que publicar número errado.
 const CNPJ = '67.748.508/0001-43';
 // Data da última revisão do texto. Atualize ao mexer no conteúdo.
-const ATUALIZADO_EM = '21 de novembro de 2026';
+const ATUALIZADO_EM = '1 de dezembro de 2026';
 const CONTATO = 'suporte@dmsregem.com';
 
 // Política de Privacidade pública (LGPD). Mesmo padrão visual das outras páginas
@@ -492,6 +492,15 @@ const SECOES: Secao[] = [
           consumo, só em números, sem identificar nenhum cliente.
         </p>
         <p>
+          Se a empresa autorizar, a ferramenta de marketing também pode enviar ao Regem um resumo do
+          marketing da loja: os números do plano de conteúdo, das postagens e das campanhas, as
+          sugestões e os avisos. O resumo leva só números somados e os links das telas da própria
+          ferramenta: o formato dele não tem lugar para nome ou telefone de cliente, texto de
+          comentário ou de mensagem direta, senha ou chave de acesso, e o Regem recusa o envio que
+          traga um campo fora desse formato. O Regem guarda o resumo para o administrador virtual da
+          empresa (o Mister) responder sobre o marketing.
+        </p>
+        <p>
           Também podemos compartilhar dados para <strong>cumprir ordem judicial</strong> ou
           requisição de autoridade competente, e para exercer ou defender direitos em processo.
         </p>
@@ -538,6 +547,11 @@ const SECOES: Secao[] = [
           </li>
           <li>
             <strong>O que você vê e procura no cardápio:</strong> fica ligado a você por até 90 dias.
+          </li>
+          <li>
+            <strong>Resumo do marketing enviado pela ferramenta autorizada:</strong> até 13 meses. Se
+            a empresa tirar a autorização ou a ligação com a ferramenta acabar, os resumos daquela
+            loja são apagados em até 30 dias.
           </li>
           <li>
             <strong>Suas escolhas de privacidade:</strong> guardamos o que foi escolhido e quando,

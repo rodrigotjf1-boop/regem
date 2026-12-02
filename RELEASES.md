@@ -20,6 +20,12 @@
   `?lote=` presente e vazio → 400 (ausente continua sendo o agente antigo). PDV: a cobrança sem venda numa sessão restaurada
   abre o aviso com o atalho ao painel TEF. **Vai no `.zip`** (API e PDV); o `tef-worker.mjs` não mudou; nada pede `.exe`.
   (FIN-R14-01 e FIN-R14-06 eram da C14 do atendente e foram corrigidos no PR dela.)
+- **C14, fase P1b-1 — o Pix agora do pagamento pelo atendente (02/12; sem migration) + as correções FIN-R14-01 e FIN-R14-06
+  da auditoria do Financeiro na P1a.** O cliente que ia pagar na entrega paga tudo ou uma parte no Pix pela conversa (o mesmo
+  Pix de 10 minutos do item novo); pago, a parte vira pré-paga e a via "PEDIDO ALTERADO" diz "PAGO NO PIX" / "NAO COBRAR";
+  vencido, como estava. A encomenda antiga com o sinal numa parcela só deixa de ser "já paga" (ERR-1145); o recado ao
+  entregador da forma nova só sai com a loja tendo aplicado (ERR-1146). **Vai no `.zip`:** o servidor da loja aplica a forma
+  com o Pix pago (`pagoNaHora` na pedida) e a quitação pelo saldo reconciliado; nada pede `.exe`.
 - **Auditoria de Integrações, rodadas 2 e 3 — num PR único (01/12; mig 540; ERR-1124 a ERR-1144; regras V159 e V160).** A
   rodada 2 nunca tinha sido tratada; a 3 traz os 11 achados dela, os 5 parciais da rodada 1 e 4 novos. Cardápio Web: o aviso
   responde 200 só com o pedido gravado ou guardado como pendência (antes 201 e `{ok:true}` com a gravação falhando), o detalhe
@@ -54,6 +60,11 @@
   `GET /atendimento/numeros/atendente` e `…/atendente/lista`; no servidor da loja, a conta inteira vem da nuvem (rotas
   `numeros-da-loja/atendente` e `…/lista`, só nuvem). **Vai no `.zip`** (a API e a tela do servidor da loja pedem à nuvem);
   nada pede `.exe` (não tocou `edge/` nem o sync).
+- **O Regem recebe o resumo do marketing do Liame — PC11a (01/12; mig 541, SÓ NUVEM — aplicada pelo dono em 01/12 ainda com o número 539 — vai pelo SQL Editor antes do merge,
+  troca as travas de escopo).** A permissão `marketing.resumo.enviar` na tela de autorizar (versão 2 do texto), a rota
+  `POST /integracao/marketing/resumo`, a tabela `marketing_resumo` e a rotina da guarda. Tudo só da nuvem. **Pede `.exe`** só
+  porque o `backend/edge/sync-daemon.mjs` passa a conhecer a tabela nova (`marketing_resumo` em `SO_NUVEM`); sem pressa: a loja
+  não tem a tabela e o sync atual já a ignora. O `.zip` leva o mesmo arquivo, sem efeito na loja.
 - **Auditoria do Financeiro, rodada 12 — num PR único (01/12; sem migration; reincidência de ERR-1093, LIC-735).** TEF: a
   cobrança SEM VENDA GRAVADA (de antes da 535 — medido na nuvem: zero cobranças) não se adivinha mais. Nada cria cobrança sem
   a venda e a parcela (aba do PDV antigo → 409 `TEF_TELA_ANTIGA`); ela nunca entra em venda nenhuma (sai o "É desta venda —

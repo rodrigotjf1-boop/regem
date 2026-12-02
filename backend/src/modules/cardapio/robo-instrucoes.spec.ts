@@ -43,8 +43,17 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('- Mudar a forma de pagamento é com a equipe');
     expect(f2).toContain('MUDAR A FORMA DE PAGAR NA ENTREGA (podeMudarPagamento = true — também com o pedido já na rua): acao = pedido_pagamento');
     expect(f2).toContain('"cartão 30 + dinheiro troco 50"');
-    expect(f2).toContain('O Pix agora e devolver o que já foi pago são com a equipe');
     expect(f2).toContain('pedido_pagamento (a forma de pagar na entrega em observacao');
+  });
+
+  // .f52 (02/12/2026) — C14 P1b: o Pix agora do pagamento pela mesma ação, quando o pedido libera.
+  it('.f52: o Pix agora ("pix", "pix 20 + dinheiro") só quando o comoMudarPagamento falar dele; "Mandar o Pix" é o confirmar_mudanca', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-02.f52').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('O PIX AGORA (de tudo ou de uma parte — "pix", "pix 20 + dinheiro") só quando o comoMudarPagamento falar dele');
+    expect(f2).toContain('"Mandar o Pix" (ou 1) = acao = confirmar_mudanca');
+    expect(f2).toContain('Devolver o que já foi pago é com a equipe');
+    expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
   // .f49 (01/12/2026) — Q2: a triagem da Central (protótipo aprovado pelo dono).

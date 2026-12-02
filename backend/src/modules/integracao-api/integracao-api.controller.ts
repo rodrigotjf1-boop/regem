@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UseFilters, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Post, Put, Query, Req, Res, UseFilters, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -35,6 +35,8 @@ import { AtendimentoIntegracaoService } from './atendimento-integracao.service';
 import { CanaisAtendimentoIntegracao } from './dto/atendimento-integracao.dto';
 import { AudienciasIntegracaoService } from './audiencias-integracao.service';
 import { AudienciasIntegracao } from './dto/audiencias-integracao.dto';
+import { MarketingResumoIntegracaoService } from './marketing-resumo-integracao.service';
+import { EnviarResumoMarketing, ResumoMarketingGuardado } from './dto/marketing-resumo-integracao.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -76,6 +78,7 @@ export class IntegracaoApiController {
     private readonly producaoSvc: ProducaoIntegracaoService,
     private readonly atendimentoSvc: AtendimentoIntegracaoService,
     private readonly audienciasSvc: AudienciasIntegracaoService,
+    private readonly marketingSvc: MarketingResumoIntegracaoService,
   ) {}
 
   // Quem é a loja do token — qualquer escopo.
@@ -382,6 +385,37 @@ export class IntegracaoApiController {
     @Res({ passthrough: true }) res: any,
   ) {
     return responder(res, await this.cupons.criar(ctx, chave, corpo));
+  }
+
+  // ───────────────────────────── o resumo do marketing (Liame — mig 541, PC11a) ─────────────────────────────
+
+  // O Liame grava o resumo do marketing da loja (os números do plano, das postagens e das campanhas, as sugestões e os
+  // avisos), só para o Mister ler. Idempotente pela loja, o tipo e a referência; vence o mais novo pela hora de geração.
+  @Post('marketing/resumo')
+  @Escopos('marketing.resumo.enviar')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Grava o resumo do marketing da loja para o Mister (o mais novo pela hora de geração vence; o envio repetido não vira dois).',
+    description:
+      'Só com a permissão marketing.resumo.enviar, opcional e desligada na autorização da loja: sem ela, 403 ' +
+      'permissao-retirada (a loja não liberou ou tirou — pare de enviar). Um resumo por loja, tipo (semana, dia ou aviso) e ' +
+      'referência. Só números agregados, os links do endereço do Liame e as sugestões: campo fora do formato é RECUSADO (422 ' +
+      'formato-invalido), nunca descartado; nada de cliente, comentário, Direct, segredo ou token. Até 64 KB (413 ' +
+      'corpo-grande). Versão do formato que o Regem não conhece: 422 formato-nao-suportado. Repetição igual: a mesma resposta, ' +
+      'com Idempotent-Replayed: true; mais velho que o guardado: situacao "ignorado"; a mesma hora de geração com outro ' +
+      'conteúdo: 409 resumo-em-conflito. O Regem guarda 13 meses; sem a permissão, apaga em 30 dias.',
+  })
+  @ApiBody({ type: EnviarResumoMarketing })
+  @ApiOkResponse({ type: ResumoMarketingGuardado })
+  async enviarResumoMarketing(
+    @IntegracaoCtx() ctx: IntegracaoCtxData,
+    @Body() corpo: unknown,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const r = await this.marketingSvc.gravar(ctx, corpo, req?.rawBody);
+    if (r.repetido) res.setHeader('Idempotent-Replayed', 'true');
+    return r.corpo;
   }
 
   // Desfaz a criação (compensação): só o cupom que esta integração criou; o resto → 404.

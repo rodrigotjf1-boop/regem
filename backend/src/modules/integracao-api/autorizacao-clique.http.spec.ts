@@ -568,14 +568,14 @@ descrever('autorização por clique (Hub DMS, F3, parte C)', () => {
         autorizado_por_nome: 'Paulo Presidente',
         outra_empresa: false,
         opcionais_desligados: ['clientes.telefone.ler', 'custos.ler'],
-        texto_versao: 1,
+        texto_versao: 2,
         pedido_gasto: true,
       });
       expect(prova.texto.titulo).toBe('O Liame quer ler as vendas das suas lojas');
       expect(prova.texto.lojas.map((l: any) => l.marcada)).toEqual([false, true]);
       expect(prova.texto.opcionais.map((o: any) => [o.id, o.ligada])).toEqual([['custos.ler', false], ['cupons.criar', true]]);
       const aud = registros.find((x) => x.acao === 'integracao.autorizacao_concedida' && x.detalhe?.via === 'clique' && x.entidadeId);
-      expect(aud?.detalhe).toMatchObject({ cliente: 'liame', textoVersao: 1, outraEmpresa: false, autorizadoPor: 'Paulo Presidente' });
+      expect(aud?.detalhe).toMatchObject({ cliente: 'liame', textoVersao: 2, outraEmpresa: false, autorizadoPor: 'Paulo Presidente' });
       // O pedido gasto não serve de novo.
       expect((await autorizar(presA, p.numero, { lojas: [A.lojas[1]] })).r.status).toBe(410);
     });
@@ -861,10 +861,10 @@ descrever('autorização por clique (Hub DMS, F3, parte C)', () => {
       const r: any = await (await chamar('/aplicativos-conectados', { quem: pres })).json();
       const acesso = r.aplicativos.find((x: any) => x.cliente === 'liame').acessos[0];
       // A conta do pedido de teste vem sem CNPJ: é outra empresa, confirmada no clique.
-      expect(acesso).toMatchObject({ ativo: true, via: 'clique', lojaId: e.lojas[0], autorizacao: { por: 'Presidente Conectados', versao: 1, outraEmpresa: true } });
+      expect(acesso).toMatchObject({ ativo: true, via: 'clique', lojaId: e.lojas[0], autorizacao: { por: 'Presidente Conectados', versao: 2, outraEmpresa: true } });
       expect(acesso.autorizacao.contaQuePede).toEqual({ nome: 'Conta do Liame', cnpj: null, email: 'conta@liame.exemplo', marca: null });
       expect(acesso.autorizacao.texto.titulo).toBe('O Liame quer ler as vendas da sua loja');
-      expect(acesso.historico.map((h: any) => h.texto)).toEqual(['Presidente Conectados autorizou com a senha (texto versão 1).', 'A ligação foi entregue ao Liame.']);
+      expect(acesso.historico.map((h: any) => h.texto)).toEqual(['Presidente Conectados autorizou com a senha (texto versão 2).', 'A ligação foi entregue ao Liame.']);
       expect((await chamar(`/aplicativos-conectados/${acesso.id}/revogar`, { quem: pres, corpo: {} })).status).toBe(200);
       expect((await lerLoja(l.ligacao)).status).toBe(401);
     });
@@ -1021,7 +1021,7 @@ descrever('autorização por clique (Hub DMS, F3, parte C)', () => {
       // A prova: o acesso do clique em Aplicativos conectados, com o texto que o presidente leu.
       const r: any = await (await chamar('/aplicativos-conectados', { quem: pres })).json();
       const acesso = r.aplicativos.find((x: any) => x.cliente === 'orzuni').acessos[0];
-      expect(acesso).toMatchObject({ ativo: true, via: 'clique', lojaId: e.lojas[0], autorizacao: { por: 'Ivo Presidente', versao: 1, outraEmpresa: true } });
+      expect(acesso).toMatchObject({ ativo: true, via: 'clique', lojaId: e.lojas[0], autorizacao: { por: 'Ivo Presidente', versao: 2, outraEmpresa: true } });
       expect(acesso.autorizacao.texto.titulo).toBe('O Orzuni quer ler o cardápio da sua loja');
 
       expect(await esperarAte(() => email.mock.calls.length >= 1)).toBe(true);
@@ -1240,7 +1240,7 @@ descrever('autorização por clique (Hub DMS, F3, parte C)', () => {
       const r: any = await (await chamar('/aplicativos-conectados', { quem: pres })).json();
       const cast = r.aplicativos.find((x: any) => x.cliente === 'regemcast');
       expect(cast).toMatchObject({ abrangencia: 'empresa', ativos: 1 });
-      expect(cast.acessos[0]).toMatchObject({ ativo: true, via: 'clique', lojaId: null, autorizacao: { por: 'Cris Presidente', versao: 1, outraEmpresa: false } });
+      expect(cast.acessos[0]).toMatchObject({ ativo: true, via: 'clique', lojaId: null, autorizacao: { por: 'Cris Presidente', versao: 2, outraEmpresa: false } });
       expect(cast.acessos[0].autorizacao.texto.lojas.map((l: any) => l.marcada)).toEqual([true, true]);
       expect(cast.acessos[0].autorizacao.texto.empresaInteira.resumo).toBe('2 lojas hoje');
 

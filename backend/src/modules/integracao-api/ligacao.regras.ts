@@ -165,10 +165,26 @@ export class EscopoFaltando extends ProblemaException {
     readonly faltando: readonly string[],
     credencial: 'token' | 'ligacao',
     detalhe?: string,
+    /** O código da recusa, quando a rota tem um próprio (o resumo do marketing: `permissao-retirada`, D-PC-48). */
+    codigo: 'escopo-insuficiente' | 'permissao-retirada' = 'escopo-insuficiente',
   ) {
-    super(403, 'escopo-insuficiente', detalhe ?? `${credencial === 'token' ? 'Este token' : 'Esta ligação'} não tem o escopo ${faltando.join(', ')}.`);
+    super(403, codigo, detalhe ?? `${credencial === 'token' ? 'Este token' : 'Esta ligação'} não tem o escopo ${faltando.join(', ')}.`);
   }
 }
+
+/**
+ * A recusa PRÓPRIA de uma permissão que falta (mig 541, PC11a): o resumo do marketing é opcional e a loja o tira quando
+ * quiser ("Parar de receber o resumo", D-PC-48). O Liame precisa distinguir "a loja não quer mais o resumo" (pare de mandar e
+ * mostre lá) de uma credencial torta: a rota que exige SÓ esta permissão responde `permissao-retirada`, não o genérico.
+ */
+export const RECUSA_PROPRIA_DO_ESCOPO: Readonly<Partial<Record<string, { codigo: 'permissao-retirada'; frase: string }>>> = {
+  'marketing.resumo.enviar': {
+    codigo: 'permissao-retirada',
+    frase:
+      'A loja não liberou ou tirou o envio do resumo do marketing (marketing.resumo.enviar): nada foi gravado. Pare de ' +
+      'enviar e mostre isso no Liame; o envio volta quando a loja liberar de novo, pelo clique.',
+  },
+};
 
 // ───────────────────────────── a configuração (ambiente da distribuição) ─────────────────────────────
 

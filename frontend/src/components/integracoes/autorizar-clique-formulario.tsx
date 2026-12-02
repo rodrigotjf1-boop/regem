@@ -41,6 +41,25 @@ function PorQue({ app, motivo }: { app: string; motivo: string }) {
   );
 }
 
+/** "O que vai e o que nunca vai" (P49): o conteúdo do que o aplicativo manda ao Regem, aberto ao tocar. */
+function OQueVai({ texto }: { texto: { vai: string; nuncaVai: string } | null | undefined }) {
+  if (!texto) return null;
+  return (
+    <details className="group text-[13px]">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-semibold text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+        O que vai e o que nunca vai
+      </summary>
+      <p className="mt-1 text-secondary-foreground">
+        <strong className="text-foreground">Vai:</strong> {texto.vai}
+      </p>
+      <p className="mt-1 text-secondary-foreground">
+        <strong className="text-foreground">Nunca vai:</strong> {texto.nuncaVai}
+      </p>
+    </details>
+  );
+}
+
 function ItemDePermissao({
   app,
   p,
@@ -74,10 +93,16 @@ function ItemDePermissao({
           </b>
           {p.dadoPessoal && <span className={cn(chip, 'bg-warn/15 text-foreground')}>Dado pessoal</span>}
           {nova && <span className={cn(chip, 'border border-border bg-secondary text-secondary-foreground')}>Novo</span>}
+          {nova && p.grava && <span className={cn(chip, 'bg-ok/15 text-foreground')}>Grava no Regem</span>}
         </span>
-        <span className={ajuda}>{!p.disponivel && p.trava ? p.trava : p.frase}</span>
+        <span className={ajuda}>
+          {!p.disponivel && p.trava ? p.trava : p.frase}
+          {/* No "pede mais", o que grava diz na própria linha o que a gravação faz (P49); na tela nova, no grupo. */}
+          {nova && p.grava ? ` ${p.grava}` : ''}
+        </span>
         {comChave && !acesa && p.disponivel && p.semEla && <span className="text-[12.5px] text-secondary-foreground">{p.semEla}</span>}
         <PorQue app={app} motivo={p.motivo} />
+        {!nova && <OQueVai texto={p.oQueVai} />}
       </div>
       {comChave && (
         <div className="self-center pl-[30px] sm:pl-0">
@@ -115,10 +140,12 @@ export function AutorizarCliqueFormulario({
   const [marcadas, setMarcadas] = useState<Record<string, boolean>>(() => Object.fromEntries(tela.lojas.map((l) => [l.id, l.marcada])));
   // C-1: as opcionais nascem desligadas, o custo também. Vale também no "pede mais": cada opcional nova tem a sua chave
   // e o presidente liga a que quiser (antes, "Liberar" ligava todas as novas, sem escolha). A troca soma o que ele ligar
-  // ao que a ligação já tinha: desligar aqui não tira nada que já estava liberado.
+  // ao que a ligação já tinha: desligar aqui não tira nada que já estava liberado. A exceção é a do P49 (D-PC-40, aprovada
+  // em 28/11/2026): a que grava no Regem (o resumo do marketing) vem sem chave e o botão que a nomeia a libera.
   const [ligadas, setLigadas] = useState<Record<string, boolean>>({});
-  // No "pede mais", sem nenhuma necessária nova e com todas as opcionais novas desligadas, autorizar não muda nada.
-  const nadaNovo = mais && !tela.novas.some((n) => !n.opcional || (n.disponivel && ligadas[n.id]));
+  // No "pede mais", sem nenhuma necessária nova e com todas as opcionais novas desligadas, autorizar não muda nada. A que
+  // o botão libera (o resumo do marketing, P49 · D-PC-40) já conta: o botão a nomeia.
+  const nadaNovo = mais && !tela.novas.some((n) => !n.opcional || n.noBotao || (n.disponivel && ligadas[n.id]));
   const [confirmo, setConfirmo] = useState(false);
   const [senha, setSenha] = useState('');
   const [semLoja, setSemLoja] = useState(false);
@@ -135,6 +162,10 @@ export function AutorizarCliqueFormulario({
   const novasMarcadas = tela.lojas.filter((l) => marcadas[l.id] && !l.conectadaDesde).length;
   const semVaga = vagas !== null && novasMarcadas >= vagas;
   const parceiro = tela.classe === 'parceiro';
+  // O que o aplicativo GRAVA no Regem (o resumo do marketing, PC11a): o grupo próprio da tela nova (D-PC-41). O servidor de
+  // antes desta versão não manda o campo.
+  const envia = tela.envia ?? [];
+  const ajudaDoEnvio = [...new Set(envia.map((p) => p.grava).filter((g): g is string => Boolean(g)))].join(' ');
   const mostrarConfirmacao = semConfirmacao || erroConfirmacao;
   const mensagemSenha = senhaVazia ? 'Digite a sua senha do Regem para autorizar.' : erroSenha;
 
@@ -155,8 +186,9 @@ export function AutorizarCliqueFormulario({
       campoSenha.current?.focus();
       return;
     }
-    const opcionais = (mais ? tela.novas.filter((n) => n.opcional) : [...tela.opcionais, ...tela.dadosDosClientes])
-      .filter((p) => p.disponivel && ligadas[p.id])
+    // A que o botão libera vai junto (o servidor a libera pela tela dele de qualquer jeito); as outras, só as ligadas.
+    const opcionais = (mais ? tela.novas.filter((n) => n.opcional) : [...tela.opcionais, ...tela.dadosDosClientes, ...envia])
+      .filter((p) => (mais && p.noBotao) || (p.disponivel && ligadas[p.id]))
       .map((p) => p.id);
     aoAutorizar({ lojas: escolhidas, opcionais, senha, confirmoOutraEmpresa: Boolean(tela.confirmacao) && confirmo });
   }
@@ -322,7 +354,8 @@ export function AutorizarCliqueFormulario({
         <Secao n={3} titulo="O que muda" id="aut-muda">
           <ul className="overflow-hidden rounded-[11px] border border-border">
             {tela.novas.map((n) =>
-              n.opcional ? (
+              // P49 (D-PC-40): a que grava vem sem chave — o botão "Liberar o resumo" a libera.
+              n.opcional && !n.noBotao ? (
                 <ItemDePermissao key={n.id} app={app} p={n} nova ligada={Boolean(ligadas[n.id])} aoMudar={(v) => setLigadas((x) => ({ ...x, [n.id]: v }))} />
               ) : (
                 <ItemDePermissao key={n.id} app={app} p={n} nova />
@@ -370,6 +403,20 @@ export function AutorizarCliqueFormulario({
               <h3 className={subtitulo}>Dados dos seus clientes · você decide</h3>
               <ul className="overflow-hidden rounded-[11px] border border-border">
                 {tela.dadosDosClientes.map((o) => (
+                  <ItemDePermissao key={o.id} app={app} p={o} ligada={Boolean(ligadas[o.id])} aoMudar={(v) => setLigadas((x) => ({ ...x, [o.id]: v }))} />
+                ))}
+              </ul>
+            </>
+          )}
+          {envia.length > 0 && (
+            <>
+              <h3 id="aut-envia" className={cn(subtitulo, 'flex flex-wrap items-center gap-x-2 gap-y-1')}>
+                O que o {app} envia ao seu Regem · você decide
+                <span className={cn(chip, 'border border-border bg-secondary normal-case tracking-normal text-secondary-foreground')}>Novo</span>
+              </h3>
+              {ajudaDoEnvio && <p className={ajuda}>{ajudaDoEnvio}</p>}
+              <ul aria-labelledby="aut-envia" className="overflow-hidden rounded-[11px] border border-border">
+                {envia.map((o) => (
                   <ItemDePermissao key={o.id} app={app} p={o} ligada={Boolean(ligadas[o.id])} aoMudar={(v) => setLigadas((x) => ({ ...x, [o.id]: v }))} />
                 ))}
               </ul>

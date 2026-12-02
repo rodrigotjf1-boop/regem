@@ -203,10 +203,16 @@ export function emailDaAutorizacaoNova(d: {
   empresaDoApp?: { razaoSocial: string; cnpj: string | null };
   /** A ligação da EMPRESA INTEIRA (o RegemCast): `lojas` são as lojas de hoje, e as abertas depois entram sozinhas. */
   empresaInteira?: boolean;
+  /** As permissões que GRAVAM no Regem (o resumo do marketing do Liame, PC11a), com a frase do que a gravação faz. */
+  gravam?: Partial<Record<EscopoIntegracao, string>>;
 }) {
   const uma = d.lojas.length === 1;
   const lojas = listaNaFrase(d.lojas);
   const frases = d.frases ?? DO_CATALOGO;
+  // O que grava não é "ver": vai num parágrafo próprio (P49, D-PC-41).
+  const ehEnvio = (id: EscopoIntegracao) => Boolean(d.gravam?.[id]);
+  const ver = d.pode.filter((id) => !ehEnvio(id));
+  const envia = d.pode.filter(ehEnvio);
   const assunto = d.empresaInteira
     ? `O ${d.aplicativo} foi autorizado na empresa ${d.empresa}`
     : `O ${d.aplicativo} foi autorizado ${uma ? `na loja ${lojas}` : `nas lojas ${lojas}`}`;
@@ -223,8 +229,14 @@ export function emailDaAutorizacaoNova(d: {
       `${primeiro(d.nome)}, às ${d.hora} de ${d.data} o ${d.por} (presidente) autorizou o ${d.aplicativo} a ler ${oQue} no Regem, com a própria senha. ` +
         `O pedido veio da conta ${d.conta.nome} no ${d.aplicativo} (${d.conta.cnpj ? `CNPJ ${d.conta.cnpj}` : 'sem CNPJ informado'}).${paraOnde}`,
     ],
-    [{ b: `O ${d.aplicativo} pode ver:` }, ` ${listaNaFrase(emMinusculas(d.pode, frases))}.`],
+    [{ b: `O ${d.aplicativo} pode ver:` }, ` ${listaNaFrase(emMinusculas(ver, frases))}.`],
   ];
+  if (envia.length) {
+    paragrafos.push([
+      { b: `O ${d.aplicativo} envia ao Regem:` },
+      ` ${listaNaFrase(emMinusculas(envia, frases))}. ${[...new Set(envia.map((id) => d.gravam?.[id] as string))].join(' ')}`,
+    ]);
+  }
   if (d.desligado.length) paragrafos.push([{ b: 'Ficou desligado:' }, ` ${listaNaFrase(emMinusculas(d.desligado, frases))}.`]);
   paragrafos.push([d.naoPode]);
   paragrafos.push([
@@ -252,15 +264,21 @@ export function emailDaPermissaoAMais(d: {
   frases?: FrasesDoEmail;
   /** A ligação da EMPRESA INTEIRA (o RegemCast): `loja` é o nome da empresa. */
   empresaInteira?: boolean;
+  /** As permissões que GRAVAM no Regem (o resumo do marketing do Liame, PC11a), com a frase do que a gravação faz. */
+  gravam?: Partial<Record<EscopoIntegracao, string>>;
 }) {
   const frases = d.frases;
   const noAssunto = (id: EscopoIntegracao) => (frases ? (frases(id)?.noAssunto ?? frases(id)?.naFrase ?? id) : noAssuntoDe(id));
-  const assunto = `O ${d.aplicativo} passou a receber ${listaNaFrase(d.novas.map(noAssunto))} na ${d.loja}`;
+  // O que grava não se "recebe": "passou a receber o custo e mandar o resumo do marketing" (PC11a).
+  const ehEnvio = (id: EscopoIntegracao) => Boolean(d.gravam?.[id]);
+  const recebe = d.novas.filter((id) => !ehEnvio(id));
+  const oQue = [...(recebe.length ? [`receber ${listaNaFrase(recebe.map(noAssunto))}`] : []), ...d.novas.filter(ehEnvio).map(noAssunto)];
+  const assunto = `O ${d.aplicativo} passou a ${listaNaFrase(oQue)} na ${d.loja}`;
   const naFrase = listaNaFrase(d.novas.map((id) => (frases ?? DO_CATALOGO)(id)?.naFrase ?? id));
   const onde = d.empresaInteira ? `na empresa ${d.loja}, em todas as lojas` : `na loja ${d.loja}`;
   const paragrafos: Parte[][] = [
     [`${primeiro(d.nome)}, às ${d.hora} de ${d.data} o ${d.por} (presidente) liberou para o ${d.aplicativo} ${naFrase}, ${onde}, com a própria senha.`],
-    ...d.novas.map((id): Parte[] => [(frases ?? DO_CATALOGO)(id)?.frase ?? id]),
+    ...d.novas.map((id): Parte[] => [`${(frases ?? DO_CATALOGO)(id)?.frase ?? id}${ehEnvio(id) ? ` ${d.gravam?.[id]}` : ''}`]),
   ];
   if (d.resto.length) paragrafos.push([`O resto continua como estava: ${listaNaFrase(emMinusculas(d.resto, frases))}.`]);
   paragrafos.push([{ b: 'Não reconhece?' }, ' Revogue agora em Configurações › Aplicativos conectados.']);
@@ -343,6 +361,8 @@ export async function avisarAutorizacaoPorClique(db: any, d: AutorizacaoPorCliqu
     const conta = { nome: String(a.conta_que_pede?.nome ?? ''), cnpj: cnpjComMascara(a.conta_que_pede?.cnpj ?? null) };
     const desligado = naOrdemDoCatalogo(a.opcionais_desligados ?? []);
     const naoPode = parceiro ? NAO_PODE_NO_EMAIL_DO_PARCEIRO : (APLICATIVOS_DO_CLIQUE[d.cliente]?.naoPodeNoEmail ?? '');
+    // O que grava no Regem (o resumo do marketing do Liame): só os produtos da DMS têm; o parceiro só lê.
+    const gravam = parceiro ? undefined : APLICATIVOS_DO_CLIQUE[d.cliente]?.gravam;
     const emails: { assunto: string; texto: string; html: string; para: { nome: string; email: string } }[] = [];
     for (const p of destinos) {
       if (novas.length) {
@@ -364,6 +384,7 @@ export async function avisarAutorizacaoPorClique(db: any, d: AutorizacaoPorCliqu
             link,
             ...(doParceiro ?? {}),
             ...(d.empresaInteira ? { empresaInteira: true } : {}),
+            ...(gravam ? { gravam } : {}),
           }),
         });
       }
@@ -384,6 +405,7 @@ export async function avisarAutorizacaoPorClique(db: any, d: AutorizacaoPorCliqu
             link,
             ...(doParceiro ? { frases: doParceiro.frases } : {}),
             ...(d.empresaInteira ? { empresaInteira: true } : {}),
+            ...(gravam ? { gravam } : {}),
           }),
         });
       }

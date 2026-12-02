@@ -871,4 +871,159 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     ]);
     expect(await q(`select 1 from atendimento_chamado where pedido_id = $1 and prioridade = 'urgente'`, [p.id])).toHaveLength(1);
   });
+
+  // ── C14 P1b (FP-2, FP-7b — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): o pedido pago NA ENTREGA
+  //    passa para o Pix AGORA (de tudo ou de uma parte), pelo mesmo Pix de 10 minutos do item novo; sem pagar, segue como estava.
+  describe('C14 P1b — o Pix agora do pagamento', () => {
+  // O cardápio só oferece o Pix com a loja que cobra online (o gateway — ERR-581): aqui, como a loja com o gateway (o Pix é o
+  // simulado acima); fora destes testes, volta como estava.
+  let cobraOnlineAntes: unknown;
+  beforeAll(() => {
+    cobraOnlineAntes = (cardapio as any).cobraOnline;
+    (cardapio as any).cobraOnline = async () => true;
+  });
+  afterAll(() => {
+    (cardapio as any).cobraOnline = cobraOnlineAntes;
+  });
+  /** O pedido nº 57 do cardápio, a PAGAR NA ENTREGA em dinheiro com troco para R$ 50 (R$ 45), aceito. */
+  async function pedidoNaEntrega(l: Loja) {
+    const ped: any = await delivery.ingest(
+      l.t,
+      l.u,
+      'cardapio',
+      {
+        cliente: 'Marina de teste',
+        clienteTelefone: l.celular.slice(2),
+        displayId: '57',
+        tipo: 'entrega',
+        endereco: 'Rua das Flores, 120, Centro',
+        formaPagamento: 'entrega',
+        total: 45,
+        itens: [
+          { produtoId: l.xbacon, descricao: 'X-Bacon de teste', quantidade: 1, precoUnitario: 32, opcaoIds: [] },
+          { produtoId: l.suco, descricao: 'Suco de teste', quantidade: 1, precoUnitario: 7, opcaoIds: [] },
+        ],
+        valorBruto: 39,
+        valorPagoCliente: 45,
+        pagamentos: [{ rotulo: 'entrega', valor: 45, prepago: false, troco: 50 }],
+      } as any,
+      { clientRef: randomUUID(), taxaEntrega: 6, trocoPara: 50, repetidoConferido: true } as any,
+    );
+    await q(`update pedido_externo set endereco_rua = 'Rua das Flores', endereco_numero = '120', endereco_bairro = 'Centro' where id = $1`, [ped.id]);
+    const r: any = await delivery.aceitar(l.t, l.gestor, ped.id);
+    return { id: ped.id as string, comandaId: r.comandaId as string };
+  }
+  const daPorta = async (pedidoId: string) =>
+    (await q(`select total::float8 as total, troco_para as "trocoPara", pagamentos, pago, forma_pagamento from pedido_externo where id = $1`, [pedidoId]))[0];
+
+  it('C14 P1b: tudo no Pix agora — "Mandar o Pix", o código e, pago, o pedido fica "nada a cobrar" (a via diz NAO COBRAR)', async () => {
+    const l = await loja();
+    const p = await pedidoNaEntrega(l);
+    const c = await l.ctx();
+    expect(((await robo.ver(c)) as any).pedidoFeito.comoMudarPagamento).toContain('o PIX AGORA');
+    let r: any = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'pix' });
+    expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada', proximo: { opcoes: ['Mandar o Pix', 'Deixar como estava'] } });
+    const conf = l.doCliente()[0];
+    expect(conf).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Pix');
+    expect(conf).toContain('Total: R$ 45,00 (não muda)');
+    expect(conf).toContain('Eu te mando um Pix de R$ 45,00. Ele vale 10 minutos: se não for pago a tempo, o pedido continua como estava, para pagar na entrega.');
+    r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+    expect(r.feito).toMatch(/^Pix de R\$\s?45,00 do pagamento enviado/);
+    expect(gw.criados).toHaveLength(1);
+    expect(gw.criados[0]).toMatchObject({ valor: 45, descricao: 'Pedido #57 · pagamento' });
+    expect(l.doCliente().slice(1)).toEqual([
+      [
+        'Aqui está o Pix de R$ 45,00 do pedido nº 57 👇',
+        'Vale por 10 minutos. Assim que o pagamento cair, eu te aviso aqui.',
+        'Se não for pago a tempo, o código expira e o pedido continua como estava, para pagar na entrega.',
+      ].join('\n'),
+      '00020126PIX45CODIGO',
+    ]);
+    const [pix] = await q(`select * from pedido_adicional_pix where tenant_id = $1`, [l.t]);
+    expect(pix).toMatchObject({ situacao: 'aguardando', valor: '45.00', descricao: 'pagamento: tudo no Pix' });
+    const alertas = await alertasDoAdicionalPix(db, l.t, l.u);
+    expect(alertas[0].texto).toBe('Pedido #57: o cliente vai pagar R$ 45,00 no Pix agora e o robô espera o pagamento. Até cair, o pedido segue para pagar na entrega como estava.');
+    // Um Pix esperando: outra mudança espera (uma por vez); nada mudou no pedido ainda.
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'batata' })).toMatchObject({ ok: false, motivo: 'pix_aberto' });
+    expect((await daPorta(p.id)).pagamentos).toEqual([{ rotulo: 'entrega', valor: 45, prepago: false, troco: 50 }]);
+
+    // Pagou: a forma entra pela MESMA alteração da equipe — o Pix pré-pago, a porta com zero.
+    enviados.length = 0;
+    gw.pagos.add(pix.gateway_payment_id);
+    // pelo aviso do gateway (o webhook — a rotina divide o lote com os Pix que outras specs deixam esperando)
+    expect(await adicional.confirmarPeloAviso(pix.gateway_payment_id)).toMatchObject({ ok: true, adicional: true });
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'aplicado' });
+    const porta = await daPorta(p.id);
+    expect(porta).toMatchObject({ total: 45, trocoPara: null, forma_pagamento: 'pix' });
+    expect(porta.pagamentos).toEqual([{ rotulo: 'Pix', forma: 'pix', meio: null, valor: 45, prepago: true, troco: null, adicional: true }]);
+    const { calcularCobranca } = await import('../entregador/cobranca');
+    expect(calcularCobranca({ ...porta, valorPagoCliente: 45 })).toMatchObject({ aReceber: 0, troco: null });
+    const [alt] = await q(`select origem, situacao, mudanca, pedido from pedido_alteracao where pedido_id = $1`, [p.id]);
+    expect(alt).toMatchObject({ origem: 'robo', situacao: 'aplicada', pedido: { pagoNaHora: 45 }, mudanca: { pagamento: { pix: 45, nadaACobrar: true } } });
+    const vias = await q(`select conteudo from impressao_job where comanda_id = $1 and conteudo like '%ALTERADO%'`, [p.comandaId]);
+    expect(vias.length).toBeGreaterThan(0);
+    expect(vias.every((v: any) => v.conteudo.includes('@B PAGO NO PIX: 45,00') && v.conteudo.includes('@CBD NAO COBRAR'))).toBe(true);
+    expect(l.doCliente()).toEqual(['✅ Pix recebido! O pedido nº 57 está pago: o entregador não cobra nada.']);
+    expect(await alertasDoAdicionalPix(db, l.t, l.u)).toEqual([]);
+    // A rotina de novo: nada muda duas vezes.
+    await adicional.volta();
+    expect(await q(`select count(*)::int as n from pedido_alteracao where pedido_id = $1`, [p.id])).toEqual([{ n: 1 }]);
+  });
+
+  it('C14 P1b: parte no Pix (R$ 20) + o resto em dinheiro — pergunta o troco do resto; pago, a porta cobra só R$ 25 com troco', async () => {
+    const l = await loja();
+    const p = await pedidoNaEntrega(l);
+    const c = await l.ctx();
+    let r: any = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'pix 20 + dinheiro' });
+    expect(r).toMatchObject({ ok: true, feito: 'pergunta do troco da forma de pagamento enviada' });
+    expect(l.doCliente()[0]).toContain('Vai pagar R$ 25,00 em dinheiro: precisa de troco para quanto?');
+    r = await robo.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '50' });
+    expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada' });
+    expect(l.doCliente()[1]).toContain('Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00)');
+    expect(l.doCliente()[1]).toContain('Eu te mando um Pix de R$ 20,00.');
+    await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+    const [pix] = await q(`select * from pedido_adicional_pix where tenant_id = $1`, [l.t]);
+    expect(pix).toMatchObject({ valor: '20.00', descricao: 'pagamento: Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00)' });
+    enviados.length = 0;
+    gw.pagos.add(pix.gateway_payment_id);
+    expect(await adicional.confirmarPeloAviso(pix.gateway_payment_id)).toMatchObject({ ok: true, adicional: true });
+    const porta = await daPorta(p.id);
+    expect(porta.pagamentos.map((x: any) => [x.rotulo, x.valor, x.prepago, x.troco])).toEqual([
+      ['Pix', 20, true, null],
+      ['Dinheiro', 25, false, 50],
+    ]);
+    const { calcularCobranca } = await import('../entregador/cobranca');
+    expect(calcularCobranca({ ...porta, valorPagoCliente: 45 })).toMatchObject({ aReceber: 25, troco: 25 });
+    expect(l.doCliente()).toEqual(['✅ Pix recebido! O pagamento do pedido nº 57 agora é Pix R$ 20,00 + Dinheiro R$ 25,00 (troco para R$ 50,00).']);
+  });
+
+  it('C14 P1b: o Pix que vence deixa o pedido como estava; sem "O robô cobra no Pix" ou com o pedido na rua, o Pix agora não vale', async () => {
+    const l = await loja();
+    const p = await pedidoNaEntrega(l);
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'pix' });
+    await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+    const [pix] = await q(`select * from pedido_adicional_pix where tenant_id = $1`, [l.t]);
+    enviados.length = 0;
+    await q(`update pedido_adicional_pix set expira_em = now() - interval '1 minute' where id = $1`, [pix.id]);
+    // a rotina divide o lote com os Pix que outras specs deixam esperando: roda até o nosso sair da fila (como o teste da V84)
+    for (let i = 0; i < 6 && (await pixDe(pix.id)).situacao === 'aguardando'; i++) await adicional.volta();
+    expect(await pixDe(pix.id)).toMatchObject({ situacao: 'expirado' });
+    expect(l.doCliente()).toEqual([
+      'O Pix do pedido nº 57 expirou sem pagamento, e o pedido continua como estava, para pagar na entrega. Se ainda quiser pagar no Pix, é só me dizer.',
+    ]);
+    expect((await daPorta(p.id)).pagamentos).toEqual([{ rotulo: 'entrega', valor: 45, prepago: false, troco: 50 }]);
+    // Sem "O robô cobra no Pix": a equipe; a mudança na porta continua.
+    const l2 = await loja({ cobra: false });
+    await pedidoNaEntrega(l2);
+    const c2 = await l2.ctx();
+    expect(await robo.mexerNosItens(c2, { acao: 'pedido_pagamento', observacao: 'pix' })).toMatchObject({ ok: false, motivo: 'pix_agora', chamaEquipe: true });
+    expect(((await robo.ver(c2)) as any).pedidoFeito.comoMudarPagamento).toContain('O Pix agora é com a equipe.');
+    // Com o pedido na rua: paga na entrega.
+    const l3 = await loja();
+    const p3 = await pedidoNaEntrega(l3);
+    await q(`update pedido_externo set status = 'despachado' where id = $1`, [p3.id]);
+    expect(await robo.mexerNosItens(await l3.ctx(), { acao: 'pedido_pagamento', observacao: 'pix' })).toMatchObject({ ok: false, motivo: 'pix_na_rua' });
+  });
+  });
 });

@@ -1053,12 +1053,17 @@ export class AutorizacaoCliqueService {
       if (tela.confirmacao && d.confirmoOutraEmpresa !== true) {
         throw new BadRequestException('Marque a confirmação para ligar a conta de outra empresa.');
       }
-      const escopos = naOrdemDoCatalogo([...pedido.necessarias, ...ligadas]);
+      // P49 (D-PC-40, aprovada em 28/11/2026): no "pede mais", a opcional que GRAVA no Regem (o resumo do marketing) vem sem
+      // chave e o botão que a nomeia a libera — o clique é o consentimento. Vale o que a TELA desta autorização mostrou
+      // (`noBotao`), não o que a página mandou; as outras opcionais seguem pela chave (#943). Na ligação nova, nada muda.
+      const peloBotao = tela.novas.filter((n) => n.noBotao).map((n) => n.id);
+      const liberadas = naOrdemDoCatalogo([...ligadas, ...peloBotao]);
+      const escopos = naOrdemDoCatalogo([...pedido.necessarias, ...liberadas]);
       // O pedido só com opcionais (o modo "mais" pedindo só a permissão nova) e todas desligadas: nada a autorizar (o
       // acesso não nasce sem permissão — antes, o `check` da tabela derrubava isto num 500).
       if (!escopos.length) throw new BadRequestException('Nada foi ligado: ligue ao menos uma permissão para autorizar.');
-      const desligadas = pedido.opcionais.filter((o) => !ligadas.includes(o));
-      const texto = textoGuardado(tela, { lojas: d.lojas, ligadas, confirmouOutraEmpresa: d.confirmoOutraEmpresa });
+      const desligadas = pedido.opcionais.filter((o) => !liberadas.includes(o));
+      const texto = textoGuardado(tela, { lojas: d.lojas, ligadas: liberadas, confirmouOutraEmpresa: d.confirmoOutraEmpresa });
       const [nova] = await this.rows(
         sql`
         insert into integracao_autorizacao

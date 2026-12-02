@@ -1049,6 +1049,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/integracao/cupons', marca: 'interna', frase: 'integracao api: Cria um cupom na loja do token (nunca atualiza cupom existente: código repetido → 409 codigo-em-uso).' },
   { rota: 'POST /api/v1/integracao/cupons/{id}/desativar', marca: 'interna', frase: 'integracao api: Desativa um cupom criado pela integração (ativo: false). Já inativo → 200 sem mudança; outro cupom → 404.' },
   { rota: 'POST /api/v1/integracao/dms-id/ligacao', marca: 'interna', frase: 'dms id: Troca o token de integração da loja pelo segredo da ligação do DMS ID (Hub DMS).' },
+  { rota: 'POST /api/v1/integracao/marketing/resumo', marca: 'interna', frase: 'integracao api: O Liame grava o resumo do marketing da loja para o Mister (o mais novo pela hora de geração vence).' },
   { rota: 'POST /api/v1/integracoes/99food/apply-set', marca: 'interna', frase: 'food99: apply set' },
   { rota: 'POST /api/v1/integracoes/99food/cardapio-teste', marca: 'interna', frase: 'food99: cardapio teste' },
   { rota: 'POST /api/v1/integracoes/99food/conectar', marca: 'interna', frase: 'food99: conectar' },
