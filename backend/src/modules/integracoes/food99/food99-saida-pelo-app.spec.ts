@@ -44,13 +44,16 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
   let perguntas: string[] = [];
   let enviados: string[] = [];
 
-  function svc99(tenant: string): { s: any; ig: any } {
-    const ig = { id: 'ig', tenantId: tenant, unidadeId: null, appId: 'a', appSecret: 's', appShopId: 'shop', token: null, config: {} };
+  /**
+   * O Food99Service com a 99 de mentira. A integração é uma linha DE VERDADE (a vez da conferência mora no `config` dela —
+   * INT-R4-14); `igId` reaproveita a mesma integração e `banco` dá a cada "instância da nuvem" a sua conexão.
+   */
+  async function svc99(tenant: string, o: { igId?: string; banco?: any } = {}): Promise<{ s: any; ig: any }> {
+    const ig = { id: o.igId ?? (await integracao99(tenant)), tenantId: tenant, unidadeId: null, appId: 'a', appSecret: 's', appShopId: 'shop', token: null, config: {} };
     const s: any = Object.create(Food99Service.prototype);
-    s.db = db;
+    s.db = o.banco ?? db;
     s.logger = { log() {}, warn() {}, error() {} };
     s.delivery = delivery;
-    s.perguntadoNa99 = new Map();
     s.ultimaPosicao = new Map();
     s.authToken = async () => 'tk';
     s.integracaoDoTenant = async () => ig;
@@ -108,7 +111,7 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
 
   afterAll(async () => {
     if (empresas.length) {
-      for (const t of ['pedido_logistica', 'producao_pedido', 'pedido_externo', 'comanda', 'cardapio_config'])
+      for (const t of ['pedido_logistica', 'producao_pedido', 'pedido_externo', 'comanda', 'cardapio_config', 'integracao'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -133,7 +136,7 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     estadoNa99 = { [saiu.ext]: 400, [chegou.ext]: 500, [naLoja.ext]: 200, [falhou.ext]: null };
     for (const p of [da99, retirada, antigo, jaEmRota, semTipo, retiradaAqui, retiradaNa99]) estadoNa99[p.ext] = 400;
     perguntas = [];
-    const { s, ig } = svc99(t);
+    const { s, ig } = await svc99(t);
     const agora = Date.now();
 
     expect((await s.verificarSaidaPeloAppDa99(ig, agora)).saidas).toBe(2);
@@ -176,7 +179,7 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     const saiu = await pedido(t, { status: 'confirmado', horasAtras: 1 });
     estadoNa99 = Object.fromEntries(naLoja.map((p) => [p.ext, 200]));
     estadoNa99[saiu.ext] = 400;
-    const { s, ig } = svc99(t);
+    const { s, ig } = await svc99(t);
     const agora = Date.now();
     perguntas = [];
     expect((await s.verificarSaidaPeloAppDa99(ig, agora)).saidas).toBe(0);
@@ -225,7 +228,7 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     estadoNa99[ultimo.external_id] = 400;
     estadoNa99[deOutraFilial.external_id] = 400;
     estadoNa99[deOutraEmpresa.ext] = 400;
-    const { s, ig } = svc99(t);
+    const { s, ig } = await svc99(t);
     const igDaFilial = { ...ig, unidadeId: filialA };
     const quando = new Map<string, number[]>();
     const inicio = Date.now();
@@ -253,6 +256,97 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     expect((await situacao(deOutraEmpresa.id)).status).toBe('confirmado');
   });
 
+  // INT-R4-14 (rodada 4, V151): duas rotinas da mesma integração começam a conferência no MESMO instante. A memória de quem
+  // foi perguntado era do processo: as duas escolhiam os mesmos 15 — a bancada do auditor contou 30 consultas para 15
+  // pedidos. Agora a vez é reservada no banco (a linha da integração travada durante a seleção, a marca no `config`).
+  /** Duas "instâncias da nuvem" da mesma integração, cada uma com a sua conexão e a sua lista de perguntas. */
+  async function duasInstancias(t: string, poolB: Pool) {
+    const a = await svc99(t);
+    const b = await svc99(t, { igId: a.ig.id, banco: drizzle(poolB, { schema }) });
+    const perguntasDe = (s: any) => {
+      const lista: string[] = [];
+      const pedidoDe = s.pedido;
+      s.pedido = async (ig: any, ext: string) => {
+        lista.push(ext);
+        return pedidoDe(ig, ext);
+      };
+      return lista;
+    };
+    return { a, b, pa: perguntasDe(a.s), pb: perguntasDe(b.s) };
+  }
+
+  it('INT-R4-14: 15 pedidos e duas instâncias no mesmo instante — 15 consultas, cada pedido uma vez (antes: 30)', async () => {
+    const t = await loja();
+    const quinze: { id: string; ext: string }[] = [];
+    for (let i = 0; i < 15; i++) quinze.push(await pedido(t, { status: 'confirmado', horasAtras: 1 }));
+    estadoNa99 = Object.fromEntries(quinze.map((p) => [p.ext, 200]));
+    const poolB = new Pool({ connectionString: URL_PG, max: 2 });
+    try {
+      const { a, b, pa, pb } = await duasInstancias(t, poolB);
+      const agora = Date.now();
+      const [ra, rb] = await Promise.all([a.s.verificarSaidaPeloAppDa99(a.ig, agora), b.s.verificarSaidaPeloAppDa99(b.ig, agora + 200)]);
+      expect(pa.length + pb.length).toBe(15); // antes: 30
+      expect(new Set([...pa, ...pb]).size).toBe(15);
+      expect(ra.perguntados + rb.perguntados).toBe(15);
+      // A vez vale 1 min: 30 s depois nenhuma das duas pergunta; 61 s depois, de novo os 15 (uma vez cada).
+      pa.length = 0;
+      pb.length = 0;
+      await Promise.all([a.s.verificarSaidaPeloAppDa99(a.ig, agora + 30_000), b.s.verificarSaidaPeloAppDa99(b.ig, agora + 30_000)]);
+      expect(pa.length + pb.length).toBe(0);
+      await Promise.all([a.s.verificarSaidaPeloAppDa99(a.ig, agora + 61_000), b.s.verificarSaidaPeloAppDa99(b.ig, agora + 61_000)]);
+      expect(pa.length + pb.length).toBe(15);
+      expect(new Set([...pa, ...pb]).size).toBe(15);
+      // A marca fica na integração, só na chave dela (V82).
+      const [cfg] = await q(`select config from integracao where id = $1`, [a.ig.id]);
+      expect(Object.keys(cfg.config)).toEqual(['saidaPerguntadoEm']);
+      expect(Object.keys(cfg.config.saidaPerguntadoEm).sort()).toEqual(quinze.map((p) => p.id).sort());
+    } finally {
+      await poolB.end();
+    }
+  });
+
+  it('INT-R4-14: 501 abertos e duas instâncias a cada volta — juntas respeitam 1×/min, nunca repetem um pedido na mesma volta e chegam ao 501º', async () => {
+    const t = await loja();
+    const base = 5764608647577900000n;
+    const linhas = await q(
+      `insert into pedido_externo (tenant_id, canal, external_id, status, tipo, cliente_nome, itens, total, raw, criado_em)
+       select $1, '99food', ($2::numeric + g)::text, 'confirmado', 'entrega', 'Cliente', '[]'::jsonb, 10,
+              '{"delivery_type":2,"fulfillment_mode":0}'::jsonb, now() - interval '3 hours' + make_interval(secs => g)
+         from generate_series(1, 501) g
+       returning id, external_id`,
+      [t, String(base)],
+    );
+    const pedidos = linhas.sort((x: any, y: any) => (BigInt(x.external_id) < BigInt(y.external_id) ? -1 : 1));
+    const ultimo = pedidos[500];
+    estadoNa99 = Object.fromEntries(pedidos.slice(0, 500).map((p: any) => [p.external_id, 200]));
+    estadoNa99[ultimo.external_id] = 400;
+    const poolB = new Pool({ connectionString: URL_PG, max: 2 });
+    try {
+      const { a, b, pa, pb } = await duasInstancias(t, poolB);
+      const quando = new Map<string, number[]>();
+      const inicio = Date.now();
+      let andaram = 0;
+      for (let volta = 0; volta < 36; volta++) {
+        const agora = inicio + volta * 30_000;
+        pa.length = 0;
+        pb.length = 0;
+        const [ra, rb] = await Promise.all([a.s.verificarSaidaPeloAppDa99(a.ig, agora), b.s.verificarSaidaPeloAppDa99(b.ig, agora)]);
+        andaram += ra.saidas + rb.saidas;
+        expect(pa.length).toBeLessThanOrEqual(15);
+        expect(pb.length).toBeLessThanOrEqual(15);
+        expect(new Set([...pa, ...pb]).size).toBe(pa.length + pb.length); // nenhuma repetida entre as duas na mesma volta
+        for (const ext of [...pa, ...pb]) quando.set(ext, [...(quando.get(ext) ?? []), agora]);
+      }
+      for (const vezes of quando.values()) for (let i = 1; i < vezes.length; i++) expect(vezes[i] - vezes[i - 1]).toBeGreaterThanOrEqual(60_000);
+      expect(quando.has(ultimo.external_id)).toBe(true);
+      expect(quando.size).toBe(501);
+      expect(andaram).toBe(1);
+      expect((await situacao(ultimo.id)).status).toBe('despachado');
+    } finally {
+      await poolB.end();
+    }
+  });
+
   it('INT-R4-10: 30 pedidos com o detalhe em tempo esgotado por 13 voltas — o erro sai aos 5 min (11ª volta) e a volta é registrada quando os 15 respondem; a outra loja segue saudável', async () => {
     // O cenário do auditor (rodada 4): na conferência da saída, 30 pedidos de uma loja sujeitos a tempo esgotado por 13
     // voltas — 195 chamadas sem resposta e ZERO alertas; voltaram 15 respostas válidas e a recuperação não foi registrada.
@@ -261,8 +355,8 @@ descrever('99 — a saída da entrega da loja pelo app da 99 (Postgres)', () => 
     const tB = await loja();
     for (let i = 0; i < 30; i++) await pedido(tA, { status: 'confirmado', horasAtras: 1 });
     for (let i = 0; i < 3; i++) await pedido(tB, { status: 'confirmado', horasAtras: 1 });
-    const { s, ig } = svc99(tA);
-    const igA = { ...ig, id: await integracao99(tA), tenantId: tA, appShopId: 'shop-a' };
+    const { s, ig } = await svc99(tA);
+    const igA = { ...ig, appShopId: 'shop-a' };
     const igB = { ...ig, id: await integracao99(tB), tenantId: tB, appShopId: 'shop-b' };
     let volta = 0;
     const chamadas = { a: 0, b: 0 };

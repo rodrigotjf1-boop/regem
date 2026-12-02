@@ -1070,9 +1070,48 @@ export class Food99Service {
     return avisados;
   }
 
-  // Quando cada pedido de entrega da loja foi perguntado à 99 pela última vez (verificarSaidaPeloAppDa99), por integração
-  // (loja da 99): a leitura de cada loja leva só os dela.
-  private readonly perguntadoNa99 = new Map<string, Map<string, number>>();
+  /**
+   * A VEZ da conferência da saída, por integração e pedido (INT-R4-14, rodada 4; V151): quem foi perguntado à 99 e quando
+   * mora no `config.saidaPerguntadoEm` da integração ({ id do pedido: ms }), não na memória do processo — duas instâncias da
+   * nuvem perguntavam os MESMOS 15 pedidos na mesma volta (30 consultas para 15). A seleção roda com a linha da integração
+   * travada (`for update`): a 2ª instância espera a 1ª gravar a vez dos 15 dela e escolhe os 15 seguintes (o pulo de 1 min e
+   * a ordem "nunca perguntado, depois o perguntado há mais tempo" seguem no `where`/`order by`, antes do `limit` — V84). A
+   * trava é só da loja e só durante a seleção (as perguntas à 99 saem depois do `commit`). A marca vale 1 min (o vencimento
+   * da vez); a de mais de 6 h sai (a janela é de 4 h). Só a chave dela, mesclada no banco (V82). Integração que não existe
+   * mais: ninguém a perguntar.
+   */
+  private async reservarVezDaSaida(ig: IntegFood99, agora: number): Promise<any[]> {
+    return this.db.transaction(async (tx) => {
+      const r0: any = await tx.execute(sql`select config -> 'saidaPerguntadoEm' as mapa from integracao where id = ${ig.id} for update`);
+      const linha = (r0.rows ?? r0)[0];
+      if (!linha) return [];
+      const antes = linha.mapa && typeof linha.mapa === 'object' ? (linha.mapa as Record<string, unknown>) : {};
+      const mapa: Record<string, number> = {};
+      for (const [k, v] of Object.entries(antes))
+        if (/^[0-9a-f-]{36}$/i.test(k) && Number.isFinite(Number(v)) && agora - Number(v) <= 6 * 3_600_000) mapa[k] = Number(v);
+      const ids = Object.keys(mapa);
+      const quando = ids.map((k) => mapa[k]);
+      const r: any = await tx.execute(sql`
+        select p.id, p.external_id
+          from pedido_externo p
+          left join unnest(${`{${ids.join(',')}}`}::uuid[], ${`{${quando.join(',')}}`}::bigint[]) as v(id, em) on v.id = p.id
+         where p.tenant_id = ${ig.tenantId} and p.canal = ${CANAL} and p.status in ('confirmado', 'pronto')
+           and p.criado_em > now() - interval '4 hours'
+           and p.tipo <> 'retirada'
+           and coalesce(p.raw->>'delivery_type', '') = '2'
+           and coalesce(p.raw->>'fulfillment_mode', '') <> '1'
+           and p.external_id ~ '^[0-9]+$'
+           and (v.em is null or v.em <= ${agora - PERGUNTAR_99_MS})
+           ${ig.unidadeId ? sql`and (p.unidade_id = ${ig.unidadeId} or p.unidade_id is null)` : sql``}
+         order by v.em asc nulls first, p.criado_em, p.id
+         limit ${POR_VOLTA_99}`);
+      const vez = (r.rows ?? r) as any[];
+      for (const p of vez) mapa[p.id] = agora;
+      // Grava quando há vez a marcar ou marca velha a tirar (sem nada a mudar, nenhuma escrita a cada 30 s).
+      if (vez.length || ids.length !== Object.keys(antes).length) await mesclarNoConfigDaIntegracao(tx, ig.id, { saidaPerguntadoEm: mapa });
+      return vez;
+    });
+  }
 
   /**
    * Verificador (chamado pelo poller, SÓ na nuvem): a ENTREGA DA LOJA despachada pelo APP/PORTAL da 99. A 99 não avisa
@@ -1096,31 +1135,11 @@ export class Food99Service {
    */
   async verificarSaidaPeloAppDa99(ig: IntegFood99, agora = Date.now()): Promise<ConferenciaDaSaida99> {
     if (ehServidorLocal()) return { saidas: 0, perguntados: 0, comResposta: 0 };
-    let daLoja = this.perguntadoNa99.get(ig.id);
-    if (!daLoja) this.perguntadoNa99.set(ig.id, (daLoja = new Map()));
-    // A janela é de 4 h: o perguntado há mais de 6 h já saiu dela.
-    for (const [k, v] of daLoja) if (agora - v > 6 * 3_600_000) daLoja.delete(k);
-    const ids = [...daLoja.keys()];
-    const quando = ids.map((k) => daLoja!.get(k)!);
-    const r: any = await this.db.execute(sql`
-      select p.id, p.external_id
-        from pedido_externo p
-        left join unnest(${`{${ids.join(',')}}`}::uuid[], ${`{${quando.join(',')}}`}::bigint[]) as v(id, em) on v.id = p.id
-       where p.tenant_id = ${ig.tenantId} and p.canal = ${CANAL} and p.status in ('confirmado', 'pronto')
-         and p.criado_em > now() - interval '4 hours'
-         and p.tipo <> 'retirada'
-         and coalesce(p.raw->>'delivery_type', '') = '2'
-         and coalesce(p.raw->>'fulfillment_mode', '') <> '1'
-         and p.external_id ~ '^[0-9]+$'
-         and (v.em is null or v.em <= ${agora - PERGUNTAR_99_MS})
-         ${ig.unidadeId ? sql`and (p.unidade_id = ${ig.unidadeId} or p.unidade_id is null)` : sql``}
-       order by v.em asc nulls first, p.criado_em, p.id
-       limit ${POR_VOLTA_99}`);
-    const vez = (r.rows ?? r) as any[];
+    // A vez desta volta, reservada no banco por integração e pedido (INT-R4-14): outra instância na mesma volta pega outros.
+    const vez = await this.reservarVezDaSaida(ig, agora);
     let saidas = 0;
     let comResposta = 0;
     for (const p of vez) {
-      daLoja.set(p.id, agora);
       const ext = String(p.external_id);
       const d = await this.pedido(ig, ext);
       if (d) comResposta++;
