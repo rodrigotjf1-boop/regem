@@ -1,9 +1,10 @@
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { chaveConfere, chaveDaBandeja, doProprioComputador } from './bandeja-chave';
@@ -174,6 +175,48 @@ const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('bandeja.spec: sem TEST_PG_URL — a parte com Postgres foi PULADA');
 
+// O BANCO DA LOJA deste arquivo: um banco novo com as migrations do instalador (como o da `descarga-r3.spec`), apagado no fim.
+// O ícone lê a linha `sync_state.nuvem_contato`, que NÃO tem empresa — é uma só no banco. No banco DIVIDIDO do CI, o
+// `descarregar-credencial.spec` roda o daemon de verdade (`--um-ciclo`), e a batida dele grava `{ okEm: agora }` nessa mesma
+// linha entre o `update` do teste e a leitura do serviço: "nuvem sincronizada agora" no lugar de "há 1 min" (PR #1601). A loja
+// de verdade tem um banco só dela; o teste também (V6, ERR-990).
+const APLICAR = join(__dirname, '..', '..', '..', 'scripts', 'apply-all-local.mjs');
+const NOME_LOJA = `regem_bandeja_${process.pid}_${Date.now()}`;
+const URL_LOJA = URL_PG
+  ? (() => {
+      const u = new URL(URL_PG);
+      u.pathname = `/${NOME_LOJA}`;
+      return u.toString();
+    })()
+  : '';
+let lojaCriada = false;
+
+async function noBancoGeral(comando: string) {
+  const c = new Client({ connectionString: URL_PG });
+  await c.connect();
+  try {
+    await c.query(comando);
+  } finally {
+    await c.end();
+  }
+}
+
+async function criarBancoDaLoja() {
+  await noBancoGeral(`create database "${NOME_LOJA}"`);
+  lojaCriada = true;
+  const mig = await new Promise<{ codigo: number; saida: string }>((resolve) => {
+    const p = spawn(process.execPath, [APLICAR], {
+      env: { ...process.env, DATABASE_URL: URL_LOJA, EDGE_MODE: 'true' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let saida = '';
+    p.stdout.on('data', (d) => (saida += d));
+    p.stderr.on('data', (d) => (saida += d));
+    p.on('close', (codigo) => resolve({ codigo: codigo ?? -1, saida }));
+  });
+  if (mig.codigo !== 0) throw new Error(`as migrations do banco da loja falharam:\n${mig.saida.slice(-2000)}`);
+}
+
 descrever('ícone do servidor — o que ele mostra e o que faz (Postgres)', () => {
   jest.setTimeout(60_000);
   let pool: Pool;
@@ -203,10 +246,11 @@ descrever('ícone do servidor — o que ele mostra e o que faz (Postgres)', () =
   };
 
   beforeAll(async () => {
+    await criarBancoDaLoja();
     process.env.EDGE_MODE = 'true';
     process.env.APP_VERSION = '1.30.9';
     process.env.EDGE_UNIDADE_ID = LOJA;
-    pool = new Pool({ connectionString: URL_PG });
+    pool = new Pool({ connectionString: URL_LOJA });
     const db: any = drizzle(pool, { schema });
     presenca = new PresencaService(db);
     equip = new EquipamentoService(db, { registrar: async (e: any) => void auditados.push(e) } as any, presenca);
@@ -242,18 +286,12 @@ descrever('ícone do servidor — o que ele mostra e o que faz (Postgres)', () =
     await q(`insert into sync_state (chave, valor) values ('nuvem_contato', $1) on conflict (chave) do update set valor = excluded.valor`, [
       JSON.stringify({ okEm: new Date(Date.now() - 12_000).toISOString(), falhandoDesde: null }),
     ]);
-  });
+  }, 300_000);
+  // O banco é só deste arquivo: apagá-lo leva tudo o que os testes gravaram.
   afterAll(async () => {
     restaurar();
-    if (!pool) return;
-    await q(`delete from sync_state where chave = 'nuvem_contato'`).catch(() => undefined);
-    await q('delete from estacao_status where tenant_id = $1', [T]).catch(() => undefined);
-    await q('delete from caixa_sessao where tenant_id = $1', [T]).catch(() => undefined);
-    await q('update equipamento set estacao_id = null, pdv_main_id = null where tenant_id = $1', [T]).catch(() => undefined);
-    await q('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
-    await q('delete from unidade where tenant_id = $1', [T]).catch(() => undefined);
-    await q('delete from empresa where id in ($1, $2)', [T, SEGUNDA]).catch(() => undefined);
-    await pool.end();
+    if (pool) await pool.end().catch(() => undefined);
+    if (lojaCriada) await noBancoGeral(`drop database if exists "${NOME_LOJA}" with (force)`).catch(() => undefined);
   });
 
   it('cada aparelho desta loja (ou sem loja), com a situação, o texto e a versão de cada lugar', async () => {
