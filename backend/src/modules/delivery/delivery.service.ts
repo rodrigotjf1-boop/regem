@@ -44,6 +44,7 @@ import { EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 // Quem entrega o pedido (só a regra pura — o arquivo não importa nada do módulo do entregador).
 import { modoEntrega } from '../entregador/modo-entrega';
 import { telefoneE164 } from '../../common/telefone-e164';
+import { semCelularDa99, sqlSemCelularDa99 } from '../../common/telefone-da-99';
 import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-entregador';
 
 // Documento do cliente: guardamos só os dígitos, como a NFC-e exige. Formato inválido não é
@@ -1316,6 +1317,12 @@ export class DeliveryService {
       }
       return c?.id ?? null;
     }
+    // 99 SEM o celular (desde 01/12/2026 a 99 manda o número VIRTUAL no lugar — `common/telefone-da-99.ts`): o número virtual
+    // não é do cliente e a 99 o reaproveita entre clientes — virar cadastro por ele criava um cliente novo a cada pedido e,
+    // na volta do número, juntava clientes diferentes. A identidade passa a ser o `uid` da 99 (estável: 725 uids × 727
+    // celulares em 1.026 pedidos): o cadastro que um pedido anterior do mesmo uid já usava (o da época do celular) ou o
+    // cadastro do canal por (origem, origem_id), como o iFood; sem uid, não vincula.
+    if (canal === '99food' && semCelularDa99(row.raw)) return this.clienteDa99PeloUid(tenantId, row);
     // Canais de número real: identidade por telefone.
     const tel = DeliveryService.normTel(row.clienteTelefone);
     if (tel.length < 10) return null;
@@ -1338,6 +1345,47 @@ export class DeliveryService {
       }
     }
     return c?.id ?? null;
+  }
+
+  /**
+   * O cliente da 99 pelo `uid` (o pedido sem o celular — ver `resolverCliente`): (1) o cadastro do canal por (origem
+   * '99food', origem_id = uid); (2) o cadastro que o pedido mais recente do MESMO uid já usava (os pedidos antigos, com o
+   * celular, estão ligados ao cadastro por telefone — o histórico continua num lugar só); (3) um cadastro novo do canal, sem
+   * telefone. O índice único (tenant, origem, origem_id) segura a corrida de dois pedidos do mesmo cliente.
+   */
+  private async clienteDa99PeloUid(tenantId: string, row: typeof pedidoExterno.$inferSelect): Promise<string | null> {
+    const uid = String((row.raw as any)?.receive_address?.uid ?? '').trim();
+    if (!uid) return null;
+    const pelaOrigem = async () =>
+      (
+        await this.db
+          .select({ id: cliente.id })
+          .from(cliente)
+          .where(and(eq(cliente.tenantId, tenantId), eq(cliente.origem, '99food'), eq(cliente.origemId, uid)))
+      )[0]?.id ?? null;
+    const daOrigem = await pelaOrigem();
+    if (daOrigem) return daOrigem;
+    const r: any = await this.db.execute(sql`
+      select p.cliente_id::text as id
+        from pedido_externo p
+       where p.tenant_id = ${tenantId}::uuid and p.canal = '99food' and p.id <> ${row.id}::uuid
+         and p.cliente_id is not null
+         and p.raw->'receive_address'->>'uid' = ${uid}
+         and not ${sqlSemCelularDa99(sql`p.raw`)}
+       order by p.criado_em desc
+       limit 1`);
+    const anterior = ((r?.rows ?? r ?? [])[0]?.id as string | undefined) ?? null;
+    if (anterior) return anterior;
+    try {
+      const [c] = await this.db
+        .insert(cliente)
+        .values({ tenantId, telefone: null, nome: row.clienteNome ?? null, origem: '99food', origemId: uid })
+        .returning({ id: cliente.id });
+      return c?.id ?? null;
+    } catch {
+      // Corrida: outro pedido do mesmo cliente criou o cadastro agora (índice único por origem) — rebusca.
+      return pelaOrigem();
+    }
   }
 
   private async vincularCliente(tenantId: string, row: typeof pedidoExterno.$inferSelect) {
@@ -2356,7 +2404,14 @@ export class DeliveryService {
    */
   static podeFalarPeloWhatsapp(ped: { canal?: unknown; tipo?: unknown; raw?: unknown }, cliente99Ligado: boolean): boolean {
     if (DeliveryService.podeAvisarPeloWhatsapp(ped?.canal)) return true;
-    return cliente99Ligado && String(ped?.canal ?? '') === '99food' && modoEntrega(ped ?? {}) === 'propria_canal';
+    // Só com o CELULAR do cliente (o dono, 02/12/2026): desde 01/12 a 99 pode mandar só o número virtual — ele não é do
+    // cliente nem tem WhatsApp, e o "saiu" ia para ele (`common/telefone-da-99.ts`). Sem o celular, o chat da 99.
+    return (
+      cliente99Ligado &&
+      String(ped?.canal ?? '') === '99food' &&
+      modoEntrega(ped ?? {}) === 'propria_canal' &&
+      !semCelularDa99(ped?.raw)
+    );
   }
 
   /**
@@ -4991,6 +5046,8 @@ export class DeliveryService {
         .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
       if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
       if (ped.status !== 'despachado') return { saiu: false, motivo: 'o pedido já não está a caminho' };
+      // Só para o CELULAR do cliente: o número virtual da 99 não é dele nem tem WhatsApp (`common/telefone-da-99.ts`).
+      if (semCelularDa99(ped.raw)) return { saiu: false, motivo: 'a 99 não mandou o celular do cliente (só o número virtual)' };
       const p = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
       const link = ped.rastreioToken ? { url: `${this.basePublica()}/r/${ped.rastreioToken}`, rotulo: 'Acompanhar entrega' } : null;
       return await this.enviarPeloWhatsappDaLoja(tenantId, p, 'saiu_entrega', link);
