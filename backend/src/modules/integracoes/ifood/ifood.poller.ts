@@ -125,8 +125,11 @@ export class IfoodPoller {
           // gravada ANTES da confirmação (decisão do dono, 29/11): não gravou → sem ACK, volta.
           else if (!lerDisputa(ev) && !(await this.ifood.anotarEventoNaoTratado(ig, ev))) continue;
         } else if (code === 'HSS' || code === 'HANDSHAKE_SETTLEMENT') {
-          // A disputa TERMINOU (aceita, recusada, vencida ou proposta aceita): o caso ganha o resultado e sai da fila.
-          await this.ifood.registrarEncerramento(ig, ev);
+          // A disputa TERMINOU (aceita, recusada, vencida ou proposta aceita): o caso ganha o resultado e sai da fila. Sem o
+          // caso da abertura (a gravação do HSD falhou e ele ainda vai voltar), o encerramento grava o caso JÁ resolvido e a
+          // abertura tardia não abre nada (INT-R2-05) — antes o HSS era confirmado sem gravar nada. Sem o id da disputa: a
+          // forma vai à telemetria ANTES da confirmação (como a disputa ilegível); não gravou → sem ACK, volta.
+          if (!(await this.ifood.registrarEncerramento(ig, ev)) && !(await this.ifood.anotarEventoNaoTratado(ig, ev))) continue;
         } else if (code === 'OPA' || code === 'ORDER_PATCHED') {
           // O iFood ALTEROU o pedido (INT-R1-08; na produção, `changes[].changeType = DELETE_ITEMS`): vira o caso "Mudança no
           // pedido" na central, com o que saiu (o detalhe de agora contra o que chegou), urgente enquanto o pedido está na

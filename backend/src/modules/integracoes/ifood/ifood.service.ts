@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
 import { fetchExterno } from '../../../common/fetch-externo';
-import { registrarDisputa, registrarEncerramento } from './ifood-disputa';
+import { registrarDisputa, registrarEncerramentoDaDisputa } from './ifood-disputa';
 import { marcarCancelPendente as marcarCancelPendenteNoBanco, tirarCancelPendente } from '../cancel-pendente';
 import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
@@ -51,9 +51,12 @@ export class IfoodService {
     return registrarDisputa(this.db, (e, p) => this.events?.emit(e, p), ig, ev);
   }
 
-  /** HSS: grava como a disputa terminou e resolve o caso. */
-  registrarEncerramento(ig: IntegIfood, ev: any) {
-    return registrarEncerramento(this.db, (e, p) => this.events?.emit(e, p), ig.tenantId, ev);
+  /**
+   * HSS: grava como a disputa terminou e resolve o caso — e, sem o caso da abertura, grava o caso JÁ resolvido (INT-R2-05).
+   * `false` = o evento não traz o id da disputa: o poller grava a forma na telemetria antes de confirmar.
+   */
+  registrarEncerramento(ig: IntegIfood, ev: any): Promise<boolean> {
+    return registrarEncerramentoDaDisputa(this.db, (e, p) => this.events?.emit(e, p), ig, ev);
   }
 
   /** O evento que o Regem ainda não trata vai à telemetria da distribuição — a forma, sem valores (ERR-421). Nunca rejeita. */
