@@ -11,6 +11,7 @@ import { Select } from '@/components/ui/select';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import { foraDeUso } from '@/components/equipamentos/equipamento';
 import { direitaVaiEmbaixo, juntarNaLinhaDeCima, type LinhaDaPrevia } from '@/lib/previa-agrupada';
+import { copiaDoPerfil } from '@/lib/copia-do-perfil';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, distintos, semAcento, texto2, type Situacao,
 } from '@/components/ui/lista';
@@ -198,7 +199,8 @@ export function PerfisCupom({
     if (duplicando) return;
     setDuplicando(p.id);
     try {
-      const copia = { id: novoId(), nome: `${p.nome} (cópia)`.slice(0, 40), descricao: p.descricao, grupo: p.grupo, custom: true, campos: p.campos.map((c: any) => ({ ...c, fixo: false })), impressoras: p.impressoras, _novo: true };
+      // A cópia leva os campos, as impressoras E o aumento do cupom inteiro (IMP-R6-09, `copia-do-perfil.ts`).
+      const copia = copiaDoPerfil(p, novoId());
       await gravarPerfil(copia);
       toast.success(`"${p.nome}" duplicado — abra a cópia para ajustar.`);
       await recarregar();
