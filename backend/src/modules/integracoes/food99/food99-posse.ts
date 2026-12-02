@@ -12,7 +12,8 @@ import { RESERVA_99_MINUTOS } from './food99-catalogo.regras';
 // transação da reserva da fila (`food99_envio:reserva`, V10/V151):
 //   • a FILA: as linhas "enviando" da integração dentro do prazo (`reservado_ate`) — renovadas antes de cada envio;
 //   • o "EXPORTAR CATÁLOGO": `integracao.config.exportacao99 = {dono, ate}` (ate em ms do relógio do BANCO), gravado só
-//     pela exportação (mescla da chave — V82; a `integracao` é só da nuvem, não volta da loja pelo sincronismo).
+//     pela exportação (mescla da chave — V82; a `integracao` é só da nuvem, não volta da loja pelo sincronismo);
+//   • a LOJA SEGURA por um envio da fila sem resposta: a mesma marca, com o dono "sem-resposta" (`segurarLojaSemResposta`).
 // Nenhuma das duas pega a loja enquanto a outra a tem; a que morre no meio solta quando o prazo vence. A renovação só vale
 // com folga (`POSSE_99_FOLGA_SEGUNDOS`): perto do vencimento ela RECUSA (a posse é dada por perdida) — assim nunca há duas
 // donas, mesmo com a outra decidindo no mesmo instante.
@@ -120,6 +121,21 @@ export async function soltarPosseDaExportacao(
     returning 1 as ok`);
   if (!o.segurarSegundos) await db.execute(sql`select pg_notify('food99_envio', ${tenantId}::text)`);
   return linhas(r).length > 0;
+}
+
+/**
+ * A loja SEGURA por um envio da fila sem resposta (INT-R4-05, 2ª parte): a mesma marca da posse da exportação, com o dono
+ * "sem-resposta" e o prazo de `POSSE_99_SEGURAR_INCERTO_SEGUNDOS` — a reserva da fila (de qualquer processo) e a exportação
+ * esperam enquanto o pedido sem resposta pode chegar à 99; ninguém a solta, ela vence sozinha. Quem chama tem a posse da
+ * loja pela fila (as linhas dele "enviando"), então nenhuma exportação está com ela; se houver outra marca válida, fica.
+ */
+export async function segurarLojaSemResposta(db: any, integracaoId: string): Promise<void> {
+  await db.execute(sql`
+    update integracao i
+       set config = coalesce(i.config, '{}'::jsonb)
+                    || jsonb_build_object(${CHAVE}::text, jsonb_build_object('dono', 'sem-resposta'::text,
+                         'ate', floor(${agoraMs}) + ${POSSE_99_SEGURAR_INCERTO_SEGUNDOS * 1000}::numeric))
+     where i.id = ${integracaoId}::uuid and not ${exportacaoComPosse(sql`i`)}`);
 }
 
 /**
