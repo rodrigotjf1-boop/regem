@@ -292,8 +292,8 @@ function LinhaDaRodada({ r, primeira, aoAbrir }: { r: Rodada; primeira: boolean;
         : r.motivo ?? r.situacao
       : r.comparadaCom
         ? [
-            pioraram.length ? `${pioraram.length} piorou${pioraram.length > 1 ? 'aram' : ''} (${pioraram.map((c) => `${c.id} ${c.oQue[0]}`).join('; ')})` : '',
-            melhoraram.length ? `${melhoraram.length} melhorou${melhoraram.length > 1 ? 'aram' : ''}` : '',
+            pioraram.length ? `${pioraram.length} ${pioraram.length > 1 ? 'pioraram' : 'piorou'} (${pioraram.map((c) => `${c.id} ${c.oQue[0]}`).join('; ')})` : '',
+            melhoraram.length ? `${melhoraram.length} ${melhoraram.length > 1 ? 'melhoraram' : 'melhorou'}` : '',
           ]
             .filter(Boolean)
             .join(' · ') || 'igual à anterior'
