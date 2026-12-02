@@ -33,6 +33,9 @@ $script:versaoNova = ""
 $script:baixadoMb = $null
 $script:totalMb = $null
 $script:acaoFinal = $null
+# EDGE-R6-02: a orientacao e o tipo da telemetria de uma parada da preparacao com motivo proprio (a versao pedida indisponivel).
+$script:acaoDaPreparacao = $null
+$script:tipoDaFalha = $null
 # fase: 'baixando' | 'instalando' | 'ok' | 'erro' - a tela mostra uma barra por fase.
 function Prog($estagio, $pct, $fase = 'instalando', $erro = $null) {
   Grava-Status @{
@@ -205,6 +208,24 @@ try {
   $cab = @{}
   if ($cfg.SYNC_TOKEN -and -not $cfg.SYNC_TOKEN.StartsWith('enc:')) { $cab['x-sync-token'] = $cfg.SYNC_TOKEN }
   $info = Invoke-RestMethod -Uri ("{0}/edge/update-check?versao={1}" -f $cloud, $versaoAtual) -Headers $cab -TimeoutSec 30
+  # EDGE-R6-02 (auditoria do edge, rodada 6, 02/12/2026): a tela/o daemon autorizavam uma versao e o script escolhia a do canal
+  # AO COMECAR - com o canal promovido no meio (a 1.30.17 autorizada, a 1.30.18 oferecida), instalava a 1.30.18 sem ninguem ter
+  # pedido. Agora o pedido traz a versao autorizada e so ela e instalada: o canal oferecendo outra (ou nenhuma) para a
+  # preparacao ANTES de baixar, com o motivo. Pedido sem a versao (API/daemon de um pacote anterior) ou o script rodado a mao:
+  # vale a do canal, como antes - e o log diz isso.
+  if ($script:versaoPedida) {
+    $ultimaDoCanal = "$($info.ultima)"
+    if (-not ($info.atualizar -or $Forcar) -or $ultimaDoCanal -ne $script:versaoPedida) {
+      $agoraNoCanal = if ($info.atualizar -and $ultimaDoCanal) { "agora o canal oferece a $ultimaDoCanal" } else { "o canal nao oferece mais atualizacao para esta loja (a ultima liberada e a $ultimaDoCanal)" }
+      $script:versaoNova = $script:versaoPedida
+      $script:tipoDaFalha = 'update_versao_indisponivel'
+      $script:acaoDaPreparacao = "A versao $($script:versaoPedida) pedida nao esta mais disponivel ($agoraNoCanal). Nada foi baixado nem alterado. Abra a tela Servidor, confira a versao e peca de novo."
+      throw "a versao pedida ($($script:versaoPedida)) nao e mais a que o canal oferece a esta loja - $agoraNoCanal; nada foi baixado"
+    }
+    Diga "Versao pedida: $($script:versaoPedida) - a mesma que o canal oferece."
+  } elseif ($script:pedidoSemVersao) {
+    Diga "(aviso) o pedido nao traz a versao (API/daemon de um pacote anterior) - vale a que o canal oferece."
+  }
   if (-not $info.atualizar -and -not $Forcar) { Diga "Ja esta na ultima versao liberada para esta loja ($($info.ultima))."; Prog "ok" 100 'ok'; return }
   if (-not $info.url)    { throw "A nuvem nao informou o pacote (url) - nada para baixar." }
   if (-not $info.sha256) { throw "A nuvem nao informou o SHA-256 - recusando por seguranca." }
@@ -338,9 +359,10 @@ catch {
   # Falha na PREPARACAO: nada do que esta rodando foi tocado. So reporta.
   $errIni = $_.Exception.Message
   Diga "ERRO (preparacao): $errIni"
-  $script:acaoFinal = "A atualizacao nao foi aplicada (falhou na preparacao) e nada foi alterado. Tente de novo; se persistir, fale com o suporte."
+  $script:acaoFinal = if ($script:acaoDaPreparacao) { $script:acaoDaPreparacao } else { "A atualizacao nao foi aplicada (falhou na preparacao) e nada foi alterado. Tente de novo; se persistir, fale com o suporte." }
   Prog "erro" 100 'erro' $errIni
-  if ($cloud) { Enviar-Telemetria $cloud 'update_falha' $errIni @{ versaoNova = $script:versaoNova; versaoAtual = $versaoAtual; tenantId = $cfg.EDGE_TENANT_ID } }
+  $tipoFalha = if ($script:tipoDaFalha) { $script:tipoDaFalha } else { 'update_falha' }
+  if ($cloud) { Enviar-Telemetria $cloud $tipoFalha $errIni @{ versaoNova = $script:versaoNova; versaoAtual = $versaoAtual; tenantId = $cfg.EDGE_TENANT_ID } }
   if ($stage) { Apagar-Pasta $stage }
   if ($bakDir) { Apagar-Pasta $bakDir }
   $trava.Close()

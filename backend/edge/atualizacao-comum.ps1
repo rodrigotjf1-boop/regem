@@ -31,6 +31,10 @@ function Diga($m) {
 # execucao, como a agendada) e passa a gravar o id em cada status. Pedido de mais de 15 min: nao e desta execucao.
 $script:tentativa = $null
 $script:tentativaLida = $false
+# EDGE-R6-02 (auditoria do edge, rodada 6): o pedido traz tambem a VERSAO que a tela ou o daemon autorizou ("versao"); o
+# atualizar.ps1 so instala essa. Pedido desta execucao sem a versao (API/daemon de um pacote anterior): $script:pedidoSemVersao.
+$script:versaoPedida = $null
+$script:pedidoSemVersao = $false
 function Ler-TentativaDoPedido {
   if ($script:tentativaLida) { return }
   $script:tentativaLida = $true
@@ -40,7 +44,10 @@ function Ler-TentativaDoPedido {
     $p = [System.IO.File]::ReadAllText($arq) | ConvertFrom-Json
     [System.IO.File]::Delete($arq)
     $em = [DateTime]::Parse([string]$p.em, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
-    if (([DateTime]::UtcNow - $em.ToUniversalTime()).TotalMinutes -le 15 -and $p.tentativa) { $script:tentativa = [string]$p.tentativa }
+    if (([DateTime]::UtcNow - $em.ToUniversalTime()).TotalMinutes -le 15 -and $p.tentativa) {
+      $script:tentativa = [string]$p.tentativa
+      if ("$($p.versao)" -match '^\d+\.\d+\.\d+$') { $script:versaoPedida = "$($p.versao)" } else { $script:pedidoSemVersao = $true }
+    }
   } catch {}
 }
 

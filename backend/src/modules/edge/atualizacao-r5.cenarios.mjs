@@ -34,6 +34,8 @@ function deps(pasta, o = {}) {
   const telemetria = [];
   const avisos = [];
   const ganchoSet = o.ganchoSet ?? null; // { chave, valor?: 'qualquer'|texto, nome }
+  // EDGE-R6-03 (rodada 6): o processo MORRE logo depois desta gravação (o Windows encerrou o daemon no meio) — { chave, valor }.
+  const encerrar = o.encerrarDepoisDoSet ?? null;
   let ganchoFeito = false;
   const d = {
     getState: get,
@@ -44,6 +46,7 @@ function deps(pasta, o = {}) {
         await avisarEEsperar(ganchoSet.nome);
       }
       await set(k, v);
+      if (encerrar && k === encerrar.chave && (encerrar.valor === 'json' ? String(v).startsWith('{') : v === encerrar.valor)) process.exit(70);
     },
     consulta,
     pastaLogs: join(pasta, 'logs'),
@@ -108,6 +111,7 @@ async function agenda(cfg) {
   const { d, chamadas, telemetria, avisos } = deps(pasta, {
     operacao: op,
     ganchoSet: cfg.ganchoSet ?? null,
+    encerrarDepoisDoSet: cfg.encerrarDepoisDoSet ?? null,
     agora: cfg.agora,
     tarefas: cfg.tarefas,
   });

@@ -61,11 +61,18 @@ describe('EDGE-R2-10 (rodada 3): o pedido leva o id da tentativa', () => {
     expect(pedidos.map((p) => p.tipo)).toEqual(['reverter', 'reverter']);
   });
 
-  it('sem conseguir anotar o pedido: tentativa null (a tela usa a regra sem o id)', async () => {
+  it('sem conseguir anotar o pedido: reverter segue com tentativa null (a tela usa a regra sem o id)', async () => {
     const { svc } = servico({ anota: false });
-    const r: any = await svc.aplicarAtualizacao({ forcar: true });
+    const r: any = await svc.reverterAtualizacao();
     expect(r.tentativa).toBeNull();
     expect(typeof r.pedidoEm).toBe('string');
+  });
+
+  it('EDGE-R6-02 (rodada 6): sem conseguir anotar o pedido, INSTALAR não dispara — a versão autorizada viaja nele', async () => {
+    // Antes (rodada 3) disparava com a tentativa null; sem o pedido, o atualizar.ps1 instalaria a versão que o canal oferecesse
+    // na hora — o mesmo que o agendamento do sync-daemon já recusa ('sem_pedido'). Ver atualizacao-r6.spec.ts.
+    const { svc } = servico({ anota: false });
+    await expect(svc.aplicarAtualizacao({ forcar: true })).rejects.toThrow(/não consegui anotar o pedido com a versão 1\.30\.99/);
   });
 });
 

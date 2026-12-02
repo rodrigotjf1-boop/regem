@@ -68,11 +68,17 @@ Tela **Servidor** → **Instalar agora** ou **Agendar**. A faixa de aviso do top
 Uma atualização/reversão por vez (trava em `logs\atualizacao.lock`). Mantém os 2 últimos
 `backup-*`. Progresso em `logs\update-status.json` (a tela lê).
 
+O pedido da tela ou do agendamento (`logs\update-pedido.json`) leva a versão autorizada: se o
+canal oferecer outra (ou nenhuma) quando o script começa, ele para ANTES de baixar, com o motivo
+(EDGE-R6-02). Pedido sem a versão (pacote anterior) ou o script rodado à mão: vale a do canal.
+
 ## Reverter (`reverter.ps1`, tarefa `RegemEdgeRollback`)
 
 Volta o conjunto inteiro do `backup-*` mais novo e o `APP_VERSION`; o banco fica (use
 `-ComBanco` só se o problema for de dados). Marca a versão revertida e avisa a distribuição.
-As migrations são aditivas: o código anterior roda no banco novo.
+As migrations são aditivas: o código anterior roda no banco novo. O `-ComBanco` restaura numa
+transação única (`--single-transaction --exit-on-error`): ou a cópia inteira entra, ou nada muda e
+o fim diz que o banco não foi restaurado (EDGE-R6-01).
 
 ## Transição a partir da 1.29.x
 

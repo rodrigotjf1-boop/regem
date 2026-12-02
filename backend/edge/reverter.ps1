@@ -28,12 +28,26 @@ function Prog($estagio, $pct, $fase = 'instalando', $erro = $null, $acao = $null
 # EDGE-R1-03 (auditoria do edge, 28/11/2026): o pg_restore que terminava com erro (rc diferente de 0) so ia para o log, e a
 # reversao terminava "Versao anterior restaurada" se a API antiga respondesse a saude - o banco podia ter ficado pela metade.
 # Agora o retorno decide: '' = restaurou; texto = o motivo da falha (vai para o status da tela).
+# EDGE-R6-01 (auditoria do edge, rodada 6, 02/12/2026): o pg_restore rodava com --clean --if-exists SEM transacao unica - com
+# uma falha no meio (a tabela nova da versao atual que depende de uma tabela da copia; uma secao de dados truncada), o que ja
+# tinha rodado FICAVA: a primeira tabela voltava para a venda antiga, a segunda ficava com a linha atual, e os servicos subiam
+# assim. Agora a restauracao e UMA transacao com falha imediata (--single-transaction --exit-on-error): ou a copia inteira
+# entra, ou nada muda e o banco fica como estava (o motivo diz isso). O tamanho real, medido em 02/12/2026: um banco de loja
+# com todas as migrations (788 relacoes, 2.066 entradas na copia) pediu 9.250 travas numa transacao so - o Postgres da loja tem
+# max_locks_per_transaction = 256 (ERR-132), 25.600 vagas nominais (36%); com o padrao 64 (6.400) nao caberia. Se um dia
+# passar, a transacao inteira e desfeita e o motivo diz o limite (max_locks_per_transaction) - nunca o banco pela metade.
 function Restaurar-Banco($pgrestoreExe, $url, $dump) {
   $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-  & $pgrestoreExe --clean --if-exists --no-owner --dbname $url $dump 2>&1 | Out-Null
+  $saida = @(& $pgrestoreExe --clean --if-exists --no-owner --single-transaction --exit-on-error --dbname $url $dump 2>&1 | ForEach-Object { "$_" })
   $rc = $LASTEXITCODE; $ErrorActionPreference = $ea
   Diga "pg_restore terminou (rc=$rc)."
-  if ($rc -ne 0) { return "o pg_restore terminou com erro (rc=$rc)" }
+  if ($rc -ne 0) {
+    # A primeira linha de erro vai para o log (o pg_restore nao imprime a senha da conexao).
+    $linha = @($saida | Where-Object { $_ -match 'error|erro' } | Select-Object -First 1)
+    if ($linha.Count) { $t = [string]$linha[0]; Diga ("  pg_restore: {0}" -f $t.Substring(0, [Math]::Min(300, $t.Length))) }
+    $limite = if (($saida -join "`n") -match 'max_locks_per_transaction') { ' - o banco passa do limite de travas de uma transacao unica (max_locks_per_transaction)' } else { '' }
+    return ("o pg_restore terminou com erro (rc={0}){1}; a restauracao roda numa transacao unica: nada foi aplicado e o banco ficou como estava" -f $rc, $limite)
+  }
   return ''
 }
 
@@ -379,6 +393,8 @@ try {
     Diga "Banco mantido (rollback so do codigo). Para voltar o banco: reverter.ps1 -ComBanco"
   }
 
+  # EDGE-R6-01: os servicos so sobem DEPOIS do resultado da restauracao - a copia inteira dentro, ou nada aplicado (transacao
+  # unica): nunca com o banco pela metade.
   Subir-Servicos
   Prog "verificando" 90
   # A saude confere a versao identificada (nunca '' - qualquer versao passava; EDGE-R5-08).
