@@ -551,6 +551,17 @@ descrever('estação de impressão (Postgres)', () => {
       for (const deFora of [IMP_S2, IMP_SERVIDOR, IMP_REDE, IMP_LOJA2]) expect(ids).not.toContain(deFora);
       expect(r.impressoras.find((x: any) => x.id === IMP_S1)).toMatchObject({ conexao: 'local', dispositivo: 'MP-4200 TH' });
       expect(JSON.stringify(r)).not.toMatch(/token|segredo/i);
+      // IMP-R6-06 (rodada 6): o que cada uma faz e o modelo da etiqueta da empresa — o "Testar" do ícone escolhe o documento como o
+      // painel e o Mister (a etiquetadora recebe a etiqueta de teste). Sem modelo salvo: null (o padrão do montador, 40x40).
+      expect(r.impressoras.find((x: any) => x.id === IMP_S1)).toMatchObject({ fazCupom: true, fazEtiqueta: false, fazProducao: false });
+      expect(r).toHaveProperty('modeloEtiqueta', null);
+      await q(`insert into etiqueta_template (tenant_id, nome, campos, tamanho, codigo_tipo, padrao) values ($1, 'Padrão', '[]', '60x40', 'qr', true)`, [T]);
+      try {
+        const comModelo: any = await fila.batidaEstacao(T, LOJA_1, S1, { versao: 'teste' });
+        expect(comModelo.modeloEtiqueta).toMatchObject({ tamanho: '60x40', codigoTipo: 'qr' });
+      } finally {
+        await q(`delete from etiqueta_template where tenant_id = $1`, [T]);
+      }
     });
 
     it('o resumo do cupom é o mesmo na API e no serviço da estação', () => {
