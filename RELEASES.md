@@ -25,6 +25,13 @@
   fichas num retrato só. **Vai no `.zip`:** a pausa da 99 (o servidor da loja pausa e estende com este código; a migration 540
   — `pausa_canal.modalidade` e `modalidade_ate` — entra com o `atualizar.ps1`; o servidor ainda sem ela continua pausando pela
   regra antiga) e a central de atendimento; o resto é da nuvem. Nada pede `.exe` (não tocou `edge/` nem o sync).
+- **C14, fase P1a — a forma de pagar na entrega pelo atendente (01/12; mig 539, só nuvem — aplicada antes do merge).** O
+  cliente troca entre dinheiro, cartão na maquininha e vale-refeição, ou divide em duas formas, pela conversa (a conferência
+  e o "Pode alterar"); a alteração grava as partes, o troco e a forma; a via "PEDIDO ALTERADO" do entregador sai com
+  "PAGAMENTO NA ENTREGA" e "LEVE A MAQUININHA"; na rua, o recado ao app do entregador. E o TROCO do pagamento dividido passa a
+  ser da parte em dinheiro (ERR-1123) — o app do entregador mostra certo sem APK novo. **Vai no `.zip`:** o servidor da loja
+  aplica a forma pedida pela nuvem (a "pedida" — sem a 1.30.17, a nuvem recusa e a equipe faz); o `sync-daemon` não mudou
+  (ele já copia o `pedido` inteiro) — nada pede `.exe`.
 - **Auditoria do Financeiro, rodada 13 — num PR único (01/12; sem migration; ERR-1121, LIC-737, regra V158).** A porta da
   API do TEF aceita só o que o PDV, o painel e o agente mandam (`porta-do-tef.ts`; a tabela em `docs/tef-porta.md`): campo de
   fora ou valor fora da regra → 400/409 antes de gravar. A cobrança sem venda só o gestor cancela (o tempo esgotado do PDV e o

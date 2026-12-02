@@ -19,6 +19,11 @@ import {
   VALIDADE_DA_PEDIDA_MIN,
   valoresDepois,
   VERSAO_QUE_APLICA_ALTERACAO,
+  VERSAO_QUE_MUDA_A_FORMA,
+  lerPagamentoDaAlteracao,
+  pagamentoNaPorta,
+  rotuloDaParcela,
+  textoDasParcelas,
   type Mudanca,
 } from './pedido-alterado';
 
@@ -291,5 +296,150 @@ describe('pedido alterado — o ajuste do som do KDS e o do robô', () => {
     expect(() => lerAjusteAlterado({})).toThrow('nada para salvar');
     // O som torto recusa o grupo inteiro, mesmo com o robô certo (nada é gravado).
     expect(() => lerAjusteAlterado({ som: '5min', roboMuda: true })).toThrow('Som do pedido alterado');
+  });
+});
+
+// C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma de pagar NA PORTA.
+describe('pedido alterado — a forma de pagar na porta (C14)', () => {
+  const naEntrega = (o: any = {}) => ({
+    total: 50,
+    pago: false,
+    formaPagamento: 'entrega',
+    trocoPara: 100,
+    pagamentos: [{ rotulo: 'entrega', valor: 50, prepago: false, troco: 100 }],
+    ...o,
+  });
+
+  it('lê uma ou duas formas; o troco só na parte em dinheiro; o Pix e o cartão pelo link não são da porta', () => {
+    expect(lerPagamentoDaAlteracao(undefined)).toBeUndefined();
+    expect(lerPagamentoDaAlteracao(null)).toBeUndefined();
+    expect(lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao' }] })).toEqual([{ forma: 'entrega', meio: 'cartao', valor: null, troco: null }]);
+    // a forma de dinheiro da loja vira o meio "dinheiro" sozinha
+    expect(lerPagamentoDaAlteracao({ parcelas: [{ forma: 'Dinheiro', troco: 50 }] })).toEqual([{ forma: 'Dinheiro', meio: 'dinheiro', valor: null, troco: 50 }]);
+    // troco zero = sem troco
+    expect(lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'dinheiro', troco: 0 }] })![0].troco).toBeNull();
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [] })).toThrow('diga como o cliente vai pagar');
+    expect(() => lerPagamentoDaAlteracao({})).toThrow('diga como o cliente vai pagar');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'pix' }] })).toThrow('não são pagamento na entrega');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cheque' }] })).toThrow('"dinheiro" ou "cartao"');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao', troco: 50 }] })).toThrow('só da parte paga em dinheiro');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao' }, { forma: 'entrega', meio: 'dinheiro' }] })).toThrow('diga quanto vai em cada uma');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [1, 2, 3].map(() => ({ forma: 'entrega', valor: 10 })) })).toThrow('até 2 formas');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', valor: -5 }] })).toThrow('o valor de cada forma');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', valor: true }] })).toThrow('o valor de cada forma');
+    expect(VERSAO_QUE_MUDA_A_FORMA).toBe('1.30.17');
+  });
+
+  // V158 (LIC-737): só os campos que a tela e o atendente mandam, cada um com o valor exato — o resto recusa com o motivo.
+  it('V158: campo de fora, valor em texto, mais de 2 casas e formato errado são recusados antes de gravar', () => {
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao' }], desconto: 5 })).toThrow('campo que não existe (desconto)');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao', prepago: true }] })).toThrow('campo que não existe (prepago)');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao', valor: '30' }, { forma: 'entrega', meio: 'dinheiro', valor: 15 }] })).toThrow(
+      'com até 2 casas',
+    );
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao', valor: 30.333 }, { forma: 'entrega', meio: 'dinheiro', valor: 15 }] })).toThrow(
+      'com até 2 casas',
+    );
+    expect(() => lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'dinheiro', troco: 50.001 }] })).toThrow('Informe o troco em reais, com até 2 casas');
+    expect(() => lerPagamentoDaAlteracao([{ forma: 'entrega' }])).toThrow('mande { parcelas: [...] }');
+    expect(() => lerPagamentoDaAlteracao({ parcelas: ['cartao'] })).toThrow('cada forma é { forma, meio, valor, troco }');
+    // o fluxo legítimo passa (o que o atendente e a tela mandam)
+    expect(lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao', valor: 25.5, troco: null }, { forma: 'entrega', meio: 'dinheiro', valor: 19.5, troco: 50 }] })).toHaveLength(2);
+  });
+
+  it('dinheiro → cartão: a parte da porta inteira no cartão, sem troco, e a via pede a maquininha', () => {
+    const r = pagamentoNaPorta(naEntrega(), lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao' }] })!, 5000);
+    expect(r.ok).toBe(true);
+    const v = (r as any).valores;
+    expect((r as any).igual).toBe(false);
+    expect(v.pagamentos).toEqual([{ rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 50, prepago: false, troco: null }]);
+    expect(v.trocoPara).toBeNull();
+    expect(v.formaPagamento).toBe('entrega');
+    expect(v.mudanca).toEqual({ de: 'Na entrega (troco para R$ 100,00)', para: 'Cartão (maquininha)', maquininha: true });
+  });
+
+  it('duas formas (FP-7): cartão R$ 30 + dinheiro R$ 20 com troco para R$ 50 — a soma fecha, o troco é da parte em dinheiro', () => {
+    const r: any = pagamentoNaPorta(
+      naEntrega(),
+      lerPagamentoDaAlteracao({ parcelas: [{ forma: 'entrega', meio: 'cartao', valor: 30 }, { forma: 'entrega', meio: 'dinheiro', valor: 20, troco: 50 }] })!,
+      5000,
+    );
+    expect(r.ok).toBe(true);
+    expect(r.valores.pagamentos.map((p: any) => [p.rotulo, p.valor, p.troco])).toEqual([
+      ['Cartão (maquininha)', 30, null],
+      ['Dinheiro', 20, 50],
+    ]);
+    expect(r.valores.trocoPara).toBe('50.00');
+    expect(r.valores.mudanca.para).toBe('Cartão (maquininha) R$ 30,00 + Dinheiro R$ 20,00 (troco para R$ 50,00)');
+  });
+
+  it('recusa: a soma que não fecha, o troco menor que a parte em dinheiro e o pedido já pago (FP-4)', () => {
+    const soma: any = pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'cartao', valor: 30, troco: null }, { forma: 'entrega', meio: 'dinheiro', valor: 10, troco: null }], 5000);
+    expect(soma).toMatchObject({ ok: false, recusa: { code: 'SOMA_DAS_FORMAS' } });
+    expect(soma.recusa.message).toContain('R$ 40,00');
+    expect(soma.recusa.message).toContain('R$ 50,00');
+    const troco: any = pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: 20 }], 5000);
+    expect(troco).toMatchObject({ ok: false, recusa: { code: 'TROCO_INSUFICIENTE' } });
+    // uma forma com o valor errado também não fecha
+    expect(pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'cartao', valor: 49, troco: null }], 5000)).toMatchObject({ ok: false, recusa: { code: 'SOMA_DAS_FORMAS' } });
+    expect(pagamentoNaPorta(naEntrega({ pago: true }), [{ forma: 'entrega', meio: 'cartao', valor: null, troco: null }], 5000)).toMatchObject({ ok: false, recusa: { code: 'PAGO_ONLINE' } });
+    expect(pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'cartao', valor: null, troco: null }], 0)).toMatchObject({ ok: false, recusa: { code: 'PAGO_ONLINE' } });
+  });
+
+  it('a parte pré-paga fica como está; a nota igual ao valor é "sem troco"; o pedido já assim é "igual"', () => {
+    const misto = naEntrega({
+      total: 80,
+      trocoPara: null,
+      pagamentos: [
+        { rotulo: 'pix', valor: 30, prepago: true, troco: null, sinal: true },
+        { rotulo: 'entrega', valor: 50, prepago: false, troco: null },
+      ],
+    });
+    const r: any = pagamentoNaPorta(misto, [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: 50 }], 5000);
+    expect(r.valores.pagamentos[0]).toEqual({ rotulo: 'pix', valor: 30, prepago: true, troco: null, sinal: true });
+    expect(r.valores.pagamentos[1]).toMatchObject({ rotulo: 'Dinheiro', valor: 50, troco: null });
+    expect(r.valores.trocoPara).toBeNull();
+    // o mesmo de novo: igual (a alteração não tem o que salvar)
+    const depois = { ...misto, pagamentos: r.valores.pagamentos, trocoPara: r.valores.trocoPara };
+    expect((pagamentoNaPorta(depois, [{ forma: 'entrega', meio: 'dinheiro', valor: null, troco: null }], 5000) as any).igual).toBe(true);
+  });
+
+  it('pedido dividido (cartão + dinheiro) que ganha item: a diferença vai à 1ª parte; o troco fica e se confere na parte em dinheiro', () => {
+    const dividido = naEntrega({
+      total: 45,
+      trocoPara: 50,
+      pagamentos: [
+        { rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 25, prepago: false, troco: null },
+        { rotulo: 'Dinheiro', forma: 'entrega', meio: 'dinheiro', valor: 20, prepago: false, troco: 50 },
+      ],
+    });
+    const r: any = valoresDepois(dividido, { deltaItens: 12, taxaNova: 0 });
+    expect(r.ok).toBe(true); // antes: R$ 50 contra os R$ 57 da porta = "o troco não cobre"
+    expect(r.valores.pagamentos.map((p: any) => [p.rotulo, p.valor, p.troco])).toEqual([
+      ['Cartão (maquininha)', 37, null],
+      ['Dinheiro', 20, 50],
+    ]);
+    expect(r.aReceber).toBe(57);
+    // o troco dito na mudança mora na parte em dinheiro, e se confere contra ela
+    const novo: any = valoresDepois(dividido, { deltaItens: 12, taxaNova: 0, trocoPara: 100 });
+    expect(novo.valores.pagamentos[1].troco).toBe(100);
+    expect(novo.valores.pagamentos[0].troco).toBeNull();
+    expect(valoresDepois(dividido, { deltaItens: 12, taxaNova: 0, trocoPara: 10 })).toMatchObject({ ok: false, recusa: { code: 'TROCO_INSUFICIENTE' } });
+  });
+
+  it('os nomes, o texto, o resumo e a via do entregador com "LEVE A MAQUININHA"', () => {
+    expect(rotuloDaParcela('entrega', 'dinheiro')).toBe('Dinheiro');
+    expect(rotuloDaParcela('entrega', 'cartao')).toBe('Cartão (maquininha)');
+    expect(rotuloDaParcela('vr', 'cartao')).toBe('Vale-refeição');
+    expect(rotuloDaParcela('Ticket', null)).toBe('Ticket');
+    expect(textoDasParcelas([{ rotulo: 'Dinheiro', valor: 50, troco: 100 }])).toBe('Dinheiro (troco para R$ 100,00)');
+    const mud = m({ troco: { de: 100, para: null }, pagamento: { de: 'Dinheiro (troco para R$ 100,00)', para: 'Cartão (maquininha)', maquininha: true } });
+    expect(resumoDaMudanca(mud)).toBe('pagamento: Cartão (maquininha)');
+    const via = linhasDoAlteradoNoEntregador(mud, '20:14');
+    expect(via).toContain('@B PAGAMENTO NA ENTREGA:');
+    expect(via).toContain('@CBD LEVE A\n@CBD MAQUININHA');
+    expect(via).not.toContain('Troco para:'); // o troco já vai no texto da forma
+    // no papel de 58 mm, em 2× cabem 16 letras
+    for (const l of via.split('\n').filter((x) => x.startsWith('@CBD '))) expect(l.slice(5).length).toBeLessThanOrEqual(16);
   });
 });

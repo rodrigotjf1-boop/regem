@@ -47,7 +47,8 @@ import { ehServidorLocal } from '../../common/modo';
 import { definirAnotadorDaConfirmacao } from '../whatsapp/juntar-mensagens';
 import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
-import { pagoAntes, pedidaVencida, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
+import { pagamentoNaPorta, pagoAntes, pedidaVencida, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
+import { centavosDevidosNaPorta } from '../delivery/valor-na-porta';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { ratearCentavos } from '../../common/rateio';
 import { textoDaRecusa } from '../../common/pausa-do-canal';
@@ -97,6 +98,7 @@ import {
   valorDoTroco,
   ditoNaFerramenta,
   primeiroDito,
+  formaDitaNaPorta,
 } from './robo-pedido';
 import {
   OPCOES_DA_CONFERENCIA,
@@ -149,6 +151,14 @@ import {
   trocaOTipo,
   vaiPeloPix,
   visaoDoPedidoFeito,
+  parteEmDinheiro,
+  OPCAO_DEIXAR,
+  OPCAO_PODE_ALTERAR,
+  textoDaConferenciaDaForma,
+  textoDaPerguntaDoTrocoDaForma,
+  textoDaRecusaDaForma,
+  textoDoFeitoDaForma,
+  textoDoRecadoDaForma,
 } from './robo-mudanca';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
@@ -208,6 +218,16 @@ type Mudanca = Partial<Pick<Carrinho, 'itens' | 'entrega' | 'pagamento' | 'clien
 type Mudou = { carrinho: Carrinho; recusa: Recusa | null; mudou: boolean };
 
 const linhasDe = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
+
+/**
+ * O troco conta neste pedido? Com as partes da porta já com o meio (a forma mudada pelo atendente — C14), só se uma delas é em
+ * dinheiro; sem o meio gravado, pela forma do pedido ("pagar na entrega" ou uma forma de dinheiro), como antes.
+ */
+function trocoPossivelNaPorta(ped: any): boolean {
+  const naPorta = (Array.isArray(ped?.pagamentos) ? ped.pagamentos : []).filter((x: any) => x && !x.prepago);
+  if (naPorta.length && naPorta.every((x: any) => x.meio === 'dinheiro' || x.meio === 'cartao')) return naPorta.some((x: any) => x.meio === 'dinheiro');
+  return pedeTroco(ped?.formaPagamento);
+}
 
 /** TR-8 (mig 517): o que a IA ouve quando a conferência saiu com a trava — "pedi", nunca "a cozinha parou". */
 const ORIENTACAO_DA_TRAVA =
@@ -1089,6 +1109,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (ACOES_DA_MUDANCA.entrega.includes(acao)) return this.abrirMudancaDeEndereco(ctx, { virarEntrega: true });
     if (ACOES_DA_MUDANCA.retirada.includes(acao)) return this.virarRetirada(ctx, menu);
     if (ACOES_DA_MUDANCA.obs.includes(acao)) return this.observacaoDoPedidoFeito(ctx, dto?.observacao);
+    // C14 (FP-1, FP-7): a forma de pagar na porta do pedido já feito.
+    if (ACOES_DA_MUDANCA.forma.includes(acao)) return this.formaDoPedidoFeito(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
     if (ACOES_DA_MUDANCA.confirmar.includes(acao)) return this.confirmarMudanca(ctx);
     if (ACOES_DA_MUDANCA.desistir.includes(acao)) return this.desistirDaMudanca(ctx);
 
@@ -1254,7 +1276,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       .limit(2);
     const ped: any = pedidos[0];
     if (!ped) return null;
-    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo] = await Promise.all([
+    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma] = await Promise.all([
       ped.comandaId ? this.itensDoPedidoFeito(tenantId, ped.comandaId, ped.itens) : Promise.resolve([] as ItemDoPedidoFeito[]),
       this.db
         .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca })
@@ -1269,6 +1291,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.adicionalPix ? this.temPixDoAdicionalAberto(tenantId, ped.id) : Promise.resolve(false),
       // C9: quem aplicaria a TROCA DE TIPO agora (o servidor da loja precisa da versão que a conhece).
       this.delivery ? this.delivery.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null, { trocaOTipo: true }) : Promise.resolve('nuvem' as const),
+      // C14: "O cliente muda a forma de pagamento pelo atendente" (mig 539; nasce ligado).
+      this.mudaFormaLigada(tenantId),
     ]);
     const p: PedidoFeito = {
       id: ped.id,
@@ -1278,7 +1302,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       tipo: ped.tipo,
       total: r2(Number(ped.total ?? 0)),
       trocoPara: ped.trocoPara != null && Number(ped.trocoPara) > 0 ? r2(Number(ped.trocoPara)) : null,
-      trocoPossivel: !pagoAntes(ped) && pedeTroco(ped.formaPagamento),
+      // C14: depois que a forma mudou, o meio gravado em cada parte da porta diz (o cartão não tem troco); senão, a forma.
+      trocoPossivel: !pagoAntes(ped) && trocoPossivelNaPorta(ped),
       pagoAntes: pagoAntes(ped),
       pagoNoPix: pagoNoPixOnline(ped),
       cobraNoPix,
@@ -1295,6 +1320,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       taxaEntrega: r2(Number(ped.taxaEntrega ?? 0)),
       mudancaPendente: alteracoes.some((a) => a.situacao === 'pedida' && !pedidaVencida(a.createdAt)),
       desligado,
+      mudaForma,
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
       lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',
@@ -1348,6 +1374,17 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return l ? l.muda_pedido === false : false;
     } catch (e: any) {
       if (e?.code === '42P01' || e?.code === '42703') return false; // banco sem a mig 363: como nasce, ligado
+      throw e;
+    }
+  }
+
+  /** C14: "O cliente muda a forma de pagamento pelo atendente" (mig 539; nasce LIGADO). Banco sem a 539: ligado. */
+  private async mudaFormaLigada(tenantId: string): Promise<boolean> {
+    try {
+      const [l] = linhasDe(await this.db.execute(sql`select muda_forma from robo_config where tenant_id = ${tenantId}::uuid`));
+      return l ? l.muda_forma !== false : true;
+    } catch (e: any) {
+      if (e?.code === '42P01' || e?.code === '42703') return true;
       throw e;
     }
   }
@@ -1821,6 +1858,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!f || f.p.id !== m.pedidoId) return recusa('sem_pedido_feito', 'O pedido dessa mudança não está mais em andamento.', { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA });
     if (m.op.tipo === 'endereco' && !m.op.para) return this.faltaOEndereco(m);
     const t = String(dito ?? '').trim();
+    // C14: o troco da parte em dinheiro da forma nova (o "Mudar o troco" sem valor pergunta de novo).
+    if (m.op.tipo === 'forma') {
+      if (!t) return this.seguirForma(ctx, f, { ...m, trocoPara: undefined, conferida: false });
+      if (semTrocoNoTexto(t)) return this.seguirForma(ctx, f, { ...m, trocoPara: null, aguardaTroco: false });
+      const v = valorDoTroco(t);
+      if (v == null) return recusa('troco', 'Não entendi o valor do troco: peça só o número (ex.: 100), ou "não preciso".');
+      return this.seguirForma(ctx, f, { ...m, trocoPara: v, aguardaTroco: false });
+    }
     if (!t) return this.seguirMudanca(ctx, f, m, { perguntarTroco: true });
     let troco: number | null = null;
     if (!semTrocoNoTexto(t)) {
@@ -1878,13 +1923,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (m.op.tipo === 'endereco' && !m.op.para) return this.faltaOEndereco(m);
     // Sem a conferência (ou com a pergunta do troco aberta — o "Mudar o troco" seguido do botão antigo "Pode alterar"), o
     // cliente não confirmou o que vai mudar: manda de novo o passo que falta.
-    if (!m.conferida || m.aguardaTroco) return this.seguirMudanca(ctx, f, m, { perguntarTroco: !!m.aguardaTroco });
+    if (!m.conferida || m.aguardaTroco)
+      return m.op.tipo === 'forma' ? this.seguirForma(ctx, f, m) : this.seguirMudanca(ctx, f, m, { perguntarTroco: !!m.aguardaTroco });
     const motivo = motivoParaNaoMudar(f.p, m.op);
     if (motivo) {
       await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
       await this.fimDaTrava(ctx.cfg.tenantId, m.id, 'descartada');
       return this.naoMuda(motivo);
     }
+    // C14: a forma de pagar na porta vai pelo caminho dela (a alteração só da forma; na rua, o recado ao entregador).
+    if (m.op.tipo === 'forma') return this.confirmarForma(ctx, f, m);
     // O pedido já pago no Pix (mig 373): o "Mandar o Pix" gera o Pix da diferença — a mudança entra quando ele for pago.
     if (vaiPeloPix(f.p, m.op)) return this.mandarPixDoAdicional(ctx, f, m);
     const op = m.op;
@@ -1965,6 +2013,82 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     return {
       ok: true,
       feito: pedida ? 'mudança pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'mudança feita no pedido',
+      ...(enviado
+        ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+        : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
+    };
+  }
+
+  /**
+   * C14: o "Pode alterar" da forma de pagar na porta — pela MESMA alteração da equipe, numa alteração só da forma (o valor não
+   * muda; o servidor da loja aplica a "pedida" igual). Com o pedido já na rua (FP-1): grava e manda o recado ao app do entregador;
+   * sem o app, abre o caso para a equipe avisar (o cliente fica sabendo).
+   */
+  private async confirmarForma(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo) {
+    const op = m.op;
+    if (op.tipo !== 'forma' || !this.delivery) return recusa('sem_mudanca', 'Não há mudança de forma de pagamento para confirmar.');
+    const parcelas = op.partes.map((x) => ({
+      forma: x.forma,
+      meio: x.meio,
+      valor: op.partes.length > 1 ? x.valor : null,
+      troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null,
+    }));
+    let r: any;
+    try {
+      r = await this.delivery.alterar(
+        { tenantId: ctx.cfg.tenantId, colaboradorId: null as any, nome: 'Robô do WhatsApp' },
+        m.pedidoId,
+        { idAlteracao: m.id, pagamento: { parcelas }, origem: 'robo', pedidoDoCliente: linhasDaMudanca(op).join(' / ') },
+        { precoInformado: true, ...(m.depoisQueSaiu ? { depoisQueSaiu: true } : {}) },
+      );
+    } catch (e: any) {
+      if (!(e instanceof HttpException)) throw e;
+      const code = (e.getResponse() as any)?.code ?? null;
+      // A nota deixou de cobrir a parte em dinheiro (o pedido mudou por outro caminho no meio): pergunta o troco de novo.
+      if (code === 'TROCO_INSUFICIENTE') return this.seguirForma(ctx, f, { ...m, trocoPara: undefined, conferida: false });
+      this.logger.warn(`forma de pagamento ${m.id} do pedido ${m.pedidoId} pelo robô recusada: ${e.message}`);
+      await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+      const f2 = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx)).catch(() => null);
+      const agora = f2 && f2.p.id === m.pedidoId ? motivoParaNaoMudar(f2.p, op) : null;
+      return this.naoMuda(agora ?? { motivo: 'nao_mudou', mensagem: textoDaRecusaDaForma(m.numero, code, e.message), chamaEquipe: true });
+    }
+    const pedida = r?.pedida === true || r?.alteracao?.situacao === 'pedida';
+    await this.gravarMudanca(ctx, { ...m, situacao: pedida ? 'pedida' : 'aplicada', pedidaEm: pedida ? new Date().toISOString() : null, avisada: !pedida }, (a) => a?.id === m.id);
+    if (r?.repetida)
+      return { ok: true, feito: pedida ? 'mudança já pedida à loja' : 'mudança já feita', jaFeita: true, orientacao: 'O cliente já recebeu a mensagem: diga só algo curto.' };
+    // FP-1: com o pedido na rua, o entregador fica sabendo pelo app (a forma já está no pedido); sem o app, a equipe avisa.
+    let recado: 'foi' | 'nao_foi' | null = null;
+    if (m.depoisQueSaiu) {
+      const aviso = await avisarEntregador(this.db, {
+        tenantId: ctx.cfg.tenantId,
+        pedidoId: m.pedidoId,
+        origem: 'atendimento',
+        motivo: 'outro',
+        texto: textoDoRecadoDaForma(m.numero, op),
+      }).catch((e: any) => {
+        this.logger.warn(`recado da forma de pagamento ao entregador do pedido ${m.pedidoId}: ${e?.message ?? e}`);
+        return { estado: 'fora' as const };
+      });
+      recado = aviso.estado === 'avisado' ? 'foi' : 'nao_foi';
+    }
+    const texto = pedida ? TEXTO_DA_PEDIDA : textoDoFeitoDaForma(m.numero, op, { recado });
+    // O cliente fica sabendo ANTES do caso: o caso aberto cala o atendente nesta conversa.
+    const enviado = await this.enviarAoCliente(ctx, texto, null);
+    if (recado === 'nao_foi' && this.atendimento) {
+      await this.atendimento
+        .abrirPeloRobo(ctx.cfg.tenantId, f.ped.unidadeId ?? null, {
+          tipo: 'mudanca',
+          telefone: ctx.conversa.chave,
+          pedidoId: m.pedidoId,
+          pedidoNumero: m.numero,
+          mensagem: `O ${noPedido(m.numero)} já saiu e o pagamento mudou para ${op.para}: avise o entregador (o app dele não recebeu o recado).`,
+          resumo: { motivo: 'O pagamento mudou com o pedido na rua', quer: `Avisar o entregador: ${op.para}`, jaFez: 'Mudei a forma no pedido', humor: null },
+        } as any)
+        .catch((e: any) => this.logger.warn(`caso do recado da forma de pagamento (pedido ${m.pedidoId}): ${e?.message ?? e}`));
+    }
+    return {
+      ok: true,
+      feito: pedida ? 'forma de pagamento pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'forma de pagamento mudada no pedido',
       ...(enviado
         ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
@@ -2107,6 +2231,129 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       criadaEm: new Date().toISOString(),
     };
     return this.seguirMudanca(ctx, f, m, { nova: true });
+  }
+
+  /**
+   * C14 — A FORMA DE PAGAR NA PORTA do pedido já feito (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo
+   * dono em 01/12/2026: "é coisa que o atendente virtual resolve"). A IA manda a forma no formato das instruções ("cartão",
+   * "dinheiro troco 100", "cartão 30 + dinheiro"); o Regem lê cada forma pela mesma regra do pedido em montagem, monta as partes
+   * contra o que falta pagar (a conta da gravação — `pagamentoNaPorta`, V74), pergunta o troco da parte em dinheiro e manda a
+   * conferência ("Pode alterar | Deixar como estava"). Não segura a cozinha (o valor não muda). Já na rua: grava e avisa o
+   * entregador pelo app. O pedido já pago, o ajuste desligado e o servidor da loja antigo: a equipe (`motivoParaNaoMudar`).
+   */
+  private async formaDoPedidoFeito(ctx: Contexto, menu: any, dito: string) {
+    if (!this.delivery)
+      return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
+    const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
+    if (!f)
+      return this.naoMuda({ motivo: 'sem_pedido_feito', mensagem: 'Não achei pedido em andamento deste número nas últimas 12 horas.', chamaEquipe: true });
+    const motivo = motivoParaNaoMudar(f.p, null, 'forma');
+    if (motivo) return this.naoMuda(motivo);
+    const lido = formaDitaNaPorta(menu, f.p.tipo === 'retirada' ? 'retirada' : 'entrega', dito);
+    if (!lido.ok) return recusa(lido.motivo === 'pix' ? 'pix_agora' : 'forma', lido.mensagem, { formas: lido.opcoes, ...(lido.motivo === 'pix' ? { chamaEquipe: true, opcoes: OPCOES_DE_AJUDA } : {}) });
+    const devido = centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped);
+    // Duas formas com o valor de uma só: a outra fica com o resto (o que falta pagar menos a dita).
+    const partes = lido.partes.map((x) => ({ ...x }));
+    if (partes.length === 2) {
+      const dita = partes.find((x) => x.valor != null)!;
+      const outra = partes.find((x) => x !== dita && x.valor == null);
+      if (outra) outra.valor = Math.round(devido - Math.round(Number(dita.valor) * 100)) / 100;
+    }
+    if (partes.some((x) => x.valor != null && !(x.valor > 0)))
+      return recusa('forma', `O que falta pagar no ${noPedido(f.p.numero)} é ${reais(devido / 100)}: a parte dita não pode passar disso. Pergunte de novo quanto vai em cada forma.`);
+    const conta = pagamentoNaPorta(f.ped, partes.map((x) => ({ ...x, valor: partes.length > 1 ? x.valor : null, troco: null })), devido);
+    if (!conta.ok) return recusa('forma', textoDaRecusaDaForma(f.p.numero, conta.recusa.code, conta.recusa.message));
+    const novas = conta.valores.pagamentos.filter((x: any) => !x.prepago);
+    const op: OperacaoDoRobo = {
+      tipo: 'forma',
+      partes: novas.map((x: any) => ({ forma: x.forma, meio: x.meio, valor: x.valor })),
+      de: conta.valores.mudanca.de,
+      para: conta.valores.mudanca.para,
+      maquininha: conta.valores.mudanca.maquininha,
+      aReceber: devido / 100,
+    };
+    const m: MudancaDoRobo = {
+      id: randomUUID(),
+      pedidoId: f.p.id,
+      numero: f.p.numero,
+      op,
+      ...(lido.troco !== undefined ? { trocoPara: lido.troco } : {}),
+      via: (ctx.cfg.provedor ?? 'evolution') === 'cloud' ? 'cloud' : 'evolution',
+      ...(f.p.status === 'despachado' ? { depoisQueSaiu: true } : {}),
+      criadaEm: new Date().toISOString(),
+    };
+    return this.seguirForma(ctx, f, m, { nova: true });
+  }
+
+  /**
+   * A forma depois de cada passo: a parte em dinheiro sem o troco dito → a pergunta do troco; senão a conferência, com os textos
+   * pela MESMA conta da gravação (a parte em dinheiro com a nota). Grava a mudança da conversa e manda ao cliente.
+   */
+  private async seguirForma(ctx: Contexto, f: { p: PedidoFeito; ped: any }, m: MudancaDoRobo, o: { nova?: boolean; naoCobre?: number | null } = {}) {
+    const op = m.op;
+    if (op.tipo !== 'forma') return recusa('sem_mudanca', 'Não há mudança de forma de pagamento aberta.');
+    const dinheiro = parteEmDinheiro(op);
+    const devido = centavosDevidosNaPorta(f.ped.total, f.ped.pagamentos, f.ped);
+    let texto: string;
+    let opcoes: string[];
+    let novo: MudancaDoRobo;
+    let proximo: Falta;
+    if (dinheiro && m.trocoPara === undefined) {
+      texto = textoDaPerguntaDoTrocoDaForma(m.numero, op, f.p.total, { naoCobre: o.naoCobre ?? null });
+      opcoes = opcoesDoTroco(dinheiro.valor);
+      novo = { ...m, aguardaTroco: true, conferida: false };
+      proximo = {
+        campo: 'troco_da_mudanca',
+        pergunta:
+          'A PERGUNTA DO TROCO JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: responda só algo curto, como "Me diz aí 👆".',
+        opcoes,
+        comoResponder: 'mexer_no_pedido com acao = troco_da_mudanca e observacao = o valor (ex.: 100) ou "não preciso"',
+      };
+    } else {
+      // A conta com a nota: o texto "para" leva o troco; a recusa (a nota não cobre a parte) pergunta de novo.
+      const conta = pagamentoNaPorta(
+        f.ped,
+        op.partes.map((x) => ({ ...x, valor: op.partes.length > 1 ? x.valor : null, troco: x.meio === 'dinheiro' ? (m.trocoPara ?? null) : null })),
+        devido,
+      );
+      if (!conta.ok && conta.recusa.code === 'TROCO_INSUFICIENTE')
+        return this.seguirForma(ctx, f, { ...m, trocoPara: undefined }, { ...o, naoCobre: m.trocoPara ?? null });
+      if (!conta.ok) return this.naoMuda({ motivo: 'nao_mudou', mensagem: textoDaRecusaDaForma(m.numero, conta.recusa.code, conta.recusa.message), chamaEquipe: true });
+      if (conta.igual) {
+        await this.gravarMudanca(ctx, null, (a) => a?.id === m.id && !a.situacao);
+        return recusa('igual', `O ${noPedido(m.numero)} já está assim (${conta.valores.mudanca.para}): nada a mudar.`);
+      }
+      const opConferida: OperacaoDoRobo = { ...op, de: conta.valores.mudanca.de, para: conta.valores.mudanca.para };
+      texto = textoDaConferenciaDaForma(m.numero, opConferida, f.p.total, { naRua: !!m.depoisQueSaiu });
+      opcoes = [OPCAO_PODE_ALTERAR, OPCAO_DEIXAR];
+      novo = { ...m, op: opConferida, aguardaTroco: false, conferida: true };
+      proximo = {
+        campo: 'confirmar_mudanca',
+        pergunta:
+          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
+        opcoes,
+        comoResponder: '"Pode alterar": mexer_no_pedido com acao = confirmar_mudanca; "Deixar como estava": acao = desistir_da_mudanca.',
+      };
+    }
+    const gravou = await this.gravarMudanca(ctx, novo, (atual) =>
+      o.nova ? !(atual?.situacao === 'pedida' && !atual.avisada) : !!atual && atual.id === m.id && !atual.situacao,
+    );
+    if (!gravou)
+      return this.naoMuda(
+        o.nova
+          ? { motivo: 'uma_por_vez', mensagem: `A mudança anterior do ${noPedido(m.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`, chamaEquipe: false }
+          : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
+      );
+    const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
+    const feito = novo.aguardaTroco ? 'pergunta do troco da forma de pagamento enviada' : 'conferência da forma de pagamento enviada';
+    return enviado
+      ? { ok: true, feito, proximo }
+      : {
+          ok: true,
+          feito: `${feito.replace(' enviada', '')} pronta (não saiu por aqui)`,
+          proximo: { ...proximo, pergunta: `Mande ao cliente o texto de mensagemParaOCliente exatamente como veio, terminando com OPCOES: ${opcoes.join(' | ')}` },
+          mensagemParaOCliente: texto,
+        };
   }
 
   /**

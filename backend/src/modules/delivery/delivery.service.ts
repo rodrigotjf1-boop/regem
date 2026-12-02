@@ -141,9 +141,12 @@ import {
   valoresDepois,
   VERSAO_QUE_APLICA_ALTERACAO,
   VERSAO_QUE_TROCA_O_TIPO,
+  VERSAO_QUE_MUDA_A_FORMA,
   lerObservacaoDaAlteracao,
+  lerPagamentoDaAlteracao,
   lerTipoDaAlteracao,
   observacaoDepois,
+  pagamentoNaPorta,
   type Mudanca,
 } from '../pedido-alterado/pedido-alterado';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -3555,6 +3558,8 @@ export class DeliveryService {
       // C9 (RE-7): a observação para o entregador dita depois de pedir — soma à do pedido (a de antes fica).
       observacao?: string | null;
       trocoPara?: number | null; // ausente = mantém o troco; null/0 = sem troco
+      // C14 (FP-1, FP-7): a forma de pagar NA PORTA — uma ou duas partes; numa alteração só dela (`lerPagamentoDaAlteracao`).
+      pagamento?: { parcelas: { forma: string; meio?: 'dinheiro' | 'cartao' | null; valor?: number | null; troco?: number | null }[] } | null;
       origem?: 'equipe' | 'robo';
       pedidoDoCliente?: string | null;
     },
@@ -3606,6 +3611,17 @@ export class DeliveryService {
     // C9 (RE-7): a observação para o entregador (depois que saiu, ela vai como recado ao app dele — o robô, não aqui).
     const obsNova = lerObservacaoDaAlteracao(dto.observacao);
     if (opts.depoisQueSaiu && obsNova !== undefined) throw new BadRequestException('Depois que o pedido saiu, o recado vai ao app do entregador.');
+    // C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`): a forma de pagar na porta, numa alteração SÓ DELA (o valor
+    // não muda; a conta das partes é contra o que falta pagar na linha presa). Vale também com o pedido na rua (o entregador
+    // recebe o recado pelo app — quem manda é o robô).
+    const pagamentoPedido = lerPagamentoDaAlteracao(dto.pagamento);
+    if (
+      pagamentoPedido &&
+      ((dto.adicionar ?? []).length || (dto.remover ?? []).length || tipoPedido !== undefined || dto.endereco || obsNova !== undefined || dto.trocoPara !== undefined)
+    )
+      throw new BadRequestException('A forma de pagamento muda numa alteração só dela (sem itens, endereço, tipo, observação ou troco).');
+    const pagamentoDe = (base: any) =>
+      pagamentoPedido ? pagamentoNaPorta(base, pagamentoPedido, centavosDevidosNaPorta(base?.total, base?.pagamentos, base)) : null;
 
     // O preço que veio de fora só vale com `precoInformado` (o robô); da tela, sai — a conta é a da loja.
     const adicionar = (dto.adicionar ?? [])
@@ -3650,7 +3666,9 @@ export class DeliveryService {
       !trocaTipo(base) &&
       obsNova === undefined &&
       !(enderecoPedido && enderecoDepois(base, camposEnd).mudanca) &&
-      !(trocoPedido !== undefined && trocoPedido !== trocoDe(base));
+      !(trocoPedido !== undefined && trocoPedido !== trocoDe(base)) &&
+      // a forma recusada (já pago, soma errada) não é "nada muda": a recusa sai com o motivo, na gravação
+      !(pagamentoPedido && !((r) => r?.ok === true && r.igual)(pagamentoDe(base)));
     if (nadaMuda(ped)) throw new BadRequestException('Nenhuma mudança para salvar.');
 
     const agora = new Date();
@@ -3668,6 +3686,7 @@ export class DeliveryService {
           endereco: enderecoPedido,
           ...(tipoPedido !== undefined ? { tipo: tipoPedido } : {}),
           ...(obsNova !== undefined ? { observacao: obsNova } : {}),
+          ...(pagamentoPedido ? { pagamento: { parcelas: pagamentoPedido } } : {}),
           trocoPara: dto.trocoPara,
           // O que a nuvem decidiu viaja na pedida (o servidor da loja aplica igual): o preço e a taxa informados (já
           // filtrados aqui) e o "depois que saiu" (com o caso).
@@ -3717,6 +3736,14 @@ export class DeliveryService {
 
       const v = valoresDepois(atual, { deltaItens, taxaNova, trocoPara: trocoPedido, pagoNaHora });
       if (!v.ok) throw new ConflictException({ statusCode: 409, code: v.recusa.code, message: v.recusa.message });
+      // C14: a forma na porta pela linha PRESA (o que falta pagar agora — outra alteração pode ter mudado o total antes).
+      const pg = pagamentoDe(atual);
+      if (pg && !pg.ok) throw new ConflictException({ statusCode: 409, code: pg.recusa.code, message: pg.recusa.message });
+      const formaNova = pg?.ok ? pg.valores : null;
+      if (formaNova) {
+        v.valores.pagamentos = formaNova.pagamentos;
+        v.valores.trocoPara = formaNova.trocoPara;
+      }
       // Nota fiscal emitida (ou enviada, ou em contingência): nada que mude o valor — a nota é daquele valor (decisão 7).
       if (Number(v.valores.total) !== Number(atual.total) && (await this.temNotaFiscal(tx, tenantId, atual.comandaId as string))) {
         throw new ConflictException({
@@ -3757,6 +3784,7 @@ export class DeliveryService {
           valorPagoCliente: v.valores.valorPagoCliente,
           pagamentos: v.valores.pagamentos,
           trocoPara: v.valores.trocoPara,
+          ...(formaNova ? { formaPagamento: formaNova.formaPagamento } : {}),
           taxaEntrega: v.valores.taxaEntrega,
           alterado: true,
           alteradoEm: agora,
@@ -3812,6 +3840,7 @@ export class DeliveryService {
           obsNova !== undefined
             ? { de: (String(atual.observacao ?? '').trim() || null) as string | null, nova: obsNova, para: observacaoDepois(atual.observacao, obsNova) }
             : null,
+        pagamento: formaNova ? formaNova.mudanca : null,
       };
       const historico = {
         mudanca,
@@ -3853,6 +3882,7 @@ export class DeliveryService {
                 endereco: enderecoPedido ?? null,
                 ...(tipoPedido !== undefined ? { tipo: tipoPedido } : {}),
                 ...(obsNova !== undefined ? { observacao: obsNova } : {}),
+                ...(pagamentoPedido ? { pagamento: { parcelas: pagamentoPedido } } : {}),
                 trocoPara: dto.trocoPara,
                 ...(pagoNaHora != null ? { pagoNaHora } : {}),
                 ...marcaDoSaiu,
@@ -3926,6 +3956,7 @@ export class DeliveryService {
       endereco?: unknown;
       tipo?: 'entrega' | 'retirada';
       observacao?: string;
+      pagamento?: { parcelas: unknown[] };
       trocoPara?: number | null;
       precoInformado?: boolean;
       pagoNaHora?: number;
@@ -3960,6 +3991,14 @@ export class DeliveryService {
         statusCode: 409,
         code: 'LOJA_COM_SERVIDOR',
         message: 'O servidor desta loja ainda não recebe a observação nova pela nuvem: atualize o servidor da loja.',
+      });
+    }
+    // C14: a forma na porta pede a versão que a aplica — a mais antiga ignoraria o campo e "aplicaria" sem mudar nada.
+    if (pedido.pagamento && !versaoQueAplica(versao, VERSAO_QUE_MUDA_A_FORMA)) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'LOJA_COM_SERVIDOR',
+        message: 'O servidor desta loja ainda não muda a forma de pagamento pela nuvem: atualize o servidor da loja.',
       });
     }
     const linha = {
@@ -4084,6 +4123,8 @@ export class DeliveryService {
           // C9: a troca de tipo que a nuvem pediu (o `alterar` confere o valor).
           ...(p.tipo !== undefined ? { tipo: p.tipo } : {}),
           ...(p.observacao !== undefined ? { observacao: p.observacao } : {}),
+          // C14: a forma na porta que a nuvem pediu (o `alterar` confere tudo de novo, com o pedido travado aqui).
+          ...(p.pagamento && typeof p.pagamento === 'object' ? { pagamento: p.pagamento } : {}),
           ...('trocoPara' in p ? { trocoPara: p.trocoPara } : {}),
           origem: a.origem === 'robo' ? 'robo' : 'equipe',
           pedidoDoCliente: a.pedidoDoCliente,

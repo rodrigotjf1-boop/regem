@@ -611,6 +611,70 @@ export function acharForma(
   return { ok: false, motivo: 'nenhuma', opcoes };
 }
 
+/** As palavras que sobram em "R$ 30 no cartão" ou "o resto em dinheiro" e não são o nome da forma. */
+const PALAVRAS_SOLTAS_DA_FORMA = new Set(['reais', 'real', 'no', 'na', 'em', 'de', 'do', 'da', 'o', 'a', 'e', 'resto', 'restante', 'com', 'pelo', 'pela', 'vai', 'pagar', 'paga', 'pago']);
+
+/** Uma parte da forma de pagar na porta dita para o pedido JÁ FEITO (C14): a forma da loja, o meio e o valor (null = o resto). */
+export type ParteDita = { forma: string; meio: Meio | null; valor: number | null };
+
+/**
+ * C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma de pagar NA PORTA que a
+ * IA manda para o pedido já feito, no formato das instruções — "cartão", "dinheiro troco 100", "cartão 30 + dinheiro" (uma
+ * com o valor, a outra com o resto), "dinheiro sem troco". Cada forma pela MESMA leitura do pedido em montagem
+ * (`acharForma`: os botões e as formas da loja). `troco`: ausente = não disse; null = sem troco. O Pix agora e o cartão pelo
+ * link não são pagamento na porta (o Pix agora é a fase seguinte, FP-2).
+ */
+export function formaDitaNaPorta(
+  menu: any,
+  tipo: 'entrega' | 'retirada' | null,
+  dito: unknown,
+): { ok: true; partes: ParteDita[]; troco?: number | null } | { ok: false; motivo: 'nenhuma' | 'pix' | 'duas' | 'valor' | 'meio'; mensagem: string; opcoes: string[] } {
+  const opcoes = opcoesDePagamento(menu, tipo).map((o) => o.titulo).filter((t) => !/\bpix\b/i.test(t));
+  const t = String(dito ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const nao = (motivo: 'nenhuma' | 'pix' | 'duas' | 'valor' | 'meio', mensagem: string) => ({ ok: false as const, motivo, mensagem, opcoes });
+  if (!t) return nao('nenhuma', 'Pergunte como o cliente quer pagar: as formas da lista.');
+  let troco: number | null | undefined;
+  let resto = t;
+  const comValor = /troco\s*(?:de|para|pra|p\/)?\s*(?:r\$\s*)?(\d[\d.,]*)/i.exec(t);
+  const semTroco = /\b(?:sem|n[aã]o\s+precis\w*(?:\s+de)?)\s+troco\b|\btroco\s*:?\s*n[aã]o\b/i.exec(t);
+  if (comValor) {
+    // o valor que não se lê fica como "não disse" (o robô pergunta), nunca como "sem troco"
+    troco = valorDoTroco(comValor[1]) ?? undefined;
+    resto = t.replace(comValor[0], ' ');
+  } else if (semTroco) {
+    troco = null;
+    resto = t.replace(semTroco[0], ' ');
+  }
+  const pedacos = resto
+    .split('+')
+    .map((s) => s.replace(/[,;.]+\s*$/, '').trim())
+    .filter(Boolean);
+  if (!pedacos.length) return nao('nenhuma', 'Pergunte como o cliente quer pagar: as formas da lista.');
+  if (pedacos.length > 2) return nao('duas', 'Dá para pagar em até duas formas na entrega.');
+  const partes: ParteDita[] = [];
+  for (const p of pedacos) {
+    if (/\bpix\b/i.test(p)) return nao('pix', 'O Pix agora ainda é com a equipe: na entrega, as formas são as da lista.');
+    const num = /(\d+(?:[.,]\d{1,2})?)/.exec(p.replace(/r\$\s*/gi, ''));
+    const valor = num ? valorDoTroco(num[1]) : null;
+    // As palavras soltas saem pela lista (o `\b` do JavaScript não entende acento: cortava o "o" de "cartão").
+    const nome = p
+      .replace(/r\$\s*/gi, ' ')
+      .replace(/\d+(?:[.,]\d{1,2})?/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w && !PALAVRAS_SOLTAS_DA_FORMA.has(w.toLowerCase()))
+      .join(' ')
+      .trim();
+    const f = acharForma(menu, tipo, nome || p);
+    if (!f.ok) return nao('nenhuma', 'Essa forma de pagamento não está no cardápio. Ofereça as da lista.');
+    // "pagar na entrega" sem dizer dinheiro ou cartão não muda nada: pergunte qual.
+    if (f.forma === 'entrega' && !f.meio) return nao('meio', 'Pergunte se vai pagar em dinheiro ou no cartão (na maquininha).');
+    // a forma da loja com nome de cartão ("Cartão de débito") também é na maquininha
+    partes.push({ forma: f.forma, meio: f.meio ?? (/cart|debito|credito|maquin/.test(normalizar(f.forma)) ? 'cartao' : null), valor });
+  }
+  if (partes.length === 2 && partes.every((p) => p.valor == null)) return nao('valor', 'Pergunte quanto vai em cada forma (ex.: R$ 30 no cartão e o resto em dinheiro).');
+  return { ok: true, partes, ...(troco !== undefined ? { troco } : {}) };
+}
+
 /** "Não preciso", "sem troco", "tenho trocado": o cliente disse que NÃO precisa de troco (o texto do campo troco). */
 export function semTrocoNoTexto(v: unknown): boolean {
   const t = normalizar(v);

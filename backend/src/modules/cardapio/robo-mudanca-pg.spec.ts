@@ -127,6 +127,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     for (const m of DO_ROBO) await aplicar(m);
     // "O cliente cancela pelo atendente" (mig 529, C12): a coluna da robo_config (só nuvem; o banco do CI é de loja — V44).
     await aplicar('529_cliente_cancela_pelo_atendente.sql');
+    await aplicar('539_atendente_forma_e_cpf.sql'); // C14/E4: `robo_config.muda_forma` e `troca_nota_cpf`
     // Os avisos ao app do entregador (mig 391, só nuvem): o recado do cliente com o pedido na rua (C9, RE-7) — ERR-273.
     await aplicar('391_avisos_ao_entregador.sql');
     // "Servidor da loja ligado" (V53) e a versão dele: tabelas da nuvem (o banco do CI é de loja — V44).
@@ -1591,6 +1592,118 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await origens(p.comandaId)).toEqual(['delivery']);
       // O mesmo tipo de novo não é mudança.
       await expect(delivery.alterar(equipe, p.id, { tipo: 'entrega' })).rejects.toThrow('Nenhuma mudança para salvar');
+    });
+  });
+
+  // ── C14 (FP-1, FP-4, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma de pagar na
+  //    porta do pedido já feito pelo atendente — a conferência, o troco da parte em dinheiro, o "Pode alterar" e a rua.
+  describe('a forma de pagar na porta pelo atendente (C14)', () => {
+    const daPorta = async (pedidoId: string) =>
+      (await q(`select forma_pagamento, troco_para::float8 as troco, pagamentos, total::float8 as total from pedido_externo where id = $1`, [pedidoId]))[0];
+
+    it('dinheiro → cartão: a conferência sem trava, o "Pode alterar" grava as parcelas e o cliente lê o "Pronto"', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l); // R$ 45 em dinheiro, troco para R$ 50
+      const c = await l.ctx();
+      expect(((await roboComTrava.ver(c)) as any).pedidoFeito).toMatchObject({ podeMudarPagamento: true, comoMudarPagamento: expect.stringContaining('pedido_pagamento') });
+      let r: any = await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada', proximo: { campo: 'confirmar_mudanca', opcoes: ['Pode alterar', 'Deixar como estava'] } });
+      expect(ultimo().texto).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)');
+      expect(ultimo().texto).toContain('Total: R$ 45,00 (não muda)');
+      // a forma não segura a cozinha (o valor não muda)
+      expect(await q(`select 1 from pedido_trava where pedido_id = $1`, [p.id])).toHaveLength(0);
+      r = await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'forma de pagamento mudada no pedido' });
+      expect(ultimo().texto).toBe('✅ Pronto! O pagamento do pedido nº 57 agora é Cartão (maquininha). O entregador leva a maquininha.');
+      expect(await daPorta(p.id)).toEqual({
+        forma_pagamento: 'entrega',
+        troco: null,
+        total: 45,
+        pagamentos: [{ rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 45, prepago: false, troco: null }],
+      });
+      const [a] = await alteracoes(p.id);
+      expect(a).toMatchObject({ origem: 'robo', situacao: 'aplicada', mudanca: { pagamento: { para: 'Cartão (maquininha)', maquininha: true } } });
+      // o "Pode alterar" de novo: já feita
+      expect(await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' })).toMatchObject({ jaFeita: true });
+      // a mesma forma de novo: nada a mudar
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(r).toMatchObject({ ok: false, motivo: 'igual' });
+    });
+
+    it('duas formas: cartão R$ 25 + o resto em dinheiro — pergunta o troco da parte em dinheiro, a nota pequena pergunta de novo', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      let r: any = await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão 25 + dinheiro' });
+      expect(r).toMatchObject({ ok: true, feito: 'pergunta do troco da forma de pagamento enviada', proximo: { campo: 'troco_da_mudanca' } });
+      expect(ultimo().texto).toContain('Vai pagar R$ 20,00 em dinheiro: precisa de troco para quanto?');
+      expect(ultimo().opcoes).toEqual(['R$ 50', 'R$ 100', 'Não preciso de troco']);
+      // a nota de R$ 10 não cobre os R$ 20 em dinheiro
+      r = await roboComTrava.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '10' });
+      expect(ultimo().texto).toContain('O troco para R$ 10,00 não cobre os R$ 20,00 em dinheiro.');
+      r = await roboComTrava.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '50' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada' });
+      expect(ultimo().texto).toContain('Cartão (maquininha) R$ 25,00 + Dinheiro R$ 20,00 (troco para R$ 50,00)');
+      await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      const porta = await daPorta(p.id);
+      expect(porta.troco).toBe(50);
+      expect(porta.pagamentos.map((x: any) => [x.rotulo, x.valor, x.troco])).toEqual([
+        ['Cartão (maquininha)', 25, null],
+        ['Dinheiro', 20, 50],
+      ]);
+      // o entregador leva R$ 30 de troco (a nota de R$ 50 paga só os R$ 20 em dinheiro)
+      const { calcularCobranca } = await import('../entregador/cobranca');
+      const [cru] = await q(`select pagamentos, troco_para as "trocoPara", total, pago from pedido_externo where id = $1`, [p.id]);
+      expect(calcularCobranca(cru)).toMatchObject({ aReceber: 45, troco: 30 });
+      // o pedido agora em cartão e dinheiro: a mudança de item seguinte ainda pergunta o troco (há parte em dinheiro)
+      expect(((await roboComTrava.ver(c)) as any).pedidoFeito.podeMudar).toBe(true);
+    });
+
+    it('com o pedido na rua: grava e manda o recado ao app do entregador; sem o app, abre o caso para a equipe avisar', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      await q(`update pedido_externo set status = 'despachado', entregador_id = $2 where id = $1`, [p.id, l.gestor]);
+      let r: any = await roboComEquipe.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(ultimo().texto).toContain('O pedido já saiu: aviso o entregador pelo app.');
+      r = await roboComEquipe.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'forma de pagamento mudada no pedido' });
+      expect(ultimo().texto).toContain('Avisei o entregador pelo app.');
+      expect(await q(`select origem, motivo, texto from entregador_aviso where pedido_id = $1`, [p.id])).toEqual([
+        { origem: 'atendimento', motivo: 'outro', texto: 'O pagamento do pedido nº 57 mudou: Cartão (maquininha). Leve a maquininha.' },
+      ]);
+      expect((await daPorta(p.id)).pagamentos[0]).toMatchObject({ meio: 'cartao', valor: 45 });
+      // sem o app do entregador (sem entregador da loja): grava, e o caso abre para a equipe avisar
+      const l2 = await loja();
+      const p2 = await pedidoAceito(l2);
+      const c2 = await l2.ctx();
+      await q(`update pedido_externo set status = 'despachado' where id = $1`, [p2.id]);
+      await roboComEquipe.mexerNosItens(c2, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      const conf2: any = await roboComEquipe.mexerNosItens(c2, { acao: 'confirmar_mudanca' });
+      expect(conf2).toMatchObject({ ok: true, feito: 'forma de pagamento mudada no pedido' });
+      expect(l2.doCliente()[l2.doCliente().length - 1].texto).toContain('Não consegui avisar o entregador pelo app: a equipe avisa.');
+      const [caso] = await q(`select tipo, mensagem from atendimento_chamado where tenant_id = $1`, [l2.t]);
+      expect(caso).toMatchObject({ tipo: 'mudanca', mensagem: expect.stringContaining('avise o entregador') });
+    });
+
+    it('para a equipe: o pedido já pago (FP-4), o ajuste desligado, o Pix agora; a forma que não está no cardápio pede outra', async () => {
+      const l = await loja();
+      const c = await l.ctx();
+      const p = await pedidoAceito(l);
+      await q(`insert into robo_config (tenant_id, muda_forma) values ($1, false) on conflict (tenant_id) do update set muda_forma = false`, [l.t]);
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(r).toMatchObject({ ok: false, motivo: 'forma_desligado', chamaEquipe: true });
+      expect(((await robo.ver(c)) as any).pedidoFeito).toMatchObject({ podeMudarPagamento: false, motivoPagamento: 'forma_desligado' });
+      await q(`update robo_config set muda_forma = true where tenant_id = $1`, [l.t]);
+      r = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'pix' });
+      expect(r).toMatchObject({ ok: false, motivo: 'pix_agora', chamaEquipe: true });
+      r = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cheque' });
+      expect(r).toMatchObject({ ok: false, motivo: 'forma', formas: ['Dinheiro', 'Cartão na entrega'] });
+      // o pedido já pago fora da entrega
+      await q(`update pedido_externo set pago = true, status_pagamento = 'aprovado' where id = $1`, [p.id]);
+      r = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(r).toMatchObject({ ok: false, motivo: 'ja_pago', chamaEquipe: true });
+      expect(r.mensagem).toContain('não precisa pagar de novo');
     });
   });
 });

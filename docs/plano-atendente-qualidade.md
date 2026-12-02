@@ -373,7 +373,13 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
   painel, os dois ajustes e as decisões FP-1 a FP-7 e CPF-1 a CPF-5 (a recomendada primeiro). **Versão 2 (01/12, perguntas do
   dono):** a troca com o pedido na rua muda também no pedido (não só o aviso ao entregador) e "pagar em duas formas" (FP-7 —
   dividir na entrega e parte no Pix agora; a divisão já existe na conclusão da entrega e nas parcelas do pedido, mig 241); as fases P1 (servidor) e P2
-  (telas), sem migration [confirmar ao implementar].
+  (telas), sem migration [confirmar ao implementar — conferido: os dois ajustes pedem colunas no `robo_config`, a mig 539].
+  **P1a entregue (01/12):** a forma de pagar NA ENTREGA (FP-1) e as duas formas na entrega (FP-7) — a alteração `pagamento`
+  numa alteração só dela, a via com "LEVE A MAQUININHA", o atendente pela ação `pedido_pagamento` (a conferência sem trava, o
+  troco da parte em dinheiro; na rua, o recado ao app do entregador ou o caso para a equipe), o ajuste `muda_forma` (mig 539)
+  e o troco do pagamento dividido pela parte em dinheiro (ERR-1123). **Falta:** P1b (o Pix agora do que falta, parte no Pix,
+  o Pix não pago → entrega), P1c (o CPF na nota — o ajuste `troca_nota_cpf` já existe) e P2 (o app do entregador e o painel
+  com a forma nova).
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
   endereço e de uma troca de tipo. **Feita em 01/12 (sem migration; instruções .f50):** saíram as marcas "já mudou os itens"

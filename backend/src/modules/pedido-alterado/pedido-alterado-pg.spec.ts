@@ -508,6 +508,86 @@ descrever('pedido alterado pela equipe (Postgres real)', () => {
     expect(await itensNaVenda(p.comandaId)).toBe(3);
   });
 
+  // C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma de pagar NA PORTA.
+  it('C14: a forma na porta muda sem mexer no valor — dinheiro → cartão, duas formas com o troco da parte em dinheiro, a via e as recusas', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l); // R$ 45 em dinheiro, troco para R$ 50
+    const linha = async () =>
+      (await q(`select total::float8 as total, forma_pagamento, troco_para::float8 as troco, pagamentos from pedido_externo where id = $1`, [p.id]))[0];
+    const r: any = await delivery.alterar(equipe(l), p.id, { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao' }] } });
+    expect(r.alteracao.mudanca.pagamento).toEqual({ de: 'Dinheiro (troco para R$ 50,00)', para: 'Cartão (maquininha)', maquininha: true });
+    expect(r.alteracao.mudanca.itens).toEqual([]);
+    expect(await linha()).toEqual({
+      total: 45,
+      forma_pagamento: 'entrega',
+      troco: null,
+      pagamentos: [{ rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 45, prepago: false, troco: null }],
+    });
+    // a via do caixa/entregador sai com a forma nova e o "LEVE A MAQUININHA"; a cozinha não recebe nada
+    const vias = await viasAlteradas(p.comandaId);
+    expect(vias.length).toBeGreaterThan(0);
+    expect(vias.every((v: any) => v.conteudo.includes('PAGAMENTO NA ENTREGA') && v.conteudo.includes('@CBD MAQUININHA'))).toBe(true);
+    expect((await cartoesDa(p.comandaId)).every((c: any) => c.alterado_em == null)).toBe(true);
+    expect(auditados).toContainEqual(expect.objectContaining({ acao: 'alterou_pedido', detalhe: expect.objectContaining({ mudanca: 'pagamento: Cartão (maquininha)' }) }));
+
+    // duas formas: cartão R$ 25 + dinheiro R$ 20, troco para R$ 50 — o entregador leva R$ 30 (a parte em dinheiro)
+    await delivery.alterar(equipe(l), p.id, {
+      pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao', valor: 25 }, { forma: 'entrega', meio: 'dinheiro', valor: 20, troco: 50 }] },
+    });
+    const dividido = await linha();
+    expect(dividido).toMatchObject({ total: 45, troco: 50 });
+    expect(dividido.pagamentos.map((x: any) => [x.rotulo, x.valor, x.troco])).toEqual([
+      ['Cartão (maquininha)', 25, null],
+      ['Dinheiro', 20, 50],
+    ]);
+    const { calcularCobranca } = await import('../entregador/cobranca');
+    const [cru] = await q(`select pagamentos, troco_para as "trocoPara", total, pago from pedido_externo where id = $1`, [p.id]);
+    expect(calcularCobranca(cru)).toMatchObject({ aReceber: 45, troco: 30 });
+
+    // recusas: a soma que não fecha (nada muda), junto com item, e o pedido já assim
+    await expect(
+      delivery.alterar(equipe(l), p.id, { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao', valor: 25 }, { forma: 'entrega', meio: 'dinheiro', valor: 10 }] } }),
+    ).rejects.toEqual(recusa('SOMA_DAS_FORMAS'));
+    expect((await linha()).pagamentos).toEqual(dividido.pagamentos);
+    await expect(delivery.alterar(equipe(l), p.id, { adicionar: [{ produtoId: l.agua }], pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao' }] } })).rejects.toThrow(
+      'numa alteração só dela',
+    );
+    await expect(
+      delivery.alterar(equipe(l), p.id, { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao', valor: 25 }, { forma: 'entrega', meio: 'dinheiro', valor: 20, troco: 50 }] } }),
+    ).rejects.toThrow('Nenhuma mudança');
+    // o pedido pago fora da entrega: "já está pago"
+    const pago = await pedidoAceito(l, { pagamentos: [{ rotulo: 'pix', valor: 45, prepago: true, troco: null }] });
+    await expect(delivery.alterar(equipe(l), pago.id, { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao' }] } })).rejects.toEqual(recusa('PAGO_ONLINE'));
+  });
+
+  it('C14: na loja com servidor, a forma vai na pedida — o servidor antigo (1.30.16) recusa; o 1.30.17 aplica pelo mesmo caminho', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l);
+    await servidorNaVersao(l, '1.30.16');
+    const forma = { pagamento: { parcelas: [{ forma: 'entrega', meio: 'cartao' as const }] } };
+    await expect(delivery.alterar(equipe(l), p.id, forma)).rejects.toEqual(recusa('LOJA_COM_SERVIDOR'));
+    await q(`update edge_heartbeat set versao = '1.30.17' where tenant_id = $1`, [l.t]);
+    await q(`update edge_status set versao = '1.30.17' where tenant_id = $1`, [l.t]).catch(() => undefined);
+    const id = randomUUID();
+    const r: any = await delivery.alterar(equipe(l), p.id, { idAlteracao: id, ...forma });
+    expect(r).toMatchObject({ pedida: true, alteracao: { id, situacao: 'pedida' } });
+    const [cmd] = await q(`select dados from edge_comando where tenant_id = $1`, [l.t]);
+    expect(cmd.dados.pedido.pagamento).toEqual({ parcelas: [{ forma: 'entrega', meio: 'cartao', valor: null, troco: null }] });
+    // o servidor da loja aplica a pedida (a mesma linha, no mesmo banco aqui)
+    await q(`delete from edge_heartbeat where tenant_id = $1`, [l.t]);
+    const a = (await q(`select * from pedido_alteracao where id = $1`, [id]))[0];
+    expect(
+      await delivery.aplicarAlteracaoPedida({ ...a, tenantId: l.t, pedidoId: p.id, porId: a.por_id, porNome: a.por_nome, pedidoDoCliente: null, createdAt: new Date() } as any),
+    ).toEqual({ aplicada: true, motivo: null });
+    expect((await q(`select pagamentos from pedido_externo where id = $1`, [p.id]))[0].pagamentos).toEqual([
+      { rotulo: 'Cartão (maquininha)', forma: 'entrega', meio: 'cartao', valor: 45, prepago: false, troco: null },
+    ]);
+    expect((await q(`select situacao, mudanca from pedido_alteracao where id = $1`, [id]))[0]).toMatchObject({
+      situacao: 'aplicada',
+      mudanca: { pagamento: { para: 'Cartão (maquininha)' } },
+    });
+  });
+
   it('o servidor da loja recusa com o motivo (a regra da equipe) e a pedida que chegou depois da validade', async () => {
     const l = await loja();
     const p = await pedidoAceito(l);

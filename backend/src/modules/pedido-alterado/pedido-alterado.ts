@@ -70,9 +70,16 @@ export const SOM_DO_ALTERADO_PADRAO: SomDoAlterado = '1min';
  * e "O robô faz mudanças simples" (`roboMuda` — `robo_config.muda_pedido`, mig 363). O que não vem fica como estava (V16);
  * o liga/desliga só como verdadeiro/falso (V15). Nada dos dois: recusa.
  */
-export function lerAjusteAlterado(dto: unknown): { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean } {
+export function lerAjusteAlterado(dto: unknown): {
+  som?: SomDoAlterado;
+  roboMuda?: boolean;
+  roboCobraPix?: boolean;
+  clienteCancela?: boolean;
+  roboMudaForma?: boolean;
+  roboTrocaNotaCpf?: boolean;
+} {
   const d = (dto ?? {}) as any;
-  const r: { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean } = {};
+  const r: { som?: SomDoAlterado; roboMuda?: boolean; roboCobraPix?: boolean; clienteCancela?: boolean; roboMudaForma?: boolean; roboTrocaNotaCpf?: boolean } = {};
   if (d.som !== undefined) {
     if (!(SONS_DO_ALTERADO as readonly string[]).includes(d.som))
       throw new BadRequestException('Som do pedido alterado: escolha "uma vez", "a cada 1 minuto" ou "a cada 2 minutos".');
@@ -83,7 +90,10 @@ export function lerAjusteAlterado(dto: unknown): { som?: SomDoAlterado; roboMuda
   if (d.roboCobraPix !== undefined) r.roboCobraPix = exigirBooleano(d.roboCobraPix, 'O robô cobra no Pix o item posto em pedido já pago');
   // "O cliente cancela pelo atendente" (mig 529, C12; nasce ligado).
   if (d.clienteCancela !== undefined) r.clienteCancela = exigirBooleano(d.clienteCancela, 'O cliente cancela pelo atendente');
-  if (r.som === undefined && r.roboMuda === undefined && r.roboCobraPix === undefined && r.clienteCancela === undefined)
+  // C14/E4 (mig 539; nascem ligados).
+  if (d.roboMudaForma !== undefined) r.roboMudaForma = exigirBooleano(d.roboMudaForma, 'O cliente muda a forma de pagamento pelo atendente');
+  if (d.roboTrocaNotaCpf !== undefined) r.roboTrocaNotaCpf = exigirBooleano(d.roboTrocaNotaCpf, 'O atendente troca a nota para pôr o CPF');
+  if (Object.values(r).every((v) => v === undefined))
     throw new BadRequestException('Pedido alterado: nada para salvar (o som do KDS ou os ajustes do robô).');
   return r;
 }
@@ -105,6 +115,213 @@ export interface Mudanca {
   tipo?: { de: TipoDoPedido; para: TipoDoPedido; em?: string } | null;
   /** C9 (RE-7): a observação para o entregador dita depois de pedir — `nova` é o que entrou; `para`, a observação inteira. */
   observacao?: { de: string | null; nova: string; para: string } | null;
+  /** C14 (FP-1, FP-7): a forma de pagar NA PORTA mudou — os textos de antes e de agora; `maquininha` = alguma parte no cartão. */
+  pagamento?: { de: string; para: string; maquininha: boolean } | null;
+}
+
+// ===== C14 (FP-1, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma NA PORTA =====
+// O cliente troca entre as formas de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição, as da loja) ou divide em
+// duas (cartão + dinheiro). Não muda o valor: muda o que o entregador cobra e de que jeito — gravado no pedido (as parcelas
+// `pagamentos`, mig 241, o troco e a forma), como a alteração da equipe. A venda segue como nasceu ("A combinar" na entrega): o
+// caixa é refeito com as formas de verdade na conclusão da entrega (`gravarRecebimento`). O que já foi pago antes (a parcela
+// pré-paga) fica como está; o Pix agora é da fase seguinte (FP-2).
+
+/** A versão do servidor da loja que aplica a forma de pagamento nova (a mesma release da troca de tipo, ainda não cortada). */
+export const VERSAO_QUE_MUDA_A_FORMA = '1.30.17';
+/** Quantas formas na porta (FP-7: "pagar em duas formas"). */
+export const MAX_FORMAS_NA_PORTA = 2;
+
+export type MeioNaPorta = 'dinheiro' | 'cartao';
+/** Uma parte do pagamento na porta como pedida: a forma da loja ("entrega", "vr", as dela), o meio, o valor e a nota do troco. */
+export interface ParcelaPedida {
+  forma: string;
+  meio: MeioNaPorta | null;
+  valor: number | null; // null = o que falta pagar inteiro (só com uma forma)
+  troco: number | null; // a nota com que o cliente paga a parte em dinheiro
+}
+
+/** As formas que não são de pagar na porta: o Pix agora e o cartão pelo link (fases seguintes). */
+const FORA_DA_PORTA = new Set(['pix', 'cartao', 'online']);
+
+/** Um valor em reais que vale (V158): NÚMERO, maior que zero, menor que um milhão e com no máximo 2 casas — nada se arredonda calado. */
+const ehReais = (v: unknown) =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 1_000_000 && Math.abs(Math.round(v * 100) - v * 100) < 1e-6;
+/** Os campos que a porta aceita (V158): o resto é recusado com o nome, antes de gravar. */
+const CAMPOS_DO_PAGAMENTO = new Set(['parcelas']);
+const CAMPOS_DA_PARCELA = new Set(['forma', 'meio', 'valor', 'troco']);
+const centavos = (v: number) => Math.round(v * 100);
+const ehDinheiroNaForma = (forma: string) =>
+  forma
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .includes('dinheiro');
+
+/**
+ * A forma de pagamento que a alteração pede (C14): ausente = não muda. `{ parcelas: [{ forma, meio, valor, troco }] }` — uma
+ * ou duas; com duas, cada uma com o valor; o troco só na parte em dinheiro. A forma é a da loja (quem chama confere a lista).
+ */
+export function lerPagamentoDaAlteracao(v: unknown): ParcelaPedida[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new BadRequestException('Forma de pagamento: mande { parcelas: [...] }.');
+  const fora = Object.keys(v as object).filter((k) => !CAMPOS_DO_PAGAMENTO.has(k));
+  if (fora.length) throw new BadRequestException(`Forma de pagamento: campo que não existe (${fora.join(', ')}).`);
+  const ps = Array.isArray((v as any)?.parcelas) ? ((v as any).parcelas as any[]) : null;
+  if (!ps || !ps.length) throw new BadRequestException('Forma de pagamento: diga como o cliente vai pagar.');
+  if (ps.length > MAX_FORMAS_NA_PORTA) throw new BadRequestException(`Forma de pagamento: até ${MAX_FORMAS_NA_PORTA} formas na entrega.`);
+  return ps.map((p) => {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new BadRequestException('Forma de pagamento: cada forma é { forma, meio, valor, troco }.');
+    const foraDaParte = Object.keys(p).filter((k) => !CAMPOS_DA_PARCELA.has(k));
+    if (foraDaParte.length) throw new BadRequestException(`Forma de pagamento: campo que não existe (${foraDaParte.join(', ')}).`);
+    const forma = String(p?.forma ?? '').trim();
+    if (!forma || forma.length > 60) throw new BadRequestException('Forma de pagamento: escolha uma das formas da loja.');
+    if (FORA_DA_PORTA.has(forma.toLowerCase()))
+      throw new BadRequestException('Forma de pagamento: o Pix agora e o cartão pelo link não são pagamento na entrega.');
+    const m = p?.meio;
+    if (m != null && m !== '' && m !== 'dinheiro' && m !== 'cartao') throw new BadRequestException('Forma de pagamento: o meio é "dinheiro" ou "cartao".');
+    const meio: MeioNaPorta | null = m === 'dinheiro' || m === 'cartao' ? m : null;
+    let valor: number | null = null;
+    if (p?.valor != null && p.valor !== '') {
+      if (!ehReais(p.valor)) throw new BadRequestException('Forma de pagamento: o valor de cada forma em reais, com até 2 casas (ex.: 30 ou 30.5).');
+      valor = centavos(Number(p.valor)) / 100;
+    }
+    if (ps.length > 1 && valor == null) throw new BadRequestException('Com duas formas, diga quanto vai em cada uma.');
+    let troco: number | null = null;
+    if (p?.troco != null && p.troco !== '' && Number(p.troco) !== 0) {
+      if (!ehReais(p.troco)) throw new BadRequestException('Informe o troco em reais, com até 2 casas (ex.: 50), ou deixe vazio para "sem troco".');
+      troco = centavos(Number(p.troco)) / 100;
+    }
+    const emDinheiro = meio === 'dinheiro' || (meio == null && ehDinheiroNaForma(forma));
+    if (troco != null && !emDinheiro) throw new BadRequestException('O troco é só da parte paga em dinheiro.');
+    return { forma, meio: emDinheiro && meio == null ? 'dinheiro' : meio, valor, troco };
+  });
+}
+
+/** O nome da parte na via, no app do entregador e no painel: "Dinheiro", "Cartão (maquininha)", "Vale-refeição" ou o da loja. */
+export function rotuloDaParcela(forma: string, meio: MeioNaPorta | null): string {
+  if (meio === 'dinheiro') return 'Dinheiro';
+  if (forma === 'vr') return 'Vale-refeição';
+  if (meio === 'cartao') return 'Cartão (maquininha)';
+  if (forma === 'entrega') return 'Na entrega';
+  return forma;
+}
+
+const ROTULO_DA_FORMA_CRUA: Record<string, string> = { entrega: 'Na entrega', vr: 'Vale-refeição', pix: 'Pix', online: 'Pago online', a_combinar: 'A combinar' };
+
+/** "Dinheiro (troco para R$ 50,00)" ou "Cartão (maquininha) R$ 30,00 + Dinheiro R$ 20,00 (troco para R$ 50,00)". */
+export function textoDasParcelas(ps: { rotulo: string; valor: number; troco?: number | null }[]): string {
+  const troco = ps.find((p) => p.troco != null && Number(p.troco) > 0)?.troco;
+  const partes = ps.length > 1 ? ps.map((p) => `${p.rotulo} ${brl(p.valor)}`).join(' + ') : (ps[0]?.rotulo ?? '—');
+  return `${partes}${troco != null ? ` (troco para ${brl(Number(troco))})` : ''}`;
+}
+
+/** As partes da porta como o pedido está AGORA (o que não é pré-pago), com o nome legível — o "de" da mudança. */
+function partesNaPortaDe(atual: any): { rotulo: string; forma: string; meio: MeioNaPorta | null; valor: number; troco: number | null }[] {
+  const ps: any[] = Array.isArray(atual?.pagamentos) ? atual.pagamentos : [];
+  const naPorta = ps.filter((p) => p && !p.prepago);
+  const troco = atual?.trocoPara != null && Number(atual.trocoPara) > 0 ? r2(Number(atual.trocoPara)) : null;
+  if (!naPorta.length) {
+    const forma = String(atual?.formaPagamento ?? 'entrega');
+    return [{ rotulo: ROTULO_DA_FORMA_CRUA[forma] ?? forma, forma, meio: null, valor: r2(Number(atual?.total ?? 0)), troco }];
+  }
+  return naPorta.map((p) => {
+    const forma = String(p.forma ?? p.rotulo ?? '');
+    const meio: MeioNaPorta | null = p.meio === 'dinheiro' || p.meio === 'cartao' ? p.meio : null;
+    const rotuloGravado = String(p.rotulo ?? forma);
+    return {
+      rotulo: ROTULO_DA_FORMA_CRUA[rotuloGravado] ?? rotuloGravado,
+      forma,
+      meio,
+      valor: r2(Number(p.valor) || 0),
+      // a nota mora na parte (o formato novo e o da Anota) ou, com uma parte só, no pedido
+      troco: p.troco != null && Number(p.troco) > 0 ? r2(Number(p.troco)) : naPorta.length === 1 ? troco : null,
+    };
+  });
+}
+
+export type PagamentoNaPorta = {
+  pagamentos: any[];
+  trocoPara: string | null;
+  formaPagamento: string;
+  aReceber: number;
+  mudanca: NonNullable<Mudanca['pagamento']>;
+};
+
+/**
+ * O pedido com a forma nova NA PORTA (C14): a soma das partes tem de dar o que falta pagar (o total menos o pré-pago, em
+ * centavos — V115); com uma forma só e sem valor, ela leva tudo; o troco é da parte em dinheiro e não pode ser menor que ela. O
+ * pedido já pago inteiro não muda (FP-4: "já está pago" — devolver é com a equipe). `igual` = o pedido já está assim.
+ */
+export function pagamentoNaPorta(
+  atual: any,
+  pedidas: ParcelaPedida[],
+  devidoCent: number,
+): { ok: true; igual: boolean; valores: PagamentoNaPorta } | { ok: false; recusa: RecusaDosValores } {
+  if (pagoAntes(atual) || devidoCent <= 0) {
+    return {
+      ok: false,
+      recusa: {
+        code: 'PAGO_ONLINE',
+        message: 'O pedido já está pago: não precisa pagar de novo. Para pagar de outro jeito e receber de volta, a equipe resolve.',
+      },
+    };
+  }
+  const partes = pedidas.map((p) => ({ ...p, valor: p.valor ?? (pedidas.length === 1 ? devidoCent / 100 : 0) }));
+  const somaCent = partes.reduce((s, p) => s + centavos(p.valor), 0);
+  if (somaCent !== devidoCent) {
+    return {
+      ok: false,
+      recusa: {
+        code: 'SOMA_DAS_FORMAS',
+        message: `A soma das formas (${brl(somaCent / 100)}) não fecha com o que falta pagar (${brl(devidoCent / 100)}): confira os valores com o cliente.`,
+      },
+    };
+  }
+  for (const p of partes) {
+    if (p.troco != null && centavos(p.troco) < centavos(p.valor)) {
+      return {
+        ok: false,
+        recusa: {
+          code: 'TROCO_INSUFICIENTE',
+          message: `O troco para ${brl(p.troco)} não cobre a parte em dinheiro (${brl(p.valor)}): pergunte ao cliente com quanto vai pagar.`,
+        },
+      };
+    }
+  }
+  const prepagas = (Array.isArray(atual?.pagamentos) ? atual.pagamentos : []).filter((p: any) => p && p.prepago);
+  const novas = partes.map((p) => ({
+    rotulo: rotuloDaParcela(p.forma, p.meio),
+    forma: p.forma,
+    meio: p.meio,
+    valor: r2(p.valor),
+    prepago: false,
+    // a nota igual ao valor é "sem troco"
+    troco: p.troco != null && centavos(p.troco) > centavos(p.valor) ? r2(p.troco) : null,
+  }));
+  const trocoDaParte = novas.find((p) => p.troco != null)?.troco ?? null;
+  const de = textoDasParcelas(partesNaPortaDe(atual));
+  const para = textoDasParcelas(novas);
+  const antes = partesNaPortaDe(atual);
+  const igual =
+    antes.length === novas.length &&
+    antes.every(
+      (a, i) =>
+        a.forma === novas[i].forma &&
+        (a.meio ?? null) === (novas[i].meio ?? null) &&
+        centavos(a.valor) === centavos(novas[i].valor) &&
+        (a.troco ?? null) === (novas[i].troco ?? null),
+    );
+  return {
+    ok: true,
+    igual,
+    valores: {
+      pagamentos: [...prepagas, ...novas],
+      trocoPara: trocoDaParte != null ? trocoDaParte.toFixed(2) : null,
+      formaPagamento: novas[0].forma,
+      aReceber: devidoCent / 100,
+      mudanca: { de, para, maquininha: novas.some((p) => p.meio === 'cartao' || p.forma === 'vr') },
+    },
+  };
 }
 
 /** O tamanho da observação nova (a mesma régua da observação do pedido em montagem, 140 letras). */
@@ -184,7 +401,7 @@ export interface ValoresDoPedido {
   taxaEntrega: string;
 }
 
-export type RecusaDosValores = { code: 'PAGO_ONLINE' | 'TROCO_INSUFICIENTE' | 'VALOR_NEGATIVO' | 'VALOR_DO_PIX'; message: string };
+export type RecusaDosValores = { code: 'PAGO_ONLINE' | 'TROCO_INSUFICIENTE' | 'VALOR_NEGATIVO' | 'VALOR_DO_PIX' | 'SOMA_DAS_FORMAS'; message: string };
 
 const brl = (n: number) => `R$ ${r2(n).toFixed(2).replace('.', ',')}`;
 
@@ -242,6 +459,9 @@ export function valoresDepois(
   const trocoPara =
     o.trocoPara !== undefined ? (o.trocoPara == null || !(Number(o.trocoPara) > 0) ? null : r2(Number(o.trocoPara))) : ped?.trocoPara != null ? r2(Number(ped.trocoPara)) : null;
   let aReceber: number;
+  // C14 (FP-7): com DUAS formas na porta (cartão + dinheiro), a nota paga só a parte em dinheiro — o troco mora nela e é
+  // contra ela que se confere (como `calcularCobranca`); a diferença continua na primeira parte da porta.
+  let baseDoTroco: number | null = null;
   if (pagoAgora) {
     if (pagamentos) pagamentos.push({ forma: 'pix', valor: delta, prepago: true, adicional: true });
     aReceber = pagamentos
@@ -255,19 +475,24 @@ export function valoresDepois(
       const novo = r2((Number(pagamentos[ix].valor) || 0) + delta);
       if (novo < 0) return { ok: false, recusa: { code: 'VALOR_NEGATIVO', message: 'A forma paga na entrega ficaria com valor negativo.' } };
       pagamentos[ix].valor = novo;
+      const portas = pagamentos.map((p, i) => ({ p, i })).filter(({ p }) => !p?.prepago);
+      const emDinheiro = portas.length > 1 ? portas.filter(({ p }) => p?.meio === 'dinheiro' || /dinheiro/i.test(String(p?.rotulo ?? ''))) : [];
+      const ixTroco = emDinheiro.length === 1 ? emDinheiro[0].i : ix;
+      if (emDinheiro.length === 1) baseDoTroco = r2(Number(pagamentos[ixTroco].valor) || 0);
       // O troco mora também na forma em dinheiro (o Anota AI manda assim): segue o troco do pedido.
-      if (o.trocoPara !== undefined || pagamentos[ix].troco != null) pagamentos[ix].troco = trocoPara;
+      if (o.trocoPara !== undefined || pagamentos[ixTroco].troco != null) pagamentos[ixTroco].troco = trocoPara;
     }
     aReceber = r2(pagamentos.filter((p) => !p?.prepago).reduce((a, p) => a + (Number(p?.valor) || 0), 0));
   } else {
     aReceber = ped?.pago ? 0 : r2(Number(ped?.valorPagoCliente ?? ped?.total ?? 0) + delta);
   }
-  if (trocoPara != null && aReceber > 0 && trocoPara < aReceber) {
+  const cobreOTroco = baseDoTroco ?? aReceber;
+  if (trocoPara != null && aReceber > 0 && cobreOTroco > 0 && trocoPara < cobreOTroco) {
     return {
       ok: false,
       recusa: {
         code: 'TROCO_INSUFICIENTE',
-        message: `O troco para ${brl(trocoPara)} não cobre o novo valor (${brl(aReceber)}): pergunte ao cliente com quanto vai pagar.`,
+        message: `O troco para ${brl(trocoPara)} não cobre o novo valor (${brl(cobreOTroco)}): pergunte ao cliente com quanto vai pagar.`,
       },
     };
   }
@@ -308,7 +533,10 @@ export function resumoDaMudanca(m: Mudanca): string {
   }
   if (m.endereco) partes.push(`endereço novo: ${m.endereco.para}`);
   if (m.observacao) partes.push(`para o entregador: ${m.observacao.nova}`);
-  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao) partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
+  // C14: a forma na porta (o troco dela já vai no texto)
+  if (m.pagamento) partes.push(`pagamento: ${m.pagamento.para}`);
+  if (m.troco && !m.itens.length && !m.endereco && !m.tipo && !m.observacao && !m.pagamento)
+    partes.push(`troco para ${m.troco.para != null ? brl(m.troco.para) : 'sem troco'}`);
   return partes.join(' · ');
 }
 
@@ -365,7 +593,15 @@ export function linhasDoAlteradoNoEntregador(m: Mudanca, hora: string): string {
     l.push(`@B ${textoNaVia(m.observacao.nova)}`);
   }
   if (m.taxa && m.taxa.de !== m.taxa.para) l.push(`@B Entrega: de ${valorNaVia(m.taxa.de)} para ${valorNaVia(m.taxa.para)}`);
-  if (m.troco && m.troco.de !== m.troco.para) {
+  // C14 (FP-1): a forma nova na porta — em 2× o "LEVE A MAQUININHA" quando alguma parte é no cartão (o protótipo).
+  if (m.pagamento) {
+    l.push('@B PAGAMENTO NA ENTREGA:');
+    l.push(`@B ${textoNaVia(m.pagamento.para)}`);
+    l.push(`(era ${textoNaVia(m.pagamento.de)})`);
+    // em 2× cabem 16 letras no papel de 58 mm: duas linhas
+    if (m.pagamento.maquininha) l.push('@CBD LEVE A', '@CBD MAQUININHA');
+  }
+  if (m.troco && m.troco.de !== m.troco.para && !m.pagamento) {
     l.push(`@B Troco para: ${m.troco.para != null ? valorNaVia(m.troco.para) : 'sem troco'}${m.troco.de != null ? ` (era ${valorNaVia(m.troco.de)})` : ''}`);
   }
   l.push(SEPARADOR);

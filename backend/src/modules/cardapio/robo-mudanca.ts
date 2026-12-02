@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { normalizar, reais } from './robo-consultas';
 import { sugestoesDeTroco } from './robo-pedido';
-import { STATUS_ALTERAVEL, valoresDepois } from '../pedido-alterado/pedido-alterado';
+import { STATUS_ALTERAVEL, valoresDepois, type RecusaDosValores } from '../pedido-alterado/pedido-alterado';
 import { OPCAO_MANDAR_PIX, VALIDADE_DO_PIX_DO_ADICIONAL_MIN, avisoDoPixNaConferencia } from './adicional-pix';
 
 // O ROBÔ MUDA O PEDIDO JÁ FEITO (PR 3 do pedido repetido/alterado; pedido do dono de 03/11/2026 — protótipo
@@ -74,6 +74,8 @@ export type PedidoFeito = {
   mudancaPendente: boolean;
   /** A loja desligou "O robô faz mudanças simples" (`robo_config.muda_pedido`, mig 363). */
   desligado: boolean;
+  /** C14: "O cliente muda a forma de pagamento pelo atendente" (`robo_config.muda_forma`, mig 539; nasce ligado). */
+  mudaForma: boolean;
   /** Há outro pedido em andamento deste número (o pedido igual, por exemplo): qual mudar, a equipe confere com o cliente. */
   outroEmAndamento: boolean;
   /**
@@ -111,7 +113,10 @@ export type OperacaoDoRobo =
   // A ENTREGA que vira retirada (C9): o endereço e a taxa de entrega saem. `enderecoDaLoja`: onde retirar (o do cardápio).
   | { tipo: 'retirada'; de: EnderecoDoPedido; taxaAntes: number; enderecoDaLoja: string | null }
   // A OBSERVAÇÃO PARA O ENTREGADOR dita depois de pedir (C9, RE-7): soma à do pedido; não mexe no valor.
-  | { tipo: 'obs'; texto: string };
+  | { tipo: 'obs'; texto: string }
+  // C14 (FP-1, FP-7): a FORMA DE PAGAR NA PORTA — uma ou duas partes com o valor de cada uma (a soma = o que falta pagar); o
+  // troco da parte em dinheiro mora em `MudancaDoRobo.trocoPara`. `de`/`para`: os textos pela MESMA conta da gravação.
+  | { tipo: 'forma'; partes: { forma: string; meio: 'dinheiro' | 'cartao' | null; valor: number }[]; de: string; para: string; maquininha: boolean; aReceber: number };
 
 /** A operação troca o pedido entre retirada e entrega (C9)? */
 export const trocaOTipo = (op: OperacaoDoRobo | null | undefined): boolean =>
@@ -194,7 +199,7 @@ export function enderecoCurto(e: Partial<EnderecoDoPedido> | null | undefined): 
 
 /** A diferença no valor dos itens (positivo = sobe), em reais. A mudança de endereço não mexe nos itens (só na taxa). */
 export function deltaDaMudanca(op: OperacaoDoRobo): number {
-  if (op.tipo === 'endereco' || op.tipo === 'retirada' || op.tipo === 'obs') return 0;
+  if (op.tipo === 'endereco' || op.tipo === 'retirada' || op.tipo === 'obs' || op.tipo === 'forma') return 0;
   const entra = op.tipo === 'tirar' ? 0 : r2(op.entra.precoUnitario * op.entra.quantidade);
   const sai = op.tipo === 'por' ? 0 : r2(op.sai.precoUnitario * op.sai.quantidade);
   return r2(entra - sai);
@@ -246,11 +251,13 @@ export function vaiPeloPix(p: PedidoFeito, op: OperacaoDoRobo): boolean {
  * 01/12/2026); o endereço só no pedido de entrega. A troca de tipo (C9, RE-1): retirada → entrega até o cliente retirar e entrega → retirada até o
  * pedido sair — as situações que a alteração aceita (`STATUS_ALTERAVEL`).
  */
-export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, quer?: 'itens' | 'endereco' | 'tipo' | 'obs'): MotivoParaNaoMudar | null {
-  const querQue = quer ?? (trocaOTipo(op) ? 'tipo' : op?.tipo === 'obs' ? 'obs' : op?.tipo === 'endereco' ? 'endereco' : 'itens');
+export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, quer?: 'itens' | 'endereco' | 'tipo' | 'obs' | 'forma'): MotivoParaNaoMudar | null {
+  const querQue =
+    quer ?? (trocaOTipo(op) ? 'tipo' : op?.tipo === 'obs' ? 'obs' : op?.tipo === 'endereco' ? 'endereco' : op?.tipo === 'forma' ? 'forma' : 'itens');
   const n = noPedido(p.numero);
   const nao = (motivo: string, mensagem: string, chamaEquipe = true): MotivoParaNaoMudar => ({ motivo, mensagem, chamaEquipe });
   if (p.desligado) return nao('desligado', `A mudança no ${n} é feita pela equipe da loja.`);
+  if (querQue === 'forma') return motivoParaNaoMudarAForma(p, n, nao);
   // O servidor da loja ainda não aplica a mudança pedida pela nuvem: dizer ANTES da conferência — não depois do "Pode
   // alterar" (a conferência nunca promete o que a gravação recusaria — V74).
   if (p.lojaSemVersao) return nao('loja_sem_versao', `A mudança no ${n} é feita pela equipe da loja.`);
@@ -314,6 +321,33 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
 }
 
 /**
+ * C14 (FP-1, FP-4, FP-5, FP-6 — `mockups/regem-forma-pagamento-cpf.html`): por que o atendente NÃO muda a forma de pagar na
+ * porta (null = muda). Vale com o pedido na loja e também já na rua (grava e o recado vai ao app do entregador — FP-1); o
+ * pedido já pago "não precisa pagar de novo" (FP-4: devolver é com a equipe); a nota emitida não barra (FP-5: a nota não
+ * muda com o pagamento); o servidor da loja antes da 1.30.17 não aplica (FP-6); o ajuste `muda_forma` desligado: a equipe.
+ */
+function motivoParaNaoMudarAForma(p: PedidoFeito, n: string, nao: (motivo: string, mensagem: string, chamaEquipe?: boolean) => MotivoParaNaoMudar): MotivoParaNaoMudar | null {
+  if (!p.mudaForma) return nao('forma_desligado', `A forma de pagamento do ${n} é mudada pela equipe da loja.`);
+  if (p.lojaSemVersao || p.lojaSemVersaoDoTipo) return nao('loja_sem_versao', `A forma de pagamento do ${n} é mudada pela equipe da loja.`);
+  if (p.outroEmAndamento)
+    return nao('dois_pedidos', 'Há mais de um pedido em andamento deste número: para não mudar o pedido errado, alguém da equipe confere com você.');
+  if (!STATUS_ALTERAVEL.includes(p.status) && p.status !== 'despachado') {
+    if (p.status === 'cancelado') return nao('cancelado', `O ${n} foi cancelado.`, false);
+    if (p.status === 'novo') return nao('chegando', `O ${n} está chegando à loja agora: em 1 minuto dá para mudar por aqui.`, false);
+    if (p.status === 'concluido' || p.status === 'entregue') return nao('entregue', `O ${n} já foi entregue.`);
+    return nao('situacao', `O ${n} não dá para mudar por aqui agora.`);
+  }
+  if (p.tipo !== 'entrega' && p.tipo !== 'retirada') return nao('forma', `A forma de pagamento do ${n} é com a equipe da loja.`);
+  if (p.mudancaPendente) return nao('uma_por_vez', `A mudança do ${n} ainda está com a loja: a confirmação chega aqui em instantes.`, false);
+  if (p.pagoAntes)
+    return nao(
+      'ja_pago',
+      `O ${n} já está pago: não precisa pagar de novo. Se quiser pagar de outro jeito e receber o valor de volta, alguém da equipe resolve.`,
+    );
+  return null;
+}
+
+/**
  * O endereço do pedido que JÁ SAIU (PR 3b-2, decisão 8): o robô leva à equipe como caso urgente (null = leva). O que
  * barra: a loja desligou "O robô faz mudanças simples", dois pedidos em andamento (qual mudar, a equipe confere) e o pedido
  * de retirada (virar entrega é com a equipe) — a mesma resposta de sempre, com a oferta da equipe.
@@ -334,7 +368,7 @@ export function motivoDoEnderecoDepoisQueSaiu(p: PedidoFeito): MotivoParaNaoMuda
 
 export type ContaDaMudanca =
   | { ok: true; total: number; aReceber: number; troco: number | null }
-  | { ok: false; code: 'PAGO_ONLINE' | 'TROCO_INSUFICIENTE' | 'VALOR_NEGATIVO' | 'VALOR_DO_PIX'; message: string };
+  | { ok: false; code: RecusaDosValores['code']; message: string };
 
 /**
  * Os valores do pedido depois da mudança pela MESMA conta da gravação (`valoresDepois`, V74): o total, o que o
@@ -363,6 +397,8 @@ const comObs = (descricao: string, obs: string | null) => (obs ? `${descricao} (
  */
 export function linhasDaMudanca(op: OperacaoDoRobo): string[] {
   if (op.tipo === 'obs') return [`📝 Para o entregador: ${op.texto}`];
+  // C14: a forma de pagar na porta (o texto de antes → o de agora, com o troco da parte em dinheiro)
+  if (op.tipo === 'forma') return [`💳 Pagamento: ${op.de} → ${op.para}`];
   if (op.tipo === 'retirada') {
     const linhas = [`🛵 Entrega → 🏪 Retirada na loja${op.enderecoDaLoja ? ` (${op.enderecoDaLoja})` : ''}`];
     if (r2(op.taxaAntes) > 0) linhas.push(`Sem a taxa de entrega: − ${valor(op.taxaAntes)}`);
@@ -487,6 +523,57 @@ export function textoDoFeitoDoTipo(numero: string | null, op: OperacaoDoRobo, to
   return [fraseDoTipo(numero, op, false), linhaDoValor(total, troco)].join('\n');
 }
 
+// ───────────── C14: a forma de pagar na porta (FP-1, FP-7) ─────────────
+
+/** A parte em dinheiro da forma (a que leva o troco), ou null. */
+export const parteEmDinheiro = (op: OperacaoDoRobo) => (op.tipo === 'forma' ? (op.partes.find((x) => x.meio === 'dinheiro') ?? null) : null);
+
+/**
+ * A conferência da forma nova: de → para (o troco da parte em dinheiro já no texto), o total que NÃO muda e, com o pedido já
+ * na rua, que o entregador recebe o recado pelo app. Sem trava: a cozinha não muda nada.
+ */
+export function textoDaConferenciaDaForma(numero: string | null, op: OperacaoDoRobo, total: number, o: { naRua: boolean }): string {
+  const linhas = cabecalho(numero, op, total, total);
+  if (op.tipo === 'forma' && op.maquininha) linhas.push('O entregador leva a maquininha.');
+  if (o.naRua) linhas.push('O pedido já saiu: aviso o entregador pelo app.');
+  return [...linhas, '', 'Confere a mudança 👇'].join('\n');
+}
+
+/** A pergunta do troco da parte em dinheiro ("Vai pagar R$ 20,00 em dinheiro: precisa de troco para quanto?"). */
+export function textoDaPerguntaDoTrocoDaForma(numero: string | null, op: OperacaoDoRobo, total: number, o: { naoCobre: number | null } = { naoCobre: null }): string {
+  const dinheiro = parteEmDinheiro(op);
+  const parte = dinheiro ? valor(dinheiro.valor) : valor(total);
+  const pergunta =
+    o.naoCobre != null
+      ? `O troco para ${valor(o.naoCobre)} não cobre os ${parte} em dinheiro. Vai precisar de troco para quanto?`
+      : `Vai pagar ${parte} em dinheiro: precisa de troco para quanto?`;
+  return [`Mudança no ${noPedido(numero)}`, ...linhasDaMudanca(op), '', pergunta].join('\n');
+}
+
+/** A recusa da forma (a da gravação — V74) dita ao cliente: o pago "não precisa pagar de novo"; a soma e o troco, como vieram. */
+export function textoDaRecusaDaForma(numero: string | null, code: string | null | undefined, mensagem: string): string {
+  if (code === 'PAGO_ONLINE')
+    return `O ${noPedido(numero)} já está pago: não precisa pagar de novo. Se quiser pagar de outro jeito e receber o valor de volta, alguém da equipe resolve.`;
+  return mensagem || `Não consegui mudar a forma de pagamento do ${noPedido(numero)} agora.`;
+}
+
+/** O recado ao app do entregador quando a forma muda com o pedido na rua (FP-1). */
+export function textoDoRecadoDaForma(numero: string | null, op: OperacaoDoRobo): string {
+  if (op.tipo !== 'forma') return '';
+  return `O pagamento do ${noPedido(numero)} mudou: ${op.para}.${op.maquininha ? ' Leve a maquininha.' : ''}`;
+}
+
+/** A forma nova entrou (na hora, ou a loja confirmou); na rua, o recado ao entregador foi (ou não). */
+export function textoDoFeitoDaForma(numero: string | null, op: OperacaoDoRobo, o: { confirmou?: boolean; recado?: 'foi' | 'nao_foi' | null } = {}): string {
+  const n = noPedido(numero);
+  const para = op.tipo === 'forma' ? op.para : '';
+  const inicio = o.confirmou ? `✅ A loja confirmou: o pagamento do ${n} agora é ${para}.` : `✅ Pronto! O pagamento do ${n} agora é ${para}.`;
+  const maquininha = op.tipo === 'forma' && op.maquininha ? ' O entregador leva a maquininha.' : '';
+  const recado =
+    o.recado === 'foi' ? ' Avisei o entregador pelo app.' : o.recado === 'nao_foi' ? ' Não consegui avisar o entregador pelo app: a equipe avisa.' : '';
+  return `${inicio}${maquininha}${recado}`;
+}
+
 /** Pedida ao servidor da loja (a decisão chega em instantes, pela rotina da nuvem). */
 export const TEXTO_DA_PEDIDA = 'Pedi a mudança à loja ⏳ Te confirmo aqui em instantes.';
 
@@ -502,6 +589,8 @@ export function textoDaDecisao(
   const n = noPedido(numero);
   // C9 (RE-7): a observação para o entregador confirmada.
   if (situacao === 'aplicada' && o.op?.tipo === 'obs') return textoDaObservacaoAnotada(numero, o.op.texto, { confirmou: true });
+  // C14: a forma de pagar na porta confirmada.
+  if (situacao === 'aplicada' && o.op?.tipo === 'forma') return textoDoFeitoDaForma(numero, o.op, { confirmou: true });
   // C9: a troca de tipo confirmada diz o tipo novo (e onde: a rua da entrega ou a loja).
   if (situacao === 'aplicada' && trocaOTipo(o.op))
     return [fraseDoTipo(numero, o.op as OperacaoDoRobo, true), ...(o.total != null ? [linhaDoValor(o.total, o.troco ?? null)] : [])].join('\n');
@@ -533,6 +622,8 @@ export const ACOES_DA_MUDANCA = {
   retirada: ['pedido_virar_retirada', 'virar_retirada', 'trocar_para_retirada', 'mudar_para_retirada'],
   // A observação para o entregador depois de pedir (C9, RE-7): na loja, a conferência; já saiu, o recado no app dele.
   obs: ['pedido_observacao', 'observacao_do_pedido_feito', 'recado_ao_entregador', 'obs_para_entregador'],
+  // C14 (FP-1, FP-7): a forma de pagar na porta (em observacao: "cartão", "dinheiro troco 100", "cartão 30 + dinheiro").
+  forma: ['pedido_pagamento', 'pedido_forma', 'mudar_pagamento', 'mudar_forma_de_pagamento', 'forma_de_pagamento_do_pedido'],
   confirmar: ['confirmar_mudanca', 'pode_alterar', 'confirmar_alteracao'],
   desistir: ['desistir_da_mudanca', 'deixar_como_estava', 'cancelar_mudanca', 'nao_alterar'],
 };
@@ -550,6 +641,8 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
   const motivoEnd = motivoParaNaoMudar(p, null, 'endereco');
   // C9: a troca entre retirada e entrega tem a regra dela (uma por pedido; pago, agendado e o servidor antigo: a equipe).
   const motivoTipo = motivoParaNaoMudar(p, null, 'tipo');
+  // C14: a forma de pagar na porta tem a regra dela (vale na rua; o pago e o ajuste desligado: a equipe).
+  const motivoForma = motivoParaNaoMudar(p, null, 'forma');
   // O pedido que já saiu: o endereço novo vai para a equipe como urgente (o robô pega o endereço e chama — PR 3b-2).
   const enderecoPelaEquipe = p.status === 'despachado' && !motivoDoEnderecoDepoisQueSaiu(p);
   const emAndamento = m && m.pedidoId === p.id && !m.situacao ? m : null;
@@ -599,6 +692,16 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
             'Observação para o entregador (não buzinar, interfone, ligar ao chegar): mexer_no_pedido com acao = pedido_observacao e observacao = o texto, como o cliente disse.',
         }
       : {}),
+    // C14 (FP-1, FP-7): mudar a forma de pagar na porta (também com o pedido na rua).
+    podeMudarPagamento: !motivoForma,
+    ...(motivoForma
+      ? motivoForma.motivo !== motivo?.motivo
+        ? { motivoPagamento: motivoForma.motivo, mensagemPagamento: motivoForma.mensagem }
+        : {}
+      : {
+          comoMudarPagamento:
+            'Forma de pagar na entrega (dinheiro, cartão na maquininha, vale-refeição ou as da loja), ou em duas formas: mexer_no_pedido com acao = pedido_pagamento e observacao = a forma (ex.: "cartão", "dinheiro troco 100", "cartão 30 + dinheiro"). O Pix agora é com a equipe.',
+        }),
     // C9: trocar entre retirada e entrega (o pedido ainda na loja).
     podeTrocarOTipo: !motivoTipo,
     ...(motivoTipo
