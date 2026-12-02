@@ -13,6 +13,10 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro — ENCERRADA na rodada 15 (02/12); a pendência baixa FIN-R15-01 corrigida (sem migration; ERR-1150, LIC-740).**
+  TEF: o NSU longo cujo corte em 64 caracteres terminava em espaço era gravado com o espaço, e o reenvio do mesmo comprovante (a
+  1ª resposta perdida) dava 400 e ia à conciliação manual. Agora a normalização apara de novo depois do corte (idempotente).
+  **Vai no `.zip`** (só a API); o `tef-worker.mjs` não mudou; nada pede `.exe`.
 - **C14/E4, fase P1c — o CPF na nota pelo atendente (02/12; sem migration).** O cliente pede o CPF na nota pela conversa:
   na montagem ele vai no pedido; no pedido feito, a nota que ainda vai sair o leva, a já emitida há menos de 30 min é cancelada
   e emitida de novo com ele, e a loja que não emite pelo Regem recebe um aviso na Central que não cala o atendente. **Vai no

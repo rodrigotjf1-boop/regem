@@ -10,6 +10,7 @@ import * as schema from '../../db/schema';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { TefService } from './tef.service';
 import { TefController } from './tef.controller';
+import { TAMANHO_DO_NSU, textoNormalizado } from './porta-do-tef';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -569,6 +570,36 @@ descrever('a porta do TEF aceita só o que a tela e o agente mandam — rodada 1
         const r = await umaVolta(versao, { lote: `lote-${randomUUID()}`, guardados: { [id]: { status: 'aprovado', nsu: '14298' } } });
         expect(Object.keys(r.estado.conflitos)).toEqual([id]);
         await largar([id]);
+      }
+    });
+
+    it('FIN-R15-01: o NSU longo cujo corte em 64 termina em ESPAÇO — grava sem o espaço e o reenvio do mesmo comprovante é o mesmo, nas duas versões', async () => {
+      // 63 caracteres, o espaço na 64ª posição e mais texto: o corte em 64 deixava "…63 + espaço" no gravado, e o reenvio (que normaliza
+      // o gravado de novo) dava diferente — 400 e a aprovação na conciliação manual.
+      const nsu = `${'7'.repeat(63)} 1505`;
+      const gravado = '7'.repeat(63);
+      for (const versao of ['novo', 'antigo'] as const) {
+        const id = await moderna('processando');
+        const guardados = { [id]: { status: 'aprovado', nsu, bandeira: 'VISA', comprovante: 'VIA' } };
+        try {
+          const primeira = await umaVolta(versao, { lote: `lote-${randomUUID()}`, guardados });
+          expect([versao, primeira.cobradas.includes(id), primeira.estado.guardados, primeira.estado.conflitos]).toEqual([versao, false, {}, {}]);
+          expect(await linha(id)).toMatchObject({ status: 'aprovado', nsu: gravado });
+          // A 1ª resposta se perdeu: o agente manda o MESMO comprovante de novo — é o mesmo, não vai à conciliação.
+          const reenvio = await umaVolta(versao, { lote: `lote-${randomUUID()}`, guardados });
+          expect([versao, reenvio.cobradas.includes(id), reenvio.estado.guardados, reenvio.estado.conflitos]).toEqual([versao, false, {}, {}]);
+          await expect(ctrl.resultado(agente, id, { status: 'aprovado', nsu })).resolves.toMatchObject({ status: 'aprovado', nsu: gravado });
+          // Outro comprovante continua diferente: 400.
+          expect(await recusa(() => ctrl.resultado(agente, id, { status: 'aprovado', nsu: `${'7'.repeat(63)}8` }))).toMatchObject({ status: 400 });
+        } finally {
+          await largar([id]);
+        }
+      }
+      // Normalizar o já normalizado dá o mesmo, também com o espaço exatamente no corte (a regra dos dois lados da comparação).
+      for (const v of [nsu, `  ${nsu}  `, `${'7'.repeat(64)}   `, '14200   ', 14200, 'N'.repeat(65)]) {
+        const uma = textoNormalizado(v, TAMANHO_DO_NSU);
+        expect([v, textoNormalizado(uma, TAMANHO_DO_NSU)]).toEqual([v, uma]);
+        expect([v, uma && /\s$/.test(uma)]).toEqual([v, false]);
       }
     });
   });
