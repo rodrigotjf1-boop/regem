@@ -154,7 +154,12 @@ describe('estação de impressão: o "Testar" do ícone numa etiquetadora sai co
         });
       await esperar('a estação pareada pedir a fila', () => /Estação de impressão Regem/.test(log), 15_000);
       // O painel abre a porta depois da lista de impressoras do Windows (o PowerShell segura o processo alguns segundos).
-      await esperar('o painel local responder', () => pedir('/estado').then((x) => x.status === 200 && x.pareada === true, () => false), 30_000);
+      // E a 1ª batida trouxe as impressoras (o painel mostra as cinco): o teste da versão antiga também tem o que testar.
+      await esperar(
+        'o painel local responder com as impressoras da batida',
+        () => pedir('/estado').then((x) => x.status === 200 && x.pareada === true && x.impressoras?.length === 5, () => false),
+        30_000,
+      );
       const testar = async (nome: keyof typeof ids, f: ReturnType<typeof impressoraFalsa>) => {
         const antes = f.recebidos.length;
         const r = await pedir('/teste', { equipamentoId: ids[nome] });
