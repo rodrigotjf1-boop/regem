@@ -10,6 +10,8 @@ import { ContagemService } from './contagem.service';
 //  EST-R6-01: saldo 10; a lista A lê 9 às 10h; a lista B lê 8 às 10h10 e lança −2; B segue ABERTA (falta outro produto); A salva a
 //             leitura antiga depois → a proteção da leitura mais nova olhava só as contagens CONCLUÍDAS, a base de A era 8 e A lançava
 //             +1 (o saldo voltava a 9) com o aviso "Estoque ajustado pela contagem.".
+//  EST-R6-03: a contagem aberta às 22h50 de 31/12 em Manaus e o 2º "Contar" às 23h30 → o dia era o de São Paulo (01/01) e a mesma
+//             lista ganhava outra contagem no mesmo dia de Manaus (o bloco no fim do arquivo).
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -153,5 +155,106 @@ descrever('contagem, rodada 6: a leitura mais nova de uma contagem ABERTA també
     const ra: any = await c.s.salvarContagem(c.t, c.ea, c.quem, { aplicarAjuste: true, itens: [{ itemId: c.queijo, contado: 7, contadoEm: minutosAtras(10) }] } as any);
     expect(ra).toMatchObject({ ajustados: 1, recontar: [] });
     expect(await saldo(c.queijo)).toBe(7);
+  });
+});
+
+// EST-R6-03: o DIA DA LOJA ao abrir, retomar e mostrar a contagem — com a mesma régua do ajuste (`diaDaLojaDoEstoque`: a loja da lista;
+// sem ela, a única loja da empresa). O relógio em 01/01/2027 02h50 UTC (22h50 de 31/12 em Manaus, 23h50 no Rio) e 03h30 UTC (23h30
+// em Manaus; o Rio e São Paulo já em 01/01): o 2º "Contar" procurava a aberta de 01/01 (o dia de São Paulo), não achava a de 31/12 e
+// abria OUTRA contagem da mesma lista no mesmo dia de Manaus. Só o relógio (`Date`) é simulado: os temporizadores do pg seguem.
+const SO_O_RELOGIO: any[] = [
+  'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback',
+  'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+];
+
+descrever('contagem, rodada 6: o dia da LOJA ao abrir, retomar e mostrar a contagem (EST-R6-03, Postgres real)', () => {
+  const empresas: string[] = [];
+  let pool: Pool;
+  let db: any;
+  const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
+  const auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+  const eventos = { emit: jest.fn() };
+  const contagem = () => new (ContagemService as any)(db, eventos, auditoria) as ContagemService;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG });
+    db = drizzle(pool, { schema });
+  });
+  afterEach(() => jest.useRealTimers());
+  afterAll(async () => {
+    for (const id of empresas) {
+      for (const tabela of ['movimento_estoque', 'contagem_item', 'contagem_execucao', 'contagem_lista_item', 'contagem_lista', 'item_estoque', 'colaborador', 'unidade'])
+        await q(`delete from ${tabela} where tenant_id = $1`, [id]).catch(() => {});
+      await q(`delete from empresa where id = $1`, [id]).catch(() => {});
+    }
+    await pool.end();
+  });
+
+  const as = (iso: string) => jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: new Date(iso) });
+  async function empresa() {
+    const t = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, $2)`, [t, `Contagem R6-03 teste ${t.slice(0, 6)}`]);
+    empresas.push(t);
+    const quem = (await q(`insert into colaborador (tenant_id, nome) values ($1, 'Bia de teste') returning id`, [t]))[0].id as string;
+    return { t, quem, s: contagem() };
+  }
+  const lojaNoFuso = async (t: string, nome: string, fuso: string) =>
+    (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, $2, $3) returning id`, [t, nome, fuso]))[0].id as string;
+  const produto = async (t: string, nome: string) =>
+    (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, $2, 'unidade') returning id`, [t, nome]))[0].id as string;
+
+  it('EST-R6-03: Manaus abre às 22h50 e o 2º terminal às 23h30 RETOMA a mesma (antes: outra, de 01/01); às 00h30 (04h30 UTC) abre a do dia novo; o Rio às 03h30 já abre a de 01/01', async () => {
+    const { t, quem, s } = await empresa();
+    const manaus = await lojaNoFuso(t, 'Loja Manaus', 'America/Manaus');
+    const rio = await lojaNoFuso(t, 'Loja Rio', 'America/Sao_Paulo');
+    const sal = await produto(t, 'Sal R6-03');
+    const lm: any = await s.createLista(t, { nome: 'Diária Manaus', recorrencia: 'diaria', itemIds: [sal] } as any, manaus);
+    const lr: any = await s.createLista(t, { nome: 'Diária Rio', recorrencia: 'diaria', itemIds: [sal] } as any, rio);
+    as('2027-01-01T02:50:00Z');
+    const m1: any = await s.iniciarExecucao(t, lm.id, quem, manaus);
+    const r1: any = await s.iniciarExecucao(t, lr.id, quem, rio);
+    expect([m1.data, r1.data]).toEqual(['2026-12-31', '2026-12-31']);
+    as('2027-01-01T03:30:00Z');
+    const m2: any = await s.iniciarExecucao(t, lm.id, quem, manaus); // o outro terminal toca "Contar"
+    expect(m2.id).toBe(m1.id); // antes: outra contagem, gravada em 01/01
+    expect(m2.data).toBe('2026-12-31');
+    const r2: any = await s.iniciarExecucao(t, lr.id, quem, rio);
+    expect(r2.id).not.toBe(r1.id); // o Rio já está em 01/01: a aberta de 31/12 não é retomada
+    expect(r2.data).toBe('2027-01-01');
+    as('2027-01-01T04:30:00Z'); // 00h30 de 01/01 em Manaus
+    const m3: any = await s.iniciarExecucao(t, lm.id, quem, manaus);
+    expect(m3.id).not.toBe(m1.id);
+    expect(m3.data).toBe('2027-01-01');
+    expect(await q(`select data::text as d from contagem_execucao where lista_id = $1 order by created_at`, [lm.id])).toEqual([{ d: '2026-12-31' }, { d: '2027-01-01' }]);
+  });
+
+  it('EST-R6-03: a filial ÚNICA (lista sem loja) em Manaus — concluída às 22h50 de 31/12, às 23h30 a lista segue "Em dia" (antes: "para hoje" pelo dia de São Paulo)', async () => {
+    const { t, quem, s } = await empresa();
+    await lojaNoFuso(t, 'Loja única Manaus', 'America/Manaus');
+    const sal = await produto(t, 'Sal R6-03 loja única');
+    const l: any = await s.createLista(t, { nome: 'Diária loja única', recorrencia: 'diaria', itemIds: [sal] } as any, null);
+    as('2027-01-01T02:50:00Z');
+    const e: any = await s.iniciarExecucao(t, l.id, quem, null);
+    expect(e.data).toBe('2026-12-31');
+    const r: any = await s.salvarContagem(t, e.id, quem, { aplicarAjuste: false, itens: [{ itemId: sal, contado: 3 }] } as any);
+    expect(r).toMatchObject({ concluida: true });
+    as('2027-01-01T03:30:00Z');
+    const lista = (await s.listListas(t, null)).find((x: any) => x.id === l.id);
+    expect(lista).toMatchObject({ ultimaContagem: '2026-12-31', previstaHoje: true, pendenteHoje: false }); // antes: pendenteHoje true
+    // O 2º "Contar" na mesma noite de Manaus abre uma nova (a de 31/12 já concluiu) — com o dia 31/12, não 01/01.
+    const e2: any = await s.iniciarExecucao(t, l.id, quem, null);
+    expect(e2.data).toBe('2026-12-31'); // antes: 2027-01-01
+  });
+
+  it('EST-R6-03: o "Hora de contar" da lista sem loja na filial única de Manaus usa o relógio de Manaus (a mesma régua da tela)', async () => {
+    const { t, s } = await empresa();
+    await lojaNoFuso(t, 'Loja única Manaus 2', 'America/Manaus');
+    const sal = await produto(t, 'Sal R6-03 aviso');
+    const l: any = await s.createLista(t, { nome: 'Diária 23h20', recorrencia: 'diaria', hora: '23:20', itemIds: [sal] } as any, null);
+    await q(`update contagem_lista set enviar_kds = true where id = $1`, [l.id]);
+    eventos.emit.mockClear();
+    await s.alertasContagem(new Date('2027-01-01T03:25:00Z')); // 23h25 de 31/12 em Manaus (00h25 de 01/01 em São Paulo)
+    const avisos = eventos.emit.mock.calls.filter(([n, p]: any[]) => n === 'kds.alerta.sistema' && p?.tenantId === t).map(([, p]: any[]) => p.titulo);
+    expect(avisos).toEqual(['Contagem: Diária 23h20']); // antes: nada (a janela era a de São Paulo, 23h55 → 00h25)
   });
 });

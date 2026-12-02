@@ -20,12 +20,12 @@ import {
   SalvarContagemDto,
 } from './dto/create-contagem-lista.dto';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
-import { FUSO_OPERACAO, dataNoFuso, dataNoFusoDaLoja, hojeISO } from '../../common/data';
+import { FUSO_OPERACAO, dataNoFusoDaLoja } from '../../common/data';
 import { pendente, venceHoje } from './contagem-recorrencia';
 import { acharMarca } from '../estoque/produto-nome';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
-import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
 
 /**
  * Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12, EST-R2-13 e EST-R3-07; rodada 4: `movimento_sem_hora`
@@ -244,9 +244,16 @@ export class ContagemService {
     // EST-R2-20 e DP-03 (auditoria do Estoque, rodada 2): "para hoje" é a lista que VENCEU — hoje ou num dia que passou sem
     // contagem — e não tem contagem concluída desde esse dia (`contagem-recorrencia.ts`, a mesma regra do "Hora de contar").
     // Antes a semanal contada há 3 meses (ou que perdeu o dia) aparecia "Em dia", e a mensal do dia 31 nunca vencia em
-    // novembro. O dia é o da operação (`hojeISO`, o mesmo que a execução grava em `data`).
-    const hoje = hojeISO();
+    // novembro. O dia é o da LOJA da lista (EST-R6-03, auditoria do Estoque, rodada 6), o mesmo que a execução grava em `data`: o
+    // `hojeISO()` era o de São Paulo — às 23h30 de 31/12 em Manaus a diária concluída às 22h50 voltava a "para hoje" (01/01 em São
+    // Paulo). O fuso pela régua do ajuste (`fusoDaLojaDoEstoque`: a loja da lista; sem ela, a única loja da empresa), lido uma vez
+    // por loja; o dia da criação no mesmo fuso.
+    const agora = new Date();
+    const fusoDe = new Map<string | null, string | null>();
+    for (const u of new Set(listas.map((l) => l.unidadeId ?? null))) fusoDe.set(u, await fusoDaLojaDoEstoque(this.db, tenantId, u));
     return listas.map((l) => {
+      const fuso = fusoDe.get(l.unidadeId ?? null) ?? null;
+      const hoje = dataNoFusoDaLoja(agora, fuso);
       const ultimaConcluida = ultima.get(l.id)?.data ? String(ultima.get(l.id).data) : null;
       return {
         ...l,
@@ -255,7 +262,7 @@ export class ContagemService {
         delegadoNome: l.delegadoId ? (nomeDe.get(l.delegadoId) ?? null) : null,
         ultimaContagem: ultimaConcluida,
         previstaHoje: venceHoje(l, hoje),
-        pendenteHoje: pendente(l, hoje, ultimaConcluida, l.createdAt ? dataNoFuso(new Date(l.createdAt)) : null),
+        pendenteHoje: pendente(l, hoje, ultimaConcluida, l.createdAt ? dataNoFusoDaLoja(new Date(l.createdAt), fuso) : null),
       };
     });
   }
@@ -375,6 +382,10 @@ export class ContagemService {
     // Com a LISTA travada (EST-E-01 da revisão de 25/11/2026): dois aparelhos que apertam "Contar" na mesma lista no
     // mesmo dia ficam com a MESMA contagem aberta. Antes cada um ganhava a sua, as duas aplicavam a mesma diferença e o
     // saldo andava duas vezes (10 → 8 com 9 contados nos dois). A contagem aberta de outro dia não é reaproveitada.
+    // O DIA é o da LOJA da lista, resolvido UMA vez para procurar e para gravar (EST-R6-03, auditoria do Estoque, rodada 6): o
+    // `hojeISO()` era o de São Paulo — aberta às 22h50 de 31/12 em Manaus, o 2º "Contar" às 23h30 procurava a de 01/01, não achava
+    // a de 31/12 e abria OUTRA contagem da mesma lista no mesmo dia de Manaus. A régua do ajuste (`diaDaLojaDoEstoque`: a loja da
+    // lista; sem ela, a única loja da empresa).
     const execId = await this.db.transaction(async (tx) => {
       const [lista] = await tx
         .select()
@@ -389,6 +400,7 @@ export class ContagemService {
         )
         .for('update');
       if (!lista) throw new NotFoundException('Lista não encontrada');
+      const dia = await diaDaLojaDoEstoque(tx, tenantId, lista.unidadeId ?? null);
       const [aberta] = await tx
         .select({ id: contagemExecucao.id })
         .from(contagemExecucao)
@@ -397,7 +409,7 @@ export class ContagemService {
             eq(contagemExecucao.tenantId, tenantId),
             eq(contagemExecucao.listaId, listaId),
             eq(contagemExecucao.status, 'aberta'),
-            eq(contagemExecucao.data, hojeISO()),
+            eq(contagemExecucao.data, dia),
           ),
         )
         .orderBy(desc(contagemExecucao.createdAt))
@@ -411,7 +423,7 @@ export class ContagemService {
       const saldos = await this.saldos(tenantId, itemIds, lista.unidadeId ?? null);
       const [exec] = await tx
         .insert(contagemExecucao)
-        .values({ tenantId, listaId, delegadoId: lista.delegadoId, criadaPorId: atorId, data: hojeISO() })
+        .values({ tenantId, listaId, delegadoId: lista.delegadoId, criadaPorId: atorId, data: dia })
         .returning();
       if (itemIds.length)
         await tx.insert(contagemItem).values(
@@ -989,8 +1001,9 @@ export class ContagemService {
     // NO RELÓGIO DA LOJA (EST-R3-11 da auditoria do Estoque, rodada 4): a hora e o dia eram os de São Paulo — a lista das 15h45 de
     // Manaus era avisada às 14h45 de lá; e a janela (agora − 30 min, agora] não voltava à véspera — a lista das 23h59 nunca era
     // avisada (às 00h00 e às 00h05 a janela era só "até 00h0x"). Agora cada lista usa o fuso da LOJA dela (`unidade.timezone`;
-    // sem loja, o da operação), a janela pode começar na véspera e o aviso é do dia LOCAL em que a lista venceu: é esse dia que
-    // decide se ela já foi concluída e que entra na chave do aviso (a volta das 00h05 não repete o das 00h00).
+    // sem loja, o da única loja da empresa ou o da operação — EST-R6-03), a janela pode começar na véspera e o aviso é do dia
+    // LOCAL em que a lista venceu: é esse dia que decide se ela já foi concluída e que entra na chave do aviso (a volta das 00h05
+    // não repete o das 00h00).
     const lojas = [...new Set(listas.map((l) => l.unidadeId).filter((u): u is string => !!u))];
     const fusoDe = new Map<string, string>();
     if (lojas.length) {
@@ -999,7 +1012,22 @@ export class ContagemService {
       );
       for (const x of r.rows ?? r) if (x.timezone) fusoDe.set(String(x.id), String(x.timezone));
     }
-    const fusoDaLista = (l: { unidadeId: string | null }) => (l.unidadeId ? (fusoDe.get(l.unidadeId) ?? null) : null);
+    // A lista SEM loja (a empresa de uma loja só grava assim — o `UnidadeUnicaInterceptor` zera o filtro): o fuso da ÚNICA loja
+    // ativa da empresa, a régua do ajuste e da tela (`fusoDaLojaDoEstoque`, EST-R6-03); com várias ou nenhuma, o da operação.
+    // Uma consulta para todas as empresas dessas listas.
+    const semLoja = [...new Set(listas.filter((l) => !l.unidadeId).map((l) => l.tenantId))];
+    const fusoUnicoDe = new Map<string, string>();
+    if (semLoja.length) {
+      const r: any = await this.db.execute(sql`
+        select tenant_id::text as t, min(timezone) as timezone
+          from unidade
+         where deleted_at is null and tenant_id in (${sql.join(semLoja.map((t) => sql`${t}::uuid`), sql`, `)})
+         group by tenant_id
+        having count(*) = 1`);
+      for (const x of r.rows ?? r) if (x.timezone) fusoUnicoDe.set(String(x.t), String(x.timezone));
+    }
+    const fusoDaLista = (l: { unidadeId: string | null; tenantId: string }) =>
+      l.unidadeId ? (fusoDe.get(l.unidadeId) ?? null) : (fusoUnicoDe.get(l.tenantId) ?? null);
     const antes = new Date(agora.getTime() - 30 * 60_000);
     /** O dia LOCAL em que a hora `h` da lista caiu dentro da janela (antes, agora]; `null` = fora da janela. */
     const diaNaJanela = (h: string, fuso: string | null): string | null => {
