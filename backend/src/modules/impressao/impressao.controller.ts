@@ -196,10 +196,11 @@ export class ImpressaoController {
   @RequirePerm('producao_kds')
   // `?totais=1` (IMP-R4-12, rodada 4): { itens, totais } — os totais REAIS de cada situação (o painel diz a falha que a lista não
   // trouxe). Sem ele, a lista de sempre (a tela antiga).
+  // IMP-R6-11 (rodada 6): a lista e os totais saem do MESMO retrato do banco — antes os totais eram lidos depois da lista e
+  // cada grupo numa consulta à parte (lista vazia com "1 na fila"; o mesmo id como "enviando" e como "erro").
   async fila(@CurrentUser() user: AuthUser, @Query('totais') totais?: string) {
-    const itens = await this.service.filaRecente(user.tenantId, user.unidadeId ?? null);
-    if (totais !== '1') return itens;
-    return { itens, totais: await this.service.totaisDaFila(user.tenantId, user.unidadeId ?? null) };
+    if (totais !== '1') return this.service.filaRecente(user.tenantId, user.unidadeId ?? null);
+    return this.service.filaComTotais(user.tenantId, user.unidadeId ?? null);
   }
 
   // Estado de cada impressora (última impressão certa / falha / sem responder). Gestor logado;

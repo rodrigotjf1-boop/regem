@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
@@ -67,6 +67,7 @@ import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../c
 import { type JobImpressao } from '../../common/impressao-destino';
 import { fichaNaoGravada, gravarFichasDaEtapa } from './fichas-da-etapa';
 import { VERSAO_DO_TRABALHO, ehDeEtiqueta, etiquetaDeTeste, listaDeFilasDoWindows, versaoVista } from './fila-impressao-regras';
+import { RETRATO_DO_PAINEL, lerFilaRecente, lerTotaisDaFila } from './fila-do-painel';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { dataHoraNoFuso, hojeISO } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
@@ -2655,73 +2656,29 @@ export class ProducaoPedidoService {
   // diz "mostrando N de M" quando o que pede ação passa do teto). `versao` (IMP-R3-01, rodada 4): a versão de cada trabalho, que o
   // "Reimprimir" devolve.
   async filaRecente(tenantId: string, unidadeId: string | null = null, limite = 40) {
-    const LIMITE_VIVAS = 300;
-    const campos = {
-      id: impressaoJob.id,
-      unidadeId: impressaoJob.unidadeId, // o "Imprimir em…" do painel oferece só as da loja do job
-      via: impressaoJob.via,
-      status: impressaoJob.status,
-      tentativas: impressaoJob.tentativas,
-      erro: impressaoJob.erro,
-      criadoEm: impressaoJob.criadoEm,
-      impressoEm: impressaoJob.impressoEm,
-      impressora: equipamento.nome,
-      versao: VERSAO_DO_TRABALHO,
-      // IMP-R5-01 (rodada 5): a impressora e o DOCUMENTO de cada trabalho — o "Reimprimir" da tela só oferece as impressoras
-      // que o imprimem (a mesma regra do servidor, `documento-da-impressora.ts`). `inicio` sai da resposta (vira `documento`).
-      equipamentoId: impressaoJob.equipamentoId,
-      inicio: sql<string>`left(${impressaoJob.conteudo}, 9)`,
-    };
-    const daLoja = and(
-      eq(impressaoJob.tenantId, tenantId),
-      unidadeId ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId)) : undefined,
-    );
-    const ler = (situacao: SQL, quantas: number) =>
-      this.db
-        .select(campos)
-        .from(impressaoJob)
-        .leftJoin(equipamento, eq(equipamento.id, impressaoJob.equipamentoId))
-        .where(and(daLoja, situacao))
-        .orderBy(desc(impressaoJob.criadoEm))
-        .limit(quantas);
-    // IMP-R4-12 (auditoria da Impressão, rodada 5, 01/12/2026): as que FALHARAM têm o teto DELAS. Na fila e com erro dividiam as
-    // 300 vagas: 300 pendentes mais novos ocupavam todas e o cupom com erro (o único que pede "Reimprimir") sumia da lista — o
-    // título dizia "1 falhou" (o total real) e a lista não trazia nenhuma. Agora cada uma tem a sua consulta e o seu teto; a
-    // situação "falhou" é a MESMA do total (`totaisDaFila`: nem impressa, nem descartada, nem na fila).
-    const HISTORICO = ['impresso', 'descartado'];
-    const NA_FILA = ['pendente', 'enviando'];
-    const [naFila, falharam, impressas, descartadas] = await Promise.all([
-      ler(inArray(impressaoJob.status, NA_FILA), LIMITE_VIVAS),
-      ler(notInArray(impressaoJob.status, [...HISTORICO, ...NA_FILA]), LIMITE_VIVAS),
-      ler(eq(impressaoJob.status, 'impresso'), limite),
-      ler(eq(impressaoJob.status, 'descartado'), limite),
-    ]);
-    return [...naFila, ...falharam, ...impressas, ...descartadas]
-      .sort((a, b) => new Date(b.criadoEm as any).getTime() - new Date(a.criadoEm as any).getTime())
-      .map(({ inicio, ...j }) => ({ ...j, documento: documentoDoTrabalho(inicio, j.via) }));
+    // IMP-R6-11 (rodada 6): os grupos lidos no MESMO retrato do banco (`fila-do-painel.ts`) — nunca o mesmo id em dois grupos.
+    return this.db.transaction((tx: any) => lerFilaRecente(tx, tenantId, unidadeId, limite), RETRATO_DO_PAINEL);
   }
 
   /** Os totais REAIS de cada situação da fila (IMP-R4-12), com o mesmo filtro de loja do painel — uma consulta só. */
   async totaisDaFila(tenantId: string, unidadeId: string | null = null) {
-    const daLoja = and(
-      eq(impressaoJob.tenantId, tenantId),
-      unidadeId ? or(eq(impressaoJob.unidadeId, unidadeId), isNull(impressaoJob.unidadeId)) : undefined,
+    return lerTotaisDaFila(this.db, tenantId, unidadeId);
+  }
+
+  /**
+   * A lista do painel E os totais no MESMO retrato do banco (IMP-R6-11, auditoria da Impressão, rodada 6, 01/12/2026): o painel
+   * lia os grupos em consultas separadas e os totais depois — um "Reimprimir" ou a falha que o PC informou entre duas leituras
+   * dava a lista vazia com "1 na fila" nos totais, ou o mesmo id como "enviando" e como "erro". Agora tudo numa transação
+   * `repeatable read` só de leitura; os tetos de cada situação e o filtro de loja continuam os mesmos.
+   */
+  async filaComTotais(tenantId: string, unidadeId: string | null = null, limite = 40) {
+    return this.db.transaction(
+      async (tx: any) => ({
+        itens: await lerFilaRecente(tx, tenantId, unidadeId, limite),
+        totais: await lerTotaisDaFila(tx, tenantId, unidadeId),
+      }),
+      RETRATO_DO_PAINEL,
     );
-    const [t] = await this.db
-      .select({
-        naFila: sql<number>`(count(*) filter (where ${impressaoJob.status} in ('pendente', 'enviando')))::int`,
-        falharam: sql<number>`(count(*) filter (where ${notInArray(impressaoJob.status, ['impresso', 'descartado', 'pendente', 'enviando'])}))::int`,
-        descartadas: sql<number>`(count(*) filter (where ${impressaoJob.status} = 'descartado'))::int`,
-        impressas: sql<number>`(count(*) filter (where ${impressaoJob.status} = 'impresso'))::int`,
-      })
-      .from(impressaoJob)
-      .where(daLoja);
-    return {
-      naFila: Number(t?.naFila ?? 0),
-      falharam: Number(t?.falharam ?? 0),
-      descartadas: Number(t?.descartadas ?? 0),
-      impressas: Number(t?.impressas ?? 0),
-    };
   }
 
   // P4 — expurgo da fila de impressão (não cresce pra sempre). Roda no backend da NUVEM E no do
