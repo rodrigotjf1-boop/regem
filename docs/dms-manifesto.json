@@ -930,6 +930,106 @@
           }
         }
       }
+    },
+    "/api/v1/integracao/marketing/resumo": {
+      "post": {
+        "operationId": "post_api_v1_integracao_marketing_resumo",
+        "summary": "Grava o resumo do marketing da loja para o Mister: um por tipo (semana, dia ou aviso) e referência, vencendo o mais novo pela hora de geração. Só números agregados, os links do Liame e as sugestões (campo fora do formato: 422 formato-invalido); até 64 KB. Sem a permissão: 403 permissao-retirada.",
+        "x-dms-permissao": "marketing.resumo.enviar",
+        "x-dms-escrita": "substituicao",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "example": {
+                "formato": 1,
+                "tipo": "semana",
+                "referencia": "2026-11-23",
+                "periodo": {
+                  "de": "2026-11-23",
+                  "ate": "2026-11-29"
+                },
+                "gerado_em": "2026-11-30T10:00:00Z",
+                "blocos": {
+                  "plano": {
+                    "objetivo": "engajamento",
+                    "inicio": "2026-11-23",
+                    "fim": "2026-12-20",
+                    "formatos": [
+                      {
+                        "formato": "foto",
+                        "planejados": 4,
+                        "publicados": 4,
+                        "atrasados": 0,
+                        "falharam": 0
+                      }
+                    ],
+                    "aguardando_aprovacao": {
+                      "quantidade": 0,
+                      "prazo": null
+                    },
+                    "proximos_7_dias": [
+                      {
+                        "dia": "2026-11-30",
+                        "formato": "reels",
+                        "quantidade": 1
+                      }
+                    ],
+                    "link": "https://app.agencialiame.com/agenda?semana=2026-11-30"
+                  },
+                  "sugestoes": {
+                    "itens": [
+                      {
+                        "acao": "mudar",
+                        "texto": "Trocar 2 fotos por 2 Reels na próxima semana.",
+                        "porque": "O Reels alcança 3,7 vezes a foto nos últimos 50 posts.",
+                        "numeros": [
+                          {
+                            "chave": "alcance_medio_reels",
+                            "valor": 3009
+                          },
+                          {
+                            "chave": "alcance_medio_foto",
+                            "valor": 814
+                          }
+                        ],
+                        "link": "https://app.agencialiame.com/agenda?semana=2026-11-30"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "1f0c2a3b-0000-4000-8000-000000000012",
+                  "tipo": "semana",
+                  "referencia": "2026-11-23",
+                  "gerado_em": "2026-11-30T10:00:00.000000Z",
+                  "recebido_em": "2026-11-30T10:00:01.234567Z",
+                  "situacao": "gravado"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro no formato do Padrão (§7)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problema"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1091,6 +1191,13 @@
         "dms"
       ],
       "sensivel": true
+    },
+    "marketing.resumo.enviar": {
+      "frase": "Mandar ao Regem o resumo do marketing: os números do plano de conteúdo, das postagens e das campanhas, as sugestões e os avisos. Sem dado de cliente.",
+      "classes": [
+        "dms"
+      ],
+      "sensivel": false
     }
   },
   "x-dms-limite": [

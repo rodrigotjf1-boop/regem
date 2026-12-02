@@ -44,6 +44,14 @@ export type TipoProblema =
   | 'ligacao-suspensa'
   // A parada (Hub DMS, F3 A2): a lista do hub ou a chave própria `ACEITAR_INTEGRACOES` — 503 com `Retry-After`.
   | 'integracao-parada'
+  // O resumo do marketing (mig 541, PC11a): a loja não liberou ou tirou a permissão (403, D-PC-48); o corpo fora do formato
+  // (422); a versão do formato que o Regem não conhece (422); o corpo acima de 64 KB (413); o mesmo resumo, com a mesma hora
+  // de geração e outro conteúdo (409).
+  | 'permissao-retirada'
+  | 'formato-invalido'
+  | 'formato-nao-suportado'
+  | 'corpo-grande'
+  | 'resumo-em-conflito'
   | 'erro-interno';
 
 const TITULO: Record<TipoProblema, string> = {
@@ -65,6 +73,11 @@ const TITULO: Record<TipoProblema, string> = {
   'ligacao-invalida': 'Ligação inválida',
   'ligacao-suspensa': 'Ligação suspensa',
   'integracao-parada': 'Integração parada',
+  'permissao-retirada': 'Permissão retirada',
+  'formato-invalido': 'Formato inválido',
+  'formato-nao-suportado': 'Formato não suportado',
+  'corpo-grande': 'Corpo grande demais',
+  'resumo-em-conflito': 'Resumo em conflito',
   'erro-interno': 'Erro interno',
 };
 

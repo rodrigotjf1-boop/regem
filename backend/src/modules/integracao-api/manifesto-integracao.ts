@@ -45,6 +45,8 @@ export const ESCOPOS_DA_PORTA = [
   'catalogo.disponibilidade.ler',
   // Liame (mig 483): o tamanho dos públicos do perfil do cliente (`GET /integracao/clientes/audiencias`).
   'clientes.audiencias.ler',
+  // Liame (mig 541, PC11a): o resumo do marketing que o Liame grava para o Mister (`POST /integracao/marketing/resumo`).
+  'marketing.resumo.enviar',
 ] as const satisfies readonly EscopoIntegracao[];
 
 /**
@@ -393,6 +395,54 @@ export const ROTAS_DA_PORTA: readonly RotaNoManifesto[] = [
     permissao: 'cupons.criar',
     escrita: 'chave',
     exemploResposta: { ...CUPOM_EXEMPLO, versao: 2, ativo: false },
+  },
+  {
+    metodo: 'POST',
+    caminho: `${I}/marketing/resumo`,
+    resumo:
+      'Grava o resumo do marketing da loja para o Mister: um por tipo (semana, dia ou aviso) e referência, vencendo o mais novo ' +
+      'pela hora de geração. Só números agregados, os links do Liame e as sugestões (campo fora do formato: 422 ' +
+      'formato-invalido); até 64 KB. Sem a permissão: 403 permissao-retirada.',
+    permissao: 'marketing.resumo.enviar',
+    // Repetir deixa o mesmo estado: o envio troca o resumo guardado daquela loja, tipo e referência (Padrão §5).
+    escrita: 'substituicao',
+    exemploPedido: {
+      formato: 1,
+      tipo: 'semana',
+      referencia: '2026-11-23',
+      periodo: { de: '2026-11-23', ate: '2026-11-29' },
+      gerado_em: '2026-11-30T10:00:00Z',
+      blocos: {
+        plano: {
+          objetivo: 'engajamento',
+          inicio: '2026-11-23',
+          fim: '2026-12-20',
+          formatos: [{ formato: 'foto', planejados: 4, publicados: 4, atrasados: 0, falharam: 0 }],
+          aguardando_aprovacao: { quantidade: 0, prazo: null },
+          proximos_7_dias: [{ dia: '2026-11-30', formato: 'reels', quantidade: 1 }],
+          link: 'https://app.agencialiame.com/agenda?semana=2026-11-30',
+        },
+        sugestoes: {
+          itens: [
+            {
+              acao: 'mudar',
+              texto: 'Trocar 2 fotos por 2 Reels na próxima semana.',
+              porque: 'O Reels alcança 3,7 vezes a foto nos últimos 50 posts.',
+              numeros: [{ chave: 'alcance_medio_reels', valor: 3009 }, { chave: 'alcance_medio_foto', valor: 814 }],
+              link: 'https://app.agencialiame.com/agenda?semana=2026-11-30',
+            },
+          ],
+        },
+      },
+    },
+    exemploResposta: {
+      id: '1f0c2a3b-0000-4000-8000-000000000012',
+      tipo: 'semana',
+      referencia: '2026-11-23',
+      gerado_em: '2026-11-30T10:00:00.000000Z',
+      recebido_em: '2026-11-30T10:00:01.234567Z',
+      situacao: 'gravado',
+    },
   },
 ];
 

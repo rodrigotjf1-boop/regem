@@ -23167,6 +23167,44 @@
         ]
       }
     },
+    "/api/v1/integracao/marketing/resumo": {
+      "post": {
+        "operationId": "IntegracaoApiController_enviarResumoMarketing",
+        "summary": "Grava o resumo do marketing da loja para o Mister (o mais novo pela hora de geração vence; o envio repetido não vira dois).",
+        "description": "Só com a permissão marketing.resumo.enviar, opcional e desligada na autorização da loja: sem ela, 403 permissao-retirada (a loja não liberou ou tirou — pare de enviar). Um resumo por loja, tipo (semana, dia ou aviso) e referência. Só números agregados, os links do endereço do Liame e as sugestões: campo fora do formato é RECUSADO (422 formato-invalido), nunca descartado; nada de cliente, comentário, Direct, segredo ou token. Até 64 KB (413 corpo-grande). Versão do formato que o Regem não conhece: 422 formato-nao-suportado. Repetição igual: a mesma resposta, com Idempotent-Replayed: true; mais velho que o guardado: situacao \"ignorado\"; a mesma hora de geração com outro conteúdo: 409 resumo-em-conflito. O Regem guarda 13 meses; sem a permissão, apaga em 30 dias.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnviarResumoMarketing"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumoMarketingGuardado"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Integração (token por loja)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/integracao/cupons/{id}/desativar": {
       "post": {
         "operationId": "IntegracaoApiController_desativarCupom",
@@ -30092,6 +30130,1074 @@
         "required": [
           "codigo",
           "tipo"
+        ]
+      },
+      "PeriodoDoResumo": {
+        "type": "object",
+        "properties": {
+          "de": {
+            "type": "string",
+            "description": "O primeiro dia (AAAA-MM-DD)."
+          },
+          "ate": {
+            "type": "string",
+            "description": "O último dia (AAAA-MM-DD), inclusive."
+          }
+        },
+        "required": [
+          "de",
+          "ate"
+        ]
+      },
+      "FormatoDoPlano": {
+        "type": "object",
+        "properties": {
+          "formato": {
+            "type": "string",
+            "enum": [
+              "foto",
+              "carrossel",
+              "reels",
+              "stories",
+              "video"
+            ],
+            "description": "O formato da postagem."
+          },
+          "planejados": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Quantos estavam planejados no período."
+          },
+          "publicados": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Quantos saíram."
+          },
+          "atrasados": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Quantos atrasaram."
+          },
+          "falharam": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Quantos falharam."
+          }
+        },
+        "required": [
+          "formato",
+          "planejados",
+          "publicados",
+          "atrasados",
+          "falharam"
+        ]
+      },
+      "AprovacaoPendente": {
+        "type": "object",
+        "properties": {
+          "quantidade": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Quantas postagens esperam aprovação."
+          },
+          "prazo": {
+            "type": "string",
+            "nullable": true,
+            "description": "Até quando (instante ISO 8601 com fuso)."
+          }
+        },
+        "required": [
+          "quantidade"
+        ]
+      },
+      "DiaDaAgenda": {
+        "type": "object",
+        "properties": {
+          "dia": {
+            "type": "string",
+            "description": "O dia (AAAA-MM-DD)."
+          },
+          "formato": {
+            "type": "string",
+            "enum": [
+              "foto",
+              "carrossel",
+              "reels",
+              "stories",
+              "video"
+            ],
+            "description": "O formato da postagem."
+          },
+          "quantidade": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Quantas postagens nesse dia e formato."
+          }
+        },
+        "required": [
+          "dia",
+          "formato",
+          "quantidade"
+        ]
+      },
+      "BlocoPlano": {
+        "type": "object",
+        "properties": {
+          "objetivo": {
+            "type": "string",
+            "description": "O objetivo do plano. Minúsculas, números e _ (até 40).",
+            "example": "engajamento"
+          },
+          "inicio": {
+            "type": "string",
+            "description": "O início do plano (AAAA-MM-DD)."
+          },
+          "fim": {
+            "type": "string",
+            "description": "O fim do plano (AAAA-MM-DD)."
+          },
+          "formatos": {
+            "maxItems": 10,
+            "description": "O planejado e o que saiu, por formato.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatoDoPlano"
+            }
+          },
+          "aguardando_aprovacao": {
+            "description": "O que espera aprovação.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AprovacaoPendente"
+              }
+            ]
+          },
+          "proximos_7_dias": {
+            "maxItems": 70,
+            "description": "Os próximos 7 dias da Agenda.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiaDaAgenda"
+            }
+          },
+          "link": {
+            "type": "string",
+            "nullable": true,
+            "description": "A tela do plano no Liame. Só do endereço do Liame (https)."
+          }
+        },
+        "required": [
+          "objetivo",
+          "inicio",
+          "fim",
+          "formatos",
+          "aguardando_aprovacao",
+          "proximos_7_dias"
+        ]
+      },
+      "DesempenhoDoFormato": {
+        "type": "object",
+        "properties": {
+          "formato": {
+            "type": "string",
+            "enum": [
+              "foto",
+              "carrossel",
+              "reels",
+              "stories",
+              "video"
+            ],
+            "description": "O formato da postagem."
+          },
+          "posts": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Postagens no período."
+          },
+          "alcance": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Alcance somado."
+          },
+          "visualizacoes": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Visualizações."
+          },
+          "envios": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Envios."
+          },
+          "salvos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Salvos."
+          },
+          "comentarios": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Quantos comentários (só o número: o texto nunca vem)."
+          },
+          "alcance_medio": {
+            "type": "number",
+            "description": "O alcance médio por postagem."
+          }
+        },
+        "required": [
+          "formato",
+          "posts",
+          "alcance",
+          "visualizacoes",
+          "envios",
+          "salvos",
+          "comentarios",
+          "alcance_medio"
+        ]
+      },
+      "PostDoResumo": {
+        "type": "object",
+        "properties": {
+          "formato": {
+            "type": "string",
+            "enum": [
+              "foto",
+              "carrossel",
+              "reels",
+              "stories",
+              "video"
+            ],
+            "description": "O formato da postagem."
+          },
+          "publicado_em": {
+            "type": "string",
+            "description": "Quando saiu (instante ISO 8601 com fuso)."
+          },
+          "alcance": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Alcance."
+          },
+          "envios": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Envios."
+          },
+          "salvos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Salvos."
+          },
+          "link": {
+            "type": "string",
+            "nullable": true,
+            "description": "A postagem na tela do Liame. Só do endereço do Liame (https)."
+          }
+        },
+        "required": [
+          "formato",
+          "publicado_em",
+          "alcance",
+          "envios",
+          "salvos"
+        ]
+      },
+      "ComparacaoDoDesempenho": {
+        "type": "object",
+        "properties": {
+          "alcance_semana_anterior_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "O alcance contra a semana anterior, em % (−9 = 9% abaixo)."
+          },
+          "alcance_media_4_semanas_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "O alcance contra a média das 4 semanas anteriores, em %."
+          }
+        }
+      },
+      "BlocoDesempenho": {
+        "type": "object",
+        "properties": {
+          "formatos": {
+            "maxItems": 10,
+            "description": "Os números de cada formato.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DesempenhoDoFormato"
+            }
+          },
+          "seguidores_ganhos": {
+            "type": "number",
+            "description": "Seguidores ganhos no período (pode ser negativo)."
+          },
+          "visitas_perfil": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Visitas ao perfil."
+          },
+          "melhores": {
+            "maxItems": 3,
+            "description": "Os 3 melhores posts.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostDoResumo"
+            }
+          },
+          "piores": {
+            "maxItems": 3,
+            "description": "Os 3 piores posts.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostDoResumo"
+            }
+          },
+          "comparacao": {
+            "nullable": true,
+            "description": "A comparação com antes.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ComparacaoDoDesempenho"
+              }
+            ]
+          }
+        },
+        "required": [
+          "formatos",
+          "seguidores_ganhos",
+          "visitas_perfil",
+          "melhores",
+          "piores"
+        ]
+      },
+      "VendasNoPeriodo": {
+        "type": "object",
+        "properties": {
+          "pedidos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Pedidos."
+          },
+          "receita_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Receita em centavos."
+          }
+        },
+        "required": [
+          "pedidos",
+          "receita_centavos"
+        ]
+      },
+      "ProdutoDestacado": {
+        "type": "object",
+        "properties": {
+          "produto_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "O id do produto no Regem, quando o Liame sabe."
+          },
+          "nome": {
+            "type": "string",
+            "description": "O nome do produto (até 80)."
+          },
+          "antes": {
+            "description": "As vendas dele antes do destaque.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VendasNoPeriodo"
+              }
+            ]
+          },
+          "durante": {
+            "description": "As vendas dele durante o destaque.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VendasNoPeriodo"
+              }
+            ]
+          }
+        },
+        "required": [
+          "nome",
+          "antes",
+          "durante"
+        ]
+      },
+      "BlocoVendas": {
+        "type": "object",
+        "properties": {
+          "pedidos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Pedidos pelo link dos posts e dos Stories."
+          },
+          "receita_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A receita desses pedidos, em centavos."
+          },
+          "cupons_usados": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Os cupons do plano usados."
+          },
+          "produto_destacado": {
+            "nullable": true,
+            "description": "O produto destacado no período.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProdutoDestacado"
+              }
+            ]
+          }
+        },
+        "required": [
+          "pedidos",
+          "receita_centavos",
+          "cupons_usados"
+        ]
+      },
+      "CampanhaDoResumo": {
+        "type": "object",
+        "properties": {
+          "nome": {
+            "type": "string",
+            "description": "O nome da campanha (até 80)."
+          },
+          "origem": {
+            "type": "string",
+            "enum": [
+              "post",
+              "plano",
+              "manual"
+            ],
+            "description": "De onde ela nasceu."
+          },
+          "inicio": {
+            "type": "string",
+            "description": "O início (AAAA-MM-DD)."
+          },
+          "fim": {
+            "type": "string",
+            "nullable": true,
+            "description": "O fim (AAAA-MM-DD)."
+          },
+          "verba_gasta_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A verba gasta, em centavos."
+          },
+          "verba_planejada_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A verba planejada, em centavos."
+          },
+          "pedidos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Pedidos confirmados."
+          },
+          "receita_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A receita, em centavos."
+          },
+          "situacao": {
+            "type": "string",
+            "description": "A situação da campanha. Minúsculas, números e _ (até 40).",
+            "example": "ativa"
+          },
+          "link": {
+            "type": "string",
+            "nullable": true,
+            "description": "A campanha na tela do Liame. Só do endereço do Liame (https)."
+          }
+        },
+        "required": [
+          "nome",
+          "origem",
+          "inicio",
+          "verba_gasta_centavos",
+          "verba_planejada_centavos",
+          "pedidos",
+          "receita_centavos",
+          "situacao"
+        ]
+      },
+      "BlocoCampanhas": {
+        "type": "object",
+        "properties": {
+          "verba_gasta_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A verba gasta no período, em centavos."
+          },
+          "verba_planejada_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A verba planejada, em centavos."
+          },
+          "pedidos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Pedidos confirmados."
+          },
+          "receita_centavos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "A receita, em centavos."
+          },
+          "custo_por_pedido_centavos": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "description": "O custo por pedido, em centavos."
+          },
+          "retorno": {
+            "type": "number",
+            "nullable": true,
+            "description": "O retorno no caixa (receita ÷ verba)."
+          },
+          "ritmo": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "FORMATO_DA_CHAVE",
+            "description": "A situação do ritmo da semana. Minúsculas e _ (até 40)."
+          },
+          "itens": {
+            "maxItems": 20,
+            "description": "As campanhas do período.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampanhaDoResumo"
+            }
+          }
+        },
+        "required": [
+          "verba_gasta_centavos",
+          "verba_planejada_centavos",
+          "pedidos",
+          "receita_centavos",
+          "itens"
+        ]
+      },
+      "BlocoObjetivo": {
+        "type": "object",
+        "properties": {
+          "metrica": {
+            "type": "string",
+            "description": "A métrica da meta. Minúsculas, números e _ (até 40).",
+            "example": "seguidores"
+          },
+          "meta": {
+            "type": "number",
+            "description": "A meta."
+          },
+          "realizado": {
+            "type": "number",
+            "description": "O realizado."
+          },
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "no_caminho",
+              "abaixo",
+              "acima"
+            ],
+            "description": "No caminho, abaixo ou acima."
+          }
+        },
+        "required": [
+          "metrica",
+          "meta",
+          "realizado",
+          "situacao"
+        ]
+      },
+      "ItemAProduzir": {
+        "type": "object",
+        "properties": {
+          "nome": {
+            "type": "string",
+            "description": "O que produzir (até 80): o nome do produto ou do tema."
+          },
+          "formato": {
+            "type": "string",
+            "enum": [
+              "foto",
+              "carrossel",
+              "reels",
+              "stories",
+              "video"
+            ],
+            "description": "O formato da postagem."
+          },
+          "produto_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "O id do produto no Regem, quando o Liame sabe."
+          }
+        },
+        "required": [
+          "nome",
+          "formato"
+        ]
+      },
+      "BlocoMaterial": {
+        "type": "object",
+        "properties": {
+          "fotos_novas": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Fotos novas."
+          },
+          "videos_novos": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Vídeos novos."
+          },
+          "itens_parados": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Itens parados por falta de mídia."
+          },
+          "a_produzir": {
+            "maxItems": 30,
+            "description": "A lista \"Foto a produzir\".",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemAProduzir"
+            }
+          },
+          "link": {
+            "type": "string",
+            "nullable": true,
+            "description": "A tela do material no Liame. Só do endereço do Liame (https)."
+          }
+        },
+        "required": [
+          "fotos_novas",
+          "videos_novos",
+          "itens_parados",
+          "a_produzir"
+        ]
+      },
+      "ItemDaAgenda": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "O dia (AAAA-MM-DD)."
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "data_comemorativa",
+              "evento",
+              "tendencia"
+            ],
+            "description": "Data comemorativa, evento da cidade ou tendência."
+          },
+          "nome": {
+            "type": "string",
+            "description": "O nome (até 80)."
+          },
+          "sugestao": {
+            "type": "string",
+            "nullable": true,
+            "description": "A sugestão do que fazer (até 200)."
+          }
+        },
+        "required": [
+          "data",
+          "tipo",
+          "nome"
+        ]
+      },
+      "BlocoAgenda": {
+        "type": "object",
+        "properties": {
+          "itens": {
+            "maxItems": 30,
+            "description": "As datas, os eventos e as tendências dos próximos 14 dias.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemDaAgenda"
+            }
+          }
+        },
+        "required": [
+          "itens"
+        ]
+      },
+      "NumeroDaSugestao": {
+        "type": "object",
+        "properties": {
+          "chave": {
+            "type": "string",
+            "description": "O que o número mede. Minúsculas, números e _ (até 40).",
+            "example": "alcance_medio_reels"
+          },
+          "valor": {
+            "type": "number",
+            "description": "O número."
+          }
+        },
+        "required": [
+          "chave",
+          "valor"
+        ]
+      },
+      "SugestaoDoResumo": {
+        "type": "object",
+        "properties": {
+          "acao": {
+            "type": "string",
+            "enum": [
+              "continuar",
+              "ajustar",
+              "mudar"
+            ],
+            "description": "Continuar, ajustar ou mudar."
+          },
+          "texto": {
+            "type": "string",
+            "description": "A sugestão (até 200)."
+          },
+          "porque": {
+            "type": "string",
+            "description": "O porquê, com o número que a sustenta (até 300)."
+          },
+          "numeros": {
+            "maxItems": 6,
+            "description": "Os números que a sustentam.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NumeroDaSugestao"
+            }
+          },
+          "link": {
+            "type": "string",
+            "nullable": true,
+            "description": "A tela do plano no Liame (a mudança é feita lá, D-PC-14). Só do endereço do Liame (https)."
+          }
+        },
+        "required": [
+          "acao",
+          "texto",
+          "porque",
+          "numeros"
+        ]
+      },
+      "BlocoSugestoes": {
+        "type": "object",
+        "properties": {
+          "itens": {
+            "maxItems": 10,
+            "description": "As sugestões.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SugestaoDoResumo"
+            }
+          }
+        },
+        "required": [
+          "itens"
+        ]
+      },
+      "AvisoDoMarketing": {
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "conta_desconectada",
+              "publicacao_falhou",
+              "aprovacao_vencendo",
+              "plano_acabando"
+            ],
+            "description": "O aviso (D-PC-44)."
+          },
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "aberto",
+              "fechado"
+            ],
+            "description": "Aberto ou fechado: abre e fecha pela mesma referência."
+          },
+          "desde": {
+            "type": "string",
+            "description": "Desde quando (instante ISO 8601 com fuso)."
+          },
+          "ate": {
+            "type": "string",
+            "nullable": true,
+            "description": "Quando fechou."
+          },
+          "prazo": {
+            "type": "string",
+            "nullable": true,
+            "description": "O prazo (a aprovação que vence, o fim do plano)."
+          },
+          "conta": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "instagram",
+              "facebook",
+              "meta"
+            ],
+            "description": "A conta desconectada."
+          },
+          "formato": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "foto",
+              "carrossel",
+              "reels",
+              "stories",
+              "video"
+            ],
+            "description": "O formato da publicação que falhou."
+          },
+          "tentativas": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Quantas tentativas."
+          },
+          "quantidade": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1000000000,
+            "description": "Quantas postagens o aviso pega."
+          },
+          "link": {
+            "type": "string",
+            "nullable": true,
+            "description": "A tela certa no Liame (aprovar, ligar a conta, pedir o próximo plano). Só do endereço do Liame (https)."
+          }
+        },
+        "required": [
+          "tipo",
+          "situacao",
+          "desde"
+        ]
+      },
+      "BlocoAvisos": {
+        "type": "object",
+        "properties": {
+          "itens": {
+            "maxItems": 20,
+            "description": "Os avisos abertos na hora do resumo.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AvisoDoMarketing"
+            }
+          }
+        },
+        "required": [
+          "itens"
+        ]
+      },
+      "BlocosDoResumo": {
+        "type": "object",
+        "properties": {
+          "plano": {
+            "nullable": true,
+            "description": "A · o plano em andamento.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoPlano"
+              }
+            ]
+          },
+          "desempenho": {
+            "nullable": true,
+            "description": "B · o desempenho do conteúdo.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoDesempenho"
+              }
+            ]
+          },
+          "vendas": {
+            "nullable": true,
+            "description": "C · o que virou venda (dinheiro: o gerente não vê).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoVendas"
+              }
+            ]
+          },
+          "campanhas": {
+            "nullable": true,
+            "description": "D · as campanhas (dinheiro: o gerente não vê).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoCampanhas"
+              }
+            ]
+          },
+          "objetivo": {
+            "nullable": true,
+            "description": "E · o objetivo.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoObjetivo"
+              }
+            ]
+          },
+          "material": {
+            "nullable": true,
+            "description": "F · o material.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoMaterial"
+              }
+            ]
+          },
+          "agenda": {
+            "nullable": true,
+            "description": "G · o que vem aí.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoAgenda"
+              }
+            ]
+          },
+          "sugestoes": {
+            "nullable": true,
+            "description": "H · as sugestões.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoSugestoes"
+              }
+            ]
+          },
+          "avisos": {
+            "nullable": true,
+            "description": "I · os avisos.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocoAvisos"
+              }
+            ]
+          }
+        }
+      },
+      "EnviarResumoMarketing": {
+        "type": "object",
+        "properties": {
+          "formato": {
+            "type": "number",
+            "example": 1,
+            "description": "A versão do formato. Este Regem entende a 1; outra → 422 formato-nao-suportado."
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "semana",
+              "dia",
+              "aviso"
+            ],
+            "description": "semana (o resumo da segunda), dia (a atualização diária) ou aviso (na hora)."
+          },
+          "referencia": {
+            "type": "string",
+            "pattern": "/^[a-z0-9][a-z0-9._:-]{0,79}$/",
+            "description": "Semana: o primeiro dia do período (AAAA-MM-DD). Dia: o último dia do período. Aviso: a chave do aviso, a mesma para abrir e fechar (minúsculas, números e ._:-, até 80). A loja, o tipo e a referência identificam o resumo: o envio repetido nunca vira dois.",
+            "example": "2026-11-23"
+          },
+          "periodo": {
+            "nullable": true,
+            "description": "Semana: 7 dias (ate = de + 6). Dia: de 1 a 7 dias. Aviso: não leva.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PeriodoDoResumo"
+              }
+            ]
+          },
+          "gerado_em": {
+            "type": "string",
+            "description": "A hora em que o Liame gerou (instante ISO 8601 com fuso): vence o mais novo. Até 5 minutos à frente do relógio do Regem; não mais velho que 13 meses.",
+            "example": "2026-11-30T10:00:00Z"
+          },
+          "blocos": {
+            "nullable": true,
+            "description": "Semana e dia: os blocos, ao menos um. Aviso: não leva.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BlocosDoResumo"
+              }
+            ]
+          },
+          "aviso": {
+            "nullable": true,
+            "description": "Só no tipo aviso.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AvisoDoMarketing"
+              }
+            ]
+          }
+        },
+        "required": [
+          "formato",
+          "tipo",
+          "referencia",
+          "gerado_em"
+        ]
+      },
+      "ResumoMarketingGuardado": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "O id do resumo no Regem."
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "semana",
+              "dia",
+              "aviso"
+            ]
+          },
+          "referencia": {
+            "type": "string",
+            "example": "2026-11-23"
+          },
+          "gerado_em": {
+            "type": "string",
+            "description": "A hora de geração do resumo GUARDADO (no \"ignorado\", a do mais novo que ficou)."
+          },
+          "recebido_em": {
+            "type": "string",
+            "description": "Quando o Regem gravou o resumo guardado."
+          },
+          "situacao": {
+            "type": "string",
+            "enum": [
+              "gravado",
+              "ignorado"
+            ],
+            "description": "gravado = este envio é o que vale (também na repetição igual, com Idempotent-Replayed: true); ignorado = o Regem já tem um mais novo."
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "referencia",
+          "gerado_em",
+          "recebido_em",
+          "situacao"
         ]
       },
       "ClassificarLancamentoDto": {

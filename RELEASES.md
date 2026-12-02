@@ -53,6 +53,11 @@
   `GET /atendimento/numeros/atendente` e `…/atendente/lista`; no servidor da loja, a conta inteira vem da nuvem (rotas
   `numeros-da-loja/atendente` e `…/lista`, só nuvem). **Vai no `.zip`** (a API e a tela do servidor da loja pedem à nuvem);
   nada pede `.exe` (não tocou `edge/` nem o sync).
+- **O Regem recebe o resumo do marketing do Liame — PC11a (01/12; mig 541, SÓ NUVEM — aplicada pelo dono em 01/12 ainda com o número 539 — vai pelo SQL Editor antes do merge,
+  troca as travas de escopo).** A permissão `marketing.resumo.enviar` na tela de autorizar (versão 2 do texto), a rota
+  `POST /integracao/marketing/resumo`, a tabela `marketing_resumo` e a rotina da guarda. Tudo só da nuvem. **Pede `.exe`** só
+  porque o `backend/edge/sync-daemon.mjs` passa a conhecer a tabela nova (`marketing_resumo` em `SO_NUVEM`); sem pressa: a loja
+  não tem a tabela e o sync atual já a ignora. O `.zip` leva o mesmo arquivo, sem efeito na loja.
 - **Auditoria do Financeiro, rodada 12 — num PR único (01/12; sem migration; reincidência de ERR-1093, LIC-735).** TEF: a
   cobrança SEM VENDA GRAVADA (de antes da 535 — medido na nuvem: zero cobranças) não se adivinha mais. Nada cria cobrança sem
   a venda e a parcela (aba do PDV antigo → 409 `TEF_TELA_ANTIGA`); ela nunca entra em venda nenhuma (sai o "É desta venda —

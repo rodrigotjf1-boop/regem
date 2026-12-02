@@ -9,8 +9,12 @@ import type { FraseDaPermissao } from './parceiros.regras';
 // na opção recomendada: o custo nasce desligado (C-1), com mais de uma loja nenhuma vem marcada (C-2), programar já,
 // desligado (C-4), e os textos como estão no protótipo (C-5, `prototipos/autorizacao-no-regem.html` do hub).
 
-/** Sobe a cada mudança de uma frase que o presidente lê: a prova guarda a versão do texto que ele viu. */
-export const VERSAO_DO_TEXTO = 1;
+/**
+ * Sobe a cada mudança de uma frase que o presidente lê: a prova guarda a versão do texto que ele viu. A 2 (PC11a, mig 541,
+ * D-PC-40): o grupo "O que o Liame envia ao seu Regem" e "Falar pelo Mister" em "O que o Liame não pode". A versão é só da
+ * prova de cada autorização NOVA: a ligação que já existe não depende dela (não cai, não pede autorização de novo).
+ */
+export const VERSAO_DO_TEXTO = 2;
 /**
  * A versão do texto do APLICATIVO DE PARCEIRO (F4, parte F, R1b): outro texto (a empresa conferida, a confirmação
  * sempre, a janela de leitura), com a numeração própria. A prova diz de que classe é (`classe: 'parceiro'`).
@@ -126,6 +130,18 @@ export const PERMISSAO_NA_TELA: Partial<
     naFrase: 'o tamanho dos públicos do perfil',
     curta: 'os públicos',
   },
+  // Liame (mig 541, PC11a; protótipo P49, D-PC-40 e D-PC-41): a única permissão do clique que GRAVA um resumo no Regem — por
+  // isso vai num grupo próprio ("O que o <aplicativo> envia ao seu Regem", `gravam` do aplicativo). `naFrase` entra depois de
+  // "liberou para o Liame"; `noAssunto`, depois de "passou a" (o e-mail e o "Pronto" da página).
+  'marketing.resumo.enviar': {
+    rotulo: 'Resumo do marketing para o Mister',
+    frase:
+      'Mandar ao Regem o resumo do marketing: os números do plano de conteúdo, das postagens e das campanhas, as sugestões e ' +
+      'os avisos. Sem dado de cliente.',
+    naFrase: 'mandar ao Regem o resumo do marketing, para o Mister',
+    curta: 'o resumo',
+    noAssunto: 'mandar o resumo do marketing',
+  },
   // Farol (F6 do hub, 15/11/2026): as fichas e a fila da cozinha, com as frases que o parceiro já lê
   // (`FRASES_DO_PARCEIRO`, aprovadas em 10/10/2026). Nenhuma leva preço, custo ou cliente.
   'fichas.ler': { rotulo: 'Fichas técnicas', frase: 'Os ingredientes de cada ficha, com quantidade e unidade. Sem custo.', naFrase: 'as fichas técnicas', curta: 'as fichas' },
@@ -213,6 +229,13 @@ export type AplicativoDoClique = {
   motivos: Partial<Record<EscopoIntegracao, string>>;
   /** O que acontece com a opcional desligada. */
   semElas: Partial<Record<EscopoIntegracao, string>>;
+  /**
+   * As permissões que GRAVAM no Regem (o resumo do marketing do Liame, D-PC-41): vão num grupo próprio da tela, "O que o
+   * <aplicativo> envia ao seu Regem", com a frase do que a gravação faz (e não faz). Ausente = o aplicativo só lê.
+   */
+  gravam?: Partial<Record<EscopoIntegracao, string>>;
+  /** "O que vai e o que nunca vai" de uma permissão (aberto ao tocar, na tela). */
+  oQueVai?: Partial<Record<EscopoIntegracao, { vai: string; nuncaVai: string }>>;
   /** "O que o aplicativo não pode": só o que o servidor do Regem garante. */
   naoPode: readonly { rotulo: string; frase: string }[];
   /** O mesmo, numa frase, no e-mail aos presidentes. */
@@ -245,9 +268,22 @@ export const APLICATIVOS_DO_CLIQUE: Record<string, AplicativoDoClique> = {
     faz: 'mede quais anúncios viraram pedido no caixa',
     inicio: 'https://app.agencialiame.com',
     necessarias: ['pedidos.ler', 'clientes.anonimizacao.ler', 'cupons.ler', 'cupons.uso.ler', 'atendimento.canais.ler'],
-    opcionais: ['custos.ler', 'cupons.criar', 'clientes.telefone.ler', 'clientes.audiencias.ler'],
+    opcionais: ['custos.ler', 'cupons.criar', 'clientes.telefone.ler', 'clientes.audiencias.ler', 'marketing.resumo.enviar'],
     dadoPessoal: ['clientes.telefone.ler'],
     financeiras: ['custos.ler'],
+    // PC11a (D-PC-41): o resumo do marketing é gravado no Regem, num grupo próprio da tela.
+    gravam: {
+      'marketing.resumo.enviar': 'O Liame só guarda este resumo para o Mister ler; não muda nada da loja.',
+    },
+    oQueVai: {
+      'marketing.resumo.enviar': {
+        vai:
+          'o plano e o que saiu; o alcance, os envios e os salvos de cada formato; os pedidos e a receita que vieram pelos ' +
+          'links e cupons do plano; a verba e o retorno das campanhas; a meta do plano; as fotos que faltam; as datas que vêm ' +
+          'aí; as sugestões com o número de cada uma; os avisos (conta desconectada, post que falhou, aprovação vencendo).',
+        nuncaVai: 'nome ou telefone de cliente, texto de comentário ou de Direct, senha ou chave de acesso.',
+      },
+    },
     motivos: {
       'pedidos.ler': 'Para saber qual anúncio ou link trouxe cada venda.',
       'clientes.anonimizacao.ler': 'Para apagar do Liame quem pediu para ser esquecido no Regem.',
@@ -258,21 +294,32 @@ export const APLICATIVOS_DO_CLIQUE: Record<string, AplicativoDoClique> = {
       'clientes.telefone.ler': 'Para ligar a conversa do WhatsApp aberta por um anúncio ao pedido que veio dela.',
       'atendimento.canais.ler': 'Para o Liame não responder o Direct nem o Messenger que a Central do Regem já atende.',
       'clientes.audiencias.ler': 'Para planejar cada campanha e anúncio pelo tamanho do público, sem saber quem são os clientes.',
+      'marketing.resumo.enviar': 'Para o Mister responder como vai o marketing e avisar o que pede atenção, sem você abrir o Liame.',
     },
     semElas: {
       'custos.ler': 'Desligado: a margem fica desconhecida, nunca zero. O resto funciona.',
       'cupons.criar': 'Desligado: o Liame não cria cupom na loja. O resto funciona.',
       'clientes.telefone.ler': 'Desligado: o Liame não liga a conversa ao pedido. O resto funciona.',
       'clientes.audiencias.ler': 'Desligado: o Liame não vê o tamanho dos públicos do perfil. O resto funciona.',
+      'marketing.resumo.enviar': 'Desligado: o Mister não fala do marketing. O resto funciona.',
     },
     naoPode: [
-      { rotulo: 'Mudar pedido, preço ou cardápio', frase: 'A integração não tem nenhuma rota que mude a venda ou o cardápio.' },
+      {
+        rotulo: 'Mudar pedido, preço ou cardápio',
+        frase: 'A integração não tem nenhuma rota que mude a venda ou o cardápio. O resumo do marketing só fica guardado para o Mister.',
+      },
       { rotulo: 'Mexer nos cupons da loja', frase: 'Com a permissão ligada, ele só desativa os cupons que ele mesmo criou.' },
       { rotulo: 'Ver quem é o cliente', frase: 'Nome, e-mail e endereço ficam no Regem. O telefone só vai com a permissão própria, acima.' },
       { rotulo: 'Ver o resto da operação', frase: 'Equipe, escala, ponto, estoque e caixa não fazem parte.' },
+      // PC11a (D-PC-41): quem escreve ao presidente é o Mister do Regem; o Liame não tem rota que mande mensagem por ele.
+      {
+        rotulo: 'Falar pelo Mister',
+        frase: 'Quem escreve ao presidente é o Mister do Regem, com os números do resumo. O Liame não manda mensagem pelo número do Mister.',
+      },
       { rotulo: 'Entrar no seu Regem', frase: 'O Liame não recebe a sua senha nem a sua sessão.' },
     ],
-    naoPodeNoEmail: 'Ele não pode mudar pedido, preço nem cardápio, nem ver nome, e-mail e endereço dos clientes.',
+    naoPodeNoEmail:
+      'Ele não pode mudar pedido, preço nem cardápio, nem ver nome, e-mail e endereço dos clientes, nem falar pelo Mister.',
   },
   // Orzuni (plano "Clique Orzuni → Regem" do hub): as MESMAS duas leituras que a chave `rgm_it_` dele já dava (mig 374),
   // nenhuma opcional. O preço e a pausa que mudam no Regem vão pelo outro sentido (o Regem chamando o Orzuni).

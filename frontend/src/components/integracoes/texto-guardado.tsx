@@ -94,6 +94,10 @@ export function DialogoTextoGuardado({
               <Parte titulo="Necessárias">{lista(texto.necessarias, false)}</Parte>
               {texto.opcionais.length > 0 && <Parte titulo="Opcionais">{lista(texto.opcionais, true)}</Parte>}
               {texto.dadosDosClientes.length > 0 && <Parte titulo="Dados dos clientes">{lista(texto.dadosDosClientes, true)}</Parte>}
+              {/* A prova da versão 2 em diante (PC11a): o que o aplicativo grava no Regem. */}
+              {(texto.envia?.length ?? 0) > 0 && (
+                <Parte titulo={`O que o ${texto.aplicativo.nome} envia ao seu Regem`}>{lista(texto.envia ?? [], true)}</Parte>
+              )}
             </>
           )}
           <Parte titulo={`O que o ${texto.aplicativo.nome} não pode`}>

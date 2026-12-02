@@ -109,6 +109,35 @@ describe('e-mails da autorização por clique', () => {
     ]);
   });
 
+  // PC11a (mig 541): o resumo do marketing é o que o Liame MANDA ao Regem — nunca "pode ver" nem "passou a receber".
+  it('o resumo do marketing: na loja nova, um parágrafo "envia ao Regem"; na permissão a mais, "passou a mandar"', () => {
+    const gravam = { 'marketing.resumo.enviar': 'O Liame só guarda este resumo para o Mister ler; não muda nada da loja.' } as const;
+    const nova = emailDaAutorizacaoNova({
+      ...comum,
+      lojas: ['Brasa Praia'],
+      conta: { nome: 'Brasa Burger', cnpj: '11.222.333/0001-00' },
+      pode: ['pedidos.ler', 'cupons.ler', 'marketing.resumo.enviar'],
+      desligado: [],
+      naoPode: '',
+      gravam,
+    });
+    expect(nova.texto).toContain('O Liame pode ver: pedidos e cupons.');
+    expect(nova.texto).toContain('O Liame envia ao Regem: resumo do marketing para o Mister. O Liame só guarda este resumo para o Mister ler; não muda nada da loja.');
+    const desligado = emailDaAutorizacaoNova({ ...comum, lojas: ['Brasa Praia'], conta: { nome: 'B', cnpj: null }, pode: ['pedidos.ler'], desligado: ['marketing.resumo.enviar'], naoPode: '', gravam });
+    expect(desligado.texto).toContain('Ficou desligado: resumo do marketing para o Mister.');
+    expect(desligado.texto).not.toContain('envia ao Regem');
+    const mais = emailDaPermissaoAMais({ ...comum, loja: 'Brasa Centro', novas: ['marketing.resumo.enviar'], resto: ['pedidos.ler'], gravam });
+    expect(mais.assunto).toBe('O Liame passou a mandar o resumo do marketing na Brasa Centro');
+    expect(mais.texto.split('\n\n').slice(0, 2)).toEqual([
+      'Marta, às 10:20 de 04/11/2026 o Paulo (presidente) liberou para o Liame mandar ao Regem o resumo do marketing, para o Mister, na loja Brasa Centro, com a própria senha.',
+      'Mandar ao Regem o resumo do marketing: os números do plano de conteúdo, das postagens e das campanhas, as sugestões e os avisos. Sem dado de cliente. O Liame só guarda este resumo para o Mister ler; não muda nada da loja.',
+    ]);
+    // Leitura e envio juntos: "passou a receber o custo e mandar o resumo".
+    expect(emailDaPermissaoAMais({ ...comum, loja: 'Brasa Centro', novas: ['custos.ler', 'marketing.resumo.enviar'], resto: [], gravam }).assunto).toBe(
+      'O Liame passou a receber o custo dos itens e mandar o resumo do marketing na Brasa Centro',
+    );
+  });
+
   describe('quem recebe o quê', () => {
     /** Um banco de mentira: devolve as respostas na ordem das consultas (a autorização, depois os presidentes). */
     const banco = (respostas: any[][]) => {
