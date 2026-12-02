@@ -87,7 +87,8 @@ describe('Restaurar-Banco de verdade no PowerShell (EDGE-R1-03)', () => {
   };
 
   comPs('pg_restore com erro (rc=1) → o motivo da falha; rc=0 → vazio (restaurou)', () => {
-    expect(restaurar(1)).toBe('o pg_restore terminou com erro (rc=1)');
+    // EDGE-R6-01: o motivo diz também que a transação única não aplicou nada.
+    expect(restaurar(1)).toBe('o pg_restore terminou com erro (rc=1); a restauracao roda numa transacao unica: nada foi aplicado e o banco ficou como estava');
     expect(restaurar(0)).toBe('');
   });
 });
