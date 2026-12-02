@@ -15,7 +15,14 @@ import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
 import { configTefEfetiva } from './config-efetiva';
 import { SITUACOES_APTAS, travarVendaDaCobranca } from './reserva-da-venda';
 import { CAMINHO_DO_PAINEL_TEF, exigirSemCobrancaSemVenda, telaAntiga } from './cobranca-sem-venda';
-import { LIMITE_MAXIMO_DA_RESERVA, corpoDaCriacao, loteDoAgente, resultadoDaMaquininha } from './porta-do-tef';
+import {
+  LIMITE_MAXIMO_DA_RESERVA,
+  TAMANHO_DO_NSU,
+  corpoDaCriacao,
+  loteDoAgente,
+  resultadoDaMaquininha,
+  textoNormalizado,
+} from './porta-do-tef';
 
 /** A chave que o PDV gera para cada cobrança (venda + parte + tentativa), antes da primeira requisição (FIN-R3-01). */
 const chaveDaCobranca = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,120}$/.test(chave);
@@ -28,6 +35,13 @@ export function parcelaDaChave(chave: unknown): { venda: string; parte: number }
   const m = /^(.{8,100}):p(\d{1,2}):[A-Za-z0-9_-]{1,40}$/.exec(chave);
   return m ? { venda: m[1], parte: Number(m[2]) } : null;
 }
+
+/**
+ * A cobrança SEM VENDA (sem a chave da venda e sem comanda) que NINGUÉM confirmou ainda fica de fora da releitura e da confirmação do
+ * lote (FIN-R13-01 parcial, rodada 14): ninguém a mandou ao pinpad, e não vai ser agora. Colunas sem tabela: vale em instrução sobre
+ * `pagamento_tef` (o `select` da releitura e o `update` da confirmação).
+ */
+const SEM_VENDA_NAO_CONFIRMADA_FORA = sql`not (chave_venda is null and comanda_id is null and reserva_confirmada_em is null)`;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 @Injectable()
@@ -447,11 +461,17 @@ export class TefService {
       // Só as da LOJA do agente (FIN-R4-03, condição vizinha — rodada 8): o lote é do disco do agente, e o estado recuperado no
       // PC de OUTRA filial (a cópia do disco, a restauração) pedia o mesmo lote — a filial B recebia a cobrança reservada da A e
       // a mandava ao pinpad dela. O mesmo filtro da 1ª reserva vale na releitura e na confirmação.
+      // O LOTE RETOMADO (FIN-R13-01 parcial, rodada 14): a API ANTIGA reservou neste lote uma cobrança SEM VENDA, a resposta se perdeu e
+      // ninguém confirmou o recebimento. A releitura a devolvia, a confirmação a aceitava e o agente chamava o provedor pela 1ª vez — a
+      // negativa liberava a loja sem o gestor. A sem venda AINDA NÃO CONFIRMADA não volta na releitura (a mesma regra da 1ª reserva): fica
+      // `processando`, a loja segue parada e o gestor a cancela no painel. A já confirmada antes (o agente pode estar com o comprovante)
+      // segue como sempre.
       const jaDoLote: any[] = await tx
         .select()
         .from(pagamentoTef)
         .where(
-          sql`${pagamentoTef.tenantId} = ${tenantId} and ${pagamentoTef.status} = 'processando' and ${pagamentoTef.reservaLote} = ${lote} ${daLoja}`,
+          sql`${pagamentoTef.tenantId} = ${tenantId} and ${pagamentoTef.status} = 'processando' and ${pagamentoTef.reservaLote} = ${lote} ${daLoja}
+              and ${SEM_VENDA_NAO_CONFIRMADA_FORA}`,
         )
         .orderBy(pagamentoTef.criadoEm);
       // A REPETIÇÃO do lote devolve o lote ORIGINAL, do mesmo tamanho (FIN-R3-02, reteste da rodada 6): antes, cada repetição
@@ -472,20 +492,61 @@ export class TefService {
     const lista = (Array.isArray(ids) ? ids : []).filter((i) => typeof i === 'string' && /^[0-9a-f-]{36}$/i.test(i)).slice(0, 100);
     if (!lista.length) return { confirmadas: [] as string[] };
     const daLoja = await this.filtroDaLojaDoAgente(tenantId, unidadeId);
-    const r: any[] = await this.db
-      .update(pagamentoTef)
-      .set({ reservaConfirmadaEm: sql`coalesce(${pagamentoTef.reservaConfirmadaEm}, now())` })
-      .where(
-        and(
-          eq(pagamentoTef.tenantId, tenantId),
-          eq(pagamentoTef.reservaLote, lote),
-          eq(pagamentoTef.status, 'processando'),
-          inArray(pagamentoTef.id, lista),
-          sql`true ${daLoja}`,
-        ),
-      )
-      .returning({ id: pagamentoTef.id });
-    return { confirmadas: r.map((x) => x.id) };
+    // A PRIMEIRA CONFIRMAÇÃO de uma cobrança SEM VENDA (FIN-R13-01 parcial, rodada 14): é ela que manda a cobrança ao pinpad. A sem
+    // venda que ninguém confirmou ainda (a do lote retomado — a API antiga a reservou) NÃO é confirmada: 409 com a lista, nada gravado.
+    // A decisão e a gravação numa transação, com as linhas travadas; e a regra também na instrução (V43). A já confirmada antes segue
+    // confirmada (o `coalesce` mantém a hora — a repetição do agente que perdeu a resposta).
+    return this.db.transaction(async (tx: any) => {
+      const doLote: any[] = await tx
+        .select({
+          id: pagamentoTef.id,
+          chaveVenda: pagamentoTef.chaveVenda,
+          comandaId: pagamentoTef.comandaId,
+          reservaConfirmadaEm: pagamentoTef.reservaConfirmadaEm,
+          valor: pagamentoTef.valor,
+          forma: pagamentoTef.forma,
+          status: pagamentoTef.status,
+          criadoEm: pagamentoTef.criadoEm,
+          nsu: pagamentoTef.nsu,
+        })
+        .from(pagamentoTef)
+        .where(
+          and(
+            eq(pagamentoTef.tenantId, tenantId),
+            eq(pagamentoTef.reservaLote, lote),
+            eq(pagamentoTef.status, 'processando'),
+            inArray(pagamentoTef.id, lista),
+            sql`true ${daLoja}`,
+          ),
+        )
+        .orderBy(pagamentoTef.id)
+        .for('update');
+      const semVenda = doLote.filter((p) => p.chaveVenda == null && p.comandaId == null && p.reservaConfirmadaEm == null);
+      if (semVenda.length)
+        throw new ConflictException({
+          message: `Cobrança sem venda ligada neste lote: não vai à maquininha. Um gestor confere em ${CAMINHO_DO_PAINEL_TEF}. Nada foi confirmado.`,
+          code: 'TEF_COBRANCA_SEM_VENDA',
+          details: {
+            cobrancas: semVenda.map((p) => ({ id: p.id, valor: Number(p.valor), forma: p.forma, status: p.status, criadoEm: p.criadoEm, nsu: p.nsu ?? null })),
+            painel: CAMINHO_DO_PAINEL_TEF,
+          },
+        });
+      const r: any[] = await tx
+        .update(pagamentoTef)
+        .set({ reservaConfirmadaEm: sql`coalesce(${pagamentoTef.reservaConfirmadaEm}, now())` })
+        .where(
+          and(
+            eq(pagamentoTef.tenantId, tenantId),
+            eq(pagamentoTef.reservaLote, lote),
+            eq(pagamentoTef.status, 'processando'),
+            inArray(pagamentoTef.id, lista),
+            sql`true ${daLoja}`,
+            SEM_VENDA_NAO_CONFIRMADA_FORA,
+          ),
+        )
+        .returning({ id: pagamentoTef.id });
+      return { confirmadas: r.map((x) => x.id) };
+    });
   }
 
   // Resultado da maquininha reportado pelo agente do edge.
@@ -503,7 +564,9 @@ export class TefService {
     const status = dto.status;
     // A MESMA resposta repetida (FIN-R2-26): o agente manda de novo quando a primeira resposta se perdeu na rede. Ela já
     // está gravada — devolve a linha, sem erro; antes vinha "não está pendente" e o agente não sabia se tinha chegado.
-    const mesma = (x: any) => x.status === status && (x.nsu ?? null) === (dto.nsu ?? null);
+    // Os DOIS lados com a MESMA normalização (FIN-R14-02, V74): o NSU gravado cru pela API antiga (espaços no fim, 65 caracteres) e o
+    // recebido agora. Comprovantes realmente diferentes continuam diferentes.
+    const mesma = (x: any) => x.status === status && textoNormalizado(x.nsu, TAMANHO_DO_NSU) === dto.nsu;
     if (mesma(p)) return p;
     // A SEM VENDA AINDA PENDENTE não recebe resultado (FIN-R13-01, rodada 13): ninguém a mandou ao pinpad (a reserva não a pega mais) —
     // um "negado" a tirava das aptas e liberava a loja sem o gestor. A sem venda já `processando` (reservada antes da atualização)

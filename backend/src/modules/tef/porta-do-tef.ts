@@ -82,18 +82,22 @@ export function idDaCobranca(id: unknown): string {
 }
 
 /**
- * O valor da cobrança: número (o PDV manda `centavos / 100`), finito, maior que zero, até `VALOR_MAXIMO_DA_COBRANCA` e com no máximo
- * duas casas — com mais, 400 (nada de arredondar calado: R$ 25,999 não vira R$ 26,00). Devolve o texto com duas casas.
+ * O valor da cobrança, decidido em CENTAVOS (FIN-R14-03, rodada 14): número (o PDV manda `centavos / 100`), finito, que representa
+ * centavos EXATOS (a mesma tolerância de ponto flutuante do resto do código, 1e-6 de centavo) — com mais casas, 400 (nada de arredondar
+ * calado: R$ 25,999 não vira R$ 26,00) —, de pelo menos 1 centavo e até `VALOR_MAXIMO_DA_COBRANCA`. Antes o "maior que zero" era
+ * conferido ANTES do arredondamento: um número positivo abaixo de 1 centavo (0,000000001) passava e gravava uma cobrança de R$ 0,00.
+ * Devolve o texto com duas casas.
  */
 export function valorDaCobranca(v: unknown): string {
-  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0)
+  if (typeof v !== 'number' || !Number.isFinite(v))
     throw recusa('Valor inválido: informe um número maior que zero.', 'TEF_VALOR_INVALIDO');
-  if (v > VALOR_MAXIMO_DA_COBRANCA)
-    throw recusa(`Valor acima do limite de uma cobrança na maquininha (R$ ${VALOR_MAXIMO_DA_COBRANCA.toFixed(2)}).`, 'TEF_VALOR_INVALIDO');
-  const centavos = v * 100;
-  if (Math.abs(centavos - Math.round(centavos)) > 1e-6)
+  const centavos = Math.round(v * 100);
+  if (Math.abs(v * 100 - centavos) > 1e-6)
     throw recusa('Valor com mais de duas casas decimais: informe em reais e centavos.', 'TEF_VALOR_INVALIDO');
-  return (Math.round(centavos) / 100).toFixed(2);
+  if (centavos < 1) throw recusa('Valor inválido: a cobrança é de pelo menos R$ 0,01.', 'TEF_VALOR_INVALIDO');
+  if (centavos > Math.round(VALOR_MAXIMO_DA_COBRANCA * 100))
+    throw recusa(`Valor acima do limite de uma cobrança na maquininha (R$ ${VALOR_MAXIMO_DA_COBRANCA.toFixed(2)}).`, 'TEF_VALOR_INVALIDO');
+  return (centavos / 100).toFixed(2);
 }
 
 /** A forma: exatamente crédito, débito ou Pix (o PDV sempre manda uma delas). Ausente ou outra → 400 (antes virava crédito calada). */
@@ -165,12 +169,22 @@ export function statusDoSimulador(dto: unknown): 'aprovado' | 'negado' {
  * cobrança que JÁ aconteceu na maquininha.
  */
 function textoDoResultado(v: unknown, campo: string, maximo: number, ignorados: string[]): string | null {
-  if (v == null) return null;
+  if (v != null && typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) ignorados.push(campo);
+  return textoNormalizado(v, maximo);
+}
+
+/** O tamanho máximo do NSU gravado (o resto é cortado — `resultadoDaMaquininha`). */
+export const TAMANHO_DO_NSU = 64;
+
+/**
+ * A normalização de um texto do resultado: o número vira texto, aparado, cortado no máximo, vazio = nulo; o que não é texto nem número
+ * = nulo. A MESMA nos dois lados da comparação (FIN-R14-02, V74): o reenvio do comprovante que a API ANTIGA gravou cru (espaços no fim,
+ * 65 caracteres) é reconhecido como o mesmo — comparar o recebido normalizado com o gravado cru dava 400 e mandava a aprovação à
+ * conciliação manual.
+ */
+export function textoNormalizado(v: unknown, maximo: number): string | null {
   if (typeof v === 'number' && Number.isFinite(v)) v = String(v);
-  if (typeof v !== 'string') {
-    ignorados.push(campo);
-    return null;
-  }
+  if (typeof v !== 'string') return null;
   const t = v.trim().slice(0, maximo);
   return t || null;
 }
@@ -203,7 +217,7 @@ export function resultadoDaMaquininha(dto: unknown): {
   const ignorados = Object.keys(d).filter((k) => !aceitos.includes(k));
   return {
     status: d.status,
-    nsu: textoDoResultado(d.nsu, 'nsu', 64, ignorados),
+    nsu: textoDoResultado(d.nsu, 'nsu', TAMANHO_DO_NSU, ignorados),
     autorizacao: textoDoResultado(d.autorizacao, 'autorizacao', 64, ignorados),
     bandeira: textoDoResultado(d.bandeira, 'bandeira', 64, ignorados),
     mensagem: textoDoResultado(d.mensagem, 'mensagem', 1000, ignorados),
@@ -214,12 +228,16 @@ export function resultadoDaMaquininha(dto: unknown): {
 /** O lote que o agente TEF grava no disco antes de pedir as pendentes (FIN-R3-02) — o `randomUUID()` dele cabe aqui. */
 export const loteDoAgente = (lote: unknown): lote is string => typeof lote === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(lote);
 
-/** O lote da leitura do agente: ausente = o agente antigo; presente, só o formato que o agente gera (antes o inválido caía no antigo). */
+/**
+ * O lote da leitura do agente: AUSENTE = o agente antigo (sem lote); presente, só o formato que o agente gera — inclusive o VAZIO ou só
+ * com espaços (`?lote=`), que é 400 (FIN-R14-04, rodada 14: o vazio caía no caminho do agente antigo, movia uma moderna para
+ * "processando" sem lote e a repetição com o mesmo lote voltava vazia). Antes de qualquer gravação.
+ */
 export function loteDaLeitura(lote: unknown, consulta: unknown): string | null {
   soOsCamposDaRota(consulta, 'pendentes');
-  if (lote === undefined || lote === null || lote === '') return null;
+  if (lote === undefined) return null;
   if (loteDoAgente(lote)) return lote;
-  throw recusa('Lote inválido.', 'TEF_LOTE_INVALIDO');
+  throw recusa('Lote inválido (o parâmetro "lote" veio vazio ou fora do formato).', 'TEF_LOTE_INVALIDO');
 }
 
 /** Os ids da confirmação do lote: lista de uuids, até `IDS_MAXIMOS_NO_LOTE` (antes o inválido era tirado calado e a lista cortada). */
