@@ -170,10 +170,10 @@ descrever('a aprovação da maquininha, a venda e a filial (Postgres)', () => {
 
   it('FIN-R4-03 (rodada 8): na empresa de UMA loja, a releitura do lote e a confirmação seguem valendo (com e sem a loja na cobrança)', async () => {
     const [{ id: semLoja }] = await q(
-      `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em) values ($1, 10, 'debito', 'pendente', now() - interval '2 seconds') returning id`,
+      `insert into pagamento_tef (tenant_id, valor, forma, status, criado_em, chave_venda, parcela) values ($1, 10, 'debito', 'pendente', now() - interval '2 seconds', gen_random_uuid()::text, 0) returning id`,
       [U],
     );
-    const [{ id: daLoja }] = await q(`insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status) values ($1, $2, 12, 'debito', 'pendente') returning id`, [
+    const [{ id: daLoja }] = await q(`insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, chave_venda, parcela) values ($1, $2, 12, 'debito', 'pendente', gen_random_uuid()::text, 0) returning id`, [
       U,
       lojaU,
     ]);
