@@ -93,6 +93,71 @@ descrever('pedido alterado e mudança de endereço do iFood (Postgres)', () => {
     expect(await casos()).toHaveLength(0);
   });
 
+  // INT-R2-04 (auditoria de Integrações, rodada 2; persiste na R3): o detalhe 200 SEM a lista de itens utilizável virava
+  // "Saiu" para TODOS os itens do pedido — a equipe tirava do pacote o que o cliente ainda ia receber.
+  describe('INT-R2-04 — o detalhe sem a lista de itens utilizável', () => {
+    const doisGrupos = async () => {
+      await q(`update pedido_externo set raw = $2::jsonb where id = $1`, [
+        pedidoId,
+        JSON.stringify({ id: PEDIDO, items: [item('a', 'X-Burger', 2), item('b', 'Suco', 1)] }),
+      ]);
+    };
+
+    it('o cenário do auditor: detalhe 200 sem `items` → o caso diz "detalhe incompleto" e NÃO manda tirar nada', async () => {
+      await doisGrupos();
+      detalheDoIfood = { id: PEDIDO, total: { subTotal: 20 } };
+      expect(await ifood.registrarPedidoAlterado(ig, opa())).toEqual({ gravado: true, aberto: true });
+      const cs = await casos();
+      expect(cs).toHaveLength(1);
+      expect(cs[0].mensagem).not.toContain('Saiu:');
+      expect(cs[0].mensagem).toContain('O Regem não conseguiu ler o que mudou: o detalhe de agora veio sem a lista de itens');
+      expect(cs[0].mensagem).toContain('Gestor de Pedidos do iFood');
+      expect(cs[0]).toMatchObject({ prioridade: 'urgente', pedido_id: pedidoId });
+      expect(cs[0].detalhe.alteradoIfood).toMatchObject({ tirados: [], incompleto: 'o detalhe de agora veio sem a lista de itens' });
+      // O mesmo evento repetido não abre outro caso.
+      expect(await ifood.registrarPedidoAlterado(ig, opa())).toEqual({ gravado: true, aberto: false });
+    });
+
+    it('detalhe parcial (um item sem a quantidade), lista vazia ou item sem identificação: incompleto, nada de "Saiu"', async () => {
+      await doisGrupos();
+      const parciais = [
+        { items: [item('a', 'X-Burger', 1), { id: 'b', uniqueId: 'b', name: 'Suco' }] },
+        { items: [] },
+        { items: [{ name: 'X-Burger', quantity: 1 }, item('b', 'Suco', 1)] },
+        { items: 'não é lista' },
+      ];
+      for (const [i, det] of parciais.entries()) {
+        detalheDoIfood = { id: PEDIDO, ...det };
+        expect(await ifood.registrarPedidoAlterado(ig, opa(`ev-parcial-${i}`))).toEqual({ gravado: true, aberto: true });
+      }
+      const cs = await casos();
+      expect(cs).toHaveLength(parciais.length);
+      for (const c of cs) {
+        expect(c.mensagem).not.toContain('Saiu:');
+        expect(c.detalhe.alteradoIfood.tirados).toEqual([]);
+      }
+      expect(cs.map((c) => c.detalhe.alteradoIfood.incompleto)).toEqual([
+        'o detalhe de agora veio com um item sem a quantidade',
+        'o detalhe de agora veio com a lista de itens vazia',
+        'o detalhe de agora veio com um item sem identificação',
+        'o detalhe de agora veio sem a lista de itens',
+      ]);
+    });
+
+    it('controle: com UM item realmente removido, o caso lista só ele (e a quantidade zero conta como tirado)', async () => {
+      await doisGrupos();
+      detalheDoIfood = { id: PEDIDO, items: [item('a', 'X-Burger', 2)] };
+      expect(await ifood.registrarPedidoAlterado(ig, opa())).toEqual({ gravado: true, aberto: true });
+      detalheDoIfood = { id: PEDIDO, items: [item('a', 'X-Burger', 2), item('b', 'Suco', 0)] };
+      expect(await ifood.registrarPedidoAlterado(ig, opa('ev-zero'))).toEqual({ gravado: true, aberto: false }); // o mesmo que saiu: mesma chave
+      const cs = await casos();
+      expect(cs).toHaveLength(1);
+      expect(cs[0].mensagem).toContain('Saiu: 1× Suco.');
+      expect(cs[0].mensagem).not.toContain('X-Burger');
+      expect(cs[0].detalhe.alteradoIfood).toMatchObject({ incompleto: null, tirados: [{ id: 'b', nome: 'Suco', quantidade: 1, pedido: 1 }] });
+    });
+  });
+
   it('DAR: caso urgente que manda responder no Gestor do iFood, sem o endereço; uma vez por evento', async () => {
     const dar = { id: 'ev-dar', code: 'DAR', orderId: PEDIDO, metadata: { address: { streetName: 'Rua Secreta', number: '10' } } };
     expect(await ifood.registrarPedidoDeEndereco(ig, dar)).toEqual({ gravado: true, aberto: true });
