@@ -53,6 +53,7 @@ import {
 import { imprimirRedeComEstado, estadoParaAnotar } from './impressora-estado.mjs';
 import { carregarEnvArquivo } from './decifrar-env.mjs';
 import { comMarcaDeReimpressao, naVezDaImpressora, resumoDoCupom } from './impressao-fila.mjs';
+import { conteudoDoTesteDaEstacao } from './comando-imprimir.mjs';
 import { NOME_DO_SERVIDOR, acharServidor, ehIpv4, enderecoDigitado, enderecosDaRede, hostsComServidor, ipNoHosts } from './achar-servidor.mjs';
 
 const EDGE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -622,6 +623,7 @@ function gravarEnderecoNoEnv(host) {
 
 // ===== O QUE O PAINEL DO PC MOSTRA (o ícone na bandeja) =====
 let impressorasDaEstacao = []; // vem na resposta da batida: as impressoras ligadas nesta estação
+let modeloDaEtiquetaDaEstacao = null; // IMP-R6-06: o modelo da etiqueta da empresa, na mesma batida (o teste da etiquetadora)
 const ultimoDe = new Map(); // equipamentoId → o último cupom que saiu nela ("Reimprimir o último")
 const recentes = []; // os últimos 30 cupons desta estação, o mais novo primeiro
 let retidos = []; // fila ANTIGA (mig 326): mais de 10 min, esperando a decisão de quem está no PC
@@ -843,6 +845,7 @@ async function bater() {
       // A lista de uma leitura pedida DEPOIS já foi aplicada: ela é a mais nova (true — a lista que vale está em uso).
       if (ordemDaLista.aplicar(vez)) {
         impressorasDaEstacao = r.json.impressoras;
+        modeloDaEtiquetaDaEstacao = r.json.modeloEtiqueta ?? null; // IMP-R6-06: o modelo da etiqueta da empresa (o teste da etiquetadora)
         impressorasEm = relogioMonotono();
       }
       return true;
@@ -990,19 +993,17 @@ async function enviarUmaAgora(alvo, equipamentoId, conteudo) {
   return { incerta: !!r.incerta, detalhe: r.incerta ? r.detalhe ?? null : null };
 }
 
+// IMP-R6-06 (rodada 6): o teste montava sempre um cupom de texto — a etiquetadora ZPL/EPL recebia ESC/POS e o ícone dizia "Página
+// de teste enviada". Agora bate ANTES (a configuração ATUAL da impressora e o modelo da etiqueta da empresa, como o "Reimprimir o
+// último": a desativada ou desligada desta estação não testa) e o conteúdo sai pela MESMA escolha do painel e do Mister
+// (`conteudoDoTesteDaEstacao`): a etiquetadora recebe a etiqueta de teste no modelo da empresa.
 async function testarImpressora(id) {
+  const batidaOk = await bater();
+  const decisao = alvoDaReimpressaoOuRecusa({}, impressorasDaEstacao, id, { batidaOk, listaEm: impressorasEm, agora: relogioMonotono() });
+  if (decisao.recusa) throw new Error(decisao.recusa);
   const imp = daEstacao(id);
-  if (!imp) throw new Error('Esta impressora não está ligada nesta estação.');
-  const hora = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const conteudo = [
-    '@CB TESTE DE IMPRESSAO',
-    `@C ${process.env.ESTACAO_NOME || 'Estacao de impressao'}`,
-    `Impressora: ${imp.nome}`,
-    `PC: ${MAQUINA}`,
-    `Hora: ${hora}`,
-    '',
-  ].join('\n');
-  const w = await enviarUma(imp, id, conteudo);
+  const conteudo = conteudoDoTesteDaEstacao(imp, modeloDaEtiquetaDaEstacao, { estacao: process.env.ESTACAO_NOME, maquina: MAQUINA });
+  const w = await enviarUma(decisao.alvo, id, conteudo);
   registrar({ id: `teste-${Date.now()}`, impressora: imp.nome, conteudo: `Teste de impressão\n${imp.nome}` }, w?.incerta ? 'incerto' : 'teste');
   return { ok: true, ...(w?.incerta ? { incerta: true, detalhe: w.detalhe } : {}) };
 }

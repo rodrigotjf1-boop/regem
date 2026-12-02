@@ -2319,14 +2319,17 @@ export class ProducaoPedidoService {
     }
     // As impressoras ligadas nesta estação — o painel do PC mostra cada uma, mesmo antes do
     // primeiro cupom (teste, pausar). Só o que a estação precisa para imprimir; nada de token.
+    // IMP-R6-06 (rodada 6): com o que o "Testar" do ícone precisa para escolher o documento como o painel e o Mister (a etiquetadora
+    // recebe a etiqueta de teste): o que cada uma faz e o modelo da etiqueta da empresa (`modeloEtiqueta`, o mesmo do painel).
     const r: any = await this.db.execute(sql`
       select e.id, e.nome, e.conexao, e.host, e.porta, e.dispositivo, e.largura, e.codepage,
-             e.linguagem_etiqueta as linguagem
+             e.linguagem_etiqueta as linguagem, e.faz_etiqueta as "fazEtiqueta", e.faz_cupom as "fazCupom",
+             e.faz_producao as "fazProducao"
         from equipamento e
        where e.tenant_id = ${tenantId} and e.estacao_id = ${estacaoId}::uuid
          and e.tipo = 'impressora' and e.ativo
        order by e.nome`);
-    return { ok: true, impressoras: r.rows ?? r };
+    return { ok: true, impressoras: r.rows ?? r, modeloEtiqueta: await this.modeloDaEtiqueta(tenantId) };
   }
 
   // ===== Fila ANTIGA da estação (mig 326, decisão do dono 15/10/2026) =====

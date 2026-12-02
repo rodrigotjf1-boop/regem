@@ -412,6 +412,34 @@ export async function modeloDaEtiqueta(query, tenantId) {
   }
 }
 
+/**
+ * O TESTE PELO ÍCONE DA ESTAÇÃO (IMP-R6-06, rodada 6): o "Testar" da bandeja montava sempre um cupom de TEXTO — a Zebra e a Argox
+ * recebiam ~190 bytes de ESC/POS (ESC @) e a estação respondia "Página de teste enviada", enquanto o painel e o Mister já mandavam a
+ * etiqueta. Agora a MESMA escolha deles: a impressora dedicada a etiquetas (`ehDeEtiqueta`) recebe a etiqueta de teste com o modelo
+ * da empresa (`etiquetaDeTeste`, a cópia comparada com a API); a de cupom, o teste de texto de sempre. `imp` = a impressora como a
+ * batida da estação a traz (`linguagem`, `fazEtiqueta`, `fazCupom`, `fazProducao`); `modelo` = o `modeloEtiqueta` da batida (sem ele —
+ * servidor antigo —, o padrão do montador, 40x40).
+ */
+export function conteudoDoTesteDaEstacao(imp, modelo, { estacao, maquina, quando = new Date() } = {}) {
+  const comoNoPainel = {
+    nome: imp?.nome ?? null,
+    linguagemEtiqueta: imp?.linguagemEtiqueta ?? imp?.linguagem ?? null,
+    fazEtiqueta: imp?.fazEtiqueta,
+    fazCupom: imp?.fazCupom,
+    fazProducao: imp?.fazProducao,
+  };
+  if (ehDeEtiqueta(comoNoPainel)) return etiquetaDeTeste(modelo ?? null, comoNoPainel, hojeNaOperacao(quando));
+  const hora = quando.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return [
+    '@CB TESTE DE IMPRESSAO',
+    `@C ${estacao || 'Estacao de impressao'}`,
+    `Impressora: ${imp?.nome ?? '(sem nome)'}`,
+    `PC: ${maquina ?? ''}`,
+    `Hora: ${hora}`,
+    '',
+  ].join('\n');
+}
+
 /** O texto da via de teste mandada pela nuvem (o mesmo de antes). */
 export function conteudoDoTeste(p, quando = new Date()) {
   const linha = '-'.repeat(Number(p?.largura) === 58 ? 32 : 48);
