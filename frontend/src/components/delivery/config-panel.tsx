@@ -27,6 +27,7 @@ import { PedirAvaliacao } from '@/components/delivery/pedir-avaliacao';
 import { NotaDoPedido } from '@/components/delivery/nota-do-pedido';
 import { AjustesDoAtendimento } from '@/components/atendimento/ajustes-do-atendimento';
 import { localizacaoAtual, geocodificar, mapaEmbedUrl } from '@/lib/geo';
+import { mensagemDaExportacao99 } from '@/lib/exportacao-99';
 import { INDICADO_PARA, ROTULO_TEMPLATE, TEMPLATES, templateDe } from '@/components/loja/cardapio/tipos-template';
 import { FraseDeCautela } from '@/components/delivery/frase-de-cautela';
 import { PedidoAgendadoAjustes } from '@/components/delivery/pedido-agendado-ajustes';
@@ -1901,18 +1902,9 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
     setF99Msg('Exportando cardápio do Regem pro 99Food…');
     try {
       const r: any = await api.food99ExportarCatalogo();
-      // O que ficou de fora (INT-R1-16/17): sem código PDV, fora da 99 e esgotado ou pausado — estes ficam indisponíveis lá.
-      const f = r?.deFora ?? {};
-      const fora = [
-        f.semCodigo ? `${f.semCodigo} sem código PDV` : '',
-        f.foraDa99 ? `${f.foraDa99} sem a marca "Está na 99"` : '',
-        f.indisponiveis ? `${f.indisponiveis} esgotados ou pausados na 99` : '',
-      ].filter(Boolean);
-      setF99Msg(
-        `Cardápio exportado: ${r?.produtos ?? 0} itens em ${r?.categorias ?? 0} categorias.` +
-          (fora.length ? ` Ficaram de fora: ${fora.join(', ')}.` : '') +
-          (r?.pausadosNa99 === null ? ' Não deu para deixar indisponíveis na 99 os que ficaram de fora — exporte de novo.' : ''),
-      );
+      // O que ficou de fora (INT-R1-16/17) e quantos deles a 99 confirmou indisponíveis, com o que fica para a próxima
+      // tentativa (INT-R2-10) — a frase sai de `lib/exportacao-99.ts` (o `check:catalogo` confere).
+      setF99Msg(mensagemDaExportacao99(r));
     } catch (e: any) {
       setF99Msg('Erro ao exportar: ' + (e?.message ?? ''));
     } finally {
