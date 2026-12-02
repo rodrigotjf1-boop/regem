@@ -49,7 +49,9 @@ export function contatoDa99(raw: unknown): ContatoDa99 {
   const localizador = digitos(end?.locator);
   return {
     celular: celularOk ? `+${ddi} ${foneD}` : null,
-    virtual: v.length >= 10 && v.length <= 11 ? `+${ddi} ${v}` : null,
+    // Com o DDD (10–11 dígitos), com o código do país; o de 8 dígitos (4004/4020…, o exemplo da retirada na doc "Get Order
+    // Details") é nacional e se disca sem DDD nem código do país.
+    virtual: v.length >= 10 && v.length <= 11 ? `+${ddi} ${v}` : v.length === 8 ? v : null,
     localizador: localizador || null,
   };
 }
