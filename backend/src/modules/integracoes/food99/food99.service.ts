@@ -11,6 +11,15 @@ import {
 import { lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
 import { situacaoDa99, situacaoVelha, type SituacaoNoCanal } from './situacao-99';
 import { conciliarPausaDa99, PausaDaExportacao99, selecaoDaExportacao99 } from './food99-catalogo.regras';
+import {
+  pegarPosseDaExportacao,
+  perdeuAVezNa99,
+  POSSE_99_SEGURAR_INCERTO_SEGUNDOS,
+  type PosseDaExportacao,
+  reconciliarDepoisDaExportacao,
+  renovarPosseDaExportacao,
+  soltarPosseDaExportacao,
+} from './food99-posse';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
@@ -1668,6 +1677,48 @@ export class Food99Service {
     if (!ig) throw new BadRequestException('Conecte o 99Food primeiro (salve as credenciais).');
     const tk = await this.authToken(ig);
     if (!tk) throw new BadRequestException('Sem auth_token do 99Food.');
+    // INT-R4-05 (auditoria de Integrações R4 — resíduo do INT-R2-07): a exportação lia o cardápio (R$ 25), a fila mandava o
+    // R$ 34 e ficava "aplicado", e o upload chegava depois com o R$ 25. Agora ela usa a MESMA posse por loja da fila
+    // (`food99-posse.ts`): pega a loja ANTES de ler (esperando o lote em curso da fila), renova antes de cada chamada à 99 e
+    // solta no fim — o que mudou no meio sai pela fila depois dela, com o valor de agora.
+    const posse = await pegarPosseDaExportacao(this.db, ig.id);
+    let mandou = false; // alguma chamada que escreve na 99 saiu
+    let incerto = false; // o upload saiu sem resposta (pode chegar à 99 depois): a loja fica segura mais um pouco
+    try {
+      return await this.exportarComPosse(tenantId, ig, tk, posse, {
+        mandou: () => {
+          mandou = true;
+        },
+        incerto: () => {
+          incerto = true;
+        },
+      });
+    } finally {
+      const aindaDela = await soltarPosseDaExportacao(this.db, ig.id, tenantId, posse.dono, incerto ? { segurarSegundos: POSSE_99_SEGURAR_INCERTO_SEGUNDOS } : {}).catch(
+        (e: any) => {
+          this.logger.warn(`exportarCatalogo tenant=${tenantId}: soltar a posse da loja falhou (${e?.message ?? e}) — ela vence sozinha`);
+          return true;
+        },
+      );
+      // RESULTADO INCERTO: a posse se perdeu no meio (a fila pode ter mandado à loja enquanto o upload ia) — o que a fila
+      // marcou depois da leitura e já deu por feito sai de novo.
+      if (mandou && !aindaDela) {
+        const n = await reconciliarDepoisDaExportacao(this.db, ig.id, posse.desde).catch(() => 0);
+        this.logger.warn(`exportarCatalogo tenant=${tenantId}: a posse da loja venceu no meio — ${n} envio(s) da fila voltam a sair`);
+      }
+    }
+  }
+
+  /** O corpo do "Exportar catálogo", já com a posse da loja (INT-R4-05) — renovada antes de cada chamada à 99. */
+  private async exportarComPosse(
+    tenantId: string,
+    ig: IntegFood99,
+    tk: string,
+    posse: PosseDaExportacao,
+    marcar: { mandou: () => void; incerto: () => void },
+  ): Promise<Awaited<ReturnType<Food99Service['exportarCatalogo']>>> {
+    // Antes de cada chamada que escreve na 99: a posse ainda é desta exportação (e com folga), senão não manda.
+    const aindaMinha = () => renovarPosseDaExportacao(this.db, ig.id, posse.dono);
     const { categorias, produtos } = await this.delivery.lerCatalogoParaExport(tenantId, '99food', {
       comPausados: true,
       unidadeId: ig.unidadeId,
@@ -1692,6 +1743,8 @@ export class Food99Service {
     // Agora só a pausa vai: sem produto, o upload NÃO sai (um cardápio vazio não é mandado — o Regem nunca apaga item da 99),
     // e a resposta traz a confirmação de cada código.
     if (!prods.length) {
+      if (!(await aindaMinha())) throw perdeuAVezNa99();
+      marcar.mandou();
       const pausa = await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa);
       this.logger.log(`exportarCatalogo tenant=${tenantId}: nenhum produto a enviar; de fora: ${JSON.stringify(deFora)}`);
       return { categorias: 0, produtos: 0, deFora, pausadosNa99: pausa.pausadosNa99, pausa: pausa.pausa };
@@ -1712,11 +1765,14 @@ export class Food99Service {
       ...(p.descricao ? { short_desc: String(p.descricao).slice(0, 300) } : {}),
     }));
     const body = JSON.stringify({ auth_token: tk, menus, categories, items, modifier_groups: [] });
+    if (!(await aindaMinha())) throw perdeuAVezNa99();
+    marcar.mandou();
     const res = await fetchExterno(`${BASE}/v3/item/item/upload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
     }).catch(() => null);
+    if (!res) marcar.incerto(); // sem resposta: o upload pode ter chegado à 99 (a fila espera mais um pouco)
     const j: any = res ? await res.json().catch(() => ({ errno: -1 })) : { errno: -1 };
     if (j?.errno !== 0) {
       this.logger.warn(`exportarCatalogo errno=${j?.errno}: ${JSON.stringify(j).slice(0, 200)}`);
@@ -1724,7 +1780,10 @@ export class Food99Service {
     }
     // O que não foi e a 99 já tenha fica indisponível lá (doc 1969) — como no envio item a item, nunca apagado. Falha
     // aqui não desfaz o upload: vai ao log e a resposta diz o que não deu (`pausa.pendentes`; `pausadosNa99: null`).
-    const { pausadosNa99, pausa } = await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa);
+    // Sem a posse (INT-R4-05) a pausa não sai: todos pendentes, e a frase da tela pede para exportar de novo.
+    const { pausadosNa99, pausa } = (await aindaMinha())
+      ? await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa)
+      : { pausadosNa99: sel.pausarLa.length ? null : 0, pausa: conciliarPausaDa99(sel.pausarLa, null) };
     this.logger.log(
       `exportarCatalogo tenant=${tenantId}: ${categories.length} cat, ${items.length} itens; de fora: ${JSON.stringify(deFora)}`,
     );

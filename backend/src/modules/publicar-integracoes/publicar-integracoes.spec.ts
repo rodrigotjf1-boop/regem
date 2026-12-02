@@ -98,8 +98,27 @@ describe('regras do "Publicar nas integrações" (sem banco)', () => {
       'gogem',
       'porta:farol',
     ]);
-    expect(resumoDoPublicar([linhaDoGogemPublicado({ erro: 'x' })])).toBe('Publicado, menos em: GoGeM (totem).');
+    // INT-R4-13: o GoGeM sozinho fora = nada foi publicado (antes: "Publicado, menos em: GoGeM (totem).").
+    expect(resumoDoPublicar([linhaDoGogemPublicado({ erro: 'x' })])).toBe('Nada foi publicado: GoGeM (totem) não recebeu o pedido. Tente de novo em instantes.');
     expect(resumoDoPublicar([linhaDoGogemPublicado({ ok: true, alterados: 1 })])).toBe('Publicado nas integrações.');
+  });
+
+  it('INT-R4-13: o pedido de ler de novo que não entrou — a linha do Farol diz que falhou e o resumo não diz "Publicado"', () => {
+    const farol = { cliente: 'farol', comAviso: true, pausado: false, ultimoAviso: null };
+    const falhou = linhaDoLeitor(farol, 'falhou');
+    expect(falhou).toMatchObject({ chave: 'porta:farol', tom: 'problema', publicacao: 'falhou' });
+    expect(falhou.frase).toMatch(/Não deu para pedir a leitura de novo/);
+    expect(resumoDoPublicar([falhou])).toBe('Nada foi publicado: Farol não recebeu o pedido. Tente de novo em instantes.');
+    // Com outro destino que recebeu: o parcial.
+    expect(resumoDoPublicar([linhaDoGogemPublicado({ ok: true, alterados: 2 }), falhou])).toBe('Publicado, menos em: Farol.');
+    // Os dois fora.
+    expect(resumoDoPublicar([linhaDoGogemPublicado({ erro: 'x' }), falhou])).toBe(
+      'Nada foi publicado: GoGeM (totem), Farol não receberam o pedido. Tente de novo em instantes.',
+    );
+    // O que deu certo e a situação sem "Publicar" não mudam.
+    expect(linhaDoLeitor(farol, true)).toMatchObject({ tom: 'ok', publicacao: 'feita' });
+    expect(linhaDoLeitor(farol).publicacao).toBeUndefined();
+    expect(resumoDoPublicar([linhaDoLeitor(farol, true)])).toBe('Publicado nas integrações.');
   });
 });
 
@@ -305,7 +324,8 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
     };
     const falha = await svc.publicar(t, us[0]);
     expect(falha.linhas[0]).toMatchObject({ tom: 'problema', frase: 'Não foi possível conectar ao GoGeM (ENOTFOUND api.gogem.com.br).' });
-    expect(falha.resumo).toBe('Publicado, menos em: GoGeM (totem).');
+    // INT-R4-13: o GoGeM era o único destino — nada foi publicado.
+    expect(falha.resumo).toBe('Nada foi publicado: GoGeM (totem) não recebeu o pedido. Tente de novo em instantes.');
   });
 
   it('Farol (lê cardápio e fichas): avisado sozinho; o Publicar anota catálogo e fichas na fila da 316, da loja em uso', async () => {
@@ -326,6 +346,61 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
       { unidade_id: us[0], recurso: 'catalogo' },
       { unidade_id: us[0], recurso: 'fichas' },
     ]);
+  });
+
+  it('INT-R4-13: o Farol é o único destino e o Postgres recusa (transitório) as marcas de releitura — a resposta diz que falhou, o parcial com o GoGeM se preserva', async () => {
+    const { t, us } = await empresa();
+    const tk = await token(t, us[0], 'farol', ['catalogo.ler', 'fichas.ler']);
+    await aviso(tk, t, us[0], 'farol', { ultimo: true });
+    const marcas = async () => Number((await q(`select count(*)::int as n from integracao_retrato_mudanca where tenant_id = $1`, [t]))[0].n);
+    // A recusa de verdade, no Postgres (só no schema deste teste): a gravação das marcas desta empresa falha com 40001.
+    const recusar = async (sim: boolean) => {
+      await publico.query(`
+        create or replace function ${SCHEMA}.recusar_marca() returns trigger language plpgsql as $f$
+        begin
+          if new.tenant_id = '${t}'::uuid and ${sim ? 'true' : 'false'} then
+            raise exception 'could not serialize access due to concurrent update' using errcode = '40001';
+          end if;
+          return new;
+        end $f$;
+        create or replace trigger trg_recusar_marca before insert on ${SCHEMA}.integracao_retrato_mudanca
+          for each row execute function ${SCHEMA}.recusar_marca();`);
+    };
+    try {
+      // Antes da recusa: o clique grava as duas marcas.
+      const antes = await svc.publicar(t, us[0]);
+      expect([antes.linhas[0].tom, antes.resumo, await marcas()]).toEqual(['ok', 'Publicado nas integrações.', 2]);
+
+      await recusar(true);
+      const r = await svc.publicarDaTela(t, us[0], { id: randomUUID(), perfil: 'gerente' });
+      // Antes: "Publicado nas integrações." com o Farol verde e ZERO marcas novas.
+      expect(await marcas()).toBe(2);
+      expect(r.linhas.map((l) => [l.chave, l.tom, l.publicacao])).toEqual([['porta:farol', 'problema', 'falhou']]);
+      expect(r.resumo).toBe('Nada foi publicado: Farol não recebeu o pedido. Tente de novo em instantes.');
+      // A auditoria registra o que o destino recebeu de fato.
+      expect(auditados[auditados.length - 1]?.detalhe).toEqual({ resultados: [{ integracao: 'porta:farol', tom: 'problema', publicacao: 'falhou' }] });
+
+      // Com outro destino (o GoGeM) que recebeu: o resultado parcial.
+      await gogemRegistrado(t);
+      const parcial = await svc.publicar(t, us[0]);
+      expect(parcial.linhas.map((l) => [l.chave, l.publicacao])).toEqual([
+        ['gogem', 'feita'],
+        ['porta:farol', 'falhou'],
+      ]);
+      expect(parcial.resumo).toBe('Publicado, menos em: Farol.');
+      expect(await marcas()).toBe(2);
+
+      // Depois da recusa: o mesmo clique grava as duas marcas de novo.
+      await recusar(false);
+      const depois = await svc.publicar(t, us[0]);
+      expect([depois.linhas.find((l) => l.chave === 'porta:farol')?.publicacao, depois.resumo, await marcas()]).toEqual([
+        'feita',
+        'Publicado nas integrações.',
+        4,
+      ]);
+    } finally {
+      await publico.query(`drop trigger if exists trg_recusar_marca on ${SCHEMA}.integracao_retrato_mudanca`).catch(() => {});
+    }
   });
 
   it('a régua da porta: token revogado não conta; aviso pausado vira problema; sem aviso, nada se anota', async () => {
@@ -370,7 +445,7 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
         atorId: ator.id,
         atorPerfil: 'gerente',
         acao: 'publicou_nas_integracoes',
-        detalhe: { resultados: [{ integracao: 'gogem', tom: 'ok' }] },
+        detalhe: { resultados: [{ integracao: 'gogem', tom: 'ok', publicacao: 'feita' }] },
       }),
     ]);
   });

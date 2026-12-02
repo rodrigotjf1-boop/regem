@@ -71,7 +71,8 @@ export class PublicarIntegracoesService {
       acao: 'publicou_nas_integracoes',
       entidadeTipo: 'cardapio',
       entidadeId: null,
-      detalhe: { resultados: r.linhas.map((l) => ({ integracao: l.chave, tom: l.tom })) },
+      // O que cada destino recebeu de fato (INT-R4-13): `publicacao` só nas linhas que o botão aciona.
+      detalhe: { resultados: r.linhas.map((l) => ({ integracao: l.chave, tom: l.tom, ...(l.publicacao ? { publicacao: l.publicacao } : {}) })) },
     });
     return r;
   }
@@ -130,17 +131,21 @@ export class PublicarIntegracoesService {
       }
     }
 
+    // INT-R4-13 (auditoria de Integrações R4): o pedido de ler de novo é o que o "Publicar" faz por quem recebe aviso. Se a
+    // gravação não entra, a linha de cada um diz que falhou (antes: verde, "Avisado sozinho…", e o resumo "Publicado nas
+    // integrações." com zero marcas na fila).
     const comAviso = leitores.filter((l) => l.comAviso);
-    let pedido = false;
+    let pedido: boolean | 'falhou' = false;
     if (comAviso.length) {
       try {
         await this.pedirLeituraDeNovo(tenantId, unidadeId);
         pedido = true;
       } catch (e: any) {
+        pedido = 'falhou';
         this.log.warn(`pedido de leitura do cardápio (empresa ${tenantId}): ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
       }
     }
-    for (const l of leitores) ls.push(linhaDoLeitor(l, pedido && l.comAviso));
+    for (const l of leitores) ls.push(linhaDoLeitor(l, l.comAviso ? pedido : false));
 
     const ordenadas = ordenarLinhas(ls);
     return { linhas: ordenadas, podePublicar: podePublicar(ordenadas, leitores), semConexao: false, resumo: resumoDoPublicar(ordenadas) };
@@ -237,11 +242,18 @@ export class PublicarIntegracoesService {
     }));
   }
 
-  /** "Leia de novo": a mesma anotação que os gatilhos da 316 fazem; o job dos avisos carimba e manda. */
+  /**
+   * "Leia de novo": a mesma anotação que os gatilhos da 316 fazem; o job dos avisos carimba e manda. Só conta como feito
+   * com as DUAS marcas devolvidas pela gravação (INT-R4-13) — senão rejeita, e a linha diz que não foi.
+   */
   async pedirLeituraDeNovo(tenantId: string, unidadeId: string | null): Promise<void> {
-    await this.db.execute(sql`
+    const r: any = await this.db.execute(sql`
       insert into integracao_retrato_mudanca (tenant_id, unidade_id, recurso)
-      values (${tenantId}::uuid, ${unidadeId}::uuid, 'catalogo'), (${tenantId}::uuid, ${unidadeId}::uuid, 'fichas')`);
+      values (${tenantId}::uuid, ${unidadeId}::uuid, 'catalogo'), (${tenantId}::uuid, ${unidadeId}::uuid, 'fichas')
+      returning recurso`);
+    const gravadas = linhas(r).map((l) => String(l.recurso));
+    if (!gravadas.includes('catalogo') || !gravadas.includes('fichas'))
+      throw new Error(`o pedido de ler de novo gravou ${gravadas.length} de 2 marcas`);
   }
 
   // ── Servidor da loja → nuvem ────────────────────────────────────────────────────────
