@@ -1425,9 +1425,11 @@ export class Food99Service {
     }
     const c = lerCancelamentoParcial(detalhe);
     if (c.cancelado) {
+      // O parcial que tira TUDO é um cancelamento: vai pelo MESMO encerramento do `orderCancel` (INT-R1-06, rodada 3) — o
+      // pedido ainda fora do Regem pede o reenvio, e o "adiado" do servidor da loja também. Antes ia direto ao reflexo, que
+      // devolve "ignorado" sem o pedido: a 99 recebia errno 0 e o cancelamento se perdia.
       this.logger.log(`orderPartialCancel ${orderId}: a 99 cancelou o pedido inteiro (ou não sobrou item) — cancelando`);
-      await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'cancelado');
-      return true;
+      return this.refletirFimDoPedido(ig, orderId, 'cancelado');
     }
     if (c.incompleto) this.logger.warn(`orderPartialCancel ${orderId}: o detalhe veio sem a quantidade de algum item — o pedido segue ativo, caso na central`);
     const r = await registrarCancelamentoParcial(this.db, (e: string, d: any) => this.events?.emit(e, d), ig, orderId, c);
@@ -1454,7 +1456,10 @@ export class Food99Service {
     // cancelamento ou a conclusão chegou primeiro, ou o aviso do pedido novo veio atrasado. Antes o pedido entrava "novo"
     // e podia ser aceito (venda, cozinha, via) depois que a 99 já o tinha encerrado. Agora entra sem o aceite automático e
     // recebe o fim pelo caminho de sempre (o cancelado não vira venda; o concluído vira venda e conclui, como no iFood).
-    const fim = situacaoFinal99(order);
+    // O detalhe ainda em andamento (200) com TODAS as unidades devolvidas e as quantidades completas também é o fim
+    // (INT-R1-06, rodada 3): o parcial que tirou tudo chegou antes do pedido — sem isto, com o aceite manual, o pedido
+    // ficava "novo". A régua é a do aviso parcial (`lerCancelamentoParcial`): o detalhe incompleto nunca encerra (INT-R1-23).
+    const fim = situacaoFinal99(order) ?? (lerCancelamentoParcial(order).cancelado ? 'cancelado' : null);
     await this.delivery.ingest(
       ig.tenantId,
       unidadeId,

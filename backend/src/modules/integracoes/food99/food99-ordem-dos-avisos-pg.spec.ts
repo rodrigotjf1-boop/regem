@@ -222,6 +222,53 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
     });
   });
 
+  describe('INT-R1-06 (rodada 3) — o parcial que tira TUDO chega antes do pedido', () => {
+    // O cenário do auditor: o `orderPartialCancel` chega antes do `orderNew`, com o detalhe em 200 e TODAS as unidades
+    // devolvidas. Antes: errno 0 sem pedido para cancelar; e o `orderNew` de depois (aceite manual) deixava o pedido "novo" —
+    // só o reenvio forçado do parcial o cancelava.
+    const tudoDevolvido = () => ({
+      order_id: PEDIDO,
+      status: 200,
+      order_items: [
+        { mdu_id: 'A1', name: 'Marmita', amount: 1, submit_refund_amount: 1 },
+        { mdu_id: 'B2', name: 'Suco', amount: 2, submit_refund_amount: 2 },
+      ],
+      price: { refund_price: 3500 },
+    });
+
+    it('o parcial de tudo antes do pedido: a 99 reenvia; o orderNew com tudo devolvido entra SEM aceite automático e cancelado', async () => {
+      detalheDa99 = tudoDevolvido();
+      const r1 = await food99.processarWebhook(aviso('orderPartialCancel'));
+      expect(r1.errno).not.toBe(0); // antes: errno 0 ("ok") sem pedido para cancelar
+      expect(chamadas).toEqual([]);
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest:sem-aceite-automatico', 'refletir:cancelado']); // antes: ['ingest'] — ficava "novo"
+      chamadas.length = 0;
+      // o reenvio do parcial acha o pedido e segue pelo cancelamento de sempre
+      expect(await food99.processarWebhook(aviso('orderPartialCancel'))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:cancelado']);
+      expect(await q(`select 1 from atendimento_chamado where tenant_id = $1`, [T])).toHaveLength(0);
+    });
+
+    it('controle: sobrou um suco (2, saiu 1) — o orderNew entra como sempre e o parcial abre o caso, sem cancelar', async () => {
+      detalheDa99 = tudoDevolvido();
+      detalheDa99.order_items[1].submit_refund_amount = 1;
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest']);
+      chamadas.length = 0;
+      expect(await food99.processarWebhook(aviso('orderPartialCancel'))).toEqual(ok);
+      expect(chamadas).toEqual([]);
+      expect(await q(`select 1 from atendimento_chamado where tenant_id = $1`, [T])).toHaveLength(1);
+    });
+
+    it('controle: tudo devolvido mas o detalhe sem a quantidade de um item (incompleto) — o orderNew NÃO cancela (INT-R1-23)', async () => {
+      detalheDa99 = tudoDevolvido();
+      delete detalheDa99.order_items[1].amount;
+      expect(await food99.processarWebhook(aviso('orderNew'))).toEqual(ok);
+      expect(chamadas).toEqual(['ingest']);
+    });
+  });
+
   describe('INT-R1-23 — o cancelamento parcial com o detalhe incompleto', () => {
     it('o suco sem a quantidade pedida: o pedido NÃO é cancelado inteiro; o caso diz que o detalhe veio incompleto', async () => {
       await food99.processarWebhook(aviso('orderNew'));
