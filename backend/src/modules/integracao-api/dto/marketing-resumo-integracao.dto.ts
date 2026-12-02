@@ -188,7 +188,7 @@ export class VendasNoPeriodo {
 export class ProdutoDestacado {
   @ApiPropertyOptional({ type: String, nullable: true, description: 'O id do produto no Regem, quando o Liame sabe.' })
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   produto_id?: string | null;
   @ApiProperty({ description: 'O nome do produto (até 80).' }) @IsTextoSeguro(80) nome!: string;
   @ObjetoDe(() => VendasNoPeriodo, 'As vendas dele antes do destaque.') antes!: VendasNoPeriodo;
@@ -251,7 +251,7 @@ export class ItemAProduzir {
   @Formato() formato!: string;
   @ApiPropertyOptional({ type: String, nullable: true, description: 'O id do produto no Regem, quando o Liame sabe.' })
   @IsOptional()
-  @IsUUID()
+  @IsUUID('loose')
   produto_id?: string | null;
 }
 
