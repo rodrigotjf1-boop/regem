@@ -1062,8 +1062,9 @@ export class Food99Service {
     return avisados;
   }
 
-  // Quando cada pedido de entrega da loja foi perguntado à 99 pela última vez (verificarSaidaPeloAppDa99).
-  private readonly perguntadoNa99 = new Map<string, number>();
+  // Quando cada pedido de entrega da loja foi perguntado à 99 pela última vez (verificarSaidaPeloAppDa99), por integração
+  // (loja da 99): a leitura de cada loja leva só os dela.
+  private readonly perguntadoNa99 = new Map<string, Map<string, number>>();
 
   /**
    * Verificador (chamado pelo poller, SÓ na nuvem): a ENTREGA DA LOJA despachada pelo APP/PORTAL da 99. A 99 não avisa
@@ -1076,30 +1077,39 @@ export class Food99Service {
    *  2. anda pelo MESMO reflexo dos avisos do canal (`refletirStatusExterno` → despachado — não regride, V43).
    * Cada pedido no máximo 1×/min (`PERGUNTAR_99_MS`), até `POR_VOLTA_99` por volta; quem foi perguntado há mais tempo
    * vai primeiro — o que a 99 ainda não despachou volta para o fim da fila e não toma a vez dos outros (V84).
+   * A ordem e o pulo ficam NO `where`/`order by`, antes do `limit` (INT-R2-09, rodada 3 de Integrações): antes a leitura
+   * pegava os 500 mais antigos e só eles entravam na fila — com 501 abertos e os 500 mais antigos sem sair, o 501º nunca
+   * era perguntado (36 voltas, 540 perguntas, 500 pedidos distintos). Agora o banco recebe quando cada pedido desta loja
+   * foi perguntado, tira quem foi há menos de 1 min, põe o nunca perguntado na frente, depois o perguntado há mais tempo,
+   * com o desempate estável por criação e id; o código da 99 que não é número também sai no `where` (não ocupa a vez).
    * Devolve quantos pedidos andaram para "em rota".
    */
   async verificarSaidaPeloAppDa99(ig: IntegFood99, agora = Date.now()): Promise<number> {
     if (ehServidorLocal()) return 0;
+    let daLoja = this.perguntadoNa99.get(ig.id);
+    if (!daLoja) this.perguntadoNa99.set(ig.id, (daLoja = new Map()));
+    // A janela é de 4 h: o perguntado há mais de 6 h já saiu dela.
+    for (const [k, v] of daLoja) if (agora - v > 6 * 3_600_000) daLoja.delete(k);
+    const ids = [...daLoja.keys()];
+    const quando = ids.map((k) => daLoja!.get(k)!);
     const r: any = await this.db.execute(sql`
       select p.id, p.external_id
         from pedido_externo p
+        left join unnest(${`{${ids.join(',')}}`}::uuid[], ${`{${quando.join(',')}}`}::bigint[]) as v(id, em) on v.id = p.id
        where p.tenant_id = ${ig.tenantId} and p.canal = ${CANAL} and p.status in ('confirmado', 'pronto')
          and p.criado_em > now() - interval '4 hours'
          and p.tipo <> 'retirada'
          and coalesce(p.raw->>'delivery_type', '') = '2'
          and coalesce(p.raw->>'fulfillment_mode', '') <> '1'
+         and p.external_id ~ '^[0-9]+$'
+         and (v.em is null or v.em <= ${agora - PERGUNTAR_99_MS})
          ${ig.unidadeId ? sql`and (p.unidade_id = ${ig.unidadeId} or p.unidade_id is null)` : sql``}
-       order by p.criado_em
-       limit 500`);
-    const abertos = ((r.rows ?? r) as any[]).filter((p) => /^\d+$/.test(String(p.external_id ?? '')));
-    const quando = (p: any) => this.perguntadoNa99.get(p.id) ?? 0;
-    const vez = abertos
-      .filter((p) => agora - quando(p) >= PERGUNTAR_99_MS)
-      .sort((a, b) => quando(a) - quando(b))
-      .slice(0, POR_VOLTA_99);
+       order by v.em asc nulls first, p.criado_em, p.id
+       limit ${POR_VOLTA_99}`);
+    const vez = (r.rows ?? r) as any[];
     let saidas = 0;
     for (const p of vez) {
-      this.perguntadoNa99.set(p.id, agora);
+      daLoja.set(p.id, agora);
       const ext = String(p.external_id);
       const d = await this.pedido(ig, ext);
       if (!d || !saiuParaEntregaNa99(d.status)) continue;
@@ -1119,9 +1129,6 @@ export class Food99Service {
         saidas++;
         this.logger.log(`pedido ${ext.slice(-6)} saiu pelo app da 99 (status ${d.status}) → em rota no Regem`);
       }
-    }
-    if (this.perguntadoNa99.size > 5000) {
-      for (const [k, v] of this.perguntadoNa99) if (agora - v > 6 * 3_600_000) this.perguntadoNa99.delete(k);
     }
     return saidas;
   }
