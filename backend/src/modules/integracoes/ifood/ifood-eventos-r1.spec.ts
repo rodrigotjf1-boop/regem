@@ -17,7 +17,16 @@ import { IfoodAvaliacoesPoller } from './ifood-avaliacoes.poller';
 // O config da integração "no banco": o helper que mescla as chaves (V82) grava aqui.
 const mockConfigNoBanco: Record<string, any> = {};
 jest.mock('../config-da-integracao', () => ({
-  mesclarNoConfigDaIntegracao: async (_db: any, _id: string, parcial: Record<string, unknown>) => Object.assign(mockConfigNoBanco, parcial),
+  mesclarNoConfigDaIntegracao: async (_db: any, _id: string, parcial: Record<string, unknown>, o: { tirar?: string[] } = {}) => {
+    for (const k of o.tirar ?? []) delete mockConfigNoBanco[k];
+    return Object.assign(mockConfigNoBanco, parcial);
+  },
+  // A reserva condicional (INT-R2-08): grava só se a chave ainda vale o que quem chama leu.
+  reservarNoConfigDaIntegracao: async (_db: any, _id: string, c: { chave: string; esperado: unknown }, parcial: Record<string, unknown>, o: { tirar?: string[] } = {}) => {
+    if ((mockConfigNoBanco[c.chave] ?? null) !== (c.esperado ?? null)) return null;
+    for (const k of o.tirar ?? []) delete mockConfigNoBanco[k];
+    return Object.assign(mockConfigNoBanco, parcial);
+  },
 }));
 
 const ig: any = { id: 'ig-1', tenantId: 'loja-1', unidadeId: null, merchantId: 'm-1', config: {} };

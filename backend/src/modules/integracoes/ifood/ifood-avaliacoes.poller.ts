@@ -6,7 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { ehServidorLocal } from '../../../common/modo';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { atualizarAvaliacao, avaliacoesLigadas, lerAvaliacao, registrarAvaliacao } from './ifood-avaliacao';
-import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
+import { reservarNoConfigDaIntegracao } from '../config-da-integracao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,14 +55,23 @@ export class IfoodAvaliacoesPoller {
     try {
       for (const ig of await this.ifood.integracoesAtivas()) {
         if (!avaliacoesLigadas(ig.config) || !avaliacoesVencidas(ig.config, agora)) continue;
-        // A marca da volta ANTES de ler: a loja que o iFood recusa (módulo não liberado) também espera 30 min, e duas
-        // instâncias da nuvem não leem a mesma loja na mesma volta. Só a chave dela, mesclada no banco (V82).
-        const marca = await mesclarNoConfigDaIntegracao(this.db, ig.id, { avaliacoesUltimaVolta: new Date(agora).toISOString() }).catch((e: any) => {
+        // A marca da volta ANTES de ler, e por RESERVA (INT-R2-08, V151): a gravação só vale se a marca no banco ainda é a
+        // que esta instância LEU. Duas instâncias da nuvem com a mesma marca vencida disputam a mesma linha e só uma grava —
+        // a outra não lê (antes as duas gravavam e as duas consultavam o iFood no mesmo minuto; o `rodando` é só deste
+        // processo). A marca é a validade da reserva: quem reservou e caiu no meio libera a loja em 30 min, e a loja que o
+        // iFood recusa (módulo não liberado) também espera 30 min. Só a chave dela, mesclada no banco (V82).
+        const marca = new Date(agora).toISOString();
+        const reservado = await reservarNoConfigDaIntegracao(
+          this.db,
+          ig.id,
+          { chave: 'avaliacoesUltimaVolta', esperado: ig.config?.avaliacoesUltimaVolta ?? null },
+          { avaliacoesUltimaVolta: marca },
+        ).catch((e: any) => {
           this.logger.warn(`loja ${ig.tenantId}: a marca da leitura das avaliações não gravou (${e?.message ?? e}) — tenta na próxima volta`);
           return undefined;
         });
-        if (marca === undefined) continue;
-        await this.daLoja(ig).catch((e: any) => this.logger.warn(`loja ${ig.tenantId}: avaliações não lidas agora (${e?.message ?? e})`));
+        if (!reservado) continue; // `null`: outra instância reservou esta volta (ou a integração saiu) — ela lê
+        await this.daLoja({ ...ig, config: reservado }).catch((e: any) => this.logger.warn(`loja ${ig.tenantId}: avaliações não lidas agora (${e?.message ?? e})`));
       }
     } catch (e: any) {
       this.logger.warn(`avaliações do iFood: a volta falhou — ${e?.message ?? e}`);

@@ -1,4 +1,4 @@
-import { eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { integracao } from '../../db/schema';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -27,6 +27,37 @@ export async function mesclarNoConfigDaIntegracao(
     .update(integracao)
     .set({ ...(opcoes.colunas ?? {}), config: sql`${base} || ${JSON.stringify(parcial)}::jsonb`, updatedAt: new Date() })
     .where(eq(integracao.id, integracaoId))
+    .returning({ config: integracao.config });
+  return l ? ((l.config as Record<string, any>) ?? {}) : null;
+}
+
+/**
+ * A RESERVA por gravação CONDICIONAL (V151, INT-R2-08): mescla `parcial` (e tira `opcoes.tirar`) SÓ se a chave
+ * `condicao.chave` do config ainda vale `condicao.esperado` — o valor que quem chama LEU (`null`/`undefined` = ausente).
+ * Duas instâncias que leram o mesmo valor disputam a MESMA linha: o Postgres serializa as duas gravações e a segunda,
+ * reavaliando o `where` sobre a linha já gravada pela primeira, não acha nada. "Ler e depois gravar" não é trava — a
+ * comparação vai na própria gravação. Devolve o config como ficou, ou `null` quando outra gravação mudou a chave no meio
+ * (ou a integração não existe mais): quem chama NÃO segue.
+ */
+export async function reservarNoConfigDaIntegracao(
+  db: any,
+  integracaoId: string,
+  condicao: { chave: string; esperado: unknown },
+  parcial: Record<string, unknown>,
+  opcoes: { tirar?: string[] } = {},
+): Promise<Record<string, any> | null> {
+  let base: SQL = sql`coalesce(${integracao.config}, '{}'::jsonb)`;
+  for (const chave of opcoes.tirar ?? []) base = sql`(${base} - ${chave}::text)`;
+  const atual = sql`(${integracao.config} -> ${condicao.chave}::text)`;
+  // Ausente = a chave não existe ou vale `null` no JSON (o `->` devolve o jsonb `null`, não o NULL do SQL).
+  const igual: SQL =
+    condicao.esperado === null || condicao.esperado === undefined
+      ? sql`(${atual} is null or ${atual} = 'null'::jsonb)`
+      : sql`${atual} = ${JSON.stringify(condicao.esperado)}::jsonb`;
+  const [l] = await db
+    .update(integracao)
+    .set({ config: sql`${base} || ${JSON.stringify(parcial)}::jsonb`, updatedAt: new Date() })
+    .where(and(eq(integracao.id, integracaoId), igual))
     .returning({ config: integracao.config });
   return l ? ((l.config as Record<string, any>) ?? {}) : null;
 }
