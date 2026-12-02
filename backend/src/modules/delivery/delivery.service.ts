@@ -35,6 +35,7 @@ import { type CpfNaNota, type MotivoDaEquipe, documentoEscondido, passoDaNota } 
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ehServidorLocal } from '../../common/modo';
+import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
 import { linhasDaViaPagaNoCaixa, nomeDaForma } from '../../common/via-paga-no-caixa';
@@ -5503,6 +5504,12 @@ export class DeliveryService {
     const registrar = (resultado: 'enviado' | 'falhou' | 'nao_enviado', motivo?: string | null, http?: number | null) => {
       if (!semAviso) this.registrarAviso(tenantId, payload?.pedidoId, 'cliente_whatsapp', String(payload?.eventoStatus ?? evento), resultado, motivo, http);
     };
+    // A AVALIAÇÃO DO ATENDENTE (Q1, `common/avaliacao-do-atendente.ts`): a empresa de avaliação não tem n8n — sem esta trava, o
+    // aviso cairia no webhook GLOBAL (`OTP_WEBHOOK_URL`) e iria ao telefone simulado. Nada sai.
+    if (ehEmpresaDeAvaliacao(tenantId)) {
+      registrar('nao_enviado', 'empresa de avaliação do atendente: nada sai');
+      return { saiu: false, motivo: 'avaliacao' };
+    }
     try {
       const [row] = await this.db
         .select()

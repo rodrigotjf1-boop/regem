@@ -13,6 +13,9 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Q1, fase A1 — o motor da avaliação automática do atendente (02/12; sem migration).** O canal que nunca envia (a empresa de
+  avaliação no transporte da Evolution, no n8n do Delivery e no webhook do cliente), a IA da resposta injetável e o catálogo das
+  65 situações. **Vai no `.zip` sem efeito na loja** (a trava só reconhece a empresa de avaliação, que é da nuvem); nada pede `.exe`.
 - **Auditoria do Financeiro — ENCERRADA na rodada 15 (02/12); a pendência baixa FIN-R15-01 corrigida (sem migration; ERR-1150, LIC-740).**
   TEF: o NSU longo cujo corte em 64 caracteres terminava em espaço era gravado com o espaço, e o reenvio do mesmo comprovante (a
   1ª resposta perdida) dava 400 e ia à conciliação manual. Agora a normalização apara de novo depois do corte (idempotente).

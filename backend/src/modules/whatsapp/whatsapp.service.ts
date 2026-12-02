@@ -18,6 +18,7 @@ import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, eh
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
+import { caminhoDaAvaliacao, responderPelaAvaliacao } from '../../common/avaliacao-do-atendente';
 
 /**
  * O telefone das consultas do robô (16/11/2026 — o documento do dono, "separação de acesso: vincular ferramentas ao
@@ -85,6 +86,9 @@ export class WhatsappService {
   }
 
   private async req(path: string, init: RequestInit = {}) {
+    // A AVALIAÇÃO DO ATENDENTE (Q1, `common/avaliacao-do-atendente.ts`): a instância da empresa de avaliação não existe na
+    // Evolution — nada sai para a rede; a mensagem fica na conversa da rodada (ou é descartada, fora dela).
+    if (caminhoDaAvaliacao(path)) return responderPelaAvaliacao(path, init.body);
     const { url, key } = this.cfg();
     const res = await fetchExterno(`${url}${path}`, {
       ...init,

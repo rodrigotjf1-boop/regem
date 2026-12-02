@@ -131,6 +131,21 @@ describe('o atendente dentro do Regem', () => {
     expect(trilha).toMatchObject({ chamadas: 2, trava: null, falha: null, falou: false });
   });
 
+  it('Q1 (a avaliação): a IA da resposta pode vir de fora — a chave da distribuição, sem passar pela IA da empresa', async () => {
+    const m = montar([]); // a IA da empresa não tem resposta nenhuma: se fosse chamada, lançaria
+    const pedidas: any[] = [];
+    const trilha = await m.servico.responder(msg, {
+      pedir: async (p: any) => {
+        pedidas.push(p);
+        return texto('Temos sim!');
+      },
+    });
+    expect(pedidas).toHaveLength(1);
+    expect(m.perguntas).toHaveLength(0);
+    expect(m.respondidos).toEqual([expect.objectContaining({ texto: 'Temos sim!' })]);
+    expect(trilha).toMatchObject({ chamadas: 1, falha: null });
+  });
+
   it('a trava do 2.9.2: pedido aberto e resposta sem ferramenta → 2ª tentativa com o aviso; sai a 2ª', async () => {
     const m = montar([texto('Anotado!'), usar('ver_pedido'), texto('Pus 1 X-Bacon no seu pedido.')], { contexto: { emCurso: true } });
     const trilha = await m.servico.responder({ ...msg, texto: 'quero um x-bacon' });
