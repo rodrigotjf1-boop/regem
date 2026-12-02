@@ -224,4 +224,64 @@ descrever('Impressão — rodada 6 da auditoria (Postgres)', () => {
       expect(await fichasNa(soEtiqueta.cmd)).toEqual([]);
     });
   });
+
+  // ── IMP-R6-03 (a reserva da API: o agente e a estação) ──
+  describe('IMP-R6-03: o cupom já na fila não é entregue à impressora que virou etiquetadora', () => {
+    const T3 = randomUUID();
+    const U3 = randomUUID();
+    const [CAIXA, OUTRA, SEM_NOME] = Array.from({ length: 3 }, () => randomUUID());
+    let equip: EquipamentoService;
+    const job = async (imp: string, via: string, conteudo: string) =>
+      (
+        await q(`insert into impressao_job (tenant_id, unidade_id, equipamento_id, via, conteudo) values ($1,$2,$3,$4,$5) returning id`, [T3, U3, imp, via, conteudo])
+      )[0].id as string;
+    const linha = async (id: string) => (await q(`select status, erro, left(conteudo, 2) as ini from impressao_job where id = $1`, [id]))[0];
+
+    beforeAll(async () => {
+      equip = new EquipamentoService(db, { registrar: async () => undefined } as any);
+      await q(`insert into empresa (id, nome) values ($1,'impressao r6 reserva')`, [T3]);
+      await q(`insert into unidade (id, tenant_id, nome) values ($1,$2,'Loja')`, [U3, T3]);
+      for (const [id, nome] of [[CAIXA, 'Caixa'], [OUTRA, 'Bobina 2'], [SEM_NOME, '']])
+        await q(`insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, ativo, host, faz_cupom) values ($1,$2,$3,$4,$5,'impressora',true,'10.0.0.40',true)`, [
+          id, T3, U3, nome, 'tok-' + id,
+        ]);
+    });
+    afterAll(async () => {
+      for (const t of ['impressao_job', 'impressora_status', 'equipamento', 'unidade']) await q(`delete from ${t} where tenant_id = $1`, [T3]).catch(() => undefined);
+      await q(`delete from empresa where id = $1`, [T3]).catch(() => undefined);
+    });
+
+    it('IMP-R6-03: cupom gravado em ESC/POS e o cadastro troca para ZPL antes da reserva — não é reservado, fica com erro e o motivo, e o "Reimprimir" o leva a uma bobina', async () => {
+      const cupom = await job(CAIXA, 'cliente', 'CUPOM DO PEDIDO 12');
+      // O cadastro passa a identificar a mesma impressora como etiquetadora ZPL (a edição normal de Equipamentos).
+      await equip.salvarImpressora(T3, { id: CAIXA, fazEtiqueta: true, linguagemEtiqueta: 'zpl' });
+      const reservados = await svc.jobsPendentes(T3, U3, { maquina: 'PC-CAIXA', dispositivos: [] });
+      // Antes: o cupom saía reservado ("enviando") para a Zebra, com o texto ESC/POS.
+      expect(reservados.map((j: any) => j.id)).not.toContain(cupom);
+      expect(await linha(cupom)).toMatchObject({
+        status: 'erro',
+        erro: 'A Caixa é etiquetadora (ZPL) e não imprime o cupom. Escolha uma impressora de cupom (ESC/POS) da loja.',
+      });
+      // Recuperável: o "Reimprimir" do painel para uma bobina que serve, e a próxima reserva o entrega lá.
+      await expect(svc.reimprimir(T3, cupom, OUTRA, U3)).resolves.toMatchObject({ ok: true });
+      const depois = await svc.jobsPendentes(T3, U3, { maquina: 'PC-CAIXA', dispositivos: [] });
+      expect(depois.filter((j: any) => j.id === cupom).map((j: any) => j.equipamentoId)).toEqual([OUTRA]);
+    });
+
+    it('IMP-R6-03 (controles): a etiqueta abre na ZPL/EPL; a via de produção na EPL fica com o motivo dela; a bobina segue com o cupom', async () => {
+      // A sem nome (o motivo diz "Esta impressora"): pelo banco — o salvar da tela daria o nome padrão.
+      await q(`update equipamento set faz_etiqueta = true, faz_cupom = false, linguagem_etiqueta = 'EPL' where id = $1`, [SEM_NOME]);
+      const etiqueta = await job(CAIXA, 'etiqueta', '@ETIQUETA:60x40\nPRODUTO');
+      const producao = await job(SEM_NOME, 'producao', 'PEDIDO 13');
+      const naBobina = await job(OUTRA, 'cliente', 'CUPOM DO PEDIDO 14');
+      const reservados = (await svc.jobsPendentes(T3, U3, { maquina: 'PC-CAIXA', dispositivos: [] }, 10)).map((j: any) => j.id);
+      expect(reservados).toEqual(expect.arrayContaining([etiqueta, naBobina]));
+      expect(reservados).not.toContain(producao);
+      expect(await linha(producao)).toMatchObject({
+        status: 'erro',
+        erro: 'Esta impressora é etiquetadora (EPL) e não imprime a via de produção. Escolha uma impressora de produção ou de cupom (ESC/POS) da loja.',
+      });
+      expect(await linha(etiqueta)).toMatchObject({ status: 'enviando', ini: '@E' });
+    });
+  });
 });

@@ -395,3 +395,30 @@ export const SQL_ESTADO = `
      estado         = excluded.estado,
      estado_detalhe = excluded.estado_detalhe,
      atualizado_em  = now()`;
+
+// IMP-R6-03 (auditoria da Impressão, rodada 6, 01/12/2026): o cupom gravado em ESC/POS para a bobina e a impressora que DEPOIS
+// passou a ser etiquetadora ZPL/EPL — a reserva o entregava assim mesmo (ESC/POS na Zebra/Argox, nada sai). Roda antes de cada
+// reserva: o trabalho que a impressora de AGORA não imprime fica com ERRO e o motivo (o que fazer) — o "Reimprimir" do painel o
+// manda a uma que serve. A MESMA matriz da API (`documento-da-impressora.ts`: cupom e produção só em ESC/POS; a etiqueta — o
+// `@ETIQUETA` — em qualquer uma) e o MESMO texto do motivo (`motivoDaImpressoraQueNaoServe`); o `impressao-r6-edge.spec.ts`
+// compara os dois em todas as combinações. Os mesmos filtros de loja e de estação da reserva (`SQL_RESERVAR`).
+//  $1 = loja deste servidor (ou null).
+export const SQL_NAO_SERVE = `
+  update impressao_job j
+     set status = 'erro', claim_por = null, claim_ate = null,
+         erro = (case when coalesce(e.nome, '') = '' then 'Esta impressora' else 'A ' || e.nome end)
+                || ' é etiquetadora (' || upper(e.linguagem_etiqueta) || ') e não imprime '
+                || (case when j.via = 'producao' then 'a via de produção' else 'o cupom' end)
+                || '. Escolha '
+                || (case when j.via = 'producao' then 'uma impressora de produção ou de cupom (ESC/POS)' else 'uma impressora de cupom (ESC/POS)' end)
+                || ' da loja.'
+    from equipamento e
+   where e.id = j.equipamento_id
+     and ((j.status = 'pendente' and (j.claim_ate is null or j.claim_ate < now()))
+          or (j.status = 'enviando' and j.claim_ate < now()))
+     and ($1::uuid is null or j.unidade_id = $1::uuid or j.unidade_id is null)
+     and ($1::uuid is null or e.unidade_id is null or e.unidade_id = $1::uuid)
+     and e.estacao_id is null
+     and coalesce(j.conteudo, '') not like '@ETIQUETA%'
+     and lower(coalesce(e.linguagem_etiqueta, '')) in ('zpl', 'epl')
+  returning j.id`;

@@ -60,7 +60,7 @@ import { edgeAtivo } from '../../common/edge-ativo';
 import { alvosDoDocumento, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
-import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from './documento-da-impressora';
+import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe, type LinguagemDaImpressora } from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
@@ -222,6 +222,26 @@ function daEstacao(estacaoId: string, tenantId: string): SQL {
 function daReserva(quem: string, tentativa: string | null): SQL {
   return tentativa ? sql`claim_por = ${`${quem}#${tentativa}`}` : sql`split_part(claim_por, '#', 1) = ${quem}`;
 }
+
+// IMP-R6-03 (auditoria da Impressão, rodada 6, 01/12/2026): o trabalho na fila (`j`) que a impressora (`e`) NÃO imprime MAIS — o
+// cupom gravado para a bobina e a impressora que depois passou a ser etiquetadora ZPL/EPL. A MESMA matriz da reimpressão
+// (`documento-da-impressora.ts`): o documento pelo `@ETIQUETA`/via, a linguagem como o renderizador decide.
+const LINGUAGENS: LinguagemDaImpressora[] = ['escpos', 'zpl', 'epl'];
+const linguaNoSql = sql`(case when lower(coalesce(e.linguagem_etiqueta, '')) in ('zpl', 'epl') then lower(e.linguagem_etiqueta) else 'escpos' end)`;
+const naoServeAo = (doc: 'cupom' | 'producao') => {
+  const nao = LINGUAGENS.filter((l) => !impressoraServeAoDocumento(doc, l));
+  return nao.length ? sql`${linguaNoSql} in (${sql.join(nao.map((l) => sql`${l}`), sql`, `)})` : sql`false`;
+};
+const TRABALHO_QUE_NAO_SERVE = sql`(coalesce(j.conteudo, '') not like '@ETIQUETA%'
+  and (case when j.via = 'producao' then ${naoServeAo('producao')} else ${naoServeAo('cupom')} end))`;
+// O motivo, com o TEXTO da regra (`motivoDaImpressoraQueNaoServe`): o nome entra no lugar da marca.
+const motivoNoSql = (doc: 'cupom' | 'producao') => {
+  const um = (l: string) =>
+    sql`(case when coalesce(e.nome, '') = '' then ${motivoDaImpressoraQueNaoServe(doc, null, l)}::text
+              else replace(${motivoDaImpressoraQueNaoServe(doc, '\u0001', l)}::text, ${'\u0001'}::text, e.nome) end)`;
+  return sql`(case when ${linguaNoSql} = 'epl' then ${um('epl')} else ${um('zpl')} end)`;
+};
+const MOTIVO_DO_QUE_NAO_SERVE = sql`(case when j.via = 'producao' then ${motivoNoSql('producao')} else ${motivoNoSql('cupom')} end)`;
 
 // Status válidos, em ordem de avanço.
 const JANELA_ACAO_MIN = 30; // atendente pode agir até 30min após "pronto"
@@ -2002,6 +2022,25 @@ export class ProducaoPedidoService {
     const filtroExcluir = excluir.length
       ? sql`and (j.equipamento_id is null or j.equipamento_id not in (${sql.join(excluir.map((x) => sql`${x}::uuid`), sql`, `)}))`
       : sql``;
+    // IMP-R6-03 (auditoria da Impressão, rodada 6, 01/12/2026): o cupom gravado em ESC/POS para a bobina e a impressora que depois
+    // passou a ser etiquetadora ZPL/EPL — a reserva o entregava assim mesmo e o PC mandava ESC/POS à Zebra/Argox. A capacidade
+    // é conferida AGORA, antes de entregar: o que ela não imprime mais não é reservado e fica com ERRO e o motivo (o que fazer),
+    // para o "Reimprimir" do painel mandar a uma impressora que serve (o cupom continua recuperável).
+    const naoServe: any = await this.db.execute(sql`
+      update impressao_job j
+         set status = 'erro', claim_por = null, claim_ate = null, erro = ${MOTIVO_DO_QUE_NAO_SERVE}
+        from equipamento e
+       where e.id = j.equipamento_id
+         and j.tenant_id = ${tenantId}
+         and ((j.status = 'pendente' and (j.claim_ate is null or j.claim_ate < now()))
+              or (j.status = 'enviando' and j.claim_ate < now()))
+         and ${TRABALHO_QUE_NAO_SERVE}
+         ${filtro}
+         ${filtroEstacao}
+         ${filtroMaquina}
+      returning j.id`);
+    const encerrados = (naoServe.rows ?? naoServe).length;
+    if (encerrados) logImpressao.warn(`${encerrados} trabalho(s) numa impressora que não os imprime mais (etiquetadora) — com erro, para reimprimir em outra`);
     const r: any = await this.db.execute(sql`
       with alvo as (
         select j.id from impressao_job j
@@ -2009,6 +2048,7 @@ export class ProducaoPedidoService {
         where j.tenant_id = ${tenantId}
           and ((j.status = 'pendente' and (j.claim_ate is null or j.claim_ate < now()))
                or (j.status = 'enviando' and j.claim_ate < now()))
+          and not ${TRABALHO_QUE_NAO_SERVE}
           ${filtro}
           ${filtroEstacao}
           ${filtroMaquina}
