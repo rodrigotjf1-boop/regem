@@ -114,13 +114,26 @@ export function liberarIntencao(armazem: Armazem | null, tipo: string, chave: st
 }
 
 /**
- * O erro é uma RESPOSTA que decidiu (4xx: recusou antes de gravar, ou a chave já foi usada com outro conteúdo — 409)? Então a
- * intenção pode acabar. Sem resposta (rede, `status` 0) ou com 5xx (pode ter gravado antes de falhar): fica guardada, e o
- * próximo envio leva a mesma chave.
+ * As recusas 4xx que NÃO decidem a intenção (EST-R6-02, auditoria do Estoque, rodada 6): vêm ANTES de o serviço consultar a chave
+ * — o limite de chamadas (429), o tempo de espera do pedido (408), o "cedo demais" (425), a sessão vencida (401: o guarda recusa
+ * antes; quem entra de novo é a mesma pessoa e reenvia a mesma intenção) e as recusas do PC pareado (a loja ainda carregando, 409
+ * `LOJA_CARREGANDO`; o terminal ainda não reconhecido, 403 `TERMINAL_NAO_RECONHECIDO` — `terminal-segredo.interceptor.ts`). Elas
+ * não dizem nada sobre o envio anterior desta chave: se a 1ª gravação entrou e a resposta se perdeu, o 429 do reenvio apagava a
+ * chave e o envio seguinte, com outra, gravava a perda (a ordem, as etiquetas, a lista) de novo.
+ */
+const NAO_DECIDIU_STATUS = new Set([401, 408, 425, 429]);
+const NAO_DECIDIU_CODIGO = new Set(['MUITAS_CHAMADAS', 'LOJA_CARREGANDO', 'TERMINAL_NAO_RECONHECIDO']);
+
+/**
+ * O erro é uma RESPOSTA que decidiu (4xx do serviço: recusou antes de gravar, ou a chave já foi usada com outro conteúdo — 409)?
+ * Então a intenção pode acabar. Sem resposta (rede, `status` 0), com 5xx (pode ter gravado antes de falhar) ou com uma recusa que
+ * não chegou ao serviço (`NAO_DECIDIU_*` — o 429 do limite de chamadas): fica guardada, e o próximo envio leva a mesma chave.
  */
 export function respostaDecidiu(erro: unknown): boolean {
-  const s = Number((erro as { status?: unknown } | null)?.status);
-  return s >= 400 && s < 500;
+  const e = erro as { status?: unknown; code?: unknown } | null;
+  const s = Number(e?.status);
+  if (!(s >= 400 && s < 500) || NAO_DECIDIU_STATUS.has(s)) return false;
+  return !NAO_DECIDIU_CODIGO.has(String(e?.code ?? ''));
 }
 
 /** A sessão do navegador (só desta aba), ou `null` fora dele / bloqueada. */

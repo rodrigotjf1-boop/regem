@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Ban, Check, CheckCheck, Play, Plus } from 'lucide-react';
 import { api, getCategoria, getToken } from '@/lib/api';
-import { periodoDaTela, soAMaisNova } from '@/lib/leitura-mais-nova';
+import { cargaComContinuacao, periodoDaTela } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
@@ -20,7 +20,7 @@ import { ConcluirOrdem } from '@/components/ordens/ordem-concluir';
 import { NovaOrdem } from '@/components/ordens/ordem-form';
 import { QuadroOrdens } from '@/components/ordens/quadro';
 import { RelatorioOrdens } from '@/components/ordens/relatorio';
-import { avisoDaLista, continuacaoDe, juntarSemRepetir, lerPaginas, temMais, type Continuacao } from '@/components/ordens/leitura-das-ordens';
+import { avisoDaLista, continuacaoDe, juntarSemRepetir, lerPaginas, listaDaResposta, temMais, type Continuacao } from '@/components/ordens/leitura-das-ordens';
 import {
   A_FAZER, EM_PRODUCAO, ENCERRADA, PENDENCIA, STATUS_TOM, apoioDe, diasAtras, fichaDe, grupoDe, podeCancelar, podeConcluir, podeIniciar, podeLiberar, quandoDe, rotuloDe,
   situacaoDe,
@@ -59,8 +59,9 @@ export default function OrdensProducaoPage() {
   const [periodoLido, setPeriodoLido] = useState<string>(PERIODO_PADRAO);
   const periodoAgora = useRef(periodo);
   periodoAgora.current = periodo;
-  // Só a leitura mais nova pinta — a do período anterior, chegando depois, é descartada (inclusive o erro dela) (V64).
-  const ler = useRef(soAMaisNova()).current;
+  // Só a leitura mais nova pinta — a do período anterior, chegando depois, é descartada (inclusive o erro dela) (V64). A carga e o
+  // "Mostrar mais" em filas SEPARADAS (EST-R6-04): a continuação nunca descarta a troca de período e é presa à lista que gerou o cursor.
+  const ler = useRef(cargaComContinuacao()).current;
   const [busca, setBusca] = useState('');
   const [sit, setSit] = useState(-1);
   const [filtroSituacao, setFiltroSituacao] = useState('');
@@ -81,30 +82,31 @@ export default function OrdensProducaoPage() {
   // também), e o rótulo é o do período que ela leu.
   const carregar = useCallback((dias: string) => {
     setErroCarga('');
-    return ler(
+    return ler.carregar(
       () =>
         Promise.all([
           lerPaginas(buscarOrdens, PENDENTES),
           lerPaginas(buscarOrdens, ABERTAS),
-          api.ordensProducao(`situacao=encerradas${dias ? `&de=${diasAtras(Number(dias))}` : ''}`),
+          api.ordensProducao(`situacao=encerradas${dias ? `&de=${diasAtras(Number(dias))}` : ''}`).then(listaDaResposta),
         ]),
       ([p, a, e]) => {
         setAbertas(juntarSemRepetir(p.linhas, a.linhas));
         setContinuar(continuacaoDe(p, a));
-        setEncerradas(Array.isArray(e) ? e : []);
+        setEncerradas(e);
         setPeriodoLido(dias);
       },
       (e) => setErroCarga(e instanceof Error ? e.message : 'Erro ao carregar'),
     );
   }, [ler]);
 
-  // "Mostrar mais" (EST-R4-09, rodada 5): as leituras que pararam no teto continuam de onde pararam, sem repetir. É também uma
-  // vez de `ler`: uma troca de período no meio descarta o que chegar daqui.
+  // "Mostrar mais" (EST-R4-09, rodada 5): as leituras que pararam no teto continuam de onde pararam, sem repetir. Na fila da
+  // CONTINUAÇÃO (EST-R6-04): ela não descarta a troca de período em curso; e, se outra carga pintou a tela depois de ela sair, a
+  // página (ou o erro) que chegar daqui é descartada — o cursor era da lista anterior.
   async function mostrarMais() {
     if (lendoMais || !temMais(continuar)) return;
     setLendoMais(true);
     const c = continuar;
-    await ler(
+    await ler.continuar(
       () =>
         Promise.all([
           c.pendencias ? lerPaginas(buscarOrdens, PENDENTES, c.pendencias) : Promise.resolve(null),
