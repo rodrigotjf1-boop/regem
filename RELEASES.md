@@ -68,6 +68,11 @@
   cadastro e as telas também rodam no servidor da loja). **APK do entregador (acumulado):** a janela "Ligar pela central"
   diz "O 99 não passa o número do cliente" no pedido da 99 (o texto dizia sempre "iFood"); a ligação em si já vem certa do
   servidor com o deploy.
+- **Os pedidos da 99 de antes das correções (02/12; migs 543 e 544; ERR-1148, ERR-1149, ERR-1200).** A 543 (só nuvem) corrige
+  a forma dos 132 pedidos da maquininha e os cadastros do número virtual; a 544 passa o cashback que caiu no número virtual
+  para o celular do cliente. **Vai no `.zip`:** o aceite do servidor da loja passa a creditar o cashback no celular do
+  cliente (`telefoneDoCashback`) — até lá, ele credita no número virtual —, e ao instalar o servidor reaplica a 544 e passa
+  o que entrou até ali. Nada pede `.exe`.
 - **Auditoria do Financeiro, rodada 14 — num PR único (02/12; sem migration; reincidência de ERR-863 e ERR-1121, LIC-740).**
   TEF: a cobrança sem venda de um lote reservado antes da atualização não volta na releitura do lote nem é confirmada (409) —
   fica parada até o gestor; o resultado de uma operação que já aconteceu segue entrando. O reenvio do mesmo comprovante gravado
