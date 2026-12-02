@@ -17,25 +17,37 @@ export class IfoodPoller {
   private readonly logger = new Logger('IfoodPoller');
   // Falha de rede passageira = aviso; erro só se a loja ficar 5 min sem resposta (ERR-244).
   private readonly falhas = new FalhasDoPoller(this.logger);
+  // A espera que o iFood pediu no 429 (`Retry-After`), POR LOJA (INT-R3-03): a loja limitada não é consultada até lá — sem
+  // zerar nem somar a sequência de falhas — e as outras lojas seguem a cada 30 s. Deste processo, como a sequência.
+  private readonly esperaAte = new Map<string, number>();
   private rodando = false;
   constructor(
     private readonly ifood: IfoodService,
     private readonly delivery: DeliveryService,
   ) {}
 
+  // ONDE RODA: só na nuvem (o servidor da loja sai na primeira linha).
   @Interval(30000)
-  async tick() {
+  async tick(agora = Date.now()) {
     if (ehServidorLocal()) return;
     if (this.rodando) return; // evita sobreposição
     this.rodando = true;
     try {
       const integs = await this.ifood.integracoesAtivas();
       for (const ig of integs) {
-        try {
-          await this.processar(ig);
-          this.falhas.funcionou(ig.id, `poller iFood loja ${ig.tenantId}`);
-        } catch (e: any) {
-          this.falhas.falhou(ig.id, `poller iFood loja ${ig.tenantId}`, e);
+        const espera = this.esperaAte.get(ig.id);
+        if (espera != null && espera > agora) {
+          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo).
+        } else {
+          this.esperaAte.delete(ig.id);
+          try {
+            await this.processar(ig);
+            // Só a leitura válida (204 ou a lista) chega aqui: o 429, o erro HTTP e o 200 sem a lista LANÇAM (INT-R3-03).
+            this.falhas.funcionou(ig.id, `poller iFood loja ${ig.tenantId}`, agora);
+          } catch (e: any) {
+            if (e?.name === 'RespostaRecusadaDoCanal' && e.status === 429 && Number(e.esperaMs) > 0) this.esperaAte.set(ig.id, agora + Number(e.esperaMs));
+            this.falhas.falhou(ig.id, `poller iFood loja ${ig.tenantId}`, e, agora);
+          }
         }
         // Blindagem: reenvia cancelamentos que não chegaram ao iFood (não perde o cancel).
         try {

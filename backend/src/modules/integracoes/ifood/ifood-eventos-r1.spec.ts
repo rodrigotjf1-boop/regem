@@ -43,7 +43,8 @@ describe('iFood — o polling de eventos (INT-R1-28)', () => {
   it('200 com JSON ilegível, com objeto no lugar da lista ou sem corpo: nenhum evento E a saúde marca a falha', async () => {
     for (const corpo of ['{oops', '{"events":[]}', '']) {
       const s = servico(async () => resposta(200, corpo));
-      expect(await s.polling(ig)).toEqual([]);
+      // INT-R3-03: lança (a resposta recusada conta na sequência de falhas do poller), em vez de devolver a lista vazia.
+      await expect(s.polling(ig)).rejects.toMatchObject({ name: 'RespostaRecusadaDoCanal', status: 200 });
       expect(s.saude).toEqual([{ falhou: true, motivo: 'resposta_invalida' }]);
     }
   });
