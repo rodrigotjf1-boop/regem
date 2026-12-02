@@ -22,6 +22,9 @@
   — Estoque (contagem pelo dia da loja, leitura mais nova, intenção pendente), KDS e TV de senhas, Fila de impressão e perfis de
   cupom, o `sw.js` do quiosque, a pausa da 99 (a recusa da reabertura no painel) e o aceite automático dos canais (roda também no
   servidor da loja). O resto de Integrações (Cardápio Web, iFood, Open Delivery, Anota Aí, 99, Orzuni, publicar) é da nuvem.
+- **C14, fase P2 — a forma de pagar no "O que mudou" do painel (02/12; sem migration).** A gaveta do pedido mostra a forma
+  de antes e a de agora, a maquininha, o Pix pago e o "nada a cobrar". **Vai no `.zip`** (o painel servido pelo servidor da
+  loja); o app do entregador não muda (sem APK); nada pede `.exe`.
 - **C14, fase P1b-2 — o Pix ainda não pago vira pagamento na entrega pelo atendente (02/12; sem migration).** O cliente que
   não consegue pagar o Pix do pedido paga na entrega: o Pix é cancelado no banco antes (só com o banco confirmando) e o pedido vai
   para a loja; o Pix que caiu antes vale como pago. **Nada no `.zip`:** é só da nuvem (o servidor da loja recebe o pedido não
