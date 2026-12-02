@@ -61,14 +61,14 @@ descrever('INT-R2-02 — o cancelamento que chega antes do pedido (Postgres, loj
   });
 
   /** O serviço do Delivery real (a venda e a cozinha de verdade), sem os envios para fora. */
-  function delivery(): DeliveryService {
-    const producao = new ProducaoPedidoService(db, auditoria, eventos);
-    const vendas = new VendasService(db, auditoria, eventos, producao, new FiscalService(db, auditoria), {} as any);
+  function delivery(ev: any = eventos): DeliveryService {
+    const producao = new ProducaoPedidoService(db, auditoria, ev);
+    const vendas = new VendasService(db, auditoria, ev, producao, new FiscalService(db, auditoria), {} as any);
     const cashback = new CashbackService(db);
     (cashback as any).estornarPedido = async () => undefined;
     const beneficio = new Proxy({}, { get: () => async () => undefined }) as any;
     const s = new (DeliveryService as any)(
-      db, vendas, producao, cashback, beneficio, eventos, { flashPedidos: () => undefined },
+      db, vendas, producao, cashback, beneficio, ev, { flashPedidos: () => undefined },
       undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     s.logger = log;
@@ -291,6 +291,140 @@ descrever('INT-R2-02 — o cancelamento que chega antes do pedido (Postgres, loj
       expect(await volta([{ id: 'k1', code: 'CON', orderId: ext }])).toEqual(['k1']);
       expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'concluido', temVenda: true });
       expect(await guardados(ig.id)).toEqual({});
+    });
+  });
+
+  // INT-R4-01 (auditoria de Integrações, rodada 4, 02/12/2026; resíduo do INT-R2-02): com o aceite automático LIGADO, o
+  // cancelamento chega por OUTRA instância do poller, é guardado e confirmado ao canal ENQUANTO a primeira ainda espera o
+  // detalhe do pedido. Antes a primeira tinha lido a guarda ANTES do detalhe (vazia): gravava o pedido COM o aceite automático
+  // — comanda e eventos de produção — e só depois aplicava o cancelamento guardado. Agora a guarda é conferida DEPOIS de
+  // gravar e ANTES do aceite (`antesDoAceite` do ingest). As três ordens, nos dois canais, contando os efeitos intermediários.
+  describe('INT-R4-01 — o cancelamento confirmado enquanto o pedido esperava o detalhe', () => {
+    const pedidoIfood = (id: string) => ({
+      id,
+      displayId: '7777',
+      orderType: 'DELIVERY',
+      customer: { name: 'Cliente de teste', phone: { number: '0800' } },
+      items: [{ id: 'i1', uniqueId: 'i1', name: 'X-Burger', quantity: 1, unitPrice: 30, totalPrice: 30 }],
+      total: { subTotal: 30, deliveryFee: 0, orderAmount: 30 },
+      payments: { prepaid: 30, pending: 0, methods: [{ value: 30, type: 'ONLINE', method: 'CREDIT' }] },
+    });
+    /** Os eventos de produção (`producao.evento`) que a venda emitiu para esta empresa. */
+    function espiao() {
+      const vistos: any[] = [];
+      return { vistos, emit: (nome: string, p: any) => (nome === 'producao.evento' && vistos.push(p), true) };
+    }
+    const comandas = async (t: string) => Number((await q(`select count(*) as n from comanda where tenant_id = $1`, [t]))[0].n);
+    /** Um detalhe que só responde quando o teste solta (`soltar`); `pedido` resolve quando o detalhe foi pedido. */
+    function detalheLento<T>(montar: (id: string) => T) {
+      let soltar!: () => void;
+      let avisar!: () => void;
+      const liberado = new Promise<void>((r) => (soltar = r));
+      const pedido = new Promise<void>((r) => (avisar = r));
+      return { soltar, pedido, ler: async (id: string) => (avisar(), await liberado, montar(id)) };
+    }
+    /** Um poller do iFood (uma "instância") com o próprio lote; `lerDetalhe` = o detalhe do pedido. */
+    function instanciaIfood(ig: any, s: DeliveryService, lerDetalhe: (id: string) => Promise<any>) {
+      const ifood: any = new IfoodService(db, eventos);
+      const confirmados: string[] = [];
+      let lote: any[] = [];
+      ifood.integracoesAtivas = async () => [ig];
+      ifood.polling = async () => lote;
+      ifood.pedido = async (_ig: any, id: string) => lerDetalhe(id);
+      ifood.acknowledge = async (_ig: any, evs: any[]) => (confirmados.push(...evs.map((e) => e.id)), { confirmados: evs.length, pendentes: 0, falhas: [] });
+      ifood.reconciliarCancels = async () => 0;
+      const p = new IfoodPoller(ifood, s);
+      (p as any).logger = log;
+      return { confirmados, volta: (evs: any[]) => ((lote = evs), p.tick()) };
+    }
+    function instanciaOD(ig: any, s: DeliveryService, lerDetalhe: (id: string) => Promise<any>) {
+      const od: any = new OpenDeliveryService(db);
+      const confirmados: string[] = [];
+      const confirmadosNoCanal: string[] = [];
+      let lote: any[] = [];
+      od.integracoesAtivas = async () => [ig];
+      od.polling = async () => lote;
+      od.pedido = async (_ig: any, id: string) => lerDetalhe(id);
+      od.acknowledge = async (_ig: any, evs: any[]) => (confirmados.push(...evs.map((e) => e.eventId)), { confirmados: evs.length, falharam: 0 });
+      od.confirmar = async (_ig: any, id: string) => void confirmadosNoCanal.push(id);
+      const p = new OpenDeliveryPoller(od, s);
+      (p as any).logger = log;
+      return { confirmados, confirmadosNoCanal, volta: (evs: any[]) => ((lote = evs), p.tick()) };
+    }
+
+    it('iFood (o cenário do auditor): o CAN de outra instância é confirmado durante o detalhe → cancelado SEM comanda e SEM produção', async () => {
+      const ig = await loja('ifood', true);
+      const ext = randomUUID();
+      const esp = espiao();
+      const lento = detalheLento(pedidoIfood);
+      const a = instanciaIfood(ig, delivery(esp), lento.ler);
+      const b = instanciaIfood(ig, delivery(esp), async (id) => pedidoIfood(id));
+      const primeira = a.volta([{ id: 'p1', code: 'PLC', orderId: ext }]);
+      await lento.pedido; // a 1ª instância está esperando o detalhe
+      await b.volta([{ id: 'c1', code: 'CAN', orderId: ext }]);
+      expect(b.confirmados).toEqual(['c1']); // o cancelamento foi guardado e confirmado ao iFood
+      lento.soltar();
+      await primeira;
+      expect(a.confirmados).toEqual(['p1']);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'cancelado', temVenda: false });
+      expect(await comandas(ig.tenantId)).toBe(0); // antes: 1 (a venda aberta e depois desfeita)
+      expect(esp.vistos.length).toBe(0); // antes: os eventos de produção do pedido cancelado
+      expect(await guardados(ig.id)).toEqual({});
+    });
+
+    it('Open Delivery: o CANCELLED de outra instância durante o detalhe → cancelado SEM comanda, SEM produção e sem confirmar no canal', async () => {
+      const ig = await loja('delivery_direto', true);
+      const ext = `od-${randomUUID()}`;
+      const esp = espiao();
+      const lento = detalheLento(pedidoOD);
+      const a = instanciaOD(ig, delivery(esp), lento.ler);
+      const b = instanciaOD(ig, delivery(esp), async (id) => pedidoOD(id));
+      const primeira = a.volta([ev('e1', 'CREATED', ext)]);
+      await lento.pedido;
+      await b.volta([ev('e2', 'CANCELLED', ext)]);
+      expect(b.confirmados).toEqual(['e2']);
+      lento.soltar();
+      await primeira;
+      expect(a.confirmados).toEqual(['e1']);
+      expect(await situacao(ig.tenantId, 'delivery_direto', ext)).toEqual({ status: 'cancelado', temVenda: false });
+      expect(await comandas(ig.tenantId)).toBe(0);
+      expect(esp.vistos.length).toBe(0);
+      expect(a.confirmadosNoCanal).toEqual([]); // o pedido cancelado não é "confirmado" no Delivery Direto
+    });
+
+    it('controle: o CAN antes de começar a consulta, e o aceite desligado — nenhum dos dois abre venda', async () => {
+      const esp = espiao();
+      const ig = await loja('ifood', true);
+      const ext = randomUUID();
+      const c = instanciaIfood(ig, delivery(esp), async (id) => pedidoIfood(id));
+      await c.volta([{ id: 'c1', code: 'CAN', orderId: ext }]);
+      await c.volta([{ id: 'p1', code: 'PLC', orderId: ext }]);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'cancelado', temVenda: false });
+      const ig2 = await loja('ifood', false);
+      const ext2 = randomUUID();
+      const lento = detalheLento(pedidoIfood);
+      const a = instanciaIfood(ig2, delivery(esp), lento.ler);
+      const b = instanciaIfood(ig2, delivery(esp), async (id) => pedidoIfood(id));
+      const primeira = a.volta([{ id: 'p2', code: 'PLC', orderId: ext2 }]);
+      await lento.pedido;
+      await b.volta([{ id: 'c2', code: 'CAN', orderId: ext2 }]);
+      lento.soltar();
+      await primeira;
+      expect(await situacao(ig2.tenantId, 'ifood', ext2)).toEqual({ status: 'cancelado', temVenda: false });
+      expect(await comandas(ig.tenantId)).toBe(0);
+      expect(await comandas(ig2.tenantId)).toBe(0);
+      expect(esp.vistos.length).toBe(0);
+    });
+
+    it('controle (o CAN depois do aceite): o pedido aceito tem a venda, e o cancelamento a desfaz (a comanda fica cancelada)', async () => {
+      const ig = await loja('ifood', true);
+      const ext = randomUUID();
+      const c = instanciaIfood(ig, delivery(), async (id) => pedidoIfood(id));
+      await c.volta([{ id: 'p1', code: 'PLC', orderId: ext }]);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toEqual({ status: 'confirmado', temVenda: true });
+      await c.volta([{ id: 'c1', code: 'CAN', orderId: ext }]);
+      expect(await situacao(ig.tenantId, 'ifood', ext)).toMatchObject({ status: 'cancelado' });
+      expect((await q(`select status from comanda where tenant_id = $1`, [ig.tenantId])).map((r: any) => r.status)).toEqual(['cancelada']);
     });
   });
 });
