@@ -333,6 +333,8 @@ export class DeliveryController {
       ...(dto && dto.tipo != null ? { tipo: dto.tipo } : {}),
       // C9 (RE-7): a observação para o entregador (o serviço confere o tamanho).
       ...(dto && dto.observacao != null ? { observacao: dto.observacao } : {}),
+      // C14 (FP-1, FP-7): a forma de pagar na porta — uma ou duas partes (o serviço confere tudo, numa alteração só dela).
+      ...(dto && dto.pagamento != null ? { pagamento: dto.pagamento } : {}),
       // Ausente = mantém o troco; número = troco para; null/0 = sem troco.
       trocoPara: dto && 'trocoPara' in dto ? (dto.trocoPara == null ? null : Number(dto.trocoPara)) : undefined,
       origem: 'equipe',

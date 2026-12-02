@@ -27,6 +27,9 @@ export interface Cobranca {
 
 const r2 = (v: number) => Number(v.toFixed(2));
 
+/** A parte paga em dinheiro na porta: o meio gravado pela mudança do atendente (C14) ou o nome do canal ("Dinheiro", "cash"). */
+const ehDinheiro = (x: any) => x?.meio === 'dinheiro' || /(dinheiro|esp[eé]cie|\bcash\b|\bmoney\b)/i.test(String(x?.rotulo ?? x?.forma ?? ''));
+
 export function calcularCobranca(p: any): Cobranca {
   const pgtos: any[] = Array.isArray(p?.pagamentos) ? p.pagamentos : [];
   const totalCliente = Number(p?.valorPagoCliente ?? p?.total) || 0;
@@ -42,9 +45,16 @@ export function calcularCobranca(p: any): Cobranca {
 
   // Troco: o cliente avisa com que nota vai pagar. Sem isso o entregador sai sem
   // trocado e a entrega trava na porta.
-  const trocoPara = p?.trocoPara != null ? Number(p.trocoPara) || 0 : null;
-  const troco =
-    trocoPara != null && trocoPara > aReceber && aReceber > 0 ? r2(trocoPara - aReceber) : null;
+  // O troco é do DINHEIRO (C14, FP-7 — `mockups/regem-forma-pagamento-cpf.html`): com duas formas na porta (cartão R$ 30 +
+  // dinheiro R$ 20, "troco para R$ 50"), a nota do cliente paga só a parte em dinheiro — comparar com o total da porta (R$ 50)
+  // não mandava troco nenhum. Com UMA parte em dinheiro entre várias, a conta é contra ela (e a nota dela, se veio); senão,
+  // contra o total da porta, como antes.
+  const emDinheiro = naEntrega.length > 1 ? naEntrega.filter(ehDinheiro) : [];
+  const parteEmDinheiro = emDinheiro.length === 1 ? emDinheiro[0] : null;
+  const base = parteEmDinheiro ? r2(Number(parteEmDinheiro.valor) || 0) : aReceber;
+  const notaDaParte = parteEmDinheiro && Number(parteEmDinheiro.troco) > 0 ? Number(parteEmDinheiro.troco) : null;
+  const trocoPara = notaDaParte ?? (p?.trocoPara != null ? Number(p.trocoPara) || 0 : null);
+  const troco = trocoPara != null && trocoPara > base && base > 0 && aReceber > 0 ? r2(trocoPara - base) : null;
 
   return {
     aReceber,

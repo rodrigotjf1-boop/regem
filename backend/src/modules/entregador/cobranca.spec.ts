@@ -81,6 +81,36 @@ describe('calcularCobranca — a receber do entregador', () => {
     expect(c.troco).toBe(10); // 50 − 40, não 50 − 100
   });
 
+  it('C14 (FP-7): duas formas na porta — o troco é da parte em DINHEIRO, não do total da porta', () => {
+    // cartão R$ 30 + dinheiro R$ 20, "troco para R$ 50": antes, 50 contra os R$ 50 da porta = nenhum troco
+    const c = calcularCobranca({
+      total: 50,
+      pago: false,
+      trocoPara: 50,
+      pagamentos: [
+        { rotulo: 'Cartão (maquininha)', meio: 'cartao', valor: 30, prepago: false },
+        { rotulo: 'Dinheiro', meio: 'dinheiro', valor: 20, prepago: false, troco: 50 },
+      ],
+    });
+    expect(c.aReceber).toBe(50);
+    expect(c.trocoPara).toBe(50);
+    expect(c.troco).toBe(30);
+    // pelo nome do canal (a Anota manda "Dinheiro" com o troco na parcela)
+    const anota = calcularCobranca({
+      total: 75,
+      pago: false,
+      pagamentos: [
+        { rotulo: 'Crédito', valor: 50, prepago: false },
+        { rotulo: 'Dinheiro', valor: 25, prepago: false, troco: 30 },
+      ],
+    });
+    expect(anota.troco).toBe(5);
+    // a nota menor que a parte em dinheiro: nada de troco
+    expect(calcularCobranca({ total: 50, pago: false, pagamentos: [{ rotulo: 'Cartão', valor: 30, prepago: false }, { rotulo: 'Dinheiro', valor: 20, prepago: false, troco: 10 }] }).troco).toBeNull();
+    // duas partes em dinheiro (não dá para saber qual nota): contra o total da porta, como antes
+    expect(calcularCobranca({ total: 50, pago: false, trocoPara: 100, pagamentos: [{ rotulo: 'Dinheiro', valor: 30, prepago: false }, { rotulo: 'Dinheiro', valor: 20, prepago: false }] }).troco).toBe(50);
+  });
+
   it('troco menor que a cobrança não vira troco negativo', () => {
     const c = calcularCobranca({ total: 60, pago: false, trocoPara: 50 });
     expect(c.troco).toBeNull();

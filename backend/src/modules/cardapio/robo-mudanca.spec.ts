@@ -28,6 +28,13 @@ import {
   diferencaDaMudanca,
   textoDaObservacaoAnotada,
   visaoDoPedidoFeito,
+  ACOES_DA_MUDANCA,
+  parteEmDinheiro,
+  textoDaConferenciaDaForma,
+  textoDaPerguntaDoTrocoDaForma,
+  textoDaRecusaDaForma,
+  textoDoFeitoDaForma,
+  textoDoRecadoDaForma,
 } from './robo-mudanca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -54,6 +61,7 @@ const pedido = (o: Partial<PedidoFeito> = {}): PedidoFeito => ({
   taxaEntrega: 6,
   mudancaPendente: false,
   desligado: false,
+  mudaForma: true,
   outroEmAndamento: false,
   lojaSemVersao: false,
   itens: [
@@ -562,5 +570,81 @@ describe('C9: o robô troca o pedido entre retirada e entrega (protótipo aprova
       mudanca: ['🛵 virar entrega: esperando o endereço'],
       esperandoOEndereco: true,
     });
+  });
+});
+
+// C14 (FP-1, FP-4, FP-5, FP-6, FP-7 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): a forma de
+// pagar na porta do pedido já feito pelo atendente.
+describe('a forma de pagar na porta pelo robô (C14)', () => {
+  const forma = (o: Partial<Extract<OperacaoDoRobo, { tipo: 'forma' }>> = {}): OperacaoDoRobo => ({
+    tipo: 'forma',
+    partes: [{ forma: 'entrega', meio: 'cartao', valor: 45 }],
+    de: 'Dinheiro (troco para R$ 50,00)',
+    para: 'Cartão (maquininha)',
+    maquininha: true,
+    aReceber: 45,
+    ...o,
+  });
+
+  it('quando muda: na loja e na rua; o pago, o ajuste desligado, o servidor antigo e dois pedidos vão para a equipe; a nota não barra', () => {
+    expect(motivoParaNaoMudar(pedido(), null, 'forma')).toBeNull();
+    expect(motivoParaNaoMudar(pedido({ status: 'despachado' }), null, 'forma')).toBeNull(); // FP-1: também na rua
+    expect(motivoParaNaoMudar(pedido({ comNota: true }), null, 'forma')).toBeNull(); // FP-5: a nota não muda com o pagamento
+    expect(motivoParaNaoMudar(pedido({ pagoAntes: true }), null, 'forma')).toMatchObject({ motivo: 'ja_pago', chamaEquipe: true });
+    expect(motivoParaNaoMudar(pedido({ pagoAntes: true }), null, 'forma')!.mensagem).toContain('não precisa pagar de novo');
+    expect(motivoParaNaoMudar(pedido({ mudaForma: false }), null, 'forma')).toMatchObject({ motivo: 'forma_desligado', chamaEquipe: true });
+    expect(motivoParaNaoMudar(pedido({ desligado: true }), null, 'forma')).toMatchObject({ motivo: 'desligado' });
+    expect(motivoParaNaoMudar(pedido({ lojaSemVersaoDoTipo: true }), null, 'forma')).toMatchObject({ motivo: 'loja_sem_versao' });
+    expect(motivoParaNaoMudar(pedido({ outroEmAndamento: true }), null, 'forma')).toMatchObject({ motivo: 'dois_pedidos' });
+    expect(motivoParaNaoMudar(pedido({ status: 'concluido' }), null, 'forma')).toMatchObject({ motivo: 'entregue' });
+    expect(motivoParaNaoMudar(pedido({ mudancaPendente: true }), null, 'forma')).toMatchObject({ motivo: 'uma_por_vez', chamaEquipe: false });
+    // com a operação, a regra é a da forma (a nota emitida não barra)
+    expect(motivoParaNaoMudar(pedido({ comNota: true }), forma())).toBeNull();
+    expect(deltaDaMudanca(forma())).toBe(0);
+    expect(ACOES_DA_MUDANCA.forma).toContain('pedido_pagamento');
+  });
+
+  it('o que a IA vê: podeMudarPagamento com o jeito de pedir; o pago diz o motivo', () => {
+    const v: any = visaoDoPedidoFeito(pedido(), 'em produção', null);
+    expect(v.podeMudarPagamento).toBe(true);
+    expect(v.comoMudarPagamento).toContain('acao = pedido_pagamento');
+    expect(v.comoMudarPagamento).toContain('"cartão 30 + dinheiro"');
+    const pago: any = visaoDoPedidoFeito(pedido({ pagoAntes: true }), 'em produção', null);
+    expect(pago.podeMudarPagamento).toBe(false);
+    expect(pago.comoMudarPagamento).toBeUndefined();
+  });
+
+  it('os textos: a linha, a conferência (sem trava), a pergunta do troco da parte em dinheiro, o feito, a decisão e o recado', () => {
+    expect(linhasDaMudanca(forma())).toEqual(['💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)']);
+    const conf = textoDaConferenciaDaForma('57', forma(), 45, { naRua: false });
+    expect(conf).toContain('Mudança no pedido nº 57');
+    expect(conf).toContain('Total: R$ 45,00 (não muda)');
+    expect(conf).toContain('O entregador leva a maquininha.');
+    expect(conf).not.toContain('aviso o entregador');
+    expect(textoDaConferenciaDaForma('57', forma(), 45, { naRua: true })).toContain('O pedido já saiu: aviso o entregador pelo app.');
+    const dividida = forma({
+      partes: [
+        { forma: 'entrega', meio: 'cartao', valor: 25 },
+        { forma: 'entrega', meio: 'dinheiro', valor: 20 },
+      ],
+      para: 'Cartão (maquininha) R$ 25,00 + Dinheiro R$ 20,00',
+    });
+    expect(parteEmDinheiro(dividida)).toEqual({ forma: 'entrega', meio: 'dinheiro', valor: 20 });
+    expect(parteEmDinheiro(forma())).toBeNull();
+    expect(textoDaPerguntaDoTrocoDaForma('57', dividida, 45)).toContain('Vai pagar R$ 20,00 em dinheiro: precisa de troco para quanto?');
+    expect(textoDaPerguntaDoTrocoDaForma('57', dividida, 45, { naoCobre: 10 })).toContain('O troco para R$ 10,00 não cobre os R$ 20,00 em dinheiro.');
+    expect(opcoesDoTroco(20)).toEqual(['R$ 50', 'R$ 100', 'Não preciso de troco']);
+    expect(textoDoFeitoDaForma('57', forma())).toBe('✅ Pronto! O pagamento do pedido nº 57 agora é Cartão (maquininha). O entregador leva a maquininha.');
+    expect(textoDoFeitoDaForma('57', forma(), { recado: 'foi' })).toContain('Avisei o entregador pelo app.');
+    expect(textoDoFeitoDaForma('57', forma(), { recado: 'nao_foi' })).toContain('a equipe avisa');
+    expect(textoDaDecisao('57', 'aplicada', { op: forma() })).toBe('✅ A loja confirmou: o pagamento do pedido nº 57 agora é Cartão (maquininha). O entregador leva a maquininha.');
+    expect(textoDoRecadoDaForma('57', forma())).toBe('O pagamento do pedido nº 57 mudou: Cartão (maquininha). Leve a maquininha.');
+    expect(textoDaRecusaDaForma('57', 'PAGO_ONLINE', 'x')).toContain('não precisa pagar de novo');
+    expect(textoDaRecusaDaForma('57', 'SOMA_DAS_FORMAS', 'A soma das formas (R$ 40,00) não fecha')).toBe('A soma das formas (R$ 40,00) não fecha');
+  });
+
+  it('a mudança da conversa com a forma (lerMudanca) volta como foi gravada', () => {
+    const m = { id: 'm1', pedidoId: 'p1', numero: '57', op: forma(), trocoPara: 50, criadaEm: '2026-12-01T22:00:00.000Z' };
+    expect(lerMudanca(JSON.parse(JSON.stringify(m)))).toEqual(m);
   });
 });

@@ -13,6 +13,13 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **C14, fase P1a — a forma de pagar na entrega pelo atendente (01/12; mig 539, só nuvem — aplicada antes do merge).** O
+  cliente troca entre dinheiro, cartão na maquininha e vale-refeição, ou divide em duas formas, pela conversa (a conferência
+  e o "Pode alterar"); a alteração grava as partes, o troco e a forma; a via "PEDIDO ALTERADO" do entregador sai com
+  "PAGAMENTO NA ENTREGA" e "LEVE A MAQUININHA"; na rua, o recado ao app do entregador. E o TROCO do pagamento dividido passa a
+  ser da parte em dinheiro (ERR-1123) — o app do entregador mostra certo sem APK novo. **Vai no `.zip`:** o servidor da loja
+  aplica a forma pedida pela nuvem (a "pedida" — sem a 1.30.17, a nuvem recusa e a equipe faz); o `sync-daemon` não mudou
+  (ele já copia o `pedido` inteiro) — nada pede `.exe`.
 - **Desempenho do atendente virtual, fase D1 (01/12; sem migration; protótipo `regem-desempenho-atendente.html` v2 aprovado
   em 01/12).** Relatórios › Atendimento ganha a parte "Atendente virtual": conversas, resolveu sozinho, passou à equipe (por
   tipo e pelo nível), pedidos registrados e carrinhos, mudanças por tipo, o funil da conferência, áudio e foto, o custo da IA,
