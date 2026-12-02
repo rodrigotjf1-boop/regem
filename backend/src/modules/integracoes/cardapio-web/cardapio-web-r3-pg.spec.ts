@@ -672,7 +672,8 @@ descrever('Cardápio Web — rodada 3 da auditoria de Integrações (Postgres e 
       pedidoCw('9611', 'confirmed');
       await avisar('9611');
       await comVenda('9611', 'pronto');
-      const t0 = Date.now() - 120_000;
+      // Os dois retratos são MAIS NOVOS que o do primeiro aviso (o `confirmed` de agora): só a ordem entre eles importa.
+      const t0 = Date.now() + 60_000;
       const [r1, r2] = await doisAvisosCruzados('9611', retrato('9611', 'canceling', t0), retrato('9611', 'released', t0 + 60_000));
       expect([r1.status, r2.status]).toEqual([200, 200]);
       expect(await situacao('9611')).toBe('despachado'); // `released` de entrega = liberado para a saída
@@ -689,7 +690,7 @@ descrever('Cardápio Web — rodada 3 da auditoria de Integrações (Postgres e 
       pedidoCw('9612', 'confirmed');
       await avisar('9612');
       await comVenda('9612', 'pronto');
-      const t0 = Date.now() - 120_000;
+      const t0 = Date.now() + 60_000;
       await doisAvisosCruzados('9612', retrato('9612', 'released', t0), retrato('9612', 'canceling', t0 + 60_000));
       // Antes: o "liberado" mais velho fechava o caso que a solicitação mais nova tinha aberto.
       expect((await casos('9612')).map((c: any) => c.status)).toEqual(['aberto']);
