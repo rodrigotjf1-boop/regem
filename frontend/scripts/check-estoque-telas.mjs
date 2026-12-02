@@ -701,6 +701,68 @@ try {
     assert.match(salvar, /if \(chave && respostaDecidiu\(err\)\) liberarIntencao\(sessao, 'ordem-producao', chave\)/);
   });
 
+  // ── Auditoria do Estoque, RODADA 6 (01/12/2026) ──────────────────────────────────────────────────────────────────────────────
+  await caso('EST-R6-02: perda de 3 kg gravada, resposta perdida, reenvio com 429 → depois do limite a MESMA chave: uma perda e um movimento (e ordem, etiquetas, lista, leitura)', async () => {
+    // O servidor de mentira deduplica pela chave, como os serviços (`uuidDeChave` — `desperdicio.service.ts`, ordem, etiquetas,
+    // lista): a mesma chave devolve o que a 1ª gravou; uma chave nova grava outra vez (o movimento em dobro).
+    const servidor = () => {
+      const gravadas = new Map();
+      return { gravadas, gravar: (chave, corpo) => (gravadas.has(chave) ? gravadas.get(chave) : (gravadas.set(chave, corpo), corpo)) };
+    };
+    // O caminho de CADA gaveta (`desperdicio-secao`, `ordem-form`, `etiquetas-secao` — gerar e ler —, `contagem-secao`): a chave
+    // ANTES do envio; a resposta libera; o erro libera só se `respostaDecidiu`.
+    let k = 0;
+    const enviar = async (a, tipo, dono, corpo, envio, opcoes) => {
+      const chave = PC.chaveDaIntencao(a, tipo, dono, corpo, () => `${tipo}-${++k}`, opcoes);
+      try {
+        await envio(chave);
+        PC.liberarIntencao(a, tipo, chave);
+      } catch (err) {
+        if (PC.respostaDecidiu(err)) PC.liberarIntencao(a, tipo, chave);
+      }
+      return chave;
+    };
+    const semResposta = () => Object.assign(new Error('Sem conexão com o servidor.'), { status: 0, code: 'NETWORK' });
+    // Exatamente o erro que `api.ts` monta no 429 (`muitasChamadas`).
+    const limite = () => Object.assign(new Error('O servidor recebeu chamadas demais desta rede agora.'), { status: 429, code: 'MUITAS_CHAMADAS' });
+    const fluxos = [
+      ['perda-lote', { itemId: 'farinha', loteId: 'B', quantidade: 3, motivo: 'validade' }, { qualquerConteudo: true }],
+      ['ordem-producao', { fichaId: 'f1', quantidadePlanejada: 10, dataProducao: '2026-12-05' }, { qualquerConteudo: true }],
+      ['etiquetas-gerar', { itemId: 'molho', quantidade: 6, loteId: 'L1' }, { qualquerConteudo: true }],
+      ['contagem-lista', { nome: 'Fechamento', itemIds: ['a', 'b'] }, { qualquerConteudo: true }],
+      [R.TIPO_DA_LEITURA, { codigo: '111111111111' }, {}],
+    ];
+    for (const [tipo, corpo, opcoes] of fluxos) {
+      const a = armazemC();
+      const dono = PC.donoDaIntencao('ana', 'loja1');
+      const srv = servidor();
+      // 1º envio: o servidor GRAVA e a resposta se perde.
+      const k1 = await enviar(a, tipo, dono, corpo, (chave) => { srv.gravar(chave, corpo); throw semResposta(); }, opcoes);
+      // 2º envio: o limite do servidor responde 429 ANTES de o serviço consultar a chave (nada gravado).
+      const k2 = await enviar(a, tipo, dono, corpo, () => { throw limite(); }, opcoes);
+      assert.equal(k2, k1, `${tipo}: o reenvio leva a mesma chave`);
+      assert.equal(PC.intencoesPendentes(a, tipo, dono).length, 1, `${tipo}: o 429 não decide — a intenção segue guardada`); // antes: 0
+      // Os escopos: outra pessoa e outra loja não herdam a chave pendente (e não a apagam).
+      assert.notEqual(PC.chaveDaIntencao(a, tipo, PC.donoDaIntencao('bia', 'loja1'), corpo, () => 'de-bia', opcoes), k1, `${tipo}: outra pessoa`);
+      assert.notEqual(PC.chaveDaIntencao(a, tipo, PC.donoDaIntencao('ana', 'loja2'), corpo, () => 'da-loja2', opcoes), k1, `${tipo}: outra loja`);
+      // 3º envio, passado o limite: a MESMA chave — o servidor devolve o que a 1ª gravou; um registro só.
+      const k3 = await enviar(a, tipo, dono, corpo, (chave) => srv.gravar(chave, corpo), opcoes);
+      assert.equal(k3, k1, `${tipo}: depois do limite, a mesma chave`); // antes: outra chave
+      assert.equal(srv.gravadas.size, 1, `${tipo}: uma gravação só`); // antes: 2 (a 2ª baixa de 3 kg)
+      assert.deepEqual(PC.intencoesPendentes(a, tipo, dono), [], `${tipo}: a resposta da chave libera`);
+      // O CONFLITO DEFINITIVO (409 do serviço — a chave já gravada com outro conteúdo): decide; a próxima é outra intenção.
+      const k4 = await enviar(a, tipo, dono, corpo, () => { throw Object.assign(new Error('já criada'), { status: 409, code: 'ORDEM_JA_CRIADA' }); }, opcoes);
+      assert.deepEqual(PC.intencoesPendentes(a, tipo, dono), [], `${tipo}: o 409 do serviço libera`);
+      assert.notEqual(PC.chaveDaIntencao(a, tipo, dono, corpo, () => 'nova', opcoes), k4, `${tipo}: depois do 409, outra intenção`);
+    }
+    // A régua: o que não chegou ao serviço não decide; a recusa do serviço decide.
+    for (const e of [{ status: 429 }, { status: 429, code: 'MUITAS_CHAMADAS' }, { status: 408 }, { status: 425 }, { status: 401, code: 'AUTH_UNAUTHENTICATED' },
+      { status: 409, code: 'LOJA_CARREGANDO' }, { status: 403, code: 'TERMINAL_NAO_RECONHECIDO' }, { status: 0 }, { status: 503 }, {}])
+      assert.equal(PC.respostaDecidiu(e), false, JSON.stringify(e));
+    for (const e of [{ status: 400 }, { status: 403 }, { status: 404 }, { status: 409 }, { status: 409, code: 'LISTA_JA_CRIADA' }, { status: 422 }])
+      assert.equal(PC.respostaDecidiu(e), true, JSON.stringify(e));
+  });
+
   const OP = await carregar(join(src, 'components', 'ordens', 'leitura-das-ordens.ts'), 'leitura-das-ordens.mjs');
   const paginaDasOrdens = ler(join('app', 'ordens-producao', 'page.tsx'));
 
