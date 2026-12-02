@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { SEM_LOGISTICA_DO_CANAL } from '../entregador/modo-entrega';
+import { sqlSemCelularDa99 } from '../../common/telefone-da-99';
 import { DeliveryService } from './delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -60,6 +61,7 @@ export class AvisoDa99Processor {
          and p.tipo <> 'retirada'
          and p.status = 'despachado'
          and p.cliente_telefone is not null
+         and not ${sqlSemCelularDa99(sql`p.raw`)}
          and p.despachado_em > now() - make_interval(mins => ${AvisoDa99Processor.JANELA_MIN})
          and ${SEM_LOGISTICA_DO_CANAL}
          and not exists (select 1 from pedido_aviso_99 a where a.pedido_id = p.id and a.evento = 'saiu_entrega')

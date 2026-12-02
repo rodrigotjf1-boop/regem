@@ -208,7 +208,8 @@ class _PedidoScreenState extends State<PedidoScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('O iFood não passa o número do cliente. Você liga para a central e a gravação pede o localizador.'),
+            // A 99 também passou a mandar só o número virtual + o localizador (02/12/2026, `common/telefone-da-99.ts`).
+            Text('O ${_canalDoChat()} não passa o número do cliente. Você liga para a central e a gravação pede o localizador.'),
             const SizedBox(height: 12),
             const Text('Quando o celular perguntar "Enviar os números?", toque em Sim — o localizador é discado sozinho.'),
             const SizedBox(height: 12),

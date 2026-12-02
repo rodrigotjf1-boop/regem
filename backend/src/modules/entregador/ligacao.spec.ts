@@ -37,6 +37,21 @@ describe('ligação do entregador ao cliente', () => {
     });
   });
 
+  // O dono, 02/12/2026: desde 01/12 a 99 manda no `phone` o mesmo número VIRTUAL — sem o celular, o virtual com o
+  // localizador (como a central do iFood); o número sem o 0 da frente e com o "+" (o "021…" não completa).
+  it('99 sem o celular (o phone igual ao virtual): o número virtual com o localizador, pela central', () => {
+    const raw = { delivery_type: 2, receive_address: { calling_code: '+55', phone: '02133334444', virtual_phone_number: '02133334444', locator: '12345678' } };
+    expect(ligacaoDoPedido({ canal: '99food', clienteTelefone: '+55 2133334444', raw })).toEqual({
+      tipo: 'central',
+      numero: '+552133334444',
+      localizador: '12345678',
+      validoAte: null,
+    });
+    // Sem o localizador, não há como a central achar o pedido: o número virtual direto.
+    const semLoc = { delivery_type: 2, receive_address: { calling_code: '+55', phone: '02133334444', virtual_phone_number: '02133334444' } };
+    expect(ligacaoDoPedido({ canal: '99food', clienteTelefone: '+55 2133334444', raw: semLoc })).toMatchObject({ tipo: 'direto', numero: '+552133334444' });
+  });
+
   it('cardápio: o número como o cadastro guarda (sem o 55) vai como está; com o 55 ganha o "+"', () => {
     expect(ligacaoDoPedido({ canal: 'cardapio', clienteTelefone: '(21) 98765-4321' })?.numero).toBe('21987654321');
     expect(ligacaoDoPedido({ canal: 'cardapio', clienteTelefone: '5521987654321' })?.numero).toBe('+5521987654321');
