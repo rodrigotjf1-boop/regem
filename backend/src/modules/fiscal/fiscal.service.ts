@@ -23,6 +23,7 @@ import {
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
+import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../producao-pedido/documento-da-impressora';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { gerarCNF, montarChave, montarQrCode, montarQrCodeV3, montarQrCodeV3Offline } from './chave';
 import {
@@ -3018,21 +3019,62 @@ export class FiscalService {
       }).catch(() => { /* a nota está emitida; a impressão é best-effort */ });
       return;
     }
+    // IMP-R6-10 (auditoria da Impressão, rodada 6, 01/12/2026 — a escolha de ONDE a DANFE sai é da Impressão): a impressora que
+    // imprimiu o cupom da venda e DEPOIS passou a ser só etiquetadora ZPL recebia a DANFE (o histórico vencia, conferindo só
+    // `ativo`) e o PC mandava ESC/POS à Zebra. Agora o destino do cupom anterior vale só se, AGORA, está ativo, é desta loja e
+    // imprime cupom (a linguagem pela matriz `documento-da-impressora.ts`; nem dedicado a etiquetas) — e a reserva (a de cupom
+    // da loja) também. A MESMA regra do servidor da loja (`edge/impressao-fila.mjs › SQL_DANFE_ALVO`).
+    const loja = nota.unidadeId ?? null;
+    const naoImprimemCupom = sql.join(
+      (['escpos', 'zpl', 'epl'] as const).filter((l) => !impressoraServeAoDocumento('cupom', l)).map((l) => sql`${l}`),
+      sql`, `,
+    );
+    const imprimeCupomAgora = sql`lower(coalesce(e.linguagem_etiqueta, '')) not in (${naoImprimemCupom})
+            and not (coalesce(e.faz_etiqueta, false) and not coalesce(e.faz_cupom, false) and not coalesce(e.faz_producao, false))`;
+    const daLoja = sql`(${loja}::uuid is null or e.unidade_id = ${loja}::uuid or e.unidade_id is null)`;
     const r: any = await this.db.execute(sql`
       select coalesce(
         (select j.equipamento_id from impressao_job j
            join equipamento e on e.id = j.equipamento_id and e.ativo
           where j.tenant_id = ${tenantId} and j.comanda_id = ${nota.comandaId ?? null}
             and j.via = 'cliente'
+            and ${imprimeCupomAgora}
+            and ${daLoja}
           order by j.criado_em desc limit 1),
         (select e.id from equipamento e
           where e.tenant_id = ${tenantId} and e.tipo = 'impressora' and e.ativo and e.faz_cupom
-            and (${nota.unidadeId ?? null}::uuid is null or e.unidade_id = ${nota.unidadeId ?? null}::uuid
-                 or e.unidade_id is null)
+            and lower(coalesce(e.linguagem_etiqueta, '')) not in (${naoImprimemCupom})
+            and ${daLoja}
           order by e.padrao desc, (e.unidade_id is null), e.created_at
           limit 1)
-      ) as id`);
-    const alvo = ((r.rows ?? r)[0]?.id as string | null) ?? null;
+      ) as id,
+      (select e.id from impressao_job j
+         join equipamento e on e.id = j.equipamento_id and e.ativo
+        where j.tenant_id = ${tenantId} and j.comanda_id = ${nota.comandaId ?? null}
+          and j.via = 'cliente'
+          and ${daLoja}
+        order by j.criado_em desc limit 1) as antiga`);
+    const linha = (r.rows ?? r)[0] ?? {};
+    let alvo = (linha.id as string | null) ?? null;
+    // Sem nenhuma que imprima o cupom, mas com a impressora do cupom anterior (que deixou de imprimir cupom): na nuvem não há
+    // espera (o comando do servidor da loja espera 20 min; aqui não há quem espere). A DANFE fica na Fila de impressão com ERRO
+    // e o motivo, na impressora antiga — visível no painel, e o "Reimprimir" a leva a uma de cupom quando houver. Sem impressora
+    // nenhuma, como sempre: não grava (a tela reimprime a DANFE de qualquer nota).
+    let falha: { status: string; erro: string } | null = null;
+    if (!alvo && linha.antiga) {
+      const [antiga] = await this.db
+        .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+        .from(equipamento)
+        .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, String(linha.antiga))));
+      alvo = String(linha.antiga);
+      falha = {
+        status: 'erro',
+        erro: impressoraServeAoDocumento('cupom', antiga?.linguagemEtiqueta)
+          ? `A ${antiga?.nome || 'impressora'} agora só imprime etiquetas e não imprime o cupom. Escolha uma impressora de cupom (ESC/POS) da loja.`
+          : motivoDaImpressoraQueNaoServe('cupom', antiga?.nome, antiga?.linguagemEtiqueta),
+      };
+      this.log.warn(`DANFE da NFC-e ${nota?.numero}/${nota?.serie}: nenhuma impressora de cupom na loja — gravada com erro para reimprimir (${falha.erro})`);
+    }
     if (!alvo) return;
     await this.db.insert(impressaoJob).values({
       tenantId,
@@ -3042,6 +3084,7 @@ export class FiscalService {
       comandaId: nota.comandaId ?? null, // liga à venda (reimpressão / não duplicar)
       via: 'fiscal',
       conteudo,
+      ...(falha ?? {}),
     });
     // SEGUNDA VIA na contingência — OPCIONAL, e desligada por padrão (mig 287).
     //
@@ -3069,6 +3112,7 @@ export class FiscalService {
         conteudo: `${conteudo}
 --------------------------------
 VIA DO ESTABELECIMENTO`,
+        ...(falha ?? {}),
       });
   }
 }
