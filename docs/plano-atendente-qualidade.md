@@ -72,6 +72,17 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   comparação "sem errada nova"); falta o catálogo em código, o cliente simulado, a juíza e um canal que monte o pedido de verdade
   sem enviar nada (o `teste:` de hoje não monta pedido e o telefone manda ao cliente). Fases A1 (o motor, 1 migration só nuvem — a próxima livre), A2
   (o cliente simulado e a juíza) e A3 (a tela e o portão).
+- **A1 entregue (02/12, sem migration — a 543 vai na A2, com o código que a usa):** o **canal que nunca envia** — a empresa de
+  avaliação e a instância dela têm ids FIXOS (`common/avaliacao-do-atendente.ts`); o transporte da Evolution (por onde sai TUDO o
+  que o Regem manda — a resposta do motor, os resumos e o Pix do robô, as rotinas) reconhece a instância e guarda a mensagem na
+  conversa da vez (um coletor por contexto, como a memória da resposta) ou descarta fora dela; o aviso ao n8n do Delivery e o
+  webhook do cliente não caem no `OTP_WEBHOOK_URL` global (que iria ao telefone simulado); a empresa é só Evolution (sem número
+  na API oficial). A **IA da resposta injetável** (`OpcoesDaResposta.pedir`): a avaliação passa a chave da distribuição
+  (`pedirPelaDistribuicao`), fora do medidor das lojas. O **catálogo das 65 situações em código** (`atendente/avaliacao/catalogo.ts`,
+  o par do `docs/atendimento-situacoes.md` — o teste confere as mesmas e na mesma ordem): o cliente simulado (fala, jeito,
+  objetivo), o preparo, o "resolveu" no banco e a equipe esperada; 12 ficam fora da conversa por texto, com o motivo (áudio, foto,
+  tempo entre mensagens, Pix sem gateway). **A2:** a empresa de avaliação (a loja de demonstração, os preparos), o cliente
+  simulado, a juíza, a rodada pelo Console e a migration 543 (a tabela das rodadas, reservada com a sessão das auditorias).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

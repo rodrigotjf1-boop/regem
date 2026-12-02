@@ -59,6 +59,7 @@ import PDFDocument from 'pdfkit';
 import { lerPedidoDePrivacidade } from '../perfil-cliente/escolhas-do-cliente';
 import { conferirSegmentoDoPerfil, sqlSegmentoDoPerfil } from '../../common/segmentos-do-perfil';
 import { gravarPrivacidade, lerPrivacidade } from '../perfil-cliente/privacidade-do-cliente';
+import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const soDigitos = (s?: string) => (s ?? '').replace(/\D/g, '');
@@ -199,6 +200,9 @@ export class ClienteService {
   private async resolverWebhook(
     tenantId: string,
   ): Promise<{ url: string; secret?: string } | null> {
+    // A avaliação do atendente (Q1, `common/avaliacao-do-atendente.ts`): a empresa de avaliação não tem n8n — sem destino, nada
+    // sai (o global iria ao telefone simulado).
+    if (ehEmpresaDeAvaliacao(tenantId)) return null;
     const [row] = await this.db
       .select({
         ativo: integracao.ativo,

@@ -22,6 +22,9 @@
   — Estoque (contagem pelo dia da loja, leitura mais nova, intenção pendente), KDS e TV de senhas, Fila de impressão e perfis de
   cupom, o `sw.js` do quiosque, a pausa da 99 (a recusa da reabertura no painel) e o aceite automático dos canais (roda também no
   servidor da loja). O resto de Integrações (Cardápio Web, iFood, Open Delivery, Anota Aí, 99, Orzuni, publicar) é da nuvem.
+- **Q1, fase A1 — o motor da avaliação automática do atendente (02/12; sem migration).** O canal que nunca envia (a empresa de
+  avaliação no transporte da Evolution, no n8n do Delivery e no webhook do cliente), a IA da resposta injetável e o catálogo das
+  65 situações. **Vai no `.zip` sem efeito na loja** (a trava só reconhece a empresa de avaliação, que é da nuvem); nada pede `.exe`.
 - **Auditoria do Financeiro — ENCERRADA na rodada 15 (02/12); a pendência baixa FIN-R15-01 corrigida (sem migration; ERR-1150, LIC-740).**
   TEF: o NSU longo cujo corte em 64 caracteres terminava em espaço era gravado com o espaço, e o reenvio do mesmo comprovante (a
   1ª resposta perdida) dava 400 e ia à conciliação manual. Agora a normalização apara de novo depois do corte (idempotente).

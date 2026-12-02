@@ -3,7 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import { comMemoDaResposta } from '../../common/memo-da-resposta';
 import { ehServidorLocal } from '../../common/modo';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
-import { IaEmpresaService } from '../ia/ia-empresa.service';
+import { IaEmpresaService, type PedidoDeIa, type RespostaDaIa } from '../ia/ia-empresa.service';
 import { Vagas } from '../mister/mister-laco';
 import { MAX_BYTES_DA_MIDIA, MIMES_DO_AUDIO, OQueOuviu, PREFIXO_DA_CHAVE_DO_AUDIO, AUDIO_MAX_SEGUNDOS, duracaoDoOggOpus, oQueOGraphOuviu, tipoDoAudio } from '../mister/mister-midia.regras';
 import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
@@ -73,6 +73,11 @@ export interface TrilhaDaResposta {
 export interface OpcoesDaResposta {
   antes?: string[];
   retomada?: boolean;
+  /**
+   * A AVALIAÇÃO DO ATENDENTE (Q1, AV-2/AV-7): a IA desta resposta — a chave da DISTRIBUIÇÃO, fora do medidor das lojas, com o uso
+   * somado na rodada (quem chama guarda). Sem ela, a IA da empresa (o caminho de sempre).
+   */
+  pedir?: (p: PedidoDeIa) => Promise<RespostaDaIa>;
 }
 
 /** O aviso da retomada: o mesmo do 2.4 para a resposta que falhou depois de usar ferramentas — não repetir nenhuma ação. */
@@ -290,7 +295,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // cancelar) ou de o cliente escrever no meio, ele consulta de novo.
     let contextoVale = contexto != null;
     const portas = {
-      pedir: (p: any) => this.ia.pedir(tenantId, p),
+      pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
       executar: async (nome: string, entrada: unknown) => {
         if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
         if (!SO_LEEM.has(nome)) contextoVale = false;
