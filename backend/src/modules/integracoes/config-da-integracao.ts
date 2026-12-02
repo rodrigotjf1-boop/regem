@@ -38,13 +38,17 @@ export async function mesclarNoConfigDaIntegracao(
  * reavaliando o `where` sobre a linha já gravada pela primeira, não acha nada. "Ler e depois gravar" não é trava — a
  * comparação vai na própria gravação. Devolve o config como ficou, ou `null` quando outra gravação mudou a chave no meio
  * (ou a integração não existe mais): quem chama NÃO segue.
+ *
+ * `opcoes.exigir` (INT-R4-12, rodada 4): valores que o config TEM de ter AGORA, conferidos na mesma gravação — o ajuste da
+ * loja que liga a rotina ("Avaliações do iFood na fila"). A loja que desligou a opção entre a leitura da lista e a reserva
+ * não é reservada (antes a volta reservava, consultava o iFood e abria caso com a opção já desligada no banco).
  */
 export async function reservarNoConfigDaIntegracao(
   db: any,
   integracaoId: string,
   condicao: { chave: string; esperado: unknown },
   parcial: Record<string, unknown>,
-  opcoes: { tirar?: string[] } = {},
+  opcoes: { tirar?: string[]; exigir?: Array<{ caminho: string[]; valor: unknown }> } = {},
 ): Promise<Record<string, any> | null> {
   let base: SQL = sql`coalesce(${integracao.config}, '{}'::jsonb)`;
   for (const chave of opcoes.tirar ?? []) base = sql`(${base} - ${chave}::text)`;
@@ -54,10 +58,15 @@ export async function reservarNoConfigDaIntegracao(
     condicao.esperado === null || condicao.esperado === undefined
       ? sql`(${atual} is null or ${atual} = 'null'::jsonb)`
       : sql`${atual} = ${JSON.stringify(condicao.esperado)}::jsonb`;
+  const exigidos: SQL[] = (opcoes.exigir ?? []).map((x) => {
+    // O caminho vira o literal `{a,b}` do `#>`: só nomes simples (as chaves do config são nossas).
+    if (!x.caminho.length || x.caminho.some((k) => !/^[A-Za-z0-9_]+$/.test(k))) throw new Error(`caminho inválido no config: ${x.caminho.join('.')}`);
+    return sql`(${integracao.config} #> ${`{${x.caminho.join(',')}}`}::text[]) = ${JSON.stringify(x.valor)}::jsonb`;
+  });
   const [l] = await db
     .update(integracao)
     .set({ config: sql`${base} || ${JSON.stringify(parcial)}::jsonb`, updatedAt: new Date() })
-    .where(and(eq(integracao.id, integracaoId), igual))
+    .where(and(eq(integracao.id, integracaoId), igual, ...exigidos))
     .returning({ config: integracao.config });
   return l ? ((l.config as Record<string, any>) ?? {}) : null;
 }
