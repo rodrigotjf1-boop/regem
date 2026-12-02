@@ -61,6 +61,7 @@ import { documentoUtilizavel } from '../fiscal/destinatario';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
+import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { ratearCentavos } from '../../common/rateio';
 import { REGRA_COM_REPETICAO, rotuloDaEscolha, vezesPorOpcao } from '../../common/adicionais';
 import { geocode, montarEndereco } from '../../common/geocode';
@@ -3457,6 +3458,10 @@ export class CardapioService {
     // Pedido encerrado não recebe cobrança: o cliente pagaria por algo que a loja não vai entregar (B-01).
     if (p.status === 'cancelado') throw new BadRequestException('Este pedido foi cancelado e não pode ser pago.');
     if (p.status === 'concluido') throw new BadRequestException('Este pedido já foi concluído.');
+    // P1b-2 (FP-3): o Pix deste pedido foi cancelado e ele passou a ser pago na entrega (`trocarPixPelaEntrega`) — a página
+    // aberta de antes não gera outra cobrança (o cliente pagaria no Pix e de novo na porta).
+    if (p.statusPagamento === 'na_entrega' && String(p.formaPagamento ?? '').toLowerCase() !== 'pix' && p.gatewayPaymentId)
+      throw new BadRequestException('O pagamento deste pedido agora é na entrega.');
 
     // Encomenda com sinal pendente: cobra SÓ o valor do sinal (resto na entrega).
     const ehSinal = p.sinalStatus === 'pendente' && p.sinalValor != null;
@@ -3886,6 +3891,122 @@ export class CardapioService {
       if (t) await cancelarPagamentoMP(t, id);
     } catch (e) {
       this.logger.warn(`PIX avulso: o cancelamento no Mercado Pago falhou (${id}): ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  // ===== C14 P1b-2 (FP-3): o Pix ainda não pago vira pagamento NA ENTREGA =====
+
+  /**
+   * O pedido do cardápio no Pix AINDA NÃO PAGO vira pagamento na entrega, sem cobrança em dobro (FP-3 do
+   * `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026):
+   *  1. o Pix do pedido é CANCELADO no banco, e a troca só segue com o banco dizendo "cancelado" — consultado DEPOIS de cancelar
+   *     (o cancelamento do Mercado Pago não diz se deu certo). O Pix que caiu antes vale: o pedido é aprovado como pago. O PagBank e
+   *     a Rede não deixam cancelar: recusa (`PIX_SEM_CANCELAR`) — o Pix antigo pago depois cobraria em dobro;
+   *  2. com o pedido ainda "novo", "aguardando" e não pago (gravação condicional — o aviso do Pix e o prazo dos 10 minutos podem
+   *     chegar no meio), grava a forma da porta pela MESMA conta da alteração (`pagamentoNaPorta`, contra o total inteiro) e o
+   *     pagamento "na entrega";
+   *  3. o pedido vai à loja pelo mesmo caminho do Pix pago (`aoConfirmarPagamento`: o aceite automático; com o servidor da loja
+   *     ligado, ele aceita — o pedido "novo" não tocado desce com a forma nova).
+   * O prazo dos 10 minutos (`expirarPixNaoPagos`) olha só o "aguardando": o pedido trocado sai dele.
+   */
+  async trocarPixPelaEntrega(
+    tenantId: string,
+    pedidoId: string,
+    dto: { parcelas: unknown },
+  ): Promise<
+    | { situacao: 'trocada'; de: string; para: string; maquininha: boolean }
+    | { situacao: 'ja_pago' | 'cancelado' | 'sem_resposta' }
+  > {
+    const pedidas = lerPagamentoDaAlteracao({ parcelas: dto?.parcelas });
+    if (!pedidas?.length) throw new BadRequestException('Forma de pagamento: diga como o cliente vai pagar na entrega.');
+    const ler = async () =>
+      (await this.db.select().from(pedidoExterno).where(and(eq(pedidoExterno.id, pedidoId), eq(pedidoExterno.tenantId, tenantId))))[0];
+    const p: any = await ler();
+    if (!p) throw new NotFoundException('Pedido não encontrado.');
+    if (p.pago || p.statusPagamento === 'aprovado') return { situacao: 'ja_pago' };
+    if (p.status === 'cancelado') return { situacao: 'cancelado' };
+    if (p.canal !== 'cardapio' || p.status !== 'novo' || p.statusPagamento !== 'aguardando' || (p.sinalStatus && p.sinalStatus !== 'nao'))
+      throw new ConflictException({ statusCode: 409, code: 'PIX_NAO_AGUARDA', message: 'Este pedido não está esperando o Pix.' });
+
+    // 1. O Pix no banco: sem cobrança gerada, nada a cancelar.
+    if (p.gatewayPaymentId) {
+      if (p.gatewayProvider !== 'mercadopago')
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'PIX_SEM_CANCELAR',
+          message: 'O banco deste Pix não deixa cancelar a cobrança: a troca para pagar na entrega é com a equipe.',
+        });
+      const banco = await this.cancelarEConferirPixMP(tenantId, String(p.gatewayPaymentId));
+      if (banco === 'pago') {
+        await this.aprovarPagamento(tenantId, pedidoId);
+        return { situacao: 'ja_pago' };
+      }
+      if (banco !== 'cancelado') return { situacao: 'sem_resposta' };
+    }
+
+    // 2. A forma da porta, contra o total inteiro (nada foi pago), e a gravação condicional.
+    const conta = pagamentoNaPorta(
+      { total: p.total, pagamentos: [], pago: false, pagoOnline: false, statusPagamento: 'na_entrega', formaPagamento: 'pix', trocoPara: null },
+      pedidas,
+      paraCentavos(Number(p.total)),
+    );
+    if (!conta.ok) throw new ConflictException({ statusCode: 409, code: conta.recusa.code, message: conta.recusa.message });
+    const v = conta.valores;
+    const [row] = await this.db
+      .update(pedidoExterno)
+      .set({ formaPagamento: v.formaPagamento, pagamentos: v.pagamentos, trocoPara: v.trocoPara, statusPagamento: 'na_entrega', updatedAt: new Date() })
+      .where(
+        and(
+          eq(pedidoExterno.id, pedidoId),
+          eq(pedidoExterno.tenantId, tenantId),
+          eq(pedidoExterno.status, 'novo'),
+          eq(pedidoExterno.statusPagamento, 'aguardando'),
+          eq(pedidoExterno.pago, false),
+        ),
+      )
+      .returning({ id: pedidoExterno.id });
+    if (!row) {
+      // O aviso do Pix ou o prazo dos 10 minutos chegaram no meio: vale o que está gravado.
+      const agora: any = await ler();
+      if (agora?.pago || agora?.statusPagamento === 'aprovado') return { situacao: 'ja_pago' };
+      if (agora?.status === 'cancelado') return { situacao: 'cancelado' };
+      throw new ConflictException({ statusCode: 409, code: 'PIX_NAO_AGUARDA', message: 'O pagamento deste pedido mudou: confira de novo.' });
+    }
+    await this.auditoria
+      ?.registrar({
+        tenantId,
+        unidadeId: p.unidadeId ?? null,
+        atorId: null,
+        atorPerfil: null,
+        tipo: 'delivery',
+        acao: 'pix_trocado_pela_entrega',
+        entidadeTipo: 'pedido_externo',
+        entidadeId: pedidoId,
+        detalhe: { pedido: p.numero ?? null, de: v.mudanca.de, para: v.mudanca.para, pixCancelado: !!p.gatewayPaymentId },
+        origem: 'robo',
+      })
+      .catch((e: any) => this.logger.warn(`auditoria do Pix trocado pela entrega (pedido ${pedidoId}): ${e?.message ?? e}`));
+    // 3. O pedido vai à loja, como o Pix pago.
+    await this.aoConfirmarPagamento(tenantId, pedidoId);
+    return { situacao: 'trocada', de: v.mudanca.de, para: v.mudanca.para, maquininha: v.mudanca.maquininha };
+  }
+
+  /**
+   * Cancela o Pix do Mercado Pago e CONFERE pela consulta: 'pago' (aprovado antes de cancelar), 'cancelado' (não dá mais para
+   * pagar) ou 'sem_resposta' (o banco não confirmou — nada muda). Nunca lança.
+   */
+  private async cancelarEConferirPixMP(tenantId: string, pagamentoId: string): Promise<'pago' | 'cancelado' | 'sem_resposta'> {
+    const situacao = (s: string) => (s === 'approved' ? 'pago' : s === 'cancelled' || s === 'rejected' ? 'cancelado' : null);
+    try {
+      const t = await this.resolveMpToken(tenantId);
+      if (!t) return 'sem_resposta';
+      const antes = situacao((await consultarPagamentoMP(t, pagamentoId)).status);
+      if (antes) return antes;
+      await cancelarPagamentoMP(t, pagamentoId);
+      return situacao((await consultarPagamentoMP(t, pagamentoId)).status) ?? 'sem_resposta';
+    } catch (e) {
+      this.logger.warn(`Pix trocado pela entrega: o Mercado Pago não confirmou (${pagamentoId}): ${e instanceof Error ? e.message : e}`);
+      return 'sem_resposta';
     }
   }
 

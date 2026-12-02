@@ -35,6 +35,7 @@ import {
   textoDaRecusaDaForma,
   textoDoFeitoDaForma,
   textoDoRecadoDaForma,
+  textoDoPixNaTroca,
   motivoDoPixAgora,
 } from './robo-mudanca';
 
@@ -662,6 +663,39 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
     // o que a IA vê: com o Pix agora liberado, o jeito de pedir inclui o Pix
     expect((visaoDoPedidoFeito(pedido({ cobraNoPix: true }), 'em produção', null) as any).comoMudarPagamento).toContain('o PIX AGORA');
     expect((visaoDoPedidoFeito(pedido({ cobraNoPix: false }), 'em produção', null) as any).comoMudarPagamento).toContain('O Pix agora é com a equipe.');
+  });
+
+  it('P1b-2 (FP-3): o Pix ainda não pago vira pagamento na entrega — só com o Pix cancelável; outra mudança espera o Pix', () => {
+    const noPix = (o: Partial<PedidoFeito> = {}) => pedido({ status: 'novo', pixAguardando: true, pixCancelavel: true, quitado: true, ...o });
+    // a forma: muda (mesmo "novo" e com o Pix pré-pago nas parcelas, que pareceria quitado)
+    expect(motivoParaNaoMudar(noPix(), null, 'forma')).toBeNull();
+    // o banco que não deixa cancelar (PagBank, Rede): a equipe — o Pix antigo pago depois cobraria em dobro
+    expect(motivoParaNaoMudar(noPix({ pixCancelavel: false }), null, 'forma')).toMatchObject({ motivo: 'pix_sem_cancelar', chamaEquipe: true });
+    // o ajuste desligado e dois pedidos continuam valendo
+    expect(motivoParaNaoMudar(noPix({ mudaForma: false }), null, 'forma')).toMatchObject({ motivo: 'forma_desligado' });
+    expect(motivoParaNaoMudar(noPix({ outroEmAndamento: true }), null, 'forma')).toMatchObject({ motivo: 'dois_pedidos' });
+    // os itens: não está "chegando" — espera o Pix
+    expect(motivoParaNaoMudar(noPix())).toMatchObject({ motivo: 'pix_esperando', chamaEquipe: false });
+    expect(motivoParaNaoMudar(noPix())!.mensagem).toContain('está esperando o pagamento do Pix');
+    expect(motivoParaNaoMudar(pedido({ status: 'novo' }))).toMatchObject({ motivo: 'chegando' });
+    // o que a IA vê
+    const v: any = visaoDoPedidoFeito(noPix(), 'esperando o pagamento', null);
+    expect(v.podeMudarPagamento).toBe(true);
+    expect(v.comoMudarPagamento).toContain('ainda NÃO FOI PAGO');
+    expect(v.comoMudarPagamento).toContain('cancela o Pix no banco');
+    // os textos
+    const op = forma({ de: 'Pix', para: 'Dinheiro (troco para R$ 100,00)', partes: [{ forma: 'entrega', meio: 'dinheiro', valor: 45 }], maquininha: false, doPix: true });
+    const conf = textoDaConferenciaDaForma('57', op, 45, { naRua: false });
+    expect(conf).toContain('💳 Pagamento: Pix → Dinheiro (troco para R$ 100,00)');
+    expect(conf).toContain('O Pix do pedido fica cancelado (não dá mais para pagar por ele) e o pedido vai para a loja.');
+    expect(conf.endsWith('Confere a mudança 👇')).toBe(true);
+    expect(textoDoFeitoDaForma('57', op)).toBe(
+      '✅ Pronto! Cancelei o Pix do pedido nº 57: o pagamento agora é Dinheiro (troco para R$ 100,00), na entrega, e o pedido já foi para a loja.',
+    );
+    expect(textoDoFeitoDaForma('57', { ...op, maquininha: true } as OperacaoDoRobo)).toContain('O entregador leva a maquininha.');
+    expect(textoDoPixNaTroca('57', 'ja_pago')).toBe('O Pix do pedido nº 57 já caiu ✅ Não precisa pagar na entrega: o pedido já foi para a loja.');
+    expect(textoDoPixNaTroca('57', 'cancelado')).toContain('foi cancelado porque o Pix não foi pago a tempo');
+    expect(textoDoPixNaTroca('57', 'sem_resposta')).toContain('nada mudou: o Pix continua valendo');
   });
 
   it('a mudança da conversa com a forma (lerMudanca) volta como foi gravada', () => {
