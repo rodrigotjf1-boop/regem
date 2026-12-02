@@ -21,7 +21,7 @@ import {
   itemParaAtualizar,
   recuoMinutos99,
 } from './food99-catalogo.regras';
-import { POSSE_99_FOLGA_SEGUNDOS, exportacaoComPosse } from './food99-posse';
+import { POSSE_99_FOLGA_SEGUNDOS, POSSE_99_SEGURAR_INCERTO_SEGUNDOS, exportacaoComPosse, segurarLojaSemResposta } from './food99-posse';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -139,6 +139,7 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
     const foraPor = new Set<string>(); // empresas cuja chamada não teve resposta da 99
     const cardapios = new Map<string, Promise<Cardapio99>>(); // integração → o cardápio lido nesta volta
     const perdidas = new Set<string>(); // integrações cuja posse este processo perdeu nesta volta (INT-R4-05)
+    const seguradas = new Set<string>(); // integrações seguras por um envio sem resposta nesta volta (INT-R4-05, 2ª parte)
     for (let i = 0; i < lote.length; i++) {
       const envio = lote[i];
       if (foraPor.size >= 2) {
@@ -156,6 +157,12 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
         resumo.adiados++;
         continue;
       }
+      // A loja ficou segura por um envio sem resposta (`incertoSemResposta`): o resto dela volta à fila, sem gastar tentativa.
+      if (seguradas.has(envio.integracao_id)) {
+        await this.devolver([envio]);
+        resumo.adiados++;
+        continue;
+      }
       if (!(await this.renovarPosse(envio, lote.slice(i)))) {
         perdidas.add(envio.integracao_id);
         this.log.warn(`envio à 99: a posse da loja ${envio.integracao_id} venceu no meio do lote — as linhas que faltam ficam com quem a pegou`);
@@ -166,6 +173,10 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
         const r = await this.enviarUm(envio, cardapios);
         resumo[r]++;
         if (r === 'adiados' && this.ultimoFora) foraPor.add(envio.tenant_id);
+        if (this.seguraLoja) {
+          seguradas.add(envio.integracao_id);
+          cardapios.delete(envio.integracao_id); // o cardápio lido não vale mais: o pedido sem resposta pode mudá-lo
+        }
       } catch (e: any) {
         // Erro do próprio Regem nesta linha (banco): registra e segue com as outras empresas.
         this.log.error(`envio à 99 ${envio.id} (${envio.tipo}): ${e?.message ?? e}`);
@@ -357,10 +368,13 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
   private ultimoFora = false;
   /** Este envio já chamou a 99 para escrever (situação, item ou grupo): perder a posse depois disso é resultado incerto. */
   private mandouAgora = false;
+  /** Este envio ficou sem resposta depois de mandar: a loja fica segura e a volta para de mandar a ela (`incertoSemResposta`). */
+  private seguraLoja = false;
 
   private async enviarUm(envio: Envio99, cardapios: Map<string, Promise<Cardapio99>>): Promise<keyof ResumoDo99> {
     this.ultimoFora = false;
     this.mandouAgora = false;
+    this.seguraLoja = false;
     // Régua de "acesso vale" (V75), lida NA HORA de mandar.
     const ctx = await this.contexto(envio);
     if (!ctx.empresaViva) return this.dispensar(envio, 'empresa excluída');
@@ -504,7 +518,31 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
   private falhou(envio: Envio99, d: Desfecho99): Promise<'adiados' | 'desistidos'> {
     const errno = Number(d.resposta.errno);
     if (errno === -1) this.ultimoFora = true;
+    if (errno === -1 && this.mandouAgora) return this.incertoSemResposta(envio, d);
     return this.adiar(envio, recuoMinutos99(envio.tentativas), d.erro ?? 'a 99 não respondeu');
+  }
+
+  /**
+   * O ENVIO SEM RESPOSTA (errno −1: queda ou tempo esgotado DEPOIS de o pedido sair) é RESULTADO INCERTO (INT-R4-05, 2ª
+   * parte): a 99 pode aplicá-lo depois — o item INTEIRO, montado do cardápio lido no começo. Antes a linha só era adiada e
+   * a loja ficava livre: o envio seguinte do mesmo item (o nome, pelo mesmo processo ou por outro) chegava antes, e o pedido
+   * sem resposta, chegando depois, devolvia o nome antigo — com a linha do nome "aplicado". Agora:
+   *  • a loja fica SEGURA por `POSSE_99_SEGURAR_INCERTO_SEGUNDOS` (a mesma marca da posse da exportação, com o dono
+   *    "sem-resposta" — `segurarLojaSemResposta`): a fila de qualquer processo e a exportação esperam; a linha volta à
+   *    fila como sempre ("tenta de novo"), com o recuo;
+   *  • este processo para de mandar a esta loja na volta (o resto vai à fila — `seguradas`, em `processar`);
+   *  • as linhas do item voltam à fila (`remarcarItem`): saem depois da espera, com o cardápio relido — o que o pedido sem
+   *    resposta tiver desfeito ao chegar é mandado de novo.
+   */
+  private async incertoSemResposta(envio: Envio99, d: Desfecho99): Promise<'adiados' | 'desistidos'> {
+    this.seguraLoja = true;
+    await segurarLojaSemResposta(this.db, envio.integracao_id);
+    const r = await this.adiar(envio, recuoMinutos99(envio.tentativas), d.erro ?? 'a 99 não respondeu');
+    const n = await this.remarcarItem(envio);
+    this.log.warn(
+      `envio à 99 ${envio.id}: sem resposta da 99 depois de mandar — resultado incerto; a loja ${envio.integracao_id} fica segura ${POSSE_99_SEGURAR_INCERTO_SEGUNDOS}s e ${n} linha(s) do item voltam à fila`,
+    );
+    return r;
   }
 
   /** O que a volta mandou com sucesso passa a valer no cardápio lido (a próxima linha do mesmo item não desfaz). */

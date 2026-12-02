@@ -485,7 +485,10 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     expect(await despachar(l)).toMatchObject({ adiados: 1 });
     expect((await fila(l.t))[0]).toMatchObject({ situacao: 'pendente', adiado: true, tentativas: 1 });
     expect((await enviosDa99(db, l.t, p))[0]).toMatchObject({ situacao: 'na_fila', frase: /tenta de novo/ });
+    // Sem resposta DEPOIS de mandar = resultado incerto: a loja fica segura (o pedido pode chegar à 99 depois) — nada sai.
     await q(`update food99_envio set proxima_em = now() where tenant_id = $1`, [l.t]);
+    expect(await despachar(l)).toEqual({ enviados: 0, dispensados: 0, adiados: 0, desistidos: 0 });
+    await q(`update integracao set config = config - 'exportacao99' where tenant_id = $1`, [l.t]); // a espera venceu
     respostaDoItem = () => ({ errno: 10002, errmsg: 'Parameter error.' });
     expect(await despachar(l)).toMatchObject({ enviados: 1 });
     expect((await fila(l.t))[0]).toMatchObject({ situacao: 'feito', resultado: 'recusado' });
@@ -997,6 +1000,57 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
       global.fetch = original;
       await q(`update food99_envio set situacao = 'feito', reservado_ate = null where tenant_id = $1`, [l.t]);
     }
+  });
+
+  it('INT-R4-05 (2ª parte): o envio do preço fica SEM RESPOSTA e a 99 o aplica depois; outro envio da mesma loja — nada se desfaz', async () => {
+    const l = await loja({ lojas: 1 });
+    const x = await produto(l, { nome: 'X-Bacon', preco_99: 25 });
+    await q(`delete from food99_envio where tenant_id = $1`, [l.t]); // já publicado: R$ 25 lá
+    const estado = new Map<string, any>([['2051', { app_item_id: '2051', item_name: 'X-Bacon', price: 2500, status: 1, is_sold_separately: true }]]);
+    let atrasado: any = null; // o pedido que ficou sem resposta (a 99 o aplica depois)
+    const instancia = (quem: string) => {
+      const f = new Food99Service(db, null as any);
+      f.itensDoCardapio = (async () => ({ errno: 0, errmsg: 'ok', itens: new Map([...estado].map(([k, v]) => [k, { ...v }])), grupos: [] })) as any;
+      f.atualizarItem = (async (_ig: any, corpo: any) => {
+        if (quem === 'A' && corpo.price === 3400 && !atrasado) {
+          atrasado = { ...corpo };
+          return { errno: -1, errmsg: null }; // tempo esgotado: o pedido saiu, a resposta não veio
+        }
+        estado.set(String(corpo.app_item_id), { ...corpo });
+        return { errno: 0, errmsg: 'ok' };
+      }) as any;
+      return new Food99CatalogoEnvioService(db, auditoria, f);
+    };
+    const A = instancia('A');
+    const B = instancia('B');
+    // O preço (R$ 34) e o nome do mesmo item, nessa ordem no lote.
+    const prefixo = randomBytes(4).toString('hex');
+    await q(`update produto set preco_99 = 34 where id = $1`, [x]);
+    await q(`update produto set nome = 'X-Bacon Grande' where id = $1`, [x]);
+    await q(`update food99_envio set id = $1 where tenant_id = $2 and tipo = 'preco_item'`, [`${prefixo}-0000-4000-8000-000000000001`, l.t]);
+    await q(`update food99_envio set id = $1 where tenant_id = $2 and tipo = 'cadastro_item'`, [`${prefixo}-0000-4000-8000-000000000002`, l.t]);
+
+    await A.processar({ tenantIds: [l.t] });
+    // Outro processo, logo depois (o que estava "tenta de novo" já poderia sair).
+    await q(`update food99_envio set proxima_em = now() where tenant_id = $1 and situacao = 'pendente'`, [l.t]);
+    const deB = await B.processar({ tenantIds: [l.t] });
+    // A 99 aplica AGORA o pedido que ficou sem resposta (o item inteiro, montado do cardápio lido pelo A).
+    estado.set('2051', { ...atrasado });
+    // Passada a espera, a fila anda.
+    await q(`update integracao set config = config - 'exportacao99' where tenant_id = $1`, [l.t]);
+    for (let i = 0; i < 4; i++) {
+      await q(`update food99_envio set proxima_em = now() where tenant_id = $1 and situacao = 'pendente'`, [l.t]);
+      const r = await B.processar({ tenantIds: [l.t] });
+      if (!r.enviados && !r.adiados && !r.dispensados) break;
+    }
+    // Antes: o A (ou o B) mandava o nome com o R$ 25 e o pedido sem resposta, chegando depois, devolvia o nome antigo — a
+    // linha do nome "aplicado" e a 99 com "X-Bacon".
+    expect(deB).toEqual({ enviados: 0, dispensados: 0, adiados: 0, desistidos: 0 });
+    expect([estado.get('2051').item_name, estado.get('2051').price]).toEqual(['X-Bacon Grande', 3400]);
+    expect([...new Set((await fila(l.t)).map((f: any) => `${f.tipo}:${f.situacao}/${f.resultado}`))].sort()).toEqual([
+      'cadastro_item:feito/aplicado',
+      'preco_item:feito/aplicado',
+    ]);
   });
 
   it('o servidor da loja lê o último envio pela nuvem: a rota responde pela empresa do token', async () => {
