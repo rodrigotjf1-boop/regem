@@ -13,6 +13,11 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **C14/E4, fase P1c — o CPF na nota pelo atendente (02/12; sem migration).** O cliente pede o CPF na nota pela conversa:
+  na montagem ele vai no pedido; no pedido feito, a nota que ainda vai sair o leva, a já emitida há menos de 30 min é cancelada
+  e emitida de novo com ele, e a loja que não emite pelo Regem recebe um aviso na Central que não cala o atendente. **Vai no
+  `.zip`:** o módulo do Delivery passa a carregar o fiscal (`FiscalModule`) e o caso que não cala vale na regra da pausa; o
+  servidor da loja não troca a nota ainda (fase P1c-2); nada pede `.exe`.
 - **O telefone do cliente da 99 (02/12; sem migration; ERR-1148, V161).** Desde 01/12 a 99 manda o número VIRTUAL no lugar do
   celular: o pedido guarda um "+" só (antes "++55"), sem o celular fica o número virtual com o localizador (tela, "Ligar" pela
   central), e o cadastro, o WhatsApp da loja e o código sem internet só usam o celular. **Vai no `.zip`** (o adaptador, o

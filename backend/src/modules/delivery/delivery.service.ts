@@ -29,6 +29,9 @@ import { serieDaSenha } from './serie-da-senha';
 import { retidosVencidos } from './totem-retido.query';
 import { MINUTOS_ALERTA_TOTEM, totemDinheiroAPagar } from './totem-a-pagar.query';
 import { motivoVendaDesfeita } from '../fiscal/nfce-totem';
+import { FiscalService } from '../fiscal/fiscal.service';
+import { documentoUtilizavel } from '../fiscal/destinatario';
+import { type CpfNaNota, type MotivoDaEquipe, documentoEscondido, passoDaNota } from './cpf-na-nota';
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ehServidorLocal } from '../../common/modo';
@@ -238,6 +241,9 @@ export class DeliveryService {
     // A trava do pedido enquanto o cliente altera (mig 517): "Pronto", "Despachar" e "Entregar" recusam com ela valendo.
     // Opcional: os testes que montam o serviço sem ela seguem como antes.
     @Optional() private readonly travas?: PedidoTravaService,
+    // C14/E4, P1c (o CPF na nota pelo atendente): a nota da venda e a troca dela. Opcional: sem ele, a loja conta como "não emite
+    // pelo Regem" (o CPF fica no pedido e a equipe é avisada).
+    @Optional() private readonly fiscal?: FiscalService,
   ) {}
 
   private chegadaLocal?: ChegadaService;
@@ -4124,6 +4130,123 @@ export class DeliveryService {
     if (!(await edgeAtivo(this.db, tenantId, unidadeId))) return true;
     const versao = await this.versaoDoServidorDaLoja(tenantId, unidadeId);
     return !!versao && compararVersao(versao, VERSAO_MINIMA_DA_TRAVA) >= 0;
+  }
+
+  /** Esta loja emite NFC-e pelo Regem agora? (CPF-5 — sem o serviço fiscal, não.) */
+  async lojaEmiteNota(tenantId: string, unidadeId: string | null): Promise<boolean> {
+    return this.fiscal ? this.fiscal.emiteNotaNaLoja(tenantId, unidadeId) : false;
+  }
+
+  /**
+   * C14/E4, P1c — O CPF NA NOTA do pedido já feito, pedido pelo cliente ao atendente (CPF-1 a CPF-5 do
+   * `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026; a regra sem banco em `cpf-na-nota.ts`):
+   *  • o cadastro do cliente recebe o documento sempre (o próximo pedido já leva — como o checkout do cardápio);
+   *  • a loja que não emite pelo Regem: o documento fica no pedido e a equipe é avisada (CPF-5 — quem avisa é quem chama);
+   *  • a venda ainda sem nota: o documento fica no pedido e a nota que sair o leva (a emissão lê o pedido NAQUELA hora). A nota
+   *    pode sair no meio (o aceite emite): confere de novo pela nota que vale depois de gravar;
+   *  • a nota autorizada sem ele, até 30 minutos e com `trocarANota` (o ajuste da loja): cancela e emite de novo
+   *    (`FiscalService.trocarNotaPeloCpf`); depois do prazo, fica como está (CPF-4); a SEFAZ recusou ou calou, a equipe;
+   *  • a loja com o servidor ligado (V53): a nota é emitida lá e a cópia do pedido daqui é sobrescrita pela dele — nada se grava
+   *    no pedido desta cópia; com nota pelo Regem, a troca fica com a equipe até a fase seguinte (a troca no servidor da loja).
+   * Nunca troca a nota de pedido cancelado nem de canal que tem a própria nota (iFood, 99). Auditoria com o documento escondido.
+   */
+  async cpfNaNota(
+    tenantId: string,
+    pedidoId: string,
+    dto: { documento: string; trocarANota: boolean; origem: 'robo' | 'equipe'; atorId?: string | null },
+  ): Promise<CpfNaNota> {
+    const documento = soDigitos(dto?.documento);
+    if (!documentoUtilizavel(documento))
+      throw new BadRequestException({ statusCode: 400, code: 'DOCUMENTO_INVALIDO', message: 'CPF ou CNPJ inválido: confira os números.' });
+    const ped = await this.carregar(tenantId, pedidoId);
+    if (!podeAlterarNoCanal(ped.canal))
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'CANAL_SEM_ALTERACAO',
+        message: `Pedido do ${ROTULO_DO_CANAL[String(ped.canal).toLowerCase()] ?? ped.canal}: a nota é com a plataforma.`,
+      });
+    if (ped.status === 'cancelado') throw new ConflictException({ statusCode: 409, code: 'PEDIDO_CANCELADO', message: 'O pedido foi cancelado: não tem nota.' });
+
+    const escondido = documentoEscondido(documento);
+    const base = { numero: ped.numero != null ? String(ped.numero) : null, escondido };
+    if (ped.clienteId)
+      await this.db.update(cliente).set({ cpf: documento }).where(and(eq(cliente.id, ped.clienteId), eq(cliente.tenantId, tenantId)));
+    const gravarNoPedido = () =>
+      this.db
+        .update(pedidoExterno)
+        .set({ documentoCliente: documento, updatedAt: new Date() })
+        .where(and(eq(pedidoExterno.id, ped.id), eq(pedidoExterno.tenantId, tenantId)));
+    const equipe = (motivo: MotivoDaEquipe, detalhe: string): CpfNaNota => ({ ...base, situacao: 'equipe', motivo, detalhe });
+
+    const emite = this.fiscal ? await this.fiscal.emiteNotaNaLoja(tenantId, ped.unidadeId ?? null) : false;
+    const comServidor = !ehServidorLocal() && (await edgeAtivo(this.db, tenantId, ped.unidadeId ?? null));
+    let r: CpfNaNota;
+    if (comServidor) {
+      r = emite
+        ? equipe('servidor', 'A nota é emitida pelo servidor da loja: até 30 minutos depois de emitida, cancele em Fiscal › Notas e emita de novo (o CPF já está no cadastro do cliente).')
+        : { ...base, situacao: 'sem_nota_regem' };
+    } else if (!emite || !this.fiscal) {
+      await gravarNoPedido();
+      r = { ...base, situacao: 'sem_nota_regem' };
+    } else {
+      const fiscal = this.fiscal;
+      const notaDe = async (comandaId: string | null) => (comandaId ? fiscal.notaVigenteDaVenda(tenantId, comandaId) : null);
+      const opts = { trocar: dto.trocarANota === true, agora: new Date() };
+      let comandaId: string | null = ped.comandaId ?? null;
+      let nota = await notaDe(comandaId);
+      let passo = passoDaNota(nota, documento, opts);
+      if (passo === 'gravar') {
+        await gravarNoPedido();
+        // A nota pode ter saído enquanto gravava (o aceite emite e lê o pedido): vale a que existe agora.
+        comandaId = comandaId ?? (await this.carregar(tenantId, ped.id)).comandaId ?? null;
+        nota = await notaDe(comandaId);
+        passo = passoDaNota(nota, documento, { ...opts, agora: new Date() });
+        if (passo === 'ja_estava') passo = 'gravar';
+      }
+      if (passo === 'gravar') r = { ...base, situacao: 'gravado' };
+      else if (passo === 'ja_estava') {
+        await gravarNoPedido();
+        r = { ...base, situacao: 'ja_estava' };
+      } else if (passo === 'prazo') r = { ...base, situacao: 'prazo', emitidaEm: (nota as any).emitidaEm.toISOString() };
+      else {
+        await gravarNoPedido();
+        if (passo === 'andamento')
+          r = equipe('nota_em_andamento', `A NFC-e nº ${nota!.numero} está ${nota!.status === 'contingencia' ? 'em contingência' : 'sem resposta da SEFAZ'}: confira em Fiscal › Notas antes de trocar.`);
+        else if (passo === 'desligada')
+          r = equipe('troca_desligada', `O atendente não troca a nota (ajuste desligado): até 30 minutos depois de emitida, cancele a NFC-e nº ${nota!.numero} em Fiscal › Notas e emita de novo.`);
+        else {
+          const t = await fiscal.trocarNotaPeloCpf(tenantId, dto.atorId ?? null, comandaId as string, nota!.id, { prazoMs: 20_000 });
+          if (t.situacao === 'trocada')
+            r = { ...base, situacao: 'trocada', cancelada: t.cancelada, nova: { numero: t.nova.numero, serie: t.nova.serie, qrcode: t.nova.qrcode } };
+          else if (t.situacao === 'sem_nota_nova')
+            r = equipe('sem_nota_nova', `A NFC-e nº ${t.cancelada.numero} foi cancelada e a nova não saiu (${t.motivo}): emita a nota de novo em Fiscal › Notas — a venda está sem nota.`);
+          else if (t.semResposta)
+            r = equipe('sefaz_sem_resposta', `A SEFAZ não respondeu ao cancelamento da NFC-e nº ${nota!.numero}: o sistema confere sozinho. Se ela ficar cancelada, emita a nota de novo em Fiscal › Notas.`);
+          else r = equipe('sefaz_recusou', `A SEFAZ não cancelou a NFC-e nº ${nota!.numero} (${t.motivo}): a nota de antes continua valendo.`);
+        }
+      }
+    }
+    await this.auditoria
+      ?.registrar({
+        tenantId,
+        unidadeId: ped.unidadeId ?? null,
+        atorId: dto.atorId ?? null,
+        atorPerfil: null,
+        tipo: 'delivery',
+        acao: 'cpf_na_nota',
+        entidadeTipo: 'pedido_externo',
+        entidadeId: ped.id,
+        detalhe: {
+          pedido: ped.numero ?? null,
+          documento: escondido,
+          situacao: r.situacao,
+          ...(r.situacao === 'equipe' ? { motivo: r.motivo } : {}),
+          ...(r.situacao === 'trocada' ? { notaCancelada: r.cancelada.numero, notaNova: r.nova.numero } : {}),
+        },
+        origem: dto.origem === 'robo' ? 'robo' : 'web',
+      })
+      .catch((e: any) => this.logger.warn(`auditoria do CPF na nota (pedido ${ped.id}): ${e?.message ?? e}`));
+    return r;
   }
 
   /**

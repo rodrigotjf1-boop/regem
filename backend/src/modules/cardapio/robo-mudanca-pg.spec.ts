@@ -21,6 +21,7 @@ import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { horaDaTrava, textoDaTravaVencida, textoDoPedidoLiberado } from '../pedido-trava/pedido-trava';
 import { carrinhosDoAtendente, listaDoAtendente, negocioDoAtendente } from '../atendimento/desempenho-do-atendente';
 import { vistoCobreAlteracao } from '../../common/visto-do-kds';
+import { estadoDaPausa, pausarConversa } from '../whatsapp/robo-pausa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -163,7 +164,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     if (antes.edge !== undefined) process.env.EDGE_MODE = antes.edge;
     if (antes.osrm !== undefined) process.env.OSRM_URL = antes.osrm;
     if (empresas.length) {
-      for (const t of ['entregador_aviso', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
+      for (const t of ['nota_fiscal', 'fiscal_config', 'entregador_aviso', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
         'cashback_movimento', 'cashback_saldo', 'cashback_plano', 'pedido_externo', 'lancamento_caixa', 'comanda', 'cliente_endereco', 'cliente',
         'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config', 'produto', 'categoria_produto', 'equipamento', 'edge_heartbeat', 'edge_comando',
         'colaborador', 'funcao', 'unidade'])
@@ -1745,6 +1746,186 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       r = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
       expect(r).toMatchObject({ ok: false, motivo: 'ja_pago', chamaEquipe: true });
       expect(r.mensagem).toContain('não precisa pagar de novo');
+    });
+  });
+
+  // ── C14/E4, P1c (CPF-1 a CPF-5 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): o CPF na nota do
+  //    pedido já feito pelo atendente. O fiscal de verdade lê a configuração e a nota da venda; a troca em si (cancelar na SEFAZ e
+  //    emitir) é provada em `fiscal/troca-pelo-cpf.spec.ts` — aqui ela reproduz o efeito no banco (a nota de antes cancelada, a
+  //    nova autorizada com o CPF). O aviso à equipe é o caso de verdade, que NÃO cala o atendente.
+  describe('o CPF na nota do pedido já feito (C14/E4, P1c)', () => {
+    const CPF = '52998224725';
+    const FORMATADO = '529.982.247-25';
+    const ESCONDIDO = '***.982.247-**';
+    const fiscalDoCpf = new FiscalService(db, auditoria);
+    const trocas: any[] = [];
+    (fiscalDoCpf as any).trocarNotaPeloCpf = async (tenantId: string, _ator: string | null, comandaId: string, notaId: string) => {
+      trocas.push({ tenantId, comandaId, notaId });
+      const [antes] = await q(`update nota_fiscal set status = 'cancelada', cancelada_em = now() where id = $1 returning numero, serie`, [notaId]);
+      const [nova] = await q(
+        `insert into nota_fiscal (tenant_id, comanda_id, serie, numero, status, emitida_em, qrcode, xml)
+         values ($1,$2,$3,$4,'autorizada',now(),'https://www.fazenda.rj.gov.br/nfce/consulta?p=TESTE',$5) returning id, numero, serie`,
+        [tenantId, comandaId, antes.serie, antes.numero + 1, `<NFe><infNFe><dest><CPF>${CPF}</CPF></dest></infNFe></NFe>`],
+      );
+      return {
+        situacao: 'trocada',
+        cancelada: { numero: antes.numero, serie: antes.serie },
+        nova: { id: nova.id, numero: nova.numero, serie: nova.serie, status: 'autorizada', qrcode: 'https://www.fazenda.rj.gov.br/nfce/consulta?p=TESTE' },
+      };
+    };
+    const deliveryDoCpf = new (DeliveryService as any)(
+      db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
+      undefined, undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, undefined, undefined, fiscalDoCpf,
+    ) as DeliveryService;
+    const roboDoCpf = new RoboPedidoService(db, cardapio, whats, oficial, deliveryDoCpf, atendimentoDeVerdade);
+    // A loja passa a emitir DEPOIS do aceite (o aceite emitiria de verdade, sem certificado).
+    const emite = (l: Loja) => q(`insert into fiscal_config (tenant_id, unidade_id, ativo) values ($1, null, true)`, [l.t]);
+    const notaSemCpf = (l: Loja, comandaId: string, minutos: number) =>
+      q(
+        `insert into nota_fiscal (tenant_id, unidade_id, comanda_id, serie, numero, status, chave, protocolo, emitida_em, created_at, xml)
+         values ($1,$2,$3,90,4511,'autorizada',$4,'333260002547395', now() - ($5 || ' minutes')::interval, now() - ($5 || ' minutes')::interval,
+                 '<NFe><infNFe><emit><CNPJ>12345678000195</CNPJ></emit></infNFe></NFe>') returning id`,
+        [l.t, l.u, comandaId, '3'.repeat(44), String(minutos)],
+      ).then((r) => r[0].id as string);
+    const docDoPedido = async (id: string) => (await q(`select documento_cliente from pedido_externo where id = $1`, [id]))[0].documento_cliente;
+    const casosDa = (l: Loja) => q(`select id, tipo, nivel, mensagem, detalhe from atendimento_chamado where tenant_id = $1 order by criado_em`, [l.t]);
+    const daConversa = (l: Loja) => l.doCliente().map((e) => e.texto);
+    const nadaEscrito = (l: Loja) => expect(daConversa(l).some((t) => t.includes(FORMATADO) || t.includes(CPF))).toBe(false);
+    beforeEach(() => void (trocas.length = 0));
+
+    it('CPF-5 — a loja não emite pelo Regem: grava no pedido e no cadastro, avisa a equipe pelo caso que NÃO cala o atendente', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: `meu cpf é ${FORMATADO}` });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'cpf_na_nota' } });
+      expect(ultimo().texto).toBe(`Anotei o CPF ${ESCONDIDO} no pedido nº 57 ✅ Avisei a equipe da loja para a nota sair com ele.`);
+      nadaEscrito(l);
+      expect(await docDoPedido(p.id)).toBe(CPF);
+      const [cli] = await q(`select c.cpf from cliente c join pedido_externo p on p.cliente_id = c.id where p.id = $1`, [p.id]);
+      if (cli) expect(cli.cpf).toBe(CPF);
+      const [caso] = await casosDa(l);
+      expect(caso).toMatchObject({ tipo: 'outro', nivel: 5, detalhe: { naoCala: true, robo: { quer: `Pôr na nota o CPF ${FORMATADO}` } } });
+      expect(caso.mensagem).toContain(ESCONDIDO);
+      expect(caso.mensagem).not.toContain(FORMATADO);
+      // não cala: o atendente segue com o cliente
+      expect((await estadoDaPausa(db, l.t, l.celular)).pausado).toBe(false);
+      // o chamado de verdade depois abre o SEU caso (não se soma ao aviso) e cala
+      const outro: any = await atendimentoDeVerdade.abrirPeloRobo(l.t, l.u, { tipo: 'humano', telefone: l.celular, mensagem: 'quer falar com alguém' });
+      expect(outro.id).not.toBe(caso.id);
+      expect(outro.jaAberto).toBeUndefined();
+      expect((await estadoDaPausa(db, l.t, l.celular)).pausado).toBe(true);
+      // e um segundo aviso do CPF se soma ao aviso (não ao chamado)
+      await roboDoCpf.mexerNosItens(c, { acao: 'pedido_cpf', observacao: FORMATADO });
+      const casos = await casosDa(l);
+      expect(casos).toHaveLength(2);
+      expect(casos.filter((x: any) => x.detalhe?.naoCala === true)).toHaveLength(1);
+    });
+
+    it('resolver o aviso do CPF não devolve a conversa ao atendente quando a equipe a pausou', async () => {
+      const l = await loja();
+      await pedidoAceito(l);
+      const c = await l.ctx();
+      await pausarConversa(db, { tenantId: l.t, telefone: l.celular, minutos: 60, motivo: 'atendente' });
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      const [aviso] = await casosDa(l);
+      expect(aviso.detalhe).toMatchObject({ naoCala: true });
+      await q(`update atendimento_chamado set status = 'resolvido', resolvido_em = now() + interval '1 second' where id = $1`, [aviso.id]);
+      expect((await estadoDaPausa(db, l.t, l.celular)).pausado).toBe(true);
+    });
+
+    it('a venda ainda sem nota: o CPF vai no pedido e a nota que sair o leva', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: CPF });
+      expect(r).toMatchObject({ ok: true, feito: 'CPF na nota do pedido nº 57: gravado' });
+      expect(ultimo().texto).toBe(`Pronto! A nota do pedido nº 57 vai sair com o CPF ${ESCONDIDO} ✅`);
+      expect(await docDoPedido(p.id)).toBe(CPF);
+      expect(await casosDa(l)).toHaveLength(0);
+      expect(trocas).toHaveLength(0);
+    });
+
+    it('CPF-3 — a nota emitida há 10 min sem o CPF: cancela e emite de novo; o cliente recebe o link da nota nova', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      const nota = await notaSemCpf(l, p.comandaId, 10);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(r).toMatchObject({ ok: true, feito: 'CPF na nota do pedido nº 57: trocada' });
+      expect(trocas).toEqual([{ tenantId: l.t, comandaId: p.comandaId, notaId: nota }]);
+      const [primeira, link] = daConversa(l).slice(-2);
+      expect(primeira).toBe(`A nota do pedido nº 57 já tinha saído sem o CPF. Cancelei e emiti de novo com o CPF ${ESCONDIDO} ✅ A nota nova está aqui 👇`);
+      expect(link).toBe('📄 NFC-e do pedido nº 57: https://www.fazenda.rj.gov.br/nfce/consulta?p=TESTE');
+      nadaEscrito(l);
+      expect(await docDoPedido(p.id)).toBe(CPF); // gravado ANTES da nota nova (é de lá que ela lê)
+      expect(await casosDa(l)).toHaveLength(0);
+      // de novo: a nota que vale já tem o CPF
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toBe(`A nota do pedido nº 57 já saiu com o CPF ${ESCONDIDO} ✅`);
+      expect(trocas).toHaveLength(1);
+    });
+
+    it('CPF-4 — a nota emitida há 40 min: explica o prazo, anota no cadastro e não chama a equipe; o pedido fica como a nota', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      await notaSemCpf(l, p.comandaId, 40);
+      const c = await l.ctx();
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toContain('A nota só pode ser trocada até 30 minutos depois de emitida, e esse prazo passou 😕');
+      expect(ultimo().texto).toContain('Anotei o seu CPF no cadastro');
+      expect(await docDoPedido(p.id)).toBeNull();
+      expect(await casosDa(l)).toHaveLength(0);
+      expect(trocas).toHaveLength(0);
+    });
+
+    it('o ajuste "O atendente troca a nota para pôr o CPF" desligado: grava no pedido e avisa a equipe (sem trocar)', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      await notaSemCpf(l, p.comandaId, 10);
+      await q(`insert into robo_config (tenant_id, troca_nota_cpf) values ($1, false) on conflict (tenant_id) do update set troca_nota_cpf = false`, [l.t]);
+      const c = await l.ctx();
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toBe(`Anotei o CPF ${ESCONDIDO} no pedido nº 57. A troca da nota fica com a equipe da loja: já avisei 👍`);
+      expect(trocas).toHaveLength(0);
+      expect(await docDoPedido(p.id)).toBe(CPF);
+      const [caso] = await casosDa(l);
+      expect(caso).toMatchObject({ nivel: 5, detalhe: { naoCala: true } });
+      expect(caso.mensagem).toContain('ajuste desligado');
+    });
+
+    it('a loja com o servidor ligado: nada se grava na cópia do pedido daqui (a do servidor a sobrescreveria) — a equipe troca', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      await emite(l);
+      await notaSemCpf(l, p.comandaId, 10);
+      await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [l.t, l.u]);
+      const c = await l.ctx();
+      await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: FORMATADO });
+      expect(ultimo().texto).toContain('A troca da nota fica com a equipe da loja');
+      expect(await docDoPedido(p.id)).toBeNull();
+      expect(trocas).toHaveLength(0);
+      const [caso] = await casosDa(l);
+      expect(caso.mensagem).toContain('servidor da loja');
+    });
+
+    it('o CPF com dígito errado: pede de novo e nada é gravado; o pedido cancelado não tem nota', async () => {
+      const l = await loja();
+      const p = await pedidoAceito(l);
+      const c = await l.ctx();
+      const r: any = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: '123.456.789-00' });
+      expect(r).toMatchObject({ ok: false, motivo: 'cpf' });
+      expect(ultimo().texto).toBe('Esse CPF não confere 🤔 Pode mandar os 11 números de novo?');
+      expect(await docDoPedido(p.id)).toBeNull();
+      expect(await casosDa(l)).toHaveLength(0);
+      await q(`update pedido_externo set status = 'cancelado' where id = $1`, [p.id]);
+      await expect(deliveryDoCpf.cpfNaNota(l.t, p.id, { documento: CPF, trocarANota: true, origem: 'robo' })).rejects.toMatchObject({
+        response: { code: 'PEDIDO_CANCELADO' },
+      });
     });
   });
 });

@@ -67,7 +67,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
     [
       [
         'acao',
-        'A ação, como as instruções e o proximo.comoResponder dizem: adicionar, escolher, concluir, fechar, alterar, remover, observacao_do_pedido, repetir, trocar_pelo_trio, usar_cashback, guardar_cashback, usar_premio, guardar_premio, usar_cupom, tirar_cupom, agendar (o dia e a hora em observacao) ou limpar; no pedido já feito: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca, pedido_horario (o novo dia e hora do agendado em observacao), cancelar_agendado ou cancelar_pedido_feito (o pedido já feito: "Sim, cancelar" ou "Não vou receber" em observacao)',
+        'A ação, como as instruções e o proximo.comoResponder dizem: adicionar, escolher, concluir, fechar, alterar, remover, observacao_do_pedido, repetir, trocar_pelo_trio, usar_cashback, guardar_cashback, usar_premio, guardar_premio, usar_cupom, tirar_cupom, agendar (o dia e a hora em observacao), cpf_na_nota (o CPF em observacao — só quando o cliente pedir; sem pedido em montagem, vale para o já feito) ou limpar; no pedido já feito: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao), pedido_cpf (o CPF da nota do pedido já feito em observacao), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca, pedido_horario (o novo dia e hora do agendado em observacao), cancelar_agendado ou cancelar_pedido_feito (o pedido já feito: "Sim, cancelar" ou "Não vou receber" em observacao)',
         'string',
       ],
       ['produto', 'adicionar: o nome do produto como o cliente disse ou como veio da busca (ex.: x-bacon, trio x-bacon). Vazio nas outras ações', 'string'],
@@ -77,7 +77,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
       ['quantidade', 'Quantas unidades (1 se o cliente não disse). Em alterar: a nova quantidade, ou 0 para não mudar', 'number'],
       [
         'observacao',
-        'Observação do item (ex.: sem cebola, bem passado). Em usar_cupom: o código do cupom. Em observacao_do_pedido: o texto. Em troco_da_mudanca: o valor ou não preciso. Em pedido_pagamento: a forma (ex.: cartão, dinheiro troco 100, cartão 30 + dinheiro). Em agendar e pedido_horario: o dia e a hora (ex.: hoje 19:30). Em cancelar_agendado: "Sim, cancelar" só depois que o cliente tocar nele. Vazio se nenhuma',
+        'Observação do item (ex.: sem cebola, bem passado). Em usar_cupom: o código do cupom. Em observacao_do_pedido: o texto. Em troco_da_mudanca: o valor ou não preciso. Em pedido_pagamento: a forma (ex.: cartão, dinheiro troco 100, cartão 30 + dinheiro). Em cpf_na_nota e pedido_cpf: o CPF como o cliente mandou. Em agendar e pedido_horario: o dia e a hora (ex.: hoje 19:30). Em cancelar_agendado: "Sim, cancelar" só depois que o cliente tocar nele. Vazio se nenhuma',
         'string',
       ],
       ['linha', 'alterar ou remover: o número do item no pedido (campo linha). 0 em adicionar', 'number'],

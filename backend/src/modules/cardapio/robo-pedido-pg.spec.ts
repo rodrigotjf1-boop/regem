@@ -71,8 +71,8 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
         await q(
           `insert into pedido_externo (tenant_id, unidade_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, endereco,
              endereco_rua, endereco_numero, endereco_referencia, endereco_bairro, itens, total, forma_pagamento, taxa_entrega, desconto,
-             troco_para, valor_bruto, observacao, status, agendamento, retirada_tipo, status_pagamento)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,'novo',$22,$23,$24) returning *`,
+             troco_para, valor_bruto, observacao, status, agendamento, retirada_tipo, status_pagamento, documento_cliente)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,'novo',$22,$23,$24,$25) returning *`,
           [tenantId, unidadeId, canal, x.clientRef, n.displayId, n.cliente, n.clienteTelefone, n.tipo, n.endereco ?? null, x.enderecoRua ?? null,
             x.enderecoNumero ?? null, x.enderecoReferencia ?? null, x.enderecoBairro ?? null, JSON.stringify(n.itens), n.total, n.formaPagamento,
             x.taxaEntrega ?? 0, x.desconto ?? 0, x.trocoPara ?? null, n.valorBruto ?? null, x.observacao ?? null,
@@ -80,7 +80,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
             x.agendamento ? new Date(x.agendamento) : null, x.retiradaTipo ?? null,
             // A situação do pagamento como o Delivery grava (`extra.statusPagamento`, senão "na entrega" — V108): o pedido no Pix
             // nasce "aguardando".
-            x.statusPagamento ?? 'na_entrega'],
+            x.statusPagamento ?? 'na_entrega',
+            // O CPF da nota (mig 285; C14/E4 P1c): o Delivery grava só os dígitos de `extra.documentoCliente` (V108).
+            String(x.documentoCliente ?? '').replace(/\D/g, '') || null],
         )
       ).map((r: any) => ({ ...r, id: r.id, displayId: r.display_id, status: r.status, unidadeId: r.unidade_id }))[0],
     aceitar: async (_t: string, _u: any, id: string) => q(`update pedido_externo set status = 'confirmado' where id = $1`, [id]),
@@ -362,6 +364,62 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // Endereço novo continua pedindo rua E número: só o número (rua vazia) não vale.
     r = await robo.definirEntrega(c, corpo({ tipo: 'entrega', endereco: 0, rua: '', numero: '20', bairro: '', referencia: '', localizacao: '' }));
     expect(r).toMatchObject({ ok: false, motivo: 'endereco' });
+  });
+
+  // C14/E4, P1c (CPF-1, CPF-2, CPF-5 — `mockups/regem-forma-pagamento-cpf.html`): o CPF na nota no pedido em MONTAGEM. Anota no
+  // carrinho sem versão nova (o resumo que o cliente confere continua valendo), a forma que muda depois não o perde, e o registro o
+  // leva pelo MESMO campo do checkout do cardápio (pedido + cadastro). Na loja que não emite pelo Regem, o registro avisa a equipe
+  // pelo caso que não cala (o Delivery e o Atendimento aqui só dizem "não emite" e guardam o caso).
+  it('C14/E4 P1c — o CPF na nota no pedido em montagem: sem versão nova; o registro leva ao pedido e ao cadastro; a equipe avisada', async () => {
+    const avisos: any[] = [];
+    const roboDoCpf = new RoboPedidoService(
+      db, cardapio, whats, oficial,
+      { lojaEmiteNota: async () => false } as any,
+      { abrirPeloRobo: async (tenantId: string, unidadeId: string | null, d: any) => void avisos.push({ tenantId, unidadeId, ...d }) } as any,
+    );
+    const l = await loja();
+    const c = await l.ctx();
+    await roboDoCpf.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] });
+    await roboDoCpf.mexerNosItens(c, { acao: 'fechar' });
+    await roboDoCpf.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'centro' });
+    await roboDoCpf.definirEntrega(c, { referencia: 'casa 2' });
+    await roboDoCpf.definirNome(c, { nome: 'Ana Maria' });
+    let r: any = await roboDoCpf.definirPagamento(c, { forma: 'Dinheiro', troco: '100' });
+    expect(r.pedido).toMatchObject({ podeRegistrar: true, resumoEnviado: true });
+    const linha = async () => (await q(`select versao, resumo_versao, pagamento from robo_carrinho where tenant_id = $1 and status = 'aberto'`, [l.t]))[0];
+    const antes = await linha();
+
+    // o dígito errado: pede de novo, nada anotado
+    r = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: '123.456.789-00' });
+    expect(r).toMatchObject({ ok: false, motivo: 'cpf' });
+    expect(enviados[enviados.length - 1].texto).toBe('Esse CPF não confere 🤔 Pode mandar os 11 números de novo?');
+    expect((await linha()).pagamento.cpf).toBeUndefined();
+
+    r = await roboDoCpf.mexerNosItens(c, { acao: 'cpf_na_nota', observacao: 'coloca cpf 529.982.247-25 na nota' });
+    expect(r).toMatchObject({ ok: true, pedido: { cpfNaNota: '***.982.247-**', podeRegistrar: true } });
+    expect(enviados[enviados.length - 1].texto).toBe('Anotado! CPF na nota: ***.982.247-** ✅\nConfere o pedido aí em cima e toque em "Pode registrar".');
+    expect(enviados.some((e: any) => e.texto.includes('529.982.247-25'))).toBe(false);
+    const depois = await linha();
+    expect(depois.versao).toBe(antes.versao); // o resumo que o cliente confere continua valendo
+    expect(depois.resumo_versao).toBe(antes.resumo_versao);
+    expect(depois.pagamento).toMatchObject({ forma: antes.pagamento.forma, cpf: '52998224725' });
+
+    // a forma muda depois: o CPF fica
+    await roboDoCpf.definirPagamento(c, { forma: 'Dinheiro', troco: '50' });
+    expect((await linha()).pagamento.cpf).toBe('52998224725');
+
+    expect(await l.responder('Pode registrar')).toBe(true);
+    const reg: any = await roboDoCpf.registrar(c, {});
+    expect(reg).toMatchObject({ ok: true });
+    const [ped] = await q(`select id, documento_cliente, cliente_id, display_id from pedido_externo where tenant_id = $1`, [l.t]);
+    expect(ped.documento_cliente).toBe('52998224725');
+    const [cli] = await q(`select cpf from cliente where id = $1`, [ped.cliente_id]);
+    expect(cli.cpf).toBe('52998224725');
+    // CPF-5: a loja não emite pelo Regem — o aviso que não cala, Não urgente, com o CPF escondido na mensagem e por extenso no resumo
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatchObject({ tipo: 'outro', pedidoId: ped.id, nivel: 5, naoCala: true, resumo: { quer: 'Pôr na nota o CPF 529.982.247-25' } });
+    expect(avisos[0].mensagem).toContain('***.982.247-**');
+    expect(avisos[0].mensagem).not.toContain('529.982.247-25');
   });
 
   it('registrar sem o cliente ter recebido o resumo desta versão: o Regem manda agora e espera a confirmação', async () => {

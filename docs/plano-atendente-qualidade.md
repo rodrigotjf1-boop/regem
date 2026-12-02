@@ -380,9 +380,18 @@ API ([M13] do estudo). Não reabrir sem o dono. O texto abaixo fica como registr
   e o troco do pagamento dividido pela parte em dinheiro (ERR-1123). **P1b-1 entregue (02/12):** o Pix agora de tudo ou de
   uma parte (FP-2, FP-7b) pelo Pix do item novo (pago → pré-pago e a porta com o resto; vencido → como estava), mais as
   correções da auditoria do Financeiro R14 na P1a (FIN-R14-01 — a encomenda antiga com sinal não é "já paga", ERR-1145;
-  FIN-R14-06 — o recado ao entregador só depois de a loja aplicar, ERR-1146). **Falta:** P1b-2 (o Pix não pago → entrega,
-  FP-3 — o pedido "aguardando" sem venda e o Pix antigo pago depois pela Rede, sem aviso, pedem desenho contra a cobrança em
-  dobro), P1c (o CPF na nota — o ajuste `troca_nota_cpf` já existe) e P2 (o app do entregador e o painel com a forma nova).
+  FIN-R14-06 — o recado ao entregador só depois de a loja aplicar, ERR-1146). **P1c entregue (02/12, sem migration; .f53):**
+  o CPF na nota (CPF-1 a CPF-5) — só quando o cliente pede (`cpf_na_nota`, `pedido_cpf`), conferido pelos dígitos e sempre
+  escondido (o envio da resposta da IA esconde todo CPF/CNPJ válido); na montagem, no carrinho sem versão nova e no
+  `receberPedido` como o checkout; no pedido feito, `DeliveryService.cpfNaNota` — sem nota, grava (a nota do aceite leva);
+  autorizada sem ele até 29 min, cancela e emite de novo (`FiscalService.trocarNotaPeloCpf`, só depois do cancelamento
+  registrado); depois, o prazo passou (CPF-4); a loja que não emite pelo Regem, a SEFAZ que recusa ou cala e o ajuste desligado
+  avisam a equipe pelo **caso que não cala o atendente** (`detalhe.naoCala`, `common/caso-que-nao-cala.ts`). Na loja com o
+  servidor ligado nada se grava na cópia do pedido da nuvem (o envio do servidor a sobrescreveria): com nota pelo Regem, a troca
+  fica com a equipe até a **P1c-2** (a troca no servidor da loja, pela pedida). Hoje nenhuma loja emite NFC-e pelo Regem em
+  produção (a única configuração fiscal está desligada, em homologação) — o caso real é o CPF-5. **Falta:** P1b-2 (o Pix não
+  pago → entrega, FP-3 — o pedido "aguardando" sem venda e o Pix antigo pago depois pela Rede, sem aviso, pedem desenho contra
+  a cobrança em dobro), P1c-2 e P2 (o app do entregador e o painel com a forma nova e a nota trocada).
 - **C15:** "uma mudança por item foi exemplo; o contexto que importa é mudar o pedido, não importa a quantidade ou conteúdo" — o
   atendente muda o pedido quantas vezes o cliente pedir, uma de cada vez e com a conferência; vale também para os limites de um
   endereço e de uma troca de tipo. **Feita em 01/12 (sem migration; instruções .f50):** saíram as marcas "já mudou os itens"

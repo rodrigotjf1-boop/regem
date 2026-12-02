@@ -56,6 +56,19 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f53 (02/12/2026) — C14/E4 P1c: o CPF na nota pelo atendente (só quando o cliente pede; o CPF nunca escrito pela IA).
+  it('.f53: a seção CPF NA NOTA no fluxo 2 — cpf_na_nota (e pedido_cpf), só quando o cliente pede; o CPF nunca escrito', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-02.f53').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('CPF NA NOTA (só quando o CLIENTE pedir — nunca pergunte o CPF por conta própria)');
+    expect(f2).toContain('mexer_no_pedido com acao = cpf_na_nota e observacao = o CPF como o cliente mandou');
+    expect(f2).toContain('acao = pedido_cpf');
+    expect(f2).toContain('NUNCA escreva o CPF do cliente em resposta nenhuma');
+    expect(f2).toContain('cpf_na_nota (o CPF em observacao — veja CPF NA NOTA)');
+    // o fluxo 1 (sem montar pedido) não ganha a seção
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('CPF NA NOTA');
+  });
+
   // .f49 (01/12/2026) — Q2: a triagem da Central (protótipo aprovado pelo dono).
   it('.f49: a seção TRIAGEM no fluxo 2 — a IA propõe o nível no chamar_atendente; a reação alérgica pede atendimento médico', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-01.f49').toBe(true);
@@ -849,6 +862,8 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
       'pedido_virar_entrega', 'pedido_virar_retirada', 'pedido_observacao', 'pedido_pagamento',
       // O motivo da mudança anterior ainda com a loja (.f50, C15: uma de cada vez).
       'uma_por_vez',
+      // O CPF na nota (.f53, C14/E4 P1c): as duas ações do mexer_no_pedido.
+      'cpf_na_nota', 'pedido_cpf',
     ];
     for (const nome of citadas) if (!motivos.includes(nome)) expect(doFluxo2).toContain(nome);
     for (const nome of doFluxo2) expect(citadas.has(nome)).toBe(true);

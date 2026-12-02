@@ -152,9 +152,11 @@ export class AtendimentoService {
     @Optional() private readonly evolution?: WhatsappService,
   ) {}
 
-  // Abre um chamado (handoff do robô → humano). Dispara alerta em tempo real.
+  // Abre um chamado (handoff do robô → humano). Dispara alerta em tempo real. O corpo da rota nunca põe o "não cala" (P1c — só o
+  // Regem marca o aviso do CPF na nota).
   async abrir(tenantId: string, unidadeId: string | null, dto: DadosDoChamado) {
-    return abrirChamado(this.db, (ev, p) => this.events.emit(ev, p), tenantId, unidadeId, dto);
+    const { naoCala: _naoCala, ...dados } = (dto ?? {}) as DadosDoChamado;
+    return abrirChamado(this.db, (ev, p) => this.events.emit(ev, p), tenantId, unidadeId, dados);
   }
 
   /**

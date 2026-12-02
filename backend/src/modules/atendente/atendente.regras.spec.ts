@@ -216,6 +216,18 @@ describe('a trava do 2.9.2 (Confere a resposta + Pergunta de novo)', () => {
 });
 
 describe('o "Prepara a resposta"', () => {
+  it('C14/E4 (P1c, CPF-2): o CPF ou CNPJ que a IA escrevesse sai escondido — no texto e na fala; o link fica', () => {
+    const p = prepararResposta({
+      bruto: 'Anotei o CPF 529.982.247-25 ✅ A nota: https://sefaz/qr?p=52998224725\nOPCOES: Ok | Mudar o CPF 52998224725',
+      msg: msgTexto,
+      pergunta: 'cpf na nota 529.982.247-25',
+      tomDoCliente: '',
+    });
+    expect(p.texto).toBe('Anotei o CPF ***.982.247-** ✅ A nota: https://sefaz/qr?p=52998224725');
+    expect(p.opcoes).toEqual([{ titulo: 'Ok' }, { titulo: 'Mudar o CPF ***.982.247-**' }]);
+    expect(p.falado).not.toContain('529');
+  });
+
   it('separa as opções (até 10) e a reação; tira "falar com atendente" se o cliente não pediu', () => {
     const p = prepararResposta({ bruto: 'Temos!\nOPCOES: Sim | Não | Falar com atendente\nREACAO: ❤️', msg: msgTexto, pergunta: 'tem coca?', tomDoCliente: '' });
     expect(p.texto).toBe('Temos!\nREACAO: ❤️');

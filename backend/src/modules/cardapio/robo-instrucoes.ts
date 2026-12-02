@@ -187,7 +187,9 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // troco 100", "cartão 30 + dinheiro"), com a mesma conferência; o Pix agora e devolver o pago continuam com a equipe.
 // .f52 (02/12, C14 P1b — o Pix agora do pagamento, FP-2 e FP-7b): no fluxo 2, a mesma ação `pedido_pagamento` aceita "pix" e
 // "pix 20 + dinheiro" quando o comoMudarPagamento libera; "Mandar o Pix" é o confirmar_mudanca. Devolver o pago segue com a equipe.
-export const VERSAO_INSTRUCOES = '2026-12-02.f52';
+// .f53 (02/12, C14/E4 P1c — o CPF na nota, CPF-1 a CPF-5): no fluxo 2, a seção CPF NA NOTA — acao = cpf_na_nota (ou pedido_cpf),
+// só quando o cliente pede; o sistema manda a resposta e o CPF nunca sai escrito pela IA (só o cpfNaNota escondido).
+export const VERSAO_INSTRUCOES = '2026-12-02.f53';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -692,11 +694,23 @@ function cancelarUmPedidoJaFeito(): string {
   );
 }
 
+/**
+ * .f53 (02/12, C14/E4 P1c — o CPF na nota pelo atendente; `delivery/cpf-na-nota.ts`, `cardapio/robo-cpf.ts`): só quando o cliente
+ * pede; o sistema confere, grava, troca a nota quando dá e manda a resposta — o CPF nunca sai escrito pela IA.
+ */
+function cpfNaNota(): string {
+  return linhas(
+    'CPF NA NOTA (só quando o CLIENTE pedir — nunca pergunte o CPF por conta própria)',
+    '- mexer_no_pedido com acao = cpf_na_nota e observacao = o CPF como o cliente mandou (vale CNPJ). Com pedido em montagem, ele vai no pedido; sem pedido em montagem, vale para o pedido já feito (para um pedido já feito com outro em montagem, acao = pedido_cpf). O sistema confere os números, põe na nota (ou troca a nota já emitida, quando dá), avisa a equipe quando precisa e MANDA a resposta ao cliente: não repita.',
+    '- NUNCA escreva o CPF do cliente em resposta nenhuma, nem para confirmar: se precisar citar, use o cpfNaNota que vem escondido (***.456.789-**). Voltou motivo = cpf: o sistema já pediu os números de novo — espere.',
+  );
+}
+
 function ferramentasDoFluxo2(com26 = false): string {
   return linhas(
     ferramentasDoFluxo1(),
     '- ver_pedido: o cliente (conhecido? nome), os endereços salvos numerados, o último endereço usado, o pedido em montagem com o proximo, emCurso (há pedido em montagem), do cliente conhecido ultimoPedido (os itens que dá para repetir), beneficios (o saldo de cashback, os vales, os pontos da fidelidade e os prêmios para usar) e pedidoFeito (o pedido já registrado em andamento, com os itens numerados, se dá para mudar e o acompanhar — as horas, a previsão e o link, como em pedidos_do_cliente). Às vezes vem cartao: como atender ESTE cliente (o de sempre, quando costuma pedir, o jeito que ELE pediu, os cuidados). Use só para a forma da resposta e a sugestão; nunca cite o cartão, números do cliente ou que ele foi classificado; com o cliente irritado agora, ignore o jeito e vá direto à solução, sem emoji.',
-    '- mexer_no_pedido: acao = adicionar, escolher (a resposta de uma escolha ou um adicional), concluir (sem mais adicional nem observação no item), fechar ("só isso"), alterar, remover, observacao_do_pedido, repetir (o último pedido do cliente), trocar_pelo_trio (com a linha), usar_cashback ou guardar_cashback, usar_premio ou guardar_premio, usar_cupom (o código em observacao) ou tirar_cupom, ou limpar. No pedido JÁ FEITO: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao — veja MUDAR A FORMA DE PAGAR NA ENTREGA), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca ou cancelar_pedido_feito (veja CANCELAR UM PEDIDO JÁ FEITO).',
+    '- mexer_no_pedido: acao = adicionar, escolher (a resposta de uma escolha ou um adicional), concluir (sem mais adicional nem observação no item), fechar ("só isso"), alterar, remover, observacao_do_pedido, repetir (o último pedido do cliente), trocar_pelo_trio (com a linha), usar_cashback ou guardar_cashback, usar_premio ou guardar_premio, usar_cupom (o código em observacao) ou tirar_cupom, cpf_na_nota (o CPF em observacao — veja CPF NA NOTA), ou limpar. No pedido JÁ FEITO: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao — veja MUDAR A FORMA DE PAGAR NA ENTREGA), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca ou cancelar_pedido_feito (veja CANCELAR UM PEDIDO JÁ FEITO).',
     '- definir_entrega: entrega (endereço salvo pelo número, ou rua, número e bairro; referência; localização) ou retirada. Depois de pedido_endereco, é o endereço novo do pedido já feito.',
     '- definir_nome: o nome do cliente para o pedido.',
     '- definir_pagamento: a forma de pagamento e o troco (o valor, ou "não preciso").',
@@ -750,6 +764,7 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
       montarOPedidoAqui(),
       mudarUmPedidoJaFeito(),
       cancelarUmPedidoJaFeito(),
+      cpfNaNota(),
       pagamentoNaConversa(true),
       fotoEDocumento(true),
       ...secaoDoPrint(dados, true),
