@@ -447,4 +447,116 @@ descrever('Cardápio Web — rodada 3 da auditoria de Integrações (Postgres e 
       expect(await linha('9403')).toHaveLength(1);
     });
   });
+
+  // ===== 2ª PARTE: o aviso forjado não vira pendência; o teto das pendências (V98) =====
+  // O detalhe passa pelo `pedido()` DE VERDADE (a resposta HTTP do Cardápio Web é simulada no `fetch`), para valer a
+  // classificação "não existe" × "passageiro". As chamadas do próprio teste à rota local passam direto.
+  describe('2ª parte — o aviso forjado e o teto das pendências', () => {
+    const fetchOriginal = global.fetch;
+    let pedidoDeMentira: any;
+    const respostas: Record<string, () => Response> = {};
+    beforeAll(() => {
+      pedidoDeMentira = (svc as any).pedido;
+    });
+    beforeEach(async () => {
+      for (const k of Object.keys(respostas)) delete respostas[k];
+      (svc as any).pedido = CardapioWebService.prototype.pedido;
+      global.fetch = jest.fn(async (url: any, init: any) => {
+        const u = String(url);
+        if (u.startsWith(base)) return fetchOriginal(url, init);
+        const id = /\/orders\/([^/?]+)$/.exec(u)?.[1] ?? '';
+        if (respostas[id]) return respostas[id]();
+        return new Response(JSON.stringify(detalhes[id] ?? null), { status: detalhes[id] ? 200 : 404 });
+      }) as any;
+      await q(`update integracao set config = config - 'pendentesDetalhe' where id = $1`, [igId]);
+    });
+    afterEach(() => {
+      global.fetch = fetchOriginal;
+      (svc as any).pedido = pedidoDeMentira;
+    });
+    afterAll(async () => {
+      await q(`update integracao set config = config - 'pendentesDetalhe' where id = $1`, [igId]);
+    });
+    const naoExiste = () => new Response('{"code":4041,"message":"Recurso não encontrado"}', { status: 404 });
+    const fora = () => new Response('indisponível', { status: 503 });
+    const quantasPendentes = async () => Object.keys(await pendentes()).length;
+    /** As pendências já guardadas: `n` pedidos com a próxima tentativa longe (nenhuma é retomada no meio do teste). */
+    const encher = (n: number) =>
+      q(
+        `update integracao set config = jsonb_set(config, '{pendentesDetalhe}',
+           (select jsonb_object_agg((800000 + g)::text, jsonb_build_object('tentativas', 1, 'proximaMs', 9999999999999)) from generate_series(1, $2::int) g))
+         where id = $1`,
+        [igId, n],
+      );
+
+    it('aviso forjado com order_id que não existe: 200 "ignorado", nada guardado, nenhum pedido (antes: pendência para sempre)', async () => {
+      respostas['9501'] = naoExiste;
+      const r = await avisar('9501');
+      expect(await pendentes()).toEqual({});
+      expect(r).toEqual({ status: 200, json: { ok: true, situacao: 'ignorado' } });
+      expect(await linha('9501')).toHaveLength(0);
+    });
+
+    it('falha passageira (503 no detalhe): pendência, como antes', async () => {
+      respostas['9502'] = fora;
+      expect((await avisar('9502')).json).toEqual({ ok: true, situacao: 'pendente' });
+      expect(Object.keys(await pendentes())).toEqual(['9502']);
+    });
+
+    it('a pendência guardada que o Cardápio Web passa a dizer que não existe SAI na retomada', async () => {
+      respostas['9503'] = fora;
+      await avisar('9503');
+      expect(Object.keys(await pendentes())).toEqual(['9503']);
+      respostas['9503'] = naoExiste;
+      await cursor(60_000);
+      await pendenciaVencida('9503');
+      lista = [];
+      await svc.sincronizar(T);
+      expect(await pendentes()).toEqual({});
+      expect(await linha('9503')).toHaveLength(0);
+    });
+
+    it('no teto (200 guardadas) a nova não entra: 503 e nada gravado; a que já está lá segue somando', async () => {
+      await encher(200);
+      respostas['9504'] = fora;
+      const r = await avisar('9504');
+      expect(await quantasPendentes()).toBe(200);
+      expect((await pendentes())['9504']).toBeUndefined();
+      expect(r.status).toBe(503);
+      // A que já está guardada ainda soma a tentativa no teto (não é pendência nova).
+      respostas['800001'] = fora;
+      expect((await avisar('800001')).json).toEqual({ ok: true, situacao: 'pendente' });
+      expect((await pendentes())['800001'].tentativas).toBe(2);
+    });
+
+    it('duas chamadas juntas com 199 guardadas: só uma entra (o teto e o acréscimo na mesma gravação — V98)', async () => {
+      await encher(199);
+      respostas['9505'] = fora;
+      respostas['9506'] = fora;
+      // Força o cruzamento: as gravações em `integracao` esperam as duas chegarem e saem juntas (como `juntarNaGravacao`).
+      const original = pool.query;
+      let chegaram = 0;
+      let soltar!: () => void;
+      const solta = new Promise<void>((ok) => (soltar = ok));
+      const prazo = setTimeout(() => soltar(), 5_000);
+      (pool as any).query = async function (...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : String(args[0]?.text ?? '');
+        if (/^\s*update\s+integracao\b/i.test(texto)) {
+          if (++chegaram >= 2) soltar();
+          await solta;
+        }
+        return (original as any).apply(pool, args);
+      };
+      let rs: { status: number }[] = [];
+      try {
+        rs = await Promise.all([avisar('9505'), avisar('9506')]);
+      } finally {
+        clearTimeout(prazo);
+        (pool as any).query = original;
+      }
+      expect(chegaram).toBe(2);
+      expect(await quantasPendentes()).toBe(200);
+      expect(rs.map((x) => x.status).sort()).toEqual([200, 503]);
+    });
+  });
 });

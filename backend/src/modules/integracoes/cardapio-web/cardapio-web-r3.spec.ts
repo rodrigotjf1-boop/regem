@@ -1,4 +1,5 @@
-import { CardapioWebService, situacaoMaisNova } from './cardapio-web.service';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { CardapioWebService, PedidoInexistenteNoCardapioWeb, situacaoMaisNova } from './cardapio-web.service';
 import { agendamentoCardapioWeb } from '../../delivery/adapters';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -110,5 +111,105 @@ describe('INT-R2-03 — o pedido agendado do Cardápio Web leva o início da jan
     const b = montar([{ id: 7637462, status: 'confirmed' }], { ...agendado, id: 7637462, order_timing: 'immediate', schedule: null });
     await b.svc.sincronizar('t1');
     expect(b.extras[0]).not.toHaveProperty('agendamento');
+  });
+});
+
+// ===== 2ª PARTE (coordenação da rodada 3, 01/12/2026): o aviso forjado e o retorno sem token =====
+// Com a pendência durável, o aviso com `order_id` inventado (a rota é pública; a única loja de produção não tem o token e
+// entra pelo retorno "só há uma loja ativa") virava pendência tentada para sempre, a 120 por minuto.
+
+const fetchOriginal = global.fetch;
+
+describe('2ª parte — o detalhe que diz "não existe" é definitivo; o resto é passageiro', () => {
+  let urls: string[];
+  const montarDetalhe = (resposta: () => Response | Promise<Response>) => {
+    urls = [];
+    const svc: any = new CardapioWebService({} as any, {} as any);
+    svc.logger = log;
+    svc.doTenant = async () => ({ id: 'cw1', tenantId: 't1', unidadeId: null, token: 'chave', config: {} }); // modo chave
+    global.fetch = jest.fn(async (url: any) => {
+      urls.push(String(url));
+      return resposta();
+    }) as any;
+    return svc;
+  };
+  afterEach(() => {
+    global.fetch = fetchOriginal;
+  });
+
+  it.each([404, 410])('HTTP %s (OrderNotFound da documentação): "não existe" — lança o erro definitivo', async (status) => {
+    const svc = montarDetalhe(() => new Response('{"code":4041,"message":"Recurso não encontrado"}', { status }));
+    await expect(svc.pedido('t1', '9501')).rejects.toBeInstanceOf(PedidoInexistenteNoCardapioWeb);
+  });
+
+  it.each([503, 500, 429, 401, 403])('HTTP %s: passageiro — "não li agora" (null), vira pendência', async (status) => {
+    const svc = montarDetalhe(() => new Response('indisponível', { status }));
+    await expect(svc.pedido('t1', '9502')).resolves.toBeNull();
+  });
+
+  it('a rede que cai é passageira (lança, mas não como "não existe"); o 200 devolve o pedido', async () => {
+    const svc = montarDetalhe(() => {
+      throw new TypeError('fetch failed');
+    });
+    const erro = await svc.pedido('t1', '9503').catch((e: any) => e);
+    expect(erro).toBeInstanceOf(Error);
+    expect(erro).not.toBeInstanceOf(PedidoInexistenteNoCardapioWeb);
+    const ok = montarDetalhe(() => new Response('{"id":9504,"status":"confirmed"}', { status: 200 }));
+    await expect(ok.pedido('t1', '9504')).resolves.toEqual({ id: 9504, status: 'confirmed' });
+  });
+
+  it('o order_id que não é número nunca vai à URL do detalhe ("../catalog" respondia o cardápio com 200)', async () => {
+    const svc = montarDetalhe(() => new Response('{"categories":[]}', { status: 200 }));
+    for (const v of ['../catalog', '1/cancel', 'abc', '', ' 12 3']) {
+      await expect(svc.pedido('t1', v)).rejects.toBeInstanceOf(PedidoInexistenteNoCardapioWeb);
+    }
+    expect(urls).toEqual([]);
+  });
+});
+
+describe('2ª parte — o retorno sem token ("só há uma loja ativa") e o seu log com teto', () => {
+  const montarAviso = (config: any) => {
+    const svc: any = new CardapioWebService(
+      { select: () => ({ from: () => ({ where: async () => [{ id: 'ig1', tenantId: 't1', unidadeId: null, token: 'tk', config }] }) }) } as any,
+      {} as any,
+    );
+    svc.logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+    svc.unidadeDestino = async () => 'u1';
+    svc.ingerirUm = jest.fn(async () => 'entrou');
+    return svc;
+  };
+  const linhasSemToken = (svc: any) => svc.logger.warn.mock.calls.filter((c: any[]) => /SEM o token/.test(String(c[0]))).length;
+  afterEach(() => jest.restoreAllMocks());
+
+  it('a única integração SEM webhookToken: o aviso entra (é como a loja de produção recebe) e deixa UMA linha por hora no log', async () => {
+    const svc = montarAviso({ env: 'producao' });
+    const agora = jest.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    for (let i = 0; i < 3; i++) expect(await svc.processarWebhook(undefined, '123')).toEqual({ ok: true, situacao: 'aplicado' });
+    expect(linhasSemToken(svc)).toBe(1);
+    agora.mockReturnValue(1_800_000_000_000 + 59 * 60_000);
+    await svc.processarWebhook('qualquer', '124');
+    expect(linhasSemToken(svc)).toBe(1);
+    agora.mockReturnValue(1_800_000_000_000 + 61 * 60_000);
+    await svc.processarWebhook(undefined, '125');
+    expect(linhasSemToken(svc)).toBe(2);
+  });
+
+  it('a única integração COM webhookToken: sem o token, ou com o errado, é 401 — o retorno não vale para ela; o certo entra', async () => {
+    const svc = montarAviso({ webhookToken: 'certo' });
+    await expect(svc.processarWebhook(undefined, '123')).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(svc.processarWebhook('errado', '123')).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(svc.processarWebhook('certo', '123')).resolves.toEqual({ ok: true, situacao: 'aplicado' });
+    expect(svc.ingerirUm).toHaveBeenCalledTimes(1);
+  });
+
+  it('order_id que não é número: 400, antes de procurar a integração', async () => {
+    const svc = montarAviso({});
+    svc.db = {
+      select: () => {
+        throw new Error('não devia ler o banco');
+      },
+    };
+    await expect(svc.processarWebhook(undefined, '../catalog')).rejects.toBeInstanceOf(BadRequestException);
+    expect(svc.ingerirUm).not.toHaveBeenCalled();
   });
 });
