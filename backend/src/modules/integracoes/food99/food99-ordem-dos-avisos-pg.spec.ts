@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../../db/schema';
 import { Food99Service } from './food99.service';
+import { Food99Poller } from './food99.poller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -35,6 +36,12 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
   const chamadas: string[] = [];
   let detalheDa99: any = null;
   let materializar: 'aceito' | 'falhou' | 'adiado' | 'ignorado' = 'aceito';
+  // O que o reflexo responde (INT-R4-02: 'adiado' = o servidor da loja ainda vai aceitar o pedido).
+  let reflexo: 'aplicado' | 'adiado' = 'aplicado';
+  // INT-R4-02, 2ª parte: o reflexo PELO BANCO, como o real faz — 'novo' (a loja com servidor ainda não aceitou) → 'adiado';
+  // confirmado/pronto → despacha (gravação condicional, só para a frente) → 'aplicado'; o resto → 'ignorado'. Conta os despachos.
+  let reflexoPeloBanco = false;
+  let despachos = 0;
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
   const sign = process.env.FOOD99_REQUIRE_SIGN;
 
@@ -53,6 +60,17 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
       },
       refletirStatusExterno: async (_t: string, _c: string, _id: string, alvo: string) => {
         chamadas.push(`refletir:${alvo}`);
+        if (!reflexoPeloBanco) return reflexo;
+        const [p] = await q(`select status from pedido_externo where tenant_id = $1 and canal = '99food' and external_id = $2`, [T, _id]);
+        if (!p) return 'nao-encontrado';
+        if (p.status === 'novo') return 'adiado';
+        const u = await q(
+          `update pedido_externo set status = 'despachado'
+            where tenant_id = $1 and canal = '99food' and external_id = $2 and status in ('confirmado', 'pronto') returning id`,
+          [T, _id],
+        );
+        if (!u.length) return 'ignorado';
+        despachos++;
         return 'aplicado';
       },
       materializarSeNovoExterno: async () => {
@@ -81,6 +99,10 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
   beforeEach(async () => {
     chamadas.length = 0;
     materializar = 'aceito';
+    reflexo = 'aplicado';
+    reflexoPeloBanco = false;
+    despachos = 0;
+    await q(`update integracao set config = config - 'despachosAdiados99' where tenant_id = $1`, [T]);
     delete process.env.EDGE_MODE;
     for (const t of ['atendimento_chamado', 'pedido_logistica', 'pedido_externo']) await q(`delete from ${t} where tenant_id = $1`, [T]);
     detalheDa99 = { order_id: PEDIDO, status: 100, order_items: [{ mdu_id: 'A1', name: 'Marmita', amount: 1 }], price: {} };
@@ -219,6 +241,157 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
       detalheDa99 = { ...detalheDa99, status: 400 };
       expect(await food99.processarWebhook(logistica(140, T0 + 10))).toEqual(ok);
       expect(chamadas).toEqual(['refletir:despachado']);
+    });
+
+    // INT-R4-02 (auditoria de Integrações, rodada 4; resíduo do INT-R1-10): a 99 informa a saída do entregador (140, o detalhe
+    // diz 400) enquanto o pedido ainda espera o aceite do servidor da loja — o reflexo devolve 'adiado'. Antes a resposta era
+    // errno 0: a 99 dava o aviso por entregue, o 140 ficava só na logística e, depois do aceite na loja, o pedido ficava
+    // "confirmado". Agora a 99 reenvia; o mesmo aviso reentregue depois do aceite despacha uma vez.
+    it('INT-R4-02: o 140 com o despacho ADIADO pede reenvio; o mesmo aviso depois do aceite na loja despacha uma vez', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      reflexo = 'adiado';
+      const r1 = await food99.processarWebhook(logistica(140, T0 + 20));
+      expect(r1.errno).not.toBe(0); // antes: errno 0 — a mudança se perdia
+      expect((await lido()).status).toBe(140); // a logística fica gravada (a mudança guardada antes da resposta)
+      expect(chamadas).toEqual(['refletir:despachado']);
+      chamadas.length = 0;
+      reflexo = 'aplicado'; // o servidor da loja aceitou: o pedido já não é "novo"
+      expect(await food99.processarWebhook(logistica(140, T0 + 20))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:despachado']);
+    });
+
+    it('INT-R4-02 no empate (mesmo segundo, a 99 diz que saiu): o despacho adiado também pede reenvio', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      expect(await food99.processarWebhook(logistica(170, T0 + 30))).toEqual(ok);
+      chamadas.length = 0;
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      reflexo = 'adiado';
+      expect((await food99.processarWebhook(logistica(140, T0 + 30))).errno).not.toBe(0);
+      reflexo = 'aplicado';
+      chamadas.length = 0;
+      expect(await food99.processarWebhook(logistica(140, T0 + 30))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:despachado']);
+    });
+  });
+
+  // INT-R4-02, 2ª parte (pedido do dono, 02/12/2026): só o reenvio da 99 não bastava — se o aceite no servidor da loja demorasse
+  // mais que os reenvios, o 140 se perdia e o pedido ficava "confirmado". Agora o despacho adiado fica GUARDADO por pedido
+  // (`integracao.config.despachosAdiados99`) e a volta do poller da 99 o aplica quando o pedido deixa de ser 'novo'.
+  describe('INT-R4-02 (2ª parte) — o despacho adiado guardado e aplicado depois do aceite na loja', () => {
+    const T1 = 1_764_100_000;
+    const adiados = async () => (await q(`select config -> 'despachosAdiados99' as a from integracao where tenant_id = $1`, [T]))[0].a ?? {};
+    const situacaoDoPedido = async () => (await q(`select status from pedido_externo where tenant_id = $1`, [T]))[0]?.status;
+    const aceitarNaLoja = () => q(`update pedido_externo set status = 'confirmado' where tenant_id = $1 and status = 'novo'`, [T]);
+    /** Uma volta do poller da 99 (só a parte desta loja; as outras rotinas da volta, desligadas). */
+    async function voltaDoPoller() {
+      // Um objeto que HERDA do serviço (o banco, o detalhe de mentira, o reflexo): só a volta desta loja muda; o serviço
+      // compartilhado fica intacto (duas voltas juntas não se atrapalham).
+      const ig = await food99.integracaoDoTenant(T);
+      const s: any = Object.create(food99);
+      s.integracoesAtivas = async () => [ig];
+      s.reconciliarCancels = async () => 0;
+      s.reconciliarDespachos = async () => 0;
+      s.verificarSaidaPeloAppDa99 = async () => ({ saidas: 0, perguntados: 0, comResposta: 0 });
+      s.atualizarSituacaoSeVelha = async () => null;
+      await new Food99Poller(s).tick();
+    }
+
+    it('o aceite na loja demora MAIS que os reenvios da 99: o despacho sai quando o aceite chega, uma vez só (antes: "confirmado" para sempre)', async () => {
+      reflexoPeloBanco = true;
+      await food99.processarWebhook(aviso('orderNew'));
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      // A 99 reenvia o 140 algumas vezes, sempre com o pedido ainda por aceitar no servidor da loja — e depois desiste.
+      for (let i = 0; i < 4; i++) expect((await food99.processarWebhook(logistica(140, T1))).errno).not.toBe(0);
+      expect(await adiados()).toEqual({ [PEDIDO]: expect.objectContaining({ avisos: 4 }) });
+      await voltaDoPoller(); // ainda 'novo': espera, sem despachar
+      expect(await situacaoDoPedido()).toBe('novo');
+      expect(despachos).toBe(0);
+      await aceitarNaLoja();
+      await voltaDoPoller();
+      expect(await situacaoDoPedido()).toBe('despachado');
+      expect(despachos).toBe(1);
+      expect(await adiados()).toEqual({});
+      await voltaDoPoller();
+      expect(despachos).toBe(1);
+    });
+
+    it('a repetição: o mesmo 140 reentregue depois do despacho e outras voltas não despacham de novo nem guardam outra vez', async () => {
+      reflexoPeloBanco = true;
+      await food99.processarWebhook(aviso('orderNew'));
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      expect((await food99.processarWebhook(logistica(140, T1 + 10))).errno).not.toBe(0);
+      expect((await food99.processarWebhook(logistica(140, T1 + 10))).errno).not.toBe(0);
+      expect(Object.keys(await adiados())).toEqual([PEDIDO]); // uma entrada só para os dois avisos
+      await aceitarNaLoja();
+      await Promise.all([voltaDoPoller(), voltaDoPoller()]); // duas voltas juntas: o reflexo só anda para a frente
+      expect(despachos).toBe(1);
+      expect(await food99.processarWebhook(logistica(140, T1 + 10))).toEqual(ok); // o reenvio atrasado da 99
+      await voltaDoPoller();
+      expect(despachos).toBe(1);
+      expect(await adiados()).toEqual({});
+      expect(await situacaoDoPedido()).toBe('despachado');
+    });
+
+    it('controle sem adiamento: o pedido já aceito despacha no próprio aviso (errno 0) e nada fica guardado', async () => {
+      reflexoPeloBanco = true;
+      await food99.processarWebhook(aviso('orderNew'));
+      await aceitarNaLoja();
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      expect(await food99.processarWebhook(logistica(140, T1 + 20))).toEqual(ok);
+      expect(despachos).toBe(1);
+      expect(await adiados()).toEqual({});
+      await voltaDoPoller();
+      expect(despachos).toBe(1);
+    });
+
+    it('a entrega da 99 cancelada (170 mais novo) antes do aceite: o despacho guardado sai SEM despachar', async () => {
+      reflexoPeloBanco = true;
+      await food99.processarWebhook(aviso('orderNew'));
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      expect((await food99.processarWebhook(logistica(140, T1 + 30))).errno).not.toBe(0);
+      expect(await food99.processarWebhook(logistica(170, T1 + 90))).toEqual(ok);
+      await aceitarNaLoja();
+      await voltaDoPoller();
+      expect(despachos).toBe(0);
+      expect(await situacaoDoPedido()).toBe('confirmado');
+      expect(await adiados()).toEqual({});
+    });
+
+    it('o teto (200 guardados) e a validade (12 h esperando o aceite)', async () => {
+      reflexoPeloBanco = true;
+      await food99.processarWebhook(aviso('orderNew'));
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      const agora = Date.now();
+      // 200 guardados e válidos: o pedido novo não entra (a 99 ainda reenvia).
+      await q(
+        `update integracao set config = jsonb_set(config, '{despachosAdiados99}',
+           (select jsonb_object_agg((900000 + g)::text, jsonb_build_object('desdeMs', $2::bigint, 'avisos', 1)) from generate_series(1, 200) g))
+         where tenant_id = $1`,
+        [T, agora],
+      );
+      expect((await food99.processarWebhook(logistica(140, T1 + 40))).errno).not.toBe(0);
+      expect((await adiados())[PEDIDO]).toBeUndefined();
+      expect(Object.keys(await adiados())).toHaveLength(200);
+      // Vencidos (mais de 12 h): saem na próxima gravação e o pedido entra.
+      await q(
+        `update integracao set config = jsonb_set(config, '{despachosAdiados99}',
+           (select jsonb_object_agg((900000 + g)::text, jsonb_build_object('desdeMs', $2::bigint, 'avisos', 1)) from generate_series(1, 200) g))
+         where tenant_id = $1`,
+        [T, agora - 13 * 3_600_000],
+      );
+      expect((await food99.processarWebhook(logistica(140, T1 + 40))).errno).not.toBe(0);
+      expect(Object.keys(await adiados())).toEqual([PEDIDO]);
+      // O próprio pedido esperando o aceite por mais de 12 h: a volta o tira, sem despachar.
+      await q(`update integracao set config = jsonb_set(config, array['despachosAdiados99', $2::text, 'desdeMs'], to_jsonb($3::bigint)) where tenant_id = $1`, [
+        T,
+        PEDIDO,
+        agora - 13 * 3_600_000,
+      ]);
+      await voltaDoPoller();
+      expect(await adiados()).toEqual({});
+      expect(despachos).toBe(0);
     });
   });
 

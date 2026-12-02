@@ -559,4 +559,212 @@ descrever('Cardápio Web — rodada 3 da auditoria de Integrações (Postgres e 
       expect(rs.map((x) => x.status).sort()).toEqual([200, 503]);
     });
   });
+
+  // ===== RODADA 4 (02/12/2026) =====
+  describe('rodada 4 — o adiado, a revisão do parceiro e o prazo do aviso', () => {
+    const esperarAte = async (cond: () => Promise<boolean>, ms = 15_000) => {
+      const ate = Date.now() + ms;
+      while (!(await cond())) {
+        if (Date.now() > ate) throw new Error('a condição não chegou no prazo');
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
+    let pedidoAntes: any;
+    beforeEach(async () => {
+      pedidoAntes = (svc as any).pedido;
+      await q(`update integracao set config = config - 'pendentesDetalhe' - 'revisaoDoPedidoCw' where id = $1`, [igId]);
+    });
+    afterEach(() => {
+      (svc as any).pedido = pedidoAntes;
+      (svc as any).prazoDoAvisoMs = 3_000;
+      delivery.deferirParaEdge = async () => false;
+    });
+    const prontoEm = async (id: string) =>
+      (await q(`select pronto_em from pedido_externo where tenant_id = $1 and canal = 'cardapio_web' and external_id = $2`, [T, id]))[0]?.pronto_em;
+
+    // INT-R4-02 (resíduo do INT-R3-01): o Cardápio Web informa "pronto" enquanto o pedido ainda espera o aceite do servidor da
+    // loja — o reflexo devolve 'adiado'. Antes: 200, o cursor andou, zero pendências, e depois do aceite na loja o pedido ficou
+    // só "confirmado".
+    it('INT-R4-02 pelo aviso: o adiado guarda a pendência (200 pendente); depois do aceite na loja, o ciclo com a lista VAZIA aplica UMA vez', async () => {
+      pedidoCw('9601', 'confirmed');
+      await avisar('9601');
+      expect(await situacao('9601')).toBe('novo');
+      delivery.deferirParaEdge = async () => true; // a loja com o servidor ligado: o pedido 'novo' espera o aceite de lá
+      mudar('9601', 'ready');
+      const r = await avisar('9601');
+      expect(r.status).toBe(200);
+      expect(await situacao('9601')).toBe('novo');
+      expect(r.json).toEqual({ ok: true, situacao: 'pendente' }); // antes: "aplicado", e nada guardado
+      expect(await pendentes()).toEqual({ '9601': expect.objectContaining({ origem: 'aviso' }) });
+      // O servidor da loja aceita (o pedido sobe confirmado, com a venda) e o ciclo seguinte roda com a lista vazia.
+      await comVenda('9601', 'confirmado');
+      await cursor(60_000);
+      await pendenciaVencida('9601');
+      lista = [];
+      await svc.sincronizar(T);
+      expect(await situacao('9601')).toBe('pronto');
+      expect(await pendentes()).toEqual({});
+      // O mesmo aviso reentregue: aplicado uma vez só (o "pronto" não é regravado).
+      const quando = await prontoEm('9601');
+      expect(await avisar('9601')).toEqual({ status: 200, json: { ok: true, situacao: 'aplicado' } });
+      expect(await prontoEm('9601')).toEqual(quando);
+    });
+
+    it('INT-R4-02 pela consulta: o adiado vira pendência e o cursor ANDA; depois do aceite, a lista vazia aplica', async () => {
+      pedidoCw('9602', 'confirmed');
+      await avisar('9602');
+      delivery.deferirParaEdge = async () => true;
+      mudar('9602', 'ready');
+      await cursor(60_000);
+      const antes = (await config()).lastPollAt;
+      lista = [{ id: 9602, status: 'ready', updated_at: detalhes['9602'].updated_at }];
+      await svc.sincronizar(T);
+      expect(await situacao('9602')).toBe('novo');
+      expect((await config()).lastPollAt).not.toBe(antes);
+      expect(await pendentes()).toEqual({ '9602': expect.objectContaining({ origem: 'consulta' }) }); // antes: {}
+      await comVenda('9602', 'confirmado');
+      await pendenciaVencida('9602');
+      lista = [];
+      await svc.sincronizar(T);
+      expect(await situacao('9602')).toBe('pronto'); // antes: "confirmado" para sempre
+      expect(await pendentes()).toEqual({});
+    });
+
+    it('controle do INT-R4-02: sem o adiamento, o pronto aplica na hora e nada fica guardado', async () => {
+      pedidoCw('9603', 'confirmed');
+      await avisar('9603');
+      await comVenda('9603', 'confirmado');
+      mudar('9603', 'ready');
+      expect(await avisar('9603')).toEqual({ status: 200, json: { ok: true, situacao: 'aplicado' } });
+      expect(await situacao('9603')).toBe('pronto');
+      expect(await pendentes()).toEqual({});
+    });
+
+    /**
+     * Dois avisos do mesmo pedido: o PRIMEIRO lê o retrato `velho` do detalhe e só termina depois que o SEGUNDO (com o retrato
+     * `novo`) terminou — a gravação do aviso mais antigo termina por último (INT-R4-03).
+     */
+    async function doisAvisosCruzados(id: string, velho: any, novo: any) {
+      (svc as any).prazoDoAvisoMs = 60_000;
+      let soltar!: () => void;
+      const solto = new Promise<void>((ok) => (soltar = ok));
+      let leituras = 0;
+      (svc as any).pedido = async (t: string, x: string) => {
+        if (x !== id) return pedidoAntes(t, x);
+        leituras++;
+        if (leituras === 1) {
+          await solto;
+          return JSON.parse(JSON.stringify(velho));
+        }
+        return JSON.parse(JSON.stringify(novo));
+      };
+      const primeiro = avisar(id);
+      await esperarAte(async () => leituras >= 1);
+      const segundo = await avisar(id);
+      soltar();
+      const r1 = await primeiro;
+      (svc as any).pedido = pedidoAntes;
+      return [r1, segundo];
+    }
+    const retrato = (id: string, status: string, ms: number) => ({ ...detalhes[id], status, updated_at: new Date(ms).toISOString() });
+
+    it('INT-R4-03: "cancelamento em análise" às 18h00 e "liberado" às 18h01, o das 18h00 termina por último → o caso NÃO reabre', async () => {
+      pedidoCw('9611', 'confirmed');
+      await avisar('9611');
+      await comVenda('9611', 'pronto');
+      // Os dois retratos são MAIS NOVOS que o do primeiro aviso (o `confirmed` de agora): só a ordem entre eles importa.
+      const t0 = Date.now() + 60_000;
+      const [r1, r2] = await doisAvisosCruzados('9611', retrato('9611', 'canceling', t0), retrato('9611', 'released', t0 + 60_000));
+      expect([r1.status, r2.status]).toEqual([200, 200]);
+      expect(await situacao('9611')).toBe('despachado'); // `released` de entrega = liberado para a saída
+      // Antes: o caso abria depois do "liberado" e mandava a equipe não despachar.
+      expect((await casos('9611')).filter((c: any) => c.status === 'aberto')).toEqual([]);
+      // As notificações repetidas (o detalhe de agora é o das 18h01): nada muda.
+      detalhes['9611'] = retrato('9611', 'released', t0 + 60_000);
+      await avisar('9611');
+      await avisar('9611');
+      expect((await casos('9611')).filter((c: any) => c.status === 'aberto')).toEqual([]);
+    });
+
+    it('INT-R4-03 (a inversão): "liberado" às 18h00 e "cancelamento em análise" às 18h01, o das 18h00 por último → o caso FICA aberto', async () => {
+      pedidoCw('9612', 'confirmed');
+      await avisar('9612');
+      await comVenda('9612', 'pronto');
+      const t0 = Date.now() + 60_000;
+      await doisAvisosCruzados('9612', retrato('9612', 'released', t0), retrato('9612', 'canceling', t0 + 60_000));
+      // Antes: o "liberado" mais velho fechava o caso que a solicitação mais nova tinha aberto.
+      expect((await casos('9612')).map((c: any) => c.status)).toEqual(['aberto']);
+      detalhes['9612'] = retrato('9612', 'canceling', t0 + 60_000);
+      await avisar('9612');
+      expect((await casos('9612')).map((c: any) => c.status)).toEqual(['aberto']);
+      // O Cardápio Web decide depois (volta à situação anterior, mais nova): o caso fecha.
+      detalhes['9612'] = retrato('9612', 'released', t0 + 90_000);
+      await avisar('9612');
+      expect((await casos('9612')).map((c: any) => c.status)).toEqual(['resolvido']);
+    });
+
+    it('o irmão do INT-R4-15: o pedido que JÁ chega `canceled` entra sem o aceite automático e cancelado; o `confirmed` passa pelo aceite', async () => {
+      const aceite = jest.spyOn(delivery, 'aceitarSeAutomatico');
+      pedidoCw('9631', 'canceled');
+      expect((await avisar('9631')).status).toBe(200);
+      expect(await situacao('9631')).toBe('cancelado');
+      expect(aceite).not.toHaveBeenCalled(); // antes: o aceite automático rodava antes do cancelamento
+      pedidoCw('9632', 'confirmed');
+      await avisar('9632');
+      expect(aceite).toHaveBeenCalledTimes(1);
+    });
+
+    it('controle do INT-R4-03: em ordem cronológica, abre e fecha', async () => {
+      pedidoCw('9613', 'confirmed');
+      await avisar('9613');
+      await comVenda('9613', 'pronto');
+      mudar('9613', 'canceling');
+      await avisar('9613');
+      expect((await casos('9613')).map((c: any) => c.status)).toEqual(['aberto']);
+      mudar('9613', 'released');
+      await avisar('9613');
+      expect((await casos('9613')).map((c: any) => c.status)).toEqual(['resolvido']);
+    });
+
+    // INT-R4-08: o detalhe demora 6 s, dentro do tempo de espera do Regem; o Cardápio Web exige o 200 em até 5 s. Antes o 200 saía
+    // aos 6,2 s.
+    it('INT-R4-08: o detalhe leva 6 s → o 200 sai ANTES de 5 s (pendente) e o pedido entra em segundo plano; o reenvio mantém UM pedido', async () => {
+      pedidoCw('9621', 'confirmed');
+      (svc as any).pedido = async (t: string, x: string) => {
+        if (x === '9621') await new Promise((ok) => setTimeout(ok, 6_000));
+        return pedidoAntes(t, x);
+      };
+      const ini = Date.now();
+      const r = await avisar('9621');
+      const levou = Date.now() - ini;
+      expect(levou).toBeLessThan(5_000); // antes: ~6 s
+      expect(r).toEqual({ status: 200, json: { ok: true, situacao: 'pendente' } });
+      expect(Object.keys(await pendentes())).toEqual(['9621']);
+      // O tratamento termina em segundo plano: o pedido entra e a pendência sai.
+      await esperarAte(async () => (await linha('9621')).length === 1 && !(await pendentes())['9621']);
+      (svc as any).pedido = pedidoAntes;
+      expect(await avisar('9621')).toEqual({ status: 200, json: { ok: true, situacao: 'aplicado' } });
+      expect(await linha('9621')).toHaveLength(1);
+    });
+
+    it('INT-R4-08: passou do prazo e a pendência não grava → 503 (o Cardápio Web repete); controle rápido → 200 aplicado, sem pendência', async () => {
+      pedidoCw('9622', 'confirmed');
+      (svc as any).prazoDoAvisoMs = 200;
+      (svc as any).pedido = async (t: string, x: string) => {
+        if (x === '9622') await new Promise((ok) => setTimeout(ok, 1_000));
+        return pedidoAntes(t, x);
+      };
+      jest.spyOn(svc as any, 'marcarPendente').mockImplementationOnce(async () => {
+        throw new Error('banco fora');
+      });
+      expect((await avisar('9622')).status).toBe(503);
+      (svc as any).pedido = pedidoAntes;
+      (svc as any).prazoDoAvisoMs = 3_000;
+      pedidoCw('9623', 'confirmed');
+      const ini = Date.now();
+      expect(await avisar('9623')).toEqual({ status: 200, json: { ok: true, situacao: 'aplicado' } });
+      expect(Date.now() - ini).toBeLessThan(5_000);
+      expect((await pendentes())['9623']).toBeUndefined();
+    });
+  });
 });

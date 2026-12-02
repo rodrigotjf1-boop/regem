@@ -10,6 +10,10 @@
 // loja fechar. Agora a tentativa é registrada antes do disparo; recusa = o horário fica para o próximo ciclo; o horário só sai
 // com a PARTIDA confirmada (o progresso com o id da tentativa); sem resposta do Agendador = incerta, nunca dispara de novo às
 // cegas (V142/V147).
+//
+// EDGE-R6-03 (rodada 6, 02/12/2026) — o daemon encerrado entre gravar a tentativa e criar o pedido voltava, via "sem pedido e sem
+// progresso" e tomava isso por partida: a agenda sumia e a tarefa nunca partia. Agora as etapas do despacho ficam gravadas com
+// o mesmo id; sem a evidência, a tentativa é refeita ou reconciliada com o Agendador, e o horário fica.
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -230,23 +234,44 @@ export async function liberarVez(consulta, tentativa) {
   } catch { /* vence sozinha em 15 min */ }
 }
 
+/** A tentativa ainda está no prazo da partida? (diferença absoluta: o relógio que voltou também conta) */
+function noPrazoDaPartida(tent, agora) {
+  const em = Date.parse(tent.em);
+  return Number.isFinite(em) && Math.abs(agora - em) < PRAZO_DA_PARTIDA_MS;
+}
+
 /**
  * O script partiu para a tentativa disparada?
  *  • o progresso traz o id dela → 'partiu';
+ *  • EDGE-R6-03: a tentativa ficou na etapa 'registrada' (o daemon parou antes de gravar a etapa 'pedido', que vem ANTES do
+ *    Agendador; a tarefa é só sob demanda) → 'nao_disparada': nada foi pedido — o horário fica e o disparo se refaz;
  *  • script antigo (sem o id) com progresso gravado depois do disparo → 'partiu';
  *  • o pedido dela ainda está lá (o script o apaga no primeiro sinal): dentro do prazo da partida → 'incerta' (espera; nunca
  *    dispara de novo); passado o prazo → 'nao_partiu' (o script nem começou — pode disparar de novo);
- *  • o pedido saiu sem progresso com o id: o script o leu e está gravando → 'partiu' (nunca dispara de novo às cegas).
+ *  • EDGE-R6-03 (rodada 6): sem o pedido e sem progresso dela (já pedida, ou registro antigo sem a etapa) → 'inconclusiva' —
+ *    quem chama reconcilia com o Agendador (`resolverInconclusiva`). Antes, a ausência do pedido valia como "partiu": o daemon
+ *    encerrado entre registrar a tentativa e criar o pedido voltava, limpava a agenda e a tarefa nunca partia.
  */
 export function partidaDaTentativa(tent, progresso, pedido, agora = Date.now()) {
   if (progresso?.tentativa && progresso.tentativa === tent.tentativa) return 'partiu';
+  if (tent.etapa === 'registrada') return 'nao_disparada';
   const em = Date.parse(tent.em);
   const ts = progresso?.ts ? Date.parse(progresso.ts) : NaN;
   if (progresso && !progresso.tentativa && Number.isFinite(ts) && Number.isFinite(em) && ts > em) return 'partiu';
-  if (pedido?.tentativa === tent.tentativa) {
-    return Number.isFinite(em) && Math.abs(agora - em) < PRAZO_DA_PARTIDA_MS ? 'incerta' : 'nao_partiu';
-  }
-  return 'partiu';
+  if (pedido?.tentativa === tent.tentativa) return noPrazoDaPartida(tent, agora) ? 'incerta' : 'nao_partiu';
+  return 'inconclusiva';
+}
+
+/**
+ * EDGE-R6-03: a tentativa INCONCLUSIVA (sem o pedido e sem progresso dela) reconciliada com o Agendador do Windows —
+ * `tarefaAtiva` = o sinal de vida (true rodando/na fila, false parada, null sem resposta). Rodando → espera; no prazo da
+ * partida → espera (o script pode estar começando); passado o prazo, parada ou sem resposta → 'nao_partiu': o horário FICA e o
+ * disparo se refaz (o atualizar.ps1 tem a própria trava — uma segunda execução sai sem mexer em nada). Nunca 'partiu' sem a
+ * evidência (o progresso com o id).
+ */
+export function resolverInconclusiva(tent, tarefaAtiva, agora = Date.now()) {
+  if (tarefaAtiva === true) return 'incerta';
+  return noPrazoDaPartida(tent, agora) ? 'incerta' : 'nao_partiu';
 }
 
 /**
@@ -314,20 +339,30 @@ export async function passoDoAgendamento(d) {
 
   // 1) Um disparo anterior deste horário ainda sem confirmação (EDGE-R4-08): confirma a partida ANTES de tudo.
   if (tent && tent.para === ag) {
-    const sit = partidaDaTentativa(tent, lerProgresso(d.pastaLogs), lerPedido(d.pastaLogs), d.agora());
+    let sit = partidaDaTentativa(tent, lerProgresso(d.pastaLogs), lerPedido(d.pastaLogs), d.agora());
+    // EDGE-R6-03: sem o pedido e sem progresso — o Agendador decide (nunca "partiu" sem a evidência).
+    if (sit === 'inconclusiva') sit = resolverInconclusiva(tent, d.sinalDeVida ? await d.sinalDeVida() : null, d.agora());
     if (sit === 'partiu') {
       await limpar();
       d.log.log(`  ⬆️ atualização agendada (${ag}): o atualizador partiu (tentativa ${tent.tentativa.slice(0, 8)}).`);
       return 'partiu';
     }
     if (sit === 'incerta') return 'aguardando_partida';
-    // Não partiu em 15 min: a vez volta, o pedido sai; o horário FICA e o disparo se repete abaixo. A falha só se anota na agenda
-    // que este passo leu (sob a trava — EDGE-R5-04), e a vez volta por último.
+    // Não partiu em 15 min — ou nunca foi pedida (EDGE-R6-03: o daemon parou entre registrar a tentativa e pedir a tarefa): a vez
+    // volta, o pedido sai; o horário FICA e o disparo se repete abaixo. A falha só se anota na agenda que este passo leu (sob a
+    // trava — EDGE-R5-04), e a vez volta por último.
+    const motivo =
+      sit === 'nao_disparada'
+        ? 'o daemon parou entre registrar a tentativa e pedir a tarefa (nada foi pedido ao Agendador) — pedi de novo'
+        : 'a tarefa foi pedida e o atualizador não deu sinal em 15 min';
+    if (sit === 'nao_disparada') {
+      d.log.warn(`  ⏰ atualização agendada (${ag}): a tentativa ${tent.tentativa.slice(0, 8)} parou antes do disparo — o horário fica e peço a tarefa de novo.`);
+    }
     apagarPedidoDe(d.pastaLogs, tent.tentativa);
     await comATrava(async (q) => {
       if (await mesmaAgenda()) {
         await d.setState('update_agendado_tentativa', '');
-        await d.setState('update_agendado_falha', `${new Date(d.agora()).toISOString()}: a tarefa foi pedida e o atualizador não deu sinal em 15 min`);
+        await d.setState('update_agendado_falha', `${new Date(d.agora()).toISOString()}: ${motivo}`);
       }
       await liberarVez(q, tent.tentativa);
     });
@@ -395,13 +430,18 @@ export async function passoDoAgendamento(d) {
       return { passo: 'cancelado' };
     }
     // 3) A tentativa fica REGISTRADA antes do disparo (V147), ainda sob a trava: uma queda no meio deixa o registro para a
-    // confirmação.
-    await d.setState('update_agendado_tentativa', JSON.stringify({ tentativa: r.reserva.tentativa, em: r.reserva.em, para: ag, revisao: rev }));
+    // confirmação. EDGE-R6-03 (rodada 6): com a ETAPA — 'registrada' (nada pedido ainda) → 'pedido' (o arquivo gravado) →
+    // 'disparada' (o Agendador respondeu ou não respondeu no prazo), sempre com o mesmo id. A etapa 'pedido' é gravada ANTES do
+    // Agendador: a tentativa que ficou em 'registrada' com certeza não partiu.
+    await d.setState('update_agendado_tentativa', JSON.stringify({ tentativa: r.reserva.tentativa, em: r.reserva.em, para: ag, revisao: rev, etapa: 'registrada' }));
     return { reserva: r.reserva };
   });
   if (aq.passo) return aq.passo;
   const { tentativa, em } = aq.reserva;
-  if (!gravarPedido(d.pastaLogs, { tentativa, em, tipo: 'instalar' })) {
+  const registro = { tentativa, em, para: ag, revisao: rev };
+  // EDGE-R6-02 (rodada 6): o pedido leva a VERSÃO conferida acima (a agendada = a disponível) — o atualizar.ps1 só instala essa;
+  // se o canal passar a oferecer outra antes de o script começar, ele para antes de baixar, com o motivo.
+  if (!gravarPedido(d.pastaLogs, { tentativa, em, tipo: 'instalar', versao: disp })) {
     // Sem o pedido não há como confirmar a partida: não dispara; tenta no próximo ciclo. A vez volta por último (enquanto ela
     // vale, a API não muda a agenda — a falha anotada é desta agenda).
     await d.setState('update_agendado_tentativa', '');
@@ -409,6 +449,8 @@ export async function passoDoAgendamento(d) {
     await liberarVez(d.consulta, tentativa);
     return 'sem_pedido';
   }
+  // EDGE-R6-03: o pedido está gravado — a partir daqui, a ausência dele (sem progresso) é inconclusiva, não "nunca pedida".
+  await d.setState('update_agendado_tentativa', JSON.stringify({ ...registro, etapa: 'pedido' }));
   const res = await dispararTarefa(d.exec, 'RegemEdgeUpdate');
   if (res.situacao === 'recusado') {
     // O Agendador recusou: a tarefa NÃO partiu. O pedido sai, o HORÁRIO FICA, a vez volta por último — o próximo ciclo tenta
@@ -421,6 +463,7 @@ export async function passoDoAgendamento(d) {
     return 'recusado';
   }
   // Aceito (ou sem resposta): o horário só sai com a partida confirmada no próximo ciclo — nunca dispara duas vezes.
+  await d.setState('update_agendado_tentativa', JSON.stringify({ ...registro, etapa: 'disparada', agendador: res.situacao }));
   d.log.log(`  ⬆️ atualização agendada (${ag}) ${res.situacao === 'ok' ? 'disparada' : 'pedida sem resposta do Agendador (confiro a partida)'} — loja sem operação.`);
   return res.situacao === 'ok' ? 'disparado' : 'incerto';
 }

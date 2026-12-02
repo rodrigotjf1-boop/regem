@@ -11,6 +11,15 @@ import {
 import { lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
 import { situacaoDa99, situacaoVelha, type SituacaoNoCanal } from './situacao-99';
 import { conciliarPausaDa99, PausaDaExportacao99, selecaoDaExportacao99 } from './food99-catalogo.regras';
+import {
+  pegarPosseDaExportacao,
+  perdeuAVezNa99,
+  POSSE_99_SEGURAR_INCERTO_SEGUNDOS,
+  type PosseDaExportacao,
+  reconciliarDepoisDaExportacao,
+  renovarPosseDaExportacao,
+  soltarPosseDaExportacao,
+} from './food99-posse';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
@@ -58,6 +67,25 @@ const CANCEL_REASON_PADRAO = Number(process.env.FOOD99_CANCEL_REASON ?? 1010);
 // 15 por loja a cada volta do poller (30 s).
 const PERGUNTAR_99_MS = 60_000;
 const POR_VOLTA_99 = 15;
+
+/**
+ * O DESPACHO ADIADO da 99 (INT-R4-02, 2ª parte): o 140 ("saiu com o pedido", com o detalhe da 99 confirmando a saída) que
+ * chegou com o pedido ainda por aceitar no servidor da loja fica guardado POR PEDIDO em `integracao.config.despachosAdiados99`
+ * (gravação no nível do item — V82), e a rotina da nuvem (`retomarDespachosAdiados`, pelo poller) aplica o despacho quando o
+ * pedido deixa de ser 'novo'. O reenvio da 99 sozinho não bastava: se o aceite na loja demorasse mais que os reenvios, o 140
+ * se perdia. Teto por integração (na MESMA instrução que grava — V98) e validade da espera.
+ */
+export const TETO_DE_DESPACHOS_ADIADOS_99 = 200;
+export const VALIDADE_DO_DESPACHO_ADIADO_99_MS = 12 * 3_600_000;
+/** Quantos detalhes a rotina pergunta à 99 por loja a cada volta (só dos pedidos já aceitos na loja). */
+const DESPACHOS_ADIADOS_POR_VOLTA = 10;
+
+/**
+ * Uma volta da conferência da saída pelo app da 99 (INT-R4-10): `perguntados` > 0 e `comResposta` 0 = a 99 não deu o
+ * detalhe de nenhum (a volta sem leitura válida, que o poller conta na sequência de falhas da loja); `perguntados` 0 = não
+ * havia a quem perguntar nesta volta (nem falha, nem recuperação).
+ */
+export type ConferenciaDaSaida99 = { saidas: number; perguntados: number; comResposta: number };
 
 export interface IntegFood99 {
   id: string;
@@ -1063,9 +1091,48 @@ export class Food99Service {
     return avisados;
   }
 
-  // Quando cada pedido de entrega da loja foi perguntado à 99 pela última vez (verificarSaidaPeloAppDa99), por integração
-  // (loja da 99): a leitura de cada loja leva só os dela.
-  private readonly perguntadoNa99 = new Map<string, Map<string, number>>();
+  /**
+   * A VEZ da conferência da saída, por integração e pedido (INT-R4-14, rodada 4; V151): quem foi perguntado à 99 e quando
+   * mora no `config.saidaPerguntadoEm` da integração ({ id do pedido: ms }), não na memória do processo — duas instâncias da
+   * nuvem perguntavam os MESMOS 15 pedidos na mesma volta (30 consultas para 15). A seleção roda com a linha da integração
+   * travada (`for update`): a 2ª instância espera a 1ª gravar a vez dos 15 dela e escolhe os 15 seguintes (o pulo de 1 min e
+   * a ordem "nunca perguntado, depois o perguntado há mais tempo" seguem no `where`/`order by`, antes do `limit` — V84). A
+   * trava é só da loja e só durante a seleção (as perguntas à 99 saem depois do `commit`). A marca vale 1 min (o vencimento
+   * da vez); a de mais de 6 h sai (a janela é de 4 h). Só a chave dela, mesclada no banco (V82). Integração que não existe
+   * mais: ninguém a perguntar.
+   */
+  private async reservarVezDaSaida(ig: IntegFood99, agora: number): Promise<any[]> {
+    return this.db.transaction(async (tx) => {
+      const r0: any = await tx.execute(sql`select config -> 'saidaPerguntadoEm' as mapa from integracao where id = ${ig.id} for update`);
+      const linha = (r0.rows ?? r0)[0];
+      if (!linha) return [];
+      const antes = linha.mapa && typeof linha.mapa === 'object' ? (linha.mapa as Record<string, unknown>) : {};
+      const mapa: Record<string, number> = {};
+      for (const [k, v] of Object.entries(antes))
+        if (/^[0-9a-f-]{36}$/i.test(k) && Number.isFinite(Number(v)) && agora - Number(v) <= 6 * 3_600_000) mapa[k] = Number(v);
+      const ids = Object.keys(mapa);
+      const quando = ids.map((k) => mapa[k]);
+      const r: any = await tx.execute(sql`
+        select p.id, p.external_id
+          from pedido_externo p
+          left join unnest(${`{${ids.join(',')}}`}::uuid[], ${`{${quando.join(',')}}`}::bigint[]) as v(id, em) on v.id = p.id
+         where p.tenant_id = ${ig.tenantId} and p.canal = ${CANAL} and p.status in ('confirmado', 'pronto')
+           and p.criado_em > now() - interval '4 hours'
+           and p.tipo <> 'retirada'
+           and coalesce(p.raw->>'delivery_type', '') = '2'
+           and coalesce(p.raw->>'fulfillment_mode', '') <> '1'
+           and p.external_id ~ '^[0-9]+$'
+           and (v.em is null or v.em <= ${agora - PERGUNTAR_99_MS})
+           ${ig.unidadeId ? sql`and (p.unidade_id = ${ig.unidadeId} or p.unidade_id is null)` : sql``}
+         order by v.em asc nulls first, p.criado_em, p.id
+         limit ${POR_VOLTA_99}`);
+      const vez = (r.rows ?? r) as any[];
+      for (const p of vez) mapa[p.id] = agora;
+      // Grava quando há vez a marcar ou marca velha a tirar (sem nada a mudar, nenhuma escrita a cada 30 s).
+      if (vez.length || ids.length !== Object.keys(antes).length) await mesclarNoConfigDaIntegracao(tx, ig.id, { saidaPerguntadoEm: mapa });
+      return vez;
+    });
+  }
 
   /**
    * Verificador (chamado pelo poller, SÓ na nuvem): a ENTREGA DA LOJA despachada pelo APP/PORTAL da 99. A 99 não avisa
@@ -1083,36 +1150,20 @@ export class Food99Service {
    * era perguntado (36 voltas, 540 perguntas, 500 pedidos distintos). Agora o banco recebe quando cada pedido desta loja
    * foi perguntado, tira quem foi há menos de 1 min, põe o nunca perguntado na frente, depois o perguntado há mais tempo,
    * com o desempate estável por criação e id; o código da 99 que não é número também sai no `where` (não ocupa a vez).
-   * Devolve quantos pedidos andaram para "em rota".
+   * Devolve quantos pedidos andaram para "em rota" (`saidas`), quantos foram perguntados e quantos a 99 respondeu com o
+   * detalhe (INT-R4-10, rodada 4): antes só a contagem das saídas — a volta em que NENHUM detalhe respondeu (195 tempos
+   * esgotados em 13 voltas) era igual à volta sem nada a perguntar, e o poller nunca dava o erro dos 5 min nem a volta.
    */
-  async verificarSaidaPeloAppDa99(ig: IntegFood99, agora = Date.now()): Promise<number> {
-    if (ehServidorLocal()) return 0;
-    let daLoja = this.perguntadoNa99.get(ig.id);
-    if (!daLoja) this.perguntadoNa99.set(ig.id, (daLoja = new Map()));
-    // A janela é de 4 h: o perguntado há mais de 6 h já saiu dela.
-    for (const [k, v] of daLoja) if (agora - v > 6 * 3_600_000) daLoja.delete(k);
-    const ids = [...daLoja.keys()];
-    const quando = ids.map((k) => daLoja!.get(k)!);
-    const r: any = await this.db.execute(sql`
-      select p.id, p.external_id
-        from pedido_externo p
-        left join unnest(${`{${ids.join(',')}}`}::uuid[], ${`{${quando.join(',')}}`}::bigint[]) as v(id, em) on v.id = p.id
-       where p.tenant_id = ${ig.tenantId} and p.canal = ${CANAL} and p.status in ('confirmado', 'pronto')
-         and p.criado_em > now() - interval '4 hours'
-         and p.tipo <> 'retirada'
-         and coalesce(p.raw->>'delivery_type', '') = '2'
-         and coalesce(p.raw->>'fulfillment_mode', '') <> '1'
-         and p.external_id ~ '^[0-9]+$'
-         and (v.em is null or v.em <= ${agora - PERGUNTAR_99_MS})
-         ${ig.unidadeId ? sql`and (p.unidade_id = ${ig.unidadeId} or p.unidade_id is null)` : sql``}
-       order by v.em asc nulls first, p.criado_em, p.id
-       limit ${POR_VOLTA_99}`);
-    const vez = (r.rows ?? r) as any[];
+  async verificarSaidaPeloAppDa99(ig: IntegFood99, agora = Date.now()): Promise<ConferenciaDaSaida99> {
+    if (ehServidorLocal()) return { saidas: 0, perguntados: 0, comResposta: 0 };
+    // A vez desta volta, reservada no banco por integração e pedido (INT-R4-14): outra instância na mesma volta pega outros.
+    const vez = await this.reservarVezDaSaida(ig, agora);
     let saidas = 0;
+    let comResposta = 0;
     for (const p of vez) {
-      daLoja.set(p.id, agora);
       const ext = String(p.external_id);
       const d = await this.pedido(ig, ext);
+      if (d) comResposta++;
       if (!d || !saiuParaEntregaNa99(d.status)) continue;
       const lim = limitesDaEntrega(new Date(agora), d.expected_arrived_eta, new Date(agora));
       await this.db.execute(sql`
@@ -1131,7 +1182,7 @@ export class Food99Service {
         this.logger.log(`pedido ${ext.slice(-6)} saiu pelo app da 99 (status ${d.status}) → em rota no Regem`);
       }
     }
-    return saidas;
+    return { saidas, perguntados: vez.length, comResposta };
   }
 
   // Última posição mandada à 99 por pedido: o app manda a cada ~10 s, a 99 recebe a cada 30 s.
@@ -1252,7 +1303,16 @@ export class Food99Service {
           returning status`);
         if (!(u.rows ?? u)[0]) return false;
       }
-      if (vence === 140 && saiu) await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
+      // O despacho ADIADO pelo servidor da loja (INT-R4-02): guardado por pedido (a rotina aplica depois do aceite na loja) e
+      // sem errno 0 — a 99 reenvia, e o mesmo aviso repetido passa de novo.
+      if (vence === 140 && saiu) {
+        if ((await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado')) === 'adiado') {
+          await this.guardarDespachoAdiado(ig, orderId);
+          this.logger.warn(`deliveryStatus ${orderId}: 140 com o pedido ainda por aceitar no servidor da loja — guardado; pedindo reenvio`);
+          return false;
+        }
+        await this.arrumarDespachoAdiado(ig, orderId);
+      }
       return true;
     }
     this.logger.log(`deliveryStatus ${orderId}: ${ev.status} (${STATUS_ENTREGA_99[ev.status] ?? '?'})`);
@@ -1267,13 +1327,151 @@ export class Food99Service {
         return false;
       }
       if (saiuParaEntregaNa99((d?.order_info ?? d)?.status)) {
-        await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
+        // O SERVIDOR DA LOJA AINDA VAI ACEITAR o pedido (INT-R4-02, V53): o reflexo devolve 'adiado' e o despacho NÃO entrou.
+        // Antes a resposta era errno 0 — a 99 dava o aviso por entregue, o 140 ficava só na logística e, depois do aceite na
+        // loja, o pedido ficava "confirmado". Agora a 99 reenvia (a logística já está gravada: o mesmo aviso repetido passa
+        // pela gravação condicional e o reflexo é tentado de novo — uma vez só, porque só anda para a frente).
+        // E o despacho fica GUARDADO por pedido (2ª parte): se o aceite na loja demorar mais que os reenvios da 99, a rotina
+        // da nuvem (`retomarDespachosAdiados`) o aplica quando o pedido deixar de ser 'novo'.
+        if ((await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado')) === 'adiado') {
+          await this.guardarDespachoAdiado(ig, orderId);
+          this.logger.warn(`deliveryStatus ${orderId}: 140 com o pedido ainda por aceitar no servidor da loja — guardado; pedindo reenvio`);
+          return false;
+        }
+        await this.arrumarDespachoAdiado(ig, orderId);
       } else if (!situacaoFinal99(d)) {
         this.logger.warn(`deliveryStatus ${orderId}: 140, mas o detalhe da 99 ainda diz ${(d?.order_info ?? d)?.status} — pedindo reenvio`);
         return false;
       }
     }
     return true;
+  }
+
+  /**
+   * Guarda o despacho ADIADO do pedido (INT-R4-02, 2ª parte) em `config.despachosAdiados99[<pedido>]` = { desdeMs, avisos }:
+   * só a entrada dele (V82); o reaviso soma `avisos` e mantém o `desdeMs`; a entrada vencida (mais de 12 h esperando) sai na
+   * mesma gravação; o TETO (`TETO_DE_DESPACHOS_ADIADOS_99` válidas) é conferido na MESMA instrução (V98) — o pedido novo não
+   * entra no teto (a 99 ainda reenvia o aviso; erro no log), o que já está guardado sempre soma. Nunca lança por teto.
+   */
+  private async guardarDespachoAdiado(ig: IntegFood99, orderId: string, agora = Date.now()): Promise<boolean> {
+    const corte = agora - VALIDADE_DO_DESPACHO_ADIADO_99_MS;
+    const id = String(orderId);
+    const r: any = await this.db.execute(sql`
+      update integracao
+         set config = jsonb_set(
+               coalesce(config, '{}'::jsonb), '{despachosAdiados99}',
+               coalesce((select jsonb_object_agg(e.k, e.v)
+                           from jsonb_each(case when jsonb_typeof(config -> 'despachosAdiados99') = 'object'
+                                                then config -> 'despachosAdiados99' else '{}'::jsonb end) as e(k, v)
+                          where jsonb_typeof(e.v -> 'desdeMs') = 'number' and (e.v ->> 'desdeMs')::numeric > ${corte}::numeric), '{}'::jsonb)
+               || jsonb_build_object(${id}::text, jsonb_build_object(
+                    'desdeMs', coalesce(case when jsonb_typeof(config -> 'despachosAdiados99' -> ${id}::text -> 'desdeMs') = 'number'
+                                             then config -> 'despachosAdiados99' -> ${id}::text -> 'desdeMs' end,
+                                        to_jsonb(${agora}::bigint)),
+                    'avisos', coalesce((config -> 'despachosAdiados99' -> ${id}::text ->> 'avisos')::int, 0) + 1)))
+       where id = ${ig.id}::uuid
+         and (jsonb_typeof(config -> 'despachosAdiados99' -> ${id}::text) = 'object'
+              or (select count(*)
+                    from jsonb_each(case when jsonb_typeof(config -> 'despachosAdiados99') = 'object'
+                                         then config -> 'despachosAdiados99' else '{}'::jsonb end) as e(k, v)
+                   where jsonb_typeof(e.v -> 'desdeMs') = 'number' and (e.v ->> 'desdeMs')::numeric > ${corte}::numeric)
+                 < ${TETO_DE_DESPACHOS_ADIADOS_99})
+      returning id`);
+    if ((r.rows ?? r).length) return true;
+    this.logger.error(
+      `deliveryStatus ${id}: o despacho adiado NÃO foi guardado (teto de ${TETO_DE_DESPACHOS_ADIADOS_99} da loja ${ig.appShopId}) — fica só o reenvio da 99`,
+    );
+    return false;
+  }
+
+  /**
+   * Depois do despacho APLICADO pelo próprio aviso: tira o que tinha ficado guardado, como arrumação — a falha não derruba o
+   * aviso (o efeito já está feito; a rotina tira a entrada quando vê o pedido despachado). Nunca lança.
+   */
+  private async arrumarDespachoAdiado(ig: IntegFood99, orderId: string): Promise<void> {
+    await this.tirarDespachoAdiado(ig.id, orderId).catch((e: any) =>
+      this.logger.warn(`deliveryStatus ${orderId}: o despacho adiado guardado não saiu agora (${e?.message ?? e}) — a rotina tira`),
+    );
+  }
+
+  /** Tira o despacho adiado do pedido (aplicado, ou sem mais o que aplicar). Sem a entrada, nada é gravado. */
+  private async tirarDespachoAdiado(integracaoId: string, orderId: string): Promise<void> {
+    await this.db.execute(sql`
+      update integracao set config = config #- array['despachosAdiados99', ${String(orderId)}::text]
+       where id = ${integracaoId}::uuid and jsonb_typeof(config -> 'despachosAdiados99' -> ${String(orderId)}::text) = 'object'`);
+  }
+
+  /**
+   * A ROTINA DO DESPACHO ADIADO (INT-R4-02, 2ª parte; chamada pelo poller, SÓ na nuvem): para cada pedido guardado,
+   *  · ainda 'novo' (o servidor da loja não aceitou): espera — sem pergunta à 99; passou da validade, sai com erro no log;
+   *  · já cancelado, concluído, entregue ou despachado, ou que sumiu: sai (nada a aplicar);
+   *  · a logística já não diz 140 (a entrega da 99 foi cancelada, 170, ou outro evento mais novo): sai sem despachar;
+   *  · aceito (confirmado/pronto): o detalhe da 99 confere a saída (400/500 — o despacho não se desfaz, INT-R1-10) e o
+   *    despacho vai pelo MESMO reflexo dos avisos (`refletirStatusExterno`, só para a frente). A entrada só sai com o efeito
+   *    aplicado (ou já feito) — V147; sem o detalhe agora, falha, ou ainda 'adiado': fica para a próxima volta.
+   * A leitura é uma consulta só (o mapa da loja com o pedido e a logística, por igualdade — V85); até
+   * `DESPACHOS_ADIADOS_POR_VOLTA` perguntas à 99 por volta. Devolve quantos pedidos andaram para "em rota".
+   */
+  async retomarDespachosAdiados(ig: IntegFood99, agora = Date.now()): Promise<number> {
+    if (ehServidorLocal()) return 0;
+    const r: any = await this.db.execute(sql`
+      select e.k as ext, (e.v ->> 'desdeMs')::numeric as desde, pe.status, pl.status as logistica
+        from integracao i
+        cross join lateral jsonb_each(case when jsonb_typeof(i.config -> 'despachosAdiados99') = 'object'
+                                           then i.config -> 'despachosAdiados99' else '{}'::jsonb end) as e(k, v)
+        left join pedido_externo pe on pe.tenant_id = i.tenant_id and pe.canal = ${CANAL} and pe.external_id = e.k
+        left join pedido_logistica pl on pl.pedido_id = pe.id
+       where i.id = ${ig.id}::uuid
+       order by desde nulls first, e.k`);
+    const corte = agora - VALIDADE_DO_DESPACHO_ADIADO_99_MS;
+    let perguntas = 0;
+    let feitos = 0;
+    for (const l of (r.rows ?? r) as any[]) {
+      const ext = String(l.ext);
+      try {
+        const vencida = !(Number(l.desde) > corte);
+        if (!l.status) {
+          await this.tirarDespachoAdiado(ig.id, ext);
+          continue;
+        }
+        if (l.status === 'novo') {
+          if (vencida) {
+            await this.tirarDespachoAdiado(ig.id, ext);
+            this.logger.error(`pedido ${ext.slice(-6)} da 99: o servidor da loja não o aceitou em 12 h — o despacho adiado saiu sem efeito; conferir no painel`);
+          }
+          continue;
+        }
+        if (['cancelado', 'concluido', 'entregue', 'despachado'].includes(String(l.status))) {
+          await this.tirarDespachoAdiado(ig.id, ext);
+          continue;
+        }
+        if (Number(l.logistica) !== 140) {
+          await this.tirarDespachoAdiado(ig.id, ext);
+          this.logger.log(`pedido ${ext.slice(-6)} da 99: a logística já diz ${l.logistica ?? 'nada'} — o despacho adiado saiu sem despachar`);
+          continue;
+        }
+        if (perguntas >= DESPACHOS_ADIADOS_POR_VOLTA) continue;
+        perguntas++;
+        const d = await this.pedido(ig, ext);
+        if (!d) continue; // sem o detalhe agora: a próxima volta pergunta de novo
+        if (!saiuParaEntregaNa99((d?.order_info ?? d)?.status)) {
+          // A 99 já encerrou o pedido (o fim vem pelo aviso próprio) ou a espera venceu: sai; senão, espera a 99 confirmar.
+          if (situacaoFinal99(d) || vencida) await this.tirarDespachoAdiado(ig.id, ext);
+          continue;
+        }
+        const feito = await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, ext, 'despachado');
+        if (feito === 'adiado') continue;
+        await this.tirarDespachoAdiado(ig.id, ext);
+        if (feito === 'aplicado') {
+          feitos++;
+          this.logger.log(`pedido ${ext.slice(-6)} da 99: o despacho adiado foi aplicado depois do aceite na loja → em rota no Regem`);
+        }
+      } catch (e: any) {
+        // V147: a entrada fica — a próxima volta tenta de novo.
+        this.logger.warn(`pedido ${ext.slice(-6)} da 99: o despacho adiado não foi aplicado agora (${e?.message ?? e}) — fica para a próxima volta`);
+      }
+    }
+    return feitos;
   }
 
   // Reenvia os cancelamentos pendentes de uma loja (chamado pelo poller). Desiste
@@ -1627,6 +1825,48 @@ export class Food99Service {
     if (!ig) throw new BadRequestException('Conecte o 99Food primeiro (salve as credenciais).');
     const tk = await this.authToken(ig);
     if (!tk) throw new BadRequestException('Sem auth_token do 99Food.');
+    // INT-R4-05 (auditoria de Integrações R4 — resíduo do INT-R2-07): a exportação lia o cardápio (R$ 25), a fila mandava o
+    // R$ 34 e ficava "aplicado", e o upload chegava depois com o R$ 25. Agora ela usa a MESMA posse por loja da fila
+    // (`food99-posse.ts`): pega a loja ANTES de ler (esperando o lote em curso da fila), renova antes de cada chamada à 99 e
+    // solta no fim — o que mudou no meio sai pela fila depois dela, com o valor de agora.
+    const posse = await pegarPosseDaExportacao(this.db, ig.id);
+    let mandou = false; // alguma chamada que escreve na 99 saiu
+    let incerto = false; // o upload saiu sem resposta (pode chegar à 99 depois): a loja fica segura mais um pouco
+    try {
+      return await this.exportarComPosse(tenantId, ig, tk, posse, {
+        mandou: () => {
+          mandou = true;
+        },
+        incerto: () => {
+          incerto = true;
+        },
+      });
+    } finally {
+      const aindaDela = await soltarPosseDaExportacao(this.db, ig.id, tenantId, posse.dono, incerto ? { segurarSegundos: POSSE_99_SEGURAR_INCERTO_SEGUNDOS } : {}).catch(
+        (e: any) => {
+          this.logger.warn(`exportarCatalogo tenant=${tenantId}: soltar a posse da loja falhou (${e?.message ?? e}) — ela vence sozinha`);
+          return true;
+        },
+      );
+      // RESULTADO INCERTO: a posse se perdeu no meio (a fila pode ter mandado à loja enquanto o upload ia) — o que a fila
+      // marcou depois da leitura e já deu por feito sai de novo.
+      if (mandou && !aindaDela) {
+        const n = await reconciliarDepoisDaExportacao(this.db, ig.id, posse.desde).catch(() => 0);
+        this.logger.warn(`exportarCatalogo tenant=${tenantId}: a posse da loja venceu no meio — ${n} envio(s) da fila voltam a sair`);
+      }
+    }
+  }
+
+  /** O corpo do "Exportar catálogo", já com a posse da loja (INT-R4-05) — renovada antes de cada chamada à 99. */
+  private async exportarComPosse(
+    tenantId: string,
+    ig: IntegFood99,
+    tk: string,
+    posse: PosseDaExportacao,
+    marcar: { mandou: () => void; incerto: () => void },
+  ): Promise<Awaited<ReturnType<Food99Service['exportarCatalogo']>>> {
+    // Antes de cada chamada que escreve na 99: a posse ainda é desta exportação (e com folga), senão não manda.
+    const aindaMinha = () => renovarPosseDaExportacao(this.db, ig.id, posse.dono);
     const { categorias, produtos } = await this.delivery.lerCatalogoParaExport(tenantId, '99food', {
       comPausados: true,
       unidadeId: ig.unidadeId,
@@ -1651,6 +1891,8 @@ export class Food99Service {
     // Agora só a pausa vai: sem produto, o upload NÃO sai (um cardápio vazio não é mandado — o Regem nunca apaga item da 99),
     // e a resposta traz a confirmação de cada código.
     if (!prods.length) {
+      if (!(await aindaMinha())) throw perdeuAVezNa99();
+      marcar.mandou();
       const pausa = await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa);
       this.logger.log(`exportarCatalogo tenant=${tenantId}: nenhum produto a enviar; de fora: ${JSON.stringify(deFora)}`);
       return { categorias: 0, produtos: 0, deFora, pausadosNa99: pausa.pausadosNa99, pausa: pausa.pausa };
@@ -1671,11 +1913,14 @@ export class Food99Service {
       ...(p.descricao ? { short_desc: String(p.descricao).slice(0, 300) } : {}),
     }));
     const body = JSON.stringify({ auth_token: tk, menus, categories, items, modifier_groups: [] });
+    if (!(await aindaMinha())) throw perdeuAVezNa99();
+    marcar.mandou();
     const res = await fetchExterno(`${BASE}/v3/item/item/upload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
     }).catch(() => null);
+    if (!res) marcar.incerto(); // sem resposta: o upload pode ter chegado à 99 (a fila espera mais um pouco)
     const j: any = res ? await res.json().catch(() => ({ errno: -1 })) : { errno: -1 };
     if (j?.errno !== 0) {
       this.logger.warn(`exportarCatalogo errno=${j?.errno}: ${JSON.stringify(j).slice(0, 200)}`);
@@ -1683,7 +1928,10 @@ export class Food99Service {
     }
     // O que não foi e a 99 já tenha fica indisponível lá (doc 1969) — como no envio item a item, nunca apagado. Falha
     // aqui não desfaz o upload: vai ao log e a resposta diz o que não deu (`pausa.pendentes`; `pausadosNa99: null`).
-    const { pausadosNa99, pausa } = await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa);
+    // Sem a posse (INT-R4-05) a pausa não sai: todos pendentes, e a frase da tela pede para exportar de novo.
+    const { pausadosNa99, pausa } = (await aindaMinha())
+      ? await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa)
+      : { pausadosNa99: sel.pausarLa.length ? null : 0, pausa: conciliarPausaDa99(sel.pausarLa, null) };
     this.logger.log(
       `exportarCatalogo tenant=${tenantId}: ${categories.length} cat, ${items.length} itens; de fora: ${JSON.stringify(deFora)}`,
     );

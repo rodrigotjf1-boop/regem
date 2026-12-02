@@ -1,8 +1,23 @@
 import { sql } from 'drizzle-orm';
 import { dataNoFusoDaLoja, hojeISO } from './data';
-import { dataDaLoja } from './data-da-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * O FUSO da loja de um lançamento de estoque (`unidade.timezone`), pela mesma régua do dia (abaixo): com a loja, o fuso gravado
+ * dela; sem a loja, o da ÚNICA loja ativa da empresa; senão `null` (quem usa cai no fuso da operação). EST-R6-03 (auditoria do
+ * Estoque, rodada 6): a contagem abre, retoma e mostra "para hoje" pelo dia da loja — e o dia da criação da lista sai do mesmo fuso.
+ */
+export async function fusoDaLojaDoEstoque(exec: any, tenantId: string, unidadeId: string | null | undefined): Promise<string | null> {
+  if (unidadeId) {
+    const r: any = await exec.execute(sql`select timezone from unidade where id = ${unidadeId} and tenant_id = ${tenantId}`);
+    return (r.rows ?? r)[0]?.timezone ?? null;
+  }
+  // `limit 2` só para saber se há UMA (V33: nenhuma escolha por `limit 1`).
+  const r: any = await exec.execute(sql`select timezone from unidade where tenant_id = ${tenantId} and deleted_at is null limit 2`);
+  const lojas = r.rows ?? r;
+  return lojas.length === 1 ? (lojas[0]?.timezone ?? null) : null;
+}
 
 /**
  * O DIA DE AGORA NA LOJA DE UM LANÇAMENTO DE ESTOQUE (YYYY-MM-DD) — EST-R4-10, auditoria do Estoque, rodada 4: a nota avulsa, o
@@ -19,9 +34,7 @@ export async function diaDaLojaDoEstoque(
   unidadeId: string | null | undefined,
   agora: Date = new Date(),
 ): Promise<string> {
-  if (unidadeId) return dataDaLoja(exec, tenantId, unidadeId, agora);
-  // `limit 2` só para saber se há UMA (V33: nenhuma escolha por `limit 1`).
-  const r: any = await exec.execute(sql`select timezone from unidade where tenant_id = ${tenantId} and deleted_at is null limit 2`);
-  const lojas = r.rows ?? r;
-  return lojas.length === 1 && lojas[0]?.timezone ? dataNoFusoDaLoja(agora, lojas[0].timezone) : hojeISO();
+  // A régua do fuso é uma só (`fusoDaLojaDoEstoque`); com a loja é a mesma do Financeiro (`dataDaLoja`).
+  const fuso = await fusoDaLojaDoEstoque(exec, tenantId, unidadeId);
+  return fuso ? dataNoFusoDaLoja(agora, fuso) : hojeISO();
 }

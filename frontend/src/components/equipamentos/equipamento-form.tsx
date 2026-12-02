@@ -11,6 +11,7 @@ import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { ESCOPOS, ETAPAS, TIPOS, daLoja, ehGogem } from './equipamento';
+import { impressoraServeAoDocumento } from '@/lib/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -108,7 +109,9 @@ export function EquipamentoForm({
   const impressorasDeCupom = ativos.filter((e) => e.tipo === 'impressora' && e.fazCupom && daUnidade(e));
   const pdvs = ativos.filter((e) => e.tipo === 'pdv' && !ehGogem(e) && daUnidade(e));
   // Só as da loja deste KDS (ou da rede): a de outra loja recebia o ticket onde ninguém pega (auditoria do KDS, 11/11/2026).
-  const impressoras = ativos.filter((e) => e.tipo === 'impressora' && daUnidade(e));
+  // E só as que imprimem a via de produção (IMP-R6-07, rodada 6): a etiquetadora ZPL/EPL recebia a ficha em ESC/POS — o servidor
+  // recusa com a mesma regra (`documento-da-impressora.ts`); a já gravada que não serve aparece "fora da lista".
+  const impressoras = ativos.filter((e) => e.tipo === 'impressora' && daUnidade(e) && impressoraServeAoDocumento('producao', e.linguagemEtiqueta));
   // O KDS de entrega (só senhas) não recebe pedido em andamento — o servidor recusa (auditoria do KDS, 11/11/2026).
   const outrosKds = ativos.filter((e) => e.tipo === 'kds' && e.escopo !== 'entrega' && daUnidade(e));
   const alternarSetor = (id: string) => muda({ setoresAtendidos: f.setoresAtendidos.includes(id) ? f.setoresAtendidos.filter((s) => s !== id) : [...f.setoresAtendidos, id] });

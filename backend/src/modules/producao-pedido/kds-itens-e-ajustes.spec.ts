@@ -93,7 +93,8 @@ descrever('KDS: item removido e ajustes da loja (Postgres)', () => {
 
     // Tirado o último, o cartão é cancelado e mostra os dois itens (a tela os risca).
     emitidos.length = 0;
-    await producao.removerItemComanda(l.t, c.comandaItens[1]);
+    // Quem tira emite os avisos DEPOIS do commit (KDS-R6-02, rodada 6: a retirada vai na transação do PDV).
+    producao.emitirNovos(await producao.removerItemComanda(l.t, c.comandaItens[1]));
     const cancelado = await daFila(l, c.id);
     expect(cancelado.status).toBe('cancelado');
     expect(cancelado.itens.map((i: any) => i.descricao).sort()).toEqual(['Batata', 'X-Salada']);

@@ -446,6 +446,64 @@ try {
     assert.match(reg, /dataset\.offline = 'pronto'/);
   });
 
+  // ===== EDGE-R6-04 (rodada 6): o HTML novo não invalida a cópia offline íntegra — nas duas famílias de quiosque =====
+  // O navegador tem a v1 e os scripts dela; na atualização o HTML da v2 responde 200, mas o script novo responde 502; a LAN cai
+  // antes de completar a preparação. Antes: offline vinha o HTML da v2 (200) e o script dela com status 0 — a v1 inteira estava
+  // no cache.
+  const paginaDaVersao = (tela, v) =>
+    `<!doctype html><html><head><script src="/_next/static/chunks/app-${tela}-${v}.js" async></script></head><body>${tela} ${v}</body></html>`;
+  const redeDaVersao = (tela, v, scriptEm502 = false) => (req) => {
+    const u = new URL(req.url);
+    if (u.pathname.endsWith('.js')) return scriptEm502 && u.pathname.endsWith(`-${v}.js`) ? SWF.proxy502() : SWF.js(`js ${u.pathname}`);
+    return new Response(paginaDaVersao(tela, v), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  };
+  for (const [tela, caminho] of [['kds', '/kds'], ['ponto', '/terminal/ponto']]) {
+    await caso(`EDGE-R6-04: ${caminho} — o HTML da v2 com o script em 502 e a LAN caindo: offline abre a v1 íntegra; completo, a v2`, async () => {
+      const nav = SWF.pedido(caminho, { navegacao: true });
+      const jsV1 = SWF.pedido(`/_next/static/chunks/app-${tela}-v1.js`, { destino: 'script' });
+      const jsV2 = SWF.pedido(`/_next/static/chunks/app-${tela}-v2.js`, { destino: 'script' });
+      // 1) A v1 aberta com o servidor no ar: a página e o script dela guardados (o conjunto conferido).
+      const sw = SWF.carregarSW(fonteSW, redeDaVersao(tela, 'v1'));
+      await SWF.ativar(sw);
+      assert.match(await SWF.texto(await SWF.buscar(sw, nav)), new RegExp(`${tela} v1`));
+      assert.equal(await SWF.texto(await SWF.buscar(sw, jsV1)), `js /_next/static/chunks/app-${tela}-v1.js`);
+      const r1 = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}${caminho}`, [], 2000);
+      await sw.esperas;
+      assert.equal(r1.ok, true);
+      // 2) A atualização: o HTML da v2 responde 200 (online, a página nova), o script dela responde 502 — a preparação não fecha.
+      sw.rede = redeDaVersao(tela, 'v2', true);
+      assert.match(await SWF.texto(await SWF.buscar(sw, nav)), new RegExp(`${tela} v2`));
+      assert.equal((await SWF.buscar(sw, jsV2)).status, 502);
+      const r2 = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}${caminho}`, [], 2000);
+      await sw.esperas;
+      assert.equal(r2.ok, false);
+      assert.deepEqual(r2.faltam, [`/_next/static/chunks/app-${tela}-v2.js`]);
+      // 3) A LAN cai antes de completar: abre a última cópia ÍNTEGRA — a v1, com o script dela.
+      sw.rede = semRede;
+      const off = await SWF.buscar(sw, nav);
+      assert.equal(off.status, 200);
+      assert.match(await SWF.texto(off), new RegExp(`${tela} v1`), 'sem rede, abriu o HTML da v2 sem o script dela');
+      const jsOff = await SWF.buscar(sw, jsV1);
+      assert.equal(jsOff.status, 200);
+      assert.equal(await SWF.texto(jsOff), `js /_next/static/chunks/app-${tela}-v1.js`);
+      // 4) A rede volta e o conjunto novo se completa: só então a v2 vira a cópia offline (o HTML e o script dela).
+      sw.rede = redeDaVersao(tela, 'v2');
+      const r3 = await G.guardarTelaOffline(SWF.navegadorFalso(sw), `${SWF.ORIGEM}${caminho}`, [], 2000);
+      await sw.esperas;
+      assert.equal(r3.ok, true);
+      sw.rede = semRede;
+      assert.match(await SWF.texto(await SWF.buscar(sw, nav)), new RegExp(`${tela} v2`));
+      const jsV2Off = await SWF.buscar(sw, jsV2);
+      assert.equal(jsV2Off.status, 200);
+      assert.equal(await SWF.texto(jsV2Off), `js /_next/static/chunks/app-${tela}-v2.js`);
+      // A navegação com rede também prepara sozinha (sem o pedido da tela): a v3 completa já na navegação vira a cópia.
+      sw.rede = redeDaVersao(tela, 'v3');
+      await SWF.buscar(sw, nav);
+      sw.rede = semRede;
+      assert.match(await SWF.texto(await SWF.buscar(sw, nav)), new RegExp(`${tela} v3`));
+    });
+  }
+
   // ===== Terminal de ponto (rodada 5 do edge): API fora ≠ "PIN inválido" e ≠ "Servidor online" =====
   // `PONTO_DO_TESTE` = outra page.tsx do Ponto (ex.: a antiga, para provar que reprova nela).
   const PP = await carregar(join(src, 'app', 'terminal', 'ponto', 'pin-do-ponto.ts'), 'pin-do-ponto.mjs');

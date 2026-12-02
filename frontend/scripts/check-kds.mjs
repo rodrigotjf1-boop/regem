@@ -966,6 +966,23 @@ try {
     assert.ok(tela.indexOf('receberAlertaRef.current?.(x)', iId) > iId, 'e solta os alertas que esperavam');
   });
 
+  // Rodada 6 (KDS-R6-01): a estação leu o hambúrguer; a batata entrou no MESMO cartão (mesma etapa e destino) e o "Pronto"
+  // confirmava as duas. O toque leva a revisão do conteúdo que a tela mostrava; o despacho, a do pedido da fila.
+  caso('KDS-R6-01: o toque leva a revisão do conteúdo que a tela mostra (o cartão e o pedido do despacho)', () => {
+    assert.equal(k.revisaoDoCartao({ alteradoEm: null }), null, 'sem alteração: null (o servidor confere "nunca alterado")');
+    assert.equal(k.revisaoDoCartao({}), null);
+    assert.equal(k.revisaoDoCartao({ alteradoEm: '2026-12-01T19:17:00.123Z' }), '2026-12-01T19:17:00.123Z');
+    assert.equal(k.revisaoDoCartao({ alteradoEm: 'lixo' }), null, 'data inválida não derruba o toque');
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    assert.match(tela, /const revisao = revisaoDoCartao\(p\);/);
+    assert.match(tela, /api\.kdsAparelhoAvancar\(aparelho, id, de, revisao\)/, 'o KDS físico manda a revisão');
+    assert.match(tela, /api\.producaoAvancar\(id, kdsSel \|\| undefined, de, modoEntrega \? 'entrega' : undefined, revisao\)/, 'o KDS com login manda a revisão');
+    assert.match(tela, /api\.kdsDespachoAcao\(kdsSel, \{ comandaId: p\.comandaId, acao, \.\.\.revisao,/, 'o despacho manda a revisão do pedido');
+    const api = readFileSync(join(raiz, 'api.ts'), 'utf8');
+    assert.match(api, /JSON\.stringify\(\{ equipamentoId, de, escopo, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);
+    assert.match(api, /JSON\.stringify\(\{ de, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);
+  });
+
   caso('KDS-R1-10, R1-23, R1-24, R1-25, R1-35: a tela usa as regras acima (e não volta ao jeito antigo)', () => {
     const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
     const mapa = readFileSync(join(raiz, '..', 'components', 'kds', 'kds-mapa-entregadores.tsx'), 'utf8');

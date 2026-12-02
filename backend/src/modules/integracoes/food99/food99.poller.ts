@@ -36,7 +36,18 @@ export class Food99Poller {
           const d = await this.food99.reconciliarDespachos(ig);
           if (d) this.logger.log(`loja ${ig.appShopId}: ${d} saída(s) para entrega avisada(s) à 99`);
           const s = await this.food99.verificarSaidaPeloAppDa99(ig);
-          if (s) this.logger.log(`loja ${ig.appShopId}: ${s} saída(s) pelo app da 99 refletida(s) no Regem`);
+          if (s.saidas) this.logger.log(`loja ${ig.appShopId}: ${s.saidas} saída(s) pelo app da 99 refletida(s) no Regem`);
+          // A conferência da saída tem a sua sequência de falhas POR LOJA (INT-R4-10): a volta em que a 99 não deu o detalhe
+          // de nenhum pedido perguntado conta (o erro dos 5 min e a volta valem); um detalhe que respondeu é a recuperação;
+          // a volta sem ninguém a perguntar não conta nem zera. Antes os tempos esgotados viravam "nada saiu" em silêncio.
+          const prefixoSaida = `poller 99food loja ${ig.appShopId} (saída pelo app da 99)`;
+          if (s.comResposta) this.falhas.funcionou(`saida:${ig.appShopId}`, prefixoSaida);
+          else if (s.perguntados)
+            this.falhas.semLeituraValida(`saida:${ig.appShopId}`, prefixoSaida, `a 99 não respondeu o detalhe de nenhum dos ${s.perguntados} pedido(s) perguntado(s)`);
+          // O despacho que o servidor da loja ADIOU (INT-R4-02, 2ª parte): aplicado quando o pedido já foi aceito na loja — o
+          // reenvio da 99 sozinho perdia o 140 se o aceite demorasse mais que ele.
+          const a = await this.food99.retomarDespachosAdiados(ig);
+          if (a) this.logger.log(`loja ${ig.appShopId}: ${a} despacho(s) adiado(s) aplicado(s) depois do aceite na loja`);
           // A situação da loja na 99 (para o atendente virtual): chega pelo aviso `shopStatus`; aqui só relê quando falta
           // ou passou de 6 h — umas 4 leituras por dia por loja. Nunca lança.
           await this.food99.atualizarSituacaoSeVelha(ig);

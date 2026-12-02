@@ -29,6 +29,7 @@ const SO_NUVEM = [
   '371_orzuni_ocultar_pausa.sql',
   '399_onde_vende_sem_ocultar_no_ifood.sql',
   '400_orzuni_nome_descricao_codigo.sql',
+  '542_orzuni_marcar_soma.sql', // INT-R4-06: o orzuni_marcar que soma com a linha em envio (ERR-273: junto da 400)
   '402_food99_envio.sql',
   '404_food99_envio_opcao.sql',
 ];

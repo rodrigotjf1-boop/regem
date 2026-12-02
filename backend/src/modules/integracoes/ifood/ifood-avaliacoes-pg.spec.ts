@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../../db/schema';
+import { AppError } from '../../../common/errors/app-error';
 import { IfoodAvaliacoesPoller } from './ifood-avaliacoes.poller';
 import { IfoodService } from './ifood.service';
 import { reservarNoConfigDaIntegracao } from '../config-da-integracao';
@@ -177,6 +178,101 @@ descrever('avaliações do iFood: duas instâncias da nuvem (INT-R2-08, Postgres
     pedidas.length = 0;
     await b.poller.tick(T0 + 60 * MIN);
     expect(pedidas[0].page).toBe(1);
+  });
+
+  // INT-R4-11 (rodada 4): a página 1 traz 50 avaliações com uma nota 1 que pede caso, e a conexão CAI na página 2. Antes a
+  // queda lançava e descartava a página 1: duas voltas, zero casos e nenhum cursor. Com o 503 na mesma página (o controle do
+  // auditor) o caso abria uma vez e o cursor ficava. Agora a queda vale o mesmo que o 503.
+  const quedaDeRede = () => {
+    throw AppError.external('Falha de rede ao falar com o serviço externo.', new TypeError('fetch failed'));
+  };
+  it.each<[string, string, () => any]>([
+    ['a conexão cai', 'queda', quedaDeRede],
+    ['controle: HTTP 503', 'h503', () => ({ ok: false, status: 503, json: async () => ({}) })],
+  ])('INT-R4-11: %s na página 2 — a nota 1 da página 1 vira caso (uma vez em duas voltas) e o cursor fica; a página 2 respondendo encerra', async (_n, marca, pagina2) => {
+    const T0 = Date.parse(marca === 'queda' ? '2026-12-02T15:00:00Z' : '2026-12-02T17:00:00Z');
+    await porConfig({ atendimentoIfood: { avaliacoes: true } });
+    let falhaNaPagina2 = true;
+    const pedidas: number[] = [];
+    const leitura: any = Object.create(IfoodService.prototype);
+    leitura.req = async (_ig: any, path: string) => {
+      const page = Number(new URL(`https://x${path}`).searchParams.get('page'));
+      pedidas.push(page);
+      if (page === 1) {
+        const lote = Array.from({ length: 50 }, (_, i) =>
+          i === 7 ? { id: `${marca}-ruim`, score: 1, status: 'NOT_REPLIED' } : { id: `${marca}-${i}`, score: 5, status: 'NOT_REPLIED' },
+        );
+        return { ok: true, status: 200, json: async () => ({ reviews: lote }) };
+      }
+      if (falhaNaPagina2) return pagina2();
+      return { ok: true, status: 200, json: async () => ({ reviews: [] }) };
+    };
+    const casos = async () =>
+      Number((await poolA.query(`select count(*)::int as n from atendimento_chamado where tenant_id = $1 and externo_id = $2`, [T, `avaliacao:${marca}-ruim`])).rows[0].n);
+    const b = instancia(poolB, dbB, undefined, (ig, o) => leitura.avaliacoes(ig, o));
+
+    await b.poller.tick(T0);
+    expect(pedidas).toEqual([1, 2]);
+    expect(await casos()).toBe(1); // antes, na queda: 0
+    const cursor = (await config()).avaliacoesCursor;
+    expect(cursor).toMatchObject({ merchantId: 'm-r208', pagina: 1 }); // antes, na queda: sem cursor
+    expect(avisos.filter((a) => a.includes('avaliações lidas só até a página 1'))).toHaveLength(1);
+    if (marca === 'queda') expect(avisos.find((a) => a.includes('avaliações lidas só até'))).toMatch(/a 2 não respondeu: Falha de rede/);
+
+    // A 2ª volta (30 min depois) cai de novo na página 2: relê do cursor (página 1, a mesma janela), o caso não repete.
+    pedidas.length = 0;
+    await b.poller.tick(T0 + 30 * MIN);
+    expect(pedidas).toEqual([1, 2]);
+    expect(await casos()).toBe(1);
+    expect((await config()).avaliacoesCursor).toEqual(cursor);
+
+    // A 3ª volta: a página 2 responde (vazia) — a janela acaba e o cursor sai.
+    falhaNaPagina2 = false;
+    pedidas.length = 0;
+    await b.poller.tick(T0 + 60 * MIN);
+    expect(pedidas).toEqual([1, 2]);
+    expect((await config()).avaliacoesCursor).toBeUndefined();
+    expect(await casos()).toBe(1);
+  });
+
+  it('INT-R4-11: a conexão cai na 1ª página (sem conteúdo ainda) — nada é tratado e o cursor de antes fica para a volta seguinte', async () => {
+    const T0 = Date.parse('2026-12-02T19:00:00Z');
+    const cursor = { merchantId: 'm-r208', dateFrom: '2026-11-25T19:00:00Z', dateTo: '2026-12-02T18:00:00Z', pagina: 3 };
+    await porConfig({ atendimentoIfood: { avaliacoes: true }, avaliacoesCursor: cursor });
+    const leitura: any = Object.create(IfoodService.prototype);
+    leitura.req = async () => quedaDeRede();
+    const b = instancia(poolB, dbB, undefined, (ig, o) => leitura.avaliacoes(ig, o));
+    await b.poller.tick(T0);
+    expect(b.consultas).toHaveLength(1);
+    expect((await config()).avaliacoesCursor).toEqual(cursor);
+    expect(avisos.filter((a) => /avaliações não lidas agora \(Falha de rede/.test(a))).toHaveLength(1);
+  });
+
+  // INT-R4-12 (rodada 4): "Avaliações do iFood na fila" desligada ENTRE a leitura da lista de lojas e a reserva da volta.
+  // Antes: o banco já dizia desligado, mas a volta reservava, consultava o iFood e abria um caso urgente. Controles do
+  // auditor: desligada antes da leitura da lista → zero consultas e zero casos; ligada a volta inteira → uma e um.
+  it.each<[string, 'no-meio' | 'antes' | 'nunca', number]>([
+    ['desligada entre a lista e a reserva: nenhuma consulta e nenhum caso', 'no-meio', 0],
+    ['controle — desligada antes da lista: nenhuma consulta e nenhum caso', 'antes', 0],
+    ['controle — ligada a volta inteira: uma consulta e um caso', 'nunca', 1],
+  ])('INT-R4-12: %s', async (_n, quando, esperado) => {
+    const T0 = Date.parse('2026-12-02T21:00:00Z');
+    const desligar = () => poolA.query(`update integracao set config = jsonb_set(config, '{atendimentoIfood,avaliacoes}', 'false'::jsonb) where id = $1`, [igId]);
+    await porConfig({ atendimentoIfood: { avaliacoes: true } });
+    if (quando === 'antes') await desligar();
+    const id = `r412-${quando}`;
+    const a = instancia(poolB, dbB, quando === 'no-meio' ? async () => void (await desligar()) : undefined, async () => ({
+      ok: true,
+      status: 200,
+      itens: [{ id, score: 1, status: 'NOT_REPLIED', comment: 'veio frio' }],
+    }));
+    await a.poller.tick(T0);
+    const casos = Number((await poolA.query(`select count(*)::int as n from atendimento_chamado where tenant_id = $1 and externo_id = $2`, [T, `avaliacao:${id}`])).rows[0].n);
+    expect({ consultas: a.consultas.length, casos }).toEqual({ consultas: esperado, casos: esperado });
+    // A opção desligada continua desligada (a reserva não a reescreve) e a marca da volta só existe se a volta leu.
+    const c = await config();
+    expect(c.atendimentoIfood.avaliacoes).toBe(quando === 'nunca');
+    expect(c.avaliacoesUltimaVolta).toBe(quando === 'nunca' ? new Date(T0).toISOString() : undefined);
   });
 
   it('a reserva condicional: compara o valor lido (ausente = sem a chave ou `null`), mescla só as suas chaves e tira as pedidas', async () => {

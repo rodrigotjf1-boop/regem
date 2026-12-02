@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ProducaoPedidoService } from './producao-pedido.service';
+import { lerRevisaoDoCartao } from './revisao-do-cartao';
 import { AparelhoKds, KdsAparelhoGuard, type KdsAparelhoCtx } from './kds-aparelho.guard';
 import { ipDoPc } from '../equipamento/presenca.service';
 import { AlertaKdsService } from '../kds/alerta-kds.service';
@@ -43,7 +44,8 @@ export class ProducaoAparelhoController {
   async avancar(@AparelhoKds() kds: KdsAparelhoCtx, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: any) {
     await this.service.conferirCartaoDaLoja(kds.tenantId, id, kds.unidadeId);
     const de = typeof dto?.de === 'string' ? dto.de : undefined;
-    return this.service.avancar(kds.tenantId, kds.equipamentoId, id, undefined, kds.equipamentoId, de);
+    // `revisao` = o conteúdo que a tela mostrava (KDS-R6-01): o cartão alterado depois da leitura não avança calado.
+    return this.service.avancar(kds.tenantId, kds.equipamentoId, id, undefined, kds.equipamentoId, de, lerRevisaoDoCartao(dto));
   }
 
   @Post('pedidos/:id/visto')

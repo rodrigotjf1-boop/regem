@@ -7,6 +7,7 @@ import {
   TEMA_TV,
   aindaNaTela,
   amostraDoRelogio,
+  depoisDaLeituraInstavel,
   desvioPelasAmostras,
   esquecerCredencial,
   guardarCredencial,
@@ -16,6 +17,7 @@ import {
   lerQuadroDaTv,
   chamamAgora,
   novoControleDeLeituras,
+  relogioDaTv,
   tamanhosValidos,
   type AmostraDoRelogio,
   type CredencialTv,
@@ -54,6 +56,9 @@ export default function SenhasPage() {
   const [semConexao, setSemConexao] = useState(false);
   const [somPausado, setSomPausado] = useState(false);
   const [agora, setAgora] = useState<number | null>(null); // só depois de montar (V35: nada de hora no 1º render)
+  // A 1ª leitura voltou INSTÁVEL (o quadro mudou entre as páginas nas três tentativas — KDS-R6-06): sem lista ainda, a TV
+  // tenta de novo e ouve o tempo real até o primeiro quadro (antes ficava em "Abrindo…" para sempre).
+  const [esperandoQuadro, setEsperandoQuadro] = useState(false);
   const cred = useRef<CredencialTv | null>(null);
   const desvio = useRef(0);
   const amostras = useRef<AmostraDoRelogio[]>([]);
@@ -120,7 +125,8 @@ export default function SenhasPage() {
       somLigado.current = q.ajustes.som !== false;
       // Só chama (som e destaque) a que ainda fica na tela pelo relógio estimado do servidor — a mesma validade da pintura:
       // a que venceu no trânsito não toca (KDS-R3-07).
-      const chamam = chamamAgora(prontoAntes.current, q.pronto, Date.now(), desvio.current);
+      // O "agora" pelo relógio monotônico da página (KDS-R6-07): a hora civil do aparelho pode ter pulado.
+      const chamam = chamamAgora(prontoAntes.current, q.pronto, relogioDaTv(), desvio.current);
       prontoAntes.current = q.pronto;
       if (chamam.length) {
         setNovas((antes) => new Set([...antes, ...chamam]));
@@ -130,6 +136,7 @@ export default function SenhasPage() {
       temQuadro.current = true;
       setQuadro(q);
       setSemConexao(false);
+      setEsperandoQuadro(false);
       setEstado({ tipo: 'quadro' });
     },
     [tocar],
@@ -147,9 +154,16 @@ export default function SenhasPage() {
       (p) => api.quadroDaTelaSenhas(c.id, c.segredo, p) as Promise<QuadroTv>,
       (e) => (e instanceof ApiError ? { status: e.status, code: e.code } : { status: 0 }),
       () => temQuadro.current,
+      // O envio e a chegada medidos pelo relógio monotônico (KDS-R6-07): a amostra do servidor recalibra o desvio nele.
+      relogioDaTv,
     );
     if (r.acao === 'aplicar') return aplicar(r.leitura);
     if (r.acao === 'ignorar') return;
+    // O quadro não parou de mudar nas tentativas (KDS-R6-06): com lista, fica como está; sem lista, arma outra leitura.
+    if (r.acao === 'instavel') {
+      if (depoisDaLeituraInstavel(temQuadro.current) === 'tentar_de_novo') setEsperandoQuadro(true);
+      return;
+    }
     if (r.guardada) aplicar(r.guardada);
     switch (r.acao) {
       case 'esquecer':
@@ -157,6 +171,7 @@ export default function SenhasPage() {
         cred.current = null;
         prontoAntes.current = null;
         temQuadro.current = false;
+        setEsperandoQuadro(false);
         setQuadro(null);
         setEstado({ tipo: 'parear', motivo: 'Esta TV foi desconectada no Regem. Gere um código novo em Configurações › Equipamentos.' });
         break;
@@ -180,23 +195,26 @@ export default function SenhasPage() {
 
   // Liga: credencial guardada → lê; sem ela → pede o código.
   useEffect(() => {
-    setAgora(Date.now());
+    setAgora(relogioDaTv());
     cred.current = lerCredencial();
     if (cred.current) void ler();
     else setEstado({ tipo: 'parear' });
   }, [ler]);
 
-  // Sem lista e sem conexão: tenta de novo a cada 5 s (a leitura de segurança é de 30 s).
+  // Sem lista e sem conexão — ou sem lista com o quadro instável na abertura (KDS-R6-06): tenta de novo a cada 5 s (a leitura
+  // de segurança é de 30 s).
   const reconectando = estado.tipo === 'reconectando';
+  const abrindoInstavel = estado.tipo === 'carregando' && esperandoQuadro;
   useEffect(() => {
-    if (!reconectando) return;
+    if (!reconectando && !abrindoInstavel) return;
     const t = setInterval(() => void ler(), RECONECTAR_MS);
     return () => clearInterval(t);
-  }, [reconectando, ler]);
+  }, [reconectando, abrindoInstavel, ler]);
 
   // Tempo real (sala só da TV) + leitura de segurança; avisos em sequência viram uma leitura só. A TV que perdeu a
-  // conexão na 1ª leitura também (KDS-R1-14): ela está pareada, só não falou com o Regem ainda.
-  const pareada = estado.tipo === 'quadro' || estado.tipo === 'desligado' || estado.tipo === 'reconectando';
+  // conexão na 1ª leitura também (KDS-R1-14): ela está pareada, só não falou com o Regem ainda. E a que abriu com o quadro
+  // instável (KDS-R6-06): o próximo aviso traz a leitura.
+  const pareada = estado.tipo === 'quadro' || estado.tipo === 'desligado' || estado.tipo === 'reconectando' || abrindoInstavel;
   useEffect(() => {
     const c = cred.current;
     if (!pareada || !c) return;
@@ -229,7 +247,7 @@ export default function SenhasPage() {
 
   // O relógio e a saída das senhas de Pronto (pela hora do servidor), a cada segundo.
   useEffect(() => {
-    const t = setInterval(() => setAgora(Date.now()), 1000);
+    const t = setInterval(() => setAgora(relogioDaTv()), 1000);
     return () => clearInterval(t);
   }, []);
 
@@ -325,7 +343,8 @@ export default function SenhasPage() {
       </main>
     );
 
-  const agoraLocal = agora ?? Date.now();
+  // O relógio monotônico (KDS-R6-07): o tempo desde a última amostra do servidor, mesmo com a hora civil pulando.
+  const agoraLocal = agora ?? relogioDaTv();
   const pronto = quadro.pronto.filter((s) => aindaNaTela(s, agoraLocal, desvio.current));
   const aviso = semConexao
     ? 'Sem conexão com o Regem — tentando de novo'

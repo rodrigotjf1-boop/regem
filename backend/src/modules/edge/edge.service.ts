@@ -192,11 +192,13 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
   // logs/update-pedido.json logo antes de disparar a tarefa; o atualizar.ps1/reverter.ps1 o lê no começo (e apaga) e o põe
   // em cada progresso — a tela aceita só o progresso DESTA tentativa (a hora do pedido com 2 s de folga ainda deixava passar o
   // resultado da anterior gravado 1,5 s antes). false = não conseguiu anotar: a tela usa a regra sem o id.
-  private gravarPedidoDaTentativa(tentativa: string, pedidoEm: string, tipo: 'instalar' | 'reverter'): boolean {
+  // EDGE-R6-02 (auditoria do edge, rodada 6): o pedido de instalar leva a VERSÃO autorizada (`versao`) — o atualizar.ps1 só
+  // instala essa (o canal promovido no meio não troca a versão depois do disparo).
+  private gravarPedidoDaTentativa(tentativa: string, pedidoEm: string, tipo: 'instalar' | 'reverter', versao?: string): boolean {
     try {
       const pasta = join(process.cwd(), 'logs');
       mkdirSync(pasta, { recursive: true });
-      writeFileSync(join(pasta, 'update-pedido.json'), JSON.stringify({ tentativa, em: pedidoEm, tipo }));
+      writeFileSync(join(pasta, 'update-pedido.json'), JSON.stringify({ tentativa, em: pedidoEm, tipo, ...(versao ? { versao } : {}) }));
       return true;
     } catch (e: any) {
       this.logger.warn(`não anotei o pedido da ${tipo === 'instalar' ? 'instalação' : 'reversão'}: ${e?.message ?? e}`);
@@ -604,7 +606,10 @@ export class EdgeService implements OnApplicationBootstrap, OnModuleDestroy {
       }
       // A hora DESTE pedido (o relógio do servidor, o mesmo que o atualizar.ps1 grava no progresso) e o id da tentativa: a tela
       // só aceita o progresso dela — antes, o `ok` da instalação ANTERIOR encerrava o acompanhamento da nova (EDGE-R2-10).
-      anotou = this.gravarPedidoDaTentativa(tentativa, pedidoEm, 'instalar');
+      // EDGE-R6-02 (rodada 6): e a VERSÃO autorizada — sem o pedido gravado, o script instalaria a que o canal oferecer na hora;
+      // então, sem ele, nada é disparado (a mesma regra do agendamento no sync-daemon).
+      anotou = this.gravarPedidoDaTentativa(tentativa, pedidoEm, 'instalar', disp);
+      if (!anotou) throw new Error(`não consegui anotar o pedido com a versão ${disp} (logs/update-pedido.json) — nada foi disparado`);
       await pExecFile('schtasks', ['/run', '/tn', 'RegemEdgeUpdate']);
     } catch (e: any) {
       await this.liberarVez(tentativa);

@@ -606,6 +606,18 @@ export function textoDaAlteracao(p: any): string {
 }
 
 /**
+ * A revisão do CONTEÚDO do cartão que a tela mostra (auditoria do KDS, rodada 6 — KDS-R6-01): o `alteradoEm` dele, ou null
+ * (nunca alterado). Vai no toque: a alteração que pôs a batata no MESMO cartão depois da leitura não sai pronta junto com o
+ * hambúrguer — o servidor recusa (409), a tela relê e a cozinha confirma de novo. Data inválida conta como sem revisão.
+ */
+export function revisaoDoCartao(p: any): string | null {
+  const v = p?.alteradoEm;
+  if (v == null || v === '') return null;
+  const t = new Date(v).getTime();
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+/**
  * C9 (RE-6, protótipo `mockups/regem-retirada-entrega.html`): o pedido trocou de tipo (retirada ↔ entrega) e a cozinha ainda
  * não tocou em "Visto" — o aviso do pedido alterado diz "AGORA É ENTREGA" ou "AGORA É RETIRADA" (a embalagem e o destino
  * mudam). Vale a troca que o Visto gravado NÃO cobre; `tipoMudou` vem da fila (`filaKds`, a última troca aplicada, com `em` =

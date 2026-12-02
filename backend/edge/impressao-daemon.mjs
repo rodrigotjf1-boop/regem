@@ -19,6 +19,7 @@ import { renderEscpos, enviarRawWindows, depoisDoCupom } from './escpos.mjs';
 import {
   SQL_RESERVAR, SQL_OUTRA_LOJA, SQL_RENOVAR, SQL_IMPRESSO, SQL_ERRO, SQL_ERRO_DEFINITIVO,
   SQL_DEVOLVER, SQL_STATUS, SQL_INTERROMPIDO, SQL_ESTADO, SQL_IMPRESSO_SEM_REGISTRO, SQL_LIMPAR_SEM_RESPOSTA,
+  SQL_NAO_SERVE,
 } from './impressao-fila.mjs';
 import { imprimirRedeComEstado, estadoParaAnotar } from './impressora-estado.mjs';
 import { registroLocal } from './impressos-sem-registro.mjs';
@@ -190,6 +191,18 @@ async function marcarInterrompido(id, motivo) {
   }
 }
 
+// Renova a reserva de UM job e diz se ele ainda é deste worker (SQL_RENOVAR). Falha do banco = não sabe = não imprime (a reserva
+// vence e quem pegar retoma, marcado). Chamada antes do lote e antes de CADA via (IMP-R6-12).
+async function renovarPosse(job) {
+  try {
+    const r = await pool.query(SQL_RENOVAR, [job.id, WORKER_ID]);
+    return r.rowCount > 0;
+  } catch (e) {
+    console.error(`  job ${job.id.slice(0, 8)} — não renovei a reserva (${e.message}); fica para o próximo ciclo`);
+    return false;
+  }
+}
+
 // Imprime um job com retry/backoff. Devolve 'ok' (saiu), 'config' (erro de cadastro — não é
 // a impressora que caiu), 'falha' (a impressora não recebeu), 'parada' (a impressora respondeu
 // que não está pronta, ou parou no meio — sem papel, tampa aberta, erro) ou 'perdida' (a reserva
@@ -223,13 +236,7 @@ async function imprimirJob(job) {
   }
   // A reserva do lote pode ter vencido enquanto os jobs anteriores esperavam uma impressora
   // fora do ar: renova ESTE job agora; se ele não é mais nosso, não imprime.
-  try {
-    const r = await pool.query(SQL_RENOVAR, [job.id, WORKER_ID]);
-    if (!r.rowCount) return 'perdida';
-  } catch (e) {
-    console.error(`  job ${job.id.slice(0, 8)} — não renovei a reserva (${e.message}); fica para o próximo ciclo`);
-    return 'perdida';
-  }
+  if (!(await renovarPosse(job))) return 'perdida';
   // Este cupom JÁ saiu e a confirmação não tinha gravado (IMP-R1-03): grava agora, sem imprimir de novo.
   if (saiuSemRegistro.tem(job.id)) {
     await marcarImpresso(job.id);
@@ -246,9 +253,18 @@ async function imprimirJob(job) {
   let parada = null;
   let incerta = false; // IMP-R1-09: a impressora recebeu e a conexão caiu antes de confirmar
   let travou = false; // DP-2: o Windows não terminou o envio no prazo — a impressora pausa depois deste cupom
-  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada; t++) {
+  let perdeu = false; // IMP-R6-12: a reserva passou a outro (a estação) no meio das vias
+  for (let t = 1; t <= TENTATIVAS && enviadas < vias && !parada && !perdeu; t++) {
     try {
       while (enviadas < vias) {
+        // IMP-R6-12 (rodada 6): a posse era conferida UMA vez, antes do lote — num cupom de 4 vias USB a reserva de 120 s vencia
+        // depois da 3ª, a impressora passava à estação, a estação assumia e imprimia as vias de recuperação, e este servidor ainda
+        // mandava a 4ª como ORIGINAL. Agora renova e confere ANTES de cada via (e de cada tentativa): cada via leva no máximo o
+        // prazo do envio (USB 60 s, rede ~12 s), menos que a reserva; perdida a reserva, para na hora — não confirma nem dá erro.
+        if (!(await renovarPosse(job))) {
+          perdeu = true;
+          break;
+        }
         if (local) {
           const w = await enviarWindows(job.dispositivo, buffer);
           if (w?.incerta) {
@@ -276,6 +292,12 @@ async function imprimirJob(job) {
       ultimoErro = e.message;
       if (t < TENTATIVAS) await sleep(500 * t); // backoff 0.5s, 1s
     }
+  }
+  if (perdeu) {
+    // Não é mais deste servidor: quem tem a reserva agora cuida (a estação retoma com a marca de recuperação). Nada se grava aqui
+    // — nem "impresso" nem erro: a gravação sem a reserva tiraria o cupom de quem o assumiu.
+    console.error(`  ? job ${job.id.slice(0, 8)} -> ${alvo}: a reserva passou a outro no meio (${enviadas}/${vias} vias) — parei, não confirmo`);
+    return 'perdida';
   }
   if (parada) {
     // Parou no meio do cupom, ou depois de uma das vias: o cupom volta INTEIRO, com a marca de
@@ -318,6 +340,9 @@ async function pendentes() {
     const r = await pool.query(SQL_OUTRA_LOJA, [EDGE_UNIDADE]);
     if (r.rowCount) console.error(`  ${r.rowCount} job(s) apontando para impressora de OUTRA loja — encerrados com erro (redirecione pelo painel)`);
   }
+  // IMP-R6-03 (rodada 6): a impressora que virou etiquetadora ZPL/EPL não recebe o cupom que já estava na fila — erro com o motivo.
+  const ns = await pool.query(SQL_NAO_SERVE, [EDGE_UNIDADE]);
+  if (ns.rowCount) console.error(`  ${ns.rowCount} job(s) numa impressora que não os imprime mais (etiquetadora) — encerrados com erro (reimprima em outra pelo painel)`);
   const r = await pool.query(SQL_RESERVAR, [WORKER_ID, EDGE_UNIDADE, foraDaReserva()]);
   return r.rows;
 }

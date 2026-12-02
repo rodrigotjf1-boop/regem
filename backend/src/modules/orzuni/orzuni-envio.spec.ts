@@ -37,6 +37,8 @@ const MIGRATION_371 = join(__dirname, '..', '..', '..', '..', 'database', 'migra
 const MIGRATION_399 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '399_onde_vende_sem_ocultar_no_ifood.sql');
 const MIGRATION_400 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '400_orzuni_nome_descricao_codigo.sql');
 const MIGRATION_403 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '403_opcao_pausa_por_canal.sql');
+// 542 (INT-R4-06): o `orzuni_marcar` soma os campos com a linha "enviando". Vai em TODA spec que reaplica a 400 (ERR-273).
+const MIGRATION_542 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '542_orzuni_marcar_soma.sql');
 const MIGRATION_416 = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '416_orzuni_clique.sql');
 const MCP = 'https://orzuni.exemplo.test/v1/mcp';
 const TROCA = 'https://orzuni.exemplo.test/v1/dms-id/ligacao';
@@ -168,6 +170,10 @@ descrever('iFood pelo Orzuni — fila e envio (Postgres real, porta falsa)', () 
     const r400 = (await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_400, 'utf8'))))) as unknown as any[];
     const conferencia400 = (Array.isArray(r400) ? r400[r400.length - 1] : r400).rows;
     if (conferencia400.length !== 4 || conferencia400.some((l: any) => l.ok !== true)) throw new Error(`conferência da 400: ${JSON.stringify(conferencia400)}`);
+    // 542 (INT-R4-06): logo depois da 400 — a conferência tem de vir toda `ok`.
+    const r542 = (await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_542, 'utf8'))))) as unknown as any[];
+    const conferencia542 = (Array.isArray(r542) ? r542[r542.length - 1] : r542).rows;
+    if (!conferencia542.length || conferencia542.some((l: any) => l.ok !== true)) throw new Error(`conferência da 542: ${JSON.stringify(conferencia542)}`);
     // 403 (R3 F3a): a opção pausada por canal no iFood — a 1ª linha da conferência (o gatilho) tem de vir `ok` (a parte
     // do aviso de catálogo depende da 316, que este banco pode não ter).
     const r403 = (await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa(readFileSync(MIGRATION_403, 'utf8'))))) as unknown as any[];
@@ -626,6 +632,129 @@ descrever('iFood pelo Orzuni — fila e envio (Postgres real, porta falsa)', () 
     [f] = await fila(l.t);
     expect(f.situacao).toBe('feito');
     expect(chamadas.map((c) => c.args.valor)).toEqual([50, 55]);
+  });
+
+  it('INT-R4-06: o nome muda, a porta responde 503, a descrição muda durante a nova tentativa — o iFood fica com os DOIS (e o código, com o que ele tem)', async () => {
+    const l = await loja({ lojas: 1 });
+    await q(`update orzuni_ligacao set permissoes = '["catalogo.ler","catalogo.escrever","preco.escrever","status.escrever"]'::jsonb where tenant_id = $1`, [l.t]);
+    const p = await produto(l, { descricao: 'Pão, carne e queijo' });
+    await q(`delete from orzuni_envio where tenant_id = $1`, [l.t]); // já publicado
+    // O iFood (o parceiro simulado) COM ESTADO: o `item_editar` troca só os campos que vêm; a troca do código exige o de lá.
+    const ifood = { codigo: '12', nome: 'X-Burguer', descricao: 'Pão, carne e queijo' };
+    const ok = (o: Record<string, unknown> = {}) => ({ result: { content: [{ type: 'text', text: JSON.stringify({ situacao: 'aplicado', ...o }) }] } });
+    const fora = { status: 503, corpo: { type: 'https://dev.dmstecnologias.com/erros/integracao-parada', status: 503 } };
+    // Cada requisição recusada (503) tira um item: `null` = só recusa; uma função = a mudança feita DURANTE ela.
+    let recusar: Array<(() => Promise<void>) | null> = [];
+    responder = (c) => {
+      if (recusar.length) {
+        const mudar = recusar.shift();
+        return { ...fora, antes: mudar ?? undefined };
+      }
+      if (c.ferramenta === 'item_editar') {
+        if (c.args.nome !== undefined) ifood.nome = c.args.nome;
+        if (c.args.descricao !== undefined) ifood.descricao = c.args.descricao;
+        return ok();
+      }
+      if (c.ferramenta === 'item_codigo_pdv_definir') {
+        if (c.args.codigo_pdv !== ifood.codigo)
+          return {
+            result: {
+              isError: true,
+              content: [{ type: 'text', text: `O código de PDV "${c.args.codigo_pdv}" não existe no iFood desta loja.` }],
+              structuredContent: { situacao: 'nao_encontrado', codigo: 'pdv_inexistente', pode_repetir: false },
+            },
+          };
+        ifood.codigo = c.args.codigo_pdv_novo;
+        return ok();
+      }
+      return ok();
+    };
+    const drenar = async () => {
+      for (let i = 0; i < 8; i++) {
+        await q(`update orzuni_envio set proxima_em = now() where tenant_id = $1 and situacao = 'pendente'`, [l.t]);
+        const r = await despachar(l);
+        if (!r.enviados && !r.adiados && !r.dispensados) return;
+      }
+    };
+
+    // O nome muda; a porta recusa (503) o envio e a repetição com a MESMA chave — e, DURANTE a repetição, a descrição muda.
+    await q(`update produto set nome = 'X-Burguer da casa' where id = $1`, [p]);
+    recusar = [null, () => q(`update produto set descricao = 'Pão, carne, queijo e bacon' where id = $1`, [p]).then(() => undefined)];
+    await despachar(l);
+    expect(recusar).toEqual([]);
+    // A porta volta a responder.
+    await drenar();
+    const editar = chamadas.filter((c) => c.ferramenta === 'item_editar');
+    // As requisições: o nome, o nome com a MESMA chave e — antes — "somente a descrição" (a versão 2 marcada aplicada).
+    expect(editar.slice(0, 2).map((c) => [c.args.nome, c.args.descricao])).toEqual([
+      ['X-Burguer da casa', undefined],
+      ['X-Burguer da casa', undefined],
+    ]);
+    expect(editar[0].args.chaveIdempotencia).toBe(editar[1].args.chaveIdempotencia);
+    expect(editar.slice(2).map((c) => [c.args.nome, c.args.descricao])).toEqual([['X-Burguer da casa', 'Pão, carne, queijo e bacon']]);
+    // Os DOIS valores finais no destino e a linha aplicada.
+    expect([ifood.nome, ifood.descricao]).toEqual(['X-Burguer da casa', 'Pão, carne, queijo e bacon']);
+    expect((await fila(l.t)).filter((f: any) => f.tipo === 'cadastro_item').map((f: any) => [f.situacao, f.resultado, f.versao])).toEqual([['feito', 'aplicado', 2]]);
+    // Controle: a confirmação limpa os campos — a próxima mudança (só a descrição) leva só ela.
+    chamadas = [];
+    await q(`update produto set descricao = 'Pão e carne' where id = $1`, [p]);
+    await drenar();
+    expect(chamadas.filter((c) => c.ferramenta === 'item_editar').map((c) => [c.args.nome, c.args.descricao])).toEqual([[undefined, 'Pão e carne']]);
+
+    // A MESMA regra na troca do código: 12 → 20 recusada (503); durante a nova tentativa, 20 → 21. O iFood ainda tem 12:
+    // vai 12 → 21 (antes: 20 → 21, que o iFood não tem — "não encontrado" e o item ficava com o 12).
+    chamadas = [];
+    await q(`update produto set codigo = '20' where id = $1`, [p]);
+    recusar = [null, () => q(`update produto set codigo = '21' where id = $1`, [p]).then(() => undefined)];
+    await despachar(l);
+    expect(recusar).toEqual([]);
+    await drenar();
+    expect(chamadas.filter((c) => c.ferramenta === 'item_codigo_pdv_definir').map((c) => [c.args.codigo_pdv, c.args.codigo_pdv_novo])).toEqual([
+      ['12', '20'],
+      ['12', '20'],
+      ['12', '21'],
+    ]);
+    expect(ifood.codigo).toBe('21');
+    expect((await fila(l.t)).filter((f: any) => f.tipo === 'codigo_item').map((f: any) => [f.situacao, f.resultado])).toEqual([['feito', 'aplicado']]);
+  });
+
+  it('INT-R4-06 (mig 542): o processo MORRE no meio do envio do nome e a descrição muda nesse instante — a reentrega leva os dois', async () => {
+    const l = await loja({ lojas: 1 });
+    await q(`update orzuni_ligacao set permissoes = '["catalogo.ler","catalogo.escrever","preco.escrever","status.escrever"]'::jsonb where tenant_id = $1`, [l.t]);
+    const p = await produto(l, { descricao: 'Pão, carne e queijo' });
+    await q(`delete from orzuni_envio where tenant_id = $1`, [l.t]); // já publicado
+    const ifood = { nome: 'X-Burguer', descricao: 'Pão, carne e queijo' };
+    responder = (c) => {
+      if (c.ferramenta === 'item_editar') {
+        if (c.args.nome !== undefined) ifood.nome = c.args.nome;
+        if (c.args.descricao !== undefined) ifood.descricao = c.args.descricao;
+      }
+      return { result: { content: [{ type: 'text', text: JSON.stringify({ situacao: 'aplicado' }) }] } };
+    };
+    await q(`update produto set nome = 'X-Burguer da casa' where id = $1`, [p]);
+    // Um processo reserva a linha do nome (a reserva de verdade do despacho) e MORRE antes de concluir: ela fica "enviando".
+    const reservadas = await (envio as any).reservar([l.t], 50);
+    expect(reservadas.map((e: any) => [e.tipo, e.dados])).toEqual([['cadastro_item', { nome: true }]]);
+    // Nesse instante a descrição muda (o gatilho da 400 trocava os campos da linha em envio pelos da mudança nova).
+    await q(`update produto set descricao = 'Pão, carne, queijo e bacon' where id = $1`, [p]);
+    expect((await q(`select situacao, dados from orzuni_envio where tenant_id = $1`, [l.t]))[0]).toEqual({
+      situacao: 'enviando',
+      dados: { nome: true, descricao: true },
+    });
+    // A reserva do processo morto vence; a linha é entregue de novo.
+    await q(`update orzuni_envio set reservado_ate = now() - interval '1 second' where tenant_id = $1`, [l.t]);
+    await despachar(l);
+    // Antes (a 400 sem a 542): a reentrega levava só a descrição — o iFood ficava com o nome antigo e a linha "aplicado".
+    expect(chamadas.filter((c) => c.ferramenta === 'item_editar').map((c) => [c.args.nome, c.args.descricao])).toEqual([
+      ['X-Burguer da casa', 'Pão, carne, queijo e bacon'],
+    ]);
+    expect([ifood.nome, ifood.descricao]).toEqual(['X-Burguer da casa', 'Pão, carne, queijo e bacon']);
+    expect((await fila(l.t)).map((f: any) => [f.tipo, f.situacao, f.resultado])).toEqual([['cadastro_item', 'feito', 'aplicado']]);
+    // A linha TERMINADA recomeça do que mudou agora (só a descrição nova vai).
+    chamadas = [];
+    await q(`update produto set descricao = 'Pão e carne' where id = $1`, [p]);
+    await despachar(l);
+    expect(chamadas.map((c) => [c.ferramenta, c.args.nome, c.args.descricao])).toEqual([['item_editar', undefined, 'Pão e carne']]);
   });
 
   it('sem ORZUNI_LIGADO a fila espera (nada sai, nada se perde)', async () => {

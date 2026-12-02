@@ -38,7 +38,10 @@ export class IfoodPoller {
       for (const ig of integs) {
         const espera = this.esperaAte.get(ig.id);
         if (espera != null && espera > agora) {
-          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo).
+          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo). Mas a idade da
+          // sequência de falhas é conferida (INT-R4-09): a espera de 300 s pedida aos 4 min de falhas calava o erro dos 5 min
+          // até a consulta do 9º minuto. Sem chamar o iFood antes da hora e sem contar tentativa.
+          this.falhas.semConsultar(ig.id, `poller iFood loja ${ig.tenantId}`, agora);
         } else {
           this.esperaAte.delete(ig.id);
           try {
@@ -96,24 +99,28 @@ export class IfoodPoller {
         if (code === 'PLC' || code === 'PLACED') {
           // Pedido novo: busca os detalhes e ingere (idempotente por externalId).
           // O confirm no iFood sai do fluxo do Regem (delivery.aceitar → statusBack).
-          // O iFood já encerrou este pedido (o CAN ou o CON chegou antes do PLC, INT-R2-02)? Entra SEM o aceite automático e
-          // recebe o desfecho logo depois de gravado, pelo caminho de sempre (o concluído com a venda — INT-R1-02).
+          // O iFood já encerrou este pedido (o CAN ou o CON chegou antes do PLC, INT-R2-02)? A guarda é conferida DEPOIS de gravar
+          // e ANTES do aceite automático (`antesDoAceite`, INT-R4-01): antes ela era lida ANTES do detalhe, e o CAN que outra
+          // instância guardou e confirmou enquanto este detalhe demorava não era visto — o aceite abria a venda e mandava à
+          // cozinha um pedido já cancelado. O desfecho vai pelo caminho de sempre (o concluído com a venda — INT-R1-02).
           const orderId = String(ev.orderId);
           const pendencias = this.ifood.desfechosAntesDoPedido(ig);
-          const jaEncerrado = await pendencias.tem(orderId);
+          const aplicar = (id: string, desfecho: DesfechoDoCanal) => this.aplicarDesfecho(ig, id, desfecho);
           const raw = await this.ifood.pedido(ig, ev.orderId);
           if (!raw) {
             this.logger.warn(`pedido ${ev.orderId}: detalhe indisponível — sem ACK, volta no próximo polling`);
             continue;
           }
+          let encerrado = false;
           await this.delivery.ingest(ig.tenantId, ig.unidadeId, 'ifood', raw, {
             taxaEntrega: Number(raw?.total?.deliveryFee ?? raw?.deliveryFee) || 0,
             // Pedido agendado: guarda a janela p/ não despachar antes da hora.
             agendamento: agendamentoIfood(raw) ?? undefined,
-            ...(jaEncerrado ? { naoAutoAceitar: true } : {}),
+            antesDoAceite: async () => (encerrado = await aplicarDesfechoAntesDoPedido(pendencias, aplicar, orderId)),
           });
-          // A guarda conferida DEPOIS de gravar (o CAN/CON pode ter sido guardado no meio). Não aplicou → lança: sem ACK, volta.
-          if (await aplicarDesfechoAntesDoPedido(pendencias, (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho), orderId))
+          // O pedido que JÁ existia (a repetição do PLC) não passa pelo `antesDoAceite`: a guarda é conferida aqui. Não aplicou →
+          // lança: sem ACK, volta.
+          if (encerrado || (await aplicarDesfechoAntesDoPedido(pendencias, aplicar, orderId)))
             this.logger.warn(`pedido ${orderId.slice(0, 8)}: o iFood já o tinha encerrado — gravado e encerrado no Regem`);
         } else if (code === 'CFM' || code === 'CONFIRMED') {
           // iFood confirmou (aceite feito no app/tablet do iFood, fora do kanban do
