@@ -1252,7 +1252,11 @@ export class Food99Service {
           returning status`);
         if (!(u.rows ?? u)[0]) return false;
       }
-      if (vence === 140 && saiu) await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
+      // O despacho ADIADO pelo servidor da loja (INT-R4-02): sem errno 0 — a 99 reenvia, e o mesmo aviso repetido passa de novo.
+      if (vence === 140 && saiu && (await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado')) === 'adiado') {
+        this.logger.warn(`deliveryStatus ${orderId}: 140 com o pedido ainda por aceitar no servidor da loja — pedindo reenvio`);
+        return false;
+      }
       return true;
     }
     this.logger.log(`deliveryStatus ${orderId}: ${ev.status} (${STATUS_ENTREGA_99[ev.status] ?? '?'})`);
@@ -1267,7 +1271,14 @@ export class Food99Service {
         return false;
       }
       if (saiuParaEntregaNa99((d?.order_info ?? d)?.status)) {
-        await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado');
+        // O SERVIDOR DA LOJA AINDA VAI ACEITAR o pedido (INT-R4-02, V53): o reflexo devolve 'adiado' e o despacho NÃO entrou.
+        // Antes a resposta era errno 0 — a 99 dava o aviso por entregue, o 140 ficava só na logística e, depois do aceite na
+        // loja, o pedido ficava "confirmado". Agora a 99 reenvia (a logística já está gravada: o mesmo aviso repetido passa
+        // pela gravação condicional e o reflexo é tentado de novo — uma vez só, porque só anda para a frente).
+        if ((await this.delivery.refletirStatusExterno(ig.tenantId, CANAL, orderId, 'despachado')) === 'adiado') {
+          this.logger.warn(`deliveryStatus ${orderId}: 140 com o pedido ainda por aceitar no servidor da loja — pedindo reenvio`);
+          return false;
+        }
       } else if (!situacaoFinal99(d)) {
         this.logger.warn(`deliveryStatus ${orderId}: 140, mas o detalhe da 99 ainda diz ${(d?.order_info ?? d)?.status} — pedindo reenvio`);
         return false;

@@ -35,6 +35,8 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
   const chamadas: string[] = [];
   let detalheDa99: any = null;
   let materializar: 'aceito' | 'falhou' | 'adiado' | 'ignorado' = 'aceito';
+  // O que o reflexo responde (INT-R4-02: 'adiado' = o servidor da loja ainda vai aceitar o pedido).
+  let reflexo: 'aplicado' | 'adiado' = 'aplicado';
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
   const sign = process.env.FOOD99_REQUIRE_SIGN;
 
@@ -53,7 +55,7 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
       },
       refletirStatusExterno: async (_t: string, _c: string, _id: string, alvo: string) => {
         chamadas.push(`refletir:${alvo}`);
-        return 'aplicado';
+        return reflexo;
       },
       materializarSeNovoExterno: async () => {
         chamadas.push('materializar');
@@ -81,6 +83,7 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
   beforeEach(async () => {
     chamadas.length = 0;
     materializar = 'aceito';
+    reflexo = 'aplicado';
     delete process.env.EDGE_MODE;
     for (const t of ['atendimento_chamado', 'pedido_logistica', 'pedido_externo']) await q(`delete from ${t} where tenant_id = $1`, [T]);
     detalheDa99 = { order_id: PEDIDO, status: 100, order_items: [{ mdu_id: 'A1', name: 'Marmita', amount: 1 }], price: {} };
@@ -218,6 +221,38 @@ descrever('a ordem dos avisos da 99 (Postgres)', () => {
       expect(chamadas).toEqual([]);
       detalheDa99 = { ...detalheDa99, status: 400 };
       expect(await food99.processarWebhook(logistica(140, T0 + 10))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:despachado']);
+    });
+
+    // INT-R4-02 (auditoria de Integrações, rodada 4; resíduo do INT-R1-10): a 99 informa a saída do entregador (140, o detalhe
+    // diz 400) enquanto o pedido ainda espera o aceite do servidor da loja — o reflexo devolve 'adiado'. Antes a resposta era
+    // errno 0: a 99 dava o aviso por entregue, o 140 ficava só na logística e, depois do aceite na loja, o pedido ficava
+    // "confirmado". Agora a 99 reenvia; o mesmo aviso reentregue depois do aceite despacha uma vez.
+    it('INT-R4-02: o 140 com o despacho ADIADO pede reenvio; o mesmo aviso depois do aceite na loja despacha uma vez', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      chamadas.length = 0;
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      reflexo = 'adiado';
+      const r1 = await food99.processarWebhook(logistica(140, T0 + 20));
+      expect(r1.errno).not.toBe(0); // antes: errno 0 — a mudança se perdia
+      expect((await lido()).status).toBe(140); // a logística fica gravada (a mudança guardada antes da resposta)
+      expect(chamadas).toEqual(['refletir:despachado']);
+      chamadas.length = 0;
+      reflexo = 'aplicado'; // o servidor da loja aceitou: o pedido já não é "novo"
+      expect(await food99.processarWebhook(logistica(140, T0 + 20))).toEqual(ok);
+      expect(chamadas).toEqual(['refletir:despachado']);
+    });
+
+    it('INT-R4-02 no empate (mesmo segundo, a 99 diz que saiu): o despacho adiado também pede reenvio', async () => {
+      await food99.processarWebhook(aviso('orderNew'));
+      expect(await food99.processarWebhook(logistica(170, T0 + 30))).toEqual(ok);
+      chamadas.length = 0;
+      detalheDa99 = { ...detalheDa99, status: 400 };
+      reflexo = 'adiado';
+      expect((await food99.processarWebhook(logistica(140, T0 + 30))).errno).not.toBe(0);
+      reflexo = 'aplicado';
+      chamadas.length = 0;
+      expect(await food99.processarWebhook(logistica(140, T0 + 30))).toEqual(ok);
       expect(chamadas).toEqual(['refletir:despachado']);
     });
   });

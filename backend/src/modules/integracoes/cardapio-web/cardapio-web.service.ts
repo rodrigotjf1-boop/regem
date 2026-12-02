@@ -60,6 +60,36 @@ export function situacaoMaisNova(lista: any, detalhe: any): unknown {
   return doDetalhe;
 }
 
+/**
+ * A REVISÃO do Cardápio Web que acompanha a situação escolhida por `situacaoMaisNova` (INT-R4-03): o `updated_at` do lado que
+ * venceu, em ms. `null` = o lado escolhido não trouxe a data (o caso abre e fecha como antes, sem comparar).
+ */
+export function revisaoDaSituacao(lista: any, detalhe: any): number | null {
+  const daLista = lista?.status ?? lista?.order_status;
+  const doDetalhe = detalhe?.status ?? detalhe?.order_status;
+  const quandoLista = Date.parse(String(lista?.updated_at ?? ''));
+  const quandoDetalhe = Date.parse(String(detalhe?.updated_at ?? ''));
+  const venceuALista =
+    !temValor(doDetalhe) ||
+    (temValor(daLista) && Number.isFinite(quandoLista) && Number.isFinite(quandoDetalhe) && quandoLista > quandoDetalhe);
+  const ms = venceuALista ? quandoLista : quandoDetalhe;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** A revisão guardada de cada pedido vale 12 h (os avisos fora de ordem chegam em minutos): a mais velha sai na gravação. */
+const VALIDADE_DA_REVISAO_MS = 12 * 3_600_000;
+
+/**
+ * O servidor da loja ainda vai aceitar o pedido: o reflexo da situação foi ADIADO (`refletirStatusExterno` → 'adiado', V53).
+ * Não é "aplicado" (INT-R4-02): quem chama guarda a pendência do pedido (retomada pelo id a cada ciclo, inclusive com a lista
+ * vazia) antes de responder ao canal ou andar o cursor.
+ */
+export class ReflexoAdiadoNoCardapioWeb extends Error {
+  constructor(readonly pedidoId: string) {
+    super(`o servidor da loja ainda vai aceitar o pedido ${pedidoId.slice(0, 24)} — a situação do Cardápio Web fica pendente`);
+  }
+}
+
 /** O pedido da lista que não foi tratado (o detalhe não veio, a gravação falhou) — vira pendência se o cursor passar dele. */
 type PedidoQueFalhou = { id: string; atualizadoEm: string | null; erro: string };
 
@@ -155,6 +185,13 @@ export class CardapioWebService {
   // As linhas de log com teto (por integração): o aviso aceito SEM o token (1 por hora) e o teto das pendências (1 por ciclo).
   private readonly avisoSemToken = new Map<string, number>();
   private readonly avisoDoTeto = new Map<string, number>();
+  /**
+   * O PRAZO DO AVISO (INT-R4-08): o Cardápio Web só dá o aviso por entregue com HTTP 200 em até 5 s (docs.cardapioweb.com ›
+   * Webhooks › Visão geral, "Retornando HTTP 200"). O aviso tenta tratar o pedido até este prazo; passou dele (o detalhe
+   * demorou), o pedido vira pendência durável e a resposta sai — o tratamento segue em segundo plano. A folga até os 5 s cobre a
+   * rede e a gravação da pendência.
+   */
+  prazoDoAvisoMs = 3_000;
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     // forwardRef dos dois lados: DeliveryService também injeta este serviço
@@ -542,15 +579,19 @@ export class CardapioWebService {
     // O AGENDADO leva o início da janela (INT-R2-03): antes a consulta e o aviso gravavam `agendamento` nulo e o pedido ia
     // para a cozinha na hora — a janela ficava só no bruto.
     const agendado = agendamentoCardapioWeb(raw);
+    // O pedido que JÁ CHEGA CANCELADO (o irmão do INT-R4-15 no Cardápio Web; V20/ERR-746): entra SEM o aceite automático — a
+    // venda e a cozinha nunca abrem — e o cancelamento abaixo o encerra. Antes abria a comanda e mandava à cozinha primeiro.
+    const jaCancelado = mapStatusExterno(situacaoMaisNova(o, raw)) === 'cancelado';
     await this.delivery.ingest(tenantId, unidadeId, CANAL, raw, {
       taxaEntrega: Number(raw?.delivery_fee) || 0,
       trocoPara: raw?.payments?.[0]?.change_for ?? undefined,
       ...(agendado ? { agendamento: agendado } : {}),
+      ...(jaCancelado ? { naoAutoAceitar: true } : {}),
     });
     // O confirm no CW sai do fluxo do Regem (delivery.aceitar → statusBack). Aqui reflete a situação ATUAL do Cardápio Web —
     // a do detalhe, que é o retrato mais novo (INT-R3-02) —: o pedido que já está pronto/em rota/entregue/cancelado lá não fica
-    // preso em "em produção" aqui.
-    await this.aplicarSituacao(tenantId, unidadeId, id, situacaoMaisNova(o, raw));
+    // preso em "em produção" aqui. A revisão (o `updated_at` do lado escolhido) decide o caso da solicitação (INT-R4-03).
+    await this.aplicarSituacao(tenantId, unidadeId, id, situacaoMaisNova(o, raw), revisaoDaSituacao(o, raw));
     return 'entrou';
   }
 
@@ -561,18 +602,52 @@ export class CardapioWebService {
    *    anterior" (documentação): o pedido NÃO muda (nada de estorno) e abre o caso de cancelamento na central, como o check 6
    *    da Anota Aí; o cancelamento e o estorno só com `canceled`.
    *  · qualquer outra situação encerra a solicitação aberta (o Cardápio Web decidiu: cancelou ou voltou), DEPOIS do reflexo.
+   *  · o reflexo ADIADO (o servidor da loja ainda vai aceitar o pedido — V53) LANÇA `ReflexoAdiadoNoCardapioWeb` (INT-R4-02):
+   *    antes ele era tratado como aplicado — o aviso respondia 200, a consulta andava o cursor, nada ficava guardado, e depois do
+   *    aceite na loja o pedido ficava só "confirmado". Quem chama guarda a pendência do pedido.
+   *  · abrir e fechar o caso só valem com a REVISÃO (`revisaoMs`) mais nova que a guardada para o pedido (INT-R4-03): o aviso
+   *    mais velho que terminou por último não reabre o caso nem o fecha.
    */
-  private async aplicarSituacao(tenantId: string, unidadeId: string | null, orderId: string, bruto: unknown): Promise<void> {
+  private async aplicarSituacao(
+    tenantId: string,
+    unidadeId: string | null,
+    orderId: string,
+    bruto: unknown,
+    revisaoMs: number | null = null,
+  ): Promise<void> {
     const s = String(bruto ?? '').trim().toLowerCase();
     if (s === SOLICITACAO_DE_CANCELAMENTO_CW) {
-      const aberta = await this.abrirSolicitacaoDeCancelamento(tenantId, unidadeId, orderId);
+      const aberta = await this.abrirSolicitacaoDeCancelamento(tenantId, unidadeId, orderId, revisaoMs);
       this.logger.log(`CW pedido ${orderId} status='${s}' → sem mudança (cancelamento em andamento${aberta ? '; caso aberto na central' : ''})`);
       return;
     }
     const st = mapStatusExterno(bruto);
     this.logger.log(`CW pedido ${orderId} status='${s}' → ${st ?? 'fluxo normal'}`);
-    if (st) await this.delivery.refletirStatusExterno(tenantId, CANAL, orderId, st);
-    if (s) await this.fecharSolicitacaoDeCancelamento(tenantId, orderId);
+    if (st && (await this.delivery.refletirStatusExterno(tenantId, CANAL, orderId, st)) === 'adiado') throw new ReflexoAdiadoNoCardapioWeb(orderId);
+    if (s) await this.fecharSolicitacaoDeCancelamento(tenantId, orderId, revisaoMs);
+  }
+
+  /**
+   * A REVISÃO DO PEDIDO (INT-R4-03): grava em `integracao.config.revisaoDoPedidoCw[<pedido>]` a revisão do Cardápio Web —
+   * SÓ se for mais nova que a guardada — e devolve a linha quando gravou. Vai num `with` da MESMA instrução que abre ou fecha o
+   * caso: a trava da linha da integração ordena dois avisos do mesmo pedido, e o que perde relê a revisão nova e não faz nada.
+   * Gravação no nível do item (V82); a entrada de mais de 12 h sai na mesma gravação. A repetição (mesma revisão) não refaz.
+   */
+  private revisaoMaisNova(tenantId: string, orderId: string, revisaoMs: number) {
+    const corte = Date.now() - VALIDADE_DA_REVISAO_MS;
+    return sql`
+      update integracao
+         set config = jsonb_set(
+               coalesce(config, '{}'::jsonb), '{revisaoDoPedidoCw}',
+               coalesce((select jsonb_object_agg(e.k, e.v)
+                           from jsonb_each(case when jsonb_typeof(config -> 'revisaoDoPedidoCw') = 'object'
+                                                then config -> 'revisaoDoPedidoCw' else '{}'::jsonb end) as e(k, v)
+                          where jsonb_typeof(e.v) = 'number' and (e.v #>> '{}')::numeric > ${corte}::numeric), '{}'::jsonb)
+               || jsonb_build_object(${orderId}::text, ${Math.trunc(revisaoMs)}::bigint))
+       where tenant_id = ${tenantId}::uuid and canal = ${CANAL}
+         and coalesce(case when jsonb_typeof(config -> 'revisaoDoPedidoCw' -> ${orderId}::text) = 'number'
+                           then (config -> 'revisaoDoPedidoCw' ->> ${orderId}::text)::numeric end, -1) < ${Math.trunc(revisaoMs)}::numeric
+      returning id`;
   }
 
   /**
@@ -583,12 +658,20 @@ export class CardapioWebService {
    * abre o seguinte. Pedido já cancelado ou concluído, ou que não está no Regem: nada. Sem o telefone: a central lê o caso com
    * telefone e sem canal conhecido como WhatsApp (`canalDoCaso`) — o pedido ligado dá o contato.
    */
-  private async abrirSolicitacaoDeCancelamento(tenantId: string, unidadeId: string | null, orderId: string): Promise<boolean> {
+  private async abrirSolicitacaoDeCancelamento(
+    tenantId: string,
+    unidadeId: string | null,
+    orderId: string,
+    revisaoMs: number | null = null,
+  ): Promise<boolean> {
     const prefixo = `cancelamento:${orderId}:`;
     const mensagem =
       'Cardápio Web: cancelamento em andamento (pagamento online no cartão). O Cardápio Web confirma o cancelamento ou ' +
       'devolve o pedido à situação anterior — o Regem acompanha e fecha este caso sozinho. Até lá, não despache o pedido.';
+    // Com a revisão: só abre se esta solicitação for MAIS NOVA que a última situação do pedido (INT-R4-03), na mesma instrução.
+    const comRevisao = revisaoMs != null;
     const r: any = await this.db.execute(sql`
+      ${comRevisao ? sql`with rev as (${this.revisaoMaisNova(tenantId, orderId, revisaoMs!)})` : sql``}
       insert into atendimento_chamado (tenant_id, unidade_id, tipo, cliente, pedido_numero, pedido_id, mensagem, canal, externo_id)
       select pe.tenant_id, coalesce(pe.unidade_id, ${unidadeId}::uuid), 'cancelamento', pe.cliente_nome, pe.numero::text, pe.id,
              ${mensagem}, ${CANAL},
@@ -600,6 +683,7 @@ export class CardapioWebService {
          and not exists (select 1 from atendimento_chamado c
                           where c.tenant_id = pe.tenant_id and c.canal = ${CANAL} and starts_with(c.externo_id, ${prefixo})
                             and c.status = 'aberto')
+         ${comRevisao ? sql`and exists (select 1 from rev)` : sql``}
       on conflict (tenant_id, canal, externo_id) where externo_id is not null do nothing
       returning id`);
     const [row] = (r?.rows ?? r) as any[];
@@ -609,12 +693,19 @@ export class CardapioWebService {
     return true;
   }
 
-  /** O Cardápio Web decidiu (cancelou ou voltou à situação anterior): o caso da solicitação, se aberto, é resolvido. */
-  private async fecharSolicitacaoDeCancelamento(tenantId: string, orderId: string): Promise<void> {
+  /**
+   * O Cardápio Web decidiu (cancelou ou voltou à situação anterior): o caso da solicitação, se aberto, é resolvido. Com a revisão,
+   * só se esta situação for MAIS NOVA que a última do pedido (INT-R4-03) — e a revisão fica guardada mesmo sem caso aberto, para a
+   * solicitação mais velha que chegar depois não abrir um.
+   */
+  private async fecharSolicitacaoDeCancelamento(tenantId: string, orderId: string, revisaoMs: number | null = null): Promise<void> {
+    const comRevisao = revisaoMs != null;
     const r: any = await this.db.execute(sql`
+      ${comRevisao ? sql`with rev as (${this.revisaoMaisNova(tenantId, orderId, revisaoMs!)})` : sql``}
       update atendimento_chamado set status = 'resolvido', resolvido_em = now(), aguardando_desde = null
        where tenant_id = ${tenantId}::uuid and canal = ${CANAL} and starts_with(externo_id, ${`cancelamento:${orderId}:`})
          and status = 'aberto'
+         ${comRevisao ? sql`and exists (select 1 from rev)` : sql``}
       returning id`);
     for (const l of (r?.rows ?? r) as any[]) this.events?.emit('atendimento.mudou', { tenantId, id: l.id, motivo: 'resolveu' });
   }
@@ -662,10 +753,13 @@ export class CardapioWebService {
     }
   }
 
-  private async tirarPendente(integracaoId: string, orderId: string): Promise<void> {
+  // `seTentativas`: só tira se a pendência ainda tem essa contagem de tentativas (INT-R4-08 — a retirada em segundo plano não
+  // apaga a pendência que outro aviso ou o ciclo gravou depois).
+  private async tirarPendente(integracaoId: string, orderId: string, seTentativas?: number): Promise<void> {
     await this.db.execute(sql`
       update integracao set config = config #- array['pendentesDetalhe', ${String(orderId)}::text]
-       where id = ${integracaoId}::uuid and config -> 'pendentesDetalhe' ? ${String(orderId)}::text`);
+       where id = ${integracaoId}::uuid and config -> 'pendentesDetalhe' ? ${String(orderId)}::text
+         ${seTentativas != null ? sql`and (config -> 'pendentesDetalhe' -> ${String(orderId)}::text ->> 'tentativas') = ${String(seTentativas)}` : sql``}`);
   }
 
   /** Retoma as pendências vencidas (as mais antigas primeiro, até `PENDENCIAS_POR_CICLO`). Devolve quantas entraram. */
@@ -711,18 +805,35 @@ export class CardapioWebService {
   // Retorna quantos entraram e os que FALHARAM (detalhe indisponível ou erro ao gravar) — com falha, o poller não avança o
   // cursor e a lista volta no próximo ciclo (ERR-061); passadas 2 h, eles viram pendência antes de o cursor andar (INT-R1-14).
   // O pedido do iFood barrado (`barrarPedidoDoIfood`) não conta nem como entrou nem como falha: o cursor anda.
+  // O reflexo ADIADO pelo servidor da loja (INT-R4-02) vira pendência NA HORA (`integracaoId`): a situação fica guardada pelo id
+  // e é retomada a cada ciclo — também quando a lista vier vazia, depois do aceite na loja — e o cursor anda (antes ele andava
+  // sem guardar nada, e a mudança se perdia). Se a pendência não grava, conta como falha (o cursor fica).
   private async ingerirLista(
     tenantId: string,
     unidadeId: string | null,
     lite: any[],
+    integracaoId?: string,
   ): Promise<{ n: number; falhas: number; falharam: PedidoQueFalhou[] }> {
     let n = 0;
     const falharam: PedidoQueFalhou[] = [];
     for (const o of lite) {
+      const id = o?.id != null ? String(o.id).trim() : '';
+      const atualizadoEm = o?.updated_at != null ? String(o.updated_at) : null;
       try {
         if ((await this.ingerirUm(tenantId, unidadeId, o)) === 'entrou') n++;
       } catch (e: any) {
-        falharam.push({ id: o?.id != null ? String(o.id).trim() : '', atualizadoEm: o?.updated_at != null ? String(o.updated_at) : null, erro: erroCurto(e) });
+        if (e instanceof ReflexoAdiadoNoCardapioWeb && integracaoId && idDoPedidoCw(id)) {
+          try {
+            await this.marcarPendente(integracaoId, id, { origem: 'consulta', atualizadoEm, erro: erroCurto(e) });
+            this.logger.log(`pedido ${id}: ${erroCurto(e)} — guardado; retomado depois do aceite na loja`);
+            continue;
+          } catch (e2: any) {
+            if (e2 instanceof TetoDePendenciasDoCardapioWeb) this.avisarDoTeto(integracaoId, tenantId, 'consulta (reflexo adiado)');
+            falharam.push({ id, atualizadoEm, erro: erroCurto(e2) });
+            continue;
+          }
+        }
+        falharam.push({ id, atualizadoEm, erro: erroCurto(e) });
         this.logger.warn(`pedido ${o?.id}: ${erroCurto(e)} — volta no próximo ciclo`);
       }
     }
@@ -739,7 +850,7 @@ export class CardapioWebService {
     const lite = await this.listarDesde(tenantId, desde);
     // "Não li" não vira "nenhum pedido": a tela diz que o Cardápio Web não respondeu (V37).
     if (!lite) throw new ServiceUnavailableException('O Cardápio Web não respondeu à consulta dos pedidos. Tente de novo em instantes.');
-    const { n: ingeridos } = await this.ingerirLista(tenantId, unidadeId, lite);
+    const { n: ingeridos } = await this.ingerirLista(tenantId, unidadeId, lite, ig.id);
     this.logger.log(`puxarAgora tenant=${tenantId}: ${ingeridos}/${lite.length}`);
     return { total: lite.length, ingeridos };
   }
@@ -772,7 +883,7 @@ export class CardapioWebService {
     // Não leu (503, rede, corpo inválido): o cursor FICA e o poller conta a falha (INT-R1-14). O teto de 23 h do
     // `desdeMs` já impede a janela de passar do que o Cardápio Web aceita.
     if (!lite) throw new Error('o Cardápio Web não respondeu à consulta dos pedidos — cursor mantido');
-    const { n: daLista, falhas, falharam } = await this.ingerirLista(tenantId, unidadeId, lite);
+    const { n: daLista, falhas, falharam } = await this.ingerirLista(tenantId, unidadeId, lite, ig.id);
     const n = retomados + daLista;
     // Com falha, o cursor NÃO avança: a mesma janela é relida no próximo ciclo (o ingest é
     // idempotente). Antes avançava e o pedido que falhou só voltava se mudasse de status.
@@ -855,8 +966,29 @@ export class CardapioWebService {
     }
     const unidadeId = await this.unidadeDestino(alvo.tenantId, alvo.unidadeId ?? null);
     const tinhaPendencia = !!(alvo.config as any)?.pendentesDetalhe?.[id];
+    // O PRAZO DE 5 s DO CARDÁPIO WEB (INT-R4-08): antes o aviso esperava o detalhe inteiro (até o tempo do `fetchExterno`) — com
+    // o detalhe levando 6 s, o 200 saía aos 6,2 s, o aviso contava como falha e entrava nas retentativas (15 falhas pausam o
+    // webhook). Agora o tratamento corre até `prazoDoAvisoMs`; passou dele, o pedido vira PENDÊNCIA DURÁVEL (a mesma da
+    // consulta, com o teto) e a resposta 200 sai no prazo, dizendo `pendente`. O tratamento que já começou segue em segundo
+    // plano: deu certo → a pendência sai; o Cardápio Web diz que o pedido não existe (404/410) → a pendência sai; falhou → a
+    // pendência fica e o próximo ciclo do poller retoma pelo id. A pendência que não grava → 503, como antes (o canal repete).
+    const tentativa = this.ingerirUm(alvo.tenantId, unidadeId, { id }).then(
+      (r) => ({ feito: true as const, r }),
+      (e: any) => ({ feito: false as const, e }),
+    );
+    let relogio: ReturnType<typeof setTimeout> | undefined;
+    const noPrazo = await Promise.race([
+      tentativa,
+      new Promise<null>((ok) => {
+        relogio = setTimeout(() => ok(null), Math.max(0, this.prazoDoAvisoMs));
+        relogio.unref?.();
+      }),
+    ]);
+    if (relogio) clearTimeout(relogio);
+    if (noPrazo === null) return this.guardarAvisoForaDoPrazo(alvo, id, tentativa);
     try {
-      const r = await this.ingerirUm(alvo.tenantId, unidadeId, { id });
+      if (!noPrazo.feito) throw noPrazo.e;
+      const r = noPrazo.r;
       // Tratado pelo aviso: a pendência que existia (de um aviso ou de uma consulta de antes) sai. Se a retirada falhar, o
       // ciclo seguinte trata de novo (idempotente) e tira.
       if (tinhaPendencia) {
@@ -883,6 +1015,40 @@ export class CardapioWebService {
       this.logger.warn(`webhook CW pedido ${id}: não aplicado agora (${erroCurto(e)}) — guardado como pendência; o próximo ciclo retoma`);
       return { ok: true, situacao: 'pendente' };
     }
+  }
+
+  /**
+   * O aviso que passou do prazo (INT-R4-08): grava a pendência ANTES de responder (o teto e a falha da gravação → 503) e deixa o
+   * tratamento em curso terminar em segundo plano — a reação a ele só se liga DEPOIS de a pendência gravada, para a retirada
+   * nunca correr antes da gravação. Nunca rejeita o que fica em segundo plano (V3).
+   */
+  private async guardarAvisoForaDoPrazo(
+    alvo: { id: string; tenantId: string },
+    id: string,
+    tentativa: Promise<{ feito: true; r: 'entrou' | 'barrado' } | { feito: false; e: any }>,
+  ): Promise<RespostaDoAviso> {
+    let tentativas = 0;
+    try {
+      const pend = await this.marcarPendente(alvo.id, id, { origem: 'aviso', erro: `o detalhe passou de ${this.prazoDoAvisoMs} ms (prazo do aviso)` });
+      tentativas = Number(pend?.tentativas) || 0;
+    } catch (e2: any) {
+      if (e2 instanceof TetoDePendenciasDoCardapioWeb) this.avisarDoTeto(alvo.id, alvo.tenantId, `aviso do pedido ${id}`);
+      else this.logger.error(`webhook CW pedido ${id}: passou do prazo e a pendência não gravou (${erroCurto(e2)}) — 503, o Cardápio Web repete`);
+      throw new ServiceUnavailableException('O aviso do Cardápio Web não foi gravado. Tente de novo.');
+    }
+    void tentativa
+      .then(async (res) => {
+        if (res.feito || res.e instanceof PedidoInexistenteNoCardapioWeb) {
+          // Só a pendência que ESTE aviso gravou (a mesma contagem de tentativas): a que outro aviso ou o ciclo somou no meio fica.
+          await this.tirarPendente(alvo.id, id, tentativas);
+          this.logger.log(`webhook CW pedido ${id}: tratado depois do prazo do aviso${res.feito ? '' : ' (não existe no Cardápio Web)'} — a pendência saiu`);
+        } else {
+          this.logger.warn(`webhook CW pedido ${id}: não aplicado depois do prazo (${erroCurto(res.e)}) — a pendência fica; o próximo ciclo retoma`);
+        }
+      })
+      .catch((e: any) => this.logger.warn(`webhook CW pedido ${id}: a pendência não saiu depois do prazo (${erroCurto(e)}) — o próximo ciclo trata`));
+    this.logger.warn(`webhook CW pedido ${id}: o detalhe passou do prazo do aviso — guardado como pendência; 200 dentro do prazo`);
+    return { ok: true, situacao: 'pendente' };
   }
 
   // ===== Importador de catálogo (onboarding) =====
