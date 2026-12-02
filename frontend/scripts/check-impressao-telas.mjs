@@ -245,6 +245,17 @@ try {
     assert.match(tela, /e\.status === 409 && e\.code === 'IMPRESSORA_NAO_SERVE'/);
   });
 
+  // ===== Rodada 6 (01/12/2026) =====
+  // IMP-R6-07: a impressora da etapa do KDS (o ticket = a via de produção) era escolhida entre TODAS as da loja — a etiquetadora
+  // ZPL/EPL recebia a ficha em ESC/POS. A tela oferece só as que servem (o servidor recusa as outras com a mesma regra).
+  caso('IMP-R6-07: o "Impressora de destino" do KDS só oferece as que imprimem a via de produção', () => {
+    const tela = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
+    assert.match(tela, /import \{ impressoraServeAoDocumento \} from '@\/lib\/documento-da-impressora';/);
+    assert.match(tela, /const impressoras = ativos\.filter\(\(e\) => e\.tipo === 'impressora' && daUnidade\(e\) && impressoraServeAoDocumento\('producao', e\.linguagemEtiqueta\)\);/);
+    const { impressoraServeAoDocumento: serve } = docImp;
+    assert.deepEqual(['escpos', 'zpl', 'epl', null].map((l) => serve('producao', l)), [true, false, false, true]);
+  });
+
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

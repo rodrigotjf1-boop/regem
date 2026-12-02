@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { ProducaoPedidoService } from './producao-pedido.service';
+import { EquipamentoService } from '../equipamento/equipamento.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -139,5 +140,88 @@ descrever('Impressão — rodada 6 da auditoria (Postgres)', () => {
     const f = (await fichasDe(tirado.cmd))[0];
     expect(naFicha(f, 'Burger Prova')).toBe(0);
     expect(naFicha(f, 'Coca Prova')).toBe(1);
+  });
+
+  // ── IMP-R6-07 ──
+  describe('IMP-R6-07: a ficha de produção não vai para a etiquetadora ZPL/EPL', () => {
+    const [ZPL, EPL, ESC] = Array.from({ length: 3 }, () => randomUUID());
+    const [S_ZPL, S_MISTO] = Array.from({ length: 2 }, () => randomUUID());
+    let equip: EquipamentoService;
+    const impressora = (id: string, nome: string, linguagem: string, setor: string | null = null) =>
+      q(
+        `insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, ativo, host, linguagem_etiqueta, faz_etiqueta, faz_cupom, faz_producao, setor_id)
+         values ($1,$2,$3,$4,$5,'impressora',true,'10.0.0.20',$6,$7,$8,$8,$9)`,
+        [id, T, U, nome, 'tok-' + id, linguagem, linguagem !== 'escpos', linguagem === 'escpos', setor],
+      );
+    const despacho = async (impressoraDestino: string | null) => {
+      const id = randomUUID();
+      await q(
+        `insert into equipamento (id, tenant_id, unidade_id, nome, token, tipo, ativo, escopo, imprime_ao_avancar, imprime_no_status, impressora_destino_id)
+         values ($1,$2,$3,$4,$5,'kds',true,'despacho',true,'pronto',$6)`,
+        [id, T, U, 'Despacho ' + id.slice(0, 4), 'tok-' + id, impressoraDestino],
+      );
+      return id;
+    };
+    const situacao = async (id: string) => (await q(`select status from producao_pedido where id = $1`, [id]))[0].status as string;
+    const fichasNa = async (cmd: string) =>
+      (await q(`select equipamento_id as imp, left(conteudo, 2) as ini from impressao_job where tenant_id = $1 and comanda_id = $2 and via = 'producao'`, [T, cmd]));
+
+    beforeAll(async () => {
+      equip = new EquipamentoService(db, { registrar: async () => undefined } as any);
+      for (const [id, nome] of [[S_ZPL, 'Etiquetas'], [S_MISTO, 'Chapa']]) await q(`insert into setor (id, tenant_id, unidade_id, nome) values ($1,$2,$3,$4)`, [id, T, U, nome]);
+      await impressora(ZPL, 'Zebra', 'zpl', S_ZPL);
+      await impressora(EPL, 'Argox', 'epl');
+      await impressora(ESC, 'Bobina da cozinha', 'escpos', S_MISTO);
+      // O setor misto tem a Zebra cadastrada ANTES da bobina: a do setor que serve é a bobina.
+      await q(`update equipamento set setor_id = $2, created_at = now() - interval '1 day' where id = $1`, [EPL, S_MISTO]);
+    });
+    it('IMP-R6-07: a configuração recusa a etiquetadora (ZPL e EPL) como impressora da etapa; a de bobina passa', async () => {
+      const k = await despacho(null);
+      for (const [id, lingua] of [[ZPL, 'ZPL'], [EPL, 'EPL']]) {
+        // Antes: aceitava e gravava a etiquetadora como destino do ticket.
+        await expect(equip.setImpressaoEtapa(T, k, { imprimeAoAvancar: true, imprimeNoStatus: 'pronto', impressoraDestinoId: id })).rejects.toMatchObject({
+          status: 400,
+          response: { code: 'IMPRESSORA_NAO_SERVE', message: expect.stringContaining(`etiquetadora (${lingua}) e não imprime a via de produção`) },
+        });
+      }
+      expect((await q(`select impressora_destino_id as d from equipamento where id = $1`, [k]))[0].d).toBeNull();
+      await expect(equip.setImpressaoEtapa(T, k, { imprimeAoAvancar: true, imprimeNoStatus: 'pronto', impressoraDestinoId: ESC })).resolves.toMatchObject({
+        impressoraDestinoId: ESC,
+      });
+      // O KDS NOVO já com a etiquetadora também é recusado.
+      await expect(
+        equip.criar(T, ATOR.id, 'gerente', { tipo: 'kds', nome: 'KDS novo', unidadeId: U, imprimeAoAvancar: true, imprimeNoStatus: 'pronto', impressoraDestinoId: ZPL } as any),
+      ).rejects.toMatchObject({ status: 400, response: { code: 'IMPRESSORA_NAO_SERVE' } });
+    });
+
+    it('IMP-R6-07: o despacho com a etapa já configurada na ZPL/EPL recusa (409), o pedido fica como estava e nenhuma ficha é gravada', async () => {
+      for (const imp of [ZPL, EPL]) {
+        const k = await despacho(imp); // configurado ANTES (o cadastro antigo aceitava)
+        const v = await pedidoNoDespacho([{ itens: [{ linha: randomUUID(), descricao: 'Burger Prova' }] }], k);
+        // Antes: { ok: true } — a etapa confirmada e a ficha ESC/POS pendente na etiquetadora.
+        await expect(svc.acaoDespacho(T, ATOR as any, k, { comandaId: v.cmd, acao: 'pronto' }, U)).rejects.toMatchObject({
+          status: 409,
+          response: { code: 'IMPRESSORA_NAO_SERVE', message: expect.stringMatching(/não imprime a via de produção.*Equipamentos › Configurar/) },
+        });
+        expect(await situacao(v.ids[0])).toBe('recebido');
+        expect(await fichasNa(v.cmd)).toEqual([]);
+      }
+      // O controle: a de bobina imprime a ficha (ESC/POS) e a etapa anda.
+      const k = await despacho(ESC);
+      const v = await pedidoNoDespacho([{ itens: [{ linha: randomUUID(), descricao: 'Burger Prova' }] }], k);
+      await expect(svc.acaoDespacho(T, ATOR as any, k, { comandaId: v.cmd, acao: 'pronto' }, U)).resolves.toMatchObject({ ok: true });
+      expect((await fichasNa(v.cmd)).map((f: any) => f.imp)).toEqual([ESC]);
+    });
+
+    it('IMP-R6-07: sem impressora escolhida, a do setor é a primeira que SERVE; o setor só com etiquetadora recusa', async () => {
+      const k = await despacho(null);
+      const misto = await pedidoNoDespacho([{ itens: [{ linha: randomUUID(), descricao: 'Burger Prova' }] }], k, S_MISTO);
+      await expect(svc.acaoDespacho(T, ATOR as any, k, { comandaId: misto.cmd, acao: 'pronto' }, U)).resolves.toMatchObject({ ok: true });
+      expect((await fichasNa(misto.cmd)).map((f: any) => f.imp)).toEqual([ESC]); // antes: a Argox (a 1ª do setor)
+      const soEtiqueta = await pedidoNoDespacho([{ itens: [{ linha: randomUUID(), descricao: 'Burger Prova' }] }], k, S_ZPL);
+      await expect(svc.acaoDespacho(T, ATOR as any, k, { comandaId: soEtiqueta.cmd, acao: 'pronto' }, U)).rejects.toMatchObject({ status: 409 });
+      expect(await situacao(soEtiqueta.ids[0])).toBe('recebido');
+      expect(await fichasNa(soEtiqueta.cmd)).toEqual([]);
+    });
   });
 });

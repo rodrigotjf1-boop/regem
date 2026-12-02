@@ -4535,9 +4535,21 @@ export class ProducaoPedidoService {
         new Logger('KDS').warn(`ticket da etapa: a impressora escolhida no KDS ${k.id} não está ligada nesta loja — usando a do setor`);
         alvo = null;
       }
+      // IMP-R6-07 (auditoria da Impressão, rodada 6, 01/12/2026): a ficha de produção é texto ESC/POS. A impressora da etapa já
+      // configurada como etiquetadora ZPL/EPL recebia a ficha (o despacho confirmava a etapa e o PC mandava ESC/POS à Zebra). A
+      // reimpressão já conferia a matriz documento × linguagem; a criação da ficha não. Agora a escolhida que não serve RECUSA a
+      // etapa (409, nada muda — a ficha é preparada antes da transação) com o motivo e onde trocar; a padrão do setor é a 1ª
+      // que serve — só as que não servem, a mesma recusa.
+      if (alvo) {
+        const [escolhida] = await this.db
+          .select({ nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+          .from(equipamento)
+          .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, alvo)));
+        if (escolhida && !impressoraServeAoDocumento('producao', escolhida.linguagemEtiqueta)) throw this.fichaSemImpressoraQueServe(escolhida);
+      }
       if (!alvo && p.setorId) {
-        const [padrao] = await this.db
-          .select({ id: equipamento.id })
+        const doSetor = await this.db
+          .select({ id: equipamento.id, nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
           .from(equipamento)
           .where(
             and(
@@ -4548,8 +4560,11 @@ export class ProducaoPedidoService {
               lojaOuRede(p.unidadeId),
             ),
           )
-          .limit(1);
-        alvo = padrao?.id ?? null;
+          .orderBy(equipamento.createdAt, equipamento.id)
+          .limit(50);
+        const serve = doSetor.find((i) => impressoraServeAoDocumento('producao', i.linguagemEtiqueta));
+        if (!serve && doSetor.length) throw this.fichaSemImpressoraQueServe(doSetor[0]);
+        alvo = serve?.id ?? null;
       }
       if (!alvo || jaGravadas.has(alvo)) continue;
       jaGravadas.add(alvo);
@@ -4565,6 +4580,15 @@ export class ProducaoPedidoService {
       });
     }
     return fichas;
+  }
+
+  /** A recusa da etapa cuja ficha iria para uma etiquetadora (IMP-R6-07): 409 com o motivo e onde trocar; o cartão não anda. */
+  private fichaSemImpressoraQueServe(imp: { nome: string | null; linguagemEtiqueta: string | null }) {
+    return new ConflictException({
+      statusCode: 409,
+      code: 'IMPRESSORA_NAO_SERVE',
+      message: `${motivoDaImpressoraQueNaoServe('producao', imp.nome, imp.linguagemEtiqueta)} O cartão não avançou: troque a impressora de destino deste KDS em Equipamentos › Configurar.`,
+    });
   }
 
   // PDV (atendente) cancela o pedido em produção e avisa o KDS. Respeita a janela.
