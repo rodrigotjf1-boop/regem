@@ -30,6 +30,14 @@ describe('o contato do cliente da 99', () => {
     expect(contatoDa99(null)).toEqual({ celular: null, virtual: null, localizador: null });
   });
 
+  it('a retirada da doc: só o número virtual de 8 dígitos (4020…) e sem o phone — o número nacional, sem DDD nem país', () => {
+    expect(contatoDa99({ receive_address: { calling_code: '+55', virtual_phone_number: '40202499', locator: '' } })).toEqual({
+      celular: null,
+      virtual: '40202499',
+      localizador: null,
+    });
+  });
+
   it('o código do país com ou sem o "+" (e sem ele, o do Brasil); o raw guardado como texto também', () => {
     expect(contatoDa99({ receive_address: { ...ATE_30_11, calling_code: '55' } }).celular).toBe('+55 21987654321');
     expect(contatoDa99({ receive_address: { ...ATE_30_11, calling_code: undefined } }).celular).toBe('+55 21987654321');
