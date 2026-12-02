@@ -3632,7 +3632,7 @@ export class ProducaoPedidoService {
       .select()
       .from(producaoPedido)
       .where(and(eq(producaoPedido.tenantId, a.tenantId), eq(producaoPedido.comandaId, a.comandaId)))
-      .orderBy(producaoPedido.criadoEm)
+      .orderBy(producaoPedido.criadoEm, producaoPedido.id) // a mesma ordem da retirada pelo PDV (KDS-R6-02): sem impasse
       .for('update');
 
     // 1. O que sai.
@@ -4865,61 +4865,71 @@ export class ProducaoPedidoService {
   }
 
   // Item removido de uma comanda aberta (PDV): marca o item nos pedidos de
-  // produção como 'removido' e cancela o pedido se ficar sem itens. Avisa o KDS.
-  async removerItemComanda(tenantId: string, comandaItemId: string) {
-    const itens = await this.db
-      .select({ id: producaoPedidoItem.id, pedidoId: producaoPedidoItem.pedidoId })
+  // produção como 'removido' e cancela o pedido se ficar sem itens.
+  // NA TRANSAÇÃO DE QUEM TIRA (auditoria do KDS, rodada 6 — KDS-R6-02): o PDV apagava a linha da venda, gravava, e só depois
+  // mexia na cozinha — uma interrupção no meio deixava zero linhas na comanda, a linha viva no cartão em preparo, e a
+  // repetição recebia 404 (o item já não existia). Agora `db` = a transação do PDV: a linha sai da venda e do cartão juntas,
+  // ou nada muda (e repetir tira de novo). Os cartões ficam presos na ordem da alteração do pedido (criação, id) antes de
+  // mexer nos itens. Devolve os avisos às telas, que quem chama emite DEPOIS do commit (`emitirNovos`). Idempotente: o
+  // item já removido não muda nada.
+  async removerItemComanda(tenantId: string, comandaItemId: string, db: any = this.db): Promise<any[]> {
+    const alvo: { pedidoId: string }[] = await db
+      .select({ pedidoId: producaoPedidoItem.pedidoId })
       .from(producaoPedidoItem)
       .where(
         and(
           eq(producaoPedidoItem.tenantId, tenantId),
           eq(producaoPedidoItem.comandaItemId, comandaItemId),
+          ne(producaoPedidoItem.status, 'removido'),
         ),
       );
-    if (!itens.length) return;
-    await this.db
+    if (!alvo.length) return [];
+    const cartoes: any[] = await db
+      .select()
+      .from(producaoPedido)
+      .where(and(eq(producaoPedido.tenantId, tenantId), inArray(producaoPedido.id, [...new Set(alvo.map((i) => i.pedidoId))])))
+      .orderBy(producaoPedido.criadoEm, producaoPedido.id)
+      .for('update');
+    await db
       .update(producaoPedidoItem)
       .set({ status: 'removido' })
       .where(
         and(
           eq(producaoPedidoItem.tenantId, tenantId),
           eq(producaoPedidoItem.comandaItemId, comandaItemId),
+          ne(producaoPedidoItem.status, 'removido'),
         ),
       );
-    const pedidoIds = [...new Set(itens.map((i) => i.pedidoId))];
-    for (const pedidoId of pedidoIds) {
-      const restam: any = await this.db.execute(sql`
+    const eventos: any[] = [];
+    for (const ped of cartoes) {
+      const restam: any = await db.execute(sql`
         select count(*)::int as n from producao_pedido_item
-        where pedido_id = ${pedidoId} and status <> 'removido'
+        where pedido_id = ${ped.id} and status <> 'removido'
       `);
       const n = Number((restam.rows ?? restam)[0].n);
-      const [ped] = await this.db
-        .select()
-        .from(producaoPedido)
-        .where(eq(producaoPedido.id, pedidoId));
-      if (!ped) continue;
       if (n === 0 && ped.status !== 'cancelado') {
-        await this.db
+        await db
           .update(producaoPedido)
           .set({ status: 'cancelado', canceladoEm: new Date() })
-          .where(eq(producaoPedido.id, pedidoId));
+          .where(eq(producaoPedido.id, ped.id));
       } else if (n > 0 && !['cancelado', 'entregue'].includes(ped.status)) {
         // Sobrou item: o removido sai da lista do cartão (comItens) e o cartão mostra "Alterado" — quem já começou a
         // fazer precisa perceber a mudança. Mesma marca do pedido de canal alterado (aplicarAlteracaoNaCozinha, mig 362).
-        await this.db
+        await db
           .update(producaoPedido)
           .set({ obs: 'ALTERADO' })
-          .where(eq(producaoPedido.id, pedidoId));
+          .where(eq(producaoPedido.id, ped.id));
       }
-      this.events?.emit('producao.evento', {
+      eventos.push({
         tenantId,
         unidadeId: ped.unidadeId,
         setorId: ped.setorId,
         destinoEquipamentoId: ped.destinoEquipamentoId,
-        pedidoId,
+        pedidoId: ped.id,
         tipo: n === 0 ? 'cancelado' : 'status',
       });
     }
+    return eventos;
   }
 
   // ===== Config (gerência/presidente) =====

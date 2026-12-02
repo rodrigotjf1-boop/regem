@@ -227,4 +227,61 @@ descrever('KDS — rodada 6: tipo vigente e retirada do PDV (Postgres)', () => {
       leituras.add(((await svc.filaKds(T, { unidadeId: U, equipamentoId: CHAPA, canal: 'todos' })) as any).pedidos.find((c: any) => c.id === id2).tipoMudou.para);
     expect([...leituras]).toEqual([a > b ? 'entrega' : 'retirada']); // o maior id, em toda leitura
   });
+
+  // ── KDS-R6-02 ──
+  it('KDS-R6-02: o gerente tira a única linha da comanda aberta e cai antes do KDS — nada fica pela metade; repetir tira da venda e da cozinha', async () => {
+    const cmd = (await q(`insert into comanda (tenant_id, unidade_id, status, senha, senha_prefixo) values ($1,$2,'aberta',801,'B') returning id`, [T, U]))[0].id as string;
+    const item = (await q(`insert into comanda_item (tenant_id, comanda_id, descricao, quantidade, preco_unitario) values ($1,$2,'Burger',1,20) returning id`, [T, cmd]))[0]
+      .id as string;
+    await db.transaction((tx: any) =>
+      svc.criarPedidos(tx, { tenantId: T, unidadeId: U, comandaId: cmd, origem: 'comanda', senha: 801, senhaPrefixo: 'B', setorId: null }, [
+        { produto: p.burger, descricao: 'Burger', quantidade: 1, comandaItemId: item, opcaoIds: [] } as any,
+      ]),
+    );
+    const [card] = await q(`select id from producao_pedido where comanda_id = $1`, [cmd]);
+    await svc.avancar(T, ATOR.id, card.id, undefined, CHAPA, 'recebido'); // em preparo
+    eventos.length = 0;
+    const linhasNaVenda = async () => (await q(`select count(*)::int as n from comanda_item where comanda_id = $1`, [cmd]))[0].n;
+    const vivasNaCozinha = async () =>
+      (await q(`select count(*)::int as n from producao_pedido_item where pedido_id = $1 and status <> 'removido'`, [card.id]))[0].n;
+    const situacao = async () => (await q(`select status from producao_pedido where id = $1`, [card.id]))[0].status;
+    // a interrupção antes da atualização do KDS (a 1ª vez)
+    const original = svc.removerItemComanda.bind(svc);
+    (svc as any).removerItemComanda = async () => {
+      (svc as any).removerItemComanda = original;
+      throw new Error('queda antes do KDS (teste)');
+    };
+    try {
+      await expect(vendas.removerItem(T, ATOR.id, 'gerente', item, 'cliente desistiu')).rejects.toThrow(/queda antes do KDS/);
+    } finally {
+      (svc as any).removerItemComanda = original;
+    }
+    // Antes: 0 linhas na venda, 1 viva na cozinha e o cartão em preparo — e a repetição dava 404.
+    expect(await linhasNaVenda()).toBe(1);
+    expect(await vivasNaCozinha()).toBe(1);
+    expect(await situacao()).toBe('preparo');
+    expect(eventos).toEqual([]); // nada avisado de uma gravação que não aconteceu
+    // a repetição: tira da venda e da cozinha juntas; a comanda segue aberta
+    await expect(vendas.removerItem(T, ATOR.id, 'gerente', item, 'cliente desistiu')).resolves.toEqual({ ok: true });
+    expect(await linhasNaVenda()).toBe(0);
+    expect(await vivasNaCozinha()).toBe(0);
+    expect(await situacao()).toBe('cancelado');
+    expect((await q(`select status from comanda where id = $1`, [cmd]))[0].status).toBe('aberta');
+    expect(eventos.filter((e) => e.nome === 'producao.evento').map((e) => e.dados.tipo)).toEqual(['cancelado']); // depois do commit
+    // controle: sobra item no cartão — o cartão fica, com o aviso de alterado
+    const cmd2 = (await q(`insert into comanda (tenant_id, unidade_id, status, senha, senha_prefixo) values ($1,$2,'aberta',802,'B') returning id`, [T, U]))[0].id as string;
+    const [i1, i2] = [
+      (await q(`insert into comanda_item (tenant_id, comanda_id, descricao) values ($1,$2,'Burger') returning id`, [T, cmd2]))[0].id,
+      (await q(`insert into comanda_item (tenant_id, comanda_id, descricao) values ($1,$2,'Burger 2') returning id`, [T, cmd2]))[0].id,
+    ];
+    await db.transaction((tx: any) =>
+      svc.criarPedidos(tx, { tenantId: T, unidadeId: U, comandaId: cmd2, origem: 'comanda', senha: 802, senhaPrefixo: 'B', setorId: null }, [
+        { produto: p.burger, descricao: 'Burger', quantidade: 1, comandaItemId: i1, opcaoIds: [] } as any,
+        { produto: p.burger, descricao: 'Burger 2', quantidade: 1, comandaItemId: i2, opcaoIds: [] } as any,
+      ]),
+    );
+    await vendas.removerItem(T, ATOR.id, 'gerente', i1, 'trocou');
+    const [c2] = await q(`select status, obs from producao_pedido where comanda_id = $1`, [cmd2]);
+    expect(c2).toEqual({ status: 'recebido', obs: 'ALTERADO' });
+  });
 });
