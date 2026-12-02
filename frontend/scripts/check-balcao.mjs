@@ -662,10 +662,16 @@ try {
     const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
     const i = pagina.indexOf('async function finalizar(');
     const fin = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    // (Rodada 14: o aviso é montado num lugar só, `avisarSemVenda` — o 409 do servidor e a consulta da tela o usam.)
     assert.match(
       fin,
-      /if \(code === 'TEF_COBRANCA_SEM_VENDA' && Array\.isArray\(detalhes\?\.cobrancas\)\) \{[\s\S]{0,200}modo: 'sem-venda'[\s\S]{0,600}semVenda: detalhes\.cobrancas\.map\(/,
+      /if \(code === 'TEF_COBRANCA_SEM_VENDA' && Array\.isArray\(detalhes\?\.cobrancas\)\) avisarSemVenda\(detalhes\.cobrancas, pagamentos\);/,
       'o 409 da cobrança sem venda não abre o aviso com a lista',
+    );
+    assert.match(
+      pagina,
+      /function avisarSemVenda\(cobrancas: any\[\], pagamentos\?: PagamentoDaVenda\[\]\) \{[\s\S]{0,200}modo: 'sem-venda'[\s\S]{0,600}semVenda: cobrancas\.map\(/,
+      'o aviso da cobrança sem venda não leva a lista',
     );
     // Nada do caminho antigo: nem a escolha do operador no corpo da criação, nem o modo do diálogo, nem a resposta extra.
     for (const resto of ['usarAnterior', 'anterioresConferidas', 'TEF_CONFERIR_ANTERIOR', "modo: 'anterior'", 'opcoes?.anterior', '...(extra'])
@@ -711,8 +717,11 @@ try {
       /api\.tefCancelar\(pag\.id, \{ soPendente: true \}\)\.catch\(\(\) => null\);\s*pararSeSemVenda\(c && !c\.cancelado \? c : null\);/,
       'o tempo esgotado com `cancelado: false` numa sem venda vira espera',
     );
-    assert.match(cobrar, /if \(!cobrancaSemVenda\(x\)\) return;\s*mudar\(null\);\s*throw Object\.assign\(/);
-    assert.match(cobrar, /code: 'TEF_COBRANCA_SEM_VENDA',\s*details: \{\s*cobrancas: \[\{ id: x\.id, valor: Number\(x\.valor\), forma: x\.forma, status: x\.status, criadoEm: x\.criadoEm, nsu: x\.nsu \?\? null \}\]/);
+    // (Rodada 14: o erro sai de `erroDaCobrancaSemVenda`, o mesmo da consulta da sessão restaurada.)
+    assert.match(cobrar, /if \(!cobrancaSemVenda\(x\)\) return;\s*mudar\(null\);\s*throw erroDaCobrancaSemVenda\(\[resumoDaSemVenda\(x\)\]\);/);
+    const erro = b.erroDaCobrancaSemVenda([b.resumoDaSemVenda({ id: 't-1', valor: '25.90', forma: 'debito', status: 'pendente', criadoEm: 'x', nsu: null })]);
+    assert.equal(erro.code, 'TEF_COBRANCA_SEM_VENDA');
+    assert.deepEqual(erro.details.cobrancas, [{ id: 't-1', valor: 25.9, forma: 'debito', status: 'pendente', criadoEm: 'x', nsu: null }]);
     // V74 — o corpo da criação × o que a porta aceita.
     const porta = lerSemCRLF(join(raiz, '..', '..', '..', 'backend', 'src', 'modules', 'tef', 'porta-do-tef.ts'));
     const inicio = porta.indexOf('export const CAMPOS_DA_PORTA');
@@ -744,6 +753,66 @@ try {
     n++;
     console.log('  ✓ FIN-R13: a sem venda para o PDV na criação, na consulta e no tempo esgotado; o que o PDV e o painel mandam cabe na porta do TEF');
   }
+
+  // Rodada 14 — FIN-R14-05: o PDV com a SESSÃO RESTAURADA (o pedido volta do recarregar em "Em espera" com as cobranças) consulta cada
+  // cobrança por id ou pela chave. Quando o servidor devolve uma cobrança SEM VENDA (pendente ou processando), o aviso era só o genérico
+  // "pagamento sem resposta"; agora ela sai da lista e abre o mesmo aviso do painel TEF da criação — nos dois caminhos.
+  await (async () => {
+    // Só a linha do servidor (com o campo `chaveVenda`, mesmo nulo) é a sem venda; o objeto sem o campo não é.
+    assert.equal(b.cobrancaSemVenda({}), false);
+    assert.equal(b.cobrancaSemVenda({ id: 't', status: 'aprovado' }), false);
+    const semVenda = (id, status) => ({ id, status, chaveVenda: null, comandaId: null, valor: '25.90', forma: 'debito', criadoEm: '2026-12-01T10:00:00Z', nsu: null });
+    const moderna = (id, status) => ({ id, status, chaveVenda: 'v-1', comandaId: null, valor: '20.00', forma: 'credito' });
+    for (const status of ['pendente', 'processando']) {
+      // Por ID (a sessão guardou o id da cobrança).
+      const porId = async (id) => (id === 't-sv' ? semVenda(id, status) : moderna(id, 'aprovado'));
+      const lista1 = await b.conferirCobrancasDaVenda(
+        [
+          { id: 't-mod', chave: 'v-1:p0:aaaa', parte: 0, centavos: 2000, formaId: 'f-c', situacao: 'aprovado' },
+          { id: 't-sv', chave: 'v-1:p1:bbbb', parte: 1, centavos: 2590, formaId: 'f-d', situacao: 'desconhecida' },
+        ],
+        porId,
+        async () => ({ cobranca: null }),
+      );
+      assert.deepEqual(lista1.map((c) => [c.id, c.situacao, !!c.semVenda]), [['t-mod', 'aprovado', false], ['t-sv', 'desconhecida', true]], `por id (${status})`);
+      assert.deepEqual(lista1[1].semVenda, { id: 't-sv', valor: 25.9, forma: 'debito', status, criadoEm: '2026-12-01T10:00:00Z', nsu: null });
+      // Pela CHAVE (a resposta da criação se perdeu: a sessão só tem a chave).
+      const lista2 = await b.conferirCobrancasDaVenda(
+        [{ id: '', chave: 'v-1:p1:cccc', parte: 1, centavos: 2590, formaId: 'f-d', situacao: 'desconhecida' }],
+        async () => null,
+        async () => ({ cobranca: semVenda('t-sv2', status) }),
+      );
+      assert.deepEqual(lista2.map((c) => [c.id, !!c.semVenda]), [['t-sv2', true]], `pela chave (${status})`);
+    }
+    // A cancelada ou negada sem venda sai como sempre (não é aviso).
+    const lista3 = await b.conferirCobrancasDaVenda(
+      [{ id: 't-c', parte: 0, centavos: 100, formaId: 'f', situacao: 'desconhecida' }],
+      async (id) => semVenda(id, 'cancelado'),
+      async () => ({ cobranca: null }),
+    );
+    assert.deepEqual(lista3, []);
+    // A tela: a conferência tira a sem venda da lista (e da sessão da aba) e levanta o mesmo erro da criação; o recebimento e o
+    // descarte do pedido abrem o aviso do painel TEF.
+    const pagina = lerSemCRLF(join(raiz, '..', 'app', 'pdv', 'page.tsx'));
+    const i = pagina.indexOf('async function conferirCobrancas(');
+    const conferir = pagina.slice(i, pagina.indexOf('\n  }\n', i));
+    assert.match(
+      conferir,
+      /const semVenda = lista\.filter\(\(c\) => c\.semVenda\);\s*tefRef\.current = lista\.filter\(\(c\) => !c\.semVenda\);\s*mexeuNoRecebimento\(\);\s*if \(semVenda\.length\) throw erroDaCobrancaSemVenda\(semVenda\.map\(\(c\) => c\.semVenda!\)\);/,
+      'a consulta da sessão restaurada não para na sem venda',
+    );
+    const f = pagina.indexOf('async function finalizar(');
+    const fin = pagina.slice(f, pagina.indexOf('\n  }\n', f));
+    assert.match(fin, /planoDaMaquininha\(tefRef\.current\.length \? await conferirCobrancas\(\) : \[\], partes\)/, 'o recebimento não consulta pela conferência');
+    assert.match(fin, /if \(code === 'TEF_COBRANCA_SEM_VENDA' && Array\.isArray\(detalhes\?\.cobrancas\)\) avisarSemVenda\(detalhes\.cobrancas, pagamentos\);/);
+    assert.match(
+      pagina,
+      /restantes = tefRef\.current\.length \? await conferirCobrancas\(\) : \[\];\s*\} catch \(e\) \{[\s\S]{0,200}if \(\(e as any\)\?\.code === 'TEF_COBRANCA_SEM_VENDA'\) \{\s*avisarSemVenda\(\(e as any\)\.details\.cobrancas\);/,
+      'o descarte do pedido não abre o aviso da sem venda',
+    );
+    n++;
+    console.log('  ✓ FIN-R14-05: a sessão restaurada (por id e pela chave) que acha a cobrança sem venda abre o aviso do painel TEF, não o genérico');
+  })();
 
   console.log(`\ncheck:balcao — ${n} grupos de casos, todos certos.`);
 } finally {

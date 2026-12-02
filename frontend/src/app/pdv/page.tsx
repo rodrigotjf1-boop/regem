@@ -8,7 +8,7 @@ import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { dataHoraNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { rotuloSenha } from '@/lib/senha';
 import { textosDasEscolhas } from '@/lib/adicionais';
-import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
+import { SEM_CATEGORIA, buscarProdutos, categoriasDoBalcao, centavos, chaveDaCobranca, chaveDoItem, cobrancaSemVenda, conferirCobrancasDaVenda, erroDaCobrancaSemVenda, donoDoRecebimento, formaDaMaquininha, guardarRecebimentos, juntarCobrancasDoServidor, notasSugeridas, partesForaQuePedemGestor, partesSemMaquininhaParaConfirmar, planoDaMaquininha, planoDoRecebidoFora, recebimentosGuardados, resumoDaSemVenda, sessaoDaAba, vaiAMaquininha, valorDigitado, type CobrancaDaMaquininha, type RecebidoFora } from '@/lib/balcao';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { centavosDaLinha, totalDaVenda } from '@/lib/total-da-venda';
@@ -331,17 +331,7 @@ export default function PdvPage() {
     const pararSeSemVenda = (x: any) => {
       if (!cobrancaSemVenda(x)) return;
       mudar(null);
-      throw Object.assign(
-        new Error(
-          'Há cobrança na maquininha de antes da atualização do sistema, sem venda ligada. Um gestor confere em Financeiro › TEF / maquininha. Nada foi cobrado agora.',
-        ),
-        {
-          code: 'TEF_COBRANCA_SEM_VENDA',
-          details: {
-            cobrancas: [{ id: x.id, valor: Number(x.valor), forma: x.forma, status: x.status, criadoEm: x.criadoEm, nsu: x.nsu ?? null }],
-          },
-        },
-      );
+      throw erroDaCobrancaSemVenda([resumoDaSemVenda(x)]);
     };
     pararSeSemVenda(pag);
     mudar({ id: pag.id });
@@ -390,12 +380,37 @@ export default function PdvPage() {
   async function conferirCobrancas(): Promise<CobrancaDaMaquininha[]> {
     const lista = await conferirCobrancasDaVenda(
       tefRef.current,
-      (id) => api.tefGet(id),
-      (chave) => api.tefPorChave(chave),
+      (id) => api.tefGet(id) as Promise<any>,
+      (chave) => api.tefPorChave(chave) as Promise<any>,
     );
-    tefRef.current = lista;
+    // A SESSÃO RESTAURADA (FIN-R14-05, rodada 14): a consulta (por id ou pela chave) devolveu uma cobrança SEM VENDA — ela não é desta
+    // venda: sai da lista (e da sessão da aba) e o recebimento para com o aviso do painel TEF, como na criação. Antes ela ficava "sem
+    // resposta" e o operador via só o aviso genérico.
+    const semVenda = lista.filter((c) => c.semVenda);
+    tefRef.current = lista.filter((c) => !c.semVenda);
     mexeuNoRecebimento();
-    return lista;
+    if (semVenda.length) throw erroDaCobrancaSemVenda(semVenda.map((c) => c.semVenda!));
+    return tefRef.current;
+  }
+
+  // O aviso "sem venda → painel TEF" (rodadas 12–14) a partir das cobranças que o servidor (ou a consulta da tela) listou.
+  function avisarSemVenda(cobrancas: any[], pagamentos?: PagamentoDaVenda[]) {
+    const nomeTef: Record<string, string> = { debito: 'Débito', credito: 'Crédito', pix: 'Pix' };
+    setForaDaMaquininha({
+      modo: 'sem-venda',
+      pagamentos,
+      aprovadas: [],
+      semMaquininha: cobrancas.map((c: any) => ({ forma: nomeTef[c.forma] ?? 'Cartão', centavos: Math.round(Number(c.valor) * 100) })),
+      marcas: [],
+      semVenda: cobrancas.map((c: any) => ({
+        id: String(c.id),
+        valor: Number(c.valor),
+        forma: nomeTef[c.forma] ?? 'Cartão',
+        status: String(c.status ?? ''),
+        criadoEm: c.criadoEm ?? undefined,
+        nsu: c.nsu ?? null,
+      })),
+    });
   }
 
   function limparPedido() {
@@ -706,24 +721,8 @@ export default function PdvPage() {
       // A COBRANÇA SEM VENDA (rodada 12 — FIN-R10-01, FIN-R12-01/02): há cobrança na maquininha de antes da atualização do sistema,
       // sem venda ligada; o servidor parou a criação ou o fechamento (TEF_COBRANCA_SEM_VENDA). Ninguém adivinha de qual venda ela é: o
       // aviso lista todas (hora, valor, forma, NSU) e leva ao painel TEF, onde o gestor confere. Nada foi à maquininha; o pedido fica.
-      if (code === 'TEF_COBRANCA_SEM_VENDA' && Array.isArray(detalhes?.cobrancas)) {
-        const nomeTef: Record<string, string> = { debito: 'Débito', credito: 'Crédito', pix: 'Pix' };
-        setForaDaMaquininha({
-          modo: 'sem-venda',
-          pagamentos,
-          aprovadas: [],
-          semMaquininha: detalhes.cobrancas.map((c: any) => ({ forma: nomeTef[c.forma] ?? 'Cartão', centavos: Math.round(Number(c.valor) * 100) })),
-          marcas: [],
-          semVenda: detalhes.cobrancas.map((c: any) => ({
-            id: String(c.id),
-            valor: Number(c.valor),
-            forma: nomeTef[c.forma] ?? 'Cartão',
-            status: String(c.status ?? ''),
-            criadoEm: c.criadoEm ?? undefined,
-            nsu: c.nsu ?? null,
-          })),
-        });
-      }
+      // Rodada 14 (FIN-R14-05): o mesmo aviso quando a TELA acha a sem venda (a consulta da sessão restaurada, por id ou pela chave).
+      if (code === 'TEF_COBRANCA_SEM_VENDA' && Array.isArray(detalhes?.cobrancas)) avisarSemVenda(detalhes.cobrancas, pagamentos);
       // FIN-R5-01: o preço mudou durante o pagamento — os itens ficam com o preço de agora (o que o servidor devolveu, na ordem
       // do pedido) e a aprovação continua no pedido, para receber a diferença em outra forma ou ser estornada.
       if (code === 'VENDA_VALOR_MUDOU') {
@@ -1274,7 +1273,18 @@ export default function PdvPage() {
                   if (recebimentoEmCurso()) return; // FIN-R4-01: nada some no meio do recebimento
                   // O pedido com pagamento na maquininha não some calado: a cobrança ficaria sem venda (FIN-R2-10). Confere
                   // antes — a que o gestor já marcou cancelada no painel TEF sai da conta.
-                  if (tefRef.current.length && (await conferirCobrancas()).length) {
+                  let restantes: CobrancaDaMaquininha[] = [];
+                  try {
+                    restantes = tefRef.current.length ? await conferirCobrancas() : [];
+                  } catch (e) {
+                    // A consulta achou uma cobrança SEM VENDA (FIN-R14-05): o mesmo aviso do painel TEF; o pedido fica até conferir.
+                    if ((e as any)?.code === 'TEF_COBRANCA_SEM_VENDA') {
+                      avisarSemVenda((e as any).details.cobrancas);
+                      return;
+                    }
+                    throw e;
+                  }
+                  if (restantes.length) {
                     toast.error('Este pedido já tem pagamento na maquininha. Conclua a venda, ou estorne o pagamento na maquininha e marque-o cancelado no painel TEF antes de descartar.', 12000);
                     return;
                   }

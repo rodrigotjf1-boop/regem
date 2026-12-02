@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import * as http from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -394,5 +397,211 @@ descrever('a porta do TEF aceita só o que a tela e o agente mandam — rodada 1
     await expect(ctrl.resultado(agente, outra, { status: 'negado', mensagem: 'Provedor TEF não configurado (plugue o SDK do pinpad).' })).resolves.toMatchObject({
       status: 'negado',
     });
+  });
+
+  // ===== Rodada 14 =====
+  // O AGENTE DE VERDADE contra a API, pelas duas versões: o de agora (`scripts/tef-worker.mjs`) e o ANTIGO que está nas lojas (copiado à
+  // mão — o de antes da rodada 13, que manda o resultado cru do provedor: o de agora com `body: camposDoResultado(r)` trocado por
+  // `body: r`). Cada um roda num node à parte; a API é este controller, atrás de uma ponte HTTP local.
+  describe('rodada 14 — o agente das duas versões contra a API', () => {
+    let ponte: http.Server;
+    let porta = 0;
+    let pasta = '';
+    const modulos: Record<'novo' | 'antigo', string> = { novo: '', antigo: '' };
+    const lerCorpo = (req: http.IncomingMessage) =>
+      new Promise<any>((ok) => {
+        let s = '';
+        req.on('data', (c) => (s += c));
+        req.on('end', () => ok(s ? JSON.parse(s) : undefined));
+      });
+    beforeAll(async () => {
+      const atual = join(__dirname, '..', '..', '..', 'scripts', 'tef-worker.mjs');
+      const fonte = readFileSync(atual, 'utf8');
+      const antiga = fonte.replace('body: camposDoResultado(r) }', 'body: r }');
+      expect(antiga).not.toBe(fonte); // o agente de agora ainda separa os campos: senão este teste não prova o antigo
+      pasta = mkdtempSync(join(tmpdir(), 'tef-agente-antigo-'));
+      writeFileSync(join(pasta, 'tef-worker-antigo.mjs'), antiga);
+      modulos.novo = atual;
+      modulos.antigo = join(pasta, 'tef-worker-antigo.mjs');
+      ponte = http.createServer(async (req, res) => {
+        const u = new URL(req.url ?? '/', 'http://ponte');
+        try {
+          let r: any;
+          const recebido = /^\/tef\/lote\/([^/]+)\/recebido$/.exec(u.pathname);
+          const resultado = /^\/tef\/([^/]+)\/resultado$/.exec(u.pathname);
+          if (req.method === 'GET' && u.pathname === '/tef/pendentes') {
+            const consulta = Object.fromEntries(u.searchParams.entries());
+            r = await ctrl.pendentes(agente, u.searchParams.has('lote') ? u.searchParams.get('lote') : undefined, consulta);
+          } else if (req.method === 'POST' && recebido) r = await ctrl.recebido(agente, decodeURIComponent(recebido[1]), await lerCorpo(req));
+          else if (req.method === 'POST' && resultado) r = await ctrl.resultado(agente, resultado[1], await lerCorpo(req));
+          else throw Object.assign(new Error('rota'), { getStatus: () => 404 });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(r ?? null));
+        } catch (e: any) {
+          res.writeHead(e?.getStatus?.() ?? 500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(e?.getResponse?.() ?? { message: String(e?.message ?? e) }));
+        }
+      });
+      await new Promise<void>((ok) => ponte.listen(0, '127.0.0.1', () => ok()));
+      porta = (ponte.address() as any).port;
+    });
+    afterAll(async () => {
+      await new Promise((ok) => ponte?.close(ok));
+      if (pasta) rmSync(pasta, { recursive: true, force: true });
+    });
+
+    /** Uma volta (`tick`) do agente da versão dada, com o estado do disco dado; o provedor NEGA (a negativa que liberava a loja). */
+    const umaVolta = (versao: 'novo' | 'antigo', inicial: Record<string, any>) => {
+      const mod = modulos[versao].replace(/\\/g, '/');
+      const code = `import { criarAgenteTef, ErroDaApi } from 'file:///${mod.replace(/^\//, '')}';
+        const estado = Object.assign({ guardados: {}, conflitos: {}, emCobranca: {}, lote: null }, ${JSON.stringify(inicial)});
+        const resultados = {
+          lista: () => Object.entries(estado.guardados).map(([id, r]) => ({ id, r })),
+          tem: (i) => i in estado.guardados,
+          guardar: (i, r) => { estado.guardados[i] = r; delete estado.emCobranca[i]; },
+          tirar: (i) => { delete estado.guardados[i]; },
+          conflito: (i, r, motivo) => { estado.conflitos[i] = { ...r, motivo }; delete estado.guardados[i]; delete estado.emCobranca[i]; },
+          emConflito: (i) => i in estado.conflitos,
+          lote: () => estado.lote, novoLote: (l) => (estado.lote = l), fecharLote: () => { estado.lote = null; },
+          marcarEmCobranca: (i) => { estado.emCobranca[i] = 1; }, emCobranca: (i) => i in estado.emCobranca,
+        };
+        const cobradas = [];
+        const api = async (caminho, op = {}) => {
+          const res = await fetch('http://127.0.0.1:${porta}' + caminho, {
+            method: op.method ?? 'GET', headers: { 'Content-Type': 'application/json' }, body: op.body ? JSON.stringify(op.body) : undefined,
+          });
+          if (!res.ok) throw new ErroDaApi(caminho, res.status);
+          try { return await res.json(); } catch { return null; }
+        };
+        const cobrar = async (pag) => { cobradas.push(pag.id); return { status: 'negado', mensagem: 'negada no teste' }; };
+        const agente = criarAgenteTef({ api, cobrar, resultados, log: { log() {}, error() {} } });
+        await agente.tick();
+        process.stdout.write(JSON.stringify({ cobradas, estado }));`;
+      return new Promise<{ cobradas: string[]; estado: any }>((ok, falha) =>
+        execFile(process.execPath, ['--input-type=module', '-e', code], (e, saida, erro) => (e ? falha(new Error(`${e.message}\n${erro}`)) : ok(JSON.parse(saida)))),
+      );
+    };
+    const reservada = async (o: { lote: string; semVenda: boolean; confirmada?: boolean; ha?: string }) =>
+      (await q(
+        `insert into pagamento_tef (tenant_id, unidade_id, valor, forma, status, provedor, chave_venda, parcela, reserva_lote, reservado_em, reserva_confirmada_em)
+         values ($1, $2, 25.90, 'debito', 'processando', 'mock', $3, $4, $5, now() - $6::interval, $7) returning id`,
+        [T, lojaA, o.semVenda ? null : randomUUID(), o.semVenda ? null : 0, o.lote, o.ha ?? '30 seconds', o.confirmada ? new Date() : null],
+      ))[0].id as string;
+    const linha = async (id: string) =>
+      (await q(`select status, reserva_lote, reserva_confirmada_em is not null as confirmada, nsu from pagamento_tef where id = $1`, [id]))[0];
+
+    it('FIN-R13-01 parcial (o LOTE RETOMADO): a releitura não devolve a sem venda que ninguém confirmou, a 1ª confirmação é recusada e o provedor não é chamado — nas duas versões do agente', async () => {
+      for (const versao of ['novo', 'antigo'] as const) {
+        // A API antiga reservou neste lote a sem venda (e uma moderna); a resposta se perdeu e ninguém confirmou o recebimento.
+        const lote = `lote-${randomUUID()}`;
+        const semVendaId = await reservada({ lote, semVenda: true });
+        const modernaId = await reservada({ lote, semVenda: false });
+        try {
+          // A releitura (a API nova) não a devolve; a confirmação explícita dela é 409, nada confirmado.
+          const relida: any[] = await ctrl.pendentes(agente, lote);
+          expect([versao, relida.map((p) => p.id)]).toEqual([versao, [modernaId]]);
+          expect(await recusa(() => ctrl.recebido(agente, lote, { ids: [semVendaId, modernaId] }))).toEqual({ status: 409, code: 'TEF_COBRANCA_SEM_VENDA' });
+          expect((await linha(modernaId)).confirmada).toBe(false); // a recusa não confirma nem a moderna do mesmo pedido
+          // O agente de verdade com o lote retomado no disco: o provedor é chamado SÓ para a moderna.
+          const r = await umaVolta(versao, { lote });
+          expect([versao, r.cobradas]).toEqual([versao, [modernaId]]);
+          expect(await linha(semVendaId)).toMatchObject({ status: 'processando', confirmada: false });
+          expect((await linha(modernaId)).status).toBe('negado');
+          // E a loja segue parada até o gestor: a cobrança nova para com a lista.
+          expect(await recusa(ctrl.criar(caixa, caixaA, { valor: 10, forma: 'debito', chave: chaveDaParcela() }))).toEqual({
+            status: 409,
+            code: 'TEF_COBRANCA_SEM_VENDA',
+          });
+          await expect(ctrl.cancelar(gerente, semVendaId, {})).resolves.toMatchObject({ status: 'cancelado' }); // o gestor cancela
+        } finally {
+          await largar([semVendaId, modernaId]);
+        }
+      }
+    });
+
+    it('FIN-R13-01 parcial (controle): o agente com o COMPROVANTE de antes entrega o resultado da sem venda, sem chamar o provedor — nas duas versões', async () => {
+      for (const versao of ['novo', 'antigo'] as const) {
+        for (const confirmada of [false, true]) {
+          const lote = `lote-${randomUUID()}`;
+          const id = await reservada({ lote, semVenda: true, confirmada });
+          const nsu = `14${confirmada ? 1 : 0}${versao === 'novo' ? 1 : 2}01`;
+          try {
+            const r = await umaVolta(versao, { lote, guardados: { [id]: { status: 'aprovado', nsu, bandeira: 'VISA', comprovante: 'VIA' } } });
+            expect([versao, confirmada, r.cobradas, r.estado.guardados, r.estado.conflitos]).toEqual([versao, confirmada, [], {}, {}]);
+            expect(await linha(id)).toMatchObject({ status: 'aprovado', nsu });
+          } finally {
+            await largar([id]);
+          }
+        }
+      }
+    });
+
+    it('FIN-R13-01 parcial: a reserva não confirmada de OUTRO lote volta (2 min) — a sem venda volta pendente e segue fora da reserva', async () => {
+      const velha = await reservada({ lote: `lote-${randomUUID()}`, semVenda: true, ha: '3 minutes' });
+      try {
+        const lidas: any[] = await ctrl.pendentes(agente, `lote-${randomUUID()}`);
+        expect(lidas.map((p) => p.id)).not.toContain(velha);
+        expect(await linha(velha)).toMatchObject({ status: 'pendente', reserva_lote: null });
+        expect(((await ctrl.pendentes(agente)) as any[]).map((p) => p.id)).not.toContain(velha); // nem o agente sem lote a leva
+        expect((await linha(velha)).status).toBe('pendente');
+      } finally {
+        await largar([velha]);
+      }
+    });
+
+    it('FIN-R14-02: o reenvio do comprovante que a API ANTIGA gravou cru (espaços no fim, 65 caracteres) é o mesmo — nas duas versões; outro NSU segue recusado', async () => {
+      const cru = ['14200   ', 'N'.repeat(65)];
+      for (const versao of ['novo', 'antigo'] as const) {
+        for (const nsu of cru) {
+          const id = await moderna('aprovado');
+          await q(`update pagamento_tef set nsu = $2 where id = $1`, [id, nsu]); // como a API antiga gravou
+          try {
+            const r = await umaVolta(versao, { lote: `lote-${randomUUID()}`, guardados: { [id]: { status: 'aprovado', nsu, rede: 'X' } } });
+            expect([versao, nsu.length, r.estado.guardados, r.estado.conflitos]).toEqual([versao, nsu.length, {}, {}]);
+            expect((await linha(id)).nsu).toBe(nsu); // a gravada fica como estava
+          } finally {
+            await largar([id]);
+          }
+        }
+        // Um comprovante realmente diferente continua diferente: vai à conciliação.
+        const id = await moderna('aprovado');
+        await q(`update pagamento_tef set nsu = '14299   ' where id = $1`, [id]);
+        const r = await umaVolta(versao, { lote: `lote-${randomUUID()}`, guardados: { [id]: { status: 'aprovado', nsu: '14298' } } });
+        expect(Object.keys(r.estado.conflitos)).toEqual([id]);
+        await largar([id]);
+      }
+    });
+  });
+
+  it('FIN-R14-03: o valor é decidido em CENTAVOS — abaixo de 1 centavo é 400 antes de gravar; R$ 0,01 e R$ 45,90 passam', async () => {
+    const antes = await quantas();
+    for (const valor of [0.004, 0.001, 0.000000001, 1e-7])
+      expect([valor, await recusa(ctrl.criar(caixa, caixaA, { valor, forma: 'debito', chave: chaveDaParcela() }))]).toEqual([
+        valor,
+        { status: 400, code: 'TEF_VALOR_INVALIDO' },
+      ]);
+    expect(await quantas()).toBe(antes);
+    const feitas: any[] = [];
+    for (const valor of [0.01, 45.9]) feitas.push(await ctrl.criar(caixa, caixaA, { valor, forma: 'debito', chave: chaveDaParcela() }));
+    expect(feitas.map((f) => f.valor)).toEqual(['0.01', '45.90']);
+    await largar(feitas.map((f) => f.id));
+  });
+
+  it('FIN-R14-04: `?lote=` presente e VAZIO (ou só espaços) é 400 antes de gravar; ausente é o agente antigo; válido é o lote', async () => {
+    const id = await moderna('pendente');
+    try {
+      for (const vazio of ['', '   '])
+        expect([vazio, await recusa(() => ctrl.pendentes(agente, vazio, { lote: vazio }))]).toEqual([vazio, { status: 400, code: 'TEF_LOTE_INVALIDO' }]);
+      expect((await situacao(id)).status).toBe('pendente'); // nada foi movido
+      const lote = `lote-${randomUUID()}`;
+      const comLote: any[] = await ctrl.pendentes(agente, lote, { lote });
+      expect(comLote.map((p) => p.id)).toEqual([id]);
+      expect(((await ctrl.pendentes(agente, lote, { lote })) as any[]).map((p) => p.id)).toEqual([id]); // a repetição devolve a mesma
+      await q(`update pagamento_tef set status = 'pendente', reserva_lote = null, reservado_em = null where id = $1`, [id]);
+      const semLote: any[] = await ctrl.pendentes(agente, undefined, {}); // o agente antigo: sem o parâmetro
+      expect(semLote.map((p) => p.id)).toEqual([id]);
+    } finally {
+      await largar([id]);
+    }
   });
 });

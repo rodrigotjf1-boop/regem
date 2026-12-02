@@ -18,6 +18,13 @@
   e emitida de novo com ele, e a loja que não emite pelo Regem recebe um aviso na Central que não cala o atendente. **Vai no
   `.zip`:** o módulo do Delivery passa a carregar o fiscal (`FiscalModule`) e o caso que não cala vale na regra da pausa; o
   servidor da loja não troca a nota ainda (fase P1c-2); nada pede `.exe`.
+- **Auditoria do Financeiro, rodada 14 — num PR único (02/12; sem migration; reincidência de ERR-863 e ERR-1121, LIC-740).**
+  TEF: a cobrança sem venda de um lote reservado antes da atualização não volta na releitura do lote nem é confirmada (409) —
+  fica parada até o gestor; o resultado de uma operação que já aconteceu segue entrando. O reenvio do mesmo comprovante gravado
+  pela API anterior é reconhecido (o NSU é normalizado dos dois lados). Valor abaixo de 1 centavo → 400 antes de gravar.
+  `?lote=` presente e vazio → 400 (ausente continua sendo o agente antigo). PDV: a cobrança sem venda numa sessão restaurada
+  abre o aviso com o atalho ao painel TEF. **Vai no `.zip`** (API e PDV); o `tef-worker.mjs` não mudou; nada pede `.exe`.
+  (FIN-R14-01 e FIN-R14-06 eram da C14 do atendente e foram corrigidos no PR dela.)
 - **C14, fase P1b-1 — o Pix agora do pagamento pelo atendente (02/12; sem migration) + as correções FIN-R14-01 e FIN-R14-06
   da auditoria do Financeiro na P1a.** O cliente que ia pagar na entrega paga tudo ou uma parte no Pix pela conversa (o mesmo
   Pix de 10 minutos do item novo); pago, a parte vira pré-paga e a via "PEDIDO ALTERADO" diz "PAGO NO PIX" / "NAO COBRAR";
