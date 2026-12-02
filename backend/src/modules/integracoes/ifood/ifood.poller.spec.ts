@@ -136,7 +136,8 @@ describe('IfoodPoller — disputa e encerramento vão para a central', () => {
           disputas.push(ev.metadata.id);
           return { aberto: true, id: 'c-1' };
         },
-        registrarEncerramento: async (_ig: any, ev: any) => void encerramentos.push(`${ev.metadata.disputeId}:${ev.metadata.status}`),
+        // Como o serviço real: true = gravado (INT-R2-05 — o poller só confirma o encerramento gravado).
+        registrarEncerramento: async (_ig: any, ev: any) => (encerramentos.push(`${ev.metadata.disputeId}:${ev.metadata.status}`), true),
       } as any,
       {} as any,
     );

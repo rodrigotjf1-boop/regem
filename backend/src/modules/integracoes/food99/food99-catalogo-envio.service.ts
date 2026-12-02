@@ -155,12 +155,26 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
 
   // ── reserva e desfecho na fila ────────────────────────────────────────────────────────────────────────────────
 
+  /**
+   * UMA LOJA DA 99 POR VEZ (INT-R2-07, auditoria de Integrações R2/R3). O `updateItem` leva o item INTEIRO, montado do
+   * cardápio lido no começo da volta — o preço, o nome, a descrição e a SITUAÇÃO de lá; o `updateModifierGroup` leva o
+   * grupo inteiro. Com dois processos (duas instâncias da API) em linhas DIFERENTES do mesmo item — o preço numa, o nome
+   * noutra —, os dois liam o R$ 25, e o envio do nome, chegando por último, devolvia o R$ 25 depois do R$ 34 (e as duas
+   * finalizações diziam "aplicado"). Então a reserva só pega linhas de integração que nenhum processo está enviando agora
+   * (linha "enviando" dentro do prazo da reserva): cada loja da 99 é publicada por um processo de cada vez, em sequência,
+   * e o cardápio lido acompanha o que a volta mandou (`anotarNoCardapio`). A conferência e a reserva vão numa transação com
+   * a trava da TRANSAÇÃO (V10 — nunca a de sessão com pool): a segunda reserva espera a primeira e já a vê gravada (V151).
+   * Um processo morto no meio solta a loja quando a reserva dele vence (`RESERVA_99_MINUTOS`).
+   */
   private async reservar(tenantIds: string[] | undefined, limite: number): Promise<Envio99[]> {
     // Lista em SQL: `sql.join` (V31).
     const escopo = tenantIds?.length
       ? sql`and tenant_id in (${sql.join(tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})`
       : sql``;
-    const r: any = await this.db.execute(sql`
+    // V136: tudo pelo `tx`.
+    const r: any = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('food99_envio:reserva'), 0)`);
+      return tx.execute(sql`
       update food99_envio e
          set situacao = 'enviando',
              reservado_ate = now() + make_interval(mins => ${RESERVA_99_MINUTOS}),
@@ -170,10 +184,14 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
           where f.situacao in ('pendente', 'enviando')
             and (f.situacao = 'pendente' or f.reservado_ate < now())
             and f.proxima_em <= now() ${escopo}
+            and f.integracao_id not in (
+              select o.integracao_id from food99_envio o
+               where o.situacao = 'enviando' and o.reservado_ate >= now())
           order by f.proxima_em, f.id
           limit ${limite}
           for update of f skip locked)
       returning e.id, e.tenant_id, e.integracao_id, e.tipo, e.ref_id, e.versao, e.tentativas, e.dados, e.alvo`);
+    });
     return ((r.rows ?? r) as any[])
       .map((x) => ({
         ...x,

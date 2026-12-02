@@ -42,6 +42,14 @@ writeFileSync(
   }).outputText,
 );
 const ov = await import(pathToFileURL(join(tmp, 'cadastro-onde-vende.mjs')).href);
+// O "Exportar catálogo" da 99 (INT-R2-06/10): a mensagem com os totais da pausa dos que ficaram de fora.
+writeFileSync(
+  join(tmp, 'exportacao-99.mjs'),
+  ts.transpileModule(readFileSync(join(raiz, 'exportacao-99.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+  }).outputText,
+);
+const ex99 = await import(pathToFileURL(join(tmp, 'exportacao-99.mjs')).href);
 const prototipo = (() => {
   const html = readFileSync(join(raiz, '..', '..', '..', 'mockups', 'regem-conciliacao-ifood.html'), 'utf8');
   const ini = html.indexOf('  const FAIXAS_SIMPLES = [');
@@ -652,6 +660,52 @@ try {
     assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, noIfood: false }, false).patch, {});
     // Ausente = disponível; lista ausente = vazia.
     assert.deepEqual(ov.estadoDeVenda({}), { disponivelBalcao: true, disponivelCardapio: true, noIfood: false, canaisPausados: [] });
+  });
+  caso('INT-R2-10: a 99 pausou 1 de 4 — a frase dá os totais e manda exportar de novo; 4 de 4 é outra frase', () => {
+    const base = { categorias: 2, produtos: 5, deFora: { semCodigo: 0, foraDa99: 1, indisponiveis: 3 } };
+    const parcial = ex99.mensagemDaExportacao99({
+      ...base,
+      pausadosNa99: 1,
+      pausa: { pedidos: 4, confirmados: ['3001'], recusados: [], pendentes: ['3002', '3003', '3004'] },
+    });
+    const integral = ex99.mensagemDaExportacao99({
+      ...base,
+      pausadosNa99: 4,
+      pausa: { pedidos: 4, confirmados: ['3001', '3002', '3003', '3004'], recusados: [], pendentes: [] },
+    });
+    // Antes: as duas eram "Cardápio exportado: 5 itens em 2 categorias. Ficaram de fora: …" — iguais.
+    assert.notEqual(parcial, integral);
+    assert.equal(
+      parcial,
+      'Cardápio exportado: 5 itens em 2 categorias. Ficaram de fora: 1 sem a marca "Está na 99", 3 esgotados ou pausados na 99. ' +
+        '1 de 4 pausados na 99; 3 ficam para a próxima tentativa — exporte de novo.',
+    );
+    assert.match(integral, / 4 de 4 pausados na 99\.$/);
+    // O que a 99 recusou (não tem o item) e um só pendente; a chamada que falhou inteira: 0 de N, todos pendentes.
+    assert.equal(
+      ex99.fraseDaPausaNa99({ pausadosNa99: 1, pausa: { pedidos: 3, confirmados: ['a'], recusados: ['b'], pendentes: ['c'] } }),
+      '1 de 3 pausados na 99; 1 a 99 não pausou (confira se o código existe no cardápio de lá); 1 fica para a próxima tentativa — exporte de novo.',
+    );
+    assert.equal(
+      ex99.fraseDaPausaNa99({ pausadosNa99: null, pausa: { pedidos: 2, confirmados: [], recusados: [], pendentes: ['a', 'b'] } }),
+      '0 de 2 pausados na 99; 2 ficam para a próxima tentativa — exporte de novo.',
+    );
+    // Nada a pausar: nenhuma frase. A resposta antiga (sem `pausa`): só a falha inteira fala.
+    assert.equal(ex99.fraseDaPausaNa99({ pausadosNa99: 0, pausa: { pedidos: 0, confirmados: [], recusados: [], pendentes: [] } }), '');
+    assert.equal(ex99.fraseDaPausaNa99({ pausadosNa99: 2 }), '');
+    assert.match(ex99.fraseDaPausaNa99({ pausadosNa99: null }), /Não deu para deixar indisponíveis na 99/);
+  });
+  caso('INT-R2-06: nenhum produto disponível — o cardápio não vai, e a frase diz a pausa do que esgotou', () => {
+    assert.equal(
+      ex99.mensagemDaExportacao99({
+        categorias: 0,
+        produtos: 0,
+        deFora: { semCodigo: 0, foraDa99: 0, indisponiveis: 1 },
+        pausadosNa99: 1,
+        pausa: { pedidos: 1, confirmados: ['2051'], recusados: [], pendentes: [] },
+      }),
+      'Nenhum produto disponível para enviar: o cardápio não foi enviado à 99. Ficaram de fora: 1 esgotados ou pausados na 99. 1 de 1 pausados na 99.',
+    );
   });
 
   console.log(`\ncheck:catalogo — ${n} grupos de casos, todos certos.`);

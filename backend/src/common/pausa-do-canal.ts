@@ -274,34 +274,62 @@ const maisPertoDa99 = (minutos: number): number => (minutos <= 15 ? 10 : minutos
  * o que `ateDa99` grava). A de 10/20/30 min termina em "agora + N min", com os segundos do clique. Antes, o tipo era
  * deduzido do que faltava — perto da meia-noite o "fim do dia" virava pausa curta (às 23:29 ia o código 3, às 23:50 o 1)
  * e o "+10 min" passava da meia-noite (INT-R1-22). O fuso é o da operação (o fuso por loja é do sistema inteiro).
+ * Desde a 540 é a regra das linhas SEM a modalidade gravada (`modalidadeDaLinha99` null): a pausa de 10/20/30 min clicada
+ * num segundo exato também termina às 23:59:00 — quem decide é a modalidade escolhida.
  */
 export function ehFimDoDiaDa99(ate: Date): boolean {
   return horaNoFuso(ate) === '23:59' && ate.getUTCSeconds() === 0 && ate.getUTCMilliseconds() === 0;
 }
 
 /**
- * O `pause_time` que vai à 99 para o que falta até `ate`: o "até o fim do dia" pelo fim gravado (`ehFimDoDiaDa99`); senão,
- * o tempo mais perto de 10/20/30 min (a rotina pode sair alguns segundos depois do clique); mais de 35 min só pode ser o
- * "até o fim do dia".
+ * A MODALIDADE da pausa da 99 (mig 540; INT-R1-22, rodada 3 de Integrações): por duração (10/20/30 min) ou até o fim do
+ * dia. É o que a pessoa ESCOLHEU, gravado com o fim — reconhecer pelo fim não basta: o clique de 10 min às 23:49:00 em
+ * ponto também termina às 23:59:00 e virava "até o fim do dia" (código 4, sem estender).
  */
-export function pauseTimeDa99(ate: Date, agora: Date = new Date()): 1 | 2 | 3 | 4 {
-  if (ehFimDoDiaDa99(ate)) return PAUSE_TIME_FIM_DO_DIA;
+export type ModalidadeDa99 = 'duracao' | 'fim_do_dia';
+
+/** A modalidade do `tempo99` que a tela (ou o Mister) mandou — a mesma leitura de `ateDa99`. */
+export function modalidadeDoTempo99(tempo: { minutos?: unknown; fimDoDia?: unknown } | null | undefined): ModalidadeDa99 {
+  return tempo?.fimDoDia === true ? 'fim_do_dia' : 'duracao';
+}
+
+/**
+ * A modalidade gravada na linha (`modalidade`, `modalidade_ate`), se ela vale para o fim de AGORA. null = não se sabe: a
+ * linha de antes da 540, ou a linha cujo fim um servidor de loja ainda sem a 540 mudou pelo sync (o `ate` novo com a
+ * modalidade da pausa anterior) — aí vale a regra de antes (`ehFimDoDiaDa99`). Valor desconhecido também é null.
+ */
+export function modalidadeDaLinha99(row: any): ModalidadeDa99 | null {
+  const m = row?.modalidade;
+  if (m !== 'duracao' && m !== 'fim_do_dia') return null;
+  const para = row?.modalidade_ate ?? row?.modalidadeAte;
+  if (row?.ate == null || para == null) return null;
+  const a = new Date(row.ate).getTime();
+  return Number.isFinite(a) && a === new Date(para).getTime() ? m : null;
+}
+
+/**
+ * O `pause_time` que vai à 99 para o que falta até `ate`. Com a `modalidade` gravada (mig 540): "até o fim do dia" = 4; por
+ * duração, o tempo mais perto de 10/20/30 min (a rotina pode sair alguns segundos depois do clique) — nunca 4. Sem ela (a
+ * linha antiga): a regra de antes — o fim de 23:59:00 em ponto (`ehFimDoDiaDa99`) ou mais de 35 min é o fim do dia.
+ */
+export function pauseTimeDa99(ate: Date, agora: Date = new Date(), modalidade: ModalidadeDa99 | null = null): 1 | 2 | 3 | 4 {
+  if (modalidade === 'fim_do_dia') return PAUSE_TIME_FIM_DO_DIA;
   const falta = (ate.getTime() - agora.getTime()) / 60_000;
-  if (falta > 35) return PAUSE_TIME_FIM_DO_DIA;
+  if (modalidade !== 'duracao' && (ehFimDoDiaDa99(ate) || falta > 35)) return PAUSE_TIME_FIM_DO_DIA;
   return ((TEMPOS_DA_99 as readonly number[]).indexOf(maisPertoDa99(falta)) + 1) as 1 | 2 | 3;
 }
 
 /**
  * "+10 min" / "+30 min" na 99: a 99 só pausa por 10, 20 ou 30 min A PARTIR DE AGORA — vale o tempo dela mais perto do fim
- * pedido (o painel avisa de novo no fim, como diz o protótipo). Até o fim do dia, ou já com 30 min pela frente, não
- * estende.
+ * pedido (o painel avisa de novo no fim, como diz o protótipo). Até o fim do dia (pela `modalidade` gravada; sem ela, a regra
+ * de antes), ou já com 30 min pela frente, não estende. O fim novo é sempre por duração.
  */
-export function ateEstendidoDa99(ateAtual: Date | null, minutos: unknown, agora: Date = new Date()):
+export function ateEstendidoDa99(ateAtual: Date | null, minutos: unknown, agora: Date = new Date(), modalidade: ModalidadeDa99 | null = null):
   { ok: true; ate: Date } | { ok: false; erro: string } {
   const min = Number(minutos);
   if (!(MINUTOS_PARA_ESTENDER as readonly number[]).includes(min)) return { ok: false, erro: 'Escolha +10 min ou +30 min.' };
   if (!ateAtual || ateAtual.getTime() <= agora.getTime()) return { ok: false, erro: 'Este canal já reabriu.' };
-  if (pauseTimeDa99(ateAtual, agora) === PAUSE_TIME_FIM_DO_DIA) return { ok: false, erro: 'A 99 já está pausada até o fim do dia.' };
+  if (pauseTimeDa99(ateAtual, agora, modalidade) === PAUSE_TIME_FIM_DO_DIA) return { ok: false, erro: 'A 99 já está pausada até o fim do dia.' };
   const pedido = (ateAtual.getTime() - agora.getTime()) / 60_000 + min;
   const ate = new Date(agora.getTime() + maisPertoDa99(pedido) * 60_000);
   if (ate.getTime() <= ateAtual.getTime() + 30_000)

@@ -6,6 +6,7 @@ import { DeliveryService } from '../../delivery/delivery.service';
 import { agendamentoIfood } from '../../delivery/adapters';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { lerDisputa } from './ifood-disputa';
+import { aplicarDesfechoAntesDoPedido, DesfechoDoCanal, desfechoDoCanal } from '../cancel-pendente';
 import { deveAnotar } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -17,25 +18,37 @@ export class IfoodPoller {
   private readonly logger = new Logger('IfoodPoller');
   // Falha de rede passageira = aviso; erro só se a loja ficar 5 min sem resposta (ERR-244).
   private readonly falhas = new FalhasDoPoller(this.logger);
+  // A espera que o iFood pediu no 429 (`Retry-After`), POR LOJA (INT-R3-03): a loja limitada não é consultada até lá — sem
+  // zerar nem somar a sequência de falhas — e as outras lojas seguem a cada 30 s. Deste processo, como a sequência.
+  private readonly esperaAte = new Map<string, number>();
   private rodando = false;
   constructor(
     private readonly ifood: IfoodService,
     private readonly delivery: DeliveryService,
   ) {}
 
+  // ONDE RODA: só na nuvem (o servidor da loja sai na primeira linha).
   @Interval(30000)
-  async tick() {
+  async tick(agora = Date.now()) {
     if (ehServidorLocal()) return;
     if (this.rodando) return; // evita sobreposição
     this.rodando = true;
     try {
       const integs = await this.ifood.integracoesAtivas();
       for (const ig of integs) {
-        try {
-          await this.processar(ig);
-          this.falhas.funcionou(ig.id, `poller iFood loja ${ig.tenantId}`);
-        } catch (e: any) {
-          this.falhas.falhou(ig.id, `poller iFood loja ${ig.tenantId}`, e);
+        const espera = this.esperaAte.get(ig.id);
+        if (espera != null && espera > agora) {
+          // Ainda no limite de requisições desta loja: nada de consulta nesta volta (a próxima confere de novo).
+        } else {
+          this.esperaAte.delete(ig.id);
+          try {
+            await this.processar(ig);
+            // Só a leitura válida (204 ou a lista) chega aqui: o 429, o erro HTTP e o 200 sem a lista LANÇAM (INT-R3-03).
+            this.falhas.funcionou(ig.id, `poller iFood loja ${ig.tenantId}`, agora);
+          } catch (e: any) {
+            if (e?.name === 'RespostaRecusadaDoCanal' && e.status === 429 && Number(e.esperaMs) > 0) this.esperaAte.set(ig.id, agora + Number(e.esperaMs));
+            this.falhas.falhou(ig.id, `poller iFood loja ${ig.tenantId}`, e, agora);
+          }
         }
         // Blindagem: reenvia cancelamentos que não chegaram ao iFood (não perde o cancel).
         try {
@@ -48,6 +61,20 @@ export class IfoodPoller {
     } finally {
       this.rodando = false;
     }
+  }
+
+  /**
+   * O desfecho do iFood no pedido, pelo caminho de sempre: o concluído MATERIALIZA a venda antes (aceite feito fora do Regem —
+   * INT-R1-02: sem ela, a receita sumia); a venda que não nasceu lança (sem ACK, volta). Devolve o que o reflexo respondeu, e
+   * 'nao-encontrado' se o pedido ainda não está no Regem.
+   */
+  private async aplicarDesfecho(ig: IntegIfood, orderId: string, desfecho: DesfechoDoCanal): Promise<string> {
+    if (desfecho === 'concluido') {
+      const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', orderId);
+      if (m === 'nao-encontrado') return 'nao-encontrado';
+      if (m === 'falhou') throw new Error('a venda do pedido concluído não nasceu — sem ACK, volta');
+    }
+    return this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', orderId, desfecho);
   }
 
   // Regra oficial do iFood: PERSISTIR antes do acknowledgment — evento reconhecido não volta.
@@ -69,6 +96,11 @@ export class IfoodPoller {
         if (code === 'PLC' || code === 'PLACED') {
           // Pedido novo: busca os detalhes e ingere (idempotente por externalId).
           // O confirm no iFood sai do fluxo do Regem (delivery.aceitar → statusBack).
+          // O iFood já encerrou este pedido (o CAN ou o CON chegou antes do PLC, INT-R2-02)? Entra SEM o aceite automático e
+          // recebe o desfecho logo depois de gravado, pelo caminho de sempre (o concluído com a venda — INT-R1-02).
+          const orderId = String(ev.orderId);
+          const pendencias = this.ifood.desfechosAntesDoPedido(ig);
+          const jaEncerrado = await pendencias.tem(orderId);
           const raw = await this.ifood.pedido(ig, ev.orderId);
           if (!raw) {
             this.logger.warn(`pedido ${ev.orderId}: detalhe indisponível — sem ACK, volta no próximo polling`);
@@ -78,7 +110,11 @@ export class IfoodPoller {
             taxaEntrega: Number(raw?.total?.deliveryFee ?? raw?.deliveryFee) || 0,
             // Pedido agendado: guarda a janela p/ não despachar antes da hora.
             agendamento: agendamentoIfood(raw) ?? undefined,
+            ...(jaEncerrado ? { naoAutoAceitar: true } : {}),
           });
+          // A guarda conferida DEPOIS de gravar (o CAN/CON pode ter sido guardado no meio). Não aplicou → lança: sem ACK, volta.
+          if (await aplicarDesfechoAntesDoPedido(pendencias, (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho), orderId))
+            this.logger.warn(`pedido ${orderId.slice(0, 8)}: o iFood já o tinha encerrado — gravado e encerrado no Regem`);
         } else if (code === 'CFM' || code === 'CONFIRMED') {
           // iFood confirmou (aceite feito no app/tablet do iFood, fora do kanban do
           // Regem) → materializa localmente, senão o pedido não vira produção/KDS. Com o
@@ -96,13 +132,38 @@ export class IfoodPoller {
           // evento era confirmado, e na repetição o pedido já não era "novo" — ficava pronto sem venda para sempre. Agora o
           // reflexo só anda com a venda criada; sem ela, o evento volta e o aceite é tentado de novo.
           const alvo = code.startsWith('R') ? 'pronto' : code.startsWith('D') ? 'despachado' : 'concluido';
-          const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
-          if (m === 'falhou') continue;
-          const r = await this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', String(ev.orderId), alvo);
-          if (r === 'adiado') continue;
+          if (alvo === 'concluido') {
+            // O CON de pedido que ainda NÃO está no Regem (INT-R2-02, o aviso terminal — V20/ERR-746): antes era confirmado sem
+            // efeito e o PLC de depois deixava o pedido "novo" para sempre. Agora o concluído fica GUARDADO antes da
+            // confirmação e o PLC entra concluído (com a venda). O RTP/DSP de pedido ausente não é terminal: segue confirmado,
+            // e o CON/CAN de depois acerta o estado final.
+            const r = await desfechoDoCanal(
+              () => this.ifood.desfechosAntesDoPedido(ig),
+              (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho),
+              String(ev.orderId),
+              ev.id != null ? String(ev.id) : null,
+              'concluido',
+            );
+            if (r === 'adiado') continue;
+            if (r === 'guardado') this.logger.warn(`pedido ${String(ev.orderId).slice(0, 8)}: concluído pelo iFood antes de chegar ao Regem — guardado para quando chegar`);
+          } else {
+            const m = await this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', String(ev.orderId));
+            if (m === 'falhou') continue;
+            const r = await this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', String(ev.orderId), alvo);
+            if (r === 'adiado') continue;
+          }
         } else if (code === 'CAN' || code === 'CANCELLED') {
-          // iFood cancelou o pedido → reflete localmente (sem status-back de volta).
-          await this.delivery.refletirStatusExterno(ig.tenantId, 'ifood', String(ev.orderId), 'cancelado');
+          // iFood cancelou o pedido → reflete localmente (sem status-back de volta). O pedido ainda fora do Regem (o CAN
+          // antes do PLC, INT-R2-02): antes era "ignorado" e confirmado sem efeito; agora fica GUARDADO antes da confirmação
+          // (não gravou → sem ACK, volta) e o PLC de depois entra cancelado.
+          const r = await desfechoDoCanal(
+            () => this.ifood.desfechosAntesDoPedido(ig),
+            (id, desfecho) => this.aplicarDesfecho(ig, id, desfecho),
+            String(ev.orderId),
+            ev.id != null ? String(ev.id) : null,
+            'cancelado',
+          );
+          if (r === 'guardado') this.logger.warn(`pedido ${String(ev.orderId).slice(0, 8)}: cancelado pelo iFood antes de chegar ao Regem — guardado para quando chegar`);
         } else if (code === 'HSD' || code === 'HANDSHAKE_DISPUTE') {
           // DISPUTA (cliente pede cancelamento, reembolso ou mais tempo): vira caso na central de atendimento, com o
           // prazo do iFood. Gravado ANTES da confirmação de leitura; repetido, não abre outro (idempotente). Antes era
@@ -113,8 +174,11 @@ export class IfoodPoller {
           // gravada ANTES da confirmação (decisão do dono, 29/11): não gravou → sem ACK, volta.
           else if (!lerDisputa(ev) && !(await this.ifood.anotarEventoNaoTratado(ig, ev))) continue;
         } else if (code === 'HSS' || code === 'HANDSHAKE_SETTLEMENT') {
-          // A disputa TERMINOU (aceita, recusada, vencida ou proposta aceita): o caso ganha o resultado e sai da fila.
-          await this.ifood.registrarEncerramento(ig, ev);
+          // A disputa TERMINOU (aceita, recusada, vencida ou proposta aceita): o caso ganha o resultado e sai da fila. Sem o
+          // caso da abertura (a gravação do HSD falhou e ele ainda vai voltar), o encerramento grava o caso JÁ resolvido e a
+          // abertura tardia não abre nada (INT-R2-05) — antes o HSS era confirmado sem gravar nada. Sem o id da disputa: a
+          // forma vai à telemetria ANTES da confirmação (como a disputa ilegível); não gravou → sem ACK, volta.
+          if (!(await this.ifood.registrarEncerramento(ig, ev)) && !(await this.ifood.anotarEventoNaoTratado(ig, ev))) continue;
         } else if (code === 'OPA' || code === 'ORDER_PATCHED') {
           // O iFood ALTEROU o pedido (INT-R1-08; na produção, `changes[].changeType = DELETE_ITEMS`): vira o caso "Mudança no
           // pedido" na central, com o que saiu (o detalhe de agora contra o que chegou), urgente enquanto o pedido está na

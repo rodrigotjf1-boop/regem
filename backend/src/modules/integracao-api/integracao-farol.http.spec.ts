@@ -748,7 +748,10 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
   describe('escala', () => {
     it('sete consultas no catálogo e quatro nas fichas — com 5 produtos ou com 500 produtos e 2.000 opções', async () => {
       let consultas = 0;
-      const contador = { execute: (x: any) => (consultas++, db.execute(x)) };
+      // As leituras vão numa transação REPEATABLE READ (INT-R2-11): conta as do `tx`.
+      const contador = {
+        transaction: (fn: any, cfg: any) => db.transaction((tx: any) => fn({ execute: (x: any) => (consultas++, tx.execute(x)) }), cfg),
+      };
       const svc = new CatalogoIntegracaoService(contador as any);
 
       const pequeno: any = await svc.catalogo(ctxDe(A, A.lojas[0]));

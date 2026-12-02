@@ -13036,7 +13036,7 @@
         "operationId": "CardapioWebController_webhook",
         "parameters": [],
         "responses": {
-          "201": {
+          "200": {
             "description": ""
           }
         }

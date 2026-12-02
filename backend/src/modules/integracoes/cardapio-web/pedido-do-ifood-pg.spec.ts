@@ -75,7 +75,7 @@ descrever('o pedido do iFood que o Cardápio Web devolve (Postgres)', () => {
     await ifoodDireto(lojaA);
     const r = await ingerir(lojaA, [pedidoCw('101', 'ifood'), pedidoCw('102', 'catalog'), pedidoCw('103', 'whatsapp_extension')]);
     expect(entraram()).toEqual(['102', '103']);
-    expect(r).toEqual({ n: 2, falhas: 0 }); // o barrado não é falha: o cursor anda
+    expect(r).toEqual({ n: 2, falhas: 0, falharam: [] }); // o barrado não é falha: o cursor anda
     expect(detalhe.mock.calls.map((c) => c[1]).sort()).toEqual(['102', '103']);
   });
 
@@ -106,7 +106,7 @@ descrever('o pedido do iFood que o Cardápio Web devolve (Postgres)', () => {
     detalhes['142'] = { id: '142', sales_channel: 'portal', status: 'confirmed' };
     const r = await ingerir(lojaA, [{ id: '141', status: 'confirmed' }, { id: '142', status: 'confirmed' }]);
     expect(entraram()).toEqual(['142']);
-    expect(r).toEqual({ n: 1, falhas: 0 });
+    expect(r).toEqual({ n: 1, falhas: 0, falharam: [] });
   });
 
   it('o pedido do iFood que JÁ entrou pelo Cardápio Web segue sendo acompanhado', async () => {
@@ -123,9 +123,9 @@ descrever('o pedido do iFood que o Cardápio Web devolve (Postgres)', () => {
     await ifoodDireto(lojaA);
     pedidoCw('161', 'ifood');
     pedidoCw('162', 'catalog');
-    expect(await svc.processarWebhook(WEBHOOK, '161')).toEqual({ ok: true });
+    expect(await svc.processarWebhook(WEBHOOK, '161')).toEqual({ ok: true, situacao: 'barrado' });
     expect(entraram()).toEqual([]);
-    expect(await svc.processarWebhook(WEBHOOK, '162')).toEqual({ ok: true });
+    expect(await svc.processarWebhook(WEBHOOK, '162')).toEqual({ ok: true, situacao: 'aplicado' });
     expect(entraram()).toEqual(['162']);
   });
 });

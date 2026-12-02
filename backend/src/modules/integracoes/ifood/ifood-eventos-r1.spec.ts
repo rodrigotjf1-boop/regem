@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { IfoodService } from './ifood.service';
 import { IfoodPoller } from './ifood.poller';
-import { IfoodAvaliacoesPoller } from './ifood-avaliacoes.poller';
+import { IfoodAvaliacoesPoller, cursorDasAvaliacoes, MAX_PAGINAS_DA_JANELA } from './ifood-avaliacoes.poller';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -17,7 +17,16 @@ import { IfoodAvaliacoesPoller } from './ifood-avaliacoes.poller';
 // O config da integração "no banco": o helper que mescla as chaves (V82) grava aqui.
 const mockConfigNoBanco: Record<string, any> = {};
 jest.mock('../config-da-integracao', () => ({
-  mesclarNoConfigDaIntegracao: async (_db: any, _id: string, parcial: Record<string, unknown>) => Object.assign(mockConfigNoBanco, parcial),
+  mesclarNoConfigDaIntegracao: async (_db: any, _id: string, parcial: Record<string, unknown>, o: { tirar?: string[] } = {}) => {
+    for (const k of o.tirar ?? []) delete mockConfigNoBanco[k];
+    return Object.assign(mockConfigNoBanco, parcial);
+  },
+  // A reserva condicional (INT-R2-08): grava só se a chave ainda vale o que quem chama leu.
+  reservarNoConfigDaIntegracao: async (_db: any, _id: string, c: { chave: string; esperado: unknown }, parcial: Record<string, unknown>, o: { tirar?: string[] } = {}) => {
+    if ((mockConfigNoBanco[c.chave] ?? null) !== (c.esperado ?? null)) return null;
+    for (const k of o.tirar ?? []) delete mockConfigNoBanco[k];
+    return Object.assign(mockConfigNoBanco, parcial);
+  },
 }));
 
 const ig: any = { id: 'ig-1', tenantId: 'loja-1', unidadeId: null, merchantId: 'm-1', config: {} };
@@ -43,7 +52,8 @@ describe('iFood — o polling de eventos (INT-R1-28)', () => {
   it('200 com JSON ilegível, com objeto no lugar da lista ou sem corpo: nenhum evento E a saúde marca a falha', async () => {
     for (const corpo of ['{oops', '{"events":[]}', '']) {
       const s = servico(async () => resposta(200, corpo));
-      expect(await s.polling(ig)).toEqual([]);
+      // INT-R3-03: lança (a resposta recusada conta na sequência de falhas do poller), em vez de devolver a lista vazia.
+      await expect(s.polling(ig)).rejects.toMatchObject({ name: 'RespostaRecusadaDoCanal', status: 200 });
       expect(s.saude).toEqual([{ falhou: true, motivo: 'resposta_invalida' }]);
     }
   });
@@ -108,10 +118,75 @@ describe('iFood — a leitura das avaliações vai até o fim da janela (INT-R1-
       return p === 1 ? resposta(200, pagina(50, 0)) : resposta(503);
     });
     const r = await s.avaliacoes(ig, { desde: new Date() });
-    expect(r).toMatchObject({ ok: true, incompleto: { pagina: 2, status: 503 } });
+    expect(r).toMatchObject({ ok: true, incompleto: { pagina: 2, status: 503, motivo: 'falha' } });
     expect(r.itens).toHaveLength(50);
+    // A volta seguinte continua da mesma janela, uma página antes da que faltou (rodada 3).
+    expect(r.cursor).toMatchObject({ merchantId: 'm-1', pagina: 1 });
     const primeira = servico(async () => resposta(503));
     expect(await primeira.avaliacoes(ig, { desde: new Date() })).toEqual({ ok: false, status: 503, itens: [] });
+  });
+});
+
+describe('iFood — o teto da leitura das avaliações não vira "acabou" (INT-R1-25, rodada 3)', () => {
+  const pagina = (n: number, inicio: number) => JSON.stringify({ reviews: Array.from({ length: n }, (_, i) => ({ id: `r${inicio + i}` })) });
+  /** O iFood de mentira com `total` avaliações na janela, 50 por página; anota a página e a janela de cada chamada. */
+  function comAvaliacoes(total: number) {
+    const chamadas: Array<{ page: number; de: string; ate: string }> = [];
+    const s = servico(async (path) => {
+      const u = new URL(`https://x${path}`);
+      const page = Number(u.searchParams.get('page'));
+      chamadas.push({ page, de: String(u.searchParams.get('dateFrom')), ate: String(u.searchParams.get('dateTo')) });
+      const inicio = (page - 1) * 50;
+      return resposta(200, pagina(Math.max(0, Math.min(50, total - inicio)), inicio));
+    });
+    return { s, chamadas };
+  }
+
+  it('1.001 avaliações: as 20 páginas cheias somam mil e a leitura diz INCOMPLETA (antes, sucesso); a volta seguinte continua da MESMA janela e lê a 1.001ª', async () => {
+    const { s, chamadas } = comAvaliacoes(1001);
+    const r1 = await s.avaliacoes(ig, { desde: new Date(Date.now() - 7 * 86_400_000) });
+    expect(r1.ok).toBe(true);
+    expect(r1.itens).toHaveLength(1000);
+    expect(r1.incompleto).toEqual({ pagina: 21, status: 200, motivo: 'teto' });
+    expect(r1.cursor).toEqual({ merchantId: 'm-1', dateFrom: chamadas[0].de, dateTo: chamadas[0].ate, pagina: 20 });
+    expect(r1.itens.map((i: any) => i.id)).not.toContain('r1000');
+    chamadas.length = 0;
+    // `desde` de agora: a continuação NÃO usa — a janela é a do cursor (as páginas não andam com as avaliações novas).
+    const r2 = await s.avaliacoes(ig, { desde: new Date(), cursor: r1.cursor });
+    expect(chamadas.map((c) => c.page)).toEqual([20, 21]);
+    expect(chamadas.every((c) => c.de === r1.cursor!.dateFrom && c.ate === r1.cursor!.dateTo)).toBe(true);
+    expect(r2.itens.map((i: any) => i.id)).toContain('r1000'); // a 1.001ª
+    expect(r2.incompleto).toBeUndefined();
+    expect(r2.cursor).toBeUndefined();
+  });
+
+  it('exatamente 1.000: a 20ª página cheia não prova o fim — incompleta até a volta seguinte ler a 21ª vazia e terminar', async () => {
+    const { s, chamadas } = comAvaliacoes(1000);
+    const r1 = await s.avaliacoes(ig, { desde: new Date(Date.now() - 7 * 86_400_000) });
+    expect(r1.itens).toHaveLength(1000);
+    expect(r1.incompleto).toMatchObject({ motivo: 'teto' });
+    chamadas.length = 0;
+    const r2 = await s.avaliacoes(ig, { desde: new Date(), cursor: r1.cursor });
+    expect(chamadas.map((c) => c.page)).toEqual([20, 21]);
+    expect(r2).toMatchObject({ ok: true, status: 200 });
+    expect(r2.itens).toHaveLength(50); // a 20ª de novo (sobreposição) e a 21ª vazia
+    expect(r2.incompleto).toBeUndefined();
+    expect(r2.cursor).toBeUndefined();
+  });
+
+  it('controle: 999 avaliações terminam na 20ª página (49) sem cursor; o cursor gravado só vale para a MESMA loja e dentro do teto', async () => {
+    const { s } = comAvaliacoes(999);
+    const r = await s.avaliacoes(ig, { desde: new Date(Date.now() - 7 * 86_400_000) });
+    expect(r.itens).toHaveLength(999);
+    expect(r.incompleto).toBeUndefined();
+    expect(r.cursor).toBeUndefined();
+    const bom = { merchantId: 'm-1', dateFrom: '2026-11-24T12:00:00Z', dateTo: '2026-12-01T12:00:00Z', pagina: 20 };
+    expect(cursorDasAvaliacoes({ avaliacoesCursor: bom }, 'm-1')).toEqual(bom);
+    expect(cursorDasAvaliacoes({ avaliacoesCursor: bom }, 'outra-loja')).toBeNull();
+    expect(cursorDasAvaliacoes({ avaliacoesCursor: { ...bom, pagina: MAX_PAGINAS_DA_JANELA + 1 } }, 'm-1')).toBeNull();
+    expect(cursorDasAvaliacoes({ avaliacoesCursor: { ...bom, pagina: '20' } }, 'm-1')).toBeNull();
+    expect(cursorDasAvaliacoes({ avaliacoesCursor: { ...bom, dateTo: bom.dateFrom } }, 'm-1')).toBeNull();
+    expect(cursorDasAvaliacoes({}, 'm-1')).toBeNull();
   });
 });
 
