@@ -256,6 +256,16 @@ try {
     assert.deepEqual(['escpos', 'zpl', 'epl', null].map((l) => serve('producao', l)), [true, false, false, true]);
   });
 
+  // IMP-R6-08: duas abas editando perfis personalizados diferentes — a tela relia a lista e mandava a lista INTEIRA (a 2ª aba
+  // devolvia o perfil da 1ª como era; a lista lida antes de uma exclusão recriava o excluído). Agora vai a OPERAÇÃO deste perfil.
+  caso('IMP-R6-08: o perfil personalizado é gravado pela operação dele (salvar/excluir pelo id), nunca a lista inteira', () => {
+    const tela = readFileSync(join(src, 'components', 'impressao', 'perfis-cupom.tsx'), 'utf8');
+    const gravar = tela.slice(tela.indexOf('async function gravarPerfil('), tela.indexOf('export function PerfisCupom('));
+    assert.match(gravar, /cupomPerfilPersonalizado: excluir \? \{ acao: 'excluir', id: p\.id \} : \{ acao: 'salvar', novo: !!p\._novo, perfil: customParaSalvar\(p\) \}/);
+    assert.doesNotMatch(gravar, /_custom:/);
+    assert.doesNotMatch(gravar, /api\.cupomPerfis\(\)/);
+  });
+
   console.log(`\ncheck:impressao-telas — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

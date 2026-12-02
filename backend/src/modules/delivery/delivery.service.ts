@@ -114,7 +114,9 @@ import { VERSAO_MINIMA_DA_TRAVA } from '../pedido-trava/pedido-trava';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { validarTokenMP } from '../../common/mercadopago';
 import { validarTokenPagBank } from '../../common/pagbank';
-import { perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom } from './cupom-perfis';
+import {
+  perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom, aplicarNoPersonalizado, lerOperacaoNoPersonalizado, type OperacaoNoPersonalizado,
+} from './cupom-perfis';
 import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
 import { pedidoNoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { emSaoPaulo, inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
@@ -6159,6 +6161,13 @@ export class DeliveryService {
     // O assistente "Novo PC com impressora" manda só o que ACRESCENTA (IMP-R4-02): a união por id é feita sobre a regra travada.
     const acrescimo = dto.impressaoAcrescentar !== undefined ? lerAcrescimo(dto.impressaoAcrescentar) : null;
     if (acrescimo) await conferirRegras(this.db, tenantId, regrasDoAcrescimo(acrescimo));
+    // UM perfil personalizado pelo id (IMP-R6-08): conferido antes; aplicado sobre a lista da linha TRAVADA (`valoresDaConfig`).
+    let perfilOp: OperacaoNoPersonalizado | null = null;
+    if (dto.cupomPerfilPersonalizado !== undefined) {
+      const lida = lerOperacaoNoPersonalizado(dto.cupomPerfilPersonalizado);
+      if ('recusa' in lida) throw new BadRequestException(lida.recusa);
+      perfilOp = lida;
+    }
     const row = await this.configRaw(tenantId, unidadeId);
     // IMP-R1-10 (rodada 3): a loja SEM linha própria herda a da rede — a linha da rede só muda na escolha da rede; para a loja,
     // nasce a linha DELA, com a herdada por base (os campos que não vieram ficam como ela via) — V59.
@@ -6174,7 +6183,7 @@ export class DeliveryService {
         // mesmo tempo (dois únicos — ERR-391): "não faz nada" e segue para a gravação sobre a linha travada.
         const criada = await tx
           .insert(deliveryConfig)
-          .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...base, ...this.valoresDaConfig(row, dto, regrasEnviadas, acrescimo) })
+          .values({ id: idConfigDaLoja('delivery_config', tenantId, unidadeId), tenantId, unidadeId, ...base, ...this.valoresDaConfig(row, dto, regrasEnviadas, acrescimo, perfilOp) })
           .onConflictDoNothing()
           .returning({ id: deliveryConfig.id });
         if (criada.length) return;
@@ -6189,7 +6198,7 @@ export class DeliveryService {
       if (!atual) throw new ConflictException('A configuração mudou durante a gravação. Atualize a tela e tente de novo.');
       await tx
         .update(deliveryConfig)
-        .set({ ...this.valoresDaConfig(atual, dto, regrasEnviadas, acrescimo), updatedAt: new Date() })
+        .set({ ...this.valoresDaConfig(atual, dto, regrasEnviadas, acrescimo, perfilOp), updatedAt: new Date() })
         .where(eq(deliveryConfig.id, atual.id));
     });
     return this.getConfig(tenantId, unidadeId);
@@ -6201,6 +6210,7 @@ export class DeliveryService {
     dto: any,
     regrasEnviadas: { removidas: string[]; conferidas: Record<string, unknown> } | null,
     acrescimo: ReturnType<typeof lerAcrescimo> | null,
+    perfilOp: OperacaoNoPersonalizado | null = null,
   ) {
     // Colunas: mescla o que veio com o atual (ou o padrão), só chaves conhecidas.
     const colunasAtuais: any =
@@ -6253,6 +6263,14 @@ export class DeliveryService {
     // Perfis de cupom (Fase 1): mescla por perfil (caixa/entregador/producao).
     if (dto.cupomPerfis && typeof dto.cupomPerfis === 'object') {
       vals.cupomPerfis = { ...((row?.cupomPerfis as any) ?? {}), ...dto.cupomPerfis };
+    }
+    // UM perfil personalizado pelo id (IMP-R6-08), sobre a lista da linha travada: os outros ficam como estão; o excluído em
+    // outra tela não volta (409, nada gravado — a transação desfaz).
+    if (perfilOp) {
+      const perfis: any = { ...((vals.cupomPerfis ?? row?.cupomPerfis ?? {}) as any) };
+      const feito = aplicarNoPersonalizado(perfis._custom, perfilOp);
+      if ('conflito' in feito) throw new ConflictException(feito.conflito);
+      vals.cupomPerfis = { ...perfis, _custom: feito.lista };
     }
     // Onde cada documento sai: tira os documentos com `null` e põe só os enviados, sobre a regra da linha (IMP-R3-06: dois
     // salvamentos de documentos diferentes ao mesmo tempo ficam os dois — a linha é a travada); depois, o acréscimo (IMP-R4-02).
