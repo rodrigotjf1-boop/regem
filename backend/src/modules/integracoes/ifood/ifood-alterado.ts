@@ -36,28 +36,51 @@ export type AlteracaoIfood = {
   tirados: ItemTiradoIfood[];
   /** O subtotal do pedido no iFood depois da mudança (R$), quando o detalhe diz. */
   subtotal: number | null;
+  /**
+   * O detalhe (de agora ou o que chegou) SEM a lista de itens utilizável — o motivo (INT-R2-04). Com ele, nada se compara:
+   * `tirados` fica vazio e o caso manda conferir no Gestor de Pedidos do iFood. `null` = a lista foi lida.
+   */
+  incompleto: string | null;
 };
 
-const qtd = (v: unknown) => {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? n : 0;
-};
-const chaveDoItem = (it: any, i: number) => String(it?.uniqueId ?? it?.id ?? it?.externalCode ?? `item-${i}`);
+type ItensDoDetalhe = Map<string, { nome: string; quantidade: number }>;
+
+/**
+ * A lista de itens do detalhe, SÓ se for utilizável (INT-R2-04, auditoria de Integrações, 30/11/2026): uma lista com itens,
+ * cada um com a identificação (`uniqueId`, `id` ou o código) e a quantidade em número — zero vale (o item saiu); ausente
+ * não vale zero (V20, ERR-748). Antes o detalhe 200 SEM `items` virava lista vazia e o caso mandava tirar TODOS os itens do
+ * pedido; o item sem `quantity` contava como tirado. Devolve o motivo quando a lista não serve.
+ */
+function itensDoDetalhe(det: any): ItensDoDetalhe | string {
+  if (!Array.isArray(det?.items)) return 'sem a lista de itens';
+  if (!det.items.length) return 'com a lista de itens vazia';
+  const itens: ItensDoDetalhe = new Map();
+  for (const it of det.items) {
+    const id = it?.uniqueId ?? it?.id ?? it?.externalCode;
+    if (id == null || String(id).trim() === '') return 'com um item sem identificação';
+    const bruto = it?.quantity;
+    const n = bruto == null || bruto === '' ? NaN : Number(bruto);
+    if (!Number.isFinite(n) || n < 0) return 'com um item sem a quantidade';
+    const k = String(id);
+    const antes = itens.get(k);
+    itens.set(k, { nome: antes?.nome ?? (String(it?.name ?? '').trim() || 'Item'), quantidade: (antes?.quantidade ?? 0) + n });
+  }
+  return itens;
+}
 
 /** O que saiu: o detalhe de ANTES (o que chegou ao Regem) contra o de AGORA (depois da mudança). */
 export function lerAlteracaoIfood(antes: any, agora: any, ev: any): AlteracaoIfood {
-  const atual = new Map<string, number>();
-  (Array.isArray(agora?.items) ? agora.items : []).forEach((it: any, i: number) => {
-    const k = chaveDoItem(it, i);
-    atual.set(k, (atual.get(k) ?? 0) + qtd(it?.quantity));
-  });
+  const atual = itensDoDetalhe(agora);
+  const pedidos = itensDoDetalhe(antes);
+  const incompleto =
+    typeof atual === 'string' ? `o detalhe de agora veio ${atual}` : typeof pedidos === 'string' ? `o pedido que chegou ao Regem veio ${pedidos}` : null;
   const tirados: ItemTiradoIfood[] = [];
-  (Array.isArray(antes?.items) ? antes.items : []).forEach((it: any, i: number) => {
-    const k = chaveDoItem(it, i);
-    const pedido = qtd(it?.quantity);
-    const ficou = atual.get(k) ?? 0;
-    if (pedido > ficou) tirados.push({ id: k, nome: String(it?.name ?? '').trim() || 'Item', quantidade: pedido - ficou, pedido });
-  });
+  if (typeof atual !== 'string' && typeof pedidos !== 'string') {
+    for (const [k, it] of pedidos) {
+      const ficou = atual.get(k)?.quantidade ?? 0;
+      if (it.quantidade > ficou) tirados.push({ id: k, nome: it.nome, quantidade: it.quantidade - ficou, pedido: it.quantidade });
+    }
+  }
   const tipos = [
     ...new Set<string>(
       (Array.isArray(ev?.metadata?.changes) ? ev.metadata.changes : [])
@@ -65,8 +88,9 @@ export function lerAlteracaoIfood(antes: any, agora: any, ev: any): AlteracaoIfo
         .filter(Boolean),
     ),
   ];
-  const sub = Number(agora?.total?.subTotal ?? agora?.total?.subtotal);
-  return { tipos, tirados, subtotal: Number.isFinite(sub) && sub >= 0 ? sub : null };
+  const bruto = agora?.total?.subTotal ?? agora?.total?.subtotal;
+  const sub = bruto == null || bruto === '' ? NaN : Number(bruto);
+  return { tipos, tirados, subtotal: Number.isFinite(sub) && sub >= 0 ? sub : null, incompleto };
 }
 
 const brl = (n: number) => `R$ ${n.toFixed(2).replace('.', ',')}`;
@@ -74,7 +98,12 @@ const brl = (n: number) => `R$ ${n.toFixed(2).replace('.', ',')}`;
 /** O texto do caso, como a equipe lê na central e no app de atendimento. */
 export function mensagemDaAlteracao(a: AlteracaoIfood): string {
   const linhas = ['O iFood alterou o pedido.'];
-  if (a.tirados.length) {
+  if (a.incompleto) {
+    // Sem a lista utilizável, nenhuma instrução de "Saiu" (INT-R2-04): o que mudou se confere no iFood.
+    linhas.push(
+      `O Regem não conseguiu ler o que mudou: ${a.incompleto}${a.tipos.length ? ` (${a.tipos.join(', ')})` : ''}. Confira o pedido no Gestor de Pedidos do iFood antes de mandar.`,
+    );
+  } else if (a.tirados.length) {
     const itens = a.tirados.map((t) => `${t.quantidade}× ${t.nome}${t.pedido > t.quantidade ? ` (ficam ${t.pedido - t.quantidade})` : ''}`);
     linhas.push(`Saiu: ${itens.join('; ')}.`);
   } else {
@@ -152,7 +181,7 @@ export async function registrarAlteracaoIfood(
     mensagem: mensagemDaAlteracao(a),
     prioridade: NA_LOJA.includes(String(ped.status)) ? 'urgente' : 'normal',
     externoId: chaveDaAlteracao(pedidoExterno, a, String(ev?.id ?? '')),
-    detalhe: { plataforma: 'ifood', alteradoIfood: { pedidoExterno, tipos: a.tipos, tirados: a.tirados, subtotal: a.subtotal } },
+    detalhe: { plataforma: 'ifood', alteradoIfood: { pedidoExterno, tipos: a.tipos, tirados: a.tirados, subtotal: a.subtotal, incompleto: a.incompleto } },
   });
   return { achou: true, ...r };
 }

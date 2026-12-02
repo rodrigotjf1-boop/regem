@@ -4,8 +4,14 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
 import { fetchExterno } from '../../../common/fetch-externo';
-import { registrarDisputa, registrarEncerramento } from './ifood-disputa';
-import { marcarCancelPendente as marcarCancelPendenteNoBanco, tirarCancelPendente } from '../cancel-pendente';
+import { registrarDisputa, registrarEncerramentoDaDisputa } from './ifood-disputa';
+import {
+  desfechosAntesDoPedido,
+  DesfechosAntesDoPedido,
+  marcarCancelPendente as marcarCancelPendenteNoBanco,
+  tirarCancelPendente,
+} from '../cancel-pendente';
+import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { anotarEventoNaoTratado } from './ifood-eventos';
 import { registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
@@ -50,9 +56,12 @@ export class IfoodService {
     return registrarDisputa(this.db, (e, p) => this.events?.emit(e, p), ig, ev);
   }
 
-  /** HSS: grava como a disputa terminou e resolve o caso. */
-  registrarEncerramento(ig: IntegIfood, ev: any) {
-    return registrarEncerramento(this.db, (e, p) => this.events?.emit(e, p), ig.tenantId, ev);
+  /**
+   * HSS: grava como a disputa terminou e resolve o caso — e, sem o caso da abertura, grava o caso JÁ resolvido (INT-R2-05).
+   * `false` = o evento não traz o id da disputa: o poller grava a forma na telemetria antes de confirmar.
+   */
+  registrarEncerramento(ig: IntegIfood, ev: any): Promise<boolean> {
+    return registrarEncerramentoDaDisputa(this.db, (e, p) => this.events?.emit(e, p), ig, ev);
   }
 
   /** O evento que o Regem ainda não trata vai à telemetria da distribuição — a forma, sem valores (ERR-421). Nunca rejeita. */
@@ -400,8 +409,10 @@ export class IfoodService {
   }
 
   // Polling de eventos (filtra pela loja via x-polling-merchants). 204 = vazio.
-  // A saúde do canal sai DAQUI (aviso "iFood desconectado" do Mister): a resposta de erro (401, 403, 500…) vira lista vazia
-  // para o poller — que então "funcionou" —, e só esta função sabe que o iFood recusou ou não respondeu.
+  // A saúde do canal sai DAQUI (aviso "iFood desconectado" do Mister) e o resultado é EXPLÍCITO (INT-R3-03): a lista (ou o
+  // 204) é a leitura válida; o limite (429, com a espera do `Retry-After`) e a resposta recusada (401, 403, 5xx, 200 sem a
+  // lista) LANÇAM `RespostaRecusadaDoCanal`. Antes viravam lista vazia, o poller contava "voltou a responder" e o 429 no
+  // meio de tempos esgotados zerava a sequência — o erro dos 5 min só voltava na 13ª volta.
   async polling(ig: IntegIfood): Promise<any[]> {
     let res: Response;
     try {
@@ -419,12 +430,18 @@ export class IfoodService {
     }
     if (!res.ok) {
       await this.anotarSaude(ig.id, true, `http_${res.status}`);
-      this.logger.warn(`polling ${res.status}: ${(await res.text().catch(() => '')).slice(0, 150)}`);
-      return [];
+      const corpo = (await res.text().catch(() => '')).slice(0, 150);
+      if (res.status === 429) {
+        // O limite de requisições: a loja espera o que o iFood pediu (sem o cabeçalho, uma volta a mais); as outras seguem.
+        const esperaMs = esperaPedidaPeloCanal(res.headers?.get?.('retry-after') ?? null);
+        throw new RespostaRecusadaDoCanal(`polling HTTP 429 (limite de requisições; nova consulta em ${Math.round(esperaMs / 1000)} s)`, 429, esperaMs);
+      }
+      throw new RespostaRecusadaDoCanal(`polling HTTP ${res.status}${corpo ? `: ${corpo}` : ''}`, res.status);
     }
     // 200 com corpo ilegível ou sem a LISTA de eventos (INT-R1-28): não é "fila vazia e saudável" — antes caía no mesmo
-    // `[]` do 204 e limpava a marca de falha. Agora marca a saúde com o motivo e devolve vazio como o erro HTTP acima:
-    // nada foi lido, nada é confirmado, a próxima volta tenta de novo. O log diz a forma, nunca o conteúdo.
+    // `[]` do 204 e limpava a marca de falha. Agora marca a saúde com o motivo e LANÇA como o erro HTTP acima (INT-R3-03):
+    // nada foi lido, nada é confirmado, a próxima volta tenta de novo e a sequência de falhas não zera. O log diz a forma,
+    // nunca o conteúdo.
     const texto = await res.text().catch(() => null);
     let j: unknown;
     try {
@@ -435,8 +452,7 @@ export class IfoodService {
     if (!Array.isArray(j)) {
       await this.anotarSaude(ig.id, true, 'resposta_invalida');
       const forma = texto == null || texto === '' ? 'sem corpo' : j === undefined ? 'JSON ilegível' : `um ${typeof j} em vez da lista`;
-      this.logger.warn(`polling 200 sem a lista de eventos (${forma}) — tenta de novo na próxima volta`);
-      return [];
+      throw new RespostaRecusadaDoCanal(`polling 200 sem a lista de eventos (${forma}) — tenta de novo na próxima volta`, 200);
     }
     await this.anotarSaude(ig.id, false);
     return j;
@@ -618,6 +634,11 @@ export class IfoodService {
     if (ok) await this.limparCancelPendente(ig, orderId);
     else await this.marcarCancelPendente(ig, orderId, motivo);
     return ok;
+  }
+
+  /** O desfecho que o iFood mandou ANTES do pedido chegar (CAN ou CON antes do PLC, INT-R2-02): guardado por pedido (V82). */
+  desfechosAntesDoPedido(ig: IntegIfood): DesfechosAntesDoPedido {
+    return desfechosAntesDoPedido(this.db, ig.id);
   }
 
   // Só a entrada DESTE pedido, mesclada no banco (ERR-474): a cópia da config em memória apagava o pendente de outro
