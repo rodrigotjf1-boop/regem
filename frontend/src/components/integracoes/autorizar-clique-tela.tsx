@@ -131,6 +131,11 @@ export function AutorizarCliqueTela() {
       });
       const app = e.aplicativo.nome;
       const mais = e.tela.modo === 'mais';
+      // "Pronto: o Liame passa a receber o telefone do cliente" / "…passa a mandar o resumo do marketing" (P49): o que grava
+      // no Regem é uma ação, não algo que ele recebe.
+      const liberadas = e.tela.novas.filter((n) => !n.opcional || n.noBotao || escolha.opcionais.includes(n.id));
+      const recebe = liberadas.filter((n) => !n.grava).map((n) => n.naFrase);
+      const passaA = listaNaFrase([...(recebe.length ? [`receber ${listaNaFrase(recebe)}`] : []), ...liberadas.filter((n) => n.grava).map((n) => n.naFrase)]);
       // A empresa inteira (o RegemCast): uma ligação só, sem "ligar cada loja" do lado de lá.
       const daEmpresa = Boolean(e.tela.empresaInteira);
       voltar(
@@ -138,7 +143,7 @@ export function AutorizarCliqueTela() {
         r.redirect,
         true,
         mais
-          ? `Pronto: o ${app} passa a receber ${listaNaFrase(e.tela.novas.filter((n) => !n.opcional || escolha.opcionais.includes(n.id)).map((n) => n.naFrase))}`
+          ? `Pronto: o ${app} passa a ${passaA}`
           : daEmpresa
             ? 'Pronto: a empresa foi autorizada'
             : `Pronto: ${plural(escolha.lojas.length, 'loja autorizada', 'lojas autorizadas')}`,

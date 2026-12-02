@@ -37,6 +37,10 @@ export const ESCOPOS_INTEGRACAO = [
   // Liame (mig 483, F9 parte 1 do plano do perfil do cliente): o TAMANHO de cada público do perfil — quantos clientes em
   // cada segmento e quantos aceitaram ofertas. Só os números: nenhum cliente, nenhum código. Lido na hora.
   'clientes.audiencias.ler',
+  // Liame (mig 541, PC11a do `docs/plano-mister-marketing.md`): o Liame GRAVA no Regem o resumo do marketing da loja
+  // (`POST /integracao/marketing/resumo`), só para o Mister ler. Opcional e desligada no clique (D-PC-40); só pela ligação
+  // (o console não a emite no `rgm_it_`). Não lê nada: não liga o carimbador das vendas.
+  'marketing.resumo.enviar',
 ] as const;
 
 export type EscopoIntegracao = (typeof ESCOPOS_INTEGRACAO)[number];
@@ -62,6 +66,8 @@ export const ESCOPOS_SEM_CARIMBO: readonly EscopoIntegracao[] = [
   'catalogo.disponibilidade.ler',
   // Liame (mig 483): os públicos do perfil, contados na hora — sem versão nem cursor; não liga o carimbador das vendas.
   'clientes.audiencias.ler',
+  // Liame (mig 541): o resumo do marketing é ESCRITA do Liame no Regem — não lê vendas, não liga o carimbador.
+  'marketing.resumo.enviar',
 ];
 
 /** Os escopos cuja leitura depende do carimbador (todos os outros). */
@@ -93,6 +99,8 @@ export const ROTULO_ESCOPO: Record<EscopoIntegracao, string> = {
     'Se cada produto e adicional está à venda agora na loja (esgotado, pausado ou fora do cardápio), no catálogo (junto de catalogo.ler)',
   'clientes.audiencias.ler':
     'Quantos clientes há em cada público do perfil do cliente e quantos aceitaram ofertas (só os números, nenhum cliente)',
+  'marketing.resumo.enviar':
+    'Mandar ao Regem o resumo do marketing para o Mister (só números agregados, os links do Liame e as sugestões; nenhum cliente)',
 };
 
 /**

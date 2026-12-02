@@ -23,7 +23,14 @@ import { EscopoIntegracao } from './escopos';
 import { escritaForaDoToken, fraseEscritaSoPelaLigacao } from './escrita-pela-ligacao';
 import { aceitaIntegracoes, ferramentaDaRota } from './hub.regras';
 import { HubDmsService } from './hub-dms.service';
-import { CABECALHO_LIGACAO_NO_NODE, desafioDaRecusa, EscopoFaltando, LIGACAO_INVALIDA, ligacaoDoCabecalho } from './ligacao.regras';
+import {
+  CABECALHO_LIGACAO_NO_NODE,
+  desafioDaRecusa,
+  EscopoFaltando,
+  LIGACAO_INVALIDA,
+  ligacaoDoCabecalho,
+  RECUSA_PROPRIA_DO_ESCOPO,
+} from './ligacao.regras';
 import { aplicativoNoHub, LIGACAO_SUSPENSA, LIMITE_PARCEIRO_EMPRESA_POR_MINUTO } from './parceiros.regras';
 import { ProblemaException } from './problema';
 import { formatoTokenIntegracao } from './token-integracao';
@@ -201,7 +208,16 @@ export class IntegracaoTokenGuard implements CanActivate {
     const faltam = exigidos.filter((e) => !escopos.includes(e));
     if (faltam.length) {
       const soPelaLigacao = faltam.every((e) => foraDoToken.includes(e) && t.escopos.includes(e));
-      desafiar(new EscopoFaltando(faltam, t.via === 'ligacao' ? 'ligacao' : 'token', soPelaLigacao ? fraseEscritaSoPelaLigacao(faltam) : undefined));
+      // A permissão opcional que a loja tira quando quer (o resumo do marketing, D-PC-48) tem a recusa própria.
+      const propria = !soPelaLigacao && faltam.length === 1 ? RECUSA_PROPRIA_DO_ESCOPO[faltam[0]] : undefined;
+      desafiar(
+        new EscopoFaltando(
+          faltam,
+          t.via === 'ligacao' ? 'ligacao' : 'token',
+          soPelaLigacao ? fraseEscritaSoPelaLigacao(faltam) : propria?.frase,
+          propria?.codigo,
+        ),
+      );
     }
 
     // Último uso: no máximo 1×/min, sem esperar e sem derrubar a chamada (V3).

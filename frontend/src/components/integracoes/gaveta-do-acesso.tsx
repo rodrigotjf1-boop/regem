@@ -24,7 +24,7 @@ function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode
  */
 function recebe(app: Aplicativo, acesso: Acesso): { id: string; rotulo: string; texto: string }[] {
   const t = acesso.autorizacao?.texto;
-  const doTexto = new Map(t ? [...t.necessarias, ...t.opcionais, ...t.dadosDosClientes, ...t.novas].map((p) => [p.id, p]) : []);
+  const doTexto = new Map(t ? [...t.necessarias, ...t.opcionais, ...t.dadosDosClientes, ...(t.envia ?? []), ...t.novas].map((p) => [p.id, p]) : []);
   return acesso.escopos.map((id) => {
     const p = doTexto.get(id);
     if (p) return { id, rotulo: p.rotulo, texto: p.frase };

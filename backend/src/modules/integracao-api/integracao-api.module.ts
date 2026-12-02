@@ -11,6 +11,7 @@ import { CatalogoIntegracaoService } from './catalogo-integracao.service';
 import { ProducaoIntegracaoService } from './producao-integracao.service';
 import { AtendimentoIntegracaoService } from './atendimento-integracao.service';
 import { AudienciasIntegracaoService } from './audiencias-integracao.service';
+import { MarketingResumoIntegracaoService } from './marketing-resumo-integracao.service';
 import { DmsIdController } from './dms-id.controller';
 import { ManifestoController } from './manifesto.controller';
 import { DmsIdService } from './dms-id.service';
@@ -59,6 +60,8 @@ import { RegistroDaIntegracao } from './registro-da-integracao.middleware';
     AtendimentoIntegracaoService,
     // Liame (mig 483, F9 do perfil do cliente): o tamanho dos públicos do perfil, contado na hora.
     AudienciasIntegracaoService,
+    // Liame (mig 541, PC11a): o resumo do marketing que o Liame grava para o Mister, e a rotina da guarda (13 meses).
+    MarketingResumoIntegracaoService,
     // Hub DMS (F3, mig 329): o DMS ID e a troca automática do `rgm_it_` pela ligação.
     DmsIdService,
     LigacaoIntegracaoService,
