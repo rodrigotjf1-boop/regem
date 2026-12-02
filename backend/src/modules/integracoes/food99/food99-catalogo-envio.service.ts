@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { Client } from 'pg';
 import { DRIZZLE, DrizzleDB, resolverSsl } from '../../../db/drizzle.module';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
@@ -21,6 +21,7 @@ import {
   itemParaAtualizar,
   recuoMinutos99,
 } from './food99-catalogo.regras';
+import { POSSE_99_FOLGA_SEGUNDOS, exportacaoComPosse } from './food99-posse';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -37,6 +38,12 @@ type Envio99 = {
   dados: Record<string, unknown> | null;
   /** O que mudou: o produto ou a opção do catálogo (o complemento — mig 404). */
   alvo: 'produto' | 'opcao';
+  /**
+   * A POSSE deste processo sobre a linha (INT-R4-05): o `reservado_ate` que ele gravou (texto do banco, com os
+   * microssegundos). Só a reserva de OUTRO processo o faz subir (ela grava `now()` + prazo depois de este vencer); o
+   * tempo passando não muda — dono = `situacao = 'enviando' and reservado_ate <= posse`. Renovada antes de cada envio.
+   */
+  posse: string;
 };
 
 /** O que mandar à 99 (ou por que não mandar). `pausadoNoRegem` = o Regem quer o item pausado lá. */
@@ -131,6 +138,7 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
     if (!lote.length) return resumo;
     const foraPor = new Set<string>(); // empresas cuja chamada não teve resposta da 99
     const cardapios = new Map<string, Promise<Cardapio99>>(); // integração → o cardápio lido nesta volta
+    const perdidas = new Set<string>(); // integrações cuja posse este processo perdeu nesta volta (INT-R4-05)
     for (let i = 0; i < lote.length; i++) {
       const envio = lote[i];
       if (foraPor.size >= 2) {
@@ -138,6 +146,21 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
         await this.devolver(lote.slice(i));
         resumo.adiados += lote.length - i;
         break;
+      }
+      // INT-R4-05 (auditoria de Integrações R4 — resíduo do INT-R2-07): o lote longo (124 s, cada chamada abaixo de 10 s)
+      // passava do prazo da reserva (2 min); outro processo reservava as linhas que faltavam da MESMA loja e mandava o
+      // R$ 34, e este, ainda com o cardápio lido no começo, mandava depois o item com o R$ 25 — as duas "aplicado". Agora a
+      // posse da loja é RENOVADA antes de cada envio (as linhas que faltam desta integração) e conferida: perdida, este
+      // processo para de mandar a esta loja na volta (quem a pegou manda o resto, com o cardápio que ele leu).
+      if (perdidas.has(envio.integracao_id)) {
+        resumo.adiados++;
+        continue;
+      }
+      if (!(await this.renovarPosse(envio, lote.slice(i)))) {
+        perdidas.add(envio.integracao_id);
+        this.log.warn(`envio à 99: a posse da loja ${envio.integracao_id} venceu no meio do lote — as linhas que faltam ficam com quem a pegou`);
+        resumo.adiados++;
+        continue;
       }
       try {
         const r = await this.enviarUm(envio, cardapios);
@@ -165,6 +188,9 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
    * e o cardápio lido acompanha o que a volta mandou (`anotarNoCardapio`). A conferência e a reserva vão numa transação com
    * a trava da TRANSAÇÃO (V10 — nunca a de sessão com pool): a segunda reserva espera a primeira e já a vê gravada (V151).
    * Um processo morto no meio solta a loja quando a reserva dele vence (`RESERVA_99_MINUTOS`).
+   *
+   * INT-R4-05: a loja com o "Exportar catálogo" em curso (a posse da exportação, `food99-posse.ts`) também fica de fora —
+   * a mesma reserva por loja nos dois caminhos; o que a fila marcar durante a exportação sai depois dela.
    */
   private async reservar(tenantIds: string[] | undefined, limite: number): Promise<Envio99[]> {
     // Lista em SQL: `sql.join` (V31).
@@ -187,10 +213,12 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
             and f.integracao_id not in (
               select o.integracao_id from food99_envio o
                where o.situacao = 'enviando' and o.reservado_ate >= now())
+            and not exists (select 1 from integracao i where i.id = f.integracao_id and ${exportacaoComPosse(sql`i`)})
           order by f.proxima_em, f.id
           limit ${limite}
           for update of f skip locked)
-      returning e.id, e.tenant_id, e.integracao_id, e.tipo, e.ref_id, e.versao, e.tentativas, e.dados, e.alvo`);
+      returning e.id, e.tenant_id, e.integracao_id, e.tipo, e.ref_id, e.versao, e.tentativas, e.dados, e.alvo,
+                e.reservado_ate::text as posse`);
     });
     return ((r.rows ?? r) as any[])
       .map((x) => ({
@@ -199,52 +227,123 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
         tentativas: Number(x.tentativas),
         dados: x.dados && typeof x.dados === 'object' ? x.dados : null,
         alvo: x.alvo === 'opcao' ? ('opcao' as const) : ('produto' as const),
+        posse: String(x.posse),
       }))
       .sort((a, b) => (a.id < b.id ? -1 : 1));
   }
 
+  /**
+   * Renova a posse da loja antes de mandar (INT-R4-05): as linhas que ainda faltam DESTA integração no lote, se ainda
+   * são deste processo e com folga até vencer (`POSSE_99_FOLGA_SEGUNDOS` — perto do vencimento a posse é dada por perdida,
+   * para nunca haver duas donas). Atualiza a `posse` das renovadas; `false` = a linha deste envio não é mais deste processo.
+   */
+  private async renovarPosse(envio: Envio99, resto: Envio99[]): Promise<boolean> {
+    const daLoja = resto.filter((e) => e.integracao_id === envio.integracao_id);
+    const r: any = await this.db.execute(sql`
+      update food99_envio f
+         set reservado_ate = now() + make_interval(mins => ${RESERVA_99_MINUTOS})
+        from (values ${sql.join(daLoja.map((e) => sql`(${e.id}::uuid, ${e.posse}::timestamptz)`), sql`, `)}) as v(id, posse)
+       where f.id = v.id and f.situacao = 'enviando' and f.reservado_ate <= v.posse
+         and f.reservado_ate >= now() + make_interval(secs => ${POSSE_99_FOLGA_SEGUNDOS})
+      returning f.id, f.reservado_ate::text as posse`);
+    const novas = new Map(((r.rows ?? r) as any[]).map((x) => [String(x.id), String(x.posse)]));
+    for (const e of daLoja) {
+      const p = novas.get(e.id);
+      if (p) e.posse = p;
+    }
+    return novas.has(envio.id);
+  }
+
+  /**
+   * A conclusão só vale para o TITULAR (INT-R4-05): `situacao = 'enviando' and reservado_ate <= posse`. Devolve se este
+   * processo ainda era o dono e se a posse tinha vencido (outro processo pode ter mandado à mesma loja no meio). Depois
+   * de uma chamada à 99, perder a posse ou concluir com ela vencida é RESULTADO INCERTO: o item volta à fila
+   * (`remarcarItem`) para sair de novo com o cardápio relido.
+   */
+  private async concluirComoDono(envio: Envio99, sets: SQL): Promise<{ dono: boolean; situacao: string | null }> {
+    const r: any = await this.db.execute(sql`
+      with dono_da_linha as (
+        select id, reservado_ate < now() as vencida from food99_envio
+         where id = ${envio.id} and situacao = 'enviando' and reservado_ate <= ${envio.posse}::timestamptz
+         for update)
+      update food99_envio f set ${sets}
+        from dono_da_linha where f.id = dono_da_linha.id
+      returning f.situacao, dono_da_linha.vencida`);
+    const l = (r.rows ?? r)[0];
+    const dono = !!l;
+    if ((!dono || l.vencida === true) && this.mandouAgora) {
+      const n = await this.remarcarItem(envio);
+      this.log.warn(
+        `envio à 99 ${envio.id}: a posse da loja ${dono ? 'venceu' : 'passou a outro processo'} durante o envio — resultado incerto; ${n} linha(s) do item voltam à fila`,
+      );
+    }
+    return { dono, situacao: l ? String(l.situacao) : null };
+  }
+
+  /**
+   * O RESULTADO INCERTO (INT-R4-05): o item que este processo mandou sem ser mais o dono (ou com a posse vencida) pode ter
+   * chegado à 99 depois do envio de outro processo, com o cardápio velho. Todas as linhas do item nesta loja voltam à fila
+   * (as feitas saem de novo, com o valor de agora; as em envio por outro processo sobem a versão — ele as devolve ao
+   * terminar). O preço do complemento vai no grupo INTEIRO: aí voltam todos os preços de complemento da loja.
+   */
+  private async remarcarItem(envio: Envio99): Promise<number> {
+    const grupos = envio.alvo === 'opcao' && envio.tipo === 'preco_item';
+    const r: any = await this.db.execute(sql`
+      update food99_envio
+         set versao = versao + 1,
+             situacao = case when situacao = 'enviando' then 'enviando' else 'pendente' end,
+             proxima_em = case when situacao = 'enviando' then proxima_em else now() end,
+             tentativas = case when situacao = 'enviando' then tentativas else 0 end,
+             marcado_em = case when situacao = 'enviando' then marcado_em else clock_timestamp() end
+       where integracao_id = ${envio.integracao_id} and situacao in ('feito', 'enviando')
+         and ((ref_id = ${envio.ref_id} and alvo = ${envio.alvo})
+              or (${grupos} and alvo = 'opcao' and tipo = 'preco_item'))
+      returning id`);
+    return ((r.rows ?? r) as any[]).length;
+  }
+
   /** Termina o envio. Se a mudança andou enquanto ele saía (versão nova), volta à fila para mandar o valor novo. */
   private async finalizar(envio: Envio99, d: Desfecho99) {
-    await this.db.execute(sql`
-      update food99_envio
-         set situacao = case when versao = ${envio.versao} then 'feito' else 'pendente' end,
-             proxima_em = case when versao = ${envio.versao} then proxima_em else now() end,
+    await this.concluirComoDono(
+      envio,
+      sql`situacao = case when f.versao = ${envio.versao} then 'feito' else 'pendente' end,
+             proxima_em = case when f.versao = ${envio.versao} then f.proxima_em else now() end,
              reservado_ate = null,
              enviado_em = now(),
              resultado = ${d.resultado},
              resposta = ${JSON.stringify(d.resposta)}::jsonb,
-             ultimo_erro = ${d.erro}
-       where id = ${envio.id}`);
+             ultimo_erro = ${d.erro}`,
+    );
   }
 
   /** Tenta de novo mais tarde. Passou do prazo desde a mudança: desiste, com o motivo. */
   private async adiar(envio: Envio99, minutos: number, erro: string): Promise<'adiados' | 'desistidos'> {
-    const r: any = await this.db.execute(sql`
-      update food99_envio
-         set situacao = case
-               when versao <> ${envio.versao} then 'pendente'
-               when marcado_em < now() - make_interval(hours => ${DESISTIR_99_DEPOIS_HORAS}) then 'desistiu'
+    const r = await this.concluirComoDono(
+      envio,
+      sql`situacao = case
+               when f.versao <> ${envio.versao} then 'pendente'
+               when f.marcado_em < now() - make_interval(hours => ${DESISTIR_99_DEPOIS_HORAS}) then 'desistiu'
                else 'pendente' end,
-             proxima_em = case when versao <> ${envio.versao} then now()
+             proxima_em = case when f.versao <> ${envio.versao} then now()
                                else now() + make_interval(mins => ${Math.max(1, Math.ceil(minutos))}) end,
-             resultado = case when versao = ${envio.versao}
-                                and marcado_em < now() - make_interval(hours => ${DESISTIR_99_DEPOIS_HORAS})
-                              then 'erro' else resultado end,
+             resultado = case when f.versao = ${envio.versao}
+                                and f.marcado_em < now() - make_interval(hours => ${DESISTIR_99_DEPOIS_HORAS})
+                              then 'erro' else f.resultado end,
              reservado_ate = null,
-             ultimo_erro = ${erro.slice(0, 300)}
-       where id = ${envio.id}
-      returning situacao`);
-    return (r.rows ?? r)[0]?.situacao === 'desistiu' ? 'desistidos' : 'adiados';
+             ultimo_erro = ${erro.slice(0, 300)}`,
+    );
+    return r.situacao === 'desistiu' ? 'desistidos' : 'adiados';
   }
 
-  /** Devolve à fila sem gastar a tentativa (a volta parou antes de chegar neles). */
+  /** Devolve à fila sem gastar a tentativa (a volta parou antes de chegar neles). Só as linhas que ainda são deste processo. */
   private async devolver(lote: Envio99[]) {
     if (!lote.length) return;
     await this.db.execute(sql`
-      update food99_envio
-         set situacao = 'pendente', reservado_ate = null, tentativas = greatest(0, tentativas - 1),
+      update food99_envio f
+         set situacao = 'pendente', reservado_ate = null, tentativas = greatest(0, f.tentativas - 1),
              proxima_em = now() + make_interval(mins => 1)
-       where id in (${sql.join(lote.map((e) => sql`${e.id}::uuid`), sql`, `)}) and situacao = 'enviando'`);
+        from (values ${sql.join(lote.map((e) => sql`(${e.id}::uuid, ${e.posse}::timestamptz)`), sql`, `)}) as v(id, posse)
+       where f.id = v.id and f.situacao = 'enviando' and f.reservado_ate <= v.posse`);
   }
 
   private async dispensar(envio: Envio99, motivo: string): Promise<'dispensados'> {
@@ -256,9 +355,12 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
 
   /** A última falha foi "a 99 sem resposta" (conta para encerrar a volta). */
   private ultimoFora = false;
+  /** Este envio já chamou a 99 para escrever (situação, item ou grupo): perder a posse depois disso é resultado incerto. */
+  private mandouAgora = false;
 
   private async enviarUm(envio: Envio99, cardapios: Map<string, Promise<Cardapio99>>): Promise<keyof ResumoDo99> {
     this.ultimoFora = false;
+    this.mandouAgora = false;
     // Régua de "acesso vale" (V75), lida NA HORA de mandar.
     const ctx = await this.contexto(envio);
     if (!ctx.empresaViva) return this.dispensar(envio, 'empresa excluída');
@@ -271,6 +373,7 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
     if ('dispensar' in chamada) return this.dispensar(envio, chamada.dispensar);
 
     if (chamada.tipo === 'situacao') {
+      this.mandouAgora = true;
       const r = await this.food99.situacaoDosItens(ig, [chamada.codigo], chamada.status);
       // Só "aplicado" com o código na lista do que deu certo; sem ele em nenhuma lista, tenta de novo (INT-R1-19).
       const d = desfechoDaSituacao99(r, chamada.codigo, chamada.status);
@@ -313,6 +416,7 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
     const corpo = itemParaAtualizar(daLista, chamada.mudar);
     // O Regem quer o item pausado: ele vai pausado mesmo que a leitura ainda não mostre (nunca reativa por aqui).
     if (chamada.pausadoNoRegem) corpo.status = 2;
+    this.mandouAgora = true;
     const r = await this.food99.atualizarItem(ig, corpo);
     const antes = Number(daLista.price);
     const d = desfechoDoErrno(r.errno, r.errmsg, {
@@ -368,6 +472,7 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
     let recusa: Desfecho99 | null = null;
     for (const g of grupos) {
       const corpo = grupoParaAtualizar(g, chamada.codigo, chamada.preco);
+      this.mandouAgora = true;
       const r = await this.food99.atualizarGrupo(ig, corpo);
       const d = desfechoDoErrno(r.errno, r.errmsg);
       if (d.repetir) return this.falhou(envio, d);
