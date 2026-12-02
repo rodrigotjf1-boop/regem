@@ -61,6 +61,7 @@ import {
   ordenarAlertas,
   passarUmSegundo,
   pedidoTemItem,
+  revisaoDoCartao,
   prioridadeDoRodape,
   rotuloDaPrioridade,
   somarItens,
@@ -1127,9 +1128,11 @@ export default function KdsPage() {
     setAvancando(new Set(avancandoRef.current));
     try {
       const aparelho = getToken() ? null : tokenDoAparelho();
+      // E o CONTEÚDO que esta tela mostra (KDS-R6-01): a batata posta no cartão depois da leitura não sai pronta calada.
+      const revisao = revisaoDoCartao(p);
       const r: any = aparelho
-        ? await api.kdsAparelhoAvancar(aparelho, id, de)
-        : await api.producaoAvancar(id, kdsSel || undefined, de, modoEntrega ? 'entrega' : undefined);
+        ? await api.kdsAparelhoAvancar(aparelho, id, de, revisao)
+        : await api.producaoAvancar(id, kdsSel || undefined, de, modoEntrega ? 'entrega' : undefined, revisao);
       mostrarToque(textoDoToque(identPedido(p), r, nomeKds));
       await carregarFila();
     } catch (e: any) {
@@ -1147,7 +1150,9 @@ export default function KdsPage() {
   async function acaoDespacho(p: any, acao: 'pronto' | 'entregue', senha?: string): Promise<string | null> {
     if (!kdsSel) return 'Escolha qual KDS é este aparelho no ⚙.';
     try {
-      await api.kdsDespachoAcao(kdsSel, { comandaId: p.comandaId, acao, ...(senha ? { forcar: true, senha } : {}) });
+      // A revisão do pedido que esta tela mostra (KDS-R6-01): o pedido alterado depois da leitura não é confirmado calado.
+      const revisao = typeof p.revisao === 'string' && p.revisao ? { revisao: p.revisao } : {};
+      await api.kdsDespachoAcao(kdsSel, { comandaId: p.comandaId, acao, ...revisao, ...(senha ? { forcar: true, senha } : {}) });
       await carregarFila();
       return null;
     } catch (e: any) {

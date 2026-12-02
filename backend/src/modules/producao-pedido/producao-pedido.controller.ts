@@ -20,6 +20,7 @@ import { CurrentUser } from '../../auth/current-user.decorator';
 import { NIL_UUID, UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { ProducaoPedidoService } from './producao-pedido.service';
+import { lerRevisaoDoCartao } from './revisao-do-cartao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
@@ -80,7 +81,8 @@ export class ProducaoPedidoController {
   ) {
     const de = typeof dto?.de === 'string' ? dto.de : undefined;
     const equipamentoId = typeof dto?.equipamentoId === 'string' && dto.equipamentoId ? dto.equipamentoId : undefined;
-    return this.service.avancar(user.tenantId, user.colaboradorId, id, undefined, equipamentoId, de);
+    // `revisao` = o conteúdo que a tela mostrava (KDS-R6-01): o cartão alterado depois da leitura não avança calado.
+    return this.service.avancar(user.tenantId, user.colaboradorId, id, undefined, equipamentoId, de, lerRevisaoDoCartao(dto));
   }
 
   // Pedido ALTERADO (mig 362): a cozinha tocou em "Visto" no cartão — o aviso grande e o som param, o item tirado sai.

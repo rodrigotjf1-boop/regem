@@ -99,6 +99,7 @@ import {
 import { ACOES_KDS, type AtorKds } from './kds-auditoria';
 import { sqlVistoCobreAlteracao, sqlVistoCobreCancelado, vistoCobreAlteracao } from '../../common/visto-do-kds';
 import { consolidarCopiasDaLinha } from './itens-do-despacho';
+import { CARTAO_ALTERADO, lerRevisaoDoPedido, mesmaRevisao, revisaoDoPedido, sqlMesmaRevisao } from './revisao-do-cartao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -3616,11 +3617,15 @@ export class ProducaoPedidoService {
         pedidoId: c.id,
         tipo,
       });
+    // Os cartões da venda PRESOS até o fim (KDS-R6-01, rodada 6): o "Pronto" que gravasse entre esta leitura e a gravação
+    // abaixo deixava a batata entrar num cartão que acabara de ficar pronto (a leitura dizia "em preparo"). Presos, o toque
+    // espera a alteração e confere a revisão nova (409); ou já gravou, e aqui o cartão aparece pronto (a batata abre outro).
     const cartoes: any[] = await tx
       .select()
       .from(producaoPedido)
       .where(and(eq(producaoPedido.tenantId, a.tenantId), eq(producaoPedido.comandaId, a.comandaId)))
-      .orderBy(producaoPedido.criadoEm);
+      .orderBy(producaoPedido.criadoEm)
+      .for('update');
 
     // 1. O que sai.
     if (a.tirados.length) {
@@ -4037,6 +4042,9 @@ export class ProducaoPedidoService {
   // `de` = a etapa que a tela VIU: o toque só vale se o cartão ainda está nela. Sem isso, o segundo toque de um toque
   // duplo (ou a tela velha de outro aparelho) relia a etapa nova e avançava mais uma — Iniciar virava Pronto e o "pronto"
   // ia ao delivery (auditoria do KDS, 11/11/2026).
+  // `revisao` = a revisão do CONTEÚDO que a tela mostrava (o `alteradoEm` do cartão lido; null = sem alteração — KDS-R6-01,
+  // rodada 6): a alteração que pôs a batata no mesmo cartão depois da leitura não sai pronta junto com o hambúrguer. Ausente
+  // (a tela antiga), a gravação ainda confere a revisão que o servidor leu.
   async avancar(
     tenantId: string,
     atorId: string,
@@ -4044,12 +4052,14 @@ export class ProducaoPedidoService {
     _escopoDaTela?: string,
     equipamentoId?: string, // KDS que operou o avanço (Fase E — roteamento p/ o próximo)
     de?: string,
+    revisao?: string | null,
   ) {
     const p = await this.carregar(tenantId, pedidoId);
     if (p.status === 'cancelado')
       throw new BadRequestException('Pedido cancelado não avança.');
     if (de !== undefined && de !== null && de !== '' && de !== p.status)
       throw new ConflictException('O cartão já mudou de etapa.');
+    if (revisao !== undefined && !mesmaRevisao(p.alteradoEm, revisao)) throw new ConflictException(CARTAO_ALTERADO);
     // A venda foi desfeita (cancelada no painel, pelo canal ou pelo totem) e o card ficou para
     // trás: o cancelamento veio da nuvem e a cozinha tocou no card antes de o sincronismo
     // chegar, ou o aviso à produção falhou. Card de pedido cancelado não avança — sai da fila.
@@ -4093,10 +4103,14 @@ export class ProducaoPedidoService {
     // tem de estar AINDA na estação lida. Sem o destino na condição, o "Iniciar" atrasado da Chapa (calculado quando o
     // cartão estava nela) casava com o cartão que já tinha passado à Montagem, também "recebido", e o punha em preparo lá
     // (auditoria do KDS, rodada 2, KDS-R1-19).
+    // E o CONTEÚDO lido (KDS-R6-01, rodada 6): a alteração que pôs um item no cartão entre a leitura (e a ficha preparada
+    // com ela) e esta gravação deixava as duas linhas prontas com uma ficha só do hambúrguer. A revisão na condição: o
+    // cartão alterado no meio fica na etapa e a tela relê.
     const condicao = and(
       eq(producaoPedido.id, pedidoId),
       eq(producaoPedido.status, p.status),
       p.destinoEquipamentoId ? eq(producaoPedido.destinoEquipamentoId, p.destinoEquipamentoId) : isNull(producaoPedido.destinoEquipamentoId),
+      sqlMesmaRevisao(producaoPedido.alteradoEm, p.alteradoEm),
     );
     // A trava do pedido enquanto o cliente altera (mig 517, TR-2): o "Pronto" final da cozinha espera o cliente conferir
     // a mudança (a passagem entre estações, acima, segue). Sem isto, o cartão ficaria pronto e o pedido não — o reflexo
@@ -4131,7 +4145,7 @@ export class ProducaoPedidoService {
             throw gravandoFichas ? fichaNaoGravada(p, novo, e) : e;
           })
         : await this.db.update(producaoPedido).set(patch).where(condicao).returning({ id: producaoPedido.id });
-    if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
+    if (!feito.length) throw await this.recusaDoToque(tenantId, p);
     this.events?.emit('producao.evento', {
       tenantId,
       unidadeId: p.unidadeId,
@@ -4280,10 +4294,12 @@ export class ProducaoPedidoService {
             eq(producaoPedido.id, p.id),
             eq(producaoPedido.status, p.status),
             p.destinoEquipamentoId ? eq(producaoPedido.destinoEquipamentoId, p.destinoEquipamentoId) : isNull(producaoPedido.destinoEquipamentoId),
+            // O conteúdo lido (KDS-R6-01): a batata posta no cartão depois da leitura não passa à estação seguinte como feita aqui.
+            sqlMesmaRevisao(producaoPedido.alteradoEm, p.alteradoEm),
           ),
         )
         .returning({ id: producaoPedido.id });
-      if (!feito.length) throw new ConflictException('O cartão já mudou de etapa.');
+      if (!feito.length) throw await this.recusaDoToque(tenantId, p, tx);
       if (fichas.length) {
         gravandoFichas = true;
         await gravarFichasDaEtapa(tx, fichas);
@@ -4302,6 +4318,19 @@ export class ProducaoPedidoService {
       tipo: 'novo',
     });
     return { ok: true, status: 'recebido', passouPara: proximo };
+  }
+
+  /**
+   * O toque que não gravou (a condição da etapa, do destino e da revisão não casou): diz por quê — o cartão ainda na mesma
+   * etapa e estação com outra revisão foi ALTERADO depois da leitura (KDS-R6-01); o resto é a etapa que já mudou.
+   */
+  private async recusaDoToque(tenantId: string, p: any, db: any = this.db): Promise<ConflictException> {
+    const [agora] = await db
+      .select({ status: producaoPedido.status, destino: producaoPedido.destinoEquipamentoId, alteradoEm: producaoPedido.alteradoEm })
+      .from(producaoPedido)
+      .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.id, p.id)));
+    const mesmaEtapa = agora && agora.status === p.status && (agora.destino ?? null) === (p.destinoEquipamentoId ?? null);
+    return new ConflictException(mesmaEtapa && !mesmaRevisao(agora.alteradoEm, p.alteradoEm) ? CARTAO_ALTERADO : 'O cartão já mudou de etapa.');
   }
 
   // Limpa a fila do KDS: avança TODOS os cards ativos até saírem (concluir ou migrar
@@ -5672,6 +5701,8 @@ export class ProducaoPedidoService {
         ...(vivos.length ? papel : []).flatMap((c) => (c.itens ?? []).map((i: any) => ({ ...i, soPapel: true }))),
       ]),
       cartoes: ordem.map((c) => ({ id: c.id, status: c.status, destinoEquipamentoId: c.destinoEquipamentoId })),
+      // A revisão do pedido que esta leitura mostra (KDS-R6-01): a tela a manda de volta no "Despachar"/"Entregue".
+      revisao: revisaoDoPedido([...cartoes, ...papel]),
     };
   }
 
@@ -5687,6 +5718,12 @@ export class ProducaoPedidoService {
     if (typeof comandaId !== 'string' || !UUID_RE.test(comandaId)) throw new BadRequestException('Pedido inválido.');
     const acao = dto?.acao;
     if (acao !== 'pronto' && acao !== 'entregue') throw new BadRequestException('Ação inválida: pronto ou entregue.');
+    // A REVISÃO do pedido (KDS-R6-01, rodada 6): a que a tela mostrava e a lida aqui, ANTES dos cartões e da ficha — a batata
+    // que a alteração pôs no cartão que esperava no despacho saía pronta com o hambúrguer, e a ficha só tinha o hambúrguer.
+    // Mudou (item posto ou tirado, cartão novo ou cancelado, troca de tipo) até a gravação: nada muda e a tela relê.
+    const revisaoDaTela = lerRevisaoDoPedido(dto);
+    const revisaoLida = await this.revisaoDaComanda(this.db, tenantId, comandaId);
+    if (revisaoDaTela !== undefined && revisaoDaTela !== revisaoLida) throw new ConflictException(CARTAO_ALTERADO);
     const loja = ator?.perfil === 'presidente' ? null : unidadeAtual ?? null;
     const cartoes = (
       await this.db
@@ -5744,6 +5781,9 @@ export class ProducaoPedidoService {
           const lidosIds = new Set(lidos.map((c) => c.id));
           if (fichasDaEntrega.length && (aEntregar.length !== lidosIds.size || aEntregar.some((c) => !lidosIds.has(c.id))))
             throw new ConflictException('O pedido mudou enquanto você entregava. A tela vai atualizar.');
+          // A revisão do pedido com a comanda presa (KDS-R6-01): item tirado ou troca de tipo depois da leitura (a ficha e a
+          // tela eram do pedido de antes).
+          if ((await this.revisaoDaComanda(tx, tenantId, comandaId)) !== revisaoLida) throw new ConflictException(CARTAO_ALTERADO);
           for (const c of aEntregar) {
             const r = await tx
               .update(producaoPedido)
@@ -5811,6 +5851,9 @@ export class ProducaoPedidoService {
           const nomes = [...new Set(await this.nomesDeEquipamentos(tenantId, [...new Set(novos.map((c) => c.destinoEquipamentoId).filter(Boolean))] as string[]))];
           throw new ConflictException(`O pedido mudou enquanto você despachava. Falta: ${nomes.join(', ') || 'uma estação'}.`);
         }
+        // A revisão do pedido com a comanda presa (KDS-R6-01): o item posto num cartão JÁ CONHECIDO (a batata no cartão que
+        // esperava aqui) não passava pela conferência dos cartões novos acima.
+        if ((await this.revisaoDaComanda(tx, tenantId, comandaId)) !== revisaoLida) throw new ConflictException(CARTAO_ALTERADO);
         for (const c of mover) {
           const set: any = { status: 'pronto', prontoEm: agora };
           if (c.destinoEquipamentoId !== k.id) {
@@ -5895,6 +5938,15 @@ export class ProducaoPedidoService {
       .select()
       .from(producaoPedido)
       .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.comandaId, comandaId), eq(producaoPedido.destinoTipo, 'kds')));
+  }
+
+  /** A revisão do pedido (KDS-R6-01) pelos cartões da venda como estão AGORA — a mesma conta da fila do despacho. */
+  private async revisaoDaComanda(db: any, tenantId: string, comandaId: string): Promise<string> {
+    const linhas = await db
+      .select({ id: producaoPedido.id, alteradoEm: producaoPedido.alteradoEm, status: producaoPedido.status, destinoTipo: producaoPedido.destinoTipo })
+      .from(producaoPedido)
+      .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.comandaId, comandaId)));
+    return revisaoDoPedido(linhas);
   }
 
   /**
