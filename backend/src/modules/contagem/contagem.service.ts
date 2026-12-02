@@ -106,18 +106,21 @@ export class ContagemService {
   // Saldo (ledger) por item, para o snapshot da contagem.
   // Loja da lista de contagem. A contagem é de UMA loja: saldo, movimento durante a
   // contagem e saldo no instante são todos dela (mig 253).
-  private async lojaDaLista(tenantId: string, listaId: string): Promise<string | null> {
-    const [l] = await this.db
+  // `db` = o banco ou a TRANSAÇÃO em curso (V136, achado de passagem da rodada 6 do Estoque): dentro de `db.transaction(tx)`, a
+  // leitura por `this.db` pedia OUTRA conexão ao pool com a da transação presa — num pool de 2, três gravações juntas travavam.
+  private async lojaDaLista(tenantId: string, listaId: string, db: any = this.db): Promise<string | null> {
+    const [l] = await db
       .select({ unidadeId: contagemLista.unidadeId })
       .from(contagemLista)
       .where(and(eq(contagemLista.id, listaId), eq(contagemLista.tenantId, tenantId)));
     return l?.unidadeId ?? null;
   }
 
-  private async saldos(tenantId: string, itemIds: string[], unidadeId: string | null = null) {
+  // `db` = o banco ou a TRANSAÇÃO em curso (V136): a abertura lê os saldos pela conexão que travou a lista.
+  private async saldos(tenantId: string, itemIds: string[], unidadeId: string | null = null, db: any = this.db) {
     const map = new Map<string, number>();
     if (!itemIds.length) return map;
-    const res: any = await this.db.execute(sql`
+    const res: any = await db.execute(sql`
       select item_id as "itemId",
              coalesce(sum(case tipo when 'entrada' then quantidade
                when 'saida' then -quantidade else quantidade end), 0) as saldo
@@ -420,7 +423,7 @@ export class ContagemService {
         .from(contagemListaItem)
         .where(eq(contagemListaItem.listaId, listaId));
       const itemIds = itens.map((i) => i.itemId);
-      const saldos = await this.saldos(tenantId, itemIds, lista.unidadeId ?? null);
+      const saldos = await this.saldos(tenantId, itemIds, lista.unidadeId ?? null, tx);
       const [exec] = await tx
         .insert(contagemExecucao)
         .values({ tenantId, listaId, delegadoId: lista.delegadoId, criadaPorId: atorId, data: dia })
@@ -452,10 +455,11 @@ export class ContagemService {
     itemIds: string[],
     desde: Date,
     unidadeId: string | null = null,
+    db: any = this.db, // o banco ou a TRANSAÇÃO em curso (V136)
   ) {
     const mapa = new Map<string, { qtd: number; n: number }>();
     if (!itemIds.length) return mapa;
-    const res: any = await this.db.execute(sql`
+    const res: any = await db.execute(sql`
       select item_id as "itemId",
              coalesce(sum(case tipo when 'entrada' then quantidade
                when 'saida' then -quantidade else quantidade end), 0) as qtd,
@@ -654,8 +658,9 @@ export class ContagemService {
       // Quais itens se moveram DURANTE a contagem. O ajuste segue sendo lançado contra o
       // snapshot da abertura (é a base que o operador viu na tela), mas o que se moveu
       // fica REGISTRADO: sem isso, um ajuste possivelmente errado some sem deixar pista.
-      const lojaExec = await this.lojaDaLista(tenantId, exec.listaId);
-      const mov = await this.movimentoDesde(tenantId, [...linhaDe.keys()], exec.createdAt, lojaExec);
+      // Pela conexão da TRANSAÇÃO (V136): antes as duas leituras pediam outra conexão ao pool com esta presa.
+      const lojaExec = await this.lojaDaLista(tenantId, exec.listaId, tx);
+      const mov = await this.movimentoDesde(tenantId, [...linhaDe.keys()], exec.createdAt, lojaExec, tx);
 
       // Hora de cada item, LIMITADA ao intervalo [abertura, agora]. O valor vem do
       // cliente: relógio adiantado/atrasado — ou adulterado — não pode escolher a base

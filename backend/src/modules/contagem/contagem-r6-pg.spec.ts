@@ -258,3 +258,96 @@ descrever('contagem, rodada 6: o dia da LOJA ao abrir, retomar e mostrar a conta
     expect(avisos).toEqual(['Contagem: Diária 23h20']); // antes: nada (a janela era a de São Paulo, 23h55 → 00h25)
   });
 });
+
+// V136 / ERR-927 (achado de passagem da rodada 6): dentro de `db.transaction(tx)` a ABERTURA lia os saldos (`saldos`) e a GRAVAÇÃO
+// lia a loja da lista e o movimento desde a abertura (`lojaDaLista`, `movimentoDesde`) por OUTRA conexão do pool, com a da
+// transação presa (na abertura, com a lista travada; na gravação, com a contagem travada). Num pool de 2 conexões, três aberturas
+// (ou três gravações) juntas nunca terminavam: as duas transações abertas esperavam uma conexão que nenhuma soltava — o mesmo
+// desenho do DP-07 (`estoque-r2-concorrencia-pg.spec.ts`).
+descrever('contagem, rodada 6: a abertura e a gravação usam só a conexão da transação (V136, Postgres real, pool de 2)', () => {
+  const empresas: string[] = [];
+  let pool: Pool;
+  let db: any;
+  const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
+  const auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+  const eventos = { emit: jest.fn() };
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG });
+    db = drizzle(pool, { schema });
+  });
+  afterAll(async () => {
+    for (const id of empresas) {
+      for (const tabela of ['movimento_lote', 'movimento_estoque', 'contagem_item', 'contagem_execucao', 'contagem_lista_item', 'contagem_lista', 'item_estoque', 'colaborador'])
+        await q(`delete from ${tabela} where tenant_id = $1`, [id]).catch(() => {});
+      await q(`delete from empresa where id = $1`, [id]).catch(() => {});
+    }
+    await pool.end();
+  });
+
+  /** Uma empresa com três listas avulsas, cada uma com o seu produto de saldo 10. */
+  async function tresListas() {
+    const t = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, $2)`, [t, `Contagem V136 teste ${t.slice(0, 6)}`]);
+    empresas.push(t);
+    const quem = (await q(`insert into colaborador (tenant_id, nome) values ($1, 'Bia de teste') returning id`, [t]))[0].id as string;
+    const s = new (ContagemService as any)(db, eventos, auditoria) as ContagemService;
+    const itens: string[] = [];
+    const listas: string[] = [];
+    for (const n of ['a', 'b', 'c']) {
+      const item = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, $2, 'unidade') returning id`, [t, `Sal V136 ${n}`]))[0].id as string;
+      await q(`insert into movimento_estoque (tenant_id, item_id, tipo, quantidade, motivo, created_at) values ($1, $2, 'entrada', 10, 'teste', $3::timestamptz)`, [t, item, minutosAtras(120)]);
+      const l: any = await s.createLista(t, { nome: `Avulsa V136 ${n}`, recorrencia: 'avulsa', itemIds: [item] } as any);
+      itens.push(item);
+      listas.push(l.id);
+    }
+    return { t, quem, s, itens, listas };
+  }
+
+  /** Roda as operações JUNTAS num pool de 2 conexões; se travar, recusa em 15 s e derruba as conexões presas. */
+  async function noPoolDeDuas<T>(nome: string, operacoes: (s: ContagemService) => Promise<T>[]): Promise<T[]> {
+    const app = `r6a-v136-${nome}-${randomUUID().slice(0, 6)}`;
+    const pequeno = new Pool({ connectionString: URL_PG, max: 2, application_name: app });
+    // A conexão ociosa derrubada no `finally` vira um 'error' do pool — sem ouvinte, o jest o acusaria no teste seguinte (DP-07). A
+    // conexão PRESA numa transação (o código antigo) avisa no próprio cliente: o ouvinte vai em cada um ("Unhandled error" sem ele).
+    pequeno.on('error', () => undefined);
+    pequeno.on('connect', (c) => c.on('error', () => undefined));
+    const s = new (ContagemService as any)(drizzle(pequeno, { schema }), eventos, auditoria) as ContagemService;
+    let prazo: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const travou = new Promise<never>((_, rej) => {
+        prazo = setTimeout(() => rej(new Error('o pool travou: as transações esperam uma conexão que nenhuma solta')), 15_000);
+      });
+      return await Promise.race([Promise.all(operacoes(s)), travou]);
+    } finally {
+      if (prazo) clearTimeout(prazo);
+      await q(`select pg_terminate_backend(pid) from pg_stat_activity where application_name = $1`, [app]).catch(() => undefined);
+      // Com clientes presos (o código antigo), o `end()` esperaria por eles para sempre e o teste só caía no prazo do jest (120 s):
+      // no máximo 2 s, e a falha é a do "o pool travou".
+      await Promise.race([pequeno.end().catch(() => undefined), new Promise((ok) => setTimeout(ok, 2_000))]);
+    }
+  }
+
+  it('V136: três "Contar" juntos num pool de 2 conexões terminam — os saldos da abertura são lidos pela transação', async () => {
+    const { t, quem, listas } = await tresListas();
+    const abertas: any[] = await noPoolDeDuas('abrir', (s) => listas.map((l) => s.iniciarExecucao(t, l, quem))); // antes: travava
+    expect(new Set(abertas.map((e) => e.id)).size).toBe(3);
+    for (const e of abertas) expect(e.itens.map((i: any) => Number(i.saldoSistema))).toEqual([10]);
+  });
+
+  it('V136: três gravações com ajuste juntas num pool de 2 conexões terminam — a loja e o movimento são lidos pela transação', async () => {
+    const { t, quem, s, itens, listas } = await tresListas();
+    const execs: string[] = [];
+    for (const l of listas) {
+      const e: any = await s.iniciarExecucao(t, l, quem);
+      await q(`update contagem_execucao set created_at = $2::timestamptz where id = $1`, [e.id, minutosAtras(60)]);
+      execs.push(e.id);
+    }
+    const r: any[] = await noPoolDeDuas('salvar', (sp) =>
+      execs.map((e, i) => sp.salvarContagem(t, e, quem, { aplicarAjuste: true, itens: [{ itemId: itens[i], contado: 8, contadoEm: minutosAtras(5) }] } as any)),
+    ); // antes: travava
+    expect(r.map((x) => [x.ajustados, x.concluida])).toEqual([[1, true], [1, true], [1, true]]);
+    for (const i of itens)
+      expect(Number((await q(`select coalesce(sum(case tipo when 'entrada' then quantidade when 'saida' then -quantidade else quantidade end), 0)::float8 as s from movimento_estoque where item_id = $1`, [i]))[0].s)).toBe(8);
+  });
+});
