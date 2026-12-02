@@ -22,6 +22,9 @@
   e emitida de novo com ele, e a loja que não emite pelo Regem recebe um aviso na Central que não cala o atendente. **Vai no
   `.zip`:** o módulo do Delivery passa a carregar o fiscal (`FiscalModule`) e o caso que não cala vale na regra da pausa; o
   servidor da loja não troca a nota ainda (fase P1c-2); nada pede `.exe`.
+- **A forma de pagamento da 99 pelo `pay_channel` (02/12; sem migration; ERR-1149).** Cartão de crédito, débito e
+  vale-refeição na maquininha da entrega deixam de entrar como "Dinheiro" (a 99 manda com o `pay_type` do dinheiro).
+  **Vai no `.zip`** (o servidor da loja também recebe o pedido da 99). Os pedidos antigos não mudam.
 - **O telefone do cliente da 99 (02/12; sem migration; ERR-1148, V161).** Desde 01/12 a 99 manda o número VIRTUAL no lugar do
   celular: o pedido guarda um "+" só (antes "++55"), sem o celular fica o número virtual com o localizador (tela, "Ligar" pela
   central), e o cadastro, o WhatsApp da loja e o código sem internet só usam o celular. **Vai no `.zip`** (o adaptador, o
