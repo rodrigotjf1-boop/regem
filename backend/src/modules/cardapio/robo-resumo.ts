@@ -91,7 +91,12 @@ export function ehConfirmacaoDoResumo(texto: unknown): boolean {
   const palavras = normalizarResposta(texto).split(' ').filter(Boolean);
   if (!palavras.length || palavras.length > 8) return false;
   const nucleo = palavras.filter((p) => !CORTESIA.has(p)).join(' ');
-  return nucleo !== '' && CONFIRMACOES.has(nucleo);
+  if (nucleo !== '' && CONFIRMACOES.has(nucleo)) return true;
+  // A OPÇÃO 1 COPIADA INTEIRA do menu numerado — "1) Pode registrar", "1 - Sim, quero os dois" (a avaliação do atendente,
+  // 02/12/2026 — B2: o cliente mandou "1) Pode registrar" duas vezes e o pedido não saiu). Só o 1 seguido de uma confirmação:
+  // "2) Pôr observação" e "1 sem cebola" não confirmam.
+  const [primeira, ...resto] = nucleo.split(' ');
+  return primeira === '1' && resto.length > 0 && CONFIRMACOES.has(resto.join(' '));
 }
 
 /** O outro pedido como o cliente entende: o número que ele recebeu, a hora e a situação. */

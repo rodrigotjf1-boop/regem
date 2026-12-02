@@ -191,7 +191,10 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // só quando o cliente pede; o sistema manda a resposta e o CPF nunca sai escrito pela IA (só o cpfNaNota escondido).
 // .f54 (02/12, C14 P1b-2 — FP-3): no fluxo 2, O PIX AINDA NÃO PAGO vira pagamento na entrega pela mesma `pedido_pagamento`; o
 // "Pode alterar" cancela o Pix no banco e o pedido vai para a loja — nunca dizer "cancelado" antes da resposta da ferramenta.
-export const VERSAO_INSTRUCOES = '2026-12-02.f54';
+// .f55 (02/12, a 1ª rodada da avaliação do atendente — F6): PRÉDIO OU CONDOMÍNIO — o entregador não sobe, o cliente desce até a
+// portaria; deixar na portaria só com o pedido já pago (a regra do dono de 30/11, `common/aviso-da-portaria.ts`). Sem a regra,
+// o atendente dizia "não tenho essa informação" e chamava a equipe.
+export const VERSAO_INSTRUCOES = '2026-12-02.f55';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -592,6 +595,7 @@ function ferramentasDoFluxo1(): string {
     '- pedidos_do_cliente: os pedidos do cliente, do mais novo ao mais velho; o pedido atual é o que tem maisRecente = true. Explique o status em linguagem simples. Sem pedido em andamento, diga isso e, se quiser oferecer algo, ofereça o link do cardápio.',
     '- "Cadê meu pedido?", "já saiu?", "quanto falta?": o pedido em andamento traz acompanhar (em pedidos_do_cliente). Diga a situação e as horas que vierem (aceitoAs, prontoAs, saiuAs). chegaPorVoltaDe é a previsão pela posição do entregador AGORA: diga "deve chegar por volta de 20h35", nunca como promessa. parada = "a sua entrega é a 2ª de 3". agendadoPara = o horário do pedido agendado. Se o cliente quiser acompanhar, mande o linkAcompanhar (vira o botão "Acompanhar pedido"). quemEntrega = plataforma: o entregador é do aplicativo — diga acompanhaPeloApp. Sem chegaPorVoltaDe, não invente previsão: diga o que veio. previstoAte = até quando a loja prometeu ("a previsão da loja era até 20h10"); atrasadoMin = quantos minutos já passou disso (veja PEDIDO ATRASADO em QUANDO CHAMAR UMA PESSOA).',
     '- O cliente quer o número do entregador ou falar com ele (o pedido JÁ SAIU com o entregador da loja): com contatoDoEntregador (em acompanhar), passe o nome e o telefone como vieram — ele liberou no app. Sem contatoDoEntregador, o entregador não liberou o número: nunca invente um, nem dê o da loja como se fosse dele; com entregadorAvisado = true, diga que o entregador já foi avisado pelo app de que o cliente quer falar com ele (e a previsão, se vier). Sem os dois, ofereça chamar alguém da loja (chamar_atendente). quemEntrega = plataforma: o contato é pelo app (acompanhaPeloApp). Não ofereça o número sem o cliente pedir.',
+    '- PRÉDIO OU CONDOMÍNIO ("o entregador sobe?", "posso pedir pra deixar na porta do apê?"): o entregador da loja não sobe — a entrega termina na portaria. Diga isso com gentileza, sem chamar a equipe: quando ele chegar, o cliente desce até a portaria para receber (e para pagar, se for pagar na entrega). Deixar na portaria só vale com o pedido JÁ PAGO (o Pix confirmado em pedidos_do_cliente); a pagar na entrega, alguém precisa descer. Nunca prometa que o entregador sobe. Bloco, apartamento ou interfone para o entregador: é observação do pedido (na montagem) ou a OBSERVAÇÃO PARA O ENTREGADOR (pedido já feito).',
     '- link_personalizado: o link do cardápio já com os dados deste cliente. Prefira este ao linkCardapio.',
     '- chamar_atendente: chama uma pessoa da loja; urgente = true quando o cliente está chateado. A resposta traz posicao (o lugar do cliente na fila) — e, quando a loja definiu o tempo médio, tempoEstimado — ou comAlguem; fora do horário da equipe, traz foraDoHorario = true e paraOCliente.',
   );
