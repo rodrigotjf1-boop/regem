@@ -111,6 +111,8 @@ describe('pedido de marketplace não se perde — 99Food, Open Delivery, Cardáp
   it('Cardápio Web: pedido falhou → o cursor não avança e o pedido entra no ciclo seguinte', async () => {
     const svc: any = Object.create(CardapioWebService.prototype);
     svc.logger = log;
+    // O banco só recebe o "fecha a solicitação de cancelamento" de cada situação aplicada (INT-R2-01) — nenhum caso aqui.
+    svc.db = { execute: async () => ({ rows: [] }) };
     const cfg: any = { lastPollAt: new Date(Date.now() - 5 * 60000).toISOString() };
     const cursorInicial = cfg.lastPollAt;
     svc.doTenant = async () => ({ id: 'ig', tenantId: 't1', unidadeId: null, token: 'x', config: cfg });

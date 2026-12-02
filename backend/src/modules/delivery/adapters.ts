@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
+import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -766,6 +767,28 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
   };
 }
 
+/**
+ * Início da janela de um pedido AGENDADO do Cardápio Web; null se imediato (INT-R2-03, auditoria de Integrações, 30/11/2026).
+ * Contrato (docs.cardapioweb.com › Pedidos › Consultar detalhes do pedido, lido em 01/12/2026): `order_timing: 'scheduled'`
+ * ("o pedido deve ficar pronto apenas na data agendada, que é enviada no campo `schedule`") e
+ * `schedule.scheduled_date_time_start` / `scheduled_date_time_end` em ISO 8601 COM o deslocamento ("2023-06-27T07:40:00-03:00").
+ * Antes a consulta e o aviso gravavam `agendamento` nulo (a janela ficava só no bruto) e o pedido ia para a cozinha na hora —
+ * a mesma regra do iFood, da Anota Aí e do Open Delivery: o Regem guarda o INÍCIO da janela. O texto sem deslocamento (fora
+ * do contrato) é lido como o relógio de parede no fuso da operação, nunca no do servidor (a nuvem roda em UTC).
+ */
+export function agendamentoCardapioWeb(raw: any, fuso = 'America/Sao_Paulo'): Date | null {
+  if (String(raw?.order_timing ?? '').trim().toLowerCase() !== 'scheduled') return null;
+  const inicio = raw?.schedule?.scheduled_date_time_start;
+  if (typeof inicio !== 'string' || !inicio.trim()) return null;
+  const v = inicio.trim();
+  // Com o deslocamento (Z ou ±HH:MM) o instante é o do texto; sem ele, o relógio de parede da loja (sem os milissegundos).
+  if (/(?:z|[+-]\d{2}:?\d{2})$/i.test(v)) {
+    const d = new Date(v);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  return instanteDoRelogio(v.replace(/\.\d+$/, ''), fuso);
+}
+
 // 99Food / DiDi Food (openapi.didi-food.com): mapeia o OrderModel da API própria
 // do DiDi → modelo interno. Preços vêm em CENTAVOS (int) → dividimos por 100.
 // De-para de item por `app_item_id` (o código PDV que subimos no menu do 99food).
@@ -1057,6 +1080,9 @@ const SITUACOES_DO_CARDAPIO_WEB: Record<string, 'pronto' | 'despachado' | 'concl
   closed: 'concluido', // "Finalizar pedido": estado final, não volta
 };
 
+/** A situação do Cardápio Web que é SOLICITAÇÃO de cancelamento, reversível (INT-R2-01) — não muda o pedido. */
+export const SOLICITACAO_DE_CANCELAMENTO_CW = 'canceling';
+
 export function mapStatusExterno(
   valor: unknown,
 ): 'pronto' | 'despachado' | 'concluido' | 'cancelado' | null {
@@ -1064,8 +1090,13 @@ export function mapStatusExterno(
   if (!s) return null;
   // O vocabulário do canal pelo valor EXATO, antes das palavras soltas (V20: a lista oficial, não a adivinhação).
   if (Object.prototype.hasOwnProperty.call(SITUACOES_DO_CARDAPIO_WEB, s)) return SITUACOES_DO_CARDAPIO_WEB[s];
-  // `canceling` cai aqui e vira cancelado: a documentação lista o valor e não diz o que ele é — fica como estava até
-  // a definição (ERR-496, em aberto).
+  // `canceling` NÃO é cancelado (INT-R2-01; o ERR-496 deixava em aberto). A documentação define (Polling de pedidos e
+  // Detalhe do pedido, lidos em 01/12/2026): "pedido em processo de cancelamento. Uma vez nesse status o pedido irá para o
+  // status `canceled` ou então voltará para o status anterior. Usado no caso de pedidos com pagamento por cartão de crédito
+  // online". Casava com "cancel" e virava cancelado — terminal: o estorno saía e o retorno ao estado anterior era barrado.
+  // Agora não anda o pedido; quem chama abre a solicitação na central (`CardapioWebService.aplicarSituacao`). Só `canceled`
+  // cancela.
+  if (s === SOLICITACAO_DE_CANCELAMENTO_CW) return null;
   if (/cancel|reject|negad|denied|recus|declin/.test(s)) return 'cancelado';
   if (/deliver(ed)?|conclu|finish|finaliz|complet|entreg|done/.test(s)) return 'concluido';
   if (/rota|route|dispatch|transit|saiu|out.?for|shipping|a.?caminho|em.?entrega/.test(s)) return 'despachado';

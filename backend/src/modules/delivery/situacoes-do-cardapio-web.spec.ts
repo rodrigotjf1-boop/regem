@@ -20,9 +20,11 @@ const DA_DOCUMENTACAO: [string, NoRegem, string][] = [
   ['delivered', 'concluido', 'entregue'],
   ['closed', 'concluido', 'finalizado: estado final'],
   ['canceled', 'cancelado', 'cancelado: estado final'],
-  // A documentação lista o valor e não diz o que ele é. Fica como sempre foi (cancela) até a definição — se um dia
-  // mudar, é AQUI que a decisão fica escrita.
-  ['canceling', 'cancelado', 'cancelamento em andamento (sem definição na documentação)'],
+  // INT-R2-01 (auditoria de Integrações, 30/11/2026): a documentação define (lida em 01/12/2026) — "pedido em processo de
+  // cancelamento. Uma vez nesse status o pedido irá para o status `canceled` ou então voltará para o status anterior. Usado
+  // no caso de pedidos com pagamento por cartão de crédito online". É SOLICITAÇÃO reversível: não anda o pedido (antes
+  // cancelava — terminal, com o estorno — e o retorno ao estado anterior era barrado). Quem chama abre o caso na central.
+  ['canceling', null, 'cancelamento em andamento: volta ao estado anterior ou vai a canceled'],
 ];
 
 describe('as situações do pedido no Cardápio Web', () => {
