@@ -33,12 +33,16 @@ export class AtendenteMemoriaService {
            order by criado_em desc
            limit ${TETOS.memoriaVezes}`),
       );
-      return r.reverse().map((l) => ({
-        pergunta: String(l.pergunta ?? ''),
-        resposta: String(l.resposta ?? ''),
-        consultas: Array.isArray(l.consultas) ? l.consultas.map(String) : [],
-        hora: horaEmBrasilia(l.criado_em instanceof Date ? l.criado_em : new Date(l.criado_em)),
-      }));
+      return r.reverse().map((l) => {
+        const em = l.criado_em instanceof Date ? l.criado_em : new Date(l.criado_em);
+        return {
+          pergunta: String(l.pergunta ?? ''),
+          resposta: String(l.resposta ?? ''),
+          consultas: Array.isArray(l.consultas) ? l.consultas.map(String) : [],
+          hora: horaEmBrasilia(em),
+          em,
+        };
+      });
     } catch (e: any) {
       if (!semTabela(e)) this.logger.warn(`a memória da conversa não foi lida (o atendente responde sem ela): ${e?.code ?? e?.message ?? e}`);
       return [];

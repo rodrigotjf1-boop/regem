@@ -22,6 +22,7 @@ import {
   esforcoDoAtendente,
   mensagemDeFalha,
   mensagensDaMemoria,
+  dicaDoNumeroDoMenu,
   modeloDoAtendente,
   perguntaDoAudio,
   perguntaDoTexto,
@@ -277,11 +278,15 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const tom = lida.tom;
     // A3: o texto da resposta que morreu num reinício vai antes (o cliente não repete); na retomada, o aviso de não refazer nada.
     const pergunta = [...(opcoes.antes ?? []), lida.pergunta].join('\n');
-    const perguntaParaAIa = opcoes.retomada ? pergunta + AVISO_DA_RETOMADA : pergunta;
 
     // 2. A memória da conversa.
     const conversa = chaveDaMemoria(msg, contexto);
-    const memoria = mensagensDaMemoria(await this.memoria.ler(tenantId, conversa));
+    const vezes = await this.memoria.ler(tenantId, conversa);
+    const memoria = mensagensDaMemoria(vezes);
+    // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
+    const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    const comDica = dicaDoNumero ? `${pergunta}\n${dicaDoNumero}` : pergunta;
+    const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
 
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
     const emCurso = !!contexto?.emCurso;

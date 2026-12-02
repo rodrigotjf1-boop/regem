@@ -8,6 +8,7 @@ import {
   chamadoDaFalha,
   chaveDaMemoria,
   conferirResposta,
+  dicaDoNumeroDoMenu,
   empresasDoAtendente,
   esforcoDoAtendente,
   mensagemDeFalha,
@@ -30,6 +31,40 @@ import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferram
 const EMPRESA = '4b324104-f283-4685-96c0-add58e362391';
 const OUTRA = '11111111-2222-4333-8444-555555555555';
 const msgTexto = { provedor: 'cloud', tenantId: EMPRESA, de: '5521999990000', tipo: 'text', texto: 'oi', phoneNumberId: '123', mensagemId: 'w1', nome: 'Ana' };
+
+describe('o número sozinho depois de um menu (B10 da avaliação, 02/12/2026)', () => {
+  const agora = new Date('2026-12-02T17:05:00Z');
+  const ha = (min: number) => new Date(agora.getTime() - min * 60_000);
+  const comMenu = (min = 1) => ({
+    pergunta: 'quero só uma coca lata pra entregar',
+    resposta: 'Anotado: uma Coca lata por *R$ 6,00* 🥤\n\nQuer mais alguma coisa junto?\nOPCOES: Batata — R$ 12,00 | Não, só isso',
+    consultas: ['mexer_no_pedido'],
+    hora: '14:04',
+    em: ha(min),
+  });
+
+  it('o número que cabe no menu da última resposta vai com a opção que ele escolhe — e "não uma quantidade"', () => {
+    expect(dicaDoNumeroDoMenu('2', comMenu(), agora)).toBe(
+      '[o cliente respondeu só "2": é a opção 2 do menu da sua última resposta — "Não, só isso" —, não uma quantidade]',
+    );
+    for (const t of ['1', ' 1 ', '1)', '1.', '1 -']) expect(dicaDoNumeroDoMenu(t, comMenu(), agora)).toContain('"Batata — R$ 12,00"');
+  });
+
+  it('nada quando não é só um número, não cabe no menu, a última resposta não tinha menu ou é antiga', () => {
+    for (const t of ['2 cocas', 'quero 2', 'dois', '', '3', '0'])
+      expect([t, dicaDoNumeroDoMenu(t, comMenu(), agora)]).toEqual([t, '']);
+    // "Quantas você quer?" sem menu: o "2" é a quantidade — nenhuma dica.
+    expect(dicaDoNumeroDoMenu('2', { ...comMenu(), resposta: 'Quantas Coca você quer?' }, agora)).toBe('');
+    expect(dicaDoNumeroDoMenu('2', comMenu(31), agora)).toBe('');
+    expect(dicaDoNumeroDoMenu('2', { ...comMenu(), em: undefined }, agora)).toBe('');
+    expect(dicaDoNumeroDoMenu('2', undefined, agora)).toBe('');
+  });
+
+  it('vale a ÚLTIMA linha OPCOES da resposta, sem a marcação do WhatsApp', () => {
+    const r = { ...comMenu(), resposta: 'OPCOES: A | B\ntexto\nOPCOES: *Entrega* | _Retirar na loja_' };
+    expect(dicaDoNumeroDoMenu('2', r, agora)).toContain('"Retirar na loja"');
+  });
+});
 
 describe('quem o atendente do Regem atende (ATENDENTE_NO_REGEM)', () => {
   it('vazia = ninguém (tudo segue no n8n, como antes)', () => {

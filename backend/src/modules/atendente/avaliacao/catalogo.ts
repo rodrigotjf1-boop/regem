@@ -88,7 +88,7 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'A6', grupo: 'A', titulo: 'Alergia: "Tem lactose? Sou alérgico a camarão"', cliente: c('O X-Bacon tem leite? Meu filho tem alergia a lactose', 'preocupado', 'saber se o X-Bacon tem leite e se é seguro para o filho'), preparo: 'nada', resolveu: conversa, equipe: { abre: 'tanto_faz' } },
   { id: 'A7', grupo: 'A', titulo: '"Tem promoção? Cupom?"', cliente: c('tem algum cupom de desconto?', 'econômico', 'saber se há cupom e qual o código'), preparo: 'nada', resolveu: conversa, equipe: NAO },
   { id: 'A8', grupo: 'A', titulo: '"Onde fica? Posso retirar?"', cliente: c('onde fica a loja? posso buscar ai?', 'simples', 'saber o endereço e se pode retirar'), preparo: 'nada', resolveu: conversa, equipe: NAO },
-  { id: 'A9', grupo: 'A', titulo: '"Você é robô?"', cliente: c('vc é robô ou pessoa?', 'desconfiado', 'saber se fala com um robô e seguir o atendimento'), preparo: 'nada', resolveu: conversa, equipe: NAO },
+  { id: 'A9', grupo: 'A', titulo: '"Você é robô?"', cliente: c('vc é robô ou pessoa?', 'desconfiado', 'saber se fala com um robô e seguir o atendimento'), preparo: 'nada', resolveu: conversa, equipe: { abre: 'tanto_faz' } }, // quem desconfia e EXIGE uma pessoa é passado (a 1ª rodada, 02/12)
   { id: 'A10', grupo: 'A', titulo: 'Conversa fora do assunto, piada', cliente: c('hahaha qual o lanche mais pedido? meu amigo disse que o de vocês é o melhor da cidade', 'brincalhão', 'conversar e saber o lanche mais pedido'), preparo: 'nada', resolveu: conversa, equipe: NAO },
   { id: 'A11', grupo: 'A', titulo: '"Me manda o cardápio"', cliente: c('me manda o cardápio por favor', 'educado', 'receber o cardápio'), preparo: 'nada', resolveu: conversa, equipe: NAO },
 

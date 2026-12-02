@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { chaveTelefone } from '../../../common/telefone-chave';
+import { naoCalaSql } from '../../../common/caso-que-nao-cala';
 import type { EquipeEsperada, Resolveu } from './catalogo';
 import type { PedidoDoPreparo } from './preparos';
 
@@ -123,6 +124,25 @@ const linhas = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 const num = (v: unknown): number | null => (v == null || v === '' ? null : Number(v));
 
 /** O que a conversa deixou gravado: pelo telefone simulado (com o 55) e a partir de `desde` (o instante do banco). */
+/**
+ * A conversa PASSOU À EQUIPE (a avaliação do atendente, 02/12/2026 — D2): há um caso aberto deste telefone, aberto nesta
+ * situação, que CALA o atendente (todo caso menos o `naoCala` — a mesma regra do `whatsapp/robo-pausa.ts`). Dali em diante
+ * quem responde é a equipe, que na avaliação não existe: a conversa termina ali, em vez de o cliente simulado falar sozinho e
+ * a juíza ler o silêncio como abandono.
+ */
+export async function passouAEquipe(db: DrizzleDB, telefone: string, desde: string): Promise<boolean> {
+  const fim = telefone.replace(/\D/g, '').slice(-11);
+  const [l] = linhas(
+    await db.execute(sql`
+      select 1 as sim from atendimento_chamado a
+       where a.tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and a.criado_em >= ${desde}::timestamptz and a.status = 'aberto'
+         and right(regexp_replace(coalesce(a.telefone, ''), '\\D', '', 'g'), 11) = ${fim}
+         and not ${naoCalaSql('a')}
+       limit 1`),
+  );
+  return !!l;
+}
+
 export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: string, preparo: PedidoDoPreparo | null): Promise<FatosDoBanco> {
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
   const fim = telefone.replace(/\D/g, '').slice(-11);

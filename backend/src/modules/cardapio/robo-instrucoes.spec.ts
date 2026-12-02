@@ -56,6 +56,19 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f55 (02/12/2026) — a 1ª rodada da avaliação do atendente (F6): o prédio — o entregador não sobe, a portaria só pago.
+  it('.f55: PRÉDIO OU CONDOMÍNIO nos dois fluxos — o entregador não sobe, sem chamar a equipe, a portaria só com o pedido pago', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-02.f55').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('PRÉDIO OU CONDOMÍNIO');
+      expect(t).toContain('o entregador da loja não sobe — a entrega termina na portaria');
+      expect(t).toContain('sem chamar a equipe');
+      expect(t).toContain('Deixar na portaria só vale com o pedido JÁ PAGO');
+      expect(t).toContain('Nunca prometa que o entregador sobe');
+    }
+  });
+
   // .f53 (02/12/2026) — C14/E4 P1c: o CPF na nota pelo atendente (só quando o cliente pede; o CPF nunca escrito pela IA).
   // .f54 (02/12/2026) — C14 P1b-2 (FP-3): o Pix ainda não pago vira pagamento na entrega pela mesma ação.
   it('.f54: o Pix ainda não pago vira pagamento na entrega pela pedido_pagamento; "cancelado" só depois da ferramenta', () => {

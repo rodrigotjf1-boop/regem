@@ -12,6 +12,7 @@ import {
 import { lembrarEnvio } from './evolution-envios';
 import { anotarNaMemoria, chaveDaMemoria } from './robo-do-outro-lado';
 import { pedidosParaORobo } from './pedidos-do-robo';
+import { situacaoDoAgendadoParaOAtendente } from '../../common/pedido-agendado';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from './acompanhar-pedido';
 import { modoEntrega } from '../entregador/modo-entrega';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger, lerConversa } from '../../common/conversa-do-robo';
@@ -985,8 +986,14 @@ export class WhatsappService {
 
   // ===== Resolver multi-tenant (o n8n chama por instância; protegido por secret) =====
   // Texto legível do status de um pedido (o robô repassa ao cliente).
-  private textoStatusPedido(p: { status: string; statusPagamento: string | null; tipo: string | null }): string {
+  private textoStatusPedido(
+    p: { status: string; statusPagamento: string | null; tipo: string | null; retiradaTipo?: string | null; agendamento?: Date | string | null },
+    cfg?: { tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null } | null,
+  ): string {
     const entrega = p.tipo === 'entrega';
+    // O agendado ainda longe do preparo não está "EM PRODUÇÃO" (C11 da avaliação do atendente, 02/12/2026).
+    const agendado = situacaoDoAgendadoParaOAtendente(p, cfg ?? null);
+    if (agendado) return agendado;
     if (p.status === 'cancelado') {
       // pago online: a nuvem pede o estorno total ao gateway sozinha (mig 372, `cardapio/estorno-pix.service.ts`) — o mesmo
       // texto da página do pedido (`frontend/.../texto-do-estorno.ts`)
@@ -1030,7 +1037,7 @@ export class WhatsappService {
     const pid = String(phoneNumberId ?? '').trim();
     if (pid) {
       const [c] = await this.db
-        .select({ tenantId: cardapioConfig.tenantId })
+        .select({ tenantId: cardapioConfig.tenantId, tempoEntregaMin: cardapioConfig.tempoEntregaMin, tempoRetiradaMin: cardapioConfig.tempoRetiradaMin })
         .from(cardapioConfig)
         .where(eq(cardapioConfig.waCloudPhoneId, pid));
       if (c) return c;
@@ -1038,7 +1045,7 @@ export class WhatsappService {
     const inst = String(instancia ?? '').trim();
     if (inst) {
       const [c] = await this.db
-        .select({ tenantId: cardapioConfig.tenantId })
+        .select({ tenantId: cardapioConfig.tenantId, tempoEntregaMin: cardapioConfig.tempoEntregaMin, tempoRetiradaMin: cardapioConfig.tempoRetiradaMin })
         .from(cardapioConfig)
         .where(eq(cardapioConfig.evolutionInstancia, inst));
       if (c) return c;
@@ -1091,6 +1098,8 @@ export class WhatsappService {
         tipo: pedidoExterno.tipo,
         telefone: pedidoExterno.clienteTelefone,
         telefone2: pedidoExterno.clienteTelefone2,
+        retiradaTipo: pedidoExterno.retiradaTipo,
+        agendamento: pedidoExterno.agendamento,
       })
       .from(pedidoExterno)
       .where(
@@ -1119,7 +1128,7 @@ export class WhatsappService {
       numero: num,
       status: alvo.status,
       statusPagamento: alvo.statusPagamento,
-      texto: this.textoStatusPedido(alvo),
+      texto: this.textoStatusPedido(alvo, cfg),
     };
   }
 
@@ -1212,7 +1221,7 @@ export class WhatsappService {
         // O que só servia à conta não segue para o robô (o token, a saída, o pedido cru, o id).
         const { id, canal: _c, raw: _r, rastreioToken: _t, saidaId: _s, ordemParada: _o, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, ...resto } = r;
         const a = acompanhar.get(String(id));
-        return { ...resto, statusTexto: this.textoStatusPedido(r), ...(a ? { acompanhar: a } : {}) };
+        return { ...resto, statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
       }),
     );
   }

@@ -31,6 +31,13 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
   });
 
+  it('a opção 1 copiada inteira do menu numerado confirma; as outras opções copiadas, não (B2 da avaliação, 02/12)', () => {
+    for (const t of ['1) Pode registrar', '1 - Pode registrar', '1. pode registrar 👍', '1) Sim, quero os dois', '1 sim'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    for (const t of ['2) Pôr observação', '3) Quero mudar algo', '2) Não, foi repetido', '1 sem cebola', '1 x-bacon', '2 pode registrar', '1) Pode registrar, mas tira a cebola'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
   it('normalizarResposta: sem acento, sem pontuação, minúsculas, um espaço', () => {
     expect(normalizarResposta('  Tá   CERTO!!! 👍 ')).toBe('ta certo');
     expect(normalizarResposta('Pôr observação')).toBe('por observacao');

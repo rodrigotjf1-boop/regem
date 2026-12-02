@@ -257,6 +257,42 @@ export interface VezDaConversa {
   consultas: string[];
   /** HH:MM em Brasília. */
   hora: string;
+  /** Quando foi respondida (a dica do número do menu só vale para a resposta recente). */
+  em?: Date;
+}
+
+/** Quanto tempo depois da resposta com menu o número sozinho ainda é a escolha dele (o aviso automático vem depois). */
+export const MENU_VALE_MIN = 30;
+
+/**
+ * O NÚMERO SOZINHO depois de um menu (a avaliação do atendente, 02/12/2026 — B10: à pergunta "1) Batata 2) Não, só isso" o
+ * cliente mandou "2" e o atendente pôs uma segunda Coca). Na Evolution as opções saem numeradas e o cliente responde o
+ * número: a dica vai junto da pergunta à IA com a opção que o número escolhe, tirada da linha OPCOES da última resposta do
+ * atendente. Só quando aquela resposta TINHA o menu, o número cabe nele e ela é recente — senão nada (o "2" pode ser a
+ * resposta a "quantas?").
+ */
+export function dicaDoNumeroDoMenu(texto: unknown, ultima: VezDaConversa | undefined, agora: Date = new Date()): string {
+  const m = /^\s*(\d{1,2})\s*[).:-]?\s*$/.exec(String(texto ?? ''));
+  if (!m || !ultima?.em) return '';
+  if (agora.getTime() - ultima.em.getTime() > MENU_VALE_MIN * 60_000) return '';
+  const n = Number(m[1]);
+  const opcoes = opcoesDaLinhaOpcoes(ultima.resposta);
+  const escolhida = n >= 1 ? opcoes[n - 1] : undefined;
+  if (!escolhida) return '';
+  return `[o cliente respondeu só "${n}": é a opção ${n} do menu da sua última resposta — "${escolhida}" —, não uma quantidade]`;
+}
+
+/** Os títulos da linha `OPCOES: a | b | c` da resposta do atendente (a última linha OPCOES vale), como saíram no menu. */
+function opcoesDaLinhaOpcoes(resposta: unknown): string[] {
+  const linhas = String(resposta ?? '').split('\n').filter((l) => /^[ \t]*OP[CÇ][OÕ]ES[ \t]*:/i.test(l));
+  const ultima = linhas[linhas.length - 1];
+  if (!ultima) return [];
+  return ultima
+    .replace(/^[ \t]*OP[CÇ][OÕ]ES[ \t]*:/i, '')
+    .split('|')
+    .map((s) => s.replace(/[*_~]/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 10);
 }
 
 /** As ferramentas que só leem (as outras mudam o pedido ou chamam a equipe). Vale para rodar junto e para a memória. */
