@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../../../auth/jwt-auth.guard';
@@ -92,18 +92,21 @@ export class CardapioWebController {
   }
 
   // Webhook do Cardápio Web (tempo real) — PÚBLICO (o CW chama de fora).
-  // Corpo esperado: { order_id, event_id }. Valida X-Webhook-Token; responde
-  // rápido (200) e ingere de forma idempotente. Requer URL pública p/ funcionar.
+  // Corpo esperado: { order_id, event_id }. Valida X-Webhook-Token e ingere de forma idempotente. Requer URL pública.
+  // O CÓDIGO HTTP (INT-R3-04): o Cardápio Web só dá o aviso por entregue com **200** — 201 (o padrão do Nest para POST), ou
+  // qualquer outro, é falha: ele repete até 15 vezes e depois descarta o aviso e PAUSA o webhook (docs.cardapioweb.com ›
+  // Webhooks › Visão geral). 200 só quando o serviço aplicou ou guardou o aviso como pendência (INT-R3-01); a falha antes
+  // disso sobe como erro (503 — o Cardápio Web repete); antes o `.catch(() => ({ ok: false }))` virava corpo de sucesso.
   @Post('webhook')
+  @HttpCode(200)
   @Throttle({ default: { ttl: 60000, limit: 120 } })
   async webhook(
     @Headers('x-webhook-token') token: string | undefined,
     @Body() body: { order_id?: string | number; orderId?: string | number },
   ) {
-    const orderId = String(body?.order_id ?? body?.orderId ?? '');
-    if (!orderId) return { ok: false };
-    // Não bloqueia a resposta em erros de rede/ingestão (o poller reconcilia).
-    return this.service.processarWebhook(token, orderId).catch(() => ({ ok: false }));
+    const orderId = String(body?.order_id ?? body?.orderId ?? '').trim();
+    if (!orderId) throw new BadRequestException('Aviso do Cardápio Web sem order_id.');
+    return this.service.processarWebhook(token, orderId);
   }
 
   // Exporta o cardápio do Regem PRA o Cardápio Web (cria categorias/itens lá).
