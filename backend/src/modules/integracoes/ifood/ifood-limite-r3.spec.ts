@@ -80,9 +80,16 @@ describe('INT-R3-03 — o poller: tempo esgotado → 429 → tempos esgotados, e
     const linhas: Array<{ volta: number; nivel: string; texto: string }> = [];
     for (const nivel of ['log', 'warn', 'error'] as const)
       jest.spyOn(Logger.prototype, nivel).mockImplementation((m: any) => void linhas.push({ volta, nivel, texto: String(m) }));
-    const poller = new IfoodPoller(s, {} as any);
+    const poller: any = new IfoodPoller(s, {} as any);
     const T0 = Date.parse('2026-12-01T18:00:00Z');
-    for (volta = 1; volta <= 15; volta++) await poller.tick(T0 + (volta - 1) * 30_000);
+    // O relógio da volta vai no parâmetro E no `Date.now` (o mesmo instante): a prova também roda no código antigo, em que
+    // o `tick` não recebia o instante e a sequência de falhas lia o relógio.
+    const relogio = jest.spyOn(Date, 'now');
+    for (volta = 1; volta <= 15; volta++) {
+      const t = T0 + (volta - 1) * 30_000;
+      relogio.mockReturnValue(t);
+      await poller.tick(t);
+    }
 
     const daLojaA = linhas.filter((l) => l.texto.startsWith('poller iFood loja loja-a'));
     // Antes: "voltou a responder" na própria volta do 429 (a lista vazia) — agora só no 204 da 15ª volta.
