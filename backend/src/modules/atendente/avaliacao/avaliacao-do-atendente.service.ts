@@ -335,7 +335,8 @@ export class AvaliacaoDoAtendenteService {
         const r = await pedirCliente({
           recurso: RECURSO_DA_AVALIACAO_DO_ATENDENTE,
           modelo: MODELO_DO_CLIENTE,
-          maxTokens: 300,
+          // O teto de saída nunca abaixo de 1500 (ERR-593): o pago é o que sai — a fala do cliente é curta pela instrução.
+          maxTokens: 1500,
           system: instrucoesDoCliente(s, nome),
           messages: mensagensDoCliente(conversa),
           prazoMs: 30_000,
@@ -376,7 +377,7 @@ export class AvaliacaoDoAtendenteService {
       const r = await this.pedidor(uso.juiza, falha)({
         recurso: RECURSO_DA_AVALIACAO_DO_ATENDENTE,
         modelo: MODELO_DA_JUIZA,
-        maxTokens: 500,
+        maxTokens: 1500,
         system: instrucoesDaJuiza(),
         messages: [{ role: 'user', content: conversaParaAJuiza(s, conversa) }],
         prazoMs: 60_000,
