@@ -845,10 +845,17 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
         raw?.price?.real_price ??
         raw?.price?.order_price,
     ) || 0;
-  // pay_type: 1 online · 2 dinheiro · 3 pos(cartão) · 4 wallet(online).
+  // pay_type: 1 online · 2 dinheiro · 3 pos(cartão) · 4 wallet(online) — LEGADO, diz a doc "Get Order Details" da 99 ("use
+  // pay_channel"). O dono, 02/12/2026: a maquininha da entrega (262 crédito, 263 débito, 264 vale-refeição) chega com
+  // pay_type 2 — o do dinheiro — e o pedido saía "Dinheiro" (133 pedidos desde agosto, nenhum de dinheiro de verdade). O
+  // `pay_channel` decide quando é um dos que se pagam NA ENTREGA; o resto (Pix, cartão online, vale online, carteira) é
+  // pago no app, como antes; sem o canal, o `pay_type`.
   const PAY: Record<number, string> = { 1: 'online', 2: 'money', 3: 'cartao', 4: 'online' };
+  const NA_ENTREGA_99: Record<number, string> = { 153: 'money', 154: 'pos', 262: 'credit', 263: 'debit', 264: 'meal_voucher' };
   const payType = Number(raw?.pay_type);
-  const pagoOnline = payType === 1 || payType === 4;
+  const formaNaEntrega = NA_ENTREGA_99[Number(raw?.pay_channel)];
+  const forma99 = formaNaEntrega ?? PAY[payType] ?? 'online';
+  const pagoOnline = formaNaEntrega ? false : payType === 1 || payType === 4;
   const p = raw?.price ?? {};
   const cent = (v: any) => (Number(v) || 0) / 100;
 
@@ -891,8 +898,8 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
 
   const pagamentos: PagamentoCanal[] = [
     {
-      codigo: payType ? `pay_type_${payType}` : undefined,
-      rotulo: formaPtBr(PAY[payType] ?? 'online'),
+      codigo: raw?.pay_channel != null ? `pay_channel_${raw.pay_channel}` : payType ? `pay_type_${payType}` : undefined,
+      rotulo: formaPtBr(forma99),
       valor: totalCents / 100,
       prepago: pagoOnline,
       troco: null, // o 99food não informa troco; o entregador recolhe shop_paid_money
@@ -917,7 +924,7 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
     enderecoFiscal: enderecoFiscalCanal(addr),
     itens,
     total: totalCents / 100,
-    formaPagamento: formaPtBr(PAY[payType] ?? 'online'),
+    formaPagamento: formaPtBr(forma99),
     pago: pagoOnline, // online/wallet = pago; dinheiro/pos = na entrega
     // order_price = soma dos itens SEM promoção e SEM entrega: é o bruto do produto.
     valorBruto: p?.order_price != null ? cent(p.order_price) : undefined,
