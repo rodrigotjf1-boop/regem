@@ -13,6 +13,14 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria do Financeiro, rodada 13 — num PR único (01/12; sem migration; ERR-1121, LIC-737, regra V158).** A porta da
+  API do TEF aceita só o que o PDV, o painel e o agente mandam (`porta-do-tef.ts`; a tabela em `docs/tef-porta.md`): campo de
+  fora ou valor fora da regra → 400/409 antes de gravar. A cobrança sem venda só o gestor cancela (o tempo esgotado do PDV e o
+  operador não liberam mais a loja) e o agente nunca a pega; criar com `comandaId` → 409 `TEF_COMANDA_NA_CRIACAO`; o resultado
+  da maquininha com situação desconhecida → 400 (antes virava "negado"); o simulador só na maquininha de teste; a loja não grava
+  mais o provedor nem o terminal (são da distribuição). **Vai no `.zip`** (API, PDV e painel TEF); nada pede `.exe`. O
+  `backend/scripts/tef-worker.mjs` mudou (manda só os campos do resultado) — **copiar à mão** no PC da loja que roda o agente da
+  maquininha quando houver um; a API aceita também o agente antigo.
 - **Desempenho do atendente virtual, fase D1 (01/12; sem migration; protótipo `regem-desempenho-atendente.html` v2 aprovado
   em 01/12).** Relatórios › Atendimento ganha a parte "Atendente virtual": conversas, resolveu sozinho, passou à equipe (por
   tipo e pelo nível), pedidos registrados e carrinhos, mudanças por tipo, o funil da conferência, áudio e foto, o custo da IA,
