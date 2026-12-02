@@ -31,6 +31,18 @@ const mockGeocode = jest.fn(async (q: string) =>
   /Rua Ipê/.test(q) ? { lat: -22.9, lng: -43.2 } : /Rua das Flores/.test(q) ? { lat: -22.92, lng: -43.18 } : null,
 );
 jest.mock('../../common/geocode', () => ({ ...jest.requireActual('../../common/geocode'), geocode: (q: string) => mockGeocode(q) }));
+// O Mercado Pago sem rede (C14 P1b-2, o Pix ainda não pago vira pagamento na entrega): a consulta responde a fila `status` (vazia =
+// a de verdade) e o cancelamento só anota o id.
+const mockMercadoPago = { status: [] as string[], cancelados: [] as string[] };
+jest.mock('../../common/mercadopago', () => {
+  const real = jest.requireActual('../../common/mercadopago');
+  return {
+    ...real,
+    consultarPagamentoMP: async (token: string, id: string) =>
+      mockMercadoPago.status.length ? { id, status: mockMercadoPago.status.shift() as string, referenciaExterna: null } : real.consultarPagamentoMP(token, id),
+    cancelarPagamentoMP: async (_token: string, id: string) => void mockMercadoPago.cancelados.push(id),
+  };
+});
 
 // O ROBÔ MUDA O PEDIDO JÁ FEITO, DE PONTA A PONTA (PR 3 do pedido alterado; mig 363) — contra Postgres (TEST_PG_URL),
 // com a venda, a cozinha, o cashback e as vias de verdade (a MESMA alteração da equipe, `DeliveryService.alterar`), como
@@ -1925,6 +1937,155 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       await q(`update pedido_externo set status = 'cancelado' where id = $1`, [p.id]);
       await expect(deliveryDoCpf.cpfNaNota(l.t, p.id, { documento: CPF, trocarANota: true, origem: 'robo' })).rejects.toMatchObject({
         response: { code: 'PEDIDO_CANCELADO' },
+      });
+    });
+  });
+
+  // ── C14 P1b-2 (FP-3 — `mockups/regem-forma-pagamento-cpf.html`, aprovado pelo dono em 01/12/2026): o pedido do cardápio no Pix
+  //    AINDA NÃO PAGO vira pagamento na entrega. O Pix é cancelado no banco ANTES (a troca só segue com o banco dizendo
+  //    "cancelado"); o Pix que caiu antes vale; o banco que não deixa cancelar (PagBank, Rede) fica com a equipe. O Mercado Pago é
+  //    o simulado do topo; o resto (a venda, o aceite automático, a página do pedido) é o de verdade.
+  describe('o Pix ainda não pago vira pagamento na entrega (C14 P1b-2)', () => {
+    const tokenDeVerdade = (cardapio as any).resolveMpToken;
+    beforeAll(() => {
+      (cardapio as any).resolveMpToken = async () => 'token-de-teste';
+    });
+    afterAll(() => {
+      (cardapio as any).resolveMpToken = tokenDeVerdade;
+    });
+    beforeEach(() => {
+      mockMercadoPago.status = [];
+      mockMercadoPago.cancelados = [];
+    });
+
+    /** O pedido nº 57 no Pix, esperando o pagamento (como o checkout grava): R$ 45, sem venda ainda. `provedor` null = sem Pix gerado. */
+    async function pedidoNoPix(l: Loja, provedor: string | null = 'mercadopago') {
+      const total = 45;
+      const ped: any = await delivery.ingest(
+        l.t,
+        l.u,
+        'cardapio',
+        {
+          cliente: 'Marina de teste',
+          clienteTelefone: l.celular.slice(2),
+          displayId: '57',
+          tipo: 'entrega',
+          endereco: 'Rua das Flores, 120, Centro',
+          formaPagamento: 'pix',
+          total,
+          itens: [
+            { produtoId: l.xbacon, descricao: 'X-Bacon de teste', quantidade: 1, precoUnitario: 32, opcaoIds: [] },
+            { produtoId: l.suco, descricao: 'Suco de teste', quantidade: 1, precoUnitario: 7, opcaoIds: [] },
+          ],
+          valorBruto: 39,
+          pagamentos: [{ rotulo: 'Pix', forma: 'pix', valor: total, prepago: true }],
+          valorPagoCliente: total,
+        } as any,
+        { clientRef: randomUUID(), taxaEntrega: 6, statusPagamento: 'aguardando', naoAutoAceitar: true, repetidoConferido: true } as any,
+      );
+      await q(
+        `update pedido_externo set endereco_rua = 'Rua das Flores', endereco_numero = '120', endereco_bairro = 'Centro',
+                gateway_provider = $2, gateway_payment_id = $3 where id = $1`,
+        [ped.id, provedor, provedor ? 'pix-do-pedido-57' : null],
+      );
+      return ped.id as string;
+    }
+    const doPedido = async (id: string) =>
+      (await q(
+        `select status, status_pagamento, forma_pagamento, troco_para::float8 as troco, pagamentos, pago, comanda_id from pedido_externo where id = $1`,
+        [id],
+      ))[0];
+
+    it('dinheiro com troco: a conferência, o Pix cancelado no banco, a porta gravada e o pedido na loja; a página não gera outro Pix', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      expect(((await robo.ver(c)) as any).pedidoFeito).toMatchObject({ podeMudarPagamento: true, comoMudarPagamento: expect.stringContaining('ainda NÃO FOI PAGO') });
+      let r: any = await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'dinheiro troco 100' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada' });
+      expect(ultimo().texto).toContain('💳 Pagamento: Pix → Dinheiro (troco para R$ 100,00)');
+      expect(ultimo().texto).toContain('O Pix do pedido fica cancelado (não dá mais para pagar por ele) e o pedido vai para a loja.');
+      expect(mockMercadoPago.cancelados).toEqual([]); // nada no banco antes do "Pode alterar"
+      mockMercadoPago.status = ['pending', 'cancelled'];
+      r = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, feito: 'Pix cancelado no banco: o pagamento agora é na entrega e o pedido foi para a loja' });
+      expect(mockMercadoPago.cancelados).toEqual(['pix-do-pedido-57']);
+      expect(ultimo().texto).toBe(
+        '✅ Pronto! Cancelei o Pix do pedido nº 57: o pagamento agora é Dinheiro (troco para R$ 100,00), na entrega, e o pedido já foi para a loja.',
+      );
+      const p = await doPedido(id);
+      expect(p).toMatchObject({
+        status_pagamento: 'na_entrega',
+        forma_pagamento: 'entrega',
+        troco: 100,
+        pago: false,
+        pagamentos: [{ rotulo: 'Dinheiro', forma: 'entrega', meio: 'dinheiro', valor: 45, prepago: false, troco: 100 }],
+      });
+      // o aceite automático (como o Pix pago): a venda existe
+      expect(p.status).not.toBe('novo');
+      expect(p.comanda_id).toBeTruthy();
+      // a página aberta de antes não gera outra cobrança
+      await expect(cardapio.pagarPedidoPublico(c.token, id)).rejects.toThrow('O pagamento deste pedido agora é na entrega.');
+    });
+
+    it('o Pix caiu antes do cancelamento: o pedido segue PAGO (nada é cancelado no banco nem cobrado na porta)', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      mockMercadoPago.status = ['approved'];
+      const r: any = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true, motivo: 'ja_pago' });
+      expect(ultimo().texto).toBe('O Pix do pedido nº 57 já caiu ✅ Não precisa pagar na entrega: o pedido já foi para a loja.');
+      expect(mockMercadoPago.cancelados).toEqual([]);
+      const p = await doPedido(id);
+      expect(p).toMatchObject({ pago: true, status_pagamento: 'aprovado', forma_pagamento: 'Pix' }); // como o checkout grava (conferido na nuvem)
+    });
+
+    it('o banco não confirma o cancelamento: nada muda (o Pix continua valendo) e a equipe é chamada', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      mockMercadoPago.status = ['pending', 'pending'];
+      const r: any = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: false, motivo: 'sem_resposta' });
+      expect(ultimo().texto).toContain('nada mudou: o Pix continua valendo');
+      expect(await doPedido(id)).toMatchObject({ status: 'novo', status_pagamento: 'aguardando', forma_pagamento: 'Pix', pago: false });
+      expect(chamados).toEqual([expect.objectContaining({ tipo: 'mudanca', pedidoId: id })]);
+    });
+
+    it('sem Pix gerado: troca direto (nada a cancelar); o PagBank não deixa cancelar — a troca fica com a equipe', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l, null);
+      const c = await l.ctx();
+      await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      const r: any = await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r).toMatchObject({ ok: true });
+      expect(await doPedido(id)).toMatchObject({ status_pagamento: 'na_entrega', forma_pagamento: 'entrega' });
+      expect(mockMercadoPago.cancelados).toEqual([]);
+
+      const l2 = await loja();
+      await pedidoNoPix(l2, 'pagseguro');
+      const c2 = await l2.ctx();
+      expect(((await robo.ver(c2)) as any).pedidoFeito).toMatchObject({ podeMudarPagamento: false, motivoPagamento: 'pix_sem_cancelar' });
+      const r2: any = await robo.mexerNosItens(c2, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(r2).toMatchObject({ ok: false, motivo: 'pix_sem_cancelar', chamaEquipe: true });
+    });
+
+    it('com o Pix esperando, mudar item espera o Pix; a troca direta no serviço: cancelado e "não espera o Pix"', async () => {
+      const l = await loja();
+      const id = await pedidoNoPix(l);
+      const c = await l.ctx();
+      const r: any = await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'Água de teste', quantidade: 1 });
+      expect(r).toMatchObject({ ok: false, motivo: 'pix_esperando', chamaEquipe: false });
+      // o prazo dos 10 minutos cancelou no meio
+      await q(`update pedido_externo set status = 'cancelado' where id = $1`, [id]);
+      expect(await cardapio.trocarPixPelaEntrega(l.t, id, { parcelas: [{ forma: 'entrega', meio: 'cartao' }] })).toEqual({ situacao: 'cancelado' });
+      // o pedido aceito na entrega não espera Pix nenhum
+      const aceito = await pedidoAceito(l);
+      await expect(cardapio.trocarPixPelaEntrega(l.t, aceito.id, { parcelas: [{ forma: 'entrega', meio: 'cartao' }] })).rejects.toMatchObject({
+        response: { code: 'PIX_NAO_AGUARDA' },
       });
     });
   });

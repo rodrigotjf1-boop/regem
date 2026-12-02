@@ -3460,7 +3460,7 @@ export class CardapioService {
     if (p.status === 'concluido') throw new BadRequestException('Este pedido já foi concluído.');
     // P1b-2 (FP-3): o Pix deste pedido foi cancelado e ele passou a ser pago na entrega (`trocarPixPelaEntrega`) — a página
     // aberta de antes não gera outra cobrança (o cliente pagaria no Pix e de novo na porta).
-    if (p.statusPagamento === 'na_entrega' && p.formaPagamento !== 'pix' && p.gatewayPaymentId)
+    if (p.statusPagamento === 'na_entrega' && String(p.formaPagamento ?? '').toLowerCase() !== 'pix' && p.gatewayPaymentId)
       throw new BadRequestException('O pagamento deste pedido agora é na entrega.');
 
     // Encomenda com sinal pendente: cobra SÓ o valor do sinal (resto na entrega).

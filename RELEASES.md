@@ -13,6 +13,10 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **C14, fase P1b-2 — o Pix ainda não pago vira pagamento na entrega pelo atendente (02/12; sem migration).** O cliente que
+  não consegue pagar o Pix do pedido paga na entrega: o Pix é cancelado no banco antes (só com o banco confirmando) e o pedido vai
+  para a loja; o Pix que caiu antes vale como pago. **Nada no `.zip`:** é só da nuvem (o servidor da loja recebe o pedido não
+  tocado já com a forma nova, pelo caminho de sempre); nada pede `.exe`.
 - **C14/E4, fase P1c — o CPF na nota pelo atendente (02/12; sem migration).** O cliente pede o CPF na nota pela conversa:
   na montagem ele vai no pedido; no pedido feito, a nota que ainda vai sair o leva, a já emitida há menos de 30 min é cancelada
   e emitida de novo com ele, e a loja que não emite pelo Regem recebe um aviso na Central que não cala o atendente. **Vai no
