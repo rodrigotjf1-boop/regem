@@ -559,6 +559,113 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     }
   });
 
+  it('INT-R2-06: catálogo já publicado, o ÚLTIMO produto esgota — a pausa vai à 99 (sem upload vazio) e volta a confirmação do código', async () => {
+    const l = await loja({ lojas: 1 });
+    const p = await produto(l); // 2051: na 99, disponível
+    const entrega = Object.create(DeliveryService.prototype);
+    entrega.db = db;
+    const svc = new Food99Service(db, entrega);
+    const original = global.fetch;
+    const corpos: { url: string; corpo: any }[] = [];
+    global.fetch = (async (url: any, init: any) => {
+      const corpo = JSON.parse(String(init?.body ?? '{}'));
+      corpos.push({ url: String(url), corpo });
+      const resposta = String(url).includes('updateItemStatus')
+        ? { errno: 0, errmsg: 'ok', data: { success: corpo.app_item_ids, failed: [] } }
+        : { errno: 0, errmsg: 'ok' };
+      return new Response(JSON.stringify(resposta), { status: 200 });
+    }) as typeof fetch;
+    try {
+      // Publicado: o item 2051 foi no upload.
+      await svc.exportarCatalogo(l.t);
+      expect(corpos.filter((c) => c.url.includes('/item/item/upload')).map((c) => c.corpo.items.map((it: any) => it.app_item_id))).toEqual([['2051']]);
+      // Esgotou (todas as lojas): zero disponíveis e um código a pausar.
+      await q(`update produto set pausado_estoque = true where id = $1`, [p]);
+      corpos.length = 0;
+      // Antes: 400 "Nenhum produto (com categoria) disponível…" e ZERO chamadas — a 99 seguia vendendo o 2051.
+      const r = await svc.exportarCatalogo(l.t);
+      const situacao = corpos.filter((c) => c.url.includes('updateItemStatus')).map((c) => [c.corpo.app_item_ids, c.corpo.status]);
+      expect(situacao).toEqual([[['2051'], 2]]);
+      // Nenhum upload (um cardápio vazio não vai — o Regem nunca apaga item da 99).
+      expect(corpos.filter((c) => c.url.includes('/item/item/upload'))).toHaveLength(0);
+      expect(r).toEqual({
+        categorias: 0,
+        produtos: 0,
+        deFora: { semCodigo: 0, foraDa99: 0, indisponiveis: 1 },
+        pausadosNa99: 1,
+        pausa: { pedidos: 1, confirmados: ['2051'], recusados: [], pendentes: [] },
+      });
+      // Nada a enviar e nada a pausar (só o sem código): o aviso de sempre, sem chamar a 99.
+      const vazia = await loja({ lojas: 1 });
+      await produto(vazia, { codigo: null });
+      corpos.length = 0;
+      await expect(svc.exportarCatalogo(vazia.t)).rejects.toThrow(/Nenhum produto disponível para exportar: 1 sem código PDV/);
+      expect(corpos).toHaveLength(0);
+    } finally {
+      global.fetch = original;
+    }
+  });
+
+  it('INT-R2-10: a 99 confirma 1 dos 4 a pausar — cada código conciliado (1 confirmado, 3 pendentes); o controle confirma os 4', async () => {
+    const l = await loja({ lojas: 1 });
+    await produto(l); // 2051: disponível, vai no upload
+    await produto(l, { nome: 'Desmarcado', codigo: '3001', na_99: false });
+    await produto(l, { nome: 'Esgotado em todas', codigo: '3002', pausado_estoque: true });
+    await produto(l, { nome: 'Pausado na 99', codigo: '3003', canais_pausados: JSON.stringify(['99food']) });
+    await produto(l, { nome: 'Esgotado também', codigo: '3004', pausado_estoque: true });
+    const entrega = Object.create(DeliveryService.prototype);
+    entrega.db = db;
+    const svc = new Food99Service(db, entrega);
+    const original = global.fetch;
+    // A ordem dos códigos segue a leitura do catálogo; a conferência é por conjunto.
+    const ordenada = (p: any) =>
+      p && { ...p, confirmados: [...p.confirmados].sort(), recusados: [...p.recusados].sort(), pendentes: [...p.pendentes].sort() };
+    let sucesso: (ids: string[]) => string[] = (ids) => ids;
+    global.fetch = (async (url: any, init: any) => {
+      const corpo = JSON.parse(String(init?.body ?? '{}'));
+      const resposta = String(url).includes('updateItemStatus')
+        ? { errno: 0, errmsg: 'ok', data: { success: sucesso(corpo.app_item_ids), failed: [] } }
+        : { errno: 0, errmsg: 'ok' };
+      return new Response(JSON.stringify(resposta), { status: 200 });
+    }) as typeof fetch;
+    try {
+      // Com o direito: 3001 fica fora da 99 e 3002–3004 indisponíveis — 4 a pausar. A 99 confirma só o 3001.
+      sucesso = () => ['3001'];
+      const parcial: any = await svc.exportarCatalogo(l.t);
+      // Antes: só `pausadosNa99: 1` — a tela dava a mesma frase de 4 de 4 e os 3 ficavam sem orientação.
+      expect(ordenada(parcial.pausa)).toEqual({ pedidos: 4, confirmados: ['3001'], recusados: [], pendentes: ['3002', '3003', '3004'] });
+      expect(parcial.pausadosNa99).toBe(1);
+      // A 99 diz que não pausou um (não tem o item) e não diz nada dos outros.
+      global.fetch = (async (url: any) => {
+        const resposta = String(url).includes('updateItemStatus')
+          ? { errno: 0, errmsg: 'ok', data: { success: ['3001'], failed: ['3002'] } }
+          : { errno: 0, errmsg: 'ok' };
+        return new Response(JSON.stringify(resposta), { status: 200 });
+      }) as typeof fetch;
+      expect(ordenada(((await svc.exportarCatalogo(l.t)) as any).pausa)).toEqual({ pedidos: 4, confirmados: ['3001'], recusados: ['3002'], pendentes: ['3003', '3004'] });
+      // A chamada que falha inteira (errno de sistema): todos pendentes, `pausadosNa99` nulo como antes.
+      global.fetch = (async (url: any) =>
+        new Response(JSON.stringify(String(url).includes('updateItemStatus') ? { errno: 10001, errmsg: 'System error' } : { errno: 0, errmsg: 'ok' }), {
+          status: 200,
+        })) as typeof fetch;
+      const falhou: any = await svc.exportarCatalogo(l.t);
+      expect([falhou.pausadosNa99, falhou.pausa.pendentes.length, falhou.pausa.confirmados.length]).toEqual([null, 4, 0]);
+      // Controle: a 99 confirma os 4.
+      global.fetch = (async (url: any, init: any) => {
+        const corpo = JSON.parse(String(init?.body ?? '{}'));
+        const resposta = String(url).includes('updateItemStatus')
+          ? { errno: 0, errmsg: 'ok', data: { success: corpo.app_item_ids, failed: [] } }
+          : { errno: 0, errmsg: 'ok' };
+        return new Response(JSON.stringify(resposta), { status: 200 });
+      }) as typeof fetch;
+      const integral: any = await svc.exportarCatalogo(l.t);
+      expect(ordenada(integral.pausa)).toEqual({ pedidos: 4, confirmados: ['3001', '3002', '3003', '3004'], recusados: [], pendentes: [] });
+      expect(integral.pausadosNa99).toBe(4);
+    } finally {
+      global.fetch = original;
+    }
+  });
+
   it('INT-R1-19: a 99 responde errno 0 SEM o item na lista do que deu certo — a pausa não vira "aplicado"; tenta de novo com a mesma linha', async () => {
     const l = await loja({ lojas: 1 });
     const p = await produto(l);

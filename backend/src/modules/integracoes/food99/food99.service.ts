@@ -10,7 +10,7 @@ import {
 } from './food99-pedido-cliente';
 import { lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
 import { situacaoDa99, situacaoVelha, type SituacaoNoCanal } from './situacao-99';
-import { selecaoDaExportacao99 } from './food99-catalogo.regras';
+import { conciliarPausaDa99, PausaDaExportacao99, selecaoDaExportacao99 } from './food99-catalogo.regras';
 import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao } from '../../../db/schema';
@@ -1553,6 +1553,8 @@ export class Food99Service {
     // O que ficou de fora (INT-R1-16/17) e quantos dos de fora a 99 pôs indisponíveis (null = a chamada falhou).
     deFora: { semCodigo: number; foraDa99: number; indisponiveis: number };
     pausadosNa99: number | null;
+    // Cada código pedido para ficar indisponível lá, conciliado com a resposta da 99 (INT-R2-06/10).
+    pausa: PausaDaExportacao99;
   }> {
     const ig = await this.integracaoDoTenant(tenantId);
     if (!ig) throw new BadRequestException('Conecte o 99Food primeiro (salve as credenciais).');
@@ -1570,12 +1572,22 @@ export class Food99Service {
     const sel = selecaoDaExportacao99(comCategoria, { comDireito: com99 });
     const deFora = { semCodigo: sel.semCodigo, foraDa99: sel.foraDa99, indisponiveis: sel.indisponiveis };
     const prods: any[] = sel.enviar;
-    if (!prods.length)
+    // Nada a enviar E nada a pausar lá: o aviso de sempre. Com algo a pausar, segue (INT-R2-06, abaixo).
+    if (!prods.length && !sel.pausarLa.length)
       throw new BadRequestException(
         sel.semCodigo
           ? `Nenhum produto disponível para exportar: ${sel.semCodigo} sem código PDV (a 99 liga pelo código — cadastre-o no produto).`
           : 'Nenhum produto (com categoria) disponível no cardápio pra exportar.',
       );
+    // INT-R2-06 (auditoria de Integrações R2/R3): o ÚLTIMO produto disponível esgotou — zero a enviar e ≥ 1 código a pausar.
+    // Antes a exportação saía aqui pelo "catálogo vazio", ANTES da pausa: zero chamadas, e a 99 seguia vendendo o item.
+    // Agora só a pausa vai: sem produto, o upload NÃO sai (um cardápio vazio não é mandado — o Regem nunca apaga item da 99),
+    // e a resposta traz a confirmação de cada código.
+    if (!prods.length) {
+      const pausa = await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa);
+      this.logger.log(`exportarCatalogo tenant=${tenantId}: nenhum produto a enviar; de fora: ${JSON.stringify(deFora)}`);
+      return { categorias: 0, produtos: 0, deFora, pausadosNa99: pausa.pausadosNa99, pausa: pausa.pausa };
+    }
     const codItem = (p: any) => String(p.codigo).trim();
     const cats = categorias.filter((c: any) => prods.some((p: any) => p.categoria_id === c.id));
     const menus = [{ app_menu_id: 'regem-menu', menu_name: 'Cardápio', app_category_ids: cats.map((c: any) => `cat-${c.id}`) }];
@@ -1603,19 +1615,33 @@ export class Food99Service {
       throw new BadRequestException(`99Food recusou o upload (errno ${j?.errno}: ${String(j?.errmsg ?? '').slice(0, 120)})`);
     }
     // O que não foi e a 99 já tenha fica indisponível lá (doc 1969) — como no envio item a item, nunca apagado. Falha
-    // aqui não desfaz o upload: vai ao log e a resposta diz que não deu (`pausadosNa99: null`).
-    let pausadosNa99: number | null = 0;
-    if (sel.pausarLa.length) {
-      const r = await this.situacaoDosItens(ig, sel.pausarLa, 2).catch(() => null);
-      if (!r || r.errno !== 0) {
-        pausadosNa99 = null;
-        this.logger.warn(`exportarCatalogo tenant=${tenantId}: pausar ${sel.pausarLa.length} fora do envio falhou (errno ${r?.errno ?? -1})`);
-      } else pausadosNa99 = r.sucesso.length;
-    }
+    // aqui não desfaz o upload: vai ao log e a resposta diz o que não deu (`pausa.pendentes`; `pausadosNa99: null`).
+    const { pausadosNa99, pausa } = await this.pausarForaDoEnvio(ig, tenantId, sel.pausarLa);
     this.logger.log(
       `exportarCatalogo tenant=${tenantId}: ${categories.length} cat, ${items.length} itens; de fora: ${JSON.stringify(deFora)}`,
     );
-    return { categorias: categories.length, produtos: items.length, deFora, pausadosNa99 };
+    return { categorias: categories.length, produtos: items.length, deFora, pausadosNa99, pausa };
+  }
+
+  /**
+   * A pausa dos que ficaram de fora do "Exportar catálogo" (`updateItemStatus` status 2, doc 1969), conciliada código a
+   * código com a resposta (`conciliarPausaDa99`). `pausadosNa99` = quantos a 99 confirmou (null = a chamada falhou inteira).
+   */
+  private async pausarForaDoEnvio(
+    ig: IntegFood99,
+    tenantId: string,
+    codigos: string[],
+  ): Promise<{ pausadosNa99: number | null; pausa: PausaDaExportacao99 }> {
+    if (!codigos.length) return { pausadosNa99: 0, pausa: conciliarPausaDa99([], null) };
+    const r = await this.situacaoDosItens(ig, codigos, 2).catch(() => null);
+    const pausa = conciliarPausaDa99(codigos, r);
+    if (!r || r.errno !== 0)
+      this.logger.warn(`exportarCatalogo tenant=${tenantId}: pausar ${codigos.length} fora do envio falhou (errno ${r?.errno ?? -1})`);
+    else if (pausa.confirmados.length < codigos.length)
+      this.logger.warn(
+        `exportarCatalogo tenant=${tenantId}: a 99 pausou ${pausa.confirmados.length} de ${codigos.length} (recusados ${pausa.recusados.length}, pendentes ${pausa.pendentes.length})`,
+      );
+    return { pausadosNa99: !r || r.errno !== 0 ? null : pausa.confirmados.length, pausa };
   }
 
   async desconectar(tenantId: string): Promise<{ ok: boolean }> {
