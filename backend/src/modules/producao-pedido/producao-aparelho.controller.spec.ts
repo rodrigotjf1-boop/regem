@@ -10,11 +10,14 @@ import { ProducaoPedidoController } from './producao-pedido.controller';
 describe('KDS-R1-11: a fila do aparelho diz qual KDS ele é', () => {
   it('o id do KDS vem do token do aparelho, ao lado do nome e do IP', async () => {
     const chamadas: any[] = [];
-    const service = { filaKds: async (t: string, o: any) => (chamadas.push([t, o]), { pedidos: [], cores: null }) } as any;
+    const service = {
+      filaKds: async (t: string, o: any) => (chamadas.push([t, o]), { pedidos: [], cores: null }),
+      aberturaDoAparelho: async () => null,
+    } as any;
     const ctrl = new ProducaoAparelhoController(service, {} as any); // os avisos guardados não entram na fila
     const kds = { tenantId: 'T', unidadeId: 'U', equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa' } as any;
     const r: any = await ctrl.fila(kds, undefined, { ip: '192.168.1.40' });
-    expect(r.aparelho).toEqual({ id: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa', ip: '192.168.1.40' });
+    expect(r.aparelho).toEqual({ id: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa', ip: '192.168.1.40', abertura: null });
     expect(chamadas[0][1]).toMatchObject({ equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9' });
   });
 });
@@ -25,6 +28,7 @@ describe('KDS-R1-20: as filas do KDS devolvem a hora do servidor', () => {
   it('fila do aparelho, fila da tela e despacho trazem `agora` (instante ISO de agora)', async () => {
     const service = {
       filaKds: async () => ({ pedidos: [], cores: null }),
+      aberturaDoAparelho: async () => null,
       filaDespacho: async () => ({ pedidos: [] }),
     } as any;
     const antes = Date.now();

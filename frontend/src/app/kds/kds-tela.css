@@ -1332,6 +1332,49 @@
 .k-dcorpo p {
   margin: 0;
 }
+/* O diálogo que abre POR CIMA da gaveta ⚙ (a senha do gerente, mig 547): o fundo e o diálogo acima dela (50), para a gaveta
+   não ficar clicável atrás do diálogo. */
+.k-fundo.k-por-cima {
+  z-index: 55;
+}
+.k-dialogo.k-por-cima {
+  z-index: 60;
+}
+/* Como esta tela abre (mig 547): o campo da senha do gerente e a recusa, só com os tokens do tema (V62). */
+.k-campo {
+  min-height: 48px;
+  width: 100%;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--k-line);
+  background: var(--k-panel-2);
+  color: var(--k-ink);
+  font-size: 17px;
+}
+.k-erro-texto {
+  color: var(--k-erro);
+  font-weight: 800;
+}
+/* A faixa do ⚙ que diz de onde vem a configuração desta tela e o "Liberar com a senha do gerente". */
+.k-configurado {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--k-line);
+  border-left: 4px solid var(--k-ink);
+  background: var(--k-panel-2);
+  color: var(--k-ink);
+  font-size: 14.5px;
+}
+.k-configurado p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.k-configurado .k-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
 /* os avisos desta tela (aba da gaveta) */
 .k-tipos {

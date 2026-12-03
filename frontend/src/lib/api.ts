@@ -414,7 +414,7 @@ const consultaDoDesempenho = (p: { periodo: string; de?: string; ate?: string })
 /** O KDS aberto pelo token do aparelho: o nome do cadastro e o IP com que ele chegou ao servidor (`null` se não deu). */
 export type AparelhoDoKds = { nome: string; ip: string | null };
 /** A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele. */
-export type AparelhoDaFila = AparelhoDoKds & { id?: string };
+export type AparelhoDaFila = AparelhoDoKds & { id?: string; abertura?: unknown };
 
 // O KDS FÍSICO pelo token do aparelho (`/kds?token=…`, TV box da cozinha — 16/11/2026): sem pessoa logada, sem cookie, o
 // token em `X-Device-Token`. Fora do `req` de propósito: o 401 daqui é o aparelho revogado, não "sessão expirada" — não
@@ -1174,6 +1174,18 @@ export const api = {
       avisos: Record<string, boolean>;
       mudou: boolean;
     }>,
+  // Como este KDS abre (mig 547): Configurações › Produção & KDS › Telas de KDS. Só as opções que mudaram (ausente fica);
+  // `null` = deixar o aparelho escolher. Presidente; gerente só com a permissão "Como cada KDS abre" (o servidor confere).
+  salvarKdsAbertura: (id: string, abertura: import('./abertura-do-kds').AberturaEscolhida | null) =>
+    req(`/producao/kds/${id}/abertura`, { method: 'PUT', body: JSON.stringify({ abertura }) }) as Promise<{
+      id: string;
+      abertura: import('./abertura-do-kds').AberturaDoKds | null;
+      mudou: boolean;
+    }>,
+  // "Liberar com a senha do gerente" na tela do KDS (quem está logado): a senha de um gerente ou do presidente libera as
+  // opções configuradas, só nesta tela e até fechar.
+  kdsLiberarTela: (id: string, senha: string) =>
+    req(`/producao/kds/${id}/liberar-tela`, { method: 'POST', body: JSON.stringify({ senha }) }) as Promise<{ liberadoPor: string }>,
   // A Rota da cozinha (onda 2 da auditoria do KDS, mig 410): a ordem das etapas e o "vai para" de cada KDS da loja.
   kdsRota: () => req('/producao/kds/rota') as Promise<import('./rota-cozinha').Rota>,
   // `base` = a rota como a tela a leu ao começar a edição: o servidor recusa (409) se ela mudou depois (KDS-R2-09).
@@ -1243,6 +1255,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ de, ...(revisao !== undefined ? { revisao } : {}) }),
     }),
+  // "Liberar com a senha do gerente" no KDS físico (mig 547): o KDS sai do token.
+  kdsAparelhoLiberarTela: (tokenAparelho: string, senha: string) =>
+    reqAparelho('/producao/aparelho/liberar-tela', tokenAparelho, { method: 'POST', body: JSON.stringify({ senha }) }) as Promise<{
+      liberadoPor: string;
+    }>,
   kdsAparelhoVisto: (tokenAparelho: string, id: string, evento?: string) =>
     reqAparelho(`/producao/aparelho/pedidos/${encodeURIComponent(id)}/visto`, tokenAparelho, {
       method: 'POST',

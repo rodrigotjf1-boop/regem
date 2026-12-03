@@ -47,6 +47,17 @@ writeFileSync(
   }).outputText,
 );
 const avisosServidor = await import(pathToFileURL(join(tmp, 'avisos-servidor.mjs')).href);
+// Como cada KDS abre (mig 547): as opções e a leitura do servidor e da tela, comparadas nos mesmos casos.
+for (const [arq, saida] of [
+  [join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'abertura-do-kds.ts'), 'abertura-servidor.mjs'],
+  [join(raiz, 'abertura-do-kds.ts'), 'abertura-tela.mjs'],
+])
+  writeFileSync(
+    join(tmp, saida),
+    ts.transpileModule(readFileSync(arq, 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText,
+  );
+const aberturaServidor = await import(pathToFileURL(join(tmp, 'abertura-servidor.mjs')).href);
+const aberturaTela = await import(pathToFileURL(join(tmp, 'abertura-tela.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -467,6 +478,33 @@ try {
         assert.deepEqual(k.avisosDoKds(escopo, s), avisosServidor.avisosDoKds(escopo, s), `${escopo} + ${JSON.stringify(s)}`);
     assert.equal(k.avisosPadrao('producao').gestao, false);
     assert.equal(k.avisosPadrao('despacho').gestao, true);
+  });
+
+  // Pedido do dono, 02/12/2026 (mig 547): só opções que a tela do KDS já tinha, as mesmas nos dois lados.
+  caso('como cada KDS abre: as MESMAS opções e a mesma leitura do servidor (backend/src/common/abertura-do-kds.ts)', () => {
+    assert.deepEqual(JSON.parse(JSON.stringify(aberturaTela.OPCOES_DA_ABERTURA)), JSON.parse(JSON.stringify(aberturaServidor.OPCOES_DA_ABERTURA)));
+    assert.deepEqual(aberturaTela.ROTULO_DO_CAMPO, aberturaServidor.ROTULO_DO_CAMPO);
+    for (const escopo of ['producao', 'despacho', 'entrega', 'avisos', null, undefined, ''])
+      assert.deepEqual(aberturaTela.camposDoTipo(escopo), aberturaServidor.camposDoTipo(escopo), `campos de ${escopo}`);
+    const salvos = [
+      { canal: 'todos', ver: 'item', letra: '125', em: '2026-12-02T20:00:00.000Z', por: 'Ana' },
+      { canal: 'ifood', letra: 125, som: true },
+      { etapa: 'atrasados', resumo: 'fechado', xyz: 1 },
+      [true], null, undefined, 'x',
+    ];
+    for (const s of salvos)
+      for (const escopo of ['producao', 'despacho', 'entrega', null])
+        assert.deepEqual(aberturaTela.lerAbertura(escopo, s), aberturaServidor.aberturaDoKds(escopo, s), `${escopo} + ${JSON.stringify(s)}`);
+    // Todo valor tem o texto da tela, e o padrão da gaveta é um valor válido de cada opção.
+    for (const c of aberturaTela.CAMPOS_DA_ABERTURA) {
+      for (const v of aberturaTela.OPCOES_DA_ABERTURA[c]) assert.ok(aberturaTela.ROTULO_DO_VALOR[c][v], `rótulo de ${c}=${v}`);
+      assert.ok(aberturaTela.OPCOES_DA_ABERTURA[c].includes(aberturaTela.ABERTURA_PADRAO[c]), `padrão de ${c}`);
+    }
+    // Os valores são os da própria tela do KDS (os filtros de etapa e os subfiltros de canal que ela já tinha).
+    assert.deepEqual([...aberturaTela.OPCOES_DA_ABERTURA.etapa], k.FILTROS_ETAPA.map((f) => f.key));
+    // O aviso da gaveta: o filtro esconde, não desvia.
+    assert.deepEqual(aberturaTela.oQueOFiltroEsconde({ canal: 'balcao', filtroBalcao: 'totem' }), ['o delivery', 'o balcão e o salão fora de "Totens"']);
+    assert.deepEqual(aberturaTela.oQueOFiltroEsconde({ canal: 'todos', filtroDelivery: 'todos', filtroBalcao: 'todos' }), []);
   });
 
   caso('avisos de cada tela: cancelado e alterado sempre; tipo desconhecido vale como alerta da loja', () => {

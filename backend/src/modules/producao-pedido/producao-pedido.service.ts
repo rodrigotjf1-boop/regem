@@ -84,8 +84,9 @@ import {
   marcasDosPedidos,
   textoDoKds,
 } from '../pedido-repetido/pedido-repetido';
-import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
+import { NIVEIS_DA_PLATAFORMA, autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { TIPOS_DE_AVISO, avisosDoKds, lerAvisosDoKds } from '../../common/avisos-do-kds';
+import { ROTULO_DO_CAMPO, aberturaDoKds, faltamNaAbertura, lerAberturaDoKds, mudancasDaAbertura, semCarimbo } from '../../common/abertura-do-kds';
 import { chaveDaRota, chaveDoVaiDaLoja, conferirRota, diferencasDaRota, rotaDaLoja } from '../../common/rota-kds';
 import { comVaiDaLoja, conferirProximoKds, kdsQueChegamA, lerEstacoes, proximoEfetivo, recebeDeOutroKds, type TelaDaCorrente } from '../../common/fluxo-kds';
 import {
@@ -5022,6 +5023,8 @@ export class ProducaoPedidoService {
         proximoKdsId: equipamento.proximoKdsId,
         mapa: sql<boolean>`coalesce(${kdsTelaAjuste.mostraMapa}, false)`,
         avisosSalvos: sql<unknown>`to_jsonb(${kdsTelaAjuste}) -> 'avisos'`,
+        // Como a tela abre (mig 547), também por `to_jsonb`: o servidor de loja ainda sem a coluna devolve nulo (o aparelho escolhe).
+        aberturaSalva: sql<unknown>`to_jsonb(${kdsTelaAjuste}) -> 'abertura'`,
       })
       .from(equipamento)
       .leftJoin(kdsTelaAjuste, and(eq(kdsTelaAjuste.id, equipamento.id), eq(kdsTelaAjuste.tenantId, equipamento.tenantId)))
@@ -5029,7 +5032,11 @@ export class ProducaoPedidoService {
       .orderBy(equipamento.nome);
     // O "vai para" do KDS da rede NESTA loja (KDS-R2-02): a tela mostra "Pronto → Montagem" com o destino desta loja.
     const vai = unidadeId ? await this.vaiDaLoja(tenantId, unidadeId) : {};
-    return telas.map(({ avisosSalvos, ...t }) => ({ ...comVaiDaLoja(t.id, t, vai), avisos: avisosDoKds(t.escopo, avisosSalvos) }));
+    return telas.map(({ avisosSalvos, aberturaSalva, ...t }) => ({
+      ...comVaiDaLoja(t.id, t, vai),
+      avisos: avisosDoKds(t.escopo, avisosSalvos),
+      abertura: aberturaDoKds(t.escopo, aberturaSalva),
+    }));
   }
 
   /**
@@ -5074,6 +5081,101 @@ export class ProducaoPedidoService {
       this.events?.emit('kds.telas.mudou', { tenantId });
     }
     return { id: k.id, avisos: depois, mudou: mudou.length > 0 };
+  }
+
+  // ===== Como cada KDS abre (pedido do dono, 02/12/2026; mig 547) =====
+  // Configurações › Produção & KDS › Telas de KDS: o presidente (e o gerente com `kds_abertura`) escolhe como cada tela
+  // carrega ao iniciar — só opções que a tela já tinha (`common/abertura-do-kds.ts`). Fica em `kds_tela_ajuste.abertura`
+  // (sincroniza) e chega à tela pela lista das telas (logado) e pela fila do KDS físico (token) — as duas portas (ERR-802).
+
+  /**
+   * Salva como ESTE KDS abre (ou `{ abertura: null }`: deixa o aparelho escolher). Grava só a coluna `abertura` da linha do
+   * KDS (V82: o mapa e os avisos são de outros escritores), lida e gravada com a linha travada; o que não veio fica como
+   * estava (V16); a primeira configuração precisa de todas as opções do tipo de tela. Audita o que mudou e avisa as telas.
+   */
+  async salvarAberturaDoKds(
+    tenantId: string,
+    ator: AtorKds | undefined,
+    nomeDoAtor: string | null,
+    equipamentoId: string,
+    dto: unknown,
+    unidadeAtual: string | null,
+  ) {
+    const k = await this.kdsDaEmpresa(tenantId, equipamentoId);
+    if (unidadeAtual && k.unidadeId && k.unidadeId !== unidadeAtual) throw new NotFoundException('KDS não encontrado.');
+    const lido = lerAberturaDoKds(dto, k.escopo);
+    if (!lido.ok) throw new BadRequestException(lido.erro);
+    const { antes, depois } = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`insert into kds_tela_ajuste (id, tenant_id) values (${k.id}::uuid, ${tenantId}::uuid) on conflict (id) do nothing`);
+      const r: any = await tx.execute(sql`
+        select to_jsonb(a) -> 'abertura' as abertura from kds_tela_ajuste a
+         where a.id = ${k.id} and a.tenant_id = ${tenantId} for update`);
+      const antes = aberturaDoKds(k.escopo, (r.rows ?? r)[0]?.abertura);
+      if (lido.abertura === null) {
+        if (antes) await tx.execute(sql`update kds_tela_ajuste set abertura = null where id = ${k.id}::uuid and tenant_id = ${tenantId}::uuid`);
+        return { antes, depois: null };
+      }
+      const escolhas = { ...(antes ? semCarimbo(antes) : {}), ...lido.abertura };
+      const faltam = faltamNaAbertura(k.escopo, escolhas);
+      if (faltam.length) throw new BadRequestException(`Escolha também: ${faltam.map((c) => ROTULO_DO_CAMPO[c]).join(', ')}.`);
+      if (antes && !mudancasDaAbertura(k.escopo, antes, escolhas).length) return { antes, depois: antes };
+      // Quem salvou e quando saem do SERVIDOR (a tela nunca manda): o KDS ligado mostra "atualizada por …" e aplica pela data.
+      const depois = { ...escolhas, em: new Date().toISOString(), por: nomeDoAtor || null };
+      await tx.execute(sql`
+        update kds_tela_ajuste set abertura = ${JSON.stringify(depois)}::jsonb
+         where id = ${k.id}::uuid and tenant_id = ${tenantId}::uuid`);
+      return { antes, depois };
+    });
+    const mudancas = mudancasDaAbertura(k.escopo, antes, depois);
+    if (mudancas.length) {
+      await this.auditoria.registrar({
+        tenantId,
+        unidadeId: k.unidadeId ?? unidadeAtual,
+        atorId: ator?.id ?? null,
+        atorPerfil: ator?.perfil ?? null,
+        tipo: 'config',
+        acao: 'configurou_abertura_kds',
+        entidadeTipo: 'kds',
+        entidadeId: k.id,
+        detalhe: { kds: k.nome, aparelhoEscolhe: depois === null, mudou: mudancas },
+      });
+      // A tela ligada neste servidor relê a lista (ou a fila, o KDS físico) e aplica na hora; a do outro lado, pelo sync.
+      this.events?.emit('kds.telas.mudou', { tenantId });
+    }
+    return { id: k.id, abertura: depois, mudou: mudancas.length > 0 };
+  }
+
+  /** Como o KDS do aparelho (token) abre — vai junto com a fila dele (o KDS físico não lê a lista das telas). */
+  async aberturaDoAparelho(tenantId: string, equipamentoId: string) {
+    const r: any = await this.db.execute(sql`
+      select e.escopo, to_jsonb(a) -> 'abertura' as abertura
+        from equipamento e
+        left join kds_tela_ajuste a on a.id = e.id and a.tenant_id = e.tenant_id
+       where e.tenant_id = ${tenantId}::uuid and e.id = ${equipamentoId}::uuid`);
+    const l = (r.rows ?? r)[0];
+    return l ? aberturaDoKds(l.escopo, l.abertura) : null;
+  }
+
+  /**
+   * "Liberar com a senha do gerente" na tela do KDS (decisão do dono, 02/12/2026: a cozinha não muda o que o presidente
+   * configurou sem o login de gerente). Vale a senha de quem é presidente ou gerente e ainda tem acesso (a mesma régua da
+   * disputa do iFood — `NIVEIS_DA_PLATAFORMA`). A liberação vale só naquela tela, até fechar; aqui só se confere e audita.
+   */
+  async liberarTelaDoKds(tenantId: string, equipamentoId: string, senha: unknown, quemPede: { id: string | null; perfil: string | null; nome: string | null }) {
+    const k = await this.kdsDaEmpresa(tenantId, equipamentoId);
+    const liberou = await autorizarPorSenhaDeGestor(this.db, tenantId, typeof senha === 'string' ? senha : null, NIVEIS_DA_PLATAFORMA);
+    await this.auditoria.registrar({
+      tenantId,
+      unidadeId: k.unidadeId ?? null,
+      atorId: liberou.id,
+      atorPerfil: null,
+      tipo: 'config',
+      acao: 'liberou_tela_kds',
+      entidadeTipo: 'kds',
+      entidadeId: k.id,
+      detalhe: { kds: k.nome, liberadoPor: liberou.nome, naTelaDe: quemPede.nome, naTelaDeId: quemPede.id, perfilNaTela: quemPede.perfil },
+    });
+    return { liberadoPor: liberou.nome };
   }
 
   // ===== A Rota da cozinha (onda 2 da auditoria do KDS — R3, R7, R9, R11; mig 410) =====

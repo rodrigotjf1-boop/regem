@@ -22,6 +22,12 @@
   manhã × noite do horário dito ao atendente decide pelo horário da loja (pergunta quando as duas cabem). E o uso por empresa no
   Console (o contador reconta 30 dias na primeira volta; ERR-1211). Vai no `.zip` sem efeito na loja (o atendente e o contador
   rodam na nuvem). **Não pede `.exe` nem APK.**
+- **Como cada KDS abre, configurado pelo presidente (02/12; mig 547, nos dois lados).** Configurações › Produção & KDS ›
+  "Telas de KDS" (presidente; gerente só com a permissão nova "Como cada KDS abre"); a tela do KDS aplica ao abrir, na hora e
+  sem rede, e a cozinha só muda as opções com a senha de um gerente. Vai no **`.zip`**: o KDS da loja com servidor fala com o
+  servidor da loja, que precisa do código novo e aplica a 547 (só acrescenta a coluna `kds_tela_ajuste.abertura`). Não toca
+  o `sync-daemon` (a tabela já sincroniza; a coluna vai junto) — **não pede `.exe`**. ⚠️ O que for configurado na nuvem ANTES
+  de a loja receber o `.zip` não desce depois: configurar (ou salvar de novo) depois de instalar.
 - **Atendente — as correções da 1ª rodada da avaliação (02/12; sem migration; instruções .f55; ERR-1204 a ERR-1208).** Vai no
   `.zip` sem efeito na loja: o atendente, a consulta de pedidos do robô e a avaliação rodam na nuvem. **Não pede `.exe` nem APK.**
 - **Auditoria do Edge, rodada 1 do prompt único (02/12; sem migration; ERR-1201 a ERR-1203, LIC-742 e LIC-743). PEDE `.exe`.**
