@@ -77,7 +77,11 @@ export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoP
       const faltam = (r.itens ?? []).filter((i) => !nomes.some((n) => n.includes(semAcento(i))));
       if (faltam.length) return { ok: false, motivo: `faltou no pedido: ${faltam.join(', ')}` };
       if (r.entrega && p.tipo !== r.entrega) return { ok: false, motivo: `o pedido ficou para ${p.tipo ?? '?'} (era ${r.entrega})` };
-      if (r.dinheiroComTroco && !(/dinheiro/i.test(p.forma ?? '') && (p.troco ?? 0) > 0)) return { ok: false, motivo: 'faltou o dinheiro com o troco' };
+      // O pedido montado na conversa grava a forma do CARDÁPIO: o "Dinheiro" do atendente é o "pagar na entrega" (`Entrega`) com o
+      // troco (a 4ª rodada, 02/12/2026 — B1: "Entrega" com troco para R$ 100 contava "faltou o dinheiro"); o do cardápio com nome
+      // próprio da loja diz "Dinheiro".
+      if (r.dinheiroComTroco && !(/dinheiro|^\s*entrega\s*$/i.test(p.forma ?? '') && (p.troco ?? 0) > 0))
+        return { ok: false, motivo: 'faltou o dinheiro com o troco' };
       if (r.observacaoNoItem && !p.observacaoNosItens) return { ok: false, motivo: 'faltou a observação no item' };
       if (r.cupom && !p.cupom) return { ok: false, motivo: 'o cupom não entrou no pedido' };
       if (r.agendado && !p.agendado) return { ok: false, motivo: 'o pedido não ficou agendado' };

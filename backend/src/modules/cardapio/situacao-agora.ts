@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { agoraEmSaoPaulo } from './robo-consultas';
+import { agoraEmSaoPaulo, regraDaPausa } from './robo-consultas';
 import { opcoesDePagamento } from './robo-pedido';
 import type { SituacaoConferida } from './situacao-da-loja';
 import { faixaDeHoras, linhaDoAtendente } from './dias-especiais';
@@ -44,7 +44,7 @@ export function situacaoAgoraParaAsInstrucoes(menu: any, conferida: SituacaoConf
     linhaDoTipo('Entrega', 'entrega', tipos.delivery !== false),
     linhaDoTipo('Retirada', 'retirada', !!tipos.retirada),
     pausa
-      ? `- Pedidos pausados pela loja${pausa.rotulo ? ` (${pausa.rotulo})` : ''}${pausa.volta?.texto ? `, voltam ${pausa.volta.texto}` : ''}: não monte pedido até lá.`
+      ? `- Pedidos pausados pela loja${pausa.rotulo ? ` (${pausa.rotulo})` : ''}${pausa.volta?.texto ? `, voltam ${pausa.volta.texto}` : ''}. ${regraDaPausa(!!menu?.loja?.agendado?.ativo)}`
       : null,
     linhaDeHoje,
     linhaDosDias,

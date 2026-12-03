@@ -82,6 +82,20 @@ function temCoordenadas(lat: unknown, lng: unknown): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0);
 }
 
+/**
+ * O PEDIDO DURANTE A PAUSA DA LOJA (teste do dono em 02/12/2026, a loja pausada por falta de energia): "Não monte pedido até lá"
+ * barrava também o AGENDADO — "amanhã às 23:00", dentro do horário, foi recusado "porque a loja está pausada". O sistema já aceita
+ * (o cardápio deixa o agendado passar na pausa e confere o horário depois da volta — `conferirHorario` com `pausaAte`). A regra do
+ * atendente, com o raciocínio do dono: para agora ou para HOJE, não (a volta é uma previsão — falta de luz não tem hora certa);
+ * para OUTRO DIA, dentro do horário daquele dia, sim, pela conversa como sempre. A mesma frase no `consultar_loja` e na situação
+ * de agora das instruções (`situacao-agora.ts`).
+ */
+export function regraDaPausa(agendadoAtivo: boolean): string {
+  return agendadoAtivo
+    ? 'Pedido para agora ou para HOJE: não monte até reabrirmos (a volta é uma previsão). Pedido AGENDADO para OUTRO DIA (amanhã ou depois), dentro do horário daquele dia, pode: monte pela conversa e marque o horário com mexer_no_pedido acao = agendar — o sistema confere. Nunca diga que não dá para agendar outro dia por causa da pausa.'
+    : 'Não monte pedido até lá.';
+}
+
 /** De quando conta o tempo de entrega e o de retirada (a mesma conta do `common/prazo-do-pedido.ts`). */
 export const CONTA_DA_ENTREGA = 'da entrada do pedido (quando é registrado), já com o preparo, até chegar ao cliente';
 export const CONTA_DA_RETIRADA = 'da entrada do pedido (quando é registrado) até ficar pronto para retirar';
@@ -114,8 +128,7 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
           volta: menu.pausa.volta?.texto ?? null,
           ate: menu.pausa.ate ?? null,
           mensagem: menu.pausa.mensagem ? String(menu.pausa.mensagem).replace(/\*/g, '') : null,
-          comoResponder:
-            'Os pedidos estão pausados agora. Lamente com gentileza, diga o motivo e a hora em que voltamos, e convide o cliente a pedir quando reabrirmos. Não monte pedido até lá.',
+          comoResponder: `Os pedidos estão pausados agora. Lamente com gentileza, diga o motivo e a hora em que voltamos, e convide o cliente a pedir quando reabrirmos. ${regraDaPausa(!!loja.agendado?.ativo)}`,
         }
       : null,
     // De quando conta o tempo (a 3ª rodada da avaliação, 02/12/2026 — A4: "conta da confirmação ou da saída?" ia à equipe): a

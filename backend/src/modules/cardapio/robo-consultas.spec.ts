@@ -1,4 +1,4 @@
-import { buscarNoCardapio, normalizar, reais, resumoDaLoja, taxaDoBairro } from './robo-consultas';
+import { buscarNoCardapio, normalizar, reais, regraDaPausa, resumoDaLoja, taxaDoBairro } from './robo-consultas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -76,6 +76,21 @@ describe('consultas do robô — cardápio', () => {
     expect(r.bairros).toContainEqual({ nome: 'Copacabana', taxa: 'R$ 8,50' });
     expect(r.robo.baseDeConhecimento).toBe('Troca em 30 min');
     expect(r.robo.respostasProntas).toHaveLength(1);
+  });
+
+  // O teste do dono (02/12/2026, a loja pausada por falta de energia): "amanhã às 23:00", dentro do horário, foi recusado
+  // "porque a loja está pausada". Com o agendado ligado, a pausa barra só o pedido para agora ou para hoje.
+  it('a pausa: para agora e hoje, não; o agendado de OUTRO DIA segue (com o agendado ligado)', () => {
+    const pausa = { rotulo: 'Sem energia', volta: { texto: 'às 22:30' }, ate: '2026-12-03T01:30:00Z' };
+    const comAgendado = resumoDaLoja({ ...MENU, pausa, loja: { ...MENU.loja, agendado: { ativo: true, janelaMin: 15 } } }, 'https://x');
+    expect(comAgendado.pausa?.comoResponder).toContain('Pedido para agora ou para HOJE: não monte até reabrirmos');
+    expect(comAgendado.pausa?.comoResponder).toContain('Pedido AGENDADO para OUTRO DIA (amanhã ou depois), dentro do horário daquele dia, pode');
+    expect(comAgendado.pausa?.comoResponder).toContain('mexer_no_pedido acao = agendar');
+    expect(comAgendado.pausa?.comoResponder).not.toContain('Não monte pedido até lá.');
+    const semAgendado = resumoDaLoja({ ...MENU, pausa }, 'https://x');
+    expect(semAgendado.pausa?.comoResponder).toContain('Não monte pedido até lá.');
+    expect(semAgendado.pausa?.comoResponder).not.toContain('AGENDADO');
+    expect(regraDaPausa(false)).toBe('Não monte pedido até lá.');
   });
 
   it('D5: localizacaoNoMapa só com coordenadas que servem', () => {

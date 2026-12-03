@@ -17,6 +17,10 @@
   dentro do 10001), o Regem lê o detalhe do pedido e fecha o caso com o que ele mostra (reembolsado com o valor, ou sem
   reembolso), em vez de tentar a cada 10 min por 24 h. Roda na NUVEM (a rotina e a resposta à 99); vai no `.zip` só o texto
   "Como ficou" do caso na tela da loja. **Não pede `.exe` nem APK.**
+- **Atendente — o agendado com a loja pausada e a 4ª rodada da avaliação (03/12; sem migration; instruções .f58; ERR-1221 a
+  ERR-1224).** Na pausa, o agendado para outro dia segue; "me avisa se atrasar?" só com o aviso automático ligado; o que o cliente
+  já disse vai direto. Vai no `.zip` sem efeito na loja (o atendente e as consultas do robô rodam na nuvem — as rotas do robô são
+  `@CloudOnly`; o prazo lê tabelas só da nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — a 3ª rodada da avaliação e o "jeito" (Q3) (02/12; sem migration; instruções .f57; ERR-1213 a ERR-1217).** Depois
   da mensagem do passo que o Regem manda (resumo, registro, mudança, Pix) a resposta da IA perde o que só a repete e pode não sair
   nada; "tira X e põe Y" é uma troca; o "Pode registrar" na conferência da mudança; as formas de pagar por tipo e de quando conta

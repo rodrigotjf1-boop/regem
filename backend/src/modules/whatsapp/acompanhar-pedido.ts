@@ -69,6 +69,11 @@ export type Acompanhar = {
   chamarAEquipe: boolean;
   /** O aviso automático de atraso (mig 347) já foi ao cliente — o atendente não repete a mesma notícia como novidade. */
   lojaAvisouOAtraso: boolean;
+  /**
+   * Se o pedido passar do prometido + a tolerância, o Regem avisa o cliente SOZINHO (o aviso automático da mig 347 ligado, na
+   * API oficial, e ainda não saiu). Sem isso, o atendente nunca promete "eu aviso se atrasar" (C2 da 4ª rodada, 02/12/2026).
+   */
+  avisaSozinhoSeAtrasar: boolean;
 };
 
 const ENCERRADOS = new Set(['entregue', 'concluido', 'cancelado']);
@@ -146,6 +151,7 @@ export function acompanharPedido(
     // pedir uma pessoa ou estiver chateado segue as regras de sempre).
     chamarAEquipe: prazo.passouDaTolerancia && !chegaPorVoltaDe,
     lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,
+    avisaSozinhoSeAtrasar: prazo.avisaSozinhoSeAtrasar,
   };
 }
 
@@ -159,8 +165,8 @@ function prazoDoAcompanhar(
   quemEntrega: Acompanhar['quemEntrega'],
   prazo: PrazoDoPedido | null,
   agora: Date,
-): { previstoAte: string | null; atrasadoMin: number | null; passouDaTolerancia: boolean; lojaAvisouOAtraso: boolean } {
-  const nada = { previstoAte: null, atrasadoMin: null, passouDaTolerancia: false, lojaAvisouOAtraso: false };
+): { previstoAte: string | null; atrasadoMin: number | null; passouDaTolerancia: boolean; lojaAvisouOAtraso: boolean; avisaSozinhoSeAtrasar: boolean } {
+  const nada = { previstoAte: null, atrasadoMin: null, passouDaTolerancia: false, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false };
   const entrou = data(p.criadoEm);
   if (!prazo || !entrou || !(prazo.prometidoMin > 0) || quemEntrega === 'plataforma') return nada;
   if (String(p.retiradaTipo ?? '') === 'agendado' || data(p.agendamento)) return nada;
@@ -174,6 +180,8 @@ function prazoDoAcompanhar(
     // A mesma régua do aviso automático: entrada + prometido + tolerância < agora.
     passouDaTolerancia: passouMs > Math.max(0, prazo.toleranciaMin) * 60_000,
     lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,
+    // Já avisou: não sai outro (o aviso é uma vez só por pedido).
+    avisaSozinhoSeAtrasar: prazo.avisaSozinhoSeAtrasar && !prazo.lojaAvisouOAtraso,
   };
 }
 
