@@ -233,6 +233,21 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   `consultar_loja` sempre deu só o horário da entrega, e a hora em que a retirada fecha só chegava com ela aberta (por isso
   acertou em 30/11). Agora o cardápio traz `horariosRetirada` e o `consultar_loja` traz `horariosDaRetirada` e `horariosValem`,
   aberta ou fechada.
+- **A 8ª rodada (03/12, 08:58, ".f61"): resolveu 53 de 53, equipe certa 52, conversa 8,96 (régua 2), US$ 0,58.**
+  - **A juíza dupla NÃO foi ligada.** Comparada à 7ª (a mesma régua): 26 casos com a mesma nota, 20 a ±1, 2 a ±2 e 5 a ±3 ou
+    mais. As 7 diferenças de 2 ou mais vieram de conversas DIFERENTES (o atendente e o cliente simulado seguiram outro caminho) e
+    cada justificativa cita falas que estão na conversa — é a variação da conversa, não o ruído da juíza. Julgar duas vezes a
+    mesma conversa não reduz isso (e custaria +US$ 0,21 por rodada).
+  - **B11 (ERR-1248, ERR-1249):** o agendado registrado dizia "já está em produção" e não dizia o horário — agora "📅 Seu pedido
+    está agendado para amanhã, 10:45! A loja já aceitou, e a cozinha começa a preparar amanhã às 10:25."; e o "Amanhã 10:45" que
+    o próprio Regem ofereceu voltava como "10:45 da manhã ou 22:45?" — o rótulo leva "da manhã" (de 01 a 11 h) e a dúvida só
+    oferece horário com vaga (antes oferecia "10:00 da manhã" e, escolhido, "não está livre").
+  - **F6 (ERR-1250, da avaliação):** o cliente simulado inventou "já paguei pelo app" num pedido para pagar na entrega, e a
+    equipe chamada para conferir o pagamento contou "sem precisar". O cliente simulado não inventa fato fora do objetivo.
+  - **B9 (instrução):** "consegue entregar aí?" com a rua e o número só foi respondido depois dos adicionais — a pergunta dele vem
+    primeiro (definir_entrega na mesma resposta).
+  - **Ficou para olhar:** as repetições (A10, B10, E6, C1); a "cara de formulário" das conferências de mudança (C5, C6, C7, C14,
+    C15, todas com 8); o link primeiro para o idoso (F3 — a regra do dono do link primeiro); o menu de uma opção só (A5).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

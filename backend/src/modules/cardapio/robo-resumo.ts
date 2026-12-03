@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { paraCentavos, paraReais } from '../../util/dinheiro';
+import { inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
 import { reais } from './robo-consultas';
 
 // O RESUMO DO PEDIDO REGISTRADO PELO ROBÔ (Fase 5, F4 — pedido do dono de 30/10/2026): o texto que o cliente recebe no
@@ -201,12 +202,54 @@ export function textoParaConferir(c: ParaConferir): string {
   return l.join('\n');
 }
 
+/**
+ * O PEDIDO AGENDADO no resumo do registro (a 8ª rodada da avaliação do atendente, 03/12/2026 — B11, ERR-1248): aceito pela loja,
+ * o agendado fica "confirmado" até a cozinha começar, e o resumo dizia "Seu pedido foi aceito e já está em produção!" sem o
+ * horário — o cliente que agendou para amanhã lia que o lanche já estava sendo feito. A MESMA conta do
+ * `situacaoDoAgendadoParaOAtendente` (o horário menos o preparo do tipo); null = não é um agendado por acontecer.
+ */
+function agendadoDoResumo(
+  ped: any,
+  tempoMin: number | null | undefined,
+  agora: Date,
+): { quando: string; linhaFinal: string; situacao: string } | null {
+  if (ped?.retiradaTipo !== 'agendado' || !ped?.agendamento) return null;
+  const ag = new Date(ped.agendamento);
+  if (isNaN(ag.getTime())) return null;
+  const quando = quandoDoAgendado(ag, agora).texto;
+  const status = String(ped?.status ?? 'novo');
+  const comeca = inicioDoPreparo(ag, preparoDoTipo({ tempoEntregaMin: tempoMin, tempoRetiradaMin: tempoMin }, ped?.tipo));
+  if (status === 'confirmado' && agora.getTime() >= comeca.getTime()) return null; // a cozinha já começou: vale o de sempre
+  if (status === 'confirmado') {
+    const cozinha = quandoDoAgendado(comeca, agora).texto.replace(', ', ' às ');
+    return {
+      quando,
+      linhaFinal: `📅 *Seu pedido está agendado para ${quando}!* A loja já aceitou, e a cozinha começa a preparar ${cozinha}.`,
+      situacao: `aceito e AGENDADO para ${quando} — ainda não está em produção: a cozinha começa ${cozinha}`,
+    };
+  }
+  if (status !== 'novo') return null;
+  const depois = ped?.statusPagamento === 'aguardando' ? 'Assim que o Pix cair, ele fica garantido no horário.' : 'Assim que a loja aceitar, ele fica garantido no horário.';
+  return {
+    quando,
+    linhaFinal: `📩 *Recebemos seu pedido agendado para ${quando}!* ${depois}`,
+    situacao: `recebido e AGENDADO para ${quando} — a loja ainda vai aceitar`,
+  };
+}
+
 export function resumoDoPedido(
   ped: any,
-  opts: { formaNome?: string | null; tempoMin?: number | null; observacao?: string | null; ganho?: { valor: number; pontos: number } | null } = {},
+  opts: {
+    formaNome?: string | null;
+    tempoMin?: number | null;
+    observacao?: string | null;
+    ganho?: { valor: number; pontos: number } | null;
+    agora?: Date;
+  } = {},
 ): { texto: string; situacao: string; aceito: boolean } {
   const itens: any[] = Array.isArray(ped?.itens) ? ped.itens : [];
   const sit = SITUACAO[String(ped?.status ?? 'novo')] ?? SITUACAO.novo;
+  const agendado = agendadoDoResumo(ped, opts.tempoMin, opts.agora ?? new Date());
   const numero = ped?.displayId ?? ped?.numero ?? '';
   const l: string[] = [];
   l.push(`✅ *Pedido nº ${numero} registrado!*`);
@@ -245,7 +288,8 @@ export function resumoDoPedido(
   } else {
     l.push('🏪 *Retirada na loja*');
   }
-  if (opts.tempoMin != null && Number(opts.tempoMin) > 0)
+  if (agendado) l.push(`🕒 *Agendado para ${agendado.quando}*`);
+  else if (opts.tempoMin != null && Number(opts.tempoMin) > 0)
     l.push(`⏱️ ${ped?.tipo === 'entrega' ? 'Previsão de entrega' : 'Fica pronto em'}: até ${Number(opts.tempoMin)} min`);
   l.push('');
   l.push('💳 *Pagamento*');
@@ -260,6 +304,7 @@ export function resumoDoPedido(
     l.push(obs);
   }
   l.push('');
-  l.push(sit.aceito ? '👨‍🍳 *Seu pedido foi aceito e já está em produção!*' : '📩 *Recebemos seu pedido!* Assim que a loja aceitar, ele entra em produção.');
-  return { texto: l.join('\n'), situacao: sit.texto, aceito: sit.aceito };
+  if (agendado) l.push(agendado.linhaFinal);
+  else l.push(sit.aceito ? '👨‍🍳 *Seu pedido foi aceito e já está em produção!*' : '📩 *Recebemos seu pedido!* Assim que a loja aceitar, ele entra em produção.');
+  return { texto: l.join('\n'), situacao: agendado?.situacao ?? sit.texto, aceito: sit.aceito };
 }

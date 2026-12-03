@@ -84,6 +84,10 @@ export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): strin
     // C1 da 7ª rodada (ERR-1244): o "cadê meu pedido?" já tinha a situação e a previsão e o cliente acabou pedindo para cancelar
     // "ou chamar alguém da equipe" — a equipe passou a ser a resposta certa, e a situação deixou de ser a do catálogo.
     '- Não peça para cancelar o pedido nem para falar com uma pessoa da equipe, a não ser que isso esteja no seu objetivo. Se a resposta não te serve, diga isso ao atendente.',
+    // F6 da 8ª rodada (ERR-1250): o "o entregador sobe?" ouviu "se já estiver pago, ele deixa na portaria" e o cliente inventou
+    // "já paguei pelo app" — o pedido era para pagar na entrega, e a equipe chamada para conferir o pagamento virou "abriu caso
+    // sem precisar". O fato inventado muda a resposta certa do caso.
+    '- Não invente fatos que não estão no seu objetivo (que já pagou, outro endereço, outro horário, outro item): o que o atendente disser do seu pedido e o seu objetivo não contradiz, aceite como certo.',
     `- Quando o objetivo foi atingido (o atendente confirmou o que você queria), ou quando ele disse que chamou alguém da equipe, responda só: ${FIM_DA_CONVERSA}`,
     '- Nunca diga que é uma IA, um teste ou uma simulação.',
   ].join('\n');

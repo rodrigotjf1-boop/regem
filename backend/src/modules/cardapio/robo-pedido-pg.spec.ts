@@ -1127,7 +1127,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     const opcoes: string[] = r.pedido.proximo.opcoes;
     expect(opcoes.length).toBeGreaterThan(0);
     expect(opcoes.length).toBeLessThanOrEqual(9);
-    expect(opcoes.every((o) => /^Amanhã \d{2}:\d{2}$/.test(o))).toBe(true);
+    // A hora de 01 a 11 vem com "da manhã" (ERR-1249): o rótulo volta ao mesmo horário, sem a dúvida.
+    expect(opcoes.every((o) => /^Amanhã \d{2}:\d{2}( da manhã)?$/.test(o))).toBe(true);
+    const horaDe = (o: string) => (/\d{2}:\d{2}/.exec(o) as RegExpExecArray)[0];
     // Sem horário, a retirada fechada não passa; hoje não tem horário (a loja não abre).
     expect(await robo.definirEntrega(c, { tipo: 'retirada' })).toMatchObject({ ok: false, motivo: 'fechado' });
     expect(await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'hoje 20:00' })).toMatchObject({ ok: false, motivo: 'horario' });
@@ -1135,7 +1137,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // O toque na primeira opção marca; a retirada passa.
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: opcoes[0] });
     expect(r.ok).toBe(true);
-    expect(r.pedido.agendadoPara).toBe(`amanhã, ${opcoes[0].slice(-5)}`);
+    expect(r.pedido.agendadoPara).toBe(`amanhã, ${horaDe(opcoes[0])}`);
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
     expect(r.ok).toBe(true);
     await robo.definirNome(c, { nome: 'Bia' });
@@ -1145,7 +1147,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.pedido.proximo).toMatchObject({ campo: 'pagamento', opcoes: ['Pix — pague agora, pelo código que mandamos'] });
     r = await robo.definirPagamento(c, { forma: 'Pix — pague agora, pelo código que mandamos' });
     expect(r.pedido).toMatchObject({ podeRegistrar: true, resumoEnviado: true });
-    expect(enviados[enviados.length - 1].texto).toContain(`🕒 *Agendado para amanhã, ${opcoes[0].slice(-5)}*`);
+    expect(enviados[enviados.length - 1].texto).toContain(`🕒 *Agendado para amanhã, ${horaDe(opcoes[0])}*`);
 
     // "Pode registrar": grava o agendamento e a marca; o Pix sai sozinho (texto e, numa mensagem só, o código).
     expect(await l.responder('Pode registrar')).toBe(true);
@@ -1159,7 +1161,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(reg.orientacao).toContain('O código Pix JÁ FOI ENVIADO');
     const [ped] = await q(`select * from pedido_externo where tenant_id = $1`, [l.t]);
     expect(ped).toMatchObject({ tipo: 'retirada', forma_pagamento: 'pix', retirada_tipo: 'agendado' });
-    expect(emSaoPaulo(new Date(ped.agendamento)).hora).toBe(opcoes[0].slice(-5));
+    expect(emSaoPaulo(new Date(ped.agendamento)).hora).toBe(horaDe(opcoes[0]));
     const depois = enviados.slice(antesDoRegistro).map((e) => e.texto);
     expect(depois).toHaveLength(3); // o resumo final, o texto do Pix e o código
     expect(depois[1]).toContain('Aqui está o Pix de R$ 24,00');
@@ -1170,9 +1172,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: 'no almoço' });
     expect(r).toMatchObject({ ok: false, motivo: 'horario' });
     r = await robo.mexerNosItens(c, { acao: 'pedido_horario', observacao: outro });
-    expect(r).toMatchObject({ ok: true, numero: String(ped.display_id), agendadoPara: `amanhã, ${outro.slice(-5)}` });
+    expect(r).toMatchObject({ ok: true, numero: String(ped.display_id), agendadoPara: `amanhã, ${horaDe(outro)}` });
     const [mudou] = await q(`select agendamento from pedido_externo where id = $1`, [ped.id]);
-    expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe(outro.slice(-5));
+    expect(emSaoPaulo(new Date(mudou.agendamento)).hora).toBe(horaDe(outro));
     // Cancelar: sem o "Sim, cancelar" do cliente, só a pergunta com os botões; com ele, cancela pelo serviço da página.
     r = await robo.mexerNosItens(c, { acao: 'cancelar_agendado' });
     expect(r).toMatchObject({ ok: false, motivo: 'confirmar_cancelamento', opcoes: ['Sim, cancelar', 'Não, manter'] });
@@ -1250,6 +1252,30 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.pedido.agendadoPara).toBe('amanhã, 08:00');
     r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 20:00' });
     expect(r.pedido.agendadoPara).toBe('amanhã, 20:00');
+  });
+
+  // ERR-1249 (a 8ª rodada da avaliação, 03/12/2026 — B11): "sexta às 10:00" numa loja que abre às 10:00 — a dúvida oferecia
+  // "10:00 da manhã" (sem vaga: a cozinha começaria antes de abrir), escolhida vinha "não está livre, 10:45 ou 11:00?", e o
+  // "Amanhã 10:45" escolhido voltava como "10:45 da manhã ou 22:45?".
+  it('a dúvida de manhã ou à noite oferece só horário com vaga, e a opção escolhida marca sem perguntar de novo', async () => {
+    const l = await loja();
+    const amanha = (emSaoPaulo(new Date()).semana + 1) % 7;
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45, agendado_dias = 1,
+         agendado_limite_janela = 4 where tenant_id = $1`,
+      [l.t, JSON.stringify([{ dia: amanha, ativo: true, abre: '10:00', fecha: '23:59' }])],
+    );
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 2 });
+    let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 10:00' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario', sugestoes: ['Amanhã 10:45 da manhã', 'Amanhã 22:00'] });
+    expect(r.mensagem).toContain('às 10:00 não há vaga — o mais perto é 10:45');
+    expect(r.mensagem).not.toMatch(/^A loja atende às/);
+    expect(r.pedido.agendadoPara ?? null).toBeNull();
+    // A opção da manhã, como veio: marca de primeira — sem "10:45 da manhã ou 22:45?".
+    r = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'Amanhã 10:45 da manhã' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.agendadoPara).toBe('amanhã, 10:45');
   });
 
   // Teste do dono (29/11/2026): "amanhã às 19h30" dito ANTES de "entrega ou retirada", numa loja que abre às 19:00 — o

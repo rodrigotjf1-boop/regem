@@ -56,6 +56,15 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f62 (03/12/2026) — a 8ª rodada da avaliação: "entrega aí?" respondido antes dos adicionais (B9). Só o fluxo 2 monta pedido.
+  it('.f62: "entrega aí?" com a rua e o número vai a definir_entrega e é respondido antes de qualquer adicional', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f62').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('"Entrega aí?" com a rua e o número: a pergunta dele vem primeiro — mande o endereço em definir_entrega na MESMA resposta');
+    expect(f2).toContain('ANTES de qualquer adicional ou oferta; fora da área, diga já e ofereça a retirada');
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('"Entrega aí?" com a rua e o número');
+  });
+
   // .f61 (03/12/2026) — a 7ª rodada da avaliação: o que não aparece na consulta não é erro (A10) e o elogio sem a equipe (D9).
   it('.f61: corrigir só o que a consulta mostra diferente; o elogio "pode anotar pra equipe?" não chama a equipe', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f61').toBe(true);

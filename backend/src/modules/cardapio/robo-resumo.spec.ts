@@ -143,6 +143,31 @@ describe('resumo do pedido registrado pelo robô', () => {
     expect(resumoDoPedido({ ...PED, observacao: 'não buzinar' }, { observacao: 'outra' }).texto).toContain('📝 *Observação do pedido*\nnão buzinar');
     expect(resumoDoPedido(PED).texto).not.toContain('Observação do pedido');
   });
+
+  // ERR-1248 (a 8ª rodada da avaliação, 03/12/2026 — B11): o agendado aceito dizia "já está em produção", sem o horário.
+  it('o pedido AGENDADO: o horário, "a cozinha começa" e nunca "em produção" antes da hora; o Pix por cair; já começou = o de sempre', () => {
+    const agora = new Date('2026-12-03T08:57:00Z'); // quinta 05:57 em São Paulo
+    const AG = { ...PED, tipo: 'retirada', taxaEntrega: '0', trocoPara: null, retiradaTipo: 'agendado', agendamento: new Date('2026-12-04T13:45:00Z') }; // sexta 10:45
+    const aceito = resumoDoPedido({ ...AG, status: 'confirmado' }, { tempoMin: 20, agora });
+    expect(aceito.texto).toContain('🕒 *Agendado para amanhã, 10:45*');
+    expect(aceito.texto).toContain('📅 *Seu pedido está agendado para amanhã, 10:45!* A loja já aceitou, e a cozinha começa a preparar amanhã às 10:25.');
+    expect(aceito.texto).not.toContain('em produção!');
+    expect(aceito.texto).not.toContain('Fica pronto em');
+    expect(aceito.situacao).toBe('aceito e AGENDADO para amanhã, 10:45 — ainda não está em produção: a cozinha começa amanhã às 10:25');
+    expect(aceito.aceito).toBe(true);
+    // Não aceito ainda; com o Pix por cair.
+    expect(resumoDoPedido({ ...AG, status: 'novo' }, { tempoMin: 20, agora }).texto).toContain(
+      '📩 *Recebemos seu pedido agendado para amanhã, 10:45!* Assim que a loja aceitar, ele fica garantido no horário.',
+    );
+    expect(resumoDoPedido({ ...AG, status: 'novo', statusPagamento: 'aguardando' }, { tempoMin: 20, agora }).texto).toContain(
+      'Assim que o Pix cair, ele fica garantido no horário.',
+    );
+    // A cozinha já começou (10:25 passou): o texto de sempre.
+    const depois = resumoDoPedido({ ...AG, status: 'confirmado' }, { tempoMin: 20, agora: new Date('2026-12-04T13:30:00Z') });
+    expect(depois.texto).toContain('👨‍🍳 *Seu pedido foi aceito e já está em produção!*');
+    // A encomenda e o pedido sem agendamento não mudam.
+    expect(resumoDoPedido({ ...PED, status: 'confirmado', retiradaTipo: 'encomenda', agendamento: AG.agendamento }, { agora }).texto).toContain('já está em produção!');
+  });
 });
 
 describe('F5: o resumo PARA CONFERIR (antes de registrar), com os botões', () => {

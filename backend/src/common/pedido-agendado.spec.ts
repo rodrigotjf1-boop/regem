@@ -275,6 +275,26 @@ describe('pedido agendado: "8 horas" pelo horário de atendimento da loja (regra
     expect(c.ok === false && c.sugestoes.map((j) => j.valor)[0]).toBe('2026-11-19T10:45');
   });
 
+  // ERR-1249 (a 8ª rodada, 03/12/2026 — B11): o rótulo "Amanhã 10:45" que o Regem ofereceu voltava como "10:45 ou 22:45?".
+  it('o rótulo da manhã leva "da manhã" e volta com UMA leitura — o horário que o Regem ofereceu nunca vira a dúvida', () => {
+    const quinta = [{ dia: 4, ativo: true, abre: '10:00', fecha: '23:59' }];
+    for (const [valor, rotulo] of [
+      ['2026-11-19T10:45', 'Amanhã 10:45 da manhã'],
+      ['2026-11-18T08:00', 'Hoje 08:00 da manhã'],
+      ['2026-11-22T11:30', '22/11 11:30 da manhã'],
+      ['2026-11-19T12:00', 'Amanhã 12:00'],
+      ['2026-11-19T22:45', 'Amanhã 22:45'],
+      ['2026-11-19T00:30', 'Amanhã 00:30'],
+    ] as const) {
+      expect(rotuloDaJanela(valor, agora)).toBe(rotulo);
+      expect(leiturasDoHorario(rotulo, agora)).toMatchObject({ leituras: [valor] });
+      expect(horarioDoTexto(rotulo, agora)).toEqual({ valor });
+    }
+    expect(escolher(rotuloDaJanela('2026-11-19T10:45', agora), quinta)).toEqual({ valor: '2026-11-19T10:45', deOutroJeito: false });
+    // Sem o período, a hora dita pelo cliente continua perguntando (a regra da 2ª rodada).
+    expect(escolher('amanhã 10:45', quinta)).toEqual({ duvida: ['2026-11-19T10:45', '2026-11-19T22:45'] });
+  });
+
   it('as 8 da manhã de HOJE já passaram (16:10): "8 horas" é 20:00, sem perguntar', () => {
     const diaTodo = [{ dia: 3, ativo: true, abre: '07:00', fecha: '23:00' }]; // quarta 18/11
     expect(escolher('8 horas', diaTodo)).toEqual({ valor: '2026-11-18T20:00', deOutroJeito: true });
