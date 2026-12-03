@@ -120,7 +120,12 @@ export type LinhaDoCaso = {
   pedidoNumero: string | null;
   totalCentavos: number | null;
   disputa: { acao?: string; tipo?: string; acaoAutomatica?: string | null; itens?: any[] } | null;
-  encerramento: { status?: string; proposta?: { tipo?: string; centavos?: number | null } | null } | null;
+  encerramento: {
+    status?: string;
+    proposta?: { tipo?: string; centavos?: number | null } | null;
+    /** O reembolso que o detalhe do pedido da 99 mostrou quando ela já tinha decidido (ERR-1218). */
+    reembolsoCentavos?: number | null;
+  } | null;
   /** `via` = "app_99": a loja respondeu pelo app da 99 e só fechou o caso no Regem (a hora não é a da resposta). */
   resposta: { em?: string; automatico?: boolean; via?: string } | null;
   valor99: number | null;
@@ -224,6 +229,9 @@ export function custouDoCaso(l: LinhaDoCaso): { centavos: number; estimado: bool
   }
   if (l.tipo === 'cancelamento_99') return l.decisao === 'aceito' || l.decisao === 'aceito_automatico' ? doAceite() : zero;
   if (l.tipo === 'reembolso_99') {
+    // A 99 já tinha decidido e o detalhe do pedido mostrou o reembolso (ERR-1218): vale o que a 99 devolveu, zero incluso.
+    const devolvido = l.encerramento?.reembolsoCentavos;
+    if (typeof devolvido === 'number' && Number.isInteger(devolvido) && devolvido >= 0) return { centavos: devolvido, estimado: false, conhecido: true };
     // Encerrado nas 24 h da 99 sem resposta pelo Regem (ERR-638): pode ter sido recusado pelo app da 99 ou reembolsado
     // por ela — não se sabe; fica "sem valor", fora da soma.
     if (l.decisao === 'encerrado_na_99') return { centavos: 0, estimado: false, conhecido: false };

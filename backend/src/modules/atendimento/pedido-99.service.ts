@@ -14,12 +14,15 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { Food99Service } from '../integracoes/food99/food99.service';
+import { Food99Service, type IntegFood99 } from '../integracoes/food99/food99.service';
 import {
   Ajuste99,
   HORAS_PERMITIDAS,
+  JA_PROCESSADO_NA_99,
   PedidoDoCliente99,
+  codigoDaRecusa99,
   motivoDaRecusaAutomatica,
+  reembolsoNoDetalhe,
 } from '../integracoes/food99/food99-pedido-cliente';
 import { autorizarPorPinDoUsuario, autorizarPorSenhaDeGestor, NIVEIS_DA_PLATAFORMA } from '../../common/autorizacao-gestor';
 import { ehServidorLocal } from '../../common/modo';
@@ -57,6 +60,15 @@ export const HORAS_DA_99_NO_REEMBOLSO = 24;
 export const MINUTOS_ATE_TENTAR_DE_NOVO = 10;
 /** A marca "o Regem está recusando agora" vale este tempo: a API reiniciada no meio da chamada não a deixa para sempre. */
 export const MINUTOS_DA_MARCA_DE_RECUSA = 10;
+
+/** O que a pessoa lê quando a 99 já tinha decidido o reembolso (ERR-1218): como ficou, pelo detalhe do pedido. */
+export function textoDoJaProcessado(reembolsoCentavos: number): string {
+  if (reembolsoCentavos > 0) {
+    const valor = (reembolsoCentavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    return `A 99 já tinha resolvido este pedido: o cliente recebeu ${valor} de reembolso (pela 99 ou por quem respondeu no app 99Food Parceiros). O caso foi fechado. Para contestar, fale com o suporte da 99.`;
+  }
+  return 'A 99 já tinha resolvido este pedido e ele está sem reembolso (respondido pelo app 99Food Parceiros ou pela 99). O caso foi fechado.';
+}
 
 /** A marca de "recusando" ainda vale? (mais velha que isso = a chamada morreu no meio — V80) */
 export function marcaDeRecusaVale(marca: { em?: string } | null | undefined, agora = Date.now()): boolean {
@@ -164,6 +176,11 @@ export class Pedido99Service {
         p.tipo === 'cancelamento'
           ? await this.food99.responderCancelamento(ig, p.pedidoExterno, p.applyId, m.aceita, m.motivo ?? undefined)
           : await this.food99.responderReembolso(ig, p.pedidoExterno, p.applyId, m.aceita, m.recusa);
+      if (!r.ok && p.tipo === 'reembolso' && codigoDaRecusa99(r) === JA_PROCESSADO_NA_99) {
+        // A 99 já decidiu este reembolso (ERR-1218): o detalhe do pedido diz como ficou e o caso fecha — insistir não adianta.
+        const fechou = await this.fecharJaProcessado(tenantId, c.id, ig, p, 'pessoa');
+        if (fechou) throw new ConflictException(textoDoJaProcessado(fechou.reembolsoCentavos));
+      }
       if (!r.ok) {
         // O que a 99 respondeu fica no caso (V37: envio para fora registra o resultado) — e a tela aponta a saída.
         await this.db
@@ -282,6 +299,61 @@ export class Pedido99Service {
   }
 
   // ===================== A rotina da nuvem =====================
+
+  /**
+   * A 99 respondeu "O pedido foi processado" (`errno` 12202 dentro do 10001 — ERR-1218): ela já decidiu este reembolso. O
+   * detalhe do pedido diz como ficou (`price.refund_price` — Common › FAQ › Orders) e o caso fecha com isso: reembolsado
+   * (com o valor, `reembolsado_pela_99`) ou sem reembolso (`encerrado_na_99`, com o zero CONHECIDO). Sem o detalhe, ou sem
+   * o `refund_price` (ausente nunca vale zero — ERR-748), não conclui nada: devolve `null` e quem chamou segue como antes.
+   * Fecha só o caso ainda aberto e sem resposta (a gravação condicional — outra pessoa pode ter fechado no mesmo instante).
+   */
+  private async fecharJaProcessado(
+    tenantId: string,
+    casoId: string,
+    ig: IntegFood99,
+    p: PedidoDoCliente99,
+    quem: 'automatica' | 'pessoa',
+  ): Promise<{ reembolsoCentavos: number } | null> {
+    const detalhe = await this.food99.pedido(ig, p.pedidoExterno).catch(() => null);
+    const reembolso = reembolsoNoDetalhe(detalhe);
+    if (reembolso === null) {
+      this.logger.warn(`reembolso 99 ${p.pedidoExterno}: a 99 diz que já processou, mas o detalhe do pedido não veio — segue tentando`);
+      return null;
+    }
+    const reembolsado = reembolso > 0;
+    const encerramento = {
+      status: reembolsado ? 'REEMBOLSADO_PELA_99' : 'RESOLVIDO_NA_99',
+      motivo: 'ja_processado',
+      errno: JA_PROCESSADO_NA_99,
+      reembolsoCentavos: reembolso,
+      em: new Date().toISOString(),
+    };
+    const r: any = await this.db.execute(sql`
+      update atendimento_chamado
+         set status = 'resolvido', decisao = ${reembolsado ? 'reembolsado_pela_99' : 'encerrado_na_99'},
+             resolvido_em = now(), prazo_em = null, aguardando_desde = null,
+             detalhe = (coalesce(detalhe, '{}'::jsonb) - 'recusaAutomatica') || jsonb_build_object('encerramento', ${JSON.stringify(encerramento)}::jsonb)
+       where tenant_id = ${tenantId} and id = ${casoId} and status = 'aberto' and not (coalesce(detalhe, '{}'::jsonb) ? 'resposta')
+       returning unidade_id as "unidadeId"`);
+    const linha = (r.rows ?? r)[0];
+    if (!linha) return null;
+    await this.auditoria
+      ?.registrar({
+        tenantId,
+        unidadeId: linha.unidadeId ?? null,
+        atorTipo: 'sistema',
+        tipo: 'atendimento',
+        acao: 'reembolso_99_ja_resolvido_na_99',
+        entidadeTipo: 'atendimento_chamado',
+        entidadeId: casoId,
+        detalhe: { pedido99: p.pedidoExterno, reembolsoCentavos: reembolso, quemTentou: quem },
+        origem: 'sistema',
+      } as any)
+      .catch(() => undefined);
+    this.events.emit('atendimento.mudou', { tenantId, id: casoId, motivo: reembolsado ? 'reembolsado_pela_99' : 'encerrado_na_99' });
+    this.logger.log(`reembolso 99 ${p.pedidoExterno}: a 99 já tinha resolvido (reembolso ${reembolso} centavos) — caso fechado`);
+    return { reembolsoCentavos: reembolso };
+  }
 
   @Interval(60_000)
   async tick() {
@@ -405,6 +477,11 @@ export class Pedido99Service {
           base: motivo.motivo,
           explicacao: ajuste.reembolsoExplicacao || null,
         });
+        if (!res.ok && codigoDaRecusa99(res) === JA_PROCESSADO_NA_99) {
+          // "O pedido foi processado" (ERR-1218): a 99 já decidiu. Com o detalhe do pedido, o caso fecha com o que ele mostra
+          // (reembolsado, com o valor, ou sem reembolso); sem o detalhe, segue como abaixo (anota e tenta em 10 min).
+          if (await this.fecharJaProcessado(c.tenantId, c.id, ig, p, 'automatica')) continue;
+        }
         if (!res.ok) {
           // Por exemplo, a loja já respondeu pelo app da 99 (ela aceita uma resposta só). Anota o que a 99 disse (a tela
           // mostra e aponta "Já respondi pelo app da 99") e espera 10 min — antes, a mesma chamada saía a cada minuto, sem fim.
