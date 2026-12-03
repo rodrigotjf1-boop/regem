@@ -22,6 +22,10 @@
   desconto da taxa; desconectar desvincula de verdade na 99 (POST); o "Exportar catálogo" manda o nome até 180 e a descrição
   até 1500; o troco do pedido em dinheiro (`change_for`); foto WebP/GIF não vai à 99 (só JPG ou PNG). Tudo roda na NUVEM (a
   integração da 99 só existe lá); vai no `.zip` sem efeito na loja. **Não pede `.exe` nem APK.**
+- **Atendente — a rodada da avaliação que continua depois do deploy e a 5ª rodada (03/12; sem migration; instruções .f59;
+  ERR-1229 a ERR-1232).** A confirmação do resumo com "meu filho" e confirmações seguidas; o cupom com a condição; o pedido no prazo
+  sem a equipe. Vai no `.zip` sem efeito na loja (o atendente e a avaliação rodam na nuvem; a confirmação do resumo é do robô da
+  nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — o agendado com a loja pausada e a 4ª rodada da avaliação (03/12; sem migration; instruções .f58; ERR-1221 a
   ERR-1224).** Na pausa, o agendado para outro dia segue; "me avisa se atrasar?" só com o aviso automático ligado; o que o cliente
   já disse vai direto. Vai no `.zip` sem efeito na loja (o atendente e as consultas do robô rodam na nuvem — as rotas do robô são

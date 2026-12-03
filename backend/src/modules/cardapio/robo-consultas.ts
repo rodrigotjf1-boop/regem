@@ -259,10 +259,14 @@ export function promocoesParaOCliente(
       : c.tipo === 'percentual'
         ? `${Number(c.valor)}% de desconto${c.tetoDesconto ? ` (até ${reais(c.tetoDesconto)})` : ''}`
         : `${reais(c.valor)} de desconto`;
+  // A condição de cada um, escrita (a 5ª rodada da avaliação, 03/12/2026 — A7: "esse cupom vale pra qualquer pedido?" virou
+  // "não tenho essa informação, posso chamar a equipe"). A lista já vem conferida para ESTE cliente (`cuponsDisponiveis`: só novos,
+  // dias sem comprar, limite por cliente): o que sobra é o pedido mínimo.
   const lista = cupons.slice(0, 10).map((c) => ({
     codigo: c.codigo,
     desconto: desconto(c),
     ...(c.minimo ? { pedidoMinimo: reais(c.minimo) } : {}),
+    condicao: c.minimo ? `vale para este cliente em pedido a partir de ${reais(c.minimo)}` : 'vale para este cliente em qualquer pedido, sem pedido mínimo',
   }));
   const planos = fidelidade.ativa
     ? fidelidade.planos.slice(0, 5).map((p) => ({ nome: p.nome, ...(p.pontosMeta ? { pontosMeta: p.pontosMeta } : {}), ...(p.recompensa ? { recompensa: p.recompensa } : {}) }))
@@ -272,7 +276,7 @@ export function promocoesParaOCliente(
     fidelidade: planos,
     comoResponder:
       lista.length || planos.length
-        ? 'Liste o que veio, com o código de cada cupom e o pedido mínimo quando houver. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Não invente outro desconto.'
+        ? 'Liste o que veio, com o código de cada cupom e o pedido mínimo quando houver. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Os cupons da lista já foram conferidos para este cliente: "vale para qualquer pedido?" se responde pela condicao de cada um — nunca chame a equipe para confirmar um cupom. Não invente outro desconto.'
         : 'Não há promoção nem cupom para este cliente agora: diga isso com gentileza, sem prometer.',
   };
 }

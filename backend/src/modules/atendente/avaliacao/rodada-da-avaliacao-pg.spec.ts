@@ -18,7 +18,7 @@ import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
 import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
 import { telefoneDaSituacao } from './cliente-e-juiza';
 import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
-import { TABELAS_DA_RODADA, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
+import { ID_DO_ENTREGADOR_DA_AVALIACAO, TABELAS_DA_RODADA, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
 import { prepararSituacao } from './preparos';
 import { AvaliacaoDoAtendenteService, MODELO_DA_JUIZA, MODELO_DO_CLIENTE } from './avaliacao-do-atendente.service';
 
@@ -130,6 +130,8 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(await conta('complemento_opcao')).toBe(4);
     expect(await conta('cardapio_bairro')).toBe(2);
     expect(await conta('cupom')).toBe(1);
+    // O entregador (F6 da 5ª rodada, 03/12/2026): o pedido que sai vai com ele, e o recado ao app dele chega.
+    expect(await q(`select nome from colaborador where id = $1 and tenant_id = $2`, [ID_DO_ENTREGADOR_DA_AVALIACAO, T])).toEqual([{ nome: 'Carlos' }]);
     const [cfg] = await q(
       `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_number_id
          from cardapio_config where tenant_id = $1`,
@@ -160,6 +162,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(vistos.retirada_na_cozinha).toMatchObject({ status: 'confirmado', tipo: 'retirada' });
     expect(vistos.pedido_pronto.status).toBe('pronto');
     expect(vistos.pedido_saiu.status).toBe('despachado');
+    expect(await q(`select entregador_id::text as e from pedido_externo where id = $1`, [vistos.pedido_saiu.p.id])).toEqual([{ e: ID_DO_ENTREGADOR_DA_AVALIACAO }]);
     expect(vistos.pedido_entregue.status).toBe('concluido');
     expect(vistos.pedido_atrasado.idade_min).toBeGreaterThanOrEqual(74);
     expect(vistos.pedido_agendado.retirada_tipo).toBe('agendado');
@@ -308,6 +311,37 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(r2).toMatchObject({ situacao: 'terminou', comparadaCom: id1 });
     expect(r2.pioraram).toEqual([{ id: 'A1', oQue: ['a conversa caiu de 8 para 5'] }]);
     expect(r2.melhoraram).toEqual([]);
+  });
+
+  // 03/12/2026: duas rodadas caíram no deploy de PRs de outras frentes (5 feitas; 52 de 53). A parada continua com o que falta.
+  it('a rodada que o deploy derrubou continua: só as situações que faltam, a vez reservada uma vez — nunca a viva, a vencida ou a deste processo', async () => {
+    const id = await novaRodada();
+    await q(`update atendente_avaliacao set casos = $2::jsonb, atualizado_em = now() - interval '7 minutes' where id = $1`, [id, JSON.stringify([{ id: 'A1' }, { id: 'A2' }])]);
+    const s1 = servico({}, {});
+    const s2 = servico({}, {});
+    const retomadas: Array<[string, string[]]> = [];
+    for (const s of [s1, s2]) jest.spyOn(s, 'executar').mockImplementation(async (rid: string, sits: any) => void retomadas.push([rid, (sits ?? []).map((x: any) => x.id)]));
+    // Dois processos ao mesmo tempo: só um reserva a vez.
+    const [r1, r2] = await Promise.all([s1.retomarAParada(), s2.retomarAParada()]);
+    expect([r1, r2].filter(Boolean)).toEqual([id]);
+    expect(retomadas).toHaveLength(1);
+    expect(retomadas[0][0]).toBe(id);
+    expect(retomadas[0][1]).toHaveLength(CATALOGO_DA_AVALIACAO.length - 2);
+    expect(retomadas[0][1]).not.toContain('A1');
+    expect(retomadas[0][1]).not.toContain('A2');
+    // A reserva gravou o sinal de vida: a seguir, ninguém retoma de novo.
+    expect(await s1.retomarAParada()).toBeNull();
+    // Viva (gravou há 2 min) e vencida (20 min — sai "interrompida" pelo prazo) não são retomadas.
+    await q(`update atendente_avaliacao set atualizado_em = now() - interval '2 minutes' where id = $1`, [id]);
+    expect(await s1.retomarAParada()).toBeNull();
+    await q(`update atendente_avaliacao set atualizado_em = now() - interval '20 minutes' where id = $1`, [id]);
+    expect(await s1.retomarAParada()).toBeNull();
+    // A deste processo (ele mesmo está rodando) nunca é retomada por ele.
+    await q(`update atendente_avaliacao set atualizado_em = now() - interval '7 minutes' where id = $1`, [id]);
+    (s1 as any).rodandoAqui.add(id);
+    expect(await s1.retomarAParada()).toBeNull();
+    expect(retomadas).toHaveLength(1);
+    await q(`update atendente_avaliacao set situacao = 'interrompida' where id = $1`, [id]);
   });
 
   it('uma rodada de cada vez; a que parou vence pelo último sinal de vida e sai "interrompida"', async () => {

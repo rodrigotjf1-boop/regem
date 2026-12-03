@@ -26,6 +26,25 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
   });
 
+  // A 5ª rodada da avaliação (03/12/2026 — F3): o cliente idoso mandou "Pode registrar meu filho" três vezes e o atendente repetiu
+  // "Confere aí". O jeito de chamar quem atende é cortesia; confirmações seguidas valem juntas.
+  it('F3: o jeito de chamar ("meu filho", "querida") e as confirmações seguidas ("pode registrar, tá tudo certo") confirmam', () => {
+    for (const t of [
+      'Pode registrar meu filho',
+      'Pode registrar meu filho, tá tudo certo',
+      'pode registrar querida',
+      'sim senhor, pode mandar',
+      'ok, tudo certo, pode registrar',
+      'já falei, pode registrar!',
+      '1) Pode registrar',
+      '1 - Sim, quero os dois',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    // A confirmação com algo que muda o pedido não confirma — vem outro resumo.
+    for (const t of ['pode registrar meu filho, mas sem cebola', 'pode registrar sem a coca', 'meu filho', 'sim, mas é pra entregar', '1 sem cebola', '2) Pôr observação'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
   it('obrigado, emoji, figurinha (texto vazio), "não", a resposta que muda o pedido e o texto longo não confirmam', () => {
     for (const t of ['obrigado', 'valeu', '👍', '😊🙏', '', '   ', null, undefined, 'não', 'nao, quero mudar', 'sim, mas tira a cebola', 'pode tirar a cebola', '2', '3', 'Quero mudar algo', 'pode ser', 'manda o cardápio', 'sim sim sim sim sim sim sim sim sim'])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);

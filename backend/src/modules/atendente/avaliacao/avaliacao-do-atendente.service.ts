@@ -1,5 +1,6 @@
 import { ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
+import { Interval } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
@@ -53,6 +54,13 @@ import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atende
 export const RECURSO_DA_AVALIACAO_DO_ATENDENTE = 'atendente_avaliacao';
 /** Uma situação nunca leva 15 min (12 vezes de cada lado, ~5 min no pior caso medido do atendente). */
 export const PRAZO_DA_RODADA_MIN = 15;
+/**
+ * A RODADA QUE O DEPLOY DERRUBOU CONTINUA (03/12/2026 — duas rodadas caíram no deploy de PRs de outras frentes: a das 23:36 com 5
+ * feitas e a da 01:26 com 52 de 53). Cada caso já é gravado ao terminar (com os tokens) e o fechamento soma pelos casos gravados:
+ * retomar é rodar SÓ as situações que faltam, com o mesmo id. Retoma a rodada parada há mais que isto (o pior caso de uma situação
+ * é ~5 min, e a da loja fechada roda sozinha — uma rodada viva noutro processo grava antes) e ainda dentro do `PRAZO_DA_RODADA_MIN`.
+ */
+export const RETOMAR_DEPOIS_MIN = 6;
 const EM_PARALELO = 3;
 /** AV-3: o cliente simulado é a menor IA da Anthropic que o Regem usa. */
 export const MODELO_DO_CLIENTE = 'claude-haiku-5-5';
@@ -123,6 +131,8 @@ export class AvaliacaoDoAtendenteService {
    * da cozinha e no marcador do sync (ERR-1199) — o preparo também repete no impasse, mas em fila a rodada não depende da sorte.
    */
   private filaDoPreparo: Promise<unknown> = Promise.resolve();
+  /** As rodadas que ESTE processo está rodando agora (a retomada nunca pega a própria). */
+  private readonly rodandoAqui = new Set<string>();
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -178,11 +188,22 @@ export class AvaliacaoDoAtendenteService {
    * as que conversam EM_PARALELO de cada vez e, por último e sozinhas, as da loja fechada. Exposto para o teste.
    */
   async executar(id: string, situacoes: readonly SituacaoDaAvaliacao[] = CATALOGO_DA_AVALIACAO): Promise<void> {
+    this.rodandoAqui.add(id);
+    try {
+      await this.executarAqui(id, situacoes);
+    } finally {
+      this.rodandoAqui.delete(id);
+    }
+  }
+
+  private async executarAqui(id: string, situacoes: readonly SituacaoDaAvaliacao[]): Promise<void> {
     let parar: string | null = null;
     try {
       await garantirEmpresaDeAvaliacao(this.db);
       const { ficaram } = await limparEmpresaDeAvaliacao(this.db);
       if (ficaram.length) this.logger.warn(`avaliação ${id}: a limpeza da rodada anterior deixou ${ficaram.map((f) => `${f.tabela} (${f.motivo})`).join(', ')}`);
+      // A rodada que morreu no meio de uma situação da loja fechada deixou o horário "fechada hoje": toda rodada começa aberta.
+      await definirHorarioDaLoja(this.db, 'aberta');
     } catch (e: any) {
       this.logger.error(`avaliação ${id}: a empresa de avaliação não ficou pronta — ${e?.message ?? e}`);
       await this.fechar(id, `a empresa de avaliação não ficou pronta: ${String(e?.message ?? e).slice(0, 160)}`);
@@ -214,6 +235,43 @@ export class AvaliacaoDoAtendenteService {
       }
     }
     await this.fechar(id, parar);
+  }
+
+  /**
+   * A RETOMADA (03/12/2026): a rodada "rodando" que parou de gravar há mais de `RETOMAR_DEPOIS_MIN` (o processo caiu — um deploy) e
+   * ainda está no prazo continua com as situações que faltam, pelo mesmo `executar`. A vez se reserva numa gravação condicional do
+   * `atualizado_em` que foi lido (duas réplicas nunca retomam a mesma — V151); a rodada deste processo não é retomada por ele. Só na
+   * nuvem e com a chave da distribuição. Devolve o id retomado (ou null). Nunca lança.
+   */
+  @Interval(60_000)
+  async retomarAParada(): Promise<string | null> {
+    if (ehServidorLocal() || !this.ia.iaDoConsoleDisponivel()) return null;
+    try {
+      const [l] = linhas(
+        await this.db.execute(sql`
+          select id::text as id, atualizado_em::text as atualizado, casos from atendente_avaliacao
+           where situacao = 'rodando'
+             and atualizado_em < now() - make_interval(mins => ${RETOMAR_DEPOIS_MIN})
+             and atualizado_em >= now() - make_interval(mins => ${PRAZO_DA_RODADA_MIN})
+           order by iniciada_em desc
+           limit 1`),
+      );
+      if (!l || this.rodandoAqui.has(String(l.id))) return null;
+      const reservou = linhas(
+        await this.db.execute(sql`
+          update atendente_avaliacao set atualizado_em = now()
+           where id = ${l.id}::uuid and situacao = 'rodando' and atualizado_em = ${l.atualizado}::timestamptz
+          returning id`),
+      );
+      if (!reservou.length) return null;
+      const faltam = situacoesQueFaltam(l.casos);
+      this.logger.warn(`avaliação ${l.id}: retomada depois de o servidor reiniciar — faltam ${faltam.length} situação(ões)`);
+      void this.executar(String(l.id), faltam).catch((e: any) => this.logger.error(`avaliação ${l.id}: a retomada parou — ${e?.message ?? e}`, e?.stack));
+      return String(l.id);
+    } catch (e: any) {
+      if (!semTabela(e)) this.logger.warn(`a retomada da avaliação não rodou — ${e?.message ?? e}`);
+      return null;
+    }
   }
 
   /** Uma situação conversada e gravada. Devolve o motivo de parar a rodada (ou null). */
@@ -545,6 +603,12 @@ export class AvaliacaoDoAtendenteService {
     casos.sort((a, b) => (ordem.get(a.id) ?? 999) - (ordem.get(b.id) ?? 999));
     return { ...rodadaDaLista(l), casos };
   }
+}
+
+/** As situações do catálogo que a rodada ainda não gravou (a retomada roda só estas — 03/12/2026). */
+export function situacoesQueFaltam(casos: unknown): SituacaoDaAvaliacao[] {
+  const feitos = new Set((Array.isArray(casos) ? casos : []).map((c: any) => String(c?.id ?? '')));
+  return CATALOGO_DA_AVALIACAO.filter((s) => !feitos.has(s.id));
 }
 
 /** A situação que fica fora da conversa por texto: entra na rodada com o motivo, sem nota. */

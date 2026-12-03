@@ -20,6 +20,13 @@ import { agoraEmSaoPaulo, diaDaSemanaDe } from '../../../common/horario-da-data'
 
 const id = (...partes: string[]) => uuidDeChave('regem:avaliacao-do-atendente', ...partes);
 
+/**
+ * O ENTREGADOR da loja de avaliação (a 5ª rodada, 03/12/2026 — F6): o pedido que "saiu" era despachado só com o nome, sem o
+ * colaborador, e o recado ao app do entregador ("ligue pelo interfone") nunca saía — numa loja de verdade o despacho leva o
+ * entregador cadastrado e o recado chega. É cadastro (fica entre as rodadas), com o id fixo.
+ */
+export const ID_DO_ENTREGADOR_DA_AVALIACAO = id('colaborador', 'entregador');
+
 export const LOJA_DE_AVALIACAO = {
   nome: 'Avaliação do atendente (DMS)',
   nomePublico: 'Lanchonete de Avaliação',
@@ -78,6 +85,7 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.execute(sql`insert into empresa (id, nome) values (${t}::uuid, ${L.nome}) on conflict (id) do nothing`);
     await tx.execute(sql`insert into unidade (id, tenant_id, nome) values (${L.unidadeId}::uuid, ${t}::uuid, 'Loja de avaliação') on conflict (id) do nothing`);
+    await tx.execute(sql`insert into colaborador (id, tenant_id, nome) values (${ID_DO_ENTREGADOR_DA_AVALIACAO}::uuid, ${t}::uuid, 'Carlos') on conflict (id) do nothing`);
     for (const c of CATEGORIAS_DA_LOJA)
       await tx.execute(sql`insert into categoria_produto (id, tenant_id, nome) values (${id('categoria', c)}::uuid, ${t}::uuid, ${c}) on conflict (id) do nothing`);
     for (const p of PRODUTOS_DA_LOJA)

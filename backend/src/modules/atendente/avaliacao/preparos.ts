@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
-import { BAIRROS_DA_LOJA, LOJA_DE_AVALIACAO, idDoProduto, nomeDoProduto, precoDoProduto } from './empresa-de-avaliacao';
+import { BAIRROS_DA_LOJA, ID_DO_ENTREGADOR_DA_AVALIACAO, LOJA_DE_AVALIACAO, idDoProduto, nomeDoProduto, precoDoProduto } from './empresa-de-avaliacao';
 import type { Preparo } from './catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -124,10 +124,10 @@ export async function prepararSituacao(
       await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'confirmado' }));
       break;
     case 'pedido_saiu':
-      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorNome: 'Carlos', entregadorTelefone: null }));
+      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorId: ID_DO_ENTREGADOR_DA_AVALIACAO, entregadorNome: 'Carlos', entregadorTelefone: null }));
       break;
     case 'pedido_entregue':
-      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorNome: 'Carlos', entregadorTelefone: null }));
+      await repetir(() => portas.delivery.despachar(t, pedidoId, { entregadorId: ID_DO_ENTREGADOR_DA_AVALIACAO, entregadorNome: 'Carlos', entregadorTelefone: null }));
       await repetir(() => portas.delivery.avancar(t, pedidoId, { de: 'despachado' }));
       await relogio(60);
       break;

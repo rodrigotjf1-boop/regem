@@ -179,6 +179,19 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   `consultar_loja` e da situação de agora barrava tudo. Agora (`regraDaPausa`, com o raciocínio do dono): para agora ou para HOJE,
   não — a volta é uma previsão, e falta de luz não tem hora certa; para OUTRO DIA, dentro do horário daquele dia, o pedido segue pela
   conversa com o `agendar`. Na loja sem o agendado ligado, como antes.
+- **A 5ª rodada (03/12, 01:26, ".f58") caiu no deploy de outra frente com 52 de 53** (parcial: resolveu 50, equipe certa 48). Segunda
+  vez no dia — a rodada roda no processo da API e o auto-deploy de qualquer PR o troca (ERR-1229, LIC-747). **Agora a rodada parada
+  continua sozinha:** `retomarAParada` (a cada minuto) acha a "rodando" sem gravar há mais de 6 min e há menos de 15, reserva a vez
+  numa gravação condicional e roda só as situações que faltam (cada caso já era gravado com os tokens; o fechamento soma pelos casos).
+  Lidas as 52:
+  - **F3 (ERR-1230):** "Pode registrar meu filho" três vezes e o atendente repetindo "Confere aí" — a confirmação fixa não conhecia o
+    jeito de chamar ("meu filho") nem duas confirmações juntas ("pode registrar, tá tudo certo"). Agora conhece.
+  - **A7 e C1 (ERR-1231):** a equipe para "confirmar as condições do cupom" e para "adiantar" o pedido no prazo — o cupom traz a
+    `condicao` escrita (a lista já vem conferida para o cliente) e o pedido no prazo fica com a previsão, sem a equipe (.f59).
+  - **F6 (ERR-1232, da avaliação):** o pedido que "saiu" não tinha entregador cadastrado e o recado ao app nunca saía — a empresa de
+    avaliação tem o entregador e o preparo despacha com ele.
+  - **B3:** uma falha passageira da chamada à IA (`falha_da_ia`, sem o motivo gravado — só o contador diário) no meio da conversa; o
+    atendente fez o caminho de falha (desculpa e equipe). B4 chegou ao teto de falas; o resto, a juíza (tom mecânico).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

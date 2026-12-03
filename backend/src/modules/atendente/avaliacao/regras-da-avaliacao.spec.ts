@@ -14,7 +14,7 @@ import { CPF_DA_AVALIACAO, FatosDoBanco, equipeNoBanco, resolveuNoBanco } from '
 import { compararRodadas, portaoDaVersao } from './comparacao';
 import { horariosFechadaHoje } from './empresa-de-avaliacao';
 import { horarioDoAgendado, montagemDoPreparo, totalDaMontagem } from './preparos';
-import { casoFora, versaoDoAtendente } from './avaliacao-do-atendente.service';
+import { casoFora, situacoesQueFaltam, versaoDoAtendente } from './avaliacao-do-atendente.service';
 
 // AS REGRAS DA AVALIAÇÃO DO ATENDENTE (Q1, A2) sem banco e sem IA: o telefone de cada rodada, a conversa como o cliente simulado e a
 // juíza leem, a nota da juíza, as conferências do "resolveu" e da equipe, a comparação entre rodadas e os preparos.
@@ -135,6 +135,16 @@ describe('a avaliação do atendente — as regras', () => {
     expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ forma: 'Entrega', troco: null })] }, null)).toMatchObject({ ok: false, motivo: 'faltou o dinheiro com o troco' });
     expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ forma: 'Pix', troco: 100 })] }, null)).toMatchObject({ ok: false });
     expect(sit('B16').cliente!.objetivo).toContain('desistir do pedido inteiro');
+  });
+
+  it('a retomada (03/12): as situações que a rodada ainda não gravou, na ordem do catálogo', () => {
+    expect(situacoesQueFaltam([])).toHaveLength(CATALOGO_DA_AVALIACAO.length);
+    expect(situacoesQueFaltam(null)).toHaveLength(CATALOGO_DA_AVALIACAO.length);
+    const faltam = situacoesQueFaltam([{ id: 'A1' }, { id: 'B5' }, { id: 'C15' }]);
+    for (const feito of ['A1', 'B5', 'C15']) expect(faltam.map((s) => s.id)).not.toContain(feito);
+    expect(faltam).toHaveLength(CATALOGO_DA_AVALIACAO.length - 3);
+    expect(faltam[0].id).toBe(CATALOGO_DA_AVALIACAO.find((s) => s.id !== 'A1')!.id);
+    expect(situacoesQueFaltam(CATALOGO_DA_AVALIACAO.map((s) => ({ id: s.id })))).toEqual([]);
   });
 
   it('o resolveu: a alteração aplicada que o cliente pediu, o cancelamento e o CPF no pedido do preparo', () => {
