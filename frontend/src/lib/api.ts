@@ -5,6 +5,7 @@ import type { RespostaDasTaxas } from './calculadora-preco';
 import type { AberturasDaPagina, AvisoDoBanco, ConducaoDosAprovados } from './vagas-ficha';
 import type { VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
+import type { RepasseDa99 } from './banco-repasses';
 
 // Base da API. Nuvem: NEXT_PUBLIC_API_URL (fixado no build). Edge
 // (NEXT_PUBLIC_EDGE=1): cada loja tem IP proprio, entao a API fica no MESMO host
@@ -1895,6 +1896,8 @@ export const api = {
     }>,
   bancoClassificar: (id: string, body: { tipo?: string | null; lembrar?: boolean }) =>
     req(`/banco-repasses/lancamentos/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  // O que a 99 informou de um repasse semanal (R4a, mig 549): as partes somadas da fatura de cada pedido. Só o presidente.
+  bancoRepasse99: (id: string) => req(`/banco-repasses/repasses-99/${encodeURIComponent(id)}`) as Promise<RepasseDa99>,
   whatsappGasto: (q: Record<string, string>) => req(`/whatsapp/gasto${Object.keys(q).length ? `?${new URLSearchParams(q).toString()}` : ''}`),
   // "Tentar de novo": lê a Meta agora (não antes de 2 minutos da última tentativa) e devolve o resumo.
   // G3: o custo estimado de uma campanha antes de enviar (presidente e gerente; o mês e os alertas só ao presidente).

@@ -3566,6 +3566,11 @@ const SO_NUVEM = new Set([
   'banco_importacao',
   'banco_lancamento',
   'banco_regra',
+  // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
+  // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
+  'repasse_99_pedido',
+  'repasse_99_semana',
+  'repasse_99_leitura',
   // O DMS Graph (mig 450, @cloud-only): a ligação da EMPRESA com o Graph (segredo cifrado com a chave da nuvem) e o pedido
   // do clique em curso. Quem lê a foto do cliente e fala com o Graph é a nuvem — a loja não tem estas tabelas.
   'graph_ligacao',

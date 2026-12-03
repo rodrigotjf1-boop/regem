@@ -14,6 +14,7 @@ import { Food99Controller } from './food99/food99.controller';
 import { Food99Poller } from './food99/food99.poller';
 import { Food99CatalogoEnvioService } from './food99/food99-catalogo-envio.service';
 import { Food99LojaController } from './food99/food99-loja.controller';
+import { Food99RepassesService } from './food99/food99-repasses.service';
 import { EquipamentoModule } from '../equipamento/equipamento.module';
 import { AnotaAiService } from './anotaai/anotaai.service';
 import { AnotaAiController } from './anotaai/anotaai.controller';
@@ -41,6 +42,9 @@ import { AnotaAiPoller } from './anotaai/anotaai.poller';
     Food99Poller,
     // O envio à 99 item a item (R3 F2; mig 402): preço, pausa, nome e descrição, pela fila `food99_envio` (só nuvem).
     Food99CatalogoEnvioService,
+    // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister; mig 549): a fatura por pedido e os repasses semanais,
+    // lidos de 6 em 6 h e casados com o extrato do banco (só nuvem).
+    Food99RepassesService,
     AnotaAiService,
     AnotaAiPoller,
   ],

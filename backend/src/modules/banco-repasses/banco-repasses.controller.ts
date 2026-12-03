@@ -63,6 +63,12 @@ export class BancoRepassesController {
     return this.banco.importar(user, atual, file.buffer, previa);
   }
 
+  /** O que a 99 informou de um repasse semanal (R4a, mig 549): o valor, o dia, o período e as partes. */
+  @Get('repasses-99/:id')
+  repasseDa99(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.banco.repasseDa99(user.tenantId, atual, id);
+  }
+
   /** "Isso é o quê?" e "Lembrar para os próximos". */
   @Patch('lancamentos/:id')
   classificar(

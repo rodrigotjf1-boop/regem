@@ -2451,6 +2451,26 @@ exportação OFX do banco da loja e se o dinheiro do iFood Pago aparece na API F
 - **Limites ditos na resposta:** dinheiro que fica no caixa e não é depositado não aparece, transferência ainda não marcada conta como
   da loja, e o que vence depois do último extrato não está na conta.
 
+**Como a R4a ficou — a 99 pela Financial API (mig 549, só nuvem; pedido do dono em 03/12/2026, "pode item 2"):**
+
+- A R4 previa a planilha da 99. A 99 tem API de finanças com o mesmo `app_id`/`app_secret` da integração de pedidos e a loja pelo
+  `app_shop_id`, então a 99 ficou AUTOMÁTICA, sem arquivo: `getShopBillDetail` (a fatura de cada pedido, até 3 meses para trás, no
+  máximo 31 dias por consulta) e `getShopBillWeek` (o repasse semanal: valor, dia do depósito e período de vendas).
+- Uma rotina da nuvem lê cada loja a cada 6 horas (a volta é de 5 min e a próxima leitura fica gravada no banco; a vez é reservada
+  por gravação condicional e vence em 15 min). A primeira leitura vai a 89 dias; as seguintes, a 10 dias antes da última. A falha
+  grava o código e espera mais a cada vez (5 min dobrando, até 6 h); o motivo fica na distribuição.
+- Cada semana com valor e dia de depósito vira um "Esperado" na lista do banco. Casa com o crédito do extrato de mesmo valor, de 2
+  dias antes a 5 depois do dia informado, da mesma loja (ou o repasse sem loja), "A conferir" ou "Só no banco", não retificado. Um
+  par por lado; casa nos dois lados na mesma transação ou em nenhum. O crédito casado vira "Casado", tipo "Venda da 99".
+- A gaveta do "Esperado" mostra as partes do repasse somadas das linhas de cada pedido (vendas, taxa de entrega do cliente, gorjeta,
+  promoções da loja e da 99, a campanha de entrega grátis paga pela loja e a devolvida pela 99, comissão, entrega feita pela 99, taxa
+  do pagamento online, complemento do pedido mínimo). O que não fecha aparece como "Outros ajustes da 99". Só leitura.
+- A faixa das fontes mostra a 99 como "Automático", com a situação da leitura (em dia até 24 h, lendo, leitura antiga, "a 99 não
+  respondeu").
+- **Falta conferir com os dados reais:** se a soma das partes bate com o repasse, se o crédito do banco é o `withdrawAmount` (CNPJ e
+  CERC), o `expiresIn` em segundos e qual data o `getShopBillWeek` filtra. O que a resposta do Mister diz dos repasses da 99 (a
+  pergunta "o que a 99 me cobrou?") fica para a R5.
+
 ## Leitura de fotos (pedido do dono em 23/11/2026)
 
 Pedido: "melhor análise de imagem", porque a foto do celular sai tremida ou com pouca luz. Protótipo:
