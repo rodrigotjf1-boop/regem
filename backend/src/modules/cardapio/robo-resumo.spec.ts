@@ -149,15 +149,15 @@ describe('resumo do pedido registrado pelo robô', () => {
     const agora = new Date('2026-12-03T08:57:00Z'); // quinta 05:57 em São Paulo
     const AG = { ...PED, tipo: 'retirada', taxaEntrega: '0', trocoPara: null, retiradaTipo: 'agendado', agendamento: new Date('2026-12-04T13:45:00Z') }; // sexta 10:45
     const aceito = resumoDoPedido({ ...AG, status: 'confirmado' }, { tempoMin: 20, agora });
-    expect(aceito.texto).toContain('🕒 *Agendado para amanhã, 10:45*');
-    expect(aceito.texto).toContain('📅 *Seu pedido está agendado para amanhã, 10:45!* A loja já aceitou, e a cozinha começa a preparar amanhã às 10:25.');
+    expect(aceito.texto).toContain('🕒 *Agendado para amanhã (sexta), 10:45*');
+    expect(aceito.texto).toContain('📅 *Seu pedido está agendado para amanhã (sexta), 10:45!* A loja já aceitou, e a cozinha começa a preparar amanhã às 10:25.');
     expect(aceito.texto).not.toContain('em produção!');
     expect(aceito.texto).not.toContain('Fica pronto em');
-    expect(aceito.situacao).toBe('aceito e AGENDADO para amanhã, 10:45 — ainda não está em produção: a cozinha começa amanhã às 10:25');
+    expect(aceito.situacao).toBe('aceito e AGENDADO para amanhã (sexta), 10:45 — ainda não está em produção: a cozinha começa amanhã às 10:25');
     expect(aceito.aceito).toBe(true);
     // Não aceito ainda; com o Pix por cair.
     expect(resumoDoPedido({ ...AG, status: 'novo' }, { tempoMin: 20, agora }).texto).toContain(
-      '📩 *Recebemos seu pedido agendado para amanhã, 10:45!* Assim que a loja aceitar, ele fica garantido no horário.',
+      '📩 *Recebemos seu pedido agendado para amanhã (sexta), 10:45!* Assim que a loja aceitar, ele fica garantido no horário.',
     );
     expect(resumoDoPedido({ ...AG, status: 'novo', statusPagamento: 'aguardando' }, { tempoMin: 20, agora }).texto).toContain(
       'Assim que o Pix cair, ele fica garantido no horário.',

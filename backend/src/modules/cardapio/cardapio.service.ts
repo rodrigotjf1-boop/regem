@@ -46,6 +46,9 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ChegadaService } from '../chegada/chegada.service';
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
+import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
+import { sqlUnidade } from '../../common/filtro-unidade';
+import { noPeriodo } from '../../common/fuso-sql';
 import { type CanalDoPerfil, jeitoDoAtendente, perfisDaEmpresa } from './perfis-do-atendente';
 import { type CanalDosAssuntos, assuntoNaoEPorAqui, assuntosDaEmpresa, blocoDasInstrucoes } from './assuntos-do-atendente';
 import { blocoDoConhecimento, itensParaAsInstrucoes } from './conhecimento-do-atendente';
@@ -155,7 +158,7 @@ import { mensagemDoRobo, resumoDoRobo } from '../atendimento/resumo-do-robo';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { CashbackService } from '../cashback/cashback.service';
 
-import { dataNoFuso, hojeISO, horaNoFuso } from '../../common/data';
+import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { MAX_BANNERS, bannerNoPeriodo, lerDestinoDoBanner, lerPeriodoDoBanner, lerImagemAnimadaDoBanner, lerTextoDoBanner } from './banner-destino';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { lojaDoCanal, lojasAtivas, pausadosNaLoja } from '../../common/pausa-loja';
@@ -1044,6 +1047,45 @@ export class CardapioService {
       componentes.set(id, [...(componentes.get(id) ?? []), String(r.componente_produto_id)]);
     }
     return { ingredientes, componentes, alergenos: await alergenos, fraseDeCautela: fraseDeCautela(cfg.alergenosCautela) };
+  }
+
+  // Os mais pedidos de cada loja guardados por uma hora (a lista muda devagar; a busca do atendente roda várias vezes por
+  // conversa). Chave = empresa + loja do cardápio; só leitura, nunca dado de um cliente.
+  private static readonly MAIS_PEDIDOS_TTL_MS = 60 * 60 * 1000;
+  private cacheMaisPedidos = new Map<string, { exp: number; vendidos: VendidoNoPeriodo[] }>();
+
+  /**
+   * Os mais vendidos da loja do cardápio nos últimos 30 dias, por produto, para o atendente (`robo-mais-pedidos.ts` — o dono,
+   * 03/12/2026, a 11ª rodada da avaliação). A MESMA regra do Relatórios › Ranking de produtos: comanda fechada, pela `fechada_em`
+   * no fuso da operação, só a loja (`sqlUnidade`; cardápio da empresa inteira = todas as lojas). Sem conseguir ler: lista vazia —
+   * o atendente segue sem o dado (e não diz que algo é o mais pedido).
+   */
+  async maisVendidosDoRobo(token: string): Promise<VendidoNoPeriodo[]> {
+    try {
+      const cfg = await this.resolver(token);
+      const chave = `${cfg.tenantId}|${cfg.unidadeId ?? ''}`;
+      const agora = Date.now();
+      const guardado = this.cacheMaisPedidos.get(chave);
+      if (guardado && guardado.exp > agora) return guardado.vendidos;
+      const hoje = hojeISO();
+      const r: any = await this.db.execute(sql`
+        select ci.produto_id as id, coalesce(sum(ci.quantidade), 0) as qtd
+          from comanda_item ci
+          join comanda c on c.id = ci.comanda_id
+         where c.tenant_id = ${cfg.tenantId} ${sqlUnidade('c.unidade_id', cfg.unidadeId ?? null)} and c.status = 'fechada'
+           and ${noPeriodo('c.fechada_em', `${somarDias(hoje, -(MAIS_PEDIDOS_DIAS - 1))} 00:00:00`, `${hoje} 23:59:59.999999`)}
+           and ci.produto_id is not null
+         group by ci.produto_id
+         order by qtd desc
+         limit 10`);
+      const vendidos = (Array.isArray(r) ? r : (r?.rows ?? [])).map((x: any) => ({ produtoId: String(x.id), qtd: Number(x.qtd) }));
+      if (this.cacheMaisPedidos.size > 500) for (const [k, v] of this.cacheMaisPedidos) if (v.exp <= agora) this.cacheMaisPedidos.delete(k);
+      this.cacheMaisPedidos.set(chave, { exp: agora + CardapioService.MAIS_PEDIDOS_TTL_MS, vendidos });
+      return vendidos;
+    } catch (e: any) {
+      this.logger.warn(`busca do robô: os mais pedidos não foram lidos (${e?.message ?? e}); segue sem eles`);
+      return [];
+    }
   }
 
   async getConfig(tenantId: string, unidadeId?: string | null) {
