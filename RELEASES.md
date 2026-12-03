@@ -13,6 +13,10 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Reembolso da 99 que a 99 já tinha decidido (03/12; sem migration; ERR-1218).** Com o "O pedido foi processado" (12202
+  dentro do 10001), o Regem lê o detalhe do pedido e fecha o caso com o que ele mostra (reembolsado com o valor, ou sem
+  reembolso), em vez de tentar a cada 10 min por 24 h. Roda na NUVEM (a rotina e a resposta à 99); vai no `.zip` só o texto
+  "Como ficou" do caso na tela da loja. **Não pede `.exe` nem APK.**
 - **Atendente — a 3ª rodada da avaliação e o "jeito" (Q3) (02/12; sem migration; instruções .f57; ERR-1213 a ERR-1217).** Depois
   da mensagem do passo que o Regem manda (resumo, registro, mudança, Pix) a resposta da IA perde o que só a repete e pode não sair
   nada; "tira X e põe Y" é uma troca; o "Pode registrar" na conferência da mudança; as formas de pagar por tipo e de quando conta

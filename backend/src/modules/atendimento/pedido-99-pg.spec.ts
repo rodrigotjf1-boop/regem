@@ -30,6 +30,10 @@ descrever('pedidos do cliente da 99 na central (Postgres)', () => {
   const auditoria: any[] = [];
   const enviados: Array<{ caminho: string; corpo: string }> = [];
   let errnoDa99 = 0;
+  // O texto da recusa (null = "recusado") e o detalhe do pedido que a 99 devolve (ERR-1218: o "já processado").
+  let errmsgDa99: string | null = null;
+  let detalheDa99: any = null;
+  const pedidosLidos: string[] = [];
   const T = randomUUID();
   let gerente: string;
   let food99: Food99Service;
@@ -48,8 +52,9 @@ descrever('pedidos do cliente da 99 na central (Postgres)', () => {
     (food99 as any).authToken = async () => 'tk';
     (food99 as any).postJson = async (caminho: string, _tk: string, campos: string[]) => {
       enviados.push({ caminho, corpo: `{${campos.join(',')}}` });
-      return { errno: errnoDa99, errmsg: errnoDa99 ? 'recusado' : 'ok' };
+      return { errno: errnoDa99, errmsg: errnoDa99 ? (errmsgDa99 ?? 'recusado') : 'ok' };
     };
+    (food99 as any).pedido = async (_ig: any, orderId: string) => (pedidosLidos.push(orderId), detalheDa99);
     svc = new Pedido99Service(db, food99, eventos, { registrar: async (e: any) => void auditoria.push(e) } as any);
     await q(`insert into empresa (id, nome) values ($1, 'teste pedido 99')`, [T]);
     await q(
@@ -77,6 +82,9 @@ descrever('pedidos do cliente da 99 na central (Postgres)', () => {
     auditoria.length = 0;
     enviados.length = 0;
     errnoDa99 = 0;
+    errmsgDa99 = null;
+    detalheDa99 = null;
+    pedidosLidos.length = 0;
     delete process.env.EDGE_MODE;
     await q(`delete from atendimento_chamado where tenant_id = $1`, [T]);
     await q(`update integracao set config = '{}' where tenant_id = $1`, [T]);
@@ -197,6 +205,78 @@ descrever('pedidos do cliente da 99 na central (Postgres)', () => {
     [c] = await casos();
     expect(c.decisao).toBe('recusado_automatico');
     expect(enviados.length).toBe(2);
+  });
+
+  // ERR-1218: a 99 já tinha decidido o reembolso ("errno is 12202, errmsg is O pedido foi processado, atualize a página",
+  // dentro do `errno` 10001 — o que voltou na nuvem em 02/12/2026). O Regem tentava a cada 10 min por 24 h; agora lê o
+  // detalhe do pedido e fecha com o que ele mostra.
+  const JA_PROCESSADO = 'errno is 12202, errmsg is O pedido foi processado, atualize a página';
+
+  it('a rotina: a 99 já processou e o pedido tem reembolso → fecha "reembolsado pela 99" com o valor, sem tentar de novo', async () => {
+    await food99.processarWebhook(aviso('orderRefundApply', '2101'));
+    await q(`update atendimento_chamado set prazo_em = now() - interval '1 minute' where tenant_id = $1`, [T]);
+    errnoDa99 = 10001;
+    errmsgDa99 = JA_PROCESSADO;
+    detalheDa99 = { order_id: 1, order_info: { status: 600, price: { refund_price: 1990 } } };
+    await svc.recusarReembolsosVencidos();
+    const [c] = await casos();
+    expect(pedidosLidos).toEqual(['1152921654762996500']);
+    expect(c).toMatchObject({ status: 'resolvido', decisao: 'reembolsado_pela_99', prazo_em: null });
+    expect(c.detalhe.encerramento).toMatchObject({ status: 'REEMBOLSADO_PELA_99', motivo: 'ja_processado', errno: 12202, reembolsoCentavos: 1990 });
+    expect(c.detalhe.recusaFalhou).toBeUndefined();
+    expect(c.detalhe.recusaAutomatica).toBeUndefined();
+    expect(auditoria.at(-1)).toMatchObject({ acao: 'reembolso_99_ja_resolvido_na_99', detalhe: { reembolsoCentavos: 1990, quemTentou: 'automatica' } });
+    expect(avisos.some((a) => a.ev === 'atendimento.mudou' && a.p.motivo === 'reembolsado_pela_99')).toBe(true);
+    // a rotina não chama a 99 de novo para este caso
+    expect(await svc.recusarReembolsosVencidos()).toBe(0);
+    expect(enviados.length).toBe(1);
+  });
+
+  it('a rotina: a 99 já processou e o pedido está SEM reembolso → fecha "encerrado na 99" com o zero conhecido', async () => {
+    await food99.processarWebhook(aviso('orderRefundApply', '2102'));
+    await q(`update atendimento_chamado set prazo_em = now() - interval '1 minute' where tenant_id = $1`, [T]);
+    errnoDa99 = 10001;
+    errmsgDa99 = JA_PROCESSADO;
+    detalheDa99 = { order_info: { price: { refund_price: 0 } } };
+    await svc.recusarReembolsosVencidos();
+    const [c] = await casos();
+    expect(c).toMatchObject({ status: 'resolvido', decisao: 'encerrado_na_99' });
+    expect(c.detalhe.encerramento).toMatchObject({ status: 'RESOLVIDO_NA_99', motivo: 'ja_processado', reembolsoCentavos: 0 });
+  });
+
+  it('a rotina: a 99 já processou mas o detalhe não veio (ou sem o refund_price) → não conclui: anota e tenta em 10 min, como antes', async () => {
+    await food99.processarWebhook(aviso('orderRefundApply', '2103'));
+    await q(`update atendimento_chamado set prazo_em = now() - interval '1 minute' where tenant_id = $1`, [T]);
+    errnoDa99 = 10001;
+    errmsgDa99 = JA_PROCESSADO;
+    detalheDa99 = null;
+    await svc.recusarReembolsosVencidos();
+    let [c] = await casos();
+    expect(c.status).toBe('aberto');
+    expect(c.detalhe.recusaFalhou).toMatchObject({ errno: 10001, errmsg: JA_PROCESSADO, vezes: 1 });
+    // o detalhe sem o refund_price também não vale zero (ERR-748)
+    detalheDa99 = { order_info: { price: {} } };
+    await q(`update atendimento_chamado set detalhe = jsonb_set(detalhe, '{recusaFalhou,deNovoEm}', to_jsonb(now() - interval '1 second')) where tenant_id = $1`, [T]);
+    await svc.recusarReembolsosVencidos();
+    [c] = await casos();
+    expect(c.status).toBe('aberto');
+    expect(c.detalhe.recusaFalhou.vezes).toBe(2);
+  });
+
+  it('a pessoa responde e a 99 já processou: o caso fecha com o que o detalhe mostra e a mensagem diz como ficou', async () => {
+    await food99.processarWebhook(aviso('orderRefundApply', '2104'));
+    const [c] = await casos();
+    errnoDa99 = 10001;
+    errmsgDa99 = JA_PROCESSADO;
+    detalheDa99 = { order_info: { price: { refund_price: 2500 } } };
+    await expect(svc.responder(usuario(), c.id, { aceita: false, motivoId: '430005', senha: 'senha-gerente' })).rejects.toThrow(
+      /A 99 já tinha resolvido este pedido: o cliente recebeu R\$\s25,00 de reembolso/,
+    );
+    const [depois] = await casos();
+    expect(depois).toMatchObject({ status: 'resolvido', decisao: 'reembolsado_pela_99' });
+    expect(depois.detalhe.encerramento).toMatchObject({ motivo: 'ja_processado', reembolsoCentavos: 2500 });
+    expect(depois.detalhe.respostaRecusadaPela99).toBeUndefined();
+    expect(auditoria.at(-1)).toMatchObject({ acao: 'reembolso_99_ja_resolvido_na_99', detalhe: { quemTentou: 'pessoa' } });
   });
 
   it('a rotina: passadas as 24 h da 99 sem resposta, o caso fecha como "encerrado na 99" e NADA vai à 99 (ERR-638)', async () => {

@@ -170,6 +170,13 @@ describe('quanto custou', () => {
     expect(custouDoCaso(caso({ tipo: 'reembolso_99', decisao: 'aceito', resposta: { em: '2026-11-27T21:00:00Z', via: 'app_99' }, valor99: 1500 })).centavos).toBe(1500);
     // Encerrado nas 24 h da 99 sem resposta pelo Regem (ERR-638): não se sabe se custou — "sem o valor", fora da soma.
     expect(custouDoCaso(caso({ tipo: 'reembolso_99', decisao: 'encerrado_na_99', valor99: 1500 }))).toEqual({ centavos: 0, estimado: false, conhecido: false });
+    // A 99 já tinha decidido e o detalhe do pedido mostrou o reembolso (ERR-1218): vale o que ela devolveu — zero incluso.
+    expect(
+      custouDoCaso(caso({ tipo: 'reembolso_99', decisao: 'reembolsado_pela_99', valor99: 1500, encerramento: { status: 'REEMBOLSADO_PELA_99', reembolsoCentavos: 990 } })),
+    ).toEqual({ centavos: 990, estimado: false, conhecido: true });
+    expect(
+      custouDoCaso(caso({ tipo: 'reembolso_99', decisao: 'encerrado_na_99', valor99: 1500, encerramento: { status: 'RESOLVIDO_NA_99', reembolsoCentavos: 0 } })),
+    ).toEqual({ centavos: 0, estimado: false, conhecido: true });
   });
   it('cancelamento do cardápio aceito custa o pedido; caso do robô não custa', () => {
     expect(custouDoCaso(caso({ tipo: 'cancelamento', decisao: 'aceito' })).centavos).toBe(5000);
