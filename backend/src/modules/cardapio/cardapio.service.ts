@@ -185,6 +185,7 @@ import { MessengerService } from '../messenger/messenger.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { MODULO_VAGAS, PaginaParaORobo, paginaParaORobo } from '../vagas/pagina-para-o-robo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { avisoDeChegadaDaLoja } from '../../common/aviso-de-chegada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // O tema que a tela mandou, sem a chave dos eventos sazonais (ela não se grava pela rota geral).
@@ -2366,6 +2367,20 @@ export class CardapioService {
     } catch (e) {
       this.logger.warn(`tempo de espera de agora não lido (vale o configurado): ${e instanceof Error ? e.message : e}`);
       return { entrega: null, retirada: null };
+    }
+  }
+
+  /**
+   * O aviso "chegando" que a loja manda, para a pergunta ANTES do pedido ("vou ser avisado quando chegar?" — F6 da 10ª rodada,
+   * 03/12/2026, `common/aviso-de-chegada.ts`): só com o app do entregador em uso e por onde mandar. Falha: null (não promete).
+   */
+  async avisoDeChegadaDaLoja(token: string): Promise<{ lojaAvisaQuandoChega: boolean; minutosAntesNoPredio: number | null } | null> {
+    try {
+      const cfg: any = await this.resolver(token);
+      return await avisoDeChegadaDaLoja(this.db, cfg.tenantId, cfg.unidadeId ?? null);
+    } catch (e) {
+      this.logger.warn(`aviso de chegada da loja não lido (o atendente não promete): ${e instanceof Error ? e.message : e}`);
+      return null;
     }
   }
 

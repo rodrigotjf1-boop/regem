@@ -2,6 +2,7 @@
 import { horaNoFuso } from '../../common/data';
 import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 import { modoEntrega } from '../entregador/modo-entrega';
+import type { AvisoDeChegada } from '../../common/aviso-de-chegada';
 
 // "CADÊ MEU PEDIDO?" COM A PREVISÃO REAL (item 1 do plano das leituras do Mister para o atendente — aprovado pelo dono em
 // 26/11/2026). A rota dos pedidos do robô dava só o texto da situação ("saiu para entrega"), e a descrição da ferramenta no
@@ -74,6 +75,13 @@ export type Acompanhar = {
    * API oficial, e ainda não saiu). Sem isso, o atendente nunca promete "eu aviso se atrasar" (C2 da 4ª rodada, 02/12/2026).
    */
   avisaSozinhoSeAtrasar: boolean;
+  /**
+   * O aviso "chegando" no WhatsApp (F6 da 10ª rodada, `common/aviso-de-chegada.ts`): só na entrega da LOJA. `jaAvisado`, já
+   * saiu; `vaiAvisar`, o entregador saiu com o app ligado e o aviso sai sozinho quando ele estiver chegando (`minutosAntes`:
+   * no prédio, N minutos antes); `quandoSair`, ainda não saiu e a loja usa o app; `semAviso`, nada garante — não prometer.
+   * null = não se sabe (não prometer).
+   */
+  avisoDeChegada: AvisoDeChegada | null;
 };
 
 const ENCERRADOS = new Set(['entregue', 'concluido', 'cancelado']);
@@ -111,6 +119,8 @@ export function acompanharPedido(
     totalDeParadas?: number | null;
     contatoDoEntregador?: { nome: string | null; telefone: string } | null;
     entregadorAvisado?: boolean;
+    /** O aviso "chegando" (`avisoDeChegadaDosPedidos`) — só vale na entrega da loja. */
+    avisoDeChegada?: AvisoDeChegada | null;
     /** O prazo da loja para este pedido (`prazoParaOAcompanhar`); sem ele, sem previsão nem atraso. */
     prazo?: PrazoDoPedido | null;
     /** O relógio da conta (os testes fixam; o padrão é agora). */
@@ -152,7 +162,17 @@ export function acompanharPedido(
     chamarAEquipe: prazo.passouDaTolerancia && !chegaPorVoltaDe,
     lojaAvisouOAtraso: prazo.lojaAvisouOAtraso,
     avisaSozinhoSeAtrasar: prazo.avisaSozinhoSeAtrasar,
+    // O "chegando" é do entregador da loja: a plataforma avisa pelo app dela; na retirada não há entregador. Um aviso que diz
+    // "já saiu"/"vai avisar" num pedido que ainda não saiu (ou o contrário) não vale — confere com a situação de agora.
+    avisoDeChegada: avisoDoAcompanhar(extra.avisoDeChegada ?? null, quemEntrega, saiu),
   };
+}
+
+function avisoDoAcompanhar(a: AvisoDeChegada | null, quemEntrega: Acompanhar['quemEntrega'], saiu: boolean): AvisoDeChegada | null {
+  if (!a || quemEntrega !== 'loja') return null;
+  const deQuemSaiu = a.situacao === 'jaAvisado' || a.situacao === 'vaiAvisar';
+  if (a.situacao === 'semAviso') return { situacao: 'semAviso', minutosAntes: null };
+  return deQuemSaiu === saiu ? a : null;
 }
 
 /**

@@ -24,7 +24,9 @@ import {
   mensagensDaMemoria,
   dicaDaConfirmacaoDaMudanca,
   dicaDoNumeroDoMenu,
+  horarioDaOpcaoEscolhida,
   modeloDoAtendente,
+  opcaoEscolhidaDoMenu,
   perguntaDoAudio,
   perguntaDoTexto,
   porOLinkAnunciado,
@@ -38,6 +40,8 @@ import {
   tirarLinkRepetido,
   tirarMenuRepetido,
   tirarOEcoDoPasso,
+  tirarOpcoesSemSentido,
+  tirarSobraDoMenu,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
 import { AtendenteFerramentasService } from './atendente-ferramentas.service';
@@ -291,6 +295,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const memoria = mensagensDaMemoria(vezes);
     // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
     const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    // A opção que o número escolhe (a 10ª rodada, 03/12/2026): o horário vai como o Regem ofereceu (B11), o "Ver cardápio" pede o
+    // link (A11) e o menu de uma opção que sobrou do anterior sai (A8).
+    const escolhida = veioDeAudio ? null : opcaoEscolhidaDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // O "Pode registrar" (ou "sim", "1") com a conferência da MUDANÇA aberta é o "Pode alterar" (C7 da avaliação, 02/12/2026).
     const dicaDaMudanca = veioDeAudio ? '' : dicaDaConfirmacaoDaMudanca(lida.pergunta, contexto);
     const dicas = [dicaDoNumero, dicaDaMudanca].filter(Boolean).join('\n');
@@ -319,7 +326,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       executar: async (nome: string, entrada: unknown) => {
         if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
         if (!SO_LEEM.has(nome)) contextoVale = false;
-        const feito = await this.ferramentas.executar(nome, entrada, c);
+        const feito = await this.ferramentas.executar(nome, nome === 'mexer_no_pedido' ? horarioDaOpcaoEscolhida(entrada, escolhida) : entrada, c);
         const mandado = textoQueOSistemaMandou(feito?.dados);
         if (mandado) mandados.push(mandado);
         const dados: any = feito?.ok ? feito.dados : null;
@@ -378,11 +385,16 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
     const comOLink = porOLinkAnunciado(semEco, linkDaVez);
-    const respostaDaIa = tirarLinkRepetido(
+    // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
+    // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —
+    // na memória também, para o número seguinte achar a opção que o cliente viu.
+    const semLinkRepetido = tirarLinkRepetido(
       comOLink,
       vezes.map((v) => v.resposta),
-      perguntaDaVez,
+      escolhida ? `${perguntaDaVez}\n${escolhida}` : perguntaDaVez,
+      vezes.map((v) => v.pergunta),
     );
+    const respostaDaIa = tirarSobraDoMenu(tirarOpcoesSemSentido(semLinkRepetido), vezes[vezes.length - 1], escolhida);
     const soOPasso = !falha && mandados.length > 0 && !respostaDaIa.trim();
     // O mesmo menu da resposta anterior não sai de novo (A1/A2/A5/C2 da 6ª rodada) — só no envio: a memória guarda o menu, para o
     // número que o cliente mandar depois ainda achar a opção (`dicaDoNumeroDoMenu`).

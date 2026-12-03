@@ -178,6 +178,7 @@ import { guardarBaixaPendente } from './baixa-pendente';
 import { observarChamadasExternas } from '../../common/chamadas-externas';
 import { botoesDaPortaria, pedidoJaPago } from '../../common/aviso-da-portaria';
 import { sqlVistoCobreAlteracao } from '../../common/visto-do-kds';
+import { canalAvisaPeloWhatsapp, grupoDoCanal, type GrupoDoCanal } from '../../common/grupo-do-canal';
 import {
   ACOES_DO_CANAL,
   enviadoHaPouco,
@@ -2436,12 +2437,9 @@ export class DeliveryService {
 
   // ===== Hub "Retirada / Encomendas" (Fase 1, mig 132) =====
   // Grupo de origem do pedido: 'regem' (cardápio próprio) | 'integrado' | 'marketplace'.
-  private static grupoCanal(canal: string): 'regem' | 'integrado' | 'marketplace' | 'totem' {
-    const c = String(canal || '').toLowerCase();
-    if (c === 'totem' || c === 'gogem') return 'totem'; // pedido do totem (GoGeM)
-    if (['ifood', '99food', 'keeta'].includes(c)) return 'marketplace';
-    if (['anotaai', 'cardapio_web', 'delivery_direto', 'rappi'].includes(c)) return 'integrado';
-    return 'regem'; // cardapio, manual, balcao, n8n…
+  // A regra mora em `common/grupo-do-canal.ts` (o atendente usa a mesma sem importar o Delivery — 03/12/2026).
+  private static grupoCanal(canal: string): GrupoDoCanal {
+    return grupoDoCanal(canal);
   }
 
   /**
@@ -2449,7 +2447,7 @@ export class DeliveryService {
    * integrados têm o próprio contato com o cliente e não podem receber por aqui (o mesmo motivo do #391).
    */
   static podeAvisarPeloWhatsapp(canal: unknown): boolean {
-    return DeliveryService.grupoCanal(String(canal ?? '')) === 'regem';
+    return canalAvisaPeloWhatsapp(canal);
   }
 
   /**

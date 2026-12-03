@@ -180,6 +180,7 @@ import { cartaoDoCliente } from '../perfil-cliente/cartao-do-cliente';
 import { pagoNoPixOnline } from '../../common/prazo-estorno-pix';
 import { acompanharPedido, basePublicaDoApp, type Acompanhar } from '../whatsapp/acompanhar-pedido';
 import { entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
+import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { avisarEntregador } from '../../common/aviso-ao-entregador';
 import { uuidDeChave } from '../../common/id-deterministico';
 import {
@@ -789,7 +790,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ctx,
       menu,
       r,
-      `agendado para ${conf.quando.texto} (chega entre ${conf.quando.hora} e ${conf.quando.ate}); a cozinha começa às ${conf.comeca}` +
+      `agendado para ${conf.quando.texto} (chega entre ${conf.quando.hora} e ${conf.quando.ate})` +
+        // A hora em que a cozinha começa depende do tipo (a entrega tem mais preparo): sem "entrega ou retirada" ainda, não vai —
+        // o B11 da 10ª rodada (03/12/2026) ouviu "começa às 10:05" e, no registro da retirada, "às 10:25".
+        (tipo ? `; a cozinha começa às ${conf.comeca}` : '') +
         // "8 horas" numa loja que atende à noite (regra do dono, 28/11/2026): o atendente diz o horário ENTENDIDO.
         (conf.entendido
           ? `. O cliente disse ${conf.entendido.disse}; pelo horário de atendimento da loja, ficou ${conf.entendido.ficou} — diga ao cliente o horário entendido (ex.: "vou agendar para as ${conf.entendido.ficou}, no nosso horário de atendimento")`
@@ -1025,9 +1029,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       pausado: segurou,
       chamouEquipe: !!chamado,
       ...(chamado?.foraDoHorario ? { foraDoHorario: true, paraOCliente: chamado.paraOCliente ?? null } : {}),
+      // C13 da 10ª rodada (03/12/2026): o "Nunca diga que já cancelou…" ia junto da orientação e a IA o passou ao cliente
+      // ("então não diga à cozinha que já foi cancelado"). A orientação diz só o que falar; o "nunca" fica nas instruções.
       orientacao: segurou
-        ? `Diga que PEDIU para a cozinha segurar o pedido nº ${numero} e que passou o cancelamento para a equipe da loja, que responde aqui. Nunca diga que já cancelou nem que a cozinha parou.`
-        : `Diga que passou o pedido de cancelamento do nº ${numero} para a equipe da loja, que responde aqui. Nunca diga que já cancelou nem que a cozinha parou.`,
+        ? `Diga, com as suas palavras e com empatia (cancelar a essa altura é chato), que você PEDIU para a cozinha segurar o pedido nº ${numero} e que a equipe da loja confirma o cancelamento com ele por aqui.`
+        : `Diga, com as suas palavras e com empatia, que você passou o pedido de cancelamento do nº ${numero} para a equipe da loja, que confirma com ele por aqui.`,
     };
   }
 
@@ -1272,7 +1278,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const doEntregador = daLoja ? (await entregadorParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) : undefined;
       // O prazo da loja e o atraso (Q3 / C3, 30/11): a mesma conta do aviso automático de atraso (mig 347).
       const prazo = (await prazoParaOAcompanhar(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
-      return acompanharPedido(ped, { basePublica: basePublicaDoApp(), chegaPorVoltaDe: chega, totalDeParadas: total, prazo, ...(doEntregador ?? {}) });
+      // O aviso "chegando" (F6 da 10ª rodada, 03/12): sai sozinho só com o app do entregador ligado e em rota. Nunca rejeita.
+      const avisoDeChegada = (await avisoDeChegadaDosPedidos(this.db, tenantId, [ped])).get(String(ped.id)) ?? null;
+      return acompanharPedido(ped, {
+        basePublica: basePublicaDoApp(),
+        chegaPorVoltaDe: chega,
+        totalDeParadas: total,
+        prazo,
+        avisoDeChegada,
+        ...(doEntregador ?? {}),
+      });
     } catch (e: any) {
       this.logger.warn(`acompanhamento do pedido ${ped?.id ?? '?'} não montado: ${e?.message ?? e}`);
       return null;
@@ -4271,6 +4286,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(agendadoPara ? { agendadoPara } : {}),
       ...(descontos.length ? { descontos: descontos.map((d) => ({ rotulo: d.rotulo, valor: `−${reais(d.valor)}` })) } : {}),
       ...(ben.cupom ? { cupom: String(ben.cupom).toUpperCase() } : {}),
+      // B13 da 10ª rodada (03/12/2026): o desconto escolhido (cupom, prêmio, cashback) só entra na conta com os itens fechados;
+      // antes, o `total` ainda vem sem ele e o atendente disse "o total ainda aparece R$ 25,90" — e depois se corrigiu.
+      ...(!itensFechadosEProntos && (ben.cupom || ben.resgateId || ben.usarCashback === true)
+        ? { descontoEntraNoFechamento: 'O desconto escolhido entra no total quando o cliente fechar os itens: até lá, não fale do total nem diga que o desconto não entrou.' }
+        : {}),
       ...(ganho.valor > 0 ? { cashbackGanho: reais(ganho.valor) } : {}),
       ...(ganho.pontos > 0 ? { pontosGanhos: ganho.pontos } : {}),
       total: reais(total),

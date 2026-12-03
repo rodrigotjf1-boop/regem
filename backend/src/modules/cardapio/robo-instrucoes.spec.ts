@@ -56,6 +56,30 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f64 (03/12/2026) — a 10ª rodada da avaliação: o aviso "chegando" pelo avisoDeChegada (F6, o dono), a alergia com o cuidado
+  // primeiro (A6, aprovado pelo dono), a bandeira sem a equipe (A5), a insistência com a porta aberta (B10), o link recusado (F3),
+  // o desconto antes de fechar os itens e a pergunta aberta sem OPCOES (B13), o trio uma vez (B11).
+  it('.f64: aviso "chegando" só com o app do entregador; alergia com cuidado; bandeira sem a equipe; insistência e link recusado', () => {
+    expect(VERSAO_INSTRUCOES).toBe('2026-12-03.f64');
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('lamente de verdade (é chato para ele)');
+      expect(t).toContain('nunca só "posso ajudar em outra coisa?"');
+    }
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('pelo acompanhar.avisoDeChegada — vaiAvisar: "quando ele estiver chegando, você recebe um aviso aqui"');
+    expect(f2).toContain('semAviso ou sem o campo: nunca prometa aviso');
+    expect(f2).toContain('lojaAvisaQuandoChega = true');
+    expect(f2).toContain('comece com uma frase curta e sincera de cuidado com a pessoa');
+    expect(f2).toContain('na resposta sobre alergia, não fale de preço nem ofereça outro produto que ele não pediu');
+    expect(f2).toContain('A BANDEIRA do cartão ou do vale');
+    expect(f2).toContain('sem chamar nem oferecer a equipe para isso');
+    expect(f2).toContain('reconheça em poucas palavras ("Sem problema, faço o pedido por aqui com você")');
+    expect(f2).toContain('Com descontoEntraNoFechamento no pedido');
+    expect(f2).toContain('Pergunta aberta (o nome, o endereço, o que escrever na observação) vai SEM OPCOES');
+    expect(f2).toContain('se você JÁ ofereceu o trio ou o combo desse lanche antes nesta conversa, deixe essa sugestão de lado');
+  });
+
   // .f63 (03/12/2026) — a 9ª rodada da avaliação: o que já foi dito vai uma vez, o recusado não volta, a insistência recebe o
   // "não" uma vez (B10, A10, B4, E6, C16) — nos dois fluxos; o bairro ou "eu te passo a rua" pede a rua e o número já (B9) — só o 2.
   it('.f63: não repetir o que já disse nem o que o cliente recusou; o endereço oferecido é pedido antes do adicional', () => {
@@ -64,7 +88,8 @@ describe('instruções do robô', () => {
       const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
       expect(t).toContain('- O que você já disse nesta conversa vai UMA vez: a descrição e o preço de um produto, o endereço e o horário da loja');
       expect(t).toContain('O que o cliente recusou ("não quero retirar", "não quero juntar nada") não volta como opção.');
-      expect(t).toContain('diga o não uma vez, curto e com empatia, sem repetir a explicação nem as mesmas opções');
+      // .f64: o "com empatia" virou "lamente de verdade" antes do não (B10 da 10ª rodada).
+      expect(t).toContain('diga o não uma vez, curto, sem repetir a explicação nem as mesmas opções');
     }
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
     expect(f2).toContain('se ofereceu para mandar o endereço ("eu te passo a rua"): peça a rua e o número JÁ, nessa resposta, antes de adicional ou oferta');

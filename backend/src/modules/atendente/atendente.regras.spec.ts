@@ -27,6 +27,11 @@ import {
   textoQueOSistemaMandou,
   tirarLinkRepetido,
   tirarOEcoDoPasso,
+  horarioDaOpcaoEscolhida,
+  opcaoEscolhidaDoMenu,
+  RECUSA_O_LINK,
+  tirarOpcoesSemSentido,
+  tirarSobraDoMenu,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -258,6 +263,97 @@ describe('o link repetido (A10 da 9ª rodada, ERR-1254)', () => {
     expect(tirarLinkRepetido(CARDAPIO, [primeira], 'ok')).toBe(CARDAPIO);
     const soLinkComOpcoes = `Pelo cardápio: ${CARDAPIO}\nOPCOES: X-Bacon | X-Salada`;
     expect(tirarLinkRepetido(soLinkComOpcoes, [primeira], 'ok')).toBe(soLinkComOpcoes);
+  });
+});
+
+// A 10ª rodada da avaliação (03/12/2026): o que o Regem confere sozinho depois da IA.
+describe('a 10ª rodada: a opção escolhida, o link recusado, as opções sem sentido, a sobra do menu, o horário e o eco', () => {
+  const agora = new Date('2026-12-03T14:00:00Z');
+  const CARDAPIO = 'https://app.dmsregem.com/c/aval-c1924fdc-e24f';
+  const vez = (resposta: string, pergunta = 'x', min = 2) => ({ pergunta, resposta, consultas: [], hora: '10:58', em: new Date(agora.getTime() - min * 60_000) });
+
+  it('a opção que o número escolhe — sozinho, no fim ("vou de 2") e depois do fim de uma frase ("…então. 1", A8)', () => {
+    const menu = vez('A loja fica na Avenida das Palmeiras, 500.\nOPCOES: Ver o cardápio | Só queria o endereço');
+    expect(opcaoEscolhidaDoMenu('1', menu, agora)).toBe('Ver o cardápio');
+    expect(opcaoEscolhidaDoMenu('Ok, obrigado! Vou ver o cardápio então. 1', menu, agora)).toBe('Ver o cardápio');
+    expect(dicaDoNumeroDoMenu('Ok, obrigado! Vou ver o cardápio então. 1', menu, agora)).toContain('"Ver o cardápio"');
+    // depois de vírgula, não (pode ser a quantidade); número fora do menu, menu antigo ou sem menu: nada
+    for (const t of ['um x-bacon, 2', '3', 'quero 2']) expect([t, opcaoEscolhidaDoMenu(t, menu, agora)]).toEqual([t, null]);
+    expect(opcaoEscolhidaDoMenu('1', vez(menu.resposta, 'x', 40), agora)).toBeNull();
+    expect(opcaoEscolhidaDoMenu('1', vez('Oi! Tudo bem?'), agora)).toBeNull();
+  });
+
+  it('o link: o "1" de "Ver cardápio" pede; a recusa do link vale na conversa toda — só o pedido do link mesmo traz de novo (A11, F3)', () => {
+    const r = `Este é o cardápio completo agora. Se quiser, o link do cardápio online é este: ${CARDAPIO}?u=b7VOUD4f`;
+    const primeira = `Aqui está o cardápio online.\n${CARDAPIO}?u=b7VOUD4f`;
+    // sem recusa, "cardápio" pede o link (como antes)
+    expect(tirarLinkRepetido(r, [primeira], 'quero ver o cardápio completo')).toBe(r);
+    // depois de "não consegui abrir o link", "o cardápio completo" é a lista: o link já mandado sai
+    const recusou = ['me manda o cardápio', 'Ah, entendi! Mas você pode me mandar a lista aqui mesmo? Não consegui abrir o link agora.'];
+    expect(tirarLinkRepetido(`Bebidas: Coca lata.\n${r}`, [primeira], 'quero ver o cardápio completo', recusou)).toBe(
+      'Bebidas: Coca lata.\nEste é o cardápio completo agora.',
+    );
+    // …mas o pedido do link mesmo traz
+    expect(tirarLinkRepetido(r, [primeira], 'manda o link de novo', recusou)).toBe(r);
+    // a mensagem que recusa não pede (mesmo falando de link); "não consegui abrir, manda de novo" pede
+    expect(tirarLinkRepetido(`Claro!\n${r}`, [primeira], 'não gosto de abrir link, monta aqui')).toBe('Claro!\nEste é o cardápio completo agora.');
+    expect(tirarLinkRepetido(r, [primeira], 'não consegui abrir o link, manda de novo?')).toBe(r);
+    // a opção escolhida pelo número vai junto da pergunta: o "1" de "Ver cardápio" pede o link
+    expect(tirarLinkRepetido(r, [primeira], '1\nVer cardápio')).toBe(r);
+    for (const t of ['não consegui abrir o link', 'não gosto de abrir link', 'Prefiro fazer o pedido por aqui mesmo, sem o link', 'não quero link'])
+      expect([t, RECUSA_O_LINK.test(t)]).toEqual([t, true]);
+    for (const t of ['me manda o link', 'o link não abriu', 'quero ver o cardápio']) expect([t, RECUSA_O_LINK.test(t)]).toEqual([t, false]);
+  });
+
+  it('as opções sem sentido: abrir o cardápio com o link na mesma mensagem (A11) e a opção que não é escolha (B13)', () => {
+    const comLink = `Aqui está o cardápio online.\n${CARDAPIO}\n\nOPCOES: Ver cardápio | Quero ajuda com um produto`;
+    expect(tirarOpcoesSemSentido(comLink)).toBe(`Aqui está o cardápio online.\n${CARDAPIO}\n\nOPCOES: Quero ajuda com um produto`);
+    expect(tirarOpcoesSemSentido(`Por aqui 👇\n${CARDAPIO}\nOPCOES: Ver o cardápio`)).toBe(`Por aqui 👇\n${CARDAPIO}`);
+    // sem link na mensagem, "Ver o cardápio" é uma escolha de verdade
+    const semLink = 'Posso te mandar o cardápio.\nOPCOES: Ver o cardápio | Só queria o endereço';
+    expect(tirarOpcoesSemSentido(semLink)).toBe(semLink);
+    // "Vou pelo link" é escolha (o cliente decide entre montar aqui ou pelo link)
+    const decide = `Pode montar aqui ou pelo link:\n${CARDAPIO}\nOPCOES: Sim, monta pra mim | Vou pelo link`;
+    expect(tirarOpcoesSemSentido(decide)).toBe(decide);
+    expect(tirarOpcoesSemSentido('Qual é o seu nome para o pedido?\n\nOPCOES: Não tenho outras opções')).toBe('Qual é o seu nome para o pedido?');
+  });
+
+  it('a sobra do menu escolhido: o menu de UMA opção que sobrou do anterior sai (A8); a conversa que segue com mais opções fica', () => {
+    const antes = vez('A loja fica na Avenida das Palmeiras, 500.\nOPCOES: Ver o cardápio | Só queria o endereço');
+    const r = `Aqui está o cardápio.\n${CARDAPIO}\n\nOPCOES: Só queria o endereço`;
+    expect(tirarSobraDoMenu(r, antes, 'Ver o cardápio')).toBe(`Aqui está o cardápio.\n${CARDAPIO}`);
+    expect(tirarSobraDoMenu(r, antes, null)).toBe(r);
+    const adicionais = vez('Quer algo no X-Bacon?\nOPCOES: Bacon extra | Cheddar | Pôr observação | Não, obrigado');
+    const segue = 'Anotado o bacon extra. Mais algum?\nOPCOES: Cheddar | Pôr observação | Não, obrigado';
+    expect(tirarSobraDoMenu(segue, adicionais, 'Bacon extra')).toBe(segue);
+    // uma opção NOVA (não estava no menu anterior) fica
+    const nova = 'Certo!\nOPCOES: Quero o Trio';
+    expect(tirarSobraDoMenu(nova, antes, 'Ver o cardápio')).toBe(nova);
+  });
+
+  it('o horário escolhido pelo número vai como o Regem ofereceu (B11): a mesma hora ou nenhuma; hora diferente, como veio', () => {
+    const op = 'Amanhã 10:45 da manhã';
+    expect(horarioDaOpcaoEscolhida({ acao: 'agendar', observacao: 'amanhã 10:45' }, op)).toEqual({ acao: 'agendar', observacao: op });
+    expect(horarioDaOpcaoEscolhida({ acao: 'pedido_horario', observacao: '' }, op)).toEqual({ acao: 'pedido_horario', observacao: op });
+    expect(horarioDaOpcaoEscolhida({ acao: 'agendar', observacao: 'amanhã 10h45' }, op)).toEqual({ acao: 'agendar', observacao: op });
+    const outra = { acao: 'agendar', observacao: 'amanhã 22:45' };
+    expect(horarioDaOpcaoEscolhida(outra, op)).toBe(outra);
+    const naoEhHorario = { acao: 'adicionar', produto: 'X-Bacon' };
+    expect(horarioDaOpcaoEscolhida(naoEhHorario, op)).toBe(naoEhHorario);
+    const semHora = { acao: 'agendar', observacao: 'amanhã 10:45' };
+    expect(horarioDaOpcaoEscolhida(semHora, 'Retirar na loja')).toBe(semHora);
+    expect(horarioDaOpcaoEscolhida(semHora, null)).toBe(semHora);
+  });
+
+  it('o eco depois do resumo com o nome do cliente e o "anotei" (F3 e A11)', () => {
+    const resumo =
+      '🧾 *Confere o seu pedido:*\n\n*1x X-Bacon* — R$ 25,90\n\n💰 *Total: R$ 25,90*\n\n🏪 *Retirada na loja*\n\n💳 *Pagamento*\nCartão na retirada (maquininha)\nSem troco';
+    expect(tirarOEcoDoPasso('Anotado, Carlos: pagamento no cartão, na maquininha, quando você retirar.', [resumo])).toBe('');
+    expect(tirarOEcoDoPasso('Pronto, Marina, anotei sem troco.', [resumo])).toBe('');
+    // o que é novo fica (o "Anotado, Carlos!" sozinho só confirma — já saía) — e o nome só sai logo depois de uma confirmação
+    expect(tirarOEcoDoPasso('Anotado, Carlos! A loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('A loja fecha às 23h, dá tempo de buscar.');
+    expect(tirarOEcoDoPasso('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.');
+    expect(tirarOEcoDoPasso('Marina, a loja fecha às 23h.', [resumo])).toBe('Marina, a loja fecha às 23h.');
   });
 });
 

@@ -42,7 +42,30 @@ describe('o acompanhamento do pedido para o atendente', () => {
       chamarAEquipe: false,
       lojaAvisouOAtraso: false,
       avisaSozinhoSeAtrasar: false,
+      // Sem a leitura do aviso "chegando" (não veio): null — o atendente não promete.
+      avisoDeChegada: null,
     });
+  });
+
+  // F6 da 10ª rodada (03/12/2026): o aviso "chegando" só na entrega da LOJA e só se bate com a situação de agora.
+  it('o aviso "chegando": só na entrega da loja; "vai avisar"/"já avisado" só no que saiu, "quando sair" só no que não saiu', () => {
+    const vai = { situacao: 'vaiAvisar' as const, minutosAntes: 3 };
+    const quando = { situacao: 'quandoSair' as const, minutosAntes: null };
+    const sem = { situacao: 'semAviso' as const, minutosAntes: null };
+    const saiu = { status: 'despachado', tipo: 'entrega', canal: 'cardapio' };
+    const cozinha = { status: 'confirmado', tipo: 'entrega', canal: 'cardapio' };
+    const aviso = (p: any, a: any) => acompanharPedido(p, { basePublica: BASE, avisoDeChegada: a })!.avisoDeChegada;
+    expect(aviso(saiu, vai)).toEqual(vai);
+    expect(aviso(saiu, { situacao: 'jaAvisado', minutosAntes: null })).toEqual({ situacao: 'jaAvisado', minutosAntes: null });
+    expect(aviso(cozinha, quando)).toEqual(quando);
+    expect(aviso(saiu, sem)).toEqual(sem);
+    expect(aviso(cozinha, sem)).toEqual(sem);
+    // não bate com a situação de agora (a leitura é de um instante antes): não promete
+    expect(aviso(cozinha, vai)).toBeNull();
+    expect(aviso(saiu, quando)).toBeNull();
+    // retirada e a entrega da plataforma: nunca, mesmo que venha
+    expect(aviso({ status: 'despachado', tipo: 'retirada', canal: 'cardapio' }, vai)).toBeNull();
+    expect(aviso({ status: 'despachado', tipo: 'entrega', canal: 'ifood', raw: { delivery: { deliveredBy: 'IFOOD' } } }, vai)).toBeNull();
   });
 
   // Q3 / C3 (30/11/2026 — "cadê meu pedido?" com o pedido ainda na loja): até quando a loja prometeu, quanto passou e quando
