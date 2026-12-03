@@ -295,6 +295,24 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     ouve "sem problema, faço por aqui com você" e não recebe o link de novo (F3).
   - **Ficou para olhar:** a "cara de formulário" das conferências de mudança (C4, C5, C6, C14, F5, com 8) espera o "pode" do
     dono, porque mexe nos modelos que ele aprovou.
+  - **A "cara de formulário" — aprovada pelo dono em 03/12/2026 ("2 pode"), instruções .f65, ERR-1267:** a IA escreve UMA
+    frase curta, com as palavras dela, que vai EM CIMA da conferência da mudança, na mesma mensagem (ex.: o cliente pede para não
+    buzinar porque o bebê dorme → "Claro, Marina! Com o bebê dormindo, o entregador não buzina", e embaixo o bloco de sempre). O
+    bloco, os botões e a ordem ficam como estão. Como: a `mexer_no_pedido` ganhou o campo `abertura`; nas ações que mandam a
+    conferência na hora (pôr, tirar, trocar, observação para o entregador, forma de pagar, virar retirada) o Regem confere a
+    frase (`aberturaDaConferencia`: até 120 letras, sem número, valor, pergunta, link, OPCOES nem cozinha — o que a conferência
+    e a linha da trava já mostram) e a põe em cima com uma linha em branco. Frase vazia ou fora da regra: o bloco vai sozinho,
+    como antes. Endereço e "virar entrega" pedem o endereço antes; a conferência deles vem pela `definir_entrega`, sem a frase.
+    A pergunta do troco, quando é a primeira mensagem da mudança, também leva a frase; a conferência que vem depois do troco,
+    não (não repete). O n8n não manda o campo: nada muda lá. No mesmo trabalho (LIC-758 de novo), três orientações que vão junto
+    do dado perderam a frase proibida escrita: a da trava ("…a cozinha parou"), a do agendar ("…já passou… é de manhã") e a do
+    cancelamento em rota sem o app ("…avisou o entregador"). **Divergência com o protótipo:** `mockups/regem-alteracao-pedido.html`
+    e `mockups/regem-pedido-em-alteracao.html` mostram o bloco sem a frase em cima — a decisão do dono vale; o protótipo fica
+    como referência do bloco. **A conferir na 12ª rodada:** a nota de C4, C5, C6 e C14 e se a frase sai natural.
+    **Ficou para olhar (sem evidência de dano ainda):** outras orientações com "não diga…/nunca diga…" fora do
+    `robo-pedido.service.ts` (`situacao-da-loja.ts`, `cardapio.service.ts` nos horários, `atendente.regras.ts`,
+    `assuntos-do-atendente.ts`, `robo-consultas.ts`) — algumas foram correções pedidas pelo dono; mudar só com um caso que mostre
+    a frase passando ao cliente.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

@@ -59,8 +59,22 @@ describe('instruções do robô', () => {
   // .f64 (03/12/2026) — a 10ª rodada da avaliação: o aviso "chegando" pelo avisoDeChegada (F6, o dono), a alergia com o cuidado
   // primeiro (A6, aprovado pelo dono), a bandeira sem a equipe (A5), a insistência com a porta aberta (B10), o link recusado (F3),
   // o desconto antes de fechar os itens e a pergunta aberta sem OPCOES (B13), o trio uma vez (B11).
+  // .f65 (03/12/2026) — aprovado pelo dono ("cara de formulário"): a frase da IA vai no campo abertura da mexer_no_pedido, em
+  // cima da conferência da mudança; a resposta continua vazia. Só no fluxo 2 (o 1 não muda pedido feito).
+  it('.f65: a frase antes da conferência da mudança vai no campo abertura, sem número, valor, pergunta nem link', () => {
+    expect(VERSAO_INSTRUCOES).toBe('2026-12-03.f65');
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('A SUA FRASE ANTES DA CONFERÊNCIA: em pedido_por, pedido_tirar, pedido_trocar, pedido_observacao, pedido_pagamento e pedido_virar_retirada');
+    expect(f2).toContain('mande no campo abertura da mexer_no_pedido (quando ela tiver esse campo) UMA frase curta e calorosa');
+    expect(f2).toContain('nada de número, valor, item, pergunta ou link (a conferência já mostra). A sua resposta continua vazia.');
+    // A regra antiga continua: a IA não escreve a conferência na resposta.
+    expect(f2).toContain('NÃO repita a conferência, NÃO ponha OPCOES e não escreva nada sobre ela');
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    expect(f1).not.toContain('campo abertura');
+  });
+
   it('.f64: aviso "chegando" só com o app do entregador; alergia com cuidado; bandeira sem a equipe; insistência e link recusado', () => {
-    expect(VERSAO_INSTRUCOES).toBe('2026-12-03.f64');
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f64').toBe(true);
     for (const fluxo of ['1', '2']) {
       const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
       expect(t).toContain('lamente de verdade (é chato para ele)');

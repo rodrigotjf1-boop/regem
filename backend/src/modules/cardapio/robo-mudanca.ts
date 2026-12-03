@@ -708,6 +708,38 @@ export const ACOES_DA_MUDANCA = {
   desistir: ['desistir_da_mudanca', 'deixar_como_estava', 'cancelar_mudanca', 'nao_alterar'],
 };
 
+/**
+ * A LINHA DA IA ANTES DA CONFERÊNCIA (o dono aprovou em 03/12/2026 — a "cara de formulário" da 10ª rodada: C4, C5, C6, C14 com
+ * nota 8, "sem reconhecer o pedido"). Na mudança do pedido já feito, a IA manda em `abertura` UMA frase curta dela que reconhece
+ * o que o cliente pediu ("Claro, Marina! Com o bebê dormindo, o entregador não buzina.") e o Regem a põe ANTES do bloco fixo da
+ * conferência — os dados, os botões e a ordem ficam como aprovados. O bloco é a fonte do que muda: a frase não leva número
+ * (item, valor, hora, nº do pedido), pergunta (quem pergunta são os botões), link, "R$" nem a cozinha (a trava só vale em parte
+ * das mudanças, e a linha dela já está no bloco). Fora disso — ou vazia, o "não disse" da ferramenta (V134) —, o bloco sai
+ * sozinho, como antes. Só nas ações que mandam a conferência na mesma chamada (o endereço e o "virar entrega" pedem o endereço
+ * antes, pelo `definir_entrega`).
+ */
+export const ACOES_COM_ABERTURA: readonly string[] = [
+  ...ACOES_DA_MUDANCA.por,
+  ...ACOES_DA_MUDANCA.tirar,
+  ...ACOES_DA_MUDANCA.trocar,
+  ...ACOES_DA_MUDANCA.obs,
+  ...ACOES_DA_MUDANCA.forma,
+  ...ACOES_DA_MUDANCA.retirada,
+];
+export const MAX_LETRAS_DA_ABERTURA = 120;
+const FORA_DA_ABERTURA = /\d|\?|R\$|https?:|www\.|OPCOES|cozinha/iu;
+
+/** A frase da IA que vai antes da conferência, conferida — `null` quando não serve (o bloco sai sozinho). */
+export function aberturaDaConferencia(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/\s+/g, ' ').trim();
+  if (t.length < 2 || t.length > MAX_LETRAS_DA_ABERTURA || FORA_DA_ABERTURA.test(t)) return null;
+  return t;
+}
+
+/** O texto que sai: a frase da IA, uma linha em branco e o bloco da conferência; sem frase, o bloco como era. */
+export const comAbertura = (abertura: string | null | undefined, texto: string): string => (abertura ? `${abertura}\n\n${texto}` : texto);
+
 /** A mudança da conversa (a coluna jsonb) — o que não tem a forma certa conta como nenhuma. */
 export function lerMudanca(v: unknown): MudancaDoRobo | null {
   const m = v as MudancaDoRobo | null;

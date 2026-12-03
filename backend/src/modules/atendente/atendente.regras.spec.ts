@@ -653,7 +653,12 @@ describe('as ferramentas', () => {
     });
     expect(pedidoDaFerramenta('mexer_no_pedido', { acao: 'adicionar', produto: 'x-bacon', quantidade: '2' }, c)).toMatchObject({
       rota: 'itens',
-      corpo: { acao: 'adicionar', produto: 'x-bacon', quantidade: 2, linha: 0, adicionais: '' },
+      corpo: { acao: 'adicionar', produto: 'x-bacon', quantidade: 2, linha: 0, adicionais: '', abertura: '' },
+    });
+    // A frase da IA antes da conferência da mudança (03/12/2026) vai como veio; quem confere e corta é o Regem.
+    expect(pedidoDaFerramenta('mexer_no_pedido', { acao: 'pedido_observacao', observacao: 'não buzinar', abertura: 'Claro, Ana!' }, c)).toMatchObject({
+      rota: 'itens',
+      corpo: { acao: 'pedido_observacao', observacao: 'não buzinar', abertura: 'Claro, Ana!' },
     });
     expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({ rota: 'pedidos', query: { instancia: 'inst', phoneNumberId: '', telefone: c.de } });
     expect(pedidoDaFerramenta('apagar_tudo', {}, c)).toBeNull();
