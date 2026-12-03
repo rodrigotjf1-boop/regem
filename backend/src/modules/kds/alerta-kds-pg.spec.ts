@@ -126,6 +126,69 @@ descrever('avisos do KDS guardados e o Farol (Postgres)', () => {
     expect(await svc.ciente(T, daEmpresa.id, { nome: 'Da loja 2' }, null, U2)).toMatchObject({ ok: true, jaEstava: false });
   });
 
+  // KDS-R1-47 (auditoria do KDS, rodada 1 de 03/12/2026): o aviso "até o Ciente" foi a duas telas com a gravação INICIAL
+  // falhando; o banco voltou e a tela A deu o Ciente. Antes: 404, a tela A dizia "Ciente" e tirava o aviso, a B seguia com ele
+  // e nenhuma confirmação ficava gravada. Agora o Ciente grava o aviso, registra a confirmação e avisa as outras telas.
+  // `insert` que falha nas primeiras `n` vezes (a conexão caiu), o resto do banco de verdade.
+  const comInsertFalhando = (n: number) => {
+    let falhar = n;
+    return new Proxy(db, {
+      get(alvo: any, prop: string | symbol) {
+        if (prop === 'insert' && falhar > 0) {
+          falhar--;
+          return () => {
+            throw new Error('conexão com o banco perdida (simulada)');
+          };
+        }
+        const v = Reflect.get(alvo, prop);
+        return typeof v === 'function' ? v.bind(alvo) : v;
+      },
+    });
+  };
+
+  it('KDS-R1-47: o aviso que foi às telas sem ficar guardado — o Ciente grava o aviso e a confirmação, e avisa as outras telas', async () => {
+    const s = new AlertaKdsService(comInsertFalhando(1), emissor);
+    const r = await s.guardarEMostrar({ tenantId: T, unidadeId: U1, titulo: 'Fogo na chapa', fica: true, prioridade: 'danger', tipo: 'farol' });
+    expect(r.situacao).toBe('sem_gravar');
+    expect(mostrados()).toHaveLength(1); // foi às telas mesmo sem o banco (as duas telas o receberam)
+    expect(await q(`select 1 from alerta_kds where id = $1`, [r.aviso.id])).toHaveLength(0);
+    limpar();
+    // outra empresa não grava nem confirma o aviso de quem não é dela
+    await expect(s.ciente(T2, r.aviso.id, { nome: 'Outra empresa' })).rejects.toThrow('Aviso não encontrado.');
+    expect(await q(`select 1 from alerta_kds where id = $1`, [r.aviso.id])).toHaveLength(0);
+    // a tela A dá o Ciente com o banco de volta: a confirmação fica GRAVADA e vai às outras telas (a B tira o aviso)
+    const KDS_A = randomUUID();
+    expect(await s.ciente(T, r.aviso.id, { id: null, nome: 'Tela A' }, KDS_A, U1)).toMatchObject({ ok: true, por: 'Tela A', jaEstava: false });
+    expect(emitidos).toEqual([{ nome: 'kds.alerta.ciente', dado: { tenantId: T, unidadeId: U1, id: r.aviso.id, por: 'Tela A' } }]);
+    const [l] = await q(`select ciente_por_nome, ciente_kds_id, fica, tipo, titulo, criado_em from alerta_kds where id = $1`, [r.aviso.id]);
+    expect(l).toMatchObject({ ciente_por_nome: 'Tela A', ciente_kds_id: KDS_A, fica: true, tipo: 'farol', titulo: 'Fogo na chapa' });
+    expect(new Date(l.criado_em).toISOString()).toBe(r.aviso.em); // a hora em que ele foi às telas
+    // a tela B (o segundo toque) recebe quem deu primeiro, sem gravar por cima nem avisar de novo
+    expect(await s.ciente(T, r.aviso.id, { nome: 'Tela B' }, null, U1)).toMatchObject({ ok: true, por: 'Tela A', jaEstava: true });
+    expect(emitidos).toHaveLength(1);
+  });
+
+  it('KDS-R1-47: com o banco ainda fora o Ciente responde 503 e não avisa ninguém; a volta de tempo em tempo grava o aviso', async () => {
+    const s = new AlertaKdsService(comInsertFalhando(2), emissor); // a gravação inicial e a do Ciente falham
+    const r = await s.guardarEMostrar({ tenantId: T, unidadeId: U1, titulo: 'Gás vazando', fica: true, prioridade: 'danger' });
+    expect(r.situacao).toBe('sem_gravar');
+    limpar();
+    await expect(s.ciente(T, r.aviso.id, { nome: 'Tela A' }, null, U1)).rejects.toMatchObject({ status: 503 });
+    expect(emitidos).toEqual([]); // nada foi registrado: nenhuma tela tira o aviso
+    expect(await q(`select 1 from alerta_kds where id = $1`, [r.aviso.id])).toHaveLength(0);
+    // o banco voltou: a volta de tempo em tempo grava o aviso (com a hora em que foi às telas) — volta à tela recarregada
+    await s.regravarNaoGuardados();
+    const [l] = await q(`select criado_em, ciente_em from alerta_kds where id = $1`, [r.aviso.id]);
+    expect(new Date(l.criado_em).toISOString()).toBe(r.aviso.em);
+    expect(l.ciente_em).toBeNull();
+    expect((await s.pendentes(T, U1)).map((a) => a.id)).toContain(r.aviso.id);
+    expect(await s.ciente(T, r.aviso.id, { nome: 'Tela A' }, null, U1)).toMatchObject({ ok: true, por: 'Tela A', jaEstava: false });
+    expect(emitidos.map((e) => e.nome)).toEqual(['kds.alerta.ciente']);
+    // a volta seguinte não tem mais nada a gravar; o aviso que este servidor nunca mostrou continua "não encontrado"
+    await s.regravarNaoGuardados();
+    await expect(s.ciente(T, randomUUID(), { nome: 'X' }, null, U1)).rejects.toThrow('Aviso não encontrado.');
+  });
+
   it('a tela recarregada recupera o urgente sem "Ciente": 12 h, a loja dela (e a empresa inteira), o lado dela', async () => {
     const id = async (o: any) => (await svc.guardarEMostrar({ tenantId: T, titulo: 'p', ...o })).aviso.id;
     const fica = await id({ unidadeId: U1, fica: true, titulo: 'fica U1' });

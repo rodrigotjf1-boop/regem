@@ -143,6 +143,7 @@ describe('quem configura e quem libera a tela', () => {
     const service = {
       filaKds: async () => ({ pedidos: [], cores: null }),
       aberturaDoAparelho: async (t: string, id: string) => (pedidas.push([t, id]), abertura),
+      avisosDoAparelho: async () => null,
     } as any;
     const kds = { tenantId: 'T', unidadeId: 'U', equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa' } as any;
     const r: any = await new ProducaoAparelhoController(service, {} as any).fila(kds, undefined, { ip: '10.0.0.2' });

@@ -47,8 +47,12 @@ import {
   resultadoDoCiente,
   avisoDoFinalizar,
   leituraNoLimite,
-  destinoDoAlertaAoVivo,
+  avisosDaFilaDoAparelho,
+  decidirAvisoAoVivo,
+  semOsTiposDesligados,
   efeitoDoCiente,
+  efeitoDoCienteDoAviso,
+  textoDoCienteDoAviso,
   horaNaLoja,
   cartaoDaSenha,
   cartaoNaTela,
@@ -76,7 +80,15 @@ import {
   type FormaUso,
   type PrioridadeKds,
 } from '@/lib/kds-fila';
-import { agendarReposicao, escopoDaFila, filaNaTela } from '@/lib/kds-tela';
+import {
+  agendarReposicao,
+  escopoDaFila,
+  falhaDaFilaVale,
+  filaNaTela,
+  novoControleDaFila,
+  pedirLeituraDaFila,
+  respostaDaFilaVale,
+} from '@/lib/kds-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -102,6 +114,8 @@ type Alerta = {
   cartaoId?: string; // o pedido alterado: o "Visto" do rodapé é o mesmo do cartão
   // Veio do servidor e está GUARDADO (mig 412): o "Ciente" daqui vai ao servidor e sai das outras telas também.
   servidor?: boolean;
+  // O tipo do aviso guardado (loja, farol, gestão…): a tela que deixou de receber o tipo o tira do rodapé (KDS-R1-49).
+  tipo?: string;
 };
 
 // ── Fase C: filtros ricos (aninhados por canal) ──────────────────────────────
@@ -183,6 +197,7 @@ function alertaDoServidor(a: any): Alerta {
     ciente: prioridade === 'danger' || a.fica === true,
     origem: ORIGEM_DO_AVISO[String(a.tipo)] ?? 'Alertas da loja',
     servidor: true,
+    tipo: typeof a.tipo === 'string' && a.tipo ? a.tipo : 'loja',
   };
 }
 
@@ -236,6 +251,8 @@ export default function KdsPage() {
   const [telasLidas, setTelasLidas] = useState(false);
   // Como esta tela abre (mig 547), para o KDS físico: vem junto da fila do aparelho (`undefined` = a fila ainda não voltou).
   const [aberturaDoAparelho, setAberturaDoAparelho] = useState<AberturaDoKds | null | undefined>(undefined);
+  // Os tipos de aviso que o KDS físico recebe (KDS-R1-49): vêm junto da fila do aparelho (null = servidor antigo, o padrão).
+  const [avisosDoAparelho, setAvisosDoAparelho] = useState<AvisosDoKds | null>(null);
   // Quem está logado é gerente ou presidente: muda as opções configuradas sem pedir senha (lido depois de montar — V35).
   const [souGestor, setSouGestor] = useState(false);
   const [pedindoSenha, setPedindoSenha] = useState(false); // o diálogo "Liberar com a senha do gerente"
@@ -376,7 +393,9 @@ export default function KdsPage() {
   const mudoRef = useRef(mudo);
   mudoRef.current = mudo;
   const pedidosRef = useRef<any[]>([]); // a lista desta tela (cartões ou, no despacho, pedidos) — atribuída abaixo
-  const filaSeq = useRef(0); // número da leitura mais nova da fila: resposta de leitura velha que chega depois não vale
+  // As leituras da fila (KDS-R1-41): a resposta entra se é mais nova que a última APLICADA no mesmo escopo; trocar de escopo
+  // ou de credencial é uma barreira (`lib/kds-tela.ts`).
+  const filaCtl = useRef(novoControleDaFila());
   const setorRef = useRef(setorSel);
   setorRef.current = setorSel;
   const canalRef = useRef(canal);
@@ -646,6 +665,9 @@ export default function KdsPage() {
   const recuperarPendentes = useCallback(async () => {
     const aparelho = getToken() ? null : tokenDoAparelho();
     if (!getToken() && !aparelho) return;
+    // KDS-R1-49: o KDS físico só sabe os TIPOS que recebe quando a 1ª leitura da fila volta — antes disso pedia os do padrão
+    // (o do Farol vinha numa estação que não o recebe; o de Gestão, ligado nela, não). A 1ª leitura chama esta de novo.
+    if (aparelho && !aparelhoIdentificadoRef.current) return;
     // KDS-R1-23: só a leitura mais nova vale, e ela CONCILIA o rodapé (`conciliarPendentes`): o aviso que levou "Ciente"
     // noutra tela sai, e a leitura antiga que volta depois do evento do Ciente não o traz de volta.
     const seq = ++pendentesSeq.current;
@@ -698,10 +720,12 @@ export default function KdsPage() {
     // token no servidor. Antes a fila exigia pessoa logada e a tela com o token ficava "online" e vazia para sempre.
     const aparelho = getToken() ? null : tokenDoAparelho();
     if (!getToken() && !aparelho) return null;
-    const seq = ++filaSeq.current;
     const despacho = !aparelho && despachoRef.current && !!kdsRef.current;
     // De QUAL escopo é esta leitura (KDS-R4-07): o mesmo cálculo que a tela usa para decidir se a lista vale.
     const escopo = escopoDaFila({ aparelho: !!aparelho, despacho, kds: kdsRef.current, setor: setorRef.current, canal: canalRef.current });
+    // KDS-R1-41: o número desta leitura; o escopo e a credencial dela formam a barreira (outra estação, outro canal, outro
+    // token: as leituras de antes não pintam mais nada, nem o erro).
+    const seq = pedirLeituraDaFila(filaCtl.current, `${escopo}#${aparelho ? `aparelho:${aparelho}` : 'sessao'}`);
     try {
       const enviadoEm = Date.now();
       // O despacho lê o pedido inteiro, com o andamento de cada estação; os outros KDS, os cartões deles.
@@ -712,9 +736,10 @@ export default function KdsPage() {
           : await api.producaoFila(setorRef.current || undefined, undefined, canalRef.current, kdsRef.current || undefined);
       // O relógio do servidor (KDS-R1-20): a amostra desta ida e volta, se for melhor que a guardada.
       relogioRef.current = melhorAmostra(relogioRef.current, amostraDoRelogio(r?.agora, enviadoEm, Date.now()));
-      // Uma leitura mais nova já saiu (trocou o KDS, o canal ou chegou outro aviso): esta resposta atrasada não vale —
-      // senão a fila de antes podia cobrir a de agora.
-      if (seq !== filaSeq.current) return null;
+      // A tela já mostra uma resposta mais nova (esta chegou atrasada) ou a estação/canal/credencial mudou depois que esta
+      // leitura saiu: não vale — senão a fila de antes cobria a de agora. Uma leitura mais nova ainda EM VOO não impede esta
+      // de entrar (KDS-R1-41: com um aviso atrás do outro, toda resposta tinha uma mais nova em voo e nenhuma pintava).
+      if (!respostaDaFilaVale(filaCtl.current, seq)) return null;
       const lista = r.pedidos ?? [];
       if (despacho) setPedidosDespacho(lista);
       else setPedidos(lista);
@@ -727,12 +752,26 @@ export default function KdsPage() {
         // Como esta tela abre (mig 547): o servidor manda junto da fila (ausente = servidor de loja ainda sem a função).
         const ab = lerAbertura(null, a?.abertura);
         setAberturaDoAparelho((antes) => (antes !== undefined && JSON.stringify(antes) === JSON.stringify(ab) ? antes : ab));
-        // A 1ª leitura voltou: os alertas direcionados que chegaram antes dela seguem agora a regra de sempre (rodada 3).
-        if (!aparelhoIdentificadoRef.current) {
+        // Os tipos de aviso DESTE KDS (KDS-R1-49), os mesmos da pessoa logada nesta estação: valem já (na ref, antes de soltar
+        // os avisos que esperavam) e no próximo desenho. Servidor antigo (sem o campo): o padrão, como antes.
+        const avisosLidos = avisosDaFilaDoAparelho(a?.avisos);
+        const tiposAgora = avisosLidos ?? avisosPadrao(null);
+        const primeira = !aparelhoIdentificadoRef.current;
+        const tiposMudaram = JSON.stringify(tiposAgora) !== JSON.stringify(avisosRef.current);
+        avisosRef.current = tiposAgora;
+        setAvisosDoAparelho((antes) => (JSON.stringify(antes) === JSON.stringify(avisosLidos) ? antes : avisosLidos));
+        // A 1ª leitura voltou: os avisos que chegaram antes dela seguem agora a regra de sempre, com os tipos desta estação.
+        if (primeira) {
           aparelhoIdentificadoRef.current = true;
           const esperando = alertasEsperandoRef.current;
           alertasEsperandoRef.current = [];
           for (const x of esperando) receberAlertaRef.current?.(x);
+        }
+        // Soube os tipos agora, ou a estação foi reconfigurada (`kds:telas` relê a fila): o rodapé larga o tipo que esta tela
+        // não recebe mais e os pendentes são lidos de novo com os tipos de agora.
+        if (primeira || tiposMudaram) {
+          setAlertas((prev) => semOsTiposDesligados(prev, tiposAgora));
+          void recuperarPendentes();
         }
         const novo: AparelhoDoKds | null =
           a && typeof a.nome === 'string' ? { nome: a.nome, ip: typeof a.ip === 'string' && a.ip ? a.ip : null } : null;
@@ -760,10 +799,11 @@ export default function KdsPage() {
       // Mantém a fila atual, mas a cozinha FICA SABENDO que ela pode estar velha (erro, limite de chamadas, módulo
       // desligado, rede): antes a falha sumia e a tela vazia dizia "Nenhum pedido" com o "online" aceso (auditoria do
       // KDS, 11/11/2026; V37: a tela separa "vazio" de "não li"). A releitura de 30 s tenta de novo.
-      if (seq === filaSeq.current) setFalhaFila({ em: agoraCom(relogioRef), motivo: String(e?.message ?? '').slice(0, 120), escopo });
+      // A falha de uma leitura mais velha que a lista na tela, ou de antes de trocar a estação/credencial, não vale (KDS-R1-41).
+      if (falhaDaFilaVale(filaCtl.current, seq)) setFalhaFila({ em: agoraCom(relogioRef), motivo: String(e?.message ?? '').slice(0, 120), escopo });
       return null;
     }
-  }, [avisarChegadas, avisarAlteracoes, avisarTravas, bip]);
+  }, [avisarChegadas, avisarAlteracoes, avisarTravas, bip, recuperarPendentes]);
 
   useEffect(() => {
     setNow(new Date()); // só no cliente
@@ -951,8 +991,11 @@ export default function KdsPage() {
   }
 
   // Os avisos que esta tela recebe: os do KDS escolhido (o salvo por cima do padrão do tipo dele), ou o padrão da loja de
-  // um KDS só (sem os de gestão). Servidor da loja ainda sem a mig 408: o padrão do tipo.
-  const avisosDaTela = avisosDoKds(kdsAtual?.escopo ?? null, kdsAtual?.avisos);
+  // um KDS só (sem os de gestão). Servidor da loja ainda sem a mig 408: o padrão do tipo. O KDS físico (token do aparelho)
+  // não lê a lista das telas: os tipos do KDS dele vêm na fila (KDS-R1-49); servidor antigo, o padrão.
+  const avisosDaTela = modoAparelho
+    ? avisosDoAparelho ?? avisosPadrao(null)
+    : avisosDoKds(kdsAtual?.escopo ?? null, kdsAtual?.avisos);
   avisosRef.current = avisosDaTela;
   const modoEntrega = kdsAtual?.escopo === 'entrega'; // Fase E3 — board só-senha
   const modoDespacho = kdsAtual?.escopo === 'despacho'; // o pedido inteiro, com o andamento das estações
@@ -1028,15 +1071,15 @@ export default function KdsPage() {
 
     // Aviso para o rodapé (alertas cadastrados, estoque, gestão, Farol), já guardado no servidor (mig 412).
     const receberAlerta = (a: any) => {
-      // Cada tela escolhe os tipos que recebe (aba "Avisos" do ⚙, mig 408): o de gestão não toca na tela de preparo.
-      if (!recebeAviso(avisosRef.current, a.tipo ?? 'loja')) return;
-      // O alerta cadastrado para outros KDS (a troca do óleo só na Fritadeira — mig 409) não toca aqui. O KDS físico que ainda
-      // não sabe qual KDS é (a 1ª leitura da fila não voltou) guarda o direcionado até saber (KDS-R1-11, rodada 3).
-      const destino = destinoDoAlertaAoVivo(
-        a,
-        kdsDestaTela(kdsRef.current, kdsAparelhoRef.current),
-        !!deviceToken && !aparelhoIdentificadoRef.current,
-      );
+      // Cada tela escolhe os tipos que recebe (aba "Avisos" do ⚙, mig 408): o de gestão não toca na tela de preparo. O alerta
+      // cadastrado para outros KDS (a troca do óleo só na Fritadeira — mig 409) não toca aqui. O KDS físico que ainda não sabe
+      // qual KDS é nem os TIPOS que recebe (os dois vêm na 1ª leitura da fila) guarda TODO aviso até saber (KDS-R1-11, rodada
+      // 3; KDS-R1-49: antes ele decidia pelo padrão — tocava o do Farol numa estação sem Farol e descartava o de Gestão).
+      const destino = decidirAvisoAoVivo(a, {
+        avisos: avisosRef.current,
+        kdsSel: kdsDestaTela(kdsRef.current, kdsAparelhoRef.current),
+        aguardandoIdentificacao: !!deviceToken && !aparelhoIdentificadoRef.current,
+      });
       if (destino === 'esperar') {
         alertasEsperandoRef.current = [...alertasEsperandoRef.current.filter((x) => x?.id !== a?.id), a].slice(-50);
         return;
@@ -1181,15 +1224,21 @@ export default function KdsPage() {
       } catch (e: any) {
         falha = e ?? {};
       }
-      const ef = efeitoDoCiente(falha);
-      if (!ef.tirar) {
-        mostrarToque(`Não confirmei o Ciente: ${ef.motivo}. Tente de novo.`, true);
+      // KDS-R1-47: "Ciente" só com a confirmação GRAVADA no servidor (que tira o aviso das outras telas). O 404 é o aviso que
+      // existe só nas telas (a gravação dele falhou): sai desta, mas a tela diz que o Ciente não foi registrado.
+      const ef = efeitoDoCienteDoAviso(falha);
+      const aviso = textoDoCienteDoAviso(nome, ef);
+      if (ef.resultado === 'fica') {
+        mostrarToque(aviso.texto, true);
         return; // o aviso fica na tela
       }
-      marcarConfirmado(a.id);
+      marcarConfirmado(a.id); // nesta tela ele não volta (nem pela leitura dos pendentes)
       // A leitura veio cheia (51 guardados, 50 lidos): cada Ciente confirmado abre lugar — relê os pendentes (uma vez depois
       // da sequência de toques), e o 51º aparece. Antes o rodapé ficava vazio com um urgente sem Ciente (KDS-R3-05).
-      reporPendentes();
+      if (ef.resultado === 'registrado') reporPendentes();
+      setAlertas((prev) => prev.filter((x) => x.id !== a.id));
+      mostrarToque(aviso.texto, aviso.erro);
+      return; // o aviso guardado não cai no "Ciente" genérico de baixo
     }
     setAlertas((prev) => prev.filter((x) => x.id !== a.id));
     mostrarToque(`Ciente: ${nome}`);
@@ -1425,6 +1474,20 @@ export default function KdsPage() {
   // A aba "Avisos": o rascunho nasce do que a tela recebe agora; fechar a gaveta descarta o que não foi salvo.
   const podeMudarAvisos = podePerm('producao_kds');
   const chaveDosAvisos = JSON.stringify(avisosDaTela);
+  // A estação desta tela mudou (outro "Este KDS") ou os tipos dela foram reconfigurados (KDS-R1-49): o rodapé larga o tipo
+  // que ela não recebe mais e os pendentes são lidos de novo para ESTE KDS, com os tipos de agora (antes ficavam os da
+  // abertura, lidos com o padrão antes de a lista das telas chegar). O KDS físico faz isso na leitura da fila, onde os tipos
+  // dele chegam. A 1ª vez é a abertura, que já lê os pendentes.
+  const estacaoDosAvisos = `${kdsSel}|${chaveDosAvisos}`;
+  const estacaoDosAvisosRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (modoAparelho) return;
+    const antes = estacaoDosAvisosRef.current;
+    estacaoDosAvisosRef.current = estacaoDosAvisos;
+    if (antes === null || antes === estacaoDosAvisos) return;
+    setAlertas((prev) => semOsTiposDesligados(prev, avisosRef.current));
+    void recuperarPendentes();
+  }, [estacaoDosAvisos, modoAparelho, recuperarPendentes]);
   useEffect(() => {
     if (gaveta !== 'avisos') {
       setRascunhoAvisos(null);
