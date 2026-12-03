@@ -192,6 +192,30 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     avaliação tem o entregador e o preparo despacha com ele.
   - **B3:** uma falha passageira da chamada à IA (`falha_da_ia`, sem o motivo gravado — só o contador diário) no meio da conversa; o
     atendente fez o caminho de falha (desculpa e equipe). B4 chegou ao teto de falas; o resto, a juíza (tom mecânico).
+- **A 6ª rodada (03/12, 03:11, ".f59"): resolveu 53 de 53 (100%), equipe certa 52, conversa 6,98, US$ 0,45** (juíza 0,21,
+  atendente 0,23, cliente 0,02). O que pesou na conversa (.f60):
+  - **A1 e B10 (ERR-1235):** "o mínimo é só para entrega?" → "não consigo confirmar" — o `consultar_loja` dava só o valor; agora
+    traz `pedidoMinimoVale` ("só na entrega — a retirada não tem pedido mínimo").
+  - **B10 (ERR-1236):** listou os preços (certos) sem consultar e depois os "corrigiu" sem consultar — o cliente desistiu confuso;
+    agora, percebendo que disse algo sem consultar, consulta antes de corrigir e corrige só o que estiver errado.
+  - **D6 (ERR-1237):** "o entregador não acha minha casa" → "quando a localização chegar, eu passo a referência" três vezes, sem
+    nada mandado e sem a equipe — agora a equipe na hora, urgente, com a referência no resumo (e, no fluxo do pedido feito, o recado
+    ao app do entregador na mesma resposta); nunca prometer fazer algo "depois".
+  - **A1, A2, A5 e C2 (ERR-1238):** o mesmo menu ("Ver o cardápio | Não, obrigada") em respostas seguidas — o motor tira do envio a
+    linha de opções igual à da resposta anterior (até 30 min); a memória guarda o menu (o número seguinte ainda acha a opção).
+  - **B4 (ERR-1240):** "…Vou de 2" depois do menu "1) Ver o cardápio 2) Quero algo mais leve" virou "Dois ficam R$ 45,80" — a dica
+    "é a opção do menu, não uma quantidade" (ERR-1207) agora vale também para a escolha no fim da frase ("vou de 2", "quero a 1",
+    "a opção 2"); "quero 2" e "2 cocas" seguem como quantidade.
+- **A juíza: a régua 2 (ERR-1239, LIC-749; a pergunta do dono, 03/12: "se o juiz está causando ruído, então não está julgando
+  corretamente?").** O que a juíza aponta é real: das 10 que "pioraram" na 6ª, 7 citavam falha concreta (as de cima) e 3 só o tom
+  ("um pouco burocrático", "empatia tímida", "bem padronizada"). O que balança é o número: dos 53 casos, 24 com a mesma nota da 4ª,
+  15 com 1 ponto de diferença, 6 com 2 e 8 com 3 ou mais — e a régua dizia só "em parte / fez bem", então 1 ponto em dois itens
+  subjetivos batia no corte de 2 do portão. Agora cada nível de cada item é o que se aponta numa fala ("1: UMA repetição", "0: duas
+  ou mais"; "1: UM desvio"), na dúvida entre dois níveis fica o maior, cada falha desconta num item só, o "satisfeito" olha só o
+  final e a justificativa cita a fala de cada desconto. O caso grava `juiza: 2` e a nota só se compara com nota da MESMA régua: na
+  7ª rodada o portão compara com a 6ª só o "resolveu" e a equipe (conferidos no banco); a nota volta ao portão a partir da 8ª.
+  Temperatura 0 não serve (o `claude-sonnet-5-5` recusa temperatura diferente da padrão). Se ainda oscilar: julgar duas vezes e
+  usar a mediana (+US$ 0,21 por rodada) — decisão do dono.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

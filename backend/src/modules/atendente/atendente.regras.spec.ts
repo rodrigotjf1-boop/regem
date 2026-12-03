@@ -9,6 +9,7 @@ import {
   chaveDaMemoria,
   conferirResposta,
   dicaDaConfirmacaoDaMudanca,
+  tirarMenuRepetido,
   dicaDoNumeroDoMenu,
   empresasDoAtendente,
   esforcoDoAtendente,
@@ -63,6 +64,16 @@ describe('o número sozinho depois de um menu (B10 da avaliação, 02/12/2026)',
     expect(dicaDoNumeroDoMenu('2', undefined, agora)).toBe('');
   });
 
+  it('a escolha no FIM da mensagem ("…Vou de 2", B4 da 6ª rodada) também vai com a opção; "quero 2" e "2 cocas" não', () => {
+    expect(dicaDoNumeroDoMenu('Hmm, a batata parece boa, mas tô em dúvida... Vou de 2', comMenu(), agora)).toBe(
+      '[o cliente escreveu "Vou de 2": o 2 é a opção 2 do menu da sua última resposta — "Não, só isso" —, não uma quantidade]',
+    );
+    for (const x of ['quero a 1', 'pode ser a opção 1', 'fico com o 1!', 'a 1 😊', 'opção 1', 'Vou na 1.', 'número 1'])
+      expect([x, dicaDoNumeroDoMenu(x, comMenu(), agora)]).toEqual([x, expect.stringContaining('"Batata — R$ 12,00"')]);
+    for (const x of ['quero 2', 'vou querer 2', '2 cocas', 'sem cebola no 2', 'vou de 3', 'pode ser 2'])
+      expect([x, dicaDoNumeroDoMenu(x, comMenu(), agora)]).toEqual([x, '']);
+  });
+
   it('vale a ÚLTIMA linha OPCOES da resposta, sem a marcação do WhatsApp', () => {
     const r = { ...comMenu(), resposta: 'OPCOES: A | B\ntexto\nOPCOES: *Entrega* | _Retirar na loja_' };
     expect(dicaDoNumeroDoMenu('2', r, agora)).toContain('"Retirar na loja"');
@@ -70,6 +81,29 @@ describe('o número sozinho depois de um menu (B10 da avaliação, 02/12/2026)',
 });
 
 // A 3ª rodada da avaliação (02/12/2026) — as falas e as mensagens do Regem são as da rodada, como saíram.
+describe('o menu repetido (A1/A2/A5/C2 da 6ª rodada, 03/12/2026)', () => {
+  const agora = new Date('2026-12-03T06:20:00Z');
+  const antes = (resposta: string, min = 2) => ({ pergunta: 'x', resposta, consultas: [], hora: '03:18', em: new Date(agora.getTime() - min * 60_000) });
+  const menu = 'Quer pedir pelo cardápio online? 👇\nOPCOES: Ver o cardápio | Não, obrigada';
+
+  it('as mesmas opções da resposta anterior (sem acento e sem caixa, em outra ordem): a linha OPCOES sai e o texto fica', () => {
+    expect(tirarMenuRepetido('Sim, até as 23:59.\nOPCOES: Não, obrigada | ver o cardápio', antes(menu), agora)).toBe('Sim, até as 23:59.');
+  });
+
+  it('menu diferente, parte dele, resposta antiga, sem menu antes ou só o menu: fica como veio', () => {
+    const outro = 'Entrega ou retirada?\nOPCOES: Entrega | Retirar na loja';
+    expect(tirarMenuRepetido(outro, antes(menu), agora)).toBe(outro);
+    const parte = 'Pode ver aqui.\nOPCOES: Ver o cardápio';
+    expect(tirarMenuRepetido(parte, antes(menu), agora)).toBe(parte);
+    const igual = 'Claro!\nOPCOES: Ver o cardápio | Não, obrigada';
+    expect(tirarMenuRepetido(igual, antes(menu, 31), agora)).toBe(igual);
+    expect(tirarMenuRepetido(igual, antes('Sem menu aqui.'), agora)).toBe(igual);
+    expect(tirarMenuRepetido(igual, undefined, agora)).toBe(igual);
+    const soMenu = 'OPCOES: Ver o cardápio | Não, obrigada';
+    expect(tirarMenuRepetido(soMenu, antes(menu), agora)).toBe(soMenu);
+  });
+});
+
 describe('o "Pode registrar" na conferência da MUDANÇA (C7 da 3ª rodada)', () => {
   const comConferencia = (extra: Record<string, unknown> = {}) => ({
     pedidoFeito: { numero: '15', mudancaEmConferencia: { mudanca: ['📍 Rua das Flores, 120 · Centro → Rua Ipê, 45 · Jardim América'], ...extra } },

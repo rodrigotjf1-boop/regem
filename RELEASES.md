@@ -31,6 +31,10 @@
   (1000) a "Promoção não listada pela 99 (tipo 1000)". A 548 troca o texto nos pedidos de antes, na nuvem; eles descem ao
   servidor da loja pela sincronização (a data anda). O valor e quem paga não mudam. Vai no `.zip` sem efeito na loja (o
   adaptador da 99 só roda na nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 6ª rodada da avaliação e a régua 2 da juíza (03/12; sem migration; instruções .f60; ERR-1235 a ERR-1240).**
+  O pedido mínimo só na entrega; o entregador que não acha o endereço leva a equipe na hora; o menu repetido sai do envio; "vou de
+  2" é a opção do menu; a juíza com a régua ancorada e a nota comparada só na mesma régua. Vai no `.zip` sem efeito na loja (o
+  atendente e a avaliação rodam na nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — a rodada da avaliação que continua depois do deploy e a 5ª rodada (03/12; sem migration; instruções .f59;
   ERR-1229 a ERR-1232).** A confirmação do resumo com "meu filho" e confirmações seguidas; o cupom com a condição; o pedido no prazo
   sem a equipe. Vai no `.zip` sem efeito na loja (o atendente e a avaliação rodam na nuvem; a confirmação do resumo é do robô da

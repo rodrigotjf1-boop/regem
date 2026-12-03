@@ -34,6 +34,7 @@ import {
   sistemaDaConversa,
   SO_LEEM,
   textoQueOSistemaMandou,
+  tirarMenuRepetido,
   tirarOEcoDoPasso,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
@@ -367,6 +368,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // diz que o resumo foi por escrito).
     const respostaDaIa = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(textoDe(r), mandados) : textoDe(r);
     const soOPasso = !falha && mandados.length > 0 && !respostaDaIa.trim();
+    // O mesmo menu da resposta anterior não sai de novo (A1/A2/A5/C2 da 6ª rodada) — só no envio: a memória guarda o menu, para o
+    // número que o cliente mandar depois ainda achar a opção (`dicaDoNumeroDoMenu`).
+    const paraEnviar = veioDeAudio ? respostaDaIa : tirarMenuRepetido(respostaDaIa, vezes[vezes.length - 1]);
     let msVoz: number | null = null;
     let falou = false;
     const t4 = Date.now();
@@ -377,7 +381,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         // Nada de novo para dizer: o cliente já recebeu a mensagem do passo. Só encerra a vez (o "digitando" e o que chegou).
         await this.ferramentas.encerrarSemTexto({ instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de });
       } else {
-        const prep = prepararResposta({ bruto: respostaDaIa, msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
+        const prep = prepararResposta({ bruto: paraEnviar, msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
         let audioBase64: string | null = null;
         if (prep.falar) {
           // "Gravando…" enquanto a voz sai (Q7, 30/11/2026 — na loja por QR; a API oficial só tem o "digitando").
@@ -432,7 +436,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         `; ferramentas ${trilha.ferramentas.map((f) => `${f.nome}${f.ok ? '' : '!'} ${f.ms}`).join(', ') || 'nenhuma'}` +
         `${msVoz != null ? `; voz ${msVoz} ms` : ''}${chegaram.textos.length ? `; chegaram no meio ${chegaram.textos.length}` : ''}` +
         `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''}` +
-        `${soOPasso ? '; só a mensagem do passo' : mandados.length && respostaDaIa !== textoDe(r) ? '; eco do passo tirado' : ''})`,
+        `${soOPasso ? '; só a mensagem do passo' : mandados.length && respostaDaIa !== textoDe(r) ? '; eco do passo tirado' : ''}` +
+        `${!soOPasso && paraEnviar !== respostaDaIa ? '; menu repetido tirado' : ''})`,
     );
     return trilha;
   }

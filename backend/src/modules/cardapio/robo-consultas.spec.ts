@@ -69,6 +69,8 @@ describe('consultas do robô — cardápio', () => {
         noLocal: null,
       },
       pedidoMinimo: 'R$ 20,00',
+      // A1/B10 da 6ª rodada (03/12): o mínimo é só da entrega.
+      pedidoMinimoVale: 'só na entrega — a retirada não tem pedido mínimo',
       pagamentos: ['Pix', 'Dinheiro'],
       linkCardapio: 'https://app.dmsregem.com/c/abc',
       taxaPor: 'bairro',

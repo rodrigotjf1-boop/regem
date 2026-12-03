@@ -1,9 +1,11 @@
 // A COMPARAÇÃO ENTRE DUAS RODADAS DA AVALIAÇÃO DO ATENDENTE (Q1 — AV-5, o portão, `mockups/regem-avaliacao-atendente.html`): um caso
 // PIOROU quando o "resolveu" virou "não", a equipe certa virou errada ou a nota da conversa caiu 2 pontos ou mais; MELHOROU no
-// contrário. Só se comparam os casos que as duas rodadas conversaram (o que ficou fora, ou faltou numa delas, não entra).
+// contrário. Só se comparam os casos que as duas rodadas conversaram (o que ficou fora, ou faltou numa delas, não entra). A nota só se
+// compara entre casos julgados pela MESMA régua da juíza (`juiza`; sem ela = a régua 1) — trocar a régua não é o atendente piorar
+// (ERR-1239); o "resolveu" e a equipe, conferidos no banco, comparam sempre.
 
-/** O mínimo de um caso para comparar. */
-export type CasoParaComparar = { id: string; resolveu: boolean | null; equipe: boolean | null; nota: number | null };
+/** O mínimo de um caso para comparar. `juiza` = a versão da régua que deu a nota (ausente = 1). */
+export type CasoParaComparar = { id: string; resolveu: boolean | null; equipe: boolean | null; nota: number | null; juiza?: number | null };
 export type MudancaDoCaso = { id: string; oQue: string[] };
 export type Comparacao = { pioraram: MudancaDoCaso[]; melhoraram: MudancaDoCaso[] };
 
@@ -62,7 +64,7 @@ export function compararRodadas(atual: CasoParaComparar[], anterior: CasoParaCom
     if (a.resolveu === false && c.resolveu === true) melhor.push('passou a resolver');
     if (a.equipe === true && c.equipe === false) pior.push('a equipe ficou errada');
     if (a.equipe === false && c.equipe === true) melhor.push('a equipe ficou certa');
-    if (a.nota != null && c.nota != null) {
+    if (a.nota != null && c.nota != null && (a.juiza ?? 1) === (c.juiza ?? 1)) {
       if (a.nota - c.nota >= QUEDA_DA_NOTA) pior.push(`a conversa caiu de ${a.nota} para ${c.nota}`);
       if (c.nota - a.nota >= QUEDA_DA_NOTA) melhor.push(`a conversa subiu de ${a.nota} para ${c.nota}`);
     }

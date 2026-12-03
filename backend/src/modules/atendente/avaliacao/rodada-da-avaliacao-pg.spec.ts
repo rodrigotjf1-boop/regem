@@ -278,6 +278,9 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(caso('B5').fora).toBeTruthy();
     // A1: só conversa — terminou sem falha, nenhum caso aberto. A conversa guardada tem o que o atendente "mandou", com as opções.
     expect(caso('A1')).toMatchObject({ resolveu: true, equipe: true, nota: 8, terminou: true });
+    // A régua da juíza que deu a nota fica no caso (ERR-1239): a fora da conversa não leva (não tem nota).
+    expect(caso('A1').juiza).toBe(2);
+    expect(caso('B5').juiza).toBeUndefined();
     expect(caso('A1').conversa).toEqual([
       { de: 'cliente', texto: 'Boa noite, vocês tão abertos agora?' },
       { de: 'atendente', texto: 'Oi! Já vejo isso para você.\nPosso ajudar em mais algo?', opcoes: ['Sim', 'Não'] },
