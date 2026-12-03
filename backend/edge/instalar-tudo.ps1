@@ -953,7 +953,9 @@ if ($embutido.pg) {
       $ErrorActionPreference = 'Continue'
       try { & $nssm stop RegemEdgePg 2>$null | Out-Null } catch { } finally { $ErrorActionPreference = $eapTravas }
     }
-    & $nssm start RegemEdgePg 2>$null | Out-Null
+    # ERR-1268: pelo Chamar-Nssm - o Postgres ja no ar ou demorando a subir faz o NSSM escrever no stderr, e o 2>$null com o
+    # Stop do topo derrubava a instalacao aqui.
+    [void](Chamar-Nssm $nssm start RegemEdgePg)
     Start-Sleep -Seconds 2
     Diga "Postgres embutido: servico (re)iniciado (porta $PgPorta)."
   }
@@ -985,7 +987,7 @@ if ((-not $okPg) -and $embutido.pg -and (Test-Path (Join-Path $pgData "PG_VERSIO
   $resetOk = $false
   try {
     # postgres precisa estar RODANDO p/ reload+auth (a reinstalacao ja sobe o servico).
-    if (Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue) { & $nssm start RegemEdgePg 2>$null | Out-Null; Start-Sleep -Seconds 2 }
+    if (Get-Service -Name RegemEdgePg -ErrorAction SilentlyContinue) { [void](Chamar-Nssm $nssm start RegemEdgePg); Start-Sleep -Seconds 2 }
     if (Test-Path $hba) { Copy-Item $hba $hbaBak -Force }
     Set-Content -Path $hba -Encoding ascii -Value @('local all all trust', 'host all all 127.0.0.1/32 trust', 'host all all ::1/128 trust')
     & $pgctl -D "$pgData" reload 2>$null | Out-Null
@@ -1048,7 +1050,7 @@ if ((-not $okPg) -and $embutido.pg -and (Test-Path (Join-Path $pgData "PG_VERSIO
   # Rotacao do log do Postgres tambem no servico que ja existia (EDGE-R2-18) - servicos-do-windows.ps1.
   Ajustar-ServicoPg $nssm $logDir
   $avisoServ = Texto-DasPendenciasDosServicos; if ($avisoServ) { Diga "  $avisoServ" }
-  & $nssm start RegemEdgePg 2>$null | Out-Null
+  [void](Chamar-Nssm $nssm start RegemEdgePg)   # ERR-1268
   Start-Sleep -Seconds 2
   foreach ($i in 1..15) {
     try { & $node -e "const{Client}=require('pg');new Client({connectionString:process.argv[1]}).connect().then(c=>c.end()).then(()=>process.exit(0)).catch(()=>process.exit(1))" $connPg; if ($LASTEXITCODE -eq 0) { $okPg = $true; break } } catch {}

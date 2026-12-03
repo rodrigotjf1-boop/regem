@@ -38,6 +38,22 @@ function Gravar-ParametroNssm($nssmExe, $servico, $parametro) {
   [void]$script:PendenciasDosServicos.Add(("{0} {1} (rc={2})" -f $servico, $parametro, $rc))
 }
 
+# ERR-1268 (instalacao da 1.30.17 no servidor da loja, 03/12/2026): o NSSM escreve no STDERR quando o servico demora a
+# subir ("RegemEdgeApi: Unexpected status SERVICE_START_PENDING in response to START control.") ou ja esta no ar, e sai 1 -
+# o servico SOBE logo depois. No PowerShell 5.1 o stderr de um programa REDIRECIONADO (2>&1 ou 2>$null) vira erro e, com
+# $ErrorActionPreference = 'Stop', DERRUBA o script: o instalador parou na partida da API e o Sync, a Impressao e o Web
+# ficaram parados. Toda partida/parada do NSSM cujo resultado se confere depois pelo ESTADO do servico passa por aqui:
+# devolve o codigo de saida (-1 se nem rodou) e nunca lanca.
+function Chamar-Nssm($nssmExe, $acao, $servico) {
+  $rc = $null
+  $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    & $nssmExe $acao $servico 2>&1 | Out-Null
+    $rc = $LASTEXITCODE
+  } catch { $rc = -1 } finally { $ErrorActionPreference = $ea }
+  return $rc
+}
+
 # A frase da politica pendente (vazia se tudo foi gravado) - e zera a lista para a proxima conferencia.
 function Texto-DasPendenciasDosServicos {
   $p = @($script:PendenciasDosServicos)

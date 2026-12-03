@@ -160,10 +160,12 @@ if ($avisoServ) { Write-Host "-> $avisoServ" }
 
 # EDGE-R1-05 (auditoria do edge, 28/11/2026): o "Pronto. Servicos ... ativos" saia mesmo com a partida falhando (o
 # retorno do NSSM nao era conferido). Agora a partida guarda o codigo e o fim confere o ESTADO de cada servico.
+# ERR-1268: a partida pelo Chamar-Nssm (servicos-do-windows.ps1) - o "SERVICE_START_PENDING" que o NSSM escreve no stderr
+# quando o servico demora a subir derrubava o script aqui (o 2>&1 com o Stop do topo); os outros servicos nem eram ligados.
+# O codigo vai para a conferencia do fim, que decide pelo ESTADO (Servicos-QueNaoSubiram espera ate 30 s).
 $script:partida = @{}
 foreach ($s in $script:ServicosNode) {
-  & $Nssm start $s 2>&1 | Out-Null
-  $script:partida[$s] = $LASTEXITCODE
+  $script:partida[$s] = Chamar-Nssm $Nssm start $s
 }
 
 # Auto-update SOB DEMANDA: tarefa que roda o atualizar.ps1 como SYSTEM (privilégio

@@ -10,9 +10,30 @@
 - **Como cortar (OBRIGATÓRIO):** `powershell -File backend\edge\build-release.ps1 -Versao X.Y.Z` → só compilar no Inno / rodar `publicar.ps1` no **"TUDO OK"** do preflight. Nunca de árvore atrás do `origin/main`, nunca de `regem-edge-dist` reaproveitado.
 - **Publicar `.zip`:** `edge/publicar.ps1 -Versao X.Y.Z` → sobe no Supabase Storage (bucket `edge-updates`, nome exato `regem-edge-X.Y.Z.zip`) → `edge/publicar.ps1 -Versao X.Y.Z -SoAssinar -Url <url>` (assina o MESMO arquivo, v1 + v2 com validade) → cola versão, URL, SHA e as assinaturas no console de distribuição, **começando pelas lojas piloto / percentual baixo**. O console recusa release sem as duas assinaturas válidas.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.17)
+## Acumulado (NÃO empacotado) — próxima release (1.30.18)
+
+- **⚠️ O instalador parava no meio quando um serviço demorava a subir (03/12; sem migration; ERR-1268) → `.exe` (a 1.30.17
+  tem o defeito: NÃO usar o `.exe` 1.30.17 em instalação nova — cortar a 1.30.18).** Na instalação da 1.30.17 no servidor da
+  loja, a API demorou a subir e o NSSM escreveu "SERVICE_START_PENDING" no stderr; a partida era `& $Nssm start $s 2>&1` com o
+  `Stop` do topo, e o PowerShell 5.1 transformou o stderr em erro: "Nao foi possivel concluir a instalacao do Regem Edge", a
+  API no ar e o Sync, a Impressão e o Web PARADOS (a loja sem o app), e as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` sem
+  registro. Agora toda partida do NSSM no instalador passa por `Chamar-Nssm` (`servicos-do-windows.ps1`: devolve o código,
+  nunca lança) — a dos 4 serviços node e as 3 do Postgres no `instalar-tudo.ps1` (a da reinstalação que mantém o banco dava o
+  mesmo erro com o Postgres já no ar); o fim segue decidindo pelo ESTADO do serviço. A atualização pelo `.zip` já era protegida
+  (`Svc` do `atualizacao-comum.ps1`). Teste: `instalar-servicos-r5.spec.ts` (o NSSM falso com a frase da loja — reprova no
+  código antigo). **Pede `.exe`; o `.zip` leva os scripts, sem efeito até a próxima instalação.**
+- **Atendente — a 10ª rodada da avaliação (03/12; sem migration; instruções .f64; ERR-1256 a ERR-1262; #1627 — entrou na
+  `main` depois do corte da 1.30.17 e NÃO está no `.exe` dela).** O número que escolhe uma opção vai às regras do envio e ao
+  `mexer_no_pedido` (o horário como o Regem ofereceu); a sobra do menu e as opções sem sentido saem; a recusa do link vale
+  pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
+  roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
+
+## Última release: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **A pausa da 99 que acaba fora do horário da loja na 99 (03/12; sem migration; ERR-1255; #1626 — o commit do corte).** A
+  reabertura recusada com o 58001 ("Illegal business hours") termina `reaberta`, com a nota `fora_do_horario_na_99` na
+  auditoria, sem a faixa "Continua pausado no canal". Roda na NUVEM (a 99 só fala com a nuvem). **Não pede `.exe` nem APK.**
 - **"Sem a marca" e "Marcar os que batem pelo código" (03/12; sem migration; ERR-1241).** Delivery › Gestão do catálogo: a
   conferência mostra o produto com o código certo e sem "Está no iFood/na 99", com o "Marcar" (uma linha ou todas) e o aviso em
   Produtos e preços; no editar do produto, a seção "99" no lugar do "Ativo no 99food". A marcação roda na NUVEM (no servidor da
@@ -40,11 +61,6 @@
   (1000) a "Promoção não listada pela 99 (tipo 1000)". A 548 troca o texto nos pedidos de antes, na nuvem; eles descem ao
   servidor da loja pela sincronização (a data anda). O valor e quem paga não mudam. Vai no `.zip` sem efeito na loja (o
   adaptador da 99 só roda na nuvem). **Não pede `.exe` nem APK.**
-- **Atendente — a 10ª rodada da avaliação (03/12; sem migration; instruções .f64; ERR-1256 a ERR-1262).** O número que escolhe
-  uma opção vai às regras do envio e ao `mexer_no_pedido` (o horário como o Regem ofereceu); a sobra do menu e as opções sem
-  sentido saem; a recusa do link vale pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no
-  `.zip` (o agendar do robô também roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`).
-  **Não pede `.exe` nem APK.**
 - **Atendente — a 9ª rodada da avaliação (03/12; sem migration; instruções .f63; ERR-1252 a ERR-1254).** O link que o atendente
   anuncia e não põe entra no envio; o link que já saiu na conversa não sai de novo sem o cliente pedir; "Anotado, sem troco."
   depois do resumo sai como eco; o que já foi dito vai uma vez. Vai no `.zip` sem efeito na loja (o atendente e a avaliação
@@ -848,7 +864,7 @@
   já existiam) e só da nuvem: o Mister não roda no servidor da loja. A loja recebe o endereço da foto na conta pelo sync. Não pede
   `.zip` nem `.exe`.)_
 
-## Última release: `1.30.16` — gerada em 26/11/2026 da `origin/main` `d6249543`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.038.515 bytes, SHA-256 `0c4ad6d66a7feb8e1138e6da911ed1c0ce770a8ccfa1818c57b1d2cfa9f5bd96`), pelo `build-release.ps1` (preflight OK; o único aviso = o carimbo do `.iss`; Node 24.22.1; ponte 0.8.0; `undici` 7.30.2 no pacote) e Inno 7 (1.076 s); entregue ao dono em `Documentos\Regem - release 1.30.16 (26-11)` com o `LEIA-ME.txt` (instalar por cima no servidor com a loja fechada — de casa pela Área de Trabalho Remota pelo i7, ou na loja); **sem `.zip`** e nada publicado no console — a loja que só atualiza pelo ícone segue na 1.30.14 até um `.zip`; **INSTALADA no servidor da loja piloto em 26/11 às 18:57**, com a loja fechada, de casa (o instalador aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O). Conferido: o `/ping` na 1.30.16 com o banco, os 5 serviços de pé, a ponte 0.8.0 (6 processos, 1,5% de CPU, 413 MB), a hora pelo `a.ntp.br`, o `edge_status` na 1.30.16 em `sync_ok`. A Área de Trabalho Remota ligada para a instalação voltou ao estado de antes (não chegou a ser usada)
+## Release anterior: `1.30.16` — gerada em 26/11/2026 da `origin/main` `d6249543`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.038.515 bytes, SHA-256 `0c4ad6d66a7feb8e1138e6da911ed1c0ce770a8ccfa1818c57b1d2cfa9f5bd96`), pelo `build-release.ps1` (preflight OK; o único aviso = o carimbo do `.iss`; Node 24.22.1; ponte 0.8.0; `undici` 7.30.2 no pacote) e Inno 7 (1.076 s); entregue ao dono em `Documentos\Regem - release 1.30.16 (26-11)` com o `LEIA-ME.txt` (instalar por cima no servidor com a loja fechada — de casa pela Área de Trabalho Remota pelo i7, ou na loja); **sem `.zip`** e nada publicado no console — a loja que só atualiza pelo ícone segue na 1.30.14 até um `.zip`; **INSTALADA no servidor da loja piloto em 26/11 às 18:57**, com a loja fechada, de casa (o instalador aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O). Conferido: o `/ping` na 1.30.16 com o banco, os 5 serviços de pé, a ponte 0.8.0 (6 processos, 1,5% de CPU, 413 MB), a hora pelo `a.ntp.br`, o `edge_status` na 1.30.16 em `sync_ok`. A Área de Trabalho Remota ligada para a instalação voltou ao estado de antes (não chegou a ser usada)
 
 - _(o #1354, Mister C10b, que tinha ficado fora da 1.30.15, está neste `.exe` — é só da nuvem; e também o #1356 e o #1357, do
   Mister, só da nuvem)_
