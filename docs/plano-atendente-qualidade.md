@@ -334,6 +334,24 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     ao lado do dia; mexe no modelo aprovado; (2) dar ao atendente os "mais pedidos" de verdade (o Regem já calcula para a sugestão
     do carrinho) para ele poder dizer quando é verdade; (3) as bandeiras aceitas por forma de pagamento num cadastro, para o
     atendente responder "o Alelo passa" em vez de "não sei" — pede tela e protótipo.
+- **12ª rodada (03/12/2026, na .f66): resolveu 52 de 53, equipe certa 52 de 53, nota 9,34 (era 9,25), US$ 0,57.** Não resolveu
+  A4 (o cliente simulado montou um pedido inteiro a partir de "quanto tempo demora?" e a conversa bateu no teto no "registrado";
+  a juíza tirou nota por repetir os 40 minutos, que o cliente perguntou três vezes — sem defeito de código). Equipe errada: A10
+  (o cliente insistiu no "mais pedido", o atendente disse que não tinha o dado e chamou a equipe a pedido dele). Abaixo de 9: A4
+  (6), B10 (7), B4, C1, C7, A9, E4 e B9 (8). A .f65 ("cara de formulário") entrou: C4, C5, C6, C10 e F5 saíram da lista.
+- **.f67 (03/12/2026, as decisões (1) e (2) aprovadas pelo dono — "2 pode"; sem migration):**
+  - **"Agendado para amanhã (sexta), 10:45":** `quandoDoAgendado` põe o dia da semana entre parênteses no "amanhã" (no resumo
+    do robô, nas respostas do atendente e nos avisos "agendado" e "horário mudou" ao cliente; o cardápio online escreve o dele);
+    a parte da cozinha ("começa amanhã às 10:25") fica sem o dia, pela `quandoDaCozinha`.
+    Diverge do modelo aprovado (`regem-atendente-alergenos-agendado.html`, "Agendado para hoje/amanhã, HH:MM") por decisão do dono.
+  - **Os mais pedidos de verdade:** a busca do atendente (`GET publico/bot/cardapio`) traz `maisPedidos` — os 3 produtos do
+    cardápio de agora que mais saíram na loja nos últimos 30 dias, pela régua dos relatórios (comanda fechada, `noPeriodo`,
+    `sqlUnidade`), no mínimo 5 vendidos, sem o esgotado, guardado 1 hora por loja e sem derrubar a busca se a leitura falhar. A
+    instrução manda usar `maisPedidos` na recomendação e, sem ele, recomendar pelo gosto do cliente (A10 da 12ª: a empresa de
+    avaliação tem 39 vendas fechadas no período).
+  - **As bandeiras (decisão 3):** o cadastro já existe em parte (Cadastros › Formas de pagamento › "Bandeiras aceitas", só no
+    cartão, 5 fixas; nenhuma loja preencheu). Protótipo para o dono aprovar: `mockups/regem-bandeiras-pagamento.html` (BP-1 a
+    BP-7; fases B1 servidor sem migration e B2 tela).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

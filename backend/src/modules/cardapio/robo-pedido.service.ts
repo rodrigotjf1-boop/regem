@@ -359,7 +359,7 @@ export function comoFalarDoUltimo(u: { quando: string; itens: string[]; cancelad
     : `Diga a data: "O seu último pedido${de} foi ${itens}. Quer repetir ou fazer outro?"`;
 }
 
-/** "amanhã, 19:30" — o horário agendado do pedido em montagem como o cliente lê (ou nada, sem agendamento). */
+/** "amanhã (sexta), 19:30" — o horário agendado do pedido em montagem como o cliente lê (ou nada, sem agendamento). */
 export const agendadoParaTexto = (c: { entrega?: unknown } | null | undefined, agora: Date = new Date()): string | null => {
   const v = instanteDeSaoPaulo(agendamentoDoCarrinho(c));
   return v ? quandoDoAgendado(v, agora).texto : null;
