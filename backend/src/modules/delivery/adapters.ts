@@ -796,11 +796,15 @@ export function agendamentoCardapioWeb(raw: any, fuso = 'America/Sao_Paulo'): Da
 // O externalId vem como STRING (order_id 64-bit — nunca convertido a number).
 // Tabela oficial de `promo_type` do 99food. Sem ela, toda promoção virava "promoção" genérica
 // e o lojista não conseguia saber quanto gastou com cupom vs. clube vs. frete grátis.
-// (Quem BANCA não sai daqui — sai de `shop_subside_price`, por promoção.)
+// O NOME de cada código vem da coluna "Name" da tabela "Types of Promotions Supported" (Order API › Promotion), nunca da
+// descrição: o 3 é "Free Delivery Event" e virou "Frete grátis por valor" pela descrição ("quando o cliente atinge um valor").
+// Na Mister Burger, o 3 é a entrega grátis do 1º e do 2º pedido do cliente novo, do contrato da 99 (o dono, 03/12/2026), e
+// o nome "por valor" escondia isso (ERR-1233). Quem BANCA não sai daqui — sai de `shop_subside_price`, por promoção: a própria
+// doc avisa que o tipo não decide o que vale, e o exemplo dela tem um 3 pago pela 99.
 const PROMO_99: Record<number, { nome: string; origem: DescontoCanal['origem'] }> = {
   1: { nome: 'Desconto por pedido mínimo', origem: 'promocao' },
   2: { nome: 'Item em promoção', origem: 'promocao' },
-  3: { nome: 'Frete grátis por valor', origem: 'frete' },
+  3: { nome: 'Campanha de entrega grátis', origem: 'frete' },
   4: { nome: 'Leve X pague Y', origem: 'promocao' },
   10: { nome: 'Cupom no pedido', origem: 'cupom' },
   11: { nome: 'Cupom em item', origem: 'cupom' },
@@ -870,7 +874,9 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
     const daLoja = Number(pr?.shop_subside_price) || 0;
     const doApp = total - daLoja;
     const t = Number(pr?.promo_type);
-    const nome = PROMO_99[t]?.nome ?? (pr?.promo_type != null ? `promo_type ${pr.promo_type}` : 'promoção');
+    // Código fora da tabela oficial (o 1000 chegou 7 vezes, pago pela 99, sobre os itens): diz que a 99 não o lista, com o
+    // número, em vez do "promo_type 1000" cru. Sem alvo, conta como desconto de produto — o que os 7 pedidos mostram.
+    const nome = PROMO_99[t]?.nome ?? (pr?.promo_type != null ? `Promoção não listada pela 99 (tipo ${pr.promo_type})` : 'promoção');
     const origem = PROMO_99[t]?.origem ?? 'promocao';
     // O "Cupom de entrega" (12, "Coupon on the delivery fee" — Order API › Promotion) também é desconto da TAXA: a 99 o soma
     // no `delivery_discount` e o `delivery_price` já vem sem ele (conferido em 139 de 139 pedidos da nuvem em 03/12/2026).
