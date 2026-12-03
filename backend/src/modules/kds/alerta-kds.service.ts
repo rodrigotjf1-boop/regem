@@ -210,6 +210,8 @@ export class AlertaKdsService {
    * recarregada (pendentes), entra no histórico e o "Ciente" dele grava e vale nas outras telas. Só deixa a espera quando o
    * banco CONFIRMOU (V142); o banco ainda fora → para a volta (os outros falhariam igual) e tenta na seguinte. Depois das 12 h
    * da janela dos pendentes, sai da espera.
+   * ONDE RODA: nos dois lados de propósito — a espera é a memória DESTE processo: cada lado (a nuvem ou o servidor da loja)
+   * regrava só os avisos que ELE mandou às telas dele sem conseguir gravar.
    */
   @Interval(REGRAVAR_A_CADA_MS)
   async regravarNaoGuardados() {
