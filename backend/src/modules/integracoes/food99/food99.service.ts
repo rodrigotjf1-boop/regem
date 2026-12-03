@@ -60,9 +60,16 @@ const CANAL = '99food';
 // Domínio migrado didi-food.com → 99food.com (changelog 29/04/2026; o antigo morreu
 // em 29/05/2026). Env FOOD99_BASE_URL sobrepõe se precisar.
 const BASE = process.env.FOOD99_BASE_URL ?? 'https://openapi.99food.com';
-// reason_id padrão de cancelamento (enum 99food: 1010/1020/1030/1040/1050/1060/1080).
-// 1010 = problema no estabelecimento (ajustar quando tivermos os labels oficiais).
-const CANCEL_REASON_PADRAO = Number(process.env.FOOD99_CANCEL_REASON ?? 1010);
+// O `reason_id` do cancelamento pela loja (Order API › Cancel Order, conferida no portal em 03/12/2026): 1010 item esgotado,
+// 1020 loja fechada no dia, 1030 loja sem dar conta, 1040 acidente ou falta de luz/água, 1050 problema com o cliente, 1060 sem
+// entregador (só entrega própria), 1070 cardápio precisa de ajuste, 1071 fora da área (só entrega própria), 1072 endereço
+// inseguro (só entrega própria), 1073 suspeita de fraude ou trote, 1074 dúvida sobre taxa ou promoção, 1080 outro motivo.
+// O Regem mandava 1010 em TODO cancelamento ("problema no estabelecimento", até ter os rótulos oficiais) — e 1010 é "item
+// esgotado". O motivo da tela é texto livre, então vai o 1080 com esse texto: a doc pede o 1080 SEMPRE com a descrição
+// ("Do not use 'Other reason' (ID: 1080) with a blank description").
+const CANCEL_REASON_PADRAO = Number(process.env.FOOD99_CANCEL_REASON ?? 1080);
+/** A descrição do 1080 quando a tela não mandou motivo (a 99 pede o 1080 sempre com texto). */
+const MOTIVO_SEM_TEXTO = 'Cancelado pela loja no sistema';
 // A saída da ENTREGA DA LOJA pelo app da 99 (verificarSaidaPeloAppDa99): cada pedido perguntado no máximo 1×/min, até
 // 15 por loja a cada volta do poller (30 s).
 const PERGUNTAR_99_MS = 60_000;
@@ -906,7 +913,8 @@ export class Food99Service {
       `"order_id":${orderId}`,
       `"reason_id":${reasonId}`,
     ];
-    if (reason) parts.push(`"reason":${JSON.stringify(reason)}`);
+    const texto = String(reason ?? '').trim().slice(0, 200) || (reasonId === 1080 ? MOTIVO_SEM_TEXTO : '');
+    if (texto) parts.push(`"reason":${JSON.stringify(texto)}`);
     const res = await fetchExterno(`${BASE}/v1/order/order/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

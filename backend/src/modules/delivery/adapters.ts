@@ -872,7 +872,10 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
     const t = Number(pr?.promo_type);
     const nome = PROMO_99[t]?.nome ?? (pr?.promo_type != null ? `promo_type ${pr.promo_type}` : 'promoção');
     const origem = PROMO_99[t]?.origem ?? 'promocao';
-    const alvo = origem === 'frete' ? 'DELIVERY_FEE' : undefined;
+    // O "Cupom de entrega" (12, "Coupon on the delivery fee" — Order API › Promotion) também é desconto da TAXA: a 99 o soma
+    // no `delivery_discount` e o `delivery_price` já vem sem ele (conferido em 139 de 139 pedidos da nuvem em 03/12/2026).
+    // Sem o alvo, entrava como desconto de produto — o da loja tiraria o mesmo dinheiro duas vezes (faturamento.ts).
+    const alvo = origem === 'frete' || t === 12 ? 'DELIVERY_FEE' : undefined;
     if (daLoja > 0)
       descontos.push({ origem, rotulo: `Loja · ${nome}`, valor: cent(daLoja), alvo, quemBanca: 'loja', campanha: nome });
     if (doApp > 0)

@@ -85,6 +85,25 @@ describe('adaptarDidiFood — quem banca a promoção', () => {
     expect(r.taxaEntregaDono).toBeUndefined();
   });
 
+  // Order API › Promotion: 12 = "Delivery Coupon — Coupon on the delivery fee". A 99 o soma no `delivery_discount` e o
+  // `delivery_price` já vem sem ele (139 de 139 pedidos da nuvem, 03/12/2026): é desconto da TAXA, como o frete grátis (3).
+  it('o cupom de entrega (12) é desconto da taxa de entrega (alvo DELIVERY_FEE), da loja ou da 99', () => {
+    const r = adaptarDidiFood({
+      ...oficial,
+      promotions: [
+        { promo_type: 12, promo_discount: 500, shop_subside_price: 0 },
+        { promo_type: 12, promo_discount: 300, shop_subside_price: 300 },
+        { promo_type: 11, promo_discount: 200, shop_subside_price: 0 },
+      ],
+    });
+    const cupomEntrega = r.descontos!.filter((d) => d.campanha === 'Cupom de entrega');
+    expect(cupomEntrega).toHaveLength(2);
+    expect(cupomEntrega.every((d) => d.alvo === 'DELIVERY_FEE')).toBe(true);
+    expect(cupomEntrega.map((d) => d.quemBanca).sort()).toEqual(['loja', 'marketplace']);
+    // o cupom de ITEM (11) continua desconto de produto
+    expect(r.descontos!.find((d) => d.campanha === 'Cupom em item')?.alvo).toBeUndefined();
+  });
+
   it('pedido sem promoção não inventa desconto', () => {
     const r = adaptarDidiFood({ ...oficial, promotions: [], price: { ...oficial.price, delivery_discount: 0 } });
     expect(r.descontos).toBeUndefined();
