@@ -994,6 +994,33 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(ultimos[1]).toMatchObject({ texto: 'Está tudo certo? 👇', opcoes: ['Pode registrar', 'Pôr observação', 'Quero mudar algo'] });
   });
 
+  // B11 da 11ª rodada (ERR-1269): a IA pôs "agendar: sexta 10:00" como observação do lanche — o resumo mostrou o horário no
+  // item, ao lado do "Agendado para amanhã, 10:45". O horário não entra como observação: o item fica sem ela e a IA recebe
+  // o aviso de marcar pelo agendar; na observação do pedido, recusa com o mesmo caminho.
+  it('o horário do pedido escrito como observação não entra: nem no item (com o aviso), nem no pedido (recusa)', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'x-bacon', observacao: 'agendar: sexta 10:00' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.itens[0].observacao).toBeNull();
+    expect(r.aviso).toContain('acao = agendar e observacao = o dia e a hora');
+    r = await robo.mexerNosItens(c, { acao: 'alterar', linha: 1, observacao: 'Agendado para sexta às 10h' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.itens[0].observacao).toBeNull();
+    expect(r.aviso).toContain('não entram na observação do item (ficou sem ela)');
+    // Observação de verdade continua entrando, sem aviso.
+    r = await robo.mexerNosItens(c, { acao: 'alterar', linha: 1, observacao: 'sem cebola' });
+    expect(r.pedido.itens[0].observacao).toBe('sem cebola');
+    expect(r.aviso).toBeUndefined();
+    r = await robo.mexerNosItens(c, { acao: 'observacao_do_pedido', observacao: 'para sexta 10:00' });
+    expect(r).toMatchObject({ ok: false, motivo: 'horario_na_observacao' });
+    expect(r.mensagem).toContain('não entram na observação do pedido');
+    expect(r.pedido.observacao ?? null).toBeNull();
+    // E o "para viagem" do pedido continua sendo observação.
+    r = await robo.mexerNosItens(c, { acao: 'observacao_do_pedido', observacao: 'para viagem, sem talher' });
+    expect(r.pedido.observacao).toBe('para viagem, sem talher');
+  });
+
   // A ferramenta do n8n descreve só adicionar/alterar/remover/limpar: a IA pode não usar as ações novas. Nada pode
   // ficar em ciclo por isso.
   it('a IA que não usa as ações novas: "Não, obrigado" como observação ou adicional conclui; a entrega fecha o "mais alguma coisa?"', async () => {
