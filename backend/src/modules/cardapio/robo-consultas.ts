@@ -82,6 +82,10 @@ function temCoordenadas(lat: unknown, lng: unknown): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0);
 }
 
+/** De quando conta o tempo de entrega e o de retirada (a mesma conta do `common/prazo-do-pedido.ts`). */
+export const CONTA_DA_ENTREGA = 'da entrada do pedido (quando é registrado), já com o preparo, até chegar ao cliente';
+export const CONTA_DA_RETIRADA = 'da entrada do pedido (quando é registrado) até ficar pronto para retirar';
+
 export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new Date()) {
   const loja = menu?.loja ?? {};
   const tipos = menu?.tipos ?? {};
@@ -114,9 +118,12 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
             'Os pedidos estão pausados agora. Lamente com gentileza, diga o motivo e a hora em que voltamos, e convide o cliente a pedir quando reabrirmos. Não monte pedido até lá.',
         }
       : null,
+    // De quando conta o tempo (a 3ª rodada da avaliação, 02/12/2026 — A4: "conta da confirmação ou da saída?" ia à equipe): a
+    // MESMA conta do prazo do pedido e do aviso de atraso (`common/prazo-do-pedido.ts`, mig 347) — da entrada do pedido; na
+    // entrega até chegar, na retirada até ficar pronto (o aviso para no "pronto").
     atende: {
-      entrega: tipos.delivery !== false ? { abertaAgora: !!porTipo.entrega, tempoMin: loja.tempoEntregaMin ?? null } : null,
-      retirada: tipos.retirada ? { abertaAgora: !!porTipo.retirada, tempoMin: loja.tempoRetiradaMin ?? null } : null,
+      entrega: tipos.delivery !== false ? { abertaAgora: !!porTipo.entrega, tempoMin: loja.tempoEntregaMin ?? null, contaDe: CONTA_DA_ENTREGA } : null,
+      retirada: tipos.retirada ? { abertaAgora: !!porTipo.retirada, tempoMin: loja.tempoRetiradaMin ?? null, contaDe: CONTA_DA_RETIRADA } : null,
       noLocal: tipos.local ? { abertaAgora: !!porTipo.local } : null,
     },
     pedidoMinimo: reais(loja.pedidoMinimo),

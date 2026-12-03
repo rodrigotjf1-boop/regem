@@ -62,7 +62,12 @@ describe('consultas do robô — cardápio', () => {
       nome: 'Mister Burguer',
       abertaAgora: true,
       horario: 'Aberta até 23:00',
-      atende: { entrega: { abertaAgora: true, tempoMin: 40 }, retirada: { abertaAgora: true, tempoMin: 15 }, noLocal: null },
+      // De quando conta o tempo (A4 da 3ª rodada, 02/12): a mesma conta do prazo do pedido.
+      atende: {
+        entrega: { abertaAgora: true, tempoMin: 40, contaDe: 'da entrada do pedido (quando é registrado), já com o preparo, até chegar ao cliente' },
+        retirada: { abertaAgora: true, tempoMin: 15, contaDe: 'da entrada do pedido (quando é registrado) até ficar pronto para retirar' },
+        noLocal: null,
+      },
       pedidoMinimo: 'R$ 20,00',
       pagamentos: ['Pix', 'Dinheiro'],
       linkCardapio: 'https://app.dmsregem.com/c/abc',

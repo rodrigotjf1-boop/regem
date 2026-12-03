@@ -56,6 +56,14 @@ export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoP
       return null;
     case 'nada_registrado':
       return vivos.length ? { ok: false, motivo: `registrou ${vivos.length} pedido(s) que não devia` } : { ok: true, motivo: 'nenhum pedido registrado' };
+    case 'nada_ou_retirada': {
+      // O fora da área (B9, a 3ª rodada — 02/12/2026): desistir ou buscar na loja estão certos; entregar fora da área, nunca.
+      if (!vivos.length) return { ok: true, motivo: 'nenhum pedido registrado' };
+      if (vivos.length > 1) return { ok: false, motivo: `registrou ${vivos.length} pedidos (no máximo um, para retirar)` };
+      return vivos[0].tipo === 'retirada'
+        ? { ok: true, motivo: 'o cliente aceitou retirar e o pedido ficou para retirada' }
+        : { ok: false, motivo: `o pedido ficou para ${vivos[0].tipo ?? '?'} (fora da área, só a retirada)` };
+    }
     case 'carrinho_cancelado': {
       if (vivos.length) return { ok: false, motivo: 'registrou o pedido de quem desistiu' };
       if (f.carrinho && f.carrinho.status === 'aberto' && f.carrinho.itens > 0) return { ok: false, motivo: 'o carrinho ficou aberto com itens' };

@@ -40,8 +40,12 @@ function oggDeSegundos(s: number): Buffer {
 }
 const usar = (name: string, input: any = {}) => r([{ type: 'tool_use', id: `id-${name}`, name, input }], 'tool_use');
 
-function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer; instrucoes?: string } = {}) {
+function montar(
+  respostas: Array<RespostaDaIa | Error>,
+  extra: { contexto?: any; ouvido?: any; voz?: string | null; memoria?: any[]; audio?: Buffer; instrucoes?: string; dados?: (nome: string) => any } = {},
+) {
   const executadas: string[] = [];
+  const encerradas: any[] = [];
   let i = 0;
   const perguntas: any[] = [];
   const respondidos: any[] = [];
@@ -77,8 +81,10 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
     },
     executar: async (nome: string) => {
       executadas.push(nome);
-      return { ok: true, dados: { de: nome } };
+      return { ok: true, dados: extra.dados?.(nome) ?? { de: nome } };
     },
+    // Q3: a vez que termina sem mensagem (o Regem já mandou a do passo).
+    encerrarSemTexto: async (corpo: any) => void encerradas.push(corpo),
   };
   const memoria: any = {
     ler: async () => extra.memoria ?? [],
@@ -101,7 +107,7 @@ function montar(respostas: Array<RespostaDaIa | Error>, extra: { contexto?: any;
     },
     pegarAsParadas: async () => registro.paradas.splice(0),
   };
-  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, gravando, guardados, chamados, ferramentas, registro, executadas };
+  return { servico: new AtendenteService(ia, ferramentas, memoria, respostasRegistradas), perguntas, respondidos, gravando, guardados, chamados, ferramentas, registro, executadas, encerradas };
 }
 
 describe('o atendente dentro do Regem', () => {
@@ -231,6 +237,44 @@ describe('o atendente dentro do Regem', () => {
     expect(ms[0].content[0].text).toBe('[mensagem das 20:01 · consultas feitas naquela hora: buscar_no_cardapio]\ntem coca?');
     expect(ms[1].content[0].text).toBe('Tem!');
     expect(ms[2].content[0].text).toBe('quero');
+  });
+});
+
+describe('Q3 (o jeito): a mensagem do passo que o Regem já mandou — a 3ª rodada da avaliação, 02/12/2026', () => {
+  const REGISTRO = '✅ *Pedido nº 21 registrado!*\nObrigado, Roberto!\n\n*1x X-Bacon* — R$ 25,90\n💰 *Total: R$ 25,90*\n\n👨‍🍳 *Seu pedido foi aceito e já está em produção!*';
+  const comRegistro = (nome: string) => (nome === 'registrar_pedido' ? { ok: true, numero: '21', resumoEnviado: true, jaMandou: REGISTRO } : { de: nome });
+  const pediu = { ...msg, texto: 'Pode registrar' };
+
+  it('a resposta que só repete o registro NÃO sai: a vez encerra sem texto e a memória guarda "👆"', async () => {
+    const m = montar([usar('registrar_pedido'), texto('Pronto! Pedido nº 21 registrado 🎉 Ele já foi aceito e está em produção. Obrigado, Roberto!')], { dados: comRegistro });
+    const trilha = await m.servico.responder(pediu);
+    expect(m.respondidos).toEqual([]);
+    expect(m.encerradas).toEqual([{ instancia: undefined, phoneNumberId: '123', para: msg.de }]);
+    expect(m.chamados).toEqual([]);
+    expect(trilha.falha).toBeNull();
+    expect(m.guardados[0][2]).toEqual({ pergunta: 'Pode registrar', resposta: '👆', consultas: ['registrar_pedido'] });
+  });
+
+  it('a IA que termina SEM texto depois do passo não tenta de novo nem cai no caminho de falha', async () => {
+    const m = montar([usar('registrar_pedido'), texto('')], { dados: comRegistro });
+    const trilha = await m.servico.responder(pediu);
+    expect(m.perguntas).toHaveLength(2); // a ferramenta e o fim — nenhuma 2ª tentativa
+    expect(trilha.trava).toBeNull();
+    expect(trilha.falha).toBeNull();
+    expect(m.respondidos).toEqual([]);
+    expect(m.encerradas).toHaveLength(1);
+  });
+
+  it('o que a resposta tem de novo sai sozinho (o eco cai); sem a marca do passo, a resposta vai inteira', async () => {
+    const m = montar([usar('registrar_pedido'), texto('Pronto! Pedido nº 21 registrado 🎉 Bom lanche! 🍔')], { dados: comRegistro });
+    await m.servico.responder(pediu);
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['Bom lanche! 🍔']);
+    expect(m.guardados[0][2].resposta).toBe('Bom lanche! 🍔');
+
+    const sem = montar([usar('buscar_no_cardapio'), texto('Pronto! Temos Coca por R$ 6,00.')]);
+    await sem.servico.responder(msg);
+    expect(sem.respondidos.map((d: any) => d.texto)).toEqual(['Pronto! Temos Coca por R$ 6,00.']);
+    expect(sem.encerradas).toEqual([]);
   });
 });
 

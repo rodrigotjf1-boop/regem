@@ -126,6 +126,11 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
     return this.resposta.responder(this.segredo(), dto as any);
   }
 
+  /** Q3: a vez que termina sem mensagem (o Regem já mandou a do passo) — para o "digitando" e solta a fila. Nunca lança. */
+  async encerrarSemTexto(corpo: { instancia?: unknown; phoneNumberId?: unknown; para?: unknown }): Promise<void> {
+    await this.resposta?.encerrarSemTexto(corpo);
+  }
+
   /** O chamado do caminho de falha (o nó "Falha: chama a equipe"). */
   chamarAEquipe(c: ConversaDaFerramenta, corpo: Record<string, unknown>) {
     return this.cardapioPublico.atendimento(c.cardapioToken, corpo, this.segredo(), c.ficha || undefined);

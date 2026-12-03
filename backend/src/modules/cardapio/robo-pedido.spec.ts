@@ -12,6 +12,7 @@ import {
   escolhasQueFaltam,
   faltaDaLinha,
   formasDoRobo,
+  formasDePagarPorTipo,
   formasSoPeloLink,
   montarEscolhas,
   nomeDoCliente,
@@ -350,6 +351,16 @@ describe('o pagamento', () => {
     expect(acharForma(m, 'entrega', 'Cartão na entrega — débito ou crédito na maquininha')).toEqual({ ok: true, forma: 'entrega', porCartao: true, meio: 'cartao' });
     expect(acharForma(m, 'entrega', 'Vale-refeição')).toEqual({ ok: true, forma: 'vr', porCartao: false, meio: 'cartao' });
     expect(acharForma(m, 'entrega', 'Dinheiro')).toMatchObject({ forma: 'entrega', meio: 'dinheiro' });
+  });
+  it('B2 da 3ª rodada (02/12): as formas de pagar de cada tipo para o atendente, como saem no fechamento, com o detalhe', () => {
+    // O consultar_loja trazia só os códigos ("entrega", "vr") e o atendente dizia "não consigo confirmar o cartão na retirada".
+    const m: any = { loja: { pagamentos: ['entrega', 'vr'] } };
+    expect(formasDePagarPorTipo(m)).toEqual({
+      entrega: ['Dinheiro — pago na entrega', 'Cartão na entrega — débito ou crédito na maquininha', 'Vale-refeição — na maquininha'],
+      retirada: ['Dinheiro — pago na retirada', 'Cartão na retirada — débito ou crédito na maquininha', 'Vale-refeição — na maquininha'],
+    });
+    // O cartão online fica de fora (só pelo link) e sem forma nenhuma a lista vem vazia.
+    expect(formasDePagarPorTipo({ loja: { pagamentos: [] } })).toEqual({ entrega: [], retirada: [] });
   });
   it('formas com nome da loja: pelo nome; "cartão" entre débito e crédito pergunta qual', () => {
     const m: any = { loja: { pagamentos: ['Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'Pix'] } };
