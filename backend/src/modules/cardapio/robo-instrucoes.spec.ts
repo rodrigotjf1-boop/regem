@@ -61,8 +61,27 @@ describe('instruções do robô', () => {
   // o desconto antes de fechar os itens e a pergunta aberta sem OPCOES (B13), o trio uma vez (B11).
   // .f65 (03/12/2026) — aprovado pelo dono ("cara de formulário"): a frase da IA vai no campo abertura da mexer_no_pedido, em
   // cima da conferência da mudança; a resposta continua vazia. Só no fluxo 2 (o 1 não muda pedido feito).
+  // .f66 (03/12/2026) — a 11ª rodada: nada de "o mais pedido" que a busca não mostrou (B4), a volta à bandeira começa
+  // reconhecendo o que ele precisa (A5), "pode registrar?" sem pedido em montagem é pedir por aqui, sem o link antes (A10).
+  // O horário escrito como observação (B11) é barrado no código (pareceHorarioDoPedido, ERR-1269), não aqui.
+  it('.f66: produto só pelo que a busca trouxe; a volta à bandeira reconhecida; "pode registrar?" monta aqui', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f66').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('Fale do produto só pelo que a busca trouxe (o que vem nele, o preço, a categoria): quanto ele vende, se está acabando e se está em promoção, só quando a busca mostrar.');
+      // LIC-758: a frase proibida não vai escrita na instrução.
+      expect(t).not.toContain('o mais pedido');
+    }
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('Se ele voltar à bandeira dizendo que PRECISA dela, comece reconhecendo isso com as suas palavras');
+    expect(f2).toContain('sem repetir a explicação que já deu');
+    expect(f2).toContain('"faz o pedido pra mim" ou, sem pedido em montagem, "pode registrar?"), siga MONTAR O PEDIDO AQUI direto — sem mandar o link antes.');
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    expect(f1).not.toContain('"pode registrar?"');
+  });
+
   it('.f65: a frase antes da conferência da mudança vai no campo abertura, sem número, valor, pergunta nem link', () => {
-    expect(VERSAO_INSTRUCOES).toBe('2026-12-03.f65');
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f65').toBe(true);
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
     expect(f2).toContain('A SUA FRASE ANTES DA CONFERÊNCIA: em pedido_por, pedido_tirar, pedido_trocar, pedido_observacao, pedido_pagamento e pedido_virar_retirada');
     expect(f2).toContain('mande no campo abertura da mexer_no_pedido (quando ela tiver esse campo) UMA frase curta e calorosa');
@@ -755,7 +774,8 @@ describe('instruções do robô', () => {
     it('alergia sem garantia; o combo não vem em reclamação, pressa ou "fecha"; nada de escassez inventada', () => {
       expect(texto).toContain('nunca garanta que o produto não tem o ingrediente nem que não tem contato com ele no preparo');
       expect(texto).toContain('Não ofereça nada a mais quando o cliente reclama, está com pressa ou pediu para fechar');
-      expect(texto).toContain('Nunca invente que algo é o mais pedido, que está acabando ou que está em promoção');
+      // .f66 (B4 da 11ª rodada): a proibição escrita com a frase ("o mais pedido") puxava a frase — agora diz o que vale.
+      expect(texto).toContain('quanto ele vende, se está acabando e se está em promoção, só quando a busca mostrar');
     });
 
     it('depois de chamar: sem "em instantes" (prometia prazo), só se o chamado deu certo, sem pedir para repetir', () => {

@@ -12,6 +12,11 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Atendente — a 11ª rodada da avaliação (03/12; sem migration; instruções .f66; ERR-1269; entra na `main` depois do corte
+  da 1.30.17).** O horário do pedido escrito como observação ("agendar: sexta 10:00") não entra no item nem no pedido — a IA
+  recebe o caminho do `agendar`; o produto só pelo que a busca trouxe (nada de "o mais pedido" sem fonte); a volta à bandeira
+  reconhecida; "pode registrar?" monta o pedido aqui. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no
+  servidor da loja). **Não pede `.exe` nem APK.**
 - **⚠️ O instalador parava no meio quando um serviço demorava a subir (03/12; sem migration; ERR-1268) → `.exe` (a 1.30.17
   tem o defeito: NÃO usar o `.exe` 1.30.17 em instalação nova — cortar a 1.30.18).** Na instalação da 1.30.17 no servidor da
   loja, a API demorou a subir e o NSSM escreveu "SERVICE_START_PENDING" no stderr; a partida era `& $Nssm start $s 2>&1` com o
