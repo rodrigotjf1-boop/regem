@@ -496,6 +496,31 @@ export function adaptarGenerico(raw: any): PedidoNormalizado {
   };
 }
 
+/**
+ * A observação de preparo do item do Open Delivery (INT-R1-48, auditoria de Integrações R1 refeita, 03/12/2026). O contrato
+ * (spec do Delivery Direto, `OrderDetails.items[].specialInstructions` — "Instruções especiais para o item", exemplo
+ * "Sem cebola"; e `options[].specialInstructions` — "Instruções adicionais para o preparo da opção") manda a instrução em
+ * `specialInstructions`; antes só `observation`/`observations` eram lidos e o "Sem cebola" do exemplo oficial chegava à
+ * cozinha vazio. Os campos já aceitos continuam valendo: os textos diferentes se juntam com " · ", e a instrução de uma opção
+ * entra com o nome dela ("Bacon: bem passado"). Sem texto nenhum → `undefined` (nada de observação vazia).
+ */
+export function observacaoDoItemOpenDelivery(it: any): string | undefined {
+  const texto = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const partes: string[] = [];
+  const somar = (t: string) => {
+    if (t && !partes.includes(t)) partes.push(t);
+  };
+  for (const v of [it?.specialInstructions, it?.observation, it?.observations]) somar(texto(v));
+  const opcoes: any[] = (Array.isArray(it?.options) ? it.options : Array.isArray(it?.optionsGroups) ? it.optionsGroups : []).flatMap(
+    (g: any) => (Array.isArray(g?.options) ? g.options : [g]),
+  );
+  for (const o of opcoes) {
+    const t = texto(o?.specialInstructions);
+    if (t) somar(texto(o?.name) ? `${texto(o.name)}: ${t}` : t);
+  }
+  return partes.length ? partes.join(' · ') : undefined;
+}
+
 // Open Delivery (Abrasel): mapeia o pedido do padrão aberto → modelo interno.
 // Cobre marketplaces que falam Open Delivery (ex.: Cardápio Web).
 export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
@@ -519,7 +544,7 @@ export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
         const opc = Number(it.optionsPrice?.value ?? it.optionsPrice) || 0;
         return Number((base + opc).toFixed(2));
       })(),
-      observacao: (it.observation ?? it.observations) || undefined,
+      observacao: observacaoDoItemOpenDelivery(it),
       complementos: textoComplementos(compl),
       complementosItens: compl.length ? compl : undefined,
     };

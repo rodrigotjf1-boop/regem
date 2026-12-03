@@ -38,6 +38,20 @@ const EP_CANCELAR = (id: string) => `/order/cancel/${id}`; // body { justificati
  */
 const CHECK_ENCERRADO = new Set([4, 5]);
 
+/**
+ * A volta que leu a lista mas não trouxe o detalhe de pedido(s) novo(s) (INT-R1-52): o canal respondeu, não com o que se
+ * pediu — conta na MESMA sequência das falhas passageiras do poller (o nome do erro é o da `RespostaRecusadaDoCanal`), com o
+ * HTTP mais recente do detalhe (0 = sem resposta). `pedidos` = os que ficaram de fora (voltam no próximo ciclo).
+ */
+export class LeituraIncompletaDoAnotaAi extends RespostaRecusadaDoCanal {
+  constructor(readonly pedidos: Array<{ orderId: string; status: number | null; motivo: string }>) {
+    super(
+      `leitura incompleta do Anota Aí: o detalhe de ${pedidos.length} pedido(s) novo(s) não veio (${pedidos[0]?.motivo ?? 'indisponível'}) — voltam no próximo ciclo`,
+      pedidos.find((p) => p.status != null)?.status ?? 0,
+    );
+  }
+}
+
 export interface IntegAnota {
   id: string;
   tenantId: string;
@@ -102,11 +116,20 @@ export class AnotaAiService {
     });
   }
 
-  // PING - GET ORDER → objeto do pedido (dentro de info).
-  async pedido(ig: IntegAnota, orderId: string): Promise<any | null> {
-    const res = await this.req(ig, EP_GET(orderId), { method: 'GET' }).catch(() => null);
-    if (!res || !res.ok) return null;
+  // PING - GET ORDER → objeto do pedido (dentro de info). `diag` (opcional) recebe o porquê de não ter vindo — o HTTP ou a
+  // falha de transporte — para quem precisa contar a falha por pedido (INT-R1-52).
+  async pedido(ig: IntegAnota, orderId: string, diag?: { status?: number | null; motivo?: string }): Promise<any | null> {
+    const res = await this.req(ig, EP_GET(orderId), { method: 'GET' }).catch((e: any) => {
+      if (diag) diag.motivo = `sem resposta (${String(e?.message ?? e).slice(0, 80)})`;
+      return null;
+    });
+    if (!res) return null;
+    if (!res.ok) {
+      if (diag) Object.assign(diag, { status: res.status, motivo: `HTTP ${res.status}` });
+      return null;
+    }
     const j: any = await res.json().catch(() => null);
+    if (!j?.info && diag) Object.assign(diag, { status: res.status, motivo: 'resposta sem o pedido' });
     return j?.info ?? null;
   }
 
@@ -216,19 +239,33 @@ export class AnotaAiService {
     const docs = await this.listar(ig, 4, varredura, leitura);
     const seen: string[] = Array.isArray(ig.config?.seen) ? ig.config.seen : [];
     const seenSet = new Set(seen);
+    // A LEITURA INCOMPLETA (INT-R1-52, auditoria de Integrações R1 refeita, 03/12/2026): o pedido NOVO que a lista trouxe e que
+    // não entrou neste ciclo — o detalhe não veio, ou a gravação falhou. Antes o `continue` era calado: 12 ciclos com a lista
+    // 200 e o detalhe 503 davam zero entradas e 12 "ciclos bem-sucedidos", com a "última consulta" andando. Agora cada falha é
+    // anotada por pedido e, no fim (depois de gravar o que foi tratado), a volta LANÇA: o poller conta na sequência (o erro
+    // dos 5 min) e o "puxar agora" diz que a leitura veio incompleta.
+    const semDetalhe: Array<{ orderId: string; status: number | null; motivo: string }> = [];
+    const naoGravados: Array<{ orderId: string; motivo: string }> = [];
     let n = 0;
     for (const d of docs) {
       const orderId = String(d._id ?? d.id ?? '');
       if (!orderId) continue;
       if (String(d.from ?? '') === 'table-merged') continue; // ação exige orderId original
       let check = Number(d.check);
+      const eraNovo = !seenSet.has(orderId);
       try {
         // 1) Ingere se for NOVO. Aceita só quem está EM ANÁLISE (check 0) ou
         //    agendado (-2) — senão o accept dá 400 (pedido já avançado).
         let raw: any = null;
         if (!seenSet.has(orderId)) {
-          raw = await this.pedido(ig, orderId);
-          if (!raw) continue; // detalhe indisponível: não marca como visto → tenta no próximo ciclo
+          const diag: { status?: number | null; motivo?: string } = {};
+          raw = await this.pedido(ig, orderId, diag);
+          if (!raw) {
+            // Detalhe indisponível: não marca como visto → tenta no próximo ciclo; a falha fica anotada (INT-R1-52).
+            semDetalhe.push({ orderId, status: diag.status ?? null, motivo: diag.motivo ?? 'detalhe indisponível' });
+            this.logger.warn(`pedido ${orderId.slice(0, 8)}: o detalhe não veio (${diag.motivo ?? 'indisponível'}) — tenta no próximo ciclo`);
+            continue;
+          }
           // O PEDIDO QUE JÁ CHEGA ENCERRADO (INT-R4-15, auditoria de Integrações, rodada 4): a lista ou o detalhe — lido
           // depois, o retrato mais novo — já dizem cancelado (4) ou negado (5). Antes ele entrava com o aceite automático: a
           // venda abria e a cozinha recebia o pedido, e só depois o reflexo abaixo o cancelava. Agora entra SEM o aceite
@@ -283,23 +320,33 @@ export class AnotaAiService {
         }
       } catch (e: any) {
         this.logger.warn(`pedido ${orderId}: ${e?.message ?? e}`);
+        // O pedido NOVO que não chegou a ser gravado (não virou "visto") é leitura incompleta (INT-R1-52).
+        if (eraNovo && !seenSet.has(orderId)) naoGravados.push({ orderId, motivo: String(e?.message ?? e).slice(0, 120) });
       }
     }
     // Persiste os últimos 500 ids vistos.
     const novoSeen = Array.from(seenSet).slice(-500);
+    const incompleta = semDetalhe.length + naoGravados.length > 0;
     // Só as chaves do ciclo: a cópia `ig` é do começo, e a distribuição pode ter concluído o pedido de integração no meio.
-    // A "última consulta" só com a lista lida inteira (INT-R4-10); sem página válida nenhuma, nada a gravar. A continuação
-    // (INT-R4-04) só anda DEPOIS de os pedidos lidos serem tratados (V147); o que falhou numa página dela volta na próxima
-    // varredura.
+    // A "última consulta" só com a lista lida inteira (INT-R4-10) E todos os pedidos novos dela gravados (INT-R1-52); sem
+    // página válida nenhuma, nada a gravar. A continuação (INT-R4-04) e os vistos andam com o que foi tratado (V147) — a
+    // retomada do que entrou é preservada; o que falhou não vira visto e volta no próximo ciclo.
     if (docs.length || !leitura.falha)
       await this.gravarNoConfig(ig.id, {
         seen: novoSeen,
-        ...(leitura.falha ? {} : { lastPollAt: new Date().toISOString() }),
+        ...(leitura.falha || incompleta ? {} : { lastPollAt: new Date().toISOString() }),
         ...(varredura.seguinte != null ? { paginaSeguinte: varredura.seguinte } : {}),
       });
     if (n) this.logger.log(`tenant ${tenantId}: ${n} pedido(s) novo(s)`);
     // A volta sem leitura válida LANÇA (o poller conta na sequência e dá o erro dos 5 min; o "puxar agora" mostra a falha).
     if (leitura.falha) throw leitura.falha;
+    // A gravação que falhou é do Regem (banco, código), não do canal: o erro de sempre, na hora (INT-R1-52).
+    if (naoGravados.length)
+      throw new Error(
+        `${naoGravados.length} pedido(s) novo(s) do Anota Aí não foram gravados neste ciclo (${naoGravados[0].orderId.slice(0, 8)}: ${naoGravados[0].motivo})` +
+          (semDetalhe.length ? `; mais ${semDetalhe.length} sem o detalhe` : ''),
+      );
+    if (semDetalhe.length) throw new LeituraIncompletaDoAnotaAi(semDetalhe);
     return n;
   }
 
@@ -394,6 +441,11 @@ export class AnotaAiService {
     try {
       return { ingeridos: await this.sincronizar(tenantId) };
     } catch (e) {
+      // O detalhe de pedido(s) novo(s) que não veio (INT-R1-52): a tela diz quantos ficaram de fora, não "nenhum pedido".
+      if (e instanceof LeituraIncompletaDoAnotaAi)
+        throw new ServiceUnavailableException(
+          `O Anota Aí não entregou o detalhe de ${e.pedidos.length} pedido(s) novo(s) agora (o que veio foi gravado). Tente de novo em instantes.`,
+        );
       // "Não li" não vira "nenhum pedido" nem 500 (V37, INT-R4-10): a lista que não veio inteira diz isso na tela.
       if (ehFalhaPassageira(e))
         throw new ServiceUnavailableException('O Anota Aí não respondeu à consulta dos pedidos (o que veio foi gravado). Tente de novo em instantes.');

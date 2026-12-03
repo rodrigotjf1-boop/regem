@@ -6,6 +6,9 @@ import { fetchExterno } from '../../../common/fetch-externo';
 import { fetchNoIpConferido, urlPublicaSegura } from '../../../common/ssrf-guard';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { desfechosAntesDoPedido, DesfechosAntesDoPedido } from '../cancel-pendente';
+import { ehServidorLocal } from '../../../common/modo';
+import { gravarEnvio } from '../../delivery/pedido-envio';
+import { confirmacoesDevidas, esperaDaConfirmacaoMs, guardarConfirmacao, reservarConfirmacao, tirarConfirmacao } from './confirmacao-pendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da Open Delivery API (padrão Abrasel). Várias PLATAFORMAS expõem a mesma
@@ -172,20 +175,235 @@ export class OpenDeliveryService {
     return res.ok ? res.json().catch(() => null) : null;
   }
 
+  /**
+   * O que o canal diz do pedido AGORA, pelo `lastEvent` do detalhe (`GET /orders/{id}`; spec do Delivery Direto: "O último
+   * evento válido consultado (seja reconhecido ou não) ou enviado via webhook"). 404 = o canal não tem mais o pedido (a doc:
+   * "O pedido está expirado (de acordo com a política do Ordering Application)"). Sem resposta, outro erro ou evento fora da
+   * lista = 'nao_lida': não se conclui nada (INT-R1-41).
+   */
+  async situacaoNoCanal(ig: IntegOD, orderId: string): Promise<SituacaoNoCanalOD> {
+    const res = await this.req(ig, `/orders/${orderId}`, { method: 'GET' }).catch(() => null);
+    if (!res) return 'nao_lida';
+    if (res.status === 404) return 'expirado';
+    if (!res.ok) return 'nao_lida';
+    const j: any = await res.json().catch(() => null);
+    return situacaoPeloUltimoEvento(j?.lastEvent);
+  }
+
   // ===== Status back (kanban → marketplace) =====
-  async confirmar(ig: IntegOD, orderId: string, orderExternalCode?: string) {
-    await this.req(ig, `/orders/${orderId}/confirm`, {
+  /**
+   * `POST /orders/{id}/confirm` com o resultado CONFERIDO (INT-R1-41): antes qualquer resposta era engolida. Contrato (Open
+   * Delivery 1.0.1 `confirmOrder` e a spec do Delivery Direto): corpo `{ createdAt, orderExternalCode }` (os dois obrigatórios
+   * na spec oficial); 202 = aceito; 404 = pedido não encontrado/expirado; 422 = "Verifique se a instrução não foi enviada
+   * anteriormente"; 400/401/403/503 = recusa ou indisponível. Nunca lança.
+   */
+  async confirmar(ig: IntegOD, orderId: string, orderExternalCode?: string): Promise<EnvioAoCanalOD> {
+    let motivo = 'sem resposta do canal';
+    const res = await this.req(ig, `/orders/${orderId}/confirm`, {
       method: 'POST',
       body: JSON.stringify({ createdAt: new Date().toISOString(), orderExternalCode }),
-    }).catch(() => {});
+    }).catch((e: any) => {
+      motivo = `sem resposta do canal (${String(e?.message ?? e).slice(0, 120)})`;
+      return null;
+    });
+    if (!res) return { resultado: 'falhou', status: null, motivo };
+    if (res.status >= 200 && res.status < 300) return { resultado: 'aceito', status: res.status, motivo: null };
+    if (res.status === 404) return { resultado: 'inexistente', status: 404, motivo: 'o canal não tem mais o pedido (HTTP 404)' };
+    return {
+      resultado: 'falhou',
+      status: res.status,
+      motivo: res.status === 422 ? 'HTTP 422 — o canal diz que a instrução pode já ter sido enviada' : `HTTP ${res.status}`,
+    };
   }
+
+  /** A obrigação de confirmar o pedido, guardada ANTES da confirmação de leitura (INT-R1-41, V147). `false` = integração não achada. */
+  guardarConfirmacao(ig: IntegOD, orderId: string, codigo: string | null, agora = Date.now()): Promise<boolean> {
+    return guardarConfirmacao(this.db, ig.id, orderId, codigo, agora);
+  }
+
+  /**
+   * UMA tentativa de cumprir a obrigação de confirmar (INT-R1-41): reserva a vez (a próxima já fica marcada — a falha não
+   * precisa gravar nada), e então
+   *  · o pedido não está no Regem ou foi cancelado aqui: a obrigação sai, sem chamar o canal;
+   *  · da 2ª tentativa em diante (a anterior pode ter chegado ao canal sem resposta): o `lastEvent` decide antes — já
+   *    confirmado (ou adiante) = feito; cancelado no canal = sai (o CANCELLED do polling cancela no Regem); 404 = sai com erro;
+   *  · senão `POST /confirm`: 202 = feito; 404 = sai com erro; 422 = confere o `lastEvent` na hora; o resto fica para a
+   *    próxima vez. Cada resultado vai ao registro de envios do pedido (o aviso de falhas do painel) e ao log.
+   * Lança só se o banco falhar (a obrigação continua guardada e a próxima volta retoma).
+   */
+  async tentarConfirmar(
+    ig: IntegOD,
+    orderId: string,
+    pedido: { id: string | null; status: string | null; codigo?: string | null } | null,
+    agora = Date.now(),
+  ): Promise<'confirmado' | 'pendente' | 'sem_efeito' | 'ocupado'> {
+    const vez = await reservarConfirmacao(this.db, ig.id, orderId, agora);
+    if (!vez) return 'ocupado';
+    const curto = String(orderId).slice(0, 8);
+    const registrar = (resultado: 'enviado' | 'falhou', motivo: string | null, httpStatus: number | null = null) =>
+      pedido?.id ? gravarEnvio(this.db, { tenantId: ig.tenantId, pedidoId: pedido.id, destino: ig.canal, acao: 'confirm', resultado, motivo, httpStatus }) : undefined;
+    if (!pedido?.id || pedido.status === 'cancelado') {
+      await tirarConfirmacao(this.db, ig.id, orderId);
+      return 'sem_efeito';
+    }
+    const fechar = async (s: SituacaoNoCanalOD): Promise<'confirmado' | 'sem_efeito' | null> => {
+      if (s === 'confirmado') {
+        await tirarConfirmacao(this.db, ig.id, orderId);
+        await registrar('enviado', 'o canal já mostra o pedido confirmado');
+        return 'confirmado';
+      }
+      if (s === 'cancelado') {
+        await tirarConfirmacao(this.db, ig.id, orderId);
+        this.logger.warn(`pedido ${curto}: o canal já o mostra cancelado — a confirmação não é mais devida`);
+        return 'sem_efeito';
+      }
+      if (s === 'expirado') {
+        await tirarConfirmacao(this.db, ig.id, orderId);
+        await registrar('falhou', 'o canal não tem mais o pedido (HTTP 404) — confirmação não feita', 404);
+        this.logger.error(`pedido ${curto}: o canal não tem mais o pedido (404) — a confirmação não foi feita (${vez.tentativas}ª tentativa)`);
+        return 'sem_efeito';
+      }
+      return null;
+    };
+    if (vez.tentativas > 1) {
+      const feito = await fechar(await this.situacaoNoCanal(ig, orderId));
+      if (feito) return feito;
+    }
+    const r = await this.confirmar(ig, orderId, vez.codigo ?? pedido.codigo ?? undefined);
+    if (r.resultado === 'aceito') {
+      await tirarConfirmacao(this.db, ig.id, orderId);
+      await registrar('enviado', null, r.status);
+      return 'confirmado';
+    }
+    if (r.resultado === 'inexistente') return (await fechar('expirado')) ?? 'sem_efeito';
+    if (r.status === 422) {
+      const feito = await fechar(await this.situacaoNoCanal(ig, orderId));
+      if (feito) return feito;
+    }
+    await registrar('falhou', `${r.motivo ?? 'falhou'} — nova tentativa em ${Math.round(esperaDaConfirmacaoMs(vez.tentativas) / 1000)} s`, r.status);
+    const texto = `pedido ${curto}: a confirmação ao canal falhou (${r.motivo ?? 'falhou'}; ${vez.tentativas}ª tentativa) — fica guardada e volta`;
+    if (vez.tentativas === 5 || vez.tentativas % 30 === 0) this.logger.error(texto);
+    else this.logger.warn(texto);
+    return 'pendente';
+  }
+
+  /**
+   * A ROTINA das confirmações pendentes (INT-R1-41; chamada pelo poller, SÓ na nuvem): as obrigações devidas desta loja, as
+   * mais atrasadas primeiro, até `CONFIRMACOES_POR_VOLTA` (a espera no `where`). Devolve quantas foram confirmadas. A falha de
+   * um pedido não para os outros (fica no log; a obrigação segue guardada).
+   */
+  async retomarConfirmacoes(ig: IntegOD, agora = Date.now()): Promise<number> {
+    if (ehServidorLocal()) return 0;
+    let feitas = 0;
+    for (const l of await confirmacoesDevidas(this.db, ig.id, agora)) {
+      try {
+        const pedido = l.pedidoId ? { id: l.pedidoId, status: l.status, codigo: l.codigo ?? l.displayId } : null;
+        if ((await this.tentarConfirmar(ig, l.orderId, pedido, agora)) === 'confirmado') feitas++;
+      } catch (e: any) {
+        this.logger.warn(`pedido ${l.orderId.slice(0, 8)}: a confirmação pendente não andou (${e?.message ?? e}) — volta na próxima`);
+      }
+    }
+    return feitas;
+  }
+
   async despachar(ig: IntegOD, orderId: string) {
     await this.req(ig, `/orders/${orderId}/dispatch`, { method: 'POST', body: '{}' }).catch(() => {});
   }
-  async cancelar(ig: IntegOD, orderId: string, reason = 'Cancelado pela loja') {
-    await this.req(ig, `/orders/${orderId}/requestCancellation`, {
+
+  /**
+   * `POST /orders/{id}/requestCancellation` (INT-R1-47). O corpo pela spec: `reason`, `code` e `mode` OBRIGATÓRIOS (Open
+   * Delivery 1.0.1 `RequestCancelled`, `required: ["reason", "code", "mode"]`; a spec do Delivery Direto também, com `mode`
+   * AUTO | MANUAL — "Indica se a solicitação de cancelamento foi feita por um processo automático ou manual"). Antes ia sem
+   * `mode` e com `code: 'OTHER'` (fora da lista) — o canal respondia 400 e o método terminava como se tivesse dado certo.
+   * Agora `corpoDoCancelamentoOD` monta o corpo e devolve o RESULTADO: `true` só com 2xx (202 Accepted) — quem acompanha o
+   * cancelamento (o registro de envios do pedido) vê a recusa com o HTTP.
+   */
+  async cancelar(ig: IntegOD, orderId: string, reason?: string, modo: ModoDoCancelamentoOD = 'MANUAL'): Promise<boolean> {
+    const corpo = corpoDoCancelamentoOD(reason, modo);
+    const res = await this.req(ig, `/orders/${orderId}/requestCancellation`, {
       method: 'POST',
-      body: JSON.stringify({ reason, code: 'OTHER' }),
-    }).catch(() => {});
+      body: JSON.stringify(corpo),
+    }).catch((e: any) => {
+      this.logger.warn(`requestCancellation ${String(orderId).slice(0, 8)}: sem resposta (${e?.message ?? e})`);
+      return null;
+    });
+    if (res && res.status >= 200 && res.status < 300) return true;
+    if (res) this.logger.warn(`requestCancellation ${String(orderId).slice(0, 8)} respondeu HTTP ${res.status} (code ${corpo.code}, mode ${corpo.mode})`);
+    return false;
   }
+}
+
+/** O resultado de uma chamada ao canal Open Delivery que a loja manda (a confirmação). */
+export type EnvioAoCanalOD = { resultado: 'aceito' | 'inexistente' | 'falhou'; status: number | null; motivo: string | null };
+
+/** O que o `lastEvent` do detalhe diz do pedido. */
+export type SituacaoNoCanalOD = 'aguardando' | 'confirmado' | 'cancelado' | 'expirado' | 'nao_lida';
+
+/**
+ * A lista OFICIAL do `lastEvent` (spec do Delivery Direto, `OrderDetails.lastEvent`): CREATED, CONFIRMED, DISPATCHED,
+ * READY_FOR_PICKUP, PICKED_UP, DELIVERED, CONCLUDED, CANCELLED. Do CONFIRMED em diante a confirmação já aconteceu; CANCELLED
+ * encerra; CREATED ainda espera a confirmação. Fora da lista ou ausente = 'nao_lida' (não se conclui nada).
+ */
+export function situacaoPeloUltimoEvento(ultimo: unknown): SituacaoNoCanalOD {
+  const ev = typeof ultimo === 'string' ? ultimo.trim() : '';
+  if (ev === 'CREATED') return 'aguardando';
+  if (['CONFIRMED', 'DISPATCHED', 'READY_FOR_PICKUP', 'PICKED_UP', 'DELIVERED', 'CONCLUDED'].includes(ev)) return 'confirmado';
+  if (ev === 'CANCELLED') return 'cancelado';
+  return 'nao_lida';
+}
+
+/**
+ * Os valores de `code` do cancelamento na lista OFICIAL do Open Delivery (`RequestCancelled.code`), iguais da 1.1.1 à 1.7.1
+ * (a 1.0.x grafava RESTAURANT_WITHOUT_DELIVERY_MAN e "INTERNAL_DIFFICULTIES_OF THE RESTAURANT"; a 1.2.0 acrescentou
+ * DELIVERY_PROBLEM, que fica de fora por não existir nas anteriores). NÃO há "OTHER". A página do Delivery Direto mostra, por
+ * engano, a lista de veículos no `code` — qual lista a conta aceita é a confirmar com o provedor (sem pedido real até hoje).
+ */
+export const CODIGOS_DO_CANCELAMENTO_OD = [
+  'SYSTEMIC_ISSUES',
+  'DUPLICATE_APPLICATION',
+  'UNAVAILABLE_ITEM',
+  'RESTAURANT_WITHOUT_DELIVERY_PERSON',
+  'OUTDATED_MENU',
+  'ORDER_OUTSIDE_THE_DELIVERY_AREA',
+  'BLOCKED_CUSTOMER',
+  'OUTSIDE_DELIVERY_HOURS',
+  'INTERNAL_DIFFICULTIES_OF_THE_RESTAURANT',
+  'RISK_AREA',
+] as const;
+export type CodigoDoCancelamentoOD = (typeof CODIGOS_DO_CANCELAMENTO_OD)[number];
+
+/** `mode` do cancelamento (lista oficial): AUTO = processo automático do sistema da loja; MANUAL = uma pessoa pediu. */
+export const MODOS_DO_CANCELAMENTO_OD = ['AUTO', 'MANUAL'] as const;
+export type ModoDoCancelamentoOD = (typeof MODOS_DO_CANCELAMENTO_OD)[number];
+
+/**
+ * O `code` pelo motivo escrito na loja (texto livre; o "(autorizado por …)" do painel não conta). Sem correspondência, a
+ * dificuldade interna do restaurante — o código genérico da lista (não há "OTHER").
+ */
+export function codigoDoCancelamentoOD(motivo: string | null | undefined): CodigoDoCancelamentoOD {
+  const t = String(motivo ?? '')
+    .replace(/\(autorizado por [^)]*\)\s*$/i, '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase();
+  if (/duplicad|repetid|em dobro|pedido igual/.test(t)) return 'DUPLICATE_APPLICATION';
+  if (/fechad|fora do horario|horario de funcionamento|nao abrimos|encerramos/.test(t)) return 'OUTSIDE_DELIVERY_HOURS';
+  if (/area de risco/.test(t)) return 'RISK_AREA';
+  if (/fora da area|area de entrega|nao entregamos|muito longe|distancia/.test(t)) return 'ORDER_OUTSIDE_THE_DELIVERY_AREA';
+  if (/entregador|motoboy|motoqueiro|sem entrega/.test(t)) return 'RESTAURANT_WITHOUT_DELIVERY_PERSON';
+  if (/indisponi|em falta|acabou|esgot|sem estoque|falta de|nao temos/.test(t)) return 'UNAVAILABLE_ITEM';
+  if (/cardapio|preco errado|desatualiz/.test(t)) return 'OUTDATED_MENU';
+  if (/bloquead|fraude|golpe|trote/.test(t)) return 'BLOCKED_CUSTOMER';
+  if (/sistema|falha tecnica|erro tecnico|instabilidade/.test(t)) return 'SYSTEMIC_ISSUES';
+  return 'INTERNAL_DIFFICULTIES_OF_THE_RESTAURANT';
+}
+
+/** O corpo do `requestCancellation` (INT-R1-47): os três campos obrigatórios, `mode` só da lista (outro valor lança). */
+export function corpoDoCancelamentoOD(
+  motivo: string | null | undefined,
+  modo: ModoDoCancelamentoOD,
+): { reason: string; code: CodigoDoCancelamentoOD; mode: ModoDoCancelamentoOD } {
+  if (!(MODOS_DO_CANCELAMENTO_OD as readonly string[]).includes(modo)) throw new Error(`modo de cancelamento fora da lista do Open Delivery: ${String(modo)}`);
+  const reason = String(motivo ?? '').trim() || 'Cancelado pela loja';
+  return { reason, code: codigoDoCancelamentoOD(reason), mode: modo };
 }

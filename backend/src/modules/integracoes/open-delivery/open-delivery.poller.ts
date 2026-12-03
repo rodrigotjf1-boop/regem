@@ -37,6 +37,14 @@ export class OpenDeliveryPoller {
         } catch (e: any) {
           this.falhas.falhou(ig.id, `poller Open Delivery loja ${ig.tenantId}`, e);
         }
+        // As confirmações que ficaram devendo (INT-R1-41): repetidas por loja e pedido até o desfecho, mesmo na volta em
+        // que o polling falhou (a obrigação não depende de evento novo).
+        try {
+          const n = await this.od.retomarConfirmacoes(ig);
+          if (n) this.logger.log(`loja ${ig.tenantId}: ${n} confirmação(ões) pendente(s) feita(s)`);
+        } catch (e: any) {
+          this.logger.warn(`loja ${ig.tenantId} retomarConfirmacoes: ${e?.message ?? e}`);
+        }
       }
     } finally {
       this.rodando = false;
@@ -113,11 +121,18 @@ export class OpenDeliveryPoller {
           processados.push(ev);
           continue;
         }
-        // Gravado: já pode ser reconhecido, mesmo que o confirm abaixo falhe (o pedido
-        // está no Regem; o confirm segue o fluxo normal da loja).
+        // A OBRIGAÇÃO DE CONFIRMAR fica guardada ANTES da confirmação de leitura (INT-R1-41, V147): antes o evento era
+        // reconhecido e a confirmação engolia o 503 e o erro de transporte — nenhuma segunda tentativa e nenhum aviso. Não
+        // guardou → lança: sem ACK, o CREATED volta (o ingresso é idempotente). Guardada, o evento já pode ser reconhecido.
+        const codigo = ped?.displayId ?? norm.displayId ?? null;
+        if (!(await this.od.guardarConfirmacao(ig, orderId, codigo)))
+          throw new Error('a obrigação de confirmar não foi guardada (integração não achada) — sem ACK, volta');
         processados.push(ev);
-        // Auto-confirma no marketplace (loja aceita na hora, como o autoKds).
-        await this.od.confirmar(ig, ev.orderId, ped?.displayId ?? norm.displayId);
+        // Auto-confirma no marketplace (loja aceita na hora, como o autoKds). A falha fica guardada e a rotina do poller
+        // repete por loja e pedido (`retomarConfirmacoes`); o resultado vai ao registro de envios do pedido.
+        await this.od
+          .tentarConfirmar(ig, orderId, { id: ped?.id ?? null, status: ped?.status ?? null, codigo })
+          .catch((e: any) => this.logger.warn(`pedido ${ev.orderId}: a confirmação não andou agora (${e?.message ?? e}) — a rotina retoma`));
       } catch (e: any) {
         this.logger.warn(`pedido ${ev.orderId}: ${e?.message ?? e}`);
       }

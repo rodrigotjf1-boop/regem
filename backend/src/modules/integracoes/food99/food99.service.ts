@@ -387,6 +387,8 @@ export class Food99Service {
 
   // Webhook shopBindStatus: o lojista autorizou (ou desvinculou) a loja pelo link.
   // data.appShopIDList = UUID(s) da loja no nosso app; data.bindStatus = bind|unbind.
+  // LANÇA quando o efeito não foi gravado ou não deu para conferir agora (INT-R1-46): quem chama responde errno≠0 e a 99
+  // reenvia. Os "ignora" (sem lista, diferente do que a 99 informa, sem empresa aguardando o vínculo) são definitivos: errno 0.
   private async tratarBind(raw: string, assinada: boolean): Promise<void> {
     const bindStatus = ((raw.match(/"bindStatus"\s*:\s*"?(bind|unbind)"?/i) || [])[1] || '').toLowerCase();
     const lista = (raw.match(/"appShopIDList"\s*:\s*\[([^\]]*)\]/) || [])[1] || '';
@@ -398,10 +400,9 @@ export class Food99Service {
     // Sem assinatura válida, o aviso só vale se a própria 99 confirmar: forjado, ele desligava a loja de alguém (S2-03).
     if (!assinada) {
       const consulta = await this.consultarLojasAutorizadas();
-      if (!consulta.ok) {
-        this.logger.warn('shopBindStatus sem assinatura e a 99 não confirmou: aviso ignorado');
-        return;
-      }
+      // "Não consegui conferir agora" não é "conferi e é falso" (V20): antes o aviso era ignorado com errno 0 e o desvínculo
+      // legítimo se perdia na falha passageira da consulta. Agora a 99 reenvia.
+      if (!consulta.ok) throw new Error('shopBindStatus sem assinatura e a 99 não respondeu à conferência agora');
       const autorizadas = new Set(consulta.lojas.map((s) => s.appShopId));
       uuids = uuids.filter((u) => autorizadas.has(u) === (bindStatus !== 'unbind'));
       if (!uuids.length) {
@@ -410,6 +411,8 @@ export class Food99Service {
       }
     }
     if (bindStatus === 'unbind') {
+      // A gravação que falha SOBE (INT-R1-46): antes o `catch` de quem chama engolia e a 99 recebia errno 0 com a linha ainda
+      // ativa. Reenviado, o desvínculo é idempotente (desativar de novo a mesma linha).
       for (const u of uuids) {
         const [row] = await this.db.select().from(integracao).where(and(eq(integracao.canal, CANAL), eq(integracao.merchantId, u)));
         if (row) await this.db.update(integracao).set({ ativo: false, token: null, updatedAt: new Date() }).where(eq(integracao.id, row.id));
@@ -1560,7 +1563,14 @@ export class Food99Service {
         this.logger.warn('shopBindStatus: assinatura inválida');
         if (process.env.FOOD99_REQUIRE_SIGN === 'true') return { errno: 0, errmsg: 'bad-sign' };
       }
-      await this.tratarBind(raw, assinada).catch((e) => this.logger.warn(`tratarBind: ${e?.message ?? e}`));
+      // Sucesso SÓ com o vínculo/desvínculo gravado (INT-R1-46, V20): antes a falha da gravação era engolida e a 99 recebia
+      // errno 0 com a loja ainda ativa no Regem. Falhou → errno≠0: a 99 reenvia o aviso (a mesma resposta dos outros avisos).
+      try {
+        await this.tratarBind(raw, assinada);
+      } catch (e: any) {
+        this.logger.warn(`shopBindStatus: ${e?.message ?? e} — pedindo reenvio à 99`);
+        return { errno: 1, errmsg: 'vínculo não gravado — reenviar' };
+      }
       return { errno: 0, errmsg: 'ok' };
     }
 
