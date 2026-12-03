@@ -119,6 +119,9 @@ export class PublicarIntegracoesService {
    */
   async publicar(tenantId: string, unidadeId: string | null): Promise<ResultadoPublicar> {
     const { ls, gogemLigado, leitores } = await this.fontes(tenantId, unidadeId);
+    // INT-R1-43: o destino do botão que nem deu para ler (o GoGeM, quem lê pela porta) não recebeu ESTE "Publicar" — é falha
+    // dele, nunca "Publicado" nem "nada a fazer" (o aviso da tela sai como erro).
+    for (const l of ls) if (l.chave === 'gogem-erro' || l.chave === 'porta-erro') l.publicacao = 'falhou';
 
     if (gogemLigado) {
       try {

@@ -150,8 +150,9 @@ describe('comparar pelo código PDV', () => {
     expect(por('X-Salada')).toMatchObject({ situacao: 'preco', motivo: 'precoDiferente', precos: [29.9], regem: { preco: 32.9 } });
     expect(por('X-Tudo')).toMatchObject({ situacao: 'preco', motivo: 'semPrecoNoRegem', regem: { id: 'p3', preco: null } });
     expect(por('Combo do app')).toMatchObject({ situacao: 'soApp', regem: null, chave: 'pdv:3000' });
-    expect(por('Molho extra')).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo', chave: 'nome:molho extra' });
-    expect(por('Smash Duplo')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoApp', outros: ['Smash Duplo Cheddar'], chave: 'pdv:2060|smash duplo' });
+    // INT-R1-42: o item sem código e o de código repetido levam a categoria na chave (o que a leitura do iFood dá de estável).
+    expect(por('Molho extra')).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo', chave: 'nome:adicionais|molho extra' });
+    expect(por('Smash Duplo')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoApp', outros: ['Smash Duplo Cheddar'], chave: 'pdv:2060|smash duplo|burgers' });
     expect(por('Smash Duplo Cheddar')).toMatchObject({ situacao: 'naoLiga', outros: ['Smash Duplo'] });
     expect(por('Wrap')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoRegem', outros: ['Wrap', 'Wrap (cópia)'], regem: null });
     // Só no Regem: marcado "Está no iFood", ativo e que o app não tem; sem código no Regem, o motivo diz isso.
@@ -289,6 +290,71 @@ describe('comparar pelo código PDV', () => {
     expect(linhas).toHaveLength(2);
     expect(linhas.find((l) => l.nome === 'Bacon extra')).toMatchObject({ situacao: 'preco', motivo: 'precosDiferentesNosGrupos', precos: [6, 6.5] });
     expect(linhas.find((l) => l.nome === 'Ao ponto')).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo', chave: 'app:o9' });
+  });
+
+  // INT-R1-42 (auditoria de Integrações, rodada 1 refeita, 03/12/2026): dois "Combo" sem código no iFood, em categorias
+  // diferentes (R$ 24 e R$ 32), tinham a mesma chave `nome:combo` — ignorar a primeira linha escondia as duas.
+  describe('INT-R1-42 — cada linha tem a SUA chave: ignorar uma nunca esconde outra', () => {
+    const doisCombos = [
+      app({ id: 'i0', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [24] }),
+      app({ id: 'i1', pdv: null, nome: 'Combo', grupos: ['Promoções'], precos: [32] }),
+    ];
+    const conferir = (doApp: DoApp[], ignorados: Set<string>) => comparar({ canal: 'ifood', tipo: 'item', doApp, doRegem: [], ignorados });
+
+    it('dois "Combo" sem código em categorias diferentes: chaves diferentes, e ignorar a primeira esconde só ela', () => {
+      const antes = conferir(doisCombos, new Set());
+      const chaves = antes.map((l) => l.chave);
+      expect(new Set(chaves).size).toBe(2);
+      const daPrimeira = antes.find((l) => l.precos[0] === 24)!.chave;
+      expect(daPrimeira).toBe('nome:combos|combo');
+      const depois = conferir(doisCombos, new Set([daPrimeira]));
+      expect(depois.find((l) => l.precos[0] === 24)).toMatchObject({ situacao: 'ignorada' });
+      // Antes: as duas "ignoradas" (a mesma chave `nome:combo`).
+      expect(depois.find((l) => l.precos[0] === 32)).toMatchObject({ situacao: 'naoLiga', motivo: 'semCodigo' });
+      expect(pendentes(depois)).toBe(1);
+    });
+
+    it('o controle do PDF: nomes diferentes, cada um com a sua chave (como antes)', () => {
+      const linhas = conferir([doisCombos[0], app({ ...doisCombos[1], nome: 'Combo família' })], new Set(['nome:combos|combo']));
+      expect(linhas.filter((l) => l.situacao === 'ignorada')).toHaveLength(1);
+    });
+
+    it('código repetido com o mesmo nome em duas categorias, e o mesmo nome na MESMA categoria sem código: ainda uma chave por linha', () => {
+      const repetido = conferir(
+        [
+          app({ id: 'i0', pdv: '500', nome: 'Combo', grupos: ['Combos'], precos: [24] }),
+          app({ id: 'i1', pdv: '500', nome: 'Combo', grupos: ['Promoções'], precos: [32] }),
+        ],
+        new Set(['pdv:500|combo|combos']),
+      );
+      expect(repetido.map((l) => [l.chave, l.situacao]).sort()).toEqual([
+        ['pdv:500|combo|combos', 'ignorada'],
+        ['pdv:500|combo|promocoes', 'naoLiga'],
+      ]);
+      const gemeos = conferir(
+        [
+          app({ id: 'i0', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [24] }),
+          app({ id: 'i1', pdv: null, nome: 'Combo', grupos: ['Combos'], precos: [32] }),
+        ],
+        new Set(['nome:combos|combo#2']),
+      );
+      expect(gemeos.find((l) => l.precos[0] === 32)).toMatchObject({ chave: 'nome:combos|combo#2', situacao: 'ignorada' });
+      expect(gemeos.find((l) => l.precos[0] === 24)).toMatchObject({ chave: 'nome:combos|combo', situacao: 'naoLiga' });
+    });
+
+    it('o "Ignorar" gravado antes (chave antiga): vale se aponta para UMA linha (e a linha leva a chave gravada, para o "Desfazer"); com duas, não esconde nenhuma', () => {
+      const sozinho = conferir([doisCombos[0]], new Set(['nome:combo']));
+      expect(sozinho[0]).toMatchObject({ situacao: 'ignorada', chave: 'nome:combo' });
+      const ambiguo = conferir(doisCombos, new Set(['nome:combo']));
+      expect(ambiguo.map((l) => l.situacao)).toEqual(['naoLiga', 'naoLiga']);
+      // O de código repetido também.
+      const repetidoAntigo = conferir(
+        [app({ id: 'i0', pdv: '500', nome: 'Combo', grupos: ['Combos'], precos: [24] }), app({ id: 'i1', pdv: '500', nome: 'Combo da casa', grupos: ['Combos'], precos: [30] })],
+        new Set(['pdv:500|combo']),
+      );
+      expect(repetidoAntigo.find((l) => l.nome === 'Combo')).toMatchObject({ situacao: 'ignorada', chave: 'pdv:500|combo' });
+      expect(repetidoAntigo.find((l) => l.nome === 'Combo da casa')).toMatchObject({ situacao: 'naoLiga' });
+    });
   });
 });
 
