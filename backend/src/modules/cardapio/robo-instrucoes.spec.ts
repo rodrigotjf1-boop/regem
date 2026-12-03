@@ -56,6 +56,22 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f60 (03/12/2026) — a 6ª rodada da avaliação: o mínimo, o entregador perdido, a promessa de depois e a correção sem consulta.
+  it('.f60: o mínimo só na entrega, o entregador que não acha (recado agora + equipe urgente), nada de "depois", corrigir só consultando', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f60').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('vale só na ENTREGA (pedidoMinimoVale) — a retirada não tem pedido mínimo');
+    expect(f2).toContain('ENTREGADOR NÃO ACHA O ENDEREÇO (o pedido já saiu): chame a equipe AGORA como urgente');
+    expect(f2).toContain('mexer_no_pedido com acao = pedido_observacao e observacao = a referência');
+    // O fluxo 1 não tem o mexer_no_pedido: lá, só a equipe.
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    expect(f1).toContain('ENTREGADOR NÃO ACHA O ENDEREÇO (o pedido já saiu): chame a equipe AGORA como urgente');
+    expect(f1).not.toContain('pedido_observacao');
+    expect(f2).toContain('Chame direto, sem perguntar, só em cinco casos');
+    expect(f2).toContain('Nunca prometa fazer algo depois');
+    expect(f2).toContain('consultei AGORA antes de corrigir');
+  });
+
   // .f59 (03/12/2026) — a 5ª rodada da avaliação (parcial): o pedido no prazo não leva a equipe "para adiantar" (C1).
   it('.f59: pedido no prazo e o cliente quer adiantar — a previsão, sem oferecer a equipe', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f59').toBe(true);
@@ -719,7 +735,7 @@ describe('instruções do robô', () => {
   // dificuldade e se quer ajuda; o chamado leva o resumo da dificuldade.
   it('pergunta ANTES de chamar a equipe — direto só quando o cliente pediu uma pessoa, está chateado, veio item faltando/errado (.f27) ou o pedido passou do prazo com chamarAEquipe (.f45)', () => {
     expect(texto).toContain(
-      'Chame direto, sem perguntar, só em quatro casos: o cliente PEDIU para falar com uma pessoa; está chateado (urgente); veio item faltando ou errado no pedido que ele recebeu (urgente — veja ITEM FALTANDO OU ERRADO abaixo); ou o pedido passou do prazo e o acompanhar dele trouxe chamarAEquipe = true (urgente — veja PEDIDO ATRASADO abaixo).',
+      'Chame direto, sem perguntar, só em cinco casos: o cliente PEDIU para falar com uma pessoa; está chateado (urgente); o entregador não acha o endereço (urgente — veja ENTREGADOR NÃO ACHA O ENDEREÇO); veio item faltando ou errado no pedido que ele recebeu (urgente — veja ITEM FALTANDO OU ERRADO abaixo); ou o pedido passou do prazo e o acompanhar dele trouxe chamarAEquipe = true (urgente — veja PEDIDO ATRASADO abaixo).',
     );
     expect(texto).toContain('PERGUNTE ANTES');
     expect(texto).toContain('OPCOES: Sim, quero ajuda | Não, obrigado');

@@ -20,6 +20,7 @@ import {
   FIM_PELA_EQUIPE,
   ITENS_DA_REGUA,
   TETO_DE_VEZES,
+  VERSAO_DA_REGUA,
   VezDaConversa,
   clienteTerminou,
   conversaParaAJuiza,
@@ -115,6 +116,8 @@ export type CasoDaRodada = {
   nota: number | null;
   itens: Record<string, number> | null;
   justificativa: string;
+  /** A versão da régua da juíza que deu a nota (`VERSAO_DA_REGUA`; ausente nas rodadas antigas = 1). */
+  juiza?: number;
   conversa: VezDaConversa[];
   terminou: boolean;
   falhas: string[];
@@ -466,6 +469,7 @@ export class AvaliacaoDoAtendenteService {
         nota: nota?.total ?? null,
         itens: nota ? { ...nota.itens } : null,
         justificativa: nota?.justificativa ?? '',
+        ...(nota ? { juiza: VERSAO_DA_REGUA } : {}),
         terminou,
         ms: Date.now() - t0,
       }),
@@ -541,7 +545,7 @@ export class AvaliacaoDoAtendenteService {
           select id::text as id, ${situacaoLida} as situacao, iniciada_em as "iniciadaEm", terminada_em as "terminadaEm", pedida_por as "pedidaPor",
                  versao, modelo, modelo_cliente as "modeloCliente", modelo_juiza as "modeloJuiza", total, feitas, resolveu, equipe_certa as "equipeCerta",
                  nota_conversa::float8 as "notaConversa", motivo, custo_usd::float8 as "custoUsd", custo_por_papel as "custoPorPapel",
-                 (select coalesce(jsonb_agg(jsonb_build_object('id', c ->> 'id', 'resolveu', c -> 'resolveu', 'equipe', c -> 'equipe', 'nota', c -> 'nota')), '[]'::jsonb)
+                 (select coalesce(jsonb_agg(jsonb_build_object('id', c ->> 'id', 'resolveu', c -> 'resolveu', 'equipe', c -> 'equipe', 'nota', c -> 'nota', 'juiza', c -> 'juiza')), '[]'::jsonb)
                     from jsonb_array_elements(casos) c) as resumo
             from atendente_avaliacao
            order by iniciada_em desc
@@ -641,6 +645,7 @@ const paraComparar = (resumo: any): CasoParaComparar[] =>
     resolveu: typeof c?.resolveu === 'boolean' ? c.resolveu : null,
     equipe: typeof c?.equipe === 'boolean' ? c.equipe : null,
     nota: typeof c?.nota === 'number' ? c.nota : null,
+    juiza: typeof c?.juiza === 'number' ? c.juiza : 1,
   }));
 
 /** A situação como a tela recebe: a "rodando" vencida já sai "interrompida" (a regra é esta, V80). */

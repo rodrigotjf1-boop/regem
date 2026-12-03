@@ -140,6 +140,10 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
       noLocal: tipos.local ? { abertaAgora: !!porTipo.local } : null,
     },
     pedidoMinimo: reais(loja.pedidoMinimo),
+    // O mínimo é só da ENTREGA (a 6ª rodada da avaliação, 03/12/2026 — A1 e B10: "o mínimo vale na retirada?" virava "não consigo
+    // confirmar" ou um "não há mínimo" sem saber). A loja o cadastra como "Pedido mínimo p/ delivery" (Delivery › Configurações) e o
+    // pedido pela conversa só o cobra na entrega (`conducaoDoPedido`).
+    ...(reais(loja.pedidoMinimo) ? { pedidoMinimoVale: 'só na entrega — a retirada não tem pedido mínimo' } : {}),
     freteGratisAcima: reais(loja.freteGratisAcima),
     pagamentos: Array.isArray(loja.pagamentos) ? loja.pagamentos : [],
     endereco: loja.endereco?.texto ?? null,
