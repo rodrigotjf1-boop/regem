@@ -32,7 +32,7 @@ import {
   ditoNaFerramenta,
   primeiroDito,
 } from './robo-pedido';
-import { comoFalarDoUltimo, estavel, formasDaChave, respostaNegativa } from './robo-pedido.service';
+import { comoFalarDoUltimo, estavel, formasDaChave, pareceHorarioDoPedido, respostaNegativa } from './robo-pedido.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -571,6 +571,35 @@ describe('F5: a resposta negativa à pergunta dos extras ("Não, obrigado") — 
     for (const t of ['Não, obrigado', 'nao obrigada', 'nada', 'Nenhum', 'sem adicional', 'só isso', 'Tá ótimo!', 'não precisa'])
       expect(respostaNegativa(t)).toBe(true);
     for (const t of ['sem cebola', 'não colocar picles', 'bem passado', 'Bacon', '']) expect(respostaNegativa(t)).toBe(false);
+  });
+});
+
+describe('B11 da 11ª rodada (ERR-1269): o horário do pedido escrito como observação', () => {
+  it('o que começa por "agend…" ou é "para <dia> <hora>" é horário; observação de verdade não', () => {
+    for (const t of [
+      'agendar: sexta 10:00',
+      'Agendado para sexta às 10h',
+      'agendamento sexta 10:45',
+      'para sexta 10:00',
+      'Para amanhã às 19h',
+      'para sexta-feira, 10h30',
+      'para hoje 20:00',
+      'Para amanhã às 19 horas',
+      'para sábado 20hs',
+    ])
+      expect([t, pareceHorarioDoPedido(t)]).toEqual([t, true]);
+    for (const t of [
+      'sem cebola',
+      'bem passado',
+      'para viagem',
+      'para hoje sem maionese',
+      'para hoje 2 hambúrgueres bem passados',
+      'cortar ao meio para as 2 crianças',
+      'ponto da carne: mal passado',
+      '',
+      null,
+    ])
+      expect([t, pareceHorarioDoPedido(t)]).toEqual([t, false]);
   });
 });
 

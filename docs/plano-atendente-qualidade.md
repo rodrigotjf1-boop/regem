@@ -313,6 +313,27 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     `robo-pedido.service.ts` (`situacao-da-loja.ts`, `cardapio.service.ts` nos horários, `atendente.regras.ts`,
     `assuntos-do-atendente.ts`, `robo-consultas.ts`) — algumas foram correções pedidas pelo dono; mudar só com um caso que mostre
     a frase passando ao cliente.
+- **11ª rodada (03/12/2026, na .f64 — antes da .f65 entrar): resolveu 51 de 53, equipe certa 53 de 53, nota 9,25 (era 9,13),
+  US$ 0,58.** Não resolveram A10 e B4 (os dois bateram no teto da conversa). Abaixo de 9: A5 e B11 (6), B10 (7), B4, B9, C4, C5,
+  C6, C10 e F5 (8). Correções da .f66:
+  - **B11 (ERR-1269, LIC-764 — defeito de código):** a IA pôs "agendar: sexta 10:00" como observação do lanche; o resumo mostrou
+    o texto no item e, embaixo, "Agendado para amanhã, 10:45". Agora o Regem reconhece o horário pelo formato
+    (`pareceHorarioDoPedido`: começa por "agend…" ou "para" + hoje, amanhã ou o dia + a hora; "para viagem" e "sem cebola" seguem
+    observação): no item ele não entra (o resto vale) e a IA recebe o aviso de marcar pelo `agendar`; na observação do pedido,
+    recusa `horario_na_observacao` com o mesmo caminho.
+  - **B4 (o "mais pedido" inventado):** o atendente chamou um lanche de "o mais pedido da casa" sem a busca dizer isso. A
+    instrução dizia a proibição com a frase escrita (LIC-758); agora diz o que vale: falar do produto só pelo que a busca trouxe
+    — quanto vende, se acaba e se está em promoção, só quando a busca mostrar.
+  - **A5 (o Alelo):** a cliente voltou dizendo que precisa do Alelo e ouviu a mesma explicação. A instrução manda começar
+    reconhecendo isso ("entendo, você quer usar o seu Alelo") e dizer numa frase o que dá para fazer, sem repetir.
+  - **A10:** o "pode registrar?" sem pedido em montagem recebeu o link e, na resposta seguinte, "dá para registrar aqui". Ele
+    entrou na lista do "pedir por aqui" (fluxo 2): monta direto, sem o link antes.
+  - **Já cobertos:** C4, C5, C6, C10 e F5 (a "cara de formulário") são a .f65, que ainda não estava no ar nesta rodada. B9 e B10
+    (o "infelizmente" sem lamentar e a explicação repetida) seguem as instruções da .f63/.f64 — olhar de novo na 12ª.
+  - **Decisões para o dono (não feitas):** (1) o rótulo "Agendado para amanhã (sexta), 10:45" — a juíza achou "amanhã" confuso
+    ao lado do dia; mexe no modelo aprovado; (2) dar ao atendente os "mais pedidos" de verdade (o Regem já calcula para a sugestão
+    do carrinho) para ele poder dizer quando é verdade; (3) as bandeiras aceitas por forma de pagamento num cadastro, para o
+    atendente responder "o Alelo passa" em vez de "não sei" — pede tela e protótipo.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

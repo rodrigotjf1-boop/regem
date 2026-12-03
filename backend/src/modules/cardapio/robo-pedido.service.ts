@@ -289,6 +289,20 @@ export const respostaNegativa = (v: unknown): boolean =>
   /^(nao( obrigad[oa])?|nada|nenhum[a]?|sem (observacao|adicional|extras?)|nao precisa|nao quero|ta (bom|otimo)|so isso|pode seguir|esta otimo)$/.test(
     normalizar(v),
   );
+
+/**
+ * O HORÁRIO DO PEDIDO escrito como observação (B11 da 11ª rodada, 03/12/2026 — ERR-1269): a IA mandou "agendar: sexta 10:00"
+ * como observação do X-Bacon, e o resumo e a via saíram com "📝 agendar: sexta 10:00" debaixo do lanche e "Agendado para
+ * amanhã, 10:45" embaixo. O horário vai pela acao = agendar (o Regem confere a vaga); na observação do item ou do pedido ele
+ * não entra. Só o que COMEÇA por "agend…" ou é "para <dia> <hora>" — "para viagem", "hoje sem cebola" seguem como observação.
+ */
+const HORARIO_NA_OBSERVACAO = /^(agend|para (hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b.*\b\d{1,2}( ?h(oras?|s)?(\d{2})?| \d{2})\b)/;
+export const pareceHorarioDoPedido = (v: unknown): boolean => HORARIO_NA_OBSERVACAO.test(normalizar(v));
+const AVISO_DO_HORARIO_NO_ITEM =
+  'O dia e a hora do pedido não entram na observação do item (ficou sem ela): marque com mexer_no_pedido, acao = agendar e observacao = o dia e a hora, se ainda não marcou.';
+const AVISO_DO_HORARIO_NO_PEDIDO =
+  'O dia e a hora do pedido não entram na observação do pedido: marque com mexer_no_pedido, acao = agendar e observacao = o dia e a hora, se ainda não marcou.';
+const juntarAvisos = (...avisos: Array<string | null | undefined>): string | null => avisos.filter(Boolean).join(' ') || null;
 const ACOES = {
   adicionar: ['adicionar', 'incluir', 'add'],
   escolher: ['escolher', 'escolha', 'completar', 'responder'],
@@ -1144,7 +1158,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const acao = acaoDe(dto?.acao);
     // A frase da IA antes da conferência (o dono, 03/12/2026): só nas mudanças que mandam a conferência nesta chamada.
     if (ACOES_COM_ABERTURA.includes(acao)) ctx = { ...ctx, abertura: aberturaDaConferencia(dto?.abertura) };
-    const obs = String(dto?.observacao ?? '').trim().slice(0, 140) || null;
+    const obsDita = String(dto?.observacao ?? '').trim().slice(0, 140) || null;
+    // B11 da 11ª rodada (ERR-1269): o horário do pedido nunca vira observação do item — ele vai pela acao = agendar.
+    const horarioNaObs = !!obsDita && pareceHorarioDoPedido(obsDita);
+    const obs = horarioNaObs ? null : obsDita;
     const produtos = new Map<string, any>((menu?.produtos ?? []).map((p: any) => [p.id, p]));
     const temLinha = Number(dto?.linha) > 0;
 
@@ -1169,7 +1186,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (ACOES.cancelarAgendado.includes(acao)) return this.cancelarAgendadoRegistrado(ctx, dto);
     if (ACOES.cancelarPedido.includes(acao)) return this.cancelarPedidoFeito(ctx, acao === 'nao_vou_receber' ? { ...dto, observacao: 'Não vou receber' } : dto);
     if (ACOES.agendar.includes(acao)) return this.agendarPedido(ctx, menu, primeiroDito(dto?.observacao, dto?.produto));
-    if (ACOES.adicionar.includes(acao)) return this.adicionar(ctx, menu, dto, obs, produtos);
+    if (ACOES.adicionar.includes(acao)) return this.adicionar(ctx, menu, dto, obs, produtos, horarioNaObs ? AVISO_DO_HORARIO_NO_ITEM : null);
     if (ACOES.escolher.includes(acao)) return this.escolher(ctx, menu, dto, produtos);
     if (ACOES.repetir.includes(acao)) return this.repetirUltimo(ctx, menu, produtos);
     if (ACOES.trocarPeloTrio.includes(acao)) return this.trocarPeloTrio(ctx, menu, dto, produtos);
@@ -1202,8 +1219,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       });
       return this.responder(ctx, menu, r, r.recusa ? undefined : 'itens fechados: siga para a entrega');
     }
-    if (ACOES.obsDoPedido.includes(acao) || (acao === 'observacao' && !temLinha))
+    if (ACOES.obsDoPedido.includes(acao) || (acao === 'observacao' && !temLinha)) {
+      if (horarioNaObs) return this.semMudar(ctx, menu, recusa('horario_na_observacao', AVISO_DO_HORARIO_NO_PEDIDO));
       return this.observacaoDoPedido(ctx, menu, dto?.observacao);
+    }
     if (ACOES.limpar.includes(acao)) {
       const r = await this.mudar(ctx, () => ({ itens: [], itensFechados: false }));
       return this.responder(ctx, menu, r, 'itens apagados');
@@ -1255,7 +1274,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         }
         return { itens: linhas.map((x) => (x === l ? mudou : x)) };
       });
-      return this.responder(ctx, menu, r, r.recusa ? undefined : `item ${n} ${remover ? 'removido' : 'alterado'}`, aviso);
+      return this.responder(
+        ctx,
+        menu,
+        r,
+        r.recusa ? undefined : `item ${n} ${remover ? 'removido' : 'alterado'}`,
+        juntarAvisos(aviso, horarioNaObs && !remover ? AVISO_DO_HORARIO_NO_ITEM : null),
+      );
     }
     // Ação que o Regem não conhece: recusa explicada (200), para a IA corrigir — um erro 400 ela não sabe ler.
     return this.semMudar(
@@ -3321,7 +3346,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async adicionar(ctx: Contexto, menu: any, dto: any, obs: string | null, produtos: Map<string, any>) {
+  private async adicionar(ctx: Contexto, menu: any, dto: any, obs: string | null, produtos: Map<string, any>, avisoDoHorario: string | null = null) {
     const achado = acharProduto(menu, dto?.produto);
     if (!achado.ok) {
       const r =
@@ -3374,7 +3399,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const n = linhas.reduce((m, l) => Math.max(m, Number(l.linha) || 0), 0) + 1;
       return { itens: [...linhas, { linha: n, ...nova, quantidade: qtd, extras }] };
     });
-    return this.responder(ctx, menu, r, `adicionado: ${qtd}x ${p.nome}`, this.avisoDoQueNaoRepete(p, esc.naoRepete));
+    return this.responder(ctx, menu, r, `adicionado: ${qtd}x ${p.nome}`, juntarAvisos(this.avisoDoQueNaoRepete(p, esc.naoRepete), avisoDoHorario));
   }
 
   /**
