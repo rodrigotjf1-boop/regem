@@ -33,6 +33,7 @@ import { DeliveryService } from '../../delivery/delivery.service';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { precosNa99Ligado } from '../../../common/precos-na-99';
 import { ehServidorLocal } from '../../../common/modo';
+import { lojaDa99NaMarca } from '../../../common/pausa-do-canal';
 import { marcarCancelPendente as marcarCancelPendenteNoBanco, tirarCancelPendente } from '../cancel-pendente';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import {
@@ -624,13 +625,30 @@ export class Food99Service {
    * A PAUSA DA LOJA NA 99 (F5 da pausa por canal; doc 1949 "Set Store Status"): `store_status` 3 com o `pause_time` (1 a 4)
    * e o `pause_reason_code` (1001 a 1006), ou `store_status` 1 para reabrir. `errno 0` = a 99 ACEITOU o pedido — a mudança
    * é assíncrona (o aviso `shopStatus` confirma). Nunca rejeita: a falha volta com o errno e a mensagem da 99.
+   *
+   * `vinculo` (INT-R1-45): a loja do Regem da pausa e, se ela já ficou na 99, a loja da 99 da marca (`lojaDaMarcaDa99`).
+   * Conferidos com a integração lida AQUI, a mesma que faria o envio: ligada a outra loja → nada sai (`vinculoMudou`). A
+   * resposta leva a loja da 99 de agora (`loja99`), para a marca da pausa aplicada. A leitura da integração que falha é
+   * "a 99 não respondeu" (repete), nunca "sem integração".
    */
   async situacaoDaLoja(
     tenantId: string,
     pedido: { pausar: { pauseTime: number; motivo: number } } | { reabrir: true },
-  ): Promise<{ ok: boolean; errno: number; errmsg: string | null; semIntegracao?: true }> {
-    const ig = await this.integracaoDoTenant(tenantId).catch(() => null);
+    vinculo?: { unidadeId: string | null; loja99?: string | null },
+  ): Promise<{ ok: boolean; errno: number; errmsg: string | null; semIntegracao?: true; vinculoMudou?: true; loja99?: string }> {
+    let ig: IntegFood99 | null;
+    try {
+      ig = await this.integracaoDoTenant(tenantId);
+    } catch (e: any) {
+      this.logger.warn(`setStatus: a integração da empresa ${tenantId} não foi lida — ${e?.message ?? e}`);
+      return { ok: false, errno: -1, errmsg: null };
+    }
     if (!ig) return { ok: false, errno: -2, errmsg: null, semIntegracao: true };
+    const loja99 = lojaDa99NaMarca(ig.appShopId);
+    if (vinculo && ((ig.unidadeId ?? null) !== (vinculo.unidadeId ?? null) || (!!vinculo.loja99 && vinculo.loja99 !== loja99))) {
+      this.logger.warn(`setStatus loja=${ig.appShopId}: a pausa é de outro vínculo da 99 (a integração mudou de loja) — nada enviado`);
+      return { ok: false, errno: -4, errmsg: null, vinculoMudou: true, loja99 };
+    }
     const tk = await this.authToken(ig).catch(() => null);
     if (!tk) return { ok: false, errno: 10100, errmsg: null };
     if ('pausar' in pedido) {
@@ -645,7 +663,7 @@ export class Food99Service {
     const j = await this.postJson('/v1/shop/shop/setStatus', tk, campos).catch(() => ({ errno: -1 }));
     const errno = Number(j?.errno ?? -1);
     if (errno !== 0) this.logger.warn(`setStatus loja=${ig.appShopId} errno=${errno}: ${String(j?.errmsg ?? '').slice(0, 120)}`);
-    return { ok: errno === 0, errno, errmsg: j?.errmsg ? String(j.errmsg).slice(0, 200) : null };
+    return { ok: errno === 0, errno, errmsg: j?.errmsg ? String(j.errmsg).slice(0, 200) : null, loja99 };
   }
 
   // ===== O cardápio item a item (R3 F2 da Gestão do catálogo; mig 402) =====

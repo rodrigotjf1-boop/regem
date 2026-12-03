@@ -11,6 +11,7 @@ import { InputMoeda } from '@/components/ui/input-moeda';
 import { MapaAreaEntrega } from '@/components/delivery/mapa-area';
 import { AreasDesenhadas } from '@/components/delivery/area-entrega/areas-desenhadas';
 import { OrzuniIntegracao } from '@/components/integracoes/orzuni-clique';
+import { cartaoDa99, lerComFalha } from '@/lib/leitura-dos-apps';
 import { GraphIntegracao } from '@/components/integracoes/graph-clique';
 import { Label } from '@/components/ui/label';
 import { Chave } from '@/components/ui/chave';
@@ -165,19 +166,36 @@ export function ConfigPanel({
         ),
       )
       .catch(() => {});
-    if (isGestor) {
-      api.integracoesDelivery().then((i: any) => setIntegracoes((i as any[]) ?? [])).catch(() => {});
-    }
+    if (isGestor) void lerIntegracoes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGestor]);
+
+  // A lista das integrações (INT-R1-54): a falha da leitura NÃO vira lista vazia — sem leitura boa, o erro com "Tentar de
+  // novo"; com ela, a última leitura fica e a faixa avisa. Só a resposta mais nova vale (V64).
+  const [falhaIntegracoes, setFalhaIntegracoes] = useState<{ erro: string; recusada: boolean } | null>(null);
+  const [integracoesLidas, setIntegracoesLidas] = useState(false);
+  const leituraIntegracoes = useRef(0);
+  async function lerIntegracoes() {
+    const minha = ++leituraIntegracoes.current;
+    const l = await lerComFalha(api.integracoesDelivery() as Promise<any[]>);
+    if (minha !== leituraIntegracoes.current) return;
+    if (l.ok) {
+      setIntegracoes(Array.isArray(l.valor) ? l.valor : []);
+      setIntegracoesLidas(true);
+      setFalhaIntegracoes(null);
+    } else setFalhaIntegracoes({ erro: l.erro, recusada: l.recusada });
+  }
 
   async function salvarIntegracao(dto: any) {
     try {
       await api.salvarIntegracao(dto);
-      setIntegracoes(await api.integracoesDelivery() as any[]);
-      toast.success('Integração salva.');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
+      return;
     }
+    toast.success('Integração salva.');
+    // A releitura que falha não desmente o salvar: a faixa da lista avisa e oferece "Tentar de novo".
+    await lerIntegracoes();
   }
 
   const up = (patch: any) => setLoja((l: any) => ({ ...(l ?? {}), ...patch }));
@@ -920,7 +938,15 @@ export function ConfigPanel({
 
                 {/* INTEGRAÇÕES */}
                 {sec === 'integracoes' && (
-                  <Integracoes lista={integracoes} onSalvar={salvarIntegracao} pode={isGestor} cardapioAtivo={!!loja?.ativo} />
+                  <Integracoes
+                    lista={integracoes}
+                    lida={integracoesLidas}
+                    falha={falhaIntegracoes}
+                    aoTentarDeNovo={() => void lerIntegracoes()}
+                    onSalvar={salvarIntegracao}
+                    pode={isGestor}
+                    cardapioAtivo={!!loja?.ativo}
+                  />
                 )}
 
                 {/* ROBÔ DE ATENDIMENTO */}
@@ -1656,7 +1682,24 @@ function ModalIntegracao({ it, onClose, children }: { it: any; onClose: () => vo
   );
 }
 
-function Integracoes({ lista, onSalvar, pode, cardapioAtivo }: { lista: any[]; onSalvar: (dto: any) => void; pode: boolean; cardapioAtivo: boolean }) {
+function Integracoes({
+  lista,
+  lida,
+  falha,
+  aoTentarDeNovo,
+  onSalvar,
+  pode,
+  cardapioAtivo,
+}: {
+  lista: any[];
+  /** Já houve uma leitura boa da lista (INT-R1-54): sem ela, a falha não mostra "nenhuma integração". */
+  lida: boolean;
+  falha: { erro: string; recusada: boolean } | null;
+  aoTentarDeNovo: () => void;
+  onSalvar: (dto: any) => void;
+  pode: boolean;
+  cardapioAtivo: boolean;
+}) {
   // n8n é webhook puro (sem UI de card) — não precisa aparecer na lista de integrações.
   const visiveis = lista.filter(
     (it) => it.canal !== 'n8n' && (cardapioAtivo || !CANAIS_DO_CARDAPIO.includes(it.canal)),
@@ -1685,6 +1728,28 @@ function Integracoes({ lista, onSalvar, pode, cardapioAtivo }: { lista: any[]; o
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">Escolha uma plataforma para conectar. As chaves ficam guardadas com segurança e <strong>não são exibidas de volta</strong> — deixe o campo em branco para manter a atual.</p>
+      {/* INT-R1-54: a leitura da lista que falhou não esconde os cartões das integrações ativas. */}
+      {falha && falha.recusada && !lida && (
+        <p role="alert" className="rounded-md border border-border bg-secondary px-3 py-2 text-sm">
+          Seu perfil não tem acesso às integrações desta loja ({falha.erro}).
+        </p>
+      )}
+      {falha && !falha.recusada && (
+        <div
+          role={lida ? 'status' : 'alert'}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-60">
+            {lida
+              ? 'Não consegui atualizar as integrações agora — mostrando a última leitura.'
+              : `Não deu para ler as integrações agora (${falha.erro}). Os cartões aparecem quando a leitura der certo.`}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={aoTentarDeNovo}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
+      {!lida && !falha && <p className="text-sm text-muted-foreground">Lendo as integrações…</p>}
       {!cardapioAtivo && (
         <p className="rounded bg-secondary px-2 py-1 text-[11px] text-muted-foreground">Mercado Pago, PagBank, Rede e WhatsApp/n8n aparecem quando o <strong>cardápio digital do Regem</strong> está ativo — são recursos dele.</p>
       )}
@@ -1832,9 +1897,20 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
   // PRODUÇÃO — onboarding self-service (sem credenciais digitadas pelo lojista).
   const [f99Status, setF99Status] = useState<any>(null);
   const [f99Lojas, setF99Lojas] = useState<any[]>([]);
+  // INT-R1-54: a situação da 99 que não foi lida não vira "desconectada" — sem ela o cartão não oferece "Conectar com
+  // 99Food" (a loja pode estar conectada); com uma leitura anterior, ela fica com o aviso. Só a resposta mais nova vale.
+  const [f99Falha, setF99Falha] = useState<{ erro: string; recusada: boolean } | null>(null);
+  const leituraF99 = useRef(0);
   async function carregarStatusF99() {
-    try { setF99Status(await api.food99Status()); } catch { /* ignore */ }
+    const minha = ++leituraF99.current;
+    const l = await lerComFalha(api.food99Status());
+    if (minha !== leituraF99.current) return;
+    if (l.ok) {
+      setF99Status(l.valor);
+      setF99Falha(null);
+    } else setF99Falha({ erro: l.erro, recusada: l.recusada });
   }
+  const f99 = cartaoDa99(f99Status, f99Falha);
   useEffect(() => {
     if (ehFood99) carregarStatusF99();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2073,7 +2149,24 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
           {f99Status?.configurado === false && (
             <p className="rounded bg-warn/10 px-2 py-1 text-[11px] text-warn">A integração ainda não foi habilitada no servidor. Fale com o suporte Regem.</p>
           )}
-          {f99Status?.conectado ? (
+          {f99.desatualizado && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[11px]">
+              <span className="min-w-0 flex-1">Não consegui atualizar a situação da 99 agora — mostrando a última leitura.</span>
+              <Button type="button" size="sm" variant="outline" disabled={f99Busy} onClick={() => void carregarStatusF99()}>Tentar de novo</Button>
+            </div>
+          )}
+          {f99.mostra === 'lendo' ? (
+            <p className="text-[11px] text-muted-foreground">Lendo a situação da 99…</p>
+          ) : f99.mostra === 'recusado' ? (
+            <p role="alert" className="rounded bg-secondary px-2 py-1 text-[11px]">Seu perfil não tem acesso à situação da 99 ({f99Falha?.erro}).</p>
+          ) : f99.mostra === 'nao_lido' ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded border border-warn/40 bg-warn/10 px-3 py-2 text-[12px]">
+              <p className="min-w-0 flex-1 basis-48">
+                Não deu para ler a situação da 99 agora ({f99Falha?.erro}).{it.ativo ? ' A integração está ativa nesta loja.' : ''} Os botões aparecem quando a leitura der certo.
+              </p>
+              <Button type="button" size="sm" variant="outline" disabled={f99Busy} onClick={() => void carregarStatusF99()}>Tentar de novo</Button>
+            </div>
+          ) : f99Status?.conectado ? (
             <div className="rounded border border-ok/40 bg-ok/10 px-3 py-2 text-[12px]">
               <p className="font-medium text-ok">Conectado{f99Status?.shopName ? `: ${f99Status.shopName}` : ''}</p>
               <p className="text-[11px] text-muted-foreground">Loja vinculada. Os pedidos do 99Food chegam automaticamente por webhook.</p>

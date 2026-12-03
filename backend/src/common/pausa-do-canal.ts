@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { dataNoFuso, horaNoFuso, somarDias, FUSO_OPERACAO } from './data';
@@ -357,6 +358,37 @@ export const ehPausaDoRegemNoIfood = (descricao: unknown): boolean => String(des
  * 00:55, fora do horário, e o painel ficou com "Continua pausado no canal" até a manhã).
  */
 export const ERRNO_FORA_DO_HORARIO_DA_99 = 58001;
+
+/**
+ * O VÍNCULO DA PAUSA NA 99 (INT-R1-45, auditoria de Integrações R1 de 03/12/2026). A 99 é UMA integração por empresa, e o
+ * gestor a liga a outra loja do Regem (o "Conectar com 99Food" ou as credenciais com a loja escolhida) — a rotina mandava a
+ * pausa e a reabertura à integração de AGORA: pausava a loja A e reabria a B, e dizia "reaberta" na linha da A. A linha da
+ * pausa já guarda a loja do Regem (`unidade_id` = a da integração quando o gestor pausou); a marca de que o Regem pausou lá
+ * (`externo_id`) guarda também a loja da 99 onde a pausa ficou — um resumo do `app_shop_id`, nunca o id. Antes de cada envio
+ * as duas se conferem com a integração lida para o envio (`Food99Service.situacaoDaLoja`).
+ */
+export function lojaDa99NaMarca(appShopId: string): string {
+  return createHash('sha256').update(`99:${String(appShopId).trim()}`).digest('hex').slice(0, 16);
+}
+
+/** A marca de que FOI o Regem que pausou a 99: o `pause_time` e a loja da 99 onde ficou (a marca antiga não tem a loja). */
+export const marcaDa99 = (pauseTime: number, loja99: string | null | undefined): string => `pause_time:${pauseTime}${loja99 ? `@${loja99}` : ''}`;
+
+/** A loja da 99 que a marca guarda — nula na marca antiga (`pause_time:N`), que só confere a loja do Regem. */
+export function lojaDaMarcaDa99(marca: string | null | undefined): string | null {
+  const m = /^pause_time:\d+@([0-9a-f]{16})$/.exec(String(marca ?? ''));
+  return m ? m[1] : null;
+}
+
+/**
+ * O que a pausa diz quando a 99 foi ligada a OUTRA loja depois dela (INT-R1-45): nada saiu — nem para a loja de antes (a
+ * integração não fala mais por ela), nem para a de agora. A linha fica em erro com a marca: o painel da loja da pausa mostra
+ * isto, e o "Reabrir agora" tenta de novo (e diz o mesmo enquanto o vínculo não volta).
+ */
+export const VINCULO_DA_99_MUDOU_NA_PAUSA =
+  'A 99 desta empresa foi ligada a outra loja depois desta pausa: o Regem não manda a pausa para a loja errada. Pause de novo na loja que está ligada à 99.';
+export const VINCULO_DA_99_MUDOU_NA_REABERTURA =
+  'A 99 desta empresa foi ligada a outra loja depois desta pausa: o Regem não reabre a loja errada. A pausa termina sozinha na 99 no fim do tempo dela; para reabrir antes, abra a loja no app da 99.';
 
 /**
  * A recusa da 99 ao pausar ou reabrir (errno da doc 1949), em português, e se repetir mais tarde pode dar certo (rede,
