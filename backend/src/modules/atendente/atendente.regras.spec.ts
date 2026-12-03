@@ -18,12 +18,14 @@ import {
   modeloDoAtendente,
   perguntaDoAudio,
   perguntaDoTexto,
+  porOLinkAnunciado,
   prepararResposta,
   resumoDoCliente,
   separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
   textoQueOSistemaMandou,
+  tirarLinkRepetido,
   tirarOEcoDoPasso,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
@@ -149,6 +151,15 @@ describe('o eco do passo que o Regem já mandou (Q3, o jeito — a 3ª rodada)',
     expect(tirarOEcoDoPasso('Anotado, casa com portão verde. Confere aí no resumo que mandei e me diz se está certo 👆', [CONFERENCIA_DA_MUDANCA])).toBe('');
   });
 
+  it('B9 e B4 da 9ª rodada (ERR-1253): "Anotado, sem troco." depois do resumo que diz "Sem troco" não sai — o "Anotado" do começo não conta', () => {
+    const comTroco = RESUMO.replace('Cartão na retirada (maquininha)', 'Dinheiro (pago na retirada)\nSem troco');
+    expect(tirarOEcoDoPasso('Anotado, sem troco.', [comTroco])).toBe('');
+    expect(tirarOEcoDoPasso('Certo, sem troco 👍', [comTroco])).toBe('');
+    // A frase que começa confirmando e diz coisa NOVA continua.
+    expect(tirarOEcoDoPasso('Certo, a retirada fica pronta em uns 15 minutos.', [comTroco])).toBe('Certo, a retirada fica pronta em uns 15 minutos.');
+    expect(tirarOEcoDoPasso('Combinado, e a Coca vai gelada?', [comTroco])).toBe('Combinado, e a Coca vai gelada?');
+  });
+
   it('C15: depois do feito, o "a batata entrou no lugar" (que nem estava na mudança) não sai', () => {
     expect(tirarOEcoDoPasso('Pronto, Carlos! A Coca saiu e a batata entrou no lugar 🍟', [FEITO])).toBe('');
   });
@@ -175,6 +186,78 @@ describe('o eco do passo que o Regem já mandou (Q3, o jeito — a 3ª rodada)',
   it('com a mensagem do passo enviada, a resposta sem texto é a certa — não vazia, sem tentar de novo', () => {
     expect(conferirResposta({ texto: '', usouFerramenta: true, emCurso: true, tentativa: 0, oSistemaMandou: true })).toEqual({ vazia: false, tentarDeNovo: false, motivo: null });
     expect(conferirResposta({ texto: '', usouFerramenta: true, emCurso: true, tentativa: 0, oSistemaMandou: false })).toMatchObject({ vazia: true, motivo: 'vazia' });
+  });
+});
+
+// A 9ª rodada da avaliação (03/12/2026) — os textos são os da rodada, como a IA escreveu (a linha OPCOES antes de virar menu).
+describe('o link anunciado sem o endereço (A9 da 9ª rodada, ERR-1252)', () => {
+  const LINK = 'https://app.dmsregem.com/c/aval-c1924fdc?u=EtQR100y';
+
+  it('"Pode montar por este link 👇" com as opções: o link entra depois do 👇, antes das opções', () => {
+    const ia =
+      'Combinado! Para o pedido sair certinho, o melhor caminho é o cardápio online: lá você vê as fotos, escolhe os adicionais e acompanha tudo. Pode montar por este link 👇\nOPCOES: Ver no cardápio | Prefiro falar com alguém';
+    expect(porOLinkAnunciado(ia, LINK)).toBe(
+      `Combinado! Para o pedido sair certinho, o melhor caminho é o cardápio online: lá você vê as fotos, escolhe os adicionais e acompanha tudo. Pode montar por este link 👇\n${LINK}\nOPCOES: Ver no cardápio | Prefiro falar com alguém`,
+    );
+  });
+
+  it('"Aqui está o cardápio … 👇 Lá você escolhe…": o link entre o 👇 e o resto da frase; sem 👇, na linha de baixo', () => {
+    expect(porOLinkAnunciado('Aqui está o cardápio já com os seus dados, Aline 👇 Lá você escolhe os lanches e acompanha o pedido.', LINK)).toBe(
+      `Aqui está o cardápio já com os seus dados, Aline 👇\n${LINK}\nLá você escolhe os lanches e acompanha o pedido.`,
+    );
+    expect(porOLinkAnunciado('Segue o link do cardápio, já com os seus dados.\nQualquer dúvida, me chama.', LINK)).toBe(
+      `Segue o link do cardápio, já com os seus dados.\n${LINK}\nQualquer dúvida, me chama.`,
+    );
+  });
+
+  it('fica como veio: o link já está no texto, nada anuncia um link, o link é o que já foi, ou não há link buscado nesta resposta', () => {
+    const comLink = `Pode montar por este link 👇\n${LINK}`;
+    expect(porOLinkAnunciado(comLink, LINK)).toBe(comLink);
+    const semAnuncio = 'Então, o que você quer pedir? Pode me falar os lanches e a quantidade.';
+    expect(porOLinkAnunciado(semAnuncio, LINK)).toBe(semAnuncio);
+    const deAntes = 'Para fazer o pedido, é só usar o link do cardápio que te mandei acima.';
+    expect(porOLinkAnunciado(deAntes, LINK)).toBe(deAntes);
+    expect(porOLinkAnunciado('Pelo link 👆 você acompanha.', LINK)).toBe('Pelo link 👆 você acompanha.');
+    const anuncio = 'Pode montar por este link 👇';
+    expect(porOLinkAnunciado(anuncio, null)).toBe(anuncio);
+    expect(porOLinkAnunciado(anuncio, 'javascript:alert(1)')).toBe(anuncio);
+    // O anúncio só nas opções não conta (é o texto do botão).
+    const soNasOpcoes = 'Como prefere seguir?\nOPCOES: Ver no cardápio pelo link | Pedir por aqui';
+    expect(porOLinkAnunciado(soNasOpcoes, LINK)).toBe(soNasOpcoes);
+  });
+});
+
+describe('o link repetido (A10 da 9ª rodada, ERR-1254)', () => {
+  const CARDAPIO = 'https://app.dmsregem.com/c/aval-c1924fdc-e24f';
+  const primeira = `Que bom que seu amigo gostou! 😄 Posso te ajudar a escolher.\n\nPara pedir, é só pelo cardápio online: ${CARDAPIO}`;
+
+  it('o mesmo link do cardápio numa resposta seguinte sai com a frase que o entrega; o resto fica', () => {
+    const quarta = `Se fosse para indicar um só, eu ficaria com o *X-Bacon* 🍔.\n\nSe preferir algo mais leve, o *X-Salada* sai por *R$ 22,90*.\n\nPelo cardápio online você escolhe e fecha o pedido: ${CARDAPIO}`;
+    expect(tirarLinkRepetido(quarta, [primeira, 'Não tenho o ranking de vendas aqui.'], 'se EU fosse aí, qual vocês recomendariam?')).toBe(
+      'Se fosse para indicar um só, eu ficaria com o *X-Bacon* 🍔.\n\nSe preferir algo mais leve, o *X-Salada* sai por *R$ 22,90*.',
+    );
+  });
+
+  it('a chamada do link na linha de cima (terminando em ":") sai junto; o link com ?u= do cliente é a mesma página', () => {
+    const r = `Ótima escolha!\nPara pedir, é só pelo cardápio online:\n${CARDAPIO}?u=EtQR100y`;
+    expect(tirarLinkRepetido(r, [primeira], 'vou de x-bacon')).toBe('Ótima escolha!');
+  });
+
+  it('fica: o cliente fala de link ou de cardápio agora, o link é de outra página (um produto, o acompanhar), ou é o primeiro', () => {
+    const r = `Aqui está de novo:\n${CARDAPIO}`;
+    for (const p of ['cadê o link? não apareceu nada', 'me manda o cardápio', 'manda de novo', 'não abriu aqui']) expect([p, tirarLinkRepetido(r, [primeira], p)]).toEqual([p, r]);
+    const produto = `O X-Bacon é este 👇\n${CARDAPIO}?produto=xb1`;
+    expect(tirarLinkRepetido(produto, [primeira], 'e o x-bacon?')).toBe(produto);
+    const acompanhar = 'Pelo link abaixo você acompanha.\nhttps://app.dmsregem.com/r/f67f7b11';
+    expect(tirarLinkRepetido(acompanhar, [primeira], 'cadê meu pedido?')).toBe(acompanhar);
+    expect(tirarLinkRepetido(primeira, [], 'qual o mais pedido?')).toBe(primeira);
+    expect(tirarLinkRepetido(primeira, ['Oi! Tudo bem?'], 'qual o mais pedido?')).toBe(primeira);
+  });
+
+  it('se não sobrar nada além do link, vai como veio (a resposta não fica vazia); as opções e a reação não contam como texto', () => {
+    expect(tirarLinkRepetido(CARDAPIO, [primeira], 'ok')).toBe(CARDAPIO);
+    const soLinkComOpcoes = `Pelo cardápio: ${CARDAPIO}\nOPCOES: X-Bacon | X-Salada`;
+    expect(tirarLinkRepetido(soLinkComOpcoes, [primeira], 'ok')).toBe(soLinkComOpcoes);
   });
 });
 

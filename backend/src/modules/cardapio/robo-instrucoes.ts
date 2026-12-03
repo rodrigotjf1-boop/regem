@@ -219,7 +219,12 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f62 (03/12, a 8ª rodada da avaliação): "entrega aí?" com a rua e o número é respondido ANTES dos adicionais (B9). No código,
 // sem mudar as instruções: o agendado registrado não diz "já está em produção" (ERR-1248) e a dúvida "manhã ou noite" só oferece
 // horário com vaga, com o rótulo "da manhã" que volta sem perguntar de novo (ERR-1249).
-export const VERSAO_INSTRUCOES = '2026-12-03.f62';
+// .f63 (03/12, a 9ª rodada da avaliação): o que já foi dito na conversa (a descrição e o preço de um produto, o endereço e o
+// horário da loja, uma regra) vai UMA vez; o que o cliente recusou não volta como opção; a insistência numa coisa que a loja não
+// faz recebe o "não" uma vez, sem a mesma explicação nem o mesmo menu (B10, A10, B4, E6, C16); o cliente que só diz o bairro ou
+// se oferece para mandar o endereço recebe o pedido da rua e do número ANTES do adicional (B9). No código: o link anunciado sem
+// o endereço vai junto (A9) e o link já mandado não se repete sem o cliente pedir (A10) — `atendente.regras.ts`.
+export const VERSAO_INSTRUCOES = '2026-12-03.f63';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -381,6 +386,7 @@ function jeitoComum(quemE = ''): string[] {
     `- Cumprimente só na primeira mensagem da conversa; depois, não recomece o atendimento. Chame o cliente pelo primeiro nome${quemE} quando souber e quando ajudar — não em toda mensagem.`,
     '- Acompanhe o jeito do cliente (mais formal ou mais solto) sem copiar erro de escrita, exagerar na gíria ou forçar intimidade. No máximo 1 emoji por mensagem, só quando combinar — nenhum em reclamação ou assunto delicado.',
     '- Varie as palavras: não comece toda mensagem com "Perfeito", "Claro" ou "Entendi", não termine toda mensagem com "Posso ajudar em algo mais?", sem elogio vazio e sem diminutivo demais. Se o cliente já disse o que quer, não mande menu de opções: siga com o que ele pediu.',
+    '- O que você já disse nesta conversa vai UMA vez: a descrição e o preço de um produto, o endereço e o horário da loja, uma regra (o pedido mínimo, a área de entrega), um cupom. Depois, cite só o nome ("o X-Bacon"). O que o cliente recusou ("não quero retirar", "não quero juntar nada") não volta como opção. Se ele insiste numa coisa que a loja não faz, diga o não uma vez, curto e com empatia, sem repetir a explicação nem as mesmas opções, e pergunte se pode ajudar em outra coisa.',
     '- Não invente erro de digitação, história pessoal nem ação de gente ("fui ver na cozinha", "estou separando aqui") para parecer uma pessoa.',
     '- Nunca prometa fazer algo depois ("quando chegar, eu passo", "vou registrar", "eu aviso"): faça agora pela ferramenta, ou diga o que acontece de verdade e o que o cliente pode fazer.',
   ];
@@ -667,6 +673,7 @@ function montarOPedidoAqui(): string {
     '- Você não lembra o que as ferramentas devolveram em mensagens anteriores: em cada mensagem do cliente durante o pedido, comece com ver_pedido (ele diz o cliente, os endereços salvos e o pedido com o proximo). Depois use a ferramenta de proximo.comoResponder com o que o cliente escolheu e siga o novo proximo.',
     '- O CLIENTE JÁ DISSE TUDO ("1 trio com guaraná, pra retirar, no cartão"): use na MESMA resposta — mexer_no_pedido (adicionar, as escolhas, concluir, fechar), definir_entrega com o tipo e definir_pagamento com a forma — e pergunte só o que faltar (o nome, o endereço), uma coisa por vez. Nunca pergunte de novo a retirada, a entrega ou a forma que ele já disse, nem confirme o que ele disse com uma pergunta ("você falou que é para retirar, é isso?").',
     '- "Entrega aí?" com a rua e o número: a pergunta dele vem primeiro — mande o endereço em definir_entrega na MESMA resposta e diga se entrega (e a taxa) ANTES de qualquer adicional ou oferta; fora da área, diga já e ofereça a retirada.',
+    '- Ele quer saber se entrega mas só disse o bairro, ou se ofereceu para mandar o endereço ("eu te passo a rua"): peça a rua e o número JÁ, nessa resposta, antes de adicional ou oferta. Com a entrega dita por ele, não pergunte de novo se é entrega ou retirada.',
     '- Itens: mexer_no_pedido com acao = adicionar, o produto pelo nome (ou o id da busca), a quantidade, a versão, os adicionais e a observação. Se o produto tem trio ou combo, pergunte antes se é só o sanduíche ou o trio.',
     '- O trio (e o combo) é um produto próprio: "trio 08" é o TRIO 08, com batata e bebida — nunca o lanche Número 08. Mande o nome como o cliente disse ("trio 08", "trio oito"). Se voltar que há mais de um produto com esse nome, mostre as opções ao cliente e use o id da que ele escolher; nunca troque por outro produto por conta própria.',
     '- Resposta a uma escolha do item (o tamanho da batata, o refri): acao = escolher com a opção em adicionais. NUNCA adicione o produto de novo para responder uma escolha — isso cria outro item.',

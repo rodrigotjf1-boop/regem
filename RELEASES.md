@@ -40,6 +40,10 @@
   (1000) a "Promoção não listada pela 99 (tipo 1000)". A 548 troca o texto nos pedidos de antes, na nuvem; eles descem ao
   servidor da loja pela sincronização (a data anda). O valor e quem paga não mudam. Vai no `.zip` sem efeito na loja (o
   adaptador da 99 só roda na nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 9ª rodada da avaliação (03/12; sem migration; instruções .f63; ERR-1252 a ERR-1254).** O link que o atendente
+  anuncia e não põe entra no envio; o link que já saiu na conversa não sai de novo sem o cliente pedir; "Anotado, sem troco."
+  depois do resumo sai como eco; o que já foi dito vai uma vez. Vai no `.zip` sem efeito na loja (o atendente e a avaliação
+  rodam na nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — a 8ª rodada da avaliação (03/12; sem migration; instruções .f62; ERR-1248 a ERR-1250).** O pedido agendado
   registrado pelo atendente mostra o horário (nunca "já está em produção" antes da hora); os horários que o atendente oferece
   levam "da manhã" e voltam sem a dúvida "manhã ou noite"; a dúvida só oferece horário com vaga. Vai no `.zip` (o resumo e o
