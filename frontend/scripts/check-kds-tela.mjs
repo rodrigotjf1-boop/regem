@@ -151,6 +151,79 @@ try {
     assert.match(hist, /contagemDoHistorico\(lista, resposta\)/);
   });
 
+  // KDS-R1-41 (auditoria do KDS, rodada 1 de 03/12/2026): na mesma estação e canal, sempre uma leitura mais nova em voo (um aviso
+  // atrás do outro, sem falha de rede) — as primeiras 65 respostas válidas eram descartadas e a fila antiga ficava; só a 66ª
+  // pintou o cartão novo.
+  caso('KDS-R1-41: leituras sobrepostas — a resposta mais nova que a APLICADA entra; troca de escopo ou credencial é barreira', () => {
+    const chave = 'fila|CHAPA|-|todos#sessao';
+    // o jeito antigo (só a última PEDIDA vale), no mesmo fluxo: 65 descartadas, só a 66ª entra — o defeito
+    let ultimaPedida = 0;
+    let aplicadasAntes = 0;
+    ultimaPedida++;
+    for (let i = 2; i <= 66; i++) {
+      ultimaPedida++; // a leitura i sai antes de a i−1 voltar
+      if (i - 1 === ultimaPedida) aplicadasAntes++;
+    }
+    if (66 === ultimaPedida) aplicadasAntes++; // a 66ª volta sem nenhuma em voo
+    assert.equal(aplicadasAntes, 1, 'o defeito reproduzido');
+    // agora: cada resposta válida entra assim que chega, mesmo com a seguinte em voo
+    const c = t.novoControleDaFila();
+    let aplicadas = 0;
+    let anterior = t.pedirLeituraDaFila(c, chave);
+    for (let i = 2; i <= 66; i++) {
+      const nova = t.pedirLeituraDaFila(c, chave);
+      if (t.respostaDaFilaVale(c, anterior)) aplicadas++;
+      anterior = nova;
+    }
+    if (t.respostaDaFilaVale(c, anterior)) aplicadas++;
+    assert.equal(aplicadas, 66);
+    // a resposta velha que chega DEPOIS de uma mais nova aplicada continua descartada (o controle do auditor)
+    const c2 = t.novoControleDaFila();
+    const s1 = t.pedirLeituraDaFila(c2, chave);
+    const s2 = t.pedirLeituraDaFila(c2, chave);
+    assert.equal(t.respostaDaFilaVale(c2, s2), true);
+    assert.equal(t.respostaDaFilaVale(c2, s1), false);
+    assert.equal(t.falhaDaFilaVale(c2, s1), false, 'a falha da velha não acende a faixa sobre a lista nova');
+    // a falha da leitura mais nova que a lista na tela avisa; a resposta que chega depois dela, se mais nova, entra
+    const s3 = t.pedirLeituraDaFila(c2, chave);
+    const s4 = t.pedirLeituraDaFila(c2, chave);
+    assert.equal(t.falhaDaFilaVale(c2, s3), true);
+    assert.equal(t.respostaDaFilaVale(c2, s4), true);
+    assert.equal(t.falhaDaFilaVale(c2, s3), false, 'a falha atrasada da s3 (depois da s4 aplicada) não vale');
+    // trocar de estação: a resposta E a falha das leituras de antes não mexem na tela; a da nova estação, sim
+    const c3 = t.novoControleDaFila();
+    const daChapa = t.pedirLeituraDaFila(c3, 'fila|CHAPA|-|todos#sessao');
+    const daFrita = t.pedirLeituraDaFila(c3, 'fila|FRITA|-|todos#sessao');
+    assert.equal(t.respostaDaFilaVale(c3, daChapa), false);
+    assert.equal(t.falhaDaFilaVale(c3, daChapa), false, 'o erro tardio da Chapa não vira erro da Fritadeira');
+    assert.equal(t.respostaDaFilaVale(c3, daFrita), true);
+    // ida e volta (Chapa → Fritadeira → Chapa): a leitura da 1ª Chapa, de antes da barreira, continua fora
+    const c4 = t.novoControleDaFila();
+    const a1 = t.pedirLeituraDaFila(c4, 'fila|CHAPA|-|todos#sessao');
+    t.pedirLeituraDaFila(c4, 'fila|FRITA|-|todos#sessao');
+    const a3 = t.pedirLeituraDaFila(c4, 'fila|CHAPA|-|todos#sessao');
+    assert.equal(t.respostaDaFilaVale(c4, a1), false);
+    assert.equal(t.respostaDaFilaVale(c4, a3), true);
+    // o mesmo escopo com OUTRA credencial (pessoa logada × token do aparelho, outro token) também é barreira
+    const c5 = t.novoControleDaFila();
+    const comSessao = t.pedirLeituraDaFila(c5, 'aparelho|todos#aparelho:tk1');
+    const outroToken = t.pedirLeituraDaFila(c5, 'aparelho|todos#aparelho:tk2');
+    assert.equal(t.respostaDaFilaVale(c5, comSessao), false);
+    assert.equal(t.respostaDaFilaVale(c5, outroToken), true);
+    // a barreira à mão (bloqueio, credencial nova): só a leitura posterior pinta
+    const c6 = t.novoControleDaFila();
+    const antesDoBloqueio = t.pedirLeituraDaFila(c6, chave);
+    t.invalidarLeiturasDaFila(c6);
+    assert.equal(t.respostaDaFilaVale(c6, antesDoBloqueio), false);
+    assert.equal(t.falhaDaFilaVale(c6, antesDoBloqueio), false);
+    assert.equal(t.respostaDaFilaVale(c6, t.pedirLeituraDaFila(c6, chave)), true);
+    // a página usa a regra (e o contador antigo, que só aceitava a última pedida, saiu)
+    assert.match(tela, /const seq = pedirLeituraDaFila\(filaCtl\.current, `\$\{escopo\}#\$\{aparelho \? `aparelho:\$\{aparelho\}` : 'sessao'\}`\);/);
+    assert.match(tela, /if \(!respostaDaFilaVale\(filaCtl\.current, seq\)\) return null;/);
+    assert.match(tela, /if \(falhaDaFilaVale\(filaCtl\.current, seq\)\) setFalhaFila\(/);
+    assert.doesNotMatch(tela, /filaSeq/);
+  });
+
   console.log(`\ncheck:kds-tela — ${n} casos, tudo certo`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

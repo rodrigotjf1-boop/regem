@@ -5157,6 +5157,23 @@ export class ProducaoPedidoService {
   }
 
   /**
+   * Os avisos que o KDS do aparelho (token) recebe — vão junto com a fila dele (auditoria do KDS, rodada 1 de 03/12/2026,
+   * KDS-R1-49). O KDS físico não lê a lista das telas: pedia os pendentes com os tipos do PADRÃO e, ao vivo, decidia por eles
+   * — numa estação de preparo com "Gestão" ligado e "Farol" desligado, mostrava e tocava o do Farol e descartava o de Gestão.
+   * A MESMA regra da lista das telas (`telasDeKds`): o salvo (mig 408) por cima do padrão do tipo de tela, lido por `to_jsonb`
+   * (servidor de loja ainda sem a coluna: o padrão do tipo).
+   */
+  async avisosDoAparelho(tenantId: string, equipamentoId: string) {
+    const r: any = await this.db.execute(sql`
+      select e.escopo, to_jsonb(a) -> 'avisos' as avisos
+        from equipamento e
+        left join kds_tela_ajuste a on a.id = e.id and a.tenant_id = e.tenant_id
+       where e.tenant_id = ${tenantId}::uuid and e.id = ${equipamentoId}::uuid`);
+    const l = (r.rows ?? r)[0];
+    return l ? avisosDoKds(l.escopo, l.avisos) : null;
+  }
+
+  /**
    * "Liberar com a senha do gerente" na tela do KDS (decisão do dono, 02/12/2026: a cozinha não muda o que o presidente
    * configurou sem o login de gerente). Vale a senha de quem é presidente ou gerente e ainda tem acesso (a mesma régua da
    * disputa do iFood — `NIVEIS_DA_PLATAFORMA`). A liberação vale só naquela tela, até fechar; aqui só se confere e audita.

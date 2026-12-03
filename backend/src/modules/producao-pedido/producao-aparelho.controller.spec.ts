@@ -13,12 +13,33 @@ describe('KDS-R1-11: a fila do aparelho diz qual KDS ele é', () => {
     const service = {
       filaKds: async (t: string, o: any) => (chamadas.push([t, o]), { pedidos: [], cores: null }),
       aberturaDoAparelho: async () => null,
+      avisosDoAparelho: async () => null,
     } as any;
     const ctrl = new ProducaoAparelhoController(service, {} as any); // os avisos guardados não entram na fila
     const kds = { tenantId: 'T', unidadeId: 'U', equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa' } as any;
     const r: any = await ctrl.fila(kds, undefined, { ip: '192.168.1.40' });
-    expect(r.aparelho).toEqual({ id: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa', ip: '192.168.1.40', abertura: null });
+    expect(r.aparelho).toEqual({ id: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa', ip: '192.168.1.40', abertura: null, avisos: null });
     expect(chamadas[0][1]).toMatchObject({ equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9' });
+  });
+});
+
+// KDS-R1-49 (auditoria do KDS, rodada 1 de 03/12/2026): o KDS físico não lê a lista das telas — pedia os avisos pendentes e
+// filtrava o ao vivo pelos tipos do PADRÃO. Numa estação de preparo com "Gestão" ligado e "Farol" desligado, mostrava e tocava
+// o do Farol e descartava o de Gestão. A fila do aparelho manda os tipos efetivos do KDS do token, ao lado do nome e do IP.
+describe('KDS-R1-49: a fila do aparelho leva os tipos de aviso do KDS dele', () => {
+  it('os tipos vêm do KDS do token (nunca da query), dentro de `aparelho`, sem mudar o nome e o IP de antes', async () => {
+    const pedidas: any[] = [];
+    const avisos = { loja: true, farol: false, pausa: true, estoque: true, chegou: false, gestao: true };
+    const service = {
+      filaKds: async () => ({ pedidos: [], cores: null }),
+      aberturaDoAparelho: async () => null,
+      avisosDoAparelho: async (t: string, id: string) => (pedidas.push([t, id]), avisos),
+    } as any;
+    const kds = { tenantId: 'T', unidadeId: 'U', equipamentoId: 'e1a2b3c4-0000-4000-8000-00000000c4a9', nome: 'Chapa' } as any;
+    const r: any = await new ProducaoAparelhoController(service, {} as any).fila(kds, 'todos', { ip: '192.168.1.40' });
+    expect(r.aparelho).toEqual({ id: kds.equipamentoId, nome: 'Chapa', ip: '192.168.1.40', abertura: null, avisos });
+    expect(pedidas).toEqual([['T', 'e1a2b3c4-0000-4000-8000-00000000c4a9']]);
+    expect(Array.isArray(r.pedidos)).toBe(true); // a fila de sempre continua ao lado
   });
 });
 
@@ -29,6 +50,7 @@ describe('KDS-R1-20: as filas do KDS devolvem a hora do servidor', () => {
     const service = {
       filaKds: async () => ({ pedidos: [], cores: null }),
       aberturaDoAparelho: async () => null,
+      avisosDoAparelho: async () => null,
       filaDespacho: async () => ({ pedidos: [] }),
     } as any;
     const antes = Date.now();

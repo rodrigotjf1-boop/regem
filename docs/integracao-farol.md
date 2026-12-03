@@ -459,7 +459,9 @@ empurra.
 - **O aviso na cozinha:** o título do Farol com o lugar (`onde`) entre parênteses e o detalhe; a cor pela severidade
   (emergência e crítico = urgente; atenção = alta; informação = info); fica até o "Ciente" a emergência e o que o Farol
   marcou como prioridade urgente, os outros correm 2 min na faixa. Em quais telas aparece decide cada KDS (o aviso
-  "Farol" na aba Avisos).
+  "Farol" na aba Avisos) — também no KDS aberto pelo token do aparelho (a TV box da cozinha): desde a auditoria do KDS de
+  03/12/2026 (KDS-R1-49) ele segue os tipos da estação dele; antes usava o padrão e mostrava o aviso do Farol mesmo com
+  "Farol" desligado na estação.
 - **Guardado:** cada envio vira uma linha de `alerta_kds` com o id tirado do id do envio (`uuidDeChave('farol-envio:',
   id)`): o reenvio do Farol (resultado perdido, 2 min) não aparece duas vezes. A loja com servidor recebe pela
   sincronização e o servidor da loja mostra o aviso quando a linha desce.

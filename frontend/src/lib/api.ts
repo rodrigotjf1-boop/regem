@@ -414,8 +414,11 @@ const consultaDoDesempenho = (p: { periodo: string; de?: string; ate?: string })
 
 /** O KDS aberto pelo token do aparelho: o nome do cadastro e o IP com que ele chegou ao servidor (`null` se não deu). */
 export type AparelhoDoKds = { nome: string; ip: string | null };
-/** A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele. */
-export type AparelhoDaFila = AparelhoDoKds & { id?: string; abertura?: unknown };
+/**
+ * A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele — e os tipos
+ * de aviso que esse KDS recebe (`avisos`, KDS-R1-49; ausente = servidor antigo).
+ */
+export type AparelhoDaFila = AparelhoDoKds & { id?: string; abertura?: unknown; avisos?: unknown };
 
 // O KDS FÍSICO pelo token do aparelho (`/kds?token=…`, TV box da cozinha — 16/11/2026): sem pessoa logada, sem cookie, o
 // token em `X-Device-Token`. Fora do `req` de propósito: o 401 daqui é o aparelho revogado, não "sessão expirada" — não

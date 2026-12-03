@@ -132,10 +132,10 @@ descrever('KDS físico pelo token do aparelho (Postgres)', () => {
     const kds = await entra(tk('cozinha'));
     const r: any = await ctrl.fila(kds, 'todos', { ip: '::ffff:192.168.1.24' });
     // o id: qual KDS é (KDS-R1-11); `abertura`: como a tela abre (mig 547) — nada configurado = o aparelho escolhe
-    expect(r.aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: '192.168.1.24', abertura: null });
+    expect(r.aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: '192.168.1.24', abertura: null, avisos: { loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false } });
     // sem `req.ip` (proxy sem o cabeçalho), o endereço da conexão; nada que não seja IP vira texto na tela
     expect((await ctrl.fila(kds, 'todos', { socket: { remoteAddress: '192.168.1.30' } }) as any).aparelho.ip).toBe('192.168.1.30');
-    expect((await ctrl.fila(kds, 'todos', { ip: '<b>x</b>' }) as any).aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: null, abertura: null });
+    expect((await ctrl.fila(kds, 'todos', { ip: '<b>x</b>' }) as any).aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: null, abertura: null, avisos: { loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false } });
     // a fila de sempre continua ao lado (campo aditivo)
     expect(Array.isArray(r.pedidos)).toBe(true);
     expect(r.cores).toBeDefined();
@@ -190,5 +190,41 @@ descrever('KDS físico pelo token do aparelho (Postgres)', () => {
     await expect((ctrl as any).avisoCiente(kds, daOutraLoja)).rejects.toMatchObject({ status: 404 });
     expect((await (ctrl as any).avisosPendentes(kds, 'loja')).map((a: any) => a.id)).not.toContain(daChapa);
     await q('delete from alerta_kds where tenant_id = $1', [T]);
+  });
+
+  // KDS-R1-49 (auditoria do KDS, rodada 1 de 03/12/2026): estação de preparo com "Gestão" ligado e "Farol" desligado. Com
+  // login, a tela usava a seleção da estação; o aparelho pedia os pendentes com os tipos do PADRÃO (com Farol, sem Gestão) —
+  // recuperava o do Farol e não o de Gestão. Agora a fila do aparelho traz os tipos do KDS dele e os pendentes pedidos com
+  // eles trazem o de Gestão e não o do Farol.
+  it('KDS-R1-49: a fila do aparelho traz os tipos do KDS dele, e os pendentes pedidos com eles seguem a estação', async () => {
+    const kds = await entra(tk('cozinha'));
+    await q(`insert into kds_tela_ajuste (id, tenant_id, avisos) values ($1, $2, $3::jsonb)`, [
+      kds.equipamentoId,
+      T,
+      JSON.stringify({ gestao: true, farol: false }),
+    ]);
+    try {
+      const r: any = await ctrl.fila(kds, 'todos', { ip: '192.168.1.24' });
+      expect(r.aparelho.avisos).toEqual({ loja: true, farol: false, pausa: true, estoque: true, chegou: false, gestao: true });
+      // o nome e o IP de antes, como as TV boxes leem (o campo novo é aditivo)
+      expect(r.aparelho).toMatchObject({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: '192.168.1.24' });
+      const aviso = async (tipo: string, titulo: string) =>
+        (await q(
+          `insert into alerta_kds (id, tenant_id, unidade_id, tipo, titulo, fica, lado) values (gen_random_uuid(), $1,$2,$3,$4,true,'nuvem') returning id`,
+          [T, U1, tipo, titulo],
+        ))[0].id as string;
+      const deGestao = await aviso('gestao', 'Compra recebida');
+      const doFarol = await aviso('farol', 'Câmera: fogo na chapa');
+      const tipos = Object.entries(r.aparelho.avisos)
+        .filter(([, v]) => v === true)
+        .map(([t]) => t)
+        .join(',');
+      const ids = (await (ctrl as any).avisosPendentes(kds, tipos)).map((a: any) => a.id);
+      expect(ids).toContain(deGestao);
+      expect(ids).not.toContain(doFarol);
+    } finally {
+      await q('delete from alerta_kds where tenant_id = $1', [T]);
+      await q('delete from kds_tela_ajuste where tenant_id = $1', [T]);
+    }
   });
 });
