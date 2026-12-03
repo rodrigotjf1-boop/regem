@@ -509,24 +509,37 @@ export function conferirResposta(r: { texto: string; usouFerramenta: boolean; em
 
 const NUNCA_SEM_ACESSO = 'As ferramentas estão disponíveis agora: nunca diga que não tem acesso ao sistema.';
 
+/**
+ * O que o aviso da segunda tentativa diz do RASCUNHO segurado (a 7ª rodada, 03/12/2026 — A10, ERR-1242): o aviso falava da "sua
+ * resposta anterior", e o atendente entendia a última mensagem que o cliente RECEBEU — pedia desculpas por ela, dizia "os preços
+ * estão confirmados" sem ninguém perguntar e "corrigia" valores certos ("não considere a batata a R$ 12"). O rascunho nunca sai: a
+ * segunda tentativa toma o lugar dele. Então o aviso diz que o cliente não o viu e que o que já foi enviado continua valendo.
+ */
+const RASCUNHO_NAO_SAIU =
+  'O cliente NÃO recebeu esse rascunho — o sistema o segurou: não peça desculpas por ele, não o mencione e não comente este aviso. As mensagens que o cliente já recebeu continuam valendo: não as desdiga, não as "corrija" e não diga que foram "confirmadas" por causa deste aviso — só corrija um valor se a consulta de agora mostrar um valor DIFERENTE do que foi dito.';
+
 /** O nó "Pergunta de novo" (2.9.2): o aviso que vai junto da MESMA pergunta na segunda tentativa. */
 export function avisoParaTentarDeNovo(motivo: MotivoDeTentarDeNovo | null, usouFerramenta: boolean): string {
   if (motivo === 'sem_ferramenta') {
     return (
-      '\n\n[aviso do sistema: há um pedido sendo montado nesta conversa e a sua resposta anterior não consultou o sistema — nada do que ela dizia foi gravado. Comece por ver_pedido, use a ferramenta de proximo.comoResponder com o que o cliente disse e responda pela pergunta e pelas opções do proximo que voltar. Formas de pagamento, horários, resumo e registro vêm SEMPRE do sistema, pelas ferramentas. ' +
+      '\n\n[aviso do sistema: há um pedido sendo montado nesta conversa e o rascunho que você acabou de escrever para esta mensagem não consultou o sistema — nada do que ele dizia foi gravado. ' +
+      RASCUNHO_NAO_SAIU +
+      ' Comece por ver_pedido, use a ferramenta de proximo.comoResponder com o que o cliente disse e responda pela pergunta e pelas opções do proximo que voltar. Formas de pagamento, horários, resumo e registro vêm SEMPRE do sistema, pelas ferramentas. ' +
       NUNCA_SEM_ACESSO +
       ']'
     );
   }
   if (motivo === 'opcoes_sem_ferramenta') {
     return (
-      '\n\n[aviso do sistema: a sua resposta anterior ofereceu opções ao cliente sem consultar o sistema — nada foi gravado e as opções podiam estar erradas. Consulte antes de responder: o pedido (ver_pedido, e mexer_no_pedido para pôr o que o cliente pediu ou marcar o horário), a loja aberta e os horários (consultar_loja), o cardápio (buscar_no_cardapio). Só ofereça opções que vieram do sistema. Nunca diga "anotado" sem ter gravado. ' +
+      '\n\n[aviso do sistema: o rascunho que você acabou de escrever para esta mensagem oferecia opções sem consultar o sistema — nada foi gravado. ' +
+      RASCUNHO_NAO_SAIU +
+      ' Consulte antes de responder: o pedido (ver_pedido, e mexer_no_pedido para pôr o que o cliente pediu ou marcar o horário), a loja aberta e os horários (consultar_loja), o cardápio (buscar_no_cardapio). Só ofereça opções que vieram do sistema. Nunca diga "anotado" sem ter gravado. ' +
       NUNCA_SEM_ACESSO +
       ']'
     );
   }
   if (usouFerramenta) {
-    return '\n\n[aviso do sistema: a sua resposta anterior a esta mensagem falhou no meio, depois de usar as ferramentas. NÃO repita nenhuma ação (não ponha item de novo, não registre de novo): chame ver_pedido e responda ao cliente com o que ficou e o próximo passo.]';
+    return '\n\n[aviso do sistema: a sua tentativa de responder a esta mensagem falhou no meio, depois de usar as ferramentas — o cliente não recebeu nada dela. NÃO repita nenhuma ação (não ponha item de novo, não registre de novo): chame ver_pedido e responda ao cliente com o que ficou e o próximo passo.]';
   }
   return '';
 }

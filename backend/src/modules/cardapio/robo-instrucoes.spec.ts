@@ -56,6 +56,23 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f61 (03/12/2026) — a 7ª rodada da avaliação: o que não aparece na consulta não é erro (A10) e o elogio sem a equipe (D9).
+  it('.f61: corrigir só o que a consulta mostra diferente; o elogio "pode anotar pra equipe?" não chama a equipe', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f61').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('o que não apareceu na consulta de agora não é erro — nunca "desconsidere" sem o valor certo no lugar');
+      expect(t).toContain('Elogio não chama a equipe — nem quando o cliente pede para "anotar", "deixar registrado" ou "passar para a equipe"');
+      expect(t).toContain('diga que fica registrado aqui na conversa');
+      expect(t).not.toContain('elogio ou sugestão que pede retorno');
+      // A triagem dos níveis só existe no fluxo 2 (o chamar_atendente com nivel).
+      if (fluxo === '2') expect(t).toContain('elogio ou sugestão em que o cliente pede que alguém fale com ele (anotar ou registrar o elogio não é isso)');
+      // O horário da retirada (o teste do dono, ERR-1245): aberta ou fechada, o dela; nunca "igual à entrega" sem conferir.
+      expect(t).toContain('a retirada com horário próprio em horariosDaRetirada — horariosValem diz qual vale para quê');
+      expect(t).toContain('Retirada: com horariosDaRetirada, o horário dela é esse (aberta ou fechada agora)');
+    }
+  });
+
   // .f60 (03/12/2026) — a 6ª rodada da avaliação: o mínimo, o entregador perdido, a promessa de depois e a correção sem consulta.
   it('.f60: o mínimo só na entrega, o entregador que não acha (recado agora + equipe urgente), nada de "depois", corrigir só consultando', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f60').toBe(true);

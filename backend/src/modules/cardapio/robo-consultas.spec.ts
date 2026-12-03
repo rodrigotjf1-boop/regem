@@ -172,6 +172,33 @@ describe('consultas do robô — o que faltava no teste de 29/10', () => {
     ]);
   });
 
+  it('a retirada com horário próprio vai no resumo também com ela FECHADA (ERR-1245, o teste do dono de 03/12)', () => {
+    // A Mister Burger: entrega 19:00–00:30 e retirada 19:00–03:00. Às 04:39 (fechada) o atendente via só o da entrega e disse
+    // "pelo nosso cadastro, a retirada também vai até as 00:30, igual à entrega".
+    const dia = (d: number, fecha: string) => ({ dia: d, ativo: true, abre: '19:00', fecha });
+    const menu = (horariosRetirada: unknown, retirada = true) => ({
+      ...COM_DADOS,
+      tipos: { delivery: true, retirada },
+      abertaAgora: false,
+      abertoPorTipo: { entrega: false, retirada: false },
+      horarios: [dia(4, '00:30')],
+      horariosRetirada,
+    });
+    const agora = new Date('2026-12-03T07:39:00Z'); // quinta 03/12, 04:39 em São Paulo
+    const proprio: any = resumoDaLoja(menu([dia(4, '03:00')]), 'x', agora);
+    expect(proprio.horariosDaSemana).toEqual([{ dia: 'quinta', abre: '19:00', fecha: '00:30', fechaNoDiaSeguinte: true }]);
+    expect(proprio.horariosDaRetirada).toEqual([{ dia: 'quinta', abre: '19:00', fecha: '03:00', fechaNoDiaSeguinte: true }]);
+    expect(proprio.horariosValem).toBe('horariosDaSemana é o horário da ENTREGA; a retirada (e o consumo no local) tem horário próprio: horariosDaRetirada');
+    // Horário único (o cardápio manda null): o mesmo para os dois — e a frase diz isso, para o atendente não procurar outro.
+    const unico: any = resumoDaLoja(menu(null), 'x', agora);
+    expect(unico.horariosDaRetirada).toBeNull();
+    expect(unico.horariosValem).toBe('horariosDaSemana vale para a entrega e para a retirada (o mesmo horário)');
+    // A loja sem retirada: nada de horário dela.
+    const semRetirada: any = resumoDaLoja(menu([dia(4, '03:00')], false), 'x', agora);
+    expect(semRetirada.horariosDaRetirada).toBeNull();
+    expect(semRetirada.horariosValem).toBe('horariosDaSemana é o horário da entrega');
+  });
+
   it('entrega por distância: as faixas em ordem e como funciona, no resumo e na taxa', () => {
     const faixas = [
       { ateKm: 0.5, taxa: 'R$ 5,00' },

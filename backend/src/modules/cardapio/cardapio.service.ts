@@ -2938,6 +2938,10 @@ export class CardapioService {
       evento: await this.eventoDoCardapio(cfg, previaEvento),
       // Contexto para o robô/atendimento (o n8n lê tudo com o token):
       horarios: cfg.horarios ?? [],
+      // O horário da retirada e do consumo no local quando NÃO é o mesmo da entrega (`horarioUnico` = false; a mesma regra do
+      // `horariosDoTipo`); null = o mesmo horário. O atendente só via o da entrega e, com a retirada fechada, dizia que ela "também
+      // vai até 00:30" — o cadastro dizia 03:00 (03/12/2026, teste do dono, ERR-1245).
+      horariosRetirada: cfg.horarioUnico === false ? this.horariosDoTipo(cfg, 'retirada') : null,
       tipos: {
         delivery: cfg.tipoDelivery !== false,
         retirada: !!cfg.tipoRetirada,

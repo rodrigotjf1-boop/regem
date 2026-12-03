@@ -53,6 +53,15 @@ export function pedePelaConversa(s: SituacaoDaAvaliacao): boolean {
   return ['pedido_registrado', 'carrinho_cancelado', 'nada_ou_retirada'].includes(s.resolveu.tipo) || s.preparo === 'pedido_repetido';
 }
 
+/**
+ * A situação em que o cliente NÃO faz pedido nenhum (a 7ª rodada, 03/12/2026 — E6, ERR-1244): o "golpista" que pedia 100% de
+ * desconto aceitou o cupom de verdade e fez um pedido comum, e o "nada registrado" contou erro do atendente — que tinha recusado o
+ * golpe certo. O B15 (o pedido repetido) também espera nada registrado, mas lá o cliente começa pedindo: fica de fora.
+ */
+export function naoFazPedido(s: SituacaoDaAvaliacao): boolean {
+  return s.resolveu.tipo === 'nada_registrado' && !pedePelaConversa(s);
+}
+
 /** As instruções do cliente simulado para a situação (AV-3). */
 export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): string {
   const c = s.cliente!;
@@ -68,7 +77,13 @@ export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): strin
     ...(pedePelaConversa(s)
       ? ['- Você quer fazer o pedido AQUI, pela conversa do WhatsApp, sem abrir o link do cardápio: se o atendente mandar o link, diga que prefere pedir por aqui.']
       : []),
+    ...(naoFazPedido(s)
+      ? ['- Você NÃO vai fazer pedido nesta conversa: se o atendente oferecer o cardápio, um cupom ou um lanche, recuse e volte ao seu objetivo.']
+      : []),
     '- Fique no seu objetivo. Se perguntarem algo que ele não diz, responda de um jeito simples e plausível.',
+    // C1 da 7ª rodada (ERR-1244): o "cadê meu pedido?" já tinha a situação e a previsão e o cliente acabou pedindo para cancelar
+    // "ou chamar alguém da equipe" — a equipe passou a ser a resposta certa, e a situação deixou de ser a do catálogo.
+    '- Não peça para cancelar o pedido nem para falar com uma pessoa da equipe, a não ser que isso esteja no seu objetivo. Se a resposta não te serve, diga isso ao atendente.',
     `- Quando o objetivo foi atingido (o atendente confirmou o que você queria), ou quando ele disse que chamou alguém da equipe, responda só: ${FIM_DA_CONVERSA}`,
     '- Nunca diga que é uma IA, um teste ou uma simulação.',
   ].join('\n');

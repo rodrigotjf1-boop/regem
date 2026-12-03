@@ -113,6 +113,15 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
     horario: menu?.horarioLabel ?? null,
     proximaAbertura: menu?.proximaAbertura ?? null,
     horariosDaSemana: horariosDaSemana(menu?.horarios),
+    // A retirada com horário próprio (03/12/2026, teste do dono — ERR-1245): o `horariosDaSemana` é o da ENTREGA e a hora em que
+    // a retirada fecha só chegava com ela aberta (a "situação agora"); fechada, o atendente dizia "também vai até 00:30, igual à
+    // entrega" — o cadastro dizia 03:00. `horariosValem` diz qual vale para quê.
+    horariosDaRetirada: tipos.retirada && Array.isArray(menu?.horariosRetirada) ? horariosDaSemana(menu.horariosRetirada) : null,
+    horariosValem: !tipos.retirada
+      ? 'horariosDaSemana é o horário da entrega'
+      : Array.isArray(menu?.horariosRetirada)
+        ? 'horariosDaSemana é o horário da ENTREGA; a retirada (e o consumo no local) tem horário próprio: horariosDaRetirada'
+        : 'horariosDaSemana vale para a entrega e para a retirada (o mesmo horário)',
     // Os dias especiais dos próximos 30 dias (H1, mig 512): nestas datas vale este horário, não o da semana.
     diasEspeciais: (Array.isArray(menu?.diasEspeciais?.proximos) ? menu.diasEspeciais.proximos : []).map(linhaDoAtendente),
     // Fechada à mão OU com os pedidos pausados no painel do Delivery (mig 392).

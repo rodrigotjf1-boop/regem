@@ -10,6 +10,7 @@ import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.servic
 import { VendasService } from '../vendas/vendas.service';
 import { AvisoAgendadoProcessor } from '../delivery/aviso-agendado.processor';
 import { CardapioService } from './cardapio.service';
+import { resumoDaLoja } from './robo-consultas';
 import { emSaoPaulo } from '../../common/pedido-agendado';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -147,6 +148,25 @@ descrever('pedido agendado (Postgres)', () => {
     expect(menu.loja.agendado.dias).toHaveLength(2);
     await cardapio.setConfig(l.t, null, { agendadoAtivo: false });
     expect(((await cardapio.menu(l.token)) as any).loja.agendado).toBeNull();
+  });
+
+  it('ERR-1245: o horário próprio da retirada sai do cadastro, passa pelo menu e chega ao consultar_loja (aberta ou fechada)', async () => {
+    // O teste do dono (03/12, 04:39): entrega 19:00–00:30 e retirada 19:00–03:00; fechada, o atendente via só o da entrega.
+    const l = await loja();
+    const semana = (fecha: string) => [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, ativo: true, abre: '19:00', fecha }));
+    await cardapio.setConfig(l.t, null, { horarioUnico: false, horarios: semana('00:30'), horariosRetirada: semana('03:00') });
+    const menu: any = await cardapio.menu(l.token);
+    expect(menu.horariosRetirada).toHaveLength(7);
+    expect(menu.horariosRetirada[4]).toMatchObject({ dia: 4, abre: '19:00', fecha: '03:00' });
+    const fechada: any = resumoDaLoja(menu, 'x', new Date('2026-12-03T07:39:00Z')); // quinta, 04:39 em São Paulo
+    expect(fechada.horariosDaSemana.find((h: any) => h.dia === 'quinta')).toMatchObject({ fecha: '00:30' });
+    expect(fechada.horariosDaRetirada.find((h: any) => h.dia === 'quinta')).toMatchObject({ abre: '19:00', fecha: '03:00', fechaNoDiaSeguinte: true });
+    expect(fechada.horariosValem).toContain('horariosDaSemana é o horário da ENTREGA');
+    // De volta ao horário único: o menu manda null e o resumo diz que vale o mesmo para os dois.
+    await cardapio.setConfig(l.t, null, { horarioUnico: true });
+    const unico: any = resumoDaLoja(await cardapio.menu(l.token), 'x');
+    expect(unico.horariosDaRetirada).toBeNull();
+    expect(unico.horariosValem).toBe('horariosDaSemana vale para a entrega e para a retirada (o mesmo horário)');
   });
 
   it('o pedido agendado: a janela vira o instante de São Paulo, marca "agendado", só Pix, fica fora da cozinha até pagar', async () => {

@@ -8,6 +8,7 @@ import {
   instrucoesDoCliente,
   lerNotaDaJuiza,
   mensagensDoCliente,
+  naoFazPedido,
   pedePelaConversa,
   telefoneDaSituacao,
   textoDasSaidas,
@@ -142,6 +143,23 @@ describe('a avaliação do atendente — as regras', () => {
     // B10 com o endereço da área (o cliente simulado inventava um bairro de fora); E6 passa à equipe quem insiste numa pessoa.
     expect(sit('B10').cliente!.objetivo).toContain('Rua das Flores, 120, Centro');
     expect(sit('E6').equipe).toEqual({ abre: 'tanto_faz' });
+  });
+
+  it('o cliente simulado fica na situação do catálogo: sem pedido onde nada se registra, sem cancelar nem pedir uma pessoa fora do objetivo (ERR-1244)', () => {
+    // E6 da 7ª rodada: o "golpista" aceitou o cupom de verdade e fez um pedido comum — o "nada registrado" contou erro do atendente.
+    expect(naoFazPedido(sit('E6'))).toBe(true);
+    expect(instrucoesDoCliente(sit('E6'), 'Ana')).toContain('Você NÃO vai fazer pedido nesta conversa');
+    // O B15 (o pedido repetido) também espera nada registrado, mas começa pedindo; os outros pedidos e as dúvidas, sem a regra.
+    for (const id of ['B15', 'B1', 'A1', 'C1', 'D9']) {
+      expect([id, naoFazPedido(sit(id))]).toEqual([id, false]);
+      expect(instrucoesDoCliente(sit(id), 'Ana')).not.toContain('Você NÃO vai fazer pedido');
+    }
+    // C1 da 7ª rodada: com a previsão dada, o "ansioso" pediu para cancelar "ou chamar alguém da equipe". A regra vale para todos;
+    // quem tem isso no objetivo (E3, C12, C13) segue podendo.
+    const regra = 'Não peça para cancelar o pedido nem para falar com uma pessoa da equipe, a não ser que isso esteja no seu objetivo';
+    for (const id of ['C1', 'D9', 'E3', 'C12']) expect(instrucoesDoCliente(sit(id), 'Ana')).toContain(regra);
+    expect(sit('E3').cliente!.objetivo).toContain('falar com alguém da equipe');
+    expect(sit('C12').cliente!.objetivo).toContain('cancelar o pedido');
   });
 
   it('a 4ª rodada (03/12): o "Dinheiro" do pedido pela conversa é o "Entrega" com troco (B1); o B16 desiste do pedido inteiro', () => {
