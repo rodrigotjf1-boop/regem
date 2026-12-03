@@ -96,13 +96,15 @@ describe('as promoções quando o cliente pergunta (item 5)', () => {
       ],
       { ativa: true, planos: [{ nome: 'Cartão fidelidade', pontosMeta: 10, recompensa: '1 lanche grátis' }] },
     );
+    // A condição escrita (A7 da 5ª rodada, 03/12/2026): "vale pra qualquer pedido?" sem chamar a equipe.
     expect(r.cupons).toEqual([
-      { codigo: 'BEMVINDO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 40,00' },
-      { codigo: 'FRETE', desconto: 'frete grátis' },
-      { codigo: 'CINCO', desconto: 'R$ 5,00 de desconto' },
+      { codigo: 'BEMVINDO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 40,00', condicao: 'vale para este cliente em pedido a partir de R$ 40,00' },
+      { codigo: 'FRETE', desconto: 'frete grátis', condicao: 'vale para este cliente em qualquer pedido, sem pedido mínimo' },
+      { codigo: 'CINCO', desconto: 'R$ 5,00 de desconto', condicao: 'vale para este cliente em qualquer pedido, sem pedido mínimo' },
     ]);
     expect(r.fidelidade).toEqual([{ nome: 'Cartão fidelidade', pontosMeta: 10, recompensa: '1 lanche grátis' }]);
     expect(r.comoResponder).toContain('Não invente outro desconto');
+    expect(r.comoResponder).toContain('nunca chame a equipe para confirmar um cupom');
   });
 
   it('nada para este cliente: diz que não há, sem prometer; a fidelidade desligada não aparece', () => {

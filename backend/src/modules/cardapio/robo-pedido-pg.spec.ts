@@ -694,7 +694,10 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     await q(`insert into cupom (tenant_id, codigo, tipo, valor, ativo) values ($1,'DESLIGADO','valor',5,false)`, [l.t]);
     await q(`insert into cupom (tenant_id, codigo, tipo, valor, ativo, validade) values ($1,'VENCIDO','valor',5,true, current_date - 3)`, [l.t]);
     const r: any = await robo.promocoes(c);
-    expect(r.cupons).toEqual([{ codigo: 'ABERTO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 30,00' }]);
+    // A condição escrita (A7 da 5ª rodada, 03/12/2026): a lista já vem conferida para o cliente da conversa.
+    expect(r.cupons).toEqual([
+      { codigo: 'ABERTO', desconto: '10% de desconto (até R$ 15,00)', pedidoMinimo: 'R$ 30,00', condicao: 'vale para este cliente em pedido a partir de R$ 30,00' },
+    ]);
     expect(r.fidelidade).toEqual([]); // a loja sem fidelidade ligada
     expect(r.comoResponder).toContain('Liste o que veio');
   });

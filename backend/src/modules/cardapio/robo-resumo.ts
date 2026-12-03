@@ -81,22 +81,42 @@ const CONFIRMACOES = new Set(
     'ok', 'okay', 'blz', 'beleza', 'fechado', 'fechou', 'perfeito', 'show', 'positivo', 'yes',
   ].map(normalizarResposta),
 );
-const CORTESIA = new Set(['por', 'favor', 'pfv', 'pf', 'pfvr', 'obrigado', 'obrigada', 'obg', 'brigado', 'valeu', 'vlw', 'entao', 'ja', 'agora', 'moco', 'moca', 'amigo', 'amiga']);
+// A cortesia e o jeito de chamar quem atende (a 5ª rodada da avaliação, 03/12/2026 — F3: o cliente idoso mandou "Pode registrar meu
+// filho" três vezes e o pedido não saiu; "já falei" também é só a impaciência em volta do sim).
+const CORTESIA = new Set([
+  'por', 'favor', 'pfv', 'pf', 'pfvr', 'obrigado', 'obrigada', 'obg', 'brigado', 'valeu', 'vlw', 'entao', 'ja', 'agora',
+  'moco', 'moca', 'amigo', 'amiga', 'meu', 'minha', 'filho', 'filha', 'querido', 'querida', 'senhor', 'senhora', 'dona',
+  'amor', 'flor', 'parceiro', 'parceira', 'mano', 'irmao', 'chefe', 'patrao', 'falei', 'viu',
+]);
+/** O maior número de palavras de uma confirmação conhecida (para juntar as seguidas). */
+const PALAVRAS_DA_MAIOR = Math.max(...[...CONFIRMACOES].map((c) => c.split(' ').length));
+
+/**
+ * As palavras são uma confirmação conhecida — ou várias seguidas, "pode registrar, tá tudo certo" (F3 da 5ª rodada) e "1) Pode
+ * registrar", a opção 1 copiada inteira do menu numerado (B2 da 1ª rodada)? Qualquer palavra fora delas ("sem cebola", "mas",
+ * "não") e não é: o que muda o pedido manda outro resumo.
+ */
+function soConfirmacoes(palavras: readonly string[]): boolean {
+  const n = palavras.length;
+  if (!n) return false;
+  const chega = new Array<boolean>(n + 1).fill(false);
+  chega[0] = true;
+  for (let i = 0; i < n; i++) {
+    if (!chega[i]) continue;
+    for (let k = 1; k <= PALAVRAS_DA_MAIOR && i + k <= n; k++) if (CONFIRMACOES.has(palavras.slice(i, i + k).join(' '))) chega[i + k] = true;
+  }
+  return chega[n];
+}
 
 /**
  * A mensagem do cliente confirma o resumo para conferir? Só texto (o botão chega como texto); a cortesia em volta é
- * tirada; o que sobra tem de ser UMA confirmação conhecida. Áudio, foto e figurinha nunca (quem chama passa o tipo).
+ * tirada; o que sobra tem de ser confirmação conhecida (uma ou várias seguidas). Áudio, foto e figurinha nunca (quem chama passa
+ * o tipo).
  */
 export function ehConfirmacaoDoResumo(texto: unknown): boolean {
   const palavras = normalizarResposta(texto).split(' ').filter(Boolean);
   if (!palavras.length || palavras.length > 8) return false;
-  const nucleo = palavras.filter((p) => !CORTESIA.has(p)).join(' ');
-  if (nucleo !== '' && CONFIRMACOES.has(nucleo)) return true;
-  // A OPÇÃO 1 COPIADA INTEIRA do menu numerado — "1) Pode registrar", "1 - Sim, quero os dois" (a avaliação do atendente,
-  // 02/12/2026 — B2: o cliente mandou "1) Pode registrar" duas vezes e o pedido não saiu). Só o 1 seguido de uma confirmação:
-  // "2) Pôr observação" e "1 sem cebola" não confirmam.
-  const [primeira, ...resto] = nucleo.split(' ');
-  return primeira === '1' && resto.length > 0 && CONFIRMACOES.has(resto.join(' '));
+  return soConfirmacoes(palavras.filter((p) => !CORTESIA.has(p)));
 }
 
 /** O outro pedido como o cliente entende: o número que ele recebeu, a hora e a situação. */

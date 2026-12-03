@@ -56,6 +56,14 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f59 (03/12/2026) — a 5ª rodada da avaliação (parcial): o pedido no prazo não leva a equipe "para adiantar" (C1).
+  it('.f59: pedido no prazo e o cliente quer adiantar — a previsão, sem oferecer a equipe', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f59').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('Pedido ainda NO PRAZO (sem atrasadoMin) e o cliente quer adiantar');
+    expect(f2).toContain('não ofereça a equipe para adiantar');
+  });
+
   // .f58 (03/12/2026) — o teste do dono com a loja pausada e a 4ª rodada da avaliação.
   it('.f58: o aviso de atraso só quando sai sozinho, o prédio sem recado, o link uma vez, o que o cliente disse vai direto, o "deixa pra lá"', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f58').toBe(true);
