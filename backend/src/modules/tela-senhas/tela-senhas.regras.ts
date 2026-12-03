@@ -168,8 +168,15 @@ export function montarQuadro(
   };
 }
 
-/** Até quantas páginas do quadro a TV lê numa leitura (teto de segurança: 20 × 500 senhas por coluna). */
-export const MAX_PAGINAS_DO_QUADRO = 20;
+/**
+ * A página que a TV pediu (`?pagina=`): inteiro ≥ 0; o resto vale a 0. SEM teto (auditoria do KDS, rodada 1 do prompt único,
+ * KDS-R1-42): o teto de 20 páginas (`MAX_PAGINAS_DO_QUADRO`) fazia a 21ª voltar como a 0 — com 10.001 senhas em Preparando o
+ * servidor anunciava 21 páginas e a TV montava só as 10.000 primeiras. A página além da última volta vazia (`paginaDoQuadro`).
+ */
+export function paginaPedida(v: unknown): number {
+  const p = Number(v);
+  return Number.isSafeInteger(p) && p > 0 ? p : 0;
+}
 
 /** Resumo curto de um texto (cyrb53, 53 bits): sem import de propósito — o check da tela transpila este arquivo sozinho. */
 function resumoDoTexto(texto: string): string {

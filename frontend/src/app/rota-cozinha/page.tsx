@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, Pencil, Plus } from 'lucide-react';
 import { api, getToken } from '@/lib/api';
+import { gravacaoDaSelecao } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
@@ -56,6 +57,8 @@ export default function RotaCozinhaPage() {
   const base = useRef<ReturnType<typeof baseDaRota> | null>(null);
   const botaoSalvar = useRef<HTMLButtonElement | null>(null);
   const observador = useRef<ResizeObserver | null>(null);
+  // O salvamento preso à loja e à edição do clique (KDS-R1-46): a resposta de A, chegando com B na tela, não pinta nada.
+  const guarda = useRef(gravacaoDaSelecao()).current;
 
   const carregar = useCallback(async () => {
     const minha = ++leitura.current; // só a leitura mais nova vale (V64)
@@ -77,15 +80,20 @@ export default function RotaCozinhaPage() {
       return;
     }
     void carregar();
-    // Trocou a loja no topo: a rota é outra (a edição em curso é descartada).
+    // Trocou a loja no topo: a rota é outra (a edição em curso é descartada). O salvamento que ainda está no caminho também
+    // (KDS-R1-46): o sucesso, o erro e o fim dele não mexem mais na tela — nem o diálogo nem o "Salvando…" da loja nova.
     const trocou = () => {
+      guarda.trocouSelecao();
       setEd(null);
+      setDialogo(false);
+      setErroSalvar('');
+      setSalvando(false);
       setRota(null);
       void carregar();
     };
     window.addEventListener('regem:unidade', trocou);
     return () => window.removeEventListener('regem:unidade', trocou);
-  }, [carregar, router]);
+  }, [carregar, router, guarda]);
 
   // A largura da rota decide: colunas lado a lado (com a seta) ou uma embaixo da outra (V45 — nada rola para o lado).
   const fluxoRef = useCallback((el: HTMLDivElement | null) => {
@@ -127,6 +135,7 @@ export default function RotaCozinhaPage() {
 
   // ── edição ──
   const comecar = () => {
+    guarda.novaEdicao();
     base.current = baseDaRota(rota);
     setEd(iniciarEdicao(rota));
     setJuntoDe(null);
@@ -135,6 +144,7 @@ export default function RotaCozinhaPage() {
     requestAnimationFrame(() => botaoSalvar.current?.focus());
   };
   const cancelar = () => {
+    guarda.novaEdicao();
     setEd(null);
     setDialogo(false);
     toast.info('Edição cancelada: nada mudou.');
@@ -171,19 +181,24 @@ export default function RotaCozinhaPage() {
   };
   const salvar = async () => {
     if (!ed) return;
+    // A marca deste salvamento: a loja e a edição do clique (KDS-R1-46).
+    const meu = guarda.comecar();
     setSalvando(true);
     setErroSalvar('');
     try {
       const r = await api.salvarKdsRota({ ...paraSalvar(ed), ...(base.current ? { base: base.current } : {}) });
+      // Trocou de loja (ou de edição) no caminho: a resposta é de uma seleção anterior — nada de rota de A nem "salva" em B.
+      if (!guarda.vale(meu)) return;
+      leitura.current++; // a leitura que saiu antes desta gravação não pinta a rota velha por cima (V64)
       setRota(r);
       setEd(null);
       setDialogo(false);
       toast.success('Ordem da rota salva.');
       requestAnimationFrame(() => botaoEditar.current?.focus());
     } catch (e) {
-      setErroSalvar(e instanceof Error && e.message ? e.message : 'Não consegui salvar a ordem.');
+      if (guarda.vale(meu)) setErroSalvar(e instanceof Error && e.message ? e.message : 'Não consegui salvar a ordem.');
     } finally {
-      setSalvando(false);
+      if (guarda.terminou(meu)) setSalvando(false);
     }
   };
 
@@ -531,7 +546,11 @@ export default function RotaCozinhaPage() {
       {dialogo && ed && (
         <Dialogo
           titulo={resumo.motivos.length ? 'Não dá para salvar esta ordem' : 'Salvar a nova ordem da rota?'}
-          aoFechar={() => setDialogo(false)}
+          // Com o salvamento no caminho o diálogo fica (Esc e o fundo também): fechar e cancelar a edição deixava a ordem
+          // salva no servidor com a tela dizendo "Edição cancelada" (KDS-R1-46, de passagem).
+          aoFechar={() => {
+            if (!salvando) setDialogo(false);
+          }}
           rodape={
             resumo.motivos.length ? (
               <Button type="button" onClick={() => setDialogo(false)}>

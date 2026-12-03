@@ -1,9 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import { api, getToken, getCategoria } from '@/lib/api';
+import { soAMaisNova, type EstadoDaLeitura } from '@/lib/leitura-mais-nova';
+import {
+  FALHA_DOS_DESTINOS, ajudaDosKds, alcancePodeMudar, comAlertaGravado, comGravando, estadoDosDestinos, listaLida,
+} from '@/lib/kds-alertas';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
@@ -59,6 +63,22 @@ type Tela = { id: string; nome: string; unidadeId: string | null };
 /** Os KDS que um alerta da loja `loja` pode mirar: os dela e os da rede (sem loja); sem loja no alerta, todos. */
 const telasDaLoja = (telas: Tela[], loja: string) => telas.filter((t) => !loja || !t.unidadeId || t.unidadeId === loja);
 const nomeDaLoja = (lojas: Loja[], id: string | null | undefined) => (id ? lojas.find((l) => l.id === id)?.nome ?? 'Loja' : 'Todas as lojas');
+/** As lojas e os KDS que a leitura devolveu (null = resposta fora do formato: falha, nunca lista vazia — KDS-R1-53). */
+const lojasLidas = (r: unknown) => listaLida<Loja>(r, (x) => ({ id: String(x.id), nome: String(x.nome ?? '') }));
+const telasLidas = (r: unknown) =>
+  listaLida<Tela>(r, (x) => ({ id: String(x.id), nome: String(x.nome ?? ''), unidadeId: x.unidadeId ? String(x.unidadeId) : null }));
+
+/** A falha das lojas e dos KDS, com "Tentar de novo" (na lista e na gaveta — KDS-R1-53). */
+function AvisoDosDestinos({ texto, aoTentar }: { texto: string; aoTentar: () => void }) {
+  return (
+    <div role="alert" className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border bg-secondary px-3 py-2 text-sm">
+      <span className="min-w-0 flex-[1_1_220px] [overflow-wrap:anywhere]">{texto}</span>
+      <Button type="button" variant="outline" size="sm" onClick={aoTentar}>
+        Tentar de novo
+      </Button>
+    </div>
+  );
+}
 const nomesDosKds = (telas: Tela[], ids: unknown) =>
   Array.isArray(ids) && ids.length ? ids.map((id) => telas.find((t) => t.id === id)?.nome ?? 'KDS').join(', ') : 'Todos os KDS';
 const tempoNoRodape = (a: any) => (a.ateCiente ? 'Até o Ciente' : `${a.duracaoSeg} s`);
@@ -93,21 +113,64 @@ export function AlertasTela() {
   const [loja, setLoja] = useState('');
   const [lojas, setLojas] = useState<Loja[]>([]);
   const [telas, setTelas] = useState<Tela[]>([]);
+  // A leitura das lojas e dos KDS tem estado próprio (KDS-R1-53): a falha não vira "nenhum KDS" e fica a última lista boa.
+  const [estadoLojas, setEstadoLojas] = useState<EstadoDaLeitura>('carregando');
+  const [estadoTelas, setEstadoTelas] = useState<EstadoDaLeitura>('carregando');
   const [editando, setEditando] = useState<any | null>(null);
   const [testando, setTestando] = useState<any | null>(null);
   const [excluindo, setExcluindo] = useState<any | null>(null);
-  const [gravando, setGravando] = useState<string | null>(null); // id do alerta com a chave sendo gravada
+  const [gravando, setGravando] = useState<Set<string>>(() => new Set()); // os alertas com a chave sendo gravada
+  const [avisoLista, setAvisoLista] = useState(''); // a releitura falhou com a lista na tela: ela fica, com o aviso
+  // Uma fila por leitura: só a resposta da leitura MAIS NOVA pinta (V64; KDS-R1-48 — duas releituras fora de ordem).
+  const ler = useRef(soAMaisNova()).current;
+  const lerLojas = useRef(soAMaisNova()).current;
+  const lerTelas = useRef(soAMaisNova()).current;
+  const jaLida = useRef(false);
 
-  const carregar = useCallback(async () => {
-    setErro('');
-    try {
-      const r: any = await api.kdsAlertas();
-      setLista(Array.isArray(r) ? r : []);
-    } catch (e) {
-      setLista([]);
-      setErro(e instanceof Error ? e.message : 'Não foi possível carregar os alertas.');
-    }
-  }, []);
+  const carregar = useCallback(
+    () =>
+      ler(
+        () => api.kdsAlertas(),
+        (r: any) => {
+          jaLida.current = true;
+          setLista(Array.isArray(r) ? r : []);
+          setErro('');
+          setAvisoLista('');
+        },
+        (e) => {
+          const msg = e instanceof Error && e.message ? e.message : 'Não foi possível carregar os alertas.';
+          // Com a lista já lida, ela fica (com o que as gravações confirmaram) e o aviso oferece ler de novo.
+          if (jaLida.current) return setAvisoLista(msg);
+          setLista([]);
+          setErro(msg);
+        },
+      ),
+    [ler],
+  );
+
+  // As lojas e os KDS (para escolher quem recebe). Cada uma com a sua fila; a falha guarda a última lista boa (KDS-R1-53).
+  const lerDestinos = useCallback(() => {
+    setEstadoLojas((e) => (e === 'ok' ? e : 'carregando'));
+    setEstadoTelas((e) => (e === 'ok' ? e : 'carregando'));
+    void lerLojas(
+      () => api.unidades(),
+      (u) => {
+        const l = lojasLidas(u);
+        if (l) setLojas(l);
+        setEstadoLojas(l ? 'ok' : 'erro');
+      },
+      () => setEstadoLojas('erro'),
+    );
+    void lerTelas(
+      () => api.kdsTelas(),
+      (t) => {
+        const l = telasLidas(t);
+        if (l) setTelas(l);
+        setEstadoTelas(l ? 'ok' : 'erro');
+      },
+      () => setEstadoTelas('erro'),
+    );
+  }, [lerLojas, lerTelas]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -119,23 +182,22 @@ export function AlertasTela() {
       return;
     }
     void carregar();
-    // As lojas e os KDS (para escolher quem recebe). Sem elas, o alerta vale para todos (como antes).
-    api.unidades().then((u: any) => setLojas(Array.isArray(u) ? u.map((x: any) => ({ id: x.id, nome: x.nome })) : [])).catch(() => setLojas([]));
-    api.kdsTelas()
-      .then((t: any) => setTelas(Array.isArray(t) ? t.map((x: any) => ({ id: x.id, nome: x.nome, unidadeId: x.unidadeId ?? null })) : []))
-      .catch(() => setTelas([]));
-  }, [router, carregar]);
+    lerDestinos();
+  }, [router, carregar, lerDestinos]);
 
   async function ligar(a: any, ativo: boolean) {
-    setGravando(a.id);
+    setGravando((g) => comGravando(g, a.id, true));
     try {
-      await api.kdsAlertaAtualizar(a.id, { ativo });
+      const gravado = await api.kdsAlertaAtualizar(a.id, { ativo });
+      // A gravação confirmada entra na linha DELA já (KDS-R1-48); a releitura que sai agora é a única que ainda pinta a lista
+      // — a que saiu antes desta gravação, voltando depois, é descartada (V64).
+      setLista((l) => comAlertaGravado(l, gravado));
       toast.success(ativo ? `"${a.titulo}" ligado.` : `"${a.titulo}" desligado.`);
-      await carregar();
+      void carregar();
     } catch (e: any) {
       toast.error(e?.message || 'Falha ao salvar.');
     } finally {
-      setGravando(null);
+      setGravando((g) => comGravando(g, a.id, false));
     }
   }
 
@@ -177,6 +239,15 @@ export function AlertasTela() {
           </Card>
         ) : (
           <>
+            {avisoLista && (
+              <AvisoDosDestinos texto={`Não consegui atualizar a lista: ${avisoLista}`} aoTentar={() => void carregar()} />
+            )}
+            {estadoDosDestinos(estadoLojas, estadoTelas) === 'erro' && (
+              <AvisoDosDestinos
+                texto={`${FALHA_DOS_DESTINOS} A coluna "Onde" pode aparecer sem o nome da loja e dos KDS.`}
+                aoTentar={lerDestinos}
+              />
+            )}
             <Situacoes base={base} opcoes={SITUACOES} valor={sit} aoMudar={setSit} />
             <Filtros>
               <FiltroBusca id="alertas-busca" valor={busca} aoMudar={setBusca} placeholder="Título do alerta" />
@@ -208,7 +279,7 @@ export function AlertasTela() {
                   { titulo: 'Onde', celula: (a) => <NomeComApoio nome={nomeDaLoja(lojas, a.unidadeId)} apoio={nomesDosKds(telas, a.kdsIds)} /> },
                   { titulo: 'Prioridade', celula: (a) => <Selo tom={prioridadeDe(a).tom}>{prioridadeDe(a).curto}</Selo> },
                   { titulo: 'Fica', celula: (a) => <span className="whitespace-nowrap font-mono">{tempoNoRodape(a)}</span> },
-                  { titulo: 'Ativo', celula: (a) => <Chave ligada={!!a.ativo} rotulo={`Alerta ${a.titulo} ativo`} ocupada={gravando === a.id} aoMudar={(v) => void ligar(a, v)} /> },
+                  { titulo: 'Ativo', celula: (a) => <Chave ligada={!!a.ativo} rotulo={`Alerta ${a.titulo} ativo`} ocupada={gravando.has(a.id)} aoMudar={(v) => void ligar(a, v)} /> },
                 ]}
                 acoes={() => [
                   { rotulo: 'Testar', icone: Play, aoClicar: setTestando },
@@ -229,6 +300,9 @@ export function AlertasTela() {
           item={editando}
           lojas={lojas}
           telas={telas}
+          estadoLojas={estadoLojas}
+          estadoTelas={estadoTelas}
+          aoLerDestinos={lerDestinos}
           aoFechar={() => setEditando(null)}
           aoSalvar={async () => { setEditando(null); await carregar(); }}
         />
@@ -271,7 +345,16 @@ function PreviaDaFaixa({ prioridade, titulo, detalhe, ateCiente }: { prioridade:
 }
 
 // ── criar / editar (gaveta) ─────────────────────────────────────────────────────────────────
-function AlertaForm({ item, lojas, telas, aoFechar, aoSalvar }: { item: any; lojas: Loja[]; telas: Tela[]; aoFechar: () => void; aoSalvar: () => void }) {
+function AlertaForm({ item, lojas, telas, estadoLojas, estadoTelas, aoLerDestinos, aoFechar, aoSalvar }: {
+  item: any;
+  lojas: Loja[];
+  telas: Tela[];
+  estadoLojas: EstadoDaLeitura;
+  estadoTelas: EstadoDaLeitura;
+  aoLerDestinos: () => void;
+  aoFechar: () => void;
+  aoSalvar: () => void;
+}) {
   const formId = useId();
   const [form, setForm] = useState<any>(() => ({
     ...vazio(),
@@ -289,6 +372,13 @@ function AlertaForm({ item, lojas, telas, aoFechar, aoSalvar }: { item: any; loj
   const [erro, setErro] = useState('');
   const muda = (campos: any) => setForm((f: any) => ({ ...f, ...campos }));
   const daLoja = telasDaLoja(telas, form.unidadeId);
+  // O alcance (loja e KDS) só muda com as lojas e os KDS lidos agora (KDS-R1-53): na falha, fica o que o alerta tem.
+  const destinos = estadoDosDestinos(estadoLojas, estadoTelas);
+  const podeMudar = alcancePodeMudar(estadoLojas, estadoTelas);
+  const ajuda = ajudaDosKds(destinos, daLoja.length, form.kdsIds === null);
+  // Os marcados que a lista lida não tem (a leitura falhou): continuam à vista, sem nome, até ler de novo.
+  const marcadosSemNome: string[] = podeMudar ? [] : (form.kdsIds ?? []).filter((id: string) => !daLoja.some((t) => t.id === id));
+  const lojaSemNome = !!form.unidadeId && !lojas.some((l) => l.id === form.unidadeId);
 
   function addHorario() {
     if (!/^\d{2}:\d{2}$/.test(novoHorario)) return;
@@ -361,7 +451,7 @@ function AlertaForm({ item, lojas, telas, aoFechar, aoSalvar }: { item: any; loj
       ligada ? 'bg-foreground text-background' : 'bg-card text-foreground hover:bg-secondary'
     }`;
   const ficha = (ligada: boolean) =>
-    `min-h-11 rounded-full border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+    `min-h-11 rounded-full border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
       ligada ? 'border-primary bg-primary/15 text-foreground' : `border-input bg-card ${texto2}`
     }`;
 
@@ -411,8 +501,9 @@ function AlertaForm({ item, lojas, telas, aoFechar, aoSalvar }: { item: any; loj
         <div className="space-y-2 rounded-lg border border-border p-3">
           <div className="space-y-1.5">
             <Label htmlFor="alerta-loja">Loja</Label>
-            <Select id="alerta-loja" value={form.unidadeId} onChange={(e) => trocarLoja(e.target.value)}>
+            <Select id="alerta-loja" value={form.unidadeId} onChange={(e) => trocarLoja(e.target.value)} disabled={!podeMudar}>
               <option value="">Todas as lojas</option>
+              {lojaSemNome && <option value={form.unidadeId}>Loja deste alerta</option>}
               {lojas.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
             </Select>
           </div>
@@ -424,24 +515,33 @@ function AlertaForm({ item, lojas, telas, aoFechar, aoSalvar }: { item: any; loj
                 type="button"
                 aria-pressed={form.kdsIds === null}
                 className={ficha(form.kdsIds === null)}
+                disabled={!podeMudar}
                 onClick={() => muda({ kdsIds: form.kdsIds === null ? [] : null })}
               >
                 Todos os KDS
               </button>
               {daLoja.map((t) => (
                 <button key={t.id} type="button" aria-pressed={!!form.kdsIds?.includes(t.id)} className={ficha(!!form.kdsIds?.includes(t.id))}
+                  disabled={!podeMudar}
                   onClick={() => (form.kdsIds === null ? muda({ kdsIds: [t.id] }) : toggleKds(t.id))}>
                   {t.nome}
                 </button>
               ))}
+              {marcadosSemNome.map((id) => (
+                <button key={`sem-nome-${id}`} type="button" aria-pressed className={ficha(true)} disabled>
+                  KDS deste alerta
+                </button>
+              ))}
             </div>
-            <p className={`mt-1 text-xs ${texto2}`}>
-              {daLoja.length === 0
-                ? 'Nenhum KDS cadastrado nesta loja: o alerta aparece na tela do KDS da loja.'
-                : form.kdsIds === null
-                  ? 'Aparece em todos os KDS da loja.'
-                  : 'Aparece só nos KDS marcados. O aparelho que não escolheu qual KDS é (loja com um KDS só) recebe todos.'}
-            </p>
+            {ajuda.falhou ? (
+              <div className="mt-1.5">
+                <AvisoDosDestinos texto={ajuda.texto} aoTentar={aoLerDestinos} />
+              </div>
+            ) : (
+              <p className={`mt-1 text-xs ${texto2}`} role={destinos === 'carregando' ? 'status' : undefined}>
+                {ajuda.texto}
+              </p>
+            )}
           </div>
         </div>
 

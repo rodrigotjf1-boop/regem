@@ -22,6 +22,7 @@ async function carregar(caminho, nome) {
 }
 const R = await carregar(join(aqui, '..', 'src', 'lib', 'rota-cozinha.ts'), 'rota.mjs');
 const S = await carregar(join(aqui, '..', '..', 'backend', 'src', 'common', 'rota-kds.ts'), 'servidor.mjs');
+const L = await carregar(join(aqui, '..', 'src', 'lib', 'leitura-mais-nova.ts'), 'leitura.mjs');
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -229,6 +230,74 @@ try {
     const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'rota-cozinha', 'page.tsx'), 'utf8');
     assert.match(pagina, /destinosDoDuplicado\(kds, d\)/);
     assert.match(pagina, /if \(!destinos\.saiNosDois\) continue;/);
+  });
+
+  // Rodada 1 do prompt único (03/12/2026), KDS-R1-46: salvar a rota da loja A, trocar para a B e a leitura de B terminar; a
+  // resposta do salvamento de A chega por último. A tela ficava com o seletor em B, a rota de A e "Ordem da rota salva.".
+  caso('KDS-R1-46: o salvamento de A que responde com B na tela não pinta a rota de A nem diz "salva"', () => {
+    // A tela, como a página faz: a loja do topo, a rota mostrada, o aviso e o "Salvando…".
+    const novaTela = () => ({ loja: 'A', rota: 'rota de A', aviso: null, erro: '', salvando: false });
+    const cenario = (guarda) => {
+      const t = novaTela();
+      const meu = guarda?.comecar(); // o clique em "Salvar a ordem" (loja A)
+      t.salvando = true;
+      // trocou para a B no topo
+      guarda?.trocouSelecao();
+      Object.assign(t, { loja: 'B', rota: null, erro: '', salvando: false });
+      t.rota = 'rota de B'; // a leitura de B terminou
+      // a resposta do salvamento de A chega por último
+      return {
+        t,
+        sucesso() {
+          if (guarda && !guarda.vale(meu)) return;
+          Object.assign(t, { rota: 'rota de A (salva)', aviso: 'Ordem da rota salva.' });
+        },
+        falha() {
+          if (!guarda || guarda.vale(meu)) t.erro = 'Outra tela mudou a rota.';
+        },
+        fim() {
+          if (!guarda || guarda.terminou(meu)) t.salvando = false;
+        },
+      };
+    };
+    // o defeito reproduzido (sem o guarda)
+    const antes = cenario(null);
+    antes.sucesso();
+    assert.deepEqual([antes.t.loja, antes.t.rota, antes.t.aviso], ['B', 'rota de A (salva)', 'Ordem da rota salva.'], 'o jeito antigo: B com a rota de A');
+    // agora: o sucesso, o erro e o fim de A não mexem na tela de B
+    const g = L.gravacaoDaSelecao();
+    const agora = cenario(g);
+    agora.sucesso();
+    agora.falha();
+    assert.deepEqual([agora.t.loja, agora.t.rota, agora.t.aviso, agora.t.erro], ['B', 'rota de B', null, '']);
+    // B começou a salvar a dela: o fim de A não desliga o "Salvando…" de B
+    const deB = g.comecar();
+    agora.t.salvando = true;
+    agora.fim();
+    assert.equal(agora.t.salvando, true, 'o fim do salvamento de A não solta o botão de B');
+    assert.equal(g.vale(deB) && g.terminou(deB), true, 'a resposta de B vale para B');
+    // controle: sem trocar de loja, a resposta vale (sucesso e fim)
+    const h = L.gravacaoDaSelecao();
+    const m = h.comecar();
+    assert.equal(h.vale(m) && h.terminou(m), true);
+    // uma edição nova depois do clique: a resposta da edição anterior não fecha a nova
+    h.novaEdicao();
+    assert.equal(h.vale(m), false);
+  });
+
+  caso('KDS-R1-46: a página prende o salvamento à loja e à edição do clique', () => {
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'rota-cozinha', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const salvar = pagina.slice(pagina.indexOf('const salvar = async'), pagina.indexOf('// ── notas'));
+    assert.match(salvar, /const meu = guarda\.comecar\(\);/);
+    assert.ok(salvar.indexOf('if (!guarda.vale(meu)) return;') >= 0 && salvar.indexOf('if (!guarda.vale(meu)) return;') < salvar.indexOf('setRota(r)'), 'confere a loja antes de pintar a rota');
+    assert.match(salvar, /leitura\.current\+\+;/, 'a leitura que saiu antes da gravação não pinta por cima (V64)');
+    assert.match(salvar, /if \(guarda\.vale\(meu\)\) setErroSalvar\(/);
+    assert.match(salvar, /if \(guarda\.terminou\(meu\)\) setSalvando\(false\);/);
+    const trocou = pagina.slice(pagina.indexOf('const trocou = () =>'), pagina.indexOf("window.addEventListener('regem:unidade'"));
+    assert.match(trocou, /guarda\.trocouSelecao\(\);/);
+    assert.match(trocou, /setDialogo\(false\);/);
+    assert.match(trocou, /setSalvando\(false\);/);
+    assert.match(pagina, /aoFechar=\{\(\) => \{\s*if \(!salvando\) setDialogo\(false\);\s*\}\}/, 'o diálogo não fecha com o salvamento no caminho');
   });
 } finally {
   rmSync(tmp, { recursive: true, force: true });
