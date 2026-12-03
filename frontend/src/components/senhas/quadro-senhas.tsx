@@ -2,11 +2,16 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
+  GIRO_INICIAL,
   LETRA_MINIMA,
   TEMA_TV,
   TROCA_DE_PAGINA_MS,
+  contarTela,
+  girarColuna,
   iniciais,
   paginaDaColuna,
+  relogioDaTv,
+  type GiroDaColuna,
   type SenhaProntaTv,
   type SenhaTv,
   type Tamanhos,
@@ -69,8 +74,9 @@ function Coluna({ titulo, cor, fundo, senhas, grande, novas, vivo, escala }: {
   const chave = `${escala}|${tamanho}|${senhas.map((s) => s.id).join(',')}`;
   const [m, setM] = useState<Medida>({ chave: '', fit: 1, porPagina: null });
   const medindo = m.chave !== chave;
-  const [pagina, setPagina] = useState(0);
-  const pag = paginaDaColuna(senhas, medindo ? null : m.porPagina, pagina, novas);
+  // O giro pela identidade das senhas (KDS-R1-45): quem já apareceu nesta volta e a fila da vez — nunca o número da página.
+  const [giro, setGiro] = useState<GiroDaColuna>(GIRO_INICIAL);
+  const pag = paginaDaColuna(senhas, medindo ? null : m.porPagina, giro, novas);
 
   useEffect(() => {
     const el = caixa.current;
@@ -133,15 +139,30 @@ function Coluna({ titulo, cor, fundo, senhas, grande, novas, vivo, escala }: {
   // coluna continua girando (rodada 3, KDS-R1-13): antes cada senha nova voltava à página 1 e, enquanto a coluna se media
   // de novo, "sem páginas" zerava a página e reiniciava o relógio — com uma senha nova a cada 4 s, as outras páginas nunca
   // apareciam. Agora "tem páginas" vem da ÚLTIMA medida (não some durante a nova medição).
+  // A troca segue a IDENTIDADE das senhas (KDS-R1-45, `girarColuna`): entram as que ainda não apareceram nesta volta — a
+  // senha nova que entra no alto não empurra mais as antigas para fora da página da vez.
   const temPaginas = !!m.porPagina && senhas.length > m.porPagina;
+  const daColuna = useRef({ senhas, porPagina: m.porPagina, novas });
+  useEffect(() => {
+    daColuna.current = { senhas, porPagina: m.porPagina, novas };
+  });
   useEffect(() => {
     if (!temPaginas) {
-      setPagina(0);
+      setGiro(GIRO_INICIAL);
       return;
     }
-    const t = setInterval(() => setPagina((p) => p + 1), TROCA_DE_PAGINA_MS);
+    const t = setInterval(() => {
+      const c = daColuna.current;
+      setGiro((g) => girarColuna(g, c.senhas, c.porPagina, relogioDaTv(), c.novas));
+    }, TROCA_DE_PAGINA_MS);
     return () => clearInterval(t);
   }, [temPaginas]);
+  // Quanto tempo cada senha fica na tela (só conta como vista com metade de uma vez): anotado a cada mudança da página.
+  const naTela = temPaginas && !medindo ? pag.itens.map((s) => s.id).join(',') : '';
+  useEffect(() => {
+    if (!temPaginas) return;
+    setGiro((g) => contarTela(g, naTela ? naTela.split(',') : [], relogioDaTv()));
+  }, [naTela, temPaginas]);
 
   return (
     <section className="tv-col" style={{ background: fundo }} aria-label={`${titulo}: ${senhas.length} ${senhas.length === 1 ? 'senha' : 'senhas'}`}>

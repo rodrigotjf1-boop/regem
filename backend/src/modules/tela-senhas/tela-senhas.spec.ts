@@ -8,7 +8,7 @@ import { TelaSenhasPublicoController } from './tela-senhas.controller';
 import { TelaSenhasGuard } from './tela-senhas.guard';
 import { TelaSenhasService } from './tela-senhas.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
-import { CartaoDaTela, erroDosTamanhos, montarQuadro, paginaDoQuadro, tamanhosDaTela, tempoProntoValido } from './tela-senhas.regras';
+import { CartaoDaTela, erroDosTamanhos, montarQuadro, paginaDoQuadro, paginaPedida, tamanhosDaTela, tempoProntoValido } from './tela-senhas.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -122,6 +122,29 @@ describe('tela de senhas — regras', () => {
     expect(paginaDoQuadro(pront, T0, 0, 5).pronto).toEqual([]);
     // 500 exatas: uma página só (a TV não lê mais nada)
     expect(paginaDoQuadro(pront.slice(1), T0, 0).paginas).toBe(1);
+  });
+
+  // Auditoria do KDS, rodada 1 do prompt único (03/12/2026), KDS-R1-42: 10.001 senhas em Preparando — o servidor anunciava 21
+  // páginas, mas a rota trocava a página 20 (a 21ª) pela 0 (o teto `MAX_PAGINAS_DO_QUADRO`) e a TV montava só as 10.000 primeiras.
+  it('KDS-R1-42: 10.001 em Preparando — 21 páginas; a 21ª (página 20) traz a 10.001ª, na mesma revisão, e a rota não a troca pela 0', async () => {
+    const prep = Array.from({ length: 10_001 }, (_, i) => c(`p${i + 1}`, 'preparo', { senha: i + 1, criadoEm: em(-700 + i * 0.01) }));
+    const p0 = paginaDoQuadro(prep, T0, 10);
+    expect(p0.paginas).toBe(21);
+    expect(p0.preparando).toHaveLength(500);
+    const p20 = paginaDoQuadro(prep, T0, 10, 20);
+    expect(p20.preparando.map((s) => s.senha)).toEqual([10_001]);
+    expect(p20.revisao).toBe(p0.revisao); // a TV junta: o mesmo quadro
+    // a página pedida: inteiro ≥ 0, sem teto; o resto vale a 0
+    expect([paginaPedida('20'), paginaPedida('21'), paginaPedida(undefined), paginaPedida('-1'), paginaPedida('1.5'), paginaPedida('x')]).toEqual([20, 21, 0, 0, 0, 0]);
+    // a rota entrega ao serviço a página que a TV pediu (antes: 20 → 0)
+    const pedidas: number[] = [];
+    const servico = { quadro: async (_t: unknown, p: number) => (pedidas.push(p), { pagina: p }) };
+    const ctrl = new TelaSenhasPublicoController(servico as any, { ativo: async () => true } as any);
+    const tela = { id: 't', tenantId: 'e', unidadeId: null, nome: 'TV', telaTamanhos: null };
+    await ctrl.quadro(tela, '20');
+    await ctrl.quadro(tela, '25');
+    await ctrl.quadro(tela);
+    expect(pedidas).toEqual([20, 25, 0]);
   });
 
   // Auditoria do KDS, rodada 5, KDS-R5-01: a B-501 entregue entre a página 0 e a 1 — a 1 vinha do quadro recalculado (vazia) e
