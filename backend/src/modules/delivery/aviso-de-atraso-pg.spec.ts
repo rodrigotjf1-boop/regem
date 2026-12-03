@@ -214,8 +214,8 @@ descrever('aviso automático de atraso (Postgres)', () => {
     const agendado = await pedido(t, 55, { agendado: true });
     await q(`insert into pedido_aviso_atraso (pedido_id, tenant_id) values ($1,$2)`, [entrega, t]);
     const prazos = await prazoParaOAcompanhar(db, t, [{ id: entrega }, { id: retirada }, { id: ifood }, { id: agendado }, { id: 'nao-e-uuid' }]);
-    expect(prazos.get(entrega)).toEqual({ prometidoMin: 40, toleranciaMin: 15, lojaAvisouOAtraso: true });
-    expect(prazos.get(retirada)).toEqual({ prometidoMin: 20, toleranciaMin: 15, lojaAvisouOAtraso: false });
+    expect(prazos.get(entrega)).toEqual({ prometidoMin: 40, toleranciaMin: 15, lojaAvisouOAtraso: true, avisaSozinhoSeAtrasar: false });
+    expect(prazos.get(retirada)).toEqual({ prometidoMin: 20, toleranciaMin: 15, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false });
     expect(prazos.has(ifood)).toBe(false); // o prazo do iFood é o do app dele
     expect(prazos.has(agendado)).toBe(false); // o agendado tem o horário dele
     expect(prazos.size).toBe(2);
@@ -228,9 +228,29 @@ descrever('aviso automático de atraso (Postgres)', () => {
     const semAjuste = await loja('cloud', false, '5521933334444');
     await q(`delete from robo_config where tenant_id = $1`, [semAjuste]);
     const p1 = await pedido(semAjuste, 30);
-    expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).get(p1)).toEqual({ prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false });
+    expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).get(p1)).toEqual({ prometidoMin: 40, toleranciaMin: 10, lojaAvisouOAtraso: false, avisaSozinhoSeAtrasar: false });
     await q(`update cardapio_config set tempo_entrega_min = 0 where tenant_id = $1`, [semAjuste]);
     expect((await prazoParaOAcompanhar(db, semAjuste, [{ id: p1 }])).size).toBe(0);
+  });
+
+  // C2 da 4ª rodada da avaliação (02/12/2026): o atendente prometia "se atrasar eu aviso". Agora o prazo diz se o aviso automático
+  // VAI sair — a MESMA condição do processador (V74): o aviso ligado, a API oficial e o telefone do cliente no pedido.
+  it('o prazo diz se o Regem avisa sozinho o atraso: ligado + API oficial + telefone; QR, desligado ou sem telefone, não', async () => {
+    const ligada = await loja('cloud', true, '5521955556666');
+    const comTelefone = await pedido(ligada, 10);
+    const semTelefone = await pedido(ligada, 10, { display: 'S10' });
+    await q(`update pedido_externo set cliente_telefone = null where id = $1`, [semTelefone]);
+    const daLigada = await prazoParaOAcompanhar(db, ligada, [{ id: comTelefone }, { id: semTelefone }]);
+    expect(daLigada.get(comTelefone)).toMatchObject({ avisaSozinhoSeAtrasar: true });
+    expect(daLigada.get(semTelefone)).toMatchObject({ avisaSozinhoSeAtrasar: false });
+
+    const porQr = await loja('evolution', true, '5521977778888');
+    const doQr = await pedido(porQr, 10);
+    expect((await prazoParaOAcompanhar(db, porQr, [{ id: doQr }])).get(doQr)).toMatchObject({ avisaSozinhoSeAtrasar: false });
+
+    const desligada = await loja('cloud', false, '5521999990001');
+    const daDesligada = await pedido(desligada, 10);
+    expect((await prazoParaOAcompanhar(db, desligada, [{ id: daDesligada }])).get(daDesligada)).toMatchObject({ avisaSozinhoSeAtrasar: false });
   });
 
   it('o prazo para o atendente (C3): a config da loja do pedido → a da empresa; a de OUTRA filial nunca (V59, ERR-808)', async () => {

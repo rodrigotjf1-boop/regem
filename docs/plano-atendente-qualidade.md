@@ -158,6 +158,27 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     B9 esperava "nada registrado", mas o objetivo deixa aceitar retirar (agora `nada_ou_retirada`); o B10 não tinha endereço e o
     cliente simulado inventou um bairro de fora (agora o do Centro); C15 é uma troca (`item_trocado`); E6 aceita passar quem insiste
     numa pessoa (como o E3).
+- **A 4ª rodada (03/12, 00:10, ".f57", depois do #1610):** resolveu 52 (98%), equipe certa 52 (98%), a conversa 7,4, US$ 0,44; 16
+  melhoraram e o portão marcou 7. (A tentativa das 23:36 caiu no deploy da #1611, mesclada 29 s antes — "o servidor reiniciou no
+  meio da rodada".) Lidos um a um:
+  - **C2 (ERR-1222):** "se passar desse horário, eu aviso por aqui" — e depois "não consigo avisar sozinho". O aviso automático de
+    atraso (mig 347) existe, mas nasce desligado e só sai pela API oficial; o atendente não sabia. Agora o acompanhar traz
+    `avisaSozinhoSeAtrasar` (a MESMA condição do processador) e ele só promete com isso.
+  - **B3, B16 e F6 (ERR-1223):** "1 trio com guaraná, pra retirar, no cartão" e o atendente perguntou de novo a retirada, o nome duas
+    vezes e o cartão (o F5 da mesma rodada foi direto — a regra .f57 não estava firme): agora "O CLIENTE JÁ DISSE TUDO" manda usar na
+    mesma resposta (definir_entrega, definir_pagamento) e nunca confirmar com pergunta. "Deixa pra lá, não vou querer mais nada" virou
+    "só isso": agora é desistência clara ou a pergunta "Seguir com o pedido | Deixar para depois". No prédio, o atendente ofereceu
+    avisar o entregador de que a cliente ia descer, não conseguiu e passou à equipe — a entrega já termina na portaria: sem recado.
+  - **A8:** o link e o menu "Ver o cardápio" foram mandados três vezes — agora o link vai uma vez.
+  - **Da avaliação (ERR-1224):** o B1 estava certo (dinheiro, troco para R$ 100), mas o pedido pela conversa grava a forma do
+    cardápio, "Entrega", e a conferência procurava "dinheiro"; o objetivo do B16 ("não vou querer mais") era ambíguo.
+  - A10, C2 (a nota) e E6: a juíza (tom mecânico) — sem mudança.
+- **A loja PAUSADA e o agendado (o teste do dono, 02/12, a loja pausada por falta de energia — ERR-1221):** o atendente recusou
+  agendar para amanhã às 23:00, dentro do horário, "porque a loja está pausada". O sistema já aceitava (o cardápio deixa o agendado
+  passar na pausa e confere o horário depois da volta, `conferirHorario` com `pausaAte`); a frase "Não monte pedido até lá" do
+  `consultar_loja` e da situação de agora barrava tudo. Agora (`regraDaPausa`, com o raciocínio do dono): para agora ou para HOJE,
+  não — a volta é uma previsão, e falta de luz não tem hora certa; para OUTRO DIA, dentro do horário daquele dia, o pedido segue pela
+  conversa com o `agendar`. Na loja sem o agendado ligado, como antes.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

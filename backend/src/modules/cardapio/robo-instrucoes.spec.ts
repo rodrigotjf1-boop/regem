@@ -56,6 +56,18 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f58 (03/12/2026) — o teste do dono com a loja pausada e a 4ª rodada da avaliação.
+  it('.f58: o aviso de atraso só quando sai sozinho, o prédio sem recado, o link uma vez, o que o cliente disse vai direto, o "deixa pra lá"', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f58').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('só diga que avisa quando acompanhar.avisaSozinhoSeAtrasar = true');
+    expect(f2).toContain('Não precisa avisar o entregador de que o cliente vai descer');
+    expect(f2).toContain('O link vai UMA vez na conversa');
+    expect(f2).toContain('O CLIENTE JÁ DISSE TUDO');
+    expect(f2).toContain('Nunca pergunte de novo a retirada, a entrega ou a forma que ele já disse');
+    expect(f2).toContain('OPCOES: Seguir com o pedido | Deixar para depois');
+  });
+
   // .f57 (02/12/2026) — a 3ª rodada da avaliação (Q3, o jeito): nada de eco depois da mensagem do passo; a troca é UMA mudança.
   it('.f57: depois do resumo, do registro e da mudança a IA não escreve o eco; "tira a coca e põe uma batata" é UMA troca', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-02.f57').toBe(true);

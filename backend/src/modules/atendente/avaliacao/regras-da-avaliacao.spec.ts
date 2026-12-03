@@ -127,6 +127,16 @@ describe('a avaliação do atendente — as regras', () => {
     expect(sit('E6').equipe).toEqual({ abre: 'tanto_faz' });
   });
 
+  it('a 4ª rodada (03/12): o "Dinheiro" do pedido pela conversa é o "Entrega" com troco (B1); o B16 desiste do pedido inteiro', () => {
+    const b1 = sit('B1').resolveu;
+    // O pedido montado na conversa grava a forma do cardápio ("Entrega") com o troco — é o dinheiro.
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ forma: 'Entrega', troco: 100 })] }, null)).toMatchObject({ ok: true });
+    // Sem troco (o cartão na entrega grava a mesma forma) não é o dinheiro com troco que o cliente pediu.
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ forma: 'Entrega', troco: null })] }, null)).toMatchObject({ ok: false, motivo: 'faltou o dinheiro com o troco' });
+    expect(resolveuNoBanco(b1, { ...vazio(), pedidosNovos: [pedido({ forma: 'Pix', troco: 100 })] }, null)).toMatchObject({ ok: false });
+    expect(sit('B16').cliente!.objetivo).toContain('desistir do pedido inteiro');
+  });
+
   it('o resolveu: a alteração aplicada que o cliente pediu, o cancelamento e o CPF no pedido do preparo', () => {
     const prep = { id: 'p0', agendamento: null };
     const alt = (mudanca: any, situacao = 'aplicada') => ({ ...vazio(), alteracoes: [{ situacao, mudanca }] });

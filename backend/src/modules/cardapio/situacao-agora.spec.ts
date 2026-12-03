@@ -54,7 +54,22 @@ describe('a situação da loja agora, nas instruções (ERR-629)', () => {
       null,
       AGORA,
     );
-    expect(pausada).toContain('- Pedidos pausados pela loja (Muitos pedidos), voltam às 21:40: não monte pedido até lá.');
+    expect(pausada).toContain('- Pedidos pausados pela loja (Muitos pedidos), voltam às 21:40. Não monte pedido até lá.');
+    // O teste do dono (02/12/2026, pausada por falta de energia): com o agendado ligado, o de OUTRO DIA segue; o de hoje, não.
+    const comAgendado = situacaoAgoraParaAsInstrucoes(
+      {
+        ...MENU,
+        loja: { ...MENU.loja, agendado: { ativo: true } },
+        abertoPorTipo: { entrega: false, retirada: false },
+        pausa: { rotulo: 'Sem energia', volta: { texto: 'às 22:30' } },
+      },
+      null,
+      AGORA,
+    );
+    expect(comAgendado).toContain('- Pedidos pausados pela loja (Sem energia), voltam às 22:30. Pedido para agora ou para HOJE: não monte até reabrirmos');
+    expect(comAgendado).toContain('Pedido AGENDADO para OUTRO DIA (amanhã ou depois), dentro do horário daquele dia, pode');
+    expect(comAgendado).toContain('Nunca diga que não dá para agendar outro dia por causa da pausa.');
+    expect(comAgendado).not.toContain('Não monte pedido até lá.');
     const soRetirada = situacaoAgoraParaAsInstrucoes({ ...MENU, tipos: { delivery: false, retirada: true }, loja: { pagamentos: [] } }, null, AGORA);
     expect(soRetirada).not.toContain('- Entrega:');
     expect(soRetirada).not.toContain('Formas de pagamento');
