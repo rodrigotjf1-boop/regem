@@ -9,6 +9,7 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import {
   DESCRICAO_DO_CANAL,
   alternarTodos,
+  canaisSemPoder,
   fimDaPrevia,
   listaDeNomes,
   rotuloDoPausar,
@@ -58,14 +59,29 @@ export function DialogoPausa({
   estado,
   aoFechar,
   aoPausar,
+  aoTentarDeNovo,
 }: {
   estado: EstadoDasPausas;
   aoFechar: () => void;
   aoPausar: (novo: EstadoDasPausas) => void;
+  /** Relê as pausas e os canais (INT-R1-55: o iFood ou a 99 que não foram conferidos agora). */
+  aoTentarDeNovo?: () => Promise<void> | void;
 }) {
   const disponiveis = estado.canais.filter((c) => c.disponivel);
-  // F5: o iFood ou a 99 que a empresa tem mas não dá para pausar daqui agora aparecem apagados, com o porquê.
-  const semPoder = estado.canais.filter((c) => !c.disponivel && c.canal !== 'cardapio' && c.motivo);
+  // F5: o iFood ou a 99 que a empresa tem mas não dá para pausar daqui agora aparecem apagados, com o porquê; o que não foi
+  // conferido agora (INT-R1-55), com "Tentar de novo" — "não li" não é "desligado".
+  const semPoder = canaisSemPoder(estado.canais);
+  const [relendo, setRelendo] = useState(false);
+  async function tentarDeNovo() {
+    if (!aoTentarDeNovo || relendo) return;
+    setRelendo(true);
+    setErro(null);
+    try {
+      await aoTentarDeNovo();
+    } finally {
+      setRelendo(false);
+    }
+  }
   const [canais, setCanais] = useState<Set<string>>(() => new Set(disponiveis.slice(0, 1).map((c) => c.canal)));
   const [motivo, setMotivo] = useState('pedidos');
   const [outro, setOutro] = useState('');
@@ -238,13 +254,27 @@ export function DialogoPausa({
               </button>
             )}
             {semPoder.map((c) => (
-              <div key={c.canal} aria-disabled="true" className="min-w-0 rounded-xl border-2 border-dashed border-border bg-card p-3 text-left">
+              <div
+                key={c.canal}
+                aria-disabled="true"
+                className={cn(
+                  'min-w-0 rounded-xl border-2 border-dashed bg-card p-3 text-left',
+                  c.naoLido ? 'border-warn/60' : 'border-border',
+                )}
+              >
                 <span className="font-display text-sm font-bold text-muted-foreground">{c.nome}</span>
-                <span className="mt-1 block text-xs text-foreground">{c.motivo}</span>
+                <span role={c.naoLido ? 'status' : undefined} className="mt-1 block text-xs text-foreground">
+                  {c.motivo}
+                </span>
+                {c.naoLido && aoTentarDeNovo && (
+                  <Button type="button" size="sm" variant="outline" className="mt-2" disabled={relendo} onClick={() => void tentarDeNovo()}>
+                    {relendo ? 'Conferindo…' : 'Tentar de novo'}
+                  </Button>
+                )}
               </div>
             ))}
           </div>
-          {!disponiveis.length && <p className="text-sm text-muted-foreground">Nada para pausar nesta loja pelo Regem.</p>}
+          {!disponiveis.length && !semPoder.some((c) => c.naoLido) && <p className="text-sm text-muted-foreground">Nada para pausar nesta loja pelo Regem.</p>}
         </Grupo>
 
         <Grupo titulo="2 · Por que vai pausar?">

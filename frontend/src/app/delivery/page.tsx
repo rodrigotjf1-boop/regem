@@ -1007,6 +1007,7 @@ export default function DeliveryPage() {
       {pausarOpen && pausas.estado && (
         <DialogoPausa
           estado={pausas.estado}
+          aoTentarDeNovo={pausas.recarregar}
           aoFechar={() => setPausarOpen(false)}
           aoPausar={(novo) => {
             pausas.receber(novo);

@@ -9,8 +9,12 @@ import { OrzuniPausaService } from '../orzuni/orzuni-pausa.service';
 import {
   ERRNO_FORA_DO_HORARIO_DA_99,
   MOTIVOS_DA_PAUSA,
+  VINCULO_DA_99_MUDOU_NA_PAUSA,
+  VINCULO_DA_99_MUDOU_NA_REABERTURA,
   descricaoNoIfood,
   ehPausaDoRegemNoIfood,
+  lojaDaMarcaDa99,
+  marcaDa99,
   modalidadeDaLinha99,
   pauseTimeDa99,
   recusaDa99,
@@ -50,17 +54,28 @@ type Feito = {
   nota?: string;
 };
 
-/** Um canal de fora no "⏸ Pausar": se dá para pausar daqui e em que loja a pausa fica. */
-export type CanalExterno = { disponivel: boolean; unidadeId: string | null; motivo: string | null };
+/**
+ * Um canal de fora no "⏸ Pausar": se dá para pausar daqui e em que loja a pausa fica. `naoLido` (INT-R1-55): a conexão não
+ * pôde ser conferida agora (a leitura falhou, ou o servidor da loja está sem a nuvem) — não é "desligado": a pausa recusa
+ * com o motivo e a tela oferece "Tentar de novo".
+ */
+export type CanalExterno = { disponivel: boolean; unidadeId: string | null; motivo: string | null; naoLido?: boolean };
 export type CanaisExternos = { ifood: CanalExterno; food99: CanalExterno };
+
+/** O motivo do canal cuja conexão não foi conferida agora (INT-R1-55): a pausa não sai e a tela oferece "Tentar de novo". */
+export const NAO_LI_A_99 = 'Não deu para conferir a 99 desta loja agora: toque em "Tentar de novo".';
+export const NAO_LI_O_IFOOD = 'Não deu para conferir o iFood desta loja agora: toque em "Tentar de novo".';
+
+/** Tabela ou coluna ausente (42P01/42703) é "não tem"; qualquer outra falha da leitura é "não li" (V37). */
+const ehAusenciaDoEsquema = (e: any) => e?.code === '42P01' || e?.code === '42703' || e?.cause?.code === '42P01' || e?.cause?.code === '42703';
 
 const LOTE = 20;
 /** Depois de uma falha passageira, a próxima tentativa espera isto (a rotina roda a cada 15 s). */
 const ESPERA_DEPOIS_DA_FALHA_S = 60;
 /** O iFood pausa de 1 minuto a 7 dias: com menos que isto pela frente, não vale pedir. */
 const MENOS_QUE_ISTO_NAO_PAUSA_MS = 70_000;
-/** A 99 não tem id da pausa: a marca de que FOI o Regem que pausou lá (só então ele reabre). */
-const MARCA_DA_99 = (pauseTime: number) => `pause_time:${pauseTime}`;
+// A 99 não tem id da pausa: `marcaDa99` (common/pausa-do-canal) é a marca de que FOI o Regem que pausou lá (só então ele
+// reabre), com a loja da 99 onde ficou (INT-R1-45).
 
 const isoOuNulo = (v: unknown): string | null => (v == null ? null : new Date(v as any).toISOString());
 
@@ -169,18 +184,24 @@ export class PausaNosCanaisService {
 
   private async na99(l: Linha, vigente: boolean, agora: Date): Promise<Feito> {
     if (!this.food99) return { situacao: 'erro', erro: 'A 99 não está disponível nesta instalação.' };
+    // INT-R1-45: o vínculo desta pausa — a loja do Regem da linha (a da integração quando o gestor pausou) e, se a pausa já
+    // ficou na 99, a loja de lá (a marca). Ligada a outra loja depois: nada sai, e a marca fica (a pendência identificada).
+    const vinculo = { unidadeId: l.unidade_id ?? null, loja99: lojaDaMarcaDa99(l.externo_id) };
     if (vigente) {
       // "10 min" × "até o fim do dia" pela MODALIDADE gravada com o fim (mig 540; INT-R1-22) — sem ela, a regra de antes.
       const pauseTime = pauseTimeDa99(new Date(l.ate as Date), agora, modalidadeDaLinha99(l));
       const motivo = MOTIVOS_DA_PAUSA[l.motivo as MotivoDaPausa]?.codigo99 ?? MOTIVOS_DA_PAUSA.outro.codigo99;
-      const r = await this.food99.situacaoDaLoja(l.tenant_id, { pausar: { pauseTime, motivo } });
-      if (r.ok) return { situacao: 'aplicada', externoId: MARCA_DA_99(pauseTime), erro: null };
+      const r = await this.food99.situacaoDaLoja(l.tenant_id, { pausar: { pauseTime, motivo } }, vinculo);
+      if (r.vinculoMudou) return { situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_PAUSA, nota: 'vinculo_da_99_mudou' };
+      if (r.ok) return { situacao: 'aplicada', externoId: marcaDa99(pauseTime, r.loja99), erro: null };
       const x = recusaDa99(r.errno, r.errmsg);
       return { situacao: x.repetir ? null : 'erro', erro: x.erro };
     }
     // Reabrir só o que o Regem pausou: sem a marca, a 99 nunca foi pausada por aqui (ou já reabriu).
     if (!l.externo_id) return { situacao: 'reaberta', erro: null };
-    const r = await this.food99.situacaoDaLoja(l.tenant_id, { reabrir: true });
+    const r = await this.food99.situacaoDaLoja(l.tenant_id, { reabrir: true }, vinculo);
+    // Nunca "reaberta" sem a 99 de ANTES reabrir: a linha fica em erro com a marca, e o painel da loja da pausa mostra.
+    if (r.vinculoMudou) return { situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_REABERTURA, nota: 'vinculo_da_99_mudou' };
     if (r.ok) return { situacao: 'reaberta', externoId: null, erro: null };
     // Fora do horário de funcionamento na 99 (58001): a pausa acabou e lá a loja segue o horário — abre sozinha no próximo.
     // Não há o que reabrir (antes: "Continua pausado no canal" até alguém abrir a loja; ERR-1255).
@@ -293,17 +314,41 @@ export class PausaNosCanaisService {
     return { tenantId, ...(await this.canaisExternos(tenantId, unidade)) };
   }
 
+  /**
+   * INT-R1-55: a leitura que FALHA (a integração da 99 ou as ligações do Orzuni) é "não li" — `naoLido` com o motivo —,
+   * nunca "sem integração": antes as duas viravam disponível=false com motivo nulo e a pausa dizia "não está ligada".
+   */
   async canaisExternos(tenantId: string, unidadeAtual: string | null): Promise<CanaisExternos> {
     const nao = (motivo: string | null): CanalExterno => ({ disponivel: false, unidadeId: null, motivo });
+    const naoLi = (motivo: string): CanalExterno => ({ disponivel: false, unidadeId: null, motivo, naoLido: true });
     let food99: CanalExterno = nao(null);
-    const ig = await this.food99?.integracaoDoTenant(tenantId).catch(() => null);
-    if (ig) {
+    let ig: Awaited<ReturnType<Food99Service['integracaoDoTenant']>> = null;
+    let leu99 = true;
+    try {
+      ig = (await this.food99?.integracaoDoTenant(tenantId)) ?? null;
+    } catch (e: any) {
+      if (!ehAusenciaDoEsquema(e)) {
+        leu99 = false;
+        this.log.warn(`"Pausar": a integração da 99 da empresa ${tenantId} não foi lida — ${e?.message ?? e}`);
+      }
+    }
+    if (!leu99) food99 = naoLi(NAO_LI_A_99);
+    else if (ig) {
       const daLoja = !unidadeAtual || !ig.unidadeId || ig.unidadeId === unidadeAtual;
       food99 = daLoja ? { disponivel: true, unidadeId: ig.unidadeId ?? null, motivo: null } : nao('A 99 desta empresa é de outra loja.');
     }
     let ifood: CanalExterno = nao(null);
-    const lojas = (await this.orzuni?.lojasLigadas(tenantId).catch(() => [] as string[])) ?? [];
-    if (unidadeAtual) ifood = lojas.includes(unidadeAtual) ? { disponivel: true, unidadeId: unidadeAtual, motivo: null } : nao(null);
+    let lojas: string[] | null = [];
+    try {
+      lojas = (await this.orzuni?.lojasLigadas(tenantId)) ?? [];
+    } catch (e: any) {
+      if (!ehAusenciaDoEsquema(e)) {
+        lojas = null;
+        this.log.warn(`"Pausar": as ligações do Orzuni da empresa ${tenantId} não foram lidas — ${e?.message ?? e}`);
+      }
+    }
+    if (lojas === null) ifood = naoLi(NAO_LI_O_IFOOD);
+    else if (unidadeAtual) ifood = lojas.includes(unidadeAtual) ? { disponivel: true, unidadeId: unidadeAtual, motivo: null } : nao(null);
     else if (lojas.length === 1) ifood = { disponivel: true, unidadeId: lojas[0], motivo: null };
     else if (lojas.length > 1) ifood = nao('Escolha a loja no topo da tela para pausar o iFood dela.');
     return { ifood, food99 };

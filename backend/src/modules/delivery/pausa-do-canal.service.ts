@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
@@ -7,7 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { idPausaDoCanal } from '../../common/id-deterministico';
 import { exigirBooleano } from '../../common/exigir';
 import { ehServidorLocal } from '../../common/modo';
-import { PausaNosCanaisService, type CanaisExternos, type CanalExterno } from './pausa-nos-canais.service';
+import { NAO_LI_A_99, NAO_LI_O_IFOOD, PausaNosCanaisService, type CanaisExternos, type CanalExterno } from './pausa-nos-canais.service';
 import {
   ateDa99,
   ateDoCardapio,
@@ -52,6 +52,8 @@ export type CanalNoPainel = {
   disponivel: boolean;
   /** Por que não dá (quando a tela tem o que dizer: "escolha a loja", "sem conexão com a nuvem"). */
   motivo?: string | null;
+  /** INT-R1-55: a conexão do canal não pôde ser conferida agora — a tela mostra o motivo com "Tentar de novo". */
+  naoLido?: true;
   pausa: PausaVigente | null;
   /**
    * Só no iFood e na 99, sem pausa vigente (INT-R4-07): a reabertura no canal pedida, recusada ou recém-confirmada. Ausente =
@@ -111,7 +113,8 @@ export class PausaDoCanalService {
     this.cacheExternos.set(chave, item);
     dados.then(
       (d) => {
-        if (d.ifood.motivo === SEM_NUVEM) item.ate = Date.now() + CACHE_EXTERNOS_FALHA_MS;
+        // Sem a nuvem, ou a nuvem sem conseguir conferir um canal (INT-R1-55): guarda menos — o "Tentar de novo" relê logo.
+        if (d.ifood.naoLido || d.food99.naoLido) item.ate = Date.now() + CACHE_EXTERNOS_FALHA_MS;
       },
       () => undefined,
     );
@@ -124,7 +127,7 @@ export class PausaDoCanalService {
     const token = process.env.SYNC_TOKEN ?? '';
     if (!nuvem || !token) {
       this.log.warn('iFood e 99 no "Pausar": sem CLOUD_API/SYNC_TOKEN neste servidor da loja');
-      return semExternos(SEM_NUVEM);
+      return semExternos(SEM_NUVEM, true);
     }
     try {
       const q = unidadeAtual ? `?unidade=${encodeURIComponent(unidadeAtual)}` : '';
@@ -139,7 +142,7 @@ export class PausaDoCanalService {
       return { ifood: externoLido(j?.ifood), food99: externoLido(j?.food99) };
     } catch (e: any) {
       this.log.warn(`iFood e 99 no "Pausar" sem a nuvem (${e?.message ?? e}) — o diálogo mostra "sem conexão"`);
-      return semExternos(SEM_NUVEM);
+      return semExternos(SEM_NUVEM, true);
     }
   }
 
@@ -227,6 +230,7 @@ export class PausaDoCanalService {
         nome: NOME_DO_CANAL[canal],
         disponivel: canal === 'cardapio' ? loja.tem : externos[canal].disponivel,
         ...(ehExterno(canal) && externos[canal].motivo ? { motivo: externos[canal].motivo } : {}),
+        ...(ehExterno(canal) && externos[canal].naoLido ? { naoLido: true as const } : {}),
         pausa,
         ...(reabertura ? { reabertura } : {}),
       };
@@ -348,6 +352,10 @@ export class PausaDoCanalService {
         continue;
       }
       const e = (externos as CanaisExternos)[canal];
+      // INT-R1-55: a conexão que não pôde ser conferida agora não vira "não está ligada" — 503 com o motivo, nada gravado, e
+      // a tela oferece "Tentar de novo" (a consulta se repete).
+      if (!e.disponivel && e.naoLido)
+        throw new ServiceUnavailableException(e.motivo ?? (canal === 'ifood' ? NAO_LI_O_IFOOD : NAO_LI_A_99));
       if (!e.disponivel)
         throw new BadRequestException(e.motivo ?? (canal === 'ifood' ? 'O iFood desta loja não está ligado para pausar pelo Regem.' : 'A 99 desta loja não está ligada para pausar pelo Regem.'));
       alvos.push(
@@ -575,17 +583,19 @@ function textoDoTempo99(tempo: { minutos?: unknown; fimDoDia?: unknown } | undef
 /** O motivo quando o servidor da loja não falou com a nuvem (o diálogo diz isso, não "não tem iFood"). */
 const SEM_NUVEM = 'Sem conexão com a nuvem agora: o iFood e a 99 só pausam pelo Regem com internet.';
 
-function semExternos(motivo: string | null): CanaisExternos {
-  const nao: CanalExterno = { disponivel: false, unidadeId: null, motivo };
+/** Os dois canais sem poder pausar daqui; `naoLido` = a conexão não foi conferida (sem a nuvem), não "não tem". */
+function semExternos(motivo: string | null, naoLido = false): CanaisExternos {
+  const nao: CanalExterno = { disponivel: false, unidadeId: null, motivo, ...(naoLido ? { naoLido: true } : {}) };
   return { ifood: nao, food99: { ...nao } };
 }
 
-/** Um canal como a nuvem respondeu (só o que se espera; o resto vira "não dá"). */
+/** Um canal como a nuvem respondeu (só o que se espera; o resto vira "não dá"). O `naoLido` da nuvem vem junto (INT-R1-55). */
 function externoLido(x: any): CanalExterno {
   return {
     disponivel: x?.disponivel === true,
     unidadeId: typeof x?.unidadeId === 'string' ? x.unidadeId : null,
     motivo: typeof x?.motivo === 'string' ? x.motivo.slice(0, 200) : null,
+    ...(x?.disponivel !== true && x?.naoLido === true ? { naoLido: true } : {}),
   };
 }
 
