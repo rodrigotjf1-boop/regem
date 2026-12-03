@@ -390,6 +390,12 @@ const FALA_DO_PASSO: RegExp[] = [
 const SO_CONFIRMA =
   /^(?:pronto|anotad[oa]|cert[oa]|certinho|combinado|perfeito|beleza|ok|okay|feito|show|[oó]timo|maravilha|obrigad[oa]|valeu|tudo certo|prontinho)\b[\s,.!]*(?:[\p{L}]+)?[\s,.!]*$/iu;
 const SINAIS = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}*_~]/gu;
+/**
+ * A palavra que só confirma no COMEÇO de uma frase com mais coisa ("Anotado, sem troco." — a 9ª rodada, 03/12/2026, B9 e B4: a
+ * frase vinha logo depois do resumo, que já diz "Sem troco", e ficava porque o "anotado" contava como palavra nova — ERR-1253).
+ * Sai antes da conta das palavras: o que sobra é o que a frase diz.
+ */
+const ABRE_CONFIRMANDO = /^(?:pronto|anotad[oa]|cert[oa]|certinho|combinado|perfeito|beleza|ok|okay|feito|show|[oó]timo|maravilha|tudo certo|prontinho)\b[\s,.!:;—–-]*/iu;
 
 /**
  * As frases de uma linha: depois de ".", "!", "?" e "…" e também depois de um emoji seguido de maiúscula ("registrado 🎉 Ele já
@@ -423,7 +429,7 @@ export function tirarOEcoDoPasso(texto: string, mandados: string[]): string {
     const limpa = frase.replace(SINAIS, '').replace(/\s+/g, ' ').trim();
     if (!limpa) return true;
     if (FALA_DO_PASSO.some((re) => re.test(limpa)) || SO_CONFIRMA.test(limpa)) return true;
-    const ps = palavrasDaFrase(limpa);
+    const ps = palavrasDaFrase(limpa.replace(ABRE_CONFIRMANDO, ''));
     if (!ps.length) return true;
     return ps.filter((p) => doPasso.has(p)).length / ps.length >= 0.6;
   };
@@ -445,6 +451,103 @@ export function tirarOEcoDoPasso(texto: string, mandados: string[]): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+// ───────────────── o link na resposta (a 9ª rodada da avaliação, 03/12/2026 — A9 e A10) ─────────────────
+
+const ENDERECO_NA_RESPOSTA = /https?:\/\/\S+/gi;
+const TEM_ENDERECO = /https?:\/\/\S/i;
+/**
+ * A linha que ANUNCIA um link novo ("por este link 👇", "aqui está o cardápio", "segue o link", "o link 👇"). As bordas das palavras
+ * por letra (`\p{L}`), não por `\b`: o `\b` do JavaScript não conta o "á" como letra — "está" nunca casava.
+ */
+const ANUNCIA_LINK =
+  /(?<!\p{L})(?:por|neste|nesse|pelo|este|esse|no)\s+link(?!\p{L})|(?<!\p{L})(?:aqui\s+est[aá]|segue|t[aá]\s+aqui|mand(?:o|ei)|envi(?:o|ei))(?!\p{L})[^\n]{0,40}(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})|(?<!\p{L})link(?!\p{L})[^\n]{0,60}👇/iu;
+/** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
+const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;
+
+/**
+ * O LINK ANUNCIADO (A9, ERR-1252): o atendente chamou link_personalizado, recebeu o link e escreveu "Pode montar por este link 👇"
+ * e, na vez seguinte, "Aqui está o cardápio já com os seus dados 👇" — sem o endereço. O cliente não recebeu nada (na API oficial
+ * também: sem link no texto, sem o botão "Ver cardápio") e gastou a conversa pedindo o link. Com o link buscado NESTA resposta
+ * (`url`), uma linha que anuncia um link novo e nenhum endereço no texto, o link entra logo depois do anúncio — depois do 👇,
+ * quando há um, senão na linha de baixo. Sem anúncio (o cliente preferiu pedir por aqui), nada muda.
+ */
+export function porOLinkAnunciado(texto: string, url: string | null | undefined): string {
+  const t = String(texto ?? '');
+  const link = String(url ?? '').trim();
+  if (!/^https:\/\/\S+$/i.test(link) || TEM_ENDERECO.test(t)) return t;
+  const linhas = t.split('\n');
+  const i = linhas.findIndex((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
+  if (i < 0) return t;
+  const seta = linhas[i].indexOf('👇');
+  if (seta >= 0) {
+    const resto = linhas[i].slice(seta + '👇'.length).trim();
+    linhas.splice(i, 1, linhas[i].slice(0, seta + '👇'.length), link, ...(resto ? [resto] : []));
+  } else linhas.splice(i + 1, 0, link);
+  return linhas.join('\n');
+}
+
+/** A página que um link abre: o site e o caminho, e o produto quando é o link de um produto (o `?u=` do link do cliente não conta). */
+function paginaDoLink(endereco: string): string | null {
+  try {
+    const u = new URL(String(endereco ?? '').replace(/[).,!?;:*_]+$/, ''));
+    const produto = u.searchParams.get('produto');
+    return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}${produto ? `?produto=${produto}` : ''}`;
+  } catch {
+    return null;
+  }
+}
+
+/** O cliente fala do link agora ("cadê o link?", "manda o cardápio de novo", "não abriu"): o link pode ir de novo. */
+const PEDE_O_LINK = /\blink\b|\bcard[aá]pio\b|\bsite\b|\bde\s+novo\b|\bn[aã]o\s+(?:chegou|apareceu|abriu|abre|veio)\b/iu;
+
+/**
+ * O LINK REPETIDO (A10, ERR-1254): o mesmo link do cardápio saiu duas vezes na conversa sem o cliente pedir — a instrução "o link
+ * vai UMA vez" não segurou. O link que o atendente já mandou numa resposta desta conversa (`anteriores`, a memória) sai junto com a
+ * frase que o repete (ela só servia para entregá-lo) e com a linha de chamada que termina em ":" logo acima ("Pelo cardápio
+ * online:"). Fica quando o cliente fala de link ou de cardápio agora, e quando é a página de outra coisa (um produto, o
+ * acompanhar). Se não sobrar nada além do link, vai como veio.
+ */
+export function tirarLinkRepetido(texto: string, anteriores: string[], pergunta: string): string {
+  const t = String(texto ?? '');
+  if (!TEM_ENDERECO.test(t) || PEDE_O_LINK.test(String(pergunta ?? ''))) return t;
+  const jaForam = new Set<string>();
+  for (const r of anteriores)
+    for (const m of String(r ?? '').matchAll(ENDERECO_NA_RESPOSTA)) {
+      const p = paginaDoLink(m[0]);
+      if (p) jaForam.add(p);
+    }
+  if (!jaForam.size) return t;
+  const repete = (frase: string) =>
+    [...frase.matchAll(ENDERECO_NA_RESPOSTA)].some((m) => {
+      const p = paginaDoLink(m[0]);
+      return !!p && jaForam.has(p);
+    });
+  const linhas = t.split('\n');
+  let mudou = false;
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i];
+    if (OPC.test(linha) || REA.test(linha) || !TEM_ENDERECO.test(linha)) continue;
+    const frases = frasesDaLinha(linha);
+    const ficam = frases.filter((f) => !repete(f));
+    if (ficam.length === frases.length) continue;
+    mudou = true;
+    linhas[i] = ficam.join(' ').trim();
+    if (!linhas[i]) {
+      // A chamada do link na linha de cima ("Pelo cardápio online você fecha o pedido:") sai junto.
+      let j = i - 1;
+      while (j >= 0 && !linhas[j].trim()) j--;
+      if (j >= 0 && /:\s*$/.test(linhas[j]) && !OPC.test(linhas[j])) linhas[j] = '';
+    }
+  }
+  if (!mudou) return t;
+  const saida = linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const semControle = saida
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join(' ');
+  return /[\p{L}\p{N}]/u.test(semControle) ? saida : t;
 }
 
 /** As ferramentas que só leem (as outras mudam o pedido ou chamam a equipe). Vale para rodar junto e para a memória. */

@@ -248,6 +248,24 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     primeiro (definir_entrega na mesma resposta).
   - **Ficou para olhar:** as repetições (A10, B10, E6, C1); a "cara de formulário" das conferências de mudança (C5, C6, C7, C14,
     C15, todas com 8); o link primeiro para o idoso (F3 — a regra do dono do link primeiro); o menu de uma opção só (A5).
+- **A 9ª rodada (03/12, 10:10, ".f62"): resolveu 52 de 53, equipe certa 53 de 53, conversa 9,11 (régua 2; a 8ª deu 8,96),
+  US$ 0,55.**
+  - **A9 (ERR-1252, o único que não resolveu):** o atendente buscou o link com os dados da cliente e escreveu "Pode montar por
+    este link 👇" sem o link — duas vezes; ela perguntou "cadê o link?" e a conversa acabou sem o pedido. Agora o link que a
+    ferramenta devolveu NESTA resposta entra logo depois do anúncio quando o texto não tem endereço (no código, não na
+    instrução). Na API oficial seria igual: sem o link no texto, o botão "Ver cardápio" não nasce.
+  - **B9 e B4 (ERR-1253):** "Anotado, sem troco." logo depois do resumo que já diz "Sem troco" — a confirmação do começo da frase
+    ("anotado", "certo", "combinado") sai antes da conta do eco; "Combinado, e a Coca vai gelada?" continua.
+  - **A10 (ERR-1254):** o mesmo link do cardápio na 1ª e na 4ª resposta sem o cliente pedir. O link que já saiu na conversa não
+    sai de novo (a mesma página; o de um produto e o de acompanhar são outras), a não ser que o cliente fale de link ou de
+    cardápio agora ("cadê o link?", "manda de novo").
+  - **Instruções (.f63):** o que já foi dito vai uma vez (a descrição e o preço, o endereço e o horário, a regra, o cupom); o que
+    o cliente recusou não volta como opção; a insistência no que a loja não faz recebe o "não" uma vez, sem repetir a explicação
+    nem o menu (B10, A10, B4, E6, C16). O cliente que só diz o bairro ou "eu te passo a rua" recebe o pedido da rua e do número
+    antes do adicional (B9).
+  - **Ficou para olhar:** F6 — o "chegando" depende de a loja usar o app do entregador, e o atendente não tem esse dado (falta
+    a marca da loja; não se presume); a "cara de formulário" das conferências de mudança (C4, C14, C15, F5, A6) espera o "pode"
+    do dono, porque mexe nos modelos que ele aprovou; a empatia na pergunta de alergia (A6).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

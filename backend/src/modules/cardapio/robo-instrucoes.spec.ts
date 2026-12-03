@@ -56,6 +56,21 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f63 (03/12/2026) — a 9ª rodada da avaliação: o que já foi dito vai uma vez, o recusado não volta, a insistência recebe o
+  // "não" uma vez (B10, A10, B4, E6, C16) — nos dois fluxos; o bairro ou "eu te passo a rua" pede a rua e o número já (B9) — só o 2.
+  it('.f63: não repetir o que já disse nem o que o cliente recusou; o endereço oferecido é pedido antes do adicional', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f63').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('- O que você já disse nesta conversa vai UMA vez: a descrição e o preço de um produto, o endereço e o horário da loja');
+      expect(t).toContain('O que o cliente recusou ("não quero retirar", "não quero juntar nada") não volta como opção.');
+      expect(t).toContain('diga o não uma vez, curto e com empatia, sem repetir a explicação nem as mesmas opções');
+    }
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('se ofereceu para mandar o endereço ("eu te passo a rua"): peça a rua e o número JÁ, nessa resposta, antes de adicional ou oferta');
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto).not.toContain('eu te passo a rua');
+  });
+
   // .f62 (03/12/2026) — a 8ª rodada da avaliação: "entrega aí?" respondido antes dos adicionais (B9). Só o fluxo 2 monta pedido.
   it('.f62: "entrega aí?" com a rua e o número vai a definir_entrega e é respondido antes de qualquer adicional', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f62').toBe(true);

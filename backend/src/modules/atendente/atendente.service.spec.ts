@@ -289,6 +289,42 @@ describe('o menu repetido não sai de novo (6ª rodada, 03/12/2026)', () => {
   });
 });
 
+describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
+  const LINK = 'https://app.dmsregem.com/c/tok?u=EtQR100y';
+  const comLink = (nome: string) =>
+    nome === 'link_personalizado' ? { slug: 'EtQR100y', url: LINK } : nome === 'consultar_loja' ? { linkCardapio: 'https://app.dmsregem.com/c/tok' } : { de: nome };
+
+  it('ERR-1252: a IA buscou o link e escreveu "por este link 👇" sem ele — o link sai junto, e a memória guarda o que saiu', async () => {
+    const m = montar([usar('link_personalizado'), texto('Combinado! Pode montar por este link 👇\nOPCOES: Ver no cardápio | Prefiro falar com alguém')], { dados: comLink });
+    const trilha = await m.servico.responder({ ...msg, texto: 'pode seguir comigo' });
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toBe(`Combinado! Pode montar por este link 👇\n${LINK}`);
+    expect(m.guardados[0][2].resposta).toBe(`Combinado! Pode montar por este link 👇\n${LINK}\nOPCOES: Ver no cardápio | Prefiro falar com alguém`);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('o link do cliente vale mais que o da loja; sem link buscado nesta resposta, nada entra', async () => {
+    const m = montar([usar('consultar_loja'), usar('link_personalizado'), texto('Aqui está o cardápio com os seus dados 👇')], { dados: comLink });
+    await m.servico.responder({ ...msg, texto: 'quero pedir' });
+    expect(m.respondidos[0].texto).toBe(`Aqui está o cardápio com os seus dados 👇\n${LINK}`);
+    const sem = montar([usar('buscar_no_cardapio'), texto('Pode montar por este link 👇')]);
+    await sem.servico.responder({ ...msg, texto: 'quero pedir' });
+    expect(sem.respondidos[0].texto).toBe('Pode montar por este link 👇');
+  });
+
+  it('ERR-1254: o link que já saiu nesta conversa não sai de novo sem o cliente pedir; pedindo, sai', async () => {
+    const memoria = [{ pergunta: 'qual o mais pedido?', resposta: `Temos X-Bacon e X-Salada.\nPara pedir: ${LINK}`, consultas: ['link_personalizado'], hora: '10:00', em: new Date(Date.now() - 60_000) }];
+    const ia = `Eu ficaria com o X-Bacon 🍔.\n\nPelo cardápio online você fecha o pedido: https://app.dmsregem.com/c/tok`;
+    const m = montar([usar('buscar_no_cardapio'), texto(ia)], { memoria });
+    await m.servico.responder({ ...msg, texto: 'qual vocês recomendam?' });
+    expect(m.respondidos[0].texto).toBe('Eu ficaria com o X-Bacon 🍔.');
+    expect(m.guardados[0][2].resposta).toBe('Eu ficaria com o X-Bacon 🍔.');
+    const pediu = montar([usar('buscar_no_cardapio'), texto(ia)], { memoria });
+    await pediu.servico.responder({ ...msg, texto: 'cadê o link?' });
+    expect(pediu.respondidos[0].texto).toBe(ia);
+  });
+});
+
 describe('A2: os ajustes medidos na primeira noite', () => {
   afterEach(() => esquecerAndamentos());
 

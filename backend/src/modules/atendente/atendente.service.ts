@@ -27,6 +27,7 @@ import {
   modeloDoAtendente,
   perguntaDoAudio,
   perguntaDoTexto,
+  porOLinkAnunciado,
   prepararResposta,
   resumoDoCliente,
   separarAgoraDasInstrucoes,
@@ -34,6 +35,7 @@ import {
   sistemaDaConversa,
   SO_LEEM,
   textoQueOSistemaMandou,
+  tirarLinkRepetido,
   tirarMenuRepetido,
   tirarOEcoDoPasso,
 } from './atendente.regras';
@@ -309,6 +311,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // Q3 (o jeito, 02/12/2026): o que o Regem JÁ MANDOU ao cliente nesta resposta (o resumo, o registro, a conferência ou o
     // feito da mudança, o Pix) — a resposta da IA perde o que só repete isso, e pode não sair nada.
     const mandados: string[] = [];
+    // A9 da 9ª rodada (ERR-1252): o link do cardápio que uma ferramenta devolveu NESTA resposta — o do cliente (link_personalizado)
+    // vale mais que o da loja (consultar_loja). Se a resposta anunciar o link sem o endereço, ele vai junto (`porOLinkAnunciado`).
+    let linkDaVez: string | null = null;
     const portas = {
       pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
       executar: async (nome: string, entrada: unknown) => {
@@ -317,6 +322,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         const feito = await this.ferramentas.executar(nome, entrada, c);
         const mandado = textoQueOSistemaMandou(feito?.dados);
         if (mandado) mandados.push(mandado);
+        const dados: any = feito?.ok ? feito.dados : null;
+        if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
+        else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
         return feito;
       },
       modelo,
@@ -366,7 +374,15 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const perguntaDaVez = [pergunta, ...chegaram.textos].join('\n');
     // Q3: com a mensagem do passo já enviada, a resposta perde o que só a repete. Na conversa por áudio fica como veio (a voz
     // diz que o resumo foi por escrito).
-    const respostaDaIa = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(textoDe(r), mandados) : textoDe(r);
+    const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(textoDe(r), mandados) : textoDe(r);
+    // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
+    // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
+    const comOLink = porOLinkAnunciado(semEco, linkDaVez);
+    const respostaDaIa = tirarLinkRepetido(
+      comOLink,
+      vezes.map((v) => v.resposta),
+      perguntaDaVez,
+    );
     const soOPasso = !falha && mandados.length > 0 && !respostaDaIa.trim();
     // O mesmo menu da resposta anterior não sai de novo (A1/A2/A5/C2 da 6ª rodada) — só no envio: a memória guarda o menu, para o
     // número que o cliente mandar depois ainda achar a opção (`dicaDoNumeroDoMenu`).
@@ -436,7 +452,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         `; ferramentas ${trilha.ferramentas.map((f) => `${f.nome}${f.ok ? '' : '!'} ${f.ms}`).join(', ') || 'nenhuma'}` +
         `${msVoz != null ? `; voz ${msVoz} ms` : ''}${chegaram.textos.length ? `; chegaram no meio ${chegaram.textos.length}` : ''}` +
         `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''}` +
-        `${soOPasso ? '; só a mensagem do passo' : mandados.length && respostaDaIa !== textoDe(r) ? '; eco do passo tirado' : ''}` +
+        `${soOPasso ? '; só a mensagem do passo' : mandados.length && semEco !== textoDe(r) ? '; eco do passo tirado' : ''}` +
+        `${comOLink !== semEco ? '; link anunciado posto' : ''}${respostaDaIa !== comOLink ? '; link repetido tirado' : ''}` +
         `${!soOPasso && paraEnviar !== respostaDaIa ? '; menu repetido tirado' : ''})`,
     );
     return trilha;
