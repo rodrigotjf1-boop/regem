@@ -64,6 +64,16 @@ describe('instruções do robô', () => {
   // .f66 (03/12/2026) — a 11ª rodada: nada de "o mais pedido" que a busca não mostrou (B4), a volta à bandeira começa
   // reconhecendo o que ele precisa (A5), "pode registrar?" sem pedido em montagem é pedir por aqui, sem o link antes (A10).
   // O horário escrito como observação (B11) é barrado no código (pareceHorarioDoPedido, ERR-1269), não aqui.
+  // .f67 (03/12/2026, o "2 pode" do dono): os mais pedidos da loja vêm na busca (maisPedidos) e a recomendação usa quando vêm.
+  it('.f67: os mais pedidos pela busca (maisPedidos), sem a frase escrita na instrução', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f67').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('Quando a busca trouxer maisPedidos (os que mais saíram na loja nos últimos 30 dias, do primeiro ao terceiro), use isso na recomendação; sem maisPedidos, recomende pelo gosto do cliente e pelo que vem em cada produto.');
+      expect(t).not.toContain('o mais pedido');
+    }
+  });
+
   it('.f66: produto só pelo que a busca trouxe; a volta à bandeira reconhecida; "pode registrar?" monta aqui', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f66').toBe(true);
     for (const fluxo of ['1', '2']) {

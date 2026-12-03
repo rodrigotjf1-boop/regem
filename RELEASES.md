@@ -12,6 +12,11 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Atendente — "amanhã (sexta)" no agendado e os mais pedidos de verdade (03/12; sem migration; instruções .f67).** O rótulo
+  do agendado diz o dia da semana no "amanhã" ("Agendado para amanhã (sexta), 10:45"); a busca do atendente traz os 3 mais
+  vendidos da loja nos últimos 30 dias (`maisPedidos`). Vai no `.zip` (a busca do atendente é só da nuvem; o rótulo é da regra
+  comum `common/pedido-agendado.ts`, que também escreve os avisos "agendado" e "horário mudou" ao cliente). **Não pede `.exe`
+  nem APK.**
 - **Atendente — a 11ª rodada da avaliação (03/12; sem migration; instruções .f66; ERR-1269; entra na `main` depois do corte
   da 1.30.17).** O horário do pedido escrito como observação ("agendar: sexta 10:00") não entra no item nem no pedido — a IA
   recebe o caminho do `agendar`; o produto só pelo que a busca trouxe (nada de "o mais pedido" sem fonte); a volta à bandeira

@@ -5,6 +5,7 @@ import { CABECALHO_SEGREDO_ROBO, segredoDaChamada } from '../../common/segredo-r
 import { CardapioService } from './cardapio.service';
 import { buscarNoCardapio, pontoDaLocalizacao, resumoDaLoja, taxaDoBairro, taxaDoEndereco } from './robo-consultas';
 import { categoriasPorPapel, procurarNoCardapio } from './robo-busca';
+import { comMaisPedidos, maisPedidosDoMenu } from './robo-mais-pedidos';
 import { formasDePagarPorTipo } from './robo-pedido';
 import { aplicarNoResumo } from './situacao-da-loja';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
@@ -72,6 +73,7 @@ export class RoboConsultasController {
 
   // Com texto: a busca da F2 (robo-busca.ts) — os que LEVAM (ficha > descrição > nome), onde entra como ADICIONAL (com o
   // preço), os combos e o link direto do produto. Sem texto: as categorias com os itens (o "o que tem aí?"), como antes.
+  // As duas levam os mais pedidos da loja nos últimos 30 dias, quando há o dado (`robo-mais-pedidos.ts` — 03/12/2026).
   @Get('cardapio')
   @Throttle({ default: { ttl: 60000, limit: 240 } })
   async cardapioBusca(
@@ -83,9 +85,13 @@ export class RoboConsultasController {
   ) {
     const { token, menu } = await this.cardapio(segredoDaChamada(segredo, secret), instancia, phoneNumberId);
     const texto = String(busca ?? '').slice(0, 80);
-    if (!texto.trim()) return buscarNoCardapio(menu, '');
+    const maisPedidos = this.service.maisVendidosDoRobo(token).then((v) => maisPedidosDoMenu(menu, v));
+    if (!texto.trim()) return comMaisPedidos(buscarNoCardapio(menu, ''), await maisPedidos);
     const dados = await this.service.dadosDaBuscaDoRobo(token);
-    return procurarNoCardapio(menu, texto, { ...dados, linkDoProduto: (id) => this.service.linkDoProduto(token, id) });
+    return comMaisPedidos(
+      procurarNoCardapio(menu, texto, { ...dados, linkDoProduto: (id) => this.service.linkDoProduto(token, id) }),
+      await maisPedidos,
+    );
   }
 
   @Get('taxa')

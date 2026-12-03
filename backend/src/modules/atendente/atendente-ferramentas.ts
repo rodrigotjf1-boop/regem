@@ -24,7 +24,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
     'consultar_loja',
     'Informações da loja AGORA: aberta, horário, quando abre, pagamentos, endereço, pedido mínimo, tempo de entrega, link do cardápio, taxas por bairro, mensagem de ausência, respostas prontas e base de conhecimento.',
   ),
-  ferramenta('buscar_no_cardapio', 'Busca no cardápio da loja: preço, se tem o produto, se está esgotado, variações e adicionais. Sem texto, devolve as categorias com os itens.', [
+  ferramenta('buscar_no_cardapio', 'Busca no cardápio da loja: preço, se tem o produto, se está esgotado, variações e adicionais. Sem texto, devolve as categorias com os itens. Traz também os mais pedidos da loja nos últimos 30 dias (maisPedidos), quando a loja tem esse dado.', [
     ['busca', 'O produto ou palavra que o cliente procura (ex.: x-bacon, pizza, coca). Vazio para ver o cardápio todo.', 'string'],
   ]),
   ferramenta(

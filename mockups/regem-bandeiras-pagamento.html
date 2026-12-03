@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Bandeiras aceitas e o atendente (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (03/12/2026) — AS BANDEIRAS ACEITAS EM CADA FORMA DE PAGAMENTO E O ATENDENTE DO WHATSAPP (proposta (c) da 11ª rodada
+   da avaliação, aprovada pelo dono em 03/12/2026: "2 pode"), para o dono aprovar ANTES do código. Nada aqui fala com o Regem; a
+   loja ("Burger da Praça"), o cliente e as listas são inventados. O estilo é o do protótipo aprovado regem-forma-pagamento-cpf.html.
+   Vistas: (1) O que achei; (2) Na loja (Cadastros › Formas de pagamento); (3) No WhatsApp; (4) Notas e decisões (BP-1 a BP-7). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+code{font-family:var(--mono);font-size:.88em;background:#E8EDF2;border-radius:5px;padding:0 4px;overflow-wrap:anywhere}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+
+/* ── o que achei ── */
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0 18px}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.achado{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;max-width:1000px}
+.achado h2{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.achado p,.achado li{max-width:920px}
+.achado ul{margin:6px 0 0;padding-left:22px}
+
+/* ── tela da loja ── */
+.duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 6px}
+.painel{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.painel-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.painel-cab h2{font-family:var(--display);font-size:18px;margin:0}
+.painel-cab .cont{font-family:var(--mono);font-size:13px;color:var(--ink-2)}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.ghost{border-color:transparent;background:transparent;color:var(--crit)}
+.tabela{width:100%;border-collapse:collapse;font-size:14px}
+.tabela th,.tabela td{text-align:left;padding:10px 14px;border-top:1px solid var(--line);vertical-align:top}
+.tabela th{background:var(--bg);font-family:var(--display);font-size:12.5px;color:var(--ink-2)}
+.tabela td.mudo{color:var(--ink-2)}
+.tabela tr.marcada td{background:#FFF8EA}
+@media (max-width:640px){
+  .tabela thead{display:none}
+  .tabela tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela td{border-top:0;padding:3px 14px}
+  .tabela td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+.dlg-fundo{background:rgba(15,34,48,.10);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;width:100%;max-width:520px;box-shadow:0 10px 30px rgba(15,34,48,.25);display:flex;flex-direction:column}
+.dlg-cab{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.dlg-cab h3{font-family:var(--display);font-size:18px;margin:0}
+.dlg-cab .x{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-weight:800}
+.dlg-corpo{padding:14px 16px;display:grid;gap:12px}
+.dlg-rodape{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.dlg-rodape div{display:flex;flex-wrap:wrap;gap:8px}
+.rot{display:block;font-size:12.5px;color:var(--ink-2);margin:0 0 4px}
+.inp,.sel{display:block;width:100%;min-height:44px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font-size:14.5px;background:#fff;color:var(--ink)}
+.linha-sw{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--line-2);border:0;position:relative;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{left:25px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip-b{display:inline-flex;align-items:center;gap:6px;min-height:34px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;padding:0 12px;font-size:13px;font-weight:600;color:var(--ink-2)}
+.chip-b[aria-pressed="true"]{border-color:var(--gold);background:var(--ouro-bg);color:var(--ouro)}
+.chip-b .tira{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:rgba(122,82,9,.15);font-size:12px;font-weight:800}
+.outra{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.contador{font-family:var(--mono);font-size:12px;color:var(--ink-2);text-align:right;margin-top:3px}
+.dica{display:flex;gap:10px;align-items:flex-start;background:var(--info-bg);color:var(--info);border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:600}
+.dica.aviso{background:var(--warn-bg);color:var(--warn)}
+.novo-tag{font-family:var(--body);font-size:11px;background:var(--ouro-bg);color:var(--ouro);border-radius:999px;padding:2px 8px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:2px}
+.erro-campo{font-size:13px;font-weight:700;color:var(--crit);margin:4px 0 0}
+
+/* ── celulares ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column}
+.wa-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.wa-topo b{display:block;font-size:15px} .wa-topo small{font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 6px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.ler{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14px}
+.ler h3{font-family:var(--display);font-size:14px;margin:0 0 6px;color:var(--ink-2)}
+.ler ul{margin:0;padding-left:20px}
+
+/* ── notas e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.conf{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · bandeiras aceitas e o atendente</strong>
+  <span class="obs">versão 1 · A APROVAR · proposta (c) da 11ª rodada (o dono, 03/12: "2 pode") · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="loja">Na loja</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="whats">No WhatsApp</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" aria-labelledby="t-achei">
+  <h1 id="t-achei">O que achei (conferido no código e na nuvem em 03/12/2026)</h1>
+  <p class="intro">O cliente pergunta "aceita Alelo?" ou "passa Amex?" e o atendente não tem como saber. O cadastro das bandeiras <b>já existe em parte</b>: falta o vale, falta "outra bandeira" e falta o atendente ler a lista.</p>
+  <div class="medidas">
+    <div class="medida"><b>Bandeiras de cartão no cadastro</b><span class="num">5</span><p>Visa, Mastercard, Elo, Amex e Hipercard, fixas na tela.</p></div>
+    <div class="medida"><b>Bandeiras de vale</b><span class="num">0</span><p>O tipo "Vale" não mostra a lista.</p></div>
+    <div class="medida"><b>Formas com bandeira marcada na nuvem</b><span class="num">0</span><p>Nenhuma loja preencheu (conferido em 03/12/2026).</p></div>
+    <div class="medida"><b>Quem lê a lista hoje</b><span class="num">só a tela</span><p>Nem o atendente nem o cardápio usam.</p></div>
+  </div>
+  <div class="achado"><h2>Cadastros › Formas de pagamento</h2><ul>
+    <li>Cada forma tem nome, tipo (Dinheiro, Cartão de crédito, Cartão de débito, Pix, Vale, Outro), "Mostrar no cardápio digital", os tipos de pedido que aceita, taxa extra e observação.</li>
+    <li>"Bandeiras aceitas" aparece só nos dois tipos de cartão, com as 5 bandeiras fixas. A lista fica gravada na forma (<code>forma_pagamento.bandeiras</code>) e aparece na coluna "Bandeiras" da lista.</li>
+    <li>O tipo "Vale" não tem lista, e não dá para pôr uma bandeira que não está entre as 5 (Cabal, Diners, Sorocred…).</li></ul></div>
+  <div class="achado"><h2>O atendente do WhatsApp</h2><ul>
+    <li>Ele oferece as formas pelos pagamentos do cardápio digital: "Dinheiro", "Cartão na entrega — débito ou crédito na maquininha", "Vale-refeição — na maquininha" e "Pix" (<code>opcoesDePagamento</code>).</li>
+    <li>Ele não recebe nenhuma bandeira. Quando o cliente pergunta por uma, a resposta certa hoje é "não tenho essa informação".</li></ul></div>
+  <div class="achado"><h2>A proposta, em uma frase</h2>
+    <p>A loja marca as bandeiras na tela que já existe (agora também no vale e com "outra"), e o atendente responde pela lista: <b>passa</b>, <b>não passa</b> (com as que passam) ou, sem lista, <b>não tenho essa informação</b>. Não precisa de migration: a coluna já existe.</p></div>
+</section>
+
+<!-- ═════════════ 2. NA LOJA ═════════════ -->
+<section class="vista" id="v-loja" aria-labelledby="t-loja" hidden>
+  <h1 id="t-loja">Na loja · Cadastros › Formas de pagamento</h1>
+  <p class="intro">A mesma tela e a mesma janela de editar de hoje. O que muda: o <b>Vale</b> ganha a lista de bandeiras, os três tipos ganham <b>"＋ outra bandeira"</b> e a dica diz que o atendente usa a lista.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Editando:</span>
+      <button type="button" data-grupo="forma" data-valor="vale">Vale-refeição (Vale)</button>
+      <button type="button" data-grupo="forma" data-valor="credito">Cartão de crédito</button>
+      <button type="button" data-grupo="forma" data-valor="debito">Cartão de débito</button></div>
+    <div class="ctl"><span>As bandeiras:</span>
+      <button type="button" data-grupo="marcadas" data-valor="algumas">algumas marcadas</button>
+      <button type="button" data-grupo="marcadas" data-valor="nenhuma">nenhuma marcada</button></div>
+    <div class="ctl" data-mostra="marcadas:algumas"><span>"Outra bandeira":</span>
+      <button type="button" data-grupo="outra" data-valor="ok">digitando uma nova</button>
+      <button type="button" data-grupo="outra" data-valor="repetida">já está na lista</button></div>
+  </div>
+
+  <div class="duas">
+    <div>
+      <p class="migalha">Cadastros › Formas de pagamento</p>
+      <div class="painel">
+        <div class="painel-cab"><h2>Formas de pagamento <span class="cont">5</span></h2><button type="button" class="bt-a pri">＋ Nova forma</button></div>
+        <table class="tabela">
+          <caption class="sr">As formas de pagamento da loja, com o tipo, as bandeiras e os pedidos que aceitam</caption>
+          <thead><tr><th scope="col">Nome</th><th scope="col">Tipo</th><th scope="col">Bandeiras</th><th scope="col">Pedido</th></tr></thead>
+          <tbody>
+            <tr><td data-rotulo="Nome">Dinheiro</td><td data-rotulo="Tipo">Dinheiro</td><td data-rotulo="Bandeiras" class="mudo">—</td><td data-rotulo="Pedido">Delivery, Retirada, Balcão</td></tr>
+            <tr data-marca="credito"><td data-rotulo="Nome">Cartão de crédito</td><td data-rotulo="Tipo">Cartão de crédito</td>
+              <td data-rotulo="Bandeiras"><span data-mostra="forma:credito marcadas:nenhuma" class="mudo">— (não informado)</span><span data-mostra="forma:vale|debito">Visa, Mastercard, Elo, Hipercard</span><span data-mostra="forma:credito marcadas:algumas">Visa, Mastercard, Elo, Hipercard, Cabal</span></td>
+              <td data-rotulo="Pedido">Delivery, Retirada, Balcão</td></tr>
+            <tr data-marca="debito"><td data-rotulo="Nome">Cartão de débito</td><td data-rotulo="Tipo">Cartão de débito</td>
+              <td data-rotulo="Bandeiras"><span data-mostra="forma:debito marcadas:nenhuma" class="mudo">— (não informado)</span><span data-mostra="forma:vale|credito">Visa, Mastercard, Elo</span><span data-mostra="forma:debito marcadas:algumas">Visa, Mastercard, Elo, Cabal</span></td>
+              <td data-rotulo="Pedido">Delivery, Retirada, Balcão</td></tr>
+            <tr data-marca="vale"><td data-rotulo="Nome">Vale-refeição</td><td data-rotulo="Tipo">Vale</td>
+              <td data-rotulo="Bandeiras"><span data-mostra="forma:vale marcadas:nenhuma" class="mudo">— (não informado)</span><span data-mostra="forma:credito|debito">Alelo, Ticket, VR</span><span data-mostra="forma:vale marcadas:algumas">Alelo, Ticket, VR, Ben</span></td>
+              <td data-rotulo="Pedido">Delivery, Retirada</td></tr>
+            <tr><td data-rotulo="Nome">Pix</td><td data-rotulo="Tipo">Pix</td><td data-rotulo="Bandeiras" class="mudo">—</td><td data-rotulo="Pedido">Delivery, Retirada, Balcão</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="mini">A lista é a de hoje; só a coluna "Bandeiras" passa a aparecer também no Vale. Lista vazia mostra "— (não informado)", o mesmo que o atendente entende.</p>
+    </div>
+
+    <div class="dlg-fundo">
+      <div class="dlg" role="dialog" aria-modal="false" aria-labelledby="t-dlg">
+        <div class="dlg-cab"><h3 id="t-dlg">Editar forma</h3><button type="button" class="x" aria-label="Fechar">✕</button></div>
+        <div class="dlg-corpo">
+          <div><label class="rot" for="f-nome">Nome</label>
+            <input class="inp" id="f-nome" data-mostra="forma:vale" value="Vale-refeição">
+            <input class="inp" id="f-nome-c" aria-label="Nome" data-mostra="forma:credito" value="Cartão de crédito">
+            <input class="inp" id="f-nome-d" aria-label="Nome" data-mostra="forma:debito" value="Cartão de débito"></div>
+          <div><label class="rot" for="f-tipo">Tipo</label>
+            <select class="sel" id="f-tipo" data-mostra="forma:vale"><option>Vale</option></select>
+            <select class="sel" aria-label="Tipo" data-mostra="forma:credito"><option>Cartão de crédito</option></select>
+            <select class="sel" aria-label="Tipo" data-mostra="forma:debito"><option>Cartão de débito</option></select></div>
+          <div class="linha-sw"><span id="r-card">Mostrar no cardápio digital</span><button type="button" class="sw" role="switch" aria-checked="false" aria-labelledby="r-card"></button></div>
+
+          <div role="group" aria-labelledby="r-band">
+            <span class="rot" id="r-band">Bandeiras aceitas <span class="novo-tag" data-mostra="forma:vale">novo no vale</span></span>
+            <!-- vale -->
+            <div class="chips" data-mostra="forma:vale">
+              <button type="button" class="chip-b" data-chip="sim">Alelo</button>
+              <button type="button" class="chip-b" data-chip="nao">Pluxee (antiga Sodexo)</button>
+              <button type="button" class="chip-b" data-chip="sim">Ticket</button>
+              <button type="button" class="chip-b" data-chip="sim">VR</button>
+              <button type="button" class="chip-b" data-chip="sim">Ben</button>
+              <button type="button" class="chip-b" data-chip="nao">Caju</button>
+              <button type="button" class="chip-b" data-chip="nao">Flash</button>
+              <button type="button" class="chip-b" data-chip="nao">iFood Benefícios</button>
+              <button type="button" class="chip-b" data-chip="nao">Swile</button>
+              <button type="button" class="chip-b" data-chip="nao">VeroCard</button>
+            </div>
+            <!-- cartões -->
+            <div class="chips" data-mostra="forma:credito|debito">
+              <button type="button" class="chip-b" data-chip="sim">Visa</button>
+              <button type="button" class="chip-b" data-chip="sim">Mastercard</button>
+              <button type="button" class="chip-b" data-chip="sim">Elo</button>
+              <button type="button" class="chip-b" data-chip="nao">Amex</button>
+              <button type="button" class="chip-b" data-chip="sim" data-mostra="forma:credito">Hipercard</button>
+              <button type="button" class="chip-b" data-chip="nao" data-mostra="forma:debito">Hipercard</button>
+              <span class="chip-b" aria-pressed="true" data-mostra="marcadas:algumas">Cabal <button type="button" class="tira" aria-label="Tirar Cabal">✕</button></span>
+            </div>
+          </div>
+
+          <div class="outra">
+            <div><label class="rot" for="f-outra">＋ Outra bandeira <span class="novo-tag">novo</span></label>
+              <input class="inp" id="f-outra" maxlength="30" data-mostra="marcadas:nenhuma" placeholder="Ex.: Cabal">
+              <input class="inp" aria-label="Outra bandeira" maxlength="30" data-mostra="marcadas:algumas outra:ok forma:vale" value="Up Brasil">
+              <input class="inp" aria-label="Outra bandeira" maxlength="30" data-mostra="marcadas:algumas outra:ok forma:credito|debito" value="Diners">
+              <input class="inp" aria-label="Outra bandeira" maxlength="30" data-mostra="marcadas:algumas outra:repetida forma:vale" value="alelo" aria-invalid="true" aria-describedby="e-rep">
+              <input class="inp" aria-label="Outra bandeira" maxlength="30" data-mostra="marcadas:algumas outra:repetida forma:credito|debito" value="visa" aria-invalid="true" aria-describedby="e-rep">
+              <div class="contador" data-mostra="marcadas:nenhuma">0/30</div>
+              <div class="contador" data-mostra="marcadas:algumas outra:ok forma:vale">9/30</div>
+              <div class="contador" data-mostra="marcadas:algumas outra:ok forma:credito|debito">6/30</div>
+              <p class="erro-campo" id="e-rep" data-mostra="marcadas:algumas outra:repetida">Essa bandeira já está na lista.</p></div>
+            <button type="button" class="bt-a">Adicionar</button>
+          </div>
+
+          <div class="dica" data-mostra="marcadas:algumas"><span aria-hidden="true">💬</span><span>O atendente do WhatsApp usa esta lista para responder se a bandeira passa.</span></div>
+          <div class="dica aviso" data-mostra="marcadas:nenhuma"><span aria-hidden="true">💬</span><span>Sem nenhuma bandeira marcada, o atendente responde que não tem essa informação.</span></div>
+        </div>
+        <div class="dlg-rodape"><button type="button" class="bt-a ghost">Remover</button><div><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Salvar</button></div></div>
+      </div>
+    </div>
+  </div>
+  <p class="mini">"Outra bandeira" entra como um chip marcado, com o ✕ para tirar; até 30 letras e no máximo 30 bandeiras por forma. A repetida é conferida sem acento e sem maiúscula ("alelo" = "Alelo"). A lista do vale é a das bandeiras mais comuns <span class="conf">[confirmar a lista]</span>.</p>
+</section>
+
+<!-- ═════════════ 3. NO WHATSAPP ═════════════ -->
+<section class="vista" id="v-whats" aria-labelledby="t-whats" hidden>
+  <h1 id="t-whats">No WhatsApp · o atendente responde pela lista</h1>
+  <p class="intro">Ele lê as formas <b>ativas</b> que aceitam o tipo do pedido (entrega ou retirada). Cartão de crédito e de débito valem para "Cartão na entrega"; Vale vale para "Vale-refeição". A forma gravada no pedido não muda.</p>
+  <div class="ctls">
+    <div class="ctl"><span>O cliente pergunta:</span>
+      <button type="button" data-grupo="pergunta" data-valor="passa">bandeira que está na lista</button>
+      <button type="button" data-grupo="pergunta" data-valor="naopassa">bandeira fora da lista</button>
+      <button type="button" data-grupo="pergunta" data-valor="semlista">a loja não marcou nenhuma</button>
+      <button type="button" data-grupo="pergunta" data-valor="cartao">crédito × débito</button>
+      <button type="button" data-grupo="pergunta" data-valor="pedido">no meio do pedido</button></div>
+  </div>
+
+  <div class="fones">
+    <article class="caso">
+      <h2><span class="n">1</span> A conversa</h2>
+      <div class="fone"><div class="vidro">
+        <div class="wa-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>conta comercial</small></div></div>
+        <div class="wa">
+          <span class="wa-dia">Hoje</span>
+
+          <div class="bolha eu" data-mostra="pergunta:passa"><p>Vocês aceitam Alelo?</p><small>19:31</small></div>
+          <div class="bolha" data-mostra="pergunta:passa"><p>Aceitamos sim! O <b>Alelo</b> passa na maquininha, como vale-refeição, na entrega ou na retirada. 😊</p><p>Quer fazer o pedido por aqui?</p><small>19:31</small></div>
+
+          <div class="bolha eu" data-mostra="pergunta:naopassa"><p>Passa Sodexo?</p><small>19:31</small></div>
+          <div class="bolha" data-mostra="pergunta:naopassa"><p>O <b>Pluxee (antigo Sodexo)</b> não passa aqui, infelizmente. No vale-refeição a maquininha aceita <b>Alelo, Ticket, VR e Ben</b>.</p><p>Também dá para pagar em dinheiro, no cartão na entrega ou no Pix. Quer seguir com alguma dessas?</p><small>19:31</small></div>
+
+          <div class="bolha eu" data-mostra="pergunta:semlista"><p>Aceita Caju?</p><small>19:31</small></div>
+          <div class="bolha" data-mostra="pergunta:semlista"><p>Não tenho aqui a lista das bandeiras que a maquininha aceita, então não consigo confirmar o <b>Caju</b>.</p><p>Na entrega dá para pagar no vale-refeição, no cartão, em dinheiro ou no Pix. Se quiser, chamo alguém da loja para confirmar a bandeira.</p><small>19:31</small></div>
+
+          <div class="bolha eu" data-mostra="pergunta:cartao"><p>Aceita Amex? É crédito</p><small>19:31</small></div>
+          <div class="bolha" data-mostra="pergunta:cartao"><p>No crédito, o <b>Amex</b> não passa aqui, infelizmente. A maquininha aceita <b>Visa, Mastercard, Elo e Hipercard</b> no crédito.</p><p>Se preferir, também dá para pagar em dinheiro ou no Pix.</p><small>19:31</small></div>
+
+          <div class="bolha" data-mostra="pergunta:pedido"><p>Para registrar, falta só escolher a forma de pagamento.</p><p>1) Dinheiro — pago na entrega<br>2) Cartão na entrega — débito ou crédito na maquininha<br>3) Vale-refeição — na maquininha</p><small>19:40</small></div>
+          <div class="bolha eu" data-mostra="pergunta:pedido"><p>3, é Ticket</p><small>19:40</small></div>
+          <div class="bolha" data-mostra="pergunta:pedido"><p>O <b>Ticket</b> passa, sim! 👍</p><p>🧾 <b>Confere o seu pedido:</b> … 💳 <b>Pagamento</b>: Vale-refeição (maquininha)</p><small>19:40</small></div>
+        </div>
+      </div></div>
+    </article>
+
+    <article class="caso">
+      <h2><span class="n">2</span> O que o atendente lê</h2>
+      <div class="ler" data-mostra="pergunta:passa|naopassa|pedido">
+        <h3>Na busca da loja (entrega)</h3>
+        <ul><li>Vale-refeição: Alelo, Ticket, VR, Ben</li><li>Cartão de crédito: Visa, Mastercard, Elo, Hipercard</li><li>Cartão de débito: Visa, Mastercard, Elo</li></ul>
+      </div>
+      <div class="ler" data-mostra="pergunta:semlista">
+        <h3>Na busca da loja (entrega)</h3>
+        <ul><li>Vale-refeição: não informado</li><li>Cartão de crédito: não informado</li><li>Cartão de débito: não informado</li></ul>
+      </div>
+      <div class="ler" data-mostra="pergunta:cartao">
+        <h3>Na busca da loja (entrega)</h3>
+        <ul><li>Cartão de crédito: Visa, Mastercard, Elo, Hipercard</li><li>Cartão de débito: Visa, Mastercard, Elo</li><li>Vale-refeição: Alelo, Ticket, VR, Ben</li></ul>
+      </div>
+      <p class="leg" data-mostra="pergunta:passa">Na lista → "passa". O nome confere sem acento e sem maiúscula.</p>
+      <p class="leg" data-mostra="pergunta:naopassa">Fora da lista, com a lista preenchida → "não passa", com as que passam e as outras formas. O nome antigo (Sodexo) confere com o novo (Pluxee).</p>
+      <p class="leg" data-mostra="pergunta:semlista">Lista vazia = não informado. Ele não diz "passa" nem "não passa"; oferece as formas e chama a equipe só se o cliente quiser (BP-5).</p>
+      <p class="leg" data-mostra="pergunta:cartao">Crédito e débito são formas separadas no cadastro, cada uma com a sua lista. Sem o cliente dizer qual, ele responde pelas duas.</p>
+      <p class="leg" data-mostra="pergunta:pedido">No meio do pedido, a confirmação da bandeira não muda nada: a forma no pedido e na via continua "Vale-refeição (maquininha)" (BP-6).</p>
+    </article>
+  </div>
+</section>
+
+<!-- ═════════════ 4. NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <h1 id="t-notas">Notas e decisões</h1>
+  <div class="notas">
+    <p>A proposta (c) da 11ª rodada da avaliação do atendente (o dono, 03/12/2026: "2 pode"). As decisões estão abaixo, com a recomendada primeiro.</p>
+
+    <h2>Decisões (a recomendada primeiro)</h2>
+    <div class="dec"><h3>BP-1 · Onde a loja informa as bandeiras</h3><ol>
+      <li>Na tela que já existe (Cadastros › Formas de pagamento › "Bandeiras aceitas"), na coluna que já existe. Um lugar só para a loja e para o atendente <span class="rec">recomendada</span></li>
+      <li>Numa lista nova, nos ajustes do atendente.</li></ol></div>
+    <div class="dec"><h3>BP-2 · O vale ganha a lista</h3><ol>
+      <li>O tipo "Vale" mostra as bandeiras mais comuns: Alelo, Pluxee (antiga Sodexo), Ticket, VR, Ben, Caju, Flash, iFood Benefícios, Swile e VeroCard <span class="rec">recomendada</span> <span class="conf">[confirmar a lista]</span></li>
+      <li>O vale fica sem lista, só com "outra bandeira".</li></ol></div>
+    <div class="dec"><h3>BP-3 · "＋ Outra bandeira"</h3><ol>
+      <li>No cartão e no vale: até 30 letras e até 30 bandeiras por forma. A repetida é recusada, sem contar acento e maiúscula. O servidor confere o mesmo, antes de gravar <span class="rec">recomendada</span></li>
+      <li>Só as bandeiras fixas.</li></ol></div>
+    <div class="dec"><h3>BP-4 · Quais formas o atendente lê</h3><ol>
+      <li>As formas ativas que aceitam o tipo do pedido (Delivery para entrega, Retirada para retirada). Cartão de crédito e de débito valem para "Cartão na entrega/retirada"; Vale vale para "Vale-refeição". O nome confere sem acento e sem maiúscula, e os nomes antigos conferem com os novos (Sodexo → Pluxee) <span class="rec">recomendada</span></li>
+      <li>Só as que estão marcadas "Mostrar no cardápio digital" (hoje nenhuma está, então ninguém teria lista).</li></ol></div>
+    <div class="dec"><h3>BP-5 · A loja sem nenhuma bandeira marcada</h3><ol>
+      <li>"Não tenho essa informação": oferece as formas que a loja aceita e chama a equipe só se o cliente quiser <span class="rec">recomendada</span></li>
+      <li>Passa direto para a equipe.</li></ol></div>
+    <div class="dec"><h3>BP-6 · O pedido e a via</h3><ol>
+      <li>Não mudam: a forma continua "Vale-refeição (maquininha)" ou "Cartão na entrega". A bandeira dita na conversa não é gravada <span class="rec">recomendada</span></li>
+      <li>Anotar a bandeira na via ("VALE: TICKET"), para o entregador levar a maquininha certa.</li></ol></div>
+    <div class="dec"><h3>BP-7 · O cardápio online</h3><ol>
+      <li>Não muda nesta versão; a lista serve ao atendente e à tela <span class="rec">recomendada</span></li>
+      <li>Mostrar as bandeiras no fechamento do cardápio, embaixo da forma escolhida.</li></ol></div>
+
+    <h2>O plano</h2>
+    <div class="pr"><h3>B1 · O servidor e o atendente</h3><ul>
+      <li>A busca do atendente traz as bandeiras de cada forma ativa do tipo do pedido (BP-4), com "não informado" na lista vazia.</li>
+      <li>A regra "passa / não passa / não informado" fica no servidor, com os nomes antigos. A instrução manda usar só a lista, sem escrever nela a frase proibida.</li>
+      <li>O salvar da forma confere "outra bandeira" (BP-3) no DTO, antes de gravar.</li></ul>
+      <span class="zip">sem migration (a coluna <code>forma_pagamento.bandeiras</code> já existe) · o atendente roda só na nuvem</span></div>
+    <div class="pr"><h3>B2 · A tela</h3><ul>
+      <li>A lista do vale, o "＋ Outra bandeira" com o ✕, o "— (não informado)" na coluna e as duas dicas, na janela de editar de hoje.</li></ul>
+      <span class="zip">.zip (a tela também roda no servidor da loja) <span class="conf">[confirmar ao implementar]</span></span></div>
+  </div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const estado = { vista: 'achei', forma: 'vale', marcadas: 'algumas', outra: 'ok', pergunta: 'passa' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const b of document.querySelectorAll('[data-chip]')) b.setAttribute('aria-pressed', String(estado.marcadas === 'algumas' && b.dataset.chip === 'sim'));
+    for (const tr of document.querySelectorAll('tr[data-marca]')) tr.classList.toggle('marcada', tr.dataset.marca === estado.forma);
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>

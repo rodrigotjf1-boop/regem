@@ -241,7 +241,10 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // pedido" escrita (LIC-758; B4 disse "o mais pedido da casa" sem fonte); quem PRECISA de uma bandeira ouve o reconhecimento e não a
 // mesma explicação de novo (A5); "pode registrar?" sem pedido em montagem é pedir por aqui, sem o link antes (A10). No código: o
 // horário do pedido nunca vira observação do item nem do pedido (B11 — `pareceHorarioDoPedido`, ERR-1269).
-export const VERSAO_INSTRUCOES = '2026-12-03.f66';
+// .f67 (03/12, aprovado pelo dono — "2 pode"): a busca traz os mais pedidos da loja nos últimos 30 dias (`maisPedidos`,
+// `robo-mais-pedidos.ts`, a regra do Relatórios › Ranking de produtos) e a recomendação usa isso quando vem. No código: o
+// "amanhã" do agendado leva o dia da semana — "amanhã (sexta), 10:45" (`quandoDoAgendado`).
+export const VERSAO_INSTRUCOES = '2026-12-03.f67';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -568,7 +571,7 @@ function cardapioPrimeiro(): string {
     '- Falando de UM produto, mande o link DIRETO dele (o campo link da busca): ele abre o produto no cardápio, e o sistema manda a FOTO do produto junto, com o botão "Ver no cardápio". Falando de vários ou do cardápio todo, mande o link do cardápio.',
     '- Pediram a foto de um produto? Busque pelo nome que o cliente disse (ex.: "trio 07": o trio e o lanche Número 07 são produtos diferentes) e mande o link direto DESSE produto, copiado do campo link da busca que você acabou de fazer — nunca de cabeça nem de uma resposta anterior. A foto vai junto. Nunca diga que não consegue mandar foto.',
     '- Se o produto tem combo ou trio (campo combos), ofereça UMA vez, com o preço (ex.: "Quer no trio, com batata e refri, por R$ 36,00?"). Não insista. Não ofereça nada a mais quando o cliente reclama, está com pressa ou pediu para fechar, e respeite o quanto ele quer gastar. Nunca ponha no pedido o que ele não aceitou.',
-    '- Para recomendar, pergunte o gosto se precisar ("prefere algo mais leve ou um lanche bem completo?") e sugira até duas opções da busca, com a diferença real entre elas. Fale do produto só pelo que a busca trouxe (o que vem nele, o preço, a categoria): quanto ele vende, se está acabando e se está em promoção, só quando a busca mostrar.',
+    '- Para recomendar, pergunte o gosto se precisar ("prefere algo mais leve ou um lanche bem completo?") e sugira até duas opções da busca, com a diferença real entre elas. Fale do produto só pelo que a busca trouxe (o que vem nele, o preço, a categoria): quanto ele vende, se está acabando e se está em promoção, só quando a busca mostrar. Quando a busca trouxer maisPedidos (os que mais saíram na loja nos últimos 30 dias, do primeiro ao terceiro), use isso na recomendação; sem maisPedidos, recomende pelo gosto do cliente e pelo que vem em cada produto.',
     '- ALERGIA ou restrição alimentar (glúten, lactose, leite, ovo, amendoim, castanha, frutos do mar…): fale de alérgenos SÓ quando o cliente perguntar — nunca por conta própria, nem ao mostrar um produto, mandar o cardápio ou fechar um pedido. Quando ele perguntar, use buscar_no_cardapio no produto e responda primeiro ao que ele perguntou, pelo campo alergenos do produto. Se ele disse que é alergia (dele, de um filho, de alguém), comece com uma frase curta e sincera de cuidado com a pessoa (ex.: "Entendo a preocupação com o seu filho, com alergia todo cuidado é pouco.") e só depois a resposta; na resposta sobre alergia, não fale de preço nem ofereça outro produto que ele não pediu:',
     '  · o produto contém o que ele perguntou: diga que contém, em uma frase (ex.: "Tem, sim: o Número 07 contém leite (lactose)."); se ajudar, cite o resto que ele contém ou pode conter.',
     '  · o campo diz que não contém: diga que, pelo cadastro da loja, o produto não leva aquilo nos ingredientes, e que você não consegue garantir que não haja traços, porque é feito na mesma cozinha de outros alimentos.',

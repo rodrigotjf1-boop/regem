@@ -14,6 +14,7 @@ import {
   janelasDoDia,
   janelasMaisPerto,
   preparoDoTipo,
+  quandoDaCozinha,
   quandoDoAgendado,
   situacaoDoAgendadoParaOAtendente,
   trechosContinuos,
@@ -137,11 +138,28 @@ describe('pedido agendado: preparo e o texto ao cliente', () => {
     expect(emSaoPaulo(inicioDoPreparo(sp('2026-11-18T19:30'), 40)).hora).toBe('18:50');
   });
 
-  it('"hoje, 19:30", "amanhã, 20:00" e "sáb 21/11, 19:00", com o fim da janela', () => {
-    const agora = sp('2026-11-18T16:10');
+  it('"hoje, 19:30", "amanhã (quinta), 20:00" e "sáb 21/11, 19:00", com o fim da janela', () => {
+    const agora = sp('2026-11-18T16:10'); // quarta
     expect(quandoDoAgendado(sp('2026-11-18T19:30'), agora)).toEqual({ texto: 'hoje, 19:30', hora: '19:30', ate: '19:45' });
-    expect(quandoDoAgendado(sp('2026-11-19T20:00'), agora).texto).toBe('amanhã, 20:00');
+    // O "amanhã" leva o dia da semana (o dono, 03/12/2026 — B11 da 11ª rodada: "amanhã" sozinho confundia quem disse "sexta").
+    expect(quandoDoAgendado(sp('2026-11-19T20:00'), agora).texto).toBe('amanhã (quinta), 20:00');
     expect(quandoDoAgendado(sp('2026-11-21T19:00'), agora).texto).toBe('sáb 21/11, 19:00');
+    // Sábado → domingo, com o acento e sem "-feira".
+    expect(quandoDoAgendado(sp('2026-11-22T12:00'), sp('2026-11-21T09:00')).texto).toBe('amanhã (domingo), 12:00');
+    expect(quandoDoAgendado(sp('2026-11-21T12:00'), sp('2026-11-20T09:00')).texto).toBe('amanhã (sábado), 12:00');
+  });
+
+  it('a hora da cozinha logo depois do horário do pedido: sem repetir o dia da semana', () => {
+    const agora = sp('2026-11-18T16:10');
+    expect(quandoDaCozinha(sp('2026-11-18T18:50'), agora)).toBe('hoje às 18:50');
+    expect(quandoDaCozinha(sp('2026-11-19T11:20'), agora)).toBe('amanhã às 11:20');
+    expect(quandoDaCozinha(sp('2026-11-21T18:30'), agora)).toBe('sáb 21/11 às 18:30');
+  });
+
+  it('o texto do agendado lido de volta (a IA repete o que o Regem disse): "amanhã" vence o dia da semana', () => {
+    const agora = sp('2026-11-18T16:10');
+    expect(horarioDoTexto(quandoDoAgendado(sp('2026-11-19T20:00'), agora).texto, agora)).toEqual({ valor: '2026-11-19T20:00' });
+    expect(horarioDoTexto('amanhã (quinta), 20:00', agora)).toEqual({ valor: '2026-11-19T20:00' });
   });
 });
 

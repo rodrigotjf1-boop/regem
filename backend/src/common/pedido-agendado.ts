@@ -237,18 +237,32 @@ export function conferirHorario(p: {
 }
 
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const SEMANA_POR_EXTENSO = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 
 /**
- * Como o horário agendado aparece para o cliente: "hoje, 19:30", "amanhã, 19:30" ou "sáb 22/11, 19:30", com a hora e o
- * fim da janela ("19:45").
+ * Como o horário agendado aparece para o cliente: "hoje, 19:30", "amanhã (sexta), 19:30" ou "sáb 22/11, 19:30", com a hora
+ * e o fim da janela ("19:45"). O "amanhã" leva o dia da semana (o dono, 03/12/2026 — a 11ª rodada da avaliação, B11: o
+ * cliente disse "sexta" e o resumo dizia só "amanhã"; a juíza achou confuso). O `horarioDoTexto` lê de volta: "amanhã" vence.
  */
 export function quandoDoAgendado(agendamento: Date, agora: Date = new Date()): { texto: string; hora: string; ate: string } {
   const sp = emSaoPaulo(agendamento);
   const hoje = emSaoPaulo(agora).dia;
   const ate = emSaoPaulo(new Date(agendamento.getTime() + JANELA_MIN * MIN)).hora;
   const dia =
-    sp.dia === hoje ? 'hoje' : sp.dia === somarDiasAoDia(hoje, 1) ? 'amanhã' : `${SEMANA[sp.semana]} ${sp.dia.slice(8, 10)}/${sp.dia.slice(5, 7)}`;
+    sp.dia === hoje
+      ? 'hoje'
+      : sp.dia === somarDiasAoDia(hoje, 1)
+        ? `amanhã (${SEMANA_POR_EXTENSO[sp.semana]})`
+        : `${SEMANA[sp.semana]} ${sp.dia.slice(8, 10)}/${sp.dia.slice(5, 7)}`;
   return { texto: `${dia}, ${sp.hora}`, hora: sp.hora, ate };
+}
+
+/**
+ * A hora em que a cozinha começa, dita logo depois do horário do pedido: "hoje às 18:50", "amanhã às 10:25" (sem repetir o dia
+ * da semana que o horário do pedido acabou de dizer) ou "sáb 21/11 às 19:00".
+ */
+export function quandoDaCozinha(comeca: Date, agora: Date = new Date()): string {
+  return quandoDoAgendado(comeca, agora).texto.replace(/ \([^)]*\)/, '').replace(', ', ' às ');
 }
 
 /**
@@ -507,6 +521,6 @@ export function situacaoDoAgendadoParaOAtendente(
   if (agora.getTime() >= comeca.getTime())
     return p.status === 'confirmado' ? `Seu pedido agendado para ${quando} está EM PRODUÇÃO. 👨‍🍳` : `Seu pedido agendado para ${quando} entra em preparo já já.`;
   const aceito = p.status === 'confirmado' ? ' e a loja já aceitou' : '';
-  const cozinha = quandoDoAgendado(comeca, agora).texto.replace(', ', ' às ');
+  const cozinha = quandoDaCozinha(comeca, agora);
   return `Seu pedido está AGENDADO para ${quando}${aceito}. Ainda não está em produção: a cozinha começa ${cozinha}, e até lá o horário pode mudar.`;
 }

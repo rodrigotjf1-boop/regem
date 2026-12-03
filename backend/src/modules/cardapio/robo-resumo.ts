@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { paraCentavos, paraReais } from '../../util/dinheiro';
-import { inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
+import { inicioDoPreparo, preparoDoTipo, quandoDaCozinha, quandoDoAgendado } from '../../common/pedido-agendado';
 import { reais } from './robo-consultas';
 
 // O RESUMO DO PEDIDO REGISTRADO PELO ROBÔ (Fase 5, F4 — pedido do dono de 30/10/2026): o texto que o cliente recebe no
@@ -43,7 +43,7 @@ export type ParaConferir = {
   trocoPara: number | null;
   semTroco: boolean;
   observacao: string | null;
-  /** Pedido agendado (D4c): "amanhã, 19:30" — a linha "🕒 Agendado para" no resumo. */
+  /** Pedido agendado (D4c): "amanhã (sexta), 19:30" — a linha "🕒 Agendado para" no resumo. */
   agendadoPara?: string | null;
 };
 
@@ -221,7 +221,7 @@ function agendadoDoResumo(
   const comeca = inicioDoPreparo(ag, preparoDoTipo({ tempoEntregaMin: tempoMin, tempoRetiradaMin: tempoMin }, ped?.tipo));
   if (status === 'confirmado' && agora.getTime() >= comeca.getTime()) return null; // a cozinha já começou: vale o de sempre
   if (status === 'confirmado') {
-    const cozinha = quandoDoAgendado(comeca, agora).texto.replace(', ', ' às ');
+    const cozinha = quandoDaCozinha(comeca, agora);
     return {
       quando,
       linhaFinal: `📅 *Seu pedido está agendado para ${quando}!* A loja já aceitou, e a cozinha começa a preparar ${cozinha}.`,
