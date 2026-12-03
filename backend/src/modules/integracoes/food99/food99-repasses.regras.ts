@@ -100,6 +100,39 @@ export function lerJsonDa99(txt: string): any {
   } as any);
 }
 
+/**
+ * A FORMA de uma resposta da 99 para o diagnóstico do erro de formato (ERR-1246): as chaves e o tipo de cada uma, dois
+ * níveis, sem nenhum valor — só o `errmsg`, que é texto da 99. Ex.: `{errno:number, errmsg:"success", data:{data:null,
+ * total_num:number}}`. A doc se contradiz sobre o envelope (a tabela põe a lista no corpo; o exemplo, dentro de `data`).
+ */
+export function formaDaResposta(j: unknown, nivel = 0): string {
+  const tipo = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? `array(${v.length})` : typeof v);
+  if (j === null || typeof j !== 'object' || Array.isArray(j)) return tipo(j);
+  const partes = Object.entries(j as Record<string, unknown>)
+    .slice(0, 12)
+    .map(([k, v]) => {
+      if (nivel === 0 && k === 'errmsg' && typeof v === 'string') return `errmsg:${JSON.stringify(v.slice(0, 60))}`;
+      if (v && typeof v === 'object' && !Array.isArray(v) && nivel < 1) return `${k}:${formaDaResposta(v, nivel + 1)}`;
+      return `${k}:${tipo(v)}`;
+    });
+  return `{${partes.join(', ')}}`;
+}
+
+/**
+ * A lista de uma página da 99, nas duas formas que a doc mostra (dentro de `data` ou no corpo). Sem a lista, só vale VAZIA
+ * quando o total vem ESCRITO zero (`total_num: 0`): campo ausente nunca vale zero (V20, ERR-748). O resto é `null` — erro de
+ * formato, com a forma da resposta no motivo.
+ */
+export function listaDaPagina(j: any): { lista: unknown[]; paginas: number } | null {
+  const d = j?.data && typeof j.data === 'object' && !Array.isArray(j.data) ? j.data : j;
+  const paginas = Number(d?.total_page);
+  const total = d?.total_num;
+  if (Array.isArray(d?.data)) return { lista: d.data, paginas: Number.isFinite(paginas) && paginas >= 0 ? paginas : 0 };
+  const totalEscritoZero = (typeof total === 'number' || (typeof total === 'string' && total.trim() !== '')) && Number(total) === 0;
+  if ((d?.data === null || d?.data === undefined) && totalEscritoZero) return { lista: [], paginas: 0 };
+  return null;
+}
+
 export interface LinhaDaFatura {
   chave: string;
   pedido99: string | null;

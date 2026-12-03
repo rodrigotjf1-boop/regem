@@ -2,10 +2,12 @@ import {
   centavos,
   diaDe,
   esperaDepoisDaFalha,
+  formaDaResposta,
   instanteDe,
   janelas,
   lerJsonDa99,
   linhasDaFatura,
+  listaDaPagina,
   paraDaApi,
   partesDoRepasse,
   primeiroDiaDasFaturas,
@@ -17,6 +19,31 @@ import {
 // Os repasses da 99 pela Financial API (R4a, mig 549): as regras sem banco e sem rede. Os exemplos vêm da doc da 99 (Get Shop
 // Bill Detail e Get Shop Bill Week, lidas em 03/12/2026).
 describe('repasses da 99 — regras', () => {
+  // ERR-1246: a lista vazia e o diagnóstico do formato.
+  it('listaDaPagina: dentro de "data" ou no corpo; vazia só com o total ESCRITO zero', () => {
+    expect(listaDaPagina({ errno: 0, data: { data: [1], total_num: 1, total_page: 1 } })).toEqual({ lista: [1], paginas: 1 });
+    expect(listaDaPagina({ errno: 0, data: [2], total_num: 1, total_page: 1 })).toEqual({ lista: [2], paginas: 1 });
+    expect(listaDaPagina({ errno: 0, data: { data: null, total_num: 0 } })).toEqual({ lista: [], paginas: 0 });
+    expect(listaDaPagina({ errno: 0, data: { total_num: '0' } })).toEqual({ lista: [], paginas: 0 });
+    expect(listaDaPagina({ errno: 0, data: null, total_num: 0 })).toEqual({ lista: [], paginas: 0 });
+    // Campo ausente nunca vale zero (V20): sem o total, ou o total nulo/vazio/maior que zero, é erro de formato.
+    expect(listaDaPagina({ errno: 0, data: null })).toBeNull();
+    expect(listaDaPagina({ errno: 0, data: { data: null } })).toBeNull();
+    expect(listaDaPagina({ errno: 0, data: { data: null, total_num: null } })).toBeNull();
+    expect(listaDaPagina({ errno: 0, data: { data: null, total_num: '' } })).toBeNull();
+    expect(listaDaPagina({ errno: 0, data: { data: null, total_num: 3 } })).toBeNull();
+    expect(listaDaPagina({ errno: 0, data: { list: [1], total_num: 1 } })).toBeNull();
+  });
+
+  it('formaDaResposta: chaves e tipos em dois níveis, nenhum valor (só o errmsg da 99)', () => {
+    expect(formaDaResposta({ errno: 0, errmsg: 'success', data: { data: null, total_num: 0, extra: { a: 'x' } } })).toBe(
+      '{errno:number, errmsg:"success", data:{data:null, total_num:number, extra:object}}',
+    );
+    expect(formaDaResposta({ data: [{ cnpj: '60.112.920/0001-23' }], nome: 'Loja' })).toBe('{data:array(1), nome:string}');
+    expect(formaDaResposta(null)).toBe('null');
+    expect(formaDaResposta('texto')).toBe('string');
+  });
+
   it('centavos: inteiro (ou inteiro em texto); fração, vazio e número grande demais = nulo', () => {
     expect(centavos(-14900)).toBe(-14900);
     expect(centavos('595')).toBe(595);
