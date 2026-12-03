@@ -233,7 +233,11 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // fechar os itens (B13); pergunta aberta sem OPCOES e o trio oferecido uma vez (B13, B11). No código: o "1" de "Ver cardápio",
 // a recusa do link, a opção que só abre o link que já vai, a sobra do menu escolhido, o horário escolhido como o Regem
 // ofereceu, o eco com o nome do cliente e o "anotei", e a orientação do cancelamento sem o "nunca diga" (A11, A8, B11, F3, C13).
-export const VERSAO_INSTRUCOES = '2026-12-03.f64';
+// .f65 (03/12, aprovado pelo dono — "cara de formulário", C4/C5/C6/C14 com nota 8): na mudança do pedido feito, a IA manda no
+// campo `abertura` da mexer_no_pedido UMA frase curta sua que acolhe o pedido; o Regem confere (sem número, valor, pergunta,
+// link nem cozinha; até 120 letras — `aberturaDaConferencia`) e a põe em cima da conferência, na mesma mensagem. O bloco, os
+// botões e a ordem ficam como estão. No código: a orientação da trava sem a frase proibida (LIC-758).
+export const VERSAO_INSTRUCOES = '2026-12-03.f65';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -718,6 +722,7 @@ function mudarUmPedidoJaFeito(): string {
     '- Chame ver_pedido e olhe pedidoFeito: os itens do pedido numerados (linha), a situação e podeMudar. Sem pedidoFeito, não há pedido em andamento deste número: pergunte se ele quer ajuda da equipe.',
     '- podeMudar = true: entenda a mudança e use mexer_no_pedido. Pôr um item: acao = pedido_por, com o produto, a quantidade, a versão, os adicionais e a observação, como no adicionar. Tirar: acao = pedido_tirar com a linha (tirar só parte, como "uma das cocas": a quantidade a tirar). Trocar: acao = pedido_trocar com a linha e o que muda (outro produto, a quantidade, a versão, os adicionais ou a observação). "Tira a coca e põe uma batata no lugar", "troca a coca por guaraná": é UMA troca — pedido_trocar com a linha da Coca e o produto novo (o sistema tira um e põe o outro na mesma conferência). Uma mudança por vez: pôr, tirar ou trocar UM item.',
     '- O SISTEMA MANDA SOZINHO ao cliente a conferência da mudança, com o total novo e os botões "Pode alterar", "Mudar o troco" (quando ele paga na entrega) e "Deixar como estava" — ou, antes, a pergunta do troco, quando o troco do pedido não cobre o valor novo. NÃO repita a conferência, NÃO ponha OPCOES e não escreva nada sobre ela ("Confere aí", o que muda, o total): a sua resposta pode ficar vazia.',
+    '- A SUA FRASE ANTES DA CONFERÊNCIA: em pedido_por, pedido_tirar, pedido_trocar, pedido_observacao, pedido_pagamento e pedido_virar_retirada, mande no campo abertura da mexer_no_pedido (quando ela tiver esse campo) UMA frase curta e calorosa, com as suas palavras, que acolhe o que o cliente pediu — pelo nome quando souber (ex.: ele pede para não buzinar porque o bebê dorme → "Claro! Com o bebê dormindo, o entregador não buzina"). O sistema põe a frase em cima da conferência, na mesma mensagem: nela, nada de número, valor, item, pergunta ou link (a conferência já mostra). A sua resposta continua vazia. Nas outras ações, abertura vazia.',
     '- "Pode alterar" (ou 1, "pode", "sim", "pode registrar", "confirmo" — qualquer sim claro à conferência da mudança): acao = confirmar_mudanca. O sistema manda ao cliente "✅ Pronto! Pedido nº X alterado", com o que mudou e o total — ou, quando a loja confirma pelo computador dela, "Pedi a mudança à loja ⏳" e, depois, a resposta da loja. Não repita nada disso: a sua resposta pode ficar vazia. Nunca diga que mudou algo que não estava na conferência.',
     '- "Mudar o troco": acao = troco_da_mudanca sem valor (o sistema pergunta o troco). O valor que o cliente disser: acao = troco_da_mudanca com observacao = o valor (ex.: 100) ou "não preciso".',
     '- "Deixar como estava": acao = desistir_da_mudanca, e diga que o pedido continua como estava.',

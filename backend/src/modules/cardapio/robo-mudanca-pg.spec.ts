@@ -1110,8 +1110,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const c = await l.ctx();
       const r: any = await roboComTrava.mexerNosItens(c, { acao: 'pedido_por', produto: 'batata' });
       expect(r).toMatchObject({ ok: true, feito: 'conferência da mudança enviada', proximo: { campo: 'confirmar_mudanca' } });
-      // A IA ouve que o Regem PEDIU — nunca que a cozinha parou (TR-8).
-      expect(r.proximo.pergunta).toContain('nunca diga que a cozinha parou');
+      // A IA ouve que o Regem PEDIU (TR-8) — sem a frase proibida escrita na orientação (LIC-758).
+      expect(r.proximo.pergunta).toContain('PEDIU para a cozinha segurar');
+      expect(r.proximo.pergunta).not.toContain('cozinha parou');
       const [t] = await travaDe(p.id);
       expect(t).toMatchObject({ situacao: 'ativa', quer: '➕ 1 Batata de teste — R$ 12,00' });
       const minutos = (new Date(t.ate).getTime() - Date.now()) / 60_000;
@@ -1325,7 +1326,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(r.mensagem).toContain('já saiu para entrega');
       r = await roboCancela.mexerNosItens(c, { acao: 'cancelar_pedido_feito', observacao: 'Não vou receber' });
       expect(r).toMatchObject({ ok: true, emRota: true, avisouEntregador: false, chamouEquipe: true });
-      expect(r.orientacao).toContain('Não diga que avisou o entregador');
+      // Quem avisa o entregador é a equipe — sem a frase proibida escrita na orientação (LIC-758, .f65).
+      expect(r.orientacao).toBe('Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui.');
+      expect(r.orientacao).not.toMatch(/não diga/i);
       expect(await casos(p.id)).toEqual([expect.objectContaining({ tipo: 'cancelamento', prioridade: 'urgente' })]);
       expect(await situacao(p.id)).toBe('despachado'); // em rota, quem cancela é a equipe
     });
@@ -2087,6 +2090,53 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       await expect(cardapio.trocarPixPelaEntrega(l.t, aceito.id, { parcelas: [{ forma: 'entrega', meio: 'cartao' }] })).rejects.toMatchObject({
         response: { code: 'PIX_NAO_AGUARDA' },
       });
+    });
+  });
+
+  // "Cara de formulário" (C4/C5/C6/C14 com nota 8 na 10ª rodada): o dono aprovou em 03/12/2026 a frase curta da IA em cima da
+  // conferência da mudança — o bloco, os botões e a ordem ficam como estão.
+  describe('a frase da IA antes da conferência da mudança (abertura)', () => {
+    it('vai em cima do bloco, na mesma mensagem, e o jaMandou a leva; com valor, o bloco sai sozinho; o passo seguinte não a repete', async () => {
+      const l = await loja();
+      await pedidoAceito(l); // R$ 45 em dinheiro, troco para R$ 50
+      const c = await l.ctx();
+      const bloco = ['Mudança no pedido nº 57', '📝 Para o entregador: não buzinar, bebê dormindo', 'Total: R$ 45,00 (não muda)', '', 'Confere a mudança 👇'].join('\n');
+
+      // A observação para o entregador: a frase (espaços e quebras juntados) + uma linha em branco + o bloco de sempre.
+      let r: any = await roboComTrava.mexerNosItens(c, {
+        acao: 'pedido_observacao',
+        observacao: 'não buzinar, bebê dormindo',
+        abertura: '  Claro, Ana!\nCom o bebê dormindo, o entregador não buzina ',
+      });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca', opcoes: ['Pode alterar', 'Deixar como estava'] } });
+      expect(ultimo().texto).toBe(`Claro, Ana! Com o bebê dormindo, o entregador não buzina\n\n${bloco}`);
+      // O eco: o que a IA repetir da frase sai da resposta dela (tirarOEcoDoPasso lê o jaMandou).
+      expect(r.jaMandou).toBe(ultimo().texto);
+
+      // A frase com valor não passa: o bloco vai sozinho, como antes.
+      await roboComTrava.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar, bebê dormindo', abertura: 'Claro! Continua R$ 45,00' });
+      expect(ultimo().texto).toBe(bloco);
+      expect(r.jaMandou).toBe(bloco);
+
+      // Pôr um item que passa do troco: a frase vai em cima da PERGUNTA do troco (a primeira mensagem da mudança)...
+      await roboComTrava.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_por', produto: 'batata', abertura: 'Boa escolha, Ana!' });
+      expect(r).toMatchObject({ ok: true, feito: 'pergunta do troco da mudança enviada' });
+      expect(ultimo().texto.startsWith('Boa escolha, Ana!\n\nMudança no pedido nº 57\n➕ 1 Batata de teste — R$ 12,00')).toBe(true);
+      // ...e a conferência que vem depois do troco sai sem frase (troco_da_mudanca não leva abertura, mesmo que a IA mande).
+      r = await roboComTrava.mexerNosItens(c, { acao: 'troco_da_mudanca', observacao: '100', abertura: 'Perfeito, Ana!' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da mudança enviada' });
+      expect(ultimo().texto.startsWith('Mudança no pedido nº 57\n➕ 1 Batata de teste — R$ 12,00')).toBe(true);
+      expect(ultimo().texto).not.toContain('Perfeito');
+
+      // A forma de pagar na porta: a mesma frase em cima da conferência da forma.
+      await roboComTrava.mexerNosItens(c, { acao: 'desistir_da_mudanca' });
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão', abertura: 'Sem problema, Ana!' });
+      expect(r).toMatchObject({ ok: true, feito: 'conferência da forma de pagamento enviada' });
+      expect(ultimo().texto.startsWith('Sem problema, Ana!\n\n')).toBe(true);
+      expect(ultimo().texto).toContain('💳 Pagamento: Dinheiro (troco para R$ 50,00) → Cartão (maquininha)');
+      expect(r.jaMandou).toBe(ultimo().texto);
     });
   });
 });

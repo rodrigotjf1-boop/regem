@@ -40,6 +40,11 @@
   (1000) a "Promoção não listada pela 99 (tipo 1000)". A 548 troca o texto nos pedidos de antes, na nuvem; eles descem ao
   servidor da loja pela sincronização (a data anda). O valor e quem paga não mudam. Vai no `.zip` sem efeito na loja (o
   adaptador da 99 só roda na nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a frase antes da conferência da mudança (03/12; aprovada pelo dono; sem migration; instruções .f65;
+  ERR-1267).** A IA escreve uma frase curta que o Regem confere e põe em cima da conferência da mudança do pedido feito, na
+  mesma mensagem; o bloco, os botões e a ordem não mudam. Três orientações que vão junto do dado (a trava, o agendar e o
+  cancelamento em rota) dizem só o que fazer. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da
+  loja — `AtendenteService.onApplicationBootstrap`; sem o campo, como no n8n, o bloco sai como antes). **Não pede `.exe` nem APK.**
 - **Atendente — a 10ª rodada da avaliação (03/12; sem migration; instruções .f64; ERR-1256 a ERR-1262).** O número que escolhe
   uma opção vai às regras do envio e ao `mexer_no_pedido` (o horário como o Regem ofereceu); a sobra do menu e as opções sem
   sentido saem; a recusa do link vale pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no

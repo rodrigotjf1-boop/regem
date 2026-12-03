@@ -161,6 +161,9 @@ import {
   textoDoFeitoDaForma,
   textoDoPixNaTroca,
   textoDoRecadoDaForma,
+  ACOES_COM_ABERTURA,
+  aberturaDaConferencia,
+  comAbertura,
 } from './robo-mudanca';
 import { textoDoPix } from './adicional-pix';
 import { AdicionalPixService } from './adicional-pix.service';
@@ -223,7 +226,8 @@ const porPonto = (menu: any): boolean => menu?.loja?.areaModo === 'raio' || menu
 // registrar"). A escolha que completa um item vai para o item que esperava por ela (não abre um segundo trio), e "sem
 // troco" só vale como resposta à pergunta do troco.
 
-type Contexto = { token: string; cfg: any; conversa: Conversa };
+/** `abertura`: a frase da IA que vai antes da conferência da mudança (só nas ações de `ACOES_COM_ABERTURA`, já conferida). */
+type Contexto = { token: string; cfg: any; conversa: Conversa; abertura?: string | null };
 type Carrinho = typeof roboCarrinho.$inferSelect;
 type ClienteDaConversa = { id: string; nome: string | null; telefone: string | null; enderecos: any[]; ultimo: number | null } | null;
 type Recusa = { ok: false; motivo: string; mensagem: string; [k: string]: unknown };
@@ -242,9 +246,12 @@ function trocoPossivelNaPorta(ped: any): boolean {
   return pedeTroco(ped?.formaPagamento);
 }
 
-/** TR-8 (mig 517): o que a IA ouve quando a conferência saiu com a trava — "pedi", nunca "a cozinha parou". */
+/**
+ * TR-8 (mig 517): o que a IA ouve quando a conferência saiu com a trava — "pedi", nunca "a cozinha parou". Sem a frase proibida
+ * escrita (LIC-758: a orientação que vai junto do dado e traz "nunca diga X" faz a IA passar o X ao cliente — o C13 da 10ª rodada).
+ */
 const ORIENTACAO_DA_TRAVA =
-  'A mensagem do Regem já diz que ele PEDIU para a cozinha segurar o pedido enquanto o cliente confere: não repita e nunca diga que a cozinha parou ou que o pedido não sai.';
+  'A mensagem do Regem já diz que ele PEDIU para a cozinha segurar o pedido enquanto o cliente confere: não repita isso nem fale da cozinha.';
 const VALIDADE_DO_CARRINHO = sql`interval '12 hours'`;
 
 /** As formas do número no cadastro: com/sem o 55 e com/sem o nono dígito (a chave sempre tem o 9 — ERR-134). */
@@ -608,7 +615,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(menu?.loja?.agendado?.ativo && !agendamentoDoCarrinho(c)
         ? {
             comoAgendar:
-              'Se o cliente disser um horário para o pedido, mande mexer_no_pedido com acao = agendar e observacao = o horário como ele disse, AGORA, antes de responder sobre o horário — nunca diga que já passou, que a loja está fechada nele ou que é de manhã sem a resposta do sistema.',
+              // LIC-758 (.f65): a orientação diz o que fazer — sem as frases proibidas escritas, que a IA passava ao cliente.
+              'Se o cliente disser um horário para o pedido, mande mexer_no_pedido com acao = agendar e observacao = o horário como ele disse, AGORA, antes de responder sobre o horário: quem diz se o horário serve (e se é de dia ou de noite) é a resposta do sistema.',
           }
         : {}),
       ...(ultimo
@@ -1096,7 +1104,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       chamouEquipe: !!chamado,
       orientacao: avisou
         ? 'Diga que já avisou o entregador pelo app para ele não seguir à toa e que passou o cancelamento para a equipe da loja, que responde aqui.'
-        : 'Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui. Não diga que avisou o entregador.',
+        : // LIC-758 (.f65): sem o "não diga que avisou" — o avisouEntregador = false já está no dado.
+          'Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui.',
     };
   }
 
@@ -1119,10 +1128,22 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
 
   async mexerNosItens(
     ctx: Contexto,
-    dto: { acao?: string; produto?: string; versao?: string; adicionais?: unknown; tirarAdicionais?: unknown; quantidade?: unknown; observacao?: string; linha?: unknown },
+    dto: {
+      acao?: string;
+      produto?: string;
+      versao?: string;
+      adicionais?: unknown;
+      tirarAdicionais?: unknown;
+      quantidade?: unknown;
+      observacao?: string;
+      linha?: unknown;
+      abertura?: unknown;
+    },
   ) {
     const menu = await this.cardapio.menu(ctx.token);
     const acao = acaoDe(dto?.acao);
+    // A frase da IA antes da conferência (o dono, 03/12/2026): só nas mudanças que mandam a conferência nesta chamada.
+    if (ACOES_COM_ABERTURA.includes(acao)) ctx = { ...ctx, abertura: aberturaDaConferencia(dto?.abertura) };
     const obs = String(dto?.observacao ?? '').trim().slice(0, 140) || null;
     const produtos = new Map<string, any>((menu?.produtos ?? []).map((p: any) => [p.id, p]));
     const temLinha = Number(dto?.linha) > 0;
@@ -1777,7 +1798,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // TR-1: a cozinha segura o pedido enquanto o cliente confere (mig 517). TR-8: a IA não promete mais do que isso.
     // C9 (RE-7): a observação para o entregador não muda nada para a cozinha — sem trava.
     const linhaDaTrava = m.op.tipo === 'obs' ? '' : await this.travarPedido(ctx, f, m);
-    texto += linhaDaTrava;
+    texto = comAbertura(ctx.abertura, texto + linhaDaTrava);
     if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = perguntaTroco ? 'pergunta do troco da mudança enviada' : 'conferência da mudança enviada';
@@ -1819,7 +1840,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       );
     // TR-1: a cozinha segura o pedido enquanto o cliente confere (mig 517); com o Pix, até ele ser pago ou vencer.
     const linhaDaTrava = await this.travarPedido(ctx, f, m);
-    texto += linhaDaTrava;
+    texto = comAbertura(ctx.abertura, texto + linhaDaTrava);
     if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     return enviado
@@ -2668,6 +2689,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           ? { motivo: 'uma_por_vez', mensagem: `A mudança anterior do ${noPedido(m.numero)} ainda está com a loja: a confirmação chega aqui em instantes.`, chamaEquipe: false }
           : { motivo: 'mudanca_mudou', mensagem: 'A mudança mudou enquanto o cliente respondia: pergunte de novo o que ele quer mudar.', chamaEquipe: false },
       );
+    texto = comAbertura(ctx.abertura, texto);
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = novo.aguardaTroco ? 'pergunta do troco da forma de pagamento enviada' : 'conferência da forma de pagamento enviada';
     return enviado
