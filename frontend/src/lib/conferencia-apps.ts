@@ -4,7 +4,7 @@
 
 export type CanalConferido = 'ifood' | '99food';
 export type TipoConferido = 'item' | 'opcao';
-export type SituacaoConferida = 'soApp' | 'soRegem' | 'preco' | 'naoLiga' | 'igual' | 'ignorada';
+export type SituacaoConferida = 'soApp' | 'semMarca' | 'soRegem' | 'preco' | 'naoLiga' | 'igual' | 'ignorada';
 export type MotivoConferido =
   | 'semCodigo'
   | 'repetidoNoApp'
@@ -15,6 +15,7 @@ export type MotivoConferido =
   | 'precosDiferentesNosGrupos'
   | 'semPrecoNoApp'
   | 'publicadoPeloId'
+  | 'inativoNoRegem'
   | null;
 
 /** Uma linha da conferência (o servidor compara; a tela só mostra e filtra). */
@@ -29,7 +30,8 @@ export type LinhaConferida = {
   pausado: boolean | null;
   /** A foto no app (F6); `null` = sem foto lá; ausente = leitura antiga. */
   imagem?: string | null;
-  regem: { id: string; nome: string; preco: number | null; ativo: boolean } | null;
+  /** `esgotado`: pelo estoque nesta loja (só o produto; ausente = não está) — o diálogo do "Marcar" avisa. */
+  regem: { id: string; nome: string; preco: number | null; ativo: boolean; esgotado?: boolean } | null;
   ligaPeloId: boolean;
   situacao: SituacaoConferida;
   motivo: MotivoConferido;
@@ -75,17 +77,18 @@ export function listaE(nomes: string[]): string {
   return q.length > 1 ? `${q.slice(0, -1).join(', ')} e ${q[q.length - 1]}` : (q[0] ?? '');
 }
 
-/** As situações (fichas) de cada vista, na ordem do protótipo. "Só no Regem" só nos itens. */
+/** As situações (fichas) de cada vista, na ordem do protótipo. "Sem a marca" e "Só no Regem" só nos itens. */
 export function situacoesDa(canal: CanalConferido, tipo: TipoConferido): { k: SituacaoConferida; rotulo: string; tom?: 'aviso' | 'critico' }[] {
   const s: { k: SituacaoConferida; rotulo: string; tom?: 'aviso' | 'critico' }[] = [
     { k: 'soApp', rotulo: `Só ${APP[canal].no}`, tom: 'critico' },
+    { k: 'semMarca', rotulo: 'Sem a marca', tom: 'aviso' },
     { k: 'soRegem', rotulo: 'Só no Regem', tom: 'aviso' },
     { k: 'preco', rotulo: 'Preço diferente', tom: 'aviso' },
     { k: 'naoLiga', rotulo: 'Não dá para ligar', tom: 'critico' },
     { k: 'igual', rotulo: 'Iguais' },
     { k: 'ignorada', rotulo: 'Ignoradas' },
   ];
-  return tipo === 'item' ? s : s.filter((x) => x.k !== 'soRegem');
+  return tipo === 'item' ? s : s.filter((x) => x.k !== 'soRegem' && x.k !== 'semMarca');
 }
 
 /** O selo e a frase da situação da linha (as frases do protótipo). */
@@ -101,6 +104,15 @@ export function seloDa(l: LinhaConferida, canal: CanalConferido): { tom: 'ok' | 
           l.tipo === 'item'
             ? `Item sem produto no Regem com este código: ${venda} não baixa o estoque.`
             : 'Complemento sem opção no Regem com este código: não é cobrado nem baixa o estoque pelo Regem.',
+      };
+    case 'semMarca':
+      return {
+        tom: 'aviso',
+        rotulo: 'Sem a marca',
+        frase:
+          l.motivo === 'inativoNoRegem'
+            ? `Está ${a.no} com o código ${l.pdv}, mas o produto está inativo no Regem: ative o produto antes de marcar "${a.marca}".`
+            : `Está ${a.no} com o código ${l.pdv}, mas no Regem não está marcado "${a.marca}": o preço e a pausa que você muda no Regem não vão ${a.ao}.`,
       };
     case 'soRegem':
       return {
@@ -155,6 +167,20 @@ export function seloDa(l: LinhaConferida, canal: CanalConferido): { tom: 'ok' | 
 /** Entra no "Usar os preços do app (N)": preço diferente, preenchido no Regem e UM preço no app (decisão 3 do protótipo). */
 export const entraNoUsarEmMassa = (l: LinhaConferida) =>
   l.situacao === 'preco' && l.motivo === 'precoDiferente' && l.regem?.preco != null && l.precos.length === 1;
+
+/** Entra no "Marcar os que batem pelo código" (MP-1, MP-5): "sem a marca" com o produto ativo no Regem. */
+export const entraNoMarcar = (l: LinhaConferida) => l.tipo === 'item' && l.situacao === 'semMarca' && l.motivo !== 'inativoNoRegem' && !!l.regem && !!l.pdv;
+
+/**
+ * O que a marcação faz com o produto (o diálogo e o aviso da linha — MP-2 a MP-4): o preço que vem e a pausa que vem.
+ * `esgotadoNoAr`: esgotado pelo estoque no Regem e no ar no app — marcar não pausa lá agora (o aviso do diálogo).
+ */
+export function efeitoDeMarcar(l: LinhaConferida): { preco: 'vem' | 'fica' | 'igual' | 'branco'; pausado: boolean; esgotadoNoAr: boolean } {
+  const r = l.regem?.preco ?? null;
+  const preco =
+    r == null ? (l.precos.length === 1 ? 'vem' : 'branco') : l.precos.length === 1 && Math.round(l.precos[0] * 100) === Math.round(r * 100) ? 'igual' : 'fica';
+  return { preco, pausado: l.pausado === true, esgotadoNoAr: l.regem?.esgotado === true && l.pausado !== true };
+}
 
 /** A busca: nome no app, código e nome no Regem, sem acento nem caixa. */
 export function bateNaBusca(l: LinhaConferida, busca: string): boolean {

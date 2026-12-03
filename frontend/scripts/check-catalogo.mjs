@@ -418,6 +418,30 @@ try {
     assert.match(cf.seloDa(L({ situacao: 'preco', motivo: 'semPrecoNoApp', precos: [] }), 'ifood').frase, /^iFood não informou o preço deste item · Regem R\$\s32,90$/);
     assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'semPrecoNoApp', precos: [] })), false);
   });
+  caso('conferência: "Sem a marca" — a frase, quem entra no "Marcar" e o que a marcação faz (protótipo regem-conferir-marcar-pelo-codigo)', () => {
+    const sem = (o) => L({ situacao: 'semMarca', regem: { id: 'p1', nome: 'X-Salada', preco: null, ativo: true }, ...o });
+    assert.equal(
+      cf.seloDa(sem({}), 'ifood').frase,
+      'Está no iFood com o código 2052, mas no Regem não está marcado "Está no iFood": o preço e a pausa que você muda no Regem não vão ao iFood.',
+    );
+    assert.equal(cf.seloDa(sem({ motivo: 'inativoNoRegem' }), '99food').frase, 'Está na 99 com o código 2052, mas o produto está inativo no Regem: ative o produto antes de marcar "Está na 99".');
+    assert.equal(cf.seloDa(sem({}), 'ifood').rotulo, 'Sem a marca');
+    // Entra: item "sem a marca" com produto ativo e código; o inativo, a opção e as outras situações não.
+    assert.equal(cf.entraNoMarcar(sem({})), true);
+    assert.equal(cf.entraNoMarcar(sem({ motivo: 'inativoNoRegem' })), false);
+    assert.equal(cf.entraNoMarcar(sem({ tipo: 'opcao' })), false);
+    assert.equal(cf.entraNoMarcar(sem({ pdv: null })), false);
+    assert.equal(cf.entraNoMarcar(L({ situacao: 'preco', motivo: 'precoDiferente' })), false);
+    assert.equal(cf.pendente(sem({})), true);
+    // O preço: em branco + um preço no app = vem; preenchido = fica (ou igual); vários preços no app = fica em branco.
+    assert.deepEqual(cf.efeitoDeMarcar(sem({ pausado: true })), { preco: 'vem', pausado: true, esgotadoNoAr: false });
+    assert.equal(cf.efeitoDeMarcar(sem({ precos: [22, 24] })).preco, 'branco');
+    assert.equal(cf.efeitoDeMarcar(sem({ regem: { id: 'p1', nome: 'X', preco: 32.9, ativo: true } })).preco, 'fica');
+    assert.equal(cf.efeitoDeMarcar(sem({ regem: { id: 'p1', nome: 'X', preco: 29.9, ativo: true } })).preco, 'igual');
+    // Esgotado no Regem e no ar no app: o diálogo avisa; pausado lá, não.
+    assert.equal(cf.efeitoDeMarcar(sem({ regem: { id: 'p1', nome: 'X', preco: null, ativo: true, esgotado: true } })).esgotadoNoAr, true);
+    assert.equal(cf.efeitoDeMarcar(sem({ pausado: true, regem: { id: 'p1', nome: 'X', preco: null, ativo: true, esgotado: true } })).esgotadoNoAr, false);
+  });
   caso('conferência: "Usar os preços do app" só leva preço diferente, preenchido no Regem e um preço só no app; a busca e as fichas', () => {
     assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'precoDiferente' })), true);
     assert.equal(cf.entraNoUsarEmMassa(L({ situacao: 'preco', motivo: 'semPrecoNoRegem', regem: { id: 'p1', nome: 'X', preco: null, ativo: true } })), false);
@@ -427,8 +451,8 @@ try {
     assert.equal(cf.bateNaBusca(L({}), '2052'), true);
     assert.equal(cf.bateNaBusca(L({ regem: { id: 'p', nome: 'Lanche da casa', preco: 1, ativo: true } }), 'casa'), true);
     assert.equal(cf.bateNaBusca(L({}), 'pizza'), false);
-    assert.deepEqual(cf.situacoesDa('ifood', 'item').map((s) => s.rotulo), ['Só no iFood', 'Só no Regem', 'Preço diferente', 'Não dá para ligar', 'Iguais', 'Ignoradas']);
-    assert.equal(cf.situacoesDa('99food', 'opcao').some((s) => s.k === 'soRegem'), false);
+    assert.deepEqual(cf.situacoesDa('ifood', 'item').map((s) => s.rotulo), ['Só no iFood', 'Sem a marca', 'Só no Regem', 'Preço diferente', 'Não dá para ligar', 'Iguais', 'Ignoradas']);
+    assert.equal(cf.situacoesDa('99food', 'opcao').some((s) => s.k === 'soRegem' || s.k === 'semMarca'), false);
     assert.equal(cf.pendente(L({ situacao: 'ignorada' })), false);
     assert.equal(cf.pendente(L({ situacao: 'soApp' })), true);
     assert.equal(cf.listaE(['A']), '"A"');
@@ -646,7 +670,7 @@ try {
   });
   caso('F7: ao editar, só o que a pessoa mudou — nada que a Gestão possa ter mudado no meio; os canais um por vez', () => {
     const lido = ov.estadoDeVenda({ disponivelBalcao: true, disponivelCardapio: false, noIfood: true, canaisPausados: ['gogem', 'ifood'] });
-    assert.deepEqual(lido, { disponivelBalcao: true, disponivelCardapio: false, noIfood: true, canaisPausados: ['gogem', 'ifood'] });
+    assert.deepEqual(lido, { disponivelBalcao: true, disponivelCardapio: false, noIfood: true, na99: false, canaisPausados: ['gogem', 'ifood'] });
     // Nada mexido: nada vai (nem a lista, nem os booleanos).
     assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido }, true), { patch: {}, canais: [] });
     // Despausou o iFood e pausou o Keeta; o totem (gogem) não aparece porque não mudou.
@@ -658,8 +682,13 @@ try {
     // "Está no iFood" mudado só vai com o iFood ligado.
     assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, noIfood: false }, true).patch, { noIfood: false });
     assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, noIfood: false }, false).patch, {});
+    // MP-11: "Está no cardápio da 99" mudado no editar só vai com a 99 ligada (o 4º argumento); sem mudar, nada vai.
+    assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, na99: true }, true, true).patch, { na99: true });
+    assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido, na99: true }, true).patch, {});
+    assert.deepEqual(ov.mudancasAoEditar(lido, { ...lido }, true, true), { patch: {}, canais: [] });
+    assert.equal(ov.estadoDeVenda({ na99: true }).na99, true);
     // Ausente = disponível; lista ausente = vazia.
-    assert.deepEqual(ov.estadoDeVenda({}), { disponivelBalcao: true, disponivelCardapio: true, noIfood: false, canaisPausados: [] });
+    assert.deepEqual(ov.estadoDeVenda({}), { disponivelBalcao: true, disponivelCardapio: true, noIfood: false, na99: false, canaisPausados: [] });
   });
   caso('INT-R2-10: a 99 pausou 1 de 4 — a frase dá os totais e manda exportar de novo; 4 de 4 é outra frase', () => {
     const base = { categorias: 2, produtos: 5, deFora: { semCodigo: 0, foraDa99: 1, indisponiveis: 3 } };

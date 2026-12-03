@@ -20,7 +20,7 @@ import { ConferirApps } from '@/components/catalogo/conferir-apps';
 import { TaxasEMargem } from '@/components/catalogo/taxas-e-margem';
 import { CalculadoraPreco, type ItemDaCalculadora } from '@/components/catalogo/calculadora-preco';
 import type { CanalCalc, RespostaDasTaxas } from '@/lib/calculadora-preco';
-import { fotosDoProduto, situacaoDaFoto, type FotosDaLoja } from '@/lib/conferencia-apps';
+import { APP, fotosDoProduto, quandoLido, situacaoDaFoto, type CanalConferido, type FotosDaLoja } from '@/lib/conferencia-apps';
 import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
@@ -53,6 +53,10 @@ export default function CatalogoPage() {
   // As abas do protótipo: "Produtos e preços" | "Conferir com os apps" (R3 F4a; a 2ª só com o direito ligado na empresa).
   const [aba, setAba] = useState<'produtos' | 'conferir'>('produtos');
   const [conferirLigada, setConferirLigada] = useState(false);
+  // O aviso dos produtos que estão no app pelo código, mas sem a marca "Está no <app>" (MP-10; pela última leitura) e o
+  // app que o "Resolver em 'Conferir com os apps'" abre.
+  const [semMarca, setSemMarca] = useState<Record<CanalConferido, { semMarca: number; lidoEm: string } | null> | null>(null);
+  const [canalConferir, setCanalConferir] = useState<CanalConferido | undefined>(undefined);
   // A calculadora de preço e as taxas da loja (R3 F5).
   const [taxas, setTaxas] = useState<RespostaDasTaxas | null>(null);
   const [abrirTaxasGaveta, setAbrirTaxasGaveta] = useState(false);
@@ -69,7 +73,7 @@ export default function CatalogoPage() {
     const minha = ++leitura.current; // só a leitura mais nova vale (V64)
     setErro('');
     try {
-      const [ps, cs, ifood, n99, conferir, fts] = await Promise.all([
+      const [ps, cs, ifood, n99, conferir, fts, sm] = await Promise.all([
         api.produtos(),
         api.produtoCategorias(),
         api.ifoodPeloOrzuni().catch(() => ({ ligado: false })),
@@ -77,6 +81,8 @@ export default function CatalogoPage() {
         api.conferenciaLigada().catch(() => ({ ligada: false })),
         // As fotos dos apps pela última leitura da conferência (R3 F6): sem a conferência (ou sem acesso), nada.
         api.conferenciaFotos().catch(() => null),
+        // O aviso "sem a marca" (não lê o app): sem a conferência, sem leitura ou sem acesso, o aviso não aparece.
+        api.conferenciaSemMarca().catch(() => null),
       ]);
       if (minha !== leitura.current) return;
       setProdutos(Array.isArray(ps) ? (ps as any[]) : []);
@@ -85,6 +91,7 @@ export default function CatalogoPage() {
       setCom99(n99?.ligado === true);
       setConferirLigada(conferir?.ligada === true);
       setFotos(fts);
+      setSemMarca(sm?.canais ?? null);
     } catch (e) {
       if (minha !== leitura.current) return;
       // Erro não é "nenhum produto": a tela diz que não leu e oferece de novo.
@@ -361,6 +368,8 @@ export default function CatalogoPage() {
               aria-controls={`painel-${k}`}
               onClick={() => {
                 setAba(k);
+                // A aba pelo clique abre a conferência como sempre (o app escolhido pelo aviso vale só pelo aviso).
+                if (k === 'conferir') setCanalConferir(undefined);
                 // Voltar a "Produtos e preços" relê a lista: o que a conferência mudou (preço, código, fotos lidas) aparece.
                 if (k === 'produtos' && aba !== 'produtos') void carregar();
               }}
@@ -386,10 +395,43 @@ export default function CatalogoPage() {
             aoCalcular={(id, canal) => void abrirCalculadora(id, canal)}
             aoAbrirTaxas={() => void abrirTaxas()}
             versao={versaoConf}
+            canalInicial={canalConferir}
           />
         </div>
       ) : (
       <div role={conferirLigada ? 'tabpanel' : undefined} id="painel-produtos" aria-labelledby={conferirLigada ? 'aba-produtos' : undefined}>
+      {/* "Sem a marca" (protótipo `regem-conferir-marcar-pelo-codigo.html`, MP-10): a contagem da última leitura de cada app
+          e o caminho para resolver — a coluna do app diz "não está no …" e o dono lia que a tela só age no Regem. */}
+      {conferirLigada &&
+        semMarca &&
+        (['ifood', '99food'] as const).map((c) => {
+          const s = semMarca[c];
+          if (!s || s.semMarca <= 0) return null;
+          const a = APP[c];
+          return (
+            <div key={c} role="status" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+              <div className="min-w-0 flex-1 basis-72 space-y-0.5">
+                <p>
+                  <b>
+                    {s.semMarca} {s.semMarca === 1 ? 'produto está' : 'produtos estão'} {a.no} pelo código PDV, mas sem a marca &quot;{a.marca}&quot;.
+                  </b>
+                </p>
+                <p>
+                  Sem a marca, o preço e a pausa que você muda aqui não vão {a.ao}. Leitura {a.do}: {quandoLido(s.lidoEm)}.
+                </p>
+              </div>
+              <Button
+                type="button"
+                onClick={() => {
+                  setCanalConferir(c);
+                  setAba('conferir');
+                }}
+              >
+                Resolver em &quot;Conferir com os apps&quot;
+              </Button>
+            </div>
+          );
+        })}
       {/* Produtos | Complementos (protótipo: o seletor acima da lista; R3 F3a). */}
       <div role="group" aria-label="O que mostrar" className="mb-3 flex flex-wrap gap-2">
         {(

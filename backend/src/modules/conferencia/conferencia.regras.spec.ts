@@ -1,4 +1,4 @@
-import { comparar, leituraDa99, leituraDoIfood, normalizar, pendentes, precisaLer, precosParaUsar, type DoApp, type DoRegem } from './conferencia.regras';
+import { comparar, leituraDa99, leituraDoIfood, normalizar, paraMarcar, pendentes, precisaLer, precosParaUsar, type DoApp, type DoRegem } from './conferencia.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -59,7 +59,8 @@ const CARDAPIO_99 = {
   ],
 };
 
-const regem = (o: Partial<DoRegem> & { id: string; nome: string }): DoRegem => ({ codigo: null, preco: null, marcado: false, ativo: true, ...o });
+// O padrão é o produto marcado "Está no <app>": o caso sem a marca diz `marcado: false` (situação "Sem a marca").
+const regem = (o: Partial<DoRegem> & { id: string; nome: string }): DoRegem => ({ codigo: null, preco: null, marcado: true, ativo: true, ...o });
 const app = (o: Partial<DoApp> & { id: string; nome: string }): DoApp => ({ pdv: null, grupos: [], precos: [], promoDe: null, pausado: false, ...o });
 
 describe('a leitura de cada app no formato do Regem', () => {
@@ -212,6 +213,70 @@ describe('comparar pelo código PDV', () => {
       // "Usar o preço do app" recusa: não há preço lá.
       expect(precosParaUsar(linhas, [por('Sem preço')!.chave]).recusas[0].motivo).toMatch(/sem preço no app/);
     }
+  });
+  it('"sem a marca": bate pelo código com UM produto sem "Está no <app>" — vem antes do preço; inativo diz o motivo; repetido e opção nunca', () => {
+    const linhas = comparar({
+      canal: 'ifood',
+      tipo: 'item',
+      doApp: [
+        app({ id: 'i0', pdv: '10', nome: 'Batata', precos: [22], pausado: true }),
+        app({ id: 'i1', pdv: '11', nome: 'Kids', precos: [30] }),
+        app({ id: 'i2', pdv: '12', nome: 'Wrap', precos: [25] }),
+        app({ id: 'i3', pdv: '13', nome: 'Onion', precos: [19.9] }),
+      ],
+      doRegem: [
+        // Preço diferente E sem a marca: a marca vem primeiro (sem ela nada do Regem chega ao app).
+        regem({ id: 'p1', nome: 'Batata frita', codigo: ' 10 ', preco: 20, marcado: false }),
+        regem({ id: 'p2', nome: 'Kids', codigo: '11', preco: 30, marcado: false, ativo: false }),
+        regem({ id: 'p3', nome: 'Wrap', codigo: '12', marcado: false }),
+        regem({ id: 'p4', nome: 'Wrap (cópia)', codigo: '12', marcado: false }),
+        regem({ id: 'p5', nome: 'Onion', codigo: '13', preco: 19.9 }),
+      ],
+      ignorados: new Set(['pdv:11']),
+    });
+    const por = (n: string) => linhas.find((l) => l.nome === n)!;
+    expect(por('Batata')).toMatchObject({ situacao: 'semMarca', motivo: null, chave: 'pdv:10', pdv: '10', pausado: true, regem: { id: 'p1', preco: 20, ativo: true } });
+    // O "Ignorar" vale também aqui (a chave é a mesma); o motivo fica.
+    expect(por('Kids')).toMatchObject({ situacao: 'ignorada', motivo: 'inativoNoRegem' });
+    expect(por('Wrap')).toMatchObject({ situacao: 'naoLiga', motivo: 'repetidoNoRegem' });
+    expect(por('Onion')).toMatchObject({ situacao: 'igual' });
+    expect(linhas.map((l) => l.situacao)).toEqual(['naoLiga', 'semMarca', 'igual', 'ignorada']);
+    expect(pendentes(linhas)).toBe(2);
+    // Nas opções não há a marca "Está no": nunca "sem a marca".
+    const opcoes = comparar({ canal: 'ifood', tipo: 'opcao', doApp: [app({ id: 'o1', pdv: 'A1', nome: 'Bacon', precos: [6] })], doRegem: [regem({ id: 'op1', nome: 'Bacon', codigo: 'A1', preco: 6, marcado: false })], ignorados: ign });
+    expect(opcoes[0]).toMatchObject({ situacao: 'igual' });
+  });
+  it('"marcar pelo código": só "sem a marca" com o produto ativo; o preço do app só quando é UM; a pausa como o app está', () => {
+    const linhas = comparar({
+      canal: '99food',
+      tipo: 'item',
+      doApp: [
+        app({ id: '20', pdv: '20', nome: 'Batata', precos: [22], pausado: true }),
+        app({ id: '21', pdv: '21', nome: 'Combo', grupos: ['A', 'B'], precos: [40, 42] }),
+        app({ id: '22', pdv: '22', nome: 'Kids', precos: [30] }),
+        app({ id: '23', pdv: '23', nome: 'Onion', precos: [19.9] }),
+        app({ id: '24', pdv: '24', nome: 'Sem preço', precos: [] }),
+      ],
+      doRegem: [
+        regem({ id: 'p1', nome: 'Batata frita', codigo: '20', preco: 20, marcado: false }),
+        regem({ id: 'p2', nome: 'Combo', codigo: '21', marcado: false }),
+        regem({ id: 'p3', nome: 'Kids', codigo: '22', preco: 30, marcado: false, ativo: false }),
+        regem({ id: 'p4', nome: 'Onion', codigo: '23', preco: 19.9 }),
+        regem({ id: 'p5', nome: 'Sem preço', codigo: '24', preco: 8, marcado: false }),
+      ],
+      ignorados: ign,
+    });
+    const r = paraMarcar(linhas, ['pdv:20', 'pdv:21', 'pdv:22', 'pdv:23', 'pdv:24', 'pdv:99', 'pdv:20']);
+    expect(r.marcar).toEqual([
+      { chave: 'pdv:20', regemId: 'p1', nome: 'Batata frita', pdv: '20', precoDoApp: 22, pausadoNoApp: true },
+      { chave: 'pdv:21', regemId: 'p2', nome: 'Combo', pdv: '21', precoDoApp: null, pausadoNoApp: false },
+      { chave: 'pdv:24', regemId: 'p5', nome: 'Sem preço', pdv: '24', precoDoApp: null, pausadoNoApp: false },
+    ]);
+    expect(r.recusas).toEqual([
+      { chave: 'pdv:22', motivo: '"Kids" está inativo no Regem: ative o produto antes de marcar.' },
+      { chave: 'pdv:23', motivo: '"Onion" não está na situação "Sem a marca".' },
+      { chave: 'pdv:99', motivo: 'Não está na última leitura do app — leia de novo.' },
+    ]);
   });
   it('opções: preços diferentes nos grupos; sem código = chave pelo id do app; nunca "só no Regem"', () => {
     const linhas = comparar({

@@ -13,6 +13,10 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **"Sem a marca" e "Marcar os que batem pelo código" (03/12; sem migration; ERR-1241).** Delivery › Gestão do catálogo: a
+  conferência mostra o produto com o código certo e sem "Está no iFood/na 99", com o "Marcar" (uma linha ou todas) e o aviso em
+  Produtos e preços; no editar do produto, a seção "99" no lugar do "Ativo no 99food". A marcação roda na NUVEM (no servidor da
+  loja, a conferência já pede à nuvem); vai no `.zip` a tela nova. **Não pede `.exe` nem APK.**
 - **Reembolso da 99 que a 99 já tinha decidido (03/12; sem migration; ERR-1218).** Com o "O pedido foi processado" (12202
   dentro do 10001), o Regem lê o detalhe do pedido e fecha o caso com o que ele mostra (reembolsado com o valor, ou sem
   reembolso), em vez de tentar a cada 10 min por 24 h. Roda na NUVEM (a rotina e a resposta à 99); vai no `.zip` só o texto

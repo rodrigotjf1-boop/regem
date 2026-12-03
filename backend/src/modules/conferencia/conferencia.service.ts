@@ -29,6 +29,7 @@ import {
   ehTipoConferido,
   leituraDa99,
   leituraDoIfood,
+  paraMarcar,
   pendentes,
   precisaLer,
   precosParaUsar,
@@ -83,7 +84,7 @@ export type ResumoDoApp = {
   ultimaLeituraFalhou: { erro: string; em: string | null } | null;
   /** `null` = nunca lida. */
   aResolver: number | null;
-  porSituacao: { soNoApp: number; soNoRegem: number; precoDiferente: number; naoLigaPeloCodigo: number } | null;
+  porSituacao: { soNoApp: number; semAMarca: number; soNoRegem: number; precoDiferente: number; naoLigaPeloCodigo: number } | null;
   exemplos: Array<{ tipo: string; nome: string; codigoPdv: string | null; situacao: string; motivo: string | null; precoNoApp: number[]; precoNoRegem: number | null }>;
 };
 export type ResumoDaConferenciaGuardada =
@@ -107,6 +108,8 @@ const numeroOuNulo = (v: unknown): number | null => (v == null || v === '' ? nul
 const brl = (n: number | null) => (n == null ? 'em branco' : `R$ ${n.toFixed(2).replace('.', ',')}`);
 const DO_APP: Record<CanalConferido, string> = { ifood: 'do iFood', '99food': 'da 99' };
 const AO_APP: Record<CanalConferido, string> = { ifood: 'ao iFood', '99food': 'à 99' };
+const O_APP: Record<CanalConferido, string> = { ifood: 'o iFood', '99food': 'a 99' };
+const MARCA_DO_APP: Record<CanalConferido, string> = { ifood: 'Está no iFood', '99food': 'Está na 99' };
 
 /**
  * "CONFERIR COM OS APPS" (R3 F4a; mig 405; protótipo `mockups/regem-conciliacao-ifood.html`): a última leitura do iFood
@@ -194,7 +197,12 @@ export class ConferenciaService {
     const [produtos, opcoes] = await Promise.all([
       this.rows(sql`
         select p.id, p.nome, p.codigo, p.preco_ifood::text as preco_ifood, p.preco_99::text as preco_99,
-               p.no_ifood, p.na_99, p.ativo
+               p.no_ifood, p.na_99, p.ativo,
+               -- Esgotado pelo estoque nesta loja: em todas (a coluna) ou só nesta (mig 260).
+               (coalesce(p.pausado_estoque, false) or exists (
+                  select 1 from produto_pausa_estoque pe
+                   where pe.tenant_id = p.tenant_id and pe.produto_id = p.id and pe.unidade_id = ${lojaId}
+                     and pe.pausado and pe.deleted_at is null)) as esgotado
           from produto p
          where p.tenant_id = ${tenantId} and p.deleted_at is null
            and (p.unidade_id = ${lojaId} or p.unidade_id is null)`),
@@ -212,6 +220,7 @@ export class ConferenciaService {
           preco: numeroOuNulo(canal === 'ifood' ? p.preco_ifood : p.preco_99),
           marcado: (canal === 'ifood' ? p.no_ifood : p.na_99) === true,
           ativo: p.ativo !== false,
+          esgotado: p.esgotado === true,
         }),
       ),
       opcoes: opcoes.map(
@@ -366,7 +375,13 @@ export class ConferenciaService {
       canais[canal] = {
         ...base,
         aResolver: pendentes(todas),
-        porSituacao: { soNoApp: conta('soApp'), soNoRegem: conta('soRegem'), precoDiferente: conta('preco'), naoLigaPeloCodigo: conta('naoLiga') },
+        porSituacao: {
+          soNoApp: conta('soApp'),
+          semAMarca: conta('semMarca'),
+          soNoRegem: conta('soRegem'),
+          precoDiferente: conta('preco'),
+          naoLigaPeloCodigo: conta('naoLiga'),
+        },
         exemplos: todas
           .filter((x) => x.situacao !== 'igual' && x.situacao !== 'ignorada')
           .slice(0, EXEMPLOS_DO_RESUMO)
@@ -666,6 +681,134 @@ export class ConferenciaService {
     };
   }
 
+  /**
+   * "Marcar os que batem pelo código" (protótipo `mockups/regem-conferir-marcar-pelo-codigo.html`, MP-1 a MP-8): o produto
+   * da linha "sem a marca" passa a ser marcado "Está no <app>" e COPIA o que o app tem — a pausa daquele app e, só com o
+   * preço do canal em branco no Regem, o preço único de lá (o preço preenchido fica: depois a linha mostra "preço
+   * diferente"). Nada vai ao app: a transação leva `regem.ligando_ao_app` (mig 406), como o "Ligar a um produto"; o outro app
+   * não muda. Uma linha ou várias (até `MAX_EM_MASSA`), numa transação só: os produtos são travados ANTES de gravar (na
+   * ordem do id — V114/V148) e cada um só muda se ainda está sem a marca, ativo e com o código que a leitura casou; quem
+   * mudou no meio fica de fora com o motivo. A auditoria guarda o preço e a pausa de antes e de depois.
+   */
+  async marcarPeloCodigo(tenantId: string, unidade: string | null, dto: any, ator: Ator) {
+    await this.exigirLigada(tenantId);
+    if (ehServidorLocal()) return this.agirPelaNuvem(tenantId, 'marcar-pelo-codigo', unidade, dto, ator);
+    const chaves: string[] = Array.isArray(dto?.chaves) ? dto.chaves.map((c: unknown) => this.chaveDoPedido(c)) : [];
+    if (!chaves.length) throw new BadRequestException('Escolha ao menos uma linha.');
+    if (chaves.length > MAX_EM_MASSA) throw new BadRequestException(`No máximo ${MAX_EM_MASSA} linhas de uma vez.`);
+    const { canal, loja, linhas } = await this.contextoDaAcao(tenantId, unidade, { ...dto, tipo: 'item' });
+    const { marcar, recusas } = paraMarcar(linhas, chaves);
+    if (!marcar.length) return { feitos: 0, recusas, marcados: [] };
+    const marca = sql.raw(canal === 'ifood' ? 'no_ifood' : 'na_99');
+    const coluna = sql.raw(canal === 'ifood' ? 'preco_ifood' : 'preco_99');
+    const ids = [...new Set(marcar.map((m) => m.regemId))].sort();
+    const valores = sql.join(
+      marcar.map(
+        (m) =>
+          sql`(${m.regemId}::uuid, ${m.pdv}::text, ${m.precoDoApp == null ? null : m.precoDoApp.toFixed(2)}::numeric, ${m.pausadoNoApp}::boolean)`,
+      ),
+      sql`, `,
+    );
+    const { antes, feitos } = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select set_config('regem.ligando_ao_app', ${canal}, true)`);
+      const r1: any = await tx.execute(sql`
+        select id, nome, codigo, coalesce(ativo, true) as ativo, ${marca} as marcado, ${coluna}::text as preco,
+               jsonb_exists(coalesce(canais_pausados, '[]'::jsonb), ${canal}) as pausado
+          from produto
+         where tenant_id = ${tenantId} and deleted_at is null
+           and (unidade_id = ${loja.id} or unidade_id is null)
+           and id in (${sql.join(
+             ids.map((i) => sql`${i}::uuid`),
+             sql`, `,
+           )})
+         order by id
+           for update`);
+      // O código comparado como a conferência o lê (`codigoDe`: espaços juntados e aparados) — barra dobrada (V31).
+      const r2: any = await tx.execute(sql`
+        update produto t
+           set ${marca} = true,
+               ${coluna} = coalesce(t.${coluna}, v.preco),
+               canais_pausados = case
+                 when v.pausado is null then t.canais_pausados
+                 when not v.pausado then coalesce(t.canais_pausados, '[]'::jsonb) - ${canal}::text
+                 when jsonb_exists(coalesce(t.canais_pausados, '[]'::jsonb), ${canal}) then t.canais_pausados
+                 else coalesce(t.canais_pausados, '[]'::jsonb) || to_jsonb(${canal}::text) end,
+               updated_at = now()
+          from (values ${valores}) as v(id, pdv, preco, pausado)
+         where t.id = v.id and t.tenant_id = ${tenantId} and t.deleted_at is null
+           and (t.unidade_id = ${loja.id} or t.unidade_id is null)
+           and not t.${marca} and coalesce(t.ativo, true)
+           and regexp_replace(btrim(coalesce(t.codigo, '')), '\\s+', ' ', 'g') = v.pdv
+        returning t.id, t.${coluna}::text as preco, jsonb_exists(coalesce(t.canais_pausados, '[]'::jsonb), ${canal}) as pausado`);
+      return { antes: (r1.rows ?? r1) as any[], feitos: (r2.rows ?? r2) as any[] };
+    });
+    const antesPorId = new Map(antes.map((a) => [String(a.id), a]));
+    const depoisPorId = new Map(feitos.map((f) => [String(f.id), f]));
+    const marcados: Array<{ chave: string; regemId: string; nome: string; preco: { de: number | null; para: number | null }; pausado: { de: boolean; para: boolean } }> = [];
+    for (const m of marcar) {
+      const a = antesPorId.get(m.regemId);
+      const d = depoisPorId.get(m.regemId);
+      if (d && a) {
+        marcados.push({
+          chave: m.chave,
+          regemId: m.regemId,
+          nome: String(a.nome),
+          preco: { de: numeroOuNulo(a.preco), para: numeroOuNulo(d.preco) },
+          pausado: { de: a.pausado === true, para: d.pausado === true },
+        });
+        continue;
+      }
+      const motivo = !a
+        ? `"${m.nome}" não está mais nesta loja — leia de novo.`
+        : a.marcado === true
+          ? `"${a.nome}" já foi marcado "${MARCA_DO_APP[canal]}" por outra pessoa.`
+          : a.ativo !== true
+            ? `"${a.nome}" ficou inativo no Regem: ative o produto antes de marcar.`
+            : `O código de "${a.nome}" mudou no Regem depois da leitura — leia ${O_APP[canal]} de novo.`;
+      recusas.push({ chave: m.chave, motivo });
+    }
+    if (marcados.length)
+      await this.auditar(tenantId, loja, ator, 'conferencia_marcou_pelo_codigo', {
+        canal,
+        itens: marcados.map((x) => ({ id: x.regemId, nome: x.nome, preco: x.preco, pausado: x.pausado })),
+      });
+    return { feitos: marcados.length, recusas, marcados };
+  }
+
+  /**
+   * Quantos produtos "sem a marca" (e ativos — os que a marcação pega) cada app tem, pela ÚLTIMA leitura guardada (nunca
+   * lê o app): o aviso de Delivery › Gestão do catálogo › Produtos e preços (MP-10). Sem a conferência ligada, sem a loja
+   * ou sem leitura: nada (o aviso não aparece).
+   */
+  async semMarca(tenantId: string, unidade: string | null): Promise<{ canais: Record<CanalConferido, { semMarca: number; lidoEm: string } | null> }> {
+    const vazio = { canais: { ifood: null, '99food': null } as Record<CanalConferido, null> };
+    if (!(await conferirAppsLigado(this.db, tenantId))) return vazio;
+    if (ehServidorLocal()) {
+      const qs = new URLSearchParams(unidade ? { unidade } : {});
+      const r = await this.naNuvem('GET', `/catalogo/conferencia/loja/sem-marca?${qs.toString()}`);
+      if (r.ok && r.j?.tenantId === tenantId && r.j?.canais) return { canais: r.j.canais };
+      return vazio;
+    }
+    let loja: Loja;
+    try {
+      loja = await this.loja(tenantId, unidade);
+    } catch {
+      return vazio;
+    }
+    const lado = await this.regem(tenantId, loja.id);
+    const canais = {} as Record<CanalConferido, { semMarca: number; lidoEm: string } | null>;
+    for (const c of CANAIS_CONFERIDOS) {
+      const g = await this.leituraGuardada(tenantId, loja.id, c);
+      if (!g?.lido_em || !(await this.disponivel(tenantId, loja.id, c)).ok) {
+        canais[c] = null;
+        continue;
+      }
+      const { itens } = await this.linhas(tenantId, loja.id, c, g, lado);
+      canais[c] = { semMarca: itens.filter((l) => l.situacao === 'semMarca' && l.motivo === null).length, lidoEm: iso(g.lido_em)! };
+    }
+    return { canais };
+  }
+
   // ── as fotos (R3 F6) ───────────────────────────────────────────────────────────────────────────────────────
 
   /**
@@ -853,6 +996,10 @@ export class ConferenciaService {
     return { tenantId, ...(await this.fotos(tenantId, this.lojaDaLoja(lojaDoToken, unidade))) };
   }
 
+  async semMarcaVindoDaLoja(tenantId: string, lojaDoToken: string | null, unidade: unknown) {
+    return { tenantId, ...(await this.semMarca(tenantId, this.lojaDaLoja(lojaDoToken, unidade))) };
+  }
+
   async agirVindoDaLoja(tenantId: string, lojaDoToken: string | null, acao: string, dto: any) {
     const ator = await this.atorDaLoja(tenantId, dto?.atorId);
     const unidade = this.lojaDaLoja(lojaDoToken, dto?.unidade);
@@ -869,6 +1016,8 @@ export class ConferenciaService {
         return this.tirarDoApp(tenantId, unidade, dto, ator);
       case 'ligar':
         return this.ligar(tenantId, unidade, dto, ator);
+      case 'marcar-pelo-codigo':
+        return this.marcarPeloCodigo(tenantId, unidade, dto, ator);
       case 'foto-99':
         return this.mandarFotoA99(tenantId, unidade, dto, ator);
       case 'usar-foto':

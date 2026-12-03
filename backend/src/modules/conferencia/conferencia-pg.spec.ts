@@ -455,6 +455,124 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     expect((await q(`select codigo from produto where id = $1`, [semCodigo]))[0].codigo).toBe('3000');
   });
 
+  it('marcar os que batem pelo código: "sem a marca" vira marcado e copia a pausa e o preço em branco — nada vai a app nenhum', async () => {
+    const e = await empresa({ lojas: 2 });
+    cardapioIfood.itens.push(
+      { pdv: '2090', nome: 'Batata do app', categoria: 'Porções', preco: 18, promo: null, status: 'pausado', ordem: 3 },
+      { pdv: '2091', nome: 'Onion do app', categoria: 'Porções', preco: 19.9, promo: null, status: 'no_ar', ordem: 4 },
+      { pdv: '2092', nome: 'Cheddar do app', categoria: 'Burgers', preco: 34.9, promo: null, status: 'no_ar', ordem: 5 },
+      { pdv: '2093', nome: 'Kids do app', categoria: 'Combos', preco: 29.9, promo: null, status: 'no_ar', ordem: 6 },
+    );
+    const produto = async (cols: Record<string, any>) => {
+      const c = { tenant_id: e.t, preco_venda: 25, ...cols };
+      const k = Object.keys(c);
+      return (await q(`insert into produto (${k.join(',')}) values (${k.map((_, i) => `$${i + 1}`).join(',')}) returning id`, Object.values(c)))[0].id as string;
+    };
+    // Os produtos do cadastro antigo: com o código certo e SEM a marca "Está no iFood".
+    const batata = await produto({ nome: 'Batata', codigo: '2090', na_99: true, preco_99: 20 });
+    const onion = await produto({ nome: 'Onion', codigo: ' 2091 ', pausado_estoque: true, canais_pausados: JSON.stringify(['ifood']) });
+    const cheddar = await produto({ nome: 'Cheddar', codigo: '2092', preco_ifood: 33.9 });
+    const kids = await produto({ nome: 'Kids', codigo: '2093', ativo: false });
+    // Esgotado pelo estoque só nesta loja (mig 260): o diálogo do "Marcar" avisa.
+    await q(
+      `insert into produto_pausa_estoque (id, tenant_id, produto_id, unidade_id, pausado) values (md5($1::text || $2::text)::uuid, $3, $1::uuid, $2::uuid, true)`,
+      [cheddar, e.lojas[0], e.t],
+    );
+    const r = await svc.conferir(e.t, e.lojas[0], 'ifood', false);
+    expect(situacoes(r.itens)).toMatchObject({ 'Batata do app': 'semMarca', 'Onion do app': 'semMarca', 'Cheddar do app': 'semMarca', 'Kids do app': 'semMarca' });
+    expect(r.itens.find((l) => l.nome === 'Kids do app')).toMatchObject({ motivo: 'inativoNoRegem', regem: { id: kids, ativo: false } });
+    expect(r.itens.find((l) => l.nome === 'Batata do app')).toMatchObject({ motivo: null, pausado: true, precos: [18], regem: { id: batata, preco: null } });
+    // Esgotado pelo estoque: em todas as lojas (Onion, a coluna) ou só nesta (Cheddar); a Batata não.
+    expect(r.itens.find((l) => l.nome === 'Onion do app')!.regem).toMatchObject({ esgotado: true });
+    expect(r.itens.find((l) => l.nome === 'Cheddar do app')!.regem).toMatchObject({ esgotado: true });
+    expect(r.itens.find((l) => l.nome === 'Batata do app')!.regem).not.toHaveProperty('esgotado');
+    // O aviso de Produtos e preços: só os que a marcação pega (o inativo fica de fora); a 99 ainda não foi lida.
+    expect(await svc.semMarca(e.t, e.lojas[0])).toEqual({ canais: { ifood: { semMarca: 3, lidoEm: r.lidoEm }, '99food': null } });
+    expect(((await svc.resumoGuardado(e.t, e.lojas[0])) as any).canais.ifood.porSituacao).toMatchObject({ semAMarca: 4 });
+    await q(`delete from orzuni_envio where tenant_id = $1`, [e.t]);
+    await q(`delete from food99_envio where tenant_id = $1`, [e.t]);
+
+    const m = await svc.marcarPeloCodigo(e.t, e.lojas[0], { canal: 'ifood', chaves: ['pdv:2090', 'pdv:2091', 'pdv:2092', 'pdv:2093', 'pdv:2051', 'pdv:9999'] }, gestor);
+    expect(m.feitos).toBe(3);
+    expect(Object.fromEntries(m.recusas.map((x: any) => [x.chave, x.motivo]))).toEqual({
+      'pdv:2093': '"Kids" está inativo no Regem: ative o produto antes de marcar.',
+      'pdv:2051': '"X-Bacon" não está na situação "Sem a marca".',
+      'pdv:9999': 'Não está na última leitura do app — leia de novo.',
+    });
+    const estado = (id: string) => q(`select no_ifood, na_99, preco_ifood::text as pi, preco_99::text as p99, canais_pausados from produto where id = $1`, [id]).then((x) => x[0]);
+    // A pausa do app vem (pausado lá = pausado no Regem para o iFood; no ar lá tira a pausa do iFood); o preço do app só no
+    // preço em branco — o do Regem preenchido fica; a 99 não muda.
+    expect(await estado(batata)).toEqual({ no_ifood: true, na_99: true, pi: '18.00', p99: '20.00', canais_pausados: ['ifood'] });
+    expect(await estado(onion)).toEqual({ no_ifood: true, na_99: false, pi: '19.90', p99: null, canais_pausados: [] });
+    expect(await estado(cheddar)).toEqual({ no_ifood: true, na_99: false, pi: '33.90', p99: null, canais_pausados: [] });
+    expect((await estado(kids)).no_ifood).toBe(false);
+    // NADA foi a app nenhum: o gatilho do iFood calado pela marca da transação (mig 406), o da 99 sem nada a mandar.
+    expect(await q(`select tipo from orzuni_envio where tenant_id = $1`, [e.t])).toEqual([]);
+    expect(await q(`select tipo from food99_envio where tenant_id = $1`, [e.t])).toEqual([]);
+    expect(auditados.filter((a) => a.acao === 'conferencia_marcou_pelo_codigo')).toEqual([
+      expect.objectContaining({
+        tenantId: e.t,
+        unidadeId: e.lojas[0],
+        detalhe: expect.objectContaining({
+          canal: 'ifood',
+          loja: 'Loja 1',
+          itens: expect.arrayContaining([
+            { id: batata, nome: 'Batata', preco: { de: null, para: 18 }, pausado: { de: false, para: true } },
+            { id: onion, nome: 'Onion', preco: { de: null, para: 19.9 }, pausado: { de: true, para: false } },
+            { id: cheddar, nome: 'Cheddar', preco: { de: 33.9, para: 33.9 }, pausado: { de: false, para: false } },
+          ]),
+        }),
+      }),
+    ]);
+    // Depois de marcar: a lista volta às situações de sempre; marcar de novo não faz nada; o aviso zera.
+    expect(situacoes((await svc.conferir(e.t, e.lojas[0], 'ifood', false)).itens)).toMatchObject({
+      'Batata do app': 'igual',
+      'Onion do app': 'igual',
+      'Cheddar do app': 'preco',
+      'Kids do app': 'semMarca',
+    });
+    expect((await svc.marcarPeloCodigo(e.t, e.lojas[0], { canal: 'ifood', chaves: ['pdv:2090'] }, gestor)).feitos).toBe(0);
+    expect(((await svc.semMarca(e.t, e.lojas[0])) as any).canais.ifood.semMarca).toBe(0);
+    // E agora o preço que muda no Regem VAI ao iFood (a marca ligada).
+    await q(`update produto set preco_ifood = 19 where id = $1`, [batata]);
+    // (o produto é de todas as lojas: vai à fila de cada loja ligada ao Orzuni)
+    expect(await q(`select distinct tipo, ref_id from orzuni_envio where tenant_id = $1`, [e.t])).toEqual([{ tipo: 'preco_item', ref_id: batata }]);
+
+    // Alguém mexe no produto entre a leitura e a gravação: a gravação condicional deixa de fora, com o motivo.
+    cardapioIfood.itens.push({ pdv: '2094', nome: 'Molho do app', categoria: 'Porções', preco: 3, promo: null, status: 'no_ar', ordem: 7 });
+    const molho = await produto({ nome: 'Molho', codigo: '2094' });
+    await envelhecer(e.t, '1 minute');
+    await svc.conferir(e.t, e.lojas[0], 'ifood', true);
+    const original = (svc as any).contextoDaAcao.bind(svc);
+    (svc as any).contextoDaAcao = async (...a: any[]) => {
+      const ctx = await original(...a);
+      await q(`update produto set codigo = '2095' where id = $1`, [molho]);
+      return ctx;
+    };
+    try {
+      const corrida = await svc.marcarPeloCodigo(e.t, e.lojas[0], { canal: 'ifood', chaves: ['pdv:2094'] }, gestor);
+      expect(corrida).toMatchObject({ feitos: 0, recusas: [{ chave: 'pdv:2094', motivo: 'O código de "Molho" mudou no Regem depois da leitura — leia o iFood de novo.' }] });
+    } finally {
+      (svc as any).contextoDaAcao = original;
+    }
+    expect((await estado(molho)).no_ifood).toBe(false);
+
+    // A 99: a sua marca e o seu preço; o iFood não muda.
+    cardapio99.items.push({ app_item_id: '2091', item_name: 'Onion', price: 1990, status: 1, is_sold_separately: true });
+    cardapio99.categories[0].app_item_ids.push('2091');
+    const r99 = await svc.conferir(e.t, e.lojas[0], '99food', false);
+    expect(situacoes(r99.itens)).toMatchObject({ Onion: 'semMarca' });
+    await q(`delete from orzuni_envio where tenant_id = $1`, [e.t]);
+    expect((await svc.marcarPeloCodigo(e.t, e.lojas[0], { canal: '99food', chaves: ['pdv:2091'] }, gestor)).feitos).toBe(1);
+    expect(await estado(onion)).toEqual({ no_ifood: true, na_99: true, pi: '19.90', p99: '19.90', canais_pausados: [] });
+    expect(await q(`select tipo from food99_envio where tenant_id = $1`, [e.t])).toEqual([]);
+    expect(await q(`select tipo from orzuni_envio where tenant_id = $1`, [e.t])).toEqual([]);
+
+    // Pedido inválido: sem linha, chave inválida.
+    await expect(svc.marcarPeloCodigo(e.t, e.lojas[0], { canal: 'ifood', chaves: [] }, gestor)).rejects.toMatchObject({ status: 400 });
+    await expect(svc.marcarPeloCodigo(e.t, e.lojas[0], { canal: 'ifood', chaves: ['x'] }, gestor)).rejects.toMatchObject({ status: 400 });
+  });
+
   it('as fotos (F6): a de cada app pela última leitura, por produto; "Mandar esta foto à 99" põe a foto na fila da 99', async () => {
     const e = await empresa();
     cardapioIfood.itens[0].imagem = 'https://static.ifood-static.com.br/x-bacon.jpg';

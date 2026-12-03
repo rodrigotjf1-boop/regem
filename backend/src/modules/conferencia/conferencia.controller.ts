@@ -118,4 +118,22 @@ export class ConferenciaController {
     exigirVerValores(user);
     return this.service.ligar(user.tenantId, unidade, dto, ator(user));
   }
+
+  // "Marcar os que batem pelo código" (protótipo `regem-conferir-marcar-pelo-codigo.html`): o produto "sem a marca" fica
+  // marcado "Está no <app>" e copia a pausa e o preço de lá, sem mandar nada ao app (o preço muda no Regem: pede "Ver
+  // valores em R$" — MP-6).
+  @Post('marcar-pelo-codigo')
+  @HttpCode(200)
+  @Roles(...QUEM_CONFERE)
+  marcarPeloCodigo(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: unknown) {
+    exigirVerValores(user);
+    return this.service.marcarPeloCodigo(user.tenantId, unidade, dto, ator(user));
+  }
+
+  // Quantos produtos estão "sem a marca" em cada app pela última leitura (o aviso de Produtos e preços — MP-10). Só lê.
+  @Get('sem-marca')
+  @Roles(...QUEM_CONFERE)
+  semMarca(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.service.semMarca(user.tenantId, unidade);
+  }
 }

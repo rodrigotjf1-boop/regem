@@ -971,6 +971,19 @@ export const api = {
   // Tirar o "Está no <app>" do produto que o app não tem.
   conferenciaTirarDoApp: (dto: { canal: CanalConferido; chave: string }) =>
     req('/catalogo/conferencia/tirar-do-app', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean; mudou: boolean }>,
+  // "Marcar os que batem pelo código" (protótipo `regem-conferir-marcar-pelo-codigo.html`): o produto ganha o "Está no
+  // <app>", o preço do app só no campo do app que estava vazio e a pausa como o app está. Pede "Ver valores em R$"; o que
+  // não deu volta em `recusas` com o motivo.
+  conferenciaMarcarPeloCodigo: (dto: { canal: CanalConferido; chaves: string[] }) =>
+    req('/catalogo/conferencia/marcar-pelo-codigo', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{
+      feitos: number;
+      recusas: { chave: string; motivo: string }[];
+      marcados: { chave: string; regemId: string; nome: string; preco: { de: number | null; para: number | null }; pausado: { de: boolean; para: boolean } }[];
+    }>,
+  // O aviso de Produtos e preços: quantos produtos ativos batem pelo código e estão sem a marca, pela ÚLTIMA leitura (não
+  // lê o app). `null` = sem leitura, app desligado ou conferência desligada (o aviso não aparece).
+  conferenciaSemMarca: () =>
+    req('/catalogo/conferencia/sem-marca') as Promise<{ canais: Record<CanalConferido, { semMarca: number; lidoEm: string } | null> }>,
   // "Ligar a um produto" e "Corrigir o código" (R3 F4b): o produto ganha o código do item "só no app" e copia o preço e a
   // pausa de lá (nada muda no app; pede "Ver valores em R$").
   // "％ Taxas e margem" da loja do topo (R3 F5; mig 407): o que a calculadora de preço usa e os números das vendas (o
