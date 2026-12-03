@@ -30,26 +30,33 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(pasta, { recursive: true, force: true }));
 
-/** Reinstalação com os quatro serviços já registrados como MANUAIS; `recusar` = os que o Windows não deixa virar automáticos. */
-const instalar = (nome: string, recusar: string[]): any => {
+/** Reinstalação com os quatro serviços já registrados como MANUAIS; `recusar` = os que o Windows não deixa virar automáticos;
+ * `demorando` = os que o NSSM responde "SERVICE_START_PENDING" na partida (stderr + saída 1) e que sobem mesmo assim. */
+const instalar = (nome: string, recusar: string[], demorando: string[] = []): any => {
   const d = join(pasta, nome);
   const raiz = join(d, 'regem-edge', 'backend');
   mkdirSync(raiz, { recursive: true });
   mkdirSync(join(d, 'regem-edge', 'node'), { recursive: true });
   writeFileSync(join(d, 'regem-edge', 'node', 'node.exe'), ''); // o script só confere que existe
   for (const s of recusar) writeFileSync(join(d, `recusar-${s}.txt`), 'sim');
+  for (const s of demorando) writeFileSync(join(d, `demorando-${s}.txt`), 'sim');
   // O NSSM falso: anota os argumentos; "set <servico> Start ..." sai 5 para o recusado e, aceito, deixa o automático gravado
-  // (auto-<servico>.txt) — que o Get-Service falso devolve como o modo de início efetivo.
+  // (auto-<servico>.txt) — que o Get-Service falso devolve como o modo de início efetivo. "start <servico>" demorando: a
+  // frase que o NSSM de verdade escreveu no stderr no servidor da loja em 03/12/2026 (ERR-1268) e a saída 1.
   const nssm = join(d, 'nssm.cmd');
   writeFileSync(
     nssm,
     [
       `@>>"${join(d, 'nssm.log')}" echo %*`,
+      `@if "%1"=="start" if exist "${d}\\demorando-%2.txt" goto demorando`,
       '@if not "%1"=="set" exit /b 0',
       '@if not "%3"=="Start" exit /b 0',
       `@if exist "${d}\\recusar-%2.txt" exit /b 5`,
       `@>"${d}\\auto-%2.txt" echo sim`,
       '@exit /b 0',
+      ':demorando',
+      '@echo %2: Unexpected status SERVICE_START_PENDING in response to START control. 1>&2',
+      '@exit /b 1',
     ].join('\r\n') + '\r\n',
   );
   const roteiro = join(d, 'roteiro.ps1');
@@ -112,5 +119,67 @@ describe('EDGE-R5-09: o instalador só diz "no boot" com o início automático L
     expect(le).toBeGreaterThan(-1);
     expect(pronto).toBeGreaterThan(le);
     expect(s.slice(le, pronto)).toMatch(/if \(\$naoSubiram\.Count -eq 0 -and \$foraDoBoot\.Count -eq 0\) \{\s*Write-Host "`nPronto\. Servi/);
+  });
+});
+
+// ERR-1268 (instalação da 1.30.17 no servidor da loja, 03/12/2026): a API demorou a subir, o NSSM escreveu "RegemEdgeApi:
+// Unexpected status SERVICE_START_PENDING in response to START control." no stderr e saiu 1. A partida era `& $Nssm start $s
+// 2>&1` com o $ErrorActionPreference = 'Stop' do topo: no PowerShell 5.1 o stderr redirecionado vira erro e derrubou o script
+// — "Nao foi possivel concluir a instalacao do Regem Edge", a API no ar e o Sync, a Impressão e o Web parados (a loja sem o
+// app), e as tarefas de atualizar e reverter sem registro.
+describe('ERR-1268: o "SERVICE_START_PENDING" do NSSM na partida não derruba o instalador', () => {
+  comPs('a API demora a subir (stderr + saída 1) → os outros três são ligados e o fim diz "ativos e no boot", sem aviso', () => {
+    // antes: o roteiro nem respondia (o script morria na API) e Sync, Impressão e Web ficavam sem o "start"
+    const r = instalar('api-demorando', [], ['RegemEdgeApi']);
+    for (const s of NODE_DO_REGEM) expect(r.nssm).toMatch(new RegExp(`^start ${s}\\s*$`, 'm'));
+    expect(r.saida).toMatch(/ativos e no boot/);
+    expect(r.saida).not.toMatch(/NAO estao rodando/);
+    expect(r.aoDono).toEqual([]);
+  });
+
+  comPs('Chamar-Nssm com o Stop: devolve o código (1 com o stderr, 0 sem, -1 sem o programa), nunca lança e devolve o Stop', () => {
+    const d = join(pasta, 'chamar-nssm');
+    mkdirSync(d, { recursive: true });
+    const falso = join(d, 'nssm.cmd');
+    writeFileSync(
+      falso,
+      [
+        '@if "%2"=="Demorando" goto demorando',
+        '@exit /b 0',
+        ':demorando',
+        '@echo %2: Unexpected status SERVICE_START_PENDING in response to START control. 1>&2',
+        '@exit /b 1',
+      ].join('\r\n') + '\r\n',
+    );
+    const roteiro = join(d, 'roteiro.ps1');
+    writeFileSync(
+      roteiro,
+      [
+        "$ErrorActionPreference = 'Stop'",
+        `. ${aspas(join(EDGE, 'servicos-do-windows.ps1'))}`,
+        `$a = Chamar-Nssm ${aspas(falso)} start Demorando`,
+        `$b = Chamar-Nssm ${aspas(falso)} start Normal`,
+        `$c = Chamar-Nssm ${aspas(join(d, 'nao-existe.exe'))} start Qualquer`,
+        "Write-Output ('RESULTADO=' + (@{ a = $a; b = $b; c = $c; ea = \"$ErrorActionPreference\" } | ConvertTo-Json -Compress))",
+      ].join('\r\n'),
+    );
+    const r = spawnSync(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', roteiro], { encoding: 'utf8' });
+    const m = String(r.stdout ?? '').match(/RESULTADO=(.*)/);
+    if (!m) throw new Error(`o roteiro do Chamar-Nssm não respondeu:\n${r.stdout}\n${r.stderr}`);
+    expect(JSON.parse(m[1])).toEqual({ a: 1, b: 0, c: -1, ea: 'Stop' });
+  });
+
+  it('as peças nos scripts (roda também no CI)', () => {
+    const servicos = readFileSync(INSTALAR_SERVICOS, 'utf8');
+    expect(servicos).not.toMatch(/& \$Nssm start/);
+    expect(servicos).toMatch(/\$script:partida\[\$s\] = Chamar-Nssm \$Nssm start \$s/);
+    // nenhuma partida do NSSM com o stderr redirecionado e sem proteção no instalar-tudo (as três do Postgres)
+    const tudo = readFileSync(join(EDGE, 'instalar-tudo.ps1'), 'utf8');
+    expect(tudo).not.toMatch(/& \$nssm start [^\r\n]*2>/);
+    expect(tudo.match(/Chamar-Nssm \$nssm start RegemEdgePg/g)).toHaveLength(3);
+    const comum = readFileSync(join(EDGE, 'servicos-do-windows.ps1'), 'utf8');
+    expect(comum).toMatch(/function Chamar-Nssm\(\$nssmExe, \$acao, \$servico\) \{\s*\$rc = \$null\s*\$ea = \$ErrorActionPreference; \$ErrorActionPreference = 'Continue'/);
+    // o servicos-do-windows.ps1 segue ASCII puro (o PowerShell 5.1 lê .ps1 sem BOM como ANSI)
+    expect(/[^\x00-\x7F]/.test(comum)).toBe(false);
   });
 });
