@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import './kds-tela.css';
-import { api, getToken, podePerm, type AparelhoDoKds } from '@/lib/api';
+import { api, getCategoria, getToken, podePerm, type AparelhoDoKds } from '@/lib/api';
+import { lerAbertura, type AberturaDoKds, type AberturaEscolhida } from '@/lib/abertura-do-kds';
+import { useAberturaDoKds } from '@/components/kds/use-abertura-do-kds';
+import { KdsLiberarTela } from '@/components/kds/kds-liberar-tela';
 import { rotuloSenha, senhaDoCampo } from '@/lib/senha';
 import { connectAsGestor, connectAsDevice, type Socket } from '@/lib/rt';
 import { KdsMapaEntregadores } from '@/components/kds/kds-mapa-entregadores';
@@ -229,6 +232,13 @@ export default function KdsPage() {
   const [setores, setSetores] = useState<any[]>([]);
   const [setorSel, setSetorSel] = useState('');
   const [kdsList, setKdsList] = useState<any[]>([]); // Fase E — KDS da loja p/ o seletor
+  // A lista das telas já veio do servidor ao menos uma vez (antes disso, "não li" ≠ "sem configuração" — V37).
+  const [telasLidas, setTelasLidas] = useState(false);
+  // Como esta tela abre (mig 547), para o KDS físico: vem junto da fila do aparelho (`undefined` = a fila ainda não voltou).
+  const [aberturaDoAparelho, setAberturaDoAparelho] = useState<AberturaDoKds | null | undefined>(undefined);
+  // Quem está logado é gerente ou presidente: muda as opções configuradas sem pedir senha (lido depois de montar — V35).
+  const [souGestor, setSouGestor] = useState(false);
+  const [pedindoSenha, setPedindoSenha] = useState(false); // o diálogo "Liberar com a senha do gerente"
   const [produtosAberto, setProdutosAberto] = useState(false); // "Configurar este KDS" (Cozinha em estações)
   const [kdsSel, setKdsSel] = useState(''); // qual KDS este aparelho opera (cadeia)
   const [canal, setCanal] = useState<'balcao' | 'delivery' | 'todos'>('balcao');
@@ -714,6 +724,9 @@ export default function KdsPage() {
       if (aparelho) {
         const a = r?.aparelho;
         if (typeof a?.id === 'string' && a.id) kdsAparelhoRef.current = a.id; // qual KDS é este aparelho (KDS-R1-11)
+        // Como esta tela abre (mig 547): o servidor manda junto da fila (ausente = servidor de loja ainda sem a função).
+        const ab = lerAbertura(null, a?.abertura);
+        setAberturaDoAparelho((antes) => (antes !== undefined && JSON.stringify(antes) === JSON.stringify(ab) ? antes : ab));
         // A 1ª leitura voltou: os alertas direcionados que chegaram antes dela seguem agora a regra de sempre (rodada 3).
         if (!aparelhoIdentificadoRef.current) {
           aparelhoIdentificadoRef.current = true;
@@ -797,6 +810,7 @@ export default function KdsPage() {
         if (seq !== telasSeq.current) return;
         const nova = Array.isArray(telas) ? telas : [];
         setKdsList((antes) => (JSON.stringify(antes) === JSON.stringify(nova) ? antes : nova));
+        setTelasLidas(true);
       })
       .catch(() => {});
   }, []);
@@ -875,6 +889,67 @@ export default function KdsPage() {
     if (params.get('full') === '1') setPedirTelaCheia(true);
   }, []);
   const kdsAtual = kdsList.find((k) => k.id === kdsSel) || null;
+
+  // ── Como esta tela abre (mig 547; pedido do dono, 02/12/2026) ──────────────────────────────────────────────────────────
+  // O que foi configurado em Configurações › Produção & KDS › Telas de KDS: aplicado ao abrir, ao vivo (`kds:telas`) e sem
+  // rede (a cópia do aparelho) — `useAberturaDoKds`. Na cozinha, as opções configuradas só mudam com a senha de um gerente
+  // ou do presidente (ou com um deles logado nesta tela), e a mudança vale até fechar a tela.
+  const aberturaDoServidor: AberturaDoKds | null | undefined = modoAparelho
+    ? aberturaDoAparelho
+    : !kdsSel
+      ? null
+      : telasLidas
+        ? lerAbertura(kdsAtual?.escopo ?? null, kdsAtual?.abertura)
+        : undefined;
+  const aplicarAbertura = (a: AberturaEscolhida) => {
+    if (a.canal) escolherCanal(a.canal);
+    if (a.filtroDelivery) setSubDelivery(a.filtroDelivery);
+    if (a.filtroBalcao) setSubBalcao(a.filtroBalcao);
+    if (a.etapa) setEtapaSel(a.etapa);
+    if (a.ver) escolherVer(a.ver);
+    const v: Partial<ViewCfg> = {};
+    if (a.itensIguais) v.agregar = a.itensIguais === 'somados';
+    if (a.letra) v.escala = Number(a.letra) / 100;
+    if (a.uso) v.uso = a.uso;
+    if (Object.keys(v).length) setViewCfg(v);
+    if (a.resumo) abrirResumo(a.resumo === 'aberto');
+    if (a.tema) escolherTema(a.tema === 'claro');
+    if (a.som) setMudo(a.som === 'desligado');
+  };
+  const { abertura, liberado, liberar, voltarAoConfigurado } = useAberturaDoKds({
+    chave: modoAparelho ? 'aparelho' : kdsSel || null,
+    doServidor: aberturaDoServidor,
+    aplicar: aplicarAbertura,
+    avisar: (texto) => mostrarToque(texto),
+  });
+  useEffect(() => {
+    setSouGestor(!!getToken() && ['presidente', 'gerente'].includes(getCategoria() ?? ''));
+  }, []);
+  const travado = !!abertura && !liberado && !souGestor;
+  /** Muda uma opção da tela — ou, travada pela configuração, diz como liberar (o toque não some calado). */
+  function livre(acao: () => void) {
+    if (travado) {
+      mostrarToque('Esta tela abre como o presidente configurou. Para mudar agora, um gerente libera no ⚙ com a senha.', true);
+      return;
+    }
+    acao();
+  }
+  async function liberarTela(senha: string): Promise<string | null> {
+    try {
+      const aparelho = getToken() ? null : tokenDoAparelho();
+      const r = aparelho ? await api.kdsAparelhoLiberarTela(aparelho, senha) : kdsSel ? await api.kdsLiberarTela(kdsSel, senha) : null;
+      if (!r) return 'Escolha antes qual KDS este aparelho opera.';
+      liberar(r.liberadoPor);
+      fecharPedidoDeSenha();
+      mostrarToque(`Liberado por ${r.liberadoPor} até fechar a tela.`);
+      return null;
+    } catch (e: any) {
+      if (e?.status === 403) return 'A senha não confere. Vale a senha de um gerente ou do presidente.';
+      if (e?.status === 429) return 'Tentativas demais. Espere um minuto e tente de novo.';
+      return e?.message || 'Não deu para conferir a senha. Tente de novo.';
+    }
+  }
+
   // Os avisos que esta tela recebe: os do KDS escolhido (o salvo por cima do padrão do tipo dele), ou o padrão da loja de
   // um KDS só (sem os de gestão). Servidor da loja ainda sem a mig 408: o padrão do tipo.
   const avisosDaTela = avisosDoKds(kdsAtual?.escopo ?? null, kdsAtual?.avisos);
@@ -1029,9 +1104,13 @@ export default function KdsPage() {
       void carregarFila();
     });
 
-    // O painel do Delivery mandou o mapa para KDS (ou tirou), ou mudaram os avisos de uma tela: relê a lista das telas — a
-    // deste aparelho diz o que mostrar e o que recebe.
-    socket.on('kds:telas', () => relerTelas());
+    // O painel do Delivery mandou o mapa para KDS (ou tirou), ou mudaram os avisos de uma tela, ou como ela abre (mig 547):
+    // relê a lista das telas — a deste aparelho diz o que mostrar e o que recebe. O KDS físico não lê a lista: a fila dele
+    // traz como a tela abre, então relê a fila.
+    socket.on('kds:telas', () => {
+      relerTelas();
+      if (!getToken() && deviceToken) void carregarFila();
+    });
     // Pausaram, reabriram ou estenderam um canal: a faixa relê na hora.
     socket.on('kds:pausa', () => relerPausasRef.current());
 
@@ -1376,6 +1455,12 @@ export default function KdsPage() {
     setDialogoFinalizar(false);
     setTimeout(() => fimBtRef.current?.focus({ preventScroll: true }), 0);
   }, []);
+  // O diálogo da senha do gerente fecha e o foco volta ao "Liberar" da gaveta (ou ao ⚙, se a gaveta já fechou).
+  const liberarBtRef = useRef<HTMLButtonElement | null>(null);
+  const fecharPedidoDeSenha = useCallback(() => {
+    setPedindoSenha(false);
+    setTimeout(() => (liberarBtRef.current ?? cfgBtRef.current)?.focus({ preventScroll: true }), 0);
+  }, []);
   // Gaveta e diálogo abertos: o foco entra neles (o fechar da gaveta; o "Cancelar" do diálogo, o lado seguro).
   useEffect(() => {
     if (gaveta) setTimeout(() => gavetaFecharRef.current?.focus({ preventScroll: true }), 0);
@@ -1390,10 +1475,12 @@ export default function KdsPage() {
   //    número só leva o foco para o campo.
   //  · forma de uso TOQUE — como sempre foi: número solto cai na senha; Enter num botão é do botão.
   // Esc fecha só o que está por cima: o diálogo, depois a lista de avisos, depois a gaveta.
-  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho;
+  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho || pedindoSenha;
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        // O diálogo da senha abre por cima da gaveta ⚙: o Esc fecha só ele (ERR-275).
+        if (pedindoSenha) return fecharPedidoDeSenha();
         if (dialogoFinalizar) return fecharDialogo();
         if (listaAberta) {
           setListaAberta(false);
@@ -1420,7 +1507,7 @@ export default function KdsPage() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta]);
+  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta, pedindoSenha, fecharPedidoDeSenha]);
 
   // Forma de uso TECLADO: o campo da senha é o dono do foco — ao abrir a tela, ao fechar um
   // painel, ao voltar para a janela e depois de QUALQUER clique (botão, filtro, cartão, fundo).
@@ -1534,7 +1621,7 @@ export default function KdsPage() {
               ['delivery', 'Delivery'],
               ['todos', 'Tudo'],
             ] as const).map(([c, rotulo]) => (
-              <button key={c} type="button" aria-pressed={canal === c} onClick={() => escolherCanal(c)}>
+              <button key={c} type="button" aria-pressed={canal === c} aria-disabled={travado || undefined} onClick={() => livre(() => escolherCanal(c))}>
                 {rotulo}
               </button>
             ))}
@@ -1582,7 +1669,16 @@ export default function KdsPage() {
         <span className="k-quebra" aria-hidden="true" />
         {!mostrarMapa && !modoEntrega && !modoDespacho && (
           <>
-            <select className="k-etapa-sel" aria-label="Filtrar por etapa" value={etapaSel} onChange={(e) => setEtapaSel(e.target.value as FiltroEtapa)}>
+            <select
+              className="k-etapa-sel"
+              aria-label="Filtrar por etapa"
+              aria-disabled={travado || undefined}
+              value={etapaSel}
+              onChange={(e) => {
+                const v = e.target.value as FiltroEtapa;
+                livre(() => setEtapaSel(v));
+              }}
+            >
               {FILTROS_ETAPA.map((f) => (
                 <option key={f.key} value={f.key}>
                   {f.label} ({contagem[f.key]})
@@ -1599,7 +1695,8 @@ export default function KdsPage() {
                     type="button"
                     className={`k-etapa${f.key === 'atrasados' && n > 0 ? ' atraso' : ''}`}
                     aria-pressed={etapaSel === f.key}
-                    onClick={() => setEtapaSel(f.key)}
+                    aria-disabled={travado || undefined}
+                    onClick={() => livre(() => setEtapaSel(f.key))}
                   >
                     {f.label} <b>{n}</b>
                   </button>
@@ -1614,7 +1711,7 @@ export default function KdsPage() {
             <button
               type="button"
               className="k-ib"
-              onClick={() => abrirResumo(!resumoAberto)}
+              onClick={() => livre(() => abrirResumo(!resumoAberto))}
               aria-pressed={resumoAberto}
               aria-expanded={resumoAberto}
               aria-controls="kds-resumo"
@@ -1642,7 +1739,7 @@ export default function KdsPage() {
           <button
             type="button"
             className="k-ib"
-            onClick={() => setMudo((m) => !m)}
+            onClick={() => livre(() => setMudo((m) => !m))}
             aria-pressed={mudo}
             aria-label={mudo ? 'Som dos avisos: desligado' : 'Som dos avisos: ligado'}
             title={mudo ? 'Som desligado' : 'Som ligado'}
@@ -2023,10 +2120,55 @@ export default function KdsPage() {
                 )
               ) : (
                 <>
+                  {/* Como esta tela abre (mig 547): de onde vem e como mudar agora. */}
+                  {abertura && (
+                    <div className="k-configurado" role="status">
+                      <p>
+                        <b>Esta tela abre como foi configurado</b> em Configurações › Produção &amp; KDS › Telas de KDS
+                        {abertura.por ? ` (por ${abertura.por})` : ''}.
+                      </p>
+                      {liberado ? (
+                        <p>Liberado por {liberado}: o que mudar aqui vale até fechar a tela.</p>
+                      ) : souGestor ? (
+                        <p>Você é da gerência: o que mudar aqui vale até fechar a tela. Para mudar de vez, use Telas de KDS.</p>
+                      ) : (
+                        <p>Para mudar agora, um gerente ou o presidente libera com a senha. Vale até fechar a tela.</p>
+                      )}
+                      <div className="k-acoes">
+                        {travado && (
+                          <button ref={liberarBtRef} type="button" className="k-bt pri" aria-haspopup="dialog" onClick={() => setPedindoSenha(true)}>
+                            Liberar com a senha do gerente
+                          </button>
+                        )}
+                        {!travado && (
+                          <button
+                            type="button"
+                            className="k-bt"
+                            onClick={() => {
+                              voltarAoConfigurado();
+                              mostrarToque('A tela voltou ao que foi configurado.');
+                            }}
+                          >
+                            Voltar ao configurado
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   {kdsList.length > 0 && (
                     <div className="k-grupo">
                       <b>Este aparelho opera</b>
-                      <select className="k-sel" aria-label="Qual KDS este aparelho opera" value={kdsSel} onChange={(e) => escolherKds(e.target.value)}>
+                      {/* Trocar de KDS também trava (mig 547): senão a cozinha escaparia da configuração escolhendo outra tela. */}
+                      <select
+                        className="k-sel"
+                        aria-label="Qual KDS este aparelho opera"
+                        aria-disabled={travado || undefined}
+                        value={kdsSel}
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          livre(() => escolherKds(id));
+                        }}
+                      >
                         <option value="">Todos os KDS da loja (por setor)</option>
                         {kdsList.map((k) => (
                           <option key={k.id} value={k.id}>
@@ -2072,7 +2214,7 @@ export default function KdsPage() {
                           ['pedido', 'Por pedido'],
                           ['item', 'Por item'],
                         ] as const).map(([v, rotulo]) => (
-                          <button key={v} type="button" aria-pressed={ver === v} onClick={() => escolherVer(v)}>
+                          <button key={v} type="button" aria-pressed={ver === v} aria-disabled={travado || undefined} onClick={() => livre(() => escolherVer(v))}>
                             {rotulo}
                           </button>
                         ))}
@@ -2083,7 +2225,13 @@ export default function KdsPage() {
                     <b>Tamanho da letra</b>
                     <div className="k-seg2" role="group" aria-label="Tamanho da letra">
                       {TAMANHOS.map((t) => (
-                        <button key={t} type="button" aria-pressed={Math.abs(esc - t) < 0.001} onClick={() => setViewCfg({ escala: t })}>
+                        <button
+                          key={t}
+                          type="button"
+                          aria-pressed={Math.abs(esc - t) < 0.001}
+                          aria-disabled={travado || undefined}
+                          onClick={() => livre(() => setViewCfg({ escala: t }))}
+                        >
                           {Math.round(t * 100)}%
                         </button>
                       ))}
@@ -2093,10 +2241,10 @@ export default function KdsPage() {
                   <div className="k-grupo">
                     <b>Tema</b>
                     <div className="k-seg2" role="group" aria-label="Tema">
-                      <button type="button" aria-pressed={claro} onClick={() => escolherTema(true)}>
+                      <button type="button" aria-pressed={claro} aria-disabled={travado || undefined} onClick={() => livre(() => escolherTema(true))}>
                         Claro
                       </button>
-                      <button type="button" aria-pressed={!claro} onClick={() => escolherTema(false)}>
+                      <button type="button" aria-pressed={!claro} aria-disabled={travado || undefined} onClick={() => livre(() => escolherTema(false))}>
                         Escuro
                       </button>
                     </div>
@@ -2108,7 +2256,7 @@ export default function KdsPage() {
                         ['toque', 'Toque'],
                         ['teclado', 'Teclado'],
                       ] as const).map(([v, rotulo]) => (
-                        <button key={v} type="button" aria-pressed={uso === v} onClick={() => setViewCfg({ uso: v })}>
+                        <button key={v} type="button" aria-pressed={uso === v} aria-disabled={travado || undefined} onClick={() => livre(() => setViewCfg({ uso: v }))}>
                           {rotulo}
                         </button>
                       ))}
@@ -2122,10 +2270,10 @@ export default function KdsPage() {
                   <div className="k-grupo">
                     <b>Itens iguais</b>
                     <div className="k-seg2" role="group" aria-label="Itens iguais">
-                      <button type="button" aria-pressed={!view.agregar} onClick={() => setViewCfg({ agregar: false })}>
+                      <button type="button" aria-pressed={!view.agregar} aria-disabled={travado || undefined} onClick={() => livre(() => setViewCfg({ agregar: false }))}>
                         Separados
                       </button>
-                      <button type="button" aria-pressed={view.agregar} onClick={() => setViewCfg({ agregar: true })}>
+                      <button type="button" aria-pressed={view.agregar} aria-disabled={travado || undefined} onClick={() => livre(() => setViewCfg({ agregar: true }))}>
                         Somados
                       </button>
                     </div>
@@ -2163,7 +2311,7 @@ export default function KdsPage() {
                       <b>{rotulo}</b>
                       <div className="k-seg2" role="group" aria-label={rotulo}>
                         {SUBFILTROS[cnl].map((s) => (
-                          <button key={s.key} type="button" aria-pressed={valor === s.key} onClick={() => setar(s.key)}>
+                          <button key={s.key} type="button" aria-pressed={valor === s.key} aria-disabled={travado || undefined} onClick={() => livre(() => setar(s.key))}>
                             {s.label}
                           </button>
                         ))}
@@ -2177,16 +2325,21 @@ export default function KdsPage() {
                     </button>
                     <p className="k-nota">Baixa um atalho que abre este KDS já com estas configurações, em tela cheia.</p>
                   </div>
-                  <div className="k-grupo">
-                    <button type="button" className="k-bt" onClick={() => setViewCfg(VIEW_PADRAO)}>
-                      Restaurar o padrão desta tela
-                    </button>
-                  </div>
+                  {/* Com a tela configurada, o "padrão" é o configurado (o "Voltar ao configurado" lá em cima). */}
+                  {!abertura && (
+                    <div className="k-grupo">
+                      <button type="button" className="k-bt" onClick={() => setViewCfg(VIEW_PADRAO)}>
+                        Restaurar o padrão desta tela
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </div>
             <div className="k-gpe">
-              {gaveta === 'tela' && <span className="k-nota">Guardado neste aparelho.</span>}
+              {gaveta === 'tela' && (
+                <span className="k-nota">{abertura ? 'Abre como foi configurado em Produção & KDS.' : 'Guardado neste aparelho.'}</span>
+              )}
               {gaveta === 'avisos' && kdsAtual ? (
                 <>
                   <span className="k-nota" role="status" style={erroAvisos ? { color: 'var(--k-erro)' } : undefined}>
@@ -2241,6 +2394,9 @@ export default function KdsPage() {
           </div>
         </>
       )}
+
+      {/* "Liberar com a senha do gerente" (mig 547): por cima da gaveta ⚙; o Esc fecha só ele. */}
+      {pedindoSenha && <KdsLiberarTela aoFechar={fecharPedidoDeSenha} aoLiberar={liberarTela} />}
 
       {/* Atalho abriu com ?full=1 → oferece tela cheia (o navegador exige um clique). */}
       {pedirTelaCheia && (

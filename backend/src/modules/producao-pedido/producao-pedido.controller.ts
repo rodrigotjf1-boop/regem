@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../auth/roles.guard';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
@@ -216,6 +217,26 @@ export class ProducaoPedidoController {
   @RequirePerm('producao_kds')
   setAvisosKds(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeAtual: string | null, @Param('id') id: string, @Body() dto: any) {
     return this.service.salvarAvisosDoKds(user.tenantId, ator(user), id, dto, unidadeAtual);
+  }
+
+  // Como este KDS abre (mig 547; pedido do dono, 02/12/2026): Configurações › Produção & KDS › Telas de KDS. O presidente
+  // sempre; o gerente só com a permissão "Como cada KDS abre" liberada pelo presidente no perfil (o `@Roles` barra a
+  // supervisão e a execução mesmo com a chave ligada; o `PermissoesGuard` deixa o presidente passar sempre).
+  @Put('kds/:id/abertura')
+  @RequireModulo('kds')
+  @Roles('presidente', 'gerente')
+  @RequirePerm('kds_abertura')
+  setAberturaKds(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeAtual: string | null, @Param('id') id: string, @Body() dto: unknown) {
+    return this.service.salvarAberturaDoKds(user.tenantId, ator(user), user.nome ?? null, id, dto, unidadeAtual);
+  }
+
+  // "Liberar com a senha do gerente" na tela do KDS (quem está logado — o cozinheiro): a senha de um gerente ou do presidente
+  // libera, só naquela tela e até fechar, as opções que o presidente configurou. Tentativas apertadas como as do login.
+  @Post('kds/:id/liberar-tela')
+  @RequireModulo('kds')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  liberarTelaKds(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body('senha') senha: unknown) {
+    return this.service.liberarTelaDoKds(user.tenantId, id, senha, { id: user.colaboradorId, perfil: user.categoria, nome: user.nome ?? null });
   }
 
   // A fila do despacho: um cartão por pedido, com o andamento de cada estação. Mesmo acesso da fila do KDS; a loja de quem

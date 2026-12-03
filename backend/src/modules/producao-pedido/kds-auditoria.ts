@@ -31,4 +31,8 @@ export const ACOES_KDS = [
   'configurou_avisos_kds',
   // A Rota da cozinha: a ordem e os nomes das etapas e o "vai para" de cada KDS (mig 410).
   'configurou_rota_kds',
+  // Como cada KDS abre (mig 547): configurado em Configurações › Produção & KDS › Telas de KDS (ou deixado ao aparelho), e a
+  // tela da cozinha liberada pela senha de um gerente ou do presidente para mudar até fechar.
+  'configurou_abertura_kds',
+  'liberou_tela_kds',
 ] as const;
