@@ -145,9 +145,45 @@ describe('adaptarDidiFood — quem banca a promoção', () => {
 
   it('classifica pela tabela oficial de promo_type', () => {
     const r = adaptarDidiFood(comEntrega);
-    expect(r.descontos!.find((d) => d.campanha === 'Frete grátis por valor')!.origem).toBe('frete');
+    expect(r.descontos!.find((d) => d.campanha === 'Campanha de entrega grátis')!.origem).toBe('frete');
     expect(r.descontos!.find((d) => d.campanha === 'Cupom em item')!.origem).toBe('cupom');
     expect(r.descontos!.find((d) => d.campanha === 'Item em promoção')).toBeDefined();
+  });
+
+  // A tabela "Types of Promotions Supported" (Order API › Promotion), código a código (V20): o nome é o da coluna "Name",
+  // nunca a descrição — o 3 ("Free Delivery Event") saía "Frete grátis por valor" (ERR-1233).
+  it.each([
+    [1, 'Desconto por pedido mínimo', 'promocao', undefined],
+    [2, 'Item em promoção', 'promocao', undefined],
+    [3, 'Campanha de entrega grátis', 'frete', 'DELIVERY_FEE'],
+    [4, 'Leve X pague Y', 'promocao', undefined],
+    [10, 'Cupom no pedido', 'cupom', undefined],
+    [11, 'Cupom em item', 'cupom', undefined],
+    [12, 'Cupom de entrega', 'cupom', 'DELIVERY_FEE'],
+    [20, 'Desconto de entrega (membro 99food)', 'frete', 'DELIVERY_FEE'],
+    [30, 'Entrega compartilhada', 'frete', 'DELIVERY_FEE'],
+    [34, 'Clube 99food', 'fidelidade', undefined],
+    [100, 'Cliente novo', 'promocao', undefined],
+    [101, 'Cliente recorrente', 'promocao', undefined],
+  ])('promo_type %i → "%s" (%s, alvo %s)', (tipo, nome, origem, alvo) => {
+    const r = adaptarDidiFood({ ...oficial, promotions: [{ promo_type: tipo, promo_discount: 700, shop_subside_price: 0 }] });
+    expect(r.descontos).toEqual([
+      expect.objectContaining({ campanha: nome, rotulo: `99food · ${nome}`, origem, alvo, quemBanca: 'marketplace', valor: 7 }),
+    ]);
+  });
+
+  it('a entrega grátis do cliente novo (o 3 pago pela loja, como na Mister Burger) é custo da loja na taxa de entrega', () => {
+    const r = adaptarDidiFood({ ...oficial, promotions: [{ promo_type: 3, promo_discount: 700, shop_subside_price: 700 }] });
+    expect(r.descontos).toEqual([
+      expect.objectContaining({ campanha: 'Campanha de entrega grátis', rotulo: 'Loja · Campanha de entrega grátis', origem: 'frete', alvo: 'DELIVERY_FEE', quemBanca: 'loja', valor: 7 }),
+    ]);
+  });
+
+  it('o código fora da tabela oficial diz que a 99 não o lista, com o número (o 1000), e conta nos itens', () => {
+    const r = adaptarDidiFood({ ...oficial, promotions: [{ promo_type: 1000, promo_discount: 300, shop_subside_price: 0 }] });
+    expect(r.descontos).toEqual([
+      expect.objectContaining({ campanha: 'Promoção não listada pela 99 (tipo 1000)', rotulo: '99food · Promoção não listada pela 99 (tipo 1000)', origem: 'promocao', alvo: undefined, quemBanca: 'marketplace', valor: 3 }),
+    ]);
   });
 
   it('clube 99food (promo_type 34) é fidelidade, e bancado por eles', () => {

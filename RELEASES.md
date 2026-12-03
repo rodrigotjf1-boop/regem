@@ -22,6 +22,11 @@
   desconto da taxa; desconectar desvincula de verdade na 99 (POST); o "Exportar catálogo" manda o nome até 180 e a descrição
   até 1500; o troco do pedido em dinheiro (`change_for`); foto WebP/GIF não vai à 99 (só JPG ou PNG). Tudo roda na NUVEM (a
   integração da 99 só existe lá); vai no `.zip` sem efeito na loja. **Não pede `.exe` nem APK.**
+- **99 — o nome das promoções pela tabela oficial (03/12; mig 548, só nuvem; ERR-1233).** O `promo_type` 3 passa de "Frete
+  grátis por valor" a "Campanha de entrega grátis" (a entrega grátis do cliente novo, paga pela loja) e o código fora da tabela
+  (1000) a "Promoção não listada pela 99 (tipo 1000)". A 548 troca o texto nos pedidos de antes, na nuvem; eles descem ao
+  servidor da loja pela sincronização (a data anda). O valor e quem paga não mudam. Vai no `.zip` sem efeito na loja (o
+  adaptador da 99 só roda na nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — a rodada da avaliação que continua depois do deploy e a 5ª rodada (03/12; sem migration; instruções .f59;
   ERR-1229 a ERR-1232).** A confirmação do resumo com "meu filho" e confirmações seguidas; o cupom com a condição; o pedido no prazo
   sem a equipe. Vai no `.zip` sem efeito na loja (o atendente e a avaliação rodam na nuvem; a confirmação do resumo é do robô da
