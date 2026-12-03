@@ -1292,6 +1292,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     const c = await l.ctx();
     // A consulta já diz ao atendente para passar a hora ao sistema (com a loja aceitando agendar e nada marcado).
     expect((await robo.ver(c)).comoAgendar).toContain('mexer_no_pedido com acao = agendar');
+    // LIC-758 (.f65): a orientação diz o que fazer, sem as frases proibidas escritas.
+    expect((await robo.ver(c)).comoAgendar).toContain('quem diz se o horário serve (e se é de dia ou de noite) é a resposta do sistema');
+    expect((await robo.ver(c)).comoAgendar).not.toMatch(/nunca diga/i);
     // A hora antes dos itens e do tipo: serve para a retirada, não para a entrega — fica, com o aviso e os da entrega.
     let r: any = await robo.mexerNosItens(c, { acao: 'agendar', observacao: 'amanhã às 19h30' });
     expect(r.ok).toBe(true);

@@ -81,6 +81,11 @@ export const FERRAMENTAS_DO_ATENDENTE = [
         'string',
       ],
       ['linha', 'alterar ou remover: o número do item no pedido (campo linha). 0 em adicionar', 'number'],
+      [
+        'abertura',
+        'Só em pedido_por, pedido_tirar, pedido_trocar, pedido_observacao, pedido_pagamento e pedido_virar_retirada: UMA frase curta e calorosa, com as suas palavras, que acolhe o que o cliente pediu, chamando pelo nome quando souber (ex.: o cliente pede para não buzinar porque o bebê dorme → Claro! Com o bebê dormindo, o entregador não buzina). O Regem põe essa frase em cima da conferência da mudança: nada de número, valor, item, pergunta ou link nela — isso a conferência já mostra. Vazio nas outras ações',
+        'string',
+      ],
     ],
   ),
   ferramenta(
@@ -217,6 +222,8 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
           quantidade: numero(i.quantidade),
           observacao: texto(i.observacao),
           linha: numero(i.linha),
+          // A linha da IA antes da conferência da mudança (aprovada pelo dono em 03/12/2026); o Regem confere e corta.
+          abertura: texto(i.abertura),
         },
       };
     case 'definir_entrega':

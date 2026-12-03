@@ -37,6 +37,10 @@ import {
   textoDoRecadoDaForma,
   textoDoPixNaTroca,
   motivoDoPixAgora,
+  ACOES_COM_ABERTURA,
+  MAX_LETRAS_DA_ABERTURA,
+  aberturaDaConferencia,
+  comAbertura,
 } from './robo-mudanca';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -701,5 +705,51 @@ describe('a forma de pagar na porta pelo robô (C14)', () => {
   it('a mudança da conversa com a forma (lerMudanca) volta como foi gravada', () => {
     const m = { id: 'm1', pedidoId: 'p1', numero: '57', op: forma(), trocoPara: 50, criadaEm: '2026-12-01T22:00:00.000Z' };
     expect(lerMudanca(JSON.parse(JSON.stringify(m)))).toEqual(m);
+  });
+});
+
+// A linha da IA antes da conferência da mudança (aprovada pelo dono em 03/12/2026 — "cara de formulário", C4/C5/C6/C14).
+describe('a frase da IA antes da conferência da mudança (abertura)', () => {
+  it('só as mudanças que mandam a conferência na hora; endereço e virar entrega pedem o endereço antes', () => {
+    // As seis que a ferramenta e as instruções nomeiam, com os outros nomes que a IA usa para elas (ACOES_DA_MUDANCA).
+    for (const dentro of ['pedido_por', 'pedido_tirar', 'pedido_trocar', 'pedido_observacao', 'pedido_pagamento', 'pedido_virar_retirada', 'virar_retirada', 'pedido_adicionar'])
+      expect(ACOES_COM_ABERTURA).toContain(dentro);
+    for (const fora of [...ACOES_DA_MUDANCA.endereco, ...ACOES_DA_MUDANCA.entrega, ...ACOES_DA_MUDANCA.troco, ...ACOES_DA_MUDANCA.confirmar, ...ACOES_DA_MUDANCA.desistir, 'adicionar', 'cancelar_pedido_feito'])
+      expect(ACOES_COM_ABERTURA).not.toContain(fora);
+  });
+
+  it('a frase curta passa como veio; espaços e quebras viram um espaço só', () => {
+    expect(aberturaDaConferencia('Claro, Marina! Com o bebê dormindo, o entregador não buzina')).toBe('Claro, Marina! Com o bebê dormindo, o entregador não buzina');
+    expect(aberturaDaConferencia('  Claro!\n\nVou ajustar   para você 😊 ')).toBe('Claro! Vou ajustar para você 😊');
+  });
+
+  it('o que a conferência já mostra ou não cabe na frase: nada sai (o bloco vai sozinho, como antes)', () => {
+    for (const v of [
+      undefined,
+      null,
+      '',
+      '   ',
+      'a',
+      42,
+      { texto: 'Claro!' },
+      'Claro! Fica R$ 57,00 agora', // valor
+      'Pus 2 batatas', // número
+      'Quer mais alguma coisa?', // pergunta
+      'Veja em https://exemplo.com.br', // link
+      'Veja em www.exemplo.com.br',
+      'Pedi para a cozinha segurar', // a cozinha: a linha da trava já fala dela
+      'Claro! OPCOES: Pode alterar | Deixar como estava', // botões
+      'x'.repeat(MAX_LETRAS_DA_ABERTURA + 1),
+    ])
+      expect(aberturaDaConferencia(v)).toBeNull();
+    expect(aberturaDaConferencia('x'.repeat(MAX_LETRAS_DA_ABERTURA))).toBe('x'.repeat(MAX_LETRAS_DA_ABERTURA));
+  });
+
+  it('a frase vai em cima do bloco, com uma linha em branco; sem frase, o bloco fica igual', () => {
+    const bloco = ['Mudança no pedido nº 57', '➕ 1 Batata — R$ 12,00', 'Total: R$ 45,00 → R$ 57,00', '', 'Confere a mudança 👇'].join('\n');
+    expect(comAbertura('Claro, Marina!', bloco)).toBe(`Claro, Marina!\n\n${bloco}`);
+    expect(comAbertura(null, bloco)).toBe(bloco);
+    expect(comAbertura(undefined, bloco)).toBe(bloco);
+    expect(comAbertura('', bloco)).toBe(bloco);
   });
 });
