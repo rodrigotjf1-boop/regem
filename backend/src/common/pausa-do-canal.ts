@@ -350,8 +350,18 @@ export function descricaoNoIfood(motivo: string | null | undefined, texto?: stri
 export const ehPausaDoRegemNoIfood = (descricao: unknown): boolean => String(descricao ?? '').trim().endsWith(MARCA_DO_REGEM_NO_IFOOD);
 
 /**
+ * O errno 58001 da doc 1949 ("Illegal business hours"): a loja está FORA do horário de funcionamento na 99. Ao REABRIR não
+ * é recusa: a pausa (`store_status` 3) guarda o horário e a 99 volta sozinha no próximo horário de funcionamento ("Scheduled
+ * hours are preserved; it auto-resumes the next business day"; `pause_time` 4: "auto-resume when the next scheduled business
+ * window begins") — fora do horário não há o que reabrir lá (ERR-1255; o caso de 03/12/2026: a pausa de 30 min acabou às
+ * 00:55, fora do horário, e o painel ficou com "Continua pausado no canal" até a manhã).
+ */
+export const ERRNO_FORA_DO_HORARIO_DA_99 = 58001;
+
+/**
  * A recusa da 99 ao pausar ou reabrir (errno da doc 1949), em português, e se repetir mais tarde pode dar certo (rede,
- * sistema, limite de chamadas, token). Loja fechada no app da 99 (56101) não muda pela API: só abrindo lá.
+ * sistema, limite de chamadas, token). Loja fechada no app da 99 (56101) não muda pela API: só abrindo lá. Fora do horário
+ * (58001) é recusa só ao PAUSAR — ao reabrir, a rotina trata como reaberta (`ERRNO_FORA_DO_HORARIO_DA_99`).
  */
 export function recusaDa99(errno: number, errmsg?: string | null): { repetir: boolean; erro: string } {
   switch (errno) {
@@ -369,6 +379,8 @@ export function recusaDa99(errno: number, errmsg?: string | null): { repetir: bo
     case 90041:
     case 11053:
       return { repetir: false, erro: 'A 99 não achou esta loja — confira a integração em Delivery › Integrações.' };
+    case ERRNO_FORA_DO_HORARIO_DA_99:
+      return { repetir: false, erro: 'A 99 não aceitou: a loja está fora do horário de funcionamento na 99 agora (código 58001).' };
     default:
       return { repetir: false, erro: `A 99 recusou (código ${errno})${errmsg ? `: ${String(errmsg).slice(0, 120)}` : ''}.` };
   }
