@@ -85,6 +85,38 @@ describe('adaptarDidiFood — quem banca a promoção', () => {
     expect(r.taxaEntregaDono).toBeUndefined();
   });
 
+  // Order API › Promotion: 12 = "Delivery Coupon — Coupon on the delivery fee". A 99 o soma no `delivery_discount` e o
+  // `delivery_price` já vem sem ele (139 de 139 pedidos da nuvem, 03/12/2026): é desconto da TAXA, como o frete grátis (3).
+  it('o cupom de entrega (12) é desconto da taxa de entrega (alvo DELIVERY_FEE), da loja ou da 99', () => {
+    const r = adaptarDidiFood({
+      ...oficial,
+      promotions: [
+        { promo_type: 12, promo_discount: 500, shop_subside_price: 0 },
+        { promo_type: 12, promo_discount: 300, shop_subside_price: 300 },
+        { promo_type: 11, promo_discount: 200, shop_subside_price: 0 },
+      ],
+    });
+    const cupomEntrega = r.descontos!.filter((d) => d.campanha === 'Cupom de entrega');
+    expect(cupomEntrega).toHaveLength(2);
+    expect(cupomEntrega.every((d) => d.alvo === 'DELIVERY_FEE')).toBe(true);
+    expect(cupomEntrega.map((d) => d.quemBanca).sort()).toEqual(['loja', 'marketplace']);
+    // o cupom de ITEM (11) continua desconto de produto
+    expect(r.descontos!.find((d) => d.campanha === 'Cupom em item')?.alvo).toBeUndefined();
+  });
+
+  it('o troco: o `change_for` (a nota do cliente) só no dinheiro e só se cobrir a conta (ERR-1227)', () => {
+    const emDinheiro = (extra: any) =>
+      adaptarDidiFood({ ...oficial, pay_type: 2, pay_channel: 153, price: { ...oficial.price, customer_need_paying_money: 3280 }, ...extra })
+        .pagamentos![0];
+    expect(emDinheiro({ change_for: 5000 })).toMatchObject({ rotulo: expect.stringMatching(/dinheiro/i), valor: 32.8, troco: 50 });
+    expect(emDinheiro({ change_for: 3280 }).troco).toBe(32.8); // a nota igual à conta: sem troco a levar, mas vale
+    expect(emDinheiro({ change_for: 50 }).troco).toBeNull(); // R$ 0,50 não paga R$ 32,80: unidade errada, nada de troco
+    expect(emDinheiro({}).troco).toBeNull();
+    // pago no app, ou maquininha na entrega: não tem troco, mesmo se o campo vier
+    expect(adaptarDidiFood({ ...oficial, pay_type: 1, pay_channel: 150, change_for: 5000 }).pagamentos![0].troco).toBeNull();
+    expect(adaptarDidiFood({ ...oficial, pay_type: 2, pay_channel: 262, change_for: 5000 }).pagamentos![0].troco).toBeNull();
+  });
+
   it('pedido sem promoção não inventa desconto', () => {
     const r = adaptarDidiFood({ ...oficial, promotions: [], price: { ...oficial.price, delivery_discount: 0 } });
     expect(r.descontos).toBeUndefined();

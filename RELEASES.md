@@ -17,6 +17,11 @@
   dentro do 10001), o Regem lê o detalhe do pedido e fecha o caso com o que ele mostra (reembolsado com o valor, ou sem
   reembolso), em vez de tentar a cada 10 min por 24 h. Roda na NUVEM (a rotina e a resposta à 99); vai no `.zip` só o texto
   "Como ficou" do caso na tela da loja. **Não pede `.exe` nem APK.**
+- **99 — a revisão da documentação do portal (03/12; sem migration; ERR-1219, ERR-1220, ERR-1225 a ERR-1228).** O cancelamento
+  pela loja vai com o motivo 1080 e o texto (era 1010, "item esgotado", em todo cancelamento); o cupom de entrega (12) é
+  desconto da taxa; desconectar desvincula de verdade na 99 (POST); o "Exportar catálogo" manda o nome até 180 e a descrição
+  até 1500; o troco do pedido em dinheiro (`change_for`); foto WebP/GIF não vai à 99 (só JPG ou PNG). Tudo roda na NUVEM (a
+  integração da 99 só existe lá); vai no `.zip` sem efeito na loja. **Não pede `.exe` nem APK.**
 - **Atendente — o agendado com a loja pausada e a 4ª rodada da avaliação (03/12; sem migration; instruções .f58; ERR-1221 a
   ERR-1224).** Na pausa, o agendado para outro dia segue; "me avisa se atrasar?" só com o aviso automático ligado; o que o cliente
   já disse vai direto. Vai no `.zip` sem efeito na loja (o atendente e as consultas do robô rodam na nuvem — as rotas do robô são
