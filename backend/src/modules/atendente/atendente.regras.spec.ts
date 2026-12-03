@@ -360,6 +360,21 @@ describe('a trava do 2.9.2 (Confere a resposta + Pergunta de novo)', () => {
     expect(avisoParaTentarDeNovo('vazia', true)).toContain('NÃO repita nenhuma ação');
     expect(avisoParaTentarDeNovo('vazia', false)).toBe('');
   });
+  it('o aviso fala do RASCUNHO segurado, que o cliente não viu — nada de desculpas nem de "corrigir" o que já foi enviado (ERR-1242)', () => {
+    // A 7ª rodada (A10): "a sua resposta anterior… as opções podiam estar erradas" virou "me desculpe: na mensagem anterior…" e
+    // "os valores da batata e da lata eu não confirmei, não os considere" — os dois certos, na mensagem que o cliente RECEBEU.
+    for (const motivo of ['sem_ferramenta', 'opcoes_sem_ferramenta'] as const) {
+      const aviso = avisoParaTentarDeNovo(motivo, false);
+      expect(aviso).toContain('o rascunho que você acabou de escrever');
+      expect(aviso).toContain('O cliente NÃO recebeu esse rascunho');
+      expect(aviso).toContain('não peça desculpas por ele');
+      expect(aviso).toContain('As mensagens que o cliente já recebeu continuam valendo');
+      expect(aviso).toContain('só corrija um valor se a consulta de agora mostrar um valor DIFERENTE');
+      expect(aviso).not.toMatch(/resposta anterior|podiam estar erradas/);
+    }
+    expect(avisoParaTentarDeNovo('vazia', true)).toContain('o cliente não recebeu nada dela');
+    expect(avisoParaTentarDeNovo('vazia', true)).not.toContain('resposta anterior');
+  });
 });
 
 describe('o "Prepara a resposta"', () => {

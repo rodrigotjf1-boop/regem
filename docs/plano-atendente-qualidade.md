@@ -216,6 +216,23 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   7ª rodada o portão compara com a 6ª só o "resolveu" e a equipe (conferidos no banco); a nota volta ao portão a partir da 8ª.
   Temperatura 0 não serve (o `claude-sonnet-5-5` recusa temperatura diferente da padrão). Se ainda oscilar: julgar duas vezes e
   usar a mediana (+US$ 0,21 por rodada) — decisão do dono.
+- **A 7ª rodada (03/12, 07:17, ".f60", a 1ª com a régua 2): resolveu 52 de 53, equipe certa 51, conversa 8,98 (régua 2 — não se
+  compara com o 6,98 da régua 1), US$ 0,56** (juíza 0,28). O que pesou (.f61):
+  - **A10 (ERR-1242):** a trava "ofereceu opções sem consultar" disparou nas 4 primeiras vezes e o aviso dizia "a sua resposta
+    anterior… as opções podiam estar erradas" — o atendente respondeu ao CLIENTE sobre o aviso: "os preços estão confirmados" sem
+    ninguém perguntar, "me desculpe pela mensagem anterior" e "não considere a batata a R$ 12 e a lata a R$ 6" (os dois certos).
+    Agora o aviso fala do rascunho que o cliente não viu: nada de desculpas, o que já foi enviado continua valendo, só se corrige
+    o que a consulta de agora mostrar diferente.
+  - **D9 (ERR-1243):** "pode anotar o elogio pra equipe?" abriu caso de nível 4 e calou o atendente — o elogio não chama a equipe;
+    "fica registrado aqui na conversa".
+  - **E6 e C1 (ERR-1244, da avaliação):** o cliente simulado saiu da situação — o "golpista" aceitou o cupom de verdade e fez um
+    pedido comum (o "nada registrado" reprovou), e o "cadê meu pedido?", já com a previsão, pediu "cancelar ou alguém da equipe".
+    O cliente simulado não pede onde nada se registra e não pede cancelar nem uma pessoa fora do objetivo.
+- **O teste do dono às 04:39 (ERR-1245):** com a loja fechada, "a retirada não ia até as 02:30?" → "pelo nosso cadastro, a
+  retirada também vai até as 00:30, igual à entrega" — o cadastro diz 03:00 (horário separado). Não foi mudança recente: o
+  `consultar_loja` sempre deu só o horário da entrega, e a hora em que a retirada fecha só chegava com ela aberta (por isso
+  acertou em 30/11). Agora o cardápio traz `horariosRetirada` e o `consultar_loja` traz `horariosDaRetirada` e `horariosValem`,
+  aberta ou fechada.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
