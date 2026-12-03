@@ -208,6 +208,9 @@ const semConfirmacaoEm = (l: LinhaIntegracao): boolean =>
  * O resumo do "Publicar" para o aviso da tela (uma frase), pelo resultado REAL de cada destino que o botão aciona.
  * INT-R4-13: nenhum destino recebeu (o Farol sozinho com a gravação do pedido recusada; o GoGeM sozinho fora) = "nada foi
  * publicado", nunca "Publicado nas integrações."; com outro destino que recebeu, o parcial ("Publicado, menos em: …").
+ * INT-R1-43 (rodada 1 refeita, 03/12/2026): o parcial e o "Publicado" só com UM destino que confirmou (`feita`). O GoGeM que
+ * respondeu sem confirmar e o Farol que não recebeu o pedido davam "Publicado, menos em: Farol." com zero confirmações; agora
+ * "Nada foi confirmado", com as falhas e o que ainda não confirmou. Sem nenhum destino acionado, nada foi publicado.
  */
 export function resumoDoPublicar(linhas: LinhaIntegracao[]): string {
   const falhas = linhas.filter(publicarFalhouEm);
@@ -215,8 +218,14 @@ export function resumoDoPublicar(linhas: LinhaIntegracao[]): string {
   const semConfirmar = linhas.filter(semConfirmacaoEm);
   const fora = semConfirmar.length ? ` Sem confirmação de: ${semConfirmar.map((l) => l.rotulo).join(', ')}.` : '';
   const recebeu = linhas.some((l) => l.publicacao === 'feita' || (!l.publicacao && l.tom === 'ok' && l.modo === 'ao_publicar'));
-  if (falhas.length && !recebeu && !semConfirmar.length)
-    return `Nada foi publicado: ${falhas.map((l) => l.rotulo).join(', ')} não ${falhas.length === 1 ? 'recebeu' : 'receberam'} o pedido. Tente de novo em instantes.`;
+  const naoRecebeu = () =>
+    `${falhas.map((l) => l.rotulo).join(', ')} não ${falhas.length === 1 ? 'recebeu' : 'receberam'} o pedido.`;
+  if (!recebeu) {
+    if (falhas.length && semConfirmar.length) return `Nada foi confirmado: ${naoRecebeu()}${fora} Tente de novo em instantes.`;
+    if (falhas.length) return `Nada foi publicado: ${naoRecebeu()} Tente de novo em instantes.`;
+    if (semConfirmar.length) return `Pedido enviado.${fora}`;
+    return 'Nada foi publicado: nenhuma integração recebe o cardápio pelo botão agora.';
+  }
   if (falhas.length) return `Publicado, menos em: ${falhas.map((l) => l.rotulo).join(', ')}.${fora}`;
   return semConfirmar.length ? `Pedido enviado.${fora}` : 'Publicado nas integrações.';
 }

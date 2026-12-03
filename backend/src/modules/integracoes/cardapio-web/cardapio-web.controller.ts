@@ -81,7 +81,8 @@ export class CardapioWebController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('presidente', 'gerente')
   importarCatalogo(@CurrentUser() user: AuthUser) {
-    return this.service.importarCatalogo(user.tenantId);
+    // Quem importou vai à trilha da troca de código das opções (V57).
+    return this.service.importarCatalogo(user.tenantId, { id: user.colaboradorId ?? null, perfil: user.categoria ?? null });
   }
 
   @Get('status')

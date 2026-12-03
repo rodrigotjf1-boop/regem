@@ -79,7 +79,11 @@ export type Motivo =
   | null;
 
 export type Linha = {
-  /** A chave do "Ignorar" (estável entre leituras): `pdv:<código>`, `pdv:<código>|<nome>`, `app:<id>`, `nome:<nome>` ou `regem:<id>`. */
+  /**
+   * A chave do "Ignorar" (estável entre leituras, uma por linha — `chavesDasLinhas`): `pdv:<código>`, `pdv:<código>|<nome>`
+   * (opção) ou `pdv:<código>|<nome>|<categoria>` (item), `app:<id>`, `nome:<categoria>|<nome>`, `regem:<id>`; empate na mesma
+   * leitura leva `#2`, `#3`… A linha ignorada por uma chave de antes do INT-R1-42 leva a chave gravada.
+   */
   chave: string;
   tipo: TipoConferido;
   /** O nome no app (ou no Regem, na linha "só no Regem"). */
@@ -246,6 +250,55 @@ export function leituraDa99(data: unknown): LeituraDoApp | null {
 
 // ── comparar ────────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * A chave do "Ignorar" de cada linha do app (INT-R1-42, auditoria de Integrações, rodada 1 refeita, 03/12/2026). Antes o item
+ * sem código PDV era `nome:<nome>`: dois "Combo" sem código, em categorias diferentes (R$ 24 e R$ 32), tinham a MESMA chave, e
+ * ignorar um escondia os dois; o item de código repetido com o mesmo nome em duas categorias, igual. A leitura do iFood pelo
+ * Orzuni (`cardapio_listar`, `Orzuni/docs/porta-mcp.md` › "Saída das leituras") não traz o id do item no iFood — só `pdv`,
+ * `nome`, `categoria` e `ordem` (a posição, que muda) —, então o que a origem dá de estável é a categoria com o nome:
+ *   - item sem código: `nome:<categoria>|<nome>`; item de código repetido: `pdv:<código>|<nome>|<categoria>`;
+ *   - a opção sem código segue `app:<id da opção>` (o `optionId`, estável); o resto não muda (`pdv:<código>`,
+ *     `pdv:<código>|<nome>` na opção);
+ *   - se ainda assim duas linhas da MESMA leitura empatam (mesmo nome na mesma categoria, sem código), a segunda em diante
+ *     leva `#2`, `#3`… pela ordem do app — nunca uma chave para duas linhas.
+ * `antiga` é a chave de antes, para o "Ignorar" já gravado: vale só se, nesta leitura, ela aponta para UMA linha
+ * (`antigaValeAinda`) — a que apontava para duas fica sem efeito (as duas voltam a aparecer, e o "Ignorar" se refaz na certa).
+ */
+export function chavesDasLinhas(
+  tipo: TipoConferido,
+  doApp: readonly DoApp[],
+  nomesPorPdv: ReadonlyMap<string, string[]>,
+): { chave: string; antiga: string; antigaValeAinda: boolean }[] {
+  const base = doApp.map((a) => {
+    const nome = normalizar(a.nome);
+    const categoria = normalizar(a.grupos[0] ?? '');
+    if (!a.pdv) {
+      if (tipo === 'opcao') return { nova: `app:${a.id}`, antiga: `app:${a.id}` };
+      return { nova: `nome:${categoria}|${nome}`, antiga: `nome:${nome}` };
+    }
+    if ((nomesPorPdv.get(a.pdv) ?? []).length <= 1) return { nova: `pdv:${a.pdv}`, antiga: `pdv:${a.pdv}` };
+    return tipo === 'item'
+      ? { nova: `pdv:${a.pdv}|${nome}|${categoria}`, antiga: `pdv:${a.pdv}|${nome}` }
+      : { nova: `pdv:${a.pdv}|${nome}`, antiga: `pdv:${a.pdv}|${nome}` };
+  });
+  const quantas = (lista: string[]) => {
+    const m = new Map<string, number>();
+    for (const k of lista) m.set(k, (m.get(k) ?? 0) + 1);
+    return m;
+  };
+  const antigas = quantas(base.map((b) => b.antiga));
+  const vistas = new Map<string, number>();
+  return base.map((b) => {
+    const n = (vistas.get(b.nova) ?? 0) + 1;
+    vistas.set(b.nova, n);
+    return {
+      chave: n === 1 ? b.nova : `${b.nova}#${n}`,
+      antiga: b.antiga,
+      antigaValeAinda: b.antiga !== b.nova && antigas.get(b.antiga) === 1,
+    };
+  });
+}
+
 const ORDEM: Record<Situacao, number> = { naoLiga: 0, soApp: 1, semMarca: 2, soRegem: 3, preco: 4, igual: 5, ignorada: 6 };
 const distintos = (precos: number[]) => [...new Set(precos.map(centavos))].map((c) => c / 100).sort((a, b) => a - b);
 
@@ -286,18 +339,14 @@ export function comparar(o: {
     nomesPorPdv.set(a.pdv, l);
   }
 
+  const chaves = chavesDasLinhas(tipo, o.doApp, nomesPorPdv);
+
   const vistosNoRegem = new Set<string>();
   const linhas: Linha[] = [];
-  for (const a of o.doApp) {
+  for (const [ia, a] of o.doApp.entries()) {
     const doMesmoCodigo = a.pdv ? nomesPorPdv.get(a.pdv) ?? [] : [];
     const repetido = doMesmoCodigo.length > 1;
-    const chave = !a.pdv
-      ? tipo === 'opcao'
-        ? `app:${a.id}`
-        : `nome:${normalizar(a.nome)}`
-      : repetido
-        ? `pdv:${a.pdv}|${normalizar(a.nome)}`
-        : `pdv:${a.pdv}`;
+    let chave = chaves[ia].chave;
     let candidatos: DoRegem[] = a.pdv ? porCodigo.get(a.pdv) ?? [] : [];
     let ligaPeloId = false;
     if (!candidatos.length && a.pdv && canal === '99food' && tipo === 'item') {
@@ -348,6 +397,12 @@ export function comparar(o: {
       situacao = 'igual';
     }
     if (o.ignorados.has(chave)) situacao = 'ignorada';
+    else if (chaves[ia].antigaValeAinda && o.ignorados.has(chaves[ia].antiga)) {
+      // O "Ignorar" gravado antes do INT-R1-42, com a chave antiga, vale enquanto ela aponta para UMA linha só; a linha leva a
+      // chave gravada para o "Desfazer" achar o registro (mesma loja, mesmo app e mesmo tipo: o conjunto já é esse).
+      situacao = 'ignorada';
+      chave = chaves[ia].antiga;
+    }
     linhas.push({
       chave,
       tipo,

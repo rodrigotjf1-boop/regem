@@ -120,6 +120,26 @@ describe('regras do "Publicar nas integrações" (sem banco)', () => {
     expect(linhaDoLeitor(farol).publicacao).toBeUndefined();
     expect(resumoDoPublicar([linhaDoLeitor(farol, true)])).toBe('Publicado nas integrações.');
   });
+
+  it('INT-R1-43: o GoGeM sem confirmação e o Farol que não recebeu — nenhum destino confirmou, o aviso nunca diz "Publicado"', () => {
+    const farol = { cliente: 'farol', comAviso: true, pausado: false, ultimoAviso: null };
+    const semConfirmar = linhaDoGogemPublicado({ ok: true, semConfirmacao: true });
+    const falhou = linhaDoLeitor(farol, 'falhou');
+    const r = resumoDoPublicar([semConfirmar, falhou]);
+    // Antes: "Publicado, menos em: Farol. Sem confirmação de: GoGeM (totem)." — com zero confirmações.
+    expect(r).not.toMatch(/Publicado/);
+    expect(r).toBe('Nada foi confirmado: Farol não recebeu o pedido. Sem confirmação de: GoGeM (totem). Tente de novo em instantes.');
+    // O controle do PDF: a falha do Farol sozinha.
+    expect(resumoDoPublicar([falhou])).toBe('Nada foi publicado: Farol não recebeu o pedido. Tente de novo em instantes.');
+    // Com UM destino que confirmou, o parcial — e o que não confirmou aparece.
+    expect(resumoDoPublicar([linhaDoGogemPublicado({ ok: true, alterados: 1 }), falhou])).toBe('Publicado, menos em: Farol.');
+    expect(resumoDoPublicar([linhaDoLeitor(farol, true), linhaDoGogemPublicado({ erro: 'x' })])).toBe('Publicado, menos em: GoGeM (totem).');
+    // Nenhum destino acionado (só a situação do iFood, que vai sozinho): nada foi publicado — antes, "Publicado nas integrações.".
+    expect(resumoDoPublicar([linhaDoIfood({ aCaminho: 0, comProblema: 0, problemas: [] })])).toBe(
+      'Nada foi publicado: nenhuma integração recebe o cardápio pelo botão agora.',
+    );
+    expect(resumoDoPublicar([])).not.toMatch(/Publicado/);
+  });
 });
 
 descrever('"Publicar nas integrações" (Postgres real)', () => {
@@ -326,6 +346,25 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
     expect(falha.linhas[0]).toMatchObject({ tom: 'problema', frase: 'Não foi possível conectar ao GoGeM (ENOTFOUND api.gogem.com.br).' });
     // INT-R4-13: o GoGeM era o único destino — nada foi publicado.
     expect(falha.resumo).toBe('Nada foi publicado: GoGeM (totem) não recebeu o pedido. Tente de novo em instantes.');
+  });
+
+  it('INT-R1-43: o GoGeM que nem deu para ler no "Publicar" é falha deste clique — o resumo não diz "Publicado" e a tela avisa como erro', async () => {
+    const { t, us } = await empresa();
+    await gogemRegistrado(t);
+    const antes = (svc as any).gogemLigado;
+    (svc as any).gogemLigado = async () => {
+      throw new Error('leitura do GoGeM caiu');
+    };
+    try {
+      const r = await svc.publicar(t, us[0]);
+      expect(r.linhas.find((l) => l.chave === 'gogem-erro')).toMatchObject({ tom: 'problema', publicacao: 'falhou' });
+      // Antes: "Publicado nas integrações." — sem nenhum destino acionado.
+      expect(r.resumo).toBe('Nada foi publicado: GoGeM (totem) não recebeu o pedido. Tente de novo em instantes.');
+      // A situação (sem "Publicar") não ganha o resultado.
+      expect((await svc.situacao(t, us[0])).linhas.find((l) => l.chave === 'gogem-erro')?.publicacao).toBeUndefined();
+    } finally {
+      (svc as any).gogemLigado = antes;
+    }
   });
 
   it('Farol (lê cardápio e fichas): avisado sozinho; o Publicar anota catálogo e fichas na fila da 316, da loja em uso', async () => {
