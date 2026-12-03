@@ -33,6 +33,8 @@ export type EstadoDeVenda = {
   disponivelBalcao: boolean;
   disponivelCardapio: boolean;
   noIfood: boolean;
+  /** "Está no cardápio da 99" (MP-11 do `regem-conferir-marcar-pelo-codigo.html`). */
+  na99: boolean;
   canaisPausados: string[];
 };
 
@@ -41,23 +43,27 @@ export function estadoDeVenda(p: any): EstadoDeVenda {
     disponivelBalcao: p?.disponivelBalcao !== false,
     disponivelCardapio: p?.disponivelCardapio !== false,
     noIfood: p?.noIfood === true,
+    na99: p?.na99 === true,
     canaisPausados: Array.isArray(p?.canaisPausados) ? p.canaisPausados.map(String) : [],
   };
 }
 
 /**
- * Ao editar: SÓ o que mudou. `patch` vai no PATCH do produto (balcão, cardápio digital, "Está no iFood" — este só com o
- * iFood ligado); `canais` vão um por vez pela pausa por canal (o canal que entrou na lista = pausar; o que saiu = reativar).
+ * Ao editar: SÓ o que mudou. `patch` vai no PATCH do produto (balcão, cardápio digital, "Está no iFood" — só com o iFood
+ * ligado —, "Está na 99" — só com a 99 ligada); `canais` vão um por vez pela pausa por canal (o canal que entrou na lista =
+ * pausar; o que saiu = reativar).
  */
 export function mudancasAoEditar(
   antes: EstadoDeVenda,
   agora: EstadoDeVenda,
   comIfood: boolean,
+  com99 = false,
 ): { patch: Record<string, boolean>; canais: { canal: string; pausado: boolean }[] } {
   const patch: Record<string, boolean> = {};
   if (agora.disponivelBalcao !== antes.disponivelBalcao) patch.disponivelBalcao = agora.disponivelBalcao;
   if (agora.disponivelCardapio !== antes.disponivelCardapio) patch.disponivelCardapio = agora.disponivelCardapio;
   if (comIfood && agora.noIfood !== antes.noIfood) patch.noIfood = agora.noIfood;
+  if (com99 && agora.na99 !== antes.na99) patch.na99 = agora.na99;
   const eraPausado = new Set(antes.canaisPausados);
   const ficouPausado = new Set(agora.canaisPausados);
   const canais = [

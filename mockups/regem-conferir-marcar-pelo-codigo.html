@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Marcar os que batem pelo código (Conferir com os apps, protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO — "Marcar os que batem pelo código" (pedido do dono em 03/12/2026: "a gestão do catálogo só tem pausar no
+   Regem, não tem na 99 nem no iFood"). Continua o regem-conciliacao-ifood.html (Delivery › Gestão do catálogo, R3).
+   O que achei: o produto do Regem só manda preço e pausa ao app com a marca "Está no iFood" / "Está na 99" ligada
+   (gatilhos da mig 406). Os produtos que vieram do cadastro antigo estão sem a marca, e marcar à mão manda a situação do
+   Regem ao app — reativa lá o que está pausado. Aqui: uma situação nova na conferência e a marcação em massa que COPIA
+   do app a pausa e o preço, sem mandar nada (o mesmo jeito do "Ligar a um produto", com `regem.ligando_ao_app`).
+   Dados de exemplo; nada aqui fala com o Regem. Tokens do Regem (.app-light). A lista vira cartões pelo ESPAÇO dela
+   (@container) — nenhuma barra de rolagem horizontal em largura nenhuma. As decisões estão no fim (MP-1 a MP-11). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --ink-3:#5F7286; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#157F5A; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ifood:#C8102E; --n99:#B88A00; --radius:12px;
+  --soft:#F7F9FB; --chip:#EEF2F6; --sel:#F2F6FA; --foco:#3A7FB8;
+  --display:'Archivo',system-ui,sans-serif; --body:'Figtree',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
+
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--navy);color:#C9D6E2;padding:16px 10px}
+.lado .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;color:#fff;font-family:var(--display);font-weight:700;font-size:18px}
+.lado .marca svg{width:30px;height:30px}
+.lado a{display:block;padding:9px 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}
+.lado a.sub{padding-left:26px;font-weight:500}
+.lado a[aria-current]{background:rgba(232,168,69,.18);color:#fff;box-shadow:inset 3px 0 0 var(--gold)}
+main{min-width:0;padding:20px 24px 80px;container-type:inline-size}
+.trilha{font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#9A6A12}
+h1{font-family:var(--display);font-size:26px;margin:2px 0 14px;text-wrap:balance}
+.partes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--navy);border-radius:12px;padding:8px;margin-bottom:16px}
+.partes b{color:#F2C277;font-family:var(--display);font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:0 6px}
+.partes button{min-height:36px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;font-weight:600;font-size:13.5px}
+.partes button[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.prot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#FFF8EA;border:1px dashed #D9A649;border-radius:10px;padding:8px 10px;margin-bottom:14px;font-size:13px}
+.prot b{color:#6B4505}
+.prot button{min-height:32px;padding:0 10px;border-radius:8px;border:1px solid #D9A649;background:var(--card);font-weight:600;font-size:13px}
+.prot button[aria-pressed="true"]{background:#6B4505;border-color:#6B4505;color:#fff}
+
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.aba{flex:none;min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);color:var(--ink-2);font-weight:600;font-size:14px;white-space:nowrap}
+.aba[aria-selected="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+.barra{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.barra h2{font-family:var(--display);font-size:20px;margin:0}
+.barra .resumo{color:var(--ink-2);font-size:13.5px;margin:2px 0 0}
+.acoes{display:flex;flex-wrap:wrap;gap:8px}
+.bt{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;text-align:center}
+.bt:hover{border-color:var(--ink-3)}
+.bt.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+.bt[disabled]{opacity:.5;cursor:not-allowed}
+.bt.peq{min-height:36px;padding:0 10px;font-size:13.5px}
+
+.canais{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.canal{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:10px;border:1.5px solid var(--line-2);background:var(--card);font-weight:700;font-size:14px}
+.canal[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.canal small{font-weight:500;opacity:.85}
+.vistas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+
+.sits{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.sit{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:14px;color:var(--ink-2)}
+.sit b{font-family:var(--mono);font-size:13px;background:var(--chip);color:var(--ink);border-radius:999px;padding:1px 8px}
+.sit[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sit[aria-pressed="true"] b{background:rgba(255,255,255,.18);color:#fff}
+.sit.crit b{background:var(--crit-bg);color:var(--crit)} .sit.warn b{background:var(--warn-bg);color:var(--warn)}
+.sit[aria-pressed="true"].crit b,.sit[aria-pressed="true"].warn b{background:rgba(255,255,255,.18);color:#fff}
+.sit.nova{border-color:var(--warn);box-shadow:inset 0 0 0 1px var(--warn)}
+.sit.nova[aria-pressed="true"]{border-color:var(--navy);box-shadow:none}
+
+.filtros{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:10px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:12px}
+.campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.campo label{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.campo input,.campo select{min-height:40px;border:1px solid var(--line-2);border-radius:10px;padding:0 12px;background:var(--card);width:100%;min-width:0}
+
+.faixa{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;border:1px solid #F0C8AE;border-left:4px solid var(--warn);background:var(--warn-bg);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.faixa > div{min-width:0;flex:1 1 360px}
+.faixa p{margin:0}
+.faixa p + p{margin-top:4px;color:var(--ink-2);font-size:14px}
+.faixa .bt{flex:none}
+.aviso{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 12px;border-radius:8px;font-size:14px}
+.aviso.info{border-color:var(--info);background:var(--info-bg)}
+.aviso.ok{border-color:var(--ok);background:var(--ok-bg)}
+.aviso.crit{border-color:var(--crit);background:var(--crit-bg)}
+
+.tabela{background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+table{width:100%;border-collapse:collapse}
+caption{text-align:left}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:var(--soft);padding:10px 12px;border-bottom:1px solid var(--line)}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.nome{font-weight:700}
+.sub{font-size:12.5px;color:var(--ink-2)}
+.num{font-family:var(--mono);font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.selo{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-weight:700;font-size:12.5px;white-space:nowrap}
+.selo.ok{background:var(--ok-bg);color:var(--ok)} .selo.crit{background:var(--crit-bg);color:var(--crit)}
+.selo.warn{background:var(--warn-bg);color:var(--warn)} .selo.neutro{background:var(--chip);color:var(--ink-2)} .selo.info{background:var(--info-bg);color:var(--info)}
+.frase{display:block;font-size:12.5px;color:var(--ink-2);margin-top:3px;max-width:42ch}
+.app-cel{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha-acoes{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.vazio{padding:36px 16px;text-align:center;color:var(--ink)}
+.vazio p{margin:6px 0 0;color:var(--ink-2)}
+.estado-tela{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px 18px}
+.estado-tela h3{font-family:var(--display);margin:0 0 6px;font-size:18px}
+.estado-tela p{margin:0 0 10px;max-width:640px;color:var(--ink-2)}
+tr.marcado-agora td{background:#F3FAF6}
+
+/* sobrepostos */
+.fundo{position:fixed;inset:0;background:rgba(15,34,48,.45);z-index:40}
+.dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(640px,calc(100% - 24px));max-height:calc(100% - 24px);background:var(--card);z-index:50;border-radius:16px;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(15,34,48,.3)}
+.dialogo header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.dialogo h3{font-family:var(--display);font-size:19px;margin:0;min-width:0;text-wrap:balance}
+.dialogo .corpo{padding:16px 20px;overflow-y:auto;display:grid;gap:12px;container-type:inline-size}
+.dialogo footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line);background:var(--soft)}
+.dialogo footer .bt{flex:1 1 160px}
+.ic{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border-radius:10px;border:1px solid transparent;background:transparent;font-size:16px;color:var(--ink-2)}
+.ic:hover{background:var(--chip)}
+.contas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:8px}
+.conta{display:flex;gap:10px;align-items:baseline;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--soft)}
+.conta b{font-family:var(--mono);font-size:18px;flex:none}
+.conta span{font-size:13px;color:var(--ink-2)}
+.lista-marcar{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.lista-marcar li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.lista-marcar .de-para{font-family:var(--mono);font-size:13px;white-space:nowrap}
+.lista-marcar .de-para s{color:var(--ink-3)}
+.lista-marcar .pz{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px}
+@container (max-width:460px){ .lista-marcar li{grid-template-columns:1fr} .lista-marcar .de-para{white-space:normal} }
+.pequeno{font-size:13px;color:var(--ink-2);margin:0}
+#toast{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:22px;background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;box-shadow:0 10px 26px rgba(0,0,0,.25);max-width:calc(100% - 24px)}
+#toast.erro{background:var(--crit)}
+
+/* partes estáticas */
+.quadro{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;display:grid;gap:12px;margin-bottom:16px}
+.quadro h2{font-family:var(--display);font-size:18px;margin:0;text-wrap:balance}
+.quadro h3{font-family:var(--display);font-size:15px;margin:4px 0 0}
+.quadro p{margin:0}
+.antes-depois{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.lado-ad{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:10px;align-content:start;background:var(--soft);min-width:0}
+.lado-ad > b{font-family:var(--display);font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.lado-ad.depois{border-color:var(--navy);box-shadow:inset 0 0 0 1px var(--navy);background:var(--card)}
+.prod-linha{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--card)}
+.prod-linha .rot{font-size:12px;font-weight:700;color:var(--ink-2);display:block}
+.prod-linha > div{min-width:0}
+.prod-linha .tit{grid-column:1 / -1;font-weight:700}
+.preco-lapis{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;border-radius:8px;border:1px dashed var(--line-2);background:var(--card);font-family:var(--mono);font-size:13px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 9px;border-radius:999px;border:1px solid var(--line-2);background:var(--card);font-weight:700;font-size:12px}
+.chip .bol{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.chip.pz{background:var(--warn-bg);border-color:var(--warn);color:var(--warn)} .chip.pz .bol{background:var(--warn)}
+.cel-app{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.form-mini{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card);display:grid;gap:8px}
+.form-mini .rot{font-size:12px;font-weight:700;color:var(--ink-2)}
+.form-mini label{display:flex;align-items:center;gap:8px;font-size:14px;min-height:30px}
+.form-mini input{width:17px;height:17px;accent-color:var(--gold)}
+.form-mini h4{margin:0;font-family:var(--display);font-size:14px}
+.risco{text-decoration:line-through;color:var(--ink-3)}
+.notas{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
+.notas h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.notas h3{font-family:var(--display);font-size:15px;margin:16px 0 4px}
+.notas ol,.notas ul{margin:4px 0;padding-left:20px;display:grid;gap:8px}
+.notas p{margin:4px 0;max-width:80ch}
+.notas li{max-width:90ch}
+.notas .rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:700;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.notas code{font-family:var(--mono);font-size:12.5px;background:var(--chip);border-radius:6px;padding:0 4px;overflow-wrap:anywhere}
+
+@media (max-width:1000px){ .app{grid-template-columns:1fr} .lado{display:none} main{padding:16px 16px 80px} }
+@container (max-width:980px){
+  main .tabela{border:none;background:none} main thead{display:none}
+  main tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:10px}
+  main tbody tr.marcado-agora{background:#F3FAF6} main tbody tr.marcado-agora td{background:none}
+  main td{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border:none;padding:4px 0}
+  main td::before{content:attr(data-rot);flex:none;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+  main td .v{text-align:right;min-width:0}
+  main td.c-item{display:block} main td.c-item::before,main td.c-acoes::before{content:none}
+  main td.c-sit{display:block} main td.c-sit::before{display:block;margin-bottom:4px}
+  main td.c-acoes{display:block;margin-top:8px} main .linha-acoes{justify-content:stretch} main .linha-acoes .bt{flex:1 1 150px}
+  main .frase{max-width:none}
+}
+@container (max-width:460px){ .filtros{grid-template-columns:1fr} .prod-linha{grid-template-columns:1fr} }
+@media (prefers-reduced-motion:reduce){ *{scroll-behavior:auto!important;transition:none!important;animation:none!important} }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="lado" aria-label="Menu principal">
+    <div class="marca"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="29" fill="none" stroke="#E2A340" stroke-width="4.5"/><path d="M33 28V54M33 28H42A7.5 7 0 0 1 42 42H33M36 42L49 54" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60.5" cy="19.5" r="5.5" fill="#F2C277"/></svg>Regem</div>
+    <a href="#">Dashboard</a><a href="#">PDV · Balcão</a><a href="#">Delivery</a>
+    <a href="#" class="sub">Painel</a><a href="#" class="sub">Mapa ao vivo</a><a href="#" class="sub">Entregadores</a>
+    <a href="#" class="sub" aria-current="page">Gestão do catálogo</a><a href="#" class="sub">Configurações</a>
+    <a href="#">Atendimento</a><a href="#">Estoque</a><a href="#">Cadastros</a>
+  </nav>
+
+  <main>
+    <div class="trilha">Delivery</div>
+    <h1>Gestão do catálogo</h1>
+
+    <div class="partes" role="group" aria-label="Partes do protótipo">
+      <b>Protótipo</b>
+      <button type="button" data-parte="conferir" aria-pressed="true">Conferir com os apps</button>
+      <button type="button" data-parte="produtos" aria-pressed="false">Produtos e preços e o cadastro</button>
+      <button type="button" data-parte="notas" aria-pressed="false">Notas e decisões</button>
+    </div>
+
+    <!-- ═════════════ PARTE 1: CONFERIR COM OS APPS ═════════════ -->
+    <section id="parteConferir" aria-label="Conferir com os apps">
+      <div class="prot" role="group" aria-label="Estado do protótipo">
+        <b>Ver a tela:</b>
+        <button type="button" data-estado="semMarca" aria-pressed="true">com produtos sem a marca</button>
+        <button type="button" data-estado="depois" aria-pressed="false">depois de marcar</button>
+        <button type="button" data-estado="recusa" aria-pressed="false">alguém mudou no meio</button>
+        <button type="button" data-estado="semValores" aria-pressed="false">perfil sem "Ver valores em R$"</button>
+        <button type="button" data-estado="nenhum" aria-pressed="false">nenhum sem a marca</button>
+      </div>
+
+      <div class="abas" role="tablist" aria-label="Gestão do catálogo">
+        <button class="aba" role="tab" type="button" aria-selected="false" data-ir-parte="produtos">Produtos e preços</button>
+        <button class="aba" role="tab" type="button" aria-selected="true">Conferir com os apps</button>
+      </div>
+
+      <div class="canais" role="group" aria-label="Qual app conferir" id="canais"></div>
+
+      <div class="barra">
+        <div>
+          <h2 id="titulo" tabindex="-1"></h2>
+          <p class="resumo" id="resumo" role="status" aria-live="polite"></p>
+        </div>
+        <div class="acoes">
+          <button class="bt" type="button" data-so-prototipo>％ Taxas e margem</button>
+          <button class="bt" type="button" id="bUsar" data-so-prototipo></button>
+          <button class="bt pri" type="button" id="bLer" data-so-prototipo></button>
+        </div>
+      </div>
+
+      <div id="faixa"></div>
+
+      <div class="vistas" role="group" aria-label="O que conferir" id="vistas"></div>
+      <div class="sits" role="group" aria-label="Situações" id="sits"></div>
+      <div class="filtros">
+        <div class="campo"><label for="busca">Buscar</label><input id="busca" type="search" placeholder="Ex.: bacon, 2051" autocomplete="off"></div>
+        <div class="campo"><label for="categoria" id="rotCat">Categoria no iFood</label><select id="categoria"></select></div>
+      </div>
+      <div id="lista"></div>
+    </section>
+
+    <!-- ═════════════ PARTE 2: PRODUTOS E PREÇOS E O CADASTRO ═════════════ -->
+    <section id="parteProdutos" aria-label="Produtos e preços e o cadastro" hidden>
+      <div class="quadro">
+        <h2>Produtos e preços: o aviso que leva à conferência</h2>
+        <p>Hoje a coluna do iFood mostra "não está no iFood" no produto sem a marca — e o dono lê que a tela só age no Regem. Com a
+          conferência ligada, o topo da aba ganha um aviso com a contagem da <b>última leitura</b> (não chama o app) e o caminho para resolver.</p>
+        <div class="faixa" role="status">
+          <div>
+            <p><b>7 produtos estão no iFood pelo código PDV, mas sem a marca "Está no iFood".</b></p>
+            <p>Sem a marca, o preço e a pausa que você muda aqui não vão ao iFood. Leitura do iFood de hoje, 14:02.</p>
+          </div>
+          <button class="bt pri" type="button" data-ir-parte="conferir">Resolver em "Conferir com os apps"</button>
+        </div>
+        <div class="antes-depois">
+          <div class="lado-ad">
+            <b>Antes de marcar</b>
+            <div class="prod-linha">
+              <span class="tit">Trio 07 smash duplo <span class="sub">· código 2051</span></span>
+              <div><span class="rot">Regem</span><div class="cel-app"><span class="preco-lapis">R$ 42,90 <span aria-hidden="true">✎</span></span><span class="chip"><span class="bol"></span>No ar</span></div></div>
+              <div><span class="rot">iFood</span><span class="sub">não está no iFood</span></div>
+              <div><span class="rot">99</span><span class="sub">não está na 99</span></div>
+            </div>
+            <div class="prod-linha">
+              <span class="tit">Batata rústica G <span class="sub">· código 3002</span></span>
+              <div><span class="rot">Regem</span><div class="cel-app"><span class="preco-lapis">R$ 26,90 <span aria-hidden="true">✎</span></span><span class="chip"><span class="bol"></span>No ar</span></div></div>
+              <div><span class="rot">iFood</span><span class="sub">não está no iFood</span></div>
+              <div><span class="rot">99</span><span class="sub">não está na 99</span></div>
+            </div>
+          </div>
+          <div class="lado-ad depois">
+            <b>Depois de marcar nos dois apps</b>
+            <div class="prod-linha">
+              <span class="tit">Trio 07 smash duplo <span class="sub">· código 2051</span></span>
+              <div><span class="rot">Regem</span><div class="cel-app"><span class="preco-lapis">R$ 42,90 <span aria-hidden="true">✎</span></span><span class="chip"><span class="bol"></span>No ar</span></div></div>
+              <div><span class="rot">iFood</span><div class="cel-app"><span class="preco-lapis">R$ 39,90 <span aria-hidden="true">✎</span></span><span class="chip"><span class="bol"></span>No ar</span></div></div>
+              <div><span class="rot">99</span><div class="cel-app"><span class="preco-lapis">R$ 38,90 <span aria-hidden="true">✎</span></span><span class="chip"><span class="bol"></span>No ar</span></div></div>
+            </div>
+            <div class="prod-linha">
+              <span class="tit">Batata rústica G <span class="sub">· código 3002</span></span>
+              <div><span class="rot">Regem</span><div class="cel-app"><span class="preco-lapis">R$ 26,90 <span aria-hidden="true">✎</span></span><span class="chip"><span class="bol"></span>No ar</span></div></div>
+              <div><span class="rot">iFood</span><div class="cel-app"><span class="preco-lapis">R$ 24,90 <span aria-hidden="true">✎</span></span><span class="chip pz"><span class="bol"></span>Pausado</span></div><span class="sub">pausado, como estava no iFood</span></div>
+              <div><span class="rot">99</span><div class="cel-app"><span class="preco-lapis">R$ 24,90 <span aria-hidden="true">✎</span></span><span class="chip"><span class="bol"></span>No ar</span></div></div>
+            </div>
+          </div>
+        </div>
+        <p class="pequeno">Depois de marcado, o lápis e o "No ar / Pausado" de cada app mandam ao app na hora, como já fazem nos produtos marcados. O aviso some quando não há mais produto sem a marca. Sem a conferência ligada na empresa, nem a aba nem o aviso aparecem (quem liga é a distribuição).</p>
+      </div>
+
+      <div class="quadro">
+        <h2>Cadastros › Cardápio: o "Ativo no 99food" que parece "está na 99"</h2>
+        <p>No editar do produto, os "Canais de delivery" mostram "Ativo no 99food", "Ativo no Cardápio Web" e "Ativo no Anota Aí". "Ativo"
+          ali quer dizer <b>não pausado</b> naquele canal — por isso quase todos aparecem marcados, e parece que estão na 99. Com o iFood pelo
+          Orzuni isso já foi resolvido: o iFood saiu da lista e ganhou o bloco dele. A 99 passa a ter o mesmo bloco.</p>
+        <div class="antes-depois">
+          <div class="lado-ad">
+            <b>Hoje (editar o produto)</b>
+            <div class="form-mini">
+              <span class="rot">Status</span>
+              <label><input type="checkbox" checked disabled> Ativo no balcão (PDV)</label>
+              <label><input type="checkbox" checked disabled> Ativo no cardápio digital</label>
+              <span class="rot">Canais de delivery</span>
+              <label><input type="checkbox" checked disabled> Ativo no 99food</label>
+              <label><input type="checkbox" checked disabled> Ativo no Cardápio Web</label>
+              <label><input type="checkbox" checked disabled> Ativo no Anota Aí</label>
+            </div>
+            <div class="form-mini">
+              <h4>iFood</h4>
+              <label><input type="checkbox" disabled> Está no cardápio do iFood</label>
+              <label><input type="checkbox" disabled> Pausado no iFood</label>
+            </div>
+          </div>
+          <div class="lado-ad depois">
+            <b>Como fica</b>
+            <div class="form-mini">
+              <span class="rot">Status</span>
+              <label><input type="checkbox" checked disabled> Ativo no balcão (PDV)</label>
+              <label><input type="checkbox" checked disabled> Ativo no cardápio digital</label>
+              <span class="rot">Canais de delivery</span>
+              <label><input type="checkbox" checked disabled> Ativo no Cardápio Web</label>
+              <label><input type="checkbox" checked disabled> Ativo no Anota Aí</label>
+            </div>
+            <div class="form-mini">
+              <h4>iFood</h4>
+              <label><input type="checkbox" checked disabled> Está no cardápio do iFood</label>
+              <label><input type="checkbox" disabled> Pausado no iFood</label>
+            </div>
+            <div class="form-mini">
+              <h4>99</h4>
+              <label><input type="checkbox" checked disabled> Está no cardápio da 99</label>
+              <label><input type="checkbox" disabled> Pausado na 99</label>
+              <span class="sub">O preço da 99 muda na Gestão do catálogo, como o do iFood.</span>
+            </div>
+          </div>
+        </div>
+        <p class="pequeno">Marcar "Está no cardápio da 99" aqui, à mão, manda a situação do Regem à 99 (como faz hoje com o iFood). Para trazer da 99 o preço e a pausa de lá, o caminho é "Marcar os que batem pelo código" na conferência — o editar mostra essa frase embaixo do bloco quando o produto ainda não está marcado.</p>
+      </div>
+    </section>
+
+    <!-- ═════════════ PARTE 3: NOTAS E DECISÕES ═════════════ -->
+    <section id="parteNotas" class="notas" aria-labelledby="tNotas" hidden>
+      <h2 id="tNotas">Notas e decisões</h2>
+
+      <h3>O que achei</h3>
+      <ul>
+        <li>O produto do Regem só manda o preço e a pausa a um app quando está marcado <b>"Está no iFood"</b> / <b>"Está na 99"</b> e tem
+          código PDV (os gatilhos da mig 406). Os produtos que vieram do cadastro antigo estão com o código certo e <b>sem a marca</b>: a
+          coluna do app mostra "não está no iFood", e o lápis e o "No ar / Pausado" do app não aparecem.</li>
+        <li>Marcar à mão (no editar) manda a situação do Regem ao app na hora: o item que está pausado lá e "no ar" no Regem
+          <b>volta a vender</b> no app. O "Ligar a um produto" da conferência já evita isso: copia do app o código, o preço e a pausa e
+          não manda nada (<code>regem.ligando_ao_app</code>). A marcação em massa usa o mesmo jeito.</li>
+        <li>O "Ativo no 99food" do cadastro quer dizer "não pausado na 99", não "está na 99" (a foto do dono). O envio ao iFood não
+          olha se o produto está inativo no Regem: com a marca, a próxima mudança reativaria o item lá — por isso o inativo fica de fora.</li>
+      </ul>
+
+      <h3>Decisões (a recomendada primeiro)</h3>
+      <ol>
+        <li><b>MP-1 · A situação nova "Sem a marca" (só nos itens).</b> O item do app casa pelo código com <b>um</b> produto do Regem que
+          não está marcado. Vence "Preço diferente" e "Igual": sem a marca, nada do Regem chega ao app, então comparar o preço não
+          adianta ainda. Depois de marcar, a linha volta a "Igual" ou "Preço diferente".<span class="rec">recomendada</span>
+          <br>Outra: não criar a situação e mostrar só o botão — a pessoa não vê quais são nem por quê.</li>
+        <li><b>MP-2 · Marcar copia do app, nada vai ao app.</b> A marca; o preço do app no preço do canal do Regem quando ele está em
+          branco e o app tem um preço só; e a pausa do app (pausado lá = pausado no Regem para aquele app). Mesmo jeito do "Ligar a um
+          produto".<span class="rec">recomendada</span>
+          <br>Outra: marcar e mandar o Regem ao app — reativaria lá o que está pausado (o que o dono quer evitar).</li>
+        <li><b>MP-3 · Preço do Regem já preenchido e diferente do app: fica o do Regem</b>, e a linha aparece depois em "Preço
+          diferente", com "Usar R$ X (iFood)" e "Mandar R$ Y ao iFood". O diálogo conta quantos são.<span class="rec">recomendada</span>
+          <br>Outra: trocar pelo do app em todos — apagaria um preço que alguém digitou de propósito.</li>
+        <li><b>MP-4 · Esgotado pelo estoque no Regem e no ar no app: não manda nada agora.</b> O diálogo lista quais são; o app recebe a
+          pausa na próxima mudança do estoque, ou na hora pelo "Pausar" em Produtos e preços.<span class="rec">recomendada</span>
+          <br>Outra: uma caixa "pausar no iFood os esgotados" (desmarcada) no diálogo.</li>
+        <li><b>MP-5 · Produto inativo no Regem fica de fora</b> da marcação em massa e da linha ("inativo no Regem: ative o produto antes
+          de marcar").<span class="rec">recomendada</span>
+          <br>Outra: marcar também — a próxima mudança do produto reativaria o item no app.</li>
+        <li><b>MP-6 · Quem pode:</b> quem confere (presidente, gerente, supervisão) <b>e</b> tem "Ver valores em R$" — a mesma regra do
+          "Usar os preços do iFood", porque a marcação grava preço. Sem ela, a faixa explica e não mostra o botão.<span class="rec">recomendada</span></li>
+        <li><b>MP-7 · Em massa:</b> um pedido só, no máximo 500, numa transação; cada produto só muda se ainda está sem a marca, ativo e
+          com o código e o preço que a tela leu — senão fica de fora com o motivo ("alguém mudou … depois da leitura: leia de novo").
+          Auditoria por produto (<code>conferencia_marcou_pelo_codigo</code>: o preço e a pausa de antes e de depois).<span class="rec">recomendada</span></li>
+        <li><b>MP-8 · Na linha, marca na hora</b> (como o "Usar R$ X"); o aviso diz o que copiou. Em massa, o diálogo antes.<span class="rec">recomendada</span>
+          <br>Outra: o diálogo também para um só.</li>
+        <li><b>MP-9 · Vale para o iFood e a 99</b>, cada um com a sua marca e o seu preço; marcar num app não muda o outro.
+          As opções (complementos) ficam fora: não têm marca, ligam só pelo código.<span class="rec">recomendada</span></li>
+        <li><b>MP-10 · O aviso em Produtos e preços</b> com a contagem da última leitura e "Resolver em 'Conferir com os apps'", só com a
+          conferência ligada; não chama o app.<span class="rec">recomendada</span></li>
+        <li><b>MP-11 · No cadastro, a 99 igual ao iFood:</b> o bloco "99" com "Está no cardápio da 99" e "Pausado na 99", e o "Ativo no
+          99food" sai dos "Canais de delivery" (com a 99 ligada).<span class="rec">recomendada</span>
+          <br>Outra: só trocar o texto para "Não pausado no 99food".</li>
+      </ol>
+
+      <h3>Como entra (uma PR só, sem migration)</h3>
+      <ul>
+        <li><b>Servidor:</b> a situação <code>semMarca</code> em <code>comparar()</code> (o produto já vem com <code>marcado</code>); a
+          rota <code>POST catalogo/conferencia/marcar-pelo-codigo</code> (canal + chaves, ou todos os elegíveis) com
+          <code>set_config('regem.ligando_ao_app', canal, true)</code>, <code>for update</code> e a gravação condicional; o servidor da
+          loja pede à nuvem, como as outras ações; o resumo do Mister conta a situação nova. A mig 406 já tem o que os gatilhos precisam.</li>
+        <li><b>Tela:</b> a situação, a faixa, a ação na linha e o diálogo em "Conferir com os apps"; o aviso em Produtos e preços; o bloco
+          da 99 no editar do produto.</li>
+        <li><b>Testes com Postgres:</b> marcar não põe nada na fila do iFood nem da 99; copia o preço só em branco; copia a pausa; o
+          esgotado e o inativo; a recusa de quem mudou no meio; a próxima mudança de preço depois de marcar vai ao app.</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<div id="sobre" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const reais = (n) => (n == null ? '—' : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+const APP = {
+  ifood: { nome: 'iFood', no: 'no iFood', do: 'do iFood', ao: 'ao iFood', o: 'o iFood', pelo: 'pelo Orzuni', marca: 'Está no iFood', col: 'No iFood' },
+  '99food': { nome: '99', no: 'na 99', do: 'da 99', ao: 'à 99', o: 'a 99', pelo: 'pela integração da 99', marca: 'Está na 99', col: 'Na 99' },
+};
+
+// Dados de exemplo: o item no app (preços e pausa por app) × o produto do Regem (preço do canal, marca, ativo, estoque).
+function dadosNovos() {
+  const p = (ifood, n99) => ({ ifood, '99food': n99 });
+  return [
+    { pdv: '2051', nome: 'TRIO 07 · Smash duplo', cat: 'Combos', app: p([39.9], [38.9]), pausa: p(false, false), regem: { nome: 'Trio 07 smash duplo', preco: p(null, null), marca: p(false, false), ativo: true, esgotado: false } },
+    { pdv: '2010', nome: 'X-Bacon artesanal', cat: 'Burgers', app: p([32.9], [32.9]), pausa: p(false, false), regem: { nome: 'X-Bacon artesanal', preco: p(null, null), marca: p(false, false), ativo: true, esgotado: false } },
+    { pdv: '3002', nome: 'Batata rústica G', cat: 'Acompanhamentos', app: p([24.9], [24.9]), pausa: p(true, false), regem: { nome: 'Batata rústica G', preco: p(null, null), marca: p(false, false), ativo: true, esgotado: false } },
+    { pdv: '3005', nome: 'Onion rings', cat: 'Acompanhamentos', app: p([19.9], [19.9]), pausa: p(false, false), regem: { nome: 'Onion rings', preco: p(null, null), marca: p(false, false), ativo: true, esgotado: true } },
+    { pdv: '2033', nome: 'Cheddar melt', cat: 'Burgers', app: p([34.9], [34.9]), pausa: p(false, false), regem: { nome: 'Cheddar melt', preco: p(33.9, null), marca: p(false, false), ativo: true, esgotado: false } },
+    { pdv: '4011', nome: 'Milk-shake ovomaltine', cat: 'Bebidas', app: p([22, 24], [23]), pausa: p(false, false), regem: { nome: 'Milk-shake ovomaltine 400 ml', preco: p(null, null), marca: p(false, false), ativo: true, esgotado: false } },
+    { pdv: '5001', nome: 'Combo kids', cat: 'Combos', app: p([29.9], [29.9]), pausa: p(false, false), regem: { nome: 'Combo kids', preco: p(null, null), marca: p(false, false), ativo: false, esgotado: false } },
+    { pdv: '6010', nome: 'Água sem gás 500 ml', cat: 'Bebidas', app: p([5], [5]), pausa: p(false, false), regem: { nome: 'Água sem gás 500 ml', preco: p(5, 5), marca: p(true, true), ativo: true, esgotado: false } },
+    { pdv: '6001', nome: 'Coca-Cola lata', cat: 'Bebidas', app: p([8.5], [7.9]), pausa: p(false, false), regem: { nome: 'Coca-Cola lata 350 ml', preco: p(7.9, 7.9), marca: p(true, true), ativo: true, esgotado: false } },
+    { pdv: '7002', nome: 'Brownie com sorvete', cat: 'Sobremesas', app: p([18.9], [18.9]), pausa: p(false, false), regem: null },
+    { pdv: null, nome: 'Molho da casa extra', cat: 'Acompanhamentos', app: p([3], [3]), pausa: p(false, false), regem: null },
+    { pdv: '8001', nome: 'Pudim de leite', cat: '', app: null, pausa: null, regem: { nome: 'Pudim de leite', preco: p(12, 12), marca: p(true, true), ativo: true, esgotado: false } },
+  ];
+}
+
+const est = { parte: 'conferir', estado: 'semMarca', canal: 'ifood', vista: 'item', sit: -1, busca: '', cat: '', dados: dadosNovos(), marcadosAgora: new Set() };
+
+// A regra da situação (como o `comparar()` do servidor, com a "Sem a marca" nova — MP-1).
+function situacao(l, c) {
+  if (!l.app) return l.regem && l.regem.marca[c] && l.regem.ativo ? { k: 'soRegem' } : null;
+  if (!l.pdv) return { k: 'naoLiga', m: 'semCodigo' };
+  if (!l.regem) return { k: 'soApp' };
+  if (!l.regem.marca[c]) return { k: 'semMarca', m: l.regem.ativo ? null : 'inativo' };
+  const precos = l.app[c];
+  const r = l.regem.preco[c];
+  if (r == null) return { k: 'preco', m: 'semPrecoNoRegem' };
+  if (precos.some((x) => Math.round(x * 100) !== Math.round(r * 100))) return { k: 'preco', m: precos.length > 1 ? 'grupos' : 'diferente' };
+  return { k: 'igual' };
+}
+const SITS = (c) => [
+  { k: 'soApp', rot: `Só ${APP[c].no}`, tom: 'crit' },
+  { k: 'semMarca', rot: 'Sem a marca', tom: 'warn', nova: true },
+  { k: 'soRegem', rot: 'Só no Regem', tom: 'warn' },
+  { k: 'preco', rot: 'Preço diferente', tom: 'warn' },
+  { k: 'naoLiga', rot: 'Não dá para ligar', tom: 'crit' },
+  { k: 'igual', rot: 'Iguais' },
+  { k: 'ignorada', rot: 'Ignoradas' },
+];
+const pendente = (s) => s && s.k !== 'igual' && s.k !== 'ignorada';
+const elegivel = (l, c) => { const s = situacao(l, c); return s && s.k === 'semMarca' && !s.m; };
+const precoApp = (l, c) => (l.app[c].length === 1 ? reais(l.app[c][0]) : `${reais(l.app[c][0])} a ${reais(l.app[c][l.app[c].length - 1])}`);
+
+function selo(l, c) {
+  const a = APP[c];
+  const s = situacao(l, c);
+  switch (s.k) {
+    case 'semMarca':
+      return s.m === 'inativo'
+        ? { tom: 'warn', rot: 'Sem a marca', frase: `Está ${a.no} com o código ${l.pdv}, mas o produto está inativo no Regem: ative o produto antes de marcar "${a.marca}".` }
+        : { tom: 'warn', rot: 'Sem a marca', frase: `Está ${a.no} com o código ${l.pdv}, mas no Regem não está marcado "${a.marca}": o preço e a pausa que você muda no Regem não vão ${a.ao}.` };
+    case 'soApp': return { tom: 'crit', rot: `Só ${a.no}`, frase: `Item sem produto no Regem com este código: a venda ${c === 'ifood' ? 'pelo iFood' : 'pela 99'} não baixa o estoque.` };
+    case 'soRegem': return { tom: 'warn', rot: 'Só no Regem', frase: `"${l.nome}" está marcado "${a.marca}", mas ${a.o} não tem item com o código ${l.pdv}.` };
+    case 'naoLiga': return { tom: 'crit', rot: 'Sem código', frase: `O item não tem código PDV ${a.no}.` };
+    case 'preco':
+      if (s.m === 'semPrecoNoRegem') return { tom: 'warn', rot: 'Sem preço no Regem', frase: `No Regem o preço ${a.do} está em branco.` };
+      if (s.m === 'grupos') return { tom: 'warn', rot: 'Preço diferente', frase: `${a.nome}: ${precoApp(l, c)}, conforme a categoria · Regem ${reais(l.regem.preco[c])}` };
+      return { tom: 'warn', rot: 'Preço diferente', frase: `${a.nome} ${precoApp(l, c)} · Regem ${reais(l.regem.preco[c])}` };
+    default: return { tom: 'ok', rot: 'Igual', frase: 'Código e preço iguais.' };
+  }
+}
+
+// O que a marcação faz em cada produto (MP-2 a MP-5): o preço que vem, a pausa que vem.
+function efeito(l, c) {
+  const r = l.regem.preco[c];
+  const precos = l.app[c];
+  const preco = r == null && precos.length === 1 ? { tipo: 'vem', de: null, para: precos[0] } : r == null ? { tipo: 'branco' } : { tipo: Math.round(r * 100) === Math.round(precos[0] * 100) && precos.length === 1 ? 'igual' : 'fica', de: r, app: precos };
+  return { preco, pausado: !!l.pausa[c], esgotadoNoAr: l.regem.esgotado && !l.pausa[c] };
+}
+function marcar(lista, c) {
+  for (const l of lista) {
+    const e = efeito(l, c);
+    l.regem.marca[c] = true;
+    if (e.preco.tipo === 'vem') l.regem.preco[c] = e.preco.para;
+    est.marcadosAgora.add(`${c}|${l.pdv}`);
+  }
+}
+
+function contar(n, um, varios) { return `${n} ${n === 1 ? um : varios}`; }
+
+function renderCanais() {
+  $('#canais').innerHTML = ['ifood', '99food'].map((c) => {
+    const p = est.dados.filter((l) => pendente(situacao(l, c))).length;
+    return `<button class="canal" type="button" data-canal="${c}" aria-pressed="${c === est.canal}">${APP[c].nome} <small>${p ? `${p} a resolver` : 'tudo certo'}</small></button>`;
+  }).join('');
+}
+
+function renderFaixa() {
+  const c = est.canal; const a = APP[c];
+  const sem = est.dados.filter((l) => { const s = situacao(l, c); return s && s.k === 'semMarca'; });
+  const eleg = sem.filter((l) => elegivel(l, c));
+  const fora = sem.length - eleg.length;
+  if (!sem.length) { $('#faixa').innerHTML = ''; return; }
+  const semValores = est.estado === 'semValores';
+  const botao = eleg.length && !semValores
+    ? `<button class="bt pri" type="button" id="bMarcarTodos">Marcar os ${eleg.length} que batem pelo código</button>`
+    : '';
+  const extra = semValores
+    ? `Marcar copia o preço ${a.do} para o Regem: pede "Ver valores em R$". Quem tem (o presidente sempre) faz por aqui.`
+    : eleg.length
+      ? `Marcar copia ${a.do} o preço e a pausa de cada um — nada muda ${a.no}.${fora ? ` ${contar(fora, 'fica', 'ficam')} de fora: inativo no Regem.` : ''}`
+      : `${fora === 1 ? 'Ele está inativo' : 'Eles estão inativos'} no Regem: ative o produto antes de marcar.`;
+  $('#faixa').innerHTML = `<div class="faixa" role="status">
+    <div>
+      <p><b>${contar(sem.length, `item ${a.do} bate`, `itens ${a.do} batem`)} pelo código PDV com ${sem.length === 1 ? 'um produto' : 'produtos'} do Regem sem a marca "${a.marca}".</b></p>
+      <p>Sem a marca, o preço e a pausa que você muda no Regem não vão ${a.ao}. ${extra}</p>
+    </div>${botao}</div>`;
+}
+
+function render() {
+  const c = est.canal; const a = APP[c];
+  document.querySelectorAll('[data-parte]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.parte === est.parte)));
+  $('#parteConferir').hidden = est.parte !== 'conferir';
+  $('#parteProdutos').hidden = est.parte !== 'produtos';
+  $('#parteNotas').hidden = est.parte !== 'notas';
+  document.querySelectorAll('[data-estado]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.estado === est.estado)));
+  renderCanais();
+  $('#titulo').textContent = `Cardápio ${a.do} × Regem`;
+  const noApp = est.dados.filter((l) => l.app).length;
+  $('#resumo').textContent = `Lido ${a.do} hoje, 14:02, ${a.pelo} · loja Centro · ${contar(noApp, 'item', 'itens')} e 34 opções ${a.no}`;
+  const usar = est.dados.filter((l) => { const s = situacao(l, c); return s && s.k === 'preco' && s.m === 'diferente' && est.estado !== 'semValores'; }).length;
+  $('#bUsar').hidden = !usar; $('#bUsar').textContent = `Usar os preços ${a.do} (${usar})`;
+  $('#bLer').textContent = `↻ Ler ${a.o} agora`;
+  renderFaixa();
+
+  const linhas = est.dados.filter((l) => situacao(l, c));
+  const pend = linhas.filter((l) => pendente(situacao(l, c))).length;
+  $('#vistas').innerHTML = `<button class="bt peq" type="button" aria-pressed="true" style="background:var(--navy);border-color:var(--navy);color:#fff">Itens · ${pend} a resolver</button><button class="bt peq" type="button" aria-pressed="false" data-so-prototipo>Opções · 3 a resolver</button>`;
+
+  const base = linhas.filter((l) => {
+    const b = est.busca.trim().toLowerCase();
+    return (!b || `${l.nome} ${l.pdv ?? ''} ${l.regem?.nome ?? ''}`.toLowerCase().includes(b)) && (!est.cat || l.cat === est.cat);
+  });
+  const sits = SITS(c);
+  $('#sits').innerHTML = sits.map((s, i) => {
+    const n = base.filter((l) => situacao(l, c).k === s.k).length;
+    return `<button class="sit ${s.tom || ''} ${s.nova ? 'nova' : ''}" type="button" data-sit="${i}" aria-pressed="${est.sit === i}">${esc(s.rot)} <b>${n}</b></button>`;
+  }).join('');
+  $('#rotCat').textContent = `Categoria ${a.no}`;
+  const cats = [...new Set(linhas.map((l) => l.cat).filter(Boolean))].sort();
+  $('#categoria').innerHTML = `<option value="">Todas</option>${cats.map((x) => `<option ${x === est.cat ? 'selected' : ''}>${esc(x)}</option>`).join('')}`;
+
+  const vis = est.sit < 0 ? base : base.filter((l) => situacao(l, c).k === sits[est.sit].k);
+  if (!vis.length) {
+    $('#lista').innerHTML = `<div class="tabela"><div class="vazio"><b>Nada nesta situação.</b><p>Limpe a busca, a categoria ou a situação para ver os outros itens.</p></div></div>`;
+    return;
+  }
+  if (est.estado === 'nenhum' && !linhas.some((l) => situacao(l, c).k === 'semMarca')) {
+    // nada a mostrar além da lista normal
+  }
+  $('#lista').innerHTML = `<div class="tabela"><table>
+    <caption class="sr">Itens ${a.do} e produtos do Regem, com a situação e o que fazer</caption>
+    <thead><tr><th scope="col">Item</th><th scope="col">Código PDV</th><th scope="col">${a.col}</th><th scope="col">No Regem (preço ${a.do})</th><th scope="col">Situação</th><th scope="col"><span class="sr">Ações</span></th></tr></thead>
+    <tbody>${vis.map((l) => linha(l, c)).join('')}</tbody></table></div>`;
+}
+
+function linha(l, c) {
+  const a = APP[c];
+  const s = situacao(l, c);
+  const sl = selo(l, c);
+  const apoio = [s.k === 'soRegem' ? 'no Regem' : l.cat, l.regem && l.regem.nome !== l.nome ? `no Regem: ${l.regem.nome}` : '', l.regem && !l.regem.ativo ? 'inativo no Regem' : '', l.regem && l.regem.esgotado ? 'esgotado pelo estoque no Regem' : ''].filter(Boolean).join(' · ');
+  const colApp = s.k === 'soRegem' ? '<span class="sub">não está</span>'
+    : `<span class="app-cel"><span class="num">${precoApp(l, c)}</span>${l.pausa[c] ? `<span class="selo warn">pausado ${a.no}</span>` : ''}</span>`;
+  const colRegem = !l.regem ? '<span class="sub">não tem</span>' : l.regem.preco[c] == null ? '<span class="sub">em branco</span>' : `<span class="num">${reais(l.regem.preco[c])}</span>`;
+  const agora = est.marcadosAgora.has(`${c}|${l.pdv}`);
+  let acoes = '';
+  const semValores = est.estado === 'semValores';
+  switch (s.k) {
+    case 'semMarca':
+      acoes = (!s.m && !semValores ? `<button class="bt peq pri" type="button" data-marcar="${esc(l.pdv)}">Marcar "${a.marca}"<span class="sr">: ${esc(l.nome)}</span></button>` : '') + `<button class="bt peq" type="button" data-so-prototipo>Ignorar</button>`;
+      break;
+    case 'soApp': acoes = `<button class="bt peq pri" type="button" data-so-prototipo>Criar no Regem</button><button class="bt peq" type="button" data-so-prototipo>Ligar a um produto</button><button class="bt peq" type="button" data-so-prototipo>Ignorar</button>`; break;
+    case 'soRegem': acoes = `<button class="bt peq pri" type="button" data-so-prototipo>Tirar "${a.marca}"</button><button class="bt peq" type="button" data-so-prototipo>Corrigir o código</button><button class="bt peq" type="button" data-so-prototipo>Ignorar</button>`; break;
+    case 'naoLiga': acoes = `<button class="bt peq pri" type="button" data-so-prototipo>Como corrigir</button><button class="bt peq" type="button" data-so-prototipo>Ignorar</button>`; break;
+    case 'preco':
+      if (semValores) { acoes = `<button class="bt peq" type="button" data-so-prototipo>Ignorar</button>`; break; }
+      acoes = (l.app[c].length === 1 ? `<button class="bt peq pri" type="button" data-so-prototipo>${s.m === 'semPrecoNoRegem' ? `Guardar ${precoApp(l, c)} no Regem` : `Usar ${precoApp(l, c)} (${a.nome})`}</button>` : '')
+        + (l.regem.preco[c] != null ? `<button class="bt peq" type="button" data-so-prototipo>Mandar ${reais(l.regem.preco[c])} ${a.ao}</button>` : '')
+        + `<button class="bt peq" type="button" data-so-prototipo>Ignorar</button>`;
+      break;
+    default: acoes = '';
+  }
+  return `<tr class="${agora ? 'marcado-agora' : ''}">
+    <td class="c-item" data-rot="Item"><span class="nome">${esc(l.nome)}</span>${apoio ? `<span class="frase">${esc(apoio)}</span>` : ''}${agora ? `<span class="frase" style="color:var(--ok);font-weight:600">✓ marcado "${a.marca}" agora</span>` : ''}</td>
+    <td data-rot="Código PDV"><span class="v ${l.pdv ? 'num' : 'sub'}">${l.pdv ? esc(l.pdv) : 'sem código'}</span></td>
+    <td data-rot="${a.col}"><span class="v">${colApp}</span></td>
+    <td data-rot="No Regem (preço ${a.do})"><span class="v">${colRegem}</span></td>
+    <td class="c-sit" data-rot="Situação"><span class="selo ${sl.tom}">${esc(sl.rot)}</span><span class="frase">${esc(sl.frase)}</span></td>
+    <td class="c-acoes" data-rot="Ações"><div class="linha-acoes">${acoes}</div></td>
+  </tr>`;
+}
+
+// O diálogo em massa (MP-2 a MP-5, MP-7).
+let voltarFoco = null;
+function abrirDialogo() {
+  const c = est.canal; const a = APP[c];
+  const sem = est.dados.filter((l) => { const s = situacao(l, c); return s && s.k === 'semMarca'; });
+  const eleg = sem.filter((l) => elegivel(l, c));
+  const fora = sem.filter((l) => !elegivel(l, c));
+  const efs = eleg.map((l) => ({ l, e: efeito(l, c) }));
+  const nVem = efs.filter((x) => x.e.preco.tipo === 'vem').length;
+  const nFica = efs.filter((x) => x.e.preco.tipo === 'fica').length;
+  const nBranco = efs.filter((x) => x.e.preco.tipo === 'branco').length;
+  const nPausa = efs.filter((x) => x.e.pausado).length;
+  const esgot = efs.filter((x) => x.e.esgotadoNoAr);
+  const conta = (n, t) => (n ? `<div class="conta"><b>${n}</b><span>${t}</span></div>` : '');
+  const itemLista = ({ l, e }) => {
+    const p = e.preco;
+    const precoTxt = p.tipo === 'vem' ? `<s>em branco</s> → ${reais(p.para)}`
+      : p.tipo === 'branco' ? `fica em branco <span class="sub">(${a.nome}: ${precoApp(l, c)})</span>`
+        : p.tipo === 'igual' ? `${reais(p.de)} <span class="sub">(igual)</span>`
+          : `fica ${reais(p.de)} <span class="sub">(${a.nome}: ${precoApp(l, c)})</span>`;
+    return `<li><span><b>${esc(l.regem.nome)}</b> <span class="sub">· código ${esc(l.pdv)}</span></span><span class="de-para">${precoTxt}</span>
+      <span class="pz">${e.pausado ? `<span class="selo warn">fica pausado ${a.no}, como lá</span>` : `<span class="selo ok">no ar ${a.no}</span>`}${e.esgotadoNoAr ? '<span class="selo neutro">esgotado no Regem</span>' : ''}</span></li>`;
+  };
+  voltarFoco = document.activeElement;
+  $('#sobre').hidden = false;
+  $('#sobre').innerHTML = `<div class="fundo" data-fechar></div>
+  <div class="dialogo" role="dialog" aria-modal="true" aria-labelledby="dTit">
+    <header><h3 id="dTit">Marcar ${contar(eleg.length, 'produto', 'produtos')} "${a.marca}"</h3><button class="ic" type="button" data-fechar aria-label="Fechar">✕</button></header>
+    <div class="corpo">
+      <p>Cada produto abaixo tem o mesmo código PDV de um item ${a.do}. Ao marcar, o Regem copia de lá o que está valendo agora. <b>Nada muda ${a.no}.</b></p>
+      <div class="contas">
+        ${conta(nVem, `${nVem === 1 ? 'ganha' : 'ganham'} o preço ${a.do} (estava em branco no Regem)`)}
+        ${conta(nFica, `${nFica === 1 ? 'fica' : 'ficam'} com o preço do Regem, diferente ${a.do} — ${nFica === 1 ? 'aparece' : 'aparecem'} depois em "Preço diferente"`)}
+        ${conta(nBranco, `${nBranco === 1 ? 'fica' : 'ficam'} com o preço em branco: ${a.o} tem mais de um preço, conforme a categoria`)}
+        ${conta(nPausa, `${nPausa === 1 ? 'fica pausado' : 'ficam pausados'} ${a.no}, como lá`)}
+      </div>
+      <ul class="lista-marcar" aria-label="Produtos que vão ser marcados">${efs.map(itemLista).join('')}</ul>
+      ${esgot.length ? `<p class="aviso"><b>${contar(esgot.length, 'está esgotado', 'estão esgotados')} pelo estoque no Regem e no ar ${a.no}:</b> ${esgot.map((x) => `"${esc(x.l.regem.nome)}"`).join(', ')}. Nada vai ${a.ao} agora; ${esgot.length === 1 ? 'ele fica pausado' : 'eles ficam pausados'} lá na próxima mudança do estoque — ou use "Pausar" em Produtos e preços para pausar agora.</p>` : ''}
+      ${fora.length ? `<p class="aviso info"><b>${contar(fora.length, 'fica', 'ficam')} de fora:</b> ${fora.map((l) => `"${esc(l.regem.nome)}" (inativo no Regem)`).join(', ')}. Ative o produto antes de marcar.</p>` : ''}
+      <p class="pequeno">Cada produto fica na auditoria com o preço e a pausa de antes e de depois. ${a.o === 'o iFood' ? 'A 99' : 'O iFood'} não muda.</p>
+    </div>
+    <footer><button class="bt" type="button" data-fechar>Cancelar</button><button class="bt pri" type="button" id="bConfirmar">Marcar os ${eleg.length}</button></footer>
+  </div>`;
+  $('#bConfirmar').focus();
+}
+function fecharDialogo() { $('#sobre').hidden = true; $('#sobre').innerHTML = ''; if (voltarFoco) voltarFoco.focus(); }
+
+let tt = null;
+function toast(msg, erro = false) {
+  const t = $('#toast'); t.textContent = msg; t.className = erro ? 'erro' : ''; t.hidden = false;
+  clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, erro ? 9000 : 5000);
+}
+
+function confirmarEmMassa() {
+  const c = est.canal; const a = APP[c];
+  let eleg = est.dados.filter((l) => elegivel(l, c));
+  let recusa = null;
+  if (est.estado === 'recusa') { recusa = eleg.find((l) => l.pdv === '2010'); eleg = eleg.filter((l) => l !== recusa); }
+  marcar(eleg, c);
+  fecharDialogo();
+  toast(`${contar(eleg.length, 'produto marcado', 'produtos marcados')} "${a.marca}". Nada mudou ${a.no}.`);
+  if (recusa) setTimeout(() => toast(`1 ficou de fora: o preço ${a.do} de "${recusa.regem.nome}" mudou no Regem depois da leitura — leia ${a.o} de novo.`, true), 1800);
+  render();
+  $('#titulo').focus();
+}
+function marcarLinha(pdv) {
+  const c = est.canal; const a = APP[c];
+  const l = est.dados.find((x) => x.pdv === pdv);
+  const e = efeito(l, c);
+  marcar([l], c);
+  const partes = [e.preco.tipo === 'vem' ? `com o preço de lá (${reais(e.preco.para)})` : e.preco.tipo === 'fica' ? `com o preço do Regem (${reais(e.preco.de)})` : 'com o preço em branco', e.pausado ? `pausado ${a.no}, como lá` : ''].filter(Boolean);
+  toast(`"${l.regem.nome}" marcado "${a.marca}" ${partes.join(' e ')}. Nada mudou ${a.no}.`);
+  render();
+}
+
+function aplicarEstado(e) {
+  est.estado = e; est.sit = -1; est.marcadosAgora = new Set(); est.dados = dadosNovos();
+  if (e === 'depois') { marcar(est.dados.filter((l) => elegivel(l, 'ifood')), 'ifood'); }
+  if (e === 'nenhum') { for (const c of ['ifood', '99food']) marcar(est.dados.filter((l) => elegivel(l, c)), c); est.dados = est.dados.filter((l) => l.pdv !== '5001'); est.marcadosAgora = new Set(); }
+  render();
+}
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('button, [data-fechar]');
+  if (!t) return;
+  if (t.dataset.parte) { est.parte = t.dataset.parte; render(); return; }
+  if (t.dataset.irParte) { est.parte = t.dataset.irParte; render(); window.scrollTo(0, 0); return; }
+  if (t.dataset.estado) { aplicarEstado(t.dataset.estado); return; }
+  if (t.dataset.canal) { est.canal = t.dataset.canal; est.sit = -1; est.cat = ''; render(); return; }
+  if (t.dataset.sit != null) { const i = Number(t.dataset.sit); est.sit = est.sit === i ? -1 : i; render(); return; }
+  if (t.id === 'bMarcarTodos') { abrirDialogo(); return; }
+  if (t.id === 'bConfirmar') { confirmarEmMassa(); return; }
+  if (t.dataset.marcar) { marcarLinha(t.dataset.marcar); return; }
+  if (t.hasAttribute('data-fechar')) { fecharDialogo(); return; }
+  if (t.hasAttribute('data-so-prototipo')) { toast('No protótipo, só o "Marcar" funciona.'); }
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('#sobre').hidden) fecharDialogo(); });
+$('#busca').addEventListener('input', (ev) => { est.busca = ev.target.value; render(); });
+$('#categoria').addEventListener('change', (ev) => { est.cat = ev.target.value; render(); });
+render();
+</script>
+</body>
+</html>

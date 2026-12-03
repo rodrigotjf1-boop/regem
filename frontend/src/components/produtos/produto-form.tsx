@@ -12,6 +12,7 @@ import { ComboEditor } from '@/components/produtos/combo-editor';
 import Link from 'next/link';
 import { FiscalFields } from '@/components/produtos/fiscal-fields';
 import { IfoodFields } from '@/components/produtos/ifood-fields';
+import { Campos99 } from '@/components/produtos/campos-99';
 import { OndeVendeCampos } from '@/components/produtos/onde-vende-campos';
 import { linkDaGestao, type OndeVende } from '@/lib/cadastro-onde-vende';
 
@@ -100,11 +101,10 @@ export function ProdutoForm({
     set({ canaisPausados: [...s] });
   };
   // Com o iFood pelo Orzuni ligado, a pausa do iFood fica na seção "iFood" ("Pausado no iFood"): aqui sai, para a
-  // mesma chave não aparecer duas vezes com sentidos opostos ("Ativo" × "Pausado"). Ao criar com a 99 no "Onde vende"
-  // (R3 F7), o "Ativo no 99food" também sai: a 99 se marca lá, e a pausa dela fica na Gestão do catálogo.
-  const canaisDaColuna = canaisAtivos.filter(
-    (c) => !(ifoodLigado && c.canal === 'ifood') && !(criando && com99 && c.canal === '99food'),
-  );
+  // mesma chave não aparecer duas vezes com sentidos opostos ("Ativo" × "Pausado"). Com "Preço e pausa na 99" ligado, o
+  // "Ativo no 99food" também sai (MP-11 do `regem-conferir-marcar-pelo-codigo.html`): ao criar, a 99 se marca no "Onde
+  // vende"; ao editar, a seção "99" tem "Está no cardápio da 99" e "Pausado na 99".
+  const canaisDaColuna = canaisAtivos.filter((c) => !(ifoodLigado && c.canal === 'ifood') && !(com99 && c.canal === '99food'));
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-[minmax(0,240px)_1fr]">
@@ -258,6 +258,7 @@ export function ProdutoForm({
           )}
 
           {ifoodLigado && <IfoodFields f={f} set={set} produtoId={editId} />}
+          {com99 && !criando && <Campos99 f={f} set={set} />}
 
           <Secao titulo="Origem do custo e produção">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

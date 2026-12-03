@@ -25,6 +25,14 @@ export class ConferenciaLojaController {
     return this.service.fotosVindoDaLoja(ctx.tenantId, ctx.unidadeId, unidade);
   }
 
+  // Quantos produtos "sem a marca" cada app tem pela última leitura (o aviso de Produtos e preços) — só leitura.
+  @Get('sem-marca')
+  @CloudOnly()
+  @UseGuards(SyncTokenGuard)
+  semMarca(@SyncCtx() ctx: SyncCtxData, @Query('unidade') unidade?: string) {
+    return this.service.semMarcaVindoDaLoja(ctx.tenantId, ctx.unidadeId, unidade);
+  }
+
   @Post(':acao')
   @HttpCode(200)
   @CloudOnly()

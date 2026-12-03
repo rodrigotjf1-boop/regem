@@ -55,9 +55,11 @@ export type DoRegem = {
   /** "Está no iFood" / "Está na 99" (só o produto; a opção não tem). */
   marcado: boolean;
   ativo: boolean;
+  /** Esgotado pelo estoque nesta loja (só o produto): o diálogo do "Marcar" avisa que nada vai ao app agora. */
+  esgotado?: boolean;
 };
 
-export type Situacao = 'soApp' | 'soRegem' | 'preco' | 'naoLiga' | 'igual' | 'ignorada';
+export type Situacao = 'soApp' | 'semMarca' | 'soRegem' | 'preco' | 'naoLiga' | 'igual' | 'ignorada';
 export type Motivo =
   | 'semCodigo'
   | 'repetidoNoApp'
@@ -71,6 +73,9 @@ export type Motivo =
   // Na 99 com o id do produto (exportado sem código PDV, antes do INT-R1-17): o pedido acha o produto, mas o preço e a
   // pausa (que andam pelo código) não chegam lá.
   | 'publicadoPeloId'
+  // "Sem a marca" com o produto inativo no Regem: fica de fora da marcação (o envio ao app não olha o `ativo` — marcar
+  // faria a próxima mudança reativar o item lá).
+  | 'inativoNoRegem'
   | null;
 
 export type Linha = {
@@ -88,7 +93,7 @@ export type Linha = {
   pausado: boolean | null;
   /** A foto no app (R3 F6); `null` = sem foto lá; ausente = leitura de antes da F6 ou linha "só no Regem". */
   imagem?: string | null;
-  regem: { id: string; nome: string; preco: number | null; ativo: boolean } | null;
+  regem: { id: string; nome: string; preco: number | null; ativo: boolean; esgotado?: boolean } | null;
   /** Na 99, o item sem código liga pelo id do produto (o "Exportar catálogo" manda o id quando falta o código). */
   ligaPeloId: boolean;
   situacao: Situacao;
@@ -241,14 +246,15 @@ export function leituraDa99(data: unknown): LeituraDoApp | null {
 
 // ── comparar ────────────────────────────────────────────────────────────────────────────────────────────────
 
-const ORDEM: Record<Situacao, number> = { naoLiga: 0, soApp: 1, soRegem: 2, preco: 3, igual: 4, ignorada: 5 };
+const ORDEM: Record<Situacao, number> = { naoLiga: 0, soApp: 1, semMarca: 2, soRegem: 3, preco: 4, igual: 5, ignorada: 6 };
 const distintos = (precos: number[]) => [...new Set(precos.map(centavos))].map((c) => c / 100).sort((a, b) => a - b);
 
 /**
  * Compara o app com o Regem pelo código PDV (o código do produto no Regem = o código do item no app; a opção, pelo
  * `codigo_pdv`). As situações e a ordem de quem vence seguem o protótipo:
- * ignorada > não dá para ligar (sem código, código repetido no app ou no Regem) > só no app > preço diferente > igual;
- * e, só nos itens, "só no Regem" = o produto marcado "Está no <app>" que o app não tem.
+ * ignorada > não dá para ligar (sem código, código repetido no app ou no Regem) > só no app > sem a marca > preço diferente
+ * > igual; e, só nos itens, "só no Regem" = o produto marcado "Está no <app>" que o app não tem, e "sem a marca" = o item que
+ * bate pelo código com UM produto que não está marcado "Está no <app>" (protótipo `regem-conferir-marcar-pelo-codigo.html`).
  * Na 99, o item cujo `app_item_id` é o id de um produto do Regem (exportado sem código, antes do INT-R1-17) é achado
  * pelo id, mas fica "não dá para ligar" (`publicadoPeloId`): o preço e a pausa só andam pelo código. Preço do app ausente
  * nunca é "igual" (`semPrecoNoApp`, INT-R1-24) — o zero informado é preço e compara.
@@ -324,6 +330,11 @@ export function comparar(o: {
     } else if (ligaPeloId) {
       situacao = 'naoLiga';
       motivo = 'publicadoPeloId';
+    } else if (tipo === 'item' && !r!.marcado) {
+      // Bate pelo código, mas o produto não está marcado "Está no <app>": nada do Regem chega ao app (os gatilhos da mig
+      // 406 pedem a marca), então comparar o preço ainda não adianta. Depois de marcar, volta a "igual" ou "preço diferente".
+      situacao = 'semMarca';
+      motivo = r!.ativo ? null : 'inativoNoRegem';
     } else if (r!.preco == null) {
       situacao = 'preco';
       motivo = 'semPrecoNoRegem';
@@ -347,7 +358,7 @@ export function comparar(o: {
       promoDe: a.promoDe,
       pausado: a.pausado,
       ...(a.imagem !== undefined ? { imagem: a.imagem } : {}),
-      regem: r ? { id: r.id, nome: r.nome, preco: r.preco, ativo: r.ativo } : null,
+      regem: r ? { id: r.id, nome: r.nome, preco: r.preco, ativo: r.ativo, ...(r.esgotado ? { esgotado: true } : {}) } : null,
       ligaPeloId,
       situacao,
       motivo,
@@ -393,6 +404,8 @@ export const pendentes = (linhas: readonly Linha[]) => linhas.filter((l) => l.si
 // ── as ações ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type PrecoAUsar = { chave: string; regemId: string; nome: string; de: number | null; para: number };
+/** Um produto do "Marcar os que batem pelo código": o que a última leitura do app tem dele. */
+export type AMarcar = { chave: string; regemId: string; nome: string; pdv: string; precoDoApp: number | null; pausadoNoApp: boolean | null };
 export type Recusa = { chave: string; motivo: string };
 
 /**
@@ -416,6 +429,33 @@ export function precosParaUsar(linhas: readonly Linha[], chaves: readonly string
     else usar.push({ chave, regemId: l.regem.id, nome: l.regem.nome, de: l.regem.preco, para: l.precos[0] });
   }
   return { usar, recusas };
+}
+
+/**
+ * "Marcar os que batem pelo código" (protótipo `regem-conferir-marcar-pelo-codigo.html`, MP-1 a MP-7): só a linha "sem a
+ * marca" com o produto ativo. O preço do app vai junto só quando é UM (preços diferentes nas categorias: nenhum); a pausa,
+ * como o app está. Tudo da última leitura guardada, nunca da tela.
+ */
+export function paraMarcar(linhas: readonly Linha[], chaves: readonly string[]): { marcar: AMarcar[]; recusas: Recusa[] } {
+  const porChave = new Map(linhas.map((l) => [l.chave, l]));
+  const marcar: AMarcar[] = [];
+  const recusas: Recusa[] = [];
+  for (const chave of new Set(chaves)) {
+    const l = porChave.get(chave);
+    if (!l) recusas.push({ chave, motivo: 'Não está na última leitura do app — leia de novo.' });
+    else if (l.situacao !== 'semMarca' || !l.regem || !l.pdv) recusas.push({ chave, motivo: `"${l.nome}" não está na situação "Sem a marca".` });
+    else if (l.motivo === 'inativoNoRegem') recusas.push({ chave, motivo: `"${l.regem.nome}" está inativo no Regem: ative o produto antes de marcar.` });
+    else
+      marcar.push({
+        chave,
+        regemId: l.regem.id,
+        nome: l.regem.nome,
+        pdv: l.pdv,
+        precoDoApp: l.precos.length === 1 ? l.precos[0] : null,
+        pausadoNoApp: l.pausado,
+      });
+  }
+  return { marcar, recusas };
 }
 
 /** Quando ler o app: o botão sempre (salvo uma leitura de segundos atrás); sozinha, uma vez por dia, e não logo depois de um erro. */
