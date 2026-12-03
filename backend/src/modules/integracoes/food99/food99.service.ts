@@ -10,7 +10,13 @@ import {
 } from './food99-pedido-cliente';
 import { lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
 import { situacaoDa99, situacaoVelha, type SituacaoNoCanal } from './situacao-99';
-import { conciliarPausaDa99, PausaDaExportacao99, selecaoDaExportacao99 } from './food99-catalogo.regras';
+import {
+  conciliarPausaDa99,
+  LIMITE_DESCRICAO_99,
+  LIMITE_NOME_99,
+  PausaDaExportacao99,
+  selecaoDaExportacao99,
+} from './food99-catalogo.regras';
 import {
   pegarPosseDaExportacao,
   perdeuAVezNa99,
@@ -1913,12 +1919,15 @@ export class Food99Service {
       category_name: String(c.nome).slice(0, 100),
       app_item_ids: prods.filter((p: any) => p.categoria_id === c.id).map(codItem),
     }));
+    // Os limites da doc 1963 ("Upload Store Menu Details", conferida em 03/12/2026): nome 180 e descrição 1500 — os mesmos do
+    // envio item a item. O Regem cortava em 50 e 300: o "Exportar catálogo" trocava na 99 o nome longo por um pedaço dele
+    // (ERR-1226). A FAQ › Menus ainda diz "short_desc: 100", mas a página da API (1963 e 1967) diz 1500.
     const items = prods.map((p: any) => ({
       app_item_id: codItem(p),
-      item_name: String(p.nome).slice(0, 50),
+      item_name: String(p.nome).slice(0, LIMITE_NOME_99),
       price: Math.round((Number(precoDe(p)) || 0) * 100),
       is_sold_separately: true,
-      ...(p.descricao ? { short_desc: String(p.descricao).slice(0, 300) } : {}),
+      ...(p.descricao ? { short_desc: String(p.descricao).slice(0, LIMITE_DESCRICAO_99) } : {}),
     }));
     const body = JSON.stringify({ auth_token: tk, menus, categories, items, modifier_groups: [] });
     if (!(await aindaMinha())) throw perdeuAVezNa99();
@@ -1967,25 +1976,30 @@ export class Food99Service {
     return { pausadosNa99: !r || r.errno !== 0 ? null : pausa.confirmados.length, pausa };
   }
 
-  async desconectar(tenantId: string): Promise<{ ok: boolean }> {
-    // Desvincula a loja no 99food também (best-effort), depois desativa localmente.
+  async desconectar(tenantId: string): Promise<{ ok: boolean; desvinculadaNa99: boolean | null; errno?: number }> {
+    // Desvincula a loja na 99 também, depois desativa localmente. "Unbind Store" (doc 1939, conferida em 03/12/2026) é POST
+    // com o `auth_token` no CORPO; o Regem mandava GET com o token no endereço e não olhava a resposta — a loja seguia ligada
+    // ao app do Regem na 99, que continuava mandando os pedidos (ERR-1225). A falha não impede desligar aqui: a resposta diz.
     const ativo = await this.integracaoDoTenant(tenantId);
+    let desvinculadaNa99: boolean | null = null;
+    let errno: number | undefined;
     if (ativo) {
-      const tk = await this.authToken(ativo).catch(() => null);
-      if (tk) {
-        await fetchExterno(`${BASE}/v1/shop/shop/unbind?${new URLSearchParams({ auth_token: tk }).toString()}`, { method: 'GET' }).catch(() => {});
-      }
+      const j = await this.comToken(ativo, (tk) => this.postJson('/v1/shop/shop/unbind', tk, []));
+      errno = Number(j?.errno ?? -1);
+      desvinculadaNa99 = errno === 0;
+      if (!desvinculadaNa99)
+        this.logger.warn(`unbind loja=${ativo.appShopId} errno=${errno}: ${String(j?.errmsg ?? '').slice(0, 120)}`);
     }
     const [row] = await this.db
       .select()
       .from(integracao)
       .where(and(eq(integracao.tenantId, tenantId), eq(integracao.canal, CANAL)));
-    if (!row) return { ok: true };
+    if (!row) return { ok: true, desvinculadaNa99: desvinculadaNa99, ...(errno !== undefined ? { errno } : {}) };
     await this.db
       .update(integracao)
       .set({ ativo: false, token: null, config: {}, updatedAt: new Date() })
       .where(eq(integracao.id, row.id));
-    return { ok: true };
+    return { ok: true, desvinculadaNa99, ...(errno !== undefined ? { errno } : {}) };
   }
 
   // Puxa UM pedido pelo order_id (teste manual sem webhook). O 99food não tem

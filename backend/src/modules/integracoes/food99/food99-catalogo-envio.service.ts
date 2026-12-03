@@ -12,6 +12,7 @@ import {
   LIMITE_DESCRICAO_99,
   LIMITE_NOME_99,
   MudancaNoItem,
+  motivoDaFotoQueA99NaoAceita,
   RESERVA_99_MINUTOS,
   centavos,
   desfechoDaSituacao99,
@@ -598,6 +599,8 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
       const url = String(o.imagem_ref ?? '').trim();
       if (!url) return { dispensar: 'o complemento não tem foto no Regem' };
       if (!/^https:\/\//i.test(url)) return { dispensar: 'a foto ainda está só no servidor da loja: ela sobe para a nuvem em instantes; mande de novo depois' };
+      const formato = motivoDaFotoQueA99NaoAceita(url);
+      if (formato) return { dispensar: formato };
       return { tipo: 'item', codigo, mudar: { foto: url }, pausadoNoRegem: o.esgotado === true || o.pausado_na_99 === true };
     }
     return { dispensar: 'tipo de envio desconhecido para o complemento' };
@@ -655,6 +658,8 @@ export class Food99CatalogoEnvioService implements OnModuleInit, OnModuleDestroy
       const url = String(p.imagem_ref ?? '').trim();
       if (!url) return { dispensar: 'o produto não tem foto no Regem' };
       if (!/^https:\/\//i.test(url)) return { dispensar: 'a foto ainda está só no servidor da loja: ela sobe para a nuvem em instantes; mande de novo depois' };
+      const formato = motivoDaFotoQueA99NaoAceita(url);
+      if (formato) return { dispensar: formato };
       mudar.foto = url;
     }
     return { tipo: 'item', codigo, mudar, pausadoNoRegem };

@@ -104,6 +104,19 @@ describe('adaptarDidiFood — quem banca a promoção', () => {
     expect(r.descontos!.find((d) => d.campanha === 'Cupom em item')?.alvo).toBeUndefined();
   });
 
+  it('o troco: o `change_for` (a nota do cliente) só no dinheiro e só se cobrir a conta (ERR-1227)', () => {
+    const emDinheiro = (extra: any) =>
+      adaptarDidiFood({ ...oficial, pay_type: 2, pay_channel: 153, price: { ...oficial.price, customer_need_paying_money: 3280 }, ...extra })
+        .pagamentos![0];
+    expect(emDinheiro({ change_for: 5000 })).toMatchObject({ rotulo: expect.stringMatching(/dinheiro/i), valor: 32.8, troco: 50 });
+    expect(emDinheiro({ change_for: 3280 }).troco).toBe(32.8); // a nota igual à conta: sem troco a levar, mas vale
+    expect(emDinheiro({ change_for: 50 }).troco).toBeNull(); // R$ 0,50 não paga R$ 32,80: unidade errada, nada de troco
+    expect(emDinheiro({}).troco).toBeNull();
+    // pago no app, ou maquininha na entrega: não tem troco, mesmo se o campo vier
+    expect(adaptarDidiFood({ ...oficial, pay_type: 1, pay_channel: 150, change_for: 5000 }).pagamentos![0].troco).toBeNull();
+    expect(adaptarDidiFood({ ...oficial, pay_type: 2, pay_channel: 262, change_for: 5000 }).pagamentos![0].troco).toBeNull();
+  });
+
   it('pedido sem promoção não inventa desconto', () => {
     const r = adaptarDidiFood({ ...oficial, promotions: [], price: { ...oficial.price, delivery_discount: 0 } });
     expect(r.descontos).toBeUndefined();

@@ -12,7 +12,14 @@ import { Food99Service } from './food99.service';
 import { Food99CatalogoEnvioService } from './food99-catalogo-envio.service';
 import { Food99LojaController } from './food99-loja.controller';
 import { pegarPosseDaExportacao } from './food99-posse';
-import { desfechoDoErrno, grupoParaAtualizar, gruposComOItem, itemParaAtualizar, recuoMinutos99 } from './food99-catalogo.regras';
+import {
+  desfechoDoErrno,
+  grupoParaAtualizar,
+  gruposComOItem,
+  itemParaAtualizar,
+  motivoDaFotoQueA99NaoAceita,
+  recuoMinutos99,
+} from './food99-catalogo.regras';
 import { envioDa99ParaTela, enviosDa99 } from './food99-envios';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -82,6 +89,13 @@ describe('regras do envio à 99 (sem banco)', () => {
     const semDesc = itemParaAtualizar({ app_item_id: 7, item_name: 'A', price: 100, status: 1 }, { preco: 200 });
     expect(semDesc).toEqual({ app_item_id: '7', item_name: 'A', price: 200, status: 1, is_sold_separately: true });
   });
+  it('a foto que a 99 aceita (doc 1963/1967: JPEG, JPG ou PNG): o resto não vai, com o motivo; sem extensão passa', () => {
+    const base = 'https://projeto.supabase.co/storage/v1/object/public/midia/t/';
+    for (const ok of ['a.jpg', 'a.JPEG', 'a.png', 'a.png?v=2', 'sem-extensao']) expect(motivoDaFotoQueA99NaoAceita(base + ok)).toBeNull();
+    expect(motivoDaFotoQueA99NaoAceita(base + 'a.webp')).toMatch(/só aceita foto JPG ou PNG, e esta é WEBP/);
+    expect(motivoDaFotoQueA99NaoAceita(base + 'a.GIF?x=1')).toMatch(/esta é GIF/);
+  });
+
   it('o errno da 99: 0 aplica; sem resposta, sem token, erro de sistema e autorização expirada tentam de novo; o resto é recusa', () => {
     expect(desfechoDoErrno(0, 'ok')).toMatchObject({ resultado: 'aplicado', repetir: false });
     for (const e of [-1, -2, -3, 10000, 10001, 10102]) expect(desfechoDoErrno(e, null).repetir).toBe(true);
@@ -452,6 +466,11 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     await q(`select food99_marcar($1::uuid, null::uuid, 'cadastro_item', $2::uuid, '{"foto": true}'::jsonb)`, [l.t, p]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });
     expect((await fila(l.t)).find((x: any) => x.tipo === 'cadastro_item').resposta.motivo).toMatch(/ainda está só no servidor da loja/);
+    // WebP: a 99 aceita só JPG ou PNG e ignora a foto sem avisar (doc 1967; ERR-1228) — não vai, com o motivo.
+    await q(`update produto set imagem_ref = 'https://projeto.supabase.co/storage/v1/object/public/midia/t/x.webp' where id = $1`, [p]);
+    await q(`select food99_marcar($1::uuid, null::uuid, 'cadastro_item', $2::uuid, '{"foto": true}'::jsonb)`, [l.t, p]);
+    expect(await despachar(l)).toMatchObject({ dispensados: 1 });
+    expect((await fila(l.t)).find((x: any) => x.tipo === 'cadastro_item').resposta.motivo).toMatch(/só aceita foto JPG ou PNG, e esta é WEBP/);
     await q(`update produto set imagem_ref = null where id = $1`, [p]);
     await q(`select food99_marcar($1::uuid, null::uuid, 'cadastro_item', $2::uuid, '{"foto": true}'::jsonb)`, [l.t, p]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });
@@ -519,6 +538,31 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
       await q(`update entitlement set ativo = false where tenant_id = $1`, [l.t]);
       await svc.exportarCatalogo(l.t);
       expect(precos(1)).toEqual({ '2051': 3990, '5001': 700 });
+    } finally {
+      global.fetch = original;
+    }
+  });
+
+  it('"Exportar catálogo" da 99: o nome vai até 180 e a descrição até 1500, como no envio item a item (doc 1963; ERR-1226)', async () => {
+    const l = await loja({ lojas: 1 });
+    const nomeLongo = 'X-Bacon artesanal com cheddar inglês e cebola caramelizada no pão brioche da casa'; // 81: o Regem cortava em 50
+    const descricao = 'Pão brioche, hambúrguer de 180 g, '.repeat(12).trim(); // ~400: o Regem cortava em 300
+    await produto(l, { nome: nomeLongo, descricao });
+    await produto(l, { nome: 'Y'.repeat(200), codigo: '5002' });
+    const entrega = Object.create(DeliveryService.prototype);
+    entrega.db = db;
+    const svc = new Food99Service(db, entrega);
+    const original = global.fetch;
+    const corpos: any[] = [];
+    global.fetch = (async (_url: any, init: any) => {
+      corpos.push(JSON.parse(String(init?.body ?? '{}')));
+      return new Response(JSON.stringify({ errno: 0, errmsg: 'ok' }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      await svc.exportarCatalogo(l.t);
+      const itens = Object.fromEntries(corpos[0].items.map((it: any) => [it.app_item_id, it]));
+      expect(itens['2051']).toMatchObject({ item_name: nomeLongo, short_desc: descricao });
+      expect(itens['5002'].item_name).toBe('Y'.repeat(180));
     } finally {
       global.fetch = original;
     }
@@ -1102,6 +1146,10 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
     await q(`select food99_marcar_opcao($1::uuid, 'cadastro_item', $2::uuid)`, [l.t, o]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });
     expect((await q(`select resposta from food99_envio where ref_id = $1`, [o]))[0].resposta.motivo).toMatch(/ainda está só no servidor da loja/);
+    await q(`update opcao set imagem_ref = 'https://projeto.supabase.co/storage/v1/object/public/midia/t/b.gif' where id = $1`, [o]);
+    await q(`select food99_marcar_opcao($1::uuid, 'cadastro_item', $2::uuid)`, [l.t, o]);
+    expect(await despachar(l)).toMatchObject({ dispensados: 1 });
+    expect((await q(`select resposta from food99_envio where ref_id = $1`, [o]))[0].resposta.motivo).toMatch(/JPG ou PNG, e esta é GIF/);
     await q(`update opcao set imagem_ref = null where id = $1`, [o]);
     await q(`select food99_marcar_opcao($1::uuid, 'cadastro_item', $2::uuid)`, [l.t, o]);
     expect(await despachar(l)).toMatchObject({ dispensados: 1 });

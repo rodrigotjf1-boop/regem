@@ -899,13 +899,24 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
     { tipo: 'meal_top_up_price', rotulo: 'Complemento de pedido mínimo', valor: cent(of?.meal_top_up_price ?? p?.meal_top_up_price) },
   ].filter((f) => f.valor > 0);
 
+  // O TROCO (Order API › Get Order Details, conferida em 03/12/2026): `change_for` é a nota que o cliente informa no app para
+  // o entregador levar o troco — "Both platform delivery and merchant self-delivery require cash payment scenarios" —, e o
+  // Regem guarda em `troco` a nota (como o `changeFor` do iFood), não a diferença. O Regem dizia "o 99food não informa troco"
+  // (ERR-1227). A página põe todo PREÇO em inteiro na menor unidade (centavos); a unidade do `change_for` não vem escrita e a
+  // loja nunca teve pedido em dinheiro na 99 (0 de 1.038 até 03/12) — então só vale a nota que cobre o valor a pagar: uma
+  // nota menor que a conta não existe, e nada de troco errado na via. Só no pagamento na entrega em dinheiro.
+  const notaDoCliente = Number(raw?.change_for) / 100;
+  const troco99 =
+    forma99 === 'money' && Number.isFinite(notaDoCliente) && notaDoCliente > 0 && notaDoCliente >= totalCents / 100
+      ? notaDoCliente
+      : null;
   const pagamentos: PagamentoCanal[] = [
     {
       codigo: raw?.pay_channel != null ? `pay_channel_${raw.pay_channel}` : payType ? `pay_type_${payType}` : undefined,
       rotulo: formaPtBr(forma99),
       valor: totalCents / 100,
       prepago: pagoOnline,
-      troco: null, // o 99food não informa troco; o entregador recolhe shop_paid_money
+      troco: troco99,
     },
   ];
 
