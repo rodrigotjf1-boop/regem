@@ -109,7 +109,8 @@ descrever('INT-R2-02 — o cancelamento que chega antes do pedido (Postgres, loj
     od.polling = async () => lote;
     od.pedido = async (_ig: any, id: string) => (o.detalhe ? o.detalhe(id) : pedidoOD(id));
     od.acknowledge = async (_ig: any, evs: any[]) => (confirmados.push(...evs.map((e) => e.eventId)), { confirmados: evs.length, falharam: 0 });
-    od.confirmar = async (_ig: any, id: string) => void confirmadosNoCanal.push(id);
+    // Como o serviço real (INT-R1-41): a confirmação devolve o resultado — aqui, 202 aceito.
+    od.confirmar = async (_ig: any, id: string) => (confirmadosNoCanal.push(id), { resultado: 'aceito', status: 202, motivo: null });
     const p = new OpenDeliveryPoller(od, s);
     (p as any).logger = log;
     const volta = async (evs: any[]) => {
@@ -346,7 +347,7 @@ descrever('INT-R2-02 — o cancelamento que chega antes do pedido (Postgres, loj
       od.polling = async () => lote;
       od.pedido = async (_ig: any, id: string) => lerDetalhe(id);
       od.acknowledge = async (_ig: any, evs: any[]) => (confirmados.push(...evs.map((e) => e.eventId)), { confirmados: evs.length, falharam: 0 });
-      od.confirmar = async (_ig: any, id: string) => void confirmadosNoCanal.push(id);
+      od.confirmar = async (_ig: any, id: string) => (confirmadosNoCanal.push(id), { resultado: 'aceito', status: 202, motivo: null });
       const p = new OpenDeliveryPoller(od, s);
       (p as any).logger = log;
       return { confirmados, confirmadosNoCanal, volta: (evs: any[]) => ((lote = evs), p.tick()) };
