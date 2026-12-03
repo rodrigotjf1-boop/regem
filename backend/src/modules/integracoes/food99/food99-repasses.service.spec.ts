@@ -80,4 +80,30 @@ describe('repasses da 99 — o cliente da Financial API', () => {
     respostas.push({ corpo: { errno: 0, data: { total_page: 1 } } });
     await expect(svc.lerPaginas(r as any, '/v3/finance/finance/getShopBillDetail', '2026-11-01', '2026-11-30')).rejects.toMatchObject({ codigo: 'formato' });
   });
+
+  // ERR-1246: a 1ª leitura na nuvem (03/12) voltou "sem a lista data" e o motivo não dizia o que veio.
+  it('a janela vazia: a lista nula vale vazia só com o total escrito zero, e a leitura segue', async () => {
+    const svc = new Food99RepassesService({} as any);
+    respostas.push({ corpo: { accessToken: 'tok', expiresIn: 7200 } }, { corpo: { errno: 0, errmsg: 'success', data: { data: null, total_num: 0, total_page: 0, page_size: 200, page_no: 1 } } });
+    expect(await svc.lerPaginas(r as any, '/v3/finance/finance/getShopBillDetail', '2026-09-05', '2026-10-05')).toEqual([]);
+    expect(chamadas).toHaveLength(2); // nenhuma página a mais
+  });
+
+  it('a lista no corpo, como a tabela da doc (total_num, total_page e data[] fora de "data")', async () => {
+    const svc = new Food99RepassesService({} as any);
+    respostas.push({ corpo: { accessToken: 'tok', expiresIn: 7200 } }, { corpo: { errno: 0, total_num: 1, total_page: 1, page_size: 200, page_no: 1, data: [{ a: 1 }] } });
+    expect(await svc.lerPaginas(r as any, '/v3/finance/finance/getShopBillDetail', '2026-11-01', '2026-11-30')).toEqual([{ a: 1 }]);
+  });
+
+  it('sem a lista e sem o total zero: erro de formato com a FORMA da resposta, sem nenhum valor', async () => {
+    const svc = new Food99RepassesService({} as any);
+    respostas.push({ corpo: { accessToken: 'tok', expiresIn: 7200 } }, { corpo: { errno: 0, errmsg: 'success', requestId: 'req-da-99', data: null } });
+    const e: any = await svc.lerPaginas(r as any, '/v3/finance/finance/getShopBillDetail', '2026-11-01', '2026-11-30').catch((x) => x);
+    expect(e).toMatchObject({ codigo: 'formato' });
+    expect(e.motivo).toBe('/v3/finance/finance/getShopBillDetail voltou sem a lista "data": {errno:number, errmsg:"success", requestId:string, data:null}');
+    respostas.push({ corpo: { errno: 0, data: { list: [{ orderId: '5764607775913806783', cnpj: '60.112.920/0001-23' }], total: 1 } } });
+    const e2: any = await svc.lerPaginas(r as any, '/v3/finance/finance/getShopBillDetail', '2026-11-01', '2026-11-30').catch((x) => x);
+    expect(e2.motivo).toContain('data:{list:array(1), total:number}');
+    expect(e2.motivo).not.toMatch(/5764607775913806783|60\.112/);
+  });
 });

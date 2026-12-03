@@ -12,9 +12,11 @@ import {
   POR_PAGINA,
   TETO_DE_PAGINAS,
   esperaDepoisDaFalha,
+  formaDaResposta,
   janelas,
   lerJsonDa99,
   linhasDaFatura,
+  listaDaPagina,
   paraDaApi,
   primeiroDiaDasFaturas,
   semanasDoRepasse,
@@ -186,7 +188,7 @@ export class Food99RepassesService {
       this.log.log(`repasses 99 loja ${r.appShopId}: ${pedidos} linha(s) da fatura e ${semanas} repasse(s) semanal(is) lidos`);
     } catch (e: any) {
       const codigo = e instanceof ErroDa99 ? e.codigo : String(e?.code ?? 'rede').slice(0, 40);
-      const motivo = String(e instanceof ErroDa99 ? e.motivo : (e?.message ?? e)).slice(0, 300);
+      const motivo = String(e instanceof ErroDa99 ? e.motivo : (e?.message ?? e)).slice(0, 500); // cabe a forma da resposta do erro de formato (ERR-1246)
       const espera = esperaDepoisDaFalha(r.falhas + 1);
       this.log.warn(`repasses 99 loja ${r.appShopId}: leitura falhou (${codigo}): ${motivo}; tenta de novo em ${Math.round(espera / 60_000)} min`);
       await this.db
@@ -252,11 +254,11 @@ export class Food99RepassesService {
       if (!res.ok || (errno !== undefined && errno !== null && Number(errno) !== 0)) {
         throw new ErroDa99(String(errno ?? `http_${res.status}`), `${caminho}: ${String(j?.errmsg ?? j?.message ?? '').slice(0, 200)}`);
       }
-      const d = j?.data && !Array.isArray(j.data) ? j.data : j;
-      const lista = Array.isArray(d?.data) ? d.data : null;
-      if (!lista) throw new ErroDa99('formato', `${caminho} voltou sem a lista "data"`);
-      const paginas = Number(d.total_page);
-      return { lista, paginas: Number.isFinite(paginas) && paginas >= 0 ? paginas : 0 };
+      // A lista nas duas formas da doc; a janela vazia só com o total escrito zero. Sem lista: o motivo leva a FORMA da
+      // resposta (chaves e tipos, sem valores) — a 1ª leitura na nuvem voltou "sem a lista" e não dava para saber por quê (ERR-1246).
+      const pagina = listaDaPagina(j);
+      if (!pagina) throw new ErroDa99('formato', `${caminho} voltou sem a lista "data": ${formaDaResposta(j)}`.slice(0, 480));
+      return pagina;
     }
     throw new ErroDa99('http_401', `${caminho}: token recusado duas vezes`);
   }
