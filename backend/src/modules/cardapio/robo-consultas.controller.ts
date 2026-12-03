@@ -38,11 +38,13 @@ export class RoboConsultasController {
     const resumo = resumoDaLoja(menu, this.service.linkDoCardapio(token));
     // A loja está atendendo AGORA (15/11): o horário do cardápio é dado fixo — confere a 99, a pausa do Regem e o servidor
     // da loja; fechada pelos aplicativos dentro do horário = `abertaAgora` false (`situacao-da-loja.ts`).
-    const [conferida, agora] = await Promise.all([
+    const [conferida, agora, avisoDeChegada] = await Promise.all([
       this.service.situacaoConferida(token, resumo.abertaAgora && !resumo.pausadaPelaLoja),
       // O tempo de espera AGORA (26/11, `tempo-de-espera.ts`): com a cozinha mais lenta que o normal, a faixa de agora junto
       // do tempo configurado; sem isso, nada (vale o configurado).
       this.service.tempoDeEsperaAgora(token),
+      // O aviso "chegando" (F6 da 10ª rodada, 03/12): a loja usa o app do entregador e tem por onde mandar. Falha: nada.
+      this.service.avisoDeChegadaDaLoja(token),
     ]);
     // + as formas de pagar de cada tipo, como saem no fechamento ("Cartão na retirada — débito ou crédito na maquininha" — B2 da
     // avaliação, 02/12/2026).
@@ -52,7 +54,12 @@ export class RoboConsultasController {
       atende: {
         ...resumo.atende,
         entrega: resumo.atende.entrega
-          ? { ...resumo.atende.entrega, formasDePagar: formas.entrega, ...(agora.entrega ? { tempoAgora: agora.entrega } : {}) }
+          ? {
+              ...resumo.atende.entrega,
+              formasDePagar: formas.entrega,
+              ...(agora.entrega ? { tempoAgora: agora.entrega } : {}),
+              ...(avisoDeChegada ? { avisoDeChegada } : {}),
+            }
           : resumo.atende.entrega,
         retirada: resumo.atende.retirada
           ? { ...resumo.atende.retirada, formasDePagar: formas.retirada, ...(agora.retirada ? { tempoAgora: agora.retirada } : {}) }

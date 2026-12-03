@@ -266,6 +266,35 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **Ficou para olhar:** F6 — o "chegando" depende de a loja usar o app do entregador, e o atendente não tem esse dado (falta
     a marca da loja; não se presume); a "cara de formulário" das conferências de mudança (C4, C14, C15, F5, A6) espera o "pode"
     do dono, porque mexe nos modelos que ele aprovou; a empatia na pergunta de alergia (A6).
+- **A 10ª rodada (03/12, 11:15, ".f63"): resolveu 52 de 53, equipe certa 52 de 53, conversa 9,13 (régua 2; a 9ª deu 9,11),
+  US$ 0,53.**
+  - **A11 (ERR-1256, o único que não resolveu — bateu no teto):** o link saía junto com a opção "Ver cardápio"; o "1" dessa opção
+    não contava como pedido do link (o link já mandado saía e sobrava "já te mandei acima"); e, duas mensagens depois de o cliente
+    dizer que o link não abre, "quero ver o cardápio completo" trazia o link de novo. Agora a opção que só repete o que a mensagem
+    já entrega sai, o número vai traduzido para a opção às regras do envio, e a recusa do link vale pela conversa toda — só o
+    pedido do link mesmo ("manda o link", "de novo") traz de volta.
+  - **A8 (ERR-1257):** depois do "…então. 1", a resposta ainda oferecia "1) Só queria o endereço". O menu de uma opção só que
+    sobrou do anterior sai; o número depois do ponto é lido.
+  - **B11 (ERR-1258):** o "1" do horário "da manhã" chegou à ferramenta como "amanhã 10:45" e o Regem perguntou "manhã ou noite?".
+    A opção escolhida pelo número vai à ferramenta pelo título que o Regem ofereceu (a mesma hora); "a cozinha começa às…" só com
+    entrega ou retirada definida (mudava de 10:05 para 10:25); o trio já oferecido não volta.
+  - **B13 (ERR-1259):** com o cupom escolhido e os itens abertos, o atendente disse que o total "ainda aparece R$ 25,90". A visão
+    diz que o desconto entra no fechamento; "Não tenho outras opções" (opção que não é escolha) sai, e pergunta aberta vai sem OPCOES.
+  - **C13 (ERR-1260):** a orientação do cancelamento tinha "Nunca diga que já cancelou nem que a cozinha parou" e a IA passou a
+    proibição ao cliente. A orientação diz só o que fazer, com empatia: "pedi para a cozinha segurar; a equipe confirma com você".
+  - **F3 e A11 (ERR-1261):** "Anotado, Carlos: pagamento no cartão…" depois do resumo que já dizia isso — o nome depois da
+    confirmação e o "anotei" saem antes da conta do eco.
+  - **A5 (a equipe sem precisar):** a bandeira do cartão foi à equipe; a instrução diz o que a loja aceita, sem chamar a equipe.
+  - **F6 (ERR-1262, pedido do dono):** o atendente sabe se o aviso "o entregador está chegando" vai sair — por pedido: `vaiAvisar`
+    (o app do entregador com o GPS ao vivo, 10 min, e o destino do pedido; em prédio, "N min antes"), `jaAvisado`, `quandoSair`
+    (ainda na cozinha e a loja usou o app nos últimos 7 dias) ou `semAviso` (sem API oficial nem n8n, GPS parado, sem destino, sem
+    entregador). Vem em `acompanhar.avisoDeChegada` e, para a loja, em `consultar_loja`. Só promete com `vaiAvisar`/`quandoSair`.
+    A loja real não tem posição de entregador nos últimos 7 dias: ali o atendente não promete o aviso até o app ser usado.
+  - **Instruções (.f64):** a alergia começa pelo cuidado com a pessoa, sem preço nem outro produto (A6, aprovada pelo dono); a
+    insistência recebe o "não" uma vez e a porta aberta — nunca só "posso ajudar em outra coisa?" (B10); quem quer pedir por aqui
+    ouve "sem problema, faço por aqui com você" e não recebe o link de novo (F3).
+  - **Ficou para olhar:** a "cara de formulário" das conferências de mudança (C4, C5, C6, C14, F5, com 8) espera o "pode" do
+    dono, porque mexe nos modelos que ele aprovou.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

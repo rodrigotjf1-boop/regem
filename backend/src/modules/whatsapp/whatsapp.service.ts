@@ -18,6 +18,7 @@ import { modoEntrega } from '../entregador/modo-entrega';
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger, lerConversa } from '../../common/conversa-do-robo';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { comNomeDoEntregadorParaOCliente, entregadorParaOAcompanhar } from '../../common/entregador-para-o-cliente';
+import { avisoDeChegadaDosPedidos } from '../../common/aviso-de-chegada';
 import { prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { caminhoDaAvaliacao, responderPelaAvaliacao } from '../../common/avaliacao-do-atendente';
 
@@ -1200,6 +1201,10 @@ export class WhatsappService {
         rastreioToken: pedidoExterno.rastreioToken,
         saidaId: pedidoExterno.saidaId,
         ordemParada: pedidoExterno.ordemParada,
+        // O aviso "chegando" (F6, 03/12): a loja do pedido e o endereço (prédio → o aviso da portaria). Não vão ao robô.
+        unidadeId: pedidoExterno.unidadeId,
+        endereco: pedidoExterno.endereco,
+        enderecoReferencia: pedidoExterno.enderecoReferencia,
       })
       .from(pedidoExterno)
       .where(
@@ -1219,7 +1224,7 @@ export class WhatsappService {
     return pedidosParaORobo(
       comNome.map((r: any) => {
         // O que só servia à conta não segue para o robô (o token, a saída, o pedido cru, o id).
-        const { id, canal: _c, raw: _r, rastreioToken: _t, saidaId: _s, ordemParada: _o, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, ...resto } = r;
+        const { id, canal: _c, raw: _r, rastreioToken: _t, saidaId: _s, ordemParada: _o, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, ...resto } = r;
         const a = acompanhar.get(String(id));
         return { ...resto, statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
       }),
@@ -1262,6 +1267,8 @@ export class WhatsappService {
     const doEntregador = await entregadorParaOAcompanhar(this.db, tenantId, vivos);
     // O prazo da loja e o atraso (Q3 / C3, 30/11): a mesma conta do aviso automático de atraso (mig 347). Nunca rejeita.
     const prazos = await prazoParaOAcompanhar(this.db, tenantId, vivos);
+    // O aviso "chegando" (F6 da 10ª rodada, 03/12): sai sozinho só com o app do entregador ligado e em rota. Nunca rejeita.
+    const avisos = await avisoDeChegadaDosPedidos(this.db, tenantId, vivos);
     for (const r of vivos) {
       const daLoja = r.status === 'despachado' && modoEntrega({ tipo: r.tipo, canal: r.canal, raw: r.raw }) !== 'logistica_canal' && r.tipo !== 'retirada';
       const chega = daLoja && this.previsaoDoPedido ? await this.previsaoDoPedido(tenantId, String(r.id)).catch(() => null) : null;
@@ -1270,6 +1277,7 @@ export class WhatsappService {
         chegaPorVoltaDe: chega,
         totalDeParadas: r.saidaId ? (paradas.get(String(r.saidaId)) ?? null) : null,
         prazo: prazos.get(String(r.id)) ?? null,
+        avisoDeChegada: avisos.get(String(r.id)) ?? null,
         ...(doEntregador.get(String(r.id)) ?? {}),
       });
       if (a) saida.set(String(r.id), a);

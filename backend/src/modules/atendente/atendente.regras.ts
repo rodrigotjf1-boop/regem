@@ -273,17 +273,36 @@ export const MENU_VALE_MIN = 30;
  * resposta a "quantas?").
  */
 export function dicaDoNumeroDoMenu(texto: unknown, ultima: VezDaConversa | undefined, agora: Date = new Date()): string {
+  const e = escolhaDoMenu(texto, ultima, agora);
+  if (!e) return '';
+  if (e.so) return `[o cliente respondeu só "${e.n}": é a opção ${e.n} do menu da sua última resposta — "${e.titulo}" —, não uma quantidade]`;
+  return `[o cliente escreveu "${e.trecho}": o ${e.n} é a opção ${e.n} do menu da sua última resposta — "${e.titulo}" —, não uma quantidade]`;
+}
+
+/**
+ * A OPÇÃO que o número do cliente escolhe no menu da última resposta (o título como saiu), ou null — a mesma regra da
+ * `dicaDoNumeroDoMenu`. Serve ao que o Regem confere sozinho depois da IA (a 10ª rodada da avaliação, 03/12/2026): o "1" que
+ * escolhe "Ver cardápio" pede o link (A11), o horário escolhido vai como o Regem o ofereceu (B11) e a sobra do menu (A8).
+ */
+export function opcaoEscolhidaDoMenu(texto: unknown, ultima: VezDaConversa | undefined, agora: Date = new Date()): string | null {
+  return escolhaDoMenu(texto, ultima, agora)?.titulo ?? null;
+}
+
+function escolhaDoMenu(
+  texto: unknown,
+  ultima: VezDaConversa | undefined,
+  agora: Date,
+): { n: number; titulo: string; so: boolean; trecho: string } | null {
   const bruto = String(texto ?? '');
   const so = /^\s*(\d{1,2})\s*[).:-]?\s*$/.exec(bruto);
   const noFim = so ? null : escolhaNoFim(bruto);
-  if ((!so && !noFim) || !ultima?.em) return '';
-  if (agora.getTime() - ultima.em.getTime() > MENU_VALE_MIN * 60_000) return '';
+  if ((!so && !noFim) || !ultima?.em) return null;
+  if (agora.getTime() - ultima.em.getTime() > MENU_VALE_MIN * 60_000) return null;
   const n = Number(so ? so[1] : noFim!.n);
   const opcoes = opcoesDaLinhaOpcoes(ultima.resposta);
-  const escolhida = n >= 1 ? opcoes[n - 1] : undefined;
-  if (!escolhida) return '';
-  if (so) return `[o cliente respondeu só "${n}": é a opção ${n} do menu da sua última resposta — "${escolhida}" —, não uma quantidade]`;
-  return `[o cliente escreveu "${noFim!.trecho}": o ${n} é a opção ${n} do menu da sua última resposta — "${escolhida}" —, não uma quantidade]`;
+  const titulo = n >= 1 ? opcoes[n - 1] : undefined;
+  if (!titulo) return null;
+  return { n, titulo, so: !!so, trecho: noFim?.trecho ?? '' };
 }
 
 /**
@@ -295,7 +314,11 @@ export function dicaDoNumeroDoMenu(texto: unknown, ultima: VezDaConversa | undef
 function escolhaNoFim(texto: string): { n: string; trecho: string } | null {
   const t = texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+$/, '');
   const quem = '(?:vou de|vou na|vou no|vou com [ao]|quero [ao]|fico com [ao]|escolho [ao]|pode ser [ao]|prefiro [ao]|[ao])';
-  const m = new RegExp(`(?:^|[^a-z0-9])(?:(?:${quem}\\s+)?(?:opcao|numero)|${quem})\\s*(\\d{1,2})$`).exec(t);
+  // + o número SOZINHO depois do fim de uma frase ("Vou ver o cardápio então. 1" — A8 da 10ª rodada, 03/12/2026); depois de
+  // vírgula não ("um x-bacon, 2" pode ser a quantidade).
+  const m =
+    new RegExp(`(?:^|[^a-z0-9])(?:(?:${quem}\\s+)?(?:opcao|numero)|${quem})\\s*(\\d{1,2})$`).exec(t) ??
+    /[.!?\n]\s*(\d{1,2})$/.exec(t);
   if (!m) return null;
   const frases = texto.trim().split(/[.!?\n]+/).map((s) => s.trim()).filter(Boolean);
   return { n: m[1], trecho: (frases[frases.length - 1] ?? texto.trim()).slice(0, 60) };
@@ -336,6 +359,81 @@ export function tirarMenuRepetido(texto: string, ultima: VezDaConversa | undefin
   return semMenu || texto;
 }
 
+const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** A resposta sem a linha OPCOES (o texto sozinho), ou como veio se não sobrar texto. */
+function semALinhaDeOpcoes(texto: string): string {
+  const sem = String(texto)
+    .split('\n')
+    .filter((l) => !OPC.test(l))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return sem || texto;
+}
+
+/**
+ * A SOBRA DO MENU (A8 da 10ª rodada da avaliação, 03/12/2026): "1) Ver o cardápio 2) Só queria o endereço" — o cliente escolheu
+ * "1", o atendente mandou o link e ainda ofereceu "1) Só queria o endereço", a opção que ele acabou de não escolher. Escolhida
+ * uma opção pelo número (`escolhida`), o menu de UMA opção só que é a que sobrou do menu anterior sai (a resposta fica). Menu
+ * com mais de uma opção (os outros adicionais, "Não, obrigado") é a conversa seguindo: passa como veio.
+ */
+export function tirarSobraDoMenu(texto: string, ultima: VezDaConversa | undefined, escolhida: string | null): string {
+  if (!escolhida || !ultima) return texto;
+  const agoraOps = opcoesDaLinhaOpcoes(texto).map(semAcento);
+  if (agoraOps.length !== 1) return texto;
+  const antes = new Set(opcoesDaLinhaOpcoes(ultima.resposta).map(semAcento));
+  if (!antes.has(agoraOps[0]) || agoraOps[0] === semAcento(escolhida)) return texto;
+  return semALinhaDeOpcoes(texto);
+}
+
+/** A hora de um texto ("10:45", "10h45"): as horas e os minutos, ou null. */
+function horaDoTexto(s: string): { h: number; m: string } | null {
+  const r = /(?<!\d)(\d{1,2})\s*[:h]\s*(\d{2})(?!\d)/i.exec(s);
+  return r ? { h: Number(r[1]), m: r[2] } : null;
+}
+
+/**
+ * O HORÁRIO ESCOLHIDO PELO NÚMERO vai como o Regem o ofereceu (B11 da 10ª rodada da avaliação, 03/12/2026 — LIC-754): o Regem deu
+ * "Amanhã 10:45 da manhã", o cliente tocou no 1 e a IA mandou o agendar sem o "da manhã" — o Regem perguntou de novo "manhã ou
+ * noite?". No `agendar` e no `pedido_horario`, com a opção escolhida pelo número tendo uma hora: a `observacao` passa a ser a
+ * opção como saiu, quando a IA mandou a mesma hora ou nenhuma. Hora diferente (o cliente disse outra coisa junto): como veio.
+ */
+export function horarioDaOpcaoEscolhida<T>(entrada: T, escolhida: string | null): T {
+  const e: any = entrada;
+  if (!escolhida || !e || typeof e !== 'object') return entrada;
+  if (e.acao !== 'agendar' && e.acao !== 'pedido_horario') return entrada;
+  const daOpcao = horaDoTexto(escolhida);
+  if (!daOpcao) return entrada;
+  const daIa = horaDoTexto(String(e.observacao ?? ''));
+  if (daIa && (daIa.h !== daOpcao.h || daIa.m !== daOpcao.m)) return entrada;
+  return { ...e, observacao: escolhida };
+}
+
+/** A opção que só abre o cardápio ("Ver o cardápio", "Abrir o link") — sobra quando o link já vai na mesma mensagem. */
+const OPCAO_DE_ABRIR_O_LINK = /^(?:ver|abrir|acessar|olhar|quero ver)\s+(?:o\s+)?(?:card[aá]pio|link)(?:\s+(?:online|completo|aqui|pelo link))?$/iu;
+/** A opção que não é escolha nenhuma ("Não tenho outras opções" — B13 da 10ª rodada, ao pedir o nome). */
+const OPCAO_SEM_ESCOLHA = /^(?:n[aã]o\s+tenho\s+(?:outras?\s+)?op[cç](?:[aã]o|[oõ]es)|(?:sem|nenhuma)\s+op[cç](?:[aã]o|[oõ]es))\b/iu;
+
+/**
+ * AS OPÇÕES QUE NÃO SERVEM (a 10ª rodada da avaliação, 03/12/2026): A11 — o link do cardápio na mensagem e, embaixo, "1) Ver
+ * cardápio"; o cliente tocou no 1 e ouviu "já te mandei acima". B13 — "Qual é o seu nome? 1) Não tenho outras opções". Saem: a
+ * opção de abrir o cardápio quando a mensagem já traz um link, e a opção que não é escolha. Sem nenhuma opção, a linha sai.
+ */
+export function tirarOpcoesSemSentido(texto: string): string {
+  const t = String(texto ?? '');
+  const linhas = t.split('\n');
+  const i = linhas.map((l, j) => (OPC.test(l) ? j : -1)).filter((j) => j >= 0).pop();
+  if (i == null) return t;
+  const temLink = linhas.some((l, j) => j !== i && !REA.test(l) && TEM_ENDERECO.test(l));
+  const ops = opcoesDaLinhaOpcoes(t);
+  const ficam = ops.filter((o) => !OPCAO_SEM_ESCOLHA.test(o) && !(temLink && OPCAO_DE_ABRIR_O_LINK.test(o)));
+  if (ficam.length === ops.length) return t;
+  if (!ficam.length) return semALinhaDeOpcoes(t);
+  linhas[i] = `OPCOES: ${ficam.join(' | ')}`;
+  return linhas.join('\n');
+}
+
 /**
  * O "PODE REGISTRAR" NA CONFERÊNCIA DA MUDANÇA (a 3ª rodada da avaliação, 02/12/2026 — C7): o Regem mandou a conferência da
  * troca do endereço com "Pode alterar", o cliente respondeu "Pode registrar" e o atendente disse "não encontrei um pedido novo
@@ -366,7 +464,7 @@ export function textoQueOSistemaMandou(dados: any): string | null {
 
 /** As palavras que contam para dizer se uma frase repete a mensagem (sem acento, minúsculas, de 3 letras ou mais). */
 const PALAVRAS_QUE_NAO_CONTAM = new Set(
-  'que com sem para pra por pro dos das nos nas num numa uma uns umas ele ela eles elas seu sua seus suas meu minha voce esta este isso isto aqui ali tambem mais muito bem sim nao vai vou foi ser sao tem ter ja entao agora qualquer coisa'.split(' '),
+  'que com sem para pra por pro dos das nos nas num numa uma uns umas ele ela eles elas seu sua seus suas meu minha voce esta este isso isto aqui ali tambem mais muito bem sim nao vai vou foi ser sao tem ter ja entao agora qualquer coisa quando'.split(' '),
 );
 function palavrasDaFrase(s: string): string[] {
   return String(s ?? '')
@@ -383,7 +481,8 @@ const FALA_DO_PASSO: RegExp[] = [
   /\bconfer[ea]\b|\bconfer[eê]ncia\b|\bresumo\b/i,
   /\b(?:mandei|enviei|foi enviad[oa]|j[aá] mandou)\b/i,
   /\b(?:registrad|alterad)[oa]s?\b|\bem produ[cç][aã]o\b/i,
-  /\b(?:sa[ií]u|sa[ií]ram|entrou|entraram|tirei|coloquei|troquei|trocad[oa]s?|tirad[oa]s?|colocad[oa]s?)\b/i,
+  // + "anotei" (A11 da 10ª rodada: "Pronto, Marina, anotei sem troco." logo depois do resumo que já diz "Sem troco").
+  /\b(?:sa[ií]u|sa[ií]ram|entrou|entraram|tirei|coloquei|troquei|anotei|trocad[oa]s?|tirad[oa]s?|colocad[oa]s?)\b/i,
   /R\$\s*\d/,
 ];
 /** A frase que só confirma ("Pronto, Roberto!", "Anotado 👍", "Obrigado!"), sem mais nada. */
@@ -396,6 +495,12 @@ const SINAIS = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u
  * Sai antes da conta das palavras: o que sobra é o que a frase diz.
  */
 const ABRE_CONFIRMANDO = /^(?:pronto|anotad[oa]|cert[oa]|certinho|combinado|perfeito|beleza|ok|okay|feito|show|[oó]timo|maravilha|tudo certo|prontinho)\b[\s,.!:;—–-]*/iu;
+/**
+ * …e o NOME de quem fala logo depois dela ("Anotado, Carlos: pagamento no cartão…", "Pronto, Marina, anotei sem troco." — a 10ª
+ * rodada, 03/12/2026, F3 e A11: o nome contava como palavra nova e a frase ficava abaixo dos 60%). Só depois da confirmação (sem
+ * ela, "Pagamento: …" é a frase). Sem a flag `i`: com ela, o `\p{Lu}` casaria a minúscula também.
+ */
+const NOME_DEPOIS_DA_CONFIRMACAO = /^\p{Lu}\p{Ll}+\s*[,:!—–-]\s*/u;
 
 /**
  * As frases de uma linha: depois de ".", "!", "?" e "…" e também depois de um emoji seguido de maiúscula ("registrado 🎉 Ele já
@@ -429,7 +534,8 @@ export function tirarOEcoDoPasso(texto: string, mandados: string[]): string {
     const limpa = frase.replace(SINAIS, '').replace(/\s+/g, ' ').trim();
     if (!limpa) return true;
     if (FALA_DO_PASSO.some((re) => re.test(limpa)) || SO_CONFIRMA.test(limpa)) return true;
-    const ps = palavrasDaFrase(limpa.replace(ABRE_CONFIRMANDO, ''));
+    const aberta = limpa.replace(ABRE_CONFIRMANDO, '');
+    const ps = palavrasDaFrase(aberta !== limpa ? aberta.replace(NOME_DEPOIS_DA_CONFIRMACAO, '') : aberta);
     if (!ps.length) return true;
     return ps.filter((p) => doPasso.has(p)).length / ps.length >= 0.6;
   };
@@ -501,6 +607,25 @@ function paginaDoLink(endereco: string): string | null {
 
 /** O cliente fala do link agora ("cadê o link?", "manda o cardápio de novo", "não abriu"): o link pode ir de novo. */
 const PEDE_O_LINK = /\blink\b|\bcard[aá]pio\b|\bsite\b|\bde\s+novo\b|\bn[aã]o\s+(?:chegou|apareceu|abriu|abre|veio)\b/iu;
+/** …depois de recusar o link, só pedindo o LINK mesmo ("manda o link de novo"): "quero ver o cardápio completo" é a lista. */
+const PEDE_O_LINK_DE_NOVO = /\blink\b|\bsite\b|\bde\s+novo\b/iu;
+/**
+ * O cliente RECUSOU o link ("não consegui abrir o link", "não gosto de abrir link", "prefiro pedir por aqui mesmo" — a 10ª rodada,
+ * 03/12/2026, A11 e F3). Exportada para o teste.
+ */
+export const RECUSA_O_LINK =
+  /n[aã]o\s+(?:consegui|consigo|gosto\s+de|quero|sei|vou)\s+(?:abrir|usar|entrar\s+n[oa])?\s*(?:o\s+|um\s+|de\s+|esse\s+|este\s+)?(?:link|site)|prefiro\s+(?:pedir\s+|fazer\s+(?:o\s+pedido\s+)?)?(?:por\s+)?aqui|(?:pedir|fazer\s+o\s+pedido)\s+(?:por\s+)?aqui\s+mesmo|sem\s+(?:o\s+)?link/iu;
+
+/**
+ * O cliente pede o link nesta mensagem (com a opção do menu que o número escolheu, quando veio — o "1" de "Ver cardápio")? Uma
+ * mensagem que RECUSA o link não pede; depois de uma recusa na conversa, só o pedido do link mesmo (`PEDE_O_LINK_DE_NOVO`).
+ */
+function clientePedeOLink(pergunta: string, anteriores: string[]): boolean {
+  const p = String(pergunta ?? '');
+  // "Não consegui abrir o link, manda de novo?" pede, sim.
+  if (RECUSA_O_LINK.test(p)) return /\bde\s+novo\b|\b(?:manda|mande|envia|envie|reenvia|reenvie)\s+(?:o\s+|outro\s+)?link\b/iu.test(p);
+  return anteriores.some((a) => RECUSA_O_LINK.test(String(a ?? ''))) ? PEDE_O_LINK_DE_NOVO.test(p) : PEDE_O_LINK.test(p);
+}
 
 /**
  * O LINK REPETIDO (A10, ERR-1254): o mesmo link do cardápio saiu duas vezes na conversa sem o cliente pedir — a instrução "o link
@@ -509,9 +634,9 @@ const PEDE_O_LINK = /\blink\b|\bcard[aá]pio\b|\bsite\b|\bde\s+novo\b|\bn[aã]o\
  * online:"). Fica quando o cliente fala de link ou de cardápio agora, e quando é a página de outra coisa (um produto, o
  * acompanhar). Se não sobrar nada além do link, vai como veio.
  */
-export function tirarLinkRepetido(texto: string, anteriores: string[], pergunta: string): string {
+export function tirarLinkRepetido(texto: string, anteriores: string[], pergunta: string, perguntasAnteriores: string[] = []): string {
   const t = String(texto ?? '');
-  if (!TEM_ENDERECO.test(t) || PEDE_O_LINK.test(String(pergunta ?? ''))) return t;
+  if (!TEM_ENDERECO.test(t) || clientePedeOLink(pergunta, perguntasAnteriores)) return t;
   const jaForam = new Set<string>();
   for (const r of anteriores)
     for (const m of String(r ?? '').matchAll(ENDERECO_NA_RESPOSTA)) {

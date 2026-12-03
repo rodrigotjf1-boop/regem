@@ -209,7 +209,9 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
       expect(a.linkAcompanhar).toMatch(/\/r\/rastreio-do-teste$/);
       expect(pedidas).toEqual([meu]); // a previsão só do pedido que saiu com o entregador da loja
       const json = JSON.stringify(lista);
-      for (const proibido of ['rastreioToken', 'saidaId', 'ordemParada', '"raw"', saida]) expect(json).not.toContain(proibido);
+      // + a loja e o endereço que a conta do aviso "chegando" lê (F6, 03/12): não saem ao robô.
+      for (const proibido of ['rastreioToken', 'saidaId', 'ordemParada', '"raw"', saida, 'unidadeId', 'enderecoReferencia', '"endereco"'])
+        expect(json).not.toContain(proibido);
     } finally {
       wa.definirPrevisaoDoPedido(async () => null);
     }

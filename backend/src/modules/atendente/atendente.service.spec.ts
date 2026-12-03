@@ -325,6 +325,35 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
   });
 });
 
+describe('a opção escolhida pelo número no serviço (10ª rodada, 03/12/2026)', () => {
+  const LINK = 'https://app.dmsregem.com/c/tok?u=EtQR100y';
+  const antes = (resposta: string, min = 1) => ({ pergunta: 'x', resposta, consultas: [], hora: '10:00', em: new Date(Date.now() - min * 60_000) });
+
+  it('B11 e A8: o "1" chega ao mexer_no_pedido com o horário como o Regem ofereceu, e o menu que sobrou do anterior não sai', async () => {
+    const memoria = [antes('Para quando?\nOPCOES: Amanhã 10:45 da manhã | Amanhã 11:00 da manhã')];
+    const m = montar([usar('mexer_no_pedido', { acao: 'agendar', observacao: 'amanhã 10:45' }), texto('Combinado, fica para amanhã.\nOPCOES: Amanhã 11:00 da manhã')], { memoria });
+    const entradas: any[] = [];
+    m.ferramentas.executar = async (nome: string, entrada: any) => {
+      entradas.push([nome, entrada]);
+      return { ok: true, dados: {} };
+    };
+    await m.servico.responder({ ...msg, texto: '1' });
+    expect(entradas).toEqual([['mexer_no_pedido', { acao: 'agendar', observacao: 'Amanhã 10:45 da manhã' }]]);
+    expect(m.respondidos[0]).toMatchObject({ texto: 'Combinado, fica para amanhã.', opcoes: [] });
+  });
+
+  it('A11: o "1" de "Ver cardápio" pede o link — o link já mandado fica; "ok" não pede, e ele sai', async () => {
+    const memoria = [antes(`Aqui está: ${LINK}`, 3), antes('A loja fica na Avenida das Palmeiras, 500.\nOPCOES: Ver cardápio | Só queria o endereço')];
+    const ia = `Aqui está o cardápio de novo 👇\n${LINK}`;
+    const m = montar([usar('link_personalizado'), texto(ia)], { memoria, dados: () => ({ slug: 'EtQR100y', url: LINK }) });
+    await m.servico.responder({ ...msg, texto: '1' });
+    expect(m.respondidos[0].texto).toBe(ia);
+    const ok = montar([usar('buscar_no_cardapio'), texto(`Perfeito!\nPara pedir: ${LINK}`)], { memoria });
+    await ok.servico.responder({ ...msg, texto: 'ok' });
+    expect(ok.respondidos[0].texto).toBe('Perfeito!');
+  });
+});
+
 describe('A2: os ajustes medidos na primeira noite', () => {
   afterEach(() => esquecerAndamentos());
 
