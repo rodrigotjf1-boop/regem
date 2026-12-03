@@ -119,6 +119,24 @@ export function formaDaResposta(j: unknown, nivel = 0): string {
 }
 
 /**
+ * O erro que a 99 escreve no CORPO (com HTTP 200), nos dois envelopes já vistos: `{errno, errmsg}` (o da doc) e
+ * `{error_code, error_description, Details, request_id}` — o que a fatura devolveu na nuvem em 03/12 (08:56Z), que a doc não
+ * mostra (ERR-1246). Código zero ou ausente = não é erro. O texto é da 99, cortado; o `request_id` vai junto (é o que o suporte
+ * da 99 pede num chamado).
+ */
+export function erroDaResposta(j: any): { codigo: string; texto: string } | null {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  const preenchido = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== '';
+  const naoZero = (v: unknown) => preenchido(v) && !(Number.isFinite(Number(v)) && Number(v) === 0);
+  if (naoZero(j.errno)) return { codigo: String(j.errno).slice(0, 40), texto: String(j.errmsg ?? j.message ?? '').slice(0, 200) };
+  if (naoZero(j.error_code)) {
+    const pedido = preenchido(j.request_id) ? ` (request_id ${String(j.request_id).slice(0, 64)})` : '';
+    return { codigo: String(j.error_code).slice(0, 40), texto: `${String(j.error_description ?? '').slice(0, 200)}${pedido}` };
+  }
+  return null;
+}
+
+/**
  * A lista de uma página da 99, nas duas formas que a doc mostra (dentro de `data` ou no corpo). Sem a lista, só vale VAZIA
  * quando o total vem ESCRITO zero (`total_num: 0`): campo ausente nunca vale zero (V20, ERR-748). O resto é `null` — erro de
  * formato, com a forma da resposta no motivo.

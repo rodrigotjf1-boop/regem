@@ -106,4 +106,29 @@ describe('repasses da 99 — o cliente da Financial API', () => {
     expect(e2.motivo).toContain('data:{list:array(1), total:number}');
     expect(e2.motivo).not.toMatch(/5764607775913806783|60\.112/);
   });
+
+  // ERR-1246, a 2ª parte: com a forma no motivo, a leitura de 08:56Z mostrou o envelope de verdade — um ERRO com HTTP 200 que a
+  // doc não mostra: {error_code, error_description, Details, request_id}. Ele vira o erro com o código e a descrição da 99.
+  it('o erro no envelope error_code (HTTP 200): o código, a descrição e o request_id — nunca "formato"', async () => {
+    const svc = new Food99RepassesService({} as any);
+    respostas.push({ corpo: { accessToken: 'tok', expiresIn: 7200 } }, { corpo: { error_code: 40301, error_description: 'no permission for this api', Details: null, request_id: 'req-77' } });
+    const e: any = await svc.lerPaginas(r as any, '/v3/finance/finance/getShopBillDetail', '2026-11-01', '2026-11-30').catch((x) => x);
+    expect(e).toBeInstanceOf(ErroDa99);
+    expect(e.codigo).toBe('40301');
+    expect(e.motivo).toBe('/v3/finance/finance/getShopBillDetail: no permission for this api (request_id req-77)');
+    // error_code zero não é erro: segue para a lista
+    respostas.push({ corpo: { error_code: 0, data: { data: [{ a: 1 }], total_num: 1, total_page: 1 } } });
+    expect(await svc.lerPaginas(r as any, '/v3/finance/finance/getShopBillDetail', '2026-11-01', '2026-11-30')).toEqual([{ a: 1 }]);
+  });
+
+  it('o token recusado nos dois envelopes; sem nenhum, a forma da resposta (sem valores)', async () => {
+    const svc = new Food99RepassesService({} as any);
+    respostas.push({ corpo: { error_code: 'INVALID_RETAILER', error_description: 'retailer not found', Details: null, request_id: 'req-1' } });
+    await expect(svc.token(r.appId, r.appSecret)).rejects.toMatchObject({ codigo: 'INVALID_RETAILER', motivo: 'token da Financial API recusado: retailer not found (request_id req-1)' });
+    respostas.push({ corpo: { errno: 10001, errmsg: 'system error' } });
+    await expect(svc.token(r.appId, r.appSecret, true)).rejects.toMatchObject({ codigo: '10001', motivo: 'token da Financial API recusado: system error' });
+    respostas.push({ corpo: { ok: true, segredo: 's3gr3d0' } });
+    const e: any = await svc.token(r.appId, r.appSecret, true).catch((x) => x);
+    expect(e).toMatchObject({ codigo: 'http_200', motivo: 'token da Financial API recusado: {ok:boolean, segredo:string}' });
+  });
 });

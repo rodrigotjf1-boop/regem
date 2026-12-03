@@ -1,6 +1,7 @@
 import {
   centavos,
   diaDe,
+  erroDaResposta,
   esperaDepoisDaFalha,
   formaDaResposta,
   instanteDe,
@@ -33,6 +34,21 @@ describe('repasses da 99 — regras', () => {
     expect(listaDaPagina({ errno: 0, data: { data: null, total_num: '' } })).toBeNull();
     expect(listaDaPagina({ errno: 0, data: { data: null, total_num: 3 } })).toBeNull();
     expect(listaDaPagina({ errno: 0, data: { list: [1], total_num: 1 } })).toBeNull();
+  });
+
+  it('erroDaResposta: os dois envelopes de erro da 99; código zero ou ausente não é erro', () => {
+    expect(erroDaResposta({ errno: 110005, errmsg: 'max 31 days' })).toEqual({ codigo: '110005', texto: 'max 31 days' });
+    expect(erroDaResposta({ errno: '0', errmsg: 'success', data: {} })).toBeNull();
+    expect(erroDaResposta({ error_code: 40301, error_description: 'no permission', Details: null, request_id: 'r-9' })).toEqual({
+      codigo: '40301',
+      texto: 'no permission (request_id r-9)',
+    });
+    expect(erroDaResposta({ error_code: 'AUTH_FAILED', error_description: 'x' })).toEqual({ codigo: 'AUTH_FAILED', texto: 'x' });
+    expect(erroDaResposta({ error_code: 0, data: { data: [] } })).toBeNull();
+    expect(erroDaResposta({ error_code: null, errno: undefined })).toBeNull();
+    expect(erroDaResposta({ error_code: '' })).toBeNull();
+    expect(erroDaResposta(null)).toBeNull();
+    expect(erroDaResposta([1])).toBeNull();
   });
 
   it('formaDaResposta: chaves e tipos em dois níveis, nenhum valor (só o errmsg da 99)', () => {

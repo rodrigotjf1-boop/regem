@@ -11,6 +11,7 @@ import {
   HORAS_ENTRE_LEITURAS,
   POR_PAGINA,
   TETO_DE_PAGINAS,
+  erroDaResposta,
   esperaDepoisDaFalha,
   formaDaResposta,
   janelas,
@@ -222,7 +223,11 @@ export class Food99RepassesService {
     }
     const d = j?.accessToken ? j : j?.data;
     const token = typeof d?.accessToken === 'string' ? d.accessToken : '';
-    if (!res.ok || !token) throw new ErroDa99(String(j?.errno ?? `http_${res.status}`), `token da Financial API recusado: ${String(j?.errmsg ?? '').slice(0, 160)}`);
+    if (!res.ok || !token) {
+      // Os dois envelopes de erro da 99; sem nenhum, a FORMA da resposta (chaves e tipos, sem valores) — ERR-1246.
+      const erro = erroDaResposta(j);
+      throw new ErroDa99(erro?.codigo ?? `http_${res.status}`, `token da Financial API recusado: ${erro?.texto ?? formaDaResposta(j)}`.slice(0, 480));
+    }
     // `expiresIn` em segundos (a doc só diz "o tempo até vencer"); sem ele, 1 h. Teto de 24 h; folga de 5 min.
     const s = Number(d.expiresIn);
     const validade = Number.isFinite(s) && s > 0 ? Math.min(s, 86_400) * 1000 : 3_600_000;
@@ -250,10 +255,10 @@ export class Food99RepassesService {
       } catch {
         throw new ErroDa99(`http_${res.status}`, `${caminho} voltou sem JSON`);
       }
-      const errno = j?.errno;
-      if (!res.ok || (errno !== undefined && errno !== null && Number(errno) !== 0)) {
-        throw new ErroDa99(String(errno ?? `http_${res.status}`), `${caminho}: ${String(j?.errmsg ?? j?.message ?? '').slice(0, 200)}`);
-      }
+      // O erro no corpo, nos dois envelopes da 99 (`errno` da doc e `error_code` visto na nuvem — ERR-1246).
+      const erro = erroDaResposta(j);
+      if (erro) throw new ErroDa99(erro.codigo, `${caminho}: ${erro.texto}`);
+      if (!res.ok) throw new ErroDa99(`http_${res.status}`, `${caminho}: ${formaDaResposta(j)}`.slice(0, 480));
       // A lista nas duas formas da doc; a janela vazia só com o total escrito zero. Sem lista: o motivo leva a FORMA da
       // resposta (chaves e tipos, sem valores) — a 1ª leitura na nuvem voltou "sem a lista" e não dava para saber por quê (ERR-1246).
       const pagina = listaDaPagina(j);

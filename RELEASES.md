@@ -33,7 +33,8 @@
   no `sync-daemon.mjs` (a trava que confere pendências antes de apagar o banco local não as conta; no servidor da loja elas
   nem existem) — **vai no próximo `.exe`**; no `.zip`, a tela do banco, que no servidor da loja não abre (o banco é só da
   nuvem). **Não pede APK.** _Correção (03/12, ERR-1246):_ a leitura aceita a lista no corpo ou dentro de `data` e a janela
-  vazia com o total zero; o erro de formato grava a forma da resposta. Só nuvem; sem efeito na loja.
+  vazia com o total zero; o erro de formato grava a forma da resposta. Depois, o erro no envelope `error_code` (HTTP 200, fora
+  da doc) é lido como erro da 99, no token e na página, com o `request_id`. Só nuvem; sem efeito na loja.
 - **99 — o nome das promoções pela tabela oficial (03/12; mig 548, só nuvem; ERR-1233).** O `promo_type` 3 passa de "Frete
   grátis por valor" a "Campanha de entrega grátis" (a entrega grátis do cliente novo, paga pela loja) e o código fora da tabela
   (1000) a "Promoção não listada pela 99 (tipo 1000)". A 548 troca o texto nos pedidos de antes, na nuvem; eles descem ao
