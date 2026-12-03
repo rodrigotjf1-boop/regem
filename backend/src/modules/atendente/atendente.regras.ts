@@ -273,14 +273,32 @@ export const MENU_VALE_MIN = 30;
  * resposta a "quantas?").
  */
 export function dicaDoNumeroDoMenu(texto: unknown, ultima: VezDaConversa | undefined, agora: Date = new Date()): string {
-  const m = /^\s*(\d{1,2})\s*[).:-]?\s*$/.exec(String(texto ?? ''));
-  if (!m || !ultima?.em) return '';
+  const bruto = String(texto ?? '');
+  const so = /^\s*(\d{1,2})\s*[).:-]?\s*$/.exec(bruto);
+  const noFim = so ? null : escolhaNoFim(bruto);
+  if ((!so && !noFim) || !ultima?.em) return '';
   if (agora.getTime() - ultima.em.getTime() > MENU_VALE_MIN * 60_000) return '';
-  const n = Number(m[1]);
+  const n = Number(so ? so[1] : noFim!.n);
   const opcoes = opcoesDaLinhaOpcoes(ultima.resposta);
   const escolhida = n >= 1 ? opcoes[n - 1] : undefined;
   if (!escolhida) return '';
-  return `[o cliente respondeu só "${n}": é a opção ${n} do menu da sua última resposta — "${escolhida}" —, não uma quantidade]`;
+  if (so) return `[o cliente respondeu só "${n}": é a opção ${n} do menu da sua última resposta — "${escolhida}" —, não uma quantidade]`;
+  return `[o cliente escreveu "${noFim!.trecho}": o ${n} é a opção ${n} do menu da sua última resposta — "${escolhida}" —, não uma quantidade]`;
+}
+
+/**
+ * A ESCOLHA DO MENU NO FIM DA MENSAGEM (B4 da 6ª rodada da avaliação, 03/12/2026: "…quero algo que não seja tão pesado. Vou de 2"
+ * depois do menu "1) Ver o cardápio 2) Quero algo mais leve" virou "Dois ficam R$ 45,80"). Só as formas de escolher ("vou de 2",
+ * "quero a 1", "pode ser a opção 2", "fico com o 1", "a 2") como ÚLTIMA coisa da mensagem; "quero 2" e "2 cocas" ficam de fora
+ * (podem ser a quantidade). `trecho` = a última frase, como o cliente escreveu.
+ */
+function escolhaNoFim(texto: string): { n: string; trecho: string } | null {
+  const t = texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+$/, '');
+  const quem = '(?:vou de|vou na|vou no|vou com [ao]|quero [ao]|fico com [ao]|escolho [ao]|pode ser [ao]|prefiro [ao]|[ao])';
+  const m = new RegExp(`(?:^|[^a-z0-9])(?:(?:${quem}\\s+)?(?:opcao|numero)|${quem})\\s*(\\d{1,2})$`).exec(t);
+  if (!m) return null;
+  const frases = texto.trim().split(/[.!?\n]+/).map((s) => s.trim()).filter(Boolean);
+  return { n: m[1], trecho: (frases[frases.length - 1] ?? texto.trim()).slice(0, 60) };
 }
 
 /** Os títulos da linha `OPCOES: a | b | c` da resposta do atendente (a última linha OPCOES vale), como saíram no menu. */
@@ -294,6 +312,28 @@ function opcoesDaLinhaOpcoes(resposta: unknown): string[] {
     .map((s) => s.replace(/[*_~]/g, '').trim())
     .filter(Boolean)
     .slice(0, 10);
+}
+
+/**
+ * O MENU REPETIDO (a 6ª rodada da avaliação, 03/12/2026 — A1, A2, A5, C2: "1) Ver o cardápio 2) Não, obrigada" em três respostas
+ * seguidas; a juíza descontou "repetiu o mesmo menu" em quase todas as dúvidas). Quando a resposta traz EXATAMENTE as opções da
+ * resposta anterior do atendente (o mesmo conjunto, sem acento e sem caixa) e ela é recente, a linha OPCOES sai — o menu já está na
+ * conversa, logo acima; o texto fica. Menu diferente, ou só parte dele, passa como veio.
+ */
+export function tirarMenuRepetido(texto: string, ultima: VezDaConversa | undefined, agora: Date = new Date()): string {
+  if (!ultima?.em || agora.getTime() - ultima.em.getTime() > MENU_VALE_MIN * 60_000) return texto;
+  const chave = (ops: string[]) =>
+    [...new Set(ops.map((o) => o.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()))].sort().join('|');
+  const antes = opcoesDaLinhaOpcoes(ultima.resposta);
+  const agoraOps = opcoesDaLinhaOpcoes(texto);
+  if (!antes.length || !agoraOps.length || chave(antes) !== chave(agoraOps)) return texto;
+  const semMenu = String(texto)
+    .split('\n')
+    .filter((l) => !/^[ \t]*OP[CÇ][OÕ]ES[ \t]*:/i.test(l))
+    .join('\n')
+    .trim();
+  // Só o menu, sem texto: fica como veio (a resposta não pode sair vazia).
+  return semMenu || texto;
 }
 
 /**

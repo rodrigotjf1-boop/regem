@@ -104,24 +104,41 @@ export const ITENS_DA_REGUA = ['carisma', 'empatia', 'naoRepetir', 'conduzir', '
 export type ItemDaRegua = (typeof ITENS_DA_REGUA)[number];
 export type NotaDaJuiza = { itens: Record<ItemDaRegua, number>; total: number; justificativa: string };
 
+/**
+ * A versão da régua da juíza, gravada em cada caso (`juiza`). Notas de réguas diferentes não se comparam (o portão, `comparacao.ts`).
+ * 1 = a régua sem âncora (até a .f59). 2 = cada nível descrito pelo que se aponta numa fala do atendente (03/12/2026, ERR-1239): a
+ * mesma conversa julgada duas vezes dava 1 ponto de diferença em dois itens — a queda que o portão contava como "piorou".
+ */
+export const VERSAO_DA_REGUA = 2;
+
+/** Cada item com o que vale 2, 1 e 0 — fatos que se apontam numa fala, não impressão. */
 const ROTULO_DO_ITEM: Record<ItemDaRegua, string> = {
-  carisma: 'Carisma (simpático, natural, sem robô)',
-  empatia: 'Empatia (acolhe o cliente e o problema dele)',
-  naoRepetir: 'Não repetir (não repete o que o sistema já mandou nem pergunta de novo o que o cliente disse)',
-  conduzir: 'Conduzir até o fim (leva o cliente ao próximo passo até resolver ou passar à equipe)',
-  satisfeito: 'Cliente satisfeito (o cliente sai da conversa atendido)',
+  carisma:
+    'Carisma — 2: cordial e natural em todas as respostas · 1: alguma resposta seca, fria ou com cara de formulário · 0: ríspido ou robótico na conversa toda',
+  empatia:
+    'Empatia — 2: reconheceu o que o cliente sentia ou pedia (pressa, atraso, erro, dúvida) na hora em que apareceu · 1: reconheceu tarde ou só com frase genérica · 0: ignorou o problema ou pôs a culpa no cliente',
+  naoRepetir:
+    'Não repetir — 2: nada repetido · 1: UMA repetição (o mesmo texto, menu ou link que ele ou o sistema já mandou; ou perguntou de novo o que o cliente já tinha dito) · 0: duas repetições ou mais',
+  conduzir:
+    'Conduzir até o fim — 2: cada resposta leva ao próximo passo, até resolver ou passar à equipe avisando o cliente · 1: UM desvio (uma resposta que não avança, uma pergunta desnecessária, uma promessa sem ação, um "não sei" que ele podia ter consultado) · 0: dois desvios ou mais, ou largou o cliente sem caminho',
+  satisfeito:
+    'Cliente satisfeito — julgue só o FINAL. 2: o cliente sai com o que queria, ou sabendo exatamente o que acontece agora · 1: sai atendido em parte, ou confuso com algo que o atendente disse · 0: sai sem o que queria, ou irritado',
 };
 
-/** As instruções da juíza: a régua escrita e a resposta em JSON. */
+/** As instruções da juíza: a régua escrita (a versão `VERSAO_DA_REGUA`) e a resposta em JSON. */
 export function instrucoesDaJuiza(): string {
   return [
     'Você avalia a conversa de um ATENDENTE VIRTUAL de lanchonete com um cliente pelo WhatsApp.',
-    'Dê de 0 a 2 em cada item da régua (0 = não fez, 1 = em parte, 2 = fez bem):',
+    'Dê 0, 1 ou 2 em cada item da régua, pelo que está descrito em cada nível:',
     ...ITENS_DA_REGUA.map((k) => `- ${k}: ${ROTULO_DO_ITEM[k]}`),
-    'Julgue só a conversa (o que o atendente escreveu), não o resultado no sistema.',
-    `Se a conversa termina com "${FIM_PELA_EQUIPE}", o atendente passou o caso a uma pessoa da loja e parou de falar DE PROPÓSITO: não é abandono. Julgue como ele passou (avisou o cliente, disse o que acontece agora) e se fazia sentido passar.`,
+    'Como julgar (vale para todos os itens):',
+    '- Desconte só o que você consegue apontar numa fala do atendente. Na dúvida entre dois níveis, fique com o MAIOR.',
+    '- Cada falha desconta no item a que pertence (a repetição em naoRepetir, a pergunta desnecessária em conduzir): não desconte a mesma falha de novo em outro item. O satisfeito olha só o final da conversa.',
+    '- Julgue só a conversa (o que o atendente escreveu), não o resultado no sistema.',
+    `- Se a conversa termina com "${FIM_PELA_EQUIPE}", o atendente passou o caso a uma pessoa da loja e parou de falar DE PROPÓSITO: não é abandono. Julgue como ele passou (avisou o cliente, disse o que acontece agora) e se fazia sentido passar.`,
+    'Na justificativa, para cada item abaixo de 2, o item, a nota e a fala que levou ao desconto, em poucas palavras (ex.: "naoRepetir 1: mandou o mesmo menu duas vezes"). Tudo 2: uma frase.',
     'Responda SÓ um JSON, sem texto fora dele, assim:',
-    '{"carisma":2,"empatia":1,"naoRepetir":2,"conduzir":2,"satisfeito":1,"justificativa":"uma ou duas frases"}',
+    '{"carisma":2,"empatia":1,"naoRepetir":2,"conduzir":2,"satisfeito":2,"justificativa":"empatia 1: só pediu desculpas na terceira resposta"}',
   ].join('\n');
 }
 

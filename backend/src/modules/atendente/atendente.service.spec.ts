@@ -278,6 +278,17 @@ describe('Q3 (o jeito): a mensagem do passo que o Regem já mandou — a 3ª rod
   });
 });
 
+describe('o menu repetido não sai de novo (6ª rodada, 03/12/2026)', () => {
+  it('a mesma linha OPCOES da resposta anterior sai do envio; a memória guarda o menu (o número seguinte ainda acha a opção)', async () => {
+    const memoria = [{ pergunta: 'vocês tão abertos?', resposta: 'Sim, até as 23:59.\nOPCOES: Ver o cardápio | Não, obrigada', consultas: ['consultar_loja'], hora: '03:18', em: new Date(Date.now() - 60_000) }];
+    const m = montar([usar('consultar_loja'), texto('Isso, até as 23:59 mesmo.\nOPCOES: Ver o cardápio | Não, obrigada')], { memoria });
+    await m.servico.responder({ ...msg, texto: 'fecham 23:59 né?' });
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0]).toMatchObject({ texto: 'Isso, até as 23:59 mesmo.', opcoes: [] });
+    expect(m.guardados[0][2].resposta).toBe('Isso, até as 23:59 mesmo.\nOPCOES: Ver o cardápio | Não, obrigada');
+  });
+});
+
 describe('A2: os ajustes medidos na primeira noite', () => {
   afterEach(() => esquecerAndamentos());
 

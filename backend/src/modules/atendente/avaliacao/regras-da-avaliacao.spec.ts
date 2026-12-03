@@ -1,8 +1,10 @@
 import { CATALOGO_DA_AVALIACAO } from './catalogo';
 import {
   FIM_DA_CONVERSA,
+  VERSAO_DA_REGUA,
   clienteTerminou,
   conversaParaAJuiza,
+  instrucoesDaJuiza,
   instrucoesDoCliente,
   lerNotaDaJuiza,
   mensagensDoCliente,
@@ -69,6 +71,21 @@ describe('a avaliação do atendente — as regras', () => {
     expect(n).toEqual({ itens: { carisma: 2, empatia: 1, naoRepetir: 2, conduzir: 2, satisfeito: 1 }, total: 8, justificativa: 'ok' });
     expect(lerNotaDaJuiza('{"carisma":3,"empatia":1,"naoRepetir":2,"conduzir":2,"satisfeito":1}')).toBeNull();
     expect(lerNotaDaJuiza('sem json')).toBeNull();
+  });
+
+  it('a régua 2 da juíza (ERR-1239): cada nível pelo que se aponta numa fala, na dúvida o maior, a falha num item só', () => {
+    expect(VERSAO_DA_REGUA).toBe(2);
+    const t = instrucoesDaJuiza();
+    expect(t).toContain('1: UMA repetição');
+    expect(t).toContain('0: duas repetições ou mais');
+    expect(t).toContain('1: UM desvio');
+    expect(t).toContain('julgue só o FINAL');
+    expect(t).toContain('Na dúvida entre dois níveis, fique com o MAIOR.');
+    expect(t).toContain('não desconte a mesma falha de novo em outro item');
+    expect(t).toContain('para cada item abaixo de 2, o item, a nota e a fala que levou ao desconto');
+    // O formato da resposta não muda: o exemplo da instrução sai lido pela mesma leitura.
+    const exemplo = t.slice(t.lastIndexOf('{'));
+    expect(lerNotaDaJuiza(exemplo)).toMatchObject({ total: 9 });
   });
 
   it('o resolveu: pedido registrado como o cliente pediu (itens, entrega, troco, observação, cupom, agendado)', () => {
@@ -201,6 +218,28 @@ describe('a avaliação do atendente — as regras', () => {
       { id: 'A2', oQue: ['a conversa caiu de 8 para 6'] },
     ]);
     expect(r.melhoraram).toEqual([{ id: 'A3', oQue: ['a equipe ficou certa', 'a conversa subiu de 6 para 9'] }]);
+  });
+
+  it('a nota só se compara na MESMA régua da juíza (ERR-1239); o resolveu e a equipe comparam sempre', () => {
+    const r = compararRodadas(
+      [
+        { id: 'A1', resolveu: true, equipe: true, nota: 5, juiza: 2 },
+        { id: 'A2', resolveu: false, equipe: true, nota: 4, juiza: 2 },
+        { id: 'A3', resolveu: true, equipe: true, nota: 5, juiza: 2 },
+      ],
+      [
+        // A1 e A2: a rodada antiga, sem a marca (= régua 1). A3: a mesma régua 2.
+        { id: 'A1', resolveu: true, equipe: true, nota: 9 },
+        { id: 'A2', resolveu: true, equipe: true, nota: 9 },
+        { id: 'A3', resolveu: true, equipe: true, nota: 8, juiza: 2 },
+      ],
+    );
+    expect(r.pioraram).toEqual([
+      { id: 'A2', oQue: ['deixou de resolver'] },
+      { id: 'A3', oQue: ['a conversa caiu de 8 para 5'] },
+    ]);
+    expect(r.melhoraram).toEqual([]);
+    expect(compararRodadas([{ id: 'A1', resolveu: true, equipe: true, nota: 9, juiza: 2 }], [{ id: 'A1', resolveu: true, equipe: true, nota: 4, juiza: 1 }]).melhoraram).toEqual([]);
   });
 
   it('o portão (AV-5): a versão no ar contra a ANTERIOR — sem rodada, não avaliada, linha de base, aprovada e reprovada', () => {
