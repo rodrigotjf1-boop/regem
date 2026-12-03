@@ -9,6 +9,10 @@ export type ServidorDaEmpresa = { id: string; nome: string; versao: string | nul
  * Os servidores de loja ATIVOS da empresa (não revogados) com a versão que cada um informou por último, e se ela já é a
  * `versaoMinima` ou mais nova. Serve aos direitos que só podem ser ligados com a loja na versão que traz a migration
  * deles (o iFood pelo Orzuni — mig 369; a 99 — mig 401). Sem versão informada = não está pronto.
+ *
+ * A credencial de integração (`integrador`, mig 290 — a do totem do GoGeM é um `servidor_local` que nunca sincroniza)
+ * NÃO é servidor de loja (V33): nunca informa versão e travava a liberação para sempre com "sem versão informada"
+ * (ERR-1233). Revogá-la para destravar pararia a venda do totem.
  */
 export async function servidoresDaEmpresa(db: any, tenantId: string, versaoMinima: string): Promise<ServidorDaEmpresa[]> {
   const r: any = await db.execute(sql`
@@ -16,6 +20,7 @@ export async function servidoresDaEmpresa(db: any, tenantId: string, versaoMinim
       from equipamento eq
       left join edge_status es on es.equipamento_id = eq.id
      where eq.tenant_id = ${tenantId} and eq.tipo = 'servidor_local' and eq.ativo and eq.revogado_em is null
+       and eq.integrador is null
      order by eq.nome`);
   return ((r.rows ?? r) as any[]).map((s) => ({
     id: String(s.id),
