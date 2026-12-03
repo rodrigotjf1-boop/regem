@@ -22,6 +22,7 @@ import { NIL_UUID, UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
 import { ProducaoPedidoService } from './producao-pedido.service';
 import { lerRevisaoDoCartao } from './revisao-do-cartao';
+import { lerPedidoDoFinalizar } from './finalizar-todos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
@@ -102,12 +103,16 @@ export class ProducaoPedidoController {
     @UnidadeAtual() unidadeAtual: string | null,
     @Body() dto: any,
   ) {
+    // Os cartões que a tela MOSTRA (sub-filtro e etapa): só eles saem (auditoria do KDS, 11/11/2026) — cada um com a etapa,
+    // a estação e a revisão que a tela viu (KDS-R1-43: o cartão que outra tela iniciou no meio fica e volta como parado).
+    // Acima do limite, 400 antes de avançar qualquer um (KDS-R1-51: antes a lista era cortada em 500, calada).
+    const { ids, cartoes } = lerPedidoDoFinalizar(dto);
     return this.service.limparFila(user.tenantId, user.colaboradorId, {
       canal: dto?.canal || undefined,
       setorId: dto?.setorId || undefined,
       equipamentoId: dto?.equipamentoId || undefined,
-      // Os cartões que a tela MOSTRA (sub-filtro e etapa): só eles saem (auditoria do KDS, 11/11/2026).
-      ids: Array.isArray(dto?.ids) ? dto.ids.filter((x: unknown) => typeof x === 'string').slice(0, 500) : undefined,
+      ids,
+      vistos: cartoes,
       unidadeId:
         (user.categoria === 'presidente' ? dto?.unidadeId || unidadeAtual : unidadeAtual) || undefined,
     }, user.categoria);

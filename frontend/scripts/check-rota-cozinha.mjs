@@ -210,6 +210,26 @@ try {
     }
     assert.ok(aceitas > 1000 && recusadas > 50, `poucos casos: ${aceitas} aceitas, ${recusadas} recusadas`);
   });
+
+  caso('KDS-R1-52 (prompt único): "sai nos dois" só com dois KDS LIGADOS; o vínculo com o desligado vem à parte', () => {
+    // Chapa ligada + Fritadeira desligada: o servidor de hoje nem manda; o antigo mandava os dois em `kds` — a tela não anuncia.
+    const antigo = R.destinosDoDuplicado(LANCH, { kds: ['chapa', 'frita'] });
+    assert.equal(antigo.saiNosDois, false);
+    assert.deepEqual(antigo.ligados.map((x) => x.id), ['chapa']);
+    assert.deepEqual(antigo.desligados.map((x) => x.id), ['frita']);
+    // dois ligados e um desligado: o aviso conta os dois e o desligado vai à parte
+    const tres = R.destinosDoDuplicado(LANCH, { kds: ['chapa', 'mont'], desligados: ['frita'] });
+    assert.equal(tres.saiNosDois, true);
+    assert.deepEqual(tres.ligados.map((x) => x.id), ['chapa', 'mont']);
+    assert.deepEqual(tres.desligados.map((x) => x.id), ['frita']);
+    // o revogado conta como desligado; o KDS que a tela não conhece fica de fora
+    const revogado = [...LANCH, k('rev', 'Revogado', { ativo: true, revogado: true })];
+    assert.equal(R.destinosDoDuplicado(revogado, { kds: ['chapa', 'rev', 'sumiu'] }).saiNosDois, false);
+    // a página usa a regra (e não volta a contar `d.kds` cru)
+    const pagina = readFileSync(join(aqui, '..', 'src', 'app', 'rota-cozinha', 'page.tsx'), 'utf8');
+    assert.match(pagina, /destinosDoDuplicado\(kds, d\)/);
+    assert.match(pagina, /if \(!destinos\.saiNosDois\) continue;/);
+  });
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

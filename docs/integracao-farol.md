@@ -5,7 +5,8 @@
 > Decisões do dono de 10/10/2026 (ver `docs/decisoes-design.md` §6).
 > **v1** (11/10/2026): o catálogo e as fichas. **v2** (11/10/2026): a fila de produção (§6) — só
 > acrescenta; nada da v1 mudou. **v2.1** (21/10/2026): §6 — na loja em estações, um pedido por KDS
-> (mesmo `numero`) e, entre KDS, o `status` volta a `recebido`; os campos não mudaram.
+> (mesmo `numero`) e, entre KDS, o `status` volta a `recebido`; os campos não mudaram. **03/12/2026**: §6 — o pedido numa
+> etapa que a loja desligou anda para a próxima ligada (antes ficava preso); os campos não mudaram.
 
 O Farol confere, pela câmera da bancada, se o lanche foi montado como a ficha manda. Para isso ele
 precisa saber **o que a loja vende, do que cada produto é feito e o que a cozinha tem para fazer
@@ -280,7 +281,9 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   os **concluídos** (`pronto` ou `entregue`) ou **cancelados** nas últimas 2 horas. Vêm na ordem em
   que entraram na fila. Pedido que sai da janela some do retrato — e a versão muda.
 - `status`: `recebido`, `preparo`, `pronto`, `entregue` ou `cancelado`. Cada loja usa as etapas que
-  quiser: há loja que vai de `recebido` direto a `pronto`, e loja que não usa `entregue`. Quem avança
+  quiser: há loja que vai de `recebido` direto a `pronto`, e loja que não usa `entregue`. **Desde 03/12/2026** (auditoria do
+  KDS, prompt único, KDS-R1-44): se a loja desliga uma etapa com pedidos nela (ex.: `preparo`), esses pedidos seguem para a
+  próxima etapa que ela usa (`preparo` → `pronto`) — antes ficavam presos em `preparo` até religar a etapa. Quem avança
   é o **pedido inteiro** (em estações, o pedido de cada KDS); o item não tem etapa.
 - **Cozinha em estações** (a loja escolhe os produtos de cada tela de KDS, desde 21/10/2026): uma venda
   vira **um pedido por KDS**, cada um com os itens daquele KDS e o **mesmo `numero`** — agrupe pelo

@@ -150,13 +150,15 @@ descrever('Rota da cozinha (Postgres)', () => {
     // A rota diz o modo, a padrão e o produto que sai em dois KDS.
     const r = await svc.rotaDaCozinha(T, U);
     expect(r).toMatchObject({ estacoes: true, padrao: { id: IMP, nome: 'Impressora da cozinha' } });
-    expect(r.duplicados).toEqual([{ produto: 'Batata frita', kds: expect.arrayContaining([CHAPA, MONT]) }]);
+    expect(r.duplicados).toEqual([{ produto: 'Batata frita', kds: expect.arrayContaining([CHAPA, MONT]), desligados: [] }]);
 
     // Estações: o X-Burger vai à Chapa e segue o "vai para" (Chapa → Despacho, salvo no teste anterior); o KDS tira o papel.
     expect(await svc.simularRotaDoProduto(T, U, XB)).toEqual({
       produto: { id: XB, nome: 'X-Burger' }, vaiParaProducao: true, estacoes: true,
       caminhos: [{ inicio: CHAPA, passos: [CHAPA, DESP] }], impressoras: [],
       papelEsperaOKds: false, // a via de produção sai na venda (sem "adiar até o KDS") — KDS-R1-30
+      porOpcao: [], // nenhuma opção do X-Burger muda o caminho (KDS-R1-50, prompt único)
+      opcoesDeFora: 0,
     });
     // A Montagem desligada no meio (Chapa → Montagem → Despacho) é pulada.
     await q(`update equipamento set proximo_kds_id = $2 where id = $1`, [CHAPA, MONT]);
