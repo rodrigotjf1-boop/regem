@@ -22,6 +22,7 @@ import {
 } from '@/lib/banco-repasses';
 import { FaixaDasFontes } from './faixa-das-fontes';
 import { GavetaDoLancamento } from './gaveta-do-lancamento';
+import { GavetaDoRepasse99 } from './gaveta-do-repasse-99';
 import { ImportarExtrato } from './importar-extrato';
 import { ListaDeLancamentos } from './lista-de-lancamentos';
 
@@ -152,9 +153,14 @@ export function BancoERepasses() {
           }}
         />
       )}
-      {aberto && dados && (
+      {/* O "Esperado" da 99 não é um lançamento do banco: abre o que a plataforma informou, só leitura (R4a, mig 549). */}
+      {aberto && dados && aberto.situacao === 'esperado' && aberto.repasse99 && (
+        <GavetaDoRepasse99 lancamento={aberto} aoFechar={() => setAberto(null)} />
+      )}
+      {aberto && dados && !(aberto.situacao === 'esperado' && aberto.repasse99) && (
         <GavetaDoLancamento
           lancamento={aberto}
+          lidoAteDoBanco={lidoAte}
           tipos={dados.tipos}
           aoFechar={() => setAberto(null)}
           aoSalvar={() => {
@@ -213,7 +219,7 @@ export function BancoERepasses() {
         <Button type="button" onClick={() => setImportando(true)}>Importar extrato</Button>
       </TituloLista>
 
-      <FaixaDasFontes banco={dados.fontes.banco} />
+      <FaixaDasFontes banco={dados.fontes.banco} n99={dados.fontes['99']} />
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))] gap-2">
         <Total rotulo="Entrou no banco" valor={brlDeCentavos(dados.totais.entrou)} />
@@ -279,7 +285,7 @@ export function BancoERepasses() {
           <div className="mt-3"><Button type="button" variant="outline" onClick={limpar}>Limpar filtros</Button></div>
         </Card>
       ) : (
-        <ListaDeLancamentos linhas={linhas} rotuloDoTipo={rotuloDoTipo} aoAbrir={setAberto} />
+        <ListaDeLancamentos linhas={linhas} rotuloDoTipo={rotuloDoTipo} aoAbrir={setAberto} lidoAteDoBanco={lidoAte} />
       )}
 
       {!erro && linhas.length > 0 && (

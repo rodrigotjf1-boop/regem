@@ -26,6 +26,13 @@
   desconto da taxa; desconectar desvincula de verdade na 99 (POST); o "Exportar catálogo" manda o nome até 180 e a descrição
   até 1500; o troco do pedido em dinheiro (`change_for`); foto WebP/GIF não vai à 99 (só JPG ou PNG). Tudo roda na NUVEM (a
   integração da 99 só existe lá); vai no `.zip` sem efeito na loja. **Não pede `.exe` nem APK.**
+- **99 — os repasses pela Financial API no Financeiro › Banco e repasses (03/12; mig 549, só nuvem; R4a da versão 8 do
+  Mister).** A nuvem lê a fatura de cada pedido e o repasse semanal da 99; o repasse que ainda não caiu aparece como
+  "Esperado" e casa sozinho com o crédito do extrato; a gaveta mostra as partes (a campanha de entrega grátis paga pela loja e
+  a devolvida pela 99, a comissão, a entrega). As três tabelas novas (`repasse_99_*`) são só da nuvem e entram como `SO_NUVEM`
+  no `sync-daemon.mjs` (a trava que confere pendências antes de apagar o banco local não as conta; no servidor da loja elas
+  nem existem) — **vai no próximo `.exe`**; no `.zip`, a tela do banco, que no servidor da loja não abre (o banco é só da
+  nuvem). **Não pede APK.**
 - **99 — o nome das promoções pela tabela oficial (03/12; mig 548, só nuvem; ERR-1233).** O `promo_type` 3 passa de "Frete
   grátis por valor" a "Campanha de entrega grátis" (a entrega grátis do cliente novo, paga pela loja) e o código fora da tabela
   (1000) a "Promoção não listada pela 99 (tipo 1000)". A 548 troca o texto nos pedidos de antes, na nuvem; eles descem ao

@@ -176,6 +176,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/auditoria/verificar', marca: 'le', frase: 'auditoria: verificar', pessoal: true },
   { rota: 'GET /api/v1/auth/me', marca: 'interna', frase: 'auth: me' },
   { rota: 'GET /api/v1/banco-repasses', marca: 'le', frase: 'Banco e repasses: os lançamentos do extrato importado e os repasses dos apps, com a situação de cada um (casado, a conferir, só no banco, esperado)', consulta: ['periodo', 'de', 'ate', 'situacao', 'fonte', 'busca', 'limite', 'deslocamento'], valores: true },
+  { rota: 'GET /api/v1/banco-repasses/repasses-99/{id}', marca: 'le', frase: 'Banco e repasses: o que a 99 informou de um repasse semanal — o valor, o dia do depósito, o período de vendas e as partes (vendas, promoções, campanha de entrega grátis, comissão, entrega da 99)', valores: true },
   { rota: 'GET /api/v1/bot/metricas', marca: 'interna', frase: 'bot: metricas' },
   { rota: 'GET /api/v1/bot/regras', marca: 'interna', frase: 'bot: listar' },
   { rota: 'GET /api/v1/calendario-da-loja', marca: 'le', frase: 'Calendário da loja: as datas especiais e os eventos do período (padrão: de hoje a 60 dias)', consulta: ['de', 'ate'] },

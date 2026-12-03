@@ -16,10 +16,13 @@ export function ListaDeLancamentos({
   linhas,
   rotuloDoTipo,
   aoAbrir,
+  lidoAteDoBanco,
 }: {
   linhas: Lancamento[];
   rotuloDoTipo: (t: string | null) => string;
   aoAbrir: (l: Lancamento) => void;
+  /** Até onde o extrato do banco foi lido: o "Esperado" da 99 que já passou do dia diz que não apareceu (R4a). */
+  lidoAteDoBanco?: string | null;
 }) {
   const larga = useTelaLarga();
   const { caixa, modo } = useModoDaLista('banco-lancamentos');
@@ -45,7 +48,7 @@ export function ListaDeLancamentos({
             <tbody>
               {linhas.map((l) => {
                 const s = situacaoDe(l.situacao);
-                const apoio = apoioDoLancamento(l);
+                const apoio = apoioDoLancamento(l, lidoAteDoBanco);
                 return (
                   <tr key={l.id} className="border-b border-border last:border-b-0 hover:bg-secondary/60">
                     <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono text-[13px]">{diaCurto(l.data)}</td>
@@ -74,7 +77,7 @@ export function ListaDeLancamentos({
       <ul aria-label="Lançamentos do banco e repasses" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,290px),1fr))] gap-2">
         {linhas.map((l) => {
           const s = situacaoDe(l.situacao);
-          const apoio = apoioDoLancamento(l);
+          const apoio = apoioDoLancamento(l, lidoAteDoBanco);
           return (
             <li key={l.id} className="min-w-0">
               <Card className="flex h-full min-w-0 flex-col gap-1 p-3 text-sm">

@@ -18,6 +18,9 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 import { BancoRepassesController } from './banco-repasses.controller';
 import { BancoRepassesService, MSG_EXTRATO_TELA_ANTIGA, vinculoDaPrevia } from './banco-repasses.service';
 import { ClassificarLancamentoDto } from './dto/classificar-lancamento.dto';
+import { Food99RepassesService } from '../integracoes/food99/food99-repasses.service';
+import { linhasDaFatura } from '../integracoes/food99/food99-repasses.regras';
+import { hojeISO, somarDias } from '../../common/data';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -34,6 +37,7 @@ const MIG_IDENTIDADE = join(__dirname, '../../../../database/migrations/520_banc
 const MIG_RETIFICACAO = join(__dirname, '../../../../database/migrations/526_banco_retificacao.sql');
 const MIG_RODADA5 = join(__dirname, '../../../../database/migrations/528_banco_saldo_instante_e_correcao.sql');
 const MIG_RODADA7 = join(__dirname, '../../../../database/migrations/532_banco_lancamento_instante.sql');
+const MIG_REPASSES_99 = join(__dirname, '../../../../database/migrations/549_99_repasses_pela_api.sql');
 
 /** O JSON sem UUID e sem resumo: hexa aleatório pode conter "800" ou "98765" e reprovar o teste por sorte. */
 const semHexa = (v: unknown) => JSON.stringify(v).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{32,}\b/gi, '');
@@ -128,6 +132,8 @@ descrever('Banco e repasses (Postgres)', () => {
         await c.query(readFileSync(MIG_RODADA5, 'utf8'));
         // O instante do lançamento (mig 532, rodada 7).
         await c.query(readFileSync(MIG_RODADA7, 'utf8'));
+        // Os repasses da 99 pela Financial API (mig 549, R4a): a fatura por pedido, as semanas e a leitura.
+        await c.query(readFileSync(MIG_REPASSES_99, 'utf8'));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => {});
@@ -1303,6 +1309,300 @@ descrever('Banco e repasses (Postgres)', () => {
     });
   });
 
+  // OS REPASSES DA 99 PELA FINANCIAL API (R4a, mig 549): gravar a fatura e as semanas, casar com o crédito do extrato, a lista
+  // com o "Esperado", o detalhe com as partes, a situação da fonte e a leitura com a vez reservada (a 99 simulada). Dados inventados.
+  describe('os repasses da 99 (R4a)', () => {
+    const svc99 = () => new Food99RepassesService(db);
+    const TED_99 = 'TED RECEBIDA 99 TECNOLOGIA';
+    const semana = (id: string, saque: string, valor: number, dias: string[] = [], de = somarDias(saque, -9), ate = somarDias(saque, -3)) => ({
+      weekPaymentId: id,
+      saqueEm: saque,
+      valor,
+      valorCnpj: valor,
+      cerc: 0,
+      periodoDe: de,
+      periodoAte: ate,
+      moeda: 'BRL',
+      responsavel: '99',
+      dias: dias.map((d) => ({ id: d, valor: null })),
+    });
+    const daEmpresa = (e: { t: string; lojas: string[] }) => ({ tenantId: e.t, unidadeId: e.lojas[0], integracaoId: randomUUID() });
+    const semanaId = async (t: string, w: string) => (await q(`select id::text as id from repasse_99_semana where tenant_id = $1 and week_payment_id = $2`, [t, w]))[0].id as string;
+    const integracao99 = async (t: string, loja: string | null, shop = `shop-${t.slice(0, 6)}`) =>
+      (
+        await admin.query(
+          `insert into integracao (tenant_id, unidade_id, canal, ativo, merchant_id, client_id, client_secret) values ($1, $2, '99food', true, $3, 'app-teste', 'segredo-teste') returning id::text as id`,
+          [t, loja, shop],
+        )
+      ).rows[0].id as string;
+
+    it('a migration 549: reaplicar não quebra, RLS ligada e sem política', async () => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        const res: any = await c.query(comTravaDaEmpresa(readFileSync(MIG_REPASSES_99, 'utf8')));
+        await c.query('commit');
+        const conferencia = (Array.isArray(res) ? res[res.length - 1] : res).rows;
+        expect(conferencia.map((x: any) => [x.tabela, x.rls, Number(x.politicas)])).toEqual([
+          ['repasse_99_leitura', true, 0],
+          ['repasse_99_pedido', true, 0],
+          ['repasse_99_semana', true, 0],
+        ]);
+      } catch (e) {
+        await c.query('rollback').catch(() => {});
+        throw e;
+      } finally {
+        c.release();
+      }
+    });
+
+    it('grava a fatura e as semanas; relidas não duplicam; o valor mudado atualiza', async () => {
+      const e = await novaEmpresa();
+      const s = svc99();
+      const alvo = daEmpresa(e);
+      const venda = { orderId: 'P1', orderType: 1, businessTs: 1793000000, mealOriginalAmount: 10000, commissionAmount: -2300, settlementAmount: 7700, dayPaymentId: 'D1' };
+      const { linhas: l1 } = linhasDaFatura([venda, { ...venda, orderId: 'P2' }]);
+      await s.gravarFaturas(alvo, l1);
+      await s.gravarFaturas(alvo, linhasDaFatura([venda, { ...venda, orderId: 'P2' }]).linhas);
+      expect(await q(`select count(*)::int as n from repasse_99_pedido where tenant_id = $1`, [e.t])).toEqual([{ n: 2 }]);
+      // O mesmo pedido com outra comissão é outra linha? Não: a chave é pedido + tipo + instante + repasse — o repasse mudou,
+      // então é outra linha (como a 99 manda o ajuste). O mesmo repasse com outro campo atualiza a linha.
+      await s.gravarFaturas(alvo, linhasDaFatura([{ ...venda, mealOriginalAmount: 10001, commissionAmount: -2301 }]).linhas);
+      expect(await q(`select refeicao_centavos::int as r, comissao_centavos::int as c from repasse_99_pedido where tenant_id = $1 and pedido_99 = 'P1'`, [e.t])).toEqual([{ r: 10001, c: -2301 }]);
+
+      await s.gravarSemanas(alvo, [semana('W1', '2026-11-04', 21489, ['D1'])]);
+      await s.gravarSemanas(alvo, [semana('W1', '2026-11-04', 21490, ['D1'])]);
+      expect(await q(`select valor_centavos::int as v, dias from repasse_99_semana where tenant_id = $1`, [e.t])).toEqual([{ v: 21490, dias: [{ id: 'D1', valor: null }] }]);
+    });
+
+    it('casa com o crédito: mesmo valor, de 2 dias antes a 5 depois; o que a pessoa marcou como outra coisa e o de outra empresa não casam', async () => {
+      const a = await novaEmpresa();
+      const b = await novaEmpresa();
+      await importarConferido(
+        a.user,
+        null,
+        sgml(
+          [
+            { d: '20261104', v: '214,89', f: 'C1', m: TED_99 },
+            { d: '20261112', v: '214,89', f: 'C2', m: TED_99 },
+            { d: '20261120', v: '500,00', f: 'C3', m: 'PIX RECEBIDO' },
+            { d: '20261125', v: '100,00', f: 'C4', m: 'PIX RECEBIDO' },
+            { d: '20261128', v: '30,00', f: 'C6', m: TED_99 },
+          ],
+          { de: '20261101', ate: '20261130' },
+        ),
+      );
+      await importarConferido(b.user, null, sgml([{ d: '20261118', v: '100,00', f: 'B4', m: TED_99 }], { de: '20261101', ate: '20261130' }));
+      const ls = await linhas(a.t);
+      const c = (v: number, d: string) => ls.find((x) => Number(x.valor_centavos) === v && String(x.data instanceof Date ? x.data.toISOString().slice(0, 10) : x.data).startsWith(d));
+      await svc.classificar(a.user, null, c(50000, '2026-11-20').id, { tipo: 'transferencia_contas' });
+
+      const s = svc99();
+      await s.gravarSemanas(daEmpresa(a), [
+        semana('W1', '2026-11-04', 21489),
+        semana('W2', '2026-11-11', 21489),
+        semana('W3', '2026-11-19', 50000), // o crédito foi marcado como transferência: não casa
+        semana('W4', '2026-11-18', 10000), // o crédito é de 25/11 (7 dias depois) e o de 18/11 é da outra empresa
+        semana('W5', '2026-11-18', 0), // nada a depositar: nem casa nem aparece
+        semana('W6', '2026-11-27', 3000),
+        semana('W7', '2026-11-29', 3000), // empata com o W6 no crédito de 28/11: os dois se escolhem só com o W6
+      ]);
+      expect(await s.casarPendentes(a.t)).toBe(3);
+      expect(await s.casarPendentes(a.t)).toBe(0); // de novo, nada muda
+      const par = async (w: string) =>
+        (await q(`select l.data::text as data, l.situacao, l.fonte, l.tipo from repasse_99_semana s left join banco_lancamento l on l.id = s.lancamento_id where s.tenant_id = $1 and s.week_payment_id = $2`, [a.t, w]))[0];
+      expect(await par('W1')).toEqual({ data: '2026-11-04', situacao: 'casado', fonte: '99', tipo: 'venda_99' });
+      expect(await par('W2')).toEqual({ data: '2026-11-12', situacao: 'casado', fonte: '99', tipo: 'venda_99' });
+      expect(await par('W6')).toEqual({ data: '2026-11-28', situacao: 'casado', fonte: '99', tipo: 'venda_99' });
+      for (const w of ['W3', 'W4', 'W5', 'W7']) expect((await par(w)).data).toBeNull();
+      expect((await linhas(b.t))[0].situacao).not.toBe('casado');
+      expect((await q(`select situacao, tipo from banco_lancamento where id = $1`, [c(50000, '2026-11-20').id]))[0]).toMatchObject({ tipo: 'transferencia_contas' });
+      expect((await q(`select situacao from banco_lancamento where id = $1`, [c(50000, '2026-11-20').id]))[0].situacao).not.toBe('casado');
+
+      // A lista: o repasse sem par é "Esperado" (fora do que entrou), o casado some e o crédito traz o par.
+      const r: any = await svc.listar(a.t, null, { limite: 50 });
+      expect(r.contagem).toMatchObject({ casado: 3, esperado: 3 });
+      expect(r.total).toBe(8);
+      expect(r.totais).toMatchObject({ entrou: 21489 * 2 + 50000 + 10000 + 3000, esperado: 50000 + 10000 + 3000 });
+      const w4 = r.lista.find((x: any) => x.situacao === 'esperado' && x.valor === 10000);
+      expect(w4).toMatchObject({ data: '2026-11-18', fonte: '99', tipo: 'venda_99', descricao: 'Repasse da 99 · vendas de 09/11 a 15/11' });
+      expect(w4.repasse99).toEqual({ id: await semanaId(a.t, 'W4'), saqueEm: '2026-11-18', periodoDe: '2026-11-09', periodoAte: '2026-11-15' });
+      const c1 = r.lista.find((x: any) => x.data === '2026-11-04');
+      expect(c1).toMatchObject({ situacao: 'casado', fonte: '99', repasse99: { id: await semanaId(a.t, 'W1'), saqueEm: '2026-11-04' } });
+      expect(r.lista.find((x: any) => x.data === '2026-11-25').repasse99).toBeNull();
+      expect((await svc.listar(a.t, null, { situacao: 'esperado' })).filtrados).toBe(3);
+      expect((await svc.listar(a.t, null, { fonte: '99', limite: 50 })).filtrados).toBe(6);
+      expect((await svc.listar(a.t, null, { busca: 'repasse da 99', limite: 50 })).filtrados).toBe(3);
+      expect(r.fontes.comDado).toContain('99');
+      // A outra empresa não vê os repasses desta.
+      expect((await svc.listar(b.t, null, {})).contagem.esperado).toBe(0);
+
+      // O crédito trocado por uma retificação do banco sai: o repasse volta a "Esperado".
+      await q(`update banco_lancamento set retificado_em = clock_timestamp() where id = $1`, [c(21489, '2026-11-04').id]);
+      expect((await svc.listar(a.t, null, { situacao: 'esperado' })).filtrados).toBe(4);
+    });
+
+    it('o repasse sem loja casa em qualquer loja da empresa; com loja, só na dela (V4)', async () => {
+      const e = await novaEmpresa(2);
+      const [l1, l2] = e.lojas;
+      await importarConferido(e.user, l2, sgml([{ d: '20261104', v: '77,00', f: 'L2', m: TED_99 }], { de: '20261101', ate: '20261130' }));
+      const s = svc99();
+      await s.gravarSemanas({ tenantId: e.t, unidadeId: l1, integracaoId: randomUUID() }, [semana('C1', '2026-11-04', 7700)]);
+      expect(await s.casarPendentes(e.t)).toBe(0);
+      expect((await svc.listar(e.t, l1, {})).contagem.esperado).toBe(1);
+      expect((await svc.listar(e.t, l2, {})).contagem.esperado).toBe(0);
+      await s.gravarSemanas({ tenantId: e.t, unidadeId: null, integracaoId: randomUUID() }, [semana('C2', '2026-11-04', 7700)]);
+      expect(await s.casarPendentes(e.t)).toBe(1);
+      expect((await q(`select lancamento_id is not null as casou from repasse_99_semana where tenant_id = $1 and week_payment_id = 'C2'`, [e.t]))[0].casou).toBe(true);
+    });
+
+    it('duas voltas ao mesmo tempo casam o crédito uma vez só', async () => {
+      const e = await novaEmpresa();
+      await importarConferido(e.user, null, sgml([{ d: '20261104', v: '55,00', f: 'X1', m: TED_99 }], { de: '20261101', ate: '20261130' }));
+      await svc99().gravarSemanas(daEmpresa(e), [semana('X1', '2026-11-04', 5500)]);
+      const [n1, n2] = await Promise.all([svc99().casarPendentes(e.t), svc99().casarPendentes(e.t)]);
+      expect(n1 + n2).toBe(1);
+      expect(await q(`select count(*)::int as n from repasse_99_semana where tenant_id = $1 and lancamento_id is not null`, [e.t])).toEqual([{ n: 1 }]);
+      expect(await q(`select situacao from banco_lancamento where tenant_id = $1`, [e.t])).toEqual([{ situacao: 'casado' }]);
+    });
+
+    it('o detalhe: as partes dos dias do repasse, "Outros ajustes" fecha a conta; sem linhas, sem partes; outra empresa e outra loja não veem', async () => {
+      const a = await novaEmpresa();
+      const b = await novaEmpresa();
+      const s = svc99();
+      const alvo = daEmpresa(a);
+      await s.gravarFaturas(
+        alvo,
+        linhasDaFatura([
+          { orderId: 'P1', orderType: 1, businessTs: 1793000000, mealOriginalAmount: 10000, commissionAmount: -2300, freeDeliveryOutcome: -500, freeDeliverySubsidy: 400, settlementAmount: 7600, dayPaymentId: 'D1' },
+          { orderId: 'P2', orderType: 1, businessTs: 1793000100, mealOriginalAmount: 8000, commissionAmount: -1840, b2pDeliveryAmount: -700, settlementAmount: 5460, dayPaymentId: 'D1' },
+          { orderId: 'P2', orderType: 2, businessTs: 1793000200, mealOriginalAmount: -2000, commissionAmount: 460, settlementAmount: -1540, dayPaymentId: 'D2' },
+          { orderId: 'P9', orderType: 1, businessTs: 1793000300, mealOriginalAmount: 99999, settlementAmount: 99999, dayPaymentId: 'D9' }, // outra semana
+        ]).linhas,
+      );
+      await s.gravarFaturas(daEmpresa(b), linhasDaFatura([{ orderId: 'B1', orderType: 1, businessTs: 1793000000, mealOriginalAmount: 5000, settlementAmount: 5000, dayPaymentId: 'D1' }]).linhas);
+      await s.gravarSemanas(alvo, [semana('W8', '2026-11-04', 11489, ['D1', 'D2']), semana('W9', '2026-11-11', 4000)]);
+
+      const d: any = await svc.repasseDa99(a.t, null, await semanaId(a.t, 'W8'));
+      expect(d).toMatchObject({ valor: 11489, saqueEm: '2026-11-04', situacao: 'esperado', credito: null, pedidos: 2, estornos: 1 });
+      expect(d.partes.map((p: any) => [p.chave, p.valor])).toEqual([
+        ['vendas', 16000],
+        ['entrega_gratis_loja', -500],
+        ['entrega_gratis_99', 400],
+        ['comissao', -3680],
+        ['logistica', -700],
+        ['outros', 11489 - (16000 - 500 + 400 - 3680 - 700)],
+      ]);
+      expect(d.partes.reduce((x: number, p: any) => x + p.valor, 0)).toBe(11489);
+      expect((await svc.repasseDa99(a.t, null, await semanaId(a.t, 'W9'))).partes).toEqual([]);
+      await expect(svc.repasseDa99(b.t, null, await semanaId(a.t, 'W8'))).rejects.toThrow('não encontrado');
+      await expect(svc.repasseDa99(a.t, randomUUID(), await semanaId(a.t, 'W8'))).rejects.toThrow('não encontrado');
+    });
+
+    it('a fonte da 99: sem integração, nunca lida, em dia, antiga e com erro', async () => {
+      const e = await novaEmpresa();
+      const situacao = async (atual: string | null = null) => ((await svc.listar(e.t, atual, {})) as any).fontes['99'];
+      expect(await situacao()).toEqual({ situacao: 'sem_integracao', lidoEm: null });
+      const ig = await integracao99(e.t, e.lojas[0]);
+      expect((await situacao()).situacao).toBe('nunca');
+      await svc99().garantirLeituras(e.t);
+      await q(`update repasse_99_leitura set lido_em = clock_timestamp() where integracao_id = $1`, [ig]);
+      expect((await situacao()).situacao).toBe('em_dia');
+      expect((await situacao(randomUUID())).situacao).toBe('sem_integracao'); // a integração é de outra loja
+      await q(`update repasse_99_leitura set lido_em = clock_timestamp() - interval '2 days' where integracao_id = $1`, [ig]);
+      expect((await situacao()).situacao).toBe('antigo');
+      await q(`update repasse_99_leitura set erro_em = clock_timestamp(), erro_codigo = '10001' where integracao_id = $1`, [ig]);
+      const comErro = await situacao();
+      expect(comErro.situacao).toBe('erro');
+      expect(JSON.stringify(comErro)).not.toContain('10001'); // o motivo é da distribuição
+    });
+
+    describe('a leitura (a 99 simulada)', () => {
+      const appAntes = process.env.FOOD99_APP_ID;
+      const segredoAntes = process.env.FOOD99_APP_SECRET;
+      beforeEach(() => {
+        delete process.env.FOOD99_APP_ID;
+        delete process.env.FOOD99_APP_SECRET;
+      });
+      afterEach(() => {
+        jest.restoreAllMocks();
+        if (appAntes !== undefined) process.env.FOOD99_APP_ID = appAntes;
+        if (segredoAntes !== undefined) process.env.FOOD99_APP_SECRET = segredoAntes;
+      });
+      const a99 = (falhaNaFatura?: number) => {
+        const chamadas: any[] = [];
+        jest.spyOn(global, 'fetch').mockImplementation(async (url: any, init: any) => {
+          const u = new URL(String(url));
+          const corpo = JSON.parse(init.body);
+          chamadas.push({ caminho: u.pathname, corpo });
+          const responder = (j: unknown) => ({ ok: true, status: 200, text: async () => JSON.stringify(j) }) as any;
+          if (u.pathname === '/v3/auth/authtoken/signIn') return responder({ accessToken: 'tok', expiresIn: 7200 });
+          const primeira = !chamadas.some((c, i) => i < chamadas.length - 1 && c.caminho === u.pathname);
+          if (u.pathname === '/v3/finance/finance/getShopBillDetail') {
+            if (falhaNaFatura) return responder({ errno: falhaNaFatura, errmsg: 'recusado' });
+            const lista = primeira
+              ? [
+                  { orderId: 'R1', orderType: 1, businessTs: 1793000000, mealOriginalAmount: 5000, settlementAmount: 3800, dayPaymentId: 'DR' },
+                  { orderId: 'R2', orderType: 1, businessTs: 1793000500, mealOriginalAmount: 3000, settlementAmount: 2300, dayPaymentId: 'DR' },
+                ]
+              : [];
+            return responder({ errno: 0, data: { data: lista, total_num: lista.length, total_page: 1, page_size: 200, page_no: 1 } });
+          }
+          const semanas = primeira ? [{ weekPaymentId: 'WR', withdrawDate: '2026-11-04', withdrawAmount: 6100, settleStartDate: '20261026', settleEndDate: '20261101', dayPaymentIDList: ['DR'], dayPaymentAmountList: [6100] }] : [];
+          return responder({ errno: 0, data: { data: semanas, total_num: semanas.length, total_page: 1, page_size: 200, page_no: 1 } });
+        });
+        return chamadas;
+      };
+      const leitura = async (ig: string) =>
+        (await q(`select lido_em is not null as lido, faturas_ate::text as faturas_ate, falhas, erro_codigo, rodando_por, proxima_em > clock_timestamp() + interval '4 minutes' as espera from repasse_99_leitura where integracao_id = $1`, [ig]))[0];
+
+      it('a vez é reservada: a segunda volta não pega; a reserva vencida volta; a leitura grava e fecha', async () => {
+        const e = await novaEmpresa();
+        const ig = await integracao99(e.t, e.lojas[0]);
+        const s = svc99();
+        await s.garantirLeituras(e.t);
+        const [r1] = await s.reservar('m1', 5, e.t);
+        expect(r1).toMatchObject({ integracaoId: ig, tenantId: e.t, unidadeId: e.lojas[0], appId: 'app-teste', appSecret: 'segredo-teste', faturasAte: null });
+        expect(await s.reservar('m2', 5, e.t)).toEqual([]);
+        await q(`update repasse_99_leitura set rodando_desde = clock_timestamp() - interval '20 minutes' where integracao_id = $1`, [ig]);
+        const [r3] = await s.reservar('m3', 5, e.t);
+        expect(r3.integracaoId).toBe(ig);
+
+        // A tentativa que perdeu a vez (m1) grava os dados, mas não fecha a reserva da m3.
+        a99();
+        await s.lerUma(r1, 'm1');
+        expect((await leitura(ig)).rodando_por).toBe('m3');
+        jest.restoreAllMocks();
+
+        const chamadas = a99();
+        await s.lerUma(r3, 'm3');
+        expect(await leitura(ig)).toEqual({ lido: true, faturas_ate: hojeISO(), falhas: 0, erro_codigo: null, rodando_por: null, espera: true });
+        // 89 dias = 3 consultas da fatura (31 dias cada) + 2 das semanas (62 dias); o corpo é o da doc.
+        const fatura = chamadas.filter((c) => c.caminho === '/v3/finance/finance/getShopBillDetail');
+        expect(fatura).toHaveLength(3);
+        expect(fatura[0].corpo).toMatchObject({ acceptor_code: `shop-${e.t.slice(0, 6)}`, page_no: 1, page_size: 200, start_date: somarDias(hojeISO(), -89).replace(/-/g, '') });
+        expect(chamadas.filter((c) => c.caminho === '/v3/finance/finance/getShopBillWeek')).toHaveLength(2);
+        expect(await q(`select count(*)::int as n from repasse_99_pedido where tenant_id = $1`, [e.t])).toEqual([{ n: 2 }]);
+        const d: any = await svc.repasseDa99(e.t, null, await semanaId(e.t, 'WR'));
+        expect(d).toMatchObject({ valor: 6100, pedidos: 2, partes: [{ chave: 'vendas', valor: 8000 }, { chave: 'outros', valor: -1900 }] });
+        // Já lida: a próxima volta não pega antes das 6 h.
+        expect(await s.reservar('m4', 5, e.t)).toEqual([]);
+      });
+
+      it('a recusa da 99 grava o código, conta a falha e espera; nada fica reservado', async () => {
+        const e = await novaEmpresa();
+        const ig = await integracao99(e.t, e.lojas[0]);
+        const s = svc99();
+        await s.garantirLeituras(e.t);
+        const [r] = await s.reservar('m1', 5, e.t);
+        a99(110004);
+        await s.lerUma(r, 'm1');
+        expect(await leitura(ig)).toEqual({ lido: false, faturas_ate: null, falhas: 1, erro_codigo: '110004', rodando_por: null, espera: true });
+        expect(await s.reservar('m2', 5, e.t)).toEqual([]);
+      });
+    });
+  });
+
   // A rota de verdade: o envio do arquivo (multipart), o guarda de papel e o mesmo ValidationPipe da API (V100). Só o login é
   // simulado: o usuário vem de um cabeçalho do teste.
   describe('pela API (HTTP)', () => {
@@ -1520,7 +1820,7 @@ descrever('Banco e repasses (Postgres)', () => {
     const contexto = (categoria: string, handler: any): ExecutionContext =>
       ({ getHandler: () => handler, getClass: () => BancoRepassesController, switchToHttp: () => ({ getRequest: () => ({ user: { categoria, tenantId: 'x' } }) }) }) as any;
 
-    it.each(['listar', 'conferir', 'importar', 'classificar'])('rota "%s": só o presidente passa; gerente, suporte e os demais são recusados', (nome) => {
+    it.each(['listar', 'conferir', 'importar', 'classificar', 'repasseDa99'])('rota "%s": só o presidente passa; gerente, suporte e os demais são recusados', (nome) => {
       const guard = new RolesGuard(new Reflector());
       const h = (BancoRepassesController.prototype as any)[nome];
       expect(guard.canActivate(contexto('presidente', h))).toBe(true);

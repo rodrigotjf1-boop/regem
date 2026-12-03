@@ -182,7 +182,22 @@ runway_em_meses    = ⌊ saldo do último extrato × 10 ÷ burn_rate ⌋ ÷ 10  
 - **Dado informado na conversa** (`mister_dado_informado`, mig 492): saldo do banco, folha mensal e custo de campanha. Só de acréscimo; grava no toque em "Guardar"; só o presidente informa. Saldo e folha, e o que deriva deles, só o presidente vê. O saldo vale por 7 dias.
 - **ROI:** vendas atribuídas pelo cupom da campanha (`cupom_uso.pedido_id`), cada pedido uma vez, só pedido que vale na conta oficial. Exige o custo de toda a venda de produto desses pedidos; sem ele, não há ROI, e o faturamento não entra no lugar da margem.
 - **Burn rate e runway (R2 da versão 8):** só saem do extrato do banco, com os 3 últimos meses fechados completos em todas as lojas. Mês completo: os arquivos cobrem do dia 1 ao último, sem trecho de 5 dias ou mais sem lançamento em que a loja vendeu. Faltando um mês, o Mister diz qual e não estima. Loja que gera caixa não tem runway. O saldo do extrato vale por 7 dias; sem ele, sai o burn rate e não o runway, a não ser que haja saldo informado válido. O dinheiro que fica no caixa e não é depositado não aparece nessa conta.
-- **Falta dado até o Regem ler os repasses de iFood, 99 e cartão:** giro de recebíveis. **Margem líquida** falta ainda pessoal, impostos e taxas dos canais.
+- **Repasse da 99 (R4a da versão 8, mig 549):** a nuvem lê pela Financial API da 99 a fatura de cada pedido e o repasse semanal. O que a tela mostra é o que a 99 informou; o Regem não refaz a conta:
+
+```
+partes_do_repasse  = Σ por parte das linhas da fatura dos dias do repasse (centavos, com o sinal da 99):
+                     vendas, taxa de entrega do cliente, gorjeta, promoções da loja e da 99, campanha de entrega grátis
+                     paga pela loja e devolvida pela 99, comissão, entrega feita pela 99, taxa do pagamento online,
+                     complemento do pedido mínimo   (parte zerada não aparece)
+outros_ajustes     = repasse − Σ partes_do_repasse   (aparece só quando não é zero; nunca escondido)
+casa com o crédito = mesmo valor E data do crédito entre (dia informado − 2) e (dia informado + 5) E mesma loja (ou o repasse
+                     sem loja) E crédito "A conferir" ou "Só no banco", não retificado, sem outro repasse; havendo mais de um,
+                     cada lado escolhe o mais perto do dia informado (empate: o mais antigo) e só casa o par que se escolheu
+                     dos dois lados — o outro espera a próxima volta
+"Esperado"         = repasse com valor e dia, sem crédito casado; fica fora do que entrou e do saldo
+```
+
+- **Falta dado até o Regem ler os repasses de iFood e cartão:** giro de recebíveis (a 99 já é lida, R4a). **Margem líquida** falta ainda pessoal, impostos e taxas dos canais.
 
 ---
 
