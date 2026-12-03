@@ -288,6 +288,60 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect((await canalNoEstado(t, 'food99')).reabertura).toBeUndefined();
   });
 
+  it('ERR-1255: a pausa acaba FORA do horário da loja na 99 (58001 ao reabrir) — reaberta, sem "Continua pausado no canal"; ao pausar, a recusa em português', async () => {
+    // O caso de 03/12/2026: a pausa de 30 min (00:25) acabou às 00:55, com a loja já fora do horário na 99; a 99 respondeu
+    // 58001 ("Illegal business hours") ao store_status 1 e o painel ficou com a faixa vermelha até a manhã. Pela doc 1949 a
+    // pausa guarda o horário e a 99 volta sozinha no próximo horário de funcionamento: não há o que reabrir.
+    const { t, gestor } = await loja({ com99: true });
+    const foraDoHorario = (corpo: any) =>
+      corpo.store_status === 1 ? { errno: 58001, errmsg: 'Horário de funcionamento inválido' } : { errno: 0, errmsg: 'ok', data: {} };
+
+    // (1) o tempo acabou fora do horário
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    await rodar(t);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: 'pause_time:3' });
+    resposta99 = foraDoHorario;
+    registros.length = 0;
+    await q(`update pausa_canal set ate = now() - interval '1 second' where tenant_id = $1`, [t]);
+    expect(await rodar(t)).toBe(1);
+    expect(corpos99[corpos99.length - 1]).toEqual({ auth_token: 'tk99-da-loja', store_status: 1 });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+    expect((await canalNoEstado(t, 'food99')).reabertura).toEqual({ situacao: 'reaberta', erro: null }); // sem a faixa de erro
+    expect(registros.map((r) => r.acao)).toEqual(['reabriu_no_canal']);
+    expect(registros[0].detalhe).toMatchObject({ canal: 'food99', erro: null, nota: 'fora_do_horario_na_99' });
+    expect(await rodar(t)).toBe(0); // nada mais a fazer: não martela a 99
+
+    // (2) reaberta à mão antes do fim, já fora do horário: o mesmo
+    resposta99 = () => ({ errno: 0, errmsg: 'ok', data: {} });
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
+    await rodar(t);
+    resposta99 = foraDoHorario;
+    await pausas.reabrir(gestor, null, 'food99');
+    await rodar(t);
+    expect(await linha(t, 'food99')).toMatchObject({ ate: null, externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+
+    // (3) a linha que a versão anterior deixou em erro: o "Reabrir agora" da faixa resolve
+    await q(
+      `update pausa_canal set externo_situacao = 'erro', externo_id = 'pause_time:3',
+              externo_erro = 'A 99 recusou (código 58001): Horário de funcionamento inválido.' where tenant_id = $1`,
+      [t],
+    );
+    expect((await canalNoEstado(t, 'food99')).reabertura).toMatchObject({ situacao: 'erro' });
+    await pausas.reabrir(gestor, null, 'food99');
+    await rodar(t);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+    expect((await canalNoEstado(t, 'food99')).reabertura).toEqual({ situacao: 'reaberta', erro: null });
+
+    // (4) ao PAUSAR fora do horário a 99 também recusa: aí é erro na pausa, com a frase em português
+    resposta99 = () => ({ errno: 58001, errmsg: 'Horário de funcionamento inválido' });
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
+    await rodar(t);
+    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({
+      situacao: 'erro',
+      erro: 'A 99 não aceitou: a loja está fora do horário de funcionamento na 99 agora (código 58001).',
+    });
+  });
+
   it('a 99: estender usa o tempo dela mais perto do fim pedido e leva de novo; até o fim do dia não estende', async () => {
     const { t, gestor } = await loja({ com99: true });
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });

@@ -328,7 +328,16 @@ describe('a 99: os tempos que ela aceita (doc 1949)', () => {
     for (const e of [-1, 10001, 10005, 10100, 10102, 11044]) expect(recusaDa99(e).repetir).toBe(true);
     expect(recusaDa99(56101)).toEqual({ repetir: false, erro: 'A 99 não aceitou: a loja está FECHADA no app da 99 — abra a loja lá e pause de novo.' });
     expect(recusaDa99(-2).erro).toBe('A 99 não está conectada a esta empresa (Delivery › Integrações).');
-    expect(recusaDa99(58001, 'Illegal business hours')).toEqual({ repetir: false, erro: 'A 99 recusou (código 58001): Illegal business hours.' });
+    // 58001 (doc 1949, "Illegal business hours"): fora do horário de funcionamento na 99 — a recusa ao PAUSAR, em português.
+    expect(recusaDa99(58001, 'Illegal business hours')).toEqual({
+      repetir: false,
+      erro: 'A 99 não aceitou: a loja está fora do horário de funcionamento na 99 agora (código 58001).',
+    });
+    // código fora da lista tratada: o código e a mensagem da 99
+    expect(recusaDa99(11037, 'Service not yet available in this area')).toEqual({
+      repetir: false,
+      erro: 'A 99 recusou (código 11037): Service not yet available in this area.',
+    });
   });
 });
 

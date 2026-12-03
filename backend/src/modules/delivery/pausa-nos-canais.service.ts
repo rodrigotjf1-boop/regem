@@ -7,6 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { OrzuniPausaService } from '../orzuni/orzuni-pausa.service';
 import {
+  ERRNO_FORA_DO_HORARIO_DA_99,
   MOTIVOS_DA_PAUSA,
   descricaoNoIfood,
   ehPausaDoRegemNoIfood,
@@ -41,7 +42,13 @@ type Linha = {
  * O que a ida ao canal deixou: `situacao` nula = repetir (falha passageira, ou a pausa mudou no meio); `externoId`
  * ausente = não mexe na coluna; nulo = apaga.
  */
-type Feito = { situacao: 'aplicada' | 'reaberta' | 'erro' | null; externoId?: string | null; erro: string | null };
+type Feito = {
+  situacao: 'aplicada' | 'reaberta' | 'erro' | null;
+  externoId?: string | null;
+  erro: string | null;
+  /** Só na auditoria: por que a reabertura terminou sem a 99 abrir agora (`fora_do_horario_na_99`). */
+  nota?: string;
+};
 
 /** Um canal de fora no "⏸ Pausar": se dá para pausar daqui e em que loja a pausa fica. */
 export type CanalExterno = { disponivel: boolean; unidadeId: string | null; motivo: string | null };
@@ -67,7 +74,7 @@ const isoOuNulo = (v: unknown): string | null => (v == null ? null : new Date(v 
  *
  *  • 99 direto (`setStatus`, doc 1949): `store_status` 3 com o `pause_time` mais perto do que falta e o código do motivo;
  *    reabrir = `store_status` 1, só se foi o Regem que pausou (a marca em `externo_id`) — nunca reabre o que a loja pausou
- *    no app da 99.
+ *    no app da 99. Fora do horário de funcionamento lá (58001) a reabertura termina: a 99 abre sozinha no próximo horário.
  *  • iFood pelo Orzuni (`interrupcao_criar`/`_remover`): a pausa velha sai antes da nova (estender = remover e criar); a
  *    `interrupcao_sobreposta` que é do Regem (descrição "(pelo Regem)") com o mesmo fim é adotada, com outro fim sai e entra
  *    a nova; a de fora do Regem não se toca (erro: "reabra no Gestor").
@@ -175,6 +182,9 @@ export class PausaNosCanaisService {
     if (!l.externo_id) return { situacao: 'reaberta', erro: null };
     const r = await this.food99.situacaoDaLoja(l.tenant_id, { reabrir: true });
     if (r.ok) return { situacao: 'reaberta', externoId: null, erro: null };
+    // Fora do horário de funcionamento na 99 (58001): a pausa acabou e lá a loja segue o horário — abre sozinha no próximo.
+    // Não há o que reabrir (antes: "Continua pausado no canal" até alguém abrir a loja; ERR-1255).
+    if (r.errno === ERRNO_FORA_DO_HORARIO_DA_99) return { situacao: 'reaberta', externoId: null, erro: null, nota: 'fora_do_horario_na_99' };
     const x = recusaDa99(r.errno, r.errmsg);
     // Na reabertura, o 56101 é a loja fechada à mão no app da 99 — pela regra da 99, só reabre por lá (a frase da pausa,
     // "pause de novo", não serve aqui). O painel mostra este texto na faixa da reabertura (INT-R4-07).
@@ -256,7 +266,7 @@ export class PausaNosCanaisService {
       entidadeTipo: 'pausa_canal',
       entidadeId: l.id,
       origem: l.canal === 'ifood' ? 'orzuni' : '99food',
-      detalhe: { canal: l.canal, ate: isoOuNulo(l.ate), erro: f.erro },
+      detalhe: { canal: l.canal, ate: isoOuNulo(l.ate), erro: f.erro, ...(f.nota ? { nota: f.nota } : {}) },
     });
   }
 
