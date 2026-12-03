@@ -30,7 +30,9 @@ export type Rota = {
   tvs: { id: string; nome: string }[];
   estacoes: boolean;
   padrao: { id: string; nome: string } | null;
-  duplicados: { produto: string; kds: string[] }[];
+  // `kds` = só os KDS LIGADOS em que o produto está marcado (os que recebem — a régua da venda); `desligados` = os vínculos com
+  // KDS desligado, à parte (KDS-R1-52: o aviso contava a Chapa ligada e o Bar desligado como "sai nos dois").
+  duplicados: { produto: string; kds: string[]; desligados?: string[] }[];
   editavel: boolean;
   motivo: string | null;
 };
@@ -250,6 +252,23 @@ export function resumoDaEdicao(rota: Pick<Rota, 'etapas' | 'kds'>, ed: Edicao): 
   const nomes = (et: Etapa[]) => et.map((e, i) => `${i + 1} · ${nomeDaEtapa(e, i)}`).join(', ');
   if (nomes(ed.etapas) !== nomes(rota.etapas)) linhas.push({ quem: 'Etapas', texto: `${nomes(rota.etapas)} → ${nomes(ed.etapas)}` });
   return { linhas, motivos: [...new Set(motivos)] };
+}
+
+/**
+ * O produto marcado em mais de um KDS (o aviso "Produto em dois KDS sai nos dois"), pela situação EFETIVA de cada KDS
+ * (auditoria do KDS, prompt único, KDS-R1-52): `ligados` = os que recebem (a régua da venda: KDS ligado); `desligados` = os
+ * vínculos com KDS desligado ou revogado, que não recebem enquanto ele estiver assim. Aviso de "sai nos dois" só com dois
+ * ligados. Vale também com a resposta do servidor antigo (que mandava o desligado misturado em `kds`).
+ */
+export function destinosDoDuplicado(
+  kds: KdsDaRota[],
+  d: { kds: string[]; desligados?: string[] },
+): { ligados: KdsDaRota[]; desligados: KdsDaRota[]; saiNosDois: boolean } {
+  const m = porId(kds);
+  const todos = [...new Set([...(d.kds ?? []), ...(d.desligados ?? [])])].map((id) => m.get(id)).filter((x): x is KdsDaRota => !!x);
+  const ligados = todos.filter((k) => k.ativo && !k.revogado);
+  const desligados = todos.filter((k) => !(k.ativo && !k.revogado));
+  return { ligados, desligados, saiNosDois: ligados.length >= 2 };
 }
 
 /** Os passos de um caminho (`passos` = ids dos KDS, na ordem), com o que cada KDS faz ao avançar. */

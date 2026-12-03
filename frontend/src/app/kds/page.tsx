@@ -46,6 +46,10 @@ import {
   reabertosConferidos,
   resultadoDoCiente,
   avisoDoFinalizar,
+  cartaoVistoNoFinalizar,
+  emPartes,
+  LIMITE_DO_FINALIZAR,
+  somarFinalizar,
   leituraNoLimite,
   avisosDaFilaDoAparelho,
   decidirAvisoAoVivo,
@@ -1610,23 +1614,39 @@ export default function KdsPage() {
   // POST por cartão estourava o 429. Só os que a tela MOSTRA (sub-filtro e etapa): com "Totens" escolhido, antes finalizava
   // também o PDV e as mesas escondidos (auditoria do KDS, 11/11/2026). O servidor recebe os ids e confere que são da fila
   // deste KDS. A pergunta é um diálogo da própria tela (o `confirm` do navegador não seguia o tema nem a letra).
+  // Cada cartão vai com a etapa, a estação e a revisão que ESTA tela mostra (KDS-R1-43): o que outra tela iniciou depois da
+  // leitura fica onde está e volta como "parado". Em partes de até 500 (KDS-R1-51: o servidor cortava o 501º calado).
   async function finalizarTela() {
-    const ativos = finalizaveis;
+    const vistos = finalizaveis.map(cartaoVistoNoFinalizar);
     setDialogoFinalizar(false);
     setTimeout(() => fimBtRef.current?.focus({ preventScroll: true }), 0);
-    if (!ativos.length) return;
-    try {
-      const r: any = await api.producaoLimparFila({
-        canal,
-        setorId: setorSel || undefined,
-        equipamentoId: kdsSel || undefined,
-        ids: ativos.map((p) => p.id),
-      });
+    if (!vistos.length) return;
+    let r: any = null;
+    let falha = '';
+    let naoEnviados = 0;
+    const partes = emPartes(vistos, LIMITE_DO_FINALIZAR);
+    for (let i = 0; i < partes.length; i++) {
+      try {
+        const parte = await api.producaoLimparFila({
+          canal,
+          setorId: setorSel || undefined,
+          equipamentoId: kdsSel || undefined,
+          ids: partes[i].map((c) => c.id),
+          cartoes: partes[i],
+        });
+        r = somarFinalizar(r, parte);
+      } catch (e: any) {
+        falha = e?.message || 'tente de novo.';
+        naoEnviados = partes.slice(i).reduce((n, x) => n + x.length, 0);
+        break;
+      }
+    }
+    if (!r) mostrarToque(`Não finalizei os pedidos: ${falha || 'tente de novo.'}`, true);
+    else {
       // Por CARTÃO, não por etapa, e com o que ficou na tela e o porquê (KDS-R3-04).
       const aviso = avisoDoFinalizar(r);
-      mostrarToque(aviso.texto, aviso.erro);
-    } catch (e: any) {
-      mostrarToque(`Não finalizei os pedidos: ${e?.message || 'tente de novo.'}`, true);
+      if (falha) mostrarToque(`${aviso.texto} · ${naoEnviados} não ${naoEnviados === 1 ? 'foi enviado' : 'foram enviados'}: ${falha}`, true);
+      else mostrarToque(aviso.texto, aviso.erro);
     }
     await carregarFila();
   }

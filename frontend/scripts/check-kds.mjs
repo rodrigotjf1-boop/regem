@@ -937,6 +937,67 @@ try {
     assert.doesNotMatch(tela, /r\?\.avancados/);
   });
 
+  // Prompt único, rodada 1 (03/12/2026), frente A: o "Finalizar todos" e a próxima etapa da loja.
+  writeFileSync(
+    join(tmp, 'etapas-servidor.mjs'),
+    ts.transpileModule(readFileSync(join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'etapas-do-kds.ts'), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+    }).outputText,
+  );
+  const etapasServidor = await import(pathToFileURL(join(tmp, 'etapas-servidor.mjs')).href);
+  caso('KDS-R1-43 e R1-51: o "Finalizar todos" manda o que a tela VIU (etapa, estação, revisão), em partes do limite do servidor', () => {
+    // o MESMO limite do servidor (antes o servidor cortava em 500, calado, e o 501º ficava em preparo fora da resposta)
+    const servidor = readFileSync(join(raiz, '..', '..', '..', 'backend', 'src', 'modules', 'producao-pedido', 'finalizar-todos.ts'), 'utf8');
+    assert.equal(Number(/export const LIMITE_DO_FINALIZAR = (\d+)/.exec(servidor)?.[1]), k.LIMITE_DO_FINALIZAR);
+    assert.equal(k.LIMITE_DO_FINALIZAR, 500);
+    // o que a tela mostra de cada cartão
+    assert.deepEqual(k.cartaoVistoNoFinalizar({ id: 'a', status: 'recebido', destinoEquipamentoId: 'k1', alteradoEm: null }), {
+      id: 'a', de: 'recebido', destino: 'k1', revisao: null,
+    });
+    assert.deepEqual(k.cartaoVistoNoFinalizar({ id: 'b', status: 'preparo', destinoEquipamentoId: null, alteradoEm: '2026-12-03T22:00:00.123Z' }), {
+      id: 'b', de: 'preparo', destino: null, revisao: '2026-12-03T22:00:00.123Z',
+    });
+    // 501 cartões: duas partes (500 + 1); nunca uma parte vazia
+    assert.deepEqual(k.emPartes(Array.from({ length: 501 }, (_, i) => i), k.LIMITE_DO_FINALIZAR).map((p) => p.length), [500, 1]);
+    assert.deepEqual(k.emPartes([], 500), []);
+    // a soma das partes conta CARTÕES e junta os resultados — o 501º tem o seu
+    const um = { ok: true, avancados: 1000, cartoes: 500, concluidos: 500, cancelados: 0, encaminhados: 0, parados: 0, resultados: [{ id: 'x', situacao: 'concluido' }] };
+    const dois = { ok: true, avancados: 0, cartoes: 1, concluidos: 0, cancelados: 0, encaminhados: 0, parados: 1, resultados: [{ id: 'y', situacao: 'parado', motivo: 'O cartão já mudou de etapa.' }] };
+    const soma = k.somarFinalizar(k.somarFinalizar(null, um), dois);
+    assert.equal(soma.concluidos, 500);
+    assert.equal(soma.parados, 1);
+    assert.deepEqual(soma.resultados.map((x) => x.id), ['x', 'y']);
+    assert.deepEqual(k.avisoDoFinalizar(soma), { texto: '500 pedidos finalizados · 1 ficou na tela: O cartão já mudou de etapa', erro: false });
+    // o cartão que a outra tela iniciou no meio: fica, com o motivo, e nada é anunciado como finalizado
+    assert.deepEqual(
+      k.avisoDoFinalizar({ concluidos: 0, cancelados: 0, encaminhados: 0, parados: 1, resultados: [{ situacao: 'parado', motivo: 'O cartão já mudou de etapa.' }] }),
+      { texto: '1 ficou na tela: O cartão já mudou de etapa', erro: true },
+    );
+    // servidor antigo (sem as contagens) numa parte: a soma não inventa número
+    assert.doesNotMatch(k.avisoDoFinalizar(k.somarFinalizar({ ok: true, avancados: 3 }, { ok: true, avancados: 2 })).texto, /\d/);
+    // a tela usa as regras: manda `cartoes` (o que viu) junto com os `ids` (a API antiga lê só eles), em partes do limite
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    assert.match(tela, /finalizaveis\.map\(cartaoVistoNoFinalizar\)/);
+    assert.match(tela, /emPartes\(vistos, LIMITE_DO_FINALIZAR\)/);
+    assert.match(tela, /ids: partes\[i\]\.map\(\(c\) => c\.id\),\s*cartoes: partes\[i\]/);
+    assert.match(tela, /somarFinalizar\(r, parte\)/);
+  });
+
+  caso('KDS-R1-44: o botão do cartão e o servidor dão a MESMA próxima etapa em todas as combinações de etapas da loja (V74)', () => {
+    const doBotao = { Iniciar: 'preparo', Pronto: 'pronto', Entregar: 'entregue' };
+    for (const usaPreparo of [true, false, undefined])
+      for (const usaEntregue of [true, false, undefined])
+        for (const status of ['recebido', 'preparo', 'pronto']) {
+          const etapas = { usaPreparo, usaEntregue };
+          const rotulo = k.proximaAcaoNaEstacao(status, null, etapas);
+          const tela = rotulo === null ? null : doBotao[rotulo];
+          const servidor = etapasServidor.proximaEtapa(etapasServidor.fluxoDaLoja(etapas), status);
+          assert.equal(servidor, tela, `${status} com ${JSON.stringify(etapas)}: tela ${rotulo} × servidor ${servidor}`);
+        }
+    // o caso do achado: "Em preparo" desligado com o cartão nela — a tela diz "Pronto" e o servidor agora leva a "pronto"
+    assert.equal(etapasServidor.proximaEtapa(etapasServidor.fluxoDaLoja({ usaPreparo: false }), 'preparo'), 'pronto');
+  });
+
   caso('KDS-R4-01: o despacho soma pela linha da venda — o Burger em duas estações é 1×, duas Cocas distintas 2×', () => {
     const itens = [
       { comandaItemId: 'l1', descricao: 'Burger', quantidade: 1, status: 'ok' }, // cópia da Chapa

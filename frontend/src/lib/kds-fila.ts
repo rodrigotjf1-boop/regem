@@ -947,3 +947,53 @@ export function avisoDoFinalizar(r: any): { texto: string; erro: boolean } {
   if (!partes.length) return { texto: 'Nenhum pedido para finalizar.', erro: false };
   return { texto: partes.join(' · '), erro: parados > 0 && finalizados + cancelados + encaminhados === 0 };
 }
+
+/**
+ * Quantos cartões o "Finalizar todos" manda por pedido ao servidor (auditoria do KDS, prompt único, KDS-R1-51): o servidor
+ * cortava a lista em 500 sem dizer e o 501º ficava em preparo, fora da resposta. Agora ele recusa acima do limite e a tela
+ * manda em partes. O MESMO número de `backend/src/modules/producao-pedido/finalizar-todos.ts` (o `check:kds` compara).
+ */
+export const LIMITE_DO_FINALIZAR = 500;
+
+/**
+ * O cartão como esta tela o mostra, para o "Finalizar todos" (KDS-R1-43): a etapa (`de`), a estação (`destino`) e a revisão do
+ * conteúdo. O servidor confere as três no 1º avanço — o cartão que outra tela iniciou (ou passou adiante, ou alterou) depois
+ * da leitura fica onde está e volta como "parado", em vez de ir a "entregue" sem ninguém ver.
+ */
+export function cartaoVistoNoFinalizar(p: any): { id: string; de: string; destino: string | null; revisao: string | null } {
+  return {
+    id: String(p?.id ?? ''),
+    de: String(p?.status ?? ''),
+    destino: typeof p?.destinoEquipamentoId === 'string' && p.destinoEquipamentoId ? p.destinoEquipamentoId : null,
+    revisao: revisaoDoCartao(p),
+  };
+}
+
+/** A lista em partes de até `tamanho` (a última com o resto); nunca uma parte vazia. */
+export function emPartes<T>(lista: T[], tamanho: number): T[][] {
+  const n = Math.max(1, Math.floor(tamanho) || 1);
+  const partes: T[][] = [];
+  for (let i = 0; i < lista.length; i += n) partes.push(lista.slice(i, i + n));
+  return partes;
+}
+
+/**
+ * Junta as respostas das partes do "Finalizar todos" numa só, no formato que `avisoDoFinalizar` lê: as contagens somadas e os
+ * resultados de todos os cartões. Resposta sem as contagens (servidor antigo) deixa a soma sem elas — o aviso não inventa número.
+ */
+export function somarFinalizar(a: any, b: any): any {
+  if (!a) return b;
+  if (!b) return a;
+  const soma = (k: string) =>
+    typeof a?.[k] === 'number' && typeof b?.[k] === 'number' ? a[k] + b[k] : undefined;
+  return {
+    ok: !!a?.ok && !!b?.ok,
+    avancados: soma('avancados'),
+    cartoes: soma('cartoes'),
+    concluidos: soma('concluidos'),
+    cancelados: soma('cancelados'),
+    encaminhados: soma('encaminhados'),
+    parados: soma('parados'),
+    resultados: [...(Array.isArray(a?.resultados) ? a.resultados : []), ...(Array.isArray(b?.resultados) ? b.resultados : [])],
+  };
+}

@@ -22,6 +22,7 @@ import {
   NOME_DA_ETAPA_MAX, baseDaRota, despachoNoFim, escolherVai, iniciarEdicao, incluir, mover, naRota, nomeDaEtapa, paraSalvar, proximoDeVerdade,
   renomear, resumoDaEdicao, tirar, valeMover, type Edicao, type Etapa, type KdsDaRota, type Movimento, type Rota,
 } from '@/lib/rota-cozinha';
+import { destinosDoDuplicado } from '@/lib/rota-cozinha';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const LARGURA_DA_COLUNA = 230; // abaixo disso por coluna, a rota empilha (de cima para baixo)
@@ -204,8 +205,10 @@ export default function RotaCozinhaPage() {
       ),
     );
   for (const d of rota.duplicados) {
-    const [a, b] = d.kds.map((id) => porId.get(id)).filter((x): x is KdsDaRota => !!x);
-    if (!a || !b) continue;
+    // Pela situação EFETIVA de cada KDS (KDS-R1-52): "sai nos dois" só com dois LIGADOS; o vínculo com o desligado vai à parte.
+    const destinos = destinosDoDuplicado(kds, d);
+    if (!destinos.saiNosDois) continue;
+    const [a, b] = destinos.ligados;
     // Se um manda para o outro, o de depois recebe o produto duas vezes.
     const chega = (de: string, para: string) => {
       const vistos = new Set<string>();
@@ -229,8 +232,11 @@ export default function RotaCozinhaPage() {
           )
         }
       >
-        <b>Produto em dois KDS sai nos dois:</b> {d.produto} está marcado em {d.kds.map((id) => porId.get(id)?.nome).filter(Boolean).join(' e ')}.
+        <b>Produto em dois KDS sai nos dois:</b> {d.produto} está marcado em {destinos.ligados.map((k) => k.nome).join(' e ')}.
         {fim ? ` Como ${ini.nome} manda para ${fim.nome}, ${fim.nome} recebe ${d.produto} duas vezes.` : ''}
+        {destinos.desligados.length
+          ? ` Também está marcado em ${destinos.desligados.map((k) => `${k.nome} (${k.revogado ? 'revogado' : 'desligado'})`).join(' e ')}, que não recebe${destinos.desligados.length === 1 ? '' : 'm'} enquanto estiver${destinos.desligados.length === 1 ? '' : 'em'} assim.`
+          : ''}
       </Nota>,
     );
   }
@@ -240,6 +246,8 @@ export default function RotaCozinhaPage() {
       <Nota key={`off-${k.id}`} tom="neutro">
         <b>KDS {k.nome} {k.revogado ? 'revogado' : 'desligado'}:</b> é pulado — {depois ? `quem manda para ele passa direto para ${porId.get(depois)?.nome}` : 'quem manda para ele termina ali'} até ele
         voltar.
+        {/* Os vínculos com o KDS desligado, à parte (KDS-R1-52): o produto marcado nele não sai nele até ele voltar. */}
+        {k.produtos ? ` ${k.produtos === 1 ? 'O produto marcado nele não sai nele' : `Os ${k.produtos} produtos marcados nele não saem nele`} até lá.` : ''}
       </Nota>,
     );
   }

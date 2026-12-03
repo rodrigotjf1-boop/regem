@@ -157,6 +157,7 @@ function Resultado({ res, rota, tv, nome }: { res: Resultado; rota: Rota; tv: Pa
               : 'Nenhum KDS marcou este produto e nenhuma impressora de produção o recebe: ele não sai em lugar nenhum. Marque-o num KDS ou ligue uma impressora padrão.'
             : 'Nenhum KDS ligado começa a rota desta loja.'}
         </p>
+        <PorOpcao res={res} rota={rota} tv={tv} quando={quando} nome={nome} base={[]} />
       </div>
     );
   // Um KDS que também recebe o cartão que chega de outro do mesmo produto: sai duas vezes.
@@ -189,6 +190,67 @@ function Resultado({ res, rota, tv, nome }: { res: Resultado; rota: Rota; tv: Pa
           {res.caminhos.filter((d) => d.inicio !== c.inicio && d.passos.includes(c.inicio)).map((d) => nome(d.inicio)).join(' e ')}: sai duas vezes.
         </p>
       ))}
+      <PorOpcao res={res} rota={rota} tv={tv} quando={quando} nome={nome} base={res.caminhos} />
+    </div>
+  );
+}
+
+/**
+ * O que cada OPÇÃO do produto acrescenta ao caminho (auditoria do KDS, prompt único, KDS-R1-50): a venda soma o destino da
+ * opção escolhida ao do produto — o Lanche na Chapa com a opção no Bar vai aos dois —, e o simulador mostrava só a Chapa. O
+ * servidor roteia com cada opção pelo MESMO roteamento da venda e manda só o que muda (os KDS que começam e o papel a mais).
+ */
+function PorOpcao({
+  res,
+  rota,
+  tv,
+  quando,
+  nome,
+  base,
+}: {
+  res: Resultado;
+  rota: Rota;
+  tv: Passo[];
+  quando: string;
+  nome: (id: string) => string;
+  base: { inicio: string; passos: string[] }[];
+}) {
+  const lista = res.porOpcao ?? [];
+  const fora = res.opcoesDeFora ?? 0;
+  if (!lista.length && !fora) return null;
+  return (
+    <div className="grid gap-2 border-t pt-2">
+      {lista.length > 0 && <p className="text-sm font-bold">O que muda com cada opção (a venda soma o destino da opção ao do produto):</p>}
+      {lista.map((x) => {
+        // O KDS que a opção liga e que também recebe o cartão do produto pela corrente: o item sai duas vezes nele.
+        const dobra = x.caminhos.filter((c) => base.some((d) => d.passos.includes(c.inicio)));
+        return (
+          <div key={x.opcao.id} className="grid min-w-0 gap-1">
+            <span className="text-sm [overflow-wrap:anywhere]">
+              Com <b>{x.opcao.nome}</b>
+              {x.opcao.grupo ? ` (${x.opcao.grupo})` : ''}, {base.length ? 'também vai para' : 'vai para'}:
+            </span>
+            {x.caminhos.map((c) => (
+              <Passos key={c.inicio} passos={[...passosDoCaminho(rota.kds, rota.etapas, c.passos), ...tv]} />
+            ))}
+            {x.impressoras.length > 0 && (
+              <Passos
+                passos={x.impressoras.map((i) => ({ nome: `Papel · ${i.nome}`, detalhe: i.padrao ? `impressora padrão, ${quando}` : quando, papel: true }))}
+              />
+            )}
+            {dobra.map((c) => (
+              <p key={c.inicio} className="text-sm font-bold text-foreground">
+                ⚠ {nome(c.inicio)} recebe pela opção e também o cartão do produto que chega pela rota: sai duas vezes.
+              </p>
+            ))}
+          </div>
+        );
+      })}
+      {fora > 0 && (
+        <p className={`text-sm ${texto2}`}>
+          Este produto tem mais {fora} {fora === 1 ? 'opção que o simulador não conferiu' : 'opções que o simulador não conferiu'}.
+        </p>
+      )}
     </div>
   );
 }

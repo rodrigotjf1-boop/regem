@@ -102,6 +102,8 @@ import { ACOES_KDS, type AtorKds } from './kds-auditoria';
 import { sqlVistoCobreAlteracao, sqlVistoCobreCancelado, vistoCobreAlteracao } from '../../common/visto-do-kds';
 import { consolidarCopiasDaLinha } from './itens-do-despacho';
 import { CARTAO_ALTERADO, lerRevisaoDoPedido, mesmaRevisao, revisaoDoPedido, sqlMesmaRevisao } from './revisao-do-cartao';
+import { type CartaoVisto } from './finalizar-todos';
+import { fluxoDaLoja, motivoSemProximaEtapa, proximaEtapa } from '../../common/etapas-do-kds';
 import { cartaoDoTipoVigente, origemPeloTipoDoPedido } from './tipo-vigente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -250,6 +252,8 @@ const MOTIVO_DO_QUE_NAO_SERVE = sql`(case when j.via = 'producao' then ${motivoN
 // Status válidos, em ordem de avanço.
 const JANELA_ACAO_MIN = 30; // atendente pode agir até 30min após "pronto"
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Quantas opções do produto o simulador da Rota confere (KDS-R1-50); as de fora são contadas em `opcoesDeFora`. */
+const LIMITE_DE_OPCOES_NO_SIMULADOR = 60;
 // A fila do KDS mostra só os cartões abertos das últimas 12 horas (menos encomenda ainda por fazer): sem o corte, os
 // cartões esquecidos se acumulavam do mais antigo para o mais novo e o pedido de agora ia parar no fim de 900 cartões
 // (auditoria do KDS, 20/10/2026; o cartão também passou a fechar quando o pedido sai da loja — mig 330).
@@ -3207,12 +3211,7 @@ export class ProducaoPedidoService {
     const row = await this.ajusteKdsDe(tenantId, unidadeId);
     const usaPreparo = row?.usaPreparo ?? true;
     const usaEntregue = row?.usaEntregue ?? true;
-    const fluxo = [
-      'recebido',
-      ...(usaPreparo ? ['preparo'] : []),
-      'pronto',
-      ...(usaEntregue ? ['entregue'] : []),
-    ];
+    const fluxo = fluxoDaLoja({ usaPreparo, usaEntregue });
     return { usaPreparo, usaEntregue, fluxo };
   }
 
@@ -4064,6 +4063,10 @@ export class ProducaoPedidoService {
   // `revisao` = a revisão do CONTEÚDO que a tela mostrava (o `alteradoEm` do cartão lido; null = sem alteração — KDS-R6-01,
   // rodada 6): a alteração que pôs a batata no mesmo cartão depois da leitura não sai pronta junto com o hambúrguer. Ausente
   // (a tela antiga), a gravação ainda confere a revisão que o servidor leu.
+  // `destinoVisto` = a ESTAÇÃO em que a tela viu o cartão (o `destinoEquipamentoId` lido; null = sem estação) — o
+  // "Finalizar todos" a manda (KDS-R1-43): a tela sem "Este KDS" não tem o `equipamentoId` para conferir, e o cartão que
+  // outra tela passou à estação seguinte (de novo "recebido") casava com a etapa vista. Ausente, como antes.
+  // Tudo o que é conferido aqui contra a LEITURA vale na gravação: a condição exige a etapa, a estação e a revisão lidas.
   async avancar(
     tenantId: string,
     atorId: string,
@@ -4072,12 +4075,15 @@ export class ProducaoPedidoService {
     equipamentoId?: string, // KDS que operou o avanço (Fase E — roteamento p/ o próximo)
     de?: string,
     revisao?: string | null,
+    destinoVisto?: string | null,
   ) {
     const p = await this.carregar(tenantId, pedidoId);
     if (p.status === 'cancelado')
       throw new BadRequestException('Pedido cancelado não avança.');
     if (de !== undefined && de !== null && de !== '' && de !== p.status)
       throw new ConflictException('O cartão já mudou de etapa.');
+    if (destinoVisto !== undefined && (destinoVisto ?? null) !== (p.destinoEquipamentoId ?? null))
+      throw new ConflictException('Este cartão já passou para outro KDS.');
     if (revisao !== undefined && !mesmaRevisao(p.alteradoEm, revisao)) throw new ConflictException(CARTAO_ALTERADO);
     // A venda foi desfeita (cancelada no painel, pelo canal ou pelo totem) e o card ficou para
     // trás: o cancelamento veio da nuvem e a cozinha tocou no card antes de o sincronismo
@@ -4094,10 +4100,11 @@ export class ProducaoPedidoService {
     if (equipamentoId && p.destinoEquipamentoId && p.destinoEquipamentoId !== equipamentoId)
       throw new ConflictException('Este cartão já passou para outro KDS.');
     const { fluxo } = await this.etapasDe(tenantId, p.unidadeId);
-    const idx = fluxo.indexOf(p.status);
-    if (idx < 0 || idx >= fluxo.length - 1)
-      throw new BadRequestException('Pedido já concluído.');
-    const novo = fluxo[idx + 1];
+    // A próxima etapa pela ORDEM fixa, parando na seguinte que a loja usa (KDS-R1-44): o cartão que estava "em preparo"
+    // quando a loja desligou a etapa sai para "pronto" — antes a etapa dele não estava no fluxo e a resposta era "Pedido
+    // já concluído." com o cartão preso. A mesma regra do botão da tela (`proximaAcaoNaEstacao`, V74).
+    const novo = proximaEtapa(fluxo, p.status);
+    if (!novo) throw new BadRequestException(motivoSemProximaEtapa(p.status));
     if (
       novo === 'entregue' &&
       !(await this.ehKdsDeEntrega(tenantId, equipamentoId)) &&
@@ -4361,14 +4368,25 @@ export class ProducaoPedidoService {
   async limparFila(
     tenantId: string,
     atorId: string,
-    opts: { setorId?: string; unidadeId?: string; canal?: string; equipamentoId?: string; ids?: string[] } = {},
+    opts: {
+      setorId?: string;
+      unidadeId?: string;
+      canal?: string;
+      equipamentoId?: string;
+      ids?: string[];
+      vistos?: CartaoVisto[];
+    } = {},
     atorPerfil?: string,
   ) {
     const { pedidos } = await this.filaKds(tenantId, opts);
     // `ids` = os cartões que a tela mostra: com o sub-filtro "Totens" (ou uma etapa) escolhido, o "Finalizar todos"
     // finalizava também o PDV e as mesas que a tela escondia (auditoria do KDS, 11/11/2026). Sem `ids` (tela antiga),
-    // a fila inteira, como antes. Sempre dentro da fila deste KDS (o id de fora dela é ignorado).
-    const daTela = opts.ids ? new Set(opts.ids) : null;
+    // a fila inteira, como antes. Sempre dentro da fila deste KDS.
+    // `vistos` (KDS-R1-43, a tela de hoje): a etapa, a estação e a revisão de cada cartão como a tela os mostrava. O 1º
+    // avanço confere as três NA GRAVAÇÃO (`avancar` com `de`, `revisao` e `destinoVisto`): a tela filtrada em "A iniciar"
+    // levava a "entregue" o cartão que a outra tela tinha acabado de iniciar. O que mudou fica onde está, como "parado".
+    const daTela = opts.vistos ? new Set(opts.vistos.map((c) => c.id)) : opts.ids ? new Set(opts.ids) : null;
+    const visto = new Map((opts.vistos ?? []).map((c) => [c.id, c]));
     const ativos = (pedidos as any[]).filter(
       (p) => p.status !== 'cancelado' && p.status !== 'entregue' && (!daTela || daTela.has(p.id)),
     );
@@ -4382,11 +4400,19 @@ export class ProducaoPedidoService {
     // Avança um card até ele sair desta fila (concluído/cancelado ou roteado p/ outro KDS).
     const finalizarUm = async (p: any) => {
       let motivo: string | undefined;
+      // Este lote avançou o cartão pelo menos uma vez? O que ele NÃO avançou nunca conta como concluído nem encaminhado POR
+      // ele (KDS-R1-43): a outra tela que o concluiu no meio não vira "1 pedido finalizado" aqui.
+      let andou = false;
+      const v = visto.get(p.id);
       for (let i = 0; i < 6; i++) {
         let novo: string;
         try {
-          const r = await this.avancar(tenantId, atorId, p.id, 'entrega', opts.equipamentoId);
+          // O 1º avanço confere o que a tela viu; os seguintes continuam de onde o servidor deixou (é o "até sair daqui").
+          const r = i === 0 && v
+            ? await this.avancar(tenantId, atorId, p.id, 'entrega', opts.equipamentoId, v.de, v.revisao, v.destino)
+            : await this.avancar(tenantId, atorId, p.id, 'entrega', opts.equipamentoId);
           novo = (r as any)?.status;
+          andou = true;
           avancados++; // JS single-thread: ++ é seguro mesmo com Promise.all
         } catch (e: any) {
           motivo = typeof e?.message === 'string' && e.message ? e.message : 'Não avançou.';
@@ -4406,8 +4432,11 @@ export class ProducaoPedidoService {
         .select({ status: producaoPedido.status, destino: producaoPedido.destinoEquipamentoId })
         .from(producaoPedido)
         .where(eq(producaoPedido.id, p.id));
-      if (fim?.status === 'entregue') resultados.push({ id: p.id, situacao: 'concluido' });
-      else if (fim?.status === 'cancelado') resultados.push({ id: p.id, situacao: 'cancelado' });
+      // O cancelado é cancelado (o canal cancelou: o próprio `avancar` tira o cartão — KDS-R3-04, rodada 4); o resto só
+      // conta como concluído/encaminhado se ESTE lote andou com ele (KDS-R1-43).
+      if (fim?.status === 'cancelado') resultados.push({ id: p.id, situacao: 'cancelado' });
+      else if (!andou) resultados.push({ id: p.id, situacao: 'parado', motivo: motivo ?? 'Não avançou.' });
+      else if (fim?.status === 'entregue') resultados.push({ id: p.id, situacao: 'concluido' });
       else if (opts.equipamentoId && fim?.destino && fim.destino !== opts.equipamentoId) resultados.push({ id: p.id, situacao: 'encaminhado' });
       else resultados.push({ id: p.id, situacao: 'parado', motivo: motivo ?? 'Não avançou.' });
     };
@@ -4415,6 +4444,32 @@ export class ProducaoPedidoService {
     const CONC = 8;
     for (let i = 0; i < ativos.length; i += CONC) {
       await Promise.all(ativos.slice(i, i + CONC).map(finalizarUm));
+    }
+    // O cartão que a tela MANDOU e que já não está vivo nesta fila (outra tela o concluiu, passou adiante, ou o canal o
+    // cancelou depois da leitura) também tem resultado — nunca some calado da resposta (KDS-R1-43/51), e nunca conta como
+    // finalizado por este lote.
+    if (daTela) {
+      const tratados = new Set(ativos.map((p) => p.id));
+      const fora = [...daTela].filter((id) => !tratados.has(id));
+      if (fora.length) {
+        // A rota só deixa passar uuid (`lerPedidoDoFinalizar`); quem chama o serviço direto pode mandar outra coisa.
+        const consultaveis = fora.filter((id) => UUID_RE.test(String(id)));
+        const agora = consultaveis.length
+          ? await this.db
+              .select({ id: producaoPedido.id, status: producaoPedido.status, destino: producaoPedido.destinoEquipamentoId })
+              .from(producaoPedido)
+              .where(and(eq(producaoPedido.tenantId, tenantId), inArray(producaoPedido.id, consultaveis)))
+          : [];
+        const porId = new Map(agora.map((c: any) => [String(c.id), c]));
+        for (const id of fora) {
+          const c: any = porId.get(id);
+          if (c?.status === 'cancelado') resultados.push({ id, situacao: 'cancelado' });
+          else if (c?.status === 'entregue') resultados.push({ id, situacao: 'parado', motivo: 'O pedido já foi concluído em outra tela.' });
+          else if (c && opts.equipamentoId && c.destino && c.destino !== opts.equipamentoId)
+            resultados.push({ id, situacao: 'parado', motivo: 'Este cartão já passou para outro KDS.' });
+          else resultados.push({ id, situacao: 'parado', motivo: 'O cartão não está mais na fila deste KDS.' });
+        }
+      }
     }
     const quantos = (s: Fim['situacao']) => resultados.filter((r) => r.situacao === s).length;
     // Limpar a tela inteira é a ação de maior consequência do KDS: UM registro, com quem fez,
@@ -4445,11 +4500,12 @@ export class ProducaoPedidoService {
         },
       });
     }
-    // `avancados` (as etapas) fica para a tela antiga; a nova lê as contagens por cartão.
+    // `avancados` (as etapas) fica para a tela antiga; a nova lê as contagens por cartão. `cartoes` = os cartões com
+    // resultado (os que a tela mandou, inclusive o que já tinha saído da fila — KDS-R1-43).
     return {
       ok: true,
       avancados,
-      cartoes: ativos.length,
+      cartoes: resultados.length,
       concluidos: quantos('concluido'),
       cancelados: quantos('cancelado'),
       encaminhados: quantos('encaminhado'),
@@ -5282,16 +5338,22 @@ export class ProducaoPedidoService {
        where tenant_id = ${tenantId} and tipo = 'impressora' and ativo = true and faz_producao = true and padrao = true
          ${loja ? sql`and (unidade_id is null or unidade_id = ${loja}::uuid)` : sql``}
        order by unidade_id is null limit 1`);
-    // O produto marcado em mais de um KDS da rota sai nos dois (o aviso "Produto em dois KDS sai nos dois").
+    // O produto marcado em mais de um KDS da rota sai nos dois (o aviso "Produto em dois KDS sai nos dois"). Contam só os KDS
+    // LIGADOS — a mesma régua do roteamento da venda (`resolverDestinos`: `ativo`; o revogado também fica desligado). Antes
+    // a Chapa ligada + o Bar desligado davam "sai nos dois" e a venda saía só na Chapa (KDS-R1-52). O vínculo com o KDS
+    // desligado vem à parte (`desligados`): a tela diz que ele não recebe enquanto estiver desligado.
     const ids = kds.map((k) => k.id);
     const dup: any = ids.length
       ? await this.db.execute(sql`
-          select p.nome as produto, array_agg(distinct d.equipamento_id::text) as kds
+          select p.nome as produto,
+                 coalesce(array_agg(distinct d.equipamento_id::text) filter (where e.ativo and e.revogado_em is null), '{}') as kds,
+                 coalesce(array_agg(distinct d.equipamento_id::text) filter (where not (e.ativo and e.revogado_em is null)), '{}') as desligados
             from produto_destino_producao d
             join produto p on p.id = d.produto_id and p.tenant_id = d.tenant_id and p.deleted_at is null
+            join equipamento e on e.id = d.equipamento_id and e.tenant_id = d.tenant_id
            where d.tenant_id = ${tenantId} and d.equipamento_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})
            group by p.id, p.nome
-          having count(distinct d.equipamento_id) > 1
+          having count(distinct d.equipamento_id) filter (where e.ativo and e.revogado_em is null) > 1
            order by p.nome limit 20`)
       : { rows: [] };
     // Na nuvem, com o servidor da loja ligado, o fluxo se ajusta no próprio servidor (como o "lugar no fluxo" do KDS).
@@ -5304,7 +5366,11 @@ export class ProducaoPedidoService {
       // Modo estações (algum KDS ligado marcou produto ou setor) × modo comum (o pedido inteiro no começo da corrente).
       estacoes: await this.modoEstacoes(this.db, tenantId, loja),
       padrao: ((pd.rows ?? pd)[0] ?? null) as { id: string; nome: string } | null,
-      duplicados: ((dup.rows ?? dup) as any[]).map((d) => ({ produto: String(d.produto), kds: (d.kds ?? []).map(String) as string[] })),
+      duplicados: ((dup.rows ?? dup) as any[]).map((d) => ({
+        produto: String(d.produto),
+        kds: (d.kds ?? []).map(String) as string[],
+        desligados: (d.desligados ?? []).map(String) as string[],
+      })),
       editavel: !doServidor,
       motivo: doServidor ? 'Com o servidor da loja ligado, a rota se ajusta no próprio servidor (abra o Regem pela rede da loja).' : null,
     };
@@ -5354,18 +5420,63 @@ export class ProducaoPedidoService {
     // A via de produção sai na venda ou espera o KDS avançar? A MESMA regra da venda (KDS-R1-30).
     const cfgCupom = await this.carregarConfigCupom(this.db, tenantId, loja);
     const papelEsperaOKds = await this.producaoAdiadaAteOKds(this.db, tenantId, loja, estacoes, cfgCupom.adiarProducao);
-    const nomes: any = imp.length
+    // AS OPÇÕES DO PRODUTO (KDS-R1-50): a venda soma os destinos da opção escolhida aos do produto (`destinosPorOpcoes`,
+    // mig 127) — o Lanche na Chapa com a opção no Bar vai à Chapa E ao Bar —, e o simulador mostrava só a Chapa. Para cada
+    // opção do produto que tem destino próprio (ou da etapa), o MESMO `rotearProducao` da venda com a opção escolhida; o que
+    // ele dá a mais que o produto sozinho (KDS que começam e papel) vai em `porOpcao` (V74: a mesma regra dos dois lados).
+    const porOpcao: { opcao: { id: string; nome: string; grupo: string }; caminhos: { inicio: string; passos: string[] }[]; impressoras: string[] }[] = [];
+    const opcoes: any = await this.db.execute(sql`
+      select o.id, o.nome, g.nome as grupo, count(*) over () as total
+        from complemento_opcao o
+        join complemento_grupo g on g.id = o.grupo_id and g.tenant_id = o.tenant_id and g.deleted_at is null
+       where o.tenant_id = ${tenantId} and g.produto_id = ${p.id}::uuid and o.deleted_at is null
+       order by g.ordem, g.nome, o.ordem, o.nome, o.id
+       limit ${LIMITE_DE_OPCOES_NO_SIMULADOR}`);
+    const listaDeOpcoes = (opcoes.rows ?? opcoes) as any[];
+    const totalDeOpcoes = Number(listaDeOpcoes[0]?.total ?? 0);
+    for (const o of listaDeOpcoes) {
+      // Sem destino próprio nem da etapa, a opção herda o caminho do produto: nada a mais (e poupa o roteamento inteiro).
+      if (!(await this.destinosPorOpcoes(this.db, tenantId, [String(o.id)], loja)).length) continue;
+      const comOpcao = await this.rotearProducao(
+        this.db,
+        tenantId,
+        loja,
+        [{ produto: p, descricao: p.nome, quantidade: 1, opcaoIds: [String(o.id)] }],
+        estacoes,
+      );
+      const kdsAMais = estacoes ? [...comOpcao.kds.keys()].filter((k) => !r.kds.has(k)) : [];
+      const papelAMais = [...comOpcao.impressoras.keys()].filter((i) => !r.impressoras.has(i));
+      if (!kdsAMais.length && !papelAMais.length) continue;
+      porOpcao.push({
+        opcao: { id: String(o.id), nome: String(o.nome), grupo: String(o.grupo ?? '') },
+        caminhos: kdsAMais.map((k) => ({ inicio: k, passos: caminho(k) })),
+        impressoras: papelAMais,
+      });
+    }
+    const todasAsImpressoras = [...new Set([...imp, ...porOpcao.flatMap((x) => x.impressoras)])];
+    const nomes: any = todasAsImpressoras.length
       ? await this.db.execute(sql`
           select id, nome from equipamento
-           where tenant_id = ${tenantId} and id in (${sql.join(imp.map((i) => sql`${i}::uuid`), sql`, `)})`)
+           where tenant_id = ${tenantId} and id in (${sql.join(todasAsImpressoras.map((i) => sql`${i}::uuid`), sql`, `)})`)
       : { rows: [] };
+    const impressora = new Map(
+      ((nomes.rows ?? nomes) as any[]).map((i) => [String(i.id), { id: String(i.id), nome: String(i.nome), padrao: i.id === r.padraoId }]),
+    );
     return {
       produto: { id: p.id, nome: p.nome },
       vaiParaProducao: true,
       estacoes,
       caminhos: inicios.map((k) => ({ inicio: k, passos: caminho(k) })),
-      impressoras: ((nomes.rows ?? nomes) as any[]).map((i) => ({ id: String(i.id), nome: String(i.nome), padrao: i.id === r.padraoId })),
+      impressoras: imp.map((i) => impressora.get(i)).filter((i): i is { id: string; nome: string; padrao: boolean } => !!i),
       papelEsperaOKds,
+      // O que cada opção acrescenta ao caminho do produto (vazio = nenhuma opção muda o caminho).
+      porOpcao: porOpcao.map((x) => ({
+        opcao: x.opcao,
+        caminhos: x.caminhos,
+        impressoras: x.impressoras.map((i) => impressora.get(i)).filter((i): i is { id: string; nome: string; padrao: boolean } => !!i),
+      })),
+      // Mais opções do que o simulador confere: diz, nunca "nenhuma muda" calado (V39).
+      opcoesDeFora: Math.max(0, totalDeOpcoes - listaDeOpcoes.length),
     };
   }
 
