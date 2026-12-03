@@ -922,6 +922,13 @@ descrever('iFood pelo Orzuni — fila e envio (Postgres real, porta falsa)', () 
       ])
     )[0].id;
     await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, versao) values ($1, $2, $3, '1.30.12')`, [eq, l.t, l.lojas[0]]);
+    // A credencial do totem (GoGeM) é um `servidor_local` marcado que NUNCA informa versão: não é servidor de loja e
+    // não trava a liberação (V33, ERR-1234 — travava a Mister Burguer com "sem versão informada").
+    await q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, integrador) values ($1, $2, 'servidor_local', 'Credencial do totem', $3, 'gogem')`, [
+      l.t,
+      l.lojas[0],
+      `teste-${randomBytes(12).toString('hex')}`,
+    ]);
     const quem = { nome: 'Pessoa da distribuição', perfil: 'diretoria' };
     await expect(console_.liberacao({ tenantId: l.t, ligar: true }, quem)).rejects.toThrow(/1\.30\.12.*1\.30\.13/);
     await expect(console_.liberacao({ tenantId: l.t, ligar: 'sim' }, quem)).rejects.toThrow(/ligar/);

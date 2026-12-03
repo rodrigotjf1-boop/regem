@@ -1241,13 +1241,20 @@ descrever('a 99 item a item — fila e envio (Postgres real, 99 falsa)', () => {
       ])
     )[0].id;
     await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, versao) values ($1, $2, $3, '1.30.12')`, [eq, l.t, l.lojas[0]]);
+    // A credencial do totem (GoGeM) nunca informa versão e não é servidor de loja: não trava nem aparece (V33, ERR-1234).
+    await q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, integrador) values ($1, $2, 'servidor_local', 'Credencial do totem', $3, 'gogem')`, [
+      l.t,
+      l.lojas[0],
+      `teste-${randomBytes(12).toString('hex')}`,
+    ]);
     await expect(console_.liberacao({ tenantId: l.t, ligar: true }, { nome: 'Teste' })).rejects.toThrow(/precisa estar na 1\.30\.13/);
     await q(`update edge_status set versao = '1.30.13' where equipamento_id = $1`, [eq]);
     expect(await console_.liberacao({ tenantId: l.t, ligar: true }, { nome: 'Teste' })).toEqual({ tenantId: l.t, liberado: true });
     expect(auditados.some((a) => a.acao === 'ligou_precos_na_99')).toBe(true);
     await q(`update produto set preco_99 = 46 where id = $1`, [await produto(l)]);
     const painel = await console_.painel(l.t);
-    expect(painel).toMatchObject({ liberado: true, versaoMinima: '1.30.13', com99: true, servidores: [expect.objectContaining({ pronto: true })] });
+    expect(painel).toMatchObject({ liberado: true, versaoMinima: '1.30.13', com99: true });
+    expect(painel.servidores.map((s: any) => [s.nome, s.pronto])).toEqual([['Servidor da loja', true]]);
     expect(painel.envios).toEqual([expect.objectContaining({ tipo: 'preco_item', situacao: 'pendente', codigo: '2051', loja: 'Loja 1' })]);
     await expect(console_.liberacao({ tenantId: l.t, ligar: 'sim' }, {})).rejects.toThrow(/Informe "ligar"/);
   });
