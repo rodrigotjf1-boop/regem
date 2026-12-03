@@ -5,6 +5,7 @@ import { CABECALHO_SEGREDO_ROBO, segredoDaChamada } from '../../common/segredo-r
 import { CardapioService } from './cardapio.service';
 import { buscarNoCardapio, pontoDaLocalizacao, resumoDaLoja, taxaDoBairro, taxaDoEndereco } from './robo-consultas';
 import { categoriasPorPapel, procurarNoCardapio } from './robo-busca';
+import { formasDePagarPorTipo } from './robo-pedido';
 import { aplicarNoResumo } from './situacao-da-loja';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
 import { fluxoComFerramentas26, instrucoesDoChat, instrucoesDoDirect, instrucoesDoMessenger, instrucoesDosComentarios, instrucoesDoRobo } from './robo-instrucoes';
@@ -43,12 +44,19 @@ export class RoboConsultasController {
       // do tempo configurado; sem isso, nada (vale o configurado).
       this.service.tempoDeEsperaAgora(token),
     ]);
+    // + as formas de pagar de cada tipo, como saem no fechamento ("Cartão na retirada — débito ou crédito na maquininha" — B2 da
+    // avaliação, 02/12/2026).
+    const formas = formasDePagarPorTipo(menu);
     const comAgora = {
       ...resumo,
       atende: {
         ...resumo.atende,
-        entrega: resumo.atende.entrega && agora.entrega ? { ...resumo.atende.entrega, tempoAgora: agora.entrega } : resumo.atende.entrega,
-        retirada: resumo.atende.retirada && agora.retirada ? { ...resumo.atende.retirada, tempoAgora: agora.retirada } : resumo.atende.retirada,
+        entrega: resumo.atende.entrega
+          ? { ...resumo.atende.entrega, formasDePagar: formas.entrega, ...(agora.entrega ? { tempoAgora: agora.entrega } : {}) }
+          : resumo.atende.entrega,
+        retirada: resumo.atende.retirada
+          ? { ...resumo.atende.retirada, formasDePagar: formas.retirada, ...(agora.retirada ? { tempoAgora: agora.retirada } : {}) }
+          : resumo.atende.retirada,
       },
     };
     // + as categorias por papel (bebidas, sobremesas, porções): o que oferecer no fim do pedido (F2).

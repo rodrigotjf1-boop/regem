@@ -13,6 +13,11 @@
 ## Acumulado (NÃO empacotado) — próxima release (1.30.17)
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Atendente — a 3ª rodada da avaliação e o "jeito" (Q3) (02/12; sem migration; instruções .f57; ERR-1213 a ERR-1217).** Depois
+  da mensagem do passo que o Regem manda (resumo, registro, mudança, Pix) a resposta da IA perde o que só a repete e pode não sair
+  nada; "tira X e põe Y" é uma troca; o "Pode registrar" na conferência da mudança; as formas de pagar por tipo e de quando conta
+  o tempo no `consultar_loja`. Vai no `.zip` sem efeito na loja (o atendente roda na nuvem; a rota do robô é `@CloudOnly`). **Não
+  pede `.exe` nem APK.**
 - **Atendente — as correções da 2ª rodada da avaliação (02/12; sem migration; instruções .f56; ERR-1209 e ERR-1210).** A escolha
   manhã × noite do horário dito ao atendente decide pelo horário da loja (pergunta quando as duas cabem). E o uso por empresa no
   Console (o contador reconta 30 dias na primeira volta; ERR-1211). Vai no `.zip` sem efeito na loja (o atendente e o contador

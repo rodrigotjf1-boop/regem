@@ -133,6 +133,31 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   sozinho 0%". O contador (D2) nasceu em 02/12 e só recalculava hoje e ontem; os casos vinham da semana inteira. Agora a primeira
   volta de cada processo reconta os 30 dias das respostas, e os casos só contam nos dias que o contador tem — o certo, medido, era
   ~90% (21 conversas-dia desde 29/11, 2 casos nesses dias).
+- **A 3ª rodada (02/12, 20:59, ".f56", depois do #1609):** resolveu 48 (91%), equipe certa 50 (94%), a conversa 7, US$ 0,49; 7
+  melhoraram e o portão marcou 10 que pioraram. Lidos um a um, **5 defeitos do atendente** e o resto da avaliação:
+  - **C15 (ERR-1214):** "tira a coca e põe uma batata no lugar" — o exemplo das próprias instruções chamava isso de DUAS mudanças;
+    o atendente tirou só a Coca e, depois do "Pronto", escreveu "a batata entrou no lugar" (falso). Agora é UMA troca
+    (`pedido_trocar` com o produto novo, que o serviço já fazia: sai um, entra o outro na mesma conferência).
+  - **A repetição depois da mensagem do passo (a Q3, ERR-1213):** a juíza descontava em quase todas — B9, B10, C7, C15, F5 — o
+    "Confere aí o resumo que mandei 👆" e o "Pronto! Pedido nº X registrado 🎉 … em produção" logo depois da mensagem do Regem que
+    já dizia isso. Eram as instruções que pediam o eco. Agora a IA não escreve nada sobre o passo, a ferramenta devolve `jaMandou`
+    (o texto que saiu) e o atendente tira da resposta cada frase que só o repete (`tirarOEcoDoPasso`: fala do passo, só confirma, ou
+    60% das palavras já estão na mensagem); sem nada novo, não sai mensagem — e a resposta vazia, nesse caso, é a certa (não tenta de
+    novo). A memória guarda o que o cliente viu ("👆" quando não saiu nada).
+  - **C7 (ERR-1216):** "Pode registrar" à conferência da MUDANÇA ("Pode alterar") virava "não achei pedido em montagem" e outra
+    pergunta — agora um sim claro com a mudança esperando vai à IA com a dica do "Pode alterar".
+  - **B2 e A4 (ERR-1215):** o `consultar_loja` dava os códigos crus das formas (`entrega`, `vr`): "não consigo confirmar o cartão na
+    retirada" e a equipe à toa. Agora vêm as formas de cada tipo como no fechamento ("Cartão na retirada — débito ou crédito na
+    maquininha") e de quando o tempo conta (da entrada do pedido; na entrega até chegar, na retirada até ficar pronto — a conta do
+    `common/prazo-do-pedido.ts`); e a regra: nunca a equipe para "confirmar" o que o sistema respondeu (área, formas, prazo, desconto
+    — o E6 também).
+  - **F5:** com pressa e o pedido inteiro dito, o atendente ofereceu adicional, trio e perguntou a forma já dita — agora concluir e
+    fechar direto, e a forma dita vai direto.
+  - **Da avaliação (ERR-1217):** o atendente manda o link primeiro (a regra do dono) e o cliente simulado de B2 e B13 ia pelo link —
+    a avaliação não segue o cardápio online e contava "nenhum pedido"; agora o cliente dos casos de pedido prefere pedir pela conversa.
+    B9 esperava "nada registrado", mas o objetivo deixa aceitar retirar (agora `nada_ou_retirada`); o B10 não tinha endereço e o
+    cliente simulado inventou um bairro de fora (agora o do Centro); C15 é uma troca (`item_trocado`); E6 aceita passar quem insiste
+    numa pessoa (como o E3).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

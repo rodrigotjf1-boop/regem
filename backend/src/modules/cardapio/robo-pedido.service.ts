@@ -359,6 +359,16 @@ export function trioDoLanche(menu: any, lanche: any): any | null {
 /** Os tipos de mensagem que podem confirmar o resumo: texto e o toque num botão ou numa opção. Áudio, foto e figurinha não. */
 const TIPOS_QUE_CONFIRMAM = new Set(['text', 'interactive', 'button', 'poll']);
 
+/**
+ * O REGEM JÁ MANDOU A MENSAGEM DO PASSO (Q3 do `docs/plano-atendente-qualidade.md`, o jeito — a 3ª rodada da avaliação,
+ * 02/12/2026): a juíza descontou em quase todas as conversas "repetiu o que o sistema já tinha mandado" — a orientação antiga
+ * ("responda só algo curto") virava "Pronto! Pedido nº 15 alterado…" logo depois do "✅ Pronto! Pedido nº 15 alterado". Agora a
+ * IA não escreve nada sobre o passo, e o retorno leva `jaMandou` com o texto que saiu: o atendente tira da resposta o que só o
+ * repete (`tirarOEcoDoPasso`) e não manda nada quando não sobra nada.
+ */
+export const ORIENTACAO_JA_MANDOU =
+  'O Regem JÁ MANDOU a mensagem deste passo ao cliente: não escreva nada sobre ela (nem "Pronto", nem "Confere aí", nem o que mudou) — a sua resposta pode ficar vazia. Só escreva se o cliente perguntou outra coisa na mesma mensagem, e aí responda só a ela.';
+
 /** A recusa do registro sem a confirmação do cliente (mig 431): o que a IA diz e o que espera. */
 export const MENSAGEM_SEM_CONFIRMACAO =
   'O cliente ainda não confirmou este resumo: nada foi registrado. Diga só "Confere aí e me diz se posso registrar 👆" e espere ele tocar em "Pode registrar" (ou responder que sim). Se ele respondeu por áudio, peça para tocar no botão do resumo.';
@@ -1722,7 +1732,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'troco_da_mudanca',
         pergunta:
-          'A PERGUNTA DO TROCO DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: responda só algo curto, como "Me diz aí 👆".',
+          'A PERGUNTA DO TROCO DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder: 'mexer_no_pedido com acao = troco_da_mudanca e observacao = o valor (ex.: 100) ou "não preciso"',
       };
@@ -1734,7 +1744,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'confirmar_mudanca',
         pergunta:
-          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
+          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder:
           '"Pode alterar": mexer_no_pedido com acao = confirmar_mudanca; "Mudar o troco": acao = troco_da_mudanca sem valor (o Regem pergunta o troco); "Deixar como estava": acao = desistir_da_mudanca.',
@@ -1757,7 +1767,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = perguntaTroco ? 'pergunta do troco da mudança enviada' : 'conferência da mudança enviada';
     return enviado
-      ? { ok: true, feito, proximo }
+      ? { ok: true, feito, proximo, jaMandou: texto }
       : {
           ok: true,
           feito: `${feito.replace(' enviada', '')} pronta (não saiu por aqui)`,
@@ -1779,7 +1789,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     let proximo: Falta = {
       campo: 'confirmar_mudanca',
       pergunta:
-        'A CONFERÊNCIA DA MUDANÇA (COM O VALOR DO PIX) JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
+        'A CONFERÊNCIA DA MUDANÇA (COM O VALOR DO PIX) JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
       opcoes,
       comoResponder: '"Mandar o Pix": mexer_no_pedido com acao = confirmar_mudanca; "Deixar como estava": acao = desistir_da_mudanca.',
     };
@@ -1798,7 +1808,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (linhaDaTrava) proximo = { ...proximo, pergunta: `${proximo.pergunta} ${ORIENTACAO_DA_TRAVA}` };
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     return enviado
-      ? { ok: true, feito: 'conferência da mudança (com o Pix da diferença) enviada', proximo }
+      ? { ok: true, feito: 'conferência da mudança (com o Pix da diferença) enviada', proximo, jaMandou: texto }
       : {
           ok: true,
           feito: 'conferência da mudança (com o Pix da diferença) pronta (não saiu por aqui)',
@@ -1876,7 +1886,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ? `Pix de ${reais(pix.valor)} da taxa de entrega enviado: quando o pagamento cair, o Regem muda o pedido para entrega e avisa o cliente`
         : `Pix de ${reais(pix.valor)} do item novo enviado: quando o pagamento cair, o Regem põe o item no pedido e avisa o cliente`;
     return enviado
-      ? { ok: true, feito, orientacao: 'O Regem JÁ MANDOU o Pix (o aviso e o código) ao cliente. Não repita o código: responda só algo curto, como "É só pagar por aí 👆".' }
+      ? {
+          ok: true,
+          feito,
+          jaMandou: texto,
+          orientacao: 'O Regem JÁ MANDOU o Pix (o aviso e o código) ao cliente. Não repita o código nem o aviso: não escreva nada sobre ele (a sua resposta pode ficar vazia).',
+        }
       : {
           ok: true,
           feito: `${feito} (a mensagem não saiu por aqui)`,
@@ -2049,7 +2064,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ok: true,
       feito: pedida ? 'mudança pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'mudança feita no pedido',
       ...(enviado
-        ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+        ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
     };
   }
@@ -2115,7 +2130,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ok: true,
       feito: pedida ? 'forma de pagamento pedida ao servidor da loja (a decisão chega ao cliente por aqui)' : 'forma de pagamento mudada no pedido',
       ...(enviado
-        ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+        ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
     };
   }
@@ -2153,7 +2168,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ok: true,
         feito: 'Pix cancelado no banco: o pagamento agora é na entrega e o pedido foi para a loja',
         ...(enviado
-          ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+          ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
           : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
       };
     }
@@ -2182,7 +2197,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       motivo: r.situacao,
       feito: r.situacao === 'ja_pago' ? 'o Pix já tinha caído: o pedido segue pago' : r.situacao === 'cancelado' ? 'o pedido já estava cancelado pelo prazo do Pix' : 'o banco não confirmou o cancelamento do Pix: nada mudou e a equipe foi chamada',
       ...(enviado
-        ? { orientacao: 'O Regem JÁ MANDOU a mensagem ao cliente. Não repita: responda só algo curto, ou nada.' }
+        ? { jaMandou: texto, orientacao: ORIENTACAO_JA_MANDOU }
         : { mensagemParaOCliente: texto, orientacao: 'Mande ao cliente o texto de mensagemParaOCliente exatamente como veio.' }),
     };
   }
@@ -2384,7 +2399,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     return {
       ...r,
       ...(enviado
-        ? { proximo: { campo: 'cpf_na_nota', pergunta: 'A MENSAGEM DO CPF JÁ FOI ENVIADA pelo Regem. Não repita e NUNCA escreva o CPF: siga a conversa.' } }
+        ? {
+            jaMandou: extra ? `${texto}\n${extra}` : texto,
+            proximo: { campo: 'cpf_na_nota', pergunta: 'A MENSAGEM DO CPF JÁ FOI ENVIADA pelo Regem. Não repita e NUNCA escreva o CPF: siga a conversa.' },
+          }
         : { mensagemParaOCliente: extra ? `${texto}\n${extra}` : texto }),
     };
   }
@@ -2591,7 +2609,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'troco_da_mudanca',
         pergunta:
-          'A PERGUNTA DO TROCO JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: responda só algo curto, como "Me diz aí 👆".',
+          'A PERGUNTA DO TROCO JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a pergunta nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder: 'mexer_no_pedido com acao = troco_da_mudanca e observacao = o valor (ex.: 100) ou "não preciso"',
       };
@@ -2619,7 +2637,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       proximo = {
         campo: 'confirmar_mudanca',
         pergunta:
-          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".',
+          'A CONFERÊNCIA DA MUDANÇA JÁ FOI ENVIADA ao cliente pelo Regem, com os botões. Não repita a mudança nem ponha OPCOES: não escreva nada sobre ela (a sua resposta pode ficar vazia).',
         opcoes,
         comoResponder: comPix
           ? '"Mandar o Pix": mexer_no_pedido com acao = confirmar_mudanca (o Regem manda o código); "Deixar como estava": acao = desistir_da_mudanca.'
@@ -2638,7 +2656,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const enviado = await this.enviarAoCliente(ctx, texto, opcoes);
     const feito = novo.aguardaTroco ? 'pergunta do troco da forma de pagamento enviada' : 'conferência da forma de pagamento enviada';
     return enviado
-      ? { ok: true, feito, proximo }
+      ? { ok: true, feito, proximo, jaMandou: texto }
       : {
           ok: true,
           feito: `${feito.replace(' enviada', '')} pronta (não saiu por aqui)`,
@@ -3928,7 +3946,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return {
         campo: 'confirmar',
         pergunta: enviado
-          ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com o AVISO DE PEDIDO IGUAL (ele já fez um pedido igual há pouco) e os botões "Sim, quero os dois", "Não, foi repetido" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: responda só algo curto, como "Confere aí 👆".'
+          ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com o AVISO DE PEDIDO IGUAL (ele já fez um pedido igual há pouco) e os botões "Sim, quero os dois", "Não, foi repetido" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: não escreva nada sobre ele (a sua resposta pode ficar vazia) — só responda ao que o cliente perguntou de outro assunto.'
           : 'O pedido está completo e o cliente já fez um pedido igual há pouco: o Regem manda o resumo com a pergunta.',
         opcoes: OPCOES_DO_REPETIDO,
         comoResponder:
@@ -3937,7 +3955,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     return {
       campo: 'confirmar',
       pergunta: enviado
-        ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com os botões "Pode registrar", "Pôr observação" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: responda só algo curto, como "Confere aí e me diz se está tudo certo 👆".'
+        ? 'O RESUMO PARA CONFERIR JÁ FOI ENVIADO ao cliente pelo Regem, com os botões "Pode registrar", "Pôr observação" e "Quero mudar algo". Não repita o resumo nem ponha OPCOES: não escreva nada sobre ele (a sua resposta pode ficar vazia) — só responda ao que o cliente perguntou de outro assunto.'
         : 'O pedido está completo: o Regem manda o resumo para conferir com os botões.',
       opcoes: OPCOES_DA_CONFERENCIA,
       comoResponder:
@@ -4326,7 +4344,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     );
     const enviado = await this.enviarComBotoes(ctx, texto, opcoes);
     const visao = enviado
-      ? { ...calc.visao, proximo: this.passoDeConfirmar(true, !!igual), resumoEnviado: true, ...(igual ? { pedidoIgual: igual } : {}) }
+      ? { ...calc.visao, proximo: this.passoDeConfirmar(true, !!igual), resumoEnviado: true, jaMandou: texto, ...(igual ? { pedidoIgual: igual } : {}) }
       : {
           ...calc.visao,
           resumoEnviado: false,
@@ -4381,7 +4399,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ...recusa(
           'conferir',
           m.enviado
-            ? 'O cliente ainda não tinha recebido o resumo deste pedido: o Regem mandou agora, com os botões. Diga só "Confere aí 👆" e espere ele tocar em "Pode registrar".'
+            ? 'O cliente ainda não tinha recebido o resumo deste pedido: o Regem mandou agora, com os botões. Não escreva nada sobre ele (a sua resposta pode ficar vazia) e espere ele tocar em "Pode registrar".'
             : 'O cliente ainda não recebeu o resumo deste pedido: mande o resumoParaConferir e espere a confirmação.',
         ),
         pedido: m.visao,
@@ -4466,7 +4484,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         ...recusa(
           'repetido',
           m.enviado
-            ? 'O cliente já fez um pedido IGUAL há pouco: o Regem mandou agora o resumo com o aviso e a pergunta ("Sim, quero os dois" / "Não, foi repetido"). Nada foi registrado. Diga só "Confere aí 👆" e espere a resposta.'
+            ? 'O cliente já fez um pedido IGUAL há pouco: o Regem mandou agora o resumo com o aviso e a pergunta ("Sim, quero os dois" / "Não, foi repetido"). Nada foi registrado. Não escreva nada sobre ele (a sua resposta pode ficar vazia) e espere a resposta.'
             : 'O cliente já fez um pedido IGUAL há pouco: mande o resumoParaConferir exatamente como veio e espere a resposta. Nada foi registrado.',
         ),
         pedido: m.visao,
@@ -4502,10 +4520,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       resumoEnviado: enviado,
       // Se o resumo não saiu, o robô manda este texto como está.
       resumo: enviado ? null : resumo.texto,
+      // Q3 (o jeito): o que saiu, para o atendente tirar da resposta o que só repete o registro.
+      ...(enviado ? { jaMandou: resumo.texto } : {}),
       ...(pix ?? {}),
       orientacao:
         (enviado
-          ? 'O resumo JÁ FOI ENVIADO ao cliente por escrito. Não repita o resumo: responda curto, agradecendo.'
+          ? 'O pedido registrado JÁ FOI ENVIADO ao cliente por escrito (o número, os itens, o total e a situação): não repita nada dele — a sua resposta pode ficar vazia, ou só uma despedida curta que não repita (ex.: "Bom lanche! 🍔").'
           : 'Envie o resumo exatamente como veio.') + (pix?.orientacaoDoPix ? ` ${pix.orientacaoDoPix}` : ''),
     };
   }

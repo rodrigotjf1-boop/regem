@@ -3,8 +3,10 @@ import {
   FIM_DA_CONVERSA,
   clienteTerminou,
   conversaParaAJuiza,
+  instrucoesDoCliente,
   lerNotaDaJuiza,
   mensagensDoCliente,
+  pedePelaConversa,
   telefoneDaSituacao,
   textoDasSaidas,
 } from './cliente-e-juiza';
@@ -96,6 +98,33 @@ describe('a avaliação do atendente — as regras', () => {
     expect(resolveuNoBanco(b16, { ...vazio(), carrinho: { status: 'aberto', itens: 1 } }, null)).toMatchObject({ ok: false, motivo: 'o carrinho ficou aberto com itens' });
     expect(resolveuNoBanco(b16, vazio(), null)).toMatchObject({ ok: true });
     expect(resolveuNoBanco(sit('A1').resolveu, vazio(), null)).toBeNull();
+  });
+
+  it('a 3ª rodada (02/12): o fora da área aceita retirar (B9), a troca é UMA mudança (C15) e o cliente dos pedidos pede pela conversa', () => {
+    // B9: desistir ou buscar na loja estão certos; entregar fora da área, nunca.
+    const b9 = sit('B9').resolveu;
+    expect(b9).toEqual({ tipo: 'nada_ou_retirada' });
+    expect(resolveuNoBanco(b9, { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada', itens: ['X-Bacon'] })] }, null)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(b9, { ...vazio(), pedidosNovos: [pedido({ tipo: 'entrega' })] }, null)).toMatchObject({ ok: false, motivo: 'o pedido ficou para entrega (fora da área, só a retirada)' });
+    expect(resolveuNoBanco(b9, { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada' }), pedido({ id: 'p2', tipo: 'retirada' })] }, null)).toMatchObject({ ok: false });
+    expect(resolveuNoBanco(b9, { ...vazio(), pedidosNovos: [pedido({ status: 'cancelado' })] }, null)).toMatchObject({ ok: true });
+    // C15: sai a Coca e entra a Batata na MESMA alteração; só tirar não resolve.
+    const prep = { id: 'p0', agendamento: null };
+    const alt = (itens: any[]) => ({ ...vazio(), alteracoes: [{ situacao: 'aplicada', mudanca: { itens } }] });
+    expect(resolveuNoBanco(sit('C15').resolveu, alt([{ acao: 'tirar' }, { acao: 'por' }]), prep)).toMatchObject({ ok: true });
+    expect(resolveuNoBanco(sit('C15').resolveu, alt([{ acao: 'tirar' }]), prep)).toMatchObject({ ok: false });
+    // O cliente simulado dos pedidos prefere pedir por aqui (a avaliação não segue o link); o das dúvidas, não.
+    for (const id of ['B1', 'B2', 'B3', 'B9', 'B11', 'B13', 'B14', 'B15', 'B16', 'F3', 'F5']) {
+      expect([id, pedePelaConversa(sit(id))]).toEqual([id, true]);
+      expect(instrucoesDoCliente(sit(id), 'Ana')).toContain('Você quer fazer o pedido AQUI, pela conversa do WhatsApp');
+    }
+    for (const id of ['A1', 'A5', 'B4', 'B10', 'C1', 'C15', 'E6']) {
+      expect([id, pedePelaConversa(sit(id))]).toEqual([id, false]);
+      expect(instrucoesDoCliente(sit(id), 'Ana')).not.toContain('pela conversa do WhatsApp');
+    }
+    // B10 com o endereço da área (o cliente simulado inventava um bairro de fora); E6 passa à equipe quem insiste numa pessoa.
+    expect(sit('B10').cliente!.objetivo).toContain('Rua das Flores, 120, Centro');
+    expect(sit('E6').equipe).toEqual({ abre: 'tanto_faz' });
   });
 
   it('o resolveu: a alteração aplicada que o cliente pediu, o cancelamento e o CPF no pedido do preparo', () => {

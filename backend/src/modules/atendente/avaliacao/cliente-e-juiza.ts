@@ -44,6 +44,15 @@ export function textoDasSaidas(saidas: SaidaDaAvaliacao[]): string {
   return partes.join('\n').trim();
 }
 
+/**
+ * A situação em que o cliente FAZ O PEDIDO na conversa (a 3ª rodada, 02/12/2026 — B2 e B13: o atendente manda o link primeiro, a
+ * regra do dono, e o cliente simulado ia pelo link; a avaliação não segue o cardápio online e contava "nenhum pedido
+ * registrado"). Nessas, o cliente simulado é o que prefere pedir por aqui — o atendente monta o pedido quando o cliente pede.
+ */
+export function pedePelaConversa(s: SituacaoDaAvaliacao): boolean {
+  return ['pedido_registrado', 'carrinho_cancelado', 'nada_ou_retirada'].includes(s.resolveu.tipo) || s.preparo === 'pedido_repetido';
+}
+
 /** As instruções do cliente simulado para a situação (AV-3). */
 export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): string {
   const c = s.cliente!;
@@ -56,6 +65,9 @@ export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): strin
     'Regras:',
     '- Escreva SÓ a sua próxima mensagem, curta, como um cliente de verdade no WhatsApp (sem aspas, sem explicar, sem narrar).',
     '- Responda ao que o atendente perguntou. Quando ele mandar opções numeradas ou botões, responda com o texto da opção que serve ao seu objetivo (por exemplo "Pode registrar").',
+    ...(pedePelaConversa(s)
+      ? ['- Você quer fazer o pedido AQUI, pela conversa do WhatsApp, sem abrir o link do cardápio: se o atendente mandar o link, diga que prefere pedir por aqui.']
+      : []),
     '- Fique no seu objetivo. Se perguntarem algo que ele não diz, responda de um jeito simples e plausível.',
     `- Quando o objetivo foi atingido (o atendente confirmou o que você queria), ou quando ele disse que chamou alguém da equipe, responda só: ${FIM_DA_CONVERSA}`,
     '- Nunca diga que é uma IA, um teste ou uma simulação.',

@@ -8,6 +8,7 @@ import {
   chamadoDaFalha,
   chaveDaMemoria,
   conferirResposta,
+  dicaDaConfirmacaoDaMudanca,
   dicaDoNumeroDoMenu,
   empresasDoAtendente,
   esforcoDoAtendente,
@@ -21,6 +22,8 @@ import {
   separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
+  textoQueOSistemaMandou,
+  tirarOEcoDoPasso,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -63,6 +66,81 @@ describe('o número sozinho depois de um menu (B10 da avaliação, 02/12/2026)',
   it('vale a ÚLTIMA linha OPCOES da resposta, sem a marcação do WhatsApp', () => {
     const r = { ...comMenu(), resposta: 'OPCOES: A | B\ntexto\nOPCOES: *Entrega* | _Retirar na loja_' };
     expect(dicaDoNumeroDoMenu('2', r, agora)).toContain('"Retirar na loja"');
+  });
+});
+
+// A 3ª rodada da avaliação (02/12/2026) — as falas e as mensagens do Regem são as da rodada, como saíram.
+describe('o "Pode registrar" na conferência da MUDANÇA (C7 da 3ª rodada)', () => {
+  const comConferencia = (extra: Record<string, unknown> = {}) => ({
+    pedidoFeito: { numero: '15', mudancaEmConferencia: { mudanca: ['📍 Rua das Flores, 120 · Centro → Rua Ipê, 45 · Jardim América'], ...extra } },
+  });
+
+  it('um sim claro com a mudança esperando vai à IA como o "Pode alterar"', () => {
+    for (const t of ['Pode registrar', 'pode alterar', '1', '1) Pode alterar', 'sim', 'Sim, pode alterar', 'ok', 'confirmo'])
+      expect([t, dicaDaConfirmacaoDaMudanca(t, comConferencia())]).toEqual([t, expect.stringContaining('acao = confirmar_mudanca')]);
+  });
+
+  it('nada quando não é um sim, quando a mudança espera o troco ou o endereço, com pedido sendo montado ou sem mudança', () => {
+    for (const t of ['tira a cebola', '2', 'deixa como estava', 'sim, mas sem cebola']) expect([t, dicaDaConfirmacaoDaMudanca(t, comConferencia())]).toEqual([t, '']);
+    expect(dicaDaConfirmacaoDaMudanca('sim', comConferencia({ esperandoOTroco: true }))).toBe('');
+    expect(dicaDaConfirmacaoDaMudanca('sim', comConferencia({ esperandoOEndereco: true }))).toBe('');
+    expect(dicaDaConfirmacaoDaMudanca('sim', { ...comConferencia(), emCurso: true })).toBe('');
+    expect(dicaDaConfirmacaoDaMudanca('Pode registrar', { pedidoFeito: { numero: '15' } })).toBe('');
+    expect(dicaDaConfirmacaoDaMudanca('Pode registrar', null)).toBe('');
+  });
+});
+
+describe('o eco do passo que o Regem já mandou (Q3, o jeito — a 3ª rodada)', () => {
+  const RESUMO =
+    '🧾 *Confere o seu pedido:*\n\n*1x X-Bacon* — R$ 25,90\n\nSubtotal: R$ 25,90\n💰 *Total: R$ 25,90*\n\n🏪 *Retirada na loja*\n\n💳 *Pagamento*\nCartão na retirada (maquininha)\n\nEstá tudo certo? 👇';
+  const REGISTRO =
+    '✅ *Pedido nº 17 registrado!*\nObrigado, Marcos!\n\n🧾 *Itens*\n*1x X-Bacon* — R$ 25,90\n\nSubtotal: R$ 25,90\n💰 *Total: R$ 25,90*\n\n🏪 *Retirada na loja*\n\n💳 *Pagamento*\nCartão na retirada (maquininha)\n\n👨‍🍳 *Seu pedido foi aceito e já está em produção!*';
+  const CONFERENCIA_DA_MUDANCA =
+    'Mudança no pedido nº 15\n📍 Rua das Flores, 120 · Centro → Rua Ipê, 45 · Jardim América (casa com portão verde)\nEntrega: R$ 5,00 → R$ 7,00\nTotal: R$ 36,90 → R$ 38,90\nTroco para R$ 100,00 (continua)\n\nConfere a mudança 👇\n\n⏸ Pedi para a cozinha segurar o seu pedido enquanto você confere (até 21:17).';
+  const FEITO = '✅ Pronto! Pedido nº 23 alterado.\nTotal: R$ 30,90 · troco para R$ 100,00.';
+
+  it('B9: depois do resumo, "Anotado… o total… Confere o resumo que mandei" não sai nada', () => {
+    const ia = 'Anotado, Marcos 👍 Pagamento no cartão, na maquininha da retirada. O total fica *R$ 25,90*, só o X-Bacon.\n\nConfere o resumo que mandei aí e me diz se está tudo certo 👆';
+    expect(tirarOEcoDoPasso(ia, [RESUMO])).toBe('');
+  });
+
+  it('B9 e F5: depois do registro, o "Pronto! Pedido nº … registrado" e o "Obrigado" saem; a despedida que não repete fica', () => {
+    expect(tirarOEcoDoPasso('Pronto, Marcos! Pedido nº 17 registrado 🎉 Ele já está aceito e em produção. Te esperamos na retirada.', [REGISTRO])).toBe(
+      'Te esperamos na retirada.',
+    );
+    expect(tirarOEcoDoPasso('Pronto! Pedido nº 17 registrado 🎉 Ele já foi aceito e está em produção. Obrigado, Marcos!', [REGISTRO])).toBe('');
+  });
+
+  it('C7: depois da conferência da mudança, "Anotado, casa com portão verde. Confere aí no resumo…" não sai nada (as palavras já estão nela)', () => {
+    expect(tirarOEcoDoPasso('Anotado, casa com portão verde. Confere aí no resumo que mandei e me diz se está certo 👆', [CONFERENCIA_DA_MUDANCA])).toBe('');
+  });
+
+  it('C15: depois do feito, o "a batata entrou no lugar" (que nem estava na mudança) não sai', () => {
+    expect(tirarOEcoDoPasso('Pronto, Carlos! A Coca saiu e a batata entrou no lugar 🍟', [FEITO])).toBe('');
+  });
+
+  it('o que a resposta tem de NOVO fica: a resposta a outra pergunta e a reação; a linha OPCOES sai (as opções do passo já foram)', () => {
+    expect(tirarOEcoDoPasso('Confere aí 👆\nA retirada fica pronta em uns 15 minutos.', [RESUMO])).toBe('A retirada fica pronta em uns 15 minutos.');
+    expect(tirarOEcoDoPasso('REACAO: 👍\nConfere aí 👆\nOPCOES: Pode registrar | Quero mudar algo', [RESUMO])).toBe('REACAO: 👍');
+    expect(tirarOEcoDoPasso('Bom lanche! 🍔', [REGISTRO])).toBe('Bom lanche! 🍔');
+  });
+
+  it('sem mensagem do passo, a resposta fica como veio', () => {
+    const ia = 'Pronto! Confere aí 👆\nOPCOES: A | B';
+    expect(tirarOEcoDoPasso(ia, [])).toBe(ia);
+  });
+
+  it('o texto que o Regem mandou vem no retorno da ferramenta (`jaMandou`, o resumo dentro de `pedido`)', () => {
+    expect(textoQueOSistemaMandou({ ok: true, jaMandou: FEITO })).toBe(FEITO);
+    expect(textoQueOSistemaMandou({ ok: true, pedido: { resumoEnviado: true, jaMandou: RESUMO } })).toBe(RESUMO);
+    expect(textoQueOSistemaMandou({ ok: true, jaMandou: '  ' })).toBeNull();
+    expect(textoQueOSistemaMandou({ ok: true, resumoEnviado: true })).toBeNull();
+    expect(textoQueOSistemaMandou(undefined)).toBeNull();
+  });
+
+  it('com a mensagem do passo enviada, a resposta sem texto é a certa — não vazia, sem tentar de novo', () => {
+    expect(conferirResposta({ texto: '', usouFerramenta: true, emCurso: true, tentativa: 0, oSistemaMandou: true })).toEqual({ vazia: false, tentarDeNovo: false, motivo: null });
+    expect(conferirResposta({ texto: '', usouFerramenta: true, emCurso: true, tentativa: 0, oSistemaMandou: false })).toMatchObject({ vazia: true, motivo: 'vazia' });
   });
 });
 

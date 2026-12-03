@@ -580,6 +580,17 @@ export function opcoesDePagamento(menu: any, tipo: 'entrega' | 'retirada' | null
   return r;
 }
 
+/**
+ * AS FORMAS DE PAGAR DE CADA TIPO para o atendente responder "aceita cartão na retirada?" (a 3ª rodada da avaliação,
+ * 02/12/2026 — B2: o consultar_loja trazia só os códigos crus do cardápio, `pagamentos: ['entrega', 'vr']`, e o atendente disse
+ * "não consigo confirmar daqui" e passou à equipe). As MESMAS opções do fechamento do pedido (`opcoesDePagamento`), com o
+ * detalhe: "Cartão na retirada — débito ou crédito na maquininha".
+ */
+export function formasDePagarPorTipo(menu: any): { entrega: string[]; retirada: string[] } {
+  const de = (tipo: 'entrega' | 'retirada') => opcoesDePagamento(menu, tipo).map((o) => opcaoComDetalhe(o.titulo, o.detalhe));
+  return { entrega: de('entrega'), retirada: de('retirada') };
+}
+
 /** A forma do cardápio pelo que o cliente disse ("dinheiro", "cartão na entrega", "pix na entrega", o botão tocado). */
 export function acharForma(
   menu: any,

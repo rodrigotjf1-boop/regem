@@ -56,6 +56,30 @@ describe('instruções do robô', () => {
     expect(f2).not.toContain('O Pix agora e devolver o que já foi pago são com a equipe');
   });
 
+  // .f57 (02/12/2026) — a 3ª rodada da avaliação (Q3, o jeito): nada de eco depois da mensagem do passo; a troca é UMA mudança.
+  it('.f57: depois do resumo, do registro e da mudança a IA não escreve o eco; "tira a coca e põe uma batata" é UMA troca', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-02.f57').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    // As instruções não PEDEM mais o eco que a juíza descontava.
+    expect(f2).not.toContain('diga só algo curto, como "Confere aí e me diz se está tudo certo 👆"');
+    expect(f2).not.toContain('responda curto, sem repetir, "Pronto! Pedido nº X registrado 🎉"');
+    expect(f2).not.toContain('diga só algo curto, como "Confere aí 👆", e siga o proximo');
+    expect(f2).toContain('a sua resposta pode ficar vazia — o resumo já pergunta se está tudo certo');
+    expect(f2).toContain('não repita nada disso ("Pronto! Pedido nº X registrado", "aceito e em produção")');
+    // C15: a troca de produto é UMA mudança; o exemplo de "mais de uma" é outro.
+    expect(f2).toContain('"Tira a coca e põe uma batata no lugar", "troca a coca por guaraná": é UMA troca');
+    expect(f2).not.toContain('MAIS DE UMA MUDANÇA ("tira a coca e põe uma batata"');
+    expect(f2).toContain('A seguinte só está feita quando o sistema mandar o "Pronto" dela');
+    // C7: qualquer sim claro à conferência da mudança.
+    expect(f2).toContain('"pode registrar", "confirmo" — qualquer sim claro à conferência da mudança');
+    // A4, B2, E6, F5.
+    expect(f2).toContain('Ele conta da ENTRADA do pedido (quando é registrado), já com o preparo');
+    expect(f2).toContain('as formasDePagar de atende.entrega e de atende.retirada');
+    expect(f2).toContain('Nunca ofereça a equipe para "confirmar" o que o sistema já respondeu');
+    expect(f2).toContain('acao = concluir direto, sem perguntar do adicional');
+    expect(f2).toContain('Se o cliente JÁ DISSE a forma na conversa');
+  });
+
   // .f56 (02/12/2026) — a 2ª rodada da avaliação (B9): fora da área nunca oferece a equipe para "confirmar" a área.
   it('.f56: FORA DA ÁREA no fluxo 2 — a retirada ou outro endereço, nunca a equipe para confirmar a área', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-02.f56').toBe(true);
@@ -862,9 +886,10 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
   });
 
   it('o resumo para conferir e o final saem pelo sistema: o robô não escreve outro nem põe botões; a observação do pedido', () => {
-    expect(texto).toContain('NÃO escreva outro resumo e NÃO ponha OPCOES nessa resposta');
-    expect(texto).toContain('O sistema manda o resumo final por escrito');
-    expect(texto).toContain('sem repetir');
+    // .f57: além de não escrever outro resumo nem pôr botões, não escreve nada SOBRE ele (o eco que a juíza descontava).
+    expect(texto).toContain('NÃO escreva outro resumo, NÃO ponha OPCOES e não escreva nada sobre ele');
+    expect(texto).toContain('O sistema manda o pedido registrado por escrito');
+    expect(texto).toContain('não repita nada disso');
     expect(texto).toContain('acao = observacao_do_pedido');
     expect(texto).toContain('Nunca registre sem o cliente confirmar o resumo');
   });

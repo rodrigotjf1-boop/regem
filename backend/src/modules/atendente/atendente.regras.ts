@@ -1,6 +1,7 @@
 import { ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoDirect, ehChaveDoMessenger } from '../../common/conversa-do-robo';
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
 import { esconderDocumentosNoTexto } from '../../common/documento-no-texto';
+import { ehConfirmacaoDoResumo } from '../cardapio/robo-resumo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -295,6 +296,117 @@ function opcoesDaLinhaOpcoes(resposta: unknown): string[] {
     .slice(0, 10);
 }
 
+/**
+ * O "PODE REGISTRAR" NA CONFERÊNCIA DA MUDANÇA (a 3ª rodada da avaliação, 02/12/2026 — C7): o Regem mandou a conferência da
+ * troca do endereço com "Pode alterar", o cliente respondeu "Pode registrar" e o atendente disse "não encontrei um pedido novo
+ * em montagem" e perguntou de novo. Com a mudança esperando o sim (`pedidoFeito.mudancaEmConferencia`, sem pergunta do troco
+ * ou do endereço pendente) e nenhum pedido sendo montado, um sim claro — os mesmos da confirmação do resumo
+ * (`ehConfirmacaoDoResumo`: "pode registrar", "sim", "1", "ok"…) ou "pode alterar" — vai à IA com a dica de que é o "Pode
+ * alterar". Fora disso, nada (o "sim" pode ser a outra pergunta).
+ */
+export function dicaDaConfirmacaoDaMudanca(texto: unknown, contexto: any): string {
+  const conferencia = contexto?.pedidoFeito?.mudancaEmConferencia;
+  if (!conferencia || conferencia.esperandoOTroco || conferencia.esperandoOEndereco || contexto?.emCurso) return '';
+  const t = String(texto ?? '');
+  const podeAlterar = /^\s*(?:1\s*[).:-]?\s*)?(?:sim,?\s*)?pode\s+alterar\b[\s!.]*$/i.test(t);
+  if (!podeAlterar && !ehConfirmacaoDoResumo(t)) return '';
+  return '[o cliente confirmou a mudança que está em conferência (pedidoFeito.mudancaEmConferencia): é o "Pode alterar" — mexer_no_pedido com acao = confirmar_mudanca]';
+}
+
+// ───────────────── a resposta depois da mensagem do passo (Q3, o jeito — 02/12/2026) ─────────────────
+
+/**
+ * O texto que o Regem JÁ MANDOU ao cliente nesta ferramenta (`jaMandou` — o resumo para conferir, que vem dentro de `pedido`,
+ * o pedido registrado, a conferência e o feito da mudança, o Pix, o CPF), ou null.
+ */
+export function textoQueOSistemaMandou(dados: any): string | null {
+  const t = typeof dados?.jaMandou === 'string' ? dados.jaMandou : typeof dados?.pedido?.jaMandou === 'string' ? dados.pedido.jaMandou : '';
+  return t.trim() ? t : null;
+}
+
+/** As palavras que contam para dizer se uma frase repete a mensagem (sem acento, minúsculas, de 3 letras ou mais). */
+const PALAVRAS_QUE_NAO_CONTAM = new Set(
+  'que com sem para pra por pro dos das nos nas num numa uma uns umas ele ela eles elas seu sua seus suas meu minha voce esta este isso isto aqui ali tambem mais muito bem sim nao vai vou foi ser sao tem ter ja entao agora qualquer coisa'.split(' '),
+);
+function palavrasDaFrase(s: string): string[] {
+  return String(s ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((p) => p.length >= 3 && !PALAVRAS_QUE_NAO_CONTAM.has(p));
+}
+
+/** A frase que fala do PRÓPRIO passo — o resumo, a conferência, o registro, o que mudou, os valores (o passo já traz). */
+const FALA_DO_PASSO: RegExp[] = [
+  /\bconfer[ea]\b|\bconfer[eê]ncia\b|\bresumo\b/i,
+  /\b(?:mandei|enviei|foi enviad[oa]|j[aá] mandou)\b/i,
+  /\b(?:registrad|alterad)[oa]s?\b|\bem produ[cç][aã]o\b/i,
+  /\b(?:sa[ií]u|sa[ií]ram|entrou|entraram|tirei|coloquei|troquei|trocad[oa]s?|tirad[oa]s?|colocad[oa]s?)\b/i,
+  /R\$\s*\d/,
+];
+/** A frase que só confirma ("Pronto, Roberto!", "Anotado 👍", "Obrigado!"), sem mais nada. */
+const SO_CONFIRMA =
+  /^(?:pronto|anotad[oa]|cert[oa]|certinho|combinado|perfeito|beleza|ok|okay|feito|show|[oó]timo|maravilha|obrigad[oa]|valeu|tudo certo|prontinho)\b[\s,.!]*(?:[\p{L}]+)?[\s,.!]*$/iu;
+const SINAIS = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}*_~]/gu;
+
+/**
+ * As frases de uma linha: depois de ".", "!", "?" e "…" e também depois de um emoji seguido de maiúscula ("registrado 🎉 Ele já
+ * está…" — o modelo separa frases com emoji). O emoji solto ("Bom lanche! 🍔") fica com a frase de antes.
+ */
+function frasesDaLinha(linha: string): string[] {
+  const partes = linha.split(/(?<=[.!?…])\s+|(?<=\p{Extended_Pictographic}\u{FE0F}?)\s+(?=\p{Lu})/u).filter((f) => f.trim());
+  const frases: string[] = [];
+  for (const p of partes) {
+    if (frases.length && !/[\p{L}\p{N}]/u.test(p)) frases[frases.length - 1] += ` ${p}`;
+    else frases.push(p);
+  }
+  return frases;
+}
+
+/**
+ * O QUE A RESPOSTA SÓ REPETE DO PASSO (Q3 do `docs/plano-atendente-qualidade.md`, o jeito — a 3ª rodada da avaliação,
+ * 02/12/2026): a juíza descontou em quase todas as conversas "repetiu o que o sistema já tinha mandado" — "Confere aí o resumo
+ * que mandei 👆" logo depois do resumo com "Está tudo certo? 👇", "Pronto! Pedido nº 21 registrado 🎉 Já está aceito e em
+ * produção" logo depois do "✅ Pedido nº 21 registrado! … aceito e já está em produção" — e, no C15, "a batata entrou no lugar"
+ * de uma mudança que só tirou a Coca. Com a mensagem do passo já enviada (`mandados`), cada frase da resposta sai quando: fala
+ * do próprio passo (`FALA_DO_PASSO`), só confirma (`SO_CONFIRMA`), não tem palavra nenhuma (só emoji), ou 60% ou mais das
+ * palavras dela já estão na mensagem do passo ("Anotado, casa com portão verde" depois da conferência que mostra "(casa com
+ * portão verde)"). A linha OPCOES também sai (as opções do passo já foram); a REACAO fica. O que sobra é o que a resposta tinha
+ * de novo — a resposta a outra pergunta, uma despedida —, ou nada.
+ */
+export function tirarOEcoDoPasso(texto: string, mandados: string[]): string {
+  if (!mandados.length) return texto;
+  const doPasso = new Set(palavrasDaFrase(mandados.join('\n')));
+  const ehEco = (frase: string): boolean => {
+    const limpa = frase.replace(SINAIS, '').replace(/\s+/g, ' ').trim();
+    if (!limpa) return true;
+    if (FALA_DO_PASSO.some((re) => re.test(limpa)) || SO_CONFIRMA.test(limpa)) return true;
+    const ps = palavrasDaFrase(limpa);
+    if (!ps.length) return true;
+    return ps.filter((p) => doPasso.has(p)).length / ps.length >= 0.6;
+  };
+  const linhas: string[] = [];
+  for (const linha of String(texto ?? '').split('\n')) {
+    if (OPC.test(linha)) continue;
+    if (REA.test(linha)) {
+      linhas.push(linha);
+      continue;
+    }
+    linhas.push(
+      frasesDaLinha(linha)
+        .filter((f) => !ehEco(f))
+        .join(' ')
+        .trim(),
+    );
+  }
+  return linhas
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /** As ferramentas que só leem (as outras mudam o pedido ou chamam a equipe). Vale para rodar junto e para a memória. */
 export const SO_LEEM = new Set(['consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'ver_pedido', 'promocoes_da_loja', 'link_personalizado']);
 
@@ -337,15 +449,16 @@ export type MotivoDeTentarDeNovo = 'vazia' | 'sem_ferramenta' | 'opcoes_sem_ferr
 /**
  * O nó "Confere a resposta" (2.9.2). Tenta de novo, UMA vez, quando a resposta veio VAZIA, quando há pedido sendo montado
  * e a resposta não usou ferramenta (ERR-663), ou quando oferece OPÇÕES sem ter consultado nada. A segunda tentativa nunca
- * tenta de novo.
+ * tenta de novo. Q3 (o jeito, 02/12/2026): com a mensagem do passo já enviada pelo Regem nesta resposta (`oSistemaMandou`), a
+ * resposta sem texto é a CERTA — o cliente já recebeu o que precisava —, não vazia.
  */
-export function conferirResposta(r: { texto: string; usouFerramenta: boolean; emCurso: boolean; tentativa: number }): {
+export function conferirResposta(r: { texto: string; usouFerramenta: boolean; emCurso: boolean; tentativa: number; oSistemaMandou?: boolean }): {
   vazia: boolean;
   tentarDeNovo: boolean;
   motivo: MotivoDeTentarDeNovo | null;
 } {
   const texto = String(r.texto ?? '').trim();
-  const vazia = !texto;
+  const vazia = !texto && !r.oSistemaMandou;
   const ofereceOpcoes = /(^|\n)[ \t]*OPCOES[ \t]*:/i.test(texto);
   let motivo: MotivoDeTentarDeNovo | null = null;
   if (vazia) motivo = 'vazia';

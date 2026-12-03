@@ -203,6 +203,30 @@ export class RoboRespostaService {
   }
 
   /**
+   * A VEZ DO ROBÔ QUE TERMINA SEM MENSAGEM (Q3 do `docs/plano-atendente-qualidade.md`, o jeito — 02/12/2026): o Regem já mandou
+   * a mensagem do passo (o resumo, o registro, a conferência ou o feito da mudança) e a resposta da IA só a repetia. Faz o que o
+   * caminho "nada para enviar" do `responderDoRegem` faz — para o "digitando" e solta o que o cliente mandou enquanto a resposta
+   * era preparada (`fimDaResposta` sem responder: vai de novo ao robô) —, sem lançar. Teste, chat do iFood/99, comentário,
+   * Messenger e Direct não têm presença nem resposta em andamento: nada a fazer. Nunca lança.
+   */
+  async encerrarSemTexto(p: { instancia?: unknown; phoneNumberId?: unknown; para?: unknown }): Promise<void> {
+    try {
+      const chaves = [p?.instancia, p?.para];
+      if (chaves.some((c) => ehChaveDeTeste(c) || ehChaveDoChat(c) || ehChaveDoComentario(c) || ehChaveDoMessenger(c) || ehChaveDoDirect(c))) return;
+      const para = soDigitos(p?.para);
+      if (!para) return;
+      const instancia = String(p?.instancia ?? '').trim() || undefined;
+      const phoneNumberId = String(p?.phoneNumberId ?? '').trim() || undefined;
+      const loja = await this.evolution.lojaDoRobo(instancia, phoneNumberId);
+      if (!loja) return;
+      pararDigitando(loja.tenantId, para);
+      fimDaResposta(loja.tenantId, para, false);
+    } catch (e: any) {
+      this.logger.warn(`a vez sem texto não encerrou (o "digitando" para sozinho): ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * A MESMA porta, chamada pelo próprio Regem (a mensagem pronta da pausa dos pedidos, F3 — `pausa-no-atendimento.ts`):
    * sem a senha (quem chama está aqui dentro), com o mesmo roteamento por canal e as mesmas travas (robô ligado, conversa
    * não assumida por uma pessoa).

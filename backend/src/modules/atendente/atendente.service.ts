@@ -22,6 +22,7 @@ import {
   esforcoDoAtendente,
   mensagemDeFalha,
   mensagensDaMemoria,
+  dicaDaConfirmacaoDaMudanca,
   dicaDoNumeroDoMenu,
   modeloDoAtendente,
   perguntaDoAudio,
@@ -32,6 +33,8 @@ import {
   simultaneasDoAtendente,
   sistemaDaConversa,
   SO_LEEM,
+  textoQueOSistemaMandou,
+  tirarOEcoDoPasso,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
 import { AtendenteFerramentasService } from './atendente-ferramentas.service';
@@ -285,7 +288,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const memoria = mensagensDaMemoria(vezes);
     // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
     const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
-    const comDica = dicaDoNumero ? `${pergunta}\n${dicaDoNumero}` : pergunta;
+    // O "Pode registrar" (ou "sim", "1") com a conferência da MUDANÇA aberta é o "Pode alterar" (C7 da avaliação, 02/12/2026).
+    const dicaDaMudanca = veioDeAudio ? '' : dicaDaConfirmacaoDaMudanca(lida.pergunta, contexto);
+    const dicas = [dicaDoNumero, dicaDaMudanca].filter(Boolean).join('\n');
+    const comDica = dicas ? `${pergunta}\n${dicas}` : pergunta;
     const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
 
     // 3. O laço, com a trava do 2.9.2. A5: o esforço pelo momento — médio com um pedido sendo montado, baixo no resto.
@@ -299,12 +305,18 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // no começo desta resposta (a mesma consulta) enquanto nada mudou o pedido. Depois de uma ação (mexer, definir, registrar,
     // cancelar) ou de o cliente escrever no meio, ele consulta de novo.
     let contextoVale = contexto != null;
+    // Q3 (o jeito, 02/12/2026): o que o Regem JÁ MANDOU ao cliente nesta resposta (o resumo, o registro, a conferência ou o
+    // feito da mudança, o Pix) — a resposta da IA perde o que só repete isso, e pode não sair nada.
+    const mandados: string[] = [];
     const portas = {
       pedir: opcoes.pedir ?? ((p: any) => this.ia.pedir(tenantId, p)),
       executar: async (nome: string, entrada: unknown) => {
         if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
         if (!SO_LEEM.has(nome)) contextoVale = false;
-        return this.ferramentas.executar(nome, entrada, c);
+        const feito = await this.ferramentas.executar(nome, entrada, c);
+        const mandado = textoQueOSistemaMandou(feito?.dados);
+        if (mandado) mandados.push(mandado);
+        return feito;
       },
       modelo,
       esforco,
@@ -329,7 +341,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let trava: string | null = null;
     let falha: string | null = r.motivo === 'falha_da_ia' || r.motivo === 'nao_fechou' || r.motivo === 'sem_prazo' ? r.motivo : null;
     if (!falha) {
-      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta, emCurso, tentativa: 0 });
+      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta, emCurso, tentativa: 0, oSistemaMandou: mandados.length > 0 });
       if (conf.tentarDeNovo) {
         trava = conf.motivo;
         // A 2ª tentativa leva também o que chegou no meio da 1ª (já tirado da fila: senão, se perderia).
@@ -342,7 +354,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         r = r2;
         if (r2.motivo === 'falha_da_ia' || r2.motivo === 'nao_fechou' || r2.motivo === 'sem_prazo') falha = r2.motivo;
         // A segunda nunca tenta de novo: vazia → o caminho de falha; sem ferramenta → a resposta segue.
-        else if (conferirResposta({ texto: textoDe(r2), usouFerramenta: r2.usouFerramenta, emCurso, tentativa: 1 }).vazia) falha = 'vazia';
+        else if (conferirResposta({ texto: textoDe(r2), usouFerramenta: r2.usouFerramenta, emCurso, tentativa: 1, oSistemaMandou: mandados.length > 0 }).vazia) falha = 'vazia';
       } else if (conf.vazia) {
         falha = 'vazia';
       }
@@ -351,14 +363,21 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // 4. A resposta (UMA chamada ao `responder`). Com o que chegou no meio, a resposta cita a ÚLTIMA mensagem do cliente.
     const msgDaResposta = chegaram.ids.length ? { ...msg, mensagemIds: [...idsDaMensagem(msg), ...chegaram.ids] } : msg;
     const perguntaDaVez = [pergunta, ...chegaram.textos].join('\n');
+    // Q3: com a mensagem do passo já enviada, a resposta perde o que só a repete. Na conversa por áudio fica como veio (a voz
+    // diz que o resumo foi por escrito).
+    const respostaDaIa = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(textoDe(r), mandados) : textoDe(r);
+    const soOPasso = !falha && mandados.length > 0 && !respostaDaIa.trim();
     let msVoz: number | null = null;
     let falou = false;
     const t4 = Date.now();
     try {
       if (falha) {
         await this.caminhoDeFalha(msgDaResposta);
+      } else if (soOPasso) {
+        // Nada de novo para dizer: o cliente já recebeu a mensagem do passo. Só encerra a vez (o "digitando" e o que chegou).
+        await this.ferramentas.encerrarSemTexto({ instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de });
       } else {
-        const prep = prepararResposta({ bruto: textoDe(r), msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
+        const prep = prepararResposta({ bruto: respostaDaIa, msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });
         let audioBase64: string | null = null;
         if (prep.falar) {
           // "Gravando…" enquanto a voz sai (Q7, 30/11/2026 — na loja por QR; a API oficial só tem o "digitando").
@@ -404,13 +423,16 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       chegaramNoMeio: chegaram.textos.length,
       retomada: !!opcoes.retomada,
     };
-    if (!falha) await this.memoria.guardar(tenantId, conversa, { pergunta: perguntaDaVez, resposta: textoDe(r), consultas }, trilha);
+    // A memória guarda o que o cliente VIU da IA (a frase que repetia o passo nunca saiu). Sem texto, "👆" — a mensagem do passo,
+    // logo acima, foi a resposta (a vez sem resposta sumiria da memória, e com ela a fala do cliente).
+    if (!falha) await this.memoria.guardar(tenantId, conversa, { pergunta: perguntaDaVez, resposta: soOPasso ? '👆' : respostaDaIa, consultas }, trilha);
     this.logger.log(
       `resposta em ${(trilha.ms / 1000).toFixed(1)} s (empresa ${tenantId.slice(0, 8)}; instruções ${msInstrucoes} ms, contexto ${msContexto} ms` +
         `${trilha.msAudio != null ? `, áudio ${trilha.msAudio} ms` : ''}; IA ${trilha.chamadas}× [${trilha.msDaIa.join(', ')}] ms, cache lido ${trilha.tokensCacheLeitura}/${trilha.tokensEntrada + trilha.tokensCacheEscrita + trilha.tokensCacheLeitura} tokens` +
         `; ferramentas ${trilha.ferramentas.map((f) => `${f.nome}${f.ok ? '' : '!'} ${f.ms}`).join(', ') || 'nenhuma'}` +
         `${msVoz != null ? `; voz ${msVoz} ms` : ''}${chegaram.textos.length ? `; chegaram no meio ${chegaram.textos.length}` : ''}` +
-        `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''})`,
+        `${opcoes.retomada ? '; RETOMADA' : ''}${trava ? `; trava ${trava}` : ''}${falha ? `; FALHA ${falha}` : ''}` +
+        `${soOPasso ? '; só a mensagem do passo' : mandados.length && respostaDaIa !== textoDe(r) ? '; eco do passo tirado' : ''})`,
     );
     return trilha;
   }
