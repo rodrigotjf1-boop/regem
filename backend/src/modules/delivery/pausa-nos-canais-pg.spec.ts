@@ -7,10 +7,11 @@ import * as schema from '../../db/schema';
 import { cifrar } from '../../common/cifra-segredo';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { idPausaDoCanal } from '../../common/id-deterministico';
+import { lojaDa99NaMarca, marcaDa99, VINCULO_DA_99_MUDOU_NA_PAUSA, VINCULO_DA_99_MUDOU_NA_REABERTURA } from '../../common/pausa-do-canal';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { OrzuniPausaService } from '../orzuni/orzuni-pausa.service';
 import { PausaDoCanalService } from './pausa-do-canal.service';
-import { PausaNosCanaisService } from './pausa-nos-canais.service';
+import { NAO_LI_A_99, NAO_LI_O_IFOOD, PausaNosCanaisService } from './pausa-nos-canais.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -37,6 +38,10 @@ const ENV = {
   FOOD99_APP_SECRET: 'segredo-99-teste',
 };
 const SET_STATUS = 'https://openapi.99food.com/v1/shop/shop/setStatus';
+// O "Conectar com 99Food" do gestor (`Food99Service.conectar`): o link de autorização da doc ("Get Authorization URL").
+const GET_URL = 'https://openapi.99food.com/v1/auth/authorizationpage/getUrl';
+/** A marca da pausa aplicada na 99: o `pause_time` e a loja da 99 onde ficou (INT-R1-45). */
+const marca = (shop: string, pauseTime: number) => marcaDa99(pauseTime, lojaDa99NaMarca(shop));
 
 descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
   const pool = new Pool({ connectionString: URL_PG });
@@ -107,6 +112,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
         corpos99.push(corpo);
         return json(200, resposta99(corpo));
       }
+      if (String(url) === GET_URL) return json(200, { errno: 0, errmsg: 'ok', data: { url: 'https://page.99food.test/autorizar' } });
       throw new Error(`endereço inesperado no teste: ${String(url)}`);
     }) as typeof fetch;
   });
@@ -137,17 +143,19 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
   });
 
   /** Uma empresa com cardápio; a 99 (da empresa toda) e o iFood pelo Orzuni (ligação da 1ª loja) quando pedidos. */
-  async function loja(o: { com99?: boolean; comIfood?: boolean; lojas?: number; direito?: boolean } = {}) {
+  async function loja(o: { com99?: boolean; comIfood?: boolean; lojas?: number; direito?: boolean; loja99?: number } = {}) {
     const t = (await q(`insert into empresa (nome) values ('teste pausa no iFood e na 99') returning id`))[0].id as string;
     empresas.push(t);
     const lojas: string[] = [];
     for (let i = 0; i < (o.lojas ?? 1); i++) lojas.push((await q(`insert into unidade (tenant_id, nome) values ($1, $2) returning id`, [t, `Loja ${i + 1}`]))[0].id);
     await q(`insert into cardapio_config (tenant_id, unidade_id, token, ativo, aberto) values ($1, null, $2, true, true)`, [t, `tk-${randomUUID()}`]);
+    // A loja da 99 (`app_shop_id`); `loja99` = o índice da loja do Regem a que a integração está ligada (sem ele, a empresa toda).
+    const shop99 = `shop-${randomUUID().slice(0, 8)}`;
     if (o.com99)
       await q(
         `insert into integracao (tenant_id, unidade_id, canal, ativo, merchant_id, token, config)
-         values ($1, null, '99food', true, $2, 'tk99-da-loja', $3::jsonb)`,
-        [t, `shop-${randomUUID().slice(0, 8)}`, JSON.stringify({ tokenExp: Date.now() + 3600_000 })],
+         values ($1, $2, '99food', true, $3, 'tk99-da-loja', $4::jsonb)`,
+        [t, o.loja99 != null ? lojas[o.loja99] : null, shop99, JSON.stringify({ tokenExp: Date.now() + 3600_000 })],
       );
     const segredo = `dms_lg_orzuni_${randomBytes(18).toString('base64url')}`;
     if (o.comIfood) {
@@ -159,7 +167,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
       await q(`insert into orzuni_ligacao (tenant_id, unidade_id, segredo_cifrado, prefixo) values ($1, $2, $3, 'dms_lg_orzuni_teste')`, [t, lojas[0], cifrar(segredo)]);
     }
     const gestor: any = { tenantId: t, colaboradorId: randomUUID(), categoria: 'gerente', nome: 'Rodrigo' };
-    return { t, lojas, segredo, gestor };
+    return { t, lojas, segredo, gestor, shop99 };
   }
   const linha = async (t: string, canal: string) =>
     (await q(`select ate, externo_situacao, externo_id, externo_erro, updated_at from pausa_canal where tenant_id = $1 and canal = $2`, [t, canal]))[0];
@@ -171,7 +179,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
   // ───────────────────────── a 99 ─────────────────────────
 
   it('a 99: disponível com a integração; pausar manda o corpo da doc (store_status 3, pause_time, código do motivo); reabrir manda store_status 1', async () => {
-    const { t, gestor } = await loja({ com99: true });
+    const { t, gestor, shop99 } = await loja({ com99: true });
     expect(await canalNoEstado(t, 'food99')).toMatchObject({ disponivel: true, pausa: null });
     expect((await pausas.estado(t, null)).temposDa99).toEqual([10, 20, 30]);
     const depois = await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'cozinha', tempo99: { minutos: 10 } });
@@ -184,7 +192,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(await rodar(t)).toBe(1);
     // o exemplo "Business Pause" da doc 1949: auth_token, store_status 3, pause_reason_code, pause_time
     expect(corpos99).toEqual([{ auth_token: 'tk99-da-loja', store_status: 3, pause_reason_code: 1001, pause_time: 1 }]);
-    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: 'pause_time:1', externo_erro: null });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 1), externo_erro: null });
     expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'aplicada', erro: null });
     expect(registros.map((r) => r.acao)).toContain('pausou_no_canal');
     // nada mais a fazer: a volta seguinte não chama a 99
@@ -208,7 +216,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
   });
 
   it('a 99: falha passageira repete depois de 1 min (sem martelar); loja fechada no app (56101) vira erro com a frase; o tempo acabado reabre', async () => {
-    const { t, gestor } = await loja({ com99: true });
+    const { t, gestor, shop99 } = await loja({ com99: true });
     resposta99 = () => ({ errno: 10001, errmsg: 'System error' });
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
     await rodar(t);
@@ -228,7 +236,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     resposta99 = () => ({ errno: 0, errmsg: 'ok', data: {} });
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
     await rodar(t);
-    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: 'pause_time:1' });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 1) });
     await q(`update pausa_canal set ate = now() - interval '1 second' where tenant_id = $1`, [t]);
     await rodar(t);
     expect(corpos99[corpos99.length - 1]).toEqual({ auth_token: 'tk99-da-loja', store_status: 1 });
@@ -239,10 +247,10 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     // O cenário do auditor (rodada 4): o gestor pausa a loja, a 99 confirma e, antes do fim, o gestor reabre; a 99 recusa com
     // o 56101. A rotina gravava o erro, mas o painel lia só as pausas vigentes: a resposta era igual à da reabertura que deu
     // certo. Controle: a mesma recusa ao PAUSAR aparece no painel (`pausa.externo`).
-    const { t, gestor } = await loja({ com99: true });
+    const { t, gestor, shop99 } = await loja({ com99: true });
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
     await rodar(t);
-    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: 'pause_time:3' });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 3) });
     resposta99 = (corpo) => (corpo.store_status === 1 ? { errno: 56101, errmsg: 'Incorrect store status' } : { errno: 0, errmsg: 'ok', data: {} });
 
     // A resposta do painel ao reabrir (antes da rotina): sem pausa, com a reabertura PEDIDA ao canal.
@@ -250,7 +258,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(resposta).toMatchObject({ disponivel: true, pausa: null, reabertura: { situacao: 'reabrindo', erro: null } });
     await rodar(t);
     expect(corpos99[corpos99.length - 1]).toEqual({ auth_token: 'tk99-da-loja', store_status: 1 });
-    expect(await linha(t, 'food99')).toMatchObject({ ate: null, externo_situacao: 'erro', externo_id: 'pause_time:3' });
+    expect(await linha(t, 'food99')).toMatchObject({ ate: null, externo_situacao: 'erro', externo_id: marca(shop99, 3) });
     // Depois da rotina: a recusa e a orientação (antes: `reabertura` ausente — igual à reabertura confirmada).
     const depois = await canalNoEstado(t, 'food99');
     expect(depois.pausa).toBeNull();
@@ -292,14 +300,14 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     // O caso de 03/12/2026: a pausa de 30 min (00:25) acabou às 00:55, com a loja já fora do horário na 99; a 99 respondeu
     // 58001 ("Illegal business hours") ao store_status 1 e o painel ficou com a faixa vermelha até a manhã. Pela doc 1949 a
     // pausa guarda o horário e a 99 volta sozinha no próximo horário de funcionamento: não há o que reabrir.
-    const { t, gestor } = await loja({ com99: true });
+    const { t, gestor, shop99 } = await loja({ com99: true });
     const foraDoHorario = (corpo: any) =>
       corpo.store_status === 1 ? { errno: 58001, errmsg: 'Horário de funcionamento inválido' } : { errno: 0, errmsg: 'ok', data: {} };
 
     // (1) o tempo acabou fora do horário
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
     await rodar(t);
-    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: 'pause_time:3' });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 3) });
     resposta99 = foraDoHorario;
     registros.length = 0;
     await q(`update pausa_canal set ate = now() - interval '1 second' where tenant_id = $1`, [t]);
@@ -597,6 +605,131 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect((await linha(t, 'ifood')).externo_situacao).toBe('aplicada');
   });
 
+  // ───────────────────────── o vínculo da 99 e a leitura que falha ─────────────────────────
+
+  it('INT-R1-45: a 99 ligada a OUTRA loja depois da pausa — a reabertura da loja A não vai à B nem diz "reaberta"; ligada de volta, reabre', async () => {
+    // O cenário do auditor (R1, 03/12): a 99 da empresa ligada à loja A; o gestor pausa a A e liga a integração à loja B pelo
+    // fluxo dele ("Conectar com 99Food" com a B no topo). Antes: a reabertura pendente da A saía para a integração de AGORA
+    // (a B) e a linha da A ficava "reaberta"; trocando antes da 1ª pausa, a pausa ia para a B.
+    const { t, lojas, gestor, shop99 } = await loja({ com99: true, lojas: 2, loja99: 0 });
+    const [A, B] = lojas;
+    await pausas.pausar(gestor, A, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    expect((await q(`select unidade_id from pausa_canal where tenant_id = $1 and canal = 'food99'`, [t]))[0].unidade_id).toBe(A);
+    await rodar(t);
+    expect(corpos99).toEqual([{ auth_token: 'tk99-da-loja', store_status: 3, pause_reason_code: 1005, pause_time: 3 }]);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada' });
+
+    // O gestor liga a 99 à loja B (o "Conectar com 99Food" grava a loja na integração; o token segue o mesmo).
+    await food99.conectar(t, B);
+    expect((await q(`select unidade_id from integracao where tenant_id = $1 and canal = '99food'`, [t]))[0].unidade_id).toBe(B);
+    // A reabertura pendente da A (o "Reabrir agora" do painel da A).
+    registros.length = 0;
+    await pausas.reabrir(gestor, A, 'food99');
+    expect(await rodar(t)).toBe(1);
+    expect(corpos99).toHaveLength(1); // nada saiu: nem para a B (a integração de agora), nem como "reaberta"
+    expect(await linha(t, 'food99')).toMatchObject({ ate: null, externo_situacao: 'erro', externo_erro: VINCULO_DA_99_MUDOU_NA_REABERTURA });
+    // a pendência identificada: a marca guarda a loja da 99 onde a pausa ficou
+    expect((await linha(t, 'food99')).externo_id).toBe(marca(shop99, 3));
+    expect(registros.find((r) => r.acao === 'canal_recusou_a_pausa')?.detalhe).toMatchObject({ canal: 'food99', nota: 'vinculo_da_99_mudou' });
+    // O painel da loja A mostra a recusa com o motivo (a 99 agora é da B: não dá para pausar a A daqui).
+    const naA = await canalNoEstado(t, 'food99', A);
+    expect(naA).toMatchObject({ disponivel: false, motivo: 'A 99 desta empresa é de outra loja.' });
+    expect(naA.reabertura).toEqual({ situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_REABERTURA });
+    expect(await rodar(t)).toBe(0); // não martela
+
+    // O gestor liga a 99 de volta à A: o mesmo "Reabrir agora" reabre — na loja da 99 onde a pausa ficou.
+    await food99.conectar(t, A);
+    await pausas.reabrir(gestor, A, 'food99');
+    await rodar(t);
+    expect(corpos99).toHaveLength(2);
+    expect(corpos99[1]).toEqual({ auth_token: 'tk99-da-loja', store_status: 1 });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+  });
+
+  it('INT-R1-45: a 99 ligada a OUTRA loja ANTES da 1ª ida à 99 — a pausa da loja A não pausa a B', async () => {
+    const { t, lojas, gestor } = await loja({ com99: true, lojas: 2, loja99: 0 });
+    const [A, B] = lojas;
+    await pausas.pausar(gestor, A, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
+    await food99.conectar(t, B);
+    registros.length = 0;
+    await rodar(t);
+    expect(corpos99).toEqual([]); // antes: a pausa saía para a 99 da integração de agora (a B)
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'erro', externo_id: null, externo_erro: VINCULO_DA_99_MUDOU_NA_PAUSA });
+    expect((await canalNoEstado(t, 'food99', A)).pausa!.externo).toEqual({ situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_PAUSA });
+    expect(registros.find((r) => r.acao === 'canal_recusou_a_pausa')?.detalhe).toMatchObject({ nota: 'vinculo_da_99_mudou' });
+    // Controle: a B pausa a dela normalmente (a 99 de agora).
+    await pausas.pausar(gestor, B, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
+    await rodar(t);
+    expect(corpos99).toHaveLength(1);
+    expect((await q(`select externo_situacao from pausa_canal where tenant_id = $1 and unidade_id = $2`, [t, B]))[0].externo_situacao).toBe('aplicada');
+  });
+
+  it('INT-R1-45: a mesma loja ligada a OUTRA loja da 99 — a reabertura não abre a loja da 99 que o Regem não pausou; a marca antiga (sem a loja) segue pela loja do Regem', async () => {
+    const { t, gestor, shop99 } = await loja({ com99: true });
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 20 } });
+    await rodar(t);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada' });
+    // A integração passa a outra loja da 99 (o vínculo confirmado de outra loja autorizada), com o token válido.
+    await q(`update integracao set merchant_id = $2 where tenant_id = $1 and canal = '99food'`, [t, `shop-outra-${randomUUID().slice(0, 6)}`]);
+    await pausas.reabrir(gestor, null, 'food99');
+    await rodar(t);
+    expect(corpos99).toHaveLength(1); // a outra loja da 99 não recebe o "Set Store Online"
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'erro', externo_erro: VINCULO_DA_99_MUDOU_NA_REABERTURA });
+    expect((await linha(t, 'food99')).externo_id).toBe(marca(shop99, 2));
+
+    // A marca da versão anterior (sem a loja da 99): confere só a loja do Regem — a reabertura segue como antes.
+    await q(`update pausa_canal set externo_id = 'pause_time:2' where tenant_id = $1 and canal = 'food99'`, [t]);
+    await pausas.reabrir(gestor, null, 'food99');
+    await rodar(t);
+    expect(corpos99[corpos99.length - 1]).toEqual({ auth_token: 'tk99-da-loja', store_status: 1 });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null });
+  });
+
+  it('INT-R1-55: a leitura que FALHA (a integração da 99, as ligações do Orzuni) é "não li" com o motivo — a pausa recusa com 503 sem gravar e a nova consulta vale', async () => {
+    // O cenário do auditor: sem integração × com a leitura da 99 e a do Orzuni falhando de passagem davam o MESMO resultado
+    // (disponível falso, motivo nulo) e a pausa dizia "não está ligada".
+    const sem = await loja();
+    const semNada = await nosCanais.canaisExternos(sem.t, sem.lojas[0]);
+    expect(semNada.food99).toEqual({ disponivel: false, unidadeId: null, motivo: null });
+    expect(semNada.ifood).toEqual({ disponivel: false, unidadeId: null, motivo: null });
+
+    const { t, lojas, gestor } = await loja({ com99: true, comIfood: true });
+    const lerIntegracao = food99.integracaoDoTenant.bind(food99);
+    const lerLigacoes = orzuni.lojasLigadas.bind(orzuni);
+    food99.integracaoDoTenant = async () => {
+      throw new Error('o banco não respondeu');
+    };
+    orzuni.lojasLigadas = async () => {
+      throw new Error('o banco não respondeu');
+    };
+    try {
+      const falhou = await nosCanais.canaisExternos(t, lojas[0]);
+      expect(falhou.food99).toEqual({ disponivel: false, unidadeId: null, motivo: NAO_LI_A_99, naoLido: true });
+      expect(falhou.ifood).toEqual({ disponivel: false, unidadeId: null, motivo: NAO_LI_O_IFOOD, naoLido: true });
+      // o painel leva o "não li" ao diálogo
+      expect(await canalNoEstado(t, 'food99', lojas[0])).toMatchObject({ disponivel: false, motivo: NAO_LI_A_99, naoLido: true });
+      // a pausa não vira "a integração está desligada": 503 com o motivo, e nada gravado
+      const recusa = pausas.pausar(gestor, lojas[0], { canais: ['cardapio', 'food99'], motivo: 'pedidos', tempo: { minutos: 30 }, tempo99: { minutos: 10 } });
+      await expect(recusa).rejects.toMatchObject({ status: 503, message: NAO_LI_A_99 });
+      await expect(pausas.pausar(gestor, lojas[0], { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } })).rejects.toMatchObject({
+        status: 503,
+        message: NAO_LI_O_IFOOD,
+      });
+      expect(await q(`select 1 from pausa_canal where tenant_id = $1`, [t])).toEqual([]);
+      // a rota da loja leva o "não li" ao servidor da loja
+      expect((await nosCanais.canaisExternosParaALoja(t, lojas[0], null)).food99).toMatchObject({ naoLido: true, motivo: NAO_LI_A_99 });
+    } finally {
+      food99.integracaoDoTenant = lerIntegracao;
+      orzuni.lojasLigadas = lerLigacoes;
+    }
+    // A nova consulta (o "Tentar de novo"): os dois de volta.
+    const deNovo = await nosCanais.canaisExternos(t, lojas[0]);
+    expect(deNovo.food99).toEqual({ disponivel: true, unidadeId: null, motivo: null });
+    expect(deNovo.ifood).toEqual({ disponivel: true, unidadeId: lojas[0], motivo: null });
+    await pausas.pausar(gestor, lojas[0], { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
+    expect((await linha(t, 'food99')).externo_situacao).toBeNull();
+  });
+
   // ───────────────────────── a rota da loja e o servidor da loja ─────────────────────────
 
   it('a rota da loja: a empresa vem do token; a loja pedida só vale se for da empresa', async () => {
@@ -648,7 +781,27 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
       expect(e3.canais.find((c) => c.canal === 'ifood')).toMatchObject({
         disponivel: false,
         motivo: 'Sem conexão com a nuvem agora: o iFood e a 99 só pausam pelo Regem com internet.',
+        naoLido: true, // INT-R1-55: "não li", não "desligado" — a pausa recusa com 503
       });
+      await expect(semNuvem.pausar(gestor, lojas[0], { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 15 } })).rejects.toMatchObject({ status: 503 });
+      // INT-R1-55: a nuvem que não conseguiu conferir a 99 manda o "não li": o servidor da loja o mantém e guarda só 15 s.
+      const naoLiNaNuvem = new PausaDoCanalService(db, auditoria, nosCanais);
+      let perguntas = 0;
+      naoLiNaNuvem.buscar = (async () => {
+        perguntas++;
+        return json(200, { tenantId: t, ifood: { disponivel: false, unidadeId: null, motivo: null }, food99: { disponivel: false, unidadeId: null, motivo: NAO_LI_A_99, naoLido: true } });
+      }) as typeof fetch;
+      expect((await naoLiNaNuvem.estado(t, lojas[0])).canais.find((c) => c.canal === 'food99')).toMatchObject({ disponivel: false, motivo: NAO_LI_A_99, naoLido: true });
+      expect((await naoLiNaNuvem.estado(t, lojas[0])).canais.find((c) => c.canal === 'ifood')!.naoLido).toBeUndefined();
+      expect(perguntas).toBe(1);
+      const agora = Date.now();
+      const relogio = jest.spyOn(Date, 'now').mockReturnValue(agora + 20_000); // passou dos 15 s: pergunta de novo
+      try {
+        await naoLiNaNuvem.estado(t, lojas[0]);
+        expect(perguntas).toBe(2);
+      } finally {
+        relogio.mockRestore();
+      }
     } finally {
       delete process.env.EDGE_MODE;
     }

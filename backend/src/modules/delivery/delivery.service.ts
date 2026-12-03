@@ -413,7 +413,9 @@ export class DeliveryService {
       const ig = await od.integracaoDoTenant(tenantId, row.canal);
       if (!ig) return SEM_CREDENCIAL();
       if (acao === 'dispatch') await od.despachar(ig, row.externalId);
-      else await od.cancelar(ig, row.externalId, row.motivoCancelamento ?? undefined);
+      // O cancelamento sai com o `mode` obrigatório (INT-R1-47): este caminho é o do painel/gestor — uma pessoa pediu, MANUAL.
+      // O resultado (true só com 2xx) volta ao registro de envios do pedido.
+      else return od.cancelar(ig, row.externalId, row.motivoCancelamento ?? undefined, 'MANUAL');
       return undefined;
     });
   }

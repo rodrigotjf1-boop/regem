@@ -403,6 +403,41 @@ descrever('Conferir com os apps (Postgres real, Orzuni e 99 falsos)', () => {
     await expect(svc.ignorar(e.t, null, { canal: 'ifood', tipo: 'item', chave: 'qualquer' }, gestor)).rejects.toMatchObject({ status: 400 });
   });
 
+  it('INT-R1-42: dois "Combo" sem código em categorias diferentes — ignorar um esconde só ele; o "Ignorar" de chave antiga vale só na mesma loja, app e tipo', async () => {
+    const e = await empresa({ lojas: 2 });
+    const loja = e.lojas[0];
+    cardapioIfood.itens.push(
+      { pdv: '', nome: 'Combo', categoria: 'Combos', preco: 24, promo: null, status: 'no_ar', ordem: 3 },
+      { pdv: '', nome: 'Combo', categoria: 'Promoções', preco: 32, promo: null, status: 'no_ar', ordem: 4 },
+    );
+    const combos = async () => (await svc.conferir(e.t, loja, 'ifood', false)).itens.filter((l: any) => l.nome === 'Combo');
+    const antes = await combos();
+    expect(antes.map((l: any) => l.situacao)).toEqual(['naoLiga', 'naoLiga']);
+    const primeira = antes.find((l: any) => l.precos[0] === 24)!;
+    await svc.ignorar(e.t, loja, { canal: 'ifood', tipo: 'item', chave: primeira.chave, nome: 'Combo' }, gestor);
+    const depois = await combos();
+    // Antes: as duas "ignoradas" (a mesma chave `nome:combo`).
+    expect(depois.find((l: any) => l.precos[0] === 24)).toMatchObject({ situacao: 'ignorada' });
+    expect(depois.find((l: any) => l.precos[0] === 32)).toMatchObject({ situacao: 'naoLiga' });
+    await svc.desfazer(e.t, loja, { canal: 'ifood', tipo: 'item', chave: primeira.chave }, gestor);
+
+    // O "Ignorar" gravado antes da correção (`nome:combo`), com um "Combo" só na leitura: vale na loja, no app e no tipo dele.
+    cardapioIfood.itens = cardapioIfood.itens.filter((i: any) => !(i.nome === 'Combo' && i.categoria === 'Promoções'));
+    await envelhecer(e.t, '1 hour');
+    await svc.conferir(e.t, loja, 'ifood', true);
+    const antiga = (u: string, canal: string, tipo: string) =>
+      q(`insert into conferencia_app_ignorado (tenant_id, unidade_id, canal, tipo, chave, nome) values ($1, $2, $3, $4, 'nome:combo', 'Combo')`, [e.t, u, canal, tipo]);
+    await antiga(e.lojas[1], 'ifood', 'item');
+    await antiga(loja, '99food', 'item');
+    await antiga(loja, 'ifood', 'opcao');
+    expect((await combos())[0]).toMatchObject({ situacao: 'naoLiga', chave: 'nome:combos|combo' });
+    await antiga(loja, 'ifood', 'item');
+    expect((await combos())[0]).toMatchObject({ situacao: 'ignorada', chave: 'nome:combo' });
+    // O "Desfazer" acha o registro antigo pela chave que a linha leva.
+    await svc.desfazer(e.t, loja, { canal: 'ifood', tipo: 'item', chave: 'nome:combo' }, gestor);
+    expect((await combos())[0]).toMatchObject({ situacao: 'naoLiga', chave: 'nome:combos|combo' });
+  });
+
   it('ligar a um produto: o produto ganha o código do app e copia o "Está no", o preço e a pausa — nada vai a este app', async () => {
     const e = await empresa({ lojas: 2 });
     cardapioIfood.itens.push({ pdv: '2090', nome: 'Batata do app', categoria: 'Porções', preco: 18, promo: null, status: 'pausado', ordem: 3 });

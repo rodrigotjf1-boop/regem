@@ -2,6 +2,7 @@
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { contatoDa99 } from '../../common/telefone-da-99';
+import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW } from '../integracoes/cardapio-web/catalogo-cw';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -495,6 +496,31 @@ export function adaptarGenerico(raw: any): PedidoNormalizado {
   };
 }
 
+/**
+ * A observação de preparo do item do Open Delivery (INT-R1-48, auditoria de Integrações R1 refeita, 03/12/2026). O contrato
+ * (spec do Delivery Direto, `OrderDetails.items[].specialInstructions` — "Instruções especiais para o item", exemplo
+ * "Sem cebola"; e `options[].specialInstructions` — "Instruções adicionais para o preparo da opção") manda a instrução em
+ * `specialInstructions`; antes só `observation`/`observations` eram lidos e o "Sem cebola" do exemplo oficial chegava à
+ * cozinha vazio. Os campos já aceitos continuam valendo: os textos diferentes se juntam com " · ", e a instrução de uma opção
+ * entra com o nome dela ("Bacon: bem passado"). Sem texto nenhum → `undefined` (nada de observação vazia).
+ */
+export function observacaoDoItemOpenDelivery(it: any): string | undefined {
+  const texto = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const partes: string[] = [];
+  const somar = (t: string) => {
+    if (t && !partes.includes(t)) partes.push(t);
+  };
+  for (const v of [it?.specialInstructions, it?.observation, it?.observations]) somar(texto(v));
+  const opcoes: any[] = (Array.isArray(it?.options) ? it.options : Array.isArray(it?.optionsGroups) ? it.optionsGroups : []).flatMap(
+    (g: any) => (Array.isArray(g?.options) ? g.options : [g]),
+  );
+  for (const o of opcoes) {
+    const t = texto(o?.specialInstructions);
+    if (t) somar(texto(o?.name) ? `${texto(o.name)}: ${t}` : t);
+  }
+  return partes.length ? partes.join(' · ') : undefined;
+}
+
 // Open Delivery (Abrasel): mapeia o pedido do padrão aberto → modelo interno.
 // Cobre marketplaces que falam Open Delivery (ex.: Cardápio Web).
 export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
@@ -518,7 +544,7 @@ export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
         const opc = Number(it.optionsPrice?.value ?? it.optionsPrice) || 0;
         return Number((base + opc).toFixed(2));
       })(),
-      observacao: (it.observation ?? it.observations) || undefined,
+      observacao: observacaoDoItemOpenDelivery(it),
       complementos: textoComplementos(compl),
       complementosItens: compl.length ? compl : undefined,
     };
@@ -639,25 +665,27 @@ export function adaptarOpenDelivery(raw: any): PedidoNormalizado {
 }
 
 // Cardápio Web (API Aberta nativa): mapeia o objeto Order (docs.cardapioweb.com)
-// → modelo interno. De-para de item por CÓDIGO/SKU: usamos o código PDV que o
-// item carrega no CW (a confirmar o campo exato com um pedido real do Sandbox);
-// item_id é o id interno do CW e NÃO casa com o produto do Regem.
+// → modelo interno. De-para de item por CÓDIGO/SKU: o código PDV que o item
+// carrega no CW (`items[].external_code`, pode vir null — "Consultar detalhes do
+// pedido", conferido em 03/12/2026); sem ele, "cw" + `item_id`, a regra do importador.
 export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
   const itens = (raw?.items ?? []).map((it: any) => {
+    // De-para: código PDV (external_code) se a loja preencheu; senão o item_id do Cardápio Web prefixado com "cw" — a MESMA
+    // função do importador de catálogo (`codigoDoItemCW`), então o item casa com o produto do Regem sem cadastro manual.
+    const codigoItem = codigoDoItemCW(it?.external_code, it?.item_id);
     const compl: ComplementoCanal[] = (it.options ?? [])
       .map((o: any) => {
         const c = complementoDe(o, ['external_code'], ['quantity']);
-        // Mesma regra do item: sem código PDV, cai no id do CW prefixado — é o que o
-        // importador de catálogo grava, então casa sem cadastro manual.
-        if (c && !c.codigo && o?.item_id != null) c.codigo = 'cw' + o.item_id;
+        if (!c) return null;
+        // INT-R1-51: sem código PDV, a chave estável da opção — item + `option_group_id` + `option_id` (contrato: "Consultar
+        // detalhes do pedido") —, a mesma que o importador grava (`codigoDaOpcaoCW`). Antes procurava `o.item_id`, que a
+        // opção não tem: duas opções "Molho" de grupos diferentes chegavam iguais, sem código, e não ligavam a nada.
+        c.codigo = codigoExplicitoCW(o?.external_code) ?? codigoDaOpcaoCW(codigoItem, o?.option_group_id, o?.option_id) ?? undefined;
         return c;
       })
       .filter(Boolean) as ComplementoCanal[];
     return {
-      // De-para: código PDV (external_code) se a loja preencheu; senão o item_id
-      // do Cardápio Web prefixado com "cw" — o importador de catálogo usa a mesma
-      // regra, então o item casa com o produto do Regem sem cadastro manual.
-      codigo: it.external_code ?? (it.item_id != null ? 'cw' + it.item_id : undefined),
+      codigo: codigoItem ?? undefined,
       descricao: it.name ?? 'Item',
       quantidade: Number(it.quantity) || 1,
       // `total_price` é a LINHA com os adicionais (exemplo oficial da API: Hamburguer unit_price 12,90, total_price 28,90 — e a

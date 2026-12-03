@@ -104,6 +104,10 @@ describe('INT-R1-05 e INT-R1-12 — o poller do Open Delivery manda a taxa de en
       confirmar: async () => undefined,
       // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CANCELLED antecipado.
       desfechosAntesDoPedido: () => ({ tem: async () => false, desfecho: async () => null, guardar: async () => true, tirar: async () => undefined }),
+      // A obrigação de confirmar (INT-R1-41): guardada antes do ACK, como o serviço real.
+      guardarConfirmacao: async () => true,
+      tentarConfirmar: async () => 'confirmado',
+      retomarConfirmacoes: async () => 0,
       acknowledge: async () => undefined,
     };
     const delivery: any = { ingest: async (_t: any, _u: any, _c: any, _raw: any, extra: any) => { extras.push(extra); return { displayId: '#1' }; } };

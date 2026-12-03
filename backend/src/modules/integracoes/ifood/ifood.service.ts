@@ -15,6 +15,7 @@ import { esperaPedidaPeloCanal, RespostaRecusadaDoCanal } from '../../../common/
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { anotarEventoNaoTratado } from './ifood-eventos';
 import { registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from './ifood-alterado';
+import { aceitesAntesDoPedido, AceitesAntesDoPedido } from './ifood-aceite-antes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da API do iFood (merchant-api.ifood.com.br). Guardamos por integração
@@ -650,6 +651,11 @@ export class IfoodService {
   /** O desfecho que o iFood mandou ANTES do pedido chegar (CAN ou CON antes do PLC, INT-R2-02): guardado por pedido (V82). */
   desfechosAntesDoPedido(ig: IntegIfood): DesfechosAntesDoPedido {
     return desfechosAntesDoPedido(this.db, ig.id);
+  }
+
+  /** O aceite (CFM) que o iFood mandou ANTES do pedido chegar (INT-R1-44): guardado por pedido (V82). */
+  aceitesAntesDoPedido(ig: IntegIfood): AceitesAntesDoPedido {
+    return aceitesAntesDoPedido(this.db, ig.id);
   }
 
   // Só a entrada DESTE pedido, mesclada no banco (ERR-474): a cópia da config em memória apagava o pendente de outro

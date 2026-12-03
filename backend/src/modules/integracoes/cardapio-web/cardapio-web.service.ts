@@ -18,6 +18,8 @@ import { agendamentoCardapioWeb, mapStatusExterno, SOLICITACAO_DE_CANCELAMENTO_C
 import { fetchExterno } from '../../../common/fetch-externo';
 import { custoDaImportacao } from '../../../common/custo-importado';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
+import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { codigoDoItemCW, gruposDoItemCW, planoDosComplementosCW, type GrupoLocalCW, type TrocaDeCodigoCW } from './catalogo-cw';
 import type { AcaoCardapioWeb } from './acoes-do-status';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -200,6 +202,8 @@ export class CardapioWebService {
     private readonly delivery: DeliveryService,
     // O aviso à central quando abre/fecha a solicitação de cancelamento (INT-R2-01). Opcional: os testes montam sem ele.
     @Optional() private readonly events?: EventEmitter2,
+    // A troca do código posicional na reimportação fica na trilha (V57: "de → para → id"). Opcional: os testes montam sem ela.
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
   private get env(): Ambiente {
@@ -1062,9 +1066,21 @@ export class CardapioWebService {
   // Puxa o catálogo do Cardápio Web (GET /catalog) e cria/atualiza os produtos no
   // Regem — categoria, preço, imagem e CÓDIGO (external_code || 'cw'+id, a mesma
   // regra do adapter → os pedidos casam sozinhos). Idempotente por (tenant, código).
+  // INT-R1-50 (auditoria de Integrações, rodada 1 refeita, 03/12/2026): cada item — o produto e TODOS os complementos dele —
+  // grava numa transação só (V118, V136: tudo pelo `tx`, em sequência). Antes cada linha gravava sozinha: o grupo e a opção A
+  // entravam, a B falhava, e a reimportação pulava o produto porque ele "já tinha grupo" — o grupo ficava com uma opção para
+  // sempre. Agora a falha desfaz o item inteiro e a reimportação reconcilia o que já existe (`planoDosComplementosCW`).
   async importarCatalogo(
     tenantId: string,
-  ): Promise<{ categorias: number; produtos: number; atualizados: number; complementos: number }> {
+    ator: { id: string | null; perfil: string | null } = { id: null, perfil: null },
+  ): Promise<{
+    categorias: number;
+    produtos: number;
+    atualizados: number;
+    complementos: number;
+    gruposAcertados: number;
+    codigosAcertados: number;
+  }> {
     const ig = await this.doTenant(tenantId);
     if (!this.autenticavel(ig)) throw new BadRequestException('Conecte o Cardápio Web primeiro (salve a chave).');
     const res = await this.req(ig, '/api/partner/v1/catalog', { method: 'GET' });
@@ -1076,7 +1092,7 @@ export class CardapioWebService {
     const amostra = cats.find((c: any) => (c.items ?? c.itens ?? []).length)?.[('items' as any)]?.[0];
     if (amostra) this.logger.log(`importarCatalogo: campos de um item = ${Object.keys(amostra).join(', ')}`);
     const setor = await this.setorPadrao(tenantId);
-    let nCat = 0, nProd = 0, nUpd = 0, nComp = 0;
+    let nCat = 0, nProd = 0, nUpd = 0, nComp = 0, nGrupos = 0, nCodigos = 0;
     for (let i = 0; i < cats.length; i++) {
       const cat = cats[i];
       const ex: any = await this.db.execute(sql`select id from categoria_produto where tenant_id=${tenantId} and nome=${cat.name} limit 1`);
@@ -1087,86 +1103,161 @@ export class CardapioWebService {
         nCat++;
       }
       for (const it of cat.items ?? []) {
-        const codigo = it.external_code || `cw${it.id}`;
+        // A mesma regra da entrada do pedido (`adaptarCardapioWeb`), num lugar só (`codigoDoItemCW`).
+        const codigo = codigoDoItemCW(it?.external_code, it?.id);
+        if (!codigo) continue;
         const preco = Number(it.price) || 0;
         const img = it.image?.image_url ?? null;
-        const found: any = await this.db.execute(sql`select id from produto where tenant_id=${tenantId} and codigo=${codigo} and deleted_at is null`);
-        let prodId: string | null = (found?.rows ?? found)?.[0]?.id ?? null;
-        if (prodId) {
-          await this.db.execute(sql`update produto set nome=${it.name}, preco_venda=${preco}, categoria_id=${catId}, updated_at=now() where id=${prodId}`);
-          nUpd++;
-        } else {
-          const ins: any = await this.db.execute(sql`
-            insert into produto (tenant_id,nome,tipo,unidade_medida,preco_venda,controla_estoque,vai_para_producao,ativo,selos,disponivel_cardapio,destaque,disponivel_balcao,pausado_estoque,permite_negativo,categoria_id,codigo,setor_producao_id,descricao,imagem_ref,preco_custo)
-            values (${tenantId},${it.name},'simples',${(it.unit_type || 'un').toLowerCase()},${preco},false,true,true,'[]'::jsonb,true,false,true,false,false,${catId},${codigo},${setor},${it.description ?? null},${img},${custoDaImportacao(it.cost_price)})
-            returning id`);
-          prodId = (ins?.rows ?? ins)?.[0]?.id ?? null;
-          nProd++;
+        const feito = await this.db.transaction(async (tx: any) => {
+          // Trava o produto antes de mexer nos complementos dele: duas importações juntas não criam a mesma opção duas vezes.
+          const found: any = await tx.execute(
+            sql`select id from produto where tenant_id=${tenantId} and codigo=${codigo} and deleted_at is null for update`,
+          );
+          let prodId: string | null = (found?.rows ?? found)?.[0]?.id ?? null;
+          const novo = !prodId;
+          if (prodId) {
+            await tx.execute(sql`update produto set nome=${it.name}, preco_venda=${preco}, categoria_id=${catId}, updated_at=now() where id=${prodId}`);
+          } else {
+            const ins: any = await tx.execute(sql`
+              insert into produto (tenant_id,nome,tipo,unidade_medida,preco_venda,controla_estoque,vai_para_producao,ativo,selos,disponivel_cardapio,destaque,disponivel_balcao,pausado_estoque,permite_negativo,categoria_id,codigo,setor_producao_id,descricao,imagem_ref,preco_custo)
+              values (${tenantId},${it.name},'simples',${(it.unit_type || 'un').toLowerCase()},${preco},false,true,true,'[]'::jsonb,true,false,true,false,false,${catId},${codigo},${setor},${it.description ?? null},${img},${custoDaImportacao(it.cost_price)})
+              returning id`);
+            prodId = (ins?.rows ?? ins)?.[0]?.id ?? null;
+          }
+          // Complementos/opções (etapas) — materializados em complemento_grupo/opcao, que é o que o motor (PDV/cardápio) lê.
+          const comp = prodId ? await this.importarComplementosCW(tx, tenantId, prodId, codigo, it) : null;
+          return { novo, comp };
+        });
+        if (feito.novo) nProd++;
+        else nUpd++;
+        if (feito.comp) {
+          nComp += feito.comp.criadas;
+          nGrupos += feito.comp.gruposAcertados;
+          nCodigos += feito.comp.trocas.length;
+          if (feito.comp.trocas.length) await this.auditarTrocasCW(tenantId, ator, codigo, feito.comp.trocas);
         }
-        // Complementos/opções (etapas) — materializados em complemento_grupo/opcao,
-        // que é o que o motor (PDV/cardápio) lê. Idempotente: só cria se o produto
-        // ainda não tem grupos.
-        if (prodId) nComp += await this.importarComplementosCW(tenantId, prodId, codigo, it);
       }
     }
-    this.logger.log(`importarCatalogo tenant=${tenantId}: +${nCat} cat, +${nProd} prod, ${nUpd} atualizados, +${nComp} complementos(opções)`);
-    return { categorias: nCat, produtos: nProd, atualizados: nUpd, complementos: nComp };
+    this.logger.log(
+      `importarCatalogo tenant=${tenantId}: +${nCat} cat, +${nProd} prod, ${nUpd} atualizados, +${nComp} complementos(opções), ` +
+        `${nGrupos} grupos acertados, ${nCodigos} códigos acertados`,
+    );
+    return { categorias: nCat, produtos: nProd, atualizados: nUpd, complementos: nComp, gruposAcertados: nGrupos, codigosAcertados: nCodigos };
   }
 
-  // Extrai os grupos de complemento de um item do Cardápio Web, tolerando os nomes
-  // de campo mais comuns (a doc varia). Se nenhum casar, devolve [] (import sem
-  // complemento, sem erro) — o log das chaves do item mostra o campo real.
-  private extrairGruposCW(it: any): any[] {
-    const g =
-      it.complement_categories ?? it.complementCategories ?? it.complement_groups ?? it.complementGroups ??
-      it.option_groups ?? it.optionGroups ?? it.complements ?? it.modifiers ?? it.groups ?? it.complementos ?? [];
-    return Array.isArray(g) ? g : [];
-  }
+  /**
+   * Os complementos de UM produto, pelo `tx` do item (INT-R1-49/50/51): lê o que o produto já tem, monta o plano
+   * (`planoDosComplementosCW`: casa pela identidade na origem, acerta os limites do contrato, completa as opções que faltam e
+   * troca o código posicional antigo pela chave estável) e grava em poucas instruções. Devolve as OPÇÕES criadas, os grupos
+   * acertados e as trocas de código (para a trilha).
+   */
+  private async importarComplementosCW(
+    tx: any,
+    tenantId: string,
+    produtoId: string,
+    codigoBase: string,
+    it: any,
+  ): Promise<{ criadas: number; gruposAcertados: number; trocas: TrocaDeCodigoCW[] }> {
+    const vazio = { criadas: 0, gruposAcertados: 0, trocas: [] as TrocaDeCodigoCW[] };
+    if (!gruposDoItemCW(it).length) return vazio;
+    const lidos: any = await tx.execute(sql`
+      select g.id, g.nome, g.min, g.max, g.obrigatorio, g.origem_complemento_id is not null as "daEtapa",
+             coalesce(json_agg(json_build_object('id', o.id, 'nome', o.nome, 'codigoPdv', o.codigo_pdv,
+                                                 'daCatalogo', o.origem_opcao_id is not null)
+                               order by o.ordem, o.created_at) filter (where o.id is not null), '[]'::json) as opcoes
+        from complemento_grupo g
+        left join complemento_opcao o on o.grupo_id = g.id and o.tenant_id = g.tenant_id and o.deleted_at is null
+       where g.tenant_id = ${tenantId} and g.produto_id = ${produtoId} and g.deleted_at is null
+       group by g.id
+       order by g.ordem, g.created_at`);
+    const locais: GrupoLocalCW[] = ((lidos?.rows ?? lidos) as any[]).map((g) => ({
+      id: String(g.id),
+      nome: String(g.nome ?? ''),
+      min: Number(g.min) || 0,
+      max: g.max == null ? null : Number(g.max),
+      obrigatorio: g.obrigatorio === true,
+      daEtapa: g.daEtapa === true,
+      opcoes: (Array.isArray(g.opcoes) ? g.opcoes : []).map((o: any) => ({
+        id: String(o.id),
+        nome: String(o.nome ?? ''),
+        codigoPdv: o.codigoPdv ?? null,
+        daCatalogo: o.daCatalogo === true,
+      })),
+    }));
+    const plano = planoDosComplementosCW(codigoBase, it, locais);
+    let criadas = 0;
+    const trocas: TrocaDeCodigoCW[] = [];
 
-  private extrairOpcoesCW(g: any): any[] {
-    const o =
-      g.complements ?? g.options ?? g.items ?? g.complement_items ?? g.optionItems ?? g.opcoes ?? g.itens ?? [];
-    return Array.isArray(o) ? o : [];
-  }
+    // Os grupos que já existem: os limites do contrato, numa instrução só.
+    const comLimite = plano.acertar.filter((a) => a.limites);
+    if (comLimite.length)
+      await tx.execute(sql`
+        update complemento_grupo g set min = v.min, max = v.max, obrigatorio = v.obrigatorio, updated_at = now()
+          from (values ${sql.join(
+            comLimite.map((a) => sql`(${a.grupoId}::uuid, ${a.limites!.min}::int, ${a.limites!.max}::int, ${a.limites!.obrigatorio}::boolean)`),
+            sql`, `,
+          )}) as v(id, min, max, obrigatorio)
+         where g.id = v.id and g.tenant_id = ${tenantId}`);
 
-  // Cria complemento_grupo + complemento_opcao a partir de um item do CW. Idempotente
-  // (não duplica se o produto já tem grupos). Devolve o nº de OPÇÕES criadas.
-  private async importarComplementosCW(tenantId: string, produtoId: string, codigoBase: string, it: any): Promise<number> {
-    const grupos = this.extrairGruposCW(it);
-    if (!grupos.length) return 0;
-    const jaTem: any = await this.db.execute(sql`select 1 from complemento_grupo where produto_id=${produtoId} and deleted_at is null limit 1`);
-    if ((jaTem?.rows ?? jaTem)?.length) return 0; // já materializado — não duplica
-    let n = 0;
-    for (let gi = 0; gi < grupos.length; gi++) {
-      const g = grupos[gi];
-      const opcoes = this.extrairOpcoesCW(g);
-      if (!opcoes.length) continue;
-      const nome = String(g.name ?? g.nome ?? g.title ?? 'Complemento').slice(0, 200);
-      const min = Number(g.min ?? g.min_quantity ?? g.minimum ?? 0) || 0;
-      const maxRaw = g.max ?? g.max_quantity ?? g.maximum ?? null;
-      const max = maxRaw != null && Number(maxRaw) ? Number(maxRaw) : null;
-      const obrig = Boolean(g.required ?? g.obrigatorio ?? g.mandatory ?? min > 0);
-      const insG: any = await this.db.execute(sql`
+    // O código posicional antigo → a chave estável, só onde ainda é o lido agora (gravação condicional).
+    const aTrocar = plano.acertar.flatMap((a) => a.codigos);
+    if (aTrocar.length) {
+      const r: any = await tx.execute(sql`
+        update complemento_opcao o set codigo_pdv = v.para, updated_at = now()
+          from (values ${sql.join(aTrocar.map((t) => sql`(${t.opcaoId}::uuid, ${t.de}::text, ${t.para}::text)`), sql`, `)}) as v(id, de, para)
+         where o.id = v.id and o.tenant_id = ${tenantId} and o.codigo_pdv = v.de
+        returning o.id`);
+      const feitos = new Set(((r?.rows ?? r) as any[]).map((x) => String(x.id)));
+      trocas.push(...aTrocar.filter((t) => feitos.has(t.opcaoId)));
+    }
+
+    // As opções que faltam nos grupos que já existem (o grupo gravado pela metade se completa aqui).
+    const novas = plano.acertar.flatMap((a) => a.novas.map((o) => ({ ...o, grupoId: a.grupoId })));
+    if (novas.length) {
+      await tx.execute(sql`
+        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem)
+        values ${sql.join(novas.map((o) => sql`(${tenantId}, ${o.grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem})`), sql`, `)}`);
+      criadas += novas.length;
+    }
+
+    // Os grupos que o produto ainda não tem: o grupo e as opções dele.
+    for (const g of plano.criar) {
+      const insG: any = await tx.execute(sql`
         insert into complemento_grupo (tenant_id, produto_id, nome, tipo, min, max, obrigatorio, ordem)
-        values (${tenantId}, ${produtoId}, ${nome}, 'adicionar', ${min}, ${max}, ${obrig}, ${gi})
+        values (${tenantId}, ${produtoId}, ${g.nome}, 'adicionar', ${g.min}, ${g.max}, ${g.obrigatorio}, ${g.ordem})
         returning id`);
       const grupoId = (insG?.rows ?? insG)?.[0]?.id;
-      if (!grupoId) continue;
-      for (let oi = 0; oi < opcoes.length; oi++) {
-        const o = opcoes[oi];
-        const onome = String(o.name ?? o.nome ?? o.title ?? '').slice(0, 200);
-        if (!onome) continue;
-        const preco = Number(o.price ?? o.preco ?? o.additional_price ?? o.value ?? o.preco_delta ?? 0) || 0;
-        // codigo_pdv presente = opção "real" (carrega preço/estoque); ausente =
-        // informativa (mig 126). Sintetiza um código estável p/ a opção valer preço.
-        const cod = o.external_code || o.code || o.codigo || `${codigoBase}c${gi}o${oi}`;
-        await this.db.execute(sql`
-          insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem)
-          values (${tenantId}, ${grupoId}, ${onome}, ${preco}, ${String(cod).slice(0, 60)}, ${oi})`);
-        n++;
-      }
+      if (!grupoId) throw new Error(`o grupo "${g.nome}" não foi gravado`);
+      // codigo_pdv presente = opção "real" (carrega preço/estoque); ausente = informativa (mig 126): a opção sempre leva um.
+      await tx.execute(sql`
+        insert into complemento_opcao (tenant_id, grupo_id, nome, preco_delta, codigo_pdv, ordem)
+        values ${sql.join(g.opcoes.map((o) => sql`(${tenantId}, ${grupoId}, ${o.nome}, ${o.precoDelta}, ${o.codigoPdv}, ${o.ordem})`), sql`, `)}`);
+      criadas += g.opcoes.length;
     }
-    return n;
+    return { criadas, gruposAcertados: plano.acertar.filter((a) => a.limites || a.novas.length).length, trocas };
+  }
+
+  /** A troca de código das opções na reimportação, na trilha (V57: "de → para → id"), como a troca pela tela. */
+  private async auditarTrocasCW(
+    tenantId: string,
+    ator: { id: string | null; perfil: string | null },
+    codigoItem: string,
+    trocas: TrocaDeCodigoCW[],
+  ): Promise<void> {
+    await this.auditoria?.registrar({
+      tenantId,
+      atorId: ator.id,
+      atorPerfil: ator.perfil ?? '',
+      tipo: 'cadastro',
+      acao: 'trocou_codigo_pdv',
+      entidadeTipo: 'catalogo',
+      entidadeId: null,
+      detalhe: {
+        origem: 'importar_cardapio_web',
+        produtoCodigo: codigoItem,
+        trocas: trocas.map((t) => ({ tipo: 'opcao_do_produto', id: t.opcaoId, nome: t.nome, de: t.de, para: t.para })),
+      },
+    });
   }
 
   // ===== Exportar cardápio (Regem → Cardápio Web) =====

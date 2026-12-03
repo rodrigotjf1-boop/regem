@@ -24,6 +24,8 @@ describe('pedido de marketplace não se perde em falha passageira', () => {
       reconciliarCancels: async () => 0,
       // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CAN antecipado.
       desfechosAntesDoPedido: () => ({ tem: async () => false, desfecho: async () => null, guardar: async () => true, tirar: async () => undefined }),
+      // Nenhum aceite guardado antes do pedido (INT-R1-44), como o serviço real sem o CFM antecipado.
+      aceitesAntesDoPedido: () => ({ tem: async () => false, guardar: async () => true, tirar: async () => undefined }),
     };
     const ingeridos: string[] = [];
     const delivery: any = { ingest: async (_t: any, _u: any, _c: any, raw: any) => { ingeridos.push(raw.id); } };
@@ -56,7 +58,8 @@ describe('pedido de marketplace não se perde em falha passageira', () => {
     };
     // A gravação na configuração é só das chaves do ciclo (ERR-475); aqui ela vai para a cópia do teste.
     svc.gravarNoConfig = async (_id: string, parcial: any) => Object.assign(cfg, parcial);
-    await svc.sincronizar('t1'); // 1º ciclo: gravação falha
+    // 1º ciclo: gravação falha — e a volta diz que não deu (INT-R1-52: antes "dava certo" com o pedido de fora).
+    await expect(svc.sincronizar('t1')).rejects.toThrow(/1 pedido\(s\) novo\(s\) do Anota Aí não foram gravados/);
     await svc.sincronizar('t1'); // 2º ciclo: tem de tentar de novo
     expect({ ingeridos, aceitos }).toEqual({ ingeridos: ['a1'], aceitos: ['a1'] });
   });
@@ -92,6 +95,10 @@ describe('pedido de marketplace não se perde — 99Food, Open Delivery, Cardáp
       confirmar: async () => {},
       // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CANCELLED antecipado.
       desfechosAntesDoPedido: () => ({ tem: async () => false, desfecho: async () => null, guardar: async () => true, tirar: async () => undefined }),
+      // A obrigação de confirmar (INT-R1-41): guardada antes do ACK, como o serviço real.
+      guardarConfirmacao: async () => true,
+      tentarConfirmar: async () => 'confirmado',
+      retomarConfirmacoes: async () => 0,
       acknowledge: async (_ig: any, evs: any[]) => { acked.push(...evs.map((e) => e.id)); },
     };
     const gravados: string[] = [];
