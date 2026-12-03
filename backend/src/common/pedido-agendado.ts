@@ -258,10 +258,15 @@ export function quandoDoAgendado(agendamento: Date, agora: Date = new Date()): {
 export function rotuloDaJanela(valor: string, agora: Date = new Date()): string {
   const dia = String(valor).slice(0, 10);
   const hora = String(valor).slice(11, 16);
+  // A hora de 01 a 11 leva "da manhã" (a 8ª rodada da avaliação, 03/12/2026 — B11, ERR-1249): o rótulo é o que o atendente
+  // oferece e manda de volta, e "Amanhã 10:45" voltava como "10:45 ou 22:45?" — a dúvida que o próprio Regem criava, com o
+  // cliente já tendo escolhido. Com o período, a leitura de volta é uma só.
+  const hh = Number(hora.slice(0, 2));
+  const periodo = hh >= 1 && hh <= 11 ? ' da manhã' : '';
   const hoje = emSaoPaulo(agora).dia;
-  if (dia === hoje) return `Hoje ${hora}`;
-  if (dia === somarDiasAoDia(hoje, 1)) return `Amanhã ${hora}`;
-  return `${dia.slice(8, 10)}/${dia.slice(5, 7)} ${hora}`;
+  if (dia === hoje) return `Hoje ${hora}${periodo}`;
+  if (dia === somarDiasAoDia(hoje, 1)) return `Amanhã ${hora}${periodo}`;
+  return `${dia.slice(8, 10)}/${dia.slice(5, 7)} ${hora}${periodo}`;
 }
 
 const sem = (s: unknown) =>

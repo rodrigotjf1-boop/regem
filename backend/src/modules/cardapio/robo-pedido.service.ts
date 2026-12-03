@@ -770,7 +770,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
                 sugestoes: conf.sugestoes,
                 comoResponder:
                   conf.motivo === 'duvida'
-                    ? 'pergunte se é de manhã ou à noite com as duas opções e, escolhida, mexer_no_pedido com acao = agendar e observacao = a opção como veio'
+                    ? 'pergunte se é de manhã ou à noite com as opções (sugestoes) como vieram — o horário de cada uma tem vaga — e, escolhida, mexer_no_pedido com acao = agendar e observacao = a opção como veio'
                     : 'ofereça as duas mais perto como opções e, escolhida, mexer_no_pedido com acao = agendar e observacao = o dia e a hora',
               }
             : {},
@@ -861,7 +861,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (esc && !esc.ok && esc.motivo === 'duvida')
       return recusa('horario', esc.mensagem, {
         sugestoes: esc.sugestoes,
-        comoResponder: `pergunte se é de manhã ou à noite com as duas opções e, escolhida, mexer_no_pedido com acao = pedido_horario, linha = ${e.numero} e observacao = a opção como veio`,
+        comoResponder: `pergunte se é de manhã ou à noite com as opções (sugestoes) como vieram — o horário de cada uma tem vaga — e, escolhida, mexer_no_pedido com acao = pedido_horario, linha = ${e.numero} e observacao = a opção como veio`,
       });
     const valor: string = typeof esc?.valor === 'string' ? esc.valor : lido.valor;
     try {

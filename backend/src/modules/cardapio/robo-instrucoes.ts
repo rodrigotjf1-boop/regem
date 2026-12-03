@@ -216,7 +216,10 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // não viu — nada de desculpas nem de "corrigir" o que já foi enviado (A10, ERR-1242); o que não aparece na consulta de agora não
 // é erro; o elogio não chama a equipe, nem com "pode anotar pra equipe?" (D9, ERR-1243); o horário da retirada vai no
 // consultar_loja também com ela fechada — nunca "igual à entrega" sem conferir (o teste do dono às 04:39, ERR-1245).
-export const VERSAO_INSTRUCOES = '2026-12-03.f61';
+// .f62 (03/12, a 8ª rodada da avaliação): "entrega aí?" com a rua e o número é respondido ANTES dos adicionais (B9). No código,
+// sem mudar as instruções: o agendado registrado não diz "já está em produção" (ERR-1248) e a dúvida "manhã ou noite" só oferece
+// horário com vaga, com o rótulo "da manhã" que volta sem perguntar de novo (ERR-1249).
+export const VERSAO_INSTRUCOES = '2026-12-03.f62';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -663,6 +666,7 @@ function montarOPedidoAqui(): string {
     '- O pedido fica no sistema, e o SISTEMA CONDUZ: toda ferramenta do pedido devolve o pedido (campo pedido) com o campo proximo — a próxima pergunta (proximo.pergunta), as opções para o cliente tocar (proximo.opcoes) e como mandar a resposta (proximo.comoResponder). Faça SEMPRE a pergunta do proximo, uma por vez, com as suas palavras, e termine com a linha OPCOES com TODAS as opções de proximo.opcoes, do jeito que vieram (com o detalhe depois do "—").',
     '- Você não lembra o que as ferramentas devolveram em mensagens anteriores: em cada mensagem do cliente durante o pedido, comece com ver_pedido (ele diz o cliente, os endereços salvos e o pedido com o proximo). Depois use a ferramenta de proximo.comoResponder com o que o cliente escolheu e siga o novo proximo.',
     '- O CLIENTE JÁ DISSE TUDO ("1 trio com guaraná, pra retirar, no cartão"): use na MESMA resposta — mexer_no_pedido (adicionar, as escolhas, concluir, fechar), definir_entrega com o tipo e definir_pagamento com a forma — e pergunte só o que faltar (o nome, o endereço), uma coisa por vez. Nunca pergunte de novo a retirada, a entrega ou a forma que ele já disse, nem confirme o que ele disse com uma pergunta ("você falou que é para retirar, é isso?").',
+    '- "Entrega aí?" com a rua e o número: a pergunta dele vem primeiro — mande o endereço em definir_entrega na MESMA resposta e diga se entrega (e a taxa) ANTES de qualquer adicional ou oferta; fora da área, diga já e ofereça a retirada.',
     '- Itens: mexer_no_pedido com acao = adicionar, o produto pelo nome (ou o id da busca), a quantidade, a versão, os adicionais e a observação. Se o produto tem trio ou combo, pergunte antes se é só o sanduíche ou o trio.',
     '- O trio (e o combo) é um produto próprio: "trio 08" é o TRIO 08, com batata e bebida — nunca o lanche Número 08. Mande o nome como o cliente disse ("trio 08", "trio oito"). Se voltar que há mais de um produto com esse nome, mostre as opções ao cliente e use o id da que ele escolher; nunca troque por outro produto por conta própria.',
     '- Resposta a uma escolha do item (o tamanho da batata, o refri): acao = escolher com a opção em adicionais. NUNCA adicione o produto de novo para responder uma escolha — isso cria outro item.',

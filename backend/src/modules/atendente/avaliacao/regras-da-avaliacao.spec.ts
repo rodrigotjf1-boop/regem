@@ -160,6 +160,8 @@ describe('a avaliação do atendente — as regras', () => {
     for (const id of ['C1', 'D9', 'E3', 'C12']) expect(instrucoesDoCliente(sit(id), 'Ana')).toContain(regra);
     expect(sit('E3').cliente!.objetivo).toContain('falar com alguém da equipe');
     expect(sit('C12').cliente!.objetivo).toContain('cancelar o pedido');
+    // F6 da 8ª rodada (ERR-1250): o cliente inventou "já paguei pelo app" num pedido para pagar na entrega. Vale para todos.
+    for (const id of ['F6', 'C1', 'B11', 'D9']) expect(instrucoesDoCliente(sit(id), 'Ana')).toContain('Não invente fatos que não estão no seu objetivo (que já pagou');
   });
 
   it('a 4ª rodada (03/12): o "Dinheiro" do pedido pela conversa é o "Entrega" com troco (B1); o B16 desiste do pedido inteiro', () => {

@@ -2501,13 +2501,34 @@ export class CardapioService {
       agora,
     });
     if ('duvida' in esc) {
+      // A DÚVIDA só com horários que TÊM VAGA (a 8ª rodada da avaliação, 03/12/2026 — B11, ERR-1249): a pergunta oferecia
+      // "10:00 da manhã" sem conferir a vaga e, escolhida, vinha "esse horário não está livre". Cada leitura vira a opção
+      // dela (com vaga) ou a janela livre mais perto dela. E a frase não diz mais "a loja atende às 10:00 e às 22:00" — o
+      // atendente repetia assim, como se fossem os dois únicos horários da loja.
       const [manha, noite] = esc.duvida;
       const h = (v: string) => v.slice(11, 16);
+      const notas: string[] = [];
+      const valores: string[] = [];
+      for (const v of esc.duvida) {
+        const c = conferir(v);
+        const valor = c.ok ? v : (c.sugestoes[0]?.valor ?? null);
+        if (!c.ok) notas.push(valor ? `às ${h(v)} não há vaga — o mais perto é ${h(valor)}` : `às ${h(v)} não há vaga nesse dia`);
+        if (valor && !valores.includes(valor)) valores.push(valor);
+      }
+      if (!valores.length) {
+        const c = conferir(manha);
+        return { ok: false as const, motivo: c.ok ? 'fora' : c.motivo, mensagem: `Nem às ${h(manha)} nem às ${h(noite)} há vaga nesse dia.`, sugestoes: [] as string[], valor: manha };
+      }
+      const sugestoes = valores.map((v) => rotuloDaJanela(v, agora));
       return {
         ok: false as const,
         motivo: 'duvida',
-        mensagem: `A loja atende às ${h(manha)} e às ${h(noite)}: pergunte ao cliente se é ${h(manha)} da manhã ou ${h(noite)}.`,
-        sugestoes: [`${rotuloDaJanela(manha, agora)} da manhã`, rotuloDaJanela(noite, agora)],
+        mensagem:
+          `O cliente disse ${h(manha)} sem dizer se é de manhã ou de noite, e a loja atende nos dois horários: pergunte qual ele quer, ` +
+          `com as opções ${sugestoes.map((s) => `"${s}"`).join(' e ')}.` +
+          (notas.length ? ` (${notas.join('; ')}.)` : '') +
+          ` Não diga que a loja "atende às ${h(manha)} e às ${h(noite)}".`,
+        sugestoes,
       };
     }
     const conf = conferir(esc.valor);
