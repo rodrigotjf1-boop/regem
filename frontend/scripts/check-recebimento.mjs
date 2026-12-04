@@ -93,6 +93,19 @@ try {
     assert.match(tela, /l\.diaRecebida \? String\(l\.diaRecebida\)\.slice\(0, 10\)/);
     assert.doesNotMatch(tela, /timeZone: 'America\/Sao_Paulo'/);
   });
+  // EST-R1-44: a gaveta "Novo pedido de compra" manda a chave da intenção (V149) — guardada ANTES do envio, liberada só pela
+  // resposta ou pela recusa 4xx, presa à pessoa e à loja (o mesmo jeito da perda, das etiquetas e da lista de contagem).
+  caso('EST-R1-44: o "Criar pedido" manda a chave da intenção, guardada antes e liberada só pela resposta', () => {
+    const tela = readFileSync(join(src, 'components', 'estoque', 'compras-secao.tsx'), 'utf8');
+    assert.match(tela, /const TIPO_DO_PEDIDO = 'pedido-compra'/);
+    assert.match(tela, /donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\)/);
+    const iChave = tela.indexOf('chaveDaIntencao(armazem, TIPO_DO_PEDIDO, dono, corpo, uuid, { qualquerConteudo: true })');
+    const iEnvio = tela.indexOf('api.criarCompraLista({ chave, ...corpo })');
+    const iLibera = tela.indexOf('liberarIntencao(armazem, TIPO_DO_PEDIDO, chave)');
+    assert.ok(iChave >= 0 && iChave < iEnvio, 'a chave é guardada ANTES do envio');
+    assert.ok(iLibera > iEnvio, 'só a resposta libera');
+    assert.ok(tela.includes('respostaDecidiu(err)) liberarIntencao(armazem, TIPO_DO_PEDIDO, chave)'), 'a recusa (4xx) libera');
+  });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

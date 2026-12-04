@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -37,6 +38,10 @@ import { CreateCompraListaDto } from './dto/create-compra-lista.dto';
 import { ReceberCompraDto, ConferenciaItemDto } from './dto/receber-compra.dto';
 import { GerarFaltanteDto } from './dto/gerar-faltante.dto';
 import { assuntoDoPedido, emailParaEnvio, linkDoEmail, linkDoWhatsapp, telefoneParaWhatsapp, textoDoPedido } from './pedido-texto';
+import { uuidDeChave } from '../../common/id-deterministico';
+
+/** A chave da intenção que a gaveta manda (um uuid por gaveta aberta) — o formato da perda e da ordem de produção (EST-R1-44). */
+const chaveDoPedido = (chave: unknown): chave is string => typeof chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(chave);
 
 @Injectable()
 export class ComprasService {
@@ -119,34 +124,109 @@ export class ComprasService {
         throw new BadRequestException(`A 2ª opção de "${rotulo}" tem de ser uma marca diferente da 1ª (${achada}).`);
       return { ...i, marca: achada, marcaAlternativa: alternativa };
     });
+    // O pedido INTEIRO conferido antes de gravar (EST-R1-44): o fornecedor e o responsável vinham só com `@IsUUID` — o id de OUTRA
+    // empresa passava (e a lista mostrava o nome dele, a junção é só pelo id). Mesma regra do `conferirDonos` da nota avulsa.
+    if (dto.fornecedorId) {
+      const [f] = await this.db
+        .select({ id: fornecedor.id })
+        .from(fornecedor)
+        .where(and(eq(fornecedor.id, dto.fornecedorId), eq(fornecedor.tenantId, tenantId)));
+      if (!f) throw new BadRequestException('Fornecedor inválido.');
+    }
+    if (dto.delegadoId) {
+      const [c] = await this.db
+        .select({ id: colaborador.id })
+        .from(colaborador)
+        .where(and(eq(colaborador.id, dto.delegadoId), eq(colaborador.tenantId, tenantId)));
+      if (!c) throw new BadRequestException('Responsável inválido.');
+    }
 
+    // O PEDIDO NASCE INTEIRO E A REPETIÇÃO DEVOLVE O MESMO (EST-R1-44, auditoria do Estoque, prompt único): o cabeçalho era gravado
+    // sozinho e as linhas depois, fora de transação — a queda na escrita das linhas deixava 1 cabeçalho e 0 linhas, e o reenvio
+    // criava o 2º cabeçalho (2 cabeçalhos e 1 linha). Agora os dois vão numa transação só, tudo pelo `tx` (V118, V136). E a gaveta
+    // manda a chave da intenção (uma por gaveta aberta, a mesma no reenvio — V149): o pedido nasce com o id dela (a tabela
+    // sincroniza, então o id sai da chave — V42 —, sem coluna nem índice novos, o jeito da perda e da ordem de produção). O reenvio
+    // igual devolve o pedido já criado; com outro conteúdo, 409 com o gravado.
+    const valores = {
+      tenantId,
+      unidadeId: unidadeIdLista,
+      nome: dto.nome,
+      fornecedorId: dto.fornecedorId,
+      dataRecebimento: dto.dataRecebimento,
+      vencimento: dto.vencimento,
+      delegadoId: dto.delegadoId,
+      enviarKds: dto.enviarKds ?? true,
+      enviarDashboard: dto.enviarDashboard ?? true,
+    };
+    const idDoPedido = chaveDoPedido(dto.chave) ? uuidDeChave('compra_lista', tenantId, String(dto.chave)) : null;
+    if (idDoPedido) {
+      const ja = await this.pedidoDaChave(this.db, tenantId, idDoPedido);
+      if (ja) return this.mesmoPedidoOuConflito(this.db, tenantId, ja, valores, linhas);
+    }
+    return this.db.transaction(async (tx) => {
+      const insercao = tx.insert(compraLista).values(idDoPedido ? { id: idDoPedido, ...valores } : valores);
+      const [lista] = idDoPedido
+        ? await insercao.onConflictDoNothing({ target: compraLista.id }).returning()
+        : await insercao.returning();
+      if (!lista) {
+        // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
+        const ja = await this.pedidoDaChave(tx, tenantId, idDoPedido!);
+        if (ja) return this.mesmoPedidoOuConflito(tx, tenantId, ja, valores, linhas);
+        throw new ConflictException('Este pedido não pôde ser criado agora. Feche a gaveta, confira a lista e crie de novo.');
+      }
+      await tx.insert(compraItem).values(
+        linhas.map((i) => ({
+          tenantId,
+          listaId: lista.id,
+          itemId: i.itemId,
+          quantidade: String(i.quantidade),
+          custoUnitario: i.custoUnitario != null ? String(i.custoUnitario) : undefined,
+          marca: i.marca,
+          marcaAlternativa: i.marcaAlternativa,
+        })),
+      );
+      return { ...lista, itens: linhas.length };
+    });
+  }
 
-    const [lista] = await this.db
-      .insert(compraLista)
-      .values({
-        tenantId,
-        unidadeId: unidadeIdLista,
-        nome: dto.nome,
-        fornecedorId: dto.fornecedorId,
-        dataRecebimento: dto.dataRecebimento,
-        vencimento: dto.vencimento,
-        delegadoId: dto.delegadoId,
-        enviarKds: dto.enviarKds ?? true,
-        enviarDashboard: dto.enviarDashboard ?? true,
-      })
-      .returning();
-    await this.db.insert(compraItem).values(
-      linhas.map((i) => ({
-        tenantId,
-        listaId: lista.id,
-        itemId: i.itemId,
-        quantidade: String(i.quantidade),
-        custoUnitario: i.custoUnitario != null ? String(i.custoUnitario) : undefined,
-        marca: i.marca,
-        marcaAlternativa: i.marcaAlternativa,
-      })),
-    );
-    return { ...lista, itens: linhas.length };
+  private async pedidoDaChave(exec: any, tenantId: string, id: string) {
+    const [p] = await exec.select().from(compraLista).where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId)));
+    return p ?? null;
+  }
+
+  /**
+   * O pedido já criado com a mesma chave (EST-R1-44): devolve se é a MESMA intenção — todo campo que a gaveta edita (nome,
+   * fornecedor, datas, responsável, avisos, loja) e as linhas (produto, quantidade, custo, marcas), em qualquer ordem —; senão 409
+   * com o que foi gravado. A situação não entra: o pedido pode ter andado (enviado, recebido) entre a 1ª resposta e o reenvio.
+   */
+  private async mesmoPedidoOuConflito(exec: any, tenantId: string, ja: any, novo: Record<string, any>, linhas: any[]) {
+    const texto = (v: unknown) => (v == null || v === '' ? null : String(v));
+    const numero = (v: unknown) => (v == null || v === '' ? '' : String(Number(v)));
+    const linhaDe = (l: any) =>
+      [l.itemId, numero(l.quantidade), numero(l.custoUnitario), texto(l.marca) ?? '', texto(l.marcaAlternativa) ?? ''].join('|');
+    const gravadas = await exec
+      .select({ itemId: compraItem.itemId, quantidade: compraItem.quantidade, custoUnitario: compraItem.custoUnitario, marca: compraItem.marca, marcaAlternativa: compraItem.marcaAlternativa })
+      .from(compraItem)
+      .where(and(eq(compraItem.listaId, ja.id), eq(compraItem.tenantId, tenantId)));
+    const iguais =
+      !ja.deletedAt &&
+      texto(ja.nome) === texto(novo.nome) &&
+      texto(ja.fornecedorId) === texto(novo.fornecedorId) &&
+      texto(ja.dataRecebimento)?.slice(0, 10) === texto(novo.dataRecebimento)?.slice(0, 10) &&
+      texto(ja.vencimento)?.slice(0, 10) === texto(novo.vencimento)?.slice(0, 10) &&
+      texto(ja.delegadoId) === texto(novo.delegadoId) &&
+      !!ja.enviarKds === !!novo.enviarKds &&
+      !!ja.enviarDashboard === !!novo.enviarDashboard &&
+      texto(ja.unidadeId) === texto(novo.unidadeId) &&
+      gravadas.map(linhaDe).sort().join('\n') === linhas.map(linhaDe).sort().join('\n');
+    if (iguais) return { ...ja, itens: gravadas.length };
+    throw new ConflictException({
+      code: 'PEDIDO_JA_CRIADO',
+      message: ja.deletedAt
+        ? `Este pedido ("${ja.nome}") já foi criado e depois excluído. Feche a gaveta e crie de novo se ainda precisar.`
+        : `Este pedido já foi criado com outros dados: "${ja.nome}", com ${gravadas.length} ${gravadas.length === 1 ? 'produto' : 'produtos'}. Feche a gaveta e confira na lista antes de criar outro.`,
+      pedido: { ...ja, itens: gravadas.length },
+    });
   }
 
   // `periodo` é o que a tela pede para a lista não crescer para sempre. Ele corta só as listas

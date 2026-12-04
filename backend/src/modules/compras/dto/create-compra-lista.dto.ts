@@ -44,6 +44,15 @@ export class CompraItemDto {
 }
 
 export class CreateCompraListaDto {
+  /**
+   * A intenção (uma por gaveta "Novo pedido de compra" aberta — EST-R1-44, auditoria do Estoque, prompt único): o pedido nasce com
+   * o id dela, e o reenvio depois de a resposta se perder devolve o pedido já criado em vez de criar o segundo (V149).
+   */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_:-]{8,100}$/, { message: 'Chave da operação inválida.' })
+  chave?: string;
+
   @IsString()
   @MinLength(2)
   nome!: string;
