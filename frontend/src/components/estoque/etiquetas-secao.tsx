@@ -7,7 +7,7 @@ import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { avisoDaGeracao } from '@/lib/etiqueta-gerada';
 import {
-  FILTROS_DAS_ETIQUETAS, TIPO_DA_LEITURA, avisoDaLeitura, estadoDaLista, guardarTentativa, hojeNoFusoDaLoja, juntarPagina,
+  FILTROS_DAS_ETIQUETAS, TIPO_DA_LEITURA, avisoDaLeitura, estadoDaLista, estadoDasFontes, guardarTentativa, hojeNoFusoDaLoja, juntarPagina,
   paginaDasEtiquetas, sessaoDoNavegador, tentativaGuardada, type ContagensDasEtiquetas, type PaginaDeEtiquetas,
 } from '@/lib/leitura-da-etiqueta';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu } from '@/lib/intencao-pendente';
@@ -97,13 +97,20 @@ export function EtiquetasSecao({
   // etiqueta viva" com 37 no banco. O erro agora fica à parte: sem lista confirmada, a tela diz que não leu; com ela, conserva o
   // que tinha e oferece "Tentar de novo" (`estadoDaLista`).
   const [erroLista, setErroLista] = useState<string | null>(null);
+  // As FONTES da gaveta (EST-R1-47): `fontesLidas` = alguma leitura deu certo; `erroFontes` = a última falhou (`estadoDasFontes`).
+  const [fontesLidas, setFontesLidas] = useState(false);
+  const [erroFontes, setErroFontes] = useState<string | null>(null);
 
   // `manter` = depois de uma ação (abrir, baixar, perda): relê o que já estava na tela; mudar a busca ou a situação recomeça.
   const reload = useCallback(async (manter = true) => {
     const n = ++leitura.current;
     const limite = manter ? Math.min(500, Math.max(POR_VEZ, carregadas.current)) : POR_VEZ;
     const [f, lida, t] = await Promise.all([
-      api.etiquetaFontes().catch(() => SEM_FONTES),
+      // A FALHA AO LER AS FONTES (EST-R1-47): o `catch` virava "nenhuma fonte" e a gaveta tirava o "Gerar". O erro fica à parte.
+      api.etiquetaFontes().then(
+        (r) => ({ ok: true as const, r }),
+        (err: any) => ({ ok: false as const, erro: String(err?.message || 'sem resposta do servidor') }),
+      ),
       api.etiquetasValidade(true, { busca: buscaFirme || undefined, filtro: filtroDaSituacao, limite }).then(
         (r) => ({ ok: true as const, r }),
         (err: any) => ({ ok: false as const, erro: String(err?.message || 'sem resposta do servidor') }),
@@ -111,7 +118,13 @@ export function EtiquetasSecao({
       api.etiquetaTemplate().catch(() => null),
     ]);
     if (n !== leitura.current) return; // outra busca ou situação já pediu uma leitura mais nova
-    setFontes(f as any);
+    if (f.ok) {
+      setFontes(((f.r as any) ?? SEM_FONTES) as Fontes);
+      setFontesLidas(true);
+      setErroFontes(null);
+    } else {
+      setErroFontes(f.erro); // as fontes da última leitura boa ficam: "não li" ≠ "nenhuma fonte"
+    }
     setTemplate((atual: any) => t ?? atual);
     if (!lida.ok) {
       setErroLista(lida.erro); // a lista que estava na tela fica (ou nenhuma, na 1ª leitura): "não li" ≠ "vazio"
@@ -340,7 +353,8 @@ export function EtiquetasSecao({
       )}
 
       {gerar && (
-        <GerarEtiqueta fontes={fontes} fonteInicial={gerar.fonte} aoFechar={() => setGerar(null)} aoGerar={() => { setGerar(null); reload(); }} />
+        <GerarEtiqueta fontes={fontes} fontesLidas={fontesLidas} erroFontes={erroFontes} aoTentarFontes={tentarDeNovo} tentando={tentando}
+          fonteInicial={gerar.fonte} aoFechar={() => setGerar(null)} aoGerar={() => { setGerar(null); reload(); }} />
       )}
       {perda && (
         <PerdaDialogo etiqueta={perda} aoFechar={() => setPerda(null)}
@@ -383,7 +397,18 @@ function SituacoesDoServidor({ contagens, valor, aoMudar }: { contagens: Contage
 }
 
 // ── gerar etiqueta (gaveta) ─────────────────────────────────────────────────────────────────
-function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fontes; fonteInicial: string; aoFechar: () => void; aoGerar: () => void }) {
+function GerarEtiqueta({
+  fontes, fontesLidas, erroFontes, aoTentarFontes, tentando, fonteInicial, aoFechar, aoGerar,
+}: {
+  fontes: Fontes;
+  fontesLidas: boolean;
+  erroFontes: string | null;
+  aoTentarFontes: () => void;
+  tentando: boolean;
+  fonteInicial: string;
+  aoFechar: () => void;
+  aoGerar: () => void;
+}) {
   const formId = useId();
   const chaves = useMemo(
     () => [
@@ -400,6 +425,20 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
   const [quantidade, setQuantidade] = useState('1');
   // A data inicial no fuso da LOJA (EST-R1-09, rodada 4): às 23h30 de 31/12 em Manaus a gaveta abria com 01/01 (o dia de São Paulo).
   const [fabricacao, setFabricacao] = useState(() => hojeNoFusoDaLoja(fontes.fuso));
+  // As fontes que chegam DEPOIS de a gaveta abrir (a 1ª leitura ainda em voo, ou o "Tentar de novo" depois da falha — EST-R1-47):
+  // a fonte pedida pela aba Validades e a data da loja passam a valer, sem desfazer o que a pessoa já escolheu ou digitou.
+  const inicialAplicada = useRef(chaves.includes(fonteInicial));
+  const fabricacaoTocada = useRef(false);
+  useEffect(() => {
+    if (!inicialAplicada.current && chaves.includes(fonteInicial)) {
+      inicialAplicada.current = true;
+      setFonteKey((atual) => atual || fonteInicial);
+    }
+  }, [chaves, fonteInicial]);
+  useEffect(() => {
+    if (!fabricacaoTocada.current) setFabricacao(hojeNoFusoDaLoja(fontes.fuso));
+  }, [fontes.fuso]);
+  const situacaoDasFontes = estadoDasFontes(fontesLidas, chaves.length, erroFontes); // EST-R1-47: "não li" ≠ "nenhuma fonte"
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState('');
   // A intenção desta gaveta (EST-R2-11): o "Gerar" repetido depois de um erro leva a MESMA chave — se a 1ª vez chegou a
@@ -440,7 +479,8 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
       setBusy(false);
     }
   }
-  const semFontes = chaves.length === 0;
+  // O formulário só com fontes de uma leitura que deu certo; sem elas, "Fechar" (e o erro com "Tentar de novo", ou "nenhuma fonte").
+  const semFontes = situacaoDasFontes.estado !== 'com_fontes';
   const opcao = (ligada: boolean) =>
     `min-h-11 border-r border-input text-sm font-semibold last:border-r-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
       ligada ? 'bg-foreground text-background' : 'bg-card text-foreground hover:bg-secondary'
@@ -457,10 +497,24 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
         </>
       }
     >
-      {semFontes ? (
-        <p className={`text-sm ${texto2}`}>
-          Nenhuma fonte com validade. Ative “Controla validade” num produto, informe a validade numa ficha, cadastre a validade num insumo — ou confira uma compra, que cada lote recebido vira uma fonte aqui.
-        </p>
+      {situacaoDasFontes.desatualizada && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2 text-sm">
+          <span className="min-w-0 flex-1">Não consegui atualizar as fontes ({erroFontes}) — mostrando a última leitura.</span>
+          <Button type="button" variant="outline" size="sm" onClick={aoTentarFontes} disabled={tentando}>{tentando ? 'Tentando…' : 'Tentar de novo'}</Button>
+        </div>
+      )}
+      {situacaoDasFontes.estado === 'carregando' ? (
+        <SkeletonList rows={3} />
+      ) : situacaoDasFontes.estado === 'nao_li' ? (
+        <ErroDeLeitura oQue="as fontes de validade" motivo={`${erroFontes} Nada mudou — confira a conexão e tente de novo.`} aoTentar={aoTentarFontes} ocupado={tentando} />
+      ) : semFontes ? (
+        situacaoDasFontes.orientarCadastro ? (
+          <p className={`text-sm ${texto2}`}>
+            Nenhuma fonte com validade. Ative “Controla validade” num produto, informe a validade numa ficha, cadastre a validade num insumo — ou confira uma compra, que cada lote recebido vira uma fonte aqui.
+          </p>
+        ) : (
+          <p className={`text-sm ${texto2}`}>Nenhuma fonte com validade na última leitura que deu certo.</p>
+        )
       ) : (
         <form id={formId} onSubmit={gerar} className="space-y-4">
           <div className="space-y-1.5">
@@ -503,7 +557,7 @@ function GerarEtiqueta({ fontes, fonteInicial, aoFechar, aoGerar }: { fontes: Fo
             {tipoUso === 'novo' && (
               <div className="space-y-1.5">
                 <Label htmlFor="etq-fab">Data de fabricação</Label>
-                <Input id="etq-fab" type="date" value={fabricacao} onChange={(e) => setFabricacao(e.target.value)} />
+                <Input id="etq-fab" type="date" value={fabricacao} onChange={(e) => { fabricacaoTocada.current = true; setFabricacao(e.target.value); }} />
               </div>
             )}
           </div>

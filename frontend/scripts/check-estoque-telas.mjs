@@ -565,6 +565,30 @@ try {
     assert.match(tela, /situacaoDaLista\.desatualizada &&/);
   });
 
+  await caso('EST-R1-47: 503 só nas FONTES da gaveta não vira "Nenhuma fonte com validade" — o erro, "Tentar de novo" e a última leitura boa', async () => {
+    // O cenário do auditor: 1 lote elegível; a lista e o modelo respondem, só a consulta às fontes dá 503.
+    assert.deepEqual(R.estadoDasFontes(false, 0, 'Serviço indisponível'), { estado: 'nao_li', desatualizada: false, orientarCadastro: false });
+    assert.deepEqual(R.estadoDasFontes(false, 0, null), { estado: 'carregando', desatualizada: false, orientarCadastro: false });
+    // Já tinha lido o lote (1 fonte) e a releitura falhou: a fonte fica, o gerar continua, com o aviso e "Tentar de novo".
+    assert.deepEqual(R.estadoDasFontes(true, 1, 'Serviço indisponível'), { estado: 'com_fontes', desatualizada: true, orientarCadastro: false });
+    // Com 200 de volta: a fonte e o gerar, sem aviso. Vazio de verdade (resposta válida): a orientação de cadastrar.
+    assert.deepEqual(R.estadoDasFontes(true, 1, null), { estado: 'com_fontes', desatualizada: false, orientarCadastro: false });
+    assert.deepEqual(R.estadoDasFontes(true, 0, null), { estado: 'vazia', desatualizada: false, orientarCadastro: true });
+    assert.equal(R.estadoDasFontes(true, 0, 'x').orientarCadastro, false);
+    // A tela: a falha das fontes não vira SEM_FONTES; as fontes só mudam com a resposta boa; "Nenhuma fonte" só com `orientarCadastro`.
+    const tela = ler(join('components', 'estoque', 'etiquetas-secao.tsx'));
+    const rel = tela.slice(tela.indexOf('const reload = useCallback('), tela.indexOf('async function tentarDeNovo('));
+    assert.doesNotMatch(rel, /etiquetaFontes\(\)\.catch\(/, 'a falha das fontes não pode virar lista vazia');
+    assert.match(rel, /if \(f\.ok\) \{\s*setFontes\(/);
+    assert.match(rel, /setErroFontes\(f\.erro\)/);
+    const gaveta = tela.slice(tela.indexOf('function GerarEtiqueta('), tela.indexOf('function PerdaDialogo('));
+    assert.match(gaveta, /estadoDasFontes\(fontesLidas, chaves\.length, erroFontes\)/);
+    assert.match(gaveta, /situacaoDasFontes\.estado === 'nao_li' \? \(\s*<ErroDeLeitura oQue="as fontes de validade"/);
+    assert.match(gaveta, /situacaoDasFontes\.orientarCadastro \? \(\s*<p[^>]*>\s*Nenhuma fonte com validade\. Ative/);
+    assert.match(gaveta, /situacaoDasFontes\.desatualizada && \(/);
+    assert.match(gaveta, /const semFontes = situacaoDasFontes\.estado !== 'com_fontes';/);
+  });
+
   const PC = await carregar(join(src, 'lib', 'intencao-pendente.ts'), 'intencao-pendente-c.mjs');
   const armazemC = () => {
     const mem = new Map();
