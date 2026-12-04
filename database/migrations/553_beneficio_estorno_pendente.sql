@@ -1,4 +1,4 @@
--- 9XX — O ESTORNO DOS BENEFÍCIOS PENDENTE do pedido cancelado (PROMO-R1-02 da auditoria de Promoções, rodada 1, 04/12/2026).
+-- 553 — O ESTORNO DOS BENEFÍCIOS PENDENTE do pedido cancelado (PROMO-R1-02 da auditoria de Promoções, rodada 1, 04/12/2026).
 --
 -- ⚠️ NÃO é @cloud-only: o pedido é cancelado no SERVIDOR DA LOJA (painel, canal, encomenda) e na nuvem, e quem estorna é a
 --    máquina que cancelou — a rotina `EstornoBeneficioProcessor` roda nos dois lados.
