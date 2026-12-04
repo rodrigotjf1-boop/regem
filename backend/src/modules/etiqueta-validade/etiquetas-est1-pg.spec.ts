@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { sql } from 'drizzle-orm';
 import * as schema from '../../db/schema';
 import { DesperdicioService } from '../desperdicio/desperdicio.service';
 import { EtiquetaValidadeService } from './etiqueta-validade.service';
@@ -11,6 +12,9 @@ import { EtiquetaValidadeService } from './etiqueta-validade.service';
 //  • EST-R1-31 — o mesmo insumo de rede em duas lojas, lote A1 na loja A (6 kg, vence 23/02) e B1 na loja B (7 kg, vence 28/02): a
 //    gaveta da loja A oferecia A1 e B1 e a geração criava a etiqueta da loja A ligada a B1 (5 dias a mais). Agora o lote (e o insumo)
 //    tem de servir à loja da etiqueta — "da loja OU sem loja" (V4) — ao LISTAR, ao LER a fonte e de novo na TRANSAÇÃO.
+//  • EST-R1-32 — duas tentativas com a MESMA chave lendo o histórico vazio ao mesmo tempo davam "sucesso" às duas, com etiquetas de
+//    fabricações diferentes. Agora a vez é da chave (trava da transação) ANTES de ler o histórico, e a repetição confere a intenção
+//    inteira em TODAS as etiquetas da chave (V24, V98, V149).
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -62,7 +66,7 @@ descrever('etiquetas de validade, auditoria do Estoque do prompt único (Postgre
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
   });
   afterAll(async () => {
-    for (const t of ['impressao_job', 'etiqueta_validade', 'movimento_lote', 'lote', 'item_estoque', 'unidade'])
+    for (const t of ['impressao_job', 'etiqueta_validade', 'movimento_lote', 'lote', 'item_estoque', 'produto', 'categoria_produto', 'unidade'])
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
     await q(`delete from empresa where id = $1`, [T]).catch(() => undefined);
     await pool.end();
@@ -115,5 +119,100 @@ descrever('etiquetas de validade, auditoria do Estoque do prompt único (Postgre
       etiquetas.getTemplate = original;
     }
     expect(await etiquetasDoTenant()).toEqual([]);
+  });
+
+  // EST-R1-32: as duas tentativas da MESMA chave, intercaladas de modo que as duas leiam o histórico vazio. O 1º envio é pausado
+  // depois de ler o histórico (na entrada de `codigosLivres`, ainda sem gravar) até o 2º chegar ao mesmo ponto — o código antigo —
+  // ou ficar PRESO atrás da transação do 1º (V72: `pg_blocking_pids` a partir do processo do 1º), que é o que a trava da chave faz.
+  async function produtoDeDias(fechado: number) {
+    const [{ id: cat }] = await q(`insert into categoria_produto (tenant_id, nome) values ($1, $2) returning id`, [T, `Preparos ${randomUUID().slice(0, 4)}`]);
+    const [{ id }] = await q(
+      `insert into produto (tenant_id, nome, categoria_id, preco_venda, controla_validade, validade_fechado_dias) values ($1, $2, $3, 10, true, $4) returning id`,
+      [T, `Molho ${randomUUID().slice(0, 6)}`, cat, fechado],
+    );
+    return id as string;
+  }
+  async function esperar(cond: () => Promise<boolean> | boolean, oQue: string) {
+    const ini = Date.now();
+    while (!(await cond())) {
+      if (Date.now() - ini > 20_000) throw new Error(`esperei 20 s: ${oQue}`);
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+  }
+  async function intercaladas(primeiro: () => Promise<any>, segundo: () => Promise<any>) {
+    const original = etiquetas.codigosLivres.bind(etiquetas);
+    let chamadas = 0;
+    let pid1: number | null = null;
+    let chegou2 = false;
+    let soltar1: () => void = () => undefined;
+    const solto1 = new Promise<void>((ok) => (soltar1 = ok));
+    etiquetas.codigosLivres = async (tx: any, t: string, qtd: number) => {
+      if (++chamadas === 1) {
+        const r: any = await tx.execute(sql`select pg_backend_pid() as pid`);
+        pid1 = Number((r.rows ?? r)[0].pid);
+        await solto1;
+      } else {
+        chegou2 = true;
+        soltar1();
+      }
+      return original(tx, t, qtd);
+    };
+    const assentado = (p: Promise<any>) => p.then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }));
+    try {
+      const r1 = assentado(primeiro());
+      await esperar(() => pid1 !== null, 'o 1º envio chegar à pausa');
+      const r2 = assentado(segundo());
+      await esperar(async () => {
+        if (chegou2) return true;
+        const presos = await q(`select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid1]);
+        return presos[0].n > 0;
+      }, 'o 2º envio chegar ao mesmo ponto ou ficar preso atrás do 1º');
+      soltar1();
+      return (await Promise.all([r1, r2])) as any[];
+    } finally {
+      etiquetas.codigosLivres = original;
+    }
+  }
+  const daChave = async () =>
+    q(`select fabricacao::text as fabricacao from etiqueta_validade where tenant_id = $1 order by codigo`, [T]);
+
+  it('EST-R1-32: mesma chave, 1ª pede 1 de 01/12 e 2ª pede 2 de 02/12, intercaladas — uma vale, a outra 409; nunca uma de cada', async () => {
+    const prod = await produtoDeDias(3);
+    const chave = randomUUID();
+    const [r1, r2] = await intercaladas(
+      () => etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-01', chave }, lojaA),
+      () => etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 2, fabricacao: '2026-12-02', chave }, lojaA),
+    );
+    // Antes: as duas com "sucesso", uma etiqueta cada, fabricações 01/12 e 02/12.
+    expect(r1.ok).toBe(true);
+    expect(r1.v.repetida).toBe(false);
+    expect(r2.ok).toBe(false);
+    expect(r2.e?.status).toBe(409);
+    expect(await daChave()).toEqual([{ fabricacao: '2026-12-01' }]);
+  });
+
+  it('EST-R1-32: mesma chave, as duas pedem 1 com fabricações diferentes — a 2ª não recebe "sucesso" com a data da 1ª', async () => {
+    const prod = await produtoDeDias(3);
+    const chave = randomUUID();
+    const [r1, r2] = await intercaladas(
+      () => etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-01', chave }, lojaA),
+      () => etiquetas.criar(T, null, { produtoId: prod, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-02', chave }, lojaA),
+    );
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(false); // antes: sucesso (repetida) com a etiqueta de 01/12
+    expect(r2.e?.status).toBe(409);
+    expect(r2.e?.response?.details).toMatchObject({ fabricacao: '2026-12-01', quantidade: 1 });
+    expect(await daChave()).toEqual([{ fabricacao: '2026-12-01' }]);
+  });
+
+  it('EST-R1-32 (controle): mesma chave e o MESMO pedido intercalados — o 2º devolve o conjunto do 1º, sem gerar outro', async () => {
+    const prod = await produtoDeDias(3);
+    const chave = randomUUID();
+    const corpo = { produtoId: prod, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-01', chave };
+    const [r1, r2] = await intercaladas(() => etiquetas.criar(T, null, corpo, lojaA), () => etiquetas.criar(T, null, corpo, lojaA));
+    expect([r1.ok, r2.ok]).toEqual([true, true]);
+    expect([r1.v.repetida, r2.v.repetida]).toEqual([false, true]);
+    expect(r2.v.etiquetas.map((e: any) => e.id)).toEqual(r1.v.etiquetas.map((e: any) => e.id));
+    expect(await daChave()).toEqual([{ fabricacao: '2026-12-01' }]);
   });
 });
