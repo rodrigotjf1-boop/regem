@@ -25,6 +25,13 @@ import {
 import { sqlNoGrupoDeControle } from '../../common/grupo-de-controle';
 import { semanaDe, sqlAniversarioEntre } from '../../common/aniversario';
 import { hojeISO, somarDias } from '../../common/data';
+import {
+  dentroDaJanelaDaCampanha,
+  lerDiasDeRecuperacao,
+  lerDuracaoDoCupom,
+  lerHorarioDaCampanha,
+  validadeDoCupom,
+} from './regras-da-campanha';
 import { inicioDoPeriodo } from '../../common/fuso-sql';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { WhatsappNumeroService } from '../whatsapp/whatsapp-numero.service';
@@ -77,8 +84,13 @@ export class CampanhaService {
     // vinha marcada no checkout não conta). Papel, módulo e nuvem já conferidos na prévia e no criar.
     const doPerfil = sqlSegmentoDoPerfil(segmento);
     if (doPerfil) return sql`${doPerfil} ${sqlAceiteClicado()}`;
-    if (segmento === 'recuperacao' && recuperacaoDias && recuperacaoDias > 0)
-      return sql`and c.ultimo_pedido_em < now() - (${recuperacaoDias} || ' days')::interval`;
+    // PROMO-R1-18: a Recuperação SEM os dias (−1, 0, vazio) não vira "todos" — `lerDiasDeRecuperacao` recusa na entrada; aqui
+    // é a última guarda (nunca o filtro vazio).
+    if (segmento === 'recuperacao') {
+      if (!Number.isInteger(recuperacaoDias) || Number(recuperacaoDias) < 1)
+        throw new BadRequestException('Recuperação de clientes: informe os dias sem pedir como um número inteiro, a partir de 1.');
+      return sql`and c.ultimo_pedido_em < now() - make_interval(days => ${recuperacaoDias}::int)`;
+    }
     // Aniversariantes (Onda 3, mig 357): a MESMA regra do presente automático e do cupom "só aniversariantes" — a data
     // valendo (informada 30 dias ou mais antes do aniversário), na semana (domingo a sábado) ou no mês de hoje.
     if (segmento === 'aniversario_semana') {
@@ -182,9 +194,11 @@ export class CampanhaService {
   async previa(
     tenantId: string,
     segmento: string,
-    recuperacaoDias?: number,
+    diasDaRecuperacao?: unknown,
     habitual?: { horaInicio?: string | null; horaFim?: string | null } | null,
   ) {
+    // PROMO-R1-18: na Recuperação, os dias são um inteiro de 1 em diante — o mesmo critério do criar (400 antes de consultar).
+    const recuperacaoDias = lerDiasDeRecuperacao(segmento, diasDaRecuperacao);
     if (habitual) return this.previaNaHoraHabitual(tenantId, segmento, recuperacaoDias, habitual);
     const oferta = await this.ofertaAutomaticaRecente(tenantId);
     const controle = await this.controleLigado(tenantId);
@@ -320,13 +334,16 @@ export class CampanhaService {
       cupomResgates = (cr.rows ?? cr)[0]?.n ?? 0;
     }
 
+    // Cada pedido conta UMA vez (o valor também): os pedidos distintos de quem recebeu um envio que SAIU, até 7 dias depois
+    // dele. O mesmo critério da quebra por variante abaixo (PROMO-R1-19, V55).
     const pa: any = await this.db.execute(sql`
-      select count(distinct p.id)::int as pedidos, coalesce(sum(p.total), 0)::float as valor
-      from campanha_envio e
-      join pedido_externo p on p.cliente_id = e.cliente_id
-      where e.campanha_id = ${campId} and e.status = 'enviado' and e.cliente_id is not null
-        and p.criado_em >= e.enviado_em and p.criado_em <= e.enviado_em + interval '7 days'
-        and p.status <> 'cancelado'`);
+      select count(*)::int as pedidos, coalesce(sum(x.total), 0)::float as valor
+        from (select distinct p.id, p.total
+                from campanha_envio e
+                join pedido_externo p on p.tenant_id = e.tenant_id and p.cliente_id = e.cliente_id
+               where e.campanha_id = ${campId} and e.tenant_id = ${tenantId} and e.status = 'enviado' and e.cliente_id is not null
+                 and p.criado_em >= e.enviado_em and p.criado_em <= e.enviado_em + interval '7 days'
+                 and p.status <> 'cancelado') x`);
     const row = (pa.rows ?? pa)[0] ?? {};
 
     // O GRUPO DE CONTROLE (F7 parte 3): a taxa de quem pediu em até 7 dias — quem recebeu (desde o envio de cada um) × o
@@ -358,18 +375,32 @@ export class CampanhaService {
         : null;
 
     // Se houve teste A/B, quebra enviados/cliques/pedidos por variante.
+    // PROMO-R1-19: envios e cliques contam POR ENVIO, antes de juntar os pedidos — a junção direta repetia o envio a cada
+    // pedido (1 envio com 2 pedidos aparecia como 2 envios e 2 cliques); e o pedido só conta para envio que SAIU (a
+    // tentativa que falhou não leva o pedido de quem nem recebeu). Cliques como o contador da campanha (um por envio).
     let ab: any = null;
     if (camp.mensagem_b) {
       const abr: any = await this.db.execute(sql`
-        select e.variante,
-               count(*) filter (where e.status = 'enviado')::int as enviados,
-               count(*) filter (where e.clicou)::int as cliques,
-               count(distinct p.id)::int as pedidos
-        from campanha_envio e
-        left join pedido_externo p on p.cliente_id = e.cliente_id and p.status <> 'cancelado'
-             and p.criado_em >= e.enviado_em and p.criado_em <= e.enviado_em + interval '7 days'
-        where e.campanha_id = ${campId} and e.variante is not null
-        group by e.variante order by e.variante`);
+        with envios as (
+          select e.variante,
+                 count(*) filter (where e.status = 'enviado')::int as enviados,
+                 count(*) filter (where e.clicou)::int as cliques
+            from campanha_envio e
+           where e.campanha_id = ${campId} and e.tenant_id = ${tenantId} and e.variante is not null
+           group by e.variante),
+        pedidos as (
+          select x.variante, count(*)::int as pedidos
+            from (select distinct e.variante, p.id
+                    from campanha_envio e
+                    join pedido_externo p on p.tenant_id = e.tenant_id and p.cliente_id = e.cliente_id
+                   where e.campanha_id = ${campId} and e.tenant_id = ${tenantId} and e.variante is not null
+                     and e.status = 'enviado' and e.cliente_id is not null
+                     and p.status <> 'cancelado'
+                     and p.criado_em >= e.enviado_em and p.criado_em <= e.enviado_em + interval '7 days') x
+           group by x.variante)
+        select en.variante, en.enviados, en.cliques, coalesce(pe.pedidos, 0)::int as pedidos
+          from envios en left join pedidos pe on pe.variante = en.variante
+         order by en.variante`);
       ab = (abr.rows ?? abr);
     }
 
@@ -485,6 +516,10 @@ export class CampanhaService {
     if (mensagem.length < 3) throw new BadRequestException('Mensagem muito curta.');
     if (mensagem.length > 900) throw new BadRequestException('Mensagem muito longa (máx. 900 caracteres).');
     const segmento = String(dto.segmento ?? 'todos');
+    // As recusas do cadastro ANTES de qualquer gravação (o cupom automático é a primeira — V86):
+    // PROMO-R1-18 — os dias da Recuperação, o mesmo critério da prévia; PROMO-R1-17 — só o início ou só o fim é recusado.
+    const recuperacaoDias = lerDiasDeRecuperacao(segmento, dto.recuperacaoDias);
+    const horario = lerHorarioDaCampanha(dto.horaInicio, dto.horaFim);
     const tipo = String(dto.tipo ?? 'avulsa');
     const intervaloSeg = Math.min(Math.max(Number(dto.intervaloSeg) || 7, 3), 120);
     let tetoDia = dto.tetoDia != null && Number(dto.tetoDia) > 0 ? Number(dto.tetoDia) : null;
@@ -553,8 +588,8 @@ export class CampanhaService {
         instanciaTipo,
         agendada: !!dto.agendada,
         diasSemana: dto.diasSemana && dto.diasSemana.length ? dto.diasSemana : null,
-        horaInicio: dto.horaInicio || null,
-        horaFim: dto.horaFim || null,
+        horaInicio: horario.horaInicio,
+        horaFim: horario.horaFim,
         iniciaEm: dto.iniciaEm ? new Date(dto.iniciaEm) : null,
         terminaEm: dto.terminaEm ? new Date(dto.terminaEm) : null,
         cupomCodigo,
@@ -580,10 +615,10 @@ export class CampanhaService {
     // o perfil, só o aceite de marketing CLICADO (D4/D15).
     const com = habitual ? sqlPicoDaLoja(tenantId) : sql``;
     const juntas = habitual
-      ? sqlJuntasDoAlvo(limitesDoEnvio(dto.agendada ? dto.horaInicio : null, dto.agendada ? dto.horaFim : null))
+      ? sqlJuntasDoAlvo(limitesDoEnvio(dto.agendada ? horario.horaInicio : null, dto.agendada ? horario.horaFim : null))
       : sql``;
     const publico = sql`from cliente c ${juntas}
-      where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, dto.recuperacaoDias)}
+      where c.tenant_id = ${tenantId} ${this.excluidos()} ${this.segFrag(segmento, recuperacaoDias)}
         ${habitual ? sqlAceiteClicado() : sql``}
         ${oferta ? sql`and not ${oferta.expr}` : sql``}`;
     const ins: any = await this.db.execute(sql`${com}
@@ -604,7 +639,7 @@ export class CampanhaService {
   }
 
   // Cria o cupom da campanha se não existir (frete grátis vira 'fretegratis'). Duração
-  // por dias (validade = hoje + N) ou data fixa. Se não pediu criar, só referencia o código.
+  // por dias (validade = hoje + N, o hoje da OPERAÇÃO — PROMO-R1-16) ou data fixa. Se não pediu criar, só referencia o código.
   private async garantirCupom(tenantId: string, unidadeId: string | null, tipoCampanha: string, dto: any) {
     const codigo = String(dto.cupomCodigo ?? '').trim().toUpperCase();
     if (!codigo) return null;
@@ -619,9 +654,9 @@ export class CampanhaService {
         : ['valor', 'fretegratis'].includes(dto.cupomTipo)
           ? dto.cupomTipo
           : 'percentual';
-    const validade = dto.cupomDuracaoDias
-      ? new Date(Date.now() + Number(dto.cupomDuracaoDias) * 86400000).toISOString().slice(0, 10)
-      : dto.cupomValidade || null;
+    // A conta era em UTC: às 22h de São Paulo já é o dia seguinte lá, e o cupom de 1 dia ganhava um dia a mais.
+    const duracao = lerDuracaoDoCupom(dto.cupomDuracaoDias);
+    const validade = duracao ? validadeDoCupom(this.relogio(), duracao) : dto.cupomValidade || null;
     await this.db.insert(cupom).values({
       tenantId,
       unidadeId: unidadeId ?? null,
@@ -693,32 +728,10 @@ export class CampanhaService {
     return saiuDoMarketing(this.db, tenantId, telefone, clienteId);
   }
 
-  // Agora em São Paulo (dia 0=dom..6=sáb, hh:mm) — p/ a janela de agendamento.
-  private agoraSp(): { dia: number; hhmm: string } {
-    const agora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
-    return {
-      dia: agora.getDay(),
-      hhmm: `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`,
-    };
-  }
-
-  // A campanha pode disparar AGORA? (só as agendadas têm janela; as demais mandam sempre.)
+  // A campanha pode disparar AGORA? (só as agendadas têm janela; as demais mandam sempre.) A regra — com a madrugada da faixa
+  // que passa da meia-noite contando para o dia em que ela começou (PROMO-R1-17) — mora em `regras-da-campanha.ts`.
   private dentroDaJanela(camp: any): boolean {
-    if (!camp.agendada) return true;
-    const agora = new Date();
-    if (camp.inicia_em && agora < new Date(camp.inicia_em)) return false;
-    if (camp.termina_em && agora > new Date(camp.termina_em)) return false;
-    const { dia, hhmm } = this.agoraSp();
-    const dias: number[] | null = camp.dias_semana ?? null;
-    if (Array.isArray(dias) && dias.length && !dias.map(Number).includes(dia)) return false;
-    const ini = camp.hora_inicio as string | null;
-    const fim = camp.hora_fim as string | null;
-    if (ini && fim) {
-      const h = hhmm + ':00';
-      // Janela normal (ini<=fim) ou virando a meia-noite (ini>fim).
-      if (ini <= fim ? !(h >= ini && h <= fim) : !(h >= ini || h <= fim)) return false;
-    }
-    return true;
+    return dentroDaJanelaDaCampanha(camp, this.relogio());
   }
 
   /** A campanha ainda tem destinatário esperando? (na hora habitual, a fila sem ninguém na hora não conclui a campanha) */

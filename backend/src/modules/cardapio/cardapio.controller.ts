@@ -378,7 +378,8 @@ export class CardapioController {
   @Roles('presidente', 'gerente')
   @RequirePerm('loja')
   setBanners(@CurrentUser() user: AuthUser, @Body() dto: any) {
-    return this.service.setBanners(user.tenantId, dto?.unidadeId ?? null, dto?.banners ?? []);
+    // `lidos`: os ids da lista que a tela leu (PROMO-R1-20/21) — sem eles, 400; com a lista mudada no meio, 409.
+    return this.service.setBanners(user.tenantId, dto?.unidadeId ?? null, dto?.banners ?? [], dto?.lidos);
   }
 
   @Get('cupons')

@@ -160,7 +160,7 @@ import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { CashbackService } from '../cashback/cashback.service';
 
 import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
-import { MAX_BANNERS, bannerNoPeriodo, lerDestinoDoBanner, lerPeriodoDoBanner, lerImagemAnimadaDoBanner, lerTextoDoBanner } from './banner-destino';
+import { MAX_BANNERS, bannerNoPeriodo, lerBannersLidos, lerDestinoDoBanner, lerPeriodoDoBanner, lerImagemAnimadaDoBanner, lerTextoDoBanner, mesmosBanners } from './banner-destino';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { lojaDoCanal, lojasAtivas, pausadosNaLoja } from '../../common/pausa-loja';
 import { montarMensagemDaPausa, pausaVigenteDoCanal, rotuloDoMotivo, textoDaRecusa, type PausaVigente } from '../../common/pausa-do-canal';
@@ -1474,7 +1474,11 @@ export class CardapioService {
       feitoComIa?: boolean;
       imagemAnimadaRef?: string | null;
     }[],
+    lidosRecebidos?: unknown,
   ) {
+    // PROMO-R1-20 e 21: a lista que a tela leu (os ids). O salvar troca a lista INTEIRA, então só grava se ninguém salvou
+    // depois da leitura dela — senão 409 e a tela pede para recarregar (a alteração do outro gestor fica).
+    const lidos = lerBannersLidos(lidosRecebidos);
     // Máximo de MAX_BANNERS no carrossel do cardápio. O destino ("Ao tocar, abre") e o período (B3, mig 482) são conferidos
     // ANTES de apagar os de hoje (V86: toda recusa antes da 1ª gravação); trocar a lista é uma transação só.
     const validos = (Array.isArray(banners) ? banners : []).filter((b) => typeof b?.imagemRef === 'string' && b.imagemRef.trim()).slice(0, MAX_BANNERS);
@@ -1496,6 +1500,16 @@ export class CardapioService {
       };
     });
     await this.db.transaction(async (tx: any) => {
+      // Um salvar de banners por empresa de cada vez (a trava da transação): o segundo espera, relê e vê a lista nova.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`banners:${tenantId}`}), 0)`);
+      const gravados: { id: string }[] = await tx.select({ id: banner.id }).from(banner).where(eq(banner.tenantId, tenantId));
+      if (!mesmosBanners(gravados.map((g) => g.id), lidos))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'BANNERS_MUDARAM',
+          message:
+            'Outra pessoa salvou os banners depois que esta tela os leu. Recarregue os banners para ver como estão agora e refaça a sua alteração.',
+        });
       await tx.delete(banner).where(eq(banner.tenantId, tenantId));
       if (linhas.length) await tx.insert(banner).values(linhas);
     });
