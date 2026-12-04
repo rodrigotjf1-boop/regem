@@ -53,6 +53,7 @@ describe('pedido de marketplace não se perde em falha passageira', () => {
       ingest: async () => {
         if (falhas-- > 0) throw new Error('connection timeout'); // falha passageira do banco
         ingeridos.push('a1');
+        return { externalId: 'a1' }; // como o real: a linha gravada (INT-R1-65 — só o pedido confirmado vira visto)
       },
       refletirStatusExterno: async () => {},
     };
@@ -96,7 +97,8 @@ describe('pedido de marketplace não se perde — 99Food, Open Delivery, Cardáp
       // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CANCELLED antecipado.
       desfechosAntesDoPedido: () => ({ tem: async () => false, desfecho: async () => null, guardar: async () => true, tirar: async () => undefined }),
       // A obrigação de confirmar (INT-R1-41): guardada antes do ACK, como o serviço real.
-      guardarConfirmacao: async () => true,
+      guardarConfirmacao: async () => 'nova',
+      tirarDetalheAusente: async () => undefined,
       tentarConfirmar: async () => 'confirmado',
       retomarConfirmacoes: async () => 0,
       acknowledge: async (_ig: any, evs: any[]) => { acked.push(...evs.map((e) => e.id)); },

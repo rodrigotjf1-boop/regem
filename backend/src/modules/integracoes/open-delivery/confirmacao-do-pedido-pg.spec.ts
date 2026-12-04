@@ -98,7 +98,11 @@ descrever('Delivery Direto — confirmação, cancelamento e item (Postgres, loj
   }
   const pedidoDe = async (t: string, ext: string) =>
     (await q(`select id, status, itens from pedido_externo where tenant_id = $1 and canal = 'delivery_direto' and external_id = $2`, [t, ext]))[0] ?? null;
-  const pendentes = async (igId: string) => (await q(`select config -> 'confirmacoesPendentes' as g from integracao where id = $1`, [igId]))[0]?.g ?? {};
+  // As obrigações AINDA pendentes: a encerrada fica guardada com `encerradaEmMs` (o progresso conhecido — INT-R1-58) e não conta.
+  const pendentes = async (igId: string) => {
+    const g = (await q(`select config -> 'confirmacoesPendentes' as g from integracao where id = $1`, [igId]))[0]?.g ?? {};
+    return Object.fromEntries(Object.entries(g).filter(([, v]: [string, any]) => typeof v?.encerradaEmMs !== 'number'));
+  };
   const envios = async (pedidoId: string) =>
     q(`select acao, resultado, motivo, http_status as "httpStatus" from pedido_envio where pedido_id = $1 order by criado_em, id`, [pedidoId]);
 

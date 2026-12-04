@@ -4,8 +4,9 @@ import { FalhasDoPoller } from '../../../common/falhas-do-poller';
 import { Interval } from '@nestjs/schedule';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { adaptarOpenDelivery, agendamentoOpenDelivery, taxaEntregaOpenDelivery } from '../../delivery/adapters';
-import { IntegOD, OpenDeliveryService } from './open-delivery.service';
+import { IntegOD, OpenDeliveryService, situacaoPeloUltimoEvento } from './open-delivery.service';
 import { aplicarDesfechoAntesDoPedido, desfechoDoCanal } from '../cancel-pendente';
+import { detalheAusentePersistente } from './detalhe-ausente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Poller central (nuvem): a cada 30s consulta os eventos de cada integração
@@ -97,12 +98,44 @@ export class OpenDeliveryPoller {
         const pendencias = this.od.desfechosAntesDoPedido(ig);
         // Só o cancelamento é guardado no Open Delivery (este poller não trata o concluído).
         const aplicar = (id: string, desfecho: 'cancelado' | 'concluido') => this.delivery.refletirStatusExterno(ig.tenantId, ig.canal, id, desfecho);
-        const raw = await this.od.pedido(ig, ev.orderId);
+        const diag: { status?: number | null } = {};
+        const raw = await this.od.pedido(ig, ev.orderId, diag);
         if (!raw) {
-          this.logger.warn(`pedido ${ev.orderId}: detalhe indisponível — sem ACK, volta no próximo polling`);
+          // O 404 ("ID inválido ou pedido expirado", na doc do provedor) tem desfecho (INT-R1-63): antes o evento voltava para
+          // sempre. A contagem fica guardada por pedido; o PERSISTENTE (3 consultas em 5 min) encerra o evento com o rastro e o
+          // erro no log — reconhecido. Qualquer outra falha (5xx, sem resposta) segue sem ACK, sem prazo.
+          if (diag.status === 404) {
+            const agora = Date.now();
+            const a = await this.od.anotarDetalheAusente(ig, orderId, ev.eventId != null ? String(ev.eventId) : null, agora);
+            if (!a) throw new Error('o 404 do detalhe não foi anotado (integração não achada) — sem ACK, volta');
+            if (detalheAusentePersistente(a, agora)) {
+              if (!a.encerrado) {
+                await this.od.encerrarDetalheAusente(ig, orderId, agora);
+                this.logger.error(
+                  `pedido ${ev.orderId}: o detalhe respondeu 404 em ${a.vezes} consultas desde ${new Date(a.desdeMs).toISOString()} ` +
+                    `(o canal diz "ID inválido ou pedido expirado") — evento ${ev.eventId ?? '?'} encerrado e reconhecido sem o pedido`,
+                );
+              }
+              processados.push(ev);
+              continue;
+            }
+            this.logger.warn(`pedido ${ev.orderId}: o detalhe respondeu 404 (${a.vezes}ª vez) — sem ACK, volta no próximo polling`);
+            continue;
+          }
+          this.logger.warn(`pedido ${ev.orderId}: detalhe indisponível (${diag.status != null ? `HTTP ${diag.status}` : 'sem resposta'}) — sem ACK, volta no próximo polling`);
           continue;
         }
+        // O detalhe veio: a contagem de um 404 anterior (que não chegou a encerrar) sai — arrumação, a falha não derruba o evento.
+        await this.od.tirarDetalheAusente(ig, orderId).catch((e: any) => this.logger.warn(`pedido ${ev.orderId}: a contagem do 404 não saiu (${e?.message ?? e})`));
         const norm = adaptarOpenDelivery(raw);
+        // O QUE O CANAL JÁ DIZ do pedido (o `lastEvent` do detalhe — INT-R1-56/58). O cancelado decide ANTES do aceite e da
+        // confirmação: antes o CREATED com o detalhe já CANCELLED (o CANCELLED no mesmo lote, depois) abria a venda com o aceite
+        // automático e mandava o POST de confirmação ao canal — e só então o cancelamento chegava. Agora o cancelamento fica
+        // GUARDADO antes de gravar (V20, ERR-746: o pedido que já chega encerrado), o pedido entra sem o aceite automático e
+        // termina cancelado pelo caminho de sempre, antes do ACK; não guardou → lança: sem ACK, volta.
+        const noCanal = situacaoPeloUltimoEvento(raw?.lastEvent);
+        if (noCanal === 'cancelado' && !(await pendencias.guardar(orderId, ev.eventId != null ? String(ev.eventId) : null, 'cancelado')))
+          throw new Error('o cancelamento que o detalhe mostra não foi guardado (integração não achada) — sem ACK, volta');
         // A taxa de entrega vem em `otherFees[]` (DELIVERY_FEE) e a janela do agendado em `schedule` — antes a taxa entrava
         // zero e o agendado ia para a cozinha na hora (INT-R1-05, INT-R1-12).
         const agendado = agendamentoOpenDelivery(raw);
@@ -110,6 +143,7 @@ export class OpenDeliveryPoller {
         const ped = await this.delivery.ingest(ig.tenantId, ig.unidadeId, ig.canal, raw, {
           taxaEntrega: taxaEntregaOpenDelivery(raw),
           ...(agendado ? { agendamento: agendado } : {}),
+          ...(noCanal === 'cancelado' ? { naoAutoAceitar: true } : {}),
           antesDoAceite: async () => (canceladoNaEntrada = await aplicarDesfechoAntesDoPedido(pendencias, aplicar, orderId)),
         });
         // O pedido que JÁ existia (a repetição do CREATED) não passa pelo `antesDoAceite`: a guarda é conferida aqui. Não
@@ -125,8 +159,20 @@ export class OpenDeliveryPoller {
         // reconhecido e a confirmação engolia o 503 e o erro de transporte — nenhuma segunda tentativa e nenhum aviso. Não
         // guardou → lança: sem ACK, o CREATED volta (o ingresso é idempotente). Guardada, o evento já pode ser reconhecido.
         const codigo = ped?.displayId ?? norm.displayId ?? null;
-        if (!(await this.od.guardarConfirmacao(ig, orderId, codigo)))
-          throw new Error('a obrigação de confirmar não foi guardada (integração não achada) — sem ACK, volta');
+        const estado = await this.od.guardarConfirmacao(ig, orderId, codigo);
+        if (!estado) throw new Error('a obrigação de confirmar não foi guardada (integração não achada) — sem ACK, volta');
+        // O PROGRESSO JÁ CONHECIDO (INT-R1-58): o CREATED reenviado depois de um ACK que falhou trazia a obrigação de volta e a
+        // confirmação saía de novo (dois POSTs, dois registros). A obrigação ENCERRADA fica encerrada — só o ACK se repete; e o
+        // detalhe que já diz CONFIRMED (ou adiante) encerra a recém-guardada sem chamar o canal.
+        if (estado === 'encerrada') {
+          processados.push(ev);
+          continue;
+        }
+        if (noCanal === 'confirmado') {
+          await this.od.encerrarPeloCanal(ig, orderId, ped?.id ?? null, estado);
+          processados.push(ev);
+          continue;
+        }
         processados.push(ev);
         // Auto-confirma no marketplace (loja aceita na hora, como o autoKds). A falha fica guardada e a rotina do poller
         // repete por loja e pedido (`retomarConfirmacoes`); o resultado vai ao registro de envios do pedido.
