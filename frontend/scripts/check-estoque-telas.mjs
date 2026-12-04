@@ -219,6 +219,94 @@ try {
     assert.doesNotMatch(ler(join('components', 'recebimento', 'recebimento-form.tsx')), /timeZone: 'America\/Sao_Paulo'/);
   });
 
+  // EST-R1-34 (auditoria do Estoque, prompt único, 04/12/2026): a vistoria de Manaus às 23h30 de 31/12 — a gaveta mostrava e
+  // MANDAVA o dia de São Paulo (01/01). Agora a régua da gaveta do desperdício: o dia da loja que o servidor devolve
+  // (`GET /vistorias/hoje`) e só a data ESCOLHIDA vai ao servidor.
+  await caso('EST-R1-34: a gaveta da vistoria mostra o dia da loja (o do servidor) e só manda a data escolhida', async () => {
+    const tela = ler(join('components', 'estoque', 'vistorias-secao.tsx'));
+    assert.ok(tela.replace(/\s+/g, '').includes(`api.get('/vistorias/hoje')`), 'a gaveta lê /vistorias/hoje');
+    assert.match(tela, /if \(dia && !dataEscolhida\.current\) setData\(dia\)/);
+    assert.match(tela, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
+    assert.match(tela, /dataEscolhida\.current = true;/);
+    assert.doesNotMatch(tela, /data: data \|\| undefined/); // antes: o dia de São Paulo ia sempre
+  });
+
+  // EST-R1-45: com o "Queijo" na lista, recarregar com 503 só nos produtos (categorias e fornecedores ok) — a aba dizia "Nenhum
+  // produto cadastrado". Agora a falha guarda a última lista boa e a página diz qual leitura falhou (V37).
+  await caso('EST-R1-45: 503 só nos produtos — o "Queijo" fica, a página diz qual leitura falhou e nunca "nenhum cadastrado"', async () => {
+    const LL = await carregar(join(src, 'lib', 'lista-lida.ts'), 'lista-lida.mjs');
+    const queijo = { id: 'q1', nome: 'Queijo' };
+    const ok = (value) => ({ status: 'fulfilled', value });
+    const caiu = (status, message) => ({ status: 'rejected', reason: Object.assign(new Error(message), { status }) });
+    let itens = LL.proximaLista(LL.listaNaoLida(), ok([queijo]));
+    let cats = LL.proximaLista(LL.listaNaoLida(), ok([{ id: 'c1' }]));
+    let forn = LL.proximaLista(LL.listaNaoLida(), ok([{ id: 'f1' }]));
+    // Recarregar: 503 só nos produtos.
+    itens = LL.proximaLista(itens, caiu(503, 'Serviço indisponível'));
+    cats = LL.proximaLista(cats, ok([{ id: 'c1' }]));
+    forn = LL.proximaLista(forn, ok([{ id: 'f1' }]));
+    assert.deepEqual(itens.linhas, [queijo]); // antes: [] e "Nenhum produto cadastrado"
+    assert.equal(LL.semLinhasDaLista(itens), null);
+    const leituras = (i, c, f) => [{ nome: 'os produtos', lista: i }, { nome: 'as categorias', lista: c }, { nome: 'os fornecedores', lista: f }];
+    assert.equal(LL.avisoDasLeituras(leituras(itens, cats, forn)), 'Não consegui ler os produtos agora (Serviço indisponível). A tela mostra a última leitura.');
+    // A leitura seguinte que dá certo apaga o aviso.
+    assert.equal(LL.avisoDasLeituras(leituras(LL.proximaLista(itens, ok([queijo])), cats, forn)), null);
+    // Sem leitura boa antes: "não consegui ler" (com "Tentar de novo"), nunca o vazio.
+    const nunca = LL.proximaLista(LL.listaNaoLida(), caiu(503, 'Serviço indisponível'));
+    assert.equal(LL.semLinhasDaLista(nunca), 'erro');
+    assert.equal(LL.avisoDasLeituras(leituras(nunca, cats, forn)), 'Não consegui ler os produtos agora (Serviço indisponível).');
+    // O vazio só com a leitura que deu certo e veio vazia; o 200 fora do formato é falha, com a lista boa (ERR-1290).
+    assert.equal(LL.semLinhasDaLista(LL.proximaLista(itens, ok([]))), 'vazio');
+    assert.deepEqual(LL.proximaLista(itens, ok({ erro: 'x' })).linhas, [queijo]);
+    // O controle do auditor (só fornecedores falham): preserva — e agora diz.
+    const fornCaiu = LL.proximaLista(forn, caiu(503, 'Serviço indisponível'));
+    assert.deepEqual(fornCaiu.linhas, [{ id: 'f1' }]);
+    assert.match(LL.avisoDasLeituras(leituras(LL.proximaLista(itens, ok([queijo])), cats, fornCaiu)), /^Não consegui ler os fornecedores agora/);
+    // A recusa (403: a supervisão sem fornecedores) é esperada e silenciosa, e invalida a guardada (ERR-1307).
+    const recusa = LL.proximaLista(forn, caiu(403, 'Sem permissão'));
+    assert.deepEqual([recusa.estado, recusa.linhas], ['recusada', []]);
+    assert.equal(LL.avisoDasLeituras(leituras(LL.proximaLista(itens, ok([queijo])), cats, recusa)), null);
+    // A página e a lista pelos mesmos helpers.
+    const pagina = ler(join('app', 'operacao', 'page.tsx'));
+    for (const [estado, i] of [['setItensLidos', 0], ['setCategoriasLidas', 1], ['setFornecedoresLidos', 2]])
+      assert.match(pagina, new RegExp(`${estado}\\(\\(a\\) => proximaLista\\(a, r\\[${i}\\]\\)\\)`));
+    assert.doesNotMatch(pagina, /val\(0, \[\]/);
+    assert.match(pagina, /const lerListas = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(pagina, /avisoDasLeituras\(\[/);
+    assert.match(pagina, /leitura=\{itensLidos\}/);
+    const secao = ler(join('components', 'estoque', 'produtos-secao.tsx'));
+    assert.match(secao, /semLinhasDaLista\(leitura\)/);
+    assert.match(secao, /\{semLinhas === 'erro' \|\| semLinhas === 'recusada' \? \(/);
+  });
+
+  // EST-R1-46: a leitura inicial da pausa automática (ligada) em andamento; desligar, a gravação terminar e só então a resposta
+  // antiga chegar — a tela mostrava "ligado" com o servidor desligado. Agora a leitura passa pelo `soAMaisNova` e a gravação a
+  // descarta (antes e depois); a tela mostra o que o servidor gravou (V64).
+  await caso('EST-R1-46: a leitura inicial (ligada) chegando DEPOIS da gravação (desligada) não volta a tela para "ligado"', async () => {
+    const lerPausa = L.soAMaisNova();
+    let tela = true;
+    const inicial = adiada();
+    const r0 = lerPausa(() => inicial.p, (r) => { if (r) tela = !!r.ativo; });
+    lerPausa.invalidar(); // o clique em desligar
+    tela = false;
+    const gravacao = adiada();
+    const g = gravacao.p.then((r) => { lerPausa.invalidar(); tela = r.ativo; });
+    gravacao.ok({ ativo: false });
+    await g;
+    inicial.ok({ ativo: true }); // a resposta antiga chega por último
+    await r0;
+    assert.equal(tela, false);
+    // A página: a leitura pela fila, a gravação invalida ANTES de gravar, mostra o `ativo` do servidor e trava o interruptor.
+    const pagina = ler(join('app', 'operacao', 'page.tsx'));
+    assert.match(pagina, /const lerPausa = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(pagina, /lerPausa\(\s*\(\) => api\.autoPausaCardapio\(\)/);
+    assert.doesNotMatch(pagina, /api\.autoPausaCardapio\(\)\.then/);
+    const troca = pagina.slice(pagina.indexOf('onChange={async (e) => {'), pagina.indexOf("toast.error('Erro ao salvar.')"));
+    assert.ok(troca.indexOf('lerPausa.invalidar()') > -1 && troca.indexOf('lerPausa.invalidar()') < troca.indexOf('api.setAutoPausaCardapio('));
+    assert.match(troca, /setAutoPausa\(typeof r\?\.ativo === 'boolean' \? r\.ativo : v\)/);
+    assert.match(pagina, /disabled=\{salvandoPausa\}/);
+  });
+
   // EST-R4-08: confirmar a Farinha, fechar o diálogo enquanto responde, abrir a Cenoura e chegar à conferência — a resposta da
   // Farinha fechava a janela da Cenoura. Cada abertura tem um número e a resposta só fecha o diálogo que a enviou.
   await caso('EST-R4-08: a resposta da planilha anterior não fecha a conferência de outra; o aviso diz a planilha', async () => {

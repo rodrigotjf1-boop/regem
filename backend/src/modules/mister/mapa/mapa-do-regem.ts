@@ -632,6 +632,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/vendas/mesas/{id}', marca: 'le', frase: 'Uma mesa: a comanda aberta e o consumo' },
   { rota: 'GET /api/v1/vendas/remocoes', marca: 'le', frase: 'Itens retirados (cancelados) de comandas e vendas no período, com o motivo e quem retirou', consulta: ['inicio', 'fim'] },
   { rota: 'GET /api/v1/vistorias', marca: 'le', frase: 'Vistorias feitas no período: a nota e o que foi apontado', consulta: ['inicio', 'fim'] },
+  { rota: 'GET /api/v1/vistorias/hoje', marca: 'le', frase: 'O dia de hoje na loja (pelo fuso dela), a data padrão do registro de vistoria' },
   { rota: 'GET /api/v1/whatsapp/cardapios', marca: 'le', frase: 'whatsapp caixa: cardapios', pessoal: true },
   { rota: 'GET /api/v1/whatsapp/cloud/embedded-config', marca: 'le', frase: 'whatsapp: embedded config', pessoal: true },
   { rota: 'GET /api/v1/whatsapp/cloud/limite', marca: 'le', frase: 'whatsapp: limite envio', pessoal: true },

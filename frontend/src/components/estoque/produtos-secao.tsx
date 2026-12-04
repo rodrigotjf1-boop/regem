@@ -16,6 +16,7 @@ import type { ListaDeUnidades } from '@/lib/unidade-da-lista';
 import { ProdutoForm, equivalencia, type FichaDoProduto } from './produto-form';
 import { ImportarProdutos } from './importar-produtos';
 import { fecharSeForADoEnvio } from '@/lib/importar-planilha';
+import { semLinhasDaLista, type ListaLida } from '@/lib/lista-lida';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Opt = { id: string; nome: string };
@@ -43,12 +44,15 @@ const conversoesDe = (i: any) =>
 // importar e exportar por planilha. Abaixo de 1280 px a tabela vira cartões.
 export function ProdutosSecao({
   itens,
+  leitura,
   categorias,
   fornecedores,
   verFin,
   reload,
 }: {
   itens: any[];
+  /** Como foi a leitura dos produtos (EST-R1-45): sem ela, `itens` vazio é "nenhum cadastrado" (o comportamento de antes). */
+  leitura?: ListaLida<unknown>;
   categorias: Opt[];
   fornecedores: Opt[];
   verFin: boolean;
@@ -127,6 +131,9 @@ export function ProdutosSecao({
   const nAbaixo = itens.filter(abaixo).length;
   const valor = lista.reduce((s, i) => s + Number(i.valorEstoque ?? 0), 0);
   const limpar = () => { setBusca(''); setCategoria(''); setFornecedor(''); setSoAbaixo(false); setSoObrigatoria(false); };
+  // Sem produto na tela, o porquê (EST-R1-45, V37): "nenhum cadastrado" só com a leitura que deu certo e veio vazia; a leitura que
+  // falhou sem nenhuma boa antes diz que não leu (com "Tentar de novo"); a recusa diz o motivo. Com a última lista boa, ela fica.
+  const semLinhas = leitura ? semLinhasDaLista(leitura) : itens.length ? null : 'vazio';
 
   async function exportar(formato: 'xlsx' | 'csv') {
     setMenuExportar(false);
@@ -237,7 +244,9 @@ export function ProdutosSecao({
         <div>
           <h2 id="produtos-titulo" tabIndex={-1} className="font-display text-xl font-bold outline-none">Produtos</h2>
           <p className={`text-sm ${texto2}`} role="status" aria-live="polite">
-            {filtrando ? `${lista.length} de ${itens.length} produtos` : `${itens.length} produtos`}
+            {semLinhas === 'erro' || semLinhas === 'recusada'
+              ? 'Lista não lida'
+              : filtrando ? `${lista.length} de ${itens.length} produtos` : `${itens.length} produtos`}
             {verFin ? ` · valor em estoque ${brl(valor)}` : ''}
           </p>
         </div>
@@ -305,7 +314,14 @@ export function ProdutosSecao({
         </Card>
       )}
 
-      {itens.length === 0 ? (
+      {semLinhas === 'erro' || semLinhas === 'recusada' ? (
+        <Card role="alert" className={`flex flex-wrap items-center justify-center gap-3 p-8 text-center text-sm ${texto2}`}>
+          {semLinhas === 'erro' ? `Não consegui ler os produtos (${leitura?.motivo}).` : `Não foi possível ver os produtos: ${leitura?.motivo}.`}
+          {semLinhas === 'erro' && <Button type="button" variant="outline" size="sm" onClick={() => reload()}>Tentar de novo</Button>}
+        </Card>
+      ) : semLinhas === 'carregando' ? (
+        <Card className={`p-8 text-center text-sm ${texto2}`} role="status">Carregando os produtos…</Card>
+      ) : itens.length === 0 ? (
         <Card className={`p-8 text-center text-sm ${texto2}`}>
           Nenhum produto cadastrado. Cadastre o primeiro{podeImportar ? ' ou importe uma planilha' : ''} — ingredientes de ficha técnica, bebidas, embalagens e limpeza.
         </Card>
