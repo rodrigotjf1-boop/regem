@@ -47,6 +47,7 @@ import {
   tirarOpcoesQuandoVaiVoltar,
   tirarOpcoesSemSentido,
   tirarOTropecoDesfeito,
+  tirarOJaRespondi,
   tirarSobraDoMenu,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
@@ -397,7 +398,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // diz que o resumo foi por escrito).
     // C12 da 15ª rodada: a frase que desdiz um valor já dito sem pôr o certo no lugar sai (a 1ª tentativa pode já ter feito a ação).
     // A7 e B4 da 17ª rodada: o tropeço que o próprio atendente desfez na vez ("apaguei sem querer e já pus de volta") sai também.
-    const semDesdizer = tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)));
+    // A9 da 18ª rodada: a abertura que cobra ("Já respondi isso:", "Como eu disse,") sai do começo da frase.
+    const semDesdizer = tirarOJaRespondi(tirarODesdizer(tirarOTropecoDesfeito(textoDe(r))));
     const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
