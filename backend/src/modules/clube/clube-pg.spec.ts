@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { ConflictException } from '@nestjs/common';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -762,6 +763,119 @@ descrever('clube — o prêmio surpresa pelo pedido entregue (Postgres)', () => 
     expect((await q(`select album_desde from clube_config where tenant_id = $1`, [T]))[0].album_desde).toBeNull();
     expect(await album.doCliente(T, ana)).toEqual({ ativo: false });
     expect(await album.doPedido(tokenDeAgora)).toEqual({ tem: false });
+  });
+
+  // PROMO-R1-13 (auditoria de Promoções R1, 04/12/2026): o álbum ligado com UM prêmio (R$ 10) e o cliente com o álbum
+  // completo; no cadastro de prêmios, o prêmio virou "produto grátis" — o álbum ficava completo sem nada para escolher e o
+  // resgate dizia "Escolha um dos prêmios do álbum". Agora a troca confere os usos LIGADOS na mesma transação: a última
+  // opção do álbum (ou de um nível da meta) pede outra antes (409); com outra opção lá, troca.
+  it('PROMO-R1-13: trocar para produto grátis o ÚNICO prêmio do álbum ou de um nível da meta ligados pede outro antes (409)', async () => {
+    const { T } = await lojaComClube('teste album premio unico');
+    const lista = await clube.premios(T);
+    const [frete, cinco] = [lista.find((p) => p.nome === 'Frete grátis')!, lista.find((p) => p.nome === 'R$ 5 off')!];
+    const [{ id: produtoId }] = await q(`insert into produto (tenant_id, nome, ativo) values ($1, 'Batata', true) returning id`, [T]);
+    const dez = (await clube.criarPremio(presidente(T), { nome: 'R$ 10 off', tipo: 'valor', valor: 10, validadeDias: 7 })).find((p) => p.nome === 'R$ 10 off')!;
+    await clube.salvarConfig(presidente(T), { albumAtivo: true, albumPremios: [dez.id], albumSelos: 3 });
+    await q(`update clube_config set album_desde = now() - interval '5 months' where tenant_id = $1`, [T]);
+    const bia = await cliente(T, 'Bia', '21987668001');
+    for (const m of [2, 1, 0]) await pedidoHa(T, bia, m);
+    const completo = await album.doCliente(T, bia);
+    expect(completo).toMatchObject({ completo: true, premios: [expect.objectContaining({ nome: 'R$ 10 off' })] });
+    const comoProduto = (nome: string) => ({ nome, tipo: 'produto', produtoId, validadeDias: 7 });
+
+    const recusa = await clube.editarPremio(presidente(T), dez.id, comoProduto('Batata grátis')).catch((e) => e);
+    expect(recusa).toBeInstanceOf(ConflictException);
+    expect(recusa.message).toBe(
+      'Este prêmio é a única opção que o cliente pode escolher em: Álbum de selos. O produto grátis ainda não entra na escolha: ponha lá outro prêmio (desconto ou frete grátis) antes de trocar este.',
+    );
+    expect((await q(`select tipo, nome from clube_premio where id = $1`, [dez.id]))[0]).toEqual({ tipo: 'valor', nome: 'R$ 10 off' });
+    expect(await album.doCliente(T, bia)).toMatchObject({ completo: true, premios: [expect.objectContaining({ nome: 'R$ 10 off' })] });
+    // Outro prêmio no álbum: a troca passa e o cliente escolhe o que sobrou.
+    await clube.salvarConfig(presidente(T), { albumPremios: [dez.id, frete.id] });
+    await clube.editarPremio(presidente(T), dez.id, comoProduto('Batata grátis'));
+    const depois = await album.doCliente(T, bia);
+    expect(depois).toMatchObject({ completo: true, premios: [expect.objectContaining({ nome: 'Frete grátis' })] });
+    await expect(album.escolher(T, bia, frete.id)).resolves.toMatchObject({ premio: 'Frete grátis' });
+    // O álbum DESLIGADO não trava a troca (ligar de novo pede um prêmio que dá para escolher).
+    await clube.salvarConfig(presidente(T), { albumAtivo: false });
+    const [{ id: so }] = await q(`insert into clube_premio (tenant_id, nome, tipo, valor) values ($1, 'Só do álbum', 'valor', 7) returning id`, [T]);
+    await q(`update clube_config set album_premios = $2::jsonb where tenant_id = $1`, [T, JSON.stringify([so])]);
+    await expect(clube.editarPremio(presidente(T), so, comoProduto('Batata 2'))).resolves.toBeDefined();
+
+    // A meta ligada: o nível em que ele é a única opção recusa; o nível com outra opção, não.
+    await clube.salvarConfig(presidente(T), { metaAtivo: true, metaNiveis: [{ pedidos: 3, premios: [cinco.id] }, { pedidos: 6, premios: [cinco.id, frete.id] }] });
+    const daMeta = await clube.editarPremio(presidente(T), cinco.id, comoProduto('Batata 3')).catch((e) => e);
+    expect(daMeta).toBeInstanceOf(ConflictException);
+    expect(daMeta.message).toContain('em: Meta do mês, nível 1. O produto');
+    expect((await q(`select tipo from clube_premio where id = $1`, [cinco.id]))[0].tipo).toBe('valor');
+
+    // O prêmio surpresa pela classificação também não leva produto grátis (a rotina não daria nada) — faltava na conferência.
+    const [{ id: classif }] = await q(`insert into clube_premio (tenant_id, nome, tipo, valor) values ($1, 'Da classificação', 'valor', 8) returning id`, [T]);
+    await clube.salvarGatilhoClassificacao(presidente(T), { ativo: false, segmentos: ['em_risco'], premioId: classif });
+    await expect(clube.editarPremio(presidente(T), classif, comoProduto('Batata 4'))).rejects.toThrow('Este prêmio está no prêmio surpresa');
+  });
+
+  it('PROMO-R1-13: trocar ao mesmo tempo os dois prêmios do álbum para produto grátis — um troca, o outro recebe o 409', async () => {
+    const { T } = await lojaComClube('teste album troca simultanea');
+    const lista = await clube.premios(T);
+    const [frete, cinco] = [lista.find((p) => p.nome === 'Frete grátis')!, lista.find((p) => p.nome === 'R$ 5 off')!];
+    const [{ id: produtoId }] = await q(`insert into produto (tenant_id, nome, ativo) values ($1, 'Batata', true) returning id`, [T]);
+    await clube.salvarConfig(presidente(T), { albumAtivo: true, albumPremios: [frete.id, cinco.id] });
+    // A conexão do teste segura as GRAVAÇÕES em clube_premio (a leitura passa) até as duas trocas estarem presas atrás dela,
+    // direto ou em fila (V72): no código antigo, as duas liam o outro prêmio ainda como desconto e as duas trocavam.
+    const trava = await admin.connect();
+    let trocas: Promise<any>[] = [];
+    let presas = false;
+    try {
+      await trava.query('begin');
+      await trava.query(`lock table ${SCHEMA}.clube_premio in exclusive mode`);
+      const [{ pid }] = (await trava.query('select pg_backend_pid() as pid')).rows;
+      trocas = [frete, cinco].map((p, i) => clube.editarPremio(presidente(T), p.id, { nome: `Batata ${i}`, tipo: 'produto', produtoId, validadeDias: 7 }));
+      for (let i = 0; i < 200 && !presas; i++) {
+        const [{ n }] = (
+          await admin.query(
+            `with recursive presas(p) as (
+               select a.pid from pg_stat_activity a where $1 = any(pg_blocking_pids(a.pid))
+               union
+               select a.pid from pg_stat_activity a join presas on presas.p = any(pg_blocking_pids(a.pid))
+             )
+             select count(*)::int as n from presas`,
+            [pid],
+          )
+        ).rows;
+        presas = n >= 2;
+        if (!presas) await new Promise((r) => setTimeout(r, 25));
+      }
+    } finally {
+      await trava.query('commit').catch(() => undefined);
+      trava.release();
+    }
+    expect(presas).toBe(true);
+    const r = await Promise.allSettled(trocas);
+    expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    const [falhou] = r.filter((x): x is PromiseRejectedResult => x.status === 'rejected');
+    expect(falhou.reason).toBeInstanceOf(ConflictException);
+    const tipos = await q(`select tipo from clube_premio where id = any($1::uuid[])`, [[frete.id, cinco.id]]);
+    expect(tipos.filter((x) => x.tipo === 'produto')).toHaveLength(1);
+    expect(tipos.filter((x) => x.tipo !== 'produto')).toHaveLength(1); // o álbum continua com uma opção para escolher
+  });
+
+  // PROMO-R1-23 (auditoria de Promoções R1, 04/12/2026): no mês com pedidos de R$ 40 e de R$ 5 (mínimo R$ 30), os dois
+  // mostravam "Você ganhou o selo". A página do pedido usa agora a mesma função que conta os selos, restrita ao pedido (V74).
+  it('PROMO-R1-23: o pedido abaixo do mínimo não mostra o selo, mesmo no mês em que outro pedido deu o selo', async () => {
+    const { T } = await lojaComClube('teste selo do pedido');
+    const lista = await clube.premios(T);
+    const frete = lista.find((p) => p.nome === 'Frete grátis')!;
+    await clube.salvarConfig(presidente(T), { albumAtivo: true, albumPremios: [frete.id], albumSelos: 3, minimo: 30 });
+    await q(`update clube_config set album_desde = now() - interval '5 months' where tenant_id = $1`, [T]);
+    const caio = await cliente(T, 'Caio', '21987669001');
+    const quarenta = await pedidoHa(T, caio, 0, { total: 40 });
+    const cinco = await pedidoHa(T, caio, 0, { total: 5 });
+    const doIfood = await pedidoHa(T, caio, 0, { canal: 'ifood' });
+    expect(await album.doCliente(T, caio)).toMatchObject({ tem: 1, total: 3, completo: false });
+    expect(await album.doPedido(quarenta)).toMatchObject({ tem: true, selos: 1, total: 3 });
+    expect(await album.doPedido(cinco)).toEqual({ tem: false });
+    expect(await album.doPedido(doIfood)).toEqual({ tem: false });
   });
 
   // ───────────── A4: os resultados ─────────────

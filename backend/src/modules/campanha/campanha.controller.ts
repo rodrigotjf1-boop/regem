@@ -44,10 +44,12 @@ export class CampanhaController {
     await this.service.conferirSegmentoDoPerfil(user, segmento);
     // "Na hora habitual de cada cliente" (F7 parte 4b): as mesmas regras do perfil.
     const naHora = await this.service.conferirEnvioHabitual(user, habitual);
+    // Os dias da Recuperação vão como vieram: o serviço confere (inteiro de 1 em diante — PROMO-R1-18); `Number(x) || undefined`
+    // transformava −1 e 0 em "sem filtro".
     return this.service.previa(
       user.tenantId,
       segmento ?? 'todos',
-      Number(recuperacaoDias) || undefined,
+      recuperacaoDias,
       naHora ? { horaInicio: horaInicio || null, horaFim: horaFim || null } : null,
     );
   }

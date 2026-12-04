@@ -10,6 +10,7 @@ import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { DeliveryService } from './delivery.service';
+import { EstornoBeneficioProcessor } from './estorno-beneficio.processor';
 import { baixarPendenciasAntigas, EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 import { MENSAGEM_PRAZO_DO_PIX } from '../../common/prazo-estorno-pix';
 
@@ -40,10 +41,10 @@ descrever('descontos no cancelamento (Postgres real)', () => {
   const vendas = new VendasService(db, auditoria, eventos, producao, new FiscalService(db, auditoria), {} as any);
   const cashback = new CashbackService(db);
   const fidelidade = new FidelidadeService(db);
-  const servico = (cb: any = cashback, fid: any = fidelidade) => {
+  const servico = (cb: any = cashback, fid: any = fidelidade, banco: any = db) => {
     const d: any = new DeliveryService(
-      db, vendas, producao, cb, fid, eventos, { flashPedidos: () => undefined } as any,
-      undefined, undefined, undefined, undefined, undefined, auditoria,
+      banco, vendas, producao, cb, fid, eventos, { flashPedidos: () => undefined } as any,
+      undefined, undefined, undefined, undefined, undefined, auditoria, // cardapioWeb, ifood, food99, anotaai, gogemAviso (#1643)
     );
     d.esperasDoEstorno = [0, 10, 10]; // a nova tentativa sem esperar segundos no teste
     return d as DeliveryService;
@@ -59,7 +60,7 @@ descrever('descontos no cancelamento (Postgres real)', () => {
   afterAll(async () => {
     if (edge !== undefined) process.env.EDGE_MODE = edge;
     if (empresas.length) {
-      for (const t of ['cupom_uso', 'cupom', 'cashback_movimento', 'cashback_saldo', 'fidelidade_ponto', 'fidelidade_resgate', 'fidelidade_cliente',
+      for (const t of ['beneficio_estorno_pendente', 'cupom_uso', 'cupom', 'cashback_movimento', 'cashback_saldo', 'fidelidade_ponto', 'fidelidade_resgate', 'fidelidade_cliente',
         'fidelidade_plano', 'pedido_envio', 'impressao_job', 'pedido_externo', 'cardapio_config', 'colaborador', 'funcao', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
@@ -218,10 +219,87 @@ descrever('descontos no cancelamento (Postgres real)', () => {
     for (let i = 0; i < 50 && !auditado.some((x) => x.acao === 'estorno_beneficio_falhou'); i++) await new Promise((ok) => setTimeout(ok, 50));
     expect(auditado).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ acao: 'estorno_beneficio_falhou', entidadeId: b, detalhe: { beneficio: 'pontos de fidelidade', erro: 'relação inexistente' } }),
+        expect.objectContaining({ acao: 'estorno_beneficio_falhou', entidadeId: b, detalhe: { beneficio: 'pontos de fidelidade', erro: 'relação inexistente', pendente: true } }),
       ]),
     );
     expect((await depois(l, b, false)).estornado).toBe(false);
+  });
+
+  // PROMO-R1-02 (auditoria de Promoções, rodada 1): a leitura da opção "devolver o cashback gasto" ficava FORA das tentativas —
+  // falhando uma vez, nem o cashback nem os pontos eram estornados, o cancelamento respondia sucesso e repeti-lo devolvia "já
+  // cancelado" sem estornar. Agora cada benefício é uma pendência durável que a rotina retoma até o desfecho.
+  it('PROMO-R1-02: a leitura da opção da loja que falha não deixa o pedido sem estorno — os pontos andam, o cashback fica pendente e a rotina termina', async () => {
+    const l = await loja();
+    const id = await pedido(l);
+    // O banco que recusa a leitura da configuração do cardápio (a opção "devolver o gasto") enquanto `fora` estiver ligado.
+    let fora = true;
+    let recusadas = 0;
+    const bancoInstavel = new Proxy(db, {
+      get(alvo: any, k: string | symbol) {
+        const v = Reflect.get(alvo, k);
+        if (k !== 'select') return typeof v === 'function' ? v.bind(alvo) : v;
+        return (...a: any[]) => {
+          const sel = alvo.select(...a);
+          return new Proxy(sel, {
+            get(s: any, k2: string | symbol) {
+              const v2 = Reflect.get(s, k2);
+              if (k2 !== 'from') return typeof v2 === 'function' ? v2.bind(s) : v2;
+              return (t: any) => {
+                if (fora && t === schema.cardapioConfig) {
+                  recusadas++;
+                  throw new Error('banco ocupado (simulado)');
+                }
+                return s.from(t);
+              };
+            },
+          });
+        };
+      },
+    });
+    auditado.length = 0;
+    const d = servico(cashback, fidelidade, bancoInstavel);
+    expect(await d.cancelarSistema(l.t, id, 'PIX não confirmado no prazo')).toMatchObject({ ok: true });
+    // As três tentativas na hora se esgotam; a auditoria registra a falha COM a pendência guardada.
+    for (let i = 0; i < 100 && !auditado.some((x) => x.acao === 'estorno_beneficio_falhou'); i++) await new Promise((ok) => setTimeout(ok, 50));
+    expect(recusadas).toBeGreaterThanOrEqual(3); // as três tentativas (o aviso de status ao cliente também lê a configuração)
+    expect(auditado).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ acao: 'estorno_beneficio_falhou', entidadeId: id, detalhe: expect.objectContaining({ beneficio: 'cashback', pendente: true }) }),
+      ]),
+    );
+    // Os PONTOS andam sozinhos (antes: nada era estornado); o cashback ainda não.
+    const r1 = await depois(l, id, false);
+    expect(r1.estornado).toBe(true);
+    expect(r1.movs).toEqual([{ origem: 'credito', delta: 4 }, { origem: 'resgate', delta: -3 }]);
+    const pend = () => q(`select beneficio, status, ultimo_erro from beneficio_estorno_pendente where pedido_id = $1 order by beneficio`, [id]);
+    expect(await pend()).toEqual([
+      expect.objectContaining({ beneficio: 'cashback', status: 'pendente', ultimo_erro: 'banco ocupado (simulado)' }),
+      expect.objectContaining({ beneficio: 'fidelidade', status: 'feito' }),
+    ]);
+    // A ROTINA: ainda falhando, anota e afasta; o banco volta, ela termina o estorno e fecha a pendência.
+    const rotina = new EstornoBeneficioProcessor(bancoInstavel, d as any);
+    const vencer = () => q(`update beneficio_estorno_pendente set proxima_tentativa_em = now() - interval '1 second' where pedido_id = $1`, [id]);
+    await vencer();
+    expect(await rotina.processar([l.t])).toBe(0);
+    expect((await pend())[0]).toMatchObject({ status: 'pendente' });
+    fora = false;
+    await vencer();
+    expect(await rotina.processar([l.t])).toBe(1);
+    expect((await depois(l, id, false)).movs).toEqual(ESTORNADO);
+    expect((await pend()).map((p: any) => p.status)).toEqual(['feito', 'feito']);
+    // Nada em dobro: outra volta da rotina e o cancelamento repetido.
+    await vencer();
+    expect(await rotina.processar([l.t])).toBe(0);
+    expect(await d.cancelarSistema(l.t, id, 'de novo')).toEqual({ ok: false });
+    await new Promise((ok) => setTimeout(ok, 300));
+    expect((await depois(l, id, false)).movs).toEqual(ESTORNADO);
+  });
+
+  it('PROMO-R1-02: repetir o cancelamento de um pedido já cancelado SEM o estorno retoma o estorno (antes: "já cancelado" e nada)', async () => {
+    const l = await loja();
+    const id = await pedido(l, 'cancelado'); // cancelado por um caminho que não estornou (o código antigo, um processo que caiu)
+    expect(await servico().cancelarSistema(l.t, id, 'PIX não confirmado no prazo')).toEqual({ ok: false });
+    expect(await depois(l, id)).toMatchObject({ movs: ESTORNADO, estornado: true });
   });
 
   it('baixa administrativa: o pedido nunca aceito que ela cancela devolve cashback e pontos (antes, nada)', async () => {

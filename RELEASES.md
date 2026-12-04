@@ -115,6 +115,21 @@
 ## Última release: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria de Promoções, rodada 1 — num PR só (04/12; mig 553 JÁ NA NUVEM; ERR-1358 a ERR-1375 e ERR-1382 a ERR-1389, LIC-785 a LIC-790).**
+  Cupons: o uso é reservado na mesma gravação do pedido — o cupom esgotado no meio desfaz o pedido com o motivo ao cliente; cupom
+  negativo não aumenta o pedido; o desconto em % em centavos; cupom fora do prazo ou esgotado some da vitrine. Preço promocional:
+  negativo ou zero recusado; maior ou igual ao preço de venda recusado (no cadastro, no lápis do preço e na leitura). Cashback e
+  fidelidade: o cancelamento guarda o estorno de cada benefício como pendência durável e uma rotina (2 min, nos dois lados) termina o
+  que falhou — cancelar de novo retoma (mig 553); o crédito novo não ressuscita o saldo vencido; pontos em centavos; a gorjeta fora da
+  base; um plano de cada tipo vale (o de maior percentual) e a tela avisa; o prêmio resgatado vencido sai da lista; período dos
+  relatórios no fuso. Clube e aniversário: o único prêmio do álbum/meta não vira produto grátis; o selo só no pedido que conta; a falha
+  passageira não esconde o aniversário nem libera o cupom pessoal; loja e cliente anotando juntos não se sobrepõem. Campanhas e
+  banners: validade do cupom no fuso; faixa que passa da meia-noite; só o início ou só o fim recusado; recuperação com dias inválidos
+  recusada; A/B sem envio em dobro; prévia que falha não vira 0; banners: só grava a lista lida e o segundo gestor recebe "recarregue".
+  Pedido do cardápio: dois pedidos juntos do telefone novo não dão mais erro depois do aceite. **Vai no `.zip`** (cupom, cashback,
+  fidelidade, aniversário e a rotina do estorno rodam no servidor da loja; a 553 também) **e pede `.exe`** (o `sync-daemon.mjs`
+  classifica a tabela nova `beneficio_estorno_pendente` como fila de saída — a pendência aberta trava a reinstalação). **Da loja:**
+  até o `.zip`, o servidor da loja cancela como antes (três tentativas na hora).
 - **Auditoria de Integrações, rodada 2 — num PR só (04/12; migs 551 e 552 JÁ NA NUVEM; ERR-1302 a ERR-1320, LIC-771 a LIC-776).**
   99: a pausa grava a loja da 99 no clique e confere antes de pausar e de reabrir — a conta trocada no meio não leva a pausa a outra
   loja (mig 551); pausa já vencida não sai; o pedido que chega já concluído com o servidor da loja ligado guarda a conclusão antes do
