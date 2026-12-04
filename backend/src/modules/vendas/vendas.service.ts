@@ -30,6 +30,7 @@ import { perfilEfetivo } from '../delivery/cupom-perfis';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
 import { linhasDaViaDoRepetido, marcaAbertaDoPedido } from '../pedido-repetido/pedido-repetido';
 import { ehDoTotem } from '../../common/via-do-pedido';
+import { origemDaChaveCW } from '../integracoes/cardapio-web/catalogo-cw';
 import {
   mesa,
   comanda,
@@ -904,11 +905,21 @@ export class VendasService {
     tx: any,
     tenantId: string,
     produtoId: string,
-    escolhidos: { nome: string; codigo?: string; quantidade: number }[],
+    escolhidos: { nome: string; codigo?: string; quantidade: number; origem?: string }[],
   ): Promise<{ snapshots: any[]; naoLigados: string[] }> {
     const naoLigados: string[] = []; // só código que NÃO casou (ver nota acima)
     const codigos = escolhidos.map((c) => c.codigo).filter(Boolean) as string[];
-    if (!codigos.length) return { snapshots: [], naoLigados };
+    // INT-R1-51 (auditoria de Integrações, rodada 2, 04/12/2026): a IDENTIDADE da opção no canal (mig 552, `origem_externa`) — a
+    // que o pedido trouxe (Cardápio Web: grupo + opção) e, como reserva, a escondida na chave estável do código do pedido
+    // recebido antes dela. O código PDV é do dono (V57) e pode estar diferente do que o canal manda agora (a loja preencheu,
+    // trocou ou tirou o `external_code` lá): sem a identidade, a venda não achava a opção.
+    const derivada = (c: { codigo?: string }) => origemDaChaveCW(c.codigo);
+    const origens = [...new Set(escolhidos.flatMap((c) => [c.origem, derivada(c)]).filter(Boolean) as string[])];
+    if (!codigos.length && !origens.length) return { snapshots: [], naoLigados };
+    const porQual = [
+      ...(codigos.length ? [inArray(complementoOpcao.codigoPdv, codigos)] : []),
+      ...(origens.length ? [inArray(complementoOpcao.origemExterna, origens)] : []),
+    ];
 
     const opcoes = await tx
       .select({
@@ -920,6 +931,7 @@ export class VendasService {
         produtoRefId: complementoOpcao.produtoRefId,
         quantidade: complementoOpcao.quantidade,
         codigoPdv: complementoOpcao.codigoPdv,
+        origemExterna: complementoOpcao.origemExterna,
         controlaEstoque: complementoOpcao.controlaEstoque,
         tipo: complementoGrupo.tipo,
       })
@@ -931,7 +943,7 @@ export class VendasService {
           // Escopo: só opção de um grupo DESTE produto — código repetido em outro
           // produto não pode baixar o insumo errado.
           eq(complementoGrupo.produtoId, produtoId),
-          inArray(complementoOpcao.codigoPdv, codigos),
+          porQual.length === 1 ? porQual[0] : or(...porQual),
           // Só a opção VIVA: salvar o catálogo recria as opções do produto e deixa as antigas
           // marcadas como apagadas, com o MESMO código — o pedido que chega agora vale pelo
           // cadastro de agora (vínculo, "Controlar estoque", quantidade).
@@ -939,11 +951,18 @@ export class VendasService {
           isNull(complementoGrupo.deletedAt),
         ),
       );
-    const porCodigo = new Map(opcoes.map((o: any) => [String(o.codigoPdv), o]));
+    const porCodigo = new Map(opcoes.filter((o: any) => o.codigoPdv != null).map((o: any) => [String(o.codigoPdv), o]));
+    const porOrigem = new Map(opcoes.filter((o: any) => o.origemExterna != null).map((o: any) => [String(o.origemExterna), o]));
 
     const snapshots: any[] = [];
     for (const esc of escolhidos) {
-      const o: any = esc.codigo ? porCodigo.get(String(esc.codigo)) : undefined;
+      // A identidade que o canal mandou vence (é a opção exata dele); depois o código; por fim a identidade da chave estável do
+      // pedido de antes da mig 552 — a reserva vem DEPOIS do código: um código de outro canal com a mesma forma nunca passa à frente.
+      const d = derivada(esc);
+      const o: any =
+        (esc.origem ? porOrigem.get(esc.origem) : undefined) ??
+        (esc.codigo ? porCodigo.get(String(esc.codigo)) : undefined) ??
+        (d ? porOrigem.get(d) : undefined);
       if (!o) {
         // Sem código = informativa (mig 126), silenciosa. Com código e sem par no
         // catálogo = adicional real não linkado, que é o que o lojista precisa ver.
@@ -1927,7 +1946,7 @@ export class VendasService {
         variacaoId?: string | null; // resolvida pelo CÓDIGO PDV no canal externo
         // Adicionais do canal externo, com código PDV. Resolvidos aqui contra
         // `complemento_opcao.codigo_pdv` — é o que permite o adicional baixar estoque.
-        complementosCanal?: { nome: string; codigo?: string; quantidade: number }[] | null;
+        complementosCanal?: { nome: string; codigo?: string; quantidade: number; origem?: string }[] | null;
       }[];
     },
   ) {

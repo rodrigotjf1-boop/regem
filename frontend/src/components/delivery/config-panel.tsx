@@ -12,6 +12,7 @@ import { MapaAreaEntrega } from '@/components/delivery/mapa-area';
 import { AreasDesenhadas } from '@/components/delivery/area-entrega/areas-desenhadas';
 import { OrzuniIntegracao } from '@/components/integracoes/orzuni-clique';
 import { cartaoDa99, lerComFalha } from '@/lib/leitura-dos-apps';
+import { cartaoDoIfood, corpoDoSalvarCw } from '@/lib/cartoes-de-integracao';
 import { GraphIntegracao } from '@/components/integracoes/graph-clique';
 import { Label } from '@/components/ui/label';
 import { Chave } from '@/components/ui/chave';
@@ -183,7 +184,14 @@ export function ConfigPanel({
       setIntegracoes(Array.isArray(l.valor) ? l.valor : []);
       setIntegracoesLidas(true);
       setFalhaIntegracoes(null);
-    } else setFalhaIntegracoes({ erro: l.erro, recusada: l.recusada });
+    } else {
+      // A recusa (403/404) invalida a lista guardada (INT-R1-54 da rodada 2): os cartões de antes não ficam como atuais.
+      if (l.recusada) {
+        setIntegracoes([]);
+        setIntegracoesLidas(false);
+      }
+      setFalhaIntegracoes({ erro: l.erro, recusada: l.recusada });
+    }
   }
 
   async function salvarIntegracao(dto: any) {
@@ -1776,14 +1784,25 @@ function Integracoes({
       </div>
       {itemAberto && (
         <ModalIntegracao it={itemAberto} onClose={() => setAberto(null)}>
-          <IntegracaoCard it={itemAberto} onSalvar={onSalvar} pode={pode} />
+          <IntegracaoCard it={itemAberto} onSalvar={onSalvar} pode={pode} aoMudar={aoTentarDeNovo} />
         </ModalIntegracao>
       )}
     </div>
   );
 }
 
-function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) => void; pode: boolean }) {
+function IntegracaoCard({
+  it,
+  onSalvar,
+  pode,
+  aoMudar,
+}: {
+  it: any;
+  onSalvar: (dto: any) => void;
+  pode: boolean;
+  /** Relê a lista das integrações depois de uma ação que muda a situação do cartão (INT-R1-67). */
+  aoMudar?: () => void;
+}) {
   const [ativo, setAtivo] = useState(!!it.ativo);
   const [merchantId, setMerchantId] = useState(it.merchantId ?? '');
   const [clientId, setClientId] = useState(it.clientId ?? '');
@@ -1813,16 +1832,21 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
   const DD_BASE = 'https://deliverydireto.com.br/open-delivery-api/v1';
   const [ifoodMsg, setIfoodMsg] = useState('');
   const [ifoodBusy, setIfoodBusy] = useState(false);
-  // Estado do pedido de integração do iFood (vem do listarIntegracoes.pedidoStatus).
-  const ifoodStatus: string | null = it.pedidoStatus ?? null;
-  const ifoodPendente = ifoodStatus === 'pendente';
-  const ifoodConectado = !!it.ativo && ifoodStatus === 'conectado';
+  // Estado do pedido de integração do iFood (vem do listarIntegracoes.pedidoStatus). INT-R1-67: a situação que a ação
+  // acabou de gravar (`ifoodLocal`) vale até a lista relida trazer a dela — antes o cartão seguia "conectado" com
+  // "Desativar" habilitado depois de desativar.
+  const [ifoodLocal, setIfoodLocal] = useState<string | null>(null);
+  useEffect(() => setIfoodLocal(null), [it.pedidoStatus, it.ativo]);
+  const cartaoIfood = cartaoDoIfood(it, ifoodLocal);
+  const ifoodPendente = cartaoIfood.mostra === 'pendente';
+  const ifoodConectado = cartaoIfood.mostra === 'conectado';
   async function solicitarIfood() {
     setIfoodBusy(true);
     setIfoodMsg('');
     try {
       await api.ifoodSolicitar();
-      onSalvar({ canal: it.canal, cor: cor || '' }); // persiste só a cor (não mexe em credencial)
+      setIfoodLocal('pendente');
+      onSalvar({ canal: it.canal, cor: cor || '' }); // persiste só a cor (não mexe em credencial) e relê a lista
       setIfoodMsg('Solicitação enviada. A equipe Regem vai pedir a autorização da sua loja no iFood — autorize no seu Portal do Parceiro (Integrações) e ativamos.');
     } catch (e: any) {
       setIfoodMsg('Erro ao solicitar: ' + (e?.message ?? ''));
@@ -1836,6 +1860,9 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
     setIfoodMsg('');
     try {
       await api.ifoodDesativar();
+      // O serviço gravou a remoção pendente: o cartão mostra já, e a lista relida confirma.
+      setIfoodLocal('pendente_remocao');
+      aoMudar?.();
       setIfoodMsg('Desativação solicitada. Avisamos a distribuição para remover a loja do app no portal.');
     } catch (e: any) {
       setIfoodMsg('Erro ao desativar: ' + (e?.message ?? ''));
@@ -1860,7 +1887,7 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
       setPixTestBusy(false);
     }
   }
-  const [ambiente, setAmbiente] = useState('producao');
+  // O Cardápio Web: o cartão não tem campo de ambiente — na edição o servidor mantém o gravado (INT-R1-61, `corpoDoSalvarCw`).
   const [cwMsg, setCwMsg] = useState('');
   const [cwBusy, setCwBusy] = useState(false);
   const [f99Msg, setF99Msg] = useState('');
@@ -1908,7 +1935,11 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
     if (l.ok) {
       setF99Status(l.valor);
       setF99Falha(null);
-    } else setF99Falha({ erro: l.erro, recusada: l.recusada });
+    } else {
+      // A recusa (403/404) invalida a situação guardada (INT-R1-54 da rodada 2): não fica "Conectado" de antes como atual.
+      if (l.recusada) setF99Status(null);
+      setF99Falha({ erro: l.erro, recusada: l.recusada });
+    }
   }
   const f99 = cartaoDa99(f99Status, f99Falha);
   useEffect(() => {
@@ -2010,12 +2041,9 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
     setCwBusy(true);
     setCwMsg('');
     try {
-      await api.cardapioWebSalvarChave({
-        apiKey: tokenV,
-        codigoLoja: merchantId,
-        ambiente,
-        unidadeId: unidadeSel || undefined,
-      });
+      // INT-R1-61/64: na edição não vão a loja nem o ambiente (o servidor mantém os gravados); a ligação nova leva produção
+      // e a loja escolhida para ela, se a lista de lojas já chegou (sem ela, o servidor usa a do topo).
+      await api.cardapioWebSalvarChave(corpoDoSalvarCw(it, { apiKey: tokenV, codigoLoja: merchantId }, unidadeSel || null));
       // Persiste a cor do card (config.cor), sem tocar na chave/env.
       onSalvar({ canal: it.canal, cor: cor || '' });
       setCwMsg('Salvo. O Regem já puxa os pedidos do Cardápio Web.');
@@ -2055,13 +2083,13 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
             <p className="rounded bg-ok/10 px-2 py-1 text-[11px] font-semibold text-ok">✓ Conectado ao iFood — pedidos entram automaticamente.</p>
           ) : ifoodPendente ? (
             <p className="rounded bg-warn/10 px-2 py-1 text-[11px] font-semibold text-warn">⏳ Solicitação enviada — aguardando a equipe Regem finalizar a conexão (após você autorizar no Portal do Parceiro).</p>
-          ) : ifoodStatus === 'pendente_remocao' ? (
-            <p className="rounded bg-warn/10 px-2 py-1 text-[11px] font-semibold text-warn">Remoção solicitada — aguardando a distribuição tirar a loja do app.</p>
+          ) : cartaoIfood.mostra === 'remocao' ? (
+            <p role="status" className="rounded bg-warn/10 px-2 py-1 text-[11px] font-semibold text-warn">Remoção solicitada — aguardando a distribuição tirar a loja do app.</p>
           ) : null}
           {ifoodMsg && <p className="text-[11px] text-muted-foreground">{ifoodMsg}</p>}
           {pode && (
             <div className="flex flex-wrap justify-end gap-2">
-              {ifoodConectado || ifoodPendente ? (
+              {cartaoIfood.podeDesativar ? (
                 <Button type="button" size="sm" variant="outline" disabled={ifoodBusy} onClick={desativarIfood}>Desativar</Button>
               ) : (
                 <Button type="button" size="sm" disabled={ifoodBusy} onClick={solicitarIfood}>Solicitar integração</Button>
@@ -2206,7 +2234,8 @@ function IntegracaoCard({ it, onSalvar, pode }: { it: any; onSalvar: (dto: any) 
               </div>
             )
           )}
-          {f99Status?.conectado && pode && (
+          {/* As ações pela situação VERIFICÁVEL (INT-R1-54): com a leitura recusada, o "Conectado" guardado não habilita nada. */}
+          {f99.mostra === 'conectado' && pode && (
             <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-2">
               <Button type="button" size="sm" variant="ghost" disabled={f99Busy} onClick={exportarCatalogoF99} title="Cria as categorias/itens do Regem no 99Food">Exportar catálogo</Button>
             </div>

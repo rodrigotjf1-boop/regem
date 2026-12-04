@@ -116,7 +116,7 @@ export const FERRAMENTAS_DO_ATENDENTE = [
   ]),
   ferramenta(
     'promocoes_da_loja',
-    'Os cupons que ESTE cliente pode usar agora (o código, o desconto e o pedido mínimo) e os planos da fidelidade. Só quando o cliente PERGUNTAR por promoção, cupom ou desconto.',
+    'As promoções da loja agora: os produtos com preço de promoção (o preço de agora e o de antes), as chamadas dos banners do cardápio, os cupons que ESTE cliente pode usar (o código, o desconto e o pedido mínimo) e os planos da fidelidade. Só quando o cliente PERGUNTAR por promoção, cupom ou desconto.',
     [['motivo', 'Em poucas palavras, o que o cliente perguntou (ex.: tem cupom?)', 'string']],
   ),
 ];

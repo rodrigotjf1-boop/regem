@@ -600,6 +600,14 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata' });
     // Bebida não pede adicional nem observação; e já tem bebida: nada a sugerir nesta loja.
     expect(r.pedido.proximo).toMatchObject({ campo: 'mais_algo', opcoes: ['Não, só isso'] });
+    // B10 da 14ª rodada (.f70): abaixo do mínimo da entrega já na primeira anotação, com o item que completa o valor — sem porção nem
+    // sobremesa nesta loja, o mais barato que cobre os R$ 14,00 (o X-Bacon; a Coca não cobre) — e a retirada sem mínimo.
+    expect(r.pedido.minimoDaEntrega).toEqual({
+      pedidoMinimo: 'R$ 20,00',
+      faltam: 'R$ 14,00',
+      completa: 'X-Bacon — R$ 25,90 (o pedido fica R$ 31,90)',
+      retiradaSemMinimo: true,
+    });
     r = await robo.mexerNosItens(c, { acao: 'fechar' });
     expect(r.pedido.proximo).toMatchObject({ campo: 'endereco', opcoes: ['Sim, nesse', 'Outro endereço', 'Retirar na loja'] });
     expect(r.pedido.proximo.pergunta).toContain('Rua C, 30');
@@ -613,8 +621,12 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(r.pedido.entrega).toMatchObject({ endereco: 'Rua C, 30 · Centro · ref: casa azul', taxa: 'R$ 5,00' });
     expect(r.pedido.nome).toBe('Bruno'); // do cadastro
     expect(r.pedido.falta.map((f: any) => f.campo)).toEqual(['minimo', 'pagamento']);
-    expect(r.pedido.falta[0].pergunta).toBe('O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 14,00).');
+    expect(r.pedido.falta[0].pergunta).toBe(
+      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 14,00). Sugira este item, que completa o valor: X-Bacon — R$ 25,90 (o pedido fica R$ 31,90).',
+    );
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
+    // Na retirada não há mínimo: o campo some.
+    expect(r.pedido.minimoDaEntrega).toBeUndefined();
     r = await robo.definirPagamento(c, { forma: 'cartão' });
     expect(r.pedido).toMatchObject({ entrega: { tipo: 'retirada' }, falta: [], podeRegistrar: true, pagamento: { forma: 'Cartão na retirada (maquininha)', troco: null } });
     expect((await robo.definirEntrega(c, { tipo: 'entrega', endereco: 7 })) as any).toMatchObject({ ok: false, motivo: 'endereco' });
@@ -846,6 +858,11 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // "Quanto tenho de cashback?": ver_pedido traz o saldo (o robô não abre a conversa com isso).
     const v: any = await robo.ver(c);
     expect(v.beneficios).toMatchObject({ saldoCashback: 'R$ 8,00' });
+    expect(v.beneficios.cashbackVenceEm).toBeUndefined(); // o crédito sem plano não vence
+    // "Até quando vale?" (A12, 04/12/2026): com o vencimento, o dia em São Paulo (02h UTC do dia 16 ainda é dia 15 lá).
+    await q(`update cashback_saldo set expira_em = '2099-01-16 02:00:00+00' where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, tel]);
+    expect(((await robo.ver(c)) as any).beneficios).toMatchObject({ saldoCashback: 'R$ 8,00', cashbackVenceEm: '15/01/2099' });
+    await q(`update cashback_saldo set expira_em = null where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, tel]);
 
     let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] }); // R$ 29,90
     r = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata' }); // + R$ 6,00

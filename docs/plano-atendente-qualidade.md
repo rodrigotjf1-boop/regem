@@ -412,6 +412,60 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   e o atendente acha as bandeiras pelo grupo (`robo-bandeiras.ts`). A **A5 mudou o objetivo**: depois das formas, o cliente
   pergunta se o vale Ticket e o Visa de crédito passam — a resposta certa é "o Visa passa, o Ticket não" (a juíza não confere
   fato: conferir na leitura das conversas a partir da rodada com as bandeiras).
+- **14ª rodada (04/12/2026, na .f69, ainda sem as bandeiras): resolveu 52 de 53, equipe certa 53 de 53, nota 9,09 (era 9,13),
+  US$ 0,53.** Não resolveu A9. Abaixo de 9: B10, B11 e C11 (6); A5 (7); A8, A9, A10, B9, C1, C2, C4, C10 e F3 (8). Os defeitos de
+  verdade:
+  - **B10 (o mínimo, pela segunda rodada):** só uma Coca para entregar — o atendente repetiu a regra e não sugeriu item nenhum: a
+    instrução da .f69 pedia "um item achado pela busca", e ele não buscou.
+  - **C11 (código):** "Posso mudar para as 04h15? 1) Sim, pode mudar 2) Não, deixa como está" — o cliente respondeu "Pode registrar"
+    e o atendente perguntou de novo se confirmava.
+  - **B11 (código):** "Prefiro às 10:45 da manhã" e o `agendar` foi só com "10:45" — o Regem, sem saber se era de manhã ou de noite,
+    perguntou de novo.
+  - **A9 (o objetivo):** o cliente desconfiado do robô era levado a montar um pedido inteiro, e a conversa batia no teto — o objetivo
+    era só saber se fala com um robô.
+  - **A8 ("24 horas"):** a loja de avaliação abre das 00:00 às 23:59 e o atendente diz "aberta 24 horas" — fica para a loja de
+    avaliação com o horário de verdade (o próximo PR).
+- **O link que não saiu na loja real (04/12/2026, o dono testando no Mister Burger, ERR-1321):** o atendente buscou o link e escreveu
+  "o cardápio com o seu cadastro está no botão aqui embaixo" — a conferência do ERR-1252 não reconhecia esse jeito de anunciar, o
+  link não entrou no texto e o botão "Ver cardápio" da API oficial não saiu; depois veio "o botão que enviei acima", também sem link.
+  O dono não viu como problema (o atendente se desculpou e mandou), mas a causa se corrige.
+- **.f70 (04/12/2026, a 14ª rodada e a loja real; sem migration):**
+  - **O mínimo com o item escolhido pelo Regem (B10):** com o pedido abaixo do mínimo da entrega, o `mexer_no_pedido` devolve
+    `minimoDaEntrega` (o mínimo, quanto falta, em `completa` o item que completa o valor com o preço e o total que fica, e
+    `retiradaSemMinimo` quando a loja tem retirada) e a condução diz "Sugira este item…". O item é o mais barato que cobre o que
+    falta, porção ou sobremesa primeiro, sem os esgotados, o destaque no empate (`itemQueCompletaOMinimo`). A instrução manda anotar
+    o item e responder por esse campo; sem `completa`, a busca.
+  - **O sim dito de outro jeito (C11):** num menu com UMA opção "Sim…" e outra "Não…", a mensagem que é um sim claro ("Pode
+    registrar", "ok", "isso") vai à IA com a dica de que é o sim daquela opção (`dicaDoSimDoMenu`).
+  - **O período do cliente (B11):** no `agendar` e no `pedido_horario`, a hora de 1 a 11 sem período ganha o período que o cliente
+    disse junto da MESMA hora nesta mensagem (`horarioComOPeriodoDoCliente`).
+  - **O link (ERR-1321):** "deixei/mando/envio … cardápio" e "link/cardápio … embaixo/abaixo" (na mesma frase, sem "?" no meio)
+    anunciam o link; "escolha no botão abaixo" e "Quer ver o cardápio? Escolha abaixo" continuam sendo o menu.
+  - **A9:** o objetivo passa a ser "saber se fala com um robô e, sabendo, perguntar como faz o pedido (a explicação basta)".
+- **A loja de avaliação com o que a loja real tem (04/12/2026, pedido do dono: "adicionar à loja de avaliação todas as possibilidades
+  e ferramentas da loja real, ampliar os testes"; .f71, sem migration).** O que a Mister Burger tem e a loja de avaliação não tinha:
+  - **O horário de verdade:** entrega e retirada SEPARADAS (`horario_unico = false`), a retirada fechando mais tarde, em volta da hora
+    da rodada (abre 3 h antes; a entrega fecha 5 h depois e a retirada 6 h depois — cobre o agendado da C11) — acaba o "aberta 24
+    horas" da A8. Conferido a cada 7 minutos de um dia inteiro pela mesma regra do cardápio (`aberturaDeAgora`), passando da
+    meia-noite.
+  - **A vitrine e os benefícios**, cadastrados no começo de cada rodada e apagados no fim por qualquer caminho, como as bandeiras (id
+    fixo; a rodada retomada cadastra de novo): a Batata em promoção (R$ 12,00 → R$ 9,90) com um banner, o cashback de 5% sem o frete
+    (vale 45 dias) e a fidelidade ligada ("A cada 10 pedidos, R$ 20 de desconto"). Todo pedido da rodada passa a ganhar cashback e
+    ponto, como na loja real; a limpeza da rodada seguinte leva os vales, os pontos, os prêmios, os ajustes, o saldo de pontos e o uso
+    do cupom.
+  - **Quatro situações novas (69 no catálogo, 57 conversam):** A12 "Quanto tenho de cashback?" e A13 "Quantos pedidos faltam pro
+    prêmio?" (o preparo `cliente_com_beneficios` dá ao telefone R$ 8,50 e 7 dos 10 pontos pelo movimento e pelos pontos — os gatilhos
+    somam); A14 "Tem promoção hoje?"; B17 "Entrega fechada, retirada aberta" (o caso da loja real de hoje: conversa sozinha, com a
+    entrega encerrada meia hora antes e a retirada aberta mais 2 h; resolve com o pedido de retirada). A12–A14 resolvem pela conversa: a
+    juíza não confere fato — as respostas certas (R$ 8,50 e o vencimento; 7 de 10, faltam 3; a Batata por R$ 9,90) se conferem lendo.
+  - **O que mudou no produto (vale para a loja real):** o `promocoes_da_loja` traz também os produtos com preço de promoção (o de
+    agora e o de antes) e as chamadas dos banners com o que cada um abre (`vitrineDoCardapio`; nunca a descrição do banner) — antes,
+    "tem promoção?" via só cupom e fidelidade; e o `beneficios` do `ver_pedido` traz `cashbackVenceEm` (a leitura já tinha a data e a
+    descartava; "até quando vale o meu cashback?" ficava sem resposta).
+  - **Ficou de fora, de propósito:** o **Pix** (com o token do Mercado Pago da distribuição, a loja de avaliação geraria cobrança
+    REAL — B12 segue fora); a **área por distância ou desenhada no mapa** (o endereço digitado vai ao Nominatim, serviço de fora, a
+    cada conversa); o **canal da API oficial** (a avaliação simula a Evolution; pela API oficial o envio iria à Meta de verdade — vira
+    uma frente própria, com o mesmo interceptador no `WhatsappCloudService`); o **Clube** (o atendente não o lê).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

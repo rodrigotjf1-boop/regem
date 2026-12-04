@@ -7,7 +7,7 @@ import { agendamentoIfood } from '../../delivery/adapters';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { lerDisputa } from './ifood-disputa';
 import { aplicarDesfechoAntesDoPedido, DesfechoDoCanal, desfechoDoCanal } from '../cancel-pendente';
-import { aceiteDoCanal, aplicarAceiteAntesDoPedido } from './ifood-aceite-antes';
+import { aceiteDoCanal, aplicarAceiteAntesDoPedido, textoDoAceiteGuardado } from './ifood-aceite-antes';
 import { deveAnotar } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -128,8 +128,10 @@ export class IfoodPoller {
           // O iFood já o tinha ACEITADO (o CFM chegou antes, com o detalhe ainda indisponível — INT-R1-44)? DEPOIS do desfecho
           // (o pedido cancelado não é aceito — o serviço só aceita o 'novo'; a guarda só sai): o aceite guardado vai pelo
           // MESMO serviço do CFM. A venda que não nasceu lança: a guarda fica, sem ACK, o PLC volta.
-          if ((await aplicarAceiteAntesDoPedido(this.ifood.aceitesAntesDoPedido(ig), materializar, orderId)) && !encerradoAgora)
-            this.logger.warn(`pedido ${orderId.slice(0, 8)}: o iFood já o tinha aceitado — gravado e aceito no Regem`);
+          // O registro diz o que o serviço FEZ (INT-R1-69): o aceite aqui, ou o aceite que fica com o servidor da loja — antes
+          // dizia "gravado e aceito no Regem" também com o pedido seguindo "novo" na loja com servidor ligado.
+          const aceiteGuardado = textoDoAceiteGuardado(await aplicarAceiteAntesDoPedido(this.ifood.aceitesAntesDoPedido(ig), materializar, orderId));
+          if (aceiteGuardado && !encerradoAgora) this.logger.warn(`pedido ${orderId.slice(0, 8)}: ${aceiteGuardado}`);
         } else if (code === 'CFM' || code === 'CONFIRMED') {
           // iFood confirmou (aceite feito no app/tablet do iFood, fora do kanban do
           // Regem) → materializa localmente, senão o pedido não vira produção/KDS. Com o
@@ -142,6 +144,7 @@ export class IfoodPoller {
           const r = await aceiteDoCanal(() => this.ifood.aceitesAntesDoPedido(ig), materializar, String(ev.orderId), ev.id != null ? String(ev.id) : null);
           if (r === 'falhou') continue;
           if (r === 'guardado') this.logger.warn(`pedido ${String(ev.orderId).slice(0, 8)}: aceito pelo iFood antes de chegar ao Regem — guardado para quando chegar`);
+          else if (r === 'adiado') this.logger.log(`pedido ${String(ev.orderId).slice(0, 8)}: aceito pelo iFood — o aceite no Regem fica com o servidor da loja`);
         } else if (code === 'RTP' || code === 'READY_TO_PICKUP' || code === 'DSP' || code === 'DISPATCHED' || code === 'CON' || code === 'CONCLUDED') {
           // iFood marcou pronto p/ retirada (RTP), despachou (DSP) ou concluiu (CON) → garante
           // a produção e move o pedido. Pedido ainda 'novo' numa loja com servidor local ligado:

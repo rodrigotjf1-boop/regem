@@ -35,13 +35,15 @@ import { equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from '
 import { CasoParaComparar, compararRodadas, portaoDaVersao } from './comparacao';
 import {
   apagarBandeirasDaAvaliacao,
+  apagarVitrineEBeneficiosDaAvaliacao,
   cadastrarBandeirasDaAvaliacao,
+  cadastrarVitrineEBeneficiosDaAvaliacao,
   cardapioDaAvaliacao,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
   limparEmpresaDeAvaliacao,
 } from './empresa-de-avaliacao';
-import { PedidoDoPreparo, prepararSituacao } from './preparos';
+import { PedidoDoPreparo, horarioDaSituacaoSozinha, prepararSituacao } from './preparos';
 import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -57,7 +59,8 @@ import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atende
 //  • Só na nuvem, só pelo botão (AV-1: cada rodada gasta a chave da DMS), uma de cada vez (o índice único).
 //  • Em segundo plano: a rota volta na hora e a tela acompanha pelo andamento gravado a cada situação. A rodada que ficou
 //    "rodando" porque o processo caiu vence pelo ÚLTIMO SINAL DE VIDA (`PRAZO_DA_RODADA_MIN`, a regra é UMA aqui — V80).
-//  • A loja fechada (B11) muda o horário da empresa inteira: essas situações conversam por último, sozinhas.
+//  • A loja fechada (B11) e só a retirada aberta (B17) mudam o horário da empresa inteira: essas situações conversam por último,
+//    sozinhas.
 
 export const RECURSO_DA_AVALIACAO_DO_ATENDENTE = 'atendente_avaliacao';
 /** Uma situação nunca leva 15 min (12 vezes de cada lado, ~5 min no pior caso medido do atendente). */
@@ -210,11 +213,15 @@ export class AvaliacaoDoAtendenteService {
     // As formas com bandeiras existem só enquanto a rodada conversa (pedido do dono, 04/12/2026): saem no fim por QUALQUER
     // caminho — preparo que falhou, gravação interrompida, fim normal. A rodada que morreu no meio (deploy) deixa as linhas até a
     // próxima, que as cadastra de novo (mesmo id) e as apaga ao terminar.
+    // A vitrine (a promoção e o banner) e os benefícios (o cashback e a fidelidade) seguem a mesma regra (04/12/2026).
     try {
       await this.conversarARodada(id, situacoes);
     } finally {
       await apagarBandeirasDaAvaliacao(this.db).catch((e: any) =>
         this.logger.error(`avaliação ${id}: as bandeiras da loja de avaliação não saíram — ${e?.message ?? e}`),
+      );
+      await apagarVitrineEBeneficiosDaAvaliacao(this.db).catch((e: any) =>
+        this.logger.error(`avaliação ${id}: a vitrine e os benefícios da loja de avaliação não saíram — ${e?.message ?? e}`),
       );
     }
   }
@@ -228,6 +235,7 @@ export class AvaliacaoDoAtendenteService {
       // A rodada que morreu no meio de uma situação da loja fechada deixou o horário "fechada hoje": toda rodada começa aberta.
       await definirHorarioDaLoja(this.db, 'aberta');
       await cadastrarBandeirasDaAvaliacao(this.db);
+      await cadastrarVitrineEBeneficiosDaAvaliacao(this.db);
     } catch (e: any) {
       this.logger.error(`avaliação ${id}: a empresa de avaliação não ficou pronta — ${e?.message ?? e}`);
       await this.fechar(id, `a empresa de avaliação não ficou pronta: ${String(e?.message ?? e).slice(0, 160)}`);
@@ -239,8 +247,9 @@ export class AvaliacaoDoAtendenteService {
       if (!(await this.gravarCaso(id, casoFora(s)))) return void (await this.fechar(id, 'interrompida'));
     }
     const conversam = situacoes.filter((x) => !x.fora);
-    const juntas = conversam.filter((s) => s.preparo !== 'loja_fechada');
-    const sozinhas = conversam.filter((s) => s.preparo === 'loja_fechada');
+    // A loja fechada hoje (B11) e só a retirada aberta (B17) mudam o horário da loja inteira: conversam por último, sozinhas.
+    const juntas = conversam.filter((s) => !horarioDaSituacaoSozinha(s.preparo));
+    const sozinhas = conversam.filter((s) => horarioDaSituacaoSozinha(s.preparo));
     let proxima = 0;
     const trabalhar = async () => {
       while (!parar && proxima < juntas.length) {
@@ -251,7 +260,7 @@ export class AvaliacaoDoAtendenteService {
     await Promise.all(Array.from({ length: Math.min(EM_PARALELO, juntas.length) }, trabalhar));
     for (const s of sozinhas) {
       if (parar) break;
-      await definirHorarioDaLoja(this.db, 'fechada_hoje');
+      await definirHorarioDaLoja(this.db, horarioDaSituacaoSozinha(s.preparo)!);
       try {
         parar = await this.conversarEGravar(id, s, indice.get(s.id) ?? 0);
       } finally {

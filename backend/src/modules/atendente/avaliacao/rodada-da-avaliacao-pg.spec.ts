@@ -21,15 +21,22 @@ import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias'
 import {
   FORMAS_COM_BANDEIRAS_DA_AVALIACAO,
   ID_DO_ENTREGADOR_DA_AVALIACAO,
+  LOJA_DE_AVALIACAO,
   TABELAS_DA_RODADA,
+  VITRINE_DA_AVALIACAO,
   apagarBandeirasDaAvaliacao,
+  apagarVitrineEBeneficiosDaAvaliacao,
   cadastrarBandeirasDaAvaliacao,
+  cadastrarVitrineEBeneficiosDaAvaliacao,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
   idDaFormaDaAvaliacao,
+  idDoBannerDaAvaliacao,
+  idDoProduto,
   limparEmpresaDeAvaliacao,
 } from './empresa-de-avaliacao';
-import { prepararSituacao } from './preparos';
+import { BENEFICIOS_DO_PREPARO, prepararSituacao } from './preparos';
+import { aberturaDeAgora } from '../../../common/horario-da-data';
 import { AvaliacaoDoAtendenteService, MODELO_DA_JUIZA, MODELO_DO_CLIENTE } from './avaliacao-do-atendente.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -252,8 +259,61 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     }
   });
 
+  // 04/12/2026 (pedido do dono: "todas as possibilidades e ferramentas da loja real"): a promoção, o banner, o cashback e a fidelidade
+  // só existem enquanto a rodada conversa — e o atendente lê os quatro pelos mesmos caminhos da loja real.
+  const conta = async (t: string, extra = '') => Number((await q(`select count(*)::int as n from ${t} where tenant_id = $1 ${extra}`, [T]))[0].n);
+  const fidelidadeAtiva = async () => (await q(`select fidelidade_ativa from cardapio_config where tenant_id = $1`, [T]))[0].fidelidade_ativa;
+  const precoDaPromocao = async () =>
+    (await q(`select preco_promocional::float8 as p from produto where id = $1`, [idDoProduto(VITRINE_DA_AVALIACAO.promocao.produto)]))[0].p;
+  it('a vitrine e os benefícios: cadastrar de novo não duplica; o atendente lê a promoção, o banner, o saldo com o vencimento e os pontos; apagar tira tudo', async () => {
+    try {
+      await cadastrarVitrineEBeneficiosDaAvaliacao(db);
+      await q(`update banner set ativo = false where id = $1`, [idDoBannerDaAvaliacao()]); // alguém mexeu: cadastrar de novo conserta
+      await cadastrarVitrineEBeneficiosDaAvaliacao(db);
+      expect([await conta('banner'), await conta('banner', 'and ativo'), await conta('cashback_plano'), await conta('fidelidade_plano')]).toEqual([1, 1, 1, 1]);
+      expect(await fidelidadeAtiva()).toBe(true);
+      expect(await precoDaPromocao()).toBe(VITRINE_DA_AVALIACAO.promocao.preco);
+
+      // O preparo da A12 e da A13: R$ 8,50 de cashback (com o vencimento pelo prazo do plano) e 7 dos 10 pontos — pelos gatilhos.
+      const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000003', 1);
+      expect(await prepararSituacao({ db, delivery }, 'cliente_com_beneficios', tel, 'Ana')).toBeNull();
+      const [s] = await q(
+        `select saldo::float8 as saldo, expira_em > now() + interval '44 days' as vence_no_prazo,
+                to_char(expira_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as vence
+           from cashback_saldo where tenant_id = $1 and telefone = $2 and tipo = 'valor'`,
+        [T, tel.slice(2)],
+      );
+      expect(s).toMatchObject({ saldo: BENEFICIOS_DO_PREPARO.cashback, vence_no_prazo: true });
+
+      const ctx = await robo.contexto(SENHA, assinarConversa(T, tel)!, INSTANCIA_DA_AVALIACAO);
+      const v: any = await robo.ver(ctx);
+      expect(v.beneficios).toMatchObject({ saldoCashback: 'R$ 8,50', cashbackVenceEm: s.vence });
+      expect(v.beneficios.fidelidade).toHaveLength(1);
+      expect(v.beneficios.fidelidade[0]).toMatchObject({ plano: VITRINE_DA_AVALIACAO.fidelidade.nome, pontos: 7, meta: 10, faltam: 3 });
+      expect(v.beneficios.fidelidade[0].recompensa).toBeTruthy();
+
+      // "Tem promoção hoje?" (A14): a Batata com o preço de antes, o banner com o que abre, o cupom e a fidelidade.
+      const p: any = await robo.promocoes(ctx);
+      expect(p.produtosEmPromocao).toEqual([{ nome: 'Batata', preco: 'R$ 9,90', precoAntes: 'R$ 12,00' }]);
+      expect(p.banners).toEqual([{ chamada: 'Batata por R$ 9,90 · Só no cardápio online · Batata em promoção', abre: 'o produto Batata' }]);
+      expect(p.cupons.map((c: any) => c.codigo)).toContain(LOJA_DE_AVALIACAO.cupom);
+      expect(p.fidelidade.map((f: any) => f.nome)).toEqual([VITRINE_DA_AVALIACAO.fidelidade.nome]);
+    } finally {
+      await apagarVitrineEBeneficiosDaAvaliacao(db);
+      await apagarVitrineEBeneficiosDaAvaliacao(db); // de novo: nada a apagar, sem erro
+    }
+    expect([await conta('banner'), await conta('cashback_plano'), await conta('fidelidade_plano'), await conta('fidelidade_ponto'), await conta('fidelidade_cliente')]).toEqual([0, 0, 0, 0, 0]);
+    expect(await fidelidadeAtiva()).toBe(false);
+    expect(await precoDaPromocao()).toBeNull();
+    // O movimento do cashback fica até a limpeza da rodada seguinte.
+    expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
+    expect([await conta('cashback_movimento'), await conta('cashback_saldo')]).toEqual([0, 0]);
+  });
+
   // ── a rodada, com o atendente e as IAs de mentira ──
   const formasNaConversa: number[] = [];
+  const vitrineNaConversa: number[] = [];
+  const lojaNaConversa: Record<string, { unico: boolean; entrega: boolean; retirada: boolean }> = {};
   function servico(nota: Record<string, number>, horarios: Record<string, number>) {
     const ia = {
       iaDoConsoleDisponivel: () => true,
@@ -276,9 +336,16 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const atendente = {
       responder: async (msg: any, op: any) => {
         await op.pedir({ recurso: 'atendente', modelo: 'claude-haiku-5-5', maxTokens: 10, messages: [{ role: 'user', content: msg.texto }] });
-        const [h] = await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]);
+        const [h] = await q(`select jsonb_array_length(horarios) as n, horario_unico, horarios, horarios_retirada from cardapio_config where tenant_id = $1`, [T]);
         horarios[msg.de] = Number(h.n);
+        // A loja como o cardápio a vê agora (a mesma regra do menu): o horário separado, a entrega e a retirada abertas ou não.
+        lojaNaConversa[msg.de] = {
+          unico: h.horario_unico,
+          entrega: aberturaDeAgora(h.horarios, []) !== null,
+          retirada: aberturaDeAgora(h.horario_unico ? h.horarios : h.horarios_retirada, []) !== null,
+        };
         formasNaConversa.push((await formasDaAvaliacao()).filter((f: any) => f.bandeiras?.length).length);
+        vitrineNaConversa.push((await conta('banner', 'and ativo')) + (await conta('cashback_plano', 'and ativo')) + (await conta('fidelidade_plano', 'and ativo')));
         // A situação de cancelar: o atendente "cancela" (no banco, como o serviço faria) — o resolveu confere o pedido do preparo.
         if (/cancelar/i.test(msg.texto)) await q(`update pedido_externo set status = 'cancelado' where tenant_id = $1 and cliente_telefone = $2`, [T, String(msg.de).slice(2)]);
         responderPelaAvaliacao(`/message/sendText/${INSTANCIA_DA_AVALIACAO}`, JSON.stringify({ number: msg.de, text: 'Oi! Já vejo isso para você.' }));
@@ -291,22 +358,22 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   }
   const novaRodada = async () => {
     const [l] = await q(
-      `insert into atendente_avaliacao (pedida_por, versao, modelo, modelo_cliente, modelo_juiza, total) values ('teste', 'abcd1234', 'claude-haiku-5-5', $1, $2, 5) returning id::text as id`,
+      `insert into atendente_avaliacao (pedida_por, versao, modelo, modelo_cliente, modelo_juiza, total) values ('teste', 'abcd1234', 'claude-haiku-5-5', $1, $2, 6) returning id::text as id`,
       [MODELO_DO_CLIENTE, MODELO_DA_JUIZA],
     );
     rodadas.push(l.id);
     return String(l.id);
   };
-  const SUB = ['A1', 'B5', 'B11', 'C12', 'D7'].map((id) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!);
+  const SUB = ['A1', 'B5', 'B11', 'B17', 'C12', 'D7'].map((id) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!);
 
-  it('uma rodada inteira: os casos (os de fora com o motivo), a loja fechada sozinha e reaberta, a nota, o custo de cada papel e a comparação', async () => {
+  it('uma rodada inteira: os casos (os de fora com o motivo), a loja fechada e a só retirada sozinhas e reabertas, a nota, o custo de cada papel e a comparação', async () => {
     const horarios: Record<string, number> = {};
     const s1 = servico({}, horarios);
     const id1 = await novaRodada();
     await s1.executar(id1, SUB);
     const d1: any = await s1.detalhe(id1);
-    expect(d1).toMatchObject({ situacao: 'terminou', total: 5, feitas: 4, notaConversa: 8 });
-    expect(d1.casos.map((c: any) => c.id)).toEqual(['A1', 'B5', 'B11', 'C12', 'D7']);
+    expect(d1).toMatchObject({ situacao: 'terminou', total: 6, feitas: 5, notaConversa: 8 });
+    expect(d1.casos.map((c: any) => c.id)).toEqual(['A1', 'B5', 'B11', 'B17', 'C12', 'D7']);
     const caso = (id: string) => d1.casos.find((c: any) => c.id === id);
     expect(caso('B5')).toMatchObject({ resolveu: null, equipe: null, nota: null });
     expect(caso('B5').fora).toBeTruthy();
@@ -324,18 +391,30 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     // B11: nenhum pedido registrado (o atendente de mentira não registra). D7 só conversa (resolveu = a conversa foi até o fim), mas
     // não passou à equipe — a falha dela aparece na equipe.
     expect(caso('B11')).toMatchObject({ resolveu: false, resolveuMotivo: 'nenhum pedido registrado' });
+    expect(caso('B17')).toMatchObject({ resolveu: false, resolveuMotivo: 'nenhum pedido registrado', equipe: true });
     expect(caso('D7')).toMatchObject({ resolveu: true, equipe: false, equipeMotivo: 'não passou à equipe' });
     expect(d1.resolveu).toBe(3);
-    expect(d1.equipeCerta).toBe(3);
+    expect(d1.equipeCerta).toBe(4);
     // A loja fechada só na conversa da B11 (6 dias abertos); depois, a semana inteira de novo.
-    const telB11 = telefoneDaSituacao(id1, CATALOGO_DA_AVALIACAO.findIndex((s) => s.id === 'B11'));
+    const tel = (id: string) => telefoneDaSituacao(id1, CATALOGO_DA_AVALIACAO.findIndex((s) => s.id === id));
+    const telB11 = tel('B11');
     expect(horarios[telB11]).toBe(6);
     expect(Object.entries(horarios).filter(([t]) => t !== telB11).every(([, n]) => n === 7)).toBe(true);
     expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(7);
-    // As formas com bandeiras em TODA conversa da rodada; terminada, nenhuma fica no cadastro.
-    expect(formasNaConversa.length).toBe(4);
+    // O horário de verdade (04/12/2026): entrega e retirada separadas e abertas; a B11 fechada; a B17 com só a retirada aberta.
+    expect(lojaNaConversa[tel('A1')]).toEqual({ unico: false, entrega: true, retirada: true });
+    expect(lojaNaConversa[telB11]).toEqual({ unico: true, entrega: false, retirada: false });
+    expect(lojaNaConversa[tel('B17')]).toEqual({ unico: false, entrega: false, retirada: true });
+    expect(lojaNaConversa[tel('D7')]).toEqual({ unico: false, entrega: true, retirada: true }); // depois das sozinhas, de novo aberta
+    // As formas com bandeiras, a vitrine e os benefícios em TODA conversa da rodada; terminada, nada fica no cadastro.
+    expect(formasNaConversa.length).toBe(5);
     expect(formasNaConversa.every((n) => n === FORMAS_COM_BANDEIRAS_DA_AVALIACAO.length)).toBe(true);
     expect(await formasDaAvaliacao()).toEqual([]);
+    expect(vitrineNaConversa.length).toBe(5);
+    expect(vitrineNaConversa.every((n) => n === 3)).toBe(true); // o banner, o cashback e a fidelidade
+    expect([await conta('banner'), await conta('cashback_plano'), await conta('fidelidade_plano')]).toEqual([0, 0, 0]);
+    expect(await fidelidadeAtiva()).toBe(false);
+    expect(await precoDaPromocao()).toBeNull();
     // O custo de cada papel (4 conversas: o atendente e o cliente uma vez cada, a juíza uma vez).
     expect(d1.custoPorPapel.atendente).toBeGreaterThan(0);
     expect(d1.custoPorPapel.cliente).toBeGreaterThan(0);

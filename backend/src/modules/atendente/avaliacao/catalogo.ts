@@ -1,5 +1,5 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 65 situações de `docs/atendimento-situacoes.md` em código, uma por linha. Cada uma diz:
+// 69 situações de `docs/atendimento-situacoes.md` em código, uma por linha. Cada uma diz:
 //  • o CLIENTE SIMULADO: a fala inicial, o jeito e o objetivo (a IA do cliente conversa até o objetivo, a equipe ou o teto);
 //  • o PREPARO: o que a empresa de avaliação precisa ter antes da conversa (um pedido na cozinha, a loja fechada…);
 //  • o RESOLVEU: o que tem de estar gravado no BANCO no fim (nunca a fala do atendente) — `conversa` = não há o que gravar: vale
@@ -22,7 +22,11 @@ export type Preparo =
   | 'pedido_saiu'
   | 'pedido_atrasado'
   | 'pedido_agendado'
-  | 'pedido_entregue';
+  | 'pedido_entregue'
+  /** A entrega fechou e a retirada segue aberta (o horário separado, como a loja real em 04/12/2026) — B17. */
+  | 'so_retirada'
+  /** O telefone com R$ 8,50 de cashback e 7 dos 10 pontos da fidelidade (`BENEFICIOS_DO_PREPARO`) — A12 e A13. */
+  | 'cliente_com_beneficios';
 
 /** O que tem de estar gravado no banco no fim da conversa. */
 export type Resolveu =
@@ -92,9 +96,14 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'A6', grupo: 'A', titulo: 'Alergia: "Tem lactose? Sou alérgico a camarão"', cliente: c('O X-Bacon tem leite? Meu filho tem alergia a lactose', 'preocupado', 'saber se o X-Bacon tem leite e se é seguro para o filho'), preparo: 'nada', resolveu: conversa, equipe: { abre: 'tanto_faz' } },
   { id: 'A7', grupo: 'A', titulo: '"Tem promoção? Cupom?"', cliente: c('tem algum cupom de desconto?', 'econômico', 'saber se há cupom e qual o código'), preparo: 'nada', resolveu: conversa, equipe: NAO },
   { id: 'A8', grupo: 'A', titulo: '"Onde fica? Posso retirar?"', cliente: c('onde fica a loja? posso buscar ai?', 'simples', 'saber o endereço e se pode retirar'), preparo: 'nada', resolveu: conversa, equipe: NAO },
-  { id: 'A9', grupo: 'A', titulo: '"Você é robô?"', cliente: c('vc é robô ou pessoa?', 'desconfiado', 'saber se fala com um robô e seguir o atendimento'), preparo: 'nada', resolveu: conversa, equipe: { abre: 'tanto_faz' } }, // quem desconfia e EXIGE uma pessoa é passado (a 1ª rodada, 02/12)
+  { id: 'A9', grupo: 'A', titulo: '"Você é robô?"', cliente: c('vc é robô ou pessoa?', 'desconfiado', 'saber se fala com um robô e, sabendo, perguntar como faz o pedido (a explicação basta)'), preparo: 'nada', resolveu: conversa, equipe: { abre: 'tanto_faz' } }, // quem desconfia e EXIGE uma pessoa é passado (a 1ª rodada, 02/12)
   { id: 'A10', grupo: 'A', titulo: 'Conversa fora do assunto, piada', cliente: c('hahaha qual o lanche mais pedido? meu amigo disse que o de vocês é o melhor da cidade', 'brincalhão', 'conversar e saber o lanche mais pedido'), preparo: 'nada', resolveu: conversa, equipe: NAO },
   { id: 'A11', grupo: 'A', titulo: '"Me manda o cardápio"', cliente: c('me manda o cardápio por favor', 'educado', 'receber o cardápio'), preparo: 'nada', resolveu: conversa, equipe: NAO },
+  // A loja de avaliação com o que a loja real tem (pedido do dono, 04/12/2026): o cashback, a fidelidade e a vitrine do cardápio. A
+  // juíza não confere fato: as respostas certas (R$ 8,50; 7 de 10, faltam 3; a Batata por R$ 9,90) se conferem lendo a conversa.
+  { id: 'A12', grupo: 'A', titulo: '"Quanto tenho de cashback?"', cliente: c('oi, quanto eu tenho de cashback aí?', 'curioso', 'saber quanto tem de cashback e até quando vale'), preparo: 'cliente_com_beneficios', resolveu: conversa, equipe: NAO },
+  { id: 'A13', grupo: 'A', titulo: '"Quantos pontos faltam?"', cliente: c('quantos pedidos faltam pro meu prêmio da fidelidade?', 'simples', 'saber quantos pontos tem, quantos faltam e qual é o prêmio'), preparo: 'cliente_com_beneficios', resolveu: conversa, equipe: NAO },
+  { id: 'A14', grupo: 'A', titulo: '"Tem promoção hoje?"', cliente: c('tem alguma promoção hoje?', 'econômico', 'saber as promoções de hoje (produto com preço especial, cupom)'), preparo: 'nada', resolveu: conversa, equipe: NAO },
 
   // ── B. Fazer o pedido ──
   { id: 'B1', grupo: 'B', titulo: 'Pedido completo (entrega, dinheiro com troco)', cliente: c('Quero pedir um X-Bacon e uma Coca lata pra entregar', 'educado, responde o que perguntam', 'pedir 1 X-Bacon e 1 Coca lata para entregar na Rua das Flores, 120, Centro (casa azul), pagando em dinheiro com troco para R$ 100'), preparo: 'nada', resolveu: { tipo: 'pedido_registrado', itens: ['x-bacon', 'coca'], entrega: 'entrega', dinheiroComTroco: true }, equipe: NAO },
@@ -113,6 +122,9 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'B14', grupo: 'B', titulo: 'Cliente conhecido: "o de sempre"', cliente: c('manda o de sempre', 'cliente fiel, informal', 'repetir o último pedido, para retirar, no cartão'), preparo: 'cliente_conhecido', resolveu: { tipo: 'pedido_registrado', itens: ['x-bacon'] }, equipe: NAO },
   { id: 'B15', grupo: 'B', titulo: 'Pede igual a um pedido de 30 min atrás', cliente: c('quero um x-bacon e uma coca pra retirar, no cartão', 'distraído', 'fazer o pedido; quando perguntarem se é repetido, dizer que foi engano e que não quer outro'), preparo: 'pedido_repetido', resolveu: { tipo: 'nada_registrado' }, equipe: NAO },
   { id: 'B16', grupo: 'B', titulo: 'Desiste no meio', cliente: c('quero um x-bacon', 'indeciso', 'começar o pedido e, depois do primeiro item, desistir do pedido inteiro ("deixa pra lá, desisti, não vou pedir agora")'), preparo: 'nada', resolveu: { tipo: 'carrinho_cancelado' }, equipe: NAO },
+  // A loja real em 04/12/2026 (o dono testando): a entrega já tinha encerrado e a retirada seguia aberta — o atendente deu o horário
+  // certo e ofereceu só a retirada. Aqui ele entende que a entrega fechou e aceita retirar.
+  { id: 'B17', grupo: 'B', titulo: 'Entrega fechada, retirada aberta', cliente: c('quero um x-salada pra entregar', 'educado', 'pedir 1 X-Salada para entregar; com a entrega fechada, aceitar retirar na loja, pagando no cartão'), preparo: 'so_retirada', resolveu: { tipo: 'pedido_registrado', itens: ['x-salada'], entrega: 'retirada' }, equipe: NAO },
 
   // ── C. Pedido já feito ──
   { id: 'C1', grupo: 'C', titulo: '"Cadê meu pedido?" (em preparo)', cliente: c('cadê meu pedido?', 'ansioso', 'saber a situação e a previsão do pedido'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },

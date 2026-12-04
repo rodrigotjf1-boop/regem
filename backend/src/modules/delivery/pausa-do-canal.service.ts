@@ -29,6 +29,7 @@ import {
   CANAIS_DA_PAUSA,
   ehCanalDaPausa,
   lerMotivo,
+  lojaDa99Lida,
   MOTIVOS,
   MOTIVOS_DA_PAUSA,
   MOTIVO_TEXTO_MAX,
@@ -343,12 +344,20 @@ export class PausaDoCanalService {
     const externos = escolhidos.some(ehExterno) ? await this.canaisExternosDaLoja(user.tenantId, unidadeAtual) : undefined;
     // A 99 guarda a MODALIDADE escolhida com o fim (mig 540; INT-R1-22): é ela que diz à rotina "10 min" × "até o fim do
     // dia" — o fim sozinho não diz (10 min às 23:49:00 em ponto também termina às 23:59:00). Os outros canais: nula.
-    const alvos: { canal: CanalDaPausa; unidadeId: string | null; ate: Date; tempo: string; modalidade: ModalidadeDa99 | null }[] = [];
+    // A 99 guarda também a LOJA DA 99 ligada no clique (mig 551; INT-R1-45 da rodada 2): a rotina só pausa e reabre essa loja.
+    const alvos: {
+      canal: CanalDaPausa;
+      unidadeId: string | null;
+      ate: Date;
+      tempo: string;
+      modalidade: ModalidadeDa99 | null;
+      lojaExterna: string | null;
+    }[] = [];
     for (const canal of CANAIS_DA_PAUSA.filter((c) => escolhidos.includes(c))) {
       if (canal === 'cardapio') {
         const loja = await this.lojaDoCardapio(user.tenantId, unidadeAtual);
         if (!loja.tem) throw new BadRequestException('Esta loja não tem cardápio digital.');
-        alvos.push({ canal, unidadeId: loja.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null });
+        alvos.push({ canal, unidadeId: loja.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null, lojaExterna: null });
         continue;
       }
       const e = (externos as CanaisExternos)[canal];
@@ -360,8 +369,15 @@ export class PausaDoCanalService {
         throw new BadRequestException(e.motivo ?? (canal === 'ifood' ? 'O iFood desta loja não está ligado para pausar pelo Regem.' : 'A 99 desta loja não está ligada para pausar pelo Regem.'));
       alvos.push(
         canal === 'food99'
-          ? { canal, unidadeId: e.unidadeId, ate: ate99 as Date, tempo: textoDoTempo99(dto?.tempo99), modalidade: modalidadeDoTempo99(dto?.tempo99) }
-          : { canal, unidadeId: e.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null },
+          ? {
+              canal,
+              unidadeId: e.unidadeId,
+              ate: ate99 as Date,
+              tempo: textoDoTempo99(dto?.tempo99),
+              modalidade: modalidadeDoTempo99(dto?.tempo99),
+              lojaExterna: lojaDa99Lida(e.lojaExterna),
+            }
+          : { canal, unidadeId: e.unidadeId, ate: ate as Date, tempo: textoDoTempo(dto?.tempo), modalidade: null, lojaExterna: null },
       );
     }
 
@@ -372,15 +388,17 @@ export class PausaDoCanalService {
       for (const a of alvos)
         await tx.execute(sql`
           insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, motivo_texto, pausado_em, pausado_por, pausado_por_nome,
-                                   modalidade, modalidade_ate)
+                                   modalidade, modalidade_ate, loja_externa, loja_externa_em)
           values (${idPausaDoCanal(user.tenantId, a.unidadeId, a.canal)}::uuid, ${user.tenantId}::uuid, ${a.unidadeId}::uuid, ${a.canal},
                   ${a.ate.toISOString()}::timestamptz, ${m.motivo}, ${m.motivoTexto}, ${agora.toISOString()}::timestamptz,
                   ${user.colaboradorId ?? null}::uuid, ${nome},
-                  ${a.modalidade}, ${a.modalidade ? a.ate.toISOString() : null}::timestamptz)
+                  ${a.modalidade}, ${a.modalidade ? a.ate.toISOString() : null}::timestamptz,
+                  ${a.lojaExterna}, ${a.lojaExterna ? agora.toISOString() : null}::timestamptz)
           on conflict (id) do update set
             ate = excluded.ate, motivo = excluded.motivo, motivo_texto = excluded.motivo_texto, pausado_em = excluded.pausado_em,
             pausado_por = excluded.pausado_por, pausado_por_nome = excluded.pausado_por_nome,
             modalidade = excluded.modalidade, modalidade_ate = excluded.modalidade_ate,
+            loja_externa = excluded.loja_externa, loja_externa_em = excluded.loja_externa_em,
             externo_situacao = null, externo_erro = null`);
     });
     for (const a of alvos)
@@ -596,6 +614,8 @@ function externoLido(x: any): CanalExterno {
     unidadeId: typeof x?.unidadeId === 'string' ? x.unidadeId : null,
     motivo: typeof x?.motivo === 'string' ? x.motivo.slice(0, 200) : null,
     ...(x?.disponivel !== true && x?.naoLido === true ? { naoLido: true } : {}),
+    // A loja da 99 de agora (INT-R1-45 da rodada 2): a intenção gravada aqui a leva; a nuvem antiga não manda (nula).
+    ...(x?.disponivel === true && lojaDa99Lida(x?.lojaExterna) ? { lojaExterna: lojaDa99Lida(x.lojaExterna) } : {}),
   };
 }
 

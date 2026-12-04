@@ -14,6 +14,7 @@ import {
   formasDoRobo,
   formasDePagarPorTipo,
   formasSoPeloLink,
+  itemQueCompletaOMinimo,
   montarEscolhas,
   nomeDoCliente,
   opcoesDePagamento,
@@ -542,6 +543,33 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     expect(conducaoDoPedido({ ...base, entrega: { ...(base.entrega as any), referencia: null } })[0].pergunta).toMatch(/complemento \(apto, bloco, casa, fundos\)/);
     expect(campos({ tipo: 'retirada', entrega: { tipo: 'retirada' }, subtotal: 5 })).toEqual([]);
     expect(conducaoDoPedido({ ...base, subtotal: 15 })[0].pergunta).toBe('O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00).');
+    // B10 da 14ª rodada (.f70): o item que completa o valor vai junto, achado pelo Regem.
+    expect(conducaoDoPedido({ ...base, subtotal: 15, completaOMinimo: 'Batata P — R$ 9,00 (o pedido fica R$ 24,00)' })[0].pergunta).toBe(
+      'O pedido mínimo para entrega é R$ 20,00 em itens (faltam R$ 5,00). Sugira este item, que completa o valor: Batata P — R$ 9,00 (o pedido fica R$ 24,00).',
+    );
+  });
+  it('B10 da 14ª rodada (.f70): o item que completa o mínimo — porção ou sobremesa primeiro, o mais barato que cobre, sem o esgotado', () => {
+    const p = (nome: string, preco: number, papel: 'bebida' | 'sobremesa' | 'porcao' | null, extra: object = {}) => ({ nome, precoVenda: preco, papel, ...extra });
+    const cardapio = [
+      p('Coca lata', 6, 'bebida'),
+      p('Água', 4, 'bebida'),
+      p('Batata P', 9, 'porcao'),
+      p('Batata G', 16, 'porcao'),
+      p('Brownie', 12, 'sobremesa'),
+      p('X-Burguer', 22, null),
+    ];
+    // Faltam R$ 8,50: a Batata P (R$ 9,00) é a porção mais barata que cobre — a Coca (R$ 6,00) não cobre.
+    expect(itemQueCompletaOMinimo(cardapio, 850)).toEqual({ nome: 'Batata P', preco: 9 });
+    // Esgotada, vai o próximo que cobre (o Brownie de R$ 12,00, antes da Batata G de R$ 16,00).
+    expect(itemQueCompletaOMinimo(cardapio.map((x) => (x.nome === 'Batata P' ? { ...x, esgotado: true } : x)), 850)).toEqual({ nome: 'Brownie', preco: 12 });
+    // Nenhuma porção ou sobremesa cobre: o mais barato de qualquer tipo que cobre.
+    expect(itemQueCompletaOMinimo(cardapio, 2000)).toEqual({ nome: 'X-Burguer', preco: 22 });
+    // Empate no preço: o destaque primeiro.
+    expect(itemQueCompletaOMinimo([p('Onion', 10, 'porcao'), p('Mandioca', 10, 'porcao', { destaque: true })], 500)).toEqual({ nome: 'Mandioca', preco: 10 });
+    // Nada cobre, nada falta ou preço em texto: nada / o número.
+    expect(itemQueCompletaOMinimo(cardapio, 5000)).toBeNull();
+    expect(itemQueCompletaOMinimo(cardapio, 0)).toBeNull();
+    expect(itemQueCompletaOMinimo([p('Batata P', '9.00' as any, 'porcao')], 850)).toEqual({ nome: 'Batata P', preco: 9 });
   });
   it('D4c (G4): a loja fechada que aceita agendamento pergunta o horário com os livres — também na loja de um tipo só', () => {
     const horarios = ['Hoje 19:00', 'Hoje 19:15', 'Amanhã 12:00'];

@@ -380,6 +380,27 @@ export function lojaDaMarcaDa99(marca: string | null | undefined): string | null
   return m ? m[1] : null;
 }
 
+/** O resumo da loja da 99 como a nuvem o manda ao servidor da loja (só o formato de `lojaDa99NaMarca`; o resto é nulo). */
+export function lojaDa99Lida(x: unknown): string | null {
+  return typeof x === 'string' && /^[0-9a-f]{16}$/.test(x) ? x : null;
+}
+
+/**
+ * A loja da 99 da INTENÇÃO de pausa (INT-R1-45 da rodada 2, mig 551): a que estava ligada quando a pessoa pausou — antes
+ * da 1ª ida à 99 a marca ainda não existe, e a troca da loja da 99 nesse meio mandava a pausa (e depois a reabertura) à loja
+ * nova. Vale só amarrada ao `pausado_em` da intenção (`loja_externa_em`): a linha pausada de novo por um servidor de loja
+ * sem a 551 troca o `pausado_em` e deixa a loja velha — que então não vale. Nula = a regra de antes (a loja do Regem e a
+ * marca).
+ */
+export function lojaDaIntencao(row: any): string | null {
+  const loja = lojaDa99Lida(row?.loja_externa ?? row?.lojaExterna);
+  const em = row?.loja_externa_em ?? row?.lojaExternaEm;
+  const pausadoEm = row?.pausado_em ?? row?.pausadoEm;
+  if (!loja || em == null || pausadoEm == null) return null;
+  const a = new Date(em).getTime();
+  return Number.isFinite(a) && a === new Date(pausadoEm).getTime() ? loja : null;
+}
+
 /**
  * O que a pausa diz quando a 99 foi ligada a OUTRA loja depois dela (INT-R1-45): nada saiu — nem para a loja de antes (a
  * integração não fala mais por ela), nem para a de agora. A linha fica em erro com a marca: o painel da loja da pausa mostra

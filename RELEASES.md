@@ -20,6 +20,16 @@
   sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
   gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
   Não pede APK.
+- **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
+  (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
+  A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu
+  cashback?" tem a data. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem
+  APK.**
+- **Atendente — a 14ª rodada e o link da loja real (04/12; sem migration; instruções .f70; ERR-1321).** Abaixo do mínimo da
+  entrega, o `mexer_no_pedido` devolve `minimoDaEntrega` com o item que completa o valor (escolhido pelo Regem); "Pode registrar"
+  num menu de Sim ou Não é o sim; o "da manhã" que o cliente disse vai junto do horário; "o cardápio está no botão aqui embaixo"
+  leva o link (o botão "Ver cardápio" não saía). Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da
+  loja). **Não pede `.exe` nem APK.**
 - **Atendente — as bandeiras na loja de avaliação (04/12; sem migration).** Cada rodada da avaliação cadastra três formas com
   bandeiras na empresa de avaliação no começo e as apaga no fim; a A5 pergunta pelo vale Ticket e pelo Visa de crédito. Só a
   avaliação (nuvem): vai no `.zip` sem efeito na loja; não pede `.exe` nem APK.
@@ -69,6 +79,16 @@
 ## Última release: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria de Integrações, rodada 2 — num PR só (04/12; migs 551 e 552 JÁ NA NUVEM; ERR-1302 a ERR-1320, LIC-771 a LIC-776).**
+  99: a pausa grava a loja da 99 no clique e confere antes de pausar e de reabrir — a conta trocada no meio não leva a pausa a outra
+  loja (mig 551); pausa já vencida não sai; o pedido que chega já concluído com o servidor da loja ligado guarda a conclusão antes do
+  "ok". Delivery Direto: pedido que chega já cancelado não é aceito nem confirmado; token em JSON (o contrato publicado); a confirmação
+  não se repete no reenvio; o 404 persistente do detalhe encerra com registro. Anota Aí: o detalhe de OUTRO pedido não é aceito.
+  Cardápio Web: salvar o cartão não troca a loja nem o ambiente (testes × produção); o adicional casa pela identidade da opção, mesmo
+  com o código mudado (mig 552). Conferência: "Usar o preço do app" grava só o preço que a tela mostrou; "Ignorar" não esconde
+  homônimo. Telas: "Pausar em todos" só com todos os canais conferidos; recusa de leitura não mostra conexão velha; iFood mostra
+  "Remoção solicitada". **Vai no `.zip`** (a 551 e a 552 rodam no servidor da loja; as telas). Nada pede `.exe`. **Da loja:** até o
+  `.zip`, o "Usar o preço do app" na tela LOCAL recusa (na nuvem funciona); quem usa o Cardápio Web reimporta o catálogo depois do `.zip`.
 - **Auditoria do KDS, rodada 1 do prompt único — num PR só (03/12; sem migration; ERR-1285 a ERR-1298, LIC-768 a LIC-770).**
   "Finalizar todos" confere o que a tela viu: o cartão que outra tela mudou no meio fica onde está e volta "parado" (nunca concluído
   por engano); acima de 500, a tela manda em partes. Desligar a etapa "Em preparo" não prende os cartões que estavam nela (vão a

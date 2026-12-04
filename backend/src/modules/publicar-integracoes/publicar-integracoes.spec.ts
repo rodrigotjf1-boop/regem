@@ -13,6 +13,7 @@ import { respostaDaPublicacao } from '../gogem/gogem-publish.service';
 import {
   linhaDoGogemPublicado,
   linhaDoIfood,
+  oQueDoEnvio,
   linhaDoLeitor,
   ordenarLinhas,
   podePublicar,
@@ -56,6 +57,28 @@ describe('regras do "Publicar nas integrações" (sem banco)', () => {
     expect(prob.tom).toBe('problema');
     expect(prob.frase).toMatch(/1 envio a caminho\. 1 item com problema/);
     expect(prob.detalhes).toEqual(['X-Burguer (preço): o código PDV não existe no iFood desta loja']);
+  });
+
+  it('INT-R1-66: o rótulo do problema sai do tipo da operação da fila (cadastro e código não são "pausa")', () => {
+    expect(['preco_item', 'preco_opcao', 'status_item', 'status_opcao', 'cadastro_item', 'codigo_item', 'outro'].map(oQueDoEnvio)).toEqual([
+      'preco',
+      'preco',
+      'pausa',
+      'pausa',
+      'cadastro',
+      'codigo',
+      null,
+    ]);
+    const l = linhaDoIfood({
+      aCaminho: 0,
+      comProblema: 3,
+      problemas: [
+        { nome: 'A', situacao: 'feito', resultado: 'recusado', oQue: 'cadastro' },
+        { nome: 'B', situacao: 'feito', resultado: 'recusado', oQue: 'codigo' },
+        { nome: 'C', situacao: 'feito', resultado: 'recusado', oQue: null },
+      ],
+    });
+    expect(l.detalhes).toEqual(['A (cadastro): recusado pelo iFood', 'B (código): recusado pelo iFood', 'C: recusado pelo iFood']);
   });
 
   it('GoGeM: o resultado do publicar em palavras; a recusa vira a frase do serviço', () => {
@@ -303,6 +326,25 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
     expect(todas.linhas[0].frase).toMatch(/1 envio a caminho\. 3 itens com problema/);
     const loja2 = await svc.situacao(t, us[1]);
     expect(loja2.linhas[0].detalhes).toEqual(['Suco (preço): recusado pelo iFood']);
+  });
+
+  it('INT-R1-66: o cadastro e a troca de código recusados aparecem como "cadastro" e "código" — nunca como "pausa"', async () => {
+    const { t, us } = await empresa();
+    const [pc, pk, pp, ps] = [await produto(t, 'Novo no iFood'), await produto(t, 'Código trocado'), await produto(t, 'Preço recusado'), await produto(t, 'Pausa recusada')];
+    await direito(t);
+    await ligar(t, us[0]);
+    await envio(t, us[0], 'cadastro_item', pc, 'feito', 'recusado');
+    await envio(t, us[0], 'codigo_item', pk, 'feito', 'recusado');
+    await envio(t, us[0], 'preco_item', pp, 'feito', 'recusado');
+    await envio(t, us[0], 'status_item', ps, 'feito', 'recusado');
+    const r = await svc.situacao(t, us[0]);
+    // Antes: "Novo no iFood (pausa)" e "Código trocado (pausa)".
+    expect([...(r.linhas[0].detalhes ?? [])].sort()).toEqual([
+      'Código trocado (código): recusado pelo iFood',
+      'Novo no iFood (cadastro): recusado pelo iFood',
+      'Pausa recusada (pausa): recusado pelo iFood',
+      'Preço recusado (preço): recusado pelo iFood',
+    ]);
   });
 
   it('iFood: sem o envio ligado, sem o direito ou sem ligação viva da loja, a linha não aparece', async () => {
