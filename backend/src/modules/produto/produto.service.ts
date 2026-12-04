@@ -25,7 +25,7 @@ import { lojasAtivas, pausasPorProduto } from '../../common/pausa-loja';
 import { conferirDestinosDeProducao, destinosDeProducaoConferidos } from '../../common/destino-producao';
 import { FichasService } from '../fichas/fichas.service';
 import { exigirUnidade, unidadeOuPadrao } from '../estoque/unidades';
-import { arredondarEstoque, fatorParaEstoque, unidadesDoProduto } from '../../common/conversao-unidade';
+import { arredondarEstoque, chaveUnidade, fatorParaEstoque, unidadesDoProduto } from '../../common/conversao-unidade';
 import { exigirBooleano } from '../../common/exigir';
 import { alergenosDoProduto, lerMarcacaoDeAlergenos, seloQueContradiz, type MarcacaoDeAlergenos } from '../../common/alergenos';
 import { lerAlergenosDoCardapio } from '../cardapio/alergenos-do-cardapio';
@@ -526,7 +526,10 @@ export class ProdutoService {
         `"${escolhida}" não é uma unidade deste produto do estoque. Escolha ${validas}.`,
       );
     }
-    if (fator === 1) return { unidade: null, fator: 1 }; // a própria unidade do estoque
+    // Só a PRÓPRIA unidade do estoque grava "sem unidade". Outra unidade que hoje vale 1 (1 caixa = 1 unidade) guarda o nome: a
+    // reconversão (`EstoqueService.reconverterVinculos`) só refaz as ligações com unidade gravada — sem ele, a embalagem que
+    // passava a 12 deixava a venda baixando 1 unidade por caixa (EST-R1-26).
+    if (chaveUnidade(escolhida) === chaveUnidade(u.unidade)) return { unidade: null, fator: 1 };
     return { unidade: escolhida, fator: arredondarEstoque(fator) };
   }
 
