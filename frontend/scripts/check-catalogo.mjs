@@ -842,6 +842,39 @@ try {
     assert.match(fonteConfig, /lerComFalha\(api\.integracoesDelivery\(\)/);
   });
 
+  caso('INT-R1-60 (rodada 2): "Pausar em todos" com a leitura do iFood/99 falhando não pausa só o Regem nem vira "Reativar em todos"', () => {
+    const p = { noIfood: true, na99: true };
+    // as duas leituras falharam (nunca houve uma boa): faltam as duas — o "em todos" não age
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: null, n99: null }), { canais: ['regem'], faltam: ['ifood', '99food'] });
+    // uma falhou: falta ela
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: true, n99: null }), { canais: ['regem', 'ifood'], faltam: ['99food'] });
+    // controle: as duas lidas e ligadas — os três
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: true, n99: true }), { canais: ['regem', 'ifood', '99food'], faltam: [] });
+    // desligado (lido) ou o produto fora do app: não é destino nem falta
+    assert.deepEqual(c.destinosDoTodos(p, { ifood: false, n99: false }), { canais: ['regem'], faltam: [] });
+    assert.deepEqual(c.destinosDoTodos({ noIfood: false, na99: false }, { ifood: null, n99: null }), { canais: ['regem'], faltam: [] });
+    assert.equal(
+      c.avisoDoTodosSemLeitura('X-Burger', ['ifood', '99food']),
+      '"X-Burger": não deu para conferir agora o iFood e a 99 — nada foi mudado. Toque em "Tentar de novo" no topo antes de usar o "em todos".',
+    );
+    // a tela usa a regra: o "em todos" para quando falta um canal, e o "Reativar" exige o conjunto inteiro conhecido
+    assert.match(fonteCatalogo, /destinosDoTodos\(p, \{ ifood: ligIfood, n99: lig99 \}\)/);
+    assert.match(fonteCatalogo, /if \(faltam\.length\) return void toast\.error\(avisoDoTodosSemLeitura\(p\.nome, faltam\)\)/);
+    assert.match(fonteCatalogo, /const tudoPausado = \(p: any\) => !destinos\(p\)\.faltam\.length &&/);
+  });
+
+  caso('INT-R1-54 (rodada 2): a RECUSA (403/404) depois de um 200 não deixa o "Conectado" (nem o "Conectar") de antes como atual', () => {
+    assert.deepEqual(la.cartaoDa99({ conectado: true }, { recusada: true }), { mostra: 'recusado', desatualizado: false });
+    assert.deepEqual(la.cartaoDa99({ conectado: false }, { recusada: true }), { mostra: 'recusado', desatualizado: false });
+    // o 503 depois do sucesso segue como antes: a última leitura, marcada como desatualizada
+    assert.deepEqual(la.cartaoDa99({ conectado: true }, { recusada: false }), { mostra: 'conectado', desatualizado: true });
+    // o painel: a recusa limpa a situação e a lista guardadas, e o "Exportar catálogo" segue a situação verificável
+    assert.match(fonteConfig, /if \(l\.recusada\) setF99Status\(null\);/);
+    assert.match(fonteConfig, /if \(l\.recusada\) \{\s*setIntegracoes\(\[\]\);\s*setIntegracoesLidas\(false\);/);
+    assert.match(fonteConfig, /\{f99\.mostra === 'conectado' && pode && \(/);
+    assert.doesNotMatch(fonteConfig, /\{f99Status\?\.conectado && pode && \(/);
+  });
+
   console.log(`\ncheck:catalogo — ${n} grupos de casos, todos certos.`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

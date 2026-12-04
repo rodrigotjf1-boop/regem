@@ -24,7 +24,7 @@ import { APP, fotosDoProduto, quandoLido, situacaoDaFoto, type CanalConferido, t
 import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
-  agruparPorCategoria, aplicarPausaDoCanal, esgotado, pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, semPrecoNa99, semPrecoNoIfood,
+  agruparPorCategoria, aplicarPausaDoCanal, avisoDoTodosSemLeitura, destinosDoTodos, esgotado, pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, semPrecoNa99, semPrecoNoIfood,
   type CanalDaGestao, type CategoriaDaGestao,
 } from '@/lib/catalogo-gestao';
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
@@ -275,15 +275,16 @@ export default function CatalogoPage() {
     }
   }
 
-  // "Pausar em todos" / "Reativar em todos": o Regem e, com eles ligados e o produto lá, o iFood e a 99.
-  const canaisDe = (p: any): Canal[] => [
-    'regem',
-    ...(comIfood && p.noIfood ? (['ifood'] as const) : []),
-    ...(com99 && p.na99 ? (['99food'] as const) : []),
-  ];
+  // "Pausar em todos" / "Reativar em todos": o Regem e, com eles ligados e o produto lá, o iFood e a 99. INT-R1-60: o canal
+  // do produto que não se sabe se está ligado (a leitura falhou) não fica de fora calado — o "em todos" espera a leitura e
+  // só vira "Reativar em todos" com o conjunto inteiro conhecido e pausado.
+  const destinos = (p: any) => destinosDoTodos(p, { ifood: ligIfood, n99: lig99 });
+  const canaisDe = (p: any): Canal[] => destinos(p).canais;
   const pausadoNo = (p: any, k: Canal) => (k === 'regem' ? pausaNoRegem(p).pausado : k === 'ifood' ? pausadoNoIfood(p) : pausadoNa99(p));
-  const tudoPausado = (p: any) => canaisDe(p).every((k) => pausadoNo(p, k));
+  const tudoPausado = (p: any) => !destinos(p).faltam.length && canaisDe(p).every((k) => pausadoNo(p, k));
   async function pausarTudo(p: any) {
+    const faltam = destinos(p).faltam;
+    if (faltam.length) return void toast.error(avisoDoTodosSemLeitura(p.nome, faltam));
     const pausado = !tudoPausado(p);
     const oks = await Promise.all(canaisDe(p).filter((k) => pausadoNo(p, k) !== pausado).map((k) => pausar(p, k, pausado, true)));
     if (oks.every(Boolean)) {
