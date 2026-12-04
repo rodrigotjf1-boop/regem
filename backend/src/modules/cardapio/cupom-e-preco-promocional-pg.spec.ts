@@ -5,6 +5,7 @@ import { ValidationPipe } from '@nestjs/common';
 import * as schema from '../../db/schema';
 import { hojeISO, somarDias } from '../../common/data';
 import { precoComPromocao, precoPromocionalDoPedido, promocaoQueVale, recusaDoParDePrecos } from '../../common/preco-promocional';
+import { CampanhaService } from '../campanha/campanha.service';
 import { CashbackService } from '../cashback/cashback.service';
 import { FichasService } from '../fichas/fichas.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
@@ -98,6 +99,40 @@ describe('as regras do cupom do gestor (sem banco) — PROMO-R1-05', () => {
       validade: '2026-12-31',
     });
     expect(conferirCupomDoGestor({ tipo: 'fretegratis' })).toMatchObject({ tipo: 'fretegratis', valor: '0' });
+  });
+});
+
+describe('o cupom criado pela campanha (sem banco) — PROMO-R1-05', () => {
+  const montar = () => {
+    const gravados: any[] = [];
+    const db = {
+      select: () => ({ from: () => ({ where: async () => [] }) }),
+      insert: () => ({ values: async (v: any) => void gravados.push(v) }),
+    };
+    return { gravados, campanhas: new CampanhaService(db as any, {} as any, {} as any, {} as any) as any };
+  };
+
+  it('a mesma régua do cadastro: −10% e valor zero são recusados antes de gravar', async () => {
+    const { gravados, campanhas } = montar();
+    await expect(campanhas.garantirCupom('t', null, 'cupom', { cupomCodigo: 'volta', criarCupom: true, cupomTipo: 'percentual', cupomValor: -10 })).rejects.toThrow(
+      /percentual do cupom tem de ser maior que 0 e até 100/,
+    );
+    await expect(campanhas.garantirCupom('t', null, 'cupom', { cupomCodigo: 'volta', criarCupom: true, cupomTipo: 'valor', cupomValor: 0 })).rejects.toThrow(
+      /valor do cupom tem de ser maior que zero/,
+    );
+    expect(gravados).toHaveLength(0);
+  });
+
+  it('o que vale grava conferido; frete grátis sem valor', async () => {
+    const { gravados, campanhas } = montar();
+    expect(await campanhas.garantirCupom('t', null, 'cupom', { cupomCodigo: 'volta10', criarCupom: true, cupomTipo: 'percentual', cupomValor: '10', cupomMaxPorCliente: 1 })).toBe(
+      'VOLTA10',
+    );
+    expect(await campanhas.garantirCupom('t', null, 'frete_gratis', { cupomCodigo: 'frete', criarCupom: true })).toBe('FRETE');
+    expect(gravados).toEqual([
+      expect.objectContaining({ codigo: 'VOLTA10', tipo: 'percentual', valor: '10', maxPorCliente: 1 }),
+      expect.objectContaining({ codigo: 'FRETE', tipo: 'fretegratis', valor: '0', maxPorCliente: null }),
+    ]);
   });
 });
 
