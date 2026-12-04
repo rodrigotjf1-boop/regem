@@ -8,7 +8,15 @@ import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { desfechosAntesDoPedido, DesfechosAntesDoPedido } from '../cancel-pendente';
 import { ehServidorLocal } from '../../../common/modo';
 import { gravarEnvio } from '../../delivery/pedido-envio';
-import { confirmacoesDevidas, esperaDaConfirmacaoMs, guardarConfirmacao, reservarConfirmacao, tirarConfirmacao } from './confirmacao-pendente';
+import {
+  confirmacoesDevidas,
+  encerrarConfirmacao,
+  esperaDaConfirmacaoMs,
+  EstadoDaConfirmacao,
+  guardarConfirmacao,
+  reservarConfirmacao,
+} from './confirmacao-pendente';
+import { anotarDetalheAusente, DetalheAusente, encerrarDetalheAusente, tirarDetalheAusente } from './detalhe-ausente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Cliente da Open Delivery API (padrão Abrasel). Várias PLATAFORMAS expõem a mesma
@@ -70,28 +78,31 @@ export class OpenDeliveryService {
   }
 
   // OAuth client_credentials → access_token (cacheado em integracao.token +
-  // config.tokenExp). Reusa até ~1 min antes de expirar.
+  // config.tokenExp). Reusa até ~1 min antes de expirar. O corpo pelo contrato de CADA provedor (`pedidoDoToken`, INT-R1-57).
   private async token(ig: IntegOD): Promise<string | null> {
     const exp = Number(ig.config?.tokenExp ?? 0);
     if (ig.token && exp > Date.now() + 60000) return ig.token;
     try {
+      const pedido = pedidoDoToken(ig);
       const res = await fetchExterno(`${ig.baseUrl}/oauth/token`, {
         method: 'POST',
         redirect: 'manual', // ver `req`
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          grant_type: 'client_credentials',
-          client_id: ig.clientId,
-          client_secret: ig.clientSecret,
-        }).toString(),
+        headers: pedido.headers,
+        body: pedido.body,
       }, undefined, fetchNoIpConferido); // conecta no endereço conferido (A-05)
       if (!res.ok) {
         this.logger.error(`token ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
         return null;
       }
-      const j: any = await res.json();
-      const access = j.access_token as string;
-      const tokenExp = Date.now() + (Number(j.expires_in) || 3600) * 1000;
+      const j: any = await res.json().catch(() => null);
+      // A spec do provedor (`OAuthClientCredentialsGrant`) manda `access_token` e `expires_in`; a prosa da mesma página fala em
+      // `accessToken`/`expiresIn` — os dois são lidos. Sem o token na resposta, nada fica guardado (antes guardava `undefined`).
+      const access = typeof (j?.access_token ?? j?.accessToken) === 'string' ? String(j.access_token ?? j.accessToken) : '';
+      if (!access) {
+        this.logger.error(`token: a resposta (HTTP ${res.status}) veio sem o access_token`);
+        return null;
+      }
+      const tokenExp = Date.now() + (Number(j?.expires_in ?? j?.expiresIn) || 3600) * 1000;
       // Só o `tokenExp`, mesclado no banco: a cópia `ig` pode ser de antes de outra gravação na configuração (ERR-475).
       const config = await mesclarNoConfigDaIntegracao(this.db, ig.id, { tokenExp }, { colunas: { token: access } });
       ig.token = access;
@@ -170,9 +181,29 @@ export class OpenDeliveryService {
     return desfechosAntesDoPedido(this.db, ig.id);
   }
 
-  async pedido(ig: IntegOD, orderId: string): Promise<any | null> {
+  /**
+   * O detalhe do pedido. `diag` (opcional) recebe o HTTP da resposta que não trouxe o detalhe (INT-R1-63): o 404 ("ID inválido
+   * ou pedido expirado", na doc do provedor) tem desfecho próprio no poller; o resto é falha passageira.
+   */
+  async pedido(ig: IntegOD, orderId: string, diag?: { status?: number | null }): Promise<any | null> {
     const res = await this.req(ig, `/orders/${orderId}`, { method: 'GET' });
+    if (diag) diag.status = res?.status ?? null;
     return res.ok ? res.json().catch(() => null) : null;
+  }
+
+  /** Anota mais um 404 do detalhe deste pedido (INT-R1-63). `null` = a integração não foi achada. */
+  anotarDetalheAusente(ig: IntegOD, orderId: string, evento: string | null, agora = Date.now()): Promise<DetalheAusente | null> {
+    return anotarDetalheAusente(this.db, ig.id, orderId, evento, agora);
+  }
+
+  /** Encerra a contagem do 404 persistente (o evento vai ser reconhecido; fica o rastro). */
+  encerrarDetalheAusente(ig: IntegOD, orderId: string, agora = Date.now()): Promise<void> {
+    return encerrarDetalheAusente(this.db, ig.id, orderId, agora);
+  }
+
+  /** O detalhe veio: a contagem do 404 sai. */
+  tirarDetalheAusente(ig: IntegOD, orderId: string): Promise<void> {
+    return tirarDetalheAusente(this.db, ig.id, orderId);
   }
 
   /**
@@ -216,9 +247,37 @@ export class OpenDeliveryService {
     };
   }
 
-  /** A obrigação de confirmar o pedido, guardada ANTES da confirmação de leitura (INT-R1-41, V147). `false` = integração não achada. */
-  guardarConfirmacao(ig: IntegOD, orderId: string, codigo: string | null, agora = Date.now()): Promise<boolean> {
+  /**
+   * A obrigação de confirmar o pedido, guardada ANTES da confirmação de leitura (INT-R1-41, V147). Devolve o estado: `nova`,
+   * `pendente` ou `encerrada` (o desfecho já conhecido — INT-R1-58: o CREATED reenviado não confirma de novo). `null` =
+   * integração não achada.
+   */
+  guardarConfirmacao(ig: IntegOD, orderId: string, codigo: string | null, agora = Date.now()): Promise<EstadoDaConfirmacao | null> {
     return guardarConfirmacao(this.db, ig.id, orderId, codigo, agora);
+  }
+
+  /**
+   * O detalhe do CREATED já diz que o pedido está confirmado no canal (o `lastEvent` CONFIRMED ou adiante — INT-R1-58): a
+   * obrigação recém-guardada é ENCERRADA sem chamar o canal. O registro de envios diz o que aconteceu: a tentativa anterior
+   * (pendente, sem resposta) chegou — "enviado"; sem tentativa nossa, nada saiu — "nao_enviado".
+   */
+  async encerrarPeloCanal(
+    ig: IntegOD,
+    orderId: string,
+    pedidoId: string | null,
+    estado: EstadoDaConfirmacao,
+    agora = Date.now(),
+  ): Promise<void> {
+    await encerrarConfirmacao(this.db, ig.id, orderId, 'confirmado', agora);
+    if (pedidoId)
+      await gravarEnvio(this.db, {
+        tenantId: ig.tenantId,
+        pedidoId,
+        destino: ig.canal,
+        acao: 'confirm',
+        resultado: estado === 'pendente' ? 'enviado' : 'nao_enviado',
+        motivo: 'o canal já mostra o pedido confirmado — nada a enviar de novo',
+      });
   }
 
   /**
@@ -243,22 +302,22 @@ export class OpenDeliveryService {
     const registrar = (resultado: 'enviado' | 'falhou', motivo: string | null, httpStatus: number | null = null) =>
       pedido?.id ? gravarEnvio(this.db, { tenantId: ig.tenantId, pedidoId: pedido.id, destino: ig.canal, acao: 'confirm', resultado, motivo, httpStatus }) : undefined;
     if (!pedido?.id || pedido.status === 'cancelado') {
-      await tirarConfirmacao(this.db, ig.id, orderId);
+      await encerrarConfirmacao(this.db, ig.id, orderId, 'sem_efeito', agora);
       return 'sem_efeito';
     }
     const fechar = async (s: SituacaoNoCanalOD): Promise<'confirmado' | 'sem_efeito' | null> => {
       if (s === 'confirmado') {
-        await tirarConfirmacao(this.db, ig.id, orderId);
+        await encerrarConfirmacao(this.db, ig.id, orderId, 'confirmado', agora);
         await registrar('enviado', 'o canal já mostra o pedido confirmado');
         return 'confirmado';
       }
       if (s === 'cancelado') {
-        await tirarConfirmacao(this.db, ig.id, orderId);
+        await encerrarConfirmacao(this.db, ig.id, orderId, 'sem_efeito', agora);
         this.logger.warn(`pedido ${curto}: o canal já o mostra cancelado — a confirmação não é mais devida`);
         return 'sem_efeito';
       }
       if (s === 'expirado') {
-        await tirarConfirmacao(this.db, ig.id, orderId);
+        await encerrarConfirmacao(this.db, ig.id, orderId, 'sem_efeito', agora);
         await registrar('falhou', 'o canal não tem mais o pedido (HTTP 404) — confirmação não feita', 404);
         this.logger.error(`pedido ${curto}: o canal não tem mais o pedido (404) — a confirmação não foi feita (${vez.tentativas}ª tentativa)`);
         return 'sem_efeito';
@@ -271,7 +330,7 @@ export class OpenDeliveryService {
     }
     const r = await this.confirmar(ig, orderId, vez.codigo ?? pedido.codigo ?? undefined);
     if (r.resultado === 'aceito') {
-      await tirarConfirmacao(this.db, ig.id, orderId);
+      await encerrarConfirmacao(this.db, ig.id, orderId, 'confirmado', agora);
       await registrar('enviado', null, r.status);
       return 'confirmado';
     }
@@ -331,6 +390,19 @@ export class OpenDeliveryService {
     if (res) this.logger.warn(`requestCancellation ${String(orderId).slice(0, 8)} respondeu HTTP ${res.status} (code ${corpo.code}, mode ${corpo.mode})`);
     return false;
   }
+}
+
+/**
+ * O pedido de token pelo contrato de CADA provedor (INT-R1-57). O Delivery Direto publica `POST /oauth/token` com
+ * `application/json` e o corpo `{ client_id, client_secret, grant_type: "client_credentials" }` (spec dele, `AccessToken`, os
+ * três obrigatórios); antes ia como formulário e o simulador com o contrato respondia 415 — nenhuma consulta saía. A spec
+ * oficial do Open Delivery (1.0.1, `requestBodies.Token`) usa `application/x-www-form-urlencoded`: vale para o canal genérico
+ * (`open_delivery`, fora da matriz — ninguém o liga sem passar por ela).
+ */
+export function pedidoDoToken(ig: Pick<IntegOD, 'canal' | 'clientId' | 'clientSecret'>): { headers: Record<string, string>; body: string } {
+  const campos = { client_id: ig.clientId, client_secret: ig.clientSecret, grant_type: 'client_credentials' };
+  if (ig.canal === 'delivery_direto') return { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(campos) };
+  return { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(campos).toString() };
 }
 
 /** O resultado de uma chamada ao canal Open Delivery que a loja manda (a confirmação). */

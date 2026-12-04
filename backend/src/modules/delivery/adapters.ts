@@ -987,6 +987,18 @@ export function adaptarDidiFood(raw: any): PedidoNormalizado {
 // Anota Aí (api-parceiros.anota.ai): mapeia o Order Model → modelo interno. O objeto
 // pode vir dentro de `info` (PING - GET ORDER: { success, info: {...} }) ou já ser o
 // pedido. Preços em REAIS (não centavos). De-para de item por `externalId` (código PDV).
+/**
+ * O id do pedido no detalhe do Anota Aí (`info._id`, ou `id`), como texto — o MESMO que o adaptador grava como `externalId`.
+ * O ciclo confere que é o id que a lista trouxe ANTES de gravar (INT-R1-65): o detalhe de outro pedido, ou sem id, não vale.
+ * Sem id (ausente, vazio, objeto) → `null`.
+ */
+export function idDoPedidoAnotaAi(raw: any): string | null {
+  const o = raw?.info ?? raw ?? {};
+  const id = o?._id ?? o?.id;
+  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+}
+
 export function adaptarAnotaAi(raw: any): PedidoNormalizado {
   const o = raw?.info ?? raw ?? {};
   const itens = (o.items ?? []).map((it: any) => {
@@ -1029,7 +1041,7 @@ export function adaptarAnotaAi(raw: any): PedidoNormalizado {
     [a.streetName, a.streetNumber, a.neighborhood, a.city, a.state].filter(Boolean).join(', ') ||
     undefined;
   const pgto = (o.payments ?? [])[0] ?? {};
-  const eid = o._id ?? o.id;
+  const eid = idDoPedidoAnotaAi(raw) ?? undefined;
   // Anota Aí: pagamento online quando o pedido já vem pago (flag online/prepaid) ou
   // quando o método é PIX/cartão online. Dinheiro = na entrega.
   const online = Boolean(

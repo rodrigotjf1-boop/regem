@@ -71,30 +71,43 @@ export function aceitesAntesDoPedido(db: any, integracaoId: string, agora: () =>
 /**
  * Depois de GRAVAR o pedido (o PLC): o iFood já o tinha aceitado? Aplica pelo caminho de sempre (`materializarSeNovoExterno`:
  * a venda e a cozinha; com o servidor da loja ligado, 'adiado' — quem aceita é ele, como no CFM de pedido que já existe) e
- * tira a guarda. `true` = havia guarda e ela foi consumida. A venda que não nasceu LANÇA: a guarda fica, o evento volta e o
- * ingresso (idempotente) tenta de novo. `ausenteGuarda`: na releitura do CFM, o pedido ainda ausente só deixa a guarda.
+ * tira a guarda. Devolve O QUE O SERVIÇO FEZ com a guarda consumida (INT-R1-69 — antes era só `true`, e o registro dizia
+ * "aceito no Regem" também quando o aceite ficava com o servidor da loja e o pedido seguia "novo"): 'aceito' = a venda nasceu
+ * aqui; 'adiado' = o aceite fica com o servidor da loja; 'ignorado' = o pedido já não estava "novo" (aceito ou encerrado antes);
+ * `null` = não havia guarda (ou, com `ausenteGuarda`, o pedido ainda não está no Regem). A venda que não nasceu LANÇA: a guarda
+ * fica, o evento volta e o ingresso (idempotente) tenta de novo. `ausenteGuarda`: na releitura do CFM, o pedido ainda ausente
+ * só deixa a guarda.
  */
 export async function aplicarAceiteAntesDoPedido(
   pend: AceitesAntesDoPedido,
   materializar: Materializar,
   orderId: string,
   o: { ausenteGuarda?: boolean } = {},
-): Promise<boolean> {
-  if (!(await pend.tem(orderId))) return false;
+): Promise<'aceito' | 'adiado' | 'ignorado' | null> {
+  if (!(await pend.tem(orderId))) return null;
   const m = await materializar(orderId);
   if (m === 'nao-encontrado') {
-    if (o.ausenteGuarda) return false;
+    if (o.ausenteGuarda) return null;
     throw new Error(`o pedido ${String(orderId).slice(0, 12)} aceito antes de chegar não foi achado depois de gravado`);
   }
   if (m === 'falhou') throw new Error(`o pedido ${String(orderId).slice(0, 12)} chegou aceito pelo iFood, mas a venda não nasceu agora — volta`);
   await pend.tirar(orderId);
-  return true;
+  return m;
+}
+
+/** A linha do registro para o aceite guardado que o PLC aplicou (INT-R1-69): diz se foi aceito aqui ou se ficou com a loja. */
+export function textoDoAceiteGuardado(r: 'aceito' | 'adiado' | 'ignorado' | null): string | null {
+  if (r === 'aceito') return 'o iFood já o tinha aceitado — gravado e aceito no Regem';
+  if (r === 'adiado') return 'o iFood já o tinha aceitado — gravado; o aceite fica com o servidor da loja (o pedido segue "novo" até lá)';
+  return null;
 }
 
 /**
  * O CFM (o iFood confirmou o pedido) pelo caminho de sempre. Pedido ainda fora do Regem: GUARDA o aceite antes de quem chama
  * confirmar a leitura (não gravou → lança: sem ACK, volta) e confere de novo — o pedido gravado no meio (outra volta, outra
- * instância) recebe o aceite aqui. 'guardado' = espera o pedido chegar; 'falhou' = a venda não nasceu (sem ACK, volta).
+ * instância) recebe o aceite aqui. 'guardado' = espera o pedido chegar; 'falhou' = a venda não nasceu (sem ACK, volta). Na
+ * releitura, devolve o que o serviço de fato fez ('aceito', 'adiado', 'ignorado') — nunca 'aceito' quando o aceite ficou com
+ * o servidor da loja (INT-R1-69).
  */
 export async function aceiteDoCanal(
   pendencias: () => AceitesAntesDoPedido,
@@ -107,5 +120,5 @@ export async function aceiteDoCanal(
   const pend = pendencias();
   if (!(await pend.guardar(orderId, evento)))
     throw new Error(`o aceite do pedido ${String(orderId).slice(0, 12)} não foi guardado (integração não achada)`);
-  return (await aplicarAceiteAntesDoPedido(pend, materializar, orderId, { ausenteGuarda: true })) ? 'aceito' : 'guardado';
+  return (await aplicarAceiteAntesDoPedido(pend, materializar, orderId, { ausenteGuarda: true })) ?? 'guardado';
 }

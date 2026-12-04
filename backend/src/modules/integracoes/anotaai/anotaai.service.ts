@@ -5,7 +5,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { integracao, pedidoExterno, atendimentoChamado } from '../../../db/schema';
 import { DeliveryService } from '../../delivery/delivery.service';
-import { agendamentoAnotaAi } from '../../delivery/adapters';
+import { agendamentoAnotaAi, idDoPedidoAnotaAi } from '../../delivery/adapters';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { ehFalhaPassageira, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
@@ -266,6 +266,17 @@ export class AnotaAiService {
             this.logger.warn(`pedido ${orderId.slice(0, 8)}: o detalhe não veio (${diag.motivo ?? 'indisponível'}) — tenta no próximo ciclo`);
             continue;
           }
+          // A IDENTIDADE DO DETALHE (INT-R1-65): a consulta de A que devolvia 200 com o pedido B (ou com o corpo vazio) gravava
+          // B — ou um pedido sem identidade — e o ciclo aceitava A na Anota Aí e o marcava como visto: A nunca mais entrava. Agora
+          // o detalhe só vale com o id IGUAL ao que a lista trouxe (o MESMO id que o adaptador grava, `idDoPedidoAnotaAi`); a
+          // divergência é leitura incompleta deste pedido — não grava, não aceita, não vira visto, volta no próximo ciclo.
+          const doDetalhe = idDoPedidoAnotaAi(raw);
+          if (doDetalhe !== orderId) {
+            const motivo = doDetalhe ? `o detalhe veio de outro pedido (${doDetalhe.slice(0, 8)})` : 'o detalhe veio sem o id do pedido';
+            semDetalhe.push({ orderId, status: diag.status ?? 200, motivo });
+            this.logger.warn(`pedido ${orderId.slice(0, 8)}: ${motivo} — não gravado, tenta no próximo ciclo`);
+            continue;
+          }
           // O PEDIDO QUE JÁ CHEGA ENCERRADO (INT-R4-15, auditoria de Integrações, rodada 4): a lista ou o detalhe — lido
           // depois, o retrato mais novo — já dizem cancelado (4) ou negado (5). Antes ele entrava com o aceite automático: a
           // venda abria e a cozinha recebia o pedido, e só depois o reflexo abaixo o cancelava. Agora entra SEM o aceite
@@ -276,11 +287,15 @@ export class AnotaAiService {
           // antes, engolia o erro do ingest e aceitava: numa falha passageira do banco o
           // cliente via o pedido ACEITO e a loja nunca o recebia (ERR-061). O ingest já é
           // idempotente (índice único) — duplicado não lança; erro aqui é falha real.
-          await this.delivery.ingest(tenantId, unidadeId, CANAL, raw, {
+          const gravado: any = await this.delivery.ingest(tenantId, unidadeId, CANAL, raw, {
             taxaEntrega: Number(raw?.deliveryFee) || 0,
             agendamento: agendamentoAnotaAi(raw) ?? undefined,
             ...(encerrado ? { naoAutoAceitar: true } : {}),
           });
+          // Só aceita e marca como visto o MESMO pedido que a gravação confirmou (INT-R1-65): sem a linha gravada com este id,
+          // é falha da gravação — não vira visto e volta no próximo ciclo.
+          if (String(gravado?.externalId ?? '') !== orderId)
+            throw new Error(`a gravação não confirmou o pedido ${orderId.slice(0, 8)} (gravou ${String(gravado?.externalId ?? 'nada').slice(0, 8)})`);
           seenSet.add(orderId);
           if (check === 0 || check === -2) await this.aceitar(ig, orderId);
           n++;

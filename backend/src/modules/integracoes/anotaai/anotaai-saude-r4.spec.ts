@@ -94,7 +94,8 @@ describe('INT-R4-10 — Anota Aí: a volta sem leitura válida conta na sequênc
 
   it('as páginas válidas antes da falha são tratadas (o pedido novo da página 1 entra) e a volta conta como falha; a "última consulta" não anda', async () => {
     const pagina1 = Array.from({ length: 25 }, (_, i) => ({ _id: `ord-${i}`, check: 1 }));
-    const delivery = { ingest: jest.fn(async () => ({})), materializarSeNovoExterno: jest.fn(async () => 'aceito'), refletirStatusExterno: jest.fn() };
+    // Como o real: o ingest devolve a linha gravada, com o id do pedido (INT-R1-65).
+    const delivery = { ingest: jest.fn(async (_t: any, _u: any, _c: any, raw: any) => ({ externalId: String(raw?._id) })), materializarSeNovoExterno: jest.fn(async () => 'aceito'), refletirStatusExterno: jest.fn() };
     const s = servico(async (_t, pagina) => (pagina === 1 ? resposta(200, { info: { docs: pagina1 } }) : resposta(503)), delivery);
     s.pedido = async (_ig: any, id: string) => ({ _id: id });
     s.materializarSeNovo = async () => 'aceito';

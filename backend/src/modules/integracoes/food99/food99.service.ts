@@ -1709,11 +1709,111 @@ export class Food99Service {
     );
     if (fim) {
       this.logger.warn(`orderNew ${orderId}: o detalhe da 99 já diz ${fim} — aplicando no Regem`);
-      // Servidor da loja ainda por aceitar o concluído: o pedido já está gravado; a conclusão vem no reenvio do orderFinish.
-      const r = await this.aplicarFim(ig, orderId, fim);
-      if (r === 'falhou') return false;
+      // Servidor da loja ainda por aceitar o concluído (INT-R1-68): antes a resposta era "ok" e o pedido ficava "novo" sem a
+      // conclusão guardada — "a conclusão vem no reenvio do orderFinish", que podia nunca vir. Agora ela fica GUARDADA antes do
+      // "ok" (`fimAdiadoGuardado`), pelo mesmo caminho do orderFinish; não guardou → a 99 reenvia.
+      return this.fimAdiadoGuardado(ig, orderId, await this.aplicarFim(ig, orderId, fim), 'orderNew');
     }
     return true;
+  }
+
+  /**
+   * O resultado do fim aplicado (orderNew com o detalhe já encerrado, orderFinish): 'ok' = feito; 'falhou' = a venda do
+   * concluído não nasceu (a 99 reenvia); 'adiado' = o servidor da loja ainda vai aceitar o pedido (V53) — a CONCLUSÃO fica
+   * guardada por pedido (`conclusoesAdiadas99`) e a rotina da nuvem a aplica depois do aceite; só com ela guardada a 99 recebe
+   * "ok" (INT-R1-68). `true` = responder errno 0.
+   */
+  private async fimAdiadoGuardado(ig: IntegFood99, orderId: string, r: 'ok' | 'adiado' | 'falhou', aviso: string): Promise<boolean> {
+    if (r === 'ok') return true;
+    if (r === 'falhou') return false;
+    if (!(await this.guardarConclusaoAdiada(ig, orderId))) return false;
+    this.logger.log(`${aviso} ${orderId}: concluído na 99, o servidor da loja ainda vai aceitar o pedido — a conclusão ficou guardada para depois do aceite`);
+    return true;
+  }
+
+  /**
+   * Guarda a CONCLUSÃO adiada do pedido (INT-R1-68) em `config.conclusoesAdiadas99[<pedido>]` = { desdeMs, avisos }: só a
+   * entrada dele (V82); o reaviso soma `avisos` e mantém o `desdeMs`; a vencida (mais de 12 h) sai na mesma gravação; o TETO
+   * conferido na MESMA instrução (V98) — o pedido novo não entra no teto (a 99 reenvia; erro no log), o guardado sempre soma.
+   * O mesmo desenho do despacho adiado (`guardarDespachoAdiado`, INT-R4-02).
+   */
+  private async guardarConclusaoAdiada(ig: IntegFood99, orderId: string, agora = Date.now()): Promise<boolean> {
+    const corte = agora - VALIDADE_DO_DESPACHO_ADIADO_99_MS;
+    const id = String(orderId);
+    const mapa = sql`case when jsonb_typeof(config -> 'conclusoesAdiadas99') = 'object' then config -> 'conclusoesAdiadas99' else '{}'::jsonb end`;
+    const r: any = await this.db.execute(sql`
+      update integracao
+         set config = jsonb_set(
+               coalesce(config, '{}'::jsonb), '{conclusoesAdiadas99}',
+               coalesce((select jsonb_object_agg(e.k, e.v) from jsonb_each(${mapa}) as e(k, v)
+                          where jsonb_typeof(e.v -> 'desdeMs') = 'number' and (e.v ->> 'desdeMs')::numeric > ${corte}::numeric), '{}'::jsonb)
+               || jsonb_build_object(${id}::text, jsonb_build_object(
+                    'desdeMs', coalesce(case when jsonb_typeof(config -> 'conclusoesAdiadas99' -> ${id}::text -> 'desdeMs') = 'number'
+                                             then config -> 'conclusoesAdiadas99' -> ${id}::text -> 'desdeMs' end,
+                                        to_jsonb(${agora}::bigint)),
+                    'avisos', coalesce((config -> 'conclusoesAdiadas99' -> ${id}::text ->> 'avisos')::int, 0) + 1)))
+       where id = ${ig.id}::uuid
+         and (jsonb_typeof(config -> 'conclusoesAdiadas99' -> ${id}::text) = 'object'
+              or (select count(*) from jsonb_each(${mapa}) as e(k, v)
+                   where jsonb_typeof(e.v -> 'desdeMs') = 'number' and (e.v ->> 'desdeMs')::numeric > ${corte}::numeric)
+                 < ${TETO_DE_DESPACHOS_ADIADOS_99})
+      returning id`);
+    if ((r.rows ?? r).length) return true;
+    this.logger.error(`pedido ${id}: a conclusão adiada NÃO foi guardada (teto de ${TETO_DE_DESPACHOS_ADIADOS_99} da loja ${ig.appShopId}) — pedindo reenvio à 99`);
+    return false;
+  }
+
+  /** Tira a conclusão adiada do pedido (aplicada, ou sem mais o que aplicar). Sem a entrada, nada é gravado. */
+  private async tirarConclusaoAdiada(integracaoId: string, orderId: string): Promise<void> {
+    await this.db.execute(sql`
+      update integracao set config = config #- array['conclusoesAdiadas99', ${String(orderId)}::text]
+       where id = ${integracaoId}::uuid and jsonb_typeof(config -> 'conclusoesAdiadas99' -> ${String(orderId)}::text) = 'object'`);
+  }
+
+  /**
+   * A ROTINA DA CONCLUSÃO ADIADA (INT-R1-68; chamada pelo poller, SÓ na nuvem): para cada pedido guardado,
+   *  · ainda 'novo' (o servidor da loja não aceitou): espera; passou da validade (12 h), sai com erro no log;
+   *  · já concluído ou cancelado, ou que sumiu: sai (nada a aplicar);
+   *  · aceito (confirmado, pronto, despachado, entregue): a conclusão vai pelo MESMO `aplicarFim` do orderFinish (a venda e o
+   *    reflexo só para a frente); a entrada só sai com o efeito aplicado — 'adiado' ou 'falhou' ficam para a próxima volta (V147).
+   * Devolve quantos pedidos foram concluídos.
+   */
+  async retomarConclusoesAdiadas(ig: IntegFood99, agora = Date.now()): Promise<number> {
+    if (ehServidorLocal()) return 0;
+    const r: any = await this.db.execute(sql`
+      select e.k as ext, (e.v ->> 'desdeMs')::numeric as desde, pe.status
+        from integracao i
+        cross join lateral jsonb_each(case when jsonb_typeof(i.config -> 'conclusoesAdiadas99') = 'object'
+                                           then i.config -> 'conclusoesAdiadas99' else '{}'::jsonb end) as e(k, v)
+        left join pedido_externo pe on pe.tenant_id = i.tenant_id and pe.canal = ${CANAL} and pe.external_id = e.k
+       where i.id = ${ig.id}::uuid
+       order by desde nulls first, e.k`);
+    const corte = agora - VALIDADE_DO_DESPACHO_ADIADO_99_MS;
+    let feitos = 0;
+    for (const l of (r.rows ?? r) as any[]) {
+      const ext = String(l.ext);
+      try {
+        if (!l.status || l.status === 'concluido' || l.status === 'cancelado') {
+          await this.tirarConclusaoAdiada(ig.id, ext);
+          continue;
+        }
+        if (l.status === 'novo') {
+          if (!(Number(l.desde) > corte)) {
+            await this.tirarConclusaoAdiada(ig.id, ext);
+            this.logger.error(`pedido ${ext.slice(-6)} da 99: o servidor da loja não o aceitou em 12 h — a conclusão adiada saiu sem efeito; conferir no painel`);
+          }
+          continue;
+        }
+        if ((await this.aplicarFim(ig, ext, 'concluido')) !== 'ok') continue;
+        await this.tirarConclusaoAdiada(ig.id, ext);
+        feitos++;
+        this.logger.log(`pedido ${ext.slice(-6)} da 99: a conclusão adiada foi aplicada depois do aceite na loja`);
+      } catch (e: any) {
+        // V147: a entrada fica — a próxima volta tenta de novo.
+        this.logger.warn(`pedido ${ext.slice(-6)} da 99: a conclusão adiada não foi aplicada agora (${e?.message ?? e}) — fica para a próxima volta`);
+      }
+    }
+    return feitos;
   }
 
   /** O pedido desta loja já está no Regem? */
@@ -1732,7 +1832,10 @@ export class Food99Service {
       this.logger.warn(`${fim === 'cancelado' ? 'orderCancel' : 'orderFinish'} ${orderId}: o pedido ainda não chegou ao Regem — pedindo reenvio à 99`);
       return false;
     }
-    return (await this.aplicarFim(ig, orderId, fim)) === 'ok';
+    // O concluído que o servidor da loja ainda vai aceitar ('adiado') fica GUARDADO para depois do aceite — o mesmo do
+    // orderNew com o detalhe já concluído (INT-R1-68); antes pedia reenvio à 99 até a loja aceitar, e a conclusão se perdia
+    // quando a 99 parava de reenviar.
+    return this.fimAdiadoGuardado(ig, orderId, await this.aplicarFim(ig, orderId, fim), fim === 'cancelado' ? 'orderCancel' : 'orderFinish');
   }
 
   private async aplicarFim(ig: IntegFood99, orderId: string, fim: 'cancelado' | 'concluido'): Promise<'ok' | 'adiado' | 'falhou'> {
