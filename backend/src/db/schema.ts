@@ -1908,7 +1908,7 @@ export const complementoOpcao = pgTable('complemento_opcao', {
   padraoMarcada: boolean('padrao_marcada').notNull().default(false),
   ordem: integer('ordem').notNull().default(0),
   origemOpcaoId: uuid('origem_opcao_id'), // materializado da opção reutilizável (Fase 4)
-  // mig 553 — a identidade da opção no canal de origem (Cardápio Web: `cardapio_web:<grupo>:<opção>`): só o importador grava; a
+  // mig 552 — a identidade da opção no canal de origem (Cardápio Web: `cardapio_web:<grupo>:<opção>`): só o importador grava; a
   // venda do canal casa por ela antes do código PDV (INT-R1-51).
   origemExterna: text('origem_externa'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

@@ -6,7 +6,7 @@ import { SyncService } from './sync.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A IDENTIDADE DA OPÇÃO NO CANAL (mig 553, INT-R1-51 da auditoria de Integrações, rodada 2): `complemento_opcao.origem_externa`
+// A IDENTIDADE DA OPÇÃO NO CANAL (mig 552, INT-R1-51 da auditoria de Integrações, rodada 2): `complemento_opcao.origem_externa`
 // nasce só na NUVEM (o importador do catálogo do Cardápio Web). O servidor da loja ainda sem a coluna (antes do .zip) — ou com a
 // linha ainda não reconciliada — manda a opção sem ela (ou nula) quando o dono edita a opção na loja; o envio da loja não pode
 // apagar a identidade daqui (a venda do canal deixaria de achar a opção quando o código do canal muda).

@@ -292,7 +292,7 @@ describe('INT-R1-51 (rodada 2) — o adicional segue ligado quando o código mud
     { id: 'g', nome: 'Adicionais', min: 0, max: 3, obrigatorio: false, opcoes: [{ id: 'oBacon', nome: 'Bacon', codigoPdv, origem }] },
   ];
 
-  it('a identidade: grupo + opção do contrato; a da chave estável do pedido de antes da mig 553', () => {
+  it('a identidade: grupo + opção do contrato; a da chave estável do pedido de antes da mig 552', () => {
     expect(origemDaOpcaoCW(41, 7)).toBe('cardapio_web:41:7');
     expect(origemDaOpcaoCW('41', null)).toBeNull();
     expect(origemDaChaveCW('cw400g41o7')).toBe('cardapio_web:41:7');
@@ -312,7 +312,7 @@ describe('INT-R1-51 (rodada 2) — o adicional segue ligado quando o código mud
     expect(plano).toEqual({ criar: [], acertar: [], daEtapa: 0 });
   });
 
-  it('TIRAR: o código fica e a opção casa pela identidade; a opção de antes da mig 553 (sem identidade) a ganha', () => {
+  it('TIRAR: o código fica e a opção casa pela identidade; a opção de antes da mig 552 (sem identidade) a ganha', () => {
     expect(planoDosComplementosCW('cw400', comCodigo(null), local('BAC'))).toEqual({ criar: [], acertar: [], daEtapa: 0 });
     const antiga = planoDosComplementosCW('cw400', comCodigo(null), local('BAC', null));
     expect(antiga.acertar).toEqual([

@@ -1145,7 +1145,7 @@ export class SyncService {
         // Colunas do LOTE: do 1º registro (o edge manda `select *` → colunas consistentes). A OBSERVAÇÃO DO PEDIDO (mig 346)
         // nasce só aqui na nuvem (cardápio online e robô) e a loja não a edita: a cópia da loja não a sobrescreve — a loja
         // ainda sem a coluna (antes do .zip), ou com a linha ainda não reconciliada, mandaria nula e apagaria a daqui.
-        // A IDENTIDADE DA OPÇÃO NO CANAL (mig 553, INT-R1-51) também: só o importador do catálogo (nuvem) grava.
+        // A IDENTIDADE DA OPÇÃO NO CANAL (mig 552, INT-R1-51) também: só o importador do catálogo (nuvem) grava.
         const soDaNuvem = (k: string) =>
           (lote.tabela === 'pedido_externo' && k === 'observacao') || (lote.tabela === 'complemento_opcao' && k === 'origem_externa');
         const cols = Object.keys(linhas[0] as any).filter(

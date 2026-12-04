@@ -1,4 +1,4 @@
--- 553 — A identidade da opção no canal de origem (INT-R1-51, auditoria de Integrações, rodada 2, 04/12/2026).
+-- 552 — A identidade da opção no canal de origem (INT-R1-51, auditoria de Integrações, rodada 2, 04/12/2026).
 --
 -- O adicional do Cardápio Web liga à opção do produto pelo código (`complemento_opcao.codigo_pdv`). Mas o código PDV é do DONO:
 -- é o código único nos três canais (a 513 trocou os das opções pelos do Anota Aí), e o importador não pode sobrescrevê-lo. Quando
@@ -23,7 +23,7 @@
 alter table complemento_opcao add column if not exists origem_externa text;
 
 comment on column complemento_opcao.origem_externa is
-  'Identidade da opção no canal de origem (mig 553): Cardápio Web = cardapio_web:<option_group_id>:<option_id>. Só o importador grava; a venda do canal casa por ela antes do código PDV.';
+  'Identidade da opção no canal de origem (mig 552): Cardápio Web = cardapio_web:<option_group_id>:<option_id>. Só o importador grava; a venda do canal casa por ela antes do código PDV.';
 
 -- ===== Conferência (no mesmo Run): a linha tem de vir com `ok = true` =====
 select 'coluna complemento_opcao.origem_externa' as objeto,

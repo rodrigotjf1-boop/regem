@@ -71,7 +71,7 @@ export interface ComplementoCanal {
   nome: string;
   codigo?: string; // código PDV da opção no canal
   quantidade: number;
-  // A identidade da opção no canal, que não muda com o código (Cardápio Web: `cardapio_web:<grupo>:<opção>`, mig 553 — INT-R1-51).
+  // A identidade da opção no canal, que não muda com o código (Cardápio Web: `cardapio_web:<grupo>:<opção>`, mig 552 — INT-R1-51).
   // A venda casa por ela antes do código. Só o canal que a tem manda.
   origem?: string;
 }
@@ -685,7 +685,7 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
         // opção não tem: duas opções "Molho" de grupos diferentes chegavam iguais, sem código, e não ligavam a nada.
         c.codigo = codigoExplicitoCW(o?.external_code) ?? codigoDaOpcaoCW(codigoItem, o?.option_group_id, o?.option_id) ?? undefined;
         // INT-R1-51, rodada 2: a identidade da opção lá (grupo + opção), que não muda quando a loja preenche, troca ou tira o
-        // `external_code` — a venda casa por ela (`origem_externa`, mig 553) mesmo com o código do Regem diferente.
+        // `external_code` — a venda casa por ela (`origem_externa`, mig 552) mesmo com o código do Regem diferente.
         const origem = origemDaOpcaoCW(o?.option_group_id, o?.option_id);
         if (origem) c.origem = origem;
         return c;

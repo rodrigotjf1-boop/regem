@@ -909,7 +909,7 @@ export class VendasService {
   ): Promise<{ snapshots: any[]; naoLigados: string[] }> {
     const naoLigados: string[] = []; // só código que NÃO casou (ver nota acima)
     const codigos = escolhidos.map((c) => c.codigo).filter(Boolean) as string[];
-    // INT-R1-51 (auditoria de Integrações, rodada 2, 04/12/2026): a IDENTIDADE da opção no canal (mig 553, `origem_externa`) — a
+    // INT-R1-51 (auditoria de Integrações, rodada 2, 04/12/2026): a IDENTIDADE da opção no canal (mig 552, `origem_externa`) — a
     // que o pedido trouxe (Cardápio Web: grupo + opção) e, como reserva, a escondida na chave estável do código do pedido
     // recebido antes dela. O código PDV é do dono (V57) e pode estar diferente do que o canal manda agora (a loja preencheu,
     // trocou ou tirou o `external_code` lá): sem a identidade, a venda não achava a opção.
@@ -957,7 +957,7 @@ export class VendasService {
     const snapshots: any[] = [];
     for (const esc of escolhidos) {
       // A identidade que o canal mandou vence (é a opção exata dele); depois o código; por fim a identidade da chave estável do
-      // pedido de antes da mig 553 — a reserva vem DEPOIS do código: um código de outro canal com a mesma forma nunca passa à frente.
+      // pedido de antes da mig 552 — a reserva vem DEPOIS do código: um código de outro canal com a mesma forma nunca passa à frente.
       const d = derivada(esc);
       const o: any =
         (esc.origem ? porOrigem.get(esc.origem) : undefined) ??

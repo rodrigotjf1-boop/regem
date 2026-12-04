@@ -50,7 +50,7 @@ export function codigoDaOpcaoCW(codigoItem: string | null, grupoId: unknown, opc
 /**
  * A IDENTIDADE da opção no Cardápio Web (INT-R1-51, rodada 2): `cardapio_web:<option_group_id>:<option_id>` — os ids do contrato,
  * que não mudam quando a loja preenche, troca ou tira o `external_code`. O importador grava em `complemento_opcao.origem_externa`
- * (mig 553) e o pedido manda no adicional (`ComplementoCanal.origem`); a venda casa por ela antes do código. O código do item não
+ * (mig 552) e o pedido manda no adicional (`ComplementoCanal.origem`); a venda casa por ela antes do código. O código do item não
  * entra: a busca já é dentro do produto.
  */
 export function origemDaOpcaoCW(grupoId: unknown, opcaoId: unknown): string | null {
@@ -60,7 +60,7 @@ export function origemDaOpcaoCW(grupoId: unknown, opcaoId: unknown): string | nu
 }
 
 /**
- * A identidade escondida numa chave estável (`<item>g<grupo>o<opção>`): o pedido recebido ANTES da mig 553 trazia só o código, e a
+ * A identidade escondida numa chave estável (`<item>g<grupo>o<opção>`): o pedido recebido ANTES da mig 552 trazia só o código, e a
  * chave dele ainda diz qual é a opção — a venda casa por ela mesmo depois que a reimportação trocou o código (os pedidos já
  * recebidos não perdem o vínculo).
  */
@@ -143,7 +143,7 @@ export type GrupoLocalCW = {
 
 export type OpcaoNovaCW = { nome: string; precoDelta: number; codigoPdv: string; ordem: number; origem: string | null };
 export type TrocaDeCodigoCW = { opcaoId: string; nome: string; de: string; para: string };
-/** A identidade da origem a gravar numa opção que já existe (mig 553): a mesma linha, sem mexer no código. */
+/** A identidade da origem a gravar numa opção que já existe (mig 552): a mesma linha, sem mexer no código. */
 export type OrigemDaOpcaoCW = { opcaoId: string; origem: string };
 export type PlanoDosComplementosCW = {
   /** Grupos que o produto ainda não tem: o grupo e todas as opções. */
@@ -232,7 +232,7 @@ export function planoDosComplementosCW(codigoItem: string, it: any, locais: read
       }
     }
   };
-  // INT-R1-51: a identidade da origem gravada (mig 553) antes de qualquer código.
+  // INT-R1-51: a identidade da origem gravada (mig 552) antes de qualquer código.
   passada((g, l) => l.opcoes.some((o) => o.origem != null && g.opcoes.some((c) => c.origem === o.origem)));
   passada((g, l) => temCodigo(l, g.opcoes.map((o) => o.chave)));
   passada((g, l) => temCodigo(l, g.opcoes.map((o) => o.explicito)));
