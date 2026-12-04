@@ -164,6 +164,18 @@ try {
     assert.doesNotMatch(ler(join('components', 'recebimento', 'recebimento-form.tsx')), /timeZone: 'America\/Sao_Paulo'/);
   });
 
+  // EST-R1-34 (auditoria do Estoque, prompt único, 04/12/2026): a vistoria de Manaus às 23h30 de 31/12 — a gaveta mostrava e
+  // MANDAVA o dia de São Paulo (01/01). Agora a régua da gaveta do desperdício: o dia da loja que o servidor devolve
+  // (`GET /vistorias/hoje`) e só a data ESCOLHIDA vai ao servidor.
+  await caso('EST-R1-34: a gaveta da vistoria mostra o dia da loja (o do servidor) e só manda a data escolhida', async () => {
+    const tela = ler(join('components', 'estoque', 'vistorias-secao.tsx'));
+    assert.ok(tela.replace(/\s+/g, '').includes(`api.get('/vistorias/hoje')`), 'a gaveta lê /vistorias/hoje');
+    assert.match(tela, /if \(dia && !dataEscolhida\.current\) setData\(dia\)/);
+    assert.match(tela, /data: dataParaEnviar\(data, dataEscolhida\.current\)/);
+    assert.match(tela, /dataEscolhida\.current = true;/);
+    assert.doesNotMatch(tela, /data: data \|\| undefined/); // antes: o dia de São Paulo ia sempre
+  });
+
   // EST-R1-45: com o "Queijo" na lista, recarregar com 503 só nos produtos (categorias e fornecedores ok) — a aba dizia "Nenhum
   // produto cadastrado". Agora a falha guarda a última lista boa e a página diz qual leitura falhou (V37).
   await caso('EST-R1-45: 503 só nos produtos — o "Queijo" fica, a página diz qual leitura falhou e nunca "nenhum cadastrado"', async () => {
