@@ -31,6 +31,8 @@ export class EstornoBeneficioProcessor {
   ) {}
 
   /** `soEmpresas`: só para o teste (no CI as specs dividem o banco). O `@Interval` não passa nada. Devolve quantos terminaram. */
+  // ONDE RODA: nos DOIS lados de propósito (ERR-075) — a pendência é de quem cancelou (a tabela não sincroniza): a nuvem termina
+  // os estornos dos cancelamentos feitos nela e o servidor da loja, os dele.
   @Interval(120_000)
   async processar(soEmpresas?: string[]): Promise<number> {
     if (this.rodando) return 0;
