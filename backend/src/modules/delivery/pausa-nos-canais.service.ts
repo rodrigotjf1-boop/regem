@@ -13,6 +13,8 @@ import {
   VINCULO_DA_99_MUDOU_NA_REABERTURA,
   descricaoNoIfood,
   ehPausaDoRegemNoIfood,
+  lojaDa99NaMarca,
+  lojaDaIntencao,
   lojaDaMarcaDa99,
   marcaDa99,
   modalidadeDaLinha99,
@@ -40,6 +42,9 @@ type Linha = {
   /** Só a 99 (mig 540): a modalidade escolhida e o fim para o qual ela vale (`modalidadeDaLinha99`). */
   modalidade?: string | null;
   modalidade_ate?: Date | null;
+  /** Só a 99 (mig 551): a loja da 99 ligada no clique e o `pausado_em` a que ela pertence (`lojaDaIntencao`). */
+  loja_externa?: string | null;
+  loja_externa_em?: Date | null;
 };
 
 /**
@@ -59,7 +64,17 @@ type Feito = {
  * pôde ser conferida agora (a leitura falhou, ou o servidor da loja está sem a nuvem) — não é "desligado": a pausa recusa
  * com o motivo e a tela oferece "Tentar de novo".
  */
-export type CanalExterno = { disponivel: boolean; unidadeId: string | null; motivo: string | null; naoLido?: boolean };
+export type CanalExterno = {
+  disponivel: boolean;
+  unidadeId: string | null;
+  motivo: string | null;
+  naoLido?: boolean;
+  /**
+   * Só a 99 (INT-R1-45 da rodada 2, mig 551): a loja da 99 ligada AGORA (o resumo do `app_shop_id`) — a pausa grava com a
+   * intenção, e a rotina só pausa e reabre essa loja. Vai também ao servidor da loja pela rota da loja.
+   */
+  lojaExterna?: string | null;
+};
 export type CanaisExternos = { ifood: CanalExterno; food99: CanalExterno };
 
 /** O motivo do canal cuja conexão não foi conferida agora (INT-R1-55): a pausa não sai e a tela oferece "Tentar de novo". */
@@ -141,13 +156,16 @@ export class PausaNosCanaisService {
    * Uma volta: as linhas que têm algo a fazer — a fazer (sem falha recente) ou pausadas no canal com o tempo acabado ou
    * reabertas no painel. `tenantIds` restringe às empresas dadas (testes: o CI divide o banco — V32). Devolve quantas viu.
    */
-  async processar(o: { tenantIds?: string[]; agora?: Date } = {}): Promise<number> {
+  async processar(o: { tenantIds?: string[]; agora?: Date; relogio?: () => Date } = {}): Promise<number> {
     if (ehServidorLocal()) return 0;
-    const agora = o.agora ?? new Date();
+    // INT-R1-62: o relógio se lê de novo para CADA linha (e logo antes do envio à 99) — com a hora do início do lote, a
+    // pausa da 99 que vencia enquanto o iFood respondia saía depois do fim. `relogio` = o relógio simulado dos testes.
+    const relogio = o.relogio ?? (o.agora ? () => o.agora as Date : () => new Date());
+    const agora = relogio();
     const escopo = o.tenantIds?.length ? sql`and p.tenant_id in (${sql.join(o.tenantIds.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
     const r: any = await this.db.execute(sql`
       select p.id, p.tenant_id, p.unidade_id, p.canal, p.ate, p.motivo, p.motivo_texto, p.pausado_em,
-             p.externo_situacao, p.externo_id, p.externo_erro, p.modalidade, p.modalidade_ate
+             p.externo_situacao, p.externo_id, p.externo_erro, p.modalidade, p.modalidade_ate, p.loja_externa, p.loja_externa_em
         from pausa_canal p
        where p.canal in ('ifood', 'food99') ${escopo}
          and ((p.externo_situacao is null
@@ -157,15 +175,16 @@ export class PausaNosCanaisService {
        order by p.updated_at
        limit ${LOTE}`);
     const linhas = (r.rows ?? r) as Linha[];
-    for (const l of linhas) await this.reconciliar(l, agora);
+    for (const l of linhas) await this.reconciliar(l, relogio);
     return linhas.length;
   }
 
-  private async reconciliar(l: Linha, agora: Date): Promise<void> {
+  private async reconciliar(l: Linha, relogio: () => Date): Promise<void> {
+    const agora = relogio(); // a hora DESTA linha, não a do início do lote (INT-R1-62)
     const vigente = !!l.ate && new Date(l.ate).getTime() > agora.getTime();
     let f: Feito;
     try {
-      f = l.canal === 'food99' ? await this.na99(l, vigente, agora) : await this.noIfood(l, vigente, agora);
+      f = l.canal === 'food99' ? await this.na99(l, vigente, agora, relogio) : await this.noIfood(l, vigente, agora);
     } catch (e: any) {
       this.log.error(`pausa ${l.id} (${l.canal}): ${e?.message ?? e}`);
       f = { situacao: null, erro: 'O Regem não conseguiu falar com o canal agora — tenta de novo.' };
@@ -182,17 +201,24 @@ export class PausaNosCanaisService {
 
   // ── 99 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async na99(l: Linha, vigente: boolean, agora: Date): Promise<Feito> {
+  private async na99(l: Linha, vigente: boolean, agora: Date, relogio: () => Date = () => new Date()): Promise<Feito> {
     if (!this.food99) return { situacao: 'erro', erro: 'A 99 não está disponível nesta instalação.' };
-    // INT-R1-45: o vínculo desta pausa — a loja do Regem da linha (a da integração quando o gestor pausou) e, se a pausa já
-    // ficou na 99, a loja de lá (a marca). Ligada a outra loja depois: nada sai, e a marca fica (a pendência identificada).
-    const vinculo = { unidadeId: l.unidade_id ?? null, loja99: lojaDaMarcaDa99(l.externo_id) };
+    // INT-R1-45: o vínculo desta pausa — a loja do Regem da linha (a da integração quando o gestor pausou), a loja da 99 do
+    // CLIQUE (mig 551; a pausa antiga, sem ela, segue a regra de antes) e, se a pausa já ficou na 99, a loja de lá (a
+    // marca). Ligada a outra loja depois: nada sai, e a marca fica (a pendência identificada).
+    const vinculo = { unidadeId: l.unidade_id ?? null, loja99: lojaDaMarcaDa99(l.externo_id), lojaDaIntencao: lojaDaIntencao(l) };
     if (vigente) {
       // "10 min" × "até o fim do dia" pela MODALIDADE gravada com o fim (mig 540; INT-R1-22) — sem ela, a regra de antes.
       const pauseTime = pauseTimeDa99(new Date(l.ate as Date), agora, modalidadeDaLinha99(l));
       const motivo = MOTIVOS_DA_PAUSA[l.motivo as MotivoDaPausa]?.codigo99 ?? MOTIVOS_DA_PAUSA.outro.codigo99;
-      const r = await this.food99.situacaoDaLoja(l.tenant_id, { pausar: { pauseTime, motivo } }, vinculo);
+      const r = await this.food99.situacaoDaLoja(l.tenant_id, { pausar: { pauseTime, motivo } }, vinculo, {
+        ate: new Date(l.ate as Date),
+        relogio,
+      });
       if (r.vinculoMudou) return { situacao: 'erro', erro: VINCULO_DA_99_MUDOU_NA_PAUSA, nota: 'vinculo_da_99_mudou' };
+      // INT-R1-62: o fim chegou antes do envio (a leitura do token, o iFood do mesmo lote): pausa nova não sai — reconcilia
+      // já como a pausa acabada (sem a marca: nada a reabrir; com ela: reabre a loja de lá).
+      if (r.venceu) return this.na99(l, false, relogio(), relogio);
       if (r.ok) return { situacao: 'aplicada', externoId: marcaDa99(pauseTime, r.loja99), erro: null };
       const x = recusaDa99(r.errno, r.errmsg);
       return { situacao: x.repetir ? null : 'erro', erro: x.erro };
@@ -335,7 +361,10 @@ export class PausaNosCanaisService {
     if (!leu99) food99 = naoLi(NAO_LI_A_99);
     else if (ig) {
       const daLoja = !unidadeAtual || !ig.unidadeId || ig.unidadeId === unidadeAtual;
-      food99 = daLoja ? { disponivel: true, unidadeId: ig.unidadeId ?? null, motivo: null } : nao('A 99 desta empresa é de outra loja.');
+      // A loja da 99 de agora vai junto: a pausa a grava com a intenção (INT-R1-45 da rodada 2, mig 551).
+      food99 = daLoja
+        ? { disponivel: true, unidadeId: ig.unidadeId ?? null, motivo: null, lojaExterna: lojaDa99NaMarca(ig.appShopId) }
+        : nao('A 99 desta empresa é de outra loja.');
     }
     let ifood: CanalExterno = nao(null);
     let lojas: string[] | null = [];

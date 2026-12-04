@@ -1,7 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { DeliveryModule } from '../delivery/delivery.module';
-import { OpenDeliveryService } from './open-delivery/open-delivery.service';
-import { OpenDeliveryPoller } from './open-delivery/open-delivery.poller';
 import { CardapioWebService } from './cardapio-web/cardapio-web.service';
 import { CardapioWebController } from './cardapio-web/cardapio-web.controller';
 import { CardapioWebPoller } from './cardapio-web/cardapio-web.poller';
@@ -20,9 +18,9 @@ import { AnotaAiService } from './anotaai/anotaai.service';
 import { AnotaAiController } from './anotaai/anotaai.controller';
 import { AnotaAiPoller } from './anotaai/anotaai.poller';
 
-// Integrações com marketplaces (Fase 1: Open Delivery / Cardápio Web).
-// O poller ingere pedidos via DeliveryService; o DeliveryService usa o
-// OpenDeliveryService para o status back (forwardRef p/ o ciclo).
+// Integrações com marketplaces. Cada poller ingere pedidos via DeliveryService; o DeliveryService usa
+// os serviços daqui para o status back (forwardRef p/ o ciclo). O Delivery Direto (Open Delivery) saiu
+// em 04/12/2026, a pedido do dono — nenhuma loja o usava.
 // Cardápio Web (API Aberta): OAuth authorization_code + PKCE (onboarding no
 // controller); a ingestão de pedidos (webhook/adapter) entra na F2.
 @Module({
@@ -31,8 +29,6 @@ import { AnotaAiPoller } from './anotaai/anotaai.poller';
   controllers: [CardapioWebController, Food99Controller, Food99LojaController, AnotaAiController, IfoodController],
   // IfoodAvaliacoesPoller: as avaliações do iFood viram caso na central (só nuvem, com o ajuste ligado — 06/11/2026).
   providers: [
-    OpenDeliveryService,
-    OpenDeliveryPoller,
     CardapioWebService,
     CardapioWebPoller,
     IfoodService,
@@ -48,6 +44,6 @@ import { AnotaAiPoller } from './anotaai/anotaai.poller';
     AnotaAiService,
     AnotaAiPoller,
   ],
-  exports: [OpenDeliveryService, CardapioWebService, IfoodService, Food99Service, AnotaAiService],
+  exports: [CardapioWebService, IfoodService, Food99Service, AnotaAiService],
 })
 export class IntegracoesModule {}

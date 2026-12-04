@@ -6,6 +6,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import { lerData, naSemanaDoAniversario, textoData, valeDesde } from '../../common/aniversario';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -54,16 +55,22 @@ export class AniversarioService {
   /**
    * As tabelas da mig 357 existem neste banco? (memorizado). Na nuvem, sim; num banco de LOJA (o do CI) elas não vêm —
    * e o cardápio e o perfil, que as leem, também rodam nas specs de lá: sem elas, nenhuma regra nova (como antes).
+   *
+   * PROMO-R1-14: só a RESPOSTA fica guardada — a tabela existe ou não (o `to_regclass` dá nulo, sem erro, quando ela
+   * falta). A consulta que FALHA (conexão caída, tempo esgotado) não vira "não existe" nem fica no cache: sai do mapa e o
+   * erro sobe — a leitura seguinte pergunta de novo ao banco (V37: "não li" não é "não tem"). Antes, uma falha só guardava
+   * `false` para sempre: o aniversário sumia (e o cupom pessoal valia para qualquer um) até o processo reiniciar.
    */
   private readonly tabelas = new Map<string, Promise<boolean>>();
   existe(tabela: 'cupom_regra' | 'cliente_aniversario' | 'relacionamento_config' | 'clube_direito'): Promise<boolean> {
     let p = this.tabelas.get(tabela);
     if (!p) {
-      p = this.db
-        .execute(sql`select to_regclass(${tabela}) is not null as t`)
-        .then((r) => this.rows(r)[0]?.t === true)
-        .catch(() => false);
-      this.tabelas.set(tabela, p);
+      const consulta = this.db.execute(sql`select to_regclass(${tabela}) is not null as t`).then((r) => this.rows(r)[0]?.t === true);
+      p = consulta;
+      this.tabelas.set(tabela, consulta);
+      consulta.catch(() => {
+        if (this.tabelas.get(tabela) === consulta) this.tabelas.delete(tabela);
+      });
     }
     return p;
   }
@@ -90,11 +97,40 @@ export class AniversarioService {
 
   async doCliente(tenantId: string, clienteId: string): Promise<EstadoAniversario | null> {
     if (!(await this.existe('cliente_aniversario'))) return null;
+    return this.lerNa(this.db, tenantId, clienteId);
+  }
+
+  /** A data do cliente lida pela conexão dada (dentro da transação que travou o cadastro, a dela — V136). */
+  private async lerNa(executor: any, tenantId: string, clienteId: string): Promise<EstadoAniversario | null> {
     const r = this.rows(
-      await this.db.execute(sql`
+      await executor.execute(sql`
         select * from cliente_aniversario where cliente_id = ${clienteId}::uuid and tenant_id = ${tenantId}::uuid`),
     );
     return this.estado(r[0]);
+  }
+
+  /**
+   * PROMO-R1-15: quem ANOTA ou CORRIGE a data trava antes o cadastro do cliente (`for no key update` — não segura o pedido
+   * nem o cupom, que pegam só `for key share` pela chave estrangeira) e só então relê a data e decide entre anotar e
+   * corrigir, tudo na MESMA transação. Duas telas que abriram o mesmo cliente sem data passam uma de cada vez: a segunda já
+   * vê a data da primeira e cai na regra da correção (o motivo, na loja; a correção única, no cliente). Sem o cliente nesta
+   * empresa, `achou: false`. A transação repete no impasse (a trava da cadeia da auditoria entra nela — 40P01).
+   */
+  private naVezDoCliente<T>(
+    tenantId: string,
+    clienteId: string,
+    fn: (tx: any, antes: EstadoAniversario | null) => Promise<T>,
+  ): Promise<{ achou: false } | { achou: true; valor: T }> {
+    return repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        const [cli] = this.rows(
+          await tx.execute(sql`
+            select id from cliente where id = ${clienteId}::uuid and tenant_id = ${tenantId}::uuid for no key update`),
+        );
+        if (!cli) return { achou: false as const };
+        return { achou: true as const, valor: await fn(tx, await this.lerNa(tx, tenantId, clienteId)) };
+      }),
+    );
   }
 
   /** A automática do aniversário está ligada na empresa? (a pergunta da confirmação só aparece com ela ligada) */
@@ -120,8 +156,9 @@ export class AniversarioService {
     };
   }
 
-  private async auditar(tenantId: string, ator: { id: string | null; perfil: string }, acao: string, clienteId: string, detalhe: any) {
-    await this.auditoria?.registrar({
+  /** Na transação da troca (PROMO-R1-15): a data de antes, a nova e o motivo entram junto com a troca — ou nada entra. */
+  private async auditar(tx: any, tenantId: string, ator: { id: string | null; perfil: string }, acao: string, clienteId: string, detalhe: any) {
+    await this.auditoria?.registrarNaTransacao(tx, {
       tenantId,
       unidadeId: null,
       atorId: ator.id,
@@ -142,39 +179,42 @@ export class AniversarioService {
   async peloCliente(tenantId: string, clienteId: string, dto: unknown) {
     const { dia, mes } = lerData(dto);
     const origem = (dto as any)?.origem === 'confirmacao' ? 'confirmacao' : 'perfil';
-    const antes = await this.doCliente(tenantId, clienteId);
-    if (antes?.dia === dia && antes?.mes === mes) return this.paraOCliente(tenantId, clienteId);
-    if (antes?.dia) {
-      const r = this.rows(
-        await this.db.execute(sql`
-          update cliente_aniversario
-             set dia = ${dia}, mes = ${mes}, informado_em = now(), origem = ${origem}, informado_por = null,
-                 correcoes_cliente = correcoes_cliente + 1, atualizado_em = now()
-           where cliente_id = ${clienteId}::uuid and tenant_id = ${tenantId}::uuid and correcoes_cliente < 1
-          returning cliente_id`),
-      );
-      if (!r.length) throw new BadRequestException('Você já corrigiu a data uma vez. Para mudar de novo, fale com a loja.');
-      await this.auditar(tenantId, { id: null, perfil: 'cliente' }, 'cliente_corrigiu_aniversario', clienteId, {
-        de: textoData(antes.dia, antes.mes as number),
-        para: textoData(dia, mes),
-        origem,
-      });
-    } else {
-      // Sem data (ou só com o "Agora não"): grava — a gravação só pega a linha SEM data (dois toques juntos: o segundo
-      // vira correção, pela regra de cima, na próxima vez).
-      const r = this.rows(
-        await this.db.execute(sql`
-          insert into cliente_aniversario (cliente_id, tenant_id, dia, mes, informado_em, origem)
-          values (${clienteId}::uuid, ${tenantId}::uuid, ${dia}, ${mes}, now(), ${origem})
-          on conflict (cliente_id) do update
-             set dia = excluded.dia, mes = excluded.mes, informado_em = excluded.informado_em, origem = excluded.origem,
-                 informado_por = null, nao_perguntar = false, atualizado_em = now()
-           where cliente_aniversario.dia is null
-          returning cliente_id`),
-      );
-      if (!r.length) return this.peloCliente(tenantId, clienteId, dto);
-      await this.auditar(tenantId, { id: null, perfil: 'cliente' }, 'cliente_informou_aniversario', clienteId, { para: textoData(dia, mes), origem });
-    }
+    // Na vez do cliente (PROMO-R1-15): a loja anotando ao mesmo tempo não troca a data por cima sem a trilha.
+    const r = await this.naVezDoCliente(tenantId, clienteId, async (tx, antes) => {
+      if (antes?.dia === dia && antes?.mes === mes) return;
+      if (antes?.dia) {
+        // As gravações seguem condicionais (a trava já põe um de cada vez; a condição é a segunda guarda).
+        const g = this.rows(
+          await tx.execute(sql`
+            update cliente_aniversario
+               set dia = ${dia}, mes = ${mes}, informado_em = now(), origem = ${origem}, informado_por = null,
+                   correcoes_cliente = correcoes_cliente + 1, atualizado_em = now()
+             where cliente_id = ${clienteId}::uuid and tenant_id = ${tenantId}::uuid and correcoes_cliente < 1
+            returning cliente_id`),
+        );
+        if (!g.length) throw new BadRequestException('Você já corrigiu a data uma vez. Para mudar de novo, fale com a loja.');
+        await this.auditar(tx, tenantId, { id: null, perfil: 'cliente' }, 'cliente_corrigiu_aniversario', clienteId, {
+          de: textoData(antes.dia, antes.mes as number),
+          para: textoData(dia, mes),
+          origem,
+        });
+      } else {
+        // Sem data (ou só com o "Agora não"): grava — a gravação só pega a linha SEM data.
+        const g = this.rows(
+          await tx.execute(sql`
+            insert into cliente_aniversario (cliente_id, tenant_id, dia, mes, informado_em, origem)
+            values (${clienteId}::uuid, ${tenantId}::uuid, ${dia}, ${mes}, now(), ${origem})
+            on conflict (cliente_id) do update
+               set dia = excluded.dia, mes = excluded.mes, informado_em = excluded.informado_em, origem = excluded.origem,
+                   informado_por = null, nao_perguntar = false, atualizado_em = now()
+             where cliente_aniversario.dia is null
+            returning cliente_id`),
+        );
+        if (!g.length) throw new Error('aniversário: a data apareceu com o cadastro travado');
+        await this.auditar(tx, tenantId, { id: null, perfil: 'cliente' }, 'cliente_informou_aniversario', clienteId, { para: textoData(dia, mes), origem });
+      }
+    });
+    if (!r.achou) throw new NotFoundException('Cadastro não encontrado.');
     return this.paraOCliente(tenantId, clienteId);
   }
 
@@ -193,24 +233,24 @@ export class AniversarioService {
   async pelaLoja(user: AuthUser, clienteId: string, dto: unknown) {
     const { dia, mes } = lerData(dto);
     const motivo = String((dto as any)?.motivo ?? '').trim().slice(0, 200);
-    const [cli] = this.rows(
-      await this.db.execute(sql`select id from cliente where id = ${clienteId}::uuid and tenant_id = ${user.tenantId}::uuid`),
-    );
-    if (!cli) throw new NotFoundException('Cliente não encontrado.');
-    const antes = await this.doCliente(user.tenantId, clienteId);
-    if (antes?.dia && motivo.length < 3) throw new BadRequestException('Escreva o motivo para corrigir.');
-    if (antes?.dia === dia && antes?.mes === mes) return this.paraALoja(user.tenantId, clienteId);
-    await this.db.execute(sql`
-      insert into cliente_aniversario (cliente_id, tenant_id, dia, mes, informado_em, origem, informado_por)
-      values (${clienteId}::uuid, ${user.tenantId}::uuid, ${dia}, ${mes}, now(), 'loja', ${user.colaboradorId ?? null})
-      on conflict (cliente_id) do update
-         set dia = excluded.dia, mes = excluded.mes, informado_em = excluded.informado_em, origem = 'loja',
-             informado_por = excluded.informado_por, atualizado_em = now()`);
-    await this.auditar(user.tenantId, { id: user.colaboradorId ?? null, perfil: user.categoria }, antes?.dia ? 'loja_corrigiu_aniversario' : 'loja_anotou_aniversario', clienteId, {
-      de: antes?.dia ? textoData(antes.dia, antes.mes as number) : null,
-      para: textoData(dia, mes),
-      motivo: motivo || null,
+    // PROMO-R1-15: a decisão "anotar ou corrigir" sai da data relida COM o cadastro travado — duas telas que abriram o
+    // cliente sem data não fazem duas "primeiras anotações": a segunda vê a data da primeira e precisa do motivo.
+    const r = await this.naVezDoCliente(user.tenantId, clienteId, async (tx, antes) => {
+      if (antes?.dia && motivo.length < 3) throw new BadRequestException('Escreva o motivo para corrigir.');
+      if (antes?.dia === dia && antes?.mes === mes) return;
+      await tx.execute(sql`
+        insert into cliente_aniversario (cliente_id, tenant_id, dia, mes, informado_em, origem, informado_por)
+        values (${clienteId}::uuid, ${user.tenantId}::uuid, ${dia}, ${mes}, now(), 'loja', ${user.colaboradorId ?? null})
+        on conflict (cliente_id) do update
+           set dia = excluded.dia, mes = excluded.mes, informado_em = excluded.informado_em, origem = 'loja',
+               informado_por = excluded.informado_por, atualizado_em = now()`);
+      await this.auditar(tx, user.tenantId, { id: user.colaboradorId ?? null, perfil: user.categoria }, antes?.dia ? 'loja_corrigiu_aniversario' : 'loja_anotou_aniversario', clienteId, {
+        de: antes?.dia ? textoData(antes.dia, antes.mes as number) : null,
+        para: textoData(dia, mes),
+        motivo: motivo || null,
+      });
     });
+    if (!r.achou) throw new NotFoundException('Cliente não encontrado.');
     return this.paraALoja(user.tenantId, clienteId);
   }
 

@@ -22,6 +22,29 @@ export function validadeDaLinha(
   return l.validade ? { validade: l.validade } : {};
 }
 
+/**
+ * Os números da nota antes de salvar (EST-R1-41, auditoria do Estoque, prompt único): o custo −R$ 30 deixava o custo médio em
+ * −R$ 10 e a quantidade −10 fechava a nota sem movimento. Esperado, recebido e custo: em branco ou número ≥ 0 — o zero vale (o "não
+ * veio" e a bonificação, R$ 0). Devolve a frase do primeiro problema, ou null. O servidor confere de novo (DTO e serviço).
+ */
+export function problemaNosNumeros(linhas: { qtdEsperada: string; qtdRecebida: string; custoUnitario: string }[]): string | null {
+  const campos = [
+    ['qtdEsperada', 'a quantidade esperada'],
+    ['qtdRecebida', 'a quantidade recebida'],
+    ['custoUnitario', 'o custo unitário'],
+  ] as const;
+  for (const [i, l] of linhas.entries()) {
+    for (const [campo, rotulo] of campos) {
+      const v = String(l[campo] ?? '').trim();
+      if (!v) continue;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0)
+        return `Na linha ${i + 1}, ${rotulo} está com valor negativo ou inválido. Quantidade e custo não podem ser negativos (custo R$ 0 vale para bonificação).`;
+    }
+  }
+  return null;
+}
+
 /** A frase do aviso depois de confirmar, pelo número de entradas que o servidor gravou. */
 export function mensagemDaConfirmacao(entradas: unknown): string {
   const n = Number(entradas);
@@ -38,12 +61,16 @@ export function chaveDoNumero(ref: unknown): string {
   return digitos || texto.toLowerCase().replace(/\s+/g, '');
 }
 
-type NotaDaLista = { id: string; notaRef?: string | null; fornecedorId?: string | null; fornecedorNome?: string | null; data?: string | null; status?: string | null };
+type NotaParecida = { id: string; notaRef?: string | null; data?: string | null; status?: string | null };
 
-/** Outra nota avulsa do mesmo fornecedor com o mesmo número (a primeira que achar), ou null. */
-export function notaParecida(alvo: NotaDaLista, outras: NotaDaLista[]): NotaDaLista | null {
-  const chave = chaveDoNumero(alvo.notaRef);
-  if (!chave) return null;
-  const doFornecedor = (n: NotaDaLista) => (n.fornecedorId ?? n.fornecedorNome ?? '') === (alvo.fornecedorId ?? alvo.fornecedorNome ?? '');
-  return outras.find((n) => n.id !== alvo.id && doFornecedor(n) && chaveDoNumero(n.notaRef) === chave) ?? null;
+/**
+ * A outra nota avulsa do mesmo fornecedor com o mesmo número, ou null — a que o SERVIDOR achou (`parecida` da lista de
+ * `GET /recebimentos`). EST-R1-42 (auditoria do Estoque, prompt único): antes a tela procurava só nas notas da lista que tinha,
+ * filtrada pelo período (a nota 000702 de 30/11 sumia com o filtro de dezembro) e pelo NOME do fornecedor (dois fornecedores com o
+ * mesmo nome davam o aviso à toa). O servidor procura em qualquer data, pelo id do fornecedor e pelo número normalizado
+ * (`chaveDoNumeroSql`, a mesma régua do `chaveDoNumero` acima). Servidor antigo (sem o campo): nenhum aviso — nunca o da lista.
+ */
+export function notaParecida(alvo: { parecida?: NotaParecida | null }): NotaParecida | null {
+  const p = alvo?.parecida;
+  return p && typeof p === 'object' && p.id ? p : null;
 }

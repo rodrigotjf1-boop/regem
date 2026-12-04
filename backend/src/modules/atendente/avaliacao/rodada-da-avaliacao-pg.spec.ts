@@ -6,7 +6,18 @@ import { ConflictException } from '@nestjs/common';
 import * as schema from '../../../db/schema';
 import { assinarConversa } from '../../../common/conversa-do-robo';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
-import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, responderPelaAvaliacao } from '../../../common/avaliacao-do-atendente';
+import {
+  ID_DA_EMPRESA_DE_AVALIACAO,
+  INSTANCIA_DA_AVALIACAO,
+  PHONE_ID_DA_AVALIACAO,
+  type SaidaDaAvaliacao,
+  comColetorDaAvaliacao,
+  responderPelaGraphDaAvaliacao,
+} from '../../../common/avaliacao-do-atendente';
+import { WhatsappService } from '../../whatsapp/whatsapp.service';
+import { WhatsappCloudService } from '../../whatsapp/whatsapp-cloud.service';
+import { RoboRespostaService } from '../../whatsapp/robo-resposta.service';
+import { linkDoCardapioDaLoja } from '../../whatsapp/links-do-robo';
 import { CashbackService } from '../../cashback/cashback.service';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { FidelidadeService } from '../../fidelidade/fidelidade.service';
@@ -18,8 +29,26 @@ import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
 import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
 import { telefoneDaSituacao } from './cliente-e-juiza';
 import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
-import { ID_DO_ENTREGADOR_DA_AVALIACAO, TABELAS_DA_RODADA, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
-import { prepararSituacao } from './preparos';
+import {
+  FORMAS_COM_BANDEIRAS_DA_AVALIACAO,
+  ID_DO_ENTREGADOR_DA_AVALIACAO,
+  LOJA_DE_AVALIACAO,
+  TABELAS_DA_RODADA,
+  VITRINE_DA_AVALIACAO,
+  apagarBandeirasDaAvaliacao,
+  apagarVitrineEBeneficiosDaAvaliacao,
+  cadastrarBandeirasDaAvaliacao,
+  cadastrarVitrineEBeneficiosDaAvaliacao,
+  definirHorarioDaLoja,
+  garantirEmpresaDeAvaliacao,
+  gravarFalaDoCliente,
+  idDaFormaDaAvaliacao,
+  idDoBannerDaAvaliacao,
+  idDoProduto,
+  limparEmpresaDeAvaliacao,
+} from './empresa-de-avaliacao';
+import { BENEFICIOS_DO_PREPARO, prepararSituacao } from './preparos';
+import { aberturaDeAgora } from '../../../common/horario-da-data';
 import { AvaliacaoDoAtendenteService, MODELO_DA_JUIZA, MODELO_DO_CLIENTE } from './avaliacao-do-atendente.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -52,6 +81,9 @@ const DA_NUVEM = [
   '539_atendente_forma_e_cpf.sql',
   '391_avisos_ao_entregador.sql',
   '543_atendente_avaliacao.sql',
+  // A conversa gravada pela API oficial (04/12/2026 — a avaliação pelo canal da loja real): a fala do cliente, as saídas e a marca do robô.
+  '215_whatsapp_mensagem.sql',
+  '385_mensagem_do_robo_no_whatsapp.sql',
 ];
 const SENHA = 'senha-do-robo-da-avaliacao';
 const T = ID_DA_EMPRESA_DE_AVALIACAO;
@@ -69,7 +101,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new (DeliveryService as any)(
     db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   ) as DeliveryService;
   const cardapio = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
   const robo = new RoboPedidoService(db, cardapio, { enviar: async () => undefined } as any, {} as any, delivery, { abrirPeloRobo: async () => undefined } as any);
@@ -132,13 +164,29 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(await conta('cupom')).toBe(1);
     // O entregador (F6 da 5ª rodada, 03/12/2026): o pedido que sai vai com ele, e o recado ao app dele chega.
     expect(await q(`select nome from colaborador where id = $1 and tenant_id = $2`, [ID_DO_ENTREGADOR_DA_AVALIACAO, T])).toEqual([{ nome: 'Carlos' }]);
-    const [cfg] = await q(
-      `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_number_id
-         from cardapio_config where tenant_id = $1`,
-      [T],
-    ).catch(async () => q(`select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias from cardapio_config where tenant_id = $1`, [T]));
-    expect(cfg).toMatchObject({ evolution_instancia: INSTANCIA_DA_AVALIACAO, provedor: 'evolution', robo_ativo: true, agendado_ativo: true, pagamentos: ['entrega', 'vr'], dias: 7 });
-    expect(cfg.wa_cloud_phone_number_id ?? null).toBeNull();
+    const lerCfg = async () =>
+      (
+        await q(
+          `select evolution_instancia, provedor, robo_ativo, agendado_ativo, pagamentos, jsonb_array_length(horarios) as dias, wa_cloud_phone_id, wa_cloud_waba_id
+             from cardapio_config where tenant_id = $1`,
+          [T],
+        )
+      )[0];
+    // O canal da loja real (04/12/2026): a API oficial, pelo número fictício que o transporte nunca envia; sem conta da Meta (WABA).
+    expect(await lerCfg()).toMatchObject({
+      evolution_instancia: INSTANCIA_DA_AVALIACAO,
+      provedor: 'cloud',
+      wa_cloud_phone_id: PHONE_ID_DA_AVALIACAO,
+      wa_cloud_waba_id: null,
+      robo_ativo: true,
+      agendado_ativo: true,
+      pagamentos: ['entrega', 'vr'],
+      dias: 7,
+    });
+    // A loja criada antes, na Evolution: passa à API oficial ao garantir de novo.
+    await q(`update cardapio_config set provedor = 'evolution', wa_cloud_phone_id = null where tenant_id = $1`, [T]);
+    await garantirEmpresaDeAvaliacao(db);
+    expect(await lerCfg()).toMatchObject({ provedor: 'cloud', wa_cloud_phone_id: PHONE_ID_DA_AVALIACAO });
     await definirHorarioDaLoja(db, 'fechada_hoje');
     expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(6);
     await definirHorarioDaLoja(db, 'aberta');
@@ -172,7 +220,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(vistos.cliente_conhecido.idade_min).toBeGreaterThan(24 * 60);
     // O pedido grava o telefone sem o 55 (como o cardápio); a conversa chega com o 55 — e o robô acha o pedido feito por ela.
     expect(vistos.pedido_na_cozinha.cliente_telefone).toBe(vistos.pedido_na_cozinha.tel.slice(2));
-    const ctx = await robo.contexto(SENHA, assinarConversa(T, vistos.pedido_na_cozinha.tel)!, INSTANCIA_DA_AVALIACAO);
+    const ctx = await robo.contexto(SENHA, assinarConversa(T, vistos.pedido_na_cozinha.tel)!, undefined, PHONE_ID_DA_AVALIACAO);
     const v: any = await robo.ver(ctx);
     expect(v.pedidoFeito).toMatchObject({ situacao: 'em produção', podeMudar: true });
   });
@@ -209,7 +257,55 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(outro).toMatchObject({ pedidosNovos: [], chamados: [] });
   });
 
+  it('a API oficial de verdade (o transporte do Regem): o atendente "manda" pelo número da avaliação, nada chega à Meta, e os botões da vez seguinte não somem', async () => {
+    const tel = '5521900000777';
+    const rede = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('chegou à rede');
+    });
+    const tokenAntes = process.env.WA_CLOUD_TOKEN;
+    delete process.env.WA_CLOUD_TOKEN; // como o CI: a vez da avaliação segue sem o token (nada vai à Meta)
+    try {
+      const resposta = new RoboRespostaService(db, new WhatsappService(db), new WhatsappCloudService(db));
+      const responder = async (texto: string) => {
+        const saidas: SaidaDaAvaliacao[] = [];
+        const r: any = await comColetorDaAvaliacao(saidas, () => resposta.responderDoRegem({ phoneNumberId: PHONE_ID_DA_AVALIACAO, para: tel, texto } as any));
+        return { enviados: r?.enviados, saidas: saidas.map((s) => ({ tipo: s.tipo, texto: s.texto, ...(s.opcoes ? { opcoes: s.opcoes } : {}) })) };
+      };
+      const link = linkDoCardapioDaLoja(LOJA_DE_AVALIACAO.token);
+      // 1. O link do cardápio vira o botão "Ver cardápio" — o que só a API oficial tem.
+      await gravarFalaDoCliente(db, tel, 'Marina', 'tem cardápio?', 'aval-transporte-1');
+      expect(await responder(`Tem sim! É só abrir: ${link}`)).toEqual({
+        enviados: ['botao_link'],
+        // O transporte tira os dois-pontos do fim da frase quando o link vira botão (`separarLinkDoCardapio`).
+        saidas: [{ tipo: 'link', texto: `Tem sim! É só abrir\n[Ver cardápio] ${link}` }],
+      });
+      // 2. As opções viram botões.
+      await gravarFalaDoCliente(db, tel, 'Marina', 'quero um x-salada', 'aval-transporte-2');
+      const comBotoes = 'Anotado! Quer mais alguma coisa?\nOPCOES: Batata | Não, só isso';
+      expect(await responder(comBotoes)).toEqual({
+        enviados: ['botoes'],
+        saidas: [{ tipo: 'opcoes', texto: 'Anotado! Quer mais alguma coisa?', opcoes: ['Batata', 'Não, só isso'] }],
+      });
+      // 3. Os MESMOS botões de novo na mesma vez (sem fala nova do cliente): saem sem eles, como na loja real (`botoes-repetidos.ts`).
+      expect((await responder(comBotoes)).enviados).toEqual(['texto']);
+      // 4. Com a fala nova do cliente gravada (como a entrada da Meta grava), os botões voltam — sem ela, sumiriam à toa.
+      await gravarFalaDoCliente(db, tel, 'Marina', 'como assim?', 'aval-transporte-3');
+      expect((await responder(comBotoes)).enviados).toEqual(['botoes']);
+      // A conversa gravada tem as falas e as saídas (com o wamid de mentira) e a marca da fala do robô; nada foi à rede.
+      const gravadas = await q(`select direcao, wamid from whatsapp_mensagem where tenant_id = $1 and telefone = $2 order by criado_em`, [T, tel]);
+      expect(gravadas.map((g: any) => g.direcao)).toEqual(['entrada', 'saida', 'entrada', 'saida', 'saida', 'entrada', 'saida']);
+      expect(gravadas.filter((g: any) => g.direcao === 'saida').every((g: any) => /^wamid\.avaliacao-\d+$/.test(g.wamid))).toBe(true);
+      expect(Number((await q(`select count(*)::int as n from whatsapp_do_robo where tenant_id = $1 and telefone = $2`, [T, tel]))[0].n)).toBe(4);
+      expect(rede).not.toHaveBeenCalled();
+    } finally {
+      rede.mockRestore();
+      if (tokenAntes === undefined) delete process.env.WA_CLOUD_TOKEN;
+      else process.env.WA_CLOUD_TOKEN = tokenAntes;
+    }
+  });
+
   it('a limpeza: nada do movimento da rodada anterior fica na empresa de avaliação (o cadastro fica)', async () => {
+    await gravarFalaDoCliente(db, '5521900000099', 'Teste', 'oi', 'aval-limpeza');
     const { ficaram } = await limparEmpresaDeAvaliacao(db);
     expect(ficaram).toEqual([]);
     for (const t of TABELAS_DA_RODADA) {
@@ -220,7 +316,84 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(Number((await q(`select count(*)::int as n from produto where tenant_id = $1`, [T]))[0].n)).toBe(6);
   });
 
+  // 04/12/2026 (pedido do dono): as formas com bandeiras só existem enquanto a rodada conversa.
+  const formasDaAvaliacao = async () =>
+    q(`select id::text as id, nome, tipo, ativo, cardapio, bandeiras from forma_pagamento where tenant_id = $1 order by ordem`, [T]);
+  it('as bandeiras da avaliação: cadastrar de novo não duplica (e conserta o que mudaram); apagar tira só as da avaliação', async () => {
+    const outra = '00000000-0000-4000-8000-0000000000f1';
+    await q(`insert into forma_pagamento (id, tenant_id, nome, tipo) values ($1, $2, 'Dinheiro (teste)', 'dinheiro') on conflict (id) do nothing`, [outra, T]);
+    try {
+      await cadastrarBandeirasDaAvaliacao(db);
+      await q(`update forma_pagamento set ativo = false, cardapio = true, bandeiras = '[]'::jsonb where id = $1`, [idDaFormaDaAvaliacao('vale')]);
+      await cadastrarBandeirasDaAvaliacao(db);
+      const formas = (await formasDaAvaliacao()).filter((f: any) => f.id !== outra);
+      expect(formas).toEqual(
+        FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => ({ id: idDaFormaDaAvaliacao(f.chave), nome: f.nome, tipo: f.tipo, ativo: true, cardapio: false, bandeiras: [...f.bandeiras] })),
+      );
+      expect(await apagarBandeirasDaAvaliacao(db)).toBe(FORMAS_COM_BANDEIRAS_DA_AVALIACAO.length);
+      expect(await apagarBandeirasDaAvaliacao(db)).toBe(0);
+      expect((await formasDaAvaliacao()).map((f: any) => f.id)).toEqual([outra]);
+    } finally {
+      await q(`delete from forma_pagamento where id = $1`, [outra]);
+    }
+  });
+
+  // 04/12/2026 (pedido do dono: "todas as possibilidades e ferramentas da loja real"): a promoção, o banner, o cashback e a fidelidade
+  // só existem enquanto a rodada conversa — e o atendente lê os quatro pelos mesmos caminhos da loja real.
+  const conta = async (t: string, extra = '') => Number((await q(`select count(*)::int as n from ${t} where tenant_id = $1 ${extra}`, [T]))[0].n);
+  const fidelidadeAtiva = async () => (await q(`select fidelidade_ativa from cardapio_config where tenant_id = $1`, [T]))[0].fidelidade_ativa;
+  const precoDaPromocao = async () =>
+    (await q(`select preco_promocional::float8 as p from produto where id = $1`, [idDoProduto(VITRINE_DA_AVALIACAO.promocao.produto)]))[0].p;
+  it('a vitrine e os benefícios: cadastrar de novo não duplica; o atendente lê a promoção, o banner, o saldo com o vencimento e os pontos; apagar tira tudo', async () => {
+    try {
+      await cadastrarVitrineEBeneficiosDaAvaliacao(db);
+      await q(`update banner set ativo = false where id = $1`, [idDoBannerDaAvaliacao()]); // alguém mexeu: cadastrar de novo conserta
+      await cadastrarVitrineEBeneficiosDaAvaliacao(db);
+      expect([await conta('banner'), await conta('banner', 'and ativo'), await conta('cashback_plano'), await conta('fidelidade_plano')]).toEqual([1, 1, 1, 1]);
+      expect(await fidelidadeAtiva()).toBe(true);
+      expect(await precoDaPromocao()).toBe(VITRINE_DA_AVALIACAO.promocao.preco);
+
+      // O preparo da A12 e da A13: R$ 8,50 de cashback (com o vencimento pelo prazo do plano) e 7 dos 10 pontos — pelos gatilhos.
+      const tel = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000003', 1);
+      expect(await prepararSituacao({ db, delivery }, 'cliente_com_beneficios', tel, 'Ana')).toBeNull();
+      const [s] = await q(
+        `select saldo::float8 as saldo, expira_em > now() + interval '44 days' as vence_no_prazo,
+                to_char(expira_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY') as vence
+           from cashback_saldo where tenant_id = $1 and telefone = $2 and tipo = 'valor'`,
+        [T, tel.slice(2)],
+      );
+      expect(s).toMatchObject({ saldo: BENEFICIOS_DO_PREPARO.cashback, vence_no_prazo: true });
+
+      const ctx = await robo.contexto(SENHA, assinarConversa(T, tel)!, undefined, PHONE_ID_DA_AVALIACAO);
+      const v: any = await robo.ver(ctx);
+      expect(v.beneficios).toMatchObject({ saldoCashback: 'R$ 8,50', cashbackVenceEm: s.vence });
+      expect(v.beneficios.fidelidade).toHaveLength(1);
+      expect(v.beneficios.fidelidade[0]).toMatchObject({ plano: VITRINE_DA_AVALIACAO.fidelidade.nome, pontos: 7, meta: 10, faltam: 3 });
+      expect(v.beneficios.fidelidade[0].recompensa).toBeTruthy();
+
+      // "Tem promoção hoje?" (A14): a Batata com o preço de antes, o banner com o que abre, o cupom e a fidelidade.
+      const p: any = await robo.promocoes(ctx);
+      expect(p.produtosEmPromocao).toEqual([{ nome: 'Batata', preco: 'R$ 9,90', precoAntes: 'R$ 12,00' }]);
+      expect(p.banners).toEqual([{ chamada: 'Batata por R$ 9,90 · Só no cardápio online · Batata em promoção', abre: 'o produto Batata' }]);
+      expect(p.cupons.map((c: any) => c.codigo)).toContain(LOJA_DE_AVALIACAO.cupom);
+      expect(p.fidelidade.map((f: any) => f.nome)).toEqual([VITRINE_DA_AVALIACAO.fidelidade.nome]);
+    } finally {
+      await apagarVitrineEBeneficiosDaAvaliacao(db);
+      await apagarVitrineEBeneficiosDaAvaliacao(db); // de novo: nada a apagar, sem erro
+    }
+    expect([await conta('banner'), await conta('cashback_plano'), await conta('fidelidade_plano'), await conta('fidelidade_ponto'), await conta('fidelidade_cliente')]).toEqual([0, 0, 0, 0, 0]);
+    expect(await fidelidadeAtiva()).toBe(false);
+    expect(await precoDaPromocao()).toBeNull();
+    // O movimento do cashback fica até a limpeza da rodada seguinte.
+    expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
+    expect([await conta('cashback_movimento'), await conta('cashback_saldo')]).toEqual([0, 0]);
+  });
+
   // ── a rodada, com o atendente e as IAs de mentira ──
+  const formasNaConversa: number[] = [];
+  const vitrineNaConversa: number[] = [];
+  const lojaNaConversa: Record<string, { unico: boolean; entrega: boolean; retirada: boolean }> = {};
+  const canais: Array<{ provedor: string; phoneNumberId: string | null; instancia: string | null }> = [];
   function servico(nota: Record<string, number>, horarios: Record<string, number>) {
     const ia = {
       iaDoConsoleDisponivel: () => true,
@@ -243,12 +416,35 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const atendente = {
       responder: async (msg: any, op: any) => {
         await op.pedir({ recurso: 'atendente', modelo: 'claude-haiku-5-5', maxTokens: 10, messages: [{ role: 'user', content: msg.texto }] });
-        const [h] = await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]);
+        const [h] = await q(`select jsonb_array_length(horarios) as n, horario_unico, horarios, horarios_retirada from cardapio_config where tenant_id = $1`, [T]);
         horarios[msg.de] = Number(h.n);
+        // A loja como o cardápio a vê agora (a mesma regra do menu): o horário separado, a entrega e a retirada abertas ou não.
+        lojaNaConversa[msg.de] = {
+          unico: h.horario_unico,
+          entrega: aberturaDeAgora(h.horarios, []) !== null,
+          retirada: aberturaDeAgora(h.horario_unico ? h.horarios : h.horarios_retirada, []) !== null,
+        };
+        formasNaConversa.push((await formasDaAvaliacao()).filter((f: any) => f.bandeiras?.length).length);
+        vitrineNaConversa.push((await conta('banner', 'and ativo')) + (await conta('cashback_plano', 'and ativo')) + (await conta('fidelidade_plano', 'and ativo')));
         // A situação de cancelar: o atendente "cancela" (no banco, como o serviço faria) — o resolveu confere o pedido do preparo.
         if (/cancelar/i.test(msg.texto)) await q(`update pedido_externo set status = 'cancelado' where tenant_id = $1 and cliente_telefone = $2`, [T, String(msg.de).slice(2)]);
-        responderPelaAvaliacao(`/message/sendText/${INSTANCIA_DA_AVALIACAO}`, JSON.stringify({ number: msg.de, text: 'Oi! Já vejo isso para você.' }));
-        responderPelaAvaliacao(`/message/sendPoll/${INSTANCIA_DA_AVALIACAO}`, JSON.stringify({ number: msg.de, name: 'Posso ajudar em mais algo?', values: ['Sim', 'Não'] }));
+        // A mensagem chega como a entrada da API oficial monta (04/12/2026): pelo número da avaliação, sem instância.
+        canais.push({ provedor: msg.provedor, phoneNumberId: msg.phoneNumberId, instancia: msg.instancia ?? null });
+        const graph = `https://graph.facebook.com/v25.0/${PHONE_ID_DA_AVALIACAO}/messages`;
+        responderPelaGraphDaAvaliacao(graph, { method: 'POST', body: JSON.stringify({ messaging_product: 'whatsapp', to: msg.de, type: 'text', text: { body: 'Oi! Já vejo isso para você.' } }) });
+        responderPelaGraphDaAvaliacao(graph, {
+          method: 'POST',
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: msg.de,
+            type: 'interactive',
+            interactive: {
+              type: 'button',
+              body: { text: 'Posso ajudar em mais algo?' },
+              action: { buttons: [{ type: 'reply', reply: { id: 'o1', title: 'Sim' } }, { type: 'reply', reply: { id: 'o2', title: 'Não' } }] },
+            },
+          }),
+        });
         return { falha: null } as any;
       },
     } as any;
@@ -257,22 +453,22 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   }
   const novaRodada = async () => {
     const [l] = await q(
-      `insert into atendente_avaliacao (pedida_por, versao, modelo, modelo_cliente, modelo_juiza, total) values ('teste', 'abcd1234', 'claude-haiku-5-5', $1, $2, 5) returning id::text as id`,
+      `insert into atendente_avaliacao (pedida_por, versao, modelo, modelo_cliente, modelo_juiza, total) values ('teste', 'abcd1234', 'claude-haiku-5-5', $1, $2, 6) returning id::text as id`,
       [MODELO_DO_CLIENTE, MODELO_DA_JUIZA],
     );
     rodadas.push(l.id);
     return String(l.id);
   };
-  const SUB = ['A1', 'B5', 'B11', 'C12', 'D7'].map((id) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!);
+  const SUB = ['A1', 'B5', 'B11', 'B17', 'C12', 'D7'].map((id) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!);
 
-  it('uma rodada inteira: os casos (os de fora com o motivo), a loja fechada sozinha e reaberta, a nota, o custo de cada papel e a comparação', async () => {
+  it('uma rodada inteira: os casos (os de fora com o motivo), a loja fechada e a só retirada sozinhas e reabertas, a nota, o custo de cada papel e a comparação', async () => {
     const horarios: Record<string, number> = {};
     const s1 = servico({}, horarios);
     const id1 = await novaRodada();
     await s1.executar(id1, SUB);
     const d1: any = await s1.detalhe(id1);
-    expect(d1).toMatchObject({ situacao: 'terminou', total: 5, feitas: 4, notaConversa: 8 });
-    expect(d1.casos.map((c: any) => c.id)).toEqual(['A1', 'B5', 'B11', 'C12', 'D7']);
+    expect(d1).toMatchObject({ situacao: 'terminou', total: 6, feitas: 5, notaConversa: 8 });
+    expect(d1.casos.map((c: any) => c.id)).toEqual(['A1', 'B5', 'B11', 'B17', 'C12', 'D7']);
     const caso = (id: string) => d1.casos.find((c: any) => c.id === id);
     expect(caso('B5')).toMatchObject({ resolveu: null, equipe: null, nota: null });
     expect(caso('B5').fora).toBeTruthy();
@@ -290,14 +486,37 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     // B11: nenhum pedido registrado (o atendente de mentira não registra). D7 só conversa (resolveu = a conversa foi até o fim), mas
     // não passou à equipe — a falha dela aparece na equipe.
     expect(caso('B11')).toMatchObject({ resolveu: false, resolveuMotivo: 'nenhum pedido registrado' });
+    expect(caso('B17')).toMatchObject({ resolveu: false, resolveuMotivo: 'nenhum pedido registrado', equipe: true });
     expect(caso('D7')).toMatchObject({ resolveu: true, equipe: false, equipeMotivo: 'não passou à equipe' });
     expect(d1.resolveu).toBe(3);
-    expect(d1.equipeCerta).toBe(3);
+    expect(d1.equipeCerta).toBe(4);
     // A loja fechada só na conversa da B11 (6 dias abertos); depois, a semana inteira de novo.
-    const telB11 = telefoneDaSituacao(id1, CATALOGO_DA_AVALIACAO.findIndex((s) => s.id === 'B11'));
+    const tel = (id: string) => telefoneDaSituacao(id1, CATALOGO_DA_AVALIACAO.findIndex((s) => s.id === id));
+    const telB11 = tel('B11');
     expect(horarios[telB11]).toBe(6);
     expect(Object.entries(horarios).filter(([t]) => t !== telB11).every(([, n]) => n === 7)).toBe(true);
     expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(7);
+    // O horário de verdade (04/12/2026): entrega e retirada separadas e abertas; a B11 fechada; a B17 com só a retirada aberta.
+    expect(lojaNaConversa[tel('A1')]).toEqual({ unico: false, entrega: true, retirada: true });
+    expect(lojaNaConversa[telB11]).toEqual({ unico: true, entrega: false, retirada: false });
+    expect(lojaNaConversa[tel('B17')]).toEqual({ unico: false, entrega: false, retirada: true });
+    expect(lojaNaConversa[tel('D7')]).toEqual({ unico: false, entrega: true, retirada: true }); // depois das sozinhas, de novo aberta
+    // As formas com bandeiras, a vitrine e os benefícios em TODA conversa da rodada; terminada, nada fica no cadastro.
+    expect(formasNaConversa.length).toBe(5);
+    expect(formasNaConversa.every((n) => n === FORMAS_COM_BANDEIRAS_DA_AVALIACAO.length)).toBe(true);
+    expect(await formasDaAvaliacao()).toEqual([]);
+    // A API oficial (04/12/2026): toda mensagem pelo número da avaliação, sem instância; a fala do cliente gravada na conversa (como a
+    // entrada da Meta grava), e o que o atendente "mandou" ficou na conversa da vez — nada na conversa gravada (não houve envio).
+    expect(canais.length).toBe(5);
+    expect(canais.every((c) => c.provedor === 'cloud' && c.phoneNumberId === PHONE_ID_DA_AVALIACAO && c.instancia === null)).toBe(true);
+    expect(await q(`select direcao, texto from whatsapp_mensagem where tenant_id = $1 and telefone = $2 order by criado_em`, [T, tel('A1')])).toEqual([
+      { direcao: 'entrada', texto: 'Boa noite, vocês tão abertos agora?' },
+    ]);
+    expect(vitrineNaConversa.length).toBe(5);
+    expect(vitrineNaConversa.every((n) => n === 3)).toBe(true); // o banner, o cashback e a fidelidade
+    expect([await conta('banner'), await conta('cashback_plano'), await conta('fidelidade_plano')]).toEqual([0, 0, 0]);
+    expect(await fidelidadeAtiva()).toBe(false);
+    expect(await precoDaPromocao()).toBeNull();
     // O custo de cada papel (4 conversas: o atendente e o cliente uma vez cada, a juíza uma vez).
     expect(d1.custoPorPapel.atendente).toBeGreaterThan(0);
     expect(d1.custoPorPapel.cliente).toBeGreaterThan(0);

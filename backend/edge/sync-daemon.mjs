@@ -3643,6 +3643,9 @@ const FILA_DE_SAIDA = new Set([
   // A baixa do estoque pendente do pedido concluído (mig 531, EST-R2-06): trabalho DESTA máquina (quem baixa é quem guarda);
   // a pendência aberta ('pendente') é a baixa que ainda falta — não pode sumir num banco apagado.
   'estoque_baixa_pendente',
+  // O estorno dos benefícios (cashback e pontos) do pedido cancelado que ainda falta (PROMO-R1-02): trabalho DESTA máquina (quem
+  // cancelou é quem estorna); a pendência aberta ('pendente') é dinheiro do cliente a devolver — não pode sumir num banco apagado.
+  'beneficio_estorno_pendente',
 ]);
 const FILA_DE_SAIDA_PENDENTE = "status in ('pendente', 'enviando', 'aguardando_integracao')";
 

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../../db/drizzle.module';
-import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO } from '../../../common/avaliacao-do-atendente';
+import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, PHONE_ID_DA_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { uuidDeChave } from '../../../common/id-deterministico';
 import { agoraEmSaoPaulo, diaDaSemanaDe } from '../../../common/horario-da-data';
 
@@ -8,7 +8,8 @@ import { agoraEmSaoPaulo, diaDaSemanaDe } from '../../../common/horario-da-data'
 
 // A EMPRESA DE AVALIAÇÃO DO ATENDENTE (Q1, A2 — `mockups/regem-avaliacao-atendente.html`, "Como a nota sai", aprovado pelo dono em
 // 01/12/2026): uma empresa de verdade no banco da nuvem, criada pelo Regem na primeira rodada — "Avaliação do atendente (DMS)", com
-// um cardápio de demonstração, sem número de WhatsApp (a instância da Evolution não existe: o transporte a reconhece e não envia) e
+// um cardápio de demonstração, sem número de WhatsApp de verdade (desde 04/12/2026 fala pela API oficial, como a loja real, com um
+// número fictício que o transporte reconhece e nunca envia — `PHONE_ID_DA_AVALIACAO`; a instância da Evolution também não existe) e
 // fora da lista de clientes do Console. Tudo com id FIXO (`uuidDeChave`): criar de novo não duplica nada (`on conflict do nothing`).
 //  • O cardápio é o que o catálogo das situações supõe (`catalogo.ts`): X-Bacon (com "Adicionais"), X-Salada, Coca lata, Guaraná
 //    lata, Batata e o Trio X-Bacon (o refri obrigatório); cupom BEMVINDO10; entrega no Centro e no Jardim América; pedido mínimo
@@ -67,6 +68,46 @@ export function horariosAbertos(): Array<{ dia: number; ativo: boolean; abre: st
   return [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, ativo: true, abre: '00:00', fecha: '23:59' }));
 }
 
+const MEIA_HORA = 30;
+const hhmmDe = (min: number) => {
+  const m = ((min % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+
+/**
+ * A JANELA EM VOLTA DA HORA DA RODADA, em meia hora cheia (horário de São Paulo): abre `antesMin` antes e fecha `depoisMin` depois —
+ * `depoisMin` negativo fecha ANTES de agora (a entrega que já encerrou). A janela que passa da meia-noite fica com o "fecha" menor
+ * que o "abre" (a madrugada do dia seguinte — a regra do `horario-da-data.ts`, como a loja real: 19:00 às 00:30).
+ */
+export function janelaEmVolta(agora: Date, antesMin: number, depoisMin: number): { abre: string; fecha: string } {
+  const [h, m] = agoraEmSaoPaulo(agora).hhmm.split(':').map(Number);
+  const agoraMin = h * 60 + m;
+  const abre = Math.floor((agoraMin - antesMin) / MEIA_HORA) * MEIA_HORA;
+  const fim = agoraMin + depoisMin;
+  const fecha = depoisMin >= 0 ? Math.ceil(fim / MEIA_HORA) * MEIA_HORA : Math.floor(fim / MEIA_HORA) * MEIA_HORA;
+  return { abre: hhmmDe(abre), fecha: hhmmDe(fecha) };
+}
+
+const semanaCom = (j: { abre: string; fecha: string }) => [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, ativo: true, ...j }));
+
+/**
+ * OS HORÁRIOS DE VERDADE DA LOJA DE AVALIAÇÃO (pedido do dono, 04/12/2026 — "todas as possibilidades da loja real"; a 14ª rodada: a
+ * semana 00:00–23:59 fazia o atendente dizer "aberta 24 horas" no A8). Como a Mister Burger (entrega 19:00–00:30, retirada até
+ * 02:30): horário SEPARADO da entrega e da retirada, a retirada fechando mais tarde. A rodada roda a qualquer hora, então as janelas
+ * ficam em volta da hora dela — abrem 3 h antes; a entrega fecha 5 h depois (cobre o agendado do preparo, 3 h depois, mudado para
+ * meia hora mais tarde — C11) e a retirada 6 h depois.
+ *  • `so_retirada` (a situação B17, a loja real de 04/12: "só retirada agora"): a entrega fechou meia hora atrás; a retirada segue
+ *    aberta por mais 2 h.
+ */
+export function horariosEmVolta(
+  agora: Date,
+  como: 'aberta' | 'so_retirada',
+): { entrega: ReturnType<typeof semanaCom>; retirada: ReturnType<typeof semanaCom> } {
+  return como === 'aberta'
+    ? { entrega: semanaCom(janelaEmVolta(agora, 180, 300)), retirada: semanaCom(janelaEmVolta(agora, 180, 360)) }
+    : { entrega: semanaCom(janelaEmVolta(agora, 300, -30)), retirada: semanaCom(janelaEmVolta(agora, 300, 120)) };
+}
+
 /** Fechada hoje (no fuso da operação) e aberta das 10:00 às 23:00 nos outros dias — a situação "loja fechada → agendar" (B11). */
 export function horariosFechadaHoje(agora: Date = new Date()): Array<{ dia: number; ativo: boolean; abre: string; fecha: string }> {
   const hoje = diaDaSemanaDe(agoraEmSaoPaulo(agora).dia);
@@ -114,10 +155,10 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     }
     await tx.execute(sql`
       insert into cardapio_config (id, tenant_id, unidade_id, token, ativo, aberto, modo, tipo_delivery, tipo_retirada, area_modo, pedido_minimo,
-                                   pagamentos, evolution_instancia, tempo_entrega_min, provedor, robo_ativo, nome_publico, horarios,
-                                   agendado_ativo, agendado_antecedencia_min, agendado_dias)
+                                   pagamentos, evolution_instancia, wa_cloud_phone_id, tempo_entrega_min, provedor, robo_ativo, nome_publico,
+                                   horarios, agendado_ativo, agendado_antecedencia_min, agendado_dias)
       values (${id('cardapio')}::uuid, ${t}::uuid, ${L.unidadeId}::uuid, ${L.token}, true, true, 'retirada', true, true, 'bairro', ${L.pedidoMinimo},
-              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${L.tempoEntregaMin}, 'evolution', true, ${L.nomePublico},
+              '["entrega","vr"]'::jsonb, ${INSTANCIA_DA_AVALIACAO}, ${PHONE_ID_DA_AVALIACAO}, ${L.tempoEntregaMin}, 'cloud', true, ${L.nomePublico},
               ${JSON.stringify(horariosAbertos())}::jsonb, true, 45, 2)
       on conflict (id) do nothing`);
     for (const b of BAIRROS_DA_LOJA)
@@ -139,19 +180,165 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
     update produto set descricao = v.descricao
       from (values ${descricoes}) as v(id, descricao)
      where produto.id = v.id and produto.tenant_id = ${t}::uuid and produto.descricao is distinct from v.descricao`);
+  // O CANAL DA LOJA REAL (pedido do dono, 04/12/2026 — "a avaliação pela API oficial"): a Cloud API da Meta, com o número fictício
+  // que o transporte nunca envia (`PHONE_ID_DA_AVALIACAO`). A loja criada antes (na Evolution — o `insert … on conflict do nothing`
+  // não muda) passa a ele aqui. A instância da Evolution fica: o transporte dela também não envia nada por ela.
+  await db.execute(sql`
+    update cardapio_config set provedor = 'cloud', wa_cloud_phone_id = ${PHONE_ID_DA_AVALIACAO}, updated_at = now()
+     where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid
+       and (provedor is distinct from 'cloud' or wa_cloud_phone_id is distinct from ${PHONE_ID_DA_AVALIACAO})`);
   await definirHorarioDaLoja(db, 'aberta');
 }
 
-/** O horário da loja de avaliação: a semana aberta, ou fechada hoje (a situação B11). */
-export async function definirHorarioDaLoja(db: DrizzleDB, como: 'aberta' | 'fechada_hoje', agora: Date = new Date()): Promise<void> {
-  const horarios = como === 'aberta' ? horariosAbertos() : horariosFechadaHoje(agora);
+/**
+ * O horário da loja de avaliação: aberta (a entrega e a retirada em volta da hora da rodada, cada uma com o seu horário), só a
+ * retirada aberta (a situação B17) ou fechada hoje (a situação B11 — o mesmo horário para todos os tipos).
+ */
+export async function definirHorarioDaLoja(
+  db: DrizzleDB,
+  como: 'aberta' | 'fechada_hoje' | 'so_retirada',
+  agora: Date = new Date(),
+): Promise<void> {
+  const separados = como === 'fechada_hoje' ? null : horariosEmVolta(agora, como);
+  const horarios = separados ? separados.entrega : horariosFechadaHoje(agora);
+  const daRetirada = separados ? separados.retirada : horarios;
   // O endereço vai junto (a loja criada antes dele — o `insert … on conflict do nothing` não o põe): o mesmo valor, sempre.
   const e = LOJA_DE_AVALIACAO.endereco;
   await db.execute(sql`
-    update cardapio_config set horarios = ${JSON.stringify(horarios)}::jsonb, aberto = true,
+    update cardapio_config set horarios = ${JSON.stringify(horarios)}::jsonb, horario_unico = ${!separados},
+           horarios_retirada = ${JSON.stringify(daRetirada)}::jsonb, aberto = true,
            end_rua = ${e.rua}, end_numero = ${e.numero}, end_bairro = ${e.bairro}, end_cidade = ${e.cidade}, end_estado = ${e.estado},
            end_referencia = ${e.referencia}, updated_at = now()
      where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${id('cardapio')}::uuid`);
+}
+
+/**
+ * AS BANDEIRAS DA LOJA DE AVALIAÇÃO (pedido do dono, 04/12/2026 — "pode cadastrar… depois do teste apague para não ficar o cadastro
+ * abandonado"): sem nenhuma forma no cadastro, o atendente da avaliação só via "não informado" e o "passa / não passa" da .f68 nunca
+ * era medido. Cada rodada CADASTRA estas formas no começo (`cadastrarBandeirasDaAvaliacao`) e as APAGA no fim
+ * (`apagarBandeirasDaAvaliacao`) — o cadastro só existe enquanto a rodada conversa. `cardapio = false`: a lista de pagamentos do
+ * cardápio continua a dos códigos de antes (`entrega`, `vr`) e as respostas de forma de pagamento não mudam; o atendente acha as
+ * bandeiras pelo grupo (os cartões no "pagar na entrega", os vales no `vr` — `robo-bandeiras.ts`). O Ticket fica FORA do vale de
+ * propósito: a situação A5 pergunta por ele (não passa) e pelo Visa no crédito (passa).
+ */
+export const FORMAS_COM_BANDEIRAS_DA_AVALIACAO = [
+  { chave: 'credito', nome: 'Cartão de crédito', tipo: 'credito', bandeiras: ['Visa', 'Mastercard', 'Elo'] },
+  { chave: 'debito', nome: 'Cartão de débito', tipo: 'debito', bandeiras: ['Visa', 'Mastercard', 'Elo'] },
+  { chave: 'vale', nome: 'Vale-refeição', tipo: 'vr', bandeiras: ['Alelo', 'Pluxee (antiga Sodexo)', 'VR'] },
+] as const;
+
+/** O id fixo de uma forma de pagamento da loja de avaliação pela chave (`credito`, `debito`, `vale`). */
+export const idDaFormaDaAvaliacao = (chave: string): string => id('forma-de-pagamento', chave);
+
+/** Cadastra (ou volta a deixar como deve ser) as formas com bandeiras da loja de avaliação. Idempotente: id fixo. */
+export async function cadastrarBandeirasDaAvaliacao(db: DrizzleDB): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const valores = sql.join(
+    FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map(
+      (f, i) =>
+        sql`(${idDaFormaDaAvaliacao(f.chave)}::uuid, ${t}::uuid, ${f.nome}, ${f.tipo}, true, ${i + 1}, false, ${JSON.stringify(f.bandeiras)}::jsonb)`,
+    ),
+    sql`, `,
+  );
+  await db.execute(sql`
+    insert into forma_pagamento (id, tenant_id, nome, tipo, ativo, ordem, cardapio, bandeiras)
+    values ${valores}
+    on conflict (id) do update
+       set nome = excluded.nome, tipo = excluded.tipo, ativo = true, ordem = excluded.ordem, cardapio = false,
+           tipos_pedido = '["delivery","retirada","balcao"]'::jsonb, bandeiras = excluded.bandeiras
+     where forma_pagamento.tenant_id = ${t}::uuid`);
+}
+
+/** Apaga as formas com bandeiras da loja de avaliação (só elas: a empresa e os ids fixos). Devolve quantas saíram. */
+export async function apagarBandeirasDaAvaliacao(db: DrizzleDB): Promise<number> {
+  const ids = sql.join(
+    FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => sql`${idDaFormaDaAvaliacao(f.chave)}::uuid`),
+    sql`, `,
+  );
+  const r = await db.execute(sql`
+    delete from forma_pagamento where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id in (${ids}) returning id`);
+  return linhas(r).length;
+}
+
+/**
+ * A VITRINE E OS BENEFÍCIOS DA LOJA DE AVALIAÇÃO (pedido do dono, 04/12/2026 — "adicionar à loja de avaliação todas as possibilidades
+ * e ferramentas da loja real"; a Mister Burger tem cashback de 3% sem o frete, fidelidade de 10 pedidos e banners no cardápio). Como
+ * as bandeiras: existem só enquanto a rodada conversa — cadastrados no começo (`cadastrarVitrineEBeneficiosDaAvaliacao`) e apagados
+ * no fim por qualquer caminho (`apagarVitrineEBeneficiosDaAvaliacao`), com id fixo:
+ *  • a Batata com preço de promoção (R$ 12,00 → R$ 9,90) e um banner com a chamada dela (o "tem promoção?" — A14);
+ *  • o cashback de 5% sem o frete, válido por 45 dias (o saldo do cliente da A12 nasce no preparo, pelo movimento — o gatilho soma);
+ *  • a fidelidade ligada, com o plano "A cada 10 pedidos, R$ 20 de desconto" (os pontos do cliente da A13 nascem no preparo).
+ */
+export const VITRINE_DA_AVALIACAO = {
+  promocao: { produto: 'batata', preco: 9.9 },
+  banner: { titulo: 'Batata em promoção', textoTitulo: 'Batata por R$ 9,90', textoChamada: 'Só no cardápio online', imagemRef: 'avaliacao/banner-batata.png' },
+  cashback: { percentual: 5, base: 'sem_frete', prazoDias: 45 },
+  fidelidade: { nome: 'A cada 10 pedidos, R$ 20 de desconto', meta: 10, desconto: 20, prazoDias: 30 },
+} as const;
+
+export const idDoBannerDaAvaliacao = (): string => id('banner', 'promocao');
+export const idDoCashbackDaAvaliacao = (): string => id('cashback-plano', 'valor');
+export const idDaFidelidadeDaAvaliacao = (): string => id('fidelidade-plano', 'pedidos');
+
+/** Cadastra (ou volta a deixar como deve ser) a promoção, o banner, o cashback e a fidelidade da loja de avaliação. Idempotente. */
+export async function cadastrarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const V = VITRINE_DA_AVALIACAO;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      update produto set preco_promocional = ${V.promocao.preco.toFixed(2)}::numeric
+       where tenant_id = ${t}::uuid and id = ${idDoProduto(V.promocao.produto)}::uuid`);
+    await tx.execute(sql`
+      insert into banner (id, tenant_id, imagem_ref, titulo, link, ordem, ativo, texto_titulo, texto_chamada)
+      values (${idDoBannerDaAvaliacao()}::uuid, ${t}::uuid, ${V.banner.imagemRef}, ${V.banner.titulo},
+              ${`item:${idDoProduto(V.promocao.produto)}`}, 0, true, ${V.banner.textoTitulo}, ${V.banner.textoChamada})
+      on conflict (id) do update
+         set imagem_ref = excluded.imagem_ref, titulo = excluded.titulo, link = excluded.link, ativo = true,
+             texto_titulo = excluded.texto_titulo, texto_chamada = excluded.texto_chamada, aparece_de = null, aparece_ate = null
+       where banner.tenant_id = ${t}::uuid`);
+    await tx.execute(sql`
+      insert into cashback_plano (id, tenant_id, tipo, ativo, status, percentual, base, regras, prazo_resgate_dias)
+      values (${idDoCashbackDaAvaliacao()}::uuid, ${t}::uuid, 'valor', true, 'ativo', ${V.cashback.percentual}, ${V.cashback.base}, '[]'::jsonb,
+              ${V.cashback.prazoDias})
+      on conflict (id) do update
+         set tipo = 'valor', ativo = true, status = 'ativo', percentual = excluded.percentual, base = excluded.base,
+             prazo_resgate_dias = excluded.prazo_resgate_dias
+       where cashback_plano.tenant_id = ${t}::uuid`);
+    await tx.execute(sql`
+      insert into fidelidade_plano (id, tenant_id, nome, ativo, status, qualificador_tipo, qualificador_ids, pontos_meta, recompensa_tipo,
+                                    recompensa_valor, recompensa_produtos, prazo_resgate_dias)
+      values (${idDaFidelidadeDaAvaliacao()}::uuid, ${t}::uuid, ${V.fidelidade.nome}, true, 'ativo', 'qualquer', '[]'::jsonb, ${V.fidelidade.meta},
+              'valor_fixo', ${V.fidelidade.desconto}, '[]'::jsonb, ${V.fidelidade.prazoDias})
+      on conflict (id) do update
+         set nome = excluded.nome, ativo = true, status = 'ativo', qualificador_tipo = 'qualquer', pontos_meta = excluded.pontos_meta,
+             recompensa_tipo = excluded.recompensa_tipo, recompensa_valor = excluded.recompensa_valor,
+             prazo_resgate_dias = excluded.prazo_resgate_dias
+       where fidelidade_plano.tenant_id = ${t}::uuid`);
+    await tx.execute(sql`
+      update cardapio_config set fidelidade_ativa = true, updated_at = now()
+       where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid`);
+  });
+}
+
+/**
+ * Desfaz a vitrine e os benefícios da loja de avaliação (só os ids fixos desta empresa). O plano da fidelidade leva junto os pontos,
+ * os prêmios e os ajustes (chave estrangeira em cascata); o saldo de pontos (`fidelidade_cliente`, sem chave) sai por último — apagar
+ * um prêmio recalcula esse saldo pelo gatilho. O movimento do cashback fica até a limpeza da próxima rodada (`TABELAS_DA_RODADA`).
+ */
+export async function apagarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      update cardapio_config set fidelidade_ativa = false, updated_at = now()
+       where tenant_id = ${t}::uuid and id = ${id('cardapio')}::uuid`);
+    await tx.execute(sql`delete from fidelidade_plano where tenant_id = ${t}::uuid and id = ${idDaFidelidadeDaAvaliacao()}::uuid`);
+    await tx.execute(sql`delete from fidelidade_cliente where tenant_id = ${t}::uuid`);
+    await tx.execute(sql`delete from cashback_plano where tenant_id = ${t}::uuid and id = ${idDoCashbackDaAvaliacao()}::uuid`);
+    await tx.execute(sql`delete from banner where tenant_id = ${t}::uuid and id = ${idDoBannerDaAvaliacao()}::uuid`);
+    await tx.execute(sql`
+      update produto set preco_promocional = null
+       where tenant_id = ${t}::uuid and id = ${idDoProduto(VITRINE_DA_AVALIACAO.promocao.produto)}::uuid`);
+  });
 }
 
 /**
@@ -159,6 +346,10 @@ export async function definirHorarioDaLoja(db: DrizzleDB, como: 'aberta' | 'fech
  * Só tabelas de MOVIMENTO: o cadastro da loja fica.
  */
 export const TABELAS_DA_RODADA = [
+  // A conversa gravada pela API oficial (04/12/2026 — a avaliação pelo canal da loja real): o que o cliente simulado mandou, o que o
+  // atendente "mandou" (com o wamid de mentira) e a marca da fala do robô.
+  'whatsapp_do_robo',
+  'whatsapp_mensagem',
   'atendente_turno',
   'atendente_resposta',
   'entregador_aviso',
@@ -173,6 +364,14 @@ export const TABELAS_DA_RODADA = [
   'producao_pedido',
   'cashback_movimento',
   'cashback_saldo',
+  // O que a vitrine e os benefícios da rodada deixam (04/12/2026): o vale do cashback, os pontos, prêmios e ajustes da fidelidade e,
+  // por último entre eles, o saldo de pontos (apagar um prêmio ou um ajuste recalcula esse saldo pelo gatilho); o uso do cupom.
+  'cashback_vale',
+  'fidelidade_ponto',
+  'fidelidade_resgate',
+  'fidelidade_ajuste',
+  'fidelidade_cliente',
+  'cupom_uso',
   'nota_fiscal',
   'pedido_externo',
   'lancamento_caixa',
@@ -217,4 +416,17 @@ export async function cardapioDaAvaliacao(db: DrizzleDB): Promise<{ token: strin
        where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${id('cardapio')}::uuid`),
   );
   return c ? { token: String(c.token), nomePublico: c.nomePublico ?? null, aberto: c.aberto !== false } : null;
+}
+
+/**
+ * A FALA DO CLIENTE SIMULADO NA CONVERSA GRAVADA, como a entrada da API oficial grava (`whatsapp-cloud.service.ts`, `processar`):
+ * a conferência dos botões repetidos ("nesta vez" = depois da última mensagem do cliente — `botoes-repetidos.ts`), a reação e o
+ * "digitando" leem dela. Sem ela, os botões de uma vez anterior contariam como repetidos e a resposta sairia sem eles — o que a loja
+ * real não faz. O `wamid` é a marca da vez (única): gravar de novo não duplica.
+ */
+export async function gravarFalaDoCliente(db: DrizzleDB, telefone: string, nome: string | null, texto: string, wamid: string): Promise<void> {
+  await db.execute(sql`
+    insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, nome_contato)
+    values (${ID_DA_EMPRESA_DE_AVALIACAO}::uuid, ${telefone}, 'entrada', 'text', ${texto}, ${wamid}, ${nome})
+    on conflict do nothing`);
 }

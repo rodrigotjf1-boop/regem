@@ -1,6 +1,8 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { noFuso, noPeriodoDeDias } from '../../common/fuso-sql';
+import { periodoDaConsulta } from '../../common/periodo';
 import {
   categoriaProduto,
   fidelidadeAjuste,
@@ -160,7 +162,7 @@ export class FidelidadeService {
   async relatorioResgates(tenantId: string, periodo = 'dia') {
     const trunc = periodo === 'mes' ? 'month' : periodo === 'semana' ? 'week' : 'day';
     const r: any = await this.db.execute(sql`
-      select to_char(date_trunc(${trunc}, resgatado_em), 'YYYY-MM-DD') as periodo,
+      select to_char(date_trunc(${trunc}, ${noFuso('resgatado_em')}), 'YYYY-MM-DD') as periodo, -- o dia de Brasília (V46)
              count(*)::int as total
       from fidelidade_resgate
       where tenant_id = ${tenantId} and status = 'resgatado' and resgatado_em is not null
@@ -172,12 +174,13 @@ export class FidelidadeService {
   // Relatório detalhado de resgates por período (data início/fim) + cliente.
   async relatorioPeriodo(tenantId: string, inicio?: string, fim?: string, telefone?: string) {
     const tel = soDigitos(telefone);
+    // A irmã do PROMO-R1-12 (a mesma aba de Relatórios): o período é de DIAS da operação, no fuso dela, fim exclusivo (V46).
+    const periodo = periodoDaConsulta(inicio, fim);
     const cond = [
       eq(fidelidadeResgate.tenantId, tenantId),
       eq(fidelidadeResgate.status, 'resgatado'),
+      noPeriodoDeDias(fidelidadeResgate.resgatadoEm, periodo.inicio, periodo.fim),
     ];
-    if (inicio) cond.push(gte(fidelidadeResgate.resgatadoEm, new Date(inicio)));
-    if (fim) cond.push(lte(fidelidadeResgate.resgatadoEm, new Date(fim + 'T23:59:59')));
     if (tel) cond.push(sql`${fidelidadeResgate.telefone} like ${'%' + tel + '%'}`);
     const rows = await this.db
       .select({
@@ -441,8 +444,9 @@ export class FidelidadeService {
   async premiosParaUsar(tenantId: string, telefone: string) {
     const tel = soDigitos(telefone);
     if (!tel) return [];
-    await this.expirarVencidos(tenantId, tel);
-    const rows = await this.db
+    const agora = new Date();
+    await this.expirarVencidos(tenantId, tel, agora);
+    const lidos = await this.db
       .select()
       .from(fidelidadeResgate)
       .where(
@@ -452,6 +456,8 @@ export class FidelidadeService {
           eq(fidelidadeResgate.status, 'resgatado'),
         ),
       );
+    // O MESMO critério do `avaliarPremio` (V74): o vencido não entra na lista — nem se a marcação acima não gravou.
+    const rows = lidos.filter((r) => !FidelidadeService.premioVencido(r.prazoEm, agora));
     if (!rows.length) return [];
     const planoIds = [...new Set(rows.map((r) => r.planoId))];
     const planos = await this.db
@@ -510,7 +516,7 @@ export class FidelidadeService {
       .from(fidelidadeResgate)
       .where(and(eq(fidelidadeResgate.id, resgateId), eq(fidelidadeResgate.tenantId, tenantId)));
     if (!r || r.telefone !== tel || r.status !== 'resgatado') return { desconto: 0 };
-    if (r.prazoEm && new Date(r.prazoEm) < new Date()) return { desconto: 0 };
+    if (FidelidadeService.premioVencido(r.prazoEm)) return { desconto: 0 };
     const [plano] = await this.db
       .select()
       .from(fidelidadePlano)
@@ -551,7 +557,7 @@ export class FidelidadeService {
     if (!r || r.telefone !== tel) throw new NotFoundException('Prêmio não encontrado.');
     if (r.status !== 'disponivel')
       throw new BadRequestException(r.status === 'expirado' ? 'Prêmio expirado.' : 'Prêmio já resgatado.');
-    if (r.prazoEm && new Date(r.prazoEm) < new Date()) {
+    if (FidelidadeService.premioVencido(r.prazoEm)) {
       await this.db
         .update(fidelidadeResgate)
         .set({ status: 'expirado' })
@@ -638,7 +644,20 @@ export class FidelidadeService {
     return row;
   }
 
-  private async expirarVencidos(tenantId: string, tel: string) {
+  /**
+   * O prêmio passou do prazo? A ÚNICA régua do vencimento (PROMO-R1-11, V74): a lista de prêmios prontos, o desconto no pedido,
+   * o "Resgatar" e a marcação de expirado usam esta — antes a lista mostrava o prêmio resgatado vencido e a aplicação dava zero.
+   */
+  static premioVencido(prazoEm: Date | string | null | undefined, agora: Date = new Date()): boolean {
+    return !!prazoEm && new Date(prazoEm).getTime() < agora.getTime();
+  }
+
+  /**
+   * Marca como 'expirado' o prêmio do telefone que passou do prazo — o GANHO ('disponivel') e o já RESGATADO e ainda não usado
+   * (PROMO-R1-11: antes só o ganho; o resgatado vencido seguia "pronto para usar" na lista e o pedido dava desconto zero). A
+   * hora é a do serviço (`agora`), a mesma do `premioVencido`.
+   */
+  private async expirarVencidos(tenantId: string, tel: string, agora: Date = new Date()) {
     await this.db
       .update(fidelidadeResgate)
       .set({ status: 'expirado' })
@@ -646,8 +665,8 @@ export class FidelidadeService {
         and(
           eq(fidelidadeResgate.tenantId, tenantId),
           eq(fidelidadeResgate.telefone, tel),
-          eq(fidelidadeResgate.status, 'disponivel'),
-          sql`${fidelidadeResgate.prazoEm} is not null and ${fidelidadeResgate.prazoEm} < now()`,
+          inArray(fidelidadeResgate.status, ['disponivel', 'resgatado']),
+          sql`${fidelidadeResgate.prazoEm} is not null and ${fidelidadeResgate.prazoEm} < ${agora}`,
         ),
       );
   }

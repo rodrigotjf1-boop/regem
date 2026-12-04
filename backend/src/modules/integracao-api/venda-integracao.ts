@@ -194,7 +194,7 @@ const CODIGO_CUPOM = /^[A-Za-z0-9][A-Za-z0-9._-]{2,59}$/;
 
 /**
  * O cupom da venda. O do pedido (cardápio do Regem) ou, na PLATAFORMA DE PEDIDOS DA LOJA (Anota AI,
- * CardápioWeb, delivery direto… — nunca marketplace), o código do desconto de cupom que o canal
+ * CardápioWeb… — nunca marketplace), o código do desconto de cupom que o canal
  * mandou (`adapters.ts`): `campanha` (CardápioWeb: `coupon_code`) ou o `rotulo` (Anota AI: a
  * etiqueta do desconto é o próprio código). Decisão do dono (30/09/2026): o cardápio do Regem é
  * opcional, e o cupom exclusivo da campanha tem de atribuir o pedido em qualquer plataforma. No

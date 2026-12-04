@@ -23,10 +23,10 @@ export const NOTA_DO_GOOGLE = 5;
 
 /**
  * Os canais cujo cliente NÃO é do Regem: o totem (venda presencial), os marketplaces (iFood, 99, Keeta — a plataforma
- * pede a avaliação no app dela) e os integrados (Anota Aí, Cardápio Web, Delivery Direto, Rappi — o contato com o
+ * pede a avaliação no app dela) e os integrados (Anota Aí, Cardápio Web, Rappi — o contato com o
  * cliente é deles). A MESMA regra de `DeliveryService.podeAvisarPeloWhatsapp` (o teste confere os dois — V74).
  */
-export const CANAIS_FORA_DO_REGEM = ['totem', 'gogem', 'ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'delivery_direto', 'rappi'] as const;
+export const CANAIS_FORA_DO_REGEM = ['totem', 'gogem', 'ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'rappi'] as const;
 
 /** O pedido é do Regem (o cardápio próprio, o manual, o do robô)? */
 export function ehPedidoDoRegem(canal: unknown): boolean {

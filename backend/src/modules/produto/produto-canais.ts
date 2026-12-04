@@ -25,7 +25,7 @@ export type CanalDePausa = (typeof CANAIS_DE_PAUSA)[number];
 // a mesma chave `canais_pausados`). Ao editar, o formulário manda só o canal que a pessoa mudou, por esta rota — a lista
 // nunca é regravada inteira (a pausa feita na Gestão do catálogo ou pelo totem não some). O totem (`gogem`) fica de fora:
 // a pausa dele é dele.
-export const CANAIS_DE_INTEGRACAO = ['anotaai', 'delivery_direto', 'cardapio_web', 'rappi', 'keeta'] as const;
+export const CANAIS_DE_INTEGRACAO = ['anotaai', 'cardapio_web', 'rappi', 'keeta'] as const;
 export type CanalDePausaDoProduto = CanalDePausa | (typeof CANAIS_DE_INTEGRACAO)[number];
 
 /** O maior preço que a tela aceita (o mesmo teto do preço do iFood). */

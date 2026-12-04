@@ -1,5 +1,3 @@
-import * as ssrf from '../../common/ssrf-guard';
-import { OpenDeliveryService } from './open-delivery/open-delivery.service';
 import { CardapioWebService } from './cardapio-web/cardapio-web.service';
 import { acoesDoCardapioWeb } from './cardapio-web/acoes-do-status';
 import { AnotaAiService } from './anotaai/anotaai.service';
@@ -8,8 +6,8 @@ import { ACOES_DO_CANAL } from '../delivery/pedido-envio';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// AUDITORIA DE INTEGRAÇÕES, RODADA 1 (28/11/2026) — a parte dos canais do INT-H: o reconhecimento do Open Delivery
-// (INT-R1-11), as ações de volta ao Cardápio Web (13), o cursor do polling do Cardápio Web (14), o aceite repetido da
+// AUDITORIA DE INTEGRAÇÕES, RODADA 1 (28/11/2026) — a parte dos canais do INT-H (o INT-R1-11, do Open Delivery, saiu com
+// o Delivery Direto em 04/12/2026): as ações de volta ao Cardápio Web (13), o cursor do polling do Cardápio Web (14), o aceite repetido da
 // Anota Aí (15) e a venda antes do status na Anota Aí (o mesmo defeito do INT-R1-02). A rede é simulada: cada serviço
 // real chama o `fetchExterno` de verdade, e o teste vê o endereço e o corpo que saíram.
 
@@ -17,57 +15,6 @@ const fetchOriginal = global.fetch;
 const esperarVoids = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
 };
-
-describe('INT-R1-11 — Open Delivery: reconhecimento no endereço e com o id do contrato', () => {
-  let chamadas: { url: string; metodo: string; corpo: any }[];
-  const ig = () => ({
-    id: 'ig1', tenantId: 't1', unidadeId: null, canal: 'delivery_direto', baseUrl: 'https://od.exemplo/v1',
-    clientId: 'c', clientSecret: 's', token: 'tk', config: { tokenExp: Date.now() + 3_600_000 },
-  });
-  const rede = (resp: (url: string) => Response) => {
-    chamadas = [];
-    global.fetch = jest.fn(async (url: any, init: any) => {
-      chamadas.push({ url: String(url), metodo: init?.method ?? 'GET', corpo: init?.body ? JSON.parse(String(init.body)) : null });
-      return resp(String(url));
-    }) as any;
-  };
-  beforeEach(() => {
-    jest.spyOn(ssrf, 'urlPublicaSegura').mockResolvedValue(true as any);
-    jest.spyOn(ssrf, 'fetchNoIpConferido').mockImplementation((url: any, init: any) => (global.fetch as any)(url, init));
-  });
-  afterEach(() => {
-    jest.restoreAllMocks();
-    global.fetch = fetchOriginal;
-  });
-
-  it('POST /events/acknowledgment com o eventId no campo id; 202 = confirmado', async () => {
-    rede(() => new Response(null, { status: 202 }));
-    const od = new OpenDeliveryService({} as any);
-    const r = await od.acknowledge(ig() as any, [{ eventId: 'ev-1', orderId: 'o-1', eventType: 'CREATED' }]);
-    expect(chamadas).toEqual([
-      { url: 'https://od.exemplo/v1/events/acknowledgment', metodo: 'POST', corpo: [{ id: 'ev-1', orderId: 'o-1', eventType: 'CREATED' }] },
-    ]);
-    expect(r).toEqual({ confirmados: 1, falharam: 0 });
-  });
-
-  it('404 do canal não vira "confirmado": o lote fica para o próximo polling', async () => {
-    rede(() => new Response('{"message":"not found"}', { status: 404 }));
-    const r = await new OpenDeliveryService({} as any).acknowledge(ig() as any, [{ eventId: 'ev-2', orderId: 'o-2', eventType: 'CONFIRMED' }]);
-    expect(r).toEqual({ confirmados: 0, falharam: 1 });
-  });
-
-  it('polling com erro ou corpo sem lista LANÇA ("não li"); 204 = vazio de verdade', async () => {
-    const od = new OpenDeliveryService({} as any);
-    rede(() => new Response('erro', { status: 503 }));
-    await expect(od.polling(ig() as any)).rejects.toThrow('HTTP 503');
-    rede(() => new Response('{"x":1}', { status: 200 }));
-    await expect(od.polling(ig() as any)).rejects.toThrow('sem a lista');
-    rede(() => new Response(null, { status: 204 }));
-    await expect(od.polling(ig() as any)).resolves.toEqual([]);
-    rede(() => new Response('[{"eventId":"e","orderId":"o","eventType":"CREATED"}]', { status: 200 }));
-    await expect(od.polling(ig() as any)).resolves.toHaveLength(1);
-  });
-});
 
 describe('INT-R1-14 — Cardápio Web: o cursor do polling só anda depois de ler e tratar o lote', () => {
   const ig = { id: 'cw1', tenantId: 't1', unidadeId: 'u1', token: 'chave', config: { lastPollAt: new Date(Date.now() - 10 * 60_000).toISOString() } };
@@ -133,7 +80,7 @@ describe('INT-R1-13 — Cardápio Web: preparo, despacho e retirada com as açõ
     const svc: any = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => undefined }, { flashPedidos: () => undefined });
     svc.carregar = async () => ped;
     svc.dispararWebhook = async () => undefined;
-    for (const k of ['statusBack', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi']) svc[k] = async () => null;
+    for (const k of ['statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi']) svc[k] = async () => null;
     svc.statusBackCw = async (_t: string, _row: any, acao: string) => {
       feitas.push(acao);
       return null;

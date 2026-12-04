@@ -36,11 +36,13 @@ type Linha = {
   bruto: any;
 };
 const ORIGEM = { pedido: 'Pedido', nota: 'Nota avulsa' } as const;
-const diaDe = (instante: string): string => new Date(instante).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
 function dePedido(l: any): Linha {
   const conferido = l.status === 'recebida';
-  const data = conferido && l.recebidaEm ? diaDe(l.recebidaEm) : l.dataRecebimento ? String(l.dataRecebimento).slice(0, 10) : null;
+  // O dia em que chegou é o que o SERVIDOR calculou no fuso da loja do pedido (`diaRecebida`, EST-R1-43, auditoria do Estoque,
+  // prompt único) — o mesmo que filtra o período. Antes a tela recalculava pelo fuso de São Paulo: o pedido recebido às 23h30 de
+  // 30/11 em Manaus aparecia em 01/12 (e no filtro de dezembro).
+  const data = conferido && l.diaRecebida ? String(l.diaRecebida).slice(0, 10) : l.dataRecebimento ? String(l.dataRecebimento).slice(0, 10) : null;
   return {
     chave: `pedido:${l.id}`, tipo: 'pedido', id: l.id, titulo: l.nome,
     fornecedorNome: l.fornecedorNome ?? null, conferenteNome: l.delegadoNome ?? null,
@@ -276,8 +278,9 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
             <p>Confirmar o recebimento de <b>{confirmar.fornecedorNome ?? 'Sem fornecedor'}</b> de {dataBr(confirmar.data)} ({confirmar.itens} {Number(confirmar.itens) === 1 ? 'item' : 'itens'})?</p>
             {(() => {
               // A mesma nota digitada duas vezes (decisão do dono "Nota avulsa repetida"): o número à mão não é chave
-              // inequívoca — mostra a coincidência, não bloqueia.
-              const igual = notaParecida(confirmar, (lista ?? []).filter((l) => l.tipo === 'nota').map((l) => l.bruto));
+              // inequívoca — mostra a coincidência, não bloqueia. Quem acha é o servidor (EST-R1-42): em qualquer data, pelo id
+              // do fornecedor — a lista da tela é a do período e só tem o nome.
+              const igual = notaParecida(confirmar);
               return igual ? (
                 <p role="status" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2">
                   Já existe a nota {igual.notaRef} deste fornecedor, de {dataBr(igual.data ?? null)} ({igual.status === 'conferido' ? 'já conferida' : 'ainda a conferir'}). Confira se não é a mesma nota antes de dar entrada de novo.

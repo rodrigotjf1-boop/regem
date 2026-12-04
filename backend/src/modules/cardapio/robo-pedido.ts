@@ -771,6 +771,10 @@ export type EstadoDaConducao = {
   enderecosSalvos: number;
   subtotal: number;
   pedidoMinimo: number | null;
+  /** O item que completa o mínimo da entrega, como o atendente sugere ("Porção de batata — R$ 14,00 (o pedido fica R$ 20,00)"). */
+  completaOMinimo?: string | null;
+  /** O mesmo item no formato das opções ("X-Salada — R$ 22,90") — o que o "mais alguma coisa?" oferece com o mínimo em aberto. */
+  completaOMinimoOpcao?: string | null;
   nome: string | null;
   pagamento: PagamentoDoCarrinho | null;
   pagamentoServe: boolean;
@@ -790,6 +794,24 @@ export type EstadoDaConducao = {
 };
 
 const OFERTA = { bebida: 'uma bebida', sobremesa: 'uma sobremesa', porcao: 'uma porção' } as const;
+
+/** Um produto do cardápio como a escolha do item que completa o mínimo lê. */
+export type ProdutoParaOMinimo = { nome: string; precoVenda: unknown; esgotado?: boolean; destaque?: boolean; papel: 'bebida' | 'sobremesa' | 'porcao' | null };
+
+/**
+ * O ITEM QUE COMPLETA O MÍNIMO DA ENTREGA (B10 da 13ª e da 14ª rodadas da avaliação, 04/12/2026: "quero só uma coca pra entregar" e o
+ * atendente repetiu a regra sem sugerir nada, mesmo com a instrução da .f69 — ele não buscou o item). O Regem escolhe: dos produtos à
+ * venda que SOZINHOS cobrem o que falta, primeiro uma porção ou sobremesa, depois qualquer um; o mais barato; o destaque desempata.
+ * Nenhum cobre sozinho (ou não falta nada): null — o atendente diz quanto falta.
+ */
+export function itemQueCompletaOMinimo(produtos: ProdutoParaOMinimo[], faltaCent: number): { nome: string; preco: number } | null {
+  if (!(faltaCent > 0)) return null;
+  const cent = (p: ProdutoParaOMinimo) => Math.round((Number(p.precoVenda) || 0) * 100);
+  const servem = produtos.filter((p) => !p.esgotado && cent(p) >= faltaCent);
+  const maisBarato = (lista: ProdutoParaOMinimo[]) => [...lista].sort((a, b) => cent(a) - cent(b) || Number(!!b.destaque) - Number(!!a.destaque))[0];
+  const p = maisBarato(servem.filter((x) => x.papel === 'porcao' || x.papel === 'sobremesa')) ?? maisBarato(servem);
+  return p ? { nome: String(p.nome), preco: cent(p) / 100 } : null;
+}
 
 /**
  * O que ainda falta, na ORDEM em que o robô pergunta (o primeiro é a próxima pergunta). Pedido do dono (31/10/2026):
@@ -830,14 +852,24 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
   const itensProntos = e.linhas.length > 0 && e.linhas.every((l) => !l.faltaEscolher.length && !l.extrasPendentes);
   // Mesmo com a entrega já dita (o cliente falou o endereço logo de cara), o "mais alguma coisa?" vem antes de fechar.
   if (itensProntos && !e.itensFechados) {
-    const oferta = e.sugestao?.opcoes.length ? e.sugestao : null;
+    // B10 da 15ª rodada (04/12/2026): o texto sugeria o X-Salada para completar o mínimo da entrega e as opções ofereciam a Batata de
+    // R$ 9,90, que não cobria os R$ 14,00 que faltavam. Com o mínimo em aberto (entrega, ou o tipo ainda não dito com a entrega
+    // aberta) e um item que o completa, ele é a oferta — no lugar da sugestão do fim dos itens.
+    const faltaDoMinimo = e.pedidoMinimo != null && e.pedidoMinimo > 0 && e.subtotal < e.pedidoMinimo ? e.pedidoMinimo - e.subtotal : 0;
+    const completa = faltaDoMinimo > 0 && e.tipo !== 'retirada' && e.completaOMinimoOpcao && e.completaOMinimo ? e.completaOMinimoOpcao : null;
+    const oferta = !completa && e.sugestao?.opcoes.length ? e.sugestao : null;
     const troca = e.trocaPorTrio ?? null;
     const ofereca = [troca ? 'trocar o lanche pelo trio' : '', oferta ? OFERTA[oferta.papel] : ''].filter(Boolean).join(' e ');
     const tituloDaTroca = troca ? troca.opcao.split(' — ')[0] : '';
+    const semRetirada = !e.tiposAbertos.includes('retirada') ? '' : ' (a retirada não tem mínimo)';
     f.push({
       campo: 'mais_algo',
-      pergunta: ofereca ? `Pergunte se quer mais alguma coisa e ofereça ${ofereca}, uma vez só.` : 'Pergunte se quer mais alguma coisa.',
-      opcoes: [...(troca ? [troca.opcao] : []), ...(oferta?.opcoes ?? []).slice(0, troca ? 2 : 3), 'Não, só isso'],
+      pergunta: completa
+        ? `Pergunte se quer mais alguma coisa. Para a entrega faltam ${reais(faltaDoMinimo)} do pedido mínimo${semRetirada}: ofereça este item, que completa o valor — ${e.completaOMinimo}${troca ? ', e trocar o lanche pelo trio' : ''}, uma vez só.`
+        : ofereca
+          ? `Pergunte se quer mais alguma coisa e ofereça ${ofereca}, uma vez só.`
+          : 'Pergunte se quer mais alguma coisa.',
+      opcoes: [...(troca ? [troca.opcao] : []), ...(completa ? [completa] : (oferta?.opcoes ?? []).slice(0, troca ? 2 : 3)), 'Não, só isso'],
       comoResponder:
         (troca ? `"${tituloDaTroca}": mexer_no_pedido com acao = trocar_pelo_trio e linha = ${troca.linha}; ` : '') +
         'outro produto: mexer_no_pedido com acao = adicionar; "Não, só isso": mexer_no_pedido com acao = fechar',
@@ -891,7 +923,9 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
     if (e.tipo === 'entrega' && e.pedidoMinimo != null && e.pedidoMinimo > 0 && e.subtotal < e.pedidoMinimo && e.linhas.length)
       f.push({
         campo: 'minimo',
-        pergunta: `O pedido mínimo para entrega é ${reais(e.pedidoMinimo)} em itens (faltam ${reais(e.pedidoMinimo - e.subtotal)}).`,
+        pergunta:
+          `O pedido mínimo para entrega é ${reais(e.pedidoMinimo)} em itens (faltam ${reais(e.pedidoMinimo - e.subtotal)}).` +
+          (e.completaOMinimo ? ` Sugira este item, que completa o valor: ${e.completaOMinimo}.` : ''),
         comoResponder: 'mais itens: mexer_no_pedido com acao = adicionar; ou definir_entrega com tipo = retirada',
       });
   }

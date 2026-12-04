@@ -15,6 +15,8 @@ import { AuthUser } from '../../auth/auth-user';
 import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { custoMedioDaSaida } from '../../common/custo-loja';
+import { exigirLojaParaLancar } from '../../common/loja-lancamento';
+import { travarInsumos } from '../../common/trava-do-insumo';
 import type { Periodo } from '../../common/periodo';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
 import { normalizarMotivo } from './motivos';
@@ -44,6 +46,12 @@ export class DesperdicioService {
   ) {
     const db: any = txExterna ?? this.db;
     const unidadeRegistro = atual ?? dto.unidadeId ?? null;
+    // A loja que vem no CORPO (a da etiqueta; a tela usa a do topo) se confere na empresa antes de qualquer gravação (V86,
+    // EST-R1-48) — nunca gravada crua no registro e no movimento.
+    if (!atual && dto.unidadeId) {
+      const r: any = await db.execute(sql`select 1 from unidade where id = ${dto.unidadeId} and tenant_id = ${tenantId}`);
+      if (!(r.rows ?? r).length) throw new BadRequestException('Loja inválida para esta empresa.');
+    }
 
     // O ponto informado tem de ser um `ponto_baixa` DESTA empresa e desta loja (ou de
     // rede). O id vem do corpo porque é o próprio aparelho que se identifica — então é
@@ -69,7 +77,10 @@ export class DesperdicioService {
     };
     // A data escolhida na tela fica; sem ela, o DIA DA LOJA do registro (EST-R4-10, auditoria do Estoque, rodada 4): o
     // `hojeISO()` é o de São Paulo — às 23h30 de 31/12 em Manaus a perda e a saída do estoque iam para janeiro.
-    const dia: string = dto.data ?? (await diaDaLojaDoEstoque(db, tenantId, unidadeRegistro));
+    // O dia sai da loja do REGISTRO — na perda de insumo, a loja resolvida abaixo (EST-R1-48).
+    const diaDa = async (loja: string | null): Promise<string> => dto.data ?? (await diaDaLojaDoEstoque(db, tenantId, loja));
+    // A loja do registro: a do topo ou a do corpo; na perda de insumo, a resolvida abaixo. A repetição da intenção compara com ela.
+    let lojaDoRegistro: string | null = unidadeRegistro;
     // A MESMA perda repetida (EST-R2-10 da auditoria do Estoque, 29/11/2026): a tela manda a chave da intenção (uma por
     // gaveta aberta) e o registro nasce com o id dela. A resposta que se perdeu e volta pelo "Registrar" de novo devolve a
     // primeira perda — antes, os 3 kg do lote B reenviados viravam outra baixa de 3 kg, que o FEFO tirava do lote A. O id
@@ -91,7 +102,7 @@ export class DesperdicioService {
     const aPrimeira = async (x: any) => {
       const [p] = await x.select().from(desperdicio).where(and(eq(desperdicio.id, idDaPerda!), eq(desperdicio.tenantId, tenantId)));
       const mesmaQuantidade = (p?.quantidade == null ? null : Number(p.quantidade)) === (dto.quantidade == null ? null : Number(dto.quantidade));
-      const mesmaLoja = (p?.unidadeId ?? null) === ((atual ?? dto.unidadeId) ?? null);
+      const mesmaLoja = (p?.unidadeId ?? null) === lojaDoRegistro;
       const mesmoConteudo =
         !p ||
         (texto(p.descricao) === texto(dto.descricao) &&
@@ -118,6 +129,7 @@ export class DesperdicioService {
     // motivo 'desperdicio') ao custo médio, e é valorizado por custo_unitario.
     // Sem item, permanece apenas um log textual (comportamento antigo).
     if (!dto.itemId) {
+      const dia = await diaDa(unidadeRegistro);
       const [row] = await db
         .insert(desperdicio)
         .values({
@@ -149,6 +161,7 @@ export class DesperdicioService {
       .select({
         id: itemEstoque.id,
         unidadeMedida: itemEstoque.unidadeMedida,
+        unidadeId: itemEstoque.unidadeId,
       })
       .from(itemEstoque)
       .where(
@@ -163,17 +176,37 @@ export class DesperdicioService {
         ),
       );
     if (!item) throw new NotFoundException('Item de estoque não encontrado.');
-    // Custo médio DA LOJA do registro (mig 257): a perda da loja B vale pelo custo da B.
-    const custoMedio = await custoMedioDaSaida(db, tenantId, item.id, atual ?? dto.unidadeId ?? null);
+    // A LOJA DA PERDA DE INSUMO (EST-R1-48, auditoria do Estoque, prompt único): em "Todas as lojas" (sem loja no topo) a perda do
+    // insumo COMPARTILHADO nascia sem loja — o registro e o movimento sem unidade, e o consumo do lote, sem filtro, tirava do lote
+    // exclusivo de OUTRA loja (o que vencia primeiro). Agora: a do topo; sem ela, a do corpo (a da etiqueta), a do LOTE escolhido (a
+    // perda da etiqueta "da rede" daquele lote — EST-F-02: o pote está numa loja) ou a do insumo exclusivo de uma loja; com nenhuma,
+    // recusa se a empresa tem mais de uma loja (400 com o motivo, antes de gravar — V86; uma loja só é ela: o gatilho da mig 253 grava
+    // a única). A MESMA loja vai ao registro, ao movimento (explícita) e, pelo movimento, ao lote.
+    let lojaDoLote: string | null = null;
+    if (!unidadeRegistro && dto.loteId) {
+      const rl: any = await db.execute(
+        sql`select unidade_id from lote where id = ${dto.loteId} and tenant_id = ${tenantId} and item_id = ${item.id} and deleted_at is null`,
+      );
+      lojaDoLote = (rl.rows ?? rl)[0]?.unidade_id ?? null;
+    }
+    const loja = await exigirLojaParaLancar(db, tenantId, unidadeRegistro ?? lojaDoLote ?? item.unidadeId ?? null);
+    lojaDoRegistro = loja;
+    const dia = await diaDa(loja);
 
     let repetida = false;
     const corpo = async (tx: any) => {
+      // Custo médio DA LOJA do registro (mig 257): a perda da loja B vale pelo custo da B. Lido com o insumo TRAVADO, na transação
+      // que grava (EST-R1-35, auditoria do Estoque, prompt único — V114): lido antes e fora dela, a entrada de 10 kg a R$ 20 confirmada
+      // no meio deixava a perda de 2 kg pelo custo de antes (R$ 20 em vez de R$ 30, com o custo médio já em R$ 15). A trava põe a perda
+      // na fila de quem lê-e-grava o mesmo insumo (a entrada, a contagem) e não segura a venda; vale também na transação de fora.
+      await travarInsumos(tx, tenantId, [item.id]);
+      const custoMedio = await custoMedioDaSaida(tx, tenantId, item.id, loja);
       const [row] = await tx
         .insert(desperdicio)
         .values({
           ...comId,
           tenantId,
-          unidadeId: atual ?? dto.unidadeId,
+          unidadeId: loja ?? undefined,
           setorId: dto.setorId,
           colaboradorId: dto.colaboradorId,
           descricao: dto.descricao,
@@ -198,6 +231,8 @@ export class DesperdicioService {
         .insert(movimentoEstoque)
         .values({
           tenantId,
+          // A loja da perda, explícita: o gatilho só a adivinha pela origem — e o consumo do lote filtra pela loja do movimento.
+          unidadeId: loja ?? undefined,
           itemId: dto.itemId!,
           tipo: 'saida',
           quantidade: String(dto.quantidade),

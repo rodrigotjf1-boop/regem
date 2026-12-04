@@ -5,7 +5,6 @@ import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 import {
-  ABERTURA_PADRAO,
   OPCOES_DA_ABERTURA,
   ROTULO_DO_CAMPO,
   ROTULO_DO_VALOR,
@@ -62,13 +61,19 @@ const BLOCOS: { titulo: string; nota: string; campos: { c: CampoDaAbertura; larg
   },
 ];
 
+// A opção sem marca: ninguém escolheu aqui, e a tela do KDS usa a do aparelho (nada vai ao salvar).
+const SEM_ESCOLHA = 'Sem escolha aqui: cada aparelho usa o que estiver nele.';
+
 const opcoesDe = (c: CampoDaAbertura) =>
   (OPCOES_DA_ABERTURA[c] as readonly string[]).map((v) => ({ v, rotulo: (ROTULO_DO_VALOR[c] as Record<string, string>)[v] }));
 
 /**
  * "Como o KDS … abre" (Configurações › Produção & KDS › Telas de KDS; pedido do dono, 02/12/2026). Larga e em blocos, cada
- * opção com o texto da própria tela do KDS. Salvar manda só o que mudou (o servidor soma ao que estava); a primeira vez,
- * tudo. "Deixar o aparelho escolher" apaga a configuração — a tela volta a abrir como cada aparelho guardou.
+ * opção com o texto da própria tela do KDS. Salvar manda SÓ o que a pessoa escolheu ou mudou (o servidor soma ao que estava),
+ * também na primeira vez: a opção que ninguém escolheu fica sem marca ("cada aparelho usa o dele") e não vai — antes a gaveta
+ * partia dos padrões da tela e a primeira gravação levava todos, e o KDS do delivery passou a abrir em "Balcão / Salão" quando
+ * o dono só mudou a etapa (ERR-1301). "Deixar o aparelho escolher" apaga a configuração — a tela volta a abrir como cada
+ * aparelho guardou.
  */
 export function GavetaAberturaKds({
   tela,
@@ -86,10 +91,10 @@ export function GavetaAberturaKds({
   const formId = useId();
   const campos = camposDoTipo(tela.escopo);
   const salva = soAsEscolhas(tela.abertura);
-  // Sem configuração, a gaveta parte dos padrões da própria tela do KDS (o que ela faz hoje sem ninguém escolher).
+  // A gaveta parte do que está SALVO; a opção que ninguém escolheu fica sem marca (a tela do KDS usa a do aparelho — ERR-1301).
   const inicial = useMemo<AberturaEscolhida>(() => {
     const r: Record<string, unknown> = {};
-    for (const c of campos) r[c] = (salva as any)[c] ?? (ABERTURA_PADRAO as any)[c];
+    for (const c of campos) if ((salva as any)[c] !== undefined) r[c] = (salva as any)[c];
     return r as AberturaEscolhida;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tela.id]);
@@ -98,8 +103,11 @@ export function GavetaAberturaKds({
   const [erro, setErro] = useState('');
   const [confirmarLimpar, setConfirmarLimpar] = useState(false);
 
-  const mudadas = campos.filter((c) => escolhas[c] !== (tela.abertura ? (salva as any)[c] : undefined));
-  const pendentes = tela.abertura ? mudadas.length : campos.length;
+  // Só o que a pessoa escolheu ou mudou em relação ao salvo — a opção sem marca nunca conta nem vai.
+  const mudadas = campos.filter((c) => escolhas[c] !== undefined && escolhas[c] !== (salva as any)[c]);
+  const pendentes = mudadas.length;
+  const semEscolha = campos.filter((c) => escolhas[c] === undefined);
+  const resumo = resumoDaAbertura(tela.escopo, { ...escolhas, em: '', por: null });
   const esconde = oQueOFiltroEsconde(escolhas);
   const mudar = (c: CampoDaAbertura, v: string) => setEscolhas((e) => ({ ...e, [c]: v }));
 
@@ -109,9 +117,9 @@ export function GavetaAberturaKds({
     setErro('');
     setSalvando(true);
     try {
-      // Na primeira vez vão todas; depois, só as que mudaram (outra pessoa pode estar salvando outra opção — V82).
+      // Só as que mudaram, também na primeira vez (outra pessoa pode estar salvando outra opção — V82; a sem marca é do aparelho).
       const corpo: Record<string, unknown> = {};
-      for (const c of tela.abertura ? mudadas : campos) corpo[c] = escolhas[c];
+      for (const c of mudadas) corpo[c] = escolhas[c];
       const r = await api.salvarKdsAbertura(tela.id, corpo as AberturaEscolhida);
       toast.success(`Salvo. O KDS ${tela.nome} passa a abrir assim; se estiver ligado, muda em instantes.`);
       aoSalvar(r.abertura);
@@ -145,11 +153,11 @@ export function GavetaAberturaKds({
       rodape={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className={`text-sm ${texto2}`} role="status">
-            {tela.abertura
-              ? pendentes
-                ? `${pendentes} ${pendentes === 1 ? 'alteração ainda não salva' : 'alterações ainda não salvas'}`
-                : 'Sem alterações'
-              : 'Ainda não configurado'}
+            {pendentes
+              ? `${pendentes} ${pendentes === 1 ? 'alteração ainda não salva' : 'alterações ainda não salvas'}`
+              : tela.abertura
+                ? 'Sem alterações'
+                : 'Ainda não configurado'}
           </span>
           <div className="flex flex-wrap justify-end gap-2">
             {tela.abertura && (
@@ -202,7 +210,7 @@ export function GavetaAberturaKds({
                     key={c}
                     nome={`${formId}-${c}`}
                     rotulo={ROTULO_DO_CAMPO[c]}
-                    ajuda={AJUDA[c]}
+                    ajuda={escolhas[c] === undefined ? `${AJUDA[c] ? `${AJUDA[c]} ` : ''}${SEM_ESCOLHA}` : AJUDA[c]}
                     opcoes={opcoesDe(c)}
                     valor={escolhas[c] as string | undefined}
                     aoMudar={(v) => mudar(c, v)}
@@ -224,7 +232,8 @@ export function GavetaAberturaKds({
 
         <div className="rounded-lg border border-dashed border-border px-4 py-3 text-sm">
           <p>
-            <b>Abre assim:</b> {resumoDaAbertura(tela.escopo, { ...escolhas, em: '', por: null })}
+            <b>Abre assim:</b> {resumo || 'como cada aparelho escolher'}
+            {resumo && semEscolha.length > 0 ? ' · o resto, como cada aparelho escolher' : ''}
           </p>
           <p className={`mt-1 ${texto2}`}>
             Também é deste KDS, em outros lugares: os produtos e o lugar no fluxo e os avisos da tela (no ⚙ da própria tela do KDS), a ordem

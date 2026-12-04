@@ -11,7 +11,7 @@ import { entitlement, fichaIngrediente, fichaTecnica, itemConversao, itemEstoque
 import { MODULO_MESMA_EMBALAGEM } from '../../common/embalagem-da-ficha';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { arredondarEstoque, arredondarInformado, CASAS_INFORMADO, chaveUnidade, fatorParaEstoque, type Conversao } from '../../common/conversao-unidade';
+import { arredondarEstoque, arredondarInformado, CASAS_INFORMADO, chaveUnidade, fatorParaEstoque, porcaoNoRendimento, type Conversao } from '../../common/conversao-unidade';
 import { conferirConversoes, unidadeOuPadrao } from '../estoque/unidades';
 import {
   custoDaLinhaDaFicha,
@@ -44,6 +44,23 @@ function conferirRendimento(v: unknown): string {
   if (Math.round(n * 1000) / 1000 <= 0) throw new BadRequestException('O rendimento é pequeno demais: use ao menos 0,001.');
   return String(n);
 }
+// A PORÇÃO como vai para o banco (EST-R1-36 da auditoria do Estoque): a ordem de produção em porções multiplica pela porção NA
+// UNIDADE DO RENDIMENTO (`porcaoNoRendimento`). Antes a API gravava "100 g" numa ficha que rende 1 kg sem conferir nada e a ordem
+// de uma porção movimentava 100 kg. Tamanho vazio ou 0 = sem porção; negativo, 400; unidade da lista (vazia = a do rendimento) e
+// que se converta na do rendimento (medida fixa ou conversão do rendimento), senão 400 — antes de gravar qualquer coisa.
+function conferirPorcao(tamanho: unknown, unidade: unknown, rende: Rendimento): { porcaoTamanho: string | null; porcaoUnidade: string | null } {
+  const n = Number(tamanho);
+  if (tamanho != null && (!Number.isFinite(n) || n < 0))
+    throw new BadRequestException('Tamanho da porção: informe um número maior que zero (ou deixe vazio para a ficha sem porção).');
+  const porcaoUnidade = unidade == null || String(unidade).trim() === '' ? null : unidadeOuPadrao(unidade, 'Unidade da porção');
+  const porcaoTamanho = tamanho == null || n === 0 ? null : String(n);
+  if (porcaoTamanho && porcaoNoRendimento(porcaoTamanho, porcaoUnidade, rende.unidade, rende.conversoes) == null)
+    throw new BadRequestException(
+      `A porção de ${n} ${porcaoUnidade} não se converte em ${rende.unidade}, a unidade em que a ficha rende. Use a mesma medida ` +
+        '(kg e grama, litro e ml) ou cadastre a conversão do rendimento.',
+    );
+  return { porcaoTamanho, porcaoUnidade };
+}
 // custoTotal já resolvido (recursivo, com sub-fichas) → deriva porção, CMV, preço.
 function computar(f: any, custoTotal: number) {
   const rendimento = Number(f.rendimento) || 1;
@@ -74,8 +91,10 @@ function computar(f: any, custoTotal: number) {
 
 // Custo/CMV nos dois contextos: balcão (padrão, mantém os nomes atuais; ingredientes + embalagem
 // do balcão) e delivery (ingredientes + embalagem do delivery). `temCustoDelivery` = os dois custos
-// diferem (a UI mostra os dois valores quando true).
-function computarDois(f: any, custoBalcao: number, custoDelivery: number) {
+// diferem (a UI mostra os dois valores quando true). `custoPorcaoInsumos` = só os ingredientes (EST-R1-39): a ficha que usa esta
+// como sub-receita soma, na tela, o custo dela em CADA venda — o do balcão, o do delivery e o só dos ingredientes, como o
+// `custoTotalFicha` desce na sub-receita com o mesmo canal (`lib/embalagem-da-ficha.ts › custoDaSubReceitaNoCanal`).
+function computarDois(f: any, custoBalcao: number, custoDelivery: number, custoInsumos: number) {
   const balcao = computar(f, custoBalcao);
   const deliv = computar(f, custoDelivery);
   return {
@@ -84,6 +103,7 @@ function computarDois(f: any, custoBalcao: number, custoDelivery: number) {
     custoPorcaoDelivery: deliv.custoPorcao,
     cmvDelivery: deliv.cmv,
     margemDelivery: deliv.margem,
+    custoPorcaoInsumos: computar(f, custoInsumos).custoPorcao,
     temCustoDelivery: Math.abs(custoDelivery - custoBalcao) > 0.0001,
   };
 }
@@ -156,6 +176,7 @@ export class FichasService {
     // e uma recusa das linhas (sub-ficha de outra empresa, unidade sem conversão) deixava uma ficha vazia gravada.
     const rendimentoUnidade = dto.rendimentoUnidade === undefined ? undefined : unidadeOuPadrao(dto.rendimentoUnidade, 'Unidade do rendimento', 'porção');
     const conversoes = conferirConversoes(dto.conversoes) ?? [];
+    const porcao = conferirPorcao(dto.porcaoTamanho, dto.porcaoUnidade, rendeEm({ rendimentoUnidade, conversoes }));
     let linhas: CreateIngredienteDto[] = [];
     // Sub-fichas devem existir no tenant (ficha nova não pode fechar ciclo).
     const subs = (dto.ingredientes ?? []).map((i) => i.subFichaId).filter((x): x is string => !!x);
@@ -182,8 +203,8 @@ export class FichasService {
           categoria: dto.categoria ?? 'base',
           rendimento: dto.rendimento != null ? conferirRendimento(dto.rendimento) : '1',
           rendimentoUnidade,
-          porcaoTamanho: dto.porcaoTamanho != null ? String(dto.porcaoTamanho) : undefined,
-          porcaoUnidade: dto.porcaoUnidade,
+          porcaoTamanho: porcao.porcaoTamanho ?? undefined,
+          porcaoUnidade: porcao.porcaoUnidade ?? undefined,
           validade: dto.validade,
           precoVenda: dto.precoVenda != null ? String(dto.precoVenda) : undefined,
           metaCmv: dto.metaCmv != null ? String(dto.metaCmv) : undefined,
@@ -370,7 +391,7 @@ export class FichasService {
         ingredientes: fi,
         // Os produtos do estoque que esta ficha PRODUZ (feitos na loja — mig 314).
         produtosFeitos: feitos.filter((p) => p.fichaId === f.id).map((p) => ({ id: p.itemId, nome: p.nome })),
-        ...computarDois(f, custoBalcao, custoDelivery),
+        ...computarDois(f, custoBalcao, custoDelivery, custoTotalFicha(f.id, mapa, 'nenhum', mesmaEmbalagem)),
       };
     });
   }
@@ -388,7 +409,7 @@ export class FichasService {
       ...f,
       ingredientes: await this.enriquecer(tenantId, fi, nome, mapa, fichaDoItem, fichas, custoMedio),
       produtosFeitos: feitos.filter((p) => p.fichaId === id).map((p) => ({ id: p.itemId, nome: p.nome })),
-      ...computarDois(f, custoBalcao, custoDelivery),
+      ...computarDois(f, custoBalcao, custoDelivery, custoTotalFicha(id, mapa, 'nenhum', mesmaEmbalagem)),
     };
   }
 
@@ -405,10 +426,9 @@ export class FichasService {
     if (dto.rendimento !== undefined) patch.rendimento = conferirRendimento(dto.rendimento);
     if (dto.rendimentoUnidade !== undefined)
       patch.rendimentoUnidade = unidadeOuPadrao(dto.rendimentoUnidade, 'Unidade do rendimento', 'porção');
-    // Tamanho da porção (mig 130): converte porções (un) ↔ rendimento na ordem de produção.
-    if (dto.porcaoTamanho !== undefined)
-      patch.porcaoTamanho = dto.porcaoTamanho != null ? String(dto.porcaoTamanho) : null;
-    if (dto.porcaoUnidade !== undefined) patch.porcaoUnidade = dto.porcaoUnidade || null;
+    // Tamanho da porção (mig 130): converte porções ↔ rendimento na ordem de produção. Conferido na transação, contra a unidade
+    // do rendimento que vai valer (EST-R1-36) — ausente mantém; `null` tira.
+    const mexeNaPorcao = dto.porcaoTamanho !== undefined || dto.porcaoUnidade !== undefined;
     if (dto.validade !== undefined) patch.validade = dto.validade;
     if (dto.precoVenda !== undefined)
       patch.precoVenda = dto.precoVenda != null ? String(dto.precoVenda) : null;
@@ -448,8 +468,24 @@ export class FichasService {
     // resultado da outra.
     const subReceitasAjustadas = await this.db.transaction(async (tx) => {
       if (dto.ingredientes) await this.travarEstrutura(tx, tenantId);
-      const [antes] = await tx.select(colunas).from(fichaTecnica).where(doRegistro).for('update');
+      const [antes] = await tx
+        .select({ ...colunas, porcaoTamanho: fichaTecnica.porcaoTamanho, porcaoUnidade: fichaTecnica.porcaoUnidade })
+        .from(fichaTecnica)
+        .where(doRegistro)
+        .for('update');
       if (!antes) throw new NotFoundException('Ficha não encontrada');
+      if (mexeNaPorcao)
+        Object.assign(
+          patch,
+          conferirPorcao(
+            dto.porcaoTamanho !== undefined ? dto.porcaoTamanho : antes.porcaoTamanho,
+            dto.porcaoUnidade !== undefined ? dto.porcaoUnidade : antes.porcaoUnidade,
+            rendeEm({
+              rendimentoUnidade: patch.rendimentoUnidade ?? antes.rendimentoUnidade,
+              conversoes: patch.conversoes ?? antes.conversoes,
+            }),
+          ),
+        );
       await conferirEstrutura(tx);
       if (dto.ingredientes) linhas = await this.linhasParaGravar(tenantId, dto.ingredientes);
       let ajustadas = 0;

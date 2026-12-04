@@ -68,12 +68,15 @@ export function avisoDaLeituraDosApps(naoLido: OsTresApps, jaLido: OsTresApps): 
  *  • `lendo` (ainda sem resposta), `nao_lido` (falhou: "Tentar de novo"), `recusado` (403/404);
  *  • com a situação: `conectado`, `confirmar` (a loja recém-vinculada a confirmar) ou `conectar`.
  * `desatualizado`: há situação, mas a última releitura falhou (a tela mostra a última leitura com o aviso).
+ * A RECUSA (403/404) vence a situação guardada (INT-R1-54 da rodada 2): depois de um 200, a releitura recusada deixava o
+ * "Conectado" (ou o "Conectar") de antes como atual — a situação de quem não pode mais ler não vale; as ações somem.
  */
 export function cartaoDa99(status: any, falha: { recusada: boolean } | null): {
   mostra: 'lendo' | 'nao_lido' | 'recusado' | 'conectado' | 'confirmar' | 'conectar';
   desatualizado: boolean;
 } {
-  if (!status) return { mostra: !falha ? 'lendo' : falha.recusada ? 'recusado' : 'nao_lido', desatualizado: false };
+  if (falha?.recusada) return { mostra: 'recusado', desatualizado: false };
+  if (!status) return { mostra: !falha ? 'lendo' : 'nao_lido', desatualizado: false };
   const mostra = status.conectado ? 'conectado' : status.pendingBind ? 'confirmar' : 'conectar';
   return { mostra, desatualizado: !!falha && !falha.recusada };
 }

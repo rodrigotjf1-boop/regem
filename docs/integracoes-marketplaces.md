@@ -78,6 +78,9 @@ plataforma). Só ampliar os campos por canal se precisar (ex.: `clientId`,
 
 ### 3.1 Open Delivery — cobre **Cardápio Web** (e outros que adotam o padrão) ⭐
 
+> Pesquisa de origem. O motor Open Delivery e o Delivery Direto saíram do Regem em 04/12/2026 — ver a nota em
+> "🟢 Open Delivery (Cardápio Web)", na seção de homologação. O Cardápio Web usa o conector próprio.
+
 **O que é:** padrão **aberto e gratuito da Abrasel** (spec v1.7+, open source)
 que padroniza catálogo, pedidos, logística e conciliação entre restaurantes,
 sistemas de gestão e marketplaces. **Uma implementação → vários marketplaces**
@@ -196,7 +199,7 @@ comercial, não só código).
         pedido tem `canal`+`externalId`, chama a API da plataforma).
   - [ ] Migration só se precisar de campos extras em `integracao` (hoje já tem
         merchantId/clientId/clientSecret/token/config — provavelmente suficiente).
-- [ ] **Fase 1** — `integracoes/open-delivery/` (adapter + endpoints).
+- [x] **Fase 1** — `integracoes/open-delivery/` (adapter + endpoints) — feita e **removida em 04/12/2026** (sem loja usando).
 - [ ] **Fase 2** — `integracoes/ifood/` (+ processo de homologação).
 - [ ] **Fase 3/4** — `integracoes/anota/`, `integracoes/99food/`.
 - [ ] Catálogo: reusar `produto.codigo` (SKU) como `externalCode` em todas.
@@ -231,33 +234,13 @@ adesão ou homologação, bastando implementar a partir da documentação"**. H�
 **"Portal de Aderentes"** opcional (só para usar o **selo/marca**). Cada
 marketplace (ex.: Cardápio Web) apenas fornece **credenciais** e uma loja de teste.
 
-#### Provedores e versões aceitos no Regem (decisão do dono, recomendada, auditoria de Integrações R1 — 29/11/2026)
-O motor é um só (`integracoes/open-delivery/`), mas cada provedor implementa o padrão do seu jeito. Vale só o que está
-nesta matriz; o resto não se liga sem conferir com um pedido de teste do provedor.
-
-| Provedor | Contrato | Na loja | Situação |
-|---|---|---|---|
-| Delivery Direto | Open Delivery 1.0 (base `.../open-delivery-api/v1`) | Delivery › Configurações › Integrações (único canal Open Delivery que a loja liga) | Implementado com o contrato público; **sem pedido real** até 29/11/2026 (nenhuma loja ligada) |
-| Open Delivery genérico (`open_delivery`) | — | Não aparece para a loja | Fora: o código aceita, mas ninguém liga sem passar pela matriz |
-| Cardápio Web | API própria (`/api/partner/v1`) | Conector próprio (`integracoes/cardapio-web/`) | Não usa o motor Open Delivery |
-
-O que o motor faz com o contrato 1.0 (conferido no código e nos testes):
-
-| Assunto | Campo / rota do contrato | O que o Regem faz |
-|---|---|---|
-| Eventos | `GET /events:polling` (200 lista, 204 vazio) | Erro ou corpo sem lista = "não li" (conta falha, não segue vazio) |
-| Reconhecimento | `POST /events/acknowledgment`, corpo `[{ id: <eventId>, orderId, eventType }]`, sucesso 202 | Só o lote aceito conta; o resto volta no polling (INT-R1-11) |
-| Pedido novo | `CREATED` → `GET /orders/{id}` | Grava e confirma (`/orders/{id}/confirm`, sucesso 202). A obrigação de confirmar fica guardada na integração (`config.confirmacoesPendentes`) ANTES do reconhecimento e é repetida (30 s → 10 min) até o desfecho; da 2ª tentativa em diante (e no 422) o `lastEvent` do detalhe decide antes (CONFIRMED ou adiante = feito; CANCELLED = sai; 404 = sai com erro). Cada tentativa vai ao registro de envios do pedido (INT-R1-41) |
-| Item | `items[].specialInstructions` (e `options[].specialInstructions`) | Observação do item; `observation`/`observations` continuam aceitos (INT-R1-48) |
-| Cancelado pelo canal | `CANCELLED` | Desfaz a venda e estorna; sem ACK se falhar |
-| Outros eventos | `CONFIRMED`, `READY_FOR_PICKUP`, `DISPATCHED`, `PICKED_UP`, `DELIVERED` | Só reconhecidos (são ecos das ações da loja) — **a confirmar** com o provedor se algum nasce fora do Regem |
-| Pagamento | `payments.methods[]` com `prepaid`/`pending` | Pago só com saldo zero, em qualquer ordem (INT-R1-04) |
-| Taxas | `otherFees[]` tipo `DELIVERY_FEE` | Taxa de entrega (INT-R1-05) |
-| Horário | `schedule` (início/fim) do `SCHEDULED` | Agendamento do pedido (INT-R1-12) |
-| Ações da loja | `/dispatch`, `/requestCancellation` | Despacho e cancelamento. O cancelamento leva `reason`, `code` e `mode` (obrigatórios na spec; `mode` MANUAL no cancelamento do painel) e o `code` da lista oficial 1.1.1–1.7.1 pelo motivo escrito (não há `OTHER`; sem correspondência, `INTERNAL_DIFFICULTIES_OF_THE_RESTAURANT`); o resultado HTTP vai ao registro de envios (INT-R1-47). **A confirmar** com o Delivery Direto: a página dele mostra, por engano, a lista de veículos no `code` |
-
-Antes de ligar outro provedor: um pedido de teste por modalidade (entrega, retirada, agendado, pago online e na
-entrega, com taxa e sem), conferido contra esta matriz; o que mudar entra aqui.
+> **Removido em 04/12/2026 (pedido do dono).** O Regem não tem mais o motor Open Delivery
+> (`integracoes/open-delivery/`) nem o canal **Delivery Direto**, o único que o usava: nenhuma loja
+> estava ligada e a nuvem não tinha integração, pedido nem envio desses canais. O **Cardápio Web**
+> segue pelo conector próprio (`integracoes/cardapio-web/`, API `/api/partner/v1`), que nunca usou
+> o motor. O valor `open_delivery` continua só como nome de canal aceito na porta de integração
+> (`CANAIS_MARKETPLACE_INTEGRACAO`), para quem lança pedido de fora pela API. Um provedor Open Delivery
+> novo volta como trabalho novo, com um pedido de teste por modalidade conferido contra a spec dele.
 
 ### 🟡 99Food — onboarding (não homologação)
 Cadastro no developer portal → integrador gera **link de autorização** → lojista
@@ -285,6 +268,6 @@ portão é **aprovação de parceria**. Parte do ecossistema fala Open Delivery.
 - iFood — polling de eventos / acknowledgment / auth centralizada: https://developer.ifood.com.br/en-US/docs/guides/modules/events/polling-overview/ · https://developer.ifood.com.br/en-US/docs/guides/modules/authentication/centralized/
 - Open Delivery (Abrasel) — sobre e spec: https://www.opendelivery.com.br/sobre/ · https://abrasel-nacional.github.io/opendelivery/
 - Cardápio Web — Open Delivery: https://ajuda.cardapioweb.com/automacao/integracoes/open-delivery · https://suporte.machine.global/hc/pt-br/articles/31608831558427
-- Delivery Direto — Open Delivery API (referência de implementação): https://developers.deliverydireto.com.br/open-delivery-api/docs/
+- Delivery Direto — Open Delivery API (referência do motor removido em 04/12/2026): https://developers.deliverydireto.com.br/open-delivery-api/docs/
 - Anota AI — integrações/parceiros: https://anota.ai/home/integracoes/ · https://suporte.machine.global/hc/pt-br/articles/21967534666011
 - 99Food — developer portal e integração: https://developer-food.99app.com/ · https://rcky.com.br/blog/99food-integracao/

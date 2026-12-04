@@ -11,7 +11,6 @@ const _arquivos = {
   '99food': 'assets/canais/99food.png',
   'anotaai': 'assets/canais/anotaai.png',
   'cardapio_web': 'assets/canais/cardapio-web.png',
-  'delivery_direto': 'assets/canais/delivery-direto.png',
   'keeta': 'assets/canais/keeta.png',
   'rappi': 'assets/canais/rappi.jpg',
 };
@@ -25,7 +24,6 @@ const _rotulos = {
   'keeta': 'Keeta',
   'rappi': 'Rappi',
   '99food': '99Food',
-  'delivery_direto': 'Delivery Direto',
   'totem': 'Totem',
   'whatsapp': 'WhatsApp',
   'manual': 'Manual',

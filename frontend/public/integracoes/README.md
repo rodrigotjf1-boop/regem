@@ -10,7 +10,6 @@ Integrações** procura o arquivo por este nome exato; se não existir, cai num 
 |-----------------|-----------------------------|
 | iFood           | `ifood.png`                 |
 | 99Food          | `99food.png`                |
-| Delivery Direto | `delivery-direto.png`       |
 | Cardápio Web    | `cardapio-web.png`          |
 | Rappi           | `rappi.png`                 |
 | Anota Aí        | `anotaai.png`               |

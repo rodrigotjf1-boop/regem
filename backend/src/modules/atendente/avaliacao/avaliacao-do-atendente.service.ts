@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { ehServidorLocal } from '../../../common/modo';
-import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, SaidaDaAvaliacao, comColetorDaAvaliacao } from '../../../common/avaliacao-do-atendente';
+import { ID_DA_EMPRESA_DE_AVALIACAO, PHONE_ID_DA_AVALIACAO, SaidaDaAvaliacao, comColetorDaAvaliacao } from '../../../common/avaliacao-do-atendente';
 import { assinarConversa } from '../../../common/conversa-do-robo';
 import { FalhaDaIa, IaEmpresaService, PedidoDeIa, RespostaDaIa } from '../../ia/ia-empresa.service';
 import { UsoDaChamada, custoEstimadoUsd } from '../../ia/ia.regras';
@@ -33,8 +33,18 @@ import {
 } from './cliente-e-juiza';
 import { equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import { CasoParaComparar, compararRodadas, portaoDaVersao } from './comparacao';
-import { cardapioDaAvaliacao, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
-import { PedidoDoPreparo, prepararSituacao } from './preparos';
+import {
+  apagarBandeirasDaAvaliacao,
+  apagarVitrineEBeneficiosDaAvaliacao,
+  cadastrarBandeirasDaAvaliacao,
+  cadastrarVitrineEBeneficiosDaAvaliacao,
+  cardapioDaAvaliacao,
+  definirHorarioDaLoja,
+  garantirEmpresaDeAvaliacao,
+  gravarFalaDoCliente,
+  limparEmpresaDeAvaliacao,
+} from './empresa-de-avaliacao';
+import { PedidoDoPreparo, horarioDaSituacaoSozinha, prepararSituacao } from './preparos';
 import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -50,7 +60,8 @@ import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atende
 //  • Só na nuvem, só pelo botão (AV-1: cada rodada gasta a chave da DMS), uma de cada vez (o índice único).
 //  • Em segundo plano: a rota volta na hora e a tela acompanha pelo andamento gravado a cada situação. A rodada que ficou
 //    "rodando" porque o processo caiu vence pelo ÚLTIMO SINAL DE VIDA (`PRAZO_DA_RODADA_MIN`, a regra é UMA aqui — V80).
-//  • A loja fechada (B11) muda o horário da empresa inteira: essas situações conversam por último, sozinhas.
+//  • A loja fechada (B11) e só a retirada aberta (B17) mudam o horário da empresa inteira: essas situações conversam por último,
+//    sozinhas.
 
 export const RECURSO_DA_AVALIACAO_DO_ATENDENTE = 'atendente_avaliacao';
 /** Uma situação nunca leva 15 min (12 vezes de cada lado, ~5 min no pior caso medido do atendente). */
@@ -200,6 +211,23 @@ export class AvaliacaoDoAtendenteService {
   }
 
   private async executarAqui(id: string, situacoes: readonly SituacaoDaAvaliacao[]): Promise<void> {
+    // As formas com bandeiras existem só enquanto a rodada conversa (pedido do dono, 04/12/2026): saem no fim por QUALQUER
+    // caminho — preparo que falhou, gravação interrompida, fim normal. A rodada que morreu no meio (deploy) deixa as linhas até a
+    // próxima, que as cadastra de novo (mesmo id) e as apaga ao terminar.
+    // A vitrine (a promoção e o banner) e os benefícios (o cashback e a fidelidade) seguem a mesma regra (04/12/2026).
+    try {
+      await this.conversarARodada(id, situacoes);
+    } finally {
+      await apagarBandeirasDaAvaliacao(this.db).catch((e: any) =>
+        this.logger.error(`avaliação ${id}: as bandeiras da loja de avaliação não saíram — ${e?.message ?? e}`),
+      );
+      await apagarVitrineEBeneficiosDaAvaliacao(this.db).catch((e: any) =>
+        this.logger.error(`avaliação ${id}: a vitrine e os benefícios da loja de avaliação não saíram — ${e?.message ?? e}`),
+      );
+    }
+  }
+
+  private async conversarARodada(id: string, situacoes: readonly SituacaoDaAvaliacao[]): Promise<void> {
     let parar: string | null = null;
     try {
       await garantirEmpresaDeAvaliacao(this.db);
@@ -207,6 +235,8 @@ export class AvaliacaoDoAtendenteService {
       if (ficaram.length) this.logger.warn(`avaliação ${id}: a limpeza da rodada anterior deixou ${ficaram.map((f) => `${f.tabela} (${f.motivo})`).join(', ')}`);
       // A rodada que morreu no meio de uma situação da loja fechada deixou o horário "fechada hoje": toda rodada começa aberta.
       await definirHorarioDaLoja(this.db, 'aberta');
+      await cadastrarBandeirasDaAvaliacao(this.db);
+      await cadastrarVitrineEBeneficiosDaAvaliacao(this.db);
     } catch (e: any) {
       this.logger.error(`avaliação ${id}: a empresa de avaliação não ficou pronta — ${e?.message ?? e}`);
       await this.fechar(id, `a empresa de avaliação não ficou pronta: ${String(e?.message ?? e).slice(0, 160)}`);
@@ -218,8 +248,9 @@ export class AvaliacaoDoAtendenteService {
       if (!(await this.gravarCaso(id, casoFora(s)))) return void (await this.fechar(id, 'interrompida'));
     }
     const conversam = situacoes.filter((x) => !x.fora);
-    const juntas = conversam.filter((s) => s.preparo !== 'loja_fechada');
-    const sozinhas = conversam.filter((s) => s.preparo === 'loja_fechada');
+    // A loja fechada hoje (B11) e só a retirada aberta (B17) mudam o horário da loja inteira: conversam por último, sozinhas.
+    const juntas = conversam.filter((s) => !horarioDaSituacaoSozinha(s.preparo));
+    const sozinhas = conversam.filter((s) => horarioDaSituacaoSozinha(s.preparo));
     let proxima = 0;
     const trabalhar = async () => {
       while (!parar && proxima < juntas.length) {
@@ -230,7 +261,7 @@ export class AvaliacaoDoAtendenteService {
     await Promise.all(Array.from({ length: Math.min(EM_PARALELO, juntas.length) }, trabalhar));
     for (const s of sozinhas) {
       if (parar) break;
-      await definirHorarioDaLoja(this.db, 'fechada_hoje');
+      await definirHorarioDaLoja(this.db, horarioDaSituacaoSozinha(s.preparo)!);
       try {
         parar = await this.conversarEGravar(id, s, indice.get(s.id) ?? 0);
       } finally {
@@ -299,15 +330,16 @@ export class AvaliacaoDoAtendenteService {
     };
   }
 
-  /** A mensagem do cliente simulado como a entrada da Evolution monta (`evolution-entrada.service.ts`). */
+  /**
+   * A mensagem do cliente simulado como a entrada da API OFICIAL monta (`whatsapp-cloud.service.ts`, `processar` — pedido do dono,
+   * 04/12/2026: a avaliação pelo canal da loja real). Sem instância nem jid, como lá: a loja é achada pelo número.
+   */
   private mensagem(telefone: string, nome: string, texto: string, marca: string, cardapio: { token: string; nomePublico: string | null; aberto: boolean }) {
     return {
-      provedor: 'evolution' as const,
+      provedor: 'cloud' as const,
       tenantId: ID_DA_EMPRESA_DE_AVALIACAO,
       cardapioToken: cardapio.token,
-      phoneNumberId: null,
-      instancia: INSTANCIA_DA_AVALIACAO,
-      jid: `${telefone}@s.whatsapp.net`,
+      phoneNumberId: PHONE_ID_DA_AVALIACAO,
       loja: { nome: cardapio.nomePublico, aberto: cardapio.aberto },
       de: telefone,
       nome,
@@ -382,6 +414,10 @@ export class AvaliacaoDoAtendenteService {
     for (let vez = 1; vez <= TETO_DE_VEZES; vez++) {
       conversa.push({ de: 'cliente', texto: fala });
       const msg = this.mensagem(telefone, nome, fala, `aval-${rodadaId.slice(0, 8)}-${s.id}-${vez}`, cardapio);
+      // A entrada da API oficial grava a fala antes de tudo (os botões repetidos, a reação e o "digitando" leem dela).
+      await gravarFalaDoCliente(this.db, telefone, nome, fala, msg.mensagemId).catch((e: any) =>
+        falhas.push(`vez ${vez}: a fala do cliente não foi gravada na conversa (${String(e?.message ?? e).slice(0, 120)})`),
+      );
       await robo.anotarConfirmacao(msg).catch(() => false);
       const saidas: SaidaDaAvaliacao[] = [];
       const trilha = await comColetorDaAvaliacao(saidas, () => this.atendente.responder(msg, { pedir: pedirAtendente })).catch((e: any) => {
@@ -400,7 +436,8 @@ export class AvaliacaoDoAtendenteService {
         passou = true;
         break;
       }
-      if (vez === TETO_DE_VEZES) break;
+      // Na última vez o cliente ainda fala UMA vez, só para dizer se terminou (A5 da 16ª rodada, 04/12/2026: "Era só isso que eu
+      // queria saber" na 12ª fala, o atendente respondeu e a conversa contou como "chegou ao teto"). Se ele seguir, é o teto.
       try {
         const r = await pedirCliente({
           recurso: RECURSO_DA_AVALIACAO_DO_ATENDENTE,
@@ -416,6 +453,7 @@ export class AvaliacaoDoAtendenteService {
           terminou = true;
           break;
         }
+        if (vez === TETO_DE_VEZES) break;
         fala = proxima;
       } catch (e: any) {
         if (falha.motivo) return { caso: base({ resolveuMotivo: MOTIVO_DA_RODADA[falha.motivo] }), paraARodada: falha.motivo };

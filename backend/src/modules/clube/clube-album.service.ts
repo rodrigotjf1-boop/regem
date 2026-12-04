@@ -42,14 +42,26 @@ export class ClubeAlbumService {
     return l?.album_desde ? new Date(l.album_desde).toISOString() : null;
   }
 
-  /** Os meses (YYYY-MM, relógio da operação) que dão selo a este cliente agora. */
-  private async meses(executor: any, tenantId: string, clienteId: string, desde: string, validadeMeses: number, minimo: number): Promise<string[]> {
+  /**
+   * Os meses (YYYY-MM, relógio da operação) que dão selo a este cliente agora. Com `pedidoId`, só o mês DESSE pedido, se
+   * ele conta (PROMO-R1-23: a página do pedido usa a MESMA regra — V74).
+   */
+  private async meses(
+    executor: any,
+    tenantId: string,
+    clienteId: string,
+    desde: string,
+    validadeMeses: number,
+    minimo: number,
+    pedidoId?: string,
+  ): Promise<string[]> {
     const quando = 'coalesce(p.entregue_em, p.concluido_em)';
     const r = this.rows(
       await executor.execute(sql`
         select distinct to_char(${noFuso(quando)}, 'YYYY-MM') as mes
           from pedido_externo p
          where p.tenant_id = ${tenantId}::uuid and p.cliente_id = ${clienteId}::uuid
+           ${pedidoId ? sql`and p.id = ${pedidoId}::uuid` : sql``}
            and p.status in ('entregue', 'concluido') and ${sqlPedidoDoRegem('p.canal')} and p.total >= ${minimo}
            and ${sql.raw(quando)} >= greatest(
                  ${desde}::timestamptz,
@@ -136,20 +148,28 @@ export class ClubeAlbumService {
 
   /**
    * O selo na página do pedido (`/r/…`): o pedido deu selo? "Você ganhou o selo de novembro — 3 de 4". Só com o álbum
-   * ligado e o pedido entre os que contam.
+   * ligado e ESTE pedido entre os que contam — PROMO-R1-23: o pedido de R$ 5 no mês em que outro de R$ 40 deu o selo não
+   * diz "Você ganhou o selo" (o mínimo, o canal, a situação e as datas são os da conta dos selos, a mesma função).
    */
   async doPedido(token: unknown): Promise<{ tem: false } | { tem: true; mes: string; arte: string; selos: number; total: number; completo: boolean }> {
     const tk = String(token ?? '').replace(/[^a-z0-9]/gi, '');
     if (!tk) throw new NotFoundException('Pedido não encontrado.');
     const [ped] = this.rows(
       await this.db.execute(sql`
-        select p.tenant_id, p.cliente_id, to_char(${noFuso('coalesce(p.entregue_em, p.concluido_em)')}, 'YYYY-MM') as mes
+        select p.id, p.tenant_id, p.cliente_id
           from pedido_externo p where p.rastreio_token = ${tk} order by p.criado_em desc limit 1`),
     );
     if (!ped) throw new NotFoundException('Pedido não encontrado.');
-    if (!ped.cliente_id || !ped.mes) return { tem: false };
-    const album = await this.doCliente(String(ped.tenant_id), String(ped.cliente_id));
-    if (!album.ativo || !album.selos.some((s) => s.mes === ped.mes)) return { tem: false };
-    return { tem: true, mes: mesPorExtenso(ped.mes), arte: seloDoMes(ped.mes).arte, selos: album.tem, total: album.total, completo: album.completo };
+    if (!ped.cliente_id) return { tem: false };
+    const tenantId = String(ped.tenant_id);
+    const clienteId = String(ped.cliente_id);
+    const config = await this.clube.config(tenantId);
+    const desde = await this.desde(this.db, tenantId);
+    if (!config.albumAtivo || !desde) return { tem: false };
+    const [mes] = await this.meses(this.db, tenantId, clienteId, desde, config.albumValidadeMeses, config.minimo, String(ped.id));
+    if (!mes) return { tem: false };
+    const album = await this.doCliente(tenantId, clienteId);
+    if (!album.ativo || !album.selos.some((s) => s.mes === mes)) return { tem: false };
+    return { tem: true, mes: mesPorExtenso(mes), arte: seloDoMes(mes).arte, selos: album.tem, total: album.total, completo: album.completo };
   }
 }

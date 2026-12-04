@@ -686,8 +686,10 @@
   display: grid;
   gap: 1px;
   font-size: calc(16px * var(--esc));
-  font-weight: 600;
-  color: var(--k-ink);
+  /* Adicionais e observação em VERMELHO e NEGRITO (pedido do dono, 04/12/2026): o que muda o item salta aos olhos; o
+     nome do item segue na tinta. O tom é do tema (`destaque`, medido nos dois pelo check:kds). */
+  font-weight: 800;
+  color: var(--k-destaque);
   /* Adicionais, observação e detalhes do item em CAIXA ALTA (pedido do dono, 16/11/2026): a cozinha lê de longe. */
   text-transform: uppercase;
 }
@@ -699,10 +701,17 @@
   padding: 4px 8px;
   border-left: 4px solid currentColor;
   background: var(--k-panel-2);
+  color: var(--k-destaque);
   font-size: calc(16px * var(--esc));
   font-weight: 800;
   overflow-wrap: anywhere;
   text-transform: uppercase;
+}
+/* A etiqueta "OBS" acompanha: vermelha cheia, com o claro do cartão por cima. */
+.k-obs .k-tag.cheia {
+  background: var(--k-destaque);
+  border-color: var(--k-destaque);
+  color: var(--k-panel);
 }
 .k-mini {
   font-size: calc(15px * var(--esc));

@@ -1698,7 +1698,6 @@ export const CANAL_NA_TELA: Record<string, string> = {
   keeta: 'Keeta',
   rappi: 'Rappi',
   '99food': '99Food',
-  delivery_direto: 'Delivery Direto',
   totem: 'Totem',
   whatsapp: 'WhatsApp',
   manual: 'Manual',

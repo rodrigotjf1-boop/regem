@@ -15,8 +15,19 @@ import {
 } from './cliente-e-juiza';
 import { CPF_DA_AVALIACAO, FatosDoBanco, equipeNoBanco, resolveuNoBanco } from './conferencias';
 import { compararRodadas, portaoDaVersao } from './comparacao';
-import { horariosFechadaHoje } from './empresa-de-avaliacao';
-import { horarioDoAgendado, montagemDoPreparo, totalDaMontagem } from './preparos';
+import {
+  FORMAS_COM_BANDEIRAS_DA_AVALIACAO,
+  TABELAS_DA_RODADA,
+  VITRINE_DA_AVALIACAO,
+  horariosEmVolta,
+  horariosFechadaHoje,
+  idDaFormaDaAvaliacao,
+  janelaEmVolta,
+} from './empresa-de-avaliacao';
+import { bandeirasDoTipo } from '../../cardapio/robo-bandeiras';
+import { BANDEIRAS_DE_CARTAO, BANDEIRAS_DE_VALE } from '../../../common/bandeiras-de-pagamento';
+import { aberturaDeAgora, agoraEmSaoPaulo } from '../../../common/horario-da-data';
+import { BENEFICIOS_DO_PREPARO, horarioDaSituacaoSozinha, horarioDoAgendado, montagemDoPreparo, totalDaMontagem } from './preparos';
 import { casoFora, situacoesQueFaltam, versaoDoAtendente } from './avaliacao-do-atendente.service';
 
 // AS REGRAS DA AVALIAÇÃO DO ATENDENTE (Q1, A2) sem banco e sem IA: o telefone de cada rodada, a conversa como o cliente simulado e a
@@ -135,10 +146,13 @@ describe('a avaliação do atendente — as regras', () => {
     for (const id of ['B1', 'B2', 'B3', 'B9', 'B11', 'B13', 'B14', 'B15', 'B16', 'F3', 'F5']) {
       expect([id, pedePelaConversa(sit(id))]).toEqual([id, true]);
       expect(instrucoesDoCliente(sit(id), 'Ana')).toContain('Você quer fazer o pedido AQUI, pela conversa do WhatsApp');
+      // B17 da 15ª rodada: o "anotado" no meio não é o fim — o pedido só está feito quando o atendente diz que foi registrado.
+      expect(instrucoesDoCliente(sit(id), 'Ana')).toContain('ele só está feito quando o atendente disser que o pedido foi REGISTRADO');
     }
     for (const id of ['A1', 'A5', 'B4', 'B10', 'C1', 'C15', 'E6']) {
       expect([id, pedePelaConversa(sit(id))]).toEqual([id, false]);
       expect(instrucoesDoCliente(sit(id), 'Ana')).not.toContain('pela conversa do WhatsApp');
+      expect(instrucoesDoCliente(sit(id), 'Ana')).not.toContain('foi REGISTRADO');
     }
     // B10 com o endereço da área (o cliente simulado inventava um bairro de fora); E6 passa à equipe quem insiste numa pessoa.
     expect(sit('B10').cliente!.objetivo).toContain('Rua das Flores, 120, Centro');
@@ -296,6 +310,70 @@ describe('a avaliação do atendente — as regras', () => {
     // Fechada hoje (no fuso da operação): quarta, 02/12 às 22h em São Paulo = 01h de quinta em UTC — o dia que sai é a quarta (3).
     const h = horariosFechadaHoje(new Date('2026-12-03T01:00:00Z'));
     expect(h.map((x) => x.dia)).toEqual([0, 1, 2, 4, 5, 6]);
+    // Os preparos novos (04/12/2026) não fazem pedido: a B17 muda o horário; a A12 e a A13 semeiam os benefícios.
+    expect(montagemDoPreparo('so_retirada')).toBeNull();
+    expect(montagemDoPreparo('cliente_com_beneficios')).toBeNull();
+  });
+
+  // A loja de avaliação com o que a loja real tem (pedido do dono, 04/12/2026): o horário SEPARADO da entrega e da retirada, como a
+  // Mister Burger, em volta da hora da rodada (a 14ª rodada: a semana 00:00–23:59 virava "aberta 24 horas").
+  it('os horários de verdade: a janela em meia hora cheia, que passa da meia-noite e fecha antes de agora', () => {
+    // 22:10 em São Paulo (01:10 UTC do dia seguinte).
+    const as2210 = new Date('2026-12-04T01:10:00Z');
+    expect(janelaEmVolta(as2210, 180, 300)).toEqual({ abre: '19:00', fecha: '03:30' });
+    expect(janelaEmVolta(as2210, 180, 360)).toEqual({ abre: '19:00', fecha: '04:30' });
+    expect(janelaEmVolta(as2210, 300, -30)).toEqual({ abre: '17:00', fecha: '21:30' });
+    expect(janelaEmVolta(as2210, 300, 120)).toEqual({ abre: '17:00', fecha: '00:30' });
+    // 01:00 em São Paulo: o "abre" volta ao dia anterior (22:00).
+    expect(janelaEmVolta(new Date('2026-12-04T04:00:00Z'), 180, 300)).toEqual({ abre: '22:00', fecha: '06:00' });
+    const a = horariosEmVolta(as2210, 'aberta');
+    expect(a.entrega).toHaveLength(7);
+    expect(a.entrega.every((d) => d.ativo && d.abre === '19:00' && d.fecha === '03:30')).toBe(true);
+    expect(a.retirada.every((d) => d.ativo && d.abre === '19:00' && d.fecha === '04:30')).toBe(true);
+  });
+
+  it('a qualquer hora da rodada (a cada 7 min de um dia): aberta = entrega e retirada abertas; B17 = só a retirada; o agendado cabe', () => {
+    const inicio = Date.parse('2026-12-04T03:00:00Z'); // 00:00 em São Paulo
+    for (let m = 0; m < 1440; m += 7) {
+      const agora = new Date(inicio + m * 60_000);
+      const hora = agoraEmSaoPaulo(agora).hhmm;
+      const a = horariosEmVolta(agora, 'aberta');
+      const s = horariosEmVolta(agora, 'so_retirada');
+      // A regra do cardápio (`aberturaDeAgora`), a mesma do menu que o atendente lê.
+      const daqui4h = new Date(agora.getTime() + 4 * 3_600_000); // o agendado do preparo (3 h, mudado para 30 min depois — C11)
+      expect([
+        hora,
+        aberturaDeAgora(a.entrega, [], agora) !== null,
+        aberturaDeAgora(a.retirada, [], agora) !== null,
+        aberturaDeAgora(a.entrega, [], daqui4h) !== null,
+        aberturaDeAgora(s.entrega, [], agora) === null,
+        aberturaDeAgora(s.retirada, [], agora) !== null,
+      ]).toEqual([hora, true, true, true, true, true]);
+    }
+  });
+
+  it('as situações que mudam o horário da loja inteira conversam sozinhas: a B11 (fechada hoje) e a B17 (só a retirada)', () => {
+    expect(horarioDaSituacaoSozinha('loja_fechada')).toBe('fechada_hoje');
+    expect(horarioDaSituacaoSozinha('so_retirada')).toBe('so_retirada');
+    expect(horarioDaSituacaoSozinha('nada')).toBeNull();
+    expect(horarioDaSituacaoSozinha('cliente_com_beneficios')).toBeNull();
+    const sozinhas = CATALOGO_DA_AVALIACAO.filter((s) => !s.fora && horarioDaSituacaoSozinha(s.preparo)).map((s) => s.id);
+    expect(sozinhas).toEqual(['B11', 'B17']);
+  });
+
+  it('a vitrine e os benefícios (04/12/2026): o cliente da A12 e da A13 com saldo e com pontos que ainda faltam; as situações novas', () => {
+    expect(BENEFICIOS_DO_PREPARO.cashback).toBeGreaterThan(0);
+    expect(BENEFICIOS_DO_PREPARO.pontos).toBeLessThan(VITRINE_DA_AVALIACAO.fidelidade.meta); // "faltam 3"
+    expect(VITRINE_DA_AVALIACAO.promocao.preco).toBeLessThan(12); // a Batata custa R$ 12,00
+    const por = (id: string) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!;
+    expect(['A12', 'A13'].map((id) => por(id).preparo)).toEqual(['cliente_com_beneficios', 'cliente_com_beneficios']);
+    expect(por('A14').preparo).toBe('nada');
+    for (const id of ['A12', 'A13', 'A14']) expect(por(id).resolveu).toEqual({ tipo: 'conversa' });
+    expect(por('B17')).toMatchObject({ preparo: 'so_retirada', resolveu: { tipo: 'pedido_registrado', itens: ['x-salada'], entrega: 'retirada' }, equipe: { abre: false } });
+    // A limpeza: o saldo de pontos (sem chave) DEPOIS dos pontos, prêmios e ajustes — o gatilho deles o recalcula.
+    const pos = (t: string) => TABELAS_DA_RODADA.indexOf(t as any);
+    for (const t of ['cashback_vale', 'fidelidade_ponto', 'fidelidade_resgate', 'fidelidade_ajuste', 'fidelidade_cliente', 'cupom_uso']) expect([t, pos(t) >= 0]).toEqual([t, true]);
+    for (const t of ['fidelidade_ponto', 'fidelidade_resgate', 'fidelidade_ajuste']) expect(pos(t)).toBeLessThan(pos('fidelidade_cliente'));
   });
 
   it('a situação fora da conversa entra na rodada com o motivo e sem nota; a versão do atendente é legível (.f54 · fluxo 2.9 · ferramentas)', () => {
@@ -303,5 +381,39 @@ describe('a avaliação do atendente — as regras', () => {
     expect(c).toMatchObject({ id: 'B7', resolveu: null, equipe: null, nota: null, conversa: [] });
     expect(c.fora).toContain('DMS Graph');
     expect(versaoDoAtendente()).toMatch(/^\.f\d+ · fluxo \d+\.\d+ · [0-9a-f]{6}$/);
+  });
+});
+
+describe('as bandeiras da loja de avaliação (pedido do dono, 04/12/2026: cadastra no começo da rodada, apaga no fim)', () => {
+  // Como o robô lê: as linhas do cadastro com a lista de pagamentos do cardápio da avaliação (os códigos de antes).
+  const linhas = FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => ({ nome: f.nome, tipo: f.tipo, ativo: true, tiposPedido: ['delivery', 'retirada', 'balcao'], bandeiras: [...f.bandeiras] }));
+  const PAGAMENTOS = ['entrega', 'vr'];
+
+  it('cada bandeira escrita como a tela grava (a lista oficial) e um id fixo por forma, diferente entre elas', () => {
+    for (const f of FORMAS_COM_BANDEIRAS_DA_AVALIACAO) {
+      const lista: readonly string[] = f.tipo === 'vr' ? BANDEIRAS_DE_VALE : BANDEIRAS_DE_CARTAO;
+      for (const b of f.bandeiras) expect([f.chave, b, lista.includes(b)]).toEqual([f.chave, b, true]);
+    }
+    const ids = FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => idDaFormaDaAvaliacao(f.chave));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(idDaFormaDaAvaliacao('credito')).toBe(idDaFormaDaAvaliacao('credito'));
+  });
+
+  it('a A5: o Visa no crédito PASSA e o vale Ticket NÃO passa (com as aceitas para o atendente dizer); a pergunta só da forma, sem bandeira conferida', () => {
+    const visa = bandeirasDoTipo(linhas, PAGAMENTOS, 'entrega', 'Visa');
+    expect(visa.bandeira?.resultado).toBe('passa');
+    const ticket = bandeirasDoTipo(linhas, PAGAMENTOS, 'entrega', 'Ticket');
+    expect(ticket.bandeira).toMatchObject({ resultado: 'naoPassa', formas: [{ forma: 'Vale-refeição', resultado: 'naoPassa', aceitas: ['Alelo', 'Pluxee (antiga Sodexo)', 'VR'] }] });
+    // Os cartões no "pagar na entrega" e o vale no `vr`, com as aceitas — nenhuma em "não informado".
+    expect(visa.bandeiras).toEqual([
+      { forma: 'Cartão de crédito', aceitas: ['Visa', 'Mastercard', 'Elo'] },
+      { forma: 'Cartão de débito', aceitas: ['Visa', 'Mastercard', 'Elo'] },
+      { forma: 'Vale-refeição', aceitas: ['Alelo', 'Pluxee (antiga Sodexo)', 'VR'] },
+    ]);
+    expect(bandeirasDoTipo(linhas, PAGAMENTOS, 'entrega', 'vale').bandeira).toBeUndefined();
+    // A situação pergunta pelas duas no objetivo do cliente simulado.
+    const a5 = CATALOGO_DA_AVALIACAO.find((s) => s.id === 'A5')!;
+    expect(a5.cliente!.objetivo).toContain('Ticket');
+    expect(a5.cliente!.objetivo).toContain('Visa de crédito');
   });
 });

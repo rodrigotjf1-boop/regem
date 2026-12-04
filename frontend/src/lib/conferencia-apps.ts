@@ -36,7 +36,12 @@ export type LinhaConferida = {
   situacao: SituacaoConferida;
   motivo: MotivoConferido;
   outros: string[];
+  /** INT-R1-42: o app tem outra linha igual a esta (mesmo nome e categoria, sem código diferente) — não dá para ignorar só uma. */
+  ambigua?: true;
 };
+
+/** O que a tela manda no "Usar o preço do app" (INT-R1-59): o preço do app que ela MOSTROU (o que a pessoa confirmou). */
+export const precoAprovado = (l: LinhaConferida) => ({ chave: l.chave, preco: l.precos[0] });
 
 export type EstadoDaConferencia = 'ok' | 'lendo' | 'semLeitura' | 'semLigacao' | 'semConexao';
 export type RespostaDaConferencia = {
@@ -92,6 +97,9 @@ export function situacoesDa(canal: CanalConferido, tipo: TipoConferido): { k: Si
 }
 
 /** O selo e a frase da situação da linha (as frases do protótipo). */
+/** INT-R1-42: a linha ambígua não se ignora — a frase diz por quê e o que fazer. */
+const MESMO_NOME = ' Há outro igual a este no app (mesmo nome e categoria): não dá para ignorar só um — dê um código PDV a cada um.';
+
 export function seloDa(l: LinhaConferida, canal: CanalConferido): { tom: 'ok' | 'aviso' | 'critico' | 'neutro'; rotulo: string; frase: string } {
   const a = APP[canal];
   const venda = canal === 'ifood' ? 'a venda pelo iFood' : 'a venda pela 99';
@@ -142,9 +150,9 @@ export function seloDa(l: LinhaConferida, canal: CanalConferido): { tom: 'ok' | 
           tom: 'critico',
           rotulo: 'Sem código',
           frase:
-            canal === 'ifood' && l.tipo === 'opcao'
+            (canal === 'ifood' && l.tipo === 'opcao'
               ? 'Sem código PDV no iFood (o código que o Orzuni gera não liga a nada).'
-              : `${l.tipo === 'item' ? 'O item' : 'O complemento'} não tem código PDV ${a.no}.`,
+              : `${l.tipo === 'item' ? 'O item' : 'O complemento'} não tem código PDV ${a.no}.`) + (l.ambigua ? MESMO_NOME : ''),
         };
       if (l.motivo === 'repetidoNoRegem')
         return {
@@ -155,7 +163,9 @@ export function seloDa(l: LinhaConferida, canal: CanalConferido): { tom: 'ok' | 
       return {
         tom: 'critico',
         rotulo: 'Código repetido',
-        frase: `O código ${l.pdv} está em ${l.outros.length + 1} ${l.tipo === 'item' ? 'itens' : 'complementos'} ${a.do}: ${listaE([l.nome, ...l.outros])}.`,
+        frase:
+          `O código ${l.pdv} está em ${l.outros.length + 1} ${l.tipo === 'item' ? 'itens' : 'complementos'} ${a.do}: ${listaE([l.nome, ...l.outros])}.` +
+          (l.ambigua ? MESMO_NOME : ''),
       };
     case 'ignorada':
       return { tom: 'neutro', rotulo: 'Ignorada', frase: 'Fica fora das contagens até você desfazer.' };

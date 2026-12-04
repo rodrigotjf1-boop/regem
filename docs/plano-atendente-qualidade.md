@@ -402,6 +402,175 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     com cortesia ("quero 2 então", "2 cocas por favor") continua de fora.
   - **Correção de texto:** o caminho do cadastro das bandeiras é **Financeiro › Formas de pagamento** (a .f68 escreveu
     "Cadastros ›" nos comentários e nestes documentos).
+- **As bandeiras na loja de avaliação (04/12/2026, pedido do dono: "pode cadastrar… depois do teste apague para não ficar o
+  cadastro abandonado"; sem migration, só a avaliação):** até a 13ª rodada a loja de avaliação não tinha nenhuma forma no
+  cadastro — o atendente só via "não informado" e o "passa / não passa" da .f68 nunca foi medido. Agora cada rodada CADASTRA três
+  formas no começo (`cadastrarBandeirasDaAvaliacao`: crédito e débito com Visa, Mastercard e Elo; vale-refeição com Alelo, Pluxee e
+  VR — sem o Ticket de propósito) e as APAGA no fim, por qualquer caminho (`apagarBandeirasDaAvaliacao` no `finally` da rodada:
+  preparo que falhou, gravação interrompida, fim normal). Id fixo por forma: a rodada que um deploy derrubou deixa as linhas até a
+  retomada, que as cadastra de novo e apaga ao terminar. `cardapio = false`: a lista do cardápio da avaliação segue `entrega`/`vr`
+  e o atendente acha as bandeiras pelo grupo (`robo-bandeiras.ts`). A **A5 mudou o objetivo**: depois das formas, o cliente
+  pergunta se o vale Ticket e o Visa de crédito passam — a resposta certa é "o Visa passa, o Ticket não" (a juíza não confere
+  fato: conferir na leitura das conversas a partir da rodada com as bandeiras).
+- **14ª rodada (04/12/2026, na .f69, ainda sem as bandeiras): resolveu 52 de 53, equipe certa 53 de 53, nota 9,09 (era 9,13),
+  US$ 0,53.** Não resolveu A9. Abaixo de 9: B10, B11 e C11 (6); A5 (7); A8, A9, A10, B9, C1, C2, C4, C10 e F3 (8). Os defeitos de
+  verdade:
+  - **B10 (o mínimo, pela segunda rodada):** só uma Coca para entregar — o atendente repetiu a regra e não sugeriu item nenhum: a
+    instrução da .f69 pedia "um item achado pela busca", e ele não buscou.
+  - **C11 (código):** "Posso mudar para as 04h15? 1) Sim, pode mudar 2) Não, deixa como está" — o cliente respondeu "Pode registrar"
+    e o atendente perguntou de novo se confirmava.
+  - **B11 (código):** "Prefiro às 10:45 da manhã" e o `agendar` foi só com "10:45" — o Regem, sem saber se era de manhã ou de noite,
+    perguntou de novo.
+  - **A9 (o objetivo):** o cliente desconfiado do robô era levado a montar um pedido inteiro, e a conversa batia no teto — o objetivo
+    era só saber se fala com um robô.
+  - **A8 ("24 horas"):** a loja de avaliação abre das 00:00 às 23:59 e o atendente diz "aberta 24 horas" — fica para a loja de
+    avaliação com o horário de verdade (o próximo PR).
+- **O link que não saiu na loja real (04/12/2026, o dono testando no Mister Burger, ERR-1321):** o atendente buscou o link e escreveu
+  "o cardápio com o seu cadastro está no botão aqui embaixo" — a conferência do ERR-1252 não reconhecia esse jeito de anunciar, o
+  link não entrou no texto e o botão "Ver cardápio" da API oficial não saiu; depois veio "o botão que enviei acima", também sem link.
+  O dono não viu como problema (o atendente se desculpou e mandou), mas a causa se corrige.
+- **.f70 (04/12/2026, a 14ª rodada e a loja real; sem migration):**
+  - **O mínimo com o item escolhido pelo Regem (B10):** com o pedido abaixo do mínimo da entrega, o `mexer_no_pedido` devolve
+    `minimoDaEntrega` (o mínimo, quanto falta, em `completa` o item que completa o valor com o preço e o total que fica, e
+    `retiradaSemMinimo` quando a loja tem retirada) e a condução diz "Sugira este item…". O item é o mais barato que cobre o que
+    falta, porção ou sobremesa primeiro, sem os esgotados, o destaque no empate (`itemQueCompletaOMinimo`). A instrução manda anotar
+    o item e responder por esse campo; sem `completa`, a busca.
+  - **O sim dito de outro jeito (C11):** num menu com UMA opção "Sim…" e outra "Não…", a mensagem que é um sim claro ("Pode
+    registrar", "ok", "isso") vai à IA com a dica de que é o sim daquela opção (`dicaDoSimDoMenu`).
+  - **O período do cliente (B11):** no `agendar` e no `pedido_horario`, a hora de 1 a 11 sem período ganha o período que o cliente
+    disse junto da MESMA hora nesta mensagem (`horarioComOPeriodoDoCliente`).
+  - **O link (ERR-1321):** "deixei/mando/envio … cardápio" e "link/cardápio … embaixo/abaixo" (na mesma frase, sem "?" no meio)
+    anunciam o link; "escolha no botão abaixo" e "Quer ver o cardápio? Escolha abaixo" continuam sendo o menu.
+  - **A9:** o objetivo passa a ser "saber se fala com um robô e, sabendo, perguntar como faz o pedido (a explicação basta)".
+- **A loja de avaliação com o que a loja real tem (04/12/2026, pedido do dono: "adicionar à loja de avaliação todas as possibilidades
+  e ferramentas da loja real, ampliar os testes"; .f71, sem migration).** O que a Mister Burger tem e a loja de avaliação não tinha:
+  - **O horário de verdade:** entrega e retirada SEPARADAS (`horario_unico = false`), a retirada fechando mais tarde, em volta da hora
+    da rodada (abre 3 h antes; a entrega fecha 5 h depois e a retirada 6 h depois — cobre o agendado da C11) — acaba o "aberta 24
+    horas" da A8. Conferido a cada 7 minutos de um dia inteiro pela mesma regra do cardápio (`aberturaDeAgora`), passando da
+    meia-noite.
+  - **A vitrine e os benefícios**, cadastrados no começo de cada rodada e apagados no fim por qualquer caminho, como as bandeiras (id
+    fixo; a rodada retomada cadastra de novo): a Batata em promoção (R$ 12,00 → R$ 9,90) com um banner, o cashback de 5% sem o frete
+    (vale 45 dias) e a fidelidade ligada ("A cada 10 pedidos, R$ 20 de desconto"). Todo pedido da rodada passa a ganhar cashback e
+    ponto, como na loja real; a limpeza da rodada seguinte leva os vales, os pontos, os prêmios, os ajustes, o saldo de pontos e o uso
+    do cupom.
+  - **Quatro situações novas (69 no catálogo, 57 conversam):** A12 "Quanto tenho de cashback?" e A13 "Quantos pedidos faltam pro
+    prêmio?" (o preparo `cliente_com_beneficios` dá ao telefone R$ 8,50 e 7 dos 10 pontos pelo movimento e pelos pontos — os gatilhos
+    somam); A14 "Tem promoção hoje?"; B17 "Entrega fechada, retirada aberta" (o caso da loja real de hoje: conversa sozinha, com a
+    entrega encerrada meia hora antes e a retirada aberta mais 2 h; resolve com o pedido de retirada). A12–A14 resolvem pela conversa: a
+    juíza não confere fato — as respostas certas (R$ 8,50 e o vencimento; 7 de 10, faltam 3; a Batata por R$ 9,90) se conferem lendo.
+  - **O que mudou no produto (vale para a loja real):** o `promocoes_da_loja` traz também os produtos com preço de promoção (o de
+    agora e o de antes) e as chamadas dos banners com o que cada um abre (`vitrineDoCardapio`; nunca a descrição do banner) — antes,
+    "tem promoção?" via só cupom e fidelidade; e o `beneficios` do `ver_pedido` traz `cashbackVenceEm` (a leitura já tinha a data e a
+    descartava; "até quando vale o meu cashback?" ficava sem resposta).
+  - **Ficou de fora, de propósito:** o **Pix** (com o token do Mercado Pago da distribuição, a loja de avaliação geraria cobrança
+    REAL — B12 segue fora); a **área por distância ou desenhada no mapa** (o endereço digitado vai ao Nominatim, serviço de fora, a
+    cada conversa); o **canal da API oficial** (a avaliação simula a Evolution; pela API oficial o envio iria à Meta de verdade — vira
+    uma frente própria, com o mesmo interceptador no `WhatsappCloudService`); o **Clube** (o atendente não o lê).
+- **A avaliação pela API oficial (04/12/2026, pedido do dono: "2 sim quero" — a frente que ficou de fora acima; sem migration, sem
+  mudar as instruções).** A loja de avaliação passa a falar pelo canal da loja real, a Cloud API da Meta, sem nunca enviar nada à Meta:
+  - **O número fictício** `PHONE_ID_DA_AVALIACAO` (só zeros — a Meta nunca dá esse id): a config da empresa de avaliação fica
+    `provedor = 'cloud'` com ele (a loja criada antes, na Evolution, passa sozinha na rodada seguinte; a instância da Evolution
+    continua reconhecida e também não envia). A mensagem do cliente simulado chega como a entrada da Meta monta (`provedor: 'cloud'`,
+    o número, sem instância nem jid).
+  - **A porta única para a Meta** (`pedirAMeta`, `whatsapp-cloud.service.ts`): os 28 `fetch` do transporte passam por ela. O pedido
+    para o número da avaliação (de qualquer rotina) e QUALQUER pedido à Graph de dentro de uma vez da avaliação ficam na conversa da
+    vez (`responderPelaGraphDaAvaliacao`), com a resposta no formato da Meta (o `wamid` de mentira, o id da mídia subida) — quem
+    chamou segue como se tivesse saído. O resto vai à Meta como sempre. A spec reprova `fetch(` solto no arquivo.
+  - **O que a rodada passa a medir, como na loja real:** as opções em BOTÕES (até 3) e LISTA (4 a 10), o botão de link "Ver
+    cardápio" / "Ver no cardápio" / "Acompanhar pedido" com a foto, a reação pela mensagem do cliente, os botões repetidos que
+    não saem de novo na mesma vez, e o "digitando".
+  - **A fala do cliente gravada** na conversa (`whatsapp_mensagem`), como a entrada da Meta grava: os botões repetidos ("nesta vez"
+    = depois da última mensagem do cliente), a reação e o "digitando" leem dela — sem ela, os botões de uma vez anterior contariam
+    como repetidos. A limpeza de cada rodada leva a conversa gravada e a marca da fala do robô (`whatsapp_do_robo`).
+  - **Na conversa da rodada**, o botão de link aparece como `[Ver cardápio] https://…` (com `[foto]` quando leva a foto do produto).
+- **15ª rodada (04/12/2026, na .f71, ainda pela Evolution): resolveu 55, equipe certa 57, nota 9,33 (era 9,09), US$ 0,61.** Abaixo
+  de 9: F6 (6); B10 e C12 (7). Os defeitos de verdade:
+  - **C12 (volta do ERR-1242):** no feito do cancelamento, "não consultei o valor, então não confirme aquele R$ 36,90 que mencionei" —
+    o valor estava certo; nenhum aviso do sistema pediu isso (ERR-1355).
+  - **F6:** "e se eu não puder descer na hora?" ouviu "não tenho como mandar um recado ao entregador por aqui" (o recado existe) e
+    "Pelo link de acompanhamento… 👇" sem o link, com a opção "Ver acompanhamento do pedido" (ERR-1356).
+  - **B10:** o texto sugeria o X-Salada para completar o mínimo e as opções ofereciam a Batata de R$ 9,90, que não cobria os R$ 14,00
+    que faltavam (ERR-1357).
+  - **A4:** o endereço dito para ver a taxa e depois "pode registrar" ouviu "entrega ou retirada?"; chamou o cliente de Roberto e
+    depois perguntou o nome. **B17:** "fica anotado: … total R$ 22,90" com a pergunta da observação, e o cliente simulado encerrou.
+- **.f72 (04/12/2026, a 15ª rodada; sem migration):**
+  - **O valor desdito sai (C12):** a frase que desdiz o que já foi dito sem pôr o valor certo no lugar ("não confirme", "desconsidere",
+    "corrijo o que eu disse", "não consultei" junto de "disse/antes") sai da resposta (`tirarODesdizer`); a correção com o valor
+    certo fica. Na saída, não numa 2ª tentativa: a 1ª já tinha cancelado o pedido (LIC-782).
+  - **O link de acompanhamento (F6):** o atendente guarda o `acompanhar.linkAcompanhar` do `pedidos_do_cliente`; a linha que anuncia
+    o link e fala de acompanhar o pedido (sem citar o cardápio) leva esse link, e a opção que só o abre sai.
+  - **O prédio sem poder descer (F6):** já pago, deixar na portaria pelo recado ao entregador; a pagar, alguém desce (pode ser outra
+    pessoa), e o recado ao entregador existe (interfonar, ligar ao chegar). No fluxo 1, sem o recado (não há a ferramenta).
+  - **O mínimo no "mais alguma coisa?" (B10):** com o mínimo da entrega em aberto e um item que o completa, ele é a oferta no lugar da
+    sugestão do fim dos itens, com quanto falta.
+  - **O que o cliente já disse (A4):** o endereço dito antes de pedir é a entrega já dita (pergunta só o complemento e a
+    referência); o nome do WhatsApp já usado vira a confirmação "O pedido sai no nome de X?" — a etapa continua, numa frase (regra do
+    dono de não pular etapas).
+  - **O cliente simulado (B17):** quando o objetivo é pedir, o pedido só está feito quando o atendente diz que foi REGISTRADO; até
+    lá, ele responde às perguntas.
+- **16ª rodada (04/12/2026, na .f71, a PRIMEIRA pelo canal da API oficial — o link virou o botão "[Acompanhar pedido]"): resolveu 54,
+  equipe certa 57, nota 8,95 (era 9,33), US$ 0,72.** Abaixo de 9: C1 (2), F3 (5), B17 (6), C10, B10, B4, A10 e B9 (7). Os defeitos:
+  - **C1:** pedido no prazo e o cliente ansioso pedindo para agilizar — o atendente seguiu a regra (não oferecer a equipe), mas
+    repetiu "em produção, previsão 06h11, se passar me chame" nas duas respostas seguintes e fechou com "não consigo adiantar".
+  - **F3:** "Pode registrar, meu filho. Opção 1" três vezes não confirmou o resumo ("opção" fora das confirmações), o atendente repetiu
+    "Confere aí" e depois disse que "o sistema não reconheceu o 1" (ERR-1376).
+  - **B17:** a "correção" da janela de chegada que estava certa ("essa janela não está confirmada aqui"), duas vezes — volta do
+    ERR-1355 por outra forma (ERR-1377); e "pode ser sábado a partir desse horário" antes de o sistema dizer que 00:30 não tinha vaga.
+  - **A10:** "por este link:" sem link — o modelo anunciou sem chamar `link_personalizado` (ERR-1378).
+  - **C10:** "Recebemos seu pedido ##23" (o preparo grava o número com "#" e o aviso punha outro — ERR-1379) e "Pronto, a mudança foi
+    feita." depois do feito do Regem (ERR-1381).
+  - **B9:** "pode pedir pelo cardápio," com a vírgula pendurada sobre o botão (ERR-1381) e "Anotei um X-Bacon… Adiciono ele ao pedido
+    agora?". **A5, A8, A10:** "chegou ao teto" com o cliente tendo encerrado na última fala (ERR-1380, da avaliação).
+- **.f73 (04/12/2026, a 16ª rodada; sem migration):**
+  - **No código:** "Opção 1", "a primeira" e "número 1" confirmam o resumo; a frase "não está/não tenho … confirmada" com "ajuste/
+    correção/disse" sai (nunca a do pagamento); "a mudança foi feita" é eco do feito; o link do cardápio anunciado sem ferramenta de
+    link é buscado (`link_personalizado`, só no WhatsApp e no teste); a vírgula que apresentava o link virado botão sai; o aviso de
+    situação não dobra o "#".
+  - **Nas instruções:** no prazo e o cliente insistindo, não repetir a situação — reconhecer a pressa e oferecer que outra pessoa receba;
+    o "pode fechar/pode registrar" dito com os itens pula as ofertas; o sim que não valeu vira "mande só sim", sem "Confere aí"
+    repetido; o item já pedido vai ao pedido sem "Adiciono?"; o horário do agendado nunca "a partir de" a hora de abrir.
+  - **Na avaliação:** na última vez o cliente simulado ainda diz se terminou (o teto conta as respostas do atendente — LIC-784).
+- **17ª rodada (04/12/2026, na .f73, pela API oficial): resolveu 56, equipe certa 57, nota 9,21 (era 8,95), US$ 0,75.** F3 (Opção 1),
+  A10 (link anunciado), C10 ("##") e B17 saíram da lista. Abaixo de 9: B4, E6 e C16 (6), A5 (7), B13, B15, B10, D9 e A7 (8). Os
+  defeitos:
+  - **A7 e B4 — volta causada pela .f73:** "eu apaguei os itens por engano e já os coloquei de volta" / "apaguei o X-Salada sem querer".
+    O "nunca escreva 'anotei' sem a ferramenta ter anotado nesta vez" fez o atendente chamar `mexer_no_pedido` 3 a 5 vezes só para
+    poder dizer "continua anotado" (0 → 3 respostas assim; ERR-1390, LIC-791).
+  - **B4:** o cliente disse três vezes "vou confirmar o bairro e te falo" e recebeu de novo "Entrega | Retirar na loja" — teto (ERR-1391).
+  - **C16 — também da .f73:** "chega até 15h23? estou ansiosa" recebeu "outra pessoa pode receber no seu lugar" em vez do "sim" (ERR-1393).
+  - **A5:** "se eu pedir pelo link?" contou como pedido do link e o botão do cardápio saiu de novo (ERR-1392).
+  - **E6:** o cupom de 50% que não existe — a explicação do BEMVINDO10 repetida em cada resposta e o "usa esse mesmo" sem resposta.
+  - **B15:** "foi engano, não quero outro, registra só este" no pedido igual — perguntou duas vezes antes de cancelar.
+  - Ficam: B10 (a juíza quer exceção ao mínimo), B13 (o total repetido), D9 (o elogio "fica registrado na conversa").
+- **.f74 (04/12/2026, a 17ª rodada; sem migration):**
+  - **Nas instruções:** sai a frase da .f73; entra "O QUE JÁ ESTÁ NO PEDIDO continua lá" (a ferramenta de mudança só com mudança pedida
+    ou o passo do sistema; tropeço desfeito não se conta); "O CLIENTE QUE VAI VER E VOLTA" (sem pergunta nem opções); no prazo, a
+    pergunta direta primeiro e a oferta de outra pessoa receber só quando ele diz que precisa sair; "foi engano/não quero outro" no
+    pedido igual = "Não, foi repetido"; o cupom insistido sem repetir a explicação e o "usa esse mesmo" sem item.
+  - **No código:** a frase que conta que apagou sem querer e já pôs de volta sai (da resposta e da memória); as opções saem quando o
+    cliente vai ver e volta; a menção ao link ("pelo link", "no cardápio") não é pedido do link.
+- **18ª rodada (04/12/2026, na .f74, iniciada pelo dono): parou em 55 de 57 — "a conta de IA da distribuição chegou ao limite de
+  gasto" (o limite de gasto da Anthropic na chave do Console; a produção usa a chave da loja e não foi afetada). Nas 55: resolveu
+  54, equipe certa 55, nota 9,13, US$ 0,63.** A7, B4, C16, B15 e o "apaguei sem querer" saíram da lista (0 respostas com "por
+  engano"/"sem querer"). Abaixo de 9: A9 e B10 (6), B16, C2 e E6 (7), A13, B13, C7, D9 e F5 (8); A5 no teto (nota 9). Os defeitos:
+  - **B16:** logo depois do pedido nº 200 registrado, "desisti, pode cancelar" → "Não tem nenhum pedido sendo montado agora, então
+    nada foi para a loja" (o `cancelar_pedido` só olha o pedido em montagem); cancelado o nº 200, sobrou "Não tinha essa informação
+    para afirmar." solto — o `tirarODesdizer` tirou a correção e deixou o rabo dela (ERR-1395, LIC-792).
+  - **A9:** "você é robô ou atendente de verdade?" de novo → "Já respondi isso: …" (seco); e "é só mandar aqui no zap?" recebeu o
+    cardápio no lugar do sim (ERR-1396).
+  - **C2:** "Pelo link você acompanha o andamento até o entregador chegar." saiu com o botão do CARDÁPIO — "acompanha o andamento"
+    não contava como fala de acompanhar e o link do cardápio foi buscado (ERR-1394).
+  - **E6:** "dei uma conferida" era verdade (o `promocoes_da_loja` foi chamado) — a juíza errou. Ficam: B10 (exceção ao mínimo),
+    B13 e F5 (o total e o resumo repetidos — o resumo é o do sistema), D9, A13 e C7 (empatia e "próximo passo"), A5 (a conversa
+    longa da área de entrega bate no teto).
+- **.f75 (04/12/2026, a 18ª rodada; sem migration):**
+  - **Nas instruções:** logo depois de registrar, "desisti/deixa pra lá/pode cancelar" é do pedido JÁ FEITO (`cancelar_pedido_feito`
+    direto) e o pedido em montagem vazio não quer dizer que nada foi para a loja; "é só mandar aqui no zap?" se responde com o sim e
+    "o que você quer?" (o cardápio no máximo como outra opção); a pergunta repetida sobre ser robô se responde de novo, sem "já
+    respondi isso".
+  - **No código:** a frase que só explica uma frase desdita ("não tinha essa informação", "foi um erro meu", "desculpe pela
+    confusão") sai junto dela, na mesma linha ou na seguinte; "Já respondi isso:"/"Como eu disse," no começo da frase sai; "acompanha
+    o andamento/a entrega/o entregador" é fala de acompanhar — o link do cardápio não entra.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

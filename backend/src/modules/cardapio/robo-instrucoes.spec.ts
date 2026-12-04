@@ -94,12 +94,102 @@ describe('instruções do robô', () => {
       expect(t).toContain('com todas em "não informado", dê a resposta do naoInformado uma vez e siga a conversa');
       expect(t).toContain('Diga que algo ficou guardado no pedido só depois que uma ferramenta gravou.');
       expect(t).toContain('o que ele quer deixar para o pedido (o troco, uma observação) entra quando ele pedir');
-      expect(t).toContain('sugira UM item que completa o valor, achado pela busca, com o preço e o total que fica');
+      // O item que completa o mínimo: no fluxo 2 (.f70) o Regem o escolhe (`minimoDaEntrega.completa`) e a busca fica para quando
+      // não vem; o fluxo 1 (sem as ferramentas de pedido) segue pela busca.
+      expect(t).toContain(fluxo === '2' ? 'sem completa, sugira um item achado pela busca' : 'sugira UM item que completa o valor, achado pela busca, com o preço e o total que fica');
       expect(t).toContain('Se ele não quiser nenhum dos dois, aceite com leveza numa frase e deixe a porta aberta, sem repetir a regra.');
     }
     // Sem a frase que se quer evitar escrita na instrução (LIC-758).
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
     expect(f2).not.toMatch(/nunca diga .anotado/i);
+  });
+
+  // .f70 (04/12/2026) — a 14ª rodada: o pedido abaixo do mínimo se ANOTA e a resposta do mexer_no_pedido traz `minimoDaEntrega` com o
+  // item que completa o valor, escolhido pelo Regem (B10 repetiu a regra duas rodadas sem sugerir nada). Só no fluxo 2 — o 1 não tem o
+  // mexer_no_pedido e segue pela busca.
+  it('.f70: abaixo do mínimo, o fluxo 2 anota e responde pelo minimoDaEntrega (faltam, completa, retiradaSemMinimo)', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f70').toBe(true);
+    const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(t).toContain('anote o item com mexer_no_pedido — o pedido volta com minimoDaEntrega');
+    expect(t).toContain('Diga quanto falta e sugira esse item numa frase');
+    expect(t).toContain('com retiradaSemMinimo, a retirada vai junto numa frase');
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    expect(f1).not.toContain('minimoDaEntrega');
+    expect(f1).toContain('sugira UM item que completa o valor, achado pela busca');
+  });
+
+  // .f71 (04/12/2026) — a loja de avaliação com o que a loja real tem: "tem promoção hoje?" diz também o produto com preço de promoção
+  // e as chamadas dos banners; "até quando vale o meu cashback?" se responde pelo cashbackVenceEm do ver_pedido.
+  it('.f71: a promoção com o produto e os banners (só com a 2.6); o vencimento do cashback no beneficios', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f71').toBe(true);
+    const com = instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26: true }, '2').texto;
+    expect(com).toContain('chame promocoes_da_loja e diga o que vier — os produtos em promoção com o preço de agora e o de antes, as chamadas dos banners, e cada cupom');
+    expect(com).toContain('produtosEmPromocao: o preço de agora e o de antes');
+    const sem = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(sem).not.toContain('produtosEmPromocao');
+    for (const t of [com, sem]) {
+      expect(t).toContain('saldoCashback e cashbackVenceEm — até quando o saldo vale —');
+      expect(t).toContain('o saldo de cashback e quando vence');
+    }
+  });
+
+  // .f72 (04/12/2026) — a 15ª rodada: o prédio com o "não posso descer na hora" (F6 disse "não tenho como mandar um recado ao
+  // entregador"); o endereço dito para a taxa é a entrega já dita e o nome do WhatsApp já usado vira a confirmação (A4).
+  // .f75 (04/12/2026) — a 18ª rodada: o "desisti" logo depois do pedido registrado (B16), o "é só mandar aqui no zap?" e a pergunta
+  // repetida sobre ser robô (A9).
+  it('.f75: o "desisti" logo depois do registro, o pedido em montagem vazio, o "é só mandar aqui no zap?" e a pergunta repetida', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f75').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, '2').texto;
+    expect(f2).toContain('Logo depois de registrar um pedido, "desisti", "deixa pra lá" ou "pode cancelar" é deste pedido JÁ FEITO');
+    expect(f2).toContain('não quer dizer que nada foi para a loja');
+    expect(f2).toContain('"é só mandar o que eu quero aqui no zap?"');
+    expect(f2).toContain('nunca só o link no lugar do sim');
+    expect(f2).toContain('nunca "já respondi isso" nem "como eu disse"');
+  });
+
+  it('.f74: nada de mexer no pedido para "conferir", a pergunta direta primeiro, o cliente que volta depois, o "foi engano" e o cupom insistido', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f74').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, '2').texto;
+    // A frase da .f73 que levou o atendente a tirar e pôr de volta o que já estava anotado (A7, B4 da 17ª rodada) saiu.
+    expect(f2).not.toContain('nunca escreva "anotei" sem a ferramenta ter anotado nesta vez');
+    expect(f2).toContain('O QUE JÁ ESTÁ NO PEDIDO continua lá');
+    expect(f2).toContain('nunca para "conferir", "garantir" ou poder dizer que segue anotado');
+    expect(f2).toContain('não conte o tropeço ao cliente');
+    expect(f2).toContain('O CLIENTE QUE VAI VER E VOLTA');
+    expect(f2).toContain('"chega até 15h23?" → "Sim, a previsão é até as 15h23"');
+    expect(f2).toContain('Só se ele disser que precisa sair ou que não vai poder esperar: outra pessoa pode receber');
+    expect(f2).toContain('"Foi engano", "não quero outro", "já pedi" ou "só o de antes" valem como "Não, foi repetido"');
+    expect(f2).toContain('não repita a descrição nem as regras do cupom que existe');
+    expect(f2).toContain('"Usa esse mesmo" sem item no pedido');
+  });
+
+  it('.f73: o pedido no prazo com o cliente insistindo, o "pode fechar" com os itens, o sim que não valeu, o item já pedido e o horário do agendado', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f73').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer', pedidoAgendado: true } as any, '2').texto;
+    expect(f2).toContain('Se ele perguntar de novo ou insistir: responda PRIMEIRO, direto, ao que ele perguntou agora');
+    expect(f2).toContain('outra pessoa pode receber no lugar dele');
+    expect(f2).toContain('Nunca um "não consigo adiantar" seco.');
+    expect(f2).toContain('ou que pediu para fechar junto com os itens');
+    expect(f2).toContain('com o "pode fechar"/"pode registrar" dito junto com os itens, acao = fechar direto');
+    expect(f2).toContain('nunca repita o "Confere aí" nem diga que o sistema não reconheceu');
+    expect(f2).toContain('O ITEM QUE O CLIENTE JÁ PEDIU');
+    expect(f2).toContain('nunca diga que serve "a partir de" a hora em que abrimos');
+    // A regra de antes continua: no prazo, a equipe não é oferecida para adiantar.
+    expect(f2).toContain('não ofereça a equipe para adiantar');
+  });
+
+  it('.f72: o prédio sem poder descer (o recado só no fluxo 2), o endereço dito antes de pedir e o nome já conhecido', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f72').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('Se ele NÃO PUDER DESCER na hora: com o pedido JÁ PAGO, ofereça deixar na portaria');
+    expect(f2).toContain('nunca diga que não tem como mandar recado ao entregador — o recado existe');
+    expect(f2).toContain('O ENDEREÇO DITO ANTES DE PEDIR');
+    expect(f2).toContain('"O pedido sai no nome de Roberto?" com OPCOES: Sim | Outro nome');
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    expect(f1).toContain('Se ele NÃO PUDER DESCER na hora: a pagar na entrega, alguém precisa descer');
+    expect(f1).not.toContain('o recado existe');
+    // A regra de antes continua: quem VAI descer não precisa de recado.
+    for (const t of [f1, f2]) expect(t).toContain('não ofereça recado nem a equipe para isso');
   });
 
   it('.f67:os mais pedidos pela busca (maisPedidos), sem a frase escrita na instrução', () => {

@@ -9,6 +9,7 @@ import {
   IsUUID,
   Matches,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -17,11 +18,15 @@ export class CompraItemDto {
   @IsUUID('loose')
   itemId!: string;
 
+  // Nada negativo (EST-R1-41, auditoria do Estoque, prompt único): o custo do pedido vira o custo da linha quando a nota vem em
+  // branco — −R$ 30 deixava o custo médio negativo. R$ 0 vale (bonificação).
   @IsNumber()
+  @Min(0, { message: 'A quantidade do pedido não pode ser negativa.' })
   quantidade!: number;
 
   @IsOptional()
   @IsNumber()
+  @Min(0, { message: 'O custo unitário não pode ser negativo (R$ 0 vale para bonificação).' })
   custoUnitario?: number;
 
   // Marca do item (mig 311). Obrigatória quando o produto tem duas ou mais marcas cadastradas.
@@ -39,6 +44,15 @@ export class CompraItemDto {
 }
 
 export class CreateCompraListaDto {
+  /**
+   * A intenção (uma por gaveta "Novo pedido de compra" aberta — EST-R1-44, auditoria do Estoque, prompt único): o pedido nasce com
+   * o id dela, e o reenvio depois de a resposta se perder devolve o pedido já criado em vez de criar o segundo (V149).
+   */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_:-]{8,100}$/, { message: 'Chave da operação inválida.' })
+  chave?: string;
+
   @IsString()
   @MinLength(2)
   nome!: string;

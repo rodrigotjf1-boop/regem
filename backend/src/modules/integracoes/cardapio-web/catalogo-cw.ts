@@ -47,6 +47,28 @@ export function codigoDaOpcaoCW(codigoItem: string | null, grupoId: unknown, opc
   return codigoItem && g != null && o != null ? `${codigoItem}g${g}o${o}` : null;
 }
 
+/**
+ * A IDENTIDADE da opção no Cardápio Web (INT-R1-51, rodada 2): `cardapio_web:<option_group_id>:<option_id>` — os ids do contrato,
+ * que não mudam quando a loja preenche, troca ou tira o `external_code`. O importador grava em `complemento_opcao.origem_externa`
+ * (mig 552) e o pedido manda no adicional (`ComplementoCanal.origem`); a venda casa por ela antes do código. O código do item não
+ * entra: a busca já é dentro do produto.
+ */
+export function origemDaOpcaoCW(grupoId: unknown, opcaoId: unknown): string | null {
+  const g = idDoCW(grupoId);
+  const o = idDoCW(opcaoId);
+  return g != null && o != null ? `cardapio_web:${g}:${o}` : null;
+}
+
+/**
+ * A identidade escondida numa chave estável (`<item>g<grupo>o<opção>`): o pedido recebido ANTES da mig 552 trazia só o código, e a
+ * chave dele ainda diz qual é a opção — a venda casa por ela mesmo depois que a reimportação trocou o código (os pedidos já
+ * recebidos não perdem o vínculo).
+ */
+export function origemDaChaveCW(codigo: string | null | undefined): string | null {
+  const m = typeof codigo === 'string' ? /g(\d+)o(\d+)$/.exec(codigo) : null;
+  return m ? `cardapio_web:${m[1].replace(/^0+(?=\d)/, '')}:${m[2].replace(/^0+(?=\d)/, '')}` : null;
+}
+
 /** O código posicional das versões antigas do importador — só para reconhecer o que já está gravado. */
 export const codigoPosicionalCW = (codigoItem: string, gi: number, oi: number): string => `${codigoItem}c${gi}o${oi}`;
 
@@ -107,7 +129,7 @@ const normalizar = (s: string): string =>
 // ── a reimportação ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** Uma opção já gravada no produto. `daCatalogo` = cópia de uma opção reutilizável (`origem_opcao_id`): o código é de lá. */
-export type OpcaoLocalCW = { id: string; nome: string; codigoPdv: string | null; daCatalogo?: boolean };
+export type OpcaoLocalCW = { id: string; nome: string; codigoPdv: string | null; daCatalogo?: boolean; origem?: string | null };
 /** Um grupo já gravado no produto. `daEtapa` = montado da etapa do catálogo (`origem_complemento_id`): não se edita aqui (V49). */
 export type GrupoLocalCW = {
   id: string;
@@ -119,13 +141,25 @@ export type GrupoLocalCW = {
   opcoes: OpcaoLocalCW[];
 };
 
-export type OpcaoNovaCW = { nome: string; precoDelta: number; codigoPdv: string; ordem: number };
+export type OpcaoNovaCW = { nome: string; precoDelta: number; codigoPdv: string; ordem: number; origem: string | null };
 export type TrocaDeCodigoCW = { opcaoId: string; nome: string; de: string; para: string };
+/** A identidade da origem a gravar numa opção que já existe (mig 552): a mesma linha, sem mexer no código. */
+export type OrigemDaOpcaoCW = { opcaoId: string; origem: string };
 export type PlanoDosComplementosCW = {
   /** Grupos que o produto ainda não tem: o grupo e todas as opções. */
   criar: (LimitesDoGrupo & { nome: string; ordem: number; opcoes: OpcaoNovaCW[] })[];
-  /** Grupos que já existem: os limites do contrato (null = já iguais), as opções que faltam e os códigos posicionais a trocar. */
-  acertar: { grupoId: string; nome: string; limites: LimitesDoGrupo | null; novas: OpcaoNovaCW[]; codigos: TrocaDeCodigoCW[] }[];
+  /**
+   * Grupos que já existem: os limites do contrato (null = já iguais), as opções que faltam, os códigos sintéticos a trocar e a
+   * identidade da origem a gravar nas opções que ainda não a têm.
+   */
+  acertar: {
+    grupoId: string;
+    nome: string;
+    limites: LimitesDoGrupo | null;
+    novas: OpcaoNovaCW[];
+    codigos: TrocaDeCodigoCW[];
+    origens: OrigemDaOpcaoCW[];
+  }[];
   /** Grupos do Cardápio Web que já estão num grupo montado da etapa: ficam como estão (o cadastro é em Cadastros › Cardápio › Opções). */
   daEtapa: number;
 };
@@ -145,6 +179,15 @@ export type PlanoDosComplementosCW = {
  * no Regem (a 513 trocou vários pelo do Anota Aí) fica; a cópia de opção reutilizável e o grupo montado da etapa ficam; nada é
  * apagado. Um código que já está noutra opção do produto não é usado na troca (o pedido acha a opção pelo código dentro do
  * produto).
+ *
+ * INT-R1-51, rodada 2 (04/12/2026): a loja preencheu, trocou ou tirou o `external_code` de um adicional no Cardápio Web e
+ * reimportou — o Regem ficava com o código de antes, o pedido chegava com o novo e a venda não achava a opção. Agora:
+ *   - a IDENTIDADE da opção lá (`origemDaOpcaoCW`: grupo + opção) é a prova mais forte, para o grupo e para a opção, e vai
+ *     gravada em toda opção casada ou criada (`origens`, `OpcaoNovaCW.origem`) — a venda casa por ela, então o código pode mudar
+ *     dos dois lados sem desligar nada; uma opção que já tem OUTRA identidade nunca casa com esta pelas provas fracas;
+ *   - o código SINTÉTICO (o posicional antigo ou a chave estável) segue o Cardápio Web: vira o `external_code` quando a loja põe
+ *     um; o código que não é sintético é do dono (V57) e fica — o vínculo com o Cardápio Web é a identidade;
+ *   - a opção é sempre a MESMA linha (atualizada no lugar): os pedidos já recebidos seguem apontando para ela.
  */
 export function planoDosComplementosCW(codigoItem: string, it: any, locais: readonly GrupoLocalCW[]): PlanoDosComplementosCW {
   const doCW = gruposDoItemCW(it)
@@ -164,6 +207,7 @@ export function planoDosComplementosCW(codigoItem: string, it: any, locais: read
             explicito,
             chave,
             posicional,
+            origem: origemDaOpcaoCW(g?.id, o?.id),
             // O código que a opção deve ter: o da loja; sem ele, a chave estável; sem os ids (fora do contrato), a posição.
             codigo: explicito ?? chave ?? posicional,
           };
@@ -188,6 +232,8 @@ export function planoDosComplementosCW(codigoItem: string, it: any, locais: read
       }
     }
   };
+  // INT-R1-51: a identidade da origem gravada (mig 552) antes de qualquer código.
+  passada((g, l) => l.opcoes.some((o) => o.origem != null && g.opcoes.some((c) => c.origem === o.origem)));
   passada((g, l) => temCodigo(l, g.opcoes.map((o) => o.chave)));
   passada((g, l) => temCodigo(l, g.opcoes.map((o) => o.explicito)));
   passada((g, l) => normalizar(l.nome) === g.n && l.opcoes.some((o) => ehCodigoPosicionalCW(codigoItem, o.codigoPdv, g.gi)));
@@ -198,7 +244,7 @@ export function planoDosComplementosCW(codigoItem: string, it: any, locais: read
   for (const l of locais) for (const o of l.opcoes) if (o.codigoPdv) ocupados.add(o.codigoPdv);
 
   const plano: PlanoDosComplementosCW = { criar: [], acertar: [], daEtapa: 0 };
-  const nova = (o: DoCW['opcoes'][number]): OpcaoNovaCW => ({ nome: o.nome, precoDelta: o.preco, codigoPdv: o.codigo, ordem: o.oi });
+  const nova = (o: DoCW['opcoes'][number]): OpcaoNovaCW => ({ nome: o.nome, precoDelta: o.preco, codigoPdv: o.codigo, ordem: o.oi, origem: o.origem });
   for (const g of doCW) {
     const l = par.get(g.gi);
     if (!l) {
@@ -221,28 +267,36 @@ export function planoDosComplementosCW(codigoItem: string, it: any, locais: read
         }
       }
     };
-    passadaO((o, x) => o.chave != null && x.codigoPdv === o.chave);
-    passadaO((o, x) => o.explicito != null && x.codigoPdv === o.explicito);
-    passadaO((o, x) => x.codigoPdv === o.posicional && normalizar(x.nome) === o.n);
-    passadaO((o, x) => normalizar(x.nome) === o.n);
+    // A opção que já é de OUTRA opção do Cardápio Web (identidade gravada diferente) nunca casa pelas provas fracas.
+    const livre = (o: DoCW['opcoes'][number], x: OpcaoLocalCW) => !x.origem || x.origem === o.origem;
+    passadaO((o, x) => o.origem != null && x.origem === o.origem);
+    passadaO((o, x) => livre(o, x) && o.chave != null && x.codigoPdv === o.chave);
+    passadaO((o, x) => livre(o, x) && o.explicito != null && x.codigoPdv === o.explicito);
+    passadaO((o, x) => livre(o, x) && x.codigoPdv === o.posicional && normalizar(x.nome) === o.n);
+    passadaO((o, x) => livre(o, x) && normalizar(x.nome) === o.n);
 
     const codigos: TrocaDeCodigoCW[] = [];
     const novas: OpcaoNovaCW[] = [];
+    const origens: OrigemDaOpcaoCW[] = [];
     for (const o of g.opcoes) {
       const x = parO.get(o.oi);
       if (!x) {
         novas.push(nova(o));
         continue;
       }
+      if (o.origem && x.origem !== o.origem) origens.push({ opcaoId: x.id, origem: o.origem });
       const para = o.explicito ?? o.chave;
       if (!para || x.daCatalogo || !x.codigoPdv || x.codigoPdv === para) continue;
-      if (!ehCodigoPosicionalCW(codigoItem, x.codigoPdv) || ocupados.has(para)) continue;
+      // Só o código SINTÉTICO segue o Cardápio Web: o posicional antigo e a chave estável (que vira o código da loja quando ela
+      // põe um). O resto é do dono (V57) — o vínculo segue pela identidade.
+      const sintetico = ehCodigoPosicionalCW(codigoItem, x.codigoPdv) || (o.chave != null && x.codigoPdv === o.chave);
+      if (!sintetico || ocupados.has(para)) continue;
       codigos.push({ opcaoId: x.id, nome: x.nome, de: x.codigoPdv, para });
       ocupados.add(para);
     }
     const mudouLimite = l.min !== g.limites.min || (l.max ?? null) !== g.limites.max || l.obrigatorio !== g.limites.obrigatorio;
-    if (mudouLimite || novas.length || codigos.length)
-      plano.acertar.push({ grupoId: l.id, nome: l.nome, limites: mudouLimite ? g.limites : null, novas, codigos });
+    if (mudouLimite || novas.length || codigos.length || origens.length)
+      plano.acertar.push({ grupoId: l.id, nome: l.nome, limites: mudouLimite ? g.limites : null, novas, codigos, origens });
   }
   return plano;
 }

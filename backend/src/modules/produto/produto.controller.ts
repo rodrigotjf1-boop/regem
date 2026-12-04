@@ -165,7 +165,8 @@ export class ProdutoController {
   @Post('opcoes/massa/excluir')
   @Roles(...GESTOR)
   excluirOpcoesMassa(@CurrentUser() user: AuthUser, @Body() dto: { ids?: string[] }) {
-    return this.service.excluirOpcoesMassa(user.tenantId, dto?.ids ?? []);
+    // A lista e o teto (5.000) são conferidos no serviço, antes de alterar (EST-R1-49).
+    return this.service.excluirOpcoesMassa(user.tenantId, dto?.ids);
   }
 
   @Patch('opcoes/massa/preco')
@@ -174,7 +175,8 @@ export class ProdutoController {
     // Custo é valor em R$: só altera quem pode vê-lo.
     if (!user.permissoes?.ver_financeiro)
       throw new ForbiddenException('Seu perfil não pode alterar valores de custo. Fale com o presidente/C&O.');
-    return this.service.precoCustoOpcoesMassa(user.tenantId, dto?.ids ?? [], Number(dto?.precoCusto) || 0);
+    // O valor vai como veio: o serviço recusa o que não é preço (V158) — o `Number(x) || 0` zerava o custo.
+    return this.service.precoCustoOpcoesMassa(user.tenantId, dto?.ids, dto?.precoCusto);
   }
 
   // Destino de produção PRÓPRIO da opção (mig 127). Vazio = herda do produto.

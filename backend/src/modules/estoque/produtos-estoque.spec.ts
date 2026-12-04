@@ -230,15 +230,21 @@ descrever('produtos do estoque (Postgres real)', () => {
   });
 
   // ── movimento ──────────────────────────────────────────────────────────────────────────
-  it('ajuste pelo saldo CONTADO: o servidor grava a diferença; contou e bateu não lança nada', async () => {
+  it('ajuste pelo saldo CONTADO: o servidor grava a diferença; contou e bateu não muda o saldo e grava a conferência', async () => {
     const t = await empresa();
     const s = estoque();
     const a = await s.createItem(t, { nome: 'Farinha de teste', unidadeMedida: 'kg' } as any);
     await s.createMovimento(t, { itemId: a.id, tipo: 'entrada', quantidade: 0.1 } as any, null, ator);
     await s.createMovimento(t, { itemId: a.id, tipo: 'entrada', quantidade: 0.2 } as any, null, ator);
     // 0,1 + 0,2 em ponto flutuante dá 0,30000000000000004 — a conta é do banco, em numeric
-    await expect(s.createMovimento(t, { itemId: a.id, tipo: 'ajuste', saldoContado: 0.3 } as any, null, ator)).resolves.toEqual({ id: null, semMudanca: true });
-    expect(await q(`select count(*)::int as n from movimento_estoque where item_id = $1`, [a.id])).toEqual([{ n: 2 }]);
+    await expect(s.createMovimento(t, { itemId: a.id, tipo: 'ajuste', saldoContado: 0.3 } as any, null, ator)).resolves.toMatchObject({ semMudanca: true, tipo: 'ajuste' });
+    // A conferência fica gravada como um ajuste de 0 com a marca de leitura (EST-R1-22): o saldo não muda.
+    expect(await q(`select tipo, quantidade::float8 as q, ref_tipo from movimento_estoque where item_id = $1 order by created_at`, [a.id])).toEqual([
+      { tipo: 'entrada', q: 0.1, ref_tipo: null },
+      { tipo: 'entrada', q: 0.2, ref_tipo: null },
+      { tipo: 'ajuste', q: 0, ref_tipo: 'saldo_contado' },
+    ]);
+    expect(await saldo(a.id)).toBe(0.3);
 
     const mv: any = await s.createMovimento(t, { itemId: a.id, tipo: 'ajuste', saldoContado: 5, motivo: 'contagem' } as any, null, ator);
     expect(mv).toMatchObject({ tipo: 'ajuste', quantidade: '4.7', motivo: 'contagem' });

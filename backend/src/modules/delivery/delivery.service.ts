@@ -160,12 +160,21 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { AuthUser } from '../../auth/auth-user';
 import { type ItemDaPerda, VendasService } from '../vendas/vendas.service';
 import { PEDIDO_EXTERNO, SO_INGREDIENTES } from '../../common/embalagem-da-ficha';
+import { gorjetaDoDetalhe } from '../../common/faturamento';
+import {
+  BENEFICIOS_DO_ESTORNO,
+  type BeneficioDoEstorno,
+  estornosAbertos,
+  guardarEstornosPendentes,
+  guardarFalhaDoEstorno,
+  NOME_DO_BENEFICIO,
+  resolverEstornoPendente,
+} from './estorno-beneficio-pendente';
 import { lerItensDaPerda } from '../vendas/itens-da-perda';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { EdgeFlashSyncService } from '../sync/edge-flash-sync.service';
-import { OpenDeliveryService } from '../integracoes/open-delivery/open-delivery.service';
 import { CardapioWebService } from '../integracoes/cardapio-web/cardapio-web.service';
 import { acoesDoCardapioWeb, type AcaoCardapioWeb } from '../integracoes/cardapio-web/acoes-do-status';
 import { IfoodService } from '../integracoes/ifood/ifood.service';
@@ -216,9 +225,6 @@ export class DeliveryService {
     private readonly fidelidade: FidelidadeService,
     private readonly events: EventEmitter2,
     private readonly flash: EdgeFlashSyncService,
-    @Optional()
-    @Inject(forwardRef(() => OpenDeliveryService))
-    private readonly openDelivery?: OpenDeliveryService,
     @Optional()
     @Inject(forwardRef(() => CardapioWebService))
     private readonly cardapioWeb?: CardapioWebService,
@@ -400,24 +406,8 @@ export class DeliveryService {
       case '99food': return this.statusBackFood99(tenantId, row, acao as any);
       case 'anotaai': return this.statusBackAnotaAi(tenantId, row, acao as any);
       case 'cardapio_web': return this.statusBackCw(tenantId, row, acao as any);
-      default: return this.statusBack(tenantId, row, acao as any);
+      default: return Promise.resolve(null);
     }
-  }
-
-  // Status back para marketplaces (hoje: Open Delivery). Best-effort.
-  private async statusBack(tenantId: string, row: any, acao: 'dispatch' | 'cancel'): Promise<ResumoEnvio | null> {
-    if (!['open_delivery', 'delivery_direto'].includes(row?.canal) || !row?.externalId) return null;
-    const od = this.openDelivery;
-    return this.enviarAoCanal(tenantId, row, acao, async () => {
-      if (!od) return SEM_CREDENCIAL();
-      const ig = await od.integracaoDoTenant(tenantId, row.canal);
-      if (!ig) return SEM_CREDENCIAL();
-      if (acao === 'dispatch') await od.despachar(ig, row.externalId);
-      // O cancelamento sai com o `mode` obrigatório (INT-R1-47): este caminho é o do painel/gestor — uma pessoa pediu, MANUAL.
-      // O resultado (true só com 2xx) volta ao registro de envios do pedido.
-      else return od.cancelar(ig, row.externalId, row.motivoCancelamento ?? undefined, 'MANUAL');
-      return undefined;
-    });
   }
 
   // Status back para o Cardápio Web (API Aberta) — confirm/ready/dispatch/delivered/
@@ -535,7 +525,7 @@ export class DeliveryService {
   // confirma o evento, e ele volta no próximo polling; o que relê a lista (Anota Aí) aplica depois.
   // Devolve 'nao-encontrado' quando o pedido ainda NÃO está no Regem (INT-R2-02, auditoria de Integrações, 30/11/2026): antes
   // era o mesmo 'ignorado' de "já estava feito", e o cancelamento que o canal mandou ANTES da criação era confirmado sem
-  // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood e o Open Delivery guardam o cancelamento
+  // efeito — o pedido criado depois ficava "novo". Quem chama decide (o iFood guarda o cancelamento
   // para o pedido que vai chegar; a 99 pede o reenvio).
   async refletirStatusExterno(
     tenantId: string,
@@ -746,21 +736,21 @@ export class DeliveryService {
   // o ponto é perda fixa (com o prêmio que ele gerou) e o prêmio usado volta. O CUPOM SE PERDE (decisão do dono, 28/10/2026,
   // a mesma de julho): o uso fica gravado — cancelar não devolve a cota, para ninguém cancelar de propósito e reusar.
   // Cada estorno é idempotente, roda em segundo plano com nova tentativa e nenhum derruba o cancelamento. Nunca rejeita.
-  private async estornarBeneficiosDoCancelado(tenantId: string, ped: { id: string; clienteTelefone?: string | null }) {
-    try {
-      const [cfgLoja] = await this.db
-        .select({ estorna: cardapioConfig.cancelamentoEstornaCashback })
-        .from(cardapioConfig)
-        .where(eq(cardapioConfig.tenantId, tenantId))
-        .limit(1);
-      const devolverGasto = cfgLoja?.estorna !== false;
-      void this.estornarComNovaTentativa(tenantId, ped.id, 'cashback', () =>
-        this.cashback.estornarPedido(tenantId, ped.id, ped.clienteTelefone ?? undefined, devolverGasto),
-      );
-      void this.estornarComNovaTentativa(tenantId, ped.id, 'pontos de fidelidade', () => this.fidelidade.estornarPedido(tenantId, ped.id));
-    } catch (e: any) {
-      this.logger.error(`pedido ${ped.id} cancelado: cashback e pontos NÃO estornados: ${e?.message ?? e}`);
-    }
+  //
+  // PROMO-R1-02 (V147, V118): cada benefício vira uma PENDÊNCIA durável (`estorno-beneficio-pendente.ts`) ANTES de qualquer
+  // leitura — antes a opção "devolver o gasto" era lida aqui, fora das tentativas: falhando uma vez, nenhum estorno era chamado,
+  // o cancelamento respondia sucesso e repeti-lo devolvia "já cancelado". Agora a opção é lida DENTRO de cada tentativa do
+  // cashback, os pontos andam sozinhos, e o que não sair na hora a rotina `EstornoBeneficioProcessor` retoma até o desfecho.
+  // `soOsAbertos`: o cancelamento REPETIDO de um pedido já cancelado retoma só o benefício cuja pendência ainda está aberta (o
+  // cancelado por um caminho que não estornou ganha as pendências agora; o que já terminou não é chamado de novo).
+  private async estornarBeneficiosDoCancelado(
+    tenantId: string,
+    ped: { id: string; clienteTelefone?: string | null },
+    soOsAbertos = false,
+  ) {
+    await guardarEstornosPendentes(this.db, tenantId, ped.id);
+    const quais = soOsAbertos ? await estornosAbertos(this.db, tenantId, ped.id) : BENEFICIOS_DO_ESTORNO;
+    for (const beneficio of quais) void this.estornarComNovaTentativa(tenantId, ped.id, beneficio);
   }
 
   /**
@@ -773,27 +763,53 @@ export class DeliveryService {
     for (const ped of p?.pedidos ?? []) await this.estornarBeneficiosDoCancelado(p.tenantId, ped);
   }
 
+  /**
+   * UMA tentativa do estorno de um benefício do pedido cancelado — a mesma na hora e na rotina (`EstornoBeneficioProcessor`).
+   * O cashback lê a opção da loja a CADA tentativa (a leitura que falha é uma tentativa que falhou). Lança se não terminou.
+   */
+  async tentarEstornoDoBeneficio(tenantId: string, pedidoId: string, beneficio: BeneficioDoEstorno): Promise<void> {
+    if (beneficio === 'fidelidade') {
+      await this.fidelidade.estornarPedido(tenantId, pedidoId);
+      return;
+    }
+    if (beneficio !== 'cashback') throw new Error(`benefício desconhecido no estorno: ${beneficio}`);
+    const [cfgLoja] = await this.db
+      .select({ estorna: cardapioConfig.cancelamentoEstornaCashback })
+      .from(cardapioConfig)
+      .where(eq(cardapioConfig.tenantId, tenantId))
+      .limit(1);
+    const devolverGasto = cfgLoja?.estorna !== false;
+    // O estorno do cashback acha o telefone pelo extrato do pedido (o parâmetro do telefone não entra na conta).
+    await this.cashback.estornarPedido(tenantId, pedidoId, undefined, devolverGasto);
+  }
+
   /** Esperas entre as tentativas de um estorno de benefício (o serviço é idempotente: repetir não estorna em dobro). */
   private esperasDoEstorno = [0, 2_000, 10_000];
 
   /**
    * Um estorno de benefício com nova tentativa. Antes era `void … .catch(() => {})`: uma falha (banco ocupado, queda de
-   * conexão) deixava o cliente com o cashback ganho de um pedido cancelado e ninguém sabia. Esgotadas as tentativas, fica
-   * ERRO no log e na auditoria do pedido. Nunca rejeita (V3).
+   * conexão) deixava o cliente com o cashback ganho de um pedido cancelado e ninguém sabia. Feito, a pendência fecha; esgotadas
+   * as tentativas na hora, a falha fica na pendência (a rotina retoma) e o ERRO no log e na auditoria do pedido. Nunca rejeita (V3).
    */
-  private async estornarComNovaTentativa(tenantId: string, pedidoId: string, oQue: string, fazer: () => Promise<unknown>): Promise<void> {
+  private async estornarComNovaTentativa(tenantId: string, pedidoId: string, beneficio: BeneficioDoEstorno): Promise<void> {
+    const oQue = NOME_DO_BENEFICIO[beneficio];
     let ultimo = '';
     for (const ms of this.esperasDoEstorno) {
       if (ms) await new Promise((r) => setTimeout(r, ms));
       try {
-        await fazer();
+        await this.tentarEstornoDoBeneficio(tenantId, pedidoId, beneficio);
+        await resolverEstornoPendente(this.db, tenantId, pedidoId, beneficio);
         return;
       } catch (e: any) {
         ultimo = e?.message ?? String(e);
         this.logger.warn(`pedido ${pedidoId} cancelado: estorno de ${oQue} falhou (${ultimo}) — tentando de novo`);
       }
     }
-    this.logger.error(`pedido ${pedidoId} cancelado: ${oQue} NÃO estornado depois de ${this.esperasDoEstorno.length} tentativas: ${ultimo}`);
+    const pendente = await guardarFalhaDoEstorno(this.db, { tenantId, pedidoId, beneficio, erro: ultimo });
+    this.logger.error(
+      `pedido ${pedidoId} cancelado: ${oQue} NÃO estornado depois de ${this.esperasDoEstorno.length} tentativas: ${ultimo}` +
+        (pendente ? ' — fica pendente, a rotina tenta de novo' : ' — e a pendência não foi guardada'),
+    );
     await this.auditoria
       ?.registrar({
         tenantId,
@@ -802,7 +818,7 @@ export class DeliveryService {
         origem: 'sistema',
         entidadeTipo: 'pedido_externo',
         entidadeId: pedidoId,
-        detalhe: { beneficio: oQue, erro: ultimo.slice(0, 300) },
+        detalhe: { beneficio: oQue, erro: ultimo.slice(0, 300), pendente },
       })
       .catch(() => undefined);
   }
@@ -1450,6 +1466,7 @@ export class DeliveryService {
         pedidoId: row.id,
         total: Number(row.total),
         taxaEntrega: Number(row.taxaEntrega),
+        gorjeta: gorjetaDoDetalhe(row.taxasExtrasDetalhe), // fora da base do cashback (PROMO-R1-09)
       });
     } catch (e: any) {
       this.logger.warn(`pedido ${row.id}: o cashback não foi creditado (${e?.message ?? e})`);
@@ -2123,7 +2140,6 @@ export class DeliveryService {
     // Multi-parada passa skipRastreio (envia por parada ativa, não de uma vez só).
     if (novo === 'despachado' && !dados?.skipRastreio)
       this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
-    if (novo === 'despachado') void this.statusBack(tenantId, row, 'dispatch');
     // Cardápio Web — as ações da documentação deles, na ordem (`acoesDoCardapioWeb`, INT-R1-13): a retirada pronta é
     // preparada E liberada (ready + dispatch); a entrega pronta é ready; a que sai é dispatch (released); a concluída é
     // delivered. Antes o despacho mandava `ready` e o pedido nunca chegava a "saiu para entrega" lá.
@@ -2182,7 +2198,6 @@ export class DeliveryService {
     // Despacho direto do painel → link de rastreio+código ao cliente (evento ouvido
     // pelo módulo entregador, cloud-only). Sempre pedido único (multi-parada usa avancar).
     this.events.emit('pedido.despachado', { tenantId, pedidoId: row.id });
-    void this.statusBack(tenantId, row, 'dispatch');
     // CW: saiu para entrega = dispatch (released); do pedido ainda em produção, antes o ready (INT-R1-13).
     void this.statusBackCwEmOrdem(tenantId, row, acoesDoCardapioWeb(row.tipo, ped.status, 'despachado'));
     void this.statusBackIfood(tenantId, row, 'dispatch');
@@ -2790,7 +2805,7 @@ export class DeliveryService {
     }, false);
     return {
       regem,
-      integrado: ['anotaai', 'cardapio_web', 'delivery_direto', 'rappi'].some((c) => ativos.has(c)),
+      integrado: ['anotaai', 'cardapio_web', 'rappi'].some((c) => ativos.has(c)),
       marketplace: ['ifood', '99food', 'keeta'].some((c) => ativos.has(c)),
       totem,
     };
@@ -3192,7 +3207,6 @@ export class DeliveryService {
     // Integridade: o cashback e os pontos do pedido voltam (o mesmo estorno dos outros caminhos); o cupom se perde.
     await this.estornarBeneficiosDoCancelado(tenantId, row);
     this.events?.emit?.('pedido.cancelado', { tenantId, pedidoId: row.id }); // sai do roteiro do entregador (ERR-338)
-    void this.statusBack(tenantId, row, 'cancel'); // avisa o marketplace
     // O operador vê o resultado do estorno se o GoGeM responder a tempo; senão, que ele sai sozinho.
     const estornoGogem = await resultadoDoAviso(
       aviso,
@@ -3314,6 +3328,9 @@ export class DeliveryService {
       .select({ status: pedidoExterno.status })
       .from(pedidoExterno)
       .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, id)));
+    // Já cancelado: a repetição não cancela de novo, mas RETOMA o estorno dos benefícios (PROMO-R1-02) — guarda a pendência se
+    // faltar e tenta; o estorno é idempotente (o que já voltou não volta duas vezes).
+    if (ped?.status === 'cancelado') await this.estornarBeneficiosDoCancelado(tenantId, { id }, true);
     if (!ped || ped.status === 'cancelado' || ped.status === 'concluido') return { ok: false };
     const [row] = await this.db.transaction(async (tx: any) => {
       const linhas = await tx
@@ -3940,6 +3957,7 @@ export class DeliveryService {
         alteracaoId: idAlteracao,
         total: Number(v.valores.total),
         taxaEntrega: Number(v.valores.taxaEntrega),
+        gorjeta: gorjetaDoDetalhe(atual.taxasExtrasDetalhe), // a gorjeta segue no total alterado e fica fora da base (PROMO-R1-09)
         telefone: atual.clienteTelefone,
         clienteId: atual.clienteId,
       })) ?? { antes: 0, depois: 0 };
@@ -4558,7 +4576,7 @@ export class DeliveryService {
 
   // ===== Integrações (credenciais de apps externos) =====
   // Delivery/marketplaces + integração + gateways de PIX (mercadopago/pagseguro/rede no fim).
-  private static readonly CANAIS_INTEGRACAO = ['ifood', '99food', 'delivery_direto', 'cardapio_web', 'rappi', 'anotaai', 'keeta', 'n8n', 'mercadopago', 'pagseguro', CANAL_REDE];
+  private static readonly CANAIS_INTEGRACAO = ['ifood', '99food', 'cardapio_web', 'rappi', 'anotaai', 'keeta', 'n8n', 'mercadopago', 'pagseguro', CANAL_REDE];
   // Gateways de PIX do cardápio online, na ordem em que aparecem; o primário é escolhido entre os configurados.
   private static readonly GATEWAYS_PIX = ['mercadopago', 'pagseguro', CANAL_REDE] as const;
 
@@ -5435,7 +5453,9 @@ export class DeliveryService {
 
   // Texto pt-BR do aviso in-app por evento. #NNN = displayId do pedido quando houver.
   private static textoNotificacao(evento: string, ped: any): { titulo: string; texto: string } {
-    const ref = ped.displayId ? ` #${ped.displayId}` : '';
+    // O número que já vem com "#" (o `#${numero}` do ingest sem número do canal) não ganha outro: "pedido ##23" (C10 da 16ª rodada).
+    const numeroDoPedido = String(ped.displayId ?? '').replace(/^#+/, '').trim();
+    const ref = numeroDoPedido ? ` #${numeroDoPedido}` : '';
     // Quem autorizou (o gestor, pela senha) é da loja: não vai para o cliente.
     const motivoLimpo = String(ped.motivoCancelamento ?? '')
       .replace(/\s*\(?autorizado por [^)]*\)?\s*$/i, '')

@@ -28,6 +28,9 @@ cliente aqui).
 | A9 | "Você é robô?" | "SE PERGUNTAREM SE VOCÊ É ROBÔ": a verdade em uma frase e segue | resolve | — |
 | A10 | Conversa fora do assunto, piada | "CARISMA E JOGO DE CINTURA": curto e volta ao assunto | resolve | — |
 | A11 | "Me manda o cardápio" | "O CARDÁPIO ONLINE VEM PRIMEIRO": `link_personalizado` | resolve | — |
+| A12 | "Quanto tenho de cashback?" | `ver_pedido` (campo `beneficios`: o saldo do cashback e os vales) | resolve | — |
+| A13 | "Quantos pedidos faltam pro prêmio?" | `ver_pedido` (campo `beneficios`: os pontos da fidelidade e quanto falta) | resolve | — |
+| A14 | "Tem promoção hoje?" | `promocoes_da_loja` (produtos com o preço de antes, banners, cupons, fidelidade) | resolve | — |
 
 ## B. Fazer o pedido
 
@@ -49,6 +52,7 @@ cliente aqui).
 | B14 | Cliente conhecido: "o de sempre" | `repetir` | resolve | — |
 | B15 | Pede igual a um pedido de 30 min atrás | "PEDIDO IGUAL": pergunta se são dois | resolve | — |
 | B16 | Desiste no meio | `cancelar_pedido` (o em montagem) | resolve | — |
+| B17 | Quer entrega, a entrega fechou e a retirada segue aberta | `consultar_loja` (horário de entrega e de retirada separados) → oferece retirar | resolve | — |
 
 ## C. Pedido já feito
 

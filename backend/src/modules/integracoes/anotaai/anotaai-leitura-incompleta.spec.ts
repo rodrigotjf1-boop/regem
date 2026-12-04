@@ -22,7 +22,8 @@ const resposta = (status: number, corpo?: unknown) =>
 function servico(detalhe: (tenant: string, id: string) => Promise<any>, docsDe: (tenant: string) => any[]) {
   const ingeridos: string[] = [];
   const delivery: any = {
-    ingest: async (_t: string, _u: any, _c: string, raw: any) => void ingeridos.push(String(raw._id)),
+    // Como o real: devolve a linha gravada (o ciclo só marca como visto o pedido que a gravação confirmou — INT-R1-65).
+    ingest: async (_t: string, _u: any, _c: string, raw: any) => (ingeridos.push(String(raw._id)), { externalId: String(raw._id) }),
     materializarSeNovoExterno: async () => 'aceito',
     refletirStatusExterno: async () => 'ignorado',
   };

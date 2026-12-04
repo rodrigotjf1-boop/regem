@@ -38,9 +38,9 @@ descrever('aviso automático de atraso (Postgres)', () => {
     enviarLink: async (_t: string, para: string, corpo: string) => void saidas.push({ como: 'link', para, texto: corpo }),
     enviarTemplate: async (_t: string, para: string, nome: string, _i: string, params: string[]) => void saidas.push({ como: 'modelo', para, nome, params }),
   } as any;
-  // Os opcionais do construtor na ordem: openDelivery, cardapioWeb, ifood, food99, anotaai, gogemAviso, auditoria, oficial.
+  // Os opcionais do construtor na ordem: cardapioWeb, ifood, food99, anotaai, gogemAviso, auditoria, oficial.
   const delivery: any = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => true }, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, oficial);
+    undefined, undefined, undefined, undefined, undefined, undefined, oficial);
   const rotina = new AvisoDeAtrasoProcessor(db, delivery);
   const auditados: any[] = [];
   const ajustes = new WhatsappProvedorService(db, { registrar: async (a: any) => void auditados.push(a) } as any, {} as any, {} as any);

@@ -12,6 +12,73 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Estoque — auditoria R1 do prompt único (04/12; sem migration; ERR-1323 a ERR-1354; 30 achados).** O movimento à mão com a
+  chave da intenção, a unidade vista e o dia da loja (rota nova `GET /estoque/hoje`); a conferência que bate grava o ajuste 0
+  `saldo_contado` e a contagem antiga não a desfaz; o histórico pela loja do movimento; o insumo sem ficha viva se exclui; a
+  unidade da ligação guardada mesmo valendo 1; "Reativar estoque" numa transação; a "Categoria" da planilha do Regem inteira;
+  massa de opções com teto (400); a porção da ficha na unidade do rendimento; a ordem que não volta depois do desfecho e a
+  recorrente com chave; a etiqueta só com lote da loja dela e a chave com trava; as validades no fuso da loja de cada lote e
+  "validade a confirmar"; a perda que pede a loja e trava o custo médio; a vistoria no dia da loja (rota nova
+  `GET /vistorias/hoje`); nota e pedido sem número negativo, o aviso de nota repetida pelo servidor, o pedido de compra inteiro
+  com chave. Vai no `.zip` (as telas e os serviços do Estoque rodam também no servidor da loja). **Não pede `.exe`** (não toca
+  `backend/edge/` nem o sync) **nem APK**.
+- **KDS: os adicionais e a observação do item em vermelho e negrito (04/12; sem migration; pedido do dono).** Tom novo
+  `destaque` nos dois temas (contraste medido ≥ 4,86:1), no cartão por pedido e por item e no KDS de despacho. **Vai no `.zip`**:
+  a tela do KDS da loja (a TV box e o PC) é servida pelo servidor da loja — até o `.zip`, o KDS da loja segue com os adicionais
+  na tinta; o KDS aberto pela nuvem já mostra o vermelho depois do deploy. Não pede `.exe` nem APK.
+- **O Delivery Direto e o motor Open Delivery saem do Regem (04/12; sem migration; pedido do dono).** Saem o canal da lista de
+  Delivery › Configurações › Integrações, o serviço e o poller `integracoes/open-delivery/`, o tradutor e o status back, os rótulos
+  e as logos (painel e app do entregador). Nenhuma loja usava (nuvem conferida: zero integração, pedido e envio). As correções do
+  Delivery Direto citadas nas rodadas 1 e 2 de Integrações abaixo não vão mais. **Vai no `.zip`** (o poller deixava de existir no
+  servidor da loja; as telas). Não pede `.exe` (nada em `backend/edge/` nem no sync). **APK do entregador:** só a logo e o rótulo do
+  canal saíram — vai no próximo APK, sem pressa.
+- **KDS: a abertura grava só o escolhido e o destino do setor/produto não some no sync (04/12; sem migration; ERR-1301 e
+  ERR-1316).** Configurações › Produção & KDS › Telas de KDS: a gaveta "Como o KDS … abre" parte do que está salvo — a opção
+  que ninguém escolheu fica sem marca ("cada aparelho usa o que estiver nele") e não vai ao salvar; antes a primeira gravação
+  levava os 11 padrões (canal "Balcão / Salão") e o KDS passava a esconder o delivery. Os destinos do setor e do produto trocam
+  só a diferença (a linha que continua não é regravada), e o par recriado com id novo entra adotando o par nos dois sentidos do
+  sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
+  gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
+  Não pede APK.
+- **Atendente — a avaliação pela API oficial (04/12; sem migration).** A loja de avaliação fala pelo canal da loja real (a Cloud
+  API da Meta) com um número fictício que o transporte nunca envia: todo pedido à Meta do `whatsapp-cloud.service.ts` passa por uma
+  porta única (`pedirAMeta`) que segura o número da avaliação e qualquer pedido de dentro de uma vez dela. Para as outras lojas nada
+  muda. Vai no `.zip` sem efeito na loja (a avaliação roda só na nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 15ª rodada (04/12; sem migration; instruções .f72; ERR-1355 a ERR-1357).** A frase que desdiz um valor já dito
+  sem dar o certo sai da resposta e da memória; a linha que fala de acompanhar o pedido leva o link de acompanhamento (não o do
+  cardápio); na entrega abaixo do mínimo, o "mais alguma coisa?" oferece o item que completa o valor. Nas instruções: o prédio sem
+  poder descer (pago, portaria; a pagar, outra pessoa desce e o recado vai pela observação) e o endereço dito antes de pedir vale
+  como a entrega. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 16ª rodada (04/12; sem migration; instruções .f73; ERR-1376 a ERR-1381).** "Opção 1" confirma o resumo; a
+  "correção" que diz "não está confirmada" sobre o que já foi dito sai da resposta; o link do cardápio anunciado sem a ferramenta é
+  buscado pelo código; a vírgula antes do link que vira botão sai; o aviso de situação não dobra o "#" ("##23"); na avaliação, o
+  cliente simulado ainda diz se terminou na última vez. Nas instruções: o pedido atrasado com o cliente insistindo (sem repetir,
+  outra pessoa pode receber), o "pode fechar" dito junto com os itens, o item já pedido vai ao pedido sem "Adiciono?" e o horário
+  agendado sem "a partir de". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja; o aviso de
+  situação sai da nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 17ª rodada (04/12; sem migration; instruções .f74; ERR-1390 a ERR-1393).** Sai a frase da .f73 que fazia o
+  atendente tirar e pôr de volta o que já estava no pedido; a frase "apaguei sem querer e já coloquei de volta" sai da resposta; o
+  cliente que vai ver e volta não recebe opções; "pelo link" não é pedido do link. Nas instruções: a pergunta direta sobre a previsão
+  primeiro, "foi engano" no pedido igual cancela direto e o cupom insistido sem repetir a explicação. Vai no `.zip` sem efeito na
+  loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 18ª rodada (04/12; sem migration; instruções .f75; ERR-1394 a ERR-1396).** A frase solta que só explicava uma
+  correção tirada sai junto; "Já respondi isso:" sai do começo da frase; "acompanha o andamento" não leva o link do cardápio. Nas
+  instruções: o "desisti" logo depois do pedido registrado cancela o pedido já feito, "é só mandar aqui no zap?" recebe o sim e a
+  pergunta repetida sobre ser robô se responde sem cobrar. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no
+  servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
+  (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
+  A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu
+  cashback?" tem a data. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem
+  APK.**
+- **Atendente — a 14ª rodada e o link da loja real (04/12; sem migration; instruções .f70; ERR-1321).** Abaixo do mínimo da
+  entrega, o `mexer_no_pedido` devolve `minimoDaEntrega` com o item que completa o valor (escolhido pelo Regem); "Pode registrar"
+  num menu de Sim ou Não é o sim; o "da manhã" que o cliente disse vai junto do horário; "o cardápio está no botão aqui embaixo"
+  leva o link (o botão "Ver cardápio" não saía). Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da
+  loja). **Não pede `.exe` nem APK.**
+- **Atendente — as bandeiras na loja de avaliação (04/12; sem migration).** Cada rodada da avaliação cadastra três formas com
+  bandeiras na empresa de avaliação no começo e as apaga no fim; a A5 pergunta pelo vale Ticket e pelo Visa de crédito. Só a
+  avaliação (nuvem): vai no `.zip` sem efeito na loja; não pede `.exe` nem APK.
 - **Atendente — a 13ª rodada da avaliação (03/12; sem migration; instruções .f69; ERR-1299).** "Número 4 então" é a opção 4
   do menu e "Ah meu filho, tá certinho sim. Pode registrar." confirma o resumo; a pergunta pela forma de pagamento sem as
   bandeiras, a bandeira do cliente só quando a loja marcou alguma; "guardado no pedido" só depois da ferramenta; abaixo do
@@ -58,6 +125,31 @@
 ## Última release: `1.30.17` — gerada em 03/12/2026 da `origin/main` `1dd27666`, **SÓ `.exe` COMPILADO** (`RegemEdgeSetup.exe`, 223.559.900 bytes, SHA-256 `806b6c51630160a253c6d924cc706f58aea238e132688ddf55c4c715e9e64e81`), pelo `build-release.ps1` (preflight OK depois de ligar a `backend\edge\bundle` da worktree à do `C:\Regen` por junção — a worktree não tem a bundle, que não vai no git, e sem ela o `.exe` sairia calado sem o banco; Node 24.22.1; ponte 0.8.0) e Inno 7 (657 s); entregue ao dono em `Documentos\Regem - release 1.30.17 (03-12)` com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado no console. **⚠️ Tem o ERR-1268 — não usar em instalação nova (cortar a 1.30.18).** **INSTALADA no servidor da loja piloto em 03/12 (16:54–16:56)**, na loja, com a loja fechada (o instalador copiado pela rede e aberto na tela do servidor por uma tarefa agendada interativa, removida no fim; o dono seguiu o assistente e fez o login do C&O): reinstalação LIMPA (os dados locais conferidos na nuvem antes, a cópia final cifrada do banco guardada, o banco novo, as migrations 546 e 547 aplicadas) — e PAROU na partida dos serviços (ERR-1268). Completado às 17:06 ligando o Sync, a Impressão e o Web (`Start-Service`). Conferido: o `/ping` na 1.30.17 com o banco e as rotinas, os 5 serviços de pé e automáticos, o app na 3001 (e por `regem.local`), o `edge_status` na 1.30.17 em `sync_ok` (17:07), a ponte 0.8.0 aberta, os 9 usuários da loja no banco local, e a primeira carga pelo próprio sync, em partes (a restauração por arquivo do passo 3.5 não foi pedida — ele vem depois do ponto da falha; o ERR-132 já grava a carga grande em partes). **Pendente no servidor:** as tarefas `RegemEdgeUpdate` e `RegemEdgeRollback` (o botão "Instalar atualização" e o "Reverter" do app dependem delas) — voltam com a instalação da 1.30.18 ou registradas como no `instalar-servicos.ps1`
 
 - _(o #1360, Mister C6a, entrou na `main` logo depois do corte da 1.30.16 e não está no `.exe`; é só da nuvem; o #1362, C6b, também)_
+- **Auditoria de Promoções, rodada 1 — num PR só (04/12; mig 553 JÁ NA NUVEM; ERR-1358 a ERR-1375 e ERR-1382 a ERR-1389, LIC-785 a LIC-790).**
+  Cupons: o uso é reservado na mesma gravação do pedido — o cupom esgotado no meio desfaz o pedido com o motivo ao cliente; cupom
+  negativo não aumenta o pedido; o desconto em % em centavos; cupom fora do prazo ou esgotado some da vitrine. Preço promocional:
+  negativo ou zero recusado; maior ou igual ao preço de venda recusado (no cadastro, no lápis do preço e na leitura). Cashback e
+  fidelidade: o cancelamento guarda o estorno de cada benefício como pendência durável e uma rotina (2 min, nos dois lados) termina o
+  que falhou — cancelar de novo retoma (mig 553); o crédito novo não ressuscita o saldo vencido; pontos em centavos; a gorjeta fora da
+  base; um plano de cada tipo vale (o de maior percentual) e a tela avisa; o prêmio resgatado vencido sai da lista; período dos
+  relatórios no fuso. Clube e aniversário: o único prêmio do álbum/meta não vira produto grátis; o selo só no pedido que conta; a falha
+  passageira não esconde o aniversário nem libera o cupom pessoal; loja e cliente anotando juntos não se sobrepõem. Campanhas e
+  banners: validade do cupom no fuso; faixa que passa da meia-noite; só o início ou só o fim recusado; recuperação com dias inválidos
+  recusada; A/B sem envio em dobro; prévia que falha não vira 0; banners: só grava a lista lida e o segundo gestor recebe "recarregue".
+  Pedido do cardápio: dois pedidos juntos do telefone novo não dão mais erro depois do aceite. **Vai no `.zip`** (cupom, cashback,
+  fidelidade, aniversário e a rotina do estorno rodam no servidor da loja; a 553 também) **e pede `.exe`** (o `sync-daemon.mjs`
+  classifica a tabela nova `beneficio_estorno_pendente` como fila de saída — a pendência aberta trava a reinstalação). **Da loja:**
+  até o `.zip`, o servidor da loja cancela como antes (três tentativas na hora).
+- **Auditoria de Integrações, rodada 2 — num PR só (04/12; migs 551 e 552 JÁ NA NUVEM; ERR-1302 a ERR-1320, LIC-771 a LIC-776).**
+  99: a pausa grava a loja da 99 no clique e confere antes de pausar e de reabrir — a conta trocada no meio não leva a pausa a outra
+  loja (mig 551); pausa já vencida não sai; o pedido que chega já concluído com o servidor da loja ligado guarda a conclusão antes do
+  "ok". Delivery Direto: pedido que chega já cancelado não é aceito nem confirmado; token em JSON (o contrato publicado); a confirmação
+  não se repete no reenvio; o 404 persistente do detalhe encerra com registro. Anota Aí: o detalhe de OUTRO pedido não é aceito.
+  Cardápio Web: salvar o cartão não troca a loja nem o ambiente (testes × produção); o adicional casa pela identidade da opção, mesmo
+  com o código mudado (mig 552). Conferência: "Usar o preço do app" grava só o preço que a tela mostrou; "Ignorar" não esconde
+  homônimo. Telas: "Pausar em todos" só com todos os canais conferidos; recusa de leitura não mostra conexão velha; iFood mostra
+  "Remoção solicitada". **Vai no `.zip`** (a 551 e a 552 rodam no servidor da loja; as telas). Nada pede `.exe`. **Da loja:** até o
+  `.zip`, o "Usar o preço do app" na tela LOCAL recusa (na nuvem funciona); quem usa o Cardápio Web reimporta o catálogo depois do `.zip`.
 - **Auditoria do KDS, rodada 1 do prompt único — num PR só (03/12; sem migration; ERR-1285 a ERR-1298, LIC-768 a LIC-770).**
   "Finalizar todos" confere o que a tela viu: o cartão que outra tela mudou no meio fica onde está e volta "parado" (nunca concluído
   por engano); acima de 500, a tela manda em partes. Desligar a etapa "Em preparo" não prende os cartões que estavam nela (vão a
