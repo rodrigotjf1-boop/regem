@@ -9,7 +9,7 @@ import { AuthUser } from '../../auth/auth-user';
 import { ModuloService } from '../modulo/modulo.service';
 import { TelaSenhasService } from './tela-senhas.service';
 import { TelaAtual, TelaSenhasGuard } from './tela-senhas.guard';
-import { MAX_PAGINAS_DO_QUADRO } from './tela-senhas.regras';
+import { paginaPedida } from './tela-senhas.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -33,8 +33,9 @@ export class TelaSenhasPublicoController {
   async quadro(@TelaAtual() tela: any, @Query('pagina') pagina?: string) {
     if (!(await this.modulos.ativo(tela.tenantId, tela.unidadeId ?? null, 'kds')))
       throw new ForbiddenException('O KDS está desligado nesta loja: a tela de senhas volta quando ele for ligado.');
-    // `pagina` (rodada 4, KDS-R1-13): as páginas seguintes do quadro, quando uma coluna passa do teto de uma resposta.
-    const p = Number(pagina);
+    // `pagina` (rodada 4, KDS-R1-13): as páginas seguintes do quadro, quando uma coluna passa do teto de uma resposta. Sem
+    // teto de páginas (KDS-R1-42, rodada 1 do prompt único): a 21ª página voltava como a 0 — com 10.001 senhas em Preparando
+    // a TV juntava a 0 de novo e a 10.001ª nunca aparecia. Página além da última volta vazia (`paginaDoQuadro`).
     return this.service.quadro(
       {
         id: tela.id,
@@ -43,7 +44,7 @@ export class TelaSenhasPublicoController {
         nome: tela.nome,
         telaTamanhos: tela.telaTamanhos,
       },
-      Number.isInteger(p) && p > 0 && p < MAX_PAGINAS_DO_QUADRO ? p : 0,
+      paginaPedida(pagina),
     );
   }
 }

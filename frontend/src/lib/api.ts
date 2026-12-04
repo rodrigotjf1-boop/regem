@@ -414,8 +414,11 @@ const consultaDoDesempenho = (p: { periodo: string; de?: string; ate?: string })
 
 /** O KDS aberto pelo token do aparelho: o nome do cadastro e o IP com que ele chegou ao servidor (`null` se não deu). */
 export type AparelhoDoKds = { nome: string; ip: string | null };
-/** A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele. */
-export type AparelhoDaFila = AparelhoDoKds & { id?: string; abertura?: unknown };
+/**
+ * A resposta da fila do aparelho traz também QUAL KDS ele é (`id`, KDS-R1-11) — a tela filtra os alertas por ele — e os tipos
+ * de aviso que esse KDS recebe (`avisos`, KDS-R1-49; ausente = servidor antigo).
+ */
+export type AparelhoDaFila = AparelhoDoKds & { id?: string; abertura?: unknown; avisos?: unknown };
 
 // O KDS FÍSICO pelo token do aparelho (`/kds?token=…`, TV box da cozinha — 16/11/2026): sem pessoa logada, sem cookie, o
 // token em `X-Device-Token`. Fora do `req` de propósito: o 401 daqui é o aparelho revogado, não "sessão expirada" — não
@@ -1219,6 +1222,17 @@ export const api = {
       impressoras: { id: string; nome: string; padrao: boolean }[];
       /** A via de produção espera o KDS avançar (impressão adiada) — a mesma regra da venda (KDS-R1-30). Ausente = sai na venda. */
       papelEsperaOKds?: boolean;
+      /**
+       * O que cada opção do produto ACRESCENTA ao caminho (KDS-R1-50): os KDS que começam e o papel a mais, pelo mesmo roteamento
+       * da venda com a opção escolhida. Ausente (servidor antigo) ou vazio = nenhuma opção muda o caminho.
+       */
+      porOpcao?: {
+        opcao: { id: string; nome: string; grupo: string };
+        caminhos: { inicio: string; passos: string[] }[];
+        impressoras: { id: string; nome: string; padrao: boolean }[];
+      }[];
+      /** Opções do produto além das que o simulador confere (o limite dele). */
+      opcoesDeFora?: number;
     }>,
   // A faixa da pausa no KDS: os canais pausados agora na loja (onda 2 da auditoria do KDS).
   kdsPausas: () =>
@@ -1280,9 +1294,15 @@ export const api = {
       body: JSON.stringify(evento ? { evento } : {}),
     }),
   // Limpa a fila do KDS num só request (o servidor avança todos) — evita o 429.
-  // `ids` = os cartões que a tela mostra (só eles saem).
-  producaoLimparFila: (body: { canal?: string; setorId?: string; equipamentoId?: string; ids?: string[] }) =>
-    req('/producao/fila/limpar', { method: 'POST', body: JSON.stringify(body) }),
+  // `ids` = os cartões que a tela mostra (só eles saem). `cartoes` (KDS-R1-43) = cada um com a etapa, a estação e a revisão
+  // que a tela viu: o que mudou depois da leitura fica e volta como parado. Os dois juntos: a API antiga lê só `ids`.
+  producaoLimparFila: (body: {
+    canal?: string;
+    setorId?: string;
+    equipamentoId?: string;
+    ids?: string[];
+    cartoes?: { id: string; de: string; destino: string | null; revisao: string | null }[];
+  }) => req('/producao/fila/limpar', { method: 'POST', body: JSON.stringify(body) }),
   // Histórico do KDS (auditoria): quem limpou a fila, cancelou, mudou etapas/destinos/alertas.
   producaoHistorico: () => req('/producao/historico'),
   // Os avisos GUARDADOS do rodapé (onda 3 da auditoria do KDS, mig 412): o urgente que espera o "Ciente" (a tela

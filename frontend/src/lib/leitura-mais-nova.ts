@@ -91,6 +91,47 @@ export function cargaComContinuacao() {
 }
 
 /**
+ * A GRAVAÇÃO presa à seleção (loja) e à edição que a iniciaram — KDS-R1-46, auditoria do KDS, rodada 1 do prompt único
+ * (03/12/2026). Em Configurações › Rota da cozinha: salvar a rota da loja A, trocar para a B no topo e a leitura de B terminar;
+ * a resposta do salvamento de A chegava por último e a tela, com o seletor em B, passava a mostrar a rota de A — e dizia "Ordem
+ * da rota salva.". Agora a resposta (o sucesso, o erro e o "terminou") só mexe na tela se a loja e a edição ainda são as do
+ * clique; trocar de loja descarta o salvamento em curso (o "Salvando…" de A não desliga o de B).
+ *
+ * Uso: `const guarda = useRef(gravacaoDaSelecao()).current;` — `trocouSelecao()` na troca de loja, `novaEdicao()` ao começar
+ * ou cancelar uma edição, `const meu = comecar()` no clique, `vale(meu)` antes de aplicar a resposta e `terminou(meu)` no fim.
+ */
+export function gravacaoDaSelecao() {
+  let selecao = 0;
+  let edicao = 0;
+  let gravacao = 0;
+  return {
+    /** A loja (ou o escopo) mudou: nenhuma gravação em curso mexe mais na tela. */
+    trocouSelecao() {
+      selecao++;
+      edicao++;
+      gravacao++;
+    },
+    /** Começou (ou foi cancelada) uma edição: a resposta de uma gravação da edição anterior não fecha esta. */
+    novaEdicao() {
+      edicao++;
+    },
+    /** O clique em salvar: a marca desta gravação. */
+    comecar() {
+      gravacao++;
+      return { selecao, edicao, gravacao };
+    },
+    /** A resposta desta gravação ainda vale para a tela (mesma loja, mesma edição)? */
+    vale(m: { selecao: number; edicao: number }) {
+      return m.selecao === selecao && m.edicao === edicao;
+    },
+    /** Esta é a gravação mais nova (o "Salvando…" é dela)? */
+    terminou(m: { gravacao: number }) {
+      return m.gravacao === gravacao;
+    },
+  };
+}
+
+/**
  * O filtro que a tela mostra AGORA, para a releitura que nasce depois de uma espera (EST-R2-15, reteste da rodada 3): a função
  * guardada no clique ("Gerar snapshot") fecha sobre o período DAQUELE render — depois da resposta, ela relia outubro com a tela
  * já em novembro. `ref.current` é atualizado a cada render; quem relê depois de um `await` lê por aqui.

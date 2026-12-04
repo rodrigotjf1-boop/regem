@@ -208,6 +208,47 @@ export function destinoDoAlertaAoVivo(
   return alertaParaEstaTela(a, kdsSel) ? 'mostrar' : 'ignorar';
 }
 
+/**
+ * Os tipos de aviso que o KDS FÍSICO (token do aparelho) recebe — vêm na fila dele (`aparelho.avisos`; auditoria do KDS,
+ * rodada 1 de 03/12/2026, KDS-R1-49). O aparelho não lê a lista das telas: antes ficava com o padrão da loja de um KDS só e,
+ * numa estação de preparo com "Gestão" ligado e "Farol" desligado, mostrava e tocava o do Farol e descartava o de Gestão.
+ * Só vale o mapa inteiro, com verdadeiro/falso em cada tipo; servidor antigo (sem o campo, ou fora do formato) → null (a tela
+ * fica com o padrão, como antes).
+ */
+export function avisosDaFilaDoAparelho(x: unknown): AvisosDoKds | null {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const r = {} as AvisosDoKds;
+  for (const t of TIPOS_DE_AVISO) {
+    const v = (x as Record<string, unknown>)[t];
+    if (v !== true && v !== false) return null;
+    r[t] = v;
+  }
+  return r;
+}
+
+/**
+ * O aviso que chega AO VIVO, com os tipos desta tela (KDS-R1-49): o KDS físico só sabe os TIPOS que recebe (e qual KDS é)
+ * quando a 1ª leitura da fila volta — até lá, todo aviso ESPERA (o "não sei" nunca vale "recebo": V133, ERR-956). Depois, o
+ * tipo que a tela não recebe é ignorado e o resto segue a regra de qual KDS (`destinoDoAlertaAoVivo`).
+ */
+export function decidirAvisoAoVivo(
+  a: { tipo?: unknown; kds?: unknown },
+  o: { avisos: AvisosDoKds; kdsSel: string | null | undefined; aguardandoIdentificacao: boolean },
+): 'mostrar' | 'ignorar' | 'esperar' {
+  if (o.aguardandoIdentificacao) return 'esperar';
+  if (!recebeAviso(o.avisos, a?.tipo ?? 'loja')) return 'ignorar';
+  return destinoDoAlertaAoVivo(a, o.kdsSel, false);
+}
+
+/**
+ * Os tipos que a tela recebe mudaram (a estação foi reconfigurada, o aparelho soube os dele): os avisos GUARDADOS de um tipo
+ * que ela não recebe mais saem do rodapé (os da própria tela — cancelado, alterado, chegou — não têm `tipo` e ficam).
+ */
+export function semOsTiposDesligados<T extends { servidor?: boolean; tipo?: string }>(alertas: T[], avisos: AvisosDoKds): T[] {
+  const fica = alertas.filter((x) => !x.servidor || !x.tipo || recebeAviso(avisos, x.tipo));
+  return fica.length === alertas.length ? alertas : fica;
+}
+
 /** A aba "Avisos" da gaveta ⚙: o que cada tipo traz e como aparece (protótipo, aba 3). */
 export const AVISOS_DA_TELA: { k: TipoDeAviso | 'cancelado' | 'alterado'; ic: string; nome: string; det: string; pri: string; trava?: boolean }[] = [
   { k: 'cancelado', ic: '❌', nome: 'Pedido cancelado', det: 'Não preparar o pedido (o que já saiu pode ir para outro pedido). Diz quando foi o cliente que cancelou. Bipe forte.', pri: 'Urgente · fica até o Ciente', trava: true },
@@ -811,6 +852,36 @@ export function efeitoDoCiente(falha?: { status?: unknown; message?: unknown } |
 }
 
 /**
+ * O "Ciente" de um aviso GUARDADO (o do rodapé que veio do servidor — mig 412) — auditoria do KDS, rodada 1 de 03/12/2026,
+ * KDS-R1-47. Diferente do Visto do cartão (`efeitoDoCiente`): o servidor responde 200 também quando OUTRA tela já deu o
+ * Ciente (`jaEstava`), então o 404 não quer dizer "confirmado noutra tela" — quer dizer que o servidor NÃO TEM o aviso (a
+ * gravação dele falhou quando foi às telas e não deu para gravar de novo). Antes a tela dizia "Ciente" e tirava o aviso, as
+ * outras telas seguiam com ele e nenhuma confirmação ficava gravada.
+ *  · `registrado`: o servidor gravou (ou já tinha) a confirmação — o aviso sai daqui e das outras telas: "Ciente".
+ *  · `soNestaTela`: 404 — o aviso existe só nas telas. Sai DESTA tela (o toque não fica preso num aviso que ninguém pode
+ *    confirmar), mas a tela diz que o Ciente NÃO foi registrado nem vale para as outras.
+ *  · `fica`: sem rede, 503 (o servidor ainda não conseguiu guardar o aviso), 5xx, 409 — nada foi registrado: o aviso fica,
+ *    com o motivo, para tocar de novo.
+ */
+export type EfeitoDoCienteDoAviso =
+  | { resultado: 'registrado' }
+  | { resultado: 'soNestaTela' }
+  | { resultado: 'fica'; motivo: string };
+export function efeitoDoCienteDoAviso(falha?: { status?: unknown; message?: unknown } | null): EfeitoDoCienteDoAviso {
+  if (!falha) return { resultado: 'registrado' };
+  if (falha.status === 404) return { resultado: 'soNestaTela' };
+  return { resultado: 'fica', motivo: typeof falha.message === 'string' && falha.message ? falha.message : 'sem resposta do servidor' };
+}
+
+/** O aviso curto depois do "Ciente" de um aviso guardado (o que a tela diz em cada resultado — KDS-R1-47). */
+export function textoDoCienteDoAviso(nome: string, ef: EfeitoDoCienteDoAviso): { texto: string; erro: boolean } {
+  if (ef.resultado === 'registrado') return { texto: `Ciente: ${nome}`, erro: false };
+  if (ef.resultado === 'soNestaTela')
+    return { texto: `Tirado só desta tela: o servidor não tem este aviso guardado, o Ciente não foi registrado — ${nome}`, erro: true };
+  return { texto: `Não confirmei o Ciente: ${ef.motivo.replace(/\.+$/, '')}. Tente de novo.`, erro: true };
+}
+
+/**
  * A troca dos destinos de produção do produto FALHOU (KDS-R2-06): o servidor desfaz tudo (transação) e o destino que
  * funcionava continua — mas a tela seguia mostrando a seleção NÃO salva ("Montagem" marcada, o servidor com "Chapa"). Agora
  * a seleção volta à que o servidor tem: a relida (`relidos`, a lista de `destinosProduto`) ou, se nem a releitura veio, a
@@ -875,4 +946,54 @@ export function avisoDoFinalizar(r: any): { texto: string; erro: boolean } {
   }
   if (!partes.length) return { texto: 'Nenhum pedido para finalizar.', erro: false };
   return { texto: partes.join(' · '), erro: parados > 0 && finalizados + cancelados + encaminhados === 0 };
+}
+
+/**
+ * Quantos cartões o "Finalizar todos" manda por pedido ao servidor (auditoria do KDS, prompt único, KDS-R1-51): o servidor
+ * cortava a lista em 500 sem dizer e o 501º ficava em preparo, fora da resposta. Agora ele recusa acima do limite e a tela
+ * manda em partes. O MESMO número de `backend/src/modules/producao-pedido/finalizar-todos.ts` (o `check:kds` compara).
+ */
+export const LIMITE_DO_FINALIZAR = 500;
+
+/**
+ * O cartão como esta tela o mostra, para o "Finalizar todos" (KDS-R1-43): a etapa (`de`), a estação (`destino`) e a revisão do
+ * conteúdo. O servidor confere as três no 1º avanço — o cartão que outra tela iniciou (ou passou adiante, ou alterou) depois
+ * da leitura fica onde está e volta como "parado", em vez de ir a "entregue" sem ninguém ver.
+ */
+export function cartaoVistoNoFinalizar(p: any): { id: string; de: string; destino: string | null; revisao: string | null } {
+  return {
+    id: String(p?.id ?? ''),
+    de: String(p?.status ?? ''),
+    destino: typeof p?.destinoEquipamentoId === 'string' && p.destinoEquipamentoId ? p.destinoEquipamentoId : null,
+    revisao: revisaoDoCartao(p),
+  };
+}
+
+/** A lista em partes de até `tamanho` (a última com o resto); nunca uma parte vazia. */
+export function emPartes<T>(lista: T[], tamanho: number): T[][] {
+  const n = Math.max(1, Math.floor(tamanho) || 1);
+  const partes: T[][] = [];
+  for (let i = 0; i < lista.length; i += n) partes.push(lista.slice(i, i + n));
+  return partes;
+}
+
+/**
+ * Junta as respostas das partes do "Finalizar todos" numa só, no formato que `avisoDoFinalizar` lê: as contagens somadas e os
+ * resultados de todos os cartões. Resposta sem as contagens (servidor antigo) deixa a soma sem elas — o aviso não inventa número.
+ */
+export function somarFinalizar(a: any, b: any): any {
+  if (!a) return b;
+  if (!b) return a;
+  const soma = (k: string) =>
+    typeof a?.[k] === 'number' && typeof b?.[k] === 'number' ? a[k] + b[k] : undefined;
+  return {
+    ok: !!a?.ok && !!b?.ok,
+    avancados: soma('avancados'),
+    cartoes: soma('cartoes'),
+    concluidos: soma('concluidos'),
+    cancelados: soma('cancelados'),
+    encaminhados: soma('encaminhados'),
+    parados: soma('parados'),
+    resultados: [...(Array.isArray(a?.resultados) ? a.resultados : []), ...(Array.isArray(b?.resultados) ? b.resultados : [])],
+  };
 }

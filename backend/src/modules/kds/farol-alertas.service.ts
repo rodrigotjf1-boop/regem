@@ -75,7 +75,12 @@ export class FarolAlertasService {
     let envios: any[];
     try {
       const r = await this.chamar(cfg, '/v1/envios/reivindicar', { limite: 20, tipos: ['kds'] });
-      envios = Array.isArray(r?.envios) ? r.envios : [];
+      // KDS-R1-54 (prompt único): o 200 SEM a lista `envios` (ou com outra coisa no lugar) passava como "nenhum alerta" — três
+      // contagens zeradas, sem aviso nem espera. Formato inesperado é FALHA de leitura (V37: "não li" ≠ "vazio"): log e a
+      // espera de 30 s, como o 503. Só `{ envios: [] }` é a fila vazia de verdade.
+      if (!r || typeof r !== 'object' || !Array.isArray(r.envios))
+        throw new Error(`resposta sem a lista "envios" (${r === null ? 'null' : Array.isArray(r) ? 'lista solta' : typeof r === 'object' ? `campos: ${Object.keys(r).slice(0, 5).join(', ') || 'nenhum'}` : typeof r})`);
+      envios = r.envios;
     } catch (e: any) {
       const credencial = e?.status === 401 || e?.status === 403;
       this.esperarAte = Date.now() + (credencial ? ESPERA_CREDENCIAL_MS : ESPERA_FALHA_MS);

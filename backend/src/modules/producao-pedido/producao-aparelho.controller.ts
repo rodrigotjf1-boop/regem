@@ -27,9 +27,12 @@ export class ProducaoAparelhoController {
   // dos PCs — `ipDoPc`): nada é gravado, só se mostra. Campo novo, ao lado da fila de sempre (aditivo).
   // `id` (KDS-R1-11): QUAL KDS é este aparelho (o do cadastro, tirado do token). Sem ele a tela tratava todo alerta como
   // "para esta tela" e a Chapa tocava o aviso cadastrado só para a Fritadeira.
+  // `avisos` (KDS-R1-49, auditoria do KDS de 03/12/2026): os tipos de aviso que ESTE KDS recebe (os mesmos da pessoa logada
+  // nesta estação) — o aparelho pedia os pendentes e filtrava o ao vivo pelo padrão. Campo novo dentro de `aparelho`, ao lado
+  // do `nome` e do `ip` que as TV boxes já leem (aditivo; o formato de antes não muda).
   @Get('fila')
   async fila(@AparelhoKds() kds: KdsAparelhoCtx, @Query('canal') canal?: string, @Req() req?: any) {
-    const [fila, abertura] = await Promise.all([
+    const [fila, abertura, avisos] = await Promise.all([
       this.service.filaKds(kds.tenantId, {
         unidadeId: kds.unidadeId ?? undefined,
         canal: canal && CANAIS.has(canal) ? canal : undefined,
@@ -38,10 +41,11 @@ export class ProducaoAparelhoController {
       // Como esta tela abre (mig 547): o KDS físico não lê a lista das telas, então a configuração vem junto da fila — a
       // mesma de quem está logado (ERR-802: a identidade e o que vale para ela, em TODA porta).
       this.service.aberturaDoAparelho(kds.tenantId, kds.equipamentoId),
+      this.service.avisosDoAparelho(kds.tenantId, kds.equipamentoId),
     ]);
     return {
       ...fila,
-      aparelho: { id: kds.equipamentoId, nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress), abertura },
+      aparelho: { id: kds.equipamentoId, nome: kds.nome, ip: ipDoPc(req?.ip ?? req?.socket?.remoteAddress), abertura, avisos },
       agora: new Date().toISOString(), // a hora do servidor: a TV corrige o próprio relógio (KDS-R1-20)
     };
   }

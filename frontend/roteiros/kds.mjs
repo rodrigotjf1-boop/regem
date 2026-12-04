@@ -18,9 +18,12 @@ const TABLETS = [
 ];
 
 // ── dados de exemplo (os do protótipo) ──
-const agora = Date.now();
-const ha = (m) => new Date(agora - m * 60000).toISOString();
-const daqui = (m) => new Date(agora + m * 60000).toISOString();
+// As horas dos cartões de exemplo saem do MOMENTO em que cada parte do roteiro recria a fila (`pedidosIniciais()`), nunca da
+// hora em que o script começou: com a máquina carregada, a varredura das larguras demora mais e o b12 ("há 4 min", preparo
+// de 15) chegava às conferências do rodapé com "faltam 9 min", e o d241 virava "Atrasado" — a tela estava certa, o relógio
+// do roteiro é que tinha andado (auditoria do KDS R1, integração de 03/12/2026).
+const ha = (m) => new Date(Date.now() - m * 60000).toISOString();
+const daqui = (m) => new Date(Date.now() + m * 60000).toISOString();
 function pedidosIniciais() {
   return [
     { id: 'b12', status: 'preparo', criadoEm: ha(4), senha: 12, senhaPrefixo: 'B', origem: 'balcao', tempoPreparoMin: 15, itens: [

@@ -858,7 +858,8 @@ try {
     };
     const ciente = corpo('ciente');
     const iCiente = ciente.indexOf('await api.kdsAvisoCiente(');
-    const iEfeito = ciente.indexOf('efeitoDoCiente(', iCiente);
+    // KDS-R1-47 (03/12/2026): o aviso guardado tem o efeito próprio (o 404 não é "confirmado noutra tela")
+    const iEfeito = ciente.indexOf('efeitoDoCienteDoAviso(', iCiente);
     const iTira = ciente.indexOf('setAlertas(');
     assert.ok(iCiente >= 0 && iEfeito > iCiente && iTira > iEfeito, 'no Ciente: chamada → efeito → tira (nunca tirar antes da resposta)');
     assert.ok(ciente.indexOf('marcarConfirmado(') > iEfeito, 'o "confirmado" só depois do efeito');
@@ -936,6 +937,67 @@ try {
     assert.doesNotMatch(tela, /r\?\.avancados/);
   });
 
+  // Prompt único, rodada 1 (03/12/2026), frente A: o "Finalizar todos" e a próxima etapa da loja.
+  writeFileSync(
+    join(tmp, 'etapas-servidor.mjs'),
+    ts.transpileModule(readFileSync(join(raiz, '..', '..', '..', 'backend', 'src', 'common', 'etapas-do-kds.ts'), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+    }).outputText,
+  );
+  const etapasServidor = await import(pathToFileURL(join(tmp, 'etapas-servidor.mjs')).href);
+  caso('KDS-R1-43 e R1-51: o "Finalizar todos" manda o que a tela VIU (etapa, estação, revisão), em partes do limite do servidor', () => {
+    // o MESMO limite do servidor (antes o servidor cortava em 500, calado, e o 501º ficava em preparo fora da resposta)
+    const servidor = readFileSync(join(raiz, '..', '..', '..', 'backend', 'src', 'modules', 'producao-pedido', 'finalizar-todos.ts'), 'utf8');
+    assert.equal(Number(/export const LIMITE_DO_FINALIZAR = (\d+)/.exec(servidor)?.[1]), k.LIMITE_DO_FINALIZAR);
+    assert.equal(k.LIMITE_DO_FINALIZAR, 500);
+    // o que a tela mostra de cada cartão
+    assert.deepEqual(k.cartaoVistoNoFinalizar({ id: 'a', status: 'recebido', destinoEquipamentoId: 'k1', alteradoEm: null }), {
+      id: 'a', de: 'recebido', destino: 'k1', revisao: null,
+    });
+    assert.deepEqual(k.cartaoVistoNoFinalizar({ id: 'b', status: 'preparo', destinoEquipamentoId: null, alteradoEm: '2026-12-03T22:00:00.123Z' }), {
+      id: 'b', de: 'preparo', destino: null, revisao: '2026-12-03T22:00:00.123Z',
+    });
+    // 501 cartões: duas partes (500 + 1); nunca uma parte vazia
+    assert.deepEqual(k.emPartes(Array.from({ length: 501 }, (_, i) => i), k.LIMITE_DO_FINALIZAR).map((p) => p.length), [500, 1]);
+    assert.deepEqual(k.emPartes([], 500), []);
+    // a soma das partes conta CARTÕES e junta os resultados — o 501º tem o seu
+    const um = { ok: true, avancados: 1000, cartoes: 500, concluidos: 500, cancelados: 0, encaminhados: 0, parados: 0, resultados: [{ id: 'x', situacao: 'concluido' }] };
+    const dois = { ok: true, avancados: 0, cartoes: 1, concluidos: 0, cancelados: 0, encaminhados: 0, parados: 1, resultados: [{ id: 'y', situacao: 'parado', motivo: 'O cartão já mudou de etapa.' }] };
+    const soma = k.somarFinalizar(k.somarFinalizar(null, um), dois);
+    assert.equal(soma.concluidos, 500);
+    assert.equal(soma.parados, 1);
+    assert.deepEqual(soma.resultados.map((x) => x.id), ['x', 'y']);
+    assert.deepEqual(k.avisoDoFinalizar(soma), { texto: '500 pedidos finalizados · 1 ficou na tela: O cartão já mudou de etapa', erro: false });
+    // o cartão que a outra tela iniciou no meio: fica, com o motivo, e nada é anunciado como finalizado
+    assert.deepEqual(
+      k.avisoDoFinalizar({ concluidos: 0, cancelados: 0, encaminhados: 0, parados: 1, resultados: [{ situacao: 'parado', motivo: 'O cartão já mudou de etapa.' }] }),
+      { texto: '1 ficou na tela: O cartão já mudou de etapa', erro: true },
+    );
+    // servidor antigo (sem as contagens) numa parte: a soma não inventa número
+    assert.doesNotMatch(k.avisoDoFinalizar(k.somarFinalizar({ ok: true, avancados: 3 }, { ok: true, avancados: 2 })).texto, /\d/);
+    // a tela usa as regras: manda `cartoes` (o que viu) junto com os `ids` (a API antiga lê só eles), em partes do limite
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    assert.match(tela, /finalizaveis\.map\(cartaoVistoNoFinalizar\)/);
+    assert.match(tela, /emPartes\(vistos, LIMITE_DO_FINALIZAR\)/);
+    assert.match(tela, /ids: partes\[i\]\.map\(\(c\) => c\.id\),\s*cartoes: partes\[i\]/);
+    assert.match(tela, /somarFinalizar\(r, parte\)/);
+  });
+
+  caso('KDS-R1-44: o botão do cartão e o servidor dão a MESMA próxima etapa em todas as combinações de etapas da loja (V74)', () => {
+    const doBotao = { Iniciar: 'preparo', Pronto: 'pronto', Entregar: 'entregue' };
+    for (const usaPreparo of [true, false, undefined])
+      for (const usaEntregue of [true, false, undefined])
+        for (const status of ['recebido', 'preparo', 'pronto']) {
+          const etapas = { usaPreparo, usaEntregue };
+          const rotulo = k.proximaAcaoNaEstacao(status, null, etapas);
+          const tela = rotulo === null ? null : doBotao[rotulo];
+          const servidor = etapasServidor.proximaEtapa(etapasServidor.fluxoDaLoja(etapas), status);
+          assert.equal(servidor, tela, `${status} com ${JSON.stringify(etapas)}: tela ${rotulo} × servidor ${servidor}`);
+        }
+    // o caso do achado: "Em preparo" desligado com o cartão nela — a tela diz "Pronto" e o servidor agora leva a "pronto"
+    assert.equal(etapasServidor.proximaEtapa(etapasServidor.fluxoDaLoja({ usaPreparo: false }), 'preparo'), 'pronto');
+  });
+
   caso('KDS-R4-01: o despacho soma pela linha da venda — o Burger em duas estações é 1×, duas Cocas distintas 2×', () => {
     const itens = [
       { comandaItemId: 'l1', descricao: 'Burger', quantidade: 1, status: 'ok' }, // cópia da Chapa
@@ -995,9 +1057,13 @@ try {
     assert.equal(k.destinoDoAlertaAoVivo(daFritadeira, null, false), 'mostrar');
     // a pessoa logada que escolheu "Este KDS" não espera nada
     assert.equal(k.destinoDoAlertaAoVivo(daFritadeira, 'chapa', true), 'ignorar');
-    // a tela: o ouvinte usa a regra, guarda o que espera e solta tudo quando a 1ª leitura do aparelho volta
+    // a tela: o ouvinte usa a regra (pela `decidirAvisoAoVivo`, que também confere os tipos — KDS-R1-49), guarda o que espera
+    // e solta tudo quando a 1ª leitura do aparelho volta
     const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
-    assert.match(tela, /destinoDoAlertaAoVivo\(\s*a,\s*kdsDestaTela\(kdsRef\.current, kdsAparelhoRef\.current\),\s*!!deviceToken && !aparelhoIdentificadoRef\.current,?\s*\)/);
+    assert.match(
+      tela,
+      /decidirAvisoAoVivo\(a, \{\s*avisos: avisosRef\.current,\s*kdsSel: kdsDestaTela\(kdsRef\.current, kdsAparelhoRef\.current\),\s*aguardandoIdentificacao: !!deviceToken && !aparelhoIdentificadoRef\.current,?\s*\}\)/,
+    );
     assert.match(tela, /socket\.on\('kds:alerta', receberAlerta\)/);
     const iId = tela.indexOf('kdsAparelhoRef.current = a.id');
     assert.ok(iId > 0 && tela.indexOf('aparelhoIdentificadoRef.current = true', iId) > iId, 'a 1ª leitura marca o aparelho identificado');
@@ -1019,6 +1085,106 @@ try {
     const api = readFileSync(join(raiz, 'api.ts'), 'utf8');
     assert.match(api, /JSON\.stringify\(\{ equipamentoId, de, escopo, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);
     assert.match(api, /JSON\.stringify\(\{ de, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);
+  });
+
+  // KDS-R1-47 (auditoria do KDS, rodada 1 de 03/12/2026): o aviso "até o Ciente" foi a duas telas com a gravação inicial
+  // falhando; o Ciente na tela A recebeu 404, a A disse "Ciente" e tirou o aviso, a B seguiu com ele e nada ficou gravado.
+  caso('KDS-R1-47: "Ciente" só com a confirmação gravada; o 404 do aviso guardado é "só nesta tela", nunca "Ciente"', () => {
+    assert.deepEqual(k.efeitoDoCienteDoAviso(null), { resultado: 'registrado' });
+    assert.deepEqual(k.efeitoDoCienteDoAviso({ status: 404, message: 'Aviso não encontrado.' }), { resultado: 'soNestaTela' });
+    assert.deepEqual(k.efeitoDoCienteDoAviso({ status: 503, message: 'O aviso ainda não ficou guardado no servidor.' }), {
+      resultado: 'fica',
+      motivo: 'O aviso ainda não ficou guardado no servidor.',
+    });
+    assert.deepEqual(k.efeitoDoCienteDoAviso({ status: 0 }), { resultado: 'fica', motivo: 'sem resposta do servidor' });
+    assert.deepEqual(k.efeitoDoCienteDoAviso({ status: 409, message: 'x' }), { resultado: 'fica', motivo: 'x' });
+    // o que a tela DIZ em cada caso: "Ciente" só no registrado; o 404 diz que não foi registrado nem vale nas outras telas
+    assert.deepEqual(k.textoDoCienteDoAviso('Trocar o óleo', { resultado: 'registrado' }), { texto: 'Ciente: Trocar o óleo', erro: false });
+    const so = k.textoDoCienteDoAviso('Trocar o óleo', { resultado: 'soNestaTela' });
+    assert.equal(so.erro, true);
+    assert.doesNotMatch(so.texto, /^Ciente:/, 'o 404 não diz "Ciente"');
+    assert.match(so.texto, /só desta tela/);
+    assert.match(so.texto, /o Ciente não foi registrado/);
+    assert.deepEqual(k.textoDoCienteDoAviso('X', { resultado: 'fica', motivo: 'O aviso ainda não ficou guardado no servidor.' }), {
+      texto: 'Não confirmei o Ciente: O aviso ainda não ficou guardado no servidor. Tente de novo.',
+      erro: true,
+    });
+    // o Visto do CARTÃO continua: 404 = o cartão já saiu (outra tela marcou) — vale como feito
+    assert.deepEqual(k.efeitoDoCiente({ status: 404 }), { tirar: true });
+    // a tela: o efeito próprio no aviso guardado, o texto pela regra e a releitura só com a confirmação gravada
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const i = tela.indexOf('async function ciente(');
+    const ciente = tela.slice(i, tela.indexOf('\n  }\n', i));
+    assert.match(ciente, /const ef = efeitoDoCienteDoAviso\(falha\);/);
+    assert.match(ciente, /textoDoCienteDoAviso\(nome, ef\)/);
+    assert.match(ciente, /if \(ef\.resultado === 'fica'\) \{/);
+    assert.match(
+      ciente,
+      /if \(ef\.resultado === 'registrado'\) reporPendentes\(\);\s*setAlertas\([^\n]*\);\s*mostrarToque\(aviso\.texto, aviso\.erro\);\s*return;/,
+      'o aviso guardado não cai no "Ciente" genérico',
+    );
+    assert.doesNotMatch(ciente, /const ef = efeitoDoCiente\(falha\);/, 'o aviso guardado não usa a régua do cartão');
+  });
+
+  // KDS-R1-49 (auditoria do KDS, rodada 1 de 03/12/2026): estação de preparo com "Gestão" ligado e "Farol" desligado. Com
+  // login, a tela usava a seleção da estação; o aparelho (token) pedia os tipos do PADRÃO e, ao vivo, mostrava e tocava o do
+  // Farol e descartava o de Gestão.
+  caso('KDS-R1-49: o KDS físico usa os tipos do KDS dele (vêm na fila) na recuperação e ao vivo, e espera até saber', () => {
+    const daEstacao = { loja: true, farol: false, pausa: true, estoque: true, chegou: false, gestao: true };
+    // os tipos da fila do aparelho: só o mapa inteiro com verdadeiro/falso vale; servidor antigo → null (o padrão)
+    assert.deepEqual(k.avisosDaFilaDoAparelho(daEstacao), daEstacao);
+    assert.notEqual(k.avisosDaFilaDoAparelho(daEstacao), daEstacao, 'uma cópia');
+    assert.equal(k.avisosDaFilaDoAparelho(undefined), null);
+    assert.equal(k.avisosDaFilaDoAparelho(null), null);
+    assert.equal(k.avisosDaFilaDoAparelho([]), null);
+    assert.equal(k.avisosDaFilaDoAparelho({ ...daEstacao, farol: 'nao' }), null);
+    const { gestao: _g, ...semGestao } = daEstacao;
+    assert.equal(k.avisosDaFilaDoAparelho(semGestao), null);
+    const farol = { tipo: 'farol', kds: null };
+    const gestao = { tipo: 'gestao', kds: null };
+    const cancelado = { tipo: 'cancelado', kds: null };
+    // o jeito antigo (o padrão da loja de um KDS só): mostrava o do Farol e descartava o de Gestão — o defeito
+    const padrao = k.avisosPadrao(null);
+    const antes = (a) => (k.recebeAviso(padrao, a.tipo) ? k.destinoDoAlertaAoVivo(a, 'chapa', false) : 'ignorar');
+    assert.deepEqual([antes(farol), antes(gestao)], ['mostrar', 'ignorar']);
+    // agora: antes da 1ª leitura TODO aviso espera (os tipos ainda não chegaram); depois, os tipos da estação
+    const o = (aguardandoIdentificacao, avisos = daEstacao) => ({ avisos, kdsSel: 'chapa', aguardandoIdentificacao });
+    for (const a of [farol, gestao, cancelado, { tipo: 'loja', kds: ['frita'] }]) assert.equal(k.decidirAvisoAoVivo(a, o(true)), 'esperar');
+    assert.equal(k.decidirAvisoAoVivo(farol, o(false)), 'ignorar');
+    assert.equal(k.decidirAvisoAoVivo(gestao, o(false)), 'mostrar');
+    assert.equal(k.decidirAvisoAoVivo(cancelado, o(false, { ...daEstacao, loja: false })), 'mostrar', 'cancelado não desliga');
+    assert.equal(k.decidirAvisoAoVivo({ tipo: 'gestao', kds: ['frita'] }, o(false)), 'ignorar', 'o de outro KDS continua fora');
+    assert.equal(k.decidirAvisoAoVivo({ tipo: 'gestao', kds: ['chapa'] }, o(false)), 'mostrar');
+    // a estação foi reconfigurada: o aviso guardado do tipo desligado sai do rodapé; os da própria tela (sem tipo) ficam
+    const rodape = [
+      { id: 'f', servidor: true, tipo: 'farol' },
+      { id: 'g', servidor: true, tipo: 'gestao' },
+      { id: 'canc-1' },
+      { id: 'velho', servidor: true }, // de antes desta versão (sem o tipo): fica
+    ];
+    assert.deepEqual(k.semOsTiposDesligados(rodape, daEstacao).map((x) => x.id), ['g', 'canc-1', 'velho']);
+    const tudo = { ...daEstacao, farol: true };
+    assert.equal(k.semOsTiposDesligados(rodape, tudo), rodape, 'nada mudou: a mesma lista (sem desenho à toa)');
+    // a tela: os tipos vêm da fila do aparelho, valem ANTES de soltar os avisos que esperavam e relê os pendentes com eles
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const iRec = tela.indexOf('const recuperarPendentes = useCallback(');
+    const iApi = tela.indexOf('api.kdsAparelhoAvisosPendentes(', iRec);
+    const iEspera = tela.indexOf('if (aparelho && !aparelhoIdentificadoRef.current) return;', iRec);
+    assert.ok(iRec > 0 && iEspera > iRec && iEspera < iApi, 'o aparelho só pede os pendentes depois de saber os tipos');
+    const iFila = tela.indexOf('const carregarFila = useCallback(');
+    const iLidos = tela.indexOf('avisosDaFilaDoAparelho(a?.avisos)', iFila);
+    const iRef = tela.indexOf('avisosRef.current = tiposAgora;', iFila);
+    const iSolta = tela.indexOf('receberAlertaRef.current?.(x)', iFila);
+    const iRele = tela.indexOf('void recuperarPendentes();', iSolta);
+    const iFimFila = tela.indexOf('\n  }, [', iFila);
+    assert.ok(iLidos > iFila && iRef > iLidos && iSolta > iRef && iRele > iSolta && iRele < iFimFila, 'lê os tipos → valem → solta os que esperavam → relê');
+    assert.match(tela, /setAlertas\(\(prev\) => semOsTiposDesligados\(prev, tiposAgora\)\)/);
+    assert.match(tela, /const avisosDaTela = modoAparelho\s*\? avisosDoAparelho \?\? avisosPadrao\(null\)\s*: avisosDoKds\(kdsAtual\?\.escopo \?\? null, kdsAtual\?\.avisos\);/);
+    assert.match(tela, /tipo: typeof a\.tipo === 'string' && a\.tipo \? a\.tipo : 'loja',/, 'o aviso do servidor guarda o tipo');
+    // a pessoa logada que troca de estação (ou cujos tipos mudam) também relê os pendentes
+    assert.match(tela, /const estacaoDosAvisos = `\$\{kdsSel\}\|\$\{chaveDosAvisos\}`;/);
+    const api = readFileSync(join(raiz, 'api.ts'), 'utf8');
+    assert.match(api, /export type AparelhoDaFila = AparelhoDoKds & \{ id\?: string; abertura\?: unknown; avisos\?: unknown \};/);
   });
 
   caso('KDS-R1-10, R1-23, R1-24, R1-25, R1-35: a tela usa as regras acima (e não volta ao jeito antigo)', () => {
