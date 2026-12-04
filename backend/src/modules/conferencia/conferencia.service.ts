@@ -27,6 +27,7 @@ import {
   comparar,
   ehCanalConferido,
   ehTipoConferido,
+  ignoradosAmbiguos,
   leituraDa99,
   leituraDoIfood,
   paraMarcar,
@@ -38,6 +39,7 @@ import {
   type DoRegem,
   type LeituraDoApp,
   type Linha,
+  type PrecoAprovado,
   type TipoConferido,
 } from './conferencia.regras';
 
@@ -296,11 +298,42 @@ export class ConferenciaService {
     }
     try {
       if (resultado.ok) {
-        await this.db.execute(sql`
-          update conferencia_app_leitura
-             set lido_em = clock_timestamp(), itens = ${JSON.stringify(resultado.leitura.itens)}::jsonb,
-                 opcoes = ${JSON.stringify(resultado.leitura.opcoes)}::jsonb, lendo_desde = null, erro = null, erro_em = null
-           where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}`);
+        const leitura = resultado.leitura;
+        // INT-R1-42: a leitura nova e a saída dos "Ignorar" que ela tornou ambíguos, na MESMA transação (V118, V136: tudo pelo
+        // `tx`) — a tela nunca vê a leitura nova com um "Ignorar" que vale para um gêmeo qualquer.
+        const sairam = await this.db.transaction(async (tx: any) => {
+          await tx.execute(sql`
+            update conferencia_app_leitura
+               set lido_em = clock_timestamp(), itens = ${JSON.stringify(leitura.itens)}::jsonb,
+                   opcoes = ${JSON.stringify(leitura.opcoes)}::jsonb, lendo_desde = null, erro = null, erro_em = null
+             where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}`);
+          const g: any = await tx.execute(sql`
+            select tipo, chave from conferencia_app_ignorado
+             where tenant_id = ${tenantId} and unidade_id = ${lojaId} and canal = ${canal}`);
+          const gravadas = ((g?.rows ?? g) as any[]).filter((x) => ehTipoConferido(x.tipo));
+          const fora: { tipo: TipoConferido; chave: string }[] = [];
+          for (const tipo of ['item', 'opcao'] as const) {
+            const doTipo = gravadas.filter((x) => x.tipo === tipo).map((x) => String(x.chave));
+            if (!doTipo.length) continue;
+            for (const chave of ignoradosAmbiguos(tipo, tipo === 'item' ? leitura.itens : leitura.opcoes, doTipo)) fora.push({ tipo, chave });
+          }
+          if (!fora.length) return [] as { tipo: string; chave: string; nome: string | null }[];
+          const apagadas: any = await tx.execute(sql`
+            delete from conferencia_app_ignorado i
+             using (values ${sql.join(fora.map((f) => sql`(${f.tipo}::text, ${f.chave}::text)`), sql`, `)}) as v(tipo, chave)
+             where i.tenant_id = ${tenantId} and i.unidade_id = ${lojaId} and i.canal = ${canal}
+               and i.tipo = v.tipo and i.chave = v.chave
+            returning i.tipo, i.chave, i.nome`);
+          return (apagadas?.rows ?? apagadas) as { tipo: string; chave: string; nome: string | null }[];
+        });
+        if (sairam.length) {
+          const [u] = await this.rows(sql`select nome from unidade where id = ${lojaId} and tenant_id = ${tenantId}`);
+          await this.auditar(tenantId, { id: lojaId, nome: String(u?.nome ?? '') }, { id: null, perfil: null }, 'conferencia_ignorar_ambiguo_saiu', {
+            canal,
+            motivo: 'a leitura nova tem mais de uma linha que esta escolha não distingue — o "Ignorar" se refaz na linha certa',
+            itens: sairam.map((s) => ({ tipo: s.tipo, chave: s.chave, nome: s.nome ?? null })),
+          });
+        }
       } else {
         this.log.warn(`leitura ${canal} da loja ${lojaId} falhou: ${resultado.erro}`);
         await this.db.execute(sql`
@@ -481,7 +514,8 @@ export class ConferenciaService {
     const guardada = await this.leituraGuardada(tenantId, loja.id, canal);
     if (!guardada?.lido_em) throw new ConflictException(`Leia ${canal === 'ifood' ? 'o iFood' : 'a 99'} antes ("Ler agora").`);
     const l = await this.linhas(tenantId, loja.id, canal, guardada);
-    return { canal, tipo, loja, linhas: tipo === 'item' ? l.itens : l.opcoes };
+    // `lidoEm`: a versão da leitura que decidiu (INT-R1-59 compara com a que a tela mostrou).
+    return { canal, tipo, loja, linhas: tipo === 'item' ? l.itens : l.opcoes, lidoEm: new Date(guardada.lido_em as any) };
   }
 
   private chaveDoPedido(v: unknown): string {
@@ -498,7 +532,17 @@ export class ConferenciaService {
     if (!ehTipoConferido(dto?.tipo)) throw new BadRequestException('Diga se é item ou opção.');
     const chave = this.chaveDoPedido(dto?.chave);
     const nome = typeof dto?.nome === 'string' ? dto.nome.trim().slice(0, 200) : null;
-    const loja = await this.loja(tenantId, unidade);
+    // INT-R1-42: a chave tem de ser de UMA linha da leitura guardada — a linha ambígua (a origem não deixa distinguir dos gêmeos
+    // dela) não se ignora: gravar faria o "Ignorar" valer para um deles, qualquer um, a cada leitura.
+    const { loja, linhas } = await this.contextoDaAcao(tenantId, unidade, dto);
+    const alvo = linhas.find((x) => x.chave === chave);
+    if (!alvo) throw new ConflictException('A linha não está na última leitura do app — leia de novo.');
+    if (alvo.ambigua)
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'LINHA_AMBIGUA',
+        message: `Há mais de um "${alvo.nome}" ${dto.canal === 'ifood' ? 'no iFood' : 'na 99'} que não dá para diferenciar (mesmo nome${alvo.pdv ? ', mesmo código' : ', sem código'} e mesma categoria). Dê um código PDV diferente a cada um lá e leia de novo para ignorar só um.`,
+      });
     const feito = await this.rows(sql`
       insert into conferencia_app_ignorado (tenant_id, unidade_id, canal, tipo, chave, nome, criado_por)
       values (${tenantId}, ${loja.id}, ${dto.canal}, ${dto.tipo}, ${chave}, ${nome}, ${ator.id})
@@ -536,12 +580,16 @@ export class ConferenciaService {
   async usarPrecoDoApp(tenantId: string, unidade: string | null, dto: any, ator: Ator) {
     await this.exigirLigada(tenantId);
     if (ehServidorLocal()) return this.agirPelaNuvem(tenantId, 'usar-preco-do-app', unidade, dto, ator);
-    const chaves: string[] = Array.isArray(dto?.chaves) ? dto.chaves.map((c: unknown) => this.chaveDoPedido(c)) : [];
-    if (!chaves.length) throw new BadRequestException('Escolha ao menos uma linha.');
-    if (chaves.length > MAX_EM_MASSA) throw new BadRequestException(`No máximo ${MAX_EM_MASSA} linhas de uma vez.`);
-    const { canal, tipo, loja, linhas } = await this.contextoDaAcao(tenantId, unidade, dto);
-    const { usar, recusas } = precosParaUsar(linhas, chaves);
-    if (!usar.length) return { feitos: 0, recusas };
+    // INT-R1-59 (auditoria de Integrações, rodada 2, 04/12/2026): cada linha vem com o preço do app que a pessoa APROVOU (o que a
+    // tela mostrava) e a versão da leitura (`lidoEm`). Antes vinham só as chaves e o servidor gravava o preço da leitura de
+    // AGORA — outra sessão lia R$ 32, a tela confirmava os R$ 24 que mostrava, gravava R$ 32 e dizia R$ 24.
+    const aprovados = this.precosAprovados(dto);
+    const lidoEmDaTela = typeof dto?.lidoEm === 'string' && Number.isFinite(Date.parse(dto.lidoEm)) ? new Date(dto.lidoEm) : null;
+    if (!lidoEmDaTela) throw new BadRequestException('Falta a leitura que a tela mostrou — leia o app de novo.');
+    const { canal, tipo, loja, linhas, lidoEm } = await this.contextoDaAcao(tenantId, unidade, dto);
+    const leituraMudou = lidoEm.getTime() !== lidoEmDaTela.getTime();
+    const { usar, recusas } = precosParaUsar(linhas, aprovados);
+    if (!usar.length) return { feitos: 0, recusas, gravados: [], leituraMudou };
     const tabela = sql.raw(tipo === 'item' ? 'produto' : 'opcao');
     const coluna = sql.raw(canal === 'ifood' ? 'preco_ifood' : 'preco_99');
     const valores = sql.join(
@@ -565,7 +613,47 @@ export class ConferenciaService {
         tipo,
         itens: gravados.map((u) => ({ id: u.regemId, nome: u.nome, de: u.de, para: u.para })),
       });
-    return { feitos: gravados.length, recusas, gravados: gravados.map((u) => ({ chave: u.chave, regemId: u.regemId, de: u.de, para: u.para })) };
+    return {
+      feitos: gravados.length,
+      recusas,
+      // O que FOI gravado (de → para): a tela escreve a frase com estes valores, nunca com os dela.
+      gravados: gravados.map((u) => ({ chave: u.chave, regemId: u.regemId, nome: u.nome, de: u.de, para: u.para })),
+      leituraMudou,
+    };
+  }
+
+  /**
+   * As linhas do "Usar o preço do app" (V158: só os campos que a tela manda, cada um com o valor exato). A tela de antes (o `.zip`
+   * da loja ainda sem esta versão) manda só `chaves`, sem o preço aprovado: não há como saber o que a pessoa viu — 409 pedindo
+   * para ler de novo, nunca o preço de agora calado.
+   */
+  private precosAprovados(dto: any): PrecoAprovado[] {
+    const brutas = dto?.linhas;
+    if (!Array.isArray(brutas)) {
+      if (Array.isArray(dto?.chaves))
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'CONFIRME_O_PRECO',
+          message:
+            'Esta tela não mandou o preço que você confirmou: leia o app de novo e confirme. Se for o computador da loja, ele precisa da atualização do Regem.',
+        });
+      throw new BadRequestException('Escolha ao menos uma linha.');
+    }
+    if (!brutas.length) throw new BadRequestException('Escolha ao menos uma linha.');
+    if (brutas.length > MAX_EM_MASSA) throw new BadRequestException(`No máximo ${MAX_EM_MASSA} linhas de uma vez.`);
+    const valor = (v: unknown, oQue: string): number => {
+      // O valor que a tela mostrou (em reais, até 2 casas): número de verdade, nunca texto nem "conserto" calado.
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 999_999.99 || Math.abs(v * 100 - Math.round(v * 100)) > 1e-6)
+        throw new BadRequestException(`O ${oQue} confirmado está inválido — leia o app de novo.`);
+      return Math.round(v * 100) / 100;
+    };
+    const vistas = new Set<string>();
+    return brutas.map((b: any) => {
+      const chave = this.chaveDoPedido(b?.chave);
+      if (vistas.has(chave)) throw new BadRequestException('A mesma linha veio duas vezes.');
+      vistas.add(chave);
+      return { chave, preco: valor(b?.preco, 'preço do app') };
+    });
   }
 
   /**

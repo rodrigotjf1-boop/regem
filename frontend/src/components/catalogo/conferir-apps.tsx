@@ -21,7 +21,7 @@ import { ConferenciaCriar } from '@/components/catalogo/conferencia-criar';
 import { ConferenciaCriarOpcao } from '@/components/catalogo/conferencia-criar-opcao';
 import type { CategoriaDaGestao } from '@/lib/catalogo-gestao';
 import {
-  APP, bateNaBusca, entraNoMarcar, entraNoUsarEmMassa, pendente, precoNoApp, quandoLido, reais, seloDa, situacoesDa,
+  APP, bateNaBusca, entraNoMarcar, entraNoUsarEmMassa, pendente, precoAprovado, precoNoApp, quandoLido, reais, seloDa, situacoesDa,
   type CanalConferido, type LinhaConferida, type ProdutoParaLigar, type RespostaDaConferencia, type TipoConferido,
 } from '@/lib/conferencia-apps';
 
@@ -177,14 +177,20 @@ export function ConferirApps({
       await api.conferenciaDesfazer({ canal, tipo: l.tipo, chave: l.chave });
       return `"${l.nome}" volta às contagens.`;
     });
+  // INT-R1-59: manda o preço que a linha MOSTRA (e a leitura dela); a frase sai do que o servidor gravou. O valor que mudou volta
+  // recusado com o de agora: a lista relê para a pessoa conferir e confirmar de novo.
   const usarDoApp = (l: LinhaConferida) =>
     agir(
       l,
       `${l.chave}|usar`,
       async () => {
-        const r = await api.conferenciaUsarPreco({ canal, tipo: l.tipo, chaves: [l.chave] });
-        if (r.recusas.length) throw new Error(r.recusas[0].motivo);
-        return `Preço ${a.do} no Regem: ${precoNoApp(l)} (era ${reais(l.regem?.preco)}).`;
+        const r = await api.conferenciaUsarPreco({ canal, tipo: l.tipo, lidoEm: dados?.lidoEm ?? null, linhas: [precoAprovado(l)] });
+        const g = r.gravados[0];
+        if (!g) {
+          await carregar(canal, false);
+          throw new Error(r.recusas[0]?.motivo ?? `Não deu para usar o preço ${a.do} em "${l.nome}".`);
+        }
+        return `Preço ${a.do} no Regem: ${reais(g.para)} (era ${reais(g.de)}).`;
       },
       true,
     );
@@ -233,7 +239,7 @@ export function ConferirApps({
   }
   async function usarEmMassa(linhas: LinhaConferida[]) {
     try {
-      const r = await api.conferenciaUsarPreco({ canal, tipo: 'item', chaves: linhas.map((l) => l.chave) });
+      const r = await api.conferenciaUsarPreco({ canal, tipo: 'item', lidoEm: dados?.lidoEm ?? null, linhas: linhas.map(precoAprovado) });
       if (r.feitos) toast.success(`${r.feitos} preço${r.feitos === 1 ? '' : 's'} ${a.do} ${r.feitos === 1 ? 'passou' : 'passaram'} para o Regem.`);
       if (r.recusas.length) toast.error(`${r.recusas.length} ficou de fora: ${r.recusas[0].motivo}`, 9000);
       setEmMassa(false);
@@ -411,7 +417,8 @@ export function ConferirApps({
           ? [{ rotulo: `Marcar "${a.marca}"`, icone: Tag, tom: 'primaria', aoClicar: () => void marcarUma(l), ocupada }, ignorarA]
           : [ignorarA];
       case 'naoLiga':
-        return [{ rotulo: 'Como corrigir', icone: HelpCircle, tom: 'primaria', aoClicar: () => setCorrigir(l), ocupada }, ignorarA];
+        // INT-R1-42: a linha ambígua (outra igual no app) não tem "Ignorar" — o servidor recusa; a frase do selo diz o porquê.
+        return [{ rotulo: 'Como corrigir', icone: HelpCircle, tom: 'primaria', aoClicar: () => setCorrigir(l), ocupada }, ...(l.ambigua ? [] : [ignorarA])];
       case 'ignorada':
         return [{ rotulo: 'Desfazer', icone: Undo2, aoClicar: () => void desfazer(l), ocupada }];
       default:
