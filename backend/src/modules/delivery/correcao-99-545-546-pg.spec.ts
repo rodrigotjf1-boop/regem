@@ -313,7 +313,7 @@ descrever('migrations 545 e 546 e o cashback do aceite (Postgres)', () => {
     const row = (await q(`select * from pedido_externo where id = $1`, [v.pa1]))[0];
     const camel = (r: any) => ({ id: r.id, canal: r.canal, raw: r.raw, clienteTelefone: r.cliente_telefone, clienteId: r.cliente_id, total: r.total, taxaEntrega: r.taxa_entrega });
     await svc.creditarCashbackDoPedido(t, camel(row));
-    expect(creditos).toEqual([{ telefone: '+55 21987654321', clienteId: v.ja, pedidoId: v.pa1, total: 40, taxaEntrega: 0 }]);
+    expect(creditos).toEqual([{ telefone: '+55 21987654321', clienteId: v.ja, pedidoId: v.pa1, total: 40, taxaEntrega: 0, gorjeta: 0 }]); // a gorjeta fora da base (PROMO-R1-09)
     creditos.length = 0;
     await svc.creditarCashbackDoPedido(t, camel((await q(`select * from pedido_externo where id = $1`, [v.pc1]))[0]));
     expect(creditos).toEqual([]);
