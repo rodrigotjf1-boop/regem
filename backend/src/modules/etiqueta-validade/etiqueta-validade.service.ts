@@ -25,7 +25,7 @@ import {
   fornecedor,
   unidade,
 } from '../../db/schema';
-import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
+import { condUnidade, condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { saldoLoteSql } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -250,13 +250,21 @@ export class EtiquetaValidadeService {
       .orderBy(fichaTecnica.nome);
     // Insumos (item_estoque) com validade cadastrada — a validade é uma DATA
     // absoluta (não dias fechado/aberto), então entram como fonte direta.
+    // Só o insumo DESTA loja ou o da rede (EST-R1-31, V4): o insumo exclusivo da loja B não é fonte da etiqueta da loja A.
     const itens = await this.db
       .select({
         id: itemEstoque.id, nome: itemEstoque.nome,
         unidade: itemEstoque.unidadeMedida, validade: itemEstoque.validade,
       })
       .from(itemEstoque)
-      .where(and(eq(itemEstoque.tenantId, tenantId), isNotNull(itemEstoque.validade), isNull(itemEstoque.deletedAt)))
+      .where(
+        and(
+          eq(itemEstoque.tenantId, tenantId),
+          isNotNull(itemEstoque.validade),
+          isNull(itemEstoque.deletedAt),
+          condUnidadeOuRede(itemEstoque.unidadeId, atual),
+        ),
+      )
       .orderBy(itemEstoque.nome);
     // LOTES (mig 246) — a fonte que faltava. Etiquetar um insumo comprado exigia
     // `item_estoque.validade`, uma data FIXA no cadastro; mas cada compra do mesmo
@@ -287,6 +295,11 @@ export class EtiquetaValidadeService {
           // Sem validade não há etiqueta de validade para imprimir (a coluna é NOT NULL).
           isNotNull(lote.validade),
           condUnidadeOuRede(itemEstoque.unidadeId, atual),
+          // A LOJA DO LOTE (EST-R1-31 da auditoria do Estoque, prompt único — V4): o insumo de rede tem lotes em cada loja, e a
+          // gaveta da loja A oferecia o lote da loja B (outra entrega, outra validade) — a etiqueta da A saía com 5 dias a mais.
+          // Agora vale a mesma régua da baixa (`consumirLotes`) e da aba Validades: o lote desta loja ou o lote sem loja (o
+          // antigo, de antes da mig 246, que serve às duas). Sem loja escolhida (presidente na rede), todos.
+          condUnidadeOuRede(lote.unidadeId, atual),
           sql`${saldoDoLote} > 0`,
         ),
       )
@@ -344,6 +357,8 @@ export class EtiquetaValidadeService {
     let loteIdOk: string | null = null;
     let itemIdOk: string | null = dto.itemId ?? null;
     if (dto.loteId) {
+      // O lote e o insumo dele têm de servir à LOJA DA ETIQUETA (EST-R1-31, V4): o da loja ou o sem loja. O lote da loja B
+      // pedido pela loja A (id na mão, tela antiga, outra aba) é "não encontrado" — a etiqueta não nasce com a validade da B.
       const [lt] = await this.db
         .select({
           id: lote.id, itemId: lote.itemId, validade: lote.validade,
@@ -351,8 +366,16 @@ export class EtiquetaValidadeService {
         })
         .from(lote)
         .innerJoin(itemEstoque, eq(itemEstoque.id, lote.itemId))
-        .where(and(eq(lote.id, dto.loteId), eq(lote.tenantId, tenantId), isNull(lote.deletedAt)));
-      if (!lt) throw new NotFoundException('Lote não encontrado.');
+        .where(
+          and(
+            eq(lote.id, dto.loteId),
+            eq(lote.tenantId, tenantId),
+            isNull(lote.deletedAt),
+            condUnidadeOuRede(lote.unidadeId, lojaDaEtiqueta),
+            condUnidadeOuRede(itemEstoque.unidadeId, lojaDaEtiqueta),
+          ),
+        );
+      if (!lt) throw new NotFoundException('Lote não encontrado nesta loja.');
       if (!lt.validade)
         throw new BadRequestException(
           'Este lote foi recebido com validade indefinida — não há data para a etiqueta.',
@@ -365,8 +388,12 @@ export class EtiquetaValidadeService {
       itemIdOk = lt.itemId;
       loteIdOk = lt.id;
     } else if (dto.itemId) {
-      const [it] = await this.db.select().from(itemEstoque).where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId)));
-      if (!it) throw new NotFoundException('Insumo não encontrado.');
+      // O insumo desta loja ou o da rede (EST-R1-31): o exclusivo da loja B não dá a validade da etiqueta da loja A.
+      const [it] = await this.db
+        .select()
+        .from(itemEstoque)
+        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, lojaDaEtiqueta)));
+      if (!it) throw new NotFoundException('Insumo não encontrado nesta loja.');
       if (!it.validade)
         throw new BadRequestException('Cadastre a validade do insumo antes de gerar a etiqueta.');
       descricao = it.nome;
@@ -418,38 +445,50 @@ export class EtiquetaValidadeService {
       // resposta se perdia, a pessoa trocava o lote ou a quantidade e mandava de novo; a repetição devolvia as etiquetas do lote
       // antigo (ou gerava só as posições a mais) e a tela dizia que deu certo. Agora a repetição confere o que identifica a
       // geração (o produto, o lote, o uso e quantas) e, se mudou, recusa com 409 sem gravar nada.
-      if (chave) {
-        const daChave = Array.from({ length: 50 }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i)));
-        const anteriores = await tx
+      // A DATA, A LOJA E A COMPRA também são a intenção (EST-R2-11 da auditoria do Estoque, rodada 4): a gaveta deixa trocar a
+      // fabricação — a pessoa mudava de 25/11 para 26/11 e reenviava, e a repetição dizia "sucesso" com 25/11 e a validade 27/11.
+      // A fabricação conta quando veio no corpo (a tela sempre manda); sem ela, o "hoje" do servidor não é intenção de ninguém.
+      // TODAS as etiquetas da chave são conferidas, nas posições pedidas (EST-R1-32): só a 1ª era olhada.
+      const dia = (d: unknown) => (d == null || d === '' ? null : String(d).slice(0, 10));
+      const daChave = chave ? Array.from({ length: 50 }, (_, i) => uuidDeChave('etiqueta-validade', tenantId, chave, String(i))) : [];
+      const lerDaChave = (): Promise<any[]> =>
+        tx
           .select()
           .from(etiquetaValidade)
           .where(and(eq(etiquetaValidade.tenantId, tenantId), inArray(etiquetaValidade.id, daChave)))
           .orderBy(asc(etiquetaValidade.codigo));
-        if (anteriores.length) {
-          const a = anteriores[0];
-          // A DATA, A LOJA E A COMPRA também são a intenção (EST-R2-11 da auditoria do Estoque, rodada 4): a gaveta deixa trocar a
-          // fabricação — a pessoa mudava de 25/11 para 26/11 e reenviava, e a repetição dizia "sucesso" com 25/11 e a validade 27/11.
-          // A fabricação conta quando veio no corpo (a tela sempre manda); sem ela, o "hoje" do servidor não é intenção de ninguém.
-          const dia = (d: unknown) => (d == null || d === '' ? null : String(d).slice(0, 10));
-          const mesma =
-            anteriores.length === qtd &&
-            (a.produtoId ?? null) === (dto.produtoId ?? null) &&
-            (a.fichaId ?? null) === (dto.fichaId ?? null) &&
-            (a.itemId ?? null) === (itemIdOk ?? null) &&
-            (a.loteId ?? null) === (loteIdOk ?? null) &&
-            a.tipo === (usado ? 'usado' : 'novo') &&
-            (a.unidadeId ?? null) === lojaDaEtiqueta &&
-            (!dto.fabricacao || dia(a.fabricacao) === dia(dto.fabricacao)) &&
-            dia(a.compra) === dia(dto.compra);
-          if (!mesma)
-            throw new ConflictException({
-              statusCode: 409,
-              code: 'ETIQUETAS_JA_GERADAS',
-              message: `Estas etiquetas já foram geradas com outros dados: ${anteriores.length} de "${a.descricao}", fabricação ${String(a.fabricacao ?? '').slice(0, 10).split('-').reverse().join('/')} e validade ${String(a.validade).slice(0, 10).split('-').reverse().join('/')}. Feche a gaveta, confira a lista e gere de novo se precisar.`,
-              details: { fabricacao: dia(a.fabricacao), validade: dia(a.validade), quantidade: anteriores.length, tipo: a.tipo, descricao: a.descricao },
-            });
-          return { criadas: anteriores, vias: 0, repetida: true };
-        }
+      const igual = (a: any) =>
+        ids.includes(a.id) &&
+        (a.produtoId ?? null) === (dto.produtoId ?? null) &&
+        (a.fichaId ?? null) === (dto.fichaId ?? null) &&
+        (a.itemId ?? null) === (itemIdOk ?? null) &&
+        (a.loteId ?? null) === (loteIdOk ?? null) &&
+        a.tipo === (usado ? 'usado' : 'novo') &&
+        (a.unidadeId ?? null) === lojaDaEtiqueta &&
+        (!dto.fabricacao || dia(a.fabricacao) === dia(dto.fabricacao)) &&
+        dia(a.compra) === dia(dto.compra);
+      const conflito = (anteriores: any[]) => {
+        const a = anteriores[0];
+        return new ConflictException({
+          statusCode: 409,
+          code: 'ETIQUETAS_JA_GERADAS',
+          message: `Estas etiquetas já foram geradas com outros dados: ${anteriores.length} de "${a.descricao}", fabricação ${String(a.fabricacao ?? '').slice(0, 10).split('-').reverse().join('/')} e validade ${String(a.validade).slice(0, 10).split('-').reverse().join('/')}. Feche a gaveta, confira a lista e gere de novo se precisar.`,
+          details: { fabricacao: dia(a.fabricacao), validade: dia(a.validade), quantidade: anteriores.length, tipo: a.tipo, descricao: a.descricao },
+        });
+      };
+      // A repetição só é "sucesso" quando o que existe é EXATAMENTE o pedido (V149): as mesmas posições, todas com os mesmos dados.
+      const repeticao = (anteriores: any[]) => {
+        if (!(anteriores.length === qtd && anteriores.every(igual))) throw conflito(anteriores);
+        return { criadas: anteriores, vias: 0, repetida: true };
+      };
+      if (chave) {
+        // A VEZ DA CHAVE antes de ler o histórico (EST-R1-32 da auditoria do Estoque do prompt único — V24, V98): duas tentativas com a
+        // mesma chave liam o histórico vazio ao mesmo tempo; a 1ª pedia 1 etiqueta de 01/12, a 2ª 2 de 02/12, e as duas davam
+        // "sucesso" com uma etiqueta cada, de fabricações diferentes (com as duas pedindo 1, a 2ª recebia "sucesso" com a data da 1ª).
+        // Agora a 2ª espera a 1ª terminar (trava da TRANSAÇÃO, some no commit) e lê o que ela gravou: igual → o conjunto; diferente → 409.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`etiqueta-chave:${tenantId}:${chave}`}), 1)`);
+        const anteriores = await lerDaChave();
+        if (anteriores.length) return repeticao(anteriores);
       }
       // O SALDO DO LOTE dentro da transação, com o lote TRAVADO (EST-R2-09 da auditoria do Estoque, rodada 3): a leitura vinha
       // antes da transação, e a perda dos 3 kg gravada entre as duas deixava nascer a etiqueta fechada de um lote zerado. A perda
@@ -458,7 +497,14 @@ export class EtiquetaValidadeService {
       // da conferência da chave (EST-R2-11): o reenvio idêntico de um lote que se esgotou depois do 1º sucesso devolve o que foi
       // gravado, em vez de 409.
       if (loteIdOk) {
-        await tx.execute(sql`select id from lote where id = ${loteIdOk} and tenant_id = ${tenantId} for share`);
+        // A LOJA DO LOTE de novo, com ele travado (EST-R1-31): o lote pode ter mudado entre a leitura de cima e esta transação
+        // (a correção da loja dele chegando pelo sync) — a etiqueta só nasce ligada a um lote que serve à loja dela.
+        const travado: any = await tx.execute(sql`
+          select l.id from lote l join item_estoque i on i.id = l.item_id
+           where l.id = ${loteIdOk} and l.tenant_id = ${tenantId} and l.deleted_at is null
+             ${sqlUnidadeOuRede('l.unidade_id', lojaDaEtiqueta)} ${sqlUnidadeOuRede('i.unidade_id', lojaDaEtiqueta)}
+           for share of l`);
+        if (!(travado.rows ?? travado).length) throw new NotFoundException('Lote não encontrado nesta loja.');
         const lido: any = await tx.execute(
           sql`select ${saldoLoteSql('l')} as saldo from lote l where l.id = ${loteIdOk} and l.tenant_id = ${tenantId}`,
         );
@@ -493,14 +539,13 @@ export class EtiquetaValidadeService {
         )
         .onConflictDoNothing({ target: etiquetaValidade.id })
         .returning();
-      // A mesma intenção de novo: o conjunto já existe — devolve o que foi gerado, sem imprimir outra vez.
-      if (chave && !rows.length) {
-        const ja = await tx
-          .select()
-          .from(etiquetaValidade)
-          .where(and(eq(etiquetaValidade.tenantId, tenantId), inArray(etiquetaValidade.id, ids)))
-          .orderBy(asc(etiquetaValidade.codigo));
-        return { criadas: ja, vias: 0, repetida: true };
+      // Alguma posição da chave apareceu DEPOIS da leitura de cima (gravada pelo outro lado do sync, que não passa por esta trava):
+      // nada pela metade (EST-R1-32). Todas já existiam → é repetição, conferida como acima (igual → o conjunto, sem imprimir de novo;
+      // diferente → 409). Só parte → 409, e a transação desfaz as posições que este envio acabou de gravar.
+      if (chave && rows.length !== qtd) {
+        const existentes = await lerDaChave();
+        if (rows.length) throw conflito(existentes.filter((e) => !rows.some((r) => r.id === e.id)));
+        return repeticao(existentes);
       }
       let n = 0;
       if (equipamentoId)

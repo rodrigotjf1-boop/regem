@@ -8,25 +8,15 @@ import { Button } from '@/components/ui/button';
 import { DesperdicioForm } from './desperdicio-secao';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio,
-  dataBr, diasAte, distintos, num, semAcento, type Situacao, type Tom,
+  dataBr, distintos, num, semAcento,
 } from '@/components/ui/lista';
+import { SITUACOES_DO_LOTE, diasDoLote, situacaoDoLote } from '@/lib/validade-do-lote';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const dias = (l: any) => (l.validade ? diasAte(l.validade) : null);
-const SITUACOES: Situacao<any>[] = [
-  { rotulo: 'Vencidos', filtro: (l) => dias(l) !== null && dias(l)! < 0, tom: 'critico' },
-  { rotulo: 'Vencem em 7 dias', filtro: (l) => dias(l) !== null && dias(l)! >= 0 && dias(l)! <= 7, tom: 'aviso' },
-  { rotulo: 'No prazo', filtro: (l) => dias(l) !== null && dias(l)! > 7 },
-  { rotulo: 'Sem validade', filtro: (l) => dias(l) === null },
-];
-function situacao(l: any): { tom: Tom; texto: string } {
-  const d = dias(l);
-  if (d === null) return { tom: 'neutro', texto: 'sem validade' };
-  if (d < 0) return { tom: 'critico', texto: `vencido há ${-d} dia(s)` };
-  if (d === 0) return { tom: 'critico', texto: 'vence hoje' };
-  if (d <= 7) return { tom: 'aviso', texto: `vence em ${d} dia(s)` };
-  return { tom: 'ok', texto: 'no prazo' };
-}
+// Os dias no dia da LOJA DO LOTE (EST-R1-33) e a validade a confirmar separada de "sem validade" (EST-R1-50): `lib/validade-do-lote.ts`.
+const dias = (l: any) => diasDoLote(l);
+const SITUACOES = SITUACOES_DO_LOTE;
+const situacao = (l: any) => situacaoDoLote(l);
 
 // Aba Validades: os lotes com saldo, do que vence primeiro para o que vence por último (o
 // primeiro que vence é o primeiro que sai). Do lote vencido dá para registrar a perda aqui; do
