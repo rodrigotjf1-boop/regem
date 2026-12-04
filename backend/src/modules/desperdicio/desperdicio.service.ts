@@ -16,6 +16,7 @@ import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { exigirLojaParaLancar } from '../../common/loja-lancamento';
+import { travarInsumos } from '../../common/trava-do-insumo';
 import type { Periodo } from '../../common/periodo';
 import { CreateDesperdicioDto } from './dto/create-desperdicio.dto';
 import { normalizarMotivo } from './motivos';
@@ -183,11 +184,15 @@ export class DesperdicioService {
     const loja = await exigirLojaParaLancar(db, tenantId, unidadeRegistro ?? item.unidadeId ?? null);
     lojaDoRegistro = loja;
     const dia = await diaDa(loja);
-    // Custo médio DA LOJA do registro (mig 257): a perda da loja B vale pelo custo da B.
-    const custoMedio = await custoMedioDaSaida(db, tenantId, item.id, loja);
 
     let repetida = false;
     const corpo = async (tx: any) => {
+      // Custo médio DA LOJA do registro (mig 257): a perda da loja B vale pelo custo da B. Lido com o insumo TRAVADO, na transação
+      // que grava (EST-R1-35, auditoria do Estoque, prompt único — V114): lido antes e fora dela, a entrada de 10 kg a R$ 20 confirmada
+      // no meio deixava a perda de 2 kg pelo custo de antes (R$ 20 em vez de R$ 30, com o custo médio já em R$ 15). A trava põe a perda
+      // na fila de quem lê-e-grava o mesmo insumo (a entrada, a contagem) e não segura a venda; vale também na transação de fora.
+      await travarInsumos(tx, tenantId, [item.id]);
+      const custoMedio = await custoMedioDaSaida(tx, tenantId, item.id, loja);
       const [row] = await tx
         .insert(desperdicio)
         .values({
