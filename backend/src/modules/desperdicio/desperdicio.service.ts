@@ -178,10 +178,18 @@ export class DesperdicioService {
     if (!item) throw new NotFoundException('Item de estoque não encontrado.');
     // A LOJA DA PERDA DE INSUMO (EST-R1-48, auditoria do Estoque, prompt único): em "Todas as lojas" (sem loja no topo) a perda do
     // insumo COMPARTILHADO nascia sem loja — o registro e o movimento sem unidade, e o consumo do lote, sem filtro, tirava do lote
-    // exclusivo de OUTRA loja (o que vencia primeiro). Agora: a do topo; sem ela, a do corpo (a da etiqueta) ou a do insumo exclusivo
-    // de uma loja; com nenhuma, recusa se a empresa tem mais de uma loja (400 com o motivo, antes de gravar — V86; uma loja só é ela:
-    // o gatilho da mig 253 grava a única). A MESMA loja vai ao registro, ao movimento (explícita) e, pelo movimento, ao lote.
-    const loja = await exigirLojaParaLancar(db, tenantId, unidadeRegistro ?? item.unidadeId ?? null);
+    // exclusivo de OUTRA loja (o que vencia primeiro). Agora: a do topo; sem ela, a do corpo (a da etiqueta), a do LOTE escolhido (a
+    // perda da etiqueta "da rede" daquele lote — EST-F-02: o pote está numa loja) ou a do insumo exclusivo de uma loja; com nenhuma,
+    // recusa se a empresa tem mais de uma loja (400 com o motivo, antes de gravar — V86; uma loja só é ela: o gatilho da mig 253 grava
+    // a única). A MESMA loja vai ao registro, ao movimento (explícita) e, pelo movimento, ao lote.
+    let lojaDoLote: string | null = null;
+    if (!unidadeRegistro && dto.loteId) {
+      const rl: any = await db.execute(
+        sql`select unidade_id from lote where id = ${dto.loteId} and tenant_id = ${tenantId} and item_id = ${item.id} and deleted_at is null`,
+      );
+      lojaDoLote = (rl.rows ?? rl)[0]?.unidade_id ?? null;
+    }
+    const loja = await exigirLojaParaLancar(db, tenantId, unidadeRegistro ?? lojaDoLote ?? item.unidadeId ?? null);
     lojaDoRegistro = loja;
     const dia = await diaDa(loja);
 

@@ -13,7 +13,8 @@ import { DesperdicioService } from './desperdicio.service';
 // EST-R1-48: empresa de duas lojas e insumo compartilhado; o presidente em "Todas as lojas" registrava a perda de 1 kg e ela
 // nascia SEM loja — o registro e o movimento sem unidade, e o consumo do lote sem filtro tirava 1 kg do lote exclusivo de B (o
 // que vencia primeiro). Agora: sem a loja escolhida e com mais de uma loja, 400 com o motivo e nada gravado; com a loja, a MESMA
-// loja no registro, no movimento e no lote; o insumo exclusivo de uma loja é dela; uma loja só é ela (V86).
+// loja no registro, no movimento e no lote; o lote escolhido (a etiqueta "da rede") e o insumo exclusivo de uma loja dizem a
+// loja; uma loja só é ela (V86).
 //
 // EST-R1-35: 10 kg a R$ 10/kg; a perda de 2 kg lia o custo FORA da transação e sem trava — a entrada de 10 kg a R$ 20/kg
 // concluída no meio deixava o saldo em 18 com o custo médio de R$ 15 e a perda valendo R$ 20 (o custo de antes da entrada que já
@@ -116,6 +117,23 @@ descrever('a perda de insumo: a loja escolhida e o custo de depois da entrada (E
     const outra = await novaEmpresa(['Loja de fora']);
     await expect(
       perdas.create(t, { chave: randomUUID(), descricao: 'Queijo mofado', itemId: item, quantidade: 1, unidadeId: outra.lojas[0] } as any, null),
+    ).rejects.toMatchObject({ status: 400 });
+    expect([await saldoDoLote(loteA), await saldoDoLote(loteB)]).toEqual([5, 4]);
+  });
+
+  it('EST-R1-48: a perda do LOTE escolhido (a etiqueta "da rede" do pote do lote de B), sem loja no topo nem no corpo, é de B', async () => {
+    const { t, b, item, loteA, loteB } = await queijoNasDuasLojas();
+    const p: any = await perdas.create(
+      t,
+      { chave: randomUUID(), descricao: 'Etiqueta vencida: Queijo', itemId: item, loteId: loteB, quantidade: 1, motivo: 'Validade' } as any,
+      null,
+    );
+    const [mov] = await q(`select unidade_id from movimento_estoque where tenant_id = $1 and ref_tipo = 'desperdicio' and ref_id = $2`, [t, p.id]);
+    expect([p.unidadeId, mov.unidade_id, await saldoDoLote(loteA), await saldoDoLote(loteB)]).toEqual([b, b, 5, 4]);
+    // O lote de OUTRO insumo não diz a loja deste: continua a recusa, nada gravado.
+    const [{ id: outro }] = await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Presunto', 'kg') returning id`, [t]);
+    await expect(
+      perdas.create(t, { chave: randomUUID(), descricao: 'Presunto', itemId: outro, loteId: loteB, quantidade: 1 } as any, null),
     ).rejects.toMatchObject({ status: 400 });
     expect([await saldoDoLote(loteA), await saldoDoLote(loteB)]).toEqual([5, 4]);
   });
