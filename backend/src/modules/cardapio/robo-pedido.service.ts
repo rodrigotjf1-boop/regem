@@ -4022,7 +4022,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           : 'O pedido está completo e o cliente já fez um pedido igual há pouco: o Regem manda o resumo com a pergunta.',
         opcoes: OPCOES_DO_REPETIDO,
         comoResponder:
-          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2): cancelar_pedido com motivo = "pedido repetido" e diga que não registrou de novo e que o pedido anterior continua normalmente; "Quero mudar algo" (ou 3): pergunte o que mudar.',
+          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2) — e também "foi engano", "não quero outro", "já pedi", mesmo com "registra só este" junto: cancelar_pedido com motivo = "pedido repetido", sem perguntar de novo, e diga que não registrou de novo e que o pedido anterior continua normalmente; "Quero mudar algo" (ou 3): pergunte o que mudar.',
       };
     return {
       campo: 'confirmar',

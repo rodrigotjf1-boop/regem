@@ -12,6 +12,10 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **KDS: os adicionais e a observação do item em vermelho e negrito (04/12; sem migration; pedido do dono).** Tom novo
+  `destaque` nos dois temas (contraste medido ≥ 4,86:1), no cartão por pedido e por item e no KDS de despacho. **Vai no `.zip`**:
+  a tela do KDS da loja (a TV box e o PC) é servida pelo servidor da loja — até o `.zip`, o KDS da loja segue com os adicionais
+  na tinta; o KDS aberto pela nuvem já mostra o vermelho depois do deploy. Não pede `.exe` nem APK.
 - **O Delivery Direto e o motor Open Delivery saem do Regem (04/12; sem migration; pedido do dono).** Saem o canal da lista de
   Delivery › Configurações › Integrações, o serviço e o poller `integracoes/open-delivery/`, o tradutor e o status back, os rótulos
   e as logos (painel e app do entregador). Nenhuma loja usava (nuvem conferida: zero integração, pedido e envio). As correções do
@@ -42,6 +46,11 @@
   outra pessoa pode receber), o "pode fechar" dito junto com os itens, o item já pedido vai ao pedido sem "Adiciono?" e o horário
   agendado sem "a partir de". Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja; o aviso de
   situação sai da nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 17ª rodada (04/12; sem migration; instruções .f74; ERR-1390 a ERR-1393).** Sai a frase da .f73 que fazia o
+  atendente tirar e pôr de volta o que já estava no pedido; a frase "apaguei sem querer e já coloquei de volta" sai da resposta; o
+  cliente que vai ver e volta não recebe opções; "pelo link" não é pedido do link. Nas instruções: a pergunta direta sobre a previsão
+  primeiro, "foi engano" no pedido igual cancela direto e o cupom insistido sem repetir a explicação. Vai no `.zip` sem efeito na
+  loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
   (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
   A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu
