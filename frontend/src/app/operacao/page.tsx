@@ -70,6 +70,11 @@ export default function EstoquePage() {
 
   // Pausar automaticamente o item no cardápio ao esgotar o estoque (config global).
   const [autoPausa, setAutoPausa] = useState(true);
+  // Só a leitura mais nova pinta, e a GRAVAÇÃO descarta a que ainda está no caminho (EST-R1-46, auditoria do Estoque, prompt único
+  // — V64): com a leitura inicial (ligada) em andamento, desligar e a gravação terminar, a resposta antiga chegava depois e a tela
+  // voltava a "ligado" com o servidor desligado. O interruptor trava enquanto grava e mostra o que o servidor gravou.
+  const lerPausa = useRef(soAMaisNova()).current;
+  const [salvandoPausa, setSalvandoPausa] = useState(false);
   useEffect(() => {
     if (!getToken()) {
       router.replace('/entrar');
@@ -79,8 +84,13 @@ export default function EstoquePage() {
     const pedida = new URLSearchParams(window.location.search).get('aba');
     if (ehAbaEstoque(pedida) && pedida !== 'fichas') setSecao(pedida);
     reload();
-    api.autoPausaCardapio().then((r: any) => r && setAutoPausa(!!r.ativo)).catch(() => {});
-  }, [reload, router]);
+    lerPausa(
+      () => api.autoPausaCardapio() as Promise<any>,
+      (r) => {
+        if (r) setAutoPausa(!!r.ativo);
+      },
+    );
+  }, [reload, router, lerPausa]);
 
   if (!pronto) {
     return (
@@ -127,15 +137,23 @@ export default function EstoquePage() {
               type="checkbox"
               className="h-5 w-5 flex-none accent-primary"
               checked={autoPausa}
+              disabled={salvandoPausa}
+              aria-busy={salvandoPausa}
               onChange={async (e) => {
                 const v = e.target.checked;
+                lerPausa.invalidar(); // a leitura que saiu antes do clique não pinta mais nada
                 setAutoPausa(v);
+                setSalvandoPausa(true);
                 try {
-                  await api.setAutoPausaCardapio(v);
+                  const r: any = await api.setAutoPausaCardapio(v);
+                  lerPausa.invalidar();
+                  setAutoPausa(typeof r?.ativo === 'boolean' ? r.ativo : v);
                   toast.success('Configuração salva.');
                 } catch {
                   setAutoPausa(!v);
                   toast.error('Erro ao salvar.');
+                } finally {
+                  setSalvandoPausa(false);
                 }
               }}
             />

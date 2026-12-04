@@ -212,6 +212,34 @@ try {
     assert.match(secao, /\{semLinhas === 'erro' \|\| semLinhas === 'recusada' \? \(/);
   });
 
+  // EST-R1-46: a leitura inicial da pausa automática (ligada) em andamento; desligar, a gravação terminar e só então a resposta
+  // antiga chegar — a tela mostrava "ligado" com o servidor desligado. Agora a leitura passa pelo `soAMaisNova` e a gravação a
+  // descarta (antes e depois); a tela mostra o que o servidor gravou (V64).
+  await caso('EST-R1-46: a leitura inicial (ligada) chegando DEPOIS da gravação (desligada) não volta a tela para "ligado"', async () => {
+    const lerPausa = L.soAMaisNova();
+    let tela = true;
+    const inicial = adiada();
+    const r0 = lerPausa(() => inicial.p, (r) => { if (r) tela = !!r.ativo; });
+    lerPausa.invalidar(); // o clique em desligar
+    tela = false;
+    const gravacao = adiada();
+    const g = gravacao.p.then((r) => { lerPausa.invalidar(); tela = r.ativo; });
+    gravacao.ok({ ativo: false });
+    await g;
+    inicial.ok({ ativo: true }); // a resposta antiga chega por último
+    await r0;
+    assert.equal(tela, false);
+    // A página: a leitura pela fila, a gravação invalida ANTES de gravar, mostra o `ativo` do servidor e trava o interruptor.
+    const pagina = ler(join('app', 'operacao', 'page.tsx'));
+    assert.match(pagina, /const lerPausa = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(pagina, /lerPausa\(\s*\(\) => api\.autoPausaCardapio\(\)/);
+    assert.doesNotMatch(pagina, /api\.autoPausaCardapio\(\)\.then/);
+    const troca = pagina.slice(pagina.indexOf('onChange={async (e) => {'), pagina.indexOf("toast.error('Erro ao salvar.')"));
+    assert.ok(troca.indexOf('lerPausa.invalidar()') > -1 && troca.indexOf('lerPausa.invalidar()') < troca.indexOf('api.setAutoPausaCardapio('));
+    assert.match(troca, /setAutoPausa\(typeof r\?\.ativo === 'boolean' \? r\.ativo : v\)/);
+    assert.match(pagina, /disabled=\{salvandoPausa\}/);
+  });
+
   // EST-R4-08: confirmar a Farinha, fechar o diálogo enquanto responde, abrir a Cenoura e chegar à conferência — a resposta da
   // Farinha fechava a janela da Cenoura. Cada abertura tem um número e a resposta só fecha o diálogo que a enviou.
   await caso('EST-R4-08: a resposta da planilha anterior não fecha a conferência de outra; o aviso diz a planilha', async () => {
