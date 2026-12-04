@@ -312,6 +312,51 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(sem.respondidos[0].texto).toBe('Pode montar por este link 👇');
   });
 
+  it('F6 da 15ª rodada: o link de acompanhamento do pedidos_do_cliente entra onde a resposta o anuncia, e a opção que só o abre sai', async () => {
+    const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-35';
+    const pedidos = (nome: string) =>
+      nome === 'pedidos_do_cliente'
+        ? [
+            { numero: 36, status: 'entregue' },
+            { numero: 35, status: 'despachado', acompanhar: { linkAcompanhar: ACOMPANHAR } },
+          ]
+        : { de: nome };
+    const ia = 'Pelo link de acompanhamento você vê a posição do pedido: 👇\n\nVale descer quando ele estiver perto.\nOPCOES: Ver acompanhamento do pedido';
+    const m = montar([usar('pedidos_do_cliente'), texto(ia)], { dados: pedidos });
+    await m.servico.responder({ ...msg, texto: 'e se eu não puder descer na hora?' });
+    expect(m.respondidos[0].texto).toBe(`Pelo link de acompanhamento você vê a posição do pedido: 👇\n${ACOMPANHAR}\n\nVale descer quando ele estiver perto.`);
+    expect(m.respondidos[0].opcoes ?? []).toEqual([]);
+  });
+
+  it('C12 da 15ª rodada: a frase que desdiz o valor já dito, sem o certo no lugar, não chega ao cliente nem à memória', async () => {
+    const ia =
+      'Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Também corrijo o que eu disse antes: não consultei o valor, então não confirme aquele R$ 36,90 que mencionei. Quando quiser, é só me chamar.';
+    const m = montar([usar('mexer_no_pedido'), texto(ia)]);
+    await m.servico.responder({ ...msg, texto: 'Sim, cancelar' });
+    const esperado = 'Juliana, o pedido nº 22 foi cancelado e a cozinha já foi avisada. Quando quiser, é só me chamar.';
+    expect(m.respondidos[0].texto).toBe(esperado);
+    expect(m.guardados[0][2].resposta).toBe(esperado);
+  });
+
+  it('A10 da 16ª rodada: o link do cardápio anunciado sem ferramenta de link nesta resposta — o Regem busca o do cliente e ele vai junto', async () => {
+    const ia = 'O X-Bacon é um dos carros-chefes. Você pode ver as fotos e montar o pedido por este link:\nOPCOES: Quero o X-Bacon | Quero o trio';
+    const m = montar([usar('buscar_no_cardapio'), texto(ia)], { dados: comLink });
+    await m.servico.responder({ ...msg, texto: 'qual o que mais sai na sexta?' });
+    expect(m.executadas).toEqual(['buscar_no_cardapio', 'link_personalizado']);
+    expect(m.respondidos[0].texto).toBe(`O X-Bacon é um dos carros-chefes. Você pode ver as fotos e montar o pedido por este link:\n${LINK}`);
+    // Sem anúncio, nenhuma busca a mais; e o link que já veio nesta resposta não é buscado de novo.
+    const semAnuncio = montar([usar('buscar_no_cardapio'), texto('O X-Bacon custa R$ 25,90.')], { dados: comLink });
+    await semAnuncio.servico.responder({ ...msg, texto: 'quanto é o x-bacon?' });
+    expect(semAnuncio.executadas).toEqual(['buscar_no_cardapio']);
+    const jaVeio = montar([usar('link_personalizado'), texto('Pode montar por este link 👇')], { dados: comLink });
+    await jaVeio.servico.responder({ ...msg, texto: 'quero pedir' });
+    expect(jaVeio.executadas).toEqual(['link_personalizado']);
+    // No chat da plataforma a ferramenta não funciona: nada é buscado.
+    const noChat = montar([usar('buscar_no_cardapio'), texto(ia)], { dados: comLink });
+    await noChat.servico.responder({ ...msg, provedor: 'interno', instancia: 'chat:ifood:abc', texto: 'qual o que mais sai?' }).catch(() => null);
+    expect(noChat.executadas).not.toContain('link_personalizado');
+  });
+
   it('ERR-1254: o link que já saiu nesta conversa não sai de novo sem o cliente pedir; pedindo, sai', async () => {
     const memoria = [{ pergunta: 'qual o mais pedido?', resposta: `Temos X-Bacon e X-Salada.\nPara pedir: ${LINK}`, consultas: ['link_personalizado'], hora: '10:00', em: new Date(Date.now() - 60_000) }];
     const ia = `Eu ficaria com o X-Bacon 🍔.\n\nPelo cardápio online você fecha o pedido: https://app.dmsregem.com/c/tok`;

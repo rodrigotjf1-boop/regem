@@ -180,7 +180,7 @@ export function PedidoDetalhe({
   // Bloco 3: o entregador ligou dizendo que não consegue falar com o cliente — o cliente recebe pelo WhatsApp que o
   // entregador está com o pedido, com o link de onde ele está (o contato do entregador só se ele autorizou no app).
   // Só no pedido de entrega a caminho, do canal do Regem: iFood, 99 e os integrados falam pelo app deles.
-  const canalDoRegem = !['ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'delivery_direto', 'rappi', 'totem', 'gogem'].includes(
+  const canalDoRegem = !['ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'rappi', 'totem', 'gogem'].includes(
     String(p.canal ?? '').toLowerCase(),
   );
   const podeSemContato = p.tipo === 'entrega' && p.status === 'despachado' && canalDoRegem && !!p.clienteTelefone;

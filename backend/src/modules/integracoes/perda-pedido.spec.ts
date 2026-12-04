@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { IfoodPoller } from './ifood/ifood.poller';
 import { AnotaAiService } from './anotaai/anotaai.service';
 import { Food99Service } from './food99/food99.service';
-import { OpenDeliveryPoller } from './open-delivery/open-delivery.poller';
 import { CardapioWebService } from './cardapio-web/cardapio-web.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -66,7 +65,7 @@ describe('pedido de marketplace não se perde em falha passageira', () => {
   });
 });
 
-describe('pedido de marketplace não se perde — 99Food, Open Delivery, Cardápio Web', () => {
+describe('pedido de marketplace não se perde — 99Food, Cardápio Web', () => {
   const log = { log() {}, warn() {}, error() {} };
 
   it('99Food webhook: detalhe indisponível → errno≠0 (a 99 reenvia); depois grava e responde 0', async () => {
@@ -84,41 +83,6 @@ describe('pedido de marketplace não se perde — 99Food, Open Delivery, Cardáp
     const r1 = await svc.processarWebhook(corpo, sign);
     const r2 = await svc.processarWebhook(corpo, sign); // reenvio da 99
     expect({ r1: r1.errno !== 0, r2: r2.errno, gravados }).toEqual({ r1: true, r2: 0, gravados: ['5764665043203457174'] });
-  });
-
-  it('Open Delivery: gravação falhou → sem ACK; próximo ciclo grava', async () => {
-    const acked: string[] = [];
-    let falhas = 1;
-    const od: any = {
-      integracoesAtivas: async () => [{ tenantId: 't1', unidadeId: null, canal: 'open_delivery' }],
-      polling: async () => (acked.includes('e1') ? [] : [{ id: 'e1', eventType: 'CREATED', orderId: 'o1' }]),
-      pedido: async () => ({ id: 'o1', total: {} }),
-      confirmar: async () => {},
-      // Nenhum cancelamento guardado antes do pedido (INT-R2-02), como o serviço real sem o CANCELLED antecipado.
-      desfechosAntesDoPedido: () => ({ tem: async () => false, desfecho: async () => null, guardar: async () => true, tirar: async () => undefined }),
-      // A obrigação de confirmar (INT-R1-41): guardada antes do ACK, como o serviço real.
-      guardarConfirmacao: async () => 'nova',
-      tirarDetalheAusente: async () => undefined,
-      tentarConfirmar: async () => 'confirmado',
-      retomarConfirmacoes: async () => 0,
-      acknowledge: async (_ig: any, evs: any[]) => { acked.push(...evs.map((e) => e.id)); },
-    };
-    const gravados: string[] = [];
-    const delivery: any = {
-      ingest: async () => {
-        if (falhas-- > 0) throw new Error('deadlock detected');
-        gravados.push('o1');
-        return { displayId: '1' };
-      },
-    };
-    const antes = process.env.EDGE_MODE;
-    delete process.env.EDGE_MODE;
-    const p = new OpenDeliveryPoller(od, delivery);
-    (p as any).logger = log;
-    await p.tick();
-    await p.tick();
-    if (antes !== undefined) process.env.EDGE_MODE = antes;
-    expect({ gravados, acked }).toEqual({ gravados: ['o1'], acked: ['e1'] });
   });
 
   it('Cardápio Web: pedido falhou → o cursor não avança e o pedido entra no ciclo seguinte', async () => {

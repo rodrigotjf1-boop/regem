@@ -454,8 +454,12 @@ export function dicaDoSimDoMenu(texto: unknown, ultima: VezDaConversa | undefine
   return `[o cliente respondeu "${t.slice(0, 40)}": é o SIM da pergunta da sua última resposta — a opção "${sim[0]}". Faça o que ela oferecia, sem perguntar de novo]`;
 }
 
-/** A opção que só abre o cardápio ("Ver o cardápio", "Abrir o link") — sobra quando o link já vai na mesma mensagem. */
-const OPCAO_DE_ABRIR_O_LINK = /^(?:ver|abrir|acessar|olhar|quero ver)\s+(?:o\s+)?(?:card[aá]pio|link)(?:\s+(?:online|completo|aqui|pelo link))?$/iu;
+/**
+ * A opção que só abre o link ("Ver o cardápio", "Abrir o link", e — F6 da 15ª rodada — "Ver acompanhamento do pedido",
+ * "Acompanhar o pedido") — sobra quando o link já vai na mesma mensagem.
+ */
+const OPCAO_DE_ABRIR_O_LINK =
+  /^(?:(?:ver|abrir|acessar|olhar|quero ver)\s+(?:o\s+)?(?:card[aá]pio|link)(?:\s+(?:online|completo|aqui|pelo link))?|(?:ver|abrir|acessar|olhar)\s+(?:o\s+)?(?:acompanhamento|rastreio|link\s+(?:de|do)\s+acompanhamento)(?:\s+do\s+(?:meu\s+)?pedido)?|acompanhar\s+(?:o\s+|meu\s+)?pedido)$/iu;
 /** A opção que não é escolha nenhuma ("Não tenho outras opções" — B13 da 10ª rodada, ao pedir o nome). */
 const OPCAO_SEM_ESCOLHA = /^(?:n[aã]o\s+tenho\s+(?:outras?\s+)?op[cç](?:[aã]o|[oõ]es)|(?:sem|nenhuma)\s+op[cç](?:[aã]o|[oõ]es))\b/iu;
 
@@ -476,6 +480,67 @@ export function tirarOpcoesSemSentido(texto: string): string {
   if (!ficam.length) return semALinhaDeOpcoes(t);
   linhas[i] = `OPCOES: ${ficam.join(' | ')}`;
   return linhas.join('\n');
+}
+
+/** O verbo que desdiz o que já foi dito ("não confirme aquele R$ 36,90", "desconsidere", "corrijo o que eu disse"). */
+const DESDIZ =
+  /(?<!\p{L})n[aã]o\s+(?:os\s+|as\s+|o\s+|a\s+)?(?:confirme|considere)(?!\p{L})|(?<!\p{L})desconsider\p{L}*|(?<!\p{L})corri(?:j\p{L}*|gindo)\s+o\s+que\s+(?:eu\s+)?(?:disse|falei|passei|mencionei|informei)(?!\p{L})/iu;
+/** "Não consultei/conferi/confirmei" — só desdiz quando fala do que foi dito antes, na mesma frase. */
+const NAO_CONSULTEI = /(?<!\p{L})n[aã]o\s+(?:consultei|conferi|confirmei)(?!\p{L})/iu;
+const DO_QUE_FOI_DITO = /(?<!\p{L})(?:disse|falei|passei|mencionei|informei|antes|anterior|aquele|aquela)(?!\p{L})/iu;
+/** A correção com o valor certo no lugar ("o certo é R$ 38,90", "na verdade fica R$ 12,00") — essa fica. */
+const COM_O_CERTO = /(?<!\p{L})(?:(?:o|a)\s+(?:valor\s+|pre[cç]o\s+|total\s+|taxa\s+)?(?:cert[oa]|corret[oa])|na\s+verdade)(?!\p{L})[^.!?\n]{0,40}R\$\s*\d/iu;
+
+/**
+ * "…não está/não tenho … confirmada" sobre o que JÁ foi dito (B17 da 16ª rodada, 04/12/2026: "Antes, uma correção: eu disse que a
+ * entrega chegaria entre 01:15 e 01:30, mas essa janela não está confirmada aqui" e "Só um ajuste: …, mas não tenho a janela de
+ * chegada confirmada aqui" — a janela estava CERTA, veio do agendamento). Só desdiz com o ajuste, a correção ou o que foi dito na
+ * mesma frase; e nunca sobre o pagamento — "o seu Pix ainda não está confirmado" é a situação de agora e fica.
+ */
+const NAO_ESTA_CONFIRMADO = /(?<!\p{L})n[aã]o\s+(?:est[aá]|tenho|foi|t[aá])\s+(?:\p{L}+\s+){0,5}confirmad[oa]s?(?!\p{L})/iu;
+const AJUSTE_DO_DITO = /(?<!\p{L})(?:ajuste|corre[cç][aã]o|disse|falei|passei|mencionei|informei)(?!\p{L})/iu;
+const DO_PAGAMENTO = /(?<!\p{L})(?:pix|pagamento|pago|paga|cobran[cç]a|comprovante|estorno|cart[aã]o)(?!\p{L})/iu;
+
+/** A frase desdiz o que já foi dito sem pôr o valor certo no lugar. */
+function desdizSemOCerto(frase: string): boolean {
+  if (COM_O_CERTO.test(frase)) return false;
+  return (
+    DESDIZ.test(frase) ||
+    (NAO_CONSULTEI.test(frase) && DO_QUE_FOI_DITO.test(frase)) ||
+    (NAO_ESTA_CONFIRMADO.test(frase) && AJUSTE_DO_DITO.test(frase) && !DO_PAGAMENTO.test(frase))
+  );
+}
+
+/**
+ * O VALOR DESDITO SEM O CERTO NO LUGAR (C12 da 15ª rodada da avaliação, 04/12/2026 — volta do ERR-1242): o atendente confirmou o
+ * cancelamento do "pedido nº 22 (1x X-Bacon e 1x Coca lata, R$ 36,90)" e, no feito, escreveu sem ninguém perguntar "Também corrijo o
+ * que eu disse antes: não consultei o valor, então não confirme aquele R$ 36,90 que mencionei" — o valor estava CERTO (veio do
+ * pedido). A autoconferência das instruções já proíbe "desconsidere" sem o valor certo, e o modelo desdisse mesmo assim. Uma 2ª
+ * tentativa não serve: a 1ª já cancelou o pedido. Então a frase sai da resposta — a mensagem que o cliente recebeu continua
+ * valendo; a correção com o valor certo ("o certo é R$ 38,90") fica. Sem nada que sobre, a resposta fica como veio.
+ */
+export function tirarODesdizer(texto: string): string {
+  const t = String(texto ?? '');
+  let mudou = false;
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    const frases = linha.split(/(?<=[.!?])\s+/);
+    const ficam = frases.filter((f) => !desdizSemOCerto(f));
+    if (ficam.length === frases.length) return linha;
+    mudou = true;
+    return ficam.join(' ');
+  });
+  if (!mudou) return t;
+  const limpo = linhas
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const semOpcoes = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join('')
+    .trim();
+  return semOpcoes ? limpo : t;
 }
 
 /**
@@ -528,6 +593,9 @@ const FALA_DO_PASSO: RegExp[] = [
   // + "anotei" (A11 da 10ª rodada: "Pronto, Marina, anotei sem troco." logo depois do resumo que já diz "Sem troco").
   /\b(?:sa[ií]u|sa[ií]ram|entrou|entraram|tirei|coloquei|troquei|anotei|trocad[oa]s?|tirad[oa]s?|colocad[oa]s?)\b/i,
   /R\$\s*\d/,
+  // + "a mudança foi feita" (C10 da 16ª rodada: "Pronto, a mudança foi feita." logo depois do "✅ Pronto! O pagamento do pedido nº 23
+  //   agora é…" que o Regem já mandou).
+  /\b(?:mudan[cç]as?|altera[cç](?:[aã]o|[oõ]es)|trocas?)\b[^.!?]{0,20}\b(?:feit|aplicad|confirmad)[oa]s?\b/i,
 ];
 /** A frase que só confirma ("Pronto, Roberto!", "Anotado 👍", "Obrigado!"), sem mais nada. */
 const SO_CONFIRMA =
@@ -617,6 +685,12 @@ const TEM_ENDERECO = /https?:\/\/\S/i;
 //   "escolha no botão abaixo" e "Quer ver o cardápio? Escolha abaixo" são o menu de opções, não o link.
 const ANUNCIA_LINK =
   /(?<!\p{L})(?:por|neste|nesse|pelo|este|esse|no)\s+link(?!\p{L})|(?<!\p{L})(?:aqui\s+est[aá]|segue|t[aá]\s+aqui|mand(?:o|ei)|envi(?:o|ei)|deix(?:o|ei))(?!\p{L})[^\n]{0,40}(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})|(?<!\p{L})link(?!\p{L})[^\n]{0,60}👇|(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})[^\n?]{0,60}(?<!\p{L})(?:embaixo|abaixo)(?!\p{L})/iu;
+/**
+ * A linha que anuncia o link de ACOMPANHAR o pedido (F6 da 15ª rodada) — a que cita o cardápio é a do cardápio, mesmo dizendo que
+ * "lá você acompanha o pedido".
+ */
+const FALA_DE_ACOMPANHAR = /acompanhamento|acompanh\p{L}*\s+(?:o\s+|seu\s+|o\s+seu\s+)?pedido|rastrei|posi[cç][aã]o\s+do\s+pedido|onde\s+(?:o\s+pedido|ele)\s+est/iu;
+const CITA_O_CARDAPIO = /card[aá]pio/iu;
 /** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
 const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;
 
@@ -626,20 +700,44 @@ const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\b
  * também: sem link no texto, sem o botão "Ver cardápio") e gastou a conversa pedindo o link. Com o link buscado NESTA resposta
  * (`url`), uma linha que anuncia um link novo e nenhum endereço no texto, o link entra logo depois do anúncio — depois do 👇,
  * quando há um, senão na linha de baixo. Sem anúncio (o cliente preferiu pedir por aqui), nada muda.
+ *
+ * O LINK DE ACOMPANHAMENTO (F6 da 15ª rodada, 04/12/2026): "Pelo link de acompanhamento você vê a posição do pedido: 👇" saiu sem
+ * o endereço — o `pedidos_do_cliente` tinha devolvido o `acompanhar.linkAcompanhar` do pedido, mas só o link do cardápio entrava
+ * aqui. A linha que fala de acompanhar o pedido (acompanhamento, rastreio, a posição do pedido) sem citar o cardápio leva o link de
+ * acompanhamento (`acompanhar`); a outra, o do cardápio (`url`). Sem o link certo para a linha, nada muda.
  */
-export function porOLinkAnunciado(texto: string, url: string | null | undefined): string {
+export function porOLinkAnunciado(texto: string, url: string | null | undefined, acompanhar?: string | null): string {
   const t = String(texto ?? '');
-  const link = String(url ?? '').trim();
-  if (!/^https:\/\/\S+$/i.test(link) || TEM_ENDERECO.test(t)) return t;
+  const valido = (u: string | null | undefined) => {
+    const s = String(u ?? '').trim();
+    return /^https:\/\/\S+$/i.test(s) ? s : null;
+  };
+  const doCardapio = valido(url);
+  const doAcompanhar = valido(acompanhar);
+  if ((!doCardapio && !doAcompanhar) || TEM_ENDERECO.test(t)) return t;
   const linhas = t.split('\n');
   const i = linhas.findIndex((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
   if (i < 0) return t;
+  const link = !CITA_O_CARDAPIO.test(linhas[i]) && FALA_DE_ACOMPANHAR.test(linhas[i]) ? doAcompanhar : doCardapio;
+  if (!link) return t;
   const seta = linhas[i].indexOf('👇');
   if (seta >= 0) {
     const resto = linhas[i].slice(seta + '👇'.length).trim();
     linhas.splice(i, 1, linhas[i].slice(0, seta + '👇'.length), link, ...(resto ? [resto] : []));
   } else linhas.splice(i + 1, 0, link);
   return linhas.join('\n');
+}
+
+/**
+ * A resposta anuncia o link do CARDÁPIO ("Você pode ver as fotos e montar o pedido por este link:") sem endereço nenhum — a mesma
+ * linha que o `porOLinkAnunciado` completaria (a de acompanhar o pedido não conta). A10 da 16ª rodada (04/12/2026): o modelo anunciou
+ * o link sem chamar link_personalizado e o cliente recebeu a frase pendurada; quem chama busca o link para ele ir junto.
+ */
+export function anunciaLinkDoCardapioSemEndereco(texto: string): boolean {
+  const t = String(texto ?? '');
+  if (TEM_ENDERECO.test(t)) return false;
+  const linha = t.split('\n').find((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
+  return linha != null && !(!CITA_O_CARDAPIO.test(linha) && FALA_DE_ACOMPANHAR.test(linha));
 }
 
 /** A página que um link abre: o site e o caminho, e o produto quando é o link de um produto (o `?u=` do link do cliente não conta). */

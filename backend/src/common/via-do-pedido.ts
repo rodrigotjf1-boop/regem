@@ -17,7 +17,6 @@ export const ROTULO_CANAL: Record<string, string> = {
   keeta: 'Keeta',
   anotaai: 'Anota Aí',
   cardapio_web: 'Cardápio Web',
-  delivery_direto: 'Delivery Direto',
   rappi: 'Rappi',
   totem: 'Totem',
   gogem: 'Totem',
