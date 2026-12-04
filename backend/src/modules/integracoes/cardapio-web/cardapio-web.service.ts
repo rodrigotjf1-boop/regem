@@ -473,7 +473,7 @@ export class CardapioWebService {
   // integração) e informa o "código da loja"; guardamos e passamos a puxar.
   async salvarChave(
     tenantId: string,
-    unidadeId: string | null,
+    unidade: { escolhida: string | null; atual: string | null },
     apiKey: string,
     codigoLoja: string | null,
     ambiente?: string,
@@ -481,6 +481,17 @@ export class CardapioWebService {
     // A chave gerada no painel da loja é do ambiente daquela conta (a loja real
     // fica em produção). Default: CARDAPIOWEB_ENV.
     const existente = await this.doTenant(tenantId);
+    // A LOJA que recebe os pedidos (INT-R1-64, auditoria de Integrações R2): na edição, só a escolha EXPRESSA muda (a
+    // ausente mantém a ligada — V16; antes a loja do topo da sessão entrava no lugar e os pedidos passavam a cair em outra
+    // loja); ligação nova: a escolhida ou a do topo. A escolhida é conferida na empresa antes de gravar (V130).
+    if (unidade.escolhida) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(unidade.escolhida))
+        throw new BadRequestException('Esta loja não é desta empresa.');
+      const r: any = await this.db.execute(sql`
+        select 1 from unidade where id = ${unidade.escolhida}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`);
+      if (!(r?.rows ?? r)?.length) throw new BadRequestException('Esta loja não é desta empresa.');
+    }
+    const unidadeId = existente ? unidade.escolhida : unidade.escolhida ?? unidade.atual;
     // Sem `ambiente` no pedido: MANTÉM o da integração existente. Antes caía no padrão do servidor
     // (CARDAPIOWEB_ENV — sandbox quando ausente) e SUBSTITUÍA a config: reproduzido (set/2026) que
     // salvar de novo o formulário levava a loja de produção para sandbox e apagava o resto da config.

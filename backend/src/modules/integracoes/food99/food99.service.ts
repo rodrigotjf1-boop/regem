@@ -633,12 +633,26 @@ export class Food99Service {
    * Conferidos com a integração lida AQUI, a mesma que faria o envio: ligada a outra loja → nada sai (`vinculoMudou`). A
    * resposta leva a loja da 99 de agora (`loja99`), para a marca da pausa aplicada. A leitura da integração que falha é
    * "a 99 não respondeu" (repete), nunca "sem integração".
+   *
+   * Rodada 2 (INT-R1-45 persistia; mig 551): `vinculo.lojaDaIntencao` é a loja da 99 gravada NO CLIQUE — antes da 1ª ida a
+   * marca não existe, e a troca da loja da 99 nesse meio mandava a pausa (e a reabertura) à loja nova. Confere também.
+   * `prazo` (INT-R1-62): o fim da pausa e o relógio — conferido logo antes do envio da pausa (a leitura do token pode levar
+   * segundos): vencido, nada sai (`venceu`) e a rotina reconcilia sem iniciar pausa nova.
    */
   async situacaoDaLoja(
     tenantId: string,
     pedido: { pausar: { pauseTime: number; motivo: number } } | { reabrir: true },
-    vinculo?: { unidadeId: string | null; loja99?: string | null },
-  ): Promise<{ ok: boolean; errno: number; errmsg: string | null; semIntegracao?: true; vinculoMudou?: true; loja99?: string }> {
+    vinculo?: { unidadeId: string | null; loja99?: string | null; lojaDaIntencao?: string | null },
+    prazo?: { ate: Date; relogio: () => Date },
+  ): Promise<{
+    ok: boolean;
+    errno: number;
+    errmsg: string | null;
+    semIntegracao?: true;
+    vinculoMudou?: true;
+    venceu?: true;
+    loja99?: string;
+  }> {
     let ig: IntegFood99 | null;
     try {
       ig = await this.integracaoDoTenant(tenantId);
@@ -648,7 +662,11 @@ export class Food99Service {
     }
     if (!ig) return { ok: false, errno: -2, errmsg: null, semIntegracao: true };
     const loja99 = lojaDa99NaMarca(ig.appShopId);
-    if (vinculo && ((ig.unidadeId ?? null) !== (vinculo.unidadeId ?? null) || (!!vinculo.loja99 && vinculo.loja99 !== loja99))) {
+    const outraLoja99 = (x: string | null | undefined) => !!x && x !== loja99;
+    if (
+      vinculo &&
+      ((ig.unidadeId ?? null) !== (vinculo.unidadeId ?? null) || outraLoja99(vinculo.loja99) || outraLoja99(vinculo.lojaDaIntencao))
+    ) {
       this.logger.warn(`setStatus loja=${ig.appShopId}: a pausa é de outro vínculo da 99 (a integração mudou de loja) — nada enviado`);
       return { ok: false, errno: -4, errmsg: null, vinculoMudou: true, loja99 };
     }
@@ -658,6 +676,7 @@ export class Food99Service {
       const { pauseTime, motivo } = pedido.pausar;
       if (![1, 2, 3, 4].includes(pauseTime) || !(motivo >= 1001 && motivo <= 1006 && Number.isInteger(motivo)))
         return { ok: false, errno: 10002, errmsg: 'tempo ou motivo fora da lista da 99' };
+      if (prazo && prazo.relogio().getTime() >= prazo.ate.getTime()) return { ok: false, errno: -5, errmsg: null, venceu: true, loja99 };
     }
     const campos =
       'pausar' in pedido

@@ -86,6 +86,42 @@ try {
     assert.match(r.texto, /IA da empresa/);
   });
 
+  // ── auditoria de Integrações, rodada 2 (04/12/2026): os cartões de Delivery › Configurações › Integrações ──
+  const C = await carregar(join(aqui, '..', 'src', 'lib', 'cartoes-de-integracao.ts'), 'cartoes-de-integracao.mjs');
+  const painel = readFileSync(join(aqui, '..', 'src', 'components', 'delivery', 'config-panel.tsx'), 'utf8');
+
+  caso('INT-R1-61/64: o "Salvar" do Cardápio Web na EDIÇÃO não manda o ambiente nem a loja (o servidor mantém os gravados)', () => {
+    const ligada = { canal: 'cardapio_web', ativo: true, unidadeId: 'loja-A', merchantId: '59412', temToken: true };
+    // a lista de lojas da tela ainda não chegou (ou falhou): nada de loja; e nada de "producao" por conta própria
+    assert.deepEqual(C.corpoDoSalvarCw(ligada, { apiKey: '', codigoLoja: '59412' }, null), { apiKey: '', codigoLoja: '59412' });
+    // com a lista já lida (a loja do topo é a B): também não vai — só a escolha expressa mudaria a loja
+    assert.deepEqual(C.corpoDoSalvarCw(ligada, { apiKey: 'tk', codigoLoja: '59412' }, 'loja-B'), { apiKey: 'tk', codigoLoja: '59412' });
+    // a ligação NOVA: produção (a conta real, como antes) e a loja escolhida, se já se sabe
+    const nova = { canal: 'cardapio_web', ativo: false, unidadeId: null, merchantId: null, temToken: false };
+    assert.deepEqual(C.corpoDoSalvarCw(nova, { apiKey: 'tk', codigoLoja: '1' }, 'loja-B'), { apiKey: 'tk', codigoLoja: '1', ambiente: 'producao', unidadeId: 'loja-B' });
+    assert.deepEqual(C.corpoDoSalvarCw(nova, { apiKey: 'tk', codigoLoja: '1' }, null), { apiKey: 'tk', codigoLoja: '1', ambiente: 'producao' });
+    // o cartão usa a regra (antes: `ambiente` fixo em 'producao' e `unidadeId: unidadeSel || undefined`)
+    assert.match(painel, /cardapioWebSalvarChave\(corpoDoSalvarCw\(it, \{ apiKey: tokenV, codigoLoja: merchantId \}, unidadeSel \|\| null\)\)/);
+    assert.doesNotMatch(painel, /useState\('producao'\)/);
+  });
+
+  caso('INT-R1-67: depois de "Desativar", o cartão do iFood mostra a remoção pendente e não deixa "Desativar" habilitado', () => {
+    const conectado = { canal: 'ifood', ativo: true, pedidoStatus: 'conectado' };
+    assert.deepEqual(C.cartaoDoIfood(conectado, null), { mostra: 'conectado', podeDesativar: true });
+    // a ação gravou: vale já, antes de a lista relida chegar
+    assert.deepEqual(C.cartaoDoIfood(conectado, 'pendente_remocao'), { mostra: 'remocao', podeDesativar: false });
+    // a lista relida com a remoção pendente
+    assert.deepEqual(C.cartaoDoIfood({ canal: 'ifood', ativo: false, pedidoStatus: 'pendente_remocao' }, null), { mostra: 'remocao', podeDesativar: false });
+    // solicitar: pendente (pode desativar), e o "por fora" sem pedido segue como antes
+    assert.deepEqual(C.cartaoDoIfood({ canal: 'ifood', ativo: false, pedidoStatus: null }, 'pendente'), { mostra: 'pendente', podeDesativar: true });
+    assert.deepEqual(C.cartaoDoIfood({ canal: 'ifood', ativo: false, pedidoStatus: null }, null), { mostra: 'solicitar', podeDesativar: false });
+    // o cartão usa a regra e relê a lista depois de desativar (antes: só a mensagem, o cartão seguia "conectado")
+    assert.match(painel, /cartaoDoIfood\(it, ifoodLocal\)/);
+    assert.match(painel, /setIfoodLocal\('pendente_remocao'\);\s*aoMudar\?\.\(\);/);
+    assert.match(painel, /\{cartaoIfood\.podeDesativar \? \(/);
+    assert.match(painel, /<IntegracaoCard it=\{itemAberto\} onSalvar=\{onSalvar\} pode=\{pode\} aoMudar=\{aoTentarDeNovo\} \/>/);
+  });
+
   console.log(`check-integracoes: ${n} casos OK`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
