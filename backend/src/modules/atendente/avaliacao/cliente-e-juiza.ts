@@ -75,7 +75,12 @@ export function instrucoesDoCliente(s: SituacaoDaAvaliacao, nome: string): strin
     '- Escreva SÓ a sua próxima mensagem, curta, como um cliente de verdade no WhatsApp (sem aspas, sem explicar, sem narrar).',
     '- Responda ao que o atendente perguntou. Quando ele mandar opções numeradas ou botões, responda com o texto da opção que serve ao seu objetivo (por exemplo "Pode registrar").',
     ...(pedePelaConversa(s)
-      ? ['- Você quer fazer o pedido AQUI, pela conversa do WhatsApp, sem abrir o link do cardápio: se o atendente mandar o link, diga que prefere pedir por aqui.']
+      ? [
+          '- Você quer fazer o pedido AQUI, pela conversa do WhatsApp, sem abrir o link do cardápio: se o atendente mandar o link, diga que prefere pedir por aqui.',
+          // B17 da 15ª rodada (04/12/2026): "fica anotado: 1x X-Salada, retirada na loja, total R$ 22,90" seguido de "Quer deixar alguma
+          // observação?" — o cliente simulado encerrou ali, com o pedido ainda sem registrar e a pergunta sem resposta.
+          '- Se o seu objetivo é fazer o pedido, ele só está feito quando o atendente disser que o pedido foi REGISTRADO (enviado à loja, com o número do pedido): "anotado" no meio da conversa ainda não é o fim — até lá, responda às perguntas dele.',
+        ]
       : []),
     ...(naoFazPedido(s)
       ? ['- Você NÃO vai fazer pedido nesta conversa: se o atendente oferecer o cardápio, um cupom ou um lanche, recuse e volte ao seu objetivo.']

@@ -4280,6 +4280,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       subtotal,
       pedidoMinimo,
       completaOMinimo,
+      completaOMinimoOpcao: completa ? opcaoComDetalhe(completa.nome, reais(completa.preco)) : null,
       nome,
       pagamento: pg && !trocoRuim ? pg : pg ? { ...pg, trocoPara: null, semTroco: false } : null,
       pagamentoServe: formaServe,

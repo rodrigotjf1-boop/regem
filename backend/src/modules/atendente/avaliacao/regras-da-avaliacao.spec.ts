@@ -146,10 +146,13 @@ describe('a avaliação do atendente — as regras', () => {
     for (const id of ['B1', 'B2', 'B3', 'B9', 'B11', 'B13', 'B14', 'B15', 'B16', 'F3', 'F5']) {
       expect([id, pedePelaConversa(sit(id))]).toEqual([id, true]);
       expect(instrucoesDoCliente(sit(id), 'Ana')).toContain('Você quer fazer o pedido AQUI, pela conversa do WhatsApp');
+      // B17 da 15ª rodada: o "anotado" no meio não é o fim — o pedido só está feito quando o atendente diz que foi registrado.
+      expect(instrucoesDoCliente(sit(id), 'Ana')).toContain('ele só está feito quando o atendente disser que o pedido foi REGISTRADO');
     }
     for (const id of ['A1', 'A5', 'B4', 'B10', 'C1', 'C15', 'E6']) {
       expect([id, pedePelaConversa(sit(id))]).toEqual([id, false]);
       expect(instrucoesDoCliente(sit(id), 'Ana')).not.toContain('pela conversa do WhatsApp');
+      expect(instrucoesDoCliente(sit(id), 'Ana')).not.toContain('foi REGISTRADO');
     }
     // B10 com o endereço da área (o cliente simulado inventava um bairro de fora); E6 passa à equipe quem insiste numa pessoa.
     expect(sit('B10').cliente!.objetivo).toContain('Rua das Flores, 120, Centro');
