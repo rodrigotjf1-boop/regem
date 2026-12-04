@@ -389,6 +389,47 @@ descrever('cupom e preço promocional no fechamento, na vitrine e no cadastro (P
     });
   });
 
+  describe('PROMO-R1-26: dois pedidos juntos do telefone novo', () => {
+    it('os dois dão certo, ligados ao MESMO cadastro, e existe um cadastro só (antes, o segundo dava 23505 depois do aceite)', async () => {
+      const l = await loja();
+      const tel = telefone();
+      armarBarreira(2);
+      // Segura as duas gravações do cadastro até chegarem as duas (as duas leram "não existe"), ou até o tempo de espera.
+      const original = (Client.prototype as any).query;
+      let chegaram = 0;
+      let soltar!: () => void;
+      const solta = new Promise<void>((r) => (soltar = r));
+      const tempo = setTimeout(() => soltar(), 5_000);
+      (Client.prototype as any).query = function (this: any, ...args: any[]) {
+        const texto = typeof args[0] === 'string' ? args[0] : args[0]?.text;
+        if (/insert\s+into\s+"?cliente"?\s*\(/i.test(String(texto ?? ''))) {
+          chegaram += 1;
+          if (chegaram >= 2) soltar();
+          const cb = args.find((a) => typeof a === 'function');
+          if (cb) {
+            solta.then(() => original.apply(this, args));
+            return undefined;
+          }
+          return solta.then(() => original.apply(this, args));
+        }
+        return original.apply(this, args);
+      };
+      let r: PromiseSettledResult<any>[];
+      try {
+        r = await Promise.allSettled([pedir(l, { tel }), pedir(l, { tel })]);
+      } finally {
+        clearTimeout(tempo);
+        (Client.prototype as any).query = original;
+      }
+      expect(r.map((x) => (x.status === 'rejected' ? String(x.reason?.message) : 'ok'))).toEqual(['ok', 'ok']);
+      expect(chegaram).toBe(2);
+      const cadastros = await q(`select id from cliente where tenant_id = $1`, [l.t]);
+      expect(cadastros).toHaveLength(1);
+      const ligados = await q(`select cliente_id from pedido_externo where tenant_id = $1 and status <> 'cancelado'`, [l.t]);
+      expect(ligados.map((p: any) => p.cliente_id)).toEqual([cadastros[0].id, cadastros[0].id]);
+    });
+  });
+
   describe('PROMO-R1-03: o preço promocional negativo', () => {
     it('o gravado antes da conferência não vira crédito no pedido (antes: 30 + (−5) = 25)', async () => {
       const l = await loja(30);
