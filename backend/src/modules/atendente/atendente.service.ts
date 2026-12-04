@@ -44,7 +44,9 @@ import {
   tirarMenuRepetido,
   tirarODesdizer,
   tirarOEcoDoPasso,
+  tirarOpcoesQuandoVaiVoltar,
   tirarOpcoesSemSentido,
+  tirarOTropecoDesfeito,
   tirarSobraDoMenu,
 } from './atendente.regras';
 import { ConversaDaFerramenta } from './atendente-ferramentas';
@@ -394,7 +396,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // Q3: com a mensagem do passo já enviada, a resposta perde o que só a repete. Na conversa por áudio fica como veio (a voz
     // diz que o resumo foi por escrito).
     // C12 da 15ª rodada: a frase que desdiz um valor já dito sem pôr o certo no lugar sai (a 1ª tentativa pode já ter feito a ação).
-    const semDesdizer = tirarODesdizer(textoDe(r));
+    // A7 e B4 da 17ª rodada: o tropeço que o próprio atendente desfez na vez ("apaguei sem querer e já pus de volta") sai também.
+    const semDesdizer = tirarODesdizer(tirarOTropecoDesfeito(textoDe(r)));
     const semEco = mandados.length && !veioDeAudio ? tirarOEcoDoPasso(semDesdizer, mandados) : semDesdizer;
     // A9 e A10 da 9ª rodada: o link anunciado vai junto (ERR-1252) e o link já mandado nesta conversa não se repete sem o cliente
     // pedir (ERR-1254). A memória guarda o resultado — o que o cliente recebeu.
@@ -414,7 +417,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       escolhida ? `${perguntaDaVez}\n${escolhida}` : perguntaDaVez,
       vezes.map((v) => v.pergunta),
     );
-    const respostaDaIa = tirarSobraDoMenu(tirarOpcoesSemSentido(semLinkRepetido), vezes[vezes.length - 1], escolhida);
+    // B4 da 17ª rodada: o cliente que vai ver e volta não recebe opções (os botões pediam a escolha que ele acabou de adiar).
+    const respostaDaIa = tirarSobraDoMenu(
+      tirarOpcoesSemSentido(tirarOpcoesQuandoVaiVoltar(semLinkRepetido, perguntaDaVez)),
+      vezes[vezes.length - 1],
+      escolhida,
+    );
     const soOPasso = !falha && mandados.length > 0 && !respostaDaIa.trim();
     // O mesmo menu da resposta anterior não sai de novo (A1/A2/A5/C2 da 6ª rodada) — só no envio: a memória guarda o menu, para o
     // número que o cliente mandar depois ainda achar a opção (`dicaDoNumeroDoMenu`).

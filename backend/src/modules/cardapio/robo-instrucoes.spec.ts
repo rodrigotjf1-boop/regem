@@ -135,10 +135,26 @@ describe('instruções do robô', () => {
 
   // .f72 (04/12/2026) — a 15ª rodada: o prédio com o "não posso descer na hora" (F6 disse "não tenho como mandar um recado ao
   // entregador"); o endereço dito para a taxa é a entrega já dita e o nome do WhatsApp já usado vira a confirmação (A4).
+  it('.f74: nada de mexer no pedido para "conferir", a pergunta direta primeiro, o cliente que volta depois, o "foi engano" e o cupom insistido', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f74').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' } as any, '2').texto;
+    // A frase da .f73 que levou o atendente a tirar e pôr de volta o que já estava anotado (A7, B4 da 17ª rodada) saiu.
+    expect(f2).not.toContain('nunca escreva "anotei" sem a ferramenta ter anotado nesta vez');
+    expect(f2).toContain('O QUE JÁ ESTÁ NO PEDIDO continua lá');
+    expect(f2).toContain('nunca para "conferir", "garantir" ou poder dizer que segue anotado');
+    expect(f2).toContain('não conte o tropeço ao cliente');
+    expect(f2).toContain('O CLIENTE QUE VAI VER E VOLTA');
+    expect(f2).toContain('"chega até 15h23?" → "Sim, a previsão é até as 15h23"');
+    expect(f2).toContain('Só se ele disser que precisa sair ou que não vai poder esperar: outra pessoa pode receber');
+    expect(f2).toContain('"Foi engano", "não quero outro", "já pedi" ou "só o de antes" valem como "Não, foi repetido"');
+    expect(f2).toContain('não repita a descrição nem as regras do cupom que existe');
+    expect(f2).toContain('"Usa esse mesmo" sem item no pedido');
+  });
+
   it('.f73: o pedido no prazo com o cliente insistindo, o "pode fechar" com os itens, o sim que não valeu, o item já pedido e o horário do agendado', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-04.f73').toBe(true);
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer', pedidoAgendado: true } as any, '2').texto;
-    expect(f2).toContain('Se ele perguntar de novo ou insistir (está ansioso, precisa sair): não repita a situação');
+    expect(f2).toContain('Se ele perguntar de novo ou insistir: responda PRIMEIRO, direto, ao que ele perguntou agora');
     expect(f2).toContain('outra pessoa pode receber no lugar dele');
     expect(f2).toContain('Nunca um "não consigo adiantar" seco.');
     expect(f2).toContain('ou que pediu para fechar junto com os itens');

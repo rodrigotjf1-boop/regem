@@ -544,6 +544,70 @@ export function tirarODesdizer(texto: string): string {
 }
 
 /**
+ * O TROPEÇO JÁ DESFEITO (a 17ª rodada da avaliação, 04/12/2026 — A7 e B4, ERR-1390): o atendente tirou do pedido o que já estava
+ * anotado e pôs de volta na mesma vez, e contou ao cliente ("eu apaguei os itens por engano e já os coloquei de volta"). Para o
+ * cliente nada mudou — a frase só confunde (e, guardada na memória, vira na vez seguinte "os itens não foram apagados"). A frase que
+ * diz que apagou/tirou SEM QUERER e que JÁ PÔS DE VOLTA sai, da resposta e da memória; a que conta um erro que ficou (apagou e não
+ * voltou) fica, porque o cliente precisa saber. Se não sobrar nada além das opções, vai como veio.
+ */
+const APAGUEI_SEM_QUERER =
+  /(?<!\p{L})(?:apaguei|removi|tirei|exclu[ií]|deletei|apagou|foram\s+apagad[oa]s|foi\s+apagad[oa])(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})(?:sem\s+querer|por\s+engano|por\s+erro|por\s+acidente)(?!\p{L})|(?<!\p{L})(?:sem\s+querer|por\s+engano)(?!\p{L})[^.!?\n]{0,30}(?<!\p{L})(?:apaguei|removi|tirei|exclu[ií]|deletei)(?!\p{L})/iu;
+const POS_DE_VOLTA =
+  /(?<!\p{L})(?:(?:coloquei|pus|botei|adicionei|recoloquei|inclu[ií]|anotei|voltei)(?!\p{L})[^.!?\n]{0,30}(?<!\p{L})(?:de\s+volta|de\s+novo|novamente)|recoloquei|j[aá]\s+(?:voltou|voltaram|est[aá]|est[aã]o)\s+(?:de\s+volta|no\s+pedido))(?!\p{L})/iu;
+export function contaOTropecoDesfeito(frase: string): boolean {
+  const f = String(frase ?? '');
+  return APAGUEI_SEM_QUERER.test(f) && POS_DE_VOLTA.test(f);
+}
+export function tirarOTropecoDesfeito(texto: string): string {
+  const t = String(texto ?? '');
+  if (!APAGUEI_SEM_QUERER.test(t)) return t;
+  let mudou = false;
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    const frases = linha.split(/(?<=[.!?])\s+/);
+    const ficam = frases.filter((f) => !contaOTropecoDesfeito(f));
+    if (ficam.length === frases.length) return linha;
+    mudou = true;
+    return ficam.join(' ');
+  });
+  if (!mudou) return t;
+  const limpo = linhas
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const semOpcoes = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join('')
+    .trim();
+  return semOpcoes ? limpo : t;
+}
+
+/**
+ * O CLIENTE QUE VAI VER E VOLTA (a 17ª rodada, B4 — ERR-1391): "vou confirmar o bairro e te falo", "vou ver o bairro certinho e já
+ * volto aqui". O atendente respondia com as OPÇÕES de antes ("Entrega | Retirar na loja") e o cliente, educado, respondia de novo
+ * que voltava — a conversa ia até o teto. Com o cliente saindo (e sem outra pergunta na mensagem — o "tá?" do fim não conta), as
+ * opções da resposta saem: no WhatsApp elas viram botões que pedem uma escolha que ele acabou de adiar.
+ */
+const VAI_VOLTAR =
+  /(?<!\p{L})(?:j[aá]\s+volto|volto\s+(?:aqui|j[aá]|logo|depois|mais\s+tarde|em\s+seguida)|(?:vou|deixa\s+eu|preciso)\s+(?:ver|confirmar|conferir|checar|olhar|perguntar|falar\s+com|decidir|pensar)(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})(?:e\s+(?:j[aá]\s+)?(?:te\s+|lhe\s+)?(?:falo|aviso|volto|retorno|chamo|digo|mando)|depois\s+(?:te\s+)?(?:falo|aviso|chamo)))(?!\p{L})/iu;
+const PERGUNTA_DE_ENFEITE = /(?<!\p{L})(?:t[aá]|ok|okay|beleza|blz|pode\s+ser|combinado|certo)\s*\?/giu;
+export function clienteVaiVoltarDepois(pergunta: string): boolean {
+  const p = String(pergunta ?? '');
+  if (!VAI_VOLTAR.test(p)) return false;
+  return !p.replace(PERGUNTA_DE_ENFEITE, ' ').includes('?');
+}
+export function tirarOpcoesQuandoVaiVoltar(texto: string, pergunta: string): string {
+  const t = String(texto ?? '');
+  if (!clienteVaiVoltarDepois(pergunta)) return t;
+  const linhas = t.split('\n');
+  const ficam = linhas.filter((l) => !OPC.test(l));
+  if (ficam.length === linhas.length) return t;
+  const limpo = ficam.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return limpo || t;
+}
+
+/**
  * O "PODE REGISTRAR" NA CONFERÊNCIA DA MUDANÇA (a 3ª rodada da avaliação, 02/12/2026 — C7): o Regem mandou a conferência da
  * troca do endereço com "Pode alterar", o cliente respondeu "Pode registrar" e o atendente disse "não encontrei um pedido novo
  * em montagem" e perguntou de novo. Com a mudança esperando o sim (`pedidoFeito.mudancaEmConferencia`, sem pergunta do troco
@@ -770,7 +834,24 @@ function clientePedeOLink(pergunta: string, anteriores: string[]): boolean {
   const p = String(pergunta ?? '');
   // "Não consegui abrir o link, manda de novo?" pede, sim.
   if (RECUSA_O_LINK.test(p)) return /\bde\s+novo\b|\b(?:manda|mande|envia|envie|reenvia|reenvie)\s+(?:o\s+|outro\s+)?link\b/iu.test(p);
+  if (soCitaOLink(p)) return false;
   return anteriores.some((a) => RECUSA_O_LINK.test(String(a ?? ''))) ? PEDE_O_LINK_DE_NOVO.test(p) : PEDE_O_LINK.test(p);
+}
+
+/**
+ * A MENÇÃO NÃO É PEDIDO (a 17ª rodada, A5 — ERR-1392): "o Visa também pode ser usado se eu pedir PELO LINK?" cita o link que o
+ * cliente já tem e pergunta outra coisa; "link" solto contava como pedido do link, e o link do cardápio saía de novo. Quem só cita
+ * ("pelo link", "no cardápio", "do site"), sem um verbo de pedir ("manda", "qual é o", "quero ver", "não chegou"…) e sem outra
+ * menção ao link fora dessas, não pede. Exportada para o teste.
+ */
+const CITA_O_LINK = /(?<!\p{L})(?:pel[oa]|n[oa]|d[oa]|ness[ea]|nest[ea])\s+(?:seu\s+)?(?:link|card[aá]pio|site)(?!\p{L})/giu;
+const PEDE_DE_FATO =
+  /(?<!\p{L})(?:manda|mande|me\s+passa|passa|envia|envie|reenvia|reenvie|qual\s+(?:[eé]\s+)?o|cad[eê]|onde\s+(?:fica|est[aá]|vejo|acho)|me\s+d[aá]|quero\s+(?:o|ver)|ver\s+o|de\s+novo|n[aã]o\s+(?:chegou|apareceu|abriu|abre|veio))(?!\p{L})/iu;
+export function soCitaOLink(pergunta: string): boolean {
+  const p = String(pergunta ?? '');
+  if (PEDE_DE_FATO.test(p)) return false;
+  const sem = p.replace(CITA_O_LINK, ' ');
+  return sem !== p && !PEDE_O_LINK.test(sem);
 }
 
 /**
