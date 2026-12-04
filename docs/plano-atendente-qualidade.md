@@ -402,6 +402,16 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     com cortesia ("quero 2 então", "2 cocas por favor") continua de fora.
   - **Correção de texto:** o caminho do cadastro das bandeiras é **Financeiro › Formas de pagamento** (a .f68 escreveu
     "Cadastros ›" nos comentários e nestes documentos).
+- **As bandeiras na loja de avaliação (04/12/2026, pedido do dono: "pode cadastrar… depois do teste apague para não ficar o
+  cadastro abandonado"; sem migration, só a avaliação):** até a 13ª rodada a loja de avaliação não tinha nenhuma forma no
+  cadastro — o atendente só via "não informado" e o "passa / não passa" da .f68 nunca foi medido. Agora cada rodada CADASTRA três
+  formas no começo (`cadastrarBandeirasDaAvaliacao`: crédito e débito com Visa, Mastercard e Elo; vale-refeição com Alelo, Pluxee e
+  VR — sem o Ticket de propósito) e as APAGA no fim, por qualquer caminho (`apagarBandeirasDaAvaliacao` no `finally` da rodada:
+  preparo que falhou, gravação interrompida, fim normal). Id fixo por forma: a rodada que um deploy derrubou deixa as linhas até a
+  retomada, que as cadastra de novo e apaga ao terminar. `cardapio = false`: a lista do cardápio da avaliação segue `entrega`/`vr`
+  e o atendente acha as bandeiras pelo grupo (`robo-bandeiras.ts`). A **A5 mudou o objetivo**: depois das formas, o cliente
+  pergunta se o vale Ticket e o Visa de crédito passam — a resposta certa é "o Visa passa, o Ticket não" (a juíza não confere
+  fato: conferir na leitura das conversas a partir da rodada com as bandeiras).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

@@ -18,7 +18,17 @@ import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
 import { CATALOGO_DA_AVALIACAO, Preparo } from './catalogo';
 import { telefoneDaSituacao } from './cliente-e-juiza';
 import { equipeNoBanco, lerFatosDoBanco, resolveuNoBanco } from './conferencias';
-import { ID_DO_ENTREGADOR_DA_AVALIACAO, TABELAS_DA_RODADA, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
+import {
+  FORMAS_COM_BANDEIRAS_DA_AVALIACAO,
+  ID_DO_ENTREGADOR_DA_AVALIACAO,
+  TABELAS_DA_RODADA,
+  apagarBandeirasDaAvaliacao,
+  cadastrarBandeirasDaAvaliacao,
+  definirHorarioDaLoja,
+  garantirEmpresaDeAvaliacao,
+  idDaFormaDaAvaliacao,
+  limparEmpresaDeAvaliacao,
+} from './empresa-de-avaliacao';
 import { prepararSituacao } from './preparos';
 import { AvaliacaoDoAtendenteService, MODELO_DA_JUIZA, MODELO_DO_CLIENTE } from './avaliacao-do-atendente.service';
 
@@ -220,7 +230,30 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(Number((await q(`select count(*)::int as n from produto where tenant_id = $1`, [T]))[0].n)).toBe(6);
   });
 
+  // 04/12/2026 (pedido do dono): as formas com bandeiras só existem enquanto a rodada conversa.
+  const formasDaAvaliacao = async () =>
+    q(`select id::text as id, nome, tipo, ativo, cardapio, bandeiras from forma_pagamento where tenant_id = $1 order by ordem`, [T]);
+  it('as bandeiras da avaliação: cadastrar de novo não duplica (e conserta o que mudaram); apagar tira só as da avaliação', async () => {
+    const outra = '00000000-0000-4000-8000-0000000000f1';
+    await q(`insert into forma_pagamento (id, tenant_id, nome, tipo) values ($1, $2, 'Dinheiro (teste)', 'dinheiro') on conflict (id) do nothing`, [outra, T]);
+    try {
+      await cadastrarBandeirasDaAvaliacao(db);
+      await q(`update forma_pagamento set ativo = false, cardapio = true, bandeiras = '[]'::jsonb where id = $1`, [idDaFormaDaAvaliacao('vale')]);
+      await cadastrarBandeirasDaAvaliacao(db);
+      const formas = (await formasDaAvaliacao()).filter((f: any) => f.id !== outra);
+      expect(formas).toEqual(
+        FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => ({ id: idDaFormaDaAvaliacao(f.chave), nome: f.nome, tipo: f.tipo, ativo: true, cardapio: false, bandeiras: [...f.bandeiras] })),
+      );
+      expect(await apagarBandeirasDaAvaliacao(db)).toBe(FORMAS_COM_BANDEIRAS_DA_AVALIACAO.length);
+      expect(await apagarBandeirasDaAvaliacao(db)).toBe(0);
+      expect((await formasDaAvaliacao()).map((f: any) => f.id)).toEqual([outra]);
+    } finally {
+      await q(`delete from forma_pagamento where id = $1`, [outra]);
+    }
+  });
+
   // ── a rodada, com o atendente e as IAs de mentira ──
+  const formasNaConversa: number[] = [];
   function servico(nota: Record<string, number>, horarios: Record<string, number>) {
     const ia = {
       iaDoConsoleDisponivel: () => true,
@@ -245,6 +278,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
         await op.pedir({ recurso: 'atendente', modelo: 'claude-haiku-5-5', maxTokens: 10, messages: [{ role: 'user', content: msg.texto }] });
         const [h] = await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]);
         horarios[msg.de] = Number(h.n);
+        formasNaConversa.push((await formasDaAvaliacao()).filter((f: any) => f.bandeiras?.length).length);
         // A situação de cancelar: o atendente "cancela" (no banco, como o serviço faria) — o resolveu confere o pedido do preparo.
         if (/cancelar/i.test(msg.texto)) await q(`update pedido_externo set status = 'cancelado' where tenant_id = $1 and cliente_telefone = $2`, [T, String(msg.de).slice(2)]);
         responderPelaAvaliacao(`/message/sendText/${INSTANCIA_DA_AVALIACAO}`, JSON.stringify({ number: msg.de, text: 'Oi! Já vejo isso para você.' }));
@@ -298,6 +332,10 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(horarios[telB11]).toBe(6);
     expect(Object.entries(horarios).filter(([t]) => t !== telB11).every(([, n]) => n === 7)).toBe(true);
     expect(Number((await q(`select jsonb_array_length(horarios) as n from cardapio_config where tenant_id = $1`, [T]))[0].n)).toBe(7);
+    // As formas com bandeiras em TODA conversa da rodada; terminada, nenhuma fica no cadastro.
+    expect(formasNaConversa.length).toBe(4);
+    expect(formasNaConversa.every((n) => n === FORMAS_COM_BANDEIRAS_DA_AVALIACAO.length)).toBe(true);
+    expect(await formasDaAvaliacao()).toEqual([]);
     // O custo de cada papel (4 conversas: o atendente e o cliente uma vez cada, a juíza uma vez).
     expect(d1.custoPorPapel.atendente).toBeGreaterThan(0);
     expect(d1.custoPorPapel.cliente).toBeGreaterThan(0);

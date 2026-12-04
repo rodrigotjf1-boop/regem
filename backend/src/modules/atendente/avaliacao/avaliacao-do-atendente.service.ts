@@ -33,7 +33,14 @@ import {
 } from './cliente-e-juiza';
 import { equipeNoBanco, lerFatosDoBanco, passouAEquipe, resolveuNoBanco } from './conferencias';
 import { CasoParaComparar, compararRodadas, portaoDaVersao } from './comparacao';
-import { cardapioDaAvaliacao, definirHorarioDaLoja, garantirEmpresaDeAvaliacao, limparEmpresaDeAvaliacao } from './empresa-de-avaliacao';
+import {
+  apagarBandeirasDaAvaliacao,
+  cadastrarBandeirasDaAvaliacao,
+  cardapioDaAvaliacao,
+  definirHorarioDaLoja,
+  garantirEmpresaDeAvaliacao,
+  limparEmpresaDeAvaliacao,
+} from './empresa-de-avaliacao';
 import { PedidoDoPreparo, prepararSituacao } from './preparos';
 import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atendente';
 
@@ -200,6 +207,19 @@ export class AvaliacaoDoAtendenteService {
   }
 
   private async executarAqui(id: string, situacoes: readonly SituacaoDaAvaliacao[]): Promise<void> {
+    // As formas com bandeiras existem só enquanto a rodada conversa (pedido do dono, 04/12/2026): saem no fim por QUALQUER
+    // caminho — preparo que falhou, gravação interrompida, fim normal. A rodada que morreu no meio (deploy) deixa as linhas até a
+    // próxima, que as cadastra de novo (mesmo id) e as apaga ao terminar.
+    try {
+      await this.conversarARodada(id, situacoes);
+    } finally {
+      await apagarBandeirasDaAvaliacao(this.db).catch((e: any) =>
+        this.logger.error(`avaliação ${id}: as bandeiras da loja de avaliação não saíram — ${e?.message ?? e}`),
+      );
+    }
+  }
+
+  private async conversarARodada(id: string, situacoes: readonly SituacaoDaAvaliacao[]): Promise<void> {
     let parar: string | null = null;
     try {
       await garantirEmpresaDeAvaliacao(this.db);
@@ -207,6 +227,7 @@ export class AvaliacaoDoAtendenteService {
       if (ficaram.length) this.logger.warn(`avaliação ${id}: a limpeza da rodada anterior deixou ${ficaram.map((f) => `${f.tabela} (${f.motivo})`).join(', ')}`);
       // A rodada que morreu no meio de uma situação da loja fechada deixou o horário "fechada hoje": toda rodada começa aberta.
       await definirHorarioDaLoja(this.db, 'aberta');
+      await cadastrarBandeirasDaAvaliacao(this.db);
     } catch (e: any) {
       this.logger.error(`avaliação ${id}: a empresa de avaliação não ficou pronta — ${e?.message ?? e}`);
       await this.fechar(id, `a empresa de avaliação não ficou pronta: ${String(e?.message ?? e).slice(0, 160)}`);
