@@ -654,45 +654,110 @@ export class OrdemProducaoService {
     if (!dto?.fichaId || !unidadeId)
       throw new BadRequestException('Recorrência exige ficha e unidade.');
     const [ficha] = await this.db
-      .select({ id: fichaTecnica.id })
+      .select()
       .from(fichaTecnica)
       .where(and(eq(fichaTecnica.id, dto.fichaId), eq(fichaTecnica.tenantId, tenantId)));
     if (!ficha) throw new NotFoundException('Ficha técnica não encontrada.');
+    this.multiplicadorFicha(ficha, 1); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
     if (dto?.itemSaidaId) await this.producao.exigirMesmaUnidade(this.db, tenantId, ficha.id, dto.itemSaidaId); // EST-F-01
     await garantirImpressoraDaLoja(this.db, tenantId, dto?.impressoraId ?? null, unidadeId);
-    const [def] = await this.db
-      .insert(tarefaDef)
-      .values({
-        tenantId,
-        unidadeId,
-        setorId: dto?.setorId ?? null,
-        funcaoId: dto?.funcaoId ?? null,
-        origem: 'recorrente',
-        titulo: `Produção: ${dto?.titulo ?? 'ordem'}`,
-        recorrenciaTipo: dto?.recorrenciaTipo ?? 'diaria',
-        recorrenciaConfig: {
-          ordemProducao: {
-            fichaId: dto.fichaId,
-            itemSaidaId: dto?.itemSaidaId ?? null,
-            quantidade: Number(dto?.quantidadePlanejada) || 1,
-            unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
-            setorId: dto?.setorId ?? null,
-            funcaoId: dto?.funcaoId ?? null,
-            colaboradorId: dto?.colaboradorId ?? null,
-            canais: Array.isArray(dto?.canais) ? dto.canais : [],
-            kdsEquipamentoId: dto?.kdsEquipamentoId ?? null,
-            impressoraId: dto?.impressoraId ?? null,
-            horaInicio: dto?.horaInicio ?? null,
-          },
-          dias: dto?.dias ?? null, // [0..6] p/ recorrência semanal; null = todo dia
+    const valores = {
+      tenantId,
+      unidadeId,
+      setorId: dto?.setorId ?? null,
+      funcaoId: dto?.funcaoId ?? null,
+      origem: 'recorrente',
+      titulo: `Produção: ${dto?.titulo ?? 'ordem'}`,
+      recorrenciaTipo: dto?.recorrenciaTipo ?? 'diaria',
+      recorrenciaConfig: {
+        ordemProducao: {
+          fichaId: dto.fichaId,
+          itemSaidaId: dto?.itemSaidaId ?? null,
+          quantidade: Number(dto?.quantidadePlanejada) || 1,
+          unidade: unidadeOuPadrao(dto?.unidade, 'Unidade da ordem'),
+          setorId: dto?.setorId ?? null,
+          funcaoId: dto?.funcaoId ?? null,
+          colaboradorId: dto?.colaboradorId ?? null,
+          canais: Array.isArray(dto?.canais) ? dto.canais : [],
+          kdsEquipamentoId: dto?.kdsEquipamentoId ?? null,
+          impressoraId: dto?.impressoraId ?? null,
+          horaInicio: dto?.horaInicio ?? null,
         },
-        horario: dto?.horaInicio ?? null,
-      })
-      .returning();
+        dias: dto?.dias ?? null, // [0..6] p/ recorrência semanal; null = todo dia
+      },
+      horario: dto?.horaInicio ?? null,
+    };
+    // A MESMA recorrência reenviada (EST-R1-38 da auditoria do Estoque): a resposta do "Criar ordem" com "Repetir todo dia" se
+    // perdia, a pessoa tocava de novo na mesma gaveta e nasciam DUAS definições — duas ordens de 4 no 1º dia e outras duas em cada
+    // dia seguinte. Agora a gaveta manda a chave da intenção (a mesma até a resposta, também depois de recarregar —
+    // `lib/intencao-pendente.ts`) e a definição nasce com o id dela (a `tarefa_def` sincroniza nos dois sentidos: id pela chave,
+    // sem índice — V42/V24). O reenvio igual devolve a definição já criada; com outro conteúdo, 409 com o que foi gravado (V149).
+    // Duas recorrências iguais de verdade têm chaves diferentes; sem chave (outros chamadores), como antes.
+    const idDaDef = chaveDaOrdem(dto?.chave) ? uuidDeChave('ordem-recorrencia', tenantId, String(dto.chave)) : null;
+    let def: any = idDaDef ? await this.recorrenciaDaChave(tenantId, idDaDef) : null;
+    if (def) def = this.mesmaRecorrenciaOuConflito(def, valores, ficha);
+    else {
+      const insercao = this.db.insert(tarefaDef).values(idDaDef ? { id: idDaDef, ...valores } : valores);
+      [def] = idDaDef ? await insercao.onConflictDoNothing({ target: tarefaDef.id }).returning() : await insercao.returning();
+      if (!def) {
+        // Duas chamadas com a mesma chave ao mesmo tempo: a 2ª espera a 1ª no `insert`, cai no conflito e devolve a dela.
+        const ja = await this.recorrenciaDaChave(tenantId, idDaDef!);
+        if (!ja) throw new ConflictException('Esta recorrência não pôde ser criada agora. Feche a gaveta, confira o quadro e crie de novo.');
+        def = this.mesmaRecorrenciaOuConflito(ja, valores, ficha);
+      }
+    }
     // Já gera a de hoje se se aplicar — o "hoje" de CADA loja (EST-R5-03): sem a data, `gerarRecorrentes` usa o fuso gravado da
-    // loja de cada definição.
+    // loja de cada definição. No reenvio também: a ordem do dia sai do id da definição + o dia, então não nasce a segunda.
     await this.gerarRecorrentes(tenantId).catch(() => {});
     return def;
+  }
+
+  private async recorrenciaDaChave(tenantId: string, id: string) {
+    const [d] = await this.db
+      .select()
+      .from(tarefaDef)
+      .where(and(eq(tarefaDef.id, id), eq(tarefaDef.tenantId, tenantId)));
+    return d ?? null;
+  }
+
+  /**
+   * A definição já criada com a mesma chave: devolve se é a MESMA intenção — todo campo que a gaveta (ou a API) escolhe: loja,
+   * ficha, produto de saída, quantidade, unidade, setor, função, pessoa, canais, KDS, impressora, hora, título, tipo e dias —; senão
+   * 409 com o que foi gravado (EST-R1-38, V149).
+   */
+  private mesmaRecorrenciaOuConflito(ja: any, nova: Record<string, any>, ficha: any) {
+    const texto = (v: unknown) => (v == null || v === '' ? null : String(v));
+    const hora = (v: unknown) => (texto(v) ? String(v).slice(0, 5) : null); // o banco devolve 08:00:00; a tela manda 08:00
+    const lista = (v: unknown) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : null);
+    const a = ja.recorrenciaConfig?.ordemProducao ?? {};
+    const b = nova.recorrenciaConfig.ordemProducao;
+    const iguais =
+      texto(ja.unidadeId) === texto(nova.unidadeId) &&
+      texto(ja.setorId) === texto(nova.setorId) &&
+      texto(ja.funcaoId) === texto(nova.funcaoId) &&
+      texto(ja.titulo) === texto(nova.titulo) &&
+      texto(ja.recorrenciaTipo) === texto(nova.recorrenciaTipo) &&
+      hora(ja.horario) === hora(nova.horario) &&
+      lista(ja.recorrenciaConfig?.dias) === lista(nova.recorrenciaConfig.dias) &&
+      texto(a.fichaId) === texto(b.fichaId) &&
+      texto(a.itemSaidaId) === texto(b.itemSaidaId) &&
+      Number(a.quantidade) === Number(b.quantidade) &&
+      texto(a.unidade) === texto(b.unidade) &&
+      texto(a.setorId) === texto(b.setorId) &&
+      texto(a.funcaoId) === texto(b.funcaoId) &&
+      texto(a.colaboradorId) === texto(b.colaboradorId) &&
+      (lista(a.canais) ?? '') === (lista(b.canais) ?? '') &&
+      texto(a.kdsEquipamentoId) === texto(b.kdsEquipamentoId) &&
+      texto(a.impressoraId) === texto(b.impressoraId) &&
+      hora(a.horaInicio) === hora(b.horaInicio);
+    if (iguais) return ja;
+    throw new ConflictException({
+      code: 'RECORRENCIA_JA_CRIADA',
+      message:
+        `Esta ordem recorrente já foi criada com outros dados: ${Number(a.quantidade)} ${a.unidade ?? ''} de ` +
+        `${ficha?.nome ?? 'a ficha escolhida'} todo dia. Feche a gaveta e confira no quadro antes de criar outra.`,
+      recorrencia: ja,
+    });
   }
 
   // Materializa as ordens recorrentes de uma data (chamado pelo job diário).

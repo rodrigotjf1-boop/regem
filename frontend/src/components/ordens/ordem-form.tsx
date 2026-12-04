@@ -82,6 +82,10 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
     // a ordem já criada, em vez de criar a segunda. Rodada 5: a intenção sem resposta fica na sessão da aba (presa à pessoa e à
     // loja, 30 min) e sobrevive a RECARREGAR a gaveta — antes a gaveta nova gerava outra chave e nasciam duas ordens. O servidor
     // compara o conteúdo da chave (outro = 409 ORDEM_JA_CRIADA com o gravado), então a pendente vale para qualquer conteúdo.
+    // A recorrência (EST-R1-38) leva a SUA chave, do mesmo jeito: perder a resposta e repetir na mesma gaveta (ou depois de
+    // recarregar) devolve a definição já criada — antes nasciam duas, e cada dia ganhava duas ordens. O servidor compara o
+    // conteúdo da chave (outro = 409 RECORRENCIA_JA_CRIADA com o gravado).
+    const tipo = f.recorrente ? 'ordem-recorrencia' : 'ordem-producao';
     const sessao = sessaoDoNavegador();
     let chave: string | null = null;
     try {
@@ -100,8 +104,11 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
         // A loja em uso: quem tem loja fixa cria sempre na dele (o servidor ignora esta).
         unidadeId: getUnidadeAtual() ?? undefined,
       };
-      if (f.recorrente) await api.ordemRecorrencia(corpo);
-      else {
+      if (f.recorrente) {
+        chave = chaveDaIntencao(sessao, 'ordem-recorrencia', donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()), corpo, uuid, { qualquerConteudo: true });
+        await api.ordemRecorrencia({ ...corpo, chave });
+        liberarIntencao(sessao, 'ordem-recorrencia', chave); // só a resposta libera
+      } else {
         chave = chaveDaIntencao(sessao, 'ordem-producao', donoDaIntencao(getColaboradorDaSessao(), getUnidadeAtual()), corpo, uuid, { qualquerConteudo: true });
         await api.criarOrdemProducao({ ...corpo, chave });
         liberarIntencao(sessao, 'ordem-producao', chave); // só a resposta libera
@@ -111,7 +118,7 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
     } catch (err) {
       // 4xx decidiu (recusou, ou a chave já criou outra coisa — 409): a próxima tentativa é outra intenção. Sem resposta ou 5xx:
       // fica guardada e o reenvio (mesmo depois de recarregar) leva a mesma chave.
-      if (chave && respostaDecidiu(err)) liberarIntencao(sessao, 'ordem-producao', chave);
+      if (chave && respostaDecidiu(err)) liberarIntencao(sessao, tipo, chave);
       setErro(err instanceof Error ? err.message : 'Erro ao salvar');
       setSalvando(false);
     }

@@ -698,7 +698,29 @@ try {
     assert.match(salvar, /chave = chaveDaIntencao\(sessao, 'ordem-producao', donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\), corpo, uuid, \{ qualquerConteudo: true \}\)/);
     assert.ok(salvar.indexOf('chaveDaIntencao(') < salvar.indexOf('api.criarOrdemProducao('), 'guarda ANTES do envio');
     assert.ok(salvar.indexOf("liberarIntencao(sessao, 'ordem-producao', chave); // só a resposta libera") > salvar.indexOf('api.criarOrdemProducao('), 'libera só com a resposta');
-    assert.match(salvar, /if \(chave && respostaDecidiu\(err\)\) liberarIntencao\(sessao, 'ordem-producao', chave\)/);
+    // EST-R1-38: a resposta que decidiu libera a intenção da gaveta que enviou (a avulsa ou a recorrente).
+    assert.match(salvar, /const tipo = f\.recorrente \? 'ordem-recorrencia' : 'ordem-producao';/);
+    assert.match(salvar, /if \(chave && respostaDecidiu\(err\)\) liberarIntencao\(sessao, tipo, chave\)/);
+  });
+
+  await caso('EST-R1-38: ordem recorrente de 4 — perder a resposta e repetir na mesma gaveta (ou depois de recarregar) leva a MESMA chave', async () => {
+    // O cenário do auditor: "Repetir todo dia" ligado, a resposta se perde depois de gravar e a pessoa toca de novo. Antes a
+    // recorrência ia SEM chave e nasciam duas definições (duas ordens de 4 em cada dia). Agora a chave sai da sessão da aba, como
+    // a da ordem avulsa, e o servidor devolve a definição já criada (`ordem-producao-r1-pg.spec.ts`).
+    const a = armazemDeTeste();
+    const dono = P.donoDaIntencao('ana', 'loja1');
+    const corpo = { fichaId: 'f1', quantidadePlanejada: 4, unidade: 'unidade', dataProducao: '2026-12-05', canais: ['linha_tempo'], liberar: true, titulo: 'Massa de pão', unidadeId: 'loja1' };
+    const primeira = P.chaveDaIntencao(a, 'ordem-recorrencia', dono, corpo, () => 'rec-1', { qualquerConteudo: true, agora: 1_000 });
+    assert.equal(P.chaveDaIntencao(a, 'ordem-recorrencia', dono, { ...corpo }, () => 'rec-2', { qualquerConteudo: true, agora: 30_000 }), primeira);
+    // A recorrente e a avulsa são intenções diferentes: a pendente de uma não vira a chave da outra.
+    assert.notEqual(P.chaveDaIntencao(a, 'ordem-producao', dono, corpo, () => 'av-1', { qualquerConteudo: true, agora: 30_000 }), primeira);
+    const tela = ler(join('components', 'ordens', 'ordem-form.tsx'));
+    const salvar = tela.slice(tela.indexOf('async function salvar('), tela.indexOf('const semLista'));
+    const recorrente = salvar.slice(salvar.indexOf('if (f.recorrente) {'), salvar.indexOf('} else {'));
+    assert.match(recorrente, /chave = chaveDaIntencao\(sessao, 'ordem-recorrencia', donoDaIntencao\(getColaboradorDaSessao\(\), getUnidadeAtual\(\)\), corpo, uuid, \{ qualquerConteudo: true \}\)/);
+    assert.match(recorrente, /await api\.ordemRecorrencia\(\{ \.\.\.corpo, chave \}\)/); // antes: api.ordemRecorrencia(corpo) — sem chave
+    assert.ok(recorrente.indexOf('chaveDaIntencao(') < recorrente.indexOf('api.ordemRecorrencia('), 'guarda ANTES do envio');
+    assert.ok(recorrente.indexOf("liberarIntencao(sessao, 'ordem-recorrencia', chave); // só a resposta libera") > recorrente.indexOf('api.ordemRecorrencia('), 'libera só com a resposta');
   });
 
   // ── Auditoria do Estoque, RODADA 6 (01/12/2026) ──────────────────────────────────────────────────────────────────────────────

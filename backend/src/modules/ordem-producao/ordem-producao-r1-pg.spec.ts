@@ -166,4 +166,58 @@ descrever('ordem de produção — auditoria do Estoque R1 (36, 37, 38)', () => 
       expect(((await e.svc.iniciar(e.t, cancelada.id).catch((x) => x)) as any)?.status).toBe(409);
     });
   });
+
+  describe('EST-R1-38 — a recorrência reenviada não duplica a produção', () => {
+    async function cenario(nome: string) {
+      const e = await empresa(nome);
+      const ficha = await fichaDaMassa(e, {});
+      const corpo = (extra: Record<string, unknown> = {}) => ({
+        fichaId: ficha, quantidadePlanejada: 4, unidade: 'unidade', canais: ['linha_tempo'], titulo: 'Massa de pão', unidadeId: e.loja, ...extra,
+      });
+      const ordensDe = async (dia: string) =>
+        (await q(`select quantidade_planejada::float8 as q from ordem_producao where tenant_id = $1 and data_producao = $2`, [e.t, dia])).map((r: any) => r.q);
+      const defs = async () => Number((await q(`select count(*)::int as n from tarefa_def where tenant_id = $1 and origem = 'recorrente'`, [e.t]))[0].n);
+      return { ...e, corpo, ordensDe, defs };
+    }
+
+    it('perder a resposta e repetir na mesma gaveta (a mesma chave): UMA definição e uma ordem de 4 em cada dia (antes: duas e duas)', async () => {
+      const c = await cenario('recorrencia reenviada');
+      const chave = randomUUID();
+      const a: any = await c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave }));
+      const b: any = await c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave }));
+      expect(b.id).toBe(a.id);
+      expect(await c.defs()).toBe(1);
+      await c.svc.gerarRecorrentes(c.t, '2026-12-10');
+      await c.svc.gerarRecorrentes(c.t, '2026-12-11');
+      expect(await c.ordensDe('2026-12-10')).toEqual([4]);
+      expect(await c.ordensDe('2026-12-11')).toEqual([4]);
+    });
+
+    it('a mesma chave com OUTRO conteúdo é 409 com o que foi gravado — e não cria a segunda', async () => {
+      const c = await cenario('recorrencia reenviada diferente');
+      const chave = randomUUID();
+      await c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave }));
+      const erro: any = await c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave, quantidadePlanejada: 6 })).catch((x) => x);
+      expect(erro?.status).toBe(409);
+      expect(erro?.response?.code).toBe('RECORRENCIA_JA_CRIADA');
+      expect(erro?.message).toMatch(/4 unidade de Massa de pão/);
+      const outraHora: any = await c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave, horaInicio: '09:00' })).catch((x) => x);
+      expect(outraHora?.status).toBe(409);
+      expect(await c.defs()).toBe(1);
+    });
+
+    it('duas chamadas JUNTAS com a mesma chave criam uma definição só; chaves diferentes (ou sem chave) seguem duas', async () => {
+      const c = await cenario('recorrencia junta');
+      const chave = randomUUID();
+      const [a, b]: any[] = await Promise.all([
+        c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave })),
+        c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave })),
+      ]);
+      expect(b.id).toBe(a.id);
+      expect(await c.defs()).toBe(1);
+      await c.svc.criarRecorrencia(c.t, null as any, c.corpo({ chave: randomUUID() }));
+      await c.svc.criarRecorrencia(c.t, null as any, c.corpo());
+      expect(await c.defs()).toBe(3);
+    });
+  });
 });
