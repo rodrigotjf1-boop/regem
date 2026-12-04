@@ -1090,7 +1090,7 @@ export class CardapioService {
   }
 
   /**
-   * As formas de pagamento ativas da empresa, com as bandeiras marcadas (Cadastros › Formas de pagamento), para o
+   * As formas de pagamento ativas da empresa, com as bandeiras marcadas (Financeiro › Formas de pagamento), para o
    * `consultar_loja` do atendente responder "passa o Alelo?" (`robo-bandeiras.ts`, protótipo aprovado em 03/12/2026). A forma é
    * da empresa (não tem loja). Sem conseguir ler: null — o atendente segue sem as bandeiras, como antes.
    */

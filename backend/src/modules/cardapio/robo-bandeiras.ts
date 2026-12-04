@@ -7,7 +7,7 @@ import { conferirBandeira, grupoDoTipo, type BandeiraConferida, type FormaComBan
 // refeição e o vale alimentação, os dois do tipo "Vale") com as bandeiras que a loja marcou; e, quando o cliente perguntou por
 // uma, a resposta "passa / não passa / não informado" (`conferirBandeira`). A regra do nome fica em `common/bandeiras-de-pagamento.ts`.
 
-/** A forma de pagamento como o banco guarda (Cadastros › Formas de pagamento). */
+/** A forma de pagamento como o banco guarda (Financeiro › Formas de pagamento). */
 export type LinhaDaForma = { nome: string; tipo: string; ativo: boolean; tiposPedido: unknown; bandeiras: unknown };
 
 const norm = (v: unknown) =>

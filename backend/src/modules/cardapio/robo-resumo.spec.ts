@@ -45,6 +45,31 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
   });
 
+  // A 13ª rodada da avaliação (03/12/2026 — F3 de novo): "Ah meu filho, tá certinho sim. Pode registrar." não registrou — o "ah" ficava
+  // fora da cortesia e "tá certinho" fora das confirmações; o atendente repetiu "Confere aí". O limite de palavras conta sem a cortesia.
+  it('F3 (13ª rodada): a interjeição do começo, "tá certinho", "tá bom" e a cortesia comprida confirmam', () => {
+    for (const t of [
+      'Ah meu filho, tá certinho sim. Pode registrar.',
+      'ah, tá bom, pode registrar',
+      'Opa, tá certinho!',
+      'oi, pode registrar sim',
+      'aham',
+      'uhum, pode mandar',
+      'tá tudo certinho meu filho, pode registrar por favor viu',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    // O que muda o pedido continua não confirmando, com ou sem a interjeição; e a mensagem comprida demais também não.
+    for (const t of [
+      'ah, tá certinho, mas tira a cebola',
+      'tá bom, mas é pra entregar',
+      'ah não',
+      'ah',
+      'opa, quero mudar',
+      'ah meu filho tá certinho sim pode registrar por favor viu obrigado meu querido amigo',
+    ])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
   it('obrigado, emoji, figurinha (texto vazio), "não", a resposta que muda o pedido e o texto longo não confirmam', () => {
     for (const t of ['obrigado', 'valeu', '👍', '😊🙏', '', '   ', null, undefined, 'não', 'nao, quero mudar', 'sim, mas tira a cebola', 'pode tirar a cebola', '2', '3', 'Quero mudar algo', 'pode ser', 'manda o cardápio', 'sim sim sim sim sim sim sim sim sim'])
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);

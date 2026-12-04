@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 // AS BANDEIRAS ACEITAS EM CADA FORMA DE PAGAMENTO (protótipo `mockups/regem-bandeiras-pagamento.html`, aprovado pelo dono em
 // 03/12/2026 com as recomendadas — BP-1 a BP-7 —, mais o detalhe dele: "tem casos de cadastro de vale 'alimentação', porém entra
-// também na categoria vale"). A loja marca as bandeiras em Cadastros › Formas de pagamento (a coluna `forma_pagamento.bandeiras`,
+// também na categoria vale"). A loja marca as bandeiras em Financeiro › Formas de pagamento (a coluna `forma_pagamento.bandeiras`,
 // que já existia só para o cartão); o atendente do WhatsApp responde por elas. Aqui fica a regra única: a lista que a tela
 // oferece, a conferência do que a tela grava (BP-3) e a resposta "passa / não passa / não informado" (BP-4, BP-5).
 

@@ -81,6 +81,20 @@ describe('o número sozinho depois de um menu (B10 da avaliação, 02/12/2026)',
       expect([x, dicaDoNumeroDoMenu(x, comMenu(), agora)]).toEqual([x, '']);
   });
 
+  // A 13ª rodada (03/12/2026 — F3): "Ah meu filho, não quero nada não. Pode ser sem adicional mesmo. Número 4 então." depois do menu
+  // de adicionais virou "Não encontrei nenhum lanche chamado 'Número 4'". A cortesia depois do número não tira a escolha.
+  it('F3 (13ª rodada): a forma de escolher com a cortesia DEPOIS do número ("Número 4 então") também vai com a opção', () => {
+    const adicionais = { ...comMenu(), resposta: 'Quer acrescentar algum adicional?\nOPCOES: Bacon extra | Cheddar | Pôr observação | Não, obrigado' };
+    expect(dicaDoNumeroDoMenu('Ah meu filho, não quero nada não. Pode ser sem adicional mesmo. Número 4 então.', adicionais, agora)).toBe(
+      '[o cliente escreveu "Número 4 então": o 4 é a opção 4 do menu da sua última resposta — "Não, obrigado" —, não uma quantidade]',
+    );
+    for (const x of ['a 2 por favor', 'opção 1, meu filho', 'vou de 2 mesmo', 'quero a 1 então', 'número 2, obrigada'])
+      expect([x, dicaDoNumeroDoMenu(x, comMenu(), agora)]).toEqual([x, expect.stringContaining('opção')]);
+    // A cortesia depois da QUANTIDADE continua de fora (não é forma de escolher).
+    for (const x of ['quero 2 então', '2 cocas por favor', 'pode ser 2 mesmo', 'um x-bacon, 2 por favor'])
+      expect([x, dicaDoNumeroDoMenu(x, comMenu(), agora)]).toEqual([x, '']);
+  });
+
   it('vale a ÚLTIMA linha OPCOES da resposta, sem a marcação do WhatsApp', () => {
     const r = { ...comMenu(), resposta: 'OPCOES: A | B\ntexto\nOPCOES: *Entrega* | _Retirar na loja_' };
     expect(dicaDoNumeroDoMenu('2', r, agora)).toContain('"Retirar na loja"');

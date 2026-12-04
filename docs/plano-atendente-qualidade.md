@@ -349,12 +349,12 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     `sqlUnidade`), no mínimo 5 vendidos, sem o esgotado, guardado 1 hora por loja e sem derrubar a busca se a leitura falhar. A
     instrução manda usar `maisPedidos` na recomendação e, sem ele, recomendar pelo gosto do cliente (A10 da 12ª: a empresa de
     avaliação tem 39 vendas fechadas no período).
-  - **As bandeiras (decisão 3):** o cadastro já existe em parte (Cadastros › Formas de pagamento › "Bandeiras aceitas", só no
+  - **As bandeiras (decisão 3):** o cadastro já existe em parte (Financeiro › Formas de pagamento › "Bandeiras aceitas", só no
     cartão, 5 fixas; nenhuma loja preencheu). Protótipo para o dono aprovar: `mockups/regem-bandeiras-pagamento.html` (BP-1 a
     BP-7; fases B1 servidor sem migration e B2 tela).
 - **.f68 — as bandeiras (03/12/2026; protótipo APROVADO pelo dono com as recomendadas BP-1 a BP-7 e o detalhe dele: "tem casos de
   cadastro de vale 'alimentação', porém entra também na categoria vale"; B1 e B2 num PR só, sem migration):**
-  - **Na loja (B2):** Cadastros › Formas de pagamento › "Bandeiras aceitas" agora também no tipo **Vale** — o vale refeição e o
+  - **Na loja (B2):** Financeiro › Formas de pagamento › "Bandeiras aceitas" agora também no tipo **Vale** — o vale refeição e o
     vale alimentação, os dois do tipo `vr` — com a lista do vale (Alelo, Pluxee (antiga Sodexo), Ticket, VR, Ben, Caju, Flash,
     iFood Benefícios, Swile, VeroCard), "＋ Outra bandeira" (até 30 letras e 30 por forma; a repetida recusada sem contar acento
     e maiúscula; a da lista do tipo marca a dela), o ✕ para tirar, as duas dicas do atendente e "— (não informado)" na coluna
@@ -371,6 +371,37 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     lista segue com a resposta de antes (a maquininha e as outras formas), sem chamar a equipe.
   - **Diverge do protótipo:** nada na tela; o vale alimentação entra no grupo do Vale por decisão do dono (o protótipo não foi
     atualizado, a pedido dele).
+- **13ª rodada (03/12/2026, na .f68): resolveu 52 de 53, equipe certa 53 de 53, nota 9,13 (era 9,34), US$ 0,55.** Não resolveu
+  A11 (o teto da simulação; a juíza deu 9). Abaixo de 9: F3, B10 e C16 (6); A5, C1, C2, D7 e E1 (7); C4 e C9 (8). Os defeitos de
+  verdade:
+  - **F3 (código, ERR-1299):** o cliente idoso respondeu ao menu de adicionais "…Pode ser sem adicional mesmo. Número 4 então." e o
+    atendente procurou um lanche "Número 4" — a escolha no fim (`escolhaNoFim`) não aceitava a cortesia DEPOIS do número; e
+    "Ah meu filho, tá certinho sim. Pode registrar." não confirmou o resumo (o "ah" fora da cortesia, "tá certinho" fora das
+    confirmações), e o atendente repetiu "Confere aí". Corrigidos os dois, com o teste das formas que continuam de fora.
+  - **A5 (instrução, causado pela .f68):** à pergunta "aceita cartão na entrega? e vale refeição?" (sem bandeira nenhuma) o
+    atendente falou das bandeiras "não informadas" e perguntou a bandeira dele — sem lista, não havia o que conferir; depois disse
+    "eu já deixo anotado no pedido" e "Anotado" sem pedido nenhum.
+  - **B10 (instrução):** só uma Coca para entregar, abaixo do mínimo: o atendente explicou a regra três vezes e ofereceu de novo a
+    retirada recusada, sem sugerir um item que completasse o valor.
+  - **Variação, sem mudança:** D7 (10 nas seis rodadas antes; desta vez chamou a equipe sem pedir desculpas), C16 (9 nas quatro
+    antes), E1 (10 nas cinco antes) e C2 — a instrução já pede o acolhimento; olhar de novo na 14ª. C4 e C9 seguem com a "cara de
+    formulário" de leve (8).
+- **.f69 (03/12/2026, a 13ª rodada; sem migration):**
+  - **A forma sem a bandeira (A5):** a pergunta pela forma ("aceita cartão na entrega?", "e vale refeição?") se responde só com as
+    `formasDePagar`; as bandeiras entram quando o cliente fala de uma ou pergunta quais a loja aceita. A bandeira dele se pergunta
+    só quando alguma forma traz as aceitas; com tudo "não informado", a resposta do `naoInformado` uma vez e a conversa segue.
+  - **Guardado só pela ferramenta (A5):** dizer que algo ficou no pedido só depois que uma ferramenta gravou; sem pedido sendo
+    montado, o troco e a observação entram quando ele pedir — o atendente diz isso e oferece começar agora (escrito em positivo,
+    LIC-758).
+  - **O item que completa o mínimo (B10):** abaixo do mínimo da entrega, quanto falta e UM item da busca que completa o valor, com
+    o preço e o total; a retirada, quando a loja tem, numa frase; se ele não quiser nenhum dos dois, aceitar com leveza, sem
+    repetir a regra.
+  - **No código (F3, ERR-1299):** `ehConfirmacaoDoResumo` aceita a interjeição do começo ("ah", "opa", "oi"), "tá certinho", "tá
+    bom", "aham" e "uhum", e conta o limite de 8 palavras sem a cortesia (a mensagem inteira até 14); `escolhaNoFim` aceita a
+    cortesia depois do número nas formas de escolher ("Número 4 então", "a 2 por favor", "opção 1, meu filho") — a quantidade
+    com cortesia ("quero 2 então", "2 cocas por favor") continua de fora.
+  - **Correção de texto:** o caminho do cadastro das bandeiras é **Financeiro › Formas de pagamento** (a .f68 escreveu
+    "Cadastros ›" nos comentários e nestes documentos).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
