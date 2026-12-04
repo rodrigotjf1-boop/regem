@@ -1914,20 +1914,35 @@ export class ProdutoService {
       patch.pausaMotivo = null;
       patch.disponivelCardapio = true;
     }
-    const [row] = await this.db
-      .update(produto)
-      .set(patch)
-      .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)))
-      .returning({ id: produto.id });
-    if (!row) throw new NotFoundException('Produto não encontrado');
-    // A reativação vale para o produto inteiro: tira a pausa por estoque de TODAS as lojas.
-    if (ativo)
-      await this.db.execute(sql`
-        update produto_pausa_estoque set pausado = false, motivo = null
-         where tenant_id = ${tenantId} and produto_id = ${id} and pausado = true`);
+    // O cadastro e a pausa de TODAS as lojas na MESMA transação, tudo pelo `tx` (EST-R1-27; V122, V136): eram duas gravações
+    // soltas, e a falha entre elas deixava o produto liberado (contagem negativa) com as lojas ainda pausadas — o cardápio da
+    // loja seguia escondendo o que a tela dizia "reativado". Na vez do recálculo das pausas (a mesma trava do `setAutoPausa` e
+    // do `sincronizarEsgotados`): o recálculo que corre junto espera e já lê o produto liberado, sem pausar de novo.
+    const lojasLiberadas = await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`pausa-estoque:${tenantId}`}), 0)`);
+      const [row] = await tx
+        .update(produto)
+        .set(patch)
+        .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)))
+        .returning({ id: produto.id });
+      if (!row) throw new NotFoundException('Produto não encontrado');
+      if (!ativo) return 0;
+      // A reativação vale para o produto inteiro: tira a pausa por estoque de TODAS as lojas. `updated_at` anda (também pelo
+      // gatilho de carimbo da mig 260) para a pausa desfeita descer ao servidor da loja.
+      const res: any = await tx.execute(sql`
+        update produto_pausa_estoque set pausado = false, motivo = null, updated_at = now()
+         where tenant_id = ${tenantId} and produto_id = ${id} and pausado = true
+        returning deleted_at`);
+      return ((res?.rows ?? res) as any[]).filter((x) => x.deleted_at == null).length;
+    });
+    // O resultado conferido DEPOIS do commit: o que ficou gravado, não o que se pediu.
+    const [confirmado] = await this.db
+      .select({ permiteNegativo: produto.permiteNegativo })
+      .from(produto)
+      .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)));
     // Reativar/despausar reflete no cardápio online já (bloqueio/liberação do item).
     void this.flash.flashProdutos([id]);
-    return { ok: true, permiteNegativo: ativo };
+    return { ok: true, permiteNegativo: confirmado?.permiteNegativo ?? ativo, lojasLiberadas };
   }
 
   async sugestoesDe(tenantId: string, produtoId: string) {
