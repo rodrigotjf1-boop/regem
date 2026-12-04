@@ -508,6 +508,28 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     dono de não pular etapas).
   - **O cliente simulado (B17):** quando o objetivo é pedir, o pedido só está feito quando o atendente diz que foi REGISTRADO; até
     lá, ele responde às perguntas.
+- **16ª rodada (04/12/2026, na .f71, a PRIMEIRA pelo canal da API oficial — o link virou o botão "[Acompanhar pedido]"): resolveu 54,
+  equipe certa 57, nota 8,95 (era 9,33), US$ 0,72.** Abaixo de 9: C1 (2), F3 (5), B17 (6), C10, B10, B4, A10 e B9 (7). Os defeitos:
+  - **C1:** pedido no prazo e o cliente ansioso pedindo para agilizar — o atendente seguiu a regra (não oferecer a equipe), mas
+    repetiu "em produção, previsão 06h11, se passar me chame" nas duas respostas seguintes e fechou com "não consigo adiantar".
+  - **F3:** "Pode registrar, meu filho. Opção 1" três vezes não confirmou o resumo ("opção" fora das confirmações), o atendente repetiu
+    "Confere aí" e depois disse que "o sistema não reconheceu o 1" (ERR-1376).
+  - **B17:** a "correção" da janela de chegada que estava certa ("essa janela não está confirmada aqui"), duas vezes — volta do
+    ERR-1355 por outra forma (ERR-1377); e "pode ser sábado a partir desse horário" antes de o sistema dizer que 00:30 não tinha vaga.
+  - **A10:** "por este link:" sem link — o modelo anunciou sem chamar `link_personalizado` (ERR-1378).
+  - **C10:** "Recebemos seu pedido ##23" (o preparo grava o número com "#" e o aviso punha outro — ERR-1379) e "Pronto, a mudança foi
+    feita." depois do feito do Regem (ERR-1381).
+  - **B9:** "pode pedir pelo cardápio," com a vírgula pendurada sobre o botão (ERR-1381) e "Anotei um X-Bacon… Adiciono ele ao pedido
+    agora?". **A5, A8, A10:** "chegou ao teto" com o cliente tendo encerrado na última fala (ERR-1380, da avaliação).
+- **.f73 (04/12/2026, a 16ª rodada; sem migration):**
+  - **No código:** "Opção 1", "a primeira" e "número 1" confirmam o resumo; a frase "não está/não tenho … confirmada" com "ajuste/
+    correção/disse" sai (nunca a do pagamento); "a mudança foi feita" é eco do feito; o link do cardápio anunciado sem ferramenta de
+    link é buscado (`link_personalizado`, só no WhatsApp e no teste); a vírgula que apresentava o link virado botão sai; o aviso de
+    situação não dobra o "#".
+  - **Nas instruções:** no prazo e o cliente insistindo, não repetir a situação — reconhecer a pressa e oferecer que outra pessoa receba;
+    o "pode fechar/pode registrar" dito com os itens pula as ofertas; o sim que não valeu vira "mande só sim", sem "Confere aí"
+    repetido; o item já pedido vai ao pedido sem "Adiciono?"; o horário do agendado nunca "a partir de" a hora de abrir.
+  - **Na avaliação:** na última vez o cliente simulado ainda diz se terminou (o teto conta as respostas do atendente — LIC-784).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

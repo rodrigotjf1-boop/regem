@@ -436,7 +436,8 @@ export class AvaliacaoDoAtendenteService {
         passou = true;
         break;
       }
-      if (vez === TETO_DE_VEZES) break;
+      // Na última vez o cliente ainda fala UMA vez, só para dizer se terminou (A5 da 16ª rodada, 04/12/2026: "Era só isso que eu
+      // queria saber" na 12ª fala, o atendente respondeu e a conversa contou como "chegou ao teto"). Se ele seguir, é o teto.
       try {
         const r = await pedirCliente({
           recurso: RECURSO_DA_AVALIACAO_DO_ATENDENTE,
@@ -452,6 +453,7 @@ export class AvaliacaoDoAtendenteService {
           terminou = true;
           break;
         }
+        if (vez === TETO_DE_VEZES) break;
         fala = proxima;
       } catch (e: any) {
         if (falha.motivo) return { caso: base({ resolveuMotivo: MOTIVO_DA_RODADA[falha.motivo] }), paraARodada: falha.motivo };

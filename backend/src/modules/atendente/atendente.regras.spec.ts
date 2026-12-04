@@ -1,6 +1,7 @@
 import {
   AUDIO_SEM_ENTENDER,
   agoraEmBrasilia,
+  anunciaLinkDoCardapioSemEndereco,
   atendeNoRegem,
   canaisDoAtendente,
   canalDaMensagem,
@@ -447,6 +448,44 @@ describe('a 10ª rodada: a opção escolhida, o link recusado, as opções sem s
     expect(tirarOEcoDoPasso('Anotado, Carlos! A loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('A loja fecha às 23h, dá tempo de buscar.');
     expect(tirarOEcoDoPasso('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.');
     expect(tirarOEcoDoPasso('Marina, a loja fecha às 23h.', [resumo])).toBe('Marina, a loja fecha às 23h.');
+  });
+});
+
+describe('a 16ª rodada (.f73): a "correção" sem o certo (B17), o eco da mudança (C10) e o link anunciado sem ferramenta (A10)', () => {
+  it('B17: "não está/não tenho … confirmada" sobre o que já foi dito sai; a situação do pagamento fica', () => {
+    const b17a = 'Anotado, sem observação no X-Salada. Só um ajuste: o agendamento está para sábado às 01:15, mas não tenho a janela de chegada confirmada aqui.';
+    expect(tirarODesdizer(b17a)).toBe('Anotado, sem observação no X-Salada.');
+    const b17b =
+      'Ótimo, fechei o X-Salada. Antes, uma correção: eu disse que a entrega chegaria entre 01:15 e 01:30, mas essa janela não está confirmada aqui. O que está registrado é o agendamento para sábado, às 01:15.';
+    expect(tirarODesdizer(b17b)).toBe('Ótimo, fechei o X-Salada. O que está registrado é o agendamento para sábado, às 01:15.');
+    for (const t of [
+      'Seu Pix ainda não está confirmado: assim que cair, o pedido segue.',
+      'Como eu disse, o pagamento ainda não foi confirmado.',
+      'O horário não está confirmado ainda: o sistema confere quando você escolher.',
+      'Só um ajuste: a taxa é R$ 5,00.',
+    ])
+      expect(tirarODesdizer(t)).toBe(t);
+  });
+
+  it('C10: "a mudança foi feita" logo depois do feito que o Regem mandou é eco e sai', () => {
+    const mandado = '✅ Pronto! O pagamento do pedido nº 23 agora é Dinheiro (troco para R$ 200,00).';
+    expect(tirarOEcoDoPasso('Pronto, a mudança foi feita.', [mandado])).toBe('');
+    expect(tirarOEcoDoPasso('Alteração feita! Quer mais alguma coisa?', [mandado])).toBe('Quer mais alguma coisa?');
+    // Sem a mensagem do passo, nada sai.
+    expect(tirarOEcoDoPasso('Pronto, a mudança foi feita.', [])).toBe('Pronto, a mudança foi feita.');
+  });
+
+  it('A10: o anúncio do link do cardápio sem endereço é reconhecido; o de acompanhar, o que já foi e o que tem endereço não', () => {
+    expect(anunciaLinkDoCardapioSemEndereco('Você pode ver as fotos e montar o pedido por este link:\nOPCOES: Quero o X-Bacon')).toBe(true);
+    expect(anunciaLinkDoCardapioSemEndereco('Aqui está o cardápio 👇')).toBe(true);
+    for (const t of [
+      'Pelo link de acompanhamento você vê a posição do pedido 👇',
+      'É só abrir o link que te mandei acima 👆',
+      'Pode montar por este link 👇\nhttps://app.dmsregem.com/c/tok',
+      'O X-Bacon custa R$ 25,90.',
+      'Quer ver o cardápio? Escolha abaixo.\nOPCOES: Ver cardápio | Não',
+    ])
+      expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
   });
 });
 

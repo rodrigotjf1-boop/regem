@@ -491,10 +491,24 @@ const DO_QUE_FOI_DITO = /(?<!\p{L})(?:disse|falei|passei|mencionei|informei|ante
 /** A correção com o valor certo no lugar ("o certo é R$ 38,90", "na verdade fica R$ 12,00") — essa fica. */
 const COM_O_CERTO = /(?<!\p{L})(?:(?:o|a)\s+(?:valor\s+|pre[cç]o\s+|total\s+|taxa\s+)?(?:cert[oa]|corret[oa])|na\s+verdade)(?!\p{L})[^.!?\n]{0,40}R\$\s*\d/iu;
 
+/**
+ * "…não está/não tenho … confirmada" sobre o que JÁ foi dito (B17 da 16ª rodada, 04/12/2026: "Antes, uma correção: eu disse que a
+ * entrega chegaria entre 01:15 e 01:30, mas essa janela não está confirmada aqui" e "Só um ajuste: …, mas não tenho a janela de
+ * chegada confirmada aqui" — a janela estava CERTA, veio do agendamento). Só desdiz com o ajuste, a correção ou o que foi dito na
+ * mesma frase; e nunca sobre o pagamento — "o seu Pix ainda não está confirmado" é a situação de agora e fica.
+ */
+const NAO_ESTA_CONFIRMADO = /(?<!\p{L})n[aã]o\s+(?:est[aá]|tenho|foi|t[aá])\s+(?:\p{L}+\s+){0,5}confirmad[oa]s?(?!\p{L})/iu;
+const AJUSTE_DO_DITO = /(?<!\p{L})(?:ajuste|corre[cç][aã]o|disse|falei|passei|mencionei|informei)(?!\p{L})/iu;
+const DO_PAGAMENTO = /(?<!\p{L})(?:pix|pagamento|pago|paga|cobran[cç]a|comprovante|estorno|cart[aã]o)(?!\p{L})/iu;
+
 /** A frase desdiz o que já foi dito sem pôr o valor certo no lugar. */
 function desdizSemOCerto(frase: string): boolean {
   if (COM_O_CERTO.test(frase)) return false;
-  return DESDIZ.test(frase) || (NAO_CONSULTEI.test(frase) && DO_QUE_FOI_DITO.test(frase));
+  return (
+    DESDIZ.test(frase) ||
+    (NAO_CONSULTEI.test(frase) && DO_QUE_FOI_DITO.test(frase)) ||
+    (NAO_ESTA_CONFIRMADO.test(frase) && AJUSTE_DO_DITO.test(frase) && !DO_PAGAMENTO.test(frase))
+  );
 }
 
 /**
@@ -579,6 +593,9 @@ const FALA_DO_PASSO: RegExp[] = [
   // + "anotei" (A11 da 10ª rodada: "Pronto, Marina, anotei sem troco." logo depois do resumo que já diz "Sem troco").
   /\b(?:sa[ií]u|sa[ií]ram|entrou|entraram|tirei|coloquei|troquei|anotei|trocad[oa]s?|tirad[oa]s?|colocad[oa]s?)\b/i,
   /R\$\s*\d/,
+  // + "a mudança foi feita" (C10 da 16ª rodada: "Pronto, a mudança foi feita." logo depois do "✅ Pronto! O pagamento do pedido nº 23
+  //   agora é…" que o Regem já mandou).
+  /\b(?:mudan[cç]as?|altera[cç](?:[aã]o|[oõ]es)|trocas?)\b[^.!?]{0,20}\b(?:feit|aplicad|confirmad)[oa]s?\b/i,
 ];
 /** A frase que só confirma ("Pronto, Roberto!", "Anotado 👍", "Obrigado!"), sem mais nada. */
 const SO_CONFIRMA =
@@ -709,6 +726,18 @@ export function porOLinkAnunciado(texto: string, url: string | null | undefined,
     linhas.splice(i, 1, linhas[i].slice(0, seta + '👇'.length), link, ...(resto ? [resto] : []));
   } else linhas.splice(i + 1, 0, link);
   return linhas.join('\n');
+}
+
+/**
+ * A resposta anuncia o link do CARDÁPIO ("Você pode ver as fotos e montar o pedido por este link:") sem endereço nenhum — a mesma
+ * linha que o `porOLinkAnunciado` completaria (a de acompanhar o pedido não conta). A10 da 16ª rodada (04/12/2026): o modelo anunciou
+ * o link sem chamar link_personalizado e o cliente recebeu a frase pendurada; quem chama busca o link para ele ir junto.
+ */
+export function anunciaLinkDoCardapioSemEndereco(texto: string): boolean {
+  const t = String(texto ?? '');
+  if (TEM_ENDERECO.test(t)) return false;
+  const linha = t.split('\n').find((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
+  return linha != null && !(!CITA_O_CARDAPIO.test(linha) && FALA_DE_ACOMPANHAR.test(linha));
 }
 
 /** A página que um link abre: o site e o caminho, e o produto quando é o link de um produto (o `?u=` do link do cliente não conta). */

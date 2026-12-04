@@ -82,6 +82,16 @@ describe('a confirmação do resumo pelo cliente (mig 431)', () => {
       expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
   });
 
+  // A 16ª rodada da avaliação (04/12/2026 — F3): "Pode registrar, meu filho. Opção 1" três vezes e o pedido não saiu — o "opção" ficava
+  // fora das confirmações. A opção 1 dita com a palavra confirma; outra opção, ou a 1 com mudança, não.
+  it('F3 (16ª rodada): "Opção 1", "a primeira" e "número 1" confirmam; a opção 2 e a 1 com mudança não', () => {
+    for (const t of ['Pode registrar, meu filho. Opção 1', 'opção 1', 'Opção um', 'a primeira opção', 'número 1', 'sim, a 1'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, true]);
+    // "pode ser" continua fora (é a resposta a qualquer pergunta, não o sim do resumo).
+    for (const t of ['opção 2', 'Opção 3', 'a segunda', 'opção 1 mas sem cebola', 'número 2', 'opção', 'a', 'pode ser a primeira'])
+      expect([t, ehConfirmacaoDoResumo(t)]).toEqual([t, false]);
+  });
+
   it('normalizarResposta: sem acento, sem pontuação, minúsculas, um espaço', () => {
     expect(normalizarResposta('  Tá   CERTO!!! 👍 ')).toBe('ta certo');
     expect(normalizarResposta('Pôr observação')).toBe('por observacao');

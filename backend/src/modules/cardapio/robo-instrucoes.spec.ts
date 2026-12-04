@@ -135,6 +135,21 @@ describe('instruções do robô', () => {
 
   // .f72 (04/12/2026) — a 15ª rodada: o prédio com o "não posso descer na hora" (F6 disse "não tenho como mandar um recado ao
   // entregador"); o endereço dito para a taxa é a entrega já dita e o nome do WhatsApp já usado vira a confirmação (A4).
+  it('.f73: o pedido no prazo com o cliente insistindo, o "pode fechar" com os itens, o sim que não valeu, o item já pedido e o horário do agendado', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f73').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer', pedidoAgendado: true } as any, '2').texto;
+    expect(f2).toContain('Se ele perguntar de novo ou insistir (está ansioso, precisa sair): não repita a situação');
+    expect(f2).toContain('outra pessoa pode receber no lugar dele');
+    expect(f2).toContain('Nunca um "não consigo adiantar" seco.');
+    expect(f2).toContain('ou que pediu para fechar junto com os itens');
+    expect(f2).toContain('com o "pode fechar"/"pode registrar" dito junto com os itens, acao = fechar direto');
+    expect(f2).toContain('nunca repita o "Confere aí" nem diga que o sistema não reconheceu');
+    expect(f2).toContain('O ITEM QUE O CLIENTE JÁ PEDIU');
+    expect(f2).toContain('nunca diga que serve "a partir de" a hora em que abrimos');
+    // A regra de antes continua: no prazo, a equipe não é oferecida para adiantar.
+    expect(f2).toContain('não ofereça a equipe para adiantar');
+  });
+
   it('.f72: o prédio sem poder descer (o recado só no fluxo 2), o endereço dito antes de pedir e o nome já conhecido', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-04.f72').toBe(true);
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;

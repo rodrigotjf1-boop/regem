@@ -5412,7 +5412,9 @@ export class DeliveryService {
 
   // Texto pt-BR do aviso in-app por evento. #NNN = displayId do pedido quando houver.
   private static textoNotificacao(evento: string, ped: any): { titulo: string; texto: string } {
-    const ref = ped.displayId ? ` #${ped.displayId}` : '';
+    // O número que já vem com "#" (o `#${numero}` do ingest sem número do canal) não ganha outro: "pedido ##23" (C10 da 16ª rodada).
+    const numeroDoPedido = String(ped.displayId ?? '').replace(/^#+/, '').trim();
+    const ref = numeroDoPedido ? ` #${numeroDoPedido}` : '';
     // Quem autorizou (o gestor, pela senha) é da loja: não vai para o cliente.
     const motivoLimpo = String(ped.motivoCancelamento ?? '')
       .replace(/\s*\(?autorizado por [^)]*\)?\s*$/i, '')
