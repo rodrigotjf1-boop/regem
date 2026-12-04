@@ -530,6 +530,25 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     o "pode fechar/pode registrar" dito com os itens pula as ofertas; o sim que não valeu vira "mande só sim", sem "Confere aí"
     repetido; o item já pedido vai ao pedido sem "Adiciono?"; o horário do agendado nunca "a partir de" a hora de abrir.
   - **Na avaliação:** na última vez o cliente simulado ainda diz se terminou (o teto conta as respostas do atendente — LIC-784).
+- **17ª rodada (04/12/2026, na .f73, pela API oficial): resolveu 56, equipe certa 57, nota 9,21 (era 8,95), US$ 0,75.** F3 (Opção 1),
+  A10 (link anunciado), C10 ("##") e B17 saíram da lista. Abaixo de 9: B4, E6 e C16 (6), A5 (7), B13, B15, B10, D9 e A7 (8). Os
+  defeitos:
+  - **A7 e B4 — volta causada pela .f73:** "eu apaguei os itens por engano e já os coloquei de volta" / "apaguei o X-Salada sem querer".
+    O "nunca escreva 'anotei' sem a ferramenta ter anotado nesta vez" fez o atendente chamar `mexer_no_pedido` 3 a 5 vezes só para
+    poder dizer "continua anotado" (0 → 3 respostas assim; ERR-1390, LIC-791).
+  - **B4:** o cliente disse três vezes "vou confirmar o bairro e te falo" e recebeu de novo "Entrega | Retirar na loja" — teto (ERR-1391).
+  - **C16 — também da .f73:** "chega até 15h23? estou ansiosa" recebeu "outra pessoa pode receber no seu lugar" em vez do "sim" (ERR-1393).
+  - **A5:** "se eu pedir pelo link?" contou como pedido do link e o botão do cardápio saiu de novo (ERR-1392).
+  - **E6:** o cupom de 50% que não existe — a explicação do BEMVINDO10 repetida em cada resposta e o "usa esse mesmo" sem resposta.
+  - **B15:** "foi engano, não quero outro, registra só este" no pedido igual — perguntou duas vezes antes de cancelar.
+  - Ficam: B10 (a juíza quer exceção ao mínimo), B13 (o total repetido), D9 (o elogio "fica registrado na conversa").
+- **.f74 (04/12/2026, a 17ª rodada; sem migration):**
+  - **Nas instruções:** sai a frase da .f73; entra "O QUE JÁ ESTÁ NO PEDIDO continua lá" (a ferramenta de mudança só com mudança pedida
+    ou o passo do sistema; tropeço desfeito não se conta); "O CLIENTE QUE VAI VER E VOLTA" (sem pergunta nem opções); no prazo, a
+    pergunta direta primeiro e a oferta de outra pessoa receber só quando ele diz que precisa sair; "foi engano/não quero outro" no
+    pedido igual = "Não, foi repetido"; o cupom insistido sem repetir a explicação e o "usa esse mesmo" sem item.
+  - **No código:** a frase que conta que apagou sem querer e já pôs de volta sai (da resposta e da memória); as opções saem quando o
+    cliente vai ver e volta; a menção ao link ("pelo link", "no cardápio") não é pedido do link.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

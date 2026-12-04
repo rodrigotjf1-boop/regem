@@ -36,6 +36,11 @@ import {
   tirarSobraDoMenu,
   dicaDoSimDoMenu,
   horarioComOPeriodoDoCliente,
+  clienteVaiVoltarDepois,
+  contaOTropecoDesfeito,
+  soCitaOLink,
+  tirarOpcoesQuandoVaiVoltar,
+  tirarOTropecoDesfeito,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -448,6 +453,68 @@ describe('a 10ª rodada: a opção escolhida, o link recusado, as opções sem s
     expect(tirarOEcoDoPasso('Anotado, Carlos! A loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('A loja fecha às 23h, dá tempo de buscar.');
     expect(tirarOEcoDoPasso('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.', [resumo])).toBe('Anotado, Carlos: a loja fecha às 23h, dá tempo de buscar.');
     expect(tirarOEcoDoPasso('Marina, a loja fecha às 23h.', [resumo])).toBe('Marina, a loja fecha às 23h.');
+  });
+});
+
+describe('a 17ª rodada (.f74): o tropeço desfeito (A7, B4), o cliente que volta depois (B4) e a menção ao link (A5)', () => {
+  it('a frase que conta que apagou sem querer e já pôs de volta sai; o resto fica (A7 e B4, ERR-1390)', () => {
+    const a7 =
+      'Beatriz, antes de seguir preciso te contar uma coisa: ao confirmar o nome, eu apaguei os itens por engano e já os coloquei de volta. Está tudo certo agora: uma Batata e um X-Salada, com o cupom *BEMVINDO10*, na retirada, no seu nome.\n\nComo você vai pagar na retirada?\nOPCOES: Dinheiro | Cartão na retirada | Vale-refeição';
+    expect(tirarOTropecoDesfeito(a7)).toBe(
+      'Está tudo certo agora: uma Batata e um X-Salada, com o cupom *BEMVINDO10*, na retirada, no seu nome.\n\nComo você vai pagar na retirada?\nOPCOES: Dinheiro | Cartão na retirada | Vale-refeição',
+    );
+    const b4 =
+      'Tudo bem, Ricardo. Desculpa pela confusão: eu apaguei o X-Salada sem querer e já coloquei de volta. Ele continua anotado, por *R$ 22,90*.\n\nQuando confirmar o bairro, é só me mandar aqui que eu calculo a entrega. 😊';
+    expect(tirarOTropecoDesfeito(b4)).toBe(
+      'Tudo bem, Ricardo. Ele continua anotado, por *R$ 22,90*.\n\nQuando confirmar o bairro, é só me mandar aqui que eu calculo a entrega. 😊',
+    );
+    for (const f of ['Removi a Coca por engano, mas já pus de volta.', 'Sem querer tirei o X-Bacon e adicionei de novo.'])
+      expect([f, contaOTropecoDesfeito(f)]).toEqual([f, true]);
+  });
+
+  it('fica: o erro que não foi desfeito, o que o cliente pediu para tirar, e a resposta que seria só opções', () => {
+    for (const f of [
+      'Apaguei o X-Salada por engano e não consegui colocar de volta: me diz se quer de novo?',
+      'Tirei a Coca, como você pediu.',
+      'Coloquei de volta a Batata que você pediu.',
+      'Pronto, removi o cheddar do X-Bacon.',
+    ])
+      expect([f, tirarOTropecoDesfeito(f)]).toEqual([f, f]);
+    const so = 'Eu apaguei os itens por engano e já os coloquei de volta.\nOPCOES: Sim | Não';
+    expect(tirarOTropecoDesfeito(so)).toBe(so);
+  });
+
+  it('o cliente que vai ver e volta: as opções da resposta saem (B4, ERR-1391)', () => {
+    const r = 'Sem pressa! Assim que confirmar o bairro, me fala por aqui que eu confiro a entrega e a taxa.\nOPCOES: Entrega | Retirar na loja';
+    for (const p of [
+      'hmm, não sei te dizer com certeza... acho que é Centro mesmo. vou confirmar aqui e te falo, tá?',
+      'Hmm, ainda não sei se é Centro mesmo... vou confirmar e volto aqui. Se não for entrega, eu passo aí pra retirar.',
+      'Beleza, valeu! Vou ver o bairro certinho e já volto aqui.',
+      'Vou confirmar o bairro e já te falo.',
+      'deixa eu ver com a minha esposa e depois te falo',
+    ]) {
+      expect([p, clienteVaiVoltarDepois(p)]).toEqual([p, true]);
+      expect(tirarOpcoesQuandoVaiVoltar(r, p)).toBe('Sem pressa! Assim que confirmar o bairro, me fala por aqui que eu confiro a entrega e a taxa.');
+    }
+  });
+
+  it('fica: o cliente que volta mas pergunta outra coisa, o que não vai sair, e a resposta que seria só opções', () => {
+    const r = 'Claro!\nOPCOES: Entrega | Retirar na loja';
+    for (const p of ['vou ver com a minha esposa e te falo, mas aceita pix?', 'quero entrega', 'vou querer o X-Salada', 'vou ver o cardápio'])
+      expect([p, tirarOpcoesQuandoVaiVoltar(r, p)]).toEqual([p, r]);
+    expect(tirarOpcoesQuandoVaiVoltar('OPCOES: Entrega | Retirar na loja', 'já volto')).toBe('OPCOES: Entrega | Retirar na loja');
+  });
+
+  it('a menção ao link não é pedido do link: o link do cardápio já mandado sai (A5, ERR-1392)', () => {
+    const CARDAPIO = 'https://app.dmsregem.com/c/aval-c1924fdc-e24f';
+    const antes = `Aqui está o link do cardápio, Fernanda. 😊\n${CARDAPIO}?u=cxYK5PO9`;
+    const r = `O Visa passa no crédito e no débito, na maquininha da entrega e na da retirada.\n${CARDAPIO}`;
+    const p = 'Obrigada! Vou dar uma olhada no cardápio. Só uma dúvida: o Visa de crédito também pode ser usado se eu pedir pelo link?';
+    expect(soCitaOLink(p)).toBe(true);
+    expect(tirarLinkRepetido(r, [antes], p)).toBe('O Visa passa no crédito e no débito, na maquininha da entrega e na da retirada.');
+    for (const q of ['no cardápio tem batata?', 'dá para pagar com pix pelo site?']) expect([q, soCitaOLink(q)]).toEqual([q, true]);
+    for (const q of ['manda o link do cardápio', 'qual é o link?', 'quero ver o cardápio', 'tem cardápio?', 'o link do cardápio não abriu', 'cadê o link?'])
+      expect([q, soCitaOLink(q)]).toEqual([q, false]);
   });
 });
 
