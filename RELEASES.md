@@ -12,6 +12,10 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **KDS: os adicionais e a observação do item em vermelho e negrito (04/12; sem migration; pedido do dono).** Tom novo
+  `destaque` nos dois temas (contraste medido ≥ 4,86:1), no cartão por pedido e por item e no KDS de despacho. **Vai no `.zip`**:
+  a tela do KDS da loja (a TV box e o PC) é servida pelo servidor da loja — até o `.zip`, o KDS da loja segue com os adicionais
+  na tinta; o KDS aberto pela nuvem já mostra o vermelho depois do deploy. Não pede `.exe` nem APK.
 - **O Delivery Direto e o motor Open Delivery saem do Regem (04/12; sem migration; pedido do dono).** Saem o canal da lista de
   Delivery › Configurações › Integrações, o serviço e o poller `integracoes/open-delivery/`, o tradutor e o status back, os rótulos
   e as logos (painel e app do entregador). Nenhuma loja usava (nuvem conferida: zero integração, pedido e envio). As correções do
