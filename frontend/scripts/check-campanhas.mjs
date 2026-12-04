@@ -145,6 +145,13 @@ const naoTem = (texto, re, msg = String(re)) => assert.ok(!re.test(texto), msg);
   for (const id of ['erro-rec-dias', 'erro-horario-campanha', 'cupom-validade-ate'])
     tem(marketing, new RegExp(`id="${id}"`), `Marketing: falta o aviso #${id} ligado ao campo`);
 
+  // O diálogo "Nova campanha" de Delivery › Clientes tinha a mesma falha virando zero (V40: o padrão em todos os chamadores).
+  const clientes = ler('app', 'clientes', 'page.tsx');
+  naoTem(clientes, /if \(minha === campLeitura\.current\) setCampPrevia\(0\)/, 'R1-24 (Clientes): a prévia que falha volta a virar público zero');
+  tem(clientes, /setCampErroPrevia\(/, 'R1-24 (Clientes): a falha da prévia não é guardada');
+  tem(clientes, /onClick=\{\(\) => void previaDaCampanha\(campHabitual\)\}>\s*Tentar de novo/, 'R1-24 (Clientes): falta o "Tentar de novo"');
+  tem(clientes, /disabled=\{campEnviando \|\| !campPrevia \|\| !!campErroPrevia\}/, 'R1-24 (Clientes): "Enviar" não espera a prévia');
+
   const painel = ler('components', 'delivery', 'config-panel.tsx');
   tem(painel, /from '@\/components\/delivery\/banners-salvar'/, 'Banners: não usa a regra do salvar');
   tem(painel, /api\.setCardapioBanners\(comImagem\(lista\), idsDosBanners\(banners\)\)/, 'R1-21: o salvar não manda os ids lidos');
