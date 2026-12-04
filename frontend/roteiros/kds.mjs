@@ -330,10 +330,27 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       tag: parseFloat(getComputedStyle(document.querySelector('.k-tag')).fontSize),
       avancar: document.querySelector('.k-avancar').getBoundingClientRect().height,
       compCor: getComputedStyle(document.querySelector('.k-comp')).color,
+      compPeso: getComputedStyle(document.querySelector('.k-comp')).fontWeight,
+      obsCor: getComputedStyle(document.querySelector('.k-obs')).color,
+      obsPeso: getComputedStyle(document.querySelector('.k-obs')).fontWeight,
+      obsEtq: getComputedStyle(document.querySelector('.k-obs .k-tag')).backgroundColor,
       tinta: getComputedStyle(document.querySelector('.k-d')).color,
+      // o vermelho do tema (`--k-destaque`), resolvido como cor pelo próprio navegador
+      vermelho: (() => {
+        const s = document.createElement('span');
+        s.style.color = 'var(--k-destaque)';
+        document.querySelector('.k-comp').appendChild(s);
+        const c = getComputedStyle(s).color;
+        s.remove();
+        return c;
+      })(),
     }));
     ok(fontes.item === 20 && fontes.comp === 16 && fontes.obs === 16 && fontes.tag === 13, `letras: item ${fontes.item}, complemento ${fontes.comp}, obs ${fontes.obs}, etiqueta ${fontes.tag}`);
-    ok(fontes.compCor === fontes.tinta, `complemento na cor da tinta (${fontes.compCor})`);
+    // Adicionais e observação em vermelho e negrito (pedido do dono, 04/12/2026); o nome do item segue na tinta.
+    ok(fontes.vermelho !== fontes.tinta && fontes.compCor === fontes.vermelho && fontes.obsCor === fontes.vermelho,
+      `adicionais e observação no vermelho do tema (${fontes.compCor} · ${fontes.obsCor}; tinta ${fontes.tinta})`);
+    ok(Number(fontes.compPeso) >= 800 && Number(fontes.obsPeso) >= 800, `adicionais e observação em negrito (${fontes.compPeso} · ${fontes.obsPeso})`);
+    ok(fontes.obsEtq === fontes.vermelho, `etiqueta OBS vermelha cheia (${fontes.obsEtq})`);
     ok(fontes.avancar >= 48, `botão de avançar ${fontes.avancar} px`);
     const comp = await page.locator('[data-kds-cartao="b12"] .k-comp li').allTextContents();
     ok(JSON.stringify(comp) === JSON.stringify(['sem cebola', '+ bacon']), `complementos um por linha: ${JSON.stringify(comp)}`);

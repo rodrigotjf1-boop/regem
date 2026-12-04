@@ -348,6 +348,9 @@ try {
         ['atenção', t.aten, [t.bg, t.panel, t.panel2]],
         ['aviso', t.info, [t.bg, t.panel, t.panel2]],
         ['positivo', t.ok, [t.bg, t.panel, t.panel2]],
+        // Adicionais e observação em vermelho (04/12/2026): no cartão e na faixa da observação; a etiqueta OBS cheia.
+        ['adicionais e observação', t.destaque, [t.bg, t.panel, t.panel2]],
+        ['etiqueta OBS', t.panel, [t.destaque]],
         ['aviso do toque', t.invFg, [t.invBg]],
         ['erro do toque', t.urg, [t.panel]],
       ];
