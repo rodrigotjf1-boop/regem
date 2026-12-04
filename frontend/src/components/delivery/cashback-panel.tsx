@@ -21,6 +21,14 @@ const VAZIO = {
   semPrazo: false,
 };
 
+/**
+ * Vale UM plano de cada tipo por vez (PROMO-R1-10; decisão do dono, 04/12/2026): o servidor recusa o segundo plano valendo do
+ * mesmo tipo com este texto — a tela avisa antes, com o mesmo (`CashbackService.mensagemDoSegundoPlano`).
+ */
+function mensagemDoSegundoPlano(tipo: string): string {
+  return `Já existe um plano de cashback ${tipo === 'pontos' ? 'em pontos' : 'em valor (R$)'} ativo. Vale um plano de cada tipo por vez: desative ou finalize o outro antes de ativar este.`;
+}
+
 export function CashbackPanel({ pode }: { pode: boolean }) {
   const [planos, setPlanos] = useState<any[]>([]);
   const [produtos, setProdutos] = useState<any[]>([]);
@@ -40,6 +48,12 @@ export function CashbackPanel({ pode }: { pode: boolean }) {
   }, []);
 
   const set = (patch: any) => setForm((s: any) => ({ ...s, ...patch }));
+
+  // O plano do formulário vai valer (ligado e na situação "ativo" — o editado em "finalizando" não vale) e já há OUTRO do mesmo
+  // tipo valendo? A mesma régua do servidor (PROMO-R1-10).
+  const editado = form.id ? planos.find((p) => p.id === form.id) : null;
+  const vaiValer = !!form.ativo && (editado?.status ?? 'ativo') === 'ativo';
+  const outroValendo = vaiValer && planos.some((p) => p.id !== form.id && p.tipo === form.tipo && p.ativo && (p.status ?? 'ativo') === 'ativo');
 
   function editar(p: any) {
     setForm({
@@ -243,6 +257,12 @@ export function CashbackPanel({ pode }: { pode: boolean }) {
             Ativo
           </label>
         </div>
+
+        {outroValendo && (
+          <p id="cashback-aviso-segundo-plano" role="status" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-foreground">
+            {mensagemDoSegundoPlano(form.tipo)}
+          </p>
+        )}
 
         {pode && (
           <div className="flex gap-2">
