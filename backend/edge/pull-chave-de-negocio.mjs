@@ -9,6 +9,11 @@
 /** Tabela → as colunas do índice único de negócio (além do `id`). Só entra tabela que ninguém referencia pelo id. */
 export const CHAVES_DE_NEGOCIO = {
   item_fornecedor: ['item_id', 'fornecedor_id'],
+  // ERR-1316 (04/12/2026): o destino de produção do produto e do setor — tirar e pôr o mesmo KDS na nuvem manda a linha de
+  // id novo antes da exclusão da antiga; sem adotar, a loja pulava a nova e a exclusão depois apagava a antiga. O mesmo
+  // par na subida: `PAR_UNICO_NO_ENVIO` (sync-config.ts).
+  produto_destino_producao: ['produto_id', 'equipamento_id'],
+  setor_destino_producao: ['setor_id', 'equipamento_id'],
 };
 
 /**

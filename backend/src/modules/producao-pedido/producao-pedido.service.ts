@@ -5049,9 +5049,14 @@ export class ProducaoPedidoService {
       const lidos: string[] = (await tx.select({ id: produtoDestinoProducao.equipamentoId }).from(produtoDestinoProducao).where(deste)).map(
         (r: any) => r.id,
       );
-      await tx.delete(produtoDestinoProducao).where(deste);
-      if (lista.length) {
-        await tx.insert(produtoDestinoProducao).values(lista.map((equipamentoId) => ({ tenantId, produtoId, equipamentoId })));
+      // Sai só o destino que não continua e entra só o novo: a linha que fica NÃO é regravada. Apagar e reinserir o mesmo par
+      // criava uma linha de id novo que, no sync, chegava ao outro lado antes da exclusão da antiga e batia no índice único
+      // (produto, destino) — ignorada para sempre; depois a exclusão apagava a antiga e o destino sumia daquele lado (ERR-1316).
+      const sair = lidos.filter((id) => !lista.includes(id));
+      const entrar = lista.filter((id) => !lidos.includes(id));
+      if (sair.length) await tx.delete(produtoDestinoProducao).where(and(deste, inArray(produtoDestinoProducao.equipamentoId, sair)));
+      if (entrar.length) {
+        await tx.insert(produtoDestinoProducao).values(entrar.map((equipamentoId) => ({ tenantId, produtoId, equipamentoId })));
       }
       return lidos;
     });
@@ -6318,9 +6323,14 @@ export class ProducaoPedidoService {
       const lidos: string[] = (await tx.select({ id: setorDestinoProducao.equipamentoId }).from(setorDestinoProducao).where(deste)).map(
         (r: any) => r.id,
       );
-      await tx.delete(setorDestinoProducao).where(deste);
-      if (lista.length) {
-        await tx.insert(setorDestinoProducao).values(lista.map((equipamentoId) => ({ tenantId, setorId, equipamentoId })));
+      // Só a diferença, como no produto (ERR-1316): em 03/12 a troca "MONTAGEM BALCAO" → "MONTAGEM BALCAO + DESPACHO" apagou e
+      // reinseriu a MONTAGEM BALCAO; a linha nova chegou à nuvem antes da exclusão da antiga, bateu no índice (setor, destino) e
+      // ficou só na loja.
+      const sair = lidos.filter((id) => !lista.includes(id));
+      const entrar = lista.filter((id) => !lidos.includes(id));
+      if (sair.length) await tx.delete(setorDestinoProducao).where(and(deste, inArray(setorDestinoProducao.equipamentoId, sair)));
+      if (entrar.length) {
+        await tx.insert(setorDestinoProducao).values(entrar.map((equipamentoId) => ({ tenantId, setorId, equipamentoId })));
       }
       return lidos;
     });

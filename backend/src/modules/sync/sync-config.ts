@@ -538,6 +538,18 @@ export const TABELAS_EXCLUIVEIS = new Set(
 export const TABELAS_EXCLUIVEIS_PELA_LOJA = new Set(
   TABELAS_SYNC.filter((t) => t.direcao === 'ambos').map((t) => t.tabela),
 );
+// A IDENTIDADE É O PAR (ERR-1316, 04/12/2026): tabela só-acréscimo cujo índice único de NEGÓCIO (além do id) é o próprio
+// conteúdo da linha. A loja que tira e põe o mesmo destino (apagar e reinserir, ou duas gravações no mesmo minuto) manda a
+// linha de id NOVO antes da exclusão da antiga — as exclusões sobem por último. Com `on conflict (id)` o par batia no índice
+// (23505), a linha era ignorada para sempre e a exclusão depois apagava a antiga: o destino sumia da nuvem (KDS MONTAGEM
+// BALCAO do setor "Montagem", 03/12). Aqui a linha que sobe ADOTA o par: sai a cópia de mesmo par e outro id, entra a da
+// loja. O mesmo do pull do servidor da loja (`edge/pull-chave-de-negocio.mjs`, ERR-616). Só entra tabela que ninguém
+// referencia pelo id e cuja linha não tem nada além do par (não há o que "vencer" por data).
+export const PAR_UNICO_NO_ENVIO: Readonly<Record<string, readonly string[]>> = {
+  produto_destino_producao: ['produto_id', 'equipamento_id'],
+  setor_destino_producao: ['setor_id', 'equipamento_id'],
+};
+
 // O CADASTRO que passou a subir na fase 3B (decisão do dono, 23/10/2026: "sobe também, com travas"). Nestas, o push da
 // loja passa pelas travas (`travasDoCadastro`, sync.service) e a exclusão lógica feita na nuvem (`deleted_at`) é
 // ABSORVENTE: a cópia da loja, mesmo "mais nova" (o relógio é outro, e a loja pode ter mexido antes de receber a
