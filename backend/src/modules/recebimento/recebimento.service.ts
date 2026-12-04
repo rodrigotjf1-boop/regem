@@ -59,6 +59,19 @@ export function conferirNumerosDaNota(
   }
 }
 
+/**
+ * O número da nota como chave de comparação, em SQL (EST-R1-42) — a MESMA régua do `chaveDoNumero` da tela
+ * (`frontend/src/lib/recebimento-avulso.ts`): só os dígitos, sem os zeros da frente ("000702", "NF 702" e "702" são a mesma); sem
+ * dígito nenhum, o texto em minúsculas sem espaço; vazio → null (sem número, sem comparação). `col` é sempre uma coluna escrita no
+ * código (nunca vem de fora). `String.raw`: a barra das classes `\D`/`\s` chega inteira ao Postgres (V31).
+ */
+const chaveDoNumeroSql = (col: 'r.nota_ref' | 'r2.nota_ref') =>
+  sql.raw(
+    String.raw`(case when nullif(btrim(${col}), '') is null then null` +
+      String.raw` when regexp_replace(${col}, '\D', '', 'g') <> '' then coalesce(nullif(ltrim(regexp_replace(${col}, '\D', '', 'g'), '0'), ''), '0')` +
+      String.raw` else lower(regexp_replace(btrim(${col}), '\s', '', 'g')) end)`,
+  );
+
 @Injectable()
 export class RecebimentoService {
   constructor(
@@ -211,15 +224,37 @@ export class RecebimentoService {
   // sempre; sem ele, devolve tudo — como sempre foi para quem não manda. O período corta só o
   // que já foi CONFERIDO: recebimento que ainda falta confirmar aparece sempre, por mais antigo
   // que seja — senão o rascunho esquecido sumiria da tela justamente quando precisa ser visto.
+  //
+  // `parecida` (EST-R1-42, auditoria do Estoque, prompt único): a OUTRA nota do mesmo fornecedor com o mesmo número — o aviso de
+  // coincidência do diálogo de confirmar (decisão do dono "Nota avulsa repetida": avisa, não bloqueia; a confirmação é de quem
+  // confere). Antes a tela procurava só na lista que tinha — filtrada pelo período (a nota 000702 de 30/11 sumia com o filtro de
+  // dezembro e o rascunho 702 de 01/12 confirmava sem aviso) e pelo NOME do fornecedor (dois fornecedores diferentes com o mesmo
+  // nome e a nota 101 davam o aviso à toa). Agora o servidor procura em todas as notas que a pessoa pode ver (a mesma loja da
+  // lista), em qualquer data, pelo ID do fornecedor e pelo número normalizado (a mesma régua do `chaveDoNumero` da tela). Só para
+  // a nota que ainda falta conferir (é ela que tem o "Confirmar"); prefere a já conferida (a que já deu entrada no estoque).
   async findAll(tenantId: string, atual: string | null = null, periodo: Periodo = { inicio: null, fim: null }) {
     const r: any = await this.db.execute(sql`
       select r.id, r.data, r.status, r.nota_ref as "notaRef",
+        r.fornecedor_id as "fornecedorId",
         f.nome as "fornecedorNome",
         (select count(*) from recebimento_item ri where ri.recebimento_id = r.id) as "itens",
         (select count(*) from recebimento_item ri
-          where ri.recebimento_id = r.id and ri.divergencia <> 'ok') as "divergencias"
+          where ri.recebimento_id = r.id and ri.divergencia <> 'ok') as "divergencias",
+        case when p.id is null then null
+          else json_build_object('id', p.id, 'notaRef', p.nota_ref, 'data', p.data::text, 'status', p.status) end as "parecida"
       from recebimento r
       left join fornecedor f on f.id = r.fornecedor_id and f.tenant_id = r.tenant_id
+      left join lateral (
+        select r2.id, r2.nota_ref, r2.data, r2.status
+          from recebimento r2
+         where r.status <> 'conferido' and r.fornecedor_id is not null
+           and r2.tenant_id = r.tenant_id and r2.deleted_at is null and r2.id <> r.id
+           and r2.fornecedor_id = r.fornecedor_id
+           and ${chaveDoNumeroSql('r2.nota_ref')} = ${chaveDoNumeroSql('r.nota_ref')}
+           ${sqlUnidade('r2.unidade_id', atual)}
+         order by (r2.status = 'conferido') desc, r2.data desc, r2.created_at desc
+         limit 1
+      ) p on true
       where r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlUnidade('r.unidade_id', atual)}
         ${periodo.inicio ? sql`and (r.status <> 'conferido' or r.data >= ${periodo.inicio})` : sql``}
         ${periodo.fim ? sql`and (r.status <> 'conferido' or r.data <= ${periodo.fim})` : sql``}

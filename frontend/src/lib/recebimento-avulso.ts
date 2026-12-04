@@ -61,12 +61,16 @@ export function chaveDoNumero(ref: unknown): string {
   return digitos || texto.toLowerCase().replace(/\s+/g, '');
 }
 
-type NotaDaLista = { id: string; notaRef?: string | null; fornecedorId?: string | null; fornecedorNome?: string | null; data?: string | null; status?: string | null };
+type NotaParecida = { id: string; notaRef?: string | null; data?: string | null; status?: string | null };
 
-/** Outra nota avulsa do mesmo fornecedor com o mesmo número (a primeira que achar), ou null. */
-export function notaParecida(alvo: NotaDaLista, outras: NotaDaLista[]): NotaDaLista | null {
-  const chave = chaveDoNumero(alvo.notaRef);
-  if (!chave) return null;
-  const doFornecedor = (n: NotaDaLista) => (n.fornecedorId ?? n.fornecedorNome ?? '') === (alvo.fornecedorId ?? alvo.fornecedorNome ?? '');
-  return outras.find((n) => n.id !== alvo.id && doFornecedor(n) && chaveDoNumero(n.notaRef) === chave) ?? null;
+/**
+ * A outra nota avulsa do mesmo fornecedor com o mesmo número, ou null — a que o SERVIDOR achou (`parecida` da lista de
+ * `GET /recebimentos`). EST-R1-42 (auditoria do Estoque, prompt único): antes a tela procurava só nas notas da lista que tinha,
+ * filtrada pelo período (a nota 000702 de 30/11 sumia com o filtro de dezembro) e pelo NOME do fornecedor (dois fornecedores com o
+ * mesmo nome davam o aviso à toa). O servidor procura em qualquer data, pelo id do fornecedor e pelo número normalizado
+ * (`chaveDoNumeroSql`, a mesma régua do `chaveDoNumero` acima). Servidor antigo (sem o campo): nenhum aviso — nunca o da lista.
+ */
+export function notaParecida(alvo: { parecida?: NotaParecida | null }): NotaParecida | null {
+  const p = alvo?.parecida;
+  return p && typeof p === 'object' && p.id ? p : null;
 }

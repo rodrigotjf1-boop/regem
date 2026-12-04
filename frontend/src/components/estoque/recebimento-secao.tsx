@@ -276,8 +276,9 @@ export function RecebimentoSecao({ itens, fornecedores, aoMudarEstoque }: { iten
             <p>Confirmar o recebimento de <b>{confirmar.fornecedorNome ?? 'Sem fornecedor'}</b> de {dataBr(confirmar.data)} ({confirmar.itens} {Number(confirmar.itens) === 1 ? 'item' : 'itens'})?</p>
             {(() => {
               // A mesma nota digitada duas vezes (decisão do dono "Nota avulsa repetida"): o número à mão não é chave
-              // inequívoca — mostra a coincidência, não bloqueia.
-              const igual = notaParecida(confirmar, (lista ?? []).filter((l) => l.tipo === 'nota').map((l) => l.bruto));
+              // inequívoca — mostra a coincidência, não bloqueia. Quem acha é o servidor (EST-R1-42): em qualquer data, pelo id
+              // do fornecedor — a lista da tela é a do período e só tem o nome.
+              const igual = notaParecida(confirmar);
               return igual ? (
                 <p role="status" className="rounded-md border-l-4 border-warn bg-warn/10 px-3 py-2">
                   Já existe a nota {igual.notaRef} deste fornecedor, de {dataBr(igual.data ?? null)} ({igual.status === 'conferido' ? 'já conferida' : 'ainda a conferir'}). Confira se não é a mesma nota antes de dar entrada de novo.

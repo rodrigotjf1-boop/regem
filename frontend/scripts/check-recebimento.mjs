@@ -44,14 +44,16 @@ try {
     assert.equal(chaveDoNumero(''), '');
     assert.equal(chaveDoNumero('Sem número'), 'semnúmero');
   });
-  const a = { id: 'a', notaRef: '123', fornecedorNome: 'Atacadão', data: '2026-11-28', status: 'conferido' };
-  caso('mesma nota do mesmo fornecedor: aparece a coincidência', () => {
-    assert.equal(notaParecida({ id: 'b', notaRef: '000123', fornecedorNome: 'Atacadão' }, [a])?.id, 'a');
-  });
-  caso('mesmo número de OUTRO fornecedor, a própria nota ou nota sem número: nada', () => {
-    assert.equal(notaParecida({ id: 'b', notaRef: '123', fornecedorNome: 'Assaí' }, [a]), null);
-    assert.equal(notaParecida(a, [a]), null);
-    assert.equal(notaParecida({ id: 'b', notaRef: '', fornecedorNome: 'Atacadão' }, [{ ...a, notaRef: '' }]), null);
+  // EST-R1-42 (auditoria do Estoque, prompt único): quem acha a coincidência é o SERVIDOR (em qualquer data, pelo id do fornecedor);
+  // a tela não procura mais na lista do período nem pelo nome do fornecedor.
+  caso('EST-R1-42: a coincidência é a que o servidor achou; sem ela (ou servidor antigo), nada', () => {
+    const a = { id: 'a', notaRef: '000702', data: '2026-11-30', status: 'conferido' };
+    assert.equal(notaParecida({ id: 'b', notaRef: '702', parecida: a })?.id, 'a');
+    assert.equal(notaParecida({ id: 'b', notaRef: '702', parecida: null }), null);
+    assert.equal(notaParecida({ id: 'b', notaRef: '101', fornecedorNome: 'Distribuidora Igual' }), null);
+    assert.equal(notaParecida({ id: 'b', parecida: {} }), null);
+    const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
+    assert.match(tela, /notaParecida\(confirmar\)/);
   });
   caso('a aba Recebimento usa a frase e o aviso daqui (nada de "estoque atualizado" fixo)', () => {
     const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
