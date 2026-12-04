@@ -519,13 +519,34 @@ function desdizSemOCerto(frase: string): boolean {
  * tentativa não serve: a 1ª já cancelou o pedido. Então a frase sai da resposta — a mensagem que o cliente recebeu continua
  * valendo; a correção com o valor certo ("o certo é R$ 38,90") fica. Sem nada que sobre, a resposta fica como veio.
  */
+/**
+ * O RABO DA FRASE QUE DESDIZ (B16 da 18ª rodada, 04/12/2026): o cancelamento do pedido nº 200 saiu com "Não tinha essa informação
+ * para afirmar." solto num parágrafo — a frase antes dele (a que desdizia o que foi dito) saiu e ele ficou, sem sentido. A frase que
+ * só explica o desdito ("não tinha essa informação", "não devia ter dito", "foi um erro meu", "desculpe pela confusão") sai junto
+ * quando vem LOGO depois de uma frase que saiu, na mesma linha ou na seguinte; sozinha, fica.
+ */
+const RABO_DO_DESDIZER =
+  /^\s*(?:(?:e|mas)\s+)?(?:eu\s+)?(?:n[aã]o\s+(?:tinha|tenho|havia)\s+(?:essa\s+|esta\s+|a\s+|como\s+)?(?:informa[cç][aã]o|afirmar|saber|confirmar|garantir)|n[aã]o\s+(?:devia|deveria)\s+ter\s+(?:dito|afirmado|falado|escrito)|(?:falei|disse|afirmei)\s+sem\s+(?:ter\s+)?(?:conferi|consulta|confirma|olha|ver)|foi\s+(?:um\s+)?(?:erro|engano|equ[ií]voco)\s+meu|me\s+enganei|(?:me\s+)?desculp\p{L}*\s+(?:pela|pelo)\s+(?:confus[aã]o|erro|engano|equ[ií]voco))/iu;
+
 export function tirarODesdizer(texto: string): string {
   const t = String(texto ?? '');
   let mudou = false;
+  let acabouDeTirar = false;
   const linhas = t.split('\n').map((linha) => {
-    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    if (OPC.test(linha) || REA.test(linha)) {
+      acabouDeTirar = false;
+      return linha;
+    }
+    if (!linha.trim()) return linha;
     const frases = linha.split(/(?<=[.!?])\s+/);
-    const ficam = frases.filter((f) => !desdizSemOCerto(f));
+    const ficam = frases.filter((f) => {
+      if (desdizSemOCerto(f) || (acabouDeTirar && RABO_DO_DESDIZER.test(f))) {
+        acabouDeTirar = true;
+        return false;
+      }
+      acabouDeTirar = false;
+      return true;
+    });
     if (ficam.length === frases.length) return linha;
     mudou = true;
     return ficam.join(' ');
@@ -569,6 +590,45 @@ export function tirarOTropecoDesfeito(texto: string): string {
     if (ficam.length === frases.length) return linha;
     mudou = true;
     return ficam.join(' ');
+  });
+  if (!mudou) return t;
+  const limpo = linhas
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const semOpcoes = limpo
+    .split('\n')
+    .filter((l) => !OPC.test(l) && !REA.test(l))
+    .join('')
+    .trim();
+  return semOpcoes ? limpo : t;
+}
+
+/**
+ * O "JÁ RESPONDI ISSO" (A9 da 18ª rodada, 04/12/2026): o cliente perguntou de novo se falava com um robô ("você tá me dizendo que é
+ * robô ou que é atendente de verdade?") e a resposta começou com "Já respondi isso: sou o assistente virtual…" — a juíza marcou
+ * seco, e é: quem pergunta de novo não entendeu ou quer ter certeza. A abertura que cobra ("Já respondi isso:", "Como eu disse,",
+ * "Como já te expliquei —") sai do começo da frase e a frase segue com a letra maiúscula; a frase que era só a cobrança sai inteira.
+ * Só com a pontuação logo depois: "como já disse o entregador" fica.
+ */
+const JA_RESPONDI =
+  /^\s*(?:(?:como\s+)?(?:eu\s+)?j[aá]\s+(?:te\s+|lhe\s+)?(?:respondi|disse|falei|expliquei|mencionei)(?:\s+(?:isso|antes|acima|aqui))?|como\s+(?:eu\s+)?(?:j[aá]\s+)?(?:te\s+|lhe\s+)?(?:disse|falei|expliquei|mencionei|respondi)(?:\s+(?:antes|acima))?)\s*[:,.;—–-]\s*/iu;
+
+export function tirarOJaRespondi(texto: string): string {
+  const t = String(texto ?? '');
+  let mudou = false;
+  const linhas = t.split('\n').map((linha) => {
+    if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
+    const frases = linha.split(/(?<=[.!?])\s+/);
+    const novas = frases.map((f) => {
+      const m = f.match(JA_RESPONDI);
+      if (!m) return f;
+      const resto = f.slice(m[0].length);
+      return resto ? resto.charAt(0).toLocaleUpperCase('pt-BR') + resto.slice(1) : '';
+    });
+    if (novas.every((f, i) => f === frases[i])) return linha;
+    mudou = true;
+    return novas.filter((f) => f.trim()).join(' ');
   });
   if (!mudou) return t;
   const limpo = linhas
@@ -753,7 +813,11 @@ const ANUNCIA_LINK =
  * A linha que anuncia o link de ACOMPANHAR o pedido (F6 da 15ª rodada) — a que cita o cardápio é a do cardápio, mesmo dizendo que
  * "lá você acompanha o pedido".
  */
-const FALA_DE_ACOMPANHAR = /acompanhamento|acompanh\p{L}*\s+(?:o\s+|seu\s+|o\s+seu\s+)?pedido|rastrei|posi[cç][aã]o\s+do\s+pedido|onde\s+(?:o\s+pedido|ele)\s+est/iu;
+// .f75 (C2 da 18ª rodada, 04/12/2026): "Pelo link você acompanha o andamento até o entregador chegar." não casava (só "acompanha o
+// pedido") e o link do CARDÁPIO foi buscado e pendurado na frase de acompanhar — agora o andamento, a entrega, o entregador, a situação,
+// o trajeto e a chegada também são de acompanhar.
+const FALA_DE_ACOMPANHAR =
+  /acompanhamento|acompanh\p{L}*\s+(?:o\s+|a\s+|seu\s+|sua\s+|o\s+seu\s+|a\s+sua\s+)?(?:pedido|andamento|entrega|entregador|status|situa[cç][aã]o|trajeto|caminho|chegada)|rastrei|posi[cç][aã]o\s+do\s+(?:pedido|entregador)|onde\s+(?:o\s+pedido|ele|o\s+entregador)\s+est/iu;
 const CITA_O_CARDAPIO = /card[aá]pio/iu;
 /** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
 const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;

@@ -41,6 +41,7 @@ import {
   soCitaOLink,
   tirarOpcoesQuandoVaiVoltar,
   tirarOTropecoDesfeito,
+  tirarOJaRespondi,
 } from './atendente.regras';
 import { FERRAMENTAS_DO_ATENDENTE, pedidoDaFerramenta } from './atendente-ferramentas';
 
@@ -553,6 +554,61 @@ describe('a 16ª rodada (.f73): a "correção" sem o certo (B17), o eco da mudan
       'Quer ver o cardápio? Escolha abaixo.\nOPCOES: Ver cardápio | Não',
     ])
       expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
+  });
+});
+
+describe('a 18ª rodada (.f75): o rabo da frase que desdiz (B16), o "já respondi isso" (A9) e o link de acompanhar (C2)', () => {
+  it('B16: a frase que só explica o desdito sai junto com ela — na mesma linha ou na seguinte', () => {
+    const mesmaLinha =
+      'Pronto, Marcos. O pedido nº 200 foi cancelado e a cozinha já foi avisada.\n\nTambém corrijo o que eu disse antes: o pedido tinha ido para a loja sim. Não tinha essa informação para afirmar. Se quiser pedir de novo, é só me chamar.';
+    expect(tirarODesdizer(mesmaLinha)).toBe('Pronto, Marcos. O pedido nº 200 foi cancelado e a cozinha já foi avisada.\n\nSe quiser pedir de novo, é só me chamar.');
+    const linhaSeguinte = 'Pronto.\nCorrijo o que eu disse antes: tinha ido sim.\n\nNão tinha essa informação para afirmar. Até logo.';
+    expect(tirarODesdizer(linhaSeguinte)).toBe('Pronto.\n\nAté logo.');
+    expect(tirarODesdizer('Pronto. Desconsidere o valor que eu passei antes. Desculpe pela confusão. Até já.')).toBe('Pronto. Até já.');
+  });
+
+  it('B16: o mesmo tipo de frase, sem nada desdito logo antes, fica', () => {
+    for (const t of [
+      'Não tinha essa informação para afirmar.',
+      'Pronto. Não tinha essa informação aqui, então chamei a equipe.',
+      'Desconsidere o valor que eu passei antes, o certo é R$ 38,90. Desculpe pela confusão.',
+    ])
+      expect([t, tirarODesdizer(t)]).toEqual([t, t]);
+  });
+
+  it('A9: a abertura que cobra sai do começo da frase, com a letra maiúscula', () => {
+    const a9 =
+      'Já respondi isso: sou o assistente virtual da Lanchonete de Avaliação, não uma pessoa. Mesmo assim, posso montar o pedido com você por aqui.\nOPCOES: Sim, monta pra mim | Quero falar com a equipe';
+    expect(tirarOJaRespondi(a9)).toBe(
+      'Sou o assistente virtual da Lanchonete de Avaliação, não uma pessoa. Mesmo assim, posso montar o pedido com você por aqui.\nOPCOES: Sim, monta pra mim | Quero falar com a equipe',
+    );
+    expect(tirarOJaRespondi('Como eu disse, a entrega sai até 20h.')).toBe('A entrega sai até 20h.');
+    expect(tirarOJaRespondi('Já te expliquei isso. O Ticket não passa aqui.')).toBe('O Ticket não passa aqui.');
+    expect(tirarOJaRespondi('Certo. Como te disse: o Pix vale por 10 minutos.')).toBe('Certo. O Pix vale por 10 minutos.');
+  });
+
+  it('A9: sem a pontuação logo depois, a frase fica; e a resposta que era só a cobrança fica como veio', () => {
+    for (const t of [
+      'Como já disse o entregador, ele chega em 10 minutos.',
+      'Já respondi a sua dúvida sobre o Ticket?',
+      'Já disse à cozinha para caprichar.',
+      'Já falei com a cozinha e o lanche sai em 15 minutos.',
+      'Já respondi isso.',
+    ])
+      expect([t, tirarOJaRespondi(t)]).toEqual([t, t]);
+  });
+
+  it('C2: "acompanha o andamento" é a linha de acompanhar — o link do cardápio não é buscado nem entra', () => {
+    const c2 = 'Pelo link você acompanha o andamento até o entregador chegar.';
+    expect(anunciaLinkDoCardapioSemEndereco(c2)).toBe(false);
+    const cardapio = 'https://app.dmsregem.com/c/loja?u=abc';
+    const acompanhar = 'https://app.dmsregem.com/r/xyz';
+    expect(porOLinkAnunciado(c2, cardapio, null)).toBe(c2);
+    expect(porOLinkAnunciado(c2, cardapio, acompanhar)).toBe(`${c2}\n${acompanhar}`);
+    for (const t of ['Por este link você acompanha a entrega:', 'Pelo link você acompanha o entregador no mapa.', 'Neste link você vê a posição do entregador.'])
+      expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
+    expect(anunciaLinkDoCardapioSemEndereco('Pode montar o pedido por este link 👇')).toBe(true);
+    expect(anunciaLinkDoCardapioSemEndereco('No cardápio, por este link, você acompanha o andamento.')).toBe(true);
   });
 });
 

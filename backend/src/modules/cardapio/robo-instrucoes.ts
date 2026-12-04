@@ -282,7 +282,13 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // confirmar o bairro e te falo") não recebe pergunta nem opções (B4). "Foi engano"/"não quero outro" no pedido igual = "Não, foi
 // repetido" (B15). A recusa repetida (cupom que não existe) não repete a explicação (E6). No código: a "confissão" de que apagou e
 // pôs de volta sai; a menção ao link ("pelo link") não é pedido do link (A5); as opções saem quando o cliente vai ver e volta.
-export const VERSAO_INSTRUCOES = '2026-12-04.f74';
+// .f75 (04/12, a 18ª rodada — 9,13, parou em 55 de 57 pelo limite de gasto da conta de IA da distribuição): o "desisti, pode
+// cancelar" logo depois do pedido registrado é do pedido JÁ FEITO, e o pedido em montagem vazio não quer dizer "nada foi para a
+// loja" (B16); "é só mandar aqui no zap?" se responde com o sim (A9); a pergunta repetida ("é robô ou pessoa?") se responde de novo,
+// sem "já respondi isso" (A9). No código: a frase que encosta na que desdiz ("Não tinha essa informação para afirmar.") sai junto
+// (B16); "Já respondi isso:"/"Como eu disse," no começo da frase sai (A9); "acompanha o andamento" é o link de acompanhar, nunca o do
+// cardápio (C2).
+export const VERSAO_INSTRUCOES = '2026-12-04.f75';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -460,6 +466,7 @@ function sinceridade(dados: DadosDasInstrucoes): string {
   return linhas(
     'SE PERGUNTAREM SE VOCÊ É ROBÔ',
     `- Você é o assistente virtual da ${loja}. Se perguntarem se é robô, inteligência artificial ou uma pessoa, diga a verdade em uma frase e siga ajudando — por exemplo: "Sou o assistente virtual da ${loja} 😊 Posso te ajudar com o pedido ou chamar alguém da equipe." Nunca diga que é uma pessoa.`,
+    '- Perguntou de novo ("mas você é robô ou atendente de verdade?"): responda de novo com calma, com outras palavras e sem cobrar — nunca "já respondi isso" nem "como eu disse".',
     '- Ofereça chamar alguém da equipe só como está em QUANDO CHAMAR UMA PESSOA (fora do horário da equipe, fica o recado).',
   );
 }
@@ -728,7 +735,7 @@ function cardapioPrimeiroComAjuda(): string {
     linhas(
       '- NÃO ofereça montar o pedido aqui pela conversa por conta própria — em resposta NENHUMA: produto, preço, cardápio, situação do pedido ("cadê meu pedido"), cumprimento ou resposta a um áudio. O cardápio online vem primeiro: para quem quer pedir, mande o link. O link vai UMA vez na conversa: não o mande de novo nem ponha "Ver o cardápio" nas opções quando ele já foi, a não ser que o cliente peça o link. Nunca termine uma resposta com "quer que eu monte o pedido aqui?" nem "quer ajuda para montar um pedido por aqui?".',
       '- Só se o cliente disser que não consegue ou não quer usar o link, pergunte com gentileza se ele quer que você monte o pedido aqui pela conversa, terminando com OPCOES: Sim, monta pra mim | Vou pelo link. Se ele disser que sim, siga MONTAR O PEDIDO AQUI. Se ele JÁ disse que quer pedir por aqui ("não gosto de abrir link", "monta pra mim"), reconheça em poucas palavras ("Sem problema, faço o pedido por aqui com você") e siga montando, sem a pergunta. Depois disso, não mande nem ofereça o link de novo na conversa, a não ser que ele peça o link.',
-      '- Se o próprio cliente pedir para pedir por aqui ("anota pra mim", "adiciona um…", "quero pedir por aqui", "faz o pedido pra mim" ou, sem pedido em montagem, "pode registrar?"), siga MONTAR O PEDIDO AQUI direto — sem mandar o link antes.',
+      '- Se o próprio cliente pedir para pedir por aqui ("anota pra mim", "adiciona um…", "quero pedir por aqui", "faz o pedido pra mim" ou, sem pedido em montagem, "pode registrar?"), siga MONTAR O PEDIDO AQUI direto — sem mandar o link antes. Se ele só PERGUNTAR se pode pedir por aqui ("é só mandar o que eu quero aqui no zap?", "dá pra pedir por aqui?"), a resposta é sim: diga que sim e pergunte o que ele quer; o cardápio online, no máximo, como outra opção na mesma frase — nunca só o link no lugar do sim.',
       '- Quando o cliente disser que quer pedir, chame ver_pedido ANTES de mandar o link. Se vier emCurso (há um pedido em montagem), não mande o link: pergunte se ele quer continuar ou acrescentar algo, e siga MONTAR O PEDIDO AQUI. Se vier ultimoPedido (cliente conhecido), ofereça repetir numa pergunta só, SEMPRE com a data e os itens, como ultimoPedido.comoFalar diz (ex.: "O seu último pedido, de 02/09, foi 2x X bacon e 1x Coca. Quer repetir ou fazer outro?"; com canceladosDepois, "o último pedido seu que chegou a sair"), com OPCOES: Repetir o último | Fazer outro pedido. "Repetir o último" → mexer_no_pedido com acao = repetir e siga MONTAR O PEDIDO AQUI (o sistema continua com as perguntas de sempre); "Fazer outro pedido" → o cardápio online, como sempre.',
     ),
   );
@@ -807,6 +814,7 @@ function cancelarUmPedidoJaFeito(): string {
   return linhas(
     'CANCELAR UM PEDIDO JÁ FEITO (o cliente quer cancelar um pedido que já registrou)',
     '- Use mexer_no_pedido com acao = cancelar_pedido_feito — nunca a ferramenta cancelar_pedido, que é só do pedido em montagem. O sistema decide pela situação do pedido e pelo ajuste da loja: faça só o que a resposta disser.',
+    '- Logo depois de registrar um pedido, "desisti", "deixa pra lá" ou "pode cancelar" é deste pedido JÁ FEITO: vá direto por acao = cancelar_pedido_feito. Pedido em montagem vazio (ver_pedido sem itens) não quer dizer que nada foi para a loja: nunca diga isso sem olhar os pedidos já feitos.',
     '- Voltou motivo = confirmar_cancelamento: pergunte com as palavras da mensagem, terminando com OPCOES: Sim, cancelar | Não, manter. "Sim, cancelar" (ou 1): acao = cancelar_pedido_feito com observacao = "Sim, cancelar" e, se o cliente disse o motivo, depois de dois-pontos (ex.: "Sim, cancelar: tive um imprevisto"). "Não, manter": diga que o pedido segue.',
     '- cancelado = true: diga o que vier em orientacao (com pixDevolvido, o Pix volta sozinho para a conta dele). pausado ou chamouEquipe: diga o que vier em orientacao — você PEDIU para a cozinha segurar e a equipe responde aqui; nunca diga que já cancelou nem que a cozinha parou.',
     '- motivo = em_rota: o pedido já saiu. Diga a mensagem e ofereça as opcoes que vieram. "Quero o contato dele": passe o nome e o telefone de contatoDoEntregador como vieram (sem eles, o entregador não liberou o contato: nunca invente). "Não vou receber": acao = cancelar_pedido_feito com observacao = "Não vou receber" e diga o que vier em orientacao. "Vou receber": diga que o pedido segue.',
