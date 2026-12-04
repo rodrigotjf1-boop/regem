@@ -549,6 +549,28 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     pedido igual = "Não, foi repetido"; o cupom insistido sem repetir a explicação e o "usa esse mesmo" sem item.
   - **No código:** a frase que conta que apagou sem querer e já pôs de volta sai (da resposta e da memória); as opções saem quando o
     cliente vai ver e volta; a menção ao link ("pelo link", "no cardápio") não é pedido do link.
+- **18ª rodada (04/12/2026, na .f74, iniciada pelo dono): parou em 55 de 57 — "a conta de IA da distribuição chegou ao limite de
+  gasto" (o limite de gasto da Anthropic na chave do Console; a produção usa a chave da loja e não foi afetada). Nas 55: resolveu
+  54, equipe certa 55, nota 9,13, US$ 0,63.** A7, B4, C16, B15 e o "apaguei sem querer" saíram da lista (0 respostas com "por
+  engano"/"sem querer"). Abaixo de 9: A9 e B10 (6), B16, C2 e E6 (7), A13, B13, C7, D9 e F5 (8); A5 no teto (nota 9). Os defeitos:
+  - **B16:** logo depois do pedido nº 200 registrado, "desisti, pode cancelar" → "Não tem nenhum pedido sendo montado agora, então
+    nada foi para a loja" (o `cancelar_pedido` só olha o pedido em montagem); cancelado o nº 200, sobrou "Não tinha essa informação
+    para afirmar." solto — o `tirarODesdizer` tirou a correção e deixou o rabo dela (ERR-1395, LIC-792).
+  - **A9:** "você é robô ou atendente de verdade?" de novo → "Já respondi isso: …" (seco); e "é só mandar aqui no zap?" recebeu o
+    cardápio no lugar do sim (ERR-1396).
+  - **C2:** "Pelo link você acompanha o andamento até o entregador chegar." saiu com o botão do CARDÁPIO — "acompanha o andamento"
+    não contava como fala de acompanhar e o link do cardápio foi buscado (ERR-1394).
+  - **E6:** "dei uma conferida" era verdade (o `promocoes_da_loja` foi chamado) — a juíza errou. Ficam: B10 (exceção ao mínimo),
+    B13 e F5 (o total e o resumo repetidos — o resumo é o do sistema), D9, A13 e C7 (empatia e "próximo passo"), A5 (a conversa
+    longa da área de entrega bate no teto).
+- **.f75 (04/12/2026, a 18ª rodada; sem migration):**
+  - **Nas instruções:** logo depois de registrar, "desisti/deixa pra lá/pode cancelar" é do pedido JÁ FEITO (`cancelar_pedido_feito`
+    direto) e o pedido em montagem vazio não quer dizer que nada foi para a loja; "é só mandar aqui no zap?" se responde com o sim e
+    "o que você quer?" (o cardápio no máximo como outra opção); a pergunta repetida sobre ser robô se responde de novo, sem "já
+    respondi isso".
+  - **No código:** a frase que só explica uma frase desdita ("não tinha essa informação", "foi um erro meu", "desculpe pela
+    confusão") sai junto dela, na mesma linha ou na seguinte; "Já respondi isso:"/"Como eu disse," no começo da frase sai; "acompanha
+    o andamento/a entrega/o entregador" é fala de acompanhar — o link do cardápio não entra.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
