@@ -27,9 +27,9 @@ descrever('código de entrega pela API oficial (Postgres)', () => {
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
   const enviados: { para: string; texto: string }[] = [];
   const oficial = { enviarTexto: async (_t: string, para: string, texto: string) => void enviados.push({ para, texto }) } as any;
-  // Os opcionais do construtor na ordem: openDelivery, cardapioWeb, ifood, food99, anotaai, gogemAviso, auditoria, oficial.
+  // Os opcionais do construtor na ordem: cardapioWeb, ifood, food99, anotaai, gogemAviso, auditoria, oficial.
   const svc: any = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => true }, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, oficial);
+    undefined, undefined, undefined, undefined, undefined, undefined, oficial);
   const empresas: string[] = [];
   const antes = process.env.OTP_WEBHOOK_URL;
 

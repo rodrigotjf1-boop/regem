@@ -42,7 +42,7 @@ descrever('pedido alterado pela equipe (Postgres real)', () => {
   const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new (DeliveryService as any)(
     db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   ) as DeliveryService;
   const empresas: string[] = [];
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);

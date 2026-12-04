@@ -68,7 +68,7 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
   const beneficio = () => new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new (DeliveryService as any)(
     db, vendas, producao, cashback, beneficio(), eventos, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   ) as DeliveryService;
   const cardapio = new CardapioService(db, vendas, delivery, {} as any, new FidelidadeService(db), cashback, eventos, {} as any);
   // O GATEWAY de mentira (as quatro chamadas que o Pix do adicional faz).

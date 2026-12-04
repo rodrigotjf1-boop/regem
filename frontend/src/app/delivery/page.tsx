@@ -65,7 +65,6 @@ const CANAL_LABEL: Record<string, string> = {
   keeta: 'Keeta',
   rappi: 'Rappi',
   '99food': '99Food',
-  delivery_direto: 'Delivery Direto',
   totem: 'Totem',
   whatsapp: 'WhatsApp',
   manual: 'Manual',
@@ -83,7 +82,6 @@ const CANAL_LOGO: Record<string, string> = {
   anotaai: '/integracoes/anotaai.png',
   '99food': '/integracoes/99food.png',
   cardapio_web: '/integracoes/cardapio-web.png',
-  delivery_direto: '/integracoes/delivery-direto.png',
   rappi: '/integracoes/rappi.jpg',
   keeta: '/integracoes/keeta.png',
 };

@@ -208,8 +208,8 @@ descrever('registro dos envios do pedido (Postgres real)', () => {
     };
     const ok = (corpo = '{}') => new Response(corpo, { status: 200 });
     const post = async (url: string) => (await fetchExterno(url, { method: 'POST', body: '{}' })).ok;
-    const servico = (canais: { od?: any; cw?: any; ifood?: any; food99?: any; anotaai?: any }) =>
-      new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => undefined }, { flashPedidos: () => undefined }, canais.od, canais.cw, canais.ifood, canais.food99, canais.anotaai, undefined) as any;
+    const servico = (canais: { cw?: any; ifood?: any; food99?: any; anotaai?: any }) =>
+      new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => undefined }, { flashPedidos: () => undefined }, canais.cw, canais.ifood, canais.food99, canais.anotaai, undefined) as any;
 
     it('iFood: confirm aceito → "enviado"; pronto recusado → "falhou" com o código e o que o canal disse', async () => {
       const { t, u } = await empresa();
@@ -315,16 +315,17 @@ descrever('registro dos envios do pedido (Postgres real)', () => {
 
     it('o envio que LANÇA não derruba nada (é chamado em segundo plano) e fica como "falhou"', async () => {
       const { t, u } = await empresa();
-      const p = await pedido(t, u, 'open_delivery');
-      const od = {
+      // Antes pelo Open Delivery do Delivery Direto (removido em 04/12/2026); a garantia é do `enviarAoCanal`, a mesma no iFood.
+      const p = await pedido(t, u, 'ifood');
+      const ifood = {
         integracaoDoTenant: async () => ({ id: 'ig' }),
         despachar: async () => {
           throw new Error('sem token');
         },
       };
       rede(() => ok());
-      await expect(servico({ od }).statusBack(t, p, 'dispatch')).resolves.toMatchObject({ resultado: 'falhou' }); // resolve, nunca rejeita
-      expect(await registros(t, p.id)).toMatchObject([{ destino: 'open_delivery', acao: 'dispatch', resultado: 'falhou', motivo: 'sem token' }]);
+      await expect(servico({ ifood }).statusBackIfood(t, p, 'dispatch')).resolves.toMatchObject({ resultado: 'falhou' }); // resolve, nunca rejeita
+      expect(await registros(t, p.id)).toMatchObject([{ destino: 'ifood', acao: 'dispatch', resultado: 'falhou', motivo: 'sem token' }]);
     });
 
     it('pedido de outro canal não chama nem registra (cada envio só cuida do seu canal)', async () => {
@@ -336,7 +337,6 @@ descrever('registro dos envios do pedido (Postgres real)', () => {
       await svc.statusBackAnotaAi(t, p, 'ready');
       await svc.statusBackCw(t, p, 'ready');
       await svc.statusBackFood99(t, p, 'ready');
-      await svc.statusBack(t, p, 'dispatch');
       expect(urls).toEqual([]);
       expect(await registros(t, p.id)).toEqual([]);
     });

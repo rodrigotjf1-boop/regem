@@ -64,7 +64,7 @@ descrever('venda do totem cancelada no Regem → aviso ao GoGeM (Postgres real)'
   const estornos = { estornarPedido: async () => undefined } as any;
   const delivery = new DeliveryService(
     db, vendas, producao, estornos, estornos, eventos, { flashPedidos: () => undefined } as any,
-    undefined, undefined, undefined, undefined, undefined, aviso,
+    undefined, undefined, undefined, undefined, aviso,
   );
 
   const edgeOriginal = process.env.EDGE_MODE;

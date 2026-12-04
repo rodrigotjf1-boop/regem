@@ -34,7 +34,7 @@ descrever('comprovante do cancelamento e quem libera (Postgres real)', () => {
   const beneficio = new Proxy({}, { get: () => async () => undefined }) as any;
   const delivery = new DeliveryService(
     db, vendas, producao, beneficio, beneficio, eventos, { flashPedidos: () => undefined } as any,
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   );
   const env0 = { EDGE_MODE: process.env.EDGE_MODE, CLOUD_API: process.env.CLOUD_API, SYNC_TOKEN: process.env.SYNC_TOKEN };
   const empresas: string[] = [];

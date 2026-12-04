@@ -68,10 +68,10 @@ descrever('INT-R1-44 — iFood: o aceite (CFM) que chega antes de o pedido estar
     const beneficio = new Proxy({}, { get: () => async () => undefined }) as any;
     const s = new (DeliveryService as any)(
       db, vendas, producao, cashback, beneficio, eventos, { flashPedidos: () => undefined },
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     s.logger = log;
-    for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi', 'statusBackOpenDelivery'])
+    for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi'])
       s[k] = async () => undefined;
     return s as DeliveryService;
   }

@@ -37,7 +37,7 @@ const dataHora = (d?: string) =>
 
 const CANAL_LABEL: Record<string, string> = {
   ifood: 'iFood', cardapio: 'Cardápio', cardapio_web: 'Cardápio Web', anotaai: 'Anota Aí',
-  keeta: 'Keeta', rappi: 'Rappi', '99food': '99Food', delivery_direto: 'Delivery Direto',
+  keeta: 'Keeta', rappi: 'Rappi', '99food': '99Food',
   manual: 'Manual', n8n: 'WhatsApp',
 };
 const CANAL_COR: Record<string, string> = {
@@ -49,7 +49,7 @@ const CANAL_COR: Record<string, string> = {
 // (integração conectada) ou tem pedido — ver `gruposVisiveis`.
 const GRUPOS = [
   { key: 'regem', titulo: 'Cardápio Regem', dica: 'pedidos do seu cardápio', icone: '🟡' },
-  { key: 'integrado', titulo: 'Cardápio integrado', dica: 'Anota Aí · Cardápio Web · Delivery Direto · Rappi', icone: '🔗' },
+  { key: 'integrado', titulo: 'Cardápio integrado', dica: 'Anota Aí · Cardápio Web · Rappi', icone: '🔗' },
   { key: 'marketplace', titulo: 'Marketplaces', dica: 'iFood · 99Food · Keeta', icone: '🏬' },
   { key: 'totem', titulo: 'Totem GoGeM', dica: 'pedidos em dinheiro — cobrar no balcão', icone: '🕹️' },
 ] as const;
