@@ -26,6 +26,10 @@
   sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
   gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
   Não pede APK.
+- **Atendente — a avaliação pela API oficial (04/12; sem migration).** A loja de avaliação fala pelo canal da loja real (a Cloud
+  API da Meta) com um número fictício que o transporte nunca envia: todo pedido à Meta do `whatsapp-cloud.service.ts` passa por uma
+  porta única (`pedirAMeta`) que segura o número da avaliação e qualquer pedido de dentro de uma vez dela. Para as outras lojas nada
+  muda. Vai no `.zip` sem efeito na loja (a avaliação roda só na nuvem). **Não pede `.exe` nem APK.**
 - **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
   (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
   A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu
