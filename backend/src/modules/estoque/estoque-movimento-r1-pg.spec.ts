@@ -1,0 +1,122 @@
+import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
+import { Pool, PoolClient } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { EstoqueService } from './estoque.service';
+import { FichasService } from '../fichas/fichas.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// AUDITORIA DO ESTOQUE (prompt único, "Rodada 1", IDs EST-R1-21..50, 04/12/2026) — FRENTE A: o movimento à mão, o histórico e a
+// exclusão do insumo, contra Postgres (TEST_PG_URL), com os números do auditor. Cada teste cria a sua empresa (o banco do CI é
+// dividido entre as specs); todas saem no fim.
+//  EST-R1-21: saldo 10, entrada de 2 com a resposta cortada DEPOIS da gravação e reenviada no mesmo diálogo → 14 em dois lançamentos
+//             (saída: 6). Agora a chave da intenção da gaveta: a repetição igual devolve o 1º; com outro conteúdo, 409 com o gravado.
+//  EST-R1-23: a gaveta aberta em kg, o cadastro trocado para g e a entrada de 2 confirmada → 2 g; a entrada de 10 kg ENTRE a conferência
+//             do histórico e a gravação da troca → 10 g. Agora a troca e o movimento passam pela trava do insumo e o movimento confere a
+//             unidade que a pessoa viu (409 com a de agora).
+//  EST-R1-24: insumo da rede com entradas de 4 na loja A e 7 na B → o histórico de cada loja vinha vazio. Agora pela loja do movimento.
+//  EST-R1-25: 23h30 de 31/12 em Manaus, entrada sem data → 01/01 (o dia de São Paulo). Agora o dia da loja.
+//  EST-R1-29: o ingrediente tirado da ficha "Molho" (exclusão lógica) ainda impedia excluir o insumo sem saldo.
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('estoque-movimento-r1-pg.spec: sem TEST_PG_URL — PULADA');
+jest.setTimeout(120_000);
+
+// Só o relógio (`Date`) é simulado: os temporizadores do pg seguem (a mesma lista da contagem-r6).
+const SO_O_RELOGIO: any[] = [
+  'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback',
+  'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+];
+
+descrever('estoque, prompt único R1, frente A: movimento à mão, histórico e exclusão (Postgres real)', () => {
+  const empresas: string[] = [];
+  let pool: Pool;
+  let db: any;
+  const auditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
+  const eventos = { emit: jest.fn() };
+  const ator = { colaboradorId: undefined, categoria: 'gerente' } as any;
+  const q = (s: string, p: any[] = []) =>
+    repetirNoImpasse(async () => (await pool.query(s, p)).rows, {
+      aoRepetir: (n, e: any) => console.warn(`estoque-movimento-r1: impasse no banco (tentativa ${n}): ${e?.detail ?? e?.message}`),
+    });
+  const estoque = () => new (EstoqueService as any)(db, auditoria, eventos) as EstoqueService;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: URL_PG, max: 6 });
+    db = drizzle(pool, { schema });
+  });
+  afterEach(() => jest.useRealTimers());
+  afterAll(async () => {
+    if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
+    await pool.end();
+  });
+
+  async function empresa(nome = 'Estoque R1-A') {
+    const t = randomUUID();
+    await q(`insert into empresa (id, nome) values ($1, $2)`, [t, `${nome} ${t.slice(0, 6)}`]);
+    empresas.push(t);
+    return t;
+  }
+  const loja = async (t: string, nome: string, fuso: string | null = null) =>
+    (await q(`insert into unidade (tenant_id, nome, timezone) values ($1, $2, coalesce($3, 'America/Sao_Paulo')) returning id`, [t, nome, fuso]))[0].id as string;
+  const insumo = async (t: string, nome: string, unidade = 'kg', unidadeId: string | null = null) =>
+    (await q(`insert into item_estoque (tenant_id, unidade_id, nome, unidade_medida) values ($1, $2, $3, $4) returning id`, [t, unidadeId, nome, unidade]))[0].id as string;
+  const saldo = async (itemId: string, unidadeId: string | null = null) =>
+    Number(
+      (
+        await q(
+          `select coalesce(sum(case tipo when 'entrada' then quantidade when 'saida' then -quantidade else quantidade end), 0)::float8 as s
+             from movimento_estoque where item_id = $1 and ($2::uuid is null or unidade_id = $2::uuid)`,
+          [itemId, unidadeId],
+        )
+      )[0].s,
+    );
+  const movimentos = async (itemId: string) =>
+    q(`select tipo, quantidade::float8 as q, data::text as data from movimento_estoque where item_id = $1 order by created_at`, [itemId]);
+
+  // ── EST-R1-29 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-29: o ingrediente TIRADO da ficha "Molho" não impede excluir o insumo sem saldo; o ingrediente ATIVO ainda impede', async () => {
+    const t = await empresa('Exclusão R1-29');
+    const s = estoque();
+    const fichas = new FichasService(db, auditoria as any);
+    const tomate = await insumo(t, 'Tomate R1-29');
+    const [ficha] = await q(`insert into ficha_tecnica (tenant_id, nome) values ($1, 'Molho') returning id`, [t]);
+    const [ing] = await q(
+      `insert into ficha_ingrediente (tenant_id, ficha_id, item_id, insumo_nome, quantidade) values ($1, $2, $3, 'Tomate R1-29', 0.2) returning id`,
+      [t, ficha.id, tomate],
+    );
+    // ATIVO: impede, dizendo qual ficha (o controle — a regra continua).
+    expect(await s.exclusaoDoItem(t, tomate, null)).toMatchObject({ pode: false, motivos: ['é ingrediente de uma ficha técnica (Molho)'] });
+    // REMOVIDO da ficha (a exclusão lógica do `removeIngrediente`): não impede mais (antes: 409 com "Molho").
+    await fichas.removeIngrediente(t, ing.id);
+    expect((await q(`select deleted_at is not null as removido from ficha_ingrediente where id = $1`, [ing.id]))[0].removido).toBe(true);
+    expect(await s.exclusaoDoItem(t, tomate, null)).toMatchObject({ pode: true, motivos: [] });
+    await expect(s.removerItem(t, tomate, null, ator)).resolves.toEqual({ ok: true });
+  });
+
+  // ── EST-R1-24 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-24: o insumo da REDE com entradas de 4 na loja A e 7 na B — o histórico de cada loja traz a sua (antes: vazio)', async () => {
+    const t = await empresa('Histórico R1-24');
+    const a = await loja(t, 'Loja A');
+    const b = await loja(t, 'Loja B');
+    const s = estoque();
+    const rede = await insumo(t, 'Óleo da rede R1-24', 'litro', null);
+    await s.createMovimento(t, { itemId: rede, tipo: 'entrada', quantidade: 4 } as any, a, ator);
+    await s.createMovimento(t, { itemId: rede, tipo: 'entrada', quantidade: 7 } as any, b, ator);
+    const qtd = (l: any[]) => l.map((m) => Number(m.quantidade)).sort((x, y) => x - y);
+    expect(qtd(await s.listMovimentos(t, rede, a))).toEqual([4]); // antes: []
+    expect(qtd(await s.listMovimentos(t, rede, b))).toEqual([7]); // antes: []
+    expect(qtd(await s.listMovimentos(t, rede, null))).toEqual([4, 7]); // sem filtro (presidente em "todas"): as duas
+    // O exclusivo de A: aparece para A e NÃO para B (a visibilidade do insumo continua conferida).
+    const soDeA = await insumo(t, 'Molho de A R1-24', 'kg', a);
+    await s.createMovimento(t, { itemId: soDeA, tipo: 'entrada', quantidade: 2 } as any, a, ator);
+    expect(qtd(await s.listMovimentos(t, soDeA, a))).toEqual([2]);
+    expect(await s.listMovimentos(t, soDeA, b)).toEqual([]);
+    // Outra empresa não lê (o filtro da empresa continua).
+    const outra = await empresa('Histórico R1-24 outra');
+    expect(await s.listMovimentos(outra, rede, null)).toEqual([]);
+  });
+});

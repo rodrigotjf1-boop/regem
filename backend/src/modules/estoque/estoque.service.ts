@@ -601,9 +601,11 @@ export class EstoqueService {
                                          else m.quantidade end), 0)::float8
            from movimento_estoque m
           where m.tenant_id = ${tenantId} and m.item_id = ${id}) as saldo,
+        -- Só o ingrediente que ainda está na ficha (EST-R1-29 da auditoria do Estoque, 04/12/2026): o tirado da ficha fica com a
+        -- marca de exclusão (o "removeIngrediente", a exclusão que desce para a loja) e impedia excluir o insumo sem saldo ("Molho").
         (select coalesce(array_agg(distinct ft.nome), '{}')
            from ficha_ingrediente fi join ficha_tecnica ft on ft.id = fi.ficha_id
-          where fi.tenant_id = ${tenantId} and fi.item_id = ${id} and ft.deleted_at is null) as fichas,
+          where fi.tenant_id = ${tenantId} and fi.item_id = ${id} and fi.deleted_at is null and ft.deleted_at is null) as fichas,
         (select coalesce(array_agg(distinct p.nome), '{}')
            from produto p
           where p.tenant_id = ${tenantId} and p.item_id = ${id} and p.deleted_at is null) as produtos,
@@ -977,9 +979,16 @@ export class EstoqueService {
         and(
           eq(movimentoEstoque.tenantId, tenantId),
           eq(movimentoEstoque.itemId, itemId),
-          // movimento não tem unidade própria: garante que o item é da unidade atual.
+          // Com a loja: os movimentos DELA, pela loja GRAVADA no movimento (mig 253), de um insumo que ela enxerga — o dela ou o da
+          // rede (EST-R1-24 da auditoria do Estoque, 04/12/2026). Antes o filtro era a loja do INSUMO: o insumo compartilhado (sem
+          // loja, a maioria) vinha com o histórico vazio em toda loja, e o exclusivo trazia também o que fosse de outra.
           atual
-            ? sql`exists (select 1 from item_estoque i where i.id = ${movimentoEstoque.itemId} and i.unidade_id = ${atual})`
+            ? and(
+                eq(movimentoEstoque.unidadeId, atual),
+                sql`exists (select 1 from item_estoque i
+                             where i.id = ${movimentoEstoque.itemId} and i.tenant_id = ${tenantId}
+                               and (i.unidade_id = ${atual} or i.unidade_id is null))`,
+              )
             : undefined,
         ),
       )
