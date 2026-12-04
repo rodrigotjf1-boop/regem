@@ -27,7 +27,9 @@ import {
 } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidade, sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { diaDaLojaDoEstoque, fusoDaLojaDoEstoque } from '../../common/dia-do-estoque';
+import { FUSO_OPERACAO } from '../../common/data';
+import { fusoValido } from '../../common/relogio-no-fuso';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import type { Periodo } from '../../common/periodo';
 import { acharMarca, limparNome } from '../estoque/produto-nome';
@@ -157,7 +159,22 @@ export class ComprasService {
     periodo: Periodo = { inicio: null, fim: null },
     verFinanceiro = true,
   ) {
-    const recebidaNoDia = sql`coalesce((${compraLista.recebidaEm} at time zone 'America/Sao_Paulo')::date, ${compraLista.dataRecebimento}, (${compraLista.createdAt} at time zone 'America/Sao_Paulo')::date)`;
+    // O DIA CIVIL DA LOJA em que o pedido foi recebido (EST-R1-43, auditoria do Estoque, prompt único): era o dia de São Paulo — o
+    // pedido concluído às 03h30 UTC de 01/12 (23h30 de 30/11 em Manaus) saía de novembro e entrava no filtro de dezembro, e a tela
+    // mostrava 01/12. Agora é o fuso GRAVADO da loja do pedido (`unidade.timezone`); o pedido sem loja usa o da loja em uso ou o da
+    // única loja da empresa (`fusoDaLojaDoEstoque`, a régua do estoque — EST-R6-03), senão o da operação. O mesmo dia filtra o
+    // período e vai à tela (`diaRecebida`), que não recalcula no navegador. Os fusos das lojas são lidos antes e conferidos
+    // (`fusoValido`): um fuso inválido gravado numa loja derrubaria a lista inteira com erro do Postgres — ele cai no da reserva.
+    const reserva = await fusoDaLojaDoEstoque(this.db, tenantId, atual);
+    const fusoSemLoja = fusoValido(reserva) ? reserva : FUSO_OPERACAO;
+    const fusosDasLojas: any = await this.db.execute(sql`select id::text as id, timezone from unidade where tenant_id = ${tenantId}`);
+    const casos = ((fusosDasLojas.rows ?? fusosDasLojas) as { id: string; timezone: unknown }[])
+      .filter((u) => fusoValido(u.timezone))
+      .map((u) => sql`when ${u.id}::uuid then ${String(u.timezone)}::text`);
+    const fuso = casos.length
+      ? sql`(case ${compraLista.unidadeId} ${sql.join(casos, sql` `)} else ${fusoSemLoja}::text end)`
+      : sql`${fusoSemLoja}::text`;
+    const recebidaNoDia = sql`coalesce((${compraLista.recebidaEm} at time zone ${fuso})::date, ${compraLista.dataRecebimento}, (${compraLista.createdAt} at time zone ${fuso})::date)`;
     const listas = await this.db
       .select({
         id: compraLista.id,
@@ -165,6 +182,8 @@ export class ComprasService {
         status: compraLista.status,
         dataRecebimento: compraLista.dataRecebimento,
         recebidaEm: compraLista.recebidaEm,
+        // O dia da loja em que chegou (EST-R1-43) — só do pedido recebido; em texto (YYYY-MM-DD), sem passar pelo fuso do Node.
+        diaRecebida: sql<string | null>`case when ${compraLista.status} = 'recebida' and ${compraLista.recebidaEm} is not null then ((${compraLista.recebidaEm} at time zone ${fuso})::date)::text end`,
         createdAt: compraLista.createdAt,
         fornecedorId: compraLista.fornecedorId,
         delegadoId: compraLista.delegadoId,

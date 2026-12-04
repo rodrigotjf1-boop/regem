@@ -87,6 +87,12 @@ try {
     // `min={0}` sem `step="any"` faria o navegador recusar 0,5 kg (o passo padrão é 1): os dois juntos nos três campos.
     assert.equal((form.match(/min=\{0\}\s+step="any"/g) ?? []).length, 3);
   });
+  // EST-R1-43: o dia do pedido recebido é o que o servidor calculou no fuso da loja (`diaRecebida`) — nada de recalcular por São Paulo.
+  caso('EST-R1-43: a aba Recebimento mostra o dia do pedido que o servidor calculou (fuso da loja)', () => {
+    const tela = readFileSync(join(src, 'components', 'estoque', 'recebimento-secao.tsx'), 'utf8');
+    assert.match(tela, /l\.diaRecebida \? String\(l\.diaRecebida\)\.slice\(0, 10\)/);
+    assert.doesNotMatch(tela, /timeZone: 'America\/Sao_Paulo'/);
+  });
   console.log(`check:recebimento — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

@@ -36,11 +36,13 @@ type Linha = {
   bruto: any;
 };
 const ORIGEM = { pedido: 'Pedido', nota: 'Nota avulsa' } as const;
-const diaDe = (instante: string): string => new Date(instante).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
 function dePedido(l: any): Linha {
   const conferido = l.status === 'recebida';
-  const data = conferido && l.recebidaEm ? diaDe(l.recebidaEm) : l.dataRecebimento ? String(l.dataRecebimento).slice(0, 10) : null;
+  // O dia em que chegou é o que o SERVIDOR calculou no fuso da loja do pedido (`diaRecebida`, EST-R1-43, auditoria do Estoque,
+  // prompt único) — o mesmo que filtra o período. Antes a tela recalculava pelo fuso de São Paulo: o pedido recebido às 23h30 de
+  // 30/11 em Manaus aparecia em 01/12 (e no filtro de dezembro).
+  const data = conferido && l.diaRecebida ? String(l.diaRecebida).slice(0, 10) : l.dataRecebimento ? String(l.dataRecebimento).slice(0, 10) : null;
   return {
     chave: `pedido:${l.id}`, tipo: 'pedido', id: l.id, titulo: l.nome,
     fornecedorNome: l.fornecedorNome ?? null, conferenteNome: l.delegadoNome ?? null,
