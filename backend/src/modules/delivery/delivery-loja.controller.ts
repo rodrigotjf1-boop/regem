@@ -36,7 +36,7 @@ export class DeliveryLojaController {
     return this.service.avisoVindoDaLoja(ctx.tenantId, dto);
   }
 
-  // A loja pede que a NUVEM envie ao canal (iFood, 99Food, Anota AI, Cardápio Web, Open Delivery)
+  // A loja pede que a NUVEM envie ao canal (iFood, 99Food, Anota AI, Cardápio Web)
   // o status de um pedido dela — aceito, pronto, saiu, concluído, cancelado. A credencial dos
   // canais fica só na nuvem; sem isto, mudança de status feita no servidor da loja não chegava
   // ao canal. Responde o resultado do envio (a loja grava na linha do tempo dela). 409 = pedido

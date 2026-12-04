@@ -40,8 +40,8 @@ export async function marcarCancelPendente(db: any, integracaoId: string, orderI
 }
 
 // ===== O DESFECHO QUE O CANAL MANDOU ANTES DO PEDIDO (INT-R2-02, auditoria de Integrações, 30/11/2026) =====
-// O Open Delivery (Delivery Direto) e o iFood avisam por eventos, e o CANCELLED/CAN — ou o CON (concluído) do iFood — pode
-// chegar antes do CREATED/PLC do mesmo pedido. Antes o reflexo não achava o pedido, devolvia "ignorado", o aviso era
+// O iFood avisa por eventos, e o CAN — ou o CON (concluído) — pode chegar antes do PLC do mesmo pedido (o Open Delivery
+// do Delivery Direto também usava esta guarda até sair, em 04/12/2026). Antes o reflexo não achava o pedido, devolvia "ignorado", o aviso era
 // confirmado ao canal sem efeito e o pedido criado depois ficava "novo" (com o aceite automático: venda, cozinha e via de um
 // pedido cancelado; e o concluído ficava aberto para sempre). Agora o DESFECHO fica GUARDADO na integração, por pedido
 // (`config.canceladosAntesDoPedido[orderId] = { status, evento, emMs }` — o mesmo mecanismo do pendente acima, gravado no
@@ -131,7 +131,7 @@ export function desfechosAntesDoPedido(db: any, integracaoId: string, agora: () 
 type AplicarDesfecho = (orderId: string, desfecho: DesfechoDoCanal) => Promise<string>;
 
 /**
- * O DESFECHO QUE O CANAL AVISA (o CANCELLED do Open Delivery; o CAN e o CON do iFood) pelo caminho de sempre. Pedido ainda
+ * O DESFECHO QUE O CANAL AVISA (o CAN e o CON do iFood) pelo caminho de sempre. Pedido ainda
  * fora do Regem: GUARDA o desfecho antes de quem chama confirmar ao canal (não gravou → lança: sem ACK, volta) e confere de
  * novo, aplicando o que ficou GUARDADO (o cancelado vence) — o pedido gravado no meio (outra volta, outra instância) recebe o
  * desfecho aqui; senão, o ingresso dele confere a guarda DEPOIS de gravar: um dos dois sempre vê o outro. 'guardado' =

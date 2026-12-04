@@ -604,7 +604,7 @@ descrever('KDS × delivery: cancelamentos, pronto parcial, voltar e perda (Postg
       // Com a auditoria, como no sistema (o `delivery` desta spec nasce sem ela).
       const comAuditoria = new DeliveryService(
         db, vendas, producao, beneficio('cashback'), beneficio('fidelidade'), eventos, { flashPedidos: () => undefined } as any,
-        undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+        undefined, undefined, undefined, undefined, undefined, auditoria,
       );
       const r: any = await comAuditoria.registrarPerdaDepois(l.t, l.gestor, 'gerente', p.id, [{ comandaItemId: lanche.id }], SENHA_GESTOR);
       expect(r).toMatchObject({ ok: true, itens: 1, custo: 2, aviso: '1 item lançado como PERDA em Estoque › Desperdício.' });

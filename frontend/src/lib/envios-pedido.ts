@@ -17,8 +17,6 @@ const CANAL: Record<string, string> = {
   '99food': '99Food',
   anotaai: 'Anota AI',
   cardapio_web: 'Cardápio Web',
-  open_delivery: 'Open Delivery',
-  delivery_direto: 'Delivery Direto',
   rappi: 'Rappi',
   keeta: 'Keeta',
 };

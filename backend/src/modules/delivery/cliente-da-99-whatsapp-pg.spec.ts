@@ -44,7 +44,7 @@ descrever('o cliente da 99 pelo WhatsApp da loja e a posição do entregador (Po
   } as any;
   const qr = { enviar: async (_t: string, numero: string, texto: string) => void saidas.push({ como: 'qr', para: numero, texto }) } as any;
   const svc: any = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => true }, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, oficial, qr);
+    undefined, undefined, undefined, undefined, undefined, undefined, oficial, qr);
   const rotina = new AvisoDa99Processor(db, svc);
   const empresas: string[] = [];
   const antes = { cardapio: process.env.CARDAPIO_PUBLIC_URL, edge: process.env.EDGE_MODE };

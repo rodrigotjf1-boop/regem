@@ -30,8 +30,8 @@ function alias(a: string): SQL {
   return sql.raw(a);
 }
 
-// Tipos de taxa que são GORJETA. Cobre os códigos crus dos 5 canais: 'TIP' (iFood,
-// Open Delivery), 'total_tip_money' (99food), 'waiter_tip' (Anota Aí) e os em pt-BR.
+// Tipos de taxa que são GORJETA. Cobre os códigos crus dos canais: 'TIP' (iFood),
+// 'total_tip_money' (99food), 'waiter_tip' (Anota Aí) e os em pt-BR.
 // Ancorado em `_`/início/fim para não pegar 'meal_top_up_price' e afins por acidente.
 const RE_GORJETA = String.raw`(^|_)tips?(_|$)|gorjeta`;
 
