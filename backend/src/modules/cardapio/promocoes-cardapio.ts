@@ -136,22 +136,29 @@ export async function escolhaNoCheckout(
   const telefone = telefoneCadastro(p.telefone);
   const chave = chaveTelefone(telefone);
   if (!telefone || !chave) return 'sem_telefone';
-  const s = await situacao(db, p.tenantId, chave, p.clienteId);
   const texto = frasesPromocoes(p.lojaNome).frase;
-  if (p.marcada) {
-    if (s.fora) return 'continua_fora';
-    if (s.ultima === 'aceite') return 'ja_respondido';
-    await registrarEvento(db, { tenantId: p.tenantId, telefone, clienteId: p.clienteId, origem: 'cardapio_checkout_marcada', texto }, 'aceite');
-    return 'aceite';
-  }
-  if (s.fora) return 'ja_respondido';
-  await registrarSaida(
-    db,
-    { tenantId: p.tenantId, telefone, clienteId: p.clienteId, origem: 'cardapio_checkout', texto, motivo: 'cardapio_checkout' },
-    'recusa',
-  );
-  await marcarCadastros(db, p.tenantId, chave, p.clienteId, true);
-  return 'recusa';
+  // UM checkout de cada vez por empresa e número (PROMO-R1-25, V24): dois primeiros pedidos juntos do mesmo telefone liam
+  // "nunca respondeu" e gravavam DOIS aceites no histórico. A conferência e a gravação vão numa transação com a trava da
+  // empresa + número (a chave junta as formas do mesmo telefone); o segundo espera e já vê o aceite do primeiro. O SAIR do
+  // WhatsApp e o VOLTAR/desligar do Perfil não passam por aqui: continuam gravando cada pedido, como antes.
+  return db.transaction(async (tx: any): Promise<ResultadoCheckout> => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`promocoes-checkout:${p.tenantId}`}), hashtext(${chave}))`);
+    const s = await situacao(tx, p.tenantId, chave, p.clienteId);
+    if (p.marcada) {
+      if (s.fora) return 'continua_fora';
+      if (s.ultima === 'aceite') return 'ja_respondido';
+      await registrarEvento(tx, { tenantId: p.tenantId, telefone, clienteId: p.clienteId, origem: 'cardapio_checkout_marcada', texto }, 'aceite');
+      return 'aceite';
+    }
+    if (s.fora) return 'ja_respondido';
+    await registrarSaida(
+      tx,
+      { tenantId: p.tenantId, telefone, clienteId: p.clienteId, origem: 'cardapio_checkout', texto, motivo: 'cardapio_checkout' },
+      'recusa',
+    );
+    await marcarCadastros(tx, p.tenantId, chave, p.clienteId, true);
+    return 'recusa';
+  });
 }
 
 /** O bloco "Promoções pelo WhatsApp" do Perfil: `null` = a loja não faz campanha (não aparece). */
