@@ -146,6 +146,8 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 6px;line-height:1.2}
 .menu-linha{position:absolute;z-index:20;min-width:230px;max-width:calc(100% - 20px);background:var(--f-card);color:var(--f-ink);border:1px solid var(--f-line);border-radius:10px;padding:5px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
 .menu-linha button,.menu-ctx button{display:flex;width:100%;align-items:center;gap:8px;border:none;background:transparent;text-align:left;padding:8px 10px;border-radius:7px;font-size:13.5px}
 .menu-linha button:hover,.menu-ctx button:hover,.menu-linha button:focus-visible,.menu-ctx button:focus-visible{background:var(--f-hover)}
+.menu-linha button:disabled{color:var(--f-ink2);cursor:default;font-style:italic}
+.menu-linha button:disabled:hover{background:transparent}
 .menu-linha .perigo{color:var(--f-crit)}
 .menu-linha hr,.menu-ctx hr{border:none;border-top:1px solid var(--f-line);margin:4px 2px}
 .menu-linha .nota{font-size:12px;color:var(--f-ink2);padding:4px 10px 6px}
@@ -222,6 +224,9 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
     Windows. Mostra todos os aparelhos ligados ao servidor e se cada um está conectado agora. Por ele você gera o código
     para parear, revoga ou reativa um aparelho, sem precisar reinstalar nada. Clique no ícone <b>R</b> da barra lá embaixo, ou
     use o botão direito nele.</p>
+  <p class="intro"><b>Versão 2 (04/12/2026, a aprovar):</b> pelo <b>⋯</b> de cada aparelho, <b>recarregar a tela</b> do KDS e da
+    TV de senhas, <b>reiniciar a estação de impressão</b> e, em "Este computador", <b>reiniciar a impressão do servidor</b>. Na TV
+    box, <b>desligar e ligar</b> fica para a fase 3. Use "Depois de recarregar" para ver quando o aparelho volta e quando não volta.</p>
 
   <div class="controles" role="group" aria-label="Controles do protótipo">
     <div class="controle" role="group" aria-label="Situação simulada">
@@ -236,6 +241,11 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
       <span>Windows:</span>
       <button class="seg" data-tema="escuro" aria-pressed="true">Escuro</button>
       <button class="seg" data-tema="claro" aria-pressed="false">Claro</button>
+    </div>
+    <div class="controle" role="group" aria-label="Depois de recarregar ou reiniciar">
+      <span>Depois de recarregar:</span>
+      <button class="seg" data-volta="sim" aria-pressed="true">O aparelho volta</button>
+      <button class="seg" data-volta="nao" aria-pressed="false">Não volta</button>
     </div>
     <button class="btn-sec" id="simular-aviso" type="button">Simular aviso do Windows</button>
   </div>
@@ -306,6 +316,76 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
     </div>
   </section>
 
+  <section class="secao" aria-labelledby="v2-tit">
+    <h2 id="v2-tit">Versão 2 (04/12) — reiniciar pelo ícone · a aprovar</h2>
+    <p>Pedido do dono: "enviar um comando para reiniciar o KDS e outros equipamentos que dê para reiniciar". A recomendada de cada
+      decisão é a que o protótipo já mostra.</p>
+    <div class="cartoes tres">
+      <div class="cartao">
+        <h3>RA-1 · KDS e TV de senhas: recarregar a tela</h3>
+        <ul>
+          <li>A ordem vai pela conexão que a tela já tem com o servidor; a tela fecha e abre de novo, e os pedidos (ou as senhas) voltam do servidor.</li>
+          <li><b>Só com o aparelho conectado agora.</b> Sem sinal, no lugar da opção aparece o motivo — a ordem não fica guardada para depois.</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>RA-2 · Estação de impressão: reiniciar o programa</h3>
+        <ul>
+          <li>A ordem vai na resposta da próxima batida da estação (até 1 minuto). O programa para e o Windows o religa sozinho.</li>
+          <li>As vias que estavam na fila saem quando ela voltar: nada se perde (a reserva de cada via já é conferida no servidor).</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>RA-3 · A impressão do próprio servidor</h3>
+        <ul>
+          <li>"Reiniciar a impressão deste servidor…" em "Este computador": o <b>mesmo</b> reinício que o Mister já faz, sem nada novo no Windows.</li>
+          <li>Reiniciar os outros serviços ou o computador segue fora (pede administrador).</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>RA-4 · TV box: desligar e ligar (fase 3)</h3>
+        <ul>
+          <li>Para quando recarregar não resolve (o Chromium travou, a caixa esquentou). Pede um programa pequeno em cada TV box, posto pelo kit de instalação.</li>
+          <li>Até a fase 3, a opção não aparece no produto (aqui aparece marcada para você ver).</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>RA-5 · Caixa, garçom, totem e ponto ficam de fora</h3>
+        <ul>
+          <li>Podem estar no meio de uma venda, de um pagamento no cartão ou de uma marcação de ponto: recarregar perderia o que está na tela.</li>
+          <li>No caixa e no garçom, o menu diz por quê.</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>RA-6 · Confirmar e ver o resultado</h3>
+        <ul>
+          <li>Sempre com confirmação. Depois, a linha mostra "recarregando…" e o ícone espera o aparelho voltar: "voltou às HH:MM" ou "não voltou" (KDS e TV em 30 s, estação em 90 s), com o que conferir.</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>RA-7 · Uma ordem por vez em cada aparelho</h3>
+        <ul>
+          <li>Enquanto espera voltar, a opção fica apagada ("esperando voltar"). Dois cliques, ou o ícone e a tela Equipamentos ao mesmo tempo, mandam uma ordem só.</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>RA-8 · Também em Configurações › Equipamentos</h3>
+        <ul>
+          <li>O mesmo "Recarregar a tela" e "Reiniciar a estação" no menu de cada aparelho da tela Equipamentos — para o gerente fazer de qualquer PC da loja, com o login dele.</li>
+          <li>Pelo ícone é livre (D1); pela tela, só presidente e gerente.</li>
+        </ul>
+      </div>
+      <div class="cartao">
+        <h3>Auditoria e fases</h3>
+        <ul>
+          <li>Cada ordem fica na auditoria como as outras ações do ícone (D1): quem, de onde, o aparelho e o resultado.</li>
+          <li><b>R1</b> — servidor, telas do KDS e da TV, estação e Equipamentos: vai no <b>.zip</b>, sem migration.</li>
+          <li><b>R2</b> — o ícone: vai no próximo <b>.exe</b> (1.30.18). <b>R3</b> — TV box.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
   <section class="secao" aria-labelledby="como-tit">
     <h2 id="como-tit">Como fica cada aparelho</h2>
     <p>O que o ícone mostra e o que dá para fazer, pelas regras que já existem no servidor.</p>
@@ -314,14 +394,14 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
         <caption class="sr-only">Aparelho, como o servidor sabe que está conectado e as ações pelo ícone</caption>
         <thead><tr><th scope="col">Aparelho</th><th scope="col">Conectado agora?</th><th scope="col">Versão</th><th scope="col">Pelo ícone</th></tr></thead>
         <tbody>
-          <tr><td data-r="Aparelho">Caixa (PDV)</td><td data-r="Conectado agora?">Sim — ele avisa a cada 30 s; "fora" depois de 3 min</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">gerar código · revogar · reativar</td></tr>
-          <tr><td data-r="Aparelho">App do garçom</td><td data-r="Conectado agora?">Sim — igual ao caixa</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">gerar código · revogar · reativar</td></tr>
-          <tr><td data-r="Aparelho">Estação de impressão</td><td data-r="Conectado agora?">Sim — avisa a cada 60 s, com o estado de cada impressora</td><td data-r="Versão">instalada no PC</td><td data-r="Pelo ícone">gerar código · revogar · reativar</td></tr>
-          <tr><td data-r="Aparelho">KDS <span class="selo-novo">novo</span></td><td data-r="Conectado agora?">Passa a saber pela conexão (D2)</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">revogar · reativar</td></tr>
-          <tr><td data-r="Aparelho">TV de senhas <span class="selo-novo">novo</span></td><td data-r="Conectado agora?">Passa a saber pela conexão (D2)</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">gerar código · revogar · reativar</td></tr>
-          <tr><td data-r="Aparelho">Totem <span class="selo-novo">novo</span></td><td data-r="Conectado agora?">Passa a saber pela última chamada (D2); mostra quantos estão em uso</td><td data-r="Versão">não informa (é outro aplicativo)</td><td data-r="Pelo ícone">revogar · reativar</td></tr>
+          <tr><td data-r="Aparelho">Caixa (PDV)</td><td data-r="Conectado agora?">Sim — ele avisa a cada 30 s; "fora" depois de 3 min</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">gerar código · revogar · reativar · <i>não recarrega (RA-5)</i></td></tr>
+          <tr><td data-r="Aparelho">App do garçom</td><td data-r="Conectado agora?">Sim — igual ao caixa</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">gerar código · revogar · reativar · <i>não recarrega (RA-5)</i></td></tr>
+          <tr><td data-r="Aparelho">Estação de impressão</td><td data-r="Conectado agora?">Sim — avisa a cada 60 s, com o estado de cada impressora</td><td data-r="Versão">instalada no PC</td><td data-r="Pelo ícone">gerar código · revogar · reativar · <b>reiniciar a estação</b> <span class="selo-novo">v2</span></td></tr>
+          <tr><td data-r="Aparelho">KDS <span class="selo-novo">novo</span></td><td data-r="Conectado agora?">Passa a saber pela conexão (D2)</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">revogar · reativar · <b>recarregar a tela</b> <span class="selo-novo">v2</span> · desligar e ligar a TV box (fase 3)</td></tr>
+          <tr><td data-r="Aparelho">TV de senhas <span class="selo-novo">novo</span></td><td data-r="Conectado agora?">Passa a saber pela conexão (D2)</td><td data-r="Versão">da tela aberta</td><td data-r="Pelo ícone">gerar código · revogar · reativar · <b>recarregar a tela</b> <span class="selo-novo">v2</span></td></tr>
+          <tr><td data-r="Aparelho">Totem <span class="selo-novo">novo</span></td><td data-r="Conectado agora?">Passa a saber pela última chamada (D2); mostra quantos estão em uso</td><td data-r="Versão">não informa (é outro aplicativo)</td><td data-r="Pelo ícone">revogar · reativar · <i>não recarrega (RA-5)</i></td></tr>
           <tr><td data-r="Aparelho">Terminal de ponto · ponto de baixa</td><td data-r="Conectado agora?">Não informa — entram com login de pessoa</td><td data-r="Versão">não informa</td><td data-r="Pelo ícone">revogar · reativar</td></tr>
-          <tr><td data-r="Aparelho">O próprio servidor</td><td data-r="Conectado agora?">Sim — os 5 serviços do Windows e a última sincronização com a nuvem</td><td data-r="Versão">instalada nele</td><td data-r="Pelo ícone">ver; reiniciar fica de fora (precisa de administrador)</td></tr>
+          <tr><td data-r="Aparelho">O próprio servidor</td><td data-r="Conectado agora?">Sim — os 5 serviços do Windows e a última sincronização com a nuvem</td><td data-r="Versão">instalada nele</td><td data-r="Pelo ícone">ver · <b>reiniciar a impressão</b> <span class="selo-novo">v2</span>; reiniciar o computador fica de fora (precisa de administrador)</td></tr>
         </tbody>
       </table>
     </div>
@@ -359,7 +439,8 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
   var pastilha = document.getElementById('pastilha');
   var trayRotulo = document.getElementById('tray-rotulo');
 
-  var estado = { cenario: 'normal', painel: false, menuCtx: false, aviso: false, filtro: 'todos', busca: '', fechados: {}, pilha: [] };
+  var estado = { cenario: 'normal', painel: false, menuCtx: false, aviso: false, filtro: 'todos', busca: '', fechados: {}, pilha: [],
+    reinicio: {}, volta: 'sim' };
 
   // ---------- Dados simulados (nomes genéricos) ----------
   var ONDE = {
@@ -370,6 +451,14 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
   };
   var COM_CODIGO = { pdv: 1, salao: 1, estacao_impressao: 1, tela_senhas: 1 };
   var VOLTA_COM_CODIGO = COM_CODIGO;
+  // Versão 2 (04/12/2026): o que dá para recarregar ou reiniciar pelo ícone. KDS e TV pelo tempo real (só conectados);
+  // a estação pela batida dela (até 1 min). Caixa e garçom ficam de fora (podem estar no meio de uma venda).
+  var REINICIO = {
+    kds: { rotulo: 'Recarregar a tela', fazendo: 'recarregando a tela…', botao: 'Recarregar', espera: 'em alguns segundos' },
+    tela_senhas: { rotulo: 'Recarregar a tela', fazendo: 'recarregando a tela…', botao: 'Recarregar', espera: 'em alguns segundos' },
+    estacao_impressao: { rotulo: 'Reiniciar a estação', fazendo: 'reiniciando a estação… a ordem chega na próxima batida (até 1 min)', botao: 'Reiniciar', espera: 'em até 1 minuto' }
+  };
+  function hhmm(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 
   function dadosBase() {
     return {
@@ -386,7 +475,7 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
             impressoras: [['Caixa delivery', 'ok', 'pronta'], ['Cozinha', 'ok', 'pronta']] } ] },
         { id: 'kds', nome: 'KDS (telas da cozinha)', novo: true, itens: [
           { id: 'k1', tipo: 'kds', nome: 'KDS chapa', estado: 'ok', linha: 'conectado agora', versao: '1.30.9', onde: 'tela' },
-          { id: 'k2', tipo: 'kds', nome: 'KDS montagem', estado: 'ok', linha: 'conectado agora', versao: '1.30.9', onde: 'tela' } ] },
+          { id: 'k2', tipo: 'kds', nome: 'KDS montagem', estado: 'ok', linha: 'conectado agora · TV box', versao: '1.30.9', onde: 'tela', tvbox: true } ] },
         { id: 'tela', nome: 'TV de senhas', novo: true, itens: [
           { id: 't1', tipo: 'tela_senhas', nome: 'TV do balcão', estado: 'ok', linha: 'conectada agora', versao: '1.30.9', onde: 'tela' } ] },
         { id: 'totem', nome: 'Totens', novo: true, contaTotem: true, itens: [
@@ -416,6 +505,14 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
       d.grupos = [];
       d.servidor.nuvem = 'sincronizado há 8 s';
     }
+    // Versão 2: o andamento do recarregar/reiniciar de cada aparelho (no protótipo, só nesta página).
+    todosItens(d).forEach(function (i) {
+      var r = estado.reinicio[i.id];
+      if (!r) return;
+      if (r.fase === 'fazendo') { i.estado = 'sem'; i.linha = REINICIO[i.tipo].fazendo; i.reiniciando = true; }
+      else if (r.fase === 'voltou') { i.estado = 'ok'; i.linha = 'conectado agora · voltou às ' + r.hora; }
+      else if (r.fase === 'naovoltou') { i.estado = 'fora'; i.linha = 'não voltou depois de ' + (i.tipo === 'estacao_impressao' ? 'reiniciar' : 'recarregar') + ' (' + r.hora + ') · confira o aparelho'; }
+    });
     return d;
   }
 
@@ -504,6 +601,8 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
     if (aberto) {
       h += '<div class="servicos" id="lista-servicos">';
       sv.servicos.forEach(function (x) { h += '<span class="servico"><i class="bol b-' + (x[1] === 'ok' ? 'ok' : 'crit') + '" style="margin:0" aria-hidden="true"></i>' + esc(x[0]) + '<span class="sr-only">: ' + (x[1] === 'ok' ? 'rodando' : 'parado') + '</span></span>'; });
+      // Versão 2: o mesmo reinício que o Mister já faz (comando-reiniciar-impressao.mjs), agora também pelo ícone.
+      h += '<button class="btn-s" type="button" data-acao="reiniciar-impressao" style="flex:1 0 100%;margin-top:2px;text-align:left">Reiniciar a impressão deste servidor…</button>';
       h += '</div>';
     }
     return h + '</div>';
@@ -593,6 +692,16 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
     } else {
       if (COM_CODIGO[i.tipo]) h += '<button role="menuitem" type="button" data-dlg="codigo">Gerar código para parear…</button>';
       else h += '<div class="nota">' + (i.tipo === 'kds' ? 'O KDS entra pelo endereço com a chave dele, sem código.' : i.tipo === 'totem' ? 'O totem é ligado pela distribuição Regem, sem código.' : 'Entra com o login de quem usa, sem código.') + '</div>';
+      // Versão 2: recarregar / reiniciar — só com o aparelho conectado (a ordem não chega a quem está sem sinal).
+      var re = REINICIO[i.tipo];
+      if (re) {
+        if (i.reiniciando) h += '<button role="menuitem" type="button" disabled aria-disabled="true">' + re.rotulo + ' — esperando voltar</button>';
+        else if (i.estado === 'ok') h += '<button role="menuitem" type="button" data-dlg="reiniciar">' + re.rotulo + '…</button>';
+        else h += '<div class="nota">' + re.rotulo + ': sem sinal agora, a ordem não chega. Confira a energia e a rede no próprio aparelho.</div>';
+        if (i.tvbox) h += '<button role="menuitem" type="button" data-dlg="religar">Desligar e ligar a TV box… <span class="selo-novo">fase 3</span></button>';
+      } else if (i.tipo === 'pdv' || i.tipo === 'salao') {
+        h += '<div class="nota">' + (i.tipo === 'pdv' ? 'O caixa' : 'O app do garçom') + ' não recarrega por aqui: pode estar no meio de uma venda. Recarregue no próprio aparelho.</div>';
+      }
       h += '<button role="menuitem" type="button" data-acao="abrir-equip">Abrir em Equipamentos</button><hr>';
       h += '<button role="menuitem" type="button" class="perigo" data-dlg="revogar">Revogar…</button>';
     }
@@ -663,9 +772,23 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
         'Dá para desfazer em até 30 dias por "Reativar"' + (VOLTA_COM_CODIGO[i.tipo] ? ', com um código novo para parear de novo.' : '.') + '</div>';
     } else if (dl.tipo === 'reativar') {
       h += '<h3 id="d-h">Reativar "' + esc(i.nome) + '"?</h3><p>' + (VOLTA_COM_CODIGO[i.tipo] ? 'Ele volta com um código novo (15 minutos) para parear de novo.' : 'Ele volta a funcionar na hora.') + '</p>';
+    } else if (dl.tipo === 'reiniciar' && i.tipo === 'estacao_impressao') {
+      h += '<h3 id="d-h">Reiniciar a estação "' + esc(i.nome) + '"?</h3><p>O programa da estação para e volta sozinho naquele PC. A ordem chega na ' +
+        'próxima batida dela (até 1 minuto). O que estava na fila sai quando ela voltar — nada se perde.</p>';
+    } else if (dl.tipo === 'reiniciar') {
+      h += '<h3 id="d-h">Recarregar a tela de "' + esc(i.nome) + '"?</h3><p>A tela fecha e abre de novo sozinha em alguns segundos, ' +
+        (i.tipo === 'kds' ? 'e os pedidos voltam do servidor' : 'e as senhas voltam do servidor') + ' — ninguém perde nada. Use quando ela travar ou parar de atualizar.</p>';
+    } else if (dl.tipo === 'religar') {
+      h += '<h3 id="d-h">Desligar e ligar a TV box "' + esc(i.nome) + '"?</h3><p>Ela reinicia como se fosse tirada da tomada e volta no KDS ' +
+        'em cerca de 1 minuto. Use quando recarregar a tela não resolver.</p><p style="font-size:12.5px"><b>Fase 3:</b> pede um programa novo em ' +
+        'cada TV box, posto pelo kit de instalação. Até lá, a opção não aparece.</p>';
+    } else if (dl.tipo === 'impressao') {
+      h += '<h3 id="d-h">Reiniciar a impressão deste servidor?</h3><p>O serviço de impressão do servidor para e volta sozinho (o mesmo ' +
+        'reinício que o Mister faz). As vias que estavam na fila saem quando ele voltar.</p>';
     }
     h += '<p style="font-size:12.5px">Fica na auditoria como feito pelo ícone do servidor, com este computador e o usuário do Windows.</p>';
-    var rot = dl.tipo === 'revogar' ? 'Revogar' : 'Reativar';
+    var rot = { revogar: 'Revogar', reativar: 'Reativar', religar: 'Desligar e ligar', impressao: 'Reiniciar' }[dl.tipo] ||
+      (dl.tipo === 'reiniciar' ? REINICIO[i.tipo].botao : 'Confirmar');
     h += '</div><div class="d-acoes"><button class="btn-s" type="button" data-acao="fechar-dlg">Cancelar</button>' +
       '<button class="' + (dl.tipo === 'revogar' ? 'btn-perigo' : 'btn-p') + '" type="button" id="d-confirmar" data-acao="confirmar-dlg">' + rot + '</button></div></div></div>';
     return h;
@@ -702,10 +825,36 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
       contagem = setInterval(function () { var v = document.getElementById('validade'); if (v && estado.dialogo) v.textContent = textoValidade(estado.dialogo); }, 1000);
       return;
     }
-    var nome = dl.item.nome, tipo = dl.tipo;
+    var nome = dl.item ? dl.item.nome : '', tipo = dl.tipo;
     estado.dialogo = null; fecharCamada('dialogo', true);
+    if (tipo === 'reiniciar') { iniciarReinicio(dl.item); return; }
+    if (tipo === 'religar') { render(); toastSimples('Fase 3: no produto, a TV box reinicia e volta no KDS em cerca de 1 minuto.'); return; }
+    if (tipo === 'impressao') {
+      render(); toastSimples('Reiniciando a impressão do servidor…');
+      setTimeout(function () { toastSimples(estado.volta === 'sim' ? 'A impressão do servidor voltou às ' + hhmm(new Date()) + '. As vias da fila estão saindo.' : 'A impressão do servidor não voltou em 1 minuto. Reinicie este computador; se continuar, fale com o suporte do Regem.'); }, 2500);
+      return;
+    }
     render();
     toastSimples(tipo === 'revogar' ? '"' + nome + '" foi revogado. Ficou na auditoria.' : '"' + nome + '" voltou a funcionar.');
+  }
+
+  // Versão 2: a ordem vai; o ícone espera o aparelho voltar (nova conexão do KDS/TV, nova batida da estação) e diz o
+  // resultado. No produto: KDS/TV até 30 s, estação até 90 s; aqui o tempo é encurtado.
+  function iniciarReinicio(item) {
+    var id = item.id, nome = item.nome, est = item.tipo === 'estacao_impressao';
+    estado.reinicio[id] = { fase: 'fazendo' };
+    render();
+    toastSimples((est ? 'Ordem enviada: a estação "' : 'Ordem enviada: a tela de "') + nome + (est ? '" reinicia na próxima batida.' : '" está recarregando.'));
+    setTimeout(function () {
+      var agora = hhmm(new Date());
+      if (estado.volta === 'sim') {
+        estado.reinicio[id] = { fase: 'voltou', hora: agora };
+        render(); toastSimples('"' + nome + '" voltou às ' + agora + '.');
+      } else {
+        estado.reinicio[id] = { fase: 'naovoltou', hora: agora };
+        render(); toastSimples('"' + nome + '" não voltou em ' + (est ? '90 segundos' : '30 segundos') + '. Confira se o aparelho está ligado e na rede.');
+      }
+    }, est ? 4500 : 3000);
   }
 
   function toastSimples(texto) {
@@ -737,6 +886,7 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
         else if (a === 'servicos') { estado.servicosAbertos = !estado.servicosAbertos; render(); var v = document.querySelector('[data-acao="servicos"]'); if (v) v.focus(); }
         else if (a === 'fechar-dlg' || a === 'fundo') { pararContagem(); estado.dialogo = null; fecharCamada('dialogo'); }
         else if (a === 'confirmar-dlg') confirmarDialogo();
+        else if (a === 'reiniciar-impressao') abrirDialogo('impressao', null);
       });
     });
     camadas.querySelectorAll('[data-filtro]').forEach(function (el) {
@@ -820,6 +970,12 @@ th{font-family:var(--display);font-size:12.5px;color:var(--ink-2);background:#F7
     b.addEventListener('click', function () {
       mesa.setAttribute('data-win', b.getAttribute('data-tema'));
       document.querySelectorAll('[data-tema]').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+    });
+  });
+  document.querySelectorAll('[data-volta]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      estado.volta = b.getAttribute('data-volta');
+      document.querySelectorAll('[data-volta]').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
     });
   });
   document.getElementById('simular-aviso').addEventListener('click', function () {
