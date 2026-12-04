@@ -316,8 +316,12 @@ function escolhaNoFim(texto: string): { n: string; trecho: string } | null {
   const quem = '(?:vou de|vou na|vou no|vou com [ao]|quero [ao]|fico com [ao]|escolho [ao]|pode ser [ao]|prefiro [ao]|[ao])';
   // + o número SOZINHO depois do fim de uma frase ("Vou ver o cardápio então. 1" — A8 da 10ª rodada, 03/12/2026); depois de
   // vírgula não ("um x-bacon, 2" pode ser a quantidade).
+  // A forma de escolher pode vir com a cortesia DEPOIS do número ("Número 4 então", "a 2 por favor", "opção 1, meu filho" — F3 da 13ª
+  // rodada, 03/12/2026: o "Número 4 então" virou a busca de um lanche "Número 4"). Só nas formas de escolher, não no número solto.
+  const cortesiaDepois =
+    '(?:[\\s,]+(?:entao|mesmo|ai|ne|viu|ta|por favor|por gentileza|pfv|pf|obrigad[oa]|obg|valeu|meu filho|minha filha|moc[oa]|amig[oa]|querid[oa]|senhora?))*';
   const m =
-    new RegExp(`(?:^|[^a-z0-9])(?:(?:${quem}\\s+)?(?:opcao|numero)|${quem})\\s*(\\d{1,2})$`).exec(t) ??
+    new RegExp(`(?:^|[^a-z0-9])(?:(?:${quem}\\s+)?(?:opcao|numero)|${quem})\\s*(\\d{1,2})${cortesiaDepois}$`).exec(t) ??
     /[.!?\n]\s*(\d{1,2})$/.exec(t);
   if (!m) return null;
   const frases = texto.trim().split(/[.!?\n]+/).map((s) => s.trim()).filter(Boolean);

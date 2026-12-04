@@ -79,16 +79,23 @@ const CONFIRMACOES = new Set(
     'pode', 'pode sim', 'pode registrar', 'pode confirmar', 'pode mandar', 'pode fazer', 'pode fechar', 'pode seguir',
     'confirmo', 'confirma', 'confirmar', 'confirmado', 'confirmadissimo',
     'isso', 'isso mesmo', 'isso ai', 'exato', 'certo', 'certinho', 'correto', 'ta certo', 'esta certo', 'tudo certo', 'ta tudo certo', 'esta tudo certo', 'tudo certinho',
-    'ok', 'okay', 'blz', 'beleza', 'fechado', 'fechou', 'perfeito', 'show', 'positivo', 'yes',
+    // "tá certinho" e "tá bom" (a 13ª rodada da avaliação, 03/12/2026 — F3: "Ah meu filho, tá certinho sim. Pode registrar." não registrou).
+    'ta certinho', 'esta certinho', 'ta tudo certinho', 'esta tudo certinho', 'ta bom', 'esta bom', 'ta otimo', 'ta perfeito', 'tudo ok',
+    'ok', 'okay', 'blz', 'beleza', 'fechado', 'fechou', 'perfeito', 'show', 'positivo', 'yes', 'aham', 'uhum',
   ].map(normalizarResposta),
 );
 // A cortesia e o jeito de chamar quem atende (a 5ª rodada da avaliação, 03/12/2026 — F3: o cliente idoso mandou "Pode registrar meu
-// filho" três vezes e o pedido não saiu; "já falei" também é só a impaciência em volta do sim).
+// filho" três vezes e o pedido não saiu; "já falei" também é só a impaciência em volta do sim). A interjeição do começo ("ah", "opa",
+// "oi") também (a 13ª rodada, F3 de novo).
 const CORTESIA = new Set([
   'por', 'favor', 'pfv', 'pf', 'pfvr', 'obrigado', 'obrigada', 'obg', 'brigado', 'valeu', 'vlw', 'entao', 'ja', 'agora',
   'moco', 'moca', 'amigo', 'amiga', 'meu', 'minha', 'filho', 'filha', 'querido', 'querida', 'senhor', 'senhora', 'dona',
   'amor', 'flor', 'parceiro', 'parceira', 'mano', 'irmao', 'chefe', 'patrao', 'falei', 'viu',
+  'ah', 'ahh', 'aah', 'oh', 'opa', 'oi', 'ola',
 ]);
+/** Até quantas palavras a mensagem inteira (com a cortesia) e o que sobra dela (sem a cortesia) podem ter. */
+const PALAVRAS_DA_MENSAGEM = 14;
+const PALAVRAS_SEM_CORTESIA = 8;
 /** O maior número de palavras de uma confirmação conhecida (para juntar as seguidas). */
 const PALAVRAS_DA_MAIOR = Math.max(...[...CONFIRMACOES].map((c) => c.split(' ').length));
 
@@ -112,12 +119,15 @@ function soConfirmacoes(palavras: readonly string[]): boolean {
 /**
  * A mensagem do cliente confirma o resumo para conferir? Só texto (o botão chega como texto); a cortesia em volta é
  * tirada; o que sobra tem de ser confirmação conhecida (uma ou várias seguidas). Áudio, foto e figurinha nunca (quem chama passa
- * o tipo).
+ * o tipo). O limite de palavras conta o que sobra sem a cortesia (o idoso fala mais em volta do sim — F3 da 13ª rodada), com um teto
+ * para a mensagem inteira.
  */
 export function ehConfirmacaoDoResumo(texto: unknown): boolean {
   const palavras = normalizarResposta(texto).split(' ').filter(Boolean);
-  if (!palavras.length || palavras.length > 8) return false;
-  return soConfirmacoes(palavras.filter((p) => !CORTESIA.has(p)));
+  if (!palavras.length || palavras.length > PALAVRAS_DA_MENSAGEM) return false;
+  const semCortesia = palavras.filter((p) => !CORTESIA.has(p));
+  if (semCortesia.length > PALAVRAS_SEM_CORTESIA) return false;
+  return soConfirmacoes(semCortesia);
 }
 
 /** O outro pedido como o cliente entende: o número que ele recebeu, a hora e a situação. */

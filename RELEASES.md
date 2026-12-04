@@ -12,8 +12,13 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Atendente — a 13ª rodada da avaliação (03/12; sem migration; instruções .f69; ERR-1299).** "Número 4 então" é a opção 4
+  do menu e "Ah meu filho, tá certinho sim. Pode registrar." confirma o resumo; a pergunta pela forma de pagamento sem as
+  bandeiras, a bandeira do cliente só quando a loja marcou alguma; "guardado no pedido" só depois da ferramenta; abaixo do
+  mínimo da entrega, um item que completa o valor. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no
+  servidor da loja). **Não pede `.exe` nem APK.**
 - **Bandeiras aceitas e o atendente (03/12; sem migration; instruções .f68; protótipo `regem-bandeiras-pagamento.html`
-  aprovado).** Cadastros › Formas de pagamento: o tipo Vale (refeição e alimentação) ganha "Bandeiras aceitas", "＋ Outra
+  aprovado).** Financeiro › Formas de pagamento: o tipo Vale (refeição e alimentação) ganha "Bandeiras aceitas", "＋ Outra
   bandeira" no cartão e no vale, e "— (não informado)" na coluna; o servidor confere a lista antes de gravar (400 com o motivo).
   O `consultar_loja` do atendente traz as bandeiras de cada forma e a resposta "passa / não passa / não informado". Vai no
   `.zip` (a tela e a conferência do cadastro rodam também no servidor da loja; o atendente é só da nuvem). **Não pede `.exe`

@@ -83,6 +83,25 @@ describe('instruções do robô', () => {
     expect(f2).toContain('Se ele voltar à bandeira dizendo que PRECISA dela, comece reconhecendo isso com as suas palavras');
   });
 
+  // .f69 (03/12/2026) — a 13ª rodada: a pergunta pela forma sem as bandeiras e a bandeira dele só com lista (A5), o "guardado no
+  // pedido" só depois da ferramenta (A5), o item que completa o mínimo da entrega (B10). Nos dois fluxos do WhatsApp.
+  it('.f69: forma sem bandeira, a bandeira dele só com lista, guardado só pela ferramenta e o item que completa o mínimo', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f69').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('Pergunta pela FORMA ("aceita cartão na entrega?", "e vale refeição?", "aceita vale?") se responde só com as formasDePagar');
+      expect(t).toContain('Pergunte qual é a bandeira dele só quando alguma forma traz as aceitas');
+      expect(t).toContain('com todas em "não informado", dê a resposta do naoInformado uma vez e siga a conversa');
+      expect(t).toContain('Diga que algo ficou guardado no pedido só depois que uma ferramenta gravou.');
+      expect(t).toContain('o que ele quer deixar para o pedido (o troco, uma observação) entra quando ele pedir');
+      expect(t).toContain('sugira UM item que completa o valor, achado pela busca, com o preço e o total que fica');
+      expect(t).toContain('Se ele não quiser nenhum dos dois, aceite com leveza numa frase e deixe a porta aberta, sem repetir a regra.');
+    }
+    // Sem a frase que se quer evitar escrita na instrução (LIC-758).
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).not.toMatch(/nunca diga .anotado/i);
+  });
+
   it('.f67:os mais pedidos pela busca (maisPedidos), sem a frase escrita na instrução', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f67').toBe(true);
     for (const fluxo of ['1', '2']) {
