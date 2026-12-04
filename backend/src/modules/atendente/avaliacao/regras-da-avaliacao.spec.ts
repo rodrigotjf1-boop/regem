@@ -15,7 +15,9 @@ import {
 } from './cliente-e-juiza';
 import { CPF_DA_AVALIACAO, FatosDoBanco, equipeNoBanco, resolveuNoBanco } from './conferencias';
 import { compararRodadas, portaoDaVersao } from './comparacao';
-import { horariosFechadaHoje } from './empresa-de-avaliacao';
+import { FORMAS_COM_BANDEIRAS_DA_AVALIACAO, horariosFechadaHoje, idDaFormaDaAvaliacao } from './empresa-de-avaliacao';
+import { bandeirasDoTipo } from '../../cardapio/robo-bandeiras';
+import { BANDEIRAS_DE_CARTAO, BANDEIRAS_DE_VALE } from '../../../common/bandeiras-de-pagamento';
 import { horarioDoAgendado, montagemDoPreparo, totalDaMontagem } from './preparos';
 import { casoFora, situacoesQueFaltam, versaoDoAtendente } from './avaliacao-do-atendente.service';
 
@@ -303,5 +305,39 @@ describe('a avaliação do atendente — as regras', () => {
     expect(c).toMatchObject({ id: 'B7', resolveu: null, equipe: null, nota: null, conversa: [] });
     expect(c.fora).toContain('DMS Graph');
     expect(versaoDoAtendente()).toMatch(/^\.f\d+ · fluxo \d+\.\d+ · [0-9a-f]{6}$/);
+  });
+});
+
+describe('as bandeiras da loja de avaliação (pedido do dono, 04/12/2026: cadastra no começo da rodada, apaga no fim)', () => {
+  // Como o robô lê: as linhas do cadastro com a lista de pagamentos do cardápio da avaliação (os códigos de antes).
+  const linhas = FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => ({ nome: f.nome, tipo: f.tipo, ativo: true, tiposPedido: ['delivery', 'retirada', 'balcao'], bandeiras: [...f.bandeiras] }));
+  const PAGAMENTOS = ['entrega', 'vr'];
+
+  it('cada bandeira escrita como a tela grava (a lista oficial) e um id fixo por forma, diferente entre elas', () => {
+    for (const f of FORMAS_COM_BANDEIRAS_DA_AVALIACAO) {
+      const lista: readonly string[] = f.tipo === 'vr' ? BANDEIRAS_DE_VALE : BANDEIRAS_DE_CARTAO;
+      for (const b of f.bandeiras) expect([f.chave, b, lista.includes(b)]).toEqual([f.chave, b, true]);
+    }
+    const ids = FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => idDaFormaDaAvaliacao(f.chave));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(idDaFormaDaAvaliacao('credito')).toBe(idDaFormaDaAvaliacao('credito'));
+  });
+
+  it('a A5: o Visa no crédito PASSA e o vale Ticket NÃO passa (com as aceitas para o atendente dizer); a pergunta só da forma, sem bandeira conferida', () => {
+    const visa = bandeirasDoTipo(linhas, PAGAMENTOS, 'entrega', 'Visa');
+    expect(visa.bandeira?.resultado).toBe('passa');
+    const ticket = bandeirasDoTipo(linhas, PAGAMENTOS, 'entrega', 'Ticket');
+    expect(ticket.bandeira).toMatchObject({ resultado: 'naoPassa', formas: [{ forma: 'Vale-refeição', resultado: 'naoPassa', aceitas: ['Alelo', 'Pluxee (antiga Sodexo)', 'VR'] }] });
+    // Os cartões no "pagar na entrega" e o vale no `vr`, com as aceitas — nenhuma em "não informado".
+    expect(visa.bandeiras).toEqual([
+      { forma: 'Cartão de crédito', aceitas: ['Visa', 'Mastercard', 'Elo'] },
+      { forma: 'Cartão de débito', aceitas: ['Visa', 'Mastercard', 'Elo'] },
+      { forma: 'Vale-refeição', aceitas: ['Alelo', 'Pluxee (antiga Sodexo)', 'VR'] },
+    ]);
+    expect(bandeirasDoTipo(linhas, PAGAMENTOS, 'entrega', 'vale').bandeira).toBeUndefined();
+    // A situação pergunta pelas duas no objetivo do cliente simulado.
+    const a5 = CATALOGO_DA_AVALIACAO.find((s) => s.id === 'A5')!;
+    expect(a5.cliente!.objetivo).toContain('Ticket');
+    expect(a5.cliente!.objetivo).toContain('Visa de crédito');
   });
 });

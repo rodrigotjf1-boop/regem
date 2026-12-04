@@ -155,6 +155,54 @@ export async function definirHorarioDaLoja(db: DrizzleDB, como: 'aberta' | 'fech
 }
 
 /**
+ * AS BANDEIRAS DA LOJA DE AVALIAÇÃO (pedido do dono, 04/12/2026 — "pode cadastrar… depois do teste apague para não ficar o cadastro
+ * abandonado"): sem nenhuma forma no cadastro, o atendente da avaliação só via "não informado" e o "passa / não passa" da .f68 nunca
+ * era medido. Cada rodada CADASTRA estas formas no começo (`cadastrarBandeirasDaAvaliacao`) e as APAGA no fim
+ * (`apagarBandeirasDaAvaliacao`) — o cadastro só existe enquanto a rodada conversa. `cardapio = false`: a lista de pagamentos do
+ * cardápio continua a dos códigos de antes (`entrega`, `vr`) e as respostas de forma de pagamento não mudam; o atendente acha as
+ * bandeiras pelo grupo (os cartões no "pagar na entrega", os vales no `vr` — `robo-bandeiras.ts`). O Ticket fica FORA do vale de
+ * propósito: a situação A5 pergunta por ele (não passa) e pelo Visa no crédito (passa).
+ */
+export const FORMAS_COM_BANDEIRAS_DA_AVALIACAO = [
+  { chave: 'credito', nome: 'Cartão de crédito', tipo: 'credito', bandeiras: ['Visa', 'Mastercard', 'Elo'] },
+  { chave: 'debito', nome: 'Cartão de débito', tipo: 'debito', bandeiras: ['Visa', 'Mastercard', 'Elo'] },
+  { chave: 'vale', nome: 'Vale-refeição', tipo: 'vr', bandeiras: ['Alelo', 'Pluxee (antiga Sodexo)', 'VR'] },
+] as const;
+
+/** O id fixo de uma forma de pagamento da loja de avaliação pela chave (`credito`, `debito`, `vale`). */
+export const idDaFormaDaAvaliacao = (chave: string): string => id('forma-de-pagamento', chave);
+
+/** Cadastra (ou volta a deixar como deve ser) as formas com bandeiras da loja de avaliação. Idempotente: id fixo. */
+export async function cadastrarBandeirasDaAvaliacao(db: DrizzleDB): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const valores = sql.join(
+    FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map(
+      (f, i) =>
+        sql`(${idDaFormaDaAvaliacao(f.chave)}::uuid, ${t}::uuid, ${f.nome}, ${f.tipo}, true, ${i + 1}, false, ${JSON.stringify(f.bandeiras)}::jsonb)`,
+    ),
+    sql`, `,
+  );
+  await db.execute(sql`
+    insert into forma_pagamento (id, tenant_id, nome, tipo, ativo, ordem, cardapio, bandeiras)
+    values ${valores}
+    on conflict (id) do update
+       set nome = excluded.nome, tipo = excluded.tipo, ativo = true, ordem = excluded.ordem, cardapio = false,
+           tipos_pedido = '["delivery","retirada","balcao"]'::jsonb, bandeiras = excluded.bandeiras
+     where forma_pagamento.tenant_id = ${t}::uuid`);
+}
+
+/** Apaga as formas com bandeiras da loja de avaliação (só elas: a empresa e os ids fixos). Devolve quantas saíram. */
+export async function apagarBandeirasDaAvaliacao(db: DrizzleDB): Promise<number> {
+  const ids = sql.join(
+    FORMAS_COM_BANDEIRAS_DA_AVALIACAO.map((f) => sql`${idDaFormaDaAvaliacao(f.chave)}::uuid`),
+    sql`, `,
+  );
+  const r = await db.execute(sql`
+    delete from forma_pagamento where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id in (${ids}) returning id`);
+  return linhas(r).length;
+}
+
+/**
  * O que as conversas deixam, das folhas para a raiz (a chave estrangeira de um pedido manda apagar antes o que aponta para ele).
  * Só tabelas de MOVIMENTO: o cadastro da loja fica.
  */

@@ -12,6 +12,22 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **KDS: a abertura grava só o escolhido e o destino do setor/produto não some no sync (04/12; sem migration; ERR-1301 e
+  ERR-1316).** Configurações › Produção & KDS › Telas de KDS: a gaveta "Como o KDS … abre" parte do que está salvo — a opção
+  que ninguém escolheu fica sem marca ("cada aparelho usa o que estiver nele") e não vai ao salvar; antes a primeira gravação
+  levava os 11 padrões (canal "Balcão / Salão") e o KDS passava a esconder o delivery. Os destinos do setor e do produto trocam
+  só a diferença (a linha que continua não é regravada), e o par recriado com id novo entra adotando o par nos dois sentidos do
+  sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
+  gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
+  Não pede APK.
+- **Atendente — a 14ª rodada e o link da loja real (04/12; sem migration; instruções .f70; ERR-1321).** Abaixo do mínimo da
+  entrega, o `mexer_no_pedido` devolve `minimoDaEntrega` com o item que completa o valor (escolhido pelo Regem); "Pode registrar"
+  num menu de Sim ou Não é o sim; o "da manhã" que o cliente disse vai junto do horário; "o cardápio está no botão aqui embaixo"
+  leva o link (o botão "Ver cardápio" não saía). Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da
+  loja). **Não pede `.exe` nem APK.**
+- **Atendente — as bandeiras na loja de avaliação (04/12; sem migration).** Cada rodada da avaliação cadastra três formas com
+  bandeiras na empresa de avaliação no começo e as apaga no fim; a A5 pergunta pelo vale Ticket e pelo Visa de crédito. Só a
+  avaliação (nuvem): vai no `.zip` sem efeito na loja; não pede `.exe` nem APK.
 - **Atendente — a 13ª rodada da avaliação (03/12; sem migration; instruções .f69; ERR-1299).** "Número 4 então" é a opção 4
   do menu e "Ah meu filho, tá certinho sim. Pode registrar." confirma o resumo; a pergunta pela forma de pagamento sem as
   bandeiras, a bandeira do cliente só quando a loja marcou alguma; "guardado no pedido" só depois da ferramenta; abaixo do

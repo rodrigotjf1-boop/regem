@@ -24,6 +24,8 @@ import {
   mensagensDaMemoria,
   dicaDaConfirmacaoDaMudanca,
   dicaDoNumeroDoMenu,
+  dicaDoSimDoMenu,
+  horarioComOPeriodoDoCliente,
   horarioDaOpcaoEscolhida,
   modeloDoAtendente,
   opcaoEscolhidaDoMenu,
@@ -300,7 +302,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const escolhida = veioDeAudio ? null : opcaoEscolhidaDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // O "Pode registrar" (ou "sim", "1") com a conferência da MUDANÇA aberta é o "Pode alterar" (C7 da avaliação, 02/12/2026).
     const dicaDaMudanca = veioDeAudio ? '' : dicaDaConfirmacaoDaMudanca(lida.pergunta, contexto);
-    const dicas = [dicaDoNumero, dicaDaMudanca].filter(Boolean).join('\n');
+    // O "Pode registrar" num menu de Sim ou Não do atendente é o sim (C11 da 14ª rodada, 04/12/2026). A conferência da mudança tem a dela.
+    const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
+    const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim].filter(Boolean).join('\n');
     const comDica = dicas ? `${pergunta}\n${dicas}` : pergunta;
     const perguntaParaAIa = opcoes.retomada ? comDica + AVISO_DA_RETOMADA : comDica;
 
@@ -326,7 +330,9 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       executar: async (nome: string, entrada: unknown) => {
         if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
         if (!SO_LEEM.has(nome)) contextoVale = false;
-        const feito = await this.ferramentas.executar(nome, nome === 'mexer_no_pedido' ? horarioDaOpcaoEscolhida(entrada, escolhida) : entrada, c);
+        // O horário: como o Regem ofereceu, quando escolhido pelo número (B11 da 10ª rodada), e com o período que o cliente disse (B11 da 14ª).
+        const daVez = nome === 'mexer_no_pedido' ? horarioComOPeriodoDoCliente(horarioDaOpcaoEscolhida(entrada, escolhida), lida.pergunta) : entrada;
+        const feito = await this.ferramentas.executar(nome, daVez, c);
         const mandado = textoQueOSistemaMandou(feito?.dados);
         if (mandado) mandados.push(mandado);
         const dados: any = feito?.ok ? feito.dados : null;

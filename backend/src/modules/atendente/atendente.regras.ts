@@ -414,6 +414,46 @@ export function horarioDaOpcaoEscolhida<T>(entrada: T, escolhida: string | null)
   return { ...e, observacao: escolhida };
 }
 
+/** O período dito junto da hora ("10:45 da manhã", "10h45 de manhã", "8 da noite"), sem acento e em minúsculas. */
+const PERIODO_DITO = /(?<!\d)(\d{1,2})(?:\s*(?::|h)\s*(\d{2}))?\s*(?:horas?|h)?\s+(?:da|de|pela)\s+(manha|tarde|noite|madrugada)(?![a-z])/g;
+
+/**
+ * O PERÍODO QUE O CLIENTE DISSE vai junto do horário (B11 da 14ª rodada da avaliação, 04/12/2026): "Prefiro às 10:45 da manhã" e a
+ * IA mandou o `agendar` só com "10:45" — o Regem, sem saber se era de manhã ou de noite, perguntou de novo ("é o sábado de manhã
+ * mesmo?") e a juíza contou a repetição. No `agendar` e no `pedido_horario`, com a hora da IA de 1 a 11 sem o período e a MESMA hora
+ * dita pelo cliente nesta mensagem com o período: a `observacao` ganha o período. Hora diferente, ou a IA já disse o período: como veio.
+ */
+export function horarioComOPeriodoDoCliente<T>(entrada: T, textoDoCliente: unknown): T {
+  const e: any = entrada;
+  if (!e || typeof e !== 'object' || (e.acao !== 'agendar' && e.acao !== 'pedido_horario')) return entrada;
+  const obs = String(e.observacao ?? '').trim();
+  const daIa = horaDoTexto(obs);
+  if (!daIa || daIa.h < 1 || daIa.h > 11 || /manha|tarde|noite|madrugada/.test(semAcento(obs))) return entrada;
+  for (const m of semAcento(String(textoDoCliente ?? '')).matchAll(PERIODO_DITO)) {
+    if (Number(m[1]) !== daIa.h || (m[2] ?? '00') !== daIa.m) continue;
+    return { ...e, observacao: `${obs} da ${m[3] === 'manha' ? 'manhã' : m[3]}` };
+  }
+  return entrada;
+}
+
+/**
+ * O SIM DITO DE OUTRO JEITO NUM MENU DE SIM OU NÃO (C11 da 14ª rodada da avaliação, 04/12/2026): "Posso mudar para as 04h15? 1) Sim,
+ * pode mudar 2) Não, deixa como está" — o cliente respondeu "Pode registrar" e o atendente perguntou de novo "você confirma essa
+ * mudança?". Com a última resposta recente trazendo UMA opção que começa por "Sim" e outra por "Não", e a mensagem um sim claro (os
+ * mesmos da confirmação do resumo — `ehConfirmacaoDoResumo`: "pode registrar", "pode", "isso", "ok"…), a dica diz que é o sim. O número
+ * sozinho fica com a `dicaDoNumeroDoMenu`; a própria opção escrita não precisa de dica.
+ */
+export function dicaDoSimDoMenu(texto: unknown, ultima: VezDaConversa | undefined, agora: Date = new Date()): string {
+  const t = String(texto ?? '').trim();
+  if (!t || /^\d{1,2}\s*[).:-]?$/.test(t) || !ultima?.em) return '';
+  if (agora.getTime() - ultima.em.getTime() > MENU_VALE_MIN * 60_000) return '';
+  const ops = opcoesDaLinhaOpcoes(ultima.resposta);
+  const sim = ops.filter((o) => /^sim(?![a-z])/.test(semAcento(o)));
+  if (sim.length !== 1 || !ops.some((o) => /^nao(?![a-z])/.test(semAcento(o)))) return '';
+  if (semAcento(t) === semAcento(sim[0]) || !ehConfirmacaoDoResumo(t)) return '';
+  return `[o cliente respondeu "${t.slice(0, 40)}": é o SIM da pergunta da sua última resposta — a opção "${sim[0]}". Faça o que ela oferecia, sem perguntar de novo]`;
+}
+
 /** A opção que só abre o cardápio ("Ver o cardápio", "Abrir o link") — sobra quando o link já vai na mesma mensagem. */
 const OPCAO_DE_ABRIR_O_LINK = /^(?:ver|abrir|acessar|olhar|quero ver)\s+(?:o\s+)?(?:card[aá]pio|link)(?:\s+(?:online|completo|aqui|pelo link))?$/iu;
 /** A opção que não é escolha nenhuma ("Não tenho outras opções" — B13 da 10ª rodada, ao pedir o nome). */
@@ -571,8 +611,12 @@ const TEM_ENDERECO = /https?:\/\/\S/i;
  * A linha que ANUNCIA um link novo ("por este link 👇", "aqui está o cardápio", "segue o link", "o link 👇"). As bordas das palavras
  * por letra (`\p{L}`), não por `\b`: o `\b` do JavaScript não conta o "á" como letra — "está" nunca casava.
  */
+// + "deixei o cardápio aqui embaixo" e "o cardápio está no botão aqui embaixo" (a loja real, 04/12/2026 — o dono testou no Mister
+//   Burger: o atendente buscou o link duas vezes, escreveu assim e o link nunca saiu; o botão "Ver cardápio" da API oficial só sai
+//   com o endereço no texto). O "embaixo/abaixo" só conta com "link" ou "cardápio" ANTES, na mesma frase (sem "?" no meio):
+//   "escolha no botão abaixo" e "Quer ver o cardápio? Escolha abaixo" são o menu de opções, não o link.
 const ANUNCIA_LINK =
-  /(?<!\p{L})(?:por|neste|nesse|pelo|este|esse|no)\s+link(?!\p{L})|(?<!\p{L})(?:aqui\s+est[aá]|segue|t[aá]\s+aqui|mand(?:o|ei)|envi(?:o|ei))(?!\p{L})[^\n]{0,40}(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})|(?<!\p{L})link(?!\p{L})[^\n]{0,60}👇/iu;
+  /(?<!\p{L})(?:por|neste|nesse|pelo|este|esse|no)\s+link(?!\p{L})|(?<!\p{L})(?:aqui\s+est[aá]|segue|t[aá]\s+aqui|mand(?:o|ei)|envi(?:o|ei)|deix(?:o|ei))(?!\p{L})[^\n]{0,40}(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})|(?<!\p{L})link(?!\p{L})[^\n]{0,60}👇|(?<!\p{L})(?:link|card[aá]pio)(?!\p{L})[^\n?]{0,60}(?<!\p{L})(?:embaixo|abaixo)(?!\p{L})/iu;
 /** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
 const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;
 
