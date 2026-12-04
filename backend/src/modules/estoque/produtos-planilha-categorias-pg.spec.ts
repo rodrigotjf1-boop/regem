@@ -14,6 +14,8 @@ import { ProdutosPlanilhaService } from './produtos-planilha.service';
 //
 // EST-R1-28 (auditoria do Estoque, 04/12/2026): importar a PRÓPRIA exportação do Regem cortava a categoria na vírgula —
 //   "Frios, queijos e laticínios" voltava como "Frios", no CSV e no Excel, na prévia e na importação.
+// EST-R1-30: a prévia anunciava a categoria da linha que NÃO entra (o produto que já existe) — "Tempero" e "Frutas" anunciadas,
+//   só "Frutas" criada.
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -104,5 +106,22 @@ descrever('categorias na importação de produtos do estoque (Postgres real)', (
     const previa = await planilha().previa(t, arquivo, 'estoque_completo.xlsx', null);
     expect(previa).toMatchObject({ formato: 'alochefia', categoriaEmLista: true, categoriasNovas: ['Insumo produção diurna'] });
     expect(previa.linhas[0].categoria).toBe('Insumo produção diurna');
+  });
+
+  it('a prévia só anuncia a categoria das linhas que entram: o produto que já existe não cria "Tempero" (EST-R1-30)', async () => {
+    const t = await empresa();
+    await estoque().createItem(t, { nome: 'Alho de teste', unidadeMedida: 'kg' } as any);
+    const arquivo = escreverXlsx([
+      ['Produto', 'Unidade', 'Categoria'],
+      ['Alho de teste', 'kg', 'Tempero'], // já cadastrado: não entra
+      ['Banana de teste', 'kg', 'Frutas'], // novo
+    ]);
+    const previa = await planilha().previa(t, arquivo, 'categorias.xlsx', null);
+    expect(previa.linhas.map((l) => [l.nome, l.situacao])).toEqual([['Alho de teste', 'igual'], ['Banana de teste', 'novo']]);
+    expect(previa.categoriasNovas).toEqual(['Frutas']); // visto pelo auditor: ["Frutas", "Tempero"]
+
+    const r = await planilha().importar(t, envioDaTela(previa), null, ator);
+    expect(r.categoriasCriadas).toEqual(previa.categoriasNovas); // o que a prévia anuncia é o que a importação cria
+    expect(await categoriasDe(t)).toEqual(['Frutas']);
   });
 });

@@ -140,6 +140,23 @@ try {
     assert.doesNotMatch(tela, /r\.(novos|parecidos|iguais|repetidos)\b/);
   });
 
+  // EST-R1-30 (auditoria do Estoque, 04/12/2026): a prévia anunciava "Tempero" (do produto que já existe e não entra) e "Frutas";
+  // só "Frutas" era criada. O servidor tira as das linhas iguais; a tela mostra só as das linhas MARCADAS.
+  await caso('EST-R1-30: "Categorias que serão criadas" só das linhas marcadas (a desmarcada e a igual não criam nada)', async () => {
+    const banana = { linha: 3, situacao: 'novo', unidadeArquivo: 'kg', categoria: 'Frutas', chaves: ['banana de teste'] };
+    const salsa = { linha: 4, situacao: 'parecido', unidadeArquivo: 'kg', categoria: 'Ervas Frescas', chaves: ['salsa de teste'] };
+    const alho = { linha: 2, situacao: 'igual', unidadeArquivo: 'kg', categoria: 'Tempero', chaves: ['alho de teste'] };
+    const linhas = [alho, banana, salsa];
+    const criadas = (novas, marcados) => I.categoriasQueSeraoCriadas(novas, I.linhasEscolhidas(linhas, new Set(marcados)));
+    // o servidor antigo mandava "Tempero" também: a linha igual nunca é escolhida, então não aparece
+    assert.deepEqual(criadas(['Ervas frescas', 'Frutas', 'Tempero'], [2, 3]), ['Frutas']);
+    assert.deepEqual(criadas(['Ervas frescas', 'Frutas'], [3, 4]), ['Ervas frescas', 'Frutas']); // caixa e acento não importam
+    assert.deepEqual(criadas(['Ervas frescas', 'Frutas'], []), []);
+    const tela = ler(join('components', 'estoque', 'importar-produtos.tsx'));
+    assert.match(tela, /categoriasQueSeraoCriadas\(previa\?\.categoriasNovas \?\? \[\], escolhidos\)/);
+    assert.doesNotMatch(tela, /previa\.categoriasNovas\.(length|join)/); // a frase não sai mais da lista crua da prévia
+  });
+
   // EST-R4-10: Manaus às 23h30 de 31/12 (o Rio já em 01/01) — a gaveta da nota e a do desperdício mostravam e MANDAVAM o dia de
   // São Paulo (01/01). Agora o campo mostra o dia da loja que o servidor devolve e só a data ESCOLHIDA vai ao servidor.
   await caso('EST-R4-10: a gaveta mostra o dia da loja (o do servidor) e só manda a data escolhida', async () => {

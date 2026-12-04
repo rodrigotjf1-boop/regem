@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { avisoDaImportacao, classificarNaSelecao, contarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
+import { avisoDaImportacao, categoriasQueSeraoCriadas, classificarNaSelecao, contarNaSelecao, linhasEscolhidas, marcacaoInicial, unidadesPendentes } from '@/lib/importar-planilha';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -131,6 +131,8 @@ export function ImportarProdutos({
   const bloqueadaPor = (l: Linha): number | undefined => classes.get(l.linha)?.repetidoDe;
   const importaveis = (previa?.linhas ?? []).filter((l) => situacaoDe(l) === 'novo' || situacaoDe(l) === 'parecido');
   const escolhidos = linhasEscolhidas(previa?.linhas ?? [], marcados);
+  // As categorias que a importação VAI criar: só as das linhas marcadas (EST-R1-30).
+  const categoriasCriadas = categoriasQueSeraoCriadas(previa?.categoriasNovas ?? [], escolhidos);
   const unidadesEscolhidas = new Set(escolhidos.map((l) => l.unidadeArquivo));
   const semUnidade = previa ? unidadesPendentes(previa.unidades, escolhidos, mapa) : [];
   const alternar = (linha: number) =>
@@ -316,8 +318,8 @@ export function ImportarProdutos({
               </label>
             </fieldset>
             <p className={texto2}>
-              {previa.categoriasNovas.length
-                ? `Categorias que serão criadas (${previa.categoriasNovas.length}): ${previa.categoriasNovas.join(', ')}. `
+              {categoriasCriadas.length
+                ? `Categorias que serão criadas (${categoriasCriadas.length}): ${categoriasCriadas.join(', ')}. `
                 : 'Nenhuma categoria nova. '}
               {/* Só a coluna "Categorias" (uma lista, como no Alô Chefia) fica com a primeira; a "Categoria" do Regem entra inteira
                   (EST-R1-28). Servidor antigo não manda o campo: cortava sempre. */}

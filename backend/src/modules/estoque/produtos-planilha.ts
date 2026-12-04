@@ -201,7 +201,11 @@ export type PreviaPlanilha = {
   linhas: LinhaProduto[];
   /** Unidades do arquivo, com a sugestão e quantos produtos usam cada uma. */
   unidades: { noArquivo: string; sugestao: UnidadeEstoque | null; produtos: number }[];
-  /** Categorias do arquivo que ainda não existem no Regem. */
+  /**
+   * Categorias do arquivo que ainda não existem no Regem — só das linhas que podem entrar (EST-R1-30): a linha igual a um
+   * cadastro nunca é gravada, e a categoria dela não é criada. A repetida conta (desmarcada a que a bloqueia, ela entra); a tela
+   * mostra só as das linhas MARCADAS (`categoriasQueSeraoCriadas`).
+   */
   categoriasNovas: string[];
   /** A coluna de categoria traz uma LISTA ("Categorias", separadas por vírgula) e a linha fica com a primeira (EST-R1-28). */
   categoriaEmLista: boolean;
@@ -319,7 +323,9 @@ export function montarPrevia(
       }
     }
     contUnidade.set(unidadeArquivo, (contUnidade.get(unidadeArquivo) ?? 0) + 1);
-    if (categoria && !categoriasExistentes.has(chaveNome(categoria)) && !novasCategorias.has(chaveNome(categoria)))
+    // A categoria nova só da linha que pode entrar (EST-R1-30): a linha IGUAL a um cadastro é pulada na gravação, e a
+    // categoria dela nunca é criada — a prévia anunciava "Tempero" do produto que já existia e só criava "Frutas".
+    if (situacao !== 'igual' && categoria && !categoriasExistentes.has(chaveNome(categoria)) && !novasCategorias.has(chaveNome(categoria)))
       novasCategorias.set(chaveNome(categoria), categoria);
     linhas.push({
       linha: numeroDaLinha,
