@@ -76,8 +76,15 @@ export function separarLinkDoCardapio(texto: string, linkDaLoja: string): { corp
     }
   }
   if (!achado) return null;
-  const antes = t.slice(0, achado.inicio).replace(CHAMADA_DO_LINK, '');
-  const corpo = (antes + t.slice(achado.fim))
+  const depois = t.slice(achado.fim);
+  // O link no fim da linha: a vírgula ou os dois-pontos que o apresentavam sobram soltos (B9 da 16ª rodada, 04/12/2026: "Se
+  // preferir, pode pedir pelo cardápio," e o botão embaixo). Só na linha do link — os dois-pontos de uma lista em outra linha ficam.
+  const linkFechaALinha = /^[ \t]*(?:\n|$)/.test(depois);
+  const antes = t
+    .slice(0, achado.inicio)
+    .replace(CHAMADA_DO_LINK, '')
+    .replace(linkFechaALinha ? /[ \t]*[,;:][ \t]*$/ : /$^/, '');
+  const corpo = (antes + depois)
     .replace(/[ \t]+([.,;:!?])/g, '$1')
     .replace(/,\s*([.!?])/g, '$1')
     .replace(/:\s*([.!?])/g, '$1')

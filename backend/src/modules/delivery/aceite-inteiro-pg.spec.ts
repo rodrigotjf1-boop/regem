@@ -43,7 +43,7 @@ descrever('o aceite do pedido entra inteiro ou não entra (Postgres)', () => {
     const beneficio = new Proxy({}, { get: () => async () => undefined }) as any;
     const s = new (DeliveryService as any)(
       o.banco ?? db, vendas, producao, new CashbackService(db), beneficio, eventos, { flashPedidos: () => undefined },
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     ) as any;
     for (const k of ['dispararWebhook', 'avisarCodigoDeEntrega', 'statusBackCw', 'statusBackIfood', 'statusBackFood99', 'statusBackAnotaAi'])
       s[k] = async () => undefined;

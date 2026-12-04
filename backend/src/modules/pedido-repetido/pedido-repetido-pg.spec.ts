@@ -35,7 +35,7 @@ descrever('pedido igual em até 30 min (Postgres)', () => {
   const producao = new ProducaoPedidoService(db, auditoria, eventos);
   const delivery = new DeliveryService(
     db, {} as any, producao, {} as any, {} as any, eventos, { flashPedidos: () => undefined } as any,
-    undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+    undefined, undefined, undefined, undefined, undefined, auditoria,
   );
   const ajustes = new PedidoRepetidoService(db, auditoria);
   const empresas: string[] = [];

@@ -30,7 +30,6 @@ const CANAL_LABEL: Record<string, string> = {
   cardapio_web: 'Cardápio Web',
   '99food': '99Food',
   anotaai: 'Anota Aí',
-  delivery_direto: 'Open Delivery',
 };
 
 // Segmentos (a contagem vem do resumo, mapeada por `c`).
@@ -599,7 +598,6 @@ export default function ClientesPage() {
           >
             <option value="">Todos os canais</option>
             {Object.entries(CANAL_LABEL)
-              .filter(([k]) => k !== 'delivery_direto') /* Open Delivery = integração, não canal */
               .map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}

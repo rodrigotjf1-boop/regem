@@ -9,7 +9,6 @@ import { VendasService } from '../vendas/vendas.service';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
-import { OpenDeliveryPoller } from '../integracoes/open-delivery/open-delivery.poller';
 import { DeliveryService } from './delivery.service';
 import { baixarPendenciasAntigas, EVENTO_CANCELADOS_NA_BAIXA } from './pendencias-turno';
 import { MENSAGEM_PRAZO_DO_PIX } from '../../common/prazo-estorno-pix';
@@ -22,8 +21,7 @@ import { MENSAGEM_PRAZO_DO_PIX } from '../../common/prazo-estorno-pix';
 //    administrativa (que antes não estornava nada);
 //  • o CUPOM SE PERDE (decisão do dono, a mesma de julho): o uso fica gravado;
 //  • o estorno do cashback não entra duas vezes (loja e nuvem, ou duas chamadas juntas);
-//  • o estorno que falha tenta de novo e, esgotado, vai para o log e a auditoria (antes, `.catch(() => {})`);
-//  • o "CANCELLED" do Open Delivery (Rappi, Delivery Direto) cancela o pedido (antes era ignorado).
+//  • o estorno que falha tenta de novo e, esgotado, vai para o log e a auditoria (antes, `.catch(() => {})`).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('beneficios-no-cancelamento.spec: sem TEST_PG_URL — PULADO');
@@ -45,7 +43,7 @@ descrever('descontos no cancelamento (Postgres real)', () => {
   const servico = (cb: any = cashback, fid: any = fidelidade) => {
     const d: any = new DeliveryService(
       db, vendas, producao, cb, fid, eventos, { flashPedidos: () => undefined } as any,
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria,
+      undefined, undefined, undefined, undefined, undefined, auditoria,
     );
     d.esperasDoEstorno = [0, 10, 10]; // a nova tentativa sem esperar segundos no teste
     return d as DeliveryService;
@@ -241,37 +239,5 @@ descrever('descontos no cancelamento (Postgres real)', () => {
     expect(await depois(l, aceito, false)).toMatchObject({ estornado: false, movs: [{ origem: 'credito', delta: 4 }, { origem: 'resgate', delta: -3 }] });
     // A função da baixa diz quem foi cancelado, com o telefone.
     expect(await baixarPendenciasAntigas(db, l.t, l.u, 'delivery')).toMatchObject({ cancelados: 0, canceladosComCliente: [] });
-  });
-});
-
-// O "CANCELLED" do Open Delivery (Rappi, Delivery Direto): doc oficial — "the Software Service must cancel the order".
-describe('Open Delivery: o cancelamento do canal', () => {
-  const poller = (refletir: (...a: any[]) => Promise<any>) => {
-    const acks: any[] = [];
-    const od: any = {
-      polling: async () => [
-        { eventId: '1', eventType: 'CANCELLED', orderId: 'OD-1' },
-        { eventId: '2', eventType: 'CONFIRMED', orderId: 'OD-2' },
-      ],
-      acknowledge: async (_ig: any, evs: any[]) => void acks.push(...evs.map((e) => e.eventId)),
-    };
-    const p: any = new OpenDeliveryPoller(od, { refletirStatusExterno: refletir } as any);
-    return { p, acks };
-  };
-  const ig = { id: 'ig', tenantId: 't-1', unidadeId: null, canal: 'delivery_direto' };
-
-  it('cancela pelo MESMO caminho do iFood e da 99, e só então confirma a leitura', async () => {
-    const refletir = jest.fn(async () => 'aplicado');
-    const { p, acks } = poller(refletir);
-    await p.processar(ig);
-    expect(refletir).toHaveBeenCalledWith('t-1', 'delivery_direto', 'OD-1', 'cancelado');
-    expect(refletir).toHaveBeenCalledTimes(1); // o CONFIRMED segue só reconhecido
-    expect(acks).toEqual(['1', '2']);
-  });
-
-  it('se o cancelamento não for aplicado, o evento fica sem confirmação e volta no próximo polling', async () => {
-    const { p, acks } = poller(async () => Promise.reject(new Error('banco fora')));
-    await p.processar(ig);
-    expect(acks).toEqual(['2']);
   });
 });

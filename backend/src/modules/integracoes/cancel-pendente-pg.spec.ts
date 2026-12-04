@@ -7,7 +7,6 @@ import { IfoodService } from './ifood/ifood.service';
 import { CardapioWebService } from './cardapio-web/cardapio-web.service';
 import { AnotaAiService } from './anotaai/anotaai.service';
 import { Food99Service } from './food99/food99.service';
-import { OpenDeliveryService } from './open-delivery/open-delivery.service';
 import { DeliveryService } from '../delivery/delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -213,18 +212,6 @@ descrever('a configuração da integração: cada escritor grava só a sua chave
     c = await config(id);
     expect(c.pendingBind).toBeNull();
     expect(Object.keys(c.pendingCancels)).toEqual(['ped-99']);
-  });
-
-  it('Open Delivery: a renovação do token não apaga a chave gravada depois que a cópia foi lida', async () => {
-    const { tenant, id } = await integracao('open_delivery', { tokenExp: 1 }, { merchant: 'https://od.exemplo.com.br', clientId: 'cli', clientSecret: 'seg' });
-    const svc = new OpenDeliveryService(db);
-    (svc as any).logger = log;
-    const ig = (await svc.integracaoDoTenant(tenant, 'open_delivery'))!;
-    await q(`update integracao set config = config || '{"cor": "#E2A340"}'::jsonb where id = $1`, [id]); // a tela salva no meio
-    expect(await (svc as any).token(ig)).toBe('tk-novo');
-    const c = await config(id);
-    expect({ cor: c.cor, venceDepois: c.tokenExp > Date.now() }).toEqual({ cor: '#E2A340', venceDepois: true });
-    expect(ig.config.cor).toBe('#E2A340'); // a cópia de quem chamou sai atualizada pelo banco
   });
 
   it('iFood e tela de Integrações: pedir, desligar e trocar a cor mexem só na própria chave; a cor vazia sai', async () => {

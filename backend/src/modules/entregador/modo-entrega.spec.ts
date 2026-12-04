@@ -37,7 +37,7 @@ describe('modo de entrega', () => {
   });
 
   it('os outros canais são entrega da loja (código de 4 dígitos do Regem)', () => {
-    for (const canal of ['cardapio', 'anotaai', 'cardapioweb', 'pdv', 'opendelivery', 'totem', ''])
+    for (const canal of ['cardapio', 'anotaai', 'cardapioweb', 'pdv', 'totem', ''])
       expect(modoEntrega({ canal, tipo: 'entrega', raw: IFOOD_PLATAFORMA })).toBe('propria_loja');
     expect(modoEntrega({ canal: 'cardapio', tipo: 'retirada' })).toBe('retirada');
   });

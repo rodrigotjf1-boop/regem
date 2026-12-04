@@ -90,8 +90,6 @@ export const ACOES_DO_CANAL: Record<string, readonly string[]> = {
   '99food': ['confirm', 'ready', 'delivered', 'cancel'],
   anotaai: ['ready', 'finalizar', 'cancel'],
   cardapio_web: ['confirm', 'ready', 'dispatch', 'delivered', 'finalize', 'cancel'],
-  open_delivery: ['dispatch', 'cancel'],
-  delivery_direto: ['dispatch', 'cancel'],
 };
 
 /** Já saiu, há pouco, este mesmo aviso deste pedido? (repetição da loja depois de resposta perdida) */

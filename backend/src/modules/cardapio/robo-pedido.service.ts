@@ -394,7 +394,7 @@ export const ORIENTACAO_JA_MANDOU =
 
 /** A recusa do registro sem a confirmação do cliente (mig 431): o que a IA diz e o que espera. */
 export const MENSAGEM_SEM_CONFIRMACAO =
-  'O cliente ainda não confirmou este resumo: nada foi registrado. Diga só "Confere aí e me diz se posso registrar 👆" e espere ele tocar em "Pode registrar" (ou responder que sim). Se ele respondeu por áudio, peça para tocar no botão do resumo.';
+  'O cliente ainda não confirmou este resumo: nada foi registrado. Diga só "Confere aí e me diz se posso registrar 👆" e espere ele tocar em "Pode registrar" (ou responder que sim). Se ele respondeu por áudio, peça para tocar no botão do resumo. Se ele JÁ respondeu que sim e mesmo assim não valeu (ou disse que não vê o botão), não repita o "Confere aí": peça, com gentileza, para ele mandar só a palavra "sim", sozinha numa mensagem — e nunca diga que o sistema não reconheceu o que ele mandou.';
 
 @Injectable()
 export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
@@ -4022,7 +4022,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
           : 'O pedido está completo e o cliente já fez um pedido igual há pouco: o Regem manda o resumo com a pergunta.',
         opcoes: OPCOES_DO_REPETIDO,
         comoResponder:
-          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2): cancelar_pedido com motivo = "pedido repetido" e diga que não registrou de novo e que o pedido anterior continua normalmente; "Quero mudar algo" (ou 3): pergunte o que mudar.',
+          '"Sim, quero os dois" (ou 1): registrar_pedido; "Não, foi repetido" (ou 2) — e também "foi engano", "não quero outro", "já pedi", mesmo com "registra só este" junto: cancelar_pedido com motivo = "pedido repetido", sem perguntar de novo, e diga que não registrou de novo e que o pedido anterior continua normalmente; "Quero mudar algo" (ou 3): pergunte o que mudar.',
       };
     return {
       campo: 'confirmar',
@@ -4280,6 +4280,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       subtotal,
       pedidoMinimo,
       completaOMinimo,
+      completaOMinimoOpcao: completa ? opcaoComDetalhe(completa.nome, reais(completa.preco)) : null,
       nome,
       pagamento: pg && !trocoRuim ? pg : pg ? { ...pg, trocoPara: null, semTroco: false } : null,
       pagamentoServe: formaServe,
