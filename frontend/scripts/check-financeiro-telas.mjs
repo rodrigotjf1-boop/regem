@@ -304,6 +304,52 @@ try {
     assert.match(tela, /estadoLista === 'ok' && pagamentos\?\.length === 0/);
   });
 
+  // As bandeiras aceitas (protótipo `regem-bandeiras-pagamento.html`, aprovado em 03/12/2026, BP-1 a BP-7): o Vale ganha a lista
+  // (o refeição e o alimentação, os dois do tipo "vr"), o "＋ Outra bandeira" e a coluna diz "— (não informado)".
+  const B = await carregar(join(src, 'lib', 'bandeiras.ts'), 'bandeiras.mjs');
+  await caso('Bandeiras: a lista por tipo, a outra bandeira (repetida, 30 letras, 30 por forma) e o "não informado"', () => {
+    assert.deepEqual([...B.bandeirasDoTipo('credito')], ['Visa', 'Mastercard', 'Elo', 'Amex', 'Hipercard']);
+    assert.deepEqual([...B.bandeirasDoTipo('debito')], [...B.bandeirasDoTipo('credito')]);
+    assert.ok(B.bandeirasDoTipo('vr').includes('Alelo') && B.bandeirasDoTipo('vr').includes('Pluxee (antiga Sodexo)'));
+    for (const t of ['dinheiro', 'pix', 'outro']) assert.equal(B.bandeirasDoTipo(t).length, 0);
+    // A coluna: lista vazia no cartão e no vale = "— (não informado)"; nos outros tipos, "—".
+    assert.equal(B.textoDasBandeiras({ tipo: 'vr', bandeiras: [] }), '— (não informado)');
+    assert.equal(B.textoDasBandeiras({ tipo: 'debito' }), '— (não informado)');
+    assert.equal(B.textoDasBandeiras({ tipo: 'pix', bandeiras: [] }), '—');
+    assert.equal(B.textoDasBandeiras({ tipo: 'vr', bandeiras: ['Alelo', 'Ticket'] }), 'Alelo, Ticket');
+    // A outra bandeira: repetida sem acento nem maiúscula; a da lista do tipo marca a dela; 30 letras; 30 por forma.
+    const vale = B.bandeirasDoTipo('vr');
+    assert.deepEqual(B.porOutraBandeira(['Alelo'], ' alelo ', vale), { ok: false, erro: 'Essa bandeira já está na lista.' });
+    assert.deepEqual(B.porOutraBandeira(['Ticket'], 'TÍCKET', vale), { ok: false, erro: 'Essa bandeira já está na lista.' });
+    assert.deepEqual(B.porOutraBandeira(['Alelo'], 'caju', vale), { ok: true, lista: ['Alelo', 'Caju'] });
+    assert.deepEqual(B.porOutraBandeira([], '  Up   Brasil ', vale), { ok: true, lista: ['Up Brasil'] });
+    assert.equal(B.porOutraBandeira([], 'x'.repeat(31), vale).ok, false);
+    assert.equal(B.porOutraBandeira([], 'x'.repeat(30), vale).ok, true);
+    assert.equal(B.porOutraBandeira([], '   ', vale).ok, false);
+    const trinta = Array.from({ length: 30 }, (_, i) => `Bandeira ${i}`);
+    assert.deepEqual(B.porOutraBandeira(trinta, 'Cabal', []), { ok: false, erro: 'Até 30 bandeiras por forma de pagamento.' });
+    // As listas e os limites são os do servidor (que confere de novo antes de gravar).
+    const servidor = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'common', 'bandeiras-de-pagamento.ts'), 'utf8');
+    const lista = (nome) => {
+      const m = servidor.match(new RegExp(`export const ${nome} = \\[([^\\]]*)\\]`));
+      assert.ok(m, `o servidor sem ${nome}`);
+      return [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]);
+    };
+    assert.deepEqual(lista('BANDEIRAS_DE_CARTAO'), [...B.BANDEIRAS_DE_CARTAO], 'a lista de cartão da tela difere da do servidor');
+    assert.deepEqual(lista('BANDEIRAS_DE_VALE'), [...B.BANDEIRAS_DE_VALE], 'a lista do vale da tela difere da do servidor');
+    assert.match(servidor, new RegExp(`BANDEIRA_MAX_LETRAS = ${B.BANDEIRA_MAX_LETRAS};`));
+    assert.match(servidor, new RegExp(`BANDEIRAS_MAX_POR_FORMA = ${B.BANDEIRAS_MAX_POR_FORMA};`));
+    // A tela usa a regra (o Vale com a lista, o "＋ Outra bandeira", o ✕ e as duas dicas) e a coluna pelo `textoDasBandeiras`.
+    const tela = readFileSync(join(src, 'app', 'formas-pagamento', 'page.tsx'), 'utf8');
+    assert.match(tela, /bandeirasDoTipo\(f\.tipo\)/, 'a janela não pega a lista pelo tipo (o Vale fica sem bandeiras)');
+    assert.match(tela, /porOutraBandeira\(/, 'a janela sem o "＋ Outra bandeira" pela regra comum');
+    assert.match(tela, /aria-label=\{`Tirar \$\{b\}`\}/, 'a outra bandeira sem o ✕ com rótulo');
+    assert.match(tela, /O atendente do WhatsApp usa esta lista para responder se a bandeira passa\./);
+    assert.match(tela, /Sem nenhuma bandeira marcada, o atendente responde que não tem essa informação\./);
+    assert.equal((tela.match(/textoDasBandeiras\(f\)/g) ?? []).length, 2, 'a coluna "Bandeiras" (cartões e tabela) sem o "não informado"');
+    assert.doesNotMatch(tela, /f\.tipo === 'credito' \|\| f\.tipo === 'debito'/, 'as bandeiras ainda só no cartão');
+  });
+
   console.log(`check:financeiro-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

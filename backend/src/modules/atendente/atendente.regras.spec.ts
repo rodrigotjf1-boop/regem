@@ -661,6 +661,9 @@ describe('as ferramentas', () => {
       corpo: { acao: 'pedido_observacao', observacao: 'não buzinar', abertura: 'Claro, Ana!' },
     });
     expect(pedidoDaFerramenta('pedidos_do_cliente', {}, c)).toEqual({ rota: 'pedidos', query: { instancia: 'inst', phoneNumberId: '', telefone: c.de } });
+    // A bandeira que o cliente perguntou vai à rota da loja (protótipo das bandeiras, 03/12/2026); vazia = não perguntou.
+    expect(pedidoDaFerramenta('consultar_loja', { bandeira: ' Alelo ' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: 'Alelo' } });
+    expect(pedidoDaFerramenta('consultar_loja', { bandeira: '' }, c)).toEqual({ rota: 'loja', query: { instancia: 'inst', phoneNumberId: '', bandeira: '' } });
     expect(pedidoDaFerramenta('apagar_tudo', {}, c)).toBeNull();
   });
 });
