@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsObject,
   IsOptional,
+  IsPositive,
   IsString,
   IsUUID,
   MaxLength,
@@ -125,7 +126,12 @@ export class CreateProdutoDto {
   tempoPreparoMin?: number;
 
   // Loja / cardápio (Fase L1)
-  @IsOptional() @IsNumber() precoPromocional?: number;
+  // Maior que zero (PROMO-R1-03, V109): o −5 passava e o cardápio tratava o item como crédito. Vazio = `null` (tira a promoção).
+  // O serviço confere de novo (`precoPromocionalDoPedido`) e o par com o preço de venda (`recusaDoParDePrecos`).
+  @IsOptional()
+  @IsNumber({}, { message: 'Preço promocional inválido: informe um valor em reais (ex.: 19,90) ou deixe vazio.' })
+  @IsPositive({ message: 'O preço promocional tem de ser maior que zero. Para tirar a promoção, deixe o campo vazio.' })
+  precoPromocional?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) selos?: string[];
   // Ajuste à mão dos alérgenos (mig 454, A3): só soma ao que vem da ficha; null limpa, ausente mantém.
   @IsOptional() @IsObject() alergenosAjuste?: Record<string, unknown> | null;

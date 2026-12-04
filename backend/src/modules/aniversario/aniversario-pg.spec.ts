@@ -13,6 +13,7 @@ import { CardapioService } from '../cardapio/cardapio.service';
 import { CampanhaService } from '../campanha/campanha.service';
 import { RelacionamentoService, MODELO_ANIV_PARABENS, MODELO_ANIV_PRESENTE } from '../relacionamento/relacionamento.service';
 import { agoraNaOperacao } from '../relacionamento/relacionamento';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AniversarioService } from './aniversario.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -175,7 +176,8 @@ descrever('aniversário — regra, proteção, cupom e automática (Postgres)', 
     const { t } = await empresa();
     const marina = await cliente(t, 'Marina Lopes', '21987650001', null);
     const auditados: any[] = [];
-    const svc = new AniversarioService(db, { registrar: async (e: any) => void auditados.push(e) } as any);
+    // A trilha vai na transação da troca (PROMO-R1-15).
+    const svc = new AniversarioService(db, { registrarNaTransacao: async (_tx: any, e: any) => void auditados.push(e) } as any);
     expect((await svc.paraOCliente(t, marina)).perguntar).toBe(true);
     await svc.peloCliente(t, marina, { dia: 5, mes: 11, origem: 'confirmacao' });
     let e = await svc.doCliente(t, marina);
@@ -204,7 +206,7 @@ descrever('aniversário — regra, proteção, cupom e automática (Postgres)', 
     const { t } = await empresa();
     const marina = await cliente(t, 'Marina Lopes', '21987650001', null);
     const auditados: any[] = [];
-    const svc = new AniversarioService(db, { registrar: async (e: any) => void auditados.push(e) } as any);
+    const svc = new AniversarioService(db, { registrarNaTransacao: async (_tx: any, e: any) => void auditados.push(e) } as any);
     const gerente: any = { tenantId: t, colaboradorId: null, categoria: 'gerente' };
     await svc.pelaLoja(gerente, marina, { dia: 5, mes: 11 });
     await expect(svc.pelaLoja(gerente, marina, { dia: 6, mes: 11, motivo: '' })).rejects.toThrow('Escreva o motivo');
@@ -213,6 +215,148 @@ descrever('aniversário — regra, proteção, cupom e automática (Postgres)', 
     expect(auditados.map((a) => a.acao)).toEqual(['loja_anotou_aniversario', 'loja_corrigiu_aniversario']);
     expect(auditados[1].detalhe).toEqual({ de: '5 de novembro', para: '6 de novembro', motivo: 'o cliente mostrou o documento' });
     await expect(svc.pelaLoja({ ...gerente, tenantId: (await empresa()).t }, marina, { dia: 1, mes: 1 })).rejects.toThrow('Cliente não encontrado');
+  });
+
+  /** Espera `quantas` sessões presas atrás da conexão do teste (direto ou em fila — V72), nunca "qualquer espera do banco". */
+  const presasAtras = async (pid: number, quantas: number) => {
+    for (let i = 0; i < 200; i++) {
+      const [{ n }] = (
+        await admin.query(
+          `with recursive presas(p) as (
+             select a.pid from pg_stat_activity a where $1 = any(pg_blocking_pids(a.pid))
+             union
+             select a.pid from pg_stat_activity a join presas on presas.p = any(pg_blocking_pids(a.pid))
+           )
+           select count(*)::int as n from presas`,
+          [pid],
+        )
+      ).rows;
+      if (n >= quantas) return true;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return false;
+  };
+
+  // PROMO-R1-15 (auditoria de Promoções R1, 04/12/2026): duas telas de gestão abriram o mesmo cliente SEM data e anotaram
+  // 10/07 e 11/07, as duas leituras antes das gravações — as duas passavam como "primeira anotação", ficava a última e a
+  // trilha não tinha a data de antes nem o motivo. Agora a decisão sai da data relida com o cadastro travado: a segunda vê a
+  // primeira e pede o motivo. O teste FORÇA o cruzamento (V72/V98): a conexão do teste segura as GRAVAÇÕES na tabela (a
+  // leitura passa) e só solta com as DUAS chamadas presas atrás dela, direto ou em fila. No código antigo, as duas passavam.
+  it('PROMO-R1-15: duas primeiras anotações ao mesmo tempo — uma anota, a outra vê a data e pede o motivo; a trilha com a data de antes', async () => {
+    const { t } = await empresa();
+    const marina = await cliente(t, 'Marina Lopes', '21987650011', null);
+    const svc = new AniversarioService(db, new AuditoriaService(db));
+    const gerente: any = { tenantId: t, colaboradorId: null, categoria: 'gerente' };
+    const trava = await admin.connect();
+    let chamadas: Promise<any>[] = [];
+    let presas = false;
+    try {
+      await trava.query('begin');
+      await trava.query(`lock table ${SCHEMA}.cliente_aniversario in exclusive mode`);
+      const [{ pid }] = (await trava.query('select pg_backend_pid() as pid')).rows;
+      chamadas = [svc.pelaLoja(gerente, marina, { dia: 10, mes: 7 }), svc.pelaLoja(gerente, marina, { dia: 11, mes: 7 })];
+      presas = await presasAtras(pid, 2);
+    } finally {
+      await trava.query('commit').catch(() => undefined);
+      trava.release();
+    }
+    expect(presas).toBe(true);
+    const r = await Promise.allSettled(chamadas);
+    const aceitas = r.filter((x): x is PromiseFulfilledResult<any> => x.status === 'fulfilled').map((x) => x.value);
+    const recusas = r.filter((x): x is PromiseRejectedResult => x.status === 'rejected').map((x) => String(x.reason?.message));
+    expect(recusas).toEqual(['Escreva o motivo para corrigir.']);
+    expect(aceitas).toHaveLength(1);
+    const primeira = aceitas[0].dia as number;
+    expect(await svc.doCliente(t, marina)).toMatchObject({ dia: primeira, mes: 7, origem: 'loja' });
+    const trilha = async () =>
+      q(`select acao, detalhe from audit_log where tenant_id = $1 and entidade_tipo = 'cliente_aniversario' and entidade_id = $2 order by seq`, [t, marina]);
+    expect((await trilha()).map((x) => x.acao)).toEqual(['loja_anotou_aniversario']);
+    // A troca de verdade, com o motivo: a data de antes, a nova e o motivo na trilha.
+    const outra = primeira === 10 ? 11 : 10;
+    await svc.pelaLoja(gerente, marina, { dia: outra, mes: 7, motivo: 'o cliente mostrou o documento' });
+    const t2 = await trilha();
+    expect(t2.map((x) => x.acao)).toEqual(['loja_anotou_aniversario', 'loja_corrigiu_aniversario']);
+    expect(t2[1].detalhe).toEqual({ de: `${primeira} de julho`, para: `${outra} de julho`, motivo: 'o cliente mostrou o documento' });
+  });
+
+  it('PROMO-R1-15: a loja e o cliente ao mesmo tempo — a loja não anota "primeira vez" por cima da data do cliente', async () => {
+    const { t } = await empresa();
+    const marina = await cliente(t, 'Marina Lopes', '21987650012', null);
+    const auditados: any[] = [];
+    const svc = new AniversarioService(db, { registrarNaTransacao: async (_tx: any, e: any) => void auditados.push(e) } as any);
+    const gerente: any = { tenantId: t, colaboradorId: null, categoria: 'gerente' };
+    const trava = await admin.connect();
+    let chamadas: Promise<any>[] = [];
+    let presas = false;
+    try {
+      await trava.query('begin');
+      await trava.query(`lock table ${SCHEMA}.cliente_aniversario in exclusive mode`);
+      const [{ pid }] = (await trava.query('select pg_backend_pid() as pid')).rows;
+      chamadas = [svc.peloCliente(t, marina, { dia: 10, mes: 7 }), svc.pelaLoja(gerente, marina, { dia: 11, mes: 7 })];
+      presas = await presasAtras(pid, 2);
+    } finally {
+      await trava.query('commit').catch(() => undefined);
+      trava.release();
+    }
+    expect(presas).toBe(true);
+    const r = await Promise.allSettled(chamadas);
+    const ficou = await svc.doCliente(t, marina);
+    // Quem chegou primeiro anota; o outro cai na sua regra de correção (o cliente corrige uma vez; a loja precisa do motivo).
+    // Nunca duas "primeiras anotações", e a trilha sempre diz a data de antes de cada troca.
+    expect(auditados.filter((a) => /informou|anotou/.test(a.acao))).toHaveLength(1);
+    for (const a of auditados.filter((x) => /corrigiu/.test(x.acao))) expect(a.detalhe.de).toMatch(/de julho$/);
+    const ultima = auditados[auditados.length - 1];
+    expect(ultima.detalhe.para).toBe(`${ficou?.dia} de julho`);
+    expect(r.filter((x) => x.status === 'rejected').map((x: any) => x.reason?.message)).toEqual(
+      auditados.length === 2 ? [] : ['Escreva o motivo para corrigir.'],
+    );
+  });
+
+  it('PROMO-R1-15: a trilha que não grava desfaz a troca (a data, a de antes e o motivo entram juntos)', async () => {
+    const { t } = await empresa();
+    const marina = await cliente(t, 'Marina Lopes', '21987650013', null);
+    const svc = new AniversarioService(db, { registrarNaTransacao: async () => Promise.reject(new Error('auditoria fora do ar')) } as any);
+    const gerente: any = { tenantId: t, colaboradorId: null, categoria: 'gerente' };
+    await expect(svc.pelaLoja(gerente, marina, { dia: 5, mes: 11 })).rejects.toThrow('auditoria fora do ar');
+    expect((await svc.doCliente(t, marina))?.dia ?? null).toBeNull();
+    await expect(svc.peloCliente(t, marina, { dia: 5, mes: 11 })).rejects.toThrow('auditoria fora do ar');
+    expect((await svc.doCliente(t, marina))?.dia ?? null).toBeNull();
+  });
+
+  // PROMO-R1-14 (auditoria de Promoções R1, 04/12/2026): a consulta "a tabela existe?" que falhava UMA vez (conexão caída)
+  // ficava guardada como "não existe" — o aniversário sumia até o processo reiniciar e o cupom pessoal valia para qualquer um.
+  // Agora a falha sobe ("não li" — V37), não fica no cache e a leitura seguinte pergunta de novo ao banco recuperado.
+  it('PROMO-R1-14: a falha passageira do banco não apaga o aniversário até reiniciar, nem libera o cupom pessoal', async () => {
+    const { t } = await empresa();
+    const marina = await cliente(t, 'Marina Lopes', '21987650014', { dia: 4, mes: 12, diasInformado: 60 });
+    const paulo = await cliente(t, 'Paulo Reis', '21987650015', null);
+    const [pessoal] = await q(`insert into cupom (tenant_id, codigo, tipo, valor, ativo, max_usos) values ($1,'NIVERFALHA','valor','10',true,1) returning id`, [t]);
+    await q(`insert into cupom_regra (cupom_id, tenant_id, cliente_id, chave_telefone, origem) values ($1,$2,$3,'21987650014','aniversario')`, [pessoal.id, t, marina]);
+    /** O banco que cai na PRÓXIMA consulta e volta logo depois. */
+    let cair = 0;
+    let consultas = 0;
+    const banco = {
+      execute: async (s: any) => {
+        consultas++;
+        if (cair > 0) {
+          cair--;
+          throw new Error('Connection terminated unexpectedly');
+        }
+        return db.execute(s);
+      },
+    };
+    const svc = new AniversarioService(banco as any);
+    cair = 1;
+    await expect(svc.doCliente(t, marina)).rejects.toThrow('Connection terminated'); // "não li", nunca "não tem data"
+    expect(await svc.doCliente(t, marina)).toMatchObject({ dia: 4, mes: 12 }); // o banco voltou: pergunta de novo e lê
+    const antes = consultas;
+    await svc.doCliente(t, marina);
+    expect(consultas - antes).toBe(1); // a resposta ("existe") fica guardada: só a leitura da data
+    // O cupom pessoal: a falha não vira "sem regra" (que deixava qualquer um usar).
+    const outro = new AniversarioService(banco as any);
+    cair = 1;
+    await expect(outro.cupomValePara(t, pessoal.id, { clienteId: paulo })).rejects.toThrow('Connection terminated');
+    expect(await outro.cupomValePara(t, pessoal.id, { clienteId: paulo })).toEqual({ ok: false, motivo: 'Este cupom é pessoal e não é seu.' });
   });
 
   it('o cupom pessoal só vale para o dono (token no cardápio, número no robô); "só aniversariantes": a semana valendo, uma vez em 12 meses', async () => {

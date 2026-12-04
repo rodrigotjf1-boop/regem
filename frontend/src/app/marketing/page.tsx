@@ -14,6 +14,13 @@ import { ResultadoDoControle } from '@/components/marketing/resultado-do-control
 import { ClubeDeRecompra } from '@/components/marketing/clube/clube-de-recompra';
 import { PremioDaCampanha } from '@/components/marketing/premio-da-campanha';
 import { QuandoEnviar, type PreviaHabitual } from '@/components/marketing/quando-enviar';
+import {
+  erroDaValidadeDoCupom,
+  erroDoHorarioDaCampanha,
+  erroDosDiasDeRecuperacao,
+  faixaPassaDaMeiaNoite,
+  validadeDoCupomNaLoja,
+} from '@/components/marketing/campanha-regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Delivery → Marketing: campanhas de WhatsApp (épico 2 provedores). Público segmentado,
@@ -91,7 +98,8 @@ export default function MarketingPage() {
   // Builder
   const [tipo, setTipo] = useState('avulsa');
   const [seg, setSeg] = useState('todos');
-  const [recDias, setRecDias] = useState(45);
+  // O texto do campo, como digitado: −1, 0 e vazio mostram o erro no campo (PROMO-R1-18) — antes viravam "sem filtro".
+  const [recDias, setRecDias] = useState('45');
   const [msg, setMsg] = useState('');
   const [msgB, setMsgB] = useState('');
   const [link, setLink] = useState('');
@@ -113,6 +121,9 @@ export default function MarketingPage() {
   // O prêmio surpresa do Clube (A1d, mig 477): todos os destinatários ganham.
   const [clubePremioId, setClubePremioId] = useState('');
   const [previa, setPrevia] = useState<number | null>(null);
+  // A prévia que FALHOU (PROMO-R1-24): não é público zero — o erro, com "Tentar de novo".
+  const [erroPrevia, setErroPrevia] = useState<string | null>(null);
+  const [tentativaPrevia, setTentativaPrevia] = useState(0);
   // Quem ficou de fora por ter recebido uma oferta automática no intervalo das Automáticas (decisão do dono 3B).
   const [previaFora, setPreviaFora] = useState<{ n: number; dias: number } | null>(null);
   // O grupo de controle (F7 parte 3, mig 465): quantos ficam de fora da campanha (só com ele ligado).
@@ -136,6 +147,10 @@ export default function MarketingPage() {
   const [templateVars, setTemplateVars] = useState<Record<string, string>>({});
 
   const ehCupom = tipo === 'cupom' || tipo === 'frete_gratis';
+  // As regras do cadastro que o servidor também confere (auditoria de Promoções R1): a tela aponta o campo antes de criar.
+  const erroRecDias = seg === 'recuperacao' ? erroDosDiasDeRecuperacao(recDias) : null; // PROMO-R1-18
+  const erroHorario = agendada ? erroDoHorarioDaCampanha(horaInicio, horaFim) : null; // PROMO-R1-17
+  const erroCupomDuracao = ehCupom && criarCupom ? erroDaValidadeDoCupom(cupomDuracao) : null; // PROMO-R1-16
   // Provedor do número escolhido (marketing→papel marketing; loja→principal).
   const provedorAtual: 'evolution' | 'cloud' =
     numeros?.marketing?.provedor ?? 'evolution';
@@ -268,12 +283,15 @@ export default function MarketingPage() {
     if (!novo) return;
     let vivo = true;
     setPrevia(null);
+    setErroPrevia(null);
     setPreviaFora(null);
     setPreviaControle(null);
     setPreviaHabitual(null);
+    // Com os dias da Recuperação inválidos, não há público a calcular: o campo mostra o erro (PROMO-R1-18).
+    if (seg === 'recuperacao' && erroDosDiasDeRecuperacao(recDias)) return;
     const [ini, fim] = janelaHabitual.split('|');
     api
-      .crmCampanhaPrevia(seg, seg === 'recuperacao' ? recDias : undefined, naHora ? { horaInicio: ini || null, horaFim: fim || null } : null)
+      .crmCampanhaPrevia(seg, seg === 'recuperacao' ? Number(recDias) : undefined, naHora ? { horaInicio: ini || null, horaFim: fim || null } : null)
       .then((r: any) => {
         if (!vivo) return; // só a leitura mais nova vale (V64)
         setPrevia(r?.total ?? 0);
@@ -281,11 +299,12 @@ export default function MarketingPage() {
         setPreviaControle(r?.foraPorControle > 0 ? Number(r.foraPorControle) : null);
         setPreviaHabitual(r?.habitual ?? null);
       })
-      .catch(() => vivo && setPrevia(0));
+      // A falha NÃO é público zero (PROMO-R1-24): fica o erro, com "Tentar de novo"; "Criar campanha" espera a prévia.
+      .catch((e) => vivo && setErroPrevia(e instanceof Error && e.message ? e.message : 'sem resposta do servidor'));
     return () => {
       vivo = false;
     };
-  }, [novo, seg, recDias, naHora, janelaHabitual]);
+  }, [novo, seg, recDias, naHora, janelaHabitual, tentativaPrevia]);
 
   function aplicarTipo(k: string) {
     const t = TIPOS.find((x) => x.k === k);
@@ -323,12 +342,17 @@ export default function MarketingPage() {
       toast.error('Escreva a mensagem.');
       return;
     }
+    const erroDoCampo = erroRecDias ?? erroHorario?.texto ?? erroCupomDuracao;
+    if (erroDoCampo) {
+      toast.error(erroDoCampo);
+      return;
+    }
     setEnviando(true);
     try {
       const r: any = await api.crmCampanhaCriar({
         tipo,
         segmento: seg,
-        recuperacaoDias: seg === 'recuperacao' ? recDias : undefined,
+        recuperacaoDias: seg === 'recuperacao' ? Number(recDias) : undefined,
         // Cloud: guarda o texto do modelo (só para exibir na lista; ≤900 p/ o backend); o envio usa o template.
         mensagem: ehCloud ? (templateSel?.corpo ?? `[modelo ${templateNome}]`).slice(0, 900) : msg,
         mensagemB: !ehCloud ? msgB.trim() || null : null,
@@ -579,17 +603,35 @@ export default function MarketingPage() {
                     <input
                       type="number"
                       min={1}
+                      step={1}
+                      inputMode="numeric"
                       value={recDias}
-                      onChange={(e) => setRecDias(Number(e.target.value) || 45)}
-                      className="w-16 rounded-md border border-border bg-background px-2 py-1"
+                      onChange={(e) => setRecDias(e.target.value)}
+                      aria-invalid={!!erroRecDias}
+                      aria-describedby={erroRecDias ? 'erro-rec-dias' : undefined}
+                      className={`w-16 rounded-md border bg-background px-2 py-1 ${erroRecDias ? 'border-destructive' : 'border-border'}`}
                     />{' '}
                     dias
                   </label>
                 )}
               </div>
-              <p className="mt-1 text-xs">
-                {previa == null ? 'calculando público…' : <><strong>{previa}</strong> destinatário(s) (exclui opt-out e lista de exclusão)</>}
-              </p>
+              {erroRecDias && (
+                <p id="erro-rec-dias" role="alert" className="mt-1 text-xs text-destructive">
+                  {erroRecDias}
+                </p>
+              )}
+              {!erroRecDias && erroPrevia ? (
+                <div role="alert" className="mt-1 flex flex-wrap items-center gap-2 rounded-md border border-warn/40 bg-warn/10 px-2 py-1 text-xs">
+                  <span className="min-w-0 flex-1 basis-48">Não deu para calcular o público agora ({erroPrevia}). A campanha só pode ser criada com o público calculado.</span>
+                  <Button type="button" size="sm" variant="outline" className="h-7" onClick={() => setTentativaPrevia((n) => n + 1)}>
+                    Tentar de novo
+                  </Button>
+                </div>
+              ) : !erroRecDias ? (
+                <p className="mt-1 text-xs">
+                  {previa == null ? 'calculando público…' : <><strong>{previa}</strong> destinatário(s) (exclui opt-out e lista de exclusão)</>}
+                </p>
+              ) : null}
               {previa != null && previaControle != null && (
                 <p className="text-xs text-muted-foreground">
                   <strong>{previaControle}</strong> {previaControle === 1 ? 'fica de fora: está' : 'ficam de fora: estão'} no grupo de controle (10% fixos que não
@@ -700,9 +742,24 @@ export default function MarketingPage() {
                   )}
                   <label className="text-xs">
                     <span className="mb-0.5 block text-foreground/70">Validade (dias)</span>
-                    <Input type="number" value={cupomDuracao} onChange={(e) => setCupomDuracao(e.target.value)} />
+                    <Input
+                      type="number"
+                      min={1}
+                      step={1}
+                      inputMode="numeric"
+                      value={cupomDuracao}
+                      onChange={(e) => setCupomDuracao(e.target.value)}
+                      aria-invalid={criarCupom && !!erroCupomDuracao}
+                      aria-describedby={criarCupom ? 'cupom-validade-ate' : undefined}
+                    />
                   </label>
                 </div>
+                {/* PROMO-R1-16: o último dia é contado do dia da loja (às 22h ainda é hoje), como o servidor grava. */}
+                {criarCupom && (
+                  <p id="cupom-validade-ate" className={`mt-1 text-[11px] ${erroCupomDuracao ? 'text-destructive' : 'text-foreground/70'}`} role={erroCupomDuracao ? 'alert' : undefined}>
+                    {erroCupomDuracao ?? `Criado agora, o cupom vale até ${validadeDoCupomNaLoja(Number(cupomDuracao))}.`}
+                  </p>
+                )}
               </div>
             )}
 
@@ -827,13 +884,41 @@ export default function MarketingPage() {
                     ))}
                   </div>
                   <label className="text-xs text-foreground/70">
-                    das <input type="time" value={horaInicio} onChange={(e) => setHoraInicio(e.target.value)} className="rounded-md border border-border bg-background px-2 py-1" />
+                    das{' '}
+                    <input
+                      type="time"
+                      value={horaInicio}
+                      onChange={(e) => setHoraInicio(e.target.value)}
+                      aria-invalid={erroHorario?.campo === 'inicio'}
+                      aria-describedby={erroHorario?.campo === 'inicio' ? 'erro-horario-campanha' : undefined}
+                      className={`rounded-md border bg-background px-2 py-1 ${erroHorario?.campo === 'inicio' ? 'border-destructive' : 'border-border'}`}
+                    />
                   </label>
                   <label className="text-xs text-foreground/70">
-                    até <input type="time" value={horaFim} onChange={(e) => setHoraFim(e.target.value)} className="rounded-md border border-border bg-background px-2 py-1" />
+                    até{' '}
+                    <input
+                      type="time"
+                      value={horaFim}
+                      onChange={(e) => setHoraFim(e.target.value)}
+                      aria-invalid={erroHorario?.campo === 'fim'}
+                      aria-describedby={erroHorario?.campo === 'fim' ? 'erro-horario-campanha' : undefined}
+                      className={`rounded-md border bg-background px-2 py-1 ${erroHorario?.campo === 'fim' ? 'border-destructive' : 'border-border'}`}
+                    />
                   </label>
-                  <span className="text-[11px] text-foreground/70">Vazio = manda direto, respeitando a pausa.</span>
+                  <span className="text-[11px] text-foreground/70">Os dois horários vazios = o dia todo, respeitando a pausa.</span>
                 </div>
+              )}
+              {/* PROMO-R1-17: só o início ou só o fim é recusado (decisão do dono, 04/12/2026); a faixa que passa da meia-noite
+                  tem a madrugada do dia em que começou. */}
+              {agendada && erroHorario && (
+                <p id="erro-horario-campanha" role="alert" className="mt-2 text-xs text-destructive">
+                  {erroHorario.texto}
+                </p>
+              )}
+              {agendada && !erroHorario && faixaPassaDaMeiaNoite(horaInicio, horaFim) && (
+                <p className="mt-2 text-[11px] text-foreground/70">
+                  A faixa passa da meia-noite: a madrugada conta para o dia em que ela começa (ex.: marcando sexta, manda de sexta {horaInicio} até sábado {horaFim}).
+                </p>
               )}
             </div>
 
@@ -928,7 +1013,10 @@ export default function MarketingPage() {
 
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setNovo(false)}>Cancelar</Button>
-              <Button onClick={criar} disabled={enviando || !previa || tetoInvalido || (ehCloud && !templateNome)}>
+              <Button
+                onClick={criar}
+                disabled={enviando || !previa || !!erroPrevia || !!erroRecDias || !!erroHorario || !!erroCupomDuracao || tetoInvalido || (ehCloud && !templateNome)}
+              >
                 {enviando ? 'Criando…' : `Criar campanha (${previa ?? 0})`}
               </Button>
             </div>
@@ -1019,6 +1107,10 @@ export default function MarketingPage() {
                       {Array.isArray(metricas[c.id].ab) && metricas[c.id].ab.length > 0 && (
                         <div className="rounded-lg border border-border p-2 text-xs">
                           <p className="mb-1 font-semibold text-foreground">Teste A/B</p>
+                          {/* PROMO-R1-19: o mesmo critério do total — cada envio conta uma vez; o pedido só conta para envio que saiu. */}
+                          <p className="mb-1 text-[11px] text-foreground/60">
+                            Enviados = mensagens que saíram. Pedidos = de quem recebeu e pediu em até 7 dias depois (o envio que falhou não conta).
+                          </p>
                           <div className="grid grid-cols-4 gap-1 text-foreground/70">
                             <span className="font-semibold">Variante</span><span className="font-semibold">Enviados</span><span className="font-semibold">Cliques</span><span className="font-semibold">Pedidos</span>
                             {metricas[c.id].ab.map((v: any) => (

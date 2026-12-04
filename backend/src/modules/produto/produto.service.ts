@@ -52,6 +52,7 @@ import {
 import { fraseDosAtrasados, servidoresAtrasados } from '../../common/servidores-da-empresa';
 import { codigoLimpo, codigosRecusados, lerTrocasDeCodigo, type RecusaDeCodigo, type TrocaDeCodigo } from './codigos-pdv';
 import { agruparProdutosDosCombos, criarResolvedorDeCusto, type ParteDoCombo } from './custo-do-combo';
+import { precoPromocionalDoPedido, recusaDoParDePrecos } from '../../common/preco-promocional';
 
 /** Quem fez a mudança (para a auditoria). */
 type Ator = { id: string | null; perfil: string | null };
@@ -198,9 +199,12 @@ export class ProdutoService {
     }
     // A coluna de cada canal (nome fixo, nunca vindo do pedido).
     const coluna = sql.raw(canal === 'regem' ? 'preco_venda' : canal === 'ifood' ? 'preco_ifood' : 'preco_99');
+    // O preço de venda e a promoção conferidos JUNTOS (PROMO-R1-04): baixar só o de venda abaixo da promoção deixava a vitrine
+    // em "de R$ 15 por R$ 20" e o checkout cobrava os R$ 20. A conferência vai na própria gravação, com a linha travada.
+    const parValido = canal === 'regem' ? sql`and (antes.promo is null or antes.promo < ${para}::numeric)` : sql``;
     const r: any = await this.db.execute(sql`
       with antes as (
-        select id, nome, ${coluna}::text as de
+        select id, nome, ${coluna}::text as de, preco_promocional as promo
           from produto where id = ${id} and tenant_id = ${tenantId} and deleted_at is null
          for update)
       update produto p
@@ -209,15 +213,19 @@ export class ProdutoService {
         from antes
        where p.id = antes.id
          and p.${coluna} is distinct from ${para}::numeric
+         ${parValido}
       returning antes.nome, antes.de`);
     const [mudado] = r?.rows ?? r ?? [];
     if (!mudado) {
-      // Nada gravado: ou o produto não existe (404), ou o valor é o mesmo (sem auditoria).
+      // Nada gravado: o produto não existe (404), a promoção dele não é menor que o preço novo (400, com o motivo) ou o valor
+      // é o mesmo (sem auditoria).
       const [existe] = await this.db
-        .select({ id: produto.id })
+        .select({ id: produto.id, precoPromocional: produto.precoPromocional })
         .from(produto)
         .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId), isNull(produto.deletedAt)));
       if (!existe) throw new NotFoundException('Produto não encontrado');
+      const recusa = canal === 'regem' ? recusaDoParDePrecos(para, existe.precoPromocional) : null;
+      if (recusa) throw new BadRequestException(recusa);
       return { canal, valor: para, mudou: false };
     }
     void this.flash.flashProdutos([id]);
@@ -2414,6 +2422,11 @@ export class ProdutoService {
     const ifood = await this.camposIfood(tenantId, dto, true);
     // Preço na 99 e "está na 99" (mig 401): só com o direito `precos_na_99` ligado; senão ficam no padrão.
     const na99 = await this.campos99(tenantId, dto);
+    // O preço promocional (PROMO-R1-03/04): maior que zero e menor que o preço de venda — o validador aceitava −5 e o cardápio
+    // tratava o item como crédito. Conferido antes de gravar, com o motivo para o gestor.
+    const promocional = precoPromocionalDoPedido(dto.precoPromocional);
+    const recusaDoPar = recusaDoParDePrecos(dto.precoVenda, promocional);
+    if (recusaDoPar) throw new BadRequestException(recusaDoPar);
     const row = await this.db.transaction(async (tx) => {
       const [p] = await tx
         .insert(produto)
@@ -2448,8 +2461,7 @@ export class ProdutoService {
           cstIcms: dto.cstIcms,
           unidadeTrib: dto.unidadeTrib,
           aliqIcms: dto.aliqIcms != null ? String(dto.aliqIcms) : undefined,
-          precoPromocional:
-            dto.precoPromocional != null ? String(dto.precoPromocional) : undefined,
+          precoPromocional: promocional ?? undefined,
           selos: dto.selos ?? [],
           alergenosAjuste: ajusteDeAlergenos(dto.alergenosAjuste) ?? null,
           canaisPausados: dto.canaisPausados ?? [],
@@ -2626,8 +2638,11 @@ export class ProdutoService {
     set('unidadeTrib', dto.unidadeTrib);
     if (dto.aliqIcms !== undefined)
       patch.aliqIcms = dto.aliqIcms != null ? String(dto.aliqIcms) : null;
-    if (dto.precoPromocional !== undefined)
-      patch.precoPromocional = dto.precoPromocional != null ? String(dto.precoPromocional) : null;
+    // O preço promocional (PROMO-R1-03): ausente mantém, null/vazio tira a promoção, o resto só maior que zero (V109).
+    const promocional = precoPromocionalDoPedido(dto.precoPromocional);
+    if (promocional !== undefined) patch.precoPromocional = promocional;
+    // Mudou o preço de venda ou a promoção: o par é conferido JUNTO na gravação, com o que ficou na linha (PROMO-R1-04).
+    const conferirPar = dto.precoVenda !== undefined || promocional !== undefined;
     set('selos', dto.selos);
     // Alérgenos (mig 454): o ajuste à mão (A3 — ausente mantém, null limpa) e a recusa do selo "S/ glúten" ou "S/ lactose" que
     // contradiz o cadastro (A6), conferida ANTES de gravar (V86).
@@ -2701,6 +2716,9 @@ export class ProdutoService {
         if (existe) throw new ConflictException('O produto mudou enquanto você editava (outra pessoa salvou o combo). Abra de novo para ver o que mudou.');
       }
       if (!r) throw new NotFoundException('Produto não encontrado');
+      // O par como ficou gravado (a linha está travada pelo `update`): a promoção que não é menor desfaz a edição inteira.
+      const recusaDoPar = conferirPar ? recusaDoParDePrecos(r.precoVenda, r.precoPromocional) : null;
+      if (recusaDoPar) throw new BadRequestException(recusaDoPar);
       let liberadas: string[] = [];
       if (desligouEstoque) {
         // `updated_at` anda (também pelo gatilho de carimbo da mig 262) para a pausa desfeita descer ao servidor da loja.

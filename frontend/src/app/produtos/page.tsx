@@ -309,6 +309,11 @@ export default function ProdutosPage() {
     // senão o cardápio mostraria "de R$20 por R$30" (promoção mais cara).
     const pv = Number(String(f.precoVenda).replace(',', '.')) || 0;
     const pp = f.precoPromocional !== '' ? Number(String(f.precoPromocional).replace(',', '.')) : null;
+    // Zero ou negativo não é promoção (PROMO-R1-03): o −5 virava crédito no cardápio. O servidor confere de novo.
+    if (pp !== null && Number.isFinite(pp) && pp <= 0) {
+      setErro('O preço promocional tem de ser maior que zero. Para tirar a promoção, deixe o campo vazio.');
+      return;
+    }
     if (pp !== null && pp > 0 && pv > 0 && pp >= pv) {
       setErro('O preço promocional deve ser menor que o preço de venda.');
       return;

@@ -103,3 +103,23 @@ export function bannerNoPeriodo(b: { apareceDe?: string | Date | null; apareceAt
   const ate = dia(b.apareceAte);
   return (!de || de <= hoje) && (!ate || hoje <= ate);
 }
+
+/**
+ * A lista de banners que a tela LEU (PROMO-R1-20 e 21, auditoria de Promoções R1): os ids, na ordem em que vieram. O salvar
+ * troca a lista INTEIRA; sem saber o que a tela viu, a gravação de quem leu antes (ou de quem nem conseguiu ler — a lista
+ * vazia da leitura que falhou) desfazia o que outra pessoa salvou no meio. Sem a lista (a tela antiga), 400 com o pedido de
+ * recarregar.
+ */
+export function lerBannersLidos(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > 50 || v.some((x) => typeof x !== 'string' || !UUID.test(x)))
+    throw new BadRequestException('Recarregue a tela dos banners antes de salvar: falta a lista que a tela leu.');
+  return v as string[];
+}
+
+/** A lista gravada agora é a mesma que a tela leu? Cada salvar grava ids novos: qualquer gravação no meio muda o conjunto. */
+export function mesmosBanners(gravados: string[], lidos: string[]): boolean {
+  if (gravados.length !== lidos.length) return false;
+  const a = [...gravados].sort();
+  const b = [...lidos].sort();
+  return a.every((x, i) => x === b[i]);
+}

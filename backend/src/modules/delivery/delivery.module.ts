@@ -28,6 +28,7 @@ import { AvisoDa99Processor } from './aviso-da-99.processor';
 import { AvisoAgendadoProcessor } from './aviso-agendado.processor';
 import { ProntoDepoisDaTravaProcessor } from './pronto-depois-da-trava.processor';
 import { BaixaDoConcluidoProcessor } from './baixa-do-concluido.processor';
+import { EstornoBeneficioProcessor } from './estorno-beneficio.processor';
 import { PausaDoCanalService } from './pausa-do-canal.service';
 import { PausaNosCanaisService } from './pausa-nos-canais.service';
 import { OrzuniModule } from '../orzuni/orzuni.module';
@@ -59,6 +60,7 @@ import { PedidoTravaModule } from '../pedido-trava/pedido-trava.module';
     EdgeAlteracoesProcessor, // a alteração pedida na nuvem, aplicada no servidor da loja (mig 362)
     ProntoDepoisDaTravaProcessor, // o pronto da cozinha que a trava do cliente segurou sobe quando ela acaba (KDS-R2-05)
     BaixaDoConcluidoProcessor, // a baixa do estoque que falhou na conclusão manual, refeita (DP-01 da R2), nos dois lados
+    EstornoBeneficioProcessor, // o estorno do cashback e dos pontos do pedido cancelado que falhou, retomado (PROMO-R1-02), nos dois lados
     PausaDoCanalService, // a pausa dos pedidos por canal e por loja (mig 392)
     PausaNosCanaisService], // F5: a pausa levada ao iFood (pelo Orzuni) e à 99, só na nuvem
   // PausaDoCanalService: o grupo "Pausa dos pedidos" dos ajustes do atendimento (F2, mig 393).

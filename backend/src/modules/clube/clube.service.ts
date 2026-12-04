@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
@@ -78,9 +78,23 @@ export class ClubeService {
     return (r?.rows ?? r) as any[];
   }
 
-  /** A configuração da empresa (sem linha, os padrões — tudo desligado). */
-  async config(tenantId: string): Promise<ConfigDoClube> {
-    const [l] = this.rows(await this.db.execute(sql`select * from clube_config where tenant_id = ${tenantId}::uuid`));
+  /**
+   * PROMO-R1-13: quem CONFERE onde os prêmios estão em uso (ou de que tipo são) e grava em cima disso — trocar o tipo do
+   * prêmio, excluir, salvar o álbum e a meta, salvar os gatilhos do prêmio surpresa — passa um de cada vez por empresa: a
+   * trava da transação (`clube-premios:<empresa>`) vem ANTES de ler, e as leituras e a gravação usam a transação (V136).
+   * Sem ela, trocar dois prêmios ao mesmo tempo (ou trocar um enquanto o álbum é salvo) deixava o álbum sem nenhuma opção.
+   * A auditoria fica para depois do commit (ela abre a própria transação).
+   */
+  private naVezDoClube<T>(tenantId: string, fn: (tx: any) => Promise<T>): Promise<T> {
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`clube-premios:${tenantId}`}))`);
+      return fn(tx);
+    });
+  }
+
+  /** A configuração da empresa (sem linha, os padrões — tudo desligado). `executor`: a transação de quem trava (V136). */
+  async config(tenantId: string, executor: any = this.db): Promise<ConfigDoClube> {
+    const [l] = this.rows(await executor.execute(sql`select * from clube_config where tenant_id = ${tenantId}::uuid`));
     if (!l) return { ...CONFIG_PADRAO, albumPremios: [], metaNiveis: CONFIG_PADRAO.metaNiveis.map((n) => ({ ...n, premios: [] })) };
     return {
       surpresaAtivo: l.surpresa_ativo === true,
@@ -99,8 +113,8 @@ export class ClubeService {
   }
 
   /** Os gatilhos do prêmio surpresa (mig 474; o jsonb `surpresa_gatilhos`), com os padrões no que faltar. */
-  async gatilhos(tenantId: string): Promise<GatilhosDoSurpresa> {
-    const [l] = this.rows(await this.db.execute(sql`select surpresa_gatilhos as g from clube_config where tenant_id = ${tenantId}::uuid`));
+  async gatilhos(tenantId: string, executor: any = this.db): Promise<GatilhosDoSurpresa> {
+    const [l] = this.rows(await executor.execute(sql`select surpresa_gatilhos as g from clube_config where tenant_id = ${tenantId}::uuid`));
     return gatilhosDaLinha(l?.g);
   }
 
@@ -184,9 +198,9 @@ export class ClubeService {
   }
 
   /** O módulo "Perfil do cliente" ligado (os segmentos vêm dele). Sem a tabela do módulo (banco de loja), desligado. */
-  private async perfilLigado(tenantId: string): Promise<boolean> {
+  private async perfilLigado(tenantId: string, executor: any = this.db): Promise<boolean> {
     const [l] = this.rows(
-      await this.db.execute(sql`
+      await executor.execute(sql`
         select exists (select 1 from modulo_ativacao where tenant_id = ${tenantId}::uuid and modulo = 'perfil_cliente' and ativo) as ok`),
     );
     return l?.ok === true;
@@ -250,50 +264,55 @@ export class ClubeService {
       throw new BadRequestException(
         `${fora.map((f) => ({ surpresa: 'O prêmio surpresa', album: 'O álbum de selos', meta: 'A meta do mês' })[f]).join(', ')} ainda não pode ser ligado: chega numa próxima entrega.`,
       );
-    const antes = await this.config(user.tenantId);
-    const depois: ConfigDoClube = { ...antes, ...parcial };
-    const mudou = (Object.keys(parcial) as Array<keyof ConfigDoClube>).filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(depois[k]));
+    // Na vez do clube (PROMO-R1-13): os tipos dos prêmios citados se leem com a troca de tipo e a exclusão paradas.
+    const { antes, depois, mudou } = await this.naVezDoClube(user.tenantId, async (tx) => {
+      const antes = await this.config(user.tenantId, tx);
+      const depois: ConfigDoClube = { ...antes, ...parcial };
+      const mudou = (Object.keys(parcial) as Array<keyof ConfigDoClube>).filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(depois[k]));
+      if (!mudou.length) return { antes, depois, mudou };
+      const citados = premiosCitados(depois);
+      const tipos = new Map<string, string>();
+      if (citados.length) {
+        const achados = this.rows(
+          await tx.execute(sql`
+            select id, tipo from clube_premio
+             where tenant_id = ${user.tenantId}::uuid and excluido_em is null
+               and id in (${sql.join(citados.map((id) => sql`${id}::uuid`), sql`, `)})`),
+        );
+        if (achados.length !== citados.length) throw new BadRequestException('Um dos prêmios escolhidos não existe mais. Recarregue a página e escolha de novo.');
+        for (const p of achados) tipos.set(String(p.id), String(p.tipo));
+        // O cliente ESCOLHE o prêmio do álbum e da meta e ele vira cupom de desconto: o produto grátis chega depois (A2/A3).
+        // Só a lista que MUDOU agora (a que já estava gravada não trava o salvar de outro ajuste, como o pedido mínimo).
+        const novos = [
+          ...(mudou.includes('albumPremios') ? depois.albumPremios : []),
+          ...(mudou.includes('metaNiveis') ? depois.metaNiveis.flatMap((n) => n.premios) : []),
+        ];
+        if (novos.some((id) => tipos.get(id) === 'produto'))
+          throw new BadRequestException('O produto grátis no álbum e na meta chega numa próxima entrega: escolha descontos ou o frete grátis.');
+      }
+      // Ligado, o álbum precisa de um prêmio que o cliente possa escolher (o produto grátis não entra na escolha ainda).
+      if (depois.albumAtivo && !depois.albumPremios.some((id) => tipos.has(id) && tipos.get(id) !== 'produto'))
+        throw new BadRequestException('Escolha ao menos um prêmio para quem completa o álbum (desconto ou frete grátis).');
+      // Ligada, a meta precisa, em CADA nível, de um prêmio que o cliente possa escolher (o produto grátis não entra ainda).
+      if (depois.metaAtivo && depois.metaNiveis.some((n) => !n.premios.some((id) => tipos.has(id) && tipos.get(id) !== 'produto')))
+        throw new BadRequestException('Escolha ao menos um prêmio em cada nível da meta (desconto ou frete grátis).');
+      const valor = (k: keyof ConfigDoClube) => (JSONB.has(k) ? sql`${JSON.stringify(depois[k])}::jsonb` : sql`${depois[k] as any}`);
+      // Ligar o álbum (ou a meta) grava DESDE QUANDO (mig 479): só os pedidos depois contam; desligar zera.
+      const extras: Array<{ coluna: string; valor: any }> = [];
+      if (mudou.includes('albumAtivo')) extras.push({ coluna: 'album_desde', valor: depois.albumAtivo ? sql`clock_timestamp()` : sql`null` });
+      if (mudou.includes('metaAtivo')) extras.push({ coluna: 'meta_desde', valor: depois.metaAtivo ? sql`clock_timestamp()` : sql`null` });
+      const nomes = [...mudou.map((k) => COLUNA[k]), ...extras.map((e) => e.coluna)];
+      const colunas = sql.join(nomes.map((c) => sql.raw(c)), sql`, `);
+      const valores = sql.join([...mudou.map(valor), ...extras.map((e) => e.valor)], sql`, `);
+      const atualizar = sql.join(nomes.map((c) => sql.raw(`${c} = excluded.${c}`)), sql`, `);
+      await tx.execute(sql`
+        insert into clube_config (tenant_id, ${colunas}, atualizado_por)
+        values (${user.tenantId}::uuid, ${valores}, ${user.colaboradorId}::uuid)
+        on conflict (tenant_id) do update
+           set ${atualizar}, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+      return { antes, depois, mudou };
+    });
     if (!mudou.length) return antes;
-    const citados = premiosCitados(depois);
-    const tipos = new Map<string, string>();
-    if (citados.length) {
-      const achados = this.rows(
-        await this.db.execute(sql`
-          select id, tipo from clube_premio
-           where tenant_id = ${user.tenantId}::uuid and excluido_em is null
-             and id in (${sql.join(citados.map((id) => sql`${id}::uuid`), sql`, `)})`),
-      );
-      if (achados.length !== citados.length) throw new BadRequestException('Um dos prêmios escolhidos não existe mais. Recarregue a página e escolha de novo.');
-      for (const p of achados) tipos.set(String(p.id), String(p.tipo));
-      // O cliente ESCOLHE o prêmio do álbum e da meta e ele vira cupom de desconto: o produto grátis chega depois (A2/A3).
-      // Só a lista que MUDOU agora (a que já estava gravada não trava o salvar de outro ajuste, como o pedido mínimo).
-      const novos = [
-        ...(mudou.includes('albumPremios') ? depois.albumPremios : []),
-        ...(mudou.includes('metaNiveis') ? depois.metaNiveis.flatMap((n) => n.premios) : []),
-      ];
-      if (novos.some((id) => tipos.get(id) === 'produto'))
-        throw new BadRequestException('O produto grátis no álbum e na meta chega numa próxima entrega: escolha descontos ou o frete grátis.');
-    }
-    // Ligado, o álbum precisa de um prêmio que o cliente possa escolher (o produto grátis não entra na escolha ainda).
-    if (depois.albumAtivo && !depois.albumPremios.some((id) => tipos.has(id) && tipos.get(id) !== 'produto'))
-      throw new BadRequestException('Escolha ao menos um prêmio para quem completa o álbum (desconto ou frete grátis).');
-    // Ligada, a meta precisa, em CADA nível, de um prêmio que o cliente possa escolher (o produto grátis não entra ainda).
-    if (depois.metaAtivo && depois.metaNiveis.some((n) => !n.premios.some((id) => tipos.has(id) && tipos.get(id) !== 'produto')))
-      throw new BadRequestException('Escolha ao menos um prêmio em cada nível da meta (desconto ou frete grátis).');
-    const valor = (k: keyof ConfigDoClube) => (JSONB.has(k) ? sql`${JSON.stringify(depois[k])}::jsonb` : sql`${depois[k] as any}`);
-    // Ligar o álbum (ou a meta) grava DESDE QUANDO (mig 479): só os pedidos depois contam; desligar zera.
-    const extras: Array<{ coluna: string; valor: any }> = [];
-    if (mudou.includes('albumAtivo')) extras.push({ coluna: 'album_desde', valor: depois.albumAtivo ? sql`clock_timestamp()` : sql`null` });
-    if (mudou.includes('metaAtivo')) extras.push({ coluna: 'meta_desde', valor: depois.metaAtivo ? sql`clock_timestamp()` : sql`null` });
-    const nomes = [...mudou.map((k) => COLUNA[k]), ...extras.map((e) => e.coluna)];
-    const colunas = sql.join(nomes.map((c) => sql.raw(c)), sql`, `);
-    const valores = sql.join([...mudou.map(valor), ...extras.map((e) => e.valor)], sql`, `);
-    const atualizar = sql.join(nomes.map((c) => sql.raw(`${c} = excluded.${c}`)), sql`, `);
-    await this.db.execute(sql`
-      insert into clube_config (tenant_id, ${colunas}, atualizado_por)
-      values (${user.tenantId}::uuid, ${valores}, ${user.colaboradorId}::uuid)
-      on conflict (tenant_id) do update
-         set ${atualizar}, atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
     for (const k of mudou) await this.auditar(user, 'clube_config_alterado', user.tenantId, { campo: k, de: antes[k], para: depois[k] });
     return this.config(user.tenantId);
   }
@@ -325,10 +344,10 @@ export class ClubeService {
     return this.premios(user.tenantId);
   }
 
-  private async premioDaEmpresa(tenantId: string, id: string) {
+  private async premioDaEmpresa(tenantId: string, id: string, executor: any = this.db) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new NotFoundException('Prêmio não encontrado.');
     const [l] = this.rows(
-      await this.db.execute(sql`
+      await executor.execute(sql`
         select id, nome, tipo, valor::float8 as valor, teto::float8 as teto, produto_id as "produtoId", minimo::float8 as minimo,
                validade_dias as "validadeDias"
           from clube_premio where id = ${id}::uuid and tenant_id = ${tenantId}::uuid and excluido_em is null`),
@@ -339,22 +358,63 @@ export class ClubeService {
 
   async editarPremio(user: AuthUser, id: string, dto: unknown): Promise<PremioNaLista[]> {
     const p = lerPremio(dto);
-    const antes = await this.premioDaEmpresa(user.tenantId, id);
+    await this.premioDaEmpresa(user.tenantId, id);
     await this.conferirProduto(user.tenantId, p);
-    if (p.tipo === 'produto') {
-      const g = await this.gatilhos(user.tenantId);
-      if (g.entregue.premioId === String(antes.id) || g.reclamacao.premios.includes(String(antes.id)))
-        throw new BadRequestException(
-          'Este prêmio está no prêmio surpresa, que ainda não dá produto grátis: troque o prêmio lá antes, ou escolha um desconto ou o frete grátis.',
-        );
-    }
-    await this.db.execute(sql`
-      update clube_premio
-         set nome = ${p.nome}, tipo = ${p.tipo}, valor = ${p.valor}, teto = ${p.teto}, produto_id = ${p.produtoId}::uuid,
-             minimo = ${p.minimo}, validade_dias = ${p.validadeDias}, atualizado_por = ${user.colaboradorId}::uuid, atualizado_em = now()
-       where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`);
+    // PROMO-R1-13: os usos do prêmio se conferem na MESMA transação da troca, na vez do clube.
+    const antes = await this.naVezDoClube(user.tenantId, async (tx) => {
+      const antes = await this.premioDaEmpresa(user.tenantId, id, tx);
+      if (p.tipo === 'produto') await this.conferirUsosParaProduto(tx, user.tenantId, antes);
+      await tx.execute(sql`
+        update clube_premio
+           set nome = ${p.nome}, tipo = ${p.tipo}, valor = ${p.valor}, teto = ${p.teto}, produto_id = ${p.produtoId}::uuid,
+               minimo = ${p.minimo}, validade_dias = ${p.validadeDias}, atualizado_por = ${user.colaboradorId}::uuid, atualizado_em = now()
+         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`);
+      return antes;
+    });
     await this.auditar(user, 'clube_premio_alterado', id, { antes, depois: p });
     return this.premios(user.tenantId);
+  }
+
+  /**
+   * O prêmio vai virar "produto grátis", que ainda não entra em nenhum lugar onde o CLIENTE escolhe ou ganha sozinho (o
+   * prêmio surpresa, o álbum, a meta, a campanha). Recusa — antes de gravar, com a transação da vez do clube:
+   *  • no prêmio surpresa (pedido entregue, reclamação, classificação): a rotina não daria nada (como já era, agora com a
+   *    classificação, que faltava);
+   *  • PROMO-R1-13: sendo a ÚLTIMA opção que o cliente pode escolher no álbum ou num nível da meta LIGADOS, 409 com o que
+   *    fazer: pôr lá outro prêmio (desconto ou frete grátis) antes — senão o álbum completo ficava sem nada para escolher e
+   *    o resgate dizia "Escolha um dos prêmios do álbum" (`docs/plano-clube-e-banner.md` A2: juntou os selos, escolhe);
+   *  • na campanha que ainda está mandando: cada destinatário daria erro.
+   * O que já era produto grátis não muda nada (não era opção antes).
+   */
+  private async conferirUsosParaProduto(tx: any, tenantId: string, antes: { id: unknown; tipo: unknown }) {
+    const id = String(antes.id);
+    const g = await this.gatilhos(tenantId, tx);
+    if (g.entregue.premioId === id || g.reclamacao.premios.includes(id) || g.classificacao.premioId === id)
+      throw new BadRequestException(
+        'Este prêmio está no prêmio surpresa, que ainda não dá produto grátis: troque o prêmio lá antes, ou escolha um desconto ou o frete grátis.',
+      );
+    if (antes.tipo === 'produto') return;
+    const c = await this.config(tenantId, tx);
+    const outros = premiosCitados(c).filter((x) => x !== id);
+    const escolhiveis = new Set<string>();
+    if (outros.length)
+      for (const l of this.rows(
+        await tx.execute(sql`
+          select id from clube_premio
+           where tenant_id = ${tenantId}::uuid and excluido_em is null and tipo <> 'produto'
+             and id in (${sql.join(outros.map((x) => sql`${x}::uuid`), sql`, `)})`),
+      ))
+        escolhiveis.add(String(l.id));
+    const semOpcao = (lista: string[]) => lista.includes(id) && !lista.some((x) => escolhiveis.has(x));
+    const onde: string[] = [];
+    if (c.albumAtivo && semOpcao(c.albumPremios)) onde.push('Álbum de selos');
+    if (c.metaAtivo) c.metaNiveis.forEach((n, i) => semOpcao(n.premios) && onde.push(`Meta do mês, nível ${i + 1}`));
+    if (onde.length)
+      throw new ConflictException(
+        `Este prêmio é a única opção que o cliente pode escolher em: ${onde.join(', ')}. O produto grátis ainda não entra na escolha: ponha lá outro prêmio (desconto ou frete grátis) antes de trocar este.`,
+      );
+    if ((await this.premiosEmCampanha(tenantId, tx)).has(id))
+      throw new ConflictException('Este prêmio está numa campanha que ainda está mandando, e o produto grátis ainda não vai na campanha: espere ela terminar ou escolha um desconto ou o frete grátis.');
   }
 
   /**
@@ -362,13 +422,17 @@ export class ClubeService {
    * em uso no álbum ou na meta não sai — a pessoa troca lá antes (senão a ferramenta ficaria apontando para o nada).
    */
   async excluirPremio(user: AuthUser, id: string): Promise<PremioNaLista[]> {
-    const antes = await this.premioDaEmpresa(user.tenantId, id);
-    const onde = ondeEstaEmUso(await this.config(user.tenantId), String(antes.id), await this.gatilhos(user.tenantId));
-    if ((await this.premiosEmCampanha(user.tenantId)).has(String(antes.id))) onde.push('Campanha que ainda está mandando');
-    if (onde.length) throw new BadRequestException(`Este prêmio está em uso em: ${onde.join(', ')}. Troque o prêmio lá antes de excluir.`);
-    await this.db.execute(sql`
-      update clube_premio set excluido_em = now(), atualizado_por = ${user.colaboradorId}::uuid, atualizado_em = now()
-       where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`);
+    // Na vez do clube (PROMO-R1-13): o "em uso" se lê com o salvar do álbum, da meta e dos gatilhos parados.
+    const antes = await this.naVezDoClube(user.tenantId, async (tx) => {
+      const antes = await this.premioDaEmpresa(user.tenantId, id, tx);
+      const onde = ondeEstaEmUso(await this.config(user.tenantId, tx), String(antes.id), await this.gatilhos(user.tenantId, tx));
+      if ((await this.premiosEmCampanha(user.tenantId, tx)).has(String(antes.id))) onde.push('Campanha que ainda está mandando');
+      if (onde.length) throw new BadRequestException(`Este prêmio está em uso em: ${onde.join(', ')}. Troque o prêmio lá antes de excluir.`);
+      await tx.execute(sql`
+        update clube_premio set excluido_em = now(), atualizado_por = ${user.colaboradorId}::uuid, atualizado_em = now()
+         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`);
+      return antes;
+    });
     await this.auditar(user, 'clube_premio_excluido', id, { nome: antes.nome });
     return this.premios(user.tenantId);
   }
@@ -381,30 +445,34 @@ export class ClubeService {
    */
   async salvarGatilhoEntregue(user: AuthUser, dto: unknown): Promise<GatilhosDoSurpresa> {
     const parcial = lerGatilhoEntregue(dto);
-    const antes = (await this.gatilhos(user.tenantId)).entregue;
-    const depois: GatilhoEntregue = { ...antes, ...parcial };
-    if (depois.ativo && !depois.premioId) throw new BadRequestException('Escolha o prêmio de quem tem o pedido entregue.');
-    // Sempre confere o prêmio escolhido (também o que já estava): ligar de novo com um prêmio que foi trocado para
-    // "produto grátis" não pode passar calado — a rotina não daria nada.
-    if (depois.premioId) {
-      const [p] = this.rows(
-        await this.db.execute(sql`
-          select tipo from clube_premio where id = ${depois.premioId}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`),
-      );
-      if (!p) throw new BadRequestException('O prêmio escolhido não existe mais. Recarregue a página e escolha de novo.');
-      if (p.tipo === 'produto')
-        throw new BadRequestException('O produto grátis no prêmio surpresa chega numa próxima entrega: escolha um desconto ou o frete grátis.');
-    }
-    depois.desde = depois.ativo ? (antes.ativo && antes.desde ? antes.desde : new Date().toISOString()) : null;
-    if (JSON.stringify(antes) === JSON.stringify(depois)) return this.gatilhos(user.tenantId);
-    const json = JSON.stringify({ entregue: depois });
-    await this.db.execute(sql`
-      insert into clube_config (tenant_id, surpresa_gatilhos, atualizado_por)
-      values (${user.tenantId}::uuid, ${json}::jsonb, ${user.colaboradorId}::uuid)
-      on conflict (tenant_id) do update
-         set surpresa_gatilhos = coalesce(clube_config.surpresa_gatilhos, '{}'::jsonb) || ${json}::jsonb,
-             atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
-    await this.auditar(user, 'clube_gatilho_alterado', user.tenantId, { gatilho: 'entregue', de: antes, para: depois });
+    // Na vez do clube (PROMO-R1-13): o tipo do prêmio se lê com a troca de tipo parada.
+    const r = await this.naVezDoClube(user.tenantId, async (tx) => {
+      const antes = (await this.gatilhos(user.tenantId, tx)).entregue;
+      const depois: GatilhoEntregue = { ...antes, ...parcial };
+      if (depois.ativo && !depois.premioId) throw new BadRequestException('Escolha o prêmio de quem tem o pedido entregue.');
+      // Sempre confere o prêmio escolhido (também o que já estava): ligar de novo com um prêmio que foi trocado para
+      // "produto grátis" não pode passar calado — a rotina não daria nada.
+      if (depois.premioId) {
+        const [p] = this.rows(
+          await tx.execute(sql`
+            select tipo from clube_premio where id = ${depois.premioId}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`),
+        );
+        if (!p) throw new BadRequestException('O prêmio escolhido não existe mais. Recarregue a página e escolha de novo.');
+        if (p.tipo === 'produto')
+          throw new BadRequestException('O produto grátis no prêmio surpresa chega numa próxima entrega: escolha um desconto ou o frete grátis.');
+      }
+      depois.desde = depois.ativo ? (antes.ativo && antes.desde ? antes.desde : new Date().toISOString()) : null;
+      if (JSON.stringify(antes) === JSON.stringify(depois)) return null;
+      const json = JSON.stringify({ entregue: depois });
+      await tx.execute(sql`
+        insert into clube_config (tenant_id, surpresa_gatilhos, atualizado_por)
+        values (${user.tenantId}::uuid, ${json}::jsonb, ${user.colaboradorId}::uuid)
+        on conflict (tenant_id) do update
+           set surpresa_gatilhos = coalesce(clube_config.surpresa_gatilhos, '{}'::jsonb) || ${json}::jsonb,
+               atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+      return { antes, depois };
+    });
+    if (r) await this.auditar(user, 'clube_gatilho_alterado', user.tenantId, { gatilho: 'entregue', de: r.antes, para: r.depois });
     return this.gatilhos(user.tenantId);
   }
 
@@ -415,29 +483,33 @@ export class ClubeService {
    */
   async salvarGatilhoReclamacao(user: AuthUser, dto: unknown): Promise<GatilhosDoSurpresa> {
     const parcial = lerGatilhoReclamacao(dto);
-    const antes = (await this.gatilhos(user.tenantId)).reclamacao;
-    const depois: GatilhoReclamacao = { ...antes, ...parcial };
-    if (depois.ativo && !depois.premios.length) throw new BadRequestException('Escolha ao menos um prêmio que a equipe pode mandar.');
-    if (depois.premios.length) {
-      const linhas = this.rows(
-        await this.db.execute(sql`
-          select id, tipo from clube_premio
-           where tenant_id = ${user.tenantId}::uuid and excluido_em is null
-             and id in (${sql.join(depois.premios.map((id) => sql`${id}::uuid`), sql`, `)})`),
-      );
-      if (linhas.length !== depois.premios.length) throw new BadRequestException('Um dos prêmios escolhidos não existe mais. Recarregue a página e escolha de novo.');
-      if (linhas.some((l) => l.tipo === 'produto'))
-        throw new BadRequestException('O produto grátis no prêmio surpresa chega numa próxima entrega: escolha descontos ou o frete grátis.');
-    }
-    if (JSON.stringify(antes) === JSON.stringify(depois)) return this.gatilhos(user.tenantId);
-    const json = JSON.stringify({ reclamacao: depois });
-    await this.db.execute(sql`
-      insert into clube_config (tenant_id, surpresa_gatilhos, atualizado_por)
-      values (${user.tenantId}::uuid, ${json}::jsonb, ${user.colaboradorId}::uuid)
-      on conflict (tenant_id) do update
-         set surpresa_gatilhos = coalesce(clube_config.surpresa_gatilhos, '{}'::jsonb) || ${json}::jsonb,
-             atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
-    await this.auditar(user, 'clube_gatilho_alterado', user.tenantId, { gatilho: 'reclamacao', de: antes, para: depois });
+    // Na vez do clube (PROMO-R1-13): o tipo dos prêmios se lê com a troca de tipo parada.
+    const r = await this.naVezDoClube(user.tenantId, async (tx) => {
+      const antes = (await this.gatilhos(user.tenantId, tx)).reclamacao;
+      const depois: GatilhoReclamacao = { ...antes, ...parcial };
+      if (depois.ativo && !depois.premios.length) throw new BadRequestException('Escolha ao menos um prêmio que a equipe pode mandar.');
+      if (depois.premios.length) {
+        const linhas = this.rows(
+          await tx.execute(sql`
+            select id, tipo from clube_premio
+             where tenant_id = ${user.tenantId}::uuid and excluido_em is null
+               and id in (${sql.join(depois.premios.map((id) => sql`${id}::uuid`), sql`, `)})`),
+        );
+        if (linhas.length !== depois.premios.length) throw new BadRequestException('Um dos prêmios escolhidos não existe mais. Recarregue a página e escolha de novo.');
+        if (linhas.some((l) => l.tipo === 'produto'))
+          throw new BadRequestException('O produto grátis no prêmio surpresa chega numa próxima entrega: escolha descontos ou o frete grátis.');
+      }
+      if (JSON.stringify(antes) === JSON.stringify(depois)) return null;
+      const json = JSON.stringify({ reclamacao: depois });
+      await tx.execute(sql`
+        insert into clube_config (tenant_id, surpresa_gatilhos, atualizado_por)
+        values (${user.tenantId}::uuid, ${json}::jsonb, ${user.colaboradorId}::uuid)
+        on conflict (tenant_id) do update
+           set surpresa_gatilhos = coalesce(clube_config.surpresa_gatilhos, '{}'::jsonb) || ${json}::jsonb,
+               atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+      return { antes, depois };
+    });
+    if (r) await this.auditar(user, 'clube_gatilho_alterado', user.tenantId, { gatilho: 'reclamacao', de: r.antes, para: r.depois });
     return this.gatilhos(user.tenantId);
   }
 
@@ -448,32 +520,36 @@ export class ClubeService {
    */
   async salvarGatilhoClassificacao(user: AuthUser, dto: unknown): Promise<GatilhosDoSurpresa> {
     const parcial = lerGatilhoClassificacao(dto);
-    const antes = (await this.gatilhos(user.tenantId)).classificacao;
-    const depois: GatilhoClassificacao = { ...antes, ...parcial };
-    if (depois.ativo) {
-      if (!depois.segmentos.length) throw new BadRequestException('Escolha ao menos um segmento.');
-      if (!depois.premioId) throw new BadRequestException('Escolha o prêmio de quem está nos segmentos.');
-      if (!(await this.perfilLigado(user.tenantId)))
-        throw new BadRequestException('Os segmentos vêm do perfil do cliente: ligue o módulo "Perfil do cliente" em Visão C&O › Módulos do produto.');
-    }
-    if (depois.premioId) {
-      const [p] = this.rows(
-        await this.db.execute(sql`
-          select tipo from clube_premio where id = ${depois.premioId}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`),
-      );
-      if (!p) throw new BadRequestException('O prêmio escolhido não existe mais. Recarregue a página e escolha de novo.');
-      if (p.tipo === 'produto')
-        throw new BadRequestException('O produto grátis no prêmio surpresa chega numa próxima entrega: escolha um desconto ou o frete grátis.');
-    }
-    if (JSON.stringify(antes) === JSON.stringify(depois)) return this.gatilhos(user.tenantId);
-    const json = JSON.stringify({ classificacao: depois });
-    await this.db.execute(sql`
-      insert into clube_config (tenant_id, surpresa_gatilhos, atualizado_por)
-      values (${user.tenantId}::uuid, ${json}::jsonb, ${user.colaboradorId}::uuid)
-      on conflict (tenant_id) do update
-         set surpresa_gatilhos = coalesce(clube_config.surpresa_gatilhos, '{}'::jsonb) || ${json}::jsonb,
-             atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
-    await this.auditar(user, 'clube_gatilho_alterado', user.tenantId, { gatilho: 'classificacao', de: antes, para: depois });
+    // Na vez do clube (PROMO-R1-13): o tipo do prêmio se lê com a troca de tipo parada.
+    const r = await this.naVezDoClube(user.tenantId, async (tx) => {
+      const antes = (await this.gatilhos(user.tenantId, tx)).classificacao;
+      const depois: GatilhoClassificacao = { ...antes, ...parcial };
+      if (depois.ativo) {
+        if (!depois.segmentos.length) throw new BadRequestException('Escolha ao menos um segmento.');
+        if (!depois.premioId) throw new BadRequestException('Escolha o prêmio de quem está nos segmentos.');
+        if (!(await this.perfilLigado(user.tenantId, tx)))
+          throw new BadRequestException('Os segmentos vêm do perfil do cliente: ligue o módulo "Perfil do cliente" em Visão C&O › Módulos do produto.');
+      }
+      if (depois.premioId) {
+        const [p] = this.rows(
+          await tx.execute(sql`
+            select tipo from clube_premio where id = ${depois.premioId}::uuid and tenant_id = ${user.tenantId}::uuid and excluido_em is null`),
+        );
+        if (!p) throw new BadRequestException('O prêmio escolhido não existe mais. Recarregue a página e escolha de novo.');
+        if (p.tipo === 'produto')
+          throw new BadRequestException('O produto grátis no prêmio surpresa chega numa próxima entrega: escolha um desconto ou o frete grátis.');
+      }
+      if (JSON.stringify(antes) === JSON.stringify(depois)) return null;
+      const json = JSON.stringify({ classificacao: depois });
+      await tx.execute(sql`
+        insert into clube_config (tenant_id, surpresa_gatilhos, atualizado_por)
+        values (${user.tenantId}::uuid, ${json}::jsonb, ${user.colaboradorId}::uuid)
+        on conflict (tenant_id) do update
+           set surpresa_gatilhos = coalesce(clube_config.surpresa_gatilhos, '{}'::jsonb) || ${json}::jsonb,
+               atualizado_por = excluded.atualizado_por, atualizado_em = now()`);
+      return { antes, depois };
+    });
+    if (r) await this.auditar(user, 'clube_gatilho_alterado', user.tenantId, { gatilho: 'classificacao', de: r.antes, para: r.depois });
     return this.gatilhos(user.tenantId);
   }
 
@@ -517,15 +593,15 @@ export class ClubeService {
    * Os prêmios em uso por uma campanha que ainda está mandando (ou pausada) — o "em uso" da lista e a recusa ao excluir.
    * Sem a coluna da 477 (banco de loja, teste), nenhum.
    */
-  private async premiosEmCampanha(tenantId: string): Promise<Set<string>> {
+  private async premiosEmCampanha(tenantId: string, executor: any = this.db): Promise<Set<string>> {
     const [tem] = this.rows(
-      await this.db.execute(sql`
+      await executor.execute(sql`
         select exists (select 1 from information_schema.columns where table_schema = current_schema()
                         and table_name = 'campanha' and column_name = 'clube_premio_id') as ok`),
     );
     if (!tem?.ok) return new Set();
     const r = this.rows(
-      await this.db.execute(sql`
+      await executor.execute(sql`
         select distinct clube_premio_id as id from campanha
          where tenant_id = ${tenantId}::uuid and clube_premio_id is not null and status in ('enviando', 'pausada')`),
     );

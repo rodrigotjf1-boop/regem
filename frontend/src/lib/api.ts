@@ -2533,8 +2533,9 @@ export const api = {
   areasEntrega: () => req('/cardapio/areas-entrega'),
   setAreasEntrega: (areas: unknown[]) => req('/cardapio/areas-entrega', { method: 'PUT', body: JSON.stringify({ areas }) }),
   cardapioBanners: () => req('/cardapio/banners'),
-  setCardapioBanners: (banners: unknown[]) =>
-    req('/cardapio/banners', { method: 'PUT', body: JSON.stringify({ banners }) }),
+  // `lidos`: os ids da lista que a tela leu (PROMO-R1-20/21) — se outra pessoa salvou no meio, o servidor responde 409.
+  setCardapioBanners: (banners: unknown[], lidos: string[]) =>
+    req('/cardapio/banners', { method: 'PUT', body: JSON.stringify({ banners, lidos }) }),
   // "Criar com IA" dos banners (B2, mig 485): criar gasta a franquia de imagem; a `chave` repete o pedido sem pagar de novo.
   bannerIaSituacao: () => req('/cardapio/banners/ia/situacao') as Promise<any>,
   bannerIaMelhorar: (pedido: string) =>

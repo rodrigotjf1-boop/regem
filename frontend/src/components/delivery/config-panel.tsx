@@ -36,6 +36,7 @@ import { PedidoAgendadoAjustes } from '@/components/delivery/pedido-agendado-aju
 import { DiasEspeciais } from '@/components/delivery/dias-especiais';
 import { GavetaDestinoDoBanner, resumoDoDestino } from '@/components/delivery/gaveta-destino-do-banner';
 import { GavetaBannerIa } from '@/components/delivery/gaveta-banner-ia';
+import { comImagem, idsDosBanners, planoDoSalvarDosBanners, type PlanoDosBanners } from '@/components/delivery/banners-salvar';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -152,7 +153,7 @@ export function ConfigPanel({
   useEffect(() => {
     lerLoja();
     api.cardapioBairros().then((b: any) => setBairros((b as any[]) ?? [])).catch(() => {});
-    api.cardapioBanners().then((b: any) => setBanners((b as any[]) ?? [])).catch(() => {});
+    void lerBanners();
     api.cardapioCupons().then((c: any) => setCupons((c as any[]) ?? [])).catch(() => {});
     api.regrasSinalEncomenda()
       .then((r: any) =>
@@ -191,6 +192,33 @@ export function ConfigPanel({
         setIntegracoesLidas(false);
       }
       setFalhaIntegracoes({ erro: l.erro, recusada: l.recusada });
+    }
+  }
+
+  // A lista dos BANNERS (PROMO-R1-20): a falha da leitura não vira lista vazia — sem leitura boa, o erro com "Tentar de
+  // novo" e a lista não se edita nem se grava (só o intervalo); com ela, a última leitura fica e a faixa avisa. Só a resposta
+  // mais nova vale (V64); a gravação confirmada também passa pelo número da leitura.
+  const [bannersLidos, setBannersLidos] = useState(false);
+  const [falhaBanners, setFalhaBanners] = useState<{ erro: string; recusada: boolean } | null>(null);
+  // PROMO-R1-21: outra pessoa salvou os banners depois da leitura desta tela (409) — pede para recarregar.
+  const [bannersMudaram, setBannersMudaram] = useState(false);
+  const leituraBanners = useRef(0);
+  async function lerBanners() {
+    const minha = ++leituraBanners.current;
+    const l = await lerComFalha(api.cardapioBanners() as Promise<any[]>);
+    if (minha !== leituraBanners.current) return;
+    if (l.ok) {
+      setBanners(Array.isArray(l.valor) ? l.valor : []);
+      setBannersLidos(true);
+      setFalhaBanners(null);
+      setBannersMudaram(false);
+    } else {
+      // A recusa (403/404) invalida a lista guardada; a falha passageira mantém a última leitura boa.
+      if (l.recusada) {
+        setBanners([]);
+        setBannersLidos(false);
+      }
+      setFalhaBanners({ erro: l.erro, recusada: l.recusada });
     }
   }
 
@@ -295,15 +323,33 @@ export function ConfigPanel({
     }
   }
 
-  async function salvarBanners(lista: any[], intervalo: number) {
+  // Grava só o que mudou (PROMO-R1-20): a lista — só se foi lida — com os ids lidos (PROMO-R1-21, 409 se mudou no meio);
+  // o intervalo, sozinho, quando é a única alteração.
+  async function salvarBanners(lista: any[], intervalo: number, plano: PlanoDosBanners) {
+    if (plano.recusa) {
+      toast.error(plano.recusa);
+      return;
+    }
+    if (!plano.lista && !plano.intervalo) {
+      toast.info('Nenhuma alteração para salvar.');
+      return;
+    }
     setSalvando(true);
     try {
-      const b = await api.setCardapioBanners(lista.filter((x) => x.imagemRef));
-      setBanners(b as any[]);
+      if (plano.lista) {
+        const b = await api.setCardapioBanners(comImagem(lista), idsDosBanners(banners));
+        leituraBanners.current++; // a leitura que saiu antes da gravação não pinta por cima dela (V64)
+        setBanners(Array.isArray(b) ? b : []);
+        setBannersLidos(true);
+        setFalhaBanners(null);
+        setBannersMudaram(false);
+      }
       // Intervalo do carrossel vive no tema_config da loja (o servidor mescla o tema por chave).
-      await gravarNaLoja({ temaConfig: { bannerIntervalo: intervalo } });
-      toast.success('Banners salvos.');
+      if (plano.intervalo) await gravarNaLoja({ temaConfig: { bannerIntervalo: intervalo } });
+      toast.success(plano.lista ? 'Banners salvos.' : 'Intervalo dos banners salvo.');
     } catch (e) {
+      const erro = e as { status?: number; code?: string } | null;
+      if (erro?.status === 409 && erro?.code === 'BANNERS_MUDARAM') setBannersMudaram(true);
       toast.error(e instanceof Error ? e.message : 'Erro ao salvar');
     } finally {
       setSalvando(false);
@@ -373,6 +419,12 @@ export function ConfigPanel({
   async function addCupom() {
     if (!novoCupom.codigo.trim()) return;
     const n = (v: string) => (v ? Number(String(v).replace(',', '.')) : undefined);
+    // A mesma régua do servidor (PROMO-R1-05 — `regras-do-cupom.ts`, que confere de novo): o −10% aumentava o pedido.
+    const valorDigitado = n(novoCupom.valor);
+    if (novoCupom.tipo === 'percentual' && !(valorDigitado != null && valorDigitado > 0 && valorDigitado <= 100))
+      return void toast.error('O percentual do cupom tem de ser maior que 0 e até 100.');
+    if (novoCupom.tipo === 'valor' && !(valorDigitado != null && valorDigitado > 0))
+      return void toast.error('O valor do cupom tem de ser maior que zero.');
     try {
       await api.criarCupom({
         nome: novoCupom.nome.trim() || undefined,
@@ -604,7 +656,7 @@ export function ConfigPanel({
                           <div>
                             <label htmlFor="cupom-percentual" className="mb-1 block text-xs text-muted-foreground">% de desconto</label>
                             <div className="relative w-24">
-                              <Input id="cupom-percentual" type="number" className="pr-6" placeholder="0" value={novoCupom.valor} onChange={(e) => setNovoCupom((s) => ({ ...s, valor: e.target.value }))} />
+                              <Input id="cupom-percentual" type="number" min={0.01} max={100} step="any" className="pr-6" placeholder="0" value={novoCupom.valor} onChange={(e) => setNovoCupom((s) => ({ ...s, valor: e.target.value }))} />
                               <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
                             </div>
                           </div>
@@ -941,7 +993,17 @@ export function ConfigPanel({
 
                 {/* BANNERS */}
                 {sec === 'banners' && (
-                  <Banners banners={banners} intervalo={loja?.temaConfig?.bannerIntervalo ?? 2} onSalvar={salvarBanners} salvando={salvando} pode={isGestor} />
+                  <Banners
+                    banners={banners}
+                    intervalo={loja?.temaConfig?.bannerIntervalo ?? 2}
+                    onSalvar={salvarBanners}
+                    salvando={salvando}
+                    pode={isGestor}
+                    lida={bannersLidos}
+                    falha={falhaBanners}
+                    mudou={bannersMudaram}
+                    aoTentarDeNovo={() => void lerBanners()}
+                  />
                 )}
 
                 {/* INTEGRAÇÕES */}
@@ -2302,7 +2364,29 @@ function IntegracaoCard({
 // O mesmo número de `MAX_BANNERS` do servidor (`cardapio/banner-destino.ts`).
 const MAX_BANNERS = 6;
 
-function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: any[]; intervalo: number; onSalvar: (l: any[], intervalo: number) => void; salvando: boolean; pode: boolean }) {
+function Banners({
+  banners,
+  intervalo,
+  onSalvar,
+  salvando,
+  pode,
+  lida,
+  falha,
+  mudou,
+  aoTentarDeNovo,
+}: {
+  banners: any[];
+  intervalo: number;
+  onSalvar: (l: any[], intervalo: number, plano: PlanoDosBanners) => void;
+  salvando: boolean;
+  pode: boolean;
+  /** Já houve uma leitura boa da lista (PROMO-R1-20): sem ela, a lista não aparece nem se grava — só o intervalo. */
+  lida: boolean;
+  falha: { erro: string; recusada: boolean } | null;
+  /** Outra pessoa salvou os banners depois da leitura desta tela (409, PROMO-R1-21). */
+  mudou: boolean;
+  aoTentarDeNovo: () => void;
+}) {
   const [lista, setLista] = useState<any[]>(banners);
   const [seg, setSeg] = useState<number>(intervalo);
   const [prods, setProds] = useState<any[]>([]);
@@ -2329,6 +2413,9 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
     setLista(cp);
   }
   const opcoesProd = prods.map((p) => ({ id: String(p.id), nome: String(p.nome) }));
+  // O que este "Salvar" grava: a lista só se mudou (e foi lida); o intervalo só se mudou (PROMO-R1-20).
+  const salvar = (l: any[], s: number) =>
+    onSalvar(l, s, planoDoSalvarDosBanners({ lista: l, lidos: banners, listaLida: lida, intervalo: s, intervaloLido: intervalo }));
 
   return (
     <div className="space-y-3">
@@ -2340,9 +2427,42 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
       <label className="flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">Trocar de banner a cada</span>
         <Input type="number" min={1} value={seg} onChange={(e) => setSeg(Math.max(1, Number(e.target.value) || 2))} className="h-8 w-20" disabled={!pode} />
-        <span className="text-muted-foreground">segundos {lista.length < 2 && '(vale com 2+ banners)'}</span>
+        <span className="text-muted-foreground">segundos {lida && lista.length < 2 && '(vale com 2+ banners)'}</span>
       </label>
-      {lista.map((b, i) => {
+      {/* PROMO-R1-20: a leitura que falhou não vira "Nenhum banner ainda" — o erro, com "Tentar de novo". */}
+      {falha && falha.recusada && !lida && (
+        <p role="alert" className="rounded-md border border-border bg-secondary px-3 py-2 text-sm">
+          Seu perfil não tem acesso aos banners desta loja ({falha.erro}).
+        </p>
+      )}
+      {falha && !falha.recusada && (
+        <div
+          role={lida ? 'status' : 'alert'}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm"
+        >
+          <p className="min-w-0 flex-1 basis-60">
+            {lida
+              ? 'Não consegui atualizar os banners agora — mostrando a última leitura.'
+              : `Não deu para ler os banners agora (${falha.erro}). A lista aparece quando a leitura der certo; até lá, só o intervalo pode ser salvo.`}
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={aoTentarDeNovo}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
+      {/* PROMO-R1-21: outra pessoa salvou no meio — a alteração desta tela não foi gravada. */}
+      {mudou && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1 basis-60">
+            Outra pessoa salvou os banners depois que esta tela os leu. A sua alteração não foi gravada: recarregue para ver como estão agora e refaça.
+          </p>
+          <Button type="button" size="sm" variant="outline" onClick={aoTentarDeNovo}>
+            Recarregar os banners
+          </Button>
+        </div>
+      )}
+      {!lida && !falha && <p className="text-sm text-muted-foreground">Lendo os banners…</p>}
+      {lida && lista.map((b, i) => {
         const resumo = resumoDoDestino(b, opcoesProd, cats);
         return (
           <div key={i} className="flex flex-col gap-3 rounded-lg border border-border p-2.5 sm:flex-row sm:items-start">
@@ -2388,10 +2508,12 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
           </div>
         );
       })}
-      {lista.length === 0 && <p className="text-sm text-muted-foreground">Nenhum banner ainda.</p>}
+      {lida && lista.length === 0 && <p className="text-sm text-muted-foreground">Nenhum banner ainda.</p>}
       {pode && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {lista.length < MAX_BANNERS ? (
+          {!lida ? (
+            <span aria-hidden="true" />
+          ) : lista.length < MAX_BANNERS ? (
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="outline" onClick={() => setLista((l) => [...l, { imagemRef: '', titulo: '', link: '', ativo: true }])}>＋ Banner</Button>
               <Button type="button" size="sm" variant="outline" onClick={() => setCriandoComIa(true)}>✨ Criar com IA</Button>
@@ -2399,7 +2521,7 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
           ) : (
             <span className="text-xs text-muted-foreground">Máximo de {MAX_BANNERS} banners.</span>
           )}
-          <Button type="button" onClick={() => onSalvar(lista, seg)} disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Button>
+          <Button type="button" onClick={() => salvar(lista, seg)} disabled={salvando}>{salvando ? 'Salvando…' : lida ? 'Salvar' : 'Salvar o intervalo'}</Button>
         </div>
       )}
       {criandoComIa && (
@@ -2411,7 +2533,7 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
             const nova = [...lista.filter((x) => x.imagemRef), { titulo: '', link: '', ativo: true, ...b }];
             setLista(nova);
             setCriandoComIa(false);
-            onSalvar(nova, seg);
+            salvar(nova, seg);
           }}
         />
       )}
@@ -2428,7 +2550,7 @@ function Banners({ banners, intervalo, onSalvar, salvando, pode }: { banners: an
             const nova = lista.map((x, j) => (j === destinoDe ? { ...x, ...patch } : x));
             setLista(nova);
             setDestinoDe(null);
-            onSalvar(nova, seg);
+            salvar(nova, seg);
           }}
         />
       )}
