@@ -268,4 +268,104 @@ descrever('estoque, prompt único R1, frente A: movimento à mão, histórico e 
     await expect(s.updateItem(t, queijo, { unidadeMedida: 'grama' } as any, l, ator)).rejects.toThrow(ConflictException);
     expect(await unidadeDe(queijo)).toBe('kg');
   });
+
+
+  // ── EST-R1-21 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  it('EST-R1-21: saldo 10, entrada de 2 com a resposta perdida DEPOIS da gravação e reenviada no mesmo diálogo → 12 em um lançamento (antes: 14 em dois)', async () => {
+    const t = await empresa('Repetição R1-21a');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const lata = await insumo(t, 'Lata R1-21a', 'unidade', l);
+    await s.createMovimento(t, { itemId: lata, tipo: 'entrada', quantidade: 10 } as any, l, ator);
+    auditoria.registrar.mockClear();
+    eventos.emit.mockClear();
+    const corpo = { itemId: lata, tipo: 'entrada', quantidade: 2, unidade: 'unidade', chave: randomUUID() };
+    const r1: any = await s.createMovimento(t, { ...corpo } as any, l, ator); // gravou; a resposta se perdeu
+    const r2: any = await s.createMovimento(t, { ...corpo } as any, l, ator); // o "Registrar movimento" de novo, no mesmo diálogo
+    expect(r2).toMatchObject({ id: r1.id, tipo: 'entrada', repetido: true });
+    expect(await saldo(lata)).toBe(12); // antes: 14
+    expect((await movimentos(lata)).map((m: any) => m.q)).toEqual([10, 2]);
+    // A repetição não audita nem avisa de novo (nada mudou).
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+    expect(eventos.emit.mock.calls.filter((c: any[]) => c[0] === 'estoque.baixado')).toHaveLength(1);
+  });
+
+  it('EST-R1-21: a saída de 2 repetida do mesmo jeito → 8 (antes: 6)', async () => {
+    const t = await empresa('Repetição R1-21b');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const lata = await insumo(t, 'Lata R1-21b', 'unidade', l);
+    await s.createMovimento(t, { itemId: lata, tipo: 'entrada', quantidade: 10 } as any, l, ator);
+    const corpo = { itemId: lata, tipo: 'saida', quantidade: 2, unidade: 'unidade', chave: randomUUID() };
+    await s.createMovimento(t, { ...corpo } as any, l, ator);
+    await s.createMovimento(t, { ...corpo } as any, l, ator);
+    expect(await saldo(lata)).toBe(8); // antes: 6
+    // Os dois envios AO MESMO TEMPO (o duplo clique com a rede lenta): um lançamento só.
+    const ao: any = { itemId: lata, tipo: 'saida', quantidade: 1, unidade: 'unidade', chave: randomUUID() };
+    const [a, b]: any[] = await Promise.all([s.createMovimento(t, { ...ao } as any, l, ator), s.createMovimento(t, { ...ao } as any, l, ator)]);
+    expect(a.id).toBe(b.id);
+    expect(await saldo(lata)).toBe(7);
+  });
+
+  it('EST-R1-21: a mesma chave com OUTRO conteúdo (quantidade, tipo, motivo, data escolhida, produto) → 409 com o gravado, sem lançar', async () => {
+    const t = await empresa('Repetição R1-21c');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const lata = await insumo(t, 'Lata R1-21c', 'unidade', l);
+    const outra = await insumo(t, 'Outra lata R1-21c', 'unidade', l);
+    await s.createMovimento(t, { itemId: lata, tipo: 'entrada', quantidade: 10 } as any, l, ator);
+    const chave = randomUUID();
+    const corpo = { itemId: lata, tipo: 'entrada', quantidade: 2, motivo: 'compra', data: '2026-12-03', unidade: 'unidade', chave };
+    await s.createMovimento(t, { ...corpo } as any, l, ator);
+    for (const mudou of [{ quantidade: 3 }, { tipo: 'saida' }, { motivo: 'doação' }, { data: '2026-12-02' }, { itemId: outra }]) {
+      const e = await recusa(s.createMovimento(t, { ...corpo, ...mudou } as any, l, ator));
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(e.getResponse()).toMatchObject({ code: 'MOVIMENTO_JA_LANCADO', details: { tipo: 'entrada', quantidade: 2, data: '2026-12-03', motivo: 'compra' } });
+    }
+    expect(await saldo(lata)).toBe(12);
+    expect(await saldo(outra)).toBe(0);
+    // Sem a data (o servidor põe o dia da loja) e com o motivo com espaços: é a mesma intenção — devolve a 1ª.
+    await expect(s.createMovimento(t, { ...corpo, data: undefined, motivo: ' compra ' } as any, l, ator)).resolves.toMatchObject({ repetido: true });
+    expect(await saldo(lata)).toBe(12);
+  });
+
+  it('EST-R1-21: o ajuste pelo saldo contado repetido → 12 com um movimento (o controle do auditor); com OUTRO saldo contado → 409', async () => {
+    const t = await empresa('Repetição R1-21d');
+    const l = await loja(t, 'Loja');
+    const s = estoque();
+    const lata = await insumo(t, 'Lata R1-21d', 'unidade', l);
+    await s.createMovimento(t, { itemId: lata, tipo: 'entrada', quantidade: 10 } as any, l, ator);
+    const corpo = { itemId: lata, tipo: 'ajuste', saldoContado: 12, unidade: 'unidade', chave: randomUUID() };
+    const r1: any = await s.createMovimento(t, { ...corpo } as any, l, ator);
+    const r2: any = await s.createMovimento(t, { ...corpo } as any, l, ator);
+    expect(r2).toMatchObject({ id: r1.id, repetido: true });
+    expect(await saldo(lata)).toBe(12);
+    expect(await q(`select count(*)::int as n from movimento_estoque where item_id = $1 and tipo = 'ajuste'`, [lata])).toEqual([{ n: 1 }]);
+    const e = await recusa(s.createMovimento(t, { ...corpo, saldoContado: 11 } as any, l, ator));
+    expect(e.getResponse()).toMatchObject({ code: 'MOVIMENTO_JA_LANCADO', details: { tipo: 'ajuste', quantidade: 2 } });
+    expect(await saldo(lata)).toBe(12);
+    // A conferência SEM diferença repetida (EST-R1-22): a mesma conferência, uma linha só.
+    const conf = { itemId: lata, tipo: 'ajuste', saldoContado: 12, unidade: 'unidade', chave: randomUUID() };
+    const c1: any = await s.createMovimento(t, { ...conf } as any, l, ator);
+    const c2: any = await s.createMovimento(t, { ...conf } as any, l, ator);
+    expect(c1).toMatchObject({ semMudanca: true });
+    expect(c2).toMatchObject({ id: c1.id, semMudanca: true, repetido: true });
+    expect(await q(`select count(*)::int as n from movimento_estoque where item_id = $1 and tipo = 'ajuste'`, [lata])).toEqual([{ n: 2 }]);
+  });
+
+  it('EST-R1-21: a 1ª tentativa recusada (4xx) não gasta a chave; a chave de outra loja do topo → 409', async () => {
+    const t = await empresa('Repetição R1-21e');
+    const a = await loja(t, 'Loja A');
+    const b = await loja(t, 'Loja B');
+    const s = estoque();
+    const rede = await insumo(t, 'Lata da rede R1-21e', 'unidade', null);
+    const corpo = { itemId: rede, tipo: 'entrada', quantidade: 2, unidade: 'unidade', chave: randomUUID() };
+    // "todas as lojas" numa empresa de duas: recusado antes de gravar; a mesma chave depois, com a loja, grava.
+    await expect(s.createMovimento(t, { ...corpo } as any, null, ator)).rejects.toThrow(/Escolha a loja/);
+    await s.createMovimento(t, { ...corpo } as any, a, ator);
+    expect(await saldo(rede, a)).toBe(2);
+    // A mesma intenção reenviada com a loja do topo trocada: não é a mesma (409), e a B não ganha nada.
+    expect((await recusa(s.createMovimento(t, { ...corpo } as any, b, ator))).getResponse()).toMatchObject({ code: 'MOVIMENTO_JA_LANCADO' });
+    expect(await saldo(rede, b)).toBe(0);
+  });
 });

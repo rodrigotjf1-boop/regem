@@ -907,6 +907,49 @@ export class EstoqueService {
         throw new BadRequestException('O ajuste precisa de uma diferença (ou do saldo contado).');
     }
 
+    // A CHAVE DA INTENÇÃO (EST-R1-21 da auditoria do Estoque, 04/12/2026; V149): a entrada de 2 gravada, a resposta perdida e o
+    // "Salvar" de novo lançava outra entrada de 2 (saldo 14 no lugar de 12). Com a chave, o movimento nasce com o id dela: o reenvio
+    // do MESMO conteúdo devolve o lançamento já gravado (sem auditoria nem aviso de novo); outro conteúdo na mesma chave é 409 com o
+    // que ficou gravado. No ajuste pelo SALDO CONTADO a diferença é calculada na hora — o que se compara é o contado, guardado na
+    // origem do lançamento (`ref_id` da chave + o contado). Sem chave (o Mister, cliente antigo), como antes.
+    const chave = typeof dto.chave === 'string' && /^[A-Za-z0-9_:-]{8,100}$/.test(dto.chave) ? dto.chave : null;
+    const idDaIntencao = chave ? uuidDeChave('movimento_manual', tenantId, chave) : null;
+    const pelaContagem = dto.tipo === 'ajuste' && dto.saldoContado !== undefined;
+    const contadoDaIntencao = chave && pelaContagem ? uuidDeChave('saldo_contado', tenantId, chave, String(Number(dto.saldoContado))) : null;
+    const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const aPrimeira = (ja: typeof movimentoEstoque.$inferSelect | undefined) => {
+      const mesma =
+        !!ja &&
+        ja.itemId === dto.itemId &&
+        ja.tipo === dto.tipo &&
+        (unidadeId == null || ja.unidadeId === unidadeId) &&
+        texto(ja.motivo) === texto(dto.motivo) &&
+        (dto.data === undefined || String(ja.data).slice(0, 10) === String(dto.data).slice(0, 10)) &&
+        (pelaContagem
+          ? ja.refTipo === 'saldo_contado' && ja.refId === contadoDaIntencao
+          : ja.refTipo !== 'saldo_contado' && Number(ja.quantidade) === Number(dto.quantidade));
+      if (!mesma) {
+        const q = ja ? Number(ja.quantidade) : 0;
+        const dia = ja ? String(ja.data).slice(0, 10).split('-').reverse().join('/') : '';
+        const oQue = !ja
+          ? 'outro movimento'
+          : ja.tipo === 'ajuste'
+            ? `ajuste de ${q > 0 ? '+' : q < 0 ? '−' : ''}${Math.abs(q)}`
+            : `${ja.tipo === 'entrada' ? 'entrada' : 'saída'} de ${q}`;
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'MOVIMENTO_JA_LANCADO',
+          message:
+            `Este movimento já foi lançado: ${oQue}${dia ? ` em ${dia}` : ''}${ja && texto(ja.motivo) ? ` (${texto(ja.motivo)})` : ''}. ` +
+            'O que está na gaveta agora não foi lançado. Feche, confira o saldo e lance de novo se for outro movimento.',
+          details: ja
+            ? { id: ja.id, itemId: ja.itemId, tipo: ja.tipo, quantidade: q, data: String(ja.data).slice(0, 10), motivo: ja.motivo ?? null }
+            : undefined,
+        });
+      }
+      return { row: ja!, quantidade: String(ja!.quantidade), repetido: true };
+    };
+
     // TUDO numa transação com o insumo TRAVADO (EST-B-01 da revisão de 25/11/2026): antes, o saldo era lido numa
     // consulta e o ajuste gravado noutra — dois terminais que contaram 8 com o sistema em 10 liam 10 os dois e lançavam
     // −2 cada um (saldo 6). `for no key update` põe em fila os lançamentos manuais e a contagem do mesmo insumo e não
@@ -914,6 +957,15 @@ export class EstoqueService {
     // depois da trava, já vê o ajuste da primeira e não lança nada.
     const lancado = await this.db.transaction(async (tx) => {
       await travarInsumos(tx, tenantId, [dto.itemId]);
+      // O reenvio da mesma intenção (EST-R1-21): lido depois da trava, já vê o lançamento do 1º envio que acabou de gravar. Antes da
+      // conferência da unidade — o que já foi lançado foi lançado na unidade que a pessoa viu.
+      if (idDaIntencao) {
+        const [ja] = await tx
+          .select()
+          .from(movimentoEstoque)
+          .where(and(eq(movimentoEstoque.id, idDaIntencao), eq(movimentoEstoque.tenantId, tenantId)));
+        if (ja) return aPrimeira(ja);
+      }
       // A UNIDADE QUE A PESSOA VIU (EST-R1-23 da auditoria do Estoque, 04/12/2026): a gaveta aberta em kg, o cadastro trocado para g
       // (sem histórico, a troca passa) e a entrada de 2 confirmada gravava 2 g. A tela manda a unidade que mostra; lida aqui, sob a
       // trava do insumo (a troca da unidade pega a mesma — `updateItem`), outra unidade recusa com a de agora. A grafia da mesma
@@ -958,6 +1010,7 @@ export class EstoqueService {
       const [row] = await tx
         .insert(movimentoEstoque)
         .values({
+          ...(idDaIntencao ? { id: idDaIntencao } : {}),
           tenantId,
           unidadeId: unidadeId ?? undefined,
           itemId: dto.itemId,
@@ -965,23 +1018,37 @@ export class EstoqueService {
           quantidade,
           motivo: dto.motivo,
           // O acerto pelo SALDO CONTADO é uma leitura do estoque, como a contagem (DP-09 da conferência da R2, 30/11/2026): marcado,
-          // a contagem salva depois com uma leitura MAIS ANTIGA não o desfaz (`leiturasQuePedemRecontagem`). Sem `ref_id`: o índice
-          // da origem não vale para ele.
-          ...(dto.tipo === 'ajuste' && dto.saldoContado !== undefined ? { refTipo: 'saldo_contado' } : {}),
+          // a contagem salva depois com uma leitura MAIS ANTIGA não o desfaz (`leiturasQuePedemRecontagem`). Sem chave, sem `ref_id`;
+          // com a chave da intenção (EST-R1-21), o `ref_id` é a chave + o contado — único por intenção, e é o que o reenvio compara.
+          ...(pelaContagem ? { refTipo: 'saldo_contado', ...(contadoDaIntencao ? { refId: contadoDaIntencao } : {}) } : {}),
           // Sem data, o DIA DA LOJA do lançamento (EST-R1-25 da auditoria do Estoque, 04/12/2026): o `hojeISO()` é o de São Paulo —
           // às 23h30 de 31/12 em Manaus a entrada ia para 01/01 (o mês e o ano seguintes). A régua da nota e do desperdício.
           data: dto.data ?? (await diaDaLojaDoEstoque(tx, tenantId, unidadeId)),
         })
+        .onConflictDoNothing({ target: movimentoEstoque.id })
         .returning();
+      // A mesma chave gravada por outro envio que travou OUTRO insumo (a chave reusada com outro produto): o `do nothing` esperou a
+      // gravação dele terminar; relida, é a 1ª — devolvida se é a mesma coisa, 409 se não é.
+      if (!row) {
+        const [ja] = idDaIntencao
+          ? await tx
+              .select()
+              .from(movimentoEstoque)
+              .where(and(eq(movimentoEstoque.id, idDaIntencao), eq(movimentoEstoque.tenantId, tenantId)))
+          : [];
+        return aPrimeira(ja);
+      }
       // O que SAI à mão (saída, ou ajuste para menos) sai também do lote, em FEFO (EST-B-02): antes só a contagem, a
       // venda, a produção e o desperdício consumiam lote — a saída manual de 4 kg deixava 6 no estoque e 10 no lote, e a
       // validade alertava mercadoria que já tinha saído. A sobra sem lote não trava (a regra de `consumirLotes`).
       const sai = dto.tipo === 'saida' ? Number(quantidade) : dto.tipo === 'ajuste' && Number(quantidade) < 0 ? -Number(quantidade) : 0;
       if (sai > 0) await consumirLotes(tx, tenantId, dto.itemId, sai, row.id);
-      return { row, quantidade };
+      return { row, quantidade, repetido: false };
     });
-    const { row, quantidade } = lancado;
+    const { row, quantidade, repetido } = lancado;
     const semMudanca = Number(quantidade) === 0; // a conferência sem diferença (EST-R1-22): gravada, o saldo não mudou
+    // O reenvio da mesma intenção (EST-R1-21): o lançamento já gravado, sem auditoria nem aviso de novo — nada mudou agora.
+    if (repetido) return { ...row, repetido: true, ...(semMudanca ? { semMudanca: true } : {}) };
     // Auditoria: movimento manual de estoque (entrada/saída/ajuste).
     await this.auditoria.registrar({
       tenantId,
