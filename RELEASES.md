@@ -51,6 +51,11 @@
   cliente que vai ver e volta não recebe opções; "pelo link" não é pedido do link. Nas instruções: a pergunta direta sobre a previsão
   primeiro, "foi engano" no pedido igual cancela direto e o cupom insistido sem repetir a explicação. Vai no `.zip` sem efeito na
   loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
+- **Atendente — a 18ª rodada (04/12; sem migration; instruções .f75; ERR-1394 a ERR-1396).** A frase solta que só explicava uma
+  correção tirada sai junto; "Já respondi isso:" sai do começo da frase; "acompanha o andamento" não leva o link do cardápio. Nas
+  instruções: o "desisti" logo depois do pedido registrado cancela o pedido já feito, "é só mandar aqui no zap?" recebe o sim e a
+  pergunta repetida sobre ser robô se responde sem cobrar. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no
+  servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
   (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
   A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu
