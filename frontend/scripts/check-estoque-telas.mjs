@@ -1007,6 +1007,22 @@ try {
     assert.doesNotMatch(paginaDasOrdens, /periodo \? rotuloPeriodo/);
   });
 
+  await caso('EST-R1-40: ficha com preço R$ 32 — limpar o campo e salvar manda `null` (o servidor limpa); R$ 28 troca; sem mexer, ausente', async () => {
+    // O cenário do auditor: o PATCH omitia o campo (`pv || undefined`) e o serviço mantinha os R$ 32. A regra é a do custo manual
+    // (V122, `lib/campo-opcional.ts`): esvaziado agora → null; vazio que já era vazio → ausente; digitado → o número.
+    assert.equal(O.valorOpcionalDaEdicao('', '32.00'), null);
+    assert.equal(O.valorOpcionalDaEdicao('28', '32.00'), 28);
+    assert.equal(O.valorOpcionalDaEdicao('32', '32.00'), 32);
+    assert.equal(O.valorOpcionalDaEdicao('', null), undefined); // ficha nova ou sem preço: nada a limpar
+    const pagina = ler(join('app', 'fichas', 'page.tsx'));
+    const corpo = pagina.slice(pagina.indexOf('async function salvar('), pagina.indexOf('// Duplicar:'));
+    assert.match(corpo, /precoVenda: valorOpcionalDaEdicao\(precoVenda, editId \? precoAntes : null\),/);
+    assert.doesNotMatch(corpo, /precoVenda: pv \|\| undefined/); // antes: o vazio virava ausente e o preço antigo ficava
+    // O "antes" é o preço que a ficha aberta trouxe do servidor — e a nova (ou o duplicar) começa sem ele.
+    assert.match(pagina, /setPrecoAntes\(f\.precoVenda != null \? String\(f\.precoVenda\) : ''\);/);
+    assert.match(pagina.slice(pagina.indexOf('function resetForm('), pagina.indexOf('function editar(')), /setPrecoAntes\(''\);/);
+  });
+
   console.log(`\ncheck:estoque-telas — ${n} casos ok`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

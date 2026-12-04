@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Plus, Trash2, Pencil, Copy } from 'lucide-react';
 import { api, getCategoria, getToken, podePerm } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { arredondarInformado, chaveUnidade, comoFoiCadastrada, fatorParaEstoque, unidadesDoProduto } from '@/lib/conversao-unidade';
 import { custoDaLinhaNoCanal, semZerosFinais, type CanalDaFicha } from '@/lib/embalagem-da-ficha';
 import { Shell } from '@/components/app-shell/shell';
@@ -91,6 +92,8 @@ export default function FichasPage() {
   const [rendUnidade, setRendUnidade] = useState('porção');
   const [conversoes, setConversoes] = useState<ConversaoDaFicha[]>([]); // conversões do rendimento (mig 319)
   const [precoVenda, setPrecoVenda] = useState('');
+  // O preço que a ficha aberta trouxe do servidor: limpar o campo só manda `null` (apaga) se antes havia preço (EST-R1-40, V122).
+  const [precoAntes, setPrecoAntes] = useState('');
   const [metaCmvInput, setMetaCmvInput] = useState(String(META_CMV));
   const [margemPerdaInput, setMargemPerdaInput] = useState(''); // margem de perda em % (mig 318); vazio = sem
   const [ings, setIngs] = useState<Ing[]>([linhaVazia()]);
@@ -254,6 +257,7 @@ export default function FichasPage() {
     setRendUnidade('porção');
     setConversoes([]);
     setPrecoVenda('');
+    setPrecoAntes('');
     setMetaCmvInput(String(META_CMV));
     setMargemPerdaInput('');
     setIngs([linhaVazia()]);
@@ -267,6 +271,7 @@ export default function FichasPage() {
     setRendUnidade(f.rendimentoUnidade ?? 'porção');
     setConversoes((f.conversoes ?? []).map((c: any) => ({ unidadeDe: c.unidadeDe, fator: String(c.fator), unidadePara: c.unidadePara })));
     setPrecoVenda(f.precoVenda != null ? String(f.precoVenda) : '');
+    setPrecoAntes(f.precoVenda != null ? String(f.precoVenda) : '');
     setMetaCmvInput(String(f.metaCmv ?? META_CMV));
     setMargemPerdaInput(semZerosFinais(f.margemPerda, ''));
     setIngs(
@@ -331,7 +336,9 @@ export default function FichasPage() {
       rendimento: rend,
       rendimentoUnidade: rendUnidade || undefined,
       conversoes: conversoesParaSalvar(conversoes),
-      precoVenda: pv || undefined,
+      // Limpar o preço de uma ficha que tinha preço manda `null` — o servidor limpa; ausente mantém (EST-R1-40: o PATCH omitia o
+      // campo vazio e os R$ 32 ficavam). Ficha nova e duplicada: nada a limpar.
+      precoVenda: valorOpcionalDaEdicao(precoVenda, editId ? precoAntes : null),
       metaCmv: meta,
       // vazio ou 0 = sem margem (o servidor grava vazio)
       margemPerda: margemPerda > 0 ? margemPerda : null,
