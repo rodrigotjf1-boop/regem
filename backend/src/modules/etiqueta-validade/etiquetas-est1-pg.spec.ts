@@ -211,7 +211,8 @@ descrever('etiquetas de validade, auditoria do Estoque do prompt único (Postgre
     const corpo = { produtoId: prod, tipoUso: 'novo', quantidade: 1, fabricacao: '2026-12-01', chave };
     const [r1, r2] = await intercaladas(() => etiquetas.criar(T, null, corpo, lojaA), () => etiquetas.criar(T, null, corpo, lojaA));
     expect([r1.ok, r2.ok]).toEqual([true, true]);
-    expect([r1.v.repetida, r2.v.repetida]).toEqual([false, true]);
+    // Uma gerou e a outra repetiu (no código antigo a ordem de quem grava primeiro varia; o conjunto é um só nos dois).
+    expect([r1.v.repetida, r2.v.repetida].sort()).toEqual([false, true]);
     expect(r2.v.etiquetas.map((e: any) => e.id)).toEqual(r1.v.etiquetas.map((e: any) => e.id));
     expect(await daChave()).toEqual([{ fabricacao: '2026-12-01' }]);
   });
