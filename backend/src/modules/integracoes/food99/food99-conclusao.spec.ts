@@ -52,7 +52,7 @@ describe('99Food — código de entrega e conclusão conforme a doc', () => {
       finalizarRetirada: async () => { chamou.push('finish'); return true; },
       entregue: async () => { chamou.push('delivered'); return true; },
     };
-    const delivery: any = new DeliveryService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, undefined, undefined, undefined, food99);
+    const delivery: any = new DeliveryService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, undefined, undefined, food99);
     const concluir = async (row: any) => {
       chamou.length = 0;
       await delivery.statusBackFood99('t1', { canal: '99food', externalId: '1', ...row }, 'delivered');

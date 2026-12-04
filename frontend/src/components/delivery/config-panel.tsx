@@ -1596,7 +1596,7 @@ function Robo({ loja, up, onSalvar, salvando, pode }: { loja: any; up: (p: any) 
   );
 }
 
-const CANAL_NOME: Record<string, string> = { ifood: 'iFood', rappi: 'Rappi', '99food': '99Food', anotaai: 'Anota Aí', keeta: 'Keeta', delivery_direto: 'Delivery Direto', open_delivery: 'Open Delivery (Abrasel)', cardapio_web: 'Cardápio Web', n8n: 'WhatsApp / n8n', mercadopago: 'Mercado Pago', pagseguro: 'PagBank / PagSeguro', rede: 'Rede (e.Rede)' };
+const CANAL_NOME: Record<string, string> = { ifood: 'iFood', rappi: 'Rappi', '99food': '99Food', anotaai: 'Anota Aí', keeta: 'Keeta', cardapio_web: 'Cardápio Web', n8n: 'WhatsApp / n8n', mercadopago: 'Mercado Pago', pagseguro: 'PagBank / PagSeguro', rede: 'Rede (e.Rede)' };
 
 // Gateways de PIX (Mercado Pago, PagBank, Rede) e WhatsApp/n8n são recursos do CARDÁPIO
 // DIGITAL do Regem — só aparecem quando ele está ativo (senão a loja usa cardápio
@@ -1613,7 +1613,6 @@ const gatewayConfigurado = (it: any) => (it.canal === 'rede' ? !!it.clientId && 
 const PLAT_META: Record<string, { cor: string; logo?: string }> = {
   ifood: { cor: '#EA1D2C', logo: '/integracoes/ifood.png' },
   '99food': { cor: '#FFC800', logo: '/integracoes/99food.png' },
-  delivery_direto: { cor: '#FF5A1F', logo: '/integracoes/delivery-direto.png' },
   cardapio_web: { cor: '#00A868', logo: '/integracoes/cardapio-web.png' },
   rappi: { cor: '#FF441F', logo: '/integracoes/rappi.png' },
   anotaai: { cor: '#6C2BD9', logo: '/integracoes/anotaai.png' },
@@ -1809,10 +1808,9 @@ function IntegracaoCard({
   const [clientSecret, setClientSecret] = useState('');
   const [tokenV, setTokenV] = useState('');
   const [cor, setCor] = useState(it.cor ?? '');
-  // Delivery Direto tem URL base fixa — pré-preenche quando ainda não há merchantId.
   useEffect(() => {
     setAtivo(!!it.ativo);
-    setMerchantId(it.merchantId ?? (it.canal === 'delivery_direto' ? 'https://deliverydireto.com.br/open-delivery-api/v1' : ''));
+    setMerchantId(it.merchantId ?? '');
     setClientId(it.clientId ?? '');
     setCor(it.cor ?? '');
   }, [it]);
@@ -1825,11 +1823,8 @@ function IntegracaoCard({
   const ehGatewayPix = ehMp || ehPs || ehRede;
   const ehCw = it.canal === 'cardapio_web';
   const ehFood99 = it.canal === '99food';
-  const ehDD = it.canal === 'delivery_direto';
-  const ehOD = it.canal === 'open_delivery' || ehDD;
   const ehAnota = it.canal === 'anotaai';
   const ehIfood = it.canal === 'ifood';
-  const DD_BASE = 'https://deliverydireto.com.br/open-delivery-api/v1';
   const [ifoodMsg, setIfoodMsg] = useState('');
   const [ifoodBusy, setIfoodBusy] = useState(false);
   // Estado do pedido de integração do iFood (vem do listarIntegracoes.pedidoStatus). INT-R1-67: a situação que a ação
@@ -2257,27 +2252,6 @@ function IntegracaoCard({
               <Button type="button" size="sm" disabled={anotaBusy} onClick={salvarAnota}>Salvar token</Button>
             </div>
           )}
-        </>
-      ) : ehOD ? (
-        <>
-          {ehDD ? (
-            <p className="text-[11px] text-muted-foreground">Integração oficial do <strong>Delivery Direto</strong> (padrão Open Delivery). No painel do Delivery Direto, gere as <strong>credenciais de API</strong> (Client ID e Secret) e cole aqui. O Regem puxa os pedidos e devolve o status automaticamente.</p>
-          ) : (
-            <p className="text-[11px] text-muted-foreground">Padrão aberto da Abrasel. Cole a <strong>URL base da API Open Delivery</strong> do marketplace e as credenciais OAuth. O Regem faz o polling dos pedidos e devolve o status automaticamente.</p>
-          )}
-          <div className="grid gap-2">
-            {ehDD ? (
-              <p className="rounded bg-secondary px-2 py-1 text-[11px] text-muted-foreground">Servidor: <code>{DD_BASE}</code> (padrão do Delivery Direto)</p>
-            ) : (
-              <Campo label="URL base da API Open Delivery"><Input value={merchantId} onChange={(e) => setMerchantId(e.target.value)} placeholder="https://.../open-delivery-api/v1" className="h-8" disabled={!pode} /></Campo>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Campo label="Client ID"><Input value={clientId} onChange={(e) => setClientId(e.target.value)} className="h-8" disabled={!pode} /></Campo>
-              <Campo label={`Client Secret${it.temSecret ? ' (salvo)' : ''}`}>
-                <Input type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder={it.temSecret ? '•••••• (mantém)' : ''} className="h-8" disabled={!pode} />
-              </Campo>
-            </div>
-          </div>
         </>
       ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

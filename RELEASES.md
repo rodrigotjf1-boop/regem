@@ -12,6 +12,12 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **O Delivery Direto e o motor Open Delivery saem do Regem (04/12; sem migration; pedido do dono).** Saem o canal da lista de
+  Delivery › Configurações › Integrações, o serviço e o poller `integracoes/open-delivery/`, o tradutor e o status back, os rótulos
+  e as logos (painel e app do entregador). Nenhuma loja usava (nuvem conferida: zero integração, pedido e envio). As correções do
+  Delivery Direto citadas nas rodadas 1 e 2 de Integrações abaixo não vão mais. **Vai no `.zip`** (o poller deixava de existir no
+  servidor da loja; as telas). Não pede `.exe` (nada em `backend/edge/` nem no sync). **APK do entregador:** só a logo e o rótulo do
+  canal saíram — vai no próximo APK, sem pressa.
 - **KDS: a abertura grava só o escolhido e o destino do setor/produto não some no sync (04/12; sem migration; ERR-1301 e
   ERR-1316).** Configurações › Produção & KDS › Telas de KDS: a gaveta "Como o KDS … abre" parte do que está salvo — a opção
   que ninguém escolheu fica sem marca ("cada aparelho usa o que estiver nele") e não vai ao salvar; antes a primeira gravação
@@ -20,6 +26,15 @@
   sync (`PAR_UNICO_NO_ENVIO` na nuvem; `CHAVES_DE_NEGOCIO` do pull em `edge/pull-chave-de-negocio.mjs`). Vai no `.zip` (a
   gaveta e os gravadores rodam no servidor da loja). **Pede `.exe`** (toca `backend/edge/`: o pull da loja só adota com ele).
   Não pede APK.
+- **Atendente — a avaliação pela API oficial (04/12; sem migration).** A loja de avaliação fala pelo canal da loja real (a Cloud
+  API da Meta) com um número fictício que o transporte nunca envia: todo pedido à Meta do `whatsapp-cloud.service.ts` passa por uma
+  porta única (`pedirAMeta`) que segura o número da avaliação e qualquer pedido de dentro de uma vez dela. Para as outras lojas nada
+  muda. Vai no `.zip` sem efeito na loja (a avaliação roda só na nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 15ª rodada (04/12; sem migration; instruções .f72; ERR-1355 a ERR-1357).** A frase que desdiz um valor já dito
+  sem dar o certo sai da resposta e da memória; a linha que fala de acompanhar o pedido leva o link de acompanhamento (não o do
+  cardápio); na entrega abaixo do mínimo, o "mais alguma coisa?" oferece o item que completa o valor. Nas instruções: o prédio sem
+  poder descer (pago, portaria; a pagar, outra pessoa desce e o recado vai pela observação) e o endereço dito antes de pedir vale
+  como a entrega. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
   (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
   A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu

@@ -46,7 +46,6 @@ const CANAL_LABEL: Record<string, string> = {
   ifood: 'iFood',
   '99food': '99food',
   anotaai: 'Anota Aí',
-  delivery_direto: 'Delivery Direto',
   cardapio_web: 'Cardápio Web',
   rappi: 'Rappi',
   keeta: 'Keeta',

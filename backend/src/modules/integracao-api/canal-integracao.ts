@@ -3,7 +3,7 @@ import { CANAIS_MARKETPLACE } from '../fiscal/destinatario';
 // CANAL e GRUPO DO CANAL da venda na API de integração (contrato Regem → Liame v1, §2.2).
 //
 // O `canal` sai no formato do contrato (`^[a-z0-9_]{1,40}$`): o do pedido é texto livre no
-// Regem (o servidor da loja e a integração Open Delivery mandam o que vier), e um valor fora do
+// Regem (o servidor da loja e as integrações mandam o que vier), e um valor fora do
 // formato faria o Liame recusar a PÁGINA inteira. O grupo é uma função só, testada — a do painel
 // de retirada (`DeliveryService.grupoCanal`) agrupa de outro jeito, para outra finalidade.
 
@@ -33,7 +33,7 @@ export function canalIntegracao(canal: unknown): string {
 /**
  * Grupo do canal. Comanda sem pedido (balcão, mesa, totem direto) é sempre `presencial`.
  * `whatsapp` fica sem uso até existir marcador próprio: hoje o bot manda o link do cardápio e o
- * pedido entra como `cardapio`. `cardapio_web`, `delivery_direto`, `anotaai` e `manual` são
+ * pedido entra como `cardapio`. `cardapio_web`, `anotaai` e `manual` são
  * `outro` (sem captura do clique — só o cupom atribui).
  */
 export function grupoCanalIntegracao(canal: string, fonte: 'pedido_externo' | 'comanda'): GrupoCanal {

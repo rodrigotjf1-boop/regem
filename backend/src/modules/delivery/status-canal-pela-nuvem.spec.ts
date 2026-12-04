@@ -85,8 +85,8 @@ descrever('status do pedido ao canal: a loja pede, a nuvem envia', () => {
     }
     return registros(t, id);
   };
-  const servico = (canais: { od?: any; cw?: any; ifood?: any; food99?: any; anotaai?: any } = {}) => {
-    const s = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => undefined }, { flashPedidos: () => undefined }, canais.od, canais.cw, canais.ifood, canais.food99, canais.anotaai, undefined) as any;
+  const servico = (canais: { cw?: any; ifood?: any; food99?: any; anotaai?: any } = {}) => {
+    const s = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => undefined }, { flashPedidos: () => undefined }, canais.cw, canais.ifood, canais.food99, canais.anotaai, undefined) as any;
     s.esperasDoRepasse = [0, 5, 5]; // três tentativas, sem esperar minutos
     return s;
   };
@@ -323,7 +323,6 @@ descrever('status do pedido ao canal: a loja pede, a nuvem envia', () => {
       const svc = servico({ ifood: semCredencial(), anotaai: semCredencial() });
       await svc.statusBackIfood(t, proprio, 'confirm');
       await svc.statusBackAnotaAi(t, proprio, 'ready');
-      await svc.statusBack(t, proprio, 'dispatch');
       await new Promise((ok) => setTimeout(ok, 150));
       expect(r.pedidosANuvem).toEqual([]);
       expect(await registros(t, proprio.id)).toEqual([]);

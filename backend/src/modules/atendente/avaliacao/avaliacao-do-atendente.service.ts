@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { ehServidorLocal } from '../../../common/modo';
-import { ID_DA_EMPRESA_DE_AVALIACAO, INSTANCIA_DA_AVALIACAO, SaidaDaAvaliacao, comColetorDaAvaliacao } from '../../../common/avaliacao-do-atendente';
+import { ID_DA_EMPRESA_DE_AVALIACAO, PHONE_ID_DA_AVALIACAO, SaidaDaAvaliacao, comColetorDaAvaliacao } from '../../../common/avaliacao-do-atendente';
 import { assinarConversa } from '../../../common/conversa-do-robo';
 import { FalhaDaIa, IaEmpresaService, PedidoDeIa, RespostaDaIa } from '../../ia/ia-empresa.service';
 import { UsoDaChamada, custoEstimadoUsd } from '../../ia/ia.regras';
@@ -41,6 +41,7 @@ import {
   cardapioDaAvaliacao,
   definirHorarioDaLoja,
   garantirEmpresaDeAvaliacao,
+  gravarFalaDoCliente,
   limparEmpresaDeAvaliacao,
 } from './empresa-de-avaliacao';
 import { PedidoDoPreparo, horarioDaSituacaoSozinha, prepararSituacao } from './preparos';
@@ -329,15 +330,16 @@ export class AvaliacaoDoAtendenteService {
     };
   }
 
-  /** A mensagem do cliente simulado como a entrada da Evolution monta (`evolution-entrada.service.ts`). */
+  /**
+   * A mensagem do cliente simulado como a entrada da API OFICIAL monta (`whatsapp-cloud.service.ts`, `processar` — pedido do dono,
+   * 04/12/2026: a avaliação pelo canal da loja real). Sem instância nem jid, como lá: a loja é achada pelo número.
+   */
   private mensagem(telefone: string, nome: string, texto: string, marca: string, cardapio: { token: string; nomePublico: string | null; aberto: boolean }) {
     return {
-      provedor: 'evolution' as const,
+      provedor: 'cloud' as const,
       tenantId: ID_DA_EMPRESA_DE_AVALIACAO,
       cardapioToken: cardapio.token,
-      phoneNumberId: null,
-      instancia: INSTANCIA_DA_AVALIACAO,
-      jid: `${telefone}@s.whatsapp.net`,
+      phoneNumberId: PHONE_ID_DA_AVALIACAO,
       loja: { nome: cardapio.nomePublico, aberto: cardapio.aberto },
       de: telefone,
       nome,
@@ -412,6 +414,10 @@ export class AvaliacaoDoAtendenteService {
     for (let vez = 1; vez <= TETO_DE_VEZES; vez++) {
       conversa.push({ de: 'cliente', texto: fala });
       const msg = this.mensagem(telefone, nome, fala, `aval-${rodadaId.slice(0, 8)}-${s.id}-${vez}`, cardapio);
+      // A entrada da API oficial grava a fala antes de tudo (os botões repetidos, a reação e o "digitando" leem dela).
+      await gravarFalaDoCliente(this.db, telefone, nome, fala, msg.mensagemId).catch((e: any) =>
+        falhas.push(`vez ${vez}: a fala do cliente não foi gravada na conversa (${String(e?.message ?? e).slice(0, 120)})`),
+      );
       await robo.anotarConfirmacao(msg).catch(() => false);
       const saidas: SaidaDaAvaliacao[] = [];
       const trilha = await comColetorDaAvaliacao(saidas, () => this.atendente.responder(msg, { pedir: pedirAtendente })).catch((e: any) => {
