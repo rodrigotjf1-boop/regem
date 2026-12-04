@@ -25,7 +25,7 @@ import {
   fornecedor,
   unidade,
 } from '../../db/schema';
-import { condUnidade, condUnidadeOuRede } from '../../common/filtro-unidade';
+import { condUnidade, condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { saldoLoteSql } from '../../common/lotes';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -250,13 +250,21 @@ export class EtiquetaValidadeService {
       .orderBy(fichaTecnica.nome);
     // Insumos (item_estoque) com validade cadastrada — a validade é uma DATA
     // absoluta (não dias fechado/aberto), então entram como fonte direta.
+    // Só o insumo DESTA loja ou o da rede (EST-R1-31, V4): o insumo exclusivo da loja B não é fonte da etiqueta da loja A.
     const itens = await this.db
       .select({
         id: itemEstoque.id, nome: itemEstoque.nome,
         unidade: itemEstoque.unidadeMedida, validade: itemEstoque.validade,
       })
       .from(itemEstoque)
-      .where(and(eq(itemEstoque.tenantId, tenantId), isNotNull(itemEstoque.validade), isNull(itemEstoque.deletedAt)))
+      .where(
+        and(
+          eq(itemEstoque.tenantId, tenantId),
+          isNotNull(itemEstoque.validade),
+          isNull(itemEstoque.deletedAt),
+          condUnidadeOuRede(itemEstoque.unidadeId, atual),
+        ),
+      )
       .orderBy(itemEstoque.nome);
     // LOTES (mig 246) — a fonte que faltava. Etiquetar um insumo comprado exigia
     // `item_estoque.validade`, uma data FIXA no cadastro; mas cada compra do mesmo
@@ -287,6 +295,11 @@ export class EtiquetaValidadeService {
           // Sem validade não há etiqueta de validade para imprimir (a coluna é NOT NULL).
           isNotNull(lote.validade),
           condUnidadeOuRede(itemEstoque.unidadeId, atual),
+          // A LOJA DO LOTE (EST-R1-31 da auditoria do Estoque, prompt único — V4): o insumo de rede tem lotes em cada loja, e a
+          // gaveta da loja A oferecia o lote da loja B (outra entrega, outra validade) — a etiqueta da A saía com 5 dias a mais.
+          // Agora vale a mesma régua da baixa (`consumirLotes`) e da aba Validades: o lote desta loja ou o lote sem loja (o
+          // antigo, de antes da mig 246, que serve às duas). Sem loja escolhida (presidente na rede), todos.
+          condUnidadeOuRede(lote.unidadeId, atual),
           sql`${saldoDoLote} > 0`,
         ),
       )
@@ -344,6 +357,8 @@ export class EtiquetaValidadeService {
     let loteIdOk: string | null = null;
     let itemIdOk: string | null = dto.itemId ?? null;
     if (dto.loteId) {
+      // O lote e o insumo dele têm de servir à LOJA DA ETIQUETA (EST-R1-31, V4): o da loja ou o sem loja. O lote da loja B
+      // pedido pela loja A (id na mão, tela antiga, outra aba) é "não encontrado" — a etiqueta não nasce com a validade da B.
       const [lt] = await this.db
         .select({
           id: lote.id, itemId: lote.itemId, validade: lote.validade,
@@ -351,8 +366,16 @@ export class EtiquetaValidadeService {
         })
         .from(lote)
         .innerJoin(itemEstoque, eq(itemEstoque.id, lote.itemId))
-        .where(and(eq(lote.id, dto.loteId), eq(lote.tenantId, tenantId), isNull(lote.deletedAt)));
-      if (!lt) throw new NotFoundException('Lote não encontrado.');
+        .where(
+          and(
+            eq(lote.id, dto.loteId),
+            eq(lote.tenantId, tenantId),
+            isNull(lote.deletedAt),
+            condUnidadeOuRede(lote.unidadeId, lojaDaEtiqueta),
+            condUnidadeOuRede(itemEstoque.unidadeId, lojaDaEtiqueta),
+          ),
+        );
+      if (!lt) throw new NotFoundException('Lote não encontrado nesta loja.');
       if (!lt.validade)
         throw new BadRequestException(
           'Este lote foi recebido com validade indefinida — não há data para a etiqueta.',
@@ -365,8 +388,12 @@ export class EtiquetaValidadeService {
       itemIdOk = lt.itemId;
       loteIdOk = lt.id;
     } else if (dto.itemId) {
-      const [it] = await this.db.select().from(itemEstoque).where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId)));
-      if (!it) throw new NotFoundException('Insumo não encontrado.');
+      // O insumo desta loja ou o da rede (EST-R1-31): o exclusivo da loja B não dá a validade da etiqueta da loja A.
+      const [it] = await this.db
+        .select()
+        .from(itemEstoque)
+        .where(and(eq(itemEstoque.id, dto.itemId), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, lojaDaEtiqueta)));
+      if (!it) throw new NotFoundException('Insumo não encontrado nesta loja.');
       if (!it.validade)
         throw new BadRequestException('Cadastre a validade do insumo antes de gerar a etiqueta.');
       descricao = it.nome;
@@ -458,7 +485,14 @@ export class EtiquetaValidadeService {
       // da conferência da chave (EST-R2-11): o reenvio idêntico de um lote que se esgotou depois do 1º sucesso devolve o que foi
       // gravado, em vez de 409.
       if (loteIdOk) {
-        await tx.execute(sql`select id from lote where id = ${loteIdOk} and tenant_id = ${tenantId} for share`);
+        // A LOJA DO LOTE de novo, com ele travado (EST-R1-31): o lote pode ter mudado entre a leitura de cima e esta transação
+        // (a correção da loja dele chegando pelo sync) — a etiqueta só nasce ligada a um lote que serve à loja dela.
+        const travado: any = await tx.execute(sql`
+          select l.id from lote l join item_estoque i on i.id = l.item_id
+           where l.id = ${loteIdOk} and l.tenant_id = ${tenantId} and l.deleted_at is null
+             ${sqlUnidadeOuRede('l.unidade_id', lojaDaEtiqueta)} ${sqlUnidadeOuRede('i.unidade_id', lojaDaEtiqueta)}
+           for share of l`);
+        if (!(travado.rows ?? travado).length) throw new NotFoundException('Lote não encontrado nesta loja.');
         const lido: any = await tx.execute(
           sql`select ${saldoLoteSql('l')} as saldo from lote l where l.id = ${loteIdOk} and l.tenant_id = ${tenantId}`,
         );
