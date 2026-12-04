@@ -411,7 +411,7 @@ descrever('"Cheguei" na retirada (Postgres)', () => {
 
     const delivery = new DeliveryService(
       db, {} as any, producao, {} as any, {} as any, eventos, { flashPedidos: () => undefined } as any,
-      undefined, undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, svc,
+      undefined, undefined, undefined, undefined, undefined, auditoria, undefined, undefined, svc,
     );
     const ret: any = await delivery.listarRetirada(t, u);
     expect(ret.cheguei).toEqual({ ativo: true, deNovoMin: 5 });

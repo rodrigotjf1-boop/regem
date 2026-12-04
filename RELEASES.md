@@ -12,6 +12,12 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **O Delivery Direto e o motor Open Delivery saem do Regem (04/12; sem migration; pedido do dono).** Saem o canal da lista de
+  Delivery › Configurações › Integrações, o serviço e o poller `integracoes/open-delivery/`, o tradutor e o status back, os rótulos
+  e as logos (painel e app do entregador). Nenhuma loja usava (nuvem conferida: zero integração, pedido e envio). As correções do
+  Delivery Direto citadas nas rodadas 1 e 2 de Integrações abaixo não vão mais. **Vai no `.zip`** (o poller deixava de existir no
+  servidor da loja; as telas). Não pede `.exe` (nada em `backend/edge/` nem no sync). **APK do entregador:** só a logo e o rótulo do
+  canal saíram — vai no próximo APK, sem pressa.
 - **KDS: a abertura grava só o escolhido e o destino do setor/produto não some no sync (04/12; sem migration; ERR-1301 e
   ERR-1316).** Configurações › Produção & KDS › Telas de KDS: a gaveta "Como o KDS … abre" parte do que está salvo — a opção
   que ninguém escolheu fica sem marca ("cada aparelho usa o que estiver nele") e não vai ao salvar; antes a primeira gravação

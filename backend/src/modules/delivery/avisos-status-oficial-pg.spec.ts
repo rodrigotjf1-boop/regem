@@ -44,9 +44,9 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
   } as any;
   // O WhatsApp por QR (Evolution) da loja: o "sem contato" sai por ele quando a loja não é da oficial (Bloco 3).
   const qr = { enviar: async (_t: string, numero: string, texto: string) => void saidas.push({ como: 'qr', para: numero, texto }) } as any;
-  // Os opcionais do construtor na ordem: openDelivery, cardapioWeb, ifood, food99, anotaai, gogemAviso, auditoria, oficial, qr.
+  // Os opcionais do construtor na ordem: cardapioWeb, ifood, food99, anotaai, gogemAviso, auditoria, oficial, qr.
   const svc: any = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => true }, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, oficial, qr);
+    undefined, undefined, undefined, undefined, undefined, undefined, oficial, qr);
   const empresas: string[] = [];
   const antes = { cardapio: process.env.CARDAPIO_PUBLIC_URL, otp: process.env.OTP_WEBHOOK_URL };
 

@@ -48,7 +48,7 @@ descrever('os avisos ao entregador (Postgres)', () => {
   const peloQr: any[] = [];
   const qr = { enviar: async (_t: string, numero: string, texto: string) => void peloQr.push({ numero, texto }) } as any;
   const delivery: any = new (DeliveryService as any)(db, {}, {}, {}, {}, { emit: () => true }, { flashPedidos: () => undefined },
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, qr);
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, qr);
   const entregador: any = new EntregadorService(db, delivery, {} as any);
   const avisos = new AvisosDoEntregadorService(db, entregador, chat, delivery, { emit: () => true } as any);
   const atendimento = new AvisarOEntregadorService(db, { emit: () => true } as any);

@@ -91,7 +91,7 @@ describe('classificação de gorjeta por tipo de taxa', () => {
   const ehGorjeta = (tipo: string) => RE.test(tipo);
 
   it.each([
-    'TIP',                 // iFood / Open Delivery
+    'TIP',                 // iFood
     'total_tip_money',     // 99food
     'waiter_tip',          // Anota Aí
     'tips',
