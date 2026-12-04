@@ -483,6 +483,31 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     = depois da última mensagem do cliente), a reação e o "digitando" leem dela — sem ela, os botões de uma vez anterior contariam
     como repetidos. A limpeza de cada rodada leva a conversa gravada e a marca da fala do robô (`whatsapp_do_robo`).
   - **Na conversa da rodada**, o botão de link aparece como `[Ver cardápio] https://…` (com `[foto]` quando leva a foto do produto).
+- **15ª rodada (04/12/2026, na .f71, ainda pela Evolution): resolveu 55, equipe certa 57, nota 9,33 (era 9,09), US$ 0,61.** Abaixo
+  de 9: F6 (6); B10 e C12 (7). Os defeitos de verdade:
+  - **C12 (volta do ERR-1242):** no feito do cancelamento, "não consultei o valor, então não confirme aquele R$ 36,90 que mencionei" —
+    o valor estava certo; nenhum aviso do sistema pediu isso (ERR-1355).
+  - **F6:** "e se eu não puder descer na hora?" ouviu "não tenho como mandar um recado ao entregador por aqui" (o recado existe) e
+    "Pelo link de acompanhamento… 👇" sem o link, com a opção "Ver acompanhamento do pedido" (ERR-1356).
+  - **B10:** o texto sugeria o X-Salada para completar o mínimo e as opções ofereciam a Batata de R$ 9,90, que não cobria os R$ 14,00
+    que faltavam (ERR-1357).
+  - **A4:** o endereço dito para ver a taxa e depois "pode registrar" ouviu "entrega ou retirada?"; chamou o cliente de Roberto e
+    depois perguntou o nome. **B17:** "fica anotado: … total R$ 22,90" com a pergunta da observação, e o cliente simulado encerrou.
+- **.f72 (04/12/2026, a 15ª rodada; sem migration):**
+  - **O valor desdito sai (C12):** a frase que desdiz o que já foi dito sem pôr o valor certo no lugar ("não confirme", "desconsidere",
+    "corrijo o que eu disse", "não consultei" junto de "disse/antes") sai da resposta (`tirarODesdizer`); a correção com o valor
+    certo fica. Na saída, não numa 2ª tentativa: a 1ª já tinha cancelado o pedido (LIC-782).
+  - **O link de acompanhamento (F6):** o atendente guarda o `acompanhar.linkAcompanhar` do `pedidos_do_cliente`; a linha que anuncia
+    o link e fala de acompanhar o pedido (sem citar o cardápio) leva esse link, e a opção que só o abre sai.
+  - **O prédio sem poder descer (F6):** já pago, deixar na portaria pelo recado ao entregador; a pagar, alguém desce (pode ser outra
+    pessoa), e o recado ao entregador existe (interfonar, ligar ao chegar). No fluxo 1, sem o recado (não há a ferramenta).
+  - **O mínimo no "mais alguma coisa?" (B10):** com o mínimo da entrega em aberto e um item que o completa, ele é a oferta no lugar da
+    sugestão do fim dos itens, com quanto falta.
+  - **O que o cliente já disse (A4):** o endereço dito antes de pedir é a entrega já dita (pergunta só o complemento e a
+    referência); o nome do WhatsApp já usado vira a confirmação "O pedido sai no nome de X?" — a etapa continua, numa frase (regra do
+    dono de não pular etapas).
+  - **O cliente simulado (B17):** quando o objetivo é pedir, o pedido só está feito quando o atendente diz que foi REGISTRADO; até
+    lá, ele responde às perguntas.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

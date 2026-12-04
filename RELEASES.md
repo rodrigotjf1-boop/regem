@@ -24,6 +24,11 @@
   API da Meta) com um número fictício que o transporte nunca envia: todo pedido à Meta do `whatsapp-cloud.service.ts` passa por uma
   porta única (`pedirAMeta`) que segura o número da avaliação e qualquer pedido de dentro de uma vez dela. Para as outras lojas nada
   muda. Vai no `.zip` sem efeito na loja (a avaliação roda só na nuvem). **Não pede `.exe` nem APK.**
+- **Atendente — a 15ª rodada (04/12; sem migration; instruções .f72; ERR-1355 a ERR-1357).** A frase que desdiz um valor já dito
+  sem dar o certo sai da resposta e da memória; a linha que fala de acompanhar o pedido leva o link de acompanhamento (não o do
+  cardápio); na entrega abaixo do mínimo, o "mais alguma coisa?" oferece o item que completa o valor. Nas instruções: o prédio sem
+  poder descer (pago, portaria; a pagar, outra pessoa desce e o recado vai pela observação) e o endereço dito antes de pedir vale
+  como a entrega. Vai no `.zip` sem efeito na loja (o motor do atendente não liga no servidor da loja). **Não pede `.exe` nem APK.**
 - **Atendente — a loja de avaliação com o que a loja real tem (04/12; sem migration; instruções .f71).** O horário de verdade
   (entrega e retirada separadas), a promoção, o banner, o cashback e a fidelidade cadastrados só durante a rodada, e as situações
   A12, A13, A14 e B17. No produto: "tem promoção?" diz também o produto com preço de promoção e os banners; "até quando vale o meu

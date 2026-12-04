@@ -598,8 +598,10 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       [l.t, cli.id],
     );
     let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata' });
-    // Bebida não pede adicional nem observação; e já tem bebida: nada a sugerir nesta loja.
-    expect(r.pedido.proximo).toMatchObject({ campo: 'mais_algo', opcoes: ['Não, só isso'] });
+    // Bebida não pede adicional nem observação; e já tem bebida: nada a sugerir nesta loja. B10 da 15ª rodada (.f72): com a entrega
+    // abaixo do mínimo, o "mais alguma coisa?" oferece o item que completa o valor (o mesmo do `minimoDaEntrega` abaixo).
+    expect(r.pedido.proximo).toMatchObject({ campo: 'mais_algo', opcoes: ['X-Bacon — R$ 25,90', 'Não, só isso'] });
+    expect(r.pedido.proximo.pergunta).toContain('faltam R$ 14,00 do pedido mínimo (a retirada não tem mínimo)');
     // B10 da 14ª rodada (.f70): abaixo do mínimo da entrega já na primeira anotação, com o item que completa o valor — sem porção nem
     // sobremesa nesta loja, o mais barato que cobre os R$ 14,00 (o X-Bacon; a Coca não cobre) — e a retirada sem mínimo.
     expect(r.pedido.minimoDaEntrega).toEqual({
