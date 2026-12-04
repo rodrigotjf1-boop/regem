@@ -27,6 +27,38 @@ import type { Periodo } from '../../common/periodo';
 import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * OS NÚMEROS DE CADA LINHA DA NOTA (EST-R1-41, auditoria do Estoque, prompt único): o custo −R$ 30 entrava na conta do custo médio
+ * (saldo 10 a R$ 10 + 10 a −R$ 30 = −R$ 10) e a quantidade −10 passava e a nota fechava sem movimento. Quantidade esperada, recebida
+ * e custo: número finito e nunca negativo — o zero vale (o "não veio" e a BONIFICAÇÃO, R$ 0 escrito na nota). Recusa a nota inteira,
+ * antes de qualquer gravação (V109). Vale na criação (o DTO já recusa pela API; aqui também para quem chama o serviço) e na
+ * CONFIRMAÇÃO, sobre os textos gravados — o rascunho salvo antes da regra não entra no estoque com número negativo.
+ */
+export function conferirNumerosDaNota(
+  linhas: { qtdEsperada?: unknown; qtdRecebida?: unknown; custoUnitario?: unknown }[],
+  gravado = false,
+): void {
+  const campos = [
+    ['qtdEsperada', 'a quantidade esperada'],
+    ['qtdRecebida', 'a quantidade recebida'],
+    ['custoUnitario', 'o custo unitário'],
+  ] as const;
+  for (const [i, l] of linhas.entries()) {
+    for (const [campo, rotulo] of campos) {
+      const v = l[campo];
+      if (v == null || v === '') continue;
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) continue;
+      throw new BadRequestException(
+        gravado
+          ? `Neste rascunho, ${rotulo} de um item está com valor negativo ou inválido (${String(v)}) — ele não entra no estoque. Lance a nota de novo com os valores certos (custo R$ 0 vale para bonificação).`
+          : `Na linha ${i + 1}, ${rotulo} está com valor negativo ou inválido (${String(v)}). Quantidade e custo não podem ser negativos (custo R$ 0 vale para bonificação).`,
+      );
+    }
+  }
+}
+
 @Injectable()
 export class RecebimentoService {
   constructor(
@@ -129,6 +161,7 @@ export class RecebimentoService {
       if (!u) throw new BadRequestException('Unidade inválida.');
       unidadeIdRec = u.id;
     }
+    conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
     await this.conferirDonos(tenantId, dto, unidadeIdRec);
     const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
     // A data escolhida na tela fica; sem ela, o DIA DA LOJA da nota (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
@@ -253,6 +286,9 @@ export class RecebimentoService {
         .select()
         .from(recebimentoItem)
         .where(eq(recebimentoItem.recebimentoId, id));
+      // Os números de novo, sobre o que está GRAVADO (EST-R1-41): o rascunho salvo antes da regra (ou por outro caminho) com custo
+      // ou quantidade negativos é recusado inteiro, antes de qualquer movimento, lote, custo médio ou conta a pagar.
+      conferirNumerosDaNota(itens, true);
       // A régua da validade de novo, na confirmação (EST-R3-01): o rascunho gravado antes da regra (ou por outro caminho) não entra
       // no estoque sem a data, "sem validade" ou "não sei" no produto de validade obrigatória.
       const pendentes = await this.conferirValidades(tx, tenantId, itens);

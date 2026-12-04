@@ -62,6 +62,11 @@ export class ComprasService {
       unidadeIdLista = u.id;
     }
 
+    // Nada negativo (EST-R1-41): o DTO recusa pela API; aqui também para quem chama o serviço, antes de qualquer gravação.
+    for (const i of dto.itens ?? [])
+      for (const v of [i.quantidade, i.custoUnitario])
+        if (v != null && !(Number.isFinite(Number(v)) && Number(v) >= 0))
+          throw new BadRequestException('Quantidade e custo do pedido não podem ser negativos (custo R$ 0 vale para bonificação).');
     const ids = dto.itens.map((i) => i.itemId);
     const produtos = (
         await this.db
@@ -556,6 +561,12 @@ export class ComprasService {
         const custoDoPedido = it.custoUnitario != null ? Number(it.custoUnitario) : null;
         const custoDaNota = c.custoUnitario != null ? Number(c.custoUnitario) : null;
         const custo = custoDaNota ?? custoDoPedido;
+        // Nunca negativo (EST-R1-41, auditoria do Estoque, prompt único): o custo que vale para a linha entra no custo médio — o do
+        // pedido gravado antes da regra (−R$ 30) deixava o custo médio negativo quando a nota vinha em branco. R$ 0 vale (bonificação).
+        if (custo != null && !(Number.isFinite(custo) && custo >= 0))
+          throw new BadRequestException(
+            `O custo de "${produto?.nomeComercial || produto?.nome}" está negativo ou inválido (${custo}). Informe o valor da nota (R$ 0 vale para bonificação).`,
+          );
         const mudou = custoDaNota != null && custoDoPedido != null && Math.abs(custoDaNota - custoDoPedido) > 1e-9;
 
         recebidas.push({

@@ -22,6 +22,29 @@ export function validadeDaLinha(
   return l.validade ? { validade: l.validade } : {};
 }
 
+/**
+ * Os números da nota antes de salvar (EST-R1-41, auditoria do Estoque, prompt único): o custo −R$ 30 deixava o custo médio em
+ * −R$ 10 e a quantidade −10 fechava a nota sem movimento. Esperado, recebido e custo: em branco ou número ≥ 0 — o zero vale (o "não
+ * veio" e a bonificação, R$ 0). Devolve a frase do primeiro problema, ou null. O servidor confere de novo (DTO e serviço).
+ */
+export function problemaNosNumeros(linhas: { qtdEsperada: string; qtdRecebida: string; custoUnitario: string }[]): string | null {
+  const campos = [
+    ['qtdEsperada', 'a quantidade esperada'],
+    ['qtdRecebida', 'a quantidade recebida'],
+    ['custoUnitario', 'o custo unitário'],
+  ] as const;
+  for (const [i, l] of linhas.entries()) {
+    for (const [campo, rotulo] of campos) {
+      const v = String(l[campo] ?? '').trim();
+      if (!v) continue;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0)
+        return `Na linha ${i + 1}, ${rotulo} está com valor negativo ou inválido. Quantidade e custo não podem ser negativos (custo R$ 0 vale para bonificação).`;
+    }
+  }
+  return null;
+}
+
 /** A frase do aviso depois de confirmar, pelo número de entradas que o servidor gravou. */
 export function mensagemDaConfirmacao(entradas: unknown): string {
   const n = Number(entradas);
