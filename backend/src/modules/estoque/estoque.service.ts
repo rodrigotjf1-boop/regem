@@ -319,8 +319,9 @@ export class EstoqueService {
       // médio e o mínimo já gravados estão na unidade antiga — trocar kg por grama só trocava o rótulo, e 10 kg a R$ 20/kg
       // viravam 10 g a R$ 20/g. Trocar a grafia da mesma unidade ("KG" → "kg") segue livre; produto sem movimento nem lote, também.
       if (velho && patch.unidadeMedida !== undefined && normalizarUnidade(velho.unidade) !== patch.unidadeMedida) {
+        // A conferência sem diferença (o ajuste de 0, EST-R1-22) não é histórico de saldo: não prende a unidade.
         const hist: any = await tx.execute(sql`
-          select exists (select 1 from movimento_estoque where tenant_id = ${tenantId} and item_id = ${id}) as mov,
+          select exists (select 1 from movimento_estoque where tenant_id = ${tenantId} and item_id = ${id} and quantidade <> 0) as mov,
                  exists (select 1 from lote where tenant_id = ${tenantId} and item_id = ${id} and deleted_at is null) as lote`);
         const h = (hist.rows ?? hist)[0] ?? {};
         if (h.mov || h.lote)
@@ -919,8 +920,10 @@ export class EstoqueService {
            where m.tenant_id = ${tenantId} and m.item_id = ${dto.itemId}
              ${unidadeId ? sql`and m.unidade_id = ${unidadeId}` : sql``}`);
         quantidade = String((res.rows ?? res)[0]?.diferenca ?? '0');
-        // Contou e bateu: não há o que lançar (um movimento de zero só sujaria o histórico).
-        if (Number(quantidade) === 0) return null;
+        // Contou e bateu: o saldo não muda, mas a CONFERÊNCIA fica gravada — um ajuste de 0 com a marca de leitura do estoque
+        // (EST-R1-22 da auditoria do Estoque, 04/12/2026). Antes nada era gravado: a lista lida às 10h com 12, salva depois da
+        // conferência física de 10, não achava leitura mais nova e levava o saldo a 12 sem pedir recontagem. A contagem trata
+        // este ajuste de 0 como leitura (`leiturasQuePedemRecontagem`), não como movimento (venda, produção, entrada).
       } else {
         quantidade = String(Number(dto.quantidade));
       }
@@ -947,8 +950,8 @@ export class EstoqueService {
       if (sai > 0) await consumirLotes(tx, tenantId, dto.itemId, sai, row.id);
       return { row, quantidade };
     });
-    if (!lancado) return { id: null, semMudanca: true };
     const { row, quantidade } = lancado;
+    const semMudanca = Number(quantidade) === 0; // a conferência sem diferença (EST-R1-22): gravada, o saldo não mudou
     // Auditoria: movimento manual de estoque (entrada/saída/ajuste).
     await this.auditoria.registrar({
       tenantId,
@@ -966,6 +969,7 @@ export class EstoqueService {
       },
       origem: 'web',
     });
+    if (semMudanca) return { ...row, semMudanca: true };
     // O saldo mudou → o cardápio recalcula a pausa por estoque (EST-R1-02: o movimento manual não avisava).
     this.events?.emit('estoque.baixado', { tenantId });
     return row;
