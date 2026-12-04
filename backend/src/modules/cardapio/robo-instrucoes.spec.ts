@@ -94,12 +94,28 @@ describe('instruções do robô', () => {
       expect(t).toContain('com todas em "não informado", dê a resposta do naoInformado uma vez e siga a conversa');
       expect(t).toContain('Diga que algo ficou guardado no pedido só depois que uma ferramenta gravou.');
       expect(t).toContain('o que ele quer deixar para o pedido (o troco, uma observação) entra quando ele pedir');
-      expect(t).toContain('sugira UM item que completa o valor, achado pela busca, com o preço e o total que fica');
+      // O item que completa o mínimo: no fluxo 2 (.f70) o Regem o escolhe (`minimoDaEntrega.completa`) e a busca fica para quando
+      // não vem; o fluxo 1 (sem as ferramentas de pedido) segue pela busca.
+      expect(t).toContain(fluxo === '2' ? 'sem completa, sugira um item achado pela busca' : 'sugira UM item que completa o valor, achado pela busca, com o preço e o total que fica');
       expect(t).toContain('Se ele não quiser nenhum dos dois, aceite com leveza numa frase e deixe a porta aberta, sem repetir a regra.');
     }
     // Sem a frase que se quer evitar escrita na instrução (LIC-758).
     const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
     expect(f2).not.toMatch(/nunca diga .anotado/i);
+  });
+
+  // .f70 (04/12/2026) — a 14ª rodada: o pedido abaixo do mínimo se ANOTA e a resposta do mexer_no_pedido traz `minimoDaEntrega` com o
+  // item que completa o valor, escolhido pelo Regem (B10 repetiu a regra duas rodadas sem sugerir nada). Só no fluxo 2 — o 1 não tem o
+  // mexer_no_pedido e segue pela busca.
+  it('.f70: abaixo do mínimo, o fluxo 2 anota e responde pelo minimoDaEntrega (faltam, completa, retiradaSemMinimo)', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-04.f70').toBe(true);
+    const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(t).toContain('anote o item com mexer_no_pedido — o pedido volta com minimoDaEntrega');
+    expect(t).toContain('Diga quanto falta e sugira esse item numa frase');
+    expect(t).toContain('com retiradaSemMinimo, a retirada vai junto numa frase');
+    const f1 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '1').texto;
+    expect(f1).not.toContain('minimoDaEntrega');
+    expect(f1).toContain('sugira UM item que completa o valor, achado pela busca');
   });
 
   it('.f67:os mais pedidos pela busca (maisPedidos), sem a frase escrita na instrução', () => {

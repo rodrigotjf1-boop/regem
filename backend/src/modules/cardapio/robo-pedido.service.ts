@@ -77,6 +77,7 @@ import {
   beneficiosDe,
   comBeneficios,
   conducaoDoPedido,
+  itemQueCompletaOMinimo,
   escolhasQueFaltam,
   formasDoRobo,
   formasSoPeloLink,
@@ -4235,6 +4236,27 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const rotulos = (j?.dias ?? []).flatMap((d) => d.horas.map((h) => rotuloDaJanela(`${d.dia}T${h}`))).slice(0, 9);
       horariosParaAgendar = rotulos.length ? rotulos : null;
     }
+    // O MÍNIMO DA ENTREGA com o item que completa (B10 da 14ª rodada da avaliação, 04/12/2026): já na primeira anotação, sem esperar o
+    // endereço — o atendente lê `minimoDaEntrega` e sugere o item que o Regem escolheu (`itemQueCompletaOMinimo`).
+    const pedidoMinimo = menu?.loja?.pedidoMinimo != null ? Number(menu.loja.pedidoMinimo) : null;
+    const faltaMinimoCent = pedidoMinimo != null && pedidoMinimo > 0 ? paraCentavos(pedidoMinimo) - subtotalCent : 0;
+    const minimoAberto = linhas.length > 0 && faltaMinimoCent > 0 && (tipo === 'entrega' || (tipo == null && abertos.includes('entrega')));
+    const catsDoMinimo = new Map<string, string>((menu?.categorias ?? []).map((x: any) => [x.id, x.nome]));
+    const completa = minimoAberto
+      ? itemQueCompletaOMinimo(
+          (menu?.produtos ?? []).map((p: any) => ({
+            nome: String(p.nome),
+            precoVenda: p.precoVenda,
+            esgotado: !!p.esgotado,
+            destaque: !!p.destaque,
+            papel: papelDaCategoria(catsDoMinimo.get(p.categoriaId)),
+          })),
+          faltaMinimoCent,
+        )
+      : null;
+    const completaOMinimo = completa
+      ? `${opcaoComDetalhe(completa.nome, reais(completa.preco))} (o pedido fica ${reais(paraReais(subtotalCent + paraCentavos(completa.preco)))})`
+      : null;
     const falta: Falta[] = conducaoDoPedido({
       linhas: conducao,
       itensFechados: !!c?.itensFechados,
@@ -4247,7 +4269,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ultimoEndereco: ultimo,
       enderecosSalvos: cli?.enderecos.length ?? 0,
       subtotal,
-      pedidoMinimo: menu?.loja?.pedidoMinimo != null ? Number(menu.loja.pedidoMinimo) : null,
+      pedidoMinimo,
+      completaOMinimo,
       nome,
       pagamento: pg && !trocoRuim ? pg : pg ? { ...pg, trocoPara: null, semTroco: false } : null,
       pagamentoServe: formaServe,
@@ -4308,6 +4331,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         };
       }),
       subtotal: reais(subtotal),
+      ...(minimoAberto
+        ? {
+            minimoDaEntrega: {
+              pedidoMinimo: reais(pedidoMinimo!),
+              faltam: reais(paraReais(faltaMinimoCent)),
+              ...(completaOMinimo ? { completa: completaOMinimo } : {}),
+              ...(abertos.includes('retirada') ? { retiradaSemMinimo: true } : {}),
+            },
+          }
+        : {}),
       entrega:
         tipo === 'retirada'
           ? { tipo: 'retirada', texto: 'Retirada na loja' }
