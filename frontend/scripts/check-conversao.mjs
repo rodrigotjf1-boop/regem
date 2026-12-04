@@ -72,6 +72,9 @@ try {
         assert.deepEqual(tela.conversoesSoltas(estoque, conversoes), servidor.conversoesSoltas(estoque, conversoes), `soltas de: ${nome}`);
         for (const u of UNIDADES) {
           assert.equal(tela.fatorParaEstoque(u, estoque, conversoes), servidor.fatorParaEstoque(u, estoque, conversoes), `fator de "${u}" em: ${nome}`);
+          // A porção da ficha na unidade do rendimento (EST-R1-36): a prévia da gaveta da ordem e a conta do servidor.
+          for (const tamanho of [100, '0.5', 0, null, -3, 'abc'])
+            assert.equal(tela.porcaoNoRendimento(tamanho, u, estoque, conversoes), servidor.porcaoNoRendimento(tamanho, u, estoque, conversoes), `porção de ${tamanho} "${u}" em: ${nome}`);
           comparados++;
         }
       }
@@ -100,6 +103,20 @@ try {
     assert.deepEqual(nomes(unidadesDoProduto(estoque, conversoes)), ['caixa', 'kg', 'grama', 'porção']);
     perto(fatorParaEstoque('porção', estoque, conversoes), 0.005);
     assert.deepEqual(conversoesSoltas(estoque, conversoes), []);
+  });
+
+  caso('EST-R1-36: a porção de 100 g de uma ficha que rende 1 kg vale 0,1 kg (não 100); sem porção 0; sem conversão, null', () => {
+    const { porcaoNoRendimento } = tela;
+    assert.equal(porcaoNoRendimento(100, 'g', 'kg', []), 0.1); // o cenário do auditor: 1 porção = 0,1 kg de massa
+    assert.equal(porcaoNoRendimento(100, 'grama', 'kg', []), 0.1);
+    assert.equal(porcaoNoRendimento(100, '', 'ml', []), 100); // sem unidade = a do rendimento (a conta de antes)
+    assert.equal(porcaoNoRendimento(100, null, 'ml', []), 100);
+    assert.equal(porcaoNoRendimento(250, 'ml', 'litro', []), 0.25);
+    assert.equal(porcaoNoRendimento(1, 'porção', 'kg', [c('porção', 150, 'grama')]), 0.15); // pela conversão do rendimento
+    assert.equal(porcaoNoRendimento(null, 'g', 'kg', []), 0); // ficha sem porção: a ordem é em fichas inteiras
+    assert.equal(porcaoNoRendimento(0, 'g', 'kg', []), 0);
+    assert.equal(porcaoNoRendimento(100, 'ml', 'kg', []), null); // peso × volume sem conversão: o servidor recusa
+    assert.equal(porcaoNoRendimento(1, 'porção', 'kg', []), null);
   });
 
   caso('conversão solta é apontada pelo índice; a incompleta não conta', () => {

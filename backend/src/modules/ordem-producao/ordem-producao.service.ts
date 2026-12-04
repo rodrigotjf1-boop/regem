@@ -28,6 +28,8 @@ import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import { gravarOuEncaminharImpressao } from '../../common/impressao-destino';
 import { ehServidorLocal } from '../../common/modo';
 import { normalizarUnidade, unidadeOuPadrao } from '../estoque/unidades';
+import { porcaoNoRendimento } from '../../common/conversao-unidade';
+import { rendeEm } from '../fichas/fichas-carga';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -115,8 +117,17 @@ export class OrdemProducaoService {
   //     Ex.: rende 1000 ml, ordem de 2 → 2000.
   // Dividir por `rendimento` aqui dividia de novo o que a explosão já divide: a baixa
   // saía `rendimento` vezes menor que o real (ficha de 1000 ml consumia 1/1000 dos insumos).
+  //   • a porção vai para a UNIDADE DO RENDIMENTO antes da conta (EST-R1-36 da auditoria do Estoque): a ficha que rende 1 kg com
+  //     porção de 100 g usava 100 como se fosse kg — a ordem de UMA porção movimentava 100 kg de farinha e 100 kg de massa. Agora
+  //     100 g = 0,1 kg (`porcaoNoRendimento`, a mesma conta da gaveta da ordem); porção que não se converte é recusada (400).
   private multiplicadorFicha(ficha: any, quantidade: number): number {
-    const porcao = Number(ficha?.porcaoTamanho) || 0;
+    const rende = rendeEm(ficha ?? {});
+    const porcao = porcaoNoRendimento(ficha?.porcaoTamanho, ficha?.porcaoUnidade, rende.unidade, rende.conversoes);
+    if (porcao == null)
+      throw new BadRequestException(
+        `A porção da ficha "${ficha?.nome ?? ''}" (${Number(ficha?.porcaoTamanho)} ${ficha?.porcaoUnidade ?? ''}) não se converte em ` +
+          `${rende.unidade}, a unidade em que ela rende. Corrija a porção ou cadastre a conversão do rendimento na ficha.`,
+      );
     const rend = Number(ficha?.rendimento) || 0;
     if (porcao > 0) return quantidade * porcao;
     return rend > 0 ? quantidade * rend : quantidade;
@@ -136,6 +147,7 @@ export class OrdemProducaoService {
     const qtd = Number(dto?.quantidadePlanejada);
     if (!(qtd > 0)) throw new BadRequestException('Informe a quantidade planejada.');
     if (!dto?.dataProducao) throw new BadRequestException('Informe a data de produção.');
+    this.multiplicadorFicha(ficha, qtd); // a porção que não se converte no rendimento é recusada já aqui (EST-R1-36)
     // O produto de saída na unidade em que a ficha rende (EST-F-01): conferido já na criação, não só ao concluir.
     if (dto?.itemSaidaId) await this.producao.exigirMesmaUnidade(this.db, tenantId, ficha.id, dto.itemSaidaId);
 

@@ -1,0 +1,129 @@
+import { randomUUID } from 'node:crypto';
+import * as bcrypt from 'bcryptjs';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../db/schema';
+import { FichasService } from '../fichas/fichas.service';
+import { ProducaoService } from '../producao/producao.service';
+import { OrdemProducaoService } from './ordem-producao.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// AUDITORIA DO ESTOQUE (prompt único, "Rodada 1" — EST-R1-36, 37 e 38), contra o Postgres real (TEST_PG_URL), com os serviços de
+// verdade (fichas, produção e ordem):
+//  • EST-R1-36: a ficha que rende 1 kg com porção de 100 g — a ordem de UMA porção movimentava 100 kg de farinha e 100 kg de massa;
+//  • EST-R1-37: a ordem assinada como NÃO concluída reabria pelo "Iniciar" de uma tela aberta e a conclusão total movimentava estoque;
+//  • EST-R1-38: a recorrência criada de novo com a resposta perdida nascia em dobro — duas ordens de 4 em cada dia.
+
+const URL_PG = process.env.TEST_PG_URL;
+const descrever = URL_PG ? describe : describe.skip;
+if (!URL_PG) console.warn('ordem-producao-r1-pg.spec: sem TEST_PG_URL — PULADO');
+jest.setTimeout(120_000);
+
+descrever('ordem de produção — auditoria do Estoque R1 (36, 37, 38)', () => {
+  const pool = new Pool({ connectionString: URL_PG, max: 6 });
+  const db = drizzle(pool, { schema }) as any;
+  const auditoria = { registrar: async () => undefined } as any;
+  const fichas = new FichasService(db, auditoria);
+  const producao = new ProducaoService(db, auditoria);
+  const empresas: string[] = [];
+  const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const PIN = '4321';
+
+  afterAll(async () => {
+    if (empresas.length) await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
+    await pool.end();
+  }, 120_000);
+
+  async function empresa(nome: string) {
+    const t = (await q(`insert into empresa (nome) values ($1) returning id`, [`teste ${nome}`]))[0].id as string;
+    empresas.push(t);
+    const loja = (await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja') returning id`, [t]))[0].id as string;
+    await q(`insert into colaborador (tenant_id, nome, pin_hash) values ($1, 'Cozinheira', $2)`, [t, await bcrypt.hash(PIN, 4)]);
+    const farinha = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Farinha', 'kg') returning id`, [t]))[0].id as string;
+    const massa = (await q(`insert into item_estoque (tenant_id, nome, unidade_medida) values ($1, 'Massa', 'kg') returning id`, [t]))[0].id as string;
+    const svc = new OrdemProducaoService(db, producao, auditoria);
+    const movimentos = async () =>
+      (await q(
+        `select i.nome, m.tipo, m.quantidade::float8 as q from movimento_estoque m join item_estoque i on i.id = m.item_id
+          where m.tenant_id = $1 order by i.nome, m.tipo`,
+        [t],
+      )) as { nome: string; tipo: string; q: number }[];
+    return { t, loja, farinha, massa, svc, movimentos };
+  }
+
+  // A ficha do auditor, pela API (o serviço): rende 1 kg, consome 1 kg de farinha, porção de 100 g.
+  async function fichaDaMassa(e: Awaited<ReturnType<typeof empresa>>, porcao: { porcaoTamanho?: number; porcaoUnidade?: string } = { porcaoTamanho: 100, porcaoUnidade: 'g' }) {
+    const f: any = await fichas.create(e.t, {
+      nome: 'Massa de pão',
+      rendimento: 1,
+      rendimentoUnidade: 'kg',
+      ...porcao,
+      ingredientes: [{ insumoNome: 'Farinha', itemId: e.farinha, quantidade: 1, unidade: 'kg', fatorCorrecao: 1, custoUnitario: 5 } as any],
+    } as any);
+    return f.id as string;
+  }
+
+  describe('EST-R1-36 — a porção vai para a unidade do rendimento', () => {
+    it('ficha de 1 kg com porção de 100 g: concluir UMA porção movimenta 0,1 kg de farinha e 0,1 kg de massa (antes: 100 e 100)', async () => {
+      const e = await empresa('porcao 100 g');
+      const ficha = await fichaDaMassa(e);
+      const ordem: any = await e.svc.criar(e.t, null as any, {
+        fichaId: ficha, itemSaidaId: e.massa, quantidadePlanejada: 1, unidade: 'porção', dataProducao: '2026-12-05', unidadeId: e.loja, liberar: true,
+      });
+      const r: any = await e.svc.concluir(e.t, ordem.id, { tipo: 'total', pin: PIN });
+      expect(r.status).toBe('concluida_total');
+      expect(await e.movimentos()).toEqual([
+        { nome: 'Farinha', tipo: 'saida', q: 0.1 },
+        { nome: 'Massa', tipo: 'entrada', q: 0.1 },
+      ]);
+    });
+
+    it('o controle do auditor: a porção já em kg (0,1 kg) dá a mesma conta', async () => {
+      const e = await empresa('porcao 0,1 kg');
+      const ficha = await fichaDaMassa(e, { porcaoTamanho: 0.1, porcaoUnidade: 'kg' });
+      const ordem: any = await e.svc.criar(e.t, null as any, {
+        fichaId: ficha, itemSaidaId: e.massa, quantidadePlanejada: 1, unidade: 'porção', dataProducao: '2026-12-05', unidadeId: e.loja, liberar: true,
+      });
+      await e.svc.concluir(e.t, ordem.id, { tipo: 'total', pin: PIN });
+      expect(await e.movimentos()).toEqual([
+        { nome: 'Farinha', tipo: 'saida', q: 0.1 },
+        { nome: 'Massa', tipo: 'entrada', q: 0.1 },
+      ]);
+    });
+
+    it('a porção que não se converte no rendimento (100 ml numa ficha em kg) é recusada ao gravar a ficha e ao criar a ordem', async () => {
+      const e = await empresa('porcao sem conversao');
+      const erroFicha: any = await fichaDaMassa(e, { porcaoTamanho: 100, porcaoUnidade: 'ml' }).catch((x) => x);
+      expect(erroFicha?.status).toBe(400);
+      expect(erroFicha?.message).toMatch(/não se converte em kg/);
+      // A ficha gravada antes da regra (direto no banco): a ordem é recusada, nada se movimenta.
+      const ficha = await fichaDaMassa(e, {});
+      await q(`update ficha_tecnica set porcao_tamanho = 100, porcao_unidade = 'ml' where id = $1`, [ficha]);
+      const erroOrdem: any = await e.svc
+        .criar(e.t, null as any, { fichaId: ficha, quantidadePlanejada: 1, dataProducao: '2026-12-05', unidadeId: e.loja })
+        .catch((x) => x);
+      expect(erroOrdem?.status).toBe(400);
+      expect(Number((await q(`select count(*)::int as n from ordem_producao where tenant_id = $1`, [e.t]))[0].n)).toBe(0);
+      expect(await e.movimentos()).toEqual([]);
+    });
+
+    it('editar a porção confere contra o rendimento que vai valer; a ficha sem porção segue em fichas inteiras', async () => {
+      const e = await empresa('porcao editar');
+      const ficha = await fichaDaMassa(e, {});
+      const erro: any = await fichas.update(e.t, ficha, { porcaoTamanho: 2, porcaoUnidade: 'litro' } as any).catch((x) => x);
+      expect(erro?.status).toBe(400);
+      const ok: any = await fichas.update(e.t, ficha, { porcaoTamanho: 250, porcaoUnidade: 'gramas' } as any);
+      expect([Number(ok.porcaoTamanho), ok.porcaoUnidade]).toEqual([250, 'grama']);
+      const sem: any = await fichas.update(e.t, ficha, { porcaoTamanho: null } as any);
+      expect(sem.porcaoTamanho).toBeNull();
+      // Sem porção: 1 = a ficha inteira (1 kg).
+      const ordem: any = await e.svc.criar(e.t, null as any, { fichaId: ficha, itemSaidaId: e.massa, quantidadePlanejada: 1, dataProducao: '2026-12-05', unidadeId: e.loja, liberar: true });
+      await e.svc.concluir(e.t, ordem.id, { tipo: 'total', pin: PIN });
+      expect(await e.movimentos()).toEqual([
+        { nome: 'Farinha', tipo: 'saida', q: 1 },
+        { nome: 'Massa', tipo: 'entrada', q: 1 },
+      ]);
+    });
+  });
+});

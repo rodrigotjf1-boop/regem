@@ -12,7 +12,8 @@ import { SeletorDeUnidade } from '@/components/ui/seletor-de-unidade';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
-import { hojeIso, texto2 } from '@/components/ui/lista';
+import { hojeIso, num, texto2 } from '@/components/ui/lista';
+import { arredondarInformado, porcaoNoRendimento } from '@/lib/conversao-unidade';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** Uma leitura do formulário: `null` = carregando; `erro` = não veio (e por quê). */
@@ -51,7 +52,12 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
   }, []);
 
   const ficha = fichas?.itens.find((x) => x.id === f.fichaId);
-  const comPorcao = Number(ficha?.porcaoTamanho) > 0;
+  // A porção NA UNIDADE DO RENDIMENTO (EST-R1-36): "100 g" de uma ficha que rende 1 kg = 0,1 kg — a mesma conta do servidor
+  // (`porcaoNoRendimento`, `check:conversao` compara). `null` = a porção não se converte: o servidor recusa a ordem.
+  const rendeEm: string = ficha?.rendimentoUnidade || 'porção';
+  const porcao = ficha ? porcaoNoRendimento(ficha.porcaoTamanho, ficha.porcaoUnidade, rendeEm, ficha.conversoes ?? []) : 0;
+  const comPorcao = porcao !== 0;
+  const qtdNoRendimento = porcao != null && porcao > 0 ? arredondarInformado((Number(f.quantidadePlanejada) || 0) * porcao) : null;
   // Imprimir ou não, e em qual impressora, vale para a ordem avulsa (a via sai ao criar) e para a
   // que se repete (a via de cada dia sai sozinha, uma vez — o servidor cuida de não repetir).
   const imprime = f.canais.includes('impressao');
@@ -66,6 +72,7 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
     if (salvando) return;
     if (!f.fichaId) return falta('Escolha a ficha técnica.', 'ordem-ficha');
     if (!(Number(f.quantidadePlanejada) > 0)) return falta('Informe a quantidade.', 'ordem-qtd');
+    if (porcao == null) return falta(`A porção da ficha não se converte em ${rendeEm}, a unidade em que ela rende. Corrija a ficha antes de criar a ordem.`, 'ordem-ficha');
     if (!f.recorrente && !f.dataProducao) return falta('Informe a data da produção.', 'ordem-data');
     // Sem impressora, o servidor guarda "Impressão" e não imprime nada.
     if (imprime && !f.impressoraId) return falta('Escolha a impressora da ordem (ou desmarque “Impressão”).', 'ordem-impressora');
@@ -140,15 +147,32 @@ export function NovaOrdem({ gestao, voltarPara, aoFechar, aoSalvar }: { gestao: 
             <option value="">{fichas ? '— escolha —' : 'Carregando…'}</option>
             {fichas?.itens.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
           </Select>
-          {comPorcao && Number(ficha?.rendimento) > 0 && (
-            <p className={`text-xs ${texto2}`}>1 ficha rende {Math.round(Number(ficha.rendimento) / Number(ficha.porcaoTamanho))} porções.</p>
+          {porcao != null && porcao > 0 && (
+            <p className={`text-xs ${texto2}`}>
+              1 porção = {num(porcao)} {rendeEm} da ficha
+              {Number(ficha?.rendimento) > 0 && <> · 1 ficha rende {num(arredondarInformado(Number(ficha.rendimento) / porcao))} porções</>}.
+            </p>
+          )}
+          {porcao == null && (
+            <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs font-medium">
+              A porção desta ficha ({num(Number(ficha?.porcaoTamanho))} {ficha?.porcaoUnidade}) não se converte em {rendeEm}, a unidade em que ela rende.
+              Corrija a porção ou cadastre a conversão do rendimento na ficha.
+            </p>
           )}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="ordem-qtd">Quantidade</Label>
             <Input id="ordem-qtd" inputMode="decimal" value={f.quantidadePlanejada} onChange={(e) => muda({ quantidadePlanejada: e.target.value.replace(',', '.').replace(/[^\d.]/g, '') })} autoComplete="off" />
-            {ficha && <p className={`text-xs ${texto2}`}>{comPorcao ? 'Em porções da ficha.' : 'Em fichas inteiras: 1 = a receita toda.'}</p>}
+            {ficha && (
+              <p className={`text-xs ${texto2}`}>
+                {!comPorcao
+                  ? 'Em fichas inteiras: 1 = a receita toda.'
+                  : qtdNoRendimento != null
+                    ? `Em porções da ficha: ${num(Number(f.quantidadePlanejada) || 0)} = ${num(qtdNoRendimento)} ${rendeEm}.`
+                    : 'Em porções da ficha.'}
+              </p>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ordem-unidade">Unidade</Label>
