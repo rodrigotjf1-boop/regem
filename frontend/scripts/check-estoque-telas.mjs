@@ -164,6 +164,54 @@ try {
     assert.doesNotMatch(ler(join('components', 'recebimento', 'recebimento-form.tsx')), /timeZone: 'America\/Sao_Paulo'/);
   });
 
+  // EST-R1-45: com o "Queijo" na lista, recarregar com 503 só nos produtos (categorias e fornecedores ok) — a aba dizia "Nenhum
+  // produto cadastrado". Agora a falha guarda a última lista boa e a página diz qual leitura falhou (V37).
+  await caso('EST-R1-45: 503 só nos produtos — o "Queijo" fica, a página diz qual leitura falhou e nunca "nenhum cadastrado"', async () => {
+    const LL = await carregar(join(src, 'lib', 'lista-lida.ts'), 'lista-lida.mjs');
+    const queijo = { id: 'q1', nome: 'Queijo' };
+    const ok = (value) => ({ status: 'fulfilled', value });
+    const caiu = (status, message) => ({ status: 'rejected', reason: Object.assign(new Error(message), { status }) });
+    let itens = LL.proximaLista(LL.listaNaoLida(), ok([queijo]));
+    let cats = LL.proximaLista(LL.listaNaoLida(), ok([{ id: 'c1' }]));
+    let forn = LL.proximaLista(LL.listaNaoLida(), ok([{ id: 'f1' }]));
+    // Recarregar: 503 só nos produtos.
+    itens = LL.proximaLista(itens, caiu(503, 'Serviço indisponível'));
+    cats = LL.proximaLista(cats, ok([{ id: 'c1' }]));
+    forn = LL.proximaLista(forn, ok([{ id: 'f1' }]));
+    assert.deepEqual(itens.linhas, [queijo]); // antes: [] e "Nenhum produto cadastrado"
+    assert.equal(LL.semLinhasDaLista(itens), null);
+    const leituras = (i, c, f) => [{ nome: 'os produtos', lista: i }, { nome: 'as categorias', lista: c }, { nome: 'os fornecedores', lista: f }];
+    assert.equal(LL.avisoDasLeituras(leituras(itens, cats, forn)), 'Não consegui ler os produtos agora (Serviço indisponível). A tela mostra a última leitura.');
+    // A leitura seguinte que dá certo apaga o aviso.
+    assert.equal(LL.avisoDasLeituras(leituras(LL.proximaLista(itens, ok([queijo])), cats, forn)), null);
+    // Sem leitura boa antes: "não consegui ler" (com "Tentar de novo"), nunca o vazio.
+    const nunca = LL.proximaLista(LL.listaNaoLida(), caiu(503, 'Serviço indisponível'));
+    assert.equal(LL.semLinhasDaLista(nunca), 'erro');
+    assert.equal(LL.avisoDasLeituras(leituras(nunca, cats, forn)), 'Não consegui ler os produtos agora (Serviço indisponível).');
+    // O vazio só com a leitura que deu certo e veio vazia; o 200 fora do formato é falha, com a lista boa (ERR-1290).
+    assert.equal(LL.semLinhasDaLista(LL.proximaLista(itens, ok([]))), 'vazio');
+    assert.deepEqual(LL.proximaLista(itens, ok({ erro: 'x' })).linhas, [queijo]);
+    // O controle do auditor (só fornecedores falham): preserva — e agora diz.
+    const fornCaiu = LL.proximaLista(forn, caiu(503, 'Serviço indisponível'));
+    assert.deepEqual(fornCaiu.linhas, [{ id: 'f1' }]);
+    assert.match(LL.avisoDasLeituras(leituras(LL.proximaLista(itens, ok([queijo])), cats, fornCaiu)), /^Não consegui ler os fornecedores agora/);
+    // A recusa (403: a supervisão sem fornecedores) é esperada e silenciosa, e invalida a guardada (ERR-1307).
+    const recusa = LL.proximaLista(forn, caiu(403, 'Sem permissão'));
+    assert.deepEqual([recusa.estado, recusa.linhas], ['recusada', []]);
+    assert.equal(LL.avisoDasLeituras(leituras(LL.proximaLista(itens, ok([queijo])), cats, recusa)), null);
+    // A página e a lista pelos mesmos helpers.
+    const pagina = ler(join('app', 'operacao', 'page.tsx'));
+    for (const [estado, i] of [['setItensLidos', 0], ['setCategoriasLidas', 1], ['setFornecedoresLidos', 2]])
+      assert.match(pagina, new RegExp(`${estado}\\(\\(a\\) => proximaLista\\(a, r\\[${i}\\]\\)\\)`));
+    assert.doesNotMatch(pagina, /val\(0, \[\]/);
+    assert.match(pagina, /const lerListas = useRef\(soAMaisNova\(\)\)\.current;/);
+    assert.match(pagina, /avisoDasLeituras\(\[/);
+    assert.match(pagina, /leitura=\{itensLidos\}/);
+    const secao = ler(join('components', 'estoque', 'produtos-secao.tsx'));
+    assert.match(secao, /semLinhasDaLista\(leitura\)/);
+    assert.match(secao, /\{semLinhas === 'erro' \|\| semLinhas === 'recusada' \? \(/);
+  });
+
   // EST-R4-08: confirmar a Farinha, fechar o diálogo enquanto responde, abrir a Cenoura e chegar à conferência — a resposta da
   // Farinha fechava a janela da Cenoura. Cada abertura tem um número e a resposta só fecha o diálogo que a enviou.
   await caso('EST-R4-08: a resposta da planilha anterior não fecha a conferência de outra; o aviso diz a planilha', async () => {
