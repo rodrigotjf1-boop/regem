@@ -165,6 +165,24 @@ export function arredondarInformado(n: number): number {
   return Number.isFinite(n) ? Number(n.toFixed(9)) : 0;
 }
 
+/**
+ * A PORÇÃO DA FICHA na unidade do RENDIMENTO (EST-R1-36 da auditoria do Estoque): a ordem em porções multiplica a quantidade pela
+ * porção — "100 g" de uma ficha que rende 1 kg vale 0,1 kg, não 100. `0` = sem porção (a ordem é em fichas inteiras); `null` = a
+ * unidade da porção não se converte na do rendimento — o servidor recusa a ordem. A MESMA conta do servidor
+ * (`backend/src/common/conversao-unidade.ts`): `check:conversao` compara.
+ */
+export function porcaoNoRendimento(
+  tamanho: unknown,
+  unidadeDaPorcao: unknown,
+  unidadeDoRendimento: string,
+  conversoes: Conversao[],
+): number | null {
+  const n = Number(tamanho);
+  if (tamanho == null || tamanho === '' || !Number.isFinite(n) || n <= 0) return 0;
+  const fator = fatorParaEstoque(unidadeDaPorcao, unidadeDoRendimento, conversoes);
+  return fator == null ? null : Number((n * fator).toPrecision(15));
+}
+
 // ─── Só para MOSTRAR (o servidor não tem: não entra na comparação do `check:conversao`) ───
 
 /** Número como se digita no cadastro: vírgula e sem zeros sobrando (3,5 · 30 · 1.000). */

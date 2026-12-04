@@ -12,7 +12,7 @@ import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { ImageUpload } from '@/components/ui/image-upload';
 import { nomeDeApoio, nomeDeCompra } from '@/lib/produto-compra';
-import { validadeDaLinha } from '@/lib/recebimento-avulso';
+import { problemaNosNumeros, validadeDaLinha } from '@/lib/recebimento-avulso';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Item = { id: string; nome: string; nomeComercial?: string | null; unidadeMedida?: string; validadeObrigatoria?: boolean };
@@ -106,6 +106,9 @@ export function RecebimentoForm({
     try {
       const validas = linhas.filter((l) => l.itemId);
       if (validas.length === 0) throw new Error('Adicione ao menos um item.');
+      // Nada negativo (EST-R1-41): custo −R$ 30 deixava o custo médio negativo; R$ 0 vale (bonificação). O servidor confere de novo.
+      const problema = problemaNosNumeros(validas);
+      if (problema) throw new Error(problema);
       await api.criarRecebimento({
         fornecedorId: fornecedorId || undefined,
         data: dataParaEnviar(data, dataEscolhida.current),
@@ -262,6 +265,8 @@ export function RecebimentoForm({
                     id={`recebimento-${i}-esperado`}
                     type="number"
                     inputMode="decimal"
+                    min={0}
+                    step="any"
                     value={l.qtdEsperada}
                     onChange={(e) =>
                       setLinha(i, {
@@ -278,6 +283,8 @@ export function RecebimentoForm({
                     id={`recebimento-${i}-recebido`}
                     type="number"
                     inputMode="decimal"
+                    min={0}
+                    step="any"
                     value={l.qtdRecebida}
                     onChange={(e) =>
                       setLinha(i, {
@@ -294,6 +301,8 @@ export function RecebimentoForm({
                     id={`recebimento-${i}-custo`}
                     type="number"
                     inputMode="decimal"
+                    min={0}
+                    step="any"
                     value={l.custoUnitario}
                     onChange={(e) =>
                       setLinha(i, { custoUnitario: e.target.value })

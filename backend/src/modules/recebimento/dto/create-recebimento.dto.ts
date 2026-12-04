@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
@@ -15,16 +16,22 @@ export class RecebimentoItemDto {
   @IsUUID('loose')
   itemId!: string;
 
+  // Nada negativo (EST-R1-41, auditoria do Estoque, prompt único): a nota com −10 un fechava sem movimento e o custo −R$ 30
+  // deixava o custo médio em −R$ 10. Zero continua valendo (o "não veio" e a BONIFICAÇÃO, R$ 0 escrito na nota). O serviço
+  // confere de novo (`conferirNumerosDaNota`) — também no rascunho já gravado, na confirmação.
   @IsOptional()
   @IsNumber()
+  @Min(0, { message: 'A quantidade esperada não pode ser negativa.' })
   qtdEsperada?: number;
 
   @IsOptional()
   @IsNumber()
+  @Min(0, { message: 'A quantidade recebida não pode ser negativa.' })
   qtdRecebida?: number;
 
   @IsOptional()
   @IsNumber()
+  @Min(0, { message: 'O custo unitário não pode ser negativo (R$ 0 vale para bonificação).' })
   custoUnitario?: number;
 
   @IsOptional()

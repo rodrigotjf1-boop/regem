@@ -202,3 +202,22 @@ export function arredondarInformado(n: number): number {
 }
 /** Casas decimais do `arredondarInformado` — para a mesma conta feita em SQL. */
 export const CASAS_INFORMADO = 9;
+
+/**
+ * A PORÇÃO DA FICHA na unidade do RENDIMENTO (EST-R1-36 da auditoria do Estoque): a ordem de produção em porções multiplica a
+ * quantidade pela porção — e a porção de "100 g" de uma ficha que rende 1 kg vale 0,1 kg, não 100 (a ordem de uma porção
+ * movimentava 100 kg de farinha e 100 kg de massa). `0` = a ficha não tem porção (a ordem é em fichas inteiras); `null` = a
+ * unidade da porção não se converte na do rendimento (nem pelas conversões dele) — quem usa recusa. Sem unidade, a porção está
+ * na unidade do rendimento. A MESMA conta na tela (`frontend/src/lib/conversao-unidade.ts`): `check:conversao` compara.
+ */
+export function porcaoNoRendimento(
+  tamanho: unknown,
+  unidadeDaPorcao: unknown,
+  unidadeDoRendimento: string,
+  conversoes: Conversao[],
+): number | null {
+  const n = Number(tamanho);
+  if (tamanho == null || tamanho === '' || !Number.isFinite(n) || n <= 0) return 0;
+  const fator = fatorParaEstoque(unidadeDaPorcao, unidadeDoRendimento, conversoes);
+  return fator == null ? null : Number((n * fator).toPrecision(15));
+}

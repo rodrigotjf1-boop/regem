@@ -27,6 +27,51 @@ import type { Periodo } from '../../common/periodo';
 import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/**
+ * OS NÚMEROS DE CADA LINHA DA NOTA (EST-R1-41, auditoria do Estoque, prompt único): o custo −R$ 30 entrava na conta do custo médio
+ * (saldo 10 a R$ 10 + 10 a −R$ 30 = −R$ 10) e a quantidade −10 passava e a nota fechava sem movimento. Quantidade esperada, recebida
+ * e custo: número finito e nunca negativo — o zero vale (o "não veio" e a BONIFICAÇÃO, R$ 0 escrito na nota). Recusa a nota inteira,
+ * antes de qualquer gravação (V109). Vale na criação (o DTO já recusa pela API; aqui também para quem chama o serviço) e na
+ * CONFIRMAÇÃO, sobre os textos gravados — o rascunho salvo antes da regra não entra no estoque com número negativo.
+ */
+export function conferirNumerosDaNota(
+  linhas: { qtdEsperada?: unknown; qtdRecebida?: unknown; custoUnitario?: unknown }[],
+  gravado = false,
+): void {
+  const campos = [
+    ['qtdEsperada', 'a quantidade esperada'],
+    ['qtdRecebida', 'a quantidade recebida'],
+    ['custoUnitario', 'o custo unitário'],
+  ] as const;
+  for (const [i, l] of linhas.entries()) {
+    for (const [campo, rotulo] of campos) {
+      const v = l[campo];
+      if (v == null || v === '') continue;
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) continue;
+      throw new BadRequestException(
+        gravado
+          ? `Neste rascunho, ${rotulo} de um item está com valor negativo ou inválido (${String(v)}) — ele não entra no estoque. Lance a nota de novo com os valores certos (custo R$ 0 vale para bonificação).`
+          : `Na linha ${i + 1}, ${rotulo} está com valor negativo ou inválido (${String(v)}). Quantidade e custo não podem ser negativos (custo R$ 0 vale para bonificação).`,
+      );
+    }
+  }
+}
+
+/**
+ * O número da nota como chave de comparação, em SQL (EST-R1-42) — a MESMA régua do `chaveDoNumero` da tela
+ * (`frontend/src/lib/recebimento-avulso.ts`): só os dígitos, sem os zeros da frente ("000702", "NF 702" e "702" são a mesma); sem
+ * dígito nenhum, o texto em minúsculas sem espaço; vazio → null (sem número, sem comparação). `col` é sempre uma coluna escrita no
+ * código (nunca vem de fora). `String.raw`: a barra das classes `\D`/`\s` chega inteira ao Postgres (V31).
+ */
+const chaveDoNumeroSql = (col: 'r.nota_ref' | 'r2.nota_ref') =>
+  sql.raw(
+    String.raw`(case when nullif(btrim(${col}), '') is null then null` +
+      String.raw` when regexp_replace(${col}, '\D', '', 'g') <> '' then coalesce(nullif(ltrim(regexp_replace(${col}, '\D', '', 'g'), '0'), ''), '0')` +
+      String.raw` else lower(regexp_replace(btrim(${col}), '\s', '', 'g')) end)`,
+  );
+
 @Injectable()
 export class RecebimentoService {
   constructor(
@@ -129,6 +174,7 @@ export class RecebimentoService {
       if (!u) throw new BadRequestException('Unidade inválida.');
       unidadeIdRec = u.id;
     }
+    conferirNumerosDaNota(dto.itens ?? []); // EST-R1-41: nada negativo, antes de qualquer gravação
     await this.conferirDonos(tenantId, dto, unidadeIdRec);
     const pendentes = await this.conferirValidades(this.db, tenantId, dto.itens ?? []);
     // A data escolhida na tela fica; sem ela, o DIA DA LOJA da nota (EST-R4-10, auditoria do Estoque, rodada 4): o `hojeISO()`
@@ -178,15 +224,37 @@ export class RecebimentoService {
   // sempre; sem ele, devolve tudo — como sempre foi para quem não manda. O período corta só o
   // que já foi CONFERIDO: recebimento que ainda falta confirmar aparece sempre, por mais antigo
   // que seja — senão o rascunho esquecido sumiria da tela justamente quando precisa ser visto.
+  //
+  // `parecida` (EST-R1-42, auditoria do Estoque, prompt único): a OUTRA nota do mesmo fornecedor com o mesmo número — o aviso de
+  // coincidência do diálogo de confirmar (decisão do dono "Nota avulsa repetida": avisa, não bloqueia; a confirmação é de quem
+  // confere). Antes a tela procurava só na lista que tinha — filtrada pelo período (a nota 000702 de 30/11 sumia com o filtro de
+  // dezembro e o rascunho 702 de 01/12 confirmava sem aviso) e pelo NOME do fornecedor (dois fornecedores diferentes com o mesmo
+  // nome e a nota 101 davam o aviso à toa). Agora o servidor procura em todas as notas que a pessoa pode ver (a mesma loja da
+  // lista), em qualquer data, pelo ID do fornecedor e pelo número normalizado (a mesma régua do `chaveDoNumero` da tela). Só para
+  // a nota que ainda falta conferir (é ela que tem o "Confirmar"); prefere a já conferida (a que já deu entrada no estoque).
   async findAll(tenantId: string, atual: string | null = null, periodo: Periodo = { inicio: null, fim: null }) {
     const r: any = await this.db.execute(sql`
       select r.id, r.data, r.status, r.nota_ref as "notaRef",
+        r.fornecedor_id as "fornecedorId",
         f.nome as "fornecedorNome",
         (select count(*) from recebimento_item ri where ri.recebimento_id = r.id) as "itens",
         (select count(*) from recebimento_item ri
-          where ri.recebimento_id = r.id and ri.divergencia <> 'ok') as "divergencias"
+          where ri.recebimento_id = r.id and ri.divergencia <> 'ok') as "divergencias",
+        case when p.id is null then null
+          else json_build_object('id', p.id, 'notaRef', p.nota_ref, 'data', p.data::text, 'status', p.status) end as "parecida"
       from recebimento r
       left join fornecedor f on f.id = r.fornecedor_id and f.tenant_id = r.tenant_id
+      left join lateral (
+        select r2.id, r2.nota_ref, r2.data, r2.status
+          from recebimento r2
+         where r.status <> 'conferido' and r.fornecedor_id is not null
+           and r2.tenant_id = r.tenant_id and r2.deleted_at is null and r2.id <> r.id
+           and r2.fornecedor_id = r.fornecedor_id
+           and ${chaveDoNumeroSql('r2.nota_ref')} = ${chaveDoNumeroSql('r.nota_ref')}
+           ${sqlUnidade('r2.unidade_id', atual)}
+         order by (r2.status = 'conferido') desc, r2.data desc, r2.created_at desc
+         limit 1
+      ) p on true
       where r.tenant_id = ${tenantId} and r.deleted_at is null ${sqlUnidade('r.unidade_id', atual)}
         ${periodo.inicio ? sql`and (r.status <> 'conferido' or r.data >= ${periodo.inicio})` : sql``}
         ${periodo.fim ? sql`and (r.status <> 'conferido' or r.data <= ${periodo.fim})` : sql``}
@@ -253,6 +321,9 @@ export class RecebimentoService {
         .select()
         .from(recebimentoItem)
         .where(eq(recebimentoItem.recebimentoId, id));
+      // Os números de novo, sobre o que está GRAVADO (EST-R1-41): o rascunho salvo antes da regra (ou por outro caminho) com custo
+      // ou quantidade negativos é recusado inteiro, antes de qualquer movimento, lote, custo médio ou conta a pagar.
+      conferirNumerosDaNota(itens, true);
       // A régua da validade de novo, na confirmação (EST-R3-01): o rascunho gravado antes da regra (ou por outro caminho) não entra
       // no estoque sem a data, "sem validade" ou "não sei" no produto de validade obrigatória.
       const pendentes = await this.conferirValidades(tx, tenantId, itens);

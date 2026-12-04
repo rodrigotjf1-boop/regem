@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import { api, getToken, podeVerFinanceiro } from '@/lib/api';
+import { avisoDasLeituras, listaNaoLida, proximaLista, type ListaLida } from '@/lib/lista-lida';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -30,44 +32,49 @@ export default function EstoquePage() {
   // Lote escolhido em Validades para virar etiqueta: a aba Etiquetas abre a gaveta com ele.
   const [gerarPara, setGerarPara] = useState<string | null>(null);
   const esquecerGerarPara = useCallback(() => setGerarPara(null), []);
-  const [itens, setItens] = useState<any[]>([]);
-  const [categorias, setCategorias] = useState<any[]>([]);
-  const [fornecedores, setFornecedores] = useState<any[]>([]);
+  // Cada leitura com o seu estado (EST-R1-45, auditoria do Estoque, prompt único — V37): a falha passageira guarda a ÚLTIMA lista
+  // boa e a página diz qual leitura falhou; só a leitura que deu certo e veio vazia mostra "Nenhum produto cadastrado". Antes, um
+  // 503 só nos produtos (categorias e fornecedores ok) trocava a lista com o "Queijo" por vazia, sem aviso.
+  const [itensLidos, setItensLidos] = useState<ListaLida<any>>(listaNaoLida);
+  const [categoriasLidas, setCategoriasLidas] = useState<ListaLida<any>>(listaNaoLida);
+  const [fornecedoresLidos, setFornecedoresLidos] = useState<ListaLida<any>>(listaNaoLida);
+  const itens = itensLidos.linhas;
+  const categorias = categoriasLidas.linhas;
+  const fornecedores = fornecedoresLidos.linhas;
   const [pronto, setPronto] = useState(false);
-  const [erro, setErro] = useState('');
+  // Várias abas recarregam depois de uma ação: só a leitura mais nova pinta (V64).
+  const lerListas = useRef(soAMaisNova()).current;
 
   // O que VÁRIAS abas usam: produtos, categorias e fornecedores. As listas de cada aba
   // (recebimentos, lotes, desperdícios, vistorias…) cada seção carrega a sua, com o período.
   const reload = useCallback(async () => {
-    try {
-      // allSettled, NÃO all: o perfil de supervisão não tem permissão em tudo. Com
-      // `Promise.all`, um único 403 (ex.: /fornecedores) rejeitava tudo e a tela inteira
-      // ficava VAZIA — o operador achava que não havia estoque cadastrado.
-      const r = await Promise.allSettled([
-        api.get('/estoque/itens'),
-        api.estoqueCategorias(),
-        api.fornecedores(),
-      ]);
-      const val = <T,>(i: number, vazio: T): T =>
-        r[i].status === 'fulfilled' ? ((r[i] as PromiseFulfilledResult<T>).value ?? vazio) : vazio;
-      setItens(val(0, [] as any));
-      setCategorias(val(1, [] as any));
-      setFornecedores(val(2, [] as any));
-      // Só avisa se TUDO falhou — falha parcial por permissão é esperada e silenciosa.
-      const caiu = r.filter((x) => x.status === 'rejected');
-      if (caiu.length === r.length) {
-        const e = (caiu[0] as PromiseRejectedResult).reason;
-        setErro(e instanceof Error ? e.message : 'Erro ao carregar');
-      }
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar');
-    } finally {
-      setPronto(true);
-    }
-  }, []);
+    // allSettled, NÃO all: o perfil de supervisão não tem permissão em tudo. Com
+    // `Promise.all`, um único 403 (ex.: /fornecedores) rejeitava tudo e a tela inteira
+    // ficava VAZIA — o operador achava que não havia estoque cadastrado. A recusa (403/404) segue silenciosa (`proximaLista`).
+    await lerListas(
+      () => Promise.allSettled([api.get('/estoque/itens'), api.estoqueCategorias(), api.fornecedores()]),
+      (r) => {
+        setItensLidos((a) => proximaLista(a, r[0]));
+        setCategoriasLidas((a) => proximaLista(a, r[1]));
+        setFornecedoresLidos((a) => proximaLista(a, r[2]));
+      },
+      undefined,
+      () => setPronto(true),
+    );
+  }, [lerListas]);
+  const avisoDaLeitura = avisoDasLeituras([
+    { nome: 'os produtos', lista: itensLidos },
+    { nome: 'as categorias', lista: categoriasLidas },
+    { nome: 'os fornecedores', lista: fornecedoresLidos },
+  ]);
 
   // Pausar automaticamente o item no cardápio ao esgotar o estoque (config global).
   const [autoPausa, setAutoPausa] = useState(true);
+  // Só a leitura mais nova pinta, e a GRAVAÇÃO descarta a que ainda está no caminho (EST-R1-46, auditoria do Estoque, prompt único
+  // — V64): com a leitura inicial (ligada) em andamento, desligar e a gravação terminar, a resposta antiga chegava depois e a tela
+  // voltava a "ligado" com o servidor desligado. O interruptor trava enquanto grava e mostra o que o servidor gravou.
+  const lerPausa = useRef(soAMaisNova()).current;
+  const [salvandoPausa, setSalvandoPausa] = useState(false);
   useEffect(() => {
     if (!getToken()) {
       router.replace('/entrar');
@@ -77,8 +84,13 @@ export default function EstoquePage() {
     const pedida = new URLSearchParams(window.location.search).get('aba');
     if (ehAbaEstoque(pedida) && pedida !== 'fichas') setSecao(pedida);
     reload();
-    api.autoPausaCardapio().then((r: any) => r && setAutoPausa(!!r.ativo)).catch(() => {});
-  }, [reload, router]);
+    lerPausa(
+      () => api.autoPausaCardapio() as Promise<any>,
+      (r) => {
+        if (r) setAutoPausa(!!r.ativo);
+      },
+    );
+  }, [reload, router, lerPausa]);
 
   if (!pronto) {
     return (
@@ -125,15 +137,23 @@ export default function EstoquePage() {
               type="checkbox"
               className="h-5 w-5 flex-none accent-primary"
               checked={autoPausa}
+              disabled={salvandoPausa}
+              aria-busy={salvandoPausa}
               onChange={async (e) => {
                 const v = e.target.checked;
+                lerPausa.invalidar(); // a leitura que saiu antes do clique não pinta mais nada
                 setAutoPausa(v);
+                setSalvandoPausa(true);
                 try {
-                  await api.setAutoPausaCardapio(v);
+                  const r: any = await api.setAutoPausaCardapio(v);
+                  lerPausa.invalidar();
+                  setAutoPausa(typeof r?.ativo === 'boolean' ? r.ativo : v);
                   toast.success('Configuração salva.');
                 } catch {
                   setAutoPausa(!v);
                   toast.error('Erro ao salvar.');
+                } finally {
+                  setSalvandoPausa(false);
                 }
               }}
             />
@@ -142,14 +162,19 @@ export default function EstoquePage() {
 
         <AbasEstoque ativa={secao} aoEscolher={(a) => (a === 'fichas' ? router.push('/fichas') : setSecao(a))} />
 
-        {erro && <p role="alert" className="text-destructive">{erro}</p>}
+        {avisoDaLeitura && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm font-medium">
+            <span className="min-w-0 flex-1">{avisoDaLeitura}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => reload()}>Tentar de novo</Button>
+          </div>
+        )}
 
         {/* ---------- PAINEL (E4) ---------- */}
         {secao === 'painel' && <PainelSecao itens={itens} />}
 
         {/* ---------- PRODUTOS (o cadastro do estoque) ---------- */}
         {secao === 'produtos' && (
-          <ProdutosSecao itens={itens} categorias={optCat} fornecedores={optForn} verFin={verFin} reload={reload} />
+          <ProdutosSecao itens={itens} leitura={itensLidos} categorias={optCat} fornecedores={optForn} verFin={verFin} reload={reload} />
         )}
 
         {/* ---------- CONTAGEM (E2) ---------- */}

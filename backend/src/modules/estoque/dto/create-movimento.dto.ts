@@ -5,6 +5,8 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -33,7 +35,23 @@ export class CreateMovimentoDto {
   @IsString()
   motivo?: string;
 
+  // Sem data, o servidor grava o dia DA LOJA (EST-R1-25); a gaveta só manda a data que a pessoa escolheu.
   @IsOptional()
   @IsDateString()
   data?: string;
+
+  // A chave da INTENÇÃO (EST-R1-21): a gaveta manda uma por envio e a reusa quando a resposta se perde. O movimento nasce com o id
+  // da chave; o reenvio devolve o lançamento já gravado (o mesmo conteúdo) ou 409 com ele (outro conteúdo). Sem chave (o Mister,
+  // cliente antigo), como antes.
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_:-]{8,100}$/)
+  chave?: string;
+
+  // A unidade que a pessoa VIU na gaveta (EST-R1-23): trocada no cadastro depois de a gaveta abrir, o movimento é recusado (409 com
+  // a unidade de agora). Opcional: sem ela, não há o que conferir.
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  unidade?: string;
 }
