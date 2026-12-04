@@ -5,6 +5,8 @@ import {
   codigoExplicitoCW,
   ehCodigoPosicionalCW,
   limitesDoGrupoCW,
+  origemDaChaveCW,
+  origemDaOpcaoCW,
   planoDosComplementosCW,
   type GrupoLocalCW,
 } from './catalogo-cw';
@@ -105,8 +107,8 @@ describe('INT-R1-51 — a chave da opção é a mesma no importador e no pedido'
     // Antes: as duas chegavam como { nome: 'Molho', quantidade: 1 }, sem código — iguais e sem ligação a nada.
     expect(pedido.itens[0].codigo).toBe('H77');
     expect(pedido.itens[0].complementosItens).toEqual([
-      { nome: 'Molho', codigo: 'H77g1001o112', quantidade: 1 },
-      { nome: 'Molho', codigo: 'H77g1002o113', quantidade: 1 },
+      { nome: 'Molho', codigo: 'H77g1001o112', quantidade: 1, origem: 'cardapio_web:1001:112' },
+      { nome: 'Molho', codigo: 'H77g1002o113', quantidade: 1, origem: 'cardapio_web:1002:113' },
     ]);
   });
 
@@ -128,8 +130,8 @@ describe('INT-R1-51 — a chave da opção é a mesma no importador e no pedido'
     });
     expect(pedido.itens[0].codigo).toBe('cw55');
     expect(pedido.itens[0].complementosItens).toEqual([
-      { nome: 'Bacon', codigo: 'BAC', quantidade: 2 },
-      { nome: 'Ovo', codigo: 'cw55g9o2', quantidade: 1 },
+      { nome: 'Bacon', codigo: 'BAC', quantidade: 2, origem: 'cardapio_web:9:1' },
+      { nome: 'Ovo', codigo: 'cw55g9o2', quantidade: 1, origem: 'cardapio_web:9:2' },
     ]);
   });
 });
@@ -159,8 +161,10 @@ describe('INT-R1-50 — a reimportação casa o que já existe e completa o que 
         grupoId: 'g1',
         nome: 'Ponto da carne',
         limites: { min: 1, max: 1, obrigatorio: true },
-        novas: [{ nome: 'Bem passado', precoDelta: 0, codigoPdv: 'cw900g301o32', ordem: 1 }],
+        novas: [{ nome: 'Bem passado', precoDelta: 0, codigoPdv: 'cw900g301o32', ordem: 1, origem: 'cardapio_web:301:32' }],
         codigos: [{ opcaoId: 'oA', nome: 'A ponto', de: 'cw900c0o0', para: 'cw900g301o31' }],
+        // Rodada 2 (INT-R1-51): a identidade da opção lá vai gravada na opção que já existia.
+        origens: [{ opcaoId: 'oA', origem: 'cardapio_web:301:31' }],
       },
     ]);
   });
@@ -174,8 +178,8 @@ describe('INT-R1-50 — a reimportação casa o que já existe e completa o que 
         max: 1,
         obrigatorio: true,
         opcoes: [
-          { id: 'oA', nome: 'A ponto', codigoPdv: 'cw900g301o31' },
-          { id: 'oB', nome: 'Bem passado', codigoPdv: 'cw900g301o32' },
+          { id: 'oA', nome: 'A ponto', codigoPdv: 'cw900g301o31', origem: 'cardapio_web:301:31' },
+          { id: 'oB', nome: 'Bem passado', codigoPdv: 'cw900g301o32', origem: 'cardapio_web:301:32' },
         ],
       },
     ];
@@ -196,7 +200,22 @@ describe('INT-R1-50 — a reimportação casa o que já existe e completa o que 
         ],
       },
     ];
-    expect(planoDosComplementosCW('cw900', item, locais)).toEqual({ criar: [], acertar: [], daEtapa: 0 });
+    // O código fica; só a identidade da origem entra (é por ela que o pedido do Cardápio Web casa — INT-R1-51, rodada 2).
+    const plano = planoDosComplementosCW('cw900', item, locais);
+    expect(plano.criar).toEqual([]);
+    expect(plano.acertar).toEqual([
+      {
+        grupoId: 'g1',
+        nome: 'Ponto  da Carne',
+        limites: null,
+        novas: [],
+        codigos: [],
+        origens: [
+          { opcaoId: 'oA', origem: 'cardapio_web:301:31' },
+          { opcaoId: 'oB', origem: 'cardapio_web:301:32' },
+        ],
+      },
+    ]);
   });
 
   it('grupo montado da etapa do catálogo não se edita aqui; a cópia de opção reutilizável não troca de código', () => {
@@ -217,7 +236,7 @@ describe('INT-R1-50 — a reimportação casa o que já existe e completa o que 
         ],
       },
     ];
-    expect(planoDosComplementosCW('cw900', item, daCatalogo).acertar).toEqual([]);
+    expect(planoDosComplementosCW('cw900', item, daCatalogo).acertar.flatMap((a) => a.codigos)).toEqual([]);
   });
 
   it('dois grupos com o MESMO nome: cada um casa pela posição antiga (o código posicional), não o primeiro com os dois', () => {
@@ -257,5 +276,72 @@ describe('INT-R1-50 — a reimportação casa o que já existe e completa o que 
     ];
     const trocas = planoDosComplementosCW('cw60', doisGrupos, locais).acertar.flatMap((a) => a.codigos);
     expect(trocas).toEqual([{ opcaoId: 'o1', nome: 'Bacon', de: 'cw60c0o0', para: 'BAC' }]);
+  });
+});
+
+// INT-R1-51, rodada 2 (04/12/2026): a loja preencheu, trocou ou tirou o `external_code` de um adicional no Cardápio Web e
+// reimportou — o Regem ficava com o código de antes e o pedido chegava com o novo. O vínculo passa a ser a identidade lá.
+describe('INT-R1-51 (rodada 2) — o adicional segue ligado quando o código muda no Cardápio Web', () => {
+  const comCodigo = (external_code: string | null) => ({
+    id: 400,
+    external_code: null,
+    name: 'Lanche',
+    option_groups: [{ id: 41, name: 'Adicionais', minimum_quantity: 0, maximum_quantity: 3, options: [{ id: 7, name: 'Bacon', external_code, price: 4 }] }],
+  });
+  const local = (codigoPdv: string, origem: string | null = 'cardapio_web:41:7'): GrupoLocalCW[] => [
+    { id: 'g', nome: 'Adicionais', min: 0, max: 3, obrigatorio: false, opcoes: [{ id: 'oBacon', nome: 'Bacon', codigoPdv, origem }] },
+  ];
+
+  it('a identidade: grupo + opção do contrato; a da chave estável do pedido de antes da mig 553', () => {
+    expect(origemDaOpcaoCW(41, 7)).toBe('cardapio_web:41:7');
+    expect(origemDaOpcaoCW('41', null)).toBeNull();
+    expect(origemDaChaveCW('cw400g41o7')).toBe('cardapio_web:41:7');
+    expect(origemDaChaveCW('H77g1001o112')).toBe('cardapio_web:1001:112');
+    expect(origemDaChaveCW('BAC')).toBeNull();
+  });
+
+  it('PREENCHER: a opção importada sem código (a chave estável) passa a ter o código da loja — a mesma linha', () => {
+    const plano = planoDosComplementosCW('cw400', comCodigo('BAC'), local('cw400g41o7'));
+    expect(plano.criar).toEqual([]);
+    expect(plano.acertar.flatMap((a) => a.codigos)).toEqual([{ opcaoId: 'oBacon', nome: 'Bacon', de: 'cw400g41o7', para: 'BAC' }]);
+    expect(plano.acertar.flatMap((a) => a.novas)).toEqual([]);
+  });
+
+  it('TROCAR: o código que já era da loja fica (é do dono — V57); a opção casa pela identidade e nada duplica', () => {
+    const plano = planoDosComplementosCW('cw400', comCodigo('BAC2'), local('BAC'));
+    expect(plano).toEqual({ criar: [], acertar: [], daEtapa: 0 });
+  });
+
+  it('TIRAR: o código fica e a opção casa pela identidade; a opção de antes da mig 553 (sem identidade) a ganha', () => {
+    expect(planoDosComplementosCW('cw400', comCodigo(null), local('BAC'))).toEqual({ criar: [], acertar: [], daEtapa: 0 });
+    const antiga = planoDosComplementosCW('cw400', comCodigo(null), local('BAC', null));
+    expect(antiga.acertar).toEqual([
+      { grupoId: 'g', nome: 'Adicionais', limites: null, novas: [], codigos: [], origens: [{ opcaoId: 'oBacon', origem: 'cardapio_web:41:7' }] },
+    ]);
+  });
+
+  it('a opção que já é de OUTRA opção do Cardápio Web não casa pelo nome (vira opção nova, sem roubar a identidade)', () => {
+    const plano = planoDosComplementosCW('cw400', comCodigo(null), local('BAC', 'cardapio_web:41:99'));
+    expect(plano.acertar).toEqual([
+      {
+        grupoId: 'g',
+        nome: 'Adicionais',
+        limites: null,
+        novas: [{ nome: 'Bacon', precoDelta: 4, codigoPdv: 'cw400g41o7', ordem: 0, origem: 'cardapio_web:41:7' }],
+        codigos: [],
+        origens: [],
+      },
+    ]);
+  });
+
+  it('o pedido manda a identidade da opção junto com o código (o novo, o da chave ou nenhum)', () => {
+    const pedido = (external_code: string | null) =>
+      adaptarCardapioWeb({
+        items: [
+          { item_id: 400, external_code: null, name: 'Lanche', quantity: 1, total_price: 14, options: [{ option_id: 7, option_group_id: 41, external_code, name: 'Bacon', quantity: 1 }] },
+        ],
+      }).itens[0].complementosItens;
+    expect(pedido('BAC2')).toEqual([{ nome: 'Bacon', codigo: 'BAC2', quantidade: 1, origem: 'cardapio_web:41:7' }]);
+    expect(pedido(null)).toEqual([{ nome: 'Bacon', codigo: 'cw400g41o7', quantidade: 1, origem: 'cardapio_web:41:7' }]);
   });
 });

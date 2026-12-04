@@ -270,6 +270,67 @@ descrever('Cardápio Web — importar o catálogo (Postgres)', () => {
     expect(snapshots.map((s: any) => s.opcaoId)).toEqual([daCarne, daBatata]);
   });
 
+  it('INT-R1-51 (rodada 2): preencher, trocar e tirar o código do adicional no Cardápio Web — o pedido sempre acha a MESMA opção', async () => {
+    const catalogoCom = (external_code: string | null) =>
+      doCatalogo({
+        id: 410,
+        external_code: null,
+        name: 'Lanche da rodada 2',
+        price: 20,
+        option_groups: [{ id: 42, name: 'Adicionais', choice_type: 'MULTIPLE', minimum_quantity: 0, maximum_quantity: 3, options: [{ id: 8, name: 'Bacon', external_code, price: 4 }] }],
+      });
+    const pedidoCom = (external_code: string | null) =>
+      adaptarCardapioWeb({
+        items: [
+          {
+            item_id: 410,
+            external_code: null,
+            name: 'Lanche da rodada 2',
+            quantity: 1,
+            total_price: 24,
+            options: [{ option_id: 8, option_group_id: 42, option_group_name: 'Adicionais', external_code, name: 'Bacon', quantity: 1, unit_price: 4 }],
+          },
+        ],
+      }).itens[0].complementosItens!;
+    const achar = async (compl: any[]) => {
+      const [{ id: prod }] = await q(`select id from produto where tenant_id = $1 and codigo = 'cw410'`, [T]);
+      const r = await (VendasService.prototype as any).resolverComplementosPorCodigo.call({}, db, T, prod, compl);
+      return { opcoes: r.snapshots.map((s: any) => s.opcaoId), naoLigados: r.naoLigados };
+    };
+    const opcao = async () => (await q(`select o.id, o.codigo_pdv, o.origem_externa from complemento_opcao o join complemento_grupo g on g.id = o.grupo_id join produto p on p.id = g.produto_id where p.tenant_id = $1 and p.codigo = 'cw410' and o.deleted_at is null`, [T]))[0];
+
+    catalogo = catalogoCom(null);
+    await servico(db).importarCatalogo(T);
+    const antes = await opcao();
+    expect(antes).toMatchObject({ codigo_pdv: 'cw410g42o8', origem_externa: 'cardapio_web:42:8' });
+    // Um pedido recebido ANTES desta versão (sem a identidade; o código é a chave estável) — ainda não aceito.
+    const recebidoAntes = [{ nome: 'Bacon', codigo: 'cw410g42o8', quantidade: 1 }];
+
+    // PREENCHER: a loja põe "BAC" no Cardápio Web e reimporta — a mesma opção ganha o código da loja.
+    catalogo = catalogoCom('BAC');
+    await servico(db).importarCatalogo(T);
+    expect(await opcao()).toEqual({ id: antes.id, codigo_pdv: 'BAC', origem_externa: 'cardapio_web:42:8' });
+    expect(await achar(pedidoCom('BAC'))).toEqual({ opcoes: [antes.id], naoLigados: [] });
+    // O pedido recebido antes (com a chave) não perde o vínculo.
+    expect(await achar(recebidoAntes)).toEqual({ opcoes: [antes.id], naoLigados: [] });
+
+    // TROCAR: "BAC2" lá. Antes da reimportação o pedido já chega com o código novo — e acha pela identidade.
+    expect(await achar(pedidoCom('BAC2'))).toEqual({ opcoes: [antes.id], naoLigados: [] });
+    catalogo = catalogoCom('BAC2');
+    await servico(db).importarCatalogo(T);
+    // O código do Regem é do dono (V57): fica "BAC"; a opção é a mesma e o pedido acha.
+    expect(await opcao()).toEqual({ id: antes.id, codigo_pdv: 'BAC', origem_externa: 'cardapio_web:42:8' });
+    expect(await achar(pedidoCom('BAC2'))).toEqual({ opcoes: [antes.id], naoLigados: [] });
+
+    // TIRAR: sem código lá — o pedido vem com a chave estável e a identidade, e acha.
+    catalogo = catalogoCom(null);
+    await servico(db).importarCatalogo(T);
+    expect(await opcao()).toEqual({ id: antes.id, codigo_pdv: 'BAC', origem_externa: 'cardapio_web:42:8' });
+    expect(await achar(pedidoCom(null))).toEqual({ opcoes: [antes.id], naoLigados: [] });
+    // Nenhuma opção duplicada no caminho.
+    expect(await q(`select count(*)::int as n from complemento_opcao o join complemento_grupo g on g.id = o.grupo_id join produto p on p.id = g.produto_id where p.tenant_id = $1 and p.codigo = 'cw410'`, [T])).toEqual([{ n: 1 }]);
+  });
+
   it('V136: tudo do item pelo `tx` — três importações juntas com o pool de 2 conexões terminam (sem esperar conexão dentro da transação)', async () => {
     const pequeno = new Pool({ connectionString: URL_PG, max: 2 });
     try {

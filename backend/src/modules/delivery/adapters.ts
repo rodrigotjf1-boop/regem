@@ -2,7 +2,7 @@
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { contatoDa99 } from '../../common/telefone-da-99';
-import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW } from '../integracoes/cardapio-web/catalogo-cw';
+import { codigoDaOpcaoCW, codigoDoItemCW, codigoExplicitoCW, origemDaOpcaoCW } from '../integracoes/cardapio-web/catalogo-cw';
 // Adaptadores de canal → modelo interno. O cliente real do iFood (OAuth +
 // polling de eventos) roda no EDGE e faz POST /delivery/ingest com o pedido
 // bruto; aqui só mapeamos o formato. Adicionar novos canais = novo adaptador.
@@ -71,6 +71,9 @@ export interface ComplementoCanal {
   nome: string;
   codigo?: string; // código PDV da opção no canal
   quantidade: number;
+  // A identidade da opção no canal, que não muda com o código (Cardápio Web: `cardapio_web:<grupo>:<opção>`, mig 553 — INT-R1-51).
+  // A venda casa por ela antes do código. Só o canal que a tem manda.
+  origem?: string;
 }
 
 // Texto para impressão/KDS, derivado da lista estruturada (fonte única).
@@ -681,6 +684,10 @@ export function adaptarCardapioWeb(raw: any): PedidoNormalizado {
         // detalhes do pedido") —, a mesma que o importador grava (`codigoDaOpcaoCW`). Antes procurava `o.item_id`, que a
         // opção não tem: duas opções "Molho" de grupos diferentes chegavam iguais, sem código, e não ligavam a nada.
         c.codigo = codigoExplicitoCW(o?.external_code) ?? codigoDaOpcaoCW(codigoItem, o?.option_group_id, o?.option_id) ?? undefined;
+        // INT-R1-51, rodada 2: a identidade da opção lá (grupo + opção), que não muda quando a loja preenche, troca ou tira o
+        // `external_code` — a venda casa por ela (`origem_externa`, mig 553) mesmo com o código do Regem diferente.
+        const origem = origemDaOpcaoCW(o?.option_group_id, o?.option_id);
+        if (origem) c.origem = origem;
         return c;
       })
       .filter(Boolean) as ComplementoCanal[];

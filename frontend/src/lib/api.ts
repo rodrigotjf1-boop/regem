@@ -964,10 +964,14 @@ export const api = {
   conferenciaDesfazer: (dto: { canal: CanalConferido; tipo: TipoConferido; chave: string }) =>
     req('/catalogo/conferencia/desfazer', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{ ok: boolean }>,
   // Usar o preço do app no Regem (uma linha ou várias; pede "Ver valores em R$"): o que não deu volta em `recusas`.
-  conferenciaUsarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; chaves: string[] }) =>
+  // INT-R1-59: cada linha leva o preço do app que a tela MOSTROU, e `lidoEm` a leitura dela; o servidor só grava o que a pessoa
+  // aprovou (o valor que mudou volta em `recusas` com `precoAgora`) e diz em `gravados` o que FOI gravado.
+  conferenciaUsarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; lidoEm: string | null; linhas: { chave: string; preco: number }[] }) =>
     req('/catalogo/conferencia/usar-preco-do-app', { method: 'POST', body: JSON.stringify(dto) }) as Promise<{
       feitos: number;
-      recusas: { chave: string; motivo: string }[];
+      recusas: { chave: string; motivo: string; codigo?: 'PRECO_MUDOU'; precoAgora?: number | null; regemAgora?: number | null }[];
+      gravados: { chave: string; regemId: string; nome: string; de: number | null; para: number }[];
+      leituraMudou?: boolean;
     }>,
   // Mandar o preço do Regem ao app: a linha volta à fila do envio daquele app nesta loja.
   conferenciaMandarPreco: (dto: { canal: CanalConferido; tipo: TipoConferido; chave: string }) =>
