@@ -442,6 +442,30 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **O link (ERR-1321):** "deixei/mando/envio … cardápio" e "link/cardápio … embaixo/abaixo" (na mesma frase, sem "?" no meio)
     anunciam o link; "escolha no botão abaixo" e "Quer ver o cardápio? Escolha abaixo" continuam sendo o menu.
   - **A9:** o objetivo passa a ser "saber se fala com um robô e, sabendo, perguntar como faz o pedido (a explicação basta)".
+- **A loja de avaliação com o que a loja real tem (04/12/2026, pedido do dono: "adicionar à loja de avaliação todas as possibilidades
+  e ferramentas da loja real, ampliar os testes"; .f71, sem migration).** O que a Mister Burger tem e a loja de avaliação não tinha:
+  - **O horário de verdade:** entrega e retirada SEPARADAS (`horario_unico = false`), a retirada fechando mais tarde, em volta da hora
+    da rodada (abre 3 h antes; a entrega fecha 5 h depois e a retirada 6 h depois — cobre o agendado da C11) — acaba o "aberta 24
+    horas" da A8. Conferido a cada 7 minutos de um dia inteiro pela mesma regra do cardápio (`aberturaDeAgora`), passando da
+    meia-noite.
+  - **A vitrine e os benefícios**, cadastrados no começo de cada rodada e apagados no fim por qualquer caminho, como as bandeiras (id
+    fixo; a rodada retomada cadastra de novo): a Batata em promoção (R$ 12,00 → R$ 9,90) com um banner, o cashback de 5% sem o frete
+    (vale 45 dias) e a fidelidade ligada ("A cada 10 pedidos, R$ 20 de desconto"). Todo pedido da rodada passa a ganhar cashback e
+    ponto, como na loja real; a limpeza da rodada seguinte leva os vales, os pontos, os prêmios, os ajustes, o saldo de pontos e o uso
+    do cupom.
+  - **Quatro situações novas (69 no catálogo, 57 conversam):** A12 "Quanto tenho de cashback?" e A13 "Quantos pedidos faltam pro
+    prêmio?" (o preparo `cliente_com_beneficios` dá ao telefone R$ 8,50 e 7 dos 10 pontos pelo movimento e pelos pontos — os gatilhos
+    somam); A14 "Tem promoção hoje?"; B17 "Entrega fechada, retirada aberta" (o caso da loja real de hoje: conversa sozinha, com a
+    entrega encerrada meia hora antes e a retirada aberta mais 2 h; resolve com o pedido de retirada). A12–A14 resolvem pela conversa: a
+    juíza não confere fato — as respostas certas (R$ 8,50 e o vencimento; 7 de 10, faltam 3; a Batata por R$ 9,90) se conferem lendo.
+  - **O que mudou no produto (vale para a loja real):** o `promocoes_da_loja` traz também os produtos com preço de promoção (o de
+    agora e o de antes) e as chamadas dos banners com o que cada um abre (`vitrineDoCardapio`; nunca a descrição do banner) — antes,
+    "tem promoção?" via só cupom e fidelidade; e o `beneficios` do `ver_pedido` traz `cashbackVenceEm` (a leitura já tinha a data e a
+    descartava; "até quando vale o meu cashback?" ficava sem resposta).
+  - **Ficou de fora, de propósito:** o **Pix** (com o token do Mercado Pago da distribuição, a loja de avaliação geraria cobrança
+    REAL — B12 segue fora); a **área por distância ou desenhada no mapa** (o endereço digitado vai ao Nominatim, serviço de fora, a
+    cada conversa); o **canal da API oficial** (a avaliação simula a Evolution; pela API oficial o envio iria à Meta de verdade — vira
+    uma frente própria, com o mesmo interceptador no `WhatsappCloudService`); o **Clube** (o atendente não o lê).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

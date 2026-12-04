@@ -262,9 +262,51 @@ export function buscarNoCardapio(menu: any, busca: string, limite = 15) {
  * Regem já filtrou (`cuponsDisponiveis`: sem os pessoais e os "só aniversariantes", com as condições do cliente) — e os
  * planos da fidelidade. O robô só lista quando o cliente PERGUNTA (instruções).
  */
+/** O que o cardápio da loja mostra como promoção: os produtos com preço de promoção e os banners com texto. */
+export type VitrineDaLoja = {
+  produtosEmPromocao: { nome: string; preco: string; precoAntes: string }[];
+  banners: { chamada: string; abre?: string }[];
+};
+
+/**
+ * A VITRINE DO CARDÁPIO para o "tem promoção?" (pedido do dono, 04/12/2026 — "o cliente ao perguntar das promoções… o atendente
+ * já consegue consultar?"): o `promocoes_da_loja` só trazia cupons e fidelidade; o produto com preço de promoção e o banner do
+ * topo do cardápio ficavam de fora. Do menu público (o que o cliente vê): os produtos com `precoDe` (o preço cheio; o `precoVenda`
+ * já é o da promoção), sem os esgotados, até 10; os banners que o cardápio mostra (ativos, com imagem, no período) com algum texto
+ * — o título e as chamadas escritas na imagem — e o que o toque abre (o produto ou a categoria, pelo nome). A `descricao` do banner
+ * é o pedido feito à IA que criou a imagem: nunca vai ao cliente.
+ */
+export function vitrineDoCardapio(menu: any): VitrineDaLoja {
+  const produtos: any[] = Array.isArray(menu?.produtos) ? menu.produtos : [];
+  const categorias: any[] = Array.isArray(menu?.categorias) ? menu.categorias : [];
+  const nomeDoProduto = new Map(produtos.map((p) => [String(p.id), String(p.nome ?? '')]));
+  const nomeDaCategoria = new Map(categorias.map((c) => [String(c.id), String(c.nome ?? '')]));
+  const produtosEmPromocao = produtos
+    .filter((p) => p?.precoDe != null && Number(p.precoDe) > Number(p.precoVenda) && !p.esgotado)
+    .slice(0, 10)
+    .map((p) => ({ nome: String(p.nome), preco: reais(Number(p.precoVenda)) ?? '', precoAntes: reais(Number(p.precoDe)) ?? '' }));
+  const abreDoLink = (link: unknown): string | undefined => {
+    const m = /^(item|category):(.+)$/.exec(String(link ?? ''));
+    if (!m) return undefined;
+    const nome = m[1] === 'item' ? nomeDoProduto.get(m[2]) : nomeDaCategoria.get(m[2]);
+    return nome ? (m[1] === 'item' ? `o produto ${nome}` : `a categoria ${nome}`) : undefined;
+  };
+  const banners = (Array.isArray(menu?.banners) ? menu.banners : [])
+    .map((b: any) => {
+      const textos = [b?.textoTitulo, b?.textoChamada, b?.titulo].map((t) => String(t ?? '').trim()).filter(Boolean);
+      const chamada = [...new Set(textos)].join(' · ').slice(0, 160);
+      const abre = abreDoLink(b?.link);
+      return chamada ? { chamada, ...(abre ? { abre } : {}) } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 5) as VitrineDaLoja['banners'];
+  return { produtosEmPromocao, banners };
+}
+
 export function promocoesParaOCliente(
   cupons: { codigo: string; tipo: string; valor: number; tetoDesconto?: number | null; minimo?: number | null }[],
   fidelidade: { ativa: boolean; planos: { nome: string; pontosMeta?: number | null; recompensa?: string | null }[] },
+  vitrine: VitrineDaLoja = { produtosEmPromocao: [], banners: [] },
 ) {
   const desconto = (c: (typeof cupons)[number]) =>
     c.tipo === 'fretegratis'
@@ -284,13 +326,16 @@ export function promocoesParaOCliente(
   const planos = fidelidade.ativa
     ? fidelidade.planos.slice(0, 5).map((p) => ({ nome: p.nome, ...(p.pontosMeta ? { pontosMeta: p.pontosMeta } : {}), ...(p.recompensa ? { recompensa: p.recompensa } : {}) }))
     : [];
+  const { produtosEmPromocao, banners } = vitrine;
+  const temAlgo = lista.length || planos.length || produtosEmPromocao.length || banners.length;
   return {
     cupons: lista,
+    ...(produtosEmPromocao.length ? { produtosEmPromocao } : {}),
+    ...(banners.length ? { banners } : {}),
     fidelidade: planos,
-    comoResponder:
-      lista.length || planos.length
-        ? 'Liste o que veio, com o código de cada cupom e o pedido mínimo quando houver. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Os cupons da lista já foram conferidos para este cliente: "vale para qualquer pedido?" se responde pela condicao de cada um — nunca chame a equipe para confirmar um cupom. Não invente outro desconto.'
-        : 'Não há promoção nem cupom para este cliente agora: diga isso com gentileza, sem prometer.',
+    comoResponder: temAlgo
+      ? 'Liste o que veio: os produtos em promoção com o preço de agora e o de antes, as chamadas dos banners (e o que cada um abre), os cupons com o código e o pedido mínimo quando houver, e os planos da fidelidade. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Os cupons da lista já foram conferidos para este cliente: "vale para qualquer pedido?" se responde pela condicao de cada um — nunca chame a equipe para confirmar um cupom. Não invente outro desconto.'
+      : 'Não há promoção nem cupom para este cliente agora: diga isso com gentileza, sem prometer.',
   };
 }
 

@@ -858,6 +858,11 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // "Quanto tenho de cashback?": ver_pedido traz o saldo (o robô não abre a conversa com isso).
     const v: any = await robo.ver(c);
     expect(v.beneficios).toMatchObject({ saldoCashback: 'R$ 8,00' });
+    expect(v.beneficios.cashbackVenceEm).toBeUndefined(); // o crédito sem plano não vence
+    // "Até quando vale?" (A12, 04/12/2026): com o vencimento, o dia em São Paulo (02h UTC do dia 16 ainda é dia 15 lá).
+    await q(`update cashback_saldo set expira_em = '2099-01-16 02:00:00+00' where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, tel]);
+    expect(((await robo.ver(c)) as any).beneficios).toMatchObject({ saldoCashback: 'R$ 8,00', cashbackVenceEm: '15/01/2099' });
+    await q(`update cashback_saldo set expira_em = null where tenant_id = $1 and telefone = $2 and tipo = 'valor'`, [l.t, tel]);
 
     let r: any = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'xbacon', adicionais: ['bacon'] }); // R$ 29,90
     r = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata' }); // + R$ 6,00

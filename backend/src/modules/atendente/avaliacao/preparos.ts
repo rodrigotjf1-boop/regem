@@ -3,7 +3,16 @@ import { sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
-import { BAIRROS_DA_LOJA, ID_DO_ENTREGADOR_DA_AVALIACAO, LOJA_DE_AVALIACAO, idDoProduto, nomeDoProduto, precoDoProduto } from './empresa-de-avaliacao';
+import {
+  BAIRROS_DA_LOJA,
+  ID_DO_ENTREGADOR_DA_AVALIACAO,
+  LOJA_DE_AVALIACAO,
+  idDaFidelidadeDaAvaliacao,
+  idDoCashbackDaAvaliacao,
+  idDoProduto,
+  nomeDoProduto,
+  precoDoProduto,
+} from './empresa-de-avaliacao';
 import type { Preparo } from './catalogo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -36,6 +45,8 @@ export function montagemDoPreparo(preparo: Preparo): Montagem | null {
   switch (preparo) {
     case 'nada':
     case 'loja_fechada':
+    case 'so_retirada':
+    case 'cliente_com_beneficios':
       return null;
     case 'cliente_conhecido':
       return { tipo: 'retirada', itens: ['x-bacon'], forma: 'Cartão', troco: null };
@@ -51,11 +62,45 @@ export function montagemDoPreparo(preparo: Preparo): Montagem | null {
   }
 }
 
+/**
+ * O horário que a situação muda na loja INTEIRA enquanto conversa — e por isso conversa por último, sozinha: a loja fechada hoje
+ * (B11) e só a retirada aberta (B17). As outras conversam juntas com a loja aberta (null).
+ */
+export function horarioDaSituacaoSozinha(preparo: Preparo): 'fechada_hoje' | 'so_retirada' | null {
+  if (preparo === 'loja_fechada') return 'fechada_hoje';
+  if (preparo === 'so_retirada') return 'so_retirada';
+  return null;
+}
+
 /** O total do pedido montado (itens + a taxa do Centro na entrega). */
 export function totalDaMontagem(m: Montagem): { itens: number; taxa: number; total: number } {
   const itens = m.itens.reduce((s, k) => s + precoDoProduto(k), 0);
   const taxa = m.tipo === 'entrega' ? BAIRROS_DA_LOJA.find((b) => b.nome === ENDERECO_DO_PREPARO.bairro)!.taxa : 0;
   return { itens: Math.round(itens * 100) / 100, taxa, total: Math.round((itens + taxa) * 100) / 100 };
+}
+
+/**
+ * O CLIENTE COM BENEFÍCIOS (as situações A12 e A13, 04/12/2026 — "quanto tenho de cashback?", "quantos pontos faltam?"): o telefone
+ * simulado ganha R$ 8,50 de cashback e 7 dos 10 pontos da fidelidade da loja de avaliação. Pelos MESMOS caminhos que um pedido deixa:
+ * o crédito no `cashback_movimento` (o gatilho soma o saldo e põe o vencimento pelo prazo do plano) e um ponto por pedido no
+ * `fidelidade_ponto` (o gatilho soma o saldo de pontos) — nunca o saldo escrito à mão, que o próximo movimento sobrescreve. O
+ * telefone vai sem o 55, como o atendente o lê (a chave da conversa).
+ */
+export const BENEFICIOS_DO_PREPARO = { cashback: 8.5, pontos: 7 } as const;
+
+async function semearBeneficios(db: DrizzleDB, telefone: string): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const tel = telefone.replace(/^55/, '');
+  const pontos = sql.join(
+    Array.from({ length: BENEFICIOS_DO_PREPARO.pontos }, () => sql`(${t}::uuid, ${idDaFidelidadeDaAvaliacao()}::uuid, ${tel}, ${randomUUID()}::uuid)`),
+    sql`, `,
+  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      insert into cashback_movimento (tenant_id, telefone, tipo, delta, origem, plano_id)
+      values (${t}::uuid, ${tel}, 'valor', ${BENEFICIOS_DO_PREPARO.cashback.toFixed(2)}::numeric, 'credito', ${idDoCashbackDaAvaliacao()}::uuid)`);
+    await tx.execute(sql`insert into fidelidade_ponto (tenant_id, plano_id, telefone, pedido_id) values ${pontos}`);
+  });
 }
 
 /** Próximo horário cheio de 15 min daqui a `horas` (o agendado da situação C11). */
@@ -77,6 +122,10 @@ export async function prepararSituacao(
   nome: string,
   agora: Date = new Date(),
 ): Promise<PedidoDoPreparo | null> {
+  if (preparo === 'cliente_com_beneficios') {
+    await semearBeneficios(portas.db, telefone);
+    return null;
+  }
   const m = montagemDoPreparo(preparo);
   if (!m) return null;
   const t = ID_DA_EMPRESA_DE_AVALIACAO;

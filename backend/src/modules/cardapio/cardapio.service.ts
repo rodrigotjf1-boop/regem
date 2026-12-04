@@ -5381,6 +5381,7 @@ export class CardapioService {
         cashbackParaUsar: 0,
         vales: [] as any[],
         saldoCashback: null as number | null,
+        cashbackVenceEm: null as string | null,
         pontosCashback: null as number | null,
         premios: [] as any[],
         fidelidade: [] as { plano: string; pontos: number; meta: number; faltam: number; recompensa: string }[],
@@ -5398,6 +5399,8 @@ export class CardapioService {
       cashbackParaUsar: Number(usar.desconto) || 0,
       vales: usar.vales ?? [],
       saldoCashback: saldo ? Number((saldo as any).valor) || 0 : null,
+      // Quando o saldo em R$ vence (o mesmo "Vence em" da Sua conta do cardápio): "até quando vale?" (A12, 04/12/2026).
+      cashbackVenceEm: saldo ? ((saldo as any).valorVenceEm as string | null) ?? null : null,
       pontosCashback: saldo ? Number((saldo as any).pontos) || 0 : null,
       premios,
       // Com `saldo`: os pontos de cada plano ativo da fidelidade e quanto falta para o prêmio.
