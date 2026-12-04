@@ -152,7 +152,7 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
       let dados: unknown;
       switch (p.rota) {
         case 'loja':
-          dados = await this.consultas.loja(p.query.instancia || undefined, p.query.phoneNumberId || undefined, undefined, s);
+          dados = await this.consultas.loja(p.query.instancia || undefined, p.query.phoneNumberId || undefined, undefined, s, p.query.bandeira || undefined);
           break;
         case 'cardapio':
           dados = await this.consultas.cardapioBusca(p.query.busca, p.query.instancia || undefined, p.query.phoneNumberId || undefined, undefined, s);

@@ -65,7 +65,25 @@ describe('instruções do robô', () => {
   // reconhecendo o que ele precisa (A5), "pode registrar?" sem pedido em montagem é pedir por aqui, sem o link antes (A10).
   // O horário escrito como observação (B11) é barrado no código (pareceHorarioDoPedido, ERR-1269), não aqui.
   // .f67 (03/12/2026, o "2 pode" do dono): os mais pedidos da loja vêm na busca (maisPedidos) e a recomendação usa quando vêm.
-  it('.f67: os mais pedidos pela busca (maisPedidos), sem a frase escrita na instrução', () => {
+  // .f68 (03/12/2026, protótipo das bandeiras aprovado): a bandeira vai ao consultar_loja e a resposta sai do bandeira.resultado.
+  it('.f68: a bandeira perguntada vai ao consultar_loja; passa, naoPassa e naoInformado; a lista por forma com os dois vales', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-03.f68').toBe(true);
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('chame o consultar_loja com bandeira = o nome que ele escreveu e responda pelo bandeira.resultado');
+    expect(f2).toContain('passa → diga que passa e em qual forma (bandeira.formas)');
+    expect(f2).toContain('naoPassa → diga que essa não passa, quais passam naquela forma (aceitas) e as outras formasDePagar');
+    expect(f2).toContain('naoInformado → diga que a loja não informou as bandeiras aceitas');
+    expect(f2).toContain('ou resposta sem o campo bandeira: responda pelas bandeiras de atende.entrega ou de atende.retirada');
+    expect(f2).toContain('o vale refeição e o vale alimentação aparecem ali, cada um com a sua lista');
+    expect(f2).toContain('sem bandeiras também, responda como no naoInformado');
+    // A frase de antes ("a loja não cadastra") saiu: agora a loja marca as bandeiras no cadastro.
+    expect(f2).not.toContain('a loja não cadastra');
+    // A bandeira continua sem a equipe e com o reconhecimento da .f66.
+    expect(f2).toContain('sem chamar nem oferecer a equipe para isso');
+    expect(f2).toContain('Se ele voltar à bandeira dizendo que PRECISA dela, comece reconhecendo isso com as suas palavras');
+  });
+
+  it('.f67:os mais pedidos pela busca (maisPedidos), sem a frase escrita na instrução', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-03.f67').toBe(true);
     for (const fluxo of ['1', '2']) {
       const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;

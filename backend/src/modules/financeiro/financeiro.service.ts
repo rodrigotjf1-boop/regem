@@ -42,6 +42,7 @@ import { FLUXO_DIAS_MAX, FLUXO_DIAS_MSG } from './dto/fluxo-query.dto';
 import { dataNoFusoDaLoja, hojeISO, somarDias } from '../../common/data';
 import { idadeDoTurno, TURNO_LIMITE_HORAS } from '../../common/turno';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
+import { bandeirasDoCadastro } from '../../common/bandeiras-de-pagamento';
 import { agendadosParaDepois, baixarPendenciasAntigas, escopoDoTurno, EVENTO_CANCELADOS_NA_BAIXA, pendenciasDoTurno, TODOS_OS_AGENDADOS } from '../delivery/pendencias-turno';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1541,7 +1542,10 @@ export class FinanceiroService {
         : [];
     if (dto.taxaExtra !== undefined) vals.taxaExtra = taxaExtraDoCadastro(dto.taxaExtra);
     if (dto.obs !== undefined) vals.obs = dto.obs?.trim() || null;
-    if (dto.bandeiras != null) vals.bandeiras = Array.isArray(dto.bandeiras) ? dto.bandeiras : [];
+    // As bandeiras (cartão e vale — protótipo das bandeiras, BP-3): conferidas antes de gravar — lista de textos de até 30 letras,
+    // até 30, sem repetir —, senão 400 com o motivo (`common/bandeiras-de-pagamento.ts`, a mesma regra que o atendente lê).
+    const bandeiras = bandeirasDoCadastro(dto.bandeiras);
+    if (bandeiras !== undefined) vals.bandeiras = bandeiras;
     return vals;
   }
 

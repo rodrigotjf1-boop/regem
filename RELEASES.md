@@ -12,6 +12,12 @@
 
 ## Acumulado (NÃO empacotado) — próxima release (1.30.18)
 
+- **Bandeiras aceitas e o atendente (03/12; sem migration; instruções .f68; protótipo `regem-bandeiras-pagamento.html`
+  aprovado).** Cadastros › Formas de pagamento: o tipo Vale (refeição e alimentação) ganha "Bandeiras aceitas", "＋ Outra
+  bandeira" no cartão e no vale, e "— (não informado)" na coluna; o servidor confere a lista antes de gravar (400 com o motivo).
+  O `consultar_loja` do atendente traz as bandeiras de cada forma e a resposta "passa / não passa / não informado". Vai no
+  `.zip` (a tela e a conferência do cadastro rodam também no servidor da loja; o atendente é só da nuvem). **Não pede `.exe`
+  nem APK.**
 - **Atendente — "amanhã (sexta)" no agendado e os mais pedidos de verdade (03/12; sem migration; instruções .f67).** O rótulo
   do agendado diz o dia da semana no "amanhã" ("Agendado para amanhã (sexta), 10:45"); a busca do atendente traz os 3 mais
   vendidos da loja nos últimos 30 dias (`maisPedidos`). Vai no `.zip` (a busca do atendente é só da nuvem; o rótulo é da regra

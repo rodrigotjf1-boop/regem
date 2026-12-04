@@ -352,6 +352,25 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   - **As bandeiras (decisão 3):** o cadastro já existe em parte (Cadastros › Formas de pagamento › "Bandeiras aceitas", só no
     cartão, 5 fixas; nenhuma loja preencheu). Protótipo para o dono aprovar: `mockups/regem-bandeiras-pagamento.html` (BP-1 a
     BP-7; fases B1 servidor sem migration e B2 tela).
+- **.f68 — as bandeiras (03/12/2026; protótipo APROVADO pelo dono com as recomendadas BP-1 a BP-7 e o detalhe dele: "tem casos de
+  cadastro de vale 'alimentação', porém entra também na categoria vale"; B1 e B2 num PR só, sem migration):**
+  - **Na loja (B2):** Cadastros › Formas de pagamento › "Bandeiras aceitas" agora também no tipo **Vale** — o vale refeição e o
+    vale alimentação, os dois do tipo `vr` — com a lista do vale (Alelo, Pluxee (antiga Sodexo), Ticket, VR, Ben, Caju, Flash,
+    iFood Benefícios, Swile, VeroCard), "＋ Outra bandeira" (até 30 letras e 30 por forma; a repetida recusada sem contar acento
+    e maiúscula; a da lista do tipo marca a dela), o ✕ para tirar, as duas dicas do atendente e "— (não informado)" na coluna
+    quando a forma de cartão ou de vale não tem lista. O servidor confere a lista antes de gravar (400 com o motivo —
+    `bandeirasDoCadastro`, `common/bandeiras-de-pagamento.ts`).
+  - **No atendente (B1):** o `consultar_loja` ganhou o campo `bandeira` (a que o cliente perguntou, como escreveu). A rota da
+    loja traz, em `atende.entrega` e `atende.retirada`, `bandeiras` (cada forma de cartão e de vale que o atendente oferece
+    ali, com as aceitas ou "não informado" — `robo-bandeiras.ts`) e `bandeira` (`passa` / `naoPassa` / `naoInformado`, com o
+    resultado de cada forma — `conferirBandeira`). Os nomes antigos e compridos conferem com os da lista (Sodexo = Pluxee,
+    "Ben Visa Vale" = Ben, "Alelo Refeição" = Alelo); a bandeira de vale olha só os vales e a de cartão só os cartões.
+    O cardápio pelos códigos de antes (`entrega`, `vr`) usa as formas do cadastro do grupo (ou a linha sem lista); o cardápio
+    pelas formas marcadas usa as marcadas. A leitura do cadastro que falha não derruba a rota (sem as bandeiras = a resposta
+    de antes). A instrução (.f68) manda responder pelo `bandeira.resultado` e, sem bandeira certa, pela lista; a loja sem
+    lista segue com a resposta de antes (a maquininha e as outras formas), sem chamar a equipe.
+  - **Diverge do protótipo:** nada na tela; o vale alimentação entra no grupo do Vale por decisão do dono (o protótipo não foi
+    atualizado, a pedido dele).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 

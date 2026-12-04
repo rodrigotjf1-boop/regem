@@ -11,6 +11,10 @@ const FORMAS = [
   { id: 'f1', nome: 'Dinheiro', tipo: 'dinheiro', ativo: true, cardapio: true, tiposPedido: ['delivery', 'retirada', 'balcao'], taxaExtra: null, obs: null, bandeiras: [] },
   { id: 'f2', nome: 'Cartão de crédito na entrega (maquininha do entregador)', tipo: 'credito', ativo: true, cardapio: true, tiposPedido: ['delivery'], taxaExtra: 1.5, obs: 'Levar a maquininha carregada; aceita aproximação', bandeiras: ['Visa', 'Mastercard', 'Elo', 'Amex', 'Hipercard'] },
   { id: 'f3', nome: 'Pix', tipo: 'pix', ativo: false, cardapio: false, tiposPedido: ['balcao'], taxaExtra: null, obs: null, bandeiras: [] },
+  // As bandeiras (protótipo `regem-bandeiras-pagamento.html`, 03/12/2026): o Vale com a lista dele e uma bandeira escrita pela loja;
+  // o Débito sem lista ("— (não informado)").
+  { id: 'f4', nome: 'Vale alimentação', tipo: 'vr', ativo: true, cardapio: false, tiposPedido: ['delivery', 'retirada'], taxaExtra: null, obs: null, bandeiras: ['Alelo', 'Ticket', 'Vale Goodcard comprido demais'] },
+  { id: 'f5', nome: 'Débito', tipo: 'debito', ativo: true, cardapio: false, tiposPedido: ['delivery', 'retirada', 'balcao'], taxaExtra: null, obs: null, bandeiras: [] },
 ];
 const RELATORIO = {
   periodo: { inicio: '2026-11-15', fim: '2026-11-15' },
@@ -129,6 +133,40 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
     const m = await medir(page);
     ok(m.length === 0, `formas: com o diálogo aberto, nada fora da janela ${m.slice(0, 3).join(' | ')}`);
     ok(erros.length === 0, `formas: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  // ── as bandeiras do Vale (protótipo das bandeiras, 03/12/2026): a lista do vale, a outra bandeira com o ✕, a repetida recusada,
+  // o "＋ Outra bandeira" e a dica; a coluna "— (não informado)" no Débito sem lista; nada fora da janela com a janela aberta ──
+  for (const w of [320, 375, 768, 1280]) {
+    const { ctx, page, erros } = await abrir(w, '/formas-pagamento', 'text=Cartão de crédito na entrega');
+    ok((await page.locator('main >> text=— (não informado)').count()) >= 1, `bandeiras ${w}: o Débito sem lista mostra "— (não informado)"`);
+    // Cartões ou tabela, pelo espaço da peça (`useModoDaLista`): a quarta linha é o Vale.
+    const emCartoes = (await page.locator('[data-formas-cartoes]').count()) > 0;
+    const linhaDoVale = emCartoes ? page.locator('[data-formas-cartoes] li').nth(3) : page.locator('main table tbody tr').nth(3);
+    await linhaDoVale.locator('button:has-text("Editar")').click();
+    const dialogo = page.getByRole('dialog', { name: 'Editar forma' });
+    await dialogo.waitFor({ timeout: 5000 }).catch(() => null);
+    const grupo = dialogo.getByRole('group', { name: 'Bandeiras aceitas' });
+    ok((await grupo.count()) === 1, `bandeiras ${w}: o Vale tem "Bandeiras aceitas"`);
+    ok((await grupo.getByRole('button', { name: 'Alelo', exact: true }).getAttribute('aria-pressed')) === 'true', `bandeiras ${w}: Alelo marcada`);
+    ok((await grupo.getByRole('button', { name: 'Caju', exact: true }).getAttribute('aria-pressed')) === 'false', `bandeiras ${w}: Caju desmarcada`);
+    ok((await grupo.getByRole('button', { name: 'Tirar Vale Goodcard comprido demais' }).count()) === 1, `bandeiras ${w}: a bandeira escrita pela loja com o ✕`);
+    ok(await dialogo.locator('text=O atendente do WhatsApp usa esta lista para responder se a bandeira passa.').isVisible(), `bandeiras ${w}: a dica do atendente`);
+    const outra = dialogo.getByLabel('＋ Outra bandeira');
+    await outra.fill('alelo');
+    await dialogo.getByRole('button', { name: 'Adicionar' }).click();
+    ok(await dialogo.locator('text=Essa bandeira já está na lista.').isVisible(), `bandeiras ${w}: a repetida é recusada (sem maiúscula)`);
+    ok((await outra.getAttribute('aria-invalid')) === 'true', `bandeiras ${w}: o campo marca o erro`);
+    await outra.fill('Up Brasil');
+    await outra.press('Enter');
+    ok((await grupo.getByRole('button', { name: 'Tirar Up Brasil' }).count()) === 1, `bandeiras ${w}: "Up Brasil" entra como chip com o ✕`);
+    ok((await outra.inputValue()) === '', `bandeiras ${w}: o campo limpa depois de pôr`);
+    await grupo.getByRole('button', { name: 'Tirar Up Brasil' }).click();
+    ok((await grupo.getByRole('button', { name: 'Tirar Up Brasil' }).count()) === 0, `bandeiras ${w}: o ✕ tira a bandeira`);
+    const m = await medir(page);
+    ok(m.length === 0, `bandeiras ${w}: com a janela do Vale aberta, nada fora da janela ${m.slice(0, 3).join(' | ')}`);
+    if (w === 375) await page.screenshot({ path: foto(`formas-bandeiras-vale-${w}.png`), fullPage: true });
+    ok(erros.length === 0, `bandeiras ${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
   {

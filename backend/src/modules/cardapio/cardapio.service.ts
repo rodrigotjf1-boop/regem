@@ -47,6 +47,7 @@ import { ChegadaService } from '../chegada/chegada.service';
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
 import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
+import type { LinhaDaForma } from './robo-bandeiras';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { noPeriodo } from '../../common/fuso-sql';
 import { type CanalDoPerfil, jeitoDoAtendente, perfisDaEmpresa } from './perfis-do-atendente';
@@ -1085,6 +1086,31 @@ export class CardapioService {
     } catch (e: any) {
       this.logger.warn(`busca do robô: os mais pedidos não foram lidos (${e?.message ?? e}); segue sem eles`);
       return [];
+    }
+  }
+
+  /**
+   * As formas de pagamento ativas da empresa, com as bandeiras marcadas (Cadastros › Formas de pagamento), para o
+   * `consultar_loja` do atendente responder "passa o Alelo?" (`robo-bandeiras.ts`, protótipo aprovado em 03/12/2026). A forma é
+   * da empresa (não tem loja). Sem conseguir ler: null — o atendente segue sem as bandeiras, como antes.
+   */
+  async formasDePagamentoDoRobo(token: string): Promise<LinhaDaForma[] | null> {
+    try {
+      const cfg = await this.resolver(token);
+      return await this.db
+        .select({
+          nome: formaPagamento.nome,
+          tipo: formaPagamento.tipo,
+          ativo: formaPagamento.ativo,
+          tiposPedido: formaPagamento.tiposPedido,
+          bandeiras: formaPagamento.bandeiras,
+        })
+        .from(formaPagamento)
+        .where(and(eq(formaPagamento.tenantId, cfg.tenantId), eq(formaPagamento.ativo, true)))
+        .orderBy(formaPagamento.ordem, formaPagamento.nome);
+    } catch (e: any) {
+      this.logger.warn(`consulta do robô: as formas de pagamento não foram lidas (${e?.message ?? e}); segue sem as bandeiras`);
+      return null;
     }
   }
 
